@@ -1,0 +1,81 @@
+import { AgentSummarySchema, ProjectGroupSchema, type AgentSummary, type ProjectGroup } from "@orca-board/contract";
+import { expect, it } from "vitest";
+import {
+  EMPTY_DISMISSED_SNAPSHOT,
+  buildPageAlertSummary,
+  collectOtherAttentionItems,
+  createDismissedSnapshot,
+  reconcileDismissedSnapshot,
+  resolveCurrentVisibleAgentId,
+} from "./page-alert-summary.ts";
+
+function makeAgent(
+  id: string,
+  status: AgentSummary["status"],
+  waitingKind: AgentSummary["waitingKind"] = status === "waiting" ? "answer" : null,
+): AgentSummary {
+  return AgentSummarySchema.parse({
+    id,
+    terminalId: id,
+    machineCode: "m1",
+    machineLabel: null,
+    projectId: "local:m1:aaaaaaaaaaaaaaaa",
+    name: `agent-${id}`,
+    provider: "claude_code",
+    status,
+    waitingKind,
+    statusSince: "2026-12-21T10:00:00.000Z",
+    activity: null,
+    turnSeq: 1,
+    parentTerminalId: null,
+    roleLabel: null,
+    groupLabel: null,
+  });
+}
+
+function makeProjects(agents: readonly AgentSummary[]): readonly ProjectGroup[] {
+  return [
+    ProjectGroupSchema.parse({
+      kind: "local",
+      id: "local:m1:aaaaaaaaaaaaaaaa",
+      machineCode: "m1",
+      name: "orca-board",
+      agents,
+      terminals: [],
+    }),
+  ];
+}
+
+it("re-surfaces summary when a dismissed error agent escalates to waiting, and clears memory once all dismissed agents recover", () => {
+  const initialProjects = makeProjects([makeAgent("m1:t1", "working"), makeAgent("m1:t2", "error")]);
+  const initialOther = collectOtherAttentionItems(initialProjects, makeAgent("m1:t1", "working").id);
+  const dismissed = createDismissedSnapshot(initialOther);
+  expect(buildPageAlertSummary(initialOther, dismissed)).toBeNull();
+
+  // Escalate m1:t2 from error -> waiting: summary must reappear.
+  const escalatedProjects = makeProjects([makeAgent("m1:t1", "working"), makeAgent("m1:t2", "waiting", "approval")]);
+  const escalatedOther = collectOtherAttentionItems(escalatedProjects, makeAgent("m1:t1", "working").id);
+  const afterEscalate = reconcileDismissedSnapshot(dismissed, escalatedProjects, escalatedOther);
+  expect(afterEscalate).toBe(EMPTY_DISMISSED_SNAPSHOT);
+  expect(buildPageAlertSummary(escalatedOther, afterEscalate)?.kind).toBe("single");
+
+  // Dismiss waiting m1:t2, let it recover to working, then re-enter error: must reappear because memory cleared on recovery.
+  const dismissedWaiting = createDismissedSnapshot(escalatedOther);
+  const recoveredProjects = makeProjects([makeAgent("m1:t1", "working"), makeAgent("m1:t2", "working")]);
+  const recoveredOther = collectOtherAttentionItems(recoveredProjects, makeAgent("m1:t1", "working").id);
+  const afterRecovery = reconcileDismissedSnapshot(dismissedWaiting, recoveredProjects, recoveredOther);
+  expect(afterRecovery).toBe(EMPTY_DISMISSED_SNAPSHOT);
+
+  const reEnteredProjects = makeProjects([makeAgent("m1:t1", "working"), makeAgent("m1:t2", "error")]);
+  const reEnteredOther = collectOtherAttentionItems(reEnteredProjects, makeAgent("m1:t1", "working").id);
+  const afterReEnter = reconcileDismissedSnapshot(afterRecovery, reEnteredProjects, reEnteredOther);
+  expect(buildPageAlertSummary(reEnteredOther, afterReEnter)?.kind).toBe("single");
+});
+
+it("resolves current visible agent only when on conversation page with no active subpage or devices view", () => {
+  const agentId = makeAgent("m1:t1", "working").id;
+  expect(resolveCurrentVisibleAgentId({ activeMainPage: null, selection: { kind: "agent", agentId } })).toBe(agentId);
+  expect(resolveCurrentVisibleAgentId({ activeMainPage: "devices", selection: { kind: "agent", agentId } })).toBeNull();
+  expect(resolveCurrentVisibleAgentId({ activeMainPage: null, hasDevicesView: true, selection: { kind: "agent", agentId } })).toBeNull();
+  expect(resolveCurrentVisibleAgentId({ activeMainPage: "issues", selection: { kind: "agent", agentId } })).toBeNull();
+});

@@ -1,14 +1,13 @@
 // @vitest-environment happy-dom
-// #1084 验收标准 2：电脑上开着看板时的页面内提醒，以及推送点开后落页跳对 AI（ADR 0016「点开提醒进那个 AI 的对话」）。
-// 对外约定（工人照这几个名字挂 data-testid，文字一律走 @orca-board/i18n 双语词典）：
-// - 每条页面内提醒：`page-alert`（放在页面顶部、不挡住输入框和主阅读区，不是弹窗：不在 aria-modal 里，也不是 dialog / alertdialog）；
-// - 提醒里跳到对应 AI 的按钮：`page-alert-open`；一键关闭的按钮：`page-alert-dismiss`。
+// #1084 验收标准 2（已按 #1157 方案 A 更新页面内摘要行断言）：电脑/手机上开着看板时的页头下一行摘要，以及推送点开后落页跳对 AI（ADR 0016「点开提醒进那个 AI 的对话」）。
 // 落页：冷启动地址 `/?agent=<id>&focus=<waiting|new_reply|error>[&question=<qid>]`，或已打开的看板从
 // navigator.serviceWorker 收到 SW 发来的 `{ type: "orca:navigate-alert", url, agentId, focus, questionId }`，
 // 都要自动选中对应 AI；冷启动用完要把地址里的 agent / focus / question 清掉，刷新不再重复跳；focus=new_reply 照现有逻辑标已读。
+import { t } from "@orca-board/i18n";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { RETIRED_PAGE_ALERT_ACTION_KEYS } from "../../alerts/page-alert-summary.ts";
 import { createServiceWorkerPushHandlers, type AlertWindowClientLike } from "../../alerts/service-worker-push.ts";
 import { installFakePushEnvironment, type DeviceKind, type FakePushEnvironment } from "./board-alerts-browser-test-fixture.ts";
 import { HAN_RE, forbiddenWordFinder, stripNames, visibleCopyOf } from "./board-alerts-copy-test-fixture.ts";
@@ -21,9 +20,9 @@ import { createAlertsFakeServer } from "./board-alerts-server-test-fixture.ts";
 const FACTORY: ProjectSpec = { id: "local:m1:aaaaaaaaaaaaaaaa", name: "社交内容工厂" };
 const REBUILD: ProjectSpec = { id: "local:m1:bbbbbbbbbbbbbbbb", name: "看板重构" };
 const FAMILY: ProjectSpec = { id: "local:m1:cccccccccccccccc", name: "家庭任务平台" };
-const COORDINATOR: AgentSpec = { id: "m1:t1", name: "总控助手", project: FACTORY, status: "waiting" };
+const COORDINATOR: AgentSpec = { id: "m1:t1", name: "总控助手", project: FACTORY, status: "idle" };
 const COVER_ARTIST: AgentSpec = { id: "m1:t3", name: "封面出图工人", project: FACTORY, status: "new_reply" };
-const STYLIST: AgentSpec = { id: "m1:t5", name: "样式工人", project: REBUILD, status: "error" };
+const STYLIST: AgentSpec = { id: "m1:t5", name: "样式工人", project: REBUILD, status: "idle" };
 const API_WORKER: AgentSpec = { id: "m1:t6", name: "接口工人", project: REBUILD, status: "idle" };
 const SCHEDULER: AgentSpec = { id: "m1:t8", name: "日程同步工人", project: FAMILY, status: "idle" };
 const AGENTS = [COORDINATOR, COVER_ARTIST, STYLIST, API_WORKER, SCHEDULER];
@@ -63,16 +62,16 @@ async function waitForBoard(): Promise<void> {
   await waitFor(() => { expect(screen.getAllByTestId(/^project-section-/u).length).toBe(3); });
 }
 
-function findPageAlert(matches: (text: string) => boolean, label: string): Promise<HTMLElement> {
+function findPageSummary(matches: (text: string) => boolean, label: string): Promise<HTMLElement> {
   return waitFor(() => {
-    const hit = screen.queryAllByTestId("page-alert").find((el) => matches(el.textContent));
-    if (hit === undefined) throw new Error(`页面上没出现${label}的页面内提醒`);
+    const hit = screen.queryAllByTestId("page-alert-summary").find((el) => matches(el.textContent));
+    if (hit === undefined) throw new Error(`页面上没出现${label}的页面内提醒摘要`);
     return hit;
   });
 }
 
-function findPageAlertWith(name: string): Promise<HTMLElement> {
-  return findPageAlert((text) => text.includes(name), `含「${name}」`);
+function findPageSummaryWith(name: string): Promise<HTMLElement> {
+  return findPageSummary((text) => text.includes(name), `含「${name}」`);
 }
 
 function expectNonBlocking(alertEl: HTMLElement): void {
@@ -88,42 +87,46 @@ async function expectAgentSelected(spec: AgentSpec, device: DeviceKind): Promise
   });
 }
 
-it("标准 2 单条（电脑，中文）：收到 alert_triggered 后页面顶部出现「社交内容工厂 · 总控助手 · 等你」的页面内提醒，点它选中总控助手", async () => {
+it("标准 2 单条（电脑，中文）：只有 1 个 AI 等你时页面顶部出现「总控助手 等你」的摘要行（不写项目名），点它选中总控助手", async () => {
   install("desktop");
   const user = userEvent.setup();
   const { feed } = renderBoard("desktop");
   await waitForBoard();
 
+  feed.push(agentStatusEvent(COORDINATOR, "waiting", "answer"));
   feed.push(alertTriggeredEvent({ agents: [COORDINATOR], severity: "waiting", questionId: QUESTION_ID }));
-  const alertEl = await findPageAlertWith(COORDINATOR.name);
-  expect(alertEl.textContent, "写项目名").toContain(FACTORY.name);
+  const alertEl = await findPageSummaryWith(COORDINATOR.name);
+  expect(alertEl.textContent, "方案 A 不写项目名").not.toContain(FACTORY.name);
   expect(alertEl.textContent, "写状态：等你").toMatch(/等你/u);
   expectNonBlocking(alertEl);
   expect(findForbidden(visibleCopyOf(alertEl)), "单条页面内提醒不出现禁用词").toEqual([]);
+  const retiredLabels: readonly string[] = RETIRED_PAGE_ALERT_ACTION_KEYS.map((key) => t("zh-CN", key));
+  expect(within(alertEl).queryAllByRole("button").map((b) => b.textContent.trim()).filter((txt) => retiredLabels.includes(txt))).toEqual([]);
   expect(screen.queryByTestId("conversation-view"), "提醒来了不自动跳走").toBeNull();
 
-  await user.click(within(alertEl).getByTestId("page-alert-open"));
+  await user.click(within(alertEl).getByTestId("page-alert-summary-open"));
   await expectAgentSelected(COORDINATOR, "desktop");
 });
 
-it("标准 2 单条（电脑，英文）：出错提醒文字走英文词典（只剩项目名和 AI 名是中文），点关闭就收起且不跳走", async () => {
+it("标准 2 单条（电脑，英文）：出错提醒文字走英文词典（只剩 AI 名是中文、不写项目名），点 × 就收起且不跳走", async () => {
   install("desktop");
   const user = userEvent.setup();
   const { feed } = renderBoard("desktop", { locale: "en" });
   await waitForBoard();
 
+  feed.push(agentStatusEvent(STYLIST, "error"));
   feed.push(alertTriggeredEvent({ agents: [STYLIST], severity: "error" }));
-  const alertEl = await findPageAlertWith(STYLIST.name);
-  expect(alertEl.textContent).toContain(REBUILD.name);
+  const alertEl = await findPageSummaryWith(STYLIST.name);
+  expect(alertEl.textContent, "方案 A 不写项目名").not.toContain(REBUILD.name);
   expect(alertEl.textContent, "英文状态词 Error").toMatch(/error/iu);
   expect(HAN_RE.test(stripNames(visibleCopyOf(alertEl), ALL_NAMES)), "英文界面除了名字没有写死的中文").toBe(false);
   expect(findForbidden(visibleCopyOf(alertEl)), "英文页面内提醒不出现禁用词").toEqual([]);
 
-  await user.click(within(alertEl).getByTestId("page-alert-dismiss"));
+  await user.click(within(alertEl).getByTestId("page-alert-summary-dismiss"));
   await waitFor(() => {
-    expect(screen.queryAllByTestId("page-alert").filter((el) => el.textContent.includes(STYLIST.name)), "点关闭后收起").toEqual([]);
+    expect(screen.queryAllByTestId("page-alert-summary"), "点 × 后收起").toEqual([]);
   });
-  expect(screen.queryByTestId("conversation-view"), "点关闭不跳到这个 AI").toBeNull();
+  expect(screen.queryByTestId("conversation-view"), "点 × 不跳到这个 AI").toBeNull();
 });
 
 const MERGED_COUNT: Readonly<Record<"zh-CN" | "en", (text: string) => boolean>> = {
@@ -131,40 +134,42 @@ const MERGED_COUNT: Readonly<Record<"zh-CN" | "en", (text: string) => boolean>> 
   en: (text) => /\b3\b/u.test(text) && /\bAIs?\b/u.test(text),
 };
 
-it.each(["zh-CN", "en"] as const)("标准 2 合并条（电脑，%s）：3 个 AI 同时待查看合成一条，点它跳到其中一个 AI", async (locale) => {
+it.each(["zh-CN", "en"] as const)("标准 2 合并摘要（电脑，%s）：待查看不上顶部，3 个 AI 等你合成一行摘要，电脑上点它不跳进任何对话", async (locale) => {
   install("desktop");
   const user = userEvent.setup();
   const { feed } = renderBoard("desktop", { locale });
   await waitForBoard();
   feed.push(agentStatusEvent(API_WORKER, "new_reply"));
   feed.push(agentStatusEvent(SCHEDULER, "new_reply"));
+  feed.push(alertTriggeredEvent({ agents: [COVER_ARTIST, API_WORKER, SCHEDULER], severity: "new_reply", unread: { waiting: 0, error: 0, newReply: 3 } }));
+  expect(screen.queryAllByTestId("page-alert-summary"), "待查看不上顶部摘要").toEqual([]);
 
-  const mergedAgents = [COVER_ARTIST, API_WORKER, SCHEDULER];
-  feed.push(alertTriggeredEvent({ agents: mergedAgents, severity: "new_reply", unread: { waiting: 1, error: 1, newReply: 3 } }));
-  const merged = await findPageAlert(MERGED_COUNT[locale], "写着 3 个 AI 的合并");
-  const perAgent = screen.queryAllByTestId("page-alert").filter((el) => el !== merged && mergedAgents.some((a) => el.textContent.includes(a.name)));
-  expect(perAgent, "合成一条，不逐个 AI 各出一条").toEqual([]);
+  const mergedAgents = [COORDINATOR, API_WORKER, SCHEDULER];
+  feed.push(agentStatusEvent(COORDINATOR, "waiting", "answer"));
+  feed.push(agentStatusEvent(API_WORKER, "waiting", "approval"));
+  feed.push(agentStatusEvent(SCHEDULER, "waiting", "answer"));
+  const merged = await findPageSummary(MERGED_COUNT[locale], "写着 3 个 AI 等你的摘要");
+  expect(screen.queryAllByTestId("page-alert-summary"), "永远只有一行摘要").toHaveLength(1);
+  expect(mergedAgents.filter((a) => merged.textContent.includes(a.name)), "多个时不写单个 AI 名字").toEqual([]);
   expectNonBlocking(merged);
   expect(findForbidden(visibleCopyOf(merged)), "合并提醒不出现禁用词").toEqual([]);
   expect(HAN_RE.test(stripNames(visibleCopyOf(merged), ALL_NAMES)), "只有中文界面才有名字以外的中文").toBe(locale === "zh-CN");
 
-  await user.click(within(merged).getByTestId("page-alert-open"));
-  await waitFor(() => {
-    const view = screen.getByTestId("conversation-view").textContent;
-    expect(mergedAgents.some((a) => view.includes(a.name)), "跳到合并条里的某个 AI").toBe(true);
-  });
+  await user.click(within(merged).getByTestId("page-alert-summary-open"));
+  expect(screen.queryByTestId("conversation-view"), "电脑左栏已开，多个时点摘要不跳进具体对话").toBeNull();
 });
 
-it("标准 2 iPhone 390×844 手指点按页面内提醒：tap 跳到对应 AI", async () => {
+it("标准 2 iPhone 390×844 手指点按页面内提醒摘要：只有 1 个 AI 出错时 tap 直接跳到对应 AI", async () => {
   install("iphone_standalone");
   const user = userEvent.setup();
   const { feed } = renderBoard("iphone_standalone");
   await waitForBoard();
 
+  feed.push(agentStatusEvent(STYLIST, "error"));
   feed.push(alertTriggeredEvent({ agents: [STYLIST], severity: "error" }));
-  const alertEl = await findPageAlertWith(STYLIST.name);
+  const alertEl = await findPageSummaryWith(STYLIST.name);
   expect(alertEl.textContent).toMatch(/出错/u);
-  await tap(user, within(alertEl).getByTestId("page-alert-open"));
+  await tap(user, within(alertEl).getByTestId("page-alert-summary-open"));
   await expectAgentSelected(STYLIST, "iphone_standalone");
 });
 

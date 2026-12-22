@@ -1,11 +1,20 @@
 import type { AgentId, AgentSummary, ProjectGroup } from "@orca-board/contract";
 import type { Locale } from "@orca-board/i18n";
-import { useCallback, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement } from "react";
 import type { BoardStore, BoardStoreSnapshot } from "../agents/state/board-store.ts";
 import type { PairingDeviceEnvironment } from "../pairing/exchange/device-environment.ts";
 import type { LocationHistoryLike } from "../pairing/shell/auth.ts";
 import type { BoardApiClientBundle } from "../shared/api/api-client.ts";
 import { PageAlertStack } from "./PageAlertStack.tsx";
+import {
+  EMPTY_DISMISSED_SNAPSHOT,
+  buildPageAlertSummary,
+  collectOtherAttentionItems,
+  createDismissedSnapshot,
+  reconcileDismissedSnapshot,
+  type PageAlertDismissedSnapshot,
+  type PageAlertSummaryModel,
+} from "./page-alert-summary.ts";
 import {
   readInitialAlertNavigationTarget,
   useAlertNavigationEffects,
@@ -16,6 +25,7 @@ export interface UseBoardRuntimeAlertsParams {
   readonly locale: Locale;
   readonly token: string | null;
   readonly snapshot: BoardStoreSnapshot;
+  readonly currentVisibleAgentId: AgentId | null;
   readonly apiBaseUrl: string;
   readonly apiBundle: BoardApiClientBundle;
   readonly boardStore: BoardStore;
@@ -43,28 +53,56 @@ function findAgentById(
   return null;
 }
 
+function usePageAlertSummaryController(
+  isAuthenticated: boolean,
+  projects: readonly ProjectGroup[],
+  currentVisibleAgentId: AgentId | null,
+): {
+  readonly summary: PageAlertSummaryModel | null;
+  readonly dismissSummary: () => void;
+} {
+  const [dismissed, setDismissed] = useState<PageAlertDismissedSnapshot>(EMPTY_DISMISSED_SNAPSHOT);
+  const otherItems = useMemo(
+    () => (isAuthenticated ? collectOtherAttentionItems(projects, currentVisibleAgentId) : []),
+    [currentVisibleAgentId, isAuthenticated, projects],
+  );
+  const effectiveDismissed = isAuthenticated
+    ? reconcileDismissedSnapshot(dismissed, projects, otherItems)
+    : EMPTY_DISMISSED_SNAPSHOT;
+  if (effectiveDismissed !== dismissed) {
+    setDismissed(effectiveDismissed);
+  }
+  const summary = useMemo(
+    () => (isAuthenticated ? buildPageAlertSummary(otherItems, effectiveDismissed) : null),
+    [effectiveDismissed, isAuthenticated, otherItems],
+  );
+  const dismissSummary = useCallback((): void => {
+    setDismissed(createDismissedSnapshot(otherItems));
+  }, [otherItems]);
+  return { summary, dismissSummary };
+}
+
 function renderPageAlertStack(params: {
   readonly isAuthenticated: boolean;
   readonly locale: Locale;
+  readonly summary: PageAlertSummaryModel | null;
   readonly snapshot: BoardStoreSnapshot;
   readonly boardStore: BoardStore;
   readonly pushController: BoardPushController;
   readonly openAgentById: (agentId: AgentId) => void;
+  readonly dismissSummary: () => void;
 }): ReactElement | null {
   if (!params.isAuthenticated) return null;
   return (
     <PageAlertStack
       locale={params.locale}
-      pageAlerts={params.snapshot.pageAlerts}
+      summary={params.summary}
       pushDeliveryAlerts={params.snapshot.pushDeliveryAlerts}
       showEnablePushPrompt={params.pushController.showEnablePushPrompt}
       showDeniedPushHint={params.pushController.showDeniedPushHint}
       canReenableOnThisDevice={params.pushController.canReenableOnThisDevice}
-      onOpenAlertAgent={(agentId, alertId) => {
-        params.boardStore.dismissPageAlert(alertId);
-        params.openAgentById(agentId);
-      }}
-      onDismissPageAlert={(alertId) => { params.boardStore.dismissPageAlert(alertId); }}
+      onOpenAlertAgent={params.openAgentById}
+      onDismissSummary={params.dismissSummary}
       onDismissPushDeliveryAlert={(deviceId) => { params.boardStore.dismissPushDeliveryAlert(deviceId); }}
       onRequestPushPermission={params.pushController.requestPushPermission}
     />
@@ -75,13 +113,18 @@ export function useBoardRuntimeAlerts(
   params: UseBoardRuntimeAlertsParams,
 ): BoardRuntimeAlertsResult {
   const {
-    locale, token, snapshot, apiBaseUrl, apiBundle, boardStore,
+    locale, token, snapshot, currentVisibleAgentId, apiBaseUrl, apiBundle, boardStore,
     deviceEnvironment, locationTarget, onClearMainPage, onSelectAgent, onSelectAgentById,
   } = params;
   const [initialTarget] = useState(() =>
     readInitialAlertNavigationTarget(locationTarget, apiBaseUrl),
   );
   const isAuthenticated = token !== null;
+  const { summary, dismissSummary } = usePageAlertSummaryController(
+    isAuthenticated,
+    snapshot.projects,
+    currentVisibleAgentId,
+  );
 
   const openAgentById = useCallback(
     (agentId: AgentId): void => {
@@ -106,7 +149,7 @@ export function useBoardRuntimeAlerts(
   return {
     hasInitialAlertTarget: initialTarget !== null,
     pageAlertStackNode: renderPageAlertStack({
-      isAuthenticated, locale, snapshot, boardStore, pushController, openAgentById,
+      isAuthenticated, locale, summary, snapshot, boardStore, pushController, openAgentById, dismissSummary,
     }),
   };
 }

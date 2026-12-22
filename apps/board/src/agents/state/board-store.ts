@@ -23,7 +23,6 @@ import {
   patchGroupAgent,
   summarizeProjectGroups,
   type DurableBoardEvent,
-  type PageAlertEntry,
   type VapidRotationNotice,
 } from "./board-store-projection.ts";
 import { DEFAULT_STALL_MINUTES, patchAgentFromActivityEvent } from "./activity-waiting.ts";
@@ -70,7 +69,6 @@ export interface BoardStoreSnapshot {
   readonly unhandledAgentCount: number;
   readonly totalTerminalCount: number;
   readonly questionsSyncTrigger: number;
-  readonly pageAlerts: readonly PageAlertEntry[];
   readonly latestVapidRotation: VapidRotationNotice | null;
   readonly pushDeliveryAlerts: readonly PushDeliveryAlertEvent[];
   readonly stallMinutes: number;
@@ -85,7 +83,6 @@ export interface BoardStore {
   setHostUnreachable(unreachable: boolean): void;
   syncVisibility(isHidden: boolean, localNowMs?: number): void;
   setError(code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null): void;
-  dismissPageAlert(alertId: string): void;
   dismissPushDeliveryAlert(deviceId: DeviceId): void;
   clearAll(): void;
 }
@@ -266,10 +263,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     if (this.snapshot.errorCode === code && this.snapshot.errorDetail === nextDetail) return;
     this.setSnapshot({ ...this.snapshot, errorCode: code, errorDetail: nextDetail });
   }
-  dismissPageAlert(alertId: string): void {
-    const next = this.snapshot.pageAlerts.filter((entry) => entry.id !== alertId);
-    if (next.length !== this.snapshot.pageAlerts.length) this.setSnapshot({ ...this.snapshot, pageAlerts: next });
-  }
+
   dismissPushDeliveryAlert(deviceId: DeviceId): void {
     const next = this.snapshot.pushDeliveryAlerts.filter((entry) => entry.deviceId !== deviceId);
     if (next.length !== this.snapshot.pushDeliveryAlerts.length) this.setSnapshot({ ...this.snapshot, pushDeliveryAlerts: next });

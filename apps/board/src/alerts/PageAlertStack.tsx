@@ -1,25 +1,21 @@
-import type {
-  AgentId,
-  AgentStatus,
-  DeviceId,
-  PushDeliveryAlertEvent,
-  WaitingKind,
-} from "@orca-board/contract";
+import type { AgentId, DeviceId, PushDeliveryAlertEvent } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import type { PageAlertEntry } from "../agents/state/board-store-projection.ts";
-import { formatNonWaitingAgentStatusLabel } from "../agents/state/labels.ts";
+import { useMobileDrawerController } from "../agents/shell/MobileDrawerContext.tsx";
+import { formatAgentDisplayName } from "../agents/state/labels.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
+import { StatusDotIcon } from "../terminals/tree/TerminalTreeParts.tsx";
+import type { PageAlertAttentionStatus, PageAlertSummaryModel } from "./page-alert-summary.ts";
 
 export interface PageAlertStackProps {
   readonly locale: Locale;
-  readonly pageAlerts: readonly PageAlertEntry[];
+  readonly summary: PageAlertSummaryModel | null;
   readonly pushDeliveryAlerts: readonly PushDeliveryAlertEvent[];
   readonly showEnablePushPrompt: boolean;
   readonly showDeniedPushHint: boolean;
   readonly canReenableOnThisDevice: (deviceId: DeviceId) => boolean;
-  readonly onOpenAlertAgent: (agentId: AgentId, alertId: string) => void;
-  readonly onDismissPageAlert: (alertId: string) => void;
+  readonly onOpenAlertAgent: (agentId: AgentId) => void;
+  readonly onDismissSummary: () => void;
   readonly onDismissPushDeliveryAlert: (deviceId: DeviceId) => void;
   readonly onRequestPushPermission: (dismissDeviceId?: DeviceId) => void;
 }
@@ -33,83 +29,149 @@ const PRIMARY_ACTION_BTN_CLASS =
 const DISMISS_ACTION_BTN_CLASS =
   "min-h-9 shrink-0 cursor-pointer rounded-md border border-border-subtle bg-transparent px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 
-function formatAlertStatusLabel(
+function formatSummaryStatusWord(
   locale: Locale,
-  status: AgentStatus,
-  waitingKind: WaitingKind | null,
+  status: PageAlertAttentionStatus,
 ): LocalizedText {
-  if (status === "waiting") {
-    if (waitingKind === "approval") return t(locale, "board.status_waiting_approval");
-    if (waitingKind === "answer") return t(locale, "board.status_waiting_answer");
-    if (waitingKind === "login") return t(locale, "board.status_waiting_login");
-    return t(locale, "board.status_waiting");
-  }
-  return formatNonWaitingAgentStatusLabel(locale, status);
+  return status === "waiting"
+    ? t(locale, "board.status_waiting")
+    : t(locale, "board.status_error");
 }
 
-function formatPageAlertSummary(locale: Locale, entry: PageAlertEntry): LocalizedText {
-  const { event } = entry;
-  const firstItem = event.items[0];
-  if (!event.merged && event.items.length === 1 && firstItem !== undefined) {
-    return t(locale, "board.page_alert_single", {
-      project: firstItem.projectName,
-      agent: firstItem.agentName,
-      status: formatAlertStatusLabel(locale, firstItem.status, firstItem.waitingKind),
-    });
-  }
-  return t(locale, "board.page_alert_merged", {
-    count: event.agentCount,
-    status: formatAlertStatusLabel(locale, event.severity, event.waitingKind),
-  });
+function statusTextToneClass(status: PageAlertAttentionStatus): string {
+  return status === "waiting" ? "text-status-waiting-fg" : "text-status-error-fg";
 }
 
-function resolvePageAlertToneClass(severity: PageAlertEntry["event"]["severity"]): string {
-  if (severity === "error") {
-    return "border-danger-border bg-danger-bg text-danger-fg";
-  }
-  if (severity === "waiting") {
-    return "border-warning-border bg-status-waiting-bg text-status-waiting-fg";
-  }
-  return "border-accent-border bg-accent-bg text-text-primary";
-}
-
-function PageAlertRow(props: {
-  readonly locale: Locale;
-  readonly entry: PageAlertEntry;
-  readonly onOpenAlertAgent: (agentId: AgentId, alertId: string) => void;
-  readonly onDismissPageAlert: (alertId: string) => void;
-}): ReactElement {
-  const { locale, entry } = props;
-  const summary = formatPageAlertSummary(locale, entry);
-  const firstAgentId = entry.event.items[0]?.agentId ?? null;
+function SummaryStatusDots(props: { readonly summary: PageAlertSummaryModel }): ReactElement {
+  const { summary } = props;
+  const showWaiting =
+    summary.kind === "single" ? summary.item.status === "waiting" : summary.waitingCount > 0;
+  const showError =
+    summary.kind === "single" ? summary.item.status === "error" : summary.errorCount > 0;
   return (
-    <div
-      className={mergeClassNames(ALERT_ROW_BASE_CLASS, resolvePageAlertToneClass(entry.event.severity))}
-      role="status"
-      aria-atomic="true"
-      data-testid="page-alert"
-    >
-      <span className="min-w-0 flex-1 font-medium wrap-anywhere">{summary}</span>
-      <div className="flex shrink-0 items-center gap-1.5">
-        {firstAgentId !== null ? (
-          <button
-            type="button"
-            data-testid="page-alert-open"
-            aria-label={t(locale, "board.page_alert_open_aria", { summary })}
-            onClick={() => { props.onOpenAlertAgent(firstAgentId, entry.id); }}
-            className={PRIMARY_ACTION_BTN_CLASS}
-          >
-            {t(locale, "board.page_alert_open")}
-          </button>
-        ) : null}
+    <span className="inline-flex shrink-0 items-center gap-1" aria-hidden="true">
+      {showWaiting ? (
+        <span className="status-dot--waiting inline-flex items-center">
+          <StatusDotIcon kind="waiting" />
+        </span>
+      ) : null}
+      {showError ? (
+        <span className="status-dot--error inline-flex items-center">
+          <StatusDotIcon kind="error" />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function SingleAgentSummaryCopy(props: {
+  readonly locale: Locale;
+  readonly summary: Extract<PageAlertSummaryModel, { readonly kind: "single" }>;
+}): ReactElement {
+  const { locale, summary } = props;
+  const displayName = formatAgentDisplayName(locale, summary.item.agent);
+  const statusWord = formatSummaryStatusWord(locale, summary.item.status);
+  return (
+    <>
+      <span className="min-w-0 shrink truncate font-medium text-text-primary">
+        {t(locale, "board.page_alert_summary_agent", { name: displayName })}
+      </span>
+      <span className={mergeClassNames("shrink-0 whitespace-nowrap font-medium", statusTextToneClass(summary.item.status))}>
+        {statusWord}
+      </span>
+    </>
+  );
+}
+
+function MultipleAgentsSummaryCopy(props: {
+  readonly locale: Locale;
+  readonly summary: Extract<PageAlertSummaryModel, { readonly kind: "multiple" }>;
+}): ReactElement {
+  const { locale, summary } = props;
+  const leadStatus: PageAlertAttentionStatus = summary.waitingCount > 0 ? "waiting" : "error";
+  const leadCount = leadStatus === "waiting" ? summary.waitingCount : summary.errorCount;
+  const hasSecondaryError = summary.waitingCount > 0 && summary.errorCount > 0;
+  return (
+    <span className="min-w-0 truncate font-medium whitespace-nowrap text-text-primary">
+      {t(locale, "board.page_alert_summary_lead", { count: leadCount })}
+      <span className={mergeClassNames("whitespace-nowrap", statusTextToneClass(leadStatus))}>
+        {formatSummaryStatusWord(locale, leadStatus)}
+      </span>
+      {hasSecondaryError ? (
+        <>
+          <span className="whitespace-nowrap text-text-secondary">
+            {t(locale, "board.page_alert_summary_more", { count: summary.errorCount })}
+          </span>
+          <span className="whitespace-nowrap text-status-error-fg">
+            {formatSummaryStatusWord(locale, "error")}
+          </span>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
+function SummaryChevronIcon(): ReactElement {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className="ml-auto size-3.5 shrink-0 text-text-muted">
+      <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function SummaryDismissIcon(): ReactElement {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" className="size-3.5 shrink-0">
+      <path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function PageAlertSummaryRow(props: {
+  readonly locale: Locale;
+  readonly summary: PageAlertSummaryModel;
+  readonly onOpenAlertAgent: (agentId: AgentId) => void;
+  readonly onDismissSummary: () => void;
+}): ReactElement {
+  const { locale, summary } = props;
+  const mobileDrawer = useMobileDrawerController();
+  const handleOpen = (): void => {
+    if (summary.kind === "single") {
+      props.onOpenAlertAgent(summary.item.agentId);
+      return;
+    }
+    mobileDrawer?.onOpenDrawer();
+  };
+  return (
+    <div className="flex w-full min-w-0 px-1.5 py-1 lg:px-4">
+      <div
+        role="status"
+        aria-atomic="true"
+        data-testid="page-alert-summary"
+        className="flex min-h-8 w-full max-w-full min-w-0 items-center rounded-md border border-solid border-border-subtle bg-bg-surface text-caption leading-tight text-text-primary"
+      >
         <button
           type="button"
-          data-testid="page-alert-dismiss"
-          aria-label={t(locale, "board.page_alert_dismiss_aria")}
-          onClick={() => { props.onDismissPageAlert(entry.id); }}
-          className={DISMISS_ACTION_BTN_CLASS}
+          data-testid="page-alert-summary-open"
+          onClick={handleOpen}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-l-md border-0 bg-transparent py-1.5 pr-1.5 pl-2 text-left font-sans text-caption leading-tight text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
         >
-          {t(locale, "board.page_alert_dismiss")}
+          <SummaryStatusDots summary={summary} />
+          {summary.kind === "single" ? (
+            <SingleAgentSummaryCopy locale={locale} summary={summary} />
+          ) : (
+            <MultipleAgentsSummaryCopy locale={locale} summary={summary} />
+          )}
+          <SummaryChevronIcon />
+        </button>
+        <button
+          type="button"
+          data-testid="page-alert-summary-dismiss"
+          aria-label={t(locale, "board.page_alert_dismiss_aria")}
+          onClick={props.onDismissSummary}
+          className="mr-0.5 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        >
+          <SummaryDismissIcon />
         </button>
       </div>
     </div>
@@ -200,7 +262,7 @@ export function PageAlertStack(props: PageAlertStackProps): ReactElement | null 
   );
   const showEnableBar = props.showEnablePushPrompt && !hasCurrentDeviceDeliveryAlert;
   const hasAny =
-    props.pageAlerts.length > 0 ||
+    props.summary !== null ||
     props.pushDeliveryAlerts.length > 0 ||
     showEnableBar ||
     props.showDeniedPushHint;
@@ -229,15 +291,14 @@ export function PageAlertStack(props: PageAlertStackProps): ReactElement | null 
         />
       ) : null}
       {props.showDeniedPushHint ? <PushDeniedHintRow locale={props.locale} /> : null}
-      {props.pageAlerts.map((entry) => (
-        <PageAlertRow
-          key={entry.id}
+      {props.summary !== null ? (
+        <PageAlertSummaryRow
           locale={props.locale}
-          entry={entry}
+          summary={props.summary}
           onOpenAlertAgent={props.onOpenAlertAgent}
-          onDismissPageAlert={props.onDismissPageAlert}
+          onDismissSummary={props.onDismissSummary}
         />
-      ))}
+      ) : null}
     </div>
   );
 }
