@@ -83,3 +83,59 @@ it("renders self-reported badge, reset window label, expired muted state, and up
     vi.useRealTimers();
   }
 });
+
+it("renders agy reported contextUsage percentages, 70%/90% color classes, ratio, and third-party quota without unreported fallback (#1171)", () => {
+  for (const [desktop, usedTokens, usedPct, pctText, ratioText, ringClass] of [
+    [true, 450_000, 45, "45%", "450k / 1M", "text-text-primary"],
+    [false, 750_000, 75, "75%", "750k / 1M", "text-status-waiting-fg"],
+    [false, 930_000, 93, "93%", "930k / 1M", "text-danger-fg"],
+  ] as const) {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: desktop ? 1280 : 390 });
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (query: string) => ({
+        matches: query.includes("1024") ? desktop : false, media: query, onchange: null,
+        addListener: () => undefined, removeListener: () => undefined,
+        addEventListener: () => undefined, removeEventListener: () => undefined, dispatchEvent: () => false,
+      }),
+    });
+    render(
+      <ConversationHeaderBar
+        locale="zh-CN"
+        agent={AgentSummarySchema.parse({
+          id: "m1:g1", terminalId: "m1:g1", machineCode: "m1", machineLabel: null,
+          projectId: "repo:1111111111111111", name: "agy-opus-worker", parentTerminalId: null,
+          roleLabel: "worker", groupLabel: null, provider: "agy", status: "working",
+          waitingKind: null, statusSince: "2026-12-19T07:55:00.000Z", activity: null, turnSeq: 1,
+        })}
+        telemetry={ConversationTelemetrySchema.parse({
+          modelId: "claude-opus-5-5-high", modelShortName: "Opus 5.5", modelFullName: "Claude Opus 5.5",
+          effort: "high", contextUsage: { usedTokens, maxTokens: 1_000_000, usedPct },
+        })}
+        quota={GetAgentQuotaOutputSchema.parse({
+          agentId: "m1:g1", provider: "agy", status: "matched", unavailableReason: null,
+          accountId: "7", slotNumber: 7, shortName: "agy-pro-07", poolKey: "third_party",
+          fiveHour: { status: "measured", usedPct: 37, resetsAt: "2026-12-19T10:00:00.000Z" },
+          sevenDay: { status: "measured", usedPct: 64, resetsAt: "2026-12-22T08:00:00.000Z" },
+          hasHighUsage: false, dataUpdatedAt: "2026-12-19T08:00:00.000Z",
+          stale: false, fetchedAt: "2026-12-19T08:00:00.000Z",
+        })}
+        referenceNowMs={REF_NOW_MS}
+        manualTerminalMode={false}
+        onToggleSessions={() => undefined}
+        onToggleTerminalMode={() => undefined}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: new RegExp(`上下文用量 ${pctText}`, "u") });
+    expect(screen.getByText(pctText).classList.contains(ringClass)).toBe(true);
+    fireEvent.click(trigger);
+    const sheet = screen.getByRole("dialog", { name: "模型与用量" });
+    expect(sheet.textContent).toContain("Claude Opus 5.5");
+    expect(sheet.textContent).toContain(ratioText);
+    expect(sheet.textContent).toContain("37%");
+    expect(sheet.textContent).toContain("64%");
+    expect(sheet.textContent).not.toContain("不报上下文用量");
+    expect(sheet.textContent).not.toContain("—");
+    cleanup();
+  }
+});

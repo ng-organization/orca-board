@@ -1,35 +1,14 @@
+import { ConversationBlockSchema, parseJson, type OutputRefId, type ToolCallStatus } from "@orca-board/contract";
+import { extractAgyOwnerMessageFromStep, isAgyOwnerStep } from "@orca-board/host-runtime";
 import {
-  ConversationBlockSchema,
-  parseJson,
-  type OutputRefId,
-  type ToolCallStatus,
-} from "@orca-board/contract";
-import {
-  extractAgyOwnerMessageFromStep,
-  isAgyOwnerStep,
-} from "@orca-board/host-runtime";
-import {
-  AgyStepSchema,
-  resolveAgyFullOutput,
-  stripAgyUserWrappers,
-  type AgyStep,
+  AgyStepSchema, extractAgyPlannerTelemetry, resolveAgyFullOutput, stripAgyUserWrappers, type AgyStep,
 } from "./agy-full-output.ts";
 import {
-  extractFileEditDiff,
-  extractToolSummary,
-  makeBlockId,
-  normalizeIsoTimestamp,
-  sanitizeRecordTypeToken,
-  truncateConversationText,
-  truncateToolInput,
-  truncateToolOutput,
+  extractFileEditDiff, extractToolSummary, makeBlockId, normalizeIsoTimestamp, sanitizeRecordTypeToken,
+  truncateConversationText, truncateToolInput, truncateToolOutput,
 } from "./block-sanitizer.ts";
 import type {
-  AgyFullField,
-  OutputSourceRef,
-  ParseLineContext,
-  ParsedLineEffect,
-  ProviderConversationReader,
+  AgyFullField, OutputSourceRef, ParseLineContext, ParsedLineEffect, ProviderConversationReader,
 } from "./conversation-types.ts";
 import type { FileSliceReaderPort } from "./local-file-slice-reader.ts";
 import { scrubHomePaths } from "./path-scrubber.ts";
@@ -41,78 +20,49 @@ function hasTruncatedField(step: AgyStep, field: string): boolean {
 }
 
 function registerAgyFullRef(
-  step: AgyStep,
-  field: AgyFullField,
-  ctx: ParseLineContext,
-  toolCallIndex?: number,
+  step: AgyStep, field: AgyFullField, ctx: ParseLineContext, toolCallIndex?: number,
 ): OutputRefId | null {
-  if (ctx.fullFilePath === null || step.step_index === undefined) {
-    return null;
-  }
+  if (ctx.fullFilePath === null || step.step_index === undefined) return null;
   return ctx.registerOutput({
-    kind: "agy_full_line",
-    sessionId: ctx.sessionId,
-    fullFilePath: ctx.fullFilePath,
-    stepIndex: step.step_index,
-    field,
-    ...(toolCallIndex !== undefined ? { toolCallIndex } : {}),
+    kind: "agy_full_line", sessionId: ctx.sessionId, fullFilePath: ctx.fullFilePath,
+    stepIndex: step.step_index, field, ...(toolCallIndex !== undefined ? { toolCallIndex } : {}),
   });
 }
 
 function mapAgyToolStatus(status: string | undefined): ToolCallStatus {
-  if (status === "ERROR" || status === "CANCELED" || status === "INVALID") {
-    return "failed";
-  }
+  if (status === "ERROR" || status === "CANCELED" || status === "INVALID") return "failed";
   return status === "RUNNING" ? "running" : "succeeded";
 }
 
 function buildAgyToolCallEffect(
-  step: AgyStep,
-  tc: NonNullable<AgyStep["tool_calls"]>[number],
-  toolIndex: number,
-  blockIdx: number,
-  timestamp: string | null,
-  ctx: ParseLineContext,
+  step: AgyStep, tc: NonNullable<AgyStep["tool_calls"]>[number], toolIndex: number,
+  blockIdx: number, timestamp: string | null, ctx: ParseLineContext,
 ): ParsedLineEffect {
   const argsObj = tc.args ?? tc.arguments ?? {};
   const argsJson = Object.keys(argsObj).length > 0 ? JSON.stringify(argsObj) : "";
-  const fullRef = hasTruncatedField(step, "tool_calls")
-    ? registerAgyFullRef(step, "tool_input", ctx, toolIndex)
-    : null;
-  const inputTrunc =
-    argsJson.length > 0 || fullRef !== null
-      ? truncateToolInput(argsJson, ctx, fullRef)
-      : null;
+  const fullRef = hasTruncatedField(step, "tool_calls") ? registerAgyFullRef(step, "tool_input", ctx, toolIndex) : null;
+  const inputTrunc = argsJson.length > 0 || fullRef !== null ? truncateToolInput(argsJson, ctx, fullRef) : null;
   const stepTag = step.step_index ?? ctx.byteOffset;
   const toolCallId = (tc.id ?? `agy_${String(stepTag)}_${String(toolIndex)}`).slice(0, 128);
   return {
     kind: "append",
     block: ConversationBlockSchema.parse({
-      kind: "tool_call",
-      id: makeBlockId("ag_tc", ctx.byteOffset, blockIdx),
-      sessionId: ctx.sessionId,
-      timestamp,
-      toolCallId,
-      toolName: tc.name.slice(0, 120),
-      status: "running",
+      kind: "tool_call", id: makeBlockId("ag_tc", ctx.byteOffset, blockIdx), sessionId: ctx.sessionId,
+      timestamp, toolCallId, toolName: tc.name.slice(0, 120), status: "running",
       summary: extractToolSummary(argsObj, ctx.homeDir),
       inputPreview: inputTrunc !== null ? inputTrunc.preview : null,
-      inputTruncated: inputTrunc?.truncated ?? false,
-      inputOutputId: inputTrunc?.outputId ?? null,
+      inputTruncated: inputTrunc?.truncated ?? false, inputOutputId: inputTrunc?.outputId ?? null,
       fileDiff: extractFileEditDiff(tc.name, argsObj, ctx),
-      outputPreview: null,
-      outputTruncated: false,
-      outputTotalBytes: null,
-      outputId: null,
+      outputPreview: null, outputTruncated: false, outputTotalBytes: null, outputId: null,
     }),
   };
 }
 
-function parseAgyPlannerResponse(
+function collectAgyPlannerBlocks(
   step: AgyStep,
   timestamp: string | null,
   ctx: ParseLineContext,
-): readonly ParsedLineEffect[] {
+): ParsedLineEffect[] {
   const effects: ParsedLineEffect[] = [];
 
   if (step.thinking !== undefined && step.thinking.length > 0) {
@@ -160,6 +110,18 @@ function parseAgyPlannerResponse(
       effects.push(buildAgyToolCallEffect(step, tc, i, effects.length, timestamp, ctx));
     }
   }
+  return effects;
+}
+
+function parseAgyPlannerResponse(
+  step: AgyStep,
+  timestamp: string | null,
+  ctx: ParseLineContext,
+): readonly ParsedLineEffect[] {
+  const telemetry = extractAgyPlannerTelemetry(step);
+  const blocks = collectAgyPlannerBlocks(step, timestamp, ctx);
+  const effects =
+    telemetry !== null ? [{ kind: "telemetry" as const, update: telemetry }, ...blocks] : blocks;
   return effects.length > 0 ? effects : [{ kind: "ignore" }];
 }
 

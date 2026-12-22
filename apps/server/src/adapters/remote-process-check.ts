@@ -191,6 +191,39 @@ export function parseRemoteProcessCheckBuffer(raw: Buffer): RemoteProcessCheckRe
   };
 }
 
+export function parsePsPidPpidOutput(stdout: string): ProcessNodeInfo[] {
+  const out: ProcessNodeInfo[] = [];
+  for (const line of stdout.split(/\r?\n/u)) {
+    const parts = line.trim().split(/\s+/u);
+    if (parts.length < 2) continue;
+    const pid = Number.parseInt(parts[0] ?? "", 10);
+    const ppid = Number.parseInt(parts[1] ?? "", 10);
+    if (Number.isSafeInteger(pid) && Number.isSafeInteger(ppid)) {
+      const comm = parts.length >= 3 ? parts.slice(2).join(" ") : undefined;
+      out.push({ pid, ppid, startTimeTicks: null, ...(comm !== undefined ? { comm } : {}) });
+    }
+  }
+  return out;
+}
+
+export function parsePsPidPpidStatCommOutput(stdout: string): ProcessNodeInfo[] {
+  const out: ProcessNodeInfo[] = [];
+  for (const line of stdout.split(/\r?\n/u)) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) continue;
+    const parts = trimmed.split(/\s+/u);
+    if (parts.length < 3) continue;
+    const pid = Number.parseInt(parts[0] ?? "", 10);
+    const ppid = Number.parseInt(parts[1] ?? "", 10);
+    const state = parts[2] ?? "";
+    if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid)) continue;
+    if (state.startsWith("Z") || state.startsWith("X") || state.startsWith("x")) continue;
+    const comm = parts.length >= 4 ? parts.slice(3).join(" ") : undefined;
+    out.push({ pid, ppid, startTimeTicks: null, ...(comm !== undefined ? { comm } : {}) });
+  }
+  return out;
+}
+
 export function createRemoteProcessInspector(params: {
   readonly herdrClient: HerdrClientPort;
   readonly remoteQueue: PerMachineSerialQueue;

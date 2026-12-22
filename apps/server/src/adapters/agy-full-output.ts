@@ -5,7 +5,7 @@ import {
   stripAgyUserWrappers,
 } from "@orca-board/host-runtime";
 import { z } from "zod";
-import type { AgyFullField, OutputSourceRef } from "./conversation-types.ts";
+import type { AgyFullField, OutputSourceRef, RawTelemetryUpdate } from "./conversation-types.ts";
 import {
   DEFAULT_INCREMENTAL_READ_BYTES,
   scanWideLineForward,
@@ -27,6 +27,9 @@ export const AgyStepSchema = z.object({
   source: z.string().optional(),
   status: z.string().optional(),
   created_at: z.unknown().optional(),
+  model: z.unknown().optional(),
+  input_tokens: z.unknown().optional(),
+  cache_read_tokens: z.unknown().optional(),
   content: z.string().optional(),
   thinking: z.string().optional(),
   tool_calls: z.array(AgyToolCallSchema).optional(),
@@ -36,6 +39,23 @@ export const AgyStepSchema = z.object({
 export type AgyStep = z.infer<typeof AgyStepSchema>;
 
 export { stripAgyUserWrappers };
+
+function readNonNegativeTokenCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+export function extractAgyPlannerTelemetry(step: AgyStep): RawTelemetryUpdate | null {
+  const modelId = typeof step.model === "string" ? step.model.trim() : "";
+  const inputTokens = readNonNegativeTokenCount(step.input_tokens);
+  const cacheReadTokens = readNonNegativeTokenCount(step.cache_read_tokens);
+  const usedTokens =
+    inputTokens !== null ? Math.round(inputTokens + (cacheReadTokens ?? 0)) : null;
+  if (modelId.length === 0 && usedTokens === null) return null;
+  return {
+    ...(modelId.length > 0 ? { modelId } : {}),
+    ...(usedTokens !== null ? { usedTokens } : {}),
+  };
+}
 
 function extractAgyFullField(
   step: AgyStep,
