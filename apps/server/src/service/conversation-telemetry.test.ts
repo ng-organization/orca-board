@@ -1,18 +1,23 @@
 import { ConversationSessionIdSchema, OutputRefIdSchema } from "@orca-board/contract";
 import { expect, it } from "vitest";
+import { createAgyConversationReader } from "../adapters/agy-reader.ts";
 import { createClaudeConversationReader } from "../adapters/claude-reader.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import { readBackwardJsonlChunk } from "../adapters/jsonl-cursor-reader.ts";
 import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
+import { agyLongTailAfter, agyPlanner, agyRounds } from "../agy-transcript-1171-test-fixture.ts";
 import {
   applyRawTelemetryUpdate,
   buildConversationTelemetry,
   createRawConversationTelemetry,
   extractArgvFlag,
+  resolveSessionPageTelemetry,
   scanBackwardForMissingClaudeTelemetry,
 } from "./conversation-telemetry.ts";
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
 
 const READER = createClaudeConversationReader();
+const AGY_READER = createAgyConversationReader();
 const SESSION_ID = ConversationSessionIdSchema.parse("sess-boundary-1");
 
 function makeTerminal(overrides: Partial<HerdrTerminal> = {}): HerdrTerminal {
@@ -37,9 +42,9 @@ function makeSliceReaderFromContent(expectedPath: string, content: string): File
   };
 }
 
-function parseTelemetryLine(rawLine: Record<string, unknown>) {
+function parseTelemetryLine(rawLine: Record<string, unknown>, reader = READER) {
   const state = createRawConversationTelemetry();
-  const effects = READER.parseLine(JSON.stringify(rawLine), {
+  const effects = reader.parseLine(JSON.stringify(rawLine), {
     sessionId: SESSION_ID, byteOffset: 0, filePath: "/tmp/s.jsonl", fullFilePath: null,
     registerOutput: () => OutputRefIdSchema.parse("out_test_1"),
   });
@@ -59,6 +64,32 @@ it("extracts perTurnEffort, prefers effort over perTurnEffort, sums partial usag
     type: "assistant", effort: "xhigh", perTurnEffort: "low",
     message: { model: "claude-sonnet-5-5", content: [{ type: "text", text: "ok" }], usage: { output_tokens: 99 } },
   })).toEqual({ modelId: "claude-sonnet-5-5", effort: "xhigh", usedTokens: null });
+});
+
+it("extracts agy PLANNER_RESPONSE tokens (including omitted cache_read_tokens) and scans backward past >256KB tails", async () => {
+  expect(parseTelemetryLine(agyPlanner(1, { model: "claude-opus-5-5-high", input: 5_388, cacheRead: 444_612, output: 560 }, "done"), AGY_READER)).toEqual({
+    modelId: "claude-opus-5-5-high", effort: null, usedTokens: 450_000,
+  });
+  expect(parseTelemetryLine(agyPlanner(2, { input: 930_000, output: 210 }, "no cache field"), AGY_READER)).toEqual({
+    modelId: null, effort: null, usedTokens: 930_000,
+  });
+
+  const records = agyLongTailAfter(
+    agyRounds("claude-opus-5-5-high", [{ input: 4_000, cacheRead: 100_000, output: 300 }], { input: 12_000, cacheRead: 608_000, output: 450 }),
+    90,
+  );
+  const content = `${records.map((r) => JSON.stringify(r)).join("\n")}\n`;
+  const fileReader = makeSliceReaderFromContent("/tmp/agy-big.jsonl", content);
+  const tailChunk = await readBackwardJsonlChunk(fileReader, "/tmp/agy-big.jsonl", null, 256 * 1024);
+  expect(tailChunk.chunkStartOffset).toBeGreaterThan(0);
+  const resolved = await resolveSessionPageTelemetry({
+    includeQueue: true, pageExists: true, earliestOffset: tailChunk.chunkStartOffset,
+    pageTelemetry: createRawConversationTelemetry(),
+    terminal: makeTerminal({ labels: { "orca.managed": "1", "orca.model": "claude-opus-5-5-high" }, argv: ["agy"] }),
+    session: { provider: "agy", sessionId: SESSION_ID, filePath: "/tmp/agy-big.jsonl", fullFilePath: null, fileExists: true },
+    fileReader, providerReader: AGY_READER,
+  });
+  expect(resolved.usedTokens).toBe(620_000);
 });
 
 it("falls back to terminal argv/foreground.argv before the first reply and prefers JSONL afterward", () => {

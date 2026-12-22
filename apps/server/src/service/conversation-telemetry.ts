@@ -5,6 +5,7 @@ import {
   parseModelMetadata,
   type AgentProvider,
   type ConversationTelemetry,
+  type ParsedModelMetadata,
   type ReasoningEffort,
 } from "@orca-board/contract";
 import type {
@@ -134,6 +135,24 @@ export function extractTerminalModelId(
   return meta.labelModel ?? meta.argvModel;
 }
 
+function assembleConversationTelemetry(
+  parsed: ParsedModelMetadata,
+  usedTokens: number | null,
+  maxContextTokens: number | null,
+): ConversationTelemetry {
+  const contextUsage =
+    usedTokens !== null && maxContextTokens !== null
+      ? computeContextUsage(usedTokens, maxContextTokens)
+      : null;
+  return {
+    modelId: parsed.modelId,
+    modelShortName: parsed.modelShortName,
+    modelFullName: parsed.modelFullName,
+    effort: parsed.effort,
+    contextUsage,
+  };
+}
+
 function buildClaudeTelemetry(
   term: TerminalTelemetryMeta,
   raw: RawConversationTelemetry,
@@ -152,23 +171,28 @@ function buildClaudeTelemetry(
     windowSource === parsed.modelId
       ? parsed.maxContextTokens
       : parseModelMetadata(windowSource).maxContextTokens;
-  const contextUsage =
-    raw.usedTokens !== null && maxContextTokens !== null
-      ? computeContextUsage(raw.usedTokens, maxContextTokens)
-      : null;
-  return {
-    modelId: parsed.modelId,
-    modelShortName: parsed.modelShortName,
-    modelFullName: parsed.modelFullName,
-    effort: parsed.effort,
-    contextUsage,
-  };
+  return assembleConversationTelemetry(parsed, raw.usedTokens, maxContextTokens);
+}
+
+function buildAgyTelemetry(
+  term: TerminalTelemetryMeta,
+  raw: RawConversationTelemetry,
+): ConversationTelemetry {
+  const modelSource = term.isManaged
+    ? (term.labelModel ?? term.argvModel ?? raw.modelId)
+    : (term.argvModel ?? raw.modelId);
+  const explicitEffort = term.isManaged ? term.labelEffort : term.argvEffort;
+  const parsed = parseModelMetadata(modelSource, explicitEffort);
+  const maxContextTokens =
+    parsed.maxContextTokens ??
+    (raw.modelId !== null ? parseModelMetadata(raw.modelId).maxContextTokens : null);
+  return assembleConversationTelemetry(parsed, raw.usedTokens, maxContextTokens);
 }
 
 /**
  * Combines terminal metadata (`orca.managed`/`orca.model`/`orca.effort` or argv)
  * with session-record telemetry without ever reading terminal screen text or
- * guessing agy context usage or unknown model windows.
+ * guessing unknown model context windows.
  */
 export function buildConversationTelemetry(
   terminal: HerdrTerminal | null,
@@ -176,25 +200,10 @@ export function buildConversationTelemetry(
   raw: RawConversationTelemetry,
 ): ConversationTelemetry {
   const term = extractTerminalTelemetryMeta(terminal);
-  if (provider === "claude_code") {
-    return buildClaudeTelemetry(term, raw);
-  }
-  const modelSource =
-    provider === "agy"
-      ? (term.isManaged ? (term.labelModel ?? term.argvModel) : term.argvModel)
-      : (term.labelModel ?? term.argvModel);
-  const explicitEffort =
-    provider === "agy"
-      ? (term.isManaged ? term.labelEffort : term.argvEffort)
-      : (term.labelEffort ?? term.argvEffort);
-  const parsed = parseModelMetadata(modelSource, explicitEffort);
-  return {
-    modelId: parsed.modelId,
-    modelShortName: parsed.modelShortName,
-    modelFullName: parsed.modelFullName,
-    effort: parsed.effort,
-    contextUsage: null,
-  };
+  if (provider === "claude_code") return buildClaudeTelemetry(term, raw);
+  if (provider === "agy") return buildAgyTelemetry(term, raw);
+  const parsed = parseModelMetadata(term.labelModel ?? term.argvModel, term.labelEffort ?? term.argvEffort);
+  return assembleConversationTelemetry(parsed, null, null);
 }
 
 export function serializeTelemetryKey(telemetry: ConversationTelemetry): string {
@@ -230,8 +239,9 @@ function extractTelemetryFromLines(
 }
 
 /**
- * Scans backward from `startBeforeOffset` until both `modelId` and `usedTokens`
- * are resolved or the beginning of the file (or scan limit) is reached.
+ * Scans backward from `startBeforeOffset` until required telemetry fields
+ * (`usedTokens`, plus `modelId` when `requireModelId` is not `false`) are
+ * resolved or the beginning of the file (or scan limit) is reached.
  */
 export async function scanBackwardForMissingClaudeTelemetry(params: {
   readonly fileReader: FileSliceReaderPort;
@@ -239,31 +249,46 @@ export async function scanBackwardForMissingClaudeTelemetry(params: {
   readonly session: LocatedSession;
   readonly startBeforeOffset: number;
   readonly current: RawConversationTelemetry;
+  readonly requireModelId?: boolean;
 }): Promise<RawConversationTelemetry> {
+  const needModel = params.requireModelId !== false;
   let merged: RawConversationTelemetry = { ...params.current };
   let cursorEnd = params.startBeforeOffset;
   let chunkBytes = TELEMETRY_SCAN_CHUNK_BYTES;
 
   for (let i = 0; i < TELEMETRY_SCAN_MAX_CHUNKS; i += 1) {
-    if (cursorEnd <= 0 || (merged.modelId !== null && merged.usedTokens !== null)) {
-      break;
-    }
-    const chunk = await readBackwardJsonlChunk(
-      params.fileReader,
-      params.session.filePath,
-      cursorEnd,
-      chunkBytes,
-    );
+    const ready = merged.usedTokens !== null && (!needModel || merged.modelId !== null);
+    if (cursorEnd <= 0 || ready) break;
+    const chunk = await readBackwardJsonlChunk(params.fileReader, params.session.filePath, cursorEnd, chunkBytes);
     if (!chunk.exists) break;
-    const chunkTelemetry = extractTelemetryFromLines(
-      chunk.lines,
-      params.providerReader,
-      params.session,
-    );
-    merged = mergeOlderRawTelemetry(merged, chunkTelemetry);
+    merged = mergeOlderRawTelemetry(merged, extractTelemetryFromLines(chunk.lines, params.providerReader, params.session));
     if (chunk.chunkStartOffset >= cursorEnd) break;
     cursorEnd = chunk.chunkStartOffset;
     chunkBytes = Math.min(2 * 1024 * 1024, chunkBytes * 2);
   }
   return merged;
+}
+
+export async function resolveSessionPageTelemetry(params: {
+  readonly includeQueue: boolean;
+  readonly pageExists: boolean;
+  readonly earliestOffset: number;
+  readonly pageTelemetry: RawConversationTelemetry;
+  readonly terminal: HerdrTerminal | null;
+  readonly session: LocatedSession;
+  readonly fileReader: FileSliceReaderPort;
+  readonly providerReader: ProviderConversationReader;
+}): Promise<RawConversationTelemetry> {
+  const supportsRecord = params.session.provider === "claude_code" || params.session.provider === "agy";
+  if (!params.includeQueue || !params.pageExists || !supportsRecord || params.earliestOffset <= 0) {
+    return params.pageTelemetry;
+  }
+  const requireModelId = params.session.provider === "claude_code" || extractTerminalModelId(params.terminal) === null;
+  if (params.pageTelemetry.usedTokens !== null && (!requireModelId || params.pageTelemetry.modelId !== null)) {
+    return params.pageTelemetry;
+  }
+  return scanBackwardForMissingClaudeTelemetry({
+    fileReader: params.fileReader, providerReader: params.providerReader, session: params.session,
+    startBeforeOffset: params.earliestOffset, current: params.pageTelemetry, requireModelId,
+  });
 }

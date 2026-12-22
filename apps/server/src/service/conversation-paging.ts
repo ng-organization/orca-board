@@ -1,42 +1,20 @@
 import {
-  CONVERSATION_DEFAULT_PAGE_LIMIT,
-  type AgentId,
-  type ConversationBlock,
-  type ConversationEvent,
-  type ConversationFallbackReason,
-  type ConversationSessionId,
-  type ConversationTelemetry,
-  type GetConversationInput,
-  type GetConversationOutput,
-  type GetConversationOutputOutput,
-  type Identity,
-  type ListConversationSessionsOutput,
-  type MachineCode,
-  type OutputRefId,
-  type QueuedConversationMessage,
+  CONVERSATION_DEFAULT_PAGE_LIMIT, type AgentId, type ConversationBlock, type ConversationEvent,
+  type ConversationFallbackReason, type ConversationSessionId, type ConversationTelemetry,
+  type GetConversationInput, type GetConversationOutput, type GetConversationOutputOutput, type Identity,
+  type ListConversationSessionsOutput, type MachineCode, type OutputRefId, type QueuedConversationMessage,
 } from "@orca-board/contract";
-import type {
-  LocatedSession,
-  ProviderConversationReader,
-  UnrecognizedRecordSignal,
-} from "../adapters/conversation-types.ts";
+import type { LocatedSession, ProviderConversationReader, UnrecognizedRecordSignal } from "../adapters/conversation-types.ts";
 import { readBackwardJsonlChunk, type JsonlLineSlice } from "../adapters/jsonl-cursor-reader.ts";
 import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import { RemoteMachineExecError } from "../adapters/remote-file-slice-reader.ts";
 import type { StoredConversationSession } from "../adapters/sqlite-store.ts";
 import type { AgentRuntimeTarget } from "./board-service.ts";
 import type { ConversationOutputStore } from "./conversation-output-store.ts";
-import {
-  applyJsonlLinesToState,
-  createBlockStreamState,
-  shouldFallbackToTerminal,
-} from "./conversation-parser.ts";
+import { applyJsonlLinesToState, createBlockStreamState, shouldFallbackToTerminal } from "./conversation-parser.ts";
 import { enrichQueuedMessagesWithOutboundIds } from "./conversation-queue-state.ts";
 import {
-  buildConversationTelemetry,
-  createRawConversationTelemetry,
-  scanBackwardForMissingClaudeTelemetry,
-  type RawConversationTelemetry,
+  buildConversationTelemetry, createRawConversationTelemetry, resolveSessionPageTelemetry, type RawConversationTelemetry,
 } from "./conversation-telemetry.ts";
 import type { CursorSigner } from "./cursor-signer.ts";
 import type { DeliveryMatcher } from "./delivery-matcher.ts";
@@ -253,22 +231,12 @@ function formatBackwardPageResult(params: {
 }
 
 export async function loadSessionConversationPage(params: {
-  readonly input: GetConversationInput;
-  readonly runtime: AgentRuntimeTarget;
-  readonly session: LocatedSession;
-  readonly isCurrent: boolean;
-  readonly fileReader: FileSliceReaderPort;
-  readonly providerReader: ProviderConversationReader;
-  readonly outputStore: ConversationOutputStore;
-  readonly deliveryMatcher?: DeliveryMatcher | null;
-  readonly cursorSigner: CursorSigner;
-  readonly conversationSeq: number;
-  readonly hasPreviousSessions: boolean;
-  readonly nowIso: string;
-  readonly nowMs: number;
-  readonly homeDir?: string;
-  readonly onTitle: (title: string) => void;
-  readonly onUnrecognizedRecord?: (signal: UnrecognizedRecordSignal) => void;
+  readonly input: GetConversationInput; readonly runtime: AgentRuntimeTarget; readonly session: LocatedSession;
+  readonly isCurrent: boolean; readonly fileReader: FileSliceReaderPort; readonly providerReader: ProviderConversationReader;
+  readonly outputStore: ConversationOutputStore; readonly deliveryMatcher?: DeliveryMatcher | null;
+  readonly cursorSigner: CursorSigner; readonly conversationSeq: number; readonly hasPreviousSessions: boolean;
+  readonly nowIso: string; readonly nowMs: number; readonly homeDir?: string;
+  readonly onTitle: (title: string) => void; readonly onUnrecognizedRecord?: (signal: UnrecognizedRecordSignal) => void;
 }): Promise<GetConversationResult> {
   let endByteOffset: number | null = null;
   if (params.input.beforeCursor !== undefined) {
@@ -284,15 +252,10 @@ export async function loadSessionConversationPage(params: {
       outputStore: params.outputStore, deliveryMatcher: includeQueue ? (params.deliveryMatcher ?? null) : null,
       ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}), nowMs: params.nowMs,
     });
-    const needTelemetryBackfill =
-      includeQueue && page.exists && params.session.provider === "claude_code" &&
-      page.earliestOffset > 0 && (page.telemetry.modelId === null || page.telemetry.usedTokens === null);
-    const rawTelemetry = needTelemetryBackfill
-      ? await scanBackwardForMissingClaudeTelemetry({
-          fileReader: params.fileReader, providerReader: params.providerReader,
-          session: params.session, startBeforeOffset: page.earliestOffset, current: page.telemetry,
-        })
-      : page.telemetry;
+    const rawTelemetry = await resolveSessionPageTelemetry({
+      includeQueue, pageExists: page.exists, earliestOffset: page.earliestOffset, pageTelemetry: page.telemetry,
+      terminal: params.runtime.terminal, session: params.session, fileReader: params.fileReader, providerReader: params.providerReader,
+    });
     return formatBackwardPageResult({ ...params, page, rawTelemetry });
   } catch (err: unknown) {
     if (err instanceof RemoteMachineExecError) return toRemoteExecErrorResult(err);

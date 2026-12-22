@@ -1,22 +1,15 @@
 import {
-  runBoundedCommand,
-  toBoundedCommandError,
-  type BoundedCommandResult,
-  type RunBoundedCommandOptions,
+  runBoundedCommand, toBoundedCommandError, type BoundedCommandResult, type RunBoundedCommandOptions,
 } from "./bounded-command.ts";
 import {
-  inspectLinuxLocalProcess,
-  listLinuxProcProcesses,
-  listLinuxSubtreeProcesses,
-  type SubtreeDebugLogger,
+  inspectLinuxLocalProcess, listLinuxProcProcesses, listLinuxSubtreeProcesses, type SubtreeDebugLogger,
 } from "./process-subtree-linux.ts";
 import {
-  parsePosixPsOutput,
-  type LocalProcessStatus,
-  type ProcessNodeInfo,
+  buildProcessIndex, parsePosixPsOutput, parsePsPidPpidOutput, parsePsPidPpidStatCommOutput,
+  type LocalProcessStatus, type ProcessNodeInfo,
 } from "./remote-process-check.ts";
 
-export { inspectLinuxLocalProcess };
+export { inspectLinuxLocalProcess, parsePsPidPpidStatCommOutput };
 export type { SubtreeDebugLogger };
 
 export interface ListProcessesOptions {
@@ -36,15 +29,13 @@ export interface PosixSubtreeDeps {
 const MAX_SUBTREE_NODES = 128;
 const SUBTREE_DEADLINE_MS = 3000;
 const PGREP_CONCURRENCY = 8;
-
 const POSIX_SHELL_NAMES: ReadonlySet<string> = new Set([
   "sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "csh", "tcsh",
 ]);
 
 function normalizeCommBasename(comm: string): string {
   const parts = comm.trim().replaceAll("\\", "/").split("/");
-  const base = parts[parts.length - 1] ?? "";
-  return base.replace(/^-+/u, "").toLowerCase();
+  return (parts[parts.length - 1] ?? "").replace(/^-+/u, "").toLowerCase();
 }
 
 function isPossibleShellComm(comm: string | null): boolean {
@@ -52,13 +43,9 @@ function isPossibleShellComm(comm: string | null): boolean {
 }
 
 export function isBareShellProcessStatus(status: LocalProcessStatus): boolean {
-  if (!status.alive || status.comm === null || !isPossibleShellComm(status.comm)) {
-    return false;
-  }
-  const rest = status.argv.slice(1);
-  for (const arg of rest) {
-    if (/^-[A-Za-z]*c[A-Za-z]*$/u.test(arg) || arg === "/c" || arg === "/C") return false;
-    if (!arg.startsWith("-")) return false;
+  if (!status.alive || status.comm === null || !isPossibleShellComm(status.comm)) return false;
+  for (const arg of status.argv.slice(1)) {
+    if (/^-[A-Za-z]*c[A-Za-z]*$/u.test(arg) || arg === "/c" || arg === "/C" || !arg.startsWith("-")) return false;
   }
   return true;
 }
@@ -96,39 +83,6 @@ export function isLocalPidAlive(pid: number): boolean {
   }
 }
 
-function parsePsPidPpidOutput(stdout: string): ProcessNodeInfo[] {
-  const out: ProcessNodeInfo[] = [];
-  for (const line of stdout.split(/\r?\n/u)) {
-    const parts = line.trim().split(/\s+/u);
-    if (parts.length < 2) continue;
-    const pid = Number.parseInt(parts[0] ?? "", 10);
-    const ppid = Number.parseInt(parts[1] ?? "", 10);
-    if (Number.isSafeInteger(pid) && Number.isSafeInteger(ppid)) {
-      const comm = parts.length >= 3 ? parts.slice(2).join(" ") : undefined;
-      out.push({ pid, ppid, startTimeTicks: null, ...(comm !== undefined ? { comm } : {}) });
-    }
-  }
-  return out;
-}
-
-export function parsePsPidPpidStatCommOutput(stdout: string): ProcessNodeInfo[] {
-  const out: ProcessNodeInfo[] = [];
-  for (const line of stdout.split(/\r?\n/u)) {
-    const trimmed = line.trim();
-    if (trimmed.length === 0) continue;
-    const parts = trimmed.split(/\s+/u);
-    if (parts.length < 3) continue;
-    const pid = Number.parseInt(parts[0] ?? "", 10);
-    const ppid = Number.parseInt(parts[1] ?? "", 10);
-    const state = parts[2] ?? "";
-    if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid)) continue;
-    if (state.startsWith("Z") || state.startsWith("X") || state.startsWith("x")) continue;
-    const comm = parts.length >= 4 ? parts.slice(3).join(" ") : undefined;
-    out.push({ pid, ppid, startTimeTicks: null, ...(comm !== undefined ? { comm } : {}) });
-  }
-  return out;
-}
-
 function parsePgrepChildPids(stdout: string): readonly number[] {
   const out: number[] = [];
   for (const line of stdout.split(/\r?\n/u)) {
@@ -148,9 +102,7 @@ async function listPsAllProcesses(): Promise<readonly ProcessNodeInfo[]> {
 }
 
 async function inspectPosixBatch(
-  pids: readonly number[],
-  timeoutMs: number,
-  runCommand: PosixSubtreeDeps["runCommand"],
+  pids: readonly number[], timeoutMs: number, runCommand: PosixSubtreeDeps["runCommand"],
 ): Promise<readonly ProcessNodeInfo[]> {
   if (pids.length === 0) return [];
   const argv = ["ps", "-o", "pid=,ppid=,stat=,comm=", "-p", pids.join(",")] as const;
@@ -162,24 +114,32 @@ async function inspectPosixBatch(
   return parsePsPidPpidStatCommOutput(res.stdout);
 }
 
-async function listPosixDirectChildren(
-  ppid: number,
-  timeoutMs: number,
-  runCommand: PosixSubtreeDeps["runCommand"],
-): Promise<readonly number[]> {
-  const argv = ["pgrep", "-P", String(ppid)] as const;
-  const res = await runCommand({ argv, timeoutMs: Math.max(1, timeoutMs), maxBufferBytes: 64 * 1024 });
+type PosixPsSnapshot = ReturnType<typeof buildProcessIndex>;
+
+async function loadPosixPsSnapshot(
+  timeoutMs: number, runCommand: PosixSubtreeDeps["runCommand"],
+): Promise<PosixPsSnapshot> {
+  const argv = ["ps", "-eo", "pid=,ppid=,stat=,comm="] as const;
+  const res = await runCommand({ argv, timeoutMs: Math.max(1, timeoutMs), maxBufferBytes: 1024 * 1024 });
   if (!res.ok) {
-    if (res.kind === "non_zero_exit" && res.exitCode === 1) return [];
+    if (res.kind === "non_zero_exit" && res.exitCode === 1) return buildProcessIndex([]);
     throw toBoundedCommandError(argv, res);
   }
-  return parsePgrepChildPids(res.stdout);
+  return buildProcessIndex(parsePsPidPpidStatCommOutput(res.stdout).filter((node) => node.pid > 0));
+}
+
+async function listPosixDirectChildrenViaPgrep(
+  ppid: number, timeoutMs: number, runCommand: PosixSubtreeDeps["runCommand"],
+): Promise<readonly number[] | null> {
+  const argv = ["pgrep", "-P", String(ppid)] as const;
+  const res = await runCommand({ argv, timeoutMs: Math.max(1, timeoutMs), maxBufferBytes: 64 * 1024 });
+  if (!res.ok) return null;
+  const children = parsePgrepChildPids(res.stdout);
+  return children.length > 0 ? children : null;
 }
 
 function appendUnvisitedChildren(
-  childLists: readonly (readonly number[])[],
-  visited: Set<number>,
-  target: number[],
+  childLists: readonly (readonly number[])[], visited: Set<number>, target: number[],
 ): void {
   for (const children of childLists) {
     for (const childPid of children) {
@@ -190,22 +150,55 @@ function appendUnvisitedChildren(
   }
 }
 
-async function collectNextPosixFrontier(params: {
-  readonly parentPids: readonly number[];
+interface PosixSubtreeWalkState {
   readonly visited: Set<number>;
   readonly deadlineAt: number;
   readonly concurrency: number;
   readonly deps: PosixSubtreeDeps;
-}): Promise<readonly number[]> {
+  psSnapshot: PosixPsSnapshot | null;
+}
+
+function readSnapshotChildren(snapshot: PosixPsSnapshot, parentPids: readonly number[]): readonly (readonly number[])[] {
+  return parentPids.map((pid) => (snapshot.childrenByPpid.get(pid) ?? []).map((child) => child.pid));
+}
+
+async function collectChunkChildren(
+  chunk: readonly number[], remainingMs: number, walk: PosixSubtreeWalkState, target: number[],
+): Promise<void> {
+  if (walk.psSnapshot !== null) {
+    appendUnvisitedChildren(readSnapshotChildren(walk.psSnapshot, chunk), walk.visited, target);
+    return;
+  }
+  const pgrepResults = await Promise.all(
+    chunk.map((pid) => listPosixDirectChildrenViaPgrep(pid, remainingMs, walk.deps.runCommand)),
+  );
+  const directHits: (readonly number[])[] = [];
+  const fallbackParents: number[] = [];
+  for (let idx = 0; idx < chunk.length; idx += 1) {
+    const hit = pgrepResults[idx] ?? null;
+    const parentPid = chunk[idx];
+    if (hit !== null) directHits.push(hit);
+    else if (parentPid !== undefined) fallbackParents.push(parentPid);
+  }
+  appendUnvisitedChildren(directHits, walk.visited, target);
+  const fallbackMs = fallbackParents.length > 0 ? walk.deadlineAt - walk.deps.nowMs() : 0;
+  if (fallbackMs <= 0) return;
+  walk.psSnapshot ??= await loadPosixPsSnapshot(fallbackMs, walk.deps.runCommand);
+  appendUnvisitedChildren(readSnapshotChildren(walk.psSnapshot, fallbackParents), walk.visited, target);
+}
+
+async function collectNextPosixFrontier(
+  parentPids: readonly number[], walk: PosixSubtreeWalkState,
+): Promise<readonly number[]> {
   const nextFrontier: number[] = [];
-  for (let i = 0; i < params.parentPids.length; i += params.concurrency) {
-    const remainingMs = params.deadlineAt - params.deps.nowMs();
+  if (walk.psSnapshot !== null) {
+    appendUnvisitedChildren(readSnapshotChildren(walk.psSnapshot, parentPids), walk.visited, nextFrontier);
+    return nextFrontier;
+  }
+  for (let i = 0; i < parentPids.length; i += walk.concurrency) {
+    const remainingMs = walk.deadlineAt - walk.deps.nowMs();
     if (remainingMs <= 0) break;
-    const chunk = params.parentPids.slice(i, i + params.concurrency);
-    const childLists = await Promise.all(
-      chunk.map((pid) => listPosixDirectChildren(pid, remainingMs, params.deps.runCommand)),
-    );
-    appendUnvisitedChildren(childLists, params.visited, nextFrontier);
+    await collectChunkChildren(parentPids.slice(i, i + walk.concurrency), remainingMs, walk, nextFrontier);
   }
   return nextFrontier;
 }
@@ -215,28 +208,33 @@ export async function listPosixSubtreeProcesses(
   deps: PosixSubtreeDeps = { runCommand: runBoundedCommand, nowMs: () => Date.now() },
 ): Promise<readonly ProcessNodeInfo[]> {
   const maxNodes = deps.maxNodes ?? MAX_SUBTREE_NODES;
-  const concurrency = Math.max(1, deps.pgrepConcurrency ?? PGREP_CONCURRENCY);
-  const deadlineAt = deps.nowMs() + (deps.deadlineMs ?? SUBTREE_DEADLINE_MS);
-  const visited = new Set<number>(seeds);
+  const walk: PosixSubtreeWalkState = {
+    visited: new Set<number>(seeds),
+    deadlineAt: deps.nowMs() + (deps.deadlineMs ?? SUBTREE_DEADLINE_MS),
+    concurrency: Math.max(1, deps.pgrepConcurrency ?? PGREP_CONCURRENCY),
+    deps,
+    psSnapshot: null,
+  };
   const ordered: ProcessNodeInfo[] = [];
-  let frontier: readonly number[] = [...visited];
+  let frontier: readonly number[] = [...walk.visited];
   let truncated = false;
 
   while (frontier.length > 0 && ordered.length < maxNodes) {
-    const remainingMs = deadlineAt - deps.nowMs();
+    const remainingMs = walk.deadlineAt - deps.nowMs();
     if (remainingMs <= 0) {
       deps.logger?.debug("process_subtree_deadline_exceeded", { collected: ordered.length, rootPids: seeds });
       break;
     }
-    const nodes = await inspectPosixBatch(frontier, remainingMs, deps.runCommand);
+    const snapshot = walk.psSnapshot;
+    const nodes = snapshot !== null
+      ? frontier.flatMap((pid) => { const found = snapshot.byPid.get(pid); return found !== undefined ? [found] : []; })
+      : await inspectPosixBatch(frontier, remainingMs, deps.runCommand);
     if (nodes.length === 0) break;
     const accepted = nodes.slice(0, maxNodes - ordered.length);
     truncated = truncated || nodes.length > accepted.length;
     ordered.push(...accepted);
     if (ordered.length >= maxNodes) break;
-    frontier = await collectNextPosixFrontier({
-      parentPids: accepted.map((n) => n.pid), visited, deadlineAt, concurrency, deps,
-    });
+    frontier = await collectNextPosixFrontier(accepted.map((n) => n.pid), walk);
   }
   if (truncated || (ordered.length >= maxNodes && frontier.length > 0)) {
     deps.logger?.debug("process_subtree_truncated", { maxNodes, rootPids: seeds, platform: "posix" });
