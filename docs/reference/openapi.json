@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-3f17a35620d41db7",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-3f17a35620d41db7. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-399476eaade5be91",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-399476eaade5be91. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -30354,11 +30354,215 @@
                                                 "unreported"
                                               ],
                                               "type": "string"
+                                            },
+                                            "accountSelection": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "strategy": {
+                                                      "enum": [
+                                                        "quota_and_load",
+                                                        "ordered_first_available"
+                                                      ],
+                                                      "type": "string"
+                                                    },
+                                                    "quotaDataStatus": {
+                                                      "enum": [
+                                                        "ok",
+                                                        "unavailable"
+                                                      ],
+                                                      "type": "string"
+                                                    },
+                                                    "quotaUnavailableReason": {
+                                                      "enum": [
+                                                        "not_configured",
+                                                        "command_not_found",
+                                                        "not_logged_in",
+                                                        "login_expired",
+                                                        "rate_limited",
+                                                        "free_plan",
+                                                        "timeout",
+                                                        "parse_error",
+                                                        "command_failed",
+                                                        "no_data"
+                                                      ],
+                                                      "type": "string"
+                                                    },
+                                                    "selectedAlias": {
+                                                      "anyOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "minLength": 1,
+                                                          "maxLength": 64,
+                                                          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                                                        },
+                                                        {
+                                                          "type": "null"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "borrowedExpiring": {
+                                                      "type": "boolean"
+                                                    },
+                                                    "totalCandidates": {
+                                                      "type": "integer",
+                                                      "minimum": 0,
+                                                      "maximum": 9007199254740991
+                                                    },
+                                                    "skippedByReason": {
+                                                      "type": "object",
+                                                      "propertyNames": {},
+                                                      "additionalProperties": {}
+                                                    },
+                                                    "skippedSample": {
+                                                      "type": "array",
+                                                      "maxItems": 8,
+                                                      "items": {
+                                                        "anyOf": [
+                                                          {},
+                                                          {
+                                                            "type": "null"
+                                                          }
+                                                        ]
+                                                      }
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "strategy",
+                                                    "quotaDataStatus",
+                                                    "selectedAlias",
+                                                    "borrowedExpiring",
+                                                    "totalCandidates",
+                                                    "skippedByReason",
+                                                    "skippedSample"
+                                                  ],
+                                                  "additionalProperties": false
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
                                             }
                                           },
                                           "required": [
                                             "id",
                                             "status"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "recentSelectionFailures": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "role": {
+                                              "type": "string",
+                                              "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                                            },
+                                            "at": {
+                                              "type": "string",
+                                              "format": "date-time"
+                                            },
+                                            "code": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 80
+                                            },
+                                            "message": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 500
+                                            },
+                                            "accountSelection": {
+                                              "type": "object",
+                                              "properties": {
+                                                "strategy": {
+                                                  "enum": [
+                                                    "quota_and_load",
+                                                    "ordered_first_available"
+                                                  ],
+                                                  "type": "string"
+                                                },
+                                                "quotaDataStatus": {
+                                                  "enum": [
+                                                    "ok",
+                                                    "unavailable"
+                                                  ],
+                                                  "type": "string"
+                                                },
+                                                "quotaUnavailableReason": {
+                                                  "enum": [
+                                                    "not_configured",
+                                                    "command_not_found",
+                                                    "not_logged_in",
+                                                    "login_expired",
+                                                    "rate_limited",
+                                                    "free_plan",
+                                                    "timeout",
+                                                    "parse_error",
+                                                    "command_failed",
+                                                    "no_data"
+                                                  ],
+                                                  "type": "string"
+                                                },
+                                                "selectedAlias": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 64,
+                                                      "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                                                    },
+                                                    {
+                                                      "type": "null"
+                                                    }
+                                                  ]
+                                                },
+                                                "borrowedExpiring": {
+                                                  "type": "boolean"
+                                                },
+                                                "totalCandidates": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                "skippedByReason": {
+                                                  "type": "object",
+                                                  "propertyNames": {},
+                                                  "additionalProperties": {}
+                                                },
+                                                "skippedSample": {
+                                                  "type": "array",
+                                                  "maxItems": 8,
+                                                  "items": {
+                                                    "anyOf": [
+                                                      {},
+                                                      {
+                                                        "type": "null"
+                                                      }
+                                                    ]
+                                                  }
+                                                }
+                                              },
+                                              "required": [
+                                                "strategy",
+                                                "quotaDataStatus",
+                                                "selectedAlias",
+                                                "borrowedExpiring",
+                                                "totalCandidates",
+                                                "skippedByReason",
+                                                "skippedSample"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          },
+                                          "required": [
+                                            "role",
+                                            "at",
+                                            "code",
+                                            "message"
                                           ],
                                           "additionalProperties": false
                                         }
@@ -31071,11 +31275,285 @@
                                     "unreported"
                                   ],
                                   "type": "string"
+                                },
+                                "accountSelection": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "strategy": {
+                                          "enum": [
+                                            "quota_and_load",
+                                            "ordered_first_available"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "quotaDataStatus": {
+                                          "enum": [
+                                            "ok",
+                                            "unavailable"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "quotaUnavailableReason": {
+                                          "enum": [
+                                            "not_configured",
+                                            "command_not_found",
+                                            "not_logged_in",
+                                            "login_expired",
+                                            "rate_limited",
+                                            "free_plan",
+                                            "timeout",
+                                            "parse_error",
+                                            "command_failed",
+                                            "no_data"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "selectedAlias": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 64,
+                                              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "borrowedExpiring": {
+                                          "type": "boolean"
+                                        },
+                                        "totalCandidates": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "skippedByReason": {
+                                          "type": "object",
+                                          "propertyNames": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 80
+                                          },
+                                          "additionalProperties": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 9007199254740991
+                                          }
+                                        },
+                                        "skippedSample": {
+                                          "type": "array",
+                                          "maxItems": 8,
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "accountAlias": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 64,
+                                                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                                              },
+                                              "reason": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 80
+                                              },
+                                              "allReasons": {
+                                                "type": "array",
+                                                "minItems": 1,
+                                                "items": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 80
+                                                }
+                                              },
+                                              "liveLoad": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 9007199254740991
+                                              }
+                                            },
+                                            "required": [
+                                              "accountAlias",
+                                              "reason"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "strategy",
+                                        "quotaDataStatus",
+                                        "selectedAlias",
+                                        "borrowedExpiring",
+                                        "totalCandidates",
+                                        "skippedByReason",
+                                        "skippedSample"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
                                 "id",
                                 "status"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "recentSelectionFailures": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "role": {
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "code": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 80
+                                },
+                                "message": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                },
+                                "accountSelection": {
+                                  "type": "object",
+                                  "properties": {
+                                    "strategy": {
+                                      "enum": [
+                                        "quota_and_load",
+                                        "ordered_first_available"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "quotaDataStatus": {
+                                      "enum": [
+                                        "ok",
+                                        "unavailable"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "quotaUnavailableReason": {
+                                      "enum": [
+                                        "not_configured",
+                                        "command_not_found",
+                                        "not_logged_in",
+                                        "login_expired",
+                                        "rate_limited",
+                                        "free_plan",
+                                        "timeout",
+                                        "parse_error",
+                                        "command_failed",
+                                        "no_data"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "selectedAlias": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 64,
+                                          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "borrowedExpiring": {
+                                      "type": "boolean"
+                                    },
+                                    "totalCandidates": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "skippedByReason": {
+                                      "type": "object",
+                                      "propertyNames": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 80
+                                      },
+                                      "additionalProperties": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      }
+                                    },
+                                    "skippedSample": {
+                                      "type": "array",
+                                      "maxItems": 8,
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "accountAlias": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64,
+                                            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                                          },
+                                          "reason": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 80
+                                          },
+                                          "allReasons": {
+                                            "type": "array",
+                                            "minItems": 1,
+                                            "items": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 80
+                                            }
+                                          },
+                                          "liveLoad": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 9007199254740991
+                                          }
+                                        },
+                                        "required": [
+                                          "accountAlias",
+                                          "reason"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "strategy",
+                                    "quotaDataStatus",
+                                    "selectedAlias",
+                                    "borrowedExpiring",
+                                    "totalCandidates",
+                                    "skippedByReason",
+                                    "skippedSample"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "role",
+                                "at",
+                                "code",
+                                "message"
                               ],
                               "additionalProperties": false
                             }
