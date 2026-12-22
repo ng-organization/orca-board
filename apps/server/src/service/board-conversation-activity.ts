@@ -59,10 +59,7 @@ function clampValidTimestampToIso(rawMs: number, nowMs: number): string | null {
 
 function parseIsoTimestampClamped(raw: unknown, nowMs: number): string | null {
   if (typeof raw !== "string" || raw.length === 0) return null;
-  const parsedMs = Date.parse(raw);
-  if (!Number.isFinite(parsedMs) || parsedMs <= 0) return null;
-  if (parsedMs > nowMs + FUTURE_CLOCK_TOLERANCE_MS) return new Date(parsedMs).toISOString();
-  return new Date(Math.min(parsedMs, nowMs)).toISOString();
+  return clampValidTimestampToIso(Date.parse(raw), nowMs);
 }
 
 function tryParseTailTimestampRecord(trimmed: string): z.infer<typeof TailTimestampRecordSchema> | null {
@@ -100,6 +97,15 @@ function findCurrentStoredSession(store: StoragePort, agentId: AgentId): StoredC
   return sessions.find((s) => s.isCurrent) ?? sessions.at(-1);
 }
 
+interface ReadSingleFileActivityParams {
+  readonly agentId: AgentId;
+  readonly cacheKey: string;
+  readonly filePath: string;
+  readonly reader: FileSliceReaderPort;
+  readonly nowMs: number;
+  readonly parseTail: boolean;
+}
+
 export class BoardConversationActivityProbe {
   private readonly store: StoragePort;
   private readonly herdrClient: HerdrClientPort;
@@ -109,6 +115,8 @@ export class BoardConversationActivityProbe {
   private readonly remoteQueue: PerMachineSerialQueue;
   private readonly remoteExecTimeoutSeconds: number;
   private readonly fileCache = new Map<string, CachedFileActivity>();
+  private readonly fileKeysByAgent = new Map<AgentId, Set<string>>();
+  private readonly agentsByFileKey = new Map<string, Set<AgentId>>();
 
   constructor(options: BoardConversationActivityProbeOptions) {
     this.store = options.store;
@@ -120,11 +128,63 @@ export class BoardConversationActivityProbe {
     this.remoteExecTimeoutSeconds = options.remoteExecTimeoutSeconds ?? DEFAULT_REMOTE_EXEC_TIMEOUT_SECONDS;
   }
 
-  delete(agentId: AgentId): void { this.locateCache?.delete(agentId); }
+  delete(agentId: AgentId): void {
+    this.locateCache?.delete(agentId);
+    this.pruneAgentFileKeys(agentId);
+  }
 
   clear(): void {
     this.locateCache?.clear();
     this.fileCache.clear();
+    this.fileKeysByAgent.clear();
+    this.agentsByFileKey.clear();
+  }
+
+  private recordAgentFileKey(agentId: AgentId, cacheKey: string): void {
+    let keys = this.fileKeysByAgent.get(agentId);
+    if (keys === undefined) {
+      keys = new Set();
+      this.fileKeysByAgent.set(agentId, keys);
+    }
+    keys.add(cacheKey);
+    let owners = this.agentsByFileKey.get(cacheKey);
+    if (owners === undefined) {
+      owners = new Set();
+      this.agentsByFileKey.set(cacheKey, owners);
+    }
+    owners.add(agentId);
+  }
+
+  private evictFileCacheKey(cacheKey: string): void {
+    this.fileCache.delete(cacheKey);
+    const owners = this.agentsByFileKey.get(cacheKey);
+    if (owners === undefined) return;
+    this.agentsByFileKey.delete(cacheKey);
+    for (const ownerId of owners) {
+      const keys = this.fileKeysByAgent.get(ownerId);
+      keys?.delete(cacheKey);
+      if (keys?.size === 0) this.fileKeysByAgent.delete(ownerId);
+    }
+  }
+
+  private detachSingleFileKey(agentId: AgentId, cacheKey: string): void {
+    const owners = this.agentsByFileKey.get(cacheKey);
+    owners?.delete(agentId);
+    if (owners === undefined || owners.size === 0) {
+      this.agentsByFileKey.delete(cacheKey);
+      this.fileCache.delete(cacheKey);
+    }
+  }
+
+  private pruneAgentFileKeys(agentId: AgentId, keepKeys?: ReadonlySet<string>): void {
+    const keys = this.fileKeysByAgent.get(agentId);
+    if (keys === undefined) return;
+    for (const cacheKey of [...keys]) {
+      if (keepKeys?.has(cacheKey) === true) continue;
+      keys.delete(cacheKey);
+      this.detachSingleFileKey(agentId, cacheKey);
+    }
+    if (keys.size === 0) this.fileKeysByAgent.delete(agentId);
   }
 
   private getFileReader(machineInfo: ResolvedMachineTarget): FileSliceReaderPort | null {
@@ -157,26 +217,51 @@ export class BoardConversationActivityProbe {
     return null;
   }
 
-  private async readSingleFileActivity(
-    cacheKey: string, filePath: string, reader: FileSliceReaderPort, nowMs: number, parseTail: boolean,
-  ): Promise<string | null> {
-    const stat = await reader.statFile(filePath);
+  private async readSingleFileActivity(params: ReadSingleFileActivityParams): Promise<string | null> {
+    const stat = await params.reader.statFile(params.filePath);
     if (!stat.exists) {
-      this.fileCache.delete(cacheKey);
+      this.evictFileCacheKey(params.cacheKey);
       return null;
     }
     let lastRecordIso: string | null = null;
-    if (parseTail && stat.sizeBytes > 0) {
-      const prev = this.fileCache.get(cacheKey);
+    if (params.parseTail && stat.sizeBytes > 0) {
+      const prev = this.fileCache.get(params.cacheKey);
       if (prev?.inode === stat.inode && prev.sizeBytes === stat.sizeBytes && prev.mtimeMs === stat.mtimeMs) {
         lastRecordIso = prev.lastRecordIso;
       } else {
-        const tail = await reader.readTail(filePath, TAIL_PROBE_BYTES);
-        lastRecordIso = tail.exists ? extractLastRecordTimestampFromTail(tail.bytes.toString("utf8"), nowMs) : null;
-        this.fileCache.set(cacheKey, { inode: stat.inode, sizeBytes: stat.sizeBytes, mtimeMs: stat.mtimeMs, lastRecordIso });
+        const tail = await params.reader.readTail(params.filePath, TAIL_PROBE_BYTES);
+        lastRecordIso = tail.exists ? extractLastRecordTimestampFromTail(tail.bytes.toString("utf8"), params.nowMs) : null;
+        this.fileCache.set(params.cacheKey, {
+          inode: stat.inode, sizeBytes: stat.sizeBytes, mtimeMs: stat.mtimeMs, lastRecordIso,
+        });
       }
+      this.recordAgentFileKey(params.agentId, params.cacheKey);
     }
-    return maxIso([lastRecordIso, clampValidTimestampToIso(stat.mtimeMs, nowMs)]);
+    return maxIso([lastRecordIso, clampValidTimestampToIso(stat.mtimeMs, params.nowMs)]);
+  }
+
+  private async probeSessionFiles(
+    input: ProbeConversationActivityInput,
+    session: LocatedSession,
+    reader: FileSliceReaderPort,
+  ): Promise<string | null> {
+    const primaryKey = `${input.machineInfo.machineCode}\0${session.filePath}`;
+    const primaryIso = await this.readSingleFileActivity({
+      agentId: input.agentId, cacheKey: primaryKey, filePath: session.filePath,
+      reader, nowMs: input.nowMs, parseTail: true,
+    });
+    const keepKeys = new Set<string>([primaryKey]);
+    let fullIso: string | null = null;
+    if (session.fullFilePath !== null) {
+      const fullKey = `${input.machineInfo.machineCode}\0${session.fullFilePath}`;
+      keepKeys.add(fullKey);
+      fullIso = await this.readSingleFileActivity({
+        agentId: input.agentId, cacheKey: fullKey, filePath: session.fullFilePath,
+        reader, nowMs: input.nowMs, parseTail: false,
+      });
+    }
+    this.pruneAgentFileKeys(input.agentId, keepKeys);
+    return maxIso([primaryIso, fullIso]);
   }
 
   async probe(input: ProbeConversationActivityInput): Promise<string | null> {
@@ -190,18 +275,14 @@ export class BoardConversationActivityProbe {
       const storedIso = storedMatchesSession && session !== null
         ? parseIsoTimestampClamped(stored.lastActivityAt, input.nowMs)
         : null;
-      if (session === null) return null;
+      if (session === null) {
+        this.pruneAgentFileKeys(input.agentId);
+        return null;
+      }
       const reader = this.getFileReader(input.machineInfo);
       if (reader === null) return storedIso;
-      const primaryIso = await this.readSingleFileActivity(
-        `${input.machineInfo.machineCode}\0${session.filePath}`, session.filePath, reader, input.nowMs, true,
-      );
-      const fullIso = session.fullFilePath !== null
-        ? await this.readSingleFileActivity(
-            `${input.machineInfo.machineCode}\0${session.fullFilePath}`, session.fullFilePath, reader, input.nowMs, false,
-          )
-        : null;
-      return maxIso([primaryIso, fullIso, storedIso]);
+      const filesIso = await this.probeSessionFiles(input, session, reader);
+      return maxIso([filesIso, storedIso]);
     } catch (err: unknown) {
       this.logger.debug("board_conversation_activity_probe_failed", {
         agentId: input.agentId, error: err instanceof Error ? err.message : String(err),
