@@ -64,7 +64,7 @@ export function ComposerToolbar(props: ComposerToolbarProps): ReactElement {
   const pasteLabel = t(locale, "conversation.composer_paste_aria");
   const attachLabel = t(locale, "conversation.composer_attach_aria");
   return (
-    <div className="flex items-center justify-between gap-2">
+    <div className="flex items-center justify-between gap-2 select-none">
       <div className="flex items-center gap-1">
         <button
           type="button" disabled={disabled} aria-label={pasteLabel} title={pasteLabel}

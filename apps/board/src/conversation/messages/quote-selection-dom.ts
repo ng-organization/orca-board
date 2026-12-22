@@ -5,15 +5,6 @@ export interface QuoteButtonSize { readonly width: number; readonly height: numb
 export interface ViewportBounds { readonly left: number; readonly top: number; readonly width: number; readonly height: number }
 export interface ActiveQuoteState { readonly quote: ComposerQuote; readonly position: QuoteButtonPosition }
 
-export interface SelectionHandlers {
-  readonly onSelectionChange: () => void;
-  readonly onMouseUp: (event: MouseEvent) => void;
-  readonly onOutsideDown: (event: Event) => void;
-  readonly onRelease: (event: Event) => void;
-  readonly onKeyDown: (event: KeyboardEvent) => void;
-  readonly onReposition: () => void;
-}
-
 const COARSE_POINTER_QUERY = "(pointer: coarse)";
 const ASSISTANT_REPLY_SELECTOR = 'article[data-quote-reply="true"]';
 const ASSISTANT_TEXT_CONTENT_SELECTOR = '[data-quote-content="true"]';
@@ -24,14 +15,63 @@ const VIEWPORT_MARGIN_PX = 8;
 const DOCKED_SCROLL_MARGIN_PX = 8;
 const DEFAULT_BUTTON_SIZE: QuoteButtonSize = { width: 76, height: 44 };
 
-function resolveBoundaryElement(node: Node, offset: number, isEnd: boolean): Element | null {
-  if (!(node instanceof Element)) return node.parentElement;
-  const childIndex = isEnd ? offset - 1 : offset;
-  if (childIndex >= 0 && childIndex < node.childNodes.length) {
-    const child = node.childNodes.item(childIndex);
-    if (child instanceof Element) return child;
+function stepSibling(node: Node, backwards: boolean): ChildNode | null {
+  return backwards ? node.previousSibling : node.nextSibling;
+}
+
+function findEdgeTextInSubtree(root: Node, fromEnd: boolean): Text | null {
+  if (root instanceof Text) return root.data.length > 0 ? root : null;
+  for (let child = fromEnd ? root.lastChild : root.firstChild; child !== null; child = stepSibling(child, fromEnd)) {
+    const found = findEdgeTextInSubtree(child, fromEnd);
+    if (found !== null) return found;
   }
-  return node;
+  return null;
+}
+
+function findAdjacentText(origin: Node, scope: Node, backwards: boolean): Text | null {
+  for (let cur: Node | null = origin; cur !== null && cur !== scope; cur = cur.parentNode) {
+    for (let sib = stepSibling(cur, backwards); sib !== null; sib = stepSibling(sib, backwards)) {
+      const found = findEdgeTextInSubtree(sib, backwards);
+      if (found !== null) return found;
+    }
+  }
+  return null;
+}
+
+function resolveStartBoundaryText(node: Node, offset: number, scope: Node): Text | null {
+  if (node instanceof CharacterData) {
+    return node instanceof Text && offset < node.data.length ? node : findAdjacentText(node, scope, false);
+  }
+  const child = offset >= 0 && offset < node.childNodes.length ? node.childNodes.item(offset) : null;
+  if (child !== null) {
+    return findEdgeTextInSubtree(child, false) ?? findAdjacentText(child, scope, false);
+  }
+  return findAdjacentText(node, scope, false);
+}
+
+function resolveEndBoundaryText(node: Node, offset: number, scope: Node): Text | null {
+  if (node instanceof CharacterData) {
+    return node instanceof Text && offset > 0 && node.data.length > 0 ? node : findAdjacentText(node, scope, true);
+  }
+  const idx = Math.min(offset, node.childNodes.length) - 1;
+  const child = idx >= 0 ? node.childNodes.item(idx) : null;
+  if (child !== null) {
+    return findEdgeTextInSubtree(child, true) ?? findAdjacentText(child, scope, true);
+  }
+  return findAdjacentText(node, scope, true);
+}
+
+function resolveRangeBoundaryElements(range: Range): { readonly startEl: Element; readonly endEl: Element } | null {
+  const scope = range.commonAncestorContainer;
+  const startText = resolveStartBoundaryText(range.startContainer, range.startOffset, scope);
+  const endText = resolveEndBoundaryText(range.endContainer, range.endOffset, scope);
+  if (startText === null || endText === null) return null;
+  if (startText !== endText && (startText.compareDocumentPosition(endText) & Node.DOCUMENT_POSITION_FOLLOWING) === 0) {
+    return null;
+  }
+  const startEl = startText.parentElement;
+  const endEl = endText.parentElement;
+  return startEl !== null && endEl !== null ? { startEl, endEl } : null;
 }
 
 export function trimCodeBlankEdgeLines(raw: string): string {
@@ -47,10 +87,10 @@ function findSingleAssistantReplyElements(
   range: Range,
   container: HTMLElement,
 ): { readonly startEl: Element; readonly endEl: Element } | null {
-  const startEl = resolveBoundaryElement(range.startContainer, range.startOffset, false);
-  const endEl = resolveBoundaryElement(range.endContainer, range.endOffset, true);
+  const boundaries = resolveRangeBoundaryElements(range);
+  if (boundaries === null) return null;
+  const { startEl, endEl } = boundaries;
   if (
-    startEl === null || endEl === null ||
     startEl.closest(ASSISTANT_TEXT_CONTENT_SELECTOR) === null ||
     endEl.closest(ASSISTANT_TEXT_CONTENT_SELECTOR) === null
   ) {
@@ -93,7 +133,7 @@ export function getSelectionRect(range: Range): DOMRect {
   return range.getBoundingClientRect();
 }
 
-function getVisualViewport(): VisualViewport | null {
+export function getVisualViewport(): VisualViewport | null {
   const raw: unknown = Reflect.get(window, "visualViewport");
   return raw !== null && typeof raw === "object" ? window.visualViewport : null;
 }
@@ -242,75 +282,4 @@ export function evaluateSelectionQuote(
     buttonSize: readButtonSize(button),
   });
   return position === null ? null : { quote: extracted.quote, position };
-}
-
-export function createSyncScheduler(
-  runSync: () => void,
-  deferWhilePressing: () => boolean,
-): { readonly clear: () => void; readonly schedule: (delayMs: number) => void } {
-  let timerId: ReturnType<typeof setTimeout> | null = null;
-  let dueAt: number | null = null;
-  const clear = (): void => {
-    if (timerId !== null) clearTimeout(timerId);
-    timerId = null;
-    dueAt = null;
-  };
-  const schedule = (delayMs: number): void => {
-    const nextDue = Date.now() + delayMs;
-    if (timerId !== null && dueAt !== null && dueAt <= nextDue) return;
-    clear();
-    dueAt = nextDue;
-    timerId = setTimeout(() => {
-      timerId = null;
-      dueAt = null;
-      if (!deferWhilePressing()) runSync();
-    }, delayMs);
-  };
-  return { clear, schedule };
-}
-
-export function attachSelectionListeners(scroller: HTMLDivElement | null, handlers: SelectionHandlers): () => void {
-  const vv = getVisualViewport();
-  const apply = (on: boolean): void => {
-    const doc = <K extends keyof DocumentEventMap>(type: K, listener: (ev: DocumentEventMap[K]) => void): void => {
-      if (on) document.addEventListener(type, listener);
-      else document.removeEventListener(type, listener);
-    };
-    const method = on ? "addEventListener" : "removeEventListener";
-    const opts = on ? { passive: true } : undefined;
-    doc("selectionchange", handlers.onSelectionChange);
-    doc("mouseup", handlers.onMouseUp);
-    doc("pointerdown", handlers.onOutsideDown);
-    doc("mousedown", handlers.onOutsideDown);
-    doc("pointerup", handlers.onRelease);
-    doc("touchend", handlers.onRelease);
-    doc("pointercancel", handlers.onRelease);
-    doc("touchcancel", handlers.onRelease);
-    doc("keydown", handlers.onKeyDown);
-    window[method]("scroll", handlers.onReposition, opts);
-    window[method]("resize", handlers.onReposition, opts);
-    scroller?.[method]("scroll", handlers.onReposition, opts);
-    vv?.[method]("resize", handlers.onReposition);
-    vv?.[method]("scroll", handlers.onReposition);
-  };
-  apply(true);
-  return () => { apply(false); };
-}
-
-export function attachTouchHoldListeners(
-  onHoldStart: (event: TouchEvent) => void,
-  onHoldRelease: () => void,
-): () => void {
-  const onRelease = (event: TouchEvent): void => {
-    if (event.touches.length === 0) onHoldRelease();
-  };
-  const opts = { passive: true } as const;
-  document.addEventListener("touchstart", onHoldStart, opts);
-  document.addEventListener("touchend", onRelease, opts);
-  document.addEventListener("touchcancel", onRelease, opts);
-  return () => {
-    document.removeEventListener("touchstart", onHoldStart);
-    document.removeEventListener("touchend", onRelease);
-    document.removeEventListener("touchcancel", onRelease);
-  };
 }

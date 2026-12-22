@@ -134,7 +134,7 @@ function ComposerTextareaField(props: ComposerTextareaFieldProps): ReactElement 
       />
       <textarea
         ref={textareaRef} data-testid="composer-textarea" rows={1} value={ctrl.text} disabled={isDisabled}
-        className={mergeClassNames(TEXTAREA_BASE_CLASS, "max-h-(--size-composer-max-height) min-h-(--size-composer-btn) flex-1 overflow-y-hidden placeholder:text-text-muted disabled:cursor-not-allowed disabled:text-text-muted")}
+        className={mergeClassNames(TEXTAREA_BASE_CLASS, "max-h-(--size-composer-max-height) min-h-(--size-composer-btn) flex-1 overflow-y-hidden select-text placeholder:text-text-muted disabled:cursor-not-allowed disabled:text-text-muted")}
         placeholder={placeholderText}
         aria-label={t(locale, "conversation.composer_aria", { name: agentName })}
         {...buildComboboxAriaProps(combobox.isSupported && !isLocked, combobox)}
@@ -207,7 +207,7 @@ function ComposerRightActionButton(props: {
 
 function buildCapsuleClass(isLocked: boolean, isDisconnected: boolean): string {
   return mergeClassNames(
-    "composer-capsule gap-1.5 rounded-composer border px-3 py-2 transition-colors",
+    "composer-capsule gap-1.5 rounded-composer border px-3 py-2 transition-colors select-none",
     isLocked
       ? "border-border-subtle bg-bg-subtle shadow-none"
       : "border-border-strong bg-bg-raised shadow-float focus-within:border-accent-border focus-within:ring-2 focus-within:ring-accent-ring",
