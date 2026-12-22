@@ -18,6 +18,7 @@ const RECENTLY_CLOSED_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const RECENTLY_CLOSED_WINDOW_MS = RECENTLY_CLOSED_DAYS * DAY_MS;
 const CLOSED_SEARCH_BUFFER_DAYS = RECENTLY_CLOSED_DAYS + 1;
+const ORCA_WORK_GROUP_ISSUE_PATTERN = /^wg-([1-9]\d*)-[a-z0-9]{6}$/u;
 const GROUP_ISSUE_SUFFIX_PATTERN = /^.+?-([1-9]\d*)$/u;
 const NEEDS_INFO_LABEL = "needs-info";
 
@@ -157,7 +158,9 @@ export function parseGhOpenPrsByIssue(
 }
 
 export function extractIssueNumberFromGroupLabel(groupLabel: string): number | null {
-  const digits = GROUP_ISSUE_SUFFIX_PATTERN.exec(groupLabel)?.[1];
+  const digits =
+    ORCA_WORK_GROUP_ISSUE_PATTERN.exec(groupLabel)?.[1] ??
+    GROUP_ISSUE_SUFFIX_PATTERN.exec(groupLabel)?.[1];
   if (digits === undefined) return null;
   const parsed = Number.parseInt(digits, 10);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;

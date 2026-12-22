@@ -169,3 +169,84 @@ it("maps gh notFound to ISSUE_NOT_FOUND and propagates gh failure reasons", asyn
     ok: false, code: "GITHUB_UNAVAILABLE", reason: "timeout",
   });
 });
+
+function makeRosterEnrichmentFixture() {
+  const groupId = "wg-42-a1b2c3";
+  const selection = {
+    strategy: "quota_and_load" as const, quotaDataStatus: "ok" as const,
+    selectedAlias: "worker-alpha", borrowedExpiring: true, totalCandidates: 4,
+    skippedByReason: { quota_exhausted: 2, future_custom_reason: 1 },
+    skippedSample: [
+      { accountAlias: "worker-beta", reason: "quota_exhausted" },
+      { accountAlias: "worker-zeta", reason: "future_custom_reason" },
+    ],
+  };
+  const roster = {
+    groupId, projectId: REPO_PROJECT_ID, issueNumber: 42, issueQueue: [], completedIssues: [],
+    leadTerminalId: "m1:t1", configVersion: "a".repeat(64), createdAt: NOW.toISOString(),
+    members: [
+      { terminalId: "m1:t5", address: "t5", role: "worker", deliveredReportSeq: 0, agentId: "m1:t5", accountSelection: selection, stagedDir: "/srv/secret/staged" },
+      { terminalId: "m1:t6", address: "t6", role: "verifier", deliveredReportSeq: 0, agentId: "m1:t6" },
+    ],
+    worktrees: [], scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
+    recentSelectionFailures: [
+      { role: "reviewer", at: NOW.toISOString(), code: "NO_ACCOUNT_AVAILABLE", message: "No usable account for role \"reviewer\"." },
+      { role: "worker", at: NOW.toISOString(), code: "DEVICE_UNAVAILABLE", message: "Failed at /srv/secret/worktree for ops@example.com" },
+    ],
+  };
+  const baseAgent = makeSnapshot().projects[0]?.agents[0];
+  if (baseAgent === undefined) throw new Error("missing base agent fixture");
+  const snapshot: ListAgentsOutput = {
+    serverTime: NOW.toISOString(), latestSeq: 1,
+    projects: [{
+      kind: "remote_repo", id: REPO_PROJECT_ID, machineCode: null, name: "widgets",
+      agents: [
+        { ...baseAgent, id: "m1:t5", terminalId: "m1:t5", groupLabel: groupId, status: "working", waitingKind: null },
+        { ...baseAgent, id: "m1:t6", terminalId: "m1:t6", groupLabel: groupId, status: "idle", waitingKind: null },
+        { ...baseAgent, id: "m1:t7", terminalId: "m1:t7", groupLabel: "hand-42", status: "idle", waitingKind: null },
+        { ...baseAgent, id: "m1:t8", terminalId: "m1:t8", groupLabel: "wg-42-b1c2d3", status: "idle", waitingKind: null },
+      ],
+    }],
+  };
+  return { groupId, selection, roster, snapshot };
+}
+
+it("enriches getIssue workGroups with roster accountSelection and sanitized recentSelectionFailures while degrading cleanly without rosters", async () => {
+  const { groupId, selection, roster, snapshot } = makeRosterEnrichmentFixture();
+  const docs = new Map<string, unknown>([[`owg-${groupId}`, roster]]);
+  const rawIssue = {
+    number: 42, title: "Issue 42", url: "https://github.com/acme/widgets/issues/42",
+    state: "OPEN", labels: [], updatedAt: NOW.toISOString(), closedAt: null, body: "Body", comments: [],
+  };
+  const service = createIssuesService({
+    boardService: { listAgents: () => snapshot },
+    projectResolver: { lookupRemoteRepo: () => Promise.resolve("github.com/acme/widgets") },
+    githubCli: {
+      readJson: (...ghCall) =>
+        ghCall[1][0] === "issue"
+          ? Promise.resolve({ ok: true, data: rawIssue })
+          : Promise.resolve({ ok: true, data: [] }),
+    },
+    herdrClient: {
+      getDoc: ({ name }) => Promise.resolve({ name, value: docs.get(name) ?? null, version: docs.has(name) ? 1 : 0 }),
+    },
+    now: () => NOW,
+  });
+
+  const res = await service.getIssue({ projectId: REPO_PROJECT_ID, number: 42 });
+  expect(res.ok).toBe(true);
+  if (!res.ok) return;
+  const groups = new Map(res.output.workGroups.map((g) => [g.name, g]));
+  expect(groups.get(groupId)?.agents).toEqual([
+    { id: "m1:t5", status: "working", accountSelection: selection },
+    { id: "m1:t6", status: "idle" },
+  ]);
+  expect(groups.get(groupId)?.recentSelectionFailures).toEqual([
+    { role: "reviewer", at: NOW.toISOString(), code: "NO_ACCOUNT_AVAILABLE", message: "No usable account for role \"reviewer\"." },
+    { role: "worker", at: NOW.toISOString(), code: "DEVICE_UNAVAILABLE", message: "Account selection failed (DEVICE_UNAVAILABLE)." },
+  ]);
+  expect(groups.get("hand-42")).toEqual({ name: "hand-42", agents: [{ id: "m1:t7", status: "idle" }] });
+  expect(groups.get("wg-42-b1c2d3")).toEqual({ name: "wg-42-b1c2d3", agents: [{ id: "m1:t8", status: "idle" }] });
+  expect(JSON.stringify(res.output)).not.toContain("/srv/secret");
+  expect(JSON.stringify(res.output)).not.toContain("ops@example.com");
+});

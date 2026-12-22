@@ -1,21 +1,32 @@
 import type {
-  AgentId, AgentSummary, IssueComment, IssueDetail, IssuePullRequest,
-  IssueWorkGroup, IssueWorkGroupAgent, ProjectGroup, ProjectId,
+  AgentId,
+  IssueComment,
+  IssueDetail,
+  IssuePullRequest,
+  ProjectGroup,
+  ProjectId,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useEffect, useId, type ReactElement } from "react";
-import { formatAgentDisplayName } from "../../agents/state/labels.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { SafeMarkdown } from "../../shared/shell/SafeMarkdown.tsx";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
-import { AgentStatusBadge } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { formatCiTextValue } from "../ci/ci-labels.ts";
 import {
-  ISSUES_ACTION_BUTTON_CLASS, formatIssueCommentsHeading, formatIssueNumber,
-  formatIssuePrNumber, formatIssueTimestamp, formatIssuesFailureMessage, formatWorkGroupAgentStatus,
+  ISSUES_ACTION_BUTTON_CLASS,
+  formatIssueCommentsHeading,
+  formatIssueNumber,
+  formatIssuePrNumber,
+  formatIssueTimestamp,
+  formatIssuesFailureMessage,
 } from "./issues-labels.ts";
-import { useIssueDetail, type IssueDetailEntryState, type SelectedIssueTarget } from "./use-issue-detail.ts";
+import { IssueWorkGroupsSection } from "./IssueWorkGroupsSection.tsx";
+import {
+  useIssueDetail,
+  type IssueDetailEntryState,
+  type SelectedIssueTarget,
+} from "./use-issue-detail.ts";
 
 const SECTION_CLASS = "flex w-full max-w-full min-w-0 flex-col gap-2 border-t border-border-subtle pt-4";
 const SECTION_HEADING_CLASS = "m-0 text-caption leading-tight font-semibold text-text-muted";
@@ -28,13 +39,6 @@ function IssueMarkdown(props: { readonly locale: Locale; readonly content: strin
       content={formatCiTextValue(props.locale, props.content)}
     />
   );
-}
-
-function findAgentInProjects(projects: readonly ProjectGroup[], agentId: AgentId): AgentSummary | null {
-  for (const project of projects) {
-    for (const agent of project.agents) if (agent.id === agentId) return agent;
-  }
-  return null;
 }
 
 function findProjectName(projects: readonly ProjectGroup[], projectId: ProjectId): string | null {
@@ -111,58 +115,6 @@ function IssuePullRequestsSection(props: { readonly locale: Locale; readonly pul
           </li>
         ))}
       </ul>
-    </section>
-  );
-}
-
-function IssueWorkGroupAgentRow(props: {
-  readonly locale: Locale; readonly member: IssueWorkGroupAgent; readonly summary: AgentSummary | null; readonly onOpenAgent: (agentId: AgentId) => void;
-}): ReactElement {
-  const { locale, member, summary, onOpenAgent } = props;
-  const displayName = summary !== null ? formatAgentDisplayName(locale, summary) : t(locale, "board.agent_exited_fallback_name");
-  const waitingKind = member.status === "waiting" && summary?.status === "waiting" ? summary.waitingKind : null;
-  const statusLabel = formatWorkGroupAgentStatus(locale, member.status, summary);
-  return (
-    <li className="min-w-0 max-w-full">
-      <button
-        type="button" aria-label={t(locale, "board.open_conversation_aria", { name: displayName })}
-        onClick={() => { onOpenAgent(member.id); }}
-        className="box-border flex w-full max-w-full min-w-0 cursor-pointer appearance-none flex-wrap items-center justify-between gap-2 rounded-lg border-0 bg-transparent px-2 py-1.5 text-left text-agent leading-body text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-      >
-        <span className="min-w-0 flex-1 font-medium wrap-anywhere">{t(locale, "board.agent_name", { name: displayName })}</span>
-        <AgentStatusBadge status={member.status} waitingKind={waitingKind} label={statusLabel} />
-      </button>
-    </li>
-  );
-}
-
-function IssueWorkGroupsSection(props: {
-  readonly locale: Locale; readonly workGroups: readonly IssueWorkGroup[]; readonly projects: readonly ProjectGroup[]; readonly onOpenAgent: (agentId: AgentId) => void;
-}): ReactElement | null {
-  const headingId = useId();
-  if (props.workGroups.length === 0) return null;
-  return (
-    <section aria-labelledby={headingId} className={SECTION_CLASS}>
-      <h3 id={headingId} className={SECTION_HEADING_CLASS}>{t(props.locale, "board.issues_detail_work_groups_heading")}</h3>
-      <div className="flex w-full max-w-full min-w-0 flex-col gap-2">
-        {props.workGroups.map((group) => (
-          <div key={group.name} className="flex w-full max-w-full min-w-0 flex-col gap-1 rounded-xl bg-bg-subtle px-3 py-2">
-            <div className="px-1 py-0.5 font-mono text-caption leading-tight font-semibold wrap-anywhere text-text-secondary">
-              {formatCiTextValue(props.locale, group.name)}
-            </div>
-            {group.agents.length > 0 ? (
-              <ul className="m-0 flex w-full max-w-full min-w-0 list-none flex-col divide-y divide-border-subtle p-0">
-                {group.agents.map((member) => (
-                  <IssueWorkGroupAgentRow
-                    key={member.id} locale={props.locale} member={member}
-                    summary={findAgentInProjects(props.projects, member.id)} onOpenAgent={props.onOpenAgent}
-                  />
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        ))}
-      </div>
     </section>
   );
 }
@@ -266,7 +218,7 @@ export interface IssueDetailViewProps {
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }
 
-/** GitHub issue detail panel rendering Markdown body/comments, linked PRs, and active work groups. */
+/** GitHub issue detail view rendering Markdown body/comments, linked PRs, and active work groups. */
 export function IssueDetailView(props: IssueDetailViewProps): ReactElement {
   useEscapeToClose(props.onClose);
   const { entry, retry } = useIssueDetail({

@@ -68,10 +68,12 @@ function makeSampleProject(): ProjectGroup {
   };
 }
 
-it("extracts trailing positive issue numbers preceded by a hyphen", () => {
+it("extracts issue numbers from orca wg-<issue>-<6hex> labels and trailing numeric suffixes", () => {
   expect(extractIssueNumberFromGroupLabel("x-426")).toBe(426);
   expect(extractIssueNumberFromGroupLabel("lead-orca-board-533")).toBe(533);
   expect(extractIssueNumberFromGroupLabel("wk-4")).toBe(4);
+  expect(extractIssueNumberFromGroupLabel("wg-111-a1b2c3")).toBe(111);
+  expect(extractIssueNumberFromGroupLabel("wg-115500-115500")).toBe(115500);
   expect(extractIssueNumberFromGroupLabel("426")).toBeNull();
   expect(extractIssueNumberFromGroupLabel("-426")).toBeNull();
   expect(extractIssueNumberFromGroupLabel("x-0")).toBeNull();

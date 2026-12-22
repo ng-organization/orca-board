@@ -172,15 +172,11 @@ export function resolveBoardStaticReader(
 }
 
 export function createGithubCiRuntime(params: {
-  readonly boardService: BoardService;
-  readonly projectResolver: ProjectResolverPort;
-  readonly createGithubCliAdapter?: GithubCliAdapterFactory;
-  readonly githubCliTimeoutMs?: number;
-  readonly now?: () => Date;
+  readonly boardService: BoardService; readonly projectResolver: ProjectResolverPort;
+  readonly herdrClient?: Pick<HerdrClientPort, "getDoc">;
+  readonly createGithubCliAdapter?: GithubCliAdapterFactory; readonly githubCliTimeoutMs?: number; readonly now?: () => Date;
 }): {
-  readonly githubCliAdapter: GithubCliAdapter;
-  readonly ciService: CiService;
-  readonly issuesService: IssuesService;
+  readonly githubCliAdapter: GithubCliAdapter; readonly ciService: CiService; readonly issuesService: IssuesService;
 } {
   const factory = params.createGithubCliAdapter ?? createGithubCliAdapter;
   const timeoutMs = resolveGithubCliTimeoutMs(params.githubCliTimeoutMs);
@@ -196,9 +192,8 @@ export function createGithubCiRuntime(params: {
     githubCliAdapter,
   });
   const issuesService = createIssuesService({
-    boardService: params.boardService,
-    projectResolver: params.projectResolver,
-    githubCli: githubCliAdapter,
+    boardService: params.boardService, projectResolver: params.projectResolver, githubCli: githubCliAdapter,
+    ...(params.herdrClient !== undefined ? { herdrClient: params.herdrClient } : {}),
     ...(nowFn !== undefined ? { now: nowFn } : {}),
   });
   return { githubCliAdapter, ciService, issuesService };

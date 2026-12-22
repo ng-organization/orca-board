@@ -2,6 +2,10 @@ import type { ErrorMap } from "@orpc/contract";
 import { z } from "zod";
 import { defineProcedure } from "../api-definition/procedure.ts";
 import {
+  AccountSelectionFailureRecordSchema,
+  AccountSelectionRecordReadSchema,
+} from "../quota/account-selection-record-read.ts";
+import {
   AgentIdSchema,
   IsoTimestampSchema,
   MAX_AGENT_NAME_LENGTH,
@@ -37,12 +41,14 @@ export type IssuePullRequest = z.infer<typeof IssuePullRequestSchema>;
 export const IssueWorkGroupAgentSchema = z.strictObject({
   id: AgentIdSchema,
   status: AgentStatusSchema,
+  accountSelection: AccountSelectionRecordReadSchema.nullable().optional(),
 });
 export type IssueWorkGroupAgent = z.infer<typeof IssueWorkGroupAgentSchema>;
 
 export const IssueWorkGroupSchema = z.strictObject({
   name: z.string().min(1).max(MAX_AGENT_NAME_LENGTH),
   agents: z.array(IssueWorkGroupAgentSchema),
+  recentSelectionFailures: z.array(AccountSelectionFailureRecordSchema).optional(),
 });
 export type IssueWorkGroup = z.infer<typeof IssueWorkGroupSchema>;
 
