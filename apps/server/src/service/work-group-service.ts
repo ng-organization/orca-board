@@ -78,7 +78,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     return {
       herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService, store: this.opts.store,
       configVersion: this.opts.configVersion, pinnedTables: { roles: [...this.roles], aiPrograms: [...this.aiPrograms], workflow: [...this.workflow] },
-      logger: this.opts.logger, nowIso: this.now().toISOString(),
+      logger: this.opts.logger, nowIso: this.now().toISOString(), ...(this.opts.desktopRegistryPath !== undefined ? { desktopRegistryPath: this.opts.desktopRegistryPath } : {}),
     };
   }
 
