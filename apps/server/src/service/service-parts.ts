@@ -90,6 +90,8 @@ export function defineServicePart<Name extends ServicePartName>(part: ServicePar
 type ServicePartServices = Partial<ServicePartRegistry>;
 
 export interface ServicePartsRunner {
+  /** What every part is given. */
+  readonly deps: ServicePartDeps;
   readonly services: Readonly<ServicePartServices>;
   /** Creates every part, starts the existing services, then starts the parts in path order. */
   startAround(startExistingServices: () => Promise<unknown>): Promise<void>;
@@ -209,6 +211,7 @@ export function createServicePartsRunner(sources: ServicePartSources, options?: 
   const services: ServicePartServices = {};
   const created: CreatedPart[] = [];
   return {
+    deps,
     services,
     async startAround(startExistingServices): Promise<void> {
       await createParts(await findServiceParts(options?.servicePartsDir ?? DEFAULT_SERVICE_PARTS_DIR), deps, services, created);
