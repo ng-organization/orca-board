@@ -1,4 +1,5 @@
-# 每次 main 推送、PR 和合并队列（merge_group）在 GitHub 自带测试机上并行跑静态检查、单元测试、集成测试与 6 分片 e2e 测试，并核对装依赖后钩子已自动启用。
+# PR 和合并队列（merge_group）在 GitHub 自带测试机上并行跑静态检查、单元测试、集成测试与 6 分片 e2e 测试，并核对装依赖后钩子已自动启用。
+# 合进主干（push）不再重跑合并队列里刚全绿的同一个提交，只跑 warm-cache，把装依赖和浏览器的缓存存在主干上：别的分支只取得到自己和主干的缓存（#1344）。
 # 汇总 job `check` 不跑检查和测试，只以 if: always() 按事件严格 fail-closed 核对全部上游 job 结果（见下方 #1107 说明），保持主干必过检查名仍为 check。
 # 提速依据（#617）：单 job 实测约 20–24 分钟，其中 Test 单项占约 89%（e2e 累计耗时占测试文件总耗时的 94.7%）。拆分并行与 6 分片后，远端 run 50436207458 实测执行时间：pr-guard 26s、static 2m33s、test-unit 2m09s、test-integration 1m31s、test-e2e（6 分片）3m21s–5m34s、check 4s，关键路径约 6 分钟（排队另计；该次运行含约 5 分钟排队总墙钟 10m57s）。各 job 的 timeout-minutes（pr-guard/check 5 分钟，static/unit/integration 10 分钟，e2e/bug-regression 12 分钟）仅计执行时间、不含排队等待；其中 bug-regression 的 timeout-minutes: 12 为估计值（近期运行暂无 bug 回归触发实测）。
 # PR 额外按 ADR 0012 执行：防改松守卫（普通 PR 禁碰受保护文件与 package.json scripts，并用主干检查配置和 tools/ 审；check-adjustment 单用 PR 新配置审全仓）及 bug 单旧代码失败回归测试验证。
@@ -6,8 +7,8 @@
 # 本地 pnpm run check 与本工作流调用同一批经 tools/run-with-ci-env.ts 注入 CI=true GITHUB_ACTIONS=true 的脚本，请勿为了本地方便去掉环境变量包装（见 Issue #60）。
 # #1107（合并队列提速，见 ADR 0031）：pr-guard 与 bug-regression 的全部步骤本来就只在 pull_request（bug-regression 还要 is_bug 为 true）下执行，
 # 在 merge_group / push 上只跑 4 秒空框架却各排队 4–6 分钟并阻塞后续 9 个测试 job，故改为 job 级 if 直接跳过（0 台机器）；
-# test-unit / test-integration / test-e2e 仍 needs pr-guard，用 always() && !cancelled() 加事件判断：PR 下必须 pr-guard 成功才跑，merge_group / push 下与 static 同时启动；运行被取消（人工或僵尸清理）时不再起新的测试 job。
-# check 事件感知严格核对：static / test-unit / test-integration / test-e2e 任何事件都必须 success；pr-guard 在 PR 必须 success、非 PR 必须 skipped；
+# test-unit / test-integration / test-e2e 仍 needs pr-guard，用 always() && !cancelled() 加事件判断：PR 下必须 pr-guard 成功才跑，merge_group 下与 static 同时启动，push 下跳过；运行被取消（人工或僵尸清理）时不再起新的测试 job。
+# check 事件感知严格核对：static / test-unit / test-integration / test-e2e 在 PR 和 merge_group 必须 success、push 必须 skipped，warm-cache 正好相反；pr-guard 在 PR 必须 success、非 PR 必须 skipped；
 # bug-regression 在 bug PR 必须 success、非 bug PR 与非 PR 必须 skipped；其余结果一律判红。merge_group 的 PR 策略由 merge-group-guard.yml 在主干信任根上执行，不受本次改动影响。
 # concurrency：同一 PR 的新推送取消旧的 pull_request 运行；merge_group 与 push 按各自 ref 加提交号独立成组且绝不取消（组内带 sha，避免同组排队时旧的等待运行被替换）。
 name: ci
@@ -65,6 +66,7 @@ jobs:
             --pr-number "$PR_NUMBER"
 
   static:
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -174,7 +176,7 @@ jobs:
 
   test-unit:
     needs: [pr-guard]
-    if: always() && !cancelled() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
+    if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -217,7 +219,7 @@ jobs:
 
   test-integration:
     needs: [pr-guard]
-    if: always() && !cancelled() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
+    if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -260,7 +262,7 @@ jobs:
 
   test-e2e:
     needs: [pr-guard]
-    if: always() && !cancelled() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
+    if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -378,8 +380,31 @@ jobs:
             --merge-base "$PR_MERGE_BASE_SHA" \
             --head "$PR_HEAD_SHA"
 
+  # 只在合进主干时存缓存，不跑检查和测试。机器、pnpm 缓存参数、浏览器缓存的 path 和 key 必须跟 test-e2e 一字不差，不然别的分支取不到。
+  warm-cache:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Cache Playwright chromium-headless-shell
+        id: playwright_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml', 'tools/testing/headless-browser/install-chromium-headless-shell.sh') }}
+      - name: Install and verify pinned Playwright chromium-headless-shell
+        run: bash tools/testing/headless-browser/install-chromium-headless-shell.sh
+
   check:
-    needs: [pr-guard, static, test-unit, test-integration, test-e2e, bug-regression]
+    needs: [pr-guard, static, test-unit, test-integration, test-e2e, bug-regression, warm-cache]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -398,11 +423,14 @@ jobs:
           if (isPr && process.env.IS_BUG !== "true" && process.env.IS_BUG !== "false") {
             problems.push(`pr-guard output is_bug must be "true" or "false" for pull_request, got "${String(process.env.IS_BUG)}"`);
           }
+          const isPush = process.env.EVENT_NAME === "push";
+          const checksAndTests = isPush ? "skipped" : "success";
           const expected = {
-            static: "success",
-            "test-unit": "success",
-            "test-integration": "success",
-            "test-e2e": "success",
+            "warm-cache": isPush ? "success" : "skipped",
+            static: checksAndTests,
+            "test-unit": checksAndTests,
+            "test-integration": checksAndTests,
+            "test-e2e": checksAndTests,
             "pr-guard": isPr ? "success" : "skipped",
             "bug-regression": isBug ? "success" : "skipped",
           };
