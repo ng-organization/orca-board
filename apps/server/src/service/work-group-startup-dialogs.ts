@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AiProgramEntry, TrustConfirmed } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrListResult, HerdrStatus } from "../adapters/herdr-types.ts";
@@ -45,7 +46,9 @@ export interface StartupDialogParams {
 }
 
 type Look =
-  | { readonly kind: "past" | "waiting"; readonly state: string }
+  | { readonly kind: "past"; readonly state: string }
+  /** `stop` is what it counts as when the time runs out. */
+  | { readonly kind: "waiting"; readonly state: string; readonly stop: StartupStop }
   | { readonly kind: "stopped"; readonly state: string; readonly stop: StartupStop }
   | { readonly kind: "trust"; readonly state: string; readonly choice: TrustDialogChoice | null };
 
@@ -64,15 +67,16 @@ function classifyScreen(params: StartupDialogParams, status: HerdrStatus | null,
   if (dialog?.kind === "trust") return { kind: "trust", state, choice: dialog.choice };
   if (dialog !== null && dialog.kind !== "unrecognized") return { kind: "stopped", state, stop: dialog.kind };
   if (status?.kind === "login" || status?.kind === "permission") return { kind: "stopped", state, stop: status.kind };
-  return dialog !== null || status !== null ? { kind: "stopped", state, stop: "unrecognized" } : { kind: "waiting", state };
+  return dialog !== null || status !== null ? { kind: "stopped", state, stop: "unrecognized" } : { kind: "waiting", state, stop: "no_response" };
 }
 
-async function readScreenLines(params: StartupDialogParams): Promise<readonly string[]> {
+/** Null when the screen could not be read, or not all of it. */
+async function readScreenLines(params: StartupDialogParams): Promise<readonly string[] | null> {
   try {
     const screen = await params.herdrClient.readTerminalScreen?.({ terminal: params.address, lines: SCREEN_LINES });
-    return screen?.text.split("\n") ?? [];
+    return screen?.complete === true ? screen.text.split("\n") : null;
   } catch (err: unknown) {
-    return err instanceof Error ? [] : [];
+    return err instanceof Error ? null : null;
   }
 }
 
@@ -84,35 +88,39 @@ async function listOrNull(params: Pick<StartupDialogParams, "herdrClient">): Pro
   }
 }
 
-/** The state to name in a report: what the program says of itself, "unreported", "exited" or "unknown". */
+/** The state to name in a report: what the program says of itself, "unreported", "exited", "gone" from the list or "unknown". */
 export async function readLaunchedState(params: Pick<StartupDialogParams, "herdrClient" | "address">): Promise<string> {
   const listed = await listOrNull(params);
   const terminal = listed?.terminals.find((item) => item.address === params.address);
-  if (terminal === undefined) return "unknown";
+  if (listed === null) return "unknown";
+  if (terminal === undefined) return "gone";
   if (terminal.state === "finished") return "exited";
   return (terminal.reported ? terminal.status?.state : undefined) ?? "unreported";
 }
 
 async function lookOnce(params: StartupDialogParams, progress: Progress): Promise<Look> {
   const listed = await listOrNull(params);
-  if (listed === null) return { kind: "waiting", state: "unknown" };
+  if (listed === null) return { kind: "waiting", state: "unknown", stop: "no_response" };
   const terminal = listed.terminals.find((item) => item.address === params.address);
   // A remote list may lag behind a fresh terminal once; missing twice means it is gone, which the delivery reports.
   const missedTwice = terminal === undefined && progress.missedLast;
   progress.missedLast = terminal === undefined;
-  if (terminal === undefined) return { kind: missedTwice ? "past" : "waiting", state: "unknown" };
+  if (terminal === undefined) return missedTwice ? { kind: "past", state: "gone" } : { kind: "waiting", state: "unknown", stop: "no_response" };
   if (terminal.state === "finished") return { kind: "past", state: "exited" };
   const status = terminal.reported ? (terminal.status ?? null) : null;
   if (status !== null && status.state !== "blocked") return { kind: "past", state: status.state };
-  return classifyScreen(params, status, await readScreenLines(params));
+  const screenLines = await readScreenLines(params);
+  if (screenLines === null) return { kind: "waiting", state: status?.state ?? "unreported", stop: status !== null ? "screen_unreadable" : "no_response" };
+  return classifyScreen(params, status, screenLines);
 }
 
-async function pressKeys(params: StartupDialogParams, state: string, keys: readonly string[]): Promise<void> {
+async function pressKeys(params: StartupDialogParams, keys: readonly string[]): Promise<boolean> {
   try {
-    if (params.herdrDispatch.sendTerminalKeys === undefined) throw new Error("terminal keys are not supported");
+    if (params.herdrDispatch.sendTerminalKeys === undefined) return false;
     await params.herdrDispatch.sendTerminalKeys({ terminal: params.address, keys });
+    return true;
   } catch (err: unknown) {
-    throw startupStopError("trust_press_failed", params.address, state, err);
+    return err instanceof Error ? false : false;
   }
 }
 
@@ -124,16 +132,20 @@ async function answerTrust(params: StartupDialogParams, { choice, state }: Extra
   }
   const refusal = await judgeTrustDirectory(params.herdrClient, params.place, choice);
   if (refusal !== null) return refusal;
+  // Checking the directories took a while: press only when the very same dialog, cursor included, is still there.
+  const now = await lookOnce(params, progress);
+  if (now.kind !== "trust" || !isDeepStrictEqual(now.choice, choice)) return null;
   const steps = choice.consentOptionIndex - choice.cursorOptionIndex;
   if (steps !== 0) {
     progress.cursorMoves += 1;
     if (progress.cursorMoves > MAX_CURSOR_MOVES) return "trust_no_reaction";
-    await pressKeys(params, state, Array.from({ length: Math.abs(steps) }, () => (steps > 0 ? "down" : "up")));
+    const moved = await pressKeys(params, Array.from({ length: Math.abs(steps) }, () => (steps > 0 ? "down" : "up")));
+    if (!moved) throw startupStopError("trust_press_failed", params.address, state);
     return null;
   }
   // Set before the key goes out: when sending fails it may still have arrived, so it is never pressed again.
   progress.confirmedAtMs = Date.now();
-  await pressKeys(params, state, ["enter"]);
+  if (!(await pressKeys(params, ["enter"]))) throw startupStopError("trust_press_failed", params.address, state);
   progress.confirmed = "directory";
   params.logger.info("work_group_trust_confirmed", { terminal: params.address, notice: "Confirmed the trust dialog of this directory once." });
   return null;
@@ -153,7 +165,7 @@ export async function passStartupDialogs(params: StartupDialogParams): Promise<T
     const stop = seen.kind === "trust" ? await answerTrust(params, seen, progress) : seen.kind === "stopped" ? seen.stop : null;
     if (stop !== null && stop === progress.suspected) throw startupStopError(stop, params.address, seen.state);
     progress.suspected = stop;
-    if (Date.now() + POLL_INTERVAL_MS > deadline) throw startupStopError(stop ?? "no_response", params.address, seen.state);
+    if (Date.now() + POLL_INTERVAL_MS > deadline) throw startupStopError(stop ?? (seen.kind === "waiting" ? seen.stop : "no_response"), params.address, seen.state);
     await new Promise((resolve) => { setTimeout(resolve, POLL_INTERVAL_MS); });
   }
 }

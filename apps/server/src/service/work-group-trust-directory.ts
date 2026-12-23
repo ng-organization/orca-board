@@ -1,6 +1,9 @@
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { StartupStop } from "./work-group-launch-failure.ts";
-import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams } from "./work-group-worktree-helpers.ts";
+import { buildExecParams } from "./work-group-worktree-helpers.ts";
+
+/** Short, so that a slow machine cannot use up the time the program has to get past its dialog. */
+const PATH_TIMEOUT_SECONDS = 10;
 
 /** Where a program was started. */
 export interface LaunchPlace {
@@ -16,7 +19,7 @@ function covers(parent: string, child: string): boolean {
 /** One absolute path answered by a command on that machine; null when it cannot be had for certain. */
 async function askPath(client: Pick<HerdrClientPort, "execOnMachine">, machine: string, argv: readonly string[]): Promise<string | null> {
   try {
-    const res = await client.execOnMachine(buildExecParams(machine, argv, SHORT_GIT_TIMEOUT_SECONDS));
+    const res = await client.execOnMachine(buildExecParams(machine, argv, PATH_TIMEOUT_SECONDS));
     const path = res.stdout.toString("utf8").replace(/\n$/u, "");
     return res.code === 0 && !res.timed_out && path.startsWith("/") && !path.includes("\n") ? path : null;
   } catch (err: unknown) {

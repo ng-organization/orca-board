@@ -23,6 +23,17 @@ interface Setup {
   readonly keysFail?: boolean;
   /** 按了确认框也不走。 */
   readonly stuck?: boolean;
+  /** 核目录每条命令跑完时发生的事。 */
+  readonly whileChecking?: (screen: Screen) => void;
+  /** 每次读屏时发生的事，`reads` 从 1 数。 */
+  readonly onRead?: (screen: Screen, reads: number) => void;
+}
+
+/** 屏上现在的样子，测试可以半路改。 */
+interface Screen {
+  dialog: StartupDialog | null;
+  cursor: number;
+  complete: boolean;
 }
 
 async function run(setup: Setup) {
@@ -30,7 +41,8 @@ async function run(setup: Setup) {
   const address = machine === LOCAL_MACHINE_CODE ? "t9" : `${machine}/t9`;
   const core = new FakeWorkGroupCore("/srv");
   await core.addTerminal(address);
-  let cursor = 0;
+  const screen: Screen = { dialog: setup.dialog ?? null, cursor: 0, complete: true };
+  let reads = 0;
   let open = setup.dialog !== null;
   const keys: string[] = [];
   const execs: RemoteExecParams[] = [];
@@ -44,10 +56,15 @@ async function run(setup: Setup) {
         const status = open ? { state: "blocked" as const } : { state: "idle" as const };
         return { ...listed, terminals: listed.terminals.map((terminal) => ({ ...terminal, reported: true, status })) };
       },
-      readTerminalScreen: () => Promise.resolve({ text: "SCREEN-MARK", complete: true, how: "plain" }),
+      readTerminalScreen: () => {
+        reads += 1;
+        setup.onRead?.(screen, reads);
+        return Promise.resolve({ text: "SCREEN-MARK", complete: screen.complete, how: "plain" });
+      },
       execOnMachine: (params) => {
         execs.push(params);
         const text = params.argv.join(" ");
+        setup.whileChecking?.(screen);
         return Promise.resolve(fakeHcExecResult({ stdout: `${text.endsWith("cd && pwd -P") ? HOME : params.argv.at(-1) ?? ""}\n` }));
       },
     },
@@ -57,16 +74,16 @@ async function run(setup: Setup) {
         keys.push(...params.keys);
         if (keysFail) return Promise.reject(new Error("raw key failure"));
         for (const key of params.keys) {
-          if (key === "down") cursor += 1;
+          if (key === "down") screen.cursor += 1;
           if (key === "enter" && !stuck) open = false;
         }
         return Promise.resolve({ status: "blocked", turn: 0 });
       },
     },
     logger: { ...createNoopLogger(), info: log, warn: log },
-    readStartupDialog: () => setup.dialog ?? {
+    readStartupDialog: () => screen.dialog ?? {
       kind: "trust",
-      choice: { consentOptionIndex: 1, cursorOptionIndex: cursor, shownDirectory: cwd, openedFromDirectory: null, ...setup.choice },
+      choice: { consentOptionIndex: 1, cursorOptionIndex: screen.cursor, shownDirectory: cwd, openedFromDirectory: null, ...setup.choice },
     },
     address, prompt: "go", program: { id: "claude_code", adapter: "builtin:claude_code", statusReporting: "osc7501" },
     place: { cwd, machine },
@@ -122,4 +139,40 @@ for (const [name, setup, wording] of pressedOnce) it(`${name}：确认只按一�
   expect(outcome).not.toContain("raw key failure");
   expect(keys).toEqual(["enter"]);
   expect(sent).toEqual([]);
+});
+
+const other: StartupDialog = { kind: "unrecognized" };
+it.each([0, 1])("核目录那会儿换成了别的框：一个键都不按（光标起先在第 %i 项）", async (start) => {
+  const { outcome, keys } = await run({
+    onRead: (screen, reads) => { if (reads === 1) screen.cursor = start; },
+    whileChecking: (screen) => { screen.dialog = other; },
+  });
+  expect(keys).toEqual([]);
+  expect(outcome).toMatch(/unrecognized/u);
+});
+
+it("核目录那会儿光标挪了：这一眼不按，重看以后按新的位置来", async () => {
+  let moved = false;
+  const { outcome, keys } = await run({
+    onRead: (screen, reads) => { if (reads === 1) screen.cursor = 1; },
+    whileChecking: (screen) => { if (!moved) { moved = true; screen.cursor = 0; } },
+  });
+  expect(keys).toEqual(["down", "enter"]);
+  expect(outcome).toContain("trustConfirmed");
+});
+
+it("读屏没读全：不按，读全了才按", async () => {
+  const seen: number[] = [];
+  const { outcome, keys } = await run({ onRead: (screen, reads) => { screen.complete = reads > 5; seen.push(reads); } });
+  expect(keys).toEqual(["down", "enter"]);
+  expect(outcome).toContain("trustConfirmed");
+  const never = await run({ onRead: (screen) => { screen.complete = false; } });
+  expect(never.keys).toEqual([]);
+  expect(never.outcome).toMatch(/screen could not be read/u);
+});
+
+it("框只画了一半认不出，下一眼就好了：不算停住，照样确认", async () => {
+  const { outcome, keys } = await run({ onRead: (screen, reads) => { screen.dialog = reads === 1 ? other : null; } });
+  expect(keys).toEqual(["down", "enter"]);
+  expect(outcome).toContain("trustConfirmed");
 });
