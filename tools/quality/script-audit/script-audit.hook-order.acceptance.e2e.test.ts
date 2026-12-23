@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { createHooksTestFixture, type HooksTestFixture } from "../../guard/scan/hooks-test-fixture.ts";
 import { writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 
-const GUARD_CALL = "guard scan-git --pre-push --config .gitleaks.toml --private -- origin https://example.invalid/repo.git";
+const PUSH_URL = "https://example.invalid/repo.git";
+const GUARD_CALL = `guard scan-git --pre-push --config .gitleaks.toml --private -- origin ${PUSH_URL}`;
 const FAKE_NODE = `#!/usr/bin/env bash
 if [[ "$1" == *tools/guard-shared.ts ]]; then
   shift
@@ -38,17 +39,14 @@ afterEach(async () => {
 
 async function push(guardExit: number, auditEnd: string): Promise<{ readonly code: number | null; readonly stdout: string; readonly calls: readonly string[] }> {
   const sha = await fx.git(["rev-parse", "HEAD"]);
-  const result = await fx.runPrePush({
-    newSha: sha,
-    oldSha: sha,
-    env: {
-      ...fx.baseEnv,
-      PATH: [join(fx.tempDir, "fake-bin"), fx.toolBinDir].join(delimiter),
-      FAKE_LOG_DIR: logDir,
-      FAKE_GUARD_EXIT: String(guardExit),
-      FAKE_AUDIT_END: auditEnd,
-    },
-  });
+  const env = {
+    ...fx.baseEnv,
+    PATH: [join(fx.tempDir, "fake-bin"), fx.toolBinDir].join(delimiter),
+    FAKE_LOG_DIR: logDir,
+    FAKE_GUARD_EXIT: String(guardExit),
+    FAKE_AUDIT_END: auditEnd,
+  };
+  const result = await fx.runPrePush({ url: PUSH_URL, newSha: sha, oldSha: sha }, env);
   const calls = (await readFile(join(logDir, "calls"), "utf8")).trimEnd().split("\n");
   return { code: result.code, stdout: result.stdout, calls };
 }
