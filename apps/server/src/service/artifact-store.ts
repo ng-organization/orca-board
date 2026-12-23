@@ -7,7 +7,7 @@ import type {
   ArtifactRecord,
   SqliteArtifactRepo,
 } from "../adapters/sqlite/sqlite-artifacts.ts";
-import { ArtifactFiles, isMissingFileError } from "./artifact-files.ts";
+import { ArtifactFiles, fileErrorCode } from "./artifact-files.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -91,7 +91,8 @@ export class ArtifactStore {
       this.files.publish(id);
       return this.record(id, draft, written);
     } catch (err: unknown) {
-      this.files.remove(id);
+      this.discard(id, "staged");
+      this.discard(id, "published");
       throw err;
     } finally {
       this.inUse.delete(reservation);
@@ -110,7 +111,7 @@ export class ArtifactStore {
       // It may have been cleared since the lookup above.
       const cleared = this.options.repo.get(id)?.cleared ?? null;
       if (cleared !== null) return describeCleared(cleared);
-      if (isMissingFileError(err)) return { status: "missing" };
+      if (fileErrorCode(err) === "ENOENT") return { status: "missing" };
       throw err;
     }
   }
@@ -142,9 +143,12 @@ export class ArtifactStore {
     const staged = this.files.listStaged();
     // No record at all, or one that says it is cleared.
     const orphans = published.ids.filter((id) => this.options.repo.get(id)?.cleared !== null);
-    for (const id of [...staged.ids, ...orphans]) {
-      this.files.remove(id);
-      this.options.logger.info("artifact_orphan_removed", { artifactId: id });
+    const leftovers = [
+      ...staged.ids.map((id) => ({ id, side: "staged" as const })),
+      ...orphans.map((id) => ({ id, side: "published" as const })),
+    ];
+    for (const { id, side } of leftovers) {
+      if (this.discard(id, side)) this.options.logger.info("artifact_orphan_removed", { artifactId: id });
     }
     const kept = published.foreign.length + staged.foreign.length;
     if (kept > 0) this.options.logger.warn("artifact_foreign_entries_kept", { count: kept });
@@ -175,7 +179,7 @@ export class ArtifactStore {
       this.clear(result.record.id, stale);
       return this.record(id, draft, written);
     }
-    this.files.remove(id);
+    this.discard(id, "published");
     this.options.logger.info("artifact_already_placed", { artifactId: result.record.id });
     return { record: result.record, alreadyPlaced: true };
   }
@@ -189,8 +193,23 @@ export class ArtifactStore {
 
   private clear(id: string, reason: ArtifactClearReason): boolean {
     if (!this.options.repo.markCleared(id, { at: this.options.now().toISOString(), reason })) return false;
-    this.files.remove(id);
+    this.discard(id, "published");
     this.options.logger.info("artifact_cleared", { artifactId: id, reason });
     return true;
+  }
+
+  /**
+   * Deletes one folder, or logs why it could not: that must neither stop a cleanup (and with it the server's
+   * start) nor replace the error being handled. What stays is picked up by the next start.
+   */
+  private discard(id: string, side: "staged" | "published"): boolean {
+    try {
+      if (side === "staged") this.files.removeStaged(id);
+      else this.files.removePublished(id);
+      return true;
+    } catch (err: unknown) {
+      this.options.logger.warn("artifact_delete_failed", { artifactId: id, code: fileErrorCode(err) });
+      return false;
+    }
   }
 }

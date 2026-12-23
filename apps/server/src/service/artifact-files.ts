@@ -6,7 +6,7 @@ import type { Readable } from "node:stream";
 import { fsyncFileOrDir } from "@orca-board/host-runtime";
 
 const STAGING_DIR_NAME = ".incoming";
-/** The shape of the ids this module's caller generates; nothing else is ever turned into a path or removed. */
+/** The shape of the ids the store generates. A directory scan yields only these; other ids come from the store's records. */
 const ARTIFACT_ID_PATTERN = /^[0-9a-f]{32}$/u;
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -16,9 +16,9 @@ interface WrittenContent {
   readonly sha256: string;
 }
 
-/** Whether an error says the path is not there. */
-export function isMissingFileError(err: unknown): boolean {
-  return err instanceof Error && "code" in err && err.code === "ENOENT";
+/** The system's code for a failed file call; unlike its message, the code never names a path. */
+export function fileErrorCode(err: unknown): string {
+  return err instanceof Error && "code" in err && typeof err.code === "string" ? err.code : "unknown";
 }
 
 /** `chmod` as well as `mode`, so that the process umask has no say. */
@@ -56,7 +56,7 @@ function scanDir(dir: string): { readonly ids: readonly string[]; readonly forei
       (entry.isDirectory() && ARTIFACT_ID_PATTERN.test(entry.name) ? ids : foreign).push(entry.name);
     }
   } catch (err: unknown) {
-    if (!isMissingFileError(err)) throw err;
+    if (fileErrorCode(err) !== "ENOENT") throw err;
   }
   return { ids, foreign };
 }
@@ -92,9 +92,13 @@ export class ArtifactFiles {
     fsyncFileOrDir(this.rootDir, true);
   }
 
-  /** Removes an artifact's folder, staged or published. */
-  remove(id: string): void {
-    for (const dir of [this.stagingDir, this.rootDir]) rmSync(join(dir, id), { recursive: true, force: true });
+  /** Each removes only its own side: the same id under the other one may be a live artifact. */
+  removeStaged(id: string): void {
+    rmSync(join(this.stagingDir, id), { recursive: true, force: true });
+  }
+
+  removePublished(id: string): void {
+    rmSync(join(this.rootDir, id), { recursive: true, force: true });
   }
 
   hasFiles(id: string, count: number): boolean {
