@@ -35,7 +35,7 @@ interface ProbeTestResult {
 }
 
 export interface ProbeRunResult {
-  /** null 表示被超时杀掉。 */
+  /** null 表示被信号杀掉；超时的不会走到这里，result 直接报错。 */
   readonly code: number | null;
   readonly output: string;
   /** 「真的」每被执行一次一行。 */
@@ -258,7 +258,11 @@ function runChildVitest(root: string, env: Readonly<Record<string, string>>): Pr
     child.stderr.on("data", push);
     child.once("error", fail);
     child.once("exit", () => { killGroup(child.pid); });
-    child.once("close", (code) => { done({ code, output }); });
+    child.once("close", (code) => {
+      if (code === null && deadline.aborted) {
+        fail(new Error(`子 vitest 超时：${String(CHILD_TIMEOUT_MS / 1000)} 秒没跑完，被掐断了，不是探针判出来的结论。到那时的输出：\n${output}`));
+      } else done({ code, output });
+    });
   });
 }
 
