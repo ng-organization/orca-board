@@ -18,6 +18,7 @@ import {
 const OVERRIDE_PATH = "/srv/orca/demo/orchestration.toml";
 const DEFAULT_LIMITS = {
   stallMinutes: 20,
+  backgroundWaitMinutes: 60,
   quotaRelaunchGapMinutes: 10,
   newGroupGraceSeconds: 180,
   supervisorIntervalSeconds: 30,
@@ -86,6 +87,15 @@ describe("#1028 标准1：默认值与局部覆写", () => {
   });
 });
 
+describe("#1168 后台命令满多久叫醒上级", () => {
+  it("#1168 本机只覆写 background_wait_minutes 时别的保持默认，上下边界都收", async () => {
+    for (const minutes of [1, 30, 1440]) {
+      const changed = await loadWith([COMMENT, "", "[limits]", `background_wait_minutes = ${String(minutes)}`]);
+      expect(limitsOf(changed)).toEqual({ ...DEFAULT_LIMITS, backgroundWaitMinutes: minutes });
+    }
+  });
+});
+
 describe("#1028 标准2：[main_ahead] 合并与默认过滤规则", () => {
   it("#1028 标准2：[main_ahead.demo] 只写 repo_dir 与 deployed_dir 时补齐 remote、branch、ignorePatterns", async () => {
     const config = await loadWith([COMMENT, "", DEMO_HEADER, DEMO_REPO, DEMO_DEPLOYED]);
@@ -133,6 +143,9 @@ const limitsCase = (label: string, bad: string, path: RegExp): LimitsCase => ({ 
 
 const LIMITS_CASES: readonly LimitsCase[] = [
   limitsCase("写 0（stall_minutes = 0）", "stall_minutes = 0", /^limits\.stall_minutes$/u),
+  limitsCase("写 0（background_wait_minutes = 0）", "background_wait_minutes = 0", /^limits\.background_wait_minutes$/u),
+  limitsCase("写小数（background_wait_minutes = 1.5）", "background_wait_minutes = 1.5", /^limits\.background_wait_minutes$/u),
+  limitsCase("超上限（background_wait_minutes = 1441）", "background_wait_minutes = 1441", /^limits\.background_wait_minutes$/u),
   limitsCase("写负数（new_group_grace_seconds = -1）", "new_group_grace_seconds = -1", /^limits\.new_group_grace_seconds$/u),
   limitsCase("写小数（quota_relaunch_gap_minutes = 1.5）", "quota_relaunch_gap_minutes = 1.5", /^limits\.quota_relaunch_gap_minutes$/u),
   limitsCase("超上限（stall_minutes = 2000）", "stall_minutes = 2000", /^limits\.stall_minutes$/u),

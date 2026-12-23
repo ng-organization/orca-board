@@ -290,6 +290,8 @@ github_retry_backoff_seconds = 10
 
 [limits]
 stall_minutes = 20
+# A background command still running, but without any new output for this long: wake the parent.
+background_wait_minutes = 60
 quota_relaunch_gap_minutes = 10
 new_group_grace_seconds = 180
 supervisor_interval_seconds = 30

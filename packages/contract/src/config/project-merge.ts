@@ -162,6 +162,7 @@ export function inferProjectMergeMethod(
 
 export const DEFAULT_ORCHESTRATION_LIMITS = {
   stallMinutes: 20,
+  backgroundWaitMinutes: 60,
   quotaRelaunchGapMinutes: 10,
   newGroupGraceSeconds: 180,
   supervisorIntervalSeconds: 30,
@@ -171,6 +172,8 @@ export const DEFAULT_ORCHESTRATION_LIMITS = {
 
 export const OrchestrationLimitsSchema = z.strictObject({
   stallMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.stallMinutes),
+  /** How long a running background command may go without new output before the parent is woken. */
+  backgroundWaitMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.backgroundWaitMinutes),
   quotaRelaunchGapMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.quotaRelaunchGapMinutes),
   newGroupGraceSeconds: z.number().int().min(0).max(3600).default(DEFAULT_ORCHESTRATION_LIMITS.newGroupGraceSeconds),
   supervisorIntervalSeconds: z.number().int().min(1).max(600).default(DEFAULT_ORCHESTRATION_LIMITS.supervisorIntervalSeconds),
