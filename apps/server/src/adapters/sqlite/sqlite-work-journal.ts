@@ -21,7 +21,7 @@ export interface JournalQuery {
   readonly issue?: number | undefined;
   readonly groupIds?: readonly string[] | undefined;
   readonly kinds?: readonly JournalEntryKind[] | undefined;
-  /** Both ends included. Entries without a known time never match. */
+  /** Both ends included. Compares the recording time of entries whose own time is unknown, as the order does. */
   readonly occurred?: { readonly from: string; readonly to: string } | undefined;
 }
 
@@ -112,7 +112,7 @@ export class SqliteWorkJournal {
     if (query.issue !== undefined) where("issue = ?", query.issue);
     if (query.groupIds !== undefined) where(`group_id IN (${placeholders(query.groupIds)})`, ...query.groupIds);
     if (query.kinds !== undefined) where(`kind IN (${placeholders(query.kinds)})`, ...query.kinds);
-    if (query.occurred !== undefined) where("occurred_at BETWEEN ? AND ?", query.occurred.from, query.occurred.to);
+    if (query.occurred !== undefined) where("COALESCE(occurred_at, recorded_at) BETWEEN ? AND ?", query.occurred.from, query.occurred.to);
     const filter = conditions.length === 0 ? "" : `WHERE ${conditions.join(" AND ")}`;
     return this.db
       .prepare(`SELECT * FROM work_journal ${filter} ORDER BY COALESCE(occurred_at, recorded_at), recorded_at, seq`)
