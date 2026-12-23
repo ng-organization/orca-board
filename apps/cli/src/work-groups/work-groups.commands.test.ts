@@ -219,12 +219,16 @@ it.each(BAD_INPUTS)("$name $shown 在本地按统一格式报 $field 有错，�
   expect.soft(failureOf(run)).toEqual(invalidOption(field));
 });
 
-it("不认识的子命令按统一格式报错，不发请求", async () => {
-  const run = await runCli(["work-group", "frobnicate"]);
+it.each([
+  { argv: ["work-group", "frobnicate"], command: "work-group frobnicate" },
+  { argv: ["frobnicate"], command: "frobnicate" },
+])("不认识的命令 $command 按统一格式报错并点名，不发请求", async ({ argv, command }) => {
+  const run = await runCli(argv);
   expect.soft(run.requests).toEqual([]);
   expect.soft(failureOf(run)).toEqual({
     exit: 2, stdout: "", code: "INVALID_INPUT", retryable: false, detailKey: "cli.error.unknown_command", field: undefined,
   });
+  expect(parseJson(run.stderr, z.object({ error: z.object({ params: z.unknown() }) })).error.params).toEqual({ command });
 });
 
 it.each([

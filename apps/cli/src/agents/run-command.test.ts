@@ -89,6 +89,44 @@ it.each([
   expect(requested).toEqual([]);
 });
 
+it("orca run agy asks the backend for agy and prints where the new agent runs", async () => {
+  const reply = {
+    agentId: "m1:t5", terminalId: "m1:t5", machineCode: "m1", hcAddress: "t5",
+    provider: "agy", hookInstalled: true, credentialExpiresAt: "2026-12-14T00:00:00.000Z",
+  };
+  let stdout = "";
+  let stderr = "";
+  const requests: Array<{ readonly path: string; readonly body: unknown }> = [];
+  const deps = createDefaultCliDeps({
+    env: { HOME: "/tmp/orca-run-agy", ORCA_TOKEN: "orca_test_owner_token_0123456789abcdef0123456789" },
+    cwd: "/work/local-repo",
+    writeStdout: (text) => {
+      stdout += text;
+    },
+    writeStderr: (text) => {
+      stderr += text;
+    },
+    fetchImpl: async (request) => {
+      requests.push({ path: new URL(request.url).pathname, body: parseJson(await request.text(), z.unknown()) });
+      return Response.json(reply);
+    },
+  });
+  expect(await runOrcaCli(["run", "agy"], deps), stderr).toBe(CLI_EXIT_CODES.OK);
+  expect(requests).toEqual([
+    { path: "/api/agents/launch", body: { provider: "agy", args: [], isWorkerRole: false, cwd: "/work/local-repo" } },
+  ]);
+  expect(parseJson(stdout, z.unknown())).toMatchObject({ agentId: "m1:t5", machineCode: "m1", hcAddress: "t5", provider: "agy" });
+});
+
+it("orca run --help lists every option", async () => {
+  let stdout = "";
+  const deps = createDefaultCliDeps({ env: { HOME: "/tmp/orca-run-help" }, writeStdout: (text) => { stdout += text; } });
+  expect(await runOrcaCli(["run", "--help"], deps)).toBe(CLI_EXIT_CODES.OK);
+  expect(stdout.match(/^ {2}(?:-h, )?--[a-z-]+/gmu)?.map((option) => option.trim())).toEqual([
+    "--on", "--cwd", "--name", "--hook-url", "--worker", "--url", "--orca-home", "-h, --help",
+  ]);
+});
+
 it("routes orca ask / questions and orca run commands", () => {
   const commands = generateCliCommands(contract, { aliases: DEFAULT_CLI_ALIASES });
   expect(commands.map((c) => c.keyPath)).toContain("questions.register");
