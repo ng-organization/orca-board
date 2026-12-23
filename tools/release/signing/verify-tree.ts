@@ -121,7 +121,7 @@ async function verifyAllTargetSnapshots(params: {
   );
 }
 
-export async function verifyArtifactsMatchCleanCommitBuild(params: {
+interface VerifyArtifactsParams {
   readonly repoRoot: string;
   readonly artifactsDir: string;
   readonly manifest: ReleaseManifest;
@@ -130,8 +130,43 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
   readonly localNodeBin?: string;
   readonly cacheDir?: string;
   readonly stageApp?: typeof exportCleanCommitAndStageApp;
-}): Promise<void> {
-  const stageApp = params.stageApp ?? exportCleanCommitAndStageApp;
+}
+
+async function stageReferenceAppAndNode(params: {
+  readonly options: VerifyArtifactsParams;
+  readonly workDir: string;
+  readonly stagingAppDir: string;
+}): Promise<ReadonlyMap<ReleaseTarget, ResolvedNodeBinary>> {
+  const { options, workDir, stagingAppDir } = params;
+  const stageApp = options.stageApp ?? exportCleanCommitAndStageApp;
+  // 两件事都在往 workDir 里写：都停了才能往下走到清理，不然删目录的 ENOTEMPTY 会盖住真原因（#1323）。
+  // 做应用目录失败就叫停下载，不然下载一直不回来时，这里也一直等不完。
+  const nodeDownload = new AbortController();
+  const [stageResult, nodeBinariesResult] = await Promise.allSettled([
+    stageApp({
+      repoRoot: options.repoRoot,
+      commitSha: options.manifest.commitSha,
+      stagingAppDir,
+      publicKeyPath: options.pinnedPublicKey.filePath,
+    }).catch((err: unknown) => {
+      nodeDownload.abort();
+      throw err;
+    }),
+    resolveOfficialNodeBinaries({
+      signal: nodeDownload.signal,
+      nodeVersion: options.manifest.nodeVersion,
+      targets: RELEASE_TARGETS,
+      cacheDir: options.cacheDir ?? join(workDir, "node-cache"),
+      ...(options.localNodeBin !== undefined
+        ? { localNodeBin: options.localNodeBin, localLicensePath: join(options.repoRoot, "LICENSE") }
+        : {}),
+    }),
+  ]);
+  unwrapSettledResult(stageResult);
+  return unwrapSettledResult(nodeBinariesResult);
+}
+
+export async function verifyArtifactsMatchCleanCommitBuild(params: VerifyArtifactsParams): Promise<void> {
   const [{ licenseText, thirdPartyNoticesText }, candidateSnapshots] = await Promise.all([
     verifyCommitFilesMatchManifest({
       repoRoot: params.repoRoot,
@@ -145,31 +180,7 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
   const workDir = await mkdtemp(join(tmpdir(), "orca-sign-repro-"));
   try {
     const stagingAppDir = join(workDir, "ref-app");
-    // 两件事都在往 workDir 里写：都停了才能往下走到清理，不然删目录的 ENOTEMPTY 会盖住真原因（#1323）。
-    // 做应用目录失败就叫停下载，不然下载一直不回来时，这里也一直等不完。
-    const nodeDownload = new AbortController();
-    const [stageResult, nodeBinariesResult] = await Promise.allSettled([
-      stageApp({
-        repoRoot: params.repoRoot,
-        commitSha: params.manifest.commitSha,
-        stagingAppDir,
-        publicKeyPath: params.pinnedPublicKey.filePath,
-      }).catch((err: unknown) => {
-        nodeDownload.abort();
-        throw err;
-      }),
-      resolveOfficialNodeBinaries({
-        signal: nodeDownload.signal,
-        nodeVersion: params.manifest.nodeVersion,
-        targets: RELEASE_TARGETS,
-        cacheDir: params.cacheDir ?? join(workDir, "node-cache"),
-        ...(params.localNodeBin !== undefined
-          ? { localNodeBin: params.localNodeBin, localLicensePath: join(params.repoRoot, "LICENSE") }
-          : {}),
-      }),
-    ]);
-    unwrapSettledResult(stageResult);
-    const nodeBinaries = unwrapSettledResult(nodeBinariesResult);
+    const nodeBinaries = await stageReferenceAppAndNode({ options: params, workDir, stagingAppDir });
     const [appSnapshot, buildId] = await Promise.all([
       snapshotDirectoryTree(stagingAppDir),
       deriveStagedAppBuildId(stagingAppDir),
