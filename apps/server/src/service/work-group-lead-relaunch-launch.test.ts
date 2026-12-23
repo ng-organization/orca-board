@@ -2,7 +2,7 @@
 // 假 herdr-core + 内存里的真凭证服务。`leadLauncher` 是第一次起负责人那几步的替身：投放用真的 stageWorkGroupRoleAssets。
 import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
-  LOCAL_MACHINE_CODE, WorkGroupDocGroupIdSchema, WorkGroupRoleIdentitySchema, workGroupRosterDocName, type RoleEntry, type WorkGroupRosterDoc,
+  LOCAL_MACHINE_CODE, WorkGroupDocGroupIdSchema, WorkGroupRoleIdentitySchema, workGroupRosterDocName, type AiProgramEntry, type RoleEntry, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
@@ -290,6 +290,23 @@ it("自定义负责人角色没有章程可用：报重起失败，旧负责人�
   expect([rig.core.kills, rig.spawn.runs]).toEqual([[], []]);
 });
 
+/** 从巡检走一遍：负责人额度用完，后台要按哪个角色、哪家程序、哪个号去投放。 */
+async function requestFromScan(roster: WorkGroupRosterDoc, current: { readonly roles: readonly RoleEntry[]; readonly aiPrograms: readonly AiProgramEntry[] }, aliases: readonly string[]) {
+  const { deps } = await newRig();
+  const stage = vi.spyOn(deps.launcher, "stage").mockRejectedValue(new Error("stop here"));
+  const nowIso = new Date(NOW).toISOString();
+  const lead: HerdrTerminal = { ...liveTerminal(OLD, FIRST_LABELS), status: { state: "error", msg: "Claude usage limit reached. Your limit will reset at 5pm." } };
+  await checkAndRelaunchQuotaLead({
+    deps: {
+      ...deps, ...current, leadLauncher: deps.launcher, getApiBaseUrl: () => BACKEND_URL, getLocalCoreId: () => null,
+      accountBindings: aliases.map((alias, i) => bound(alias, String(i + 1), "cswap")), throttle: new QuotaRelaunchThrottle({ gapMinutes: 1 }),
+    },
+    roster, inbox: [], terminals: [lead], nowMs: NOW, nowIso, getQuotaOutcome: () => Promise.resolve({ ok: false, reason: "none" }),
+    machineCtx: buildMachineLookupFromViews({ boardService: { listMachineStates: () => [] }, store: { ensureMachineCode: () => "m2" }, machines: [], nowIso }),
+  });
+  return stage.mock.calls[0]?.[0];
+}
+
 describe("巡检发现额度用完以后重起，角色和 AI 程序来自同一份表", () => {
   const role = (model: string): RoleEntry => ({ ...LEAD, model, accountAlias: ["old-account", "new-account"] });
   const pinned = { roles: [role("claude-pinned")], aiPrograms: [{ ...CLAUDE, command: ["pinned-claude"] }], workflow: [] };
@@ -299,20 +316,15 @@ describe("巡检发现额度用完以后重起，角色和 AI 程序来自同一
     { what: "建组时锁定过：配置改了也按锁定的来", roster: { ...ROSTER, pinnedTables: pinned }, used: pinned },
     { what: "没锁定过：都用当前配置", roster: ROSTER, used: current },
   ])("$what", async ({ roster, used }) => {
-    const { deps } = await newRig();
-    const stage = vi.spyOn(deps.launcher, "stage").mockRejectedValue(new Error("stop here"));
-    const nowIso = new Date(NOW).toISOString();
-    const lead: HerdrTerminal = { ...liveTerminal(OLD, FIRST_LABELS), status: { state: "error", msg: "Claude usage limit reached. Your limit will reset at 5pm." } };
-    await checkAndRelaunchQuotaLead({
-      deps: {
-        ...deps, ...current, leadLauncher: deps.launcher, getApiBaseUrl: () => BACKEND_URL, getLocalCoreId: () => null,
-        accountBindings: [bound("old-account", "1", "cswap"), bound("new-account", "2", "cswap")], throttle: new QuotaRelaunchThrottle({ gapMinutes: 1 }),
-      },
-      roster, inbox: [], terminals: [lead], nowMs: NOW, nowIso, getQuotaOutcome: () => Promise.resolve({ ok: false, reason: "none" }),
-      machineCtx: buildMachineLookupFromViews({ boardService: { listMachineStates: () => [] }, store: { ensureMachineCode: () => "m2" }, machines: [], nowIso }),
-    });
-    const [request] = stage.mock.calls[0] ?? [];
+    const request = await requestFromScan(roster, current, ["old-account", "new-account"]);
     expect({ model: request?.role.model, command: request?.program.command })
       .toEqual({ model: used.roles[0]?.model, command: used.aiPrograms[0]?.command });
   });
+});
+
+it("锁定以后对接换了号、对接又没在跑：不拿对接现在的号给负责人用", async () => {
+  const tables = (liaisonAccount: string) => ({ roles: [{ ...LEAD, accountAlias: "old-account" }, { ...LIAISON, accountAlias: liaisonAccount }], aiPrograms: [CLAUDE] });
+  const roster = { ...ROSTER, pinnedTables: { ...tables("liaison-old"), workflow: [] } };
+  const request = await requestFromScan(roster, tables("liaison-now"), ["old-account", "liaison-now", "spare"]);
+  expect(request?.role.accountAlias).toBe("spare");
 });
