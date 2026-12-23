@@ -44,6 +44,8 @@ type OpenFileResult =
   | { readonly status: "expired" | "deleted"; readonly clearedAt: string }
   | { readonly status: "missing" | "not_found" };
 
+type DiscardResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
 function describeCleared(cleared: NonNullable<ArtifactRecord["cleared"]>): OpenFileResult {
   return cleared.reason === "missing" ? { status: "missing" } : { status: cleared.reason, clearedAt: cleared.at };
 }
@@ -134,13 +136,12 @@ export class ArtifactStore {
    * Logs and never throws, because an error inside a timer would take the server down.
    */
   clearExpired(): void {
-    let expired: readonly ArtifactRecord[];
+    let expired: readonly ArtifactRecord[] = [];
     try {
       const cutoff = this.options.now().getTime() - this.options.limits.retentionDays * DAY_MS;
       expired = this.options.repo.listPlacedBefore(new Date(cutoff).toISOString());
     } catch (err: unknown) {
       this.options.logger.error("artifact_expiry_failed", { code: fileErrorCode(err) });
-      return;
     }
     for (const { id } of expired) {
       try {
@@ -162,7 +163,7 @@ export class ArtifactStore {
       ...orphans.map((id) => ({ id, side: "published" as const })),
     ];
     for (const { id, side } of leftovers) {
-      if (this.discard(id, side)) this.options.logger.info("artifact_orphan_removed", { artifactId: id });
+      if (this.discard(id, side).ok) this.options.logger.info("artifact_orphan_removed", { artifactId: id });
     }
     const kept = published.foreign.length + staged.foreign.length;
     if (kept > 0) this.options.logger.warn("artifact_foreign_entries_kept", { count: kept });
@@ -216,14 +217,15 @@ export class ArtifactStore {
    * Deletes one folder, or logs why it could not: that must neither stop a cleanup (and with it the server's
    * start) nor replace the error being handled. What stays is picked up by the next start.
    */
-  private discard(id: string, side: "staged" | "published"): boolean {
+  private discard(id: string, side: "staged" | "published"): DiscardResult {
     try {
       if (side === "staged") this.files.removeStaged(id);
       else this.files.removePublished(id);
-      return true;
+      return { ok: true };
     } catch (err: unknown) {
-      this.options.logger.warn("artifact_delete_failed", { artifactId: id, code: fileErrorCode(err) });
-      return false;
+      const reason = fileErrorCode(err);
+      this.options.logger.warn("artifact_delete_failed", { artifactId: id, code: reason });
+      return { ok: false, reason };
     }
   }
 }
