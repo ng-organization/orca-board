@@ -182,6 +182,7 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
   });
   rollbackState.terminalAddress = terminal.address;
   params.reservation?.bind(terminal.address);
+  rollbackState.accountBound = params.reservation !== null;
   return { staged, terminal };
 }
 

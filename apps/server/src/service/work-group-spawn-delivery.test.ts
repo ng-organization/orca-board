@@ -70,3 +70,23 @@ it("设备断线时它的终端不在列表里，不等于退出：接着查到 
   expect(text).toMatch(/not delivered.*state: unknown/su);
   expect(seconds).toBeGreaterThan(55);
 });
+
+it("终端只有一次不在列表里（远端列表还没跟上）：不算退出，下一次查到空闲照常送到", async () => {
+  const core = new FakeWorkGroupCore("/srv");
+  await core.addTerminal("box2/t9");
+  let looks = 0;
+  const herdrClient = {
+    ...core.client,
+    listTerminals: async (all?: boolean) => {
+      looks += 1;
+      const listed = await core.client.listTerminals(all);
+      return looks === 1 ? { ...listed, terminals: [] } : listed;
+    },
+  };
+  const outcome = deliverSpawnPrompt({
+    herdrClient, herdrDispatch: core.dispatch, address: "box2/t9", prompt: "go", program: { id: "agy", statusReporting: "osc7501" },
+  }).then(() => "delivered", (err: unknown) => String(err));
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(await outcome).toBe("delivered");
+  expect(core.sends.map((send) => send.text)).toEqual(["go"]);
+});

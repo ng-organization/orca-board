@@ -26,6 +26,10 @@ interface Observed {
   readonly turn: number;
 }
 
+type Observer = () => Promise<Observed>;
+
+const NOT_LISTED = "unknown (terminal not listed)";
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, ms); });
 }
@@ -41,11 +45,10 @@ function isMachineConnected(listed: HerdrListResult, address: string): boolean {
 }
 
 /**
- * A terminal that is gone from the list was removed (its group was disbanded, say) and counts as exited.
- * A failed look or a disconnected machine is not a verdict on the program: it reads as "unknown" and the
- * caller keeps polling until its deadline.
+ * Looks at the terminal once. A failed look or a disconnected machine is not a verdict on the program: it reads
+ * as "unknown" and the caller keeps polling until its deadline.
  */
-async function observe(params: SpawnDeliveryParams): Promise<Observed> {
+async function lookOnce(params: SpawnDeliveryParams): Promise<Observed> {
   let listed: HerdrListResult;
   try {
     listed = await params.herdrClient.listTerminals(true);
@@ -54,11 +57,26 @@ async function observe(params: SpawnDeliveryParams): Promise<Observed> {
   }
   const terminal = listed.terminals.find((item) => item.address === params.address);
   if (terminal === undefined) {
-    return { state: isMachineConnected(listed, params.address) ? "exited" : "unknown (machine not connected)", turn: 0 };
+    return { state: isMachineConnected(listed, params.address) ? NOT_LISTED : "unknown (machine not connected)", turn: 0 };
   }
   if (terminal.state === "finished") return { state: "exited", turn: terminal.turn };
   const status = terminal.reported ? terminal.status?.state : undefined;
   return { state: status ?? "unreported", turn: terminal.turn };
+}
+
+/**
+ * Two looks in a row without the terminal mean it was removed (its group was disbanded, say): that counts as exited.
+ * A single one may just be a remote list that has not caught up with a fresh terminal.
+ */
+function createObserver(params: SpawnDeliveryParams): Observer {
+  let missedLast = false;
+  return async () => {
+    const seen = await lookOnce(params);
+    const missed = seen.state === NOT_LISTED;
+    const removed = missed && missedLast;
+    missedLast = missed;
+    return removed ? { ...seen, state: "exited" } : seen;
+  };
 }
 
 async function readScreenTail(params: SpawnDeliveryParams): Promise<string> {
@@ -92,12 +110,12 @@ async function trySend(params: SpawnDeliveryParams, state: string): Promise<Herd
 }
 
 /** Waits until the program can take input, then sends the prompt exactly once. */
-async function sendWhenReady(params: SpawnDeliveryParams): Promise<HerdrSendResult> {
+async function sendWhenReady(params: SpawnDeliveryParams, observe: Observer): Promise<HerdrSendResult> {
   const reportsStatus = params.program.statusReporting !== "unknown";
   const deadline = Date.now() + READY_TIMEOUT_MS;
   let stillStarting = false;
   for (;;) {
-    const { state } = await observe(params);
+    const { state } = await observe();
     if (state === "exited" || (reportsStatus && (state === "blocked" || state === "error"))) {
       throw await deliveryError(params, "The task was not delivered: the program cannot take input.", state);
     }
@@ -114,10 +132,10 @@ async function sendWhenReady(params: SpawnDeliveryParams): Promise<HerdrSendResu
   }
 }
 
-async function confirmStarted(params: SpawnDeliveryParams, sentTurn: number): Promise<void> {
+async function confirmStarted(params: SpawnDeliveryParams, observe: Observer, sentTurn: number): Promise<void> {
   const deadline = Date.now() + START_TIMEOUT_MS;
   for (;;) {
-    const { state, turn } = await observe(params);
+    const { state, turn } = await observe();
     if (state === "working" || turn > sentTurn) return;
     if (state === "exited" || Date.now() >= deadline) {
       throw await deliveryError(params, "Could not confirm that the task was delivered: it was typed in, but the program did not start working.", state);
@@ -131,10 +149,11 @@ async function confirmStarted(params: SpawnDeliveryParams, sentTurn: number): Pr
  * Returns a warning when the program never reports its status, so that delivery cannot be confirmed.
  */
 export async function deliverSpawnPrompt(params: SpawnDeliveryParams): Promise<string | undefined> {
-  const sent = await sendWhenReady(params);
+  const observe = createObserver(params);
+  const sent = await sendWhenReady(params, observe);
   if (params.program.statusReporting === "unknown") {
     return `Task was sent, but delivery cannot be confirmed because AI program "${params.program.id}" does not report its status`;
   }
-  if (sent.started === false) await confirmStarted(params, sent.turn);
+  if (sent.started === false) await confirmStarted(params, observe, sent.turn);
   return undefined;
 }
