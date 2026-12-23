@@ -54,20 +54,42 @@ export function parseNodeShasumsText(
   return map;
 }
 
-async function downloadFile(url: string, destPath: string): Promise<void> {
-  const response = await fetch(url);
+/** 叫停时不指望对方理会 signal：等的这一头自己放手。 */
+function settleUnlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    void work.then(resolve, reject).finally(() => {
+      signal.removeEventListener("abort", onAbort);
+    });
+  });
+}
+
+async function downloadFile(url: string, destPath: string, signal: AbortSignal | undefined): Promise<void> {
+  signal?.throwIfAborted();
+  const response = await (signal === undefined
+    ? fetch(url)
+    : settleUnlessAborted(fetch(url, { signal }), signal));
   if (!response.ok || response.body === null) {
     throw new Error(
       `下载 ${url} 失败（HTTP ${String(response.status)} ${response.statusText}）。`,
     );
   }
-  await pipeline(
-    Readable.fromWeb(response.body),
-    createWriteStream(destPath),
-  );
+  try {
+    await pipeline(
+      Readable.fromWeb(response.body),
+      createWriteStream(destPath),
+    );
+  } catch (err: unknown) {
+    // 半截文件不能留在缓存里：下回会被当成下好的拿去校验。
+    await rm(destPath, { force: true });
+    throw err;
+  }
 }
 
-async function ensureVerifiedNodeKeyring(cacheDir: string): Promise<string> {
+async function ensureVerifiedNodeKeyring(cacheDir: string, signal: AbortSignal | undefined): Promise<string> {
   const keyringPath = join(
     cacheDir,
     `nodejs-pubring-${NODE_PUBRING_REPO_COMMIT.slice(0, 12)}.kbx`,
@@ -81,7 +103,7 @@ async function ensureVerifiedNodeKeyring(cacheDir: string): Promise<string> {
     }
   }
   if (!exists) {
-    await downloadFile(NODE_PUBRING_DOWNLOAD_URL, keyringPath);
+    await downloadFile(NODE_PUBRING_DOWNLOAD_URL, keyringPath, signal);
   }
   const { sha256 } = await computeFileSha256AndSize(keyringPath);
   if (sha256 !== NODE_PUBRING_SHA256) {
@@ -97,11 +119,12 @@ async function fetchAndVerifyNodeShasums(
   nodeVersion: string,
   keyringPath: string,
   workDir: string,
+  signal: AbortSignal | undefined,
 ): Promise<ReadonlyMap<string, string>> {
   const ascUrl = `${NODE_DIST_BASE_URL}/v${nodeVersion}/SHASUMS256.txt.asc`;
   const ascPath = join(workDir, `SHASUMS256-v${nodeVersion}.txt.asc`);
   const verifiedPath = join(workDir, `verified-shasums-v${nodeVersion}.txt`);
-  await downloadFile(ascUrl, ascPath);
+  await downloadFile(ascUrl, ascPath, signal);
   await execFileAsync("gpgv", [
     "--keyring",
     keyringPath,
@@ -118,6 +141,7 @@ async function downloadAndExtractSingleNodeTarget(params: {
   readonly target: ReleaseTarget;
   readonly expectedSha256: string;
   readonly cacheDir: string;
+  readonly signal: AbortSignal | undefined;
 }): Promise<ResolvedNodeBinary> {
   const archiveName = formatOfficialNodeArchiveName(
     params.nodeVersion,
@@ -139,6 +163,7 @@ async function downloadAndExtractSingleNodeTarget(params: {
     await downloadFile(
       `${NODE_DIST_BASE_URL}/v${params.nodeVersion}/${archiveName}`,
       archivePath,
+      params.signal,
     );
   }
   const actual = await computeFileSha256AndSize(archivePath);
@@ -175,6 +200,8 @@ export async function resolveOfficialNodeBinaries(params: {
   readonly cacheDir: string;
   readonly localNodeBin?: string;
   readonly localLicensePath?: string;
+  /** 叫停下载。已经在跑的本机步骤（拷文件、验签、解包）做完才返回。 */
+  readonly signal?: AbortSignal;
 }): Promise<ReadonlyMap<ReleaseTarget, ResolvedNodeBinary>> {
   const validVersion = ReleaseVersionSchema.parse(params.nodeVersion);
   await mkdir(params.cacheDir, { recursive: true });
@@ -199,11 +226,12 @@ export async function resolveOfficialNodeBinaries(params: {
     return result;
   }
 
-  const keyringPath = await ensureVerifiedNodeKeyring(params.cacheDir);
+  const keyringPath = await ensureVerifiedNodeKeyring(params.cacheDir, params.signal);
   const shasums = await fetchAndVerifyNodeShasums(
     validVersion,
     keyringPath,
     params.cacheDir,
+    params.signal,
   );
   for (const target of params.targets) {
     const archiveName = formatOfficialNodeArchiveName(validVersion, target);
@@ -218,6 +246,7 @@ export async function resolveOfficialNodeBinaries(params: {
       target,
       expectedSha256,
       cacheDir: params.cacheDir,
+      signal: params.signal,
     });
     result.set(target, resolved);
   }
