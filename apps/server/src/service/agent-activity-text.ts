@@ -14,11 +14,19 @@ export function isBuiltInStatusText(provider: AgentProvider, text: string): bool
   return BUILT_IN_STATUS_PATTERNS[provider]?.some((pattern) => pattern.test(text)) ?? false;
 }
 
-/** What one agent's titles were last, and whether they belong to the round it is in or just finished. */
-interface TitleRound {
-  readonly windowTitle: string;
-  readonly statusTitle: string;
+interface Title {
+  readonly text: string;
+  /** Whether it belongs to the round the agent is in or just finished. */
   readonly isCurrent: boolean;
+}
+
+/**
+ * One agent's titles and where its rounds stand. The window title and the one in the status are
+ * followed apart: when one changes, the other may still be the old one.
+ */
+interface TitleRound {
+  readonly windowTitle: Title;
+  readonly statusTitle: Title;
   readonly turn: number;
   /** The agent left "working", but herdr-core's `turn` event for that has not arrived yet. */
   readonly turnPending: boolean;
@@ -40,11 +48,11 @@ function isStoppedState(terminal: HerdrTerminal): boolean {
 
 function firstTitleRound(terminal: HerdrTerminal): TitleRound {
   const working = terminal.status?.state === "working";
+  // `turn` counts finished rounds: 1 while working already means the second round.
+  const isCurrent = terminal.turn === 0 || (terminal.turn === 1 && !working);
   return {
-    windowTitle: terminal.title.trim(),
-    statusTitle: terminal.status?.title?.trim() ?? "",
-    // `turn` counts finished rounds: 1 while working already means the second round.
-    isCurrent: terminal.turn === 0 || (terminal.turn === 1 && !working),
+    windowTitle: { text: titleOr("", terminal.title), isCurrent },
+    statusTitle: { text: titleOr("", terminal.status?.title), isCurrent },
     turn: terminal.turn,
     turnPending: false,
     working,
@@ -70,23 +78,24 @@ function nextTitleRound(prev: TitleRound | undefined, terminal: HerdrTerminal): 
   // `turn` only goes down when the terminal was restarted.
   if (prev === undefined || terminal.turn < prev.turn) return firstTitleRound(terminal);
   const working = terminal.status?.state === "working";
-  // Programs may leave a title out of a report; only a different one is a change.
-  const windowTitle = titleOr(prev.windowTitle, terminal.title);
-  const statusTitle = titleOr(prev.statusTitle, terminal.status?.title);
-  const statusTitleChanged = statusTitle !== prev.statusTitle;
-  // A new round starts with this very report, so only a title it brings along can be about that round.
-  const isAboutThisRound =
-    prev.stopped && working
-      ? statusTitleChanged
-      : statusTitleChanged || windowTitle !== prev.windowTitle || prev.isCurrent;
+  // Programs may leave a title out of a report, so an empty one is no change. Neither is the first
+  // title in a status: it may have been the title all along.
+  const windowText = titleOr(prev.windowTitle.text, terminal.title);
+  const statusText = titleOr(prev.statusTitle.text, terminal.status?.title);
+  const windowChanged = windowText !== prev.windowTitle.text;
+  const statusChanged = prev.statusTitle.text !== "" && statusText !== prev.statusTitle.text;
+  // A new round outdates every title but the one its own status report brings along.
+  const startsRound = prev.stopped && working;
+  const windowIsCurrent = !startsRound && (windowChanged || prev.windowTitle.isCurrent);
+  const statusIsCurrent = statusChanged || (!startsRound && prev.statusTitle.isCurrent);
+  // A title that changed while rounds went by unseen may belong to any of them.
+  const missed = missedRounds(prev, terminal);
   const turnPending =
     terminal.turn === prev.turn && (prev.turnPending || (prev.working && !working));
   const hasWorked = terminal.turn > 0 || turnPending;
   return {
-    windowTitle,
-    statusTitle,
-    // A title that changed while rounds went by unseen may belong to any of them.
-    isCurrent: !missedRounds(prev, terminal) && isAboutThisRound,
+    windowTitle: { text: windowText, isCurrent: !missed && windowIsCurrent },
+    statusTitle: { text: statusText, isCurrent: !missed && statusIsCurrent },
     turn: terminal.turn,
     turnPending,
     working,
@@ -94,13 +103,17 @@ function nextTitleRound(prev: TitleRound | undefined, terminal: HerdrTerminal): 
   };
 }
 
-/** Whether the terminal's title still says what the agent is doing, given what the board last published. */
+/**
+ * Whether the title the board would show, the status one before the window one, still says what the
+ * agent is doing, given what the board last published.
+ */
 export function isTitleCurrent(
   published: AgentSummary | undefined,
   terminal: HerdrTerminal,
 ): boolean {
   const prev = published === undefined ? undefined : titleRounds.get(published);
-  return nextTitleRound(prev, terminal).isCurrent;
+  const { statusTitle, windowTitle } = nextTitleRound(prev, terminal);
+  return titleOr("", terminal.status?.title) === "" ? windowTitle.isCurrent : statusTitle.isCurrent;
 }
 
 /** Hands the title's round on from the summary published before to the one replacing it. */

@@ -85,8 +85,10 @@ it.each<{ readonly name: string; readonly steps: readonly Step[]; readonly curre
   expect(currentAfter(steps)).toBe(current);
 });
 
-describe("标题写在状态里的程序：新一轮的状态带着新标题一起到", () => {
-  const agy = (state: HerdrStatus["state"], title: string): HerdrStatus => ({ state, app: "antigravity", title });
+describe("标题在状态里和窗口上各有一份的程序", () => {
+  const agy = (state: HerdrStatus["state"], title?: string): HerdrStatus => ({
+    state, app: "antigravity", ...(title !== undefined ? { title } : {}),
+  });
 
   async function openAfterFirstRound(): Promise<ActivityScene> {
     const scene = await ActivityScene.open({
@@ -96,7 +98,7 @@ describe("标题写在状态里的程序：新一轮的状态带着新标题一�
     return scene;
   }
 
-  it("状态先到、窗口标题后变：一到就显示新标题", async () => {
+  it("新一轮的状态带着新标题到、窗口标题后变：一到就显示新标题", async () => {
     const scene = await openAfterFirstRound();
     await scene.report(agy("working", "Write release notes"));
     expect(scene.line()).toBe("Write release notes");
@@ -104,7 +106,7 @@ describe("标题写在状态里的程序：新一轮的状态带着新标题一�
     expect(scene.line()).toBe("Write release notes");
   });
 
-  it("窗口标题先变、状态后到：也显示新标题", async () => {
+  it("窗口标题先变、新一轮的状态带着新标题后到：也显示新标题", async () => {
     const scene = await openAfterFirstRound();
     await scene.retitle("Antigravity CLI · Write release notes");
     await scene.report(agy("working", "Write release notes"));
@@ -116,6 +118,27 @@ describe("标题写在状态里的程序：新一轮的状态带着新标题一�
     await scene.reconnectWith({
       turn: 3, title: "Antigravity CLI · Write release notes", status: agy("working", "Write release notes"),
     });
+    expect(scene.line()).toBeNull();
+  });
+
+  it.each([
+    { name: "干着活", state: "working" as const },
+    { name: "停着", state: "done" as const },
+  ])("$name，窗口标题先变、状态里还是过时的那个：留空，等状态也换了才显示", async ({ state }) => {
+    const scene = await openAfterFirstRound();
+    await scene.report(agy("working", "Fix login redirect"));
+    await scene.report(agy(state, "Fix login redirect"));
+    await scene.retitle("Antigravity CLI · Write release notes");
+    expect(scene.line()).toBeNull();
+    await scene.report(agy(state, "Write release notes"));
+    expect(scene.line()).toBe("Write release notes");
+  });
+
+  it("刚看到的老终端，新一轮里状态头一次报标题：不算变过，留空", async () => {
+    const scene = await ActivityScene.open({
+      turn: 5, title: "Antigravity CLI · Fix login redirect", status: agy("done"),
+    });
+    await scene.report(agy("working", "Fix login redirect"));
     expect(scene.line()).toBeNull();
   });
 });
