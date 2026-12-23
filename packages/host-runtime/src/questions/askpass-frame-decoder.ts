@@ -1,4 +1,5 @@
 import { isUtf8 } from "node:buffer";
+import type { ZodType } from "zod";
 import {
   ASKPASS_CONTROL_FRAME,
   ASKPASS_FRAME_HEADER_BYTES,
@@ -36,7 +37,7 @@ async function loadControlParser(): Promise<ControlParser> {
     const characters = Array.from(text).length;
     return characters >= 1 && characters <= MAX_REASON_CHARACTERS;
   });
-  const messageSchema: z.ZodType<AskpassControlMessage> = z.discriminatedUnion("type", [
+  const messageSchema: ZodType<AskpassControlMessage> = z.discriminatedUnion("type", [
     z.object({
       v,
       type: z.literal("open"),
