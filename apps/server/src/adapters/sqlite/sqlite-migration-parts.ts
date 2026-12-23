@@ -5,7 +5,7 @@ import { listPartFileNames } from "@orca-board/host-runtime";
 import { z } from "zod";
 import type { SqliteMigration } from "./sqlite-migration-list.ts";
 
-export interface SqliteMigrationPart {
+interface SqliteMigrationPart {
   readonly name: string;
   readonly up: (db: DatabaseSync) => void;
 }
@@ -23,7 +23,10 @@ const MigrationModuleSchema = z.object({
 /** Synchronous, so that `SQLITE_MIGRATIONS` stays a plain constant. */
 const requirePart = createRequire(import.meta.url);
 
-/** Defines one migration. Its version is the number in the file name, never written in the file. */
+/**
+ * Defines one migration. Its version is the number in the file name, never written in the file.
+ * @public Only migration files import it, and those are found by name.
+ */
 export function defineSqliteMigration(part: SqliteMigrationPart): SqliteMigrationPart {
   return part;
 }
