@@ -20,3 +20,10 @@ it("falls back to generic request failure label for unknown or missing steps", (
   expect(formatErrorStepLabel("en", "unknown.customStep")).toBe("Failed to handle request");
   expect(formatErrorStepLabel("en", null)).toBe("Failed to handle request");
 });
+
+it("#1648 标题：没换上新 orca 命令这条说清是哪一步", () => {
+  expect(formatErrorStepLabel("zh-CN", "workGroups.refreshRoleCli")).toBe("更新 AI 的 orca 命令失败");
+  const en = formatErrorStepLabel("en", "workGroups.refreshRoleCli");
+  expect(en).toMatch(/^Failed to update .*orca command/u);
+  expect(HAN_RE.test(en)).toBe(false);
+});
