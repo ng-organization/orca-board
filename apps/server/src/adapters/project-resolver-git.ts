@@ -7,26 +7,37 @@ import {
   type RemoteAliases,
 } from "@orca-board/contract";
 
+/**
+ * A question that got no answer. `transient`: the run itself was cut short (timeout, signal, lost call).
+ * `unresolved`: the run ended, but its answer does not say whether there is a repository.
+ */
+export interface GitLookupFailure {
+  readonly ok: false;
+  readonly kind: "transient" | "unresolved";
+  readonly reason: string;
+  readonly durationMs?: number;
+}
+
+/** `git_exit` is a definite "there is none"; anything that is not an answer is a `GitLookupFailure`. */
 export type GitCommandOutcome =
   | { readonly ok: true; readonly stdout: string }
   | { readonly ok: false; readonly kind: "git_exit"; readonly reason: string }
-  | {
-      readonly ok: false;
-      readonly kind: "transient";
-      readonly reason: string;
-      readonly durationMs?: number;
-    };
+  | GitLookupFailure;
 
 export type GitRunner = (
   cwd: string,
   args: readonly string[],
 ) => Promise<GitCommandOutcome>;
 
-export interface UncachedProjectOutcome {
+interface FoundProject {
   readonly project: ProjectSummary;
-  readonly cacheable: boolean;
   readonly normalizedRemote?: string;
 }
+
+/** Only a lookup whose every question was answered is `cacheable`; otherwise `failure` says what was not. */
+export type UncachedProjectOutcome =
+  | (FoundProject & { readonly cacheable: true })
+  | (FoundProject & { readonly cacheable: false; readonly failure: GitLookupFailure });
 
 export const COMMON_DIR_ARGS: readonly string[] = [
   "rev-parse",
@@ -156,21 +167,11 @@ function parseOuterWorktreeOutput(stdout: string): string | null {
 }
 
 type StepResult =
-  | { readonly done: true; readonly outcome: UncachedProjectOutcome }
+  | { readonly done: true; readonly outcome: FoundProject }
   | { readonly done: false; readonly nextRepoRoot: string; readonly nextProbeCwd: string };
 
-function doneLocalStep(
-  machineCode: MachineCode,
-  canonicalPath: string,
-  cacheable: boolean,
-): StepResult {
-  return {
-    done: true,
-    outcome: {
-      project: buildLocalProjectSummary(machineCode, canonicalPath),
-      cacheable,
-    },
-  };
+function doneLocalStep(machineCode: MachineCode, canonicalPath: string): StepResult {
+  return { done: true, outcome: { project: buildLocalProjectSummary(machineCode, canonicalPath) } };
 }
 
 function advanceIfUnvisited(params: {
@@ -180,7 +181,7 @@ function advanceIfUnvisited(params: {
   readonly visitedRepoRoots: ReadonlySet<string>;
 }): StepResult {
   if (params.visitedRepoRoots.has(params.nextRepoRoot)) {
-    return doneLocalStep(params.machineCode, params.initialRepoRoot, true);
+    return doneLocalStep(params.machineCode, params.initialRepoRoot);
   }
   return {
     done: false,
@@ -234,23 +235,23 @@ async function resolveOriginStep(ctx: StepContext, originUrl: string): Promise<S
     };
     return {
       done: true,
-      outcome: { project, cacheable: true, normalizedRemote: remote.canonicalRemote },
+      outcome: { project, normalizedRemote: remote.canonicalRemote },
     };
   }
   const localTarget = parseLocalOriginTarget(originUrl, ctx.currentRepoRoot);
   if (localTarget === null || ctx.hops >= ctx.maxHops) {
-    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot, true);
+    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot);
   }
   const check = await verifyLocalTargetIsRepo(ctx.currentRepoRoot, localTarget, ctx.runGit);
-  if (check === "transient") return doneLocalStep(ctx.machineCode, ctx.initialRepoRoot, false);
-  if (check === "not_repo") return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot, true);
+  if (check === "transient") return doneLocalStep(ctx.machineCode, ctx.initialRepoRoot);
+  if (check === "not_repo") return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot);
 
   const targetRes = await ctx.runGit(localTarget, COMMON_DIR_ARGS);
   if (!targetRes.ok && targetRes.kind === "transient") {
-    return doneLocalStep(ctx.machineCode, ctx.initialRepoRoot, false);
+    return doneLocalStep(ctx.machineCode, ctx.initialRepoRoot);
   }
   if (!targetRes.ok || targetRes.stdout.length === 0) {
-    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot, true);
+    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot);
   }
   return advanceIfUnvisited({
     machineCode: ctx.machineCode,
@@ -263,15 +264,15 @@ async function resolveOriginStep(ctx: StepContext, originUrl: string): Promise<S
 async function resolveOuterRepoStep(ctx: StepContext): Promise<StepResult> {
   const parentDir = posix.dirname(ctx.currentRepoRoot.replaceAll("\\", "/"));
   if (parentDir === ctx.currentRepoRoot || parentDir.length === 0 || ctx.hops >= ctx.maxHops) {
-    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot, true);
+    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot);
   }
   const outerRes = await ctx.runGit(parentDir, OUTER_WORKTREE_ARGS);
   if (!outerRes.ok && outerRes.kind === "transient") {
-    return doneLocalStep(ctx.machineCode, ctx.initialRepoRoot, false);
+    return doneLocalStep(ctx.machineCode, ctx.initialRepoRoot);
   }
   const outerCommonDir = outerRes.ok ? parseOuterWorktreeOutput(outerRes.stdout) : null;
   if (outerCommonDir === null) {
-    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot, true);
+    return doneLocalStep(ctx.machineCode, ctx.currentRepoRoot);
   }
   return advanceIfUnvisited({
     machineCode: ctx.machineCode,
@@ -281,14 +282,16 @@ async function resolveOuterRepoStep(ctx: StepContext): Promise<StepResult> {
   });
 }
 
-export async function resolveGitRepositoryProject(params: {
+interface RepositoryLookup {
   readonly machineCode: MachineCode;
   readonly initialCommonDir: string;
   readonly initialProbeCwd: string;
   readonly remoteAliases?: RemoteAliases;
   readonly runGit: GitRunner;
   readonly maxHops?: number;
-}): Promise<UncachedProjectOutcome> {
+}
+
+async function followRepositoryChain(params: RepositoryLookup): Promise<FoundProject> {
   const maxHops = params.maxHops ?? MAX_REPO_RESOLUTION_HOPS;
   const initialRepoRoot = deriveRepoRootFromCommonDir(params.initialCommonDir);
   let currentRepoRoot = initialRepoRoot;
@@ -298,7 +301,7 @@ export async function resolveGitRepositoryProject(params: {
   for (let hops = 0; hops <= maxHops; hops += 1) {
     const originRes = await params.runGit(currentProbeCwd, ORIGIN_ARGS);
     if (!originRes.ok && originRes.kind === "transient") {
-      return { project: buildLocalProjectSummary(params.machineCode, initialRepoRoot), cacheable: false };
+      return { project: buildLocalProjectSummary(params.machineCode, initialRepoRoot) };
     }
     const originUrl = originRes.ok && originRes.stdout.length > 0 ? originRes.stdout.trim() : null;
     const ctx: StepContext = {
@@ -318,5 +321,23 @@ export async function resolveGitRepositoryProject(params: {
     currentRepoRoot = step.nextRepoRoot;
     currentProbeCwd = step.nextProbeCwd;
   }
-  return { project: buildLocalProjectSummary(params.machineCode, currentRepoRoot), cacheable: true };
+  return { project: buildLocalProjectSummary(params.machineCode, currentRepoRoot) };
+}
+
+/**
+ * Follows origins and enclosing repositories to the project. A `transient` failure stops the walk; an `unresolved` one
+ * lets it go on as if the answer were "none", so the best guess is still returned. Either way it is not `cacheable`.
+ */
+export async function resolveGitRepositoryProject(params: RepositoryLookup): Promise<UncachedProjectOutcome> {
+  const failures: GitLookupFailure[] = [];
+  const found = await followRepositoryChain({
+    ...params,
+    runGit: async (cwd, args) => {
+      const outcome = await params.runGit(cwd, args);
+      if (!outcome.ok && outcome.kind !== "git_exit") failures.push(outcome);
+      return outcome;
+    },
+  });
+  const failure = failures.find((f) => f.kind === "transient") ?? failures[0];
+  return failure === undefined ? { ...found, cacheable: true } : { ...found, cacheable: false, failure };
 }

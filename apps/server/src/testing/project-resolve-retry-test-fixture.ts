@@ -109,7 +109,8 @@ class FlakyGitImpl implements FlakyGit {
   }
 
   answerExec(argv: readonly string[], cwd: string | undefined): FakeHcExecWireResult | null {
-    if (argv[0] !== "git") return null;
+    const program = argv[0] === "env" && argv[1] === "LC_ALL=C" ? argv[2] : argv[0];
+    if (program !== "git") return null;
     const folder = cwd ?? "";
     const counts = this.remoteCalls.get(folder) ?? { timedOut: 0, ran: 0 };
     this.remoteCalls.set(folder, counts);

@@ -57,6 +57,17 @@ export function classifyLocalGitError(err: unknown): {
   return { kind: "transient", reason: "local_git_transient_error" };
 }
 
+/**
+ * Whether git's (English) error text is a definite "there is none" to the question asked by `args`.
+ * The exit code cannot tell: a plain folder, a missing folder and a broken repository all exit 128.
+ * `(or any` is part of the match because a dangling `.git` file is reported as `not a git repository: <path>`.
+ */
+export function isDefiniteGitNo(args: readonly string[], stderr: string): boolean {
+  if (args.includes("get-url")) return /^(?:error|fatal): No such remote\b/mu.test(stderr);
+  if (args.includes("--resolve-git-dir")) return /^fatal: not a gitdir\b/mu.test(stderr);
+  return /^fatal: not a git repository \(or any /mu.test(stderr);
+}
+
 const TRANSIENT_REALPATH_CODES: ReadonlySet<string> = new Set([
   "EMFILE",
   "ENFILE",
@@ -86,10 +97,13 @@ export function classifyRealpathError(err: unknown): {
   return { kind: "permanent", reason };
 }
 
-function sanitizeTransientReason(raw: string, fallback: string): string {
+type LookupScope = "local" | "remote";
+
+/** Never lets arbitrary messages (which may include host paths) reach diagnostic logs or callers. */
+export function sanitizeLookupReason(raw: string, scope: LookupScope): string {
+  const fallback = scope === "local" ? "local_git_transient_error" : "remote_git_transient_error";
   const trimmed = raw.trim();
   if (trimmed.length === 0 || trimmed.length > 80) return fallback;
-  // Never let arbitrary messages (which may include host paths) reach diagnostic logs.
   if (!SAFE_REASON_TOKEN_RE.test(trimmed)) return fallback;
   return trimmed;
 }
@@ -97,7 +111,7 @@ function sanitizeTransientReason(raw: string, fallback: string): string {
 export function logGitTransientFailure(params: {
   readonly logger: ServerLogger;
   readonly machineCode: MachineCode;
-  readonly scope: "local" | "remote";
+  readonly scope: LookupScope;
   readonly reason: string;
   readonly durationMs: number;
 }): void {
@@ -108,10 +122,7 @@ export function logGitTransientFailure(params: {
   params.logger.warn("project_git_transient_failure", {
     machineCode: params.machineCode,
     scope: params.scope,
-    reason: sanitizeTransientReason(
-      params.reason,
-      params.scope === "local" ? "local_git_transient_error" : "remote_git_transient_error",
-    ),
+    reason: sanitizeLookupReason(params.reason, params.scope),
     durationMs,
   });
 }
