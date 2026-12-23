@@ -139,6 +139,9 @@ export {
   type ExecuteRunCommandOptions,
   type RunCommandArgsResult,
 } from "./agents/run-command.ts";
+export { executeAskpassCommand, formatAskpassHelp } from "./questions/askpass-command.ts";
+export { executeAskpassHelper } from "./questions/askpass-helper.ts";
+export { executeSudoCommand, formatSudoHelp } from "./questions/sudo-command.ts";
 export {
   createDefaultServerLauncher,
   executeServeCommand,
