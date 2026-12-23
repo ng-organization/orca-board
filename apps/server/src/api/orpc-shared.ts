@@ -11,13 +11,12 @@ import { ORPCError, os } from "@orpc/server";
 import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 import {
   isExposedToAi,
-  isOrpcError,
   needsAiSanitizing,
-  sanitizeAiOutput,
-  sanitizeAiOutputError,
+  sanitizeAiExitError,
+  sanitizeAiExitOutput,
+  type AiExitLogger,
   type AiExitTrace,
-} from "../adapters/ai-output-sanitizer.ts";
-import { createDefaultSanitizerContext, type SanitizerContext } from "../adapters/log-sanitizer.ts";
+} from "../service/ai-output-exit.ts";
 import type { AuthenticatedCredential, AuthService } from "../service/auth-service.ts";
 import type { RecentErrorsService } from "../service/recent-errors-service.ts";
 import {
@@ -30,12 +29,10 @@ import {
 
 export { attachLeaseToStream };
 
-export interface ApiLogger {
+export interface ApiLogger extends AiExitLogger {
   warn(event: string, fields?: Readonly<Record<string, unknown>>): void;
   error(event: string, fields?: Readonly<Record<string, unknown>>): void;
   sanitizeText?(raw: string): string;
-  /** The current cleaning table; machines registered while running show up on the next call. */
-  getSanitizerContext?(): SanitizerContext;
 }
 
 export interface RequestContext {
@@ -194,9 +191,9 @@ type ProcedureInterceptor = NonNullable<OpenAPIHandlerOptions<RequestContext>["c
 type HandlerInterceptor = NonNullable<OpenAPIHandlerOptions<RequestContext>["interceptors"]>[number];
 
 /** A failing wash must not let the original through, so it becomes a plain internal error. */
-function washForAi<T>(deps: ExitDeps, trace: AiExitTrace, wash: (context: SanitizerContext) => T): T {
+function washForAi<T>(deps: ExitDeps, trace: AiExitTrace, wash: () => T): T {
   try {
-    return wash(deps.logger.getSanitizerContext?.() ?? createDefaultSanitizerContext());
+    return wash();
   } catch (failure: unknown) {
     throw buildTrackedInternalOrpcError({
       step: trace.procedure ?? "http.api",
@@ -230,7 +227,7 @@ function createProcedureInterceptor(deps: ExitDeps): ProcedureInterceptor {
       });
     }
     if (trace === undefined || !needsAiSanitizing(trace)) return output;
-    return washForAi(deps, trace, (context) => sanitizeAiOutput(output, context));
+    return washForAi(deps, trace, () => sanitizeAiExitOutput(output, deps.logger));
   };
 }
 
@@ -252,8 +249,8 @@ function createHandlerInterceptor(deps: ExitDeps): HandlerInterceptor {
         recentErrors: deps.recentErrors,
         beforeProcedure: trace.procedure === undefined,
       });
-      if (!needsAiSanitizing(trace) || !isOrpcError(normalized)) throw normalized;
-      throw washForAi(deps, trace, (context) => sanitizeAiOutputError(normalized, context));
+      if (!needsAiSanitizing(trace)) throw normalized;
+      throw washForAi(deps, trace, () => sanitizeAiExitError(normalized, deps.logger));
     }
   };
 }
