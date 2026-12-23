@@ -1,5 +1,7 @@
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { resolveScriptAuditPaths } from "../../quality/script-audit/script-audit-config.ts";
+import { writePrivateFile, type ScriptAuditRecord } from "../../quality/script-audit/script-audit-record.ts";
 import {
   buildFakePrivateConfigToml,
   commitTestFile,
@@ -99,7 +101,7 @@ async function runPrePush(
 }
 
 /** 本地仓库已提交 .gitleaks.toml，origin 是临时目录里的裸仓库；钩子和扫描都用真 git、真 gitleaks。 */
-export async function createHooksTestFixture(): Promise<HooksTestFixture> {
+async function createFixtureWithoutAuditRecord(): Promise<HooksTestFixture> {
   const tempDir = await createGuardTempDir("orca-hooks-scan-");
   const homeDir = join(tempDir, "fake-home");
   await mkdir(homeDir);
@@ -160,6 +162,21 @@ export async function createHooksTestFixture(): Promise<HooksTestFixture> {
     runPrePush: (push, env = baseEnv, remoteName = "origin") => runPrePush({ repoDir, pushUrlOf }, push, env, remoteName),
     cleanup: () => removeGuardTempDir(tempDir),
   };
+}
+
+/** 写一份「刚盘点过」的记录，路径由盘点自己的代码按夹具的环境算；算出来不在夹具的临时目录里就报错，绝不写到真目录。 */
+async function writeFreshAuditRecord(fx: HooksTestFixture): Promise<void> {
+  const { recordFile } = resolveScriptAuditPaths({ env: fx.baseEnv, homeDir: fx.tempDir });
+  if (!recordFile.startsWith(`${fx.tempDir}/`)) throw new Error(`盘点记录会落到夹具外面：${recordFile}`);
+  const record: ScriptAuditRecord = { version: 1, lastAudit: { at: new Date().toISOString(), scripts: {} }, noticeAt: null };
+  await writePrivateFile(recordFile, JSON.stringify(record));
+}
+
+/** scriptsJustAudited 默认开：推送钩子里的每周脚本盘点当作刚查过，不出声；要看它第一次跑说什么就传 false。 */
+export async function createHooksTestFixture({ scriptsJustAudited = true } = {}): Promise<HooksTestFixture> {
+  const fx = await createFixtureWithoutAuditRecord();
+  if (scriptsJustAudited) await writeFreshAuditRecord(fx);
+  return fx;
 }
 
 /** 工作流里的命令从仓库根起 `tools/…`，用 `$RUNNER_TEMP/bin` 下的 gitleaks。 */
