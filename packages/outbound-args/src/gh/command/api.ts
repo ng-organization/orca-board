@@ -37,7 +37,10 @@ const API_OTHER_VALUE_SHORT = new Set(["q", "p", "t"]);
 
 interface ApiScanState {
   explicitMethod: string | undefined;
-  /** 方法写在连写短参数里又带 `=`，如 `-iX=GET`：就算是只读方法，内容也照查。 */
+  /**
+   * 方法写在连写短参数里又带 `=`，如 `-iX=GET`。字段本来就查，它只管一件事：这种写法不带字段时，也查网址路径。
+   * 删掉它，`-iX=GET` 加有脏内容的路径会从拦变成放；等 #1299 把网址路径都查上再删。
+   */
   sawClusteredMethodWithEquals: boolean;
   readonly hostnames: string[];
   hasWritePayload: boolean;
