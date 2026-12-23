@@ -1,0 +1,237 @@
+// 什么时候换、什么时候不再碰、什么时候报。设备上怎么换见 work-group-role-cli-device.integration.test.ts。
+import { MachineCodeSchema, WORK_GROUPS_INDEX_DOC_NAME, workGroupRosterDocName } from "@orca-board/contract";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
+import { FakeWorkGroupCore, REMOTE, REMOTE_ID } from "../testing/work-group-core-test-fixture.ts";
+import type { AgentLifecycleListener } from "./board-service.ts";
+import { createRecentErrorsService } from "./recent-errors-service.ts";
+import { RoleCliRefresh } from "./work-group-role-cli-refresh.part.ts";
+
+const HOUR_MS = 3_600_000;
+const LEAD_DIR = "/tmp/orca-role.Lead000001";
+const WORKER_DIR = "/tmp/orca-role.Work000001";
+const GROUP = "wg-7-abcdef";
+const START = new Date("2026-12-23T12:00:00Z");
+
+type Answer = () => ReturnType<FakeWorkGroupCore["client"]["execOnMachine"]>;
+const ok: Answer = () => Promise.resolve(fakeHcExecResult());
+const denied: Answer = () => Promise.resolve(fakeHcExecResult({ code: 1, stderr: `mktemp: ${LEAD_DIR}: Permission denied` }));
+const lost: Answer = () => Promise.reject(new Error(`no answer about ${LEAD_DIR}`));
+
+class Bench {
+  readonly core = new FakeWorkGroupCore("/srv/work");
+  /** 每次替换落在哪台、哪个目录。 */
+  readonly writes: string[] = [];
+  readonly warnings: string[] = [];
+  readonly errors = createRecentErrorsService();
+  answer: Answer = ok;
+  listDown = false;
+  processDir = "";
+  private readonly listeners = new Set<AgentLifecycleListener>();
+  readonly service: RoleCliRefresh;
+
+  constructor() {
+    const warn = (event: string, fields?: Readonly<Record<string, unknown>>): void => { this.warnings.push(`${event} ${JSON.stringify(fields)}`); };
+    this.service = new RoleCliRefresh({
+      herdrClient: {
+        ...this.core.client,
+        listTerminals: (all) => (this.listDown ? lost().then(() => this.core.client.listTerminals(all)) : this.core.client.listTerminals(all)),
+        execOnMachine: ({ machineName, argv }) => {
+          const dir = argv[4] ?? "";
+          if (!dir.startsWith("/")) return Promise.resolve(fakeHcExecResult({ stdout: `${this.processDir}\n` }));
+          this.writes.push(`${machineName}:${dir}`);
+          return this.answer();
+        },
+      },
+      boardService: {
+        listMachineStates: () => [],
+        onAgentLifecycleChange: (listener: AgentLifecycleListener) => {
+          this.listeners.add(listener);
+          return () => { this.listeners.delete(listener); };
+        },
+      },
+      store: { ensureMachineCode: ({ hcMachineId }) => MachineCodeSchema.parse(hcMachineId === REMOTE_ID ? "m2" : "m9") },
+      logger: { warn, debug: warn },
+      now: () => new Date(),
+      recentErrorsService: this.errors,
+    });
+  }
+
+  /** 设备连上或断开，看板跟着对一遍；再过 `ms`。 */
+  async turn(state: "connected" | "unreachable", ms = HOUR_MS): Promise<void> {
+    await this.core.setRemoteState(state);
+    for (const listener of this.listeners) listener({ kind: "snapshot_reconciled", liveAgentIds: new Set(), connectedMachines: new Set(), isInitial: false });
+    await vi.advanceTimersByTimeAsync(ms);
+  }
+
+  async begin(): Promise<void> {
+    await vi.advanceTimersByTimeAsync(1_000);
+    this.service.start();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  reports(): readonly string[] {
+    return this.errors.listRecentErrors().items.map((item) => `${String(item.count)}x ${item.summary}`);
+  }
+
+  async role(id: string, labels: Readonly<Record<string, string>>, argv: readonly string[]): Promise<void> {
+    await this.core.addTerminal(id, labels);
+    const { terminals } = await this.core.client.listTerminals(true);
+    Object.assign(terminals.find((t) => t.address === id) ?? {}, { argv });
+  }
+
+  lead(id = "t1", dir = LEAD_DIR): Promise<void> {
+    return this.role(id, { group: GROUP, "orca.role": "lead", "orca.name": `lead-${id}` }, ["agy", "--add-dir", dir]);
+  }
+
+  async remoteWorker(): Promise<void> {
+    await this.role(`${REMOTE}/t5`, { group: GROUP, "orca.role": "worker", "orca.name": "far-worker" }, ["codex"]);
+    this.core.writeDocDirect(WORK_GROUPS_INDEX_DOC_NAME, { groups: [GROUP] });
+    this.core.writeDocDirect(workGroupRosterDocName(GROUP), {
+      groupId: GROUP, projectId: "local:m1:0123456789abcdef", issueNumber: 7, leadTerminalId: "m1:t1", configVersion: "a".repeat(64), createdAt: START.toISOString(),
+      members: [{ terminalId: "m2:t5", address: `${REMOTE}/t5`, role: "worker", deliveredReportSeq: 0, agentId: "m2:t5", stagedDir: WORKER_DIR }],
+    });
+  }
+}
+
+let bench: Bench;
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: START });
+  bench = new Bench();
+});
+
+afterEach(() => {
+  bench.service.close();
+  vi.useRealTimers();
+});
+
+it("换好的不再写：来回断线、隔多少个小时都一样", async () => {
+  await bench.lead();
+  await bench.remoteWorker();
+  await bench.begin();
+  for (const state of ["unreachable", "connected", "unreachable", "connected"] as const) await bench.turn(state, 5 * HOUR_MS);
+  expect([...bench.writes].sort()).toEqual([`${REMOTE}:${WORKER_DIR}`, `m1:${LEAD_DIR}`].sort());
+  expect(bench.reports()).toEqual([]);
+});
+
+it("设备不在线只报一次；连上就换，换好后再断再连不写也不报", async () => {
+  await bench.remoteWorker();
+  await bench.core.setRemoteState("unreachable");
+  await bench.begin();
+  for (let i = 0; i < 5; i += 1) await bench.turn("unreachable", 7 * HOUR_MS);
+  expect(bench.writes).toEqual([]);
+  expect(bench.reports()).toEqual([expect.stringMatching(/^1x worker \(m2:t5\) .*offline.*reconnects/u)]);
+  for (const state of ["connected", "unreachable", "connected"] as const) await bench.turn(state);
+  expect(bench.writes).toEqual([`${REMOTE}:${WORKER_DIR}`]);
+  expect(bench.reports()).toHaveLength(1);
+  expect(bench.reports()[0]).toMatch(/^1x /u);
+});
+
+it("连着却不应答：自己隔一阵再试，只报一次，应答了就换好收工", async () => {
+  await bench.lead();
+  bench.answer = lost;
+  await bench.begin();
+  await vi.advanceTimersByTimeAsync(3 * HOUR_MS);
+  expect(bench.writes.length).toBeGreaterThan(5);
+  expect(bench.writes.length, "越试越稀").toBeLessThan(60);
+  expect(bench.reports()).toEqual([expect.stringMatching(/^1x lead-t1 \(m1:t1\)/u)]);
+  bench.answer = ok;
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  const done = bench.writes.length;
+  await bench.turn("connected", 9 * HOUR_MS);
+  expect(bench.writes).toHaveLength(done);
+  expect(bench.reports()).toHaveLength(1);
+});
+
+it("写不进去的定了就不再试、不再报，不耽误别的角色；报的话里没有路径", async () => {
+  await bench.lead();
+  await bench.remoteWorker();
+  bench.answer = () => (bench.writes.at(-1)?.includes(LEAD_DIR) === true ? denied() : ok());
+  await bench.begin();
+  await bench.turn("unreachable");
+  await bench.turn("connected", 9 * HOUR_MS);
+  expect(bench.writes).toHaveLength(2);
+  expect(bench.reports()).toEqual([expect.stringMatching(/^1x lead-t1 \(m1:t1\) .*denied.*Restart/u)]);
+  expect(JSON.stringify([bench.reports(), bench.warnings])).not.toContain("/tmp");
+});
+
+it("终端列不出来：照常起来，隔一阵再列，列到了就换；日志不带报错原文", async () => {
+  await bench.lead();
+  bench.listDown = true;
+  await bench.begin();
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  expect(bench.writes).toEqual([]);
+  expect(bench.warnings.length).toBeGreaterThan(0);
+  expect(bench.warnings.join("\n")).not.toContain("/tmp");
+  bench.listDown = false;
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  expect(bench.writes).toEqual([`m1:${LEAD_DIR}`]);
+});
+
+it("花名册读不到：启动参数认得出的照换，认不出的先不下结论，读到了再换", async () => {
+  await bench.lead();
+  await bench.remoteWorker();
+  const { value } = bench.core.readDoc(workGroupRosterDocName(GROUP));
+  bench.core.writeDocDirect(workGroupRosterDocName(GROUP), { broken: true });
+  await bench.begin();
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  expect(bench.writes).toEqual([`m1:${LEAD_DIR}`]);
+  expect(bench.warnings[0]).toContain("role_cli_refresh_roster_unreadable");
+  expect(bench.reports()).toEqual([expect.stringMatching(/^1x far-worker \(m2:t5\) .*records could not be read/u)]);
+  bench.core.writeDocDirect(workGroupRosterDocName(GROUP), value);
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  expect(bench.writes).toEqual([`m1:${LEAD_DIR}`, `${REMOTE}:${WORKER_DIR}`]);
+});
+
+it("后台起来以后才起的角色不碰", async () => {
+  await bench.lead();
+  await bench.begin();
+  await vi.advanceTimersByTimeAsync(1_000);
+  await bench.lead("t2", "/tmp/orca-role.Later00001");
+  await bench.role(`${REMOTE}/t9`, { group: GROUP, "orca.role": "worker" }, ["agy", "--add-dir", "/tmp/orca-role.Later00002"]);
+  await bench.turn("unreachable");
+  await bench.turn("connected");
+  expect(bench.writes).toEqual([`m1:${LEAD_DIR}`]);
+});
+
+it("启动参数里没有目录的负责人，从它的进程认出来再换", async () => {
+  await bench.role("t1", { group: GROUP, "orca.role": "lead" }, ["codex"]);
+  bench.processDir = LEAD_DIR;
+  await bench.begin();
+  expect(bench.writes).toEqual([`m1:${LEAD_DIR}`]);
+  expect(bench.reports()).toEqual([]);
+});
+
+it("旁活手里有 orca 的也换，没有的不报；从看板起的工人、基座终端不碰也不报", async () => {
+  const sides = ["/tmp/orca-side-side-0123456789ab", "/tmp/orca-side-side-ba9876543210"] as const;
+  for (const [i, dir] of sides.entries()) await bench.role(`t${String(i + 1)}`, { group: "side", "orca.side": "1", "orca.role": "researcher" }, ["claude", "--settings", `${dir}/role-settings.json`]);
+  await bench.role("t3", { "orca.managed": "1", "orca.role": "worker" }, ["claude"]);
+  await bench.role("t4", { "orca.role": "base" }, ["sh"]);
+  bench.answer = () => Promise.resolve(fakeHcExecResult({ code: bench.writes.at(-1)?.includes(sides[1]) === true ? 10 : 0 }));
+  await bench.begin();
+  expect(bench.writes).toEqual(sides.map((dir) => `m1:${dir}`));
+  expect(bench.reports()).toEqual([]);
+});
+
+it("换的当口角色正好收掉：不算没换成", async () => {
+  await bench.lead();
+  bench.answer = async () => {
+    await bench.core.finish("t1");
+    return fakeHcExecResult({ code: 10 });
+  };
+  await bench.begin();
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  expect(bench.writes).toHaveLength(1);
+  expect(bench.reports()).toEqual([]);
+});
+
+it("后台停了就不再试", async () => {
+  await bench.lead();
+  bench.answer = lost;
+  await bench.begin();
+  bench.service.close();
+  const before = bench.writes.length;
+  await bench.turn("connected", 9 * HOUR_MS);
+  expect(bench.writes).toHaveLength(before);
+});
