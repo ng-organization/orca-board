@@ -1,11 +1,14 @@
 import { captureReadOnlyGitBuffer, captureReadOnlyGitText } from "../git/git-command.ts";
 import type { GitExecContext } from "../git/git-extract.ts";
-import { runRemoteQuery, washGitMessage, type RemoteQueryResult } from "./git-remote-query.ts";
+import { runRemoteQuery, washGitMessage, type RemoteQuery, type RemoteQueryResult } from "./git-remote-query.ts";
 
-/** Why the remote gave no usable answer. `message` is git's own, washed, and may be empty. */
+/**
+ * Why the remote gave no usable answer. `message` is git's own, washed, and may be
+ * empty; after a timeout it is what git said about an earlier question, if anything.
+ */
 export type UnaskableCause =
-  | { readonly kind: "timeout" | "url_rewritten" | "no_url" }
-  | { readonly kind: "git"; readonly message: string };
+  | { readonly kind: "url_rewritten" | "no_url" }
+  | { readonly kind: "git" | "timeout"; readonly message: string };
 
 /**
  * What the remote behind a push URL said about the commits this repository has
@@ -42,8 +45,11 @@ function listsNothing(refs: RemoteQueryResult): boolean {
   return refs.exitCode === 0 && refs.stdout.trim().length === 0;
 }
 
-function explainFailure(result: RemoteQueryResult, url: string): UnaskableCause {
-  return result.timedOut ? { kind: "timeout" } : { kind: "git", message: washGitMessage(result.stderr, url) };
+function explainFailure(result: RemoteQueryResult, url: string, earlier?: RemoteQueryResult): UnaskableCause {
+  const told = result.timedOut ? earlier : result;
+  // A killed git may have been cut off mid-sentence.
+  const said = told === undefined || told.timedOut ? "" : told.stderr;
+  return { kind: result.timedOut ? "timeout" : "git", message: washGitMessage(said, url) };
 }
 
 /**
@@ -63,6 +69,47 @@ async function findMainTrackingRef(ctx: GitExecContext, remoteName: string): Pro
     if (found.exitCode === 0 && ref.startsWith(prefix)) return ref;
   }
   return null;
+}
+
+type AskRemote = (query: RemoteQuery) => Promise<RemoteQueryResult>;
+
+/** The commits the remote just listed as its branches and tags, an annotated tag counting as what it points to. */
+function listAdvertised(refs: RemoteQueryResult): ReadonlySet<string> {
+  if (refs.exitCode !== 0) return new Set();
+  const shaByRef = new Map<string, string>();
+  for (const line of refs.stdout.split(/\r?\n/u)) {
+    const [sha = "", ref = ""] = line.split("\t");
+    // git lists `<tag>^{}`, the peeled tag, right after the tag itself.
+    if (COMMIT_SHA_RE.test(sha) && /^refs\/(?:heads|tags)\//u.test(ref)) shaByRef.set(ref.replace(/\^\{\}$/u, ""), sha);
+  }
+  return new Set(shaByRef.values());
+}
+
+/** The tracked commits the remote listed itself; a tracking ref it never had or has deleted is not among them. */
+async function findTrackedAmong(params: AskRemoteHistoryParams, advertised: ReadonlySet<string>): Promise<readonly string[]> {
+  if (advertised.size === 0) return [];
+  const { gitBin, cwd, env } = params.ctx;
+  const tracked = await captureReadOnlyGitText(gitBin, ["rev-parse", `--remotes=${params.remoteName}`], cwd, env);
+  if (tracked.exitCode !== 0) return [];
+  return [...new Set(tracked.stdout.split(/\r?\n/u))].filter((sha) => advertised.has(sha));
+}
+
+/**
+ * Asking about all tracking refs at once failed, whatever went wrong. The main
+ * branch alone is an easier question, and the remote's own list of refs covers the
+ * other branches. A dead connection fails again within the same deadline.
+ */
+async function askInParts(params: AskRemoteHistoryParams, ask: AskRemote, first: RemoteQueryResult): Promise<RemoteHistory> {
+  const url = params.pushUrl;
+  const mainRef = await findMainTrackingRef(params.ctx, params.remoteName);
+  const main = mainRef === null ? first : await ask({ kind: "negotiate", url, tips: mainRef });
+  const reached = main.exitCode === 0 || main.stderr.includes(NEGOTIATION_GAVE_UP);
+  const refs = reached ? await ask({ kind: "list-refs", url }) : null;
+  const listed = refs === null ? [] : await findTrackedAmong(params, listAdvertised(refs));
+  const commits = [...new Set([...listAcknowledged(main), ...listed])];
+  if (commits.length > 0) return { kind: "known", commits };
+  if (refs !== null && listsNothing(refs)) return { kind: "nothing_shared" };
+  return { kind: "unaskable", cause: explainFailure(refs === null || refs.exitCode === 0 ? main : refs, url, first) };
 }
 
 async function queryRemoteHistory(params: AskRemoteHistoryParams): Promise<RemoteHistory> {
@@ -86,25 +133,12 @@ async function queryRemoteHistory(params: AskRemoteHistoryParams): Promise<Remot
   if (resolved.exitCode !== 0) return { kind: "unaskable", cause: explainFailure(resolved, url) };
   if (resolved.stdout.replace(/\r?\n$/u, "") !== url) return { kind: "unaskable", cause: { kind: "url_rewritten" } };
 
-  const negotiate = (tips: string): Promise<RemoteQueryResult> =>
-    runRemoteQuery({ ...base, query: { kind: "negotiate", url, tips } });
-  let answer = await negotiate(`refs/remotes/${params.remoteName}/*`);
-  let commits = listAcknowledged(answer);
-  if (commits.length === 0 && !answer.timedOut) {
-    // Whatever went wrong, one ref is the easier question; a dead connection fails again within the same deadline.
-    const mainRef = await findMainTrackingRef(params.ctx, params.remoteName);
-    if (mainRef !== null) {
-      answer = await negotiate(mainRef);
-      commits = listAcknowledged(answer);
-    }
-  }
+  const ask: AskRemote = (query) => runRemoteQuery({ ...base, query });
+  const first = await ask({ kind: "negotiate", url, tips: `refs/remotes/${params.remoteName}/*` });
+  const commits = listAcknowledged(first);
   if (commits.length > 0) return { kind: "known", commits };
-
-  // Reached, but vouched for nothing: worth asking whether there is anything at all.
-  const reached = answer.exitCode === 0 || answer.stderr.includes(NEGOTIATION_GAVE_UP);
-  const refs = reached ? await runRemoteQuery({ ...base, query: { kind: "list-refs", url } }) : null;
-  if (refs !== null && listsNothing(refs)) return { kind: "nothing_shared" };
-  return { kind: "unaskable", cause: explainFailure(refs === null || refs.exitCode === 0 ? answer : refs, url) };
+  if (first.timedOut) return { kind: "unaskable", cause: explainFailure(first, url) };
+  return askInParts(params, ask, first);
 }
 
 const answers = new Map<string, Promise<RemoteHistory>>();

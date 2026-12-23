@@ -32,15 +32,16 @@ const FULL_HISTORY_CAUSES: Readonly<Record<FullHistoryReason, string>> = {
   not_configured_url: "推送网址跟这个远端名配的网址对不上（或是直接推网址），本地没有它的记录可用",
 };
 
-/** 为什么没问出来；跟 extractPrePushFiles 回报的逐个对应。message 是洗过的 git 报错，可能是空的。 */
-export type UnaskableCause =
-  | { readonly kind: "timeout" | "url_rewritten" | "no_url" }
-  | { readonly kind: "git"; readonly message: string };
+type OnFullHistory = NonNullable<Parameters<typeof extractPrePushFiles>[0]["onFullHistory"]>;
+/** 为什么没问出来；跟 extractPrePushFiles 回报的是同一个类型。 */
+type UnaskableCause = NonNullable<Parameters<OnFullHistory>[1]>;
 
 function describeUnaskableCause(cause: UnaskableCause): string {
   switch (cause.kind) {
     case "timeout":
-      return "等到超时，远端也没答完";
+      return cause.message.length > 0
+        ? `git 先报错：${cause.message}；再问时到了几次合起来的时限`
+        : "等到超时，远端也没答完";
     case "url_rewritten":
       return "推送网址会被 insteadOf 改写到别处";
     case "no_url":
