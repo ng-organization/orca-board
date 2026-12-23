@@ -11,10 +11,11 @@
 import { expect, vi } from "vitest";
 import { z } from "zod";
 import type { HerdrClientPort, HerdrSetTerminalLabelsParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { ApiResult } from "../device-pairing-test-fixture.ts";
 import type { RunningServer } from "../index.ts";
-import { PROJECT_ID, findString } from "./work-group-api-test-fixture.ts";
+import { PROJECT_ID, findString, report } from "./work-group-api-test-fixture.ts";
 import { toAddress, type FakeWorkGroupCore } from "./work-group-core-test-fixture.ts";
-import { LEAD, call, createHarness, okJson, type Harness } from "./work-group-server-test-fixture.ts";
+import { LEAD, SETTLE, call, createHarness, okJson, type Harness } from "./work-group-server-test-fixture.ts";
 
 /** 等负责人标签换过来的时限：比单条用例的 3 秒短，等不到时报的是在等什么，而不是用例超时。 */
 const LABEL_SETTLE = { timeout: 2_000, interval: 20 } as const;
@@ -58,6 +59,15 @@ export async function startQueueGroup(server: RunningServer, issues: readonly [n
   return groupId;
 }
 
+/** 负责人自己报 done；`issueNumber` 给了才放进载荷，否则只靠 summary。 */
+export function leadDone(server: RunningServer, groupId: string, seq: number, summary: string, issueNumber?: number): Promise<ApiResult> {
+  const tag = String(seq);
+  return report(server, groupId, LEAD, seq, {
+    kind: "done", summary, links: [`https://example.com/org/repo/pull/${tag}`], evidence: `checks green for seq ${tag}`,
+    ...(issueNumber !== undefined ? { issueNumber } : {}),
+  });
+}
+
 const RosterQueueSchema = z.looseObject({
   issueNumber: z.number().int(),
   issueQueue: z.array(z.number().int()).optional(),
@@ -81,19 +91,35 @@ export async function leadLabels(h: Harness): Promise<Readonly<Record<string, st
   return (await findTerminal(h.core.client, LEAD)).labels;
 }
 
+/** 发给负责人终端、从第 `mark` 条起的话。 */
+export function leadTextsSince(h: Harness, mark: number): string[] {
+  return h.core.sendsTo(LEAD).slice(mark).map((send) => send.text);
+}
+
 /** `text` 里提到 `issue` 这张单（#102 不算提到 #10）。 */
 export function issueTag(issue: number): RegExp {
   return new RegExp(`#${String(issue)}(?!\\d)`, "u");
 }
 
 /** 负责人终端换到 `issue`：orca.ticket = "<issue>"，orca.name 含 #<issue> 且和换之前不同。 */
-export async function expectLeadOn(h: Harness, issue: number, previousName: string | undefined): Promise<void> {
+export async function expectLeadOn(
+  h: Harness, issue: number, previousName: string | undefined, settle: { readonly timeout: number; readonly interval: number } = LABEL_SETTLE,
+): Promise<void> {
   await vi.waitFor(async () => {
     const labels = await leadLabels(h);
     expect(labels["orca.ticket"], `lead orca.ticket should switch to ${String(issue)}`).toBe(String(issue));
     expect(labels["orca.name"] ?? "", "lead orca.name should follow the new issue").toMatch(issueTag(issue));
     expect(labels["orca.name"], "lead orca.name should differ from before the switch").not.toBe(previousName);
-  }, LABEL_SETTLE);
+  }, settle);
+}
+
+/** 报 done 推进到 `next` 后：负责人标签换好，且从 `mark` 起有一句提到 #<next> 的话叫它接着做。真后台用，两步各等 3 秒。 */
+export async function expectAdvancedTo(h: Harness, mark: number, next: number, previousName: string | undefined): Promise<void> {
+  await expectLeadOn(h, next, previousName, SETTLE);
+  await vi.waitFor(() => {
+    const texts = leadTextsSince(h, mark);
+    expect(texts.some((text) => issueTag(next).test(text)), `lead should be told to continue with #${String(next)}; got ${JSON.stringify(texts)}`).toBe(true);
+  }, SETTLE);
 }
 
 /** 一次操作可能碰到的全部外部状态：owg-/oin- 文档、负责人标签、改标签与发给负责人的次数。 */
