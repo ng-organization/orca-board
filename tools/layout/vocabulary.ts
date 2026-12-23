@@ -169,7 +169,9 @@ export const LAYER_ENTRY_FILES: Readonly<Record<string, readonly LayerEntryRegis
     { file: "index.ts", usedBy: "eslint.config.ts（拼装本地 ESLint 插件）" },
   ],
   "tools/quality": [
+    { file: "audit-scripts.ts", usedBy: "package.json scripts:audit 与 .githooks/pre-push" },
     { file: "check-dup.ts", usedBy: "package.json check:dup" },
+    { file: "check-external-scripts.ts", usedBy: "package.json check:external-scripts" },
     { file: "check-openapi.ts", usedBy: "package.json generate:openapi / check:openapi 与 hub-removal 验收测试" },
     { file: "check-outbound-tables.ts", usedBy: "packages/outbound-args 生成表核对脚本" },
     { file: "check-shared.ts", usedBy: "tools/ 下多个检查脚本共用的基础函数" },
@@ -178,7 +180,7 @@ export const LAYER_ENTRY_FILES: Readonly<Record<string, readonly LayerEntryRegis
     { file: "jscpd-tests.json", usedBy: "tools/quality/check-dup.ts 与 tools/quality/deps/deps.dup-configs.integration.test.ts" },
     { file: "jscpd.json", usedBy: "tools/quality/check-dup.ts 与 tools/quality/deps/deps.tools.integration.test.ts" },
     { file: "knip.json", usedBy: "package.json check:unused" },
-    { file: "stopgap-github.ts", usedBy: "check-stopgap.ts、check-pr-guard.ts、tools/ci-guards/github/* 与 tools/workflows/check-workflows.ts" },
+    { file: "stopgap-github.ts", usedBy: "check-stopgap.ts、audit-scripts.ts、check-pr-guard.ts、tools/ci-guards/github/* 与 tools/workflows/check-workflows.ts" },
   ],
   "tools/release": [
     { file: "release-package.ts", usedBy: "package.json release:package 与 .github/workflows/release.yml" },
