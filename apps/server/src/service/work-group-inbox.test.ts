@@ -3,7 +3,7 @@ import type { ReportPayload, WorkGroupDocGroupId } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import type { FakeWorkGroupCore } from "../testing/work-group-core-test-fixture.ts";
 import {
-  LEAD, closeMemoryWorkGroups, deliveredSeq, doneReport, inboxOf, inboxSeqs, joinGroup, memoryCore, output, sendReport, startGroup,
+  ISSUE, LEAD, PROJECT, closeMemoryWorkGroups, deliveredSeq, doneReport, inboxOf, inboxSeqs, joinGroup, memoryCore, output, sendReport, startGroup,
   startMemoryWorkGroups, type MemoryWorkGroups,
 } from "../testing/work-group-memory-service-test-fixture.ts";
 
@@ -60,7 +60,10 @@ it("done / decide / stuck 以紧凑摘要和外部链接写进 oin-，不存证�
   const entries = inboxOf(core, groupId);
   expect(entries.map((entry) => ({ ...entry, time: typeof entry.time }))).toEqual([
     { ...common, id: "box2/t5#1", seq: 1, kind: "done", summary: "done 7", links: ["https://example.com/org/repo/pull/7"] },
-    { ...common, id: "box2/t5#2", seq: 2, kind: "decide", summary: "Which cache? -> memory (simpler)", links: [] },
+    { ...common, id: "box2/t5#2", seq: 2, kind: "decide", summary: "Which cache? -> memory (simpler)", links: [], ask: {
+      question: "Which cache?", options: ["redis", "memory"], recommendation: "memory", reason: "simpler",
+      version: 1, since: entries[1]?.time, fromLead: false, issueNumber: ISSUE, projectId: PROJECT,
+    } },
     { ...common, id: "box2/t5#3", seq: 3, kind: "stuck", summary: "build: token (rerun)", links: [] },
   ]);
   expect(JSON.stringify(core.readDoc(`oin-${groupId}`).value)).not.toContain("EVIDENCE-7");
