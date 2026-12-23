@@ -15,6 +15,10 @@ const COMMANDS: readonly (readonly [command: string, about: string])[] = [
   ["slots list", "List concurrency slots"],
   ["slots acquire", "Acquire a concurrency slot"],
   ["slots release", "Release a concurrency slot"],
+  ["journal note", "Record a note in the work journal"],
+  ["journal list-by-issue", "List the journal of one issue"],
+  ["journal list-by-time", "List journal entries in a time range"],
+  ["journal list-open", "List issues that are not done yet"],
 ];
 
 const COLUMN = Math.max(...COMMANDS.map(([command]) => command.length)) + 2;
