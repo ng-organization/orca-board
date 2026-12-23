@@ -3,6 +3,7 @@ import {
   extractShortClusterTail,
   matchBooleanLongFlag,
   matchValueFlag,
+  mayTurnHelpOff,
   scanArgsWithDoubleDash,
 } from "../rules/flags.ts";
 import type { GhFileRefItem, GhInlineTextItem, GhSentNameItem } from "../rules/rules.ts";
@@ -137,8 +138,7 @@ function stepApiLongFlag(
   arg: string,
   state: ApiScanState,
 ): number {
-  // gh 认最后一次：`--help --help=false` 是真的要发。
-  if (arg === "--help" || arg === "--help=false") { state.sawStandaloneHelp = arg === "--help"; return index + 1; }
+  if (arg === "--help") { state.sawStandaloneHelp = true; return index + 1; }
   const methodFlag = matchValueFlag(args, index, ["--method"], []);
   if (methodFlag !== null) {
     state.explicitMethod = methodFlag.value.trim().toUpperCase();
@@ -221,5 +221,6 @@ export function inspectGhApiArgs(args: readonly string[]): RawGhOutboundExtract 
       return i + 1;
     },
   );
+  if (mayTurnHelpOff(args)) state.sawStandaloneHelp = false;
   return finalizeApiExtract(state);
 }

@@ -46,6 +46,30 @@ it.each(titled([
   expect({ code: res.code, calls: callsAsText(res) }).toEqual({ code: 0, calls: [{ args, stdin: "" }] });
 });
 
+it.each(
+  ["--help=false", "--help=0", "--help=f", "--help=F", "--help=False", "--help=FALSE", "-h=0", "-eh=false"].flatMap((off) => [
+    { off, label: "写在最前面", args: ["--help", "issue", "comment", "1", "--body", DIRTY_INPUT.密钥, off] },
+    { off, label: "写在子命令后面", args: ["gist", "create", "--help", off] },
+  ]),
+)("--help $label ，又写了 $off ，带密钥的到不了真 gh", async ({ args }) => {
+  const res = await fx.run(args, DIRTY_INPUT.密钥, "管道");
+  expect({ code: res.code, calls: callsAsText(res) }).toEqual({ code: 1, calls: [] });
+  expect(res.output).toContain("已拦下");
+});
+
+it.each(titled([
+  { args: ["--help", "api", "-X", "GET", "search/issues", "--input", "-", "--help=0"] },
+  { args: ["--help", "my-alias"] },
+  { args: ["-h", "my-alias"] },
+  { args: ["--version", "my-alias"] },
+  { args: ["my-alias", "--help"] },
+  { args: ["my-alias", "-h"] },
+]))("$title 真 gh 可能会执行，管道里带密钥的到不了真 gh", async ({ args }) => {
+  const res = await fx.run(args, DIRTY_INPUT.密钥, "管道");
+  expect({ code: res.code, calls: callsAsText(res) }).toEqual({ code: 1, calls: [] });
+  expect(res.output).toContain("已拦下");
+});
+
 it("--help 写在最前面、后面又关掉的，正文里的密钥照样拦下", async () => {
   const res = await fx.run(["--help", "issue", "comment", "1", "--body", DIRTY_INPUT.密钥, "--help=false"], "", "管道");
   expect({ code: res.code, calls: callsAsText(res) }).toEqual({ code: 1, calls: [] });
@@ -95,8 +119,16 @@ it("短参数后面只有一个 = 时，跟 gh 一样把 = 当成值，去查叫
 });
 
 it.for(titled([
+  { args: ["--help"] },
+  { args: ["-h"] },
+  { args: ["--version"] },
+  { args: ["--help", "issue"] },
+  { args: ["issue", "--help"] },
+  { args: ["secret", "--help"] },
+  { args: ["help", "my-alias"] },
+  { args: ["--help", "issue", "create"] },
   { args: ["gist", "--help", "create"] },
-  { args: ["gist", "create", "--help=true"] },
+  { args: ["gist", "create", "-h"] },
 ]))("$title 只看说明，标准输入一直不关也正常结束", async ({ args }, { signal }) => {
   const res = await fx.runWithOpenStdin(args, signal);
   expect({ code: res.code, calls: callsAsText(res) }).toEqual({ code: 0, calls: [{ args, stdin: "没读" }] });

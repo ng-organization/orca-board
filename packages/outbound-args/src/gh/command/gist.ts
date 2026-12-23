@@ -3,6 +3,7 @@ import {
   extractShortClusterTail,
   matchBooleanLongFlag,
   matchValueFlag,
+  mayTurnHelpOff,
   scanArgsWithDoubleDash,
 } from "../rules/flags.ts";
 import type { GhFileRefItem, GhInlineTextItem, GhSentNameItem } from "../rules/rules.ts";
@@ -17,9 +18,8 @@ interface GistScanState {
   readonly sentNames: GhSentNameItem[];
 }
 
-const HELP_LONG: ReadonlySet<string> = new Set(["--help"]);
-const GIST_CREATE_BOOL_LONG: ReadonlySet<string> = new Set(["--public", "--web"]);
-const GIST_EDIT_BOOL_LONG: ReadonlySet<string> = new Set();
+const GIST_CREATE_BOOL_LONG = new Set(["--public", "--web", "--help"]);
+const GIST_EDIT_BOOL_LONG = new Set(["--help"]);
 
 interface GistScanContext {
   readonly stdinIsTTY: boolean;
@@ -100,8 +100,7 @@ function stepGistLongFlag(
   arg: string,
   state: GistScanState,
 ): number {
-  // 同一个开关写几次，gh 认最后一次：`--help --help=false` 是真的要发。
-  if (matchBooleanLongFlag(arg, HELP_LONG)) { state.sawStandaloneHelp = arg !== "--help=false"; return index + 1; }
+  if (arg === "--help") { state.sawStandaloneHelp = true; return index + 1; }
   const desc = matchValueFlag(args, index, ["--desc"], []);
   if (desc !== null) {
     if (desc.value.length > 0) state.inlineTexts.push({ kind: "flag", label: "--desc", text: desc.value });
@@ -173,6 +172,7 @@ export function inspectGhGistArgs(
       readsStdin: false, rawRepos: [], unrecognizedFlag: state.unrecognizedFlag,
     };
   }
+  if (mayTurnHelpOff(args)) state.sawStandaloneHelp = false;
   // 只看说明时 gh 不读标准输入；跟着去读，调用方不关就会一直等。
   const showsHelp = state.sawStandaloneHelp || context.sawLeadingHelp;
   collectGistTargets(action, positionals, !context.stdinIsTTY && !showsHelp, state);
