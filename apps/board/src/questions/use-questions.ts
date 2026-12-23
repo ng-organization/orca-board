@@ -14,7 +14,7 @@ import {
   type InternalErrorDetail,
 } from "../shared/api/api-client.ts";
 import { subscribeForegroundReturn } from "../shared/api/foreground-wake.ts";
-import { applyQuestionFocus, questionFocus } from "./question-focus.ts";
+import { applyQuestionFocus, questionFocus } from "../alerts/question-focus.ts";
 import {
   type ApprovalDecisionAnchor,
   type QuestionStore,

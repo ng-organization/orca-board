@@ -1,7 +1,7 @@
 import type { AgentId, AlertNavigationTarget, PendingQuestion, QuestionId } from "@orca-board/contract";
 import { useEffect } from "react";
 import { ObservableState } from "../shared/store/observable-store.ts";
-import type { QuestionStoreSnapshot } from "./question-store.ts";
+import type { QuestionStoreSnapshot } from "../questions/question-store.ts";
 
 /** The question a tapped alert named (#1403). It only changes which card is shown; it never opens a conversation. */
 export interface QuestionFocus {
