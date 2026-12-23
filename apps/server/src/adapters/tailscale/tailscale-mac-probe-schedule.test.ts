@@ -1,0 +1,39 @@
+import { expect, it } from "vitest";
+import { createMacProbeSchedule, type MacProbeSchedule } from "./tailscale-mac-probe-schedule.ts";
+
+// 只测「什么时候该查」，时间直接给数，不用假时钟。从收到命令行答复到下一轮的各种情形，整条路的测试在 mac-* 几份里。
+
+const SECOND_MS = 1_000;
+const MINUTE_MS = 60 * SECOND_MS;
+
+/** 地址从 0 秒起就在，第一轮在 0 秒开始、2 秒时查完。 */
+function afterFirstRound(recognized: boolean): MacProbeSchedule {
+  const schedule = createMacProbeSchedule({ hasKnownName: false });
+  schedule.noteAddresses("a", 0);
+  schedule.noteRoundStarted();
+  schedule.noteRoundFinished(recognized, 2 * SECOND_MS);
+  return schedule;
+}
+
+it("没有地址就没有下一轮，也不许补查", () => {
+  const schedule = afterFirstRound(false);
+  schedule.noteAddresses("", 10 * SECOND_MS);
+  expect(schedule.nextRoundAtMs()).toBeNull();
+  expect(schedule.mayRefreshOnDemand(10 * MINUTE_MS)).toBe(false);
+});
+
+it("间隔从上一轮查完算起：认出了隔 1 小时，没认出隔 60 秒", () => {
+  expect(afterFirstRound(true).nextRoundAtMs()).toBe(2 * SECOND_MS + 60 * MINUTE_MS);
+  expect(afterFirstRound(false).nextRoundAtMs()).toBe(2 * SECOND_MS + MINUTE_MS);
+});
+
+it("正在查的时候地址变了：这一轮没查完不排下一轮，查完以后按新地址稳满 60 秒、又跟上一轮隔满 60 秒来排", () => {
+  const schedule = createMacProbeSchedule({ hasKnownName: false });
+  schedule.noteAddresses("a", 0);
+  schedule.noteRoundStarted();
+  schedule.noteAddresses("b", 5 * SECOND_MS);
+  expect(schedule.nextRoundAtMs()).toBeNull();
+  schedule.noteRoundFinished(true, 12 * SECOND_MS);
+  expect(schedule.nextRoundAtMs()).toBe(12 * SECOND_MS + MINUTE_MS);
+  expect(schedule.mayRefreshOnDemand(70 * SECOND_MS), "新地址还没查过").toBe(false);
+});

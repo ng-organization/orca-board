@@ -170,7 +170,7 @@ describe("AC4：已有缓存时重启后台", () => {
 it("AC5：tailscale 不存在（真实 ENOENT）时首次探活毫秒级落定为 not_installed，start() 不空等 2 秒", async () => {
   const root = mkdtempSync(join(tmpdir(), "orca-ts-enoent-818-"));
   cleanups.push(() => { rmSync(root, { recursive: true, force: true }); });
-  const resolver = createTailscaleHostResolver({ bin: join(root, "missing", "tailscale"), refreshSeconds: 30, logger: createNoopLogger() });
+  const resolver = createTailscaleHostResolver({ platform: "linux", bin: join(root, "missing", "tailscale"), refreshSeconds: 30, logger: createNoopLogger() });
   cleanups.push(() => resolver.stop());
   const startedAt = performance.now();
   await resolver.start();

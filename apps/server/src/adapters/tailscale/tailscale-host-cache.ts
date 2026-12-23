@@ -16,7 +16,7 @@ export type ReadTailscaleHostCacheResult =
   | { readonly ok: false; readonly reason: "missing" | "invalid_dns_name" }
   | { readonly ok: false; readonly reason: "read_error" | "parse_error"; readonly errorCode: string };
 
-function extractErrorCode(err: unknown): string {
+export function extractErrorCode(err: unknown): string {
   if (typeof err === "object" && err !== null && "code" in err && typeof err.code === "string") {
     return err.code;
   }

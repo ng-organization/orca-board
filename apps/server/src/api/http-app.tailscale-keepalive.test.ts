@@ -32,7 +32,7 @@ async function startRecognizedApp(): Promise<Wired> {
   teardowns.push(() => fixture.close());
   vi.useFakeTimers();
   const resolver = createTailscaleHostResolver({
-    refreshSeconds: 30, initialSettleGraceMs: 0, logger: createRecordingLogger(), runStatusProbe: probe.runStatusProbe,
+    platform: "linux", refreshSeconds: 30, initialSettleGraceMs: 0, logger: createRecordingLogger(), runStatusProbe: probe.runStatusProbe,
   });
   resolverRef = resolver;
   teardowns.push(async () => {

@@ -73,7 +73,7 @@ it("queries status --json (and serve status --json when running), replaces renam
   let nextStatusOutcome: TailscaleCommandOutcome = { ok: false, kind: "not_installed" };
   let nextServeOutcome: TailscaleCommandOutcome = { ok: true, stdout: "{}" };
   const resolver = createTailscaleHostResolver({
-    refreshSeconds: 1, initialSettleGraceMs: 0, logger,
+    platform: "linux", refreshSeconds: 1, initialSettleGraceMs: 0, logger,
     runStatusProbe: ({ args }) => {
       calls.push(args);
       return Promise.resolve(args[0] === "serve" ? nextServeOutcome : nextStatusOutcome);
@@ -128,7 +128,7 @@ it("keeps getAllowedHosts active while returning null boardUrl when serve is mis
   let nextStatus: TailscaleCommandOutcome = runningStatus("m1.tailnet.example.");
   let nextServe: TailscaleCommandOutcome = { ok: false, kind: "failed", detail: "serve unavailable" };
   const resolver = createTailscaleHostResolver({
-    refreshSeconds: 1, initialSettleGraceMs: 0, logger,
+    platform: "linux", refreshSeconds: 1, initialSettleGraceMs: 0, logger,
     runStatusProbe: ({ args }) => Promise.resolve(args[0] === "serve" ? nextServe : nextStatus),
   });
 
@@ -155,7 +155,7 @@ it("does not block startup when probe hangs, logs once probe times out, and abor
   const logger = createRecordingLogger();
   const state: { resolve: ((out: TailscaleCommandOutcome) => void) | null; signal: AbortSignal | null } = { resolve: null, signal: null };
   const resolver = createTailscaleHostResolver({
-    refreshSeconds: 1, initialSettleGraceMs: 50, logger,
+    platform: "linux", refreshSeconds: 1, initialSettleGraceMs: 50, logger,
     runStatusProbe: ({ signal }) =>
       new Promise<TailscaleCommandOutcome>((resolvePromise) => {
         state.signal = signal;
@@ -190,7 +190,7 @@ it("redacts previously resolved custom tailnet domain suffix when a subsequent p
   const logger = createRecordingLogger();
   let nextOutcome: TailscaleCommandOutcome = runningStatus("M1.Tailnet.Example.");
   const resolver = createTailscaleHostResolver({
-    refreshSeconds: 1, initialSettleGraceMs: 0, logger,
+    platform: "linux", refreshSeconds: 1, initialSettleGraceMs: 0, logger,
     runStatusProbe: ({ args }) => Promise.resolve(args[0] === "serve" ? { ok: true, stdout: "{}" } : nextOutcome),
   });
 
@@ -223,7 +223,7 @@ it("tracks getHostStatus across invalid_json, missing_dns_name, and exec_error w
     stdout: `The Tailscale GUI failed to start (${secretDomain} /Users/secret/path)`,
   };
   const resolver = createTailscaleHostResolver({
-    refreshSeconds: 1, initialSettleGraceMs: 0, logger,
+    platform: "linux", refreshSeconds: 1, initialSettleGraceMs: 0, logger,
     runStatusProbe: ({ args }) => Promise.resolve(args[0] === "serve" ? { ok: true, stdout: "{}" } : nextStatus),
   });
 
@@ -260,7 +260,7 @@ it("catches synchronous probe throws, rejected promises, and invalid execFile ar
     const tsDomain = ["crash-node", "tail-55aa", "ts", "net"].join(".");
     let statusStep = 0;
     const resolver = createTailscaleHostResolver({
-      refreshSeconds: 1, initialSettleGraceMs: 0, logger,
+      platform: "linux", refreshSeconds: 1, initialSettleGraceMs: 0, logger,
       runStatusProbe: ({ args }) => {
         if (args[0] === "serve") return Promise.reject(new Error(`serve probe failed on ${tsDomain}`));
         statusStep += 1;
@@ -289,7 +289,7 @@ it("catches synchronous probe throws, rejected promises, and invalid execFile ar
     await resolver.stop();
 
     const badBinLogger = createRecordingLogger();
-    const badBinResolver = createTailscaleHostResolver({ bin: "tailscale\0invalid", refreshSeconds: 1, initialSettleGraceMs: 0, logger: badBinLogger });
+    const badBinResolver = createTailscaleHostResolver({ platform: "linux", bin: "tailscale\0invalid", refreshSeconds: 1, initialSettleGraceMs: 0, logger: badBinLogger });
     await badBinResolver.start();
     await vi.advanceTimersByTimeAsync(0);
     expect([...badBinResolver.getAllowedHosts()]).toEqual([]);

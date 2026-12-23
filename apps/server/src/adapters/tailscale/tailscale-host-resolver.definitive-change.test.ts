@@ -41,7 +41,7 @@ for (const change of DEFINITIVE_CHANGES) {
       vi.useFakeTimers();
       const probe = createScriptedStatusProbe(answerRunning(KNOWN_HOST));
       const resolver = createTailscaleHostResolver({
-        refreshSeconds: REFRESH_SECONDS, initialSettleGraceMs: 0, logger: createRecordingLogger(), runStatusProbe: probe.runStatusProbe,
+        platform: "linux", refreshSeconds: REFRESH_SECONDS, initialSettleGraceMs: 0, logger: createRecordingLogger(), runStatusProbe: probe.runStatusProbe,
       });
       started.push(resolver);
       await resolver.start();
