@@ -2,6 +2,7 @@ import { parseAlertNavigationUrl, parseJson, type AlertNavigationTarget } from "
 import type { Locator, Page } from "playwright-core";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { dispatchRealTouchSwipe } from "../board-swipe-open-drawer-test-fixture.ts";
 import type { PhoneAi } from "./alert-click-destination-test-fixture.ts";
 import {
   withAlertBackend, withPhoneBoard, type AlertBackend, type AlertWindows, type AskKind,
@@ -214,10 +215,18 @@ async function answeredAlert(backend: AlertBackend): Promise<{ readonly payload:
   return { payload, questionId };
 }
 
+/** 最新那段话整块露在对话区里（被输入框盖住、还在下面没滚到，都不算）。 */
+async function isLatestInView(view: Locator): Promise<boolean> {
+  const area = await view.getByTestId("conversation-scroll").boundingBox();
+  const latest = view.getByText("链接已贴进表里");
+  const box = (await latest.count()) === 1 ? await latest.boundingBox() : null;
+  return area !== null && box !== null && box.y >= area.y && box.y + box.height <= area.y + area.height;
+}
+
 /** 停在对话最新处：最后一段话在屏幕上，没有问题卡片，也没有任何报错。 */
 async function expectAtLatest(page: Page): Promise<void> {
   const view = await expectConversationOpen(page, PUBLISHER);
-  await expectOnScreen(view.getByText("链接已贴进表里"), "对话最新那段话");
+  await expect.poll(() => isLatestInView(view), { message: "滚到了对话最新处，最新那段话露在对话区里", timeout: 5_000 }).toBe(true);
   expect(await view.locator('[data-testid^="ask-user-dock-"], [data-testid^="approval-dock-"]').count(), "没有问题卡片").toBe(0);
   expect(await page.getByRole("alert").filter({ visible: true }).allInnerTexts(), "不弹错误").toEqual([]);
 }
@@ -232,6 +241,23 @@ it("标准 4（已经答过，iPhone 390×844）：再点那条旧提醒，停�
     await expectAtLatest(phone.page);
 
     await expectAtLatest(await phone.tapWhileClosed(payload));
+  });
+});
+
+it("标准 4（已经答过，正翻着同一个 AI 的旧消息，iPhone 390×844）：点那条旧提醒，滚到对话最新处，不报错", async () => {
+  await withPhoneBoard(SCENE, async (phone, backend) => {
+    const { page } = phone;
+    await tapOpenConversation(page, PUBLISHER);
+    const { payload } = await answeredAlert(backend);
+    await expectAtLatest(page);
+    const readOlder = { fromX: 190, fromY: 250, toX: 190, toY: 600 };
+    await dispatchRealTouchSwipe(page, readOlder);
+    await dispatchRealTouchSwipe(page, readOlder);
+    expect(await isLatestInView(page.getByTestId("conversation-view").filter({ visible: true })), "点提醒之前：手指往下滑，已经翻到旧消息，看不到最新那段话").toBe(false);
+
+    await phone.tapWhileOpen(payload);
+
+    await expectAtLatest(page);
   });
 });
 
