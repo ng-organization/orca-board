@@ -98,6 +98,8 @@ it.each(["copied from the test process", "built by the test with the real direct
     let seen = "";
     child.stdout.on("data", (chunk: Buffer) => { seen += chunk.toString("utf8"); });
     await once(child, "close");
-    expect({ seen, realRan: existsSync(ranMarker) }).toEqual({ seen: '{"product":"ENOENT","shell":127}', realRan: false });
+    // 替身的解释器故意不存在：Linux 的 sh 会接着往后找，落到下一个替身退 127；Mac 的 sh（bash 3.2）当场停下退 126。
+    expect(seen).toMatch(/^\{"product":"ENOENT","shell":12[67]\}$/u);
+    expect(existsSync(ranMarker)).toBe(false);
   },
 );
