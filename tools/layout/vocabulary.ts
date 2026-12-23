@@ -89,6 +89,7 @@ export const TESTING_SUBDIR_VOCABULARY: readonly VocabularyEntry[] = [
   { name: "fixtures", description: "跨主题共用的测试夹具、运行器与规则测试辅助" },
   { name: "headless-browser", description: "无头浏览器固定版本安装脚本与校验测试" },
   { name: "ios-sim-check", description: "iOS 模拟器 Safari 关键路径按需检查命令与验收测试" },
+  { name: "real-program-guard", description: "测试碰不到本机真程序（tailscale 等）的替身、拦截与验收测试" },
   { name: "real-verify", description: "隔离真机验证入口（verify:real）、计划与验收测试" },
   { name: "runner-isolation", description: "Vitest 测试运行器统一隔离配置、守卫与验收测试" },
   { name: "temp-cleanup", description: "测试临时目录收进运行目录、启动清扫与残留检查的验收测试" },
