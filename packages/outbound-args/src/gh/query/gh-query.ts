@@ -11,8 +11,16 @@ const REPOSITORY = /^[\w-]+\/[\w.-]+$/u;
 const QUERY = /^(?:[\p{L}\p{N}\s"':._#+=<>(),*|!?-]|\/(?!\/))*$/u;
 const FIELD = /^[\w.[\]]+=(?:[\p{L}\p{N} .,:+#_-]|\/(?!\/))*$/u;
 const ENDPOINT = /^\/?[\w{][\w.{}?=&%+,-]*(?:[/:][\w.{}?=&%+,-]+)*\/?$/u;
-const HARMLESS_HEADER = /^Accept:\s*[\w./+;=, -]+$/iu;
+const HARMLESS_HEADER = /^Accept:[\w./+;=, -]+$/iu;
 const JQ = { test: isHarmlessJqProgram };
+/** Answers with a temporary token. Looked for anywhere, so that `..` in front of it does not hide it. */
+const TOKEN_ENDPOINT = /copilot_internal/iu;
+const API_PATH = {
+  test: (text: string): boolean => {
+    const decoded = text.replaceAll(/%([\da-f]{2})/giu, (_, code: string) => String.fromCodePoint(Number.parseInt(code, 16)));
+    return ENDPOINT.test(text) && !TOKEN_ENDPOINT.test(decoded);
+  },
+};
 
 /** What an option with a value may get, wherever a command takes that option. */
 const VALUES: Readonly<Record<string, Pick<RegExp, "test">>> = {
@@ -29,14 +37,14 @@ const VALUES: Readonly<Record<string, Pick<RegExp, "test">>> = {
 
 interface Query {
   /** What stands alone behind the command; without a shape nothing may. */
-  readonly word: RegExp | null;
+  readonly word: Pick<RegExp, "test"> | null;
   /** Options of this command without a value. */
   readonly flags: ReadonlySet<string>;
   /** Options of this command with a value; `VALUES` has the shapes. */
   readonly values: ReadonlySet<string>;
 }
 
-function query(word: RegExp | null, flags: string, values: string): Query {
+function query(word: Query["word"], flags: string, values: string): Query {
   return { word, flags: new Set(flags.split(" ")), values: new Set(`--json --jq -q --repo -R ${values}`.split(" ")) };
 }
 
@@ -74,7 +82,7 @@ const QUERIES: ReadonlyMap<string, Query> = new Map<string, Query>([
   ["workflow:view", query(WORD, "--yaml", "--ref")],
   ...["code", "commits", "issues", "prs", "repos"].map((name): [string, Query] => [`search:${name}`, SEARCH]),
 ]);
-const API = query(ENDPOINT, "--paginate --slurp --include -i --silent", "--method -X --field -F --raw-field -f --header -H");
+const API = query(API_PATH, "--paginate --slurp --include -i --silent", "--method -X --field -F --raw-field -f --header -H");
 
 /** `--name=value`, `--name`, `-nvalue` or `-n`. */
 function splitOption(text: string): { readonly name: string; readonly attached: string | undefined } {
