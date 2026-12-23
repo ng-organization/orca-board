@@ -5,7 +5,7 @@ import { findTomlPathLine } from "../config/toml-merge.ts";
 import { loadSettings, overrideFileInvalid, type SettingsLoad } from "./orchestration-settings-load.ts";
 import { loadPrivacyFilter } from "./orchestration-settings-private.ts";
 import {
-  asTable, configToToml, findWrittenPath, isSameValue, valueAt, withPathSpelling, withValueAt, withoutValueAt, type TomlTable,
+  asTable, configToToml, findCamelCaseFields, findWrittenPath, isSameValue, valueAt, withValueAt, withoutValueAt, type TomlTable,
 } from "./orchestration-settings-tree.ts";
 import type {
   AppliedSettingChange,
@@ -95,6 +95,18 @@ function lineInFile(text: string, path: readonly string[]): number | null {
   return null;
 }
 
+/** `text` is the file to find the lines in. */
+function camelCaseIssues(doc: TomlTable, text: string): Issues {
+  return findCamelCaseFields(doc).map(({ path, writtenPath, tomlKey, isWrittenTwice }) => {
+    const key = path.at(-1) ?? "";
+    return {
+      source: ORCHESTRATION_OVERRIDE_FILE_NAME, line: lineInFile(text, writtenPath), path: path.join("."),
+      message: `"${key}" must be written as "${tomlKey}"`,
+      hint: isWrittenTwice ? `Both spellings are there: keep one value, written as ${tomlKey}, and delete ${key}.` : `Rename ${key} to ${tomlKey}, then try again.`,
+    };
+  });
+}
+
 /**
  * Problems of the original file that the edit did not solve. The loader checks in stages, so solving one problem can reveal
  * another that was already in the file; the loader saw that one in the rewritten text, so its line is looked up again.
@@ -108,12 +120,11 @@ function unsolvedIssues(original: string, before: TomlTable, broken: Issues, aft
   return [...broken.filter((old) => after.some((issue) => issue.path === old.path)), ...revealed];
 }
 
-/** `written` is the file as it was, `before` the same with the spelling of the edited fields evened out. */
 async function listAppliedChanges(
-  options: EditOrchestrationSettingsOptions, written: TomlTable, before: TomlTable, after: TomlTable,
+  options: EditOrchestrationSettingsOptions, before: TomlTable, after: TomlTable,
 ): Promise<readonly AppliedSettingChange[]> {
   const hidePrivate = await loadPrivacyFilter();
-  const [treeBefore, treeAfter] = [await loadTree(options, written), await loadTree(options, after)];
+  const [treeBefore, treeAfter] = [await loadTree(options, before), await loadTree(options, after)];
   const applied = new Map<string, AppliedSettingChange>();
   for (const { path } of options.changes) {
     const [writtenBefore, writtenAfter] = [valueAt(before, path), valueAt(after, path)];
@@ -144,17 +155,20 @@ async function checkStartingPoint(
 export async function planSettingsEdit(
   options: EditOrchestrationSettingsOptions, original: string | null,
 ): Promise<SettingsEditPlan | OverrideFileInvalid | SettingsVersionConflict | InvalidSettings> {
-  const written = parseTomlOrThrow(ORCHESTRATION_OVERRIDE_FILE_NAME, original ?? "");
+  const before = parseTomlOrThrow(ORCHESTRATION_OVERRIDE_FILE_NAME, original ?? "");
+  const camelCase = camelCaseIssues(before, original ?? "");
+  if (camelCase.length > 0) return overrideFileInvalid(camelCase);
   const current = await loadSettings(options, original);
   const refused = await checkStartingPoint(options, current);
   if (refused !== null) return refused;
-  const before = options.changes.reduce((doc, { path }) => withPathSpelling(doc, path), written);
   const after = await applyChanges(options, before);
   const text = stringify(after);
+  const camelCaseSet = camelCaseIssues(after, text);
+  if (camelCaseSet.length > 0) return invalidSettings(camelCaseSet, options.changes);
   const next = await loadSettings(options, text);
   if (!next.ok) {
-    const unsolved = current.ok ? [] : unsolvedIssues(original ?? "", written, current.issues, next.issues, options.changes);
+    const unsolved = current.ok ? [] : unsolvedIssues(original ?? "", before, current.issues, next.issues, options.changes);
     return unsolved.length > 0 ? overrideFileInvalid(unsolved) : invalidSettings(next.issues, options.changes);
   }
-  return { ok: true, version: next.config.version, text, changes: await listAppliedChanges(options, written, before, after) };
+  return { ok: true, version: next.config.version, text, changes: await listAppliedChanges(options, before, after) };
 }

@@ -1,5 +1,5 @@
 import { OrchestrationConfigError, type LoadedOrchestrationConfig } from "../config/orchestration-config.ts";
-import { convertKeysToCamel, fieldOriginKey } from "../config/orchestration-merge.ts";
+import { fieldOriginKey } from "../config/orchestration-merge.ts";
 import { loadSettings, overrideFileInvalid, readOverrideText, type SettingsLoad } from "./orchestration-settings-load.ts";
 import { loadPrivacyFilter, type SettingsPrivacyFilter } from "./orchestration-settings-private.ts";
 import { asTable, configToToml, valueAt, type TomlTable } from "./orchestration-settings-tree.ts";
@@ -27,32 +27,12 @@ function listRoleSettings(tree: TomlTable, roleId: string): readonly { readonly 
     Object.entries(row).filter(([key]) => key !== COMPUTED_ROLE_KEY).map(([key, value]) => ({ path: [...prefix, key], value })));
 }
 
-/**
- * A field may be written in camelCase too, and then the loader uses whichever key comes last in the row. Default tables and parents
- * come first, so camelCase wins unless the usual spelling was only added after it.
- */
-function effectiveOrigin(fieldOrigins: LoadedSettings["origins"]["fieldOrigins"], path: SettingPath): ReturnType<typeof fieldOrigins.get> {
-  const [section = "", id = "", ...rest] = path;
-  const camelRest = [...rest.slice(0, -1), ...Object.keys(convertKeysToCamel({ [rest.at(-1) ?? ""]: null }))];
-  const camel = fieldOrigins.get(fieldOriginKey(section, id, ...camelRest));
-  const usual = fieldOrigins.get(fieldOriginKey(...path));
-  if (camel === undefined || usual === undefined) return usual ?? camel;
-  const keys = [...fieldOrigins.keys()];
-  // Compared in the role that wrote the camelCase key: what that role inherited came before it, what it lacks was added below it.
-  const [usualKey, camelKey] = [rest, camelRest].map((field) => fieldOriginKey(section, camel.inheritedFrom ?? id, ...field));
-  const usualThere = fieldOrigins.get(usualKey ?? "");
-  if (usualThere === undefined) return usual;
-  return usualThere.inheritedFrom === undefined && keys.indexOf(usualKey ?? "") > keys.indexOf(camelKey ?? "") ? usual : camel;
-}
-
 function originOf({ fieldOrigins, envOverrides }: LoadedSettings["origins"], path: SettingPath): OrchestrationSettingOrigin {
   const [, roleId, field] = path;
-  const origin = effectiveOrigin(fieldOrigins, path);
-  const usual = fieldOrigins.get(fieldOriginKey(...path));
-  const isUsualSpelling = usual === undefined || origin === usual;
-  if (path.length === 3 && isUsualSpelling && envOverrides.some((entry) => entry.roleId === roleId && entry.field === field)) {
+  if (path.length === 3 && envOverrides.some((entry) => entry.roleId === roleId && entry.field === field)) {
     return { layer: "env", inheritedFrom: null };
   }
+  const origin = fieldOrigins.get(fieldOriginKey(...path));
   return { layer: origin?.layer ?? "defaults", inheritedFrom: origin?.inheritedFrom ?? null };
 }
 
