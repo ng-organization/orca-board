@@ -1,11 +1,12 @@
 // 工作组和席位命令的一张表：每个子命令一行，守着写法（单数、复数、别名）、接口、请求体、输出、帮助和报错。
 // 加了新命令要在 COMMANDS 里补一行，漏了第一条用例会红。merge 的退出码、report 的贴标签各有单独的测试文件。
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { contract, listContractProcedures, parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { DEFAULT_CLI_ALIASES, generateCliCommands, routeCliArgv } from "../index.ts";
-import { GROUP, HAN, OWNER_TOKEN, failureOf, invalidOption, runCli } from "./work-groups-test-fixture.ts";
+import { GROUP, HAN, OWNER_TOKEN, failureOf, invalidOption, makeTempDir, runCli } from "./work-groups-test-fixture.ts";
 
 interface CommandRow {
   readonly keyPath: string;
@@ -161,11 +162,26 @@ function endpointOf(route: string): string {
   return route.replace(" ", " /api").replace("{groupId}", GROUP).replace("{machine}", "m2");
 }
 
-it("表里正好是契约里全部工作组和席位接口，且都开放给 AI 命令行", () => {
+/** 带终端编号的环境，和一个只记下自己被调用过的假 hc：没贴标签时记录是空的。 */
+async function terminalWithFakeHc(): Promise<{ readonly env: Readonly<Record<string, string>>; readonly hcLog: () => Promise<string> }> {
+  const dir = await makeTempDir();
+  const log = join(dir, "hc-calls.log");
+  const bin = join(dir, "hc");
+  await writeFile(log, "");
+  await writeFile(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 });
+  return { env: { HC_TERMINAL_ID: "t7", ORCA_HC_BIN: bin }, hcLog: () => readFile(log, "utf8") };
+}
+
+it("表里正好是契约里全部工作组和席位接口、全部写法，且都开放给 AI 命令行", () => {
   const entries = listContractProcedures(contract).filter((entry) => /^(?:workGroups|slots)\./u.test(entry.keyPath));
   expect.soft(entries.map((entry) => entry.keyPath).sort()).toEqual(COMMANDS.map((row) => row.keyPath).sort());
   for (const entry of entries) {
     expect.soft(CliMetaSchema.parse(entry.procedure["~orpc"].meta).cli.exposeToAiCli, entry.keyPath).toBe(true);
+  }
+  const generated = new Map(generateCliCommands(contract, { aliases: DEFAULT_CLI_ALIASES }).map((command) => [command.keyPath, command]));
+  for (const { keyPath, forms } of COMMANDS) {
+    const command = generated.get(keyPath);
+    expect.soft([command?.commandPath, ...(command?.aliases ?? [])], keyPath).toEqual(forms);
   }
 });
 
@@ -182,20 +198,23 @@ it.each(FORMS)("$name 带交办人凭证只调一次 $route，请求体用契约
   expect(parseJson(run.stdout, z.unknown())).toEqual(reply);
 });
 
-it.each(FORMS)("$name --help 中英文各用各的语言，写出 $route，不发请求", async ({ form, route }) => {
-  const zh = await runCli([...form, "--help"]);
-  const en = await runCli([...form, "--help"], { lang: "en" });
+it.each(FORMS)("$name --help 中英文各用各的语言，写出 $route，不贴标签也不发请求", async ({ form, route }) => {
+  const { env, hcLog } = await terminalWithFakeHc();
+  const zh = await runCli([...form, "--help"], { env });
+  const en = await runCli([...form, "--help"], { env, lang: "en" });
   for (const run of [zh, en]) {
     expect.soft({ code: run.code, stderr: run.stderr, requests: run.requests }).toEqual({ code: 0, stderr: "", requests: [] });
     expect.soft(run.stdout.split("\n")[2]?.endsWith(route), run.stdout).toBe(true);
   }
+  expect.soft(await hcLog()).toBe("");
   expect.soft(zh.stdout.split("\n")[1]).toMatch(HAN);
   expect.soft(en.stdout.split("\n")[1]).toMatch(/^\P{Script=Han}+$/u);
 });
 
-it.each(BAD_INPUTS)("$name $shown 在本地按统一格式报 $field 有错，不发请求", async ({ form, args, field }) => {
-  // hc 指到一个执行不了的路径：上报命令要是没拦住就去贴标签，报的会是另一种错。
-  const run = await runCli([...form, ...args], { env: { HC_TERMINAL_ID: "t7", ORCA_HC_BIN: tmpdir() } });
+it.each(BAD_INPUTS)("$name $shown 在本地按统一格式报 $field 有错，不贴标签也不发请求", async ({ form, args, field }) => {
+  const { env, hcLog } = await terminalWithFakeHc();
+  const run = await runCli([...form, ...args], { env });
+  expect.soft(await hcLog()).toBe("");
   expect.soft(run.requests).toEqual([]);
   expect.soft(failureOf(run)).toEqual(invalidOption(field));
 });
