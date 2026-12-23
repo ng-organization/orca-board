@@ -3,7 +3,9 @@
 // 等除了被卡住的那条以外再没有命令在跑、事件循环也空转了一阵，这时另一处要么已经撞上（记进 overlaps），要么确实在排队。
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { parseJson } from "@orca-board/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import type { RemoteExecParams } from "../adapters/herdr-types.ts";
 import { addMember, call, okJson, runCleanups } from "./work-groups-805-test-fixture.ts";
 import {
@@ -19,6 +21,7 @@ afterEach(runCleanups);
 const DONE_BRANCH = "feat/101-done";
 const OTHER_BRANCH = "feat/201-other";
 const IDLE_TURNS = 200;
+const DisbandSchema = z.looseObject({ worktrees: z.array(z.looseObject({ worktreePath: z.string(), status: z.string() })) });
 
 const nextTurn = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
 
@@ -102,12 +105,14 @@ describe("新加的删除与别处的清理不撞车", () => {
   });
 
   it("标准10：巡检正在摘验收临时目录里的 git 登记时解散另一个组，解散要等它摘完，两边最后都收干净", async () => {
-    const h = await createOrphanHarness([{ branch: OTHER_BRANCH, kind: "open" }]);
+    const h = await createOrphanHarness([{ branch: OTHER_BRANCH, kind: "merged" }]);
     const { world, core } = h.rh;
     const { server, groupId } = await bootOrphanGroup(h);
     const otherGroup = await startOtherGroup(server, h.rh, "m1:t2", 201);
     await addMember(h.rh, "m1:t31", otherGroup);
     appendRoster(h.rh, otherGroup, { worktrees: [worktreeRecord(h.rh, OTHER_BRANCH, 201)] });
+    // 先弄脏，免得巡检抢先把 201 的工作目录收了；卡住以后再弄干净，留给解散收。
+    world.makeDirty(OTHER_BRANCH);
     const scratch = world.makeDir("scratch-90");
     const nested = world.addNestedWorktree(scratch);
     patchRoster(h.rh, groupId, { completedIssues: [90] });
@@ -116,11 +121,15 @@ describe("新加的删除与别处的清理不撞车", () => {
     const patrol = patrolOnce(server);
     try {
       await vi.waitFor(() => { expect(held.isHeld(), "巡检应开始摘已完结单的临时目录里的 git 登记").toBe(true); }, SOON);
+      rmSync(join(world.worktreePath(OTHER_BRANCH), "UNCOMMITTED.md"));
       const disband = call(server, "POST", `/work-groups/${otherGroup}/disband`, {});
       await vi.waitFor(() => { expect(core.kills, "解散应已开始停成员").toContain("t31"); }, SOON);
       await held.othersIdle();
       held.release();
-      okJson(await disband, "workGroups.disband");
+      const answer = await disband;
+      okJson(answer, "workGroups.disband");
+      expect(parseJson(answer.text, DisbandSchema).worktrees, "工作目录要由解散自己收，不是巡检抢先收掉的")
+        .toEqual([expect.objectContaining({ worktreePath: world.worktreePath(OTHER_BRANCH), status: "removed" })]);
     } finally {
       held.release();
       await patrol;
