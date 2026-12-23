@@ -1,4 +1,4 @@
-import { contract, type BoardLocale, type Segment5BoardEvent } from "@orca-board/contract";
+import { baseContract, type BoardLocale, type Segment5BoardEvent } from "@orca-board/contract";
 import { implement } from "@orpc/server";
 import type { AgentActionService } from "../service/agent-action-service.ts";
 import type { AgentFilesService } from "../service/agent-files-service.ts";
@@ -62,7 +62,7 @@ const trackCtx = (ctx: { readonly procedurePath: string }, opts: ResolvedRouterO
 });
 
 function createGuardedImplementer(options: ResolvedRouterOptions) {
-  return implement(contract).$context<RequestContext>().use(createContractAuthMiddleware(options.authService, options.logger, options.recentErrorsService));
+  return implement(baseContract).$context<RequestContext>().use(createContractAuthMiddleware(options.authService, options.logger, options.recentErrorsService));
 }
 
 type GuardedImplementer = ReturnType<typeof createGuardedImplementer>;
