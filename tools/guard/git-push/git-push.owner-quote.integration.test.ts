@@ -292,7 +292,10 @@ it("hc 外壳转来的句子放行，同一份对话里交办人自己打的照�
   expect((await fx.checkInProcess([MAIN], { env })).findings).toEqual([located.message(sha), at(1), at(2), at(3), at(4)]);
 });
 
-it("名字和说明都干净的附注标签放行", async () => {
+it("名字和说明都干净的附注标签、轻量标签，单独推都放行", async () => {
   await fx.gitSigned(["tag", "-a", "v1.2.1", "-m", "发布说明：调整了发布脚本的参数顺序"]);
-  expect((await fx.checkInProcess(["refs/tags/v1.2.1:refs/tags/v1.2.1"])).failure).toBeNull();
+  await fx.gitLocal(["tag", "v1.2.0"]);
+  for (const ref of ["refs/tags/v1.2.1", "refs/tags/v1.2.0"]) {
+    expect((await fx.checkInProcess([`${ref}:${ref}`])).failure, ref).toBeNull();
+  }
 });
