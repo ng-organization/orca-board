@@ -254,7 +254,9 @@ export function createDefaultDeps(options?: {
 }): GuardDeps {
   const env = options?.env ?? process.env;
   const resolvedCwd = options?.cwd ?? process.cwd();
-  const stdinIsTTY = options?.stdinIsTTY ?? process.stdin.isTTY;
+  // 类型里写的是一定有，实际上不是终端时 isTTY 是 undefined。
+  const stdin: { readonly isTTY?: boolean } = process.stdin;
+  const stdinIsTTY = options?.stdinIsTTY ?? stdin.isTTY === true;
 
   const resolvePinnedGh = (): Promise<AbsolutePathResult> =>
     resolvePinnedRealBinary({

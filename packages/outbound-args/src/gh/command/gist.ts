@@ -17,8 +17,15 @@ interface GistScanState {
   readonly sentNames: GhSentNameItem[];
 }
 
-const GIST_CREATE_BOOL_LONG = new Set(["--public", "--web", "--help"]);
-const GIST_EDIT_BOOL_LONG = new Set(["--help"]);
+const HELP_LONG: ReadonlySet<string> = new Set(["--help"]);
+const GIST_CREATE_BOOL_LONG: ReadonlySet<string> = new Set(["--public", "--web"]);
+const GIST_EDIT_BOOL_LONG: ReadonlySet<string> = new Set();
+
+interface GistScanContext {
+  readonly stdinIsTTY: boolean;
+  /** `--help` 写在 `create` 前面，如 `gh gist --help create`。 */
+  readonly sawLeadingHelp: boolean;
+}
 
 function recordGistAddValue(val: string, state: GistScanState): void {
   if (val === "-") state.readsStdin = true;
@@ -93,7 +100,8 @@ function stepGistLongFlag(
   arg: string,
   state: GistScanState,
 ): number {
-  if (arg === "--help") { state.sawStandaloneHelp = true; return index + 1; }
+  // 同一个开关写几次，gh 认最后一次：`--help --help=false` 是真的要发。
+  if (matchBooleanLongFlag(arg, HELP_LONG)) { state.sawStandaloneHelp = arg !== "--help=false"; return index + 1; }
   const desc = matchValueFlag(args, index, ["--desc"], []);
   if (desc !== null) {
     if (desc.value.length > 0) state.inlineTexts.push({ kind: "flag", label: "--desc", text: desc.value });
@@ -117,12 +125,12 @@ function stepGistLongFlag(
 function collectGistTargets(
   action: "create" | "new" | "edit",
   positionals: readonly string[],
-  stdinIsTTY: boolean,
+  readsStdinWithoutFile: boolean,
   state: GistScanState,
 ): void {
   const fileTargets = action === "edit" ? positionals.slice(1, 2) : positionals;
   if (action !== "edit" && fileTargets.length === 0) {
-    if (!stdinIsTTY) state.readsStdin = true;
+    if (readsStdinWithoutFile) state.readsStdin = true;
     return;
   }
   for (const target of fileTargets) {
@@ -142,7 +150,7 @@ function collectGistTargets(
 export function inspectGhGistArgs(
   action: "create" | "new" | "edit",
   args: readonly string[],
-  stdinIsTTY: boolean,
+  context: GistScanContext,
 ): RawGhOutboundExtract {
   const state: GistScanState = {
     readsStdin: false, sawStandaloneHelp: false, unrecognizedFlag: undefined,
@@ -165,7 +173,9 @@ export function inspectGhGistArgs(
       readsStdin: false, rawRepos: [], unrecognizedFlag: state.unrecognizedFlag,
     };
   }
-  collectGistTargets(action, positionals, stdinIsTTY, state);
+  // 只看说明时 gh 不读标准输入；跟着去读，调用方不关就会一直等。
+  const showsHelp = state.sawStandaloneHelp || context.sawLeadingHelp;
+  collectGistTargets(action, positionals, !context.stdinIsTTY && !showsHelp, state);
   if (state.sawStandaloneHelp && state.inlineTexts.length === 0 && state.fileRefs.length === 0 && !state.readsStdin) {
     return { isOutbound: false, summary: "", inlineTexts: [], fileRefs: [], readsStdin: false, rawRepos: [] };
   }

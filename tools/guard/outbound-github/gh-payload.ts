@@ -1,4 +1,6 @@
+import { fstat, stat } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
+import { promisify } from "node:util";
 import { decodeOutboundTextCandidates, getErrorCode } from "@orca-board/leak-scan";
 import { formatPathForDisplay } from "../git-push/shim-config.ts";
 import { formatUnknownError } from "../../guard-shared.ts";
@@ -9,6 +11,7 @@ export interface OutboundPayloadDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly homeDir?: string;
   readonly cwd: string;
+  readonly stdinIsTTY: boolean;
   readonly readStdinBytes: () => Promise<Buffer>;
   readonly readFileBytes: (filePath: string) => Promise<Buffer>;
   readonly readGitFillMessages?: (baseBranch?: string, headBranch?: string) => Promise<string>;
@@ -84,6 +87,36 @@ function buildSentNameParts(plan: OutboundCommandPlan): readonly OutboundTextPar
   });
 }
 
+const STDIN_FD = 0;
+const statOfFd = promisify(fstat);
+const statOfPath = promisify(stat);
+
+/** 标准输入是不是就从这个文件重定向来的，`/dev/stdin` 这类写法也认得出。只认普通文件：管道、设备读过之后还可能来新内容。 */
+async function isStdinFile(filePath: string): Promise<boolean> {
+  try {
+    const [input, file] = await Promise.all([statOfFd(STDIN_FD, { bigint: true }), statOfPath(filePath, { bigint: true })]);
+    return input.isFile() && input.dev === file.dev && input.ino === file.ino;
+  } catch (err: unknown) {
+    const code = getErrorCode(err) ?? "读取出错";
+    if (MISSING_FILE_CODES.has(code)) return false;
+    // 系统报错的原文带着路径，只留错误码。
+    throw new Error(code, { cause: err });
+  }
+}
+
+/**
+ * 命令不从标准输入读时，交给真 gh 什么：`null` 是原样接过去，空的就是空的。
+ * 只有终端，和内容已经当引用文件查过的那个文件，才原样接过去；别的都没查过，给空的。
+ */
+async function resolveUnreadStdin(plan: OutboundCommandPlan, deps: OutboundPayloadDeps): Promise<Buffer | null> {
+  if (deps.stdinIsTTY) return null;
+  for (const ref of plan.fileRefs) {
+    if (await isStdinFile(resolveRefPath(ref.pathText, deps))) return null;
+  }
+  return Buffer.alloc(0);
+}
+
+/** `stdinBytes` 是真 gh 该收到的标准输入，`null` 表示原样接过去。 */
 export async function collectOutboundParts(
   plan: OutboundCommandPlan,
   deps: OutboundPayloadDeps,
@@ -96,18 +129,16 @@ export async function collectOutboundParts(
   const fileDeny = await collectFileParts(plan, deps, parts);
   if (fileDeny !== null) return { ok: false, reason: fileDeny };
 
-  let stdinBytes: Buffer | null = null;
-  if (plan.readsStdin) {
-    try {
-      stdinBytes = await deps.readStdinBytes();
-    } catch (err: unknown) {
-      return {
-        ok: false,
-        reason: `已拦下 ${plan.summary}：无法读取标准输入（${formatUnknownError(err)}），不能查就不发。`,
-      };
-    }
-    pushDecodedCandidates(parts, { label: "标准输入 (-)" }, stdinBytes);
+  let stdinBytes: Buffer | null;
+  try {
+    stdinBytes = plan.readsStdin ? await deps.readStdinBytes() : await resolveUnreadStdin(plan, deps);
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      reason: `已拦下 ${plan.summary}：无法读取标准输入（${formatUnknownError(err)}），不能查就不发。`,
+    };
   }
+  if (stdinBytes !== null) pushDecodedCandidates(parts, { label: "标准输入 (-)" }, stdinBytes);
 
   if (plan.fillsFromGit === true) {
     if (deps.readGitFillMessages === undefined) {

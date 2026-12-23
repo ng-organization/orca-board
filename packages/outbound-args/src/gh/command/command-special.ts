@@ -58,6 +58,7 @@ export type GhCommandDecision =
     };
 
 export interface AnalyzeGhOptions {
+  /** 只有明确是 `true` 才算终端；不传就当不是，管道里的内容要读进来查。 */
   readonly stdinIsTTY?: boolean;
   readonly env?: EnvRecord;
   readonly boundRepo?: string;
@@ -183,9 +184,13 @@ export function evaluateGistCommand(
   action: "create" | "new" | "edit",
   rest: readonly string[],
   leadingRepos: readonly string[],
+  sawLeadingHelp: boolean,
   options: AnalyzeGhOptions | undefined,
 ): GhCommandDecision {
-  const extracted = inspectGhGistArgs(action, rest, options?.stdinIsTTY ?? true);
+  const extracted = inspectGhGistArgs(action, rest, {
+    stdinIsTTY: options?.stdinIsTTY ?? false,
+    sawLeadingHelp,
+  });
   const summary = `gh gist ${action}`;
   if (extracted.unrecognizedFlag !== undefined) {
     return { kind: "deny", code: "unrecognized_flag", detail: extracted.unrecognizedFlag, summary };

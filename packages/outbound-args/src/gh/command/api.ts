@@ -177,7 +177,9 @@ function finalizeApiExtract(state: ApiScanState): RawGhOutboundExtract {
       : state.hasWritePayload ? "POST" : "GET";
   const hasQueryEndpoint = state.endpoints.some((e) => e.includes("?"));
   const isWrite = !GH_API_READ_METHODS.has(effectiveMethod);
-  if (!isWrite && !state.hasHeader && !hasQueryEndpoint) {
+  // 写明 GET 也一样发得出去：-F 的 @文件、@- 拼进网址，--input 当请求体。
+  const sendsReadContent = state.readsStdin || state.fileRefs.length > 0;
+  if (!isWrite && !state.hasHeader && !hasQueryEndpoint && !sendsReadContent) {
     return {
       isOutbound: false, summary: "", inlineTexts: [], fileRefs: [],
       readsStdin: false, rawRepos: [], endpoints: state.endpoints, ...hostPart, ...helpPart,
