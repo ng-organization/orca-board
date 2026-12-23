@@ -82,8 +82,9 @@ describe("取当前、重新读、通知", () => {
   });
 });
 
+const anyText: unknown = expect.stringMatching(/\S/u);
 const BROKEN_CONFIGS = [
-  { name: "写错语法", toml: `${NEW_TOML}\n[roles.worker\n`, issue: { line: `${NEW_TOML}\n`.split("\n").length, message: expect.stringMatching(/\S/u) as unknown } },
+  { name: "写错语法", toml: `${NEW_TOML}\n[roles.worker\n`, issue: { line: `${NEW_TOML}\n`.split("\n").length, message: anyText } },
   { name: "不认识的段", toml: `${NEW_TOML}\n[rolez.worker]\nmodel = "x"\n`, issue: { path: "rolez", message: 'Unknown top-level section "rolez"' } },
   { name: "角色里不认识的项", toml: `${NEW_TOML}\n[roles.reviewer]\nmodle = "claude-opus-5-5"\n`, issue: { path: "roles.reviewer.modle" } },
   { name: "引用了没有的 AI 程序", toml: `${NEW_TOML}\n[roles.reviewer]\nai_program = "missing_ai"\n`, issue: { path: "roles.reviewer.ai_program" } },
