@@ -2,13 +2,14 @@
 // 标准 3：apps/board/src/ 下的 .css 只准白名单 5 份（styles.css、shared/tokens.css、agents/shell/shell-drawer.css、
 // shared/markdown/safe-markdown.css、terminals/screen/terminal-screen.css），新加一份必须被 `pnpm run check` 拦下。
 // 测试假定的约定，只认外面看得到的行为：
-// 1. 防回潮检查是 package.json `check` 串起来的某个组成命令（typecheck、lint、test 以外的那些独立检查），
-//    以仓库根为当前目录、不带参数运行，查的是当前目录下的文件。
+// 1. 防回潮检查是 package.json `check` 串起来的 `check:style-tokens`，以仓库根为当前目录、不带参数运行，
+//    查的是当前目录下的文件。#1486 把 `check` 里除 test 以外的每一项单独跑过：下面三个位置都拦的只有它；
+//    apps/board/src/ 根下那份，check:layout 也会拦。以后换成别的检查来拦，这里的名字跟着改。
 // 2. 测试把当前工作目录（已跟踪与未忽略的文件，含未提交的改动）复制到临时目录，git 全部暂存，
-//    node_modules 软链回仓库；在副本里新加一份 .css 并暂存后运行这些命令：至少有一项失败，并在输出里点出
+//    node_modules 软链回仓库；在副本里新加一份 .css 并暂存后运行这一项：必须失败，并在输出里点出
 //    违规文件（仓库相对路径，或相对 apps/board/src/ 的路径）；删掉这份 .css、只剩白名单 5 份后，同一项通过。
-// 3. 发现阶段会并行起十几个 check 组成命令，超出 integration 层 5 秒限时，所以放在 e2e 层（20 秒）。
-//    任意一项非 0 退出并点出违规路径后立刻终止其余进程组并复用命中检查，避免重复全仓扫描拖超 20 秒。
+// 3. 只跑这一项，一次一个，不把 `check` 里别的检查一起开跑：那会拖慢同一台机器上的浏览器测试（#1486）。
+//    要复制整个仓库、起真命令，所以放在 e2e 层。
 import { spawn } from "node:child_process";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ import { isEnoentError } from "../../quality/check-shared.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const NON_CHECK_PARTS: ReadonlySet<string> = new Set(["typecheck", "lint", "test"]);
+const CSS_GUARD_PART = "check:style-tokens";
 const BOARD_SRC_PREFIX = "apps/board/src/";
 const COPY_BATCH_SIZE = 64;
 const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
@@ -40,7 +42,6 @@ interface CheckPart {
 interface CommandOutcome {
   readonly code: number;
   readonly output: string;
-  readonly aborted: boolean;
 }
 
 const activePids = new Set<number>();
@@ -77,10 +78,7 @@ function createOutputCollector(): { readonly push: (chunk: Buffer) => void; read
   };
 }
 
-function runArgs(cwd: string, bin: string, args: readonly string[], signal?: AbortSignal): Promise<CommandOutcome> {
-  if (signal?.aborted === true) {
-    return Promise.resolve({ code: -1, output: "", aborted: true });
-  }
+function runArgs(cwd: string, bin: string, args: readonly string[]): Promise<CommandOutcome> {
   const env = { ...process.env, PATH: `${join(cwd, "node_modules", ".bin")}${delimiter}${process.env["PATH"] ?? ""}` };
   return new Promise((resolveOutcome) => {
     const child = spawn(bin, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -88,11 +86,9 @@ function runArgs(cwd: string, bin: string, args: readonly string[], signal?: Abo
     if (pid !== undefined) activePids.add(pid);
     const stdout = createOutputCollector();
     const stderr = createOutputCollector();
-    let aborted = false;
     let settled = false;
 
     const cleanup = (): void => {
-      if (signal !== undefined) signal.removeEventListener("abort", onAbort);
       if (pid !== undefined) activePids.delete(pid);
       killProcessGroup(pid);
     };
@@ -102,15 +98,9 @@ function runArgs(cwd: string, bin: string, args: readonly string[], signal?: Abo
       settled = true;
       cleanup();
       const body = `${stdout.read()}\n${stderr.read()}`;
-      resolveOutcome({ code, output: fallbackOutput.length > 0 ? `${body}\n${fallbackOutput}` : body, aborted });
+      resolveOutcome({ code, output: fallbackOutput.length > 0 ? `${body}\n${fallbackOutput}` : body });
     };
 
-    const onAbort = (): void => {
-      aborted = true;
-      killProcessGroup(pid);
-    };
-
-    if (signal !== undefined) signal.addEventListener("abort", onAbort, { once: true });
     child.stdout.on("data", (chunk: Buffer) => { stdout.push(chunk); });
     child.stderr.on("data", (chunk: Buffer) => { stderr.push(chunk); });
     child.on("error", (error) => { finish(1, error.message); });
@@ -118,9 +108,9 @@ function runArgs(cwd: string, bin: string, args: readonly string[], signal?: Abo
   });
 }
 
-function runIn(cwd: string, command: string, signal?: AbortSignal): Promise<CommandOutcome> {
+function runIn(cwd: string, command: string): Promise<CommandOutcome> {
   const { bin, args } = splitCommand(command);
-  return runArgs(cwd, bin, args, signal);
+  return runArgs(cwd, bin, args);
 }
 
 async function mustRunArgs(cwd: string, bin: string, args: readonly string[]): Promise<string> {
@@ -189,43 +179,15 @@ function mentionsPath(output: string, relPath: string): boolean {
   return output.includes(relPath) || output.includes(relPath.slice(BOARD_SRC_PREFIX.length));
 }
 
-async function raceForFlaggingPart(
-  cwd: string,
-  parts: readonly CheckPart[],
-  relPath: string,
-): Promise<CheckPart | undefined> {
-  if (parts.length === 0) return undefined;
-  const controller = new AbortController();
-  let winner: CheckPart | undefined;
-  await Promise.all(
-    parts.map(async (part) => {
-      const outcome = await runIn(cwd, part.command, controller.signal);
-      if (!outcome.aborted && outcome.code !== 0 && mentionsPath(outcome.output, relPath) && winner === undefined) {
-        winner = part;
-        controller.abort();
-      }
-    }),
-  );
-  return winner;
-}
-
-async function findFlaggingPart(
-  cwd: string,
-  allParts: readonly CheckPart[],
-  knownParts: readonly CheckPart[],
-  relPath: string,
-): Promise<CheckPart | undefined> {
-  const knownHit = await raceForFlaggingPart(cwd, knownParts, relPath);
-  if (knownHit !== undefined) return knownHit;
-  const triedNames = new Set(knownParts.map((part) => part.name));
-  const remaining = allParts.filter((part) => !triedNames.has(part.name));
-  return raceForFlaggingPart(cwd, remaining, relPath);
+function requireCssGuard(parts: readonly CheckPart[]): CheckPart {
+  const guard = parts.find((part) => part.name === CSS_GUARD_PART);
+  if (guard === undefined) throw new Error(`package.json 的 check 没有串上 ${CSS_GUARD_PART}`);
+  return guard;
 }
 
 describe("#657 标准 3：apps/board/src/ 下新加 .css 时 pnpm run check 必须报", () => {
   let copyRoot: string | undefined;
   let checkParts: readonly CheckPart[] = [];
-  const knownFlagging: CheckPart[] = [];
 
   beforeAll(async () => {
     checkParts = await readCheckParts();
@@ -238,28 +200,29 @@ describe("#657 标准 3：apps/board/src/ 下新加 .css 时 pnpm run check 必�
     if (copyRoot !== undefined) await rm(copyRoot, { recursive: true, force: true });
   });
 
-  it("#657 标准 3：package.json 的 check 里有 typecheck、lint、test 以外的组成检查", () => {
+  it("#657 标准 3：package.json 的 check 里有 typecheck、lint、test 以外的组成检查，管样式白名单的 check:style-tokens 也在里面", () => {
     expect(checkParts.length).toBeGreaterThan(0);
     expect(checkParts.filter((part) => part.command.trim().length === 0)).toEqual([]);
+    expect(checkParts.map((part) => part.name)).toContain(CSS_GUARD_PART);
   });
 
-  it.each(EXTRA_CSS)("#657 标准 3：新加 %s 时某项组成检查失败并点出该路径，只剩白名单 5 份时同一项通过", async (relPath) => {
+  it.each(EXTRA_CSS)("#657 标准 3：新加 %s 时 check:style-tokens 失败并点出该路径，只剩白名单 5 份时同一项通过", async (relPath) => {
     if (copyRoot === undefined) throw new Error("仓库副本未建好");
     const root = copyRoot;
+    const guard = requireCssGuard(checkParts);
     const absPath = join(root, relPath);
     await writeFile(absPath, EXTRA_CSS_CONTENT, "utf8");
-    let flagging: CheckPart | undefined;
+    let flagged: CommandOutcome;
     try {
       await mustRunArgs(root, "git", ["add", "--", relPath]);
-      flagging = await findFlaggingPart(root, checkParts, knownFlagging, relPath);
+      flagged = await runIn(root, guard.command);
     } finally {
       await unlink(absPath);
       await mustRunArgs(root, "git", ["rm", "--cached", "--ignore-unmatch", "--", relPath]);
     }
-    expect(flagging?.name, `没有任何组成检查点出 ${relPath}`).toBeDefined();
-    if (flagging === undefined) return;
-    if (!knownFlagging.some((part) => part.name === flagging.name)) knownFlagging.push(flagging);
-    const baseline = await runIn(root, flagging.command);
-    expect(baseline.code, `点出 ${relPath} 的检查 ${flagging.name} 在只剩白名单 5 份时也没通过：\n${baseline.output}`).toBe(0);
+    expect(flagged.code, `新加 ${relPath} 后 ${guard.name} 没有拦：\n${flagged.output}`).not.toBe(0);
+    expect(mentionsPath(flagged.output, relPath), `${guard.name} 拦了，但没点出 ${relPath}：\n${flagged.output}`).toBe(true);
+    const baseline = await runIn(root, guard.command);
+    expect(baseline.code, `只剩白名单 5 份时 ${guard.name} 也没通过：\n${baseline.output}`).toBe(0);
   });
 });
