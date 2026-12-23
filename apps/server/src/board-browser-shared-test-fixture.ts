@@ -142,57 +142,69 @@ export async function bootWithDistCleanup<T extends { stop(): Promise<void> }>(
   }
 }
 
+/** 只登记经它开出来的窗口；closeAll 先等还没开好的开好，再逐个关，有一个关不掉也接着关其余的，最后把错误报出来。 */
 export function createScopedBoardContexts<TContext extends SharedBrowserContextLike>(
   browser: SharedBrowserLike<TContext>,
 ): ScopedBoardContexts<TContext> {
+  const opening = new Set<Promise<TContext>>();
   const opened = new Set<TContext>();
   return {
     newContext: async (options?: BrowserContextOptions): Promise<TContext> => {
-      const context = await browser.newContext(options);
-      opened.add(context);
-      context.once?.("close", () => {
-        opened.delete(context);
-      });
-      return context;
+      const pending = browser.newContext(options);
+      opening.add(pending);
+      try {
+        const context = await pending;
+        opened.add(context);
+        context.once?.("close", () => {
+          opened.delete(context);
+        });
+        return context;
+      } finally {
+        opening.delete(pending);
+      }
     },
     closeAll: async (): Promise<void> => {
+      await Promise.allSettled(opening);
       if (!browser.isConnected()) {
         opened.clear();
         return;
       }
-      for (const context of [...opened]) {
-        opened.delete(context);
-        await context.close();
+      const closing = [...opened];
+      opened.clear();
+      const failures: unknown[] = [];
+      for (const context of closing) {
+        try {
+          await context.close();
+        } catch (err: unknown) {
+          failures.push(err);
+        }
       }
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1) throw new AggregateError(failures, "Failed to close several browser contexts");
     },
   };
 }
 
-async function closeAddedBrowserContexts(
-  browser: { readonly isConnected: () => boolean; readonly contexts: () => readonly SharedBrowserContextLike[] },
-  baseline: ReadonlySet<SharedBrowserContextLike>,
-): Promise<void> {
-  if (!browser.isConnected()) return;
-  for (const context of browser.contexts()) {
-    if (!baseline.has(context)) await context.close();
-  }
-}
-
+/**
+ * 交给 fn 的是共用浏览器外面包的一层：经它开的窗口（newPage 内部也走 newContext）记在这一次名下，收尾只关这些。
+ * 不能按「后来新出现的」来认：前一条测试超时后代码还在跑，收尾时后一条已经在同一个浏览器上开了窗口。
+ */
 export async function withTrackedBrowserContexts<
-  TBrowser extends {
-    readonly isConnected: () => boolean;
-    readonly contexts: () => readonly SharedBrowserContextLike[];
-  },
+  TBrowser extends SharedBrowserLike<SharedBrowserContextLike>,
   T,
 >(
   browser: TBrowser,
   fn: (browser: TBrowser) => Promise<T>,
 ): Promise<T> {
-  const baseline = new Set<SharedBrowserContextLike>(browser.contexts());
+  const own = createScopedBoardContexts(browser);
+  const ownBrowser = new Proxy(browser, {
+    get: (target, property): unknown =>
+      property === "newContext" ? own.newContext : Reflect.get(target, property),
+  });
   try {
-    return await fn(browser);
+    return await fn(ownBrowser);
   } finally {
-    await closeAddedBrowserContexts(browser, baseline);
+    await own.closeAll();
   }
 }
 
