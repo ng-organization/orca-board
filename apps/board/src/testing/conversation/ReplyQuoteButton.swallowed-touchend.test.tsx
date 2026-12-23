@@ -11,9 +11,11 @@ import {
 } from "./reply-quote-touch-test-fixture.tsx";
 
 const FIRST_TEXT = "**结论。**后文紧跟着写，中间不加空格；全角标点「按住」、（别挡），行吗？中英混排 iOS 27.3 Safari 拖到这里。\n\n次段文字：重新按下长按的那一段。";
-/** 拖选时终点依次停在这几个字上，每步隔 100ms，全程 1.2s，远超静默窗口。 */
-const DRAG_ENDS = ["后文", "紧跟", "着写", "中间", "不加", "空格", "全角", "标点", "「按住」", "（别挡）", "行吗？", "Safari"];
-const DRAGGED = "结论。后文紧跟着写，中间不加空格；全角标点「按住」、（别挡），行吗？中英混排 iOS 27.3 Safari";
+const DRAGGED_REST = "后文紧跟着写，中间不加空格；全角标点「按住」、（别挡），行吗？中英混排 iOS 27.3 Safari";
+const DRAGGED = `结论。${DRAGGED_REST}`;
+/** 拖选 36 步，每步隔 100ms，全程 3.6s，远超静默窗口：拖多久、选区变多少次，每一步都要把静默计时往后推。 */
+const DRAG_STEPS = 36;
+const DRAG_ENDS = [...Array(DRAG_STEPS).keys()].map((i) => DRAGGED_REST.slice(0, Math.ceil((DRAGGED_REST.length * (i + 1)) / DRAG_STEPS)));
 const DRAG_STEP_MS = 100, STILL_SETTLING_MS = 200, SILENCE_EXPIRED_MS = 800;
 const FINGER: Point = { x: 80, y: 520 };
 
@@ -40,7 +42,7 @@ function dragThrough(reply: HTMLElement, ends: readonly string[], onStep: (index
 }
 
 const DRAG_MODES: readonly { readonly name: string; readonly move: (target: Element, index: number) => void }[] = [
-  { name: "照常发 touchmove / pointermove", move: (target, index) => { moveFinger(target, { x: FINGER.x + 12 * index, y: FINGER.y }); } },
+  { name: "照常发 touchmove / pointermove", move: (target, index) => { moveFinger(target, { x: FINGER.x + 4 * index, y: FINGER.y }); } },
   { name: "连 touchmove / pointermove 都不发", move: () => undefined },
 ];
 
@@ -106,7 +108,7 @@ it("引用条挂着时把手拖出单条回复：引用条收起，静默到期�
   expectDockedBar(env.scroller, "第二条回复");
 });
 
-it("引用条挂着时把手拖进底部遮挡区：拖动期间不补滚，静默到期后只补滚一次", () => {
+it("引用条挂着时把手跨段拖进底部遮挡区：拖动期间不补滚，静默到期后只补滚一次", () => {
   const env = mountPhone();
   // 选区位置固定，补滚要是执行两遍，scrollTop 就会多出一份。
   placeSelection(env.scroller, { bottom: DOCKED_BOTTOM - 40, followScroll: false });
@@ -117,11 +119,12 @@ it("引用条挂着时把手拖进底部遮挡区：拖动期间不补滚，静�
   changeSelection(() => { selectSpan(env.reply, "结论。", "后文"); }, 100);
   placeSelection(env.scroller, { bottom: DOCKED_BOTTOM + 6, followScroll: false });
   moveFinger(env.target, { x: 150, y: 585 });
-  changeSelection(() => { selectSpan(env.reply, "结论。", "Safari"); });
+  changeSelection(() => { selectSpan(env.reply, "结论。", "次段文字"); });
   expect(env.scroller.scrollTop, "静默窗口没到之前不该补滚").toBe(START_SCROLL_TOP);
   wait(400);
   expect(env.scroller.scrollTop).toBe(START_SCROLL_TOP + 6 + MARGIN);
   expectDockedBar(env.scroller, DRAGGED);
+  expect(document.getSelection()?.toString()).toContain("次段文字");
 });
 
 it("上一轮残留 1 次选区计数，新的手指按下会清掉：只长按选词不抢弹，拖动停稳后才挂出", () => {
