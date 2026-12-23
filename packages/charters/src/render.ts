@@ -39,18 +39,13 @@ function buildAgentMarkdown(params: {
   readonly agentName: string;
   readonly description: string;
   readonly tools: readonly string[];
-  readonly disallowedTools?: readonly string[];
   readonly bundle: RoleCharterBundle;
 }): string {
-  const disallowed = params.disallowedTools ?? [];
   const frontmatter = [
     "---",
     `name: ${JSON.stringify(params.agentName)}`,
     `description: ${JSON.stringify(params.description)}`,
     formatYamlStringList("tools", params.tools),
-    ...(disallowed.length > 0
-      ? [formatYamlStringList("disallowedTools", disallowed)]
-      : []),
     "---",
   ].join("\n");
   return `${frontmatter}\n\n${params.bundle.commonRules}\n\n${params.bundle.roleCharter}\n`;
@@ -87,18 +82,33 @@ function baseResult(
   };
 }
 
-function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
+/** 角色定义随 `--agents` 给，不写成文件：Claude 要带 `--add-dir` 才认得角色目录里的定义，带了就停在确认框上。 */
+function buildClaudeAgentsJson(ctx: RenderContext): string {
   const { input, agentName, preset, bundle } = ctx;
+  const { tools, disallowedTools } = preset.claude;
+  return JSON.stringify({
+    [agentName]: {
+      description: input.role.summary,
+      prompt: `${bundle.commonRules}\n\n${bundle.roleCharter}`,
+      tools,
+      ...(disallowedTools.length > 0 ? { disallowedTools } : {}),
+    },
+  });
+}
+
+function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
+  const { input, agentName, preset } = ctx;
   const settingsObj: Record<string, unknown> = {
     permissions: {
       allow: [...preset.claude.allow],
       deny: [...preset.claude.deny],
+      additionalDirectories: [input.roleDirPath],
     },
     ...(input.claudeHooks !== undefined ? { hooks: input.claudeHooks } : {}),
   };
   const cliArgs: string[] = [
-    "--add-dir",
-    input.roleDirPath,
+    "--agents",
+    buildClaudeAgentsJson(ctx),
     "--agent",
     agentName,
     "--model",
@@ -112,19 +122,7 @@ function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   return {
     ...baseResult(ctx),
     command: ["claude", ...cliArgs],
-    files: [
-      {
-        relativePath: `.claude/agents/${agentName}.md`,
-        content: buildAgentMarkdown({
-          agentName,
-          description: input.role.summary,
-          tools: preset.claude.tools,
-          disallowedTools: preset.claude.disallowedTools,
-          bundle,
-        }),
-        mode: 0o600,
-      },
-    ],
+    files: [],
     settingsJson: `${JSON.stringify(settingsObj, null, 2)}\n`,
     cliArgs,
     providerEnv: CLAUDE_NO_TELEMETRY_ENV,
