@@ -17,6 +17,7 @@ import type { GitRunner } from "../adapters/project-resolver-git.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
+import { isAwaitingAnswer } from "./work-group-asks.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { runGcSweep } from "./work-group-gc-sweep.ts";
 import { checkMainAheadWatches } from "./work-group-main-ahead.ts";
@@ -93,7 +94,7 @@ function collectReportNotices(
   const notices: SupervisorNotice[] = [];
   for (const roster of rosters) {
     for (const entry of inboxes.get(roster.groupId) ?? []) {
-      if (entry.read) continue;
+      if (entry.kind === "decide" ? !isAwaitingAnswer(entry) : entry.read) continue;
       if (entry.recoveredFromLabel === true && isAwaitingFormalReport(herdrClient, roster.groupId, entry)) continue;
       notices.push(buildReportNotice(roster.groupId, entry));
     }
