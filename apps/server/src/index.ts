@@ -15,7 +15,7 @@ import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import type { FileSliceReaderPort } from "./adapters/local-file-slice-reader.ts";
 import { ServerAlreadyRunningError, type ExclusiveFileLock } from "./adapters/lock.ts";
 import type { ServerLogger } from "./adapters/logger.ts";
-import { createLocalProcessProbe, isProcessCommandFailure, type LocalProcessProbe } from "./adapters/process-tree.ts";
+import { createLocalProcessProbe } from "./adapters/process-tree.ts";
 import type { ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
@@ -37,8 +37,9 @@ import type { BoardEventBus } from "./service/event-bus.ts";
 import type { IssuesService } from "./service/issues-service.ts";
 import { createOwnerSendService, type OwnerSendService } from "./service/owner-send-service.ts";
 import { createQuestionService, type QuestionService } from "./service/question-service.ts";
-import { createQuotaService, type QuotaService } from "./service/quota-service.ts";
+import type { QuotaService } from "./service/quota-service.ts";
 import { createSessionQuotaStore, type SessionQuotaStore } from "./service/quota-session-store.ts";
+import { createQuotaServiceForRuntime } from "./service/quota-wiring.ts";
 import { StagedImageStore } from "./service/staged-image-store.ts";
 import type { WorkGroupService } from "./service/work-group-service.ts";
 
@@ -96,19 +97,6 @@ function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, option
     ? createDeniedHerdrDispatch("herdrDispatch not provided with custom herdrClient")
     : createHerdrDispatch({ bin: config.herdr.bin, ...envOpt, logger, openConnection: (opts) => herdrScope.openDispatchConnection(opts) }));
   return { herdrScope, herdrClient, herdrDispatch };
-}
-
-function createQuotaServiceForRuntime(
-  config: ServerConfig, orchestration: LoadedOrchestrationConfig, localProbe: LocalProcessProbe, getLocalCoreId: () => string | null, logger: ServerLogger, nowOpt: { readonly now?: () => Date },
-): QuotaService {
-  return createQuotaService({
-    commands: { claude_code: config.providers.claude_code?.quota_command, agy: config.providers.agy?.quota_command, codex: config.providers.codex?.quota_command },
-    quotaTools: config.quotaTools, quotaConfig: config.quota, accountsConfig: config.accounts, accountBindings: orchestration.accountBindings, getLocalCoreId, logger, ...nowOpt,
-    listLocalProcesses: (opts) => localProbe.listProcesses(opts).catch((err: unknown) => {
-      if (!isProcessCommandFailure(err)) throw err;
-      logger.debug("quota_process_list_failed", { error: err }); return [];
-    }),
-  });
 }
 
 function createRuntimeAlertsService(params: {
