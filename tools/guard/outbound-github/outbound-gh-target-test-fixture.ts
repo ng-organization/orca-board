@@ -18,6 +18,13 @@ export const remoteConfig = (name: string, url: string, ...extra: readonly strin
 export const rewriteConfig = (kind: "insteadOf" | "pushInsteadOf", from: string, to: string): string =>
   `[url "https://github.com/${to}"]\n${kind} = https://github.com/${from}\n`;
 
+/** 平常机器的样子：不设这几个 git 隔离变量，HOME 仍是假主目录。跟 fx.env 合并用。 */
+export const WITHOUT_GIT_ISOLATION: EnvOverrides = {
+  GIT_CONFIG_GLOBAL: undefined,
+  GIT_CONFIG_NOSYSTEM: undefined,
+  GIT_CEILING_DIRECTORIES: undefined,
+};
+
 export interface OutboundGhTargetFixture extends OutboundGhFixture {
   readonly realGitPath: string;
   /** 绑定 BOUND_REPO、真 git 和 gitleaks 都可用的环境；不读本机的全局 git 配置。 */
