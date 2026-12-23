@@ -182,7 +182,7 @@ it("引用文件（按当前目录找）、管道输入、--fill 指定分支的
   const repo = await fx.makeDir(remoteConfig("origin", httpsUrl(BOUND_REPO)));
   await writeFile(join(repo, "secret.md"), `token=${token}\n`, "utf8");
   expect(await gh(repo, ["issue", "comment", "1", "--body-file", "secret.md"])).toEqual(
-    blocked(["github-pat", "secret.md 第 1 行"], [token]),
+    blocked(["github-pat", "引用文件（--body-file，第 1 个） 第 1 行", "\n引用文件（--body-file，第 1 个）：secret.md"], [token]),
   );
   expect(await gh(repo, ["issue", "comment", "1", "--body-file", "-"], {}, `token=${token}`)).toEqual(
     blocked(["github-pat", "标准输入 (-) 第 1 行"], [token]),
@@ -262,5 +262,8 @@ it("本机 PATH 里已有 gh 替身时，隔离工具目录不会把它带进来
     hostEnv: { PATH: [dirname(shimBin), process.env["PATH"]].join(delimiter) },
     includeGitleaks: true,
   });
-  expect(await readdir(isolated.binDir)).not.toContain("gh");
+  const tools = await readdir(isolated.binDir);
+  // 该有的工具都在，才说明目录真的建好了，不是空的。
+  expect(tools).toEqual(expect.arrayContaining(["bash", "env", "dirname", "readlink", "cat", "node", "gitleaks"]));
+  expect(tools).not.toContain("gh");
 });
