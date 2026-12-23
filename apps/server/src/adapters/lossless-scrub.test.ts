@@ -33,3 +33,13 @@ it.each(SIDES)("$side：登记的地址后面直接跟着家目录，两样都�
   expect(pass("克隆 ssh://carol@box.example.net/home/carol/a.git 失败")).toBe("克隆 ssh://m2~/a.git 失败");
   expect(pass("克隆 ssh://carol@box.example.net:22/Users/carol/a.git 失败")).toBe("克隆 ssh://m2:22~/a.git 失败");
 });
+
+it.each(SIDES)("$side：1 MB 的一行字，每 200 字一个 Version 说明行，末尾只有私钥的 END，1 秒内洗完", ({ pass }) => {
+  const chunk = `Version: ${"中文".repeat(100)}`.slice(0, 199);
+  const text = `${`${chunk} `.repeat(5_243)}-----END PGP PRIVATE KEY BLOCK-----`;
+  const startedAt = performance.now();
+  const washed = String(pass(text));
+  expect(performance.now() - startedAt).toBeLessThan(1_000);
+  expect(washed.startsWith(chunk)).toBe(true);
+  expect(washed.endsWith("-----END PGP PRIVATE KEY BLOCK-----")).toBe(true);
+});
