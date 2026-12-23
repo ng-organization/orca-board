@@ -19,10 +19,10 @@ const GAMMA_ORIGIN = "https://example.com/example-org/gamma-repo.git";
 // 后台查项目的缓存时间设成 1 秒；断开后把进程里的时钟往前拨 5 秒（只拨 Date，计时器照常走），缓存一定已过期。
 const CACHE_EXPIRED_MS = 5_000;
 
-/** `id` 所在组的说明：只在一组时是那组的号，否则说明在几组里。 */
+/** `id` 所在组的说明：只在一组时是那组的号（「其他」「正在识别」不算项目），否则说明在几组里。 */
 function placeOf(seen: SeenAgents, id: string): string {
   const g = groupOf(seen, id);
-  return typeof g === "string" ? g : g.kind === OTHER_KIND ? "other" : `project ${g.id}`;
+  return typeof g === "string" ? g : g.kind === OTHER_KIND || g.kind === "resolving" ? g.kind : `project ${g.id}`;
 }
 
 /** 一直读 `/api/agents`，直到 `check` 不再抛错；超时就把最后一次的失败和分组一起报出来。 */

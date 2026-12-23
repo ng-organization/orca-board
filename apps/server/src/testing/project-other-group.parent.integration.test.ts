@@ -13,11 +13,12 @@ import {
 const ALPHA_ORIGIN = "https://example.com/example-org/alpha-repo.git";
 const SETTLE = { timeout: 3_000, interval: 25 } as const;
 
-/** 等后台把 herdr-core 里的终端都摆出来（`ids` 全部出现在返回里）后，返回那一刻的分组。 */
+/** 等后台把 herdr-core 里的终端都摆出来（`ids` 全部出现在返回里）、没有还在「正在识别」的以后，返回那一刻的分组。 */
 async function agentsShowing(read: () => Promise<SeenAgents>, ids: readonly string[]): Promise<SeenAgents> {
   return vi.waitFor(async () => {
     const seen = await read();
     expect(ids.filter((id) => groupsHolding(seen, id).length === 0), describeGroups(seen).join(" ")).toEqual([]);
+    expect(seen.groups.map((g) => g.kind), describeGroups(seen).join(" ")).not.toContain("resolving");
     return seen;
   }, SETTLE);
 }

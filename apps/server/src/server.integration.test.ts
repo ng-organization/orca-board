@@ -112,6 +112,24 @@ async function exchangeBrowserToken(server: RunningServer): Promise<string> {
   return parseJson(await exRes.text(), z.object({ token: z.string() })).token;
 }
 
+const AgentsListSchema = z.object({
+  latestSeq: z.number(),
+  projects: z.array(z.object({ kind: z.string(), name: z.string(), agents: z.array(z.object({ id: z.string(), status: z.string() })) })),
+});
+
+/** The list once every folder has been identified: the server answers before that. */
+function listIdentifiedAgents(server: RunningServer, token: string): Promise<z.infer<typeof AgentsListSchema>> {
+  return vi.waitFor(async () => {
+    const agentsRes = await fetch(`${server.baseUrl}/api/agents`, {
+      headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${token}` },
+    });
+    expect(agentsRes.status).toBe(200);
+    const list = parseJson(await agentsRes.text(), AgentsListSchema);
+    expect(list.projects.map((project) => project.kind)).not.toContain("resolving");
+    return list;
+  }, { timeout: 3_000, interval: 25 });
+}
+
 async function readSseUntil(url: string, token: string, marker: string): Promise<string> {
   const ac = new AbortController();
   const res = await fetch(url, {
@@ -183,17 +201,7 @@ it("groups worktrees, enforces exclusive lock, streams SSE replay, and keeps act
     await expect(startServer({ configOptions: { env } })).rejects.toThrow(ServerAlreadyRunningError);
     const token = await exchangeBrowserToken(server);
 
-    const agentsRes = await fetch(`${server.baseUrl}/api/agents`, {
-      headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${token}` },
-    });
-    expect(agentsRes.status).toBe(200);
-    const list = parseJson(
-      await agentsRes.text(),
-      z.object({
-        latestSeq: z.number(),
-        projects: z.array(z.object({ kind: z.string(), name: z.string(), agents: z.array(z.object({ id: z.string(), status: z.string() })) })),
-      }),
-    );
+    const list = await listIdentifiedAgents(server, token);
     expect(list.projects).toHaveLength(1);
     expect(list.projects[0]?.kind).toBe("remote_repo");
     expect(list.projects[0]?.name).toBe("orca-sample");
