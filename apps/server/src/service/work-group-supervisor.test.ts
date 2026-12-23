@@ -11,14 +11,19 @@ import {
   type RoleEntry,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { RemoteExecParams } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { GitCommandOutcome } from "../adapters/project-resolver-git.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
+import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixture.ts";
+import { SpawnCore } from "../testing/work-group-spawn-core-test-fixture.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
 import { SupervisorCore, createFakeClock } from "../testing/work-groups-supervisor-core-test-fixture.ts";
 import type { BoardService } from "./board-service.ts";
 import { checkWaitAllWorkGroupsAccess, resolvePermittedWaitAllGroupIds } from "./work-group-access.ts";
+import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { WorkGroupSupervisor } from "./work-group-supervisor.ts";
 
 const PROJECT_A = ProjectIdSchema.parse("repo:0123456789abcdef");
@@ -196,8 +201,18 @@ it("relaunches quota-exhausted lead once, enforces cooldown gap, and detects sta
     entries: [{ id: "t7#1", seq: 1, time: "2026-12-20T08:00:00.000Z", from: "t7", role: "worker", kind: "done", summary: "handoff-item", links: [], read: false }],
   });
 
+  // 重起负责人要先投放设置和凭证：投放的命令和写文件由假设备应答，凭证服务是内存里真的那个。
+  const devices = new SpawnCore(base);
+  const herdrClient = { ...core.client, execOnMachine: (params: RemoteExecParams) => devices.client.execOnMachine(params) };
+  const herdrDispatch: HerdrDispatchPort = {
+    ...core.dispatch, writeFile: (params) => devices.dispatch.writeFile?.(params) ?? Promise.reject(new Error("fake devices have no file.write")),
+  };
+  const board = createMemoryBoard(herdrClient, NOOP_LOGGER);
+  onTestFinished(() => board.close());
   const supervisor = new WorkGroupSupervisor({
-    herdrClient: core.client, herdrDispatch: core.dispatch, boardService: STUB_BOARD, store: STUB_STORE,
+    herdrClient, herdrDispatch, boardService: STUB_BOARD, store: STUB_STORE,
+    authService: board.authService, getApiBaseUrl: () => "local-api",
+    cleanupTracker: new WorkGroupCleanupTracker({ herdrClient, authService: board.authService, logger: NOOP_LOGGER }),
     roles: ROLES, aiPrograms: AI_PROGRAMS, accountBindings: BINDINGS, enablePeriodicPatrol: false,
     limits: { ...DEFAULT_ORCHESTRATION_LIMITS, quotaRelaunchGapMinutes: 30 },
     getLocalCoreId: () => "hub-core-id", logger: NOOP_LOGGER, now: clock.now,
