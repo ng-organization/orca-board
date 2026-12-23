@@ -57,6 +57,39 @@ it("verifyCwdGitRemotesAgainstBoundRepo supports boundRepoAliases equivalence se
   ).toMatchObject({ ok: false, code: "invalid_target_repo" });
 });
 
+it("verifyCwdGitRemotesAgainstBoundRepo matches every remote URL form against the bound repo and its alias, both ways round", () => {
+  const urlForms: ReadonlyArray<(repo: string) => string> = [
+    (repo) => `https://github.com/${repo}.git`,
+    (repo) => `https://github.com/${repo}`,
+    (repo) => `git@github.com:${repo}.git`,
+    (repo) => `git@github.com:${repo.toUpperCase()}`,
+    (repo) => `ssh://git@github.com/${repo}.git`,
+  ];
+  for (const [boundRepo, boundRepoAliases] of [[NEW, OLD], [OLD, NEW]] as const) {
+    const check = (url: string): ReturnType<typeof verifyCwdGitRemotesAgainstBoundRepo> =>
+      verifyCwdGitRemotesAgainstBoundRepo({
+        boundRepo,
+        boundRepoAliases,
+        remotes: [{ name: "origin", urls: [url], pushUrls: [], ghResolved: [] }],
+      });
+    for (const toUrl of urlForms) {
+      for (const repo of [NEW, OLD]) {
+        expect(check(toUrl(repo)), `${boundRepo}: ${toUrl(repo)}`).toEqual({ ok: true });
+      }
+      for (const repo of [OTHER, "fake-new-org/other-repo", "fake-old-org/other-repo"]) {
+        expect(check(toUrl(repo)), `${boundRepo}: ${toUrl(repo)}`).toMatchObject({
+          ok: false,
+          code: "repo_mismatch",
+          actual: `github.com/${repo}`,
+        });
+      }
+    }
+    for (const url of [`https://ghe.example.com/${NEW}.git`, `git@gitlab.com:${OLD}.git`, "/tmp/local.git", "file:///tmp/local.git"]) {
+      expect(check(url), `${boundRepo}: ${url}`).toMatchObject({ ok: false, code: "repo_mismatch" });
+    }
+  }
+});
+
 it("verifyCwdGitRemotesAgainstBoundRepo rejects cross-host aliases and resolves gh-resolved shorthand using the remote URL host", () => {
   const originBase = {
     name: "origin",
