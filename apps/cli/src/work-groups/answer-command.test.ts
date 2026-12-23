@@ -59,6 +59,11 @@ it("能写明是哪个组、第几版，也能只记不送", async () => {
   expect(run.requests, run.output).toMatchObject([{ body: { entryId: "t5#2", text: TEXT, groupId: GROUP, version: 2, received: true } }]);
 });
 
+it("答复以减号开头的，写成 --text 能原样送到", async () => {
+  const run = await orca(["work-group", "answer", "t5#2", "--text", "- 先不迁\n- 周五再说"]);
+  expect(run.requests, run.output).toMatchObject([{ body: { entryId: "t5#2", text: "- 先不迁\n- 周五再说" } }]);
+});
+
 it("以前答过的：退出码 0，印出上次几点答的、答了什么", async () => {
   const run = await orca(["work-group", "answer", "t5#2", TEXT], REPLIES["already_answered"]);
   expect(run.code, run.output).toBe(0);

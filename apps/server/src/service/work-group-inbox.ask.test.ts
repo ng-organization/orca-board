@@ -1,9 +1,10 @@
-// 验收测试：#1342 报上来的「要你定」分开存、改问法、标签补来的换成正式的（接口口径第 2、3 节，补充一第 1、5 节）。
+// 验收测试：#1342 报上来的「要你定」分开存、改问法、标签补来的换成正式的（接口口径第 2、3 节，补充一第 1、5 节），
+// 叫醒的话和返回里带编号、撤掉占位也推、送到一半时改问法要排队（补充七）。
 // 从上报的正式入口进（reportWorkGroup、reportDispatch），看收件箱文档里存成什么样；不起后台。
 import { ReportPayloadSchema } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import {
-  DISPATCH, GROUP_A, GROUP_B, ISSUE_A, OTHER_PROJECT, OWNER, PROJECT, askEntry, rosterDoc, runAsksCleanups, startAsksRig,
+  DISPATCH, GROUP_A, GROUP_B, ISSUE_A, LEAD, OTHER_PROJECT, OWNER, PROJECT, askEntry, entryIdIn, liaison, rosterDoc, runAsksCleanups, startAsksRig,
   type AsksRig, type Fields,
 } from "../testing/work-group-asks-test-fixture.ts";
 
@@ -139,4 +140,85 @@ it("推「收件箱变了」：新来一条、换成正式的、改问法、组�
   expect(await pushed(), "换成正式的").toBe(3);
   expect(await rig.workGroups().disbandWorkGroup(OWNER.identity, { groupId: GROUP_B, force: false })).toMatchObject({ ok: true });
   expect((await rig.inboxChanges()).at(-1)).toMatchObject({ projectId: PROJECT, groupId: GROUP_B });
+});
+
+it("叫负责人的话里带着编号：取出来直接拿去答就能答成；报的人从返回里拿到的也是它，重复上报也给", async () => {
+  const rig = await startAsksRig();
+  await reportOk(rig, "t6", 1, DECIDE);
+  const reported = await rig.report(GROUP_A, "t5", 3, DECIDE);
+  const wake = rig.textsTo("t1").at(-1);
+  expect(wake, "原来的话还在").toContain(DECIDE.question);
+  const entryId = entryIdIn(wake);
+
+  expect(await rig.answer(LEAD, { entryId, text: "先不迁" })).toMatchObject({ ok: true, output: { status: "answered" } });
+
+  expect([rig.textsTo("t5").length, rig.textsTo("t6").length]).toEqual([1, 0]);
+  expect(reported).toMatchObject({ ok: true, output: { entryId } });
+  expect(await rig.report(GROUP_A, "t5", 3, DECIDE)).toMatchObject({ ok: true, output: { deduplicated: true, entryId } });
+});
+
+it("报给调度时叫对接的话里也带着编号，取出来直接拿去答就能答成", async () => {
+  const rig = await startAsksRig();
+  expect(await reportToDispatch(rig, 4, DECIDE)).toMatchObject({ ok: true });
+  const wake = rig.textsTo("t8").find((text) => text.includes(DECIDE.question));
+  expect(await rig.answer(liaison(), { entryId: entryIdIn(wake), text: "先不迁" })).toMatchObject({ ok: true, output: { status: "answered" } });
+  expect(rig.textsTo("t9")).toEqual([expect.stringContaining("先不迁")]);
+});
+
+it("占位被撤掉也推一次「收件箱变了」：正式的被拒、字段不齐被退都算；本来没有占位的不推", async () => {
+  const rig = await startAsksRig();
+  const placeholder = (id: string): Fields => askEntry(id, { recoveredFromLabel: true }, null);
+  rig.putInbox(GROUP_A, [placeholder("t5#1"), placeholder("t6#1")]);
+  expect(await rig.report(GROUP_A, "t5", 1, { ...DECIDE, replaces: "t5#404" })).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+  expect(rig.inbox().map((entry) => entry.id)).toEqual(["t6#1"]);
+  expect(await rig.inboxChanges()).toMatchObject([{ projectId: PROJECT, groupId: GROUP_A }]);
+
+  await rig.workGroups().withdrawRefusedReport(OWNER.identity, { groupId: GROUP_A, from: "t6", seq: 1 });
+  expect(rig.inbox()).toEqual([]);
+  expect(await rig.inboxChanges()).toHaveLength(2);
+
+  expect(await rig.report(GROUP_A, "t5", 2, { ...DECIDE, replaces: "t5#404" })).toMatchObject({ ok: false });
+  expect(await rig.inboxChanges(), "没有东西可撤").toHaveLength(2);
+});
+
+/** 往 `terminalId` 送话时停在半路：`started` 是已经开始送了，`finish` 放它送完。 */
+function holdSending(rig: AsksRig, terminalId: string): { readonly started: Promise<void>; readonly finish: () => void } {
+  const started = Promise.withResolvers<undefined>();
+  const finished = Promise.withResolvers<undefined>();
+  rig.beforeSend = (to) => {
+    if (to !== terminalId) return undefined;
+    started.resolve(undefined);
+    return finished.promise;
+  };
+  return { started: started.promise, finish: () => { finished.resolve(undefined); } };
+}
+
+it.each([
+  { box: "组里", groupId: GROUP_A, asker: "t5", other: "t6" },
+  { box: "调度", groupId: DISPATCH, asker: "t9", other: "t19" },
+])("$box：答复送到一半时来改问法，排队等着，最后被拒，说的跟「已经答过」一样；别人的不受影响", async ({ groupId, asker, other }) => {
+  const rig = await startAsksRig();
+  await rig.core.addTerminal("t19", { "orca.dispatch": "dispatch-2", "orca.project": PROJECT });
+  rig.putInbox(groupId, [askEntry(`${asker}#1`), askEntry(`${other}#1`)]);
+  const reword = (from: string, seq: number) => {
+    const payload = { ...DECIDE, replaces: `${from}#1` };
+    return groupId === DISPATCH ? reportToDispatch(rig, seq, payload, from) : rig.report(groupId, from, seq, payload);
+  };
+  const sending = holdSending(rig, asker);
+  const answering = rig.answer(OWNER, { entryId: `${asker}#1`, groupId, text: "先不迁" });
+  await sending.started;
+
+  const rewording = reword(asker, 2);
+  // 后来的这条走同样的几步，它都办完了，前面那条要是没排队也早办完了。
+  expect(await reword(other, 2)).toMatchObject({ ok: true });
+  expect(rig.entry(`${asker}#1`, groupId).supersededBy, "还没送完就被顶掉了").toBeUndefined();
+  sending.finish();
+
+  expect(await answering).toMatchObject({ ok: true, output: { status: "answered" } });
+  const refused = await rewording;
+  expect(refused).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+  expect(rig.entry(`${asker}#1`, groupId)).toMatchObject({ answer: { text: "先不迁" } });
+  expect(rig.inbox(groupId).map((entry) => [entry.id, entry.supersededBy])).toEqual([[`${asker}#1`, undefined], [`${other}#1`, `${other}#2`], [`${other}#2`, undefined]]);
+  const wording = (result: unknown): string => JSON.stringify(result).replaceAll(/#\d+/gu, "#");
+  expect(wording(await reword(asker, 3)), "答完再改问法，也是这么说").toBe(wording(refused));
 });
