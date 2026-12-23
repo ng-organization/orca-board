@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { defineProcedure } from "@orca-board/contract";
+import { defineProcedure, type ProcedureAccess } from "@orca-board/contract";
 import { call, implement, isProcedure } from "@orpc/server";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
@@ -42,16 +42,18 @@ async function errorOf(run: Promise<unknown>): Promise<string> {
   );
 }
 
-function procedure(path: `/${string}`) {
+function procedure(path: `/${string}`, access: ProcedureAccess = { auth: "bearer", allowedIdentities: ["owner"] }) {
   return defineProcedure({
-    method: "GET", path, summary: path, description: path, tags: ["work_groups"],
-    access: { auth: "bearer", allowedIdentities: ["owner"] }, cli: { exposeToAiCli: false },
+    method: "GET", path, summary: path, description: path, tags: ["work_groups"], access, cli: { exposeToAiCli: false },
   }).output(z.strictObject({ from: z.string() }));
 }
 
 // 旧的大文件里有 workGroups.list；一份小文件往同一组里加两个接口，另一份新开一组。
+// probe 只给主人用，extra 免凭证；两个的输入输出一样，处理函数挂错名字时类型检查拦不住，只能靠启动时核对。
 const baseContract = { workGroups: { list: procedure("/work-groups") } };
-const probeContract = { workGroups: { probe: procedure("/work-groups/probe"), extra: procedure("/work-groups/extra") } };
+const probeContract = {
+  workGroups: { probe: procedure("/work-groups/probe"), extra: procedure("/work-groups/extra", { auth: "one_time_code" }) },
+};
 const memoContract = { memos: { list: procedure("/memos") } };
 const CONTRACT_PARTS = { [PROBE_KEY]: { contract: probeContract }, [MEMO_KEY]: { contract: memoContract } };
 
@@ -119,6 +121,10 @@ const REJECTED: readonly { readonly name: string; readonly routeParts: readonly 
     ["workGroups.list", PROBE_FILE]],
   ["两份路由小文件实现同一个接口", [MEMO_ROUTES, PROBE_ROUTES, routePart("second.part.ts", PROBE_KEY, { workGroups: { probe, extra } })],
     ["workGroups.probe", PROBE_FILE, "second.part.ts"]],
+  ["同一份里两个处理函数互换了名字（只给主人用的跟免凭证的）", [MEMO_ROUTES, routePart(PROBE_FILE, PROBE_KEY, { workGroups: { probe: extra, extra: probe } })],
+    ["workGroups.probe", "workGroups.extra", PROBE_FILE]],
+  ["一个接口的处理函数挂到了两个名字上", [MEMO_ROUTES, routePart(PROBE_FILE, PROBE_KEY, { workGroups: { probe, extra: probe } })],
+    ["workGroups.extra", PROBE_FILE]],
   ["写明的接口小文件不存在", [MEMO_ROUTES, PROBE_ROUTES, routePart("lost.part.ts", "work-groups/lost", {})],
     ["work-groups/lost", "lost.part.ts"]],
 ] as const).map(([name, routeParts, mentions]) => ({ name, routeParts, mentions }));

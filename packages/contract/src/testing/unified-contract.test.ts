@@ -212,7 +212,7 @@ it("标准1：contract.events.subscribe 输出接受后台真实推送的看板�
   expect(accepted).toEqual({ questions_changed: true, terminal_upserted: true, unknown_kind: false });
 });
 
-it("标准2：后台、看板、命令行不再手工拼装或裁切契约，后台直接 implement(contract)、看板直接用 contract 构造 OpenAPILink", () => {
+it("标准2：后台、看板、命令行不再手工拼装或裁切契约，后台直接 implement(baseContract)、看板直接用 contract 构造 OpenAPILink", () => {
   const forbidden = [
     "serverContract", "serverEventsSubscribeProcedure", "boardClientContract", "boardEventsSubscribeProcedure",
     "resolveSegment5Router", "segment5Contract",
@@ -226,7 +226,7 @@ it("标准2：后台、看板、命令行不再手工拼装或裁切契约，后
     return forbidden.filter((identifier) => mentions(text, identifier)).map((identifier) => `${file}: ${identifier}`);
   });
   expect(offenders, "三端残留的手工拼装").toEqual([]);
-  expect(readRepoFile("apps/server/src/api/orpc-router.ts"), "后台应直接 implement(contract)").toMatch(/\bimplement\(\s*contract\s*\)/u);
+  expect(readRepoFile("apps/server/src/api/orpc-router.ts"), "后台应直接 implement(baseContract)").toMatch(/\bimplement\(\s*baseContract\s*\)/u);
   expect(readRepoFile("apps/board/src/shared/api/api-client.ts"), "看板应直接用 contract 构造 OpenAPILink")
     .toMatch(/new\s+OpenAPILink\b(?:<[^>(]*>)?\(\s*contract\s*[,)]/u);
 });

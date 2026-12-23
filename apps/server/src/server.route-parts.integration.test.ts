@@ -142,7 +142,8 @@ beforeAll(async () => {
   await Promise.all(PACKAGES.map(copyPackage));
   await mkdir(join(root, "node_modules/@orca-board"), { recursive: true });
   for (const dir of PACKAGES.slice(1)) await symlink(join(root, dir), join(root, "node_modules/@orca-board", dir.slice("packages/".length)));
-  await symlink(join(REPO_ROOT, "node_modules/@types"), join(root, "node_modules/@types"));
+  // 根上装的两样类型检查要用：@types，和 i18n 打包那份引的 vite 类型。
+  for (const name of ["@types", "vite"]) await symlink(join(REPO_ROOT, "node_modules", name), join(root, "node_modules", name));
   await cp(join(REPO_ROOT, "tsconfig.base.json"), join(root, "tsconfig.base.json"));
   await put("tsconfig.json", JSON.stringify({
     extends: "./tsconfig.base.json", compilerOptions: { types: ["node"] },
