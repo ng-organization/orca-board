@@ -37,7 +37,7 @@ export {
   type CredentialResolutionResult,
   type CredentialSource,
   type ResolveCredentialOptions,
-} from "./credentials/credentials.ts";
+} from "./config/credentials.ts";
 export {
   executeDeviceListCommand,
   executeDeviceRevokeCommand,

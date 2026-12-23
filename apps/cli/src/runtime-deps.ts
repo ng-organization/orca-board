@@ -15,7 +15,7 @@ import {
 import { DEFAULT_CLI_ALIASES } from "./api-definition/generator.ts";
 import type { BuiltinHandlerContext } from "./builtin-handlers.ts";
 import { resolveCliConfig, type ResolvedCliConfig } from "./config/config.ts";
-import { resolveCliCredential } from "./credentials/credentials.ts";
+import { resolveCliCredential } from "./config/credentials.ts";
 import { createDefaultBrowserOpener, type BrowserOpener } from "./pairing/open-command.ts";
 import { createDefaultPairingScreenSession, type PairingScreenSession } from "./pairing/qr.ts";
 import { createDefaultTailscaleRunner, type TailscaleCommandRunner } from "./pairing/tailscale.ts";
