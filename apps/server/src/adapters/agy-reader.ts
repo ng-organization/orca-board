@@ -1,20 +1,8 @@
+import { ConversationBlockSchema, parseJson, type OutputRefId, type ToolCallStatus } from "@orca-board/contract";
+import { extractAgyOwnerMessageFromStep, isAgyOwnerStep } from "@orca-board/host-runtime";
 import {
-  ConversationBlockSchema,
-  parseJson,
-  type OutputRefId,
-  type ToolCallStatus,
-} from "@orca-board/contract";
-import {
-  extractAgyOwnerMessageFromStep,
-  isAgyOwnerStep,
-} from "@orca-board/host-runtime";
-import {
-  AgyStepSchema,
-  extractAgyLoadedSkill,
-  extractAgyPlannerTelemetry,
-  resolveAgyFullOutput,
-  stripAgyUserWrappers,
-  type AgyStep,
+  AgyStepSchema, extractAgyLoadedSkill, extractAgyPlannerTelemetry,
+  resolveAgyFullOutput, stripAgyUserWrappers, type AgyStep,
 } from "./agy-full-output.ts";
 import {
   extractFileEditDiff, extractToolSummary, makeBlockId, normalizeIsoTimestamp, sanitizeRecordTypeToken,
@@ -79,9 +67,7 @@ function collectAgyPlannerBlocks(
   const effects: ParsedLineEffect[] = [];
 
   if (step.thinking !== undefined && step.thinking.length > 0) {
-    const fullRef = hasTruncatedField(step, "thinking")
-      ? registerAgyFullRef(step, "thinking", ctx)
-      : null;
+    const fullRef = hasTruncatedField(step, "thinking") ? registerAgyFullRef(step, "thinking", ctx) : null;
     const truncated = truncateConversationText(step.thinking, ctx, fullRef);
     effects.push({
       kind: "append",
@@ -98,9 +84,7 @@ function collectAgyPlannerBlocks(
   }
 
   if (step.content !== undefined && step.content.length > 0) {
-    const fullRef = hasTruncatedField(step, "content")
-      ? registerAgyFullRef(step, "content", ctx)
-      : null;
+    const fullRef = hasTruncatedField(step, "content") ? registerAgyFullRef(step, "content", ctx) : null;
     const truncated = truncateConversationText(step.content, ctx, fullRef);
     effects.push({
       kind: "append",
@@ -138,6 +122,61 @@ function parseAgyPlannerResponse(
   return effects.length > 0 ? effects : [{ kind: "ignore" }];
 }
 
+const AGY_UPLOADED_IMAGES_META_RE = /\bThe user has uploaded (\d+) image\(s\):/iu;
+const USER_REQ_OPEN = "<user_request>";
+const USER_REQ_CLOSE = "</user_request>";
+const META_OPEN = "<additional_metadata>";
+const META_CLOSE = "</additional_metadata>";
+
+function isAgyImageMediaItem(item: unknown): boolean {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return false;
+  const rawMime =
+    "mime_type" in item && typeof item.mime_type === "string"
+      ? item.mime_type
+      : "mimeType" in item && typeof item.mimeType === "string"
+        ? item.mimeType
+        : null;
+  return rawMime !== null && rawMime.trim().toLowerCase().startsWith("image/");
+}
+
+function stripAgyUserRequestSegment(content: string): string {
+  const lower = content.toLowerCase();
+  const reqStart = lower.indexOf(USER_REQ_OPEN);
+  if (reqStart === -1) return content;
+  const reqEnd = lower.indexOf(USER_REQ_CLOSE, reqStart + USER_REQ_OPEN.length);
+  if (reqEnd === -1) return content.slice(0, reqStart);
+  return `${content.slice(0, reqStart)}\n${content.slice(reqEnd + USER_REQ_CLOSE.length)}`;
+}
+
+function parseUploadedImagesCount(segment: string): number {
+  const match = AGY_UPLOADED_IMAGES_META_RE.exec(segment);
+  const parsed = match?.[1] !== undefined ? Number.parseInt(match[1], 10) : 0;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 100) : 0;
+}
+
+function countAgyMetadataImages(content: string | undefined): number {
+  if (content === undefined || !content.includes("<")) return 0;
+  const outer = stripAgyUserRequestSegment(content);
+  const lower = outer.toLowerCase();
+  let cursor = 0;
+  let best = 0;
+  for (;;) {
+    const openIdx = lower.indexOf(META_OPEN, cursor);
+    if (openIdx === -1) break;
+    const bodyStart = openIdx + META_OPEN.length;
+    const closeIdx = lower.indexOf(META_CLOSE, bodyStart);
+    if (closeIdx === -1) break;
+    best = Math.max(best, parseUploadedImagesCount(outer.slice(bodyStart, closeIdx)));
+    cursor = closeIdx + META_CLOSE.length;
+  }
+  return best;
+}
+
+function countAgyUserImages(step: AgyStep): number {
+  const mediaCount = step.media?.filter(isAgyImageMediaItem).length ?? 0;
+  return Math.max(mediaCount, countAgyMetadataImages(step.content));
+}
+
 function parseAgyUserInput(
   step: AgyStep,
   timestamp: string | null,
@@ -145,9 +184,7 @@ function parseAgyUserInput(
 ): readonly ParsedLineEffect[] {
   const stripped = extractAgyOwnerMessageFromStep(step) ?? "";
   const loadedSkill = extractAgyLoadedSkill(step.content);
-  const fullRef = hasTruncatedField(step, "content")
-    ? registerAgyFullRef(step, "content", ctx)
-    : null;
+  const fullRef = hasTruncatedField(step, "content") ? registerAgyFullRef(step, "content", ctx) : null;
   const truncated = truncateConversationText(stripped, ctx, fullRef);
   return [{
     kind: "append",
@@ -158,7 +195,7 @@ function parseAgyUserInput(
       timestamp,
       text: truncated.preview,
       ...(loadedSkill !== null ? { loadedSkill } : {}),
-      imageCount: 0,
+      imageCount: countAgyUserImages(step),
       truncated: truncated.truncated,
       outputId: truncated.outputId,
     }),
@@ -166,13 +203,8 @@ function parseAgyUserInput(
   }];
 }
 
-function parseAgyGenericStep(
-  step: AgyStep,
-  ctx: ParseLineContext,
-): readonly ParsedLineEffect[] {
-  const fullRef = hasTruncatedField(step, "content")
-    ? registerAgyFullRef(step, "content", ctx)
-    : null;
+function parseAgyGenericStep(step: AgyStep, ctx: ParseLineContext): readonly ParsedLineEffect[] {
+  const fullRef = hasTruncatedField(step, "content") ? registerAgyFullRef(step, "content", ctx) : null;
   const truncated = truncateToolOutput(step.content ?? "", ctx, fullRef);
   return [{
     kind: "update_last_pending_tool",
@@ -186,9 +218,7 @@ function parseAgyGenericStep(
 
 function parseAgyStep(step: AgyStep, ctx: ParseLineContext): readonly ParsedLineEffect[] {
   const timestamp = normalizeIsoTimestamp(step.created_at);
-  if (isAgyOwnerStep(step)) {
-    return parseAgyUserInput(step, timestamp, ctx);
-  }
+  if (isAgyOwnerStep(step)) return parseAgyUserInput(step, timestamp, ctx);
   switch (step.type) {
     case "PLANNER_RESPONSE":
       return parseAgyPlannerResponse(step, timestamp, ctx);

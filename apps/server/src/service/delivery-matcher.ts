@@ -1,7 +1,9 @@
-import type {
-  AgentId,
-  ConversationSessionId,
-  OutboundMessageId,
+import {
+  normalizeConversationCompareText,
+  stripEdgeImagePlaceholders,
+  type AgentId,
+  type ConversationSessionId,
+  type OutboundMessageId,
 } from "@orca-board/contract";
 import { stripAgyUserWrappers } from "../adapters/agy-reader.ts";
 import { scrubHomePaths } from "../adapters/path-scrubber.ts";
@@ -37,10 +39,6 @@ interface PendingOutboundRecord {
 const PENDING_DELIVERY_TTL_MS = 10 * 60_000;
 const MAX_OBSERVED_UNRECOGNIZED_TYPES = 32;
 
-function normalizeCompareText(raw: string): string {
-  return raw.replace(/\r\n/gu, "\n").replace(/\s+/gu, " ").trim();
-}
-
 function stripImagePathOccurrences(text: string, paths: readonly string[]): string {
   let out = text;
   for (const path of paths) {
@@ -66,6 +64,40 @@ function countMatchedImagePaths(
   return matched;
 }
 
+function matchesImagePendingRecord(
+  record: PendingOutboundRecord,
+  unwrapped: string,
+  scrubbedUnwrapped: string,
+  observedImageCount: number,
+): boolean {
+  const requiredImages = record.rawImagePaths.length;
+  if (observedImageCount > 0 && observedImageCount !== requiredImages) return false;
+  const matchedPaths = countMatchedImagePaths(
+    unwrapped, scrubbedUnwrapped, record.rawImagePaths, record.scrubbedImagePaths,
+  );
+  const withoutPathsA = stripImagePathOccurrences(unwrapped, record.rawImagePaths);
+  const withoutPathsB = stripImagePathOccurrences(scrubbedUnwrapped, record.scrubbedImagePaths);
+  const strippedEdgeA = stripEdgeImagePlaceholders(withoutPathsA);
+  const strippedEdgeB = stripEdgeImagePlaceholders(withoutPathsB);
+  const placeholderCount = Math.max(strippedEdgeA.removedCount, strippedEdgeB.removedCount);
+  const hasRequiredImages =
+    matchedPaths === requiredImages ||
+    observedImageCount === requiredImages ||
+    placeholderCount === requiredImages;
+  if (!hasRequiredImages) return false;
+  if (record.normalizedText.length === 0) {
+    return strippedEdgeA.text.length === 0 || strippedEdgeB.text.length === 0;
+  }
+  const candidateA = normalizeConversationCompareText(withoutPathsA);
+  const candidateB = normalizeConversationCompareText(withoutPathsB);
+  return (
+    candidateA === record.normalizedText ||
+    candidateB === record.normalizedText ||
+    strippedEdgeA.text === record.normalizedText ||
+    strippedEdgeB.text === record.normalizedText
+  );
+}
+
 function matchesPendingRecord(
   record: PendingOutboundRecord,
   sessionId: ConversationSessionId,
@@ -80,18 +112,13 @@ function matchesPendingRecord(
   const scrubbedUnwrapped = scrubHomePaths(unwrapped, homeDir);
 
   if (record.rawImagePaths.length > 0) {
-    const matchedPaths = countMatchedImagePaths(
-      unwrapped, scrubbedUnwrapped, record.rawImagePaths, record.scrubbedImagePaths,
-    );
-    const hasRequiredImages =
-      matchedPaths >= record.rawImagePaths.length || observedImageCount >= record.rawImagePaths.length;
-    if (!hasRequiredImages) return false;
-    if (record.normalizedText.length === 0) return true;
+    return matchesImagePendingRecord(record, unwrapped, scrubbedUnwrapped, observedImageCount);
   }
-
-  const candidateA = normalizeCompareText(stripImagePathOccurrences(unwrapped, record.rawImagePaths));
-  const candidateB = normalizeCompareText(stripImagePathOccurrences(scrubbedUnwrapped, record.scrubbedImagePaths));
-  return candidateA === record.normalizedText || candidateB === record.normalizedText;
+  if (observedImageCount > 0) return false;
+  return (
+    normalizeConversationCompareText(unwrapped) === record.normalizedText ||
+    normalizeConversationCompareText(scrubbedUnwrapped) === record.normalizedText
+  );
 }
 
 export class DeliveryMatcher {
@@ -112,7 +139,7 @@ export class DeliveryMatcher {
     }
     const record: PendingOutboundRecord = {
       messageId: input.messageId,
-      normalizedText: normalizeCompareText(scrubHomePaths(input.text, this.homeDir)),
+      normalizedText: normalizeConversationCompareText(scrubHomePaths(input.text, this.homeDir)),
       rawImagePaths: [...input.stagedImagePaths],
       scrubbedImagePaths: scrubbedPaths,
       preSendSessionId: input.preSendSessionId,

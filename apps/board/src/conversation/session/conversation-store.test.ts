@@ -9,50 +9,25 @@ import { createConversationStore } from "./conversation-store.ts";
 
 function makeAssistantBlock(id: string, text: string): ConversationBlock {
   return {
-    id,
-    sessionId: "sess-1",
-    timestamp: "2026-12-07T10:00:00.000Z",
-    kind: "assistant_reply",
-    text,
-    isError: false,
-    truncated: false,
-    outputId: null,
+    id, sessionId: "sess-1", timestamp: "2026-12-07T10:00:00.000Z",
+    kind: "assistant_reply", text, isError: false, truncated: false, outputId: null,
   };
 }
 
 function makeToolBlock(status: "running" | "succeeded", outputPreview: string | null) {
   return {
-    id: "t1",
-    sessionId: "sess-1",
-    timestamp: "2026-12-07T10:01:02.000Z",
-    kind: "tool_call" as const,
-    toolCallId: "call_1",
-    toolName: "Edit",
-    status,
-    summary: "Edit file",
-    inputPreview: null,
-    inputTruncated: false,
-    inputOutputId: null,
-    fileDiff: null,
-    outputPreview,
-    outputTruncated: false,
-    outputTotalBytes: outputPreview !== null ? outputPreview.length : null,
-    outputId: null,
+    id: "t1", sessionId: "sess-1", timestamp: "2026-12-07T10:01:02.000Z",
+    kind: "tool_call" as const, toolCallId: "call_1", toolName: "Edit", status, summary: "Edit file",
+    inputPreview: null, inputTruncated: false, inputOutputId: null, fileDiff: null,
+    outputPreview, outputTruncated: false, outputTotalBytes: outputPreview !== null ? outputPreview.length : null, outputId: null,
   };
 }
 
 function makeConversationPage(blocks: ConversationBlock[], olderCursor: string | null) {
   return GetConversationOutputSchema.parse({
-    agentId: "m1:t1",
-    serverTime: "2026-12-07T10:01:00.000Z",
-    conversationSeq: 2,
-    hasPreviousSessions: false,
-    mode: "conversation",
-    sessionId: "sess-1",
-    isCurrentSession: true,
-    blocks,
-    olderCursor,
-    hasMoreOlder: olderCursor !== null,
+    agentId: "m1:t1", serverTime: "2026-12-07T10:01:00.000Z", conversationSeq: 2,
+    hasPreviousSessions: false, mode: "conversation", sessionId: "sess-1",
+    isCurrentSession: true, blocks, olderCursor, hasMoreOlder: olderCursor !== null,
   });
 }
 
@@ -180,16 +155,9 @@ it("does not leave a duplicate pending bubble when SSE arrives before recordOutb
       agentId: "m1:t1",
       sessionId: "sess-1",
       blocks: [{
-        id: "u-race",
-        sessionId: "sess-1",
-        timestamp: "2026-12-07T10:02:00.000Z",
-        kind: "owner_message",
-        text: "Fast message",
-        imageCount: 0,
-        outboundMessageId: msgId,
-        deliveryState: "read",
-        truncated: false,
-        outputId: null,
+        id: "u-race", sessionId: "sess-1", timestamp: "2026-12-07T10:02:00.000Z",
+        kind: "owner_message", text: "Fast message", imageCount: 0,
+        outboundMessageId: msgId, deliveryState: "read", truncated: false, outputId: null,
       }],
     }),
   );
@@ -206,11 +174,8 @@ it("does not leave a duplicate pending bubble when SSE arrives before recordOutb
   );
 
   store.recordOutboundMessage({
-    messageId: msgId,
-    text: "Fast message",
-    imageCount: 0,
-    sentAt: "2026-12-07T10:02:00.000Z",
-    deliveryState: "delivered",
+    messageId: msgId, text: "Fast message", imageCount: 0,
+    sentAt: "2026-12-07T10:02:00.000Z", deliveryState: "delivered",
   });
 
   expect(store.getSnapshot().trackedMessages).toHaveLength(0);
@@ -220,41 +185,24 @@ it("does not leave a duplicate pending bubble when SSE arrives before recordOutb
 it("reconciles pending outbound message against reloaded owner blocks without outboundMessageId without matching older duplicates", () => {
   const store = createConversationStore();
   const oldOwnerBlock: ConversationBlock = {
-    id: "u-old",
-    sessionId: "sess-1",
-    timestamp: "2026-12-07T10:00:00.000Z",
-    kind: "owner_message",
-    text: "Repeat me",
-    imageCount: 0,
-    truncated: false,
-    outputId: null,
+    id: "u-old", sessionId: "sess-1", timestamp: "2026-12-07T10:00:00.000Z",
+    kind: "owner_message", text: "Repeat me", imageCount: 0, truncated: false, outputId: null,
   };
   store.applyInitialPage(makeConversationPage([oldOwnerBlock], null));
 
   const msgId = OutboundMessageIdSchema.parse("msg:reload123456");
   store.recordOutboundMessage({
-    messageId: msgId,
-    text: "Repeat me",
-    imageCount: 0,
-    sentAt: "2026-12-07T10:05:00.000Z",
-    deliveryState: "delivered",
+    messageId: msgId, text: "Repeat me", imageCount: 0,
+    sentAt: "2026-12-07T10:05:00.000Z", deliveryState: "delivered",
   });
 
-  // Reload BEFORE the newly sent message hits disk: must NOT false-match u-old
   store.applyResyncedPage(makeConversationPage([oldOwnerBlock], null));
   expect(store.getSnapshot().trackedMessages).toHaveLength(1);
   expect(store.getSnapshot().deliveryByBlockId["u-old"]).toBeUndefined();
 
-  // Reload AFTER the newly sent message hits disk (server conversations.get omits outboundMessageId)
   const newOwnerBlock: ConversationBlock = {
-    id: "u-new",
-    sessionId: "sess-1",
-    timestamp: "2026-12-07T10:05:01.000Z",
-    kind: "owner_message",
-    text: "Repeat me",
-    imageCount: 0,
-    truncated: false,
-    outputId: null,
+    id: "u-new", sessionId: "sess-1", timestamp: "2026-12-07T10:05:01.000Z",
+    kind: "owner_message", text: "Repeat me", imageCount: 0, truncated: false, outputId: null,
   };
   store.applyResyncedPage(makeConversationPage([oldOwnerBlock, newOwnerBlock], null));
   expect(store.getSnapshot().trackedMessages).toHaveLength(0);
@@ -306,11 +254,64 @@ it("adopts restarted seq and authoritative blocks when applyResyncedPage recover
     agentId: "m1:t1", sessionId: "sess-1", blocks: [makeAssistantBlock("b4", "live-after-reconnect")],
   }))).toBe("applied");
 
-  // Window shifted completely after recycled tail: replaces with new window and seq 0.
   store.applyResyncedPage({
     ...makeConversationPage([makeAssistantBlock("b5", "new-window-1"), makeAssistantBlock("b6", "new-window-2")], null),
     conversationSeq: 0,
   });
   expect(store.getSnapshot().conversationSeq).toBe(0);
   expect(store.getSnapshot().blocks.map((b) => b.id)).toEqual(["b5", "b6"]);
+});
+
+it("does not merge a newly sent image message into a pre-existing plain-text block within 15s or cross-claim 1 vs 2 images", () => {
+  const store = createConversationStore();
+  const recentPlain: ConversationBlock = {
+    id: "u-pre-plain", sessionId: "sess-1", timestamp: "2026-12-07T10:00:55.000Z",
+    kind: "owner_message", text: "相同文字", imageCount: 0, truncated: false, outputId: null,
+  };
+  store.applyCachedPage(makeConversationPage([recentPlain], "cur1.page1payload.0123456789abcdef"));
+  store.applyInitialPage(makeConversationPage([recentPlain], "cur1.page1payload.0123456789abcdef"));
+  store.prependOlderPage(makeConversationPage([{ ...recentPlain, id: "u-older-plain" }], null));
+  store.applyResyncedPage(makeConversationPage([{ ...recentPlain, id: "u-older-plain" }, recentPlain], null));
+
+  const coldStore = createConversationStore();
+  coldStore.applyInitialPage(makeConversationPage([recentPlain], null));
+  coldStore.recordOutboundMessage({
+    messageId: OutboundMessageIdSchema.parse("msg:coldimg11581"), text: "相同文字", imageCount: 1,
+    sentAt: "2026-12-07T10:01:00.000Z", deliveryState: "delivered",
+  });
+  expect(coldStore.getSnapshot().trackedMessages).toHaveLength(1);
+  expect(coldStore.getSnapshot().deliveryByBlockId["u-pre-plain"]).toBeUndefined();
+
+  const msg1 = OutboundMessageIdSchema.parse("msg:img1158one01");
+  const msg2 = OutboundMessageIdSchema.parse("msg:img1158two02");
+  store.recordOutboundMessage({
+    messageId: msg1, text: "相同文字", imageCount: 1, sentAt: "2026-12-07T10:01:00.000Z", deliveryState: "delivered",
+  });
+  store.recordOutboundMessage({
+    messageId: msg2, text: "相同文字", imageCount: 2, sentAt: "2026-12-07T10:01:01.000Z", deliveryState: "delivered",
+  });
+  expect(store.getSnapshot().trackedMessages.map((m) => m.messageId)).toEqual([msg1, msg2]);
+  expect(store.getSnapshot().deliveryByBlockId["u-pre-plain"]).toBeUndefined();
+
+  store.applyEvent(ConversationEventSchema.parse({
+    kind: "conversation_blocks_appended", seq: 3, serverTime: "2026-12-07T10:01:02.000Z",
+    agentId: "m1:t1", sessionId: "sess-1",
+    blocks: [{
+      id: "u-new-two", sessionId: "sess-1", timestamp: "2026-12-07T10:01:01.000Z",
+      kind: "owner_message", text: "[Image #2] [Image #3] 相同文字", imageCount: 2, truncated: false, outputId: null,
+    }],
+  }));
+  expect(store.getSnapshot().trackedMessages.map((m) => m.messageId)).toEqual([msg1]);
+  expect(store.getSnapshot().deliveryByBlockId["u-new-two"]).toBe("read");
+
+  store.applyEvent(ConversationEventSchema.parse({
+    kind: "conversation_blocks_appended", seq: 4, serverTime: "2026-12-07T10:01:03.000Z",
+    agentId: "m1:t1", sessionId: "sess-1",
+    blocks: [{
+      id: "u-new-one", sessionId: "sess-1", timestamp: "2026-12-07T10:01:00.000Z",
+      kind: "owner_message", text: "[Image #1] 相同文字", imageCount: 1, truncated: false, outputId: null,
+    }],
+  }));
+  expect(store.getSnapshot().trackedMessages).toHaveLength(0);
+  expect(store.getSnapshot().deliveryByBlockId).toEqual({ "u-new-two": "read", "u-new-one": "read" });
 });

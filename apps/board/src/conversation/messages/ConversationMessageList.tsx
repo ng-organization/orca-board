@@ -1,33 +1,23 @@
-import type {
-  AgentId,
-  AgentSummary,
-  ConversationSessionId,
-  OutboundMessageId,
-} from "@orca-board/contract";
+import type { AgentId, AgentSummary, ConversationSessionId, OutboundMessageId } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { Fragment, useMemo, useRef, type ReactElement } from "react";
+import { ApprovalDecisionRecordRow } from "../../questions/ApprovalDecisionRecordRow.tsx";
+import { groupDecisionRecordsByAnchor, type AnchoredDecisionBuckets } from "../../questions/decision-record-anchoring.ts";
 import type { ApprovalDecisionRecord } from "../../questions/question-store.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { ActivityTraceGroup } from "../activity/ActivityTraceGroup.tsx";
-import {
-  groupConversationBlocks,
-  type GroupedConversationItem,
-} from "../activity/activity-grouping.ts";
+import { groupConversationBlocks, type GroupedConversationItem } from "../activity/activity-grouping.ts";
 import { FileDiffGroup } from "../activity/FileDiffGroup.tsx";
 import { LiveActivityBar } from "../activity/LiveActivityBar.tsx";
 import type { ComposerQuote } from "../composer/composer-quote-format.ts";
+import { anchorPendingOutboundItems, type AnchoredOutboundBuckets } from "../delivery/outbound-bubble-anchoring.ts";
+import { useConversationScroll } from "../scroll/use-conversation-scroll.ts";
 import { selectQueuedTrayItems, type QueuedTrayItem } from "../session/conversation-queue-view.ts";
 import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
-import { ApprovalDecisionRecordRow } from "../../questions/ApprovalDecisionRecordRow.tsx";
 import { ConversationBlockItem } from "./ConversationBlocks.tsx";
 import { QueuedOwnerMessageView } from "./ConversationMessageBubbles.tsx";
-import {
-  groupDecisionRecordsByAnchor,
-  type AnchoredDecisionBuckets,
-} from "../../questions/decision-record-anchoring.ts";
 import { ReplyQuoteButton } from "./ReplyQuoteButton.tsx";
-import { useConversationScroll } from "./use-conversation-scroll.ts";
 
 export interface ConversationMessageListProps {
   readonly locale: Locale;
@@ -49,20 +39,6 @@ export interface ConversationMessageListProps {
 }
 
 const EMPTY_DECISION_RECORDS: readonly ApprovalDecisionRecord[] = [];
-
-function findLastOwnerBlockId(
-  snapshot: ConversationStoreSnapshot,
-  hasQueuedItems: boolean,
-): string | null {
-  if (hasQueuedItems || snapshot.trackedMessages.length > 0 || snapshot.queuedMessages.length > 0) {
-    return null;
-  }
-  for (let i = snapshot.blocks.length - 1; i >= 0; i -= 1) {
-    const block = snapshot.blocks[i];
-    if (block !== undefined && block.kind === "owner_message") return block.id;
-  }
-  return null;
-}
 
 function ConversationEmptyState(props: { readonly locale: Locale }): ReactElement {
   return (
@@ -116,19 +92,39 @@ function GroupedItemSlot(props: {
   );
 }
 
+function PendingBubbleList(props: {
+  readonly locale: Locale;
+  readonly items: readonly QueuedTrayItem[] | undefined;
+  readonly lastOwnerPendingKey: string | null;
+  readonly onCancelRetry?: ((messageId: OutboundMessageId) => void) | undefined;
+}): ReactElement | null {
+  if (props.items === undefined || props.items.length === 0) return null;
+  return (
+    <>
+      {props.items.map((pending) => (
+        <QueuedOwnerMessageView
+          key={pending.key} locale={props.locale} item={pending}
+          isLastOwnerMessage={pending.key === props.lastOwnerPendingKey}
+          onCancelRetry={props.onCancelRetry}
+        />
+      ))}
+    </>
+  );
+}
+
 function AnchoredConversationItems(props: {
   readonly locale: Locale;
   readonly items: readonly GroupedConversationItem[];
   readonly buckets: AnchoredDecisionBuckets;
+  readonly outboundBuckets: AnchoredOutboundBuckets;
   readonly listProps: ConversationMessageListProps;
-  readonly lastOwnerBlockId: string | null;
 }): ReactElement {
-  const { locale, items, buckets, listProps, lastOwnerBlockId } = props;
+  const { locale, items, buckets, outboundBuckets, listProps } = props;
+  const { lastOwnerBlockId, lastOwnerPendingKey } = outboundBuckets;
   return (
     <>
-      {buckets.leading.map((record) => (
-        <ApprovalDecisionRecordRow key={record.id} locale={locale} record={record} />
-      ))}
+      {buckets.leading.map((record) => <ApprovalDecisionRecordRow key={record.id} locale={locale} record={record} />)}
+      <PendingBubbleList locale={locale} items={outboundBuckets.leadingDelivered} lastOwnerPendingKey={lastOwnerPendingKey} onCancelRetry={listProps.onCancelRetry} />
       {items.map((item, idx) => (
         <Fragment key={item.slotId}>
           <div data-block-id={item.slotId} className="flex w-full min-w-0 flex-col">
@@ -137,11 +133,11 @@ function AnchoredConversationItems(props: {
           {buckets.afterItemByIndex.get(idx)?.map((record) => (
             <ApprovalDecisionRecordRow key={record.id} locale={locale} record={record} />
           ))}
+          <PendingBubbleList locale={locale} items={outboundBuckets.afterItemDeliveredByIndex.get(idx)} lastOwnerPendingKey={lastOwnerPendingKey} onCancelRetry={listProps.onCancelRetry} />
         </Fragment>
       ))}
-      {buckets.trailing.map((record) => (
-        <ApprovalDecisionRecordRow key={record.id} locale={locale} record={record} />
-      ))}
+      {buckets.trailing.map((record) => <ApprovalDecisionRecordRow key={record.id} locale={locale} record={record} />)}
+      <PendingBubbleList locale={locale} items={outboundBuckets.trailingDelivered} lastOwnerPendingKey={lastOwnerPendingKey} onCancelRetry={listProps.onCancelRetry} />
     </>
   );
 }
@@ -164,6 +160,10 @@ function ConversationMessageContent(
     () => groupDecisionRecordsByAnchor(grouped.items, decisionRecords),
     [grouped.items, decisionRecords],
   );
+  const outboundBuckets = useMemo(
+    () => anchorPendingOutboundItems(grouped.items, queuedItems),
+    [grouped.items, queuedItems],
+  );
   if (snapshot.mode === "loading") {
     return (
       <p data-testid="conversation-loading" className="my-6 text-center text-caption text-text-muted">
@@ -174,28 +174,21 @@ function ConversationMessageContent(
   if (snapshot.mode === "empty" && queuedItems.length === 0 && decisionRecords.length === 0) {
     return <ConversationEmptyState locale={locale} />;
   }
-  const lastOwnerBlockId = findLastOwnerBlockId(snapshot, queuedItems.length > 0);
   return (
     <div data-testid="conversation-blocks" className="mx-auto flex w-full max-w-(--size-desktop-content-max) flex-col gap-3">
       <AnchoredConversationItems
-        locale={locale}
-        items={grouped.items}
-        buckets={decisionBuckets}
-        listProps={props}
-        lastOwnerBlockId={lastOwnerBlockId}
+        locale={locale} items={grouped.items} buckets={decisionBuckets}
+        outboundBuckets={outboundBuckets} listProps={props}
       />
       <LiveActivityBar
         locale={locale} agent={agent} viewingPreviousSession={viewingPrevious}
         trailingRunningTool={grouped.trailingRunningTool}
         {...(props.referenceNowMs !== undefined ? { referenceNowMs: props.referenceNowMs } : {})}
       />
-      {queuedItems.map((item, idx) => (
-        <QueuedOwnerMessageView
-          key={item.key} locale={locale} item={item}
-          isLastOwnerMessage={idx === queuedItems.length - 1}
-          onCancelRetry={props.onCancelRetry}
-        />
-      ))}
+      <PendingBubbleList
+        locale={locale} items={outboundBuckets.trailingQueued}
+        lastOwnerPendingKey={outboundBuckets.lastOwnerPendingKey} onCancelRetry={props.onCancelRetry}
+      />
     </div>
   );
 }

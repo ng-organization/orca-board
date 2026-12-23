@@ -1,5 +1,4 @@
 import {
-  ConversationEventSchema,
   Segment3BoardEventSchema,
   parseJson,
   type ConversationEvent,
@@ -132,6 +131,7 @@ export interface FakeSeg3State {
   uploadedImages: number;
   failNextUploads?: number;
   sendPayloads?: unknown[];
+  onMessageDelivered?: (stream: QueueStream<ConversationEvent>) => void;
 }
 
 function handleT1ConversationGet(url: URL): Promise<Response> {
@@ -175,11 +175,24 @@ function handleT1ConversationGet(url: URL): Promise<Response> {
   });
 }
 
+function terminalNotReadyResponse(): Promise<Response> {
+  return jsonRes(
+    {
+      defined: true,
+      status: 503,
+      code: "TERMINAL_NOT_READY",
+      message: "TERMINAL_NOT_READY",
+      data: { params: { agentId: "m1:t1" }, retryable: true, aiHint: "retry_with_backoff" },
+    },
+    503,
+  );
+}
+
 async function handleSeg3Post(
   req: Request,
   path: string,
   state: FakeSeg3State,
-  convStream: QueueStream<ConversationEvent>,
+  convStream: QueueStream<ConversationEvent> | undefined,
 ): Promise<Response | null> {
   if (path === "/api/agents/m1:t1/read") {
     state.markReadCalls += 1;
@@ -189,16 +202,7 @@ async function handleSeg3Post(
     state.uploadedImages += 1;
     if ((state.failNextUploads ?? 0) > 0) {
       state.failNextUploads = (state.failNextUploads ?? 1) - 1;
-      return jsonRes(
-        {
-          defined: true,
-          status: 503,
-          code: "TERMINAL_NOT_READY",
-          message: "TERMINAL_NOT_READY",
-          data: { params: { agentId: "m1:t1" }, retryable: true, aiHint: "retry_with_backoff" },
-        },
-        503,
-      );
+      return terminalNotReadyResponse();
     }
     return jsonRes({ imageId: "img:1122334455667788", agentId: "m1:t1", mimeType: "image/png", sizeBytes: 4, expiresAt: "2026-12-07T11:00:00.000Z" });
   }
@@ -207,23 +211,8 @@ async function handleSeg3Post(
       state.sendPayloads.push(parseJson(await req.text(), z.unknown()));
     }
     state.sendAttempts += 1;
-    if (state.sendAttempts === 1) {
-      return jsonRes(
-        {
-          defined: true,
-          status: 503,
-          code: "TERMINAL_NOT_READY",
-          message: "TERMINAL_NOT_READY",
-          data: { params: { agentId: "m1:t1" }, retryable: true, aiHint: "retry_with_backoff" },
-        },
-        503,
-      );
-    }
-    convStream.push(ConversationEventSchema.parse({
-      kind: "conversation_blocks_appended", seq: 2, serverTime: "2026-12-07T10:11:00.000Z",
-      agentId: "m1:t1", sessionId: "sess-cur",
-      blocks: [{ id: "b-sent", sessionId: "sess-cur", timestamp: "2026-12-07T10:11:00.000Z", kind: "owner_message", text: "Ship it", imageCount: 1, truncated: false, outputId: null }],
-    }));
+    if (state.sendAttempts === 1) return terminalNotReadyResponse();
+    if (convStream !== undefined) state.onMessageDelivered?.(convStream);
     return jsonRes({ messageId: "msg:001122334455", agentId: "m1:t1", deliveryState: "delivered", sentAt: "2026-12-07T10:10:59.000Z", imageCount: 1 });
   }
   if (path === "/api/agents/m1:t1/interrupt") {
@@ -235,7 +224,7 @@ async function handleSeg3Post(
 
 export function createFakeSeg3Fetch(
   state: FakeSeg3State,
-  convStream: QueueStream<ConversationEvent>,
+  convStream?: QueueStream<ConversationEvent>,
 ): typeof globalThis.fetch {
   return async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);

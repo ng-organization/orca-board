@@ -1,13 +1,4 @@
-import {
-  shouldApplyConversationEvent,
-  type ConversationBlock,
-  type ConversationEvent,
-  type GetConversationOutput,
-  type MessageDeliveryState,
-  type OutboundMessageId,
-  type QueuedConversationMessage,
-  type SendAgentMessageOutput,
-} from "@orca-board/contract";
+import { shouldApplyConversationEvent, type ConversationBlock, type ConversationEvent, type GetConversationOutput, type MessageDeliveryState, type OutboundMessageId, type QueuedConversationMessage, type SendAgentMessageOutput } from "@orca-board/contract";
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
 import { dropQueueBoundTracked, pruneStaleDequeuedAfterAppend, reconcileQueuedAndTrackedWithBlocks, syncTrackedWithQueuedMessages } from "./conversation-queue-view.ts";
@@ -84,6 +75,20 @@ class ConversationStoreImpl
     return { keepTracked, baseDelivery: sessionChanged ? {} : this.snapshot.deliveryByBlockId };
   }
 
+  private resolvePageEligibleBlocks(
+    pageBlocks: readonly ConversationBlock[],
+    prevBlockIds: ReadonlySet<string>,
+    refreshingCached: boolean,
+    wasColdInitialLoad: boolean,
+  ): ReadonlySet<string> {
+    if (refreshingCached) return this.reloadedBlockIds;
+    if (wasColdInitialLoad) return new Set(pageBlocks.map((b) => b.id));
+    for (const block of pageBlocks) {
+      if (!prevBlockIds.has(block.id)) this.reloadedBlockIds.add(block.id);
+    }
+    return this.reloadedBlockIds;
+  }
+
   applyCachedPage(page: GetConversationOutput): void {
     this.applyPageSnapshot(page, true);
   }
@@ -93,6 +98,9 @@ class ConversationStoreImpl
   }
 
   private applyPageSnapshot(page: GetConversationOutput, refreshingCached: boolean): void {
+    const wasColdInitialLoad =
+      !refreshingCached && this.snapshot.mode === "loading" && !this.snapshot.refreshingCached;
+    const prevBlockIds = new Set(this.snapshot.blocks.map((b) => b.id));
     const { keepTracked, baseDelivery } = this.prepareInitialPageState(page);
     const telemetry = page.telemetry ?? null;
     const baseVersions = computePageApplyVersions(this.snapshot, page, refreshingCached);
@@ -115,11 +123,11 @@ class ConversationStoreImpl
       });
       return;
     }
-    for (const block of page.blocks) this.reloadedBlockIds.add(block.id);
+    const eligibleIds = this.resolvePageEligibleBlocks(page.blocks, prevBlockIds, refreshingCached, wasColdInitialLoad);
     const nextQueued = page.isCurrentSession ? (page.queuedMessages ?? []) : [];
     const synced = syncTrackedWithQueuedMessages(keepTracked, this.dequeuedTracked, nextQueued);
     this.dequeuedTracked = synced.dequeuedTracked;
-    const rec = this.reconcileWithDequeued(synced.tracked, page.blocks, baseDelivery, nextQueued, this.reloadedBlockIds);
+    const rec = this.reconcileWithDequeued(synced.tracked, page.blocks, baseDelivery, nextQueued, eligibleIds);
     this.dequeuedTracked = [];
     this.setSnapshot({
       ...INITIAL_SNAPSHOT, ...baseVersions, mode: "conversation",
@@ -142,7 +150,9 @@ class ConversationStoreImpl
       return;
     }
     const existingIds = new Set(cur.blocks.map((b) => b.id));
-    for (const block of page.blocks) this.reloadedBlockIds.add(block.id);
+    for (const block of page.blocks) {
+      if (!existingIds.has(block.id)) this.reloadedBlockIds.add(block.id);
+    }
     const nextQueued = page.queuedMessages ?? [];
     const synced = syncTrackedWithQueuedMessages(cur.trackedMessages, this.dequeuedTracked, nextQueued);
     this.dequeuedTracked = synced.dequeuedTracked;
@@ -164,7 +174,6 @@ class ConversationStoreImpl
       this.setSnapshot({ ...this.snapshot, loadingOlder: false });
       return;
     }
-    for (const block of page.blocks) this.reloadedBlockIds.add(block.id);
     this.setSnapshot({
       ...this.snapshot, blocks: mergePrependedBlocks(page.blocks, this.snapshot.blocks),
       olderCursor: page.olderCursor, hasMoreOlder: page.hasMoreOlder, loadingOlder: false,
@@ -178,6 +187,7 @@ class ConversationStoreImpl
   ): ConversationStoreSnapshot {
     const existingIds = new Set(this.snapshot.blocks.map((b) => b.id));
     const newlyAppended = event.blocks.filter((b) => !existingIds.has(b.id));
+    for (const block of newlyAppended) this.reloadedBlockIds.add(block.id);
     const appendedIds = new Set(newlyAppended.map((b) => b.id));
     const nextBlocks = mergeAppendedBlocks(this.snapshot.blocks, event.blocks);
     const beforeCount = this.dequeuedTracked.length;
