@@ -6,7 +6,7 @@ import {
   parseJson,
   type BearerToken,
 } from "@orca-board/contract";
-import { readNonEmptyEnv } from "../config/config.ts";
+import { readNonEmptyEnv } from "./config.ts";
 import { defaultReadFileOutcome, type ReadFileOutcome } from "../shared/fs-defaults.ts";
 import {
   CLI_DETAIL_I18N_KEYS,

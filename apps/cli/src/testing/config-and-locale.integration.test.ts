@@ -5,7 +5,7 @@ import { parseJson, sha256Hex } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { DEFAULT_PORT, deriveIsolatedPort, resolveCliConfig, resolveCliPaths } from "../config/config.ts";
-import { resolveCliCredential } from "../credentials/credentials.ts";
+import { resolveCliCredential } from "../config/credentials.ts";
 import { CLI_EXIT_CODES } from "../shared/exit-codes.ts";
 import { createDefaultCliDeps, runOrcaCli } from "../runner.ts";
 
