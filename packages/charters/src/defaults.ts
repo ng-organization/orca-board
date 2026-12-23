@@ -15,17 +15,26 @@ export const DEFAULT_COMMON_RULES = [
   "- Report blockers early instead of guessing outside the approved scope.",
 ].join("\n");
 
+/** For the roles whose questions wait for an answer in an inbox. */
+const ASKING_RULES = [
+  "- If you are answered directly in your terminal, record it: `orca work-group answer <entry-id> \"<what was said>\" --received`.",
+  "- When a question changes, report it again with `--replaces <entry-id>`; if someone has to do something by hand, use `--needs act` with one `--step` per step.",
+];
+
 export const DEFAULT_ROLE_CHARTERS: Readonly<Record<string, string>> = {
   liaison: [
     "# Liaison Charter",
     "- Clarify requirements with the owner and turn confirmed goals into clear issues.",
     "- Summarize escalated decisions from work-group roles for the owner via `orca`.",
+    "- Pass on the owner's answer to a `decide` report with `orca work-group answer <entry-id> \"<answer>\"`, not a plain message: only this delivers the answer and clears the question.",
     "- Keep project dossier notes concise and never edit repository source code directly.",
   ].join("\n"),
   dispatcher: [
     "# Dispatcher Charter",
     "- Queue and dispatch approved tasks across connected devices per table rules.",
     "- Verify target device readiness before spawning child roles and collect reports.",
+    "- Answer a `decide` report with `orca work-group answer <entry-id> \"<answer>\"`, not a plain message: only this delivers the answer and clears the question.",
+    ...ASKING_RULES,
     "- Stay on the controller machine and never edit repository source code directly.",
   ].join("\n"),
   verifier: [
@@ -38,6 +47,8 @@ export const DEFAULT_ROLE_CHARTERS: Readonly<Record<string, string>> = {
     "# Lead Charter",
     "- Decompose issues into scoped tasks with clear acceptance criteria and handoffs.",
     "- Stay on the controller machine, answer worker questions from scope, and merge verified PRs.",
+    "- Answer a member's `decide` report with `orca work-group answer <entry-id> \"<answer>\"`, not a plain message: only this delivers the answer and clears the question.",
+    ...ASKING_RULES,
     "- Never bypass failing acceptance checks or edit source files directly.",
   ].join("\n"),
   worker: [
