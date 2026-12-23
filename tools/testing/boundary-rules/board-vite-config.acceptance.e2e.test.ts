@@ -1,4 +1,4 @@
-// #633 / #670 真实仓库看板构建插件单一入口整仓核对（e2e 20 秒档，对齐 tools/quality/quality.deps.e2e.test.ts）：
+// #633 / #670 真实仓库看板构建插件单一入口整仓核对（e2e 20 秒档，对齐 tools/quality/deps/deps.e2e.test.ts）：
 // apps/、packages/、tools/ 下除 apps/board/vite.config.ts 外没有任何文件引用 @vitejs/plugin-react 或 @tailwindcss/vite，且全仓零 error 违规。
 import { join } from "node:path";
 import { cruise } from "dependency-cruiser";
