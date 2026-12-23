@@ -295,7 +295,7 @@ it("验收标准 3：merge_group 下工作流把本次 run id 传给 --current-r
 it("验收标准 5：package.json 的 check 仍串起全部全仓检查，test 仍跑全量 vitest", () => {
   const scripts = readPackageScripts();
   const required = ["typecheck", "lint", "check:decisions", "test", "check:openapi", "check:layout", "check:deps", "check:dup"];
-  const requiredTail = ["check:unused", "check:stopgap", "check:adr", "check:glossary", "check:i18n", "check:docs", "check:workflows", "check:style-tokens"];
+  const requiredTail = ["check:unused", "check:stopgap", "check:external-scripts", "check:adr", "check:glossary", "check:i18n", "check:docs", "check:workflows", "check:style-tokens"];
   const steps = (scripts["check"] ?? "").split("&&").map((part) => part.trim());
   expect(steps).toEqual(expect.arrayContaining([...required, ...requiredTail].map((name) => `pnpm run ${name}`)));
   expect(scripts["test"]).toBe("node tools/run-with-ci-env.ts vitest run");
