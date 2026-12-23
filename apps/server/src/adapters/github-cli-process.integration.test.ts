@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { writeFakeGh } from "./github-cli-test-fixture.ts";
 import { isProcessAlive } from "../testing/host-process-inspection-test-fixture.ts";
 import { runGhRawProcess } from "./github-cli-process.ts";
 
@@ -110,15 +111,15 @@ function writeOverflowFakeGh(): { readonly ghCommand: string; readonly pidFile: 
   const dir = makeTempDir("orca-gh-overflow-");
   const ghCommand = join(dir, "gh");
   const pidFile = join(dir, "leader.pid");
-  const tempPidFile = `${pidFile}.tmp`;
   writeExecutableScript(
     ghCommand,
     [
       `#!${process.execPath}`,
       `const fs = require("node:fs");`,
       `process.on("SIGTERM", () => {});`,
-      `fs.writeFileSync(${JSON.stringify(tempPidFile)}, String(process.pid), "utf8");`,
-      `fs.renameSync(${JSON.stringify(tempPidFile)}, ${JSON.stringify(pidFile)});`,
+      `const temp = ${JSON.stringify(pidFile)} + "." + process.pid + ".tmp";`,
+      `fs.writeFileSync(temp, String(process.pid), "utf8");`,
+      `fs.renameSync(temp, ${JSON.stringify(pidFile)});`,
       `const chunk = Buffer.alloc(1024 * 1024, "a");`,
       `let written = 0;`,
       `function pump() {`,
@@ -237,5 +238,49 @@ describe("runGhRawProcess post-SIGKILL drain and stdout overflow escalation", ()
     expect(elapsedMs).toBeLessThan(3_000);
     expect(isProcessAlive(leaderPid)).toBe(false);
     expect(isProcessGroupGone(leaderPid)).toBe(true);
+  });
+});
+
+/** 预加载进每个假 gh：改名前先报到，等齐 count 个进程才放行，保证几个进程的临时文件同时在场。 */
+function writeRenameBarrier(count: number): { readonly preload: string } {
+  const dir = makeTempDir("orca-gh-barrier-");
+  const preload = join(dir, "barrier.cjs");
+  writeFileSync(
+    preload,
+    [
+      `const fs = require("node:fs");`,
+      `const { join } = require("node:path");`,
+      `const realRename = fs.renameSync;`,
+      `fs.renameSync = (from, to) => {`,
+      `  fs.appendFileSync(join(${JSON.stringify(dir)}, "ready-" + process.pid), "");`,
+      `  const deadline = Date.now() + 3000;`,
+      `  while (fs.readdirSync(${JSON.stringify(dir)}).filter((name) => name.startsWith("ready-")).length < ${String(count)}) {`,
+      `    if (Date.now() > deadline) throw new Error("rename barrier timed out");`,
+      `    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);`,
+      `  }`,
+      `  return realRename(from, to);`,
+      `};`,
+    ].join("\n"),
+    "utf8",
+  );
+  return { preload };
+}
+
+describe("one fake gh started several times at once", () => {
+  it("lets every process swap in its pid file and exit normally", async () => {
+    const count = 4;
+    const { preload } = writeRenameBarrier(count);
+    using gh = writeFakeGh({ stdout: "ok" });
+    vi.stubEnv("NODE_OPTIONS", `--require=${preload}`);
+    try {
+      const results = await Promise.all(
+        Array.from({ length: count }, () => runGhRawProcess({ ghCommand: gh.command, argv: [], timeoutMs: 4_000 })),
+      );
+      expect(results.map((r) => ({ exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr }))).toEqual(
+        Array.from({ length: count }, () => ({ exitCode: 0, stdout: "ok", stderr: "" })),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
