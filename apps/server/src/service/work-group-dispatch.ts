@@ -35,9 +35,11 @@ import { runInAskLane } from "./work-group-ask-lane.ts";
 import { tagEntryToAnswer } from "./work-group-asks.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
+import { deliverFirstMessage } from "./work-group-first-message.ts";
 import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-group-gemini-runner.ts";
 import { findMemberRoleFromTerminals, pruneInboxEntries, summarizeReportPayload } from "./work-group-inbox.ts";
 import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
+import { reportLaunchFailure, runLaunchStep } from "./work-group-launch-failure.ts";
 import { rollbackLaunchedRole, type LaunchedRoleRollbackState } from "./work-group-lead-launch.ts";
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
@@ -161,7 +163,7 @@ export async function dispatchWorkGroupsOp(
   const state: LaunchedRoleRollbackState = { staged: null, terminalAddress: null, agentId: null, credentialRegistered: false, tracked: false };
   try {
     const token = deps.authService.generateSecretToken();
-    const staged = await stageWorkGroupRoleAssets({
+    const staged = await runLaunchStep("stage_files", () => stageWorkGroupRoleAssets({
       herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
       hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program,
       wrapCliCommand: (command) => applyAccountBindingToCommand({
@@ -170,9 +172,9 @@ export async function dispatchWorkGroupsOp(
       }),
       ...(program.mode === "gemini_app" ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } } : {}),
       token, backendUrl, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), prompt: input.event,
-    });
+    }));
     state.staged = staged;
-    const terminal = await deps.herdrDispatch.runTerminal({
+    const terminal = await runLaunchStep("start_terminal", () => deps.herdrDispatch.runTerminal({
       noParent: true,
       ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
       name: displayName,
@@ -183,7 +185,7 @@ export async function dispatchWorkGroupsOp(
         ORCA_API_URL: backendUrl, ORCA_TOKEN_FILE: staged.credentialFilePath,
         ORCA_DISPATCH_ID: dispatchId, ORCA_ROLE: role.id, ORCA_MACHINE: LOCAL_MACHINE_CODE,
       },
-    });
+    }));
     state.terminalAddress = terminal.address;
     const terminalId = `${LOCAL_MACHINE_CODE}:${extractRawLocalId(terminal.address)}`;
     const agentIdentity = StandaloneAgentIdentitySchema.parse({ kind: "standalone_agent", machineCode: LOCAL_MACHINE_CODE, agentId: terminalId });
@@ -192,17 +194,20 @@ export async function dispatchWorkGroupsOp(
     state.credentialRegistered = true;
     deps.cleanupTracker.track({ groupId: null, agentId: agentIdentity.agentId, terminalId, address: terminal.address, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, dirPath: staged.dirPath });
     state.tracked = true;
-    await deps.herdrDispatch.sendToTerminal({ terminal: terminal.address, text: buildDispatcherInitialPrompt(role, input.event) });
+    const { trustConfirmed } = await deliverFirstMessage({
+      ...deps, address: terminal.address, prompt: buildDispatcherInitialPrompt(role, input.event), program,
+      place: { cwd: input.cwd ?? terminal.cwd, machine: LOCAL_MACHINE_CODE },
+    });
     return {
       ok: true,
       output: {
         dispatchId, terminalId, address: terminal.address, machine: LOCAL_MACHINE_CODE,
-        role: role.id, aiProgram: program.id, model: role.model, inboxDocName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
+        role: role.id, aiProgram: program.id, model: role.model, inboxDocName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME, ...(trustConfirmed !== undefined ? { trustConfirmed } : {}),
       },
     };
   } catch (err: unknown) {
     await rollbackLaunchedRole(deps, "work_group_dispatch_rollback", state);
-    return { ok: false, code: "BACKEND_UNAVAILABLE", message: err instanceof Error ? err.message : String(err) };
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: await reportLaunchFailure({ ...deps, err, address: state.terminalAddress }) };
   }
 }
 

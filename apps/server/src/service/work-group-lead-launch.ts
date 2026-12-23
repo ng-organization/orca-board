@@ -14,7 +14,9 @@ import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
+import { deliverFirstMessage } from "./work-group-first-message.ts";
 import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-group-gemini-runner.ts";
+import { launchErrorKind, reportLaunchFailure, runLaunchStep } from "./work-group-launch-failure.ts";
 import {
   disbandWorkGroupInDocs, generateGroupId, startWorkGroupInDocs, stopMemberTerminal, type RosterOpContext,
 } from "./work-group-roster-ops.ts";
@@ -173,7 +175,7 @@ async function runSafeRollback(logger: ServerLogger, event: string, fn: () => Pr
   try {
     await fn();
   } catch (err: unknown) {
-    logger.warn(event, { error: err instanceof Error ? err.message : String(err) });
+    logger.warn(event, { reason: launchErrorKind(err) });
   }
 }
 
@@ -230,7 +232,7 @@ async function stageAndRunLeadTerminal(params: {
   const { deps, groupId, input, validated, baseAddress, token, state } = params;
   const { role, program, backendUrl } = validated;
   const displayName = input.name ?? `${role.id}-${String(input.issueNumber)}`;
-  const staged = await stageWorkGroupRoleAssets({
+  const staged = await runLaunchStep("stage_files", () => stageWorkGroupRoleAssets({
     herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program,
     wrapCliCommand: (command) => applyAccountBindingToCommand({
       command: appendExplicitEffortArg(command, role, program), role, targetMachineCoreId: deps.localCoreId,
@@ -239,16 +241,16 @@ async function stageAndRunLeadTerminal(params: {
     ...(program.mode === "gemini_app" ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } } : {}),
     token, backendUrl, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), ticket: input.issueNumber,
     ...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
-  });
+  }));
   state.staged = staged;
-  const terminal = await deps.herdrDispatch.runTerminal({
+  const terminal = await runLaunchStep("start_terminal", () => deps.herdrDispatch.runTerminal({
     parent: baseAddress, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), name: displayName, argv: staged.command,
     labels: buildLeadLabels(groupId, displayName, input, role, program),
     env: {
       ...staged.providerEnv, PATH: `${staged.dirPath}:${staged.devicePath}`, ORCA_API_URL: backendUrl,
       ORCA_TOKEN_FILE: staged.credentialFilePath, ORCA_WORK_GROUP_ID: groupId, ORCA_ROLE: role.id, ORCA_MACHINE: LOCAL_MACHINE_CODE,
     },
-  });
+  }));
   state.terminalAddress = terminal.address;
   return { staged, terminal };
 }
@@ -262,10 +264,12 @@ export async function startWorkGroupWithDirectLead(
   const validRes = validateDirectLeadRequest(deps, input);
   if (!validRes.ok) return validRes;
   const { role } = validRes.value;
-  const listed = await deps.herdrClient.listTerminals(true);
-  const machineCtx = buildMachineLookupFromViews({ ...deps.ctx, machines: listed.machines });
-  const base = await ensureMasterBaseTerminal(deps.herdrClient, deps.herdrDispatch, listed.terminals, machineCtx, deps.baseTerminalFlight);
-  const groupId = await allocateUniqueGroupId(deps.herdrClient, input.issueNumber);
+  const { base, groupId } = await runLaunchStep("prepare", async () => {
+    const listed = await deps.herdrClient.listTerminals(true);
+    const machineCtx = buildMachineLookupFromViews({ ...deps.ctx, machines: listed.machines });
+    const ensured = await ensureMasterBaseTerminal(deps.herdrClient, deps.herdrDispatch, listed.terminals, machineCtx, deps.baseTerminalFlight);
+    return { base: ensured, groupId: await allocateUniqueGroupId(deps.herdrClient, input.issueNumber) };
+  });
   const identityRes = buildLeadIdentity(groupId, input, role);
   if (!identityRes.success) {
     return invalidInput("leadRole", `Lead identity rejected for "${role.id}": ${identityRes.error.issues.map((i) => i.message).join("; ")}`);
@@ -281,11 +285,14 @@ export async function startWorkGroupWithDirectLead(
     deps.cleanupTracker.track({ groupId, agentId, terminalId, address: terminal.address, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, dirPath: staged.dirPath });
     state.tracked = true;
     state.docsCreated = true;
-    const started = await startWorkGroupInDocs(deps.ctx, { projectId: input.projectId, issueNumber: input.issueNumber, leadTerminalId: terminalId, groupId }, issueQueue);
-    await deps.herdrDispatch.sendToTerminal({ terminal: terminal.address, text: buildLeadInitialPrompt(role, input.prompt) });
+    const started = await runLaunchStep("record", () => startWorkGroupInDocs(deps.ctx, { projectId: input.projectId, issueNumber: input.issueNumber, leadTerminalId: terminalId, groupId }, issueQueue));
+    await deliverFirstMessage({
+      ...deps, address: terminal.address, prompt: buildLeadInitialPrompt(role, input.prompt), program: validRes.value.program,
+      place: { cwd: input.cwd ?? terminal.cwd, machine: LOCAL_MACHINE_CODE },
+    });
     return { ok: true, output: { ...started, baseTerminalId: base.terminalId, leadLaunched: true } };
   } catch (err: unknown) {
     await rollbackDirectLead(deps, groupId, state);
-    return { ok: false, code: "BACKEND_UNAVAILABLE", message: err instanceof Error ? err.message : String(err) };
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: await reportLaunchFailure({ ...deps, err, address: state.terminalAddress }) };
   }
 }
