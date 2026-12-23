@@ -1,11 +1,5 @@
-// #1032 验收预写夹具（一）：真起后台（startServer，临时 ORCA_HOME、端口 0）+ 进程内假 herdr-core。
-// 约定的测试注入钩子 `StartServerOptions.alerts`（字段直接沿用已合入模块的公开选项类型，不另起名字）：
-//   alerts: {
-//     pushFetch?: PushFetchFn;                                                   // = WebPushSenderOptions.fetch，测试里换成假推送服务，绝不出外网
-//     privacy?: Pick<PushPrivacyFilterOptions, "scanLines" | "privateConfigPath">; // 推送前的私人词检查：换掉 gitleaks 扫描、指定本机私人词配置文件
-//     rules?: Pick<AlertRuleEngineOptions, "holdMs" | "mergeWindowMs" | "workingResetMs">; // 稳住 / 合并 / 干活重置窗长（毫秒），测试用毫秒级
-//     presence?: AlertPresenceTrackerOptions;                                    // 在用看板抑制窗（activeWindowMs），不给就是默认 2 分钟
-//   }
+// 提醒的集成测试共用：真起后台（startServer，临时 ORCA_HOME、端口 0）+ 进程内假 herdr-core + 假推送服务，绝不出外网。
+// 经 `StartServerOptions.alerts` 换掉推送出口和私人词扫描，稳住 / 合并 / 干活重置窗长用毫秒级（FAST_RULES）；在用看板抑制窗用默认 2 分钟。
 // 时间：后台的 `now` 用「真时间 + 可拨偏移」的钟：配对换码每秒 1 次的限速、30 天没推过的提示都按它算；
 // 计时器（稳住、合并）照真时间走，所以毫秒级窗长下整条测试几秒内跑完。
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -24,26 +18,26 @@ import { statusAndCode, type ApiResult, type TestClock } from "../device-pairing
 import { deviceApi, pairNamedDevice } from "../device-revoke-test-fixture.ts";
 import { startServer, type RunningServer } from "../index.ts";
 import { readMembers } from "./agent-machine-reachable-test-fixture.ts";
-import { PushInbox, createSubscription, subscribeBody, type FakeSubscription } from "./alerts-1032-push-test-fixture.ts";
+import { PushInbox, createSubscription, subscribeBody, type FakeSubscription } from "./alerts-push-inbox-test-fixture.ts";
 import { BoardStream } from "./project-other-group-upgrade-test-fixture.ts";
 
 /** 项目名和第二个 AI 的名字命中本机私人词（`PRIVATE_WORDS`）；第一个 AI 的名字是干净的。 */
 export const PROJECT_NAME = "zephyr-vault";
 export const PRIVATE_WORDS = /zephyr|orion/iu;
 /** AI 状态里带的命令原文和终端标题：推送载荷里绝不能出现。 */
-export const SECRET_COMMAND = "git push --force origin secret-cmd-1032";
-export const SECRET_TITLE = "editing secret-title-1032";
+export const SECRET_COMMAND = "git push --force origin secret-cmd";
+export const SECRET_TITLE = "editing secret-title";
 
 export const LARK = { address: "t1", id: "m1:t1", name: "lark-lead" } as const;
 export const ORION = { address: "t2", id: "m1:t2", name: "orion-helper" } as const;
 export const REMOTE = { address: "box2/t1", id: "m2:t1", name: "remote-lark" } as const;
 export const REMOTE_MACHINE = "box2";
 
-const FAST_RULES = { holdMs: { waiting: 40, new_reply: 25, error: 25 }, mergeWindowMs: 50, workingResetMs: 1 } as const;
+export const FAST_RULES = { holdMs: { waiting: 40, new_reply: 25, error: 25 }, mergeWindowMs: 50, workingResetMs: 1 } as const;
 /** 等后台把事做完的上限：比单条测试 5 秒的上限短，失败时能报出是哪一步。 */
 export const SETTLE = { timeout: 2_000, interval: 15 } as const;
 const FAST_TOML = "[herdr]\nreconnect_initial_ms = 50\nreconnect_max_ms = 200\nmachine_poll_interval_ms = 200\n";
-const PROJECT: ProjectSummary = { kind: "remote_repo", id: ProjectIdSchema.parse(`repo:${"a1032".repeat(4)}`), machineCode: null, name: PROJECT_NAME };
+const PROJECT: ProjectSummary = { kind: "remote_repo", id: ProjectIdSchema.parse(`repo:${"a1e27".repeat(4)}`), machineCode: null, name: PROJECT_NAME };
 
 type AiState = HerdrStatus["state"];
 interface AiSpec {
@@ -136,7 +130,7 @@ function createPrivateWordScanner(): {
     const findings: LeakFinding[] = [];
     for (const line of params.lines) {
       scanned.push(line.text);
-      if (PRIVATE_WORDS.test(line.text)) findings.push({ category: "private_word", ruleId: "private-word-1032", location: line.location, isPathMatch: false });
+      if (PRIVATE_WORDS.test(line.text)) findings.push({ category: "private_word", ruleId: "private-word", location: line.location, isPathMatch: false });
     }
     return Promise.resolve(findings.length > 0 ? { kind: "leaks", findings } : { kind: "clean" });
   };
@@ -176,19 +170,23 @@ export async function runAlertsCleanups(): Promise<void> {
 }
 
 export async function bootAlertsServer(options: BootOptions = {}): Promise<AlertsEnv> {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-alerts-1032-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-alerts-server-")));
   cleanups.push(() => { rmSync(root, { recursive: true, force: true }); });
   const workDir = join(root, "work");
   mkdirSync(workDir, { recursive: true });
   mkdirSync(join(root, "home"), { recursive: true });
   const privateConfigPath = join(root, "private-gitleaks.toml");
-  writeFileSync(privateConfigPath, "# private words for #1032 acceptance\n", "utf8");
+  writeFileSync(privateConfigPath, "# private words for tests\n", "utf8");
   const core = new FakeAlertsCore(options.ais ?? [{ ...LARK, state: "working" }, { ...ORION, state: "working" }], options.machines ?? {}, workDir);
   const inbox = new PushInbox();
   const clock = createOffsetClock();
   const scanner = createPrivateWordScanner();
   const server = await startServer({
-    configOptions: { env: { ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0" }, homeDir: join(root, "home"), readFileText: () => FAST_TOML },
+    configOptions: {
+      // 指到不存在的程序：后台查网址时绝不碰跑测试这台机器上真的 Tailscale。
+      env: { ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", ORCA_TAILSCALE_BIN: join(root, "no-tailscale") },
+      homeDir: join(root, "home"), readFileText: () => FAST_TOML,
+    },
     herdrClient: core.client,
     projectResolver: { resolveProject: () => Promise.resolve(PROJECT), clearCache: () => undefined },
     sessionLocator: { locate: () => Promise.resolve({ kind: "empty" }) },

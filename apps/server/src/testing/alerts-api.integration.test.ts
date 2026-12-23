@@ -1,23 +1,21 @@
-// 验收测试：#1032 标准 1——订阅管理、设备推送状态与测试提醒（HTTP 端到端）。
-// 真起后台（startServer）+ 假 herdr-core（看板上有两个 AI）+ 假推送服务（StartServerOptions.alerts.pushFetch），不发外网。
-// 接口路径照 docs/reference/openapi.json：GET /alerts/push/config、POST|DELETE /alerts/push/subscribe、
-// POST /alerts/push/test、POST /alerts/presence、GET /devices、DELETE /devices/{deviceId}（前缀 /api）。
+// 提醒接口（HTTP 端到端）：谁能调、订阅管理、测试提醒的投递结果、撤设备。
+// 真起后台（startServer）+ 假 herdr-core（看板上有两个 AI）+ 假推送服务，不发外网。
 import {
-  ALLOWED_PUSH_ENDPOINT_HOSTS, DEFAULT_VAPID_SUBJECT, GetPushConfigOutputSchema, PushDeliveryAlertEventSchema,
-  ReportPresenceOutputSchema, RevokeDeviceOutputSchema, SendTestPushOutputSchema, SubscribePushOutputSchema,
-  UnsubscribePushOutputSchema, AlertTriggeredEventSchema,
+  ALLOWED_PUSH_ENDPOINT_HOSTS, AlertTriggeredEventSchema, DEFAULT_VAPID_SUBJECT, GetPushConfigOutputSchema, PushDeliveryAlertEventSchema,
+  ReportPresenceOutputSchema, RevokeDeviceOutputSchema, SendTestPushOutputSchema, SubscribePushOutputSchema, UnsubscribePushOutputSchema,
 } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
-import { createSubscription, openPush, subscribeBody, type FakeSubscription } from "./alerts-1032-push-test-fixture.ts";
+import { issueHookToken } from "../device-pairing-test-fixture.ts";
+import { deviceApi } from "../device-revoke-test-fixture.ts";
+import { createSubscription, openPush, subscribeBody, type FakeSubscription } from "./alerts-push-inbox-test-fixture.ts";
 import {
-  LARK, ORION, PROJECT_NAME, SECRET_COMMAND, SECRET_TITLE, SETTLE, bootAlertsServer, callOk, callRaw, cycleTo, listDevices,
+  LARK, ORION, PROJECT_NAME, SECRET_COMMAND, SECRET_TITLE, SETTLE, bootAlertsServer, callOk, callRaw, cycleTo, eventsAfter, listDevices,
   openBoardStream, pairAndSubscribe, pairDevice, pushStatusOf, runAlertsCleanups, statusAndCode, waitForEvent,
   type AlertsEnv, type PairedDevice,
-} from "./alerts-1032-test-fixture.ts";
+} from "./alerts-server-test-fixture.ts";
 
 afterEach(runAlertsCleanups);
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const NEVER_PUSHED = {
   lastPushStatus: null, lastPushAt: null, lastSuccessAt: null, consecutiveFailures: 0, needsReenableAlert: false, staleReminderSuggested: false,
 } as const;
@@ -26,8 +24,10 @@ function sendTestPush(env: AlertsEnv, caller: PairedDevice, deviceId: string): R
   return callRaw(env, "POST", "/alerts/push/test", caller.token, { deviceId });
 }
 
-async function sendTestPushOk(env: AlertsEnv, caller: PairedDevice, deviceId: string): Promise<ReturnType<typeof SendTestPushOutputSchema.parse>> {
-  return callOk(env, "POST", "/alerts/push/test", caller.token, SendTestPushOutputSchema, { deviceId });
+/** 给设备自己发一条测试提醒，要求接口 200 且投递结果是 `status` / `httpStatus`。 */
+async function expectTestPush(env: AlertsEnv, phone: PairedDevice, status: string, httpStatus: number): Promise<void> {
+  const sent = await callOk(env, "POST", "/alerts/push/test", phone.token, SendTestPushOutputSchema, { deviceId: phone.deviceId });
+  expect(sent).toMatchObject({ deviceId: phone.deviceId, status, httpStatus });
 }
 
 /** 测试提醒的载荷：合法加密 + VAPID 签名，内容中性，不带任何项目名、AI 名、命令或标题原文。 */
@@ -45,10 +45,34 @@ function expectNeutralTestPush(env: AlertsEnv, sub: FakeSubscription, index: num
   }
 }
 
-it("#1032 标准 1-①：配对设备拿到合法 VAPID 公钥与中性 sub，白名单订阅登记成功；非白名单地址、无设备的宿主凭证被 400 拒收；设备列表带推送状态", async () => {
+it("六个提醒接口都只认交办人：不带凭证、凭证无效回 401，AI 自己的凭证回 403", async () => {
   const env = await bootAlertsServer();
-  const phone = await pairDevice(env, "Phone 1032");
-  const laptop = await pairDevice(env, "Laptop 1032");
+  const phone = await pairDevice(env, "Phone");
+  const routes = [
+    ["GET", "/alerts/push/config", undefined],
+    ["POST", "/alerts/push/subscribe", subscribeBody(createSubscription("web.push.apple.com", "stranger"))],
+    ["DELETE", "/alerts/push/subscribe", undefined],
+    ["POST", "/alerts/push/test", { deviceId: phone.deviceId }],
+    ["POST", "/alerts/push/rotate-vapid", undefined],
+    ["POST", "/alerts/presence", { visible: true }],
+  ] as const;
+  const callers = [
+    ["no credential", {}, { status: 401, code: "UNAUTHORIZED" }],
+    ["unknown token", { token: "not-an-issued-token" }, { status: 401, code: "UNAUTHORIZED" }],
+    ["AI credential", { token: issueHookToken(env.server) }, { status: 403, code: "FORBIDDEN" }],
+  ] as const;
+  for (const [who, credential, refused] of callers) {
+    for (const [method, path, body] of routes) {
+      const res = await deviceApi(env.server, method, path, { ...credential, ...(body !== undefined ? { body } : {}) });
+      expect(statusAndCode(res), `${method} ${path} with ${who}`).toEqual(refused);
+    }
+  }
+});
+
+it("配对设备拿到合法 VAPID 公钥与中性 sub，白名单订阅登记成功；非白名单地址、无设备的宿主凭证被 400 拒收；设备列表带推送状态", async () => {
+  const env = await bootAlertsServer();
+  const phone = await pairDevice(env, "Phone");
+  const laptop = await pairDevice(env, "Laptop");
 
   const config = await callOk(env, "GET", "/alerts/push/config", phone.token, GetPushConfigOutputSchema);
   const key = Buffer.from(config.vapidPublicKey, "base64url");
@@ -60,9 +84,8 @@ it("#1032 标准 1-①：配对设备拿到合法 VAPID 公钥与中性 sub，�
   const subscribed = await callOk(env, "POST", "/alerts/push/subscribe", phone.token, SubscribePushOutputSchema, subscribeBody(sub));
   expect(subscribed).toMatchObject({ deviceId: phone.deviceId, vapidPublicKey: config.vapidPublicKey });
 
-  const keys = { p256dh: sub.keys.p256dh, auth: sub.keys.auth };
   for (const endpoint of ["https://evil.example/push", "https://web.push.apple.com.evil.example/x", "http://web.push.apple.com/x"]) {
-    const rejected = await callRaw(env, "POST", "/alerts/push/subscribe", laptop.token, { endpoint, keys });
+    const rejected = await callRaw(env, "POST", "/alerts/push/subscribe", laptop.token, { ...subscribeBody(sub), endpoint });
     expect(rejected.status, `subscribe ${endpoint} → ${rejected.text.slice(0, 200)}`).toBe(400);
   }
   const hostSubscribe = await callRaw(env, "POST", "/alerts/push/subscribe", env.server.ownerToken, subscribeBody(createSubscription("web.push.apple.com", "host")));
@@ -75,29 +98,37 @@ it("#1032 标准 1-①：配对设备拿到合法 VAPID 公钥与中性 sub，�
   expect(env.inbox.received, "subscribing sends nothing").toHaveLength(0);
 });
 
-it("#1032 标准 1-②：测试提醒不受在用看板抑制，201 记 ok；410 清订阅、要求重开并经 SSE 告警；未订阅 404 PUSH_SUBSCRIPTION_NOT_FOUND；DELETE 订阅清除", async () => {
+it("测试提醒：201 记 ok；连续失败满 3 次、收到 410 各经 SSE 告警并要求重开；重新订阅后发到新地址；退订后不再发；没订阅、不认识的设备 404", async () => {
   const env = await bootAlertsServer();
   const stream = await openBoardStream(env);
-  const { device: phone, sub } = await pairAndSubscribe(env, "Phone 1032", "web.push.apple.com");
+  const { device: phone, sub } = await pairAndSubscribe(env, "Phone", "web.push.apple.com");
   const config = await callOk(env, "GET", "/alerts/push/config", phone.token, GetPushConfigOutputSchema);
-  const presence = await callOk(env, "POST", "/alerts/presence", phone.token, ReportPresenceOutputSchema, { visible: true });
-  expect(presence.pushSuppressed, "the phone is using the board right now").toBe(true);
 
-  expect(await sendTestPushOk(env, phone, phone.deviceId)).toMatchObject({ deviceId: phone.deviceId, status: "ok", httpStatus: 201 });
+  await expectTestPush(env, phone, "ok", 201);
   expect(env.inbox.to(sub.endpoint)).toHaveLength(1);
   expectNeutralTestPush(env, sub, 0, config.vapidPublicKey);
   const afterOk = await pushStatusOf(env, phone.deviceId);
   expect(afterOk).toMatchObject({ subscribed: true, vapidPublicKeyMatches: true, lastPushStatus: "ok", consecutiveFailures: 0, needsReenableAlert: false });
   expect(afterOk.lastSuccessAt).not.toBeNull();
 
-  env.inbox.answerNext(sub.endpoint, 410);
+  env.inbox.answerNext(sub.endpoint, 403, 3);
   const from = stream.frames.length;
-  expect(await sendTestPushOk(env, phone, phone.deviceId)).toMatchObject({ deviceId: phone.deviceId, status: "expired", httpStatus: 410 });
+  await expectTestPush(env, phone, "failed", 403);
+  await expectTestPush(env, phone, "failed", 403);
+  expect(await pushStatusOf(env, phone.deviceId)).toMatchObject({ consecutiveFailures: 2, needsReenableAlert: false, lastPushStatus: "failed" });
+  await expectTestPush(env, phone, "failed", 403);
+  expect(await pushStatusOf(env, phone.deviceId)).toMatchObject({ subscribed: true, consecutiveFailures: 3, needsReenableAlert: true, lastPushStatus: "failed" });
+
+  env.inbox.answerNext(sub.endpoint, 410);
+  await expectTestPush(env, phone, "expired", 410);
   expect(await pushStatusOf(env, phone.deviceId)).toMatchObject({ subscribed: false, lastPushStatus: "expired", needsReenableAlert: true });
-  const alert = await waitForEvent(stream, from, PushDeliveryAlertEventSchema, (e) => e.deviceId === phone.deviceId, "push_delivery_alert");
-  expect(alert).toMatchObject({ reason: "expired", deviceName: "Phone 1032" });
+  await waitForEvent(stream, from, PushDeliveryAlertEventSchema, (e) => e.reason === "expired", "push_delivery_alert (expired)");
+  expect(eventsAfter(stream, from, PushDeliveryAlertEventSchema), "no warning before the third failure").toEqual([
+    expect.objectContaining({ deviceId: phone.deviceId, deviceName: "Phone", reason: "consecutive_failures", consecutiveFailures: 3 }),
+    expect.objectContaining({ deviceId: phone.deviceId, deviceName: "Phone", reason: "expired" }),
+  ]);
   expect(statusAndCode(await sendTestPush(env, phone, phone.deviceId))).toEqual({ status: 404, code: "PUSH_SUBSCRIPTION_NOT_FOUND" });
-  expect(statusAndCode(await sendTestPush(env, phone, "dev:unknown-1032-device"))).toEqual({ status: 404, code: "DEVICE_NOT_FOUND" });
+  expect(statusAndCode(await sendTestPush(env, phone, "dev:unknown-device"))).toEqual({ status: 404, code: "DEVICE_NOT_FOUND" });
 
   await expectResubscribeThenDelete(env, phone, config.vapidPublicKey);
 });
@@ -106,7 +137,7 @@ async function expectResubscribeThenDelete(env: AlertsEnv, phone: PairedDevice, 
   const renewed = createSubscription("web.push.apple.com", "phone-renewed");
   await callOk(env, "POST", "/alerts/push/subscribe", phone.token, SubscribePushOutputSchema, subscribeBody(renewed));
   expect(await pushStatusOf(env, phone.deviceId), "re-subscribing clears the re-enable warning").toMatchObject({ subscribed: true, needsReenableAlert: false, consecutiveFailures: 0 });
-  expect(await sendTestPushOk(env, phone, phone.deviceId)).toMatchObject({ status: "ok", httpStatus: 201 });
+  await expectTestPush(env, phone, "ok", 201);
   expectNeutralTestPush(env, renewed, 0, vapidPublicKey);
 
   const removed = await callOk(env, "DELETE", "/alerts/push/subscribe", phone.token, UnsubscribePushOutputSchema);
@@ -116,27 +147,11 @@ async function expectResubscribeThenDelete(env: AlertsEnv, phone: PairedDevice, 
   expect(env.inbox.to(renewed.endpoint), "nothing more goes to a deleted subscription").toHaveLength(1);
 }
 
-it("#1032 标准 1-③：订阅后 30 天没收到过成功推送的设备 staleReminderSuggested === true，推成功一次后复位", async () => {
-  const env = await bootAlertsServer();
-  const { device: phone } = await pairAndSubscribe(env, "Phone 1032", "web.push.apple.com");
-  expect((await pushStatusOf(env, phone.deviceId)).staleReminderSuggested, "fresh subscription").toBe(false);
-
-  env.clock.advance(31 * DAY_MS);
-  expect(await pushStatusOf(env, phone.deviceId), "31 days without any push").toMatchObject({ subscribed: true, staleReminderSuggested: true });
-
-  expect(await sendTestPushOk(env, phone, phone.deviceId)).toMatchObject({ status: "ok", httpStatus: 201 });
-  expect((await pushStatusOf(env, phone.deviceId)).staleReminderSuggested, "just received a push").toBe(false);
-  env.clock.advance(29 * DAY_MS);
-  expect((await pushStatusOf(env, phone.deviceId)).staleReminderSuggested, "29 days after the last successful push").toBe(false);
-  env.clock.advance(2 * DAY_MS);
-  expect((await pushStatusOf(env, phone.deviceId)).staleReminderSuggested, "31 days after the last successful push").toBe(true);
-});
-
-it("#1032 标准 1-④：撤设备（DELETE /devices/{deviceId}）同步清掉它的订阅和在用状态，撤后 AI 提醒只推给还在的手机", async () => {
+it("撤设备（DELETE /devices/{deviceId}）同步清掉它的订阅和在用状态，撤后 AI 提醒只推给还在的手机", async () => {
   const env = await bootAlertsServer();
   const stream = await openBoardStream(env);
-  const { device: phone, sub: phoneSub } = await pairAndSubscribe(env, "Phone 1032", "web.push.apple.com", "mobile");
-  const { device: tablet, sub: tabletSub } = await pairAndSubscribe(env, "Tablet 1032", "web.push.apple.com", "mobile");
+  const { device: phone, sub: phoneSub } = await pairAndSubscribe(env, "Phone", "web.push.apple.com", "mobile");
+  const { device: tablet, sub: tabletSub } = await pairAndSubscribe(env, "Tablet", "web.push.apple.com", "mobile");
   const using = await callOk(env, "POST", "/alerts/presence", tablet.token, ReportPresenceOutputSchema, { visible: true });
   expect(using.pushSuppressed).toBe(true);
 

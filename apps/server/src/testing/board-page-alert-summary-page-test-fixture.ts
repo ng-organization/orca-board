@@ -1,5 +1,5 @@
-// #1157 验收夹具（方案 A，页面读法）：只按看得见的东西读，不认新组件的类名。
-// - 提醒区：role="region"、名字「页面内提醒」；摘要行 `page-alert-summary`（约定见 apps/board/src/testing/board-alerts/BoardApp.page-alert-summary-1157.test.tsx 文件头）；
+// 页面顶部提醒摘要的页面读法：只按看得见的东西读，不认新组件的类名。
+// - 提醒区：role="region"、名字「页面内提醒」；摘要行 `page-alert-summary`（约定见 apps/board/src/testing/board-alerts/ 里页面提醒摘要那组测试的文件头）；
 // - 对话最新回复：最后一条回复里首尾两个标记文字各自的位置，以及装着它们的那个可滚动消息区（最近的 overflow-y 为 auto / scroll 的祖先）；
 // - 颜色一律在页面里画到 1×1 画布上取回 RGBA，再按祖先层层叠出实际看到的底色（不管写法是 hex、rgb 还是 color-mix）。
 import type { Page } from "playwright-core";

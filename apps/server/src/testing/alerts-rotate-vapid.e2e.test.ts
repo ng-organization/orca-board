@@ -1,6 +1,6 @@
-// 验收测试：#1032 标准 2——`orca alerts rotate-vapid` 一条命令对运行中的后台换 VAPID 钥匙。
+// `orca alerts rotate-vapid` 一条命令对运行中的后台换 VAPID 钥匙。
 // 命令由清单里 exposeToOwnerCli: true 的 alerts.rotateVapid 自动生成；这里真跑 apps/cli/src/bin.ts（runOrcaCli 的进程入口，
-// apps 之间不许互相引用，所以按 #571 device-cli.e2e 的做法起子进程；起一次 node + CLI 要 1～2 秒，放 e2e 档）。
+// apps 之间不许互相引用，所以跟 device-cli.e2e 一样起子进程；起一次 node + CLI 要 1～2 秒，放 e2e 档）。
 // 隔离 HOME / ORCA_HOME / XDG_*，交办人凭证写在临时 ORCA_HOME，ORCA_URL 指向测试后台，不碰本机真凭证。
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -9,11 +9,11 @@ import {
   GetPushConfigOutputSchema, RotateVapidOutputSchema, SubscribePushOutputSchema, VapidRotatedEventSchema, parseJson,
 } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
-import { createSubscription, openPush, subscribeBody } from "./alerts-1032-push-test-fixture.ts";
+import { createSubscription, openPush, subscribeBody } from "./alerts-push-inbox-test-fixture.ts";
 import {
   SETTLE, bootAlertsServer, callOk, callRaw, openBoardStream, pairAndSubscribe, pushStatusOf, runAlertsCleanups,
   statusAndCode, waitForEvent, type AlertsEnv,
-} from "./alerts-1032-test-fixture.ts";
+} from "./alerts-server-test-fixture.ts";
 
 afterEach(runAlertsCleanups);
 
@@ -35,7 +35,8 @@ function runOrcaCli(env: AlertsEnv, args: readonly string[]): Promise<CliRun> {
     const child = spawn(process.execPath, [CLI_BIN, ...args], {
       cwd: env.root,
       env: {
-        PATH: process.env["PATH"] ?? "", HOME: cliHome, ORCA_HOME: cliHome, ORCA_URL: env.server.baseUrl, HC_SESSION: "orca-alerts-1032-isolated",
+        PATH: process.env["PATH"] ?? "", HOME: cliHome, ORCA_HOME: cliHome, ORCA_URL: env.server.baseUrl, HC_SESSION: "orca-alerts-isolated",
+        ORCA_TAILSCALE_BIN: join(env.root, "no-tailscale"),
         XDG_CONFIG_HOME: join(xdg, "config"), XDG_DATA_HOME: join(xdg, "data"), XDG_STATE_HOME: join(xdg, "state"),
         XDG_CACHE_HOME: join(xdg, "cache"), XDG_RUNTIME_DIR: join(xdg, "runtime"),
       },
@@ -52,10 +53,10 @@ function runOrcaCli(env: AlertsEnv, args: readonly string[]): Promise<CliRun> {
   });
 }
 
-it("#1032 标准 2：`orca alerts rotate-vapid` 换钥后返回新公钥与作废订阅数，旧订阅全清，在线 SSE 当场收到 vapid_rotated，重订后用新钥匙签名推送成功", async () => {
+it("`orca alerts rotate-vapid` 换钥后返回新公钥与作废订阅数，旧订阅全清，在线 SSE 当场收到 vapid_rotated，重订后用新钥匙签名推送成功", async () => {
   const env = await bootAlertsServer();
   const stream = await openBoardStream(env);
-  const { device: phone, sub: oldSub } = await pairAndSubscribe(env, "Phone 1032", "web.push.apple.com", "mobile");
+  const { device: phone, sub: oldSub } = await pairAndSubscribe(env, "Phone", "web.push.apple.com", "mobile");
   const before = await callOk(env, "GET", "/alerts/push/config", phone.token, GetPushConfigOutputSchema);
   expect(await pushStatusOf(env, phone.deviceId)).toMatchObject({ subscribed: true, vapidPublicKeyMatches: true });
 

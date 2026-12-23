@@ -1,9 +1,9 @@
-// #1157 验收夹具（方案 A）：真后台（startServer，提醒稳住 / 合并窗用毫秒级）+ 预打包看板 + 共享浏览器。
-// herdr-core 用 #1124 的内存假核心 SceneCore；5 个 Claude AI 都在项目「orca-board」下：
+// 页面顶部提醒摘要的场景：真后台（startServer，提醒稳住 / 合并窗用毫秒级）+ 预打包看板 + 共享浏览器。
+// herdr-core 用内存假核心 SceneCore；5 个 Claude AI 都在项目「orca-board」下：
 //   viewed 是交办人正开着对话的那个（对话内容由测试文件给），w1–w3 会进入「等你回答」，e1 会进入「出错」；AI 名字也由测试文件给。
 // fire(key) 让那个 AI 进入它的状态，并在看板 SSE 流里等到后台发出这个 AI 的新状态（agent_upserted），一个一个来。
 // 打开方式：桌面 1280×800 鼠标；iPhone 竖屏 390×844、hasTouch、isMobile，全程手指 .tap()（iphone-pitfalls.md 第 7 条）；
-// 系统配色深 / 浅两种（colorScheme）。页面只按看得见的东西读（见 board-page-alert-summary-1157-page-test-fixture.ts）。
+// 系统配色深 / 浅两种（colorScheme）。页面只按看得见的东西读（见 board-page-alert-summary-page-test-fixture.ts）。
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ import {
 } from "../board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "../index.ts";
 import { REPO_PROJECT_ID, SceneCore, terminal } from "../service/board-activity-1124-test-fixture.ts";
-import { waitForEvent } from "./alerts-1032-test-fixture.ts";
+import { FAST_RULES, waitForEvent } from "./alerts-server-test-fixture.ts";
 import type { ClaudeRecord } from "./board-wide-layout-scrollbar-test-fixture.ts";
 import { BoardStream } from "./project-other-group-upgrade-test-fixture.ts";
 
@@ -54,9 +54,8 @@ export const IPHONE: SummaryDevice = {
 };
 export type ColorScheme = "dark" | "light";
 
-const SESSION_ID = "sess-summary-1157";
-const FAST_RULES = { holdMs: { waiting: 40, new_reply: 25, error: 25 }, mergeWindowMs: 50, workingResetMs: 1 } as const;
-const NO_PUSH: PushFetchFn = () => Promise.reject(new Error("#1157 scene has no push subscriptions; web push must not be sent"));
+const SESSION_ID = "sess-page-alert-summary";
+const NO_PUSH: PushFetchFn = () => Promise.reject(new Error("this scene has no push subscriptions; web push must not be sent"));
 const RESOLVER = {
   resolveProject: (): Promise<ProjectSummary> => Promise.resolve({ kind: "remote_repo", id: REPO_PROJECT_ID, machineCode: null, name: PROJECT_NAME }),
   lookupRemoteRepo: (): Promise<string> => Promise.resolve("github.com/acme/orca-board"),
@@ -96,11 +95,15 @@ interface Scene {
 }
 
 async function bootScene(names: SceneNames, conversation: readonly ClaudeRecord[]): Promise<Scene> {
-  const root = mkdtempSync(join(tmpdir(), "orca-summary-1157-"));
+  const root = mkdtempSync(join(tmpdir(), "orca-alert-summary-"));
   const convFile = join(root, `${SESSION_ID}.jsonl`);
   writeFileSync(convFile, `${conversation.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8");
   const core = new SceneCore(sceneTerminals(names));
-  const env = { ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", XDG_RUNTIME_DIR: join(root, "xdg-run"), XDG_DATA_HOME: join(root, "xdg-data") };
+  // 指到不存在的程序：后台查网址时绝不碰跑测试这台机器上真的 Tailscale。
+  const env = {
+    ORCA_HOME: join(root, "orca-home"), ORCA_PORT: "0", ORCA_TAILSCALE_BIN: join(root, "no-tailscale"),
+    XDG_RUNTIME_DIR: join(root, "xdg-run"), XDG_DATA_HOME: join(root, "xdg-data"),
+  };
   let server: RunningServer | null = null;
   try {
     const dist = await resolvePrebuiltBoardDist();
