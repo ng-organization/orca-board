@@ -3,6 +3,7 @@ import {
   LOCAL_MACHINE_CODE,
   normalizeGitRemoteUrl,
 } from "@orca-board/contract";
+import { exitDetail, failureCode } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type {
   HerdrClientPort,
@@ -11,6 +12,7 @@ import type {
   RemoteExecParams,
 } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import { knownWaitReason } from "./work-group-device-check-shims.ts";
 
 export const SHORT_GIT_TIMEOUT_SECONDS = 60;
 export const FETCH_TIMEOUT_SECONDS = 300;
@@ -66,8 +68,9 @@ export function fail(reason: string, message: string): FailureResult {
   return { ok: false, reason, message };
 }
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+/** A path as it may be shown: the home directory, which names the login user, becomes `~`. */
+export function shownPath(path: string): string {
+  return path.replace(/^\/(?:(?:var\/)?home\/[^/]+|Users\/[^/]+|root)(?=\/|$)/u, "~");
 }
 
 export function hasUnsafeText(value: string): boolean {
@@ -88,18 +91,15 @@ export function buildExecParams(
   };
 }
 
+/** Says which step failed and how it ended; what the command printed is never repeated. */
 export function formatExecFailure(
   action: string,
   machine: string,
   res: HerdrExecResult,
 ): string {
-  if (res.timed_out) {
-    return `${action} timed out on machine "${machine}"`;
-  }
-  const stderr = res.stderr.toString("utf8").trim();
-  const detail =
-    stderr.length > 0 ? stderr : `exit code ${String(res.code ?? "null")}`;
-  return `${action} failed on machine "${machine}": ${detail}`;
+  return res.timed_out
+    ? `${action} timed out on machine "${machine}"`
+    : `${action} failed on machine "${machine}": ${exitDetail(res)}`;
 }
 
 export async function runExec(
@@ -116,7 +116,7 @@ export async function runExec(
   } catch (err: unknown) {
     return fail(
       "exec_failed",
-      `Failed to execute "${argv[0] ?? ""}" on machine "${machine}": ${errorMessage(err)}`,
+      `Failed to execute "${argv[0] ?? ""}" on machine "${machine}": ${failureCode(err)}`,
     );
   }
 }
@@ -151,7 +151,7 @@ export function validateProvisionInput(
     hasUnsafeText(input.originUrl) ||
     input.originUrl.startsWith("-")
   ) {
-    return fail("invalid_origin_url", `Invalid origin URL "${input.originUrl}"`);
+    return fail("invalid_origin_url", "The repository address registered for the project is not a valid git remote address");
   }
   return { ok: true, normalizedOrigin };
 }
@@ -189,7 +189,7 @@ async function waitForCloneTerminal(
             ended: true,
             failure: fail(
               "clone_failed",
-              `Temporary git clone terminal "${address}" on machine "${machine}" failed (ended=true, exit_code=${String(waited.exit_code ?? "null")}, reason=${waited.reason})`,
+              `Temporary git clone terminal "${address}" on machine "${machine}" failed (ended=true, exit_code=${String(waited.exit_code ?? "null")}, reason=${knownWaitReason(waited.reason, "unknown")})`,
             ),
           };
     }
@@ -207,7 +207,7 @@ async function waitForCloneTerminal(
       ended: false,
       failure: fail(
         "clone_terminal_wait_failed",
-        `Waiting for temporary clone terminal "${address}" on machine "${machine}" failed: ${errorMessage(err)}`,
+        `Waiting for temporary clone terminal "${address}" on machine "${machine}" failed: ${failureCode(err)}`,
       ),
     };
   }
@@ -223,7 +223,7 @@ async function cleanupTempTerminal(
     try {
       await dispatch.killTerminal({ terminal: address });
     } catch (err: unknown) {
-      errors.push(`killTerminal: ${errorMessage(err)}`);
+      errors.push(`killTerminal: ${failureCode(err)}`);
     }
   }
   if (dispatch.removeTerminal === undefined) {
@@ -233,7 +233,7 @@ async function cleanupTempTerminal(
   try {
     await dispatch.removeTerminal({ terminal: address });
   } catch (err: unknown) {
-    errors.push(`removeTerminal: ${errorMessage(err)}`);
+    errors.push(`removeTerminal: ${failureCode(err)}`);
   }
   return errors;
 }
@@ -255,7 +255,7 @@ export async function excludeWorktreeParentOnMac(
   const tmRes = await runExec(deps, machine, ["tmutil", "addexclusion", parentDir], SHORT_GIT_TIMEOUT_SECONDS);
   if (tmRes.ok && !tmRes.res.timed_out && tmRes.res.code === 0) return;
   const detail = tmRes.ok ? formatExecFailure("tmutil addexclusion", machine, tmRes.res) : tmRes.message;
-  deps.logger?.warn("work_group_time_machine_exclusion_failed", { machine, parentDir, error: detail });
+  deps.logger?.warn("work_group_time_machine_exclusion_failed", { machine, parentDir: shownPath(parentDir), error: detail });
 }
 
 export async function cloneViaTempTerminal(
@@ -284,7 +284,7 @@ export async function cloneViaTempTerminal(
   } catch (err: unknown) {
     return fail(
       "clone_terminal_start_failed",
-      `Failed to start temporary clone terminal on machine "${machine}": ${errorMessage(err)}`,
+      `Failed to start temporary clone terminal on machine "${machine}": ${failureCode(err)}`,
     );
   }
   const waitOutcome = await waitForCloneTerminal(deps, machine, address);

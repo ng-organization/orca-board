@@ -10,7 +10,7 @@ import {
   verifyShimManifestJson,
   type ParsedShimLauncherInfo,
 } from "@orca-board/host-runtime";
-import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
+import { exitDetail, failureCode } from "../adapters/failure-code.ts";
 import type {
   HerdrClientPort,
   HerdrExecResult,
@@ -20,14 +20,9 @@ import type {
 const PREFLIGHT_EXEC_TIMEOUT_SECONDS = 15;
 const REINSTALL_SHIMS_FIX = "Run `node tools/install-shims.ts` on the target device to reinstall the leak-guard shims.";
 
-/** Every code a failed call may be reported as: the error kinds of herdr-core, then those of Node. */
-const KNOWN_FAILURE_CODES: ReadonlySet<string> = new Set([
-  "blocked", "conflict", "finished", "holder_lost", "internal", "invalid_params", "invalid_request",
-  "machine_offline", "machine_timeout", "machine_unknown", "needs_login", "needs_target", "needs_update",
-  "not_found", "not_started", "not_text", "refused", "spawn_failed", "status_mismatch", "timeout",
-  "unavailable", "unknown_method",
-  "EACCES", "ECONNREFUSED", "ECONNRESET", "EEXIST", "EHOSTUNREACH", "EIO", "EMFILE", "ENETUNREACH", "ENOENT",
-  "ENOSPC", "ENOTDIR", "EPERM", "EPIPE", "EROFS", "ERR_SQLITE_ERROR", "ETIMEDOUT",
+/** How herdr-core says a wait ended (`reason` of `terminal.wait` in `hc schema`). */
+const KNOWN_WAIT_REASONS: ReadonlySet<string> = new Set([
+  "children", "exit", "message", "not_started", "output", "running", "status", "timeout",
 ]);
 const KNOWN_OS_NAMES: ReadonlySet<string> = new Set([
   "AIX", "Darwin", "DragonFly", "FreeBSD", "Linux", "NetBSD", "OpenBSD", "SunOS",
@@ -79,24 +74,15 @@ export function failCheck(id: DeviceCheckId, message: string, fix: string): Devi
   return { id, status: "fail", message, fix };
 }
 
-/** Why a call failed, as a known code: the error's own text may carry accounts, e-mails and paths. */
-export function failureCode(err: unknown): string {
-  const systemCode = typeof err === "object" && err !== null && "code" in err ? err.code : undefined;
-  const code = [extractHerdrRpcErrorKind(err), systemCode].find(
-    (candidate) => typeof candidate === "string" && KNOWN_FAILURE_CODES.has(candidate),
-  );
-  return typeof code === "string" ? code : "call_failed";
-}
-
-/** How a command ended, without anything it printed. */
-export function exitDetail(result: Pick<HerdrExecResult, "code">): string {
-  return `exit code ${String(result.code ?? "null")}`;
-}
-
 /** What `uname -s` answered, or null unless it is a system name we know. */
 export function knownOsName(result: Pick<HerdrExecResult, "stdout">): string | null {
   const name = result.stdout.toString("utf8").trim();
   return KNOWN_OS_NAMES.has(name) ? name : null;
+}
+
+/** Why a wait ended, or `otherwise` unless it is a reason we know. */
+export function knownWaitReason(reason: string, otherwise: string): string {
+  return KNOWN_WAIT_REASONS.has(reason) ? reason : otherwise;
 }
 
 /** The version a device answered, or a fixed phrase when the answer does not look like one. */

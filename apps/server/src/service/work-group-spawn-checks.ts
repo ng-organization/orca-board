@@ -13,11 +13,13 @@ import {
   type WorkGroupRosterDoc,
   type WorkflowNode,
 } from "@orca-board/contract";
+import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrClientPort, HerdrMachineView, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
+import { DocBackendUnavailableError } from "./work-group-doc-cas.ts";
 import { verifyTargetDeviceModelUncached, type TargetModelCheckResult } from "./work-group-model-check.ts";
 import {
   checkMergeMethodAllowed,
@@ -99,18 +101,58 @@ export function resolveTargetMachineFromViews(params: {
   return invalidInput("machine", `Unknown target machine "${params.rawMachine}".`);
 }
 
+class EntryStepError extends Error {
+  readonly step: string;
+
+  constructor(step: string, cause: unknown) {
+    super(`${step} failed`, { cause });
+    this.step = step;
+  }
+}
+
+/** Names the step a call belongs to, for `entryFailure` to report when it fails. */
+export async function atEntryStep<T>(step: string, call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (err: unknown) {
+    throw new EntryStepError(step, err);
+  }
+}
+
+/** Answers and logs an unexpected error as the step and a code; only wording that is entirely our own is repeated. */
+export function entryFailure(logger: ServerLogger, entry: string, err: unknown): WorkGroupServiceError {
+  const [step, cause] = err instanceof EntryStepError ? [err.step, err.cause] : [entry, err];
+  const message = cause instanceof DocBackendUnavailableError ? `${step} failed: ${cause.message}` : `${step} failed (${failureCode(cause)})`;
+  logger.warn("work_group_service_error", { error: message });
+  return { ok: false, code: "BACKEND_UNAVAILABLE", message };
+}
+
+interface CheckWorkGroupDeviceDeps {
+  readonly herdrClient: HerdrClientPort;
+  readonly boardService: BoardService;
+  readonly store: StoragePort;
+  readonly logger: ServerLogger;
+  readonly nowIso: string;
+}
+
 export async function checkWorkGroupDeviceImpl(
-  deps: {
-    readonly herdrClient: HerdrClientPort;
-    readonly boardService: BoardService;
-    readonly store: StoragePort;
-    readonly nowIso: string;
-  },
+  deps: CheckWorkGroupDeviceDeps,
+  input: CheckWorkGroupDeviceInput,
+): Promise<WorkGroupResult<CheckWorkGroupDeviceOutput>> {
+  try {
+    return await checkDeviceNow(deps, input);
+  } catch (err: unknown) {
+    return entryFailure(deps.logger, "Checking the device", err);
+  }
+}
+
+async function checkDeviceNow(
+  deps: CheckWorkGroupDeviceDeps,
   input: CheckWorkGroupDeviceInput,
 ): Promise<WorkGroupResult<CheckWorkGroupDeviceOutput>> {
   let hcMachineName = input.machine;
   if (input.machine !== LOCAL_MACHINE_CODE) {
-    const machines = await deps.herdrClient.listMachines();
+    const machines = await atEntryStep("Listing machines", () => deps.herdrClient.listMachines());
     const resolved = resolveTargetMachineFromViews({
       rawMachine: input.machine, machines, boardService: deps.boardService, store: deps.store, nowIso: deps.nowIso,
     });

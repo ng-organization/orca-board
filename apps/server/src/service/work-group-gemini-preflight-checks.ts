@@ -1,6 +1,7 @@
 import { LOCAL_MACHINE_CODE, parseJson } from "@orca-board/contract";
 import { z } from "zod";
-import { exitDetail, failureCode, knownOsName, runDeviceExec } from "./work-group-device-check-shims.ts";
+import { exitDetail, failureCode } from "../adapters/failure-code.ts";
+import { knownOsName, knownWaitReason, runDeviceExec } from "./work-group-device-check-shims.ts";
 import {
   AGENT_DESKTOP_BIN,
   probePath,
@@ -12,10 +13,6 @@ import {
 } from "./work-group-gemini-preflight-deps.ts";
 
 const PREFLIGHT_WAIT_TIMEOUT_SECONDS = 15;
-/** How herdr-core says a wait ended without the program ending; any other word is not repeated. */
-const WAIT_REASONS: ReadonlySet<string> = new Set([
-  "blocked", "done", "error", "holder_lost", "idle", "message", "needs_login", "spawn_pending", "timeout", "working",
-]);
 const LOCKED_PLIST_PATTERN = /<key>CGSSessionScreenIsLocked<\/key>\s*<true\s*\/>/iu;
 const LOCKED_TEXT_PATTERN = /"CGSSessionScreenIsLocked"\s*=\s*(?:Yes|true|1)\b/iu;
 
@@ -58,10 +55,6 @@ const NON_MACOS_GUIDANCE: readonly string[] = [
   "Select a connected macOS device to run gemini_app roles.",
   "Ensure the macOS device has Gemini App installed, signed in, unlocked, and Accessibility granted to Herdr Core.app.",
 ];
-
-function waitReason(reason: string | null | undefined): string {
-  return typeof reason === "string" && WAIT_REASONS.has(reason) ? reason : "not ended";
-}
 
 function failItem(
   id: GeminiAppCheckId,
@@ -192,7 +185,7 @@ async function runFreshAxProbe(
   if (!waited.ended) {
     return failItem(
       "accessibility",
-      `Fresh terminal Accessibility check timed out on "${machine}" (${waitReason(waited.reason)}).`,
+      `Fresh terminal Accessibility check timed out on "${machine}" (${knownWaitReason(waited.reason, "not ended")}).`,
       AX_PERMISSION_GUIDANCE,
     );
   }
