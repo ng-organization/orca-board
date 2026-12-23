@@ -1,255 +1,330 @@
-import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { installShims } from "./shim-installer.ts";
+// 真装好的替身拦什么、放什么。整个文件共用一次安装：用安装命令从一份假的主检出装到临时账号的默认位置，
+// 装完把主检出弄坏、把 orca-board/ 数据目录整个删掉。下面每条都在这个状态下跑，所以同时证明替身不依赖这两处。
+import { existsSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { z } from "zod";
+import { parseJson } from "@orca-board/contract";
+import { buildFakeGitHubToken, spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
+import { removeReadOnlyTree } from "../../testing/fixtures/writable-tree-cleanup.ts";
+import { CHECK_GIT_PUSH_SCRIPT } from "../git-push/git-push-test-fixture.ts";
 import {
-  INSTALL_SHIMS_SCRIPT,
-  REPO_ROOT,
+  PASS_ENV,
+  QUOTE,
+  conversationPathLeaks,
+  plantOwnerQuoteHome,
+  readPassCode,
+  type OwnerQuoteHome,
+} from "../owner-quote/owner-quote-shim-test-fixture.ts";
+import { listCacheFiles } from "../owner-quote/owner-quote-test-fixture.ts";
+import {
   breakCheckoutWithMissingDep,
   createFakeMainCheckout,
   createInstallerFixture,
   type InstallerFixture,
 } from "./install-shims-test-fixture.ts";
-import { buildFakeGitHubToken, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
+import {
+  NO_SHIM_ENV,
+  createPushRepo,
+  createShimAccount,
+  dumpShimEnvLine,
+  installObservedGh,
+  linesReferencing,
+  pushMain,
+  runInstallerCli,
+  seedOldInstall,
+  snapshotTree,
+  writePrivateConfig,
+  type ShimAccount,
+} from "./installed-shims-test-fixture.ts";
+import { computeSnapshotDigest, verifySnapshotReadonlyPermissions } from "./shim-integrity.ts";
+
+type RunEnv = Readonly<Record<string, string>>;
 
 let fx: InstallerFixture;
+let account: ShimAccount;
+let observedGh: Awaited<ReturnType<typeof installObservedGh>>;
+let install: Awaited<ReturnType<typeof runInstallerCli>>;
+let reinstall: Awaited<ReturnType<typeof runInstallerCli>>;
+let oldRoot: string;
+let gitShim: string;
+let ghShim: string;
+let newRoot: string;
+let orcaDataBefore: Record<string, string>;
+let orcaDataAfter: Record<string, string>;
+/**
+ * 调用替身时的环境：PATH 只有替身目录，HOME 是空的，XDG 和 GIT_CONFIG_* 一个都不设（平常机器就是这样）；调用方自己的 ORCA_BOARD_* 全是坏的，
+ * 只有启动文件里写死的那些真的传下去才跑得通。 */
+let runEnv: RunEnv;
 
-beforeEach(async () => {
+beforeAll(async () => {
   fx = await createInstallerFixture();
+  account = await createShimAccount(fx);
+  observedGh = await installObservedGh(fx);
+  const seeded = await seedOldInstall(account);
+  oldRoot = seeded.oldRoot;
+  gitShim = join(seeded.defaultBinDir, "git");
+  ghShim = join(seeded.defaultBinDir, "gh");
+  newRoot = join(account.xdgData, "orca-board-shims");
+  orcaDataBefore = await snapshotTree(account.orcaDataDir);
+  await writePrivateConfig(join(account.xdgConfig, "orca-board", "gitleaks-private.toml"));
+  const checkout = join(fx.tempDir, "fake-main-checkout");
+  await createFakeMainCheckout(checkout);
+
+  install = await runInstallerCli(fx, account, ["--source-root", checkout]);
+  reinstall = await runInstallerCli(fx, account, ["--source-root", checkout]);
+  orcaDataAfter = await snapshotTree(account.orcaDataDir);
+  await removeReadOnlyTree(account.orcaDataDir, "orca-board");
+  await breakCheckoutWithMissingDep(checkout);
+  const emptyHome = join(fx.tempDir, "empty-home");
+  await mkdir(emptyHome);
+  const pinned = ["SHIM_VERSION", "SHIM_DIGEST", "GIT_SHIM", "GH_SHIM", "REAL_GIT", "REAL_GH", "NODE_BIN", "GITLEAKS_BIN", "PRIVATE_GITLEAKS"];
+  runEnv = {
+    PATH: dirname(gitShim),
+    HOME: emptyHome,
+    ...Object.fromEntries(pinned.map((name) => [`ORCA_BOARD_${name}`, "/caller-given/missing"])),
+  };
 });
 
-afterEach(async () => {
+afterAll(async () => {
   await fx.cleanup();
 });
 
-async function makeIsolatedRunEnv(
-  homeName: string,
-  pathEntries: readonly string[],
-): Promise<Record<string, string | undefined>> {
-  const emptyHome = join(fx.tempDir, homeName);
-  await mkdir(emptyHome);
-  return {
-    PATH: pathEntries.join(delimiter),
-    HOME: emptyHome,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-  };
+function runGhShim(args: readonly string[], env: RunEnv = runEnv): ReturnType<typeof spawnCommand> {
+  return spawnCommand({ bin: ghShim, args, cwd: fx.tempDir, env });
 }
 
-function buildCliInstallArgs(): readonly string[] {
-  return [
-    INSTALL_SHIMS_SCRIPT,
-    "--bin-dir", fx.binDir,
-    "--install-dir", fx.installDir,
-    "--real-git", fx.realGitPath,
-    "--real-gh", fx.realGhPath,
-    "--node-bin", process.execPath,
-    "--gitleaks-bin", fx.gitleaksPath,
-    "--private-config", fx.privateConfigPath,
-    "--bash-bin", fx.bashPath,
-  ];
-}
+it("不传目录参数时装到账号级默认位置，启动文件写死新快照；旧的 shims/ 迁走并说明，再装一次不再提；旁边 orca 的数据原样", async () => {
+  expect(install.code, install.stderr).toBe(0);
+  expect(reinstall.code, reinstall.stderr).toBe(0);
+  expect(reinstall.stdout).toContain("已安装防泄露替身");
+  expect(reinstall.stdout + reinstall.stderr).not.toMatch(/旧位置|迁/u);
+  // 假主检出不是 git 仓库，版本带 nogit：装的确实是 --source-root 给的那份
+  expect(install.stdout).toMatch(/已安装防泄露替身（版本：nogit-[0-9a-f]{8}）/u);
+  expect(install.stdout).toContain(`${newRoot}/runtime/node ${newRoot}/current/owner-quote.mjs update`);
+  expect(install.stdout).toMatch(new RegExp(`${oldRoot}，.*${newRoot}，.*已清掉`, "u"));
+  const withoutOldShims = Object.entries(orcaDataBefore).filter(([rel]) => rel !== "shims" && !rel.startsWith("shims/"));
+  expect(orcaDataAfter).toEqual(Object.fromEntries(withoutOldShims));
 
-it("安装脚本生成带版本快照与写死路径启动文件：换掉 HOME 后干净放行、密钥与私人词照样拦下（#61）", async () => {
-  const cliRes = await spawnCommand({
-    bin: process.execPath,
-    args: buildCliInstallArgs(),
-    cwd: REPO_ROOT,
-    env: { PATH: fx.toolBinDir, HOME: join(fx.tempDir, "installer-home") },
-  });
-  expect(cliRes.code, cliRes.stderr).toBe(0);
-  expect(cliRes.stdout).toContain("已安装防泄露替身");
-  expect(await readFile(join(fx.binDir, "git"), "utf8")).not.toContain("/usr/bin/env");
-  expect(await readFile(join(fx.binDir, "gh"), "utf8")).not.toContain("/usr/bin/env");
-  expect(await readlink(join(fx.installDir, "current"))).toMatch(/^releases\//u);
-
-  const env = await makeIsolatedRunEnv("completely-empty-home", [fx.binDir, fx.toolBinDir]);
-  const cleanSha = await fx.commitLocal("clean.txt", "换 HOME 后的干净提交\n", "clean");
-  const pushClean = await spawnCommand({ bin: join(fx.binDir, "git"), args: ["push", "origin", "main"], cwd: fx.localRepo, env });
-  expect(pushClean.code, pushClean.stderr).toBe(0);
-  expect(await fx.readRemoteMain()).toBe(cleanSha);
-
-  await fx.commitLocal("secret.txt", `token=${buildFakeGitHubToken()}\n`, "secret");
-  const pushSecret = await spawnCommand({ bin: join(fx.binDir, "git"), args: ["push", "origin", "main"], cwd: fx.localRepo, env });
-  expect(pushSecret.code).not.toBe(0);
-  expect(pushSecret.stderr).toContain("github-pat");
-  expect(await fx.readRemoteMain()).toBe(cleanSha);
-
-  const ghView = await spawnCommand({ bin: join(fx.binDir, "gh"), args: ["issue", "view", "61"], cwd: fx.tempDir, env });
-  expect(ghView.code, ghView.stderr).toBe(0);
-  expect(ghView.stdout.trim()).toBe("REAL_GH_VIEW");
-
-  const ghBlocked = await spawnCommand({ bin: join(fx.binDir, "gh"), args: ["issue", "comment", "61", "--body", "主机 fake-host-alpha-88"], cwd: fx.tempDir, env });
-  expect(ghBlocked.code).toBe(1);
-  expect(ghBlocked.stderr).toContain("fake-private-host");
-  expect(await readFile(fx.realGhLogPath, "utf8")).not.toContain("issue comment");
-});
-
-it("PATH 仅含替身目录时：非推送照常运行、推送照常检查，写死 gitleaks 缺失时明确拦下不悄悄放行（#61）", async () => {
-  const disposableGitleaks = join(fx.tempDir, "disposable-gitleaks");
-  await symlink(fx.gitleaksPath, disposableGitleaks);
-  await installShims({
-    sourceRoot: REPO_ROOT,
-    binDir: fx.binDir,
-    installDir: fx.installDir,
-    realGit: fx.realGitPath,
-    realGh: fx.realGhPath,
-    nodeBin: process.execPath,
-    gitleaksBin: disposableGitleaks,
-    privateConfig: fx.privateConfigPath,
-    bashBin: fx.bashPath,
-  });
-
-  const env = await makeIsolatedRunEnv("tiny-path-home", [fx.binDir]);
-  const gitVer = await spawnCommand({ bin: join(fx.binDir, "git"), args: ["--version"], cwd: fx.localRepo, env });
-  expect(gitVer.code, gitVer.stderr).toBe(0);
-  expect(gitVer.stdout).toMatch(/^git version\b/i);
-
-  const cleanSha = await fx.commitLocal("tiny-clean.txt", "极小 PATH 干净提交\n", "tiny clean");
-  const pushClean = await spawnCommand({ bin: join(fx.binDir, "git"), args: ["push", "origin", "main"], cwd: fx.localRepo, env });
-  expect(pushClean.code, pushClean.stderr).toBe(0);
-  expect(await fx.readRemoteMain()).toBe(cleanSha);
-
-  const ghClean = await spawnCommand({ bin: join(fx.binDir, "gh"), args: ["issue", "comment", "61", "--body", "极小 PATH 干净评论"], cwd: fx.tempDir, env });
-  expect(ghClean.code, ghClean.stderr).toBe(0);
-  expect(ghClean.stdout.trim()).toBe("REAL_GH_OK");
-
-  await rm(disposableGitleaks);
-  const statusStillWorks = await spawnCommand({ bin: join(fx.binDir, "git"), args: ["status", "--short"], cwd: fx.localRepo, env });
-  expect(statusStillWorks.code, statusStillWorks.stderr).toBe(0);
-
-  await fx.commitLocal("after-rm-gl.txt", "删 gitleaks 后的提交\n", "after rm gl");
-  const pushBlocked = await spawnCommand({ bin: join(fx.binDir, "git"), args: ["push", "origin", "main"], cwd: fx.localRepo, env });
-  expect(pushBlocked.code).not.toBe(0);
-  expect(pushBlocked.stderr).toContain("未找到 gitleaks");
-  expect(await fx.readRemoteMain()).toBe(cleanSha);
-});
-
-it("主检出 tools/ 换成引了没装依赖的版本后，推送与 gh 照样走已装版本快照检查（#61）", async () => {
-  const fakeCheckout = join(fx.tempDir, "fake-main-checkout");
-  await createFakeMainCheckout(fakeCheckout);
-  const installed = await installShims({
-    sourceRoot: fakeCheckout,
-    binDir: fx.binDir,
-    installDir: fx.installDir,
-    realGit: fx.realGitPath,
-    realGh: fx.realGhPath,
-    nodeBin: process.execPath,
-    gitleaksBin: fx.gitleaksPath,
-    privateConfig: fx.privateConfigPath,
-    bashBin: fx.bashPath,
-  });
-  expect(installed.releaseDir).toContain("releases");
-  await breakCheckoutWithMissingDep(fakeCheckout);
-
-  const env = await makeIsolatedRunEnv("post-break-home", [fx.binDir]);
-  const cleanSha = await fx.commitLocal("isolated-clean.txt", "主检出损坏后照样推\n", "isolated clean");
-  const pushClean = await spawnCommand({ bin: join(fx.binDir, "git"), args: ["push", "origin", "main"], cwd: fx.localRepo, env });
-  expect(pushClean.code, pushClean.stderr).toBe(0);
-  expect(await fx.readRemoteMain()).toBe(cleanSha);
-
-  const fakeToken = buildFakeGitHubToken();
-  await fx.commitLocal("isolated-secret.txt", `token=${fakeToken}\n`, "isolated secret");
-  const pushSecret = await spawnCommand({ bin: join(fx.binDir, "git"), args: ["push", "origin", "main"], cwd: fx.localRepo, env });
-  expect(pushSecret.code).not.toBe(0);
-  expect(pushSecret.stderr).toContain("github-pat");
-  expect(await fx.readRemoteMain()).toBe(cleanSha);
-
-  const ghBlocked = await spawnCommand({ bin: join(fx.binDir, "gh"), args: ["issue", "comment", "61", "--body", `含 ${fakeToken}`], cwd: fx.tempDir, env });
-  expect(ghBlocked.code).toBe(1);
-  expect(ghBlocked.stderr).toContain("github-pat");
-});
-
-it("已有旧替身排在 PATH 前面时，再次运行安装脚本能自动跳过旧替身找到系统可信真 git 与真 gh 完成重装（#61）", async () => {
-  const firstInstall = await installShims({
-    sourceRoot: REPO_ROOT,
-    binDir: fx.binDir,
-    installDir: fx.installDir,
-    realGit: fx.realGitPath,
-    realGh: fx.realGhPath,
-    nodeBin: process.execPath,
-    gitleaksBin: fx.gitleaksPath,
-    privateConfig: fx.privateConfigPath,
-    bashBin: fx.bashPath,
-  });
-
-  const reinstall = await installShims({
-    sourceRoot: REPO_ROOT,
-    binDir: fx.binDir,
-    installDir: fx.installDir,
-    privateConfig: fx.privateConfigPath,
-    env: {
-      PATH: [fx.binDir, process.env["PATH"] ?? ""].join(delimiter),
-      HOME: process.env["HOME"],
-    },
-  });
-  expect(reinstall.resolvedPaths.realGit).not.toBe(join(fx.binDir, "git"));
-  expect(reinstall.resolvedPaths.realGh).not.toBe(join(fx.binDir, "gh"));
-  expect(reinstall.resolvedPaths.nodeBin).toBe(join(fx.installDir, "runtime", "node"));
-  expect(reinstall.resolvedPaths.gitleaksBin).toContain("gitleaks");
-  expect(reinstall.digest).toMatch(/^[0-9a-f]{64}$/u);
-  expect(reinstall.releaseDir).toContain(firstInstall.installDir);
-});
-
-it("--help 显示账号级新默认位置；显式传入默认 --bin-dir (<HOME>/.local/bin) 时同样迁走旧位置（#279）", async () => {
-  const accountRoot = await mkdtemp(join(fx.tempDir, "default-bin-migrate-"));
-  const home = join(accountRoot, "home");
-  const xdgConfig = join(accountRoot, "xdg-config");
-  const xdgData = join(accountRoot, "xdg-data");
-  const xdgState = join(accountRoot, "xdg-state");
-  const xdgCache = join(accountRoot, "xdg-cache");
-  for (const dir of [home, xdgConfig, xdgData, xdgState, xdgCache]) {
-    await mkdir(dir, { recursive: true });
+  const git = await readFile(gitShim, "utf8");
+  const gh = await readFile(ghShim, "utf8");
+  const releaseDir = await realpath(join(newRoot, "current"));
+  expect(dirname(releaseDir)).toBe(await realpath(join(newRoot, "releases")));
+  const digest = /ORCA_BOARD_SHIM_DIGEST='([0-9a-f]{64})'/u.exec(git)?.[1];
+  expect(await computeSnapshotDigest(releaseDir)).toMatchObject({ ok: true, digest });
+  expect(await verifySnapshotReadonlyPermissions(releaseDir)).toBe(true);
+  expect(statSync(join(releaseDir, "check-git-push.mjs")).mode & 0o222).toBe(0);
+  for (const [text, entry] of [[git, "check-git-push.mjs"], [gh, "check-outbound-github.mjs"]] as const) {
+    expect(text.startsWith(`#!${fx.bashPath}\n`)).toBe(true);
+    expect(text).toContain(`ORCA_BOARD_SHIM_DIGEST='${String(digest)}'`);
+    expect(text).toContain(`exec '${newRoot}/runtime/node' '${releaseDir}/${entry}' "$@"`);
+    expect(linesReferencing(text, account.orcaDataDir)).toEqual([]);
   }
-  const env = {
-    PATH: fx.toolBinDir,
-    HOME: home,
-    XDG_CONFIG_HOME: xdgConfig,
-    XDG_DATA_HOME: xdgData,
-    XDG_STATE_HOME: xdgState,
-    XDG_CACHE_HOME: xdgCache,
+});
+
+it("不推送的 git 命令：免检直接放行的和经检查脚本转交的，都用写死的真 git，输出和退出码原样", async () => {
+  const repo = await createPushRepo(fx);
+  const run = (args: readonly string[]): ReturnType<typeof spawnCommand> =>
+    spawnCommand({ bin: gitShim, args, cwd: repo.localRepo, env: runEnv });
+  expect((await run(["--version"])).stdout).toMatch(/^git version\b/iu);
+  expect(await run(["rev-parse", "--verify", "HEAD"])).toEqual({ code: 0, stdout: `${await repo.remoteMain()}\n`, stderr: "" });
+  expect(await run(["log", "-1", "--format=%s"])).toEqual({ code: 0, stdout: "init\n", stderr: "" });
+  expect((await run(["rev-parse", "--verify", "no-such-ref"])).code).toBe(128);
+});
+
+it("git 推送：干净提交推得上去；密钥、私人词，以及 --attr-source 后面的 push，都拦下且远端不变", async () => {
+  const repo = await createPushRepo(fx);
+  const cleanSha = await repo.commitOnRemoteMain("nothing private here\n");
+  const clean = await pushMain(gitShim, repo, runEnv);
+  expect(clean.code, clean.stderr).toBe(0);
+  expect(await repo.remoteMain()).toBe(cleanSha);
+
+  const token = buildFakeGitHubToken();
+  await repo.commitOnRemoteMain(`token=${token}\n`);
+  const secret = await pushMain(gitShim, repo, runEnv);
+  expect(secret.code).not.toBe(0);
+  expect(secret.stderr).toContain("github-pat");
+  expect(secret.stderr).not.toContain(token);
+  expect(await repo.remoteMain()).toBe(cleanSha);
+
+  await repo.commitOnRemoteMain("主机 fake-host-alpha-88\n");
+  for (const globalArgs of [[], ["--attr-source", "HEAD"]]) {
+    const blocked = await pushMain(gitShim, repo, runEnv, globalArgs);
+    expect(blocked.code).not.toBe(0);
+    expect(blocked.stderr).toContain("fake-private-host");
+    expect(await repo.remoteMain()).toBe(cleanSha);
+  }
+});
+
+it("gh：只读命令和干净评论原样交给真 gh；正文带密钥或私人词时退出码 1，真 gh 一次都没被调用", async () => {
+  const before = (await observedGh.calls()).length;
+  const view = ["issue", "view", "61"];
+  const comment = ["issue", "comment", "61", "--body", "干净 评论\n第二行"];
+  for (const args of [view, comment]) {
+    const passed = await runGhShim(args);
+    expect(passed.code, passed.stderr).toBe(0);
+    expect(passed.stdout).toBe("REAL_GH_OK");
+  }
+  const token = buildFakeGitHubToken();
+  for (const [body, rule] of [[`含 ${token}`, "github-pat"], ["主机 fake-host-alpha-88", "fake-private-host"]] as const) {
+    const blocked = await runGhShim(["issue", "comment", "61", "--body", body]);
+    expect(blocked.code).toBe(1);
+    expect(blocked.stderr).toContain(rule);
+    expect(blocked.stderr).not.toContain(token);
+  }
+  expect((await observedGh.calls()).slice(before)).toEqual([view, comment]);
+});
+
+it("真命令的退出码原样带回来；正文从标准输入给 gh 时原样交到，带密钥照样拦下", async () => {
+  const before = (await observedGh.calls()).length;
+  const repo = await createPushRepo(fx);
+  const badLog = await spawnCommand({ bin: gitShim, args: ["log", "no-such-ref"], cwd: repo.localRepo, env: runEnv });
+  expect(badLog.code).toBe(128);
+  const close = ["issue", "close", "61"];
+  expect((await runGhShim(close)).code).toBe(7);
+
+  const fromStdin = ["issue", "comment", "61", "--body-file", "-"];
+  const send = (stdin: string): ReturnType<typeof spawnCommand> =>
+    spawnCommand({ bin: ghShim, args: fromStdin, cwd: fx.tempDir, env: runEnv, stdin });
+  const body = "第一行\n  第二行，结尾带换行\n";
+  const passed = await send(body);
+  expect(passed.code, passed.stderr).toBe(0);
+  expect(await observedGh.stdinSeen()).toBe(body);
+  const token = buildFakeGitHubToken();
+  const blocked = await send(`含 ${token}\n`);
+  expect(blocked.code).toBe(1);
+  expect(blocked.stderr).toContain("github-pat");
+  expect(blocked.stdout + blocked.stderr).not.toContain(token);
+  expect((await observedGh.calls()).slice(before)).toEqual([close, fromStdin]);
+});
+
+it("深度变量：塞进去的命令不会被执行，负数不放行，git 和 gh 都报非法深度", async () => {
+  const before = (await observedGh.calls()).length;
+  const marker = join(fx.tempDir, "arith-pwned.txt");
+  for (const depth of [`skip_next[$(echo PWNED > "${marker}")0]`, "-999999"]) {
+    const git = await spawnCommand({ bin: gitShim, args: ["--version"], cwd: fx.tempDir, env: { ...runEnv, ORCA_BOARD_GIT_DEPTH: depth } });
+    expect(git.code).toBe(1);
+    expect(git.stderr).toContain("非法的递归深度");
+    expect(git.stdout).toBe("");
+  }
+  expect(existsSync(marker)).toBe(false);
+  const gh = await runGhShim(["issue", "view", "61"], { ...runEnv, ORCA_BOARD_GH_DEPTH: "-999999" });
+  expect(gh.code).toBe(1);
+  expect(gh.stderr).toContain("非法的递归深度");
+  expect((await observedGh.calls()).length).toBe(before);
+});
+
+it("仓库自己的 pre-push 钩子照跑（里面能再跑仓库的 .ts 检查脚本）、报错就不推，远端名、地址和引用列表原样传给它；-C、--force 和推到别的分支名照给的参数办；快照摘要和版本变量不漏进钩子，也不漏进真 gh", async () => {
+  const repo = await createPushRepo(fx);
+  const base = await repo.remoteMain();
+  const hookEnv = join(dirname(repo.localRepo), "hook-env");
+  const hookInput = join(dirname(repo.localRepo), "hook-input");
+  const recordInput = `printf '%s\\n' "$@" > '${hookInput}'\nwhile read -r line; do printf '%s\\n' "$line" >> '${hookInput}'; done`;
+  const hookPath = join(repo.localRepo, ".git", "hooks", "pre-push");
+  const writeHook = (exitCode: number): Promise<void> =>
+    writeExecutableScript(hookPath, `#!${fx.bashPath}\n${dumpShimEnvLine(hookEnv)}\n${recordInput}\n'${process.execPath}' '${CHECK_GIT_PUSH_SCRIPT}' --version || exit 9\nexit ${String(exitCode)}\n`);
+
+  const sha = await repo.commitOnRemoteMain("clean\n");
+  await writeHook(3);
+  expect((await pushMain(gitShim, repo, runEnv)).code).not.toBe(0);
+  expect(await repo.remoteMain()).toBe(base);
+  expect(await readFile(hookEnv, "utf8")).toBe(NO_SHIM_ENV);
+  expect(await readFile(hookInput, "utf8")).toBe(`origin\n${repo.remoteRepo}\nrefs/heads/main ${sha} refs/heads/main ${base}\n`);
+
+  await writeHook(0);
+  // 从仓库外面用 -C 推：全局参数也要一起传下去
+  const push = (args: readonly string[]): ReturnType<typeof spawnCommand> =>
+    spawnCommand({ bin: gitShim, args: ["-C", repo.localRepo, "push", ...args], cwd: fx.tempDir, env: runEnv });
+  const pushed = await push(["origin", "main", "main:refs/heads/side"]);
+  expect(pushed.code, pushed.stderr).toBe(0);
+  expect(await repo.remoteMain()).toBe(sha);
+  const forced = await push(["--force", "origin", `${base}:refs/heads/main`]);
+  expect(forced.code, forced.stderr).toBe(0);
+  expect(await repo.remoteMain()).toBe(base);
+  expect(await readFile(join(repo.remoteRepo, "refs", "heads", "side"), "utf8")).toBe(`${sha}\n`);
+
+  expect((await runGhShim(["issue", "view", "61"])).code).toBe(0);
+  expect(await observedGh.shimEnvSeen()).toBe(NO_SHIM_ENV);
+});
+
+async function plantQuotes(): Promise<{ readonly home: OwnerQuoteHome; readonly env: RunEnv }> {
+  const tempDir = await mkdtemp(join(fx.tempDir, "quotes-"));
+  const home = plantOwnerQuoteHome({ tempDir, homeDir: join(tempDir, "home") });
+  return { home, env: { ...runEnv, ...home.env } };
+}
+
+it("快照自带的 owner-quote.mjs 脱离仓库也能预建原话库；git 推送带原话被拦，带上放行码才推得上去", async () => {
+  const { home, env } = await plantQuotes();
+  const prebuild = await spawnCommand({
+    bin: process.execPath,
+    args: [join(newRoot, "current", "owner-quote.mjs"), "update"],
+    cwd: fx.tempDir,
+    env,
+  });
+  expect(prebuild.code, prebuild.stderr).toBe(0);
+  expect(parseJson(prebuild.stdout.trim(), z.object({ files: z.number() })).files).toBe(2);
+  expect(listCacheFiles(home.xdgCacheHome)).not.toEqual([]);
+
+  const repo = await createPushRepo(fx);
+  const base = await repo.remoteMain();
+  const sha = await repo.commitOnRemoteMain(`${QUOTE.fileLine}\n`);
+  const blocked = await pushMain(gitShim, repo, env);
+  expect(blocked.code).not.toBe(0);
+  expect(await repo.remoteMain()).toBe(base);
+  expect(conversationPathLeaks(home, blocked.stderr)).toEqual([]);
+  const passed = await pushMain(gitShim, repo, { ...env, [PASS_ENV]: readPassCode(blocked.stderr) });
+  expect(passed.code, passed.stderr).toBe(0);
+  expect(await repo.remoteMain()).toBe(sha);
+});
+
+it("gh 正文带原话被拦，真 gh 零调用；带上放行码才发得出去", async () => {
+  const { home, env } = await plantQuotes();
+  const before = (await observedGh.calls()).length;
+  const args = ["issue", "comment", "321", "--body", `按要求：${QUOTE.ghBody}。`];
+  const blocked = await runGhShim(args, env);
+  expect(blocked.code).toBe(1);
+  expect(conversationPathLeaks(home, blocked.stderr)).toEqual([]);
+  expect((await observedGh.calls()).length).toBe(before);
+  const passed = await runGhShim(args, { ...env, [PASS_ENV]: readPassCode(blocked.stderr) });
+  expect(passed.code, passed.stderr).toBe(0);
+  expect((await observedGh.calls()).slice(before)).toEqual([args]);
+});
+
+/** 有 strace 且能跟踪子进程才用。 */
+async function findUsableStrace(): Promise<string | null> {
+  const dir = (process.env["PATH"] ?? "").split(delimiter).find((d) => d !== "" && existsSync(join(d, "strace")));
+  if (dir === undefined) return null;
+  const strace = join(dir, "strace");
+  const probe = await spawnCommand({ bin: strace, args: ["-f", "-qq", "-o", "/dev/null", process.execPath, "-e", "0"], cwd: tmpdir(), env: runEnv });
+  return probe.code === 0 ? strace : null;
+}
+
+it("跟踪替身推送的全部子进程：没有任何系统调用碰到 orca-board/ 数据目录", async () => {
+  const strace = await findUsableStrace();
+  if (strace === null) {
+    // 本机没有 strace 或不让跟踪时测不了；CI 上必须真跑到，不然这条等于没测。
+    if (process.env["CI"] !== undefined) throw new Error("CI 上缺能用的 strace");
+    return;
+  }
+  const repo = await createPushRepo(fx);
+  await mkdir(account.orcaDataDir);
+  await writeFile(join(account.orcaDataDir, "orca-board.sqlite"), "fake orca db\n", "utf8");
+  const traceFile = join(fx.tempDir, "push-trace");
+  const env = { ...account.env, PATH: [dirname(gitShim), fx.toolBinDir].join(delimiter) };
+  const tracedPush = async (): Promise<number | null> => {
+    const args = ["-f", "-qq", "-y", "-s", "4096", "-A", "-e", "trace=%file,fchdir", "-o", traceFile, "--", gitShim, "push", "origin", "main"];
+    return (await spawnCommand({ bin: strace, args, cwd: repo.localRepo, env })).code;
   };
+  const sha = await repo.commitOnRemoteMain("nothing private here\n");
+  expect(await tracedPush()).toBe(0);
+  expect(await repo.remoteMain()).toBe(sha);
+  await repo.commitOnRemoteMain(`token=${buildFakeGitHubToken()}\n`);
+  expect(await tracedPush()).not.toBe(0);
+  expect(await repo.remoteMain()).toBe(sha);
 
-  const helpRes = await spawnCommand({
-    bin: process.execPath,
-    args: [INSTALL_SHIMS_SCRIPT, "--help"],
-    cwd: accountRoot,
-    env,
-  });
-  expect(helpRes.code, helpRes.stderr).toBe(0);
-  expect(helpRes.stdout).toContain("orca-board-shims");
-  expect(helpRes.stdout).not.toContain("orca-board/shims");
-
-  const orcaDataDir = join(xdgData, "orca-board");
-  const legacyDir = join(orcaDataDir, "shims");
-  const legacyRelease = join(legacyDir, "releases", "legacy01-deadbeef");
-  await mkdir(legacyRelease, { recursive: true });
-  await writeFile(join(legacyRelease, "manifest.json"), "{}\n", "utf8");
-  await chmod(join(legacyRelease, "manifest.json"), 0o444);
-  await chmod(legacyRelease, 0o555);
-  await writeFile(join(orcaDataDir, "keep.txt"), "orca-data\n", "utf8");
-
-  const defaultBinDir = join(home, ".local", "bin");
-  const cliRes = await spawnCommand({
-    bin: process.execPath,
-    args: [
-      INSTALL_SHIMS_SCRIPT,
-      "--bin-dir", defaultBinDir,
-      "--real-git", fx.realGitPath,
-      "--real-gh", fx.realGhPath,
-      "--node-bin", process.execPath,
-      "--gitleaks-bin", fx.gitleaksPath,
-      "--private-config", fx.privateConfigPath,
-      "--bash-bin", fx.bashPath,
-    ],
-    cwd: accountRoot,
-    env,
-  });
-  expect(cliRes.code, cliRes.stderr).toBe(0);
-  expect(cliRes.stdout).toContain(legacyDir);
-  expect(cliRes.stdout).toContain(join(xdgData, "orca-board-shims"));
-  expect(cliRes.stdout).toContain("已清掉");
-  expect(existsSync(legacyDir)).toBe(false);
-  expect(await readFile(join(orcaDataDir, "keep.txt"), "utf8")).toBe("orca-data\n");
+  const trace = await readFile(traceFile, "utf8");
+  expect(linesReferencing(trace, newRoot)).not.toEqual([]);
+  expect(linesReferencing(trace, account.orcaDataDir).slice(0, 20)).toEqual([]);
 });
