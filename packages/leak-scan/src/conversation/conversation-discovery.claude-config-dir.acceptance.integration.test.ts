@@ -3,7 +3,7 @@
 //
 // 只测公开接口：resolveDefaultOwnerQuoteRoots(env) 的返回，updateOwnerQuoteCache / checkTextAgainstOwnerQuoteCache 的公开返回
 // （files、bytesRead、matched）。gh / git 替身那一半在 tools/testing/tools-tree/outbound-gh-fill-head.acceptance.e2e.test.ts
-// 和 tools/guard/git-push/git-push.owner-quote-claude-config-dir.acceptance.e2e.test.ts。
+// 和 tools/guard/git-push/git-push.owner-quote.integration.test.ts。
 // HOME、XDG_DATA_HOME、XDG_CACHE_HOME、CLAUDE_CONFIG_DIR 全指到临时目录；对话和原话都是编的，不碰本机真实目录。
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,23 +1,13 @@
-// #321（307-4）验收预写共用夹具：git、gh 替身加查交办人原话。
-//
-// 夹具对话全是编的，照 #320 的默认规则摆在测试指定的临时目录下，替身不用任何参数就该自己找到：
-//   - Claude Code：$HOME/.claude/projects/<项目目录>/<会话>.jsonl（不设 CLAUDE_CONFIG_DIR）；
-//   - agy：$XDG_DATA_HOME/agy-swap/sessions/<槽位>/antigravity-cli/brain/<会话>/.system_generated/logs/transcript.jsonl；
-//   - 原话库缓存：$XDG_CACHE_HOME 下（#320 默认是 $XDG_CACHE_HOME/orca-board/owner-quote）。
-// 另在默认位置以外放两份「诱饵」对话（第 5 条用）：
-//   - 临时目录里另一棵跟 ~/.claude 一样摆法的目录（没有任何环境变量指向它）；
-//   - $HOME/.local/share/agy-swap/...（只有 XDG_DATA_HOME 没设时才是默认位置；测试里 XDG_DATA_HOME 指到别处）。
-// 替身只该读到默认位置下的原话；诱饵里的原话推出去应照常放行。
-//
-// 放行码怎么带（测试跟工人约定的写法）：
-//   - 替身因原话拦下时，在输出里打印一处 `ORCA_BOARD_OWNER_QUOTE_PASS=<放行码>`（等号后可加引号），
-//     放行码只由字母、数字、`-`、`_` 组成；同一次输出里只出现一个放行码。
-//     同时查到密钥或私人词时也照样打印（第 4 条要拿它再推一次，验证照样被拦）。
-//   - 再推时把它放进环境变量 ORCA_BOARD_OWNER_QUOTE_PASS，命令和参数原样不变。
+// git、gh 替身加查交办人原话的共用夹具。对话全是编的，照默认位置摆在测试的临时目录下，替身不用任何参数就该找到：
+//   - Claude Code 在 $HOME/.claude 下，agy 在 $XDG_DATA_HOME/agy-swap 的槽位下，缓存在 $XDG_CACHE_HOME 下。
+// 默认位置以外另放两份「诱饵」对话，里面的原话推出去应照常放行：没有环境变量指向的另一棵 ~/.claude 式目录；
+// $HOME/.local/share/agy-swap（测试里 XDG_DATA_HOME 指到别处，它就不是默认位置）。
+// 放行码：替身因原话拦下时打印一处 `ORCA_BOARD_OWNER_QUOTE_PASS=<放行码>`（查到密钥或私人词时也打印）；
+// 再推时放进同名环境变量，命令和参数不变。
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { createOwnerQuoteMatcher, extractOwnerMessagesFromConversation } from "@orca-board/leak-scan";
-import { agyAiLine, agyOwnerLine, claudeOwnerLine } from "./owner-quote-test-fixture.ts";
+import { extractOwnerMessagesFromConversation } from "@orca-board/leak-scan";
+import { agyAiLine, agyOwnerLine, claudeAiLine, claudeOwnerLine, matcherOf } from "./owner-quote-test-fixture.ts";
 
 export const PASS_ENV = "ORCA_BOARD_OWNER_QUOTE_PASS";
 
@@ -68,10 +58,6 @@ function writeFileDeep(filePath: string, text: string): void {
   writeFileSync(filePath, text, "utf8");
 }
 
-function claudeAiLine(text: string): string {
-  return `${JSON.stringify({ type: "assistant", sessionId: SESSION.claude, message: { role: "assistant", content: [{ type: "text", text }] } })}\n`;
-}
-
 function agyTranscriptPath(dataRoot: string, slot: string, session: string): string {
   return join(dataRoot, "agy-swap", "sessions", slot, "antigravity-cli", "brain", session, ".system_generated", "logs", "transcript.jsonl");
 }
@@ -106,21 +92,11 @@ export function plantOwnerQuoteHome(params: { readonly tempDir: string; readonly
   };
 }
 
-function hanCount(text: string): number {
-  return text.match(/\p{Script=Han}/gu)?.length ?? 0;
-}
-
 function ownerMessagesIn(claudeFile: string, agyFile: string): readonly string[] {
   return [
     ...extractOwnerMessagesFromConversation("claude_code", readFileSync(claudeFile, "utf8")),
     ...extractOwnerMessagesFromConversation("agy", readFileSync(agyFile, "utf8")),
   ];
-}
-
-function matcherFor(messages: readonly string[]): ReturnType<typeof createOwnerQuoteMatcher> {
-  const matcher = createOwnerQuoteMatcher();
-  for (const message of messages) matcher.addOwnerMessage(message);
-  return matcher;
 }
 
 /**
@@ -132,13 +108,13 @@ export function selfCheckFixture(home: OwnerQuoteHome): unknown {
   const [decoyClaude = "", decoyAgy = ""] = home.decoyFiles;
   const owner = ownerMessagesIn(claudeFile, agyFile);
   const decoy = ownerMessagesIn(decoyClaude, decoyAgy);
-  const ownerMatcher = matcherFor(owner);
-  const decoyMatcher = matcherFor(decoy);
+  const ownerMatcher = matcherOf(owner);
+  const decoyMatcher = matcherOf(decoy);
   const allQuotes = [...Object.values(QUOTE), ...Object.values(DECOY_QUOTE)];
   return {
     ownerMessages: owner,
     decoyMessages: decoy,
-    everyQuoteHas20Han: allQuotes.every((q) => hanCount(q) >= 20),
+    everyQuoteHas20Han: allQuotes.every((q) => (q.match(/\p{Script=Han}/gu) ?? []).length >= 20),
     defaultQuotesMatchedByDefault: Object.values(QUOTE).map((q) => ownerMatcher.inspect(`按要求：${q}。`).matched),
     decoyQuotesMatchedByDefault: Object.values(DECOY_QUOTE).map((q) => ownerMatcher.inspect(`按要求：${q}。`).matched),
     decoyQuotesMatchedByDecoy: Object.values(DECOY_QUOTE).map((q) => decoyMatcher.inspect(`按要求：${q}。`).matched),
