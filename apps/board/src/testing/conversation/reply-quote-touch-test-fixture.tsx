@@ -24,7 +24,8 @@ export type Pointer = "coarse" | "fine";
 /** modern：addEventListener；legacy：旧浏览器只有 addListener；missing：没有 matchMedia。 */
 export type MediaApi = "modern" | "legacy" | "missing";
 
-const originalMatchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia");
+type WindowKey = "matchMedia" | "innerWidth" | "innerHeight";
+const originalWindow = (["matchMedia", "innerWidth", "innerHeight"] as const).map((key: WindowKey) => ({ key, descriptor: Object.getOwnPropertyDescriptor(window, key) }));
 
 export function setupQuoteTests(): void {
   beforeEach(() => { vi.useFakeTimers(); });
@@ -33,9 +34,17 @@ export function setupQuoteTests(): void {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
-    if (originalMatchMedia === undefined) Reflect.deleteProperty(window, "matchMedia");
-    else Object.defineProperty(window, "matchMedia", originalMatchMedia);
+    for (const { key, descriptor } of originalWindow) {
+      if (descriptor === undefined) Reflect.deleteProperty(window, key);
+      else Object.defineProperty(window, key, descriptor);
+    }
   });
+}
+
+/** 窗口设成手机大小 390×844（happy-dom 默认 1024×768），每条测完自动还原。 */
+export function stubPhoneWindow(): void {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
 }
 
 export function stubPointer(initial: Pointer, api: MediaApi = "modern"): { readonly switchTo: (next: Pointer) => void } {

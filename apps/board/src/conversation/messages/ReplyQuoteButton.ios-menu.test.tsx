@@ -58,6 +58,14 @@ it("选中文字挂出引用条、滚动区缩高时不改滚动位置；选区�
   expect(scroller.scrollTop).toBe(SCROLL_HEIGHT);
 });
 
+it("没挂引用条（不能引用）时，选中文字后滚动区缩高同样不改滚动位置", () => {
+  const { scroller, reply, shrinkBy } = mountPinned(false);
+  changeSelection(() => { selectSpan(reply, "reply body"); });
+  shrinkBy(BAR_HEIGHT);
+  expect(queryBar()).toBeNull();
+  expect(scroller.scrollTop).toBe(AT_BOTTOM);
+});
+
 it.each([
   { label: "没有选区", change: clearSelection },
   { label: "选区折叠成光标", change: () => { selectSpan(replyElement("b-r2"), "reply body"); document.getSelection()?.collapseToStart(); } },
@@ -103,7 +111,7 @@ it("选区还有效时按住、轻点选区重唤系统菜单，或点在别的�
 it.each([
   { label: "折叠", change: () => { clearSelection(); } },
   { label: "移出 AI 回复", change: (owner: HTMLElement) => { selectSpan(owner, "Owner 的提问"); } },
-])("选区已经$label、还没来得及发 selectionchange 时按下别处，引用条照旧收起", ({ change }) => {
+])("选区已经$label、引用条还没来得及收时按下别处，引用条照旧收起", ({ change }) => {
   const { owner } = mountWithBar();
   change(owner);
   act(() => { fireEvent.pointerDown(owner, { pointerType: "touch" }); fireEvent.mouseDown(owner); });
