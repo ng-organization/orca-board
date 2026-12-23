@@ -58,6 +58,23 @@ it("设了 ORCA_HOME 时全装在它下面，账号目录里什么都不写", as
   expect(existsSync(account.orcaDataDir)).toBe(false);
 });
 
+it("一次推两个分支、只有后一个带密钥时也拦下，两个分支都没推上去", async () => {
+  const repo = await createPushRepo(fx);
+  const base = await repo.remoteMain();
+  const cleanSha = await repo.commitOnRemoteMain("clean\n");
+  const secretSha = await repo.commitOnRemoteMain(`token=${buildFakeGitHubToken()}\n`);
+  const blocked = await spawnCommand({
+    bin: installed.gitShimPath,
+    args: ["push", "origin", `${cleanSha}:refs/heads/main`, `${secretSha}:refs/heads/side`],
+    cwd: repo.localRepo,
+    env: { ...account.env, PATH: join(orcaHome, "bin") },
+  });
+  expect(blocked.code).not.toBe(0);
+  expect(blocked.stderr).toContain("github-pat");
+  expect(await repo.remoteMain()).toBe(base);
+  expect(existsSync(join(repo.remoteRepo, "refs", "heads", "side"))).toBe(false);
+});
+
 it("快照被改过时 git 和 gh 都不放行；重装自己找到真工具、换回好的快照，之后照常检查", async () => {
   const observedGh = await installObservedGh(fx);
   const repo = await createPushRepo(fx);
