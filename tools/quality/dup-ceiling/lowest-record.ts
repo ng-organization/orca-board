@@ -93,15 +93,15 @@ function dropUrlCredentials(text: string): string {
 
 function runGit(args: readonly string[], call: GitCall): Promise<GitOutcome> {
   return new Promise((resolvePromise, rejectPromise) => {
-    let started: ChildProcess | undefined;
-    const stopForwarding = killGitGroupOnSignal(() => started);
+    const started: { git?: ChildProcess } = {};
+    const stopForwarding = killGitGroupOnSignal(() => started.git);
     const child = spawn("git", args, {
       cwd: call.cwd,
       env: { ...process.env, ...NO_PROMPT_ENV, ...call.env },
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
-    started = child;
+    started.git = child;
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let timedOut = false;
