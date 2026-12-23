@@ -92,7 +92,7 @@ async function setupService(opts: {
     core.detach();
     store.close();
   });
-  const started = await service.startWorkGroup(OWNER, { projectId: PROJECT_ID, issueNumber: 1056, leadTerminalId: "m1:t1" });
+  const started = await service.startWorkGroup(OWNER, { projectId: PROJECT_ID, issueNumber: 123, leadTerminalId: "m1:t1" });
   if (!started.ok) throw new Error("startWorkGroup failed");
   return { core, service, groupId: started.output.groupId, roles: loaded.roles };
 }
@@ -105,8 +105,8 @@ it("forbids non-spawner role from calling mergeWorkGroup while allowing same-gro
   });
   const spawnerRole = roles.find((r) => r.canSpawnChildren)?.id ?? "group_lead";
   const workerRole = roles.find((r) => !r.canSpawnChildren)?.id ?? "worker";
-  const workerId: Identity = { kind: "role", role: workerRole, machineCode: "m1", projectId: PROJECT_ID, workGroupId: `m1:${groupId}`, issueNumber: 1056 };
-  const leadId: Identity = { kind: "role", role: spawnerRole, machineCode: "m1", projectId: PROJECT_ID, workGroupId: `m1:${groupId}`, issueNumber: 1056 };
+  const workerId: Identity = { kind: "role", role: workerRole, machineCode: "m1", projectId: PROJECT_ID, workGroupId: `m1:${groupId}`, issueNumber: 123 };
+  const leadId: Identity = { kind: "role", role: spawnerRole, machineCode: "m1", projectId: PROJECT_ID, workGroupId: `m1:${groupId}`, issueNumber: 123 };
   const denied = await service.mergeWorkGroup(workerId, { groupId, pr: 42, wait: true });
   expect(denied).toEqual({ ok: false, code: "FORBIDDEN", identity: "role", procedure: "workGroups.merge" });
   const allowed = await service.mergeWorkGroup(leadId, { groupId, pr: 42, wait: true });
