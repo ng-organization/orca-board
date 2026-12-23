@@ -1,67 +1,41 @@
 // @vitest-environment happy-dom
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  AgentSummarySchema,
-  ConversationTelemetrySchema,
-  GetAgentQuotaOutputSchema,
-} from "@orca-board/contract";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { ConversationHeaderBar } from "./ConversationHeaderBar.tsx";
+  REF_NOW_MS,
+  countQuotaAlertDots,
+  getContextTrigger,
+  makeAgent,
+  makeSelfReportedQuota,
+  makeTelemetry,
+  openContextDetails,
+  renderBar,
+  setViewportDesktop,
+} from "./context-usage-test-fixture.tsx";
 
-const REF_NOW_MS = Date.parse("2026-12-19T08:00:00.000Z");
+beforeEach(() => {
+  setViewportDesktop(true);
+});
 
 afterEach(() => {
   cleanup();
 });
 
-function setDesktopViewport(): void {
-  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: (query: string) => ({
-      matches: query.includes("1024"), media: query, onchange: null,
-      addListener: () => undefined, removeListener: () => undefined,
-      addEventListener: () => undefined, removeEventListener: () => undefined, dispatchEvent: () => false,
-    }),
-  });
-}
-
 it("renders self-reported badge, reset window label, expired muted state, and updates live when crossing staleAt", () => {
-  setDesktopViewport();
   vi.useFakeTimers();
   try {
     const onQuotaDetailsOpen = vi.fn();
-    render(
-      <ConversationHeaderBar
-        locale="zh-CN"
-        agent={AgentSummarySchema.parse({
-          id: "m1:t1", terminalId: "m1:t1", machineCode: "m1", machineLabel: null,
-          projectId: "repo:1111111111111111", name: "manual-claude", parentTerminalId: null,
-          roleLabel: null, groupLabel: null, provider: "claude_code", status: "working",
-          waitingKind: null, statusSince: "2026-12-19T07:55:00.000Z", activity: null, turnSeq: 1,
-        })}
-        telemetry={ConversationTelemetrySchema.parse({
-          modelId: "claude-opus-5-5", modelShortName: "Opus 5.5", modelFullName: "Claude Opus 5.5",
-          effort: "high", contextUsage: { usedTokens: 237_000, maxTokens: 1_000_000, usedPct: 23.7 },
-        })}
-        quota={GetAgentQuotaOutputSchema.parse({
-          agentId: "m1:t1", provider: "claude_code", status: "matched", unavailableReason: null,
-          source: "session_self_reported", accountId: null, slotNumber: null, shortName: null, poolKey: null,
-          fiveHour: { status: "measured", usedPct: 96, resetsAt: "2026-12-19T07:59:00.000Z" },
-          sevenDay: { status: "measured", usedPct: 85, resetsAt: "2026-12-22T08:00:00.000Z" },
-          hasHighUsage: true, dataUpdatedAt: "2026-12-19T07:45:10.000Z",
-          staleAt: "2026-12-19T08:00:10.000Z", stale: false, fetchedAt: "2026-12-19T08:00:00.000Z",
-        })}
-        referenceNowMs={REF_NOW_MS}
-        manualTerminalMode={false}
-        onToggleSessions={() => undefined}
-        onToggleTerminalMode={() => undefined}
-        onQuotaDetailsOpen={onQuotaDetailsOpen}
-      />,
-    );
+    renderBar({
+      agent: makeAgent({ name: "manual-claude", roleLabel: null }),
+      telemetry: makeTelemetry(),
+      quota: makeSelfReportedQuota({
+        fiveHour: { status: "measured", usedPct: 96, resetsAt: "2026-12-19T07:59:00.000Z" },
+      }),
+      onQuotaDetailsOpen,
+    });
 
-    const trigger = screen.getByRole("button", { name: /上下文用量/u });
-    expect(trigger.parentElement?.querySelectorAll(".bg-danger-fg").length).toBe(1);
+    const trigger = getContextTrigger();
+    expect(countQuotaAlertDots(trigger)).toBe(1);
 
     fireEvent.click(trigger);
     expect(onQuotaDetailsOpen).toHaveBeenCalledTimes(1);
@@ -78,64 +52,55 @@ it("renders self-reported badge, reset window label, expired muted state, and up
     });
     expect(dialog.textContent).toContain("已过期 · 截至 15 分钟前");
     expect(screen.getByText("85%").classList.contains("text-danger-fg")).toBe(false);
-    expect(trigger.parentElement?.querySelectorAll(".bg-danger-fg").length).toBe(0);
+    expect(countQuotaAlertDots(trigger)).toBe(0);
   } finally {
     vi.useRealTimers();
   }
 });
 
-it("renders agy reported contextUsage percentages, 70%/90% color classes, ratio, and third-party quota without unreported fallback (#1171)", () => {
-  for (const [desktop, usedTokens, usedPct, pctText, ratioText, ringClass] of [
-    [true, 450_000, 45, "45%", "450k / 1M", "text-text-primary"],
-    [false, 750_000, 75, "75%", "750k / 1M", "text-status-waiting-fg"],
-    [false, 930_000, 93, "93%", "930k / 1M", "text-danger-fg"],
-  ] as const) {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: desktop ? 1280 : 390 });
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      value: (query: string) => ({
-        matches: query.includes("1024") ? desktop : false, media: query, onchange: null,
-        addListener: () => undefined, removeListener: () => undefined,
-        addEventListener: () => undefined, removeEventListener: () => undefined, dispatchEvent: () => false,
-      }),
-    });
-    render(
-      <ConversationHeaderBar
-        locale="zh-CN"
-        agent={AgentSummarySchema.parse({
-          id: "m1:g1", terminalId: "m1:g1", machineCode: "m1", machineLabel: null,
-          projectId: "repo:1111111111111111", name: "agy-opus-worker", parentTerminalId: null,
-          roleLabel: "worker", groupLabel: null, provider: "agy", status: "working",
-          waitingKind: null, statusSince: "2026-12-19T07:55:00.000Z", activity: null, turnSeq: 1,
-        })}
-        telemetry={ConversationTelemetrySchema.parse({
-          modelId: "claude-opus-5-5-high", modelShortName: "Opus 5.5", modelFullName: "Claude Opus 5.5",
-          effort: "high", contextUsage: { usedTokens, maxTokens: 1_000_000, usedPct },
-        })}
-        quota={GetAgentQuotaOutputSchema.parse({
-          agentId: "m1:g1", provider: "agy", status: "matched", unavailableReason: null,
-          accountId: "7", slotNumber: 7, shortName: "agy-pro-07", poolKey: "third_party",
-          fiveHour: { status: "measured", usedPct: 37, resetsAt: "2026-12-19T10:00:00.000Z" },
-          sevenDay: { status: "measured", usedPct: 64, resetsAt: "2026-12-22T08:00:00.000Z" },
-          hasHighUsage: false, dataUpdatedAt: "2026-12-19T08:00:00.000Z",
-          stale: false, fetchedAt: "2026-12-19T08:00:00.000Z",
-        })}
-        referenceNowMs={REF_NOW_MS}
-        manualTerminalMode={false}
-        onToggleSessions={() => undefined}
-        onToggleTerminalMode={() => undefined}
-      />,
-    );
-    const trigger = screen.getByRole("button", { name: new RegExp(`上下文用量 ${pctText}`, "u") });
-    expect(screen.getByText(pctText).classList.contains(ringClass)).toBe(true);
-    fireEvent.click(trigger);
-    const sheet = screen.getByRole("dialog", { name: "模型与用量" });
-    expect(sheet.textContent).toContain("Claude Opus 5.5");
-    expect(sheet.textContent).toContain(ratioText);
-    expect(sheet.textContent).toContain("37%");
-    expect(sheet.textContent).toContain("64%");
-    expect(sheet.textContent).not.toContain("不报上下文用量");
-    expect(sheet.textContent).not.toContain("—");
-    cleanup();
-  }
+const TWENTY_MINUTES_OLD = { dataUpdatedAt: "2026-12-19T07:40:00.000Z", staleAt: "2026-12-19T07:55:00.000Z" };
+
+it.each([
+  { locale: "zh-CN", expired: "已过期 · 截至 20 分钟前", resets: /\d{2}:\d{2} 重置/gu },
+  { locale: "en", expired: "Expired · As of 20m ago", resets: /Resets (?:\d{2}\/\d{2} )?\d{2}:\d{2}/gu },
+] as const)("keeps showing expired percentages and reset times without high-usage red ($locale)", ({ locale, expired, resets }) => {
+  renderBar({ locale, telemetry: makeTelemetry(), quota: makeSelfReportedQuota(TWENTY_MINUTES_OLD) });
+  expect(countQuotaAlertDots(getContextTrigger())).toBe(0);
+  const dialog = openContextDetails();
+  expect(dialog.textContent).toContain(expired);
+  expect(dialog.textContent).toContain("30%");
+  expect(dialog.textContent.match(resets)).toHaveLength(2);
+  expect(screen.getByText("85%").classList.contains("text-text-muted")).toBe(true);
+  expect(dialog.querySelectorAll(".bg-danger-fg, .bg-danger-solid, .text-danger-fg")).toHaveLength(0);
+});
+
+it.each([
+  { locale: "zh-CN", badge: "对话自报", asOf: "截至 5 分钟前", windows: ["5 小时37%", "7 天52%"], expired: "已过期" },
+  { locale: "en", badge: "Self-reported", asOf: "As of 5m ago", windows: ["5h37%", "7d52%"], expired: "Expired" },
+] as const)("labels fresh self-reported quota with its source and age ($locale)", ({ locale, badge, asOf, windows, expired }) => {
+  renderBar({
+    locale,
+    telemetry: makeTelemetry(),
+    quota: makeSelfReportedQuota({
+      fiveHour: { status: "measured", usedPct: 37, resetsAt: "2026-12-19T10:00:00.000Z" },
+      sevenDay: { status: "measured", usedPct: 52, resetsAt: "2026-12-22T08:00:00.000Z" },
+      dataUpdatedAt: new Date(REF_NOW_MS - 310_000).toISOString(),
+    }),
+  });
+  const text = openContextDetails().textContent;
+  expect([badge, asOf, ...windows].filter((piece) => !text.includes(piece))).toEqual([]);
+  expect(text).not.toContain(expired);
+});
+
+const MEASURED = { status: "measured", usedPct: 37, resetsAt: null };
+const MISSING = { status: "not_reported" };
+
+it.each([
+  { missing: "7d", fiveHour: MEASURED, sevenDay: MISSING, windows: "5 小时37%7 天—" },
+  { missing: "5h", fiveHour: MISSING, sevenDay: MEASURED, windows: "5 小时—7 天37%" },
+  { missing: "null 7d", fiveHour: MEASURED, sevenDay: null, windows: "5 小时37%7 天—" },
+  { missing: "null 5h", fiveHour: null, sevenDay: MEASURED, windows: "5 小时—7 天37%" },
+])("shows a dash for the $missing window when only the other one is self-reported", ({ fiveHour, sevenDay, windows }) => {
+  renderBar({ telemetry: makeTelemetry(), quota: makeSelfReportedQuota({ fiveHour, sevenDay, hasHighUsage: false }) });
+  expect(openContextDetails().textContent).toContain(windows);
 });

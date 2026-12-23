@@ -254,3 +254,37 @@ it("debounces refetch on details open and telemetry update only for self-reporte
     vi.useRealTimers();
   }
 });
+
+it.each([
+  { was: "self-reported", first: { source: "session_self_reported", staleAt: "2026-12-19T08:15:00.000Z" } },
+  { was: "unidentified", first: { status: "unidentified", source: null, accountId: null, slotNumber: null, shortName: null, fiveHour: null, sevenDay: null } },
+])("shows the refetched numbers after opening the details of $was quota", async ({ first }) => {
+  vi.useFakeTimers();
+  try {
+    const answers = [first, { source: "session_self_reported", staleAt: "2026-12-19T08:15:00.000Z" }];
+    let calls = 0;
+    const apiBundle = makeAgentQuotaApiBundle((req) => {
+      const answer = answers[calls];
+      calls += 1;
+      return Promise.resolve(jsonResponse({ ...makeMatchedAgentQuota(req.agentId, 15 + calls * 15), ...answer }));
+    });
+    const onUnauthorized = vi.fn();
+    const { result, rerender } = renderHook(
+      (props: { readonly open: number }) => useAgentQuota({
+        agentId: "m1:t1", modelId: null, enabled: true, detailsOpenNonce: props.open,
+        apiBundle, onUnauthorized, onVersionMismatch: onUnauthorized,
+      }),
+      { initialProps: { open: 0 } },
+    );
+    await flushAsync();
+    expect(result.current?.source).toBe(first.source);
+
+    rerender({ open: 1 });
+    act(() => { vi.advanceTimersByTime(250); });
+    await flushAsync();
+    expect(calls).toBe(2);
+    expect(result.current?.fiveHour).toMatchObject({ status: "measured", usedPct: 45 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
