@@ -90,7 +90,8 @@ export async function withStream(
 
 /**
  * Adds terminals, then an unrelated plain terminal `marker` in `markerCwd`, and waits until the marker is shown.
- * Events are handled in order, so everything the added terminals cause at once has been pushed by then.
+ * Events are handled in order, so everything the added terminals cause at once has been pushed by then. What follows
+ * from the folder they are in comes later, once it has been identified: poll for that.
  */
 export async function addAndSettle(params: {
   readonly core: FakeOtherGroupCore;

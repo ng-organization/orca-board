@@ -27,11 +27,11 @@ it("验收 7 名字：没写项目标签的负责人跟着组员挪项目，挪�
       await addAndSettle({ core, stream, specs: [terminal("t2", "claude", f.A, "t1", { group: "g1" })], marker: "t90", markerCwd });
       const inOther = { place: "other", name: `${NAME_A} / lead 1` };
       const inA = { place: "A", name: "lead 1" };
-      expect(trailOf(stream, "m1:t1"), "工人在 A 起来以后").toEqual([inOther, inA]);
+      await expect.poll(() => trailOf(stream, "m1:t1"), { ...SETTLE, message: "工人在 A 起来以后" }).toEqual([inOther, inA]);
 
       core.moveTo("t2", f.C);
       await addAndSettle({ core, stream, specs: [], marker: "t91", markerCwd });
-      expect(trailOf(stream, "m1:t1"), "工人换到 C 以后").toEqual([inOther, inA, { place: "C", name: `${NAME_A} / lead 1` }]);
+      await expect.poll(() => trailOf(stream, "m1:t1"), { ...SETTLE, message: "工人换到 C 以后" }).toEqual([inOther, inA, { place: "C", name: `${NAME_A} / lead 1` }]);
     });
   });
 });
