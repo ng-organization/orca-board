@@ -2,6 +2,32 @@ import type { ToolPolicy } from "@orca-board/contract";
 import { CLAUDE_SECRET_READ_DENY } from "./claude-read-deny.ts";
 import type { ToolPolicyPreset } from "./types.ts";
 
+// agy 的规则照它的官方权限说明写（https://antigravity.google/docs/permissions.md）：
+// 命令按词比前缀，不认星号；`regex:` 每个词各自整个匹配；工具要带括号，`write_file(*)` 连 `edit_file` 一起管。
+// 带 `$(…)` 的命令拿 `regex:` 比整行，所以放行的正则不写 `.*`，免得把藏在里面的命令一起放过去。
+
+/** 工人不问人就能跑的 git 子命令。`push` 故意不列，每次问人。 */
+const AGY_WORKER_GIT_SUBCOMMANDS = [
+  "status",
+  "diff",
+  "log",
+  "show",
+  "blame",
+  "ls-files",
+  "rev-parse",
+  "merge-base",
+  "add",
+  "commit",
+  "restore",
+  "switch",
+  "checkout",
+  "branch",
+  "stash",
+  "fetch",
+  "rebase",
+  "worktree list",
+] as const;
+
 const READ_ONLY_PRESET: ToolPolicyPreset = {
   toolPolicy: "read_only",
   description: "Read-only role coordinating or reviewing via orca CLI.",
@@ -14,8 +40,8 @@ const READ_ONLY_PRESET: ToolPolicyPreset = {
   },
   agy: {
     tools: ["read_file", "find_by_name", "grep_search", "run_command"],
-    allow: ["command(orca *)"],
-    deny: ["write_file", "edit_file"],
+    allow: ["command(orca)"],
+    deny: ["write_file(*)"],
     agentMode: "",
     toolPermission: "request-review",
   },
@@ -54,13 +80,12 @@ const VERIFIER_PRESET: ToolPolicyPreset = {
       "run_command",
     ],
     allow: [
-      "write_file",
-      "edit_file",
-      "command(orca *)",
-      "command(pnpm test*)",
-      "command(pnpm run test*)",
+      "write_file(*)",
+      "command(orca)",
+      "command(regex:pnpm test[\\w:.-]*)",
+      "command(regex:pnpm run test[\\w:.-]*)",
     ],
-    deny: ["command(git push*)"],
+    deny: ["command(regex:git push.*)"],
     agentMode: "",
     toolPermission: "request-review",
   },
@@ -98,10 +123,15 @@ const WORKER_PRESET: ToolPolicyPreset = {
       "edit_file",
       "run_command",
     ],
-    allow: ["command(orca *)", "command(git *)", "command(pnpm *)"],
-    deny: ["command(git push --force*)"],
-    agentMode: "",
-    toolPermission: "auto",
+    allow: [
+      "command(orca)",
+      "command(pnpm)",
+      ...AGY_WORKER_GIT_SUBCOMMANDS.map((subcommand) => `command(git ${subcommand})`),
+    ],
+    // 按词写 `git push --force` 会漏掉 `--force-with-lease`，所以用正则。
+    deny: ["command(regex:git push --force.*)"],
+    agentMode: "accept-edits",
+    toolPermission: "request-review",
   },
   codex: {
     sandbox: "danger-full-access",

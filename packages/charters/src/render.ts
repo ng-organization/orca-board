@@ -157,7 +157,6 @@ function renderAgyAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
     toolPermission: preset.agy.toolPermission,
     enableTerminalSandbox: false,
     trustedWorkspaces: [input.cwd],
-    ...(input.agyHooks !== undefined ? { hooks: input.agyHooks } : {}),
   };
   const effortArg =
     input.effort !== undefined && !hasEmbeddedAgyEffortTier(input.role.model)

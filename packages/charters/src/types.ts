@@ -21,8 +21,10 @@ export interface AgyRolePermissionPolicy {
   readonly tools: readonly string[];
   readonly allow: readonly string[];
   readonly deny: readonly string[];
-  readonly agentMode: string;
-  readonly toolPermission: "request-review" | "auto";
+  /** 空串是 `default` 模式。 */
+  readonly agentMode: "" | "accept-edits" | "auto" | "plan";
+  /** 没有 `auto`：那是 `agentMode` 的值，写在这里 `agy` 拒绝启动。 */
+  readonly toolPermission: "request-review" | "proceed-in-sandbox" | "always-proceed" | "strict";
 }
 
 export interface CodexRolePermissionPolicy {
@@ -59,7 +61,6 @@ export interface RenderRoleAssetsInput {
   readonly logFilePath?: string;
   readonly charter?: Partial<RoleCharterBundle>;
   readonly claudeHooks?: Readonly<Record<string, unknown>>;
-  readonly agyHooks?: Readonly<Record<string, unknown>>;
 }
 
 export interface RenderedRoleLaunchAssets {

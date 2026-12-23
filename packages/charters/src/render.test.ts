@@ -145,7 +145,7 @@ describe("packages/charters agy rendering", () => {
     expect(assets.settingsJson).not.toContain("enableTelemetry");
     const settings = parseJson(assets.settingsJson, SettingsDocSchema);
     expect(settings["trustedWorkspaces"]).toEqual(["/workspace/repo"]);
-    expect(settings["toolPermission"]).toBe("auto");
+    expect(settings["toolPermission"]).toBe("request-review");
     expect(assets.providerEnv).toEqual({});
   });
 
@@ -183,13 +183,12 @@ describe("renderRoleLaunchAssets verifier tool permissions", () => {
     const agySettings = parseJson(agyVerifier.settingsJson, SettingsDocSchema);
     expect(agySettings["permissions"]).toEqual({
       allow: [
-        "write_file",
-        "edit_file",
-        "command(orca *)",
-        "command(pnpm test*)",
-        "command(pnpm run test*)",
+        "write_file(*)",
+        "command(orca)",
+        "command(regex:pnpm test[\\w:.-]*)",
+        "command(regex:pnpm run test[\\w:.-]*)",
       ],
-      deny: ["command(git push*)"],
+      deny: ["command(regex:git push.*)"],
     });
     expect(agySettings["toolPermission"]).toBe("request-review");
 
