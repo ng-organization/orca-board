@@ -21,6 +21,10 @@ import {
 import { isSameCachedRow } from "./quote-cache-schema.ts";
 import { collectStaleRows, type QuoteCacheStore, type StoredFileRow } from "./quote-cache-store.ts";
 
+/**
+ * Also caps how many files get their old entries cleared per batch: clearing scans the whole
+ * postings table once per batch, whatever the number of files, so small batches cost the most.
+ */
 const MAX_BATCH_ACTIONS = 32;
 const MAX_BATCH_POSTINGS = 32_000;
 const MAX_DELETE_BATCH_FILES = 4;
@@ -133,12 +137,8 @@ function pruneStaleFilesAndSyncExcludeHash(
   }
 }
 
-function shouldFlushBatch(actions: number, postings: number, deletes: number): boolean {
-  return (
-    actions >= MAX_BATCH_ACTIONS ||
-    postings >= MAX_BATCH_POSTINGS ||
-    deletes >= MAX_DELETE_BATCH_FILES
-  );
+function shouldFlushBatch(actions: number, postings: number): boolean {
+  return actions >= MAX_BATCH_ACTIONS || postings >= MAX_BATCH_POSTINGS;
 }
 
 function prepareItemForPass(
@@ -172,7 +172,6 @@ function runSingleSyncPass(ctx: SyncPassContext): {
   let currentSeed = store.seed;
   let batch: PreparedFileAction[] = [];
   let batchPostings = 0;
-  let batchDeletes = 0;
 
   const flushBatch = (): void => {
     if (batch.length === 0) return;
@@ -181,7 +180,6 @@ function runSingleSyncPass(ctx: SyncPassContext): {
     if (res.hadConflict) state.hadConflict = true;
     batch = [];
     batchPostings = 0;
-    batchDeletes = 0;
     yieldToPendingWriteWaiters(store.dbPath);
     store.refreshReadState();
     currentSeed = store.seed;
@@ -196,8 +194,7 @@ function runSingleSyncPass(ctx: SyncPassContext): {
     if (prepared.action === null) continue;
     batch.push(prepared.action);
     batchPostings += prepared.postingCount;
-    if (needsExistingPostingsCleared(prepared.action, cached)) batchDeletes += 1;
-    if (shouldFlushBatch(batch.length, batchPostings, batchDeletes)) flushBatch();
+    if (shouldFlushBatch(batch.length, batchPostings)) flushBatch();
   }
   flushBatch();
 
