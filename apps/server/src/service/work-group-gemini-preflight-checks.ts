@@ -1,9 +1,8 @@
 import { LOCAL_MACHINE_CODE, parseJson } from "@orca-board/contract";
 import { z } from "zod";
-import { execFailureDetail, runDeviceExec } from "./work-group-device-check-shims.ts";
+import { exitDetail, failureCode, knownOsName, runDeviceExec } from "./work-group-device-check-shims.ts";
 import {
   AGENT_DESKTOP_BIN,
-  errorDetail,
   probePath,
   type GeminiAppCheckId,
   type GeminiAppCheckItem,
@@ -13,6 +12,10 @@ import {
 } from "./work-group-gemini-preflight-deps.ts";
 
 const PREFLIGHT_WAIT_TIMEOUT_SECONDS = 15;
+/** How herdr-core says a wait ended without the program ending; any other word is not repeated. */
+const WAIT_REASONS: ReadonlySet<string> = new Set([
+  "blocked", "done", "error", "holder_lost", "idle", "message", "needs_login", "spawn_pending", "timeout", "working",
+]);
 const LOCKED_PLIST_PATTERN = /<key>CGSSessionScreenIsLocked<\/key>\s*<true\s*\/>/iu;
 const LOCKED_TEXT_PATTERN = /"CGSSessionScreenIsLocked"\s*=\s*(?:Yes|true|1)\b/iu;
 
@@ -56,6 +59,10 @@ const NON_MACOS_GUIDANCE: readonly string[] = [
   "Ensure the macOS device has Gemini App installed, signed in, unlocked, and Accessibility granted to Herdr Core.app.",
 ];
 
+function waitReason(reason: string | null | undefined): string {
+  return typeof reason === "string" && WAIT_REASONS.has(reason) ? reason : "not ended";
+}
+
 function failItem(
   id: GeminiAppCheckId,
   message: string,
@@ -80,10 +87,12 @@ export async function checkMacOs(
   if (!res.ok) {
     return { osName: "unknown", isNonMacOs: false, item: failItem("macos", `Failed to detect OS on "${machine}": ${res.reason}`, NON_MACOS_GUIDANCE) };
   }
-  const osName = res.result.stdout.toString("utf8").trim();
-  if (res.result.code !== 0 || osName.length === 0) {
-    const shown = osName.length > 0 ? osName : "unknown";
-    return { osName: shown, isNonMacOs: false, item: failItem("macos", `OS check failed on "${machine}": ${execFailureDetail(res.result)}`, NON_MACOS_GUIDANCE) };
+  const osName = knownOsName(res.result);
+  if (res.result.code !== 0) {
+    return { osName: osName ?? "unknown", isNonMacOs: false, item: failItem("macos", `OS check failed on "${machine}": ${exitDetail(res.result)}`, NON_MACOS_GUIDANCE) };
+  }
+  if (osName === null) {
+    return { osName: "unknown", isNonMacOs: false, item: failItem("macos", `OS check on "${machine}" answered a system name that could not be read (os_name_unreadable).`, NON_MACOS_GUIDANCE) };
   }
   if (osName !== "Darwin") {
     return { osName, isNonMacOs: true, item: failItem("macos", `Target "${machine}" runs ${osName}; Gemini App requires macOS (Darwin).`, NON_MACOS_GUIDANCE) };
@@ -96,7 +105,7 @@ export async function checkGeminiApp(
   machine: string,
   homeResult: HomeDirResult,
 ): Promise<GeminiAppCheckItem> {
-  const systemProbe = await probePath(deps.client, machine, "-d", "/Applications/Gemini.app");
+  const systemProbe = await probePath(deps.client, machine, "-d", "/Applications/Gemini.app", "Gemini.app in /Applications");
   if (systemProbe.status === "error") {
     return failItem("gemini_app", `Failed to probe Gemini.app on "${machine}": ${systemProbe.reason}`, GEMINI_INSTALL_GUIDANCE);
   }
@@ -108,7 +117,7 @@ export async function checkGeminiApp(
         GEMINI_INSTALL_GUIDANCE,
       );
     }
-    const homeProbe = await probePath(deps.client, machine, "-d", `${homeResult.path}/Applications/Gemini.app`);
+    const homeProbe = await probePath(deps.client, machine, "-d", `${homeResult.path}/Applications/Gemini.app`, "Gemini.app in the home directory");
     if (homeProbe.status === "error") {
       return failItem("gemini_app", `Failed to probe Gemini.app on "${machine}": ${homeProbe.reason}`, GEMINI_INSTALL_GUIDANCE);
     }
@@ -120,7 +129,7 @@ export async function checkGeminiApp(
   try {
     loggedIn = await deps.isGeminiLoggedIn({ machine });
   } catch (err: unknown) {
-    return failItem("gemini_app", `Failed to verify Gemini App sign-in state on "${machine}": ${errorDetail(err)}`, GEMINI_LOGIN_GUIDANCE);
+    return failItem("gemini_app", `Failed to verify Gemini App sign-in state on "${machine}": ${failureCode(err)}`, GEMINI_LOGIN_GUIDANCE);
   }
   if (!loggedIn) {
     return failItem("gemini_app", `Gemini App is installed on "${machine}" but not signed in.`, GEMINI_LOGIN_GUIDANCE);
@@ -138,7 +147,7 @@ function parseAxState(screenText: string): { readonly ok: true; readonly granted
     const state = parsed.data?.permissions?.accessibility?.state ?? parsed.data?.accessibility?.state;
     return { ok: true, granted: state === "granted" };
   } catch (err: unknown) {
-    return { ok: false, reason: `invalid agent-desktop JSON: ${errorDetail(err)}` };
+    return { ok: false, reason: `invalid agent-desktop JSON (${err instanceof SyntaxError ? "syntax" : "unexpected shape"})` };
   }
 }
 
@@ -151,7 +160,7 @@ async function cleanupProbeTerminal(
     try {
       await dispatch.killTerminal({ terminal: address });
     } catch (err: unknown) {
-      warnings.push(`kill: ${errorDetail(err)}`);
+      warnings.push(`kill: ${failureCode(err)}`);
     }
   }
   if (dispatch.removeTerminal === undefined) {
@@ -160,7 +169,7 @@ async function cleanupProbeTerminal(
     try {
       await dispatch.removeTerminal({ terminal: address });
     } catch (err: unknown) {
-      warnings.push(`remove: ${errorDetail(err)}`);
+      warnings.push(`remove: ${failureCode(err)}`);
     }
   }
   return warnings.length > 0 ? warnings.join("; ") : null;
@@ -183,7 +192,7 @@ async function runFreshAxProbe(
   if (!waited.ended) {
     return failItem(
       "accessibility",
-      `Fresh terminal Accessibility check timed out on "${machine}" (${waited.reason}).`,
+      `Fresh terminal Accessibility check timed out on "${machine}" (${waitReason(waited.reason)}).`,
       AX_PERMISSION_GUIDANCE,
     );
   }
@@ -219,7 +228,7 @@ export async function checkAccessibilityInFreshTerminal(
     terminalAddress = term.address;
     item = await runFreshAxProbe(deps, machine, term.address);
   } catch (err: unknown) {
-    item = failItem("accessibility", `Failed to verify Accessibility in a fresh terminal on "${machine}": ${errorDetail(err)}`, AX_PERMISSION_GUIDANCE);
+    item = failItem("accessibility", `Failed to verify Accessibility in a fresh terminal on "${machine}": ${failureCode(err)}`, AX_PERMISSION_GUIDANCE);
   }
   const warning = terminalAddress === null ? null : await cleanupProbeTerminal(deps.dispatch, terminalAddress);
   return withCleanupWarning(item, warning);
@@ -234,7 +243,7 @@ export async function checkScreenUnlocked(
     return failItem("screen_unlocked", `Failed to check screen lock state on "${machine}": ${res.reason}`, SCREEN_LOCK_GUIDANCE);
   }
   if (res.result.code !== 0) {
-    return failItem("screen_unlocked", `Screen lock check failed on "${machine}": ${execFailureDetail(res.result)}`, SCREEN_LOCK_GUIDANCE);
+    return failItem("screen_unlocked", `Screen lock check failed on "${machine}": ${exitDetail(res.result)}`, SCREEN_LOCK_GUIDANCE);
   }
   const output = res.result.stdout.toString("utf8");
   if (LOCKED_PLIST_PATTERN.test(output) || LOCKED_TEXT_PATTERN.test(output)) {
@@ -249,7 +258,10 @@ export function summarizePreflightFailure(
   missingDependencies: readonly GeminiAppDependency[],
   probeErrors: readonly string[],
 ): string {
-  const parts = checks.filter((item) => item.status === "fail").map((item) => `${item.id}: ${item.message}`);
+  const parts = checks.filter((item) => item.status === "fail").map((item) => {
+    const fix = item.guidanceSteps?.[0];
+    return `${item.id}: ${item.message}${fix === undefined ? "" : ` Fix: ${fix}`}`;
+  });
   if (missingDependencies.length > 0) {
     parts.push(`missingDependencies: ${missingDependencies.join(", ")}`);
   }

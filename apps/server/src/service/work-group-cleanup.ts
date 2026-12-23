@@ -8,6 +8,7 @@ import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { AuthService } from "./auth-service.ts";
+import { failureCode } from "./work-group-device-check-shims.ts";
 import { cleanupPersistedMemberAssets } from "./work-group-orphan-cleanup.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
@@ -202,6 +203,6 @@ export async function removeMachineQuoteSnapshotWithLog(
     const outcome = await quoteSync.removeMachineQuoteSnapshot(machine);
     return outcome.ok ? outcome : logQuoteSnapshotFailure(logger, machine, outcome.reason);
   } catch (err: unknown) {
-    return logQuoteSnapshotFailure(logger, machine, err instanceof Error ? err.message : String(err));
+    return logQuoteSnapshotFailure(logger, machine, `Quote snapshot removal failed (${failureCode(err)})`);
   }
 }
