@@ -39,13 +39,13 @@ function requireEnv(name: string): string {
 }
 
 /** 返回给用户看的拦截文字；放行是 null。 */
-async function scanUpdate(
-  update: PrePushUpdate,
+async function scanUpdates(
+  updates: readonly PrePushUpdate[],
   bins: { readonly git?: string; readonly gitleaks?: string } = {},
 ): Promise<string | null> {
   const gitBin = bins.git ?? fx.realGitPath;
   const common = {
-    updates: [update],
+    updates,
     remoteName: "origin",
     remoteUrl: fx.remoteRepo,
     cwd: fx.localRepo,
@@ -66,14 +66,17 @@ async function scanUpdate(
   });
 }
 
-async function scanMain(bins?: Parameters<typeof scanUpdate>[1]): Promise<string | null> {
+async function scanMain(bins?: Parameters<typeof scanUpdates>[1]): Promise<string | null> {
   const ref = "refs/heads/main";
   const localSha = await fx.gitLocal(["rev-parse", "HEAD"]);
-  return scanUpdate({ localRef: ref, localSha, remoteRef: ref, remoteSha: await fx.remoteRef() }, bins);
+  return scanUpdates([{ localRef: ref, localSha, remoteRef: ref, remoteSha: await fx.remoteRef() }], bins);
 }
 
+const newRef = (ref: string, localSha: string): PrePushUpdate =>
+  ({ localRef: ref, localSha, remoteRef: ref, remoteSha: ZERO_SHA });
+
 const scanNewRef = (ref: string, localSha: string): Promise<string | null> =>
-  scanUpdate({ localRef: ref, localSha, remoteRef: ref, remoteSha: ZERO_SHA });
+  scanUpdates([newRef(ref, localSha)]);
 
 const TOKEN = buildFakeGitHubToken();
 const STRIPE_KEY = buildFakeStripeKey();
@@ -110,14 +113,20 @@ async function writeFakeGitleaks(line: string): Promise<string> {
 }
 
 it.each([
-  { name: "默认规则那遍出错", line: "exit 2", reason: "默认密钥规则扫描失败" },
+  { name: "默认规则那遍崩溃", line: "exit 1", reason: "默认密钥规则扫描失败" },
+  { name: "退出码 2（查到命中）却没有报告", line: "exit 2", reason: "默认密钥规则扫描失败" },
   { name: "退出码 0 但没有报告", line: "exit 0", reason: "默认密钥规则扫描失败" },
-  { name: "只有私人词那遍出错", line: 'case "$*" in *--config*) exit 2 ;; esac; echo "[]"', reason: "本机私人词规则扫描失败" },
+  { name: "只有私人词那遍出错", line: 'case "$*" in *--config*) exit 1 ;; esac; echo "[]"', reason: "本机私人词规则扫描失败" },
 ])("gitleaks $name，不能查就不推", async ({ line, reason }) => {
   await fx.commitFile("ok.txt", "干净内容\n", "clean commit");
   const failure = await scanMain({ gitleaks: await writeFakeGitleaks(line) });
   expect(failure).toContain(reason);
   expect(failure).toContain("不能查就不推");
+});
+
+it("开扫前 gitleaks 不见了，不能查就不推", async () => {
+  await fx.commitFile("ok.txt", "干净内容\n", "clean commit");
+  expect(await scanMain({ gitleaks: join(fx.tempDir, "gone-gitleaks") })).toContain("未找到 gitleaks");
 });
 
 it("gitleaks 卡住超时，不能查就不推", async () => {
@@ -150,6 +159,26 @@ it("分支名里夹在下划线中间的私人词、轻量标签名里的密钥�
   expect(tag).not.toContain(TOKEN);
 });
 
+it("标签直接指向文件或目录、套在另一个标签里，里面的密钥照样要拦", async () => {
+  const base = await fx.remoteRef();
+  await fx.commitFile("s.txt", `token=${TOKEN}\n`, "secret commit");
+  await fx.gitLocal(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "tag", "-a", "inner", "-m", `token=${TOKEN}`, base]);
+  await fx.gitLocal(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "tag", "-a", "outer", "-m", "干净的外层", "inner"]);
+  for (const object of ["HEAD:s.txt", "HEAD^{tree}", "outer"]) {
+    const failure = await scanNewRef("refs/tags/v1", await fx.gitLocal(["rev-parse", object]));
+    expect(failure, object).toContain("github-pat");
+    expect(failure, object).not.toContain(TOKEN);
+  }
+});
+
+it("一次推两个新分支，前一个干净，后一个里的密钥照样要拦", async () => {
+  const clean = await fx.commitFile("ok.txt", "干净内容\n", "clean commit");
+  const dirty = await fx.commitFile("s.txt", `token=${TOKEN}\n`, "secret commit");
+  expect(
+    await scanUpdates([newRef("refs/heads/feat/a", clean), newRef("refs/heads/feat/b", dirty)]),
+  ).toContain("github-pat");
+});
+
 it("新分支只查远端还没有的提交：远端已有的历史不重复拦，自带的问题照拦；删分支不扫", async () => {
   const legacySha = await fx.commitFile("legacy.txt", `legacy=${TOKEN}\n`, "legacy remote commit");
   await fx.gitLocal(["push", "-q", "origin", "main"]);
@@ -162,12 +191,9 @@ it("新分支只查远端还没有的提交：远端已有的历史不重复拦�
   expect(dirty).not.toContain("fake-private-codename-xyz99");
 
   expect(
-    await scanUpdate({
-      localRef: "(delete)",
-      localSha: ZERO_SHA,
-      remoteRef: "refs/heads/main",
-      remoteSha: legacySha,
-    }),
+    await scanUpdates([
+      { localRef: "(delete)", localSha: ZERO_SHA, remoteRef: "refs/heads/main", remoteSha: legacySha },
+    ]),
   ).toBeNull();
 });
 
