@@ -73,7 +73,8 @@ it.each(titled(NO_DASH_CASES))("标准 1：$title 没写 -，内容带 $kind ，
 
 /** 0 到 255 各种字节都有，不是合法的文本。 */
 const BINARY_INPUT = Uint8Array.from(Array(4096).keys(), (i) => (i * 7 + Math.floor(i / 256)) % 256);
-const LARGE_INPUT = "a plain line of clean text used only to make the input large enough\n".repeat(30_000);
+/** 2 MB，比管道一次能装的多得多。检查花的时间跟词的个数走，所以每行只有几个词；带行号，丢了、乱了都比得出。 */
+const LARGE_INPUT = Array.from(Array(2000).keys(), (i) => `line ${String(i)} ${"-".repeat(1000)}\n`).join("");
 
 it.each([
   { label: "普通文字", input: CLEAN_INPUT, sources: STDIN_SOURCES },

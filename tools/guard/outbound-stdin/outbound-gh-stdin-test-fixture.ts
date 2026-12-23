@@ -1,9 +1,10 @@
 // gh 标准输入检查的验收测试夹具：起真的入口进程，接真的管道、重定向的文件、终端，或一直不关的标准输入。
 // 真 gh 换成只记参数和标准输入的假脚本；密钥、私人词、原话全是编的，不联网、不真发。
-import { spawn } from "node:child_process";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
-import { buildFakeGitHubToken, spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
+import { getErrorCode } from "@orca-board/leak-scan";
+import { buildFakeGitHubToken, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 import { QUOTE, plantOwnerQuoteHome } from "../owner-quote/owner-quote-shim-test-fixture.ts";
 import { OUTBOUND_GH_SCRIPT, createOutboundGhFixture } from "../outbound-github/outbound-gh-test-fixture.ts";
 
@@ -68,18 +69,19 @@ export interface GhStdinFixture {
   readonly cleanup: () => Promise<void>;
 }
 
+/** 告诉假 gh 这一次运行的账记在哪个目录。 */
+const CALLS_DIR_ENV = "FAKE_GH_CALLS_DIR";
+
 /** 先记参数再读标准输入：就算读的时候出错，也看得出被调用过。每个参数后面跟一个 NUL。 */
-function fakeGhScript(callsDir: string): string {
-  return [
-    "#!/usr/bin/env bash",
-    `call="${callsDir}/$$"`,
-    '{ [ $# -eq 0 ] || printf \'%s\\0\' "$@"; } > "$call.args"',
-    'if [ -t 0 ]; then printf tty > "$call.kind"',
-    'elif [ -n "${FAKE_GH_SKIP_STDIN:-}" ]; then printf skipped > "$call.kind"',
-    'else printf bytes > "$call.kind"; cat > "$call.stdin"; fi',
-    "",
-  ].join("\n");
-}
+const FAKE_GH_SCRIPT = [
+  "#!/usr/bin/env bash",
+  `call="$${CALLS_DIR_ENV}/$$"`,
+  '{ [ $# -eq 0 ] || printf \'%s\\0\' "$@"; } > "$call.args"',
+  'if [ -t 0 ]; then printf tty > "$call.kind"',
+  'elif [ -n "${FAKE_GH_SKIP_STDIN:-}" ]; then printf skipped > "$call.kind"',
+  'else printf bytes > "$call.kind"; cat > "$call.stdin"; fi',
+  "",
+].join("\n");
 
 async function readCall(callPath: string): Promise<RealGhCall> {
   const args = (await readFile(`${callPath}.args`, "utf8")).split("\0").slice(0, -1);
@@ -89,80 +91,130 @@ async function readCall(callPath: string): Promise<RealGhCall> {
   return { args, stdin: await readFile(`${callPath}.stdin`) };
 }
 
-/** 取出假 gh 收到的调用，并清空记录。 */
+/** 取出这一次运行里假 gh 收到的调用。 */
 async function takeCalls(callsDir: string): Promise<readonly RealGhCall[]> {
   const names = (await readdir(callsDir)).filter((name) => name.endsWith(".args"));
-  const calls = await Promise.all(names.map((name) => readCall(join(callsDir, name.slice(0, -".args".length)))));
-  await rm(callsDir, { recursive: true });
-  await mkdir(callsDir);
-  return calls;
+  return Promise.all(names.map((name) => readCall(join(callsDir, name.slice(0, -".args".length)))));
 }
 
-function spawnWithOpenStdin(params: {
+interface CommandParams {
+  readonly bin: string;
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
-  readonly signal: AbortSignal;
-}): Promise<{ readonly code: number | null; readonly output: string }> {
-  const { args, cwd, env, signal } = params;
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(process.execPath, args, { cwd, env, signal, killSignal: "SIGKILL", stdio: "pipe" });
-    const chunks: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => chunks.push(chunk));
-    child.on("error", rejectPromise);
-    child.on("close", (code) => {
-      resolvePromise({ code, output: Buffer.concat(chunks).toString("utf8") });
-    });
-  });
+  /** 给了就接一个一直不关、也没内容的标准输入；到点时杀掉进程。 */
+  readonly openStdinUntil?: AbortSignal;
 }
 
-export async function createGhStdinFixture(): Promise<GhStdinFixture> {
+type OneCommand = Omit<CommandParams, "cwd" | "env"> & { readonly env?: Readonly<Record<string, string>> };
+
+interface CommandRunner {
+  readonly run: (params: CommandParams) => Promise<{ readonly code: number | null; readonly output: string }>;
+  /** 停掉还没退的命令，连同它们起的进程，等都关了才返回。 */
+  readonly stopAll: () => Promise<void>;
+}
+
+function killProcessGroup(leaderPid: number): void {
+  try {
+    process.kill(-leaderPid, "SIGKILL");
+  } catch (err: unknown) {
+    if (getErrorCode(err) !== "ESRCH") throw err;
+  }
+}
+
+/** 每条命令自成一个进程组：用例超时后它起的进程还在，收尾时整组停掉，不留到删目录的时候还在写。 */
+function createCommandRunner(): CommandRunner {
+  const running = new Map<ChildProcess, Promise<void>>();
+  return {
+    run: ({ bin, args, cwd, env, openStdinUntil }) => {
+      const child = spawn(bin, args, {
+        cwd, env, detached: true, stdio: [openStdinUntil === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+        ...(openStdinUntil === undefined ? {} : { signal: openStdinUntil, killSignal: "SIGKILL" }),
+      });
+      const stdout: Buffer[] = [];
+      const stderr: Buffer[] = [];
+      child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk));
+      child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
+      const closed = new Promise<void>((resolvePromise) => {
+        child.on("close", () => {
+          running.delete(child);
+          resolvePromise();
+        });
+      });
+      running.set(child, closed);
+      return new Promise((resolvePromise, rejectPromise) => {
+        child.on("error", rejectPromise);
+        child.on("close", (code) => {
+          resolvePromise({ code, output: Buffer.concat([...stdout, ...stderr]).toString("utf8") });
+        });
+      });
+    },
+    stopAll: async () => {
+      const left = [...running];
+      for (const [child] of left) if (child.pid !== undefined) killProcessGroup(child.pid);
+      await Promise.all(left.map(([, closed]) => closed));
+    },
+  };
+}
+
+/**
+ * `afterRecordScript` 是假 gh 记完账、退出之前多跑的一段 bash，当前目录是 `tempDir`；
+ * 用来让某一次运行停在「记了账、还没收账」。
+ */
+export async function createGhStdinFixture(options?: { readonly afterRecordScript?: string }): Promise<GhStdinFixture> {
   const base = await createOutboundGhFixture();
   const home = plantOwnerQuoteHome({ tempDir: base.tempDir, homeDir: base.fakeHomeDir });
-  const callsDir = join(base.tempDir, "real-gh-calls");
-  const inputFile = join(base.tempDir, "stdin-input.bin");
   const realGh = join(base.tempDir, "real-gh");
-  await mkdir(callsDir);
-  await writeExecutableScript(realGh, fakeGhScript(callsDir));
-  const env = {
+  await writeExecutableScript(realGh, `${FAKE_GH_SCRIPT}${options?.afterRecordScript ?? ""}\n`);
+  const baseEnv = {
     ...home.env,
     PATH: base.toolBinDir,
+    // 入口进程自己也建临时目录：放在这里面，中途被停掉也跟着一起删，也不会被同时在跑的别的测试当成漏删。
+    TMPDIR: base.tempDir,
     ORCA_BOARD_REAL_GH: realGh,
     ORCA_BOARD_GITLEAKS_BIN: base.gitleaksPath,
     ORCA_BOARD_PRIVATE_GITLEAKS: base.fakePrivateConfigPath,
   };
   const cwd = base.tempDir;
-  const finish = async (res: { readonly code: number | null; readonly output: string }): Promise<EntryRun> => ({
-    code: res.code,
-    output: res.output,
-    calls: await takeCalls(callsDir),
-  });
+  const commands = createCommandRunner();
+  let closed = false;
+  /** 超时的用例收尾后还会接着往下走，不让它再起新的运行。 */
+  const requireOpen = (): void => {
+    if (closed) throw new Error("夹具已经收尾，不能再起新的运行");
+  };
+
+  /** 每次运行记自己的账：别的运行留下的进程写不进来。 */
+  const runOnce = async (command: OneCommand): Promise<EntryRun> => {
+    requireOpen();
+    const callsDir = await mkdtemp(join(base.tempDir, "real-gh-calls-"));
+    const res = await commands.run({ ...command, cwd, env: { ...baseEnv, [CALLS_DIR_ENV]: callsDir, ...command.env } });
+    return { ...res, calls: await takeCalls(callsDir) };
+  };
 
   return {
     tempDir: base.tempDir,
     run: async (args, input, source) => {
+      requireOpen();
+      const inputFile = join(await mkdtemp(join(base.tempDir, "stdin-input-")), "input.bin");
       await writeFile(inputFile, input);
-      const res = await spawnCommand({
+      return runOnce({
         bin: join(base.toolBinDir, "bash"),
         args: ["-c", FEED_SCRIPT[source], "feed", inputFile, process.execPath, OUTBOUND_GH_SCRIPT, ...args],
-        cwd,
-        env,
       });
-      return finish({ code: res.code, output: `${res.stdout}${res.stderr}` });
     },
-    runOnTerminal: async (args) => {
-      const res = await spawnCommand({
+    runOnTerminal: (args) =>
+      runOnce({
         bin: "python3",
         args: ["-c", TERMINAL_SCRIPT, process.execPath, OUTBOUND_GH_SCRIPT, ...args],
-        cwd,
         // python3 不在隔离的工具目录里，只为找到它才接上本机的 PATH；真 gh 仍是写死的假脚本。
-        env: { ...env, PATH: [base.toolBinDir, process.env["PATH"] ?? "/usr/bin:/bin"].join(delimiter) },
-      });
-      return finish({ code: res.code, output: `${res.stdout}${res.stderr}` });
+        env: { PATH: [base.toolBinDir, process.env["PATH"] ?? "/usr/bin:/bin"].join(delimiter) },
+      }),
+    runWithOpenStdin: (args, signal) =>
+      runOnce({ bin: process.execPath, args: [OUTBOUND_GH_SCRIPT, ...args], env: SKIP_STDIN_ENV, openStdinUntil: signal }),
+    cleanup: async () => {
+      closed = true;
+      await commands.stopAll();
+      await base.cleanup();
     },
-    runWithOpenStdin: async (args, signal) =>
-      finish(await spawnWithOpenStdin({ args: [OUTBOUND_GH_SCRIPT, ...args], cwd, env: { ...env, ...SKIP_STDIN_ENV }, signal })),
-    cleanup: base.cleanup,
   };
 }
