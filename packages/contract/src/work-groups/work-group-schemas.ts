@@ -16,6 +16,10 @@ import { RoleIdSchema } from "../shared/vocabulary.ts";
 import {
   HERDR_DOC_NAME_MAX_LENGTH, HerdrDocNameSchema, SlotHolderRefSchema, type HerdrDocName,
 } from "./slot-schemas.ts";
+import {
+  WorkGroupDisbandScratchDirItemSchema,
+  WorkGroupDisbandWorktreeItemSchema,
+} from "./work-group-cleanup-schemas.ts";
 
 export const WORK_GROUP_DOC_PREFIX_ROSTER = "owg-" as const;
 export const WORK_GROUP_DOC_PREFIX_INBOX = "oin-" as const;
@@ -300,26 +304,7 @@ export const WaitWorkGroupOutputSchema = z.strictObject({
 });
 export type WaitWorkGroupOutput = z.infer<typeof WaitWorkGroupOutputSchema>;
 
-export const WORK_GROUP_WORKTREE_CLEANUP_STATUSES = [
-  "removed",
-  "dirty_preserved",
-  "already_absent",
-] as const;
-export const WorkGroupWorktreeCleanupStatusSchema = z.enum(
-  WORK_GROUP_WORKTREE_CLEANUP_STATUSES,
-);
-export type WorkGroupWorktreeCleanupStatus = z.infer<
-  typeof WorkGroupWorktreeCleanupStatusSchema
->;
-
-export const WorkGroupDisbandWorktreeItemSchema = z.strictObject({
-  machineCode: MachineCodeSchema,
-  worktreePath: z.string().min(1).max(1024),
-  status: WorkGroupWorktreeCleanupStatusSchema,
-});
-export type WorkGroupDisbandWorktreeItem = z.infer<
-  typeof WorkGroupDisbandWorktreeItemSchema
->;
+export * from "./work-group-cleanup-schemas.ts";
 
 export const DisbandWorkGroupInputSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
@@ -333,5 +318,6 @@ export const DisbandWorkGroupOutputSchema = z.strictObject({
   stoppedMembers: z.array(WorkGroupTerminalRefSchema),
   releasedHolders: z.array(SlotHolderRefSchema),
   worktrees: z.array(WorkGroupDisbandWorktreeItemSchema),
+  scratchDirs: z.array(WorkGroupDisbandScratchDirItemSchema).optional(),
 });
 export type DisbandWorkGroupOutput = z.infer<typeof DisbandWorkGroupOutputSchema>;
