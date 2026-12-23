@@ -36,6 +36,17 @@ const REMOTE_DIR_NAME = "remote.git";
 const LOCAL_DIR_NAME = "local-repo";
 const TEMPLATE_PREFIX = "orca-guard-template-";
 
+/** 提交方看 maintenance.auto 和 gc.auto，接收推送的裸仓另看 receive.autogc。 */
+const NO_AUTO_MAINTENANCE_CONFIG = [
+  "[maintenance]",
+  "\tauto = false",
+  "[gc]",
+  "\tauto = 0",
+  "[receive]",
+  "\tautogc = false",
+  "",
+].join("\n");
+
 /** 登记过的临时目录 → 建它时用的前缀（删除时核对目录名）。 */
 const registeredDirs = new Map<string, string>();
 let repoTemplate: Promise<RepoTemplate> | null = null;
@@ -113,11 +124,23 @@ async function writeTree(dir: string, entries: readonly TreeEntry[]): Promise<vo
   );
 }
 
+/**
+ * 建模板时关掉 git 的自动维护：它会留在后台占着锁文件，读模板时可能抄进去，或者读到一半消失。
+ * 设置放在仓库外的全局配置里，不会跟着复制出去；不用 `-c`，因为本地推送时它传不到裸仓那一头。
+ */
 async function buildRepoTemplate(params: Omit<RepoPairParams, "dir">): Promise<RepoTemplate> {
   const dir = await createGuardTempDir(TEMPLATE_PREFIX);
   try {
-    const { baseSha } = await buildRepoPair({ ...params, dir });
-    return { tree: await readTree(dir), baseSha };
+    const configPath = join(dir, "gitconfig");
+    await writeFile(configPath, NO_AUTO_MAINTENANCE_CONFIG, "utf8");
+    const reposDir = join(dir, "repos");
+    await mkdir(reposDir);
+    const { baseSha } = await buildRepoPair({
+      dir: reposDir,
+      realGitPath: params.realGitPath,
+      env: { ...params.env, GIT_CONFIG_GLOBAL: configPath },
+    });
+    return { tree: await readTree(reposDir), baseSha };
   } finally {
     await removeGuardTempDir(dir);
   }
