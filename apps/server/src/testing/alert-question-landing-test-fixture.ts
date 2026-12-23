@@ -24,7 +24,7 @@ import { pairNamedDevice } from "../device-revoke-test-fixture.ts";
 import { startServer, type RunningServer } from "../index.ts";
 import { REPO_PROJECT_ID, SceneCore, terminal } from "../service/board-activity-1124-test-fixture.ts";
 import { bootPackedServiceWorker, postToOpenBoard, type PhoneAi } from "./alert-click-destination-test-fixture.ts";
-import { PushInbox, createSubscription, openPush, subscribeBody, type FakeSubscription } from "./alerts-1032-push-test-fixture.ts";
+import { createPushInbox, createSubscription, openPush, subscribeBody, type FakeSubscription, type PushInbox } from "./alerts-push-inbox-test-fixture.ts";
 import { IPHONE, type ClaudeRecord } from "./board-wide-layout-scrollbar-test-fixture.ts";
 
 /** 读这个 AI 的对话记录：读得到、报错、一直不回来。 */
@@ -196,7 +196,7 @@ function bootBackend(options: AlertSceneOptions, dist: ResolvedBoardDist | null,
 async function runWithBackend(options: AlertSceneOptions, dist: ResolvedBoardDist | null, run: (backend: AlertBackend) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "orca-alert-landing-"));
   const clock = createStoppedClock();
-  const inbox = new PushInbox();
+  const inbox = createPushInbox();
   const records = new ConversationRecords(root, options.ais);
   const core = new SceneCore(options.ais.map((ai, index) => {
     const pid = FIRST_PID + index;
