@@ -82,6 +82,21 @@ it("worktree 放在项目里面时，按里面那一层认文档", async () => {
   expect(await decide(command("cat trees/one/docs/tables.toml"), nested)).toEqual(allowed("document"));
 });
 
+it("带引号的 [[ 只是一个参数，这一行照样读得懂", async () => {
+  expect(await decide(command("grep '[[' src/a.ts"))).toEqual(allowed("code_read"));
+  expect(withoutMessage(await decide(command("orca ask \"[[\"; rm src/a.ts")))).toEqual(CHANGE_BLOCKED);
+});
+
+it("<> 打开来也能写，按改文件算", async () => {
+  expect(withoutMessage(await decide(command("echo x <> src/a.ts")))).toEqual(CHANGE_BLOCKED);
+  expect(await decide(command("echo x 1<> /work/tmp/a.txt"))).toEqual(allowed("outside_project"));
+});
+
+it(":/ 后面是提交说明，不是绝对路径", async () => {
+  expect(await decide(command("git show :/fix"))).toEqual(allowed("code_read"));
+  expect(await decide(command("git -C /work/tmp show :/fix"))).toEqual(allowed("outside_project"));
+});
+
 const LONG = 50_000;
 it.each(["$(", "( ", "<<A ", "cd a;", "'", "${", "-", "\n"])("很长、很深的命令也答得出来，不报错：%j 重复很多遍", async (piece) => {
   expect(await decide(command(piece.repeat(LONG)))).toMatchObject({ outcome: "allow" });
