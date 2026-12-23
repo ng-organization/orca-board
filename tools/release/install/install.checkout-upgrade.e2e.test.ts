@@ -1,8 +1,9 @@
 // #1111 验收预写（AC1 + AC2）：`orca upgrade --from-checkout` 免 .tar.gz 往返直装，黑盒全链路。在隔离 ORCA_HOME + ORCA_ISOLATED_RUN=1 的一次性沙盒
-// （install-sandbox.e2e-helper.ts）里按顺序真跑：tools/release/release-package.ts 打本机包 v0.1.0（bin/node 是跑测试这份 node 的零拷贝克隆，即真 node 二进制）
+// （install-sandbox.e2e-helper.ts）里按顺序真跑：tools/release/release-package.ts 打本机包 v0.1.0（用小脚本顶替 node）
+// → 解开包，把 bin/node 换成跑测试这份 node 的零拷贝克隆（真 node 二进制），按规范 tar 重新打包并签名（单独占一条准备用例，不跟打包挤同一条的时限，#1167）
 // → `sh install.sh` 装上 → `orca setup` 装替身与常驻服务（假 launchctl / systemctl 拉起真后台）→ 已装启动器 `<binDir>/orca upgrade --from-checkout <检出> --yes`
 // （检出是当前仓库同一提交的本地克隆，走默认打包路径）→ `orca upgrade --rollback --yes`。各步依赖前一步，按顺序执行（打包放在测试里，不在钩子里）；
-// 写盘观察在准备第 2 步末尾开始，升级单独占一条用例，观察收尾（等迟到事件、整树记账）与指纹放在第一条 AC1 里，免得几件事挤进同一条的 20 秒。
+// 写盘观察在准备第 3 步末尾开始，升级单独占一条用例，观察收尾（等迟到事件、整树记账）与指纹放在第一条 AC1 里，免得几件事挤进同一条的 20 秒。
 // 对实现只做这几条黑盒约定（其余一概不锁）：
 // 1. 「源 Node 二进制」= 正在跑 orca 的那份 node，即已装版本 `<install_root>/versions/0.1.0/bin/node`（与安装根同一文件系统，权限 0755）。
 // 2. AC1「复用底层存储」按硬链接认：新版本目录 bin/node 与源 node 同 dev + 同 inode（工单「要做」写明同盘优先硬链接），源文件内容、权限、修改时间不变；
@@ -15,14 +16,15 @@
 // 5. AC2：直装版本目录照常走完升级预检、停旧起新与三点核对（真后台 /health 报新版本与 buildId）；旧版本清理删掉过期的 0.0.9（其 bin/node 与在用版本共用 inode，
 //    模拟上一次直装留下的），不伤在用与上一版的 bin/node；防泄露替身绑到新版快照（快照文件只读）且替身运行时 node 能跑；随后 --rollback 退回 0.1.0。
 import { readFileSync, realpathSync } from "node:fs";
-import { link, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { basename, join } from "node:path";
 import { InstallReceiptSchema, InstalledReleaseMetadataSchema, RELEASE_METADATA_FILENAME, formatReleaseArchiveFilename, parseJson } from "@orca-board/contract";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
+import { extractStrictTarGz, packDirectoryToStrictTarGz } from "../packaging/tar-fs.ts";
 import { WriteObserver, checkoutUpgradeEnv, cloneCheckout, cloneHostNode, contentOf, inodeTree, sameInode, stampFile, type FileStamp } from "./install-checkout.e2e-helper.ts";
-import { HOST_TARGET, fingerprintOf, newKeyPair, pemOf, runProcess, runReleasePackage, writeRelease, type ProcResult, type WrittenRelease } from "./install-release.e2e-helper.ts";
+import { HOST_TARGET, fingerprintOf, newKeyPair, pemOf, runProcess, runReleasePackage, writeNodeShim, writeRelease, type ProcResult, type WrittenRelease } from "./install-release.e2e-helper.ts";
 import { createSandbox, disposeSandbox, outputOf, ownerStamp, runInstallSh, runOrca, seedFakeTools, startReleaseServer, type ReleaseServer, type Sandbox } from "./install-sandbox.e2e-helper.ts";
 
 const KEY = newKeyPair();
@@ -30,12 +32,18 @@ const [OLD, STALE] = ["0.1.0", "0.0.9"] as const;
 const ownerBefore = ownerStamp();
 let sb: Sandbox;
 let server: ReleaseServer;
+/** 准备第 1 步打出来的包（bin/node 还是小脚本）。 */
+let shimPack: { readonly archivePath: string; readonly commitSha: string };
 let v1: WrittenRelease;
 interface Chain {
   readonly sha: string; readonly checkout: string; readonly env: Record<string, string>; readonly srcNode: string; readonly srcBefore: FileStamp;
   readonly versionId: string; readonly newDir: string; readonly observer: WriteObserver;
 }
 let chain: Chain;
+/** 建好一样就登记一样，收尾按相反顺序逐个做：前面哪一步失败，都只收已经建好的。 */
+const cleanups: (() => void | Promise<void>)[] = [];
+/** 第一条没过的准备用例：后面的用例直接报它，不再各自抛读不到属性的错，盖住真正的原因。 */
+let failedSetup: string | undefined;
 
 const freePort = (): Promise<number> => new Promise((done, fail) => {
   const probe = createServer().once("error", fail).listen(0, "127.0.0.1", () => {
@@ -46,6 +54,7 @@ const freePort = (): Promise<number> => new Promise((done, fail) => {
 
 beforeAll(async () => {
   sb = await createSandbox("orca-verify-1111-");
+  cleanups.push(() => disposeSandbox(sb));
   await seedFakeTools(sb);
   sb.env["ORCA_PORT"] = String(await freePort());
   for (const dir of new Set([sb.rt.configDir, sb.rt.accountConfigDir])) {
@@ -54,12 +63,24 @@ beforeAll(async () => {
     await writeFile(join(dir, "owner-quote-exclude.txt"), "# owner quote exclusions\n", { mode: 0o600 });
   }
   server = await startReleaseServer(join(sb.root, "rel"));
+  cleanups.push(() => server.close());
+});
+
+beforeEach(({ task, onTestFailed }) => {
+  if (failedSetup !== undefined) throw new Error(`not run: an earlier step failed first (${failedSetup})`);
+  if (task.name.startsWith("setup ")) onTestFailed(() => { failedSetup ??= task.name; });
 });
 
 afterAll(async () => {
-  chain.observer.stop();
-  await server.close();
-  await disposeSandbox(sb);
+  const failures: unknown[] = [];
+  for (const cleanup of cleanups.reverse()) {
+    try {
+      await cleanup();
+    } catch (err: unknown) {
+      failures.push(err);
+    }
+  }
+  expect(failures).toEqual([]);
   expect(ownerStamp()).toEqual(ownerBefore);
 });
 
@@ -71,42 +92,54 @@ const versionDir = (id: string): string => join(sb.installRoot, "versions", id);
 const nodeVersionOf = async (bin: string): Promise<string> => (await runProcess(bin, ["--version"], { env: sb.env, timeoutMs: 10_000 })).stdout.trim();
 const metaOf = (dir: string): z.infer<typeof InstalledReleaseMetadataSchema> => parseJson(readFileSync(join(dir, RELEASE_METADATA_FILENAME), "utf8"), InstalledReleaseMetadataSchema);
 
-it("setup 1/3 (for AC1/AC2): release-package.ts packs the host v0.1.0 bundle with a real node binary as bin/node", async () => {
+it("setup 1/4 (for AC1/AC2): release-package.ts packs the host v0.1.0 bundle with a small script standing in for node", async () => {
   const work = join(sb.root, "pack");
   await mkdir(work, { recursive: true });
   await writeFile(join(work, "release-signing.pub.pem"), pemOf(KEY));
-  const nodeBinPath = await cloneHostNode(join(work, "node-src", "node"));
-  const packed = await runReleasePackage({ outDir: join(work, "out"), version: OLD, seq: 1, publicKeyPath: join(work, "release-signing.pub.pem"), nodeBinPath, target: HOST_TARGET });
+  const packed = await runReleasePackage({ outDir: join(work, "out"), version: OLD, seq: 1, publicKeyPath: join(work, "release-signing.pub.pem"), nodeBinPath: await writeNodeShim(join(work, "node-shim")), target: HOST_TARGET });
   expect(packed.code, outputOf(packed)).toBe(0);
-  const archive = await readFile(join(work, "out", formatReleaseArchiveFilename(OLD, HOST_TARGET)));
-  v1 = await writeRelease(join(sb.root, "rel", OLD), { version: OLD, seq: 1, bundledKey: KEY, archive, commitSha: packed.commitSha });
-  const versionId = `checkout-${packed.commitSha.slice(0, 12)}`;
-  chain = {
-    sha: packed.commitSha, checkout: join(sb.root, "checkout"), env: {}, srcNode: join(versionDir(OLD), "bin", "node"), srcBefore: await stampFile(nodeBinPath),
-    versionId, newDir: versionDir(versionId), observer: new WriteObserver([sb.orcaHome, sb.env["TMPDIR"] ?? join(sb.root, "tmp")]),
-  };
+  shimPack = { archivePath: join(work, "out", formatReleaseArchiveFilename(OLD, HOST_TARGET)), commitSha: packed.commitSha };
 });
 
-it("setup 2/3 (for AC1/AC2): install.sh + orca setup bring up v0.1.0; a stale 0.0.9 shares its bin/node storage; a clean checkout of the same commit is cloned; the write observer starts", async () => {
+it("setup 2/4 (for AC1/AC2): the v0.1.0 bundle gets a real node binary as bin/node, is repacked as a strict tar and signed", async () => {
+  const work = join(sb.root, "repack");
+  const [tree, archivePath] = [join(work, "tree"), join(work, "real-node.tar.gz")];
+  await extractStrictTarGz(shimPack.archivePath, tree);
+  await cloneHostNode(join(tree, "bin", "node"));
+  await packDirectoryToStrictTarGz(tree, archivePath);
+  const [archive, shimArchive] = [await readFile(archivePath), await stat(shimPack.archivePath)];
+  expect(archive.length, "the repacked archive must carry the real node binary").toBeGreaterThan(shimArchive.size);
+  v1 = await writeRelease(join(sb.root, "rel", OLD), { version: OLD, seq: 1, bundledKey: KEY, archive, commitSha: shimPack.commitSha });
+});
+
+it("setup 3/4 (for AC1/AC2): install.sh + orca setup bring up v0.1.0 with the real node binary; a stale 0.0.9 shares its bin/node storage; a clean checkout of the same commit is cloned; the write observer starts", async () => {
   const install = await runInstallSh(sb, ["--base-url", server.urlFor(v1.dir), "--expected-key-fingerprint", fingerprintOf(KEY), "--no-setup"]);
   expect(install.code, outputOf(install)).toBe(0);
   const setup = await runOrca(sb, ["setup", "--non-interactive", "--skip-tailscale", "--skip-pair", "--json"]);
   expect(setup.code, outputOf(setup)).toBe(0);
   expect({ current: currentVersion(), health: (await health()).releaseVersion }).toEqual({ current: OLD, health: OLD });
+  const [sha, srcNode] = [shimPack.commitSha, join(versionDir(OLD), "bin", "node")];
   const staleBin = join(versionDir(STALE), "bin");
-  await mkdir(staleBin, { recursive: true }).then(() => link(chain.srcNode, join(staleBin, "node")));
+  await mkdir(staleBin, { recursive: true }).then(() => link(srcNode, join(staleBin, "node")));
   await writeFile(join(versionDir(STALE), RELEASE_METADATA_FILENAME), `${JSON.stringify({ ...metaOf(versionDir(OLD)), version: STALE, tag: `v${STALE}` }, null, 2)}\n`);
-  await cloneCheckout(chain.checkout, chain.sha, pemOf(KEY));
-  chain = { ...chain, env: await checkoutUpgradeEnv(sb.env, sb.fakeBin, join(sb.root, "tool-bin")), srcBefore: await stampFile(chain.srcNode) };
+  const [srcBefore, hostNode] = await Promise.all([stampFile(srcNode), stampFile(realpathSync(process.execPath))]);
+  expect({ perm: srcBefore.perm, sha256: srcBefore.sha256 }, "installed bin/node must be the real node binary").toEqual({ perm: 0o755, sha256: hostNode.sha256 });
+  const versionId = `checkout-${sha.slice(0, 12)}`;
+  const observer = new WriteObserver([sb.orcaHome, sb.env["TMPDIR"] ?? join(sb.root, "tmp")]);
+  cleanups.push(() => { observer.stop(); });
+  chain = {
+    sha, checkout: await cloneCheckout(join(sb.root, "checkout"), sha, pemOf(KEY)), env: await checkoutUpgradeEnv(sb.env, sb.fakeBin, join(sb.root, "tool-bin")),
+    srcNode, srcBefore, versionId, newDir: versionDir(versionId), observer,
+  };
   await observing();
 });
 
 let observerStarted: Promise<void> | undefined;
 let upgradePromise: Promise<ProcResult> | undefined;
 let settledPromise: Promise<ProcResult> | undefined;
-/** 写盘观察只开一次（准备第 2 步末尾，升级开始之前）。 */
+/** 写盘观察只开一次（准备第 3 步末尾，升级开始之前）。 */
 const observing = (): Promise<void> => (observerStarted ??= chain.observer.start());
-/** 只升级一次（准备第 3 步承担耗时）：开着写盘观察，经已装启动器调用。 */
+/** 只升级一次（准备第 4 步承担耗时）：开着写盘观察，经已装启动器调用。 */
 function upgraded(): Promise<ProcResult> {
   upgradePromise ??= observing().then(() =>
     runProcess(join(sb.binDir, "orca"), ["upgrade", "--from-checkout", chain.checkout, "--yes"], { env: chain.env, cwd: sb.root, timeoutMs: 19_000 }));
@@ -122,7 +155,7 @@ function settled(): Promise<ProcResult> {
   return settledPromise;
 }
 
-it("setup 3/3 (for AC1/AC2): the installed launcher runs `orca upgrade --from-checkout <checkout> --yes` once, with the write observer on", async () => {
+it("setup 4/4 (for AC1/AC2): the installed launcher runs `orca upgrade --from-checkout <checkout> --yes` once, with the write observer on", async () => {
   const res = await upgraded();
   expect(res.code, outputOf(res)).toBe(0);
 });

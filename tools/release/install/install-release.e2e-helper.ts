@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import {
@@ -173,8 +173,18 @@ export function runProcess(bin: string, args: readonly string[], opts: { readonl
 }
 
 export interface PackOptions { readonly outDir: string; readonly version: string; readonly seq: number; readonly publicKeyPath: string; readonly nodeBinPath: string; readonly target?: ReleaseTarget }
-/** 黑盒跑发版打包：`node tools/release/release-package.ts --tag … --commit HEAD --seq … [--target …] --out-dir … --public-key … --local-node-bin …`。 */
+/** 小脚本只有几十字节，真 node 有一百多 MB；1 MiB 足够分开两者。 */
+const NODE_SHIM_MAX_BYTES = 1024 * 1024;
+/** 真 node 交给打包脚本，压缩、算摘要、冒烟解包全挤进同一步，机器一忙就撞时限（#1167）；stat 跟着软链看，打包时拷的也是软链指向的内容。 */
+async function assertNodeShim(nodeBinPath: string): Promise<void> {
+  const { size } = await stat(nodeBinPath);
+  if (size <= NODE_SHIM_MAX_BYTES) return;
+  throw new Error(`runReleasePackage 不收真 node 二进制（${nodeBinPath}，${String(size)} 字节）：打包请用 writeNodeShim 写的小脚本；要真 node，另起一条准备用例解开包、换掉 bin/node 再按规范 tar 重新打包（见 install.checkout-upgrade.e2e.test.ts）。`);
+}
+
+/** 黑盒跑发版打包（--local-node-bin 只收小脚本）：`node tools/release/release-package.ts --tag … --commit HEAD --seq … [--target …] --out-dir … --public-key … --local-node-bin …`。 */
 export async function runReleasePackage(o: PackOptions): Promise<ProcResult & { readonly commitSha: string }> {
+  await assertNodeShim(o.nodeBinPath);
   const commitSha = (await runProcess("git", ["rev-parse", "HEAD"], { env: process.env, timeoutMs: 10_000 })).stdout.trim();
   const args = [RELEASE_PACKAGE_TS, "--tag", `v${o.version}`, "--commit", commitSha, "--seq", String(o.seq), ...(o.target !== undefined ? ["--target", o.target] : []), "--out-dir", o.outDir, "--public-key", o.publicKeyPath, "--local-node-bin", o.nodeBinPath];
   return { ...(await runProcess(process.execPath, args, { env: process.env, timeoutMs: 18_000 })), commitSha };
