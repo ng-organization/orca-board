@@ -8,6 +8,8 @@ import {
   writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
 import {
+  REPO_RULE_WORD,
+  ZERO_SHA,
   createHooksTestFixture,
   prepareWorkflowScan,
   type HooksTestFixture,
@@ -38,12 +40,12 @@ interface HookResult {
 const BLOCKED = { code: 1, reasonNamed: true, echoed: [] };
 const PASSED = { code: 0, stderr: "" };
 
-/** 拦下要同时做到：退出码 1、说出 reason（规则名或原因）、不回显原值。 */
-function blockedBy(reason: string, res: HookResult): unknown {
+/** 拦下要同时做到：退出码 1、说出每个 reason（规则名、位置或原因）、不回显原值。 */
+function blockedBy(reasons: string | readonly (string | RegExp)[], res: HookResult): unknown {
   const text = `${res.stdout}${res.stderr}`;
   return {
     code: res.code,
-    reasonNamed: res.stderr.includes(reason),
+    reasonNamed: [reasons].flat().every((r) => (typeof r === "string" ? res.stderr.includes(r) : r.test(res.stderr))),
     echoed: [TOKEN, PRIVATE_HOST].filter((raw) => text.includes(raw)),
   };
 }
@@ -57,9 +59,9 @@ async function writeIgnoreFile(...fingerprints: readonly string[]): Promise<void
 }
 
 it("pre-commit 拦密钥和私人词，放行注释、工作目录里的和同提交暂存的 .gitleaksignore 都不管用；干净提交放行", async () => {
-  await fx.stage({ "a.txt": ALLOWED_TOKEN_LINE });
+  await fx.stage({ "a.txt": `${ALLOWED_TOKEN_LINE}${REPO_RULE_WORD}\n` });
   await writeIgnoreFile("a.txt:github-pat:1");
-  expect(blockedBy("github-pat", await fx.runPreCommit())).toEqual(BLOCKED);
+  expect(blockedBy(["github-pat", "fixture-repo-rule"], await fx.runPreCommit())).toEqual(BLOCKED);
 
   await fx.git(["add", ".gitleaksignore"]);
   expect(blockedBy("github-pat", await fx.runPreCommit()), "暂存的 .gitleaksignore").toEqual(BLOCKED);
@@ -73,12 +75,14 @@ it("pre-commit 拦密钥和私人词，放行注释、工作目录里的和同�
 });
 
 it("pre-push 拦密钥和私人词，放行注释和 .gitleaksignore 不管用；引用清单残缺照拦；干净提交放行", async () => {
-  const secretSha = await fx.commitFile("s.txt", ALLOWED_TOKEN_LINE, "secret");
+  const secretSha = await fx.commitFile("s.txt", `${ALLOWED_TOKEN_LINE}${REPO_RULE_WORD}\n`, "secret");
   await writeIgnoreFile("s.txt:github-pat:1", `${secretSha}:s.txt:github-pat:1`);
-  expect(blockedBy("github-pat", await fx.runPrePush(pushLine(secretSha, fx.baseSha)))).toEqual(BLOCKED);
+  const secretPush = await fx.runPrePush(pushLine(secretSha, fx.baseSha));
+  expect(blockedBy(["github-pat", "fixture-repo-rule"], secretPush)).toEqual(BLOCKED);
 
-  const privateSha = await fx.commitFile("p.txt", ALLOWED_PRIVATE_LINE, "private");
-  expect(blockedBy("fake-private-host", await fx.runPrePush(pushLine(privateSha, secretSha)))).toEqual(BLOCKED);
+  const privateSha = await fx.commitFile("p.p12", ALLOWED_PRIVATE_LINE, "private");
+  const privatePush = await fx.runPrePush(pushLine(privateSha, secretSha));
+  expect(blockedBy(["fake-private-host", "pkcs12-file"], privatePush), "私人词和按路径的规则").toEqual(BLOCKED);
 
   expect(blockedBy("扫描失败", await fx.runPrePush(`refs/heads/main ${privateSha}\n`)), "引用清单残缺").toEqual(BLOCKED);
 
@@ -86,7 +90,7 @@ it("pre-push 拦密钥和私人词，放行注释和 .gitleaksignore 不管用�
   expect(await fx.runPrePush(pushLine(cleanSha, privateSha))).toMatchObject(PASSED);
 });
 
-it("pre-push 把远端名交给扫描：换了底再强推，远端 main 上已有的提交不重扫", async () => {
+it("pre-push 把远端名和整张引用清单交给扫描：换底强推不重扫远端已有的提交；新分支的提交说明、作者名、分支名、附注标签的说明照拦", async () => {
   await fx.git(["checkout", "-q", "-b", "feat"]);
   const oldSha = await fx.commitFile("feat.txt", "分支原提交\n", "feat old");
   await fx.git(["push", "-q", "origin", "feat"]);
@@ -96,6 +100,23 @@ it("pre-push 把远端名交给扫描：换了底再强推，远端 main 上已�
   await fx.git(["checkout", "-q", "-B", "feat", "main"]);
   const newSha = await fx.commitFile("feat.txt", "分支原提交\n", "feat rebased");
   expect(await fx.runPrePush(pushLine(newSha, oldSha, "refs/heads/feat"))).toMatchObject(PASSED);
+
+  // 提交已在 origin、不在 mirror；清单里还跟着一条删分支。
+  await fx.git(["remote", "add", "mirror", join(fx.tempDir, "mirror.git")]);
+  const messageSha = await fx.commitFile("msg.txt", "干净\n", `说明带 ${TOKEN}`);
+  await fx.git(["push", "-q", "origin", "HEAD:refs/heads/topic"]);
+  const newBranch = `${pushLine(messageSha, ZERO_SHA, "refs/heads/topic")}(delete) ${ZERO_SHA} refs/heads/gone ${fx.baseSha}\n`;
+  const branchPush = await fx.runPrePush(newBranch, fx.baseEnv, "mirror");
+  expect(blockedBy([/github-pat.*message line/u], branchPush), "新分支的提交说明").toEqual(BLOCKED);
+
+  const authorSha = await fx.commitFile("author.txt", "干净\n", "clean", PRIVATE_HOST);
+  const authorPush = await fx.runPrePush(pushLine(authorSha, messageSha, `refs/heads/${PRIVATE_HOST}`));
+  const authorAndRef = [/fake-private-host.*, author（/u, /fake-private-host.*位置：push #1 localRef /u];
+  expect(blockedBy(authorAndRef, authorPush), "作者名和分支名").toEqual(BLOCKED);
+
+  const tagSha = await fx.annotatedTag("v1", fx.baseSha, `发布说明带 ${TOKEN}`);
+  const withTag = `${pushLine(newSha, oldSha, "refs/heads/feat")}${pushLine(tagSha, ZERO_SHA, "refs/tags/v1")}`;
+  expect(blockedBy([/github-pat.*位置：tag /u], await fx.runPrePush(withTag)), "附注标签的说明").toEqual(BLOCKED);
 });
 
 it("secrets.yml 的扫描命令扫全部历史：后来删掉的密钥照拦，放行注释和 .gitleaksignore 不管用；git 吐警告照扫；干净历史放行", async () => {
@@ -105,10 +126,13 @@ it("secrets.yml 的扫描命令扫全部历史：后来删掉的密钥照拦，�
   const runScan = await prepareWorkflowScan(fx, command);
   expect(await runScan()).toMatchObject(PASSED);
 
-  const secretSha = await fx.commitFile("ci.txt", ALLOWED_TOKEN_LINE, "secret");
-  await fx.commitFile("ci.txt", "删掉了\n", "remove");
+  // 密钥只在另一条分支的历史里，当前分支上没有。
+  await fx.git(["checkout", "-q", "-b", "side"]);
+  const secretSha = await fx.commitFile("ci.txt", `${ALLOWED_TOKEN_LINE}${REPO_RULE_WORD}\n`, "secret");
+  await fx.commitFile("ci.txt", "删掉了\n", `删掉 ${TOKEN}`);
+  await fx.git(["checkout", "-q", "main"]);
   await writeIgnoreFile("ci.txt:github-pat:1", `${secretSha}:ci.txt:github-pat:1`);
-  expect(blockedBy("github-pat", await runScan())).toEqual(BLOCKED);
+  expect(blockedBy([/github-pat.*file #/u, /github-pat.*message line/u, "fixture-repo-rule"], await runScan())).toEqual(BLOCKED);
 
   const warnDir = join(fx.tempDir, "warn-bin");
   await createWarningGitDir(warnDir, fx.realGitPath);
@@ -144,7 +168,7 @@ it("把 node、gitleaks、git 换成 /bin/true，或者没装 gitleaks，pre-com
   expect(blockedBy("没装 gitleaks", await fx.runPreCommit())).toEqual(BLOCKED);
 });
 
-it("私人词配置没有规则或者不存在时，pre-commit 不放行", async () => {
+it("私人词配置没有规则或者不存在时，pre-commit 不放行；配置齐全时，只靠文件名命中的也拦", async () => {
   const emptyConfig = join(fx.tempDir, "empty.toml");
   await writeFile(emptyConfig, "# 只有注释，没有规则\n", "utf8");
   await fx.stage({ "a.txt": "干净内容\n" });
@@ -156,4 +180,6 @@ it("私人词配置没有规则或者不存在时，pre-commit 不放行", async
     expect(blockedBy("缺本机私人词配置", res)).toEqual(BLOCKED);
     expect(res.stderr).toContain(reason);
   }
+  await fx.stage({ "cert.p12": "干净内容\n", [`${PRIVATE_HOST}.txt`]: "干净内容\n" });
+  expect(blockedBy(["pkcs12-file", "fake-private-host"], await fx.runPreCommit())).toEqual(BLOCKED);
 });

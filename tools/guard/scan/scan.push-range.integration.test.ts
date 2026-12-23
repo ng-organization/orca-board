@@ -51,25 +51,37 @@ async function findingsOfPush(params: {
   return outcome.findings;
 }
 
-async function tagObject(name: string, target: string, message: string): Promise<string> {
-  await fx.git(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "tag", "-a", name, target, "-m", message]);
-  return fx.git(["rev-parse", `refs/tags/${name}`]);
+async function commitOnlyOnMirror(branch: string): Promise<string> {
+  await fx.git(["checkout", "-q", "-B", branch, fx.baseSha]);
+  const sha = await fx.commitFile("s.txt", `token=${TOKEN}\n`, `only on mirror: ${branch}`);
+  await fx.git(["push", "-q", "mirror", branch]);
+  return sha;
 }
 
-it("提交已在另一个远端，推到这个远端或直接推网址都照扫；推回它已在的远端不重扫", async () => {
-  await fx.git(["checkout", "-q", "-B", "topic", fx.baseSha]);
-  const newSha = await fx.commitFile("s.txt", `token=${TOKEN}\n`, "only on mirror");
-  await fx.git(["push", "-q", "mirror", "topic"]);
+const SECRET_FOUND: unknown = expect.arrayContaining([expect.stringContaining("github-pat")]);
 
-  // oldSha：远端上这个分支还没有（全 0），或者已有旧提交。
-  for (const oldSha of [ZERO_SHA, fx.baseSha]) {
-    for (const remoteName of ["origin", mirrorRepo]) {
-      expect(await findingsOfPush({ remoteName, newSha, oldSha }), `${remoteName} ${oldSha}`).toContainEqual(
-        expect.stringContaining("github-pat"),
-      );
-    }
-  }
+/** 推两遍：远端上这个分支还没有（旧值全 0），和已有旧提交。 */
+async function findingsAsNewAndExisting(remoteName: string, newSha: string): Promise<unknown> {
+  return {
+    newBranch: await findingsOfPush({ remoteName, newSha }),
+    existingBranch: await findingsOfPush({ remoteName, newSha, oldSha: fx.baseSha }),
+  };
+}
+
+it("提交已在另一个远端，按远端名推到这个远端照扫；推回它已在的远端不重扫", async () => {
+  const newSha = await commitOnlyOnMirror("by-name");
+  expect(await findingsAsNewAndExisting("origin", newSha)).toEqual({
+    newBranch: SECRET_FOUND,
+    existingBranch: SECRET_FOUND,
+  });
   expect(await findingsOfPush({ remoteName: "mirror", newSha })).toEqual([]);
+});
+
+it("提交已在另一个远端，直接推那个远端的网址照扫", async () => {
+  expect(await findingsAsNewAndExisting(mirrorRepo, await commitOnlyOnMirror("by-url"))).toEqual({
+    newBranch: SECRET_FOUND,
+    existingBranch: SECRET_FOUND,
+  });
 });
 
 it("变基后强推：远端 main 上已有的提交不重扫，新提交的作者名和提交者名带私人词照拦", async () => {
@@ -99,14 +111,14 @@ it("提交说明里夹着旧的固定分隔串，后面的密钥照拦", async (
 });
 
 it("附注标签的说明、直接指向文件对象的标签带密钥都照拦", async () => {
-  const messageTag = await tagObject("v-message", fx.baseSha, `release note token=${TOKEN}`);
+  const messageTag = await fx.annotatedTag("v-message", fx.baseSha, `release note token=${TOKEN}`);
   expect(await findingsOfPush({ remoteName: "origin", newSha: messageTag, ref: "refs/tags/v-message" })).toContainEqual(
     expect.stringMatching(/github-pat.*位置：tag /u),
   );
 
   const blobPath = join(fx.tempDir, "blob.txt");
   await writeFile(blobPath, `token=${TOKEN}\n`, "utf8");
-  const blobTag = await tagObject("v-blob", await fx.git(["hash-object", "-w", blobPath]), "clean tag message");
+  const blobTag = await fx.annotatedTag("v-blob", await fx.git(["hash-object", "-w", blobPath]), "clean tag message");
   expect(await findingsOfPush({ remoteName: "origin", newSha: blobTag, ref: "refs/tags/v-blob" })).toContainEqual(
     expect.stringMatching(/github-pat.*位置：blob /u),
   );
