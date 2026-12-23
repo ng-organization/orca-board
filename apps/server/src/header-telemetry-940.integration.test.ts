@@ -40,7 +40,8 @@ function effortArgs(argv: readonly string[]): readonly string[] {
 describe("#940 第 2 条 编排起角色记录 orca.effort", () => {
   afterEach(runCleanups);
 
-  const EXPLICIT_EFFORT_ROLES = '[roles.worker]\neffort = "xhigh"\n\n[roles.reviewer]\neffort = "max"\n';
+  const CLAUDE_CODE_REVIEWER = '[roles.reviewer]\nai_program = "claude_code"\nmodel = "claude-opus-5-5"\n';
+  const EXPLICIT_EFFORT_ROLES = `[roles.worker]\neffort = "xhigh"\n\n${CLAUDE_CODE_REVIEWER}effort = "max"\n`;
 
   it("#940 第 2 条 显式 role.effort：标签 orca.effort 取显式值（优先于模型后缀 -high），agy 与 claude_code 的命令都带且只带一次 --effort <level>", async () => {
     const h = await createSpawnHarness();
@@ -58,7 +59,7 @@ describe("#940 第 2 条 编排起角色记录 orca.effort", () => {
 
   it("#940 第 2 条 没配 role.effort：模型带强度后缀（gemini-helium-high）时 orca.effort 取后缀 high；模型不带强度（claude-opus-5-5）时不写 orca.effort", async () => {
     const h = await createSpawnHarness();
-    const { server } = await bootSpawn(h);
+    const { server } = await bootSpawn(h, { roles: CLAUDE_CODE_REVIEWER });
     const { groupId } = await startGroup(server);
     spawnOk(await spawn(server, groupId, workerBody({ name: "wk-940", ticket: 940 })), "spawn agy worker");
     spawnOk(await spawn(server, groupId, { role: "reviewer", machine: REMOTE, name: "rv-940", ticket: 940 }), "spawn claude_code reviewer");

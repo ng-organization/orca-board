@@ -22,7 +22,7 @@ import {
 afterEach(runCleanups);
 
 /** 角色表不再要求审查与工人不同家：只剩流程表节点 review 上的 vendor_differs_from_worker 在管。 */
-const REVIEWER_GOOGLE_NO_ROLE_RULE = '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-helium-low"\nmust_differ_vendor_from = []\n';
+const REVIEWER_GOOGLE_NO_ROLE_RULE = '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-helium-low"\nmin_model_tier = "light"\nmust_differ_vendor_from = []\n';
 const REVIEWER_ANTHROPIC_NO_ROLE_RULE = '[roles.reviewer]\nmust_differ_vendor_from = []\n';
 const LEAD_MISSING_MODEL = '[roles.lead]\nmodel = "gemini-4-neon-ultra"\n';
 

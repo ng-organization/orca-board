@@ -9,7 +9,7 @@ import {
   type LoadOrchestrationConfigOptions,
   type LoadedOrchestrationConfig,
   type OrchestrationConfigIssue,
-} from "./orchestration-config.ts";
+} from "../config/orchestration-config.ts";
 
 const LOCAL = "override.toml";
 const DEFAULTS = "orchestration-tables.toml";
@@ -85,7 +85,7 @@ describe("#1160 removing fallbacks", () => {
     expect(roleOf(await load(`${over}\n[roles.worker_complex.fallbacks.sonnet_agy]\nremove = true`), "worker_complex").fallbacks).toHaveLength(16);
 
     const clash = "[roles.worker_complex.fallbacks.mine]\norder = 2";
-    expect((await issuesOf(clash))[0]).toMatchObject({ source: LOCAL, line: 2, path: "roles.worker_complex.fallbacks.mine.order" });
+    expect(await issuesOf(clash)).toContainEqual(expect.objectContaining({ source: LOCAL, line: 2, path: "roles.worker_complex.fallbacks.mine.order" }));
     expect(fallbackIds(roleOf(await load(`${clash}\n[roles.worker_complex.fallbacks.sonnet_claude_code]\nremove = true`), "worker_complex")))
       .toEqual(["sonnet_agy", "mine"]);
   });
@@ -126,7 +126,38 @@ describe("#1160 issue lines follow each field", () => {
     const inline = "[roles.worker]\nfallbacks = { bad = { order = 0 } }";
     expect((await issuesOf(inline))[0]).toMatchObject({ source: LOCAL, line: 2 });
   });
+});
 
+describe("#1160 issue lines of rejected and removed fallbacks", () => {
+  it("reports both fallbacks that share an order, so the local line is always among them", async () => {
+    const issues = await issuesOf("[roles.reviewer.fallbacks.sonnet_claude_code]\norder = 2");
+    const line = lineNo(defaultsToml, "order = 2", "[roles.reviewer.fallbacks.carbon_gemini_app]");
+    expect(issues.map((issue) => `${issue.source}:${String(issue.line)}`).sort()).toEqual([`${DEFAULTS}:${String(line)}`, `${LOCAL}:2`].sort());
+  });
+
+  it.each([
+    'machine = "@dev"', 'model = "opus"', 'model = "claude-latest"', 'model = ""', 'account_alias = "123"', "account_alias = []", 'ai_program = "Bad Id"',
+  ])("reports a malformed fallback value %s on its own line", async (field) => {
+    const issues = await issuesOf(`[roles.worker]\nsummary = "Local."\n[roles.worker.fallbacks.sonnet_agy]\n${field}`);
+    expect(issues[0]).toMatchObject({ source: LOCAL, line: 4, path: `roles.worker.fallbacks.sonnet_agy.${field.split(" ")[0] ?? ""}` });
+  });
+
+  it.each([
+    { label: "child", removed: "worker", rewritten: "worker_complex", chain: "" },
+    { label: "grandchild", removed: "worker", rewritten: "grandchild", chain: '[roles.grandchild]\nextends = "worker_complex"\n' },
+    { label: "grandchild of the removing role", removed: "worker_complex", rewritten: "grandchild", chain: '[roles.grandchild]\nextends = "worker_complex"\n' },
+  ])("forgets the removed fallback when a $label writes it again without order", async ({ removed, rewritten, chain }) => {
+    const header = `[roles.${rewritten}.fallbacks.sonnet_agy]`;
+    const written = 'model = "claude-sonnet-5-5-high"';
+    const text = `${chain}[roles.${removed}.fallbacks.sonnet_agy]\nremove = true\n${header}\n${written}`;
+    const issues = await issuesOf(text);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ source: LOCAL, line: lineNo(text, written, header), path: `roles.${rewritten}.fallbacks.sonnet_agy.order` });
+    expect(issues[0]?.message).not.toContain("inherited from");
+  });
+});
+
+describe("#1160 issue lines of model tiers", () => {
   it("reports both sides of a prefix listed in two tiers", async () => {
     const text = '[model_tiers]\nstrong = ["claude-opus-", "gemini-app-carbon", "Claude-Sonnet-"]';
     const issues = await issuesOf(text);
@@ -176,6 +207,17 @@ describe("#1160 accounts of fallbacks", () => {
     expect(resolveRoleCandidates(reviewer).map(({ fallback, role }) => [fallback?.id ?? "main", role.accountAlias])).toEqual([
       ["main", ["acct-a", "acct-b"]], ["sonnet_claude_code", undefined], ["carbon_gemini_app", undefined], ["neon_agy", ["acct-a", "acct-b"]],
     ]);
+  });
+
+  it("does not inherit the parent's accounts when a child role switches the AI program without naming its own", async () => {
+    const child = (id: string, ...lines: readonly string[]): string => [`[roles.${id}]`, 'extends = "worker"', ...lines].join("\n");
+    const config = await load([
+      '[roles.worker]\naccount_alias = ["acct-a", "acct-b"]',
+      child("same_program", 'ai_program = "agy"'),
+      child("other_program", 'ai_program = "claude_code"', 'model = "claude-sonnet-5-5"'),
+      child("own_account", 'ai_program = "claude_code"', 'model = "claude-sonnet-5-5"', 'account_alias = "acct-c"'),
+    ].join("\n"));
+    expect(["same_program", "other_program", "own_account"].map((id) => roleOf(config, id).accountAlias)).toEqual([["acct-a", "acct-b"], undefined, "acct-c"]);
   });
 
   it("checks fallbacks like the main config: one Gemini App account, known program, matching mode, pinned machine", async () => {

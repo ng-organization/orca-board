@@ -18,7 +18,7 @@ const DeviceCheckSchema = z.looseObject({
   checks: z.array(z.looseObject({ id: z.string(), status: z.string(), message: z.string(), fix: z.string().optional() })),
 });
 const REQUIRED_CHECKS: readonly string[] = ["hc_version", "leak_guard_shims", "gitleaks", "private_words", "gh_auth", "runtime"];
-const REVIEWER_ON_AGY = '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-helium-low"\n';
+const REVIEWER_ON_AGY = '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-helium-low"\nmin_model_tier = "light"\n';
 const ALL_GOOGLE_ROLES = [
   '[roles.liaison]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\n',
   '[roles.verifier]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\n',

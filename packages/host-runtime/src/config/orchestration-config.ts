@@ -39,7 +39,7 @@ import {
   formatOrchestrationIssueHint,
   type OrchestrationFieldOrigin,
 } from "./orchestration-projects-config.ts";
-import { applyRoleEnvOverrides, expandRoleInheritance, fallbacksToArray, mergeRoleRow, type ExpandedRoles } from "./orchestration-role-expansion.ts";
+import { applyRoleEnvOverrides, expandRoleInheritance, fallbacksToArray, mergeRoleRow, type ExpandedRoles } from "../work-groups/role-expansion.ts";
 import {
   OrchestrationConfigError,
   assertKnownTopLevelSections,

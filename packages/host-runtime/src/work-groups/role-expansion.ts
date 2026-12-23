@@ -5,8 +5,8 @@ import {
   type EnvRoleOverrideEntry,
   type MergedFieldOrigin,
   type MergedSectionResult,
-} from "./orchestration-merge.ts";
-import { mergeConfigRecords } from "./toml-merge.ts";
+} from "../config/orchestration-merge.ts";
+import { mergeConfigRecords } from "../config/toml-merge.ts";
 
 type Row = Record<string, unknown>;
 
@@ -120,6 +120,24 @@ function inheritFallbacks(inherited: unknown, own: unknown): Row {
   return result;
 }
 
+/** Forgets where a removed fallback was written, so nothing written later under the same id is traced back to it. */
+function dropRemovedOrigins(origins: Map<string, MergedFieldOrigin>, id: string, row: Readonly<Row>): void {
+  const own = row["fallbacks"];
+  for (const [fallbackId, fallback] of Object.entries(isPlainObject(own) ? own : {})) {
+    if (!isRemoval(fallback)) continue;
+    const removed = fieldOriginKey("roles", id, "fallbacks", fallbackId);
+    for (const key of [...origins.keys()]) {
+      if (key === removed || key.startsWith(`${removed}\0`)) origins.delete(key);
+    }
+  }
+}
+
+/** An alias is bound to one account tool per device, so a child that switches the AI program drops the parent's accounts. */
+function inheritedKeysToDrop(parent: Readonly<Row>, own: Readonly<Row>): readonly string[] {
+  const switchesProgram = own["ai_program"] !== undefined && own["ai_program"] !== parent["ai_program"];
+  return switchesProgram ? ["id", "account_alias"] : ["id"];
+}
+
 /** Copies the parent's field origins to the child for every field the child does not write, naming the role that does. */
 function inheritOrigins(origins: Map<string, MergedFieldOrigin>, id: string, parentId: string, ownRow: Readonly<Row>): void {
   const prefix = `${fieldOriginKey("roles", parentId)}\0`;
@@ -145,6 +163,7 @@ export function expandRoleInheritance(merged: MergedSectionResult): ExpandedRole
   ];
   if (issues.length > 0) return { rows: merged.rows, fieldOrigins, issues };
 
+  for (const [id, row] of Object.entries(merged.rows)) dropRemovedOrigins(fieldOrigins, id, row);
   const expanded = new Map<string, Row>();
   const expand = (id: string): Row => {
     const done = expanded.get(id);
@@ -153,7 +172,7 @@ export function expandRoleInheritance(merged: MergedSectionResult): ExpandedRole
     const parentId = own["extends"];
     const parent = typeof parentId === "string" ? expand(parentId) : null;
     const row: Row = {
-      ...(parent !== null ? omitKeys(parent, ["id"]) : {}),
+      ...(parent !== null ? omitKeys(parent, inheritedKeysToDrop(parent, own)) : {}),
       ...omitKeys(own, ["extends"]),
       fallbacks: inheritFallbacks(parent?.["fallbacks"], own["fallbacks"]),
       root_role_id: parent?.["root_role_id"] ?? id,

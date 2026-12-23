@@ -184,7 +184,7 @@ it("#855 R2 Fix 4: default orchestration-tables.toml configures agy model_check_
   });
   extraCleanups.push(() => server.stop());
   const { groupId } = await startGroup(server);
-  const out = spawnOk(await spawn(server, groupId, { role: "reviewer", machine: REMOTE, name: "rv-unverified", ticket: 855 }), "spawn reviewer without model_check_command");
+  const out = spawnOk(await spawn(server, groupId, { role: "verifier", machine: REMOTE, name: "vf-unverified", ticket: 855 }), "spawn verifier without model_check_command");
   expect(out.warning ?? "").toMatch(/not verified|model_check_command/iu);
   expect(warnings.some((w) => w.event === "work_group_spawn_model_unverified")).toBe(true);
 });
@@ -229,7 +229,7 @@ it("#855 R2 Fix 8: other AI program model listing failure refuses spawn instead 
   const allGoogleRoles = [
     '[roles.liaison]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\n',
     '[roles.verifier]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\n',
-    '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-helium-low"\n',
+    '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-helium-low"\nmin_model_tier = "light"\n',
     '[ai_programs.claude_code]\nmodel_check_command = ["claude-models", "--plain"]\n',
   ].join("\n");
   const { server } = await bootSpawn(h, { roles: allGoogleRoles });
