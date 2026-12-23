@@ -1,0 +1,68 @@
+import { MachineCodeSchema } from "@orca-board/contract";
+import { expect, it } from "vitest";
+import { refuseAmbiguousAddress, sanitizeAiExitOutput } from "./ai-output-exit.ts";
+import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+
+/** 每台设备写成 [代号, 设备名]。 */
+function lookup(...machines: readonly (readonly [string, string])[]): MachineLookupContext {
+  const entries = machines.map(([code, name]) => ({
+    machineCode: MachineCodeSchema.parse(code), hcMachineName: name, hcMachineId: `id-${code}`, state: "connected" as const,
+  }));
+  return {
+    byCode: new Map(entries.map((entry) => [entry.machineCode, entry])),
+    byName: new Map(entries.map((entry) => [entry.hcMachineName, entry])),
+  };
+}
+
+const connected = { machineState: "connected", isOffline: false };
+const unknown = { machineState: "unreachable", isOffline: true };
+
+it("给 AI 的返回里机器名换成了代号，拿代号写的地址回来认得出，地址还原成真机器名", () => {
+  expect(resolveTerminalRef("m2/t101", lookup(["m2", "box2"]))).toEqual({ terminalId: "m2:t101", address: "box2/t101", ...connected });
+});
+
+it("m1 开头的地址是本机", () => {
+  expect(resolveTerminalRef("m1/t1", lookup(["m2", "box2"]))).toEqual({ terminalId: "m1:t1", address: "t1", ...connected });
+});
+
+it("内部解析认名字优先、从不抛错：真叫 m2 或 m1 的设备不按代号认", () => {
+  const ctx = lookup(["m2", "box2"], ["m3", "m2"], ["m4", "m1"]);
+  expect(resolveTerminalRef("m2/t5", ctx)).toEqual({ terminalId: "m3:t5", address: "m2/t5", ...connected });
+  expect(resolveTerminalRef("m1/t5", ctx)).toEqual({ terminalId: "m4:t5", address: "m1/t5", ...connected });
+});
+
+it("名字和代号都查不到的地址原样留着，算离线", () => {
+  for (const ref of ["m9/t1", "ghost/t1"]) {
+    expect(resolveTerminalRef(ref, lookup(["m2", "box2"]))).toEqual({ terminalId: ref, address: ref, ...unknown });
+  }
+});
+
+/** 给清洗表用：每台远端设备写成 [代号, 设备名]。 */
+function loggerWith(...machines: readonly (readonly [string, string])[]) {
+  const remoteMachines = machines.map(([machineCode, name]) => ({ machineCode, name, host: "", target: "" }));
+  return { getSanitizerContext: () => ({ homeDir: "/srv/people/alice", hostName: "secret-workstation", remoteMachines }) };
+}
+
+it("代号写法只出现在本来就洗的文字和地址里，terminalId、machineCode、queueEntryId 原样", () => {
+  const ids = { terminalId: "box2:t101", machineCode: "box2", queueEntryId: "box2:7" };
+  const washed = sanitizeAiExitOutput({ ...ids, address: "box2/t101", summary: "ask box2/t101" }, loggerWith(["m2", "box2"]));
+  expect(washed).toEqual({ ...ids, address: "m2/t101", summary: "ask m2/t101" });
+});
+
+it.each(["from", "holder", "leadTerminalId", "baseTerminalId"])("入参 %s 的地址按名字和按代号认出两台设备时拒绝，说清撞了哪两种认法", (field) => {
+  for (const [logger, prefix] of [[loggerWith(["m2", "box2"], ["m3", "m2"]), "m2"], [loggerWith(["m4", "m1"]), "m1"]] as const) {
+    const named = prefix === "m2" ? "m3" : "m4";
+    expect(() => { refuseAmbiguousAddress({ [field]: `${prefix}/t5` }, logger); }).toThrow(expect.objectContaining({
+      code: "INVALID_INPUT", status: 400,
+      message: `Address prefix "${prefix}" is ambiguous: it is the name of device ${named} and also the machine code of another device. Use the terminal id instead: ${named}:<terminal> for the device named "${prefix}", or ${prefix}:<terminal> for the device with that code.`,
+      data: { params: { field }, retryable: false, aiHint: "fix_input" },
+    }));
+  }
+});
+
+it("只有一种认法、或两种认到同一台时放行", () => {
+  const logger = loggerWith(["m2", "box2"], ["m3", "m3"], ["m4", "m9"]);
+  for (const from of ["box2/t5", "m2/t5", "m3/t5", "m9/t5", "m1/t5", "ghost/t5", "m2:t5", "t5"]) {
+    expect(() => { refuseAmbiguousAddress({ from, summary: "m9/t5" }, logger); }, from).not.toThrow();
+  }
+});

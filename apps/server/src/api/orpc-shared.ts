@@ -12,6 +12,7 @@ import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 import {
   isExposedToAi,
   needsAiSanitizing,
+  refuseAmbiguousAddress,
   sanitizeAiExitError,
   sanitizeAiExitOutput,
   type AiExitLogger,
@@ -153,18 +154,11 @@ function buildContractAuthMiddleware(
   logger: ApiLogger,
   recentErrors: RecentErrorsService,
 ) {
-  return os.$context<RequestContext>().middleware(({ context, next, path, procedure }) => {
+  return os.$context<RequestContext>().middleware(({ context, next, path, procedure }, input) => {
     const meta: object = procedure["~orpc"].meta;
-    return next({
-      context: enforceContractAuth({
-        context,
-        path,
-        accessMeta: Reflect.get(meta, "access"),
-        authService,
-        logger,
-        recentErrors,
-      }),
-    });
+    const resolved = enforceContractAuth({ context, path, accessMeta: Reflect.get(meta, "access"), authService, logger, recentErrors });
+    if (isExposedToAi(meta)) refuseAmbiguousAddress(input, logger);
+    return next({ context: resolved });
   });
 }
 

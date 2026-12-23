@@ -155,7 +155,7 @@ it("口径四、二.1、三.1：精简版一条命令起人——终端在指定
   expect(rosterOf(h, groupId).worktrees).toMatchObject([{ branch: TREE.branch, worktreePath: TREE.worktreePath, issueNumber: 855 }]);
   expect(h.core.sendsTo(run.address).map((send) => send.text)).toEqual([prompt]);
   expect(h.delivery.attempts.map((a) => a.state), "等到空闲才发").toEqual(["idle"]);
-  expect(res.stdout, "照常打印起好的人").toContain(run.address);
+  expect(res.stdout, "照常打印起好的人").toContain('"address":"m2/t101"');
 });
 
 it("口径二.1、二.2：拆开写和照完整版写 JSON，发给后台的内容一样；--slot-scopes 等同 --slot-scope；空的 --worktree-base-ref 按没给算", async () => {
