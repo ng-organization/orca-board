@@ -69,7 +69,7 @@ function validateDirectLeadRequest(
     return invalidInput("machine", `Role "${role.id}" must run on master machine ${LOCAL_MACHINE_CODE} (got "${resolvedMachine}").`);
   }
   const target = { isLocal: true, machineCode: LOCAL_MACHINE_CODE, hcMachineName: LOCAL_MACHINE_CODE, hcMachineId: deps.localCoreId };
-  const bindingRes = validateRoleAccountBinding({ role, program, target, accountBindings: deps.accountBindings });
+  const bindingRes = validateRoleAccountBinding({ role, program, target, accountBindings: deps.accountBindings, localCoreId: deps.localCoreId });
   if (!bindingRes.ok) return bindingRes;
   const backendUrl = deps.getApiBaseUrl();
   if (backendUrl.length === 0) return { ok: false, code: "BACKEND_UNAVAILABLE", message: "Master local API URL is unavailable" };
@@ -234,7 +234,7 @@ async function stageAndRunLeadTerminal(params: {
     herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program,
     wrapCliCommand: (command) => applyAccountBindingToCommand({
       command: appendExplicitEffortArg(command, role, program), role, targetMachineCoreId: deps.localCoreId,
-      targetMachineName: LOCAL_MACHINE_CODE, accountBindings: deps.accountBindings,
+      targetMachineName: LOCAL_MACHINE_CODE, accountBindings: deps.accountBindings, localCoreId: deps.localCoreId,
     }),
     ...(program.mode === "gemini_app" ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } } : {}),
     token, backendUrl, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), ticket: input.issueNumber,
