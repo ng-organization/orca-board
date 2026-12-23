@@ -2,8 +2,9 @@ import { spawn } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { sanitizeGitEnv, type GitAliasLookupFn } from "@orca-board/outbound-args";
 import type { PrePushUpdate, ScanVirtualFile } from "@orca-board/leak-scan";
-import { stripInjectedHooksPathParam } from "./git-push-args.ts";
+import { stripInjectedHooksPathParam, type GitCommandPlan } from "./git-push-args.ts";
 import { checkPrivateGitHubPushTarget } from "../private-repo/private-repo.ts";
+import { formatRoleRefusal, readPushRole, refuseRoleCommand, refuseRoleUpdates, roleEnv } from "../role-push/role-push.ts";
 import { REINSTALL_SHIMS_HINT, stripShimInternalEnv } from "./shim-config.ts";
 import {
   OWNER_QUOTE_PASS_ENV,
@@ -79,6 +80,7 @@ export function buildCheckedPushEnv(params: {
   if (params.trustedGhPath !== undefined) out["ORCA_BOARD_REAL_GH"] = params.trustedGhPath;
   return {
     ...out,
+    ...roleEnv(params.rawEnv),
     ORCA_BOARD_GIT_DEPTH: params.nextDepth,
     ORCA_BOARD_NODE_BIN: params.nodeBin,
     ORCA_BOARD_REAL_GIT: params.realGit,
@@ -205,6 +207,42 @@ export function spawnInherited(
       child.stdin.end(stdinBytes);
     }
   });
+}
+
+interface RolePushContext {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly cwd: string;
+  readonly writeStderr: (text: string) => void;
+}
+
+/** 判角色推送时用来问真 git，只读；比历史按提交本来的样子比。 */
+function createRoleGitReader(realGit: string, ctx: RolePushContext): Parameters<typeof refuseRoleCommand>[2] {
+  const env = { ...sanitizeGitEnv(ctx.env, "guard"), GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" };
+  return (gitArgs) => captureStdout(realGit, gitArgs, ctx.cwd, env);
+}
+
+/** 角色在推、命令又不许：写明原因，返回 true。人在推一律返回 false，也不起 git。 */
+export async function blockRoleCommand(plan: GitCommandPlan, realGit: string, ctx: RolePushContext): Promise<boolean> {
+  const role = readPushRole(ctx.env);
+  if (role === undefined || plan.kind === "passthrough" || plan.pushArgs === undefined) return false;
+  const push = { globalArgs: plan.kind === "push" ? plan.globalArgs : [], pushArgs: plan.pushArgs };
+  const refusal = await refuseRoleCommand(push, role, createRoleGitReader(realGit, ctx));
+  if (refusal !== null) ctx.writeStderr(formatRoleRefusal(refusal, role));
+  return refusal !== null;
+}
+
+/** 同上，判的是推送前钩子收到的、git 真要更新的分支。 */
+export async function blockRoleUpdates(
+  updates: readonly PrePushUpdate[],
+  remote: string,
+  realGit: string,
+  ctx: RolePushContext,
+): Promise<boolean> {
+  const role = readPushRole(ctx.env);
+  if (role === undefined) return false;
+  const refusal = await refuseRoleUpdates(updates, remote, role, createRoleGitReader(realGit, ctx));
+  if (refusal !== null) ctx.writeStderr(formatRoleRefusal(refusal, role));
+  return refusal !== null;
 }
 
 export async function chainRepoPrePushHook(params: {

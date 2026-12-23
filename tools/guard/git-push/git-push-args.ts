@@ -24,11 +24,15 @@ export type GitCommandPlan =
       readonly globalArgs: readonly string[];
       readonly sanitizedPushArgs: readonly string[];
       readonly skipRepoHook: boolean;
+      /** 只在角色推时才有。 */
+      readonly pushArgs?: readonly string[];
     }
   | {
       readonly kind: "deny";
       readonly code: GitDenyCode;
       readonly reason: string;
+      /** 只在角色推时才有；有就说明拦下的是推送。 */
+      readonly pushArgs?: readonly string[];
     };
 
 function formatGitDenyReason(code: GitDenyCode, detail: string): string {
@@ -70,11 +74,13 @@ function formatGitDenyReason(code: GitDenyCode, detail: string): string {
 
 function adaptDecisionToPlan(decision: GitCommandDecision): GitCommandPlan {
   if (decision.kind === "passthrough") return { kind: "passthrough" };
+  const pushArgs = decision.pushArgs === undefined ? {} : { pushArgs: decision.pushArgs };
   if (decision.kind === "deny") {
     return {
       kind: "deny",
       code: decision.code,
       reason: formatGitDenyReason(decision.code, decision.detail),
+      ...pushArgs,
     };
   }
   return {
@@ -82,6 +88,7 @@ function adaptDecisionToPlan(decision: GitCommandDecision): GitCommandPlan {
     globalArgs: decision.globalArgs,
     sanitizedPushArgs: decision.sanitizedPushArgs,
     skipRepoHook: decision.skipRepoHook,
+    ...pushArgs,
   };
 }
 

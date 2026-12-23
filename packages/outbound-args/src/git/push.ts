@@ -50,10 +50,15 @@ export interface ParsedGitPushPlan {
   readonly flags: GitPushFlagsSummary;
 }
 
+/** What followed `push` once aliases were expanded; present only when the caller asked for it. */
+interface WithPushArgs {
+  readonly pushArgs?: readonly string[];
+}
+
 export type GitCommandDecision =
   | { readonly kind: "passthrough"; readonly subcommand?: string }
-  | ({ readonly kind: "push" } & ParsedGitPushPlan)
-  | { readonly kind: "deny"; readonly code: GitDenyCode; readonly detail: string };
+  | ({ readonly kind: "push" } & ParsedGitPushPlan & WithPushArgs)
+  | ({ readonly kind: "deny"; readonly code: GitDenyCode; readonly detail: string } & WithPushArgs);
 
 export interface ParseGitPushContext {
   readonly repoPath?: string;

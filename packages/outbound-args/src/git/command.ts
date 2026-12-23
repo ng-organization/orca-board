@@ -20,6 +20,8 @@ export interface ResolveGitCommandOptions {
   readonly aliases?: Readonly<Record<string, string>>;
   readonly lookupConfigAlias?: GitAliasLookupFn;
   readonly trustedGhPaths?: readonly string[];
+  /** Adds the arguments after `push` to push decisions, for callers that judge them with `judgeGitPush`. */
+  readonly keepPushArgs?: boolean;
 }
 
 function buildStaticAliasMap(aliases?: Readonly<Record<string, string>>): ReadonlyMap<string, string> {
@@ -56,17 +58,19 @@ interface ResolutionState {
   readonly accumulatedGlobalArgs: string[];
   readonly accumulatedChdirPaths: string[];
   readonly staticAliases: ReadonlyMap<string, string>;
+  readonly keepPushArgs: boolean;
 }
 
 function createResolutionState(
   rawArgs: readonly string[],
-  aliases?: Readonly<Record<string, string>>,
+  options?: ResolveGitCommandOptions,
 ): ResolutionState {
   return {
     currentArgs: ArgvSchema.parse(rawArgs),
     accumulatedGlobalArgs: [],
     accumulatedChdirPaths: [],
-    staticAliases: buildStaticAliasMap(aliases),
+    staticAliases: buildStaticAliasMap(options?.aliases),
+    keepPushArgs: options?.keepPushArgs === true,
   };
 }
 
@@ -77,9 +81,10 @@ function classifyBuiltInSubcommand(
 ): GitCommandDecision | null {
   if (subcommand === "push") {
     const repoPath = joinPosixPaths(state.accumulatedChdirPaths);
-    return parseGitPushInvocation(state.accumulatedGlobalArgs, subcommandArgs, {
+    const decision = parseGitPushInvocation(state.accumulatedGlobalArgs, subcommandArgs, {
       ...(repoPath !== undefined ? { repoPath } : {}),
     });
+    return state.keepPushArgs && decision.kind !== "passthrough" ? { ...decision, pushArgs: subcommandArgs } : decision;
   }
   if (GIT_REMOTE_WRITE_SUBCOMMANDS.has(subcommand)) {
     return { kind: "deny", code: "disallowed_subcommand", detail: subcommand };
@@ -166,7 +171,7 @@ export function resolveGitCommandSync(
   rawArgs: readonly string[],
   options?: Omit<ResolveGitCommandOptions, "lookupConfigAlias">,
 ): GitCommandDecision {
-  const state = createResolutionState(rawArgs, options?.aliases);
+  const state = createResolutionState(rawArgs, options);
   for (let depth = 0; depth <= MAX_GIT_ALIAS_DEPTH; depth += 1) {
     const step = stepBuiltInOrPrepareAlias(state, options?.env, options?.trustedGhPaths);
     if (step.kind === "done") return step.decision;
@@ -188,7 +193,7 @@ export async function resolveGitCommand(
   rawArgs: readonly string[],
   options?: ResolveGitCommandOptions,
 ): Promise<GitCommandDecision> {
-  const state = createResolutionState(rawArgs, options?.aliases);
+  const state = createResolutionState(rawArgs, options);
   for (let depth = 0; depth <= MAX_GIT_ALIAS_DEPTH; depth += 1) {
     const step = stepBuiltInOrPrepareAlias(state, options?.env, options?.trustedGhPaths);
     if (step.kind === "done") return step.decision;
