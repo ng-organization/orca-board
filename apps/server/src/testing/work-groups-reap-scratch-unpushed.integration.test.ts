@@ -1,5 +1,5 @@
 // 验收测试：删验收临时目录之前，先看里面的 git 目录（登记过的工作目录、独立克隆）有没有没推、内容又不在主干里的提交。
-// 按单回收：真后台 + 假 herdr-core + 真 git 仓库，负责人报 done 触发；解散：不起后台，直接叫工作组服务。该收的对照排在最后，它收掉了才说明回收真的跑过。
+// 按单回收、定时巡检：真后台 + 假 herdr-core + 真 git 仓库，分别由负责人报 done、巡检触发，两条路用同一组断言；解散：不起后台，直接叫工作组服务。该收的对照排在最后，它收掉了才说明回收真的跑过。
 // 机器上的 git、find、ls、test、realpath、rm 在测试根目录里真跑，sh -c 之类不真跑（见 work-groups-reap-test-fixture.ts）。
 import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { parseJson } from "@orca-board/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { LEAD, SETTLE, inboxEntries, runCleanups } from "./work-groups-805-test-fixture.ts";
+import { patchRoster } from "./work-groups-gc-orphans-test-fixture.ts";
 import { triggerPatrol } from "./work-groups-gc-sweep-test-fixture.ts";
 import { collectByIssue, disbandInMemory, openMemoryScene, openScene, type Scene } from "./work-groups-reap-current-branch-test-fixture.ts";
 import type { ReapWorld } from "./work-groups-reap-git-test-fixture.ts";
@@ -39,14 +40,30 @@ function cloneInto(world: ReapWorld, scratch: string): string {
 
 const headOf = (dir: string): string | null => (existsSync(dir) ? git(dir, "rev-parse", "HEAD") : null);
 
-/** 登记这几个验收临时目录再报 done，等排在最后的对照收掉。 */
-async function collectScratch(scene: Scene, paths: readonly string[], control: string): Promise<void> {
+function seedScratch(scene: Scene, paths: readonly string[], issueNumber: number): void {
   const { rh, groupId } = scene;
-  seedRoster(rh, groupId, { scratchDirs: [...paths, control].map((path) => ({ machineCode: "m1", path, repoPath: rh.world.repoPath, issueNumber: FIRST })) });
-  await collectByIssue(scene, [DONE]);
+  seedRoster(rh, groupId, { scratchDirs: paths.map((path) => ({ machineCode: "m1", path, repoPath: rh.world.repoPath, issueNumber })) });
+}
+
+const EARLIER = 90;
+/** 按单收的是刚报 done 的那张单的临时目录；巡检补收的是以前已完结的单漏下的。 */
+const TRIGGERS = [
+  { way: "按单回收", collect: async (scene: Scene, paths: readonly string[]) => { seedScratch(scene, paths, FIRST); await collectByIssue(scene, [DONE]); } },
+  {
+    way: "定时巡检",
+    collect: async (scene: Scene, paths: readonly string[]) => {
+      patchRoster(scene.rh, scene.groupId, { completedIssues: [EARLIER] });
+      seedScratch(scene, paths, EARLIER);
+      await triggerPatrol(scene.server);
+    },
+  },
+] as const;
+
+/** 等排在最后的对照收掉：这时前面的都已经判过。 */
+async function waitForControl(scene: Scene, control: string): Promise<void> {
   await vi.waitFor(() => {
-    expect(existsSync(control), "只有草稿、没有要紧提交的临时目录照常收").toBe(false);
-    expect(rosterLists(rh, groupId).scratchPaths, "收掉的登记要移除").not.toContain(control);
+    expect(existsSync(control), "没有要紧提交的临时目录照常收").toBe(false);
+    expect(rosterLists(scene.rh, scene.groupId).scratchPaths, "收掉的登记要移除").not.toContain(control);
   }, SETTLE);
 }
 
@@ -66,7 +83,7 @@ async function expectToldOnce(scene: Scene, path: string, head: string): Promise
   expect(entries[0]?.["summary"], "写明是哪个提交").toContain(head.slice(0, 7));
 }
 
-describe("验收临时目录里有没推的提交", () => {
+describe.each(TRIGGERS)("$way：验收临时目录里有没推的提交", ({ collect }) => {
   it("独立克隆里有没推又不在主干里的提交 → 整个临时目录不收，告诉负责人一次；登记过的工作目录里只有没提交的草稿，照常收", async () => {
     const scene = await openScene([{ branch: DONE, kind: "merged" }]);
     const { world } = scene.rh;
@@ -75,8 +92,9 @@ describe("验收临时目录里有没推的提交", () => {
     const head = commitOnlyHere(clone);
     writeFileSync(join(world.addNestedWorktree(control), "draft.log"), "left over from a test run\n", "utf8");
 
-    await collectScratch(scene, [kept], control);
+    await collect(scene, [kept, control]);
 
+    await waitForControl(scene, control);
     expect(headOf(clone), "独立克隆里没推的提交要在").toBe(head);
     expect(existsSync(join(kept, "notes.md")), "整个临时目录都不动").toBe(true);
     expect(rosterLists(scene.rh, scene.groupId).scratchPaths, "没收的登记要留着").toEqual([kept]);
@@ -93,8 +111,9 @@ describe("验收临时目录里有没推的提交", () => {
     git(landed, "switch", "-q", "-c", "redo", "origin/main~1");
     git(landed, "cherry-pick", "origin/main");
 
-    await collectScratch(scene, [kept], control);
+    await collect(scene, [kept, control]);
 
+    await waitForControl(scene, control);
     expect(headOf(tree), "登记过的工作目录里没推的提交要在").toBe(head);
     expect(existsSync(join(kept, "notes.md")), "整个临时目录都不动").toBe(true);
     expect(world.worktreeList(), "主仓库里的登记也不能先摘掉").toContain(tree);
@@ -109,8 +128,9 @@ describe("验收临时目录里有没推的提交", () => {
     const clone = cloneInto(scene.rh.world, broken);
     writeFileSync(join(clone, ".git", "HEAD"), "not a ref\n", "utf8");
 
-    await collectScratch(scene, [broken], control);
+    await collect(scene, [broken, control]);
 
+    await waitForControl(scene, control);
     expect(existsSync(join(clone, "README.md")), "查不出来，不许删").toBe(true);
     expect(rosterLists(scene.rh, scene.groupId).scratchPaths, "没收的登记要留着").toEqual([broken]);
     await vi.waitFor(() => { expect(told(scene, broken).entries, "没收要告诉负责人").toHaveLength(1); }, SETTLE);
