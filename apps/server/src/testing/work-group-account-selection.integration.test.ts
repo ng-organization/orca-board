@@ -14,10 +14,10 @@ const FAKE_EMAIL = "leak-guard-test@secret-corp.invalid";
 const containing = (part: Readonly<Record<string, unknown>>): unknown => expect.objectContaining(part);
 const EMPTY = [0, null] as const;
 
-/** 工人的候选号，照名单顺序；绑定在 m1 上依次是第 1、2、3……号。`extra` 是 [roles.worker] 里追加的行。 */
+/** 写了并发上限 3，起成了才会占名额；不写的话「拒派后没占名额」永远成立。工人的候选号照名单顺序；绑定在 m1 上依次是第 1、2、3……号。`extra` 是 [roles.worker] 里追加的行。 */
 function workerPool(aliases: readonly string[], extra = ""): string {
   const names = aliases.map((alias) => `"${alias}"`).join(", ");
-  return [`[roles.worker]\naccount_alias = [${names}]\n${extra}`, ...aliases.map((alias, i) => bindingToml("m1", alias, "agy_swap", String(i + 1)))].join("\n");
+  return [`[roles.worker]\naccount_alias = [${names}]\nmax_concurrent_per_project = 3\n${extra}`, ...aliases.map((alias, i) => bindingToml("m1", alias, "agy_swap", String(i + 1)))].join("\n");
 }
 
 const SelectionSchema = z.looseObject({ selectedAlias: z.string(), borrowedExpiring: z.boolean() });
@@ -50,6 +50,7 @@ it("连起三个工人分散到两个号上，返回、终端标签、花名册�
   expect(picks).toEqual(expected.map((selectedAlias) => containing({ selectedAlias, quotaDataStatus: "ok", borrowedExpiring: false })));
   expect(env.wiring.roleRuns().map((run) => run.params.labels?.["orca.account"])).toEqual(expected);
   expect(env.roster(groupId).members.map((member) => member.accountSelection?.selectedAlias)).toEqual(expected);
+  expect((await env.leftovers()).slots, "起成的三个各占一个名额").toHaveLength(3);
 });
 
 it("用满的号和五小时快满的号都跳过，各记一次原因", async () => {

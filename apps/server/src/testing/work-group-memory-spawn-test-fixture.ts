@@ -3,25 +3,21 @@
 // 每次都是一份全新的空存储：关掉一份、拿它再起一份（restart），就是「改了表、换空数据目录重启」。
 // 真后台（startServer）有没有照这样接上，由 work-group-spawn-gates.real-server.integration.test.ts 守。
 import {
-  API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, LOCAL_MACHINE_CODE, ListSlotsOutputSchema, ProjectIdSchema, WorkGroupDocGroupIdSchema,
-  WorkGroupRosterDocSchema, parseJson, workGroupRosterDocName, type QuotaAccount, type WorkGroupRosterDoc,
+  API_PREFIX, ListSlotsOutputSchema, WorkGroupDocGroupIdSchema, parseJson, type QuotaAccount, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { loadOrchestrationConfig } from "@orca-board/host-runtime";
-import { z } from "zod";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
-import { createHttpApp } from "../api/http-app.ts";
 import type { WorkGroupQuoteSync } from "../service/work-group-quote-sync.ts";
 import { createWorkGroupService } from "../service/work-group-service.ts";
 import { NOW, quota, quotaServiceOf } from "./work-group-account-test-fixture.ts";
 import { FakeWorkGroupCore } from "./work-group-core-test-fixture.ts";
+import { mountMemoryApp, type MemoryApp } from "./work-group-memory-app-test-fixture.ts";
 import { createMemoryBoard } from "./work-group-memory-board-test-fixture.ts";
+import { LEAD, rosterOf } from "./work-group-memory-service-test-fixture.ts";
 import { WiringCore } from "./work-group-wiring-core-test-fixture.ts";
 
-const LEAD = "m1:t1";
-const ISSUE = 123456;
-const PROJECT = ProjectIdSchema.parse("repo:0123456789abcdef");
 const LOCAL_API = ["http", "://", "127.0.0.1:47821", API_PREFIX].join("");
 /** 给 agy 配上模型核对命令；`toml` 接在它后面，开头可以继续写 [ai_programs.agy] 的行。 */
 const AGY_MODELS = '[ai_programs.agy]\nmodel_check_command = ["agy", "models", "--plain"]\n';
@@ -46,19 +42,13 @@ interface MemorySpawnOptions {
   readonly wrap?: (ports: HerdrPorts) => HerdrPorts;
 }
 
-interface HttpReply { readonly status: number; readonly text: string }
-
-export interface MemorySpawn {
+export interface MemorySpawn extends MemoryApp {
   readonly core: FakeWorkGroupCore;
   readonly wiring: WiringCore;
   readonly configVersion: string;
   /** 服务端日志，每条一行 JSON。 */
   readonly logs: readonly string[];
-  readonly send: (method: "GET" | "POST", path: string, body?: unknown, token?: string) => Promise<HttpReply>;
-  readonly startGroup: (issueNumber?: number, leadTerminalId?: string) => Promise<string>;
-  readonly spawn: (groupId: string, body: Readonly<Record<string, unknown>>) => Promise<HttpReply>;
-  /** 绑在 `groupId` 组里的角色凭证。 */
-  readonly roleToken: (role: string, groupId: string) => string;
+  readonly spawn: (groupId: string, body: Readonly<Record<string, unknown>>) => ReturnType<MemoryApp["send"]>;
   readonly roster: (groupId: string) => WorkGroupRosterDoc;
   /** 拒派后不该留下的东西：起过的终端（带不带角色标签都算）、投放的文件、投放目录与 worktree，以及名额。 */
   readonly leftovers: () => Promise<{ readonly terminals: readonly string[]; readonly sideEffects: readonly string[]; readonly slots: readonly string[] }>;
@@ -84,20 +74,6 @@ function recordingLogger(logs: string[]): ServerLogger {
   return { ...createNoopLogger(), debug: record("debug"), info: record("info"), warn: record("warn"), error: record("error") };
 }
 
-function requester(app: ReturnType<typeof createHttpApp>, ownerToken: string): MemorySpawn["send"] {
-  return async (method, path, body, token = ownerToken) => {
-    const res = await app.request(`${API_PREFIX}${path}`, {
-      method,
-      headers: {
-        host: "127.0.0.1", [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${token}`,
-        ...(body !== undefined ? { "content-type": "application/json" } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
-    return { status: res.status, text: await res.text() };
-  };
-}
-
 export async function startMemorySpawn(options: MemorySpawnOptions = {}): Promise<MemorySpawn> {
   const { core, wiring } = options.restart ?? await newMachines();
   const { client, dispatch } = options.wrap?.(wiring) ?? wiring;
@@ -113,22 +89,14 @@ export async function startMemorySpawn(options: MemorySpawnOptions = {}): Promis
     getApiBaseUrl: () => LOCAL_API, allowInsecureRemoteSpawnUrl: true,
     ...(options.accounts !== undefined ? { quotaService: quotaServiceOf(quota({ agy: options.accounts })) } : {}),
   });
-  const send = requester(createHttpApp({ authService, boardService, workGroupService: service, logger, sseHeartbeatSeconds: 30 }), ownerToken);
+  const app = mountMemoryApp({ boardService, logger, authService, service, ownerToken });
   let closed = false;
   const env: MemorySpawn = {
-    core, wiring, configVersion: orchestration.version, logs, send,
-    startGroup: async (issueNumber = ISSUE, leadTerminalId = LEAD) => {
-      const res = await send("POST", "/work-groups", { projectId: PROJECT, issueNumber, leadTerminalId });
-      if (res.status !== 200) throw new Error(`workGroups.start answered HTTP ${String(res.status)}: ${res.text}`);
-      return parseJson(res.text, z.looseObject({ groupId: z.string() })).groupId;
-    },
-    spawn: (groupId, body) => send("POST", `/work-groups/${groupId}/spawn`, body),
-    roleToken: (role, groupId) => authService.issueCredential({
-      kind: "role", role, machineCode: LOCAL_MACHINE_CODE, projectId: PROJECT, workGroupId: `${LOCAL_MACHINE_CODE}:${groupId}`, issueNumber: ISSUE,
-    }).token,
-    roster: (groupId) => WorkGroupRosterDocSchema.parse(core.readDoc(workGroupRosterDocName(WorkGroupDocGroupIdSchema.parse(groupId))).value),
+    ...app, core, wiring, configVersion: orchestration.version, logs,
+    spawn: (groupId, body) => app.send("POST", `/work-groups/${groupId}/spawn`, body),
+    roster: (groupId) => rosterOf(core, WorkGroupDocGroupIdSchema.parse(groupId)),
     leftovers: async () => {
-      const { slots } = parseJson((await send("GET", "/slots")).text, ListSlotsOutputSchema);
+      const { slots } = parseJson((await app.send("GET", "/slots")).text, ListSlotsOutputSchema);
       return {
         terminals: wiring.spawn.runs.map((run) => run.params.argv.join(" ")),
         sideEffects: wiring.sideEffects().filter((effect) => !effect.endsWith(VERSION_PROBE)),

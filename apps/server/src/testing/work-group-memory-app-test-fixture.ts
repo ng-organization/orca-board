@@ -18,7 +18,8 @@ export interface MemoryApp {
   readonly roleToken: (role: string, groupId: string) => string;
 }
 
-export function mountMemoryApp(wg: MemoryWorkGroups): MemoryApp {
+/** `wg` 只要接口层用得到的这几样，别的内存夹具搭出来的服务也能套。 */
+export function mountMemoryApp(wg: Pick<MemoryWorkGroups, "boardService" | "logger" | "authService" | "service" | "ownerToken">): MemoryApp {
   const { boardService, logger, authService, service } = wg;
   const app = createHttpApp({ authService, boardService, workGroupService: service, logger, sseHeartbeatSeconds: 30 });
   const send: MemoryApp["send"] = async (method, path, body, token = wg.ownerToken) => {
