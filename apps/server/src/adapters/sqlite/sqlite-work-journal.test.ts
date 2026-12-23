@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { SQLITE_MIGRATIONS, runSqliteMigrations } from "../sqlite-migrations.ts";
 import { createSqliteStore, type CreateSqliteStoreOptions, type StoragePort } from "../sqlite-store.ts";
@@ -137,6 +137,43 @@ it("能只查最近 24 小时的合入：按发生时间算，补记进来的旧
   expect(recent.entries.map((entry) => entry.id)).toEqual(["wg-101-abc123/m1:t_9#1/handed_over"]);
   expect(await list("listByTime", store, { from: hoursAgo(24), to: hoursAgo(0), kinds: ["merged"] })).toMatchObject({ entries: [], unrecordedCount: 0 });
   expect((await list("listByTime", store, { from: hoursAgo(96), to: hoursAgo(0) })).entries).toHaveLength(3);
+});
+
+/** 在 `recordedAt` 这个时刻记一笔：记下时间由服务自己取当前时间，这里只拨日期。 */
+async function recordAt(recordedAt: string, store: StoragePort, entry: unknown): Promise<void> {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(recordedAt) });
+  try {
+    expect(await record(store, entry)).toMatchObject({ status: "recorded", entry: { recordedAt } });
+  } finally {
+    vi.useRealTimers();
+  }
+}
+const UNKNOWN_TIME = { occurredAt: null, precision: "unknown", source: "backfill" };
+const LAST_DAY = { from: hoursAgo(24), to: hoursAgo(0) };
+
+it("没查到发生时间的，记下时间落在时间段里就返回；返回里照实写没查到，不拿记下时间冒充", async () => {
+  const store = openStore(tempDbFile());
+  await recordAt(hoursAgo(2), store, handedOver(1, UNKNOWN_TIME));
+
+  const { entries } = await list("listByTime", store, LAST_DAY);
+
+  expect(entries).toMatchObject([{ id: "wg-101-abc123/m1:t_9#1/handed_over", occurredAt: null, precision: "unknown", recordedAt: hoursAgo(2) }]);
+});
+
+it("没查到发生时间的，记下时间在时间段外（早了、晚了）就不返回", async () => {
+  const store = openStore(tempDbFile());
+  await recordAt(hoursAgo(30), store, handedOver(1, UNKNOWN_TIME));
+  await recordAt(hoursAgo(-6), store, handedOver(2, UNKNOWN_TIME));
+
+  expect((await list("listByTime", store, LAST_DAY)).entries).toEqual([]);
+});
+
+it("查到了发生时间的只看发生时间：刚补记的旧事不算最近，事后才记的照样算在发生那天", async () => {
+  const store = openStore(tempDbFile());
+  await recordAt(hoursAgo(1), store, handedOver(1, { occurredAt: hoursAgo(72), source: "backfill" }));
+  await recordAt(hoursAgo(-6), store, handedOver(2, { occurredAt: hoursAgo(2), source: "backfill" }));
+
+  expect((await list("listByTime", store, LAST_DAY)).entries.map((entry) => entry.id)).toEqual(["wg-101-abc123/m1:t_9#2/handed_over"]);
 });
 
 it("负责人报了做完的单不再列在没做完里，同组别的单还在", async () => {
