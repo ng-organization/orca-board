@@ -91,6 +91,22 @@ describe("applyIsolatedTestEnvToProcess", () => {
     expect(Object.hasOwn(target, ORCA_URL_ENV)).toBe(false);
     expect(target["PATH"]).toBe("/bin");
   });
+
+  it("deletes an outside CLAUDE_CONFIG_DIR but keeps one the test sets afterwards, for itself and its subprocesses", () => {
+    const target: Record<string, string | undefined> = { PATH: "/bin", CLAUDE_CONFIG_DIR: "/outside/claude" };
+    const applied = applyIsolatedTestEnvToProcess("/tmp/orca-iso-claude", target);
+    expect(Object.hasOwn(target, "CLAUDE_CONFIG_DIR")).toBe(false);
+
+    const ownDir = join(applied.dirs.tmpDir, "own-claude");
+    target["CLAUDE_CONFIG_DIR"] = ownDir;
+    const patched = patchSubprocessIsolationEnv(target, {
+      markerValue: applied.markerValue,
+      fallbackRuntimeDir: applied.dirs.xdgRuntimeDir,
+      dbusSessionBusAddress: applied.dirs.dbusSessionBusAddress,
+    });
+    expect(target["CLAUDE_CONFIG_DIR"]).toBe(ownDir);
+    expect(patched["CLAUDE_CONFIG_DIR"]).toBe(ownDir);
+  });
 });
 
 describe("patchSubprocessIsolationEnv", () => {
