@@ -20,7 +20,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
 import { DocBackendUnavailableError } from "./work-group-doc-cas.ts";
-import { verifyTargetDeviceModelUncached, type TargetModelCheckResult } from "./work-group-model-check.ts";
+import { verifyTargetDeviceModelUncached, type ProgramMissingProbe, type TargetModelCheckResult } from "./work-group-model-check.ts";
 import {
   checkMergeMethodAllowed,
   runPretestsWorkflowGate,
@@ -225,6 +225,8 @@ export interface RunSpawnPreChecksParams {
   readonly accountModelVerified?: boolean;
   /** Vendors a same-vendor launch may be judged against; left out, the target device is asked. */
   readonly availableVendors?: readonly string[];
+  /** Asked about programs without a model list, which are otherwise taken to be installed. */
+  readonly isProgramMissing?: ProgramMissingProbe;
   readonly logger?: ServerLogger;
 }
 
@@ -267,7 +269,13 @@ async function runModelAvailabilityCheck(
       model: role.model,
       requireVerified: modelNode !== undefined,
     });
-  if (modelCheck.ok) return { ok: true, check: modelCheck };
+  if (modelCheck.ok) {
+    if (modelCheck.verified || (await params.isProgramMissing?.(target.hcMachineName, program)) !== true) return { ok: true, check: modelCheck };
+    return {
+      ...invalidInput("role", `AI program "${program.id}" of role "${role.id}" is not installed on "${target.hcMachineName}".`),
+      skipReason: "command_not_installed",
+    };
+  }
   const refusal = modelNode !== undefined
     ? invalidInput("workflowNode", `Workflow node "${modelNode.id}" check "model_id_available" failed: ${modelCheck.message}`)
     : invalidInput("role", modelCheck.message);

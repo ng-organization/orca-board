@@ -23,7 +23,7 @@ const APP = program("gemini_app", "gemini_app", { gemini: "google" });
 /** `installed` maps a device to the models `agy models` lists there; a device left out has no agy. */
 async function usable(params: {
   readonly installed: Readonly<Record<string, string>>; readonly machines: readonly string[]; readonly programs: readonly AiProgramEntry[];
-  readonly roles: readonly RoleEntry[]; readonly appWorks?: boolean;
+  readonly roles: readonly RoleEntry[]; readonly appWorks?: boolean; readonly missing?: readonly string[];
 }) {
   const appChecks: string[] = [];
   const core = new FakeWorkGroupCore("/tmp/work-1366-vendors");
@@ -45,6 +45,7 @@ async function usable(params: {
       },
     },
     machineNames: params.machines, roles: params.roles, aiPrograms: params.programs,
+    isProgramMissing: (...[, looked]) => Promise.resolve(params.missing?.includes(looked.id) === true),
   });
   core.detach();
   return { vendors: result.ok ? [...result.vendors].sort() : result, appChecks };
@@ -61,6 +62,8 @@ it("counts a program that only a fallback uses, but not one that only a side rol
   const claudeFallback = { id: "claude", order: 1, aiProgram: "claude_code", model: "claude-opus-5-5" };
   const base = { installed: { m1: "gemini-4-neon-high\n" }, machines: ["m1"], programs: [AGY, CLAUDE] };
   expect((await usable({ ...base, roles: [role("reviewer", { fallbacks: [claudeFallback] })] })).vendors).toEqual(["anthropic", "google"]);
+  const missing = await usable({ ...base, missing: ["claude_code"], roles: [role("reviewer", { fallbacks: [claudeFallback] })] });
+  expect(missing.vendors, "looked up and found absent").toEqual(["google"]);
   const side = role("researcher", { layer: 1, aiProgram: "claude_code", model: "claude-opus-5-5" });
   expect((await usable({ ...base, roles: [role("reviewer", {}), side] })).vendors).toEqual(["google"]);
 });

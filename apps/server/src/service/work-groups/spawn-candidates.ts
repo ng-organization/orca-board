@@ -1,10 +1,11 @@
 import {
-  isModelTierAtLeast, resolveRoleCandidates,
+  describeRoleCandidate, isModelTierAtLeast, resolveRoleCandidates,
   type AiProgramEntry, type FallbackSelection, type RoleCandidate, type RoleCandidateSkipReason,
   type RoleEntry, type RoleIdentity, type SpawnWorkGroupInput, type WorkGroupRosterDoc, type WorkflowNode,
 } from "@orca-board/contract";
 import type { HerdrListResult } from "../../adapters/herdr-types.ts";
 import type { WorkGroupServiceError } from "../work-group-access.ts";
+import { createProgramMissingProbe, type ProgramMissingProbe } from "../work-group-model-check.ts";
 import { pickSpawnAccount, type SelectionFailure, type SpawnAccountPick } from "../work-group-spawn-account.ts";
 import {
   runSpawnPreChecks, validateSpawnRoleAndTarget,
@@ -33,6 +34,11 @@ export interface SpawnCandidatesContext {
   readonly prepareTarget?: (target: ResolvedSpawnTargetMachine) => Promise<{ readonly ok: true } | WorkGroupServiceError>;
 }
 
+interface ProbingContext extends SpawnCandidatesContext {
+  /** Shared by the whole evaluation, so each program is looked up once per device. */
+  readonly isProgramMissing: ProgramMissingProbe;
+}
+
 interface ReadySpawnCandidate {
   readonly validated: ValidatedRoleAndTarget;
   readonly identity: RoleIdentity;
@@ -44,7 +50,7 @@ interface ReadySpawnCandidate {
 
 export type SpawnCandidatesResult =
   | { readonly ok: true; readonly ready: ReadySpawnCandidate; readonly fallbackSelection: FallbackSelection }
-  /** `failure` is set when the candidates were exhausted, as opposed to the spawn being stopped. */
+  /** `failure` is what the roster records about it, if anything. */
   | { readonly ok: false; readonly error: WorkGroupServiceError; readonly failure: SelectionFailure | null };
 
 interface Skip {
@@ -54,9 +60,15 @@ interface Skip {
   readonly failure: SelectionFailure | null;
 }
 
+interface Stop {
+  readonly kind: "stop";
+  readonly error: WorkGroupServiceError;
+  readonly failure?: SelectionFailure;
+}
+
 type Attempt =
   | { readonly kind: "ready"; readonly ready: ReadySpawnCandidate }
-  | { readonly kind: "stop"; readonly error: WorkGroupServiceError }
+  | Stop
   | Skip;
 
 interface SkippedCandidate {
@@ -70,6 +82,15 @@ function skipFor(reason: RoleCandidateSkipReason, error: WorkGroupServiceError, 
 
 function invalidRole(message: string): WorkGroupServiceError {
   return { ok: false, code: "INVALID_INPUT", field: "role", message };
+}
+
+/** A mistake in the config: switching to the next candidate would hide it, so the spawn stops and names the setting. */
+function accountSetupError(candidate: RoleCandidate, error: WorkGroupServiceError): WorkGroupServiceError {
+  const table = `[roles.${candidate.role.id}${candidate.fallback === null ? "" : `.fallbacks.${candidate.fallback.id}`}]`;
+  const cause = "message" in error ? (error.message ?? error.code) : error.code;
+  return invalidRole(
+    `Cannot start ${describeRoleCandidate(candidate)}: ${cause} Fix account_alias of ${table}, or machine_id and adapter of its [[account_bindings]] entry.`,
+  );
 }
 
 function fromRefusal({ skipReason, ...error }: SpawnCheckRefusal): Attempt {
@@ -110,7 +131,9 @@ function locateCandidate(ctx: SpawnCandidatesContext, role: RoleEntry): ReturnTy
   });
 }
 
-async function settleTarget(ctx: SpawnCandidatesContext, validated: ValidatedRoleAndTarget): Promise<ValidatedRoleAndTarget | Skip> {
+async function settleTarget(
+  ctx: SpawnCandidatesContext, candidate: RoleCandidate, validated: ValidatedRoleAndTarget,
+): Promise<ValidatedRoleAndTarget | Skip | Stop> {
   const { deps } = ctx;
   if (validated.program.mode === "gemini_app") {
     const { accountBindings, localCoreId, geminiPreflight, boardService, store, nowIso } = deps;
@@ -118,22 +141,23 @@ async function settleTarget(ctx: SpawnCandidatesContext, validated: ValidatedRol
       input: ctx.input, validated, machines: ctx.listed.machines, accountBindings, localCoreId, geminiPreflight, boardService, store, nowIso,
     });
     if (res.ok) return res.value;
-    // Only a missing account is reported against the role; everything else means the app cannot be used there.
-    const accountMissing = res.code === "INVALID_INPUT" && res.field === "role";
-    return skipFor(accountMissing ? "no_account_available" : "command_not_installed", res);
+    // Only the account setup is reported against the role; everything else means the app cannot be used there.
+    if (res.code === "INVALID_INPUT" && res.field === "role") return { kind: "stop", error: accountSetupError(candidate, res) };
+    // Whoever writes code never moves from the app to another program on its own (ADR 0033 section 4).
+    return validated.role.toolPolicy === "worker" ? { kind: "stop", error: res } : skipFor("command_not_installed", res);
   }
   const { role, program, target } = validated;
   const binding = validateRoleAccountBinding({
     role, program, target, accountBindings: deps.accountBindings, localCoreId: deps.localCoreId,
   });
-  return binding.ok ? validated : skipFor("no_account_available", binding);
+  return binding.ok ? validated : { kind: "stop", error: accountSetupError(candidate, binding) };
 }
 
 async function checkPicked(
-  ctx: SpawnCandidatesContext, pick: SpawnAccountPick, availableVendors: readonly string[],
+  ctx: ProbingContext, candidate: RoleCandidate, pick: SpawnAccountPick, availableVendors: readonly string[],
 ): Promise<Attempt> {
   const { deps, input, roster } = ctx;
-  const validated = await settleTarget(ctx, pick.validated);
+  const validated = await settleTarget(ctx, candidate, pick.validated);
   if ("kind" in validated) return validated;
   const identityRes = buildAndValidateSpawnIdentity({ input, roster, validated });
   if (!identityRes.ok) return { kind: "stop", error: identityRes };
@@ -143,7 +167,7 @@ async function checkPicked(
   if (prepared?.ok === false) return { kind: "stop", error: prepared };
   const { role, ...rules } = vendorRuleParams(ctx, validated.role);
   const preChecks = await runSpawnPreChecks({
-    ...rules, herdrClient: deps.herdrClient, validated: { ...validated, role }, availableVendors, logger: deps.logger,
+    ...rules, herdrClient: deps.herdrClient, validated: { ...validated, role }, availableVendors, isProgramMissing: ctx.isProgramMissing, logger: deps.logger,
     projectId: roster.projectId, accountModelVerified: pick.accountModelVerified,
     ...(deps.projectOverrides !== undefined ? { projectOverrides: deps.projectOverrides } : {}),
     ...(deps.projectMergeMethodOrigins !== undefined ? { projectMergeMethodOrigins: deps.projectMergeMethodOrigins } : {}),
@@ -156,7 +180,7 @@ async function checkPicked(
   };
 }
 
-async function tryCandidate(ctx: SpawnCandidatesContext, candidate: RoleCandidate, availableVendors: readonly string[]): Promise<Attempt> {
+async function tryCandidate(ctx: ProbingContext, candidate: RoleCandidate, availableVendors: readonly string[]): Promise<Attempt> {
   const ruledOut = checkRules(ctx, candidate, availableVendors);
   if (ruledOut !== null) return ruledOut;
   const located = locateCandidate(ctx, candidate.role);
@@ -165,10 +189,13 @@ async function tryCandidate(ctx: SpawnCandidatesContext, candidate: RoleCandidat
     deps: ctx.deps, validated: located.value, roles: ctx.roles, aiPrograms: ctx.aiPrograms, listed: ctx.listed,
     snapshotCapturedAtMs: ctx.snapshotCapturedAtMs, machineCtx: ctx.machineCtx,
   });
-  if ("skipReason" in pick) return skipFor(pick.skipReason, pick.error, pick.failure);
+  if ("skipReason" in pick) {
+    const { skipReason, error, failure } = pick;
+    return skipReason === null ? { kind: "stop", error: accountSetupError(candidate, error), failure } : skipFor(skipReason, error, failure);
+  }
   let ready = false;
   try {
-    const attempt = await checkPicked(ctx, pick, availableVendors);
+    const attempt = await checkPicked(ctx, candidate, pick, availableVendors);
     ready = attempt.kind === "ready";
     return attempt;
   } finally {
@@ -179,6 +206,10 @@ async function tryCandidate(ctx: SpawnCandidatesContext, candidate: RoleCandidat
 function selected(candidate: RoleCandidate, ready: ReadySpawnCandidate, before: readonly SkippedCandidate[]): SpawnCandidatesResult {
   const skipped = before.map((entry) => ({ candidate: entry.candidate.fallback?.id ?? null, reason: entry.skip.reason }));
   return { ok: true, ready, fallbackSelection: { selected: candidate.fallback?.id ?? null, skipped } };
+}
+
+function stopped({ error, failure }: Stop): SpawnCandidatesResult {
+  return { ok: false, error, failure: failure ?? null };
 }
 
 function exhausted(roleId: string, skipped: readonly SkippedCandidate[]): SpawnCandidatesResult {
@@ -204,8 +235,8 @@ function exhausted(roleId: string, skipped: readonly SkippedCandidate[]): SpawnC
 const NEVER_LAUNCHABLE: ReadonlySet<RoleCandidateSkipReason> = new Set(["when_not_matched", "below_min_model_tier"]);
 
 async function usableVendorsForChain(
-  ctx: SpawnCandidatesContext, skipped: readonly SkippedCandidate[],
-): Promise<{ readonly kind: "vendors"; readonly vendors: readonly string[] } | Extract<Attempt, { kind: "stop" }> | Skip> {
+  ctx: ProbingContext, skipped: readonly SkippedCandidate[],
+): Promise<{ readonly kind: "vendors"; readonly vendors: readonly string[] } | Stop | Skip> {
   const machineNames = new Set<string>();
   for (const { candidate, skip } of skipped) {
     if (NEVER_LAUNCHABLE.has(skip.reason)) continue;
@@ -213,20 +244,22 @@ async function usableVendorsForChain(
     if (!located.ok) return { kind: "stop", error: located };
     machineNames.add(located.value.target.hcMachineName);
   }
-  const usable = await collectUsableVendors({ deps: ctx.deps, machineNames: [...machineNames], roles: ctx.roles, aiPrograms: ctx.aiPrograms });
+  const usable = await collectUsableVendors({
+    deps: ctx.deps, machineNames: [...machineNames], roles: ctx.roles, aiPrograms: ctx.aiPrograms, isProgramMissing: ctx.isProgramMissing,
+  });
   return usable.ok ? { kind: "vendors", vendors: usable.vendors } : skipFor("same_vendor_conflict", usable);
 }
 
 /** Second look at the candidates that only failed for sharing a vendor: allowed when no other vendor is usable at all. */
-async function retrySameVendor(ctx: SpawnCandidatesContext, firstPass: readonly SkippedCandidate[]): Promise<SpawnCandidatesResult> {
+async function retrySameVendor(ctx: ProbingContext, firstPass: readonly SkippedCandidate[]): Promise<SpawnCandidatesResult> {
   const usable = await usableVendorsForChain(ctx, firstPass);
-  if (usable.kind === "stop") return { ok: false, error: usable.error, failure: null };
+  if (usable.kind === "stop") return stopped(usable);
   const skipped = [...firstPass];
   for (const [index, { candidate, skip }] of firstPass.entries()) {
     if (skip.reason !== "same_vendor_conflict") continue;
     const attempt = usable.kind === "skip" ? usable : await tryCandidate(ctx, candidate, usable.vendors);
     if (attempt.kind === "ready") return selected(candidate, attempt.ready, skipped.slice(0, index));
-    if (attempt.kind === "stop") return { ok: false, error: attempt.error, failure: null };
+    if (attempt.kind === "stop") return stopped(attempt);
     skipped[index] = { candidate, skip: attempt };
   }
   return exhausted(ctx.role.id, skipped);
@@ -237,12 +270,13 @@ async function retrySameVendor(ctx: SpawnCandidatesContext, firstPass: readonly 
  * nothing, takes no slot and writes no document, so a dry run can use it too, without `prepareTarget`: it then just
  * releases the reservation.
  */
-export async function evaluateSpawnCandidates(ctx: SpawnCandidatesContext): Promise<SpawnCandidatesResult> {
+export async function evaluateSpawnCandidates(params: SpawnCandidatesContext): Promise<SpawnCandidatesResult> {
+  const ctx: ProbingContext = { ...params, isProgramMissing: createProgramMissingProbe(params.deps.herdrClient) };
   const skipped: SkippedCandidate[] = [];
   for (const candidate of resolveRoleCandidates(ctx.role)) {
     const attempt = await tryCandidate(ctx, candidate, []);
     if (attempt.kind === "ready") return selected(candidate, attempt.ready, skipped);
-    if (attempt.kind === "stop") return { ok: false, error: attempt.error, failure: null };
+    if (attempt.kind === "stop") return stopped(attempt);
     skipped.push({ candidate, skip: attempt });
   }
   return skipped.some(({ skip }) => skip.reason === "same_vendor_conflict")
