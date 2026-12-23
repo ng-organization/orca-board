@@ -1,6 +1,6 @@
 import { formatBuiltinCommandHelp } from "../api-definition/arg-router.ts";
-import { ASKPASS_I18N_KEYS } from "../shared/askpass-i18n-keys.ts";
 import { defaultCliTranslator, type CliTranslator } from "../shared/messages.ts";
+import { ASKPASS_I18N_KEYS } from "./askpass-i18n-keys.ts";
 import type { AskpassCommandResult } from "./askpass-failure.ts";
 import { runWithAskpass, type AskpassRunOptions } from "./askpass-run.ts";
 

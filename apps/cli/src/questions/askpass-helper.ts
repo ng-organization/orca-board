@@ -14,7 +14,7 @@ const NEWLINE = 0x0a;
 const CONFIRMATION_PROMPT_KINDS: ReadonlySet<string> = new Set(["confirm", "none"]);
 const CONFIRMATION_PROMPT_PATTERN = /yes\/no/iu;
 
-export interface ExecuteAskpassHelperOptions {
+interface ExecuteAskpassHelperOptions {
   /** Arguments after `askpass --helper`: `-- <prompt>`. */
   readonly args: readonly string[];
   readonly env?: Readonly<Record<string, string | undefined>>;

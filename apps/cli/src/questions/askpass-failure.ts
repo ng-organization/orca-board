@@ -1,6 +1,6 @@
 import type { AiHintCode, ErrorCode, ErrorParams } from "@orca-board/contract";
-import { ASKPASS_I18N_KEYS as TEXTS } from "../shared/askpass-i18n-keys.ts";
 import { buildCliFailure, type CliDetailKey, type CliFailure, type CliTranslator } from "../shared/messages.ts";
+import { ASKPASS_I18N_KEYS as TEXTS } from "./askpass-i18n-keys.ts";
 
 interface FailureShape {
   readonly text: CliDetailKey;
