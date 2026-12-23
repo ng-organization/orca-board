@@ -75,9 +75,9 @@ it.each([
 });
 
 it.each([
-  { locale: "zh-CN", badge: "对话自报", asOf: "截至 5 分钟前", windows: ["5 小时37%", "7 天52%"], expired: "已过期" },
-  { locale: "en", badge: "Self-reported", asOf: "As of 5m ago", windows: ["5h37%", "7d52%"], expired: "Expired" },
-] as const)("labels fresh self-reported quota with its source and age ($locale)", ({ locale, badge, asOf, windows, expired }) => {
+  { locale: "zh-CN", badge: "对话自报", asOf: "截至 5 分钟前", windows: ["5 小时37%", "7 天52%"], expired: "已过期", reset: "5 小时已重置 · 待刷新" },
+  { locale: "en", badge: "Self-reported", asOf: "As of 5m ago", windows: ["5h37%", "7d52%"], expired: "Expired", reset: "5hReset · awaiting refresh" },
+] as const)("labels fresh self-reported quota with its source and age, and a reset window as awaiting refresh ($locale)", ({ locale, badge, asOf, windows, expired, reset }) => {
   renderBar({
     locale,
     telemetry: makeTelemetry(),
@@ -90,6 +90,11 @@ it.each([
   const text = openContextDetails().textContent;
   expect([badge, asOf, ...windows].filter((piece) => !text.includes(piece))).toEqual([]);
   expect(text).not.toContain(expired);
+
+  cleanup();
+  const resetWindow = { status: "measured", usedPct: 96, resetsAt: new Date(REF_NOW_MS).toISOString() };
+  renderBar({ locale, telemetry: makeTelemetry(), quota: makeSelfReportedQuota({ fiveHour: resetWindow }) });
+  expect(openContextDetails().textContent).toContain(reset);
 });
 
 const MEASURED = { status: "measured", usedPct: 37, resetsAt: null };
