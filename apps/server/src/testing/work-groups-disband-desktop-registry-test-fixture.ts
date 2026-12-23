@@ -18,6 +18,7 @@ import { SETTLE, boot, call, createHarness, okJson, startGroup, type Harness } f
 import { HOOK_DIR_ENV, REGISTRY_FILE, installRegistryHooks, type RegistryHookPaths } from "./work-groups-disband-desktop-registry-hooks-test-fixture.ts";
 import { readRealFile, runLocalCommand, writeRealFile } from "./work-groups-gc-sweep-test-fixture.ts";
 import { createReapWorld, type ReapWorld } from "./work-groups-reap-git-test-fixture.ts";
+import { createFakeGithub } from "./work-groups-reap-github-test-fixture.ts";
 
 type HostName = "m1" | "box2";
 type FailureMode = "throw" | "exit" | "timeout";
@@ -59,9 +60,9 @@ class RegistryHost {
     this.hooks = installRegistryHooks(this.dir);
   }
 
-  /** 这台设备上的真 git 仓库与工作目录；用到才建，免得每条用例都为没用到的设备建一套。 */
+  /** 这台设备上的真 git 仓库与工作目录，分支都已合入、都推过；用到才建，免得每条用例都为没用到的设备建一套。 */
   get world(): ReapWorld {
-    this.createdWorld ??= createReapWorld(this.dir, this.branches.map((branch) => ({ branch, kind: "fresh" })));
+    this.createdWorld ??= createReapWorld(this.dir, this.branches.map((branch) => ({ branch, kind: "merged" })));
     return this.createdWorld;
   }
 
@@ -135,7 +136,7 @@ function outsidePath(text: string, root: string): string | null {
 class RegistryCore {
   readonly refused: string[] = [];
   readonly ports: Pick<FakeWorkGroupCore, "client" | "dispatch">;
-  /** 让某台设备除 git / test 以外的命令和 file.write 全部失败。 */
+  /** 让某台设备除 git / test / gh 以外的命令和 file.write 全部失败。 */
   failure: { readonly machine: HostName; readonly mode: FailureMode } | null = null;
   /** `git worktree remove` 成功后立刻回调（工作目录路径按后台传来的原样）。 */
   afterWorktreeRemove: ((worktreePath: string) => void) | null = null;
@@ -171,6 +172,7 @@ class RegistryCore {
   private async exec(params: RemoteExecParams): Promise<HerdrExecResult> {
     const host = this.host(params.onLocalCore === true ? LOCAL_MACHINE_CODE : params.machineName);
     const program = programOf(params.argv);
+    if (program === "gh") return fakeHcExecResult(createFakeGithub(host.world.prs).answerGh(params.argv.slice(1)));
     if (!RUNNABLE.has(program)) return fakeHcExecResult();
     const text = [...params.argv, Buffer.from(params.inputBase64 ?? "", "base64").toString("utf8")].join("\n");
     const outside = outsidePath(text, host.dir);
