@@ -247,7 +247,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     return {
       ctx: this.opContext(), herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch,
       waitListeners: this.waitListeners, notifyWaiters: (gid: WorkGroupDocGroupId) => { this.notifyWaiters(gid); },
-      onQueueAdvanced: (gid: WorkGroupDocGroupId, completedIssue: number) => this.reapIssueSafe(gid, completedIssue),
+      onQueueAdvanced: (gid: WorkGroupDocGroupId, completedIssue: number) => { scheduleWorkGroupBoardContextRefresh(this.reconcileDeps()); return this.reapIssueSafe(gid, completedIssue); },
     };
   }
 
@@ -259,7 +259,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   setWorkGroupQueue(identity: Identity, input: SetWorkGroupQueueInput): Promise<WorkGroupResult<SetWorkGroupQueueOutput>> {
     const groupDenied = checkGroupAccess(identity, input.groupId, "workGroups.setQueue");
     if (groupDenied !== null) return Promise.resolve(groupDenied);
-    return this.wrapCall(async () => (await this.checkSpawnerPermission(identity, input.groupId, checkSetWorkGroupQueueAccess)) ?? setWorkGroupQueueInDocs(this.opContext(), input));
+    return this.wrapCall(async () => (await this.checkSpawnerPermission(identity, input.groupId, checkSetWorkGroupQueueAccess)) ?? setWorkGroupQueueInDocs(this.opContext(), input).finally(() => { scheduleWorkGroupBoardContextRefresh(this.reconcileDeps()); }));
   }
   waitWorkGroup(identity: Identity, input: WaitWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitWorkGroupOutput>> {
     const denied = checkGroupAccess(identity, input.groupId, "workGroups.wait");
