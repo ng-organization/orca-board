@@ -87,6 +87,10 @@ export const LiaisonRegistrySchema = z.strictObject({
   /** `tokens` is null when the usage could not be read, which is not the same as 0. */
   usage: z.strictObject({ tokens: TokensSchema.nullable(), at: TimeSchema }).readonly().nullable(),
   thresholdTooHigh: z.strictObject({ at: TimeSchema, tokensBefore: TokensSchema, swapAtTokens: TokensSchema }).readonly().nullable(),
+}).refine(({ current, recentTerminalIds }) => current === null || recentTerminalIds.at(-1) === current.terminalId, {
+  // `previousTerminalId` relies on it: without it a replacement would never finish swapping.
+  path: ["recentTerminalIds"],
+  error: "the current liaison must be the newest of the recent terminals",
 }).readonly();
 
 export type LiaisonRegistry = z.infer<typeof LiaisonRegistrySchema>;

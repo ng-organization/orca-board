@@ -2,7 +2,8 @@ import { previousTerminalId, type CurrentCondition, type LiaisonRegistry, type R
 
 /*
  * Step 1 of replacement-machine.ts: the events, and writing down what each of them says.
- * Nothing here changes the stage or who is current.
+ * A request opens the replacement in its first stage, and giving up on the note can extend the deadline. Apart from
+ * that nothing here moves a replacement to another stage, and nothing here makes another terminal current.
  */
 
 type Json = NonNullable<LiaisonRegistry["lastHandoff"]>["body"];
@@ -54,7 +55,7 @@ export function record(registry: LiaisonRegistry, event: StageEvent, now: number
   switch (event.type) {
     case "replace_requested":
       if (replacement === null) return { ...registry, replacement: newReplacement(registry, event, now) };
-      return event.onFacts ? giveUpOnNote(registry, now) : registry;
+      return joinWaiting(registry, replacement, event, now);
     case "start_requested":
       return { ...registry, current: current === null ? null : { ...current, gone: true }, replacement: newReplacement(registry, event, now) };
     case "tick": return isTimeToGiveUp(replacement, event.current, now) ? giveUpOnNote(registry, now) : registry;
@@ -113,6 +114,12 @@ function newReplacement({ current }: LiaisonRegistry, event: ReplaceRequested | 
   return { ...blank, kind: "replace", reason: event.reason, stage: "waiting_idle", deadlineAt: idleDeadlineAt, idleDeadlineAt, onFacts: event.onFacts, probe };
 }
 
+/** The same replacement goes on: only the settings follow the newer request, and only `refusalOf` lets it come this far. */
+function joinWaiting(registry: LiaisonRegistry, replacement: Replacement, event: ReplaceRequested, now: number): LiaisonRegistry {
+  const joined = { ...registry, replacement: { ...replacement, launch: event.launch } };
+  return event.onFacts ? giveUpOnNote(joined, now) : joined;
+}
+
 /** Assembling the facts instead gets a full step of its own, however late the current liaison dropped out. */
 function giveUpOnNote(registry: LiaisonRegistry, now: number): LiaisonRegistry {
   const { replacement } = registry;
@@ -125,6 +132,7 @@ const cannotWrite = (current: CurrentCondition): boolean => current === "quota_e
 /** While waiting there is no point in waiting on; later the current liaison may still be writing until the deadline. */
 const isTimeToGiveUp = (replacement: Replacement | null, current: CurrentCondition, now: number): boolean =>
   cannotWrite(current) && (replacement?.stage === "waiting_idle" || isOverdue(replacement, now));
+export const isSameLaunch = (a: Launch, b: Launch): boolean => a.accountId === b.accountId && a.model === b.model && a.effort === b.effort;
 export const isOverdue = (replacement: Replacement | null, now: number): boolean => replacement !== null && replacement.deadlineAt !== null && now >= replacement.deadlineAt;
 
 function store(registry: LiaisonRegistry, id: string, text: string): LiaisonRegistry {

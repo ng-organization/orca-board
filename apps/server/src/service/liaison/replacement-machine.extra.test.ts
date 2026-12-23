@@ -178,7 +178,7 @@ it("没有活的对接时不发消息，先留着", async () => {
   expect(world.registry.messages).toHaveLength(1);
 });
 
-it("start 时才发现现任死了：记下来，不另推「没有对接」；start 没起来只报这次失败", async () => {
+it("start 时才发现现任死了：记下来，推一次「没有对接」；start 没起来再报这次失败，不重复推", async () => {
   const world = await createWorld();
   world.alive.delete(FIRST);
   world.feed(startRequest("s1"));
@@ -187,7 +187,10 @@ it("start 时才发现现任死了：记下来，不另推「没有对接」；s
   world.feed({ type: "candidate_start_failed", replacementId: "s1" });
   world.settle();
   expect(world.stage).toBeNull();
-  expect(world.pushes).toEqual([{ type: "push", code: "replacement_failed", stage: "starting_next", reason: "candidate_start_failed" }]);
+  expect(world.pushes).toEqual([
+    { type: "push", code: "no_liaison" },
+    { type: "push", code: "replacement_failed", stage: "starting_next", reason: "candidate_start_failed" },
+  ]);
 });
 
 it("推送：同一步换了个原因失败，再推一次", async () => {
