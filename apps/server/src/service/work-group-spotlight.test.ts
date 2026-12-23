@@ -2,12 +2,17 @@ import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrExecResult, RemoteExecParams } from "../adapters/herdr-types.ts";
+import { REMOTE } from "../testing/work-group-core-test-fixture.ts";
+import { closeMemorySpawns, startMemorySpawn } from "../testing/work-group-memory-spawn-test-fixture.ts";
 import { writeSpotlightMarkerOnMac } from "./work-group-spotlight.ts";
 
 const DIR = "/tmp/orca-role.abc";
 const MARKER_PATH = `${DIR}/.metadata_never_index`;
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await closeMemorySpawns();
+});
 
 async function mark(options: {
   readonly host: "darwin" | "linux";
@@ -76,4 +81,33 @@ it.each([
 it("不干净的路径被拒时，日志里的家目录也写成 ~", async () => {
   const { warn } = await mark({ host: "linux", machine: "box2", dirPath: "/home/path-owner/../x" });
   expect(warn.mock.calls).toEqual([["work_group_spotlight_marker_failed", { machine: "box2", dirPath: "~/../x", reason: "refused unsafe directory path" }]]);
+});
+
+// `mktemp` 退 0 但吐的不是角色目录：写标记之前就不认，这段字不进日志，也不拿去 `rm`。
+it.each([
+  { how: "一行", printed: "/home/raw-owner/.profile: line 3: raw-owner@example.com: not found" },
+  { how: "两行", printed: "/home/raw-owner/.profile: line 3: raw-owner@example.com: not found\n/tmp/orca-role.AAAAAAAAAA" },
+])("mktemp 吐出以 / 开头的乱文字（$how）：日志里没有原文，没发过 rm", async ({ printed }) => {
+  const commands: string[] = [];
+  const env = await startMemorySpawn({
+    wrap: ({ client, dispatch }) => ({
+      client: {
+        ...client,
+        execOnMachine: (params) => {
+          commands.push(params.argv[0] ?? "");
+          return params.argv[0] === "mktemp" ? Promise.resolve(fakeHcExecResult({ stdout: `${printed}\n` })) : client.execOnMachine(params);
+        },
+      },
+      dispatch,
+    }),
+  });
+  const groupId = await env.startGroup();
+  const before = env.logs.length;
+  commands.length = 0;
+  const { status, text } = await env.spawn(groupId, { role: "worker", machine: REMOTE, name: "wk" });
+  expect(status, text).toBe(503);
+  expect(text).toContain("not a directory path");
+  expect(JSON.stringify([text, env.logs.slice(before)])).not.toMatch(/raw-/u);
+  expect(commands).toContain("mktemp");
+  expect(commands).not.toContain("rm");
 });

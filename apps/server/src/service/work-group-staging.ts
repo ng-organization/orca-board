@@ -14,6 +14,8 @@ import { writeSpotlightMarkerOnMac } from "./work-group-spotlight.ts";
 import { buildThinOrcaCliScript } from "./work-group-thin-cli.ts";
 
 const STAGING_TIMEOUT_SECONDS = 15;
+/** An absolute path of plain characters whose last part starts like the `mktemp` template. */
+const ROLE_DIR_PATTERN = /^\/(?:[\w.+-]+\/)*orca-role[\w.+-]*$/u;
 
 export interface StageRoleAssetsInput {
   readonly herdrClient: HerdrClientPort;
@@ -246,7 +248,8 @@ export async function stageWorkGroupRoleAssets(
     "mktemp", "-d", "/tmp/orca-role.XXXXXXXXXX",
   ]);
   const dirPath = rawDir.trim();
-  if (!dirPath.startsWith("/")) {
+  // Anything else the command printed must not reach the marker's log line or `rm -rf` below.
+  if (!ROLE_DIR_PATTERN.test(dirPath)) {
     throw new DescribedError(`mktemp returned something that is not a directory path on "${input.hcMachineName}"`);
   }
   await writeSpotlightMarkerOnMac(
