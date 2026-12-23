@@ -1,13 +1,13 @@
-// 假推送服务。
-// 后台经 `StartServerOptions.alerts.pushFetch` 发出的网页推送全落到这里，绝不出外网：
-// - 每个请求原样记下（地址、头、加密体），回的状态码按地址预排（默认 201）；
-// - 订阅方（手机浏览器）的 P-256 密钥对和 auth 由 web-push-test-fixture.ts 生成，这里按 RFC 8291（aes128gcm）独立解密；
+// 收后台真发出来的网页推送，像手机浏览器那样验签、解密。
+// 后台经 `StartServerOptions.alerts.pushFetch` 发出的推送全落到公用的假推送服务（web-push-test-fixture.ts），绝不出外网；这里只多做三件事：
+// - 按订阅地址筛请求；
+// - 用订阅方（手机浏览器）的私钥和 auth 按 RFC 8291（aes128gcm）独立解密；
 // - `Authorization: vapid t=<JWT>, k=<公钥>` 按 RFC 8292 独立验签（ES256，IEEE P1363 签名）。
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
 import { parseJson } from "@orca-board/contract";
 import { expect } from "vitest";
 import { z } from "zod";
-import { createBrowserKeyPair, type BrowserKeyPair } from "./web-push-test-fixture.ts";
+import { createBrowserKeyPair, createFakePushService, type BrowserKeyPair, type FakePushService } from "./web-push-test-fixture.ts";
 
 const SALT_BYTES = 16;
 const TAG_BYTES = 16;
@@ -94,12 +94,7 @@ function verifyVapidAuthorization(header: string | null, endpoint: string): { re
 const PushPayloadSchema = z.looseObject({ title: z.string().min(1), body: z.string().min(1), tag: z.string().optional(), url: z.string().optional() });
 export type PushPayload = z.infer<typeof PushPayloadSchema>;
 
-export interface ReceivedPush {
-  readonly endpoint: string;
-  readonly headers: Headers;
-  readonly body: Buffer;
-  readonly answeredStatus: number;
-}
+export type ReceivedPush = FakePushService["requests"][number];
 
 function bodyBytes(body: RequestInit["body"]): Buffer {
   if (body instanceof Uint8Array) return Buffer.from(body);
@@ -107,35 +102,23 @@ function bodyBytes(body: RequestInit["body"]): Buffer {
   throw new Error(`push request body is not bytes: ${typeof body}`);
 }
 
-/** 假推送服务：记下每个请求，按地址预排的状态码回（默认 201 Created）。 */
-export class PushInbox {
-  readonly received: ReceivedPush[] = [];
-  private readonly scripted = new Map<string, number[]>();
+/** 后台测试的收件箱：就是公用的假推送服务（默认一直回 201，用 `script` 换脚本），多一个按订阅地址筛请求。 */
+export interface PushInbox extends FakePushService {
+  readonly to: (endpoint: string) => readonly ReceivedPush[];
+}
 
-  /** 接下来 `count` 次发往 `endpoint` 的请求回 `status`。 */
-  answerNext(endpoint: string, status: number, count = 1): void {
-    const queue = this.scripted.get(endpoint) ?? [];
-    for (let i = 0; i < count; i += 1) queue.push(status);
-    this.scripted.set(endpoint, queue);
-  }
-
-  readonly fetch = (url: string, init: RequestInit): Promise<Response> => {
-    const status = this.scripted.get(url)?.shift() ?? 201;
-    this.received.push({ endpoint: url, headers: new Headers(init.headers), body: bodyBytes(init.body), answeredStatus: status });
-    return Promise.resolve(new Response(null, { status }));
-  };
-
-  to(endpoint: string): readonly ReceivedPush[] {
-    return this.received.filter((push) => push.endpoint === endpoint);
-  }
+export function createPushInbox(): PushInbox {
+  const push = createFakePushService(201);
+  return { ...push, to: (endpoint) => push.requests.filter((request) => request.url === endpoint) };
 }
 
 /** 验一条推送请求的头（VAPID + aes128gcm），解密并读出载荷。 */
 export function openPush(push: ReceivedPush, sub: FakeSubscription): { readonly plaintext: string; readonly payload: PushPayload; readonly vapidKey: string; readonly claims: VapidClaims } {
-  expect(push.endpoint).toBe(sub.endpoint);
-  expect(push.headers.get("content-encoding"), "Content-Encoding header").toBe("aes128gcm");
-  expect(Number(push.headers.get("ttl")), "TTL header is a positive number of seconds").toBeGreaterThan(0);
-  const vapid = verifyVapidAuthorization(push.headers.get("authorization"), sub.endpoint);
-  const plaintext = decryptAes128gcm(push.body, sub.keys);
+  const headers = new Headers(push.init.headers);
+  expect(push.url).toBe(sub.endpoint);
+  expect(headers.get("content-encoding"), "Content-Encoding header").toBe("aes128gcm");
+  expect(Number(headers.get("ttl")), "TTL header is a positive number of seconds").toBeGreaterThan(0);
+  const vapid = verifyVapidAuthorization(headers.get("authorization"), sub.endpoint);
+  const plaintext = decryptAes128gcm(bodyBytes(push.init.body), sub.keys);
   return { plaintext, payload: parseJson(plaintext, PushPayloadSchema), vapidKey: vapid.publicKey, claims: vapid.claims };
 }
