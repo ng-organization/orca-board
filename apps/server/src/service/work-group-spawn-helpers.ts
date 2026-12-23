@@ -147,6 +147,7 @@ export function buildSpawnTerminalLabels(
   return {
     group: input.groupId,
     "orca.managed": "1",
+    "orca.project": roster.projectId,
     "orca.role": role.id,
     "orca.provider": program.id,
     "orca.name": resolveSpawnDisplayName(input, roster, role),
