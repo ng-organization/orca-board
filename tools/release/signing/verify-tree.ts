@@ -128,7 +128,9 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
   readonly hasExplicitPublicKeyOverride: boolean;
   readonly localNodeBin?: string;
   readonly cacheDir?: string;
+  readonly stageApp?: typeof exportCleanCommitAndStageApp;
 }): Promise<void> {
+  const stageApp = params.stageApp ?? exportCleanCommitAndStageApp;
   const [{ licenseText, thirdPartyNoticesText }, candidateSnapshots] = await Promise.all([
     verifyCommitFilesMatchManifest({
       repoRoot: params.repoRoot,
@@ -143,7 +145,7 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
   try {
     const stagingAppDir = join(workDir, "ref-app");
     const [, nodeBinaries] = await Promise.all([
-      exportCleanCommitAndStageApp({
+      stageApp({
         repoRoot: params.repoRoot,
         commitSha: params.manifest.commitSha,
         stagingAppDir,

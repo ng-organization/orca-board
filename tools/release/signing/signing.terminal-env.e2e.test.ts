@@ -19,17 +19,17 @@ import {
   RELEASE_INSTALL_SCRIPT_FILENAME,
   RELEASE_INSTALL_SCRIPT_SIGNATURE_FILENAME,
 } from "../packaging/install-script.ts";
-import {
-  buildPackedReleaseFixture,
-  clonePackedReleaseDir,
-  type PackedReleaseFixture,
-} from "../packaging/release-fixture.e2e-helper.ts";
+import { clonePackedReleaseDir, type PackedReleaseFixture } from "../packaging/release-fixture.e2e-helper.ts";
+import { lightStageApp, packLightRelease } from "./light-release.integration-helper.ts";
 import { runReleaseSignGitHubTag } from "./sign-github.ts";
 import { runReleaseSignDirectory } from "./sign-ops.ts";
 
 // Acceptance for issue #182, success criterion 1 (both release:sign paths):
 // signing must behave the same with or without herdr-core terminal variables,
 // and the signature it writes must verify against the public key.
+// Terminal variables have no bearing on what the app tree contains, so packing and the
+// pre-signing check share one light app tree (#1088). The real clean build plus signing is
+// covered by packaging.e2e.test.ts and signing.install-script*.acceptance.e2e.test.ts.
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
@@ -92,13 +92,11 @@ let preparedFixture: PreparedSignFixture | undefined;
 let taggedRepoPromise: Promise<string> | undefined;
 
 beforeAll(async () => {
-  const packed = await buildPackedReleaseFixture({
+  const packed = await packLightRelease({
     repoRoot: REPO_ROOT,
     passphrase: FAKE_PASS,
-    tempDirs: fixtureDirs,
     version: RELEASE_VERSION,
-    releaseSeq: 1,
-    skipSmokeTest: true,
+    bucket: fixtureDirs,
   });
   const [pubPem, packedManifestText] = await Promise.all([
     readFile(packed.pubPath, "utf8"),
@@ -192,6 +190,7 @@ async function signViaSignOps(fx: PackedReleaseFixture) {
       publicKeyPath: fx.pubPath,
       minPreviousSeq: 0,
       localNodeBin: fx.nodeShim,
+      stageApp: lightStageApp(),
       promptPassphrase: fakePrompt,
     }),
   );
@@ -223,6 +222,7 @@ async function signViaSignGitHub(fx: PreparedSignFixture) {
       privateKeyPath: fx.packed.privPath,
       publicKeyPath: fx.packed.pubPath,
       localNodeBin: fx.packed.nodeShim,
+      stageApp: lightStageApp(),
       promptPassphrase: fakePrompt,
       tokenOverride: "fake-token-for-acceptance",
       fetchImpl: fakeGitHubReleasesFetch,
