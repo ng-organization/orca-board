@@ -17,7 +17,7 @@ const ACT = { ...OLD_DECIDE, needs: "act", steps: ["打开设置", "点「同意
 type Fields = Readonly<Record<string, unknown>>;
 
 const accepts = (payload: Fields): boolean => ReportPayloadSchema.safeParse(payload).success;
-const repeated = (count: number): string[] => Array.from({ length: count }, (_, i) => `第 ${String(i + 1)} 步`);
+const repeated = (count: number): string[] => [...new Array<null>(count).keys()].map((i) => `第 ${String(i + 1)} 步`);
 
 async function schemaNamed(name: string): Promise<z.ZodType> {
   const loaded: unknown = await import(DECISION_ITEM);

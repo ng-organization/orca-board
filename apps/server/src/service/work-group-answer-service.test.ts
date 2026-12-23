@@ -10,7 +10,7 @@ afterEach(runAsksCleanups);
 
 const TEXT = "选 A，**先不做迁移。**周五再说";
 const INBOX_A = `oin-${GROUP_A}`;
-const CLOSED_NOTE = "原来问的已经关了";
+const CLOSED_NOTE = "has closed";
 const give = (entryId: string, fields: Fields = {}): Fields => ({ entryId, text: TEXT, ...fields });
 
 /** 甲组收件箱里放好 `entries` 的一套。 */
@@ -280,7 +280,7 @@ it("不是「要你定」的不收，请他当普通的话发；升级前的旧�
   rig.putRoster(GROUP_A, { completedIssues: [1342] });
   const refused = await rig.answer(OWNER, give("t5#1"));
   expect(refused).toMatchObject({ ok: false, code: "INVALID_INPUT" });
-  expect(JSON.stringify(refused)).toContain("当普通的话发");
+  expect(JSON.stringify(refused)).toContain("send a normal message instead");
   for (const id of ["t5#2", "t5#3"]) expect(outcomeOf(await rig.answer(OWNER, give(id))), id).toBe("answered");
 });
 
