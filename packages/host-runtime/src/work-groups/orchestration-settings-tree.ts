@@ -80,32 +80,52 @@ export function withoutValueAt(node: unknown, path: SettingPath): unknown {
   return kept === undefined ? Object.fromEntries(others) : { ...asTable(node), [key]: kept };
 }
 
-/** Whether the loader reads the key at this place as a field, in either spelling, and not as a name the user made up. */
-function isFieldAt(path: SettingPath, index: number, value: unknown): boolean {
-  const inFallback = path[0] === "roles" && path[2] === "fallbacks";
-  return index === 2 || (index === 1 && !isPlainObject(value)) || (inFallback && (index === 4 || index === 5));
+/** A table whose keys are fields, not names the user made up. */
+interface FieldTable {
+  readonly path: SettingPath;
+  /** The same place with rows of `[[section]]` named by their index, as line lookup expects. */
+  readonly writtenPath: readonly string[];
+  readonly fields: TomlTable;
 }
 
-function respellPath(doc: TomlTable, path: SettingPath): TomlTable {
-  return path.reduce((current, key, index) => {
-    const parent = path.slice(0, index);
-    const others = Object.entries(asTable(valueAt(current, parent)))
-      .filter(([name, value]) => name !== key && isFieldAt(path, index, value) && toTomlKey(name, false) === toTomlKey(key, false));
-    return others.reduce((next, [name, value]) => asTable(withoutValueAt(withValueAt(next, [...parent, key], value), [...parent, name])), current);
-  }, doc);
+function childTable({ path, writtenPath, fields }: FieldTable, ...keys: readonly string[]): FieldTable {
+  return { path: [...path, ...keys], writtenPath: [...writtenPath, ...keys], fields: asTable(valueAt(fields, keys)) };
+}
+
+function fieldTablesOf(section: string, content: unknown): readonly FieldTable[] {
+  if (Array.isArray(content)) {
+    return content.flatMap((row: unknown, index) =>
+      rowTables({ path: [section, rowId(row) ?? String(index)], writtenPath: [section, String(index)], fields: asTable(row) }));
+  }
+  const whole = { path: [section], writtenPath: [section], fields: asTable(content) };
+  const single = Object.fromEntries(Object.entries(whole.fields).filter(([, value]) => !isPlainObject(value)));
+  const rowIds = Object.keys(whole.fields).filter((id) => !Object.hasOwn(single, id));
+  // In a section that is a single table, such as limits, the values are the fields themselves.
+  return [{ ...whole, fields: single }, ...rowIds.flatMap((id) => rowTables(childTable(whole, id)))];
+}
+
+function rowTables(row: FieldTable): readonly FieldTable[] {
+  const fallbackIds = row.path[0] === "roles" ? Object.keys(asTable(row.fields["fallbacks"])) : [];
+  return [row, ...fallbackIds.flatMap((id) => {
+    const fallback = childTable(row, "fallbacks", id);
+    return [fallback, childTable(fallback, "when")];
+  })];
 }
 
 /**
- * The loader also accepts fields in camelCase, and that spelling usually wins over the other one, even over a child role's own
- * value when only the parent uses it. Respells the field in every role (elsewhere just on the way to `path`), values unchanged, so
- * that an edit takes effect instead of standing beside the other spelling.
+ * Fields written in camelCase. The loader accepts them next to the usual spelling, and which one wins depends on the order and on
+ * parent roles, so rewriting such a file could change roles nobody edited.
  */
-export function withPathSpelling(doc: TomlTable, path: SettingPath): TomlTable {
-  const [section, , ...field] = path;
-  if (section !== "roles" || field.length === 0) return respellPath(doc, path);
-  const roles = doc[section];
-  const ids = Array.isArray(roles) ? roles.flatMap((row) => rowId(row) ?? []) : Object.keys(asTable(roles));
-  return ids.reduce((current, id) => respellPath(current, [section, id, ...field]), doc);
+export function findCamelCaseFields(doc: TomlTable): readonly (Omit<FieldTable, "fields"> & {
+  readonly tomlKey: string;
+  readonly isWrittenTwice: boolean;
+})[] {
+  return Object.entries(doc).flatMap(([section, content]) => fieldTablesOf(section, content)).flatMap(({ path, writtenPath, fields }) =>
+    Object.keys(fields).flatMap((key) => {
+      const tomlKey = toTomlKey(key, false);
+      if (tomlKey === key || tomlKey.startsWith("_")) return [];
+      return [{ path: [...path, key], writtenPath: [...writtenPath, key], tomlKey, isWrittenTwice: Object.hasOwn(fields, tomlKey) }];
+    }));
 }
 
 export function isSameValue(a: unknown, b: unknown): boolean {
