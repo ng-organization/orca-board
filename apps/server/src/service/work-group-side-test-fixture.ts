@@ -8,7 +8,8 @@ import {
 } from "@orca-board/contract";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrExecResult, HerdrMachineView, HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrExecResult, HerdrMachineView, HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { createNoopLogger } from "../adapters/logger.ts";
 import type { StartSideTaskDeps } from "./work-group-side.ts";
 
 export const PROJECT_ID = ProjectIdSchema.parse("repo:0123456789abcdef");
@@ -130,7 +131,8 @@ function fakeTerminal(params: HerdrRunParams): HerdrTerminal {
     created_ms: 0,
     title: params.name ?? "",
     turn: 0,
-    reported: false,
+    reported: true,
+    status: { state: "idle", app: "fake" },
   };
 }
 
@@ -154,13 +156,28 @@ export function makeDeps(options: {
   const order: string[] = [];
   const runs: HerdrRunParams[] = [];
   const writes: Array<{ readonly path: string; readonly content: string }> = [];
+  const terminals = new Map<string, HerdrTerminal>();
   const modelsStdout = options.modelsStdout ?? "gemini-4-neon-high\nclaude-opus-5-5\n";
   const herdrDispatch: HerdrDispatchPort = {
-    sendToTerminal: () => Promise.reject(new Error("unused")),
+    sendToTerminal: ({ terminal }) => {
+      const sent = terminals.get(terminal);
+      if (sent === undefined) return Promise.reject(new Error(`no terminal ${terminal}`));
+      const status = { state: "working", app: "fake" } as const;
+      terminals.set(terminal, { ...sent, status, turn: sent.turn + 1 });
+      return Promise.resolve({ started: true, status, turn: sent.turn + 1 });
+    },
+    killTerminal: ({ terminal }) => {
+      const killed = terminals.get(terminal);
+      if (killed === undefined) return Promise.reject(new Error(`no terminal ${terminal}`));
+      const finished: HerdrTerminal = { ...killed, state: "finished" };
+      terminals.set(terminal, finished);
+      return Promise.resolve(finished);
+    },
     runTerminal: (params) => {
       runs.push(params);
       order.push("run");
       const terminal = fakeTerminal(params);
+      terminals.set(terminal.address, terminal);
       return Promise.resolve(terminal);
     },
     writeFile: (params) => {
@@ -168,8 +185,14 @@ export function makeDeps(options: {
       return Promise.resolve({ ok: true, path: params.path, bytes: 0 });
     },
   };
-  const herdrClient: StartSideTaskDeps["herdrClient"] = {
-    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [...(options.machines ?? [])] }),
+  const machines = [...(options.machines ?? [])];
+  const herdrClient: HerdrClientPort = {
+    start: () => Promise.resolve(),
+    close: () => Promise.resolve(),
+    isConnected: () => true,
+    listMachines: () => Promise.resolve(machines),
+    listTerminals: () => Promise.resolve({ terminals: [...terminals.values()], hidden_finished: 0, machines }),
+    readTerminalScreen: () => Promise.resolve({ text: "", complete: true, how: "plain" }),
     execOnMachine: (params) => {
       execs.push([...params.argv]);
       order.push(params.argv[0] ?? "exec");
@@ -177,12 +200,13 @@ export function makeDeps(options: {
       return Promise.resolve(options.exec?.(params.argv) ?? fakeHcExecResult({ stdout: made ?? modelsStdout }));
     },
   };
-  const deps: StartSideTaskDeps = {
+  const deps = {
     herdrClient,
+    logger: createNoopLogger(),
     herdrDispatch,
     boardService: { listMachineStates: () => [] },
     store: { ensureMachineCode: () => LOCAL_MACHINE_CODE },
-    callerIdentity: options.identity ?? { kind: "owner" },
+    callerIdentity: options.identity ?? { kind: "owner" as const },
     roles: options.roles ?? ROLES,
     aiPrograms: options.programs ?? AI_PROGRAMS,
     accountBindings: options.accountBindings ?? [],

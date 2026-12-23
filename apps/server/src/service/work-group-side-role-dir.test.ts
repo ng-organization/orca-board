@@ -170,7 +170,7 @@ it.each(["mktemp", "install", "chmod"])("the service answer and the log carry no
 it.each([
   { how: "is refused", err: new HerdrRpcError(-32000, "spawn_failed", { kind: "spawn_failed" }) },
   { how: "times out", err: new Error("herdr RPC timeout after 30000ms on run:terminal.run") },
-])("startSideTaskOp removes the role directory it made when starting the terminal $how, and passes the error on as it is", async ({ err }) => {
+])("startSideTaskOp removes the role directory it made when starting the terminal $how, and names that step without repeating the error", async ({ err }) => {
   const prompt = "Side task body.";
   const { deps, writes, execs, order } = makeDeps({
     machines: [{ name: "box2", target: "ssh://box2", id: "box2-id", host: "box2", version: "1", state: "connected" }],
@@ -179,14 +179,16 @@ it.each([
     order.push("run");
     return Promise.reject(err);
   };
-  const caught = await errorOf(startSideTaskOp({ ...deps, herdrDispatch: { ...deps.herdrDispatch, runTerminal } }, {
+  const answer = await startSideTaskOp({ ...deps, herdrDispatch: { ...deps.herdrDispatch, runTerminal } }, {
     role: "researcher", purpose: "p", prompt, machine: "box2", cwd: "/o", outputFile: "/o/r.md",
-  }));
+  });
 
   const taskFile = writes.find((file) => file.content.includes(prompt))?.path ?? "";
   expect(taskFile).toMatch(/^\/tmp\/orca-side-side-[0-9a-f]{12}\.AbCdEf0123\/task-prompt\.md$/u);
   const dir = taskFile.slice(0, -"/task-prompt.md".length);
   expect(execs.filter((argv) => argv[0] === "rm")).toEqual([["rm", "-rf", "--", dir]]);
   expect(order.slice(-2)).toEqual(["run", "rm"]);
-  expect(caught).toBe(err);
+  expect(answer.ok).toBe(false);
+  expect(JSON.stringify(answer)).toMatch(/start\w* the terminal/iu);
+  expect(JSON.stringify(answer)).not.toContain(err.message);
 });
