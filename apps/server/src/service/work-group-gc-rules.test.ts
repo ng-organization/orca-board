@@ -44,6 +44,7 @@ describe("work-group-gc-rules evaluateWorktreeReapEligibility", () => {
   it("fails closed when git status fails on an existing worktree", async () => {
     const deps = fakeClient((params) => {
       if (params.argv[0] === "git" && params.argv.includes("rev-parse")) return fakeHcExecResult({ stdout: "abc123\n" });
+      if (params.argv.includes("symbolic-ref")) return fakeHcExecResult({ stdout: "refs/heads/feat/1\n" });
       if (params.argv[0] === "test") return fakeHcExecResult({ code: 0 });
       if (params.argv[0] === "git" && params.argv.includes("status")) return fakeHcExecResult({ code: 128, stderr: "boom" });
       return fakeHcExecResult();
@@ -55,8 +56,19 @@ describe("work-group-gc-rules evaluateWorktreeReapEligibility", () => {
   });
 
   it("已证明合入、只是有未提交改动：不收，但说明已合入", async () => {
-    const deps = fakeClient((params) => fakeHcExecResult({ stdout: params.argv.includes("rev-parse") ? "abc123\n" : params.argv.includes("status") ? "?? new.md\n" : "" }));
+    const answers = { "rev-parse": "abc123\n", "symbolic-ref": "refs/heads/feat/1\n", status: "?? new.md\n" };
+    const deps = fakeClient((params) => fakeHcExecResult({ stdout: Object.entries(answers).find(([verb]) => params.argv.includes(verb))?.[1] ?? "" }));
     expect(await evaluateWorktreeReapEligibility(deps, { ...BASE_INPUT, mergedPrHeads: ["abc123"] })).toMatchObject({ eligible: false, mergeProven: true, reason: "dirty_worktree" });
+  });
+
+  it("查完三样以后目录又多了一个提交：不收", async () => {
+    let looks = 0;
+    const deps = fakeClient((params) => {
+      if (params.argv.includes("symbolic-ref")) return fakeHcExecResult({ stdout: "refs/heads/feat/1\n" });
+      if (params.argv.at(-1) === "HEAD") return fakeHcExecResult({ stdout: (looks += 1) === 1 ? "abc123\n" : "def456\n" });
+      return fakeHcExecResult({ stdout: params.argv.includes("rev-parse") ? "abc123\n" : "" });
+    });
+    expect(await evaluateWorktreeReapEligibility(deps, { ...BASE_INPUT, mergedPrHeads: ["abc123"] })).toMatchObject({ eligible: false, mergeProven: true, reason: "head_changed" });
   });
 
   it("rejects invalid branch names starting with dash", async () => {

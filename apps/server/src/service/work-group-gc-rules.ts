@@ -1,15 +1,17 @@
-import { LOCAL_MACHINE_CODE, parseJson } from "@orca-board/contract";
-import { z } from "zod";
+import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import {
-  execSafe, isPathInside, listWorktrees, normalizePath, readRealPath, runCheckedGit, withRealPathCache, type CheckFailure, type GcRulesDeps,
+  isPathInside, listWorktrees, normalizePath, readRealPath, runCheckedGit, withRealPathCache, type CheckFailure, type GcRulesDeps,
 } from "./work-group-gc-exec.ts";
 import { runInRepoQueue } from "./work-group-repo-queue.ts";
-import { formatExecFailure, hasUnsafeText } from "./work-group-worktree-helpers.ts";
+import { checkScratchCommits, type ScratchCommitRefusal } from "./work-group-scratch-commits.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+import {
+  checkPathExists, checkTreeCommits, refuseByMoved, refuseByStatus, type TreeCheckInput, type TreeRefusal, type WorktreeReapEvidence,
+} from "./work-group-tree-checks.ts";
+import { hasUnsafeText } from "./work-group-worktree-helpers.ts";
 
-const DEFAULT_REAP_BASE_REF = "refs/remotes/origin/main";
 /** 轮到时取不到终端名单，或目标机器已不在线：没做过任何判定。 */
 export const LIVE_VIEW_UNAVAILABLE = "live_view_unavailable";
 
@@ -27,15 +29,13 @@ export type LiveTerminalCheckResult =
   | { readonly state: "busy"; readonly terminalId: string }
   | { readonly state: "unknown"; readonly detail: string };
 
-export interface EvaluateWorktreeInput extends LiveView {
-  readonly machine: string; readonly machineCode: string; readonly repoPath: string; readonly worktreePath: string;
-  readonly branch: string; readonly baseRef?: string; readonly mergedPrHeads?: readonly string[];
-}
+export interface EvaluateWorktreeInput extends LiveView, TreeCheckInput { readonly machineCode: string; }
 export interface ReapMergedWorktreeInput extends Omit<EvaluateWorktreeInput, keyof LiveView> { readonly readLiveView: LiveViewReader; }
-type WorktreeReapEvidence = "pr_head" | "git_cherry";
+/** `refusal` 只在三样核对没过时有。 */
+interface WorktreeNotEligible { readonly mergeProven: boolean; readonly reason: string; readonly detail?: string; readonly refusal?: TreeRefusal; }
 type WorktreeReapEligibility =
   | { readonly eligible: true; readonly evidence: WorktreeReapEvidence; readonly worktreeExists: boolean; readonly localHead: string }
-  | { readonly eligible: false; readonly mergeProven: boolean; readonly reason: string; readonly detail?: string };
+  | (WorktreeNotEligible & { readonly eligible: false });
 
 export interface DropScratchWorktreesInput {
   readonly machine: string; readonly repoPath: string; readonly scratchDir: string;
@@ -43,20 +43,21 @@ export interface DropScratchWorktreesInput {
   readonly liveCheck?: Pick<FreshLiveTerminalCheckInput, "machineCode" | "readLiveView">;
   /** 登记还允不允许删；每次动手前都问，返回原因就不删。 */
   readonly recheck?: () => Promise<string | null>;
+  /** 每次动手前都核里面有没有没推的提交，有就不删；只有解散带 force 时填 true，不核。 */
+  readonly discardUnpushed?: boolean;
 }
+type ScratchBlock =
+  | Exclude<LiveTerminalCheckResult, { readonly state: "clear" }>
+  | { readonly state: "commits"; readonly refusal: ScratchCommitRefusal };
 export interface DropScratchWorktreesResult {
   readonly ok: boolean; readonly removedPaths: readonly string[]; readonly error?: string;
-  /** 因活终端检查没通过而没动手。 */
-  readonly blockedBy?: Exclude<LiveTerminalCheckResult, { readonly state: "clear" }>;
+  /** 因活终端、登记或没推的提交没动手。 */
+  readonly blockedBy?: ScratchBlock;
 }
 /** `mergeProven`：这次已证明分支合入了，不管后来因为什么没收掉。 */
 export type ReapMergedWorktreeResult =
   | { readonly status: "reaped"; readonly mergeProven: true; readonly evidence: WorktreeReapEvidence; readonly worktreePath: string; readonly branch: string }
-  | { readonly status: "skipped"; readonly mergeProven: boolean; readonly reason: string; readonly detail?: string; readonly worktreePath: string; readonly branch: string };
-
-const MergedPrRowSchema = z.looseObject({
-  number: z.number().int().positive(), state: z.string(), headRefName: z.string().optional(), headRefOid: z.string().min(1),
-});
+  | (WorktreeNotEligible & { readonly status: "skipped"; readonly worktreePath: string; readonly branch: string });
 
 async function resolveTargetPathSet(
   deps: GcRulesDeps, machine: string, targetPath: string,
@@ -130,79 +131,14 @@ export async function checkFreshLiveTerminalsInside(deps: GcRulesDeps, input: Fr
   return checkLiveTerminalsInside(deps, { machine: input.machine, machineCode: input.machineCode, targetPath: input.targetPath, ...live.view });
 }
 
-async function fetchMergedPrHeads(
-  deps: GcRulesDeps, machine: string, repoPath: string, branch: string,
-): Promise<{ readonly ok: true; readonly heads: readonly string[] } | { readonly ok: false; readonly detail: string }> {
-  const exec = await execSafe(deps, machine, ["gh", "pr", "list", "--head", branch, "--state", "merged", "--json", "number,state,headRefName,headRefOid"], repoPath);
-  if (!exec.ok) return exec;
-  if (exec.res.timed_out || exec.res.code !== 0) return { ok: false, detail: formatExecFailure("gh pr list", machine, exec.res) };
-  try {
-    const rows = parseJson(exec.res.stdout.toString("utf8"), z.array(MergedPrRowSchema));
-    return {
-      ok: true,
-      heads: rows.filter((r) => r.state.toUpperCase() === "MERGED" && (r.headRefName === undefined || r.headRefName === branch)).map((r) => r.headRefOid.trim().toLowerCase()),
-    };
-  } catch (err: unknown) {
-    return { ok: false, detail: `failed to parse gh pr list output: ${err instanceof Error ? err.message : String(err)}` };
-  }
-}
-
-type MergeEvidenceResult =
-  | { readonly ok: true; readonly evidence: WorktreeReapEvidence; readonly localHead: string }
-  | { readonly ok: false; readonly reason: string; readonly detail?: string };
-
-async function readLocalHead(deps: GcRulesDeps, input: EvaluateWorktreeInput): Promise<{ readonly ok: true; readonly sha: string } | { readonly ok: false; readonly reason: string; readonly detail: string }> {
-  const headExec = await execSafe(deps, input.machine, ["git", "-C", input.repoPath, "rev-parse", "--verify", `refs/heads/${input.branch}`]);
-  if (!headExec.ok) return { ok: false, reason: "branch_check_failed", detail: headExec.detail };
-  if (headExec.res.timed_out || headExec.res.code !== 0) {
-    return { ok: false, reason: "branch_missing_or_unreadable", detail: formatExecFailure("git rev-parse", input.machine, headExec.res) };
-  }
-  const sha = headExec.res.stdout.toString("utf8").trim().toLowerCase();
-  return sha.length > 0 ? { ok: true, sha } : { ok: false, reason: "branch_missing_or_unreadable", detail: "empty local head sha" };
-}
-
-async function resolveMergedHeads(deps: GcRulesDeps, input: EvaluateWorktreeInput): Promise<{ readonly ok: true; readonly heads: readonly string[] } | { readonly ok: false; readonly detail: string }> {
-  return input.mergedPrHeads !== undefined
-    ? { ok: true, heads: input.mergedPrHeads.map((sha) => sha.trim().toLowerCase()) }
-    : fetchMergedPrHeads(deps, input.machine, input.repoPath, input.branch);
-}
-
-async function checkCherryMerged(deps: GcRulesDeps, input: EvaluateWorktreeInput, localHead: string): Promise<MergeEvidenceResult> {
-  const cherryExec = await execSafe(deps, input.machine, ["git", "-C", input.repoPath, "cherry", input.baseRef ?? DEFAULT_REAP_BASE_REF, `refs/heads/${input.branch}`]);
-  if (!cherryExec.ok) return { ok: false, reason: "cherry_check_failed", detail: cherryExec.detail };
-  if (cherryExec.res.timed_out || cherryExec.res.code !== 0) {
-    return { ok: false, reason: "cherry_check_failed", detail: formatExecFailure("git cherry", input.machine, cherryExec.res) };
-  }
-  const lines = cherryExec.res.stdout.toString("utf8").split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
-  return lines.length > 0 && lines.every((line) => line.startsWith("-"))
-    ? { ok: true, evidence: "git_cherry", localHead }
-    : { ok: false, reason: "unmerged_commits" };
-}
-
-async function verifyMergePositiveEvidence(deps: GcRulesDeps, input: EvaluateWorktreeInput): Promise<MergeEvidenceResult> {
-  const head = await readLocalHead(deps, input);
-  if (!head.ok) return head;
-  const merged = await resolveMergedHeads(deps, input);
-  if (!merged.ok) return { ok: false, reason: "merge_check_failed", detail: merged.detail };
-  if (merged.heads.length === 0) return { ok: false, reason: "no_merged_pr" };
-  if (merged.heads.includes(head.sha)) return { ok: true, evidence: "pr_head", localHead: head.sha };
-  return checkCherryMerged(deps, input, head.sha);
-}
-
 export async function checkWorktreeClean(
   deps: GcRulesDeps, machine: string, worktreePath: string,
 ): Promise<{ readonly ok: true; readonly exists: boolean } | { readonly ok: false; readonly reason: string; readonly detail?: string }> {
-  const existsExec = await execSafe(deps, machine, ["test", "-e", worktreePath]);
-  if (!existsExec.ok) return { ok: false, reason: "exists_check_failed", detail: existsExec.detail };
-  if (existsExec.res.timed_out) return { ok: false, reason: "exists_check_failed", detail: formatExecFailure("test -e", machine, existsExec.res) };
-  if (existsExec.res.code === 1) return { ok: true, exists: false };
-  if (existsExec.res.code !== 0) return { ok: false, reason: "exists_check_failed", detail: formatExecFailure("test -e", machine, existsExec.res) };
-  const statusExec = await execSafe(deps, machine, ["git", "-C", worktreePath, "status", "--porcelain", "--untracked-files=normal"]);
-  if (!statusExec.ok) return { ok: false, reason: "status_check_failed", detail: statusExec.detail };
-  if (statusExec.res.timed_out || statusExec.res.code !== 0) {
-    return { ok: false, reason: "status_check_failed", detail: formatExecFailure("git status --porcelain", machine, statusExec.res) };
-  }
-  return statusExec.res.stdout.toString("utf8").trim().length > 0 ? { ok: false, reason: "dirty_worktree" } : { ok: true, exists: true };
+  const found = await checkPathExists(deps, machine, worktreePath);
+  if (!found.ok) return { ok: false, reason: "exists_check_failed", detail: found.detail };
+  if (!found.exists) return found;
+  const refusal = await refuseByStatus(deps, machine, worktreePath);
+  return refusal === null ? found : { ok: false, ...refusal };
 }
 
 export async function evaluateWorktreeReapEligibility(
@@ -216,11 +152,16 @@ export async function evaluateWorktreeReapEligibility(
   });
   if (termCheck.state === "busy") return { eligible: false, mergeProven: false, reason: "live_terminal_inside", detail: termCheck.terminalId };
   if (termCheck.state === "unknown") return { eligible: false, mergeProven: false, reason: "terminal_check_failed", detail: termCheck.detail };
-  const mergeCheck = await verifyMergePositiveEvidence(deps, input);
-  if (!mergeCheck.ok) return { eligible: false, mergeProven: false, reason: mergeCheck.reason, ...(mergeCheck.detail !== undefined ? { detail: mergeCheck.detail } : {}) };
-  const cleanCheck = await checkWorktreeClean(deps, input.machine, input.worktreePath);
-  if (!cleanCheck.ok) return { eligible: false, mergeProven: true, reason: cleanCheck.reason, ...(cleanCheck.detail !== undefined ? { detail: cleanCheck.detail } : {}) };
-  return { eligible: true, evidence: mergeCheck.evidence, worktreeExists: cleanCheck.exists, localHead: mergeCheck.localHead };
+  const found = await checkPathExists(deps, input.machine, input.worktreePath);
+  if (!found.ok) return { eligible: false, mergeProven: false, reason: "exists_check_failed", detail: found.detail };
+  const verdict = await checkTreeCommits(deps, input, found.exists);
+  if (!verdict.ok) return { eligible: false, mergeProven: verdict.mergeProven, reason: verdict.reason, ...(verdict.detail !== undefined ? { detail: verdict.detail } : {}), refusal: verdict };
+  if (found.exists) {
+    // 上面问 GitHub 要时间：没提交的改动、分支和提交，紧挨着动手再看一遍。
+    const late = await refuseByStatus(deps, input.machine, input.worktreePath) ?? await refuseByMoved(deps, input.machine, input.worktreePath, verdict.state);
+    if (late !== null) return { eligible: false, mergeProven: true, reason: late.reason, ...(late.detail !== undefined ? { detail: late.detail } : {}) };
+  }
+  return { eligible: true, evidence: verdict.evidence, worktreeExists: found.exists, localHead: verdict.localHead };
 }
 
 export async function dropScratchWorktrees(
@@ -232,10 +173,12 @@ export async function dropScratchWorktrees(
   return runInRepoQueue(input, () => dropScratchWorktreesNow(deps, input));
 }
 
-/** 登记在前、活终端在后，查完紧接着动手。返回 null 表示可以删。 */
+/** 没推的提交最慢，先查；然后登记，活终端最后，查完紧接着动手。返回 null 表示可以删。 */
 export async function checkScratchBlocked(
-  deps: GcRulesDeps, input: Pick<DropScratchWorktreesInput, "machine" | "scratchDir" | "liveCheck" | "recheck">,
-): Promise<NonNullable<DropScratchWorktreesResult["blockedBy"]> | null> {
+  deps: GcRulesDeps, input: Omit<DropScratchWorktreesInput, "repoPath">,
+): Promise<ScratchBlock | null> {
+  const commits = input.discardUnpushed === true ? null : await checkScratchCommits(deps, input.machine, input.scratchDir);
+  if (commits?.ok === false) return { state: "commits", refusal: commits };
   const refusal = await input.recheck?.() ?? null;
   if (refusal !== null) return { state: "unknown", detail: refusal };
   if (input.liveCheck === undefined) return null;
@@ -278,7 +221,11 @@ async function reapMergedWorktreeNow(deps: GcRulesDeps, input: ReapMergedWorktre
   if (!live.ok) return { status: "skipped", mergeProven: false, reason: LIVE_VIEW_UNAVAILABLE, detail: live.detail, worktreePath: input.worktreePath, branch: input.branch };
   const verdict = await evaluateWorktreeReapEligibility(deps, { ...input, ...live.view });
   if (!verdict.eligible) {
-    return { status: "skipped", mergeProven: verdict.mergeProven, reason: verdict.reason, ...(verdict.detail !== undefined ? { detail: verdict.detail } : {}), worktreePath: input.worktreePath, branch: input.branch };
+    const { mergeProven, reason, detail, refusal } = verdict;
+    return {
+      status: "skipped", mergeProven, reason, ...(detail !== undefined ? { detail } : {}), ...(refusal !== undefined ? { refusal } : {}),
+      worktreePath: input.worktreePath, branch: input.branch,
+    };
   }
   const wtErr = verdict.worktreeExists
     ? await runCheckedGit(deps, input.machine, "git worktree remove", ["git", "-C", input.repoPath, "worktree", "remove", "--", input.worktreePath])
