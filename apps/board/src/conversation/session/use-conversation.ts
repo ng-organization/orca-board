@@ -1,15 +1,16 @@
-import type { AgentId, AgentSummary, ConversationCursor, ConversationSessionId, ConversationSessionSummary, GetConversationOutput, OutboundMessageId, SendAgentMessageOutput } from "@orca-board/contract";
+import type { AgentId, ConversationCursor, ConversationSessionId, ConversationSessionSummary, GetConversationOutput, OutboundMessageId, SendAgentMessageOutput } from "@orca-board/contract";
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { classifyApiError, extractInternalErrorDetail, type BoardApiClientBundle, type BoardApiErrorCode, type InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { createHydratedConversationStore, hydrateOrResetCurrentConversation, reloadCurrentConversationPage, type ConversationPageCache } from "./conversation-page-cache.ts";
 import type { ConversationStore, ConversationStoreSnapshot } from "./conversation-store.ts";
 import { startConversationEventStream, type ConversationStreamAdapter, type ConversationSyncReason } from "./conversation-stream.ts";
-import { useOutboundSendRetry, type PendingRetryMessageInput } from "../delivery/outbound-send-retry.ts";
+import type { PendingRetryMessageInput } from "../delivery/outbound-send-retry.ts";
+import type { OutboundSendStore } from "../delivery/outbound-send-store.ts";
 
 export interface UseConversationParams {
   readonly agentId: AgentId;
-  readonly agent?: AgentSummary | null | undefined;
+  readonly outbound: OutboundSendStore;
   readonly apiBundle: BoardApiClientBundle;
   readonly conversationStreamAdapter: ConversationStreamAdapter;
   readonly conversationCache?: ConversationPageCache | undefined;
@@ -202,10 +203,10 @@ function useSessionsDrawer(
 function useConversationLifecycle(params: {
   readonly agentId: AgentId; readonly viewingSessionId: ConversationSessionId | null;
   readonly apiBundle: BoardApiClientBundle; readonly adapter: ConversationStreamAdapter;
-  readonly store: ConversationStore; readonly conversationCache: ConversationPageCache | undefined;
+  readonly store: ConversationStore; readonly conversationCache: ConversationPageCache | undefined; readonly outbound: OutboundSendStore;
   readonly authRef: React.RefObject<{ readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void }>;
 }): void {
-  const { agentId, viewingSessionId, apiBundle, adapter, store, conversationCache, authRef } = params;
+  const { agentId, viewingSessionId, apiBundle, adapter, store, conversationCache, outbound, authRef } = params;
   useEffect(() => {
     const controller = new AbortController();
     if (viewingSessionId !== null) {
@@ -217,6 +218,7 @@ function useConversationLifecycle(params: {
     }
     const cacheGeneration = conversationCache?.getGeneration();
     hydrateOrResetCurrentConversation(agentId, store, conversationCache);
+    const detachOutbound = outbound.attachView(agentId, store);
     const unsubCache = conversationCache !== undefined
       ? store.subscribe(() => {
           if (!controller.signal.aborted) {
@@ -234,8 +236,8 @@ function useConversationLifecycle(params: {
       onUnauthorized: () => { authRef.current.onUnauthorized(); },
       onVersionMismatch: () => { authRef.current.onVersionMismatch(); },
     });
-    return () => { unsubCache?.(); controller.abort(); streamHandle.stop(); };
-  }, [agentId, viewingSessionId, apiBundle, adapter, store, conversationCache, authRef]);
+    return () => { detachOutbound(); unsubCache?.(); controller.abort(); streamHandle.stop(); };
+  }, [agentId, viewingSessionId, apiBundle, adapter, store, conversationCache, outbound, authRef]);
 }
 
 function useLoadOlderAction(params: {
@@ -268,7 +270,7 @@ function useLoadOlderAction(params: {
 }
 
 export function useConversation(params: UseConversationParams): UseConversationResult {
-  const { agentId, apiBundle, conversationStreamAdapter, conversationCache } = params;
+  const { agentId, apiBundle, conversationStreamAdapter, conversationCache, outbound } = params;
   const [store] = useState<ConversationStore>(() => createHydratedConversationStore(agentId, conversationCache));
   const authRef = useRef({ onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch });
   useEffect(() => { authRef.current = { onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch }; });
@@ -283,23 +285,19 @@ export function useConversation(params: UseConversationParams): UseConversationR
   const sessionState = useSessionsDrawer(agentId, apiBundle, handleApiError);
   useConversationLifecycle({
     agentId, viewingSessionId: sessionState.viewingSessionId, apiBundle,
-    adapter: conversationStreamAdapter, store, conversationCache, authRef,
+    adapter: conversationStreamAdapter, store, conversationCache, outbound, authRef,
   });
-  const { enqueueRetryingMessage, cancelRetryingMessage } = useOutboundSendRetry({
-    agentId, agent: params.agent ?? null, apiBundle, store, authRef,
-  });
+  const enqueueRetryingMessage = useCallback((input: PendingRetryMessageInput): void => {
+    outbound.enqueue(input, {
+      apiBundle, onUnauthorized: () => { authRef.current.onUnauthorized(); }, onVersionMismatch: () => { authRef.current.onVersionMismatch(); },
+    });
+  }, [apiBundle, outbound]);
+  const cancelRetryingMessage = useCallback((messageId: OutboundMessageId): void => { outbound.cancel(agentId, messageId); }, [agentId, outbound]);
   const snapshot = useSyncExternalStore((listener) => store.subscribe(listener), () => store.getSnapshot());
   const loadOlder = useLoadOlderAction({ agentId, apiBundle, store, viewingSessionId: sessionState.viewingSessionId, handleApiError });
   const recordSentMessage = useCallback(
-    (output: SendAgentMessageOutput, sentText: string): void => {
-      store.recordOutboundMessage({
-        messageId: output.messageId, text: sentText, imageCount: output.imageCount,
-        sentAt: output.sentAt, deliveryState: output.deliveryState,
-        ...(output.deliveryTracking !== undefined ? { deliveryTracking: output.deliveryTracking } : {}),
-        ...(output.deliveryTrackingReason !== undefined ? { deliveryTrackingReason: output.deliveryTrackingReason } : {}),
-      });
-    },
-    [store],
+    (output: SendAgentMessageOutput, sentText: string): void => { outbound.recordSent(agentId, output, sentText); },
+    [agentId, outbound],
   );
   return { snapshot, ...sessionState, loadOlder, recordSentMessage, enqueueRetryingMessage, cancelRetryingMessage };
 }

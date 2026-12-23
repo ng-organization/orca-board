@@ -8,6 +8,7 @@ import {
   appendComposerQuote, removeComposerQuoteAt, removeSentComposerQuotes, updateQuoteListForKey,
   type ComposerQuote, type QuoteDraftsController,
 } from "./conversation/composer/composer-quote-format.ts";
+import { useUnsentDrafts } from "./conversation/composer/unsent-drafts.ts";
 import {
   createConversationPageCache, type ConversationPageCache,
 } from "./conversation/session/conversation-page-cache.ts";
@@ -221,7 +222,8 @@ export function usePinTerminalAction(
 
 const EMPTY_QUOTES: readonly ComposerQuote[] = [];
 
-export function useQuoteDrafts(): QuoteDraftsController {
+export function useQuoteDrafts(session: Pick<BoardSessionSetup, "boardStore" | "questionStore">): QuoteDraftsController {
+  const unsent = useUnsentDrafts(session);
   const [byAgent, setByAgent] = useState<ReadonlyMap<AgentId, readonly ComposerQuote[]>>(() => new Map());
   const addQuote = useCallback((agentId: AgentId, quote: ComposerQuote): void => {
     setByAgent((prev) => updateQuoteListForKey(prev, agentId, (list) => appendComposerQuote(list, quote)));
@@ -234,15 +236,16 @@ export function useQuoteDrafts(): QuoteDraftsController {
   }, []);
   const clearAll = useCallback((): void => {
     setByAgent((prev) => (prev.size === 0 ? prev : new Map()));
-  }, []);
+    unsent.clearAll();
+  }, [unsent]);
   const getQuotes = useCallback(
     (agentId: AgentId): readonly ComposerQuote[] => byAgent.get(agentId) ?? EMPTY_QUOTES,
     [byAgent],
   );
-  const hasAnyQuotes = useCallback((): boolean => byAgent.size > 0, [byAgent]);
+  const hasAnyQuotes = useCallback((): boolean => byAgent.size > 0 || unsent.hasUnsent(), [byAgent, unsent]);
   return useMemo(
-    () => ({ getQuotes, addQuote, removeQuote, markQuotesSent, clearAll, hasAnyQuotes }),
-    [getQuotes, addQuote, removeQuote, markQuotesSent, clearAll, hasAnyQuotes],
+    () => ({ getQuotes, addQuote, removeQuote, markQuotesSent, clearAll, hasAnyQuotes, unsent }),
+    [getQuotes, addQuote, removeQuote, markQuotesSent, clearAll, hasAnyQuotes, unsent],
   );
 }
 

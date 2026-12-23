@@ -14,21 +14,16 @@ export const EMPTY_ASK_DRAFT: AskItemDraft = {
   freeText: "",
 };
 
-export function isAskDraftAnswered(draft: AskItemDraft): boolean {
-  return draft.selectedLabels.length > 0 || draft.freeText.trim().length > 0;
+/** One ask card: the step it is turned to, and what is filled in on each step. */
+export interface AskCardDraft {
+  readonly stepIndex: number;
+  readonly drafts: Readonly<Record<number, AskItemDraft>>;
 }
 
-export function hasAskDraftFreeText(
-  items: readonly AskUserQuestionItem[],
-  drafts: Readonly<Record<number, AskItemDraft>>,
-): boolean {
-  for (let i = 0; i < items.length; i += 1) {
-    const item = items[i];
-    if (item === undefined || !item.allowFreeText) continue;
-    const draft = drafts[i];
-    if (draft !== undefined && draft.freeText.trim().length > 0) return true;
-  }
-  return false;
+export const EMPTY_ASK_CARD_DRAFT: AskCardDraft = { stepIndex: 0, drafts: {} };
+
+export function isAskDraftAnswered(draft: AskItemDraft): boolean {
+  return draft.selectedLabels.length > 0 || draft.freeText.trim().length > 0;
 }
 
 export function countUnansweredAskItems(

@@ -8,7 +8,6 @@ import {
   type SendAgentMessageOutput,
   type SendableAgentStatus,
 } from "@orca-board/contract";
-import { useCallback, useEffect, useRef, type RefObject } from "react";
 import {
   classifyApiError,
   type BoardApiClientBundle,
@@ -108,10 +107,17 @@ async function sendAttemptSafe(
   }
 }
 
+/** Where a retry reports its progress. */
+export type RetryMessageSink = Pick<
+  ConversationStore,
+  | "addRetryingOutboundMessage" | "removeRetryingOutboundMessage" | "markRetryingOutboundMessageFailed"
+  | "markAllRetryingOutboundMessagesFailed" | "resolveRetryingOutboundMessage" | "setError"
+>;
+
 export interface RetryControllerDeps {
   readonly agentId: AgentId;
   readonly apiBundle: BoardApiClientBundle;
-  readonly store: ConversationStore;
+  readonly store: RetryMessageSink;
   readonly getAgent: () => AgentSummary | null;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
@@ -213,45 +219,4 @@ export class OutboundSendRetryController {
       this.deps.store.setError(code);
     }
   }
-}
-
-export function useOutboundSendRetry(params: {
-  readonly agentId: AgentId;
-  readonly agent: AgentSummary | null;
-  readonly apiBundle: BoardApiClientBundle;
-  readonly store: ConversationStore;
-  readonly authRef: RefObject<{ readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void }>;
-}): {
-  readonly enqueueRetryingMessage: (input: PendingRetryMessageInput) => void;
-  readonly cancelRetryingMessage: (messageId: OutboundMessageId) => void;
-} {
-  const { agentId, agent, apiBundle, store, authRef } = params;
-  const agentRef = useRef<AgentSummary | null>(agent);
-  const controllerRef = useRef<OutboundSendRetryController | null>(null);
-
-  useEffect(() => {
-    agentRef.current = agent;
-  }, [agent]);
-
-  useEffect(() => {
-    const ctrl = new OutboundSendRetryController({
-      agentId, apiBundle, store,
-      getAgent: () => agentRef.current,
-      onUnauthorized: () => { authRef.current.onUnauthorized(); },
-      onVersionMismatch: () => { authRef.current.onVersionMismatch(); },
-    });
-    controllerRef.current = ctrl;
-    return () => {
-      ctrl.dispose();
-      if (controllerRef.current === ctrl) controllerRef.current = null;
-    };
-  }, [agentId, apiBundle, authRef, store]);
-
-  const enqueueRetryingMessage = useCallback((input: PendingRetryMessageInput): void => {
-    controllerRef.current?.enqueue(input);
-  }, []);
-  const cancelRetryingMessage = useCallback((messageId: OutboundMessageId): void => {
-    controllerRef.current?.cancel(messageId);
-  }, []);
-  return { enqueueRetryingMessage, cancelRetryingMessage };
 }
