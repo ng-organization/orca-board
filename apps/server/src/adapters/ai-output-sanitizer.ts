@@ -95,6 +95,11 @@ export function sanitizeAiOutput(value: unknown, context: SanitizerContext): unk
   return sanitizeNode(value, buildOutputRules(context), false);
 }
 
+/** 直接 `instanceof` 收窄出来的类型参数是 any，从这里认。 */
+export function isOrpcError(error: unknown): error is ORPCError<string, unknown> {
+  return error instanceof ORPCError;
+}
+
 /** 洗掉报错的 message 和 data。原来的 cause 里可能有没洗过的内容，不带过去。 */
 export function sanitizeAiOutputError(
   error: ORPCError<string, unknown>,
