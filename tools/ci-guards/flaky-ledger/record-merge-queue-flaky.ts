@@ -12,7 +12,7 @@ import {
   formatLedgerComment, formatLedgerIssueBody, issueMatchesFailure, selectEffectiveOccurrences,
   textContainsRunReference, type FlakyIssueRef, type LedgerRecord,
 } from "./ledger-format.ts";
-import { dedupeFailureEntries, extractFailuresFromJobLog, isSummaryCheckJob, type FailureEntry } from "./log-parser.ts";
+import { dedupeFailureEntries, extractFailuresFromJobLog, isTestJob, type FailureEntry } from "./log-parser.ts";
 
 export interface RecordFlakyOptions {
   readonly client: LedgerGitHubClient;
@@ -68,7 +68,7 @@ const skippedOutcome = (skippedReason: string): RecordFlakyOutcome => ({
 
 async function collectFailuresFromRun(client: LedgerGitHubClient, runId: number): Promise<readonly FailureEntry[]> {
   const jobs = await listWorkflowRunJobs(client, runId);
-  const failingJobs = jobs.filter((job) => job.conclusion === "failure" && !isSummaryCheckJob(job.name));
+  const failingJobs = jobs.filter((job) => job.conclusion === "failure" && isTestJob(job.name));
   const extracted: FailureEntry[] = [];
   for (const job of failingJobs) {
     extracted.push(...extractFailuresFromJobLog(job.name, await downloadJobLog(client, job.id)));
@@ -183,7 +183,7 @@ export async function recordMergeQueueFlaky(options: RecordFlakyOptions): Promis
   if (run.event !== "merge_group") return skippedOutcome(`run ${String(runId)} 的触发事件为 "${run.event}"，不是 merge_group，跳过。`);
   if (run.conclusion !== "failure") return skippedOutcome(`run ${String(runId)} 的结论为 "${run.conclusion ?? "unknown"}"，不是 failure，跳过。`);
   const failures = await collectFailuresFromRun(client, runId);
-  if (failures.length === 0) return skippedOutcome(`run ${String(runId)} 没有非 check 的失败 job，跳过。`);
+  if (failures.length === 0) return skippedOutcome(`run ${String(runId)} 没有失败的测试类 job，跳过。`);
   const recordedAt = resolveRecordedAtIso(run, options.nowIso);
   const prNumber = extractPrNumberFromQueueBranch(run.headBranch) ?? run.pullRequestNumbers[0] ?? null;
   const currentRecord: LedgerRecord = {
