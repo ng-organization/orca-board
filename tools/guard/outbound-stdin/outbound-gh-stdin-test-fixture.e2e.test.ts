@@ -10,8 +10,8 @@ import { CLEAN_INPUT, callsAsText, createGhStdinFixture, type GhStdinFixture } f
 const HELD_ARGS = ["issue", "comment", "1", "--body-file", "-", "--edit-last"];
 const OTHER_ARGS = ["issue", "comment", "2", "--body-file", "-"];
 
-/** 记完账留个记号，然后停在命名管道上；另一头写了、关了或者测试进程没了，都会往下走。 */
-const HOLD_SCRIPT = 'if [ "${!#}" = --edit-last ]; then : > recorded; read -r _ < release; fi';
+/** 记完账留个记号，然后停在命名管道上等放行。管道读写都开着，打开时不用等对面；测试进程没了、没人放行，也最多等 30 秒就退。 */
+const HOLD_SCRIPT = 'if [ "${!#}" = --edit-last ]; then : > recorded; read -r -t 30 _ <> release; fi';
 
 let fx: GhStdinFixture;
 let release: FileHandle;
