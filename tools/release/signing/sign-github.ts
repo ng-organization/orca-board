@@ -11,6 +11,7 @@ import {
   parseReleaseTagToVersion,
 } from "@orca-board/contract";
 import { RELEASE_INSTALL_SCRIPT_FILENAME } from "../packaging/install-script.ts";
+import type { exportCleanCommitAndStageApp } from "../packaging/staging.ts";
 import { readAndValidatePinnedPublicKey } from "./crypto.ts";
 import {
   assertTargetDraftReleaseReady,
@@ -36,6 +37,8 @@ export interface RunSignGitHubTagOptions {
   readonly cacheDir?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly promptPassphrase?: PassphrasePromptFn;
+  /** 只给代码调用用：换掉盖章前核对用的参照应用目录怎么来；照样逐文件核对。不传就从干净提交重新构建。 */
+  readonly stageApp?: typeof exportCleanCommitAndStageApp;
   readonly tokenOverride?: string;
   readonly fetchImpl?: typeof fetch;
   readonly downloadAssets?: (tag: string, repo: string, destDir: string) => Promise<void>;
@@ -157,6 +160,7 @@ function buildSignDirectoryOptions(
       ? { localNodeBin: options.localNodeBin }
       : {}),
     ...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
+    ...(options.stageApp !== undefined ? { stageApp: options.stageApp } : {}),
     env,
     ...(options.promptPassphrase !== undefined
       ? { promptPassphrase: options.promptPassphrase }

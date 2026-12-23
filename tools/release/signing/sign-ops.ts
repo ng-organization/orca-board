@@ -22,6 +22,7 @@ import {
   pathLstatOrNull,
   verifyInstallScriptAgainstCommit,
 } from "../packaging/install-script.ts";
+import type { exportCleanCommitAndStageApp } from "../packaging/staging.ts";
 import {
   assertEncryptedPrivateKeyPem,
   assertPrivateKeyFileModeSafe,
@@ -150,6 +151,8 @@ export interface RunSignDirOptions {
   readonly cacheDir?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly promptPassphrase?: PassphrasePromptFn;
+  /** 只给代码调用用：换掉盖章前核对用的参照应用目录怎么来；照样逐文件核对。不传就从干净提交重新构建。 */
+  readonly stageApp?: typeof exportCleanCommitAndStageApp;
 }
 
 export interface RunSignResult {
@@ -251,6 +254,7 @@ export async function runReleaseSignDirectory(
       ? { localNodeBin: options.localNodeBin }
       : {}),
     ...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
+    ...(options.stageApp !== undefined ? { stageApp: options.stageApp } : {}),
   });
 
   const prompt = options.promptPassphrase ?? promptHiddenPassphrase;
