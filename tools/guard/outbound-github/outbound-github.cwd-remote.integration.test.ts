@@ -188,3 +188,19 @@ it("git 自己报错时不放行：仓库配置写坏、读远端失败、读 gh
     expect(await check(repo, { ORCA_BOARD_REAL_GIT: brokenGit })).toEqual(cannotVerify(`simulated ${failing} failure`));
   }
 });
+
+it("git remote -v 的输出认不出来时不放行：整段认不出、好的几行里夹着一行", async () => {
+  const repo = await fx.makeDir(origin(BOUND_REPO));
+  const known = ["fetch", "push"].map((kind) => `origin\t${httpsUrl(BOUND_REPO)} (${kind})`);
+  const unknown = "upstream -> somewhere";
+  for (const [name, lines] of [["all", [unknown]], ["mixed", [...known, unknown]]] as const) {
+    const outputPath = join(repo, `remote-output-${name}`);
+    await writeFile(outputPath, `${lines.join("\n")}\n`, "utf8");
+    const oddGit = join(repo, `git-odd-remote-${name}`);
+    await writeExecutableScript(
+      oddGit,
+      `#!/usr/bin/env bash\nif [ "$1" = remote ]; then exec cat "${outputPath}"; fi\nexec "${fx.realGitPath}" "$@"\n`,
+    );
+    expect(await check(repo, { ORCA_BOARD_REAL_GIT: oddGit })).toEqual(cannotVerify("unrecognized git remote -v line"));
+  }
+});
