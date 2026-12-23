@@ -263,6 +263,14 @@ describe("#1264 标准 2：例外逐个登记，用不上的要报错", () => {
     expect(problems.find((p) => p.file === "gone.e2e.test.ts")?.message, "写明多余的是哪一条").toContain("fake-hc-script");
   });
 
+  it("写了处数上限的例外：够数放行；超出就全部照报，不当成多余的例外", () => {
+    const capped: SharedFixtureExemption = { ...exempt(NEW_FILE, "own-browser"), lines: 1 };
+    const once = BROWSER_BAD["自起"] ?? [];
+    const twice = [...once, "const second = await chromium.launch({});"];
+    expect(format(scan({ [NEW_FILE]: once }, [capped]))).toBe("");
+    expect(scan({ [NEW_FILE]: twice }, [capped]).map((p) => `${String(p.line)} ${p.rule}`)).toEqual(["2 own-browser", "3 own-browser"]);
+  });
+
   it("现有登记不重复，每个都写了理由", () => {
     const keys = SHARED_FIXTURE_EXEMPTIONS.map((e) => `${e.file} ${e.rule}`);
     expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([]);
