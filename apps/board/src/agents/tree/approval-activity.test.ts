@@ -329,3 +329,9 @@ it("strips only one paired outer quote layer on filename, url, and description w
   });
   expect(resolveRowActivity("zh-CN", agent, truncatedQuotedFile).text).toBe("写文件 draft 'v2'.md");
 });
+
+it("#1487 criterion 4: keeps a Claude description's own leading and trailing quotes", () => {
+  const description = '"停住" 改成 "灰字"';
+  const pending = buildHookApproval("Bash", { command: "pnpm test", description });
+  expect(resolveRowActivity("zh-CN", makeApprovalAgent(), pending).text).toBe(description);
+});
