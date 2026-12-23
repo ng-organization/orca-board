@@ -2,11 +2,17 @@ import { formatUnknownError, runCommandBuffer } from "../check-shared.ts";
 
 const COMMIT_ID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
-async function readMergeBase(cwd: string): Promise<string> {
+/** 刚 git init、一个提交都没有的仓库；连这也查不出来就抛错。 */
+async function hasNoCommits(cwd: string): Promise<boolean> {
+  return (await runCommandBuffer("git", ["rev-list", "--all", "--max-count=1"], cwd)).length === 0;
+}
+
+async function readMergeBase(cwd: string): Promise<string | null> {
   let stdout: Buffer;
   try {
     stdout = await runCommandBuffer("git", ["merge-base", "HEAD", "origin/main"], cwd);
   } catch (err: unknown) {
+    if (await hasNoCommits(cwd)) return null;
     throw new Error(`算不出 HEAD 跟 origin/main 的 merge-base（${formatUnknownError(err)}）`, { cause: err });
   }
   const commit = stdout.toString("utf8").trim();
@@ -14,9 +20,10 @@ async function readMergeBase(cwd: string): Promise<string> {
   return commit;
 }
 
-/** HEAD 跟 origin/main 分叉点上那份文件的内容；那个提交里没有这个文件给 null，算不出来就抛错。 */
+/** HEAD 跟 origin/main 分叉点上那份文件的内容；那个提交里没有这个文件、或仓库一个提交都没有给 null，算不出来就抛错。 */
 export async function readMergeBaseFileText(cwd: string, filePath: string): Promise<string | null> {
   const commit = await readMergeBase(cwd);
+  if (commit === null) return null;
   try {
     return (await runCommandBuffer("git", ["cat-file", "blob", `${commit}:${filePath}`], cwd)).toString("utf8");
   } catch (err: unknown) {
