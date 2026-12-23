@@ -142,7 +142,7 @@ async function judge(deps: AnswerServiceDeps, caller: AnswerCaller, input: Answe
   const by = identifyAnswerer(now, caller, ask, received);
   if (by === null) return forbiddenError(caller.identity, PROCEDURE);
   if (ask.entry.kind !== "decide") {
-    return invalid("entryId", `Entry "${input.entryId}" is a ${ask.entry.kind} report and does not wait for an answer; send a normal message instead (当普通的话发).`);
+    return invalid("entryId", `Entry "${input.entryId}" is a ${ask.entry.kind} report and does not wait for an answer; send a normal message instead.`);
   }
   const output = settledOutput(ask, input.version);
   if (output !== null) return { ok: true, output: { status: "settled", output, groupId } };
@@ -161,7 +161,7 @@ function composeAnswer(ask: OpenAsk, recipient: FoundRecipient, text: string): s
   const message = describeQuestion(ask, text);
   if (!recipient.askerClosed) return message;
   const asker = resolveTerminalRef(ask.entry.from, ask.now.machineCtx).terminalId;
-  return `${message}\nThe AI that asked this (${asker}) has closed (原来问的已经关了), so the answer comes to you instead. Please take it from here.`;
+  return `${message}\nThe AI that asked this (${asker}) has closed, so the answer comes to you instead. Please take it from here.`;
 }
 
 /** Marks the entry. Retries only repeat the write; `null` when the entry is gone. */
