@@ -10,6 +10,7 @@ import {
   prGuardOutputs, runBashSteps, unwrap, type CiJob, type ScenarioName, type Scope,
 } from "../testing/fixtures/ci-workflow-scenario.e2e-helper.ts";
 import { checkJobIds, runGate, type GateOutcome, type NeedResult } from "../testing/fixtures/ci-workflow-jobs.e2e-helper.ts";
+import { requiredResult } from "../testing/fixtures/ci-workflow-plan.e2e-helper.ts";
 import { evaluateExpression, isTruthy, toText, type StatusFlags } from "./merge-queue-expression.acceptance.integration-helper.ts";
 import { evaluateWorkflowFilePolicies } from "./policy.ts";
 
@@ -18,6 +19,7 @@ const PINNED_ACTION_RE = /^[^/\s@]+\/[^\s@]+@[0-9a-f]{40}$/u;
 const HOOKS_CHECK_RE = /git\s+config\b[^\n]*core\.hooksPath[\s\S]*\.githooks/u;
 const CORE_JOBS = ["static", "test-unit", "test-integration", "test-e2e"] as const;
 const TEST_JOBS = ["test-unit", "test-integration", "test-e2e"] as const;
+const ALL_RESULTS: readonly NeedResult[] = ["success", "failure", "cancelled", "skipped"];
 const BAD_RESULTS: readonly NeedResult[] = ["failure", "cancelled", "skipped"];
 const FAIL_OR_CANCEL: readonly NeedResult[] = ["failure", "cancelled"];
 const STATIC_CHECK_SCRIPTS = [
@@ -63,12 +65,12 @@ function runGateWithOutputs(
   prGuardOut: Readonly<Record<string, string>>,
 ): GateOutcome {
   const job = ci.jobs[CHECK_ID];
-  if (job === undefined) return { ran: false, red: false, trace: ["ci.yml 缺少 check job"] };
+  if (job === undefined) return { ran: false, red: false, trace: ["ci.yml 缺少 check job"], output: "" };
   const needs = Object.fromEntries(
     Object.entries(results).map(([id, result]) => [id, { result, outputs: id === "pr-guard" ? prGuardOut : {} }]),
   );
   const base = makeScope(scenario, needs);
-  if (!isActive(job.if, base)) return { ran: false, red: false, trace: ["check 的 if 判假"] };
+  if (!isActive(job.if, base)) return { ran: false, red: false, trace: ["check 的 if 判假"], output: "" };
   let failed = false;
   const trace: string[] = [];
   for (const step of job.steps) {
@@ -81,17 +83,11 @@ function runGateWithOutputs(
     trace.push(`${step.name ?? "step"}=${String(res.exitCode)}`);
     if (res.exitCode !== 0 && !isOn(step["continue-on-error"], scope)) failed = true;
   }
-  return { ran: true, red: failed && !isOn(job["continue-on-error"], base), trace };
+  return { ran: true, red: failed && !isOn(job["continue-on-error"], base), trace, output: "" };
 }
 
 function baselineResults(scenario: ScenarioName): Record<string, NeedResult> {
-  const skipOptional = scenario === "merge-group" || scenario === "push-main";
-  return Object.fromEntries(
-    UPSTREAM_JOBS.map((id): [string, NeedResult] => [
-      id,
-      skipOptional && (id === "pr-guard" || id === "bug-regression") ? "skipped" : "success",
-    ]),
-  );
+  return Object.fromEntries(UPSTREAM_JOBS.map((id): [string, NeedResult] => [id, requiredResult(scenario, id)]));
 }
 
 function assertGate(problems: string[], label: string, outcome: GateOutcome, expectRed: boolean): void {
@@ -204,14 +200,14 @@ describe("#1107 验收标准 2：ci.yml 消除空转任务与解除串行阻塞"
 });
 
 describe("#1107 验收标准 3：check 门禁事件感知 fail-closed", () => {
-  it("验收标准 3：core job（static / test-unit / test-integration / test-e2e）在 4 种场景任一非 success 时 check 判红", () => {
+  it("验收标准 3：core job（static / test-unit / test-integration / test-e2e）在 4 种场景任一不是该场景要求的结果时 check 判红", () => {
     const problems: string[] = [];
     const missing = Object.keys(ci.jobs).filter((id) => id !== CHECK_ID && !UPSTREAM_JOBS.includes(id));
     if (missing.length > 0) problems.push(`check 的 needs 缺少：${missing.join(", ")}`);
     for (const scenario of SCENARIOS) {
       const base = baselineResults(scenario);
       for (const jobId of CORE_JOBS) {
-        for (const bad of BAD_RESULTS) {
+        for (const bad of ALL_RESULTS.filter((r) => r !== requiredResult(scenario, jobId))) {
           assertGate(problems, `${scenario}/${jobId}=${bad}`, runGate(ci, scenario, { ...base, [jobId]: bad }), true);
         }
       }

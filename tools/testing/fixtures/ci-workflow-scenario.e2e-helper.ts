@@ -31,11 +31,18 @@ export const ALL_OK: StatusFlags = { success: true, failure: false, cancelled: f
 export type ScenarioName = "push-main" | "pr-normal" | "pr-check-adjustment" | "merge-group";
 export const SCENARIOS: readonly ScenarioName[] = ["push-main", "pr-normal", "pr-check-adjustment", "merge-group"];
 
-const EVENT_NAMES: Readonly<Record<ScenarioName, string>> = {
-  "push-main": "push",
-  "pr-normal": "pull_request",
-  "pr-check-adjustment": "pull_request",
-  "merge-group": "merge_group",
+/** PR 触发的事件字段：event.action、pull_request.draft、PR 守卫判出的 mode；不是 PR 的触发没有这一格。 */
+interface PullRequestFacts {
+  readonly action: string;
+  readonly draft: boolean;
+  readonly mode: "normal" | "check-adjustment";
+}
+
+const SCENARIO_FACTS: Readonly<Record<ScenarioName, { readonly event: string; readonly pr?: PullRequestFacts }>> = {
+  "push-main": { event: "push" },
+  "pr-normal": { event: "pull_request", pr: { action: "synchronize", draft: false, mode: "normal" } },
+  "pr-check-adjustment": { event: "pull_request", pr: { action: "synchronize", draft: false, mode: "check-adjustment" } },
+  "merge-group": { event: "merge_group" },
 };
 const FAKE_REPOSITORY = "example-org/orca-board";
 const FAKE_TOKEN = "ghs_acceptance_fake_token";
@@ -47,6 +54,7 @@ const JobSchema = WorkflowJobSchema.extend({
   uses: z.string().optional(),
   strategy: z.object({ matrix: z.unknown().optional(), "max-parallel": z.unknown().optional() }).optional(),
   "timeout-minutes": z.unknown().optional(),
+  "runs-on": z.unknown().optional(),
   outputs: z.record(z.string(), z.string()).optional(),
   steps: z.array(StepSchema).default([]),
 });
@@ -79,9 +87,10 @@ export function needsOf(job: CiJob | undefined): readonly string[] {
 
 /** 普通 PR / 检查调整 PR 下 tools/check-pr-guard.ts evaluate-local 写进 $GITHUB_OUTPUT 的值（其余触发为 null）。 */
 export function prGuardOutputs(scenario: ScenarioName): Readonly<Record<string, string>> | null {
-  if (scenario !== "pr-normal" && scenario !== "pr-check-adjustment") return null;
+  const pr = SCENARIO_FACTS[scenario].pr;
+  if (pr === undefined) return null;
   return {
-    mode: scenario === "pr-normal" ? "normal" : "check-adjustment",
+    mode: pr.mode,
     is_bug: "true",
     base_sha: SHA.prBase,
     merge_base_sha: SHA.prMergeBase,
@@ -91,7 +100,7 @@ export function prGuardOutputs(scenario: ScenarioName): Readonly<Record<string, 
 
 function githubContext(scenario: ScenarioName): Readonly<Record<string, unknown>> {
   const repository = { full_name: FAKE_REPOSITORY, default_branch: "main" };
-  const common = { repository: FAKE_REPOSITORY, token: FAKE_TOKEN, sha: SHA.head, event_name: EVENT_NAMES[scenario] };
+  const common = { repository: FAKE_REPOSITORY, token: FAKE_TOKEN, sha: SHA.head, event_name: SCENARIO_FACTS[scenario].event };
   if (scenario === "push-main") {
     const event = { before: SHA.pushBefore, after: SHA.head, ref: "refs/heads/main", repository };
     return { ...common, ref: "refs/heads/main", ref_name: "main", base_ref: "", head_ref: "", event };
@@ -107,8 +116,9 @@ function githubContext(scenario: ScenarioName): Readonly<Record<string, unknown>
     base: { sha: SHA.prBase, ref: "main" },
     head: { sha: SHA.prHead, ref: "feat/4242" },
     labels: [],
+    draft: SCENARIO_FACTS[scenario].pr?.draft ?? false,
   };
-  const event = { action: "synchronize", number: 4242, pull_request: pullRequest, repository };
+  const event = { action: SCENARIO_FACTS[scenario].pr?.action ?? "", number: 4242, pull_request: pullRequest, repository };
   const ref = "refs/pull/4242/merge";
   return { ...common, ref, ref_name: "4242/merge", base_ref: "main", head_ref: "feat/4242", event };
 }
@@ -176,11 +186,22 @@ export function unwrap(cond: string): string {
   return /^\s*\$\{\{([\s\S]*)\}\}\s*$/u.exec(cond)?.[1] ?? cond;
 }
 
+const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+
 const STUBBED = ["pnpm", "npx", "git", "gh", "curl", "wget"] as const;
 const ENV_KEY_RE = /^[A-Za-z_]\w*$/u;
 
-function stubBody(name: string): string {
-  return `#!/bin/sh\n{ printf '%s' ${name}; for a in "$@"; do printf '\\037%s' "$a"; done; printf '\\n'; } >> "$ACCEPTANCE_CALL_LOG"\n`;
+/** 替身默认只记参数、退出码 0；参数里含 when 这段文字的调用改为印出 stdout 并按 exitCode 退出。 */
+export interface StubReply {
+  readonly when: string;
+  readonly stdout: string;
+  readonly exitCode: number;
+}
+
+function stubBody(name: string, replies: readonly StubReply[]): string {
+  const record = `{ printf '%s' ${name}; for a in "$@"; do printf '\\037%s' "$a"; done; printf '\\n'; } >> "$ACCEPTANCE_CALL_LOG"`;
+  const cases = replies.map((r) => `case "$*" in *${quote(r.when)}*) printf '%s' ${quote(r.stdout)}; exit ${String(r.exitCode)};; esac`);
+  return ["#!/bin/sh", record, ...cases, ""].join("\n");
 }
 
 /** 要在 bash 里跑的一步：展开好的 run 文本、这一步的 env、shell。 */
@@ -192,6 +213,7 @@ export interface BashStep {
 
 export interface BashRun {
   readonly exitCode: number | null;
+  readonly stdout: string;
   readonly stderr: string;
   /** 每次调用替身记一条：[命令名, ...参数]。 */
   readonly calls: readonly (readonly string[])[];
@@ -221,8 +243,6 @@ function readIfExists(path: string): string {
   return existsSync(path) ? readFileSync(path, "utf8") : "";
 }
 
-const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
-
 function shellArgs(shell: string | undefined, scriptPath: string): readonly string[] {
   if (shell === undefined || shell === "bash") return ["bash", "--noprofile", "--norc", "-eo", "pipefail", scriptPath];
   if (shell === "sh") return ["sh", "-e", scriptPath];
@@ -236,7 +256,7 @@ function driverLine(step: BashStep, dir: string): string {
     .map(([key, value]) => `export ${key}=${quote(value)}`);
   exports.push(`export ACCEPTANCE_CALL_LOG=${quote(join(dir, "calls.log"))}`, `export GITHUB_OUTPUT=${quote(join(dir, "out"))}`);
   const cmd = shellArgs(step.shell, join(dir, "step.sh")).map(quote).join(" ");
-  return `( ${exports.join("; ")}; ${cmd} ) >/dev/null 2>${quote(join(dir, "stderr"))}; echo $? > ${quote(join(dir, "code"))}`;
+  return `( ${exports.join("; ")}; ${cmd} ) >${quote(join(dir, "stdout"))} 2>${quote(join(dir, "stderr"))}; echo $? > ${quote(join(dir, "code"))}`;
 }
 
 function collect(dir: string): BashRun {
@@ -246,7 +266,8 @@ function collect(dir: string): BashRun {
     .filter((line) => line.length > 0)
     .map((line) => line.split("\u001f"));
   const outputs = parseGithubOutput(readIfExists(join(dir, "out")));
-  return { exitCode: code === "" ? null : Number(code), stderr: readIfExists(join(dir, "stderr")), calls, outputs };
+  const [stdout, stderr] = [readIfExists(join(dir, "stdout")), readIfExists(join(dir, "stderr"))];
+  return { exitCode: code === "" ? null : Number(code), stdout, stderr, calls, outputs };
 }
 
 /**
@@ -255,7 +276,7 @@ function collect(dir: string): BashRun {
  */
 export function runBashSteps(
   steps: readonly BashStep[],
-  opts: { readonly scenario: ScenarioName; readonly realNode: boolean },
+  opts: { readonly scenario: ScenarioName; readonly realNode: boolean; readonly replies?: readonly StubReply[] },
 ): readonly BashRun[] {
   if (steps.length === 0) return [];
   const work = mkdtempSync(join(tmpdir(), "orca-acceptance-617-"));
@@ -263,7 +284,7 @@ export function runBashSteps(
     const binDir = join(work, "bin");
     mkdirSync(binDir);
     for (const cmd of opts.realNode ? STUBBED : [...STUBBED, "node"]) {
-      writeFileSync(join(binDir, cmd), stubBody(cmd));
+      writeFileSync(join(binDir, cmd), stubBody(cmd, opts.replies ?? []));
       chmodSync(join(binDir, cmd), 0o755);
     }
     const dirs = steps.map((step, i) => {
@@ -283,7 +304,7 @@ export function runBashSteps(
         HOME: work,
         CI: "true",
         GITHUB_ACTIONS: "true",
-        GITHUB_EVENT_NAME: EVENT_NAMES[opts.scenario],
+        GITHUB_EVENT_NAME: SCENARIO_FACTS[opts.scenario].event,
         GITHUB_REPOSITORY: FAKE_REPOSITORY,
         GITHUB_ENV: join(work, "github-env"),
         GITHUB_PATH: join(work, "github-path"),
