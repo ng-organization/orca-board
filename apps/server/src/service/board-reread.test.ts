@@ -88,7 +88,8 @@ it.each<{ readonly how: string; readonly answer: SessionLocateResult }>([
   // 一个文件占输入的两行，问几个就答几个：只有一部分 AI 被读到时，也是一次成功的读。
   core.respond = ({ inputBase64 = "" }) => {
     const asked = Buffer.from(inputBase64, "base64").toString("utf8").trimEnd().split("\n").length / 2;
-    return fakeHcExecResult({ stdout: `${`OK 1:1 10 ${String(NOW - MIN)} -\n`.repeat(asked)}END\n` });
+    const tail = Buffer.from(`${JSON.stringify({ type: "assistant", timestamp: iso(NOW - MIN) })}\n`).toString("base64");
+    return fakeHcExecResult({ stdout: `${`OK 1:1 10 ${String(NOW - MIN)} =${tail}\n`.repeat(asked)}END\n` });
   };
   let lookups = 0;
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });

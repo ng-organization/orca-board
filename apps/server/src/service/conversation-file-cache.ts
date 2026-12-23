@@ -5,9 +5,17 @@ export interface CachedFileActivity extends FileFingerprint {
   readonly lastRecordIso: string | null;
 }
 
+export interface FileToAsk {
+  readonly cacheKey: string;
+  readonly known: CachedFileActivity | undefined;
+  readonly tailBytes: number;
+}
+
 /** Last record time per conversation file, dropped once no agent uses the file any more. */
 export class ConversationFileCache {
   private readonly files = new Map<string, CachedFileActivity>();
+  /** Files whose tail is still owed, longest waiting first, with how many bytes to ask for. */
+  private readonly owedTailBytes = new Map<string, number>();
   private readonly fileKeysByAgent = new Map<AgentId, Set<string>>();
   private readonly agentsByFileKey = new Map<string, Set<AgentId>>();
 
@@ -17,10 +25,26 @@ export class ConversationFileCache {
 
   set(cacheKey: string, activity: CachedFileActivity): void {
     this.files.set(cacheKey, activity);
+    this.owedTailBytes.delete(cacheKey);
+  }
+
+  /** The changed file could not be judged this round; it goes ahead of the others in the next one. */
+  oweTail(cacheKey: string, tailBytes: number): void {
+    this.owedTailBytes.set(cacheKey, tailBytes);
+  }
+
+  /** The same files in the order to ask for them, those owed a tail first. */
+  planRound(cacheKeys: readonly string[], usualTailBytes: number): readonly FileToAsk[] {
+    const wanted = new Set(cacheKeys);
+    const owed = [...this.owedTailBytes.keys()].filter((key) => wanted.has(key));
+    return [...new Set([...owed, ...cacheKeys])].map((cacheKey) => ({
+      cacheKey, known: this.files.get(cacheKey), tailBytes: this.owedTailBytes.get(cacheKey) ?? usualTailBytes,
+    }));
   }
 
   clear(): void {
     this.files.clear();
+    this.owedTailBytes.clear();
     this.fileKeysByAgent.clear();
     this.agentsByFileKey.clear();
   }
@@ -42,6 +66,7 @@ export class ConversationFileCache {
 
   evict(cacheKey: string): void {
     this.files.delete(cacheKey);
+    this.owedTailBytes.delete(cacheKey);
     const owners = this.agentsByFileKey.get(cacheKey);
     if (owners === undefined) return;
     this.agentsByFileKey.delete(cacheKey);
@@ -58,6 +83,7 @@ export class ConversationFileCache {
     if (owners === undefined || owners.size === 0) {
       this.agentsByFileKey.delete(cacheKey);
       this.files.delete(cacheKey);
+      this.owedTailBytes.delete(cacheKey);
     }
   }
 

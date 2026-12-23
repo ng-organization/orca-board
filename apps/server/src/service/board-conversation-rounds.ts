@@ -206,8 +206,7 @@ export class BoardConversationRounds {
         machineCode: machine.machineCode, files: items.length, reason: describeReadFailure(err),
         timedOut: isRemoteReadTimeout(err),
       });
-      const nowMs = state.now().getTime();
-      readings = items.map(({ target }) => ({ ...this.files.readStored(target, nowMs), kind: "failed" }));
+      readings = items.map(() => ({ kind: "failed", lastActivityAt: null }));
     }
     this.applyReadings(state, items, readings);
   }
@@ -229,12 +228,13 @@ export class BoardConversationRounds {
         if (!this.readsByAgent.has(agentId)) this.files.delete(agentId);
         return;
       }
-      item.reads.failedInARow = reading.kind === "failed" ? item.reads.failedInARow + 1 : 0;
-      item.reads.lastActivityAt = reading.lastActivityAt ?? item.reads.lastActivityAt;
-      changes.push({
-        agentId, lastActivityAt: reading.lastActivityAt,
-        settles: reading.kind === "read" || item.reads.failedInARow >= FAILED_READS_BEFORE_UNREADABLE,
-      });
+      if (reading.kind === "read") item.reads.failedInARow = 0;
+      if (reading.kind === "failed") item.reads.failedInARow += 1;
+      const unreadable = reading.kind === "failed" && item.reads.failedInARow >= FAILED_READS_BEFORE_UNREADABLE;
+      const stored = unreadable ? this.files.readStored(item.target, state.now().getTime()).lastActivityAt : null;
+      const lastActivityAt = reading.lastActivityAt ?? stored;
+      item.reads.lastActivityAt = lastActivityAt ?? item.reads.lastActivityAt;
+      changes.push({ agentId, lastActivityAt, settles: reading.kind === "read" || unreadable });
     });
     const news = changes.filter(({ agentId, lastActivityAt, settles }) =>
       (settles && this.tracker.isAwaitingFirstRead(agentId)) ||

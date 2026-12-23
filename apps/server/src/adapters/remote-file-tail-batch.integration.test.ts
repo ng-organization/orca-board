@@ -79,6 +79,22 @@ it.each(["有 python3", "没有 python3"])("%s：结尾加起来最多带回 1 M
   expect(answers.map((a) => (a.kind === "changed" ? (a.tail?.length ?? null) : a.kind))).toEqual([400 * KIB, 400 * KIB, null]);
 });
 
+it.each(["有 python3", "没有 python3"])("%s：单独要更大末尾的那份多带，别的照整批的数带", async (machine) => {
+  const path = machine === "有 python3" ? process.env["PATH"] : bareToolsPath();
+  const [long, short, small] = [file("long.jsonl", "0123456789"), file("short.jsonl", "0123456789"), file("small.jsonl", "ab")];
+  const answers = await ask(path, [{ ...first(long), tailBytes: 8 }, first(short), { ...first(small), tailBytes: 8 }], 4);
+  expect(kindsAndTails(answers)).toEqual([[10, AT_S * 1_000, "23456789"], [10, AT_S * 1_000, "6789"], [2, AT_S * 1_000, "ab"]]);
+});
+
+it.each(["有 python3", "没有 python3"])("%s：要更大末尾的也算在 1 MiB 里：装不下的不带末尾，后面装得下的照带", async (machine) => {
+  const path = machine === "有 python3" ? process.env["PATH"] : bareToolsPath();
+  const big = (name: string) => file(name, Buffer.alloc(700 * KIB, "x"));
+  const answers = await ask(path, [
+    { ...first(big("a.jsonl")), tailBytes: 600 * KIB }, { ...first(big("b.jsonl")), tailBytes: 600 * KIB }, first(big("c.jsonl")),
+  ], 16 * KIB);
+  expect(answers.map((a) => (a.kind === "changed" ? (a.tail?.length ?? null) : a.kind))).toEqual([600 * KIB, null, 16 * KIB]);
+});
+
 it("输出被截断、命令失败：整批算没读到，不拿半截当真", async () => {
   const requests = [first(file("a.jsonl", "a")), first(file("b.jsonl", "b"))];
   const path = process.env["PATH"];
