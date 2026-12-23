@@ -1,9 +1,10 @@
 import { posix } from "node:path";
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
+import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { isSafeCleanupDirPath } from "./work-group-cleanup-exec.ts";
-import { buildExecParams, formatExecFailure } from "./work-group-worktree-helpers.ts";
+import { buildExecParams, formatExecFailure, shownPath } from "./work-group-worktree-helpers.ts";
 
 /** 目录里有这个文件，macOS 的 Spotlight 就不索引它。 */
 const SPOTLIGHT_MARKER_FILENAME = ".metadata_never_index";
@@ -25,8 +26,8 @@ export async function writeSpotlightMarkerOnMac(
   machine: string,
   dirPath: string,
 ): Promise<void> {
-  const warn = (error: string): void => {
-    deps.logger?.warn("work_group_spotlight_marker_failed", { machine, dirPath, error });
+  const warn = (reason: string): void => {
+    deps.logger?.warn("work_group_spotlight_marker_failed", { machine, dirPath: shownPath(dirPath), reason });
   };
   if (!isSafeCleanupDirPath(dirPath)) {
     warn("refused unsafe directory path");
@@ -40,6 +41,6 @@ export async function writeSpotlightMarkerOnMac(
     const res = await deps.client.execOnMachine(buildExecParams(machine, argv, MARKER_TIMEOUT_SECONDS));
     if (res.timed_out || res.code !== 0) warn(formatExecFailure("write spotlight marker", machine, res));
   } catch (err: unknown) {
-    warn(err instanceof Error ? err.message : String(err));
+    warn(failureCode(err));
   }
 }

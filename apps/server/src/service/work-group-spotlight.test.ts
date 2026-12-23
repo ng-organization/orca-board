@@ -61,3 +61,19 @@ it.each(["", "tmp/x", "/", "//", "/tmp/../x", "/tmp/a\nb", "/tmp/a\u0007b"])("�
   expect(calls).toEqual([]);
   expect(warn).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  { how: "退出码非 0，原文在 stderr", exec: () => Promise.resolve(fakeHcExecResult({ code: 73, stderr: "raw-owner@example.com" })), says: /\bexit code 73\b/u },
+  { how: "超时", exec: () => Promise.resolve(fakeHcExecResult({ code: null, timedOut: true, stderr: "raw-owner@example.com" })), says: /timed out/u },
+  { how: "抛异常", exec: () => Promise.reject(new Error("raw-owner@example.com /home/raw-owner/private")), says: /^call_failed$/u },
+  { how: "抛异常，带原因码", exec: () => Promise.reject(Object.assign(new Error("raw-owner@example.com"), { code: "ECONNRESET" })), says: /^ECONNRESET$/u },
+])("$how：日志只写原因，目录的家目录写成 ~", async ({ exec, says }) => {
+  const { warn } = await mark({ host: "linux", machine: "box2", dirPath: "/home/path-owner/tmp/role", exec });
+  expect(warn.mock.calls).toEqual([["work_group_spotlight_marker_failed", { machine: "box2", dirPath: "~/tmp/role", reason: expect.stringMatching(says) as string }]]);
+  expect(JSON.stringify(warn.mock.calls)).not.toMatch(/raw-|path-owner/u);
+});
+
+it("不干净的路径被拒时，日志里的家目录也写成 ~", async () => {
+  const { warn } = await mark({ host: "linux", machine: "box2", dirPath: "/home/path-owner/../x" });
+  expect(warn.mock.calls).toEqual([["work_group_spotlight_marker_failed", { machine: "box2", dirPath: "~/../x", reason: "refused unsafe directory path" }]]);
+});
