@@ -11,7 +11,7 @@ import {
   createGuardRepoPair,
   createGuardTempDir,
   removeGuardTempDir,
-} from "../../testing/fixtures/guard-workspace.ts";
+} from "../../testing/temp-cleanup/guard-workspace.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const HOOKS_DIR = join(REPO_ROOT, ".githooks");

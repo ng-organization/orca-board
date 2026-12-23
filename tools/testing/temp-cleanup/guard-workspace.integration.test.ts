@@ -9,8 +9,8 @@ import {
   runRealGit,
   spawnCommand,
   writeExecutableScript,
-} from "./guard-runner.ts";
-import { removeReadOnlyTree } from "./writable-tree-cleanup.ts";
+} from "../fixtures/guard-runner.ts";
+import { removeReadOnlyTree } from "../fixtures/writable-tree-cleanup.ts";
 
 const SANDBOX_PREFIX = "orca-guard-workspace-test-";
 const GUARD_PREFIX = "orca-guard-sample-";

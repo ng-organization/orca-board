@@ -2,7 +2,7 @@
 import { chmodSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { afterAll, beforeEach, expect, it } from "vitest";
-import { cleanupGuardTempDirs } from "../../testing/fixtures/guard-workspace.ts";
+import { cleanupGuardTempDirs } from "../../testing/temp-cleanup/guard-workspace.ts";
 import {
   OWNER,
   agyAiLine,
