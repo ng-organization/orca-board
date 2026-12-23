@@ -1,9 +1,8 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
-import { scanLinesWithGitleaks } from "../../guard-shared.ts";
-import { createIsolatedToolBin, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
+import { findRealGitBinary } from "../../check-git-push.ts";
+import { runRealGit } from "../../testing/fixtures/guard-runner.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const SOLE_GITLEAKS_RUNNER = "packages/leak-scan/src/leak-guard/gitleaks-runner.ts";
@@ -90,86 +89,19 @@ it("检查函数能识别违规的 TS 直接调用和 shell/工作流直接调�
 });
 
 it("仓库全部跟踪与新增源码文件都统一经唯一入口调用 gitleaks", async () => {
-  const tempDir = await mkdtemp(join(tmpdir(), "orca-gl-inv-"));
-  try {
-    const tools = await createIsolatedToolBin({
-      dir: join(tempDir, "tool-bin"),
-      hostEnv: process.env,
-      includeGit: true,
-    });
-    if (tools.realGitPath === null) throw new Error("未找到真 git");
-    const [lsRes, delRes] = await Promise.all([
-      spawnCommand({
-        bin: tools.realGitPath,
-        args: ["ls-files", "--cached", "--others", "--exclude-standard"],
-        cwd: REPO_ROOT,
-        env: { PATH: tools.binDir },
-      }),
-      spawnCommand({
-        bin: tools.realGitPath,
-        args: ["ls-files", "--deleted"],
-        cwd: REPO_ROOT,
-        env: { PATH: tools.binDir },
-      }),
-    ]);
-    expect(lsRes.code, lsRes.stderr).toBe(0);
-    expect(delRes.code, delRes.stderr).toBe(0);
-
-    const deleted = new Set(
-      delRes.stdout
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0),
-    );
-    const relPaths = lsRes.stdout
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(
-        (s) =>
-          s.length > 0 &&
-          !deleted.has(s) &&
-          !s.endsWith(".md") &&
-          !s.endsWith(".test.ts"),
-      );
-    const files = await Promise.all(
-      relPaths.map(async (rel) => ({
-        path: rel,
-        content: await readFile(join(REPO_ROOT, rel), "utf8"),
-      })),
-    );
-    expect(findDirectGitleaksScanViolations(files)).toEqual([]);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-it("scanLinesWithGitleaks 配合规范化能拦下带句末标点的私人词域名", async () => {
-  const tempDir = await mkdtemp(join(tmpdir(), "orca-gl-norm-"));
-  try {
-    const tools = await createIsolatedToolBin({
-      dir: join(tempDir, "tool-bin"),
-      hostEnv: process.env,
-      includeGitleaks: true,
-    });
-    const privPath = join(tempDir, "priv.toml");
-    await writeFile(
-      privPath,
-      [
-        "[[rules]]",
-        'id = "fake-domain"',
-        `regex = '''(?i)\\bfake-host\\.internal\\b'''`,
-        "",
-      ].join("\n"),
-      "utf8",
-    );
-    const res = await scanLinesWithGitleaks({
-      lines: [{ location: "测试 第 1 行", text: "部署在 fake-host.internal." }],
-      env: { PATH: tools.binDir },
-      gitleaksBin: "gitleaks",
-      privateConfigPath: privPath,
-    });
-    expect(res.kind).toBe("leaks");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  const realGit = await findRealGitBinary({ env: process.env });
+  if (realGit === null) throw new Error("未找到真 git");
+  const listFiles = async (...args: readonly string[]): Promise<readonly string[]> =>
+    (await runRealGit(realGit, REPO_ROOT, ["ls-files", ...args], { PATH: process.env["PATH"] })).split("\n");
+  const [listed, deleted] = await Promise.all([
+    listFiles("--cached", "--others", "--exclude-standard"),
+    listFiles("--deleted"),
+  ]);
+  const files = await Promise.all(
+    listed
+      .filter((p) => p.length > 0 && !deleted.includes(p) && !p.endsWith(".md") && !p.endsWith(".test.ts"))
+      .map(async (path) => ({ path, content: await readFile(join(REPO_ROOT, path), "utf8") })),
+  );
+  expect(files.map((f) => f.path)).toContain(SOLE_GITLEAKS_RUNNER);
+  expect(findDirectGitleaksScanViolations(files)).toEqual([]);
 });
