@@ -158,6 +158,11 @@ async function sweepRepo(state: SweepState, repo: OnlineRepo): Promise<void> {
  * 受管根目录以外的只记日志。一个仓库或一台机器出错不影响其余的。
  */
 export async function sweepOrphanWorktrees(deps: WorkGroupReapDeps, input: OrphanSweepInput): Promise<void> {
+  if (input.gate.gapSeconds <= 0) {
+    // 没有间隔就分不清「刚建好、还没登记」和「没人要」，宁可不收。
+    deps.logger.info("work_group_orphan_worktree_sweep_disabled", { reason: "gc_sweep_gap_seconds_not_positive", gapSeconds: input.gate.gapSeconds });
+    return;
+  }
   const state: SweepState = { ...input, deps, git: { client: deps.herdrClient }, stillOrphan: new Set(), pathsByMachine: new Map() };
   for (const repo of registeredRepos(input.rosters)) {
     const online = resolveOnlineMachine(repo.machineCode, input.machineCtx);

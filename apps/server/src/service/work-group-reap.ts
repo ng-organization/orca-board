@@ -42,6 +42,8 @@ interface RemovedKeys {
 
 /** 巡检清扫用：刚被判过「不能收」的先歇一阵，避免每轮都去问 gh；顺带记孤儿工作目录是从什么时候起的。 */
 export interface WorktreeReapGate {
+  /** 冷却和孤儿计时共用的间隔（秒）；不大于 0 时不收孤儿工作目录。 */
+  readonly gapSeconds: number;
   readonly isCoolingDown: (key: string) => boolean;
   readonly recordSkip: (key: string) => void;
   /** 这一轮又看到它是孤儿；从第一次看到起已满间隔就返回 true。 */

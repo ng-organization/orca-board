@@ -36,9 +36,11 @@ class World {
   listFails = false;
   terminalsFail = false;
   private nowMs = 1_000_000;
-  private readonly gate = createWorktreeReapGate({ gapSeconds: GAP_SECONDS, nowMs: () => this.nowMs });
+  readonly logs: { readonly event: string; readonly fields: unknown }[] = [];
+  private readonly gate: ReturnType<typeof createWorktreeReapGate>;
 
-  constructor() {
+  constructor(gapSeconds = GAP_SECONDS) {
+    this.gate = createWorktreeReapGate({ gapSeconds, nowMs: () => this.nowMs });
     worldCount += 1;
     this.root = `/srv/orphans${String(worldCount)}`;
     this.repoPath = `${this.root}/repo`;
@@ -80,7 +82,7 @@ class World {
       execOnMachine: (params) => Promise.resolve(this.exec(params)),
     };
     const deps: WorkGroupReapDeps = {
-      herdrClient: client, herdrDispatch: this.core.dispatch, logger: createNoopLogger(), nowIso: NOW_ISO,
+      herdrClient: client, herdrDispatch: this.core.dispatch, logger: { ...createNoopLogger(), info: (event, fields) => { this.logs.push({ event, fields }); } }, nowIso: NOW_ISO,
       boardService: { listMachineStates: () => [] }, store: { ensureMachineCode: () => "m2" },
     };
     const roster = WorkGroupRosterDocSchema.parse(this.core.readDoc(`owg-${GROUP_ID}`).value);
@@ -193,6 +195,18 @@ describe("孤儿工作目录：计时与范围", () => {
     await world.sweep(GAP_SECONDS);
     await world.sweep(GAP_SECONDS + 1);
     expect(world.trees.has(orphan)).toBe(true);
+  });
+
+  it("间隔填 0：过多久都不收孤儿，每轮记一条日志说明原因", async () => {
+    const world = new World(0);
+    const orphan = world.wt("orphan");
+    world.trees.set(orphan, {});
+    await world.sweep();
+    await world.sweep(GAP_SECONDS);
+    expect(world.trees.has(orphan)).toBe(true);
+    expect(world.removals()).toEqual([]);
+    const disabled = { event: "work_group_orphan_worktree_sweep_disabled", fields: { reason: "gc_sweep_gap_seconds_not_positive", gapSeconds: 0 } };
+    expect(world.logs.filter((log) => log.event === disabled.event)).toEqual([disabled, disabled]);
   });
 
   it("只认受管根目录的直接下一级，更深的不删", async () => {
