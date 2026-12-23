@@ -1,6 +1,5 @@
 import { formatBuiltinCommandHelp } from "../api-definition/arg-router.ts";
-import { defaultCliTranslator, type CliTranslator } from "../shared/messages.ts";
-import { ASKPASS_I18N_KEYS } from "./askpass-i18n-keys.ts";
+import { CLI_DETAIL_I18N_KEYS, defaultCliTranslator, type CliTranslator } from "../shared/messages.ts";
 import type { AskpassCommandResult } from "./askpass-failure.ts";
 import { runWithAskpass, type AskpassRunOptions } from "./askpass-run.ts";
 
@@ -24,8 +23,8 @@ export function executeSudoCommand(options: ExecuteSudoCommandOptions): Promise<
 export function formatSudoHelp(contractVersion: string, translator: CliTranslator = defaultCliTranslator): string {
   return formatBuiltinCommandHelp(
     "sudo --reason <text> -- <command> [args...]",
-    ASKPASS_I18N_KEYS.COMMAND_SUDO_SUMMARY,
-    [`  --reason <text>    ${translator(ASKPASS_I18N_KEYS.OPTION_ASKPASS_REASON)}`],
+    CLI_DETAIL_I18N_KEYS.COMMAND_SUDO_SUMMARY,
+    [`  --reason <text>    ${translator(CLI_DETAIL_I18N_KEYS.OPTION_ASKPASS_REASON)}`],
     contractVersion,
     translator,
   );

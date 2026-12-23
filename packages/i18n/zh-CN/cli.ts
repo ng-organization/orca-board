@@ -296,10 +296,5 @@ export const zhCnCli = {
   "cli.tailscale.issue.serve_status_failed": "读取 tailscale serve status 失败（{detail}）。如遇权限限制，请手动运行：{command}",
   "cli.tailscale.issue.serve_not_configured": "尚未通过 tailscale serve 将 HTTPS 转发到 {backendTarget}。请手动运行：{command}",
   "cli.tailscale.issue.funnel_enabled": "检测到该端口开启了 Tailscale Funnel（对公网开放）。看板禁止对公网开放，请手动关闭：{command}",
-  "cli.service.hint.tailscale_not_installed": "后台服务已启动，但未在服务 PATH（或 macOS Tailscale App 默认路径）找到 tailscale 命令，暂无法识别本机 ts.net 域名（经 Tailscale 访问将返回 403）。请安装 Tailscale，或在配置文件设置 [tailscale].bin（或设置 ORCA_TAILSCALE_BIN 后重新运行 orca service install），并可运行 orca tailscale check 核对。",
-  "cli.service.hint.tailscale_not_running": "后台服务已启动，但 Tailscale 当前未处于运行状态，暂无法识别本机 ts.net 域名（经 Tailscale 访问将返回 403）。请运行 tailscale up 登录连接（后台会自动刷新识别），并可运行 orca tailscale check 核对。",
-  "cli.service.hint.tailscale_invalid_json": "后台服务已启动，但调用 tailscale status --json 未返回有效 JSON（如配置的可执行文件未走 CLI 模式），无法识别本机 ts.net 域名。请检查配置文件的 [tailscale].bin 或 ORCA_TAILSCALE_BIN 配置，并运行 orca tailscale check 排查。",
-  "cli.service.hint.tailscale_missing_dns_name": "后台服务已启动，但 Tailscale 未返回本机 Self.DNSName，暂无法识别本机 ts.net 域名（经 Tailscale 访问将返回 403）。请检查 MagicDNS 与 Tailscale 登录状态，并运行 orca tailscale check 排查。",
-  "cli.service.hint.tailscale_unavailable": "后台服务已启动，但暂未能从 Tailscale 识别本机 ts.net 域名（经 Tailscale 访问可能返回 403）。请运行 orca tailscale check 检查 Tailscale 状态及 [tailscale].bin / ORCA_TAILSCALE_BIN 配置。",
   "cli.open.tailscale_fallback_notice": "后台尚未识别到可用的 Tailscale HTTPS 地址（ts.net 或 tailscale serve 未配好），已回退打开本机 127.0.0.1 地址；可运行 orca tailscale check 查看配置详情。",
 } as const;
