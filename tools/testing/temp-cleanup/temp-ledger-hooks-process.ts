@@ -1,14 +1,14 @@
 import childProcess from "node:child_process";
 import net from "node:net";
-import { basename } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, join } from "node:path";
 import { isCallable, replaceMethod, runRecorded } from "./temp-ledger-hooks-fs.ts";
 import { TEMP_LEDGER_ENV, beginCreate, encodeRuns, entryExists, recorderState, voidFailed } from "./temp-ledger-recorder.ts";
 
 // 挂在起子进程、绑 Unix socket、开 SQLite 文件这几处。
 // 子进程：环境里补上预加载和账本位置，Node 子进程、孙进程照样记账；非 Node 的命令按参数里写着的完整路径记。
 const NODE_OPTIONS_ENV = "NODE_OPTIONS";
-const PRELOAD_PATH = fileURLToPath(new URL("./temp-ledger.ts", import.meta.url));
+/** 不写 new URL("…", import.meta.url)：界面测试的 happy-dom 环境里 vite 会把它改写成 http 地址。 */
+const PRELOAD_PATH = join(import.meta.dirname, "temp-ledger.ts");
 const ABSOLUTE_PATH_IN_TEXT = /(?<![\w.~$}/-])\/[^\s'"`;&|<>()]+/gu;
 const QUOTED_ABSOLUTE_PATH = /'(\/[^']+)'|"(\/[^"]+)"/gu;
 const OPTION_WITH_PATH = /^--?[\w-]+=(\/.+)$/u;
