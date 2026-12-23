@@ -1,3 +1,5 @@
+import type {} from "../src/message-parts.ts";
+
 /** 回答「等你定」的问题（orca work-group answer）的中文文案。 */
 export const part = {
   "work_group_answer.command_summary": "回答「等你定」的问题：送达问这件事的 AI，并标为已回答",
