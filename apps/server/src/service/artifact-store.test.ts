@@ -26,7 +26,9 @@ const NOTE = "左边是现在的，右边是改后的：字号 14px → 16px。"
 const FIRST_BODY = "第一张：假装是 PNG 的内容。";
 const SECOND_BODY = "第二张：比第一张长一点，也是假装的 WebP 内容。";
 const BODIES = [FIRST_BODY, SECOND_BODY];
-const originalUmask = process.umask();
+// Node 弃用了只读不改的写法：先随便设一个，拿到原值马上放回去。
+const originalUmask = process.umask(0o022);
+process.umask(originalUmask);
 
 afterEach(() => {
   process.umask(originalUmask);

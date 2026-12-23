@@ -72,8 +72,8 @@ export interface StoreHarness {
   readonly workDir: string;
   readonly rootDir: string;
   /** Everything written to the log so far, errors spelled out. */
-  logText(): string;
-  advanceDays(days: number): void;
+  readonly logText: () => string;
+  readonly advanceDays: (days: number) => void;
   close(): void;
 }
 
