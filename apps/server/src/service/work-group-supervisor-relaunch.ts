@@ -9,11 +9,16 @@ import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createAccountSelectionRuntime, type AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { buildProtectedLiaisonAliases, selectAccountForRole, type SelectAccountForRoleResult } from "./work-group-account-select.ts";
+import { describeAsk, isAwaitingAnswer, tagEntryToAnswer, type AskState } from "./work-group-asks.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
 import { normalizeLeadRef } from "./work-group-supervisor-quota.ts";
 
+const TAKEOVER_HEADING = "# Lead Takeover Context";
+const ASK_STATE_TEXT: Readonly<Record<Exclude<AskState, "superseded">, string>> = {
+  answered: "answered", waiting: "no answer yet", unrecorded: "no answer was recorded",
+};
 const MS_PER_MINUTE = 60_000;
 const INBOX_TAIL_LIMIT = 30;
 const PRESERVED_LEAD_LABEL_KEYS: readonly string[] = ["group", "orca.role", "orca.name", "orca.ticket", "orca.model"];
@@ -54,12 +59,28 @@ interface BuildLeadTakeoverPromptInput {
   readonly charterText?: string;
 }
 
-function formatInboxLines(inbox: readonly WorkGroupInboxEntry[]): string {
-  const recent = inbox.slice(-INBOX_TAIL_LIMIT);
-  if (recent.length === 0) return "- (empty)";
-  return recent
-    .map((entry) => `- #${String(entry.seq)} (${entry.kind}) from ${entry.from} (${entry.role}): ${entry.summary}${entry.links.length > 0 ? ` [${entry.links.join(", ")}]` : ""}`)
-    .join("\n");
+/** The old lead may have been told an answer and closed right after, so the new one gets the state of each question and the answer itself. */
+function formatInboxLine(entry: WorkGroupInboxEntry, roster: WorkGroupRosterDoc): string | null {
+  const state = describeAsk(entry, roster);
+  if (state === "superseded") return null;
+  const links = entry.links.length > 0 ? ` [${entry.links.join(", ")}]` : "";
+  const line = `- #${String(entry.seq)} (${entry.kind}) from ${entry.from} (${entry.role}): ${entry.summary}${links}`;
+  if (state === null) return line;
+  const answer = entry.answer === undefined ? "" : `\n  Answer: ${entry.answer.text.replaceAll("\n", "\n  ")}`;
+  return `${line}${tagEntryToAnswer(entry)} (${ASK_STATE_TEXT[state]})${answer}`;
+}
+
+/** Only the latest entries, except that a question nobody answered is always listed. */
+function formatInboxLines(inbox: readonly WorkGroupInboxEntry[], roster: WorkGroupRosterDoc): string {
+  const recent = new Set(inbox.slice(-INBOX_TAIL_LIMIT));
+  const lines = inbox.filter((entry) => recent.has(entry) || isAwaitingAnswer(entry)).flatMap((entry) => formatInboxLine(entry, roster) ?? []);
+  return lines.length === 0 ? "- (empty)" : lines.join("\n");
+}
+
+/** The takeover prompt holds answers, which must not reach a log: whatever an error quotes of it is cut off. */
+function describeLaunchError(err: unknown): string {
+  const [message = ""] = (err instanceof Error ? err.message : String(err)).split(TAKEOVER_HEADING);
+  return message;
 }
 
 function resolveTakeoverCharter(charterText: string | undefined): string {
@@ -77,11 +98,11 @@ export function buildLeadTakeoverPrompt(input: BuildLeadTakeoverPromptInput): st
     ? "- (none)"
     : roster.worktrees.map((wt) => `- ${wt.branch}: ${wt.worktreePath ?? wt.repoPath ?? "(unknown path)"}`).join("\n");
   return [
-    "# Lead Takeover Context",
+    TAKEOVER_HEADING,
     `- Group: ${roster.groupId}`, `- Issue: #${String(roster.issueNumber)}`,
     `- Previous Lead: ${roster.leadTerminalId}`, `- New Account: ${input.newAccountAlias}`,
     `- Switch Reason: ${input.reason}`, "", "## Worktrees", worktreesText, "", "## Members", membersText, "",
-    `## Recent Inbox (last ${String(INBOX_TAIL_LIMIT)})`, formatInboxLines(input.inbox), "",
+    `## Recent Inbox (last ${String(INBOX_TAIL_LIMIT)})`, formatInboxLines(input.inbox, roster), "",
     "## Charter", resolveTakeoverCharter(input.charterText),
   ].join("\n");
 }
@@ -275,7 +296,7 @@ async function relaunchOnAccount(
       argv, cwd: input.leadTerminal.cwd, labels: buildReplacementLabels(input.leadTerminal.labels, input.roster, accountAlias),
     });
   } catch (err: unknown) {
-    return { ok: false, code: "launch_failed", reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, code: "launch_failed", reason: describeLaunchError(err) };
   }
   bindReservation(launched.address);
   const casOutcome = await updateRosterLeadTerminal({
@@ -286,7 +307,7 @@ async function relaunchOnAccount(
   try {
     await input.herdrDispatch.sendToTerminal({ terminal: launched.address, text: takeoverPrompt });
   } catch (err: unknown) {
-    return failAndRollback(input, launched.address, err instanceof Error ? err.message : String(err), casOutcome.previousLeadId);
+    return failAndRollback(input, launched.address, describeLaunchError(err), casOutcome.previousLeadId);
   }
   return { ok: true, newTerminalAddress: launched.address, newAccountAlias: accountAlias, takeoverPrompt };
 }
