@@ -4,15 +4,9 @@ import {
 } from "@orca-board/contract";
 import { exitDetail, failureCode } from "../adapters/failure-code.ts";
 import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
-import {
-  evaluateVendorDifference,
-  type VendorCheckPeer,
-} from "./work-group-vendor-check.ts";
+import { evaluateVendorDifference, type VendorCheckPeer } from "./work-group-vendor-check.ts";
 
-export {
-  evaluateVendorDifference,
-  type VendorCheckPeer,
-};
+export { evaluateVendorDifference, type VendorCheckPeer };
 
 const DEFAULT_CACHE_TTL_MS = 60_000;
 const MODEL_CHECK_TIMEOUT_SECONDS = 30;

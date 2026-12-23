@@ -11,6 +11,7 @@ import {
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { DescribedError, exitDetail, failureReason } from "../adapters/failure-code.ts";
+import type { HerdrExecResult } from "../adapters/herdr-types.ts";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import { rebindSlotHolderInDoc, releaseGroupHoldersInDoc } from "./work-group-slots.ts";
@@ -19,8 +20,7 @@ import type { SlotReservationSpec, SpawnWorkGroupDeps } from "./work-group-spawn
 import { removeSpawnedMemberFromRoster } from "./work-group-spawn-unregister.ts";
 import { removeStagedRoleDir, type StagedRoleAssets } from "./work-group-staging.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
-import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams } from "./work-group-worktree-helpers.ts";
-import { shownPath } from "./work-group-worktree-helpers.ts";
+import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams, shownPath } from "./work-group-worktree-helpers.ts";
 import { cleanupWorkGroupWorktree } from "./work-group-worktree.ts";
 
 export interface SpawnRollbackState {
@@ -60,13 +60,7 @@ export function emptyRollbackState(worktreeCreated: boolean): SpawnRollbackState
 }
 
 function isLoopbackHostname(hostname: string): boolean {
-  const normalized = hostname.toLowerCase();
-  return (
-    normalized === "127.0.0.1" ||
-    normalized === "localhost" ||
-    normalized === "::1" ||
-    normalized === "[::1]"
-  );
+  return ["127.0.0.1", "localhost", "::1", "[::1]"].includes(hostname.toLowerCase());
 }
 
 function isReachableHttpsUrl(rawUrl: string): boolean {
@@ -145,30 +139,21 @@ export function buildAndValidateSpawnIdentity(params: {
   return { ok: true, identity: parsed.data };
 }
 
-type RollbackDeps = Pick<
-  SpawnWorkGroupDeps,
-  "herdrClient" | "herdrDispatch" | "authService" | "accountRuntime" | "cleanupTracker" | "logger"
->;
-
-function logRollbackWarn(deps: Pick<RollbackDeps, "logger">, event: string, err: unknown): void {
-  deps.logger.warn(event, { reason: failureReason(err) });
-}
-
-type RollbackStepResult = { readonly ok: boolean };
+type RollbackDeps = Pick<SpawnWorkGroupDeps, "herdrClient" | "herdrDispatch" | "authService" | "accountRuntime" | "cleanupTracker" | "logger">;
 
 /** Runs one undo step; a failure is logged and noted in `leftovers`, and the remaining steps still run. */
 async function runRollbackStep(
   deps: Pick<RollbackDeps, "logger">,
   leftovers: string[],
   step: { readonly event: string; readonly what: string; readonly run: () => Promise<void> | void },
-): Promise<RollbackStepResult> {
+): Promise<boolean> {
   try {
     await step.run();
-    return { ok: true };
+    return true;
   } catch (err: unknown) {
-    logRollbackWarn(deps, step.event, err);
+    deps.logger.warn(step.event, { reason: failureReason(err) });
     leftovers.push(step.what);
-    return { ok: false };
+    return false;
   }
 }
 
@@ -192,15 +177,11 @@ async function deleteUnusedNewBranch(params: RollbackParams, wt: SpawnWorkGroupW
   const git = (...args: readonly string[]) => params.deps.herdrClient.execOnMachine(
     buildExecParams(params.validated.target.hcMachineName, ["git", "-C", wt.repoPath, ...args], SHORT_GIT_TIMEOUT_SECONDS),
   );
+  const how = (res: HerdrExecResult): string => res.timed_out ? "timed out" : exitDetail(res);
   const unused = await git("merge-base", "--is-ancestor", `refs/heads/${wt.branch}`, baseRef);
-  if (unused.timed_out || unused.code !== 0) {
-    const how = unused.timed_out ? "timed out" : exitDetail(unused);
-    throw new DescribedError(`branch "${wt.branch}" has commits of its own or could not be checked (git merge-base: ${how}); kept`);
-  }
+  if (unused.timed_out || unused.code !== 0) throw new DescribedError(`branch "${wt.branch}" has commits of its own or could not be checked (git merge-base: ${how(unused)}); kept`);
   const removed = await git("branch", "-D", "--", wt.branch);
-  if (removed.timed_out || removed.code !== 0) {
-    throw new DescribedError(`git branch -D ${wt.branch} failed: ${removed.timed_out ? "timed out" : exitDetail(removed)}`);
-  }
+  if (removed.timed_out || removed.code !== 0) throw new DescribedError(`git branch -D ${wt.branch} failed: ${how(removed)}`);
 }
 
 /**
@@ -228,7 +209,7 @@ async function removeCreatedWorktree(params: RollbackParams, terminalStopped: bo
       );
     },
   });
-  if (!removed.ok) {
+  if (!removed) {
     leftovers.push(...newBranch);
   } else if (baseRef !== undefined) {
     await runRollbackStep(deps, leftovers, {
@@ -237,8 +218,8 @@ async function removeCreatedWorktree(params: RollbackParams, terminalStopped: bo
       run: () => deleteUnusedNewBranch(params, wt, baseRef),
     });
   }
-  params.state.worktreeRemoved = removed.ok;
-  return removed.ok;
+  params.state.worktreeRemoved = removed;
+  return removed;
 }
 
 /** Stops the terminal and takes back its credential; tells whether the terminal is stopped. */
@@ -247,12 +228,11 @@ async function stopSpawnedTerminal(params: RollbackParams, leftovers: string[]):
   let stopped = true;
   if (state.terminalAddress !== null) {
     const address = state.terminalAddress;
-    const step = await runRollbackStep(deps, [], {
+    stopped = await runRollbackStep(deps, [], {
       event: "work_group_spawn_rollback_terminal_failed",
       what: `terminal ${address}`,
       run: () => stopMemberTerminal(deps.herdrDispatch, address),
     });
-    stopped = step.ok;
     if (stopped) deps.accountRuntime?.registry.releaseAddress(address);
     else if (state.accountBound) leftovers.push("account reservation");
   }
@@ -274,12 +254,11 @@ async function removeSpawnedRoleDir(params: RollbackParams, leftovers: string[])
   const { staged } = params.state;
   if (staged === null) return true;
   const { target } = params.validated;
-  const removed = await runRollbackStep(params.deps, leftovers, {
+  return runRollbackStep(params.deps, leftovers, {
     event: "work_group_spawn_rollback_dir_failed",
     what: `role directory ${staged.dirPath}`,
     run: () => removeStagedRoleDir(params.deps.herdrClient, target.hcMachineName, target.isLocal, staged.dirPath),
   });
-  return removed.ok;
 }
 
 /**
@@ -294,7 +273,7 @@ async function keepSpawnedSlots(params: RollbackParams, terminalRef: string, lef
     what: slots,
     run: () => rebindSlotHolderInDoc({ herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch }, params.pendingHolder, terminalRef, params.machineCtx),
   });
-  leftovers.push(moved.ok ? slots : `${slots} could not be moved to that terminal and may be released while it still runs`);
+  leftovers.push(moved ? slots : `${slots} could not be moved to that terminal and may be released while it still runs`);
 }
 
 async function settleSpawnedSlots(params: RollbackParams, terminalStopped: boolean, leftovers: string[]): Promise<void> {
