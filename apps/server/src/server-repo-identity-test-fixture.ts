@@ -203,7 +203,7 @@ async function listGroups(server: RunningServer): Promise<readonly BoardGroup[]>
 
 let runCount = 0;
 
-/** Starts a backend on a fresh ORCA_HOME against a fake herdr-core holding `terminals`; returns its groups once every terminal is listed. */
+/** Starts a backend on a fresh ORCA_HOME against a fake herdr-core holding `terminals`; returns its groups once every terminal is listed and its folder has been identified. */
 export async function boardGroups(sandbox: RepoSandbox, terminals: readonly TerminalAt[]): Promise<readonly BoardGroup[]> {
   runCount += 1;
   const runDir = join(sandbox.root, `run-${String(runCount)}`);
@@ -227,6 +227,7 @@ export async function boardGroups(sandbox: RepoSandbox, terminals: readonly Term
     await vi.waitFor(async () => {
       groups = await listGroups(activeServer);
       expect(groups.flatMap((group) => group.members).sort()).toEqual(wanted);
+      expect(groups.map((group) => group.kind)).not.toContain("resolving");
     }, { timeout: 3_000, interval: 25 });
     return groups;
   } finally {

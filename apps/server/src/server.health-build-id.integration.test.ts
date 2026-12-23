@@ -6,7 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { homedir, hostname, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientHandlers, HerdrClientPort } from "./adapters/herdr-types.ts";
@@ -86,13 +86,18 @@ function isolatedEnv(root: string, distDir: string, extra?: Record<string, strin
   };
 }
 
-async function fetchHealth(env: Record<string, string>): Promise<{ readonly text: string; readonly body: z.infer<typeof HealthSchema> }> {
+/** `untilHostKnown`：刚开门时主机名还没查到，等查完再取。 */
+async function fetchHealth(env: Record<string, string>, untilHostKnown = false): Promise<{ readonly text: string; readonly body: z.infer<typeof HealthSchema> }> {
   const server = await startServer({ configOptions: { env }, herdrClient: new EmptyHerdrClient() });
   try {
-    const res = await fetch(`${server.baseUrl}/health`);
-    expect(res.status).toBe(200);
-    const text = await res.text();
-    return { text, body: parseJson(text, HealthSchema) };
+    return await vi.waitFor(async () => {
+      const res = await fetch(`${server.baseUrl}/health`);
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      const body = parseJson(text, HealthSchema);
+      if (untilHostKnown) expect(body.tailscaleHost).not.toEqual({ status: "pending" });
+      return { text, body };
+    }, { timeout: 3_000, interval: 25 });
   } finally {
     await server.stop();
   }
@@ -138,7 +143,7 @@ it("AC4: whatever ORCA_HOME, board dist directory or Tailscale name, /health JSO
   const root = makeRoot();
   const distDir = writeBoardDist(join(root, "board-dist-probe826"), "index-Cc826probe.js", "console.log('probe');\n");
   const env = isolatedEnv(root, distDir, { ORCA_TAILSCALE_BIN: writeFakeTailscale(root) });
-  const { text, body } = await fetchHealth(env);
+  const { text, body } = await fetchHealth(env, true);
   expect(body.tailscaleHost, "前提：后台已经拿到这台机器的 Tailscale 名字").toEqual({ status: "ready" });
   expect(Object.keys(body)).toEqual(expect.arrayContaining(["buildId", "releaseVersion", "releaseSeq"]));
   const lowered = text.toLowerCase();
