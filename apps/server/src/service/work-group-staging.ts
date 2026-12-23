@@ -8,6 +8,8 @@ import {
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
+import { writeSpotlightMarkerOnMac } from "./work-group-spotlight.ts";
 import { buildThinOrcaCliScript } from "./work-group-thin-cli.ts";
 
 const STAGING_TIMEOUT_SECONDS = 15;
@@ -26,6 +28,8 @@ export interface StageRoleAssetsInput {
   readonly cwd?: string;
   readonly ticket?: string | number;
   readonly prompt?: string;
+  /** 不挡投放的小问题（如 Spotlight 标记没写成）记到这里。 */
+  readonly logger?: Pick<ServerLogger, "warn">;
 }
 
 export interface StagedRoleAssets {
@@ -233,6 +237,11 @@ export async function stageWorkGroupRoleAssets(
   if (!dirPath.startsWith("/")) {
     throw new Error(`mktemp returned invalid directory path "${dirPath}"`);
   }
+  await writeSpotlightMarkerOnMac(
+    { client: input.herdrClient, ...(input.logger !== undefined ? { logger: input.logger } : {}) },
+    input.isLocal ? LOCAL_MACHINE_CODE : input.hcMachineName,
+    dirPath,
+  );
   try {
     return await populateRoleDirectory(input, dirPath, devicePath);
   } catch (err: unknown) {
