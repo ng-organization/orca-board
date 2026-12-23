@@ -58,6 +58,9 @@ export function formatOrchestrationIssueHint(issue: z.core.$ZodIssue, pathText: 
   if (pathText.endsWith(".account_ref")) return 'Provide a non-empty account_ref without whitespace or control characters (or omit it when adapter = "default").';
   if (pathText.endsWith(".extra_args")) return 'Remove forbidden flags such as "--" (all adapters) or "--strategy" (agy_swap) from extra_args.';
   if (pathText.endsWith(".ai_program")) return "Ensure ai_program matches an id defined under [ai_programs.<id>].";
+  if (/^projects\..+\.generated_files(?:\.|$)/u.test(pathText)) {
+    return 'Write generated_files as [{ path = "<repo file or folder>", command = "<command that writes it again>" }]; no wildcards, absolute paths or "..".';
+  }
   if (pathText.endsWith(".merge_method")) return "Set merge_method to one of: rebase, squash, merge.";
   if (/^account_bindings\.\d+$/u.test(pathText) && issue.message.includes("duplicate")) {
     return "Remove the duplicate (machine_id, account_alias) binding so each machine and alias pair is declared once.";

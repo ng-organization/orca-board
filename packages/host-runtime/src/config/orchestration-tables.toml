@@ -301,3 +301,5 @@ five_hour_quota_cap_pct = 90
 burn_before_reset_hours = 12
 borrow_min_remaining_pct = 10
 quota_max_stale_seconds = 1800
+# Folders in one ticket's file claim may cover at most this many existing files; files listed one by one are not counted.
+claim_max_files = 60

@@ -20,6 +20,7 @@ const DEFAULT_LIMITS = {
   burnBeforeResetHours: 12,
   borrowMinRemainingPct: 10,
   quotaMaxStaleSeconds: 1800,
+  claimMaxFiles: 60,
 } as const;
 const DEMO_WATCH = { id: "demo", repoDir: "/srv/repos/demo", deployedDir: "/srv/deploy/demo" } as const;
 
@@ -72,6 +73,7 @@ describe("#1028 标准1：limits 默认值与局部覆写（契约层）", () =>
     const edges = {
       stallMinutes: 1440, backgroundWaitMinutes: 1440, quotaRelaunchGapMinutes: 1, newGroupGraceSeconds: 0, supervisorIntervalSeconds: 600, gcSweepGapSeconds: 86400,
       accountQuotaCapPct: 1, fiveHourQuotaCapPct: 100, burnBeforeResetHours: 168, borrowMinRemainingPct: 1, quotaMaxStaleSeconds: 86400,
+      claimMaxFiles: 1,
     };
     expect(parsedData(schemaExport("OrchestrationLimitsSchema"), edges)).toEqual(edges);
     const lowest = { ...edges, stallMinutes: 1, backgroundWaitMinutes: 1 };
