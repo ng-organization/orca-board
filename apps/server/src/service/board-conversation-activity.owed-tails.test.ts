@@ -37,6 +37,9 @@ it("看板刚起来，远端连着五轮都没带回末尾：一直算还没读�
   await runFor(scene, 4 * ONE_ROUND_MS);
   expect(scene.core.reads.length).toBeGreaterThanOrEqual(5);
   expect(shown(scene, "m2:t1")).toEqual({ lastActivityAt: undefined, anomaly: null });
+  scene.core.respond = () => fakeHcExecResult({ timedOut: true, code: null });
+  await runFor(scene, ONE_ROUND_MS);
+  expect(shown(scene, "m2:t1"), "接着失败一次，也不算连着三轮读不到").toEqual({ lastActivityAt: undefined, anomaly: null });
 });
 
 it.each(PLACES)("$where：读到过记录以后，又写了 80KB 没有时间的：还是认那条记录，不改认改动时间", async ({ address, id }) => {
