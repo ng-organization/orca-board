@@ -5,6 +5,7 @@ import {
   WorkGroupRosterDocSchema,
   workGroupInboxDocName,
   workGroupRosterDocName,
+  type DecideReportPayload,
   type ReportKind,
   type ReportPayload,
   type WorkGroupDocGroupId,
@@ -17,7 +18,11 @@ import {
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { buildInboxAsk, parseTicketLabel, placeReport, type PlacedReport } from "./work-group-ask-entry.ts";
+import { runInAskLane } from "./work-group-ask-lane.ts";
+import { isAwaitingAnswer, isReportedByLead } from "./work-group-asks.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
+import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
 import {
   dequeueIssueFromRoster,
   formatQueueMismatchMessage,
@@ -53,15 +58,17 @@ export function summarizeReportPayload(payload: ReportPayload): { readonly kind:
   }
 }
 
+/** 已读的只留最近几条。没答的「要你定」读没读过都不清，也不占名额。 */
 export function pruneInboxEntries(
   entries: readonly WorkGroupInboxEntry[],
   maxReadEntries = WORK_GROUP_INBOX_READ_RETENTION,
 ): WorkGroupInboxEntry[] {
-  const totalRead = entries.reduce((count, entry) => (entry.read ? count + 1 : count), 0);
+  const isPrunable = (entry: WorkGroupInboxEntry): boolean => entry.read && !isAwaitingAnswer(entry);
+  const totalRead = entries.reduce((count, entry) => (isPrunable(entry) ? count + 1 : count), 0);
   let dropRemainingRead = Math.max(0, totalRead - maxReadEntries);
   const retained: WorkGroupInboxEntry[] = [];
   for (const entry of entries) {
-    if (entry.read && dropRemainingRead > 0) { dropRemainingRead -= 1; continue; }
+    if (isPrunable(entry) && dropRemainingRead > 0) { dropRemainingRead -= 1; continue; }
     retained.push(entry);
   }
   return retained;
@@ -86,6 +93,8 @@ export interface DeliverReportParams extends ReportTarget {
   readonly recoveredFromLabel: boolean;
   readonly nowIso: string;
   readonly reportIssueNumber?: number;
+  /** 正式的「要你定」原样带进来；标签补的没有。 */
+  readonly decision?: DecideReportPayload;
   readonly listedTerminals?: readonly HerdrTerminal[];
   readonly onReportAdvanced?: (groupId: WorkGroupDocGroupId) => void;
 }
@@ -100,11 +109,18 @@ function reportEntryId(target: Pick<ReportTarget, "resolvedMember" | "seq">): st
   return `${target.resolvedMember.address}#${String(target.seq)}`;
 }
 
-function buildInboxEntry(params: DeliverReportParams): WorkGroupInboxEntry {
+function readReporterTicket(params: DeliverReportParams): string | undefined {
+  return params.listedTerminals?.find((t) => t.address === params.resolvedMember.address)?.labels["orca.ticket"];
+}
+
+function buildInboxEntry(params: DeliverReportParams, roster: WorkGroupRosterDoc): WorkGroupInboxEntry {
+  const fromLead = isReportFromLead(params, roster);
+  const issueNumber = fromLead ? roster.issueNumber : parseTicketLabel(readReporterTicket(params));
   return {
     id: reportEntryId(params), seq: params.seq, time: params.nowIso, from: params.fromRef,
     role: parseRoleLabelOrDefault(params.role), kind: params.kind, summary: params.summary, links: [...params.links],
     read: false, ...(params.recoveredFromLabel ? { recoveredFromLabel: true } : {}),
+    ...(params.decision !== undefined ? { ask: buildInboxAsk(params.decision, { fromLead, issueNumber, projectId: roster.projectId }, params.nowIso) } : {}),
   };
 }
 
@@ -143,24 +159,35 @@ export async function readReportEntry(target: ReportTarget): Promise<WorkGroupIn
   return findReportEntry(inboxDoc.value?.entries ?? [], target);
 }
 
-/** 写进收件箱，返回写完后收件箱里的那条：正式的替换占位，其余情况已有的那条不动。 */
-function upsertInboxEntryCas(params: DeliverReportParams, entry: WorkGroupInboxEntry): Promise<WorkGroupInboxEntry> {
-  return casUpdateDoc<WorkGroupInboxDoc, WorkGroupInboxEntry>({
+/** 负责人报的归现任负责人，换过号也算；别人报的只归报的那个终端。 */
+function isOwnReport(params: DeliverReportParams, roster: WorkGroupRosterDoc, entry: WorkGroupInboxEntry): boolean {
+  return isReportedByLead(entry) ? isReportFromLead(params, roster) : sameTerminalRef(entry.from, params.resolvedMember.terminalId, params.machineCtx);
+}
+
+function placeInboxEntryCas(params: DeliverReportParams, entry: WorkGroupInboxEntry, roster: WorkGroupRosterDoc): Promise<PlacedReport> {
+  return casUpdateDoc<WorkGroupInboxDoc, PlacedReport>({
     herdrClient: params.herdrClient,
     herdrDispatch: params.herdrDispatch,
     docName: workGroupInboxDocName(params.groupId),
     parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
     mutate: (current) => {
       const base: WorkGroupInboxDoc = current ?? { groupId: params.groupId, entries: [] };
-      const prev = findReportEntry(base.entries, params);
-      if (prev === undefined) {
-        return { nextDoc: { groupId: params.groupId, entries: pruneInboxEntries([...base.entries, entry]) }, shouldWrite: true, result: entry };
-      }
-      if (prev.recoveredFromLabel !== true || params.recoveredFromLabel) return { nextDoc: base, shouldWrite: false, result: prev };
-      const upgraded: WorkGroupInboxEntry = { ...entry, recoveredFromLabel: false };
-      return { nextDoc: { groupId: params.groupId, entries: base.entries.map((item) => (item === prev ? upgraded : item)) }, shouldWrite: true, result: upgraded };
+      const placed = placeReport({
+        entries: base.entries, report: entry, existing: findReportEntry(base.entries, params),
+        replaces: params.decision?.replaces, isOwn: (item) => isOwnReport(params, roster, item),
+      });
+      return { nextDoc: placed.changed ? { groupId: params.groupId, entries: pruneInboxEntries(placed.entries) } : base, shouldWrite: placed.changed, result: placed };
     },
   });
+}
+
+/** 写进收件箱，给出写完后收件箱里的那条：正式的替换占位，其余情况已有的那条不动。换问法的跟答旧问法的排一个队。 */
+async function upsertInboxEntry(params: DeliverReportParams, entry: WorkGroupInboxEntry, roster: WorkGroupRosterDoc): Promise<PlacedReport> {
+  const place = () => placeInboxEntryCas(params, entry, roster);
+  const replaces = params.decision?.replaces;
+  const placed = await (replaces === undefined ? place() : runInAskLane(params.herdrClient, params.groupId, replaces, place));
+  if (placed.changed) notifyInboxChanged(params.herdrClient, { projectId: roster.projectId, groupId: params.groupId });
+  return placed;
 }
 
 /** 把已送达序号推到这一次（只增不减），返回推进后的序号；组不在了返回 null。`clearPending` 为真时一并收掉这一次的换单记录。 */
@@ -230,13 +257,12 @@ function isReportFromLead(params: DeliverReportParams, roster: WorkGroupRosterDo
 
 function checkDoneQueueTarget(params: DeliverReportParams, roster: WorkGroupRosterDoc, isFromLead: boolean): { readonly ok: true; readonly expectedHead?: number } | { readonly ok: false; readonly message: string } {
   if (params.recoveredFromLabel || params.kind !== "done") return { ok: true };
-  const reporterTicket = params.listedTerminals?.find((t) => t.address === params.resolvedMember.address)?.labels["orca.ticket"];
-  const validation = validateDoneIssueForRoster(roster, isFromLead, params.summary, params.reportIssueNumber, reporterTicket);
+  const validation = validateDoneIssueForRoster(roster, isFromLead, params.summary, params.reportIssueNumber, readReporterTicket(params));
   if (!validation.ok) return { ok: false, message: validation.message };
   return validation.advanceFromIssue !== undefined ? { ok: true, expectedHead: validation.advanceFromIssue } : { ok: true };
 }
 
-async function deliverQueuedReport(params: DeliverReportParams, entry: WorkGroupInboxEntry, expectedQueueHead: number | undefined): Promise<DeliverReportOutcome> {
+async function deliverQueuedReport(params: DeliverReportParams, entry: WorkGroupInboxEntry, roster: WorkGroupRosterDoc, expectedQueueHead: number | undefined): Promise<DeliverReportOutcome> {
   const began = await beginQueuedReportCas(params, expectedQueueHead);
   if (began.status === "not_found") return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
   if (began.status === "pending_conflict") {
@@ -246,13 +272,15 @@ async function deliverQueuedReport(params: DeliverReportParams, entry: WorkGroup
     return { ok: false, code: "INVALID_INPUT", field: "report.issueNumber", message: formatQueueMismatchMessage(expectedQueueHead ?? began.actualHead ?? 0, began.actualHead) };
   }
   const { completedIssue, nextIssue, remainingIssues } = began.pending;
-  return recordAndWake(params, entry, began.leadRef, { completedIssue, nextIssue, remainingIssues });
+  return recordAndWake(params, entry, { ...roster, leadTerminalId: began.leadRef }, { completedIssue, nextIssue, remainingIssues });
 }
 
 /** 先叫醒再推进序号：序号到了就是负责人已经知道；中途失败或后台重启，再来一次会接着叫，不会当成重复。 */
-async function recordAndWake(params: DeliverReportParams, entry: WorkGroupInboxEntry, leadRef: string, advance?: WorkGroupQueueAdvanced): Promise<DeliverReportOutcome> {
-  const recorded = await upsertInboxEntryCas(params, entry);
-  const queueAdvanced = await sendWake(params, recorded, leadRef, advance);
+async function recordAndWake(params: DeliverReportParams, entry: WorkGroupInboxEntry, roster: WorkGroupRosterDoc, advance?: WorkGroupQueueAdvanced): Promise<DeliverReportOutcome> {
+  const placed = await upsertInboxEntry(params, entry, roster);
+  if (!placed.ok) return { ok: false, code: "INVALID_INPUT", field: "report.replaces", message: placed.message };
+  const recorded = placed.entry;
+  const queueAdvanced = await sendWake(params, recorded, roster.leadTerminalId, advance);
   const deliveredReportSeq = await advanceDeliveredSeqCas(params, recorded.recoveredFromLabel !== true);
   if (deliveredReportSeq === null) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
   return { ok: true, deduplicated: false, deliveredReportSeq, ...(queueAdvanced !== undefined ? { queueAdvanced } : {}) };
@@ -284,14 +312,14 @@ export async function deliverInLane(params: DeliverReportParams): Promise<Delive
     return { ok: true, deduplicated: true, deliveredReportSeq: deliveredSeq };
   }
   const isFromLead = isReportFromLead(params, roster);
-  const entry = buildInboxEntry(withMemberIssue(params, isFromLead));
+  const entry = buildInboxEntry(withMemberIssue(params, isFromLead), roster);
   if (matchesPendingQueueAdvance(roster.pendingQueueAdvance, params.resolvedMember, params.seq, params.machineCtx)) {
-    return deliverQueuedReport(params, entry, undefined);
+    return deliverQueuedReport(params, entry, roster, undefined);
   }
   const target = checkDoneQueueTarget(params, roster, isFromLead);
   if (!target.ok) return { ok: false, code: "INVALID_INPUT", field: "report.issueNumber", message: target.message };
-  if (target.expectedHead !== undefined) return deliverQueuedReport(params, entry, target.expectedHead);
-  return recordAndWake(params, entry, roster.leadTerminalId);
+  if (target.expectedHead !== undefined) return deliverQueuedReport(params, entry, roster, target.expectedHead);
+  return recordAndWake(params, entry, roster);
 }
 
 export function deliverWorkGroupReport(params: DeliverReportParams): Promise<DeliverReportOutcome> {
@@ -303,7 +331,7 @@ export function recordReportPlaceholder(params: DeliverReportParams): Promise<bo
   return runInReportLane(params, async () => {
     const state = await readRosterForReport(params);
     if (state === null || state.deliveredSeq >= params.seq) return false;
-    await upsertInboxEntryCas(params, buildInboxEntry(params));
+    await upsertInboxEntry(params, buildInboxEntry(params, state.roster), state.roster);
     return true;
   });
 }
