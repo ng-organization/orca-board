@@ -163,6 +163,33 @@ function buildLeadInitialPrompt(role: RoleEntry, prompt?: string): string {
   return parts.join("\n\n");
 }
 
+export function buildDispatcherLabels(
+  dispatchId: string,
+  displayName: string,
+  projectId: string,
+  role: RoleEntry,
+  program: AiProgramEntry,
+): Record<string, string> {
+  const effort = role.effort ?? parseModelMetadata(role.model).effort;
+  const primaryAccountAlias = normalizeRoleAccountAliases(role.accountAlias)[0];
+  return {
+    "orca.managed": "1",
+    "orca.role": role.id,
+    "orca.provider": program.id,
+    "orca.name": displayName,
+    "orca.model": role.model,
+    "orca.dispatch": dispatchId,
+    "orca.project": projectId,
+    ...(effort !== null ? { "orca.effort": effort } : {}),
+    ...(primaryAccountAlias !== undefined ? { "orca.account": primaryAccountAlias } : {}),
+  };
+}
+
+export function buildDispatcherInitialPrompt(role: RoleEntry, event: string): string {
+  const bundle = resolveRoleCharterBundle(role.id, role.charter, undefined, role.rootRoleId);
+  return [bundle.commonRules, bundle.roleCharter, event].join("\n\n");
+}
+
 async function rollbackDirectLead(deps: DirectLeadLaunchDeps, groupId: WorkGroupDocGroupId, state: LaunchedRoleRollbackState): Promise<readonly string[]> {
   const leftovers = await rollbackLaunchedRole(deps, "work_group_direct_lead_rollback", state);
   if (state.docsCreated !== true) return leftovers;

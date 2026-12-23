@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
   DEFAULT_DISPATCHER_ROLE_ID,
   DispatchInboxDocSchema,
@@ -8,8 +7,6 @@ import {
   StandaloneAgentIdentitySchema,
   WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID,
   WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
-  normalizeRoleAccountAliases,
-  parseModelMetadata,
   resolveRoleTargetMachine,
   type AccountBindingEntry,
   type AiProgramEntry,
@@ -41,6 +38,7 @@ import { findMemberRoleFromTerminals, pruneInboxEntries, summarizeReportPayload 
 import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
 import { reportLaunchFailure, runLaunchStep } from "./work-group-launch-failure.ts";
 import { rollbackLaunchedRole, type LaunchedRoleRollbackState } from "./work-group-launch-rollback.ts";
+import { buildDispatcherInitialPrompt, buildDispatcherLabels } from "./work-group-lead-launch.ts";
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
 import { stageWorkGroupRoleAssets } from "./work-group-staging.ts";
@@ -116,33 +114,6 @@ function validateDispatcherRequest(
   const backendUrl = deps.getApiBaseUrl();
   if (backendUrl.length === 0) return { ok: false, code: "BACKEND_UNAVAILABLE", message: "Master local API URL is unavailable" };
   return { ok: true, role, program, backendUrl };
-}
-
-function buildDispatcherLabels(
-  dispatchId: string,
-  displayName: string,
-  projectId: string,
-  role: RoleEntry,
-  program: AiProgramEntry,
-): Record<string, string> {
-  const effort = role.effort ?? parseModelMetadata(role.model).effort;
-  const primaryAccountAlias = normalizeRoleAccountAliases(role.accountAlias)[0];
-  return {
-    "orca.managed": "1",
-    "orca.role": role.id,
-    "orca.provider": program.id,
-    "orca.name": displayName,
-    "orca.model": role.model,
-    "orca.dispatch": dispatchId,
-    "orca.project": projectId,
-    ...(effort !== null ? { "orca.effort": effort } : {}),
-    ...(primaryAccountAlias !== undefined ? { "orca.account": primaryAccountAlias } : {}),
-  };
-}
-
-function buildDispatcherInitialPrompt(role: RoleEntry, event: string): string {
-  const bundle = resolveRoleCharterBundle(role.id, role.charter, undefined, role.rootRoleId);
-  return [bundle.commonRules, bundle.roleCharter, event].join("\n\n");
 }
 
 function extractRawLocalId(address: string): string {
