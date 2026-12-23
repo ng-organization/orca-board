@@ -17,6 +17,8 @@ export interface TailBatchRequest {
   readonly filePath: string;
   /** `false`: only the stat is wanted. */
   readonly wantTail: boolean;
+  /** Asks for this many bytes instead of the `maxTailBytes` of the whole batch. */
+  readonly tailBytes?: number | undefined;
   /** What the caller already read; a file that still matches is answered with `same`. */
   readonly known: FileFingerprint | null;
 }
@@ -28,15 +30,15 @@ export type TailBatchAnswer =
   /** `tail` is null when it was not wanted or did not fit in this command. */
   | { readonly kind: "changed"; readonly fingerprint: FileFingerprint; readonly tail: Buffer | null };
 
-// Both scripts read two stdin lines per file ("<t|s> <inode> <size> <mtime ms>", then the
-// path) and print one line per file, then END.
+// Both scripts read two stdin lines per file ("<tail bytes, 0 for none> <inode> <size>
+// <mtime ms>", then the path) and print one line per file, then END.
 const BATCH_PY = [
   "import base64,os,stat,sys",
-  "cap,left=int(sys.argv[1]),int(sys.argv[2])",
+  "left=int(sys.argv[1])",
   "out=sys.stdout.buffer",
   "ls=sys.stdin.buffer.read().split(b'\\n')",
   "for i in range(0,len(ls)-1,2):",
-  " mode,known=ls[i].split(b' ',1)",
+  " cap,known=ls[i].split(b' ',1)",
   " try:",
   "  st=os.stat(ls[i+1])",
   "  if not stat.S_ISREG(st.st_mode):",
@@ -44,8 +46,8 @@ const BATCH_PY = [
   "  cur=b'%d:%d %d %d'%(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns//1000000)",
   "  if cur==known:",
   "   out.write(b'SAME\\n');continue",
-  "  n=min(cap,st.st_size);tail=b'-'",
-  "  if mode==b't' and n<=left:",
+  "  n=min(int(cap),st.st_size);tail=b'-'",
+  "  if cap!=b'0' and n<=left:",
   "   with open(ls[i+1],'rb') as f:",
   "    f.seek(st.st_size-n);tail=b'='+base64.b64encode(f.read(n))",
   "   left-=n",
@@ -57,10 +59,10 @@ const BATCH_PY = [
 
 const BATCH_SHELL_DRIVER = `
 if command -v python3 >/dev/null 2>&1; then
-  exec python3 -c "$1" "$2" "$3"
+  exec python3 -c "$1" "$2"
 fi
-cap="$2"; left="$3"
-while read -r mode known && IFS= read -r p; do
+left="$2"
+while read -r cap known && IFS= read -r p; do
   if [ ! -f "$p" ]; then echo MISSING; continue; fi
   if [ ! -r "$p" ]; then echo ERR; continue; fi
   meta=$(stat -c '%d:%i %s %Y' "$p" 2>/dev/null || stat -f '%d:%i %z %m' "$p" 2>/dev/null) || { echo ERR; continue; }
@@ -69,7 +71,7 @@ while read -r mode known && IFS= read -r p; do
   if [ "$cur" = "$known" ]; then echo SAME; continue; fi
   n="$cap"
   if [ "$2" -lt "$n" ]; then n="$2"; fi
-  if [ "$mode" = t ] && [ "$n" -le "$left" ]; then
+  if [ "$cap" -gt 0 ] && [ "$n" -le "$left" ]; then
     left=$(( left - n ))
     echo "OK $cur =$(tail -c "$n" "$p" | base64 | tr -d '\\n')"
   else
@@ -79,10 +81,10 @@ done
 echo END
 `.trim();
 
-function encodeRequests(requests: readonly TailBatchRequest[]): string {
-  const lines = requests.map(({ filePath, wantTail, known }) => {
+function encodeRequests(requests: readonly TailBatchRequest[], maxTailBytes: number): string {
+  const lines = requests.map(({ filePath, wantTail, tailBytes, known }) => {
     const fingerprint = known === null ? "- 0 0" : `${known.inode} ${String(known.sizeBytes)} ${String(known.mtimeMs)}`;
-    return `${wantTail ? "t" : "s"} ${fingerprint}\n${filePath}\n`;
+    return `${String(wantTail ? (tailBytes ?? maxTailBytes) : 0)} ${fingerprint}\n${filePath}\n`;
   });
   return Buffer.from(lines.join(""), "utf8").toString("base64");
 }
@@ -124,7 +126,7 @@ export function isRemoteReadTimeout(err: unknown): boolean {
 
 /**
  * Checks many files on one machine with a single remote command and brings back the tail
- * of only those that changed. Answers line up with `requests`.
+ * of only those that changed. Earlier requests get their tail first. Answers line up with `requests`.
  */
 export async function readRemoteFileTails(params: {
   readonly herdrClient: Pick<HerdrClientPort, "execOnMachine">;
@@ -142,8 +144,8 @@ export async function readRemoteFileTails(params: {
       machineName: params.machineName,
       machineCode: params.machineCode,
       channel: "conversation",
-      argv: ["sh", "-c", BATCH_SHELL_DRIVER, "_", BATCH_PY, String(params.maxTailBytes), String(BATCH_MAX_TAIL_BYTES)],
-      inputBase64: encodeRequests(askable),
+      argv: ["sh", "-c", BATCH_SHELL_DRIVER, "_", BATCH_PY, String(BATCH_MAX_TAIL_BYTES)],
+      inputBase64: encodeRequests(askable, params.maxTailBytes),
       timeoutSeconds: Math.min(params.timeoutSeconds, BATCH_MAX_TIMEOUT_SECONDS),
     }));
   if (result.timed_out || result.code !== 0) {
