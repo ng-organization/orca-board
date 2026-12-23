@@ -202,3 +202,74 @@ it.each(onEachSide([
 ]))("补定 9：$side 里真邮箱不因为放过版本号和 git@ 就漏掉：$kind", (entry) => {
   expect(findProblems(entry)).toEqual([]);
 });
+
+/** 这几条各用各的本机家目录和登记地址。 */
+const SIDES_WITH_CONTEXT = [
+  { side: "日志", passWith: (text: string, context: SanitizerContext): string => sanitizeLogString(text, context) },
+  { side: "出口", passWith: (text: string, context: SanitizerContext): string => z.string().parse(sanitizeAiOutput(text, context)) },
+] as const;
+
+function withContexts<T extends object>(cases: readonly T[]): ((typeof SIDES_WITH_CONTEXT)[number] & T)[] {
+  return SIDES_WITH_CONTEXT.flatMap((side) => cases.map((entry) => ({ ...side, ...entry })));
+}
+
+const WINDOWS_HOME = String.raw`C:\Users\amy`;
+
+const LONGER_HOMES = [
+  { homeDir: "/home/amy", text: "读不到 /home/amyx/a", washed: "读不到 ~/a" },
+  { homeDir: "/home/amy", text: "读不到 /home/amy-2/a", washed: "读不到 ~/a" },
+  { homeDir: "/home/amy", text: "读不到 /home/amy_2/a", washed: "读不到 ~/a" },
+  { homeDir: "/home/amy", text: "读不到 /home/amy.lee/a", washed: "读不到 ~/a" },
+  { homeDir: "/home/amy", text: "读不到 file:///home/amyx/a", washed: "读不到 file://~/a" },
+  { homeDir: "/home/amy", text: "?cwd=%2Fhome%2Famyx%2Fa&n=1", washed: "?cwd=~%2Fa&n=1" },
+  { homeDir: "/home/amy", text: String.raw`读不到 \home\amyx\a`, washed: String.raw`读不到 ~\a` },
+  { homeDir: WINDOWS_HOME, text: String.raw`读不到 C:\Users\amyx\a`, washed: String.raw`读不到 ~\a` },
+  { homeDir: WINDOWS_HOME, text: String.raw`读不到 C:\Users\amy.lee\a`, washed: String.raw`读不到 ~\a` },
+  { homeDir: "/srv/people/amy", text: "读不到 /srv/people/amyx/a", washed: "读不到 /srv/people/amyx/a" },
+] as const;
+
+it.each(withContexts(LONGER_HOMES))(
+  "补定 14：$side 里本机是 $homeDir，名字更长的不留半截：$text",
+  ({ passWith, homeDir, text, washed }) => {
+    expect(passWith(text, { homeDir, hostName: "secret-workstation" })).toBe(washed);
+  },
+);
+
+it.each(withContexts([
+  { homeDir: "/home/amy", sep: "/" },
+  { homeDir: "/srv/people/amy", sep: "/" },
+  { homeDir: "/srv/people/amy", sep: "\\" },
+  { homeDir: WINDOWS_HOME, sep: "\\" },
+]))("补定 14：$side 里本机家目录 $homeDir 后面是边界的照样洗（$sep）", ({ passWith, homeDir, sep }) => {
+  const home = homeDir.replaceAll("/", sep);
+  const leaked = [`${sep}a.ts`, "", " 不在", "，不在", ". 再试", '","n":1', "目录"].filter((after) =>
+    passWith(`读不到 ${home}${after}`, { homeDir, hostName: "secret-workstation" }).includes("amy"),
+  );
+  expect(leaked).toEqual([]);
+});
+
+const REGISTERED: SanitizerContext = {
+  homeDir: "/srv/people/alice",
+  hostName: "secret-workstation",
+  remoteMachines: [{ machineCode: "m2", name: "remote-laptop", host: "", target: "bob@acme.com" }],
+};
+
+it.each(withContexts([
+  "jimbob@acme.com", "jim.bob@acme.com", "jim+bob@acme.com", "jim-bob@acme.com", "jim_bob@acme.com", "jim%bob@acme.com",
+  "bob@acme.community", "bob@acme.com2", "bob@acme.com-jim", "bob@acme.com.jim", "bob@acme.com_jim",
+].map((address) => ({ address }))))("补定 15：$side 里前后多了字的 $address 不是登记的地址，不换成机器代号", ({ passWith, address }) => {
+  const out = passWith(`找 ${address} 处理`, REGISTERED);
+  expect(out).toMatch(/^找 .*\[redacted-email\].* 处理$/u);
+  expect(out).not.toMatch(/m2|bob|acme/u);
+});
+
+it.each(withContexts([
+  { text: "连 bob@acme.com 失败", washed: "连 m2 失败" },
+  { text: "连上bob@acme.com，再试", washed: "连上m2，再试" },
+  { text: "（bob@acme.com）", washed: "（m2）" },
+  { text: "连 bob@acme.com. 再试", washed: "连 m2. 再试" },
+  { text: "ssh://bob@acme.com:22/srv", washed: "ssh://m2:22/srv" },
+  { text: String.raw`第一行\nbob@acme.com\n第三行`, washed: String.raw`第一行\nm2\n第三行` },
+]))("补定 15：$side 里前后有边界的登记地址换成机器代号：$text", ({ passWith, text, washed }) => {
+  expect(passWith(text, REGISTERED)).toBe(washed);
+});
