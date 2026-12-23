@@ -68,20 +68,20 @@ function changedFields(before: object, after: WorkGroupMemberRecord | undefined)
   return fields.filter((field) => !isDeepStrictEqual(was.get(field), now.get(field)));
 }
 
-async function reportOnce(core: FakeWorkGroupCore, from: string): Promise<void> {
+async function reportOnce(core: FakeWorkGroupCore, from: string, entryId: string): Promise<void> {
   const outcome = await deliverWorkGroupReport({
     herdrClient: core.client, herdrDispatch: core.dispatch, groupId: GROUP_ID,
     fromRef: from, resolvedMember: resolveTerminalRef(from, NO_REMOTES),
     role: "reviewer", seq: 2, kind: "done", summary: "done #101", links: ["https://example.com/pr/1"],
     recoveredFromLabel: false, nowIso: NOW, machineCtx: NO_REMOTES,
   });
-  expect(outcome).toEqual({ ok: true, deduplicated: false, deliveredReportSeq: 2 });
+  expect(outcome).toEqual({ ok: true, deduplicated: false, deliveredReportSeq: 2, entryId });
 }
 
 it("上报只更新上报序号：契约字段表里的其余字段一样不少，别的成员不动，已丢字段的旧记录不补", async () => {
   const core = setupCore([FULL_MEMBER, OTHER_MEMBER, STRIPPED_MEMBER]);
-  await reportOnce(core, "m1:t5");
-  await reportOnce(core, "m1:t7");
+  await reportOnce(core, "m1:t5", "t5#2");
+  await reportOnce(core, "m1:t7", "t7#2");
 
   const [reported, other, stripped] = readMembers(core);
   expect(changedFields(FULL_MEMBER, reported)).toEqual(["deliveredReportSeq"]);
@@ -93,7 +93,7 @@ it("上报只更新上报序号：契约字段表里的其余字段一样不少�
 it("终端换了地址再上报：地址跟着更新，契约字段表里的其余字段一样不少", async () => {
   const moved = { ...FULL_MEMBER, address: "old-box/t5" };
   const core = setupCore([moved]);
-  await reportOnce(core, "m1:t5");
+  await reportOnce(core, "m1:t5", "t5#2");
 
   const members = readMembers(core);
   expect(members).toHaveLength(1);
