@@ -1,5 +1,6 @@
 // #1388 已经有归属的终端进了还没认过的目录：先留在原处，认出来再挪，不经过「正在识别」。
 import { afterEach, expect, it } from "vitest";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import { MIN, NOW } from "../service/board-activity-1124-test-fixture.ts";
 import { BOX, worker } from "../service/board-queue-lag-test-fixture.ts";
 import {
@@ -47,7 +48,7 @@ it("换到的目录一直问不出来：留在原处", async () => {
   const seen = await changeDirectory("/srv/unknown", (world) => {
     world.core.origins.set("/srv/unknown", BETA);
     const answer = world.core.respond;
-    world.core.respond = (params) => (params.cwd === "/srv/unknown" ? { ...answer(params), timed_out: true, code: null } : answer(params));
+    world.core.respond = (params) => (params.cwd === "/srv/unknown" ? fakeHcExecResult({ code: null, timedOut: true }) : answer(params));
   });
   for (const id of BOTH) expect(placesOf(seen, id).listed, id).toEqual(["alpha"]);
 });
