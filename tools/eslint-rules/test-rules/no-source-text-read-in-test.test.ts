@@ -18,6 +18,11 @@ function bad(name: string, ...lines: readonly string[]) {
   return { ...sample(name, ...lines), errors: [{ messageId: "noSourceTextReadInTest" as const }] };
 }
 
+/** 列 SRC 目录、用 callback 挑出文件，再逐个读。 */
+function readPicked(callback: string): readonly string[] {
+  return [`for (const file of readdirSync(SRC).filter(${callback})) readFileSync(join(SRC, file), "utf8");`];
+}
+
 createRuleTester().run("no-source-text-read-in-test（绕弯的写法）", noSourceTextReadInTestRule, {
   invalid: [
     bad("路径从函数参数传进来", "const read = (file: string) => readFileSync(join(SRC, file), \"utf8\");", 'read("package.json"); read("queue.ts");'),
@@ -53,8 +58,28 @@ createRuleTester().run("no-source-text-read-in-test（绕弯的写法）", noSou
     bad("可能的组合很多也不漏",
       `const NAMES = [${[...Array(80).keys()].map((index) => `"n${String(index)}.json"`).join(", ")}, "queue.ts"];`,
       'for (const name of NAMES) readFileSync(join(SRC, name), "utf8");'),
+    bad("空数组交给别的函数去填", 'import { walk } from "./walk.ts";', "const out: string[] = [];", "walk(SRC, out);", 'for (const f of out) readFileSync(join(SRC, f), "utf8");'),
+    bad("列目录后没写扩展名", 'const name = readdirSync(SRC).find((f) => f.startsWith("0017-"));', 'readFileSync(join(SRC, name ?? ""), "utf8");'),
+    bad("挑的就是源码", ...readPicked('(f) => f.endsWith(".ts")')),
+    bad("|| 里混着源码", ...readPicked('(f) => f.endsWith(".md") || f.endsWith(".ts")')),
+    bad("|| 的一边没限定扩展名", ...readPicked('(f) => f.endsWith(".md") || f.startsWith("queue")')),
+    bad("取反的不算", ...readPicked('(f) => !f.endsWith(".md")')),
+    bad("取反的 && 整体不算", ...readPicked('(f) => !(f.startsWith("a") && f.endsWith(".md"))')),
+    bad("源码和别的扩展名并存", ...readPicked('(f) => f.endsWith(".md") && !f.endsWith(".ts")')),
+    bad("只写了半截扩展名", ...readPicked('(f) => f.endsWith("s")')),
+    bad("查的是别的变量", 'const other = "a.md";', ...readPicked('(f) => f !== "" && other.endsWith(".md")')),
+    bad("查的是另一个成员", 'for (const e of readdirSync(SRC, { withFileTypes: true }).filter((e) => e.parentPath.endsWith(".md"))) readFileSync(join(SRC, e.name), "utf8");'),
+    bad("回调里不止一个条件语句", ...readPicked('(f) => { if (f === "queue.ts") return true; return f.endsWith(".md"); }')),
+    bad("some 不挑元素", 'const names = readdirSync(SRC);', 'names.some((f) => f.endsWith(".md"));', 'for (const f of names) readFileSync(join(SRC, f), "utf8");'),
+    bad("挑完又换了扩展名", 'for (const f of readdirSync(SRC).filter((n) => n.endsWith(".js")).map((n) => n.replace(".js", ".ts"))) readFileSync(join(SRC, f), "utf8");'),
   ],
   valid: [
+    sample("按编号找 ADR", 'const name = readdirSync(SRC).find((f) => f.startsWith("0017-") && f.endsWith(".md"));', 'if (name !== undefined) readFileSync(join(SRC, name), "utf8");'),
+    sample("filter 只留 .css，再排序、逐个读", 'const files = readdirSync(SRC).map((f) => f.trim()).filter((f) => f.endsWith(".css")).sort();', 'files.map((f) => readFileSync(join(SRC, f), "utf8"));'),
+    sample("目录不在时返回空数组", 'const list = (dir: string) => { if (dir === "") return []; return readdirSync(dir).filter((f) => f.endsWith(".css")); };', 'for (const f of list(SRC)) readFileSync(join(SRC, f), "utf8");'),
+    sample("回调写成一句 return", ...readPicked('function (f) { return f.endsWith(".md"); }')),
+    sample("查的是目录项的名字", 'for (const e of readdirSync(SRC, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith(".md"))) readFileSync(join(SRC, e.name), "utf8");'),
+    sample("|| 在旁边，扩展名仍必须成立", ...readPicked('(f) => (f.startsWith("a") || f.startsWith("b")) && f.endsWith(".md")')),
     sample("函数每次传进来的都不是源码", "const read = (file: string) => readFileSync(join(SRC, file), \"utf8\");", 'read("package.json"); read("a.css");'),
     sample("数组里都不是源码", 'for (const file of ["a.json", "b.md"]) readFileSync(join(SRC, file), "utf8");'),
     sample("临时目录由本文件的函数建好再返回",

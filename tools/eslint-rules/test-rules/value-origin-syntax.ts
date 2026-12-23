@@ -1,5 +1,5 @@
 import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
-import { getObjectPropertyName, getStaticMemberName } from "../core/ast-nodes.ts";
+import { extractStaticString, getObjectPropertyName, getStaticMemberName } from "../core/ast-nodes.ts";
 
 /** 成员名、数组下标，或 ANY_KEY（循环变量、动态下标：任意一个元素）。 */
 export type OriginKey = string;
@@ -79,6 +79,10 @@ export function isEmptyPlaceholder(node: TSESTree.Node): boolean {
   return node.type === AST_NODE_TYPES.Identifier && node.name === "undefined";
 }
 
+export function isEmptyArray(node: TSESTree.Node): boolean {
+  return node.type === AST_NODE_TYPES.ArrayExpression && node.elements.length === 0;
+}
+
 export function isExported(fn: TSESTree.Node): boolean {
   const statement = fn.type === AST_NODE_TYPES.FunctionDeclaration ? fn : fn.parent?.parent;
   const parentType = statement?.parent?.type;
@@ -119,4 +123,65 @@ function childStatements(node: TSESTree.Node): readonly TSESTree.Node[] {
     return [node.body];
   }
   return [];
+}
+
+/** 结尾是源码扩展名，或只写了半截、前面接上别的就可能是（`"ts"`、`".test.ts"`）。 */
+function mayEndLikeSource(text: string): boolean {
+  return /\.tsx?$/iu.test(text) || [".ts", ".tsx"].some((ext) => ext.endsWith(text.toLowerCase()));
+}
+
+interface EndingCheck {
+  /** 被检查的是参数本身（空），还是它的哪个成员（`entry.name` 是 ["name"]）。 */
+  readonly keys: readonly OriginKey[];
+  readonly ending: string;
+}
+
+/** `file.endsWith(".md")`、`entry.name.endsWith(".md")`；不是这种写法给 null。 */
+function toEndingCheck(node: TSESTree.Node, param: string): EndingCheck | null {
+  if (node.type !== AST_NODE_TYPES.CallExpression || node.arguments.length !== 1) return null;
+  const { callee, arguments: [literal] } = node;
+  if (callee.type !== AST_NODE_TYPES.MemberExpression || getStaticMemberName(callee) !== "endsWith") return null;
+  const ending = literal === undefined ? null : extractStaticString(literal);
+  const keys: OriginKey[] = [];
+  let receiver = unwrap(callee.object);
+  while (receiver.type === AST_NODE_TYPES.MemberExpression) {
+    keys.unshift(memberKey(receiver));
+    receiver = unwrap(receiver.object);
+  }
+  const isParam = receiver.type === AST_NODE_TYPES.Identifier && receiver.name === param;
+  return ending !== null && isParam && !keys.includes(ANY_KEY) ? { keys, ending } : null;
+}
+
+/** 条件里每个 endsWith 检查，不管是不是必须成立；用来看有没有提到源码扩展名。 */
+function allEndingChecks(node: TSESTree.Node, param: string): readonly EndingCheck[] {
+  if (node.type === AST_NODE_TYPES.LogicalExpression) {
+    return [...allEndingChecks(node.left, param), ...allEndingChecks(node.right, param)];
+  }
+  if (node.type === AST_NODE_TYPES.UnaryExpression) return allEndingChecks(node.argument, param);
+  const check = toEndingCheck(node, param);
+  return check === null ? [] : [check];
+}
+
+/** 必须全都成立的条件：`a && b` 拆开，别的原样留着（`||`、取反里的不算必须成立）。 */
+function requiredConditions(node: TSESTree.Node): readonly TSESTree.Node[] {
+  return node.type === AST_NODE_TYPES.LogicalExpression && node.operator === "&&"
+    ? [...requiredConditions(node.left), ...requiredConditions(node.right)]
+    : [node];
+}
+
+/**
+ * `.filter`、`.find` 的回调保证了挑出来的元素（或它的 keys 成员）以什么非源码扩展名结尾；保证不了给 null。
+ * 只认直接写在调用里、整个就是一个条件的回调；回调里还提到源码扩展名的也不认。
+ */
+export function guaranteedEnding(callback: TSESTree.Node | undefined, keys: readonly OriginKey[]): string | null {
+  if (callback === undefined || !isFunctionNode(callback)) return null;
+  const [param] = callback.params;
+  if (param?.type !== AST_NODE_TYPES.Identifier) return null;
+  const [statement] = callback.body.type === AST_NODE_TYPES.BlockStatement ? callback.body.body : [];
+  const returned = statement?.type === AST_NODE_TYPES.ReturnStatement ? statement.argument : null;
+  const condition = callback.body.type === AST_NODE_TYPES.BlockStatement ? returned : callback.body;
+  if (condition === null) return null;
+  if (allEndingChecks(condition, param.name).some((check) => mayEndLikeSource(check.ending))) return null;
+  const required = requiredConditions(condition).map((part) => toEndingCheck(part, param.name));
+  return required.find((check) => check?.keys.join("|") === keys.join("|"))?.ending ?? null;
 }

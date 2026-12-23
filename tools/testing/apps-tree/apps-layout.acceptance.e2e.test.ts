@@ -11,6 +11,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
+import { REAL_CHECK_FILES } from "../fixtures/layout-acceptance.e2e-helper.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-229-");
@@ -20,16 +21,11 @@ const MOD = "export const VALUE = 1;\n";
 const OPENED_BLOCKS_FILE = "tools/layout/opened-blocks.ts";
 const BLOCKS = ["apps/board", "apps/cli"] as const;
 
-const BASE_REAL_CHECK_FILES = [
-  "package.json",
-  "tsconfig.json",
-  "tsconfig.base.json",
-  ".dependency-cruiser.mjs",
-  "tools/run-with-ci-env.ts",
-  "tools/ci-guards/ci-env/ci-env.ts",
-  "tools/quality/check-shared.ts",
+// 跟 tools/layout 的验收夹具用同一份名单；tools/layout/ 下的文件由 buildMinimalRepoPlan 整个目录列出来，这里不重复。
+const BASE_REAL_CHECK_FILES: readonly string[] = [
+  ...REAL_CHECK_FILES.filter((file) => !file.startsWith("tools/layout/")),
   "packages/contract/src/api-definition/parse-json.ts",
-] as const;
+];
 
 // 单子第 6 条点名的三种违反，两边各一次。x-utils.ts 放进单子定下的功能文件夹（看板 agents/、命令工具现有的 agents/），
 // 免得被当成「根上没登记的文件」报出来而不是因为「说不清职责的词」。components/ 报的是文件夹本身。

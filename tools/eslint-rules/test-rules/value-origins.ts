@@ -2,6 +2,8 @@ import { AST_NODE_TYPES, ASTUtils, TSESLint, type TSESTree } from "@typescript-e
 import { getObjectPropertyName, getStaticMemberName } from "../core/ast-nodes.ts";
 import {
   ANY_KEY,
+  guaranteedEnding,
+  isEmptyArray,
   isEmptyPlaceholder,
   isExported,
   isFunctionNode,
@@ -18,6 +20,8 @@ import {
 export interface ValueOrigin {
   readonly node: TSESTree.Node;
   readonly keys: readonly OriginKey[];
+  /** 经过 `.filter`、`.find` 挑选，已经保证的非源码结尾，如 ".md"。 */
+  readonly ending?: string;
 }
 
 export type OriginTracer = (node: TSESTree.Node) => readonly ValueOrigin[];
@@ -30,6 +34,7 @@ const ELEMENT_CALLBACK_METHODS: ReadonlySet<string> = new Set([
 const SAME_ELEMENTS_METHODS: ReadonlySet<string> = new Set([
   "filter", "reverse", "slice", "sort", "toReversed", "toSorted",
 ]);
+const SELECT_METHODS: ReadonlySet<string> = new Set(["filter", "find", "findLast"]);
 const ADD_ELEMENT_METHODS: ReadonlySet<string> = new Set(["add", "push", "unshift"]);
 const SINGLE_ELEMENT_METHODS: ReadonlySet<string> = new Set(["at", "find", "findLast", "pop", "shift"]);
 
@@ -76,7 +81,7 @@ class Tracer {
     if (node.type === AST_NODE_TYPES.Identifier) return this.traceIdentifier(node, keys);
     if (node.type === AST_NODE_TYPES.MemberExpression) return this.trace(node.object, [memberKey(node), ...keys]);
     if (node.type === AST_NODE_TYPES.ConditionalExpression) {
-      return [...this.trace(node.consequent, keys), ...this.trace(node.alternate, keys)];
+      return this.traceResults([node.consequent, node.alternate], keys);
     }
     if (node.type === AST_NODE_TYPES.LogicalExpression) {
       return [...this.trace(node.left, keys), ...this.trace(node.right, keys)];
@@ -260,7 +265,12 @@ class Tracer {
     const callees = this.trace(node.callee, []);
     const functions = callees.flatMap((origin) => (origin.keys.length === 0 && isFunctionNode(origin.node) ? [origin.node] : []));
     if (functions.length === 0 || functions.length !== callees.length) return [];
-    return functions.flatMap((fn) => returnedExpressions(fn).flatMap((result) => this.trace(result, keys)));
+    return this.traceResults(functions.flatMap(returnedExpressions), keys);
+  }
+
+  /** 几种可能的结果都追；直接写着 `[]` 的那种一个元素也没有，跳过（存进变量再 push 的不在此列）。 */
+  private traceResults(results: readonly TSESTree.Node[], keys: readonly OriginKey[]): readonly ValueOrigin[] {
+    return results.filter((result) => !isEmptyArray(result)).flatMap((result) => this.trace(result, keys));
   }
 
   /** 数组方法和 Object.values、Promise.all 这类只搬运元素的调用；不是这类给 null。 */
@@ -275,12 +285,21 @@ class Tracer {
       const passedKeys = staticHelperKeys(`${target.name}.${method}`, keys);
       if (passedKeys !== null) return this.trace(arg, passedKeys);
     }
-    if (SINGLE_ELEMENT_METHODS.has(method)) return this.trace(target, [ANY_KEY, ...keys]);
+    if (SINGLE_ELEMENT_METHODS.has(method)) return this.tracePicked(node, target, method, keys);
     if (first === undefined) return null;
-    if (SAME_ELEMENTS_METHODS.has(method)) return this.trace(target, [ANY_KEY, ...rest]);
+    if (SAME_ELEMENTS_METHODS.has(method)) return this.tracePicked(node, target, method, rest);
     if ((method !== "map" && method !== "flatMap") || arg === undefined || !isFunctionNode(arg)) return null;
     const resultKeys = method === "map" ? rest : [ANY_KEY, ...rest];
     return returnedExpressions(arg).flatMap((result) => this.trace(result, resultKeys));
+  }
+
+  /** 从 target 里挑出来的元素；挑选条件保证了非源码结尾的，一并记下。 */
+  private tracePicked(
+    node: TSESTree.CallExpression, target: TSESTree.Node, method: string, elementKeys: readonly OriginKey[],
+  ): readonly ValueOrigin[] {
+    const origins = this.trace(target, [ANY_KEY, ...elementKeys]);
+    const ending = SELECT_METHODS.has(method) ? guaranteedEnding(node.arguments[0], elementKeys) : null;
+    return ending === null ? origins : origins.map((origin) => ({ ...origin, ending }));
   }
 }
 
