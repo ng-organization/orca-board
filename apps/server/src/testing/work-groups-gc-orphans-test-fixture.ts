@@ -25,8 +25,8 @@ import { createFakeClock } from "./work-groups-supervisor-core-test-fixture.ts";
 import { isolatedGitEnv } from "./work-groups-supervisor-git-test-fixture.ts";
 
 export const GAP_SECONDS = 300;
-/** 一轮巡检返回时清扫已做完；这里只留一点余量，免得没收掉时先撞上用例总时限、看不到是哪句断言。 */
-export const SOON = { timeout: 1_000, interval: 20 } as const;
+/** 等结果的上限：删之前要现查七条左右 git，机器忙时 1 秒不够。 */
+export const SOON = { timeout: 3_000, interval: 20 } as const;
 const SECONDS_PER_MINUTE = 60;
 const PATROL_TOML = ["[limits]", "supervisor_interval_seconds = 600", `gc_sweep_gap_seconds = ${String(GAP_SECONDS)}`, ""].join("\n");
 const REPO_SLUG = "acme/widgets";
