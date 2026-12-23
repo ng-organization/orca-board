@@ -5,7 +5,7 @@ import { createClaudeConversationReader } from "../adapters/claude-reader.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { readBackwardJsonlChunk } from "../adapters/jsonl-cursor-reader.ts";
 import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
-import { agyLongTailAfter, agyPlanner, agyRounds } from "../agy-transcript-1171-test-fixture.ts";
+import { agyLongTailAfter, agyPlanner, agyRounds } from "../agy-transcript-test-fixture.ts";
 import {
   applyRawTelemetryUpdate,
   buildConversationTelemetry,
@@ -42,16 +42,30 @@ function makeSliceReaderFromContent(expectedPath: string, content: string): File
   };
 }
 
-function parseTelemetryLine(rawLine: Record<string, unknown>, reader = READER) {
+function parseTelemetryLines(rawLines: readonly Record<string, unknown>[], reader = READER) {
   const state = createRawConversationTelemetry();
-  const effects = reader.parseLine(JSON.stringify(rawLine), {
+  const effects = rawLines.flatMap((rawLine) => reader.parseLine(JSON.stringify(rawLine), {
     sessionId: SESSION_ID, byteOffset: 0, filePath: "/tmp/s.jsonl", fullFilePath: null,
     registerOutput: () => OutputRefIdSchema.parse("out_test_1"),
-  });
+  }));
   for (const eff of effects) {
     if (eff.kind === "telemetry") applyRawTelemetryUpdate(state, eff.update);
   }
   return state;
+}
+
+const parseTelemetryLine = (rawLine: Record<string, unknown>, reader = READER) => parseTelemetryLines([rawLine], reader);
+
+/** One Claude Code reply record: `tokens` are input / cache creation / cache read. */
+function claudeReply(model: string, tokens: readonly [number, number, number], effort?: string): Record<string, unknown> {
+  const [input, cacheCreation, cacheRead] = tokens;
+  return {
+    type: "assistant", ...(effort !== undefined ? { effort } : {}),
+    message: {
+      model, content: [{ type: "text", text: "ok" }],
+      usage: { input_tokens: input, cache_creation_input_tokens: cacheCreation, cache_read_input_tokens: cacheRead, output_tokens: 320 },
+    },
+  };
 }
 
 it("extracts perTurnEffort, prefers effort over perTurnEffort, sums partial usage, and omits empty usage", () => {
@@ -64,6 +78,22 @@ it("extracts perTurnEffort, prefers effort over perTurnEffort, sums partial usag
     type: "assistant", effort: "xhigh", perTurnEffort: "low",
     message: { model: "claude-sonnet-5-5", content: [{ type: "text", text: "ok" }], usage: { output_tokens: 99 } },
   })).toEqual({ modelId: "claude-sonnet-5-5", effort: "xhigh", usedTokens: null });
+});
+
+it("sums all three Claude input token fields of the latest reply and skips <synthetic> records", () => {
+  const older = claudeReply("claude-sonnet-5-5", [1_000, 9_000, 40_000], "low");
+  const latest = claudeReply("claude-opus-5-5", [1_200, 35_800, 200_000], "xhigh");
+  expect(parseTelemetryLines([older, latest, claudeReply("<synthetic>", [0, 0, 0])])).toEqual({
+    modelId: "claude-opus-5-5", effort: "xhigh", usedTokens: 237_000,
+  });
+});
+
+it("reports no effort when the latest Claude reply omits it, and resets usage to postTokens after compaction", () => {
+  const withEffort = claudeReply("claude-opus-5-5", [2_000, 35_000, 200_000], "high");
+  const withoutEffort = claudeReply("claude-opus-5-5", [5_000, 15_000, 80_000]);
+  const compacted = { type: "system", subtype: "compact_boundary", content: "Conversation compacted", compactMetadata: { preTokens: 100_000, postTokens: 41_000 } };
+  expect(parseTelemetryLines([withEffort, withoutEffort])).toEqual({ modelId: "claude-opus-5-5", effort: null, usedTokens: 100_000 });
+  expect(parseTelemetryLines([withEffort, compacted])).toEqual({ modelId: "claude-opus-5-5", effort: "high", usedTokens: 41_000 });
 });
 
 it("extracts agy PLANNER_RESPONSE tokens (including omitted cache_read_tokens) and scans backward past >256KB tails", async () => {
@@ -105,6 +135,52 @@ it("falls back to terminal argv/foreground.argv before the first reply and prefe
     contextUsage: { usedTokens: 50_000, maxTokens: 1_000_000, usedPct: 5 },
   });
   expect(extractArgvFlag(["agy", "--effort=xhigh", "--model", "gemini-4-neon-high"], "--effort")).toBe("xhigh");
+});
+
+it("prefers orchestration labels over the Claude record for model and effort but keeps the recorded usage", () => {
+  const terminal = makeTerminal({ labels: { "orca.managed": "1", "orca.model": "claude-opus-5-5", "orca.effort": "max" } });
+  expect(buildConversationTelemetry(terminal, "claude_code", { modelId: "claude-sonnet-5-5", effort: "low", usedTokens: 300_000 })).toMatchObject({
+    modelId: "claude-opus-5-5", effort: "max", contextUsage: { usedTokens: 300_000, maxTokens: 1_000_000, usedPct: 30 },
+  });
+});
+
+const managedAgy = (model: string, effort?: string): HerdrTerminal =>
+  makeTerminal({ argv: ["agy"], labels: { "orca.managed": "1", "orca.model": model, ...(effort !== undefined ? { "orca.effort": effort } : {}) } });
+const manualAgy = (...flags: readonly string[]): HerdrTerminal => makeTerminal({ argv: ["agy", ...flags] });
+
+it.each([
+  { how: "labels, explicit effort", terminal: managedAgy("gemini-4-neon-high", "max"), modelId: "gemini-4-neon-high", effort: "max" },
+  { how: "labels, effort suffix", terminal: managedAgy("gemini-4-neon-xhigh"), modelId: "gemini-4-neon-xhigh", effort: "xhigh" },
+  { how: "argv, effort suffix", terminal: manualAgy("--model", "gemini-helium-high"), modelId: "gemini-helium-high", effort: "high" },
+  { how: "argv, explicit effort", terminal: manualAgy("--model", "gemini-4-carbon-high", "--effort", "low"), modelId: "gemini-4-carbon-high", effort: "low" },
+  { how: "neither", terminal: manualAgy(), modelId: null, effort: null },
+])("resolves the agy model and effort from $how", ({ terminal, modelId, effort }) => {
+  expect(buildConversationTelemetry(terminal, "agy", createRawConversationTelemetry())).toMatchObject({ modelId, effort, contextUsage: null });
+});
+
+const SONNET = "claude-sonnet-5-5-high";
+const OPUS = "claude-opus-5-5-high";
+const UNKNOWN = "acme-unknown-model";
+
+it.each([
+  { how: "labels", terminal: managedAgy(SONNET), recorded: SONNET, model: SONNET, usedTokens: 450_000, usedPct: 45 },
+  { how: "argv", terminal: manualAgy("--model", OPUS), recorded: OPUS, model: OPUS, usedTokens: 750_000, usedPct: 75 },
+  { how: "labels when the record omits the model", terminal: managedAgy(SONNET), recorded: null, model: SONNET, usedTokens: 120_000, usedPct: 12 },
+  { how: "the record when the terminal names no model", terminal: manualAgy(), recorded: OPUS, model: OPUS, usedTokens: 930_000, usedPct: 93 },
+])("computes agy context usage against the window of the model from $how", ({ terminal, recorded, model, usedTokens, usedPct }) => {
+  const telemetry = buildConversationTelemetry(terminal, "agy", { modelId: recorded, effort: null, usedTokens });
+  expect(telemetry.modelId).toBe(model);
+  expect(telemetry.contextUsage).toMatchObject({ usedTokens, maxTokens: 1_000_000 });
+  expect(telemetry.contextUsage?.usedPct).toBeCloseTo(usedPct, 6);
+});
+
+it.each([
+  { how: "a labelled model with an unknown window", terminal: managedAgy(UNKNOWN), recorded: UNKNOWN, usedTokens: 450_000 },
+  { how: "an argv model with an unknown window", terminal: manualAgy("--model", UNKNOWN), recorded: UNKNOWN, usedTokens: 450_000 },
+  { how: "no model at all", terminal: manualAgy(), recorded: null, usedTokens: 450_000 },
+  { how: "a known window without recorded usage", terminal: managedAgy(SONNET), recorded: SONNET, usedTokens: null },
+])("reports no agy context usage for $how", ({ terminal, recorded, usedTokens }) => {
+  expect(buildConversationTelemetry(terminal, "agy", { modelId: recorded, effort: null, usedTokens }).contextUsage).toBeNull();
 });
 
 it("scans backward beyond the initial 256KB tail chunk without overwriting newer compact_boundary postTokens", async () => {

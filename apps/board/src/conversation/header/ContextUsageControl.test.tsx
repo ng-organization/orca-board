@@ -1,118 +1,14 @@
 // @vitest-environment happy-dom
-import {
-  AgentSummarySchema,
-  ConversationTelemetrySchema,
-  GetAgentQuotaOutputSchema,
-  type AgentSummary,
-  type ConversationTelemetry,
-  type GetAgentQuotaOutput,
-} from "@orca-board/contract";
-import type { Locale } from "@orca-board/i18n";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import { ConversationHeaderBar } from "./ConversationHeaderBar.tsx";
 import {
   formatCompactTokens,
   formatContextTriggerAriaLabel,
   isLongRoleLabel,
   resolveContextUsageDisplay,
 } from "./context-usage-format.ts";
-
-const REF_NOW_MS = Date.parse("2026-12-19T08:00:00.000Z");
-
-function makeAgent(overrides: Readonly<Record<string, unknown>> = {}): AgentSummary {
-  return AgentSummarySchema.parse({
-    id: "m1:t1",
-    terminalId: "m1:t1",
-    machineCode: "m1",
-    machineLabel: null,
-    projectId: "repo:1111111111111111",
-    name: "release-lead",
-    parentTerminalId: null,
-    roleLabel: "lead",
-    groupLabel: null,
-    provider: "claude_code",
-    status: "working",
-    waitingKind: null,
-    statusSince: "2026-12-19T07:55:00.000Z",
-    activity: null,
-    turnSeq: 1,
-    ...overrides,
-  });
-}
-
-function makeTelemetry(overrides: Readonly<Record<string, unknown>> = {}): ConversationTelemetry {
-  return ConversationTelemetrySchema.parse({
-    modelId: "claude-opus-5-5",
-    modelShortName: "Opus 5.5",
-    modelFullName: "Claude Opus 5.5",
-    effort: "xhigh",
-    contextUsage: { usedTokens: 237_000, maxTokens: 1_000_000, usedPct: 23.7 },
-    ...overrides,
-  });
-}
-
-function makeQuota(overrides: Readonly<Record<string, unknown>> = {}): GetAgentQuotaOutput {
-  return GetAgentQuotaOutputSchema.parse({
-    agentId: "m1:t1",
-    provider: "claude_code",
-    status: "matched",
-    unavailableReason: null,
-    accountId: "2",
-    slotNumber: 2,
-    shortName: "claude-pro",
-    poolKey: null,
-    fiveHour: { status: "measured", usedPct: 81, resetsAt: "2026-12-19T10:00:00.000Z" },
-    sevenDay: { status: "measured", usedPct: 40, resetsAt: "2026-12-22T08:00:00.000Z" },
-    hasHighUsage: true,
-    dataUpdatedAt: "2026-12-19T08:00:00.000Z",
-    stale: false,
-    fetchedAt: "2026-12-19T08:00:00.000Z",
-    ...overrides,
-  });
-}
-
-function setViewportDesktop(desktop: boolean): void {
-  Object.defineProperty(window, "innerWidth", {
-    configurable: true,
-    value: desktop ? 1280 : 390,
-  });
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: (query: string) => ({
-      matches: query.includes("1024") ? desktop : false,
-      media: query,
-      onchange: null,
-      addListener: () => undefined,
-      removeListener: () => undefined,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      dispatchEvent: () => false,
-    }),
-  });
-}
-
-function renderBar(params: {
-  readonly locale?: Locale;
-  readonly agent?: AgentSummary | null;
-  readonly telemetry?: ConversationTelemetry | null;
-  readonly quota?: GetAgentQuotaOutput | null;
-  readonly manualTerminalMode?: boolean;
-}) {
-  return render(
-    <ConversationHeaderBar
-      locale={params.locale ?? "zh-CN"}
-      agent={params.agent === undefined ? makeAgent() : params.agent}
-      telemetry={params.telemetry ?? null}
-      quota={params.quota ?? null}
-      referenceNowMs={REF_NOW_MS}
-      manualTerminalMode={params.manualTerminalMode === true}
-      onToggleSessions={() => undefined}
-      onToggleTerminalMode={() => undefined}
-    />,
-  );
-}
+import { makeAgent, makeQuota, makeTelemetry, renderBar, setViewportDesktop } from "./context-usage-test-fixture.tsx";
 
 afterEach(() => {
   cleanup();

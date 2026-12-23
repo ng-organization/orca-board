@@ -1,5 +1,5 @@
 // 验收测试：#1171 第 3 条（界面与设备验证）。真后台 + 预打包看板 + 进程内假 herdr-core（夹具 board-header-model-context-943-test-fixture.ts）：
-// 三个「处理中」的 agy 终端，各自的 transcript.jsonl 写了多轮带 token 统计的 PLANNER_RESPONSE（造数见 agy-transcript-1171-test-fixture.ts），
+// 三个「处理中」的 agy 终端，各自的 transcript.jsonl 写了多轮带 token 统计的 PLANNER_RESPONSE（造数见 agy-transcript-test-fixture.ts），
 // 上下文用量由后台从对话记录算出来（不在浏览器里伪造）；账号额度 GET /quota/agents/{agentId} 在浏览器里回 matched 的两档窗口数据。
 // - 电脑 1280×800 用鼠标点右上角圆圈弹出「模型与用量」；手机 390×844（hasTouch）用手指 tap 打开底部抽屉。
 // - 圆圈显示百分比并按 70% / 90% 换档（颜色对照页面上的 tokens.css 令牌）；详情同时有上下文「已用 / 上限」与账号 5 小时、7 天额度，
@@ -12,7 +12,7 @@
 import type { Locator } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { agyRounds } from "../agy-transcript-1171-test-fixture.ts";
+import { agyRounds } from "../agy-transcript-test-fixture.ts";
 import { readTierTokens, tierOf } from "../board-header-model-context-943-cases-test-fixture.ts";
 import { readSheetLayout, readTriggerPaint, type TriggerPaint } from "../board-header-model-context-943-measure-test-fixture.ts";
 import {
