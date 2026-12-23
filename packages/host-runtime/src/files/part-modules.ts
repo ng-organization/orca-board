@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,6 +20,15 @@ export interface LoadedPartModule {
 
 function isPartFileName(name: string): boolean {
   return name.endsWith(PART_FILE_SUFFIX) && !TEST_OR_FIXTURE_FILE_NAME.test(name);
+}
+
+/** Names of the `*.part.ts` files directly inside `dir`, sorted. A missing `dir` counts as empty. */
+export function listPartFileNames(dir: string): readonly string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && isPartFileName(entry.name))
+    .map((entry) => entry.name)
+    .sort();
 }
 
 async function findPartFiles(rootDir: string, relativeDir: string): Promise<string[]> {
