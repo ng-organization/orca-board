@@ -128,12 +128,21 @@ export class HandStartedClaude {
 
   /** 等后台知道了眼下这次停下的时间（herdr-core 的状态是推过来的，晚一点点到）；只看 AI 列表，不拉题。 */
   async stopNoticed(board: ObservedBoard): Promise<void> {
+    await this.statusNoticed(board, "waiting");
+  }
+
+  /** 等后台知道了它去干活、不再等人。后台一次只读一个屏幕：还没知道就拉题，会接着去读它，排在被卡住的那次后面。 */
+  async workNoticed(board: ObservedBoard): Promise<void> {
+    await this.statusNoticed(board, "working");
+  }
+
+  private async statusNoticed(board: ObservedBoard, status: "waiting" | "working"): Promise<void> {
     const since = new Date(this.stopMs).toISOString();
     await vi.waitFor(async () => {
       const reply = await deviceApi(board.server, "GET", "/agents", { token: board.boardToken });
       const { projects } = parseJson(reply.text, z.object({ projects: z.array(z.object({ agents: z.array(z.object({ id: z.string(), status: z.string(), statusSince: z.string() })) })) }));
       const row = projects.flatMap(({ agents }) => agents).find(({ id }) => id === this.agentId);
-      if (row?.status !== "waiting" || row.statusSince !== since) throw new Error(`the backend has not noticed the new stop yet: ${JSON.stringify(row)}`);
+      if (row?.status !== status || row.statusSince !== since) throw new Error(`the backend has not noticed that this AI is ${status}: ${JSON.stringify(row)}`);
     }, { timeout: 3_000, interval: 20 });
   }
 

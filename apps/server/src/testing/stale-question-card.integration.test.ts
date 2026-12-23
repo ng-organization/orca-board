@@ -33,6 +33,7 @@ describe("第 1 条：题已经换了", () => {
     await withObservedBoard([ai.spec], "", async (board) => {
       const old = await pullUntil(board, ai.agentId, asks("pnpm run build"));
       ai.moveOn(board, DEPLOY);
+      await ai.stopNoticed(board);
       const fresh = await pullUntil(board, ai.agentId, asks("pnpm run deploy"));
       expect(await submit(board, ai, old, answer), "旧卡").toEqual(REFUSED);
       expect(await submit(board, ai, fresh, ALLOW), "新卡").toMatchObject({ accepted: true, taken: YES });
@@ -59,6 +60,7 @@ describe("第 3 条：同一条命令先后问了两次，第一张卡答不到�
     await withObservedBoard([ai.spec], "", async (board) => {
       const first = await pullUntil(board, ai.agentId);
       ai.moveOn(board, DEPLOY_AGAIN, { silent });
+      await ai.stopNoticed(board);
       if (pulledAgain) await pullUntil(board, ai.agentId, (card) => silent || card["askedAt"] !== first["askedAt"]);
       expect(await submit(board, ai, first, ALLOW), "第一次的卡").toEqual(REFUSED);
       expect(await submit(board, ai, await pullUntil(board, ai.agentId), ALLOW), "第二次的卡").toMatchObject({ accepted: true, taken: YES });
@@ -110,6 +112,8 @@ describe("第 6 条：两次读全部的题赶在一起", () => {
       await vi.waitFor(() => { if (!held.waiting()) throw new Error("the early pull has not reached the slow AI yet"); }, { timeout: 3_000, interval: 20 });
       ai.moveOn(board, DEPLOY);
       slow.backToWork(board);
+      await ai.stopNoticed(board);
+      await slow.workNoticed(board);
       const fresh = await pullUntil(board, ai.agentId, asks("pnpm run deploy"));
       held.release();
       expect((await early)?.approval?.command, "前提：先开始的那次读到的是旧题").toBe("pnpm run build");
@@ -155,6 +159,7 @@ describe("第 5 条：选择题", () => {
     await withObservedBoard([ai.spec], "", async (board) => {
       const old = await pullUntil(board, ai.agentId, about("清理缓存"));
       ai.moveOn(board, PUBLISH);
+      await ai.stopNoticed(board);
       const fresh = await pullUntil(board, ai.agentId, about("发布上线"));
       expect(await submit(board, ai, old, PICK_GO), "旧卡").toEqual(REFUSED);
       expect(await submit(board, ai, fresh, PICK_GO), "新卡").toMatchObject({ accepted: true, taken: GO_TAKEN });
@@ -196,6 +201,7 @@ describe("第 5 条：选择题，一模一样的问了两次", () => {
     await withObservedBoard([ai.spec], "", async (board) => {
       const old = await pullUntil(board, ai.agentId);
       ai.moveOn(board, CLEAN_AGAIN, { silent });
+      await ai.stopNoticed(board);
       if (pulledAgain) await pullCard(board, ai.agentId);
       expect(await submit(board, ai, old, PICK_GO)).toEqual(REFUSED);
     });
@@ -208,6 +214,7 @@ describe("第 5 条：自由回答", () => {
     await withObservedBoard([ai.spec], "", async (board) => {
       const old = await pullUntil(board, ai.agentId, about("清理缓存"));
       ai.moveOn(board, PUBLISH);
+      await ai.stopNoticed(board);
       const fresh = await pullUntil(board, ai.agentId, about("发布上线"));
       expect(await submit(board, ai, old, TYPED), "旧卡").toEqual(REFUSED);
       expect(await submit(board, ai, fresh, TYPED), "新卡").toEqual(REFUSED);
