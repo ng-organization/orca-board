@@ -15,7 +15,7 @@ import { createHerdrProcessScope, type HerdrProcessScope } from "./herdr-process
 import { HerdrFramedClient } from "./herdr-framed-client.ts";
 import { HerdrEventDispatcher, HerdrReconnectWatchdog } from "./herdr-notifications.ts";
 import { HerdrRemoteExecPool } from "./herdr-remote-exec-pool.ts";
-import { buildConnectedSnapshot, fetchLocalCoreInfo } from "./herdr-sync.ts";
+import { buildConnectedSnapshot, connectFailureReason, fetchLocalCoreInfo } from "./herdr-sync.ts";
 import {
   HerdrListResultSchema, HerdrMachineListResultSchema, HerdrSubscribeResultSchema,
   type HerdrAttachObserveParams, type HerdrAttachParams, type HerdrAttachSession,
@@ -215,7 +215,7 @@ class HerdrClientImpl implements HerdrClientPort {
     this.watchdog.scheduleReconnect(reason, () => {
       if (this.isStale(gen)) return;
       this.connectAndSync(gen).catch((err: unknown) => {
-        this.options.logger.warn("herdr_reconnect_failed", { error: err });
+        this.options.logger.warn("herdr_reconnect_failed", { reason: connectFailureReason(err, this.scope.isClosed()) });
         if (!this.isStale(gen)) this.scheduleReconnect("connect_failed");
       });
     });
@@ -230,7 +230,7 @@ class HerdrClientImpl implements HerdrClientPort {
     try {
       await this.connectAndSync(gen);
     } catch (err: unknown) {
-      this.options.logger.warn("herdr_initial_connect_failed", { error: err });
+      this.options.logger.warn("herdr_initial_connect_failed", { reason: connectFailureReason(err, this.scope.isClosed()) });
       if (!this.isStale(gen)) this.scheduleReconnect("initial_connect_failed");
     }
   }

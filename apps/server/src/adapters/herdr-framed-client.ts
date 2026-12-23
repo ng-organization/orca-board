@@ -1,5 +1,6 @@
 import { parseJson } from "@orca-board/contract";
 import type { z } from "zod";
+import { failureCode } from "./failure-code.ts";
 import { HerdrFramedChannelRouter } from "./herdr-framed-channels.ts";
 import {
   FramedAttachResultSchema,
@@ -43,7 +44,7 @@ export interface FramedTransportHandle {
 
 interface FramedTransportCallbacks {
   readonly onStdout: (chunk: Buffer) => void;
-  readonly onStderr: (text: string) => void;
+  readonly onStderr: (bytes: number) => void;
   readonly onDisconnect: (reason: string) => void;
 }
 
@@ -68,6 +69,7 @@ export class HerdrFramedClient {
   private transportClosePromise: Promise<void> | null = null;
   private nextId = 1;
   private closed = false;
+  private disconnectReason: string | null = null;
   private closeNotified = false;
 
   constructor(options: HerdrFramedClientOptions) {
@@ -77,7 +79,7 @@ export class HerdrFramedClient {
       this.helloReject = reject;
     });
     this.helloPromise.catch((err: unknown) => {
-      this.options.logger.debug("herdr_framed_hello_failed", { error: err });
+      this.options.logger.debug("herdr_framed_hello_failed", { reason: failureCode(err), disconnect: this.disconnectReason });
     });
     this.parser = new HerdrFramedParser({
       onHelloLine: (line) => { this.handleHelloLine(line); },
@@ -86,7 +88,7 @@ export class HerdrFramedClient {
     });
     this.transport = options.openTransport({
       onStdout: (chunk) => { this.parser.push(chunk); },
-      onStderr: (text) => { this.options.logger.debug("herdr_framed_stderr", { text }); },
+      onStderr: (bytes) => { this.options.logger.debug("herdr_framed_stderr", { bytes }); },
       onDisconnect: (reason) => { this.handleDisconnect(reason); },
     });
     this.helloTimer = setTimeout(() => {
@@ -109,7 +111,7 @@ export class HerdrFramedClient {
 
   private triggerTransportClose(): void {
     this.transportClosePromise ??= this.transport.close().catch((err: unknown) => {
-      this.options.logger.debug("herdr_framed_transport_close_failed", { error: err });
+      this.options.logger.debug("herdr_framed_transport_close_failed", { reason: failureCode(err) });
     });
   }
 
@@ -170,13 +172,14 @@ export class HerdrFramedClient {
       }
       entry.resolve(msg.result);
     } catch (err: unknown) {
-      this.options.logger.warn("herdr_framed_control_parse_failed", { error: err });
+      this.options.logger.warn("herdr_framed_control_parse_failed", { reason: failureCode(err) });
     }
   }
 
   private handleDisconnect(reason: string): void {
     if (this.closed) return;
     this.closed = true;
+    this.disconnectReason = reason;
     this.settleHello(new Error(`herdr framed connection closed before hello: ${reason}`));
     for (const [id, entry] of this.pending.entries()) {
       clearTimeout(entry.timer);

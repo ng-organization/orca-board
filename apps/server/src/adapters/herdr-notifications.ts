@@ -1,3 +1,4 @@
+import { failureCode } from "./failure-code.ts";
 import type { HerdrNotification } from "./herdr-rpc-protocol.ts";
 import {
   HerdrEventNotificationParamsSchema,
@@ -22,7 +23,7 @@ export type BufferedSyncItem =
 type ParsedHerdrNotification =
   | { readonly kind: "heartbeat" }
   | { readonly kind: "ignore" }
-  | { readonly kind: "invalid"; readonly logEvent: string; readonly error: string }
+  | { readonly kind: "invalid"; readonly logEvent: string; readonly reason: string }
   | BufferedSyncItem;
 
 function parseHerdrNotification(
@@ -38,7 +39,7 @@ function parseHerdrNotification(
       return {
         kind: "invalid",
         logEvent: "herdr_missed_invalid",
-        error: parsed.error.message,
+        reason: failureCode(parsed.error),
       };
     }
     return {
@@ -53,7 +54,7 @@ function parseHerdrNotification(
     return {
       kind: "invalid",
       logEvent: "herdr_event_invalid",
-      error: parsed.error.message,
+      reason: failureCode(parsed.error),
     };
   }
   return {
@@ -124,14 +125,14 @@ export class HerdrEventDispatcher {
       }
     });
     this.dispatchTail = next.catch((err: unknown) => {
-      this.deps.logger.error("herdr_dispatch_failed", { label, error: err });
+      this.deps.logger.error("herdr_dispatch_failed", { label, reason: failureCode(err) });
     });
     return this.dispatchTail;
   }
 
   private schedule(gen: number, label: string, work: () => Promise<void> | void): void {
     this.enqueue(gen, label, work).catch((err: unknown) => {
-      this.deps.logger.error("herdr_dispatch_unhandled", { label, error: err });
+      this.deps.logger.error("herdr_dispatch_unhandled", { label, reason: failureCode(err) });
     });
   }
 
@@ -155,7 +156,7 @@ export class HerdrEventDispatcher {
     try {
       machines = await this.deps.listMachines();
     } catch (err: unknown) {
-      this.deps.logger.warn("herdr_missed_machine_list_failed", { error: err });
+      this.deps.logger.warn("herdr_missed_machine_list_failed", { reason: failureCode(err) });
     }
     if (this.deps.isStale(gen) || this.isStaleSeq(seq)) return;
     await this.deps.getHandlers()?.onSnapshot({
@@ -184,7 +185,7 @@ export class HerdrEventDispatcher {
     const parsed = parseHerdrNotification(notification);
     if (parsed.kind === "heartbeat" || parsed.kind === "ignore") return;
     if (parsed.kind === "invalid") {
-      this.deps.logger.warn(parsed.logEvent, { error: parsed.error });
+      this.deps.logger.warn(parsed.logEvent, { reason: parsed.reason });
       return;
     }
     if (this.syncingInitial) {
