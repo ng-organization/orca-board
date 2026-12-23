@@ -15,7 +15,10 @@ const NOTHING = { terminals: [], sideEffects: [], slots: [] };
 const slot = (role: string) => ({ slotScopes: [`resource:${REMOTE}:${role}`] });
 const WORKER = { role: "worker", machine: REMOTE, name: "wk", prompt: "Implement step 1.", ...slot("worker") };
 const REVIEWER = { role: "reviewer", machine: REMOTE, name: "rv", ...slot("reviewer") };
-const REVIEWER_ON_GOOGLE = '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-helium-low"\nmin_model_tier = "light"\n';
+// 去掉默认备选：这里看的是主配置不行就拒派，留着会自动换到下一条
+const WORKER_ALONE = '[roles.worker.fallbacks.sonnet_agy]\nremove = true\n[roles.worker.fallbacks.sonnet_claude_code]\nremove = true\n';
+const REVIEWER_ALONE = '[roles.reviewer.fallbacks.sonnet_claude_code]\nremove = true\n[roles.reviewer.fallbacks.carbon_gemini_app]\nremove = true\n[roles.reviewer.fallbacks.neon_agy]\nremove = true\n';
+const REVIEWER_ON_GOOGLE = `${REVIEWER_ALONE}[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-helium-low"\nmin_model_tier = "light"\n`;
 const NO_ROLE_RULE = "must_differ_vendor_from = []\n";
 
 const DeviceCheckSchema = z.looseObject({
@@ -72,7 +75,7 @@ it.each([
 
 it.each([
   {
-    name: "角色的模型不在目标设备的列表里", toml: '[roles.worker]\nmodel = "gemini-helium-ultra"\n', body: WORKER,
+    name: "角色的模型不在目标设备的列表里", toml: `${WORKER_ALONE}[roles.worker]\nmodel = "gemini-helium-ultra"\n`, body: WORKER,
     reasons: [/gemini-helium-ultra/u], modelLists: { m1: 0, box2: 1 },
   },
   {
@@ -114,6 +117,7 @@ async function reviewAfterWorker(options: { readonly toml: string; readonly role
 }
 
 const ALL_ON_GOOGLE = [
+  WORKER_ALONE,
   '[roles.liaison]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\n', '[roles.verifier]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\n', REVIEWER_ON_GOOGLE,
 ].join("\n");
 const AT_REVIEW_NODE = { workflowNode: "review" };
@@ -138,10 +142,10 @@ it.each([
 });
 
 it.each([
-  { name: "干活的是 worker", role: "worker", reviewer: "" },
-  { name: "干活的是 worker_complex", role: "worker_complex", reviewer: "" },
-  { name: "审查跑在 claude_code 上，另外去问目标设备的 agy 装了哪几家", role: "worker", reviewer: 'ai_program = "claude_code"\nmodel = "claude-opus-5-5"\n' },
-])("审查节点上用另一家的模型就放行，不算降级：$name", async ({ role, reviewer }) => {
+  { name: "干活的是 worker", role: "worker", reviewer: "", listings: 2 },
+  { name: "干活的是 worker_complex", role: "worker_complex", reviewer: "", listings: 2 },
+  { name: "审查跑在 claude_code 上，跟干活的不撞，不再去问 agy 装了哪几家", role: "worker", reviewer: 'ai_program = "claude_code"\nmodel = "claude-opus-5-5"\n', listings: 1 },
+])("审查节点上用另一家的模型就放行，不算降级：$name", async ({ role, reviewer, listings }) => {
   const { env, review } = await reviewAfterWorker({ toml: `[roles.reviewer]\n${reviewer}${NO_ROLE_RULE}`, role, body: AT_REVIEW_NODE });
   expect(review.status, review.text).toBe(200);
   expect(parseJson(review.text, SpawnedSchema).degradedToSameVendor).toBe(false);
@@ -149,7 +153,7 @@ it.each([
   expect((await env.leftovers()).slots, "起成的两个各占一个名额").toHaveLength(2);
   const listedOn = (machine: string) => env.wiring.spawn.devices.execsWith(machine, "agy", "models").map((exec) => exec.argv);
   const listing = ["agy", "models", "--plain"];
-  expect({ m1: listedOn("m1"), box2: listedOn(REMOTE) }, "派干活的、派审查各问一次，都问目标设备").toEqual({ m1: [], box2: [listing, listing] });
+  expect({ m1: listedOn("m1"), box2: listedOn(REMOTE) }, "派干活的问一次；审查自己也跑在 agy 上才再问一次；都问目标设备").toEqual({ m1: [], box2: Array.from({ length: listings }, () => listing) });
 });
 
 it("只装了一家、模型不同：放行，返回里标降级并带告警，花名册或终端标签里也标出来", async () => {

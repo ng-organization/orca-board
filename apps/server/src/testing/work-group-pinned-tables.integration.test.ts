@@ -18,7 +18,8 @@ async function groupsAcrossTableChange(before: string, after: string) {
   return { env, groupA, groupB: await env.startGroup(), versions: { a: old.configVersion, b: env.configVersion } };
 }
 
-const REVIEWER_ON_GOOGLE = '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\nmust_differ_vendor_from = []\n';
+// 去掉默认备选：这里看的是主配置不行就拒派，留着会自动换到下一条
+const REVIEWER_ON_GOOGLE = '[roles.reviewer.fallbacks.sonnet_claude_code]\nremove = true\n[roles.reviewer.fallbacks.carbon_gemini_app]\nremove = true\n[roles.reviewer.fallbacks.neon_agy]\nremove = true\n[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\nmust_differ_vendor_from = []\n';
 const lockedVersion = async (env: MemorySpawn, groupId: string) =>
   parseJson((await env.send("GET", `/work-groups/${groupId}`)).text, z.looseObject({ workGroup: z.looseObject({ configVersion: z.string() }) })).workGroup.configVersion;
 const worker = (name: string) => ({ role: "worker", machine: REMOTE, name });
