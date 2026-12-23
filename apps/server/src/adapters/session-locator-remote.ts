@@ -267,6 +267,7 @@ export async function locateRemoteSession(params: {
       res = await params.herdrClient.execOnMachine({
         machineName,
         machineCode: target.machineCode,
+        channel: "conversation",
         argv: [
           "python3", "-c", REMOTE_LOCATE_PY, target.provider,
           String(target.rootPid ?? 0), String(target.foregroundPid ?? 0), target.cwd,

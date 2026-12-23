@@ -116,6 +116,12 @@ function parseAnswers(stdout: string, expected: number): readonly TailBatchAnswe
   return answers;
 }
 
+/** True when the read failed because the machine took too long, not because of what it answered. */
+export function isRemoteReadTimeout(err: unknown): boolean {
+  if (err instanceof RemoteMachineExecError) return err.timedOut;
+  return err instanceof Error && err.message.startsWith("herdr RPC timeout");
+}
+
 /**
  * Checks many files on one machine with a single remote command and brings back the tail
  * of only those that changed. Answers line up with `requests`.
@@ -129,12 +135,13 @@ export async function readRemoteFileTails(params: {
   readonly maxTailBytes: number;
   readonly requests: readonly TailBatchRequest[];
 }): Promise<readonly TailBatchAnswer[]> {
-  // The stdin format is line based; a path with a line break cannot be asked for.
-  const askable = params.requests.filter((request) => !request.filePath.includes("\n"));
+  // The stdin format is line based and no file system takes a NUL: such a path counts as unread.
+  const askable = params.requests.filter(({ filePath }) => !filePath.includes("\n") && !filePath.includes("\0"));
   const result = await params.queue.run(params.machineCode, () =>
     params.herdrClient.execOnMachine({
       machineName: params.machineName,
       machineCode: params.machineCode,
+      channel: "conversation",
       argv: ["sh", "-c", BATCH_SHELL_DRIVER, "_", BATCH_PY, String(params.maxTailBytes), String(BATCH_MAX_TAIL_BYTES)],
       inputBase64: encodeRequests(askable),
       timeoutSeconds: Math.min(params.timeoutSeconds, BATCH_MAX_TIMEOUT_SECONDS),

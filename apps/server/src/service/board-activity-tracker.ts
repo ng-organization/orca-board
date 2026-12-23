@@ -1,5 +1,4 @@
 import type {
-  AgentAnomaly,
   AgentId,
   AgentSummary,
   OrcaSlotsDoc,
@@ -126,9 +125,15 @@ export class BoardActivityTracker {
     return this.awaitingFirstRead.has(agentId);
   }
 
-  /** Holds back "stalled" until the first read settles; other anomalies pass through. */
-  withholdUnreadStall(agentId: AgentId, anomaly: AgentAnomaly | null): AgentAnomaly | null {
-    return anomaly?.kind === "stalled" && this.isAwaitingFirstRead(agentId) ? null : anomaly;
+  /**
+   * Until the first read settles, leaves out the last activity time and "stalled". The page
+   * judges "stalled" from that time by itself, and an old status time is no proof of silence.
+   */
+  withholdUnread(agent: AgentSummary): AgentSummary {
+    if (!this.isAwaitingFirstRead(agent.id)) return agent;
+    const shown = { ...agent, anomaly: agent.anomaly?.kind === "stalled" ? null : agent.anomaly };
+    delete shown.lastActivityAt;
+    return shown;
   }
 
   record(params: {

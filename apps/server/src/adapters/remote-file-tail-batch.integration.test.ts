@@ -85,3 +85,9 @@ it("输出被截断、命令失败：整批算没读到，不拿半截当真", a
   await expect(ask(path, requests, 4, (r) => ({ ...r, stdout: r.stdout.subarray(0, -4) }))).rejects.toBeInstanceOf(RemoteMachineExecError);
   await expect(ask(path, requests, 4, (r) => ({ ...r, code: 1 }))).rejects.toBeInstanceOf(RemoteMachineExecError);
 });
+
+it.each([{ what: "换行", bad: "a\nb.jsonl" }, { what: "空字符", bad: "a\0b.jsonl" }])("三个文件，中间那个路径带$what：只有它算没读到，另两个各归各", async ({ bad }) => {
+  const requests = [first(file("a.jsonl", "aa")), first(join(dir, bad)), first(file("c.jsonl", "ccc"))];
+  const answers = await ask(process.env["PATH"], requests, 4);
+  expect(kindsAndTails(answers)).toEqual([[2, AT_S * 1_000, "aa"], "failed", [3, AT_S * 1_000, "ccc"]]);
+});

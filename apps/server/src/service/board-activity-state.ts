@@ -255,6 +255,6 @@ export function decorateAgentsWithActivityAndAnomaly(params: {
       agent, terminal, waitingOn, lastActivityAt,
       stallMinutes: params.stallMinutes, nowMs: params.nowMs, isActiveGroupMember, holdsGeminiSlot,
     });
-    return { ...agent, lastActivityAt, waitingOn, anomaly: params.activityTracker.withholdUnreadStall(agent.id, anomaly) };
+    return params.activityTracker.withholdUnread({ ...agent, lastActivityAt, waitingOn, anomaly });
   });
 }

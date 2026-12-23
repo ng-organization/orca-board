@@ -50,10 +50,14 @@ export interface ConversationActivityReading {
   readonly lastActivityAt: string | null;
 }
 
-export type ConversationSessionLookup =
+export type ConversationSessionLookup = (
   | { readonly kind: "found"; readonly session: LocatedSession }
   | { readonly kind: "none" }
-  | { readonly kind: "failed" };
+  | { readonly kind: "failed" }
+) & {
+  /** The machine could not be reached or did not answer in time. */
+  readonly unanswered: boolean;
+};
 
 export interface RemoteActivityItem {
   readonly target: ConversationActivityTarget;
@@ -105,8 +109,8 @@ function findCurrentStoredSession(store: StoragePort, agentId: AgentId): StoredC
   return sessions.find((s) => s.isCurrent) ?? sessions.at(-1);
 }
 
-function toLookup(session: LocatedSession | null, otherwise: "none" | "failed"): ConversationSessionLookup {
-  return session === null ? { kind: otherwise } : { kind: "found", session };
+function toLookup(session: LocatedSession | null, otherwise: "none" | "failed", unanswered = false): ConversationSessionLookup {
+  return session === null ? { kind: otherwise, unanswered } : { kind: "found", session, unanswered };
 }
 
 function toLocateTarget({ provider, terminal, machineInfo }: ConversationActivityTarget): SessionLocateTarget {
@@ -190,9 +194,11 @@ export class BoardConversationActivityProbe {
     const isLocal = machineCode === LOCAL_MACHINE_CODE;
     if (this.locateCache === null || (!isLocal && !machineConnected)) return toLookup(stored, "none");
     const located = await this.locateCache.locate(target.agentId, toLocateTarget(target), isLocal ? "recheck" : "read");
-    if (located.kind === "located") return { kind: "found", session: located.session };
-    if (located.kind === "temporarily_unavailable") return toLookup(stored, "failed");
-    return { kind: located.kind === "unreachable" ? "failed" : "none" };
+    if (located.kind === "located") return toLookup(located.session, "none");
+    if (located.kind === "temporarily_unavailable") {
+      return toLookup(stored, "failed", located.reason === "remote_exec_timeout");
+    }
+    return located.kind === "unreachable" ? toLookup(null, "failed", true) : toLookup(null, "none");
   }
 
   /** What the store alone says, for a machine that cannot be reached. */
@@ -260,11 +266,6 @@ export class BoardConversationActivityProbe {
       });
       return { ...this.readStored(target, now()), kind: "failed" };
     }
-  }
-
-  async probe(input: ConversationActivityTarget & { readonly nowMs: number }): Promise<string | null> {
-    if (input.terminal.state !== "live" || !this.canRead(input)) return null;
-    return (await this.readLocal(input, () => input.nowMs)).lastActivityAt;
   }
 
   /** Reads every given agent of one remote machine with a single remote command. */

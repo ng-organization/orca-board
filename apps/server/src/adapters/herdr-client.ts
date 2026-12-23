@@ -208,6 +208,7 @@ class HerdrClientImpl implements HerdrClientPort {
   private scheduleReconnect(reason: string): void {
     if (this.scope.isClosed()) return;
     this.dispatcher.reset();
+    this.remoteExecPool.closeConversationConnections();
     this.setConnected(false);
     this.generation += 1;
     const gen = this.generation;

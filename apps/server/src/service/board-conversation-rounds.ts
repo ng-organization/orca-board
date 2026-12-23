@@ -1,6 +1,7 @@
 import { LOCAL_MACHINE_CODE, type AgentId, type MachineCode } from "@orca-board/contract";
 import type { LocatedSession } from "../adapters/conversation-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import { isRemoteReadTimeout } from "../adapters/remote-file-tail-batch.ts";
 import { emitLiveDiff, snapshotBoardLiveFields, type BoardActivityEventState } from "./board-activity-events.ts";
 import type { BoardActivityTracker } from "./board-activity-tracker.ts";
 import {
@@ -21,6 +22,8 @@ type RoundBoardState = BoardActivityEventState & { readonly machines: MachineReg
 interface AgentReads {
   lastActivityAt: string | null;
   failedInARow: number;
+  /** Which lookup this was, counting up; 0 when never looked up. */
+  lookedUpAs: number;
   /** From the store, used while the remote lookup is temporarily unavailable. */
   fallbackSession: LocatedSession | null;
 }
@@ -46,6 +49,7 @@ export class BoardConversationRounds {
   private readonly logger: ServerLogger;
   private readonly readsByAgent = new Map<AgentId, AgentReads>();
   private readonly busyLanes = new Set<string>();
+  private lookupCount = 0;
   private stopped = false;
 
   constructor(options: BoardConversationActivityProbeOptions, tracker: BoardActivityTracker) {
@@ -56,7 +60,10 @@ export class BoardConversationRounds {
 
   /** What the last read found, at once; an agent never read before starts waiting for one. */
   probe(target: ConversationActivityTarget): string | null {
-    return this.readsOf(target).lastActivityAt;
+    const { lastActivityAt } = this.readsOf(target);
+    // The terminal may have switched to a program without readable conversations.
+    if (!this.files.canRead(target)) this.tracker.settleFirstRead(target.agentId);
+    return lastActivityAt;
   }
 
   delete(agentId: AgentId): void {
@@ -91,7 +98,7 @@ export class BoardConversationRounds {
   private readsOf(target: ConversationActivityTarget): AgentReads {
     const existing = this.readsByAgent.get(target.agentId);
     if (existing !== undefined) return existing;
-    const created: AgentReads = { lastActivityAt: null, failedInARow: 0, fallbackSession: null };
+    const created: AgentReads = { lastActivityAt: null, failedInARow: 0, lookedUpAs: 0, fallbackSession: null };
     this.readsByAgent.set(target.agentId, created);
     if (this.files.canRead(target)) this.tracker.awaitFirstRead(target.agentId);
     return created;
@@ -162,10 +169,22 @@ export class BoardConversationRounds {
     });
   }
 
+  /**
+   * Agents looked up longest ago go first. A machine that does not answer ends the pass for
+   * everyone: asking on would only wait for one time-out after another.
+   */
   private async locateRemote(state: RoundBoardState, items: readonly RoundItem[]): Promise<void> {
-    for (const item of items) {
+    const queue = [...items].sort((a, b) => a.reads.lookedUpAs - b.reads.lookedUpAs);
+    for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
       if (!this.isCurrent(item)) continue;
+      this.lookupCount += 1;
+      item.reads.lookedUpAs = this.lookupCount;
       const lookup = await this.files.lookupSession(item.target);
+      if (lookup.unanswered) {
+        const missed = [item, ...queue];
+        this.applyReadings(state, missed, missed.map(() => ({ kind: "failed", lastActivityAt: null })));
+        return;
+      }
       item.reads.fallbackSession = lookup.kind === "found" ? lookup.session : null;
       if (lookup.kind === "found") continue;
       this.applyReadings(state, [item], [{ kind: lookup.kind === "none" ? "read" : "failed", lastActivityAt: null }]);
@@ -181,6 +200,7 @@ export class BoardConversationRounds {
     } catch (err: unknown) {
       this.logger.debug("board_conversation_batch_failed", {
         machineCode: machine.machineCode, files: items.length, reason: describeReadFailure(err),
+        timedOut: isRemoteReadTimeout(err),
       });
       const nowMs = state.now().getTime();
       readings = items.map(({ target }) => ({ ...this.files.readStored(target, nowMs), kind: "failed" }));
