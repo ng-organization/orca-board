@@ -25,14 +25,14 @@ export interface AskpassSandboxOptions {
   readonly env?: Readonly<Record<string, string>>;
 }
 
-export interface CommandRun {
+interface CommandRun {
   readonly code: number | null;
   readonly stdout: string;
   readonly stderr: string;
   readonly outcomes: readonly CommandOutcome[];
 }
 
-export interface RunningCommand {
+interface RunningCommand {
   readonly kill: (signal: NodeJS.Signals) => void;
   readonly done: Promise<CommandRun>;
 }

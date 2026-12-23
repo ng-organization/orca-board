@@ -20,7 +20,7 @@ export const ASKPASS_PROCESS_PATH = fileURLToPath(import.meta.url);
 const TOOL_NAMES = ["sudo", "ssh-add", "ssh-keygen"] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
-export const ProcessConfigSchema = z.strictObject({
+const ProcessConfigSchema = z.strictObject({
   sandboxDir: z.string().min(1),
   recordPath: z.string(),
   resultPath: z.string(),
