@@ -32,7 +32,7 @@ function mountDraft(store: ComposerDraftStore) {
     { wrapper },
   );
   return {
-    view, requests,
+    view, requests, queryClient,
     addImage: () => {
       const file = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
       act(() => { view.result.current.uploadQueue.enqueueFiles([file], AGENT_ID, "idle"); });
@@ -55,19 +55,33 @@ it("an upload that finishes after the page is gone still lands in that agent's d
 
 it("sign-out drops drafts, and an upload finishing afterwards writes nothing back", async () => {
   const store = new ComposerDraftStore();
-  const { signal } = store;
+  const signal = store.signalOf(AGENT_ID);
   const draft = mountDraft(store);
   draft.addImage();
   await waitFor(() => { expect(draft.requests).toHaveLength(1); });
-  expect(store.hasUnsent()).toBe(true);
+  expect(store.hasUnsent(() => true)).toBe(true);
 
   act(() => { store.clearAll(); });
   expect(signal.aborted).toBe(true);
-  expect(store.signal.aborted).toBe(false);
+  expect(store.signalOf(AGENT_ID).aborted).toBe(false);
   draft.finishUpload();
-  await new Promise((resolve) => { setTimeout(resolve, 0); });
+  await waitFor(() => { expect(draft.queryClient.isMutating()).toBe(0); });
   expect(store.getSnapshot().size).toBe(0);
-  expect(store.hasUnsent()).toBe(false);
+  expect(store.hasUnsent(() => true)).toBe(false);
+});
+
+it("when the agent leaves, the text stays and the image goes, even if its upload finishes later", async () => {
+  const store = new ComposerDraftStore();
+  const draft = mountDraft(store);
+  draft.addImage();
+  await waitFor(() => { expect(draft.requests).toHaveLength(1); });
+  act(() => { draft.view.result.current.setText("keep me"); draft.view.result.current.setSubmitting(true); });
+
+  act(() => { store.agentLeft(AGENT_ID); });
+  draft.finishUpload();
+  await waitFor(() => { expect(draft.queryClient.isMutating()).toBe(0); });
+  expect(store.read(AGENT_ID)).toMatchObject({ text: "keep me", images: [], submitting: false });
+  expect(store.hasUnsent(() => false)).toBe(false);
 });
 
 it("never reuses an image id, not even after sign-out", () => {

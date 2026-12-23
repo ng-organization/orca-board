@@ -283,6 +283,7 @@ export function useConversation(params: UseConversationParams): UseConversationR
   }, []);
 
   const sessionState = useSessionsDrawer(agentId, apiBundle, handleApiError);
+  useEffect(() => outbound.openPage(agentId), [agentId, outbound]);
   useConversationLifecycle({
     agentId, viewingSessionId: sessionState.viewingSessionId, apiBundle,
     adapter: conversationStreamAdapter, store, conversationCache, outbound, authRef,

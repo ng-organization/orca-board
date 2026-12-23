@@ -26,16 +26,23 @@ export function withComposerError(
  * Memory only.
  */
 export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, ComposerDraftState>> {
-  private signedIn = new AbortController();
+  private readonly lifetimes = new Map<string, AbortController>();
   private lastImageSeq = 0;
 
   constructor() {
     super(new Map());
   }
 
-  /** Aborted on sign-out. Async work captures it when it starts and must not write back once aborted. */
-  get signal(): AbortSignal {
-    return this.signedIn.signal;
+  /**
+   * Aborted when this draft's agent leaves, or on sign-out. Async work captures it when it starts
+   * and must not write back once aborted.
+   */
+  signalOf(key: string): AbortSignal {
+    const existing = this.lifetimes.get(key);
+    if (existing !== undefined) return existing.signal;
+    const created = new AbortController();
+    this.lifetimes.set(key, created);
+    return created.signal;
   }
 
   read(key: string): ComposerDraftState {
@@ -52,13 +59,21 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
     return `img-${String(this.lastImageSeq)}`;
   }
 
-  hasUnsent(): boolean {
-    return [...this.snapshot.values()].some((draft) => draft.text.trim().length > 0 || draft.images.length > 0);
+  /** Drafts whose key is not counted (their agent left, so nobody can see or clear them) are skipped. */
+  hasUnsent(isCounted: (key: string) => boolean): boolean {
+    return [...this.snapshot].some(([key, draft]) => isCounted(key) && (draft.text.trim().length > 0 || draft.images.length > 0));
+  }
+
+  /** The text stays for the next agent in that terminal; the server already deleted the images. */
+  agentLeft(key: string): void {
+    this.lifetimes.get(key)?.abort();
+    this.lifetimes.delete(key);
+    if (this.snapshot.has(key)) this.update(key, ({ text }) => ({ ...EMPTY_COMPOSER_DRAFT, text }));
   }
 
   clearAll(): void {
-    this.signedIn.abort();
-    this.signedIn = new AbortController();
+    for (const lifetime of this.lifetimes.values()) lifetime.abort();
+    this.lifetimes.clear();
     this.setSnapshot(new Map());
   }
 }

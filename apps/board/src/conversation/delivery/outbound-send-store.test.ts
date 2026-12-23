@@ -71,3 +71,37 @@ it("sign-out stops every agent's retries and forgets the messages", async () => 
   await vi.advanceTimersByTimeAsync(20_000);
   expect(calls).toHaveLength(2);
 });
+
+it("when the agent leaves, its messages stop retrying, stay to copy while the page is open, and go when it closes", async () => {
+  const outbound = new OutboundSendStore(() => null);
+  const { link, calls } = makeLink(503, "TERMINAL_NOT_READY");
+  const view = createConversationStore();
+  const closePage = outbound.openPage(CODER);
+  outbound.attachView(CODER, view);
+  outbound.enqueue(message(CODER, "msg:outbound0000005"), link);
+  outbound.enqueue(message(HELPER, "msg:outbound0000006"), link);
+
+  outbound.agentLeft(CODER);
+  outbound.agentLeft(HELPER);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(calls).toEqual([]);
+  expect(view.getSnapshot().retryingMessages).toMatchObject([{ status: "failed", failureCode: "AGENT_NOT_FOUND" }]);
+  expect(outbound.hasUnsent()).toBe(true);
+
+  closePage();
+  expect(outbound.hasUnsent()).toBe(false);
+});
+
+it("the next agent under the same id starts with nothing from the one that left", () => {
+  const outbound = new OutboundSendStore(() => null);
+  const { link } = makeLink(503, "TERMINAL_NOT_READY");
+  const view = createConversationStore();
+  outbound.openPage(CODER);
+  outbound.attachView(CODER, view);
+  outbound.enqueue(message(CODER, "msg:outbound0000007"), link);
+  outbound.agentLeft(CODER);
+  outbound.agentAppeared(CODER);
+  expect(view.getSnapshot().retryingMessages).toEqual([]);
+  expect(outbound.hasUnsent()).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+});

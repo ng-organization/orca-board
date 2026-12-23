@@ -79,6 +79,8 @@ export class OutboundSendStore {
   private readonly readAgent: (agentId: AgentId) => AgentSummary | null;
   private readonly outboxes = new Map<AgentId, AgentOutbox>();
   private readonly controllers = new Map<AgentId, OutboundSendRetryController>();
+  private readonly leftAgents = new Set<AgentId>();
+  private openAgentId: AgentId | null = null;
 
   constructor(readAgent: (agentId: AgentId) => AgentSummary | null) {
     this.readAgent = readAgent;
@@ -87,6 +89,34 @@ export class OutboundSendStore {
   /** Shows this agent's undelivered messages in the open view; call after every reset of that view's store. */
   attachView(agentId: AgentId, view: ConversationStore): () => void {
     return this.outboxOf(agentId).attachView(view);
+  }
+
+  /** The conversation page of this agent is open, whichever session it shows. Returns how to close it. */
+  openPage(agentId: AgentId): () => void {
+    this.openAgentId = agentId;
+    return () => {
+      if (this.openAgentId === agentId) this.openAgentId = null;
+      if (this.leftAgents.has(agentId)) this.outboxOf(agentId).clear();
+    };
+  }
+
+  /**
+   * Agent ids are terminal ids, so the next agent started in that terminal gets the same one.
+   * Nothing addressed to the agent that left may reach it: stop for good, and keep the messages
+   * only while the owner still has the page open to copy them from.
+   */
+  agentLeft(agentId: AgentId): void {
+    this.leftAgents.add(agentId);
+    this.controllers.get(agentId)?.dispose();
+    this.controllers.delete(agentId);
+    const outbox = this.outboxOf(agentId);
+    if (this.openAgentId === agentId) outbox.markAllRetryingOutboundMessagesFailed("AGENT_NOT_FOUND");
+    else outbox.clear();
+  }
+
+  /** An agent showed up under this id: whatever is still listed was meant for the previous one. */
+  agentAppeared(agentId: AgentId): void {
+    if (this.leftAgents.delete(agentId)) this.outboxOf(agentId).clear();
   }
 
   enqueue(input: PendingRetryMessageInput, link: OutboundSendLink): void {
@@ -116,6 +146,7 @@ export class OutboundSendStore {
   clearAll(): void {
     for (const controller of this.controllers.values()) controller.dispose();
     this.controllers.clear();
+    this.leftAgents.clear();
     for (const outbox of this.outboxes.values()) outbox.clear();
   }
 

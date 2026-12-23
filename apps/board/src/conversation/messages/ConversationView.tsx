@@ -189,7 +189,8 @@ function ConversationComposerDock(props: {
   const { unsent } = viewProps.quotesController;
   const composerDraft = useComposerDraft({
     store: unsent.composer, draftKey: viewProps.agentId, apiBundle: viewProps.apiBundle, onUnauthorized: viewProps.onUnauthorized,
-    onVersionMismatch: viewProps.onVersionMismatch, onComposerDraftChange: viewProps.onComposerDraftChange,
+    onVersionMismatch: viewProps.onVersionMismatch,
+    onComposerDraftChange: viewProps.agent !== null ? viewProps.onComposerDraftChange : undefined,
   });
   const viewingPrevious = conv.viewingSessionId !== null;
   const { snapshot, submitAnswer, clearPostDenyPrompt } = viewProps.questionsController;

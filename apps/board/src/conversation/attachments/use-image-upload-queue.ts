@@ -1,6 +1,8 @@
-import type { AgentId, SendableAgentStatus } from "@orca-board/contract";
+import type { AgentId, ImageAttachmentId, SendableAgentStatus } from "@orca-board/contract";
 import { useMutation } from "@tanstack/react-query";
-import { classifyApiError, extractInternalErrorDetail, type BoardApiClientBundle, type BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import {
+  classifyApiError, extractInternalErrorDetail, type BoardApiClientBundle, type BoardApiErrorCode, type InternalErrorDetail,
+} from "../../shared/api/api-client.ts";
 import { withComposerError, type ComposerDraftStore } from "../composer/composer-draft-store.ts";
 import { createPendingImageItem, readImageAsDataUrl, validateImageFileForUpload, type ComposerImageItem } from "../composer/image-attachments.ts";
 
@@ -27,32 +29,50 @@ function hasFailedImage(images: readonly ComposerImageItem[]): boolean {
   return images.some((item) => item.status === "error");
 }
 
+type UploadResult =
+  | { readonly ok: true; readonly imageId: ImageAttachmentId }
+  | { readonly ok: false; readonly aborted: true }
+  | { readonly ok: false; readonly aborted: false; readonly code: BoardApiErrorCode; readonly detail: InternalErrorDetail | null };
+
+/**
+ * Every real failure comes back with its code and is shown on the image and under the composer.
+ * `aborted` only means we cancelled it ourselves because the agent left or the owner signed out:
+ * the image is already gone from the draft, so there is nothing to report.
+ */
+async function uploadImageSafe(apiBundle: BoardApiClientBundle, req: UploadImageRequest, signal: AbortSignal): Promise<UploadResult> {
+  try {
+    const { imageId } = await apiBundle.client.agents.uploadImage(
+      { agentId: req.agentId, expectedStatus: req.expectedStatus, file: req.file }, { signal },
+    );
+    return signal.aborted ? { ok: false, aborted: true } : { ok: true, imageId };
+  } catch (err: unknown) {
+    if (signal.aborted) return { ok: false, aborted: true };
+    return { ok: false, aborted: false, code: classifyApiError(err), detail: extractInternalErrorDetail(err) };
+  }
+}
+
 /** Results go to the store, not the page, so an upload that finishes after switching agents still counts. */
 function useImageUploadMutation(params: ImageUploadQueueParams) {
   const { apiBundle, store, draftKey } = params;
   return useMutation({
     mutationFn: async (req: UploadImageRequest): Promise<void> => {
-      const { signal } = store;
-      try {
-        const previewDataUrl = await readImageAsDataUrl(req.file);
-        if (signal.aborted) return;
+      const signal = store.signalOf(draftKey);
+      const previewDataUrl = await readImageAsDataUrl(req.file);
+      if (!signal.aborted) {
         store.update(draftKey, (prev) => ({ ...prev, images: patchImage(prev.images, req.localId, { previewDataUrl }) }));
-        const { imageId } = await apiBundle.client.agents.uploadImage(
-          { agentId: req.agentId, expectedStatus: req.expectedStatus, file: req.file }, { signal },
-        );
-        if (signal.aborted) return;
+      }
+      const res = await uploadImageSafe(apiBundle, req, signal);
+      if (res.ok) {
         store.update(draftKey, (prev) => {
-          const next = { ...prev, images: patchImage(prev.images, req.localId, { status: "ready", imageId, errorCode: null }) };
+          const next = { ...prev, images: patchImage(prev.images, req.localId, { status: "ready", imageId: res.imageId, errorCode: null }) };
           return req.isRetry && !hasFailedImage(next.images) ? withComposerError(next, null) : next;
         });
-      } catch (err: unknown) {
-        if (signal.aborted) return;
-        const code = classifyApiError(err);
-        if (code === "UNAUTHORIZED") params.onUnauthorized();
-        else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
+      } else if (!res.aborted) {
+        if (res.code === "UNAUTHORIZED") params.onUnauthorized();
+        else if (res.code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
         else {
           store.update(draftKey, (prev) => withComposerError(
-            { ...prev, images: patchImage(prev.images, req.localId, { status: "error", errorCode: code }) }, code, extractInternalErrorDetail(err),
+            { ...prev, images: patchImage(prev.images, req.localId, { status: "error", errorCode: res.code }) }, res.code, res.detail,
           ));
         }
       }
