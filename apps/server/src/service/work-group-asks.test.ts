@@ -16,7 +16,7 @@ const ROSTER = {
 const FINISHED = { ...ROSTER, completedIssues: [ISSUE] };
 const ASK = {
   question: "要不要现在迁移？", options: ["现在迁", "先不迁"], recommendation: "先不迁", reason: "没有回滚窗口",
-  version: 1, since: "2026-12-20T07:00:00.000Z", fromLead: true, issueNumber: ISSUE, projectId: ROSTER.projectId,
+  optionEffects: [null, null], version: 1, since: "2026-12-20T07:00:00.000Z", fromLead: true, issueNumber: ISSUE, projectId: ROSTER.projectId,
 };
 const ANSWER = { at: "2026-12-20T08:00:00.000Z", by: { kind: "owner", terminalId: null }, text: "先不迁", via: "sent", deliveredTo: "m1:t1" };
 

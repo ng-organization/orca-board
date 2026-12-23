@@ -42,12 +42,10 @@ it("要人动手的带着步骤和设备；负责人报的当场照花名册认"
   expect(rig.entry("t1#1").ask).toMatchObject({ needs: "act", steps: act.steps, device: "phone", fromLead: true });
 });
 
-it("老写法照收：四样各是各的；没写花不花钱的不会变成「不花」", async () => {
+it("老写法照收：四样各是各的；没写花不花钱的，每个选项存一个 null，不会变成「不花」", async () => {
   const rig = await startAsksRig();
   await reportOk(rig, "t5", 1, DECIDE);
-  const ask = rig.entry("t5#1").ask;
-  expect(ask).toMatchObject({ ...FIELDS, version: 1 });
-  expect(JSON.stringify(ask?.["optionEffects"] ?? null)).not.toContain("false");
+  expect(rig.entry("t5#1").ask).toMatchObject({ ...FIELDS, optionEffects: [null, null, null], version: 1 });
 });
 
 it("改问法：新的一条版本加一、起算时间沿用，旧的写上被谁顶掉，两处一次写完；同一次重发什么都不变", async () => {
@@ -122,7 +120,7 @@ it("报给调度的也分开存、也能改问法；每条说得出是哪个项�
   expect(rig.entry("t9#1", DISPATCH)).toMatchObject({
     supersededBy: "t9#2", ask: { optionEffects: FULL.optionEffects, projectId: PROJECT, issueNumber: null, fromLead: false, version: 1 },
   });
-  expect(rig.entry("t9#2", DISPATCH).ask).toMatchObject({ version: 2, projectId: PROJECT });
+  expect(rig.entry("t9#2", DISPATCH).ask).toMatchObject({ version: 2, projectId: PROJECT, optionEffects: [null, null, null] });
   for (const id of ["t19#1", "t29#1"]) expect(rig.entry(id, DISPATCH).ask, "看板上没有的项目、没写项目的").toMatchObject({ projectId: null });
 });
 
