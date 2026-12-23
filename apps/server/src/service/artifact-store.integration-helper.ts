@@ -38,8 +38,8 @@ async function runUntilKilled(point: DeathPoint, workDir: string, targetId: stri
 /** Starts a real process that kills itself at `point`; resolves to the signal that ended it and what it printed. */
 export function runKilledProcess(point: DeathPoint, workDir: string, targetId = ""): Promise<{ readonly signal: string | null; readonly stderr: string }> {
   return new Promise((resolve) => {
-    execFile(process.execPath, [import.meta.filename, point, workDir, targetId], { encoding: "utf8" }, (error, _stdout, stderr) => {
-      resolve({ signal: error?.signal ?? null, stderr });
+    execFile(process.execPath, [import.meta.filename, point, workDir, targetId], { encoding: "utf8" }, (error, ...output) => {
+      resolve({ signal: error?.signal ?? null, stderr: output[1] });
     });
   });
 }
