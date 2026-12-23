@@ -5,7 +5,7 @@ const BUTTON_BASE_CLASS =
   "inline-flex flex-auto cursor-pointer items-center justify-center rounded-md border-0 bg-transparent px-1 text-caption leading-tight font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 // flex-auto 按字宽打底、平分剩下的：等宽会截掉英文的 Conversations。
 const BUTTON_LAYOUT_CLASS: Readonly<Record<BottomNavLayout, string>> = {
-  phone: "min-h-12 min-w-11 flex-col gap-0.5",
+  phone: "min-h-11 min-w-11 flex-col gap-0.5",
   desktop: "h-full gap-1.5 hover:bg-bg-raised-hover",
 };
 const ICON_LAYOUT_CLASS: Readonly<Record<BottomNavLayout, string>> = { phone: "size-5", desktop: "size-4" };

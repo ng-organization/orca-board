@@ -45,12 +45,15 @@ function MoreMenuRow(props: {
   readonly hint?: LocalizedText;
   readonly active: boolean;
   readonly className: string;
+  /** 按住「更多」拖到这一项上松手，也算选中。 */
+  readonly selectOnDragRelease: boolean;
   readonly onSelect: () => void;
 }): ReactElement {
   return (
     <MenuPrimitive.Item
       data-testid={props.testId}
       onClick={props.onSelect}
+      onMouseUp={(event) => { if (!props.selectOnDragRelease) event.preventBaseUIHandler(); }}
       className={mergeClassNames(
         "flex w-full cursor-pointer items-center leading-tight outline-none select-none data-highlighted:bg-bg-hover",
         props.active ? "text-accent" : "text-text-primary",
@@ -66,18 +69,20 @@ function MoreMenuRow(props: {
 
 function MoreMenuRows(props: SidebarMoreMenuProps & { readonly styles: MoreMenuStyle }): ReactElement {
   const { locale, activeEntry, styles, onOpenRoles } = props;
+  // 手机那层贴底升起，正好把最后一项送到指针底下：原地按久一点再松手不能算选中。
+  const shared = { className: styles.item, selectOnDragRelease: props.layout === "desktop" };
   return (
     <>
-      <MoreMenuRow testId="ci-open-button" icon="ci" label={t(locale, "board.ci_entry")} active={activeEntry === "ci"} className={styles.item} onSelect={props.onOpenCi} />
-      <MoreMenuRow testId="quota-open-button" icon="quota" label={t(locale, "board.quota_entry")} active={activeEntry === "quota"} className={styles.item} onSelect={props.onOpenQuota} />
-      <MoreMenuRow testId="devices-open-button" icon="devices" label={t(locale, "board.devices_entry")} active={activeEntry === "devices"} className={styles.item} onSelect={props.onOpenDevices} />
+      <MoreMenuRow {...shared} testId="ci-open-button" icon="ci" label={t(locale, "board.ci_entry")} active={activeEntry === "ci"} onSelect={props.onOpenCi} />
+      <MoreMenuRow {...shared} testId="quota-open-button" icon="quota" label={t(locale, "board.quota_entry")} active={activeEntry === "quota"} onSelect={props.onOpenQuota} />
+      <MoreMenuRow {...shared} testId="devices-open-button" icon="devices" label={t(locale, "board.devices_entry")} active={activeEntry === "devices"} onSelect={props.onOpenDevices} />
       {onOpenRoles !== undefined ? (
-        <MoreMenuRow testId="roles-open-button" icon="roles" label={t(locale, "board.roles_entry")} active={activeEntry === "roles"} className={styles.item} onSelect={onOpenRoles} />
+        <MoreMenuRow {...shared} testId="roles-open-button" icon="roles" label={t(locale, "board.roles_entry")} active={activeEntry === "roles"} onSelect={onOpenRoles} />
       ) : null}
       <MenuPrimitive.Separator className={mergeClassNames("h-px bg-border-subtle", styles.separator)} />
       <MoreMenuRow
-        testId="locale-toggle" icon="language" label={t(locale, "board.locale_toggle_aria")} hint={t(locale, "board.locale_toggle_short")}
-        active={false} className={styles.item} onSelect={props.onToggleLocale}
+        {...shared} testId="locale-toggle" icon="language" label={t(locale, "board.locale_toggle_aria")} hint={t(locale, "board.locale_toggle_short")}
+        active={false} onSelect={props.onToggleLocale}
       />
     </>
   );
