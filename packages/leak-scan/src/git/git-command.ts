@@ -65,11 +65,14 @@ const STRIPPED_GIT_ENV_VARS: readonly string[] = [
 /**
  * `git push` sends real objects, so checks must read real history too: ignore
  * `refs/replace/*` and the legacy `.git/info/grafts`, either of which could hide
- * commits. The graft path can never exist, which git accepts silently.
+ * commits. The graft path can never exist, which git accepts silently. The two
+ * `GIT_TEST_*` switches would override UNCACHED_HISTORY_CONFIG_ARGS if inherited.
  */
 export const REAL_HISTORY_GIT_ENV: Readonly<Record<string, string>> = {
   GIT_NO_REPLACE_OBJECTS: "1",
   GIT_GRAFT_FILE: "/dev/null/no-grafts",
+  GIT_TEST_COMMIT_GRAPH: "0",
+  GIT_TEST_MULTI_PACK_INDEX: "0",
 };
 
 interface ParsedGitArgs {

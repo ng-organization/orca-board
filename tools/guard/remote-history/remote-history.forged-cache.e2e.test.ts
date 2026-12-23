@@ -108,12 +108,16 @@ async function outcomeOf(res: RunResult, repo: Repo, shas: readonly string[]): P
   return { allowed: res.code === 0, arrived: arrived.includes(true), unnamed: unnamedCommits(res, shas) };
 }
 
-function pushWithRepoHook(repo: Repo, config: string, branch: string): Promise<RunResult> {
+function pushWithRepoHook(
+  repo: Repo,
+  branch: string,
+  how: { readonly config?: string; readonly env?: Readonly<Record<string, string>> },
+): Promise<RunResult> {
   return spawnCommand({
     bin: repo.tool.realGitPath,
-    args: ["-c", `core.hooksPath=${REPO_HOOKS_DIR}`, "-c", config, "push", "origin", branch],
+    args: ["-c", `core.hooksPath=${REPO_HOOKS_DIR}`, ...(how.config !== undefined ? ["-c", how.config] : []), "push", "origin", branch],
     cwd: repo.dir,
-    env: repo.tool.env,
+    env: { ...repo.tool.env, ...how.env },
   });
 }
 
@@ -133,7 +137,16 @@ it("仓库自带的钩子：commit-graph 把旧提交藏起来，推送时用 -c
   const repo = await hooksRepo();
   const { leak, tip } = await commitOldBranch(repo);
   await forgeParent(repo, false, tip, await repo.git(["rev-parse", "refs/remotes/origin/main"]));
-  const res = await pushWithRepoHook(repo, "core.commitGraph=false", "old");
+  const res = await pushWithRepoHook(repo, "old", { config: "core.commitGraph=false" });
+  expect(await outcomeOf(res, repo, leak), res.stderr).toEqual(BLOCKED);
+});
+
+it("仓库自带的钩子：commit-graph 把旧提交藏起来，用 GIT_TEST_COMMIT_GRAPH 重开缓存，推送因为一行不相干的 grafts 不用它——拦下", async () => {
+  const repo = await hooksRepo();
+  const { leak, tip } = await commitOldBranch(repo);
+  await forgeParent(repo, false, tip, await repo.git(["rev-parse", "refs/remotes/origin/main"]));
+  writeFileSync(join(repo.dir, ".git", "info", "grafts"), `${"1".repeat(40)}\n`);
+  const res = await pushWithRepoHook(repo, "old", { env: { GIT_TEST_COMMIT_GRAPH: "1" } });
   expect(await outcomeOf(res, repo, leak), res.stderr).toEqual(BLOCKED);
 });
 
@@ -151,6 +164,6 @@ it("仓库自带的钩子：multi-pack-index 把带密钥的提交指到干净�
     places.copy(places, indexOf(leak[0] ?? "") * 8, indexOf(clean) * 8, indexOf(clean) * 8 + 8);
   });
   expect(await repo.git(["log", "-1", "--format=%s", leak[0] ?? ""]), "假缓存没有生效").toBe("干净提交");
-  const res = await pushWithRepoHook(repo, "core.multiPackIndex=false", "main");
+  const res = await pushWithRepoHook(repo, "main", { config: "core.multiPackIndex=false" });
   expect(await outcomeOf(res, repo, leak), res.stderr).toEqual(BLOCKED);
 });
