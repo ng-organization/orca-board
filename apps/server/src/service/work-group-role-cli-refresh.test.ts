@@ -27,6 +27,7 @@ class Bench {
   answer: Answer = ok;
   listDown = false;
   processDir = "";
+  processAnswer: Answer | null = null;
   private readonly listeners = new Set<AgentLifecycleListener>();
   readonly service: RoleCliRefresh;
 
@@ -38,7 +39,7 @@ class Bench {
         listTerminals: (all) => (this.listDown ? lost().then(() => this.core.client.listTerminals(all)) : this.core.client.listTerminals(all)),
         execOnMachine: ({ machineName, argv }) => {
           const dir = argv[4] ?? "";
-          if (!dir.startsWith("/")) return Promise.resolve(fakeHcExecResult({ stdout: `${this.processDir}\n` }));
+          if (!dir.startsWith("/")) return this.processAnswer?.() ?? Promise.resolve(fakeHcExecResult({ stdout: `${this.processDir}\n` }));
           this.writes.push(`${machineName}:${dir}`);
           return this.answer();
         },
@@ -201,6 +202,42 @@ it("启动参数里没有目录的负责人，从它的进程认出来再换", a
   await bench.begin();
   expect(bench.writes).toEqual([`m1:${LEAD_DIR}`]);
   expect(bench.reports()).toEqual([]);
+});
+
+it.each([["超时", { timedOut: true }], ["没有退出码", { code: null }]])("去进程里认目录时%s：当没应答留着再试，不定成认不出", async (kind, output) => {
+  await bench.role("t1", { group: GROUP, "orca.role": "lead" }, ["codex"]);
+  bench.processDir = LEAD_DIR;
+  bench.processAnswer = () => Promise.resolve(fakeHcExecResult(output));
+  await bench.begin();
+  expect(bench.reports()).toEqual([expect.stringMatching(/^1x lead \(m1:t1\) may still have .*not answering/u)]);
+  bench.processAnswer = null;
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  expect(bench.writes, kind).toEqual([`m1:${LEAD_DIR}`]);
+  expect(bench.reports()).toHaveLength(1);
+});
+
+it("设备连回来却没推重连快照：到点自己看一眼照样换上，只换一次、只报一次", async () => {
+  await bench.remoteWorker();
+  await bench.core.setRemoteState("unreachable");
+  await bench.begin();
+  await vi.advanceTimersByTimeAsync(3 * HOUR_MS);
+  await bench.core.setRemoteState("connected");
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(bench.writes).toEqual([`${REMOTE}:${WORKER_DIR}`]);
+  await vi.advanceTimersByTimeAsync(9 * HOUR_MS);
+  expect(bench.writes).toHaveLength(1);
+  expect(bench.reports()).toEqual([expect.stringMatching(/^1x worker \(m2:t5\) may still have/u)]);
+});
+
+it("一台设备第一次不应答，这一轮就不再问它别的角色；老卡住的那个排到后面，别人轮得到", async () => {
+  const dirs = [LEAD_DIR, "/tmp/orca-role.Lead000002", "/tmp/orca-role.Lead000003"] as const;
+  for (const [i, dir] of dirs.entries()) await bench.lead(`t${String(i + 1)}`, dir);
+  bench.answer = () => (bench.writes.at(-1)?.includes(LEAD_DIR) === true ? lost() : ok());
+  await bench.begin();
+  expect(bench.writes).toEqual([`m1:${LEAD_DIR}`]);
+  expect(bench.reports()).toHaveLength(3);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(bench.writes.slice(1)).toEqual([`m1:${dirs[1]}`, `m1:${dirs[2]}`, `m1:${LEAD_DIR}`]);
 });
 
 it("旁活手里有 orca 的也换，没有的不报；从看板起的工人、基座终端不碰也不报", async () => {
