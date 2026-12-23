@@ -92,6 +92,8 @@ export interface FakeCore {
   outcome(address: string): PromptOutcome | null;
   strayKeys(address: string): readonly string[];
   typedText(address: string): readonly string[];
+  /** The screen text of this AI's terminal right now. */
+  screenText(address: string): string;
 }
 
 function cloneScreen(spec: ScreenSpec): MutableScreen {
@@ -213,16 +215,19 @@ async function startFakeCore(workDir: string, ais: readonly FakeAiSpec[]): Promi
     outcome: (address) => st.outcomes.get(address) ?? null,
     strayKeys: (address) => [...(st.stray.get(address) ?? [])],
     typedText: (address) => [...(st.typed.get(address) ?? [])],
+    screenText: (address) => renderScreen(st.screens.get(address) ?? { kind: "text", text: "" }),
   };
   return { core, handle };
 }
+
+const conversationFileIn = (rootDir: string, address: string): string => join(rootDir, `sess-764-${address}.jsonl`);
 
 function writeConversations(rootDir: string, ais: readonly FakeAiSpec[]): SessionLocatorPort {
   const sessions = new Map<number, { readonly sessionId: string; readonly filePath: string }>();
   for (const ai of ais) {
     if (ai.conversation === null) continue;
     const sessionId = `sess-764-${ai.address}`;
-    const filePath = join(rootDir, `${sessionId}.jsonl`);
+    const filePath = conversationFileIn(rootDir, ai.address);
     writeFileSync(filePath, ai.conversation.map((row) => `${JSON.stringify(row)}\n`).join(""), "utf8");
     sessions.set(ai.pid, { sessionId, filePath });
   }
@@ -291,6 +296,10 @@ export interface ObservedBoard {
   readonly core: FakeCore;
   /** Credential of a paired board device (the only one that may answer). */
   readonly boardToken: string;
+  /** The fake herdr-core itself, for a test that changes an AI's status midway. */
+  readonly herdr: FakeHerdrServerHandle;
+  /** This AI's conversation file, for a test that lets the AI write more of it. */
+  conversationFile(address: string): string;
 }
 
 /**
@@ -317,7 +326,10 @@ export async function withObservedBoard(
     const sessionLocator = writeConversations(rootDir, ais);
     const running = await bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator, now }));
     server = running;
-    await run({ server: running, core: started.core, boardToken: await pairBoardDevice(running) });
+    await run({
+      server: running, core: started.core, boardToken: await pairBoardDevice(running),
+      herdr: started.handle, conversationFile: (address) => conversationFileIn(rootDir, address),
+    });
   } finally {
     if (server !== null) await server.stop();
     await fakeHerdr?.close();
