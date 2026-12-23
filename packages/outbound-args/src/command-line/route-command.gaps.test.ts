@@ -107,3 +107,17 @@ it("标准 2：会打出临时凭证的接口不算只读，换写法也一样",
     ["gh api -X GET copilot_internal/user", "写明 GET"],
   ])).toEqual([]);
 });
+
+it("标准 3：方括号、花括号套得太深也关进沙箱，不深的照旧", () => {
+  const nested = (open: string, close: string, depth: number): string => `gh pr view 1 | jq '${open.repeat(depth)}1${close.repeat(depth)}'`;
+  for (const [open, close] of [["[", "]"], ["{a:", "}"]] as const) {
+    expect(routeOf(nested(open, close, 50)).route).toBe("outside");
+    expect(routeOf(nested(open, close, 51)).route).toBe("sandbox");
+    expect(routeOf(nested(open, close, 20_000)).route).toBe("sandbox");
+  }
+});
+
+it("标准 3：单独一条 orca 也有长度上限", () => {
+  expect(isSingleOrca(`orca report '${"a".repeat(90_000)}'`)).toBe(true);
+  expect(isSingleOrca(`orca report '${"a".repeat(100_000)}'`)).toBe(false);
+});

@@ -1,7 +1,7 @@
 import { isGhQuery } from "../gh/query/gh-query.ts";
 import { GIT_GLOBAL_VALUE_FLAGS } from "../git/constants.ts";
 import { isPipeFilter } from "./pipe-filter.ts";
-import { UnsupportedSyntax, splitCommand, type Pipeline } from "./split-command.ts";
+import { MAX_SOURCE_LENGTH, UnsupportedSyntax, splitCommand, type Pipeline } from "./split-command.ts";
 
 export interface RouteCommandInput {
   readonly command: string;
@@ -40,7 +40,7 @@ const SINGLE_ORCA = /^orca(?![^ \t])(?:[^'"\\$`;|&<>()#\n]|\\[^$`;|&<>()\n]|'[^'
 
 /** A `#` outside quotes is refused as well: a quote in a comment would hide the lines behind it. */
 export function isSingleOrcaCommand(command: string): boolean {
-  return SINGLE_ORCA.test(command);
+  return command.length <= MAX_SOURCE_LENGTH && SINGLE_ORCA.test(command);
 }
 
 function gitKind(argv: readonly string[], { remoteNames, judgePush }: RouteCommandInput): ProgramKind {

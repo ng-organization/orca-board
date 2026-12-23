@@ -20,3 +20,24 @@ it.each([
 ])("不收：能读到别处的东西、没写完，或者不认识｜%s", (program) => {
   expect(isHarmlessJqProgram(program)).toBe(false);
 });
+
+const NESTS: readonly (readonly [open: string, close: string])[] = [
+  ["(", ")"], ["[", "]"], ["{a:", "}"], ["if . then ", " else . end"], ['"\\(', ')"'], ['([{a:', "}])"],
+];
+
+it.each(NESTS)("套得不深的照收，超过 50 层不收｜%s", (open, close) => {
+  const nested = (depth: number): string => `${open.repeat(depth)}1${close.repeat(depth)}`;
+  const levels = open === "([{a:" ? 3 : 1;
+  expect(isHarmlessJqProgram(nested(Math.floor(50 / levels)))).toBe(true);
+  expect(isHarmlessJqProgram(nested(Math.floor(50 / levels) + 1))).toBe(false);
+  expect(isHarmlessJqProgram(nested(20_000))).toBe(false);
+});
+
+it.each(["try ", "-", "def map: ", "try 1 catch "])("不用收尾也能一层套一层的，一样有上限｜%s", (prefix) => {
+  expect(isHarmlessJqProgram(`${prefix.repeat(50)}1`)).toBe(true);
+  expect(isHarmlessJqProgram(`${prefix.repeat(51)}1`)).toBe(false);
+});
+
+it("并排写的不算套：长但平的程序照收", () => {
+  expect(isHarmlessJqProgram(Array.from({ length: 200 }, () => "[.a] | {b} | (.c)").join(" | "))).toBe(true);
+});

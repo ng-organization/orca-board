@@ -12,6 +12,7 @@ const JQ_WORDS: ReadonlySet<string> = new Set([
 
 /** Numbers and the marks of the language; `#` starts text that would have to be read differently. */
 const JQ_MARK = /^(?:\d+|[.,:;|()[\]{}?+*/%=<>!-])$/u;
+/** Brackets and `if` that are open at once, and the words that nest without a closing one. */
 const MAX_DEPTH = 50;
 
 /** Words that name a field in `{…}`: `name: value`, or just `name`. What follows a colon is a value. */
@@ -37,7 +38,6 @@ function withoutStrings(program: string): string | null {
       inString = opened.pop() === "string";
       code += ")";
     } else if (!inString) code += piece;
-    if (opened.length > MAX_DEPTH) return null;
   }
   return inString || opened.length > 0 ? null : code;
 }
@@ -50,11 +50,14 @@ export function isHarmlessJqProgram(program: string): boolean {
   const code = withoutStrings(program)?.replaceAll(/(?<!\.)\.[A-Za-z_]\w*|\$(?!__)[a-z_]\w*|@[a-z]\w*/gu, " 0 ");
   const tokens = code?.match(/\$?[A-Za-z_]\w*|\d+|[^\s\w]/gu) ?? [];
   const opened: string[] = [];
+  let unclosed = 0;
   return code !== undefined && tokens.every((token, index) => {
     if (isObjectKey(tokens, index, opened.at(-1))) return true;
     // Between `if` and `end` a comma does not separate the fields of an object.
     if (/^(?:[{[(]|if)$/u.test(token)) opened.push(token);
     if (/^(?:[}\])]|end)$/u.test(token)) opened.pop();
+    if (/^(?:try|def|-)$/u.test(token)) unclosed += 1;
+    if (opened.length + unclosed > MAX_DEPTH) return false;
     return JQ_MARK.test(token) || JQ_WORDS.has(token);
   });
 }

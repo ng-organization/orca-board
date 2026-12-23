@@ -10,7 +10,7 @@ interface Cursor {
 }
 
 /** Longer than this is never ordinary work. */
-const MAX_SOURCE_LENGTH = 100_000;
+export const MAX_SOURCE_LENGTH = 100_000;
 const CONTROL_CHARACTER = /(?![\t\n])\p{Cc}/u;
 const BLANKS = /(?:[ \t]|\\\n)+/uy;
 /** Only used where a new word may start: in the middle of a word `#` is no comment. */
