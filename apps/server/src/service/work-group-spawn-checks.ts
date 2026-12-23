@@ -20,7 +20,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
 import { DocBackendUnavailableError } from "./work-group-doc-cas.ts";
-import { verifyTargetDeviceModelUncached, type ProgramMissingProbe, type TargetModelCheckResult } from "./work-group-model-check.ts";
+import { describeModelCheckFailure, verifyTargetDeviceModelUncached, type ProgramMissingProbe, type TargetModelCheckResult } from "./work-group-model-check.ts";
 import {
   checkMergeMethodAllowed,
   runPretestsWorkflowGate,
@@ -276,10 +276,13 @@ async function runModelAvailabilityCheck(
       skipReason: "command_not_installed",
     };
   }
-  const refusal = modelNode !== undefined
-    ? invalidInput("workflowNode", `Workflow node "${modelNode.id}" check "model_id_available" failed: ${modelCheck.message}`)
-    : invalidInput("role", modelCheck.message);
-  return { ...refusal, skipReason: modelCheck.reason === "command_not_installed" ? "command_not_installed" : "model_not_available" };
+  const failure = `Model check failed on machine "${target.hcMachineName}" for AI program "${program.id}" and model "${role.model}": ${describeModelCheckFailure(modelCheck)}`;
+  const [field, message] = modelNode !== undefined
+    ? ["workflowNode", `Workflow node "${modelNode.id}" check "model_id_available" failed: ${failure}`]
+    : ["role", failure];
+  // Nothing is known about the model: the setting is missing, and moving on to another candidate would hide that.
+  if (modelCheck.reason === "no_model_check_command") return invalidInput(field, `${message}. Set model_check_command of [ai_programs.${program.id}].`);
+  return { ...invalidInput(field, message), skipReason: modelCheck.reason === "command_not_installed" ? "command_not_installed" : "model_not_available" };
 }
 
 export async function runSpawnPreChecks(

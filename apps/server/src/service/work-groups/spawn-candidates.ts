@@ -37,6 +37,8 @@ export interface SpawnCandidatesContext {
 interface ProbingContext extends SpawnCandidatesContext {
   /** Shared by the whole evaluation, so each program is looked up once per device. */
   readonly isProgramMissing: ProgramMissingProbe;
+  /** The time limit for checking accounts counts from here, over all candidates and both passes. */
+  readonly checksStartedAtMs?: number;
 }
 
 interface ReadySpawnCandidate {
@@ -58,6 +60,8 @@ interface Skip {
   readonly reason: RoleCandidateSkipReason;
   readonly error: WorkGroupServiceError;
   readonly failure: SelectionFailure | null;
+  /** Stands in for `error` in the summary of a whole chain when that message may quote what a command printed. */
+  readonly summary?: string;
 }
 
 interface Stop {
@@ -144,7 +148,9 @@ async function settleTarget(
     // Only the account setup is reported against the role; everything else means the app cannot be used there.
     if (res.code === "INVALID_INPUT" && res.field === "role") return { kind: "stop", error: accountSetupError(candidate, res) };
     // Whoever writes code never moves from the app to another program on its own (ADR 0033 section 4).
-    return validated.role.toolPolicy === "worker" ? { kind: "stop", error: res } : skipFor("command_not_installed", res);
+    return validated.role.toolPolicy === "worker" ? { kind: "stop", error: res } : {
+      ...skipFor("command_not_installed", res), summary: "the Gemini app did not pass its checks on the target device",
+    };
   }
   const { role, program, target } = validated;
   const binding = validateRoleAccountBinding({
@@ -188,6 +194,7 @@ async function tryCandidate(ctx: ProbingContext, candidate: RoleCandidate, avail
   const pick = await pickSpawnAccount({
     deps: ctx.deps, validated: located.value, roles: ctx.roles, aiPrograms: ctx.aiPrograms, listed: ctx.listed,
     snapshotCapturedAtMs: ctx.snapshotCapturedAtMs, machineCtx: ctx.machineCtx,
+    ...(ctx.checksStartedAtMs !== undefined ? { checksStartedAtMs: ctx.checksStartedAtMs } : {}),
   });
   if ("skipReason" in pick) {
     const { skipReason, error, failure } = pick;
@@ -217,8 +224,8 @@ function exhausted(roleId: string, skipped: readonly SkippedCandidate[]): SpawnC
   if (first !== undefined && others.length === 0) return { ok: false, error: first.skip.error, failure: first.skip.failure };
   const nameOf = ({ candidate }: SkippedCandidate): string => candidate.fallback?.id ?? "main config";
   const details = skipped.map((entry) => {
-    const { reason, error } = entry.skip;
-    return `${nameOf(entry)}: ${reason} (${"message" in error ? (error.message ?? error.code) : error.code})`;
+    const { reason, error, summary } = entry.skip;
+    return `${nameOf(entry)}: ${reason} (${summary ?? ("message" in error ? (error.message ?? error.code) : error.code)})`;
   });
   return {
     ok: false,
@@ -266,12 +273,16 @@ async function retrySameVendor(ctx: ProbingContext, firstPass: readonly SkippedC
 }
 
 /**
- * Finds the first candidate of the role (main config, then fallbacks by `order`) that can start right now. Starts
- * nothing, takes no slot and writes no document, so a dry run can use it too, without `prepareTarget`: it then just
- * releases the reservation.
+ * Finds the first candidate of the role (main config, then fallbacks by `order`) that can start right now. Does
+ * not start the role, takes no slot and writes no document, so a dry run can use it too, without `prepareTarget`: it
+ * then just releases the reservation. A Gemini app candidate is not free of side effects, though: checking the app
+ * really opens a temporary terminal on the target device and may record that installing its helpers was asked about.
  */
 export async function evaluateSpawnCandidates(params: SpawnCandidatesContext): Promise<SpawnCandidatesResult> {
-  const ctx: ProbingContext = { ...params, isProgramMissing: createProgramMissingProbe(params.deps.herdrClient) };
+  const ctx: ProbingContext = {
+    ...params, isProgramMissing: createProgramMissingProbe(params.deps.herdrClient),
+    ...(params.deps.accountRuntime !== undefined ? { checksStartedAtMs: params.deps.accountRuntime.now() } : {}),
+  };
   const skipped: SkippedCandidate[] = [];
   for (const candidate of resolveRoleCandidates(ctx.role)) {
     const attempt = await tryCandidate(ctx, candidate, []);
