@@ -33,7 +33,7 @@ interface LauncherParts {
 export const digestLine = (digest: string): string => `ORCA_BOARD_SHIM_DIGEST='${digest}' \\`;
 
 /** 替身启动脚本的内容，照 tools/install-shims.ts 生成的样子。 */
-export function launcher(entry: string, parts: LauncherParts = {}): string {
+function launcher(entry: string, parts: LauncherParts = {}): string {
   const line = parts.digestLine === undefined ? digestLine(DIGEST) : parts.digestLine;
   const gitleaks = parts.gitleaksBin === undefined ? PINNED_GITLEAKS_BIN : parts.gitleaksBin;
   return [
