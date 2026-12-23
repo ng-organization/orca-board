@@ -27,14 +27,14 @@ import {
   type RequestContext,
 } from "./orpc-shared.ts";
 import type { RecentErrorsService } from "../service/recent-errors-service.ts";
-import { assembleRouter, type RoutePartSources } from "./route-parts.ts";
+import { assembleRouter, loadPartRoutes, type RoutePartSources } from "./route-parts.ts";
 import {
   buildInternalErrorResponseBody,
   deriveHttpErrorStep,
   resolveRecentErrorsService,
 } from "./unexpected-error-handling.ts";
 
-export { API_PREFIX };
+export { API_PREFIX, loadPartRoutes };
 
 interface BoardStaticAssetPayload {
   readonly body: Uint8Array;
