@@ -19,11 +19,9 @@ import {
 } from "@orca-board/outbound-args";
 
 function isNamedPushRemote(remoteName: string, remoteUrl: string): boolean {
-  const name = remoteName.trim();
-  if (name.length === 0 || !isValidRemoteName(name) || isGitRemoteUrlLike(name)) return false;
+  if (!isValidRemoteName(remoteName) || isGitRemoteUrlLike(remoteName)) return false;
   // Per githooks(5), git pre-push passes `$1 == $2` when pushing directly to a URL/path without a remote name.
-  const url = remoteUrl.trim();
-  return url.length === 0 || name !== url;
+  return remoteName !== remoteUrl;
 }
 
 /**
@@ -42,7 +40,7 @@ export async function openPushPublicMainSessionIfNeeded(params: {
   const tree = await resolveRemoteMainTree({
     gitBin: params.gitBin,
     repoDir: params.cwd,
-    remoteName: params.remoteName.trim(),
+    remoteName: params.remoteName,
     pushUrl: params.remoteUrl,
     env: params.gitEnv,
   });

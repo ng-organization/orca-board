@@ -1,9 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { resolveNonShimGitBinary } from "./git-binary-resolve.ts";
+import { REAL_HISTORY_GIT_ENV } from "../git/git-command.ts";
+import { resolveNonShimGitBinary } from "../git/git-binary-resolve.ts";
 import { isIgnorableFsProbeError } from "../shared/types.ts";
-
-/** Upper bound for one round of asking the remote; past it the remote counts as unaskable. */
-const REMOTE_QUERY_TIMEOUT_MS = 15_000;
 
 /**
  * Unlike the read-only runner, these overrides leave `credential.helper` and
@@ -48,6 +46,7 @@ function buildQueryEnv(
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {
     ...env,
+    ...REAL_HISTORY_GIT_ENV,
     LC_ALL: "C",
     GIT_TERMINAL_PROMPT: "0",
     GIT_ASKPASS: "",
@@ -88,14 +87,14 @@ function killGroupOnSignal(child: ChildProcess): () => void {
 /**
  * Runs one of the two fixed git commands that ask about the push URL. The child
  * gets its own session (no controlling terminal, so ssh cannot prompt either)
- * and its whole process group is killed on timeout.
+ * and its whole process group is killed once `deadline` aborts.
  */
 export function runRemoteQuery(params: {
   readonly gitBin: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly query: RemoteQuery;
-  readonly timeoutMs?: number;
+  readonly deadline: AbortSignal;
 }): Promise<RemoteQueryResult> {
   return new Promise((resolvePromise) => {
     const child = spawn(
@@ -107,7 +106,7 @@ export function runRemoteQuery(params: {
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     const finish = (exitCode: number | null): void => {
-      clearTimeout(timer);
+      params.deadline.removeEventListener("abort", onDeadline);
       stopForwarding();
       resolvePromise({
         exitCode,
@@ -115,10 +114,12 @@ export function runRemoteQuery(params: {
         stderr: Buffer.concat(stderr).toString("utf8"),
       });
     };
-    const timer = setTimeout(() => {
+    const onDeadline = (): void => {
       killProcessGroup(child);
       finish(null);
-    }, params.timeoutMs ?? REMOTE_QUERY_TIMEOUT_MS);
+    };
+    params.deadline.addEventListener("abort", onDeadline);
+    if (params.deadline.aborted) onDeadline();
     child.stdout.on("data", (c: Buffer) => stdout.push(c));
     child.stderr.on("data", (c: Buffer) => stderr.push(c));
     child.on("error", () => { finish(null); });

@@ -7,7 +7,7 @@ import {
   formatGitFailure,
   verifyGitBinary,
 } from "../git/git-command.ts";
-import { askRemoteHistory, findPublishedBoundary } from "../git/git-remote-history.ts";
+import { askRemoteHistory, findPublishedBoundary } from "../remote-history/git-remote-history.ts";
 
 export interface GitRemoteEntry {
   readonly name: string;
@@ -198,7 +198,7 @@ export async function resolveRemoteMainTree(params: {
   }
   if (
     params.pushUrl !== undefined &&
-    !(await isPublishedAt({ ...params, env: gitEnv, pushUrl: params.pushUrl.trim(), commitSha }))
+    !(await isPublishedAt({ ...params, env: gitEnv, pushUrl: params.pushUrl, commitSha }))
   ) {
     return { kind: "none" };
   }

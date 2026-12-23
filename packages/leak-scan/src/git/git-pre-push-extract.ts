@@ -11,7 +11,6 @@ import {
   peelAnnotatedTagChain,
   preparePrePushContext,
   type FullHistoryReason,
-  type PushedRemoteHistory,
 } from "./git-pre-push-range.ts";
 import {
   formatPathToken,
@@ -118,7 +117,7 @@ async function extractUpdateCommitRange(params: {
   readonly ctx: GitExecContext;
   readonly update: PrePushUpdate;
   readonly targetSha: string;
-  readonly remoteHistory: PushedRemoteHistory;
+  readonly publishedCommits: readonly string[];
   readonly seenRanges: Set<string>;
   readonly files: ScanVirtualFile[];
 }): Promise<string | null> {
@@ -137,7 +136,7 @@ async function extractSinglePrePushUpdate(params: {
   readonly ctx: GitExecContext;
   readonly update: PrePushUpdate;
   readonly updateIndex: number;
-  readonly remoteHistory: PushedRemoteHistory;
+  readonly publishedCommits: readonly string[];
   readonly seenRanges: Set<string>;
   readonly seenObjects: Set<string>;
   readonly seenRefs: Set<string>;
@@ -183,7 +182,7 @@ async function extractSinglePrePushUpdate(params: {
     ctx,
     update,
     targetSha: peeled.targetSha,
-    remoteHistory: params.remoteHistory,
+    publishedCommits: params.publishedCommits,
     seenRanges: params.seenRanges,
     files,
   });
@@ -218,7 +217,7 @@ export async function extractPrePushFiles(params: {
       ctx: params,
       update,
       updateIndex: idx + 1,
-      remoteHistory: prepared.remoteHistory,
+      publishedCommits: prepared.publishedCommits,
       seenRanges,
       seenObjects,
       seenRefs,

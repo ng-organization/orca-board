@@ -1,10 +1,10 @@
-import { captureReadOnlyGitBuffer, captureReadOnlyGitText } from "./git-command.ts";
-import type { GitExecContext } from "./git-extract.ts";
+import { captureReadOnlyGitBuffer, captureReadOnlyGitText } from "../git/git-command.ts";
+import type { GitExecContext } from "../git/git-extract.ts";
 import { runRemoteQuery } from "./git-remote-query.ts";
 
 /**
  * What the remote behind a push URL said about the commits this repository has
- * on record for it. Anything but `known` means: treat the remote as empty.
+ * on record for it. Anything but `known` means: none of them may be skipped.
  */
 export type RemoteHistory =
   | { readonly kind: "known"; readonly commits: readonly string[] }
@@ -15,9 +15,10 @@ export interface AskRemoteHistoryParams {
   readonly ctx: GitExecContext;
   readonly remoteName: string;
   readonly pushUrl: string;
-  readonly timeoutMs?: number;
 }
 
+/** Upper bound for asking one remote; past it the remote counts as unaskable. */
+const ASK_REMOTE_TIMEOUT_MS = 15_000;
 const COMMIT_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 /** What git (LC_ALL=C) dies with when the remote is reachable but acknowledged no commit. */
 const NOTHING_ACKNOWLEDGED = "expected 'acknowledgments'";
@@ -34,13 +35,8 @@ async function queryRemoteHistory(params: AskRemoteHistoryParams): Promise<Remot
   if (tracked.stdout.trim().length === 0) return { kind: "known", commits: [] };
 
   const url = params.pushUrl;
-  if (url.length === 0) return { kind: "unaskable" };
-  const base = {
-    gitBin,
-    cwd,
-    env,
-    ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
-  };
+  if (url.trim().length === 0) return { kind: "unaskable" };
+  const base = { gitBin, cwd, env, deadline: AbortSignal.timeout(ASK_REMOTE_TIMEOUT_MS) };
   // fetch rewrites the URL once more (insteadOf, or a remote that happens to be named like it).
   const resolved = await runRemoteQuery({ ...base, query: { kind: "resolve-url", url } });
   if (resolved.exitCode !== 0 || resolved.stdout.replace(/\r?\n$/u, "") !== url) {

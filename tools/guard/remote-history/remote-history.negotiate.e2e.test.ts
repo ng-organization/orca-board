@@ -5,9 +5,8 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, w
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { extractPrePushAddedTexts, extractPrePushFiles, resolveNonShimGitBinary } from "../index.ts";
-import { askRemoteHistory, type RemoteHistory } from "./git-remote-history.ts";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { extractPrePushAddedTexts, extractPrePushFiles, resolveNonShimGitBinary } from "@orca-board/leak-scan";
 
 const ZERO_SHA = "0".repeat(40);
 const LOGIN = ["fixture-user", "fixture-pass-1285"] as const;
@@ -32,6 +31,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   const running = server;
   server = undefined;
   if (running !== undefined) {
@@ -62,13 +62,31 @@ function writeScript(name: string, body: string): string {
   return file;
 }
 
-function ask(pushUrl: string, timeoutMs?: number): Promise<RemoteHistory> {
-  return askRemoteHistory({
-    ctx: { gitBin, cwd: localRepo, env },
-    remoteName: "origin",
-    pushUrl,
-    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-  });
+interface CheckOutcome {
+  /** 说明里给的原因；问到了就是空的。 */
+  readonly reasons: readonly string[];
+  /** 这次要查的提交。 */
+  readonly scanned: readonly string[] | string;
+}
+
+/** 照钩子的顺序跑两处检查：先提文件（密钥、私人词），再提新增文字（原话）。 */
+async function checkPush(
+  pushUrl: string,
+  options: { readonly cwd?: string; readonly remoteSha?: string } = {},
+): Promise<CheckOutcome> {
+  const cwd = options.cwd ?? localRepo;
+  const update = {
+    localRef: "refs/heads/topic",
+    localSha: git(cwd, ["rev-parse", "HEAD"]),
+    remoteRef: "refs/heads/topic",
+    remoteSha: options.remoteSha ?? ZERO_SHA,
+  };
+  const push = { updates: [update], remoteName: "origin", remoteUrl: pushUrl, gitBin, cwd, env };
+  const reasons: string[] = [];
+  const files = await extractPrePushFiles({ ...push, onFullHistory: (reason) => reasons.push(reason) });
+  if (!files.ok) return { reasons, scanned: files.message };
+  const added = await extractPrePushAddedTexts(push);
+  return { reasons, scanned: added.ok ? added.commits.map((c) => c.sha) : added.message };
 }
 
 /** 目录下每个文件的内容和修改时间，用来证明一个字节都没动。 */
@@ -91,15 +109,32 @@ function isRunning(pid: number): boolean {
 }
 
 it("远端连上了却一直不回话：到时限就当问不到，连它拉起的子进程一起收掉", async () => {
+  // 时限换成手动的：确认假 ssh 已经起来、正卡着，再让时限到，不看机器快慢。
+  const limit = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
   const pidFile = join(tempDir, "ssh.pid");
-  // 先留下进程号再永远睡下去：不管机器多慢，都只有到时限这一种结局。
-  const hangingSsh = writeScript("hanging-ssh", `echo $$ > '${pidFile}'\nexec sleep 100000`);
+  const hangingSsh = writeScript("hanging-ssh", `echo $$ > '${pidFile}.part'\nmv '${pidFile}.part' '${pidFile}'\nexec sleep 100000`);
   git(localRepo, ["config", "core.sshCommand", hangingSsh]);
   git(localRepo, ["config", "ssh.variant", "ssh"]);
-  const answer = await ask("ssh://git.example.invalid/repo.git", 3_000);
-  expect(answer).toEqual({ kind: "unaskable" });
-  expect(existsSync(pidFile)).toBe(true);
-  await expect.poll(() => isRunning(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+  const head = git(localRepo, ["rev-parse", "HEAD"]);
+  const url = "ssh://git.example.invalid/repo.git";
+  git(localRepo, ["remote", "set-url", "origin", url]);
+  const checked = checkPush(url);
+  await vi.waitUntil(() => existsSync(pidFile), { timeout: 15_000 });
+  limit.abort();
+  expect(await checked).toEqual({ reasons: ["unaskable"], scanned: [head] });
+  expect(timeout).toHaveBeenCalledWith(15_000);
+  await vi.waitUntil(() => !isRunning(Number(readFileSync(pidFile, "utf8"))), { timeout: 15_000 });
+});
+
+it("问不到远端，但 git 这次报来了远端提交号：只扣掉它，别的都查", async () => {
+  const reported = git(localRepo, ["rev-parse", "HEAD"]);
+  const second = commit("second");
+  git(localRepo, ["update-ref", "refs/remotes/origin/forged", second]);
+  const third = commit("third");
+  const url = join(tempDir, "missing.git");
+  git(localRepo, ["remote", "set-url", "origin", url]);
+  expect(await checkPush(url, { remoteSha: reported })).toEqual({ reasons: ["unaskable"], scanned: [second, third] });
 });
 
 /** 把请求转给 git http-backend；没带对登录名和口令就回 401。 */
@@ -156,11 +191,11 @@ it("要登录的私有仓：仓库配置了 credential.helper 就问得到，没
   const helper = writeScript("login", `[ "$1" = get ] && printf 'username=${LOGIN[0]}\\npassword=${LOGIN[1]}\\n'\nexit 0`);
   const other = join(tempDir, "no-helper");
   git(tempDir, ["clone", "-q", oldRepo, other]);
-  const withoutHelper = await askRemoteHistory({ ctx: { gitBin, cwd: other, env }, remoteName: "origin", pushUrl: url });
+  for (const cwd of [other, localRepo]) git(cwd, ["remote", "set-url", "origin", url]);
   git(localRepo, ["config", "credential.helper", helper]);
-  expect({ withoutHelper, withHelper: await ask(url) }).toEqual({
-    withoutHelper: { kind: "unaskable" },
-    withHelper: { kind: "known", commits: [head] },
+  expect({ withoutHelper: await checkPush(url, { cwd: other }), withHelper: await checkPush(url) }).toEqual({
+    withoutHelper: { reasons: ["unaskable"], scanned: [head] },
+    withHelper: { reasons: [], scanned: [] },
   });
 });
 
@@ -173,15 +208,7 @@ it("推送网址去问时会被 insteadOf 再改写到旧仓：不拿旧仓的�
   expect(git(localRepo, ["remote", "get-url", "--push", "origin"])).toBe(newRepo);
   const head = git(localRepo, ["rev-parse", "HEAD"]);
 
-  const reasons: string[] = [];
-  const update = { localRef: "refs/heads/main", localSha: head, remoteRef: "refs/heads/main", remoteSha: ZERO_SHA };
-  const push = { updates: [update], remoteName: "origin", remoteUrl: newRepo, gitBin, cwd: localRepo, env };
-  await extractPrePushFiles({ ...push, onFullHistory: (reason) => reasons.push(reason) });
-  const added = await extractPrePushAddedTexts(push);
-  expect({ reasons, scanned: added.ok ? added.commits.map((c) => c.sha) : added.message }).toEqual({
-    reasons: ["unaskable"],
-    scanned: [head],
-  });
+  expect(await checkPush(newRepo)).toEqual({ reasons: ["unaskable"], scanned: [head] });
 });
 
 it("几百个跟踪引用、两处都要答案：远端只被问一次，只查新提交，本地仓库一个字节没动", async () => {
@@ -201,14 +228,10 @@ it("几百个跟踪引用、两处都要答案：远端只被问一次，只查�
   const fresh = commit("fresh");
 
   const before = snapshot(join(localRepo, ".git"));
-  const update = { localRef: "refs/heads/topic", localSha: fresh, remoteRef: "refs/heads/topic", remoteSha: ZERO_SHA };
-  const push = { updates: [update], remoteName: "origin", remoteUrl: url, gitBin, cwd: localRepo, env };
-  const files = await extractPrePushFiles(push);
-  const added = await extractPrePushAddedTexts(push);
+  const outcome = await checkPush(url);
   expect({
-    filesOk: files.ok,
-    scanned: added.ok ? added.commits.map((c) => c.sha) : added.message,
+    outcome,
     asked: readFileSync(askLog, "utf8").trim().split("\n").length,
     unchanged: snapshot(join(localRepo, ".git")),
-  }).toEqual({ filesOk: true, scanned: [fresh], asked: 1, unchanged: before });
+  }).toEqual({ outcome: { reasons: [], scanned: [fresh] }, asked: 1, unchanged: before });
 });

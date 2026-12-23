@@ -49,6 +49,16 @@ const STRIPPED_GIT_ENV_VARS: readonly string[] = [
   "GIT_EDITOR",
 ];
 
+/**
+ * `git push` sends real objects, so checks must read real history too: ignore
+ * `refs/replace/*` and the legacy `.git/info/grafts`, either of which could hide
+ * commits. The graft path can never exist, which git accepts silently.
+ */
+export const REAL_HISTORY_GIT_ENV: Readonly<Record<string, string>> = {
+  GIT_NO_REPLACE_OBJECTS: "1",
+  GIT_GRAFT_FILE: "/dev/null/no-grafts",
+};
+
 interface ParsedGitArgs {
   readonly globalArgs: readonly string[];
   readonly subcommand: string;
@@ -147,7 +157,7 @@ function sanitizeGitEnv(
       Reflect.deleteProperty(cleaned, key);
     }
   }
-  return cleaned;
+  return { ...cleaned, ...REAL_HISTORY_GIT_ENV };
 }
 
 export interface GitCommandBufferResult {
