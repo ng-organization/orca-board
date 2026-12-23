@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import { useTerminalKeyboardOpen } from "../../terminals/input/use-terminal-keyboard-open.ts";
-import { SidebarBottomEntries, type SidebarBottomEntriesProps } from "./SidebarBottomEntries.tsx";
+import { SidebarBottomEntries, type SidebarBottomEntriesProps } from "../shell/SidebarBottomEntries.tsx";
 
 /**
  * 手机页面里的那条底栏，整个看板只放这一处，换页不拆，焦点才留得在「更多」上。

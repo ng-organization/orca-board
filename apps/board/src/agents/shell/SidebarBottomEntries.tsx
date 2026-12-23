@@ -4,7 +4,7 @@ import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { bottomNavButtonClass, bottomNavIconClass } from "../bottom-nav/bottom-nav-button-class.ts";
 import type { BottomNavEntry, BottomNavHandlers, BottomNavLayout } from "../bottom-nav/bottom-nav-entry.ts";
 import { BottomNavIcon } from "../bottom-nav/BottomNavIcon.tsx";
-import { SidebarMoreMenu } from "./SidebarMoreMenu.tsx";
+import { SidebarMoreMenu } from "../bottom-nav/SidebarMoreMenu.tsx";
 
 export interface SidebarBottomEntriesProps extends BottomNavHandlers {
   readonly locale: Locale;
