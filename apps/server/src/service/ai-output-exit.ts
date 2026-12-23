@@ -59,6 +59,10 @@ export function sanitizeAiExitError(error: Error, logger: AiExitLogger): Error {
 /** 调用方传终端地址的入参。 */
 const ADDRESS_INPUT_FIELDS = ["from", "holder", "leadTerminalId", "baseTerminalId"] as const;
 
+/** 固定的一句，不带设备名和代号：出口清洗会把设备名换成代号，两种认法就分不出了。 */
+const AMBIGUOUS_ADDRESS_MESSAGE =
+  'This address is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. Use the terminalId from an earlier response instead, in the form <machine code>:<terminal>.';
+
 /**
  * 回来的地址可能是照返回里的代号写的（`m2/t5`）。前半截要是一台设备的名字、又是另一台设备的代号，
  * 就不知道说的是哪台，拒掉。只查调用方传进来的入参；内部按地址配对的流程照旧认名字，不经过这里。
@@ -73,7 +77,6 @@ export function refuseAmbiguousAddress(input: unknown, logger: AiExitLogger): vo
     const prefix = value.slice(0, value.indexOf("/"));
     const named = remotes.find((remote) => remote.name === prefix);
     if (named === undefined || named.machineCode === prefix || !codes.has(prefix)) continue;
-    const message = `Address prefix "${prefix}" is ambiguous: it is the name of device ${named.machineCode} and also the machine code of another device. Use the terminal id instead: ${named.machineCode}:<terminal> for the device named "${prefix}", or ${prefix}:<terminal> for the device with that code.`;
-    throw new ORPCError("INVALID_INPUT", { status: 400, message, data: { params: { field }, retryable: false, aiHint: "fix_input" } });
+    throw new ORPCError("INVALID_INPUT", { status: 400, message: AMBIGUOUS_ADDRESS_MESSAGE, data: { params: { field }, retryable: false, aiHint: "fix_input" } });
   }
 }
