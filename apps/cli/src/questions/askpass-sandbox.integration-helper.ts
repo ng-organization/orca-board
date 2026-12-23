@@ -5,13 +5,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { parseJson } from "@orca-board/contract";
+import { shellSingleQuote } from "@orca-board/host-runtime";
+import type { AskpassCommandResult } from "./askpass-failure.ts";
 import {
   ASKPASS_PROCESS_PATH, DriverReportSchema, ProcessEventSchema,
-  type CommandOutcome, type ProcessConfig, type ProcessEvent, type StartEvent, type ToolName,
+  type CommandOutcome, type ProcessConfig,
 } from "./askpass-process.integration-helper.ts";
+import {
+  STAND_IN_PATH, TOOL_NAMES, toolStandInArgs, type ProcessEvent, type StartEvent, type StubMode, type ToolName,
+} from "./askpass-stand-in.integration-helper.ts";
 import {
   startFakeAskpassBackend, type ClaimDecision, type FakeAskpassBackend,
 } from "./fake-askpass-backend.integration-helper.ts";
+import { executeSudoCommand } from "./sudo-command.ts";
 
 export interface AskpassSandboxOptions {
   readonly decide: (claimNumber: number) => ClaimDecision;
@@ -20,7 +26,7 @@ export interface AskpassSandboxOptions {
   readonly prompt?: string;
   readonly workDirName?: string;
   readonly locale?: ProcessConfig["locale"];
-  readonly stubMode?: ProcessConfig["stubMode"];
+  readonly stubMode?: StubMode;
   readonly uidOffset?: number;
   readonly env?: Readonly<Record<string, string>>;
 }
@@ -44,6 +50,8 @@ export interface AskpassSandbox {
   /** Runs several argument lists one after another in a single driver process. */
   readonly start: (command: ProcessConfig["command"], runs: readonly string[][], stdin?: string) => Promise<RunningCommand>;
   readonly run: (command: ProcessConfig["command"], args: string[], stdin?: string) => Promise<CommandRun>;
+  /** Calls `orca sudo` in this process: saves one CLI start in tests that launch the helper several times. */
+  readonly runSudoHere: (args: string[]) => Promise<AskpassCommandResult>;
   readonly targetCommand: (...args: string[]) => string[];
   readonly events: () => ProcessEvent[];
   readonly starts: (role: ToolName | "helper" | "target") => StartEvent[];
@@ -65,12 +73,17 @@ function pickEnv(extra: Readonly<Record<string, string>>): Record<string, string
   return { ...env, ...extra };
 }
 
-async function writeStandIns(rootDir: string, configPath: string): Promise<void> {
+async function writeStandIns(rootDir: string, recordPath: string, options: AskpassSandboxOptions): Promise<void> {
   await mkdir(join(rootDir, "bin"));
-  const launch = `exec '${process.execPath}' '${ASKPASS_PROCESS_PATH}'`;
-  await Promise.all(["sudo", "ssh-add", "ssh-keygen"].map(async (tool) => {
+  await Promise.all(TOOL_NAMES.map(async (tool) => {
     const toolPath = join(rootDir, "bin", tool);
-    await writeFile(toolPath, `#!/bin/sh\n${launch} ${tool} '${configPath}' "$@"\n`);
+    const launch = [process.execPath, ...toolStandInArgs(tool, {
+      recordPath,
+      stubMode: options.stubMode ?? "normal",
+      passwordHex: Buffer.from(options.password, "utf8").toString("hex"),
+      prompt: options.prompt ?? "[sudo] password: ",
+    })];
+    await writeFile(toolPath, `#!/bin/sh\nexec ${launch.map((part) => shellSingleQuote(part)).join(" ")} "$@"\n`);
     await chmod(toolPath, 0o755);
   }));
 }
@@ -79,6 +92,10 @@ function readEvents(recordPath: string): ProcessEvent[] {
   if (!existsSync(recordPath)) return [];
   return readFileSync(recordPath, "utf8").split("\n").filter((line) => line.length > 0)
     .map((line) => parseJson(line, ProcessEventSchema));
+}
+
+function assertCleanWire(backend: FakeAskpassBackend): void {
+  if (backend.protocolErrors.length > 0) throw new Error(`bad wire message: ${backend.protocolErrors.join("; ")}`);
 }
 
 function launchDriver(
@@ -102,7 +119,7 @@ function launchDriver(
     if (!existsSync(resultPath)) throw new Error(`driver left no result (exit ${String(code)}): ${stderr}`);
     const report = parseJson(readFileSync(resultPath, "utf8"), DriverReportSchema);
     if ("crash" in report) throw new Error(report.crash);
-    if (backend.protocolErrors.length > 0) throw new Error(`bad wire message: ${backend.protocolErrors.join("; ")}`);
+    assertCleanWire(backend);
     return { code, stdout, stderr, outcomes: report.outcomes };
   });
   return { kill: (signal) => { child.kill(signal); }, done };
@@ -122,28 +139,38 @@ export async function createAskpassSandbox(options: AskpassSandboxOptions): Prom
   const configPath = join(rootDir, "config.json");
   const recordPath = join(rootDir, "events.jsonl");
   await mkdir(workDir);
-  await writeStandIns(rootDir, configPath);
+  await writeStandIns(rootDir, recordPath, options);
   let runCount = 0;
 
-  const start: AskpassSandbox["start"] = async (command, runs, stdin = "") => {
+  const writeConfig = async (command: ProcessConfig["command"], runs: readonly string[][]): Promise<string> => {
     runCount += 1;
     const resultPath = join(rootDir, `result-${String(runCount)}.json`);
     const config: ProcessConfig = {
       sandboxDir: rootDir, recordPath, resultPath, socketPath, cwd: workDir, command, runs: [...runs],
       locale: options.locale ?? "zh-CN",
-      passwordHex: Buffer.from(options.password, "utf8").toString("hex"),
-      prompt: options.prompt ?? "[sudo] password: ",
       uidOffset: options.uidOffset ?? 0,
-      stubMode: options.stubMode ?? "normal",
     };
     await writeFile(configPath, JSON.stringify(config));
+    return resultPath;
+  };
+  const start: AskpassSandbox["start"] = async (command, runs, stdin = "") => {
+    const resultPath = await writeConfig(command, runs);
     return launchDriver(configPath, resultPath, pickEnv(options.env ?? {}), stdin, backend);
   };
   const events = (): ProcessEvent[] => readEvents(recordPath);
   return {
     backend, socketPath, workDir, start, events,
     run: async (command, args, stdin) => (await start(command, [args], stdin)).done,
-    targetCommand: (...args) => [process.execPath, ASKPASS_PROCESS_PATH, "target", configPath, ...args],
+    runSudoHere: async (args) => {
+      await writeConfig("sudo", [args]);
+      const outcome = await executeSudoCommand({
+        args, socketPath, cwd: workDir, env: pickEnv(options.env ?? {}), sudoPath: join(rootDir, "bin", "sudo"),
+        helperCommand: [process.execPath, ASKPASS_PROCESS_PATH, "helper", configPath, "askpass", "--helper"],
+      });
+      assertCleanWire(backend);
+      return outcome;
+    },
+    targetCommand: (...args) => [process.execPath, STAND_IN_PATH, "target", recordPath, ...args],
     starts: (role) =>
       events().filter((event): event is StartEvent => event.event === "start" && event.role === role),
   };

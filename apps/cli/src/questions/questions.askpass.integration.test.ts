@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { createAskpassSandbox, disposeAskpassSandboxes } from "./askpass-sandbox.integration-helper.ts";
+import type { StubMode } from "./askpass-stand-in.integration-helper.ts";
 
 const PASSPHRASE = "私钥 假口令$2'";
 const REASON = "发版签名：解锁本机私钥";
@@ -15,6 +16,21 @@ const UNLOCK_ARGS = {
 } as const;
 
 afterEach(disposeAskpassSandboxes);
+
+/** Runs ssh-add once in the given way; returns what the helper answered and which prompts reached the backend. */
+async function askOnce(stubMode: StubMode): Promise<{
+  readonly answers: ReadonlyArray<{ readonly label: string; readonly failed: boolean; readonly stdoutHex: string }>;
+  readonly prompts: readonly string[];
+}> {
+  const sandbox = await createAskpassSandbox({
+    password: PASSPHRASE, prompt: PROMPT, stubMode, decide: () => ({ kind: "approve", password: PASSPHRASE }),
+  });
+  await sandbox.run("askpass", ["--reason", REASON, "--", "ssh-add"]);
+  const answers = sandbox.events().filter((event) => event.event === "askpass")
+    .map(({ label, code, stdoutHex }) => ({ label, failed: code !== 0, stdoutHex }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  return { answers, prompts: sandbox.backend.claims.map((claim) => claim.prompt) };
+}
 
 it("#1218 做什么 2：orca askpass 用同一套登记跑 ssh-add、ssh-keygen，参数原样，带 SSH_ASKPASS 和 force", async () => {
   await Promise.all((["ssh-add", "ssh-keygen"] as const).map(async (tool) => {
@@ -81,23 +97,31 @@ it.each(["ssh-keygen", "ssh-add"] as const)("#1218 补定 1 的对照：同样�
   expect({ connections: sandbox.backend.connectionCount(), starts: sandbox.starts(tool).length }).toEqual({ connections: 2, starts: 1 });
 });
 
-it("#1218 验收 9：确认类提示和标准输出是终端时，辅助程序不要密码、不输出一个字节、退出码非 0", async () => {
-  const sandbox = await createAskpassSandbox({
-    password: PASSPHRASE, prompt: PROMPT, stubMode: "refusals", decide: () => ({ kind: "approve", password: PASSPHRASE }),
+const NO_PASSWORD = { failed: true, stdoutHex: "" };
+
+it.each([
+  { name: "SSH_ASKPASS_PROMPT=confirm 时", stubMode: "prompt_env_confirm", answers: [{ label: "prompt_env_confirm", ...NO_PASSWORD }] },
+  { name: "SSH_ASKPASS_PROMPT=none 时", stubMode: "prompt_env_none", answers: [{ label: "prompt_env_none", ...NO_PASSWORD }] },
+  { name: "提示是 yes/no 确认时", stubMode: "yes_no_prompt", answers: [{ label: "yes_no_prompt", ...NO_PASSWORD }] },
+  {
+    name: "标准输出是终端时",
+    stubMode: "stdout_is_terminal",
+    // The probe shows that the output really was a terminal.
+    answers: [
+      { label: "stdout_is_terminal", ...NO_PASSWORD },
+      { label: "terminal_probe", failed: false, stdoutHex: Buffer.from("yes").toString("hex") },
+    ],
+  },
+] as const)("#1218 验收 9：$name，辅助程序不要密码、不输出一个字节、退出码非 0", async ({ stubMode, answers }) => {
+  const seen = await askOnce(stubMode);
+  expect(seen.answers).toEqual(answers);
+  expect(seen.prompts).toEqual([]);
+});
+
+it("#1218 验收 9 的对照：同样的替身和后台，平常的密码提示照常要到密码", async () => {
+  expect(await askOnce("control")).toEqual({
+    answers: [{ label: "control", failed: false, stdoutHex: HEX_WITH_NEWLINE }], prompts: [PROMPT],
   });
-  await sandbox.run("askpass", ["--reason", REASON, "--", "ssh-add"]);
-  const answers = sandbox.events().filter((event) => event.event === "askpass")
-    .map(({ label, code, stdoutHex }) => ({ label, failed: code !== 0, stdoutHex }))
-    .sort((a, b) => a.label.localeCompare(b.label));
-  expect(answers).toEqual([
-    { label: "control", failed: false, stdoutHex: HEX_WITH_NEWLINE },
-    { label: "prompt_env_confirm", failed: true, stdoutHex: "" },
-    { label: "prompt_env_none", failed: true, stdoutHex: "" },
-    { label: "stdout_is_terminal", failed: true, stdoutHex: "" },
-    { label: "terminal_probe", failed: false, stdoutHex: Buffer.from("yes").toString("hex") },
-    { label: "yes_no_prompt", failed: true, stdoutHex: "" },
-  ]);
-  expect(sandbox.backend.claims.map((claim) => claim.prompt)).toEqual([PROMPT]);
 });
 
 it("#1218 验收 9：会话文件不在时，辅助程序拒绝，不联系后台", async () => {

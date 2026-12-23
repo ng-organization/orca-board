@@ -113,7 +113,7 @@ it("读密码的一端已关闭时，辅助程序退出码非 0，并留下原�
   const configPath = join(root, "config.json");
   const config: ProcessConfig = {
     sandboxDir: root, recordPath: join(root, "events.jsonl"), resultPath: join(root, "result.json"), socketPath, cwd: root,
-    locale: "zh-CN", passwordHex: "", prompt: "", uidOffset: 0, stubMode: "normal", command: "sudo", runs: [],
+    locale: "zh-CN", uidOffset: 0, command: "sudo", runs: [],
   };
   await writeFile(configPath, JSON.stringify(config));
   const registration = await registerAskpassCommand(
