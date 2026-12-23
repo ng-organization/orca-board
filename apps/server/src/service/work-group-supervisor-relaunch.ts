@@ -27,7 +27,10 @@ const ASK_STATE_TEXT: Readonly<Record<Exclude<AskState, "superseded">, string>> 
 const OUTDATED_INBOX_NOTE = "The latest inbox could not be read, or an answer was still being delivered: answers given while the lead was being replaced may be missing below. Check an entry marked \"no answer yet\" before asking again.";
 const MS_PER_MINUTE = 60_000;
 const INBOX_TAIL_LIMIT = 30;
-const PRESERVED_LEAD_LABEL_KEYS: readonly string[] = ["group", "orca.role", "orca.name", "orca.ticket", "orca.model"];
+/** The labels a first launch writes, minus the account. Others on the old terminal, such as its pending report, stay behind. */
+const PRESERVED_LEAD_LABEL_KEYS: readonly string[] = [
+  "group", "orca.managed", "orca.project", "orca.role", "orca.ticket", "orca.model", "orca.provider", "orca.name", "orca.effort",
+];
 
 interface QuotaRelaunchThrottleOptions {
   readonly gapMinutes: number;
@@ -96,10 +99,13 @@ function describeLaunchError(err: unknown): string {
   return message;
 }
 
-function resolveTakeoverCharter(charterText: string | undefined): string {
-  if (charterText !== undefined && charterText.trim().length > 0) return charterText.trim();
-  const bundle = resolveRoleCharterBundle("lead");
+function buildLeadCharterText(role?: Pick<RoleEntry, "id" | "charter" | "rootRoleId">): string {
+  const bundle = resolveRoleCharterBundle(role?.id ?? "lead", role?.charter, undefined, role?.rootRoleId);
   return `${bundle.commonRules}\n\n${bundle.roleCharter}`;
+}
+
+function resolveTakeoverCharter(charterText: string | undefined): string {
+  return charterText !== undefined && charterText.trim().length > 0 ? charterText.trim() : buildLeadCharterText();
 }
 
 export function buildLeadTakeoverPrompt(input: BuildLeadTakeoverPromptInput): string {
@@ -231,6 +237,12 @@ export function resolveLaunchArgv(
   }).argv;
 }
 
+/** herdr-core names an unnamed terminal after its address; that is not a name to hand on. */
+function replacementName({ leadTerminal, leadRole, roster }: RelaunchQuotaExhaustedLeadInput): string {
+  const { name, address, labels } = leadTerminal;
+  return typeof name === "string" && name.length > 0 && name !== address ? name : (labels["orca.name"] ?? `${leadRole.id}-${String(roster.issueNumber)}`);
+}
+
 function buildLaunchRequest(input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, prompt: string): LeadLaunchRequest {
   const { roster, leadRole, leadTerminal } = input;
   return {
@@ -238,6 +250,7 @@ function buildLaunchRequest(input: RelaunchQuotaExhaustedLeadInput, accountAlias
     role: { ...leadRole, accountAlias }, program: input.aiProgram,
     wrapCommand: (command) => resolveLaunchArgv(input, accountAlias, command),
     cwd: leadTerminal.cwd, prompt, labels: buildReplacementLabels(leadTerminal.labels, roster, accountAlias),
+    name: replacementName(input), parent: input.terminals.some((t) => t.address === leadTerminal.parent) ? leadTerminal.parent : null,
   };
 }
 
@@ -315,7 +328,13 @@ async function relaunchOnAccount(
   if (!input.throttle.tryAcquire(input.roster.groupId, input.nowMs)) {
     return { ok: false, code: "throttled", reason: `Quota relaunch for group "${input.roster.groupId}" is within minimum cooldown interval` };
   }
-  const promptInput = { roster: input.roster, inbox: input.inbox, newAccountAlias: accountAlias, reason: input.reason };
+  let charterText: string;
+  try {
+    charterText = buildLeadCharterText(input.leadRole);
+  } catch (err: unknown) {
+    return { ok: false, code: "launch_failed", reason: `The charter configured for role "${input.leadRole.id}" cannot be used (${failureCode(err)})` };
+  }
+  const promptInput = { roster: input.roster, inbox: input.inbox, newAccountAlias: accountAlias, reason: input.reason, charterText };
   return startAndHandOver(input, resolved.deps, { promptInput, bindReservation });
 }
 

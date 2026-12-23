@@ -1,11 +1,14 @@
 // 负责人换号重起时的投放、发凭证和收拾：设置文件、章程、权限规则少一样都不起人；每一步失败都不留能用的凭证、目录和半截终端。
 // 假 herdr-core + 内存里的真凭证服务。`leadLauncher` 是第一次起负责人那几步的替身：投放用真的 stageWorkGroupRoleAssets。
-import { LOCAL_MACHINE_CODE, WorkGroupDocGroupIdSchema, WorkGroupRoleIdentitySchema, type RoleEntry } from "@orca-board/contract";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { resolveRoleCharterBundle } from "@orca-board/charters";
+import {
+  LOCAL_MACHINE_CODE, WorkGroupDocGroupIdSchema, WorkGroupRoleIdentitySchema, workGroupRosterDocName, type RoleEntry, type WorkGroupRosterDoc,
+} from "@orca-board/contract";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
-import { AGY, CLAUDE, LIAISON } from "../testing/work-group-account-test-fixture.ts";
+import { AGY, CLAUDE, LIAISON, NOW, bound, liveTerminal } from "../testing/work-group-account-test-fixture.ts";
 import { FakeWorkGroupCore } from "../testing/work-group-core-test-fixture.ts";
 import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixture.ts";
 import { SpawnCore } from "../testing/work-group-spawn-core-test-fixture.ts";
@@ -14,6 +17,7 @@ import {
   launchReplacementLead, resolveLeadRelaunchDeps, type LeadLaunchRequest, type LeadLauncher, type LeadRelaunchDeps, type LeadRelaunchWiring,
 } from "./work-group-lead-relaunch-launch.ts";
 import { stageWorkGroupRoleAssets } from "./work-group-staging.ts";
+import { QuotaRelaunchThrottle, relaunchQuotaExhaustedLead } from "./work-group-supervisor-relaunch.ts";
 
 const SECRET_TEXT = "/home/someone/.secret refused for someone@example.com";
 const CHARTER = "# Relaunch Charter\n- Keep the evidence.";
@@ -25,7 +29,7 @@ const CHARTER_FILE: Readonly<Record<string, string>> = { claude_code: "role-char
 
 const REQUEST: LeadLaunchRequest = {
   groupId: WorkGroupDocGroupIdSchema.parse("wg-1-abcdef"), projectId: "repo:0123456789abcdef", issueNumber: 1, role: LEAD, program: CLAUDE,
-  wrapCommand: (command) => ["swap", "new-account", ...command], cwd: "/work/tree", prompt: "take over", labels: { "orca.role": "lead" },
+  wrapCommand: (command) => ["swap", "new-account", ...command], cwd: "/work/tree", prompt: "take over", labels: { "orca.role": "lead" }, name: "lead-1", parent: "t0",
 };
 
 function launcherOf(client: HerdrClientPort, dispatch: HerdrDispatchPort): LeadLauncher {
@@ -37,8 +41,8 @@ function launcherOf(client: HerdrClientPort, dispatch: HerdrDispatchPort): LeadL
       herdrClient: client, herdrDispatch: dispatch, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program, wrapCliCommand: wrapCommand,
       cwd, prompt, ticket: issueNumber, ...credential,
     }),
-    run: ({ cwd, labels }, staged) => dispatch.runTerminal({
-      argv: staged.command, cwd, labels, env: { PATH: `${staged.dirPath}:${staged.devicePath}`, ORCA_TOKEN_FILE: staged.credentialFilePath },
+    run: ({ cwd, labels, name, parent }, staged) => dispatch.runTerminal({
+      argv: staged.command, cwd, labels, name, ...(parent !== null ? { parent } : { noParent: true }), env: { PATH: `${staged.dirPath}:${staged.devicePath}`, ORCA_TOKEN_FILE: staged.credentialFilePath },
     }),
   };
 }
@@ -158,10 +162,8 @@ it("新终端起不来：只报哪一步和原因码，凭证和目录收干净"
 
 it("凭证登记不上：新终端停掉，目录收干净", async () => {
   const rig = await newRig();
-  const authService = Object.assign(Object.create(rig.deps.authService) as typeof rig.deps.authService, {
-    registerPreparedCredential: () => { throw new Error(SECRET_TEXT); },
-  });
-  const outcome = await launchReplacementLead({ ...rig.deps, authService }, REQUEST, () => Promise.resolve(null));
+  vi.spyOn(rig.deps.authService, "registerPreparedCredential").mockImplementation(() => { throw new Error(SECRET_TEXT); });
+  const outcome = await rig.launch();
   expect(outcome).toEqual({ ok: false, reason: "Failed to register the credential of the replacement lead (call_failed)" });
   await expectNothingLeft(rig);
 });
@@ -196,4 +198,81 @@ it.each<keyof LeadRelaunchWiring>(["leadLauncher", "authService", "cleanupTracke
   expect(resolveLeadRelaunchDeps(wiring, herdr)).toMatchObject({ ok: true });
   expect(resolveLeadRelaunchDeps({ ...wiring, [missing]: undefined }, herdr)).toMatchObject({ ok: false });
   expect(resolveLeadRelaunchDeps({ ...wiring, getApiBaseUrl: () => "" }, herdr)).toMatchObject({ ok: false });
+});
+
+const ROSTER: WorkGroupRosterDoc = {
+  groupId: REQUEST.groupId, projectId: REQUEST.projectId, issueNumber: 1, issueQueue: [], completedIssues: [], leadTerminalId: OLD,
+  configVersion: "a".repeat(64), createdAt: new Date(NOW).toISOString(), members: [], worktrees: [], scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
+};
+const FIRST_LABELS = {
+  group: ROSTER.groupId, "orca.managed": "1", "orca.project": ROSTER.projectId, "orca.role": "lead", "orca.ticket": "1", "orca.model": LEAD.model,
+  "orca.provider": "claude_code", "orca.name": "lead-one", "orca.effort": "high", "orca.account": "old-account",
+};
+
+/** 从旧负责人 `old` 真走一遍换号重起。`wired: false` 是后台没接好；`role` 盖在负责人角色配置上。 */
+async function relaunchFrom(rig: Rig, old: Partial<HerdrTerminal>, wired = true, role: Partial<RoleEntry> = {}) {
+  const { launcher: leadLauncher, authService, cleanupTracker, logger, herdrClient, herdrDispatch } = rig.deps;
+  rig.core.writeDocDirect(workGroupRosterDocName(ROSTER.groupId), ROSTER);
+  const throttle = new QuotaRelaunchThrottle({ gapMinutes: 1 });
+  const outcome = await relaunchQuotaExhaustedLead({
+    roster: ROSTER, inbox: [], leadTerminal: { ...liveTerminal(OLD, FIRST_LABELS), ...old }, leadRole: { ...LEAD, accountAlias: ["old-account", "new-account"], ...role },
+    aiProgram: CLAUDE, machineId: "m1", accountBindings: [bound("old-account", "1", "cswap"), bound("new-account", "2", "cswap")],
+    terminals: [liveTerminal("t0")], throttle, herdrClient, herdrDispatch, reason: "quota exhausted", nowMs: NOW,
+    ...(wired ? { launchWiring: { leadLauncher, authService, cleanupTracker, logger, getApiBaseUrl: () => BACKEND_URL } } : {}),
+  });
+  return { outcome, throttle, run: rig.spawn.runs[0]?.params };
+}
+
+it("后台没接好：报重起失败，旧负责人不动，不占冷却时间", async () => {
+  const rig = await newRig();
+  const { outcome, throttle } = await relaunchFrom(rig, {}, false);
+  expect(outcome).toMatchObject({ ok: false, code: "launch_failed" });
+  expect([rig.core.kills, rig.spawn.runs, throttle.lastRelaunchAt(ROSTER.groupId)]).toEqual([[], [], null]);
+});
+
+it("第一次起时有的标签都带过去，只换账号；上报用的临时标签不带", async () => {
+  const { run } = await relaunchFrom(await newRig(), { labels: { ...FIRST_LABELS, "orca.report": "done" } });
+  expect(run?.labels).toEqual({ ...FIRST_LABELS, "orca.account": "new-account" });
+});
+
+it("旧负责人原来没有的标签不多出来", async () => {
+  const own = { group: ROSTER.groupId, "orca.role": "lead", "orca.name": "lead-one" };
+  const { run } = await relaunchFrom(await newRig(), { labels: own });
+  expect(run?.labels).toEqual({ ...own, "orca.account": "new-account" });
+});
+
+it.each<{ readonly what: string; readonly old: Partial<HerdrTerminal>; readonly name: string }>([
+  { what: "沿用旧终端的名字", old: { name: "lead-named" }, name: "lead-named" },
+  { what: "旧终端没起过名，用 orca.name", old: { name: OLD }, name: "lead-one" },
+  { what: "连 orca.name 也没有，用角色和单号", old: { name: OLD, labels: {} }, name: "lead-1" },
+])("终端名：$what", async ({ old, name }) => {
+  expect((await relaunchFrom(await newRig(), old)).run?.name).toBe(name);
+});
+
+it("挂在旧负责人原来的上级下面；没有上级、或上级已经不在了，就不挂", async () => {
+  expect((await relaunchFrom(await newRig(), { parent: "t0" })).run).toMatchObject({ parent: "t0" });
+  for (const parent of [null, "t-gone"]) {
+    const { run } = await relaunchFrom(await newRig(), { parent });
+    expect(run).toMatchObject({ noParent: true });
+    expect(run?.parent).toBeUndefined();
+  }
+});
+
+it("投放用旧负责人的工作目录；接手说明里是配置写的章程，前面带通用规矩", async () => {
+  const rig = await newRig();
+  const { outcome, run } = await relaunchFrom(rig, { cwd: "/work/old-tree" });
+  expect(run?.cwd).toBe("/work/old-tree");
+  const prompt = outcome.ok ? outcome.takeoverPrompt : "";
+  expect(prompt).toContain(CHARTER);
+  const bundle = resolveRoleCharterBundle("lead");
+  expect(prompt).toContain(bundle.commonRules);
+  expect(prompt, "不能退回自带的负责人章程").not.toContain(bundle.roleCharter);
+  expect(rig.core.sendsTo("t101").map((send) => send.text)).toEqual([prompt]);
+});
+
+it("自定义负责人角色没有章程可用：报重起失败，旧负责人不动", async () => {
+  const rig = await newRig();
+  const { outcome } = await relaunchFrom(rig, {}, true, { id: "custom_lead", charter: undefined });
+  expect(outcome).toMatchObject({ ok: false, code: "launch_failed" });
+  expect([rig.core.kills, rig.spawn.runs]).toEqual([[], []]);
 });
