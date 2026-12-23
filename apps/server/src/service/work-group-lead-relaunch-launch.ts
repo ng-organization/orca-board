@@ -23,6 +23,9 @@ export interface LeadLaunchRequest {
   readonly cwd: string;
   readonly prompt: string;
   readonly labels: Readonly<Record<string, string>>;
+  readonly name: string;
+  /** Null starts the terminal without a parent. */
+  readonly parent: string | null;
 }
 
 /** The first-launch steps of a lead; a relaunch goes through the same ones instead of keeping its own. */
