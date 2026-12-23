@@ -1,5 +1,9 @@
+import { DEFAULTS_TOML_PATH } from "@orca-board/host-runtime";
+import { readFileSync } from "node:fs";
+import { parse as parseToml } from "smol-toml";
 import { expect, it } from "vitest";
 import { ConfigValidationError, loadServerConfig } from "./config.ts";
+import { RawConfigSchema } from "./config-schema.ts";
 import { DEFAULT_SERVER_PORT, resolveServerPaths } from "./paths.ts";
 
 it("loads defaults and resolves XDG paths when ORCA_HOME is unset", () => {
@@ -212,4 +216,28 @@ it("validates [[models]] roles against effective orchestration role table", () =
     },
   });
   expect(loaded.models[0]?.role).toBe("security_reviewer");
+});
+
+it("[work_overview] 自带的默认值是 60 秒、24 小时，后台认这一节", () => {
+  expect(RawConfigSchema.parse(parseToml(readFileSync(DEFAULTS_TOML_PATH, "utf8")))).toMatchObject({
+    work_overview: { github_refresh_seconds: 60, merged_hours: 24 },
+  });
+});
+
+it.each([
+  { line: "github_refresh_seconds = 9", path: "work_overview.github_refresh_seconds" },
+  { line: "merged_hours = 169", path: "work_overview.merged_hours" },
+  { line: "merged_hour = 24", path: "work_overview" },
+])("[work_overview] 写成 $line：报错指明 $path 和第几行；写对了就照收", ({ line, path }) => {
+  const load = (text: string): unknown => loadServerConfig({ env: { ORCA_HOME: "/tmp/orca-work-overview" }, readFileText: (file) => (file.endsWith("/config.toml") ? `[work_overview]\n${text}\n` : null) });
+  expect(() => load("github_refresh_seconds = 10\nmerged_hours = 168")).not.toThrow();
+  let caught: unknown;
+  try {
+    load(line);
+  } catch (err: unknown) {
+    caught = err;
+  }
+  expect(caught).toBeInstanceOf(ConfigValidationError);
+  const anyLine: unknown = expect.any(Number);
+  expect(caught).toMatchObject({ issues: [{ path, line: anyLine }] });
 });
