@@ -1,19 +1,9 @@
-import type {
-  ConversationBlock,
-  ConversationBlockId,
-  ConversationCursor,
-  ConversationDeliveryUpdatedEvent,
-  ConversationFallbackReason,
-  ConversationSessionId,
-  ConversationTelemetry,
-  GetConversationOutput,
-  MessageDeliveryState,
-  MessageDeliveryTracking,
-  MessageDeliveryUnverifiedReason,
-  OutboundMessageId,
-  OwnerMessageBlock,
-  QueuedConversationMessage,
-  TerminalId,
+import {
+  normalizeConversationCompareText, stripEdgeImagePlaceholders, stripTrailingPathLines,
+  type ConversationBlock, type ConversationBlockId, type ConversationCursor, type ConversationDeliveryUpdatedEvent,
+  type ConversationFallbackReason, type ConversationSessionId, type ConversationTelemetry, type GetConversationOutput,
+  type MessageDeliveryState, type MessageDeliveryTracking, type MessageDeliveryUnverifiedReason,
+  type OutboundMessageId, type OwnerMessageBlock, type QueuedConversationMessage, type TerminalId,
 } from "@orca-board/contract";
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 
@@ -45,11 +35,7 @@ export interface RecordedDeliveryEvent {
   readonly matchedBlockId: ConversationBlockId | null;
 }
 
-export type ConversationViewMode =
-  | "loading"
-  | "empty"
-  | "conversation"
-  | "terminal_fallback";
+export type ConversationViewMode = "loading" | "empty" | "conversation" | "terminal_fallback";
 
 export interface ConversationStoreSnapshot {
   readonly mode: ConversationViewMode;
@@ -77,27 +63,33 @@ export interface ConversationStoreSnapshot {
   readonly telemetryVersion: number;
 }
 
-const CLOCK_SKEW_TOLERANCE_MS = 1000;
+const CLOCK_SKEW_TOLERANCE_MS = 15_000;
 
 export function normalizeCompareText(raw: string): string {
-  return raw.replace(/\r\n/gu, "\n").replace(/\s+/gu, " ").trim();
+  return normalizeConversationCompareText(raw);
 }
 
 function matchesOwnerBlockContent(
-  item: TrackedOutboundMessage,
-  block: OwnerMessageBlock,
+  item: Pick<TrackedOutboundMessage, "text" | "imageCount">,
+  block: Pick<OwnerMessageBlock, "text" | "imageCount">,
 ): boolean {
   const itemText = normalizeCompareText(item.text);
   const blockText = normalizeCompareText(block.text);
+  if (item.imageCount === 0) return block.imageCount === 0 && blockText === itemText;
+  if (block.imageCount > 0 && block.imageCount !== item.imageCount) return false;
+  const stripped = stripEdgeImagePlaceholders(block.text);
+  if (block.imageCount === 0 && stripped.removedCount > 0 && stripped.removedCount !== item.imageCount) {
+    return false;
+  }
+  const hasImageEvidence =
+    block.imageCount === item.imageCount || stripped.removedCount === item.imageCount;
   if (itemText.length === 0) {
-    return item.imageCount > 0 && (block.imageCount >= item.imageCount || blockText.length > 0);
+    if (hasImageEvidence && stripped.text.length === 0) return true;
+    return stripTrailingPathLines(block.text, item.imageCount) === "";
   }
-  if (item.imageCount === 0) {
-    return blockText === itemText;
-  }
-  const textMatches = blockText === itemText || blockText.includes(itemText);
-  const imageMatches = block.imageCount >= item.imageCount || blockText.length > itemText.length;
-  return textMatches && imageMatches;
+  if (blockText === itemText) return true;
+  if (hasImageEvidence && stripped.text === itemText) return true;
+  return stripTrailingPathLines(block.text, item.imageCount) === itemText;
 }
 
 export function collectBaselineOwnerBlockIds(
@@ -113,9 +105,7 @@ export function collectBaselineOwnerBlockIds(
     if (block.outboundMessageId === messageId || block.id === matchedBlockId) continue;
     if (block.timestamp !== null && !Number.isNaN(sentAtMs)) {
       const blockMs = Date.parse(block.timestamp);
-      if (!Number.isNaN(blockMs) && blockMs >= sentAtMs - CLOCK_SKEW_TOLERANCE_MS) {
-        continue;
-      }
+      if (!Number.isNaN(blockMs) && blockMs >= sentAtMs - CLOCK_SKEW_TOLERANCE_MS) continue;
     }
     ids.push(block.id);
   }
@@ -127,8 +117,7 @@ export function mergePrependedBlocks(
   existing: readonly ConversationBlock[],
 ): readonly ConversationBlock[] {
   const existingIds = new Set(existing.map((b) => b.id));
-  const uniqueOlder = older.filter((b) => !existingIds.has(b.id));
-  return [...uniqueOlder, ...existing];
+  return [...older.filter((b) => !existingIds.has(b.id)), ...existing];
 }
 
 export function mergeAppendedBlocks(
@@ -143,12 +132,8 @@ export function mergeAppendedBlocks(
   const next = [...existing];
   for (const block of appended) {
     const idx = indexById.get(block.id);
-    if (idx !== undefined) {
-      next[idx] = block;
-    } else {
-      indexById.set(block.id, next.length);
-      next.push(block);
-    }
+    if (idx !== undefined) next[idx] = block;
+    else { indexById.set(block.id, next.length); next.push(block); }
   }
   return next;
 }
@@ -162,8 +147,7 @@ function findFallbackMatchedBlockId(
   const excluded = new Set(item.baselineOwnerBlockIds);
   for (const block of blocks) {
     if (block.kind !== "owner_message" || block.outboundMessageId !== undefined) continue;
-    if (!eligibleBlockIds.has(block.id)) continue;
-    if (excluded.has(block.id) || claimedBlockIds.has(block.id)) continue;
+    if (!eligibleBlockIds.has(block.id) || excluded.has(block.id) || claimedBlockIds.has(block.id)) continue;
     if (matchesOwnerBlockContent(item, block)) return block.id;
   }
   return null;
@@ -183,15 +167,9 @@ function reconcileFallbackTracked(
   let nextDelivery = deliveryByBlockId;
   const remaining: TrackedOutboundMessage[] = [];
   for (const item of items) {
-    if (item.deliveryTracking === "unverified") {
-      remaining.push(item);
-      continue;
-    }
-    const isStillQueued =
-      item.matchedQueueId !== null && activeQueuedIds?.has(item.matchedQueueId) === true;
-    const fallbackId = isStillQueued
-      ? null
-      : findFallbackMatchedBlockId(item, blocks, claimedBlockIds, fallbackEligibleBlockIds);
+    if (item.deliveryTracking === "unverified") { remaining.push(item); continue; }
+    const isStillQueued = item.matchedQueueId !== null && activeQueuedIds?.has(item.matchedQueueId) === true;
+    const fallbackId = isStillQueued ? null : findFallbackMatchedBlockId(item, blocks, claimedBlockIds, fallbackEligibleBlockIds);
     if (fallbackId !== null) {
       nextDelivery = { ...nextDelivery, [fallbackId]: "read" };
       claimedBlockIds.add(fallbackId);
@@ -231,16 +209,10 @@ export function reconcileTrackedWithBlocks(
       afterExact.push(matchedId !== null ? { ...item, matchedBlockId: matchedId } : item);
     }
   }
-  if (
-    fallbackEligibleBlockIds === undefined ||
-    fallbackEligibleBlockIds.size === 0 ||
-    afterExact.length === 0
-  ) {
+  if (fallbackEligibleBlockIds === undefined || fallbackEligibleBlockIds.size === 0 || afterExact.length === 0) {
     return { tracked: afterExact, deliveryByBlockId: nextDelivery };
   }
-  return reconcileFallbackTracked(
-    afterExact, blocks, claimedBlockIds, nextDelivery, fallbackEligibleBlockIds, activeQueuedIds,
-  );
+  return reconcileFallbackTracked(afterExact, blocks, claimedBlockIds, nextDelivery, fallbackEligibleBlockIds, activeQueuedIds);
 }
 
 export function updateTrackedListForDelivery(
@@ -272,16 +244,10 @@ export function computePageApplyVersions(
   snapshot: ConversationStoreSnapshot,
   page: GetConversationOutput,
   refreshingCached: boolean,
-): Pick<
-  ConversationStoreSnapshot,
-  "liveAppendVersion" | "liveContentVersion" | "prependVersion" | "telemetryVersion"
-> {
+): Pick<ConversationStoreSnapshot, "liveAppendVersion" | "liveContentVersion" | "prependVersion" | "telemetryVersion"> {
   const settlingCache = snapshot.refreshingCached && !refreshingCached;
   const prevIds = settlingCache ? new Set(snapshot.blocks.map((b) => b.id)) : null;
-  const addedBlock =
-    prevIds !== null &&
-    page.mode === "conversation" &&
-    page.blocks.some((b) => !prevIds.has(b.id));
+  const addedBlock = prevIds !== null && page.mode === "conversation" && page.blocks.some((b) => !prevIds.has(b.id));
   return {
     liveAppendVersion: snapshot.liveAppendVersion + (addedBlock ? 1 : 0),
     liveContentVersion: snapshot.liveContentVersion + (settlingCache ? 1 : 0),
@@ -304,9 +270,7 @@ export function applyDeliveryUpdatedEvent(
   return {
     ...snapshot,
     conversationSeq: nextSeq,
-    trackedMessages: updateTrackedListForDelivery(
-      snapshot.trackedMessages, event, blockAlreadyPresent,
-    ),
+    trackedMessages: updateTrackedListForDelivery(snapshot.trackedMessages, event, blockAlreadyPresent),
     deliveryByBlockId: nextDelivery,
     errorCode: null,
     errorDetail: null,

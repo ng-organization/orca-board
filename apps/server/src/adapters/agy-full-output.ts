@@ -32,6 +32,7 @@ export const AgyStepSchema = z.object({
   cache_read_tokens: z.unknown().optional(),
   content: z.string().optional(),
   thinking: z.string().optional(),
+  media: z.array(z.unknown()).optional(),
   tool_calls: z.array(AgyToolCallSchema).optional(),
   truncated_fields: z.array(z.string()).optional(),
 });

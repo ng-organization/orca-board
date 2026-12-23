@@ -10,7 +10,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { createConversationStore, type ConversationStore } from "../session/conversation-store.ts";
-import { ConversationMessageList } from "./ConversationMessageList.tsx";
+import { ConversationMessageList } from "../messages/ConversationMessageList.tsx";
 
 afterEach(() => {
   cleanup();

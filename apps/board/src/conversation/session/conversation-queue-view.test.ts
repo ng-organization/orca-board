@@ -99,26 +99,22 @@ it("pairs consecutive identical-text queued messages 1-to-1 without false dedupl
   const msg1 = recordLocal(store, "msg:dup000000001", "run tests", "2026-12-10T10:01:01.000Z");
   const msg2 = recordLocal(store, "msg:dup000000002", "run tests", "2026-12-10T10:01:02.000Z");
 
-  // First enqueue without outboundMessageId pairs only with msg1, leaving msg2 visible
   pushQueueUpdate(store, 2, [{ id: "cl_q_1", text: "run tests", timestamp: "2026-12-10T10:01:03.000Z" }]);
   expect(selectQueuedTrayItems(store.getSnapshot()).map((i) => i.testId)).toEqual([
     `outbound-msg-${msg1}`, `outbound-msg-${msg2}`,
   ]);
 
-  // Second enqueue pairs with msg2
   pushQueueUpdate(store, 3, [
     { id: "cl_q_1", text: "run tests", timestamp: "2026-12-10T10:01:03.000Z" },
     { id: "cl_q_2", text: "run tests", timestamp: "2026-12-10T10:01:04.000Z" },
   ]);
   expect(selectQueuedTrayItems(store.getSnapshot())).toHaveLength(2);
 
-  // First absorbed mid-turn while second remains queued
   pushQueueUpdate(store, 4, [{ id: "cl_q_2", text: "run tests", timestamp: "2026-12-10T10:01:04.000Z" }]);
   pushOwnerAppended(store, 5, "u-dup-1", "run tests");
   expect(store.getSnapshot().deliveryByBlockId["u-dup-1"]).toBe("read");
   expect(selectQueuedTrayItems(store.getSnapshot()).map((i) => i.testId)).toEqual([`outbound-msg-${msg2}`]);
 
-  // Second consumed
   pushQueueUpdate(store, 6, []);
   pushOwnerAppended(store, 7, "u-dup-2", "run tests");
   expect(store.getSnapshot().deliveryByBlockId["u-dup-2"]).toBe("read");
@@ -194,17 +190,14 @@ it("does not text-fallback pair a local outbound message with a server queue ite
   }));
   const msgB = recordLocal(store, "msg:localdev000b", "run tests", "2026-12-10T10:01:02.000Z");
 
-  // Both msgA (remote queue item) and msgB (unpaired local item) remain distinct
   expect(store.getSnapshot().trackedMessages[0]?.matchedQueueId).toBeNull();
   expect(selectQueuedTrayItems(store.getSnapshot()).map((i) => i.testId)).toEqual([
     "queued-msg-cl_q_a", `outbound-msg-${msgB}`,
   ]);
 
-  // Dequeuing msgA must not falsely evict msgB from the queued tray
   pushQueueUpdate(store, 2, []);
   expect(selectQueuedTrayItems(store.getSnapshot()).map((i) => i.testId)).toEqual([`outbound-msg-${msgB}`]);
 
-  // Same-device out-of-order HTTP: msgB already recorded when msgEarly's SSE queue entry arrives first
   const msgEarly = OutboundMessageIdSchema.parse("msg:early0000001");
   pushQueueUpdate(store, 3, [
     { id: "cl_q_early", text: "run tests", timestamp: "2026-12-10T10:01:03.000Z", outboundMessageId: msgEarly },
@@ -278,7 +271,6 @@ it("does not let cancelled queued items in dequeuedTracked hijack subsequent sam
   const store = createConversationStore();
   store.applyInitialPage(makePage({ seq: 1, blocks: [makeAssistantBlock("a1", "working")] }));
 
-  // 1) Cancelled queue item followed by same-text resend and applyResyncedPage (no outboundMessageId)
   recordLocal(store, "msg:cancel000001", "deploy staging", "2026-12-10T10:01:01.000Z");
   pushQueueUpdate(store, 2, [{ id: "cl_q_c1", text: "deploy staging", timestamp: null }]);
   pushQueueUpdate(store, 3, []);
@@ -290,7 +282,6 @@ it("does not let cancelled queued items in dequeuedTracked hijack subsequent sam
   expect(store.getSnapshot().deliveryByBlockId["u-retry-1"]).toBe("read");
   expect(selectQueuedTrayItems(store.getSnapshot())).toEqual([]);
 
-  // 2) Cancelled queue item followed by same-text resend and live unattributed owner_message
   recordLocal(store, "msg:cancel000002", "check logs", "2026-12-10T10:02:01.000Z");
   pushQueueUpdate(store, 5, [{ id: "cl_q_c2", text: "check logs", timestamp: null }]);
   pushQueueUpdate(store, 6, []);
@@ -299,7 +290,6 @@ it("does not let cancelled queued items in dequeuedTracked hijack subsequent sam
   expect(store.getSnapshot().deliveryByBlockId["u-retry-2"]).toBe("read");
   expect(selectQueuedTrayItems(store.getSnapshot())).toEqual([]);
 
-  // 3) Cancelled queue item purged after subsequent assistant turn does not claim later terminal owner_message
   recordLocal(store, "msg:cancel000003", "tail errors", "2026-12-10T10:03:01.000Z");
   pushQueueUpdate(store, 8, [{ id: "cl_q_c3", text: "tail errors", timestamp: null }]);
   pushQueueUpdate(store, 9, []);
@@ -309,4 +299,27 @@ it("does not let cancelled queued items in dequeuedTracked hijack subsequent sam
   }));
   pushOwnerAppended(store, 11, "u-term-3", "tail errors");
   expect(store.getSnapshot().deliveryByBlockId["u-term-3"]).toBeUndefined();
+});
+
+it("does not merge an image-only queued message with a text-and-image queue item or cross-pair 1 vs 2 images", () => {
+  const store = createConversationStore();
+  store.applyInitialPage(makePage({ seq: 1, blocks: [makeAssistantBlock("a1", "working")] }));
+
+  const pureImg = recordLocal(store, "msg:pureimg00001", "", "2026-12-10T10:01:01.000Z", "queued", 1);
+  const oneImg = recordLocal(store, "msg:sameimg00001", "请看报错", "2026-12-10T10:01:02.000Z", "queued", 1);
+  const twoImg = recordLocal(store, "msg:sameimg00002", "请看报错", "2026-12-10T10:01:03.000Z", "queued", 2);
+
+  pushQueueUpdate(store, 2, [{ id: "cl_q_two", text: "[Image #2] [Image #3] 请看报错", timestamp: null }]);
+  expect(store.getSnapshot().trackedMessages.map((m) => [m.messageId, m.matchedQueueId])).toEqual([
+    [pureImg, null], [oneImg, null], [twoImg, "cl_q_two"],
+  ]);
+
+  pushQueueUpdate(store, 3, [
+    { id: "cl_q_two", text: "[Image #2] [Image #3] 请看报错", timestamp: null },
+    { id: "cl_q_one", text: "[Image #1] 请看报错", timestamp: null },
+    { id: "cl_q_pure", text: "[Image #4]", timestamp: null },
+  ]);
+  expect(store.getSnapshot().trackedMessages.map((m) => [m.messageId, m.matchedQueueId])).toEqual([
+    [pureImg, "cl_q_pure"], [oneImg, "cl_q_one"], [twoImg, "cl_q_two"],
+  ]);
 });

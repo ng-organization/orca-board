@@ -1,4 +1,4 @@
-import type { ConversationBlock, MessageDeliveryState, MessageDeliveryTracking, MessageDeliveryUnverifiedReason, OutboundMessageId, QueuedConversationMessage } from "@orca-board/contract";
+import { stripEdgeImagePlaceholders, stripTrailingPathLines, type ConversationBlock, type MessageDeliveryState, type MessageDeliveryTracking, type MessageDeliveryUnverifiedReason, type OutboundMessageId, type QueuedConversationMessage } from "@orca-board/contract";
 import { normalizeCompareText, reconcileTrackedWithBlocks, type ConversationStoreSnapshot, type RetryingFailureCode, type RetryingOutboundMessage, type TrackedOutboundMessage } from "./conversation-store-state.ts";
 
 const MAX_DEQUEUED_TRACKED = 32;
@@ -6,6 +6,7 @@ const MAX_DEQUEUED_TRACKED = 32;
 export interface QueuedTrayItem {
   readonly key: string; readonly testId: string; readonly badgeTestId: string;
   readonly text: string; readonly imageCount: number; readonly deliveryState: MessageDeliveryState;
+  readonly sentAt?: string | undefined;
   readonly deliveryTracking?: MessageDeliveryTracking | undefined;
   readonly deliveryTrackingReason?: MessageDeliveryUnverifiedReason | undefined;
   readonly retrying?: boolean | undefined; readonly retryMessageId?: OutboundMessageId | undefined;
@@ -23,9 +24,20 @@ function matchesQueuedItemContent(
 ): boolean {
   const trackedText = normalizeCompareText(tracked.text);
   const queuedText = normalizeCompareText(queued.text);
-  if (trackedText.length === 0) return tracked.imageCount > 0 && queuedText.length > 0;
+  const stripped = stripEdgeImagePlaceholders(queued.text);
+  if (trackedText.length === 0) {
+    return (
+      tracked.imageCount > 0 &&
+      ((stripped.removedCount === tracked.imageCount && stripped.text.length === 0) ||
+        stripTrailingPathLines(queued.text, tracked.imageCount) === "")
+    );
+  }
   if (tracked.imageCount === 0) return queuedText === trackedText;
-  return queuedText === trackedText || queuedText.includes(trackedText);
+  return (
+    queuedText === trackedText ||
+    (stripped.removedCount === tracked.imageCount && stripped.text === trackedText) ||
+    stripTrailingPathLines(queued.text, tracked.imageCount) === trackedText
+  );
 }
 
 function pairByPredicate(
@@ -251,6 +263,7 @@ function appendUnpairedTrackedItems(
       text: t.text,
       imageCount: t.imageCount,
       deliveryState: t.deliveryState,
+      ...(t.deliveryState !== "queued" ? { sentAt: t.sentAt } : {}),
       ...(t.deliveryTracking !== undefined ? { deliveryTracking: t.deliveryTracking } : {}),
       ...(t.deliveryTrackingReason !== undefined ? { deliveryTrackingReason: t.deliveryTrackingReason } : {}),
     });

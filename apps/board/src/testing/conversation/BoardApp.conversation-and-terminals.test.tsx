@@ -230,6 +230,11 @@ it("uploads image, retries 503 send, updates delivery state to read, and enforce
   expect(fakeState.uploadedImages).toBe(1);
 
   convStream.push(ConversationEventSchema.parse({
+    kind: "conversation_blocks_appended", seq: 2, serverTime: "2026-12-07T10:11:00.000Z",
+    agentId: "m1:t1", sessionId: "sess-cur",
+    blocks: [{ id: "b-sent", sessionId: "sess-cur", timestamp: "2026-12-07T10:11:00.000Z", kind: "owner_message", text: "Ship it", imageCount: 1, truncated: false, outputId: null }],
+  }));
+  convStream.push(ConversationEventSchema.parse({
     kind: "conversation_delivery_updated", seq: 3, serverTime: "2026-12-07T10:11:05.000Z",
     agentId: "m1:t1", messageId: "msg:001122334455", deliveryState: "read", matchedBlockId: "b-sent",
   }));
