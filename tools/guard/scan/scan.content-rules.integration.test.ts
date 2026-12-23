@@ -147,6 +147,7 @@ it("临时目录的路径里含 node_modules 时照样拦下", async () => {
       files: [{ relPath: "s.txt", locationPrefix: "s", lines: [{ location: "s line 1", text: `token=${TOKEN}` }] }],
       env: fx.baseEnv,
       gitleaksBin: "gitleaks",
+      defaultConfigPath: join(fx.repoDir, ".gitleaks.toml"),
     });
     expect(res).toMatchObject({ kind: "leaks", findings: [expect.stringContaining("github-pat")] });
   } finally {

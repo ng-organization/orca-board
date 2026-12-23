@@ -98,7 +98,7 @@ it("pre-push 把远端名交给扫描：换了底再强推，远端 main 上已�
   expect(await fx.runPrePush(pushLine(newSha, oldSha, "refs/heads/feat"))).toMatchObject(PASSED);
 });
 
-it("secrets.yml 的扫描命令扫全部历史：后来删掉的密钥照拦，放行注释和 .gitleaksignore 不管用；干净历史放行", async () => {
+it("secrets.yml 的扫描命令扫全部历史：后来删掉的密钥照拦，放行注释和 .gitleaksignore 不管用；git 吐警告照扫；干净历史放行", async () => {
   const workflow = await readFile(SECRETS_WORKFLOW, "utf8");
   const command = /-\s*name:\s*Scan all commits[\s\S]*?^\s*run:\s*'(.+)'$/mu.exec(workflow)?.[1];
   if (command === undefined) throw new Error("secrets.yml 里找不到 Scan all commits 的 run 命令");
@@ -109,6 +109,11 @@ it("secrets.yml 的扫描命令扫全部历史：后来删掉的密钥照拦，�
   await fx.commitFile("ci.txt", "删掉了\n", "remove");
   await writeIgnoreFile("ci.txt:github-pat:1", `${secretSha}:ci.txt:github-pat:1`);
   expect(blockedBy("github-pat", await runScan())).toEqual(BLOCKED);
+
+  const warnDir = join(fx.tempDir, "warn-bin");
+  await createWarningGitDir(warnDir, fx.realGitPath);
+  const warned = await runScan({ PATH: [warnDir, fx.toolBinDir].join(delimiter) });
+  expect(blockedBy("github-pat", warned), "git 吐警告").toEqual(BLOCKED);
 });
 
 it("git 出毛病时照拦：失败就报扫描失败，只吐警告就照扫（提交前、推送前）", async () => {
