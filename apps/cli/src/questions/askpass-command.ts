@@ -1,7 +1,6 @@
 import { formatBuiltinCommandHelp } from "../api-definition/arg-router.ts";
-import { defaultCliTranslator, type CliTranslator } from "../shared/messages.ts";
+import { CLI_DETAIL_I18N_KEYS, defaultCliTranslator, type CliTranslator } from "../shared/messages.ts";
 import { assertUnlockOnlyUsage } from "./askpass-args.ts";
-import { ASKPASS_I18N_KEYS } from "./askpass-i18n-keys.ts";
 import { AskpassError, type AskpassCommandResult } from "./askpass-failure.ts";
 import { runWithAskpass, type AskpassRunOptions } from "./askpass-run.ts";
 
@@ -36,8 +35,8 @@ export function executeAskpassCommand(options: ExecuteAskpassCommandOptions): Pr
 export function formatAskpassHelp(contractVersion: string, translator: CliTranslator = defaultCliTranslator): string {
   return formatBuiltinCommandHelp(
     "askpass --reason <text> -- <ssh-add|ssh-keygen> [args...]",
-    ASKPASS_I18N_KEYS.COMMAND_ASKPASS_SUMMARY,
-    [`  --reason <text>    ${translator(ASKPASS_I18N_KEYS.OPTION_ASKPASS_REASON)}`],
+    CLI_DETAIL_I18N_KEYS.COMMAND_ASKPASS_SUMMARY,
+    [`  --reason <text>    ${translator(CLI_DETAIL_I18N_KEYS.OPTION_ASKPASS_REASON)}`],
     contractVersion,
     translator,
   );
