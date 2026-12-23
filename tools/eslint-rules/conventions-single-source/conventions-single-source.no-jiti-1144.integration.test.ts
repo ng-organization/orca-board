@@ -1,5 +1,5 @@
 // #1144 验收预写：「约定只在一处定」验收夹具 createCheckOnlyEslint 不再交给 ESLint 自己去磁盘找 eslint.config.ts、
-// 再用 jiti 在每个测试文件独占的空 TMPDIR 下冷转译整串 TS 配置（CI 上 moved-packages 首条用例撞 5s 超时的根因），
+// 再用 jiti 在整次运行共用、开跑时为空的 TMPDIR 下冷转译整串 TS 配置（CI 上 moved-packages 首条用例撞 5s 超时的根因），
 // 改为和 tools/testing/fixtures/eslint-runner.ts 一样复用进程里已加载的仓库配置（overrideConfigFile: true + baseConfig）。
 // 同时零放松：只跑这条检查的 eslint 对每条违规照样报、对定它的包里照样不报，报出的每一条和整仓语法级 eslint 逐条一致。
 import { existsSync } from "node:fs";
@@ -75,7 +75,6 @@ it("#1144 根因：在全新的空 TMPDIR 下第一次用 createCheckOnlyEslint 
     vi.unstubAllEnvs();
     await rm(isolatedTmp, { recursive: true, force: true });
   }
-  expect(existsSync(join(tmpdir(), "jiti")), "本测试文件独占的 TMPDIR 下出现了 jiti 冷转译缓存").toBe(false);
 });
 
 for (const item of CASES) {
