@@ -36,13 +36,13 @@ it.each([
   expect(payload.tag).toBe("agent:m1:t1");
 });
 
-it("单条等你回答：有 questionId 时链接的 focus 用它", async () => {
+it("单条等你回答：链接带上问题号", async () => {
   const payload = await buildAlertPushPayload(draft("waiting", { ...CLAUDE, waitingKind: "answer", questionId: "q:00000001" }));
   expect(payload.body).toBe("Claude · orca-board · 等你回答");
-  expect(payload.url).toBe("/?agentId=m1%3At1&focus=q%3A00000001");
+  expect(payload.url).toBe("/?agent=m1%3At1&focus=waiting&question=q%3A00000001");
 });
 
-it("英文单条等你登录：没有 questionId 时链接的 focus 用等什么；过滤钩子依次收到 AI 名、项目名", async () => {
+it("英文单条等你登录：没有问题号时链接只带 AI 和焦点；过滤钩子依次收到 AI 名、项目名", async () => {
   const fieldsSeen: PrivateTextField[] = [];
   const payload = await buildAlertPushPayload(draft("waiting", { ...CLAUDE, waitingKind: "login" }), {
     locale: "en",
@@ -52,7 +52,7 @@ it("英文单条等你登录：没有 questionId 时链接的 focus 用等什么
     },
   });
   expect(payload.body).toBe("Claude · orca-board · waiting for login");
-  expect(payload.url).toBe("/?agentId=m1%3At1&focus=login");
+  expect(payload.url).toBe("/?agent=m1%3At1&focus=waiting");
   expect(fieldsSeen).toEqual(["agentName", "projectName"]);
 });
 
