@@ -1,10 +1,15 @@
-// 推送前到底扫哪些提交、标签和文件：真 git 仓库，直接调提取函数再扫，不经钩子。
+// 提交前、推送前到底扫哪些提交、标签和文件：真 git 仓库，直接调提取函数再扫，不经钩子。
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { buildFakeGitHubToken } from "../../testing/fixtures/guard-runner.ts";
+import { buildFakeGitHubToken, commitTestFile } from "../../testing/fixtures/guard-runner.ts";
 import { ZERO_SHA, createHooksTestFixture, type HooksTestFixture } from "./hooks-test-fixture.ts";
-import { extractPrePushFiles, scanVirtualFilesWithGitleaks } from "./virtual-scan.ts";
+import {
+  extractGitStagedFiles,
+  extractPrePushFiles,
+  scanVirtualFilesWithGitleaks,
+  type ExtractFilesOutcome,
+} from "./virtual-scan.ts";
 
 const TOKEN = buildFakeGitHubToken();
 const PRIVATE_HOST = "fake-host-alpha-88";
@@ -24,20 +29,7 @@ afterAll(async () => {
   await fx.cleanup();
 });
 
-async function findingsOfPush(params: {
-  readonly remoteName: string;
-  readonly newSha: string;
-  readonly oldSha?: string;
-  readonly ref?: string;
-}): Promise<readonly string[]> {
-  const ref = params.ref ?? "refs/heads/topic";
-  const extracted = await extractPrePushFiles({
-    updates: [{ localRef: ref, localSha: params.newSha, remoteRef: ref, remoteSha: params.oldSha ?? ZERO_SHA }],
-    remoteName: params.remoteName,
-    gitBin: fx.realGitPath,
-    cwd: fx.repoDir,
-    env: fx.baseEnv,
-  });
+async function findingsIn(extracted: ExtractFilesOutcome): Promise<readonly string[]> {
   if (!extracted.ok) throw new Error(extracted.message);
   const outcome = await scanVirtualFilesWithGitleaks({
     files: extracted.files,
@@ -49,6 +41,26 @@ async function findingsOfPush(params: {
   if (outcome.kind === "clean") return [];
   if (outcome.kind !== "leaks") throw new Error(JSON.stringify(outcome));
   return outcome.findings;
+}
+
+async function findingsOfPush(params: {
+  readonly remoteName: string;
+  readonly newSha: string;
+  readonly oldSha?: string;
+  readonly ref?: string;
+  readonly remoteRef?: string;
+}): Promise<readonly string[]> {
+  const ref = params.ref ?? "refs/heads/topic";
+  const update = { localRef: ref, localSha: params.newSha, remoteRef: params.remoteRef ?? ref, remoteSha: params.oldSha ?? ZERO_SHA };
+  return findingsIn(
+    await extractPrePushFiles({
+      updates: [update],
+      remoteName: params.remoteName,
+      gitBin: fx.realGitPath,
+      cwd: fx.repoDir,
+      env: fx.baseEnv,
+    }),
+  );
 }
 
 async function commitOnlyOnMirror(branch: string): Promise<string> {
@@ -121,5 +133,39 @@ it("附注标签的说明、直接指向文件对象的标签带密钥都照拦"
   const blobTag = await fx.annotatedTag("v-blob", await fx.git(["hash-object", "-w", blobPath]), "clean tag message");
   expect(await findingsOfPush({ remoteName: "origin", newSha: blobTag, ref: "refs/tags/v-blob" })).toContainEqual(
     expect.stringMatching(/github-pat.*位置：blob /u),
+  );
+});
+
+it("提交前只扫这次暂存的：暂存后工作目录里又改干净照拦，早先提交过的不重扫", async () => {
+  const findingsOfStaged = async (): Promise<readonly string[]> =>
+    findingsIn(await extractGitStagedFiles({ gitBin: fx.realGitPath, cwd: fx.repoDir, env: fx.baseEnv }));
+  await fx.git(["checkout", "-q", "-B", "staged", fx.baseSha]);
+  await fx.stage({ "a.txt": `token=${TOKEN}\n` });
+  await writeFile(join(fx.repoDir, "a.txt"), "又改干净了\n", "utf8");
+  expect(await findingsOfStaged()).toEqual(SECRET_FOUND);
+
+  await fx.commitFile("a.txt", `token=${TOKEN}\n`, "早先提交过");
+  await fx.stage({ "b.txt": "干净\n" });
+  expect(await findingsOfStaged()).toEqual([]);
+});
+
+it("只有作者、提交者邮箱或远端分支名带私人词，照拦", async () => {
+  await fx.git(["checkout", "-q", "-B", "words", fx.baseSha]);
+  const mailSha = await commitTestFile({
+    realGitPath: fx.realGitPath,
+    repoDir: fx.repoDir,
+    env: fx.baseEnv,
+    fileName: "mail.txt",
+    content: "干净\n",
+    message: "clean",
+    authorEmail: `me@${PRIVATE_HOST}`,
+  });
+  const people = await findingsOfPush({ remoteName: "origin", newSha: mailSha, oldSha: fx.baseSha });
+  expect(people).toContainEqual(expect.stringMatching(/fake-private-host.*, author（/u));
+  expect(people).toContainEqual(expect.stringMatching(/fake-private-host.*, committer（/u));
+
+  const remoteRef = `refs/heads/${PRIVATE_HOST}`;
+  expect(await findingsOfPush({ remoteName: "origin", newSha: fx.baseSha, ref: "HEAD", remoteRef })).toContainEqual(
+    expect.stringMatching(/fake-private-host.*位置：push #1 remoteRef /u),
   );
 });
