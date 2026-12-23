@@ -10,9 +10,11 @@ import type { OpenAPIHandlerOptions } from "@orpc/openapi/fetch";
 import { ORPCError, os } from "@orpc/server";
 import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 import {
+  expandHomePathInputs,
   isExposedToAi,
   needsAiSanitizing,
   refuseAmbiguousAddress,
+  refuseUnexpandableHomePath,
   restoreEntryIdInputs,
   sanitizeAiExitError,
   sanitizeAiExitOutput,
@@ -158,7 +160,10 @@ function buildContractAuthMiddleware(
   return os.$context<RequestContext>().middleware(({ context, next, path, procedure }, input) => {
     const meta: object = procedure["~orpc"].meta;
     const resolved = enforceContractAuth({ context, path, accessMeta: Reflect.get(meta, "access"), authService, logger, recentErrors });
-    if (isExposedToAi(meta)) refuseAmbiguousAddress(context.exitTrace?.callerInput ?? input, logger);
+    if (isExposedToAi(meta)) {
+      refuseAmbiguousAddress(context.exitTrace?.callerInput ?? input, logger);
+      refuseUnexpandableHomePath(context.exitTrace?.callerInput ?? input, logger);
+    }
     return next({ context: resolved });
   });
 }
@@ -211,7 +216,7 @@ function createProcedureInterceptor(deps: ExitDeps): ProcedureInterceptor {
       trace.exposedToAi = exposedToAi;
       trace.callerInput = interceptOpts.input;
     }
-    const input = exposedToAi ? restoreEntryIdInputs(interceptOpts.input, deps.logger) : interceptOpts.input;
+    const input = exposedToAi ? expandHomePathInputs(restoreEntryIdInputs(interceptOpts.input, deps.logger), deps.logger) : interceptOpts.input;
     let output: unknown;
     try {
       output = await interceptOpts.next({ ...interceptOpts, input });

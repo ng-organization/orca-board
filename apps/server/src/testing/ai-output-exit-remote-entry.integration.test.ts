@@ -66,7 +66,7 @@ it("真有一台设备叫 m2 时，m2 开头的编号认出两台设备：答复
   const { server, groupId } = await boot("m2");
   const first = EntryIdSchema.parse(okJson(await report(server, groupId, MEMBER, 1, decide("先等不等")), "report")).entryId;
   expect(first).toBe("m2/t41#1");
-  const refusal = { code: "INVALID_INPUT", message: expect.stringContaining("This address is ambiguous") };
+  const refusal = { code: "INVALID_INPUT", message: 'This entry id is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. An AI cannot refer to this entry; only the owner can answer it on the board.' };
   const answered = await call(server, "POST", "/work-groups/answer", { entryId: first, text: "甲" });
   expect([answered.status, JSON.parse(answered.text)]).toEqual([400, expect.objectContaining({ ...refusal, data: expect.objectContaining({ params: { field: "entryId" } }) })]);
   const asked = await report(server, groupId, MEMBER, 2, decide("再问", first));

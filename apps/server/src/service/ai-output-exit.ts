@@ -64,6 +64,9 @@ const ADDRESS_INPUT_FIELDS = ["from", "holder", "leadTerminalId", "baseTerminalI
 /** 固定的一句，不带设备名和代号：出口清洗会把设备名换成代号，两种认法就分不出了。 */
 const AMBIGUOUS_ADDRESS_MESSAGE =
   'This address is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. Use the terminalId from an earlier response instead, in the form <machine code>:<terminal>.';
+/** 编号只有这一种写法，没有别的可换。 */
+const AMBIGUOUS_ENTRY_MESSAGE =
+  'This entry id is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. An AI cannot refer to this entry; only the owner can answer it on the board.';
 
 /** 收件箱编号是「地址#序号」，库里记的地址用设备名，查找时整串比对，进来时就得换回去。 */
 const ENTRY_ID_INPUT_PATHS = ["entryId", "report.replaces"] as const;
@@ -80,6 +83,15 @@ function readPath(input: unknown, path: string): unknown {
   }, input);
 }
 
+/** 只改指到的那一项（点表示嵌一层），返回新的一份；没有的项不添。 */
+function mapInput(input: unknown, path: string, map: (value: unknown) => unknown): unknown {
+  if (typeof input !== "object" || input === null) return input;
+  const [head = "", ...rest] = path.split(".");
+  if (!(head in input)) return input;
+  const value: unknown = Reflect.get(input, head);
+  return { ...input, [head]: rest.length === 0 ? map(value) : mapInput(value, rest.join("."), map) };
+}
+
 /** 认法跟终端地址一样：设备名优先，查不到才按代号认；本机的地址不带前缀。 */
 function withDeviceName(value: unknown, logger: AiExitLogger): unknown {
   if (typeof value !== "string" || !value.includes("/")) return value;
@@ -94,13 +106,50 @@ function withDeviceName(value: unknown, logger: AiExitLogger): unknown {
 
 /** 把收件箱编号里代号写法的地址换回设备名；返回新的一份。看板传的本来就是设备名，原样过。 */
 export function restoreEntryIdInputs(input: unknown, logger: AiExitLogger): unknown {
-  if (typeof input !== "object" || input === null) return input;
-  let restored: object = input;
-  if ("entryId" in input) restored = { ...restored, entryId: withDeviceName(input.entryId, logger) };
-  if ("report" in input && typeof input.report === "object" && input.report !== null && "replaces" in input.report) {
-    restored = { ...restored, report: { ...input.report, replaces: withDeviceName(input.report.replaces, logger) } };
+  return ENTRY_ID_INPUT_PATHS.reduce<unknown>(
+    (restored, path) => mapInput(restored, path, (value) => withDeviceName(value, logger)),
+    input,
+  );
+}
+
+/** 装本机路径的入参。开组和调度的终端只起在主控机上，不写设备就是它；起人不写设备是自动挑。 */
+const HOME_PATH_INPUTS = [
+  { path: "cwd", omittedMeansMaster: true },
+  { path: "worktree.repoPath", omittedMeansMaster: false },
+  { path: "worktree.worktreePath", omittedMeansMaster: false },
+  { path: "pretests.repoPath", omittedMeansMaster: false },
+] as const;
+
+/** 返回里的家目录洗成了 `~`，原样传回来时要认。 */
+function isHomePath(value: unknown): value is string {
+  return typeof value === "string" && (value === "~" || value.startsWith("~/"));
+}
+
+/** 只拿得到主控机的家目录；别的设备、还没定的设备都给不出。 */
+function targetHome(input: unknown, omittedMeansMaster: boolean, logger: AiExitLogger): string | undefined {
+  const machine = readPath(input, "machine");
+  const onMaster = machine === LOCAL_MACHINE_CODE || (machine === undefined && omittedMeansMaster);
+  return onMaster ? logger.getSanitizerContext?.().homeDir.replace(/\/+$/u, "") : undefined;
+}
+
+/** `~` 交给 git 是个普通的目录名，进来时就按目标设备的家目录展开。 */
+export function expandHomePathInputs(input: unknown, logger: AiExitLogger): unknown {
+  return HOME_PATH_INPUTS.reduce<unknown>((expanded, { path, omittedMeansMaster }) => {
+    const home = targetHome(input, omittedMeansMaster, logger);
+    if (home === undefined) return expanded;
+    return mapInput(expanded, path, (value) => (isHomePath(value) ? `${home}${value.slice(1)}` : value));
+  }, input);
+}
+
+/** 固定的一句，不带路径和设备名，出口清洗换不掉。 */
+const HOME_PATH_MESSAGE =
+  'A path starting with "~" can only be used when the target is the master machine (machine "m1"). Nothing was done. Pass an absolute path instead.';
+
+export function refuseUnexpandableHomePath(input: unknown, logger: AiExitLogger): void {
+  for (const { path, omittedMeansMaster } of HOME_PATH_INPUTS) {
+    if (!isHomePath(readPath(input, path)) || targetHome(input, omittedMeansMaster, logger) !== undefined) continue;
+    throw new ORPCError("INVALID_INPUT", { status: 400, message: HOME_PATH_MESSAGE, data: { params: { field: path }, retryable: false, aiHint: "fix_input" } });
   }
-  return restored;
 }
 
 /**
@@ -117,6 +166,6 @@ export function refuseAmbiguousAddress(input: unknown, logger: AiExitLogger): vo
     const prefix = value.slice(0, value.indexOf("/"));
     const named = remotes.find((remote) => remote.name === prefix);
     if (named === undefined || named.machineCode === prefix || !codes.has(prefix)) continue;
-    throw new ORPCError("INVALID_INPUT", { status: 400, message: AMBIGUOUS_ADDRESS_MESSAGE, data: { params: { field }, retryable: false, aiHint: "fix_input" } });
+    throw new ORPCError("INVALID_INPUT", { status: 400, message: ENTRY_ID_INPUT_PATHS.some((path) => path === field) ? AMBIGUOUS_ENTRY_MESSAGE : AMBIGUOUS_ADDRESS_MESSAGE, data: { params: { field }, retryable: false, aiHint: "fix_input" } });
   }
 }
