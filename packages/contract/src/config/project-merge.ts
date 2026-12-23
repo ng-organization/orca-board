@@ -83,7 +83,7 @@ export const GeneratedFileSchema = z.strictObject({
   path: z.string().superRefine((value, ctx) => {
     const reason = rejectClaimPath(value);
     if (reason !== null) ctx.addIssue({ code: "custom", message: `generated file path "${value}" is not allowed: ${reason}` });
-  }),
+  }).transform((value) => claimPathSegments(value).join("/")),
   command: z.string().refine((value) => value.trim().length > 0, "generated file command must not be blank"),
 });
 export type GeneratedFile = z.infer<typeof GeneratedFileSchema>;
