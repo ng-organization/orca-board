@@ -8,7 +8,7 @@ const MINUTE_MS = 60 * SECOND_MS;
 
 /** 地址从 0 秒起就在，第一轮在 0 秒开始、2 秒时查完。 */
 function afterFirstRound(recognized: boolean): MacProbeSchedule {
-  const schedule = createMacProbeSchedule({ hasKnownName: false });
+  const schedule = createMacProbeSchedule({ hasKnownName: false, lookIntervalMs: 30 * SECOND_MS });
   schedule.noteAddresses("a", 0);
   schedule.noteRoundStarted();
   schedule.noteRoundFinished(recognized, 2 * SECOND_MS);
@@ -28,7 +28,7 @@ it("间隔从上一轮查完算起：认出了隔 1 小时，没认出隔 60 秒
 });
 
 it("正在查的时候地址变了：这一轮没查完不排下一轮，查完以后按新地址稳满 60 秒、又跟上一轮隔满 60 秒来排", () => {
-  const schedule = createMacProbeSchedule({ hasKnownName: false });
+  const schedule = createMacProbeSchedule({ hasKnownName: false, lookIntervalMs: 30 * SECOND_MS });
   schedule.noteAddresses("a", 0);
   schedule.noteRoundStarted();
   schedule.noteAddresses("b", 5 * SECOND_MS);
@@ -37,3 +37,22 @@ it("正在查的时候地址变了：这一轮没查完不排下一轮，查完�
   expect(schedule.nextRoundAtMs()).toBe(12 * SECOND_MS + MINUTE_MS);
   expect(schedule.mayRefreshOnDemand(70 * SECOND_MS), "新地址还没查过").toBe(false);
 });
+
+for (const { lookIntervalMs, longestAwakeGapMs } of [
+  { lookIntervalMs: 30 * SECOND_MS, longestAwakeGapMs: MINUTE_MS },
+  { lookIntervalMs: SECOND_MS, longestAwakeGapMs: 11 * SECOND_MS },
+]) {
+  it(`每 ${String(lookIntervalMs)} 毫秒看一次网卡：隔 ${String(longestAwakeGapMs)} 毫秒不算睡过，再久就算，重新数满 60 秒，也不许补查`, () => {
+    const schedule = createMacProbeSchedule({ hasKnownName: false, lookIntervalMs });
+    schedule.noteAddresses("a", 0);
+    schedule.noteRoundStarted();
+    schedule.noteRoundFinished(true, 0);
+    schedule.noteAddresses("a", longestAwakeGapMs);
+    expect(schedule.nextRoundAtMs()).toBe(60 * MINUTE_MS);
+
+    const wokeAtMs = 2 * longestAwakeGapMs + 1;
+    schedule.noteAddresses("a", wokeAtMs);
+    expect(schedule.nextRoundAtMs()).toBe(wokeAtMs + MINUTE_MS);
+    expect(schedule.mayRefreshOnDemand(wokeAtMs + MINUTE_MS)).toBe(false);
+  });
+}
