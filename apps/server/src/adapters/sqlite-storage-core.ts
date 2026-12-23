@@ -22,7 +22,9 @@ import {
   type UpsertPushSubscriptionInput,
 } from "./sqlite-push-subscriptions.ts";
 import {
+  SQLITE_MIGRATIONS,
   assertSqliteSchemaVersionSupported,
+  loadMigrationsWithParts,
   runSqliteMigrations,
   type MigrationRunResult,
   type SqliteMigration,
@@ -58,6 +60,8 @@ export interface CreateSqliteStoreOptions {
   readonly backupsDir: string;
   readonly stateDir?: string;
   readonly migrations?: readonly SqliteMigration[];
+  /** Folder of migration files to use instead of the server's own; ignored when `migrations` is given. */
+  readonly migrationsDir?: string;
   readonly now?: () => Date;
 }
 
@@ -98,7 +102,13 @@ function configurePragmas(db: DatabaseSync, isMemory: boolean): void {
   db.exec("PRAGMA busy_timeout = 5000");
 }
 
+function resolveMigrations(options: CreateSqliteStoreOptions): readonly SqliteMigration[] {
+  if (options.migrations !== undefined) return options.migrations;
+  return options.migrationsDir === undefined ? SQLITE_MIGRATIONS : loadMigrationsWithParts(options.migrationsDir);
+}
+
 export function openMigratedSqliteDb(options: CreateSqliteStoreOptions): OpenedSqliteDb {
+  const migrations = resolveMigrations(options);
   const isMemory = options.dbFile === ":memory:";
   if (!isMemory) {
     mkdirSync(dirname(options.dbFile), { recursive: true, mode: 0o700 });
@@ -106,14 +116,14 @@ export function openMigratedSqliteDb(options: CreateSqliteStoreOptions): OpenedS
   const db = new DatabaseSync(options.dbFile);
   try {
     // Reject newer schema versions before configurePragmas() can switch journal_mode and modify file bytes.
-    assertSqliteSchemaVersionSupported(db, options.migrations);
+    assertSqliteSchemaVersionSupported(db, migrations);
     configurePragmas(db, isMemory);
     const migrationResult = runSqliteMigrations({
       db,
       dbFile: options.dbFile,
       backupsDir: options.backupsDir,
       ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
-      ...(options.migrations !== undefined ? { migrations: options.migrations } : {}),
+      migrations,
       ...(options.now !== undefined ? { now: options.now } : {}),
     });
     if (!isMemory && existsSync(options.dbFile)) {

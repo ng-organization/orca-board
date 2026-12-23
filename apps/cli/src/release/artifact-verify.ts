@@ -14,8 +14,8 @@ import {
   type ReleaseTarget,
 } from "@orca-board/contract";
 import {
-  SUPPORTED_SQLITE_SCHEMA_VERSION,
   computeFileSha256AndSize,
+  readLatestSqliteSchemaVersion,
 } from "@orca-board/host-runtime";
 import { z } from "zod";
 import {
@@ -197,10 +197,11 @@ export function checkSqliteCopyInProcess(
     const qc = QuickCheckRowSchema.parse(copyDb.prepare("PRAGMA quick_check").get()).quick_check;
     if (qc !== "ok") return { ok: false, detail: `quick_check=${qc}` };
     const uv = UserVersionRowSchema.parse(copyDb.prepare("PRAGMA user_version").get()).user_version;
-    if (uv > SUPPORTED_SQLITE_SCHEMA_VERSION) {
-      return { ok: false, detail: `user_version ${String(uv)} > ${String(SUPPORTED_SQLITE_SCHEMA_VERSION)}` };
+    const latest = readLatestSqliteSchemaVersion();
+    if (uv > latest) {
+      return { ok: false, detail: `user_version ${String(uv)} > ${String(latest)}` };
     }
-    copyDb.exec(`BEGIN IMMEDIATE; PRAGMA user_version = ${String(SUPPORTED_SQLITE_SCHEMA_VERSION)}; ROLLBACK;`);
+    copyDb.exec(`BEGIN IMMEDIATE; PRAGMA user_version = ${String(latest)}; ROLLBACK;`);
     return { ok: true };
   } finally {
     copyDb.close();

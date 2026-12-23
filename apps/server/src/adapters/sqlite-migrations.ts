@@ -220,7 +220,8 @@ const BUILT_IN_SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
   ...SQLITE_FOLDER_MIGRATIONS,
 ];
 
-function loadMigrationsWithParts(dir: string): readonly SqliteMigration[] {
+/** The built-in list followed by the migration files in `dir`. */
+export function loadMigrationsWithParts(dir: string): readonly SqliteMigration[] {
   return loadSqliteMigrations({ legacy: BUILT_IN_SQLITE_MIGRATIONS, dir });
 }
 

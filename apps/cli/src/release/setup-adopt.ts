@@ -5,11 +5,11 @@ import { pathToFileURL } from "node:url";
 import { RELEASE_METADATA_FILENAME, parseJson, type InstallReceipt, type SetupCommandReport } from "@orca-board/contract";
 import {
   ORCA_PORT_ENV,
-  SUPPORTED_SQLITE_SCHEMA_VERSION,
   assertNotOwnerCopyInIsolatedRun,
   computeHighestOfficialReleaseSeq,
   parseLaunchdPlistEnvironment,
   readInstallReceipt,
+  readLatestSqliteSchemaVersion,
   resolveInstallPaths,
   resolveRuntimePaths,
   writeInstallReceiptAtomic,
@@ -139,8 +139,9 @@ async function prepareAdoptContext(options: AdoptOptions, installRoot: string, b
   const parsedOld = await parseExistingServiceEnv(platform, oldServiceText, options.adapter);
   const oldRuntime = resolveRuntimePaths({ env: parsedOld.env, homeDir: options.homeDir });
   const dbBefore = readDbMeta(oldRuntime.dbFile);
-  if (options.fromCheckout === undefined && dbBefore !== null && dbBefore.userVersion > SUPPORTED_SQLITE_SCHEMA_VERSION) {
-    return { ok: false, report: buildAdoptFailure(installRoot, "adopt_schema", options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_SCHEMA_TOO_NEW, { dbVersion: dbBefore.userVersion, supportedVersion: SUPPORTED_SQLITE_SCHEMA_VERSION })) };
+  const latestSchema = readLatestSqliteSchemaVersion();
+  if (options.fromCheckout === undefined && dbBefore !== null && dbBefore.userVersion > latestSchema) {
+    return { ok: false, report: buildAdoptFailure(installRoot, "adopt_schema", options.translator(CLI_DETAIL_I18N_KEYS.SETUP_ADOPT_SCHEMA_TOO_NEW, { dbVersion: dbBefore.userVersion, supportedVersion: latestSchema })) };
   }
   const built = await maybeBuildFromCheckout(options, installRoot, binDir);
   if (!built.ok) return built;

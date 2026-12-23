@@ -46,9 +46,8 @@ const MIGRATION_V10_HUB_KNOWN_FACTS_COMMIT_SHA_SQL = `
 `;
 
 /**
- * Append-only migration registry for storage modules under `adapters/sqlite/`.
- * Kept unfrozen so callers and tests can register folder migrations before
- * `sqlite-migrations.ts` composes `SQLITE_MIGRATIONS`.
+ * Closed list: add a new migration as `migrations/<four-digit version>-<name>.part.ts`,
+ * defined with `defineSqliteMigration`, not here.
  */
 export const SQLITE_FOLDER_MIGRATIONS: SqliteMigration[] = [
   {
