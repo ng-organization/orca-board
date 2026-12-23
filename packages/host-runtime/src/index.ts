@@ -298,3 +298,5 @@ export * from "./release/upgrade-runtime.ts";
 export * from "./claude-statusline/wrapper-script.ts";
 export * from "./claude-statusline/lifecycle.ts";
 export * from "./claude-statusline/lifecycle-teardown.ts";
+export * from "./questions/askpass-frame-decoder.ts";
+export * from "./questions/askpass-wire.ts";
