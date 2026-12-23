@@ -19,7 +19,8 @@ import type { WorkGroupServiceError } from "./work-group-access.ts";
 import { findAsksBlockingDisband } from "./work-group-asks.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 
-export type InboxGroupId = WorkGroupDocGroupId | typeof WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID;
+/** A work group id, or `dispatch` for the dispatch inbox. */
+export type InboxGroupId = string;
 
 export interface InboxView {
   readonly groupId: InboxGroupId;
@@ -48,20 +49,22 @@ type InboxRead =
   | { readonly status: "no_group" }
   | { readonly status: "unreadable"; readonly missing: UnreadableInboxDoc };
 
-/** `undefined`: it could not be read or has the wrong shape. `null`: there is no such document. */
-async function tryRead<T>({ herdrClient }: ReadDeps, docName: string, parse: (raw: unknown) => T): Promise<T | null | undefined> {
+/** `ok: false`: it could not be read or has the wrong shape. A `null` value: there is no such document. */
+type DocRead<T> = { readonly ok: true; readonly value: T | null } | { readonly ok: false; readonly reason: string };
+
+async function tryRead<T>({ herdrClient }: ReadDeps, docName: string, parse: (raw: unknown) => T): Promise<DocRead<T>> {
   try {
-    return (await readDocOrNull(herdrClient, docName, parse)).value;
-  } catch {
-    return undefined;
+    return { ok: true, value: (await readDocOrNull(herdrClient, docName, parse)).value };
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.name : typeof err };
   }
 }
 
 async function readDispatchInbox(deps: ReadDeps): Promise<InboxRead> {
   const groupId = WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID;
   const doc = await tryRead(deps, WORK_GROUP_DISPATCH_INBOX_DOC_NAME, (raw) => DispatchInboxDocSchema.parse(raw));
-  if (doc === undefined) return { status: "unreadable", missing: { groupId, doc: "inbox" } };
-  return { status: "ok", inbox: { groupId, projectId: null, roster: null, entries: doc?.entries ?? [] } };
+  if (!doc.ok) return { status: "unreadable", missing: { groupId, doc: "inbox" } };
+  return { status: "ok", inbox: { groupId, projectId: null, roster: null, entries: doc.value?.entries ?? [] } };
 }
 
 /** Reads one inbox together with its roster. A document that cannot be read is never taken for an empty one. */
@@ -71,23 +74,32 @@ export async function readInbox(deps: ReadDeps, groupId: InboxGroupId): Promise<
     tryRead(deps, workGroupRosterDocName(groupId), (raw) => WorkGroupRosterDocSchema.parse(raw)),
     tryRead(deps, workGroupInboxDocName(groupId), (raw) => WorkGroupInboxDocSchema.parse(raw)),
   ]);
-  if (roster === undefined) return { status: "unreadable", missing: { groupId, doc: "roster" } };
-  if (roster === null) return { status: "no_group" };
-  if (inbox === undefined) return { status: "unreadable", missing: { groupId, doc: "inbox" } };
-  return { status: "ok", inbox: { groupId, projectId: roster.projectId, roster, entries: inbox?.entries ?? [] } };
+  if (!roster.ok) return { status: "unreadable", missing: { groupId, doc: "roster" } };
+  if (roster.value === null) return { status: "no_group" };
+  if (!inbox.ok) return { status: "unreadable", missing: { groupId, doc: "inbox" } };
+  return { status: "ok", inbox: { groupId, projectId: roster.value.projectId, roster: roster.value, entries: inbox.value?.entries ?? [] } };
+}
+
+async function listLabelledGroups({ herdrClient }: ReadDeps): Promise<{ readonly ok: true; readonly groupIds: readonly WorkGroupDocGroupId[] } | { readonly ok: false; readonly reason: string }> {
+  try {
+    const { terminals } = await herdrClient.listTerminals(true);
+    return { ok: true, groupIds: terminals.flatMap((terminal) => {
+      const parsed = WorkGroupDocGroupIdSchema.safeParse(terminal.labels["group"]);
+      return parsed.success ? [parsed.data] : [];
+    }) };
+  } catch (err: unknown) {
+    return { ok: false, reason: err instanceof Error ? err.name : typeof err };
+  }
 }
 
 /** Groups in the index, plus those only known from a terminal's label. `complete` is false when either could not be read. */
 async function listGroupIds(deps: ReadDeps): Promise<{ readonly groupIds: ReadonlySet<WorkGroupDocGroupId>; readonly complete: boolean }> {
-  const [index, terminals] = await Promise.all([
+  const [index, labelled] = await Promise.all([
     tryRead(deps, WORK_GROUPS_INDEX_DOC_NAME, (raw) => WorkGroupIndexDocSchema.parse(raw)),
-    deps.herdrClient.listTerminals(true).then((listed) => listed.terminals, () => undefined),
+    listLabelledGroups(deps),
   ]);
-  const labelled = (terminals ?? []).flatMap((terminal) => {
-    const parsed = WorkGroupDocGroupIdSchema.safeParse(terminal.labels["group"]);
-    return parsed.success ? [parsed.data] : [];
-  });
-  return { groupIds: new Set([...(index?.groups ?? []), ...labelled]), complete: index !== undefined && terminals !== undefined };
+  const groupIds = new Set([...(index.ok ? index.value?.groups ?? [] : []), ...(labelled.ok ? labelled.groupIds : [])]);
+  return { groupIds, complete: index.ok && labelled.ok };
 }
 
 /** Every inbox there is: one per group that was not disbanded, then the dispatch inbox. Never throws; says what is missing. */

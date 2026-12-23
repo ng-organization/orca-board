@@ -48,7 +48,8 @@ describe("上报变成收件箱条目", () => {
     ["不是自己报的", [entry("e1")], false, "someone else"],
     ["已经答过", [entry("e1", { answer: ANSWER })], true, "already answered"],
     ["已经被顶掉", [entry("e1", { supersededBy: "e0" })], true, "already replaced"],
-  ] as const)("要顶掉的那条%s：拒绝，说明是哪种", (_, entries, own, reason) => {
-    expect(place(entries, entry("e2"), "e1", own)).toMatchObject({ ok: false, message: expect.stringContaining(reason) });
+  ] as const)("要顶掉的那条%s：拒绝，说明是哪种", (label, entries, own, reason) => {
+    const placed = place(entries, entry("e2"), "e1", own);
+    expect(placed.ok ? "" : placed.message, label).toContain(reason);
   });
 });

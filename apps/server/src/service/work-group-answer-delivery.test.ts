@@ -178,7 +178,7 @@ describe("答「要你定」：只送一遍、先送再写", () => {
   it("收下以后、送出去以前问法改了：不送，返回新问法", async () => {
     const world = await rig([askEntry("e1", LEAD, true)]);
     const accepted = await world.service.acceptAnswer(OWNER, { entryId: "e1", text: SECRET });
-    if (!accepted.ok) throw new Error(accepted.message);
+    if (!accepted.ok) throw new Error(accepted.code);
     world.core.writeDocDirect(INBOX, { groupId: GROUP_ID, entries: [askEntry("e1", LEAD, true, { supersededBy: "e3" }), askEntry("e3", LEAD, true)] });
     expect(await world.service.deliverAnswer(accepted.output)).toMatchObject({ ok: true, output: { status: "superseded", entry: { id: "e3" } } });
     expect(world.core.sends).toHaveLength(0);
