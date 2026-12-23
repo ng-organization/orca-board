@@ -192,9 +192,10 @@ describe("#1160 仓库默认表角色策略基线（ADR 0032 §4.1）", () => {
     expect(Reflect.get(roleOf(config, "worker_complex"), "rootRoleId")).toBe("worker");
   });
 
-  it("reviewer：Gemini 写的单用 Sonnet（先 agy 再 claude_code），Claude 写的单用 Gemini App Carbon → Neon", async () => {
+  it("reviewer：Gemini 写的单仅用 Opus（claude_code），不配 Sonnet 备选；Claude 写的单用 Gemini App Carbon → Neon", async () => {
     const config = await defaults();
-    expect(vendorBranch(config, "reviewer", "google")).toEqual(["agy/sonnet", "claude_code/sonnet"]);
+    expect(vendorBranch(config, "reviewer", "google")).toEqual(["claude_code/opus"]);
+    expect(candidates(config, "reviewer").map(label).filter((name) => name.endsWith("/sonnet"))).toEqual([]);
     expect(vendorBranch(config, "reviewer", "anthropic")).toEqual(["gemini_app/gemini-app-carbon", "agy/neon"]);
     expect(candidates(config, "reviewer").flatMap((candidate) => (candidate.peer === null ? [] : [candidate.peer.role]))).toEqual(["worker", "worker"]);
   });
