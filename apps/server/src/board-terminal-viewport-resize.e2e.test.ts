@@ -19,7 +19,7 @@ import { eventually, holdsFor, liveScreen, waitScreenShows } from "./board-live-
 import { startServer } from "./index.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
 import { writeFakeHcRelay } from "./testing/fake-herdr-protocol.ts";
-import { leaveMobileTerminalViaDrawer, openPlainFromList } from "./testing/board-terminal-viewport-resize-test-fixture.ts";
+import { leaveMobileTerminalViaDrawer } from "./testing/board-terminal-viewport-resize-test-fixture.ts";
 
 const DESKTOP_SIZE = { cols: 148, rows: 40 } as const;
 const SHELL_SPEC = { address: "t1", name: "vt625-shell", cols: 148, rows: 40 } as const;
@@ -131,6 +131,17 @@ async function withResizeBoard(run: (env: ResizeBoardEnv) => Promise<void>): Pro
     rmSync(relay.dir, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+async function openPlainFromList(page: Page, name: string): Promise<void> {
+  const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
+  await list.waitFor({ state: "visible" });
+  const collapsed = list.locator('[data-testid^="project-row-"] [aria-expanded="false"]').first();
+  if ((await collapsed.count()) > 0) await collapsed.click();
+  const toggle = list.locator('[data-testid^="plain-terminals-toggle-"]').first();
+  await toggle.waitFor({ state: "visible" });
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  await list.getByRole("button", { name: `查看终端 ${name} 的画面` }).click();
 }
 
 async function readOverflow(page: Page): Promise<{ readonly doc: number; readonly body: number; readonly inner: number }> {
