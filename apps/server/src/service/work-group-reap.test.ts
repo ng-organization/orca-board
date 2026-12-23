@@ -70,9 +70,9 @@ describe("work-group-reap execRmRf path safety (#1145 review)", () => {
   });
 });
 
-describe("没收的工作目录什么时候告诉负责人 (#1379)", () => {
-  const SHA = "a".repeat(40);
+const SHA = "a".repeat(40);
 
+describe("没收的工作目录什么时候告诉负责人 (#1379)", () => {
   /** 组里现在办 1145、排着 1146、报完过 90；登记一个 `issueNumber` 的目录，收一轮，返回收件箱条数和叫醒次数。 */
   async function collect(params: { readonly issueNumber?: number; readonly merged: boolean; readonly byIssue?: number }) {
     const core = new FakeWorkGroupCore("/srv/work");
@@ -111,5 +111,37 @@ describe("没收的工作目录什么时候告诉负责人 (#1379)", () => {
 
   it("按单回收：分支没合入也通知", async () => {
     expect(await collect({ issueNumber: ISSUE, merged: false, byIssue: ISSUE })).toEqual({ entries: 1, wakes: 1 });
+  });
+});
+
+describe("真删之前最后再看一次活终端 (#1379)", () => {
+  it.each([
+    { when: "进来一个新终端", enter: (core: FakeWorkGroupCore) => core.addTerminal("m1:t9", {}, "/srv/wt/one"), lost: false, reason: "live_terminal_inside" },
+    { when: "终端名单取不到了", enter: () => Promise.resolve(), lost: true, reason: "terminal_check_failed" },
+  ])("前面都过，问 GitHub 那会儿$when：一条删除命令都不发", async ({ enter, lost, reason }) => {
+    const core = new FakeWorkGroupCore("/srv/work");
+    const info = vi.fn();
+    const calls: string[] = [];
+    let asked = false;
+    core.writeDocDirect(`owg-${GROUP_ID}`, {
+      groupId: GROUP_ID, projectId: "repo:0123456789abcdef", issueNumber: ISSUE, leadTerminalId: "m1:t1", configVersion: "a".repeat(64), createdAt: "2026-12-21T00:00:00.000Z",
+      members: [], worktrees: [{ machineCode: "m1", branch: "feat/1", repoPath: "/srv/repo-late", worktreePath: "/srv/wt/one", issueNumber: ISSUE }],
+    });
+    const execOnMachine = async ({ argv }: RemoteExecParams) => {
+      calls.push(argv.join(" "));
+      if (argv[0] === "realpath") return fakeHcExecResult({ stdout: `${argv[1] ?? ""}\n` });
+      if (argv[0] === "gh") {
+        asked = true;
+        await enter(core);
+        return fakeHcExecResult({ stdout: JSON.stringify([{ number: 1, state: "MERGED", headRefOid: SHA }]) });
+      }
+      return fakeHcExecResult({ stdout: argv.includes("symbolic-ref") ? "refs/heads/feat/1\n" : argv.includes("rev-parse") ? `${SHA}\n` : "" });
+    };
+    const herdrClient = { ...core.client, execOnMachine, listTerminals: (all?: boolean) => (lost && asked ? Promise.reject(new Error("connection lost")) : core.client.listTerminals(all)) };
+    await reapMergedIssueResources({
+      herdrClient, herdrDispatch: core.dispatch, boardService: { listMachineStates: () => [] }, store: { ensureMachineCode: () => "m1" }, logger: { ...createNoopLogger(), info }, nowIso: "2026-12-21T00:00:00.000Z",
+    }, { groupId: GROUP_ID, completedIssue: ISSUE });
+    expect(info).toHaveBeenCalledWith("work_group_reap_worktree_skipped", expect.objectContaining({ reason }));
+    expect(calls.filter((call) => / worktree (?:remove|prune)| branch -D/u.test(call))).toEqual([]);
   });
 });

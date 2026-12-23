@@ -71,6 +71,24 @@ describe("work-group-gc-rules evaluateWorktreeReapEligibility", () => {
     expect(await evaluateWorktreeReapEligibility(deps, { ...BASE_INPUT, mergedPrHeads: ["abc123"] })).toMatchObject({ eligible: false, mergeProven: true, reason: "head_changed" });
   });
 
+});
+
+describe("work-group-gc-rules 动手前最后复看", () => {
+  it.each([
+    { when: "HEAD 读不出来", broken: "HEAD", reason: "head_unreadable", refusal: { kind: "unknown", mergeProven: true } },
+    { when: "有没有改动问不出来", broken: "--untracked-files=normal", reason: "status_check_failed", refusal: { kind: "unknown", mergeProven: true } },
+  ])("最后复看时$when：不收，带上没过的说法好通知负责人", async ({ broken, reason, refusal }) => {
+    let headLooks = 0;
+    const deps = fakeClient((params) => {
+      const last = params.argv.at(-1);
+      if (params.argv.includes("rev-parse") && last === "HEAD") headLooks += 1;
+      if (last === broken && !(broken === "HEAD" && headLooks < 2) && !params.argv.includes("symbolic-ref")) return fakeHcExecResult({ code: 128, stderr: "boom" });
+      if (params.argv.includes("symbolic-ref")) return fakeHcExecResult({ stdout: "refs/heads/feat/1\n" });
+      return fakeHcExecResult({ stdout: params.argv.includes("rev-parse") ? "abc123\n" : "" });
+    });
+    expect(await evaluateWorktreeReapEligibility(deps, { ...BASE_INPUT, mergedPrHeads: ["abc123"] })).toMatchObject({ eligible: false, reason, refusal });
+  });
+
   it("rejects invalid branch names starting with dash", async () => {
     const deps = fakeClient(() => fakeHcExecResult());
     expect(await evaluateWorktreeReapEligibility(deps, { ...BASE_INPUT, branch: "-bad" })).toMatchObject({

@@ -131,6 +131,12 @@ export async function checkFreshLiveTerminalsInside(deps: GcRulesDeps, input: Fr
   return checkLiveTerminalsInside(deps, { machine: input.machine, machineCode: input.machineCode, targetPath: input.targetPath, ...live.view });
 }
 
+/** 没过时的说法；里面没有活终端返回 null。 */
+function refuseByLive(live: LiveTerminalCheckResult): { readonly reason: string; readonly detail: string } | null {
+  if (live.state === "clear") return null;
+  return live.state === "busy" ? { reason: "live_terminal_inside", detail: live.terminalId } : { reason: "terminal_check_failed", detail: live.detail };
+}
+
 export async function checkWorktreeClean(
   deps: GcRulesDeps, machine: string, worktreePath: string,
 ): Promise<{ readonly ok: true; readonly exists: boolean } | { readonly ok: false; readonly reason: string; readonly detail?: string }> {
@@ -141,17 +147,17 @@ export async function checkWorktreeClean(
   return refusal === null ? found : { ok: false, ...refusal };
 }
 
+/** 最后复看才发现的这两种是没查成，跟前面没查成的一样要告诉负责人；有新改动、换了提交只说明有人在用。 */
+const LATE_UNREADABLE: ReadonlySet<string> = new Set(["head_unreadable", "status_check_failed"]);
+
 export async function evaluateWorktreeReapEligibility(
   deps: GcRulesDeps, input: EvaluateWorktreeInput,
 ): Promise<WorktreeReapEligibility> {
   if (hasUnsafeText(input.machine) || hasUnsafeText(input.repoPath) || hasUnsafeText(input.worktreePath) || hasUnsafeText(input.branch) || input.branch.startsWith("-")) {
     return { eligible: false, mergeProven: false, reason: "invalid_input" };
   }
-  const termCheck = await checkLiveTerminalsInside(deps, {
-    machine: input.machine, machineCode: input.machineCode, targetPath: input.worktreePath, terminals: input.terminals, machineCtx: input.machineCtx,
-  });
-  if (termCheck.state === "busy") return { eligible: false, mergeProven: false, reason: "live_terminal_inside", detail: termCheck.terminalId };
-  if (termCheck.state === "unknown") return { eligible: false, mergeProven: false, reason: "terminal_check_failed", detail: termCheck.detail };
+  const occupied = refuseByLive(await checkLiveTerminalsInside(deps, { ...input, targetPath: input.worktreePath }));
+  if (occupied !== null) return { eligible: false, mergeProven: false, ...occupied };
   const found = await checkPathExists(deps, input.machine, input.worktreePath);
   if (!found.ok) return { eligible: false, mergeProven: false, reason: "exists_check_failed", detail: found.detail };
   const verdict = await checkTreeCommits(deps, input, found.exists);
@@ -159,7 +165,10 @@ export async function evaluateWorktreeReapEligibility(
   if (found.exists) {
     // 上面问 GitHub 要时间：没提交的改动、分支和提交，紧挨着动手再看一遍。
     const late = await refuseByStatus(deps, input.machine, input.worktreePath) ?? await refuseByMoved(deps, input.machine, input.worktreePath, verdict.state);
-    if (late !== null) return { eligible: false, mergeProven: true, reason: late.reason, ...(late.detail !== undefined ? { detail: late.detail } : {}) };
+    if (late !== null) {
+      const refusal: TreeRefusal = { ...late, ok: false, kind: "unknown", mergeProven: true, state: verdict.state };
+      return { eligible: false, mergeProven: true, ...late, ...(LATE_UNREADABLE.has(late.reason) ? { refusal } : {}) };
+    }
   }
   return { eligible: true, evidence: verdict.evidence, worktreeExists: found.exists, localHead: verdict.localHead };
 }
@@ -216,7 +225,8 @@ export function reapMergedWorktree(deps: GcRulesDeps, input: ReapMergedWorktreeI
   return runInRepoQueue(input, () => reapMergedWorktreeNow(deps, input));
 }
 
-async function reapMergedWorktreeNow(deps: GcRulesDeps, input: ReapMergedWorktreeInput): Promise<ReapMergedWorktreeResult> {
+async function reapMergedWorktreeNow(rawDeps: GcRulesDeps, input: ReapMergedWorktreeInput): Promise<ReapMergedWorktreeResult> {
+  const deps = withRealPathCache(rawDeps);
   const live = await readOnlineLiveView(input);
   if (!live.ok) return { status: "skipped", mergeProven: false, reason: LIVE_VIEW_UNAVAILABLE, detail: live.detail, worktreePath: input.worktreePath, branch: input.branch };
   const verdict = await evaluateWorktreeReapEligibility(deps, { ...input, ...live.view });
@@ -227,6 +237,9 @@ async function reapMergedWorktreeNow(deps: GcRulesDeps, input: ReapMergedWorktre
       worktreePath: input.worktreePath, branch: input.branch,
     };
   }
+  // 问 GitHub 那会儿可能进来了人：现取名单再看一次，紧接着动手。
+  const entered = refuseByLive(await checkFreshLiveTerminalsInside(deps, { ...input, targetPath: input.worktreePath }));
+  if (entered !== null) return { status: "skipped", mergeProven: true, ...entered, worktreePath: input.worktreePath, branch: input.branch };
   const wtErr = verdict.worktreeExists
     ? await runCheckedGit(deps, input.machine, "git worktree remove", ["git", "-C", input.repoPath, "worktree", "remove", "--", input.worktreePath])
     : await runCheckedGit(deps, input.machine, "git worktree prune", ["git", "-C", input.repoPath, "worktree", "prune"]);
