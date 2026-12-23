@@ -1,15 +1,18 @@
 // 核对守卫（../runner-isolation/test-runner-isolation-docs-guard.ts）在验收测试以外的三种情况（#1265）：
 // 复制整个目录、经软链接读、子进程原有的 NODE_OPTIONS 保留。
+// 另加一条：整次运行收尾时，端口守卫、迟到的读文档记录、残留三样同时出错，三样都报得出来。
 // 不起子进程：把一个临时目录登记成汇报目录，看守卫往里记了哪些文档。
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { dirname, join, resolve } from "node:path";
+import { afterAll, expect, it, vi } from "vitest";
 import { installDocsGuard, withDocsGuardPreload } from "../runner-isolation/test-runner-isolation-docs-guard.ts";
+import setupTestRunnerIsolation from "../runner-isolation/test-runner-isolation-global-setup.ts";
 
 const REPO = resolve(import.meta.dirname, "..", "..", "..");
 const STATE_KEY = Symbol.for("orca-board.test-runner-isolation.docs-guard-state");
+const ACTIVE_RUN_KEY = Symbol.for("orca-board.test-runner-isolation.active-run");
 const work = mkdtempSync(join(tmpdir(), "orca-docs-guard-"));
 const childReports = join(work, "child-reports");
 
@@ -88,4 +91,48 @@ it("#1265 子进程原有的 NODE_OPTIONS 原样留在最前，只在后面接�
   expect(withDocsGuardPreload(patched)).toEqual(patched);
   expect(withDocsGuardPreload({})).toEqual({ NODE_OPTIONS: added.trim() });
   expect(env).toEqual({ KEEP: "yes", NODE_OPTIONS: existing });
+});
+
+/** 在自己的临时目录里走一遍整次运行的开头，prepare 往运行目录里放东西，再走收尾；环境变量用完还原。 */
+async function closeRunAfter(prepare: (runRoot: string, systemTmp: string) => void): Promise<string> {
+  const sandbox = mkdtempSync(join(work, "run-"));
+  const [systemTmp, shortBase, cache] = ["sys-tmp", "short-base", "cache"].map((name) => join(sandbox, name));
+  if (systemTmp === undefined || shortBase === undefined || cache === undefined) throw new Error("unreachable");
+  for (const dir of [systemTmp, shortBase, cache]) mkdirSync(dir);
+  const savedEnv = { ...process.env };
+  const activeRun: unknown = Reflect.get(globalThis, ACTIVE_RUN_KEY);
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const closeHandlers: (() => Promise<void>)[] = [];
+  try {
+    Reflect.deleteProperty(globalThis, ACTIVE_RUN_KEY);
+    Object.assign(process.env, {
+      TMPDIR: systemTmp, TMP: systemTmp, TEMP: systemTmp, ORCA_SHORT_SOCKET_BASE_DIR: shortBase, ORCA_TEST_COMPILE_CACHE_DIR: cache,
+    });
+    await setupTestRunnerIsolation({ vitest: { onClose: (fn) => { closeHandlers.push(fn); } } });
+    prepare(dirname(process.env["HOME"] ?? ""), systemTmp);
+    const thrown = await closeHandlers[0]?.().then(() => "", (err: unknown) => String(err));
+    return [thrown, ...stderr.mock.calls.map(([text]) => String(text))].join("\n");
+  } finally {
+    stderr.mockRestore();
+    for (const key of Object.keys(process.env)) if (!(key in savedEnv)) Reflect.deleteProperty(process.env, key);
+    Object.assign(process.env, savedEnv);
+    Reflect.set(globalThis, ACTIVE_RUN_KEY, activeRun);
+  }
+}
+
+it("#1265 整次运行收尾：端口守卫、测试结束后子进程才读的文档、残留三样同时出错，三样都报出来", async () => {
+  const missedTest = join(REPO, "tools/testing/runner-isolation/test-runner-isolation-cache.test.ts");
+  const report = await closeRunAfter((runRoot, systemTmp) => {
+    const violation = ["ERR_ORCA_UNIT_PORT_BLOCKED", "1", "a.test.ts", "", encodeURIComponent("port guard says no")].join("\t");
+    writeFileSync(join(runRoot, "unit-port-violations", "1.tsv"), violation, "utf8");
+    const reads = join(runRoot, "doc-reads", "file-late");
+    mkdirSync(reads, { recursive: true });
+    writeFileSync(join(reads, "test-file"), missedTest, "utf8");
+    writeFileSync(join(reads, "1.txt"), "docs/ui-copy.md\n", "utf8");
+    mkdtempSync(join(systemTmp, "orca-left-behind-"));
+  });
+  expect(report).toContain("port guard says no");
+  expect(report).toContain(`${missedTest} reads real docs`);
+  expect(report).toContain("docs/ui-copy.md");
+  expect(report).toContain("orca-left-behind-");
 });
