@@ -1,4 +1,4 @@
-import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrExecResult } from "../adapters/herdr-types.ts";
 import { buildExecParams } from "./work-group-worktree-helpers.ts";
 
 const DEVICE_TIMEOUT_SECONDS = 15;
@@ -13,7 +13,9 @@ const EXIT_NOT_ROLE_DIR = 11;
  *
  * - 目录、`orca` 不在就停：临时文件建在目录里，目录没了只会失败，不会补建出目录。
  * - 目录和文件是别人的、是软链接、或不是产品写的那份 `orca`，不写。
- * - 已经是这一版就不写；要写先写临时文件（`cp -p` 带上原来的权限）再改名，任何时候看到的都是完整的一份。
+ * - 已经是这一版、也能执行就不写；要写先写临时文件（`cp -p` 带上原来的权限）再改名，任何时候看到的都是完整的一份。
+ * - 执行权限丢了的补成产品建它时的 0700。
+ * - 上次断在半路留下的临时文件，过了一分钟才清：刚建的可能是另一份脚本正在写的。
  */
 const REPLACE_SCRIPT = [
   "export LC_ALL=C",
@@ -21,12 +23,12 @@ const REPLACE_SCRIPT = [
   `[ -d "$dir" ] && [ -e "$file" ] || exit ${String(EXIT_MISSING)}`,
   `[ ! -L "$dir" ] && [ -O "$dir" ] && [ -f "$file" ] && [ ! -L "$file" ] && [ -f "$dir/role-settings.json" ] || exit ${String(EXIT_NOT_ROLE_DIR)}`,
   `grep -q "^const CONTRACT_VERSION = " "$file" || exit ${String(EXIT_NOT_ROLE_DIR)}`,
-  'rm -f "$dir"/.orca-next.*',
-  'printf %s "$new" | cmp -s - "$file" && exit 0',
+  'find "$dir" -maxdepth 1 -name ".orca-next.*" -mmin +1 -exec rm -f {} +',
+  'printf %s "$new" | cmp -s - "$file" && [ -x "$file" ] && exit 0',
   'if next=$(mktemp "$dir/.orca-next.XXXXXXXX"); then',
   "  trap 'rm -f \"$next\"' EXIT",
   "  trap 'exit 1' HUP INT TERM",
-  '  cp -p "$file" "$next" && printf %s "$new" > "$next" && mv -f "$next" "$file" && exit 0',
+  '  cp -p "$file" "$next" && printf %s "$new" > "$next" && { [ -x "$next" ] || chmod 0700 "$next"; } && mv -f "$next" "$file" && exit 0',
   "fi",
   `[ -d "$dir" ] || exit ${String(EXIT_MISSING)}`,
   "exit 1",
@@ -38,10 +40,15 @@ const FIND_DIR_SCRIPT = [
   "  sed -n 's|^ORCA_TOKEN_FILE=\\(.*\\)/role-credential.json$|\\1|p' | head -n 1",
 ].join("\n");
 
-/** `unreachable` 以后会再试；其余几种这一轮就定了。 */
-export type ReplaceOutcome = "current" | "missing" | "not_role_dir" | "denied" | "disk_full" | "write_failed" | "unreachable";
+export type ReplaceOutcome = "current" | "missing" | "not_role_dir" | "denied" | "disk_full" | "write_failed";
 
-/** 下面两个发命令的函数，设备连不上时原样抛错，由调用方留着以后再试。 */
+class DeviceNoAnswerError extends Error {
+  constructor() {
+    super("device did not answer in time");
+    this.name = "DeviceNoAnswerError";
+  }
+}
+
 type ExecPort = Pick<HerdrClientPort, "execOnMachine">;
 
 /** 路径在产品建的角色目录里时，返回那个目录。 */
@@ -56,8 +63,15 @@ export function roleDirFromArgv(argv: readonly string[]): string | null {
   return dirs.size === 1 && only !== undefined ? only : null;
 }
 
+/** 到设备上跑一段脚本。连不上、超时、没有退出码都算没应答，一律抛错，由调用方留着以后再试。 */
+async function runScript(client: ExecPort, machine: string, script: string, args: readonly string[]): Promise<{ readonly code: number; readonly res: HerdrExecResult }> {
+  const res = await client.execOnMachine(buildExecParams(machine, ["sh", "-c", script, "sh", ...args], DEVICE_TIMEOUT_SECONDS));
+  if (res.timed_out || typeof res.code !== "number") throw new DeviceNoAnswerError();
+  return { code: res.code, res };
+}
+
 export async function roleDirFromProcess(client: ExecPort, machine: string, pid: number): Promise<string | null> {
-  const res = await client.execOnMachine(buildExecParams(machine, ["sh", "-c", FIND_DIR_SCRIPT, "sh", String(pid)], DEVICE_TIMEOUT_SECONDS));
+  const { res } = await runScript(client, machine, FIND_DIR_SCRIPT, [String(pid)]);
   return roleDirFromArgv([res.stdout.toString("utf8").trim()]);
 }
 
@@ -69,9 +83,8 @@ function classifyWriteFailure(stderr: string): ReplaceOutcome {
 
 export async function replaceRoleCli(client: ExecPort, machine: string, dir: string, script: string): Promise<ReplaceOutcome> {
   if (roleDirOfPath(dir) !== dir) return "not_role_dir";
-  const res = await client.execOnMachine(buildExecParams(machine, ["sh", "-c", REPLACE_SCRIPT, "sh", dir, script], DEVICE_TIMEOUT_SECONDS));
-  if (res.timed_out || typeof res.code !== "number") return "unreachable";
-  if (res.code === 0) return "current";
-  if (res.code === EXIT_MISSING) return "missing";
-  return res.code === EXIT_NOT_ROLE_DIR ? "not_role_dir" : classifyWriteFailure(res.stderr.toString("utf8"));
+  const { code, res } = await runScript(client, machine, REPLACE_SCRIPT, [dir, script]);
+  if (code === 0) return "current";
+  if (code === EXIT_MISSING) return "missing";
+  return code === EXIT_NOT_ROLE_DIR ? "not_role_dir" : classifyWriteFailure(res.stderr.toString("utf8"));
 }

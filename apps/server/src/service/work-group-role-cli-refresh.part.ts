@@ -18,7 +18,11 @@ const RETRY_INITIAL_MS = 5_000;
 const RETRY_MAX_MS = 300_000;
 const NAME_MAX_LENGTH = 40;
 
-type Problem = Exclude<ReplaceOutcome, "current"> | "unknown_dir" | "records_unreadable";
+type Problem = Exclude<ReplaceOutcome, "current"> | "unreachable" | "unknown_dir" | "records_unreadable";
+/** 没看到它手里那份，不能断定还是旧的。 */
+const UNSEEN: ReadonlySet<Problem> = new Set(["unreachable", "unknown_dir", "records_unreadable"]);
+/** 什么时候自己再看：`soon` 从 5 秒起越隔越久；`later` 只剩不在线的，按最长间隔看一眼，免得漏了重连快照。 */
+type NextLook = "soon" | "later" | "none";
 
 /** 为什么没换成、怎么办。看板这一栏总共 200 个字符，写短些。 */
 const PROBLEM_TEXT: Readonly<Record<Problem, string>> = {
@@ -34,6 +38,8 @@ const PROBLEM_TEXT: Readonly<Record<Problem, string>> = {
 
 interface Tracked {
   settled: boolean;
+  /** 问了没应答的次数。 */
+  misses: number;
   readonly reported: Set<Problem>;
 }
 
@@ -47,7 +53,7 @@ interface RefreshDeps extends RoleCliHolderDeps {
  * 后台起来以后，把正在跑的角色手里的 `orca` 换成这一版（ADR 0010「版本」）。
  *
  * 只管后台起来那一刻已经在跑的角色：每台设备第一次连上时点一次名，之后新起的本来就是这一版。
- * 换好的、定了换不成的不再碰；连不上的等设备连上（看板的重连快照）再换。同一个角色同一个原因只报一次。
+ * 换好的、定了换不成的不再碰；连不上的等设备连上再换：看板推重连快照时换，没推的按最长间隔自己看一眼。同一个角色同一个原因只报一次。
  */
 export class RoleCliRefresh {
   private readonly deps: RefreshDeps;
@@ -90,43 +96,38 @@ export class RoleCliRefresh {
 
   private async run(): Promise<void> {
     this.running = true;
-    let retry = false;
+    let next: NextLook = "none";
     while (this.again && !this.isClosed()) {
       this.again = false;
       try {
-        retry = await this.pass();
+        next = await this.pass();
       } catch (err: unknown) {
-        retry = true;
+        next = "soon";
         this.log("warn", "role_cli_refresh_list_failed", err);
       }
     }
     this.running = false;
-    this.scheduleRetry(retry);
+    this.scheduleNext(next);
   }
 
-  /** 设备连着却没应答、终端列不出、花名册读不到：没有重连快照会来叫，自己隔一阵再试。 */
-  private scheduleRetry(needed: boolean): void {
+  private scheduleNext(next: NextLook): void {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
-    if (!needed) {
-      this.retryMs = RETRY_INITIAL_MS;
-      return;
-    }
-    if (this.closed) return;
-    this.timer = setTimeout(() => { this.trigger(); }, this.retryMs);
+    if (this.closed || next === "none") return;
+    this.timer = setTimeout(() => { this.trigger(); }, next === "soon" ? this.retryMs : RETRY_MAX_MS);
     this.timer.unref();
-    this.retryMs = Math.min(this.retryMs * 2, RETRY_MAX_MS);
+    this.retryMs = next === "soon" ? Math.min(this.retryMs * 2, RETRY_MAX_MS) : RETRY_INITIAL_MS;
   }
 
-  /** 返回要不要自己隔一阵再试。 */
-  private async pass(): Promise<boolean> {
+  private async pass(): Promise<NextLook> {
     const found = await listRoleCliHolders(this.deps);
     for (const failure of found.rosterFailures) this.log("warn", "role_cli_refresh_roster_unreadable", failure);
     const rostersComplete = found.rosterFailures.length === 0;
     const pending = this.takeRollCall(found);
     const byMachine = Map.groupBy(pending, (holder) => holder.machineCode);
-    const retries = await Promise.all([...byMachine.values()].map((holders) => this.refreshMachine(holders, rostersComplete)));
-    return !rostersComplete || retries.includes(true);
+    const looks = await Promise.all([...byMachine.values()].map((holders) => this.refreshMachine(holders, rostersComplete)));
+    if (!rostersComplete || looks.includes("soon")) return "soon";
+    return looks.includes("later") ? "later" : "none";
   }
 
   /** 记下这一轮新见到的老角色，返回还没定下来的。 */
@@ -134,34 +135,40 @@ export class RoleCliRefresh {
     for (const holder of found.holders) {
       const startedLater = holder.machineCode === LOCAL_MACHINE_CODE && holder.createdMs !== null && holder.createdMs > this.startedMs;
       if (this.tracked.has(holder.id) || this.countedMachines.has(holder.machineCode) || startedLater) continue;
-      this.tracked.set(holder.id, { settled: false, reported: new Set() });
+      this.tracked.set(holder.id, { settled: false, misses: 0, reported: new Set() });
     }
     for (const machineCode of found.connectedMachines) this.countedMachines.add(machineCode);
-    return found.holders.filter((holder) => this.tracked.get(holder.id)?.settled === false);
+    // 上次没应答的排到后面：老是它先卡住的话，同一台的别人就一直轮不到。
+    const misses = (holder: RoleCliHolder): number => this.tracked.get(holder.id)?.misses ?? 0;
+    return found.holders.filter((holder) => this.tracked.get(holder.id)?.settled === false).sort((a, b) => misses(a) - misses(b));
   }
 
-  private async refreshMachine(holders: readonly RoleCliHolder[], rostersComplete: boolean): Promise<boolean> {
-    let retry = false;
+  /** 一台设备有一次不应答，这一轮就不再问它剩下的角色，免得一个个等到超时。 */
+  private async refreshMachine(holders: readonly RoleCliHolder[], rostersComplete: boolean): Promise<NextLook> {
+    let next: NextLook = "none";
+    let silent = false;
     for (const holder of holders) {
-      if (this.closed) return false;
-      const outcome = holder.online ? await this.refreshOne(holder, rostersComplete) : "unreachable";
-      if (this.isClosed()) return false;
-      const waiting = outcome === "unreachable" || outcome === "records_unreadable";
-      if (!waiting) this.settle(holder);
-      if (outcome !== "current") await this.report(holder, outcome);
-      retry ||= waiting && holder.online;
+      const outcome: Problem | "current" = holder.online && !silent ? await this.refreshOne(holder, rostersComplete) : "unreachable";
+      if (this.isClosed()) return "none";
+      if (outcome === "unreachable" || outcome === "records_unreadable") next = holder.online ? "soon" : "later";
+      else this.settle(holder);
+      silent ||= outcome === "unreachable";
+      await this.report(holder, outcome);
     }
-    return retry;
+    return next;
   }
 
   private async refreshOne(holder: RoleCliHolder, rostersComplete: boolean): Promise<Problem | "current"> {
     const { herdrClient } = this.deps;
+    if (this.closed) return "unreachable";
     try {
       const dir = holder.dir ?? (holder.pid !== null ? await roleDirFromProcess(herdrClient, holder.machine, holder.pid) : null);
       if (dir === null) return rostersComplete ? "unknown_dir" : "records_unreadable";
       return await replaceRoleCli(herdrClient, holder.machine, dir, this.script);
     } catch (err: unknown) {
       this.log("debug", "role_cli_refresh_no_answer", err);
+      const entry = this.tracked.get(holder.id);
+      if (entry !== undefined) entry.misses += 1;
       return "unreachable";
     }
   }
@@ -171,7 +178,8 @@ export class RoleCliRefresh {
     if (entry !== undefined) entry.settled = true;
   }
 
-  private async report(holder: RoleCliHolder, problem: Problem): Promise<void> {
+  private async report(holder: RoleCliHolder, problem: Problem | "current"): Promise<void> {
+    if (problem === "current") return;
     const reported = this.tracked.get(holder.id)?.reported;
     const nothingToReplace = holder.side && (problem === "missing" || problem === "unknown_dir");
     if (reported === undefined || reported.has(problem) || nothingToReplace) return;
@@ -181,7 +189,7 @@ export class RoleCliRefresh {
     this.deps.recentErrorsService.recordUnexpectedError({
       step: "workGroups.refreshRoleCli",
       event: "role_cli_not_refreshed",
-      error: `${holder.name.slice(0, NAME_MAX_LENGTH)} (${holder.id}) still has the old orca command: ${PROBLEM_TEXT[problem]}`,
+      error: `${holder.name.slice(0, NAME_MAX_LENGTH)} (${holder.id}) ${UNSEEN.has(problem) ? "may still have" : "still has"} the old orca command: ${PROBLEM_TEXT[problem]}`,
     });
   }
 
