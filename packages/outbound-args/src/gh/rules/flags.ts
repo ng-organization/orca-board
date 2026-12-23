@@ -200,6 +200,8 @@ export function scanLeadingGhFlags(
   while (i < args.length) {
     const arg = args[i];
     if (arg === undefined) return { ok: true, index: args.length, sawHelp };
+    // gh 找子命令时，前面的 `-h` 会把下一个词当成它的值吞掉：`gh -h pr list` 执行的可能是叫 list 的别名。
+    if (arg === "-h" && i < args.length - 1) return { ok: false, badFlag: arg };
     if (arg === "-h" || arg === "--help") {
       sawHelp = true;
       i += 1;
