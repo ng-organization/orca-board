@@ -60,7 +60,7 @@ type RoleTables = Pick<QuotaScanDeps, "roles" | "aiPrograms">;
 /** Role and program come from one set of tables: those pinned when the group started, or else the current ones. */
 function resolveLeadRoleAndProgram(
   roster: WorkGroupRosterDoc, lead: HerdrTerminal, current: RoleTables,
-): { readonly leadRole: RoleEntry; readonly aiProgram: AiProgramEntry; readonly tables: RoleTables } | null {
+): { readonly leadRole: RoleEntry; readonly aiProgram: AiProgramEntry } | null {
   const tables: RoleTables = roster.pinnedTables ?? current;
   const labelRole = lead.labels["orca.role"];
   const leadRole =
@@ -69,7 +69,7 @@ function resolveLeadRoleAndProgram(
     tables.roles.find((r) => r.canSpawnChildren);
   if (leadRole === undefined) return null;
   const aiProgram = tables.aiPrograms.find((p) => p.id === leadRole.aiProgram);
-  return aiProgram !== undefined ? { leadRole, aiProgram, tables } : null;
+  return aiProgram !== undefined ? { leadRole, aiProgram } : null;
 }
 
 function resolveMasterMachineId(
@@ -191,7 +191,8 @@ export async function checkAndRelaunchQuotaLead(params: {
     leadRole: resolved.leadRole,
     aiProgram: resolved.aiProgram,
     machineId: resolveMasterMachineId(deps.accountBindings, deps.getLocalCoreId()),
-    localCoreId: deps.getLocalCoreId(), aiPrograms: resolved.tables.aiPrograms, allRoles: resolved.tables.roles,
+    localCoreId: deps.getLocalCoreId(), // Current tables, not the pinned ones: they tell which account is the liaison's, and the one liaison follows no group.
+    aiPrograms: deps.aiPrograms, allRoles: deps.roles,
     ...(deps.accountRuntime !== undefined ? { accountRuntime: deps.accountRuntime } : {}),
     accountBindings: deps.accountBindings,
     terminals,
