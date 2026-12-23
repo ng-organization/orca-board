@@ -240,7 +240,19 @@ function isAllowedWhitelistedEnvValue(key: string, val: string): boolean {
 }
 
 /**
- * Produces a clean environment containing ONLY whitelisted variables for real `git`.
+ * Claude Code adds exactly this value to read-only commands; it only makes git stricter
+ * (bare repositories nested in a directory are not auto-discovered). Compared as one whole
+ * string because the same variable can also carry aliases, hook paths or credential helpers.
+ */
+const ALLOWED_GIT_CONFIG_PARAMETERS = "'safe.bareRepository=explicit'";
+
+function isAllowedGitConfigParameters(key: string, val: string): boolean {
+  return key === "GIT_CONFIG_PARAMETERS" && val === ALLOWED_GIT_CONFIG_PARAMETERS;
+}
+
+/**
+ * Produces a clean environment for real `git`: only whitelisted variables, plus the one
+ * exact `GIT_CONFIG_PARAMETERS` value above.
  */
 export function sanitizeGitEnv(
   env: EnvRecord | undefined,
@@ -250,7 +262,8 @@ export function sanitizeGitEnv(
   if (env === undefined) return out;
   const allowSet = GIT_ENV_ALLOWLIST_BY_MODE[mode];
   for (const [key, val] of Object.entries(env)) {
-    if (val === undefined || !allowSet.has(key)) continue;
+    if (val === undefined) continue;
+    if (!allowSet.has(key) && !isAllowedGitConfigParameters(key, val)) continue;
     if (!isAllowedWhitelistedEnvValue(key, val)) continue;
     out[key] = val;
   }
@@ -262,6 +275,7 @@ function isDisallowedGitEnvKey(
   val: string,
   allowSet: ReadonlySet<string>,
 ): boolean {
+  if (isAllowedGitConfigParameters(key, val)) return false;
   if (
     GIT_GUARD_DENIED_ENV_KEYS.has(key) ||
     key.startsWith("GIT_CONFIG_KEY_") ||
