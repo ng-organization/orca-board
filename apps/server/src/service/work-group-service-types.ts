@@ -17,6 +17,7 @@ import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
+import type { BoardEventBus } from "./event-bus.ts";
 import type { QuotaService } from "./quota-service.ts";
 import type { WatchdogService } from "./watchdog-service.ts";
 import type { WorkGroupResult } from "./work-group-access.ts";
@@ -40,6 +41,8 @@ export interface WorkGroupServiceOptions {
   readonly desktopRegistryPath?: DesktopRegistryPath;
   readonly mergePollIntervalMs?: number; readonly quoteSync?: WorkGroupQuoteSync; readonly authService?: AuthService; readonly stateDir?: string;
   readonly getApiBaseUrl?: () => string; readonly getRemoteApiBaseUrl?: () => string | null;
+  /** 收件箱变了往看板推；不给就不推。 */
+  readonly eventBus?: Pick<BoardEventBus, "publishInboxChanged">;
   readonly allowInsecureRemoteSpawnUrl?: boolean; readonly logger: ServerLogger; readonly now?: () => Date;
 }
 

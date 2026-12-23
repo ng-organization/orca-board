@@ -296,7 +296,7 @@ export function createCoreBoardAndWorkGroups(params: {
     homeDir: params.homeOpt.homeDir, ...(params.env !== undefined ? { env: params.env } : {}), ...params.nowOpt,
   });
   const workGroupService = createWorkGroupService({
-    herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store,
+    herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store, eventBus,
     configVersion: params.orchestration.version, roles: params.orchestration.roles, aiPrograms: params.orchestration.aiPrograms,
     workflow: params.orchestration.workflow, accountBindings: params.orchestration.accountBindings,
     projectResolver: params.projectResolver, mergeConfig: params.orchestration.merge,
