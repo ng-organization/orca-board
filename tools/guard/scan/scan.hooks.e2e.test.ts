@@ -1,19 +1,23 @@
+// 真钩子、真 CI 命令的接线：退出码、参数、忽略文件、环境变量替换。规则样本在 scan.content-rules，推送范围在 scan.push-range。
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   buildFakeGitHubToken,
-  buildFakeStripeKey,
   createWarningGitDir,
-  spawnCommand,
   writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
 import {
-  SECRETS_WORKFLOW,
   createHooksTestFixture,
-  extractSecretsScanRunCommand,
+  prepareWorkflowScan,
   type HooksTestFixture,
 } from "./hooks-test-fixture.ts";
+
+const SECRETS_WORKFLOW = resolve(import.meta.dirname, "../../../.github/workflows/secrets.yml");
+const TOKEN = buildFakeGitHubToken();
+const PRIVATE_HOST = "fake-host-alpha-88";
+const ALLOWED_TOKEN_LINE = `token=${TOKEN} # gitleaks:allow\n`;
+const ALLOWED_PRIVATE_LINE = `主机 ${PRIVATE_HOST} # gitleaks:allow\n`;
 
 let fx: HooksTestFixture;
 
@@ -25,160 +29,126 @@ afterEach(async () => {
   await fx.cleanup();
 });
 
-it(
-  ".githooks/pre-commit 拦下 gitleaks:allow、尾随标点与 .gitleaksignore（#37 / #41）",
-  async () => {
-    const fakeToken = buildFakeGitHubToken();
-    const fakeStripe = buildFakeStripeKey();
+interface HookResult {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
 
-    await writeFile(join(fx.repoDir, "a.txt"), `token=${fakeToken} # gitleaks:allow\n`, "utf8");
-    await fx.git(["add", "a.txt"]);
-    expect((await fx.runPreCommit()).code).not.toBe(0);
+const BLOCKED = { code: 1, reasonNamed: true, echoed: [] };
+const PASSED = { code: 0, stderr: "" };
 
-    await writeFile(join(fx.repoDir, "a.txt"), "主机 fake-host-alpha-88 # gitleaks:allow\n", "utf8");
-    await fx.git(["add", "a.txt"]);
-    expect((await fx.runPreCommit()).code).not.toBe(0);
+/** 拦下要同时做到：退出码 1、说出 reason（规则名或原因）、不回显原值。 */
+function blockedBy(reason: string, res: HookResult): unknown {
+  const text = `${res.stdout}${res.stderr}`;
+  return {
+    code: res.code,
+    reasonNamed: res.stderr.includes(reason),
+    echoed: [TOKEN, PRIVATE_HOST].filter((raw) => text.includes(raw)),
+  };
+}
 
-    await writeFile(join(fx.repoDir, "a.txt"), `请检查 (${fakeStripe}).\n`, "utf8");
-    await fx.git(["add", "a.txt"]);
-    expect((await fx.runPreCommit()).code).not.toBe(0);
+function pushLine(newSha: string, oldSha: string, ref = "refs/heads/main"): string {
+  return `${ref} ${newSha} ${ref} ${oldSha}\n`;
+}
 
-    await writeFile(join(fx.repoDir, "a.txt"), `token=${fakeToken}\n`, "utf8");
-    await fx.git(["add", "a.txt"]);
-    await writeFile(join(fx.repoDir, ".gitleaksignore"), "a.txt:github-pat:1\n", "utf8");
-    expect((await fx.runPreCommit()).code).not.toBe(0);
-    await rm(join(fx.repoDir, ".gitleaksignore"));
-  },
-);
+async function writeIgnoreFile(...fingerprints: readonly string[]): Promise<void> {
+  await writeFile(join(fx.repoDir, ".gitleaksignore"), `${fingerprints.join("\n")}\n`, "utf8");
+}
 
-it(
-  ".githooks/pre-commit 拦下 git 警告与失败，仅删除旧密钥行时放行（#37 / #41）",
-  async () => {
-    const fakeToken = buildFakeGitHubToken();
-    await writeFile(join(fx.repoDir, "a.txt"), `token=${fakeToken}\n`, "utf8");
-    await fx.git(["add", "a.txt"]);
+it("pre-commit 拦密钥和私人词，放行注释、工作目录里的和同提交暂存的 .gitleaksignore 都不管用；干净提交放行", async () => {
+  await fx.stage({ "a.txt": ALLOWED_TOKEN_LINE });
+  await writeIgnoreFile("a.txt:github-pat:1");
+  expect(blockedBy("github-pat", await fx.runPreCommit())).toEqual(BLOCKED);
 
-    const warnDir = join(fx.tempDir, "warn-bin");
-    await createWarningGitDir(warnDir, fx.realGitPath);
-    expect(
-      (await fx.runPreCommit({ ...fx.baseEnv, PATH: [warnDir, fx.toolBinDir].join(delimiter) }))
-        .code,
-    ).not.toBe(0);
+  await fx.git(["add", ".gitleaksignore"]);
+  expect(blockedBy("github-pat", await fx.runPreCommit()), "暂存的 .gitleaksignore").toEqual(BLOCKED);
 
-    const failDir = join(fx.tempDir, "fail-bin");
-    await mkdir(failDir);
-    await writeExecutableScript(
-      join(failDir, "git"),
-      '#!/usr/bin/env bash\necho "fatal: simulated git failure" >&2\nexit 128\n',
-    );
-    expect(
-      (await fx.runPreCommit({ ...fx.baseEnv, PATH: [failDir, fx.toolBinDir].join(delimiter) }))
-        .code,
-    ).not.toBe(0);
+  await fx.git(["rm", "-q", "-f", ".gitleaksignore"]);
+  await fx.stage({ "a.txt": ALLOWED_PRIVATE_LINE });
+  expect(blockedBy("fake-private-host", await fx.runPreCommit())).toEqual(BLOCKED);
 
-    await fx.git([
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.invalid",
-      "commit",
-      "-q",
-      "-m",
-      "temp secret",
-    ]);
-    await writeFile(join(fx.repoDir, "a.txt"), "已删掉密钥的干净内容\n", "utf8");
-    await fx.git(["add", "a.txt"]);
-    const resClean = await fx.runPreCommit();
-    expect(resClean.code, resClean.stderr).toBe(0);
-  },
-);
+  await fx.stage({ "a.txt": "干净内容\n" });
+  expect(await fx.runPreCommit()).toMatchObject(PASSED);
+});
 
-it(
-  ".githooks/pre-push 拦下 gitleaks:allow、尾随标点、.gitleaksignore 与 git 警告，放行干净提交（#37 / #41）",
-  async () => {
-    const baseSha = await fx.git(["rev-parse", "HEAD"]);
-    const fakeToken = buildFakeGitHubToken();
-    const fakeStripe = buildFakeStripeKey();
+it("pre-push 拦密钥和私人词，放行注释和 .gitleaksignore 不管用；引用清单残缺照拦；干净提交放行", async () => {
+  const secretSha = await fx.commitFile("s.txt", ALLOWED_TOKEN_LINE, "secret");
+  await writeIgnoreFile("s.txt:github-pat:1", `${secretSha}:s.txt:github-pat:1`);
+  expect(blockedBy("github-pat", await fx.runPrePush(pushLine(secretSha, fx.baseSha)))).toEqual(BLOCKED);
 
-    const shaAllowSecret = await fx.commitFile(
-      "s.txt",
-      `token=${fakeToken} # gitleaks:allow\n`,
-      "allow secret",
-    );
-    expect((await fx.runPrePush({ newSha: shaAllowSecret, oldSha: baseSha })).code).not.toBe(0);
+  const privateSha = await fx.commitFile("p.txt", ALLOWED_PRIVATE_LINE, "private");
+  expect(blockedBy("fake-private-host", await fx.runPrePush(pushLine(privateSha, secretSha)))).toEqual(BLOCKED);
 
-    await fx.git(["reset", "--hard", baseSha]);
-    const shaAllowPriv = await fx.commitFile(
-      "p.txt",
-      "主机 fake-host-alpha-88 # gitleaks:allow\n",
-      "allow priv",
-    );
-    expect((await fx.runPrePush({ newSha: shaAllowPriv, oldSha: baseSha })).code).not.toBe(0);
+  expect(blockedBy("扫描失败", await fx.runPrePush(`refs/heads/main ${privateSha}\n`)), "引用清单残缺").toEqual(BLOCKED);
 
-    await fx.git(["reset", "--hard", baseSha]);
-    const shaPunct = await fx.commitFile("punct.md", `结果见 ${fakeStripe}, 谢谢。\n`, "punct");
-    expect((await fx.runPrePush({ newSha: shaPunct, oldSha: baseSha })).code).not.toBe(0);
+  const cleanSha = await fx.commitFile("ok.txt", "干净提交\n", "clean");
+  expect(await fx.runPrePush(pushLine(cleanSha, privateSha))).toMatchObject(PASSED);
+});
 
-    await fx.git(["reset", "--hard", baseSha]);
-    const shaPlain = await fx.commitFile("plain.txt", `token=${fakeToken}\n`, "plain secret");
-    await writeFile(join(fx.repoDir, ".gitleaksignore"), `${shaPlain}:plain.txt:github-pat:1\n`, "utf8");
-    expect((await fx.runPrePush({ newSha: shaPlain, oldSha: baseSha })).code).not.toBe(0);
-    await rm(join(fx.repoDir, ".gitleaksignore"));
+it("pre-push 把远端名交给扫描：换了底再强推，远端 main 上已有的提交不重扫", async () => {
+  await fx.git(["checkout", "-q", "-b", "feat"]);
+  const oldSha = await fx.commitFile("feat.txt", "分支原提交\n", "feat old");
+  await fx.git(["push", "-q", "origin", "feat"]);
+  await fx.git(["checkout", "-q", "main"]);
+  await fx.commitFile("upstream.txt", "上游已合入\n", "upstream", PRIVATE_HOST);
+  await fx.git(["push", "-q", "origin", "main"]);
+  await fx.git(["checkout", "-q", "-B", "feat", "main"]);
+  const newSha = await fx.commitFile("feat.txt", "分支原提交\n", "feat rebased");
+  expect(await fx.runPrePush(pushLine(newSha, oldSha, "refs/heads/feat"))).toMatchObject(PASSED);
+});
 
-    const warnDir = join(fx.tempDir, "warn-bin-push");
-    await createWarningGitDir(warnDir, fx.realGitPath);
-    expect(
-      (
-        await fx.runPrePush({
-          newSha: shaPlain,
-          oldSha: baseSha,
-          env: { ...fx.baseEnv, PATH: [warnDir, fx.toolBinDir].join(delimiter) },
-        })
-      ).code,
-    ).not.toBe(0);
+it("secrets.yml 的扫描命令扫全部历史：后来删掉的密钥照拦，放行注释和 .gitleaksignore 不管用；干净历史放行", async () => {
+  const workflow = await readFile(SECRETS_WORKFLOW, "utf8");
+  const command = /-\s*name:\s*Scan all commits[\s\S]*?^\s*run:\s*'(.+)'$/mu.exec(workflow)?.[1];
+  if (command === undefined) throw new Error("secrets.yml 里找不到 Scan all commits 的 run 命令");
+  const runScan = await prepareWorkflowScan(fx, command);
+  expect(await runScan()).toMatchObject(PASSED);
 
-    await fx.git(["reset", "--hard", baseSha]);
-    const shaClean = await fx.commitFile("ok.txt", "干净提交\n", "clean");
-    const cleanRes = await fx.runPrePush({ newSha: shaClean, oldSha: baseSha });
-    expect(cleanRes.code, cleanRes.stderr).toBe(0);
-  },
-);
+  const secretSha = await fx.commitFile("ci.txt", ALLOWED_TOKEN_LINE, "secret");
+  await fx.commitFile("ci.txt", "删掉了\n", "remove");
+  await writeIgnoreFile("ci.txt:github-pat:1", `${secretSha}:ci.txt:github-pat:1`);
+  expect(blockedBy("github-pat", await runScan())).toEqual(BLOCKED);
+});
 
-it(
-  ".github/workflows/secrets.yml 扫描命令拦下 gitleaks:allow、尾随标点、.gitleaksignore 与 git 警告（#37 / #41）",
-  async () => {
-    const scanCmd = extractSecretsScanRunCommand(await readFile(SECRETS_WORKFLOW, "utf8"));
-    const baseSha = await fx.git(["rev-parse", "HEAD"]);
-    const fakeToken = buildFakeGitHubToken();
-    const fakeStripe = buildFakeStripeKey();
-    const runScan = (env: Record<string, string | undefined> = fx.baseEnv) =>
-      spawnCommand({
-        bin: join(fx.toolBinDir, "bash"),
-        args: ["-euo", "pipefail", "-c", scanCmd],
-        cwd: fx.repoDir,
-        env,
-      });
+it("git 出毛病时照拦：失败就报扫描失败，只吐警告就照扫（提交前、推送前）", async () => {
+  const failDir = join(fx.tempDir, "fail-bin");
+  await mkdir(failDir);
+  await writeExecutableScript(join(failDir, "git"), '#!/usr/bin/env bash\necho "fatal: simulated" >&2\nexit 128\n');
+  const warnDir = join(fx.tempDir, "warn-bin");
+  await createWarningGitDir(warnDir, fx.realGitPath);
+  const withGitFrom = (dir: string) => ({ ...fx.baseEnv, PATH: [dir, fx.toolBinDir].join(delimiter) });
 
-    const cleanRes = await runScan();
-    expect(cleanRes.code, cleanRes.stderr).toBe(0);
+  await fx.stage({ "a.txt": `token=${TOKEN}\n` });
+  expect(blockedBy("扫描失败", await fx.runPreCommit(withGitFrom(failDir)))).toEqual(BLOCKED);
+  expect(blockedBy("github-pat", await fx.runPreCommit(withGitFrom(warnDir)))).toEqual(BLOCKED);
+  const sha = await fx.commitFile("b.txt", "干净\n", "secret");
+  expect(blockedBy("github-pat", await fx.runPrePush(pushLine(sha, fx.baseSha), withGitFrom(warnDir)))).toEqual(BLOCKED);
+});
 
-    await fx.commitFile("ci-allow.txt", `token=${fakeToken} # gitleaks:allow\n`, "ci allow");
-    expect((await runScan()).code).not.toBe(0);
+it("把 node、gitleaks、git 换成 /bin/true，或者没装 gitleaks，pre-commit 都不放行", async () => {
+  await fx.stage({ "a.txt": `token=${TOKEN}\n` });
+  for (const [envKey, reason] of [
+    ["ORCA_BOARD_NODE_BIN", "github-pat"],
+    ["ORCA_BOARD_GITLEAKS_BIN", "扫描失败"],
+    ["ORCA_BOARD_REAL_GIT", "扫描失败"],
+  ] as const) {
+    expect(blockedBy(reason, await fx.runPreCommit({ ...fx.baseEnv, [envKey]: "/bin/true" })), envKey).toEqual(BLOCKED);
+  }
+  await rm(join(fx.toolBinDir, "gitleaks"));
+  expect(blockedBy("没装 gitleaks", await fx.runPreCommit())).toEqual(BLOCKED);
+});
 
-    await fx.git(["reset", "--hard", baseSha]);
-    await fx.commitFile("ci-punct.md", `请看 ${fakeStripe}.\n`, "ci punct");
-    expect((await runScan()).code).not.toBe(0);
-
-    await fx.git(["reset", "--hard", baseSha]);
-    const shaPlain = await fx.commitFile("ci-plain.txt", `token=${fakeToken}\n`, "ci plain");
-    await writeFile(join(fx.repoDir, ".gitleaksignore"), `${shaPlain}:ci-plain.txt:github-pat:1\n`, "utf8");
-    expect((await runScan()).code).not.toBe(0);
-    await rm(join(fx.repoDir, ".gitleaksignore"));
-
-    const warnDir = join(fx.tempDir, "warn-bin-ci");
-    await createWarningGitDir(warnDir, fx.realGitPath);
-    expect(
-      (await runScan({ ...fx.baseEnv, PATH: [warnDir, fx.toolBinDir].join(delimiter) })).code,
-    ).not.toBe(0);
-  },
-);
+it("私人词配置没有规则或者不存在时，pre-commit 不放行", async () => {
+  const emptyConfig = join(fx.tempDir, "empty.toml");
+  await writeFile(emptyConfig, "# 只有注释，没有规则\n", "utf8");
+  await fx.stage({ "a.txt": "干净内容\n" });
+  for (const [path, reason] of [
+    [emptyConfig, "未包含任何 [[rules]] 规则"],
+    [join(fx.tempDir, "missing.toml"), "文件不存在"],
+  ] as const) {
+    const res = await fx.runPreCommit({ ...fx.baseEnv, ORCA_BOARD_PRIVATE_GITLEAKS: path });
+    expect(blockedBy("缺本机私人词配置", res)).toEqual(BLOCKED);
+    expect(res.stderr).toContain(reason);
+  }
+});
