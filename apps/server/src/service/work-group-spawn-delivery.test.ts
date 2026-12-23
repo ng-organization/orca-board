@@ -1,7 +1,7 @@
 // 起人以后送任务的单测（不起后台；整条路的验收在 testing/work-groups-spawn-delivery.test.ts）。
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
-import { deliverSpawnPrompt } from "./work-group-spawn-delivery.ts";
+import { deliverSpawnPrompt, deliveryNextStep } from "./work-group-spawn-delivery.ts";
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
@@ -35,6 +35,13 @@ it("一直查不到状态：到 60 秒算没送到，不发，报错带上查不
   const { outcome, sent } = await deliver(Number.POSITIVE_INFINITY);
   expect(sent).toEqual([]);
   expect(outcome).toMatch(/not delivered.*call_failed/su);
+});
+
+it("终端撤掉了、这次建的目录也删了：说明里叫人先把目录建回来；目录还在就不这么说", () => {
+  const gone = { terminalStopped: true, programId: "agy", machine: "box2", directory: "~/trees/wk" };
+  const recreate = "That directory has been deleted again, so create it first.";
+  expect(deliveryNextStep({ ...gone, directoryRemoved: true })).toContain(recreate);
+  expect(deliveryNextStep({ ...gone, directoryRemoved: false })).not.toContain(recreate);
 });
 
 /** 一直在干、等不到空闲的终端，等到第 5 秒时出 `change` 这件事；返回第几秒判的失败。 */

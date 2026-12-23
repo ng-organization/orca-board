@@ -10,7 +10,8 @@ import { checkPretestsUnchanged } from "../work-group-pretests-git.ts";
 const RAW = "raw-text raw-owner@example.com /home/raw-owner/private /Users/raw-owner/Library raw-token";
 const PRIVATE = /raw[-_]|path-owner|\/home\/|\/Users\//u;
 
-const [PRE, HEAD, PARENT, OLD, NEW] = ["a", "b", "c", "d", "e"].map((digit) => digit.repeat(40)) as [string, string, string, string, string];
+const sha = (digit: string): string => digit.repeat(40);
+const [PRE, HEAD, PARENT, OLD, NEW] = [sha("a"), sha("b"), sha("c"), sha("d"), sha("e")] as const;
 const FILE = "apps/x/rows-fixture.ts";
 const SOURCE = "export const a = 1;\n";
 
@@ -74,9 +75,9 @@ describe("夹具比不了时只说哪一边、哪一步", () => {
     expect(checkFixtureCompat({ path: FILE, before, after })).toEqual({ ok: false, reason: `${side} content cannot be parsed` });
   });
 
-  it("嵌套深到比不下去", () => {
-    const deep = `export const a = ${"[".repeat(20_000)}${"]".repeat(20_000)};\n`;
-    const result = checkFixtureCompat({ path: FILE, before: deep, after: `${deep}export const b = 1;\n` });
-    expect(result.ok ? "" : result.reason).toMatch(/^(?:content cannot be compared|(?:pre-written|current) content cannot be parsed)$/u);
+  it("解析得了、嵌套深到比不下去", () => {
+    // 长的取属性链：解析是循环，比较是递归，爆栈只能出在比较这一步（数组套数组在解析时就爆了）。
+    const deep = `const o = {};\nexport const a = o${".x".repeat(20_000)};\n`;
+    expect(checkFixtureCompat({ path: FILE, before: deep, after: `${deep}export const b = 1;\n` })).toEqual({ ok: false, reason: "content cannot be compared" });
   });
 });

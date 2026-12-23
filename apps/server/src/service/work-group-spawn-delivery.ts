@@ -75,7 +75,7 @@ function createObserver(params: SpawnDeliveryParams): Observer {
 /** The task did not get through. What to do next depends on what the rollback leaves; see `deliveryNextStep`. */
 export class SpawnDeliveryError extends DescribedError {}
 
-export interface DeliveryAftermath {
+interface DeliveryAftermath {
   readonly terminalStopped: boolean;
   readonly programId: string;
   readonly machine: string;
