@@ -188,19 +188,21 @@ it("git 能报版本、取改动时才失败，提取照样报错", async () => 
 });
 
 it.each([
-  { label: "密钥那遍", slowWhen: "*default.toml*", failed: "默认密钥规则扫描失败" },
-  { label: "私人词那遍", slowWhen: "*fake-private.toml*", failed: "本机私人词规则扫描失败" },
-])("gitleaks 到点还没扫完（只慢 $label）算出错，不算干净", async ({ slowWhen, failed }) => {
-  const slowGitleaks = join(fx.tempDir, "slow-gitleaks");
-  await writeExecutableScript(slowGitleaks, `#!/bin/sh\ncase "$*" in ${slowWhen}) exec /bin/sleep 30 ;; esac\necho "[]"\n`);
+  { label: "到点还没扫完（只慢 密钥那遍）", when: "*default.toml*", act: "exec /bin/sleep 30", timeoutMs: 500, failed: "默认密钥规则扫描失败.*timed out" },
+  { label: "到点还没扫完（只慢 私人词那遍）", when: "*fake-private.toml*", act: "exec /bin/sleep 30", timeoutMs: 500, failed: "本机私人词规则扫描失败.*timed out" },
+  { label: "退出码非 0（只坏 密钥那遍）", when: "*default.toml*", act: 'echo "[]"; exit 3', timeoutMs: 10_000, failed: "默认密钥规则扫描失败.*exit code 3" },
+  { label: "退出码非 0（只坏 私人词那遍）", when: "*fake-private.toml*", act: 'echo "[]"; exit 3', timeoutMs: 10_000, failed: "本机私人词规则扫描失败.*exit code 3" },
+])("gitleaks $label：算出错，不算干净", async ({ when, act, timeoutMs, failed }) => {
+  const brokenGitleaks = join(fx.tempDir, "broken-gitleaks");
+  await writeExecutableScript(brokenGitleaks, `#!/bin/sh\ncase "$*" in ${when}) ${act} ;; esac\necho "[]"\n`);
   const res = await scanVirtualFilesWithGitleaks({
     files: [{ relPath: "s.txt", locationPrefix: "s", lines: [{ location: "s line 1", text: `token=${TOKEN}` }] }],
     env: fx.baseEnv,
-    gitleaksBin: slowGitleaks,
+    gitleaksBin: brokenGitleaks,
     defaultConfigPath: join(fx.tempDir, "default.toml"),
     privateConfigPath: fx.privateConfigPath,
-    timeoutMs: 500,
+    timeoutMs,
   });
   expect(res.kind).toBe("error");
-  expect(res).toHaveProperty("message", expect.stringMatching(new RegExp(`^${failed}.*timed out`, "u")));
+  expect(res).toHaveProperty("message", expect.stringMatching(new RegExp(`^${failed}`, "u")));
 });
