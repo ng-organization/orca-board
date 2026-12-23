@@ -68,6 +68,10 @@ function isPlainValue(value: string | undefined): value is string {
   return value !== undefined && value.length > 0 && !value.startsWith("-");
 }
 
+function acceptsValue(option: UsageOption, value: string | undefined): boolean {
+  return isPlainValue(value) && (option.value === true || option.value === value);
+}
+
 function matchesUsage(usage: ToolUsage, args: readonly string[]): boolean {
   const seen = new Set<string>();
   let files = 0;
@@ -85,8 +89,7 @@ function matchesUsage(usage: ToolUsage, args: readonly string[]): boolean {
     seen.add(arg);
     if (option.value === undefined) continue;
     index += 1;
-    const value = args[index];
-    if (!isPlainValue(value) || (option.value !== true && option.value !== value)) return false;
+    if (!acceptsValue(option, args[index])) return false;
   }
   const complete = Object.entries(usage.options).every(([name, option]) => option.required !== true || seen.has(name));
   return complete && files >= usage.minFiles && files <= usage.maxFiles;
