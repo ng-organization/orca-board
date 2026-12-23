@@ -17,12 +17,15 @@ const WORKING = { state: "working", app: "claude-code" } as const;
 const RUNNING_TASK = { state: "working", app: "claude-code", title: "pnpm run check" } as const;
 const ENDED_TASK = { state: "done", app: "claude-code", title: "pnpm run lint" } as const;
 
-/** 101 已合入，一个人（t11）待在它的目录里。 */
-async function openOne(member: Partial<MemberSpec> = { labelTicket: TICKET, stagedTicket: TICKET }): Promise<{ readonly scene: CloseScene; readonly tree: FakeTree }> {
+const ON_TICKET = { labelTicket: TICKET, stagedTicket: TICKET } as const;
+
+/** 101 已合入，一个人（t11）待在它的目录里；`mate` 为 true 时目录里还有一个同单闲着的人（t12）。 */
+async function openOne(member: Partial<MemberSpec> = ON_TICKET, mate = false): Promise<{ readonly scene: CloseScene; readonly tree: FakeTree }> {
   const scene = new CloseScene();
   scenes.push(scene);
   const tree = scene.tree("101-kept");
   await scene.member(WORKER, { ...member, cwd: tree.path });
+  if (mate) await scene.member("m1:t12", { ...ON_TICKET, cwd: tree.path, role: "reviewer" });
   await scene.open();
   return { scene, tree };
 }
@@ -56,14 +59,17 @@ const wakesAbout = (scene: CloseScene, tree: FakeTree, about: Blocker["about"]):
   new Set([...scene.wakes(WORKER), ...(about === "tree" ? scene.wakes(tree.path) : [])]).size;
 
 describe("标准：后台还有活、有没提交或没推的改动、查不出来 → 人和目录都留着，负责人收到是谁、哪一样", () => {
-  it.each(BLOCKERS)("$when → 不关、不收；收件箱写一条、叫醒一次，再巡检一轮不多写", async ({ block, about }) => {
-    const { scene, tree } = await openOne();
+  it.each(BLOCKERS)("$when → 不关他、不收目录；同单闲着的人：目录过了照关，目录没过也留；收件箱写一条、叫醒一次，再巡检一轮不多写", async ({ block, about }) => {
+    const { scene, tree } = await openOne(ON_TICKET, true);
     block({ scene, tree });
 
     await scene.finishTicket();
     await scene.patrol();
 
-    expect(await whatIsLeft(scene, tree), "人和目录都不许动").toEqual(NOTHING_TOUCHED);
+    const mateStays = about === "tree";
+    expect(await scene.live(), "没过的人、负责人都要活着；目录没过时一个都不关").toEqual(expect.arrayContaining(mateStays ? ["t1", "t11", "t12"] : ["t1", "t11"]));
+    expect({ tree: tree.exists, removed: scene.steps.filter((step) => step.includes(tree.path) || step.includes(tree.branch)) }, "目录和分支都不许动").toEqual({ tree: true, removed: [] });
+    expect(scene.closed(), "目录过了、只是他没过：同单闲着的人照关").toEqual(mateStays ? [] : ["t12"]);
     expect(noticesAbout(scene, tree, about), "写明是谁、哪一样没过，只写一条").toHaveLength(1);
     expect(wakesAbout(scene, tree, about), "只叫醒一次").toBe(1);
     expect(scene.entries().filter((entry) => entry.from === "orca:reap").map((entry) => entry.kind), "看板拿 done 判做没做完").not.toContain("done");
@@ -100,6 +106,7 @@ describe("标准：后台还有活、有没提交或没推的改动、查不出�
 
     scene.listingFails = false;
     expect(await whatIsLeft(scene, tree), "查不到就不许关").toEqual(NOTHING_TOUCHED);
+    expect(scene.notices(WORKER), "临时取不到只记日志，不通知负责人").toEqual([]);
     await scene.patrol();
     expect({ live: await scene.live(), closed: scene.closed(), tree: tree.exists }).toEqual({ live: ["t1"], closed: ["t11"], tree: false });
   });

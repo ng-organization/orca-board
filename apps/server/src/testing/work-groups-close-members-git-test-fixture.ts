@@ -16,13 +16,15 @@ export interface FakeTree {
   /** 本地分支头，每个目录各不相同。 */
   readonly tip: string;
   merged: boolean;
+  /** 没干过活的空分支：一个自己的提交都没有，也没有 PR，主干已经包含它的头。 */
+  readonly untouched: boolean;
   dirty: boolean;
   unpushed: boolean;
   exists: boolean;
   branchExists: boolean;
 }
 
-export type TreeOptions = Partial<Pick<FakeTree, "merged" | "dirty" | "unpushed">> & { readonly remote?: boolean };
+export type TreeOptions = Partial<Pick<FakeTree, "merged" | "untouched" | "dirty" | "unpushed">> & { readonly remote?: boolean };
 
 const ok = (stdout = ""): HerdrExecResult => fakeHcExecResult({ stdout });
 const no = (code: number, stderr = ""): HerdrExecResult => fakeHcExecResult({ code, stderr });
@@ -36,9 +38,10 @@ function answerQuestion(args: readonly string[], tree: FakeTree | undefined): He
     case "rev-parse": return ok(`${tree.tip}\n`);
     case "show-ref": return ok(`${tree.tip} refs/heads/${tree.branch}\n`);
     case "status": return ok(tree.dirty ? "?? draft.md\n" : "");
-    case "cherry": return ok(`${tree.merged ? "-" : "+"} ${tree.tip}\n`);
+    case "cherry": return ok(tree.untouched ? "" : `${tree.merged ? "-" : "+"} ${tree.tip}\n`);
     case "rev-list": return ok(tree.unpushed ? `${STRAY} ${tree.tip} ${OLDER}\n` : "");
-    case "merge-base": return tree.merged ? ok() : no(1);
+    // 有没推的提交时，分支头不在主干里。
+    case "merge-base": return tree.merged && !tree.unpushed ? ok() : no(1);
     case undefined:
     default: return ok();
   }
@@ -62,7 +65,7 @@ export class FakeRepos {
     const { remote = false, ...rest } = options;
     const tree: FakeTree = {
       machineCode: remote ? "m2" : "m1", machine: remote ? "box2" : "m1", path: `${this.root}/wt/${name}`, branch: `feat/${name}`, ticket,
-      tip: `a${String(this.trees.length)}`.padEnd(SHA_LENGTH, "0"), merged: true, dirty: false, unpushed: false, exists: true, branchExists: true, ...rest,
+      tip: `a${String(this.trees.length)}`.padEnd(SHA_LENGTH, "0"), merged: true, untouched: false, dirty: false, unpushed: false, exists: true, branchExists: true, ...rest,
     };
     this.trees.push(tree);
     return tree;
@@ -95,7 +98,7 @@ export class FakeRepos {
     const branch = argv[argv.indexOf("--head") + 1];
     const tree = this.trees.find((item) => item.branch === branch);
     // 有没推的提交时，PR 头提交对不上本地分支头，只能靠 git cherry 证明合入。
-    return ok(JSON.stringify(tree?.merged === true ? [{ number: 701, state: "MERGED", headRefName: branch, headRefOid: tree.unpushed ? OLDER : tree.tip }] : []));
+    return ok(JSON.stringify(tree?.merged === true && !tree.untouched ? [{ number: 701, state: "MERGED", headRefName: branch, headRefOid: tree.unpushed ? OLDER : tree.tip }] : []));
   }
 
   /** 命令说的是哪个工作目录：在它里面跑的，或参数里点到它的路径、分支、提交。 */
