@@ -6,7 +6,8 @@ import {
   SnapshotEventSchema,
   type BoardEventApplyDecision,
 } from "../agents/events.ts";
-import { EventSeqSchema, IsoTimestampSchema } from "../shared/identifiers.ts";
+import { IssueNumberSchema } from "../shared/collaboration-identifiers.ts";
+import { EventSeqSchema, IsoTimestampSchema, ProjectIdSchema } from "../shared/identifiers.ts";
 import {
   ALL_EVENT_KINDS,
   ConversationUpdatedEventSchema,
@@ -26,7 +27,7 @@ import {
 } from "../alerts/alert-events.ts";
 import { QuestionIdSchema } from "./question-identifiers.ts";
 
-export const SEGMENT5_EVENT_KINDS = ["questions_changed"] as const;
+export const SEGMENT5_EVENT_KINDS = ["questions_changed", "journal_changed"] as const;
 
 export const ALL_SEGMENT5_EVENT_KINDS = [
   ...ALL_EVENT_KINDS,
@@ -53,6 +54,16 @@ export const QuestionsChangedEventSchema = z.strictObject({
 });
 export type QuestionsChangedEvent = z.infer<typeof QuestionsChangedEventSchema>;
 
+/** Says that the work journal has a new entry for this issue, without its content; `issue` is null for a disbanded group. */
+export const JournalChangedEventSchema = z.strictObject({
+  kind: z.literal("journal_changed"),
+  seq: EventSeqSchema,
+  serverTime: IsoTimestampSchema,
+  projectId: ProjectIdSchema,
+  issue: IssueNumberSchema.nullable(),
+});
+export type JournalChangedEvent = z.infer<typeof JournalChangedEventSchema>;
+
 export const Segment5BoardEventSchema = z.discriminatedUnion("kind", [
   SnapshotEventSchema,
   AgentUpsertedEventSchema,
@@ -62,6 +73,7 @@ export const Segment5BoardEventSchema = z.discriminatedUnion("kind", [
   TerminalRemovedEventSchema,
   ConversationUpdatedEventSchema,
   QuestionsChangedEventSchema,
+  JournalChangedEventSchema,
   AlertTriggeredEventSchema,
   VapidRotatedEventSchema,
   PushDeliveryAlertEventSchema,
@@ -70,6 +82,7 @@ export type Segment5BoardEvent = z.infer<typeof Segment5BoardEventSchema>;
 
 type Segment5OrAlertEphemeralEvent =
   | QuestionsChangedEvent
+  | JournalChangedEvent
   | AlertTriggeredEvent
   | VapidRotatedEvent
   | PushDeliveryAlertEvent;
@@ -79,6 +92,7 @@ function isSegment5OrAlertEphemeralEvent(
 ): event is Segment5OrAlertEphemeralEvent {
   return (
     event.kind === "questions_changed" ||
+    event.kind === "journal_changed" ||
     event.kind === "alert_triggered" ||
     event.kind === "vapid_rotated" ||
     event.kind === "push_delivery_alert"
