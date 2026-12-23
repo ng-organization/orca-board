@@ -192,7 +192,7 @@ async function bootServer(home: string, routePartsDir?: string): Promise<Running
   const options = {
     configOptions: { env: { ORCA_HOME: join(home, "data"), ORCA_PORT: "0", ORCA_TAILSCALE_BIN: tailscale.bin }, homeDir: home },
     boardDistDir: "",
-    herdrClient: createStubHerdrClient(),
+    herdrClient: { ...createStubHerdrClient(), getDoc: () => Promise.resolve({ value: null, version: 0 }) },
     ...(routePartsDir !== undefined ? { routePartsDir } : {}),
   };
   const server = await startCopiedServer(options);

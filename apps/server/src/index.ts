@@ -20,7 +20,7 @@ import type { ProjectResolverPort } from "./adapters/project-resolver.ts";
 import { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.ts";
 import { createSessionLocator } from "./adapters/session-locator.ts";
 import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts";
-import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
+import { API_PREFIX, createHttpApp, loadPartRoutes } from "./api/http-app.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, executeServerTeardown, isServiceModeEnv, listenHttpServer, recordStartupFailure, type ServerTeardownSteps } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
 import { buildSpawnUrlConfig, createCoreBoardAndWorkGroups, createDefaultLoggerAndLock, createGithubCiRuntime, createServerRecentErrorsService, createServerTailscaleHostResolver, createServicePartsRunner, defineServicePart, loadServerOrchestrationConfig, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveInstalledReleaseMetadata, resolveProjectResolver, type GithubCliAdapterFactory, type ServicePartDeps, type ServicePartRegistry, type ServicePartsRunner, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
@@ -58,7 +58,7 @@ export interface StartServerOptions {
   readonly githubMergeAdapter?: GithubMergeAdapter; readonly mergePollIntervalMs?: number;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly logger?: ServerLogger; readonly boardDistDir?: string; readonly now?: () => Date;
-  readonly allowInsecureRemoteSpawnUrl?: boolean; readonly alerts?: StartServerAlertsOptions; readonly servicePartsDir?: string;
+  readonly allowInsecureRemoteSpawnUrl?: boolean; readonly alerts?: StartServerAlertsOptions; readonly servicePartsDir?: string; readonly routePartsDir?: string;
 }
 
 export interface RunningServer {
@@ -263,7 +263,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
       getAllowedHosts: () => activeRuntime.tailscaleHostResolver.getAllowedHosts(),
       getTailscaleHostStatus: () => activeRuntime.tailscaleHostResolver.getHostStatus(),
       getPairingBoardUrl: () => activeRuntime.tailscaleHostResolver.getPairingBoardUrl(activeRuntime.boundPortRef.port),
-      ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}),
+      ...(readBoardStaticAsset !== undefined ? { readBoardStaticAsset } : {}), partRoutes: await loadPartRoutes(activeRuntime.serviceParts, options?.routePartsDir),
       buildMetadata: resolveInstalledReleaseMetadata(logger), isShuttingDown: () => shutdownState.shuttingDown, pid: process.pid, startedAt,
     });
     const listened = await listenHttpServer((req) => app.fetch(req), config.server.host, config.server.port, () => shutdownState.shuttingDown);
