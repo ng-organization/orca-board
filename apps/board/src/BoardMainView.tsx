@@ -16,6 +16,7 @@ import { projectDisplayName } from "./agents/tree/ProjectRowHeader.tsx";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
 import { buildTerminalTree, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
 import { resolveCurrentVisibleAgentId } from "./alerts/page-alert-summary.ts";
+import { createBoardNavHandlers } from "./board-main-view-navigation.ts";
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import type { ConversationPageCache } from "./conversation/session/conversation-page-cache.ts";
@@ -245,16 +246,7 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
     isAuthenticated: props.isAuthenticated, isRecentErrorsActive: props.activeMainPage === "recent_errors",
     recentErrors: props.recentErrors, onBeforeNavigate: resetTransientOverlays,
   });
-  const openPage = (page: MainStagePage): void => {
-    resetTransientOverlays();
-    // 电脑上再点一次亮着的按钮会收起那一页；手机上留在那一页。
-    if (props.isWideViewport || props.activeMainPage !== page) props.onOpenMainPage(page);
-  };
-  const navHandlers: SidebarChromeNavHandlers = {
-    onOpenConversations: () => { resetTransientOverlays(); props.onCloseMainPage(); props.onClearSelection(); },
-    onOpenDevices: () => { openPage("devices"); }, onOpenIssues: () => { openPage("issues"); }, onOpenCi: () => { openPage("ci"); }, onOpenQuota: () => { openPage("quota"); },
-    headerRecentErrors: recentErrorsNav.headerEntry,
-  };
+  const navHandlers = createBoardNavHandlers(props, resetTransientOverlays, recentErrorsNav.headerEntry);
   const listProps = {
     ...props, sections, expandedProjectIds, expandedToggleIds, onToggleProject: toggleProject,
     onTogglePlainGroup: togglePlainGroup, onSelectAgent: handleSelectAgent, onSelectTerminal: handleSelectTerminal,
@@ -278,9 +270,9 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const markPendingFocus = usePendingSidebarRowFocus(props.selection, sidebarRef, props.isWideViewport);
   const { subpages, navHandlers, listProps, handleOpenIssueAgent, recentErrorsContextValue } = useMainListModel(props, closeDrawer, markPendingFocus);
   const activeIssue = props.activeMainPage === "issues" ? subpages.selectedIssue : null;
-  const canRenderDrawer = canOpenMobileDrawer(props, activeIssue !== null);
-  if (!canRenderDrawer && isDrawerOpen) setIsDrawerOpen(false);
-  useSwipeOpenDrawer({ containerRef: stageRef, enabled: !props.isWideViewport && canRenderDrawer && !isDrawerOpen, onOpenDrawer: openDrawer });
+  const canOpenDrawer = canOpenMobileDrawer(props, activeIssue !== null);
+  if (!canOpenDrawer && isDrawerOpen) setIsDrawerOpen(false);
+  useSwipeOpenDrawer({ containerRef: stageRef, enabled: !props.isWideViewport && canOpenDrawer && !isDrawerOpen, onOpenDrawer: openDrawer });
   const currentAgentId = resolveCurrentVisibleAgentId({ activeMainPage: props.activeMainPage, hasDevicesView: (props.devicesView ?? null) !== null, selection: props.selection });
   const hasOtherWaiting = useMemo(() => hasWaitingAgentOtherThan(props.snapshot.projects, currentAgentId), [currentAgentId, props.snapshot.projects]);
   const drawerController = useMemo<MobileDrawerController>(
@@ -298,7 +290,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const bottomNav = { ...openHandlers, locale: props.locale, activeEntry: toBottomNavEntry(props.activeMainPage, props.isWideViewport), onToggleLocale: props.onToggleLocale };
   return (
     <RecentErrorsNavigationContext value={recentErrorsContextValue}>
-      <MobileDrawerContext value={canRenderDrawer ? drawerController : null}>
+      <MobileDrawerContext value={canOpenDrawer ? drawerController : null}>
         {fullScreenView ?? (
           <div className="board-workspace" data-testid="board-workspace">
             {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
@@ -306,9 +298,10 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
           </div>
         )}
         {hasPhoneBottomBar(props, fullScreenView !== null) ? <PhoneBottomBar {...bottomNav} /> : null}
-        {canRenderDrawer ? (
+        {/* 手机上一直挂着、只管开合：换到不能拉抽屉的页时也照常收起，焦点才还得到页面上。 */}
+        {props.isAuthenticated && !props.isWideViewport ? (
           <BoardListDrawer
-            {...bottomNav} open={isDrawerOpen} onOpenChange={setIsDrawerOpen}
+            {...bottomNav} open={isDrawerOpen && canOpenDrawer} onOpenChange={setIsDrawerOpen}
             waitingAgentCount={props.snapshot.waitingAgentCount} isDisconnected={props.isDisconnected} recentErrors={headerRecentErrors}
           >
             {renderListColumnBody(props, listProps, false)}

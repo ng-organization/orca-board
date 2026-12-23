@@ -73,6 +73,7 @@ body:has(.board-shell--detail-open) {
 /* 手机底栏（#1345）：整屏锁高，内容在底栏上面滚；底栏贴着屏幕左右和底边，底部安全区只由它让一次 */
 .board-shell:has(.board-phone-bar) { min-height: 0; height: 100dvh; max-height: 100dvh; padding-bottom: 0; overflow: hidden; }
 .board-phone-bar { flex-shrink: 0; margin-inline: calc(var(--spacing) * -3); padding-bottom: var(--space-safe-bottom); }
+.board-phone-bar:empty { padding-bottom: 0; }
 .board-main:has(> .board-phone-bar) > :not(.board-phone-bar) { --space-safe-bottom: 0px; }
 @media (display-mode: standalone), (display-mode: fullscreen) { .board-shell:has(.board-phone-bar) { height: 100vh; max-height: 100vh; } }
 
