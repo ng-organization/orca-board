@@ -135,6 +135,7 @@ export {
   type ResolvedRuntimePaths,
   type RuntimeDirKind,
 } from "./paths/data-locations.ts";
+export { SECRET_LOCATIONS } from "./paths/secret-locations.ts";
 export {
   DEFAULT_DARWIN_LABEL,
   DEFAULT_SERVICE_NAME,
@@ -213,27 +214,7 @@ export {
   writeInstallReceiptAtomic,
   type ReadInstallReceiptResult,
 } from "./release/install-receipt.ts";
-export {
-  MIN_HC_VERSION,
-  MIN_HC_VERSION_TEXT,
-  PINNED_GITLEAKS_VERSION,
-  SHIM_BINS,
-  SHIM_DIGEST_PATTERN,
-  SUPPORTED_SQLITE_SCHEMA_VERSION,
-  checkGitleaksVersionOutput,
-  evaluateHcVersionOutput,
-  extractShimExecLine,
-  extractShimSnapshotDir,
-  isAtLeastMinHcVersion,
-  matchSingleQuotedVar,
-  normalizeToolVersion,
-  parseSemverTuple,
-  pathReferencesVersionsDir,
-  validateShimLauncherContent,
-  verifyShimManifestJson,
-  type HcVersionEvaluation,
-  type ParsedShimLauncherInfo,
-} from "./release/dependency-checks.ts";
+export * from "./release/dependency-checks.ts";
 export {
   REQUIRED_SNAPSHOT_FILES,
   computeSnapshotDigest,

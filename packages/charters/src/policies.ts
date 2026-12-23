@@ -1,4 +1,5 @@
 import type { ToolPolicy } from "@orca-board/contract";
+import { CLAUDE_SECRET_READ_DENY } from "./claude-read-deny.ts";
 import type { ToolPolicyPreset } from "./types.ts";
 
 const READ_ONLY_PRESET: ToolPolicyPreset = {
@@ -9,7 +10,7 @@ const READ_ONLY_PRESET: ToolPolicyPreset = {
     disallowedTools: ["Edit", "Write", "NotebookEdit"],
     permissionMode: "default",
     allow: ["Read", "Glob", "Grep", "Bash(orca *)"],
-    deny: ["Edit", "Write", "NotebookEdit"],
+    deny: ["Edit", "Write", "NotebookEdit", ...CLAUDE_SECRET_READ_DENY],
   },
   agy: {
     tools: ["read_file", "find_by_name", "grep_search", "run_command"],
@@ -41,7 +42,7 @@ const VERIFIER_PRESET: ToolPolicyPreset = {
       "Bash(pnpm test*)",
       "Bash(pnpm run test*)",
     ],
-    deny: ["Bash(git push*)"],
+    deny: ["Bash(git push*)", ...CLAUDE_SECRET_READ_DENY],
   },
   agy: {
     tools: [
@@ -86,7 +87,7 @@ const WORKER_PRESET: ToolPolicyPreset = {
       "Bash(git *)",
       "Bash(pnpm *)",
     ],
-    deny: ["Bash(git push --force*)"],
+    deny: ["Bash(git push --force*)", ...CLAUDE_SECRET_READ_DENY],
   },
   agy: {
     tools: [

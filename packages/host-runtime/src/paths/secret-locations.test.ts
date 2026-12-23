@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { SECRET_LOCATIONS } from "./secret-locations.ts";
+
+const HOME_PATHS = SECRET_LOCATIONS.flatMap((l) => (l.kind === "file_name" ? [] : [l.path]));
+const NAMED = SECRET_LOCATIONS.flatMap((l) => (l.kind === "file_name" ? [l] : []));
+
+describe("密钥位置名单（#1449）", () => {
+  it.each([
+    ["Linux 的 Chrome", ".config/google-chrome"],
+    ["Linux 的 Chromium", ".config/chromium"],
+    ["Linux 的 Firefox", ".mozilla"],
+    ["Linux 的钥匙串", ".local/share/keyrings"],
+    ["Linux 的账号备份：登录", ".local/share/claude-swap/credentials"],
+    ["Linux 的账号备份：设置", ".local/share/claude-swap/configs"],
+    ["Mac 的 Chromium", "Library/Application Support/Chromium"],
+    ["Mac 的 Firefox", "Library/Application Support/Firefox"],
+  ])("%s 整个目录都算", (label, path) => {
+    expect(SECRET_LOCATIONS, `${label}不在名单里`).toContainEqual({ kind: "home_dir", path });
+  });
+
+  it("钩子的登录文件在哪个目录都算", () => {
+    expect(SECRET_LOCATIONS).toContainEqual({ kind: "file_name", name: "hook-credential.json", match: "exact", except: [] });
+  });
+
+  it("路径都相对主目录：头尾不带斜杠，不带 ~、.. 和通配符", () => {
+    const malformed = HOME_PATHS.filter((path) => /^[/~]|\/$|\/\/|(?:^|\/)\.\.(?:\/|$)|[*?[\]{}!]/u.test(path));
+    expect(malformed).toEqual([]);
+  });
+
+  it("文件名里没有斜杠和通配符，例外都以那个前缀开头", () => {
+    expect(NAMED.filter((l) => /[/*?[\]{}!]/u.test(l.name))).toEqual([]);
+    expect(NAMED.filter((l) => l.except.some((name) => !name.startsWith(l.name)))).toEqual([]);
+  });
+
+  it("同一处不写两遍，大小写不同也算同一处", () => {
+    const keys = SECRET_LOCATIONS.map((l) => (l.kind === "file_name" ? `${l.match}:${l.name}` : l.path).toLowerCase());
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it.each([".claude", ".config", ".local", ".local/share", ".local/share/claude-swap", ".cache", "Library"])(
+    "不把 ~/%s 整个关掉",
+    (path) => {
+      expect(HOME_PATHS).not.toContain(path);
+    },
+  );
+});
