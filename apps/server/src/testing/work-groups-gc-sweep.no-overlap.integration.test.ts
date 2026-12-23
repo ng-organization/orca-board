@@ -73,7 +73,7 @@ function holdRemoval(h: OrphanHarness, path: string): HeldRemoval {
   };
 }
 
-describe("新加的删除与别处的清理不撞车", () => {
+describe("新加的删除与按单回收不撞车", () => {
   it("标准10：巡检正在删孤儿工作目录时负责人报 done，按单回收要等它删完，两边最后都收干净", async () => {
     const h = await createOrphanHarness([{ branch: DONE_BRANCH, kind: "merged" }]);
     const { world } = h.rh;
@@ -103,7 +103,9 @@ describe("新加的删除与别处的清理不撞车", () => {
     expect(existsSync(orphan), "孤儿应收掉").toBe(false);
     expect(held.overlaps, "同一个仓库里不许同时跑两条删 / prune 命令").toEqual([]);
   });
+});
 
+describe("新加的删除与解散时的清理不撞车", () => {
   it("标准10：巡检正在摘验收临时目录里的 git 登记时解散另一个组，解散要等它摘完，两边最后都收干净", async () => {
     const h = await createOrphanHarness([{ branch: OTHER_BRANCH, kind: "merged" }]);
     const { world, core } = h.rh;
