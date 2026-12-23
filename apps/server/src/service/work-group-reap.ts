@@ -108,9 +108,12 @@ export async function readLiveView(deps: WorkGroupReapDeps): Promise<LiveView> {
   };
 }
 
-/** 巡检每轮都看全部登记：单还在办，分支没合入是正常的，不去打扰负责人。 */
-const isStillWorking = (state: ReapState, wt: WorkGroupWorktreeRecord, refusal: TreeRefusal): boolean =>
-  state.issueNumber === null && !refusal.mergeProven && isIssueInUse(state.roster, wt.issueNumber) && !isIssueCompleted(state.roster, wt.issueNumber);
+/**
+ * 没收的要不要告诉负责人。按单回收的都要；巡检每轮都看全部登记，正在干活的目录没合入是正常的，
+ * 只有本来该收了的才说：登记的分支已合入，或者这张单已经报过做完。
+ */
+const shouldTellLead = (state: ReapState, wt: WorkGroupWorktreeRecord, refusal: TreeRefusal): boolean =>
+  state.issueNumber !== null || refusal.mergeProven || isIssueCompleted(state.roster, wt.issueNumber);
 
 async function reportWorktreeSkipped(state: ReapState, wt: WorkGroupWorktreeRecord, result: Extract<ReapMergedWorktreeResult, { readonly status: "skipped" }>): Promise<void> {
   const { worktreePath, reason, detail, refusal } = result;
@@ -119,7 +122,7 @@ async function reportWorktreeSkipped(state: ReapState, wt: WorkGroupWorktreeReco
   state.deps.logger.info("work_group_reap_worktree_skipped", {
     groupId: state.roster.groupId, issueNumber: state.issueNumber, branch: wt.branch, worktreePath, reason, ...(detail !== undefined ? { detail } : {}),
   });
-  if (refusal === undefined || isStillWorking(state, wt, refusal)) return;
+  if (refusal === undefined || !shouldTellLead(state, wt, refusal)) return;
   await reportKeptDirectory(state.deps, state.roster.groupId, state.machineCtx, {
     machineCode: wt.machineCode, path: worktreePath, branch: wt.branch, kind: refusal.kind, text: describeTreeRefusal(refusal, wt.branch),
   });

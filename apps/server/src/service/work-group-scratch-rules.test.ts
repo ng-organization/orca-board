@@ -38,7 +38,9 @@ describe("验收临时目录：排队轮到时现判", () => {
     expect(world.removals()).toEqual([]);
     expect(world.dirs.has(scratch)).toBe(true);
   });
+});
 
+describe("验收临时目录：每次动手前再判", () => {
   it.each<Case>([
     { when: "进了活终端", change: (world, scratch) => world.core.addTerminal("m1:t9", {}, scratch) },
     { when: "登记撤掉了", change: (world) => { world.patch({ completedIssues: [90] }); } },
