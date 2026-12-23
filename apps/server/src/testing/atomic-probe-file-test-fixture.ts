@@ -184,7 +184,6 @@ export const PROBE_FILE_EXEMPTIONS: readonly ProbeFileExemption[] = [
   { file: "service/conversation-tail.no-trunc-append.test.ts", target: "f1", reason: "sample source text for a scanner, nothing runs it" },
   { file: "service/conversation-tail.no-trunc-append.test.ts", target: "f2", reason: "sample source text for a scanner, nothing runs it" },
   { file: "service/quota-service.edge.integration.test.ts", target: "countFile", reason: "read only after the command that writes it has ended" },
-  { file: "testing/work-groups-merge-1056-test-fixture.ts", target: "progressPath", reason: "only the fake gh reads it, and the adapter calls gh one at a time" },
 ];
 
 export function scanProbeFileWrites(sources: readonly SourceFile[], exemptions: readonly ProbeFileExemption[]): readonly ProbeFileProblem[] {

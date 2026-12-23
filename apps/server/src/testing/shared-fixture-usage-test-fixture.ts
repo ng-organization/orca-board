@@ -10,7 +10,7 @@ import {
 
 export type SharedFixtureRule = "board-bundle" | "own-browser" | "fake-hc-script" | "herdr-protocol";
 export interface SharedFixtureProblem { readonly file: string; readonly line: number; readonly rule: SharedFixtureRule | "stale-exemption"; readonly message: string }
-export interface SharedFixtureExemption { readonly file: string; readonly rule: SharedFixtureRule; readonly reason: string }
+export interface SharedFixtureExemption { readonly file: string; readonly rule: SharedFixtureRule; readonly reason: string; readonly lines?: number }
 interface SourceFile { readonly file: string; readonly src: string }
 interface ModuleUse { readonly name: string; readonly local: string; readonly node: AstNode }
 interface Rule { readonly testSupportOnly: boolean; readonly message: string; mayMatch(src: string): boolean; linesIn(src: string, nodes: readonly AstNode[], body: readonly AstNode[]): readonly number[] }
@@ -254,10 +254,13 @@ export const SHARED_FIXTURE_EXEMPTIONS: readonly SharedFixtureExemption[] = [
   { file: "board-seg5.e2e.test.ts", rule: "board-bundle", reason: "kept standalone by #922: builds its own production bundle in beforeAll" },
   { file: "board-tailwind-theme.e2e.test.ts", rule: "board-bundle", reason: "builds with its own options: the build output is what it checks" },
   { file: "board.e2e.test.ts", rule: "board-bundle", reason: "kept standalone by #922: covers the whole path from its own build to the page" },
+  { file: "testing/board-askpass-card-page-test-fixture.ts", rule: "board-bundle", lines: 1, reason: "builds a page holding only the askpass card: the board does not mount that card yet" },
+  { file: "testing/board-bottom-bar-test-fixture.ts", rule: "board-bundle", lines: 1, reason: "builds a page with all bottom bar buttons wired: the board passes no handler for the overview and roles buttons yet" },
   { file: "board-browser-shared-test-fixture.ts", rule: "own-browser", reason: "owns the shared browser: the only place that closes it" },
   { file: "board-browser-test-fixture.ts", rule: "own-browser", reason: "launches the shared browser that every other test reuses" },
   { file: "board-seg5.e2e.test.ts", rule: "own-browser", reason: "kept standalone by #922: launches and closes a browser of its own" },
   { file: "board.e2e.test.ts", rule: "own-browser", reason: "kept standalone by #922: launches and closes a browser of its own and times both" },
+  { file: "board-browser-shared-test-fixture.tracked.test.ts", rule: "own-browser", lines: 1, reason: "closes a fake browser through the tracking wrapper to stage a disconnect in mid-test; no real browser is involved" },
   { file: "testing/board-browser-shared.e2e.test.ts", rule: "own-browser", reason: "closes the shared browser on purpose to check that the next visit relaunches it" },
   { file: "adapters/github-cli.review.integration.test.ts", rule: "fake-hc-script", reason: "a fake gh, not hc: each test passes its body in as a parameter" },
   { file: "adapters/herdr-hello-test-fixture.test.ts", rule: "fake-hc-script", reason: "unit test of the static fake hc builder itself" },
@@ -270,11 +273,11 @@ export const SHARED_FIXTURE_EXEMPTIONS: readonly SharedFixtureExemption[] = [
   { file: "service/work-group-thin-cli.ts", rule: "fake-hc-script", reason: "product code, not a fake hc: builds the orca CLI installed on other machines from sections in other files" },
   { file: "testing/fake-herdr-protocol.ts", rule: "fake-hc-script", reason: "part of the shared fake core: writes its relay" },
   { file: "testing/fake-herdr-relay.ts", rule: "fake-hc-script", reason: "part of the shared fake core: source of its relay script" },
-  { file: "testing/hub-routes-removed.acceptance.integration.test.ts", rule: "fake-hc-script", reason: "protected acceptance test: boots a backend on a minimal hc of its own" },
   { file: "adapters/herdr-client.integration.test.ts", rule: "herdr-protocol", reason: "TCP proxy in front of the shared fake core: cuts or injects into the first subscriber" },
   { file: "adapters/herdr-framed-client.readonly.test.ts", rule: "herdr-protocol", reason: "unit test of the framed client: checks the exact frames it writes" },
   { file: "adapters/herdr-framed-client.test.ts", rule: "herdr-protocol", reason: "unit test of the framed client: feeds it good and broken frames" },
   { file: "adapters/herdr-framed-protocol.test.ts", rule: "herdr-protocol", reason: "unit test of the frame codec itself" },
+  { file: "adapters/herdr-raw-errors.acceptance.test.ts", rule: "herdr-protocol", lines: 1, reason: "unit test feeds the framed client a control frame with an unreadable body, which needs the frame encoder" },
   { file: "board-live-terminal-tap-test-fixture.ts", rule: "herdr-protocol", reason: "TCP proxies around the shared fake core: record frames and cut connections" },
   { file: "board-live-terminal.e2e.test.ts", rule: "herdr-protocol", reason: "hand-made frames check that the recorder in front of the fake core sees each kind" },
   { file: "board-pwa-shell-test-fixture.ts", rule: "herdr-protocol", reason: "plain TCP link between browser and backend that can be cut; no herdr traffic" },
@@ -302,7 +305,11 @@ function scanFile({ file, src }: SourceFile): readonly SharedFixtureProblem[] {
   return rules.flatMap((rule) => [...new Set(RULES[rule].linesIn(src, nodes, body))].map((line) => ({ file, line, rule, message: RULES[rule].message })));
 }
 
+/** 写了处数的例外，那个文件里这条规矩多出一处就整条作废，全部照报。 */
 export function scanSharedFixtureUsage(sources: readonly SourceFile[], exemptions: readonly SharedFixtureExemption[]): readonly SharedFixtureProblem[] {
-  const { kept, stale } = applyExemptions<SharedFixtureProblem, SharedFixtureExemption>(sources.flatMap(scanFile), exemptions, (item) => `${item.file} ${item.rule}`);
+  const problems = sources.flatMap(scanFile);
+  const keyOf = (item: SharedFixtureProblem | SharedFixtureExemption): string => `${item.file} ${item.rule}`;
+  const holds = exemptions.filter((e) => e.lines === undefined || problems.filter((p) => keyOf(p) === keyOf(e)).length <= e.lines);
+  const { kept, stale } = applyExemptions<SharedFixtureProblem, SharedFixtureExemption>(problems, holds, keyOf);
   return [...kept, ...stale.map(({ file, rule }) => ({ file, line: 1, rule: "stale-exemption" as const, message: `nothing in this file breaks ${rule} any more: remove the exemption` }))];
 }
