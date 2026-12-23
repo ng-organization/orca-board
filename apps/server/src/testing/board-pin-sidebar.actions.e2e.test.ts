@@ -3,6 +3,8 @@ import {
   IDS,
   PIN_LABEL_KEY,
   expandAllInScope,
+  openPhoneList,
+  tapPinInPageMenu,
   togglePinInProjectTree,
   waitPinnedIds,
   withPinBoard,
@@ -10,7 +12,7 @@ import {
 } from "./board-pin-sidebar-test-fixture.ts";
 
 // #564-1 / #564-4（按决定第 75、81、83、93 条更新）：
-// - 左栏 AI 与普通终端都能置顶/取消置顶，电脑与手机宽度都可操作，文字走双语词典；
+// - 左栏 AI 与普通终端都能置顶/取消置顶，电脑点行上的图钉、手机从「⋯」里点，文字走双语词典；
 // - 置顶的终端关掉后立刻从项目卡去掉且不留空行，全部关掉后项目头图钉消失且无独立置顶区。
 const PIN_PATTERNS: PinControlPatterns = {
   pinOrUnpin: /取消置顶|置顶|unpin|\bpin\b/iu,
@@ -31,7 +33,7 @@ async function verifyEnglishUnpinFlow(
   await expandAllInScope(enPage, "aside.board-sidebar");
   const enUnpinAiLabel = await togglePinInProjectTree({
     page: enPage, scopeSelector: "aside.board-sidebar", terminalId: IDS.alphaAi,
-    expectAction: "unpin", hoverFirst: true, patterns: PIN_PATTERNS,
+    expectAction: "unpin", patterns: PIN_PATTERNS,
   });
   expect(HAN_PATTERN.test(enUnpinAiLabel), "英文界面取消置顶按钮不应含中文").toBe(false);
   await waitPinnedIds(enPage, "aside.board-sidebar", [IDS.alphaShell]);
@@ -41,7 +43,7 @@ async function verifyEnglishUnpinFlow(
 
   const enUnpinShellLabel = await togglePinInProjectTree({
     page: enPage, scopeSelector: "aside.board-sidebar", terminalId: IDS.alphaShell,
-    expectAction: "unpin", hoverFirst: true, patterns: PIN_PATTERNS,
+    expectAction: "unpin", patterns: PIN_PATTERNS,
   });
   expect(HAN_PATTERN.test(enUnpinShellLabel), "英文界面普通终端取消置顶按钮不应含中文").toBe(false);
   await waitPinnedIds(enPage, "aside.board-sidebar", []);
@@ -58,7 +60,7 @@ it("#564-1 电脑宽度与双语词典：左栏 AI 和普通终端都能置顶�
     await expandAllInScope(zhPage, "aside.board-sidebar");
     const zhPinLabel = await togglePinInProjectTree({
       page: zhPage, scopeSelector: "aside.board-sidebar", terminalId: IDS.alphaAi,
-      expectAction: "pin", hoverFirst: true, patterns: PIN_PATTERNS,
+      expectAction: "pin", patterns: PIN_PATTERNS,
     });
     expect(zhPinLabel.includes("置顶"), "中文界面置顶按钮无障碍名应含「置顶」").toBe(true);
     await waitPinnedIds(zhPage, "aside.board-sidebar", [IDS.alphaAi]);
@@ -68,7 +70,7 @@ it("#564-1 电脑宽度与双语词典：左栏 AI 和普通终端都能置顶�
 
     await togglePinInProjectTree({
       page: zhPage, scopeSelector: "aside.board-sidebar", terminalId: IDS.alphaShell,
-      expectAction: "pin", hoverFirst: true, patterns: PIN_PATTERNS,
+      expectAction: "pin", patterns: PIN_PATTERNS,
     });
     await waitPinnedIds(zhPage, "aside.board-sidebar", [IDS.alphaAi, IDS.alphaShell]);
     await vi.waitFor(() => {
@@ -79,41 +81,34 @@ it("#564-1 电脑宽度与双语词典：左栏 AI 和普通终端都能置顶�
   });
 });
 
-it("#564-1 手机宽度：360×800 下不靠鼠标悬停，AI 和普通终端的置顶与取消置顶按钮都直接可见可点", async () => {
+// #1340：手机上每行没有图钉按钮，置顶和取消都从对话页、普通终端页右上角「⋯」里点。
+it("#564-1 手机宽度：360×800 用手指，AI 从对话页「⋯」、普通终端从终端页「⋯」置顶和取消置顶，写入/清空 orca.pinned", async () => {
   await withPinBoard({}, async ({ core, openMobile }) => {
     const page = await openMobile("zh-CN");
-    await waitPinnedIds(page, ".board-narrow-home", []);
-    await expandAllInScope(page, ".board-narrow-home");
+    const home = ".board-narrow-home";
+    const drawer = '[role="dialog"]';
+    await waitPinnedIds(page, home, []);
+    await expandAllInScope(page, home);
+    expect(await page.locator(home).getByRole("button", { name: PIN_PATTERNS.pinOrUnpin }).count(), "手机列表里没有图钉按钮").toBe(0);
 
-    await togglePinInProjectTree({
-      page, scopeSelector: ".board-narrow-home", terminalId: IDS.alphaAi,
-      expectAction: "pin", hoverFirst: false, patterns: PIN_PATTERNS,
-    });
-    await waitPinnedIds(page, ".board-narrow-home", [IDS.alphaAi]);
-    await vi.waitFor(() => {
-      expect(core.labelsOf("t1")[PIN_LABEL_KEY]).toMatch(/^\d+$/u);
-    }, WAIT);
+    expect(await tapPinInPageMenu(page, home, IDS.alphaAi, "agent")).toBe("置顶");
+    await openPhoneList(page);
+    await waitPinnedIds(page, drawer, [IDS.alphaAi]);
+    await vi.waitFor(() => { expect(core.labelsOf("t1")[PIN_LABEL_KEY]).toMatch(/^\d+$/u); }, WAIT);
 
-    await togglePinInProjectTree({
-      page, scopeSelector: ".board-narrow-home", terminalId: IDS.alphaShell,
-      expectAction: "pin", hoverFirst: false, patterns: PIN_PATTERNS,
-    });
-    await waitPinnedIds(page, ".board-narrow-home", [IDS.alphaAi, IDS.alphaShell]);
-    await vi.waitFor(() => {
-      expect(core.labelsOf("t2")[PIN_LABEL_KEY]).toMatch(/^\d+$/u);
-    }, WAIT);
+    await expandAllInScope(page, drawer);
+    expect(await tapPinInPageMenu(page, drawer, IDS.alphaShell, "terminal")).toBe("置顶");
+    await openPhoneList(page);
+    await waitPinnedIds(page, drawer, [IDS.alphaAi, IDS.alphaShell]);
+    await vi.waitFor(() => { expect(core.labelsOf("t2")[PIN_LABEL_KEY]).toMatch(/^\d+$/u); }, WAIT);
 
-    await togglePinInProjectTree({
-      page, scopeSelector: ".board-narrow-home", terminalId: IDS.alphaAi,
-      expectAction: "unpin", hoverFirst: false, patterns: PIN_PATTERNS,
-    });
-    await waitPinnedIds(page, ".board-narrow-home", [IDS.alphaShell]);
+    expect(await tapPinInPageMenu(page, drawer, IDS.alphaAi, "agent")).toBe("取消置顶");
+    await openPhoneList(page);
+    await waitPinnedIds(page, drawer, [IDS.alphaShell]);
 
-    await togglePinInProjectTree({
-      page, scopeSelector: ".board-narrow-home", terminalId: IDS.alphaShell,
-      expectAction: "unpin", hoverFirst: false, patterns: PIN_PATTERNS,
-    });
-    await waitPinnedIds(page, ".board-narrow-home", []);
+    expect(await tapPinInPageMenu(page, drawer, IDS.alphaShell, "terminal")).toBe("取消置顶");
+    await openPhoneList(page);
+    await waitPinnedIds(page, drawer, []);
     await vi.waitFor(() => {
       expect(core.labelsOf("t1")[PIN_LABEL_KEY]).toBeUndefined();
       expect(core.labelsOf("t2")[PIN_LABEL_KEY]).toBeUndefined();

@@ -13,12 +13,14 @@ import {
 //   t1 where=「orca-board / 负责人：首页项目卡」 role=lead       ← 列表行显示「负责人：首页项目卡」，
 //                                                                  不显示「orca-board / 」，不再另挂「负责人」小标
 //   t2 名字 research-claude                      role=researcher ← 角色小标显示「调研」
+// #1340 起手机列表把角色从名字里拿出来：名字写「首页项目卡」，第二行写一次「负责人」；电脑不变。
 // 电脑宽度的左栏（aside.board-sidebar）和手机宽度的列表（project-list）都量；行是
 // `[role="treeitem"][data-terminal-id="m1:<地址>"]`，角色小标是行里可见的 `[data-label-key="role"]`。
 
 const PROJECT = "orca-board";
 const LEAD_WHERE = "orca-board / 负责人：首页项目卡";
 const LEAD_NAME = "负责人：首页项目卡";
+const PHONE_LEAD_NAME = "首页项目卡";
 const SIDEBAR = "aside.board-sidebar";
 const MOBILE_LIST = '[data-testid="project-list"]';
 
@@ -91,6 +93,30 @@ const LEAD_EXPECTED: ReturnType<typeof leadFacts> = {
   "读屏文字里的名字也不带「orca-board / 」": true,
 };
 
+function phoneLeadFacts(view: RowView) {
+  return {
+    "挂在 orca-board 项目下": view.project === PROJECT,
+    "行以名字「首页项目卡」开头": view.text.startsWith(PHONE_LEAD_NAME),
+    "名字里不带角色": !view.text.includes(LEAD_NAME),
+    "角色写了几次": view.text.split("负责人").length - 1,
+    "写角色的地方": view.roleTags,
+    "行的读屏文字照旧读得到全名和「角色：负责人」": view.rowAria.includes(LEAD_NAME) && view.rowAria.includes("角色：负责人"),
+    "打开按钮的读屏文字照旧读得到「角色：负责人」": view.openAria.includes("角色：负责人"),
+    "行和读屏文字都不带「orca-board / 」": !view.text.includes("orca-board / ") && !view.rowAria.includes("orca-board / "),
+  };
+}
+
+const PHONE_LEAD_EXPECTED: ReturnType<typeof phoneLeadFacts> = {
+  "挂在 orca-board 项目下": true,
+  "行以名字「首页项目卡」开头": true,
+  "名字里不带角色": true,
+  "角色写了几次": 1,
+  "写角色的地方": ["负责人"],
+  "行的读屏文字照旧读得到全名和「角色：负责人」": true,
+  "打开按钮的读屏文字照旧读得到「角色：负责人」": true,
+  "行和读屏文字都不带「orca-board / 」": true,
+};
+
 function researcherFacts(view: RowView) {
   return {
     "挂在 orca-board 项目下": view.project === PROJECT,
@@ -105,28 +131,28 @@ const RESEARCHER_EXPECTED: ReturnType<typeof researcherFacts> = {
   "行不显示英文原词 researcher": true,
 };
 
-async function readBothRows(page: Page, scopeSelector: string) {
+async function readBothRows<T>(page: Page, scopeSelector: string, factsOfLead: (view: RowView) => T) {
   return {
-    "t1 where=「orca-board / 负责人：首页项目卡」 role=lead": leadFacts(await readRow(page, scopeSelector, "m1:t1")),
+    "t1 where=「orca-board / 负责人：首页项目卡」 role=lead": factsOfLead(await readRow(page, scopeSelector, "m1:t1")),
     "t2 role=researcher": researcherFacts(await readRow(page, scopeSelector, "m1:t2")),
   };
 }
 
-const BOTH_EXPECTED = {
-  "t1 where=「orca-board / 负责人：首页项目卡」 role=lead": LEAD_EXPECTED,
+const expectBoth = <T>(lead: T) => ({
+  "t1 where=「orca-board / 负责人：首页项目卡」 role=lead": lead,
   "t2 role=researcher": RESEARCHER_EXPECTED,
-};
+});
 
-it("#696 验收第 2 条 看板 e2e：where「orca-board / 负责人：首页项目卡」挂在 orca-board 下的终端，列表行显示「负责人：首页项目卡」、不显示「orca-board / 」、不另挂「负责人」小标；role=researcher 的终端角色小标显示「调研」（电脑左栏与手机列表）", async () => {
+it("#696 验收第 2 条 看板 e2e：where「orca-board / 负责人：首页项目卡」挂在 orca-board 下的终端，电脑左栏显示「负责人：首页项目卡」、不另挂「负责人」小标，手机列表名字是「首页项目卡」、第二行写一次「负责人」，都不显示「orca-board / 」；role=researcher 的终端角色小标显示「调研」（电脑左栏与手机列表）", async () => {
   await withU5Board({ terminals: TERMINALS }, async ({ openPage }) => {
     const desktop = await openPage({ viewport: U5_DESKTOP, locale: "zh-CN" });
     await expandAllIn(desktop.locator(SIDEBAR));
-    const desktopSeen = await readBothRows(desktop, SIDEBAR);
+    const desktopSeen = await readBothRows(desktop, SIDEBAR, leadFacts);
 
     const mobile = await openPage({ viewport: U5_MOBILE, locale: "zh-CN" });
     await expandAllIn(mobile.locator(MOBILE_LIST).filter({ visible: true }).first());
-    const mobileSeen = await readBothRows(mobile, MOBILE_LIST);
+    const mobileSeen = await readBothRows(mobile, MOBILE_LIST, phoneLeadFacts);
 
-    expect({ "电脑左栏": desktopSeen, "手机列表": mobileSeen }).toEqual({ "电脑左栏": BOTH_EXPECTED, "手机列表": BOTH_EXPECTED });
+    expect({ "电脑左栏": desktopSeen, "手机列表": mobileSeen }).toEqual({ "电脑左栏": expectBoth(LEAD_EXPECTED), "手机列表": expectBoth(PHONE_LEAD_EXPECTED) });
   });
 });
