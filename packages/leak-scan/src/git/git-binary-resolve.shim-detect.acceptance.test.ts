@@ -1,6 +1,6 @@
 // #291 验收预写：resolveNonShimGitBinary 的第 1 条（像替身的 git 启动文件把标记放在第 4096 字节以后、文件 8 KB 以上，
 // 放 PATH 最前时跳过它、返回真 git）、第 3 条（不误认：真 git 二进制和不带任何标记的普通 #! 脚本照常认成真的）。
-// findRealGitBinary / findRealGhBinary 的同两条见 tools/guard/scan/fs-binary.shim-detect.acceptance.test.ts。
+// findRealGitBinary / findRealGhBinary 的同两条见 tools/guard/scan/fs-binary.test.ts。
 // 安全：只在 mkdtemp 建的临时目录里造文件；传进去的 PATH 只有临时目录和真 git 所在的系统目录
 // （只从固定的系统目录里找，解开软链后落在系统账号家目录下的不要），不会混进本机装的替身。
 import { constants as fsConstants, realpathSync } from "node:fs";
