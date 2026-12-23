@@ -50,3 +50,15 @@ it.each(PLACES)("$where：读到过记录以后，又写了 80KB 没有时间的
   expect(shown(scene, id)).toEqual(stalledSince(RECORD_MS));
   expect(pushedTimes(scene, id)).toEqual([iso(RECORD_MS)]);
 });
+
+it.each(PLACES)("$where：最后一条记录写着 2099 年：照前一条的时间显示、标停住；后面几轮文件没变，不重读内容", async ({ address, id }) => {
+  const filePath = newFile(timed(RECORD_MS, 4_000) + timed(Date.parse("2099-01-01T00:00:00.000Z"), 4_000), RECORD_MS);
+  const scene = await startRecordScene({ conversations: { [address]: { filePath } } });
+  const firstReads = scene.core.reads.length;
+  await runFor(scene, 4 * ONE_ROUND_MS);
+  expect(shown(scene, id)).toEqual(stalledSince(RECORD_MS));
+  expect(pushedTimes(scene, id)).toEqual([iso(RECORD_MS)]);
+  const later = scene.core.reads.slice(firstReads).map((read) => read.stdoutBytes);
+  expect(later.length, "远端照样每轮问一次变没变，本机不发远程命令").toBeGreaterThanOrEqual(id.startsWith("m2:") ? 4 : 0);
+  expect(later.filter((bytes) => bytes >= 200), "后面几轮带回过内容的").toEqual([]);
+});

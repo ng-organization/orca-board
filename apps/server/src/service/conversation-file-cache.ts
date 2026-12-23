@@ -3,6 +3,8 @@ import type { FileFingerprint } from "../adapters/remote-file-tail-batch.ts";
 
 export interface CachedFileActivity extends FileFingerprint {
   readonly lastRecordIso: string | null;
+  /** Records after that one whose time had not come yet when the file was read, last one first. */
+  readonly skippedRecordMs: readonly number[];
 }
 
 export interface FileToAsk {

@@ -9,8 +9,8 @@ import {
   readRemoteFileTails, type TailBatchAnswer, type TailBatchRequest,
 } from "../adapters/remote-file-tail-batch.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
-import { maxIso } from "./board-activity-tracker.ts";
-import { ConversationFileCache, type FileToAsk } from "./conversation-file-cache.ts";
+import { maxIso, type ConversationTimes } from "./board-activity-tracker.ts";
+import { ConversationFileCache, type CachedFileActivity, type FileToAsk } from "./conversation-file-cache.ts";
 import { ConversationSessionFinder, type ConversationActivityTarget } from "./conversation-session-finder.ts";
 
 const TAIL_PROBE_BYTES = 16_384;
@@ -38,9 +38,8 @@ export interface BoardConversationActivityProbeOptions {
  * `failed` and `pending` mean "try again": they never say the agent has been quiet. `pending`
  * is a file that answered but whose tail is still to come, so it is not on the way to unreadable.
  */
-export interface ConversationActivityReading {
+export interface ConversationActivityReading extends ConversationTimes {
   readonly kind: "read" | "failed" | "pending";
-  readonly lastActivityAt: string | null;
 }
 
 export interface RemoteActivityItem {
@@ -71,17 +70,29 @@ function tryParseTailTimestampRecord(trimmed: string): z.infer<typeof TailTimest
   }
 }
 
-export function extractLastRecordTimestampFromTail(tailText: string, nowMs: number): string | null {
+/** Records passed over because their time is still to come are added to `skippedMs`. */
+export function extractLastRecordTimestampFromTail(tailText: string, nowMs: number, skippedMs: number[] = []): string | null {
   const lines = tailText.split("\n");
   for (let idx = lines.length - 1; idx >= 0; idx -= 1) {
     const trimmed = (lines[idx] ?? "").trim();
     if (!trimmed.startsWith("{")) continue;
     const parsed = tryParseTailTimestampRecord(trimmed);
     if (parsed === null) continue;
-    const iso = parseIsoTimestampClamped(parsed.created_at ?? parsed.timestamp, nowMs);
+    const raw = parsed.created_at ?? parsed.timestamp;
+    const iso = parseIsoTimestampClamped(raw, nowMs);
     if (iso !== null) return iso;
+    if (typeof raw === "string" && Date.parse(raw) > nowMs) skippedMs.push(Date.parse(raw));
   }
   return null;
+}
+
+/**
+ * What a file says now. A clock ahead of ours writes records we first pass over; their time
+ * comes without the file changing, so they are judged again each round, without reading it again.
+ */
+function readingOf(file: CachedFileActivity, nowMs: number): FileReading {
+  const dueIsos = file.skippedRecordMs.map((ms) => clampValidTimestampToIso(ms, nowMs));
+  return { kind: "read", lastRecordIso: dueIsos.find((iso) => iso !== null) ?? file.lastRecordIso, mtimeMs: file.mtimeMs };
 }
 
 function fileKeyOf(machineCode: MachineCode, filePath: string): string {
@@ -133,7 +144,7 @@ export class BoardConversationActivityProbe {
   /** What the store alone says, when the files cannot be read; nothing once a record has been read. */
   readStored(target: ConversationActivityTarget, nowMs: number): ConversationActivityReading {
     const stored = this.recordSessions.has(target.agentId) ? undefined : this.sessions.currentStored(target.agentId);
-    return { kind: "read", lastActivityAt: parseIsoTimestampClamped(stored?.lastActivityAt, nowMs) };
+    return { kind: "read", lastActivityAt: null, storedAt: parseIsoTimestampClamped(stored?.lastActivityAt, nowMs) ?? undefined };
   }
 
   /**
@@ -149,15 +160,13 @@ export class BoardConversationActivityProbe {
     const lastRecordIso = maxIso(read.map((file) => file.lastRecordIso));
     if (lastRecordIso !== null) {
       this.recordSessions.set(agentId, session.sessionId);
-      return { kind, lastActivityAt: lastRecordIso };
+      return { kind, lastActivityAt: lastRecordIso, storedAt: null };
     }
     if (kind !== "read" || this.recordSessions.get(agentId) === session.sessionId) return { kind, lastActivityAt: null };
     return {
       kind,
-      lastActivityAt: maxIso([
-        ...read.map((file) => clampValidTimestampToIso(file.mtimeMs, nowMs)),
-        this.storedActivityOf(agentId, session, nowMs),
-      ]),
+      lastActivityAt: maxIso(read.map((file) => clampValidTimestampToIso(file.mtimeMs, nowMs))),
+      storedAt: this.storedActivityOf(agentId, session, nowMs) ?? undefined,
     };
   }
 
@@ -175,15 +184,17 @@ export class BoardConversationActivityProbe {
     }
     const { inode, sizeBytes, mtimeMs } = stat;
     const prev = this.fileCache.get(cacheKey);
-    if (prev?.inode === inode && prev.sizeBytes === sizeBytes && prev.mtimeMs === mtimeMs) return { ...prev, kind: "read" };
+    if (prev?.inode === inode && prev.sizeBytes === sizeBytes && prev.mtimeMs === mtimeMs) return readingOf(prev, nowMs);
     let lastRecordIso: string | null = null;
+    let skippedRecordMs: number[] = [];
     for (const tailBytes of [TAIL_PROBE_BYTES, LONG_TAIL_PROBE_BYTES]) {
       const tail = await this.localFileReader.readTail(filePath, tailBytes);
       if (!tail.exists) return { kind: "missing" };
-      lastRecordIso = extractLastRecordTimestampFromTail(tail.bytes.toString("utf8"), nowMs);
+      skippedRecordMs = [];
+      lastRecordIso = extractLastRecordTimestampFromTail(tail.bytes.toString("utf8"), nowMs, skippedRecordMs);
       if (lastRecordIso !== null || sizeBytes <= tailBytes) break;
     }
-    this.fileCache.set(cacheKey, { inode, sizeBytes, mtimeMs, lastRecordIso });
+    this.fileCache.set(cacheKey, { inode, sizeBytes, mtimeMs, lastRecordIso, skippedRecordMs });
     return { kind: "read", lastRecordIso, mtimeMs };
   }
 
@@ -257,18 +268,19 @@ export class BoardConversationActivityProbe {
       this.fileCache.evict(cacheKey);
       return { kind: "missing" };
     }
-    if (answer.kind === "same") return known === undefined ? { kind: "failed" } : { ...known, kind: "read" };
+    if (answer.kind === "same") return known === undefined ? { kind: "failed" } : readingOf(known, nowMs);
     const { fingerprint, tail } = answer;
     if (tail === null) {
       this.fileCache.oweTail(cacheKey, tailBytes);
       return { kind: "pending" };
     }
-    const lastRecordIso = extractLastRecordTimestampFromTail(tail.toString("utf8"), nowMs);
+    const skippedRecordMs: number[] = [];
+    const lastRecordIso = extractLastRecordTimestampFromTail(tail.toString("utf8"), nowMs, skippedRecordMs);
     if (lastRecordIso === null && tailBytes < LONG_TAIL_PROBE_BYTES && fingerprint.sizeBytes > tailBytes) {
       this.fileCache.oweTail(cacheKey, LONG_TAIL_PROBE_BYTES);
       return { kind: "pending" };
     }
-    this.fileCache.set(cacheKey, { ...fingerprint, lastRecordIso });
+    this.fileCache.set(cacheKey, { ...fingerprint, lastRecordIso, skippedRecordMs });
     return { kind: "read", lastRecordIso, mtimeMs: fingerprint.mtimeMs };
   }
 }
