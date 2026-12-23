@@ -18,7 +18,7 @@ function makeHcLikeClient(existingDirs: ReadonlySet<string>, onCall: () => void)
         return Promise.reject(new HerdrRpcError(-32000, "spawn_failed", { kind: "spawn_failed" }));
       }
       if (params.argv.includes("--resolve-git-dir")) {
-        const target = params.argv[2] ?? "";
+        const target = params.argv.at(-1) ?? "";
         if (target.startsWith("/remote/missing")) {
           return Promise.resolve(fakeHcExecResult({ code: 128, stdout: "", stderr: "fatal: not a gitdir", ms: 4 }));
         }
