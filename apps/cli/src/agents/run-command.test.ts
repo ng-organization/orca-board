@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import { routeCliArgv } from "../api-definition/arg-router.ts";
 import { resolveCliConfig } from "../config/config.ts";
+import { createDefaultCliDeps, runOrcaCli } from "../index.ts";
 import { CLI_EXIT_CODES } from "../shared/exit-codes.ts";
 import { DEFAULT_CLI_ALIASES, generateCliCommands } from "../api-definition/generator.ts";
 import {
@@ -60,6 +61,32 @@ it("parses orca run options before provider and forwards all provider args verba
   expect(!badProvider.ok ? badProvider.failure.exitCode : -1).toBe(
     CLI_EXIT_CODES.USAGE,
   );
+});
+
+it.each([
+  { form: "right before the provider", args: ["run", "--no-such-option", "agy"] },
+  { form: "among known options", args: ["run", "--worker", "--no-such-option", "--name", "w1", "claude"] },
+])("orca run rejects an unknown option $form, naming it and sending no request", async ({ args }) => {
+  let stderr = "";
+  const requested: string[] = [];
+  const deps = createDefaultCliDeps({
+    env: { HOME: "/tmp/orca-run-unknown-option" },
+    writeStdout: () => undefined,
+    writeStderr: (text) => {
+      stderr += text;
+    },
+    fetchImpl: (input) => {
+      requested.push(input.url);
+      return Promise.reject(new Error("network is not expected"));
+    },
+  });
+  expect(await runOrcaCli(args, deps), stderr).toBe(CLI_EXIT_CODES.USAGE);
+  expect(parseJson(stderr, z.object({ error: z.record(z.string(), z.unknown()) })).error).toMatchObject({
+    code: "INVALID_INPUT",
+    detailKey: "cli.error.invalid_option",
+    params: { field: "--no-such-option", detail: "unknown_option" },
+  });
+  expect(requested).toEqual([]);
 });
 
 it("routes orca ask / questions and orca run commands", () => {
