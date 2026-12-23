@@ -59,6 +59,35 @@ export type OrchestrationMergeConfig = z.infer<
   typeof OrchestrationMergeConfigSchema
 >;
 
+export type RejectedPathReason = "empty" | "absolute" | "parent" | "wildcard";
+
+/** The names in a claim path, with "./" and repeated or trailing "/" dropped. */
+export function claimPathSegments(raw: string): readonly string[] {
+  return raw.split("/").filter((segment) => segment !== "" && segment !== ".");
+}
+
+/** Only `*`, `?` and `{a,b}` are wildcards: brackets are part of real file names. */
+const CLAIM_PATH_WILDCARD = /[*?]|\{[^{}]*,[^{}]*\}/u;
+
+/** Why a path may not name a claimed or generated file, or null when it may. */
+export function rejectClaimPath(raw: string): RejectedPathReason | null {
+  if (raw.startsWith("/")) return "absolute";
+  const segments = claimPathSegments(raw);
+  if (segments.includes("..")) return "parent";
+  if (CLAIM_PATH_WILDCARD.test(raw)) return "wildcard";
+  return segments.length === 0 ? "empty" : null;
+}
+
+/** A file or folder a program writes, and the command that writes it again. */
+export const GeneratedFileSchema = z.strictObject({
+  path: z.string().superRefine((value, ctx) => {
+    const reason = rejectClaimPath(value);
+    if (reason !== null) ctx.addIssue({ code: "custom", message: `generated file path "${value}" is not allowed: ${reason}` });
+  }),
+  command: z.string().refine((value) => value.trim().length > 0, "generated file command must not be blank"),
+});
+export type GeneratedFile = z.infer<typeof GeneratedFileSchema>;
+
 export const ProjectMergeOverrideSchema = z.strictObject({
   id: z
     .string()
@@ -69,6 +98,7 @@ export const ProjectMergeOverrideSchema = z.strictObject({
       "project override id must not be blank",
     ),
   mergeMethod: MergeMethodSchema.optional(),
+  generatedFiles: z.array(GeneratedFileSchema).optional(),
 });
 export type ProjectMergeOverride = z.infer<typeof ProjectMergeOverrideSchema>;
 
@@ -168,6 +198,7 @@ export const DEFAULT_ORCHESTRATION_LIMITS = {
   supervisorIntervalSeconds: 30,
   gcSweepGapSeconds: 300,
   accountQuotaCapPct: 100, fiveHourQuotaCapPct: 90, burnBeforeResetHours: 12, borrowMinRemainingPct: 10, quotaMaxStaleSeconds: 1800,
+  claimMaxFiles: 60,
 } as const;
 
 export const OrchestrationLimitsSchema = z.strictObject({
@@ -183,6 +214,8 @@ export const OrchestrationLimitsSchema = z.strictObject({
   burnBeforeResetHours: z.number().int().min(0).max(168).default(DEFAULT_ORCHESTRATION_LIMITS.burnBeforeResetHours),
   borrowMinRemainingPct: z.number().int().min(1).max(100).default(DEFAULT_ORCHESTRATION_LIMITS.borrowMinRemainingPct),
   quotaMaxStaleSeconds: z.number().int().min(60).max(86400).default(DEFAULT_ORCHESTRATION_LIMITS.quotaMaxStaleSeconds),
+  /** How many existing files the folders in one ticket's file claim may cover together. */
+  claimMaxFiles: z.number().int().min(1).default(DEFAULT_ORCHESTRATION_LIMITS.claimMaxFiles),
 });
 export type OrchestrationLimits = z.infer<typeof OrchestrationLimitsSchema>;
 

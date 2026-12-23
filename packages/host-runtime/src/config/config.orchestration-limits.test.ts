@@ -28,6 +28,7 @@ const DEFAULT_LIMITS = {
   burnBeforeResetHours: 12,
   borrowMinRemainingPct: 10,
   quotaMaxStaleSeconds: 1800,
+  claimMaxFiles: 60,
 } as const;
 const COMMENT = "# local orchestration override";
 const DEMO_HEADER = "[main_ahead.demo]";

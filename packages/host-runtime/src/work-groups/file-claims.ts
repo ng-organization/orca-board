@@ -3,7 +3,9 @@
  * 只算不读，不碰文件系统和进程。设计见 ADR 0040「同一个文件同一时间只许一个 AI 改」。
  */
 
-export type RejectedPathReason = "empty" | "absolute" | "parent" | "wildcard";
+import { claimPathSegments, rejectClaimPath, type RejectedPathReason } from "@orca-board/contract";
+
+export type { RejectedPathReason };
 
 export type ClaimPathsResult =
   | { readonly ok: true; readonly paths: readonly string[] }
@@ -75,12 +77,8 @@ interface ClaimPath {
   readonly key: string;
 }
 
-function segmentsOf(raw: string): readonly string[] {
-  return raw.split("/").filter((segment) => segment !== "" && segment !== ".");
-}
-
 function toClaimPath(raw: string): ClaimPath {
-  const path = segmentsOf(raw).join("/");
+  const path = claimPathSegments(raw).join("/");
   return { path, key: path.toLowerCase().normalize("NFC") };
 }
 
@@ -99,19 +97,9 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
-const WILDCARD = /[*?]|\{[^{}]*,[^{}]*\}/u;
-
-function rejectionOf(raw: string): RejectedPathReason | null {
-  if (raw.startsWith("/")) return "absolute";
-  const segments = segmentsOf(raw);
-  if (segments.includes("..")) return "parent";
-  if (WILDCARD.test(raw)) return "wildcard";
-  return segments.length === 0 ? "empty" : null;
-}
-
 export function normalizeClaimPaths(raw: readonly string[]): ClaimPathsResult {
   const rejected = raw.flatMap((path) => {
-    const reason = rejectionOf(path);
+    const reason = rejectClaimPath(path);
     return reason === null ? [] : [{ path, reason }];
   });
   if (rejected.length > 0) return { ok: false, rejected };
