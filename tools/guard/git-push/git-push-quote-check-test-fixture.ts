@@ -26,6 +26,8 @@ const COMMITTER = ["-c", "user.name=Test", "-c", "user.email=test@example.invali
 
 export interface ShimPush {
   readonly exitedZero: boolean;
+  /** 拦截原因应写在这一路；查「不回显」要用下面两路合起来的 output。 */
+  readonly stderr: string;
   readonly output: string;
   /** 推完以后远端裸仓库的全部引用。 */
   readonly remoteRefs: Readonly<Record<string, string>>;
@@ -178,7 +180,7 @@ export async function createQuotePushFixture<Home extends { readonly env: Env }>
     },
     pushViaShim: async (args, extraEnv = {}) => {
       const res = await spawnCommand({ bin: fx.shimGit, args: ["push", ...args], cwd: localRepo, env: { ...env, ...extraEnv } });
-      return { exitedZero: res.code === 0, output: `${res.stderr}\n${res.stdout}`, remoteRefs: await remoteRefs() };
+      return { exitedZero: res.code === 0, stderr: res.stderr, output: `${res.stderr}\n${res.stdout}`, remoteRefs: await remoteRefs() };
     },
     checkInProcess: async (refspecs, options = {}) => checkUpdates(fx, env, await updatesFor(fx, refspecs, await remoteRefs()), options),
   };
