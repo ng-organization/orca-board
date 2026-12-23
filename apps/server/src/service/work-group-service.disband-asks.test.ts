@@ -1,10 +1,12 @@
-// 验收测试：#1342 组解散时还有没答的「要你定」：先拦住（补充一第 3 节）。从解散的正式入口进，看终端、文档动没动；不起后台。
+// 验收测试：#1342 组解散时还有没答的「要你定」：先拦住（补充一第 3 节），没记答复的也拦（补充六）。从解散的正式入口进，看终端、文档动没动；不起后台。
 import { afterEach, expect, it } from "vitest";
 import {
-  GROUP_A, ISSUE_A, OWNER, PROJECT, QUESTION, askEntry, runAsksCleanups, startAsksRig, type AsksRig,
+  GROUP_A, ISSUE_A, LEAD, OWNER, PROJECT, QUESTION, askEntry, runAsksCleanups, startAsksRig, type AsksRig,
 } from "../testing/work-group-asks-test-fixture.ts";
 
 afterEach(runAsksCleanups);
+
+const UNRECORDED = "no answer was recorded";
 
 const disband = (rig: AsksRig, force = false) => rig.workGroups().disbandWorkGroup(OWNER.identity, { groupId: GROUP_A, force });
 
@@ -36,6 +38,7 @@ it("负责人报的还没答：拦下，说清是哪几件、问的什么、两�
     const message = !refused.ok && refused.code === "INVALID_INPUT" ? refused.message : "";
     for (const part of ["t1#1", QUESTION, "t1#2", "买不买域名", "--received"]) expect(message).toContain(part);
     expect(message, "组员报给负责人的不拦").not.toContain("组员问的");
+    expect(message, "单子还没做完，不算没记").not.toContain(UNRECORDED);
     expectUntouched(rig, before);
   }
 
@@ -45,10 +48,28 @@ it("负责人报的还没答：拦下，说清是哪几件、问的什么、两�
   expect(await disband(rig)).toMatchObject({ ok: true, output: { disbanded: true } });
 });
 
-it("只剩组员报的、单子做完没记答复的：照常解散", async () => {
+it("负责人报的单子做完了、没记答复：也拦下，写明没记；用 --received 补记一句就能解散", async () => {
+  const rig = await busyRig();
+  rig.putRoster(GROUP_A, { completedIssues: [ISSUE_A] });
+  rig.putInbox(GROUP_A, [askEntry("t1#1")]);
+  const before = new Map(rig.core.docs);
+
+  for (const force of [false, true]) {
+    const refused = await disband(rig, force);
+    expect(refused, `force=${String(force)}`).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+    const message = !refused.ok && refused.code === "INVALID_INPUT" ? refused.message : "";
+    for (const part of ["t1#1", UNRECORDED]) expect(message).toContain(part);
+    expectUntouched(rig, before);
+  }
+
+  expect(await rig.answer(LEAD, { entryId: "t1#1", text: "当面说过了", received: true })).toMatchObject({ ok: true });
+  expect(await disband(rig)).toMatchObject({ ok: true, output: { disbanded: true } });
+});
+
+it("只剩组员报的、升级前留下的：照常解散", async () => {
   const rig = await startAsksRig();
   rig.putRoster(GROUP_A, { completedIssues: [ISSUE_A] });
-  rig.putInbox(GROUP_A, [askEntry("t1#1"), askEntry("t5#1", {}, { issueNumber: 7 })]);
+  rig.putInbox(GROUP_A, [askEntry("t1#1", {}, null), askEntry("t5#1"), askEntry("t5#2", {}, { issueNumber: 7 })]);
   expect(await disband(rig)).toMatchObject({ ok: true, output: { disbanded: true } });
 });
 

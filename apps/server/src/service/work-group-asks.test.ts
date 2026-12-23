@@ -74,12 +74,13 @@ it("不是 decide 的：describeAsk 返回 null，isAwaitingAnswer 不算在等"
   }
 });
 
-it("拦住解散的只有负责人报的、还在等人的；组员报的、答过的、顶掉的、没记答复的都不拦", async () => {
+it("拦住解散的：负责人报的，还在等人的和没记答复的；组员报的、答过的、顶掉的、升级前留下的都不拦", async () => {
   const blocking = [
     item(1),
     item(2, { read: true }),
     withoutAsk(3, { recoveredFromLabel: true }),
     item(4, { role: "worker" }),
+    item(11, { ask: { ...ASK, issueNumber: 7 } }),
   ];
   const passing = [
     item(5, { ask: { ...ASK, fromLead: false }, role: "worker" }),
@@ -88,7 +89,8 @@ it("拦住解散的只有负责人报的、还在等人的；组员报的、答�
     item(8, { supersededBy: "t1#9" }),
     withoutAsk(9),
     withoutAsk(10, { kind: "stuck" }),
-    item(11, { ask: { ...ASK, issueNumber: 7 } }),
+    item(12, { ask: { ...ASK, issueNumber: 7, fromLead: false }, role: "worker" }),
+    item(13, { ask: { ...ASK, issueNumber: 7 }, answer: ANSWER }),
   ];
   const found = await callAsks("findAsksBlockingDisband", [...passing, ...blocking], { ...ROSTER, completedIssues: [7] });
   const ids = z.array(z.looseObject({ id: z.string() })).parse(found).map((entry) => entry.id);

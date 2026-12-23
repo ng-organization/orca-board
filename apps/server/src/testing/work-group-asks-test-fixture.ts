@@ -108,7 +108,7 @@ function recordEvents(eventBus: BoardEventBus): () => Promise<readonly Fields[]>
   const abort = new AbortController();
   let markers = 0;
   const pump = async (): Promise<void> => {
-    const source = { getSnapshotProjects: () => [], getLiveActivities: () => new Map() };
+    const source = { getSnapshotProjects: () => [], getLiveAgents: () => [] };
     for await (const event of eventBus.subscribe(undefined, source, abort.signal)) seen.push(event);
   };
   const pumping = pump();
