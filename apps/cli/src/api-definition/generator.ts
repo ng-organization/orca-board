@@ -1,6 +1,7 @@
 import {
   ProcedureAccessSchema,
   ProcedureCliSchema,
+  contractParts,
   listContractProcedures,
   type AnyContractRouter,
   type IdentityKind,
@@ -12,6 +13,7 @@ import {
   defaultCliTranslator,
   type CliTranslator,
 } from "../shared/messages.ts";
+import { collectPartAliases, collectPartSummaryKeys } from "./contract-part-cli-text.ts";
 import {
   camelToKebab,
   extractOptionsFromInputSchema,
@@ -63,7 +65,10 @@ export const DEFAULT_CLI_ALIASES: Readonly<
   "workGroups.merge": [["work-group", "merge"]],
   "workGroups.dispatch": [["work-group", "dispatch"]],
   "workGroups.reportDispatch": [["work-group", "report-dispatch"]],
+  ...collectPartAliases(contractParts),
 };
+
+const PART_SUMMARY_I18N_KEYS = collectPartSummaryKeys(contractParts);
 
 function registerPathOrThrow(
   seenPaths: Set<string>,
@@ -146,7 +151,7 @@ function translateCommandSummary(
   cmd: GeneratedCommandSpec,
   translator: CliTranslator,
 ): string {
-  const summaryKey = PROCEDURE_SUMMARY_I18N_KEYS[cmd.keyPath];
+  const summaryKey = PROCEDURE_SUMMARY_I18N_KEYS[cmd.keyPath] ?? PART_SUMMARY_I18N_KEYS[cmd.keyPath];
   return summaryKey !== undefined ? translator(summaryKey) : cmd.summary;
 }
 

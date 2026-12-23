@@ -28,6 +28,7 @@ export {
   type ContractInputs,
   type ContractOutputs,
 } from "./api-definition/contract.ts";
+export { BASE_CONTRACT_COMMON_SCHEMAS, baseContract, contractParts } from "./api-definition/contract.ts";
 export * from "./agents/devices.ts";
 export * from "./alerts/push-schemas.ts";
 export * from "./alerts/alert-errors.ts";

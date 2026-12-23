@@ -47,11 +47,11 @@ function readPath(value: unknown, keys: readonly string[]): unknown {
   return keys.reduce<unknown>((node, key) => (isRecord(node) ? node[key] : undefined), value);
 }
 
-/** 所有以 contract / Contract 结尾的导出路由里，工作组与名额相关的接口（按 keyPath）。 */
+/** 旧的大文件（baseContract）里，工作组与名额相关的接口（按 keyPath）；小文件里的接口在自己旁边测。 */
 function workGroupProcedures(): ReadonlyMap<string, unknown> {
   const found = new Map<string, unknown>();
   for (const [name, value] of Object.entries(contractNamespace)) {
-    if (!/contract$/iu.test(name) || !isContractRouter(value)) continue;
+    if (name !== "baseContract" || !isContractRouter(value)) continue;
     for (const entry of contractNamespace.listContractProcedures(value)) {
       if (/^(?:workGroups|slots)\./u.test(entry.keyPath)) found.set(entry.keyPath, entry.procedure);
     }
