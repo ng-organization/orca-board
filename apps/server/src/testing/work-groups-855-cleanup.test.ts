@@ -3,6 +3,7 @@
 // 投放目录是否清掉看假设备内存文件系统；名额看 GET /slots；worktree 看 git worktree remove 是否在 box2 上跑过。
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { RunningServer } from "../index.ts";
 import { SETTLE, call, okJson, runCleanups, startGroup } from "./work-groups-805-test-fixture.ts";
 import { toAddress } from "./work-groups-805-core-test-fixture.ts";
@@ -84,14 +85,43 @@ for (const exit of ["finished", "removed"] as const) {
   });
 }
 
-it("#855 标准6：disband 默认吊销成员凭证、清掉投放目录与本组登记的干净 worktree，保留有未提交改动的脏 worktree", async () => {
+const MERGED_SHA = "a".repeat(40);
+const branchOf = (dir: string): string => `feat/855-${dir.slice(dir.lastIndexOf("-") + 1)}`;
+
+/** 目录现在的分支就是登记的那条、提交都推了；`unmerged` 之外的分支都有已合入的 PR。没列到的 git 问法照原夹具答，要补只加回答。 */
+function answerTreeState(argv: readonly string[], paths: readonly string[], unmerged: string): string | null {
+  if (argv[0] === "gh" && argv[1] === "pr") {
+    const branch = argv[argv.indexOf("--head") + 1] ?? "";
+    return JSON.stringify(branch === unmerged ? [] : [{ number: 1, state: "MERGED", headRefName: branch, headRefOid: MERGED_SHA }]);
+  }
+  if (argv[0] !== "git" || argv[1] !== "-C") return null;
+  const branch = branchOf(argv[2] ?? "");
+  switch (argv.slice(3, 5).join(" ")) {
+    case "worktree list": return paths.map((path) => `worktree ${path}\nHEAD ${MERGED_SHA}\nbranch refs/heads/${branchOf(path)}\n`).join("\n");
+    case "branch --show-current":
+    case "symbolic-ref --short":
+    case "rev-parse --abbrev-ref": return `${branch}\n`;
+    case "symbolic-ref HEAD":
+    case "symbolic-ref -q":
+    case "symbolic-ref --quiet": return `${argv.includes("--short") ? "" : "refs/heads/"}${branch}\n`;
+    default: return argv[3] === "rev-parse" ? `${MERGED_SHA}\n` : null;
+  }
+}
+
+it("#855 标准6：disband 默认吊销成员凭证、清掉投放目录与本组登记的、已有合入 PR 的干净 worktree，保留没有合入 PR 的和有未提交改动的 worktree", async () => {
   const h = await createSpawnHarness();
-  const { server, groupId, assets } = await spawnWithWorktrees(h, ["clean", "dirty"]);
-  const clean = worktree("clean").worktreePath;
-  const dirty = worktree("dirty").worktreePath;
+  const { server, groupId, assets } = await spawnWithWorktrees(h, ["clean", "unmerged", "dirty"]);
+  const [clean, unmerged, dirty] = [worktree("clean").worktreePath, worktree("unmerged").worktreePath, worktree("dirty").worktreePath];
   h.spawn.devices.dirtyWorktrees.add(dirty);
+  const answerAsBefore = h.spawn.devices.exec.bind(h.spawn.devices);
+  vi.spyOn(h.spawn.devices, "exec").mockImplementation((params) => {
+    const stdout = answerTreeState(params.argv, [clean, unmerged, dirty], worktree("unmerged").branch);
+    return stdout !== null ? fakeHcExecResult({ stdout }) : answerAsBefore(params);
+  });
   const body = okJson(await call(server, "POST", `/work-groups/${groupId}/disband`, {}), "workGroups.disband");
-  expect(disbandSummary(body)).toEqual({ [clean]: "removed", [dirty]: "dirty_preserved" });
+  expect(h.spawn.devices.fs.get(REMOTE, unmerged), "没有已合入 PR 的 worktree 不收").toBeDefined();
+  expect(disbandSummary(body)).toMatchObject({ [clean]: "removed", [dirty]: "dirty_preserved" });
+  expect(["removed", "already_absent"], "没收的要如实说").not.toContain(disbandSummary(body)[unmerged] ?? "already_absent");
   expect(h.spawn.devices.execsWith(REMOTE, "worktree", "remove", clean).length, "干净的 worktree 在 box2 上 git worktree remove").toBeGreaterThan(0);
   expect(h.spawn.devices.fs.get(REMOTE, clean)).toBeUndefined();
   expect(h.spawn.devices.fs.get(REMOTE, dirty), "脏 worktree 默认保留").toBeDefined();
