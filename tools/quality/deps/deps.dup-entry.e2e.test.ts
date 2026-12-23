@@ -1,20 +1,22 @@
 // #891 验收预写（母单 #888 第 4 条）：package.json 的 check:dup 这一个入口要依次跑两道重复代码检查。
 // - AC2：在本仓直接跑 package.json 里真实的 check:dup 那一行：返回 0，输出里非测试代码、测试文件两道都报了结果；
+//   本仓跑的时候 origin 改到本地的空裸仓库，不连真远端；
 // - AC3：搭一个小样本仓库（拷 package.json 和 tools/ 下全部非测试文件，node_modules 指回本仓），
 //   apps/ packages/ 里只放样例，在里面跑同一行 check:dup：非测试样例埋重复必红、测试样例埋重复必红，消除后都变绿。
 //   两道各红过一次，说明哪一道都没被跳过。
 // 不绑死入口脚本叫什么、放在哪：只认 package.json 里 check:dup 那一行，和 tools/quality 下的两份配置。
 // 要起整条检查的子进程，所以放 e2e。
-import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
-import { stripVTControlCharacters } from "node:util";
+import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { stubFreshHome, tryGit } from "../dup-ceiling/dup-ceiling-git-test-fixture.ts";
+import {
+  REPO_ROOT, buildMirrorRepo, runCheckDup, sampleRows, writeRepoFiles, type ShellRun,
+} from "../dup-ceiling/dup-sample-repo-test-fixture.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const CONFIG_PATHS = ["tools/quality/jscpd.json", "tools/quality/jscpd-tests.json"] as const;
 // 输出里认得出两道：要么印出各自的配置文件名，要么写明「非测试」和「测试」。
 const CODE_GATE_MARK = /jscpd\.json|非测试/u;
@@ -34,12 +36,6 @@ interface SampleRepo {
   readonly texts: Readonly<Record<SampleKey, string>>;
 }
 
-interface ShellRun {
-  readonly status: number;
-  readonly output: string;
-}
-
-const PackageSchema = z.object({ scripts: z.record(z.string(), z.string()) });
 const LimitsSchema = z.object({
   minLines: z.number().optional(),
   minTokens: z.number().optional(),
@@ -48,58 +44,10 @@ const LimitsSchema = z.object({
 const workDirs: string[] = [];
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   const dirs = workDirs.splice(0);
   await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
-
-async function checkDupLine(repo: string): Promise<string> {
-  const { scripts } = parseJson(await readFile(join(repo, "package.json"), "utf8"), PackageSchema);
-  const line = scripts["check:dup"];
-  if (line === undefined || line.trim().length === 0) {
-    throw new Error("package.json 缺 check:dup 脚本");
-  }
-  return line;
-}
-
-function runShellLine(line: string, cwd: string): ShellRun {
-  const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST")),
-  );
-  const result = spawnSync("sh", ["-c", line], {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    env: {
-      ...inherited,
-      PATH: [join(cwd, "node_modules", ".bin"), process.env["PATH"] ?? ""].join(delimiter),
-      NO_COLOR: "1",
-    },
-  });
-  if (result.error !== undefined) {
-    throw result.error;
-  }
-  const output = stripVTControlCharacters(`${result.stdout}${result.stderr}`);
-  return { status: result.status ?? 1, output };
-}
-
-async function runCheckDup(repo: string): Promise<ShellRun> {
-  return runShellLine(await checkDupLine(repo), repo);
-}
-
-function keepInMirror(source: string): boolean {
-  const name = basename(source);
-  return name !== "node_modules" && !/\.test\.tsx?$/u.test(name);
-}
-
-async function buildMirrorRepo(): Promise<string> {
-  const work = await mkdtemp(join(tmpdir(), "orca-dup-entry-"));
-  workDirs.push(work);
-  const repo = join(work, "repo");
-  await cp(join(REPO_ROOT, "tools"), join(repo, "tools"), { recursive: true, filter: keepInMirror });
-  await cp(join(REPO_ROOT, "package.json"), join(repo, "package.json"));
-  await symlink(join(REPO_ROOT, "node_modules"), join(repo, "node_modules"), "dir");
-  return repo;
-}
 
 // 样例的行数要同时超过两份配置的 minLines 和 minTokens（每行十来个记号），且不少于 10 行。
 async function rowsNeeded(repo: string): Promise<number> {
@@ -111,32 +59,17 @@ async function rowsNeeded(repo: string): Promise<number> {
   return lineFloor + Math.ceil(tokenFloor / 10) + 5;
 }
 
-// seed 不同，每行的字面量就不同，样例之间互不重复；整份照抄才算重复。
-function sampleRows(name: string, rows: number, seed: number): string {
-  const lines = [`export const ${name} = [`];
-  for (let row = 0; row < rows; row += 1) {
-    lines.push(
-      `  { id: ${String(seed * 1000 + row)}, weight: ${String(seed + row * 7)}, tag: "${name}-${String(row)}" },`,
-    );
-  }
-  lines.push("];", "");
-  return lines.join("\n");
-}
-
 async function writeSamples(repo: string, texts: Partial<Record<SampleKey, string>>): Promise<void> {
-  for (const key of SAMPLE_KEYS) {
+  const files = SAMPLE_KEYS.flatMap((key) => {
     const text = texts[key];
-    if (text === undefined) {
-      continue;
-    }
-    const target = join(repo, SAMPLE_PATHS[key]);
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, text, "utf8");
-  }
+    return text === undefined ? [] : [[SAMPLE_PATHS[key], text] as const];
+  });
+  await writeRepoFiles(repo, Object.fromEntries(files));
 }
 
 async function cleanSampleRepo(): Promise<SampleRepo> {
-  const repo = await buildMirrorRepo();
+  const { work, repo } = await buildMirrorRepo();
+  workDirs.push(work);
   const rows = await rowsNeeded(repo);
   const texts: Record<SampleKey, string> = {
     appCode: sampleRows("widgetRows", rows, 13),
@@ -168,11 +101,29 @@ async function runAroundPlant(
   return { before, planted, after };
 }
 
+/**
+ * 查重会去 origin 读主干最低实测（#1320）。在本仓跑时把 origin 的网址用 git 自己的 insteadOf 改到一个空的
+ * 本地裸仓库，不连真远端；空仓库里没有记录，也就不会往本仓的 git 目录里取任何东西。
+ */
+async function useLocalOrigin(): Promise<void> {
+  const home = await mkdtemp(join(tmpdir(), "orca-dup-home-"));
+  workDirs.push(home);
+  stubFreshHome(home);
+  const hub = join(home, "hub.git");
+  const created = await tryGit(home, ["init", "-q", "--bare", hub]);
+  expect(created.code, created.stderr).toBe(0);
+  const origin = await tryGit(REPO_ROOT, ["config", "--get", "remote.origin.url"]);
+  const url = origin.stdout.trim();
+  await writeFile(join(home, ".gitconfig"), url === "" ? "" : `[url "${hub}"]\n\tinsteadOf = ${url}\n`, "utf8");
+}
+
 it("AC2：在本仓跑 package.json 里真实的 check:dup 那一行返回 0，输出里非测试代码、测试文件两道都报了结果", async () => {
+  await useLocalOrigin();
   const run = await runCheckDup(REPO_ROOT);
   expect(run.status, run.output).toBe(0);
   expect(run.output, "输出里看不出跑了非测试代码那道").toMatch(CODE_GATE_MARK);
   expect(run.output, "输出里看不出跑了测试文件那道").toMatch(TESTS_GATE_MARK);
+  expect(run.output, "本地的假远端是空的，应该说没读到；没说就是没去读，或者连到了真远端").toContain("没读到");
 });
 
 it("AC3①：经 check:dup 入口，样本仓库里非测试样例埋 10+ 行重复必红，消除后变绿", async () => {
