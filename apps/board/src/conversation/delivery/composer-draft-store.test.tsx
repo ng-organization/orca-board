@@ -5,8 +5,8 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it } from "vitest";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
+import { useComposerDraft } from "../composer/use-composer.ts";
 import { ComposerDraftStore } from "./composer-draft-store.ts";
-import { useComposerDraft } from "./use-composer.ts";
 
 const AGENT_ID = AgentIdSchema.parse("m1:t1");
 const UPLOADED = {

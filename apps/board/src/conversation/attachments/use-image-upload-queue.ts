@@ -3,7 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import {
   classifyApiError, extractInternalErrorDetail, type BoardApiClientBundle, type BoardApiErrorCode, type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
-import { withComposerError, type ComposerDraftStore } from "../composer/composer-draft-store.ts";
+import { withComposerError, type ComposerDraftStore } from "../delivery/composer-draft-store.ts";
 import { createPendingImageItem, readImageAsDataUrl, validateImageFileForUpload, type ComposerImageItem } from "../composer/image-attachments.ts";
 
 interface UploadImageRequest {

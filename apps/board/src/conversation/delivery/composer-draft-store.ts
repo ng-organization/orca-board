@@ -1,6 +1,6 @@
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
-import type { ComposerImageItem } from "./image-attachments.ts";
+import type { ComposerImageItem } from "../composer/image-attachments.ts";
 
 export interface ComposerDraftState {
   readonly text: string;

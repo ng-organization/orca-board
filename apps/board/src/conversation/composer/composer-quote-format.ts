@@ -1,4 +1,4 @@
-import type { UnsentDrafts } from "./unsent-drafts.ts";
+import type { UnsentDrafts } from "../delivery/unsent-drafts.ts";
 
 export interface ComposerQuote {
   readonly text: string;

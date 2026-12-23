@@ -1,10 +1,10 @@
 import type { AgentId } from "@orca-board/contract";
 import { useEffect, useState } from "react";
 import type { BoardStore, BoardStoreSnapshot } from "../../agents/state/board-store.ts";
-import { AskDraftStore } from "../../questions/ask-draft-store.ts";
+import { AskDraftStore } from "../../questions/ask-user-draft.ts";
 import type { QuestionStore } from "../../questions/question-store.ts";
-import { OutboundSendStore } from "../delivery/outbound-send-store.ts";
 import { ComposerDraftStore } from "./composer-draft-store.ts";
+import { OutboundSendStore } from "./outbound-send-store.ts";
 
 /** Everything typed but not delivered yet, for every agent; lives as long as the sign-in. */
 export interface UnsentDrafts {
