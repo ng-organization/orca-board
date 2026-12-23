@@ -16,15 +16,19 @@ type RunGit = (args: readonly string[]) => Promise<{ readonly exitCode: number; 
 
 const ROLE_ENV = "ORCA_ROLE";
 const ROLE_BRANCH_ENV = "ORCA_ROLE_BRANCH";
+/** 替身告诉自己的钩子：命令上带了 `--force-with-lease`。只用来选报错的话，不影响拦不拦。 */
+const LEASED_ENV = "ORCA_BOARD_PUSH_LEASED";
 
 export interface PushRole {
   /** 角色自己那条分支；起角色的一方没给就是 null，这里不猜。 */
   readonly ownBranch: string | null;
+  readonly leased?: boolean;
 }
 
 type RefusalCode =
   | Extract<GitPushJudgement, { readonly decision: "deny" }>["code"]
   | "lease_unclear"
+  | "remote_not_contained"
   | "unknown_remote"
   | "settings_unreadable";
 
@@ -42,6 +46,7 @@ const REFUSAL_TEXT: Readonly<Record<RefusalCode, string>> = {
   lease_with_tags: "--force-with-lease 不能顺带推标签",
   lease_unclear: "--force-with-lease 只能推到有名字的远端，也不能顺带推标签或子模块",
   checks_skipped: "不能跳过推送前的检查（--no-verify）",
+  remote_not_contained: "远端有你没取回的提交，或者这次会改写远端已有的内容（比如同名标签已经存在）",
   unrecognized: "有认不出来的写法（选项要写全名）",
   unknown_remote: "仓库设置里没有这个远端",
   settings_unreadable: "读不出仓库的推送设置，不能查就不推",
@@ -51,32 +56,46 @@ const REFUSAL_TEXT: Readonly<Record<RefusalCode, string>> = {
 export function readPushRole(env: Env): PushRole | undefined {
   if ((env[ROLE_ENV] ?? "") === "") return undefined;
   const ownBranch = env[ROLE_BRANCH_ENV] ?? "";
-  return { ownBranch: ownBranch === "" ? null : ownBranch };
+  return { ownBranch: ownBranch === "" ? null : ownBranch, ...(env[LEASED_ENV] === "1" ? { leased: true } : {}) };
 }
 
 /** 交给真 git 时要带过去的角色变量；人在推时一个也不带。 */
-export function roleEnv(env: Env): Record<string, string> {
+export function roleEnv(env: Env, pushArgs: readonly string[] = []): Record<string, string> {
   if (readPushRole(env) === undefined) return {};
-  return Object.fromEntries(
+  const forwarded = Object.fromEntries(
     [ROLE_ENV, ROLE_BRANCH_ENV].flatMap((key) => {
       const value = env[key];
       return value === undefined ? [] : [[key, value]];
     }),
   );
+  return hasLease(pushArgs) ? { ...forwarded, [LEASED_ENV]: "1" } : forwarded;
 }
 
 export function formatRoleRefusal(code: RefusalCode, { ownBranch }: PushRole): string {
-  const lines = [`已拦下 git push：${REFUSAL_TEXT[code]}。`, "普通推送这样写：git push origin <分支>"];
+  const reason = `已拦下 git push：${REFUSAL_TEXT[code]}。`;
+  if (code === "remote_not_contained") return `${reason}\n先 git fetch，把远端的新内容合进来再推；标签换个新名字。\n`;
+  const lines = [reason, "普通推送这样写：git push origin <分支>"];
   if (ownBranch !== null) lines.push(`改写自己的分支这样写：git push --force-with-lease origin ${ownBranch}`);
   return `${lines.join("\n")}\n`;
+}
+
+function hasLease(pushArgs: readonly string[]): boolean {
+  return pushArgs.some((arg) => arg.startsWith("--force-with-lease"));
 }
 
 function judge(pushArgs: readonly string[], role: PushRole, protectedBranches: readonly string[]): RefusalCode | null {
   const judged = judgeGitPush(pushArgs, { ownBranch: role.ownBranch, protectedBranches });
   if (judged.decision === "deny") return judged.code;
-  const leased = pushArgs.some((arg) => arg.startsWith("--force-with-lease"));
-  return judged.decision === "ask" && leased ? "lease_unclear" : null;
+  return judged.decision === "ask" && hasLease(pushArgs) ? "lease_unclear" : null;
 }
+
+/** 这几个原因说的是带保护的强推。人敲的是普通推送时，钩子改说远端那头的实情。 */
+const LEASE_REFUSALS: ReadonlySet<RefusalCode> = new Set([
+  "own_branch_unknown",
+  "not_own_branch",
+  "lease_with_tags",
+  "lease_unclear",
+]);
 
 type PushSettings = ReadonlyMap<string, readonly string[]>;
 
@@ -172,14 +191,14 @@ function argsFromSettings(
   leased: boolean,
   settings: PushSettings,
 ): readonly (readonly string[])[] {
-  const mirror = isTrueSetting(settings.get(`remote.${remote}.mirror`)?.at(-1)) ? [["--mirror", remote]] : [];
+  const mirror = isTrueSetting(settings.get(`remote.${remote}.mirror`)?.at(-1)) ? [["--mirror", "--", remote]] : [];
   const configured = settings.get(`remote.${remote}.push`) ?? [];
   if (refspecs.length > 0) {
     const lease = leased ? ["--force-with-lease"] : [];
-    return [...mirror, ...mappedRefspecs(refspecs, configured).map((spec) => [...lease, remote, spec])];
+    return [...mirror, ...mappedRefspecs(refspecs, configured).map((spec) => [...lease, "--", remote, spec])];
   }
   const matching = configured.length === 0 && settings.get("push.default")?.at(-1) === "matching";
-  return [...mirror, ...(matching ? [":"] : configured).map((spec) => [remote, spec])];
+  return [...mirror, ...(matching ? [":"] : configured).map((spec) => ["--", remote, spec])];
 }
 
 /** 命令这一道：先看命令上写的，再看设置会替它补上什么。返回拒的原因，不拒返回 null。 */
@@ -224,9 +243,9 @@ export async function refuseRoleUpdates(
   if (settings === null) return "settings_unreadable";
   const protectedBranches = await protectedBranchesOf(remote, [], settings, runGit);
   for (const { localSha, remoteRef, remoteSha } of updates) {
-    let args = [remote, `${localSha}:${remoteRef}`];
+    let args = ["--", remote, `${localSha}:${remoteRef}`];
     if (isZeroSha(localSha)) {
-      args = [remote, `:${remoteRef}`];
+      args = ["--", remote, `:${remoteRef}`];
     } else if (!isZeroSha(remoteSha)) {
       // 标签没有「往前走」一说，动已有的就是改写。
       const movesAhead =
@@ -235,7 +254,7 @@ export async function refuseRoleUpdates(
       if (!movesAhead) args = ["--force-with-lease", ...args];
     }
     const refusal = judge(args, role, protectedBranches);
-    if (refusal !== null) return refusal;
+    if (refusal !== null) return role.leased !== true && LEASE_REFUSALS.has(refusal) ? "remote_not_contained" : refusal;
   }
   return null;
 }

@@ -71,6 +71,8 @@ export function buildCheckedPushEnv(params: {
   readonly hooksDirPath: string;
   readonly origHookPath: string;
   readonly skipRepoHook: boolean;
+  /** 只在角色推时才有。 */
+  readonly pushArgs?: readonly string[] | undefined;
 }): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = { ...params.cleanGitEnv };
   for (const key of FORWARDED_GUARD_ENV_KEYS) {
@@ -80,7 +82,7 @@ export function buildCheckedPushEnv(params: {
   if (params.trustedGhPath !== undefined) out["ORCA_BOARD_REAL_GH"] = params.trustedGhPath;
   return {
     ...out,
-    ...roleEnv(params.rawEnv),
+    ...roleEnv(params.rawEnv, params.pushArgs),
     ORCA_BOARD_GIT_DEPTH: params.nextDepth,
     ORCA_BOARD_NODE_BIN: params.nodeBin,
     ORCA_BOARD_REAL_GIT: params.realGit,
