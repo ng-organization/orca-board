@@ -1,7 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
-  checkGhInvocation,
   createDefaultDeps,
   type GuardDeps,
 } from "../../check-outbound-github.ts";
@@ -15,16 +14,6 @@ import {
 } from "../../testing/fixtures/guard-workspace.ts";
 
 export const OUTBOUND_GH_SCRIPT = resolve(import.meta.dirname, "..", "..", "check-outbound-github.ts");
-
-export function requireDeniedReason(
-  decision: Awaited<ReturnType<typeof checkGhInvocation>>,
-  message?: string,
-): string {
-  if (decision.action !== "deny") {
-    throw new Error(message ?? `预期 decision.action 为 deny，实际为 ${decision.action}`);
-  }
-  return decision.reason;
-}
 
 export interface OutboundGhFixture {
   readonly tempDir: string;

@@ -1,0 +1,133 @@
+/**
+ * 用真 gitleaks 查要发出去的文字。从参数里提取哪些文字、哪些文件，在单测里枚举；
+ * 这里守的是：提取到的内容真的拿去查了，规则能查出来，理由点出规则和位置、不回显原值。
+ */
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { checkGhInvocation, createDefaultDeps, type GuardDeps } from "../../check-outbound-github.ts";
+import {
+  buildFakeGitHubToken,
+  buildFakeStripeKey,
+  commitTestFile,
+  runRealGit,
+} from "../../testing/fixtures/guard-runner.ts";
+import { createOutboundGhTargetFixture, type OutboundGhTargetFixture } from "./outbound-gh-target-test-fixture.ts";
+import { allowedWith, deniedWith } from "./outbound-gh-decision-test-fixture.ts";
+
+const TOKEN = buildFakeGitHubToken();
+const PRIVATE_HOST = "fake-host-alpha-88";
+const PRIVATE_CODENAME = "fake-private-codename-xyz99";
+
+let fx: OutboundGhTargetFixture;
+
+beforeAll(async () => {
+  fx = await createOutboundGhTargetFixture();
+  await writeFile(join(fx.tempDir, "clean.md"), "这是一段干净的正文说明。\n", "utf8");
+  await writeFile(join(fx.tempDir, "secret.md"), `第一行正常\n第二行：${TOKEN}\n`, "utf8");
+  await writeFile(join(fx.tempDir, "private.md"), `这里包含 ${PRIVATE_CODENAME} 词条\n`, "utf8");
+});
+
+afterAll(async () => {
+  await fx.cleanup();
+});
+
+const check = (args: readonly string[], deps: GuardDeps = fx.createTestDeps()): ReturnType<typeof checkGhInvocation> =>
+  checkGhInvocation(args, deps);
+
+/** 拦下，理由含 needles 每一项，且不回显任何一个假密钥、假私人词。 */
+const denied = (...needles: readonly string[]): unknown => deniedWith(needles, [TOKEN, PRIVATE_HOST, PRIVATE_CODENAME]);
+
+const comment = (body: string): readonly string[] => ["issue", "comment", "1", "--body", body];
+
+it("干净正文（内联、引用文件的相对和绝对路径、gh api、标准输入）全部放行，标准输入原样带出", async () => {
+  const cleanFile = join(fx.tempDir, "clean.md");
+  for (const args of [
+    ["issue", "create", "--title", "功能说明", "--body", "干净正文"],
+    ["issue", "comment", "23", "--body-file", cleanFile],
+    ["issue", "comment", "23", "--body-file", "clean.md"],
+    ["api", "repos/org/repo/issues/1/comments", "-F", `body=@${cleanFile}`],
+  ]) {
+    expect(await check(args), args.join(" ")).toEqual(allowedWith());
+  }
+  const stdinText = "来自标准输入的干净正文\n";
+  expect(await check(["pr", "comment", "1", "--body-file", "-"], fx.createTestDeps({ stdinText }))).toEqual(
+    allowedWith(Buffer.from(stdinText, "utf8")),
+  );
+});
+
+it("内联文字带假密钥、假私人词时拦下，同一行写 gitleaks:allow 也不放过", async () => {
+  expect(await check(comment(`token=${TOKEN}`))).toEqual(denied("github-pat", "默认密钥规则", "已打码"));
+  expect(await check(comment(`部署在 ${PRIVATE_HOST} 上`))).toEqual(denied("fake-private-host", "本机私人词规则", "已打码"));
+  expect(await check(comment(`token=${TOKEN} # gitleaks:allow`))).toEqual(denied("github-pat"));
+  expect(await check(comment(`主机 ${PRIVATE_HOST} # gitleaks:allow`))).toEqual(denied("fake-private-host"));
+});
+
+it("引用文件和标准输入里的假密钥、假私人词都查出来，并点出来源和行号", async () => {
+  expect(await check(["issue", "create", "--title", "t", "--body-file", "secret.md"])).toEqual(denied("github-pat", "secret.md 第 2 行"));
+  expect(await check(["pr", "comment", "10", "-F", "private.md"])).toEqual(denied("fake-private-codename", "private.md 第 1 行"));
+  expect(await check(["api", "repos/o/r/issues/1/comments", "--input", "private.md"])).toEqual(denied("fake-private-codename"));
+  expect(await check(["issue", "comment", "23", "--body-file", "-"], fx.createTestDeps({ stdinText: `标准输入里的 ${TOKEN}\n` }))).toEqual(denied("github-pat", "标准输入 (-) 第 1 行"));
+});
+
+const STRIPE = buildFakeStripeKey();
+for (const [where, body] of [
+  ["后面是英文句号", `请检查 ${STRIPE}.`],
+  ["后面是英文逗号", `密钥列表：${STRIPE}, 其余略`],
+  ["夹在英文括号里", `(${STRIPE})`],
+  ["夹在中文和中文句号之间", `配置里写了${STRIPE}。`],
+  ["夹在中文括号里", `（${STRIPE}）`],
+] as const) {
+  it(`密钥紧贴别的字符照样查出：${where}`, async () => {
+    expect(await check(comment(body))).toEqual(deniedWith(["stripe"], [STRIPE]));
+  });
+}
+
+it("跨行的 curl 授权头照样查出", async () => {
+  const bearer = ["mySuper", "SecretToken", "1234567890", "abcd"].join("");
+  const body = [
+    "curl https://example.com \\",
+    "  -X POST \\",
+    '  -H "Accept: application/json" \\',
+    '  -H "User-Agent: test" \\',
+    `  -H "Authorization: Bearer ${bearer}"`,
+  ].join("\n");
+  expect(await check(comment(body))).toEqual(deniedWith(["curl-auth-header"], [bearer]));
+});
+
+it("私人词配置里没有规则、不是文件时，发文字的命令拦下", async () => {
+  const noRules = join(fx.tempDir, "no-rules.toml");
+  await writeFile(noRules, "# 还没写规则\n", "utf8");
+  for (const privateConfigPath of [noRules, fx.tempDir, join(fx.tempDir, "missing.toml")]) {
+    expect(await check(comment(`部署在 ${PRIVATE_HOST} 上`), fx.createTestDeps({ privateConfigPath }))).toEqual(denied("缺本机私人词配置"));
+  }
+});
+
+it("gitleaks 不存在或自己报错时，发文字的命令拦下", async () => {
+  const gitleaksBin = join(fx.tempDir, "no-such-gitleaks");
+  expect(await check(comment("干净正文"), fx.createTestDeps({ gitleaksBin }))).toEqual(denied("未找到 gitleaks"));
+  await writeFile(join(fx.tempDir, "broken.toml"), "[[rules]]\nregex = '''('''\n", "utf8");
+  expect(await check(comment("干净正文"), fx.createTestDeps({ privateConfigPath: join(fx.tempDir, "broken.toml") }))).toEqual(denied("本机私人词规则扫描失败", "不能查就不发"));
+});
+
+it("gh pr create --fill、-df 查本分支新增的提交说明：带假密钥拦下，干净的放行", async () => {
+  const repoDir = await fx.makeDir("");
+  const { env, realGitPath } = fx;
+  const commit = (fileName: string, message: string): Promise<string> =>
+    commitTestFile({ realGitPath, repoDir, env, fileName, content: "ok\n", message });
+  const deps = createDefaultDeps({
+    env: { ...env, ORCA_BOARD_BOUND_REPO: undefined },
+    homeDir: fx.fakeHomeDir,
+    cwd: repoDir,
+    stdinIsTTY: true,
+  });
+  await commit("a.txt", "clean init");
+  await runRealGit(realGitPath, repoDir, ["checkout", "-q", "-b", "feat"], env);
+  await commit("b.txt", `feat: 带假密钥 ${TOKEN}`);
+  expect(await check(["pr", "create", "--fill"], deps)).toEqual(denied("github-pat", "--fill 提交说明"));
+  expect(await check(["pr", "create", "-df"], deps)).toEqual(denied("github-pat", "--fill 提交说明"));
+
+  await runRealGit(realGitPath, repoDir, ["checkout", "-q", "-b", "feat-clean", "main"], env);
+  await commit("c.txt", "clean feat");
+  expect(await check(["pr", "create", "--fill", "--base", "main"], deps)).toEqual(allowedWith());
+});
