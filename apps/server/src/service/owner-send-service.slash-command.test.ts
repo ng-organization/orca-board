@@ -149,9 +149,9 @@ it("handles aliases, newline args, plugin namespaces, whitespace-only args, and 
       [{ terminal: "t1", command: "compact", trailingSpace: false, submit: true }],
     ]);
     expect(h.sendToTerminal.mock.calls).toEqual([
-      [{ terminal: "t1", text: "\n保留细节", ifStatus: "idle" }],
-      [{ terminal: "t1", text: "参数", ifStatus: "idle" }],
-      [{ terminal: "t1", text: "/compact\u3000全角空格", ifStatus: "idle" }],
+      [{ terminal: "t1", text: "\n保留细节", ifStatus: "idle", source: "owner" }],
+      [{ terminal: "t1", text: "参数", ifStatus: "idle", source: "owner" }],
+      [{ terminal: "t1", text: "/compact\u3000全角空格", ifStatus: "idle", source: "owner" }],
     ]);
   } finally { h.stagedImages.close(); }
 });
@@ -168,7 +168,7 @@ it("types slash commands when herdr state is done (unread new_reply or read idle
         [{ terminal: "t1", command: "compact", trailingSpace: true, submit: false }],
         [{ terminal: "t1", command: "clear", trailingSpace: false, submit: true }],
       ]);
-      expect(h.sendToTerminal.mock.calls).toEqual([[{ terminal: "t1", text: "保留架构要点" }]]);
+      expect(h.sendToTerminal.mock.calls).toEqual([[{ terminal: "t1", text: "保留架构要点", source: "owner" }]]);
     } finally { h.stagedImages.close(); }
   }
 });
@@ -179,7 +179,7 @@ it("falls back to terminal.send when working and rejects when blocked or error w
     expect(await hWorking.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "working", text: "/clear" })).toMatchObject({ ok: true, output: { deliveryState: "queued" } });
     expect(hWorking.typeSlashCommand).not.toHaveBeenCalled();
     expect(hWorking.listSlashCommands).not.toHaveBeenCalled();
-    expect(hWorking.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "/clear", ifStatus: "working" });
+    expect(hWorking.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "/clear", ifStatus: "working", source: "owner" });
   } finally { hWorking.stagedImages.close(); }
 
   for (const state of ["blocked", "error"] as const) {
@@ -204,7 +204,7 @@ it("types command then pastes image attachment path when sending slash command w
     });
     expect((await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/compact", imageIds: [IMAGE_1] })).ok).toBe(true);
     expect(h.typeSlashCommand).toHaveBeenCalledWith({ terminal: "t1", command: "compact", trailingSpace: false, submit: false });
-    expect(h.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "\n\n/tmp/staged.png", ifStatus: "idle" });
+    expect(h.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "\n\n/tmp/staged.png", ifStatus: "idle", source: "owner" });
     spy.mockRestore();
   } finally { h.stagedImages.close(); }
 });
@@ -264,7 +264,7 @@ it("untracks without pasting when typing command fails, and falls back to paste 
   try {
     expect((await hLookupFail.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "new_reply", text: "/compact 说明" })).ok).toBe(true);
     expect(hLookupFail.typeSlashCommand).not.toHaveBeenCalled();
-    expect(hLookupFail.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "/compact 说明" });
+    expect(hLookupFail.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "/compact 说明", source: "owner" });
     expect(hLookupFail.warns.find((w) => w.event === "agent_slash_command_lookup_failed")?.fields).toMatchObject({ code: "SLASH_COMMANDS_UNAVAILABLE", reason: "boom" });
   } finally { hLookupFail.stagedImages.close(); }
 });
@@ -289,7 +289,7 @@ it("re-checks runtime after probe and verifyLiveAgentProcessBeforeSend so transi
   try {
     expect(await hWorking.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "idle", text: "/clear" })).toMatchObject({ ok: true, output: { deliveryState: "queued" } });
     expect(hWorking.typeSlashCommand).not.toHaveBeenCalled();
-    expect(hWorking.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "/clear", ifStatus: "working" });
+    expect(hWorking.sendToTerminal).toHaveBeenCalledWith({ terminal: "t1", text: "/clear", ifStatus: "working", source: "owner" });
   } finally { hWorking.stagedImages.close(); }
 
   const hMoved = makeHarness({

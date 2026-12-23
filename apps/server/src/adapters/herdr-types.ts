@@ -249,6 +249,11 @@ export interface HerdrSendParams {
   readonly terminal: string;
   readonly text: string;
   readonly ifStatus?: "idle" | "working";
+  /**
+   * Who wrote `text`. Omitted means the product did, and the text is sent inside an `<hc from="orca-board">` envelope.
+   * `"owner"` sends it byte for byte, so the owner-quote check treats it as typed by the owner; only `OwnerSendService` may set it.
+   */
+  readonly source?: "owner";
 }
 
 export interface HerdrKeysParams {
