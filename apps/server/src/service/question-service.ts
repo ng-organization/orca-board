@@ -14,7 +14,7 @@ import {
   type RoleEscalationPredicate, type WaitQuestionResult,
 } from "./question-caller-meta.ts";
 import { compareQuestionsOldestFirst, groupQuestionsByProject, normalizeApprovalDetailForRole, validateAndBuildQuestionAnswer } from "./question-helpers.ts";
-import { collectObservedQuestions } from "./question-observed-builder.ts";
+import { collectObservedQuestions, type CollectedObservedQuestions } from "./question-observed-builder.ts";
 import { ObservedQuestionTracker } from "./question-observed-keys.ts";
 
 export type { QuestionService, QuestionServiceError, QuestionServiceOptions };
@@ -224,15 +224,19 @@ class QuestionServiceImpl implements QuestionService {
     return { ok: true, output: { questionId: input.questionId, cancelled: wasPending, status: "cancelled" } };
   }
 
-  private async collectCurrentObserved(nowIso: string): Promise<readonly PendingQuestion[]> {
-    const observed = await collectObservedQuestions({
+  private readObserved(nowIso: string, onlyAgentId?: AgentId): Promise<CollectedObservedQuestions> {
+    return collectObservedQuestions({
       boardService: this.options.boardService,
       ...(this.options.conversationService !== undefined ? { conversationService: this.options.conversationService } : {}),
       ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
       logger: this.options.logger,
       agentsWithActiveHook: this.activeHookAgents(), startingQuestionNumber: this.nextQuestionNumber + 10_000, nowIso,
+      ...(onlyAgentId !== undefined ? { onlyAgentId } : {}),
     });
-    return this.observedTracker.applyCollected(observed);
+  }
+
+  private async collectCurrentObserved(nowIso: string): Promise<readonly PendingQuestion[]> {
+    return this.observedTracker.applyCollected(await this.readObserved(nowIso));
   }
 
   findPendingQuestionIdForAgent(agentId: AgentId): QuestionId | null {
@@ -246,6 +250,13 @@ class QuestionServiceImpl implements QuestionService {
       return pending[0]?.id ?? null;
     }
     return this.observedTracker.findQuestionIdForAgent(agentId);
+  }
+
+  /** Reads this AI alone, so that an unreadable conversation of another one cannot hold it up. */
+  async readPendingQuestionIdForAgent(agentId: AgentId): Promise<QuestionId | null> {
+    const held = this.findPendingQuestionIdForAgent(agentId);
+    if (held !== null && this.records.has(held)) return held;
+    return this.observedTracker.peekAnswerableId(await this.readObserved(this.now().toISOString(), agentId));
   }
 
   async listQuestions(): Promise<ListQuestionsOutput> {

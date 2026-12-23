@@ -107,10 +107,12 @@ class AlertsServiceImpl implements AlertsService {
     this.sender = this.buildSender(this.currentVapid);
     this.questionLookup = createAlertQuestionLookup({
       questionService: options.questionService, logger: options.logger,
+      getAgent: (agentId) => options.boardService.getAgentRuntime(agentId)?.summary ?? null,
       isPushWanted: () => selectEligibleMobileSubscriptions(options.store, this.currentVapid.publicKey).length > 0,
     });
     this.ruleEngine = createAlertRuleEngine({
       presenceTracker: { getSuppressionState: () => this.presenceTracker.getSuppressionState(this.now().getTime()) },
+      onMergeWindowEntered: (agent) => { this.questionLookup.begin(agent); },
       emitSseAlert: (draft) => { this.emitSseAlert(draft); },
       sendWebPush: (draft) => {
         this.deliverAlertPush(draft).catch((err: unknown) => {
@@ -126,7 +128,7 @@ class AlertsServiceImpl implements AlertsService {
     });
     this.unsubscribeBoard = options.boardService.onAgentLifecycleChange(
       createBoardLifecycleBridge({
-        boardService: options.boardService, ruleEngine: this.ruleEngine, questionLookup: this.questionLookup,
+        boardService: options.boardService, ruleEngine: this.ruleEngine,
         logger: options.logger, isClosed: () => this.isClosed(),
       }),
     );

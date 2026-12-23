@@ -19,7 +19,6 @@ import {
   type PushReceiptStore,
 } from "../adapters/web-push-sender.ts";
 import type { AlertTriggeredDraft, PrivateTextField } from "./alert-payload-builder.ts";
-import type { AlertQuestionLookup } from "./alert-question-lookup.ts";
 import type { AlertRuleEngine } from "./alert-rule-engine.ts";
 import type { AgentLifecycleEvent, BoardService } from "./board-service.ts";
 
@@ -224,7 +223,6 @@ function shouldTreatAsFirstMachineBaseline(
 export function createBoardLifecycleBridge(params: {
   readonly boardService: BoardService;
   readonly ruleEngine: AlertRuleEngine;
-  readonly questionLookup: Pick<AlertQuestionLookup, "observe" | "forget">;
   readonly logger: ServerLogger;
   readonly isClosed: () => boolean;
 }): (event: AgentLifecycleEvent) => void {
@@ -253,14 +251,11 @@ export function createBoardLifecycleBridge(params: {
       const baselineOnly = shouldTreatAsFirstMachineBaseline(
         state, runtime.summary.machineCode, runtime.summary.id, runtime.summary.machineReachable,
       );
-      if (baselineOnly || runtime.summary.machineReachable === false) params.questionLookup.forget(event.agentId);
-      else params.questionLookup.observe(runtime.summary);
       params.ruleEngine.onAgentUpserted({ project: runtime.project, agent: runtime.summary, ...(baselineOnly ? { baselineOnly: true } : {}) });
       return;
     }
     if (event.kind === "removed" || event.kind === "terminal_finished") {
       state.seenFirstConnectAgents.delete(event.agentId);
-      params.questionLookup.forget(event.agentId);
       params.ruleEngine.onAgentRemoved(event.agentId);
       return;
     }

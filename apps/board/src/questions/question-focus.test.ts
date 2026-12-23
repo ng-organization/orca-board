@@ -49,11 +49,10 @@ function openBoard(visible: AgentId | null = PUBLISHER) {
     listArrives: async (questions: readonly ReturnType<typeof pending>[]): Promise<void> => {
       await waitFor(() => { expect(requests.length).toBeGreaterThan(answered); });
       const body = { serverTime: "2026-12-23T09:10:00.000Z", totalCount: questions.length, questions, groups: [] };
-      await act(async () => {
-        requests[answered]?.(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
-        answered += 1;
-        await new Promise((resolve) => { setTimeout(resolve, 0); });
-      });
+      const before = questionStore.getSnapshot().questions;
+      requests[answered]?.(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+      answered += 1;
+      await waitFor(() => { expect(questionStore.getSnapshot().questions).not.toBe(before); });
     },
   };
 }

@@ -138,6 +138,17 @@ export class ObservedQuestionTracker {
     return visible;
   }
 
+  /** What the board could answer out of this reading. Holds nothing: the same id may still name an earlier card on a phone. */
+  peekAnswerableId(observed: CollectedObservedQuestions): QuestionId | null {
+    for (const item of observed.items) {
+      const cached = this.answerableById.get(recordCardIdOf(item));
+      const effective = canReuseCachedAnswerable(item, cached, observed) ? cached : item;
+      if (this.isAlreadyAnsweredItem(effective, observed.extractionUnavailableIds?.has(item.id) === true)) continue;
+      if (effective.answerableOnBoard) return effective.id;
+    }
+    return null;
+  }
+
   hasQuestion(questionId: QuestionId): boolean {
     return this.readOnlyIds.has(questionId) || this.answerableById.has(questionId);
   }
