@@ -39,12 +39,15 @@ const XDG_BASES: ReadonlyMap<string, string> = new Map([
 const PATH_END_CHARS = "\\s\"'`()|&;,:<>{}\\\\，。；：、！？（）「」『』【】《》“”‘’…";
 const PATH_UNIT = `(?:\\$\\{\\{[^{}]*\\}\\}|\\{[^{}\\s]*\\}|<[^<>\\s]*>|\\\\.|[^${PATH_END_CHARS}])`;
 
+/** "$HOME"/x.sh：引号可以在变量后面就收；写在别的字符串里时引号前还有反斜杠。 */
+const VARIABLE_END = '(?:\\\\?")?/';
+
 const PREFIX_RE = new RegExp(
   [
     "(?<tilde>(?<![\\w.~/-])~/)",
-    "(?<homeVar>\\$HOME/|\\$\\{HOME\\}/)",
-    "\\$XDG_(?<xdgPlain>[A-Z]+)_HOME/",
-    "\\$\\{XDG_(?<xdgBraced>[A-Z]+)_HOME(?::?-(?:[^{}]|\\{[^{}]*\\})*)?\\}/",
+    `(?<homeVar>\\$(?:HOME|\\{HOME\\})${VARIABLE_END})`,
+    `\\$XDG_(?<xdgPlain>[A-Z]+)_HOME${VARIABLE_END}`,
+    `\\$\\{XDG_(?<xdgBraced>[A-Z]+)_HOME(?::?-(?:[^{}]|\\{[^{}]*\\})*)?\\}${VARIABLE_END}`,
     "(?<cache>(?<![\\w./~}-])\\.cache/)",
     `(?<absolute>(?<![\\w./~$}-])/(?:home|Users)/(?!\\.+/)(?:[\\p{L}\\p{N}._@+$-]|\\{\\w+\\})+/(?=${PATH_UNIT}))`,
   ].join("|"),
