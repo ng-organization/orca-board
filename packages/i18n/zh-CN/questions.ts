@@ -23,7 +23,7 @@ export const zhCnQuestions = {
   "questions.ask_multi_hint": "可多选",
   "questions.ask_recommended_badge": "推荐",
   "questions.ask_other_label": "其他",
-  "questions.ask_other_placeholder": "自己打字说明…",
+  "questions.ask_other_placeholder": "输入其他回答…",
   "questions.ask_other_input_aria": "其他回答",
   "questions.ask_prev_button": "上一题",
   "questions.ask_next_button": "下一题",
