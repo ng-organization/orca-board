@@ -56,6 +56,7 @@ export type QuestionServiceError =
   | { readonly ok: false; readonly code: "AGENT_NOT_FOUND"; readonly agentId: AgentId }
   | { readonly ok: false; readonly code: "QUESTION_NOT_FOUND"; readonly questionId: QuestionId }
   | { readonly ok: false; readonly code: "QUESTION_ALREADY_RESOLVED"; readonly questionId: QuestionId; readonly status: "answered" | "cancelled" }
+  | { readonly ok: false; readonly code: "QUESTION_CHANGED"; readonly questionId: QuestionId }
   | { readonly ok: false; readonly code: "QUESTION_NOT_ANSWERABLE_ON_BOARD"; readonly questionId: QuestionId; readonly reason: ObservedReadOnlyReason }
   | { readonly ok: false; readonly code: "BOARD_DEVICE_CREDENTIAL_REQUIRED"; readonly procedure: string }
   | { readonly ok: false; readonly code: "INVALID_QUESTION_ANSWER"; readonly questionId: QuestionId; readonly reason: string }

@@ -29,6 +29,7 @@ export const zhCnErrors = {
   "errors.message.machine_busy_timeout": "对应电脑（{machineCode}）忙，重试中…",
   "errors.message.question_not_found": "未找到指定的问题（{questionId}），可能因后台重启或已被撤回。",
   "errors.message.question_already_resolved": "问题（{questionId}）已结束（状态 {status}），不能重复回答。",
+  "errors.message.question_changed": "没有按键：这个问题已经换了，请看过新的卡再点。",
   "errors.message.question_not_answerable_on_board": "问题（{questionId}）不能在看板上直接回答，请前往对应终端或电脑处理。",
   "errors.message.board_device_credential_required": "交答案仅认已配对设备上看板的凭证，命令工具磁盘凭证不允许执行 {procedure}。",
   "errors.message.invalid_question_answer": "提交给问题（{questionId}）的答案不完整或格式不匹配（{reason}）。",

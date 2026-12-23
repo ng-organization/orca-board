@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// Terminal screens of a hand-started Claude Code 2.1.356 (no hooks), recorded with `hc read` on 2026-12-23 and kept
+// Terminal screens of a hand-started Claude Code (no hooks), 2.1.357 for `single-marked-descriptions` and 2.1.356 for
+// all the others, recorded with `hc read` on 2026-12-23 and kept
 // in claude-screens/*.txt. Only the home path, the plan name and the login reminder were taken out; the narrow ones
 // come from a 46 column terminal, the short ones from 14, 12 and 9 rows. Screens of one conversation share their upper
 // part: a line `@@ single 3-12` stands for lines 3 to 12 of the screen `single`, so nothing is kept twice.

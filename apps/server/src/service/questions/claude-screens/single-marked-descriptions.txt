@@ -1,0 +1,23 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Haiku 5.5 with medium effort
+ ▝▝   ▝▝   ~/demo-repo
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ 开始
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · 排顺序
+
+  哪一项排第一？
+  ❯ 1. 入口文件
+       重写 `__init__.py` 这一份
+    2. 旧日志
+       删 `*.log,*.tmp` 两类
+    3. 并进去
+       **立刻**并，*夜里*再发版
+    4. 构建结果
+       删 build/* 这些
+    5. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

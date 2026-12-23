@@ -27,6 +27,7 @@ export const enErrors = defineTranslation<typeof zhCnErrors>()({
   "errors.message.machine_busy_timeout": "Target machine ({machineCode}) is busy, retrying…",
   "errors.message.question_not_found": "Question ({questionId}) was not found; it may have been cleared on backend restart or withdrawn.",
   "errors.message.question_already_resolved": "Question ({questionId}) is already resolved (status {status}) and cannot be answered again.",
+  "errors.message.question_changed": "No keys were sent: this question has changed. Read the new card before you answer.",
   "errors.message.question_not_answerable_on_board": "Question ({questionId}) cannot be answered on the board; handle it directly in its terminal or machine.",
   "errors.message.board_device_credential_required": "Answering questions requires a paired board device credential; CLI disk credentials are forbidden for {procedure}.",
   "errors.message.invalid_question_answer": "Answer for question ({questionId}) is incomplete or mismatched ({reason}).",

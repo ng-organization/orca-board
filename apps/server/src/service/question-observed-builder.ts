@@ -22,6 +22,7 @@ import { questionAgentNameFields, questionAgentNameProps } from "./question-agen
 import { makeObservedQuestionId } from "./question-helpers.ts";
 import type { ScreenAskCardSource } from "./questions/ask-card-answer.ts";
 import { NO_OBSERVED_SCREEN, readObservedScreen } from "./questions/observed-screen-read.ts";
+import { makeRecordCardId, readRecordedCalls, type RecordedCalls } from "./questions/question-occurrence.ts";
 
 export type ObservedReadOnlyReason =
   | "observed_terminal_only"
@@ -46,6 +47,8 @@ export interface CollectedObservedQuestions {
   readonly extractionUnavailableIds?: ReadonlySet<QuestionId>;
   /** Cards read from the terminal screen because the conversation does not hold them. */
   readonly screenCards?: ReadonlyMap<QuestionId, ScreenAskCardSource>;
+  /** What each conversation says about its calls; an AI whose conversation could not be read is missing. */
+  readonly records?: ReadonlyMap<AgentId, RecordedCalls>;
 }
 
 const URL_OR_TOKEN_PATTERN = /\b[a-z][a-z0-9+.-]{1,15}:\/\/|\b(?:token|code|secret|state|nonce)=[^\s&]+/iu;
@@ -53,7 +56,7 @@ const MAX_FULL_TOOL_INPUT_BYTES = 128 * 1024;
 const MAX_FULL_TOOL_INPUT_PAGES = 4;
 
 type ExtractionAttemptResult =
-  | { readonly ok: true; readonly sessionAvailable: boolean; readonly extracted: ExtractedObservedQuestion | null }
+  | { readonly ok: true; readonly record: RecordedCalls | null; readonly extracted: ExtractedObservedQuestion | null }
   | { readonly ok: false; readonly cause: unknown };
 
 function logExtractFailure(
@@ -191,10 +194,10 @@ async function tryExtractFromConversation(
   logger: ServerLogger | undefined,
   homeDir: string | undefined,
 ): Promise<ExtractionAttemptResult> {
-  if (conversationService === undefined) return { ok: true, sessionAvailable: false, extracted: null };
+  if (conversationService === undefined) return { ok: true, record: null, extracted: null };
   try {
     const conv = await conversationService.getConversation({ kind: "owner" }, { agentId, limit: 20 });
-    if (!conv.ok || conv.output.mode !== "conversation") return { ok: true, sessionAvailable: false, extracted: null };
+    if (!conv.ok || conv.output.mode !== "conversation") return { ok: true, record: null, extracted: null };
     const fullInputs = await resolveTruncatedRunningInput(
       conversationService, agentId, conv.output.sessionId, conv.output.blocks,
     );
@@ -202,7 +205,7 @@ async function tryExtractFromConversation(
       conv.output.blocks,
       (outputId) => fullInputs.get(outputId) ?? null,
     );
-    return { ok: true, sessionAvailable: true, extracted };
+    return { ok: true, record: readRecordedCalls(conv.output.sessionId, conv.output.blocks), extracted };
   } catch (err: unknown) {
     logExtractFailure(logger, agentId, "conversation", err, homeDir);
     return { ok: false, cause: err };
@@ -215,6 +218,27 @@ interface BuildObservedContext {
   readonly answerableById: Map<QuestionId, PendingQuestion>;
   readonly extractionUnavailableIds: Set<QuestionId>;
   readonly screenCards: Map<QuestionId, ScreenAskCardSource>;
+  readonly records: Map<AgentId, RecordedCalls>;
+}
+
+/** Keeps what the conversation said about its calls, or that it could not be read for an AI the board can press keys for. */
+function noteRecord(ctx: BuildObservedContext, agentId: AgentId, record: RecordedCalls | null, canPressKeys: boolean): void {
+  if (record !== null) ctx.records.set(agentId, record);
+  else if (canPressKeys) ctx.extractionUnavailableIds.add(makeObservedQuestionId("obs", agentId));
+}
+
+/** A question the board can answer is named after its recorded call; any other one after its AI. */
+function recordedQuestionId(agentId: AgentId, record: RecordedCalls | null, answerableOnBoard: boolean): QuestionId {
+  const call = answerableOnBoard ? (record?.waitingCall ?? null) : null;
+  return call !== null ? makeRecordCardId(agentId, call) : makeObservedQuestionId("obs", agentId);
+}
+
+/** All the board can say when neither the conversation nor the screen gave the question. */
+function unrecognizedApproval(agent: AgentSummary): ApprovalQuestionDetail {
+  return {
+    toolName: agent.waitingKind === "answer" ? "question" : "permission",
+    summary: agent.activity, command: null, inputPreview: null, suggestions: [],
+  };
 }
 
 async function buildObservedAgentQuestion(
@@ -227,7 +251,6 @@ async function buildObservedAgentQuestion(
   if (agent.waitingKind === "login") {
     return buildObservedLoginQuestion(agent, projectName, questionNumber, homeDir, ctx.readOnlyIds);
   }
-  const recordId = makeObservedQuestionId("obs", agent.id);
   const extraction = await tryExtractFromConversation(
     conversationService, agent.id, logger, homeDir,
   );
@@ -237,11 +260,11 @@ async function buildObservedAgentQuestion(
   for (const cause of screen.failures) logExtractFailure(logger, agent.id, "screen", cause, homeDir);
   const { card, fallback: fallbackScreen } = screen;
   const extracted: ExtractedObservedQuestion | null = card === null ? recorded : { kind: "ask_user", askUser: card.detail };
-  const id = card?.id ?? recordId;
-  if (card !== null) ctx.screenCards.set(id, card.source);
-  const sessionAvailable = extraction.ok && extraction.sessionAvailable;
-  if (!sessionAvailable && canPressKeys) ctx.extractionUnavailableIds.add(recordId);
+  const record = extraction.ok ? extraction.record : null;
+  noteRecord(ctx, agent.id, record, canPressKeys);
   const answerableOnBoard = canAnswerObservedExtraction(agent, boardService, extracted);
+  const id = card?.id ?? recordedQuestionId(agent.id, record, answerableOnBoard);
+  if (card !== null) ctx.screenCards.set(id, card.source);
   if (!answerableOnBoard) ctx.readOnlyIds.set(id, "observed_terminal_only");
   const base = {
     id, questionNumber, source: "observed" as const, answerableOnBoard,
@@ -252,14 +275,7 @@ async function buildObservedAgentQuestion(
   };
   const built: PendingQuestion = extracted?.kind === "ask_user"
     ? { ...base, kind: "ask_user", askUser: normalizeObservedAskDetail(extracted.askUser) }
-    : {
-        ...base,
-        kind: "approval",
-        approval: extracted?.approval ?? {
-          toolName: agent.waitingKind === "answer" ? "question" : "permission",
-          summary: agent.activity, command: null, inputPreview: null, suggestions: [],
-        },
-      };
+    : { ...base, kind: "approval", approval: extracted?.approval ?? unrecognizedApproval(agent) };
   if (answerableOnBoard) ctx.answerableById.set(id, built);
   return built;
 }
@@ -272,7 +288,8 @@ export async function collectObservedQuestions(
   const answerableById = new Map<QuestionId, PendingQuestion>();
   const extractionUnavailableIds = new Set<QuestionId>();
   const screenCards = new Map<QuestionId, ScreenAskCardSource>();
-  const ctx: BuildObservedContext = { collect: params, readOnlyIds, answerableById, extractionUnavailableIds, screenCards };
+  const records = new Map<AgentId, RecordedCalls>();
+  const ctx: BuildObservedContext = { collect: params, readOnlyIds, answerableById, extractionUnavailableIds, screenCards, records };
   let nextSeq = params.startingQuestionNumber;
 
   for (const project of params.boardService.listAgents({ kind: "owner" }).projects) {
@@ -297,5 +314,5 @@ export async function collectObservedQuestions(
     nextSeq += 1;
   }
 
-  return { items, readOnlyIds, answerableById, extractionUnavailableIds, screenCards };
+  return { items, readOnlyIds, answerableById, extractionUnavailableIds, screenCards, records };
 }

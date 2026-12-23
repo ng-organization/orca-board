@@ -94,6 +94,8 @@ function applySubmitFailure(
     ...(outcome.detail !== null ? { errorDetail: outcome.detail } : {}),
     ...(outcome.mismatchReason !== null ? { mismatchReason: outcome.mismatchReason } : {}),
   });
+  // The old card stays until the new list replaces it, so the message box does not flash up in between.
+  if (outcome.code === "QUESTION_CHANGED") triggerRefresh();
 }
 
 function applySubmitSuccess(params: {

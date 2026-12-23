@@ -209,6 +209,7 @@ const DIRECT_DOMAIN_ERROR_ENTRIES = [
   ["MACHINE_NOT_FOUND", "conversation.error_not_found"],
   ["QUESTION_NOT_FOUND", "questions.feedback_withdrawn"],
   ["QUESTION_ALREADY_RESOLVED", "questions.feedback_already_answered"],
+  ["QUESTION_CHANGED", "errors.message.question_changed"],
   ["QUESTION_NOT_ANSWERABLE_ON_BOARD", "questions.error_not_answerable"],
   ["OBSERVED_FREE_TEXT_NOT_ALLOWED", "questions.error_observed_free_text"],
   ["BOARD_DEVICE_CREDENTIAL_REQUIRED", "questions.error_board_device_required"],

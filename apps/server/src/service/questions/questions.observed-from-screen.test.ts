@@ -167,13 +167,49 @@ it("第 1 条：旧版 Claude 的画面多两行「Type something.」「Chat abo
   expect(ask.terminal.taken()).toEqual([{ stop: 2, ticked: [] }]);
 });
 
-it("第 1 条：记录里有卡时照旧按记录来，题目、选项和说明都用记录里的原文", async () => {
-  const recorded = { question: TARGET.question, header: "目标分支", multiSelect: false, options: TARGET.labels.map((label) => ({ label, description: `记录里的说明：${label}` })) };
+/** 记录里的同一道题，每个选项下面的说明由 `describeAs` 定；`TARGET` 屏幕上的说明见 claude-screens/single.txt。 */
+const recordedTarget = (describeAs: (label: string, at: number) => string) => ({
+  question: TARGET.question, header: "目标分支", multiSelect: false, options: TARGET.labels.map((label, at) => ({ label, description: describeAs(label, at) })),
+});
+const SHOWN_DESCRIPTIONS = claudeScreen("single").split("\n").flatMap((line) => /^ {7}(\S.*)$/u.exec(line)?.[1] ?? []);
+
+it("第 1 条：记录里有卡时照旧按记录来，题目、选项和说明都用记录里的原文；屏幕上的说明跟它不一样，点了一个键都不按", async () => {
+  const recorded = recordedTarget((label) => `记录里的说明：${label}`);
   const ask = observe({ screens: [claudeScreen("single"), claudeScreen("single-answered")], statusText: askStatusText(TARGET), recordedInput: { questions: [recorded] } });
   const card = await listAnswerable(ask, TARGET);
   expect(card.askUser?.items[0]).toMatchObject({ question: recorded.question, header: recorded.header, options: recorded.options });
+  expect(await clickOptions(ask, card, [1])).toMatchObject({ ok: false });
+  expect(ask.terminal.keys()).toEqual([]);
+  expect(ask.terminal.taken()).toEqual([]);
+});
+
+it("第 1 条：记录里有卡、说明跟屏幕上一样，点了按中点的那一项", async () => {
+  const recorded = recordedTarget((...[, at]) => SHOWN_DESCRIPTIONS[at] ?? "");
+  const ask = observe({ screens: [claudeScreen("single"), claudeScreen("single-answered")], statusText: askStatusText(TARGET), recordedInput: { questions: [recorded] } });
+  const card = await listAnswerable(ask, TARGET);
   expect(await clickOptions(ask, card, [1])).toMatchObject({ ok: true });
   expect(ask.terminal.taken()).toEqual([{ stop: 1, ticked: [] }]);
+});
+
+const MARKED: AskTruth = { question: "哪一项排第一？", labels: ["入口文件", "旧日志", "并进去", "构建结果"] };
+/** Claude 2.1.357 写进记录的原文；同一张卡的画面在 claude-screens/single-marked-descriptions.txt。 */
+const MARKED_DESCRIPTIONS = ["重写 `__init__.py` 这一份", "删 `*.log,*.tmp` 两类", "**立刻**并，*夜里*再发版", "删 build/* 这些"];
+
+it.each([
+  { from: "记录", recorded: true },
+  { from: "屏幕", recorded: false },
+])("说明里带反引号和星号，真画面照原文画、记号都在：卡从$from认出来，说明一字不差，点哪项按中哪项", async ({ recorded }) => {
+  const options = MARKED.labels.map((label, at) => ({ label, description: MARKED_DESCRIPTIONS[at] ?? "" }));
+  const recordedInput = { questions: [{ question: MARKED.question, header: "排顺序", multiSelect: false, options }] };
+  for (const pick of options.keys()) {
+    const ask = observe({
+      screens: [claudeScreen("single-marked-descriptions"), claudeScreen("single-answered")], statusText: askStatusText(MARKED), ...(recorded ? { recordedInput } : {}),
+    });
+    const card = await listAnswerable(ask, MARKED);
+    expect(card.askUser?.items[0]?.options.map((option) => option.description)).toEqual(MARKED_DESCRIPTIONS);
+    expect(await clickOptions(ask, card, [pick])).toMatchObject({ ok: true });
+    expect(ask.terminal.taken()).toEqual([{ stop: pick, ticked: [] }]);
+  }
 });
 
 const MAYBE_CLICKABLE: readonly ClickCase[] = [
