@@ -93,7 +93,7 @@ export async function startFirstLead(rig: SettingsRig): Promise<LeadRun> {
   return lead;
 }
 
-export interface StagedFile {
+interface StagedFile {
   /** 在投放目录里的位置。 */
   readonly path: string;
   /** 启动命令里指向它（或它上层目录）的参数，连同前面的参数名。 */
