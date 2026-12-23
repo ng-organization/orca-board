@@ -6,7 +6,7 @@
 //   uname → Darwin / Linux；printenv HOME → 家目录；ioreg → 锁屏时带 CGSSessionScreenIsLocked；
 //   test <flag> <路径> → Gemini.app、技能文件、~/.local/bin/agent-desktop 照设备状态；which agent-desktop → 装了才有；
 //   agent-desktop status → 旧父进程继承来的授权，恒为已授权，专门制造假阳性。
-// 新开终端里的 agent-desktop status 按 herdrCoreAx 回 JSON。
+// 新开终端里的 agent-desktop status 按 herdrCoreAx 回 JSON；没装时退出码 127、屏幕是「command not found」。
 // git clone / npm install 记成副作用，并当作装上了对应依赖。
 import type { HerdrReadResult, HerdrExecResult, HerdrRunParams, HerdrTerminal, RemoteExecParams } from "../adapters/herdr-types.ts";
 import type { HerdrWaitParams, HerdrWaitResult } from "../adapters/herdr-cross-machine-types.ts";
@@ -86,7 +86,7 @@ class FakeMacClient {
   }
 
   waitTerminal(params: HerdrWaitParams): Promise<HerdrWaitResult> {
-    return Promise.resolve({ terminal: params.terminal, ended: true, reason: "exited", exit_code: 0, ...this.#fleet.options.wait });
+    return Promise.resolve({ terminal: params.terminal, ended: true, reason: "exited", exit_code: this.#fleet.installedOn(params.terminal) ? 0 : 127, ...this.#fleet.options.wait });
   }
 
   readTerminalScreen(params: { readonly terminal: string }): Promise<HerdrReadResult> {
@@ -134,7 +134,12 @@ export class FakeMacFleet {
     return reply ?? {};
   }
 
+  installedOn(terminal: string): boolean {
+    return this.#device(this.#terminals.get(terminal) ?? "").agentDesktop;
+  }
+
   screenOf(terminal: string): string {
+    if (!this.installedOn(terminal)) return "zsh: command not found: agent-desktop\n";
     return this.options.screen ?? axJson(this.#device(this.#terminals.get(terminal) ?? "").herdrCoreAx);
   }
 

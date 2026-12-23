@@ -48,6 +48,12 @@ it("项目名额还在排队时，不去占设备名额", async () => {
   expect(log).toEqual([`acquire ${PROJECT_SCOPE}`]);
 });
 
+it("项目名额占上了、设备名额要排队：整体算排队", async () => {
+  const { log, port } = fakeSlots({ queued: RESOURCE_SCOPE });
+  expect(await acquireGeminiAppSlots(port, INPUT)).toEqual({ status: "queued" });
+  expect(log).toEqual([`acquire ${PROJECT_SCOPE}`, `acquire ${RESOURCE_SCOPE}`]);
+});
+
 it("占设备名额出错：退掉已占的项目名额，抛出原错误", async () => {
   const { log, port } = fakeSlots({ failing: [`acquire ${RESOURCE_SCOPE}`] });
   await expect(acquireGeminiAppSlots(port, INPUT)).rejects.toThrow(`acquire ${RESOURCE_SCOPE} failed`);

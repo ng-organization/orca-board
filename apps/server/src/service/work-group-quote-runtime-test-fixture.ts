@@ -51,8 +51,8 @@ function createIdleBoardService(): BoardService {
   };
 }
 
-/** 远端 r1 上跑着一个带 group / orca.role 标签的活成员终端，心跳会把 r1 当成要同步的远端机器。 */
-function createHerdrClient(fleet: FakeFleet): HerdrClientPort {
+/** members 里每一项覆盖缺省的成员终端。缺省：远端 r1 上跑着一个带 group / orca.role 标签的活成员终端，心跳会把 r1 当成要同步的远端机器。 */
+function createHerdrClient(fleet: FakeFleet, members: readonly Partial<HerdrTerminal>[]): HerdrClientPort {
   const member: HerdrTerminal = {
     address: `${REMOTE}/w1`,
     parent: null,
@@ -67,7 +67,7 @@ function createHerdrClient(fleet: FakeFleet): HerdrClientPort {
   };
   return {
     start: () => Promise.resolve(),
-    listTerminals: async () => ({ terminals: [member], hidden_finished: 0, machines: [...(await fleet.client.listMachines())] }),
+    listTerminals: async () => ({ terminals: members.map((patch) => ({ ...member, ...patch })), hidden_finished: 0, machines: [...(await fleet.client.listMachines())] }),
     listMachines: () => fleet.client.listMachines(),
     execOnMachine: (params) => fleet.client.execOnMachine(params),
     readFile: (params) => fleet.client.readFile(params),
@@ -107,7 +107,7 @@ export interface QuoteRuntimeHarness {
   readonly svc: WorkGroupQuoteSync;
 }
 
-export function createQuoteRuntimeHarness(): QuoteRuntimeHarness {
+export function createQuoteRuntimeHarness(members: readonly Partial<HerdrTerminal>[] = [{}]): QuoteRuntimeHarness {
   const root = mkdtempSync(join(tmpdir(), "orca-quote-runtime-"));
   cleanups.push(() => {
     rmSync(root, { recursive: true, force: true });
@@ -125,7 +125,7 @@ export function createQuoteRuntimeHarness(): QuoteRuntimeHarness {
   });
   const clock = { now: 1_766_300_000_000 };
   const svc = createRuntimeWorkGroupQuoteSync({
-    herdrClient: createHerdrClient(fleet),
+    herdrClient: createHerdrClient(fleet, members),
     herdrDispatch: fleet.dispatch,
     boardService: createIdleBoardService(),
     store,
