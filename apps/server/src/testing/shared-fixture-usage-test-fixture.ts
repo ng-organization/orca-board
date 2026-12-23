@@ -305,7 +305,7 @@ function scanFile({ file, src }: SourceFile): readonly SharedFixtureProblem[] {
   return rules.flatMap((rule) => [...new Set(RULES[rule].linesIn(src, nodes, body))].map((line) => ({ file, line, rule, message: RULES[rule].message })));
 }
 
-/** 写了处数的例外，那个文件里这条规矩多出一处就整条作废，全部照报。 */
+/** 例外写了 lines 的，数的是报出来的行（打包和帧编解码按引入那行算，不按调用次数）；超过就整条作废，全部照报。 */
 export function scanSharedFixtureUsage(sources: readonly SourceFile[], exemptions: readonly SharedFixtureExemption[]): readonly SharedFixtureProblem[] {
   const problems = sources.flatMap(scanFile);
   const keyOf = (item: SharedFixtureProblem | SharedFixtureExemption): string => `${item.file} ${item.rule}`;
