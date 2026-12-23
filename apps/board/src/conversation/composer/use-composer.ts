@@ -13,7 +13,7 @@ import {
   isRetryableSendError,
   type PendingRetryMessageInput,
 } from "../delivery/outbound-send-retry.ts";
-import { ComposerDraftStore, withComposerError } from "./composer-draft-store.ts";
+import { ComposerDraftStore, withComposerError } from "../delivery/composer-draft-store.ts";
 import { formatQuotedMessage, type ComposerQuote } from "./composer-quote-format.ts";
 import type { ComposerImageItem } from "./image-attachments.ts";
 import { useImageUploadQueue } from "../attachments/use-image-upload-queue.ts";

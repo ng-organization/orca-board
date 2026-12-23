@@ -4,9 +4,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement, t
 import type { ComposerQuote } from "../conversation/composer/composer-quote-format.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { DockFallbackScreenPre, DockManualTerminalNotice, DockPanelShell, DockSecondaryTerminalButton } from "./ApprovalDockPanel.tsx";
-import { AskDraftStore, askDraftKey } from "./ask-draft-store.ts";
 import {
-  EMPTY_ASK_DRAFT, buildAskUserSubmitPayload, countUnansweredAskItems,
+  AskDraftStore, EMPTY_ASK_DRAFT, askDraftKey, buildAskUserSubmitPayload, countUnansweredAskItems,
   isAskDraftAnswered, toggleAskOptionInDraft, updateAskFreeTextInDraft, type AskItemDraft,
 } from "./ask-user-draft.ts";
 

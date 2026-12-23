@@ -8,7 +8,7 @@ import {
   appendComposerQuote, removeComposerQuoteAt, removeSentComposerQuotes, updateQuoteListForKey,
   type ComposerQuote, type QuoteDraftsController,
 } from "./conversation/composer/composer-quote-format.ts";
-import { useUnsentDrafts } from "./conversation/composer/unsent-drafts.ts";
+import { useUnsentDrafts } from "./conversation/delivery/unsent-drafts.ts";
 import {
   createConversationPageCache, type ConversationPageCache,
 } from "./conversation/session/conversation-page-cache.ts";
