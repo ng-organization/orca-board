@@ -17,10 +17,11 @@ export interface ConversationExcludeSubject {
 }
 
 /**
- * Names the current meaning of `cwd` rules inside the digest. Bump it whenever that meaning
- * changes: caches judged under the old one then see a different digest and judge again.
+ * Names the current meaning of `cwd` rules in the marks below. Bump it whenever that meaning
+ * changes: rows judged under another one then carry a different mark and are judged again.
  */
 const CWD_RULE_VERSION = "cwd-boundary-1";
+const READ_HASH_BYTES = 32;
 
 const EMPTY_LIST_DIGEST_HEX = computeExcludeDigest([], []);
 
@@ -28,13 +29,10 @@ function computeExcludeDigest(
   sessions: readonly string[],
   cwdPrefixes: readonly string[],
 ): string {
-  // Lists without `cwd` rules exclude the same conversations as ever: their digest stays put.
-  const parts =
-    cwdPrefixes.length === 0
-      ? [sessions, cwdPrefixes]
-      : [sessions, cwdPrefixes, CWD_RULE_VERSION];
+  // Older builds share the cache and store the same digest. A digest that differs between
+  // builds would make each of them rewrite every row the other one just wrote.
   return createHash("sha256")
-    .update(JSON.stringify(parts), "utf8")
+    .update(JSON.stringify([sessions, cwdPrefixes]), "utf8")
     .digest("hex");
 }
 
@@ -160,4 +158,41 @@ export function matchesExcludeList(
     return list.cwdPrefixes.some((rule) => isRuleDirectoryOrBelow(rule, cwd));
   }
   return false;
+}
+
+/**
+ * The `head_hash` a row should carry once its verdict follows `list` as read today; equal to
+ * the stored one when nothing is left to judge. Older builds never look at the marks:
+ * - excluded rows hold only the mark, because earlier `cwd` rules excluded too much;
+ * - included rows append it to the read hash, and only for rules with a trailing slash, the one
+ *   form that excluded too little.
+ * The mark names the list as well: an older build that switches a row to another list updates
+ * the row's digest but leaves its `head_hash`, and such a row must be judged again.
+ */
+export function markJudgedHeadHash(
+  list: OwnerQuoteExcludeList,
+  row: { readonly excluded: number; readonly headHash: Buffer },
+): Buffer {
+  const isExcluded = row.excluded !== 0;
+  const ruleChangeMatters = isExcluded
+    ? list.cwdPrefixes.length > 0
+    : list.cwdPrefixes.some((rule) => rule.length > 1 && rule.endsWith("/"));
+  if (!ruleChangeMatters) return row.headHash;
+  const mark = Buffer.concat([Buffer.from(CWD_RULE_VERSION), Buffer.from(list.digestHex, "hex")]);
+  return isExcluded ? mark : Buffer.concat([readHashOfHeadHash(row.headHash), mark]);
+}
+
+/** Whether the row's stored verdict follows `list` as read today, so nothing is left to judge. */
+export function isJudgedByList(
+  list: OwnerQuoteExcludeList,
+  row: { readonly excluded: number; readonly headHash: Buffer; readonly excludeHashHex: string },
+): boolean {
+  return (
+    row.excludeHashHex === list.digestHex && markJudgedHeadHash(list, row).equals(row.headHash)
+  );
+}
+
+/** The read hash of an included row, without the mark that may follow it. */
+export function readHashOfHeadHash(headHash: Buffer): Buffer {
+  return headHash.subarray(0, READ_HASH_BYTES);
 }

@@ -6,7 +6,7 @@ import {
   type ShingleHashSeed,
 } from "../shared/shingle-hash.ts";
 import type { DiscoveredFileWithStat } from "./conversation-discovery.ts";
-import type { OwnerQuoteExcludeList } from "./exclude-list.ts";
+import { isJudgedByList, markJudgedHeadHash, type OwnerQuoteExcludeList } from "./exclude-list.ts";
 import type { StoredFileRow } from "./quote-cache-schema.ts";
 import type { QuoteCacheStore } from "./quote-cache-store.ts";
 import {
@@ -24,6 +24,7 @@ export type PreparedFileAction =
       readonly kind: "touch_meta";
       readonly item: DiscoveredFileWithStat;
       readonly baseCached: StoredFileRow;
+      readonly headHash: Buffer;
       readonly excludeHash: Buffer;
     }
   | {
@@ -31,6 +32,7 @@ export type PreparedFileAction =
       readonly item: DiscoveredFileWithStat;
       readonly baseCached: StoredFileRow | undefined;
       readonly st: TranscriptStatSnapshot;
+      readonly headHash: Buffer;
       readonly excludeHash: Buffer;
     }
   | {
@@ -39,7 +41,7 @@ export type PreparedFileAction =
       readonly baseCached: StoredFileRow | undefined;
       readonly st: TranscriptStatSnapshot;
       readonly offset: number;
-      readonly readHash: Buffer;
+      readonly headHash: Buffer;
       readonly roleState: number;
       readonly reindex: boolean;
       readonly docs: readonly PreparedDoc[];
@@ -95,8 +97,7 @@ function classifyCachedOffLock(
   excludeList: OwnerQuoteExcludeList,
 ): OffLockDisposition {
   const unchanged = isTranscriptUnchanged(cached, item.formatCode, item.st);
-  const excludeChanged = cached.excludeHashHex !== excludeList.digestHex;
-  if (!excludeChanged) {
+  if (isJudgedByList(excludeList, cached)) {
     if (!unchanged) return { kind: "read_disk", forceReindex: false };
     return cached.rootHashHex !== item.rootHashHex
       ? { kind: "touch_meta" }
@@ -117,11 +118,27 @@ function buildExcludedOutcome(
   item: DiscoveredFileWithStat,
   baseCached: StoredFileRow | undefined,
   st: TranscriptStatSnapshot,
+  excludeList: OwnerQuoteExcludeList,
   excludeHash: Buffer,
 ): PreparedFileOutcome {
+  const headHash = markJudgedHeadHash(excludeList, { excluded: 1, headHash: EMPTY_HEAD_HASH });
   return {
     counted: true,
-    action: { kind: "mark_excluded", item, baseCached, st, excludeHash },
+    action: { kind: "mark_excluded", item, baseCached, st, headHash, excludeHash },
+    postingCount: 0,
+  };
+}
+
+function buildTouchOutcome(
+  item: DiscoveredFileWithStat,
+  baseCached: StoredFileRow,
+  excludeList: OwnerQuoteExcludeList,
+  excludeHash: Buffer,
+): PreparedFileOutcome {
+  const headHash = markJudgedHeadHash(excludeList, baseCached);
+  return {
+    counted: true,
+    action: { kind: "touch_meta", item, baseCached, headHash, excludeHash },
     postingCount: 0,
   };
 }
@@ -133,12 +150,10 @@ function buildTouchOrSkipOutcome(
   excludeHash: Buffer,
 ): PreparedFileOutcome {
   const needsTouch =
-    cached.rootHashHex !== item.rootHashHex || cached.excludeHashHex !== excludeList.digestHex;
-  return {
-    counted: true,
-    action: needsTouch ? { kind: "touch_meta", item, baseCached: cached, excludeHash } : null,
-    postingCount: 0,
-  };
+    cached.rootHashHex !== item.rootHashHex || !isJudgedByList(excludeList, cached);
+  return needsTouch
+    ? buildTouchOutcome(item, cached, excludeList, excludeHash)
+    : { counted: true, action: null, postingCount: 0 };
 }
 
 function resolveCachedFastPath(params: {
@@ -155,7 +170,7 @@ function resolveCachedFastPath(params: {
       isTranscriptUnchanged(cached, item.formatCode, item.st);
     const outcome = sameExcluded
       ? buildTouchOrSkipOutcome(item, cached, excludeList, excludeHash)
-      : buildExcludedOutcome(item, cached, item.st, excludeHash);
+      : buildExcludedOutcome(item, cached, item.st, excludeList, excludeHash);
     return { outcome, forceReindex: false };
   }
   if (cached === undefined) return { outcome: null, forceReindex: false };
@@ -164,11 +179,11 @@ function resolveCachedFastPath(params: {
     return { outcome: { counted: disp.counted, action: null, postingCount: 0 }, forceReindex: false };
   }
   if (disp.kind === "touch_meta") {
-    const action: PreparedFileAction = { kind: "touch_meta", item, baseCached: cached, excludeHash };
-    return { outcome: { counted: true, action, postingCount: 0 }, forceReindex: false };
+    return { outcome: buildTouchOutcome(item, cached, excludeList, excludeHash), forceReindex: false };
   }
   if (disp.kind === "excluded") {
-    return { outcome: buildExcludedOutcome(item, cached, disp.st, excludeHash), forceReindex: false };
+    const outcome = buildExcludedOutcome(item, cached, disp.st, excludeList, excludeHash);
+    return { outcome, forceReindex: false };
   }
   return { outcome: null, forceReindex: disp.forceReindex };
 }
@@ -200,7 +215,9 @@ export function prepareSingleFileOffLock(params: {
       ? buildTouchOrSkipOutcome(item, cached, excludeList, excludeHash)
       : { counted: true, action: null, postingCount: 0 };
   }
-  if (update.kind === "excluded") return buildExcludedOutcome(item, cached, update.st, excludeHash);
+  if (update.kind === "excluded") {
+    return buildExcludedOutcome(item, cached, update.st, excludeList, excludeHash);
+  }
 
   const prepared =
     update.roleState === ROLE_STATE_MARKED
@@ -215,7 +232,7 @@ export function prepareSingleFileOffLock(params: {
       baseCached: cached,
       st: update.st,
       offset: update.offset,
-      readHash: update.readHash,
+      headHash: markJudgedHeadHash(excludeList, { excluded: 0, headHash: update.readHash }),
       roleState: update.roleState,
       reindex: update.reindex,
       docs: prepared.docs,
@@ -231,42 +248,24 @@ function upsertActionAndCollectPostingsLocked(
   pendingPostings: PostingInsertRow[],
 ): number {
   if (action.kind === "touch_meta") {
-    store.touchFileMeta(action.baseCached.fileId, action.item.rootHash, action.excludeHash);
+    const { item, baseCached, headHash, excludeHash } = action;
+    if (headHash.equals(baseCached.headHash)) {
+      store.touchFileMeta(baseCached.fileId, item.rootHash, excludeHash);
+    } else {
+      const { pathHash, rootHash } = item;
+      store.upsertFile({ ...baseCached, pathHash, rootHash, excludeHash, headHash });
+    }
     return 0;
   }
+  const { item, st, headHash, excludeHash } = action;
+  const { pathHash, rootHash, formatCode: format } = item;
+  const row = { ...st, pathHash, rootHash, excludeHash, format, headHash };
   if (action.kind === "mark_excluded") {
-    store.upsertFile({
-      pathHash: action.item.pathHash,
-      rootHash: action.item.rootHash,
-      excludeHash: action.excludeHash,
-      format: action.item.formatCode,
-      dev: action.st.dev,
-      ino: action.st.ino,
-      size: action.st.size,
-      mtimeNs: action.st.mtimeNs,
-      offset: 0,
-      headLen: 0,
-      headHash: EMPTY_HEAD_HASH,
-      roleState: 0,
-      excluded: 1,
-    });
+    store.upsertFile({ ...row, offset: 0, headLen: 0, roleState: 0, excluded: 1 });
     return 0;
   }
-  const fileId = store.upsertFile({
-    pathHash: action.item.pathHash,
-    rootHash: action.item.rootHash,
-    excludeHash: action.excludeHash,
-    format: action.item.formatCode,
-    dev: action.st.dev,
-    ino: action.st.ino,
-    size: action.st.size,
-    mtimeNs: action.st.mtimeNs,
-    offset: action.offset,
-    headLen: action.offset,
-    headHash: action.readHash,
-    roleState: action.roleState,
-    excluded: 0,
-  });
+  const { offset, roleState } = action;
+  const fileId = store.upsertFile({ ...row, offset, headLen: offset, roleState, excluded: 0 });
   if (action.roleState !== ROLE_STATE_MARKED) {
     if (!action.reindex) {
       store.refreshFallbackDocTimestamps(fileId, Number(action.st.mtimeNs / 1_000_000n));

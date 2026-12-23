@@ -3,6 +3,7 @@ import { fstatSync, readSync } from "node:fs";
 import type { OwnerQuoteConversationFormat } from "../leak-guard/owner-quote-conversation.ts";
 import {
   emptyOwnerQuoteExcludeList,
+  readHashOfHeadHash,
   type OwnerQuoteExcludeList,
 } from "./exclude-list.ts";
 import {
@@ -134,7 +135,8 @@ function tryReadIncrementalFromFd(params: {
   // `st` was taken before this check. A rewrite from here on leaves the row with an outdated
   // stat and the hash of what was parsed, so the next update sees the mismatch and reads it all.
   const prefixHash = hashFilePrefix(fd, cached.offset);
-  if (prefixHash === null || !prefixHash.copy().digest().equals(cached.headHash)) return null;
+  const storedHash = readHashOfHeadHash(cached.headHash);
+  if (prefixHash === null || !prefixHash.copy().digest().equals(storedHash)) return null;
   // Incremental appends never re-judge exclude-list membership from appended cwd/sessionId;
   // those are determined strictly from the beginning of the conversation file.
   const scan = scanTranscriptFileRange({
