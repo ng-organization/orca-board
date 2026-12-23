@@ -68,6 +68,10 @@ const BUNDLE_BAD: Samples = {
   动态导入解构改名: ['const { build: pack } = await import("vite");', "await pack({});"],
   require: ['const pack = require("vite").build;', "await pack({});"],
   转手导出: ['export { build as pack } from "vite";'],
+  整包转手导出: ['export * from "vite";'],
+  动态导入后在then里解构: ['await import("vite").then(({ build: pack }) => pack({}));'],
+  动态导入后在then里取: ['await import("vite").then((vite) => vite.build({}));'],
+  模块名写成转义: ['import { build } from "v\\x69te";', "await build({});"],
 };
 const BUNDLE_OK: Samples = {
   非打包导入: ['import { parseSync, transformWithOxc } from "vite";', 'parseSync("a.ts", ""); await transformWithOxc("", "a.ts");'],
@@ -93,6 +97,21 @@ const BROWSER_BAD: Samples = {
   改名取共享浏览器再关: [`import { getSharedBoardBrowser as grab } ${FROM_FIXTURE}`, "let b = null;", "b = await grab();", "await b.close();"],
   不存变量直接关: [`import { getSharedBoardBrowser } ${FROM_FIXTURE}`, "await (await getSharedBoardBrowser()).close();"],
   从上下文绕回去关: ["await page.context().browser()?.close();", "await context.browser()!.close();"],
+  从本地文件引入再起: ['import { chromium } from "./browser-engines.ts";', "const b = await chromium.launch({});"],
+  从本地文件改名引入再起: ['import { chromium as engine } from "./browser-engines.ts";', "const b = await engine.launch({});"],
+  从传进来的整包里取: ["export const boot = (pw: Engines) => pw.chromium.launch({});"],
+  从传进来的整包里解构改名: ["export const boot = (pw: Engines) => { const { firefox: engine } = pw; return engine.launch({}); };"],
+  存成别名再起: ['import { webkit } from "./browser-engines.ts";', "const engine = webkit;", "await engine.launch({});"],
+  转手导出浏览器: ['export { chromium } from "playwright-core";'],
+  改名转手导出: ['export { chromium as engine } from "playwright-core";'],
+  先引入再导出: [LAUNCH, "export { chromium as engine };"],
+  存成常量导出: [LAUNCH, "export const engine = chromium;"],
+  整包转手导出: ['export * from "playwright-core";'],
+  动态导入后在then里起: ['await import("playwright-core").then(({ chromium: engine }) => engine.launch({}));'],
+  换行后才取共享浏览器: [`import { getSharedBoardBrowser } ${FROM_FIXTURE}`, "const b =", "  await getSharedBoardBrowser();", "await b.close();"],
+  带类型的变量存共享浏览器: [`import { getSharedBoardBrowser } ${FROM_FIXTURE}`, "const b: Browser = (await getSharedBoardBrowser());", "await b?.close();"],
+  方括号关掉: ['export async function stop(browser: Browser) { await browser["close"](); }'],
+  动态导入时改名取共享浏览器再关: ['const { getSharedBoardBrowser: grab } = await import("./board-browser-test-fixture.ts");', "const b = await grab();", "await b.close();"],
 };
 const BROWSER_OK: Samples = {
   用共享夹具只关自己开的上下文: [
@@ -130,6 +149,14 @@ const HC_BAD: Samples = {
   "hc-relay 中继": [`const script = \`${NODE}`, ...RELAY_BODY, "`;", writeHc("hc-relay")],
   "hc-pipe 用加号拼": [`const script = "${NODE}\\n" +`, "  'const socket = require(\"node:net\").connect(' + String(port) + ', \"127.0.0.1\");' +", "  'process.stdin.pipe(socket); socket.pipe(process.stdout);';", writeHc("hc-pipe")],
   借静态假hc的生成器: ['import { buildStaticFakeHcConnectSource as makeHc } from "./adapters/herdr-hello-test-fixture.ts";', "const script = makeHc({ terminals: [] });", writeHc()],
+  插值拼上正文常量: ["const BODY = `", ...RELAY_BODY, "`;", `const script = \`${NODE}\n\${BODY}\`;`, writeHc("hc-relay")],
+  加号拼上正文常量: ["const BODY = `", ...RELAY_BODY, "`;", `const script = "${NODE}\\n" + BODY;`, writeHc("hc-relay")],
+  开头写成常量再插值: [`const HEAD = "${NODE}";`, "const script = `${HEAD}", ...RELAY_BODY, "`;", writeHc("hc-relay")],
+  开头和正文都是常量用加号拼: [`const HEAD = "${NODE}\\n";`, "const BODY = String.raw`", ...RELAY_BODY, "`;", "const script = HEAD + BODY;", writeHc("hc-relay")],
+  正文是逐行常量再插值: ["const BODY = [", ...RPC_LINES, '].join("\\n");', `const script = \`${NODE}\n\${BODY}\`;`, writeHc()],
+  加号后面接逐行数组: [`const script = "${NODE}\\n" + [`, ...RPC_LINES, '].join("\\n");', writeHc()],
+  常量跟别处同名: ['const other = (): string => { const BODY = "console.log(1)"; return BODY; };', "const BODY = `", ...RELAY_BODY, "`;", 'const third = (): string => { const BODY = "console.log(3)"; return BODY; };', `const script = "${NODE}\\n" + BODY;`, writeHc("hc-relay")],
+  方法名紧跟在转义换行后面: [`const script = "${NODE}\\nterminal.list\\n";`, writeHc()],
 };
 const HC_OK: Samples = {
   "假 tailscale 脚本，同一文件用共享假内核": [
@@ -139,6 +166,7 @@ const HC_OK: Samples = {
     'const core = await startFakeHerdrServer({ handlers: { "terminal.list": () => ({ terminals: [] }) } });', "use(core.hcBin);",
   ],
   "假 gh 脚本": ["const gh = [", "  `#!${process.execPath}`,", '  "process.stdout.write(JSON.stringify({ total_count: 0, workflow_runs: [] }));",', '].join("\\n");', 'writeFileSync(join(dir, "gh"), gh, { mode: 0o755 });'],
+  "假 gh 脚本，插值拼上正文常量": ["const BODY = 'process.stdout.write(JSON.stringify({ total_count: 0 }));';", `const gh = \`${NODE}\n\${BODY}\`;`, 'writeFileSync(join(dir, "gh"), gh, { mode: 0o755 });'],
   共享夹具写的中继: ['import { writeFakeHcRelay } from "./testing/fake-herdr-server.ts";', 'const relay = writeFakeHcRelay(port, dir, "hc-relay");', "use(relay.bin);"],
   注释里提到: [`// 以前这里内联 ${NODE} 的假 hc，应答 "terminal.list"，jsonrpc: "2.0"`, "export const x = 1;"],
   只断言脚本开头: [`expect(source.startsWith("${NODE}\\n")).toBe(true);`],
