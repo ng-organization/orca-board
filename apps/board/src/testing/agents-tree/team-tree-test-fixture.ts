@@ -45,6 +45,8 @@ export interface TermSpec {
   readonly group: string | null;
   readonly status?: AgentStatus;
   readonly pinnedAt?: string;
+  /** 哪种 AI 程序，不写就是 claude_code。 */
+  readonly provider?: "claude_code" | "agy" | "codex";
 }
 
 // S 用 m1:t1：假后台只给 m1:t1 回带内容的对话（"All done!"）。
@@ -66,6 +68,7 @@ export function spec(
     parent: fields.parent ?? null, role: fields.role ?? null, group: fields.group ?? null,
     ...(fields.status !== undefined ? { status: fields.status } : {}),
     ...(fields.pinnedAt !== undefined ? { pinnedAt: fields.pinnedAt } : {}),
+    ...(fields.provider !== undefined ? { provider: fields.provider } : {}),
   };
 }
 
@@ -107,7 +110,7 @@ function agentJson(s: TermSpec) {
   const status = s.status ?? "idle";
   return {
     id: s.id, terminalId: s.id, machineCode: "m1", machineLabel: null, projectId: s.projectId,
-    name: s.name, provider: "claude_code", status, waitingKind: status === "waiting" ? "answer" : null,
+    name: s.name, provider: s.provider ?? "claude_code", status, waitingKind: status === "waiting" ? "answer" : null,
     statusSince: "2026-12-10T10:00:00.000Z", activity: "Ready", turnSeq: 2, conversationSeq: 2,
     parentTerminalId: s.parent, roleLabel: s.role, groupLabel: s.group,
     ...(s.pinnedAt !== undefined ? { pinnedAt: s.pinnedAt } : {}),
@@ -123,7 +126,8 @@ function plainJson(s: TermSpec) {
   };
 }
 
-function teamSnapshot(specs: readonly TermSpec[]): Segment3BoardEvent {
+/** 这份团队的看板快照（看板订阅事件流时先收到的那一条）。 */
+export function teamSnapshot(specs: readonly TermSpec[]): Segment3BoardEvent {
   const projectIds = [...new Set(specs.map((s) => s.projectId))];
   return BoardEventSchema.parse({
     kind: "snapshot", reason: "initial", seq: 1, serverTime: SERVER_TIME,
@@ -168,10 +172,10 @@ export function sidebarSection(projectId: string): HTMLElement {
   return within(screen.getByTestId("sidebar-project-list")).getByTestId(`project-section-${projectId}`);
 }
 
-/** 读出某个项目在左栏里的层次，每行带层数和上级的行名。 */
-function readOutline(projectId: string, specs: readonly TermSpec[]): readonly OutlineRow[] {
+/** 读出一个项目块里的层次，每行带层数和上级的行名。 */
+function readOutline(section: HTMLElement, specs: readonly TermSpec[]): readonly OutlineRow[] {
   const names = new Map(specs.map((s) => [s.id, s.name]));
-  const raw = within(sidebarSection(projectId)).getAllByRole("treeitem")
+  const raw = within(section).getAllByRole("treeitem")
     .map((element) => ({ element, label: classifyRow(element, names), level: Number.parseInt(element.getAttribute("aria-level") ?? "", 10) }))
     .filter((r): r is { element: HTMLElement; label: string; level: number } => r.label !== null);
   const base = Math.min(...raw.map((r) => r.level));
@@ -191,18 +195,23 @@ export type Shape = Readonly<Record<string, readonly [layer: number, parent: str
  * 用法 `expect(...shapeOf(id, specs)).toEqual(期望)`：不多不少、同级先后不管。同一行名出现两次直接报错。
  */
 export function shapeOf(projectId: string, specs: readonly TermSpec[]): readonly [shape: Shape, message: string] {
-  const outline = readOutline(projectId, specs);
+  return shapeIn(screen.getByTestId("sidebar-project-list"), projectId, specs);
+}
+
+/** 跟 `shapeOf` 一样，读的是指定的那份项目列表（iPhone 首页和抽屉里的 `project-list`）。 */
+export function shapeIn(list: HTMLElement, projectId: string, specs: readonly TermSpec[]): readonly [shape: Shape, message: string] {
+  const outline = readOutline(within(list).getByTestId(`project-section-${projectId}`), specs);
   const listing = outline.map((r) => `${"  ".repeat(Math.max(0, r.layer - 1))}${r.label} (aria-level ${String(r.level)})`).join("\n");
   const shape: Record<string, readonly [number, string | null]> = {};
   for (const r of outline) {
     if (r.label in shape) throw new Error(`row ${r.label} appears twice in ${projectId}:\n${listing}`);
     shape[r.label] = [r.layer, r.parent];
   }
-  return [shape, `sidebar outline was:\n${listing}`];
+  return [shape, `${list.dataset["testid"] ?? "list"} outline was:\n${listing}`];
 }
 
 export function findRow(projectId: string, specs: readonly TermSpec[], label: string): HTMLElement {
-  const row = readOutline(projectId, specs).find((r) => r.label === label);
+  const row = readOutline(sidebarSection(projectId), specs).find((r) => r.label === label);
   if (row === undefined) throw new Error(`row ${label} not found in ${projectId}`);
   return row.element;
 }
@@ -231,6 +240,8 @@ interface TeamBoard {
   readonly props: BoardAppProps;
   /** 看板拉过哪些 AI 的对话（`/api/agents/<id>/conversation` 的 <id>，按先后）。 */
   readonly conversationRequests: readonly string[];
+  /** 看板开着时再推一条事件。 */
+  readonly pushEvent: (event: Segment3BoardEvent) => void;
 }
 
 /** 备好看板入参：订阅实时事件流时先收到这份团队快照；渲染由测试自己做。 */
@@ -256,7 +267,7 @@ export function teamBoardProps(specs: readonly TermSpec[], locale: Locale = "zh-
     initialLocale: locale, now: () => Date.parse(SERVER_TIME),
     locationHistory: { location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } },
   };
-  return { props, conversationRequests };
+  return { props, conversationRequests, pushEvent: (event) => { boardStream.push(event); } };
 }
 
 /**
