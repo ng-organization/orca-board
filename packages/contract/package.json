@@ -7,6 +7,13 @@
     ".": "./src/index.ts",
     "./session-quota-leaf": "./src/quota/session-quota-record.ts"
   },
+  "imports": {
+    "#contract-part-modules": {
+      "types": "./src/api-definition/part-modules.d.ts",
+      "module": "./src/api-definition/part-modules.bundled.ts",
+      "default": "./src/api-definition/part-modules.node.ts"
+    }
+  },
   "dependencies": {
     "@orpc/contract": "catalog:",
     "zod": "catalog:"

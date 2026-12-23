@@ -12,7 +12,7 @@ const PART_FILE_SUFFIX = ".part.ts";
 const EXCLUDED_DIR_NAMES: ReadonlySet<string> = new Set(["node_modules", "dist", "coverage", "testing"]);
 const TEST_OR_FIXTURE_FILE_NAME = /\.test\.|-test-fixture\.|\.(?:integration|e2e)-helper\./u;
 
-const requireModule = createRequire(import.meta.url);
+const requireModule = createRequire(join(import.meta.dirname, "part-modules.node.ts"));
 
 function findPartFiles(srcDir: string): readonly string[] {
   const featureDirs = readdirSync(srcDir, { withFileTypes: true })
