@@ -25,7 +25,20 @@ const ALLOWED_CALLER_GIT_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "diff.noprefix",
 ]);
 
+/**
+ * The commit-graph and multi-pack-index only cache what the objects say, git
+ * trusts them unverified, and the push itself may run without them. Checks must
+ * therefore read parents and objects from the packs, never from these caches.
+ */
+export const UNCACHED_HISTORY_CONFIG_ARGS: readonly string[] = [
+  "-c",
+  "core.commitGraph=false",
+  "-c",
+  "core.multiPackIndex=false",
+];
+
 const HARDENED_GIT_CONFIG_ARGS: readonly string[] = [
+  ...UNCACHED_HISTORY_CONFIG_ARGS,
   "-c",
   "core.hooksPath=/dev/null",
   "-c",
