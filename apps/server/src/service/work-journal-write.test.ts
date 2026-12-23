@@ -318,7 +318,7 @@ it("没写进去的由后台自己定时补上，不用谁来催；日志里搜�
 it("记了新的一笔，看板事件流多一条「哪个项目、哪张单变了」，不带说明原文；重复的不推", async () => {
   const rig = openRig();
   const { output, eventBus } = await openService(rig);
-  const stream = eventBus.subscribe(undefined, { getSnapshotProjects: () => [], getLiveActivities: () => new Map() });
+  const stream = eventBus.subscribe(undefined, { getSnapshotProjects: () => [], getLiveAgents: () => [] });
   await stream.next();
   const input = note({ note: "只有自己人看的原文" });
   await output("note", ROLE_A, input);
