@@ -77,7 +77,6 @@ export const InboxAskSchema = z.strictObject({
   issueNumber: IssueNumberSchema.nullable(),
   projectId: ProjectIdSchema.nullable(),
 });
-export type InboxAsk = z.infer<typeof InboxAskSchema>;
 
 export const InboxAnswerSchema = z.strictObject({
   at: IsoTimestampSchema,
@@ -90,4 +89,3 @@ export const InboxAnswerSchema = z.strictObject({
   via: z.enum(["sent", "received"]),
   deliveredTo: SlotHolderRefSchema.nullable(),
 });
-export type InboxAnswer = z.infer<typeof InboxAnswerSchema>;
