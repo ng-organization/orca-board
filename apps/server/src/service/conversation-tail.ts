@@ -11,7 +11,7 @@ import type { ConversationOutputStore } from "./conversation-output-store.ts";
 import { applyJsonlLinesToState, createBlockStreamState, shouldFallbackToTerminal, type BlockStreamState } from "./conversation-parser.ts";
 import { logUnrecognizedRecordOnce, type ParsedStreamSegment } from "./conversation-queue-state.ts";
 import { buildConversationTelemetry, serializeTelemetryKey, type ExplainedConversationTelemetry } from "./conversation-telemetry.ts";
-import { buildInitialReplayFrames, buildSessionSwitchedEvent, drainTailSubscriber, waitForPromiseOrAbort, type TailSubscriber } from "./conversation-tail-stream.ts";
+import { buildInitialReplayFrames, buildSegmentEvents, buildSessionSwitchedEvent, drainTailSubscriber, waitForPromiseOrAbort, type TailSubscriber } from "./conversation-tail-stream.ts";
 import { hasAgentReply, pageShowsMiss } from "./conversation-unknown-reason.ts";
 import type { DeliveryMatcher } from "./delivery-matcher.ts";
 
@@ -58,7 +58,12 @@ export class ActiveConversationTail {
   /** A page may be showing "not found" or an outdated conversation: keep looking until the session is found. */
   private lookingForSession = false;
   private lastLookupEndedMs = 0;
+  /** A reload the page is still owed. It waits for `caughtUp`: a long file arrives in several reads, and older content pushed after a reload would land below newer content. */
   private reloadPageWhenReady = false;
+  /** Whether this poll got to the end of the current session's file. */
+  private caughtUp = false;
+  /** An idle remote agent is normally polled once per nudge; a reload still owed keeps its poll going until a read fails. */
+  private keepReading = false;
 
   constructor(deps: ConversationTailDeps) {
     this.deps = deps; this.knownSessionIds = new Set(deps.snapshotKnownSessionIds());
@@ -89,29 +94,14 @@ export class ActiveConversationTail {
   }
 
   private emitReset(reason: ConversationResetReason, sessionId: ConversationSessionId | null): void {
+    if (this.caughtUp) this.reloadPageWhenReady = false;
     this.seq += 1;
     this.pushEvent({ kind: "conversation_reset", seq: this.seq, serverTime: this.deps.now().toISOString(), agentId: this.deps.agentId, reason, sessionId });
   }
 
   private emitParsedSegments(sessionId: ConversationSessionId, segments: readonly ParsedStreamSegment[]): void {
-    const nowIso = this.deps.now().toISOString();
-    for (const seg of segments) {
-      if (seg.queueSnapshot !== null) {
-        this.seq += 1;
-        this.pushEvent({ kind: "conversation_queue_updated", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, sessionId, queuedMessages: [...seg.queueSnapshot] });
-      }
-      if (seg.appended.length > 0) {
-        this.seq += 1;
-        this.pushEvent({ kind: "conversation_blocks_appended", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, sessionId, blocks: [...seg.appended] });
-      }
-      for (const block of seg.updated) {
-        this.seq += 1;
-        this.pushEvent({ kind: "conversation_block_updated", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, sessionId, block });
-      }
-      for (const hit of seg.matchedDeliveries) {
-        this.seq += 1;
-        this.pushEvent({ kind: "conversation_delivery_updated", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, messageId: hit.messageId, deliveryState: "read", matchedBlockId: hit.matchedBlockId });
-      }
+    for (const event of buildSegmentEvents({ firstSeq: this.seq + 1, nowIso: this.deps.now().toISOString(), agentId: this.deps.agentId, sessionId, segments })) {
+      this.seq = event.seq; this.pushEvent(event);
     }
   }
 
@@ -155,7 +145,7 @@ export class ActiveConversationTail {
     runtime: AgentRuntimeTarget, fileReader: FileSliceReaderPort, providerReader: ProviderConversationReader,
     previous: ConversationSessionId, next: LocatedSession, wasKnown: boolean,
   ): Promise<void> {
-    this.cursor = null; this.cursorInitialized = false; this.state = createBlockStreamState(); this.lastEmittedTelemetryKey = null; this.inFallback = false;
+    this.cursor = null; this.cursorInitialized = false; this.caughtUp = false; this.state = createBlockStreamState(); this.lastEmittedTelemetryKey = null; this.inFallback = false;
     if (wasKnown) { this.pendingSessionSwitchInit = true; await this.initializeCursorForSession(runtime, fileReader, providerReader, next); }
     else { this.deps.deliveryMatcher.anchorSessionWatermark(this.deps.agentId, next.sessionId, 0); this.cursorInitialized = true; }
     this.seq += 1;
@@ -200,8 +190,8 @@ export class ActiveConversationTail {
   }
 
   /** Runs after the poll has pushed its content, so a first message still arrives before the reload. */
-  private emitReloadIfFoundAgain(): void {
-    if (this.reloadPageWhenReady) { this.reloadPageWhenReady = false; this.emitReset("resync", this.getCurrentSessionId()); }
+  private emitReloadIfCaughtUp(): void {
+    if (this.reloadPageWhenReady && this.caughtUp) this.emitReset("resync", this.getCurrentSessionId());
   }
 
   private syncFileExists(session: LocatedSession, exists: boolean): void {
@@ -225,11 +215,12 @@ export class ActiveConversationTail {
     if (session === "degraded") return;
     if (session === null) { this.initialPollCompleted = true; return; }
     if (!this.cursorInitialized && !(await this.initializeCursorForSession(runtime, fileReader, providerReader, session))) {
-      this.initialPollCompleted = true; return;
+      this.initialPollCompleted = true; this.caughtUp = true; return;
     }
     this.initialPollCompleted = true;
     const inc = await readIncrementalJsonl(fileReader, session.filePath, this.cursor);
     this.cursor = inc.nextCursor;
+    this.caughtUp = inc.lines.length === 0 || (inc.nextCursor?.byteOffset ?? 0) >= inc.fileSizeBytes;
     if (inc.rotated) { this.fileWasGrowing = false; this.state = createBlockStreamState(); this.lastEmittedTelemetryKey = null; this.inFallback = false; this.emitReset("file_rotated", session.sessionId); return; }
     this.syncFileExists(session, inc.exists);
     if (!inc.exists || inc.lines.length === 0) { await this.handleIdlePoll(runtime, fileReader, providerReader); return; }
@@ -248,11 +239,13 @@ export class ActiveConversationTail {
   }
 
   private async runPollLifecycle(forceRelocate: boolean): Promise<void> {
+    this.caughtUp = false; this.keepReading = false;
     try {
       const runtime = this.deps.getRuntime();
       if (runtime === null) { this.dispose(); return; }
       await this.runPollBody(runtime, forceRelocate);
-      this.emitReloadIfFoundAgain();
+      this.emitReloadIfCaughtUp();
+      this.keepReading = this.reloadPageWhenReady;
     } catch (err: unknown) {
       this.deps.logger.debug("conversation_tail_poll_failed", { agentId: this.deps.agentId, error: err });
     } finally {
@@ -291,7 +284,7 @@ export class ActiveConversationTail {
     const runtime = this.deps.getRuntime();
     if (runtime === null) { this.dispose(); return; }
     const isRemote = runtime.summary.machineCode !== LOCAL_MACHINE_CODE;
-    if (isRemote && runtime.summary.status !== "working" && !immediate) { this.stopTimer(); return; }
+    if (isRemote && runtime.summary.status !== "working" && !immediate && !this.keepReading) { this.stopTimer(); return; }
     const delayMs = immediate || !isRemote ? CONVERSATION_STREAM_MIN_INTERVAL_MS : REMOTE_WORKING_POLL_MS;
     this.stopTimer();
     this.pollTimer = setTimeout(() => {
