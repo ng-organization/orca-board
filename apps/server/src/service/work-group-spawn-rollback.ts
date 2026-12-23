@@ -12,7 +12,7 @@ import {
 } from "@orca-board/contract";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
-import { releaseGroupHoldersInDoc } from "./work-group-slots.ts";
+import { rebindSlotHolderInDoc, releaseGroupHoldersInDoc } from "./work-group-slots.ts";
 import type { ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
 import type { SlotReservationSpec, SpawnWorkGroupDeps } from "./work-group-spawn-helpers.ts";
 import { removeSpawnedMemberFromRoster } from "./work-group-spawn-unregister.ts";
@@ -28,6 +28,8 @@ export interface SpawnRollbackState {
   agentId: AgentId | null;
   credentialRegistered: boolean;
   trackedInCleanup: boolean;
+  /** An account reservation is bound to the terminal. */
+  accountBound: boolean;
   /** A roster write was at least attempted, so the member may be recorded there. */
   rosterTouched: boolean;
   worktreeCreated: boolean;
@@ -41,6 +43,7 @@ export function emptyRollbackState(worktreeCreated: boolean): SpawnRollbackState
     agentId: null,
     credentialRegistered: false,
     trackedInCleanup: false,
+    accountBound: false,
     rosterTouched: false,
     worktreeCreated,
   };
@@ -228,13 +231,14 @@ async function stopSpawnedTerminal(params: RollbackParams, leftovers: string[]):
   let stopped = true;
   if (state.terminalAddress !== null) {
     const address = state.terminalAddress;
-    deps.accountRuntime?.registry.releaseAddress(address);
     const step = await runRollbackStep(deps, [], {
       event: "work_group_spawn_rollback_terminal_failed",
       what: `terminal ${address}`,
       run: () => stopMemberTerminal(deps.herdrDispatch, address),
     });
     stopped = step.ok;
+    if (stopped) deps.accountRuntime?.registry.releaseAddress(address);
+    else if (state.accountBound) leftovers.push("account reservation");
   }
   if (state.agentId === null) return stopped;
   const agentId = state.agentId;
@@ -262,9 +266,29 @@ async function removeSpawnedRoleDir(params: RollbackParams, leftovers: string[])
   return removed.ok;
 }
 
-async function releaseSpawnedSlots(params: RollbackParams, leftovers: string[]): Promise<void> {
+/**
+ * Slots of a terminal that may still be running stay taken (ADR 0026). They are moved to the terminal's own name
+ * first when still under the pending one, which the next sweep would release.
+ */
+async function keepSpawnedSlots(params: RollbackParams, terminalRef: string, leftovers: string[]): Promise<void> {
+  const { deps } = params;
+  const slots = `concurrency slots ${params.slotSpecs.map((spec) => spec.scope).join(", ")}`;
+  const moved = await runRollbackStep(deps, [], {
+    event: "work_group_spawn_rollback_slots_rebind_failed",
+    what: slots,
+    run: () => rebindSlotHolderInDoc({ herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch }, params.pendingHolder, terminalRef, params.machineCtx),
+  });
+  leftovers.push(moved.ok ? slots : `${slots} could not be moved to that terminal and may be released while it still runs`);
+}
+
+async function settleSpawnedSlots(params: RollbackParams, terminalStopped: boolean, leftovers: string[]): Promise<void> {
   const { deps, state } = params;
   if (params.slotSpecs.length === 0) return;
+  const terminalRef = state.terminalId ?? state.terminalAddress;
+  if (!terminalStopped && terminalRef !== null) {
+    await keepSpawnedSlots(params, terminalRef, leftovers);
+    return;
+  }
   const holders = [params.pendingHolder, state.terminalId, state.terminalAddress].filter((holder) => holder !== null);
   await runRollbackStep(deps, leftovers, {
     event: "work_group_spawn_rollback_slots_failed",
@@ -276,26 +300,31 @@ async function releaseSpawnedSlots(params: RollbackParams, leftovers: string[]):
 }
 
 function describeLeftovers(address: string | null, terminalStopped: boolean, leftovers: readonly string[]): string {
-  const left = leftovers.length > 0 ? ` (${leftovers.join(", ")})` : "";
+  const left = leftovers.length > 0 ? ` (${leftovers.join("; ")})` : "";
   if (!terminalStopped && address !== null) {
     return `Cleanup after the failed spawn was incomplete: terminal ${address} could not be stopped and may still be running; left in place${left}. Stop terminal ${address} on that machine first, then clean up and retry.`;
   }
   return leftovers.length > 0 ? `Cleanup after the failed spawn was incomplete${left}; check that machine before retrying.` : "";
 }
 
-/** Undoes everything a failed spawn set up. Returns a message about what is left (empty when all is back to before). */
+/**
+ * Undoes everything a failed spawn set up. Returns a message about what is left (empty when all is back to before).
+ * When the terminal cannot be stopped its program may still be at work, so what it occupies stays: slots, account,
+ * worktree, branch and roster records. Its credential, role directory and cleanup tracking go in any case.
+ */
 export async function rollbackFailedSpawn(params: RollbackParams): Promise<string> {
   const { deps, state } = params;
   const leftovers: string[] = [];
   const terminal = await stopSpawnedTerminal(params, leftovers);
   const stagedDir = await removeSpawnedRoleDir(params, leftovers);
-  await releaseSpawnedSlots(params, leftovers);
+  await settleSpawnedSlots(params, terminal, leftovers);
   const worktree = await removeCreatedWorktree(params, terminal, leftovers);
   const { terminalId } = state;
   if (state.rosterTouched && terminalId !== null) {
+    if (!terminal) leftovers.push("roster entry");
     await runRollbackStep(deps, leftovers, {
       event: "work_group_spawn_rollback_roster_failed",
-      what: "roster entry",
+      what: "roster update",
       run: () => removeSpawnedMemberFromRoster({
         herdrClient: deps.herdrClient,
         herdrDispatch: deps.herdrDispatch,

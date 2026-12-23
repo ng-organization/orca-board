@@ -1,11 +1,12 @@
 // 起人失败以后撤干净的单测（不起后台；整条路的验收在 testing/work-groups-spawn-delivery.test.ts）：
 // 这次新建的分支也要撤，不然照报错提示重试会撞上「分支已存在」；撤不掉的要说出来，名册里的记录留给后面的清扫。
-import { WorkGroupRosterDocSchema, workGroupRosterDocName } from "@orca-board/contract";
+import { ORCA_SLOTS_DOC_NAME, OrcaSlotsDocSchema, WorkGroupRosterDocSchema, workGroupRosterDocName } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { RemoteExecParams } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
+import { createAccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { emptyRollbackState, rollbackFailedSpawn } from "./work-group-spawn-rollback.ts";
 
@@ -24,8 +25,29 @@ const BEFORE = WorkGroupRosterDocSchema.parse({
   members: [{ terminalId: "m1:t2", address: "t2", role: "reviewer", deliveredReportSeq: 0 }],
 });
 
-/** 起到一半（已建工作目录、已写名册）时撤掉；argv 里同时含 `failing` 每一项的命令回失败；`stuck` 时终端停不掉。 */
-async function rollback(worktree: typeof REMOTE_BRANCH & { readonly baseRef?: string }, failing: readonly string[] = [], stuck = false) {
+const PENDING = "m1:t_pending_x";
+const SCOPE = "resource:m1:gemini_app";
+
+interface Setup {
+  /** argv 里同时含每一项的命令回失败。 */
+  readonly failing?: readonly string[];
+  /** 终端停不掉。 */
+  readonly stuck?: boolean;
+  /** 名额此刻挂在谁名下；换名之前就失败的还在临时占位名下，也还没写名册。 */
+  readonly slotHolder?: string;
+  /** 名额文档再也写不进去。 */
+  readonly slotsBroken?: boolean;
+}
+
+const STAGED = {
+  dirPath: "/tmp/orca-role.x", credentialFilePath: "/tmp/orca-role.x/token.json", orcaScriptPath: "/tmp/orca-role.x/orca",
+  settingsFilePath: "/tmp/orca-role.x/settings.json", devicePath: "/usr/bin", command: ["agy"], providerEnv: {},
+};
+const REMOVE_ROLE_DIR = `rm -rf -- ${STAGED.dirPath}`;
+
+/** 起到一半（已建工作目录、已占名额和账号）时撤掉。 */
+async function rollback(worktree: typeof REMOTE_BRANCH & { readonly baseRef?: string }, setup: Setup = {}) {
+  const { failing = [], stuck = false, slotHolder = "m1:t9" } = setup;
   const core = new FakeWorkGroupCore("/srv");
   const argvs: string[] = [];
   const herdrClient = {
@@ -45,31 +67,47 @@ async function rollback(worktree: typeof REMOTE_BRANCH & { readonly baseRef?: st
     members: [...BEFORE.members, { terminalId: "m1:t9", address: "t9", role: "worker", deliveredReportSeq: 0 }],
     worktrees: [{ machineCode: "m1", branch: worktree.branch, repoPath: worktree.repoPath, worktreePath: worktree.worktreePath, issueNumber: 1254 }],
   });
+  core.writeDocDirect(ORCA_SLOTS_DOC_NAME, { scopes: [{ scope: SCOPE, limit: 2, holders: [{ holder: "m1:t2" }, { holder: slotHolder }], queue: [] }] });
+  if (setup.slotsBroken === true) core.conflictForever(ORCA_SLOTS_DOC_NAME);
   const logger = createNoopLogger();
+  const accountRuntime = createAccountSelectionRuntime({ logger, now: () => 0 });
+  accountRuntime.registry.reserve("account", "m1").bind("t9");
   const herdrDispatch = stuck
     ? { ...core.dispatch, killTerminal: () => Promise.reject(new Error("link down")) }
     : core.dispatch;
   const leftovers = await rollbackFailedSpawn({
-    deps: { herdrClient, herdrDispatch, logger, cleanupTracker: new WorkGroupCleanupTracker({ herdrClient, logger }) },
+    deps: { herdrClient, herdrDispatch, logger, accountRuntime, cleanupTracker: new WorkGroupCleanupTracker({ herdrClient, logger }) },
     validated: { target: { isLocal: true, machineCode: "m1", hcMachineName: "m1", hcMachineId: null } },
     rosterBefore: BEFORE,
     worktree,
-    state: { ...emptyRollbackState(true), terminalAddress: "t9", terminalId: "m1:t9", rosterTouched: true },
-    slotSpecs: [],
-    pendingHolder: "m1:t_pending_x",
+    state: { ...emptyRollbackState(true), staged: STAGED, terminalAddress: "t9", terminalId: "m1:t9", accountBound: true, rosterTouched: slotHolder !== PENDING },
+    slotSpecs: [{ scope: SCOPE }],
+    pendingHolder: PENDING,
     machineCtx: { byCode: new Map(), byName: new Map() },
   });
-  return { leftovers, argvs, roster: WorkGroupRosterDocSchema.parse(core.readDoc(docName).value) };
+  return {
+    leftovers, argvs,
+    roster: WorkGroupRosterDocSchema.parse(core.readDoc(docName).value),
+    holders: OrcaSlotsDocSchema.parse(core.readDoc(ORCA_SLOTS_DOC_NAME).value).scopes.flatMap((scope) => scope.holders.map((item) => item.holder)),
+    accounts: accountRuntime.registry.size(),
+  };
 }
 
 const REMOVE_TREE = "git -C /srv/repo worktree remove --force -- /srv/trees/wk";
 const DELETE_BRANCH = "git -C /srv/repo branch -D -- feat/wk";
 
 it("新建的工作目录和分支一起撤掉，名册回到起之前", async () => {
-  const { leftovers, argvs, roster } = await rollback(NEW_BRANCH);
+  const { leftovers, argvs, roster, holders, accounts } = await rollback(NEW_BRANCH);
   expect(leftovers).toBe("");
   expect(argvs.filter((argv) => argv === REMOVE_TREE || argv === DELETE_BRANCH)).toEqual([REMOVE_TREE, DELETE_BRANCH]);
   expect(roster).toEqual(BEFORE);
+  expect(holders, "只放自己的名额").toEqual(["m1:t2"]);
+  expect(accounts).toBe(0);
+});
+
+it("换名之前就失败、终端停掉了：临时占位的名额照样放掉", async () => {
+  const { leftovers, holders, accounts } = await rollback(NEW_BRANCH, { slotHolder: PENDING });
+  expect({ leftovers, holders, accounts }).toEqual({ leftovers: "", holders: ["m1:t2"], accounts: 0 });
 });
 
 it("从远端检出的分支不删", async () => {
@@ -80,25 +118,41 @@ it("从远端检出的分支不删", async () => {
 });
 
 it("新分支上已经有自己的提交就留着，并报出来", async () => {
-  const { leftovers, argvs, roster } = await rollback(NEW_BRANCH, ["merge-base"]);
+  const { leftovers, argvs, roster } = await rollback(NEW_BRANCH, { failing: ["merge-base"] });
   expect(leftovers).toContain("(branch feat/wk)");
   expect(argvs).not.toContain(DELETE_BRANCH);
   expect(roster).toEqual(BEFORE);
 });
 
 it("工作目录删不掉：报出来，名册里留着它的登记，人照样撤掉", async () => {
-  const { leftovers, argvs, roster } = await rollback(NEW_BRANCH, ["worktree", "remove"]);
-  expect(leftovers).toContain("(worktree /srv/trees/wk, branch feat/wk)");
+  const { leftovers, argvs, roster } = await rollback(NEW_BRANCH, { failing: ["worktree", "remove"] });
+  expect(leftovers).toContain("(worktree /srv/trees/wk; branch feat/wk)");
   expect(argvs).not.toContain(DELETE_BRANCH);
   expect(roster.members).toEqual(BEFORE.members);
   expect(roster.worktrees).toMatchObject([{ worktreePath: "/srv/trees/wk" }]);
 });
 
-it("终端没停掉：对方可能还在写，工作目录、分支和名册里的登记都留着，报错写明先去停掉它", async () => {
-  const { leftovers, argvs, roster } = await rollback(NEW_BRANCH, [], true);
-  expect(argvs).not.toContain(REMOVE_TREE);
-  expect(argvs).not.toContain(DELETE_BRANCH);
+it("终端没停掉：名额、账号占用、工作目录、分支和名册登记都留着，角色目录照撤，报错逐样列出", async () => {
+  const { leftovers, argvs, roster, holders, accounts } = await rollback(NEW_BRANCH, { stuck: true });
+  expect(argvs, "只撤角色目录").toEqual([REMOVE_ROLE_DIR]);
   expect(roster.members.map((member) => member.address)).toEqual(["t2", "t9"]);
   expect(roster.worktrees).toMatchObject([{ worktreePath: "/srv/trees/wk" }]);
-  expect(leftovers).toMatch(/terminal t9 could not be stopped.*worktree \/srv\/trees\/wk, branch feat\/wk.*Stop terminal t9 .*first/su);
+  expect(holders).toEqual(["m1:t2", "m1:t9"]);
+  expect(accounts).toBe(1);
+  expect(leftovers).toMatch(/terminal t9 could not be stopped.*Stop terminal t9 .*first/su);
+  for (const kept of ["account reservation", `concurrency slots ${SCOPE}`, "worktree /srv/trees/wk", "branch feat/wk", "roster entry"]) {
+    expect(leftovers).toContain(kept);
+  }
+});
+
+it("换名之前就失败、终端又没停掉：名额换到终端名下再留，不然临时占位会被清掉", async () => {
+  const { leftovers, holders } = await rollback(NEW_BRANCH, { stuck: true, slotHolder: PENDING });
+  expect(holders).toEqual(["m1:t2", "m1:t9"]);
+  expect(leftovers).toContain(`concurrency slots ${SCOPE}`);
+  expect(leftovers, "还没写过名册，不说留着登记").not.toContain("roster entry");
+});
+
+it("名额换不到终端名下：报错写明它会自己被放掉", async () => {
+  const { leftovers } = await rollback(NEW_BRANCH, { stuck: true, slotHolder: PENDING, slotsBroken: true });
+  expect(leftovers).toMatch(/concurrency slots resource:m1:gemini_app could not be moved to that terminal/u);
 });
