@@ -1,9 +1,9 @@
-// gh 替身查交办人原话的共用夹具：同一套临时环境，既能经真替身跑（run），也能在测试进程里直接调检查函数（check）。
+// gh 替身查交办人原话的共用夹具：同一套临时环境，既能经真替身跑（run），也能在测试进程里跑同一个入口函数（check）。
 // 对话、仓库、密钥、私人词全是编的；HOME、XDG_* 都指到临时目录，不读本机真实的对话、缓存和配置。
 import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { findRealGitBinary } from "../../check-git-push.ts";
-import { checkGhInvocation, createDefaultDeps } from "../../check-outbound-github.ts";
+import { createDefaultDeps, runGhWrapper } from "../../check-outbound-github.ts";
 import {
   buildFakeGitHubToken,
   createIsolatedToolBin,
@@ -32,17 +32,8 @@ type Env = Readonly<Record<string, string | undefined>>;
 
 export const PRIVATE_WORD = "fake-host-alpha-88";
 
-/**
- * 盖在 env 上就变成没有真 git 的机器：夹具的 PATH 里本来就没有 git，再去掉指定的真 git、git 配置隔离和 XDG_CONFIG_HOME
- * （排除清单退回 $HOME/.config）。
- */
-export const NO_GIT_ENV: Env = {
-  ORCA_BOARD_REAL_GIT: undefined,
-  GIT_CONFIG_GLOBAL: undefined,
-  GIT_CONFIG_NOSYSTEM: undefined,
-  GIT_CEILING_DIRECTORIES: undefined,
-  XDG_CONFIG_HOME: undefined,
-};
+/** 盖在 env 上就变成没有真 git 的机器：夹具的 PATH 里本来就没有 git。 */
+export const NO_GIT_ENV: Env = { ORCA_BOARD_REAL_GIT: undefined };
 
 /** 拦截文字里认得出的原因；测试按整份名单比对，内部报错（查不了）不会冒充成查到了原话。 */
 const RULE_MARKERS = {
@@ -54,40 +45,39 @@ const RULE_MARKERS = {
 type Rule = keyof typeof RULE_MARKERS;
 const RULES: readonly Rule[] = ["原话", "密钥", "私人词", "查不了"];
 
-interface Verdict {
+interface Outcome {
+  readonly exitCode: number | null;
+  /** 假的真 gh 这一次收到的调用。 */
+  readonly ghCalls: readonly (readonly string[])[];
+  /** 拦截说明只写到标准错误；假的真 gh 什么都不印，所以标准输出任何时候都该是空的。 */
+  readonly stdout: string;
+  readonly saysBlocked: boolean;
   readonly rules: readonly Rule[];
-  /** 输出里出现的原话片段、密钥、私人词、对话和清单路径、所在仓库路径；任何时候都该是空的。 */
+  /** 两路输出里出现的原话片段、密钥、私人词，对话、主目录、配置目录和所在仓库的路径；任何时候都该是空的。 */
   readonly leaks: readonly string[];
 }
 
-export interface ShimRun {
-  readonly outcome: Verdict & { readonly exitCode: number | null; readonly ghCalls: readonly (readonly string[])[] };
-  readonly output: string;
+interface GhRun {
+  readonly outcome: Outcome;
+  readonly stderr: string;
 }
 
-export interface CheckRun {
-  readonly outcome: Verdict & { readonly action: "allow" | "deny" };
-  readonly output: string;
+interface CheckRun extends GhRun {
+  /** 交给真 gh 的标准输入。 */
   readonly stdinBytes: Buffer | null;
   /** 送去扫密钥、扫私人词的文字；realGitleaks 时不记。 */
   readonly scanned: Readonly<Record<"default" | "private", string>>;
 }
 
-/** 经替身拦下：退出码 1，真 gh 一次没调。 */
-export function shimBlocked(...rules: readonly Rule[]): ShimRun["outcome"] {
-  return { exitCode: 1, ghCalls: [], rules, leaks: [] };
+/** 拦下：退出码 1，标准错误里说明是哪几条规则，真 gh 一次没调。 */
+export function blocked(...rules: readonly Rule[]): Outcome {
+  return { exitCode: 1, ghCalls: [], stdout: "", saysBlocked: true, rules, leaks: [] };
 }
 
-/** 经替身放行：退出码跟真 gh 一样，真 gh 只被调一次、参数原样。 */
-export function shimPassed(args: readonly string[]): ShimRun["outcome"] {
-  return { exitCode: 0, ghCalls: [[...args]], rules: [], leaks: [] };
+/** 放行：退出码跟真 gh 一样，真 gh 只被调一次、参数原样。 */
+export function passed(args: readonly string[]): Outcome {
+  return { exitCode: 0, ghCalls: [[...args]], stdout: "", saysBlocked: false, rules: [], leaks: [] };
 }
-
-export function denied(...rules: readonly Rule[]): CheckRun["outcome"] {
-  return { action: "deny", rules, leaks: [] };
-}
-
-export const ALLOWED: CheckRun["outcome"] = { action: "allow", rules: [], leaks: [] };
 
 interface RunOptions {
   readonly cwd?: string;
@@ -101,18 +91,41 @@ export interface QuoteGuard<Home> {
   readonly git: GitTool;
   readonly excludeFile: string;
   readonly writeText: (name: string, content: string | Buffer) => Promise<string>;
-  readonly run: (args: readonly string[], options?: RunOptions) => Promise<ShimRun>;
-  /** 默认不起 gitleaks，只记下送去扫的文字；realGitleaks 为 true 时真扫。 */
+  readonly run: (args: readonly string[], options?: RunOptions) => Promise<GhRun>;
+  /** 不起替身进程，真 gh 照样真起；默认不起 gitleaks，只记下送去扫的文字，realGitleaks 为 true 时真扫。 */
   readonly check: (args: readonly string[], options?: RunOptions & { readonly realGitleaks?: true }) => Promise<CheckRun>;
 }
 
 const SECRETS = [buildFakeGitHubToken(), PRIVATE_WORD];
 const QUOTE_WINDOWS = [...Object.values(QUOTE), ...Object.values(DECOY_QUOTE)].flatMap(quoteWindows);
 
-function judge(output: string, paths: readonly string[]): Verdict {
-  return {
-    rules: RULES.filter((rule) => output.includes(RULE_MARKERS[rule])),
-    leaks: [...[...SECRETS, ...QUOTE_WINDOWS].filter((text) => output.includes(text)), ...leaksIn(output, paths)],
+interface RawRun {
+  readonly exitCode: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/** 跑一次，连同这一次新增的真 gh 调用一起判。 */
+type Judge = (cwd: string, invoke: () => Promise<RawRun>) => Promise<GhRun>;
+
+function createJudge(logPath: string, tempDir: string, secretPaths: readonly string[]): Judge {
+  return async (cwd, invoke) => {
+    const callsBefore = (await readGhCalls(logPath)).length;
+    const { exitCode, stdout, stderr } = await invoke();
+    const ghCalls = (await readGhCalls(logPath)).slice(callsBefore);
+    const all = `${stderr}\n${stdout}`;
+    const paths = [...secretPaths, ...(cwd === tempDir ? [] : [cwd])];
+    return {
+      stderr,
+      outcome: {
+        exitCode,
+        ghCalls,
+        stdout,
+        saysBlocked: stderr.includes("已拦下"),
+        rules: RULES.filter((rule) => stderr.includes(RULE_MARKERS[rule])),
+        leaks: [...[...SECRETS, ...QUOTE_WINDOWS].filter((text) => all.includes(text)), ...leaksIn(all, paths)],
+      },
+    };
   };
 }
 
@@ -129,39 +142,52 @@ async function writeGhBins(tempDir: string, logPath: string): Promise<{ readonly
   return { shim, realGh };
 }
 
-/** 在测试进程里直接调检查函数；默认不起 gitleaks。 */
 function createChecker(params: {
   readonly baseEnv: Env;
   readonly homeDir: string;
   readonly tempDir: string;
-  readonly judgeIn: (output: string, cwd: string) => Verdict;
+  readonly judge: Judge;
 }): QuoteGuard<unknown>["check"] {
   return async (args, options = {}) => {
     const cwd = options.cwd ?? params.tempDir;
     const { stdin } = options;
     const scanned = { default: "", private: "" };
+    let stdinBytes: Buffer | null = null;
     const deps = createDefaultDeps({ env: { ...params.baseEnv, ...options.env }, homeDir: params.homeDir, cwd, stdinIsTTY: stdin === undefined });
-    const res = await checkGhInvocation(args, {
-      ...deps,
-      ...(stdin === undefined ? {} : { readStdinBytes: () => Promise.resolve(stdin) }),
-      ...(options.realGitleaks === true
-        ? {}
-        : {
-            runGitleaksStdin: ({ input, mode }) => {
-              scanned[mode] += input.toString("utf8");
-              return Promise.resolve({ kind: "clean" });
-            },
-          }),
+    const run = await params.judge(cwd, async () => {
+      let stderr = "";
+      const exitCode = await runGhWrapper(
+        args,
+        {
+          ...deps,
+          ...(stdin === undefined ? {} : { readStdinBytes: () => Promise.resolve(stdin) }),
+          execRealGh: (call) => {
+            stdinBytes = call.stdinBytes;
+            return deps.execRealGh(call);
+          },
+          ...(options.realGitleaks === true
+            ? {}
+            : {
+                runGitleaksStdin: ({ input, mode }) => {
+                  scanned[mode] += input.toString("utf8");
+                  return Promise.resolve({ kind: "clean" });
+                },
+              }),
+        },
+        (text) => {
+          stderr += text;
+        },
+      );
+      return { exitCode, stdout: "", stderr };
     });
-    const output = res.action === "deny" ? res.reason : "";
-    const stdinBytes = res.action === "allow" ? res.stdinBytes : null;
-    return { outcome: { action: res.action, ...params.judgeIn(output, cwd) }, output, stdinBytes, scanned };
+    return { ...run, stdinBytes, scanned };
   };
 }
 
-async function openGuard<Home extends { readonly env: Readonly<Record<string, string>> }>(
+async function openGuard<Home extends { readonly env: Readonly<Record<string, string>>; readonly homeDir: string }>(
   plant: (params: { readonly tempDir: string; readonly homeDir: string }) => Home,
   conversationPaths: (home: Home) => readonly string[],
+  extraEnv: (tempDir: string) => Env,
 ): Promise<QuoteGuard<Home>> {
   const base = await createOutboundGhFixture();
   const { tempDir, gitleaksPath } = base;
@@ -178,15 +204,13 @@ async function openGuard<Home extends { readonly env: Readonly<Record<string, st
     PATH: [dirname(bins.shim), dirname(bins.realGh), tools.binDir].join(delimiter),
     ...home.env,
     XDG_CONFIG_HOME: xdgConfigHome,
-    ...GIT_ISOLATION_ENV,
-    GIT_CEILING_DIRECTORIES: dirname(tempDir),
     ORCA_BOARD_REAL_GH: bins.realGh,
     ORCA_BOARD_REAL_GIT: realGitPath,
     ORCA_BOARD_GITLEAKS_BIN: gitleaksPath,
     ORCA_BOARD_PRIVATE_GITLEAKS: base.fakePrivateConfigPath,
+    ...extraEnv(tempDir),
   };
-  const judgeIn = (output: string, cwd: string): Verdict =>
-    judge(output, [...conversationPaths(home), excludeFile, ...(cwd === tempDir ? [] : [cwd])]);
+  const judge = createJudge(logPath, tempDir, [...conversationPaths(home), home.homeDir, xdgConfigHome]);
 
   return {
     tempDir,
@@ -200,7 +224,6 @@ async function openGuard<Home extends { readonly env: Readonly<Record<string, st
     },
     run: async (args, options = {}) => {
       const cwd = options.cwd ?? tempDir;
-      const callsBefore = (await readGhCalls(logPath)).length;
       let command = { bin: bins.shim, args };
       if (options.stdin !== undefined) {
         // 共用的 spawnCommand 只收字符串；UTF-16 字节先写进文件，再经真的管道喂进去。
@@ -208,28 +231,34 @@ async function openGuard<Home extends { readonly env: Readonly<Record<string, st
         await writeFile(stdinFile, options.stdin);
         command = { bin: join(tools.binDir, "bash"), args: ["-c", 'cat "$0" | "$@"', stdinFile, bins.shim, ...args] };
       }
-      const res = await spawnCommand({ ...command, cwd, env: { ...baseEnv, ...options.env } });
-      const output = `${res.stderr}\n${res.stdout}`;
-      const ghCalls = (await readGhCalls(logPath)).slice(callsBefore);
-      return { outcome: { exitCode: res.code, ghCalls, ...judgeIn(output, cwd) }, output };
+      return judge(cwd, async () => {
+        const { code, stdout, stderr } = await spawnCommand({ ...command, cwd, env: { ...baseEnv, ...options.env } });
+        return { exitCode: code, stdout, stderr };
+      });
     },
-    check: createChecker({ baseEnv, homeDir: base.fakeHomeDir, tempDir, judgeIn }),
+    check: createChecker({ baseEnv, homeDir: base.fakeHomeDir, tempDir, judge }),
   };
 }
 
-/** 对话照默认位置摆好（见 owner-quote-shim-test-fixture.ts）的环境。 */
-export function openQuoteGuard(): Promise<QuoteGuard<OwnerQuoteHome>> {
-  return openGuard(plantOwnerQuoteHome, (home) => [
-    ...home.conversationFiles.map(dirname),
-    ...home.decoyFiles.map(dirname),
-    ...home.sessionIds,
-    ".jsonl",
-  ]);
+/**
+ * 对话照默认位置摆好（见 owner-quote-shim-test-fixture.ts）的环境。跟平常机器一样有真 git、不设 GIT_CONFIG_GLOBAL 这类
+ * 隔离变量；HOME 指着假主目录，git 读不到本机的全局配置。env 里给的盖在上面。
+ */
+export function openQuoteGuard(env: Env = {}): Promise<QuoteGuard<OwnerQuoteHome>> {
+  return openGuard(
+    plantOwnerQuoteHome,
+    (home) => [...home.conversationFiles.map(dirname), ...home.decoyFiles.map(dirname), ...home.sessionIds, ".jsonl"],
+    () => env,
+  );
 }
 
-/** 对话里有 Q、N 两句（见 owner-quote-public-main-test-fixture.ts）的环境，仓库由测试自己造。 */
+/** 对话里有 Q、N 两句（见 owner-quote-public-main-test-fixture.ts）的环境，git 配置隔离，仓库由测试自己造。 */
 export function openPublicMainGuard(): Promise<QuoteGuard<PlantedConversations>> {
-  return openGuard(plantConversations, (home) => [dirname(home.conversationFile), home.sessionId, ".jsonl"]);
+  return openGuard(
+    plantConversations,
+    (home) => [dirname(home.conversationFile), home.sessionId, ".jsonl"],
+    (tempDir) => ({ ...GIT_ISOLATION_ENV, GIT_CEILING_DIRECTORIES: dirname(tempDir) }),
+  );
 }
 
 export function utf16le(text: string): Buffer {
