@@ -3,7 +3,7 @@ import { readSheetText, readTierTokens } from "./board-header-model-context-943-
 import { countRedDots, readTriggerPaint } from "./board-header-model-context-943-measure-test-fixture.ts";
 import { DESKTOP, claudeReply, type HeaderLocale, type HeaderViewport } from "./board-header-model-context-943-test-fixture.ts";
 import { IPHONE_375, startQuotaBoard, type QuotaBoard979, type QuotaWindow979 } from "./board-header-quota-979-test-fixture.ts";
-import type { ReportSpec } from "./session-quota-979-test-fixture.ts";
+import type { ReportSpec } from "./session-self-reported-quota-test-fixture.ts";
 
 // #979 验收测试（#972 对话额度 3/4）第 3 条第 2、3 点：看板本地时钟实时判过期、打开详情与对话遥测更新时去抖重拉。
 // 夹具同 board-header-quota-979.e2e.test.ts（真后台读真转存文件，浏览器里不拦额度请求）。

@@ -21,7 +21,7 @@ import {
   type ScopedBoardContexts,
 } from "./board-browser-test-fixture.ts";
 import { conversationHeaderMenuTrigger, openAgentConversation } from "./board-conversation-u5-test-fixture.ts";
-import { appendRecord, type JsonRecord } from "./header-telemetry-940-test-fixture.ts";
+import { appendRecord, type JsonRecord } from "./conversation-header-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 export type HeaderLocale = "zh-CN" | "en";

@@ -7,7 +7,7 @@ import {
 } from "./board-header-model-context-943-test-fixture.ts";
 import { readVisibleText, type TriggerPaint } from "./board-header-model-context-943-measure-test-fixture.ts";
 import { readTokenColor } from "./board-shell-test-fixture.ts";
-import { ownerLine, type JsonRecord } from "./header-telemetry-940-test-fixture.ts";
+import { ownerLine, type JsonRecord } from "./conversation-header-test-fixture.ts";
 
 /** 对话背景用的真实内容（由测试文件给）。 */
 export interface SampleText {

@@ -24,9 +24,9 @@ import { openAgentConversation } from "./board-conversation-u5-test-fixture.ts";
 import { claudeReply, type HeaderLocale, type HeaderViewport } from "./board-header-model-context-943-test-fixture.ts";
 import {
   apiGet, appendRecord, cleanupTelemetry, ownerLine, spawnProcessTree, type JsonRecord, type LiveProcessTree,
-} from "./header-telemetry-940-test-fixture.ts";
+} from "./conversation-header-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
-import { buildReport, placePidIndex, placeReport, type ReportSpec } from "./session-quota-979-test-fixture.ts";
+import { buildReport, placePidIndex, placeReport, type ReportSpec } from "./session-self-reported-quota-test-fixture.ts";
 
 /** iPhone 竖屏 375×812，开触屏（按钮一律手指 tap）。 */
 export const IPHONE_375: HeaderViewport = { width: 375, height: 812, touch: true };

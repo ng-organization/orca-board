@@ -6,7 +6,7 @@ import { readSubtitle } from "./board-header-model-context-943-cases-test-fixtur
 import {
   PHONE, claudeReply, startHeaderBoard, type HeaderBoard, type HeaderTerminal, type HeaderWindow,
 } from "./board-header-model-context-943-test-fixture.ts";
-import { ownerLine } from "./header-telemetry-940-test-fixture.ts";
+import { ownerLine } from "./conversation-header-test-fixture.ts";
 
 // #981 验收（看板 e2e，手机 390×844、触屏、手指 tap）：打开名为「负责人：首页项目卡」（role=lead）的对话，
 // 标题下的元信息行看得到的字里不再出现「负责人」，也不留开头的「·」或连续的「··」，来源和状态照常；读屏照样读得到「负责人」。
