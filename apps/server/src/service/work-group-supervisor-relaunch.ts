@@ -1,7 +1,7 @@
 import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
-  LOCAL_MACHINE_CODE, WorkGroupRosterDocSchema, isAccountBindingCompatibleWithProgram, isLocalMachineBindingKey,
-  normalizeRoleAccountAliases, workGroupRosterDocName, wrapCommandWithAccountBinding,
+  LOCAL_MACHINE_CODE, WorkGroupInboxDocSchema, WorkGroupRosterDocSchema, isAccountBindingCompatibleWithProgram, isLocalMachineBindingKey,
+  normalizeRoleAccountAliases, workGroupInboxDocName, workGroupRosterDocName, wrapCommandWithAccountBinding,
   type AccountBindingEntry, type AiProgramEntry, type ListQuotaOutput, type RoleEntry,
   type WorkGroupInboxEntry, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
@@ -10,7 +10,7 @@ import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts"
 import { createAccountSelectionRuntime, type AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { buildProtectedLiaisonAliases, selectAccountForRole, type SelectAccountForRoleResult } from "./work-group-account-select.ts";
 import { describeAsk, isAwaitingAnswer, tagEntryToAnswer, type AskState } from "./work-group-asks.ts";
-import { casUpdateDoc } from "./work-group-doc-cas.ts";
+import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
 import { normalizeLeadRef } from "./work-group-supervisor-quota.ts";
@@ -19,6 +19,7 @@ const TAKEOVER_HEADING = "# Lead Takeover Context";
 const ASK_STATE_TEXT: Readonly<Record<Exclude<AskState, "superseded">, string>> = {
   answered: "answered", waiting: "no answer yet", unrecorded: "no answer was recorded",
 };
+const OUTDATED_INBOX_NOTE = "The latest inbox could not be read: answers given while the lead was being replaced may be missing below. Check an entry marked \"no answer yet\" before asking again.";
 const MS_PER_MINUTE = 60_000;
 const INBOX_TAIL_LIMIT = 30;
 const PRESERVED_LEAD_LABEL_KEYS: readonly string[] = ["group", "orca.role", "orca.name", "orca.ticket", "orca.model"];
@@ -57,6 +58,8 @@ interface BuildLeadTakeoverPromptInput {
   readonly newAccountAlias: string;
   readonly reason: string;
   readonly charterText?: string;
+  /** The latest inbox could not be read; the prompt says so. */
+  readonly inboxOutdated?: boolean;
 }
 
 /** The old lead may have been told an answer and closed right after, so the new one gets the state of each question and the answer itself. */
@@ -102,7 +105,7 @@ export function buildLeadTakeoverPrompt(input: BuildLeadTakeoverPromptInput): st
     `- Group: ${roster.groupId}`, `- Issue: #${String(roster.issueNumber)}`,
     `- Previous Lead: ${roster.leadTerminalId}`, `- New Account: ${input.newAccountAlias}`,
     `- Switch Reason: ${input.reason}`, "", "## Worktrees", worktreesText, "", "## Members", membersText, "",
-    `## Recent Inbox (last ${String(INBOX_TAIL_LIMIT)})`, formatInboxLines(input.inbox, roster), "",
+    `## Recent Inbox (last ${String(INBOX_TAIL_LIMIT)})`, ...(input.inboxOutdated === true ? [OUTDATED_INBOX_NOTE] : []), formatInboxLines(input.inbox, roster), "",
     "## Charter", resolveTakeoverCharter(input.charterText),
   ].join("\n");
 }
@@ -277,17 +280,34 @@ export function relaunchQuotaExhaustedLead(input: RelaunchQuotaExhaustedLeadInpu
   });
 }
 
+/**
+ * The patrol read `input.inbox` before the old lead was stopped, and whatever was answered since then went to the old lead or the liaison.
+ * `null`: not readable. A missing document counts as that too, since every group gets its inbox when it starts.
+ */
+async function readLatestInbox(input: RelaunchQuotaExhaustedLeadInput): Promise<readonly WorkGroupInboxEntry[] | null> {
+  const { groupId } = input.roster;
+  let error = "missing";
+  try {
+    const { value } = await readDocOrNull(input.herdrClient, workGroupInboxDocName(groupId), (raw) => WorkGroupInboxDocSchema.parse(raw));
+    if (value !== null) return value.entries;
+  } catch (err: unknown) {
+    error = err instanceof Error ? err.name : typeof err;
+  }
+  input.accountRuntime?.logger.warn("lead_takeover_inbox_read_failed", { groupId, error });
+  return null;
+}
+
 async function relaunchOnAccount(
   input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, bindReservation: (address: string) => void,
 ): Promise<RelaunchQuotaExhaustedLeadResult> {
   if (!input.throttle.tryAcquire(input.roster.groupId, input.nowMs)) {
     return { ok: false, code: "throttled", reason: `Quota relaunch for group "${input.roster.groupId}" is within minimum cooldown interval` };
   }
-  const takeoverPrompt = buildLeadTakeoverPrompt({
+  const promptInput = {
     roster: input.roster, inbox: input.inbox, newAccountAlias: accountAlias, reason: input.reason,
     ...(input.charterText !== undefined ? { charterText: input.charterText } : {}),
-  });
-  const argv = resolveLaunchArgv(input, accountAlias, takeoverPrompt);
+  };
+  const argv = resolveLaunchArgv(input, accountAlias, buildLeadTakeoverPrompt(promptInput));
   const stopErr = await stopSafely(input.herdrDispatch, input.leadTerminal.address);
   if (stopErr !== null) return { ok: false, code: "launch_failed", reason: stopErr };
   let launched: HerdrTerminal;
@@ -304,6 +324,9 @@ async function relaunchOnAccount(
     expectedLeadId: input.roster.leadTerminalId, expectedTerminalAddress: input.leadTerminal.address, newLeadAddress: launched.address,
   });
   if (!casOutcome.ok) return failAndRollback(input, launched.address, casOutcome.reason);
+  // Only now: from here on answers go straight to the new lead.
+  const latestInbox = await readLatestInbox(input);
+  const takeoverPrompt = buildLeadTakeoverPrompt({ ...promptInput, inbox: latestInbox ?? input.inbox, inboxOutdated: latestInbox === null });
   try {
     await input.herdrDispatch.sendToTerminal({ terminal: launched.address, text: takeoverPrompt });
   } catch (err: unknown) {
