@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { isSingleOrca, wrongRoutes, type CommandRow } from "./route-command-test-fixture.ts";
+import { isSingleOrca, routeOf, wrongRoutes, type CommandRow } from "./route-command-test-fixture.ts";
 
 // 预写测试以外、写代码时另外试出来的绕法。
 
@@ -70,4 +70,40 @@ it("标准 4：push 前面带选项，也整条交给推送判断", () => {
 it("单独一条 orca：注释里的引号会把下一行藏起来，引号外不许 #", () => {
   expect(isSingleOrca("orca list # '\nx #'")).toBe(false);
   expect(isSingleOrca("orca report '# 标题'")).toBe(true);
+});
+
+it("标准 2：数字紧挨 &> 时 zsh 会吃掉数字，后面的参数错位，不许当读", () => {
+  expect(wrongRoutes("sandbox", [
+    ["gh api repos/a/b/issues -f title=x -q 5&>/dev/null -XGET", "真跑的是开单"],
+    ["gh api repos/a/b/issues/1/comments -f body=hi --jq 1&>/dev/null -XGET", "真跑的是发评论"],
+  ])).toEqual([]);
+});
+
+it("标准 1：空引号后面的 =，zsh 照样换成程序路径", () => {
+  expect(wrongRoutes("sandbox", [
+    ["gh search code ''=evil", "单引号"],
+    ["echo \"\"=evil; gh pr view 1", "双引号"],
+  ])).toEqual([]);
+});
+
+it("标准 3：很长的请求头，100 毫秒内答完", () => {
+  const command = `gh api user -H 'Accept:${" ".repeat(90_000)}!'`;
+  const times = [0, 1, 2].map(() => {
+    const started = performance.now();
+    expect(routeOf(command).route).toBe("ask");
+    return performance.now() - started;
+  });
+  expect(Math.min(...times)).toBeLessThan(100);
+  expect(wrongRoutes("outside", [["gh api user -H 'Accept: application/vnd.github+json'", "平常的请求头"]])).toEqual([]);
+});
+
+it("标准 2：会打出临时凭证的接口不算只读，换写法也一样", () => {
+  expect(wrongRoutes("ask", [
+    ["gh api copilot_internal/v2/token", "平常写法"],
+    ["gh api /copilot_internal/v2/token", "前面带斜杠"],
+    ["gh api Copilot_Internal/v2/token", "换大小写"],
+    ["gh api copilot%5Finternal/v2/token", "百分号编码"],
+    ["gh api repos/../copilot_internal/v2/token", "前面绕一下"],
+    ["gh api -X GET copilot_internal/user", "写明 GET"],
+  ])).toEqual([]);
 });

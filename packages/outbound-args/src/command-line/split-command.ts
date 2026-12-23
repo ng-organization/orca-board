@@ -21,11 +21,11 @@ const PLAIN_RUN = /(?:[\w%+,./:=@-]|(?=[\u{a1}-\u{10ffff}])[\p{L}\p{M}\p{N}\p{P}
 const SINGLE_QUOTED = /'[^']*'/uy;
 const DOUBLE_QUOTED = /"(?:[^"\\$`]|\\[^])*"/uy;
 const ESCAPED = /\\[^]/uy;
-/** zsh replaces `=name` by the path of a program. Behind two or more, as in a drawn line, it finds none and stops. */
+/** zsh replaces `=name` by the path of a program, also behind empty quotes. Behind two or more, as in a drawn line, it finds none and stops. */
 const LEADING_EQUALS = /=(?!=)/uy;
-const WORD_END = /(?=[ \t\n;|&]|$)/uy;
+const WORD_END = /(?=[ \t\n;|]|&(?!>)|$)/uy;
 const COMMAND_END = /(?=[\n;|]|&(?!>)|$)/uy;
-const ERRORS_TO_OUTPUT = /2>&1(?=[ \t\n;|&]|$)/uy;
+const ERRORS_TO_OUTPUT = /2>&1(?=[ \t\n;|]|&(?!>)|$)/uy;
 const REDIRECT = /(?:[12]?>>?|&>)(?![>&|!(])/uy;
 
 /** Words that start or end a loop, a condition or a function. */
@@ -61,10 +61,16 @@ function readPiece(cursor: Cursor): string | null {
 }
 
 function readWord(cursor: Cursor): string {
-  if (take(cursor, LEADING_EQUALS) !== null) throw new UnsupportedSyntax("zsh expands a leading =");
   const start = cursor.position;
   const pieces: string[] = [];
-  for (let piece = readPiece(cursor); piece !== null; piece = readPiece(cursor)) pieces.push(piece);
+  let isEmpty = true;
+  for (;;) {
+    if (isEmpty && take(cursor, LEADING_EQUALS) !== null) throw new UnsupportedSyntax("zsh expands a leading =");
+    const piece = readPiece(cursor);
+    if (piece === null) break;
+    isEmpty &&= piece === "";
+    pieces.push(piece);
+  }
   if (cursor.position === start || take(cursor, WORD_END) === null) {
     throw new UnsupportedSyntax("the command has syntax that is not supported here");
   }
