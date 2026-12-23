@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, symlink, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { resolveEffectiveHomeDir, resolveXdgDataHome } from "@orca-board/host-runtime";
 import { INSTALL_SHIMS_SCRIPT, type InstallerFixture } from "./install-shims-test-fixture.ts";
 import {
@@ -207,4 +207,13 @@ export async function snapshotTree(root: string): Promise<Record<string, string>
 /** 文本里写到 dir 本身或它下面的行（`dir-兄弟目录` 不算）。 */
 export function linesReferencing(text: string, dir: string): string[] {
   return text.split("\n").filter((line) => line.split(dir).slice(1).some((rest) => /^(?:$|[/'"\s:;)>,])/u.test(rest)));
+}
+
+/** 有 strace 且能跟踪子进程才用。 */
+export async function findUsableStrace(env: Readonly<Record<string, string>>): Promise<string | null> {
+  const dir = (process.env["PATH"] ?? "").split(delimiter).find((d) => d !== "" && existsSync(join(d, "strace")));
+  if (dir === undefined) return null;
+  const strace = join(dir, "strace");
+  const probe = await spawnCommand({ bin: strace, args: ["-f", "-qq", "-o", "/dev/null", process.execPath, "-e", "0"], cwd: tmpdir(), env });
+  return probe.code === 0 ? strace : null;
 }
