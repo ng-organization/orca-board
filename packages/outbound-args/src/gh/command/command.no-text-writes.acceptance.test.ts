@@ -9,7 +9,7 @@
  *   这类命令上不认识的参数、指向绑定仓库以外的 `-R/--repo` 照旧返回 `{ kind: "deny" }`。
  *
  * 只调纯函数，不起子进程。经替身起进程、核对交给真 gh 的参数与退出码的部分在
- * tools/guard/outbound-github/outbound-github.no-text-writes.acceptance.e2e.test.ts。
+ * tools/guard/outbound-github/outbound-github.e2e.test.ts。
  * 标准 3 里「PR 里列出清单和依据」、标准 4「pnpm run check 与 CI 全绿」由验收对着 PR 核对，不在这里测。
  */
 import { expect, it } from "vitest";
