@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
 import { createSqliteStore, type StoragePort } from "../adapters/sqlite-store.ts";
+import { createAuthService } from "../service/auth-service.ts";
 import { createBoardService } from "../service/board-service.ts";
 import { createBoardEventBus, type BoardEventBus } from "../service/event-bus.ts";
 import type { ServicePartDeps } from "../service/service-parts.ts";
@@ -345,7 +346,7 @@ export async function relaunchLead(rig: AsksRig, hooks: RelaunchHooks): Promise<
     throw new Error("quota is offline");
   };
   const groups = createWorkGroupService({
-    ...rig.serviceDeps(), ...ports, configVersion: "a".repeat(64), roles: [LEAD_ROLE], aiPrograms: [PROGRAM], accountBindings: BINDINGS,
+    ...rig.serviceDeps(), ...ports, configVersion: "a".repeat(64), roles: [LEAD_ROLE], aiPrograms: [PROGRAM], accountBindings: BINDINGS, getApiBaseUrl: () => "local-api", authService: createAuthService({ store: rig.store, logger: rig.logger, credentialFileStore: null, ownerTokenOverride: null }),
     quotaService: { listQuota, resolveAgentQuotaAccount: () => null, dispose: () => undefined },
   });
   cleanups.push(() => { groups.close(); });
