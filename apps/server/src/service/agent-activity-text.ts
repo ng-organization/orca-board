@@ -53,16 +53,12 @@ function firstTitleRound(terminal: HerdrTerminal): TitleRound {
 }
 
 /**
- * Whether work started again after a stop. `turn` also goes up when the agent pauses for an
- * approval, so a higher number alone proves nothing; it only counts beyond what the change of
- * state explains, which happens when events were missed while disconnected.
+ * Whether rounds may have gone by unseen, as while disconnected. `turn` also goes up when the agent
+ * pauses for an approval, so a higher number only counts beyond what the change of state explains.
  */
-function startedNewRound(prev: TitleRound, terminal: HerdrTerminal): boolean {
-  const working = terminal.status?.state === "working";
-  if (prev.stopped && working) return true;
-  const explainedByPause = !prev.stopped && !working ? 1 : 0;
-  const expected = prev.turn + Math.max(prev.turnPending ? 1 : 0, explainedByPause);
-  return terminal.turn > expected;
+function missedRounds(prev: TitleRound, terminal: HerdrTerminal): boolean {
+  const explainedByPause = !prev.stopped && terminal.status?.state !== "working" ? 1 : 0;
+  return terminal.turn > prev.turn + Math.max(prev.turnPending ? 1 : 0, explainedByPause);
 }
 
 function titleOr(previous: string, reported: string | undefined): string {
@@ -77,7 +73,12 @@ function nextTitleRound(prev: TitleRound | undefined, terminal: HerdrTerminal): 
   // Programs may leave a title out of a report; only a different one is a change.
   const windowTitle = titleOr(prev.windowTitle, terminal.title);
   const statusTitle = titleOr(prev.statusTitle, terminal.status?.title);
-  const changed = windowTitle !== prev.windowTitle || statusTitle !== prev.statusTitle;
+  const statusTitleChanged = statusTitle !== prev.statusTitle;
+  // A new round starts with this very report, so only a title it brings along can be about that round.
+  const isAboutThisRound =
+    prev.stopped && working
+      ? statusTitleChanged
+      : statusTitleChanged || windowTitle !== prev.windowTitle || prev.isCurrent;
   const turnPending =
     terminal.turn === prev.turn && (prev.turnPending || (prev.working && !working));
   const hasWorked = terminal.turn > 0 || turnPending;
@@ -85,7 +86,7 @@ function nextTitleRound(prev: TitleRound | undefined, terminal: HerdrTerminal): 
     windowTitle,
     statusTitle,
     // A title that changed while rounds went by unseen may belong to any of them.
-    isCurrent: !startedNewRound(prev, terminal) && (changed || prev.isCurrent),
+    isCurrent: !missedRounds(prev, terminal) && isAboutThisRound,
     turn: terminal.turn,
     turnPending,
     working,

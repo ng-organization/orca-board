@@ -1,9 +1,15 @@
 import { AgentIdSchema, TerminalIdSchema, type AgentSummary } from "@orca-board/contract";
-import { expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { createSqliteStore } from "../adapters/sqlite-store.ts";
+import { ActivityScene, closeScenes } from "./agent-activity-text-test-fixture.ts";
 import { isTitleCurrent, rememberTitleRound } from "./agent-activity-text.ts";
+import { FakeHerdrClient, createClock, startBoard } from "./board-service-agent-writes-test-fixture.ts";
 
-// 验收测试从看板上看结果；这里只补它没走到的几种先后：没干过活就停着、终端重启、断线漏了事件。
+// 验收测试从看板上看结果；这里只补它没走到的几种先后：没干过活就停着、终端重启、断线漏了事件，
+// 新标题跟着新一轮的状态一起到，状态清空一下又接着干。
+
+afterEach(closeScenes);
 
 interface Step {
   readonly turn: number;
@@ -53,11 +59,6 @@ it.each<{ readonly name: string; readonly steps: readonly Step[]; readonly curre
     current: false,
   },
   {
-    name: "状态清空一下又接着干，不算新的一轮",
-    steps: [{ turn: 0, state: "working" }, { turn: 0, state: null }, { turn: 1, state: null }, { turn: 1, state: "working" }],
-    current: true,
-  },
-  {
     name: "一直看着在干活，轮次却自己往前走了：中间漏了事件，不知道是哪一轮",
     steps: [{ turn: 0, state: "working" }, { turn: 1, state: "working" }],
     current: false,
@@ -82,4 +83,71 @@ it.each<{ readonly name: string; readonly steps: readonly Step[]; readonly curre
   },
 ])("$name", ({ steps, current }) => {
   expect(currentAfter(steps)).toBe(current);
+});
+
+describe("标题写在状态里的程序：新一轮的状态带着新标题一起到", () => {
+  const agy = (state: HerdrStatus["state"], title: string): HerdrStatus => ({ state, app: "antigravity", title });
+
+  async function openAfterFirstRound(): Promise<ActivityScene> {
+    const scene = await ActivityScene.open({
+      turn: 0, title: "Antigravity CLI · Fix login redirect", status: agy("working", "Fix login redirect"),
+    });
+    await scene.report(agy("done", "Fix login redirect"));
+    return scene;
+  }
+
+  it("状态先到、窗口标题后变：一到就显示新标题", async () => {
+    const scene = await openAfterFirstRound();
+    await scene.report(agy("working", "Write release notes"));
+    expect(scene.line()).toBe("Write release notes");
+    await scene.retitle("Antigravity CLI · Write release notes");
+    expect(scene.line()).toBe("Write release notes");
+  });
+
+  it("窗口标题先变、状态后到：也显示新标题", async () => {
+    const scene = await openAfterFirstRound();
+    await scene.retitle("Antigravity CLI · Write release notes");
+    await scene.report(agy("working", "Write release notes"));
+    expect(scene.line()).toBe("Write release notes");
+  });
+
+  it("中间漏了几轮的，带着新标题也不知道是哪一轮，留空", async () => {
+    const scene = await openAfterFirstRound();
+    await scene.reconnectWith({
+      turn: 3, title: "Antigravity CLI · Write release notes", status: agy("working", "Write release notes"),
+    });
+    expect(scene.line()).toBeNull();
+  });
+});
+
+describe("干着活状态清空一下，又接着干", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  // 清空后有 1 秒宽限，这段里看板不发布。宽限内就接着干的，看板只看到轮次多了一，
+  // 跟漏了一整轮分不开，所以留空；标题再变就恢复。
+  it.each([
+    { name: "宽限内接着干：分不清是不是漏了一轮，留空", waitMs: 50, shown: null },
+    { name: "过了宽限才接着干：看得出还是这一轮，标题还在", waitMs: 1_300, shown: "Fix login redirect" },
+  ])("$name", async ({ waitMs, shown }) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const status: HerdrStatus = { state: "working", app: "claude-code" };
+    const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+    const herdr = new FakeHerdrClient([], [{ ...terminalAt({ turn: 0, state: "working" }), status }]);
+    const board = await startBoard({ store, herdr, clock: createClock() });
+    const line = (): string | null | undefined =>
+      board.listAgents({ kind: "owner" }).projects.flatMap((project) => project.agents)[0]?.activity;
+    try {
+      expect(line()).toBe("Fix login redirect");
+      await herdr.emit("status", "t1", { status: null, reported: true });
+      await herdr.emit("turn", "t1", { turn: 1, state: null });
+      await vi.advanceTimersByTimeAsync(waitMs);
+      await herdr.emit("status", "t1", { status, reported: true });
+      expect(line()).toBe(shown);
+      await herdr.emit("title", "t1", { title: "Write release notes" });
+      expect(line()).toBe("Write release notes");
+    } finally {
+      await board.stop();
+      store.close();
+    }
+  });
 });
