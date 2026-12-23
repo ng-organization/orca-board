@@ -8,7 +8,7 @@ import { createBoardRuntimeState, markAgentReadOnBoard, removeAgentFromBoard, ty
 import { filterProjectGroupsForIdentity } from "./board-helpers.ts";
 import type { MachineRuntimeInfo } from "./board-machine-registry.ts";
 import { isDirectoryActiveOnBoard, reconcileTerminalsForResolvedDirectoryOnBoard } from "./board-project-retry-sync.ts";
-import { refreshConversationActivitiesOnBoard } from "./board-conversation-activity.ts";
+import { BoardWorkQueue } from "./board-work-queue.ts";
 import {
   applyFactEventToBoard, applySnapshotToBoard, reconcileSingleTerminalOnBoard,
   syncMachinesFromHerdrOnBoard, syncOtherProjectsOnBoard, syncPublishedReachabilityOnBoard,
@@ -35,16 +35,18 @@ export type { AgentLifecycleEvent, AgentLifecycleListener, AgentRuntimeTarget, B
 class BoardServiceImpl implements BoardService {
   private readonly state: BoardRuntimeState;
   private readonly screenStreams = new TerminalScreenStreamRegistry();
-  private workQueue: Promise<void> = Promise.resolve();
+  private readonly workQueue: BoardWorkQueue;
+  private timedPollRunning = false;
   private machinePollTimer: NodeJS.Timeout | null = null;
   private crashPruneTimer: NodeJS.Timeout | null = null;
   private stopped = false;
   private unsubscribeProjectResolved: (() => void) | null = null;
 
   constructor(options: BoardServiceOptions) {
+    this.workQueue = new BoardWorkQueue(options.logger);
     this.state = createBoardRuntimeState(options, {
       onClearGraceExpire: (addr) => {
-        this.scheduleWork(async () => {
+        this.workQueue.schedule("status_clear", async () => {
           const latest = this.state.terminalsByAddress.get(addr);
           const { statusClearTracker } = this.state;
           if (!statusClearTracker.isClosed() && latest?.state === "live" && latest.status === null) {
@@ -61,21 +63,6 @@ class BoardServiceImpl implements BoardService {
     });
   }
 
-  private enqueueWork<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.workQueue.then(work, work);
-    this.workQueue = run.then(
-      () => undefined,
-      (err: unknown) => { this.state.options.logger.error("board_work_queue_failed", { error: err }); },
-    );
-    return run;
-  }
-
-  private scheduleWork(work: () => Promise<void>): void {
-    this.enqueueWork(work).catch((err: unknown) => {
-      this.state.options.logger.error("board_work_queue_unhandled", { error: err });
-    });
-  }
-
   private isStopped(): boolean { return this.stopped; }
 
   async start(): Promise<void> {
@@ -85,7 +72,7 @@ class BoardServiceImpl implements BoardService {
     this.unsubscribeProjectResolved?.();
     this.unsubscribeProjectResolved =
       this.state.options.projectResolver.onProjectResolved?.((event) => {
-        this.scheduleWork(() =>
+        this.workQueue.schedule("project_resolved", () =>
           reconcileTerminalsForResolvedDirectoryOnBoard(
             this.state,
             event.machineCode,
@@ -98,7 +85,11 @@ class BoardServiceImpl implements BoardService {
       onSnapshot: (snapshot: HerdrSnapshotPayload) => {
         if (this.isStopped()) return Promise.resolve();
         for (const t of snapshot.terminals) this.state.seenLabelWriter.observe(t);
-        return this.enqueueWork(() => (this.isStopped() ? Promise.resolve() : applySnapshotToBoard(this.state, snapshot)));
+        return this.workQueue.enqueue("snapshot", async () => {
+          if (this.isStopped()) return;
+          await applySnapshotToBoard(this.state, snapshot);
+          this.state.conversationActivityProbe.startRound(this.state);
+        });
       },
       onEvent: (event: HerdrFactEvent) => {
         if (this.isStopped()) return Promise.resolve();
@@ -107,19 +98,25 @@ class BoardServiceImpl implements BoardService {
           if (parsed.success) this.screenStreams.notifyTerminalSize(event.terminal, parsed.data.cols, parsed.data.rows);
         }
         this.state.seenLabelWriter.observeEvent(event, this.state.terminalsByAddress);
-        return this.enqueueWork(() => (this.isStopped() ? Promise.resolve() : applyFactEventToBoard(this.state, event)));
+        return this.workQueue.enqueue("event", () => (this.isStopped() ? Promise.resolve() : applyFactEventToBoard(this.state, event)));
       },
     });
     this.machinePollTimer = setInterval(() => {
-      this.pollMachinesOnce().catch((err: unknown) => {
-        this.state.options.logger.debug("machine_poll_failed", { error: err });
-      });
+      if (this.timedPollRunning) {
+        this.state.conversationActivityProbe.startRound(this.state);
+        return;
+      }
+      this.timedPollRunning = true;
+      this.pollMachinesOnce()
+        .catch((err: unknown) => { this.state.options.logger.debug("machine_poll_failed", { error: err }); })
+        .finally(() => { this.timedPollRunning = false; });
     }, this.state.options.machinePollIntervalMs);
     this.crashPruneTimer = setInterval(() => { this.pruneExpiredCrashesOnce(); }, 60_000);
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.state.conversationActivityProbe.stop();
     if (this.machinePollTimer !== null) { clearInterval(this.machinePollTimer); this.machinePollTimer = null; }
     if (this.crashPruneTimer !== null) { clearInterval(this.crashPruneTimer); this.crashPruneTimer = null; }
     this.unsubscribeProjectResolved?.();
@@ -133,11 +130,10 @@ class BoardServiceImpl implements BoardService {
     await this.state.options.herdrClient.close();
     // A finished label write queues its merge, so wait for writes before the queue.
     await this.state.nameLabelWriter.waitIdle();
-    await this.workQueue;
+    await this.workQueue.waitIdle();
     await this.state.seenLabelWriter.waitIdle();
     this.state.statusClearTracker.close();
     this.state.throttler.close();
-    this.state.conversationActivityProbe.clear();
     this.state.eventBus.closeAllSubscribers();
   }
 
@@ -161,14 +157,14 @@ class BoardServiceImpl implements BoardService {
   renameAgent(agentId: AgentId, rawName: string): Promise<RenameAgentResult> {
     return executeRenameAgent({
       state: this.state, runtime: this.getAgentRuntime(agentId), agentId, rawName,
-      enqueueWork: (work) => this.enqueueWork(work),
+      enqueueWork: (work) => this.workQueue.enqueue("rename", work),
     });
   }
 
   pinTerminal(terminalId: TerminalId, pinned: boolean): Promise<PinTerminalResult> {
     return executePinTerminal({
       state: this.state, target: this.getTerminalRuntime(terminalId), terminalId, pinned,
-      enqueueWork: (work) => this.enqueueWork(work),
+      enqueueWork: (work) => this.workQueue.enqueue("pin", work),
     });
   }
 
@@ -201,11 +197,10 @@ class BoardServiceImpl implements BoardService {
   }
 
   async pollMachinesOnce(): Promise<void> {
-    await this.enqueueWork(async () => {
-      if (!(await syncMachinesFromHerdrOnBoard(this.state, true))) {
-        await refreshConversationActivitiesOnBoard(this.state);
-        return;
-      }
+    // Conversation files are read beside the queue: they must never hold up a status (#1356).
+    this.state.conversationActivityProbe.startRound(this.state);
+    await this.workQueue.enqueue("machine_poll", async () => {
+      if (this.isStopped() || !(await syncMachinesFromHerdrOnBoard(this.state, true))) return;
       try {
         const startedMs = Date.now();
         const listed = await this.state.options.herdrClient.listTerminals(true);

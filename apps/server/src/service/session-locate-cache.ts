@@ -153,6 +153,14 @@ export class SessionLocateCache {
     this.inflight.clear();
   }
 
+  /** The cached session for this exact target, without any lookup. */
+  peek(agentId: AgentId, target: SessionLocateTarget): LocatedSession | null {
+    const cached = this.entries.get(agentId);
+    return cached !== undefined && sameTargetFingerprint(cached.fingerprint, buildTargetFingerprint(target))
+      ? cached.session
+      : null;
+  }
+
   /**
    * Records the latest lifecycle fields and returns `true` only when one of
    * the ADR 0015 / #1036 trigger fields actually changed (`status`, `turnSeq`,

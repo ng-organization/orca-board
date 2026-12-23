@@ -1,5 +1,5 @@
 import {
-  LOCAL_MACHINE_CODE, parseJson, type AgentId, type AgentProvider,
+  LOCAL_MACHINE_CODE, parseJson, type AgentId, type AgentProvider, type MachineCode,
 } from "@orca-board/contract";
 import { z } from "zod";
 import type {
@@ -8,12 +8,14 @@ import type {
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
-import { PerMachineSerialQueue, createRemoteFileSliceReader } from "../adapters/remote-file-slice-reader.ts";
+import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
+import {
+  readRemoteFileTails, type TailBatchAnswer, type TailBatchRequest,
+} from "../adapters/remote-file-tail-batch.ts";
 import type { StoragePort, StoredConversationSession } from "../adapters/sqlite-store.ts";
-import { emitLiveDiff, snapshotBoardLiveFields, type BoardActivityEventState } from "./board-activity-events.ts";
 import { maxIso } from "./board-activity-tracker.ts";
-import type { MachineRegistry } from "./board-machine-registry.ts";
 import { getEffectiveCwd, type ResolvedMachineTarget } from "./board-reconciler.ts";
+import { ConversationFileCache, type CachedFileActivity } from "./conversation-file-cache.ts";
 import { SessionLocateCache } from "./session-locate-cache.ts";
 
 const TAIL_PROBE_BYTES = 16_384;
@@ -25,13 +27,6 @@ const TailTimestampRecordSchema = z.object({
   timestamp: z.unknown().optional(),
 });
 
-interface CachedFileActivity {
-  readonly inode: string;
-  readonly sizeBytes: number;
-  readonly mtimeMs: number;
-  readonly lastRecordIso: string | null;
-}
-
 export interface BoardConversationActivityProbeOptions {
   readonly store: StoragePort;
   readonly herdrClient: HerdrClientPort;
@@ -42,15 +37,28 @@ export interface BoardConversationActivityProbeOptions {
   readonly remoteExecTimeoutSeconds?: number | undefined;
 }
 
-export interface ProbeConversationActivityInput {
+export interface ConversationActivityTarget {
   readonly agentId: AgentId;
   readonly provider: AgentProvider;
   readonly terminal: HerdrTerminal;
   readonly machineInfo: ResolvedMachineTarget;
-  readonly nowMs: number;
 }
 
-export type ProbeConversationActivityFn = (input: ProbeConversationActivityInput) => Promise<string | null>;
+/** `failed` means "try again": it never says the agent has been quiet. */
+export interface ConversationActivityReading {
+  readonly kind: "read" | "failed";
+  readonly lastActivityAt: string | null;
+}
+
+export type ConversationSessionLookup =
+  | { readonly kind: "found"; readonly session: LocatedSession }
+  | { readonly kind: "none" }
+  | { readonly kind: "failed" };
+
+export interface RemoteActivityItem {
+  readonly target: ConversationActivityTarget;
+  readonly session: LocatedSession;
+}
 
 function clampValidTimestampToIso(rawMs: number, nowMs: number): string | null {
   if (!Number.isFinite(rawMs) || rawMs <= 0 || rawMs > nowMs + FUTURE_CLOCK_TOLERANCE_MS) return null;
@@ -97,6 +105,34 @@ function findCurrentStoredSession(store: StoragePort, agentId: AgentId): StoredC
   return sessions.find((s) => s.isCurrent) ?? sessions.at(-1);
 }
 
+function toLookup(session: LocatedSession | null, otherwise: "none" | "failed"): ConversationSessionLookup {
+  return session === null ? { kind: otherwise } : { kind: "found", session };
+}
+
+function toLocateTarget({ provider, terminal, machineInfo }: ConversationActivityTarget): SessionLocateTarget {
+  return {
+    provider, machineCode: machineInfo.machineCode,
+    hcMachineName: machineInfo.hcMachineName, machineConnected: machineInfo.machineConnected,
+    rootPid: terminal.pid ?? null, foregroundPid: terminal.foreground?.pid ?? null,
+    cwd: getEffectiveCwd(terminal),
+  };
+}
+
+function fileKeyOf(machineCode: MachineCode, filePath: string): string {
+  return `${machineCode}\0${filePath}`;
+}
+
+function sessionFilesOf(session: LocatedSession): readonly { readonly filePath: string; readonly wantTail: boolean }[] {
+  const primary = { filePath: session.filePath, wantTail: true };
+  return session.fullFilePath === null ? [primary] : [primary, { filePath: session.fullFilePath, wantTail: false }];
+}
+
+/** Names the failure without the message, which may carry a full file path. */
+export function describeReadFailure(err: unknown): string {
+  if (!(err instanceof Error)) return "unknown";
+  return "code" in err && typeof err.code === "string" ? err.code : err.name;
+}
+
 interface ReadSingleFileActivityParams {
   readonly agentId: AgentId;
   readonly cacheKey: string;
@@ -114,9 +150,7 @@ export class BoardConversationActivityProbe {
   private readonly localFileReader: FileSliceReaderPort;
   private readonly remoteQueue: PerMachineSerialQueue;
   private readonly remoteExecTimeoutSeconds: number;
-  private readonly fileCache = new Map<string, CachedFileActivity>();
-  private readonly fileKeysByAgent = new Map<AgentId, Set<string>>();
-  private readonly agentsByFileKey = new Map<string, Set<AgentId>>();
+  private readonly fileCache = new ConversationFileCache();
 
   constructor(options: BoardConversationActivityProbeOptions) {
     this.store = options.store;
@@ -130,97 +164,52 @@ export class BoardConversationActivityProbe {
 
   delete(agentId: AgentId): void {
     this.locateCache?.delete(agentId);
-    this.pruneAgentFileKeys(agentId);
+    this.fileCache.keepOnly(agentId, new Set());
   }
 
   clear(): void {
     this.locateCache?.clear();
     this.fileCache.clear();
-    this.fileKeysByAgent.clear();
-    this.agentsByFileKey.clear();
   }
 
-  private recordAgentFileKey(agentId: AgentId, cacheKey: string): void {
-    let keys = this.fileKeysByAgent.get(agentId);
-    if (keys === undefined) {
-      keys = new Set();
-      this.fileKeysByAgent.set(agentId, keys);
-    }
-    keys.add(cacheKey);
-    let owners = this.agentsByFileKey.get(cacheKey);
-    if (owners === undefined) {
-      owners = new Set();
-      this.agentsByFileKey.set(cacheKey, owners);
-    }
-    owners.add(agentId);
+  /** False when nothing can ever be read, so there is no first read to wait for. */
+  canRead(target: ConversationActivityTarget): boolean {
+    if (target.provider !== "agy" && target.provider !== "claude_code") return false;
+    return this.locateCache !== null || toLocatedFromStored(findCurrentStoredSession(this.store, target.agentId)) !== null;
   }
 
-  private evictFileCacheKey(cacheKey: string): void {
-    this.fileCache.delete(cacheKey);
-    const owners = this.agentsByFileKey.get(cacheKey);
-    if (owners === undefined) return;
-    this.agentsByFileKey.delete(cacheKey);
-    for (const ownerId of owners) {
-      const keys = this.fileKeysByAgent.get(ownerId);
-      keys?.delete(cacheKey);
-      if (keys?.size === 0) this.fileKeysByAgent.delete(ownerId);
-    }
+  /** The remote session a batch can read right now, without any remote call. */
+  peekSession(target: ConversationActivityTarget): LocatedSession | null {
+    if (this.locateCache === null) return toLocatedFromStored(findCurrentStoredSession(this.store, target.agentId));
+    return this.locateCache.peek(target.agentId, toLocateTarget(target));
   }
 
-  private detachSingleFileKey(agentId: AgentId, cacheKey: string): void {
-    const owners = this.agentsByFileKey.get(cacheKey);
-    owners?.delete(agentId);
-    if (owners === undefined || owners.size === 0) {
-      this.agentsByFileKey.delete(cacheKey);
-      this.fileCache.delete(cacheKey);
-    }
+  async lookupSession(target: ConversationActivityTarget): Promise<ConversationSessionLookup> {
+    const stored = toLocatedFromStored(findCurrentStoredSession(this.store, target.agentId));
+    const { machineCode, machineConnected } = target.machineInfo;
+    const isLocal = machineCode === LOCAL_MACHINE_CODE;
+    if (this.locateCache === null || (!isLocal && !machineConnected)) return toLookup(stored, "none");
+    const located = await this.locateCache.locate(target.agentId, toLocateTarget(target), isLocal ? "recheck" : "read");
+    if (located.kind === "located") return { kind: "found", session: located.session };
+    if (located.kind === "temporarily_unavailable") return toLookup(stored, "failed");
+    return { kind: located.kind === "unreachable" ? "failed" : "none" };
   }
 
-  private pruneAgentFileKeys(agentId: AgentId, keepKeys?: ReadonlySet<string>): void {
-    const keys = this.fileKeysByAgent.get(agentId);
-    if (keys === undefined) return;
-    for (const cacheKey of [...keys]) {
-      if (keepKeys?.has(cacheKey) === true) continue;
-      keys.delete(cacheKey);
-      this.detachSingleFileKey(agentId, cacheKey);
-    }
-    if (keys.size === 0) this.fileKeysByAgent.delete(agentId);
+  /** What the store alone says, for a machine that cannot be reached. */
+  readStored(target: ConversationActivityTarget, nowMs: number): ConversationActivityReading {
+    const stored = findCurrentStoredSession(this.store, target.agentId);
+    return { kind: "read", lastActivityAt: parseIsoTimestampClamped(stored?.lastActivityAt, nowMs) };
   }
 
-  private getFileReader(machineInfo: ResolvedMachineTarget): FileSliceReaderPort | null {
-    if (machineInfo.machineCode === LOCAL_MACHINE_CODE) return this.localFileReader;
-    if (!machineInfo.machineConnected || machineInfo.hcMachineName === null) return null;
-    return createRemoteFileSliceReader({
-      herdrClient: this.herdrClient, machineName: machineInfo.hcMachineName,
-      machineCode: machineInfo.machineCode, timeoutSeconds: this.remoteExecTimeoutSeconds, queue: this.remoteQueue,
-    });
-  }
-
-  private async resolveSession(
-    input: ProbeConversationActivityInput,
-    stored: StoredConversationSession | undefined,
-  ): Promise<LocatedSession | null> {
-    if (this.locateCache === null) return toLocatedFromStored(stored);
-    if (input.machineInfo.machineCode !== LOCAL_MACHINE_CODE && !input.machineInfo.machineConnected) {
-      return toLocatedFromStored(stored);
-    }
-    const target: SessionLocateTarget = {
-      provider: input.provider, machineCode: input.machineInfo.machineCode,
-      hcMachineName: input.machineInfo.hcMachineName, machineConnected: input.machineInfo.machineConnected,
-      rootPid: input.terminal.pid ?? null, foregroundPid: input.terminal.foreground?.pid ?? null,
-      cwd: getEffectiveCwd(input.terminal),
-    };
-    const reason = input.machineInfo.machineCode === LOCAL_MACHINE_CODE ? "recheck" : "read";
-    const located = await this.locateCache.locate(input.agentId, target, reason);
-    if (located.kind === "located") return located.session;
-    if (located.kind === "temporarily_unavailable") return toLocatedFromStored(stored);
-    return null;
+  private storedActivityOf(agentId: AgentId, session: LocatedSession, nowMs: number): string | null {
+    const stored = findCurrentStoredSession(this.store, agentId);
+    return stored?.sessionId === session.sessionId ? parseIsoTimestampClamped(stored.lastActivityAt, nowMs) : null;
   }
 
   private async readSingleFileActivity(params: ReadSingleFileActivityParams): Promise<string | null> {
     const stat = await params.reader.statFile(params.filePath);
     if (!stat.exists) {
-      this.evictFileCacheKey(params.cacheKey);
+      this.fileCache.evict(params.cacheKey);
       return null;
     }
     let lastRecordIso: string | null = null;
@@ -235,84 +224,105 @@ export class BoardConversationActivityProbe {
           inode: stat.inode, sizeBytes: stat.sizeBytes, mtimeMs: stat.mtimeMs, lastRecordIso,
         });
       }
-      this.recordAgentFileKey(params.agentId, params.cacheKey);
+      this.fileCache.addOwner(params.agentId, params.cacheKey);
     }
     return maxIso([lastRecordIso, clampValidTimestampToIso(stat.mtimeMs, params.nowMs)]);
   }
 
-  private async probeSessionFiles(
-    input: ProbeConversationActivityInput,
-    session: LocatedSession,
-    reader: FileSliceReaderPort,
-  ): Promise<string | null> {
-    const primaryKey = `${input.machineInfo.machineCode}\0${session.filePath}`;
-    const primaryIso = await this.readSingleFileActivity({
-      agentId: input.agentId, cacheKey: primaryKey, filePath: session.filePath,
-      reader, nowMs: input.nowMs, parseTail: true,
-    });
-    const keepKeys = new Set<string>([primaryKey]);
-    let fullIso: string | null = null;
-    if (session.fullFilePath !== null) {
-      const fullKey = `${input.machineInfo.machineCode}\0${session.fullFilePath}`;
-      keepKeys.add(fullKey);
-      fullIso = await this.readSingleFileActivity({
-        agentId: input.agentId, cacheKey: fullKey, filePath: session.fullFilePath,
-        reader, nowMs: input.nowMs, parseTail: false,
-      });
+  private async readLocalSessionFiles(agentId: AgentId, session: LocatedSession, nowMs: number): Promise<string | null> {
+    const isos: (string | null)[] = [];
+    const keepKeys = new Set<string>();
+    for (const { filePath, wantTail } of sessionFilesOf(session)) {
+      const cacheKey = fileKeyOf(LOCAL_MACHINE_CODE, filePath);
+      keepKeys.add(cacheKey);
+      isos.push(await this.readSingleFileActivity({
+        agentId, cacheKey, filePath, reader: this.localFileReader, nowMs, parseTail: wantTail,
+      }));
     }
-    this.pruneAgentFileKeys(input.agentId, keepKeys);
-    return maxIso([primaryIso, fullIso]);
+    this.fileCache.keepOnly(agentId, keepKeys);
+    return maxIso(isos);
   }
 
-  async probe(input: ProbeConversationActivityInput): Promise<string | null> {
-    if (input.terminal.state !== "live" || (input.provider !== "agy" && input.provider !== "claude_code")) {
-      return null;
-    }
-    const stored = findCurrentStoredSession(this.store, input.agentId);
+  /** Reads one agent whose conversation file is on this machine. */
+  async readLocal(target: ConversationActivityTarget, now: () => number): Promise<ConversationActivityReading> {
     try {
-      const session = await this.resolveSession(input, stored);
-      const storedMatchesSession = stored !== undefined && (session === null || session.sessionId === stored.sessionId);
-      const storedIso = storedMatchesSession && session !== null
-        ? parseIsoTimestampClamped(stored.lastActivityAt, input.nowMs)
-        : null;
-      if (session === null) {
-        this.pruneAgentFileKeys(input.agentId);
-        return null;
+      const lookup = await this.lookupSession(target);
+      if (lookup.kind === "failed") return { kind: "failed", lastActivityAt: null };
+      if (lookup.kind === "none") {
+        this.fileCache.keepOnly(target.agentId, new Set());
+        return { kind: "read", lastActivityAt: null };
       }
-      const reader = this.getFileReader(input.machineInfo);
-      if (reader === null) return storedIso;
-      const filesIso = await this.probeSessionFiles(input, session, reader);
-      return maxIso([filesIso, storedIso]);
+      const filesIso = await this.readLocalSessionFiles(target.agentId, lookup.session, now());
+      return { kind: "read", lastActivityAt: maxIso([filesIso, this.storedActivityOf(target.agentId, lookup.session, now())]) };
     } catch (err: unknown) {
       this.logger.debug("board_conversation_activity_probe_failed", {
-        agentId: input.agentId, error: err instanceof Error ? err.message : String(err),
+        agentId: target.agentId, reason: describeReadFailure(err),
       });
-      return stored !== undefined ? parseIsoTimestampClamped(stored.lastActivityAt, input.nowMs) : null;
+      return { ...this.readStored(target, now()), kind: "failed" };
     }
   }
-}
 
-export async function refreshConversationActivitiesOnBoard(
-  state: BoardActivityEventState & {
-    readonly machines: MachineRegistry;
-    readonly conversationActivityProbe: BoardConversationActivityProbe;
-  },
-): Promise<void> {
-  const prev = snapshotBoardLiveFields(state);
-  const nowMs = state.now().getTime();
-  let advancedAny = false;
-  for (const entry of state.publishedByAgentId.values()) {
-    const addr = state.addressByAgentId.get(entry.summary.id);
-    if (addr === undefined) continue;
-    const terminal = state.terminalsByAddress.get(addr);
-    const machineInfo = state.machines.resolveForAddress(addr);
-    if (terminal?.state !== "live" || machineInfo === null) continue;
-    const convIso = await state.conversationActivityProbe.probe({
-      agentId: entry.summary.id, provider: entry.summary.provider, terminal, machineInfo, nowMs,
-    });
-    if (state.activityTracker.recordConversationActivity(entry.summary.id, convIso)) {
-      advancedAny = true;
-    }
+  async probe(input: ConversationActivityTarget & { readonly nowMs: number }): Promise<string | null> {
+    if (input.terminal.state !== "live" || !this.canRead(input)) return null;
+    return (await this.readLocal(input, () => input.nowMs)).lastActivityAt;
   }
-  if (advancedAny) emitLiveDiff(state, prev, true);
+
+  /** Reads every given agent of one remote machine with a single remote command. */
+  async readRemoteBatch(
+    machine: { readonly machineCode: MachineCode; readonly machineName: string },
+    items: readonly RemoteActivityItem[],
+    now: () => number,
+  ): Promise<readonly ConversationActivityReading[]> {
+    const wanted = new Map<string, boolean>();
+    for (const { filePath, wantTail } of items.flatMap((item) => sessionFilesOf(item.session))) {
+      wanted.set(filePath, wantTail || wanted.get(filePath) === true);
+    }
+    const known = new Map<string, CachedFileActivity>();
+    const requests = [...wanted].map(([filePath, wantTail]): TailBatchRequest => {
+      const cached = this.fileCache.get(fileKeyOf(machine.machineCode, filePath));
+      if (cached !== undefined) known.set(filePath, cached);
+      return { filePath, wantTail, known: cached ?? null };
+    });
+    const answers = await readRemoteFileTails({
+      ...machine, requests, herdrClient: this.herdrClient, queue: this.remoteQueue,
+      timeoutSeconds: this.remoteExecTimeoutSeconds, maxTailBytes: TAIL_PROBE_BYTES,
+    });
+    const nowMs = now();
+    const activityByPath = new Map<string, string | null | undefined>();
+    requests.forEach(({ filePath }, index) => {
+      const cacheKey = fileKeyOf(machine.machineCode, filePath);
+      activityByPath.set(filePath, this.absorbAnswer(cacheKey, answers[index], known.get(filePath), nowMs));
+    });
+    return items.map(({ target, session }) => {
+      const files = sessionFilesOf(session);
+      const keys = files.map(({ filePath }) => fileKeyOf(machine.machineCode, filePath));
+      for (const key of keys) if (this.fileCache.get(key) !== undefined) this.fileCache.addOwner(target.agentId, key);
+      this.fileCache.keepOnly(target.agentId, new Set(keys));
+      const isos = files.map(({ filePath }) => activityByPath.get(filePath));
+      return {
+        kind: isos.includes(undefined) ? "failed" : "read",
+        lastActivityAt: maxIso([...isos, this.storedActivityOf(target.agentId, session, nowMs)]),
+      };
+    });
+  }
+
+  /** Returns the file's last activity, null when it has none, undefined when it could not be read. */
+  private absorbAnswer(
+    cacheKey: string, answer: TailBatchAnswer | undefined, known: CachedFileActivity | undefined, nowMs: number,
+  ): string | null | undefined {
+    if (answer === undefined || answer.kind === "failed") return undefined;
+    if (answer.kind === "missing") {
+      this.fileCache.evict(cacheKey);
+      return null;
+    }
+    if (answer.kind === "same") {
+      return maxIso([known?.lastRecordIso, clampValidTimestampToIso(known?.mtimeMs ?? Number.NaN, nowMs)]);
+    }
+    let lastRecordIso: string | null = null;
+    if (answer.tail !== null) {
+      lastRecordIso = extractLastRecordTimestampFromTail(answer.tail.toString("utf8"), nowMs);
+      this.fileCache.set(cacheKey, { ...answer.fingerprint, lastRecordIso });
+    }
+    return maxIso([lastRecordIso, clampValidTimestampToIso(answer.fingerprint.mtimeMs, nowMs)]);
+  }
 }

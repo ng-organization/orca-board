@@ -1,0 +1,226 @@
+import { LOCAL_MACHINE_CODE, type AgentId, type MachineCode } from "@orca-board/contract";
+import type { LocatedSession } from "../adapters/conversation-types.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
+import { emitLiveDiff, snapshotBoardLiveFields, type BoardActivityEventState } from "./board-activity-events.ts";
+import type { BoardActivityTracker } from "./board-activity-tracker.ts";
+import {
+  BoardConversationActivityProbe, describeReadFailure, type BoardConversationActivityProbeOptions,
+  type ConversationActivityReading, type ConversationActivityTarget, type RemoteActivityItem,
+} from "./board-conversation-activity.ts";
+import type { MachineRegistry } from "./board-machine-registry.ts";
+
+const LOCAL_READ_CONCURRENCY = 8;
+/** After this many failed rounds in a row the file counts as unreadable, not as "not read yet". */
+const FAILED_READS_BEFORE_UNREADABLE = 3;
+
+export type KnownConversationActivityFn = (target: ConversationActivityTarget) => string | null;
+
+type RoundBoardState = BoardActivityEventState & { readonly machines: MachineRegistry };
+
+/** One agent's reads. A removed agent drops its entry, which voids reads still under way. */
+interface AgentReads {
+  lastActivityAt: string | null;
+  failedInARow: number;
+  /** From the store, used while the remote lookup is temporarily unavailable. */
+  fallbackSession: LocatedSession | null;
+}
+
+interface RoundItem {
+  readonly target: ConversationActivityTarget;
+  readonly reads: AgentReads;
+}
+
+interface RemoteMachine {
+  readonly machineCode: MachineCode;
+  readonly machineName: string;
+}
+
+/**
+ * Reads conversation files beside the board's work queue. Every machine has its own
+ * lanes; a lane still busy with its last round skips the new one. Results touch board
+ * data only in `applyReadings`, which never waits for anything.
+ */
+export class BoardConversationRounds {
+  private readonly files: BoardConversationActivityProbe;
+  private readonly tracker: BoardActivityTracker;
+  private readonly logger: ServerLogger;
+  private readonly readsByAgent = new Map<AgentId, AgentReads>();
+  private readonly busyLanes = new Set<string>();
+  private stopped = false;
+
+  constructor(options: BoardConversationActivityProbeOptions, tracker: BoardActivityTracker) {
+    this.files = new BoardConversationActivityProbe(options);
+    this.tracker = tracker;
+    this.logger = options.logger;
+  }
+
+  /** What the last read found, at once; an agent never read before starts waiting for one. */
+  probe(target: ConversationActivityTarget): string | null {
+    return this.readsOf(target).lastActivityAt;
+  }
+
+  delete(agentId: AgentId): void {
+    this.readsByAgent.delete(agentId);
+    this.files.delete(agentId);
+  }
+
+  /** Reads under way are not waited for; whatever they bring back is dropped. */
+  stop(): void {
+    this.stopped = true;
+    this.readsByAgent.clear();
+    this.files.clear();
+  }
+
+  startRound(state: RoundBoardState): void {
+    if (this.stopped) return;
+    for (const [machineCode, items] of this.collectItems(state)) {
+      if (machineCode === LOCAL_MACHINE_CODE) {
+        this.runLane("local", () => this.readLocalItems(state, items));
+        continue;
+      }
+      const info = items[0]?.target.machineInfo;
+      if (info?.machineConnected !== true || info.hcMachineName === null) {
+        const nowMs = state.now().getTime();
+        this.applyReadings(state, items, items.map(({ target }) => this.files.readStored(target, nowMs)));
+        continue;
+      }
+      this.startRemoteRound(state, { machineCode, machineName: info.hcMachineName }, items);
+    }
+  }
+
+  private readsOf(target: ConversationActivityTarget): AgentReads {
+    const existing = this.readsByAgent.get(target.agentId);
+    if (existing !== undefined) return existing;
+    const created: AgentReads = { lastActivityAt: null, failedInARow: 0, fallbackSession: null };
+    this.readsByAgent.set(target.agentId, created);
+    if (this.files.canRead(target)) this.tracker.awaitFirstRead(target.agentId);
+    return created;
+  }
+
+  private collectItems(state: RoundBoardState): Map<MachineCode, RoundItem[]> {
+    const byMachine = new Map<MachineCode, RoundItem[]>();
+    for (const { summary } of state.publishedByAgentId.values()) {
+      const address = state.addressByAgentId.get(summary.id);
+      if (address === undefined) continue;
+      const terminal = state.terminalsByAddress.get(address);
+      const machineInfo = state.machines.resolveForAddress(address);
+      if (terminal?.state !== "live" || machineInfo === null) continue;
+      const target = { agentId: summary.id, provider: summary.provider, terminal, machineInfo };
+      if (!this.files.canRead(target)) continue;
+      const items = byMachine.get(machineInfo.machineCode) ?? [];
+      items.push({ target, reads: this.readsOf(target) });
+      byMachine.set(machineInfo.machineCode, items);
+    }
+    return byMachine;
+  }
+
+  /** Starts the lane unless its last round is still under way. */
+  private runLane(lane: string, work: () => Promise<void>): boolean {
+    if (this.busyLanes.has(lane)) return false;
+    this.busyLanes.add(lane);
+    work()
+      .catch((err: unknown) => {
+        this.logger.debug("board_conversation_round_failed", { reason: describeReadFailure(err) });
+      })
+      .finally(() => { this.busyLanes.delete(lane); });
+    return true;
+  }
+
+  private async readLocalItems(state: RoundBoardState, items: readonly RoundItem[]): Promise<void> {
+    const pending = [...items];
+    const readNext = async (): Promise<void> => {
+      for (let item = pending.shift(); item !== undefined && !this.stopped; item = pending.shift()) {
+        const reading = await this.files.readLocal(item.target, () => state.now().getTime());
+        this.applyReadings(state, [item], [reading]);
+      }
+    };
+    await Promise.all(Array.from({ length: LOCAL_READ_CONCURRENCY }, readNext));
+  }
+
+  /**
+   * One command reads all files already found. Agents without a file are looked up one by
+   * one on a lane of their own, so at most one read and one lookup ever sit in the
+   * per-machine queue that conversation pages share.
+   */
+  private startRemoteRound(state: RoundBoardState, machine: RemoteMachine, items: readonly RoundItem[]): void {
+    const readable = this.withSessions(items);
+    const readStarted = readable.length > 0 && this.runLane(`${machine.machineCode}:read`, () => this.readRemote(state, machine, readable));
+    const unlocated = items.filter(({ target }) => this.files.peekSession(target) === null);
+    if (unlocated.length === 0) return;
+    this.runLane(`${machine.machineCode}:locate`, async () => {
+      await this.locateRemote(state, unlocated);
+      const found = this.withSessions(unlocated);
+      if (readStarted || found.length === 0) return;
+      this.runLane(`${machine.machineCode}:read`, () => this.readRemote(state, machine, found));
+    });
+  }
+
+  private withSessions(items: readonly RoundItem[]): readonly (RoundItem & RemoteActivityItem)[] {
+    return items.flatMap((item) => {
+      const session = this.isCurrent(item) ? (this.files.peekSession(item.target) ?? item.reads.fallbackSession) : null;
+      return session === null ? [] : [{ ...item, session }];
+    });
+  }
+
+  private async locateRemote(state: RoundBoardState, items: readonly RoundItem[]): Promise<void> {
+    for (const item of items) {
+      if (!this.isCurrent(item)) continue;
+      const lookup = await this.files.lookupSession(item.target);
+      item.reads.fallbackSession = lookup.kind === "found" ? lookup.session : null;
+      if (lookup.kind === "found") continue;
+      this.applyReadings(state, [item], [{ kind: lookup.kind === "none" ? "read" : "failed", lastActivityAt: null }]);
+    }
+  }
+
+  private async readRemote(
+    state: RoundBoardState, machine: RemoteMachine, items: readonly (RoundItem & RemoteActivityItem)[],
+  ): Promise<void> {
+    let readings: readonly ConversationActivityReading[];
+    try {
+      readings = await this.files.readRemoteBatch(machine, items, () => state.now().getTime());
+    } catch (err: unknown) {
+      this.logger.debug("board_conversation_batch_failed", {
+        machineCode: machine.machineCode, files: items.length, reason: describeReadFailure(err),
+      });
+      const nowMs = state.now().getTime();
+      readings = items.map(({ target }) => ({ ...this.files.readStored(target, nowMs), kind: "failed" }));
+    }
+    this.applyReadings(state, items, readings);
+  }
+
+  private isCurrent({ target, reads }: RoundItem): boolean {
+    return !this.stopped && this.readsByAgent.get(target.agentId) === reads;
+  }
+
+  /** Synchronous on purpose. Only ever moves activity forward; status and name are not touched. */
+  private applyReadings(
+    state: RoundBoardState, items: readonly RoundItem[], readings: readonly ConversationActivityReading[],
+  ): void {
+    const changes: { readonly agentId: AgentId; readonly lastActivityAt: string | null; readonly settles: boolean }[] = [];
+    items.forEach((item, index) => {
+      const reading = readings[index];
+      const { agentId } = item.target;
+      if (reading === undefined || !this.isCurrent(item)) {
+        // The read may have cached files for an agent that has left meanwhile.
+        if (!this.readsByAgent.has(agentId)) this.files.delete(agentId);
+        return;
+      }
+      item.reads.failedInARow = reading.kind === "failed" ? item.reads.failedInARow + 1 : 0;
+      item.reads.lastActivityAt = reading.lastActivityAt ?? item.reads.lastActivityAt;
+      changes.push({
+        agentId, lastActivityAt: reading.lastActivityAt,
+        settles: reading.kind === "read" || item.reads.failedInARow >= FAILED_READS_BEFORE_UNREADABLE,
+      });
+    });
+    const news = changes.filter(({ agentId, lastActivityAt, settles }) =>
+      (settles && this.tracker.isAwaitingFirstRead(agentId)) ||
+      this.tracker.isNewerActivity(agentId, lastActivityAt));
+    if (news.length === 0) return;
+    const prev = snapshotBoardLiveFields(state);
+    for (const { agentId, lastActivityAt, settles } of news) {
+      this.tracker.recordConversationActivity(agentId, lastActivityAt);
+      if (settles) this.tracker.settleFirstRead(agentId);
+    }
+    emitLiveDiff(state, prev, true);
+  }
+}

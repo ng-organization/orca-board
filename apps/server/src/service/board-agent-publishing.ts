@@ -13,7 +13,7 @@ import {
   BoardActivityTracker, DEFAULT_STALL_MINUTES, EMPTY_WORK_GROUP_BOARD_CONTEXT,
   type ActiveMergeTaskSummary, type WorkGroupBoardContext,
 } from "./board-activity-state.ts";
-import { BoardConversationActivityProbe } from "./board-conversation-activity.ts";
+import { BoardConversationRounds } from "./board-conversation-rounds.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
 import {
   buildScopedIds, durableSummaryEquals, parseHerdrAddress, projectSummaryEquals,
@@ -47,7 +47,7 @@ export interface BoardRuntimeState {
   readonly activitiesByAgentId: Map<AgentId, string | null>;
   readonly conversationSeqByAgentId: Map<AgentId, number>;
   readonly activityTracker: BoardActivityTracker;
-  readonly conversationActivityProbe: BoardConversationActivityProbe;
+  readonly conversationActivityProbe: BoardConversationRounds;
   readonly stallMinutes: number;
   activeMergeTasks: readonly ActiveMergeTaskSummary[];
   workGroupContext: WorkGroupBoardContext;
@@ -103,6 +103,7 @@ export function createBoardRuntimeState(
   const remoteProjectAliases = buildRemoteProjectAliasTargets(options.remoteAliases);
   const restored = restoreBoardLineageAndCrashes(options.store, now().toISOString(), remoteProjectAliases, localMachineLabel);
   const recognizeProvider = buildRecognizeProvider(options);
+  const activityTracker = new BoardActivityTracker();
   const state: BoardRuntimeState = {
     options, now, machines, remoteProjectAliases, ...restored,
     terminalsByAddress: new Map<string, HerdrTerminal>(),
@@ -122,8 +123,8 @@ export function createBoardRuntimeState(
     addressByAgentId: new Map<AgentId, string>(),
     activitiesByAgentId: new Map<AgentId, string | null>(),
     conversationSeqByAgentId: new Map<AgentId, number>(),
-    activityTracker: new BoardActivityTracker(),
-    conversationActivityProbe: new BoardConversationActivityProbe(options),
+    activityTracker,
+    conversationActivityProbe: new BoardConversationRounds(options, activityTracker),
     stallMinutes: options.limits?.stallMinutes ?? DEFAULT_STALL_MINUTES,
     activeMergeTasks: [],
     workGroupContext: EMPTY_WORK_GROUP_BOARD_CONTEXT,
