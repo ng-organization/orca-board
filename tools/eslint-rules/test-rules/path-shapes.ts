@@ -75,6 +75,13 @@ function compact(shapes: readonly PathShape[]): readonly PathShape[] {
   return [...kinds.values()];
 }
 
+/** 挑选条件保证了结尾：看不出来的部分按它算；写死的文字对不上，说明这一种不会被挑中。 */
+function withEnding(shape: PathShape, ending: string | undefined): readonly PathShape[] {
+  if (ending === undefined) return [shape];
+  if (shape.isOpen) return [{ ...shape, tail: ending }];
+  return shape.tail.endsWith(ending) ? [shape] : [];
+}
+
 /** 每一段各有几种可能时，把组合都列出来。 */
 function combine(
   parts: readonly (readonly PathShape[])[], append: (left: PathShape, right: PathShape) => PathShape,
@@ -144,7 +151,9 @@ export class PathReader {
     // `path = path + "x"` 这类自己套自己的写法：绕回来就当看不出来。
     if (this.active.has(node)) return [UNKNOWN_PATH];
     this.active.add(node);
-    const shapes = this.trace(node).flatMap((origin) => this.originShapes(origin));
+    const shapes = this.trace(node).flatMap((origin) =>
+      this.originShapes(origin).flatMap((shape) => withEnding(shape, origin.ending)),
+    );
     this.active.delete(node);
     return compact(shapes);
   }

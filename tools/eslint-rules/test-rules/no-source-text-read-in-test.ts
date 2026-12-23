@@ -50,7 +50,7 @@ export const noSourceTextReadInTestRule = createOrcaRule<[], MessageId>({
     schema: [],
     messages: {
       noSourceTextReadInTest:
-        "测试不准读仓库里的 .ts / .tsx 源码文本来断言（也包括看不出读的是不是源码的写法）：这种测试只锁住字面写法，行为坏了照样过。请改测外部行为：导入被测模块调用它，断言返回值、输出或界面；要守代码写法的，改成 tools/eslint-rules/ 里的规则。读的其实是 .json、.css 等文件时，把带扩展名的文件名直接写进路径；读测试自己造的文件时，路径从 mkdtemp、tmpdir 拼起（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "测试不准读仓库里的 .ts / .tsx 源码文本来断言（也包括看不出读的是不是源码的写法）：这种测试只锁住字面写法，行为坏了照样过。请改测外部行为：导入被测模块调用它，断言返回值、输出或界面；要守代码写法的，改成 tools/eslint-rules/ 里的规则。读的其实是 .json、.css 等文件时，把带扩展名的文件名直接写进路径，列目录的在 .filter、.find 里写明 endsWith(\".md\") 这样的条件；读测试自己造的文件时，路径从 mkdtemp、tmpdir 拼起（见 docs/adr/0012-code-standards-layout-docs.md）。",
     },
   },
   create(context) {

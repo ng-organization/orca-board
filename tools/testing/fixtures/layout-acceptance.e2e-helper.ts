@@ -11,7 +11,7 @@ const LIST_ANCHOR = "packages/host-runtime";
 const DEPCRUISE_CONFIG = join(REPO_ROOT, ".dependency-cruiser.mjs");
 const CHECK_SCRIPTS = ["check:layout", "check:deps"] as const;
 
-const REAL_CHECK_FILES = [
+export const REAL_CHECK_FILES = [
   "package.json", "tsconfig.json", "tsconfig.base.json", ".dependency-cruiser.mjs",
   "tools/run-with-ci-env.ts", "tools/ci-guards/ci-env/ci-env.ts", "tools/quality/check-shared.ts",
   "tools/layout/block-layout-check.ts", "tools/layout/check-layout.ts", "tools/layout/depcruise-rules.ts",
