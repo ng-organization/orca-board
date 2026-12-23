@@ -295,8 +295,4 @@ li:focus-within > .agent-row-container .row-hover-actions,
   .conversation-scroll { padding: calc(var(--spacing) * 3) calc(var(--spacing) * 2); }
   .message-composer, .terminal-screen-body { min-width: 0; max-width: 100%; }
   .terminal-label-tag--group { display: none; }
-  .agent-primary-line { flex-wrap: wrap; row-gap: calc(var(--spacing) * 0.5); }
-  .agent-name-content { container-type: normal; flex: 1 0 auto; flex-wrap: wrap; max-width: 100%; }
-  .agent-name-main { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-  .agent-activity-time { margin-left: auto; }
 }
