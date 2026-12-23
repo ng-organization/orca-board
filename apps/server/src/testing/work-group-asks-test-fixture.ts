@@ -70,7 +70,7 @@ export function askEntry(id: string, fields: Fields = {}, ask: Fields | null = {
     kind: "decide", summary: `${QUESTION} -> Wait (no rollback window)`, links: [], read: false,
     ...(ask === null ? {} : {
       ask: {
-        question: QUESTION, options: ["Migrate", "Wait"], recommendation: "Wait", reason: "no rollback window", version: 1,
+        question: QUESTION, options: ["Migrate", "Wait"], recommendation: "Wait", reason: "no rollback window", optionEffects: [null, null], version: 1,
         since: "2026-12-20T07:00:00.000Z", fromLead, issueNumber: from === "t9" ? null : ISSUE_A, projectId: PROJECT, ...ask,
       },
     }),

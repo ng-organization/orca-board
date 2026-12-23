@@ -61,7 +61,7 @@ it("done / decide / stuck 以紧凑摘要和外部链接写进 oin-，不存证�
   expect(entries.map((entry) => ({ ...entry, time: typeof entry.time }))).toEqual([
     { ...common, id: "box2/t5#1", seq: 1, kind: "done", summary: "done 7", links: ["https://example.com/org/repo/pull/7"] },
     { ...common, id: "box2/t5#2", seq: 2, kind: "decide", summary: "Which cache? -> memory (simpler)", links: [], ask: {
-      question: "Which cache?", options: ["redis", "memory"], recommendation: "memory", reason: "simpler",
+      question: "Which cache?", options: ["redis", "memory"], recommendation: "memory", reason: "simpler", optionEffects: [null, null],
       version: 1, since: entries[1]?.time, fromLead: false, issueNumber: ISSUE, projectId: PROJECT,
     } },
     { ...common, id: "box2/t5#3", seq: 3, kind: "stuck", summary: "build: token (rerun)", links: [] },
