@@ -76,4 +76,34 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.error_submit_internal_with_id":
     "Failed to submit answer. Retry shortly (error ID {errorId}).",
   "questions.error_stale_dismiss": "Dismiss",
+  "questions.askpass_title": "Enter password to approve command",
+  "questions.askpass_announcement":
+    "A command is waiting for your password: {reason}",
+  "questions.askpass_seconds_left": "{seconds} s left",
+  "questions.askpass_waiting_behind": "{count} more waiting",
+  "questions.askpass_command_label": "Full command",
+  "questions.askpass_cwd_label": "Directory",
+  "questions.askpass_reason_label": "Purpose",
+  "questions.askpass_terminal_label": "Terminal",
+  "questions.askpass_password_label": "Password",
+  "questions.askpass_approve_button": "Approve and run",
+  "questions.askpass_reject_button": "Reject",
+  "questions.askpass_approved": "Approved",
+  "questions.askpass_rejected": "Rejected",
+  "questions.askpass_wrong_password":
+    "The last password was incorrect. Enter it again",
+  "questions.askpass_expired":
+    "This request has expired and can no longer be approved",
+  "questions.askpass_cancelled":
+    "This request was cancelled. The command is no longer waiting for a password",
+  "questions.askpass_already_rejected":
+    "This request was already rejected and cannot be changed",
+  "questions.askpass_already_approved":
+    "This request was already approved and cannot be changed",
+  "questions.askpass_gone":
+    "This request was not found. It may already be handled",
+  "questions.askpass_invalid_password":
+    "The password is too long or contains unsupported characters such as line breaks. Enter it again",
+  "questions.askpass_unconfirmed":
+    "Connection lost. Delivery is not confirmed. Wait for this card to update",
 });
