@@ -4,7 +4,7 @@ import { z } from "zod";
 import { sanitizeAiOutput } from "./ai-output-sanitizer.ts";
 import { sanitizeLogString, type SanitizerContext } from "./log-sanitizer.ts";
 
-/** 「不能洗坏」的三条：洗到哪里停。停早了留下半截，停晚了吞掉正文。 */
+/** 「不能洗坏」的几条：洗到哪里停。停早了留下半截，停晚了吞掉正文。 */
 
 const CONTEXT: SanitizerContext = {
   homeDir: "/srv/people/alice",
@@ -118,6 +118,47 @@ const URL_TEXTS: readonly Cut[] = [
 ];
 
 it.each(onEachSide(URL_TEXTS))("补定 8：$side 里网址洗干净，前后文一字不差：$kind", (entry) => {
+  expect(findProblems(entry)).toEqual([]);
+});
+
+/** 网址里本该编码、但有人会直接写进密码的字。 */
+const RAW_PASSWORD_CHARS = ["{", "}", "|", "^", "`"] as const;
+
+it.each(SIDES)("补定 10：$side 里网址的密码直接写了花括号、竖线、^、反引号，整个洗到最后一个 @", ({ pass }) => {
+  const passwords = RAW_PASSWORD_CHARS.flatMap((char) => [
+    `front11${char}tail77`,
+    `${char}front11tail77${char}`,
+    `front11${char}mid@${char}tail77`,
+    `12front11${char}tail77`,
+  ]);
+  const leftover = passwords.filter((password) => {
+    const out = pass(`拉取 https://bot:${password}@buildhost/a?n=1 失败`);
+    return /front11|mid|tail77/u.test(out) || !out.startsWith("拉取 https://bot:") || !out.endsWith("@buildhost/a?n=1 失败");
+  });
+  expect(leftover).toEqual([]);
+});
+
+it.each(SIDES)("补定 10：$side 里冒号后是端口、紧跟着这类字的，不当成密码，后文还在", ({ pass }) => {
+  const swallowed = RAW_PASSWORD_CHARS.filter((char) => {
+    const out = pass(`{url:http://localhost:3000${char},owner:dev@example.com${char} 处理`);
+    return out.includes("dev@") || !out.startsWith(`{url:http://localhost:3000${char},owner:`) || !out.endsWith(`${char} 处理`);
+  });
+  expect(swallowed).toEqual([]);
+});
+
+const RAW_PASSWORD_TEXTS: readonly Cut[] = [
+  { kind: "没加引号的对象里的端口", before: "{url:http://localhost:3000},", secret: "dev@example.com", after: " 处理", gone: ["dev", "example"] },
+  { kind: "JSON 里的密码", before: '{"url":"https://bot:', secret: "pa{ss}77", after: '@buildhost/a","n":{"m":1}}', gone: ["pa{", "ss}77"] },
+  { kind: "转义过的 JSON", before: String.raw`{\"url\":\"https://bot:`, secret: "pa|ss77", after: String.raw`@buildhost/a\",\"n\":1}`, gone: ["pa|", "ss77"] },
+  { kind: "JSON 里引号后面才有 @", before: '{"url":"http://box:up}","list":[{"n":1}],"owner":"', secret: "dev@example.com", after: '"}', gone: ["dev", "example"] },
+  { kind: "空白后面才有 @", before: "见 http://box:up} 或 {找 ", secret: "dev@example.com", after: "}", gone: ["dev", "example"] },
+  { kind: "尖括号后面才有 @", before: "<http://box:up|文档>,", secret: "dev@example.com", after: " 处理", gone: ["dev", "example"] },
+  { kind: "路径后面才有 @", before: "见 http://localhost:3000/{id}/a?owner=", secret: "dev@example.com", after: " 处理", gone: ["dev", "example"] },
+  { kind: "密码后面的路径里有花括号", before: "拉取 https://bot:", secret: "pa^ss77", after: "@buildhost/{id}/a 失败", gone: ["pa^", "ss77"] },
+  { kind: "端口后面另有一个带密码的网址", before: "`http://localhost:3000`|https://bot:", secret: "pa}ss77", after: "@buildhost/a 失败", gone: ["pa}", "ss77"] },
+];
+
+it.each(onEachSide(RAW_PASSWORD_TEXTS))("补定 10：$side 里密码洗干净，JSON 和前后文一字不差：$kind", (entry) => {
   expect(findProblems(entry)).toEqual([]);
 });
 
