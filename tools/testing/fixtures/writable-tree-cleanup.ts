@@ -6,7 +6,7 @@ function isMissingEntryError(err: unknown): boolean {
 }
 
 /**
- * 递归为目录树恢复属主写权限（跳过符号链接，忽略并发消失的 ENOENT 项），
+ * 递归为目录树恢复属主写权限（跳过符号链接和硬链接，忽略并发消失的 ENOENT 项），
  * 避免 POSIX 下 `rm({ recursive: true, force: true })` 删除只读目录（0o555）时触发 EACCES。
  */
 export async function makeTreeWritable(target: string): Promise<void> {
@@ -30,7 +30,8 @@ export async function makeTreeWritable(target: string): Promise<void> {
     }
     return;
   }
-  if (info.isFile()) {
+  // 硬链接跟外面的原文件共用权限，改了会伤到原文件；删它只要上级目录可写。
+  if (info.isFile() && info.nlink === 1) {
     await chmod(target, 0o600);
   }
 }
