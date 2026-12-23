@@ -1,5 +1,6 @@
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
+import { formatUnknownError } from "../../quality/check-shared.ts";
 import {
   extractApiErrorSuffix,
   fetchCompareMergeBase,
@@ -26,12 +27,23 @@ const GitHubWorkflowRunSchema = z.object({
   path: z.string().optional(),
   event: z.string(),
   status: z.string().nullable(),
+  conclusion: z.string().nullable().optional(),
   head_sha: z.string(),
+  run_attempt: z.number().int().positive().optional(),
+  run_started_at: z.string().nullable().optional(),
 });
 
 const GitHubWorkflowRunsResponseSchema = z.object({
   workflow_runs: z.array(GitHubWorkflowRunSchema),
 });
+
+const GitHubCommentSchema = z.object({
+  body: z.string().nullable(),
+  user: z.object({ login: z.string() }).nullable(),
+});
+
+/** 工作流用 GITHUB_TOKEN 留言时的署名。 */
+const WORKFLOW_BOT_LOGIN = "github-actions[bot]";
 
 export interface OpenPullRequestSummary {
   readonly number: number;
@@ -45,43 +57,93 @@ export interface WorkflowRunSummary {
   readonly path: string;
   readonly event: string;
   readonly status: string;
+  /** 结束时的结果，例如 cancelled；还没结束时为 null。 */
+  readonly conclusion: string | null;
   readonly headSha: string;
+  readonly attempt: number;
+  /** 最近一次跑起来的时间（重跑会更新）；GitHub 没给或读不懂时为 null。 */
+  readonly startedAtMs: number | null;
+}
+
+export type WorkflowRunAction = "cancel" | "force-cancel" | "rerun";
+
+export interface GitHubActionResult {
+  readonly ok: boolean;
+  readonly message: string;
 }
 
 function toWorkflowRunSummary(
   run: z.infer<typeof GitHubWorkflowRunSchema>,
 ): WorkflowRunSummary {
+  const startedAtMs = Date.parse(run.run_started_at ?? "");
   return {
     id: run.id,
     name: run.name ?? "",
     path: run.path ?? "",
     event: run.event,
     status: run.status ?? "",
+    conclusion: run.conclusion ?? null,
     headSha: run.head_sha,
+    attempt: run.run_attempt ?? 1,
+    startedAtMs: Number.isNaN(startedAtMs) ? null : startedAtMs,
   };
+}
+
+async function fetchAllPages<T>(params: {
+  readonly client: GitHubApiClientOptions;
+  readonly path: string;
+  readonly itemSchema: z.ZodType<T>;
+  readonly what: string;
+}): Promise<readonly T[]> {
+  const results: T[] = [];
+  const separator = params.path.includes("?") ? "&" : "?";
+  for (let page = 1; page <= 10; page += 1) {
+    const url = `${repoApiBase(params.client.repo)}${params.path}${separator}per_page=100&page=${String(page)}`;
+    const res = await githubRequestText(params.client, url);
+    if (!res.ok) {
+      throw new Error(
+        `${params.what}失败：HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`,
+      );
+    }
+    const items = parseJson(res.body, z.array(params.itemSchema));
+    results.push(...items);
+    if (items.length < 100) {
+      break;
+    }
+  }
+  return results;
 }
 
 export async function listOpenPullRequests(
   options: GitHubApiClientOptions,
 ): Promise<readonly OpenPullRequestSummary[]> {
-  const prs: OpenPullRequestSummary[] = [];
-  for (let page = 1; page <= 10; page += 1) {
-    const url = `${repoApiBase(options.repo)}/pulls?state=open&per_page=100&page=${String(page)}`;
-    const res = await githubRequestText(options, url);
-    if (!res.ok) {
-      throw new Error(
-        `列出未关闭 PR 失败：HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`,
-      );
-    }
-    const items = parseJson(res.body, z.array(GitHubOpenPrListItemSchema));
-    for (const item of items) {
-      prs.push({ number: item.number, body: item.body ?? "", headSha: item.head.sha });
-    }
-    if (items.length < 100) {
-      break;
-    }
-  }
-  return prs;
+  const items = await fetchAllPages({
+    client: options,
+    path: "/pulls?state=open",
+    itemSchema: GitHubOpenPrListItemSchema,
+    what: "列出未关闭 PR ",
+  });
+  return items.map((item) => ({
+    number: item.number,
+    body: item.body ?? "",
+    headSha: item.head.sha,
+  }));
+}
+
+/** 只取工作流机器人自己发的：仓库公开，别人的留言不能当作机器人说过。 */
+export async function listWorkflowBotComments(
+  options: GitHubApiClientOptions,
+  prNumber: number,
+): Promise<readonly string[]> {
+  const comments = await fetchAllPages({
+    client: options,
+    path: `/issues/${String(prNumber)}/comments`,
+    itemSchema: GitHubCommentSchema,
+    what: `读取 PR #${String(prNumber)} 的留言`,
+  });
+  return comments
+    .filter((comment) => comment.user?.login === WORKFLOW_BOT_LOGIN)
+    .map((comment) => comment.body ?? "");
 }
 
 export async function listWorkflowRunsForHeadSha(
@@ -113,36 +175,43 @@ export async function getWorkflowRun(
   return toWorkflowRunSummary(parseJson(res.body, GitHubWorkflowRunSchema));
 }
 
-export async function cancelWorkflowRun(
+async function postToRepo(
   options: GitHubApiClientOptions,
-  runId: number,
-): Promise<{ readonly ok: boolean; readonly status: number; readonly message: string }> {
-  const url = `${repoApiBase(options.repo)}/actions/runs/${String(runId)}/cancel`;
-  const res = await githubRequestText(options, url, "POST");
-  if (res.ok || res.status === 409) {
-    return { ok: true, status: res.status, message: "已请求取消或已完成" };
+  path: string,
+  jsonBody?: unknown,
+): Promise<GitHubActionResult & { readonly status: number | null }> {
+  try {
+    const url = `${repoApiBase(options.repo)}${path}`;
+    const res = await githubRequestText(options, url, "POST", jsonBody);
+    const message = `HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`;
+    return { ok: res.ok, status: res.status, message };
+  } catch (err: unknown) {
+    return { ok: false, status: null, message: formatUnknownError(err) };
   }
-  return {
-    ok: false,
-    status: res.status,
-    message: `HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`,
-  };
 }
 
-export async function rerunWorkflowRun(
+/** 取消、强制取消或重跑一遍检查。没成功（包括连不上）都如实放进返回值，由调用方决定怎么办。 */
+export async function requestWorkflowRunAction(
   options: GitHubApiClientOptions,
   runId: number,
-): Promise<{ readonly ok: boolean; readonly status: number; readonly message: string }> {
-  const url = `${repoApiBase(options.repo)}/actions/runs/${String(runId)}/rerun`;
-  const res = await githubRequestText(options, url, "POST");
-  if (res.ok) {
-    return { ok: true, status: res.status, message: "已触发重跑" };
-  }
-  return {
-    ok: false,
-    status: res.status,
-    message: `HTTP ${String(res.status)}${extractApiErrorSuffix(res.body)}`,
-  };
+  action: WorkflowRunAction,
+): Promise<GitHubActionResult> {
+  const res = await postToRepo(options, `/actions/runs/${String(runId)}/${action}`);
+  // 取消时回 409 表示那遍已经结束，正是取消想要的结果；重跑回 409 则是真的没跑起来。
+  const alreadyEnded = action !== "rerun" && res.status === 409;
+  return { ok: res.ok || alreadyEnded, message: res.message };
+}
+
+/**
+ * 在 PR 上留言（GitHub 把 PR 当工单，走工单留言的接口）。
+ * 不用台账的 createIssueComment：它还要读懂回复里的正文，读不懂就把已经留上的言报成失败。
+ */
+export function postPullRequestComment(
+  options: GitHubApiClientOptions,
+  prNumber: number,
+  body: string,
+): Promise<GitHubActionResult> {
+  return postToRepo(options, `/issues/${String(prNumber)}/comments`, { body });
 }
 
 async function fetchRefPairContent(params: {

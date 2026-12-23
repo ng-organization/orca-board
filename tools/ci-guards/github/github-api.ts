@@ -19,6 +19,7 @@ const GitHubPullRequestSchema = z.object({
   number: z.number().int().positive(),
   body: z.string().nullable(),
   merged: z.boolean().optional(),
+  state: z.enum(["open", "closed"]).optional(),
   changed_files: z.number().int().nonnegative().optional(),
   base: z.object({ sha: z.string().min(7), ref: z.string().min(1) }),
   head: z.object({ sha: z.string().min(7), ref: z.string().min(1) }),
@@ -52,6 +53,8 @@ export interface PullRequestDetails {
   readonly number: number;
   readonly body: string;
   readonly merged: boolean;
+  /** 合掉的也算关掉。 */
+  readonly closed: boolean;
   readonly changedFilesCount: number | null;
   readonly baseSha: string;
   readonly baseRef: string;
@@ -96,6 +99,7 @@ export async function githubRequestText(
   options: GitHubApiClientOptions,
   url: string,
   method: "GET" | "POST" = "GET",
+  jsonBody?: unknown,
 ): Promise<{ readonly status: number; readonly ok: boolean; readonly body: string }> {
   const fetchFn = options.fetchImpl ?? fetch;
   const response = await fetchFn(url, {
@@ -105,7 +109,9 @@ export async function githubRequestText(
       Authorization: `Bearer ${options.token}`,
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "orca-board-ci-guards",
+      ...(jsonBody === undefined ? {} : { "Content-Type": "application/json" }),
     },
+    ...(jsonBody === undefined ? {} : { body: JSON.stringify(jsonBody) }),
     signal: AbortSignal.timeout(15_000),
   });
   return { status: response.status, ok: response.ok, body: await response.text() };
@@ -127,6 +133,7 @@ export async function fetchPullRequestDetails(
     number: parsed.number,
     body: parsed.body ?? "",
     merged: parsed.merged ?? false,
+    closed: parsed.state === "closed",
     changedFilesCount: parsed.changed_files ?? null,
     baseSha: parsed.base.sha,
     baseRef: parsed.base.ref,
