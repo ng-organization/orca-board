@@ -1,5 +1,5 @@
 // #965 验收共用：install.sh 独立签名的读取与严格验签、按提交逐字节取文件、借用本仓库对象的一次性打标签仓库。
-// 只给 signing.install-script*.acceptance.e2e.test.ts 用；钥匙全是测试临时生成的，不碰仓库正式公钥路径。
+// 发版签名目录下的几份测试共用；钥匙全是测试临时生成的，不碰仓库正式公钥路径。
 import { execFile } from "node:child_process";
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { ReleaseSignatureFileSchema, buildReleaseSigningPayload, parseJson } from "@orca-board/contract";
-import { buildPackedReleaseFixture, type PackedReleaseFixture } from "../packaging/release-fixture.e2e-helper.ts";
+import type { PackedReleaseFixture } from "../packaging/release-fixture.e2e-helper.ts";
+import { packLightRelease } from "./light-release.integration-helper.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -30,7 +31,8 @@ export async function removeAll(bucket: string[]): Promise<void> {
   }
 }
 
-// 同一测试文件里只真打包一次（全部 4 个目标，跳过冒烟），用到时才打；reset 后下次再用会重打。
+// 同一测试文件里只打包一次（全部 4 个目标，应用目录用轻量的，不做整仓构建），用到时才打；reset 后下次再用会重打。
+// 盖章时要传 stageApp: lightStageApp()，盖章前的逐文件核对才对得上。
 export function createPackedFixtureLoader(params: {
   readonly repoRoot: string;
   readonly passphrase: string;
@@ -40,14 +42,7 @@ export function createPackedFixtureLoader(params: {
   let packedPromise: Promise<PackedReleaseFixture> | undefined;
   return {
     get: () => {
-      packedPromise ??= buildPackedReleaseFixture({
-        repoRoot: params.repoRoot,
-        passphrase: params.passphrase,
-        tempDirs: params.bucket,
-        version: params.version,
-        releaseSeq: 1,
-        skipSmokeTest: true,
-      });
+      packedPromise ??= packLightRelease(params);
       return packedPromise;
     },
     reset: () => {

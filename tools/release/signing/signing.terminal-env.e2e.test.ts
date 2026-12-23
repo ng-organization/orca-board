@@ -28,8 +28,8 @@ import { runReleaseSignDirectory } from "./sign-ops.ts";
 // signing must behave the same with or without herdr-core terminal variables,
 // and the signature it writes must verify against the public key.
 // Terminal variables have no bearing on what the app tree contains, so packing and the
-// pre-signing check share one light app tree (#1088). The real clean build plus signing is
-// covered by packaging.e2e.test.ts and signing.install-script*.acceptance.e2e.test.ts.
+// pre-signing check share one light app tree (#1088). The real clean build plus the
+// pre-signing check is covered by packaging.e2e.test.ts.
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");

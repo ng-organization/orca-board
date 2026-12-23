@@ -1,5 +1,5 @@
-// #1088 验收共用：轻量发版产物（不做整仓构建）和会记账的假 pnpm。
-// 只给 signing.stage-app.integration.test.ts 与 signing.no-full-build.e2e.test.ts 用；钥匙全是测试临时生成的。
+// 发版签名测试共用（#1088 起）：轻量发版产物（不做整仓构建）和会记账的假 pnpm。
+// 给不关心应用目录里装了什么的签名测试用；钥匙全是测试临时生成的。
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
