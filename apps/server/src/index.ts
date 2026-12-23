@@ -77,7 +77,7 @@ export interface RunningServer {
 
 interface AssembledRuntime {
   readonly herdrScope: HerdrProcessScope; readonly tailscaleHostResolver: TailscaleHostResolver;
-  readonly githubCliAdapter: GithubCliAdapter; readonly projectResolver: ProjectResolverPort; readonly store: StoragePort; readonly authService: AuthService;
+  readonly githubCliAdapter: GithubCliAdapter; readonly projectResolver: ReturnType<typeof createBoardProjectResolver>; readonly store: StoragePort; readonly authService: AuthService;
   readonly ownerToken: string; readonly boardService: BoardService; readonly ciService: CiService; readonly issuesService: IssuesService; readonly quotaService: QuotaService; readonly sessionQuotaStore: SessionQuotaStore;
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly agentSlashCommandsService: AgentSlashCommandsService; readonly agentFilesService: AgentFilesService;
@@ -188,7 +188,7 @@ async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
   const tailscaleStopPromise = runtime.tailscaleHostResolver.stop(); const herdrClosePromise = runtime.herdrScope.close();
   runtime.projectResolver.dispose?.(); runtime.alertsService.close(); runtime.githubCliAdapter.dispose(); runtime.quotaService.dispose(); runtime.workGroupService.close();
   runtime.agentLaunchService.close(); runtime.questionService.close(); runtime.agentActionService.close(); runtime.conversationService.close();
-  await runtime.boardService.stop(); await Promise.all([herdrClosePromise, tailscaleStopPromise]);
+  await runtime.boardService.stop(); await Promise.all([herdrClosePromise, tailscaleStopPromise, runtime.projectResolver.settled()]);
 }
 
 function buildRuntimeTeardown(runtime: AssembledRuntime): NonNullable<ServerTeardownSteps["runtime"]> {

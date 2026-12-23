@@ -34,6 +34,9 @@ interface MachineLine {
   readonly waiting: Lookup[];
 }
 
+/** The resolver plus what shutting down needs: lookups already running start further commands of their own. */
+export type BoardProjectResolverPort = ProjectResolverPort & { settled(): Promise<void> };
+
 export interface BoardProjectResolverOptions {
   readonly stateDir: string;
   readonly logger: ServerLogger;
@@ -45,7 +48,7 @@ export interface BoardProjectResolverOptions {
  * known, also from before a restart, is answered at once and checked again beside the board. Anything
  * else is "resolving" until its answer arrives through `onProjectResolved`.
  */
-class BoardProjectResolver implements ProjectResolverPort {
+class BoardProjectResolver implements BoardProjectResolverPort {
   private readonly inner: ProjectResolverPort;
   private readonly logger: ServerLogger;
   private readonly plainFolders: PlainFolderArchive;
@@ -56,6 +59,7 @@ class BoardProjectResolver implements ProjectResolverPort {
   private readonly lookups = new Map<string, Lookup>();
   private readonly lines = new Map<MachineCode, MachineLine>();
   private readonly listeners = new Set<ResolvedListener>();
+  private readonly running = new Set<Promise<void>>();
   private isFolderActive: ActiveChecker = null;
   private disposed = false;
 
@@ -133,7 +137,7 @@ class BoardProjectResolver implements ProjectResolverPort {
 
   /** A failure goes to the board while it still waits, and to the log after that. */
   private launch(lookup: Lookup, whenOver: () => void = () => undefined): void {
-    this.runLookup(lookup).then(whenOver, (error: unknown) => {
+    const run = this.runLookup(lookup).then(whenOver, (error: unknown) => {
       this.finish(lookup, { error });
       if (lookup.boardWentAhead) {
         this.logger.warn("board_project_lookup_failed", {
@@ -141,7 +145,8 @@ class BoardProjectResolver implements ProjectResolverPort {
         });
       }
       whenOver();
-    });
+    }).finally(() => { this.running.delete(run); });
+    this.running.add(run);
   }
 
   private async runLookup(lookup: Lookup): Promise<void> {
@@ -209,6 +214,11 @@ class BoardProjectResolver implements ProjectResolverPort {
   cancelRetry(machineCode: MachineCode, cwd: string): void { this.inner.cancelRetry?.(machineCode, cwd); }
   cancelRetriesForMachine(machineCode: MachineCode): void { this.inner.cancelRetriesForMachine?.(machineCode); }
 
+  /** Resolves once no lookup is running; after `dispose` no new one starts. */
+  async settled(): Promise<void> {
+    await Promise.allSettled(this.running);
+  }
+
   /** Lookups still waiting are dropped; what a running one brings back is ignored. */
   dispose(): void {
     this.disposed = true;
@@ -223,6 +233,6 @@ class BoardProjectResolver implements ProjectResolverPort {
 export function createBoardProjectResolver(
   inner: ProjectResolverPort,
   options: BoardProjectResolverOptions,
-): ProjectResolverPort {
+): BoardProjectResolverPort {
   return new BoardProjectResolver(inner, options);
 }
