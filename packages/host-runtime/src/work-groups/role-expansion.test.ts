@@ -130,8 +130,8 @@ describe("#1160 issue lines follow each field", () => {
 
 describe("#1160 issue lines of rejected and removed fallbacks", () => {
   it("reports both fallbacks that share an order, so the local line is always among them", async () => {
-    const issues = await issuesOf("[roles.reviewer.fallbacks.sonnet_claude_code]\norder = 2");
-    const line = lineNo(defaultsToml, "order = 2", "[roles.reviewer.fallbacks.carbon_gemini_app]");
+    const issues = await issuesOf("[roles.reviewer.fallbacks.neon_agy]\norder = 1");
+    const line = lineNo(defaultsToml, "order = 1", "[roles.reviewer.fallbacks.carbon_gemini_app]");
     expect(issues.map((issue) => `${issue.source}:${String(issue.line)}`).sort()).toEqual([`${DEFAULTS}:${String(line)}`, `${LOCAL}:2`].sort());
   });
 
@@ -203,9 +203,10 @@ const binding = (alias: string, ref: string, lendable = false): string => [
 
 describe("#1160 accounts of fallbacks", () => {
   it("loads the default table with two local reviewer accounts and drops them where the AI program changes", async () => {
-    const reviewer = roleOf(await load('[roles.reviewer]\naccount_alias = ["acct-a", "acct-b"]'), "reviewer");
+    const sameProgram = '[roles.reviewer.fallbacks.same_program]\norder = 3\nai_program = "claude_code"\nmodel = "claude-opus-5-5"';
+    const reviewer = roleOf(await load(`[roles.reviewer]\naccount_alias = ["acct-a", "acct-b"]\n${sameProgram}`), "reviewer");
     expect(resolveRoleCandidates(reviewer).map(({ fallback, role }) => [fallback?.id ?? "main", role.accountAlias])).toEqual([
-      ["main", ["acct-a", "acct-b"]], ["sonnet_claude_code", undefined], ["carbon_gemini_app", undefined], ["neon_agy", ["acct-a", "acct-b"]],
+      ["main", ["acct-a", "acct-b"]], ["carbon_gemini_app", undefined], ["neon_agy", undefined], ["same_program", ["acct-a", "acct-b"]],
     ]);
   });
 

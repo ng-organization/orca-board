@@ -141,29 +141,23 @@ layer = 2
 display_name = "Reviewer"
 summary = "Reviews worker changes using a model from a different vendor."
 invocation = "cli"
-ai_program = "agy"
-model = "claude-sonnet-5-5-high"
+ai_program = "claude_code"
+model = "claude-opus-5-5"
 min_model_tier = "medium"
 can_spawn_children = false
 must_differ_vendor_from = ["worker"]
 escalate_questions_to_parent = false
 tool_policy = "read_only"
 
-[roles.reviewer.fallbacks.sonnet_claude_code]
-order = 1
-invocation = "cli"
-ai_program = "claude_code"
-model = "claude-sonnet-5-5"
-
 [roles.reviewer.fallbacks.carbon_gemini_app]
-order = 2
+order = 1
 when = { peer_vendor_is = { role = "worker", vendor = "anthropic" } }
 invocation = "gemini_app"
 ai_program = "gemini_app"
 model = "gemini-app-carbon"
 
 [roles.reviewer.fallbacks.neon_agy]
-order = 3
+order = 2
 when = { peer_vendor_is = { role = "worker", vendor = "anthropic" } }
 invocation = "cli"
 ai_program = "agy"
