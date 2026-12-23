@@ -75,7 +75,7 @@ class BoundDispatch {
 }
 
 describe("work-group-worktree validation and origin checks (#819)", () => {
-  it("rejects mismatched origin and invalid existing path (including get-url stderr)", async () => {
+  it("rejects mismatched origin and invalid existing path (including get-url exit code)", async () => {
     const mismatch = makeDeps({ exec: () => Promise.resolve(execReply({ stdout: "git@github.com:other/repo.git\n" })) });
     expect(await provisionWorkGroupWorktree(mismatch.deps, provInput())).toMatchObject({ ok: false, reason: "origin_mismatch" });
     expect(mismatch.execCalls).toHaveLength(1);
@@ -85,7 +85,7 @@ describe("work-group-worktree validation and origin checks (#819)", () => {
     });
     const invalidRes = await provisionWorkGroupWorktree(invalid.deps, provInput());
     expect(invalidRes).toMatchObject({ ok: false, reason: "existing_repo_invalid" });
-    expect(invalidRes.ok ? "" : invalidRes.message).toContain("not a git repo");
+    expect(invalidRes.ok ? "" : invalidRes.message).toContain("exit code 128");
     expect(invalid.execCalls.some((c) => c.argv.includes("clone"))).toBe(false);
   });
 
@@ -95,7 +95,7 @@ describe("work-group-worktree validation and origin checks (#819)", () => {
     });
     const result = await provisionWorkGroupWorktree(deps, provInput());
     expect(result).toMatchObject({ ok: false, reason: "repo_check_failed" });
-    expect(result.ok ? "" : result.message).toContain("permission denied");
+    expect(result.ok ? "" : result.message).toContain("exit code 2");
     expect(execCalls.some((c) => c.argv.includes("clone"))).toBe(false);
   });
 
@@ -158,14 +158,14 @@ describe("work-group-worktree temp terminal clone & this-binding (#819)", () => 
     const res1 = await provisionWorkGroupWorktree(waitThrow.deps, provInput());
     expect(res1).toMatchObject({ ok: false, reason: "clone_terminal_wait_failed" });
     const msg1 = res1.ok ? "" : res1.message;
-    expect(msg1).toContain("wait_dropped");
-    expect(msg1).toContain("kill_denied");
-    expect(msg1).toContain("still_running");
+    expect(msg1).toContain("failed: call_failed");
+    expect(msg1).toContain("killTerminal: call_failed");
+    expect(msg1).toContain("removeTerminal: call_failed");
 
     const rmFailOnSuccess = makeDeps({ exec: cloneTimeoutExec, remove: () => Promise.reject(new Error("rm_permission_denied")) });
     const res2 = await provisionWorkGroupWorktree(rmFailOnSuccess.deps, provInput());
     expect(res2).toMatchObject({ ok: false, reason: "clone_terminal_cleanup_failed" });
-    expect(res2.ok ? "" : res2.message).toContain("rm_permission_denied");
+    expect(res2.ok ? "" : res2.message).toContain("removeTerminal: call_failed");
   });
 });
 
@@ -210,7 +210,7 @@ describe("work-group-worktree branch safety, errors & cleanup (#819)", () => {
     const execErr = makeDeps({ exec: () => Promise.reject(new Error("machine_unreachable")) });
     const execRes = await provisionWorkGroupWorktree(execErr.deps, provInput());
     expect(execRes).toMatchObject({ ok: false, reason: "exec_failed" });
-    expect(execRes.ok ? "" : execRes.message).toContain("machine_unreachable");
+    expect(execRes.ok ? "" : execRes.message).toContain("call_failed");
 
     const cloneErr = makeDeps({
       exec: (p) => Promise.resolve(p.argv.includes("get-url") ? execReply({ code: 128 }) : p.argv[0] === "test" ? execReply({ code: 1 }) : execReply({ code: 128, stderr: "auth denied" })),
@@ -231,9 +231,9 @@ describe("work-group-worktree branch safety, errors & cleanup (#819)", () => {
     const timeoutDeps = makeDeps({ exec: () => Promise.resolve(execReply({ code: null, timedOut: true })) });
     await expect(cleanupWorkGroupWorktree(timeoutDeps.deps, { machine: REMOTE, repoPath: REPO, worktreePath: TREE })).rejects.toThrow(/timed out/u);
     const statusFailDeps = makeDeps({ exec: (p) => Promise.resolve(p.argv[0] === "test" ? execReply({ code: 0 }) : execReply({ code: 128, stderr: "corrupt index" })) });
-    await expect(cleanupWorkGroupWorktree(statusFailDeps.deps, { machine: REMOTE, repoPath: REPO, worktreePath: TREE })).rejects.toThrow(/corrupt index/u);
+    await expect(cleanupWorkGroupWorktree(statusFailDeps.deps, { machine: REMOTE, repoPath: REPO, worktreePath: TREE })).rejects.toThrow(/git status --porcelain failed .*exit code 128/u);
     const removeFailDeps = makeDeps({ exec: (p) => Promise.resolve(p.argv.includes("remove") ? execReply({ code: 128, stderr: "locked" }) : execReply({ code: 0 })) });
-    await expect(cleanupWorkGroupWorktree(removeFailDeps.deps, { machine: REMOTE, repoPath: REPO, worktreePath: TREE })).rejects.toThrow(/locked/u);
+    await expect(cleanupWorkGroupWorktree(removeFailDeps.deps, { machine: REMOTE, repoPath: REPO, worktreePath: TREE })).rejects.toThrow(/git worktree remove failed .*exit code 128/u);
     await expect(cleanupWorkGroupWorktree(removeFailDeps.deps, { machine: REMOTE, repoPath: "", worktreePath: TREE })).rejects.toThrow(/non-empty/u);
   });
 });

@@ -21,7 +21,7 @@ describe("git / gh 替身", () => {
     { name: "快照清单的版本跟主控机的不一样", patch: { files: { [MANIFEST]: { data: JSON.stringify({ version: "0000000-deadbeef", sourceCommit: "0000000" }) } } }, hint: /0000000-deadbeef/u },
     { name: "快照清单不是合法 JSON", patch: { files: { [MANIFEST]: { data: "{ version: broken" } } } },
     {
-      name: "gh 指到另一个快照目录，那里的版本不对", hint: /wrong-version/u,
+      name: "gh 指到另一个快照目录，那里的版本不对", hint: /gh shim's manifest\.json version mismatch.*got unreadable version \(version_mismatch\)/u,
       patch: { files: { [GH_SHIM]: ghLauncher({ release: "other-version" }), [`${RELEASES}/other-version/manifest.json`]: { data: JSON.stringify({ version: "wrong-version" }) } } },
     },
   ];
@@ -71,7 +71,7 @@ describe("私人词配置", () => {
   const BREAKS: readonly Break[] = [
     { name: "不存在", patch: { files: { [PRIVATE_WORDS]: null } } },
     { name: "存在但读不了", patch: { files: { [PRIVATE_WORDS]: { data: "[[rules]]\n", readable: false } } } },
-    { name: "git 和 gh 各用一份、其中一份读不到", patch: { files: { [GH_SHIM]: ghLauncher({ privateWords: OTHER_WORDS }) } }, hint: /gitleaks-private-gh\.toml/u },
+    { name: "git 和 gh 各用一份、其中一份读不到", patch: { files: { [GH_SHIM]: ghLauncher({ privateWords: OTHER_WORDS }) } }, hint: /named by the gh shim is missing or unreadable: exit code 1/u },
   ];
   it.each(BREAKS)("$name：拒派", async ({ patch, hint }) => {
     const { result } = await preflight(device(patch));

@@ -42,7 +42,7 @@ it("设备断线、没登记、名字无效、是主控机，或 rm 失败：如
   for (const machine of ["dev-off", "dev-ghost", "", "m1"]) {
     expect(await svc.removeMachineQuoteSnapshot(machine), JSON.stringify(machine)).toEqual(REFUSED);
   }
-  const reason: unknown = expect.stringContaining("permission denied");
+  const reason: unknown = expect.stringMatching(/^rm -rf failed .*\(exit code 1\)$/u);
   expect(await svc.removeMachineQuoteSnapshot("dev-rm-fail")).toEqual({ ok: false, reason });
   expect(fleet.violations).toEqual([]);
 });

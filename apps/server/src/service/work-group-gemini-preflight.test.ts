@@ -96,10 +96,10 @@ describe("探测本身出错时如实报", () => {
     expect(checkOf(result, "gemini_app").message).not.toContain("not installed");
   });
 
-  it("查登录态抛错：gemini_app 不通过，带上原错误", async () => {
+  it("查登录态抛错：gemini_app 不通过，带上原因码", async () => {
     const result = await checkMac({}, { deps: { isGeminiLoggedIn: () => Promise.reject(new Error("window bridge unreachable")) } });
     expect(checkOf(result, "gemini_app").status).toBe("fail");
-    expect(checkOf(result, "gemini_app").message).toContain("window bridge unreachable");
+    expect(checkOf(result, "gemini_app").message).toContain("sign-in state on \"mac-a\": call_failed");
   });
 
   it("新开终端里没有 agent-desktop（退出码 127）：辅助功能不通过，写明退出码", async () => {
@@ -126,8 +126,8 @@ describe("探测本身出错时如实报", () => {
   it("探测终端清不掉：检查照样通过，但把清理失败写进说明", async () => {
     const denied = await checkMac({}, { cleanupDenied: true });
     expect(denied.ok).toBe(true);
-    expect(checkOf(denied, "accessibility").message).toContain("kill denied");
-    expect(checkOf(denied, "accessibility").message).toContain("remove denied");
+    expect(checkOf(denied, "accessibility").message).toContain("kill: call_failed");
+    expect(checkOf(denied, "accessibility").message).toContain("remove: call_failed");
 
     const { runTerminal } = new FakeMacFleet({ "mac-a": {} }).deps.dispatch;
     const noRemove = await checkMac({}, { deps: { dispatch: { runTerminal } } });
