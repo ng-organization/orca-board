@@ -38,15 +38,19 @@ const LEAD_CONFIGS = [
 ] as const;
 type LeadConfig = (typeof LEAD_CONFIGS)[number];
 
+/** 内置的分级表只认 `gemini-helium-` 开头的；补上不带档位的 `gemini-helium`，后台才收这份配置。 */
+const MODEL_TIERS = ["[model_tiers]", 'light = ["claude-haiku-", "gemini-4-helium-", "gemini-helium"]'];
+
 /** 在同一台假 herdr-core 上，换成 `config` 这份负责人配置重新起后台。 */
 async function bootWithLead(config: LeadConfig): Promise<RelaunchRig> {
   const rig = await bootRelaunch();
   await rig.server.stop();
   rig.h.core.detach();
   const toml = [
+    ...MODEL_TIERS,
     supervisorToml().replaceAll('machine_id = "m1"', 'machine_id = "hub-core-id"'),
     "[roles.lead]", `ai_program = "${config.program}"`, `model = "${config.model}"`, `effort = "${config.effort}"`,
-    `account_alias = "${LEAD_ACCOUNT}"`, "",
+    'min_model_tier = "light"', `account_alias = "${LEAD_ACCOUNT}"`, "",
   ].join("\n");
   const { server } = await boot(rig.h, toml, rig.core);
   return { ...rig, server };
