@@ -178,56 +178,17 @@ export async function expandAllInScope(page: Page, scopeSelector: string): Promi
   }
 }
 
-const ButtonVisibilitySchema = z.object({
-  found: z.boolean(), accessibleName: z.string(), width: z.number(), height: z.number(),
-  opacity: z.number(), visibility: z.string(), display: z.string(), pointerEvents: z.string(), withinViewport: z.boolean(),
-});
-
-async function assertDirectClickableNoHover(page: Page, rowSelector: string, buttonPattern: RegExp): Promise<string> {
-  const raw: unknown = await page.evaluate(`(() => {
-    const empty = { found: false, accessibleName: "", width: 0, height: 0, opacity: 0, visibility: "hidden", display: "none", pointerEvents: "none", withinViewport: false };
-    const row = document.querySelector(${JSON.stringify(rowSelector)});
-    if (row === null) return empty;
-    const re = new RegExp(${JSON.stringify(buttonPattern.source)}, ${JSON.stringify(buttonPattern.flags)});
-    const btn = [...row.querySelectorAll("button")].find((b) => re.test((b.getAttribute("aria-label") ?? b.textContent ?? "").trim()));
-    if (btn === undefined) return empty;
-    const rect = btn.getBoundingClientRect();
-    const style = getComputedStyle(btn);
-    return {
-      found: true, accessibleName: (btn.getAttribute("aria-label") ?? btn.textContent ?? "").trim(),
-      width: rect.width, height: rect.height, opacity: Number.parseFloat(style.opacity),
-      visibility: style.visibility, display: style.display, pointerEvents: style.pointerEvents,
-      withinViewport: rect.left >= -1 && rect.right <= window.innerWidth + 1,
-    };
-  })()`);
-  const info = ButtonVisibilitySchema.parse(raw);
-  expect(info.found, `pin button exists inside ${rowSelector}`).toBe(true);
-  expect(info.width, `pin button width > 0 without hover (${info.accessibleName})`).toBeGreaterThan(0);
-  expect(info.height, `pin button height > 0 without hover (${info.accessibleName})`).toBeGreaterThan(0);
-  expect(info.opacity, `pin button opacity > 0 without hover (${info.accessibleName})`).toBeGreaterThan(0);
-  expect(info.visibility, "pin button visibility without hover").toBe("visible");
-  expect(info.display, "pin button display without hover").not.toBe("none");
-  expect(info.pointerEvents, "pin button pointer-events without hover").not.toBe("none");
-  expect(info.withinViewport, "pin button fits inside viewport width").toBe(true);
-  return info.accessibleName;
-}
-
 export async function togglePinInProjectTree(params: {
   readonly page: Page;
   readonly scopeSelector: string;
   readonly terminalId: string;
   readonly expectAction: "pin" | "unpin";
-  readonly hoverFirst: boolean;
   readonly patterns: PinControlPatterns;
 }): Promise<string> {
   const rowSelector = `${params.scopeSelector} [data-testid^="project-section-"] [data-terminal-id="${params.terminalId}"]`;
   const row = params.page.locator(rowSelector).first();
   await row.waitFor({ state: "visible", timeout: 6_000 });
-  if (params.hoverFirst) {
-    await row.hover({ timeout: 4_000 });
-  } else {
-    await assertDirectClickableNoHover(params.page, rowSelector, params.patterns.pinOrUnpin);
-  }
+  await row.hover({ timeout: 4_000 });
   const btn = row.getByRole("button", { name: params.patterns.pinOrUnpin }).first();
   await btn.waitFor({ state: "visible", timeout: 4_000 });
   const name = (await btn.getAttribute("aria-label")) ?? (await btn.innerText());
@@ -240,6 +201,24 @@ export async function togglePinInProjectTree(params: {
   ).toBe(true);
   await btn.click({ timeout: 4_000 });
   return name;
+}
+
+/** Phone, by finger: opens the row from the list in `scopeSelector`, then taps the pin item in the page's top-right menu; returns that item's text. */
+export async function tapPinInPageMenu(page: Page, scopeSelector: string, terminalId: string, kind: "agent" | "terminal"): Promise<string> {
+  const row = page.locator(`${scopeSelector} [data-testid^="project-section-"] [data-terminal-id="${terminalId}"]`).first();
+  await row.locator(kind === "agent" ? '[data-testid^="agent-open-"]' : ".plain-terminal-row").tap({ timeout: 6_000 });
+  const menu = kind === "agent" ? "conversation-menu" : "plain-terminal-menu";
+  await page.getByTestId(`${menu}-trigger`).filter({ visible: true }).first().tap({ timeout: 6_000 });
+  const item = page.getByTestId(`${menu}-pin`);
+  const text = await item.innerText({ timeout: 4_000 });
+  await item.tap({ timeout: 4_000 });
+  return text;
+}
+
+/** Phone, by finger: pulls out the list over the open page. */
+export async function openPhoneList(page: Page): Promise<void> {
+  await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().tap({ timeout: 6_000 });
+  await page.locator('[role="dialog"] [data-testid="project-list"]').waitFor({ state: "visible", timeout: 6_000 });
 }
 
 export async function openPinnedRow(
