@@ -1,49 +1,28 @@
-// #1032 验收预写夹具（二）：假推送服务。
+// 假推送服务。
 // 后台经 `StartServerOptions.alerts.pushFetch` 发出的网页推送全落到这里，绝不出外网：
 // - 每个请求原样记下（地址、头、加密体），回的状态码按地址预排（默认 201）；
-// - 订阅方（手机浏览器）的 P-256 密钥对和 auth 在这里生成，按 RFC 8291（aes128gcm）独立解密；
+// - 订阅方（手机浏览器）的 P-256 密钥对和 auth 由 web-push-test-fixture.ts 生成，这里按 RFC 8291（aes128gcm）独立解密；
 // - `Authorization: vapid t=<JWT>, k=<公钥>` 按 RFC 8292 独立验签（ES256，IEEE P1363 签名）。
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
 import { parseJson } from "@orca-board/contract";
 import { expect } from "vitest";
 import { z } from "zod";
+import { createBrowserKeyPair, type BrowserKeyPair } from "./web-push-test-fixture.ts";
 
 const SALT_BYTES = 16;
 const TAG_BYTES = 16;
 const LAST_RECORD_DELIMITER = 0x02;
 
-/** 一台订阅方（浏览器）的推送密钥：`p256dh`、`auth` 交给后台，私钥留在测试里解密用。 */
-interface SubscriberKeys {
-  readonly p256dh: string;
-  readonly auth: string;
-  readonly publicKey: Buffer;
-  readonly privateKey: Buffer;
-  readonly authSecret: Buffer;
-}
-
-function createSubscriberKeys(): SubscriberKeys {
-  const ecdh = createECDH("prime256v1");
-  const publicKey = ecdh.generateKeys();
-  const authSecret = randomBytes(16);
-  return {
-    p256dh: publicKey.toString("base64url"),
-    auth: authSecret.toString("base64url"),
-    publicKey,
-    privateKey: ecdh.getPrivateKey(),
-    authSecret,
-  };
-}
-
 /** 一条订阅：白名单推送服务上的地址 + 订阅方密钥。 */
 export interface FakeSubscription {
   readonly endpoint: string;
-  readonly keys: SubscriberKeys;
+  readonly keys: BrowserKeyPair;
 }
 
 export function createSubscription(host: "web.push.apple.com" | "fcm.googleapis.com", label: string): FakeSubscription {
   const suffix = randomBytes(8).toString("hex");
   const path = host === "fcm.googleapis.com" ? `/fcm/send/${label}-${suffix}` : `/QA-${label}-${suffix}`;
-  return { endpoint: `https://${host}${path}`, keys: createSubscriberKeys() };
+  return { endpoint: `https://${host}${path}`, keys: createBrowserKeyPair() };
 }
 
 /** `POST /alerts/push/subscribe` 的请求体。 */
@@ -56,7 +35,7 @@ export function subscribeBody(sub: FakeSubscription, clientKind?: "mobile" | "de
 }
 
 /** RFC 8291 单记录解密：返回明文（去掉 0x02 分隔符和补零）。 */
-function decryptAes128gcm(body: Buffer, keys: SubscriberKeys): string {
+function decryptAes128gcm(body: Buffer, keys: BrowserKeyPair): string {
   const salt = body.subarray(0, SALT_BYTES);
   const recordSize = body.readUInt32BE(SALT_BYTES);
   const idLength = body.readUInt8(SALT_BYTES + 4);
@@ -68,8 +47,8 @@ function decryptAes128gcm(body: Buffer, keys: SubscriberKeys): string {
   const ecdh = createECDH("prime256v1");
   ecdh.setPrivateKey(keys.privateKey);
   const shared = ecdh.computeSecret(senderPublic);
-  const keyInfo = Buffer.concat([Buffer.from("WebPush: info\0", "utf8"), keys.publicKey, senderPublic]);
-  const ikm = Buffer.from(hkdfSync("sha256", shared, keys.authSecret, keyInfo, 32));
+  const keyInfo = Buffer.concat([Buffer.from("WebPush: info\0", "utf8"), Buffer.from(keys.p256dh, "base64url"), senderPublic]);
+  const ikm = Buffer.from(hkdfSync("sha256", shared, Buffer.from(keys.auth, "base64url"), keyInfo, 32));
   const cek = Buffer.from(hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: aes128gcm\0", "utf8"), 16));
   const nonce = Buffer.from(hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: nonce\0", "utf8"), 12));
   const decipher = createDecipheriv("aes-128-gcm", cek, nonce);

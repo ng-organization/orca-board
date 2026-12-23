@@ -1,259 +1,257 @@
-import { mkdtempSync, rmSync } from "node:fs";
+// 提醒服务的接线：看板事件 → 规则引擎 → 看板 SSE 与手机推送，加上订阅、在用看板、换钥、停服。
+// 存储、登录服务、事件总线都用真的（内存库），看板用内存桩，推送出口用假推送服务；规则窗长用默认值，走假时钟。
+// 「没推」的断言一律跟在一条应当推到的后面看完整清单：两条走同一条异步路径，先发的若误推会排在前面。
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  AgentIdSchema,
-  DeviceIdSchema,
-  LOCAL_MACHINE_CODE,
-  ProjectIdSchema,
-  type AgentSummary,
-  type ProjectGroup,
-  type ProjectSummary,
-} from "@orca-board/contract";
-import { afterEach, expect, it, vi } from "vitest";
+import { AgentIdSchema, DeviceIdSchema, type DeviceId, type Segment5BoardEvent } from "@orca-board/contract";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { createVapidKeyStore } from "../adapters/vapid-key-store.ts";
-import { createDefaultWebPushFetch } from "../adapters/web-push-http.ts";
-import { createAlertRuleEngine } from "./alert-rule-engine.ts";
-import {
-  AlertsServiceError,
-  createAlertsService,
-} from "./alerts-service.ts";
-import {
-  STALE_REMINDER_WINDOW_MS,
-  computeDevicePushStatus,
-  createAbortableSleep,
-} from "./alerts-service-helpers.ts";
+import { createBrowserKeys, createFakePushService, pairPushDevice } from "../testing/web-push-test-fixture.ts";
+import { agentEntry, setupAlertClock } from "./alert-rule-engine-test-fixture.ts";
+import { createAlertsService, type AlertsServiceOptions, type StartServerAlertsOptions } from "./alerts-service.ts";
 import { createAuthService } from "./auth-service.ts";
-import type { AgentLifecycleEvent, AgentLifecycleListener, BoardService } from "./board-service.ts";
+import { createMemoryBoard } from "./board-service-memory-test-fixture.ts";
 import { createBoardEventBus } from "./event-bus.ts";
 
-const cleanups: Array<() => void> = [];
+setupAlertClock();
 
-afterEach(() => {
-  while (cleanups.length > 0) cleanups.pop()?.();
-  vi.useRealTimers();
-});
+const PHONE = DeviceIdSchema.parse("dev:test-phone");
+const LAPTOP = DeviceIdSchema.parse("dev:test-laptop");
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** 默认窗长下，最慢的 waiting（稳住 3 秒 + 合并 3 秒）也已发出。 */
+const SETTLED_MS = 6_000;
 
-const DEVICE_ID = DeviceIdSchema.parse("dev:unit1032device");
-const REMOTE_AGENT_ID = AgentIdSchema.parse("m2:t1");
-const PROJECT: ProjectSummary = {
-  kind: "local",
-  id: ProjectIdSchema.parse("local:m1:0123456789abcdef"),
-  machineCode: LOCAL_MACHINE_CODE,
-  name: "demo",
-};
-
-function makeRemoteAgent(
-  status: AgentSummary["status"],
-  reachable: boolean,
-): AgentSummary {
-  const base = {
-    id: REMOTE_AGENT_ID,
-    terminalId: REMOTE_AGENT_ID,
-    machineCode: "m2",
-    machineLabel: "box2",
-    projectId: PROJECT.id,
-    name: "remote-ai",
-    parentTerminalId: null,
-    roleLabel: null,
-    groupLabel: null,
-    provider: "claude_code" as const,
-    statusSince: "2026-12-20T00:00:00.000Z",
-    activity: null,
-    turnSeq: 1,
-    ...(reachable ? {} : { machineReachable: false as const }),
-  };
-  return status === "waiting"
-    ? { ...base, status: "waiting", waitingKind: "approval" }
-    : { ...base, status, waitingKind: null };
+interface StartOptions {
+  readonly env?: AlertsServiceOptions["env"];
+  readonly scanLines?: NonNullable<StartServerAlertsOptions["privacy"]>["scanLines"];
 }
 
-function makeFakeBoard(initialProjects: readonly ProjectGroup[] = []): {
-  readonly boardService: BoardService;
-  readonly emit: (event: AgentLifecycleEvent) => void;
-  readonly setRuntime: (agent: AgentSummary) => void;
-} {
-  const listeners = new Set<AgentLifecycleListener>();
-  const runtimes = new Map<string, AgentSummary>();
-  for (const group of initialProjects) {
-    for (const agent of group.agents) runtimes.set(agent.id, agent);
-  }
-  const unused = (): never => {
-    throw new Error("unused in unit test");
-  };
-  const boardService: BoardService = {
-    start: () => Promise.resolve(),
-    stop: () => Promise.resolve(),
-    listAgents: () => ({ serverTime: "2026-12-20T00:00:00.000Z", latestSeq: 0, projects: [...initialProjects] }),
-    markAgentRead: unused,
-    subscribeEvents: unused,
-    listMachineStates: () => [],
-    pollMachinesOnce: () => Promise.resolve(),
-    pruneExpiredCrashesOnce: () => undefined,
-    getAgentRuntime: (agentId) => {
-      const summary = runtimes.get(agentId);
-      if (summary === undefined) return null;
-      return {
-        summary,
-        project: PROJECT,
-        terminal: null,
-        hcAddress: null,
-        machineInfo: { machineCode: summary.machineCode, hcMachineName: null, machineConnected: summary.machineReachable !== false },
-      };
-    },
-    getTerminalRuntime: () => null,
-    notifyConversationUpdated: () => undefined,
-    onAgentLifecycleChange: (listener) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    readTerminalScreen: unused,
-    watchTerminalScreen: unused,
-  };
-  return {
-    boardService,
-    emit: (event) => {
-      for (const listener of listeners) listener(event);
-    },
-    setRuntime: (agent) => {
-      runtimes.set(agent.id, agent);
-    },
-  };
+function makeDataDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "orca-alerts-service-"));
+  onTestFinished(() => { rmSync(dir, { recursive: true, force: true }); });
+  writeFileSync(join(dir, "private.toml"), "# empty\n", "utf8");
+  return dir;
 }
 
-it("computeDevicePushStatus handles null, VAPID mismatch, expired, failures, and 30d stale window", () => {
-  const baseMs = Date.parse("2026-12-20T00:00:00.000Z");
-  expect(computeDevicePushStatus(null, "pub-a", baseMs)).toEqual({
-    subscribed: false,
-    vapidPublicKeyMatches: false,
-    lastPushStatus: null,
-    lastPushAt: null,
-    lastSuccessAt: null,
-    consecutiveFailures: 0,
-    needsReenableAlert: false,
-    staleReminderSuggested: false,
-  });
-
-  const sub = {
-    deviceId: DEVICE_ID,
-    endpoint: "https://web.push.apple.com/sub1",
-    keys: { p256dh: "BA1234567890123456", auth: "auth123456789012" },
-    vapidPublicKey: "pub-old",
-    clientKind: "mobile" as const,
-    subscribed: true,
-    createdAt: "2026-12-20T00:00:00.000Z",
-    updatedAt: "2026-12-20T00:00:00.000Z",
-    lastPushStatus: "failed" as const,
-    lastPushAt: "2026-12-20T01:00:00.000Z",
-    lastSuccessAt: null,
-    consecutiveFailures: 3,
-    lastHttpStatus: 403,
-    lastErrorCode: "http_403",
-  };
-  expect(computeDevicePushStatus(sub, "pub-new", baseMs + STALE_REMINDER_WINDOW_MS)).toMatchObject({
-    subscribed: true,
-    vapidPublicKeyMatches: false,
-    needsReenableAlert: true,
-    staleReminderSuggested: true,
-  });
-});
-
-it("createAlertRuleEngine does not re-trigger remote agent reconnecting with unchanged status, but alerts on status change while offline", () => {
-  vi.useFakeTimers();
-  vi.setSystemTime(Date.parse("2026-12-20T00:00:00.000Z"));
-  const alerts: string[] = [];
-  const engine = createAlertRuleEngine({
-    presenceTracker: { getSuppressionState: () => ({ pushSuppressed: false, suppressUntilMs: null }) },
-    emitSseAlert: (ev) => { alerts.push(`${ev.severity}:${ev.items.map((i) => i.agentId).join(",")}`); },
-    sendWebPush: () => undefined,
-    holdMs: { waiting: 100, error: 100, new_reply: 100 },
-    mergeWindowMs: 50,
-  });
-  engine.onSnapshot([{ ...PROJECT, agents: [makeRemoteAgent("waiting", false)] }], { reason: "initial" });
-  engine.onAgentUpserted({ project: PROJECT, agent: makeRemoteAgent("waiting", true) });
-  vi.advanceTimersByTime(1_000);
-  expect(alerts).toEqual([]);
-
-  engine.onAgentUpserted({ project: PROJECT, agent: makeRemoteAgent("working", false) });
-  engine.onAgentUpserted({ project: PROJECT, agent: makeRemoteAgent("error", true) });
-  vi.advanceTimersByTime(1_000);
-  expect(alerts).toEqual(["error:m2:t1"]);
-  engine.close();
-});
-
-it("alertsService rejects rotateVapid when env VAPID keys are configured and supports marked_read reset", () => {
-  vi.useFakeTimers();
-  vi.setSystemTime(Date.parse("2026-12-20T00:00:00.000Z"));
-  const dir = mkdtempSync(join(tmpdir(), "orca-alerts-unit-"));
-  cleanups.push(() => { rmSync(dir, { recursive: true, force: true }); });
-  const generated = createVapidKeyStore({ dataDir: dir }).load();
+function startAlerts({ env, scanLines = () => Promise.resolve({ kind: "clean" }) }: StartOptions = {}) {
+  const dataDir = makeDataDir();
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
-  cleanups.push(() => { store.close(); });
-  const logger = createNoopLogger();
+  const warnings: string[] = [];
+  const logger = { ...createNoopLogger(), warn: (event: string) => { warnings.push(event); } };
   const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
   const eventBus = createBoardEventBus({ store, retentionMaxEvents: 50, retentionMaxHours: 24 });
-  const publishedAlerts: string[] = [];
-  const basePublishAlert = eventBus.publishAlertEvent.bind(eventBus);
-  const trackedEventBus = {
-    ...eventBus,
-    publishAlertEvent: (draft: Parameters<typeof eventBus.publishAlertEvent>[0]) => {
-      publishedAlerts.push(draft.kind);
-      return basePublishAlert(draft);
+  const board = createMemoryBoard();
+  const push = createFakePushService(201);
+  const service = createAlertsService({
+    dataDir, ...(env !== undefined ? { env } : {}), store, authService, boardService: board.service, eventBus, logger,
+    alerts: { pushFetch: push.fetch, privacy: { privateConfigPath: join(dataDir, "private.toml"), scanLines } },
+  });
+  const stream = collectAlertedAgents(eventBus.subscribe(undefined, { getSnapshotProjects: () => [], getLiveActivities: () => new Map() }));
+  onTestFinished(async () => {
+    service.close();
+    eventBus.closeAllSubscribers();
+    await stream.ended;
+    store.close();
+  });
+  return {
+    service, store, authService, board, push, warnings, alertedAgents: stream.alerted,
+    /** 配对一台设备并登记订阅，返回推送地址。 */
+    subscribe: (deviceId: DeviceId, clientKind: "mobile" | "desktop" = "mobile", label = "first"): string => {
+      if (store.getDevice(deviceId) === null) pairPushDevice(store, deviceId);
+      const endpoint = `https://web.push.apple.com/${deviceId.slice(4)}-${label}`;
+      service.subscribePush(deviceId, { endpoint, keys: createBrowserKeys(), clientKind });
+      return endpoint;
     },
   };
-  const board = makeFakeBoard([{ ...PROJECT, agents: [makeRemoteAgent("working", true)] }]);
-  const service = createAlertsService({
-    dataDir: dir,
-    env: { ORCA_VAPID_PUBLIC_KEY: generated.publicKey, ORCA_VAPID_PRIVATE_KEY: generated.privateKey },
-    store,
-    authService,
-    boardService: board.boardService,
-    eventBus: trackedEventBus,
-    logger,
-    alerts: {
-      pushFetch: () => Promise.resolve(new Response(null, { status: 201 })),
-      rules: { holdMs: { waiting: 50, error: 50, new_reply: 50 }, mergeWindowMs: 50, workingResetMs: 5_000 },
-    },
+}
+
+/** 一直读看板事件流到它关掉，每条提醒记下它说的 AI。 */
+function collectAlertedAgents(events: AsyncIterable<Segment5BoardEvent>): { readonly alerted: readonly string[][]; readonly ended: Promise<void> } {
+  const alerted: string[][] = [];
+  const read = async (): Promise<void> => {
+    for await (const event of events) {
+      if (event.kind === "alert_triggered") alerted.push(event.items.map((item) => item.agentId));
+    }
+  };
+  return { alerted, ended: read() };
+}
+
+/** 等推送清单正好是 `expected`（每条的地址和紧急程度：新回复 normal，其余 high）。 */
+async function expectPushes(push: ReturnType<typeof createFakePushService>, expected: readonly (readonly [string, "normal" | "high"])[]): Promise<void> {
+  await vi.waitFor(() => {
+    expect(push.requests.map(({ url, init }) => [url, new Headers(init.headers).get("urgency")])).toEqual(expected);
   });
-  cleanups.push(() => { service.close(); });
+}
 
-  expect(() => service.rotateVapid()).toThrow(AlertsServiceError);
-  expect(service.unsubscribePush(DEVICE_ID)).toEqual({ deviceId: DEVICE_ID, unsubscribed: false });
-
-  board.emit({ kind: "snapshot_reconciled", liveAgentIds: new Set([REMOTE_AGENT_ID]), connectedMachines: new Set(["m1", "m2"]), isInitial: true });
-  const errAgent = makeRemoteAgent("error", true);
-  board.setRuntime(errAgent);
-  board.emit({ kind: "updated", agentId: REMOTE_AGENT_ID, status: "error", turnSeq: 1 });
-  vi.advanceTimersByTime(200);
-  expect(publishedAlerts).toEqual(["alert_triggered"]);
-  board.emit({ kind: "marked_read", agentId: REMOTE_AGENT_ID });
-  const workingAgent = makeRemoteAgent("working", true);
-  board.setRuntime(workingAgent);
-  board.emit({ kind: "updated", agentId: REMOTE_AGENT_ID, status: "working", turnSeq: 1 });
-  board.setRuntime(errAgent);
-  board.emit({ kind: "updated", agentId: REMOTE_AGENT_ID, status: "error", turnSeq: 1 });
-  vi.advanceTimersByTime(200);
-  expect(publishedAlerts).toEqual(["alert_triggered", "alert_triggered"]);
-  expect(service.getDevicePushStatus(DEVICE_ID).subscribed).toBe(false);
+it("钥匙来自环境变量时拒绝换钥", () => {
+  const { publicKey, privateKey } = createVapidKeyStore({ dataDir: makeDataDir() }).load();
+  const { service } = startAlerts({ env: { ORCA_VAPID_PUBLIC_KEY: publicKey, ORCA_VAPID_PRIVATE_KEY: privateKey } });
+  expect(() => service.rotateVapid()).toThrow(expect.objectContaining({ name: "AlertsServiceError", code: "INVALID_INPUT", field: "vapid" }));
+  expect(service.getPushConfig().vapidPublicKey).toBe(publicKey);
 });
 
-it("createDefaultWebPushFetch rejects disallowed URLs and pre-aborted signals; createAbortableSleep rejects immediately on abort", async () => {
-  const pushFetch = createDefaultWebPushFetch();
-  await expect(pushFetch("https://evil.example/push", { method: "POST" })).rejects.toThrow(/Disallowed/);
+it("没订阅过的设备退订不报错，返回 unsubscribed: false", () => {
+  expect(startAlerts().service.unsubscribePush(PHONE)).toEqual({ deviceId: PHONE, unsubscribed: false });
+});
 
-  const ac = new AbortController();
-  ac.abort(new Error("aborted-before-send"));
-  await expect(
-    pushFetch("https://web.push.apple.com/test", { method: "POST", signal: ac.signal }),
-  ).rejects.toThrow(/aborted-before-send/);
+it("交办人看过以后，同一个 AI 再出错会重新提醒", async () => {
+  const { board, alertedAgents } = startAlerts();
+  board.reconcile([agentEntry("m1:t1", "working")]);
+  board.upsert(agentEntry("m1:t1", "error"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  expect(alertedAgents).toEqual([["m1:t1"]]);
 
-  vi.useFakeTimers();
-  const shutdown = new AbortController();
-  const waitBackoff = createAbortableSleep(shutdown.signal);
-  const pending = waitBackoff(60_000);
-  shutdown.abort();
-  await expect(pending).rejects.toThrow(/alerts_service_closed/);
+  board.service.markAgentRead(AgentIdSchema.parse("m1:t1"));
+  board.upsert(agentEntry("m1:t1", "working"));
+  board.upsert(agentEntry("m1:t1", "error"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  expect(alertedAgents).toEqual([["m1:t1"], ["m1:t1"]]);
+});
+
+it("远端 AI 断线重连后状态没变不提醒；断线期间变了、重连时已出错，提醒一次", async () => {
+  const { board, alertedAgents } = startAlerts();
+  board.reconcile([agentEntry("m2:t1", "waiting:approval", { unreachable: true })], ["m1", "m2"]);
+  board.upsert(agentEntry("m2:t1", "waiting:approval"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  expect(alertedAgents).toEqual([]);
+
+  board.upsert(agentEntry("m2:t1", "working", { unreachable: true }));
+  board.upsert(agentEntry("m2:t1", "error"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  expect(alertedAgents).toEqual([["m2:t1"]]);
+});
+
+it("后台跑起来以后才连上的机器：里面早就在等你、出错的 AI 不提醒，之后才出错的照常提醒并推手机", async () => {
+  const { board, push, alertedAgents, subscribe } = startAlerts();
+  const phone = subscribe(PHONE);
+  board.reconcile([]);
+  board.upsert(agentEntry("m3:t1", "waiting:approval"));
+  board.upsert(agentEntry("m3:t2", "error"));
+  board.upsert(agentEntry("m3:t3", "working"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  expect(alertedAgents).toEqual([]);
+
+  board.upsert(agentEntry("m3:t3", "error"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  expect(alertedAgents).toEqual([["m3:t3"]]);
+  await expectPushes(push, [[phone, "high"]]);
+});
+
+it.each(["removed", "terminal_finished"] as const)("AI 出错还没稳住，终端就没了（%s）：不提醒", async (how) => {
+  const { board, alertedAgents } = startAlerts();
+  const failed = agentEntry("m1:t1", "error");
+  board.reconcile([]);
+  board.upsert(failed);
+  await vi.advanceTimersByTimeAsync(500);
+  board.remove(failed.agent.id, how);
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  expect(alertedAgents).toEqual([]);
+});
+
+it("有人在用看板时提醒照上看板、不推手机，测试提醒不受影响；报不可见、3 分钟没动过都算没在用；宿主看板也算；从不推电脑", async () => {
+  const { service, board, push, alertedAgents, subscribe } = startAlerts();
+  const phone = subscribe(PHONE);
+  subscribe(LAPTOP, "desktop");
+  board.reconcile([]);
+  const settle = async (agentId: string, state: "error" | "new_reply"): Promise<void> => {
+    board.upsert(agentEntry(agentId, state));
+    await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  };
+
+  const using = service.reportPresence(LAPTOP, { visible: true });
+  expect(using.pushSuppressed).toBe(true);
+  expect(Date.parse(using.suppressUntil ?? "")).toBeGreaterThan(Date.parse(using.serverTime));
+  await settle("m1:t1", "error");
+  expect(service.reportPresence(LAPTOP, { visible: false })).toMatchObject({ pushSuppressed: false, suppressUntil: null });
+  await settle("m1:t2", "new_reply");
+  await expectPushes(push, [[phone, "normal"]]);
+
+  const untouched = new Date(Date.now() - 3 * 60_000).toISOString();
+  expect(service.reportPresence(LAPTOP, { visible: true, interactedAt: untouched }).pushSuppressed).toBe(false);
+  await settle("m1:t3", "error");
+  await expectPushes(push, [[phone, "normal"], [phone, "high"]]);
+
+  expect(service.reportPresence(null, { visible: true }).pushSuppressed).toBe(true);
+  await settle("m1:t4", "error");
+  expect(await service.sendTestPush({ deviceId: PHONE })).toMatchObject({ status: "ok", httpStatus: 201 });
+  expect(service.reportPresence(null, { visible: false }).pushSuppressed).toBe(false);
+  await settle("m1:t5", "new_reply");
+  await expectPushes(push, [[phone, "normal"], [phone, "high"], [phone, "high"], [phone, "normal"]]);
+  expect(alertedAgents).toEqual([["m1:t1"], ["m1:t2"], ["m1:t3"], ["m1:t4"], ["m1:t5"]]);
+});
+
+it("30 天没有成功推送才提示重开；推成功一次从那时重新算", async () => {
+  const { service, subscribe } = startAlerts();
+  subscribe(PHONE);
+  const suggested = (): boolean => service.getDevicePushStatus(PHONE).staleReminderSuggested;
+  const later = (days: number): void => { vi.setSystemTime(Date.now() + days * DAY_MS); };
+  expect(suggested()).toBe(false);
+  later(31);
+  expect(suggested()).toBe(true);
+  await service.sendTestPush({ deviceId: PHONE });
+  expect(suggested()).toBe(false);
+  later(29);
+  expect(suggested()).toBe(false);
+  later(2);
+  expect(suggested()).toBe(true);
+});
+
+it("撤设备后库里不再有它的订阅，别的设备的还在", () => {
+  const { authService, store, subscribe } = startAlerts();
+  subscribe(PHONE);
+  const kept = subscribe(LAPTOP);
+  expect(authService.revokeDevice(PHONE)).toMatchObject({ ok: true });
+  expect(store.getPushSubscription(PHONE)).toBeNull();
+  expect(store.listPushSubscriptions().map((sub) => sub.endpoint)).toEqual([kept]);
+});
+
+it("私人词还没扫完就换了钥：不往作废的旧订阅推；重新登记以后的提醒照推，只推到新地址", async () => {
+  let scans = 0;
+  let finishScan = (): void => undefined;
+  const scanned = new Promise<{ readonly kind: "clean" }>((resolve) => { finishScan = () => { resolve({ kind: "clean" }); }; });
+  const { service, board, push, subscribe } = startAlerts({ scanLines: () => { scans += 1; return scanned; } });
+  subscribe(PHONE);
+  board.reconcile([]);
+  board.upsert(agentEntry("m1:t1", "error"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await vi.waitFor(() => { expect(scans, "project name and AI name are both being scanned").toBe(2); });
+
+  service.rotateVapid();
+  finishScan();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(push.requests).toEqual([]);
+
+  const renewed = subscribe(PHONE, "mobile", "renewed");
+  board.upsert(agentEntry("m1:t2", "error"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await expectPushes(push, [[renewed, "high"]]);
+});
+
+it("停服打断 503 的重试等待：调用方收到报错，不再发、不留计时器、不写回执", async () => {
+  const { service, store, push, subscribe } = startAlerts();
+  subscribe(PHONE);
+  push.script(503);
+  const sending = expect(service.sendTestPush({ deviceId: PHONE })).rejects.toThrow("alerts_service_closed");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(push.requests).toHaveLength(1);
+
+  service.close();
+  await sending;
   expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(push.requests).toHaveLength(1);
+  expect(store.getPushSubscription(PHONE)).toMatchObject({ lastPushAt: null, lastPushStatus: null, consecutiveFailures: 0 });
+});
+
+it("往看板发提醒时出错不崩，记 alerts_sse_emit_failed 警告", async () => {
+  const { board, store, warnings, alertedAgents } = startAlerts();
+  board.reconcile([]);
+  board.upsert(agentEntry("m1:t1", "error"));
+  vi.spyOn(store, "getEventRetentionBounds").mockImplementation(() => { throw new Error("database is locked"); });
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  expect(warnings).toContain("alerts_sse_emit_failed");
+  expect(alertedAgents).toEqual([]);
 });
