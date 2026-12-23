@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { REAL_HISTORY_GIT_ENV } from "../git/git-command.ts";
+import { REAL_HISTORY_GIT_ENV, UNCACHED_HISTORY_CONFIG_ARGS } from "../git/git-command.ts";
 import { resolveNonShimGitBinary } from "../git/git-binary-resolve.ts";
 import { isIgnorableFsProbeError } from "../shared/types.ts";
 
@@ -10,6 +10,7 @@ import { isIgnorableFsProbeError } from "../shared/types.ts";
  * gives no answer under protocol v0/v1 or the `noop` algorithm.
  */
 const REMOTE_QUERY_CONFIG_ARGS: readonly string[] = [
+  ...UNCACHED_HISTORY_CONFIG_ARGS,
   "-c",
   "core.hooksPath=/dev/null",
   "-c",
