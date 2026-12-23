@@ -87,12 +87,19 @@ afterAll(async () => {
   rmSync(suite.rootDir, { recursive: true, force: true });
 });
 
+/** AI 列表出来以后才能点开某个 AI；刚打开、重新打开页面都要先等它。 */
+async function waitForAgentList(page: Page): Promise<void> {
+  await page.locator("[data-testid=project-list], [data-testid=sidebar-project-list]").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+}
+
 async function openBoard(device: Device): Promise<Page> {
   const { server, contexts } = live();
   const context = await contexts.newContext({ viewport: { ...device.viewport }, hasTouch: device.touch, locale: "zh-CN" });
+  // 比整条测试的时限短：等不到的时候，报错里写得出在等什么。
+  context.setDefaultTimeout(6_000);
   const page = await context.newPage();
   await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-  await page.locator("[data-testid=project-list], [data-testid=sidebar-project-list]").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+  await waitForAgentList(page);
   return page;
 }
 
@@ -146,6 +153,7 @@ it.each(DEVICES)("[$name] 顶着旧对话时写可能不是最新的；读得到
   host.broken = true;
   try {
     await page.goto(live().server.baseUrl);
+    await waitForAgentList(page);
     await openAgentConversation(page, agentId(device.outdated));
     const notice = page.getByTestId("conversation-view").getByText(/可能不是最新/u).first();
     await expectReadable(page, notice);
