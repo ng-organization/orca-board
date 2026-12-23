@@ -19,6 +19,7 @@ import { textWith } from "./outbound-gh-decision-test-fixture.ts";
 import {
   BOUND_REPO,
   OTHER_REPO,
+  WITHOUT_GIT_ISOLATION,
   createOutboundGhTargetFixture,
   httpsUrl,
   remoteConfig,
@@ -200,22 +201,35 @@ it("引用文件（按当前目录找）、管道输入、--fill 指定分支的
   );
 });
 
-it("没设绑定仓库时不核对远端；标准输入、当前目录和环境变量原样交给真 gh，真 gh 退 0 就退 0", async () => {
+it("平常机器上（没设 git 隔离变量）一样核对远端、一样查文字", async () => {
+  expect(await gh(otherDir, RERUN, WITHOUT_GIT_ISOLATION)).toEqual(blocked(["不一致", "绑定", OTHER_REPO]));
+  expect(await gh(boundDir, RERUN, WITHOUT_GIT_ISOLATION)).toEqual(passed(RERUN));
+  const leaking = ["issue", "comment", "23", "--body", "含 fake-private-codename-xyz99"];
+  expect(await gh(boundDir, leaking, WITHOUT_GIT_ISOLATION)).toEqual(
+    blocked(["fake-private-codename"], ["fake-private-codename-xyz99"]),
+  );
+});
+
+it("没设绑定仓库时不核对远端；标准输入、参数、当前目录和环境变量原样交给真 gh，退出码跟它一致", async () => {
   const receivedPath = join(fx.tempDir, "received");
   const stdinGh = join(fx.tempDir, "stdin-gh");
   await writeExecutableScript(
     stdinGh,
-    `#!/usr/bin/env bash\n{ printf '%s\\n%s\\n' "$PWD" "$GH_CONFIG_DIR"; cat; } > "${receivedPath}"\n`,
+    `#!/usr/bin/env bash\n{ printf '%s\\n' "$PWD" "$GH_CONFIG_DIR" "$@"; cat; } > "${receivedPath}"\nexit "$FAKE_GH_EXIT"\n`,
   );
   const body = "干净的管道正文\n\n  末尾没有换行";
-  const run = await gh(
-    otherDir,
-    ["pr", "comment", "9", "--body-file", "-"],
-    { ORCA_BOARD_BOUND_REPO: undefined, ORCA_BOARD_REAL_GH: stdinGh, GH_CONFIG_DIR: "/fake/gh-config" },
-    body,
-  );
-  expect(run.code, run.stderr).toBe(0);
-  expect(await readFile(receivedPath, "utf8")).toBe(`${otherDir}\n/fake/gh-config\n${body}`);
+  const args = ["pr", "comment", "9", "--body-file", "-"];
+  for (const exitCode of [0, 23]) {
+    const env = {
+      ...WITHOUT_GIT_ISOLATION,
+      ORCA_BOARD_BOUND_REPO: undefined,
+      ORCA_BOARD_REAL_GH: stdinGh,
+      GH_CONFIG_DIR: "/fake/gh-config",
+      FAKE_GH_EXIT: String(exitCode),
+    };
+    expect(await gh(otherDir, args, env, body)).toEqual({ code: exitCode, stdout: "", stderr: "", calls: [] });
+    expect(await readFile(receivedPath, "utf8")).toBe([otherDir, "/fake/gh-config", ...args, body].join("\n"));
+  }
 });
 
 it("替身套替身超过上限、真 gh 不可用时不调真 gh；真 gh 被信号杀掉时退 128", async () => {
@@ -230,6 +244,7 @@ it("替身套替身超过上限、真 gh 不可用时不调真 gh；真 gh 被�
 
 it("没绑定、没指定真 git、PATH 里也没有 git 时：照样查文字，不发文字的照常交给真 gh", async () => {
   const env = {
+    ...WITHOUT_GIT_ISOLATION,
     ORCA_BOARD_BOUND_REPO: undefined,
     ORCA_BOARD_REAL_GIT: undefined,
     PATH: [dirname(shimBin), dirname(realGh), fx.toolBinDir].join(delimiter),
