@@ -5,7 +5,7 @@ import type { Locator, Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { PICKER_COMMANDS, closeBoardWindow, fakeHcSource, freshLoginUrl, startBoardServer, withServerAndBrowser } from "../board-composer-slash-picker-test-fixture.ts";
-import { boxesOverlap, settleFrames, type Box } from "../board-composer-test-fixture.ts";
+import { boxesOverlap, openFileChooser, settleFrames, type Box } from "../board-composer-test-fixture.ts";
 import { openAgentConversation } from "../board-conversation-u5-test-fixture.ts";
 import type { RunningServer } from "../index.ts";
 
@@ -250,7 +250,7 @@ it.each(DEVICES)("[AC-4] $label：读取被拒/没有接口/剪贴板为空时�
 it.each(DEVICES)("[AC-5] $label：点回形针直接打开文件选择器，选的图进待发送，已打的字不动", (device) => withBoard(device, async (board) => {
     const { page } = board;
     await textarea(page).fill(DRAFT);
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), press(board, attachButton(page))]);
+    const chooser = await openFileChooser(page, () => press(board, attachButton(page)));
     await chooser.setFiles(pngFile("attach-1015.png"));
     await page.getByTestId("message-composer").getByRole("button", { name: /(?:移除图片|remove image) attach-1015\.png/iu }).waitFor({ state: "visible" });
     expect((await readField(page)).value).toBe(DRAFT);
@@ -330,7 +330,7 @@ it("[AC-8] 电脑：键盘 Tab 走到粘贴按回车贴入、走到加附件按�
     await tabTo(pasteButton(page), "粘贴按钮"); await page.keyboard.press("Enter");
     await expect.poll(async () => (await readField(page)).value, { message: "回车触发粘贴" }).toBe(DRAFT + CLIP);
     await tabTo(attachButton(page), "加附件按钮");
-    await Promise.all([page.waitForEvent("filechooser"), page.keyboard.press("Space")]);
+    await openFileChooser(page, () => page.keyboard.press("Space"));
     await tabTo(page.getByTestId("composer-send-button"), "发送按钮"); await page.keyboard.press("Enter");
     await expect.poll(() => board.sent().map((m) => m.text), { message: "回车发出" }).toEqual([DRAFT + CLIP]);
 }));
