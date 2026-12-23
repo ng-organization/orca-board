@@ -19,11 +19,10 @@ let account: ShimAccount;
 let orcaHome: string;
 let installed: InstallShimsResult;
 
-/** 设了 ORCA_HOME 的隔离安装；工具路径由各次调用自己给。 */
+/** 设了 ORCA_HOME 的隔离安装；工具路径由各次调用自己给。bash 从来不给：它写进快照，两次不同就不是同一份快照了。 */
 function installIsolated(params: InstallShimsParams, env: Readonly<Record<string, string>> = {}): Promise<InstallShimsResult> {
   return installShims({
     sourceRoot: REPO_ROOT,
-    bashBin: fx.bashPath,
     privateConfig: fx.privateConfigPath,
     cwd: account.root,
     env: { ...account.env, ORCA_ISOLATED_RUN: "1", ORCA_HOME: orcaHome, ...env },
@@ -82,7 +81,7 @@ it("快照被改过时 git 和 gh 都不放行；重装自己找到真工具、�
 
   await chmod(join(installed.releaseDir, "chunks"), 0o700);
   await rm(join(installed.releaseDir, "chunks"), { recursive: true });
-  // 旧替身排在 PATH 最前面；git、gh、node、gitleaks 都不指定，用本机真的。
+  // 旧替身排在 PATH 最前面；git、gh、node、gitleaks、bash 都不指定，用本机真的。
   const repaired = await installIsolated({}, {
     PATH: [join(orcaHome, "bin"), process.env["PATH"] ?? ""].join(delimiter),
     HOME: process.env["HOME"] ?? "",
@@ -90,6 +89,8 @@ it("快照被改过时 git 和 gh 都不放行；重装自己找到真工具、�
   expect(repaired.releaseDir).toBe(installed.releaseDir);
   expect(repaired.resolvedPaths.realGit).not.toBe(installed.gitShimPath);
   expect(repaired.resolvedPaths.realGh).not.toBe(installed.ghShimPath);
+  expect(repaired.resolvedPaths.bashBin).toMatch(/^\/.*\/bash$/u);
+  expect(repaired.resolvedPaths.bashBin).not.toBe(fx.bashPath);
   expect(await readFile(entry, "utf8")).toBe(original);
 
   const pushed = await pushMain(repaired.gitShimPath, repo, env);
