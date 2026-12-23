@@ -1,6 +1,6 @@
 import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { drawerBar, pageBar, popupOf, settleMotion, startBottomBarBoard, tapIn } from "./board-bottom-bar-test-fixture.ts";
+import { drawerBar, pageBar, popupOf, settleMotion, startBottomBarBoard } from "./board-bottom-bar-test-fixture.ts";
 
 // 窄屏上用鼠标（平板接触控板、电脑上拉窄的窗口）按住「更多」久一点再松手：弹层留着，不会误选升到指针底下的那一项。
 // 弹层库按下满 200 毫秒以后，在哪一项上松手就算选了哪一项，所以按住 400 毫秒。
