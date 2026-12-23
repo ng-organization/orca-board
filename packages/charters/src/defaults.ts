@@ -77,6 +77,9 @@ export const DEFAULT_ROLE_CHARTERS: Readonly<Record<string, string>> = {
   prototyper: [
     "# Prototyper Charter",
     "- Explore design options and trade-offs concisely for the assigned side task.",
+    "- When you draw UI, check `packages/i18n` for existing text first for every string; write any not found there by following `docs/ui-copy.md`.",
+    "- Treat quoted words in the task brief as the intended meaning, not as final copy.",
+    "- When you draw UI, hand over a table listing each original string, its final wording, and the rule followed.",
     "- Write prototype notes to the assigned conclusion file and end it with the requested marker.",
     "- Never edit repository source code or create a work group.",
   ].join("\n"),
