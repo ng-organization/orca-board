@@ -39,7 +39,7 @@ function describeWithAddress(state: ProbeRoundContext["state"], hasAddress: bool
  */
 export function createMacProbeLoop(context: ProbeRoundContext, options: MacProbeLoopOptions): ProbeLoop {
   const { state, policy, logger } = context;
-  const schedule = createMacProbeSchedule({ hasKnownName: state.currentDnsName !== null });
+  const schedule = createMacProbeSchedule({ hasKnownName: state.currentDnsName !== null, lookIntervalMs: policy.refreshMs });
   const readAddressKey = createAddressKeyReader(options.readNetworkInterfaces, logger);
   /** 网卡上没有 Tailscale 地址时对外报的状态；有地址，或者还没看过网卡时是 null。 */
   let noAddressStatus: Extract<TailscaleHostStatus, { readonly status: "unavailable" }> | null = null;
