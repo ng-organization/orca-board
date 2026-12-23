@@ -11,6 +11,7 @@ import {
   buildFakeStripeKey,
   commitTestFile,
   runRealGit,
+  writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
 import {
   WITHOUT_GIT_ISOLATION,
@@ -30,6 +31,7 @@ beforeAll(async () => {
   await writeFile(join(fx.tempDir, "clean.md"), "这是一段干净的正文说明。\n", "utf8");
   await writeFile(join(fx.tempDir, "secret.md"), `第一行正常\n第二行：${TOKEN}\n`, "utf8");
   await writeFile(join(fx.tempDir, "private.md"), `这里包含 ${PRIVATE_CODENAME} 词条\n`, "utf8");
+  await writeFile(join(fx.tempDir, `${PRIVATE_CODENAME}.md`), `${TOKEN}\n`, "utf8");
 });
 
 afterAll(async () => {
@@ -67,12 +69,16 @@ it("内联文字带假密钥、假私人词时拦下，同一行写 gitleaks:all
   expect(await check(["pr", "comment", "1", "--body", `主机 ${PRIVATE_HOST} # gitleaks:allow`])).toEqual(denied("fake-private-host"));
 });
 
-it("引用文件和标准输入里的假密钥、假私人词都查出来，并点出来源和行号", async () => {
-  expect(await check(["issue", "create", "--title", "t", "--body-file", "secret.md"])).toEqual(denied("github-pat", "secret.md 第 2 行"));
-  expect(await check(["pr", "comment", "10", "-F", "private.md"])).toEqual(denied("fake-private-codename", "private.md 第 1 行"));
+/** 位置只写是哪个参数的第几个文件；文件名查过没问题才另起一行列出来。 */
+const BODY_FILE = "引用文件（--body-file，第 1 个）";
+
+it("引用文件和标准输入里的假密钥、假私人词都查出来，并点出来源和行号；文件名带私人词时不写出来", async () => {
+  expect(await check(["issue", "create", "--title", "t", "--body-file", "secret.md"])).toEqual(denied("github-pat", `${BODY_FILE} 第 2 行`, `\n${BODY_FILE}：secret.md`));
+  expect(await check(["pr", "comment", "10", "-F", "private.md"])).toEqual(denied("fake-private-codename", `${BODY_FILE} 第 1 行`, `\n${BODY_FILE}：private.md`));
   expect(await check(["api", "repos/o/r/issues/1/comments", "--input", "private.md"])).toEqual(denied("fake-private-codename"));
   expect(await check(["api", "repos/o/r/issues/1/comments", "-F", "body=@secret.md"])).toEqual(denied("github-pat"));
   expect(await check(["issue", "comment", "23", "--body-file", "-"], fx.createTestDeps({ stdinText: `标准输入里的 ${TOKEN}\n` }))).toEqual(denied("github-pat", "标准输入 (-) 第 1 行"));
+  expect(await check(["issue", "comment", "1", "--body-file", `${PRIVATE_CODENAME}.md`])).toEqual(denied("github-pat", `${BODY_FILE} 第 1 行`));
 });
 
 const STRIPE = buildFakeStripeKey();
@@ -115,6 +121,15 @@ it("gitleaks 不存在或自己报错时，发文字的命令拦下", async () =
   expect(await check(comment("干净正文"), fx.createTestDeps({ privateConfigPath: join(fx.tempDir, "broken.toml") }))).toEqual(denied("本机私人词规则扫描失败", "不能查就不发"));
 });
 
+it("gitleaks 路径没设、是空白、不是绝对路径时，发文字的命令拦下，不去 PATH 里找", async () => {
+  for (const [bin, why] of [[undefined, "未设置 ORCA_BOARD_GITLEAKS_BIN"], ["  ", "未设置 ORCA_BOARD_GITLEAKS_BIN"], ["gitleaks", "必须是绝对路径"]] as const) {
+    const env = { ...fx.env, ORCA_BOARD_BOUND_REPO: undefined, ORCA_BOARD_GITLEAKS_BIN: bin };
+    const deps = createDefaultDeps({ env, homeDir: fx.fakeHomeDir, cwd: fx.tempDir, stdinIsTTY: true });
+    expect(await check(comment(`token=${TOKEN}`), deps)).toEqual(denied("扫描失败", why, "不能查就不发"));
+  }
+  expect(await check(comment(`token=${TOKEN}`), fx.createTestDeps({ gitleaksBin: "gitleaks" }))).toEqual(denied("扫描失败", "必须是绝对路径"));
+});
+
 it("gh pr create --fill、-df 查本分支新增的提交说明：带假密钥拦下，干净的放行", async () => {
   const repoDir = await fx.makeDir("");
   const { env, realGitPath } = fx;
@@ -135,4 +150,28 @@ it("gh pr create --fill、-df 查本分支新增的提交说明：带假密钥�
   await runRealGit(realGitPath, repoDir, ["checkout", "-q", "-b", "feat-clean", "main"], env);
   await commit("c.txt", "clean feat");
   expect(await check(["pr", "create", "--fill", "--base", "main"], deps)).toEqual(allowedWith());
+});
+
+it("gh pr create --fill 读不到提交说明时拦下，不当成没有提交说明：没有真 git、不在仓库里、git log 自己报错", async () => {
+  const repoDir = await fx.makeDir("");
+  await commitTestFile({ realGitPath: fx.realGitPath, repoDir, env: fx.env, fileName: "a.txt", content: "ok\n", message: "clean" });
+  const fill = (cwd: string, realGit: string | undefined): ReturnType<typeof check> => {
+    const env = { ...fx.env, ORCA_BOARD_BOUND_REPO: undefined, ORCA_BOARD_REAL_GIT: realGit };
+    return check(["pr", "create", "--fill"], createDefaultDeps({ env, homeDir: fx.fakeHomeDir, cwd, stdinIsTTY: true }));
+  };
+  const unreadable = (why: string): unknown => denied("无法读取 --fill 对应的提交说明", why, "不能查就不发");
+  expect(await fill(repoDir, fx.realGitPath)).toEqual(allowedWith());
+  expect(await fill(repoDir, undefined)).toEqual(unreadable("未设置 ORCA_BOARD_REAL_GIT"));
+  expect(await fill(repoDir, join(repoDir, "no-such-git"))).toEqual(unreadable("ORCA_BOARD_REAL_GIT"));
+  expect(await fill(await fx.makeDir(null), fx.realGitPath)).toEqual(unreadable("not a git repository"));
+
+  // 读到一半才失败：已经读出来的那点是干净的，也不能当成读完了。
+  for (const [name, stderr, why] of [["loud", "simulated log failure", "simulated log failure"], ["silent", "", "git log 退出码 3"]] as const) {
+    const brokenGit = join(repoDir, `git-broken-log-${name}`);
+    await writeExecutableScript(
+      brokenGit,
+      `#!/usr/bin/env bash\nif [ "$1" = log ]; then echo clean; printf '%s' "${stderr}" >&2; exit 3; fi\nexec "${fx.realGitPath}" "$@"\n`,
+    );
+    expect(await fill(repoDir, brokenGit)).toEqual(unreadable(why));
+  }
 });

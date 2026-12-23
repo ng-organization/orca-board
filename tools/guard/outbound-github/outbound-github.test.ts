@@ -156,7 +156,10 @@ it("准确识别 #51 第 9 条边界：-h 混用、连写短参数、api 网址�
 
 it("附件、附件说明和 gist 文件都提取出来，标签写明是什么", () => {
   const attached = analyzeGhArgs(["issue", "comment", "12", "--attach", "./img.png#图片说明"]);
-  expect(attached.fileRefs).toEqual([{ label: "--attach 附件", pathText: "./img.png" }]);
+  expect(attached.fileRefs).toEqual([
+    // 磁盘上要是有整段同名的文件，gh 发的是那个，所以另一种拆法也要带出来核对。
+    { label: "--attach 附件", pathText: "./img.png", longerPathTexts: ["./img.png#图片说明"] },
+  ]);
   expect(attached.inlineTexts).toEqual([{ label: "--attach 说明", text: "图片说明" }]);
 
   const gist = analyzeGhArgs(["gist", "create", "-pd简介", "a.txt"]);
