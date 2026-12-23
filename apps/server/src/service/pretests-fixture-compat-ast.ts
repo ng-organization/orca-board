@@ -7,7 +7,7 @@ export interface AstNode {
 }
 
 /** Where a node hangs: the parent node and the parent's key holding it. */
-export type AstVisitor = (node: AstNode, parent: AstNode | undefined, key: string) => void;
+type AstVisitor = (node: AstNode, parent: AstNode | undefined, key: string) => void;
 
 export interface ParsedFixture {
   readonly program: AstNode;
@@ -63,14 +63,6 @@ export function walkAst(node: AstNode, visit: AstVisitor, parent?: AstNode, key 
       if (isNode(child)) walkAst(child, visit, node, childKey);
     }
   }
-}
-
-export function someNode(node: AstNode, matches: (candidate: AstNode) => boolean): boolean {
-  let found = false;
-  walkAst(node, (candidate) => {
-    found ||= matches(candidate);
-  });
-  return found;
 }
 
 /** Throws when the source is not valid TypeScript / TSX; the caller turns that into a refusal. */

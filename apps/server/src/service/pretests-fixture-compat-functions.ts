@@ -1,68 +1,56 @@
 // Existing functions and type members: new trailing optional inputs, new destructured fields, new optional members.
 import { childNode, childNodes, identifierName, staticKey, type AstNode } from "./pretests-fixture-compat-ast.ts";
-import { carriesNewCode, compareLists, nameProblem, type CompareContext, type NodeComparer } from "./pretests-fixture-compat-context.ts";
+import { compareLists, nameProblem, type CompareContext, type NodeComparer } from "./pretests-fixture-compat-context.ts";
 import { addedOptionalFields } from "./pretests-fixture-compat-guards.ts";
 import { firstProblem, keyProblem, newPatternProblem, type Problem } from "./pretests-fixture-compat-inert.ts";
-import { literalKeys } from "./pretests-fixture-compat-literals.ts";
 import { patternNames } from "./pretests-fixture-compat-names.ts";
 
 /** Collected while walking the parameter list, then used for the function body. */
-interface InputFacts {
-  readonly absent: Map<string, string | undefined>;
-  readonly absentFields: Map<string, (field: string) => boolean>;
-  readonly plainParams: Set<string>;
+interface CollectedInputs {
+  readonly names: Set<string>;
+  readonly fields: Map<string, ReadonlySet<string>>;
 }
 
 function parameterTarget(param: AstNode): AstNode {
   return param.type === "AssignmentPattern" ? childNode(param, "left") ?? param : param;
 }
 
-function fieldBinding(property: AstNode): AstNode | undefined {
-  return childNode(property, "value");
-}
-
-function recordPlainParam(pattern: AstNode | undefined, inputs: InputFacts, ctx: CompareContext): void {
-  const fallback = pattern?.type === "AssignmentPattern" ? childNode(pattern, "right") : undefined;
-  if (fallback !== undefined && carriesNewCode(fallback, ctx)) return;
-  for (const name of patternNames(pattern)) inputs.plainParams.add(name);
-}
-
-/** Fields of this existing parameter that earlier callers cannot have set. */
+/** Fields of this existing parameter that no earlier caller, no default and no code of this file can have set. */
 function absentParameterFields(before: AstNode, after: AstNode, ctx: CompareContext): ReadonlySet<string> {
-  const fields = addedOptionalFields(childNode(parameterTarget(before), "typeAnnotation"), childNode(parameterTarget(after), "typeAnnotation"), ctx.types);
-  if (after.type !== "AssignmentPattern") return fields;
   const fallback = childNode(after, "right");
-  const preset = fallback?.type === "ObjectExpression" ? literalKeys(childNodes(fallback, "properties")) : undefined;
-  return preset === undefined ? new Set() : new Set([...fields].filter((field) => !preset.includes(field)));
+  const isDefaultReadable = after.type !== "AssignmentPattern"
+    || (fallback?.type === "ObjectExpression" && childNodes(fallback, "properties").every((property) => staticKey(property) !== undefined));
+  if (!isDefaultReadable) return new Set();
+  const fields = addedOptionalFields(childNode(parameterTarget(before), "typeAnnotation"), childNode(parameterTarget(after), "typeAnnotation"), ctx.types);
+  return new Set([...fields].filter((field) => keyProblem(field) === undefined && !ctx.module.writtenKeys.has(field)));
 }
 
-function comparePattern(before: AstNode, after: AstNode, absent: ReadonlySet<string>, inputs: InputFacts, ctx: CompareContext): Problem {
+function comparePattern(before: AstNode, after: AstNode, absent: ReadonlySet<string>, inputs: CollectedInputs, ctx: CompareContext): Problem {
   const oldItems = childNodes(before, "properties");
   return ctx.engine.fields(before, after, ctx, ["properties"]) ?? compareLists(oldItems, childNodes(after, "properties"), {
     match: (old, now) => ctx.engine.nodes(old, now, ctx),
     insert: (added) => {
       if (oldItems.some((item) => item.type === "RestElement")) return "new destructured field is taken out of an existing rest binding";
       const names = patternNames(added);
-      const binding = fieldBinding(added);
+      const binding = childNode(added, "value");
       const key = staticKey(added);
       const problem = keyProblem(key) ?? nameProblem(names, ctx.before) ?? newPatternProblem(binding);
       if (problem !== undefined) return `new destructured field "${key ?? names.join(", ")}" ${problem}`;
       const name = identifierName(binding);
-      if (name !== undefined && key !== undefined && absent.has(key)) inputs.absent.set(name, key);
-      recordPlainParam(binding, inputs, ctx);
+      if (name !== undefined && key !== undefined && absent.has(key)) inputs.names.add(name);
       return undefined;
     },
     missing: (old) => `existing destructured field was removed, changed or moved (${staticKey(old) ?? old.type})`,
   });
 }
 
-function compareParameter(before: AstNode, after: AstNode, inputs: InputFacts, ctx: CompareContext): Problem {
+function compareParameter(before: AstNode, after: AstNode, inputs: CollectedInputs, ctx: CompareContext): Problem {
   if (before.type !== after.type) return `existing parameter ${patternNames(before).join(", ")} changed form`;
   const absent = absentParameterFields(before, after, ctx);
   const oldTarget = parameterTarget(before);
   const newTarget = parameterTarget(after);
   const name = identifierName(newTarget);
-  if (name !== undefined) inputs.absentFields.set(name, (field) => absent.has(field));
+  if (name !== undefined) inputs.fields.set(name, absent);
   if (oldTarget.type !== "ObjectPattern" || newTarget.type !== "ObjectPattern") return ctx.engine.nodes(before, after, ctx);
   const target = comparePattern(oldTarget, newTarget, absent, inputs, ctx);
   return target ?? (before === oldTarget ? undefined : ctx.engine.fields(before, after, ctx, ["left"]));
@@ -76,21 +64,7 @@ function newParameterProblem(param: AstNode, ctx: CompareContext): Problem {
   return problem === undefined ? undefined : `${label}: ${problem}`;
 }
 
-/** Earlier callers pass nothing here, so the parameter is undefined or its empty default. */
-function recordAbsentParameter(param: AstNode, inputs: InputFacts): void {
-  const target = parameterTarget(param);
-  const name = identifierName(target);
-  if (param.type === "Identifier" && name !== undefined) inputs.absent.set(name, undefined);
-  const fallback = childNode(param, "right");
-  if (fallback?.type !== "ObjectExpression" || childNodes(fallback, "properties").length > 0) return;
-  if (name !== undefined) inputs.absentFields.set(name, () => true);
-  for (const property of childNodes(target, "properties")) {
-    const field = property.type === "RestElement" ? undefined : identifierName(fieldBinding(property));
-    if (field !== undefined) inputs.absent.set(field, undefined);
-  }
-}
-
-function compareParameters(before: AstNode, after: AstNode, name: string | undefined, inputs: InputFacts, ctx: CompareContext): Problem {
+function compareParameters(before: AstNode, after: AstNode, name: string | undefined, inputs: CollectedInputs, ctx: CompareContext): Problem {
   const oldParams = childNodes(before, "params");
   const newParams = childNodes(after, "params");
   if (newParams.length < oldParams.length) return "existing parameter was removed";
@@ -105,31 +79,19 @@ function compareParameters(before: AstNode, after: AstNode, name: string | undef
   return firstProblem(newParams.slice(oldParams.length), (param) => {
     const problem = newParameterProblem(param, ctx);
     if (problem !== undefined) return problem;
-    if (onlyCalledDirectly) recordAbsentParameter(param, inputs);
-    recordPlainParam(param, inputs, ctx);
+    const added = identifierName(param);
+    if (onlyCalledDirectly && added !== undefined) inputs.names.add(added);
     return undefined;
   });
 }
 
-/** What the function returns may be stored, spread or asserted on wherever this file uses the function. */
-function isResultReused(node: AstNode, outer: CompareContext): boolean {
-  const own = node.type === "FunctionDeclaration" ? identifierName(childNode(node, "id")) : staticKey(node);
-  const isReused = own !== undefined && outer.module.used.has(own);
-  return node.type === "FunctionDeclaration" ? isReused : isReused || outer.frozen;
-}
-
 export function compareFunctions(before: AstNode, after: AstNode, outer: CompareContext): Problem {
-  const inputs: InputFacts = {
-    absent: new Map(outer.facts.absent),
-    absentFields: new Map(outer.facts.absentFields),
-    plainParams: new Set(outer.plainParams),
-  };
-  const signature: CompareContext = { ...outer, inBody: false, frozen: isResultReused(before, outer), functionName: undefined };
+  const inputs: CollectedInputs = { names: new Set(outer.inputs.names), fields: new Map(outer.inputs.fields) };
+  const signature: CompareContext = { ...outer, inBody: false, functionName: undefined };
   const name = before.type === "FunctionDeclaration" ? identifierName(childNode(before, "id")) : outer.functionName;
-  const problem = compareParameters(before, after, name, inputs, signature) ?? outer.engine.fields(before, after, signature, ["params", "body"]);
-  if (problem !== undefined) return problem;
-  const body: CompareContext = { ...signature, facts: inputs, plainParams: inputs.plainParams, inBody: true };
-  return outer.engine.values(before["body"], after["body"], body, "body");
+  return compareParameters(before, after, name, inputs, signature)
+    ?? outer.engine.fields(before, after, signature, ["params", "body"])
+    ?? outer.engine.values(before["body"], after["body"], { ...signature, inputs, inBody: true }, "body");
 }
 
 export function compareTypeMembers(listKey: string): NodeComparer {
