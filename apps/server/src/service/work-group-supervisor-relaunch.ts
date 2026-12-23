@@ -73,9 +73,14 @@ function formatInboxLine(entry: WorkGroupInboxEntry, roster: WorkGroupRosterDoc)
   return `${line}${tagEntryToAnswer(entry)} (${ASK_STATE_TEXT[state]})${answer}`;
 }
 
-/** Only the latest entries, except that a question nobody answered is always listed. */
+/**
+ * The latest entries, every question nobody answered, and the latest answers. An answer is noted on its question, which may be
+ * far up the inbox: going by position alone, a question would drop out of the prompt the moment it is answered.
+ */
 function formatInboxLines(inbox: readonly WorkGroupInboxEntry[], roster: WorkGroupRosterDoc): string {
-  const recent = new Set(inbox.slice(-INBOX_TAIL_LIMIT));
+  const latestAnswered = inbox.flatMap((entry) => (entry.answer === undefined ? [] : [{ entry, at: Date.parse(entry.answer.at) }]))
+    .sort((a, b) => a.at - b.at).slice(-INBOX_TAIL_LIMIT).map(({ entry }) => entry);
+  const recent = new Set([...inbox.slice(-INBOX_TAIL_LIMIT), ...latestAnswered]);
   const lines = inbox.filter((entry) => recent.has(entry) || isAwaitingAnswer(entry)).flatMap((entry) => formatInboxLine(entry, roster) ?? []);
   return lines.length === 0 ? "- (empty)" : lines.join("\n");
 }
