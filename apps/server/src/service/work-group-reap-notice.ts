@@ -7,6 +7,7 @@ import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
+import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
 import { pruneInboxEntries } from "./work-group-inbox.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
@@ -60,6 +61,7 @@ export async function reportKeptDirectory(
   try {
     if (!(await insertNotice(deps, groupId, noticeId(kept), summary))) return;
     const roster = await readDocOrNull(deps.herdrClient, workGroupRosterDocName(groupId), (raw) => WorkGroupRosterDocSchema.parse(raw));
+    notifyInboxChanged(deps.herdrClient, { projectId: roster.value?.projectId ?? null, groupId });
     if (roster.value === null) return;
     await deps.herdrDispatch.sendToTerminal({ terminal: resolveTerminalRef(roster.value.leadTerminalId, machineCtx).address, text: `[${groupId}] ${summary}` });
   } catch (err: unknown) {
