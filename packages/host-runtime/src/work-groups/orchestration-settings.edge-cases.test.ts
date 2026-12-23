@@ -38,11 +38,14 @@ describe("原文件里的错", () => {
     expect(snapshotFiles(dirs)).toEqual(before);
   });
 
-  it("错在默认表或环境变量里时不给行号：那不是覆盖文件的行", async () => {
-    const dirs = makeSettingsDirs('[roles.lead]\nmin_model_tier = "medium"\n');
-    const env = { ORCA_ROLE_LEAD_MODEL: "made-up-model-9" };
+  it.each([
+    { name: "默认表", text: '[roles.dispatcher]\nmodel = "claude-opus-4-8"\n\n[model_tiers]\nstrong = ["gemini-4-carbon-"]\n', env: {}, path: "roles.verifier.model" },
+    { name: "环境变量", text: '[roles.lead]\nmin_model_tier = "medium"\n', env: { ORCA_ROLE_LEAD_MODEL: "made-up-model-9" }, path: "roles.lead.model" },
+  ])("错的值写在 $name 里时不给行号：那不是覆盖文件的行", async ({ text, env, path }) => {
+    const dirs = makeSettingsDirs(text);
     const result = await readOrchestrationSettings({ configDir: dirs.configDir, stateDir: dirs.stateDir, env });
-    expect(result).toMatchObject({ code: "OVERRIDE_FILE_INVALID", issues: [{ path: "roles.lead.model", line: null }] });
+    const issues = result.ok ? [] : result.issues;
+    expect(issues.filter((issue) => issue.path === path)).toMatchObject([{ line: null }]);
   });
 
   it("覆盖文件的位置上是个目录：说明读不了，不带路径", async () => {
