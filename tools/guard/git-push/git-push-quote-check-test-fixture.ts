@@ -7,7 +7,7 @@ import { formatPathToken, formatRefToken, type PrePushUpdate } from "@orca-board
 import { sanitizeGitEnv } from "@orca-board/outbound-args";
 import { vi } from "vitest";
 import { extractPrePushFiles } from "../../guard-shared.ts";
-import { runRealGit, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
+import { runRealGit, spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 import {
   PUBLIC_FILE,
   commitFiles,
@@ -46,6 +46,8 @@ interface CheckOptions {
   readonly env?: Env;
   readonly remoteName?: string;
   readonly remoteUrl?: string;
+  /** 只看原话的测试用：密钥、私人词那两遍换成一个什么都扫不出来的假 gitleaks，不起真的。 */
+  readonly fakeGitleaks?: true;
 }
 
 export interface QuotePushFixture<Home> extends GitPushFixture {
@@ -132,6 +134,8 @@ async function checkUpdates(
   };
   const extracted = await extractPrePushFiles({ ...target, gitBin: fx.realGitPath, env: gitEnv });
   if (!extracted.ok) throw new Error(`提取待推内容失败：${extracted.message}`);
+  const fakeGitleaks = join(fx.tempDir, "gitleaks-finds-nothing");
+  if (options.fakeGitleaks === true) await writeExecutableScript(fakeGitleaks, '#!/bin/sh\necho "[]"\n');
   const { value: failure, printed } = await capturePrinted(() =>
     runPrePushLeakAndQuoteChecks({
       ...target,
@@ -139,7 +143,7 @@ async function checkUpdates(
       realGitPath: fx.realGitPath,
       gitEnv,
       guardEnv,
-      gitleaksBin: join(fx.toolBinDir, "gitleaks"),
+      gitleaksBin: options.fakeGitleaks === true ? fakeGitleaks : join(fx.toolBinDir, "gitleaks"),
       privateConfigPath: join(fx.tempDir, "fake-gitleaks-private.toml"),
     }),
   );

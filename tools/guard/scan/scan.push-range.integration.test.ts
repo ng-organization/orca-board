@@ -135,14 +135,17 @@ it("附注标签的说明、直接指向文件对象的标签带密钥都照拦"
   );
 });
 
-it("提交前只扫这次暂存的：暂存后工作目录里又改干净照拦，早先提交过的不重扫", async () => {
-  const findingsOfStaged = async (): Promise<readonly string[]> =>
-    findingsIn(await extractGitStagedFiles({ gitBin: fx.realGitPath, cwd: fx.repoDir, env: fx.baseEnv }));
-  await fx.git(["checkout", "-q", "-B", "staged", fx.baseSha]);
+async function findingsOfStaged(): Promise<readonly string[]> {
+  return findingsIn(await extractGitStagedFiles({ gitBin: fx.realGitPath, cwd: fx.repoDir, env: fx.baseEnv }));
+}
+
+it("提交前只扫这次暂存的：暂存后工作目录里又改干净照拦", async () => {
   await fx.stage({ "a.txt": `token=${TOKEN}\n` });
   await writeFile(join(fx.repoDir, "a.txt"), "又改干净了\n", "utf8");
   expect(await findingsOfStaged()).toEqual(SECRET_FOUND);
+});
 
+it("提交前只扫这次暂存的：早先提交过的不重扫", async () => {
   await fx.commitFile("a.txt", `token=${TOKEN}\n`, "早先提交过");
   await fx.stage({ "b.txt": "干净\n" });
   expect(await findingsOfStaged()).toEqual([]);

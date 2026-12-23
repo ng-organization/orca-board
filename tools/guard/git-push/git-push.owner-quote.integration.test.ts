@@ -38,6 +38,9 @@ function write(fileName: string, content: string | Buffer): void {
   writeFileSync(join(fx.localRepo, fileName), content);
 }
 
+/** 只查原话，不起真 gitleaks；密钥、私人词跟原话碰在一起的几条才真扫。 */
+const checkQuotes: typeof fx.checkInProcess = (refspecs, options) => fx.checkInProcess(refspecs, { ...options, fakeGitleaks: true });
+
 async function shortSha(ref: string): Promise<string> {
   return (await fx.gitLocal(["rev-parse", ref])).slice(0, 8);
 }
@@ -150,10 +153,10 @@ it("夹具自检：默认位置下的对话挑出 4 句原话、诱饵对话 2 �
 
 it.each(PLACES)("原话在 $place 里：拦下，只点名那一处，不带原话和对话路径；带着给的放行码重推就放行", async ({ prepare }) => {
   const { refspecs, findings } = await prepare();
-  const { failure, findings: actual, printed } = await fx.checkInProcess(refspecs);
+  const { failure, findings: actual, printed } = await checkQuotes(refspecs);
   expect([...actual].sort(), printed).toEqual([...findings].sort());
   const env = { [PASS_ENV]: readPassCode(failure ?? "") };
-  expect((await fx.checkInProcess(refspecs, { env })).failure).toBeNull();
+  expect((await checkQuotes(refspecs, { env })).failure).toBeNull();
   expect([...echoedQuotes(printed, Object.values(QUOTE)), ...conversationPathLeaks(fx.home, printed)]).toEqual([]);
 });
 
@@ -183,32 +186,51 @@ it.each([
   },
 ])("放行码：什么都没换就放行，只换了 $what 就作废，照拦并给新的码", async ({ refspecs, change }) => {
   await fx.commitFile("notify.md", `${QUOTE.fileLine}\n`, "通知开关");
-  const code = readPassCode((await fx.checkInProcess(TO_A)).failure ?? "");
+  const code = readPassCode((await checkQuotes(TO_A)).failure ?? "");
   const env = { [PASS_ENV]: code };
-  expect((await fx.checkInProcess(TO_A, { env })).failure).toBeNull();
-  const changed = await fx.checkInProcess(refspecs, { ...(await change()), env });
+  expect((await checkQuotes(TO_A, { env })).failure).toBeNull();
+  const changed = await checkQuotes(refspecs, { ...(await change()), env });
   expect(changed.failure).toContain("疑似交办人原话");
   expect(readPassCode(changed.failure ?? "")).not.toBe(code);
 });
 
-it.each([
+const SECRET_KINDS = [
   { kind: "密钥", secret: buildFakeGitHubToken(), rule: "规则 github-pat" },
   { kind: "私人词", secret: "fake-host-alpha-88", rule: "规则 fake-private-host" },
-])("开着原话检查，单独的 $kind 照拦；跟原话一起时两样都报、照样给码，带着码仍被 $kind 拦下", async ({ secret, rule }) => {
-  await fx.commitFile("only.md", `部署用 ${secret} 这个\n`, "单独");
-  const alone = await fx.checkInProcess([MAIN]);
-  await fx.commitFile("mixed.md", `${QUOTE.fileLine}\n`, "加上原话");
-  const both = await fx.checkInProcess([MAIN]);
-  const passed = await fx.checkInProcess([MAIN], { env: { [PASS_ENV]: readPassCode(both.failure ?? "") } });
-  expect([alone, both, passed].map(({ failure }) => ({
+];
+
+const commitSecret = (secret: string): Promise<string> => fx.commitFile("only.md", `部署用 ${secret} 这个\n`, "单独");
+const commitQuoteToo = (): Promise<string> => fx.commitFile("mixed.md", `${QUOTE.fileLine}\n`, "加上原话");
+/** 只查原话时给的放行码；码不看密钥那边的结果，真扫时给的也该是这一个。 */
+const quoteOnlyPassCode = async (): Promise<string> => readPassCode((await checkQuotes([MAIN])).failure ?? "");
+
+function reported(failure: string | null, { secret, rule }: { readonly secret: string; readonly rule: string }): unknown {
+  return {
     rule: failure?.includes(rule),
     quote: failure?.includes("疑似交办人原话"),
     echoed: failure?.includes(secret),
-  }))).toEqual([
-    { rule: true, quote: false, echoed: false },
-    { rule: true, quote: true, echoed: false },
-    { rule: true, quote: false, echoed: false },
-  ]);
+  };
+}
+
+it.each(SECRET_KINDS)("开着原话检查，单独的 $kind 照拦", async (kind) => {
+  await commitSecret(kind.secret);
+  const { failure } = await fx.checkInProcess([MAIN]);
+  expect(reported(failure, kind)).toEqual({ rule: true, quote: false, echoed: false });
+});
+
+it.each(SECRET_KINDS)("开着原话检查，$kind 跟原话一起时两样都报、照样给码", async (kind) => {
+  await commitSecret(kind.secret);
+  await commitQuoteToo();
+  const { failure } = await fx.checkInProcess([MAIN]);
+  expect(reported(failure, kind)).toEqual({ rule: true, quote: true, echoed: false });
+  expect(readPassCode(failure ?? "")).toBe(await quoteOnlyPassCode());
+});
+
+it.each(SECRET_KINDS)("开着原话检查，$kind 跟原话一起时，带着码仍被 $kind 拦下", async (kind) => {
+  await commitSecret(kind.secret);
+  await commitQuoteToo();
+  const { failure } = await fx.checkInProcess([MAIN], { env: { [PASS_ENV]: await quoteOnlyPassCode() } });
+  expect(reported(failure, kind)).toEqual({ rule: true, quote: false, echoed: false });
 });
 
 it.each([
@@ -243,9 +265,9 @@ it("设了 CLAUDE_CONFIG_DIR：那里的和 ~/.claude 里的原话都拦，只�
   const other = DECOY_QUOTE.outsideTree;
   const env = { CLAUDE_CONFIG_DIR: join(fx.tempDir, "elsewhere", "claude-home") };
   await fx.commitFile("clean.md", `${CLEAN_TEXTS.join("\n")}\n`, CLEAN_TEXTS[1]);
-  expect((await fx.checkInProcess([MAIN], { env })).failure).toBeNull();
+  expect((await checkQuotes([MAIN], { env })).failure).toBeNull();
   const sha = await fx.commitFile("quotes.md", `${QUOTE.commitMsg}\n${other}\n`, "两处原话");
-  expect((await fx.checkInProcess([MAIN], { env })).findings).toEqual([1, 2].map((line) => located.line(sha, "quotes.md", line)));
+  expect((await checkQuotes([MAIN], { env })).findings).toEqual([1, 2].map((line) => located.line(sha, "quotes.md", line)));
 });
 
 it("只查这次新推出去的提交：原话进过远端又删掉，之后推干净提交不翻旧账；重新写回去才拦", async () => {
@@ -253,9 +275,9 @@ it("只查这次新推出去的提交：原话进过远端又删掉，之后推�
   await fx.commitFile("history.md", `${CLEAN_TEXTS[0]}\n`, "删掉旧记录");
   await fx.pushDirectly(["main"]);
   await fx.commitFile("next.md", `${CLEAN_TEXTS[2]}\n`, "追加干净记录");
-  expect((await fx.checkInProcess([MAIN])).failure).toBeNull();
+  expect((await checkQuotes([MAIN])).failure).toBeNull();
   const sha = await fx.commitFile("history.md", `${QUOTE.fileLine}\n`, "又写回去");
-  expect((await fx.checkInProcess([MAIN])).findings).toEqual([located.line(sha, "history.md", 1)]);
+  expect((await checkQuotes([MAIN])).findings).toEqual([located.line(sha, "history.md", 1)]);
 });
 
 it("排除清单写对时只跳过清单里那份对话，别的照查", async () => {
@@ -294,16 +316,14 @@ it("hc 外壳转来的句子放行，同一份对话里交办人自己打的照�
     `<hc from="t3 lead" reach="hc send t3 when done or stuck">\n${QUOTE.commitMsg}\n</hc>`,
     `\n<hc from="t5 lead-demo">${QUOTE.fileLine}</hc>\n`,
   );
-  expect((await fx.checkInProcess([MAIN])).findings).toEqual([at(3), at(4)]);
+  expect((await checkQuotes([MAIN])).findings).toEqual([at(3), at(4)]);
   plant(QUOTE.commitMsg, QUOTE.fileLine);
   const env = { XDG_CACHE_HOME: join(fx.tempDir, "fresh-cache") };
-  expect((await fx.checkInProcess([MAIN], { env })).findings).toEqual([located.message(sha), at(1), at(2), at(3), at(4)]);
+  expect((await checkQuotes([MAIN], { env })).findings).toEqual([located.message(sha), at(1), at(2), at(3), at(4)]);
 });
 
-it("名字和说明都干净的附注标签、轻量标签，单独推都放行", async () => {
+it.each(["refs/tags/v1.2.1", "refs/tags/v1.2.0"])("名字和说明都干净的附注标签、轻量标签，单独推都放行：%s", async (ref) => {
   await fx.gitSigned(["tag", "-a", "v1.2.1", "-m", "发布说明：调整了发布脚本的参数顺序"]);
   await fx.gitLocal(["tag", "v1.2.0"]);
-  for (const ref of ["refs/tags/v1.2.1", "refs/tags/v1.2.0"]) {
-    expect((await fx.checkInProcess([`${ref}:${ref}`])).failure, ref).toBeNull();
-  }
+  expect((await fx.checkInProcess([`${ref}:${ref}`])).failure).toBeNull();
 });
