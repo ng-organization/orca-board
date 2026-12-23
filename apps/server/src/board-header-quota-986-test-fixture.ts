@@ -21,7 +21,7 @@ import {
 } from "./board-header-quota-986-claude-test-fixture.ts";
 import type { HeaderLocale, HeaderViewport } from "./board-header-model-context-943-test-fixture.ts";
 import { coreOf, pairedPage, type DetailLabels, type QuotaWindow979 } from "./board-header-quota-979-test-fixture.ts";
-import { apiGet, type ApiReply } from "./conversation-header-test-fixture.ts";
+import { apiGet, type ApiReply } from "./header-telemetry-940-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 
 export interface SeatSpec986 {
