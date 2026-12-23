@@ -17,16 +17,18 @@ afterEach(removeBridgeDirs);
 
 const LEAK_EMAIL = "verify-978@example.com";
 const LEAK_HOME = "/Users/orca-verify-978/work/project";
+/** 喂进去的费用，也是「不许出现」的那一项。整数部分四位以上：时间戳里小数点前最多两位数字（秒），怎么都拼不出它（#1407）。 */
+const LEAK_COST_USD = 64_210.37;
 const NOISY_FIELDS = {
   cwd: LEAK_HOME,
   transcript_path: "/home/orca-verify-978/.claude/projects/p/abc.jsonl",
   model: { id: "claude-verify-978-model", display_name: "Verify Model 978" },
   workspace: { current_dir: LEAK_HOME, project_dir: LEAK_HOME },
-  cost: { total_cost_usd: 9.78, total_duration_ms: 978_000 },
+  cost: { total_cost_usd: LEAK_COST_USD, total_duration_ms: 978_000 },
   account: { email: LEAK_EMAIL },
   output_style: { name: "default" },
 };
-const FORBIDDEN_TEXT = [LEAK_EMAIL, "example.com", "orca-verify-978", "/Users/", "/home/", "claude-verify-978-model", "Verify Model 978", "total_cost", "9.78"];
+const FORBIDDEN_TEXT = [LEAK_EMAIL, "example.com", "orca-verify-978", "/Users/", "/home/", "claude-verify-978-model", "Verify Model 978", "total_cost", String(LEAK_COST_USD)];
 const QUOTA_KEYS = ["fiveHour", "receivedAt", "schemaVersion", "sessionId", "sevenDay"];
 const PID_INDEX_KEYS = ["pid", "procStartTicks", "schemaVersion", "sessionId", "updatedAt"];
 const sampleOf = (sessionId: string, overrides: Partial<QuotaSample> = {}): QuotaSample => ({
@@ -34,9 +36,9 @@ const sampleOf = (sessionId: string, overrides: Partial<QuotaSample> = {}): Quot
 });
 const isoOf = (epochSeconds: number): string => new Date(epochSeconds * 1_000).toISOString();
 
-async function forbiddenHits(dirs: BridgeDirs): Promise<readonly string[]> {
+async function forbiddenHits(dirs: BridgeDirs, needles: readonly string[] = FORBIDDEN_TEXT): Promise<readonly string[]> {
   const hits: string[] = [];
-  for (const [rel, text] of await readTree(dirs.stateDir)) hits.push(...FORBIDDEN_TEXT.filter((needle) => text.includes(needle)).map((needle) => `${rel}: ${needle}`));
+  for (const [rel, text] of await readTree(dirs.stateDir)) hits.push(...needles.filter((needle) => text.includes(needle)).map((needle) => `${rel}: ${needle}`));
   return hits;
 }
 
@@ -59,6 +61,24 @@ it("AC2 白名单转存：喂入含邮箱、家目录路径、工作目录 / 对
   expect(index["procStartTicks"] === null || typeof index["procStartTicks"] === "number").toBe(true);
   const updatedAt = index["updatedAt"];
   expect(typeof updatedAt === "string" && Number.isFinite(Date.parse(updatedAt))).toBe(true);
+  expect(await forbiddenHits(dirs)).toEqual([]);
+});
+
+/** 真的撞过的那一刻（#1407）：秒的个位是 9、毫秒以 78 开头，时间戳文本里正好含着 9.78。 */
+const COLLIDING_NOW = "2026-12-23T05:08:49.783Z";
+
+it("#1407 落盘时间停在会撞的那一刻：旧名单里的 9.78 会把时间戳当成泄露，现在的名单不会", async () => {
+  const dirs = await makeBridgeDirs();
+  const sessionId = "verify-978-frozen-clock";
+  const preload = await writePreload(dirs, "frozen-clock.mjs", `Date.now = () => ${String(Date.parse(COLLIDING_NOW))};\n`);
+  const run = await runBridge({ env: bridgeEnv(dirs, "cat > /dev/null"), stdin: statusLinePayload(sampleOf(sessionId), NOISY_FIELDS), preload });
+  expect(run.code).toBe(0);
+  expect(await readJsonObject(quotaFileOf(dirs, sessionId))).toMatchObject({ receivedAt: COLLIDING_NOW });
+  expect(await readJsonObject(join(dirs.byPidDir, `${String(process.pid)}.json`))).toMatchObject({ updatedAt: COLLIDING_NOW });
+  expect((await forbiddenHits(dirs, ["9.78"])).toSorted()).toEqual([
+    `claude-session-quota/by-pid/${String(process.pid)}.json: 9.78`, `claude-session-quota/${sessionId}.json: 9.78`,
+  ]);
+  expect(String(LEAK_COST_USD)).toMatch(/^\d{4,}\.\d+$/u);
   expect(await forbiddenHits(dirs)).toEqual([]);
 });
 
