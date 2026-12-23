@@ -247,7 +247,8 @@ it("returns launch_failed when stopping old terminal throws a non-not_found erro
     },
     reason: "quota", nowMs: NOW,
   }));
-  expect(out).toMatchObject({ ok: false, code: "launch_failed", reason: "permission denied" });
+  expect(out).toMatchObject({ ok: false, code: "launch_failed", reason: "Failed to stop the previous lead terminal (call_failed)" });
+  expect(JSON.stringify(out)).not.toContain("permission denied");
   expect(h.steps).toEqual([]);
 });
 
@@ -288,7 +289,8 @@ it("updates roster CAS before sendToTerminal and cleans up new terminal if CAS c
     },
     reason: "quota", nowMs: NOW,
   }));
-  expect(sendFailOut).toMatchObject({ ok: false, code: "launch_failed", reason: "send failed" });
+  expect(sendFailOut).toMatchObject({ ok: false, code: "launch_failed", reason: "Failed to send the takeover prompt to the replacement lead (call_failed)" });
+  expect(JSON.stringify(sendFailOut)).not.toContain("send failed");
   expect([...sendFailHarness.core.kills, ...sendFailHarness.core.removes]).toContain("t-new1");
   expect(WorkGroupRosterDocSchema.parse(sendFailHarness.core.readDoc(workGroupRosterDocName(GROUP)).value).leadTerminalId).toBe(OLD_LEAD);
   expect(buildLeadTakeoverPrompt({ roster: makeRoster(), inbox: [], newAccountAlias: "claude-b", reason: "quota" })).toContain("claude-b");

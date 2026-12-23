@@ -93,12 +93,6 @@ function formatInboxLines(inbox: readonly WorkGroupInboxEntry[], roster: WorkGro
   return lines.length === 0 ? "- (empty)" : lines.join("\n");
 }
 
-/** The takeover prompt holds answers, which must not reach a log: whatever an error quotes of it is cut off. */
-function describeLaunchError(err: unknown): string {
-  const [message = ""] = (err instanceof Error ? err.message : String(err)).split(TAKEOVER_HEADING);
-  return message;
-}
-
 function buildLeadCharterText(role?: Pick<RoleEntry, "id" | "charter" | "rootRoleId">): string {
   const bundle = resolveRoleCharterBundle(role?.id ?? "lead", role?.charter, undefined, role?.rootRoleId);
   return `${bundle.commonRules}\n\n${bundle.roleCharter}`;
@@ -179,7 +173,7 @@ async function stopSafely(dispatch: HerdrDispatchPort, address: string): Promise
     await stopMemberTerminal(dispatch, address);
     return null;
   } catch (err: unknown) {
-    return err instanceof Error ? err.message : String(err);
+    return `Failed to stop the previous lead terminal (${failureCode(err)})`;
   }
 }
 
@@ -363,7 +357,7 @@ async function startAndHandOver(
   try {
     await input.herdrDispatch.sendToTerminal({ terminal: lead.address, text: takeoverPrompt });
   } catch (err: unknown) {
-    return failAndRollback(input, lead, describeLaunchError(err), casOutcome.previousLeadId);
+    return failAndRollback(input, lead, `Failed to send the takeover prompt to the replacement lead (${failureCode(err)})`, casOutcome.previousLeadId);
   }
   return { ok: true, newTerminalAddress: lead.address, newAccountAlias: accountAlias, takeoverPrompt };
 }
