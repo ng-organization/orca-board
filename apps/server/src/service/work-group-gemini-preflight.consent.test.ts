@@ -62,7 +62,7 @@ describe("只问一次，没点头绝不安装", () => {
     });
     const first = await checker.check(MAC);
     expect(first).toMatchObject({ ok: false, missingDependencies: [], needsInstallConsent: false });
-    expect(first.probeErrors?.join(" ")).toContain("permission error");
+    expect(first.probeErrors?.join(" ")).toContain("exit code 2");
     probeBroken = false;
     expect(await checker.check(MAC)).toMatchObject({ missingDependencies: ["gemini-task-worker"], needsInstallConsent: true });
   });
@@ -117,7 +117,7 @@ describe("同意后只往家目录装", () => {
 });
 
 describe("装不了时写明真实原因", () => {
-  it("git / npm 失败：把两条报错原样带出来", async () => {
+  it("git / npm 失败：两条都写明哪一步和退出码", async () => {
     const { checker } = new FakeMacFleet({ "mac-a": NOTHING_INSTALLED }, {
       deps: { skillSource: SKILL_SOURCE },
       exec: (argv) => {
@@ -128,11 +128,11 @@ describe("装不了时写明真实原因", () => {
     const answer = await checker.answerInstallConsent({ ...MAC, consent: true });
     expect(answer.installed).toEqual([]);
     expect(answer.failed).toEqual([
-      { dependency: "gemini-task-worker", reason: "git clone failed: repository not found" },
-      { dependency: "agent-desktop", reason: "npm install failed: EACCES prefix denied" },
+      { dependency: "gemini-task-worker", reason: "git clone failed: exit code 128" },
+      { dependency: "agent-desktop", reason: "npm install failed: exit code 1" },
     ]);
-    expect(answer.message).toContain("repository not found");
-    expect(answer.message).toContain("EACCES prefix denied");
+    expect(answer.message).toContain("git clone failed: exit code 128");
+    expect(answer.message).toContain("npm install failed: exit code 1");
   });
 
   it.each(["", "relative/home", "~"])("HOME 不是绝对路径（%j）：拒绝安装，不会写出字面的 ~", async (home) => {
@@ -156,7 +156,7 @@ describe("装不了时写明真实原因", () => {
 
   it.each([
     { label: "超时", failure: { code: null, timedOut: true }, reason: "timed out" },
-    { label: "断线", failure: new Error("ssh connection reset"), reason: "ssh connection reset" },
+    { label: "断线", failure: new Error("ssh connection reset"), reason: "call_failed" },
   ])("同意后探测系统$label：报真实原因、不说成非 macOS；再查不重复询问，写明上次安装为什么没成", async ({ failure, reason }) => {
     let broken = false;
     const { checker } = new FakeMacFleet({ "mac-a": { skill: false } }, {
