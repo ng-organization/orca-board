@@ -2,7 +2,8 @@
 // 在 work-groups-gc-sweep-test-fixture.ts（真后台 + 假 herdr-core + 真 git 仓库）外面包一层，补上：
 // - 可拨的时钟：「连续 gcSweepGapSeconds 以上」靠拨钟，不真等；定时巡检间隔拉到最长，巡检只由测试触发；
 // - 单的状态：在机器上跑 `gh issue view|list`、`gh api repos/<slug>/issues/<号>`，或经后台的 GithubCliAdapter（readJson / readApi）问，
-//   答案都来自同一张表，问哪条都行；查询次数记在 asks 里；
+//   答案都来自同一张表，问哪条都行，但在机器上跑 gh 时必须写明仓库；查询次数记在 asks 里；
+// - 仓库的 origin 地址：`git … remote get-url origin` 一律答 github.com 上的假仓库（真的 origin 是临时目录里的 remote.git）；
 // - 命令中间件：给某条 machine.exec 命令注入失败、把它卡住、或在它前后插一次别人的写入；
 // - 日志记录：每条带当时的时钟。
 // machine.exec 的约定沿用原夹具：git / rm / test / realpath 等在测试根目录里真跑，sh -c 之类不真跑。
@@ -29,6 +30,7 @@ export const SOON = { timeout: 1_000, interval: 20 } as const;
 const SECONDS_PER_MINUTE = 60;
 const PATROL_TOML = ["[limits]", "supervisor_interval_seconds = 600", `gc_sweep_gap_seconds = ${String(GAP_SECONDS)}`, ""].join("\n");
 const REPO_SLUG = "acme/widgets";
+const ORIGIN_URL = `https://github.com/${REPO_SLUG}.git`;
 
 type NextExec = () => Promise<HerdrExecResult>;
 type ExecMiddleware = (params: RemoteExecParams, next: NextExec) => Promise<HerdrExecResult>;
@@ -96,10 +98,11 @@ function answerIssueQuery(issues: ReadonlyMap<number, IssueState>, args: readonl
   return { stdout: `${apiPath !== undefined ? state.toLowerCase() : state}\n`, code: 0 };
 }
 
-/** 真 gh 得知道是哪个仓库：要么在仓库目录里跑，要么写明仓库。 */
-function knowsRepo(params: RemoteExecParams, root: string): boolean {
-  return params.cwd?.startsWith(`${root}/`) === true || params.argv.some((arg) => arg.includes(REPO_SLUG));
-}
+/** 问单必须写明是哪个仓库（从 origin 得出来的），只在仓库目录里跑不算。 */
+const namesRepo = (params: RemoteExecParams): boolean => params.argv.some((arg) => arg.includes(REPO_SLUG));
+
+const asksOriginUrl = ({ argv }: RemoteExecParams): boolean =>
+  basename(argv[0] ?? "") === "git" && argv.slice(-3).join(" ") === "remote get-url origin";
 
 function issueAwareGithub(base: ReapHarness["github"]["serverOptions"], issues: ReadonlyMap<number, IssueState>, asks: string[]): Pick<StartServerOptions, "createGithubCliAdapter"> {
   const create = base.createGithubCliAdapter;
@@ -137,10 +140,11 @@ export async function createOrphanHarness(specs: readonly BranchSpec[]): Promise
   const logs: LogRecord[] = [];
   const middlewares: ExecMiddleware[] = [];
   const answer = (params: RemoteExecParams): Promise<HerdrExecResult> => {
+    if (asksOriginUrl(params)) return Promise.resolve(fakeHcExecResult({ stdout: `${ORIGIN_URL}\n` }));
     const reply = basename(params.argv[0] ?? "") === "gh" ? answerIssueQuery(issues, params.argv.slice(1)) : null;
     if (reply === null) return gh.ports.client.execOnMachine(params);
     asks.push(params.argv.join(" "));
-    return Promise.resolve(fakeHcExecResult(knowsRepo(params, rh.world.root) ? reply : { code: 1, stderr: "fatal: not a git repository\n" }));
+    return Promise.resolve(fakeHcExecResult(namesRepo(params) ? reply : { code: 1, stderr: "the fixture only answers gh commands that name the repository\n" }));
   };
   const client: HerdrClientPort = {
     ...gh.ports.client,
