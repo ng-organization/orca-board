@@ -53,7 +53,7 @@ async function linkDependencies(packageDir: string, scope = ""): Promise<void> {
 async function copyPackage(packageDir: string): Promise<void> {
   await cp(join(REPO_ROOT, packageDir), join(root, packageDir), {
     recursive: true,
-    filter: (source) => !/\/node_modules$|\.test\.ts$|\/src\/.*\.part\.ts$/u.test(source),
+    filter: (source) => !/\/node_modules$|\.test\.ts$/u.test(source),
   });
   const entries = await readdir(join(REPO_ROOT, packageDir));
   if (entries.includes("node_modules")) await linkDependencies(packageDir);

@@ -4,12 +4,13 @@ import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import {
-  CONTRACT_VERSION,
   DeviceSummarySchema,
   ListDevicesOutputSchema,
   ProcedureAccessSchema,
   PushEndpointUrlSchema,
   Segment5BoardEventSchema,
+  baseContract,
+  computeContractVersion,
   contract,
   isAllowedPushEndpointUrl,
   listContractProcedures,
@@ -64,7 +65,7 @@ const EXPECTED_ALERTS_OPERATIONS = Object.fromEntries(
 const ProcedureMetaSchema = z.object({ access: ProcedureAccessSchema });
 
 it("契约里 alerts 恰好六个接口，方法、路径、鉴权照表", () => {
-  const actual = listContractProcedures(contract)
+  const actual = listContractProcedures(baseContract)
     .filter((entry) => entry.keyPath.startsWith("alerts."))
     .map(({ keyPath, procedure }) => {
       const { route } = procedure["~orpc"];
@@ -89,7 +90,7 @@ it("docs/reference/openapi.json 的版本号和六个 alerts 接口跟契约一�
     }),
   );
   expect({ version: doc.info.version, operations: Object.fromEntries(operations) }).toEqual({
-    version: CONTRACT_VERSION, operations: EXPECTED_ALERTS_OPERATIONS,
+    version: computeContractVersion(baseContract), operations: EXPECTED_ALERTS_OPERATIONS,
   });
 });
 
