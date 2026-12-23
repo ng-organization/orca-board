@@ -2,7 +2,7 @@
 // 假 herdr-core + 内存里的真凭证服务。`leadLauncher` 是第一次起负责人那几步的替身：投放用真的 stageWorkGroupRoleAssets。
 import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
-  LOCAL_MACHINE_CODE, WorkGroupDocGroupIdSchema, WorkGroupRoleIdentitySchema, workGroupRosterDocName, type AiProgramEntry, type RoleEntry, type WorkGroupRosterDoc,
+  LOCAL_MACHINE_CODE, WorkGroupDocGroupIdSchema, workGroupRosterDocName, type AiProgramEntry, type RoleEntry, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
@@ -14,9 +14,9 @@ import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixtu
 import { SpawnCore } from "../testing/work-group-spawn-core-test-fixture.ts";
 import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import {
-  launchReplacementLead, resolveLeadRelaunchDeps, resolveReplacementPlacement, type LeadLaunchRequest, type LeadLauncher, type LeadRelaunchDeps, type LeadRelaunchWiring,
+  launchReplacementLead, resolveLeadRelaunchDeps, resolveReplacementPlacement, type LeadRelaunchDeps, type LeadRelaunchWiring,
 } from "./work-group-lead-relaunch-launch.ts";
-import { stageWorkGroupRoleAssets } from "./work-group-staging.ts";
+import { createLeadLauncher, type LeadLaunchRequest } from "./work-group-lead-launch.ts";
 import { checkAndRelaunchQuotaLead } from "./work-group-supervisor-quota-scan.ts";
 import { QuotaRelaunchThrottle, relaunchQuotaExhaustedLead } from "./work-group-supervisor-relaunch.ts";
 import { buildMachineLookupFromViews } from "./work-group-terminal-address.ts";
@@ -33,21 +33,6 @@ const REQUEST: LeadLaunchRequest = {
   groupId: WorkGroupDocGroupIdSchema.parse("wg-1-abcdef"), projectId: "repo:0123456789abcdef", issueNumber: 1, role: LEAD, program: CLAUDE,
   wrapCommand: (command) => ["swap", "new-account", ...command], cwd: "/work/tree", prompt: "take over", labels: { "orca.role": "lead" }, name: "lead-1", parent: "t0",
 };
-
-function launcherOf(client: HerdrClientPort, dispatch: HerdrDispatchPort): LeadLauncher {
-  return {
-    buildIdentity: ({ groupId, projectId, issueNumber, role }) => WorkGroupRoleIdentitySchema.safeParse({
-      kind: "role", role: role.id, machineCode: LOCAL_MACHINE_CODE, projectId, issueNumber, workGroupId: `${LOCAL_MACHINE_CODE}:${groupId}`,
-    }).data ?? null,
-    stage: ({ role, program, wrapCommand, cwd, prompt, issueNumber }, credential) => stageWorkGroupRoleAssets({
-      herdrClient: client, herdrDispatch: dispatch, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program, wrapCliCommand: wrapCommand,
-      cwd, prompt, ticket: issueNumber, ...credential,
-    }),
-    run: ({ cwd, labels, name, parent }, staged) => dispatch.runTerminal({
-      argv: staged.command, cwd, labels, name, ...(parent !== null ? { parent } : { noParent: true }), env: { PATH: `${staged.dirPath}:${staged.devicePath}`, ORCA_TOKEN_FILE: staged.credentialFilePath },
-    }),
-  };
-}
 
 interface Rig {
   readonly core: FakeWorkGroupCore;
@@ -85,7 +70,7 @@ async function newRig(faults: Faults = {}): Promise<Rig> {
   const board = createMemoryBoard(client, logger);
   onTestFinished(() => board.close());
   const deps: LeadRelaunchDeps = {
-    launcher: launcherOf(client, dispatch), authService: board.authService, backendUrl: BACKEND_URL, logger, herdrClient: client, herdrDispatch: dispatch,
+    launcher: createLeadLauncher({ herdrClient: client, herdrDispatch: dispatch }), authService: board.authService, backendUrl: BACKEND_URL, logger, herdrClient: client, herdrDispatch: dispatch,
     cleanupTracker: new WorkGroupCleanupTracker({ herdrClient: client, authService: board.authService, logger }),
   };
   const issued = () => spawn.writes.filter((write) => write.path.endsWith("role-credential.json"))
@@ -140,7 +125,7 @@ describe.each([CLAUDE, AGY])("$id：投放不成就不起人", (program) => {
   ])("$what：报重起失败，旧负责人还在，什么都不留", async (faults) => {
     const rig = await newRig(faults);
     const outcome = await rig.launch({ ...REQUEST, program });
-    expect(outcome).toEqual({ ok: false, reason: "Failed to stage the settings and charter of the replacement lead (call_failed)" });
+    expect(outcome).toEqual({ ok: false, reason: "The launch failed: could not put the role files in place (call_failed). Check herdr-core on that machine, then retry." });
     expect(rig.spawn.runs).toEqual([]);
     expect(rig.core.kills).toEqual([]);
     await expectNothingLeft(rig);
@@ -158,7 +143,7 @@ it("旧终端停不掉：不起新的，凭证和目录收干净", async () => {
 it("新终端起不来：只报哪一步和原因码，凭证和目录收干净", async () => {
   const rig = await newRig();
   rig.spawn.failRuns = true;
-  expect(await rig.launch()).toEqual({ ok: false, reason: "Failed to start the replacement lead terminal (spawn_failed)" });
+  expect(await rig.launch()).toEqual({ ok: false, reason: "The launch failed: could not start the terminal (spawn_failed). Check herdr-core on that machine, then retry." });
   await expectNothingLeft(rig);
 });
 
@@ -166,7 +151,7 @@ it("凭证登记不上：新终端停掉，目录收干净", async () => {
   const rig = await newRig();
   vi.spyOn(rig.deps.authService, "registerPreparedCredential").mockImplementation(() => { throw new Error(SECRET_TEXT); });
   const outcome = await rig.launch();
-  expect(outcome).toEqual({ ok: false, reason: "Failed to register the credential of the replacement lead (call_failed)" });
+  expect(outcome).toEqual({ ok: false, reason: "The launch failed (call_failed). The terminal was removed: retry." });
   await expectNothingLeft(rig);
 });
 
@@ -174,7 +159,7 @@ it("起来以后再收回：终端停掉，凭证作废，目录删掉", async (
   const rig = await newRig();
   const lead = await launched(rig);
   expect(rig.usableTokens(), "对照：收回之前凭证能用").toBe(1);
-  expect(await lead.rollback()).toBeNull();
+  expect(await lead.abandon(new Error(SECRET_TEXT))).toBe("The launch failed (call_failed). The terminal was removed: retry.");
   await expectNothingLeft(rig);
 });
 
@@ -182,9 +167,22 @@ it("收回时终端停不掉：如实报出来，凭证照样作废", async () =
   const rig = await newRig();
   const stuck: HerdrDispatchPort = { ...rig.deps.herdrDispatch, killTerminal: () => Promise.reject(new Error(SECRET_TEXT)) };
   const outcome = await launchReplacementLead({ ...rig.deps, herdrDispatch: stuck }, REQUEST, () => Promise.resolve(null));
-  expect(outcome.ok && await outcome.lead.rollback()).toBe("cleanup failed: call_failed");
+  expect(outcome.ok && await outcome.lead.abandon(new Error(SECRET_TEXT))).toContain("The terminal is still running");
   expect(rig.usableTokens()).toBe(0);
   expect(rig.leftDirs()).toEqual([]);
+});
+
+it("收回时凭证撤不掉、目录删不掉：日志只记原因码，不带异常原文", async () => {
+  const { deps } = await newRig();
+  const warn = vi.fn();
+  const herdrClient: HerdrClientPort = { ...deps.herdrClient, execOnMachine: () => Promise.reject(new Error(SECRET_TEXT)) };
+  vi.spyOn(deps.authService, "revokeCredentialsForAgent").mockImplementation(() => { throw new Error(SECRET_TEXT); });
+  const outcome = await launchReplacementLead({ ...deps, herdrClient, logger: { ...deps.logger, warn } }, REQUEST, () => Promise.resolve(null));
+  expect(outcome.ok && await outcome.lead.abandon(new Error(SECRET_TEXT))).toContain("left behind: credential, role directory");
+  expect(warn.mock.calls.filter(([event]) => event !== "work_group_launch_failed")).toEqual([
+    ["work_group_lead_relaunch_rollback_cred_failed", { reason: "call_failed" }], ["work_group_lead_relaunch_rollback_dir_failed", { reason: "call_failed" }],
+  ]);
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(SECRET_TEXT);
 });
 
 it("算不出本组身份：不投放、不停旧的", async () => {

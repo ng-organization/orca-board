@@ -14,6 +14,7 @@ import type { HerdrClientPort, HerdrReadParams, HerdrTerminal } from "../adapter
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { QuotaService } from "./quota-service.ts";
 import type { AccountSelectionRuntime } from "./work-group-account-runtime.ts";
+import { createLeadLauncher } from "./work-group-lead-launch.ts";
 import type { LeadRelaunchWiring } from "./work-group-lead-relaunch-launch.ts";
 import { mergeLiveGroupMembers } from "./work-group-roster-ops.ts";
 import { detectLeadQuotaExhaustion } from "./work-group-supervisor-detectors.ts";
@@ -200,7 +201,7 @@ export async function checkAndRelaunchQuotaLead(params: {
     throttle: deps.throttle,
     herdrClient: deps.herdrClient,
     herdrDispatch: deps.herdrDispatch,
-    launchWiring: deps,
+    launchWiring: { ...deps, leadLauncher: deps.leadLauncher ?? createLeadLauncher(deps) },
     reason: verdict.reason ?? "quota exhausted",
     nowMs,
   });

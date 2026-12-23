@@ -27,7 +27,8 @@ import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.
 import { createAccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { selectAccountForRole } from "./work-group-account-select.ts";
 import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
-import type { LeadLauncher, LeadRelaunchWiring } from "./work-group-lead-relaunch-launch.ts";
+import type { LeadLauncher } from "./work-group-lead-launch.ts";
+import type { LeadRelaunchWiring } from "./work-group-lead-relaunch-launch.ts";
 
 // ───────── 按约定对齐：只改这一节 ─────────
 const MODULE_PATH = "./work-group-supervisor-relaunch.ts";

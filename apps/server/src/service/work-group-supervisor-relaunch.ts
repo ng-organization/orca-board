@@ -13,10 +13,13 @@ import { buildProtectedLiaisonAliases, selectAccountForRole, type SelectAccountF
 import { ASK_LANES_WAIT_MS, waitForAskLanes } from "./work-group-ask-lane.ts";
 import { describeAsk, isAwaitingAnswer, tagEntryToAnswer, type AskState } from "./work-group-asks.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
+import { deliverFirstMessage } from "./work-group-first-message.ts";
+import { LaunchStoppedError } from "./work-group-launch-failure.ts";
+import type { LeadLaunchRequest } from "./work-group-lead-launch.ts";
 import {
-  launchReplacementLead, resolveLeadRelaunchDeps, resolveReplacementPlacement, type LaunchedReplacementLead, type LeadLaunchRequest, type LeadRelaunchDeps, type LeadRelaunchWiring,
+  buildReplacementLabels, launchReplacementLead, resolveLeadRelaunchDeps, resolveReplacementPlacement, stopSafely,
+  type LaunchedReplacementLead, type LeadRelaunchDeps, type LeadRelaunchWiring,
 } from "./work-group-lead-relaunch-launch.ts";
-import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
 import { normalizeLeadRef } from "./work-group-supervisor-quota.ts";
 
@@ -28,9 +31,6 @@ const OUTDATED_INBOX_NOTE = "The latest inbox could not be read, or an answer wa
 const MS_PER_MINUTE = 60_000;
 const INBOX_TAIL_LIMIT = 30;
 /** The labels a first launch writes, minus the account. Others on the old terminal, such as its pending report, stay behind. */
-const PRESERVED_LEAD_LABEL_KEYS: readonly string[] = [
-  "group", "orca.managed", "orca.project", "orca.role", "orca.ticket", "orca.model", "orca.provider", "orca.name", "orca.effort",
-];
 
 interface QuotaRelaunchThrottleOptions {
   readonly gapMinutes: number;
@@ -151,30 +151,9 @@ type CasLeadUpdateOutcome =
   | { readonly ok: true; readonly previousLeadId: string }
   | { readonly ok: false; readonly reason: string };
 
-function buildReplacementLabels(oldLabels: Readonly<Record<string, string>>, roster: WorkGroupRosterDoc, newAccountAlias: string): Record<string, string> {
-  const labels: Record<string, string> = {};
-  for (const key of PRESERVED_LEAD_LABEL_KEYS) {
-    const value = oldLabels[key];
-    if (value !== undefined) labels[key] = value;
-  }
-  labels["group"] = oldLabels["group"] ?? roster.groupId;
-  labels["orca.role"] = oldLabels["orca.role"] ?? "lead";
-  labels["orca.account"] = newAccountAlias;
-  return labels;
-}
-
 function matchesExpectedLead(currentLeadId: string, expectedLeadId: string, terminalAddress?: string): boolean {
   const currentNorm = normalizeLeadRef(currentLeadId);
   return currentNorm === normalizeLeadRef(expectedLeadId) || (terminalAddress !== undefined && currentNorm === normalizeLeadRef(terminalAddress));
-}
-
-async function stopSafely(dispatch: HerdrDispatchPort, address: string): Promise<string | null> {
-  try {
-    await stopMemberTerminal(dispatch, address);
-    return null;
-  } catch (err: unknown) {
-    return `Failed to stop the previous lead terminal (${failureCode(err)})`;
-  }
 }
 
 async function updateRosterLeadTerminal(params: {
@@ -204,12 +183,10 @@ async function updateRosterLeadTerminal(params: {
 }
 
 async function failAndRollback(
-  input: RelaunchQuotaExhaustedLeadInput, lead: LaunchedReplacementLead, reason: string, restoreLeadId?: string,
+  input: RelaunchQuotaExhaustedLeadInput, lead: LaunchedReplacementLead, err: unknown, restoreLeadId?: string,
 ): Promise<RelaunchQuotaExhaustedLeadResult> {
   const notes: string[] = [];
   input.accountRuntime?.registry.releaseAddress(lead.address);
-  const leftover = await lead.rollback();
-  if (leftover !== null) notes.push(leftover);
   if (restoreLeadId !== undefined) {
     const restored = await updateRosterLeadTerminal({
       herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch,
@@ -217,6 +194,7 @@ async function failAndRollback(
     });
     if (!restored.ok) notes.push(`roster restore failed: ${restored.reason}`);
   }
+  const reason = await lead.abandon(err);
   return { ok: false, code: "launch_failed", reason: notes.length > 0 ? `${reason} (${notes.join("; ")})` : reason };
 }
 
@@ -342,16 +320,20 @@ async function startAndHandOver(
     herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch, groupId: input.roster.groupId,
     expectedLeadId: input.roster.leadTerminalId, expectedTerminalAddress: input.leadTerminal.address, newLeadAddress: lead.address,
   });
-  if (!casOutcome.ok) return failAndRollback(input, lead, casOutcome.reason);
+  if (!casOutcome.ok) return failAndRollback(input, lead, new LaunchStoppedError(casOutcome.reason, "nothing"));
   // Only now: from here on answers go straight to the new lead. One already on its way to the old lead is recorded after it was sent, so wait for that.
   const settled = await waitForAskLanes(input.herdrClient, input.roster.groupId);
   if (!settled) input.accountRuntime?.logger.warn("lead_takeover_answers_still_sending", { groupId: input.roster.groupId, waitedMs: ASK_LANES_WAIT_MS });
   const latestInbox = await readLatestInbox(input);
   const takeoverPrompt = buildLeadTakeoverPrompt({ ...promptInput, inbox: latestInbox ?? input.inbox, inboxOutdated: latestInbox === null || !settled });
+  // The same way a first lead gets its first message: past its opening dialogs, sent once it takes input, taken up.
   try {
-    await input.herdrDispatch.sendToTerminal({ terminal: lead.address, text: takeoverPrompt });
+    await deliverFirstMessage({
+      herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch, logger: deps.logger, address: lead.address, prompt: takeoverPrompt,
+      program: input.aiProgram, place: { cwd: input.leadTerminal.cwd, machine: LOCAL_MACHINE_CODE },
+    });
   } catch (err: unknown) {
-    return failAndRollback(input, lead, `Failed to send the takeover prompt to the replacement lead (${failureCode(err)})`, casOutcome.previousLeadId);
+    return failAndRollback(input, lead, err, casOutcome.previousLeadId);
   }
   return { ok: true, newTerminalAddress: lead.address, newAccountAlias: accountAlias, takeoverPrompt };
 }
