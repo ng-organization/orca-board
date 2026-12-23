@@ -10,6 +10,8 @@
  * - 名字带 probe-1067-<套>- 的小测试：开跑时写 started 标记（进程号、VITEST_POOL_ID、时间），按要求停住，结束时写 finished 标记。
  *
  * 每一套都经仓库真实入口 `pnpm test` 起（cwd 是仓库根），只跑这一套的小测试、只跑 unit 工程。
+ * 按文件数要名额的验收（test-concurrency.file-count.acceptance.e2e.test.ts）另用到：点名文件和加参数（StartOptions）、
+ * 别的工程的小测试（addProbes 的 project）、名额账（readLeaseSlots）、测试里再起一层子 vitest（addNestedProbe）。
  * 子进程单独成进程组，收尾时先放行全部小测试再整组杀掉；删目录只删 mkdtemp 返回、前缀核对过的路径。
  */
 import { execFile, spawn } from "node:child_process";
@@ -20,6 +22,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { parseJson } from "@orca-board/contract";
 import { resolveRuntimePaths } from "@orca-board/host-runtime";
+import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
@@ -40,6 +43,9 @@ const SANDBOX_DIRS = {
 const REAL_CI_VARS = {
   CI: "true", GITHUB_ACTIONS: "true", GITHUB_RUN_ID: "99999", GITHUB_RUN_ATTEMPT: "1", GITHUB_WORKFLOW: "ci",
 } as const;
+
+/** 再起一层的小测试最多等里层这么久（比里层小测试自己失败退出的时间长）。 */
+const NESTED_LIMIT_MS = 60_000;
 
 /** 小测试怎么停：等放行文件、等同套几个都开跑、或不停。 */
 export type ProbeHold = { readonly kind: "release" } | { readonly kind: "barrier"; readonly count: number } | { readonly kind: "none" };
@@ -65,6 +71,13 @@ export interface Suite {
   readonly output: () => string;
 }
 
+export interface StartOptions {
+  /** 只点名这一套里的第几个文件；不写就是这一套全部。 */
+  readonly onlyIndex?: number;
+  /** 另加的 vitest 参数，如 --maxWorkers。 */
+  readonly args?: readonly string[];
+}
+
 export interface Mark {
   readonly name: string;
   readonly suite: string;
@@ -74,6 +87,7 @@ export interface Mark {
 }
 
 const MarkSchema = z.object({ pid: z.number().int(), poolId: z.number(), at: z.number() });
+const LedgerSchema = z.object({ leases: z.array(z.object({ slots: z.number().int() })).default([]) });
 const RunLimitsSchema = z.object({ maxWorkers: z.array(z.number()) });
 
 function buildEnv(root: string): Record<string, string> {
@@ -175,16 +189,40 @@ export async function writeOverride(ws: Workspace, toml: string): Promise<void> 
   await writeFile(ws.overrideFile, `${toml}\n`, "utf8");
 }
 
-export async function addProbes(ws: Workspace, suite: string, count: number, hold: ProbeHold): Promise<void> {
+/** 建一套小测试；project 是 integration 时文件归 integration 工程，`--project unit` 会把它们筛掉。 */
+export async function addProbes(
+  ws: Workspace, suite: string, count: number, hold: ProbeHold, project: "unit" | "integration" = "unit",
+): Promise<void> {
+  const infix = project === "unit" ? "" : "integration.";
   for (let index = 1; index <= count; index += 1) {
-    const name = `${suite}-${String(index)}`;
-    await writeFile(join(ws.root, "tools", `${PROBE_PREFIX}${name}.test.ts`), probeSource(ws, suite, name, hold), "utf8");
+    const name = `${suite}-${infix}${String(index)}`;
+    await writeFile(join(ws.root, "tools", `${PROBE_PREFIX}${suite}-${String(index)}.${infix}test.ts`), probeSource(ws, suite, name, hold), "utf8");
   }
 }
 
+function suiteArgs(ws: Workspace, name: string, options: StartOptions): string[] {
+  const filter = `${PROBE_PREFIX}${name}-${options.onlyIndex === undefined ? "" : `${String(options.onlyIndex)}.test.ts`}`;
+  return ["test", "--config", join(ws.root, "vitest.config.mjs"), "--root", ws.root, "--project", "unit", ...(options.args ?? []), filter];
+}
+
+/**
+ * 在 ws 里放一个小测试，它再经 `pnpm test` 起 inner 工作区的 innerSuite 那一套，等它跑完；里层退出码不是 0 就失败并带上里层输出。
+ * 里层原样继承小测试自己的环境变量，只把 ORCA_HOME 换成 inner 的（里层的上限和名额账都在 inner 里）。
+ */
+export async function addNestedProbe(ws: Workspace, suite: string, inner: Workspace, innerSuite: string): Promise<void> {
+  await writeFile(join(ws.root, "tools", `${PROBE_PREFIX}${suite}-1.test.ts`), `import { spawnSync } from "node:child_process";
+import { expect, it } from "vitest";
+it(${JSON.stringify(`${PROBE_PREFIX}${suite}-nested`)}, () => {
+  const env = { ...process.env, ORCA_HOME: ${JSON.stringify(inner.localEnv["ORCA_HOME"])} };
+  const run = spawnSync("pnpm", ${JSON.stringify(suiteArgs(inner, innerSuite, {}))}, { cwd: ${JSON.stringify(REPO_ROOT)}, env, encoding: "utf8" });
+  expect(run.status, "里层输出：" + run.stdout + run.stderr).toBe(0);
+}, ${String(NESTED_LIMIT_MS)});
+`, "utf8");
+}
+
 /** 经 `pnpm test` 起一套，只跑这一套的小测试。 */
-export function startSuite(ws: Workspace, name: string, env: Readonly<Record<string, string>>): Suite {
-  const args = ["test", "--config", join(ws.root, "vitest.config.mjs"), "--root", ws.root, "--project", "unit", `${PROBE_PREFIX}${name}-`];
+export function startSuite(ws: Workspace, name: string, env: Readonly<Record<string, string>>, options: StartOptions = {}): Suite {
+  const args = suiteArgs(ws, name, options);
   const child = spawn("pnpm", args, { cwd: REPO_ROOT, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
   let code: number | null | undefined;
@@ -224,6 +262,14 @@ export function readMarks(ws: Workspace, kind: "started" | "finished", suite?: s
       return { name, suite: name.slice(0, name.indexOf("-")), ...raw };
     })
     .filter((mark) => suite === undefined || mark.suite === suite);
+}
+
+/** 本机名额账上现在每个占着名额的运行各占几个，从小到大；还没有账就是空的。 */
+export function readLeaseSlots(ws: Workspace): readonly number[] {
+  const file = join(resolveRuntimePaths({ env: ws.localEnv }).stateDir, "test-concurrency", "leases.toml");
+  if (!existsSync(file)) return [];
+  const { leases } = LedgerSchema.parse(parseToml(readFileSync(file, "utf8")));
+  return leases.map((lease) => lease.slots).sort((left, right) => left - right);
 }
 
 /** 子 vitest 报告器记下的、这一套每个测试文件所在工程的 maxWorkers。 */
