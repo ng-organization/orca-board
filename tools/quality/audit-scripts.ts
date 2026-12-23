@@ -203,6 +203,12 @@ export async function runAuditCommand(
     lookupIssue: createGitHubLookup(),
     timeLimitMs,
   });
+  if (weekly && result.timedOut !== true) {
+    // 查单子一直没回音时，查询超时以后那条连接还吊着进程，推送要多等几分钟：输出交出去就直接结束。
+    // 等写完的回调再退出：推送时接的是管道，立刻退出可能截掉后半截。
+    process.stdout.write(result.output, () => process.exit(result.exitCode));
+    return;
+  }
   process.stdout.write(result.output);
   // 卡在读盘上时（断开的网络盘、管道文件），process.exit 会一直等那次读盘；只有强杀才能让推送往下走。
   if (result.timedOut === true) process.kill(process.pid, "SIGKILL");
