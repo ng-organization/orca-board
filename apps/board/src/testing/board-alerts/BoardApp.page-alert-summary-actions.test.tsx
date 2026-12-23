@@ -29,6 +29,8 @@ const SCENE_NAMES = [...SCENE.agents.map((a) => a.name), FAMILY.name, BOARD.name
 resetBoardBetweenTests();
 
 const PROJECT_NAMES = [FAMILY.name, BOARD.name];
+/** 多人摘要打头那句要说清数的是 AI：「3 个 AI 等你」/「3 AIs …」。 */
+const THREE_AIS: Readonly<Record<Locale, RegExp>> = { "zh-CN": /(?<!\d)3\s*个\s*AI/u, en: /\b3\b.*\bAIs\b/u };
 
 function namesIn(copy: string, specs: readonly AgentSpec[]): readonly string[] {
   return specs.map((spec) => spec.name).filter((name) => copy.includes(name));
@@ -71,8 +73,9 @@ it.each([
   needsYou(board, PLANNER, NEEDS_LOGIN);
   needsYou(board, CHECKER, HAS_ERROR);
 
-  const summary = await theSummary((copy) => countPattern(locale, 3).test(copy) && countPattern(locale, 1).test(copy), "写着 3 个等你、1 个出错");
+  const summary = await theSummary(board, (copy) => countPattern(locale, 3).test(copy) && countPattern(locale, 1).test(copy), "写着 3 个等你、1 个出错");
   const copy = visibleCopyOf(summary);
+  expect(copy, "写明数的是 AI").toMatch(THREE_AIS[locale]);
   expect(copy, "写状态词：等你").toContain(t(locale, "board.status_waiting"));
   expect(copy, "写状态词：出错").toContain(t(locale, "board.status_error"));
   expect([4, 5].filter((count) => countPattern(locale, count).test(copy)), "不另写总数，正在看的对接也不算").toEqual([]);
@@ -92,7 +95,7 @@ it.each([
   async ({ device, locale, attention, word }) => {
     const board = await inViewedConversation(device, SCENE, locale);
     needsYou(board, CHECKER, attention);
-    const summary = await summaryNaming(CHECKER);
+    const summary = await summaryNaming(board, CHECKER);
     const copy = visibleCopyOf(summary);
     expect(copy, "写状态词").toContain(t(locale, word));
     expect(/\d/u.test(stripNames(copy, SCENE_NAMES)), "只有 1 个时不写个数").toBe(false);
@@ -112,7 +115,7 @@ it.each([
 it("没打开任何对话（电脑）：提醒来了只出摘要、不自动跳走，点「×」收起也不跳进那个 AI", async () => {
   const board = await startSummaryBoard("desktop", SCENE, "zh-CN");
   needsYou(board, CHECKER, HAS_ERROR);
-  const summary = await summaryNaming(CHECKER);
+  const summary = await summaryNaming(board, CHECKER);
   expect(screen.queryByTestId("conversation-view"), "提醒来了不自动跳走").toBeNull();
 
   await dismiss(board, summary);
@@ -138,7 +141,7 @@ it.each(["desktop", "iphone_standalone"] as const)("点「×」收起（%s）：
   const waitingWord = t(board.locale, "board.status_waiting");
   const errorWord = t(board.locale, "board.status_error");
   needsYou(board, LEAD, NEEDS_ANSWER);
-  await dismiss(board, await summaryNaming(LEAD));
+  await dismiss(board, await summaryNaming(board, LEAD));
 
   finishTurn(board, [DESIGNER]);
   settle(board, VIEWED, "idle");
@@ -146,12 +149,12 @@ it.each(["desktop", "iphone_standalone"] as const)("点「×」收起（%s）：
   expect(shownSummaries(), "点 × 那一刻的事没变，摘要不出来").toEqual([]);
 
   needsYou(board, CHECKER, HAS_ERROR);
-  const back = await theSummary((copy) => copy.includes(errorWord), "新的 AI 出错，重新出来");
+  const back = await theSummary(board, (copy) => copy.includes(errorWord), "新的 AI 出错，重新出来");
   expect(visibleCopyOf(back), "总控助手还在等你，照样算进去").toContain(waitingWord);
 
   await dismiss(board, back);
   needsYou(board, PLANNER, NEEDS_APPROVAL);
-  const again = await theSummary((copy) => countPattern(board.locale, 2).test(copy), "新的 AI 等你，重新出来，加上总控助手共 2 个等你");
+  const again = await theSummary(board, (copy) => countPattern(board.locale, 2).test(copy), "新的 AI 等你，重新出来，加上总控助手共 2 个等你");
   expect(visibleCopyOf(again), "测试工人还在出错，照样算进去").toContain(errorWord);
 });
 
@@ -159,7 +162,7 @@ it("多个时点整行（iPhone 手指）：拉出左栏（对话列表抽屉）
   const board = await inViewedConversation("iphone_standalone", SCENE);
   needsYou(board, LEAD, NEEDS_ANSWER);
   needsYou(board, CHECKER, HAS_ERROR);
-  const summary = await theSummary((copy) => copy.includes(t(board.locale, "board.status_error")) && copy.includes(t(board.locale, "board.status_waiting")), "写着等你和出错");
+  const summary = await theSummary(board, (copy) => copy.includes(t(board.locale, "board.status_error")) && copy.includes(t(board.locale, "board.status_waiting")), "写着等你和出错");
   await board.press(partOf(summary, "page-alert-summary-open"));
 
   const drawer = await screen.findByRole("dialog");
@@ -176,7 +179,7 @@ it("多个时点整行（电脑鼠标）：左栏本来就开着，不跳进任�
   const board = await inViewedConversation("desktop", SCENE);
   needsYou(board, LEAD, NEEDS_ANSWER);
   needsYou(board, CHECKER, HAS_ERROR);
-  const summary = await theSummary((copy) => copy.includes(t(board.locale, "board.status_error")) && copy.includes(t(board.locale, "board.status_waiting")), "写着等你和出错");
+  const summary = await theSummary(board, (copy) => copy.includes(t(board.locale, "board.status_error")) && copy.includes(t(board.locale, "board.status_waiting")), "写着等你和出错");
   await board.press(partOf(summary, "page-alert-summary-open"));
 
   expectViewing(VIEWED);

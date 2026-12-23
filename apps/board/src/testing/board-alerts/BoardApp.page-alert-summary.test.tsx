@@ -53,7 +53,7 @@ it.each([
     const board = await inViewedConversation(device, SCENE);
     needsYou(board, VIEWED, attention);
     needsYou(board, STYLIST, HAS_ERROR);
-    await summaryNaming(STYLIST);
+    await summaryNaming(board, STYLIST);
     expect(regionCopy(board.locale), "正在看的对接不给自己弹").not.toContain(VIEWED.name);
     expect(regionCopy(board.locale), "正在看的对接不算进个数").not.toMatch(MANY_ZH);
     expect(screen.getByTestId("conversation-view").textContent, "还停在对接的对话").toContain(VIEWED.name);
@@ -64,7 +64,7 @@ it.each([
     await LEAVES[leave](board);
     settle(board, VIEWED, "working");
     needsYou(board, VIEWED, attention);
-    await summaryNaming(VIEWED);
+    await summaryNaming(board, VIEWED);
   },
 );
 
@@ -74,7 +74,7 @@ it.each(["desktop", "iphone_standalone"] as const)("%s：别的 AI 答完一轮�
   finishTurn(board, [COVER_ARTIST]);
   finishTurn(board, [API_WORKER, SCHEDULER]);
   needsYou(board, COORDINATOR, NEEDS_ANSWER);
-  await summaryNaming(COORDINATOR);
+  await summaryNaming(board, COORDINATOR);
   const copy = regionCopy(board.locale);
   expect(finished.filter((spec) => copy.includes(spec.name)), "答完一轮的不上顶部").toEqual([]);
   expect(copy, "顶部不出「待查看」").not.toContain(t(board.locale, "board.status_new_reply"));
@@ -91,18 +91,39 @@ it.each(["desktop", "iphone_standalone"] as const)("%s：3 个 AI 等你、1 个
   const { locale } = board;
   for (const spec of [COORDINATOR, COVER_ARTIST, SCHEDULER]) needsYou(board, spec, NEEDS_ANSWER);
   needsYou(board, STYLIST, HAS_ERROR);
-  await theSummary((copy) => countPattern(locale, 3).test(copy) && countPattern(locale, 1).test(copy), "写着 3 个等你、1 个出错");
+  await theSummary(board, (copy) => countPattern(locale, 3).test(copy) && countPattern(locale, 1).test(copy), "写着 3 个等你、1 个出错");
 
   closeTerminal(board, SCHEDULER);
-  await theSummary((copy) => countPattern(locale, 2).test(copy) && !countPattern(locale, 3).test(copy), "立即减成 2 个等你", IMMEDIATE_MS);
+  await theSummary(board, (copy) => countPattern(locale, 2).test(copy) && !countPattern(locale, 3).test(copy), "立即减成 2 个等你", IMMEDIATE_MS);
 
   closeTerminal(board, COVER_ARTIST);
   closeTerminal(board, COORDINATOR);
-  const one = await theSummary((copy) => copy.includes(STYLIST.name), "只剩出错的样式工人", IMMEDIATE_MS);
+  const one = await theSummary(board, (copy) => copy.includes(STYLIST.name), "只剩出错的样式工人", IMMEDIATE_MS);
   expect([COORDINATOR, COVER_ARTIST, SCHEDULER].filter((spec) => visibleCopyOf(one).includes(spec.name)), "收走的都不在摘要里").toEqual([]);
 
   closeTerminal(board, STYLIST);
   await expectNoSummarySoon("最后一个出错的也被收走，摘要消失");
+});
+
+it.each(["desktop", "iphone_standalone"] as const)("%s：3 个 AI 都在等你、没有出错的，收走一个立即写 2 个，再收走一个写剩下那个的名字，最后一个收走摘要消失", async (device) => {
+  const board = await inViewedConversation(device, SCENE);
+  const { locale } = board;
+  const errorWord = t(locale, "board.status_error");
+  for (const spec of [COORDINATOR, COVER_ARTIST, SCHEDULER]) needsYou(board, spec, NEEDS_ANSWER);
+  const three = await theSummary(board, (copy) => countPattern(locale, 3).test(copy), "写着 3 个等你");
+  expect(visibleCopyOf(three), "没有出错的就不写出错").not.toContain(errorWord);
+
+  closeTerminal(board, SCHEDULER);
+  const two = await theSummary(board, (copy) => countPattern(locale, 2).test(copy), "立即减成 2 个", IMMEDIATE_MS);
+  expect(visibleCopyOf(two), "收走的那个不再算").not.toMatch(countPattern(locale, 3));
+
+  closeTerminal(board, COVER_ARTIST);
+  const one = await theSummary(board, (copy) => copy.includes(COORDINATOR.name), "只剩总控助手", IMMEDIATE_MS);
+  expect(visibleCopyOf(one), "剩下的那个写着等你").toContain(t(locale, "board.status_waiting"));
+  expect([COVER_ARTIST, SCHEDULER].filter((spec) => visibleCopyOf(one).includes(spec.name)), "收走的都不在摘要里").toEqual([]);
+
+  closeTerminal(board, COORDINATOR);
+  await expectNoSummarySoon("减到零，摘要消失");
 });
 
 it.each([
@@ -115,10 +136,10 @@ it.each([
     const errorWord = t(board.locale, "board.status_error");
     needsYou(board, COORDINATOR, attention);
     needsYou(board, STYLIST, HAS_ERROR);
-    await theSummary((copy) => copy.includes(t(board.locale, "board.status_waiting")) && copy.includes(errorWord), "同时写着等你和出错");
+    await theSummary(board, (copy) => copy.includes(t(board.locale, "board.status_waiting")) && copy.includes(errorWord), "同时写着等你和出错");
 
     settle(board, STYLIST, errorTurns);
-    const left = await theSummary((copy) => copy.includes(COORDINATOR.name), "只剩总控助手", IMMEDIATE_MS);
+    const left = await theSummary(board, (copy) => copy.includes(COORDINATOR.name), "只剩总控助手", IMMEDIATE_MS);
     expect(visibleCopyOf(left), "恢复了的不再算").not.toContain(STYLIST.name);
     expect(visibleCopyOf(left), "恢复了的出错不再写").not.toContain(errorWord);
 

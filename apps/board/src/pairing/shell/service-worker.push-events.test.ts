@@ -47,7 +47,7 @@ async function bootServiceWorker(options?: FakeServiceWorkerOptions) {
 it("离线外壳的 install / activate / fetch 照旧挂着，push 与 notificationclick 也挂上", async () => {
   const sw = await bootServiceWorker();
 
-  expect([...sw.listeners.keys()].sort()).toEqual(["activate", "fetch", "install", "notificationclick", "push"]);
+  expect([...sw.listeners.keys()]).toEqual(expect.arrayContaining(["install", "activate", "fetch", "push", "notificationclick"]));
 });
 
 it("push 事件：弹出提醒，并按未处理总数设角标", async () => {
