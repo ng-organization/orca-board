@@ -107,6 +107,7 @@ node tools/install-shims.ts
   - 默认扫描的对话根目录同时包括 `$HOME/.claude` 与 `CLAUDE_CONFIG_DIR`（设置且规范路径与 `$HOME/.claude` 不同时）、`$HOME/.gemini/antigravity-cli`，以及 `${XDG_DATA_HOME:-$HOME/.local/share}/agy-swap/sessions/*/antigravity-cli`。
 - **跳过 hc 外壳、角色对话、14 天窗口与本机排除清单**：
   - **hc 外壳转来的消息**：经 herdr-core（`hc`）转发进对话的交办人消息里，成对的 `<hc …>…</hc>` 外壳整段不收进原话库，外壳之外交办人自己打的字照收；只有开头标记、没有 `</hc>` 的照旧整条收。
+  - **产品自己发进对话的话**：派活、转上报、提醒等也带这层外壳，写作 `<hc from="orca-board">…</hc>`，同样不收；交办人在看板上打的字不带外壳，照收。
   - **角色对话记号**：对话中第一条交办人消息去掉开头空白后以 `[orca-board:role]` 开头（后面可跟一个空格和说明），整份对话（含后续追加消息）都会跳过、不进原话库。第一条消息外层若包着 herdr-core 的 `<hc …>` 发信标记，认记号时先去掉开头的这类标记，发信标记不影响认记号。
   - **14 天时间窗口**：替身比对时只查最近 14 天内的消息（按消息自身时间戳，无时间戳时按对话文件修改时间）。**正好 14 天（距今 `<= 14 * 24` 小时）算窗口内**，超过 14 天的消息自动不再参与比对，无需重建缓存。手动执行 `owner-quote update` / `check` 时可传 `--days <正整数>`、`--now <ISO 8601 时间>`、`--exclude-file <路径>`（仅限命令行参数，不提供环境变量覆盖）。
   - **本机排除清单**：默认读 `${XDG_CONFIG_HOME:-$HOME/.config}/orca-board/owner-quote-exclude.txt`（`XDG_CONFIG_HOME` 未设或非绝对路径时退回 `~/.config/orca-board/owner-quote-exclude.txt`）。文件不存在或为空时按空清单处理；只存本机、不进仓库。UTF-8 每行一条，空行和 `#` 开头注释行忽略：
