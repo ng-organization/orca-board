@@ -2,7 +2,7 @@
 //
 // 只测外面看得到的：放不放行、提示里写了什么、真 gh 收到什么参数。真 gh 用假函数顶替，不联网、不真发。
 // 跟实现约定的说法：提示里用「标签名」「文件名」这两个词指出是哪一个有问题。
-// 起替身进程的几条在 outbound-github.names.acceptance.e2e.test.ts。
+// 起替身进程的几条在 outbound-names.acceptance.e2e.test.ts。
 import { resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
