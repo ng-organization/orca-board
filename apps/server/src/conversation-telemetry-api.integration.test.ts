@@ -37,11 +37,11 @@ describe("派角色时记录思考强度", () => {
     return { worker: startedRun(h, 0).params, reviewer: startedRun(h, 1).params };
   }
 
-  it("角色配了 effort：标签取配置值（优先于模型后缀 -high），两种程序的命令都带且只带一次 --effort", async () => {
+  it("角色配了 effort：模型名自带档位的 agy 标签写模型后缀 high、命令不带 --effort；claude_code 标签取配置值、命令带且只带一次 --effort", async () => {
     const { worker, reviewer } = await spawnWorkerAndReviewer(`[roles.worker]\neffort = "xhigh"\n\n${CLAUDE_CODE_REVIEWER}effort = "max"\n`);
-    expect(worker.labels?.["orca.effort"]).toBe("xhigh");
+    expect(worker.labels?.["orca.effort"]).toBe("high");
     expect(reviewer.labels?.["orca.effort"]).toBe("max");
-    expect(effortArgs(worker.argv), JSON.stringify(worker.argv)).toEqual(["xhigh"]);
+    expect(effortArgs(worker.argv), JSON.stringify(worker.argv)).toEqual([]);
     expect(effortArgs(reviewer.argv), JSON.stringify(reviewer.argv)).toEqual(["max"]);
   });
 
