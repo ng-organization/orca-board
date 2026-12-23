@@ -108,6 +108,30 @@ it("returns unavailable preserving account identity when the matched account its
   });
 });
 
+it("scrubs an email-shaped account name from the resolved quota and logs the hit without the address", async () => {
+  const quotaOutput: ListQuotaOutput = {
+    fetchedAt: FETCHED_AT, cacheTtlSeconds: 180, nextManualRefreshAt: null,
+    providers: [{
+      provider: "claude_code", status: "ok", unavailableReason: null, dataUpdatedAt: FETCHED_AT,
+      accounts: [{
+        accountId: "4", slotNumber: 4, shortName: "pool-owner@example.test", active: false, disabled: false, planLabel: "Max",
+        fiveHour: { status: "measured", usedPct: 12, resetsAt: FETCHED_AT }, sevenDay: { status: "not_reported" },
+        extraPools: [], status: "ok", unavailableReason: null, dataUpdatedAt: FETCHED_AT, lastKnownAt: null, retryAt: null,
+      }],
+    }],
+  };
+  const warnings: unknown[] = [];
+  const res = await resolveAgentQuota({
+    quotaService: stubQuotaService(quotaOutput, "4"),
+    boardService: stubBoard({ agentId: "m1:t4", provider: "claude_code" }),
+    logger: { warn: (...args: readonly unknown[]) => { warnings.push(args); } },
+    input: { agentId: AgentIdSchema.parse("m1:t4") },
+  });
+  expect(res.ok && res.output).toMatchObject({ status: "matched", accountId: "4", shortName: null, fiveHour: { usedPct: 12 } });
+  expect(JSON.stringify(res)).not.toContain("example.test");
+  expect(warnings).toEqual([["agent_quota_output_email_scrubbed", { hitCount: 1, paths: ["shortName"] }]]);
+});
+
 it("honors explicit input.modelId override over terminal model when selecting third_party pool", async () => {
   const quotaOutput: ListQuotaOutput = {
     fetchedAt: FETCHED_AT, cacheTtlSeconds: 180, nextManualRefreshAt: null,
