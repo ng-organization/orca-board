@@ -1,7 +1,7 @@
 // #1089：删守卫沙箱之前，从这个沙箱起的进程必须全部退出。
 // CI 上的失败：后台被 SIGKILL 后，它刚起的假 hc 成了孤儿、还在启动，预装的安全带在 seatbelt.log 被删之后又把它建了回来，
 // 于是 rmdir 沙箱根目录报 ENOTEMPTY。这里让孤儿不停地往沙箱根目录写新文件，把那几毫秒的空档变成必中。
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { rm } from "node:fs/promises";
 import { afterEach, expect, it } from "vitest";
@@ -13,14 +13,12 @@ afterEach(async () => {
   for (const fn of undo.splice(0).reverse()) await fn();
 });
 
-function isGone(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ESRCH") return true;
-    throw err;
-  }
+/** Whether `pid` can still act: an exited orphan the system has not reaped yet (state Z) cannot, though signal 0 still finds it. */
+function isRunning(pid: number): boolean {
+  const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+  if (ps.error !== undefined) throw ps.error;
+  const stat = ps.stdout.trim();
+  return stat !== "" && !stat.startsWith("Z");
 }
 
 /** Keeps creating new files directly under the sandbox root; gives up by itself after 10s in case nobody stops it. */
@@ -38,7 +36,7 @@ async function orphanWriter(root: string, env: Readonly<Record<string, string>>,
   const parent = spawn(process.execPath, ["-e", parentSource], { env: { ...env }, stdio: ["ignore", "pipe", "ignore"] });
   const chunks: unknown[] = await once(parent.stdout, "data");
   const pid = Number(String(chunks[0]).trim());
-  undo.push(() => { if (!isGone(pid)) process.kill(pid, "SIGKILL"); });
+  undo.push(() => { if (isRunning(pid)) process.kill(pid, "SIGKILL"); });
   parent.kill("SIGKILL");
   await once(parent, "exit");
   return pid;
@@ -51,10 +49,10 @@ it.each([
   const sb = await createGuardSandbox();
   undo.push(() => rm(sb.root, { recursive: true, force: true }));
   const pid = await orphanWriter(sb.root, sb.env, detached);
-  expect(isGone(pid), "the orphan must still be running when cleanup starts").toBe(false);
+  expect(isRunning(pid), "the orphan must still be running when cleanup starts").toBe(true);
   await sb.cleanup();
   expect(await exists(sb.root)).toBe(false);
-  expect(isGone(pid)).toBe(true);
+  expect(isRunning(pid)).toBe(false);
 });
 
 it("#1089 清理只停从这个沙箱起的进程，别的沙箱里起的照常跑", async () => {
