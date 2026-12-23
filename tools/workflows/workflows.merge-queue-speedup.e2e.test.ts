@@ -24,7 +24,7 @@ const BAD_RESULTS: readonly NeedResult[] = ["failure", "cancelled", "skipped"];
 const FAIL_OR_CANCEL: readonly NeedResult[] = ["failure", "cancelled"];
 const STATIC_CHECK_SCRIPTS = [
   "typecheck", "lint", "check:decisions", "check:openapi", "check:layout", "check:deps", "check:dup", "check:unused",
-  "check:stopgap", "check:adr", "check:glossary", "check:i18n", "check:docs", "check:workflows", "check:style-tokens",
+  "check:stopgap", "check:external-scripts", "check:adr", "check:glossary", "check:i18n", "check:docs", "check:workflows", "check:style-tokens",
 ] as const;
 const ADR_REQUIRED_TOKENS = [
   REQUIRED_SECTION_TITLE, "33.2", "46.8", "pr-guard", "bug-regression", "merge-group-guard.yml",

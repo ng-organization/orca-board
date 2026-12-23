@@ -53,7 +53,7 @@ import { evaluateWorkflowFilePolicies, extractWorkflowTriggerEvents } from "./po
 
 const STATIC_SCRIPTS = [
   "typecheck", "lint", "check:decisions", "check:openapi", "check:layout", "check:deps", "check:dup", "check:unused",
-  "check:stopgap", "check:adr", "check:glossary", "check:i18n", "check:docs", "check:workflows", "check:style-tokens",
+  "check:stopgap", "check:external-scripts", "check:adr", "check:glossary", "check:i18n", "check:docs", "check:workflows", "check:style-tokens",
 ] as const;
 const STATIC_SET: ReadonlySet<string> = new Set(STATIC_SCRIPTS);
 const PROJECTS = ["unit", "integration", "e2e"] as const;
