@@ -179,7 +179,7 @@ class Board {
   }
 }
 
-/** receipt / execPath / stopPolls / tailscale 同 createWorld；shimNode 是已装替身绑的 node（默认替身自带运行时）；nodeVersion 见 TreeOptions，用在已装的旧版上。 */
+/** receipt / execPath / stopPolls / tailscale 同 createWorld，只有 receipt 传 null 不同：这里按没传算，用默认收据；shimNode 是已装替身绑的 node（默认替身自带运行时）；nodeVersion 见 TreeOptions，用在已装的旧版上。 */
 export interface UpgradeWorldOptions extends Faults {
   readonly receipt?: unknown; readonly execPath?: string; readonly stopPolls?: number; readonly tailscale?: TailscaleFixture; readonly shimNode?: (sb: Sandbox) => string; readonly nodeVersion?: string;
 }
