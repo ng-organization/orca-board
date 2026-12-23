@@ -20,18 +20,22 @@ type TakeoverProblem =
   | { code: FieldProblemCode; section: "questions"; id: string; field: (typeof QUESTION_FIELDS)[number] };
 type TakeoverCheck = { ok: true } | { ok: false; problems: TakeoverProblem[] };
 
-function compareField(expected: string | number, answered: string | number | undefined): FieldProblemCode | null {
-  if (answered === undefined) return "answer_missing";
-  return answered === expected ? null : "answer_wrong";
+/** Every answer given for an id has to be right, so repeating it with different guesses never passes. */
+function compareField(
+  expected: string | number,
+  answered: readonly (string | number | undefined)[],
+): FieldProblemCode | null {
+  if (answered.some((value) => value !== undefined && value !== expected)) return "answer_wrong";
+  return answered.includes(undefined) ? "answer_missing" : null;
 }
 
 function checkGroup(id: string, answers: TakeoverAnswers, facts: TakeoverFacts): TakeoverProblem[] {
   const fact = facts.groups.find((group) => group.groupId === id);
   if (fact === undefined) return [];
-  const answer = answers.groups.find((group) => group.groupId === id);
-  if (answer === undefined) return [{ code: "unanswered", section: "groups", id }];
+  const given = answers.groups.filter((group) => group.groupId === id);
+  if (given.length === 0) return [{ code: "unanswered", section: "groups", id }];
   return GROUP_FIELDS.flatMap((field): TakeoverProblem[] => {
-    const code = compareField(fact[field], answer[field]);
+    const code = compareField(fact[field], given.map((answer) => answer[field]));
     return code === null ? [] : [{ code, section: "groups", id, field }];
   });
 }
@@ -39,10 +43,10 @@ function checkGroup(id: string, answers: TakeoverAnswers, facts: TakeoverFacts):
 function checkQuestion(id: string, answers: TakeoverAnswers, facts: TakeoverFacts): TakeoverProblem[] {
   const fact = facts.questions.find((question) => question.questionId === id);
   if (fact === undefined) return [];
-  const answer = answers.questions.find((question) => question.questionId === id);
-  if (answer === undefined) return [{ code: "unanswered", section: "questions", id }];
+  const given = answers.questions.filter((question) => question.questionId === id);
+  if (given.length === 0) return [{ code: "unanswered", section: "questions", id }];
   return QUESTION_FIELDS.flatMap((field): TakeoverProblem[] => {
-    const code = compareField(fact[field], answer[field]);
+    const code = compareField(fact[field], given.map((answer) => answer[field]));
     return code === null ? [] : [{ code, section: "questions", id, field }];
   });
 }
