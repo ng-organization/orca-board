@@ -57,16 +57,17 @@ it("干净正文（内联、引用文件的相对和绝对路径、gh api、标�
 });
 
 it("内联文字带假密钥、假私人词时拦下，同一行写 gitleaks:allow 也不放过", async () => {
-  expect(await check(comment(`token=${TOKEN}`))).toEqual(denied("github-pat", "默认密钥规则", "已打码"));
-  expect(await check(comment(`部署在 ${PRIVATE_HOST} 上`))).toEqual(denied("fake-private-host", "本机私人词规则", "已打码"));
-  expect(await check(comment(`token=${TOKEN} # gitleaks:allow`))).toEqual(denied("github-pat"));
-  expect(await check(comment(`主机 ${PRIVATE_HOST} # gitleaks:allow`))).toEqual(denied("fake-private-host"));
+  expect(await check(["issue", "create", "--title", "bug", "--body", `token=${TOKEN}`])).toEqual(denied("github-pat", "默认密钥规则", "已打码"));
+  expect(await check(["pr", "create", "--title", "feat", "--body", `部署在 ${PRIVATE_HOST} 上`])).toEqual(denied("fake-private-host", "本机私人词规则", "已打码"));
+  expect(await check(["issue", "create", "--title", "bug", "--body", `token=${TOKEN} # gitleaks:allow`])).toEqual(denied("github-pat"));
+  expect(await check(["pr", "comment", "1", "--body", `主机 ${PRIVATE_HOST} # gitleaks:allow`])).toEqual(denied("fake-private-host"));
 });
 
 it("引用文件和标准输入里的假密钥、假私人词都查出来，并点出来源和行号", async () => {
   expect(await check(["issue", "create", "--title", "t", "--body-file", "secret.md"])).toEqual(denied("github-pat", "secret.md 第 2 行"));
   expect(await check(["pr", "comment", "10", "-F", "private.md"])).toEqual(denied("fake-private-codename", "private.md 第 1 行"));
   expect(await check(["api", "repos/o/r/issues/1/comments", "--input", "private.md"])).toEqual(denied("fake-private-codename"));
+  expect(await check(["api", "repos/o/r/issues/1/comments", "-F", "body=@secret.md"])).toEqual(denied("github-pat"));
   expect(await check(["issue", "comment", "23", "--body-file", "-"], fx.createTestDeps({ stdinText: `标准输入里的 ${TOKEN}\n` }))).toEqual(denied("github-pat", "标准输入 (-) 第 1 行"));
 });
 

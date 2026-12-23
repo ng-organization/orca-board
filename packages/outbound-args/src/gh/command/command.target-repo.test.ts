@@ -25,6 +25,7 @@ const CWD_COMMANDS: readonly (readonly string[])[] = [
   ["issue", "view", "1"],
   ["pr", "list"],
   ["api", "-X", "POST", "repos/:owner/:repo/actions/runs/1/rerun-failed-jobs"],
+  ["api", "-X", "POST", "repos/{owner}/{repo}/actions/runs/1/rerun-failed-jobs"],
   ["api", "repos/{owner}/{repo}/pulls"],
 ];
 
@@ -32,13 +33,17 @@ const CWD_COMMANDS: readonly (readonly string[])[] = [
 const explicitCases = (repo: string): readonly TargetCase[] => [
   { args: ["run", "rerun", "1", "-R", repo] },
   { args: ["run", "cancel", "1", "--repo", repo] },
+  { args: ["issue", "view", "1", "-R", repo] },
+  { args: ["issue", "view", "1", "--repo", repo] },
   { args: ["issue", "view", "1", `--repo=${repo}`] },
   { args: ["pr", "list", "--repo", repo] },
   { args: ["issue", "comment", "1", "-b", "hello", "-R", repo] },
+  { args: ["issue", "comment", "1", "--body", "hello", "-R", repo] },
   { args: ["-R", repo, "issue", "comment", "1", "-b", "hello"] },
   { args: ["issue", "view", `https://github.com/${repo}/issues/1`] },
   { args: ["pr", "view", `https://github.com/${repo}/pull/1`] },
   { args: ["issue", "comment", `https://github.com/${repo}/issues/1`, "-b", "hello"] },
+  { args: ["issue", "comment", `https://github.com/${repo}/issues/1`, "--body", "hello"] },
   { args: ["api", "-X", "POST", `repos/${repo}/actions/runs/1/rerun-failed-jobs`] },
   { args: ["api", `repos/${repo}/pulls`] },
   ...CWD_COMMANDS.map((args) => ({ args, env: { GH_REPO: repo } })),
