@@ -5,7 +5,7 @@
 // 小文件写在临时目录，用 startServer 的 servicePartsDir 指过去，不往仓库里写。每份小文件只是一层壳：
 // 它的 create / start / close 转给本文件登记的 PartPlan，这样测试能记下先后、让某一步失败。
 // 还没有的选项和返回项（servicePartsDir、serviceParts）经运行时传入和读取，功能未写时也能过类型检查与 lint。
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -82,11 +82,22 @@ function makeRootDir(): string {
   return rootDir;
 }
 
+/**
+ * 假的 tailscale：记下每次收到的参数，回「没在运行」。后台经 ORCA_TAILSCALE_BIN 拿到它；写明了路径，
+ * 后台就不会再去 PATH 或 macOS 的 App 里找，碰不到这台机器上真的 Tailscale。
+ */
+function writeFakeTailscale(rootDir: string): { readonly bin: string; readonly calls: () => string } {
+  const bin = join(rootDir, "fake-tailscale");
+  const callsFile = join(rootDir, "fake-tailscale-calls.log");
+  writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${callsFile}'\nprintf '%s\\n' '{"BackendState":"Stopped"}'\n`, "utf8");
+  chmodSync(bin, 0o755);
+  return { bin, calls: () => (existsSync(callsFile) ? readFileSync(callsFile, "utf8") : "") };
+}
+
 async function bootServer(rootDir: string, servicePartsDir: string, port = 0): Promise<RunningServer> {
   const stub = createStubHerdrClient();
-  // 跟 server.tailscale-host-cache.integration.test.ts 的 missingTailscale 一样：ORCA_TAILSCALE_BIN 指到临时目录里不存在的文件。
-  // 写明了路径，后台就不会再去 PATH 或 macOS 的 App 里找，碰不到这台机器上真的 Tailscale。
-  const env = { ORCA_HOME: join(rootDir, "home"), ORCA_PORT: String(port), ORCA_TAILSCALE_BIN: join(rootDir, "bin", "missing-tailscale") };
+  const tailscale = writeFakeTailscale(rootDir);
+  const env = { ORCA_HOME: join(rootDir, "home"), ORCA_PORT: String(port), ORCA_TAILSCALE_BIN: tailscale.bin };
   const options = {
     configOptions: { env, homeDir: rootDir },
     boardDistDir: "",
@@ -110,6 +121,7 @@ async function bootServer(rootDir: string, servicePartsDir: string, port = 0): P
   };
   const server = await startServer(options);
   cleanups.push(() => server.stop());
+  await expect.poll(tailscale.calls, { message: "后台找的是假的 tailscale，不是这台机器上真的" }).toContain("status --json");
   return server;
 }
 
