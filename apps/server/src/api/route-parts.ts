@@ -1,15 +1,14 @@
-import { listContractProcedures, type AnyContractRouter } from "@orca-board/contract";
-import type * as contractPackage from "@orca-board/contract";
+import { contractParts, listContractProcedures, type AnyContractRouter } from "@orca-board/contract";
 import { loadPartModules } from "@orca-board/host-runtime";
 import { implement, isProcedure, type AnyProcedure, type ImplementerInternalWithMiddlewares, type Router } from "@orpc/server";
-import type { ServicePartDeps, ServicePartRegistry } from "../service/service-parts.ts";
+import type { ServicePartDeps, ServicePartRegistry, ServicePartsRunner } from "../service/service-parts.ts";
 import { createContractAuthMiddleware, type RequestContext, type ResolvedAuthContext } from "./orpc-shared.ts";
 
 const DEFAULT_ROUTE_PARTS_DIR = import.meta.dirname;
 /** How error messages name the hand-written router the parts are merged into. */
 const BASE_ROUTER_FILE = "orpc-router.ts";
 
-type ContractParts = typeof contractPackage extends { readonly contractParts: infer Parts } ? Parts : object;
+type ContractParts = typeof contractParts;
 type ContractPartKey = Extract<keyof ContractParts, string>;
 type ContractOf<Key extends ContractPartKey> =
   ContractParts[Key] extends { readonly contract: infer Contract extends AnyContractRouter } ? Contract : never;
@@ -85,6 +84,11 @@ export async function loadRouteParts(dir: string = DEFAULT_ROUTE_PARTS_DIR): Pro
   });
 }
 
+/** Everything `createHttpApp` needs to serve the route parts. Call it once the service parts have started. */
+export async function loadPartRoutes({ deps, services }: Pick<ServicePartsRunner, "deps" | "services">, dir?: string): Promise<RoutePartSources> {
+  return { contractParts, routeParts: await loadRouteParts(dir), ctx: { ...deps, serviceParts: services } };
+}
+
 /** Copies a tree of handlers into plain objects, or throws at the first leaf that is not a finished handler. */
 function readHandlers(file: string, value: unknown, path: readonly string[] = []): HandlerGroup {
   if (!isObject(value) || "~orpc" in value) {
@@ -148,19 +152,19 @@ function claimProcedures(found: FoundRoutePart, declared: readonly string[], han
  * Callers see the type of `base`: what the parts add is only reached over HTTP, never by name.
  */
 export function assembleRouter<Base extends object>(sources: RoutePartSources & { readonly base: Base }): Base;
-export function assembleRouter({ base, routeParts, contractParts, ctx }: RoutePartSources & { readonly base: object }): object {
+export function assembleRouter({ base, routeParts, contractParts: parts, ctx }: RoutePartSources & { readonly base: object }): object {
   const baseHandlers = readHandlers(BASE_ROUTER_FILE, base);
   const fileByProcedure = new Map(handledPaths(baseHandlers).map((keyPath) => [keyPath, BASE_ROUTER_FILE]));
   let router = baseHandlers;
   for (const found of routeParts) {
     const { file, part } = found;
-    const contract = Object.hasOwn(contractParts, part.contractPart) ? contractParts[part.contractPart]?.contract : undefined;
+    const contract = Object.hasOwn(parts, part.contractPart) ? parts[part.contractPart]?.contract : undefined;
     if (contract === undefined) throw new Error(`Route part ${file} is for contract part ${part.contractPart}, which does not exist`);
     const handlers = buildHandlers(found, contract, ctx);
     claimProcedures(found, declaredPaths(contract), handledPaths(handlers), fileByProcedure);
     router = mergeHandlers(router, handlers);
   }
-  for (const [key, { contract }] of Object.entries(contractParts)) {
+  for (const [key, { contract }] of Object.entries(parts)) {
     const missing = declaredPaths(contract).filter((keyPath) => !fileByProcedure.has(keyPath));
     if (missing.length > 0) throw new Error(`No route part handles ${quote(missing)} of contract part ${key}`);
   }
