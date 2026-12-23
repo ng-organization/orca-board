@@ -2,7 +2,7 @@ import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { formatUnknownError } from "../check-shared.ts";
 
-export const REGENERATE_HINT = "清单由 pnpm run baseline:legacy-tests 重新生成，不手改";
+export const REGENERATE_HINT = "跑 pnpm run baseline:legacy-tests 会按现有文件重新生成";
 
 const PathListSchema = z.array(z.string());
 

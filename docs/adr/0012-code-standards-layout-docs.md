@@ -32,7 +32,7 @@
 - **类型**：`switch` 漏分支、布尔条件隐式转换、变量遮蔽、`==`、导出函数不写返回类型，都拦。
 - **测试**：禁 `skip`、`only`、没断言、条件断言；不准自动重跑；测试里不准按固定毫秒等；不准替换项目自己的模块；禁 `v8 ignore` 一类的覆盖率豁免注释。
   测试和夹具不准把仓库里的 `.ts`、`.tsx` 源码当文本读进来断言，要测外部行为（`tools/` 下检查器自己的测试除外）；看不出读的是不是源码时按违规算。
-- **存量清单**：带单号的测试文件名、读源码的测试，规矩定下前已有的列在 `tools/quality/legacy-tests/` 的两份清单里，由 `pnpm run baseline:legacy-tests` 生成，不手改。`check:layout` 拿清单跟 `git merge-base HEAD origin/main` 上的比，只准变短：多一行就拦，文件删了或改好了还列着也拦，取不到基准就报错。
+- **存量清单**：带单号的测试文件名、读源码的测试，规矩定下前已有的列在 `docs/reference/legacy-tests/` 的两份清单里，由 `pnpm run baseline:legacy-tests` 生成。清单不放 `tools/`：那里受保护，普通 PR 改不了，删旧测试的 PR 就会卡死。普通单删掉、改名或改好旧测试时，同一个 PR 里删掉清单里那一行。`check:layout` 拿清单跟 `git merge-base HEAD origin/main` 上的比，只准变短：多一行就拦，文件删了或改好了还列着也拦，取不到基准就报错。
 - **凑合的痕迹**：禁 TODO 一类的注释，过渡做法只能写 `STOPGAP(#工单号)` 且工单开着（[ADR 0004](0004-no-stopgaps-rules-enforced-by-programs.md)）；认知复杂度、嵌套不超过 3 层、函数不超过 60 行、文件不超过 300 行（测试文件 `*.test.ts`、`*.test.tsx` 不超过 500 行，夹具仍是 300 行）；jscpd 查复制粘贴，knip 查没人用的代码。
 - **生成物**：CI 从清单重新生成，跟仓库里的对不上就失败（[ADR 0010](0010-one-contract-cli-for-ai.md)）。
 - **看板**：React 用 `@eslint-react` 和 `eslint-plugin-react-hooks`。

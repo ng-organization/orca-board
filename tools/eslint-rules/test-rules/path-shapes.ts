@@ -75,9 +75,10 @@ function compact(shapes: readonly PathShape[]): readonly PathShape[] {
   return [...kinds.values()];
 }
 
-/** 挑选条件保证了结尾：看不出来的部分按它算；写死的文字对不上，说明这一种不会被挑中。 */
+/** 挑选条件写明了结尾：看不出来的部分按它算；写死的文字对不上非源码结尾，说明这一种不会被挑中。 */
 function withEnding(shape: PathShape, ending: string | undefined): readonly PathShape[] {
   if (ending === undefined) return [shape];
+  if (SOURCE_FILE_RE.test(ending)) return [sourceEnding(shape) === "unclear" ? { ...shape, tail: ending } : shape];
   if (shape.isOpen) return [{ ...shape, tail: ending }];
   return shape.tail.endsWith(ending) ? [shape] : [];
 }

@@ -2,7 +2,7 @@ import { AST_NODE_TYPES, ASTUtils, TSESLint, type TSESTree } from "@typescript-e
 import { getObjectPropertyName, getStaticMemberName } from "../core/ast-nodes.ts";
 import {
   ANY_KEY,
-  guaranteedEnding,
+  pickedEnding,
   isEmptyArray,
   isEmptyPlaceholder,
   isExported,
@@ -20,7 +20,7 @@ import {
 export interface ValueOrigin {
   readonly node: TSESTree.Node;
   readonly keys: readonly OriginKey[];
-  /** 经过 `.filter`、`.find` 挑选，已经保证的非源码结尾，如 ".md"。 */
+  /** 经过 `.filter`、`.find` 挑选，条件里写明的结尾，如 ".md"、".ts"。 */
   readonly ending?: string;
 }
 
@@ -293,12 +293,12 @@ class Tracer {
     return returnedExpressions(arg).flatMap((result) => this.trace(result, resultKeys));
   }
 
-  /** 从 target 里挑出来的元素；挑选条件保证了非源码结尾的，一并记下。 */
+  /** 从 target 里挑出来的元素；挑选条件写明了结尾的，一并记下。 */
   private tracePicked(
     node: TSESTree.CallExpression, target: TSESTree.Node, method: string, elementKeys: readonly OriginKey[],
   ): readonly ValueOrigin[] {
     const origins = this.trace(target, [ANY_KEY, ...elementKeys]);
-    const ending = SELECT_METHODS.has(method) ? guaranteedEnding(node.arguments[0], elementKeys) : null;
+    const ending = SELECT_METHODS.has(method) ? pickedEnding(node.arguments[0], elementKeys) : null;
     return ending === null ? origins : origins.map((origin) => ({ ...origin, ending }));
   }
 }

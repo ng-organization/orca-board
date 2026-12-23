@@ -1,8 +1,11 @@
 import { matchesGlob } from "node:path";
 
-/** 两份清单的位置；内容由 baseline-legacy-tests.ts 生成，不手改。 */
-export const NUMBERED_TEST_LIST = "tools/quality/legacy-tests/numbered-test-files.json";
-export const SOURCE_TEXT_READ_LIST = "tools/quality/legacy-tests/source-text-read-files.json";
+/**
+ * 两份清单的位置；内容由 baseline-legacy-tests.ts 生成。
+ * 放 docs/ 不放 tools/：tools/ 受保护，普通 PR 改不了，删旧测试时就没法同时删掉清单里那一行。
+ */
+export const NUMBERED_TEST_LIST = "docs/reference/legacy-tests/numbered-test-files.json";
+export const SOURCE_TEXT_READ_LIST = "docs/reference/legacy-tests/source-text-read-files.json";
 
 /** 测试、测试夹具和测试辅助文件。目录检查、ESLint 配置、重新生成清单都从这里取。 */
 const TEST_AND_AID_GLOBS: readonly string[] = [
