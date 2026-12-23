@@ -8,9 +8,11 @@ import {
   type RemoteProjectAliasTarget,
   type RemoteRepoProjectId,
 } from "@orca-board/contract";
+import { HERDR_WHERE_LABEL } from "./board-helpers.ts";
 
 const PROJECT_ID_LABEL = "orca.project";
 const PROJECT_NAME_LABEL = "project";
+const WHERE_SEPARATOR = " / ";
 /** Same limit as project names in the contract; a longer label cannot name any project. */
 const MAX_PROJECT_NAME_LENGTH = 200;
 const UNSAFE_NAME_CHARS_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
@@ -70,6 +72,23 @@ export class KnownProjects {
   /** The same project under the one name the board shows for it. */
   shown(project: ProjectSummary): ProjectSummary {
     return this.byId.get(project.id)?.shown ?? project;
+  }
+
+  /**
+   * Rewrites a `where` label's project prefix to the name the board shows, when it spells `project` another way.
+   * Names drop that prefix only on an exact match, and each clone writes its own spelling.
+   */
+  respellWhere(
+    labels: Readonly<Record<string, string>>,
+    project: ProjectSummary,
+  ): Readonly<Record<string, string>> {
+    const where = labels[HERDR_WHERE_LABEL]?.trim() ?? "";
+    const prefixEnd = where.indexOf(WHERE_SEPARATOR);
+    const known = this.byId.get(project.id);
+    if (known === undefined || prefixEnd <= 0) return labels;
+    const { shown, nameKeys } = known;
+    if (!nameKeys.has(nameKeyOf(shown.kind, where.slice(0, prefixEnd)))) return labels;
+    return { ...labels, [HERDR_WHERE_LABEL]: `${shown.name}${where.slice(prefixEnd)}` };
   }
 
   /** `isInUse` tells same-named projects apart: whether a live terminal's own folder is in that project. */

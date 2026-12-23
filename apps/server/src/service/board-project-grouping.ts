@@ -11,6 +11,7 @@ import {
   type RemoteRepoProjectId,
   type TerminalId,
 } from "@orca-board/contract";
+import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { KnownProjects, type ProjectLabel } from "./board-project-labels.ts";
 
 const ORCA_GROUP_KEY_PREFIX = "orca:";
@@ -145,6 +146,11 @@ export class ProjectLineageTracker {
     this.knownProjects.remember(project);
   }
 
+  /** `terminal` with its `where` label spelling `project` as the board shows it, ready to be named. */
+  withShownProjectName(terminal: HerdrTerminal, project: ProjectSummary): HerdrTerminal {
+    return { ...terminal, labels: { ...this.knownProjects.respellWhere(terminal.labels, project) } };
+  }
+
   private recomputeGroup(groupKey: string): void {
     const members = this.groupMembers.get(groupKey);
     if (members === undefined || members.size === 0) {
@@ -242,7 +248,7 @@ export class ProjectLineageTracker {
       groupKeys: this.groupKeys,
       groupProjects: this.groupProjects,
     });
-    return labelled.kind === "unresolved" && inherited.kind === "other" 
+    return labelled.kind === "unresolved" && inherited.kind === "other"
       ? RESOLVING_PROJECT_SUMMARY
       : this.knownProjects.shown(inherited);
   }

@@ -17,8 +17,8 @@ import type { AgentDisplayParts } from "./status-calculator.ts";
 interface ReconcileOtherProjectsParams {
   readonly excludeTerminalId?: TerminalId;
   readonly lineage: Pick<ProjectLineageTracker, "ownProjects" | "resolve">;
-  /** Display name of a live agent under `projectName`; null when its terminal is gone (restored crash). */
-  readonly displayPartsOf: (agentId: AgentId, projectName: string) => AgentDisplayParts | null;
+  /** Display name of a live agent under `project`; null when its terminal is gone (restored crash). */
+  readonly displayPartsOf: (agentId: AgentId, project: ProjectSummary) => AgentDisplayParts | null;
   readonly publishedByAgentId: ReadonlyMap<AgentId, PublishedEntry>;
   readonly activitiesByAgentId: ReadonlyMap<AgentId, string | null>;
   readonly plainTerminals: PlainTerminalRegistry;
@@ -58,7 +58,7 @@ function applyResolvedProjectChange(
             lastProjectKind: nextProject.kind,
             lastProjectName: nextProject.name,
           };
-    const displayParts = params.displayPartsOf(agentId, nextProject.name);
+    const displayParts = params.displayPartsOf(agentId, nextProject);
     params.store.upsertAgentRecord({
       agentId,
       terminalId,

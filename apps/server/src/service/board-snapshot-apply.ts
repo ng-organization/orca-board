@@ -69,11 +69,13 @@ export function syncOtherProjectsOnBoard(
   reconcileOtherProjectTerminals({
     ...(excludeTerminalId !== undefined ? { excludeTerminalId } : {}),
     lineage: state.lineage,
-    displayPartsOf: (agentId, projectName) => {
+    displayPartsOf: (agentId, project) => {
       const address = state.addressByAgentId.get(agentId);
       const terminal = address !== undefined ? state.terminalsByAddress.get(address) : undefined;
       return terminal !== undefined
-        ? resolveAgentDisplayParts(terminal, state.options.homeDir, projectName)
+        ? resolveAgentDisplayParts(
+            state.lineage.withShownProjectName(terminal, project), state.options.homeDir, project.name,
+          )
         : null;
     },
     publishedByAgentId: state.publishedByAgentId,
@@ -140,7 +142,11 @@ function applyPreparedOnBoard(state: BoardRuntimeState, prepared: PreparedTermin
     nowDate: state.now(),
     crashedAgentRetentionHours: state.options.crashedAgentRetentionHours,
     ...(state.options.homeDir !== undefined ? { homeDir: state.options.homeDir } : {}),
-    projectAgent: projectAgentTerminal,
+    projectAgent: (input) =>
+      projectAgentTerminal({
+        ...input,
+        terminal: state.lineage.withShownProjectName(input.terminal, input.project),
+      }),
     removeAgent: (id, del) => {
       removeAgentFromBoard(state, id, del, false);
     },

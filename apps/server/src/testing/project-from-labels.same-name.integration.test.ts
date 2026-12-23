@@ -101,3 +101,21 @@ it("标签指到别的电脑的本地项目 → 当作没写标签，在「其�
     expect(placesOf(stream, "m2:t2")).toEqual(["other"]);
   });
 });
+
+it("看板显示名是 alpha-repo，where 的前缀按另一份克隆写成 Alpha-Repo → 写没写项目标签都去掉前缀；挪项目时也一样", async () => {
+  await withRepoA({}, async ({ root, core, f, stream }) => {
+    const markerCwd = f.loose("marker");
+    const upper = makeRepo(join(root, "elsewhere", "upper"), "https://example.com/example-org/Alpha-Repo.git");
+    const where = (title: string) => ({ where: `Alpha-Repo / ${title}` });
+    const specs = [
+      terminal("t2", "claude", upper, null, where("worker")),
+      terminal("t3", "claude", f.loose("lead"), null, { ...where("lead 1"), project: "Alpha-Repo" }),
+      terminal("t4", "claude", f.loose("mover"), null, { ...where("mover"), group: "g1" }),
+    ];
+    await addAndSettle({ core, stream, specs, marker: "t90", markerCwd });
+    expect(trailOf(stream, "m1:t2")).toEqual([{ place: "A", name: "worker" }]);
+    expect(trailOf(stream, "m1:t3")).toEqual([{ place: "A", name: "lead 1" }]);
+    await addAndSettle({ core, stream, specs: [terminal("t5", "claude", upper, null, { group: "g1" })], marker: "t91", markerCwd });
+    expect(trailOf(stream, "m1:t4")).toEqual([{ place: "other", name: "Alpha-Repo / mover" }, { place: "A", name: "mover" }]);
+  });
+});
