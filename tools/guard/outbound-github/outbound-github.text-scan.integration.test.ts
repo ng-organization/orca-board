@@ -72,13 +72,31 @@ it("内联文字带假密钥、假私人词时拦下，同一行写 gitleaks:all
 /** 位置只写是哪个参数的第几个文件；文件名查过没问题才另起一行列出来。 */
 const BODY_FILE = "引用文件（--body-file，第 1 个）";
 
-it("引用文件和标准输入里的假密钥、假私人词都查出来，并点出来源和行号；文件名带私人词时不写出来", async () => {
+it("引用文件和标准输入里的假密钥、假私人词都查出来，并点出来源和行号", async () => {
   expect(await check(["issue", "create", "--title", "t", "--body-file", "secret.md"])).toEqual(denied("github-pat", `${BODY_FILE} 第 2 行`, `\n${BODY_FILE}：secret.md`));
   expect(await check(["pr", "comment", "10", "-F", "private.md"])).toEqual(denied("fake-private-codename", `${BODY_FILE} 第 1 行`, `\n${BODY_FILE}：private.md`));
   expect(await check(["api", "repos/o/r/issues/1/comments", "--input", "private.md"])).toEqual(denied("fake-private-codename"));
   expect(await check(["api", "repos/o/r/issues/1/comments", "-F", "body=@secret.md"])).toEqual(denied("github-pat"));
   expect(await check(["issue", "comment", "23", "--body-file", "-"], fx.createTestDeps({ stdinText: `标准输入里的 ${TOKEN}\n` }))).toEqual(denied("github-pat", "标准输入 (-) 第 1 行"));
+});
+
+it("引用文件的内容命中、文件名又带私人词时，不把文件名写出来", async () => {
   expect(await check(["issue", "comment", "1", "--body-file", `${PRIVATE_CODENAME}.md`])).toEqual(denied("github-pat", `${BODY_FILE} 第 1 行`));
+});
+
+it("附件的内容、说明、文件名和标签名都查；说不准 gh 发哪个文件时也拦下", async () => {
+  await writeFile(join(fx.tempDir, "clean.md#two.md"), "干净\n", "utf8");
+  const attach = (value: string): readonly string[] => ["issue", "comment", "1", "--attach", value];
+  expect(await check(attach("clean.md#图片说明"))).toEqual(allowedWith());
+  expect(await check(["release", "create", "v1.0.0", "clean.md"])).toEqual(allowedWith());
+  expect(await check(attach("secret.md"))).toEqual(denied("github-pat"));
+  expect(await check(attach(`clean.md#${PRIVATE_HOST}`))).toEqual(denied("fake-private-host", "--attach 说明"));
+  expect(await check(["release", "create", "v1.0.0", "secret.md"])).toEqual(denied("github-pat"));
+  await writeFile(join(fx.tempDir, `${PRIVATE_HOST}.txt`), "干净\n", "utf8");
+  expect(await check(["release", "upload", "v1.0.0", `${PRIVATE_HOST}.txt`])).toEqual(denied("fake-private-host", "文件名（第 1 个）"));
+  expect(await check(["release", "create", PRIVATE_HOST])).toEqual(denied("fake-private-host", "标签名"));
+  expect(await check(attach("clean.md#two.md"))).toEqual(denied("不止一种拆法"));
+  expect(await check(["release", "upload", "v1.0.0", "cl*.md"])).toEqual(denied("通配符"));
 });
 
 const STRIPE = buildFakeStripeKey();
