@@ -1,11 +1,14 @@
 import { basename } from "node:path";
 import {
   MAX_AGENT_NAME_LENGTH,
+  type AgentProvider,
   type AgentStatus,
+  type AgentSummary,
   type WaitingKind,
 } from "@orca-board/contract";
 import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { scrubHomePaths } from "../adapters/path-scrubber.ts";
+import { isBuiltInStatusText, isTitleCurrent } from "./agent-activity-text.ts";
 import {
   HERDR_PURPOSE_LABEL,
   HERDR_WHERE_LABEL,
@@ -130,7 +133,8 @@ function normalizeOptionalText(raw: string | undefined): string | null {
 }
 
 /**
- * Extracts in-memory activity description from OSC 7501 status or terminal title.
+ * What the terminal reports in its own words: OSC 7501 status, else the terminal title. Any change
+ * in it is a sign of life; the board shows `describeAgentActivity` instead.
  * Must remain strictly in memory (never written to SQLite or logs per ADR 0013).
  */
 export function extractAgentActivity(terminal: HerdrTerminal): string | null {
@@ -141,11 +145,34 @@ export function extractAgentActivity(terminal: HerdrTerminal): string | null {
   if (fromMsg !== null) {
     return fromMsg;
   }
-  const fromStatusTitle = normalizeOptionalText(terminal.status?.title);
-  if (fromStatusTitle !== null) {
-    return fromStatusTitle;
+  return extractAgentTitle(terminal);
+}
+
+function extractAgentTitle(terminal: HerdrTerminal): string | null {
+  return normalizeOptionalText(terminal.status?.title) ?? normalizeOptionalText(terminal.title);
+}
+
+/**
+ * The line under an agent's name. Text the program reports is shown as is, except its built-in
+ * status lines; while waiting or failed those stay too, because they may hold the reason.
+ * Without such text the title is shown, but only while it is about the current round.
+ * `published` is what the board shows for this agent so far. Strictly in memory, like `extractAgentActivity`.
+ */
+export function describeAgentActivity(
+  terminal: HerdrTerminal,
+  provider: AgentProvider,
+  published: AgentSummary | undefined,
+): string | null {
+  if (terminal.state === "finished") {
+    return null;
   }
-  return normalizeOptionalText(terminal.title);
+  const state = terminal.status?.state;
+  const msg = normalizeOptionalText(terminal.status?.msg);
+  const needsOwner = state === "blocked" || state === "error";
+  if (msg !== null && (needsOwner || !isBuiltInStatusText(provider, msg))) {
+    return msg;
+  }
+  return isTitleCurrent(published, terminal) ? extractAgentTitle(terminal) : null;
 }
 
 export interface AgentDisplayParts {
