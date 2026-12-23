@@ -36,7 +36,7 @@ export interface RequestContext {
   readonly readRawJsonBody?: () => Promise<unknown>;
 }
 
-interface ResolvedAuthContext {
+export interface ResolvedAuthContext {
   readonly identity: Identity | null;
   readonly auth: AuthenticatedCredential | null;
   readonly procedurePath: string;
