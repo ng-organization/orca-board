@@ -1,5 +1,5 @@
 import {
-  LIAISON_ROLE_ID, WORK_GROUPS_INDEX_DOC_NAME, WorkGroupIndexDocSchema, WorkGroupRosterDocSchema, workGroupRosterDocName,
+  LIAISON_ROLE_ID, RemoteRepoProjectIdSchema, WORK_GROUPS_INDEX_DOC_NAME, WorkGroupIndexDocSchema, WorkGroupRosterDocSchema, workGroupRosterDocName,
   type AgentSummary, type PendingQuestion, type ProjectGroup, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { parseGithubRemote } from "../adapters/github-cli-rules.ts";
@@ -51,8 +51,12 @@ class SourceLoader {
     const groupQueues: WorkOverviewInput["groupQueues"] = rosters.ok
       ? {
         ...rosters,
-        value: rosters.value.map(({ projectId, issueNumber, issueQueue }) =>
-          ({ projectId, currentIssue: issueNumber, queuedIssues: issueQueue.filter((issue) => issue !== issueNumber) })),
+        value: rosters.value.map(({ projectId, issueNumber, issueQueue, completedIssues }) => ({
+          projectId,
+          // With the queue empty, the roster keeps naming the last issue after it was completed.
+          currentIssue: completedIssues.includes(issueNumber) && !issueQueue.includes(issueNumber) ? null : issueNumber,
+          queuedIssues: issueQueue.filter((issue) => issue !== issueNumber),
+        })),
       }
       : rosters;
     const [waitingAgents, github] = await Promise.all([
@@ -213,7 +217,13 @@ class SourceLoader {
 
   private async lookupRemote(projectId: ProjectId): Promise<{ readonly found: true; readonly value: string | null } | { readonly found: false }> {
     try {
-      return { found: true, value: await this.deps.projectResolver.lookupRemoteRepo(projectId) };
+      const value = await this.deps.projectResolver.lookupRemoteRepo(projectId);
+      // The id says that there is a repository, so this only means that its address is not known right now.
+      if (value === null && RemoteRepoProjectIdSchema.safeParse(projectId).success) {
+        this.deps.logger.warn("work_overview_github_failed", { projectId, reason: "failed" });
+        return { found: false };
+      }
+      return { found: true, value };
     } catch (err: unknown) {
       this.logFailure("repository", err, { projectId });
       return { found: false };
@@ -241,11 +251,11 @@ function collectMentions({ openIssues, groupQueues, mergedEntries }: JournalSour
   ];
 }
 
-/** The sentence shown on the board's card for what the agent is waiting for now. */
+/** The sentence shown on the board's card for what the agent is waiting for now; the card takes the oldest, which comes first. */
 function findQuestion(questions: readonly PendingQuestion[], agentId: string, waitingKind: "answer" | "approval" | "login"): string | null {
   const kind = waitingKind === "answer" ? "ask_user" : waitingKind;
-  const latest = questions.findLast((question) => question.agentId === agentId && question.kind === kind);
-  const text = latest?.askUser?.items[0]?.question ?? latest?.approval?.summary ?? latest?.login?.reason ?? "";
+  const oldest = questions.find((question) => question.agentId === agentId && question.kind === kind);
+  const text = oldest?.askUser?.items[0]?.question ?? oldest?.approval?.summary ?? oldest?.login?.reason ?? "";
   return text.trim().length === 0 ? null : text;
 }
 
