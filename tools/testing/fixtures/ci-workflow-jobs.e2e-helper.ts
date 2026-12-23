@@ -2,7 +2,7 @@
 // 记下哪些步骤会跑、跑时调了哪些 pnpm / node 命令；以及按给定的上游结果真跑汇总 job，看它判红还是判绿。
 // 约定：只认直接写在 ci.yml job steps 里的 run 步骤（不展开本地 composite action、可复用工作流）；
 //   steps.<id>.outputs 只模拟 tools/check-pr-guard.ts evaluate-local 写出的 mode / is_bug / base_sha /
-//   merge_base_sha / head_sha，以及 tools/workflows/decide-test-scope.ts 写出的 scope（由测试指定，不指定就没有这个输出）；
+//   merge_base_sha / head_sha，以及 tools/testing/runner-isolation/decide-test-scope.ts 写出的 scope（由测试指定，不指定就没有这个输出）；
 //   汇总 job 里则用步骤真写进 $GITHUB_OUTPUT 的值。
 // 状态函数照 GitHub 的规则：job 级 success() 要全部上游（含上游的上游）都是 success，有一个被跳过就为假；
 //   failure() 是上游有失败；cancelled() 只指整遍运行被取消，单个上游任务的结果是 cancelled 不算。
@@ -73,7 +73,7 @@ interface SimulationOptions {
 
 const EXEC_RE = /\b(?:pnpm|node|npx|vitest)\b/u;
 const GUARD_EVALUATE_RE = /tools\/check-pr-guard\.ts\b[\s\S]*\bevaluate-local\b/u;
-const DECIDE_SCOPE_RE = /tools\/workflows\/decide-test-scope\.ts\b/u;
+const DECIDE_SCOPE_RE = /tools\/testing\/runner-isolation\/decide-test-scope\.ts\b/u;
 
 const RecordSchema = z.record(z.string(), z.unknown());
 

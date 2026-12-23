@@ -70,6 +70,13 @@ describe("#1410 check 对是不是草稿的显式校验", () => {
   });
 });
 
+describe("#1654 check 读的草稿标记取值", () => {
+  it("IS_DRAFT 取的正好是事件里的 draft：换成带缺省值的写法，读不到时就会被当成正式 PR", () => {
+    const values = (ci.jobs[CHECK_ID]?.steps ?? []).flatMap((step) => (step.env !== undefined && "IS_DRAFT" in step.env ? [step.env["IS_DRAFT"]] : []));
+    expect(values).toEqual(["${{ github.event.pull_request.draft }}"]);
+  });
+});
+
 describe("#1107 运行被取消时不再起测试 job", () => {
   it("test-unit / test-integration / test-e2e 在四种触发下，运行被取消（cancelled()）时 job 级 if 判假；未取消且 PR 守卫结果符合时，照表该跑的判真、该跳过的判假", () => {
     const problems: string[] = [];

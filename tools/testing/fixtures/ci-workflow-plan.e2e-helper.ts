@@ -11,6 +11,9 @@ const JOBS_THAT_RUN: Readonly<Record<ScenarioName, readonly string[]>> = {
   "pr-draft": ["pr-guard", "static", "test-unit", "test-integration"],
   "pr-ready": ["pr-guard", "static", "test-unit", "test-integration", "test-e2e", "bug-regression"],
   "merge-group": ["static", "test-unit", "test-integration", "test-e2e"],
+  "pr-other-base": ["pr-guard", "static", "test-unit", "test-integration", "test-e2e", "bug-regression"],
+  "pr-base-case": ["pr-guard", "static", "test-unit", "test-integration", "test-e2e", "bug-regression"],
+  "pr-head-moved": ["pr-guard", "static", "test-unit", "test-integration", "test-e2e", "bug-regression"],
 };
 
 /** 草稿的 check 不看上游结果，一律判红：没跑过浏览器测试，不能留下绿的或跳过的必过检查。 */

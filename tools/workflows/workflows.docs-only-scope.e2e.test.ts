@@ -1,6 +1,6 @@
 // #1256 第 3 件：只改文档的 PR 和合并队列，测试任务只跑会读真实文档的那组；认不出是不是纯文档，按不是算，跑全套。
 // 前半读真仓库的 .github/workflows/ci.yml 按行为核，后半在临时 git 仓库里真跑判范围的脚本。约定：
-//   - 判范围：node tools/workflows/decide-test-scope.ts --base <提交> --head <提交>，在当前工作目录的 git 仓库里比，
+//   - 判范围：node tools/testing/runner-isolation/decide-test-scope.ts --base <提交> --head <提交>，在当前工作目录的 git 仓库里比，
 //     往 $GITHUB_OUTPUT 追加一行 scope=docs 或 scope=full，退出码 0。只用 Node 自带模块和仓库里的相对引用，不装依赖就能跑。
 //     算得清楚、有改动、而且全是真实文档才写 docs；参数缺了或为空写 full，同时把原因打到 stderr。
 //   - test-unit、test-integration、test-e2e 里都有 id: scope 的一步跑它，放在装依赖之前。
@@ -20,7 +20,7 @@ import { callsOf, flagValue, hasToken, label, looseningFlags, vitestRunsOf } fro
 import { DOC_TESTS_ONLY_JOBS } from "../testing/fixtures/ci-workflow-plan.e2e-helper.ts";
 import { runRealGit, spawnCommand } from "../testing/fixtures/guard-runner.ts";
 
-const DECIDE_SCRIPT = "tools/workflows/decide-test-scope.ts";
+const DECIDE_SCRIPT = "tools/testing/runner-isolation/decide-test-scope.ts";
 const LIST_SCRIPT = "tools/testing/runner-isolation/doc-reading-tests.ts";
 const DOC_TESTS: Readonly<Record<string, readonly string[]>> = {
   unit: ["packages/sample/src/reads-docs.test.ts", "tools/sample/reads-docs.test.ts"],
