@@ -113,6 +113,8 @@ function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
       additionalDirectories: [input.roleDirPath],
     },
     ...(input.claudeHooks !== undefined ? { hooks: input.claudeHooks } : {}),
+    // Roles sit idle waiting for checks and reviews; compacting early there loses decisions already made.
+    idleCompaction: false,
   };
   const cliArgs: string[] = [
     "--agents",
