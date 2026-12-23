@@ -28,7 +28,7 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import { pruneDesktopRegistry, resolveDesktopRegistryWorktrees, type DesktopRegistryPath, type DesktopRegistryWorktree } from "./work-group-desktop-registry.ts";
-import { cleanupDisbandedRosterAssets } from "./work-group-disband-cleanup.ts";
+import { cleanupDisbandedRosterAssets, removeDisbandedWorktree } from "./work-group-disband-cleanup.ts";
 import { DocBackendUnavailableError, casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { parseRoleLabelOrDefault } from "./work-group-inbox.ts";
 import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
@@ -39,7 +39,6 @@ import {
   sameTerminalRef,
   type MachineLookupContext,
 } from "./work-group-terminal-address.ts";
-import { cleanupWorkGroupWorktree } from "./work-group-worktree.ts";
 
 const GROUP_SUFFIX_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
 const GROUP_SUFFIX_LENGTH = 6;
@@ -219,25 +218,29 @@ export async function stopMemberTerminal(dispatch: Pick<HerdrDispatchPort, "kill
   }
 }
 
+/** 目录确实不在了的才去桌面工人注册表里剔；其余状态都是留下了，条目不许动。 */
+const GONE_STATUSES: ReadonlySet<WorkGroupDisbandWorktreeItem["status"]> = new Set(["removed", "already_absent"]);
+
 async function cleanupRegisteredWorktrees(
   ctx: RosterOpContext,
+  groupId: WorkGroupDocGroupId,
   worktrees: readonly WorkGroupWorktreeRecord[],
   machineCtx: MachineLookupContext,
   force: boolean,
 ): Promise<WorkGroupDisbandWorktreeItem[]> {
-  const registered = worktrees.flatMap(({ machineCode, repoPath, worktreePath }) => {
+  const registered = worktrees.flatMap(({ machineCode, repoPath, worktreePath, branch }) => {
     if (repoPath === undefined || worktreePath === undefined) return [];
     const machine = machineCode === LOCAL_MACHINE_CODE ? LOCAL_MACHINE_CODE : (machineCtx.byCode.get(machineCode)?.hcMachineName ?? machineCode);
-    return [{ machineCode, machine, repoPath, worktreePath }];
+    return [{ machineCode, machine, repoPath, worktreePath, branch }];
   });
   const registryDeps = { client: ctx.herdrClient, logger: ctx.logger, registryPath: ctx.desktopRegistryPath };
   const cleaned: (DesktopRegistryWorktree & WorkGroupDisbandWorktreeItem)[] = [];
   for (const wt of await resolveDesktopRegistryWorktrees(registryDeps, registered)) {
-    const { status } = await cleanupWorkGroupWorktree({ client: ctx.herdrClient, dispatch: ctx.herdrDispatch }, { machine: wt.machine, repoPath: wt.repoPath, worktreePath: wt.worktreePath, force });
-    cleaned.push({ ...wt, status });
+    const outcome = await removeDisbandedWorktree(ctx, { groupId, machine: wt.machine, repoPath: wt.repoPath, worktreePath: wt.worktreePath, branch: wt.branch, force });
+    cleaned.push({ ...wt, ...outcome });
   }
-  await pruneDesktopRegistry(registryDeps, cleaned.filter((wt) => wt.status !== "dirty_preserved"));
-  return cleaned.map(({ machineCode, worktreePath, status }) => ({ machineCode, worktreePath, status }));
+  await pruneDesktopRegistry(registryDeps, cleaned.filter((wt) => GONE_STATUSES.has(wt.status)));
+  return cleaned.map(({ machineCode, worktreePath, status, detail }) => ({ machineCode, worktreePath, status, ...(detail !== undefined ? { detail } : {}) }));
 }
 
 export async function clearMemberStagedDirInRoster(params: {
@@ -296,8 +299,8 @@ export async function disbandWorkGroupInDocs(
   }
   const memberRefs = merged.members.flatMap((m) => [m.terminalId, m.address]);
   await input.onCleanupGroup?.(memberRefs, machineCtx, rosterDoc.value.members);
-  const worktrees = await cleanupRegisteredWorktrees(ctx, rosterDoc.value.worktrees, machineCtx, input.force === true);
-  await cleanupDisbandedRosterAssets({ herdrClient: ctx.herdrClient, logger: ctx.logger }, rosterDoc.value, machineCtx);
+  const worktrees = await cleanupRegisteredWorktrees(ctx, input.groupId, rosterDoc.value.worktrees, machineCtx, input.force === true);
+  const scratchDirs = await cleanupDisbandedRosterAssets(ctx, rosterDoc.value, machineCtx, { force: input.force === true });
   const releasedHolders = await releaseGroupHoldersInDoc({ herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch }, memberRefs, machineCtx);
   await casUpdateDoc({
     herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,
@@ -311,5 +314,5 @@ export async function disbandWorkGroupInDocs(
   });
   await updateIndexDoc(ctx, input.groupId, "remove");
   notifyInboxChanged(ctx.herdrClient, { projectId: rosterDoc.value.projectId, groupId: input.groupId });
-  return { groupId: input.groupId, disbanded: true, stoppedMembers, releasedHolders: [...releasedHolders], worktrees };
+  return { groupId: input.groupId, disbanded: true, stoppedMembers, releasedHolders: [...releasedHolders], worktrees, scratchDirs };
 }
