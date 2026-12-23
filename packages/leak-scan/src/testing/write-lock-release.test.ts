@@ -32,6 +32,9 @@ vi.mock("node:fs", async (importOriginal) => {
   return { ...actual, chmodSync, renameSync };
 });
 
+/** 条目多到这个数，提交时推迟的索引才会在提交后单独重建。 */
+const BLOOM_REBUILD_POSTINGS = 21_000;
+
 let cacheDir: string;
 let isWriteTxOpen: () => boolean = () => false;
 let staleSteps: string[] = [];
@@ -70,7 +73,7 @@ afterEach(() => {
 });
 
 /** 建库并写入一份有很多条目的文件，再删掉它（还没提交）：提交后就有空间要整理。 */
-function storeWithPendingDelete(): QuoteCacheStore {
+function storeWithPendingDelete(postings: number): QuoteCacheStore {
   const store = QuoteCacheStore.open(cacheDir, { busyTimeoutMs: 20 });
   const hash = Buffer.alloc(32, 1);
   const fileId = store.upsertFile({
@@ -78,31 +81,36 @@ function storeWithPendingDelete(): QuoteCacheStore {
     format: 1, dev: 1n, ino: 1n, size: 1, mtimeNs: 1n, offset: 0, headLen: 0,
   });
   const docId = store.createDoc(fileId);
-  for (let i = 0; i < 5_000; i += 1) store.insertPosting(BigInt(i) * 7_919n, PASS_BOTH, docId, i);
+  for (let i = 0; i < postings; i += 1) store.insertPosting(BigInt(i) * 7_919n, PASS_BOTH, docId, i);
   store.commitWrite({ deferBloomResize: true });
   store.ensureBloomUpToDateOffLock();
   store.deleteFilesPostingsBatch([fileId]);
   return store;
 }
 
-function freelistCount(): unknown {
+/** 另开一条连接查一个值（看到的是已提交的内容）。 */
+function queryValue(sql: string): unknown {
   const db = new DatabaseSync(join(cacheDir, CACHE_DB_FILENAME));
   try {
-    return db.prepare("PRAGMA freelist_count").get()?.["freelist_count"];
+    return Object.values(db.prepare(sql).get() ?? {})[0];
   } finally {
     db.close();
   }
 }
 
 it("原话库建库、写入、重建索引、整理空间：写锁放掉以后不再挂着「已占锁」登记", () => {
-  const store = storeWithPendingDelete();
+  const store = storeWithPendingDelete(BLOOM_REBUILD_POSTINGS);
+  const rebuiltIndexes = queryValue("SELECT count(*) FROM meta WHERE key = 'bloom'");
   store.commitWrite();
   store.close();
-  expect({ staleSteps, held: heldRecordCount(), freelist: freelistCount() }).toEqual({ staleSteps: [], held: 0, freelist: 0 });
+  const freelist = queryValue("PRAGMA freelist_count");
+  expect({ rebuiltIndexes, staleSteps, held: heldRecordCount(), freelist }).toEqual({
+    rebuiltIndexes: 1, staleSteps: [], held: 0, freelist: 0,
+  });
 });
 
 it("提交后外部连接抢先占住写锁：整理空间安静跳过，不报错，也不留登记", () => {
-  const store = storeWithPendingDelete();
+  const store = storeWithPendingDelete(5_000);
   const foreign = new DatabaseSync(join(cacheDir, CACHE_DB_FILENAME));
   let committed = false;
   let heldWhileForeignLocks: number | null = null;
