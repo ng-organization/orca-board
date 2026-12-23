@@ -1,5 +1,5 @@
 import {
-  CONVERSATION_DEFAULT_PAGE_LIMIT, type AgentId, type ConversationBlock, type ConversationEvent,
+  CONVERSATION_DEFAULT_PAGE_LIMIT, type AgentId, type ConversationBlock, type ConversationEmptyReason, type ConversationEvent,
   type ConversationFallbackReason, type ConversationSessionId, type ConversationTelemetry,
   type GetConversationInput, type GetConversationOutput, type GetConversationOutputOutput, type Identity,
   type ListConversationSessionsOutput, type MachineCode, type OutputRefId, type QueuedConversationMessage,
@@ -55,11 +55,12 @@ export function toStoredSessionsSummary(sessions: readonly StoredConversationSes
 
 export function buildEmptyConversationOutput(params: {
   readonly agentId: AgentId; readonly serverTime: string; readonly conversationSeq: number; readonly hasPreviousSessions: boolean;
-  readonly telemetry?: ConversationTelemetry;
+  readonly emptyReason?: ConversationEmptyReason; readonly telemetry?: ConversationTelemetry;
 }): GetConversationOutput {
   return {
     mode: "empty", agentId: params.agentId, serverTime: params.serverTime, conversationSeq: params.conversationSeq,
     hasPreviousSessions: params.hasPreviousSessions, sessionId: null, isCurrentSession: true, blocks: [], olderCursor: null, hasMoreOlder: false,
+    ...(params.emptyReason !== undefined ? { emptyReason: params.emptyReason } : {}),
     ...(params.telemetry !== undefined ? { telemetry: params.telemetry } : {}),
   };
 }

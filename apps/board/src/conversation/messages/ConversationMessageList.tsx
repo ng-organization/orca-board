@@ -1,4 +1,10 @@
-import type { AgentId, AgentSummary, ConversationSessionId, OutboundMessageId } from "@orca-board/contract";
+import type {
+  AgentId,
+  AgentSummary,
+  ConversationEmptyReason,
+  ConversationSessionId,
+  OutboundMessageId,
+} from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { Fragment, useMemo, useRef, type ReactElement } from "react";
 import { ApprovalDecisionRecordRow } from "../../questions/ApprovalDecisionRecordRow.tsx";
@@ -40,7 +46,11 @@ export interface ConversationMessageListProps {
 
 const EMPTY_DECISION_RECORDS: readonly ApprovalDecisionRecord[] = [];
 
-function ConversationEmptyState(props: { readonly locale: Locale }): ReactElement {
+function ConversationEmptyState(props: {
+  readonly locale: Locale;
+  readonly emptyReason: ConversationEmptyReason | null;
+}): ReactElement {
+  const isNotFound = props.emptyReason === "session_not_found";
   return (
     <div
       data-testid="conversation-empty"
@@ -55,10 +65,10 @@ function ConversationEmptyState(props: { readonly locale: Locale }): ReactElemen
         </svg>
       </span>
       <h3 className="m-0 text-project leading-tight font-semibold text-text-primary">
-        {t(props.locale, "conversation.empty_title")}
+        {t(props.locale, isNotFound ? "conversation.empty_not_found_title" : "conversation.empty_title")}
       </h3>
       <p className="m-0 text-caption leading-body text-text-muted">
-        {t(props.locale, "conversation.empty_body")}
+        {t(props.locale, isNotFound ? "conversation.empty_not_found_body" : "conversation.empty_body")}
       </p>
     </div>
   );
@@ -172,7 +182,7 @@ function ConversationMessageContent(
     );
   }
   if (snapshot.mode === "empty" && queuedItems.length === 0 && decisionRecords.length === 0) {
-    return <ConversationEmptyState locale={locale} />;
+    return <ConversationEmptyState locale={locale} emptyReason={snapshot.emptyReason} />;
   }
   return (
     <div data-testid="conversation-blocks" className="mx-auto flex w-full max-w-(--size-desktop-content-max) flex-col gap-3">

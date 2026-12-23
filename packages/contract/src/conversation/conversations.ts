@@ -56,17 +56,9 @@ export function canIdentityReadAgentConversation(
   return callerAgentId !== undefined && callerAgentId === targetAgentId;
 }
 
-export const CONVERSATION_FALLBACK_REASONS = [
-  "unreadable_format",
-  "unsupported_provider",
-  "file_unavailable",
-] as const;
-export const ConversationFallbackReasonSchema = z.enum(
-  CONVERSATION_FALLBACK_REASONS,
-);
-export type ConversationFallbackReason = z.infer<
-  typeof ConversationFallbackReasonSchema
->;
+export const CONVERSATION_FALLBACK_REASONS = ["unreadable_format", "unsupported_provider", "file_unavailable"] as const;
+export const ConversationFallbackReasonSchema = z.enum(CONVERSATION_FALLBACK_REASONS);
+export type ConversationFallbackReason = z.infer<typeof ConversationFallbackReasonSchema>;
 
 export const GetConversationInputSchema = z.strictObject({
   agentId: AgentIdSchema,
@@ -84,6 +76,17 @@ const ConversationOutputBaseFields = {
   telemetry: ConversationTelemetrySchema.optional(),
 } as const;
 
+export const CONVERSATION_EMPTY_REASONS = ["no_messages", "session_not_found"] as const;
+export const ConversationEmptyReasonSchema = z.enum(CONVERSATION_EMPTY_REASONS);
+export type ConversationEmptyReason = z.infer<typeof ConversationEmptyReasonSchema>;
+
+export const SESSION_LOCATE_MISS_REASONS = [
+  "registration_in_other_dir", "registration_corrupt", "proc_start_mismatch", "missing_pid",
+  "remote_script_failed", "remote_exec_timeout", "remote_lsof_failed", "transcript_missing",
+] as const;
+export const SessionLocateMissReasonSchema = z.enum(SESSION_LOCATE_MISS_REASONS);
+export type SessionLocateMissReason = z.infer<typeof SessionLocateMissReasonSchema>;
+
 const EmptyConversationOutputSchema = z.strictObject({
   ...ConversationOutputBaseFields,
   mode: z.literal("empty"),
@@ -92,6 +95,7 @@ const EmptyConversationOutputSchema = z.strictObject({
   blocks: z.array(ConversationBlockSchema).max(0),
   olderCursor: z.null(),
   hasMoreOlder: z.literal(false),
+  emptyReason: ConversationEmptyReasonSchema.optional(),
 });
 
 function checkCursorConsistency(
@@ -190,12 +194,8 @@ export const GetConversationOutputSchema = z.discriminatedUnion("mode", [
 ]);
 export type GetConversationOutput = z.infer<typeof GetConversationOutputSchema>;
 
-export const ListConversationSessionsInputSchema = z.strictObject({
-  agentId: AgentIdSchema,
-});
-export type ListConversationSessionsInput = z.infer<
-  typeof ListConversationSessionsInputSchema
->;
+export const ListConversationSessionsInputSchema = z.strictObject({ agentId: AgentIdSchema });
+export type ListConversationSessionsInput = z.infer<typeof ListConversationSessionsInputSchema>;
 
 export const ConversationSessionSummarySchema = z
   .strictObject({
@@ -208,16 +208,10 @@ export const ConversationSessionSummarySchema = z
   })
   .superRefine((session, ctx) => {
     if (Date.parse(session.lastActivityAt) < Date.parse(session.startedAt)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["lastActivityAt"],
-        message: "lastActivityAt must not be earlier than startedAt",
-      });
+      ctx.addIssue({ code: "custom", path: ["lastActivityAt"], message: "lastActivityAt must not be earlier than startedAt" });
     }
   });
-export type ConversationSessionSummary = z.infer<
-  typeof ConversationSessionSummarySchema
->;
+export type ConversationSessionSummary = z.infer<typeof ConversationSessionSummarySchema>;
 
 export const ListConversationSessionsOutputSchema = z
   .strictObject({

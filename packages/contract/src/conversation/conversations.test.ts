@@ -16,6 +16,8 @@ import {
   ListConversationSessionsOutputSchema,
   OutboundMessageIdSchema,
   OutputRefIdSchema,
+  SESSION_LOCATE_MISS_REASONS,
+  SessionLocateMissReasonSchema,
   type ConversationBlock,
 } from "../index.ts";
 
@@ -232,6 +234,27 @@ describe("conversations.get positive and negative schemas", () => {
       expect(GetConversationOutputSchema.safeParse(bad).success).toBe(false);
     }
   });
+});
+
+it("validates optional emptyReason values and shared 6-category SessionLocateMissReasonSchema", () => {
+  expect(
+    GetConversationOutputSchema.safeParse({
+      mode: "empty", agentId: "m1:t1", serverTime: TS1, conversationSeq: 0,
+      sessionId: null, isCurrentSession: true, hasPreviousSessions: false,
+      blocks: [], olderCursor: null, hasMoreOlder: false, emptyReason: "session_not_found",
+    }).success,
+  ).toBe(true);
+  expect(
+    GetConversationOutputSchema.safeParse({
+      mode: "empty", agentId: "m1:t1", serverTime: TS1, conversationSeq: 0,
+      sessionId: null, isCurrentSession: true, hasPreviousSessions: false,
+      blocks: [], olderCursor: null, hasMoreOlder: false, emptyReason: "invalid_reason",
+    }).success,
+  ).toBe(false);
+  for (const reason of SESSION_LOCATE_MISS_REASONS) {
+    expect(SessionLocateMissReasonSchema.safeParse(reason).success).toBe(true);
+  }
+  expect(SessionLocateMissReasonSchema.safeParse("/Users/alice/.claude").success).toBe(false);
 });
 
 describe("conversations.listSessions and getOutput schemas", () => {

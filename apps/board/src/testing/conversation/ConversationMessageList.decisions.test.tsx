@@ -133,3 +133,27 @@ it("filters out decision records from other sessions and preserves empty state o
   expect(screen.getByTestId("block-assistant-b-new-1")).toBeTruthy();
   expect(screen.queryByTestId("approval-decision-q:stale1111111")).toBeNull();
 });
+
+it("renders distinct empty copy when emptyReason is session_not_found vs default no_messages", () => {
+  const store = createConversationStore();
+  store.applyInitialPage(GetConversationOutputSchema.parse({
+    agentId: "m1:t1", serverTime: "2026-12-16T08:10:00.000Z", conversationSeq: 1, hasPreviousSessions: false,
+    mode: "empty", emptyReason: "session_not_found", sessionId: null, isCurrentSession: true,
+    blocks: [], olderCursor: null, hasMoreOlder: false,
+  }));
+  const view = renderMessageList(store.getSnapshot(), []);
+  const notFoundText = screen.getByTestId("conversation-empty").textContent;
+  expect(notFoundText).toContain("找不到这段对话的记录");
+  expect(notFoundText).not.toContain("刚启动还没说过话");
+
+  store.applyInitialPage(GetConversationOutputSchema.parse({
+    agentId: "m1:t1", serverTime: "2026-12-16T08:10:01.000Z", conversationSeq: 2, hasPreviousSessions: false,
+    mode: "empty", emptyReason: "no_messages", sessionId: null, isCurrentSession: true,
+    blocks: [], olderCursor: null, hasMoreOlder: false,
+  }));
+  view.unmount();
+  renderMessageList(store.getSnapshot(), []);
+  const freshText = screen.getByTestId("conversation-empty").textContent;
+  expect(freshText).toContain("还没有对话内容");
+  expect(freshText).toContain("刚启动还没说过话");
+});

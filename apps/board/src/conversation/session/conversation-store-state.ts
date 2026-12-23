@@ -1,9 +1,10 @@
 import {
   normalizeConversationCompareText, stripEdgeImagePlaceholders, stripTrailingPathLines,
   type ConversationBlock, type ConversationBlockId, type ConversationCursor, type ConversationDeliveryUpdatedEvent,
-  type ConversationFallbackReason, type ConversationSessionId, type ConversationTelemetry, type GetConversationOutput,
-  type MessageDeliveryState, type MessageDeliveryTracking, type MessageDeliveryUnverifiedReason,
-  type OutboundMessageId, type OwnerMessageBlock, type QueuedConversationMessage, type TerminalId,
+  type ConversationEmptyReason, type ConversationFallbackReason, type ConversationSessionId,
+  type ConversationTelemetry, type GetConversationOutput, type MessageDeliveryState, type MessageDeliveryTracking,
+  type MessageDeliveryUnverifiedReason, type OutboundMessageId, type OwnerMessageBlock,
+  type QueuedConversationMessage, type TerminalId,
 } from "@orca-board/contract";
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 
@@ -39,6 +40,7 @@ export type ConversationViewMode = "loading" | "empty" | "conversation" | "termi
 
 export interface ConversationStoreSnapshot {
   readonly mode: ConversationViewMode;
+  readonly emptyReason: ConversationEmptyReason | null;
   readonly sessionId: ConversationSessionId | null;
   readonly isCurrentSession: boolean;
   readonly hasPreviousSessions: boolean;

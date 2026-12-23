@@ -1,4 +1,4 @@
-import { LOCAL_MACHINE_CODE, type AgentId, type ConversationSessionId } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, type AgentId, type ConversationEmptyReason, type ConversationSessionId } from "@orca-board/contract";
 import type { LocatedSession, SessionLocateResult } from "../adapters/conversation-types.ts";
 import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -23,7 +23,7 @@ export type TargetSessionForGetResult =
       readonly sessionId: ConversationSessionId | null;
       readonly isCurrent: boolean;
     }
-  | { readonly kind: "empty" }
+  | { readonly kind: "empty"; readonly emptyReason?: ConversationEmptyReason }
   | { readonly kind: "session"; readonly session: LocatedSession; readonly isCurrent: boolean };
 
 export function findPersistedConversationSession(
@@ -40,6 +40,16 @@ export function findPersistedConversationSession(
     fullFilePath: current.fullFilePath,
     fileExists: true,
   };
+}
+
+function toEmptyTargetResult(
+  runtime: AgentRuntimeTarget,
+  located: Extract<SessionLocateResult, { readonly kind: "empty" }>,
+): TargetSessionForGetResult {
+  if (runtime.summary.provider === "claude_code" && located.foregroundAlive === true) {
+    return { kind: "empty", emptyReason: "session_not_found" };
+  }
+  return { kind: "empty" };
 }
 
 export async function resolveTargetSessionForGet(params: {
@@ -86,7 +96,7 @@ export async function resolveTargetSessionForGet(params: {
       : { kind: "error", error: { ok: false, code: "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE", agentId: runtime.summary.id } };
   }
   if (located.kind === "unsupported") return { kind: "fallback", reason: "unsupported_provider", sessionId: null, isCurrent: true };
-  if (located.kind === "empty") return { kind: "empty" };
+  if (located.kind === "empty") return toEmptyTargetResult(runtime, located);
   params.persistLocatedSession(runtime.summary.id, located.session, null);
   return { kind: "session", session: located.session, isCurrent: true };
 }

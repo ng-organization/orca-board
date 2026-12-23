@@ -6,6 +6,7 @@ import type {
   MachineCode,
   OutputRefId,
   ReasoningEffort,
+  SessionLocateMissReason,
   ToolCallStatus,
 } from "@orca-board/contract";
 import type { FileSliceReaderPort } from "./local-file-slice-reader.ts";
@@ -33,8 +34,17 @@ export interface LocatedSession {
 }
 
 export type SessionLocateResult =
-  | { readonly kind: "located"; readonly session: LocatedSession; readonly foregroundAlive?: boolean }
-  | { readonly kind: "empty"; readonly foregroundAlive?: boolean }
+  | {
+      readonly kind: "located";
+      readonly session: LocatedSession;
+      readonly foregroundAlive?: boolean;
+      readonly reason?: SessionLocateMissReason;
+    }
+  | {
+      readonly kind: "empty";
+      readonly foregroundAlive?: boolean;
+      readonly reason?: SessionLocateMissReason;
+    }
   | { readonly kind: "unsupported"; readonly foregroundAlive?: boolean }
   | { readonly kind: "unreachable" }
   | {
@@ -60,6 +70,7 @@ export type LocatedSessionMeta =
       readonly startTimeTicks: number | null;
       readonly sessionFilePath: string;
       readonly fallbackCwd: string;
+      readonly configDir?: string;
     }
   | {
       readonly provider: "agy";

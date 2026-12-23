@@ -1,4 +1,10 @@
-import { LOCAL_MACHINE_CODE, type AgentId, type AgentProvider, type MachineCode } from "@orca-board/contract";
+import {
+  LOCAL_MACHINE_CODE,
+  type AgentId,
+  type AgentProvider,
+  type MachineCode,
+  type SessionLocateMissReason,
+} from "@orca-board/contract";
 import type {
   LocatedSession,
   LocatedSessionMeta,
@@ -22,6 +28,7 @@ interface CachedSessionEntry {
   readonly session: LocatedSession;
   readonly meta: LocatedSessionMeta | null;
   readonly foregroundAlive?: boolean;
+  readonly reason?: SessionLocateMissReason;
 }
 
 interface InflightEntry {
@@ -89,6 +96,20 @@ function buildLocatedResult(entry: CachedSessionEntry): SessionLocateResult {
     kind: "located",
     session: entry.session,
     ...(entry.foregroundAlive !== undefined ? { foregroundAlive: entry.foregroundAlive } : {}),
+    ...(!entry.session.fileExists && entry.reason !== undefined ? { reason: entry.reason } : {}),
+  };
+}
+
+function buildRecheckedEntry(
+  fingerprint: TargetFingerprint,
+  check: Extract<Awaited<ReturnType<NonNullable<SessionLocatorPort["recheckCached"]>>>, { readonly kind: "located" }>,
+): CachedSessionEntry {
+  return {
+    fingerprint,
+    session: check.session,
+    meta: check.meta,
+    ...(check.foregroundAlive !== undefined ? { foregroundAlive: check.foregroundAlive } : {}),
+    ...(!check.session.fileExists ? { reason: "transcript_missing" as const } : {}),
   };
 }
 
@@ -222,12 +243,7 @@ export class SessionLocateCache {
         return buildLocatedResult(cached);
       }
       if (check.kind === "located") {
-        const nextEntry: CachedSessionEntry = {
-          fingerprint: cached.fingerprint,
-          session: check.session,
-          meta: check.meta,
-          ...(check.foregroundAlive !== undefined ? { foregroundAlive: check.foregroundAlive } : {}),
-        };
+        const nextEntry = buildRecheckedEntry(cached.fingerprint, check);
         if (!isCancelled()) this.entries.set(agentId, nextEntry);
         return buildLocatedResult(nextEntry);
       }
@@ -264,6 +280,7 @@ export class SessionLocateCache {
         session: result.session,
         meta,
         ...(result.foregroundAlive !== undefined ? { foregroundAlive: result.foregroundAlive } : {}),
+        ...(result.reason !== undefined ? { reason: result.reason } : {}),
       });
     } else if (result.kind === "empty" || result.kind === "unsupported") {
       this.entries.delete(agentId);

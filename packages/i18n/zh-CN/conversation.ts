@@ -10,6 +10,9 @@ export const zhCnConversation = {
   "conversation.empty_title": "还没有对话内容",
   "conversation.empty_body":
     "这个 AI 刚启动还没说过话，开始对话后会实时显示在这里。",
+  "conversation.empty_not_found_title": "找不到这段对话的记录",
+  "conversation.empty_not_found_body":
+    "这个 AI 正在运行，但未找到对应的会话登记文件。",
   "conversation.agent_exited_notice": "这个 AI 已退出",
   "conversation.load_older": "加载更早的对话",
   "conversation.loading_older": "正在加载更早内容…",

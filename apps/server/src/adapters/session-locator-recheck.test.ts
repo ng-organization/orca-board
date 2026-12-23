@@ -96,6 +96,42 @@ it("recheckClaudeCached handles unchanged, fileExists upgrade, session switch, a
   ).toEqual({ kind: "invalidated" });
 });
 
+it("recheckClaudeCached upgrades and switches cswap configDir sessions into shared projects dir", async () => {
+  const cswapMeta = {
+    ...claudeMeta,
+    configDir: "/virtual/cswap-acct",
+    sessionFilePath: "/virtual/cswap-acct/sessions/42.json",
+  };
+  const cswapFreshCached: LocatedSession = {
+    ...claudeCached,
+    filePath: "/virtual/cswap-acct/projects/-workspace-demo/sess-1.jsonl",
+    fileExists: false,
+  };
+  const sharedFirstPath = "/virtual/claude/projects/-workspace-demo/sess-1.jsonl";
+  const switchedPath = "/virtual/claude/projects/-workspace-demo/sess-2.jsonl";
+  expect(
+    await recheckClaudeCached({
+      probe: makeProbe({
+        files: { [cswapMeta.sessionFilePath]: JSON.stringify({ sessionId: S1, procStart: 100 }) },
+        existing: [sharedFirstPath],
+      }),
+      claudeHomeDir: "/virtual/claude", meta: cswapMeta, cachedSession: cswapFreshCached,
+      options: { checkPidAlive: false, checkNewLocks: false },
+    }),
+  ).toEqual({ kind: "located", session: { ...cswapFreshCached, filePath: sharedFirstPath, fileExists: true }, meta: cswapMeta });
+
+  expect(
+    await recheckClaudeCached({
+      probe: makeProbe({
+        files: { [cswapMeta.sessionFilePath]: JSON.stringify({ sessionId: S2, procStart: 100 }) },
+        existing: [switchedPath],
+      }),
+      claudeHomeDir: "/virtual/claude", meta: cswapMeta, cachedSession: cswapFreshCached,
+      options: { checkPidAlive: false, checkNewLocks: false },
+    }),
+  ).toMatchObject({ kind: "located", session: { sessionId: S2, filePath: switchedPath, fileExists: true } });
+});
+
 const agyMeta = {
   provider: "agy" as const,
   matchedPid: 77,
