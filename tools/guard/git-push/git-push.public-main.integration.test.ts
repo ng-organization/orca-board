@@ -50,3 +50,12 @@ it("只在远端别的分支上的不算公开，照拦；同一份文件进了�
   await fx.pushDirectly(["refs/remotes/origin/docs-draft:refs/heads/main"]);
   expect((await fx.checkInProcess([MAIN])).failure).toBeNull();
 });
+
+it("本地 main 只推到了远端别的分支上，也不算公开：从 origin/main 另开的分支带同一句，照拦", async () => {
+  await fx.commit({ [PUBLIC_FILE]: publicFileText() }, "公开笔记草稿");
+  await fx.pushDirectly(["main:refs/heads/docs-draft"]);
+  await fx.gitLocal(["checkout", "-q", "--no-track", "-b", "topic", "refs/remotes/origin/main"]);
+  const sha = await fx.commit({ "release-notes.md": `按要求：${Q}。\n` }, "发版记录");
+  const { findings } = await fx.checkInProcess(["refs/heads/topic:refs/heads/topic"]);
+  expect(findings).toEqual([located.line(sha, "release-notes.md", 1)]);
+});

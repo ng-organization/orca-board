@@ -134,6 +134,17 @@ it("仓库配置用 pushurl 把 origin 换到别的仓：原话在 origin 的旁
   }
 });
 
+it("推 origin 拿到的放行码，用 pushurl 把 origin 换到别的仓以后不认：照拦，那个仓收不到任何引用", async () => {
+  const sha = await fx.commitFile("notify.md", `${QUOTE.fileLine}\n`, "通知开关");
+  const first = await fx.pushViaShim(["origin", "main:refs/heads/a"]);
+  const otherRepo = join(fx.tempDir, "other-public.git");
+  await fx.gitLocal(["init", "-q", "--bare", otherRepo]);
+  await fx.gitLocal(["config", "--local", "remote.origin.pushurl", otherRepo]);
+  const res = await fx.pushViaShim(["origin", "main:refs/heads/a"], { [PASS_ENV]: readPassCode(first.stderr) });
+  expect({ exitedZero: res.exitedZero, otherRefs: await fx.gitLocal(["ls-remote", otherRepo]) }, res.output).toEqual({ exitedZero: false, otherRefs: "" });
+  expect(findingsIn(res.stderr)).toEqual([located.line(sha, "notify.md", 1)]);
+});
+
 // 全程用 HEAD: 写法：git 交给钩子的本地引用名是 HEAD，前后只差目标或提交。
 it("HEAD 推到别的分支，放行码只放行同一批提交推到同一个目标：换目标、换提交都照拦，原样重推才过", async () => {
   const before = await fx.remoteRefs();
