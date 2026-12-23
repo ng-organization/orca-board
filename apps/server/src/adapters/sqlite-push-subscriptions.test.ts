@@ -1,7 +1,7 @@
 // 推送订阅的建表迁移、读写和撤设备联动；推送回执在 sqlite-push-subscriptions.receipts.test.ts。
 import { DatabaseSync } from "node:sqlite";
 import { DeviceIdSchema } from "@orca-board/contract";
-import { SUPPORTED_SQLITE_SCHEMA_VERSION } from "@orca-board/host-runtime";
+import { readLatestSqliteSchemaVersion } from "@orca-board/host-runtime";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { PUSH_ENDPOINTS, createBrowserKeys, createPushDatabase, createVapidKeys, pairPushDevice, subscribePush } from "../testing/web-push-test-fixture.ts";
@@ -59,8 +59,9 @@ function describeSchema(db: DatabaseSync): Record<string, unknown> {
   };
 }
 
+const LATEST_VERSION = SQLITE_MIGRATIONS.at(-1)?.version;
 const EXPECTED_SCHEMA = {
-  userVersion: 19,
+  userVersion: LATEST_VERSION,
   strict: [true],
   missingColumns: [],
   primaryKey: ["device_id"],
@@ -68,10 +69,10 @@ const EXPECTED_SCHEMA = {
 };
 
 it("空库迁到最新，v18 建订阅表（create_push_subscriptions）：表 STRICT、列齐全、主键 device_id 关联 devices", () => {
-  expect(SUPPORTED_SQLITE_SCHEMA_VERSION).toBe(SQLITE_MIGRATIONS.at(-1)?.version);
+  expect(readLatestSqliteSchemaVersion()).toBe(LATEST_VERSION);
   expect(SQLITE_MIGRATIONS.find((m) => m.version === 18)).toMatchObject({ version: 18, name: "create_push_subscriptions" });
   const db = createPushDatabase();
-  expect(db.open().getMigrationResult()).toMatchObject({ fromVersion: 0, toVersion: 19 });
+  expect(db.open().getMigrationResult()).toMatchObject({ fromVersion: 0, toVersion: LATEST_VERSION });
   db.close();
   expect(withRawDb(db.dbFile, describeSchema)).toEqual(EXPECTED_SCHEMA);
 });
@@ -83,7 +84,7 @@ it("v17 旧库只补跑 v18 起的迁移：已配对设备保留，新表能写�
   pairPushDevice(v17, PHONE);
 
   const store = db.open();
-  expect(store.getMigrationResult()).toMatchObject({ fromVersion: 17, toVersion: 19, appliedVersions: [18, 19] });
+  expect(store.getMigrationResult()).toMatchObject({ fromVersion: 17, toVersion: LATEST_VERSION, appliedVersions: SQLITE_MIGRATIONS.map((m) => m.version).filter((version) => version > 17) });
   expect(store.listActiveDevices().map((d) => d.deviceId)).toEqual([PHONE]);
   const keys = createBrowserKeys();
   subscribePush(store, { deviceId: PHONE, endpoint: APPLE, keys });
