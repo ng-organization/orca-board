@@ -65,6 +65,14 @@ export {
   type ParsedGitPushPlan,
 } from "./git/push.ts";
 export {
+  classifyGitPush,
+  judgeGitPush,
+  type ClassifyGitPushOptions,
+  type GitPushJudgement,
+  type GitPushRefusalCode,
+  type GitPushVerdict,
+} from "./git/push-verdict.ts";
+export {
   resolveGitCommand,
   resolveGitCommandSync,
   type ResolveGitCommandOptions,
