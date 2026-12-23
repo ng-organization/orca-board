@@ -31,6 +31,8 @@ import {
 
 const T0 = Date.parse("2026-12-20T10:00:00.000Z");
 const FIVE_MINUTES = 5 * 60_000;
+// 传进来的时钟，故意跟系统时间（假时钟的 T0）差一小时。
+const INJECTED_NOW = T0 + 60 * 60_000;
 const VAPID = createVapidKeys();
 const KEYS = createBrowserKeys();
 const { apple: APPLE, appleRenewed: APPLE_RENEWED, fcm: FCM } = PUSH_ENDPOINTS;
@@ -190,19 +192,31 @@ it("连续失败到第 3 次才发 consecutive_failures 告警", async () => {
   expect(alerts).toEqual([{ deviceId: PUSH_DEVICE, reason: "consecutive_failures", consecutiveFailures: 3 }]);
 });
 
+it("传了 now 就只认它，不看系统时间：TTL 和回执时间都按它算", async () => {
+  const store = subscribedStore();
+  const push = createFakePushService(201);
+  const { sender } = openSender(push, { store, now: () => INJECTED_NOW });
+  expect((await sender.deliver(jobFor(APPLE, { expiresAtMs: INJECTED_NOW + 45_000 }))).status).toBe("ok");
+  expect(push.requests[0]?.init.headers).toMatchObject({ TTL: "45" });
+  expect(store.getPushSubscription(PUSH_DEVICE)?.lastPushAt).toBe(new Date(INJECTED_NOW).toISOString());
+});
+
 it("单独用投递协调器也能发、记回执，告警次数可配；403 不再重试", async () => {
   const store = subscribedStore();
   const alerts: PushDeliveryAlert[] = [];
   const options: PushDeliveryCoordinatorOptions = {
     sender: openSender(createFakePushService(503, "timeout-error", 403)).sender,
     store,
+    now: () => INJECTED_NOW,
     consecutiveFailureAlertThreshold: 1,
     onDeliveryAlert: (alert) => { alerts.push(alert); },
   };
   const coordinator: PushDeliveryCoordinator = createPushDeliveryCoordinator(options);
   const result: WebPushSendResult = await coordinator.deliver(jobFor(APPLE));
   expect(result).toEqual({ status: "failed", httpStatus: 403, errorCode: "http_403", attempts: 3 });
-  expect(store.getPushSubscription(PUSH_DEVICE)).toMatchObject({ lastPushStatus: "failed", lastHttpStatus: 403 });
+  expect(store.getPushSubscription(PUSH_DEVICE)).toMatchObject({
+    lastPushStatus: "failed", lastHttpStatus: 403, lastPushAt: new Date(INJECTED_NOW).toISOString(),
+  });
   expect(alerts).toEqual([{ deviceId: PUSH_DEVICE, reason: "consecutive_failures", consecutiveFailures: 1 }]);
 });
 
