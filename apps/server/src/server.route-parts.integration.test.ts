@@ -5,6 +5,12 @@
 //   serviceParts 按名字取小文件里的服务，跟 RunningServer.serviceParts 一样；logger 是日志；
 //   原有的服务用 ServicePartDeps 里的名字平铺着放（ciService、boardService 等）。
 // 第 5 条（一份小文件都没有时行为不变）由后台现有的测试守，这里不另写。
+//
+// 类型检查只报跟小文件有关的那些文件的错。整份都查，在 GitHub 的机器上会撞准备步骤的时限；别的文件照样读进来推类型，
+// 只是不逐份报，它们由仓库自己的 typecheck 查。名单由 CHECK_TYPES_SOURCE 从 TypeScript 建好的程序里列，三种都算：
+// 小文件（*.part.ts）和接它们的模块（contract-part(s).ts、service-parts.ts、route-parts.ts）；直接引了这些的；自己调 implement( 实现契约的。
+// 词典和数据库迁移的小文件跟路由无关，不在里面。
+// 以后加的文件合上一种就自动进来，不用改这里；一种都不合又该查的，去改 CHECK_TYPES_SOURCE 里的 isRelated。
 import { execFile } from "node:child_process";
 import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -17,10 +23,15 @@ import { createStubHerdrClient } from "./device-pairing-test-fixture.ts";
 import { API_PREFIX, type RunningServer, type startServer } from "./index.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const TSC = join(REPO_ROOT, "node_modules/typescript/bin/tsc");
+const TYPESCRIPT = join(REPO_ROOT, "node_modules/typescript/lib/typescript.js");
 const PACKAGES = ["apps/server", "packages/charters", "packages/contract", "packages/host-runtime", "packages/i18n", "packages/leak-scan"];
 const PART_KEY = "work-groups/route-probe";
+const SERVICE_PART = "apps/server/src/service/route-probe.part.ts";
 const ROUTE_PART = "apps/server/src/api/route-probe.part.ts";
+/** 名单里少了哪一份，第 1 条就等于没查，必须红。 */
+const MUST_BE_CHECKED = [
+  "apps/server/src/api/orpc-router.ts", "apps/server/src/api/route-parts.ts", ROUTE_PART, SERVICE_PART, `packages/contract/src/${PART_KEY}.part.ts`,
+];
 
 const CONTRACT_PART_SOURCE = `import { z } from "zod";
 import { defineContractPart } from "../api-definition/contract-part.ts";
@@ -91,11 +102,34 @@ export const wrongUse = defineRoutePart({
 export const wrongKey = defineRoutePart({ contractPart: "work-groups/not-registered", build: () => ({}) });
 `;
 
+// 在子进程里跑：建好整个程序，只对有关的文件取错。报错的写法跟 tsc --pretty false 一样。
+const CHECK_TYPES_SOURCE = `import { basename, join, relative } from "node:path";
+import ts from ${JSON.stringify(TYPESCRIPT)};
+const root = import.meta.dirname;
+const config = ts.getParsedCommandLineOfConfigFile(join(root, "tsconfig.json"), {}, {
+  ...ts.sys, onUnRecoverableConfigFileDiagnostic: (found) => { throw new Error(ts.flattenDiagnosticMessageText(found.messageText, " ")); },
+});
+const program = ts.createProgram(config.fileNames, config.options);
+const isPart = (name) => /(?:^(?:contract|service|route)-parts?|\\.part)\\.ts$/u.test(basename(name));
+const isRelated = (file) => isPart(file.fileName) || /\\bimplement\\(/u.test(file.text)
+  || ts.preProcessFile(file.text).importedFiles.some((imported) => isPart(imported.fileName));
+const files = program.getSourceFiles().filter((file) => file.fileName.startsWith(root) && !file.fileName.includes("/node_modules/") && isRelated(file));
+const found = [
+  ...config.errors, ...program.getOptionsDiagnostics(),
+  ...files.flatMap((file) => [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)]),
+];
+const host = { getCurrentDirectory: () => process.cwd(), getCanonicalFileName: (name) => name, getNewLine: () => "\\n" };
+const errors = ts.sortAndDeduplicateDiagnostics(found).map((item) => ts.formatDiagnostic(item, host).split("\\n")[0]);
+console.log(JSON.stringify({ files: files.map((file) => relative(root, file.fileName)), errors }));
+`;
+const TypeCheckSchema = z.object({ files: z.array(z.string()), errors: z.array(z.string()) });
+type TypeCheck = z.infer<typeof TypeCheckSchema>;
+
 type StartServer = typeof startServer;
 
 const cleanups: Array<() => void | Promise<void>> = [];
 let root = "";
-let typeErrors: readonly string[] = [];
+let typeCheck: TypeCheck = { files: [], errors: ["类型检查还没跑"] };
 let startCopiedServer: StartServer | undefined;
 let contractVersion = "";
 
@@ -124,11 +158,11 @@ async function copyPackage(dir: string): Promise<void> {
   }
 }
 
-function runTypeCheck(): Promise<string> {
+function runTypeCheck(): Promise<TypeCheck> {
   return new Promise((done) => {
-    execFile(process.execPath, [TSC, "-p", root, "--pretty", "false"], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
-      // 有类型错时退出码不是 0，错在 stdout 里；一行都没有才是没跑起来。
-      done(stdout === "" && err !== null ? `error TS：类型检查没跑起来：${err.message}${stderr}` : stdout);
+    execFile(process.execPath, [join(root, "check-types.mjs")], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+      // 有类型错时也正常退出；退出码不是 0 就是没跑起来，当成一处错带回去，第 1 条会红。
+      done(err === null ? parseJson(stdout, TypeCheckSchema) : { files: [], errors: [`类型检查没跑起来：${err.message}${stderr}`] });
     });
   });
 }
@@ -150,9 +184,10 @@ beforeAll(async () => {
     include: ["apps/server/src/api/*.ts", "apps/server/src/service/*.part.ts", "packages/contract/src/*/*.part.ts"],
   }));
   await put(`packages/contract/src/${PART_KEY}.part.ts`, CONTRACT_PART_SOURCE);
-  await put("apps/server/src/service/route-probe.part.ts", SERVICE_PART_SOURCE);
+  await put(SERVICE_PART, SERVICE_PART_SOURCE);
   await put(ROUTE_PART, ROUTE_PART_SOURCE);
   await put("apps/server/src/api/wrong-routes.ts", WRONG_ROUTES_SOURCE);
+  await put("check-types.mjs", CHECK_TYPES_SOURCE);
   const server: unknown = await import(join(root, "apps/server/src/index.ts"));
   const contract: unknown = await import(join(root, "packages/contract/src/index.ts"));
   startCopiedServer = z.custom<StartServer>((value) => typeof value === "function").parse(readExport(server, "startServer"));
@@ -161,7 +196,7 @@ beforeAll(async () => {
 
 // 单独一步：每个 beforeAll 各有自己的限时。
 beforeAll(async () => {
-  typeErrors = (await runTypeCheck()).split("\n").filter((line) => line.includes("error TS"));
+  typeCheck = await runTypeCheck();
 });
 
 afterEach(async () => {
@@ -216,10 +251,14 @@ async function get(server: RunningServer, path: string, headers: Readonly<Record
 
 const bearer = (token: string): Readonly<Record<string, string>> => ({ authorization: `Bearer ${token}` });
 
-it("第 1 条：只多放三份小文件，类型检查里 orpc-router.ts 和别的文件都没有错；没登记的服务名、返回类型不对、没登记的接口小文件各报一处", () => {
-  const places = typeErrors.map((line) => line.replace(/^(?:.*\/)?([^/(]+)\((\d+),.*$/u, "$1:$2"));
-  expect([...new Set(places)], typeErrors.join("\n")).toEqual(["wrong-routes.ts:6", "wrong-routes.ts:7", "wrong-routes.ts:11"]);
-  expect(typeErrors[0]).toContain("notRegistered");
+it("第 1 条：只多放三份小文件，类型检查里 orpc-router.ts 和别的跟小文件有关的文件都没有错；没登记的服务名、返回类型不对、没登记的接口小文件（连带漏了处理函数）都报出来", () => {
+  const { files, errors } = typeCheck;
+  expect(files, `查了这些：${files.join("、")}；报错：${errors.join("\n")}`).toEqual(expect.arrayContaining(MUST_BE_CHECKED));
+  const places = errors.map((line) => line.replace(/^(?:.*\/)?([^/(]+)\((\d+),\d+\): error (TS\d+):.*$/u, "$1:$2 $3"));
+  expect(places, errors.join("\n")).toEqual([
+    "wrong-routes.ts:6 TS2339", "wrong-routes.ts:7 TS2322", "wrong-routes.ts:11 TS2322", "wrong-routes.ts:11 TS2741",
+  ]);
+  expect(errors[0]).toContain("notRegistered");
 });
 
 it("第 1、4 条：小文件里的接口调得通，拿得到小文件的服务、原有的服务和日志；同一组的旧接口照旧；原有服务抛的错认得出，回的跟旧路由一样", async () => {
