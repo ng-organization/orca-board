@@ -1,7 +1,8 @@
 // #218 验收预写：第 9 条（CI 接线）。读真仓库的 .github/workflows/ci.yml 和 package.json，不认具体写法、只认效果：
-// 按 pull_request、push 到 refs/heads/main、push 到别的分支三种事件，算出各步的 if 和 env（只认 GitHub 表达式里的
+// 按 pull_request、merge_group、push 到 refs/heads/main、push 到别的分支四种事件，算出各步的 if 和 env（只认 GitHub 表达式里的
 // 比较、与或非、括号、字面量、上下文取值和 startsWith/endsWith/contains/success/always/failure/cancelled），
 // 把跑 check:decisions 的那一步的 run 交给 bash 执行，pnpm 换成只记参数的替身，看 --base 传了什么。
+// push 时一次都不跑：合进主干那一遍测的是合并队列里刚全绿的同一个提交（#1344）；别的分支推送本来就不触发 ci.yml。
 import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,7 +14,7 @@ import { z } from "zod";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-218-ci-");
-const SHA = { mergeBase: "a".repeat(40), base: "b".repeat(40), head: "c".repeat(40), before: "d".repeat(40), prBefore: "e".repeat(40) };
+const SHA = { mergeBase: "a".repeat(40), base: "b".repeat(40), head: "c".repeat(40), before: "d".repeat(40), prBefore: "e".repeat(40), mergeGroupBase: "f".repeat(40) };
 const FAKE_PNPM = "#!/usr/bin/env bash\n{ printf '%s\\x1f' \"$@\"; printf '\\x1e'; } >> \"$FAKE_PNPM_LOG\"\n";
 const workDirs: string[] = [];
 
@@ -211,14 +212,15 @@ function evaluateEnv(raw: RawEnv, context: Context): Record<string, string> {
   );
 }
 
-// ---- 三种事件下跑那一步 ----
+// ---- 四种事件下跑那一步 ----
 
 interface Scenario {
   readonly name: string;
-  readonly event: "pull_request" | "push";
+  readonly event: "pull_request" | "merge_group" | "push";
   readonly ref: string;
   readonly mode: string;
-  readonly expectedBase: string | null;
+  /** 每跑一次记下传给 --base 的值；空数组就是一次都不跑。 */
+  readonly expectedBases: readonly string[];
 }
 
 function contextFor(scenario: Scenario, env: Readonly<Record<string, string>>): Context {
@@ -230,7 +232,12 @@ function contextFor(scenario: Scenario, env: Readonly<Record<string, string>>): 
       ref: scenario.ref,
       sha: SHA.head,
       base_ref: isPr ? "main" : "",
-      event: { before: isPr ? SHA.prBefore : SHA.before, after: SHA.head, pull_request: isPr ? { base: { sha: SHA.base } } : null },
+      event: {
+        before: isPr ? SHA.prBefore : SHA.before,
+        after: SHA.head,
+        pull_request: isPr ? { base: { sha: SHA.base } } : null,
+        merge_group: scenario.event === "merge_group" ? { base_sha: SHA.mergeGroupBase, head_sha: SHA.head } : null,
+      },
     },
     steps: isPr ? { pr_guard: { outputs } } : {},
     env,
@@ -305,14 +312,15 @@ async function simulate(scenario: Scenario): Promise<(string | null)[]> {
 }
 
 const SCENARIOS: readonly Scenario[] = [
-  { name: "pull_request（普通 PR）", event: "pull_request", ref: "refs/pull/218/merge", mode: "normal", expectedBase: SHA.mergeBase },
-  { name: "pull_request（检查调整 PR）", event: "pull_request", ref: "refs/pull/218/merge", mode: "check-adjustment", expectedBase: SHA.mergeBase },
-  { name: "push 到 refs/heads/main", event: "push", ref: "refs/heads/main", mode: "", expectedBase: SHA.before },
-  { name: "push 到别的分支", event: "push", ref: "refs/heads/chore/218-decisions-check", mode: "", expectedBase: null },
+  { name: "pull_request（普通 PR）", event: "pull_request", ref: "refs/pull/218/merge", mode: "normal", expectedBases: [SHA.mergeBase] },
+  { name: "pull_request（检查调整 PR）", event: "pull_request", ref: "refs/pull/218/merge", mode: "check-adjustment", expectedBases: [SHA.mergeBase] },
+  { name: "merge_group（合并队列）", event: "merge_group", ref: "refs/heads/gh-readonly-queue/main/pr-218", mode: "", expectedBases: [SHA.mergeGroupBase] },
+  { name: "push 到 refs/heads/main", event: "push", ref: "refs/heads/main", mode: "", expectedBases: [] },
+  { name: "push 到别的分支", event: "push", ref: "refs/heads/chore/218-decisions-check", mode: "", expectedBases: [] },
 ];
 
-it.each(SCENARIOS)("第 9 条：$name 时跑一次 pnpm run check:decisions，--base 来源对（别的分支不传）", async (scenario) => {
-  expect(await simulate(scenario)).toEqual([scenario.expectedBase]);
+it.each(SCENARIOS)("第 9 条：$name 时 pnpm run check:decisions 该跑的跑一次、--base 来源对，push 时一次都不跑（#1344）", async (scenario) => {
+  expect(await simulate(scenario)).toEqual(scenario.expectedBases);
 });
 
 it("第 9 条：跑 check:decisions 的步骤，run 里不直接写表达式，值都经 env 传", async () => {
