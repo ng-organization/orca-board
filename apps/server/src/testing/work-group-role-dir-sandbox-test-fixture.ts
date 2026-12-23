@@ -133,7 +133,7 @@ export class RoleDirSandbox {
     for (const arg of args) if (arg.startsWith("/")) this.assertInside(arg);
     const done = spawnSync(bin, args, {
       cwd: params.cwd ?? this.root,
-      env: { PATH: `${this.shimDir}:${SYSTEM_PATH}` },
+      env: { HOME: this.root, PATH: `${this.shimDir}:${SYSTEM_PATH}` },
       ...(params.inputBase64 !== undefined ? { input: Buffer.from(params.inputBase64, "base64") } : {}),
     });
     if (done.error !== undefined) throw done.error;
