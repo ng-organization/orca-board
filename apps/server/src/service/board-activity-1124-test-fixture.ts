@@ -121,6 +121,17 @@ export class SceneCore {
     await this.handlers?.onEvent({ seq: this.seq, type: "status", terminal: address, data: { status, status_ms: nextMs } });
   }
 
+  /** 给终端贴标签（并进原有的）并推一条 labels 事实事件，返回贴好的终端。 */
+  async setLabels(address: string, labels: Readonly<Record<string, string>>): Promise<HerdrTerminal> {
+    const existing = this.terminals.get(address);
+    if (existing === undefined) throw new Error(`scene has no terminal ${address}`);
+    const next = { ...existing, labels: { ...existing.labels, ...labels } };
+    this.terminals.set(address, next);
+    this.seq += 1;
+    await this.handlers?.onEvent({ seq: this.seq, type: "labels", terminal: address, data: { labels: next.labels, record: next } });
+    return next;
+  }
+
   /** 推一份快照（内容与当前终端列表一致，没有任何变化）。 */
   async reconnect(source: "initial" | "reconnect" = "reconnect"): Promise<void> {
     this.seq += 1;
@@ -134,6 +145,8 @@ export interface SceneOptions {
   /** 本机编排覆写（如 `[limits]\nstall_minutes = 45`）。 */
   readonly toml?: string;
   readonly githubMergeAdapter?: GithubMergeAdapter;
+  /** 只有标签时，占位进收件箱后等多久才叫醒负责人（毫秒）。 */
+  readonly reportLabelWakeDelayMs?: number;
   /** 起服务前、读完编排配置后调用（拿当前配置版本写共享文档）。 */
   readonly beforeStart?: (configVersion: string) => void;
 }
@@ -145,6 +158,13 @@ export async function stopScenes(): Promise<void> {
 }
 
 export async function bootScene(core: SceneCore, opts: SceneOptions = {}): Promise<BoardService> {
+  return (await bootSceneServices(core, opts)).boardService;
+}
+
+/** 同 bootScene，另外给出工作组服务：测试要真的报做完、加单时用。 */
+export async function bootSceneServices(
+  core: SceneCore, opts: SceneOptions = {},
+): Promise<Pick<ReturnType<typeof createCoreBoardAndWorkGroups>, "boardService" | "workGroupService">> {
   const root = mkdtempSync(join(tmpdir(), "orca-1124-"));
   cleanups.push(() => { rmSync(root, { recursive: true, force: true }); });
   const logger = createNoopLogger();
@@ -159,10 +179,11 @@ export async function bootScene(core: SceneCore, opts: SceneOptions = {}): Promi
     store, authService, getApiBaseUrl: () => "http://127.0.0.1:9/api", getRemoteApiBaseUrl: () => null,
     allowInsecureRemoteSpawnUrl: true, logger, homeOpt: { homeDir: root }, nowOpt: { now: () => new Date(core.clock.nowMs) },
     ...(opts.githubMergeAdapter !== undefined ? { githubMergeAdapter: opts.githubMergeAdapter, mergePollIntervalMs: 25 } : {}),
+    ...(opts.reportLabelWakeDelayMs !== undefined ? { reportLabelWakeDelayMs: opts.reportLabelWakeDelayMs } : {}),
   });
   cleanups.push(async () => { workGroupService.close(); await boardService.stop(); store.close(); });
   await boardService.start();
-  return boardService;
+  return { boardService, workGroupService };
 }
 
 const AgentJsonSchema = z.looseObject({
