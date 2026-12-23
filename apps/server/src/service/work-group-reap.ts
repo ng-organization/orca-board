@@ -13,7 +13,7 @@ import type { BoardService } from "./board-service.ts";
 import { execRmRf, execStopIsolatedSession, isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { withRealPathCache, type GcRulesDeps } from "./work-group-gc-exec.ts";
-import { LIVE_VIEW_UNAVAILABLE, checkScratchBlocked, dropScratchWorktrees, reapMergedWorktree, type DropScratchWorktreesInput, type DropScratchWorktreesResult, type LiveView, type ReapMergedWorktreeResult } from "./work-group-gc-rules.ts";
+import { LIVE_VIEW_UNAVAILABLE, checkScratchBlocked, dropScratchWorktrees, reapMergedWorktree, refuseByRegisteredInside, type DropScratchWorktreesInput, type DropScratchWorktreesResult, type LiveView, type ReapMergedWorktreeResult } from "./work-group-gc-rules.ts";
 import { isIssueInUse } from "./work-group-protected-paths.ts";
 import { reportKeptDirectory } from "./work-group-reap-notice.ts";
 import { describeScratchRefusal } from "./work-group-scratch-commits.ts";
@@ -123,9 +123,8 @@ async function reportWorktreeSkipped(state: ReapState, wt: WorkGroupWorktreeReco
     groupId: state.roster.groupId, issueNumber: state.issueNumber, branch: wt.branch, worktreePath, reason, ...(detail !== undefined ? { detail } : {}),
   });
   if (refusal === undefined || !shouldTellLead(state, wt, refusal)) return;
-  await reportKeptDirectory(state.deps, state.roster.groupId, state.machineCtx, {
-    machineCode: wt.machineCode, path: worktreePath, branch: wt.branch, kind: refusal.kind, text: describeTreeRefusal(refusal, wt.branch),
-  });
+  const kept = { machineCode: wt.machineCode, path: worktreePath, branch: wt.branch, kind: refusal.kind, text: describeTreeRefusal(refusal, wt.branch) };
+  await reportKeptDirectory(state.deps, state.roster.groupId, state.machineCtx, kept);
 }
 
 async function reapIssueWorktrees(state: ReapState): Promise<void> {
@@ -171,17 +170,16 @@ async function reportScratchBlocked(state: ReapState, scratch: WorkGroupScratchD
   await reportKeptDirectory(state.deps, state.roster.groupId, state.machineCtx, { machineCode: scratch.machineCode, path: scratch.path, kind, text });
 }
 
-/** `recheck` 给了就在每次动手前再问一遍登记（巡检用）；返回 false 表示这次没收掉。 */
+/** `recheck` 在每次动手前再问一遍登记；返回 false 表示这次没收掉。 */
 async function dropAndRemoveScratch(
-  state: ReapState, git: GcRulesDeps, scratch: WorkGroupScratchDirRecord, machine: string, recheck?: () => Promise<string | null>,
+  state: ReapState, git: GcRulesDeps, scratch: WorkGroupScratchDirRecord, machine: string, recheck: () => Promise<string | null>,
 ): Promise<boolean> {
   if (!isSafeCleanupDirPath(scratch.path)) {
     state.deps.logger.warn("work_group_reap_scratch_unsafe_path", { groupId: state.roster.groupId, issueNumber: state.issueNumber, path: scratch.path });
     return false;
   }
   const guard: ScratchGuard = {
-    machine, scratchDir: scratch.path, liveCheck: { machineCode: scratch.machineCode, readLiveView: () => readLiveView(state.deps) },
-    ...(recheck !== undefined ? { recheck } : {}),
+    machine, scratchDir: scratch.path, liveCheck: { machineCode: scratch.machineCode, readLiveView: () => readLiveView(state.deps) }, recheck,
   };
   // 没有嵌套登记要摘时，先查一遍把慢的真实路径解好，下面那一遍才快。
   if (scratch.repoPath === undefined) await checkScratchBlocked(git, guard);
@@ -215,13 +213,20 @@ async function sweepScratchDir(state: ReapState, scratch: WorkGroupScratchDirRec
   if (!removed) gate?.recordSkip(gateKey);
 }
 
+const readRosterDoc = async (deps: WorkGroupReapDeps, groupId: WorkGroupDocGroupId): Promise<WorkGroupRosterDoc | null> =>
+  (await readDocOrNull(deps.herdrClient, workGroupRosterDocName(groupId), (raw) => WorkGroupRosterDocSchema.parse(raw))).value;
+
 async function reapIssueScratchDirs(state: ReapState, sweep: boolean): Promise<void> {
   for (const scratch of state.roster.scratchDirs) {
     if (state.issueNumber === null ? !sweep || isIssueInUse(state.roster, scratch.issueNumber) : scratch.issueNumber !== state.issueNumber) continue;
     const online = resolveOnlineMachine(scratch.machineCode, state.machineCtx);
     if (online === null) continue;
     if (state.issueNumber === null) await sweepScratchDir(state, scratch, online.hcMachineName);
-    else await dropAndRemoveScratch(state, withRealPathCache({ client: state.deps.herdrClient }), scratch, online.hcMachineName);
+    else {
+      const git = withRealPathCache({ client: state.deps.herdrClient });
+      const readRoster = async (): Promise<WorkGroupRosterDoc> => (await readRosterDoc(state.deps, state.roster.groupId)) ?? state.roster;
+      await dropAndRemoveScratch(state, git, scratch, online.hcMachineName, () => refuseByRegisteredInside(git, { ...scratch, machine: online.hcMachineName, readRoster }));
+    }
   }
 }
 
@@ -334,11 +339,7 @@ export async function reapRosterResources(
 }
 
 export async function reapMergedIssueResources(deps: WorkGroupReapDeps, input: ReapMergedIssueInput): Promise<void> {
-  const [rosterDoc, listed] = await Promise.all([
-    readDocOrNull(deps.herdrClient, workGroupRosterDocName(input.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw)),
-    deps.herdrClient.listTerminals(true),
-  ]);
-  const roster = rosterDoc.value;
+  const [roster, listed] = await Promise.all([readRosterDoc(deps, input.groupId), deps.herdrClient.listTerminals(true)]);
   if (roster === null) return;
   await reapRosterResources(deps, {
     roster, terminals: listed.terminals,

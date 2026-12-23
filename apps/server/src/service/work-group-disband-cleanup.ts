@@ -7,9 +7,11 @@ import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { execRmRf, execStopIsolatedSession, isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import { runCheckedGit, type GcRulesDeps } from "./work-group-gc-exec.ts";
-import { dropScratchWorktrees } from "./work-group-gc-rules.ts";
+import {
+  REGISTERED_PATH_INSIDE, checkScratchBlocked, dropScratchWorktrees, refuseByRegisteredInside, type DropScratchWorktreesResult,
+} from "./work-group-gc-rules.ts";
 import { runInRepoQueue } from "./work-group-repo-queue.ts";
-import { checkScratchCommits, describeScratchRefusal, type ScratchCommitRefusal } from "./work-group-scratch-commits.ts";
+import { checkScratchCommits, describeScratchRefusal } from "./work-group-scratch-commits.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 import {
   checkPathExists, checkTreeCommits, describeTreeRefusal, refuseByMoved, refuseByStatus, type TreeRefusalKind, type TreeVerdict,
@@ -84,12 +86,15 @@ export async function removeDisbandedWorktree(deps: DisbandCleanupDeps, input: D
   return runInRepoQueue(input, () => removeWorktreeNow(deps, input));
 }
 
-function keepScratch(refusal: ScratchCommitRefusal): ScratchOutcome {
-  return { status: SCRATCH_STATUS[refusal.kind], detail: clip(describeScratchRefusal(refusal)) };
+function keepScratch(block: NonNullable<DropScratchWorktreesResult["blockedBy"]>): ScratchOutcome {
+  if (block.state === "commits") return { status: SCRATCH_STATUS[block.refusal.kind], detail: clip(describeScratchRefusal(block.refusal)) };
+  const detail = block.state === "busy" ? block.terminalId : block.detail;
+  return { status: detail === REGISTERED_PATH_INSIDE ? "registered_inside_preserved" : "check_failed_preserved", detail: clip(detail) };
 }
 
-async function removeScratchDir(deps: DisbandCleanupDeps, scratch: WorkGroupScratchDirRecord, machine: string, groupId: string, force: boolean): Promise<ScratchOutcome> {
+async function removeScratchDir(deps: DisbandCleanupDeps, scratch: WorkGroupScratchDirRecord, machine: string, roster: WorkGroupRosterDoc, force: boolean): Promise<ScratchOutcome> {
   const { path, repoPath } = scratch;
+  const { groupId } = roster;
   if (!isSafeCleanupDirPath(path)) {
     deps.logger.warn("work_group_disband_scratch_unsafe_path", { groupId, path });
     return { status: "remove_failed", detail: "unsafe cleanup directory path" };
@@ -99,17 +104,21 @@ async function removeScratchDir(deps: DisbandCleanupDeps, scratch: WorkGroupScra
     const lost = await checkScratchCommits(git, machine, path);
     if (!lost.ok) deps.logger.warn("work_group_disband_scratch_forced", { groupId, machine, path, reason: lost.kind, findings: lost.findings });
   }
+  const guard = {
+    machine, scratchDir: path, discardUnpushed: force,
+    ...(force ? {} : { recheck: () => refuseByRegisteredInside(git, { ...scratch, machine, readRoster: () => Promise.resolve(roster) }) }),
+  };
   if (repoPath !== undefined) {
     // 先让主仓库摘掉里面的 worktree 登记；摘不掉就不删目录，免得留下指向空目录的死登记。
-    const dropped = await dropScratchWorktrees(git, { machine, repoPath, scratchDir: path, discardUnpushed: force });
-    if (dropped.blockedBy?.state === "commits") return keepScratch(dropped.blockedBy.refusal);
+    const dropped = await dropScratchWorktrees(git, { ...guard, repoPath });
+    if (dropped.blockedBy !== undefined) return keepScratch(dropped.blockedBy);
     if (!dropped.ok) {
       deps.logger.warn("work_group_disband_scratch_worktree_drop_failed", { groupId, path, error: dropped.error });
       return { status: "remove_failed", detail: clip(dropped.error ?? "git worktree remove failed") };
     }
   }
-  const last = force ? null : await checkScratchCommits(git, machine, path);
-  if (last?.ok === false) return keepScratch(last);
+  const last = await checkScratchBlocked(git, guard);
+  if (last !== null) return keepScratch(last);
   const removed = await execRmRf(deps, machine, path);
   return removed.ok ? { status: "removed" } : { status: "remove_failed", detail: clip(removed.detail) };
 }
@@ -126,7 +135,7 @@ export async function cleanupDisbandedRosterAssets(
     const online = resolveOnlineMachine(scratch.machineCode, machineCtx);
     const outcome: ScratchOutcome = online === null
       ? { status: "remove_failed", detail: "machine is not online" }
-      : await removeScratchDir(deps, scratch, online.hcMachineName, roster.groupId, options.force === true);
+      : await removeScratchDir(deps, scratch, online.hcMachineName, roster, options.force === true);
     scratchDirs.push({ machineCode: scratch.machineCode, path: scratch.path, ...outcome });
   }
   for (const item of roster.pendingCleanupDirs) {

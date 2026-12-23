@@ -320,7 +320,7 @@ export type WorkGroupDisbandWorktreeItem = z.infer<typeof WorkGroupDisbandWorktr
 export const WorkGroupDisbandScratchDirItemSchema = z.strictObject({
   machineCode: MachineCodeSchema,
   path: z.string().min(1).max(1024),
-  status: z.enum(["removed", "unpushed_preserved", "check_failed_preserved", "remove_failed"]),
+  status: z.enum(["removed", "unpushed_preserved", "registered_inside_preserved", "check_failed_preserved", "remove_failed"]),
   detail: z.string().min(1).max(WORK_GROUP_CLEANUP_DETAIL_MAX).optional(),
 });
 export type WorkGroupDisbandScratchDirItem = z.infer<typeof WorkGroupDisbandScratchDirItemSchema>;

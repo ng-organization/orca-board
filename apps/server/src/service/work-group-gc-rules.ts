@@ -1,9 +1,10 @@
-import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, type WorkGroupRosterDoc } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import {
   isPathInside, listWorktrees, normalizePath, readRealPath, runCheckedGit, withRealPathCache, type CheckFailure, type GcRulesDeps,
 } from "./work-group-gc-exec.ts";
+import { formsInside, loadProtectedPaths, readPathForms } from "./work-group-protected-paths.ts";
 import { runInRepoQueue } from "./work-group-repo-queue.ts";
 import { checkScratchCommits, type ScratchCommitRefusal } from "./work-group-scratch-commits.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
@@ -193,6 +194,28 @@ export async function checkScratchBlocked(
   if (input.liveCheck === undefined) return null;
   const live = await checkFreshLiveTerminalsInside(deps, { machine: input.machine, targetPath: input.scratchDir, ...input.liveCheck });
   return live.state === "clear" ? null : live;
+}
+
+export const REGISTERED_PATH_INSIDE = "registered_path_inside";
+/** 按单和解散用：本组登记的仓库、还在的工作目录就在这个验收临时目录里，返回不能删的原因；巡检走 `refuseScratchRemoval`。 */
+export async function refuseByRegisteredInside(
+  deps: GcRulesDeps, input: { readonly machine: string; readonly machineCode: string; readonly path: string; readonly readRoster: () => Promise<WorkGroupRosterDoc> },
+): Promise<string | null> {
+  try {
+    const loaded = await loadProtectedPaths(deps, { ...input, rosters: [await input.readRoster()] });
+    const own = await readPathForms(deps, input.machine, normalizePath(input.path));
+    if (!loaded.ok) return loaded.detail;
+    if (!own.ok) return own.detail;
+    if (loaded.paths.repos.some((forms) => formsInside(forms, own.forms))) return REGISTERED_PATH_INSIDE;
+    for (const forms of loaded.paths.worktrees.filter((item) => formsInside(item, own.forms))) {
+      const found = await checkPathExists(deps, input.machine, forms[0] ?? "");
+      if (!found.ok) return found.detail;
+      if (found.exists) return REGISTERED_PATH_INSIDE;
+    }
+    return null;
+  } catch (err: unknown) {
+    return err instanceof Error ? err.message : String(err);
+  }
 }
 
 async function dropScratchWorktreesNow(rawDeps: GcRulesDeps, input: DropScratchWorktreesInput): Promise<DropScratchWorktreesResult> {
