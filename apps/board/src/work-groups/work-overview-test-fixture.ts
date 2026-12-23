@@ -60,7 +60,7 @@ export const review = (ref: IssueRef, minutes: number): WaitingItem => waiting(`
 export const merged = (ref: IssueRef, minutes: number | null): JustMergedItem =>
   ({ issue: ref, prNumber: ref.number + 1, mergedAt: minutes === null ? null : minutesAgo(minutes) });
 /** `id` 照接口的格式：`agent/m1:t_1`、`report/7`、`review/<项目>#704`。 */
-export const waiting = (id: string, fields: Partial<WaitingItem>): WaitingItem => ({
+export const waiting = (id: WaitingItem["id"], fields: Partial<WaitingItem>): WaitingItem => ({
   id, kind: "answer", question: null, issue: null, agentName: null, since: minutesAgo(5),
   target: { type: "agent", agentId: "m1:t_liaison" }, ...fields,
 });

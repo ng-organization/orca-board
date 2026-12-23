@@ -48,7 +48,7 @@ it.each<{ readonly name: string; readonly fields: Partial<WaitingItem>; readonly
   }));
   const button = row("等你定", REPLACE);
   expect(["要回答", "要批准", "要登录", "要核对"].filter((word) => button.textContent.includes(word))).toEqual([label]);
-  expect(button.textContent).toContain("等了 35 分钟");
+  expect(button.textContent).toContain("等你 35 分钟");
 
   await user.click(button);
   const toAgent = fields.target?.type === "agent";
@@ -67,7 +67,7 @@ it("第 3 条 接口没给去处的那一行不能点，别的行照常能点", 
   expect(onOpenIssue).not.toHaveBeenCalled();
 });
 
-it("第 9 条 查不到等了多久的，写「时长查不到」，不写成刚开始等", () => {
+it("第 9 条 查不到等你多久的，写「时长查不到」，不写成刚开始等", () => {
   renderPage(overview({ waiting: found([waiting("agent/m1:t_worker", { question: QUESTION, issue: REPLACE, since: null })]) }));
   expect(textOf("等你定")).toContain("时长查不到");
   expect(textOf("等你定")).not.toContain("分钟");

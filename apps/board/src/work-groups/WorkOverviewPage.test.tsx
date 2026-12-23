@@ -10,7 +10,7 @@ import {
 
 // #1348 进度总览整页：四种情况、四个数、查不到、读取中和失败、重试、时长自己走、中英文。各块自己的规则在同名的分块测试里。
 
-const BLOCK_NAMES = ["等你定", "在做", "排队", "刚做完"] as const;
+const BLOCK_NAMES = ["等你定", "在做", "排队中", "最近完成"] as const;
 const counts = (): string[] => BLOCK_NAMES.map((name) => countOf(name));
 
 const LIAISON = issue(1192, "对接热替换：服务端状态机、orca liaison CLI 与看板网页一键无断档换新对接");
@@ -23,7 +23,7 @@ const MERGED = issue(1158, "看板对话页：带图片的消息显示两遍（�
 
 const SOME_TITLE = "巡检全机 AI（1166-1）：统一卡住判定引擎、提示框规则表、误报台账与查询/反馈命令";
 
-const question = waiting("agent/m1:t_liaison", { question: "总览里「刚做完」留多久：24 小时，还是 7 天？", issue: LIAISON, agentName: "对接 claude", since: minutesAgo(35) });
+const question = waiting("agent/m1:t_liaison", { question: "总览里「最近完成」留多久：24 小时，还是 7 天？", issue: LIAISON, agentName: "对接 claude", since: minutesAgo(35) });
 const review704 = review(REVIEW, 3015);
 const parent = split(SPLIT, 3, [startedChild(PART, progress("coding", 18)), idleChild(issue(1214, "测试瘦身(1/5) 第 2 份：接口测试收拢"), 1213)]);
 
@@ -40,7 +40,7 @@ const NOTHING = overview({});
 /** 终端和流水账都断了：等你定只剩要核对的，另外三块整块查不到。 */
 const BROKEN = overview({ waiting: found([review704], [gap("terminals")]), inProgress: lost(gap("journal")), queued: lost(gap("terminals")), justMerged: lost(gap("journal")) });
 
-const EMPTY_TEXTS = ["没有等你定的事", "没有在做的单", "没有排队的单", "最近 24 小时没有合入的单"];
+const EMPTY_TEXTS = ["暂无等你定的事", "暂无在做的工单", "暂无排队中的工单", "最近 24 小时暂无合入的工单"];
 const emptyTextsShown = (): string[] => EMPTY_TEXTS.filter((text) => document.body.textContent.includes(text));
 
 afterEach(() => {
@@ -59,7 +59,7 @@ it.each<{ readonly situation: string; readonly data: WorkOverview; readonly show
   expect(emptyTextsShown()).toEqual(emptyTexts);
 });
 
-it("第 8 条 没有等你定的事时不亮琥珀色，有才亮", () => {
+it("第 8 条 暂无等你定的事时不亮琥珀色，有才亮", () => {
   const amber = (root: HTMLElement): boolean => [root, ...root.querySelectorAll("*")].some((node) => (node.getAttribute("class") ?? "").includes("status-waiting"));
   const { update } = renderPage(ONE);
   expect([amber(block("等你定")), amber(jumpButton("等你定"))]).toEqual([true, true]);
@@ -70,8 +70,8 @@ it("第 8 条 没有等你定的事时不亮琥珀色，有才亮", () => {
 it.each<[name: (typeof BLOCK_NAMES)[number], broken: Partial<WorkOverview>, reason: RegExp]>([
   ["等你定", { waiting: lost(gap("terminals"), gap("inbox"), githubGap("timeout")) }, /查不到 · (?:终端状态没连上|收件箱读不出来|GitHub 连不上|读取 GitHub)/u],
   ["在做", { inProgress: lost(gap("journal")) }, /查不到 · 流水账读不出来/u],
-  ["排队", { queued: lost(gap("terminals")) }, /查不到 · 终端状态没连上/u],
-  ["刚做完", { justMerged: lost(gap("journal")) }, /查不到 · 流水账读不出来/u],
+  ["排队中", { queued: lost(gap("terminals")) }, /查不到 · 终端状态没连上/u],
+  ["最近完成", { justMerged: lost(gap("journal")) }, /查不到 · 流水账读不出来/u],
 ])("第 9 条 只有「%s」整块断了：写原因和「重试」，数字也写「查不到」，别的块照常", (name, broken, reason) => {
   const { update } = renderPage(MANY);
   const others = BLOCK_NAMES.filter((other) => other !== name);
@@ -85,13 +85,13 @@ it.each<[name: (typeof BLOCK_NAMES)[number], broken: Partial<WorkOverview>, reas
   expect(others.map((other) => [countOf(other), textOf(other)])).toEqual(before);
 });
 
-it("第 9 条 流水账有几笔没记上：在做、刚做完照列，块顶上写有几笔；都记上了就不写", () => {
+it("第 9 条 流水账有几笔没记上：在做、最近完成照列，块顶上写有几笔；都记上了就不写", () => {
   const { update } = renderPage(MANY);
   expect(document.body.textContent).not.toContain("可能不全");
   update(overview({ inProgress: found([doing(FLAKY, progress("coding", 56))], [], 2), justMerged: found([merged(MERGED, 21)], [], 3) }));
   expect(textOf("在做")).toMatch(/可能不全 · 有 2 笔没记上.*#1088/u);
-  expect(textOf("刚做完")).toMatch(/可能不全 · 有 3 笔没记上.*#1158/u);
-  expect(textOf("排队") + textOf("等你定")).not.toContain("可能不全");
+  expect(textOf("最近完成")).toMatch(/可能不全 · 有 3 笔没记上.*#1158/u);
+  expect(textOf("排队中") + textOf("等你定")).not.toContain("可能不全");
 });
 
 it("怎么算成功：点任何一个「重试」都只叫 onRetry，页面上查得到的还在", async () => {
@@ -107,7 +107,7 @@ it("怎么算成功：点任何一个「重试」都只叫 onRetry，页面上�
 it.each<{ readonly name: string; readonly state: PageState; readonly shown: string }>([
   { name: "读取中", state: { status: "loading" }, shown: "正在读取进度…" },
   { name: "整个失败", state: { status: "error", isRefreshing: false }, shown: "进度查不到" },
-])("$name：只说读取中或查不到，不写成 0、不写成没有", ({ state, shown }) => {
+])("$name：只说读取中或查不到，不写成 0、不写成暂无", ({ state, shown }) => {
   renderState(state);
   expect(document.body.innerHTML).toContain(shown);
   expect(document.body.textContent).not.toMatch(/\d/u);
@@ -126,19 +126,19 @@ it("整个失败时点「重试」叫 onRetry；查到以后换成内容", async
 it("怎么算成功：正在重查时旧内容和展开状态都还在", async () => {
   const { user, update } = renderPage(MANY);
   await user.click(screen.getByRole("button", { name: "展开 #1176 的小单" }));
-  await user.click(within(block("排队")).getByRole("button", { name: "再显示 4 张" }));
+  await user.click(within(block("排队中")).getByRole("button", { name: "再显示 4 张" }));
   const before = BLOCK_NAMES.map((name) => listedNumbers(name));
   update(MANY, { isRefreshing: true });
   expect(BLOCK_NAMES.map((name) => listedNumbers(name))).toEqual(before);
   expect(listedNumbers("在做")).toContain(1213);
-  expect(buttonIn("排队", /再显示/u)).toBeNull();
+  expect(buttonIn("排队中", /再显示/u)).toBeNull();
   expect(document.body.innerHTML).not.toContain("正在读取进度");
 });
 
 it("第 10 条 时长只跟着 nowMs 走，不用等新数据", async () => {
   const { user, update } = renderPage(MANY);
   await user.click(screen.getByRole("button", { name: "展开 #1176 的小单" }));
-  const shown = (): (string | undefined)[] => [row("等你定", LIAISON), row("在做", FLAKY), row("在做", PART), row("刚做完", MERGED)]
+  const shown = (): (string | undefined)[] => [row("等你定", LIAISON), row("在做", FLAKY), row("在做", PART), row("最近完成", MERGED)]
     .map((button) => /\d+ 分钟前?/u.exec(button.textContent)?.[0]);
   expect(shown()).toEqual(["35 分钟", "56 分钟", "18 分钟", "21 分钟前"]);
   update(MANY, { nowMs: NOW_MS + 2 * 60_000 });
