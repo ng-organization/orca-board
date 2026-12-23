@@ -267,7 +267,7 @@ export function createCoreBoardAndWorkGroups(params: {
   readonly authService: AuthService; readonly quotaService?: QuotaService;
   readonly getApiBaseUrl: () => string; readonly getRemoteApiBaseUrl: () => string | null;
   readonly allowInsecureRemoteSpawnUrl: boolean; readonly githubMergeAdapter?: GithubMergeAdapter;
-  readonly mergePollIntervalMs?: number; readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly mergePollIntervalMs?: number; readonly reportLabelWakeDelayMs?: number; readonly env?: Readonly<Record<string, string | undefined>>;
   readonly sessionLocator?: SessionLocatorPort; readonly localFileReader?: FileSliceReaderPort; readonly remoteQueue?: PerMachineSerialQueue;
   readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
 }): { readonly boardService: BoardService; readonly workGroupService: WorkGroupService; readonly eventBus: BoardEventBus } {
@@ -302,6 +302,7 @@ export function createCoreBoardAndWorkGroups(params: {
     projectOverrides: params.orchestration.projectOverrides, projectMergeMethodOrigins: params.orchestration.projectMergeMethodOrigins,
     ...(params.githubMergeAdapter !== undefined ? { githubMergeAdapter: params.githubMergeAdapter } : {}),
     ...(params.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: params.mergePollIntervalMs } : {}),
+    ...(params.reportLabelWakeDelayMs !== undefined ? { reportLabelWakeDelayMs: params.reportLabelWakeDelayMs } : {}),
     supervisorLimits: params.orchestration.limits, mainAheadWatches: params.orchestration.mainAhead,
     ...(params.quotaService !== undefined ? { quotaService: params.quotaService } : {}), quoteSync,
     authService: params.authService, stateDir: params.config.paths.stateDir, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,

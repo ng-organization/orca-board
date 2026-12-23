@@ -33,6 +33,8 @@ export interface WorkGroupServiceOptions {
   readonly mainAheadWatches?: readonly MainAheadWatchEntry[]; readonly projectResolver?: ProjectResolverPort; readonly githubMergeAdapter?: GithubMergeAdapter;
   readonly mergeConfig?: OrchestrationMergeConfig; readonly projectOverrides?: ProjectOverridesTable;
   readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
+  /** 只有上报标签时，占位进收件箱后等多久才叫醒负责人（毫秒）。 */
+  readonly reportLabelWakeDelayMs?: number;
   readonly mergePollIntervalMs?: number; readonly quoteSync?: WorkGroupQuoteSync; readonly authService?: AuthService; readonly stateDir?: string;
   readonly getApiBaseUrl?: () => string; readonly getRemoteApiBaseUrl?: () => string | null;
   readonly allowInsecureRemoteSpawnUrl?: boolean; readonly logger: ServerLogger; readonly now?: () => Date;
@@ -47,6 +49,8 @@ export interface WorkGroupService {
   spawnWorkGroup(identity: Identity, input: SpawnWorkGroupInput): Promise<WorkGroupResult<SpawnWorkGroupOutput>>;
   startSideTask(identity: Identity, input: StartSideTaskInput): Promise<WorkGroupResult<StartSideTaskOutput>>;
   reportWorkGroup(identity: Identity, input: ReportWorkGroupInput): Promise<WorkGroupResult<ReportWorkGroupOutput>>;
+  /** 字段不齐、没进 `reportWorkGroup` 就被退回的上报：撤掉它的占位。认不出、或不是本组凭证的不动。 */
+  withdrawRefusedReport(identity: Identity, rawInput: unknown): Promise<WorkGroupResult<undefined>>;
   setWorkGroupQueue(identity: Identity, input: SetWorkGroupQueueInput): Promise<WorkGroupResult<SetWorkGroupQueueOutput>>;
   waitWorkGroup(identity: Identity, input: WaitWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitWorkGroupOutput>>;
   waitAllWorkGroups(identity: Identity, input: WaitAllWorkGroupsInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitAllWorkGroupsOutput>>;
