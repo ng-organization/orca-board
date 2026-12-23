@@ -4,7 +4,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AllErrorCodeSchema, contract, listContractProcedures, parseJson } from "@orca-board/contract";
+import { AllErrorCodeSchema, baseContract, contract, listContractProcedures, parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -144,7 +144,7 @@ function commandSummary(helpText: string, commandPath: string): string | undefin
 }
 
 it("#911 标准1：contract 中工作组 9 个、席位 3 个接口全部开放给 AI 命令行（exposeToAiCli: true）", () => {
-  const entries = listContractProcedures(contract).filter((e) => /^(?:workGroups|slots)\./u.test(e.keyPath));
+  const entries = listContractProcedures(baseContract).filter((e) => /^(?:workGroups|slots)\./u.test(e.keyPath));
   expect(entries.map((e) => e.keyPath).sort()).toEqual(EXPECTED_KEY_PATHS);
   for (const entry of entries) {
     const meta = CliMetaSchema.parse(entry.procedure["~orpc"].meta);
