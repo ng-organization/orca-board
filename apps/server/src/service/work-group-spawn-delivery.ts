@@ -1,7 +1,7 @@
 import type { AiProgramEntry } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort, HerdrSendResult, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrListResult, HerdrSendResult } from "../adapters/herdr-types.ts";
 
 /** Same limit herdr-core itself uses when it starts a template and waits for it. */
 const READY_TIMEOUT_MS = 60_000;
@@ -10,7 +10,7 @@ const POLL_INTERVAL_MS = 500;
 const SCREEN_LINES = 15;
 const SCREEN_MAX_CHARS = 1_500;
 const RETRY_HINT =
-  "The spawn was undone. If the screen shows a dialog, answer it once by hand on that machine, then retry the spawn.";
+  "If the screen shows a dialog, answer it once by hand on that machine, then retry the spawn.";
 
 export interface SpawnDeliveryParams {
   readonly herdrClient: HerdrClientPort;
@@ -34,16 +34,28 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** A failed look is not a verdict on the program: it reads as "unknown" and the caller keeps polling until its deadline. */
+function isMachineConnected(listed: HerdrListResult, address: string): boolean {
+  const slash = address.indexOf("/");
+  if (slash < 0) return true;
+  return listed.machines.some((machine) => machine.name === address.slice(0, slash) && machine.state === "connected");
+}
+
+/**
+ * A terminal that is gone from the list was removed (its group was disbanded, say) and counts as exited.
+ * A failed look or a disconnected machine is not a verdict on the program: it reads as "unknown" and the
+ * caller keeps polling until its deadline.
+ */
 async function observe(params: SpawnDeliveryParams): Promise<Observed> {
-  let terminal: HerdrTerminal | undefined;
+  let listed: HerdrListResult;
   try {
-    const { terminals } = await params.herdrClient.listTerminals(true);
-    terminal = terminals.find((item) => item.address === params.address);
+    listed = await params.herdrClient.listTerminals(true);
   } catch (err: unknown) {
     return { state: `unknown (${errorText(err)})`, turn: 0 };
   }
-  if (terminal === undefined) return { state: "unreported", turn: 0 };
+  const terminal = listed.terminals.find((item) => item.address === params.address);
+  if (terminal === undefined) {
+    return { state: isMachineConnected(listed, params.address) ? "exited" : "unknown (machine not connected)", turn: 0 };
+  }
   if (terminal.state === "finished") return { state: "exited", turn: terminal.turn };
   const status = terminal.reported ? terminal.status?.state : undefined;
   return { state: status ?? "unreported", turn: terminal.turn };
