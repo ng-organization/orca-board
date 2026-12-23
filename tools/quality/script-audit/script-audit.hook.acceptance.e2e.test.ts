@@ -10,7 +10,6 @@ const GOOD_CONFIG = 'directories = ["~/scripts"]\n';
 
 let fx: HooksTestFixture;
 let env: Record<string, string | undefined>;
-let originUrl = "";
 
 beforeEach(async () => {
   fx = await createHooksTestFixture();
@@ -25,11 +24,6 @@ beforeEach(async () => {
   await mkdir(join(fx.tempDir, "fake-home/scripts"), { recursive: true });
   await writeFile(join(fx.tempDir, "fake-home/scripts/plain.sh"), script("echo hi"));
   await configure(GOOD_CONFIG);
-  // 临时目录里的裸仓库当 origin，推送网址跟它配的一样：防泄露问得到远端，不会多打改查全部历史的提示。
-  originUrl = join(fx.tempDir, "origin.git");
-  await fx.git(["init", "-q", "--bare", originUrl]);
-  await fx.git(["remote", "add", "origin", originUrl]);
-  await fx.git(["push", "-q", "origin", "main"]);
 });
 
 afterEach(async () => {
@@ -60,7 +54,8 @@ async function auditedDaysAgo(days: number): Promise<readonly FileSnapshot[]> {
 async function push(content: string): Promise<Awaited<ReturnType<HooksTestFixture["runPrePush"]>>> {
   const oldSha = await fx.git(["rev-parse", "HEAD"]);
   const newSha = await fx.commitFile("change.txt", content, "change");
-  return fx.runPrePush({ url: originUrl, newSha, oldSha, env });
+  // 推送网址就是夹具给 origin 配的那个：防泄露问得到远端，不会多打改查全部历史的提示。
+  return fx.runPrePush({ url: await fx.pushUrlOf("origin"), newSha, oldSha }, env);
 }
 
 it("#1208 留言三：防泄露过了、上次是 8 天前：盘点跑了、记录更新，输出走标准错误，推送退出码 0", async () => {
