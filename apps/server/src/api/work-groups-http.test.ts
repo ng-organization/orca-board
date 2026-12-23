@@ -4,7 +4,7 @@ import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { mountMemoryApp } from "../testing/work-group-memory-app-test-fixture.ts";
 import {
-  LEAD, PROJECT, closeMemoryWorkGroups, doneReport, joinGroup, memoryCore, startMemoryWorkGroups,
+  ISSUE, LEAD, PROJECT, closeMemoryWorkGroups, doneReport, joinGroup, memoryCore, startMemoryWorkGroups,
 } from "../testing/work-group-memory-service-test-fixture.ts";
 import { createQueueHarness, expectLeadOn, leadLabels, queueState, sideEffects } from "../testing/work-group-queue-test-fixture.ts";
 import { runCleanups } from "../testing/work-group-server-test-fixture.ts";
@@ -42,7 +42,9 @@ it("起组、汇报、查、列、等、解散都能从 HTTP 走通", async () =
   const core = await memoryCore();
   const wg = await startMemoryWorkGroups(core);
   const app = mountMemoryApp(wg);
-  const groupId = await app.startGroup();
+  const started = await app.send("POST", "/work-groups", { projectId: PROJECT, issueNumber: ISSUE, leadTerminalId: LEAD });
+  const { groupId } = parseJson(started.text, z.looseObject({ groupId: z.string() }));
+  expect.soft(bodyOf(started)).toMatchObject({ groupId, configVersion: wg.orchestration.version });
   await joinGroup(core, MEMBER, groupId);
   const at = `/work-groups/${groupId}`;
 
