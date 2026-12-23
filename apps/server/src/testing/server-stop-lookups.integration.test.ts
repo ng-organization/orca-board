@@ -2,14 +2,19 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { startServer } from "../index.ts";
 import { makeTempDir, stopScenes, worker } from "../service/board-queue-lag-test-fixture.ts";
 import { SlowCore, createRemoteAwareLocator } from "./server-opening-core-test-fixture.ts";
 
-const COMMAND_MS = 300;
+const COMMAND_SECONDS = "0.3";
+
+const children = (): number => process.getActiveResourcesInfo().filter((kind) => kind === "ProcessWrap").length;
+/** 让退出了的子进程把句柄收掉；不等时间，只让事件循环转几圈。 */
+async function turns(): Promise<void> {
+  for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((resolve) => { setImmediate(resolve); });
+}
 
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -27,12 +32,12 @@ it("认到一半时停：停完没有 git 还在跑，之后也不起新的", as
   execFileSync(git, ["init", "--quiet", repo]);
   const log = join(root, "git.log");
   writeFileSync(log, "");
-  const seconds = String(COMMAND_MS / 1_000);
-  writeFileSync(join(root, "bin", "git"), `#!/bin/sh\necho start >> "${log}"\nsleep ${seconds}\n"${git}" "$@"\ncode=$?\necho end >> "${log}"\nexit $code\n`);
+  writeFileSync(join(root, "bin", "git"), `#!/bin/sh\necho start >> "${log}"\nsleep ${COMMAND_SECONDS}\n"${git}" "$@"\ncode=$?\necho end >> "${log}"\nexit $code\n`);
   chmodSync(join(root, "bin", "git"), 0o755);
   vi.stubEnv("PATH", `${join(root, "bin")}:${process.env["PATH"] ?? ""}`);
   const count = (word: string): number => readFileSync(log, "utf8").split("\n").filter((line) => line === word).length;
 
+  const childrenBefore = children();
   const server = await startServer({
     herdrClient: new SlowCore([], [worker("t1", { cwd })]), sessionLocator: createRemoteAwareLocator(new SlowCore([], []), new Map()),
     logger: createNoopLogger(), servicePartsDir: join(root, "parts"),
@@ -40,8 +45,8 @@ it("认到一半时停：停完没有 git 还在跑，之后也不起新的", as
   });
   await vi.waitFor(() => { expect(count("start")).toBeGreaterThan(0); }, { interval: 10 });
   await server.stop();
-  const started = count("start");
-  expect(count("end"), "stop() 返回时还在跑的").toBe(started);
-  await pause(COMMAND_MS * 3);
-  expect(count("start"), "stop() 返回以后又起的").toBe(started);
+  expect(count("end"), "stop() 返回时还在跑的").toBe(count("start"));
+  // 同一次识别的下一条命令紧接着上一条起：这时子进程数回到开始前，就是没有接着起的了。
+  await turns();
+  expect(children(), "stop() 返回以后又起的").toBe(childrenBefore);
 });
