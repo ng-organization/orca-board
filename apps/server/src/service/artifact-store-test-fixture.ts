@@ -186,7 +186,7 @@ export function listDisk(rootDir: string): readonly string[] {
 
 /** Paths the store keeps for these records: a folder each, with its files numbered from 1. */
 export function pathsOf(...records: readonly ArtifactRecord[]): readonly string[] {
-  return records.flatMap((record) => [record.id, ...record.files.map((_, index) => `${record.id}/${String(index + 1)}`)]).toSorted();
+  return records.flatMap((record) => [record.id, ...Array.from(record.files.keys(), (index) => `${record.id}/${String(index + 1)}`)]).toSorted();
 }
 
 /** Lays out a finished folder by hand, as it is between the rename and the record. */
