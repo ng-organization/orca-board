@@ -101,7 +101,7 @@ describe("解散收登记的工作目录", () => {
 
   it("删不掉就抛错，让解散停下", async () => {
     const { deps } = fakeMachine({ worktree: fakeHcExecResult({ code: 128, stderr: "locked" }) });
-    await expect(removeDisbandedWorktree(deps, { ...TREE, force: false })).rejects.toThrow(/locked/u);
+    await expect(removeDisbandedWorktree(deps, { ...TREE, force: false })).rejects.toThrow(/git worktree remove failed .*exit code 128/u);
   });
 });
 
@@ -127,6 +127,6 @@ describe("解散收验收临时目录", () => {
     expect((await clean({ find: fakeHcExecResult({ code: 1, stderr: "denied" }) })).items).toMatchObject([{ status: "check_failed_preserved" }]);
     const [stuck] = (await clean({ rm: fakeHcExecResult({ code: 1, stderr: "busy" }) })).items;
     expect(stuck?.status).toBe("remove_failed");
-    expect(stuck?.detail).toContain("busy");
+    expect(stuck?.detail).toMatch(/rm -rf failed .*exit code 1$/u);
   });
 });
