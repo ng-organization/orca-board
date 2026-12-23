@@ -41,6 +41,14 @@ interface AgentActivityTrackerEntry {
   readonly conversationSeq: number | undefined;
 }
 
+/** What reading an agent's conversation says about when it last moved. */
+export interface ConversationTimes {
+  /** From the conversation itself; only ever moves the last activity forward. */
+  readonly lastActivityAt: string | null;
+  /** From the store, a stand-in until a timed record is read: null takes it back, undefined leaves it as it is. */
+  readonly storedAt?: string | null | undefined;
+}
+
 function toIsoIfValid(ms: number | null | undefined): string | null {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return null;
   return new Date(ms).toISOString();
@@ -118,6 +126,8 @@ export function extractCompletedGroupIds(
 
 export class BoardActivityTracker {
   private readonly entries = new Map<AgentId, AgentActivityTrackerEntry>();
+  /** Kept apart from what was really seen, so that taking it back takes nothing else along. */
+  private readonly storedTimes = new Map<AgentId, string>();
   private readonly awaitingFirstRead = new Set<AgentId>();
 
   /** The conversation file has not been read yet, so silence proves nothing so far. */
@@ -199,7 +209,7 @@ export class BoardActivityTracker {
       foregroundKey,
       conversationSeq: params.conversationSeq ?? prev?.conversationSeq,
     });
-    return lastActivityAt;
+    return this.getLastActivityAt(params.agentId) ?? lastActivityAt;
   }
 
   recordSummary(
@@ -224,16 +234,20 @@ export class BoardActivityTracker {
     });
   }
 
-  isNewerActivity(agentId: AgentId, activityAt: string | null): boolean {
+  /** True when recording these times would show another last activity, later or earlier. */
+  changesActivity(agentId: AgentId, times: ConversationTimes): boolean {
     const prev = this.entries.get(agentId);
-    return prev !== undefined && maxIso([prev.lastActivityAt, activityAt]) !== prev.lastActivityAt;
+    if (prev === undefined) return false;
+    const storedAt = times.storedAt === undefined ? this.storedTimes.get(agentId) : times.storedAt;
+    return maxIso([prev.lastActivityAt, times.lastActivityAt, storedAt]) !== this.getLastActivityAt(agentId);
   }
 
-  /** Moves the last activity forward; an older time changes nothing. */
-  recordConversationActivity(agentId: AgentId, conversationActivityAt: string | null): void {
+  recordConversationActivity(agentId: AgentId, times: ConversationTimes): void {
     const prev = this.entries.get(agentId);
-    if (prev === undefined || conversationActivityAt === null) return;
-    const lastActivityAt = maxIso([prev.lastActivityAt, conversationActivityAt]) ?? prev.lastActivityAt;
+    if (prev === undefined) return;
+    if (times.storedAt === null) this.storedTimes.delete(agentId);
+    else if (times.storedAt !== undefined) this.storedTimes.set(agentId, times.storedAt);
+    const lastActivityAt = maxIso([prev.lastActivityAt, times.lastActivityAt]) ?? prev.lastActivityAt;
     this.entries.set(agentId, { ...prev, lastActivityAt });
   }
 
@@ -249,11 +263,13 @@ export class BoardActivityTracker {
   }
 
   getLastActivityAt(agentId: AgentId): string | undefined {
-    return this.entries.get(agentId)?.lastActivityAt;
+    const seenAt = this.entries.get(agentId)?.lastActivityAt;
+    return seenAt === undefined ? undefined : (maxIso([seenAt, this.storedTimes.get(agentId)]) ?? seenAt);
   }
 
   delete(agentId: AgentId): void {
     this.entries.delete(agentId);
+    this.storedTimes.delete(agentId);
     this.awaitingFirstRead.delete(agentId);
   }
 }

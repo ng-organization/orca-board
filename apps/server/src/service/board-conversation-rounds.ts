@@ -3,7 +3,7 @@ import type { LocatedSession } from "../adapters/conversation-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { isRemoteReadTimeout } from "../adapters/remote-file-tail-batch.ts";
 import { emitLiveDiff, snapshotBoardLiveFields, type BoardActivityEventState } from "./board-activity-events.ts";
-import type { BoardActivityTracker } from "./board-activity-tracker.ts";
+import type { BoardActivityTracker, ConversationTimes } from "./board-activity-tracker.ts";
 import {
   BoardConversationActivityProbe, describeReadFailure, type BoardConversationActivityProbeOptions,
   type ConversationActivityReading, type RemoteActivityItem,
@@ -21,6 +21,7 @@ type RoundBoardState = BoardActivityEventState & { readonly machines: MachineReg
 
 /** One agent's reads. A removed agent drops its entry, which voids reads still under way. */
 interface AgentReads {
+  /** Without the store's time: this goes in with every terminal listing as activity really seen. */
   lastActivityAt: string | null;
   failedInARow: number;
   /** Which lookup this was, counting up; 0 when never looked up. */
@@ -216,11 +217,11 @@ export class BoardConversationRounds {
     return !this.stopped && this.readsByAgent.get(target.agentId) === reads;
   }
 
-  /** Synchronous on purpose. Only ever moves activity forward; status and name are not touched. */
+  /** Synchronous on purpose. Takes back nothing but the time from the store; status and name are not touched. */
   private applyReadings(
     state: RoundBoardState, items: readonly RoundItem[], readings: readonly ConversationActivityReading[],
   ): void {
-    const changes: { readonly agentId: AgentId; readonly lastActivityAt: string | null; readonly settles: boolean }[] = [];
+    const changes: { readonly agentId: AgentId; readonly times: ConversationTimes; readonly settles: boolean }[] = [];
     items.forEach((item, index) => {
       const reading = readings[index];
       const { agentId } = item.target;
@@ -232,20 +233,18 @@ export class BoardConversationRounds {
       if (reading.kind === "read") item.reads.failedInARow = 0;
       if (reading.kind === "failed") item.reads.failedInARow += 1;
       const unreadable = reading.kind === "failed" && item.reads.failedInARow >= FAILED_READS_BEFORE_UNREADABLE;
-      const stored = unreadable ? this.files.readStored(item.target, state.now().getTime()).lastActivityAt : null;
-      const lastActivityAt = reading.lastActivityAt ?? stored;
+      const { lastActivityAt, storedAt } = reading;
+      const standIn = unreadable && storedAt === undefined ? this.files.readStored(item.target, state.now().getTime()).storedAt : storedAt;
       item.reads.lastActivityAt = lastActivityAt ?? item.reads.lastActivityAt;
-      changes.push({ agentId, lastActivityAt, settles: reading.kind === "read" || unreadable });
+      changes.push({ agentId, times: { lastActivityAt, storedAt: standIn }, settles: reading.kind === "read" || unreadable });
     });
-    const news = changes.filter(({ agentId, lastActivityAt, settles }) =>
-      (settles && this.tracker.isAwaitingFirstRead(agentId)) ||
-      this.tracker.isNewerActivity(agentId, lastActivityAt));
-    if (news.length === 0) return;
-    const prev = snapshotBoardLiveFields(state);
-    for (const { agentId, lastActivityAt, settles } of news) {
-      this.tracker.recordConversationActivity(agentId, lastActivityAt);
+    const hasNews = changes.some(({ agentId, times, settles }) =>
+      (settles && this.tracker.isAwaitingFirstRead(agentId)) || this.tracker.changesActivity(agentId, times));
+    const prev = hasNews ? snapshotBoardLiveFields(state) : null;
+    for (const { agentId, times, settles } of changes) {
+      this.tracker.recordConversationActivity(agentId, times);
       if (settles) this.tracker.settleFirstRead(agentId);
     }
-    emitLiveDiff(state, prev, true);
+    if (prev !== null) emitLiveDiff(state, prev, true);
   }
 }
