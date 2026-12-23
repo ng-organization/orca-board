@@ -107,16 +107,19 @@ export async function createHooksTestFixture(): Promise<HooksTestFixture> {
 }
 
 /** 工作流里的命令从仓库根起 `tools/…`，用 `$RUNNER_TEMP/bin` 下的 gitleaks。 */
-export async function prepareWorkflowScan(fx: HooksTestFixture, command: string): Promise<() => Promise<RunResult>> {
+export async function prepareWorkflowScan(
+  fx: HooksTestFixture,
+  command: string,
+): Promise<(env?: Env) => Promise<RunResult>> {
   const runnerTemp = join(fx.tempDir, "runner-temp");
   await mkdir(runnerTemp);
   await symlink(fx.toolBinDir, join(runnerTemp, "bin"));
   await symlink(join(REPO_ROOT, "tools"), join(fx.repoDir, "tools"));
-  return () =>
+  return (env = {}) =>
     spawnCommand({
       bin: join(fx.toolBinDir, "bash"),
       args: ["-euo", "pipefail", "-c", command],
       cwd: fx.repoDir,
-      env: { ...fx.baseEnv, RUNNER_TEMP: runnerTemp },
+      env: { ...fx.baseEnv, RUNNER_TEMP: runnerTemp, ...env },
     });
 }
