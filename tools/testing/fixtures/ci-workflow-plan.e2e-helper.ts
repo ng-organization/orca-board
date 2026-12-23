@@ -8,8 +8,13 @@ const JOBS_THAT_RUN: Readonly<Record<ScenarioName, readonly string[]>> = {
   "push-main": ["warm-cache"],
   "pr-normal": ["pr-guard", "static", "test-unit", "test-integration", "test-e2e", "bug-regression"],
   "pr-check-adjustment": ["pr-guard", "static", "test-unit", "test-integration", "test-e2e", "bug-regression"],
+  "pr-draft": ["pr-guard", "static", "test-unit", "test-integration"],
+  "pr-ready": ["pr-guard", "static", "test-unit", "test-integration", "test-e2e", "bug-regression"],
   "merge-group": ["static", "test-unit", "test-integration", "test-e2e"],
 };
+
+/** 草稿的 check 不看上游结果，一律判红：没跑过浏览器测试，不能留下绿的或跳过的必过检查。 */
+export const ALWAYS_RED_SCENARIO: ScenarioName = "pr-draft";
 
 /** 表里出现过的全部任务名（不含 check）。 */
 export const PLANNED_JOBS: readonly string[] = [...new Set(Object.values(JOBS_THAT_RUN).flat())].sort();
