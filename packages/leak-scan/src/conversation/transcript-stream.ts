@@ -1,3 +1,4 @@
+import type { Hash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import {
   extractConversationLineDetails,
@@ -17,8 +18,7 @@ export const ROLE_STATE_UNKNOWN = 0;
 export const ROLE_STATE_MARKED = 1;
 const ROLE_STATE_NORMAL = 2;
 
-export const HEAD_FINGERPRINT_MAX_BYTES = 4096;
-const READ_CHUNK_BYTES = 256 * 1024;
+export const READ_CHUNK_BYTES = 256 * 1024;
 const META_PROBE_CHUNK_BYTES = 64 * 1024;
 const NEWLINE_BYTE = 0x0a;
 
@@ -66,8 +66,6 @@ export interface LineStreamState {
   pendingChunks: Buffer[];
   pendingBytes: number;
   consumedBytes: number;
-  readonly headChunks: Buffer[];
-  headCollected: number;
 }
 
 export function withOpenedReadFd<T>(filePath: string, fn: (fd: number) => T): T {
@@ -194,14 +192,15 @@ function processCandidateLine(ctx: ScanParseContext, line: Buffer): void {
   }
 }
 
-function collectHeadSlice(state: LineStreamState, slice: Buffer, captureHead: boolean): void {
-  if (!captureHead || state.headCollected >= HEAD_FINGERPRINT_MAX_BYTES) return;
-  const need = HEAD_FINGERPRINT_MAX_BYTES - state.headCollected;
-  const take = slice.subarray(0, Math.min(slice.length, need));
-  if (take.length > 0) {
-    state.headChunks.push(Buffer.from(take));
-    state.headCollected += take.length;
-  }
+/**
+ * Feeds `hash` the bytes up to and including the last newline of `chunk`, together with
+ * the pending bytes they complete. An unfinished last line stays out, like it stays unread.
+ */
+function hashCompletedLines(hash: Hash, state: LineStreamState, chunk: Buffer): void {
+  const lastNewline = chunk.lastIndexOf(NEWLINE_BYTE);
+  if (lastNewline === -1) return;
+  for (const pending of state.pendingChunks) hash.update(pending);
+  hash.update(chunk.subarray(0, lastNewline + 1));
 }
 
 function consumeChunkLines(
@@ -250,14 +249,19 @@ export function createScanContext(params: {
 }
 
 export function createLineStreamState(): LineStreamState {
-  return { pendingChunks: [], pendingBytes: 0, consumedBytes: 0, headChunks: [], headCollected: 0 };
+  return { pendingChunks: [], pendingBytes: 0, consumedBytes: 0 };
 }
 
+/**
+ * Parses complete lines from `startOffset` on. `consumedHash` receives exactly the bytes
+ * counted in `state.consumedBytes`, from the same buffers that were parsed: hashing them in
+ * a second read could record content that a concurrent rewrite put there and nobody parsed.
+ */
 export function readChunksIntoContext(params: {
   readonly fd: number;
   readonly startOffset: number;
   readonly fileSize: number;
-  readonly captureHead: boolean;
+  readonly consumedHash: Hash;
   readonly ctx: ScanParseContext;
   readonly state: LineStreamState;
 }): void {
@@ -269,7 +273,7 @@ export function readChunksIntoContext(params: {
     if (n === 0) break;
     position += n;
     const slice = readBuf.subarray(0, n);
-    collectHeadSlice(params.state, slice, params.captureHead);
+    hashCompletedLines(params.consumedHash, params.state, slice);
     consumeChunkLines(params.ctx, slice, params.state);
   }
 }

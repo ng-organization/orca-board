@@ -14,7 +14,6 @@ import {
   isClaudeTranscriptExcludedByContent,
   isTranscriptUnchanged,
   readTranscriptDiskUpdate,
-  type FileHeadFingerprint,
   type TranscriptStatSnapshot,
 } from "./transcript-scanner.ts";
 
@@ -40,7 +39,7 @@ export type PreparedFileAction =
       readonly baseCached: StoredFileRow | undefined;
       readonly st: TranscriptStatSnapshot;
       readonly offset: number;
-      readonly head: FileHeadFingerprint;
+      readonly readHash: Buffer;
       readonly roleState: number;
       readonly reindex: boolean;
       readonly docs: readonly PreparedDoc[];
@@ -216,7 +215,7 @@ export function prepareSingleFileOffLock(params: {
       baseCached: cached,
       st: update.st,
       offset: update.offset,
-      head: update.head,
+      readHash: update.readHash,
       roleState: update.roleState,
       reindex: update.reindex,
       docs: prepared.docs,
@@ -263,8 +262,8 @@ function upsertActionAndCollectPostingsLocked(
     size: action.st.size,
     mtimeNs: action.st.mtimeNs,
     offset: action.offset,
-    headLen: action.head.headLen,
-    headHash: action.head.headHash,
+    headLen: action.offset,
+    headHash: action.readHash,
     roleState: action.roleState,
     excluded: 0,
   });
