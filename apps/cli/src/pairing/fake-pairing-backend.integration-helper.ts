@@ -5,7 +5,7 @@ import {
   startFakeContractBackend,
   type FakeBackendHandle,
   type FakeBackendOptions,
-} from "./fake-backend.integration-helper.ts";
+} from "../testing/fake-backend.integration-helper.ts";
 
 export { TEST_DEVICE_ID_1, TEST_DEVICE_ID_2, TEST_PAIRING_SHORT_CODE };
 

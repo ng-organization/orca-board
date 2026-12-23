@@ -23,7 +23,7 @@ import {
   TEST_PAIRING_SHORT_CODE,
   startFakeSegment2Backend,
   type FakeSegment2BackendHandle,
-} from "../testing/fake-pairing-backend.integration-helper.ts";
+} from "./fake-pairing-backend.integration-helper.ts";
 import { CLI_DETAIL_I18N_KEYS } from "../shared/messages.ts";
 import type { PairingScreenShowOptions } from "./qr.ts";
 import { createDefaultCliDeps, runOrcaCli } from "../runner.ts";
