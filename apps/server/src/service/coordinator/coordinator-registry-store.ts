@@ -74,18 +74,18 @@ interface Submission {
   readonly tried: Map<string, Applied>;
   /** Some write reported an error, so nothing can be answered before the next successful read. */
   uncertain: boolean;
-  /** That write was a promotion. */
-  promotionUnsettled: boolean;
+  /** The terminal that write would have made current, if it was a promotion. */
+  unsettledPromotion: string | null;
 }
 
 interface Decision {
   readonly result: ApplyResult;
-  readonly write: { readonly value: unknown; readonly promotes: boolean } | null;
+  readonly write: { readonly value: unknown; readonly promotes: string | null } | null;
 }
 type Try =
   | { readonly end: "settled"; readonly result: ApplyResult }
   | { readonly end: "unread" | "conflict"; readonly error: unknown }
-  | { readonly end: "write_failed"; readonly error: unknown; readonly promotes: boolean };
+  | { readonly end: "write_failed"; readonly error: unknown; readonly promotes: string | null };
 
 const answer = (result: ApplyResult): Decision => ({ result, write: null });
 
@@ -112,7 +112,8 @@ function settlePromotion(reread: CoordinatorRegistry, event: StoreEvent, now: nu
 }
 
 function decide(deps: StoreDeps, submission: Submission, raw: unknown): Decision {
-  const { docName, event, projectId, promotionUnsettled, tried, uncertain } = submission;
+  const { docName, event, projectId, tried, uncertain, unsettledPromotion } = submission;
+  const promotionUnsettled = unsettledPromotion !== null;
   const { reading, writeId } = interpret(raw, projectId);
   const settled = writeId === null ? undefined : tried.get(writeId);
   if (settled !== undefined) return answer(settled);
@@ -123,8 +124,10 @@ function decide(deps: StoreDeps, submission: Submission, raw: unknown): Decision
   const { registry: after, actions, refused } = promotionUnsettled ? settlePromotion(before, event, now) : advanceReplacement(before, event, now);
   const applied: Applied = { outcome: "applied", actions, refused, dropEarlierActions: promotionUnsettled };
   if (isDeepStrictEqual(after, before)) {
-    // Either somebody else did the same, or they wrote on top of ours and the actions of that write are lost.
-    if (uncertain && !promotionUnsettled) deps.logger?.warn("coordinator_registry_write_overtaken", { docName, event: event.type });
+    // Either somebody else did the same, or they wrote on top of ours and the actions of that write are lost. Nothing is
+    // lost if the promotion turns out to have been written: all that is left to do is issued again.
+    const promoted = unsettledPromotion !== null && before.recentTerminalIds.includes(unsettledPromotion);
+    if (uncertain && !promoted) deps.logger?.warn("coordinator_registry_write_overtaken", { docName, event: event.type });
     return answer(applied);
   }
   const nextId = deps.randomId();
@@ -132,7 +135,8 @@ function decide(deps: StoreDeps, submission: Submission, raw: unknown): Decision
   if (after.messages.length > before.messages.length && !hasRoomForNewMessage(value)) return answer({ outcome: "full" });
   tried.set(nextId, applied);
   // Only a promotion starts another term.
-  return { result: applied, write: { value, promotes: after.current?.term !== before.current?.term } };
+  const promotes = after.current?.term === before.current?.term ? null : (after.current?.terminalId ?? null);
+  return { result: applied, write: { value, promotes } };
 }
 
 function logFailure(deps: StoreDeps, event: string, docName: string, error: unknown): void {
@@ -169,7 +173,7 @@ async function tryOnce(deps: StoreDeps, submission: Submission): Promise<Try> {
 async function submit(deps: StoreDeps, projectId: string, event: StoreEvent): Promise<ApplyResult> {
   const submission: Submission = {
     projectId, docName: coordinatorRegistryDocName(projectId), event,
-    tried: new Map(), uncertain: false, promotionUnsettled: false,
+    tried: new Map(), uncertain: false, unsettledPromotion: null,
   };
   let conflicts = 0;
   let retryMs = 0;
@@ -178,7 +182,7 @@ async function submit(deps: StoreDeps, projectId: string, event: StoreEvent): Pr
     if (outcome.end === "settled") return outcome.result;
     if (outcome.end === "write_failed") {
       submission.uncertain = true;
-      submission.promotionUnsettled ||= outcome.promotes;
+      submission.unsettledPromotion ??= outcome.promotes;
     } else if (outcome.end === "conflict") {
       conflicts += 1;
       if (conflicts < MAX_CONFLICTS) continue;

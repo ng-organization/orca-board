@@ -47,12 +47,16 @@ async function openBeforePromotion(): Promise<{ readonly rig: Rig; readonly prom
   return { rig, promoting: last.event };
 }
 /** 那次写成了却报错，重读之前先断一下，断着的时候别处又存进来一条消息。 */
-async function overtake(rig: Rig, store: CoordinatorRegistryStore, event: StoreEvent): Promise<Awaited<ReturnType<typeof store.apply>>> {
-  rig.docs.plan({ outcome: "lands_then_fails", meanwhile: () => { rig.docs.failingReads.set(rig.docName(), Infinity); return nextTurn(); } });
+async function overtake(
+  rig: Rig, store: CoordinatorRegistryStore, event: StoreEvent,
+  { lost = [], theirs = [message("theirs", "别处来的")] }: { readonly lost?: readonly { readonly outcome: "never_lands" }[]; readonly theirs?: readonly StoreEvent[] } = {},
+): Promise<Awaited<ReturnType<typeof store.apply>>> {
+  rig.docs.plan(...lost, { outcome: "lands_then_fails", meanwhile: () => { rig.docs.failingReads.set(rig.docName(), Infinity); return nextTurn(); } });
   const applying = store.apply(PROJECT, event);
   for (let turn = 0; turn < 5; turn += 1) await nextTurn();
   rig.docs.failingReads.clear();
-  await rig.settle(rig.open().apply(PROJECT, message("theirs", "别处来的")));
+  const there = rig.open();
+  for (const other of theirs) await rig.actionsOf(other, there);
   return rig.settle(applying);
 }
 
@@ -218,4 +222,35 @@ it("别的事件触发的转正没写成 · 只退回，旧的照常当对接，
   rig.docs.plan({ outcome: "never_lands" });
   expect(pushesIn(await rig.apply(promoting))).toEqual(["replacement_failed"]);
   expect(await rig.registry()).toMatchObject({ current: { terminalId: HOLDER, gone: false }, replacement: { stage: "rolling_back" } });
+});
+
+/** 转正那次没落地；退回那次写成了却报错，重读之前别处又写过。 */
+const LOST_PROMOTION = [{ outcome: "never_lands" }] as const;
+it.each([
+  { how: "别处只收了一条消息", open: openBeforePromotion, theirs: [message("theirs", "别处来的")] },
+  { how: "别处已经把退回做完了", open: openBeforePromotion, theirs: [{ type: "candidate_closed", replacementId: "r1" }] },
+  {
+    how: "旧的死了才转正的那种", theirs: [message("theirs", "别处来的")],
+    open: async () => {
+      const { rig, death } = await openBeforeDeath();
+      return { rig, promoting: death };
+    },
+  },
+] as const)("退回那次写成了却又被盖上 · $how：推送丢了认得出，记一行日志", async ({ open, theirs }) => {
+  const { rig, promoting } = await open();
+  const { store, logged } = observe(rig);
+  const result = await overtake(rig, store, promoting, { lost: LOST_PROMOTION, theirs });
+  expect(pushesIn(result)).toEqual([]);
+  expect(await rig.registry()).toMatchObject({ current: { terminalId: HOLDER }, lastFailure: { code: "promotion_not_written" } });
+  expect(logged.filter((event) => event === "coordinator_registry_write_overtaken")).toHaveLength(1);
+});
+
+it("转正写成了却报错，别处接着把换新做完了 · 什么都没丢，不记那一行", async () => {
+  const { rig, promoting } = await openBeforePromotion();
+  const { store, logged } = observe(rig);
+  await overtake(rig, store, promoting, { theirs: [
+    { type: "credential_revoked", terminalId: HOLDER }, { type: "wait_disconnected", terminalId: HOLDER }, { type: "labels_switched", replacementId: "r1" },
+  ] });
+  expect(await rig.registry()).toMatchObject({ current: { terminalId: NEXT, term: 2 }, replacement: null });
+  expect(logged).not.toContain("coordinator_registry_write_overtaken");
 });
