@@ -53,9 +53,16 @@ const OverviewTargetSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("issue"), projectId: ProjectIdSchema, number: IssueNumberSchema }),
 ]);
 
+/** Built from opaque ids only, so that no machine name can get in. */
+const WaitingItemIdSchema = z.union([
+  z.templateLiteral(["agent/", AgentIdSchema]),
+  z.templateLiteral(["report/", z.string().regex(/^[A-Za-z0-9_-]+$/u)]),
+  z.templateLiteral(["review/", ProjectIdSchema, "#", z.string().regex(/^[1-9][0-9]*$/u)]),
+]);
+
 const WaitingItemSchema = z.strictObject({
   /** Stays the same from one query to the next. */
-  id: z.string().min(1),
+  id: WaitingItemIdSchema,
   kind: z.enum([...WAITING_KINDS, "review"]),
   question: z.string().nullable(),
   issue: OverviewIssueRefSchema.nullable(),

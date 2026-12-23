@@ -1,54 +1,79 @@
-import { contractParts } from "@orca-board/contract";
-import { compareSince, issueKey, valueOr, type IssueLookup } from "./work-overview-issues.ts";
-import type {
-  GroupQueue, InProgressChild, InProgressItem, IssueInfo, ProjectId, QueuedItem, WaitingFor, WorkOverviewInput,
-} from "./work-overview-types.ts";
+import {
+  compareIssues, compareSince, compareValues, compareWaitingFor, issueKey,
+  type IssueBook, type IssueNode, type IssueState, type QueueLine,
+} from "./work-overview-issues.ts";
+import type { InProgressChild, InProgressItem, QueuedItem } from "./work-overview-types.ts";
 
-const { JOURNAL_STAGES } = contractParts["work-groups/journal"].values;
+const isSplit = (node: IssueNode): boolean => node.children.length > 0;
 
-type Progress = NonNullable<InProgressItem["progress"]>;
-
-interface OpenIssue {
-  readonly projectId: ProjectId;
-  readonly number: number;
-  readonly progress: Progress;
+function descendantsOf(node: IssueNode): readonly IssueNode[] {
+  return node.children.flatMap((child) => [child, ...descendantsOf(child)]);
 }
 
-interface QueuedIssue {
-  readonly projectId: ProjectId;
-  readonly number: number;
-  readonly waitingFor: WaitingFor;
+function rootOf(node: IssueNode): IssueNode {
+  return node.parent === null ? node : rootOf(node.parent);
 }
 
-/** Several steps mean several checks at once: the later stage counts, and of equal ones the earlier start. */
-function currentStep(steps: readonly Progress[]): Progress | null {
-  const [step] = steps.toSorted((left, right) => {
-    const byStage = JOURNAL_STAGES.indexOf(right.stage) - JOURNAL_STAGES.indexOf(left.stage);
-    return byStage === 0 ? compareSince(left.since, right.since) : byStage;
-  });
-  return step === undefined ? null : { stage: step.stage, since: step.since, precision: step.precision };
+/** Once every sub-issue is done, a parent only counts for work of its own, such as the final judging. */
+function hasOwnWork(state: IssueState): boolean {
+  return state.kind === "lined" || (state.kind === "open" && state.progress.stage !== "breakdown");
 }
 
-function collectOpen({ openIssues }: WorkOverviewInput): ReadonlyMap<string, OpenIssue> {
-  const issues = openIssues.ok ? openIssues.value.issues : [];
-  return new Map(issues.flatMap(({ projectId, issue, progress: { done, steps } }) => {
-    const progress = done ? null : currentStep(steps);
-    return progress === null ? [] : [[issueKey(projectId, issue), { projectId, number: issue, progress }] as const];
-  }));
-}
+/** An issue and all its sub-issues, however deep, which share one row. */
+class Family {
+  private readonly root: IssueNode;
+  private readonly book: IssueBook;
+  private readonly below: readonly IssueNode[];
+  private readonly lowest: readonly IssueNode[];
 
-/** Each queued issue waits for the one right before it, even when that one has started already. */
-function collectQueued(queues: readonly GroupQueue[]): ReadonlyMap<string, QueuedIssue> {
-  return new Map(queues.flatMap(({ projectId, currentIssue, queuedIssues }) => queuedIssues.map((number, index) => {
-    const predecessor = index === 0 ? currentIssue : queuedIssues[index - 1] ?? null;
-    const waitingFor: WaitingFor = predecessor === null ? { type: "unknown" } : { type: "group_predecessor", number: predecessor };
-    return [issueKey(projectId, number), { projectId, number, waitingFor }] as const;
-  })));
-}
+  constructor(root: IssueNode, book: IssueBook) {
+    this.root = root;
+    this.book = book;
+    this.below = descendantsOf(root);
+    this.lowest = this.below.filter((node) => !isSplit(node));
+  }
 
-function collectMerged({ mergedEntries }: WorkOverviewInput): ReadonlySet<string> {
-  const entries = mergedEntries.ok ? mergedEntries.value.entries : [];
-  return new Set(entries.flatMap(({ projectId, issue }) => issue === null ? [] : [issueKey(projectId, issue)]));
+  /** `null` when nothing in the family is in progress or lined up below its root. */
+  toRow(): InProgressItem | null {
+    const issue = this.book.ref(this.root);
+    if ([this.root, ...this.below].some((node) => this.needsRow(node))) {
+      const children = this.below.toSorted(compareIssues).flatMap((node) => this.toChild(node));
+      return { issue, progress: null, children, childrenTotal: this.lowest.length };
+    }
+    const state = this.book.stateOf(this.root);
+    const standsAlone = !isSplit(this.root) || (!this.isUnfinished(this.root) && hasOwnWork(state));
+    return state.kind === "open" && standsAlone ? { issue, progress: state.progress, children: [], childrenTotal: 0 } : null;
+  }
+
+  /** A sub-issue nothing is known about may still be unfinished. */
+  private isUnfinished(parent: IssueNode): boolean {
+    return descendantsOf(parent).some((node) => !isSplit(node) && this.book.stateOf(node).kind !== "done");
+  }
+
+  /** Whether this issue is a reason to show the row of the whole family. */
+  private needsRow(node: IssueNode): boolean {
+    const state = this.book.stateOf(node);
+    if (isSplit(node) && this.isUnfinished(node)) {
+      return state.kind === "open" || (state.kind === "lined" && state.current && node !== this.root);
+    }
+    if (node === this.root) return false;
+    return isSplit(node) ? hasOwnWork(state) : state.kind === "open" || state.kind === "lined";
+  }
+
+  /** Layers in between are left out, unless all their sub-issues are done and they have work of their own. */
+  private toChild(node: IssueNode): readonly InProgressChild[] {
+    const state = this.book.stateOf(node);
+    if (isSplit(node) && (this.isUnfinished(node) || !hasOwnWork(state))) return [];
+    const issue = this.book.ref(node);
+    switch (state.kind) {
+      case "open": return [{ issue, progress: state.progress, waitingFor: null }];
+      case "lined": return [{ issue, progress: null, waitingFor: state.waitingFor }];
+      case "idle": return [{ issue, progress: null, waitingFor: { type: "unknown" } }];
+      case "done":
+      case "unknown":
+        return [];
+    }
+  }
 }
 
 /** The longest-standing step of a row, which decides where the row goes. */
@@ -58,45 +83,57 @@ function rowSince({ progress, children }: InProgressItem): string | null {
   return earliest;
 }
 
+function compareRows(left: InProgressItem, right: InProgressItem): number {
+  const bySince = compareSince(rowSince(left), rowSince(right));
+  return bySince === 0 ? compareIssues(left.issue, right.issue) : bySince;
+}
+
+/** By first issue, then by the next ones; a group that ends sooner goes last. */
+function compareGroups(left: readonly QueueLine[], right: readonly QueueLine[]): number {
+  const byProject = compareValues(left[0]?.projectId ?? "", right[0]?.projectId ?? "");
+  if (byProject !== 0) return byProject;
+  const longer = left.length < right.length ? right : left;
+  const differences = [...longer.keys()].map((index) =>
+    compareValues(left[index]?.number ?? Infinity, right[index]?.number ?? Infinity));
+  return differences.find((difference) => difference !== 0) ?? 0;
+}
+
+/** Keeps the order within each group. An issue in several groups stays where its `waitingFor` comes from. */
+function layOutQueue(book: IssueBook, isListed: (line: QueueLine) => boolean): readonly QueueLine[] {
+  const isDeciding = (line: QueueLine): boolean => {
+    const state = book.stateOf(line);
+    return state.kind === "lined" && compareWaitingFor(state.waitingFor, line.waitingFor) === 0;
+  };
+  const taken = new Set<string>();
+  const groups = book.queues
+    .map((lines) => lines.filter((line) => isListed(line) && isDeciding(line)))
+    .toSorted(compareGroups)
+    .map((lines) => lines.filter((line) => {
+      const isFirst = !taken.has(issueKey(line));
+      taken.add(issueKey(line));
+      return isFirst;
+    }));
+  return groups.toSorted(compareGroups).flat();
+}
+
 /**
  * Lays out the issues in progress and the queued ones together, because each issue is listed once:
- * a queued sub-issue goes under its parent, everything else that is queued goes to the queue.
+ * whatever belongs to a family with a row is not listed in the queue again.
  */
-export function layOutWork(
-  input: WorkOverviewInput,
-  lookup: IssueLookup,
-): { readonly inProgress: InProgressItem[]; readonly queued: QueuedItem[] } {
-  const open = collectOpen(input);
-  const queued = collectQueued(valueOr(input.groupQueues, []));
-  const merged = collectMerged(input);
-  /** Issues that belong to a parent, or are one: they get no row of their own. */
-  const inFamily = new Set<string>();
-  const listed = new Set<string>(open.keys());
-
-  const toChild = (projectId: ProjectId, number: number): InProgressChild[] => {
-    const key = issueKey(projectId, number);
-    const progress = open.get(key)?.progress ?? null;
-    if (progress === null && (lookup.isClosed(key) || merged.has(key))) return [];
-    const waitingFor = progress === null ? queued.get(key)?.waitingFor ?? { type: "unknown" } : null;
-    return [{ issue: lookup.ref(projectId, number), progress, waitingFor }];
+export function layOutWork(book: IssueBook, journalRead: boolean): { readonly inProgress: InProgressItem[]; readonly queued: QueuedItem[] } {
+  const rows = new Map<IssueNode, InProgressItem>();
+  // Without the journal it is unknown what has started, so everything lined up stays in the queue.
+  const roots = journalRead ? [...book.nodes.values()].filter((node) => node.parent === null) : [];
+  for (const root of roots) {
+    const row = new Family(root, book).toRow();
+    if (row !== null) rows.set(root, row);
+  }
+  const isListed = (line: QueueLine): boolean => {
+    const node = book.nodes.get(issueKey(line));
+    return node === undefined || !rows.has(rootOf(node));
   };
-  const toParentRow = (parent: IssueInfo, numbers: readonly number[]): InProgressItem[] => {
-    const children = numbers.flatMap((number) => toChild(parent.projectId, number));
-    const keys = children.map(({ issue }) => issueKey(issue.projectId, issue.number));
-    for (const key of [issueKey(parent.projectId, parent.number), ...keys]) inFamily.add(key);
-    if (!keys.some((key) => open.has(key) || queued.has(key))) return [];
-    for (const key of keys) listed.add(key);
-    return [{ issue: lookup.ref(parent.projectId, parent.number), progress: null, children, childrenTotal: numbers.length }];
-  };
-
-  // Without the journal it is unknown what has started, so everything queued stays in the queue.
-  const parentRows = input.openIssues.ok ? lookup.families().flatMap(({ parent, children }) => toParentRow(parent, children)) : [];
-  const ownRows = [...open].filter(([key]) => !inFamily.has(key)).map(([, { projectId, number, progress }]) =>
-    ({ issue: lookup.ref(projectId, number), progress, children: [], childrenTotal: 0 }));
-
   return {
-    inProgress: [...parentRows, ...ownRows].toSorted((left, right) => compareSince(rowSince(left), rowSince(right))),
-    queued: [...queued].filter(([key]) => !listed.has(key)).map(([, { projectId, number, waitingFor }]) =>
-      ({ issue: lookup.ref(projectId, number), waitingFor })),
+    inProgress: [...rows.values()].toSorted(compareRows),
+    queued: layOutQueue(book, isListed).map((line) => ({ issue: book.ref(line), waitingFor: line.waitingFor })),
   };
 }
