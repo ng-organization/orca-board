@@ -105,6 +105,16 @@ function buildBackspaceKeys(count: number): string[] {
   return Array.from({ length: count }, () => "backspace");
 }
 
+const ENVELOPE_TAG_START_RE = /<(?=\/?hc(?:[\s>]|$))/giu;
+
+/**
+ * Wraps product-authored text the way `hc send` marks relayed messages, so the owner-quote check never collects it.
+ * Envelope tags inside the text get their `<` escaped; otherwise they would pair with, or swallow, the closing tag.
+ */
+function wrapProductText(text: string): string {
+  return `<hc from="orca-board">${text.replace(ENVELOPE_TAG_START_RE, "&lt;")}</hc>`;
+}
+
 export interface HerdrDispatchPort {
   sendToTerminal(params: HerdrSendParams): Promise<HerdrSendResult>;
   runTerminal(params: HerdrRunParams): Promise<HerdrTerminal>;
@@ -149,7 +159,7 @@ class HerdrDispatchImpl implements HerdrDispatchPort {
       "terminal.send",
       {
         terminal: params.terminal,
-        text: params.text,
+        text: params.source === "owner" ? params.text : wrapProductText(params.text),
         ...(params.ifStatus !== undefined ? { if: params.ifStatus } : {}),
       },
       HerdrSendResultSchema,

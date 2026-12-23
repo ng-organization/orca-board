@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { OutboundMessageIdSchema, SLASH_COMMAND_NAME_MAX_LENGTH, type AgentId, type OutboundMessageId, type SendAgentMessageInput, type SendableAgentStatus, type SlashCommand } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import { SLASH_COMMAND_TOKEN_PATTERN, type HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort, HerdrStatus } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrSendParams, HerdrSendResult, HerdrStatus } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { inspectLocalProcess, type LocalProcessStatus } from "../adapters/process-tree.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
@@ -185,6 +185,11 @@ class OwnerSendServiceImpl implements OwnerSendService {
     }
   }
 
+  /** The only exit for text the owner typed: sent unchanged, so the owner-quote check still catches it. */
+  private sendOwnerText(params: Omit<HerdrSendParams, "source">): Promise<HerdrSendResult> {
+    return this.options.herdrDispatch.sendToTerminal({ ...params, source: "owner" });
+  }
+
   private async dispatchPayload(params: {
     readonly hcAddress: string;
     readonly payload: string;
@@ -198,7 +203,7 @@ class OwnerSendServiceImpl implements OwnerSendService {
     const ifStatusOpt = params.ifStatus !== undefined ? { ifStatus: params.ifStatus } : {};
     const typeSlash = this.options.herdrDispatch.typeSlashCommand?.bind(this.options.herdrDispatch);
     if (params.slash === null || typeSlash === undefined || !params.waitingForInput) {
-      const res = await this.options.herdrDispatch.sendToTerminal({
+      const res = await this.sendOwnerText({
         terminal: params.hcAddress, text: params.payload, ...ifStatusOpt,
       });
       return { started: res.started };
@@ -209,7 +214,7 @@ class OwnerSendServiceImpl implements OwnerSendService {
     }
     await typeSlash({ terminal: params.hcAddress, command: params.slash.command, trailingSpace: params.slash.trailingSpace, submit: false });
     try {
-      const res = await this.options.herdrDispatch.sendToTerminal({
+      const res = await this.sendOwnerText({
         terminal: params.hcAddress, text: params.slash.rest, ...ifStatusOpt,
       });
       return { started: res.started };
