@@ -10,13 +10,13 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import * as contractExports from "../index.ts";
 import {
-  CONTRACT_VERSION,
   DeviceSummarySchema,
   ListDevicesOutputSchema,
   ProcedureAccessSchema,
   ProcedureCliSchema,
   Segment5BoardEventSchema,
-  contract,
+  baseContract,
+  computeContractVersion,
   listContractProcedures,
   parseJson,
   shouldApplySegment5BoardEvent,
@@ -105,7 +105,7 @@ const EXPECTED_ALERTS_ROUTES: Readonly<Record<string, readonly [string, string]>
 const OWNER_ONLY_ACCESS = { auth: "bearer", allowedIdentities: ["owner"] };
 
 function alertsEntries(): ReturnType<typeof listContractProcedures> {
-  return listContractProcedures(contract).filter((entry) => entry.keyPath.startsWith("alerts."));
+  return listContractProcedures(baseContract).filter((entry) => entry.keyPath.startsWith("alerts."));
 }
 
 function alertsEntry(keyPath: string): ReturnType<typeof listContractProcedures>[number] {
@@ -183,7 +183,7 @@ it("标准2：docs/reference/openapi.json 按当前 contract 重新生成，含�
   const expected = Object.fromEntries(
     Object.entries(EXPECTED_ALERTS_ROUTES).map(([keyPath, route]) => [keyPath, { route: [...route], access: OWNER_ONLY_ACCESS }]),
   );
-  expect({ version: doc.info.version, operations }).toEqual({ version: CONTRACT_VERSION, operations: expected });
+  expect({ version: doc.info.version, operations }).toEqual({ version: computeContractVersion(baseContract), operations: expected });
 });
 
 // ---------- 标准 2：设备摘要的 push 字段 ----------

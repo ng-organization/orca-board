@@ -110,6 +110,8 @@ import {
   waitAllWorkGroupsProcedure,
   waitWorkGroupProcedure,
 } from "../work-groups/work-groups-contract.ts";
+import { contractPartModules } from "#contract-part-modules";
+import { assembleContract } from "./contract-parts.ts";
 import {
   ListRecentErrorsOutputSchema,
   RecentErrorEntrySchema,
@@ -118,10 +120,10 @@ import {
 import { computeContractVersion } from "./version.ts";
 
 /**
- * Sole unified contract router shared by backend, board, CLI, and OpenAPI spec (#917).
+ * The hand-written half of the contract; new procedures go into `<feature>/<name>.part.ts` instead.
  * `pairing.exchange` is the sole unauthenticated API procedure (ADR 0014).
  */
-export const contract = {
+export const baseContract = {
   agents: {
     list: listAgentsProcedure,
     markRead: markAgentReadProcedure,
@@ -217,13 +219,7 @@ export const contract = {
   },
 } as const;
 
-export type Contract = typeof contract;
-export type ContractInputs = InferContractRouterInputs<Contract>;
-export type ContractOutputs = InferContractRouterOutputs<Contract>;
-
-export const CONTRACT_VERSION = computeContractVersion(contract);
-
-export const CONTRACT_COMMON_SCHEMAS = {
+export const BASE_CONTRACT_COMMON_SCHEMAS = {
   OwnerIdentity: { schema: OwnerIdentitySchema },
   Identity: { schema: IdentitySchema },
   BoardSettingsOutput: { schema: BoardSettingsOutputSchema },
@@ -259,3 +255,18 @@ export const CONTRACT_COMMON_SCHEMAS = {
   ...WORK_GROUPS_COMMON_SCHEMAS,
   ...SIDE_COMMON_SCHEMAS,
 } as const;
+
+const assembled = assembleContract(
+  { contract: baseContract, commonSchemas: BASE_CONTRACT_COMMON_SCHEMAS },
+  contractPartModules,
+);
+
+/** Sole unified contract router shared by backend, board, CLI, and OpenAPI spec (#917). */
+export const contract = assembled.contract;
+export const contractParts = assembled.parts;
+export const CONTRACT_COMMON_SCHEMAS = assembled.commonSchemas;
+export const CONTRACT_VERSION = computeContractVersion(contract);
+
+export type Contract = typeof contract;
+export type ContractInputs = InferContractRouterInputs<Contract>;
+export type ContractOutputs = InferContractRouterOutputs<Contract>;

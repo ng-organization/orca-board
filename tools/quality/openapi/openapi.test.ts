@@ -1,5 +1,6 @@
 import {
   CONTRACT_VERSION,
+  baseContract,
   baseProcedure,
   contract,
   listContractProcedures,
@@ -92,7 +93,7 @@ describe("checkOpenApi unit enforcement", () => {
     expect(missing.ok).toBe(false);
     expect(missing.violations[0]?.path).toBe(OPENAPI_RELATIVE_PATH);
 
-    const expected = await renderOpenApiJson(contract, true);
+    const expected = await renderOpenApiJson(baseContract, true);
     const tampered = expected.replace("orca-board API", "hand-edited title");
     const drifted = await checkOpenApi({
       readSpecText: () => Promise.resolve(tampered),
@@ -121,7 +122,7 @@ describe("checkOpenApi unit enforcement", () => {
   });
 
   it("passes when the spec is tracked and matches the generated output", async () => {
-    const expected = await renderOpenApiJson(contract, true);
+    const expected = await renderOpenApiJson(baseContract, true);
     const ok = await checkOpenApi({
       isSpecTracked: () => Promise.resolve(true),
       readSpecText: () => Promise.resolve(expected),
