@@ -22,6 +22,11 @@ describe("上报变成收件箱条目", () => {
     expect(buildInboxAsk({ ...REPORT, optionEffects: [free, null, null] }, ORIGIN, NOW).optionEffects).toEqual([free, null, null]);
   });
 
+  it("没说是要人定还是要人动手的，不替他填", () => {
+    expect(buildInboxAsk(REPORT, ORIGIN, NOW)).not.toHaveProperty("needs");
+    expect(buildInboxAsk({ ...REPORT, needs: "decide" }, ORIGIN, NOW)).toHaveProperty("needs", "decide");
+  });
+
   it("单号标签认不出就是 null", () => {
     expect(["101", undefined, "", "0", "#101", "99999999999999999999"].map(parseTicketLabel)).toEqual([101, null, null, null, null, null]);
   });

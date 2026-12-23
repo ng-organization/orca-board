@@ -16,7 +16,8 @@ export type PlacedReport =
 export function buildInboxAsk(report: DecideReportPayload, origin: AskOrigin, nowIso: string): InboxAsk {
   const { question, options, recommendation, reason, ifUndecided, needs, steps, device, optionEffects } = report;
   return {
-    question, options: [...options], recommendation, reason, needs: needs ?? "decide",
+    question, options: [...options], recommendation, reason,
+    ...(needs !== undefined ? { needs } : {}),
     ...(ifUndecided !== undefined ? { ifUndecided } : {}),
     ...(steps !== undefined ? { steps: [...steps] } : {}),
     ...(device !== undefined ? { device } : {}),
