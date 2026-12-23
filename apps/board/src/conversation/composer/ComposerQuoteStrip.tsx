@@ -71,7 +71,7 @@ export function ComposerQuoteStrip(props: {
   });
   return (
     <div
-      className="flex max-h-36 w-full min-w-0 flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
+      className="flex max-h-36 w-full min-w-0 flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-y-contain select-none"
       data-testid="composer-quote-strip"
       role="region"
       aria-label={t(props.locale, "conversation.composer_quotes_aria")}
