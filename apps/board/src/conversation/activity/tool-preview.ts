@@ -25,7 +25,7 @@ const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set(["write", "write_to_file"]
 
 const DEFAULT_MIDDLE_TRUNCATE_MAX = 56;
 const ToolInputObjectSchema = z.record(z.string(), z.unknown());
-const COMMAND_INPUT_KEYS = ["command", "CommandLine"] as const;
+export const COMMAND_INPUT_KEYS = ["command", "CommandLine"] as const;
 const SEARCH_TERM_KEYS = ["pattern", "Pattern", "query", "Query"] as const;
 const SEARCH_SCOPE_KEYS = [
   "path", "Path", "SearchPath", "SearchDirectory", "DirectoryPath",
@@ -77,7 +77,7 @@ function stripLeadingToolName(raw: string, toolName: string): string {
   return /^[\s:·]/u.test(rest) ? rest.replace(/^[\s:·]+/u, "").trim() : clean;
 }
 
-function parseToolInputObject(raw: string | null): Readonly<Record<string, unknown>> | null {
+export function parseToolInputObject(raw: string | null): Readonly<Record<string, unknown>> | null {
   if (raw === null) return null;
   const trimmed = raw.trim();
   if (!trimmed.startsWith("{")) return null;
@@ -89,7 +89,7 @@ function parseToolInputObject(raw: string | null): Readonly<Record<string, unkno
   }
 }
 
-function pickCleanString(
+export function pickCleanString(
   record: Readonly<Record<string, unknown>>,
   keys: readonly string[],
 ): string | null {

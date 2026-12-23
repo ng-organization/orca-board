@@ -9,8 +9,11 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { createContext, use, useMemo } from "react";
 import { z } from "zod";
 import {
+  COMMAND_INPUT_KEYS,
   classifyToolCategory,
   isEditToolName,
+  parseToolInputObject,
+  pickCleanString,
 } from "../../conversation/activity/tool-preview.ts";
 import { selectEarliestPendingApproval } from "../../questions/question-store.ts";
 
@@ -30,9 +33,7 @@ interface ExtractedApprovalFields {
 }
 
 const EMPTY_PENDING_APPROVALS: ReadonlyMap<AgentId, PendingQuestion> = new Map();
-const ToolInputObjectSchema = z.record(z.string(), z.unknown());
 const FILE_PATH_KEYS = ["file_path", "TargetFile", "AbsolutePath", "Path", "notebook_path"] as const;
-const COMMAND_KEYS = ["command", "CommandLine"] as const;
 const OPEN_URL_TOOL_NAMES: ReadonlySet<string> = new Set(["webfetch", "web_fetch"]);
 
 export const PendingApprovalsContext =
@@ -81,32 +82,6 @@ function classifyApprovalToolKind(toolName: string): ApprovalToolKind {
   return "other";
 }
 
-function tryParseFullInput(raw: string | null): Readonly<Record<string, unknown>> | null {
-  if (raw === null) return null;
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("{")) return null;
-  try {
-    return parseJson(trimmed, ToolInputObjectSchema);
-  } catch (err: unknown) {
-    if (err instanceof Error) return null;
-    throw err;
-  }
-}
-
-function readCleanField(
-  record: Readonly<Record<string, unknown>>,
-  keys: readonly string[],
-): string | null {
-  for (const key of keys) {
-    const value = record[key];
-    if (typeof value === "string") {
-      const cleaned = cleanOptional(value);
-      if (cleaned !== null) return cleaned;
-    }
-  }
-  return null;
-}
-
 function extractJsonStringFieldFromPrefix(
   raw: string | null,
   keys: readonly string[],
@@ -152,7 +127,7 @@ function extractFromTruncatedApproval(
   const prefixUrl = extractJsonStringFieldFromPrefix(approval.inputPreview, ["url"]);
   const command =
     cleanOptional(approval.command) ??
-    extractJsonStringFieldFromPrefix(approval.inputPreview, COMMAND_KEYS);
+    extractJsonStringFieldFromPrefix(approval.inputPreview, COMMAND_INPUT_KEYS);
   const summary = cleanOptional(approval.summary);
   const filePath =
     prefixFile ??
@@ -179,16 +154,16 @@ function extractApprovalFields(
     return null;
   }
   const toolKind = classifyApprovalToolKind(approval.toolName);
-  const fullInput = tryParseFullInput(approval.inputPreview);
+  const fullInput = parseToolInputObject(approval.inputPreview);
   if (fullInput === null) {
     return extractFromTruncatedApproval(question, approval, toolKind);
   }
   return {
     toolKind,
-    description: readCleanField(fullInput, ["description"]),
-    filePath: readCleanField(fullInput, FILE_PATH_KEYS),
-    url: readCleanField(fullInput, ["url"]),
-    command: cleanOptional(approval.command) ?? readCleanField(fullInput, COMMAND_KEYS),
+    description: pickCleanString(fullInput, ["description"]),
+    filePath: pickCleanString(fullInput, FILE_PATH_KEYS),
+    url: pickCleanString(fullInput, ["url"]),
+    command: cleanOptional(approval.command) ?? pickCleanString(fullInput, COMMAND_INPUT_KEYS),
   };
 }
 
