@@ -3,7 +3,8 @@
 //
 //   const board = createMemoryBoard();
 //   board.reconcile([{ project, agent }], ["m1", "m2"]);  // the startup snapshot; once per board. Reconnects are not modelled: the real
-//                                                         // service first emits updated / removed for every difference (integration tests cover it)
+//                                                         // service first emits updated / removed for every difference. A reconnect with
+//                                                         // nothing changed is covered by the integration tests
 //   board.upsert({ project, agent });                     // new state of one AI
 //   board.remove(agent.id, "terminal_finished");          // gone from the board
 //   board.service.markAgentRead(agent.id);                // the owner read it; new_reply turns idle only once the latest turn is read
