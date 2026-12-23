@@ -102,7 +102,7 @@ class BoardProjectResolver implements ProjectResolverPort {
     };
     this.lookups.set(key, lookup);
     if (this.repoFolders.has(key)) {
-      void this.runLookup(lookup);
+      this.launch(lookup);
       return lookup;
     }
     const line = this.lines.get(input.machineCode) ?? { running: 0, waiting: [] };
@@ -124,29 +124,32 @@ class BoardProjectResolver implements ProjectResolverPort {
         continue;
       }
       line.running += 1;
-      void this.runLookup(next).then(() => {
+      this.launch(next, () => {
         line.running -= 1;
         this.advance(line);
       });
     }
   }
 
-  /** Never rejects: a failure goes to the board while it still waits, and to the log after that. */
-  private async runLookup(lookup: Lookup): Promise<void> {
-    const { key, input } = lookup;
-    const before = this.placeOf(key);
-    try {
-      const project = await this.inner.resolveProject(input);
-      if (!this.disposed) this.learn(input, project);
-      this.finish(lookup, "done");
-    } catch (error: unknown) {
+  /** A failure goes to the board while it still waits, and to the log after that. */
+  private launch(lookup: Lookup, whenOver: () => void = () => undefined): void {
+    this.runLookup(lookup).then(whenOver, (error: unknown) => {
       this.finish(lookup, { error });
       if (lookup.boardWentAhead) {
         this.logger.warn("board_project_lookup_failed", {
-          machineCode: input.machineCode, reason: error instanceof Error ? error.name : "lookup_error",
+          machineCode: lookup.input.machineCode, reason: error instanceof Error ? error.name : "lookup_error",
         });
       }
-    }
+      whenOver();
+    });
+  }
+
+  private async runLookup(lookup: Lookup): Promise<void> {
+    const { key, input } = lookup;
+    const before = this.placeOf(key);
+    const answer = await this.inner.resolveProject(input);
+    if (!this.disposed) this.learn(input, answer);
+    this.finish(lookup, "done");
     const project = this.placeOf(key);
     if (lookup.boardWentAhead && !projectSummaryEquals(before, project)) this.notify({ ...input, project });
   }

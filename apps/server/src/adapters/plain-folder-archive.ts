@@ -47,12 +47,21 @@ function errorCodeOf(err: unknown): string {
 
 /** An unreadable or damaged file counts as nothing stored: the folders are simply asked again. */
 function readArchive(filePath: string, logger: Pick<ServerLogger, "warn">): readonly ArchivedFolder[] {
+  let stored: readonly ArchivedFolder[] = [];
   try {
-    return parseJson(readFileSync(filePath, "utf8"), ArchiveSchema).folders;
+    stored = parseJson(readFileSync(filePath, "utf8"), ArchiveSchema).folders;
   } catch (err: unknown) {
     const errorCode = errorCodeOf(err);
     if (errorCode !== "ENOENT") logger.warn("plain_folder_archive_error", { op: "read", errorCode });
-    return [];
+  }
+  return stored;
+}
+
+function removeTempFile(tempPath: string, logger: Pick<ServerLogger, "warn">): void {
+  try {
+    rmSync(tempPath, { force: true });
+  } catch (err: unknown) {
+    logger.warn("plain_folder_archive_error", { op: "cleanup", errorCode: errorCodeOf(err) });
   }
 }
 
@@ -79,7 +88,7 @@ export function createPlainFolderArchive(
       renameSync(tempPath, filePath);
     } catch (err: unknown) {
       logger.warn("plain_folder_archive_error", { op: "write", errorCode: errorCodeOf(err) });
-      rmSync(tempPath, { force: true });
+      removeTempFile(tempPath, logger);
     }
   };
 

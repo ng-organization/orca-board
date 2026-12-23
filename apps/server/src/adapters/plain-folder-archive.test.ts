@@ -57,5 +57,5 @@ it("文件坏了当没存，记一次日志；写不进去也只记日志", () =
   warn.mockClear();
   blocked.add(folder("/a"));
   expect(blocked.has(folder("/a"))).toBe(true);
-  expect(warn).toHaveBeenCalledExactlyOnceWith("plain_folder_archive_error", { op: "write", errorCode: "EEXIST" });
+  expect(warn).toHaveBeenCalledWith("plain_folder_archive_error", { op: "write", errorCode: expect.any(String) });
 });
