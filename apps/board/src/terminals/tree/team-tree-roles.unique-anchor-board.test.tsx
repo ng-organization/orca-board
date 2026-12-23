@@ -2,6 +2,7 @@
 // 整页看板：同一个项目里两个对接同时在时左栏摊平，多出来的那个没了，不用刷新就挂回去；摊平时每一行都点得开自己的对话。
 // 谁挂在谁下面的各种情形在 ./team-tree-roles.unique-anchor.test.ts，这里只看打开着的页面。
 // 两种视图：电脑看左栏 `sidebar-project-list`，鼠标点；iPhone 看首页和抽屉里的 `project-list`，手指点（tapWithFinger，不拿 click() 冒充）。
+// iPhone 这一侧宽度也要设成手机（max-width: 767px），只设触屏量到的是电脑画法；手机上正好一个负责人的组不画组行（#1340）。
 import { Segment3BoardEventSchema, type ConversationEvent } from "@orca-board/contract";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -41,11 +42,24 @@ const SPECS: readonly TermSpec[] = [
   spec("Q2", FAKE_LIAISON, { role: "liaison", status: "waiting" }),
   spec("RS", SIDE, { role: "researcher", group: "side", parent: IDS.Q }),
 ];
-const FLAT: Shape = {
-  ...teamShape({ q: false, s: true }),
-  "agent-q": [1, null], "agent-q2": [1, null], "agent-rs": [1, null],
+/** 手机上两个组都不画组行：负责人直接挂在调度下面，在第 `lead` 层，组里的人依次往下。 */
+function phoneGroups(lead: number): Shape {
+  return {
+    "agent-l1": [lead, "agent-s"], "agent-l2": [lead, "agent-s"],
+    "agent-w1": [lead + 1, "agent-l1"], "agent-r1": [lead + 1, "agent-l1"], "agent-v1": [lead + 1, "agent-l1"],
+    "agent-w2": [lead + 1, "agent-l2"], "agent-r2": [lead + 1, "agent-l2"], "agent-v2": [lead + 1, "agent-l2"],
+    "agent-x": [lead + 2, "agent-w1"],
+  };
+}
+const FLAT_TOPS: Shape = { "agent-q": [1, null], "agent-q2": [1, null], "agent-rs": [1, null] };
+const FLAT: Readonly<Record<View, Shape>> = {
+  "电脑": { ...teamShape({ q: false, s: true }), ...FLAT_TOPS },
+  "iPhone": { "agent-s": [1, null], ...phoneGroups(2), ...FLAT_TOPS },
 };
-const UNDER_REAL: Shape = { ...teamShape({ q: true, s: true }), "agent-rs": [2, "agent-q"] };
+const UNDER_REAL: Readonly<Record<View, Shape>> = {
+  "电脑": { ...teamShape({ q: true, s: true }), "agent-rs": [2, "agent-q"] },
+  "iPhone": { "agent-q": [1, null], "agent-s": [2, "agent-q"], ...phoneGroups(3), "agent-rs": [2, "agent-q"] },
+};
 
 /** 要点开的四行：终端编号和它自己的对话内容。 */
 const REPLIES: ReadonlyArray<readonly [id: string, reply: string]> = [
@@ -53,7 +67,7 @@ const REPLIES: ReadonlyArray<readonly [id: string, reply: string]> = [
 ];
 
 function enterIphoneView(): void {
-  const matching = new Set(["(pointer: coarse)", "(hover: none)"]);
+  const matching = new Set(["(pointer: coarse)", "(hover: none)", "(max-width: 767px)"]);
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
     value: (query: string) => Object.assign(new EventTarget(), {
@@ -115,19 +129,19 @@ async function listBesideConversation(view: View): Promise<HTMLElement> {
 
 it.each(VIEWS)("第 3 条（%s）：打开着的看板收到「假对接没了」，不刷新，调度、旁活、各组自己挂回真对接下面", async (view) => {
   const { list, pushEvent } = await openBoard(view);
-  expect(...shapeIn(list, PROJECT_A, SPECS)).toEqual(FLAT);
+  expect(...shapeIn(list, PROJECT_A, SPECS)).toEqual(FLAT[view]);
 
   pushEvent(Segment3BoardEventSchema.parse({
     kind: "agent_removed", seq: 2, serverTime: "2026-12-10T10:11:00.000Z", projectId: PROJECT_A, agentId: FAKE_LIAISON,
   }));
   await waitFor(() => { expect(within(list).queryByTestId(`agent-open-${FAKE_LIAISON}`)).toBeNull(); });
   expect(list.isConnected, "还是同一份列表，没有重开页面").toBe(true);
-  expect(...shapeIn(list, PROJECT_A, SPECS)).toEqual(UNDER_REAL);
+  expect(...shapeIn(list, PROJECT_A, SPECS)).toEqual(UNDER_REAL[view]);
 });
 
 it.each(VIEWS)("第 6 条（%s）：两个对接同时在时，点两个对接、调度、旁活，各自打开自己的对话，左栏一直摊平着", async (view) => {
   let { list } = await openBoard(view);
-  expect(...shapeIn(list, PROJECT_A, SPECS)).toEqual(FLAT);
+  expect(...shapeIn(list, PROJECT_A, SPECS)).toEqual(FLAT[view]);
 
   for (const [id, reply] of REPLIES) {
     await press(view, within(list).getByTestId(`agent-open-${id}`));
@@ -136,6 +150,6 @@ it.each(VIEWS)("第 6 条（%s）：两个对接同时在时，点两个对接�
     list = await listBesideConversation(view);
     const selected = within(list).getAllByRole("treeitem").filter((row) => row.getAttribute("aria-selected") === "true");
     expect(selected.map((row) => row.getAttribute("data-terminal-id")), "选中的只有点的那一行").toEqual([id]);
-    expect(...shapeIn(list, PROJECT_A, SPECS)).toEqual(FLAT);
+    expect(...shapeIn(list, PROJECT_A, SPECS)).toEqual(FLAT[view]);
   }
 });
