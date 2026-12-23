@@ -7,6 +7,7 @@
 // 对实现的约定（不绑内部函数名）：eslint 子进程经 node 跑 eslint/bin/eslint.js（node_modules/.bin/eslint、
 // pnpm exec eslint、process.execPath + eslint.js 都算），且子进程环境继承 NODE_OPTIONS 与其他环境变量（可追加，不可整个替换）；
 // 覆盖校验在拉起第一个批次之前完成。
+// @reads-real-docs: createRepoCopy 把整个仓库复制成临时副本，复制时会读到文档
 import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
