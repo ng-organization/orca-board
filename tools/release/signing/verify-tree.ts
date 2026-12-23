@@ -10,6 +10,7 @@ import {
 } from "@orca-board/contract";
 import { THIRD_PARTY_NOTICES_REPO_PATH } from "../notices/third-party-notices.ts";
 import { deriveStagedAppBuildId, renderOrcaLauncherScript } from "../packaging/bundle.ts";
+import { unwrapSettledResult } from "../packaging/direct-stage.ts";
 import { readGitFileAtCommit } from "../packaging/git-ops.ts";
 import { resolveOfficialNodeBinaries, type ResolvedNodeBinary } from "../packaging/node-dist.ts";
 import { exportCleanCommitAndStageApp } from "../packaging/staging.ts";
@@ -144,7 +145,8 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
   const workDir = await mkdtemp(join(tmpdir(), "orca-sign-repro-"));
   try {
     const stagingAppDir = join(workDir, "ref-app");
-    const [, nodeBinaries] = await Promise.all([
+    // 两件事都在往 workDir 里写：都停了才能往下走到清理，不然删目录的 ENOTEMPTY 会盖住真原因（#1323）。
+    const [stageResult, nodeBinariesResult] = await Promise.allSettled([
       stageApp({
         repoRoot: params.repoRoot,
         commitSha: params.manifest.commitSha,
@@ -160,6 +162,8 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
           : {}),
       }),
     ]);
+    unwrapSettledResult(stageResult);
+    const nodeBinaries = unwrapSettledResult(nodeBinariesResult);
     const [appSnapshot, buildId] = await Promise.all([
       snapshotDirectoryTree(stagingAppDir),
       deriveStagedAppBuildId(stagingAppDir),
