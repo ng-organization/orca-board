@@ -86,7 +86,7 @@ it("does not start the terminal when creating the default directory fails, with 
       () => "resolved",
       (err: unknown) => (err instanceof Error ? err.message : "non-error"),
     );
-    expect(outcome).toMatch(/^side dir mkdir failed on "box2" \((exit code \d|timed out)\)(: Permission denied)?$/u);
+    expect(outcome).toMatch(/^side dir mkdir failed on "box2" \((exit code \d|timed out)\)(: Permission denied)?\. Check that machine, then retry\.$/u);
     expect(runs).toHaveLength(0);
   }
 });

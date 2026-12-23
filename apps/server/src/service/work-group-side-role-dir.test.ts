@@ -160,7 +160,7 @@ it.each(["mktemp", "install", "chmod"])("the service answer and the log carry no
 
   // 用 side_reviewer：它走 agy，章程在子目录里，才会走到 install。
   const res = await service.startSideTask({ kind: "owner" }, { role: "side_reviewer", purpose: "p", prompt: "x", cwd: "/o", outputFile: "/o/r.md" });
-  expect(res).toEqual({ ok: false, code: "BACKEND_UNAVAILABLE", message: `side dir ${command} failed on "m1" (exit code 1)` });
+  expect(res).toEqual({ ok: false, code: "BACKEND_UNAVAILABLE", message: `side dir ${command} failed on "m1" (exit code 1). Check that machine, then retry.` });
   const answers = logged.filter((line) => line.startsWith("work_group_service_error"));
   expect(answers).toHaveLength(1);
   expectNothingPrivate(answers.join("\n"));
