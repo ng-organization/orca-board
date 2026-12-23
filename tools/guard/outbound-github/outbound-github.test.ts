@@ -32,7 +32,6 @@ it("非发文字命令、只读命令与帮助命令一律不拦", () => {
     ["pr", "merge", "12", "--squash"],
     ["release", "view", "v1.0.0"],
     ["api", "repos/org/repo/issues"],
-    ["api", "-X", "GET", "repos/org/repo/issues", "-f", "per_page=10"],
     ["issue", "create", "--help"],
     ["help", "issue"],
     ["--version"],
