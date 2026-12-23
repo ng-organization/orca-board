@@ -1,17 +1,14 @@
 import { captureReadOnlyGitText, verifyGitBinary } from "./git-command.ts";
 import { runGitTextOrError, type GitExecContext } from "./git-extract.ts";
 import { parseTagTargetSha } from "./git-range-tags.ts";
-import { askRemoteHistory, findPublishedBoundary, type RemoteHistory } from "./git-remote-history.ts";
+import { askRemoteHistory, findPublishedBoundary, type RemoteHistory } from "../remote-history/git-remote-history.ts";
 import { isZeroSha, type PrePushUpdate } from "../shared/types.ts";
 
-/** Why a push is scanned from the first commit instead of from what the remote has. */
-export type FullHistoryReason = "nothing_shared" | "unaskable";
-
 /**
- * `null`: the push does not go to the URL configured for its remote name, so
- * only the commit git itself reports for the updated ref is excluded.
+ * Why nothing recorded locally for the remote may be skipped. `not_configured_url`:
+ * the push does not go to the URL configured for its remote name.
  */
-export type PushedRemoteHistory = RemoteHistory | null;
+export type FullHistoryReason = Exclude<RemoteHistory["kind"], "known"> | "not_configured_url";
 
 async function isConfiguredPushTarget(
   ctx: GitExecContext,
@@ -25,17 +22,18 @@ async function isConfiguredPushTarget(
     ctx.cwd,
     ctx.env,
   );
-  const configuredUrl = cfgRes.stdout.trim();
+  const configuredUrl = cfgRes.stdout.replace(/\r?\n$/u, "");
   return (
     cfgRes.exitCode === 0 &&
     configuredUrl.length > 0 &&
-    (remoteUrl.length === 0 || remoteUrl === configuredUrl)
+    (remoteUrl.trim().length === 0 || remoteUrl === configuredUrl)
   );
 }
 
 /**
  * Verifies the git binary and, when the push goes to the URL configured for
- * `remoteName`, asks that URL which commits it already has.
+ * `remoteName`, asks that URL which commits it already has. The URL is used
+ * byte for byte: trimming it could name a different repository.
  */
 export async function preparePrePushContext(params: {
   readonly ctx: GitExecContext;
@@ -44,7 +42,7 @@ export async function preparePrePushContext(params: {
   readonly remoteUrl?: string;
   readonly onFullHistory?: (reason: FullHistoryReason) => void;
 }): Promise<
-  | { readonly ok: true; readonly remoteHistory: PushedRemoteHistory }
+  | { readonly ok: true; readonly publishedCommits: readonly string[] }
   | { readonly ok: false; readonly message: string }
 > {
   const { ctx } = params;
@@ -52,14 +50,18 @@ export async function preparePrePushContext(params: {
   if (gitErr !== null) return { ok: false, message: gitErr };
 
   const remoteName = params.remoteName?.trim() ?? "";
-  const remoteUrl = params.remoteUrl?.trim() ?? "";
-  const pushesContent = params.updates.some((update) => !isZeroSha(update.localSha));
-  if (!pushesContent || !(await isConfiguredPushTarget(ctx, remoteName, remoteUrl))) {
-    return { ok: true, remoteHistory: null };
+  const remoteUrl = params.remoteUrl ?? "";
+  if (params.updates.every((update) => isZeroSha(update.localSha))) {
+    return { ok: true, publishedCommits: [] };
   }
-  const remoteHistory = await askRemoteHistory({ ctx, remoteName, pushUrl: remoteUrl });
-  if (remoteHistory.kind !== "known") params.onFullHistory?.(remoteHistory.kind);
-  return { ok: true, remoteHistory };
+  if (!(await isConfiguredPushTarget(ctx, remoteName, remoteUrl))) {
+    params.onFullHistory?.("not_configured_url");
+    return { ok: true, publishedCommits: [] };
+  }
+  const history = await askRemoteHistory({ ctx, remoteName, pushUrl: remoteUrl });
+  if (history.kind === "known") return { ok: true, publishedCommits: history.commits };
+  params.onFullHistory?.(history.kind);
+  return { ok: true, publishedCommits: [] };
 }
 
 /**
@@ -98,17 +100,17 @@ export async function peelAnnotatedTagChain(params: {
 
 /**
  * Computes the `git rev-list` revision arguments covering commits newly
- * introduced by a single pre-push ref update. Whatever cannot be shown to be on
- * the remote already is included.
+ * introduced by a single pre-push ref update. Only what the remote itself vouched
+ * for is left out: the commits it acknowledged, and the one git just read from
+ * the ref being updated.
  */
 export async function buildPrePushUpdateRevArgs(params: {
   readonly ctx: GitExecContext;
   readonly update: PrePushUpdate;
   readonly targetSha: string;
-  readonly remoteHistory: PushedRemoteHistory;
+  readonly publishedCommits: readonly string[];
 }): Promise<readonly string[]> {
-  const { ctx, update, targetSha, remoteHistory } = params;
-  if (remoteHistory !== null && remoteHistory.kind !== "known") return [targetSha];
+  const { ctx, update, targetSha } = params;
   const hasRemoteCommit =
     !isZeroSha(update.remoteSha) &&
     (
@@ -119,7 +121,7 @@ export async function buildPrePushUpdateRevArgs(params: {
         ctx.env,
       )
     ).exitCode === 0;
-  const boundary = await findPublishedBoundary(ctx, targetSha, remoteHistory?.commits ?? []);
+  const boundary = await findPublishedBoundary(ctx, targetSha, params.publishedCommits);
   const published = [...(hasRemoteCommit ? [update.remoteSha] : []), ...(boundary ?? [])];
   return published.length > 0 ? [targetSha, "--not", ...published] : [targetSha];
 }

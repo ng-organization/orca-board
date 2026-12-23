@@ -23,17 +23,18 @@ export {
   type ExtractFilesOutcome,
 };
 
-type FullHistoryReason = Parameters<
-  NonNullable<Parameters<typeof extractPrePushFiles>[0]["onFullHistory"]>
->[0];
+/** 推送检查为什么不能跳过本地记着的「远端已有」；跟 extractPrePushFiles 回报的原因逐个对应。 */
+export type FullHistoryReason = "nothing_shared" | "unaskable" | "not_configured_url";
 
-/** 这次推送要从第一个提交查起时，给人看的一行说明；不带网址（可能有凭证）。 */
+const FULL_HISTORY_CAUSES: Readonly<Record<FullHistoryReason, string>> = {
+  unaskable: "问不到远端已经有哪些提交（可能是断网、没权限、超时或 git 版本太老）",
+  nothing_shared: "远端跟本地没有共同的历史",
+  not_configured_url: "推送网址跟这个远端名配的网址对不上（或是直接推网址），本地没有它的记录可用",
+};
+
+/** 这次推送不能只查新提交时，给人看的一行说明；不带网址（可能有凭证）。 */
 export function formatFullHistoryNotice(reason: FullHistoryReason): string {
-  const cause =
-    reason === "unaskable"
-      ? "问不到远端已经有哪些提交（可能是断网、没权限、超时或 git 版本太老）"
-      : "远端跟本地没有共同的历史";
-  return `[推送检查] ${cause}，这次改查全部历史，会比平常慢。\n`;
+  return `[推送检查] ${FULL_HISTORY_CAUSES[reason]}，这次改查全部历史（要更新的分支在远端已有的部分除外），会比平常慢。\n`;
 }
 
 const ZH_DIFF_FORMATTER: DiffLocationFormatter = {
