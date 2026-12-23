@@ -1,7 +1,7 @@
 import { parse as parseToml, stringify } from "smol-toml";
 import { ORCHESTRATION_OVERRIDE_FILE_NAME, type OrchestrationConfigIssue } from "../config/orchestration-config.ts";
 import { parseTomlOrThrow } from "../config/orchestration-source.ts";
-import { findTomlPathLine } from "../config/toml-merge.ts";
+import { findTomlPathLine, parseTomlTableHeader } from "../config/toml-merge.ts";
 import { loadSettings, overrideFileInvalid, type SettingsLoad } from "./orchestration-settings-load.ts";
 import { loadPrivacyFilter } from "./orchestration-settings-private.ts";
 import {
@@ -95,12 +95,26 @@ function lineInFile(text: string, path: readonly string[]): number | null {
   return null;
 }
 
+/** First table header that names the key at `path`. Line lookup alone would answer with the first value below that header. */
+function headerLineNaming(text: string, path: readonly string[]): number | null {
+  let rowIndex = -1;
+  for (const [index, line] of text.split(/\r?\n/u).entries()) {
+    const header = parseTomlTableHeader(line);
+    if (header === null || header.path[0] !== path[0]) continue;
+    if (header.isArrayTable && header.path.length === 1) rowIndex += 1;
+    const [section = "", ...rest] = header.path;
+    const named = rowIndex < 0 ? header.path : [section, String(rowIndex), ...rest];
+    if (path.every((segment, depth) => named[depth] === segment)) return index + 1;
+  }
+  return null;
+}
+
 /** `text` is the file to find the lines in. */
 function camelCaseIssues(doc: TomlTable, text: string): Issues {
   return findCamelCaseFields(doc).map(({ path, writtenPath, tomlKey, isWrittenTwice }) => {
     const key = path.at(-1) ?? "";
     return {
-      source: ORCHESTRATION_OVERRIDE_FILE_NAME, line: lineInFile(text, writtenPath), path: path.join("."),
+      source: ORCHESTRATION_OVERRIDE_FILE_NAME, line: headerLineNaming(text, writtenPath) ?? lineInFile(text, writtenPath), path: path.join("."),
       message: `"${key}" must be written as "${tomlKey}"`,
       hint: isWrittenTwice ? `Both spellings are there: keep one value, written as ${tomlKey}, and delete ${key}.` : `Rename ${key} to ${tomlKey}, then try again.`,
     };
