@@ -1,4 +1,7 @@
 // #967 审查补测：覆盖延迟连接不卡死收尾、零真实连接 + 错误码断言、afterAll 与多条违规合并。
+// #1586：子 vitest 按「靠哪条路判红」分三次起，各在自己那组的 beforeAll 里跑一次，各条 it 只核自己那份小测试的结果。
+//   三条路：每条测试后（afterEach）、整份文件后（afterAll）、全跑完后的收尾（读落盘的记录）。
+//   不同路的不放进同一次：退出码是整次共用的，混在一起时一条路失灵会被另一条路的非 0 退出遮住。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -6,12 +9,20 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  AFTER_ALL_PROBE_SOURCE,
+  MULTI_VIOLATIONS_PROBE_SOURCE,
+  delayedProbeSource,
+  stopHookProbeSource,
+  zeroConnectProbeSource,
+} from "../boundary-rules/unit-port-guard-probes.integration-helper.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const VITEST_BIN = join(REPO_ROOT, "node_modules", "vitest", "vitest.mjs");
 const TEMP_PREFIX = "orca-967-guard-gap-";
-const CHILD_TIMEOUT_MS = 10_000;
+/** 比准备步骤的 10 秒时限短一点：子 vitest 卡住时先由它报错并带上已有输出，不会只剩一句准备步骤超时。 */
+const CHILD_TIMEOUT_MS = 9_000;
 const ENV_SUBDIRS = {
   HOME: "home",
   XDG_CONFIG_HOME: "config",
@@ -34,11 +45,7 @@ interface ChildOutcome {
   readonly elapsedMs: number;
 }
 
-const cleanups: Array<() => Promise<void>> = [];
-
-afterEach(async () => {
-  for (let fn = cleanups.pop(); fn !== undefined; fn = cleanups.pop()) await fn();
-});
+type Cleanups = Array<() => Promise<void>>;
 
 function buildChildConfig(root: string): string {
   return [
@@ -60,7 +67,7 @@ function buildChildConfig(root: string): string {
   ].join("\n");
 }
 
-async function setupWorkspace(): Promise<ChildWorkspace> {
+async function setupWorkspace(cleanups: Cleanups): Promise<ChildWorkspace> {
   const root = await mkdtemp(join(tmpdir(), TEMP_PREFIX));
   cleanups.push(async () => {
     if (isAbsolute(root) && basename(root).startsWith(TEMP_PREFIX)) await rm(root, { recursive: true, force: true });
@@ -79,31 +86,76 @@ async function setupWorkspace(): Promise<ChildWorkspace> {
   return { root, evidenceDir: at("evidence"), env };
 }
 
-function runProbe(ws: ChildWorkspace, fileName: string, signal: AbortSignal): Promise<ChildOutcome> {
+/** 一次子 vitest 跑完给定的几份小测试；收尾时还没退出的先杀掉、等它真退出，再删目录。 */
+function runProbes(ws: ChildWorkspace, fileNames: readonly string[], cleanups: Cleanups): Promise<ChildOutcome> {
   const startedAt = Date.now();
-  const args = [VITEST_BIN, "run", "--config", join(ws.root, "vitest.config.mjs"), "--root", ws.root, fileName];
-  return new Promise((done, fail) => {
-    const child = spawn(process.execPath, args, {
-      cwd: ws.root,
-      env: ws.env,
-      stdio: ["ignore", "pipe", "pipe"],
-      signal: AbortSignal.any([signal, AbortSignal.timeout(CHILD_TIMEOUT_MS)]),
-      killSignal: "SIGKILL",
+  const stop = new AbortController();
+  const args = [VITEST_BIN, "run", "--config", join(ws.root, "vitest.config.mjs"), "--root", ws.root, ...fileNames];
+  const child = spawn(process.execPath, args, {
+    cwd: ws.root,
+    env: ws.env,
+    stdio: ["ignore", "pipe", "pipe"],
+    signal: AbortSignal.any([stop.signal, AbortSignal.timeout(CHILD_TIMEOUT_MS)]),
+    killSignal: "SIGKILL",
+  });
+  const closed = new Promise<void>((done) => {
+    child.once("close", () => {
+      done();
     });
+  });
+  cleanups.push(async () => {
+    stop.abort();
+    if (child.pid !== undefined) await closed;
+  });
+  return new Promise((done, fail) => {
     let output = "";
     const push = (chunk: Buffer): void => {
       output += chunk.toString("utf8");
     };
     child.stdout.on("data", push);
     child.stderr.on("data", push);
-    child.once("error", fail);
+    child.once("error", (err) => {
+      const spent = String(Date.now() - startedAt);
+      fail(new Error(`子 vitest 没跑完（${fileNames.join("、")}，过了 ${spent} 毫秒）：${err.message}\n已有输出：\n${output}`, { cause: err }));
+    });
     child.once("close", (code) => {
       done({ code, output, elapsedMs: Date.now() - startedAt });
     });
   });
 }
 
-async function startCountingServer(): Promise<{ readonly port: number; readonly connections: () => number }> {
+interface RouteRun<Extra> {
+  readonly ws: ChildWorkspace;
+  readonly res: ChildOutcome;
+  readonly extra: Extra;
+}
+
+interface RoutePlan<Extra> {
+  /** 小测试文件名到源码。 */
+  readonly probes: Readonly<Record<string, string>>;
+  readonly extra: Extra;
+}
+
+/** 在当前 describe 里登记准备和收尾：准备时写好这一组的小测试、起一次子 vitest；返回取结果的函数。 */
+function useRouteRun<Extra>(plan: (ws: ChildWorkspace, cleanups: Cleanups) => Promise<RoutePlan<Extra>>): () => RouteRun<Extra> {
+  const cleanups: Cleanups = [];
+  let run: RouteRun<Extra> | undefined;
+  beforeAll(async () => {
+    const ws = await setupWorkspace(cleanups);
+    const { probes, extra } = await plan(ws, cleanups);
+    for (const [fileName, source] of Object.entries(probes)) await writeFile(join(ws.root, "tools", fileName), source, "utf8");
+    run = { ws, res: await runProbes(ws, Object.keys(probes), cleanups), extra };
+  });
+  afterAll(async () => {
+    for (let fn = cleanups.pop(); fn !== undefined; fn = cleanups.pop()) await fn();
+  });
+  return () => {
+    if (run === undefined) throw new Error("准备步骤没有跑出子 vitest 的结果");
+    return run;
+  };
+}
+
+async function startCountingServer(cleanups: Cleanups): Promise<{ readonly port: number; readonly connections: () => number }> {
   let count = 0;
   const server = createServer((socket) => {
     count += 1;
@@ -123,10 +175,6 @@ async function startCountingServer(): Promise<{ readonly port: number; readonly 
   return { port: addr.port, connections: () => count };
 }
 
-function hostExpr(kind: "ipv4" | "localhost"): string {
-  return kind === "ipv4" ? '["127", "0", "0", "1"].join(".")' : '["local", "host"].join("")';
-}
-
 /** 只在报错行（排除 ✓ 通过行与汇总行）里同时找到文件名与目标地址端口。 */
 function hasViolationLine(output: string, fileName: string, endpointPattern: RegExp): boolean {
   return output.split("\n").some((line) => {
@@ -140,176 +188,114 @@ async function listLeftoverRunDirs(ws: ChildWorkspace): Promise<string[]> {
   return (await readdir(join(ws.root, "tmp"))).filter((name) => name.startsWith("orca-test-run-"));
 }
 
-function delayedProbeSource(scheduler: "setTimeout" | "setImmediate", marker: string): string {
-  const triggerBody = scheduler === "setTimeout" ? "setTimeout(attempt, 0);" : "setImmediate(attempt);";
-  return [
-    'import { writeFileSync } from "node:fs";',
-    'import { Socket } from "node:net";',
-    'import { it } from "vitest";',
-    `const host = ${hostExpr("ipv4")};`,
-    "const port = 2999 + 1;",
-    'it("delayed-case", () => {',
-    "  const attempt = () => {",
-    `    writeFileSync(${JSON.stringify(marker)}, "fired");`,
-    '    const s = new Socket(); s.on("error", () => {}); s.connect(port, host);',
-    "  };",
-    `  ${triggerBody}`,
-    "});",
-    "",
-  ].join("\n");
+interface CloseObservation {
+  readonly fired: boolean;
+  readonly nonZero: boolean;
+  readonly hasViolation: boolean;
+  readonly noWorkerHang: boolean;
+  readonly fastFinish: boolean;
+  readonly leftoverRunDirs: readonly string[];
 }
 
-function stopHookProbeSource(marker: string): string {
-  return [
-    'import { writeFileSync } from "node:fs";',
-    'import { Socket } from "node:net";',
-    'import { it } from "vitest";',
-    `const host = ${hostExpr("ipv4")};`,
-    "const port = 2999 + 1;",
-    "let ran = false;",
-    'process.on("message", (msg) => {',
-    '  if (ran || typeof msg !== "object" || msg === null || msg.type !== "stop") return;',
-    "  ran = true;",
-    "  const until = Date.now() + 500;",
-    "  while (Date.now() < until) { /* wait past early globalSetup teardown */ }",
-    '  const s = new Socket(); s.on("error", () => {}); s.connect(port, host);',
-    `  writeFileSync(${JSON.stringify(marker)}, "fired");`,
-    "});",
-    'it("stop-hook-case", () => {});',
-    "",
-  ].join("\n");
-}
+const CAUGHT_AT_CLOSE: CloseObservation = {
+  fired: true,
+  nonZero: true,
+  hasViolation: true,
+  noWorkerHang: true,
+  fastFinish: true,
+  leftoverRunDirs: [],
+};
 
-function zeroConnectProbeSource(port: number, reportPath: string): string {
-  return [
-    'import { writeFileSync } from "node:fs";',
-    'import { Socket } from "node:net";',
-    'import { it } from "vitest";',
-    `const host = ${hostExpr("ipv4")};`,
-    `const port = ${String(port - 1)} + 1;`,
-    'it("captures-code", async () => {',
-    "  const err = await new Promise((done) => {",
-    "    const s = new Socket();",
-    '    s.once("error", done);',
-    '    s.once("connect", () => { s.destroy(); done(null); });',
-    "    s.connect(port, host);",
-    "  });",
-    `  writeFileSync(${JSON.stringify(reportPath)}, String(err?.code ?? "NO_ERROR"));`,
-    "});",
-    "",
-  ].join("\n");
-}
+describe("全跑完后的收尾判红：测试和文件都已通过，只剩落盘的记录", () => {
+  const delayedFileName = (scheduler: "setTimeout" | "setImmediate"): string => `delayed-${scheduler.toLowerCase()}.test.ts`;
+  const stopFileName = "delayed-on-stop.test.ts";
+  const getRun = useRouteRun((ws) => {
+    const marker = (name: string): string => join(ws.evidenceDir, name);
+    return Promise.resolve({
+      probes: {
+        [delayedFileName("setTimeout")]: delayedProbeSource("setTimeout", marker("setTimeout")),
+        [delayedFileName("setImmediate")]: delayedProbeSource("setImmediate", marker("setImmediate")),
+        [stopFileName]: stopHookProbeSource(marker("onStop")),
+      },
+      extra: { marker },
+    });
+  });
 
-it.for(["setTimeout", "setImmediate"] as const)(
-  "#967 补测：最后一条测试用 %s 在测试结束后才连真端口并吞错：非 0 退出、报错行点名文件与地址、无残余目录且快速收尾",
-  async (scheduler, { signal }) => {
-    const ws = await setupWorkspace();
-    const fileName = `delayed-${scheduler.toLowerCase()}.test.ts`;
-    const marker = join(ws.evidenceDir, scheduler);
-    await writeFile(join(ws.root, "tools", fileName), delayedProbeSource(scheduler, marker), "utf8");
-    const res = await runProbe(ws, fileName, signal);
-    expect({
-      fired: existsSync(marker),
+  async function observeAtClose(fileName: string, markerName: string): Promise<CloseObservation> {
+    const { ws, res, extra } = getRun();
+    return {
+      fired: existsSync(extra.marker(markerName)),
       nonZero: res.code !== null && res.code !== 0,
       hasViolation: hasViolationLine(res.output, fileName, /127\.0\.0\.1:3000/u),
       noWorkerHang: !res.output.includes("Failed to terminate forks worker"),
       fastFinish: res.elapsedMs < 8_000,
       leftoverRunDirs: await listLeftoverRunDirs(ws),
+    };
+  }
+
+  it.for(["setTimeout", "setImmediate"] as const)(
+    "#967 补测：最后一条测试用 %s 在测试结束后才连真端口并吞错：非 0 退出、报错行点名文件与地址、无残余目录且快速收尾",
+    async (scheduler) => {
+      expect(await observeAtClose(delayedFileName(scheduler), scheduler), getRun().res.output).toEqual(CAUGHT_AT_CLOSE);
+    },
+  );
+
+  it("#967 补测：worker 收到 stop 消息忙 500ms 后才连真端口并吞错：必触发、非 0 退出、报错行点名且无残余目录", async () => {
+    expect(await observeAtClose(stopFileName, "onStop"), getRun().res.output).toEqual(CAUGHT_AT_CLOSE);
+  });
+});
+
+describe("每条测试后（afterEach）判红", () => {
+  const zeroFileName = "zero-connect-check.test.ts";
+  const multiFileName = "multi-violations.test.ts";
+  const getRun = useRouteRun(async (ws, cleanups) => {
+    const server = await startCountingServer(cleanups);
+    const reportPath = join(ws.evidenceDir, "err-code.txt");
+    return {
+      probes: {
+        [zeroFileName]: zeroConnectProbeSource(server.port, reportPath),
+        [multiFileName]: MULTI_VIOLATIONS_PROBE_SOURCE,
+      },
+      extra: { server, reportPath },
+    };
+  });
+
+  it("#967 补测：unit 测试连外层真在听的端口：外层收到 0 个连接且错误码为 ERR_ORCA_UNIT_PORT_BLOCKED", async () => {
+    const { res, extra: { server, reportPath } } = getRun();
+    const seenCode = existsSync(reportPath) ? await readFile(reportPath, "utf8") : "MISSING";
+    expect({
+      nonZero: res.code !== null && res.code !== 0,
+      errorCode: seenCode,
+      serverConnections: server.connections(),
+      hasViolation: hasViolationLine(res.output, zeroFileName, new RegExp(`127\\.0\\.0\\.1:${String(server.port)}`, "u")),
     }, res.output).toEqual({
-      fired: true,
       nonZero: true,
+      errorCode: "ERR_ORCA_UNIT_PORT_BLOCKED",
+      serverConnections: 0,
       hasViolation: true,
-      noWorkerHang: true,
-      fastFinish: true,
-      leftoverRunDirs: [],
     });
-  },
-);
+  });
 
-it("#967 补测：worker 收到 stop 消息忙 500ms 后才连真端口并吞错：必触发、非 0 退出、报错行点名且无残余目录", async ({ signal }) => {
-  const ws = await setupWorkspace();
-  const fileName = "delayed-on-stop.test.ts";
-  const marker = join(ws.evidenceDir, "onStop");
-  await writeFile(join(ws.root, "tools", fileName), stopHookProbeSource(marker), "utf8");
-  const res = await runProbe(ws, fileName, signal);
-  expect({
-    fired: existsSync(marker),
-    leftoverRunDirs: await listLeftoverRunDirs(ws),
-    nonZero: res.code !== null && res.code !== 0,
-    hasViolation: hasViolationLine(res.output, fileName, /127\.0\.0\.1:3000/u),
-    noWorkerHang: !res.output.includes("Failed to terminate forks worker"),
-    fastFinish: res.elapsedMs < 8_000,
-  }, res.output).toEqual({
-    fired: true,
-    leftoverRunDirs: [],
-    nonZero: true,
-    hasViolation: true,
-    noWorkerHang: true,
-    fastFinish: true,
+  it("#967 补测：同一测试内连多个真端口并吞错：合并报错并同时列出全部目标地址与端口", () => {
+    const { res } = getRun();
+    expect({
+      nonZero: res.code !== null && res.code !== 0,
+      namesCount: res.output.includes("Blocked 2 TCP connect attempt(s)"),
+      hasFirst: hasViolationLine(res.output, multiFileName, /127\.0\.0\.1:3000/u),
+      hasSecond: hasViolationLine(res.output, multiFileName, /localhost:3001/u),
+    }, res.output).toEqual({ nonZero: true, namesCount: true, hasFirst: true, hasSecond: true });
   });
 });
 
-it("#967 补测：unit 测试连外层真在听的端口：外层收到 0 个连接且错误码为 ERR_ORCA_UNIT_PORT_BLOCKED", async ({ signal }) => {
-  const ws = await setupWorkspace();
-  const server = await startCountingServer();
-  const fileName = "zero-connect-check.test.ts";
-  const reportPath = join(ws.evidenceDir, "err-code.txt");
-  await writeFile(join(ws.root, "tools", fileName), zeroConnectProbeSource(server.port, reportPath), "utf8");
-  const res = await runProbe(ws, fileName, signal);
-  const seenCode = existsSync(reportPath) ? await readFile(reportPath, "utf8") : "MISSING";
-  expect({
-    nonZero: res.code !== null && res.code !== 0,
-    errorCode: seenCode,
-    serverConnections: server.connections(),
-    hasViolation: hasViolationLine(res.output, fileName, new RegExp(`127\\.0\\.0\\.1:${String(server.port)}`, "u")),
-  }, res.output).toEqual({
-    nonZero: true,
-    errorCode: "ERR_ORCA_UNIT_PORT_BLOCKED",
-    serverConnections: 0,
-    hasViolation: true,
-  });
-});
-
-it("#967 补测：afterAll 中连真端口并吞错：子 vitest 非 0 退出并点名测试文件与目标地址", async ({ signal }) => {
-  const ws = await setupWorkspace();
+describe("整份文件后（afterAll）判红", () => {
   const fileName = "after-all-port.test.ts";
-  const code = [
-    'import { Socket } from "node:net";',
-    'import { afterAll, it } from "vitest";',
-    `const host = ${hostExpr("localhost")};`,
-    "const port = 2999 + 1;",
-    'afterAll(() => { const s = new Socket(); s.on("error", () => {}); s.connect({ host, port }); });',
-    'it("trivial-pass", () => {});',
-    "",
-  ].join("\n");
-  await writeFile(join(ws.root, "tools", fileName), code, "utf8");
-  const res = await runProbe(ws, fileName, signal);
-  expect({
-    nonZero: res.code !== null && res.code !== 0,
-    hasViolation: hasViolationLine(res.output, fileName, /localhost:3000|127\.0\.0\.1:3000/u),
-  }, res.output).toEqual({ nonZero: true, hasViolation: true });
-});
+  const getRun = useRouteRun(() => Promise.resolve({ probes: { [fileName]: AFTER_ALL_PROBE_SOURCE }, extra: null }));
 
-it("#967 补测：同一测试内连多个真端口并吞错：合并报错并同时列出全部目标地址与端口", async ({ signal }) => {
-  const ws = await setupWorkspace();
-  const fileName = "multi-violations.test.ts";
-  const code = [
-    'import { Socket } from "node:net";',
-    'import { it } from "vitest";',
-    `const hostA = ${hostExpr("ipv4")};`,
-    `const hostB = ${hostExpr("localhost")};`,
-    'it("hits-two-ports", () => {',
-    '  const a = new Socket(); a.on("error", () => {}); a.connect(2999 + 1, hostA);',
-    '  const b = new Socket(); b.on("error", () => {}); b.connect({ host: hostB, port: 3000 + 1 });',
-    "});",
-    "",
-  ].join("\n");
-  await writeFile(join(ws.root, "tools", fileName), code, "utf8");
-  const res = await runProbe(ws, fileName, signal);
-  expect({
-    nonZero: res.code !== null && res.code !== 0,
-    namesCount: res.output.includes("Blocked 2 TCP connect attempt(s)"),
-    hasFirst: hasViolationLine(res.output, fileName, /127\.0\.0\.1:3000/u),
-    hasSecond: hasViolationLine(res.output, fileName, /localhost:3001/u),
-  }, res.output).toEqual({ nonZero: true, namesCount: true, hasFirst: true, hasSecond: true });
+  it("#967 补测：afterAll 中连真端口并吞错：子 vitest 非 0 退出并点名测试文件与目标地址", () => {
+    const { res } = getRun();
+    expect({
+      nonZero: res.code !== null && res.code !== 0,
+      hasViolation: hasViolationLine(res.output, fileName, /localhost:3000|127\.0\.0\.1:3000/u),
+    }, res.output).toEqual({ nonZero: true, hasViolation: true });
+  });
 });
