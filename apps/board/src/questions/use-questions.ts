@@ -5,7 +5,7 @@ import {
   type QuestionId,
   type SubmitQuestionAnswerPayload,
 } from "@orca-board/contract";
-import { useCallback, useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from "react";
 import {
   classifyApiError,
   extractInternalErrorDetail,
@@ -14,6 +14,7 @@ import {
   type InternalErrorDetail,
 } from "../shared/api/api-client.ts";
 import { subscribeForegroundReturn } from "../shared/api/foreground-wake.ts";
+import { applyQuestionFocus, questionFocus } from "./question-focus.ts";
 import {
   type ApprovalDecisionAnchor,
   type QuestionStore,
@@ -81,10 +82,12 @@ async function runSingleQuestionRefresh(
   if (state.token === null) return;
   const seq = state.requestSeq + 1;
   state.requestSeq = seq;
+  const focusAtRequest = questionFocus.getSnapshot();
   const outcome = await fetchQuestionsListSafe(apiBundle);
   if (isRefreshStale(state, seq)) return;
   if (outcome.ok) {
     questionStore.replaceFromList(outcome.data);
+    questionFocus.settle(focusAtRequest, outcome.data.questions);
     return;
   }
   if (outcome.code === "UNAUTHORIZED") {
@@ -134,14 +137,27 @@ function useQuestionsRefresh(
   }, [apiBundle, questionStore, stateRef]);
 }
 
-export function useQuestionsController(
-  params: UseQuestionsControllerParams,
-): QuestionsController {
-  const { token, questionsSyncTrigger, apiBundle, questionStore } = params;
+/** Shows the question a tapped alert named, asking for a new list when the present one does not hold it yet. */
+function useFocusedSnapshot(questionStore: QuestionStore, token: string | null, refresh: () => void): QuestionStoreSnapshot {
   const snapshot = useSyncExternalStore(
     (listener) => questionStore.subscribe(listener),
     () => questionStore.getSnapshot(),
   );
+  const focus = useSyncExternalStore(
+    (listener) => questionFocus.subscribe(listener),
+    () => questionFocus.getSnapshot(),
+  );
+  useEffect(() => {
+    if (focus === null || token === null) return;
+    if (!questionStore.getSnapshot().questions.some((question) => question.id === focus.questionId)) refresh();
+  }, [focus, questionStore, refresh, token]);
+  return useMemo(() => applyQuestionFocus(snapshot, focus), [focus, snapshot]);
+}
+
+export function useQuestionsController(
+  params: UseQuestionsControllerParams,
+): QuestionsController {
+  const { token, questionsSyncTrigger, apiBundle, questionStore } = params;
   const stateRef = useRef<QuestionsRuntimeRefs>({
     token, requestSeq: 0, inFlight: false, queued: false,
     onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch,
@@ -154,6 +170,7 @@ export function useQuestionsController(
   });
 
   const refresh = useQuestionsRefresh(apiBundle, questionStore, stateRef);
+  const snapshot = useFocusedSnapshot(questionStore, token, refresh);
 
   useEffect(() => {
     if (token === null) {
