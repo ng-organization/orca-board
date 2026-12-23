@@ -254,9 +254,19 @@ async function resolveUnlabeledClaudeQuota(params: {
       nowMs: params.nowFn().getTime(), fetchedAt: poolOutcome.quotaOutput.fetchedAt,
     });
   }
+  const { group, quotaOutput } = poolOutcome;
+  const failureReason = group !== undefined && group.status !== "ok" ? group.unavailableReason : null;
+  if (group !== undefined && failureReason !== null && failureReason !== "not_configured") {
+    // source stays null: the board re-fetches on opening details only when it is not account_pool.
+    return emptyOutput({
+      agentId: params.agentId, provider: "claude_code", status: "unavailable", unavailableReason: failureReason,
+      account: null, dataUpdatedAt: group.dataUpdatedAt, stale: group.stale ?? false,
+      fetchedAt: quotaOutput.fetchedAt, source: null,
+    });
+  }
   return emptyOutput({
     agentId: params.agentId, provider: "claude_code", status: "unidentified", unavailableReason: null,
-    account: null, dataUpdatedAt: null, stale: false, fetchedAt: poolOutcome.quotaOutput.fetchedAt, source: null,
+    account: null, dataUpdatedAt: null, stale: false, fetchedAt: quotaOutput.fetchedAt, source: null,
   });
 }
 
