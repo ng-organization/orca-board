@@ -6,7 +6,7 @@ function camelToSnakeKey(key: string): string {
 function snakeToCamelKey(key: string): string {
   return key.replace(/_([a-z])/gu, (match) => match.slice(1).toUpperCase());
 }
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -64,6 +64,8 @@ export function normalizeKeyedSection(raw: unknown, sectionName: string): Normal
 export interface MergedFieldOrigin {
   readonly layer: "defaults" | "override";
   readonly arrayIndex: number | null;
+  /** Set when the field came through `extends`: the role whose table actually contains it. */
+  readonly inheritedFrom?: string;
 }
 
 export interface MergedSectionResult {
@@ -72,22 +74,35 @@ export interface MergedSectionResult {
   readonly rowOrigins: ReadonlyMap<string, MergedFieldOrigin>;
 }
 
-function originKey(sectionName: string, id: string, field: string): string {
-  return `${sectionName}\0${id}\0${field}`;
+export function fieldOriginKey(...path: readonly string[]): string {
+  return path.join("\0");
 }
 
 export function rowOriginKey(sectionName: string, id: string): string {
-  return `${sectionName}\0${id}`;
+  return fieldOriginKey(sectionName, id);
+}
+
+/** Records where a row's fields come from, descending into nested tables so each leaf keeps its own layer. */
+function recordFieldOrigins(
+  origins: Map<string, MergedFieldOrigin>, path: readonly string[], row: Readonly<Record<string, unknown>>, origin: MergedFieldOrigin,
+): void {
+  for (const [key, value] of Object.entries(row)) {
+    const fieldPath = [...path, key];
+    origins.set(fieldOriginKey(...fieldPath), origin);
+    if (isPlainObject(value)) recordFieldOrigins(origins, fieldPath, value, origin);
+  }
 }
 
 /**
  * Merges a keyed section from defaults and an optional local override TOML,
  * supporting `remove = true` and tracking exact origin/array index per field and row.
+ * `mergeRow` combines a default row with its local patch.
  */
 export function mergeKeyedSection(
   sectionName: string,
   base: NormalizedSection,
   override: NormalizedSection,
+  mergeRow: (base: Record<string, unknown>, patch: Record<string, unknown>) => Record<string, unknown> = mergeConfigRecords,
 ): MergedSectionResult {
   const merged = new Map<string, Record<string, unknown>>();
   const fieldOrigins = new Map<string, MergedFieldOrigin>();
@@ -96,7 +111,7 @@ export function mergeKeyedSection(
     const origin: MergedFieldOrigin = { layer: "defaults", arrayIndex: base.metaById.get(id)?.arrayIndex ?? null };
     merged.set(id, { ...row });
     rowOrigins.set(rowOriginKey(sectionName, id), origin);
-    for (const key of Object.keys(row)) fieldOrigins.set(originKey(sectionName, id, key), origin);
+    recordFieldOrigins(fieldOrigins, [sectionName, id], row, origin);
   }
   for (const [id, patch] of Object.entries(override.rows)) {
     if (patch["remove"] === true) {
@@ -108,43 +123,17 @@ export function mergeKeyedSection(
     delete rest["remove"];
     const origin: MergedFieldOrigin = { layer: "override", arrayIndex: override.metaById.get(id)?.arrayIndex ?? null };
     rowOrigins.set(rowOriginKey(sectionName, id), origin);
-    for (const key of Object.keys(rest)) fieldOrigins.set(originKey(sectionName, id, key), origin);
+    recordFieldOrigins(fieldOrigins, [sectionName, id], rest, origin);
     const existing = merged.get(id);
-    merged.set(id, existing !== undefined ? mergeConfigRecords(existing, rest) : rest);
+    merged.set(id, existing !== undefined ? mergeRow(existing, rest) : rest);
   }
   return { rows: Object.fromEntries(merged), fieldOrigins, rowOrigins };
 }
-
-const ROLE_ENV_FIELDS: readonly { readonly suffix: string; readonly field: string }[] = [
-  { suffix: "AI_PROGRAM", field: "ai_program" },
-  { suffix: "MODEL", field: "model" },
-  { suffix: "MACHINE", field: "machine" },
-  { suffix: "ACCOUNT", field: "account_alias" },
-];
 
 export interface EnvRoleOverrideEntry {
   readonly envKey: string;
   readonly roleId: string;
   readonly field: string;
-}
-
-export function applyRoleEnvOverrides(
-  roles: Record<string, Record<string, unknown>>,
-  env: Readonly<Record<string, string | undefined>>,
-): readonly EnvRoleOverrideEntry[] {
-  const applied: EnvRoleOverrideEntry[] = [];
-  for (const [roleId, roleRow] of Object.entries(roles)) {
-    const prefix = `ORCA_ROLE_${roleId.toUpperCase().replaceAll("-", "_")}_`;
-    for (const { suffix, field } of ROLE_ENV_FIELDS) {
-      const envKey = `${prefix}${suffix}`;
-      const raw = env[envKey]?.trim();
-      if (raw !== undefined && raw.length > 0) {
-        roleRow[field] = raw;
-        applied.push({ envKey, roleId, field });
-      }
-    }
-  }
-  return applied;
 }
 
 export function convertKeysToCamel(row: Readonly<Record<string, unknown>>): Record<string, unknown> {
@@ -175,10 +164,13 @@ const SECTION_TO_TOML_KEY: Readonly<Record<string, string>> = {
   limits: "limits",
   mainAhead: "main_ahead",
   worktree: "worktree",
+  modelTiers: "model_tiers",
 };
 
 export interface OrchestrationPathLookup {
   readonly idsBySection: Readonly<Record<string, readonly string[]>>;
+  /** Fallback ids per role, in the array order handed to the contract schema. */
+  readonly fallbackIdsByRole: Readonly<Record<string, readonly string[]>>;
   readonly fieldOrigins: ReadonlyMap<string, MergedFieldOrigin>;
   readonly rowOrigins: ReadonlyMap<string, MergedFieldOrigin>;
   readonly envOverrides: readonly EnvRoleOverrideEntry[];
@@ -187,13 +179,19 @@ export interface OrchestrationPathLookup {
   readonly defaultsToml: string;
 }
 
+export interface IssueLocation {
+  readonly source: string;
+  readonly line: number | null;
+  readonly inheritedFrom?: string;
+}
+
 function mapSegment(segment: PropertyKey): string {
   return typeof segment === "string" ? camelToSnakeKey(segment) : String(segment);
 }
 
 export function mapIssuePathToTomlPath(
   path: readonly PropertyKey[],
-  idsBySection: Readonly<Record<string, readonly string[]>>,
+  { idsBySection, fallbackIdsByRole }: Pick<OrchestrationPathLookup, "idsBySection" | "fallbackIdsByRole">,
 ): readonly string[] {
   const head = path[0];
   if (typeof head !== "string") return path.map(String);
@@ -202,9 +200,21 @@ export function mapIssuePathToTomlPath(
   const ids = idsBySection[head];
   if (typeof second === "number" && ids !== undefined) {
     const entryId = ids[second];
-    return [tomlSection, entryId ?? String(second), ...path.slice(2).map(mapSegment)];
+    const rest = path.slice(2).map(mapSegment);
+    const fallbackId = head === "roles" && path[2] === "fallbacks" ? fallbackIdsByRole[entryId ?? ""]?.[Number(path[3])] : undefined;
+    if (fallbackId !== undefined) rest[1] = fallbackId;
+    return [tomlSection, entryId ?? String(second), ...rest];
   }
   return [tomlSection, ...path.slice(1).map(mapSegment)];
+}
+
+/** Line of the longest prefix of `path` written in the text, never climbing above the row's own fields. */
+function findDeepestFieldLine(tomlText: string, path: readonly string[]): number | null {
+  for (let depth = path.length; depth >= 3; depth -= 1) {
+    const line = findTomlPathLine(tomlText, path.slice(0, depth));
+    if (line !== null) return line;
+  }
+  return null;
 }
 
 function findLineWithArrayFallback(tomlText: string, path: readonly string[]): number | null {
@@ -217,6 +227,15 @@ function findLineWithArrayFallback(tomlText: string, path: readonly string[]): n
     current = current.slice(0, -1);
   }
   return null;
+}
+
+/** Header line of a single-table section, where a required key that is missing altogether is reported. */
+function findSectionHeaderLine(tomlText: string, section: string | undefined): number | null {
+  const index = tomlText.split(/\r?\n/u).findIndex((line) => {
+    const path = parseTomlTableHeader(line)?.path;
+    return path?.length === 1 && path[0] === section;
+  });
+  return index < 0 ? null : index + 1;
 }
 
 function isHeaderFor(line: string, section: string, id: string, arrayIndex: number | null): boolean {
@@ -243,30 +262,43 @@ function lookupLineFromOrigin(
   origin: MergedFieldOrigin,
   lookup: OrchestrationPathLookup,
   isRowFallback: boolean,
-): { readonly source: string; readonly line: number | null } | null {
+): IssueLocation | null {
   const [section, id] = tomlPath;
   const source = origin.layer === "override" ? lookup.overrideSource : "orchestration-tables.toml";
   const text = origin.layer === "override" ? lookup.overrideToml : lookup.defaultsToml;
   if (source === null || text === null) return null;
-  const effectivePath = origin.arrayIndex !== null && section !== undefined ? [section, String(origin.arrayIndex), ...tomlPath.slice(2)] : tomlPath;
-  const headerLine = section !== undefined && id !== undefined ? findEntryHeaderLine(text, section, id, origin.arrayIndex) : null;
-  return { source, line: isRowFallback ? headerLine : (findLineWithArrayFallback(text, effectivePath) ?? headerLine) };
+  if (section === undefined || id === undefined) return { source, line: null };
+  const writtenIn = origin.inheritedFrom ?? id;
+  const effectivePath = [section, origin.arrayIndex !== null ? String(origin.arrayIndex) : writtenIn, ...tomlPath.slice(2)];
+  const headerLine = findEntryHeaderLine(text, section, writtenIn, origin.arrayIndex);
+  return {
+    source, line: isRowFallback ? headerLine : (findDeepestFieldLine(text, effectivePath) ?? headerLine),
+    ...(origin.inheritedFrom !== undefined ? { inheritedFrom: origin.inheritedFrom } : {}),
+  };
 }
 
 function resolveEnvRoleSource(
   tomlPath: readonly string[],
   envOverrides: readonly EnvRoleOverrideEntry[],
-): { readonly source: string; readonly line: number | null } | null {
+): IssueLocation | null {
   const [section, id, field] = tomlPath;
   if (section !== "roles" || id === undefined || field === undefined) return null;
   const envMatch = envOverrides.find((entry) => entry.roleId === id && entry.field === field);
   return envMatch !== undefined ? { source: `env:${envMatch.envKey}`, line: null } : null;
 }
 
+function findFieldOrigin(tomlPath: readonly string[], origins: ReadonlyMap<string, MergedFieldOrigin>): MergedFieldOrigin | undefined {
+  for (let depth = tomlPath.length; depth >= 3; depth -= 1) {
+    const origin = origins.get(fieldOriginKey(...tomlPath.slice(0, depth)));
+    if (origin !== undefined) return origin;
+  }
+  return undefined;
+}
+
 function resolveOriginSource(
   tomlPath: readonly string[],
   lookup: OrchestrationPathLookup,
-): { readonly source: string; readonly line: number | null } | null {
+): IssueLocation | null {
   const [section, id, field] = tomlPath;
   if (section === undefined || id === undefined) return null;
   if (field === undefined) {
@@ -278,7 +310,7 @@ function resolveOriginSource(
       return { source, line: findLineWithArrayFallback(text, tomlPath) };
     }
   }
-  const fieldOrigin = field !== undefined ? lookup.fieldOrigins.get(originKey(section, id, field)) : undefined;
+  const fieldOrigin = findFieldOrigin(tomlPath, lookup.fieldOrigins);
   const origin = fieldOrigin ?? lookup.rowOrigins.get(rowOriginKey(section, id));
   return origin !== undefined ? lookupLineFromOrigin(tomlPath, origin, lookup, fieldOrigin === undefined) : null;
 }
@@ -286,7 +318,7 @@ function resolveOriginSource(
 export function locateIssueSource(
   tomlPath: readonly string[],
   lookup: OrchestrationPathLookup,
-): { readonly source: string; readonly line: number | null } {
+): IssueLocation {
   const fromEnv = resolveEnvRoleSource(tomlPath, lookup.envOverrides);
   if (fromEnv !== null) return fromEnv;
   const fromOrigin = resolveOriginSource(tomlPath, lookup);
@@ -295,5 +327,6 @@ export function locateIssueSource(
     const overrideLine = findLineWithArrayFallback(lookup.overrideToml, tomlPath);
     if (overrideLine !== null) return { source: lookup.overrideSource, line: overrideLine };
   }
-  return { source: "orchestration-tables.toml", line: findLineWithArrayFallback(lookup.defaultsToml, tomlPath) };
+  const defaultsLine = findLineWithArrayFallback(lookup.defaultsToml, tomlPath) ?? findSectionHeaderLine(lookup.defaultsToml, tomlPath[0]);
+  return { source: "orchestration-tables.toml", line: defaultsLine };
 }

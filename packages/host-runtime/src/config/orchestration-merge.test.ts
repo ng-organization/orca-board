@@ -44,7 +44,7 @@ describe("orchestration default tables alignment", () => {
     expect([byRole.get("dispatcher")?.aiProgram, byRole.get("dispatcher")?.model]).toEqual(["agy", "gemini-4-neon-high"]);
     expect([byRole.get("lead")?.aiProgram, byRole.get("lead")?.model]).toEqual(["agy", "gemini-4-neon-high"]);
     expect([byRole.get("verifier")?.aiProgram, byRole.get("verifier")?.model]).toEqual(["claude_code", "claude-opus-5-5"]);
-    expect([byRole.get("reviewer")?.aiProgram, byRole.get("reviewer")?.model]).toEqual(["claude_code", "claude-opus-5-5"]);
+    expect([byRole.get("reviewer")?.aiProgram, byRole.get("reviewer")?.model]).toEqual(["agy", "claude-sonnet-5-5-high"]);
     expect([byRole.get("worker")?.aiProgram, byRole.get("worker")?.model]).toEqual(["agy", "gemini-helium-high"]);
     expect(config.aiPrograms.some((program) => program.id === "codex")).toBe(true);
   });

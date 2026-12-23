@@ -277,6 +277,7 @@ export function renderRoleLaunchAssets(
       input.role.id,
       input.role.charter,
       input.charter,
+      input.role.rootRoleId,
     ),
   };
   switch (input.program.adapter) {

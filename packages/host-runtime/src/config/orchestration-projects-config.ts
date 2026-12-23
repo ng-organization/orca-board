@@ -23,6 +23,9 @@ const MERGE_FIELD_RANGES: Readonly<Record<string, string>> = {
   "merge.github_retry_backoff_seconds": "1..120",
 };
 
+const FALLBACK_FIELDS_HINT =
+  "A fallback may only set order, when, invocation, ai_program, model, effort, account_alias, account_selection_strategy, allow_borrow_expiring and machine; other settings belong to the role.";
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -35,7 +38,16 @@ function formatMergeRangeHint(pathText: string): string {
   return "Check that the [merge] setting is a positive integer within the allowed range (default_wait_minutes: 1..1440, poll_interval_seconds: 1..600, github_retry_attempts: 1..20, github_retry_backoff_seconds: 1..120).";
 }
 
+/** Hint carried by the contract issue itself, or the allowed field list for an unknown fallback key. */
+function findSpecificHint(issue: z.core.$ZodIssue, pathText: string): string | null {
+  const ownHint: unknown = issue.code === "custom" ? issue.params?.["hint"] : undefined;
+  if (typeof ownHint === "string") return ownHint;
+  return issue.code === "unrecognized_keys" && /^roles\.[^.]+\.fallbacks\./u.test(pathText) ? FALLBACK_FIELDS_HINT : null;
+}
+
 export function formatOrchestrationIssueHint(issue: z.core.$ZodIssue, pathText: string): string {
+  const specificHint = findSpecificHint(issue, pathText);
+  if (specificHint !== null) return specificHint;
   if (pathText.endsWith(".machine")) {
     return issue.message.includes("cannot be pinned to remote machine")
       ? 'Keep liaison and roles with can_spawn_children = true pinned to machine = "m1".'
@@ -120,6 +132,7 @@ function collectOrigins(
 
 export function buildOrchestrationLookup(params: {
   readonly rolesIds: readonly string[];
+  readonly fallbackIdsByRole: Readonly<Record<string, readonly string[]>>;
   readonly programIds: readonly string[];
   readonly workflowIds: readonly string[];
   readonly projectIds: readonly string[];
@@ -138,6 +151,7 @@ export function buildOrchestrationLookup(params: {
       projectOverrides: params.projectIds,
       mainAhead: params.mainAheadIds,
     },
+    fallbackIdsByRole: params.fallbackIdsByRole,
     fieldOrigins: collectOrigins(params.fieldOriginMaps),
     rowOrigins: collectOrigins(params.rowOriginMaps),
     envOverrides: params.envOverrides,

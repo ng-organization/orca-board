@@ -34,6 +34,7 @@ const DEFAULT_ROLE_LAYERS: Readonly<Record<string, number>> = {
   prototyper: 1,
   lead: 2,
   worker: 2,
+  worker_complex: 2,
   reviewer: 2,
 };
 

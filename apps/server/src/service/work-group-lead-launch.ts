@@ -154,7 +154,7 @@ function buildLeadLabels(groupId: WorkGroupDocGroupId, displayName: string, issu
 }
 
 function buildLeadInitialPrompt(role: RoleEntry, prompt?: string): string {
-  const bundle = resolveRoleCharterBundle(role.id, role.charter);
+  const bundle = resolveRoleCharterBundle(role.id, role.charter, undefined, role.rootRoleId);
   const parts = [bundle.commonRules, bundle.roleCharter];
   if (prompt !== undefined && prompt.trim().length > 0) parts.push(prompt);
   return parts.join("\n\n");

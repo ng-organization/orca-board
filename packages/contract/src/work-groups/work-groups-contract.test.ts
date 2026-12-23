@@ -15,6 +15,7 @@ import {
 import {
   ReportWorkGroupInputSchema,
   WorkGroupInboxEntrySchema,
+  WorkGroupRosterDocSchema,
   workGroupInboxDocName,
   workGroupRosterDocName,
 } from "./work-group-schemas.ts";
@@ -121,4 +122,16 @@ it("validates waitAll input defaults, fractional timeoutSeconds, and SupervisorN
   expect(
     WaitAllWorkGroupsOutputSchema.parse({ timedOut: false, reason: "notices", notices: [notice] }).notices,
   ).toHaveLength(1);
+});
+
+it("reads rosters whose pinned roles predate tiers, fallbacks, and extends (#1160)", () => {
+  const role = {
+    id: "lead", layer: 2, displayName: "Lead", summary: "Leads.", invocation: "cli", aiProgram: "agy", model: "gemini-4-neon-high",
+    canSpawnChildren: true, mustDifferVendorFrom: [], escalateQuestionsToParent: false, toolPolicy: "read_only",
+  };
+  const roster = WorkGroupRosterDocSchema.parse({
+    groupId: "wg-1-abc123", projectId: "repo:0123456789abcdef", issueNumber: 1, leadTerminalId: "t1", configVersion: "a".repeat(64),
+    createdAt: "2026-12-20T08:00:00.000Z", members: [], pinnedTables: { roles: [role], aiPrograms: [], workflow: [] },
+  });
+  expect(roster.pinnedTables?.roles).toEqual([role]);
 });

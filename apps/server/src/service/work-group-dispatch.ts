@@ -133,7 +133,7 @@ function buildDispatcherLabels(
 }
 
 function buildDispatcherInitialPrompt(role: RoleEntry, event: string): string {
-  const bundle = resolveRoleCharterBundle(role.id, role.charter);
+  const bundle = resolveRoleCharterBundle(role.id, role.charter, undefined, role.rootRoleId);
   return [bundle.commonRules, bundle.roleCharter, event].join("\n\n");
 }
 

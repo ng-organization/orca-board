@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { AiProgramIdSchema, TargetMachineSchema } from "../config/ai-programs.ts";
-import { AccountAliasSchema, FixedModelIdSchema } from "../config/roles.ts";
+import { AiProgramIdSchema, FixedModelIdSchema, TargetMachineSchema } from "../config/ai-programs.ts";
+import { AccountAliasSchema } from "../config/roles.ts";
 import { ProjectIdSchema } from "../shared/identifiers.ts";
 import { RoleIdSchema } from "../shared/vocabulary.ts";
 import { WorkGroupTerminalRefSchema } from "./work-group-schemas.ts";

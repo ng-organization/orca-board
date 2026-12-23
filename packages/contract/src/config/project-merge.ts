@@ -159,3 +159,82 @@ export function inferProjectMergeMethod(
   }
   return { ok: true, method: preferred };
 }
+
+export const DEFAULT_ORCHESTRATION_LIMITS = {
+  stallMinutes: 20,
+  quotaRelaunchGapMinutes: 10,
+  newGroupGraceSeconds: 180,
+  supervisorIntervalSeconds: 30,
+  gcSweepGapSeconds: 300,
+  accountQuotaCapPct: 100, fiveHourQuotaCapPct: 90, burnBeforeResetHours: 12, borrowMinRemainingPct: 10, quotaMaxStaleSeconds: 1800,
+} as const;
+
+export const OrchestrationLimitsSchema = z.strictObject({
+  stallMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.stallMinutes),
+  quotaRelaunchGapMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.quotaRelaunchGapMinutes),
+  newGroupGraceSeconds: z.number().int().min(0).max(3600).default(DEFAULT_ORCHESTRATION_LIMITS.newGroupGraceSeconds),
+  supervisorIntervalSeconds: z.number().int().min(1).max(600).default(DEFAULT_ORCHESTRATION_LIMITS.supervisorIntervalSeconds),
+  gcSweepGapSeconds: z.number().int().min(0).max(86400).default(DEFAULT_ORCHESTRATION_LIMITS.gcSweepGapSeconds),
+  accountQuotaCapPct: z.number().int().min(1).max(100).default(DEFAULT_ORCHESTRATION_LIMITS.accountQuotaCapPct),
+  fiveHourQuotaCapPct: z.number().int().min(1).max(100).default(DEFAULT_ORCHESTRATION_LIMITS.fiveHourQuotaCapPct),
+  burnBeforeResetHours: z.number().int().min(0).max(168).default(DEFAULT_ORCHESTRATION_LIMITS.burnBeforeResetHours),
+  borrowMinRemainingPct: z.number().int().min(1).max(100).default(DEFAULT_ORCHESTRATION_LIMITS.borrowMinRemainingPct),
+  quotaMaxStaleSeconds: z.number().int().min(60).max(86400).default(DEFAULT_ORCHESTRATION_LIMITS.quotaMaxStaleSeconds),
+});
+export type OrchestrationLimits = z.infer<typeof OrchestrationLimitsSchema>;
+
+export const DEFAULT_MAIN_AHEAD_IGNORE_PATTERNS = ["docs/**", "*.md"] as const;
+
+function noControlPathSchema(label: string) {
+  return z
+    .string()
+    .min(1)
+    .max(1024)
+    .refine((value) => value.trim().length > 0, `${label} must not be blank`)
+    .refine((value) => !/\p{Cc}/u.test(value), `${label} must not contain control characters`);
+}
+
+function noWhitespaceTokenSchema(maxLength: number, label: string) {
+  return z
+    .string()
+    .min(1)
+    .max(maxLength)
+    .refine((value) => !/[\s\p{Cc}]/u.test(value), `${label} must not contain whitespace or control characters`);
+}
+
+export const MainAheadWatchEntrySchema = z.strictObject({
+  id: z
+    .string()
+    .regex(
+      /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/u,
+      "mainAhead watch id must match ^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$",
+    ),
+  repoDir: noControlPathSchema("repoDir"),
+  deployedDir: noControlPathSchema("deployedDir"),
+  remote: noWhitespaceTokenSchema(64, "remote").default("origin"),
+  branch: noWhitespaceTokenSchema(128, "branch").default("main"),
+  ignorePatterns: z
+    .array(z.string().min(1).max(200))
+    .max(64)
+    .default(() => [...DEFAULT_MAIN_AHEAD_IGNORE_PATTERNS]),
+});
+export type MainAheadWatchEntry = z.infer<typeof MainAheadWatchEntrySchema>;
+
+export const MainAheadWatchTableSchema = z
+  .array(MainAheadWatchEntrySchema)
+  .superRefine((entries, ctx) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      if (entry === undefined) continue;
+      if (seen.has(entry.id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [i, "id"],
+          message: `duplicate mainAhead watch id "${entry.id}"`,
+        });
+      }
+      seen.add(entry.id);
+    }
+  });
+export type MainAheadWatchTable = z.infer<typeof MainAheadWatchTableSchema>;
