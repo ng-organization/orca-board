@@ -291,8 +291,11 @@ export async function createGuardSandbox(): Promise<GuardSandbox> {
   const root = await mkdtemp(join(tmpdir(), SANDBOX_PREFIX));
   const canary = await startRecordingServer();
   const cleanup = async (): Promise<void> => {
-    await stopSandboxProcesses(root);
-    await canary.close();
+    try {
+      await stopSandboxProcesses(root);
+    } finally {
+      await canary.close();
+    }
     if (root.startsWith(`${tmpdir()}${sep}${SANDBOX_PREFIX}`)) await rm(root, { recursive: true, force: true });
   };
   try {
