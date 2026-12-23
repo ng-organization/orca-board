@@ -1,7 +1,4 @@
-export {
-  DEFAULTS_TOML_PATH,
-  DEFAULTS_TOML_REPO_PATH,
-} from "./config/defaults-path.ts";
+export { DEFAULTS_TOML_PATH, DEFAULTS_TOML_REPO_PATH } from "./config/defaults-path.ts";
 export {
   isValidPortNumber,
   parsePortValue,
