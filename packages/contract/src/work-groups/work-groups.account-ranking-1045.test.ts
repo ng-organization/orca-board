@@ -22,7 +22,7 @@ import {
   rankedAliases,
   unavailableQuotaAccount,
   type RankScenario,
-} from "./account-ranking-test-fixture.ts";
+} from "../testing/account-ranking-test-fixture.ts";
 
 const POOL3 = ["agy-a", "agy-b", "agy-c"] as const;
 const POOL3_BINDINGS = [agyBinding("agy-a", "1"), agyBinding("agy-b", "2"), agyBinding("agy-c", "3")];

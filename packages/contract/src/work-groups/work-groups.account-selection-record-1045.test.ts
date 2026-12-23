@@ -5,7 +5,7 @@ import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { agyBinding, measured, quotaAccount, rank, readContractExport } from "./account-ranking-test-fixture.ts";
+import { agyBinding, measured, quotaAccount, rank, readContractExport } from "../testing/account-ranking-test-fixture.ts";
 
 const CONFIG_DIR = resolve(import.meta.dirname, "../config");
 const TEST_FILE = /\.test\.tsx?$/u;

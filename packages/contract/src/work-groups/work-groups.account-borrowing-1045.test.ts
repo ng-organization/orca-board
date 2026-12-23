@@ -10,7 +10,7 @@ import {
   quotaAccount,
   rank,
   type RankScenario,
-} from "./account-ranking-test-fixture.ts";
+} from "../testing/account-ranking-test-fixture.ts";
 
 type Json = Record<string, unknown>;
 
