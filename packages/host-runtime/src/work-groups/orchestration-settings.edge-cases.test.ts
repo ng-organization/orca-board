@@ -99,6 +99,44 @@ describe("改动本身", () => {
   });
 });
 
+describe("值和键名里的私密内容不出去", () => {
+  // 拼出来的假密钥：写成整串会被防泄露扫描拦下。
+  const FAKE_KEY = ["sk", "notarealkey0123456789"].join("-");
+  const EMAIL = "someone@example.com";
+  const VENDOR_RULES = ["ai_programs", "agy", "model_vendor_rules"];
+
+  it("ai_programs 的命令里写了密钥：返回值和记录里都没有，配置文件里照写，别的参数照常显示", async () => {
+    const dirs = makeSettingsDirs();
+    const path = ["ai_programs", "agy", "model_check_command"];
+    const value = ["agy", `--api-key=${FAKE_KEY}`, "models"];
+    const result = await edit(dirs, [{ path, action: "set", value }]);
+    expect(result).toMatchObject({ ok: true, changes: [{ path, to: ["agy", "[hidden]", "models"] }] });
+    expect(JSON.stringify(result) + historyText(dirs)).not.toContain(FAKE_KEY);
+    expect(readOverrideDoc(dirs)).toEqual({ ai_programs: { agy: { model_check_command: value } } });
+  });
+
+  it.each([
+    { name: "值里的键名", path: VENDOR_RULES, value: { [EMAIL]: "google" }, shown: { path: VENDOR_RULES, to: { "[hidden]": "google" } } },
+    { name: "path 里的段", path: [...VENDOR_RULES, EMAIL], value: "google", shown: { path: [...VENDOR_RULES, "[hidden]"], to: "google" } },
+  ])("$name 是邮箱：返回值和记录里都没有，配置文件里照写", async ({ path, value, shown }) => {
+    const dirs = makeSettingsDirs();
+    const result = await edit(dirs, [{ path, action: "set", value }]);
+    expect(result).toMatchObject({ ok: true, changes: [shown] });
+    expect(JSON.stringify(result) + historyText(dirs)).not.toContain(EMAIL);
+    expect(readOverrideDoc(dirs)).toEqual({ ai_programs: { agy: { model_vendor_rules: { [EMAIL]: "google" } } } });
+  });
+
+  it.each([EMAIL, FAKE_KEY])("不认识的项名本身是私密内容：改和看的报错里，path、message、hint 都不带", async (key) => {
+    const dirs = makeSettingsDirs();
+    const refused = await edit(dirs, [{ path: ["roles", "lead", key], action: "set", value: "x" }]);
+    expect(refused).toMatchObject({ code: "INVALID_SETTINGS", itemIssues: [{ path: ["roles", "lead", "[hidden]"] }], otherIssues: [] });
+    const broken = makeSettingsDirs(`[roles.lead]\n"${key}" = "x"\n`);
+    const seen = await readOrchestrationSettings({ configDir: broken.configDir, stateDir: broken.stateDir });
+    expect(seen).toMatchObject({ code: "OVERRIDE_FILE_INVALID", issues: [{ line: 2 }] });
+    expect(JSON.stringify([refused, seen])).not.toContain(key);
+  });
+});
+
 describe("被杀的进程留下的东西", () => {
   it("锁文件刚建好、还没写进内容就被杀：过了时限就接管", async () => {
     const dirs = makeSettingsDirs("");

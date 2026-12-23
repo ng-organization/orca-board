@@ -6,7 +6,7 @@ import {
   loadOrchestrationConfigWithOrigins,
   type OrchestrationConfigIssue,
 } from "../config/orchestration-config.ts";
-import { publicText } from "./orchestration-settings-private.ts";
+import { loadPrivacyFilter } from "./orchestration-settings-private.ts";
 import type { OrchestrationSettingsOptions, OverrideFileInvalid } from "./orchestration-settings-types.ts";
 
 export type SettingsLoad =
@@ -51,11 +51,12 @@ export async function loadSettings(options: OrchestrationSettingsOptions, overri
 }
 
 /** The loader labels lines of the default table with another source: those mean nothing in the override file. */
-export function overrideFileInvalid(issues: readonly OrchestrationConfigIssue[]): OverrideFileInvalid {
+export async function overrideFileInvalid(issues: readonly OrchestrationConfigIssue[]): Promise<OverrideFileInvalid> {
+  const hidePrivate = await loadPrivacyFilter();
   return {
     ok: false, code: "OVERRIDE_FILE_INVALID",
-    issues: issues.map(({ source, line, path, message, hint }) => ({
-      path, line: source === ORCHESTRATION_OVERRIDE_FILE_NAME ? line : null, message: publicText(message), hint,
+    issues: issues.map((issue) => ({
+      ...hidePrivate.issue(issue), line: issue.source === ORCHESTRATION_OVERRIDE_FILE_NAME ? issue.line : null,
     })),
   };
 }

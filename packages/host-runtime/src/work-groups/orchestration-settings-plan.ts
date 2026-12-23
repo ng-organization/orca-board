@@ -3,7 +3,7 @@ import { ORCHESTRATION_OVERRIDE_FILE_NAME, type OrchestrationConfigIssue } from 
 import { parseTomlOrThrow } from "../config/orchestration-source.ts";
 import { findTomlPathLine } from "../config/toml-merge.ts";
 import { loadSettings, overrideFileInvalid, type SettingsLoad } from "./orchestration-settings-load.ts";
-import { publicText, publicValue } from "./orchestration-settings-private.ts";
+import { loadPrivacyFilter } from "./orchestration-settings-private.ts";
 import {
   asTable, configToToml, findWrittenPath, isSameValue, valueAt, withValueAt, withoutValueAt, type TomlTable,
 } from "./orchestration-settings-tree.ts";
@@ -77,10 +77,9 @@ function changesNamedBy(issue: OrchestrationConfigIssue, changes: readonly Orche
   return [...new Map(named.map((path) => [path.join("\0"), path])).values()];
 }
 
-function invalidSettings(issues: Issues, changes: readonly OrchestrationSettingChange[]): InvalidSettings {
-  const located = issues.map((issue) => ({
-    path: issue.path, message: publicText(issue.message), hint: issue.hint, named: changesNamedBy(issue, changes),
-  }));
+async function invalidSettings(issues: Issues, changes: readonly OrchestrationSettingChange[]): Promise<InvalidSettings> {
+  const hidePrivate = await loadPrivacyFilter();
+  const located = issues.map((issue) => ({ ...hidePrivate.issue(issue), named: changesNamedBy(issue, changes).map(hidePrivate.path) }));
   return {
     ok: false, code: "INVALID_SETTINGS",
     itemIssues: located.flatMap(({ named, message, hint }) => named.map((path) => ({ path, message, hint }))),
@@ -110,6 +109,7 @@ function unsolvedIssues(original: string, before: TomlTable, broken: Issues, aft
 }
 
 async function listAppliedChanges(options: EditOrchestrationSettingsOptions, before: TomlTable, after: TomlTable): Promise<readonly AppliedSettingChange[]> {
+  const hidePrivate = await loadPrivacyFilter();
   const [treeBefore, treeAfter] = [await loadTree(options, before), await loadTree(options, after)];
   const applied = new Map<string, AppliedSettingChange>();
   for (const { path } of options.changes) {
@@ -119,18 +119,21 @@ async function listAppliedChanges(options: EditOrchestrationSettingsOptions, bef
       ?? (treeBefore === null ? await valueWithout(options, after, path) : undefined);
     const to = (treeAfter !== null ? valueAt(treeAfter, path) : undefined) ?? writtenAfter;
     if (isSameValue(from, to) && isSameValue(writtenBefore, writtenAfter)) continue;
-    applied.set(path.join("\0"), { path, from: publicValue(path, from), to: publicValue(path, to) });
+    applied.set(path.join("\0"), hidePrivate.change({ path, from, to }));
   }
   return [...applied.values()];
 }
 
-function checkStartingPoint(options: EditOrchestrationSettingsOptions, current: SettingsLoad): OverrideFileInvalid | SettingsVersionConflict | InvalidSettings | null {
+async function checkStartingPoint(
+  options: EditOrchestrationSettingsOptions, current: SettingsLoad,
+): Promise<OverrideFileInvalid | SettingsVersionConflict | InvalidSettings | null> {
   const { expectedVersion, changes } = options;
   if (expectedVersion !== undefined) {
     if (!current.ok) return overrideFileInvalid(current.issues);
     if (current.config.version !== expectedVersion) return { ok: false, code: "VERSION_CONFLICT", currentVersion: current.config.version };
   }
-  const itemIssues = findUnusableChanges(changes);
+  const hidePrivate = await loadPrivacyFilter();
+  const itemIssues = findUnusableChanges(changes).map((issue) => ({ ...issue, path: hidePrivate.path(issue.path) }));
   return itemIssues.length > 0 ? { ok: false, code: "INVALID_SETTINGS", itemIssues, otherIssues: [] } : null;
 }
 
@@ -140,7 +143,7 @@ export async function planSettingsEdit(
 ): Promise<SettingsEditPlan | OverrideFileInvalid | SettingsVersionConflict | InvalidSettings> {
   const before = parseTomlOrThrow(ORCHESTRATION_OVERRIDE_FILE_NAME, original ?? "");
   const current = await loadSettings(options, original);
-  const refused = checkStartingPoint(options, current);
+  const refused = await checkStartingPoint(options, current);
   if (refused !== null) return refused;
   const after = await applyChanges(options, before);
   const text = stringify(after);
