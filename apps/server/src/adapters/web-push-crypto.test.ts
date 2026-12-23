@@ -1,9 +1,9 @@
 // 官方向量取自 RFC 8291 Appendix A（公开数据，按片段拼起来）；VAPID 签名按 RFC 8292 独立验。
-import { createECDH, createPublicKey, randomBytes, verify } from "node:crypto";
+import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
 import { parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { createBrowserKeyPair, createBrowserKeys, createVapidKeys } from "../testing/web-push-test-fixture.ts";
+import { createBrowserKeyPair, createBrowserKeys, createVapidKeys, type BrowserKeyPair } from "../testing/web-push-test-fixture.ts";
 import {
   createVapidAuthorizationHeader,
   encryptWebPushPayload,
@@ -42,15 +42,28 @@ it("RFC 8291 Appendix A 官方向量：加密输出与标准密文 144 字节逐
   expect(out.toString("base64url")).toBe(RFC8291.message.toString("base64url"));
 });
 
-it("不给 salt 和临时私钥时自己生成，消息头和长度合规，浏览器用自己的私钥能跟头里的公钥协商", () => {
+/** 浏览器那一侧：照 RFC 8291 第 3.4 节用私钥独立解开单记录消息，返回去掉末尾 0x02 的明文。 */
+function decryptAsBrowser(message: Buffer, browser: BrowserKeyPair): string {
+  const [salt, senderPublic, record] = [message.subarray(0, 16), message.subarray(21, 86), message.subarray(86)];
+  const ecdh = createECDH("prime256v1");
+  ecdh.setPrivateKey(browser.privateKey);
+  const keyInfo = Buffer.concat([Buffer.from("WebPush: info\0"), Buffer.from(browser.p256dh, "base64url"), senderPublic]);
+  const ikm = Buffer.from(hkdfSync("sha256", ecdh.computeSecret(senderPublic), Buffer.from(browser.auth, "base64url"), keyInfo, 32));
+  const derive = (info: string, bytes: number): Buffer => Buffer.from(hkdfSync("sha256", ikm, salt, `Content-Encoding: ${info}\0`, bytes));
+  const decipher = createDecipheriv("aes-128-gcm", derive("aes128gcm", 16), derive("nonce", 12));
+  decipher.setAuthTag(record.subarray(-16));
+  const padded = Buffer.concat([decipher.update(record.subarray(0, -16)), decipher.final()]);
+  expect(padded.at(-1)).toBe(0x02);
+  return padded.subarray(0, -1).toString("utf8");
+}
+
+it("不给 salt 和临时私钥时自己生成：消息头和长度合规，浏览器用自己的私钥解得开", () => {
   const browser = createBrowserKeyPair();
   const plaintext = Buffer.from('{"title":"hello"}', "utf8");
   const encrypted = encryptWebPushPayload({ plaintext, p256dh: browser.p256dh, auth: browser.auth });
   expect(encrypted).toHaveLength(86 + plaintext.length + 1 + 16);
   expect([encrypted.readUInt32BE(16), encrypted.readUInt8(20), encrypted.readUInt8(21)]).toEqual([4096, 65, 0x04]);
-  const ecdh = createECDH("prime256v1");
-  ecdh.setPrivateKey(browser.privateKey);
-  expect(ecdh.computeSecret(encrypted.subarray(21, 86))).toHaveLength(32);
+  expect(decryptAsBrowser(encrypted, browser)).toBe('{"title":"hello"}');
 });
 
 const BAD_ENCRYPT_INPUTS: readonly { readonly label: string; readonly override: Partial<EncryptWebPushPayloadInput>; readonly message: RegExp }[] = [
@@ -102,9 +115,9 @@ it.each([
   expect(claims.exp).toBeLessThanOrEqual(finishedAt + 12 * 60 * 60);
 });
 
-it("要求的有效期超长时，exp 封顶在 12 小时", () => {
+it("自己配的 subject 原样写进声明；要求的有效期超长时，exp 封顶在 12 小时", () => {
   const { claims } = openAuthorization({
-    endpoint: "https://web.push.apple.com/abc", ...createVapidKeys(), ttlSeconds: 999_999, nowSeconds: 1_800_000_000,
+    endpoint: "https://web.push.apple.com/abc", ...createVapidKeys(), subject: "https://orca-board.dev", ttlSeconds: 999_999, nowSeconds: 1_800_000_000,
   });
-  expect(claims.exp).toBe(1_800_043_200);
+  expect(claims).toEqual({ aud: "https://web.push.apple.com", exp: 1_800_043_200, sub: "https://orca-board.dev" });
 });

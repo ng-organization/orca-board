@@ -3,7 +3,7 @@
 //   const keys = createBrowserKeys();                              // 浏览器订阅里的 p256dh / auth
 //   const browser = createBrowserKeyPair();                        // 同上，另带私钥，要解密收到的推送时用
 //   const vapid = createVapidKeys();                               // 后台的 VAPID 钥匙对（带 subject）
-//   const push = createFakePushService(429, "network-error", 201); // 按脚本依次回复，剩最后一条时一直重复它
+//   const push = createFakePushService(429, "network-error", 201); // 按脚本依次回复，剩最后一条时一直重复它；至少写一条
 //   createWebPushSender({ fetch: push.fetch, vapid });             // 接进被测代码；之后看 push.requests 里的真实请求
 //   push.script(410);                                              // 中途换脚本，已记下的请求不清
 //   const store = createSubscribedPushStore({ endpoint, keys });   // 内存库：设备已配对、已订阅
@@ -86,8 +86,7 @@ function hangUntilAborted(request: PushRequest): Promise<Response> {
   return promise;
 }
 
-function answer(reply: PushReply | undefined, request: PushRequest): Promise<Response> {
-  if (reply === undefined) return Promise.reject(new Error("fake push service has no scripted reply"));
+function answer(reply: PushReply, request: PushRequest): Promise<Response> {
   if (reply === "hang") return hangUntilAborted(request);
   if (reply === "network-error") return Promise.reject(new TypeError("fetch failed"));
   if (reply === "timeout-error") return Promise.reject(Object.assign(new Error("timed out"), { name: "TimeoutError" }));
@@ -95,16 +94,25 @@ function answer(reply: PushReply | undefined, request: PushRequest): Promise<Res
   return Promise.resolve(new Response(null, { status: typeof reply === "function" ? reply() : reply }));
 }
 
+/** 漏写脚本当场就抛：等到发请求时才抛，会被发送器当成网络错误去重试，看不出是漏写。 */
+function requireScript(replies: readonly PushReply[]): readonly [PushReply, ...PushReply[]] {
+  const [first, ...rest] = replies;
+  if (first === undefined) throw new Error("createFakePushService / script needs at least one scripted reply, e.g. createFakePushService(201)");
+  return [first, ...rest];
+}
+
 export function createFakePushService(...replies: readonly PushReply[]): FakePushService {
   const requests: PushRequest[] = [];
-  let queue = [...replies];
+  let queue = requireScript(replies);
   return {
     requests,
-    script: (...next) => { queue = [...next]; },
+    script: (...next) => { queue = requireScript(next); },
     fetch: (url, init) => {
       const request: PushRequest = { url, init, atMs: Date.now(), abortedAtMs: null };
       requests.push(request);
-      return answer(queue.length > 1 ? queue.shift() : queue[0], request);
+      const [reply, ...rest] = queue;
+      if (rest.length > 0) queue = requireScript(rest);
+      return answer(reply, request);
     },
   };
 }
