@@ -29,6 +29,10 @@ function track(resolver: ProjectResolverPort): ProjectResolverPort {
   return resolver;
 }
 
+function askLocal(resolver: ProjectResolverPort, cwd: string): Promise<ProjectSummary> {
+  return resolver.resolveProject({ machineCode: "m1", hcMachineName: null, cwd, machineConnected: true });
+}
+
 function makeUnusedClient(): HerdrClientPort {
   return {
     start: () => Promise.resolve(),
@@ -126,17 +130,13 @@ it("returns resolving without leaking paths on transient local realpath EMFILE a
       ),
   }));
 
-  expect(await resolver.resolveProject({
-    machineCode: "m1", hcMachineName: null, cwd: "/restricted/demo", machineConnected: true,
-  })).toEqual(RESOLVING_PROJECT_SUMMARY);
+  expect(await askLocal(resolver, "/restricted/demo")).toEqual(RESOLVING_PROJECT_SUMMARY);
   expect(JSON.stringify(records)).not.toContain("/restricted/demo");
   expect(records[0]?.fields).toMatchObject({ machineCode: "m1", scope: "local", reason: "local_realpath_EMFILE" });
 
   failRealpath = false;
   await vi.advanceTimersByTimeAsync(100);
-  const recovered = await resolver.resolveProject({
-    machineCode: "m1", hcMachineName: null, cwd: "/restricted/demo", machineConnected: true,
-  });
+  const recovered = await askLocal(resolver, "/restricted/demo");
   expect(recovered.kind).toBe("remote_repo");
   expect(recovered.name).toBe("demo");
 });
@@ -161,9 +161,7 @@ it("persists confirmed projects on disk and restores immediately via SWR across 
           : { ok: false, kind: "git_exit", reason: "not a repo" },
       ),
   }));
-  const resolved = await firstResolver.resolveProject({
-    machineCode: "m1", hcMachineName: null, cwd: "/work/demo", machineConnected: true,
-  });
+  const resolved = await askLocal(firstResolver, "/work/demo");
   expect(resolved.kind).toBe("remote_repo");
   expect(firstStore.listProjectResolutionCache()).toHaveLength(1);
   firstResolver.dispose?.();
@@ -184,9 +182,7 @@ it("persists confirmed projects on disk and restores immediately via SWR across 
       });
     },
   }));
-  const restored = await secondResolver.resolveProject({
-    machineCode: "m1", hcMachineName: null, cwd: "/work/demo", machineConnected: true,
-  });
+  const restored = await askLocal(secondResolver, "/work/demo");
   expect(restored).toEqual(resolved);
   expect(await secondResolver.lookupRemoteRepo(resolved.id)).toBe("github.com/org/demo");
   expect(gitStarted).toBe(1);
@@ -223,9 +219,7 @@ it("does not retry definitive non-repo directories", async () => {
       return Promise.resolve({ ok: false, kind: "git_exit", reason: "local_git_exit_128" });
     },
   }));
-  expect(await resolver.resolveProject({
-    machineCode: "m1", hcMachineName: null, cwd: "/tmp/plain", machineConnected: true,
-  })).toEqual(OTHER_PROJECT_SUMMARY);
+  expect(await askLocal(resolver, "/tmp/plain")).toEqual(OTHER_PROJECT_SUMMARY);
   await vi.advanceTimersByTimeAsync(500);
   expect(calls).toBe(1);
 });
@@ -247,16 +241,12 @@ it("returns resolving (not local) when --git-common-dir succeeds but remote get-
       return Promise.resolve({ ok: true, stdout: "https://github.com/org/partial.git" });
     },
   }));
-  const first = await resolver.resolveProject({
-    machineCode: "m1", hcMachineName: null, cwd: "/work/partial", machineConnected: true,
-  });
+  const first = await askLocal(resolver, "/work/partial");
   expect(first).toEqual(RESOLVING_PROJECT_SUMMARY);
 
   failOrigin = false;
   await vi.advanceTimersByTimeAsync(100);
-  const recovered = await resolver.resolveProject({
-    machineCode: "m1", hcMachineName: null, cwd: "/work/partial", machineConnected: true,
-  });
+  const recovered = await askLocal(resolver, "/work/partial");
   expect(recovered.kind).toBe("remote_repo");
   expect(recovered.name).toBe("partial");
 });
