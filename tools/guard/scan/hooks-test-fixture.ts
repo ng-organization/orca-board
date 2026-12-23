@@ -1,4 +1,4 @@
-import { appendFile, copyFile, mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   buildFakePrivateConfigToml,
@@ -18,11 +18,8 @@ const HOOKS_DIR = join(REPO_ROOT, ".githooks");
 export const ZERO_SHA = "0".repeat(40);
 /** 只写在夹具仓库的 .gitleaks.toml 里，内置规则认不出：命中它才说明扫描用上了仓库自己的配置。规则里拆成 [w]，免得配置文件自己命中。 */
 export const REPO_RULE_WORD = "fixture-repo-only-word";
-const REPO_RULE = `
-[[rules]]
-id = "fixture-repo-rule"
-regex = '''fixture-repo-only-[w]ord'''
-`;
+const REPO_RULE = `  { id = "fixture-repo-rule", regex = '''fixture-repo-only-[w]ord''' },`;
+const RULES_START = "\nrules = [\n";
 
 type Env = Readonly<Record<string, string | undefined>>;
 type RunResult = Awaited<ReturnType<typeof spawnCommand>>;
@@ -67,9 +64,10 @@ async function writeFiles(dir: string, files: Readonly<Record<string, string | B
 }
 
 async function stageRepoConfig(git: HooksTestFixture["git"], repoDir: string): Promise<void> {
-  const target = join(repoDir, ".gitleaks.toml");
-  await copyFile(join(REPO_ROOT, ".gitleaks.toml"), target);
-  await appendFile(target, REPO_RULE);
+  const config = await readFile(join(REPO_ROOT, ".gitleaks.toml"), "utf8");
+  // 规则写成一个数组后，末尾再追加 [[rules]] 会让 gitleaks 读不了整份配置，只能插进数组里。
+  if (!config.includes(RULES_START)) throw new Error("仓库的 .gitleaks.toml 里找不到「rules = [」这一行，夹具的规则没处插");
+  await writeFile(join(repoDir, ".gitleaks.toml"), config.replace(RULES_START, () => `${RULES_START}${REPO_RULE}\n`));
   await git(["add", ".gitleaks.toml"]);
 }
 
