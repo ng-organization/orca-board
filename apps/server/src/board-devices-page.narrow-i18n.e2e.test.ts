@@ -39,11 +39,8 @@ async function checkNarrowDevicesAndRevokeConfirm(
   locale: "zh-CN" | "en",
 ): Promise<void> {
   const tag = `${String(width)}px ${locale} 设备页`;
-  const entry = page
-    .getByRole("button", { name: DEVICES_ENTRY_NAME })
-    .or(page.getByRole("link", { name: DEVICES_ENTRY_NAME }))
-    .or(page.getByRole("tab", { name: DEVICES_ENTRY_NAME }))
-    .first();
+  await page.getByTestId("more-open-button").filter({ visible: true }).click();
+  const entry = page.getByRole("menuitem", { name: DEVICES_ENTRY_NAME });
   await expectFitsWidth(entry, width, `${tag}入口`);
   await openBoardPage(page, "devices", { entryMs: null });
 

@@ -171,27 +171,19 @@ describe("DevicesView add-device panel & header drawer trigger (#573 / #652)", (
     expect(HAN_RE.test(noQrDialog.textContent)).toBe(false);
   });
 
-  it("renders MobileDrawerTrigger in header on mobile context and omits both trigger and legacy back button on desktop", async () => {
+  it("omits the drawer trigger, its waiting dot and the legacy back button in the header on both desktop and mobile context", async () => {
     renderDevicesView("zh-CN", { drawerController: null });
     await screen.findByText("Studio Mac");
     expect(screen.queryByTestId("mobile-drawer-trigger")).toBeNull();
     expect(screen.queryByTestId("devices-back-button")).toBeNull();
     cleanup();
 
-    let openedCount = 0;
-    const user = userEvent.setup();
     renderDevicesView("zh-CN", {
-      drawerController: {
-        hasOtherWaitingAgent: true,
-        isDisconnected: false,
-        onOpenDrawer: () => { openedCount += 1; },
-      },
+      drawerController: { hasOtherWaitingAgent: true, isDisconnected: false, onOpenDrawer: () => undefined },
     });
     await screen.findByText("Studio Mac");
     expect(screen.queryByTestId("devices-back-button")).toBeNull();
-    const trigger = screen.getByTestId("mobile-drawer-trigger");
-    expect(screen.getByTestId("mobile-drawer-waiting-dot")).toBeTruthy();
-    await user.click(trigger);
-    expect(openedCount).toBe(1);
+    expect(screen.queryByTestId("mobile-drawer-trigger")).toBeNull();
+    expect(screen.queryByTestId("mobile-drawer-waiting-dot")).toBeNull();
   });
 });

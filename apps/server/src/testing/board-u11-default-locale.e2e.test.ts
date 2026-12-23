@@ -11,7 +11,7 @@ import { folderIn } from "./board-rename-test-fixture.ts";
 import { DESKTOP_VIEWPORT, waitForBoardReady } from "./board-u10-project-cards-test-fixture.ts";
 import { withBoardTools } from "./project-other-group-board-test-fixture.ts";
 import { makeRepo } from "./project-other-group-test-fixture.ts";
-import { switchBoardLocale } from "./board-open-page-test-fixture.ts";
+import { readMoreMenu, switchBoardLocale } from "./board-open-page-test-fixture.ts";
 
 // #648（界面重做 U11）默认语言验收测试：
 // 验证 config.toml [board].default_locale、环境变量 ORCA_DEFAULT_LOCALE、浏览器回退及手动切换后刷新持久化。
@@ -19,7 +19,6 @@ import { switchBoardLocale } from "./board-open-page-test-fixture.ts";
 const SIDEBAR_SCOPE = "aside.board-sidebar";
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
 const FAST_TOML = "[herdr]\nreconnect_initial_ms = 50\nreconnect_max_ms = 200\nmachine_poll_interval_ms = 200\n";
-const EN_LOCALE_TOGGLE_RE = /^(?:中\/EN|EN\/ZH)$/u;
 
 interface LocaleBoardOptions {
   readonly extraConfigToml?: string;
@@ -32,9 +31,7 @@ interface LocaleBoardEnv {
 
 interface LocaleCheckResult {
   readonly headerOk: boolean;
-  readonly entriesHead: readonly string[];
-  readonly toggleOk: boolean;
-  readonly entryCount: number;
+  readonly entries: readonly string[];
 }
 
 async function withLocaleBoard(
@@ -91,31 +88,35 @@ async function readLocaleCheck(page: Page, expected: "zh-CN" | "en"): Promise<Lo
   const headerText = (await header.innerText()).replace(/\s+/gu, " ").trim();
   const rawEntries = await nav.locator("button").filter({ visible: true }).allInnerTexts();
   const entries = rawEntries.map((text) => text.replace(/\s+/gu, " ").trim());
-  const toggleText = entries[4] ?? "";
   return {
     headerOk:
       expected === "zh-CN"
         ? headerText.includes("对话") && !headerText.includes("Conversations")
         : headerText.includes("Conversations") && !headerText.includes("对话"),
-    entriesHead: entries.slice(0, 4),
-    toggleOk: expected === "zh-CN" ? toggleText === "中/EN" : EN_LOCALE_TOGGLE_RE.test(toggleText),
-    entryCount: entries.length,
+    entries,
   };
 }
 
 const EXPECTED_ZH: LocaleCheckResult = {
   headerOk: true,
-  entriesHead: ["设备", "工单", "CI", "额度"],
-  toggleOk: true,
-  entryCount: 5,
+  entries: ["工单", "更多"],
 };
 
 const EXPECTED_EN: LocaleCheckResult = {
   headerOk: true,
-  entriesHead: ["Devices", "Issues", "CI", "Quota"],
-  toggleOk: true,
-  entryCount: 5,
+  entries: ["Issues", "More"],
 };
+
+const MORE_MENU = {
+  "zh-CN": ["CI", "额度", "设备", "切换界面语言 中/EN"],
+  en: ["CI", "Quota", "Devices", "Switch display language EN/ZH"],
+} as const;
+
+/** 等左栏标题和底栏都换成这种语言，再点开「更多」看里面的入口。 */
+async function expectBoardIn(page: Page, expected: "zh-CN" | "en", message: string, timeout: number): Promise<void> {
+  await expect.poll(() => readLocaleCheck(page, expected), { message, timeout }).toEqual(expected === "zh-CN" ? EXPECTED_ZH : EXPECTED_EN);
+  expect(await readMoreMenu(page), `${message}（「更多」里的入口）`).toEqual(MORE_MENU[expected]);
+}
 
 async function reloadAndWaitReady(page: Page): Promise<void> {
   await page.reload();
@@ -129,9 +130,7 @@ it("#648 验收（默认语言 1 · config.toml）：安装设 [board].default_l
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    await expect
-      .poll(() => readLocaleCheck(page, "zh-CN"), { message: "安装设了中文时，即使浏览器是 en-US 也应默认显示中文（对话、设备、工单、CI、额度、中/EN）", timeout: 6_000 })
-      .toEqual(EXPECTED_ZH);
+    await expectBoardIn(page, "zh-CN", "安装设了中文时，即使浏览器是 en-US 也应默认显示中文（对话、工单、更多）", 6_000);
   });
 });
 
@@ -140,9 +139,7 @@ it("#648 验收（默认语言 2 · 未配置回退浏览器）：安装未设 d
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    await expect
-      .poll(() => readLocaleCheck(page, "en"), { message: "安装未设 default_locale 时，浏览器 en-US 应默认显示英文（Conversations、Devices、Issues、CI、Quota）", timeout: 6_000 })
-      .toEqual(EXPECTED_EN);
+    await expectBoardIn(page, "en", "安装未设 default_locale 时，浏览器 en-US 应默认显示英文（Conversations、Issues、More）", 6_000);
   });
 });
 
@@ -151,19 +148,13 @@ it("#648 验收（默认语言 3a · 手动切换覆盖安装默认）：安装�
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    await expect
-      .poll(() => readLocaleCheck(page, "zh-CN"), { message: "首次打开应先采用安装默认语言中文", timeout: 6_000 })
-      .toEqual(EXPECTED_ZH);
+    await expectBoardIn(page, "zh-CN", "首次打开应先采用安装默认语言中文", 6_000);
 
     await switchBoardLocale(page);
-    await expect
-      .poll(() => readLocaleCheck(page, "en"), { message: "点击中/EN 后应切为英文", timeout: 5_000 })
-      .toEqual(EXPECTED_EN);
+    await expectBoardIn(page, "en", "点击中/EN 后应切为英文", 5_000);
 
     await reloadAndWaitReady(page);
-    await expect
-      .poll(() => readLocaleCheck(page, "en"), { message: "刷新后应仍保持手动切换的英文，不被安装默认语言中文覆盖", timeout: 6_000 })
-      .toEqual(EXPECTED_EN);
+    await expectBoardIn(page, "en", "刷新后应仍保持手动切换的英文，不被安装默认语言中文覆盖", 6_000);
   });
 });
 
@@ -172,19 +163,13 @@ it("#648 验收（默认语言 3b · 手动切换覆盖浏览器语言）：安�
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    await expect
-      .poll(() => readLocaleCheck(page, "en"), { message: "首次打开应先按浏览器 en-US 显示英文", timeout: 6_000 })
-      .toEqual(EXPECTED_EN);
+    await expectBoardIn(page, "en", "首次打开应先按浏览器 en-US 显示英文", 6_000);
 
     await switchBoardLocale(page);
-    await expect
-      .poll(() => readLocaleCheck(page, "zh-CN"), { message: "点击中/EN 后应切为中文", timeout: 5_000 })
-      .toEqual(EXPECTED_ZH);
+    await expectBoardIn(page, "zh-CN", "点击中/EN 后应切为中文", 5_000);
 
     await reloadAndWaitReady(page);
-    await expect
-      .poll(() => readLocaleCheck(page, "zh-CN"), { message: "刷新后应仍保持手动切换的中文，不被浏览器 en-US 覆盖", timeout: 6_000 })
-      .toEqual(EXPECTED_ZH);
+    await expectBoardIn(page, "zh-CN", "刷新后应仍保持手动切换的中文，不被浏览器 en-US 覆盖", 6_000);
   });
 });
 
@@ -193,8 +178,6 @@ it("#648 验收（默认语言 · 环境变量 ORCA_DEFAULT_LOCALE）：未在 c
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    await expect
-      .poll(() => readLocaleCheck(page, "zh-CN"), { message: "设置环境变量 ORCA_DEFAULT_LOCALE=zh-CN 后，浏览器 en-US 应默认显示中文", timeout: 6_000 })
-      .toEqual(EXPECTED_ZH);
+    await expectBoardIn(page, "zh-CN", "设置环境变量 ORCA_DEFAULT_LOCALE=zh-CN 后，浏览器 en-US 应默认显示中文", 6_000);
   });
 });

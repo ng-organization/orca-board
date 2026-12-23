@@ -32,7 +32,6 @@ import {
   ALPHA,
   BETA,
   OPEN_AGENT,
-  bottomEntriesOf,
   bottomEntryByTestId,
   chooseFilter,
   conversationListShown,
@@ -44,7 +43,7 @@ import {
   setViewportWidth,
   textOf,
 } from "./sidebar-issues-test-fixture.tsx";
-import { openBoardPage } from "./open-board-page-test-fixture.ts";
+import { moreMenuTexts, openBoardPage, openMoreMenu } from "./open-board-page-test-fixture.ts";
 
 // #546 验收标准 1–7（按 #648 U11 更新，组件测试，宽屏 1280px）：通过左栏底部「CI」入口在右侧主区显示 CI 页（运行列表、机器、筛选），左栏保留对话列表。
 
@@ -55,10 +54,10 @@ afterEach(() => {
 
 const PROJECT_NAMES = [ALPHA, BETA] as const;
 
-it("#546 第 1 条（按 #648 U11 更新）：左栏底部入口有「CI」，点了在右侧主区显示 CI 页且左栏保留对话列表；切回对话或切到工单再切回 CI 照常", async () => {
+it("#546 第 1 条（按 #648 U11 更新）：左栏底部「更多」里有「CI」，点了在右侧主区显示 CI 页且左栏保留对话列表；切回对话或切到工单再切回 CI 照常", async () => {
   const ci = new FakeCiApi(makeCiProjects());
   const { user, sidebar } = await openBoardWithCi("zh-CN", ci);
-  expect(bottomEntriesOf(sidebar).map(textOf), "左栏底部入口里有「CI」").toContain(CI_TAB_LABEL);
+  expect(moreMenuTexts(await openMoreMenu((el) => user.click(el), sidebar)), "左栏底部「更多」里有「CI」").toContain(CI_TAB_LABEL);
   const zhKeys = keysWithValue("zh-CN", CI_TAB_LABEL);
   expect(keysWithValue("en", CI_TAB_LABEL).filter((key) => zhKeys.includes(key)), "「CI」入口文字来自两份词典的同一个键").not.toEqual([]);
 
@@ -72,7 +71,7 @@ it("#546 第 1 条（按 #648 U11 更新）：左栏底部入口有「CI」，�
   if (agentRow === null) throw new Error(`missing agent-open-${OPEN_AGENT}`);
   await user.click(agentRow);
   await waitFor(() => { expect(screen.queryByTestId("conversation-view"), "点左栏对话后主区回到对话视图").not.toBeNull(); });
-  expect(bottomEntryByTestId(sidebar, "ci-open-button").getAttribute("aria-pressed"), "切走后 CI 不再按下").toBe("false");
+  expect(bottomEntryByTestId(sidebar, "more-open-button").getAttribute("aria-pressed"), "切走后「更多」不再按下").toBe("false");
 
   await openBoardPage((el) => user.click(el), "issues");
   await waitFor(() => {

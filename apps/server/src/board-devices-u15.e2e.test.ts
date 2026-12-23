@@ -11,18 +11,20 @@ import { decodeRenderedQr } from "./board-devices-qr-decode-test-fixture.ts";
 import { horizontalOverflow, settleRendering } from "./board-offline-notice-test-fixture.ts";
 import { withPairingBoard } from "./board-pairing-page-test-fixture.ts";
 import { boxOf, readLeftColumnBox, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
+import { dispatchRealTouchSwipe } from "./board-swipe-open-drawer-test-fixture.ts";
 import {
   U15_DESKTOP, U15_MOBILE, U15_SAFE_BOTTOM_PX, U15_SAFE_TOP_PX,
   assertViewportMetaUnlocked, inspectQuietButtonStyle, isLocatorFocused, setSafeAreaInsets,
 } from "./board-u15-test-fixture.ts";
 import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
-// #652（U15）设备页验收测试：页头三条杠抽屉与桌面左栏、添加设备与 390 宽二维码完整、31 天 vs 29 天边界、
+// #652（U15）设备页验收测试：手机底栏、右滑抽屉与桌面左栏、添加设备与 390 宽二维码完整、31 天 vs 29 天边界、
 // 本机无撤掉、他机低调撤掉按钮 + Base UI AlertDialog 二次确认、#613 安全区与视口、Tailwind 目录清单。
 
 const FAKE_TS_DNS_HOST = "m1.tailnet.example";
 const FAKE_TS_DNS_NAME = `${FAKE_TS_DNS_HOST}.`;
 const EXPECTED_TS_BOARD_URL = `${["https", "://"].join("")}${FAKE_TS_DNS_HOST}`;
+const SWIPE_OPEN = { fromX: 60, fromY: 500, toX: 260, toY: 502 } as const;
 const REVOKE_ANY_RE = /撤|移除|revoke|remove/iu;
 
 const SCROLL_DRAWER_TERMINALS: readonly ShellTerminal[] = [
@@ -122,26 +124,26 @@ async function readDevicesBottomGapAtScrollEnd(page: Page): Promise<z.infer<type
   })()`));
 }
 
-async function assertTriggerFocusReturned(page: Page, label: string): Promise<void> {
+async function assertMoreFocusReturned(page: Page, label: string): Promise<void> {
   await expect.poll(
     () => page.evaluate('document.activeElement?.getAttribute("data-testid") ?? ""'),
-    { message: `${label}：关闭后焦点回到三条杠按钮`, timeout: 3_000 },
-  ).toBe("mobile-drawer-trigger");
+    { message: `${label}：关闭后焦点回到底栏亮着的「更多」`, timeout: 3_000 },
+  ).toBe("more-open-button");
 }
 
 async function verifyMobileDevicesDrawer(page: Page): Promise<void> {
   await openBoardPage(page, "devices", { entryMs: 8_000 });
   expect.soft(await page.getByTestId("devices-back-button").count(), "手机设备页不再有旧 devices-back-button").toBe(0);
 
-  const trigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true });
-  await trigger.waitFor({ state: "visible", timeout: 5_000 });
+  expect.soft(await page.getByTestId("mobile-drawer-trigger").count(), "手机设备页没有三条杠").toBe(0);
+  const bar = page.getByTestId("sidebar-bottom-entries").filter({ visible: true });
+  await bar.waitFor({ state: "visible", timeout: 5_000 });
   const headerBox = await boxOf(page.locator('[data-testid="devices-view"] header').first());
-  const triggerBox = await boxOf(trigger);
-  expect.soft(triggerBox.left, "三条杠位于设备页页头左侧").toBeLessThan(headerBox.left + headerBox.width / 2);
-  expect.soft(((await trigger.getAttribute("aria-label")) ?? "").trim().length, "三条杠带词典 aria-label").toBeGreaterThan(0);
+  expect.soft((await boxOf(bar)).top, "底栏在设备页页头下面").toBeGreaterThanOrEqual(headerBox.bottom);
+  expect.soft(((await bar.getAttribute("aria-label")) ?? "").trim().length, "底栏带词典 aria-label").toBeGreaterThan(0);
 
   const scrollYBefore = z.number().parse(await page.evaluate("window.scrollY"));
-  await trigger.click();
+  await dispatchRealTouchSwipe(page, SWIPE_OPEN);
   const dialog = page.locator('[role="dialog"]').filter({ visible: true }).first();
   await dialog.waitFor({ state: "visible", timeout: 5_000 });
   await expandCollapsedProjects(dialog);
@@ -155,18 +157,18 @@ async function verifyMobileDevicesDrawer(page: Page): Promise<void> {
 
   await page.keyboard.press("Escape");
   await waitForDialogClosed(page, "dialog");
-  await assertTriggerFocusReturned(page, "按 Esc 关抽屉");
+  await assertMoreFocusReturned(page, "按 Esc 关抽屉");
 
-  await trigger.click();
+  await dispatchRealTouchSwipe(page, SWIPE_OPEN);
   await dialog.waitFor({ state: "visible", timeout: 5_000 });
   const panelBox = await boxOf(page.getByTestId("mobile-drawer-content").or(dialog).first());
   const backdropX = Math.min(U15_MOBILE.width - 2, Math.max(panelBox.right + 8, U15_MOBILE.width - 12));
   await page.mouse.click(backdropX, Math.round(U15_MOBILE.height / 2));
   await waitForDialogClosed(page, "dialog");
-  await assertTriggerFocusReturned(page, "点遮罩关抽屉");
+  await assertMoreFocusReturned(page, "点遮罩关抽屉");
 }
 
-it("#652 验收 1（设备页页头与导航）：手机 390×844 左上三条杠抽屉与焦点恢复，电脑 1280×800 左栏常开无三条杠无返回按钮", async () => {
+it("#652 验收 1（设备页页头与导航）：手机 390×844 没有三条杠、有底栏，右滑拉出抽屉与焦点恢复，电脑 1280×800 左栏常开无三条杠无返回按钮", async () => {
   await withShellBoard(SCROLL_DRAWER_TERMINALS, async ({ openBoard }) => {
     const mobilePage = await openBoard({ viewport: U15_MOBILE, locale: "zh-CN", waitForList: false });
     try {

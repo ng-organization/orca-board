@@ -1,5 +1,6 @@
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
+import { dispatchRealTouchSwipe } from "../board-swipe-open-drawer-test-fixture.ts";
 import { waitOpenDetail } from "./board-pin-sidebar-test-fixture.ts";
 import {
   PIN_LABEL_KEY,
@@ -9,9 +10,9 @@ import {
   withU10Board,
   type U10TerminalSpec,
 } from "./board-u10-project-cards-test-fixture.ts";
-import { openBoardPage, switchBoardLocale } from "./board-open-page-test-fixture.ts";
+import { openBoardPage, readMoreMenu, switchBoardLocale } from "./board-open-page-test-fixture.ts";
 
-// #648（界面重做 U11，按 #771 更新）验收测试：列表底部 5 入口行代替页签、电脑与手机主区打开工单/CI、
+// #648（界面重做 U11，按 #771 更新）验收测试：列表底部入口行（工单、更多，手机多一个对话）代替页签、电脑与手机主区打开工单/CI、
 // 以及 #613 390×844 安全区视口与 1280×800 不回归。
 
 const SIDEBAR_SCOPE = "aside.board-sidebar";
@@ -21,7 +22,8 @@ const SAFE_TOP_PX = 59;
 const SAFE_BOTTOM_PX = 34;
 const OPEN_WAITS = { entryMs: 6_000, drawerEntryMs: 5_000, pageMs: 6_000 } as const;
 
-const EN_LOCALE_TOGGLE_RE = /^(?:中\/EN|EN\/ZH)$/u;
+const ZH_MORE = ["CI", "额度", "设备", "切换界面语言 中/EN"];
+const EN_MORE = ["CI", "Quota", "Devices", "Switch display language EN/ZH"];
 
 const PINNED_SPECS: readonly U10TerminalSpec[] = [
   {
@@ -71,7 +73,18 @@ async function openMobileDrawer(page: Page): Promise<void> {
   await page.locator(MOBILE_DRAWER_SCOPE).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
 }
 
-it("#648 验收 1（底部 5 入口词典文字、无 tablist/tab 页签）：桌面与手机底部入口均含设备、工单、CI、额度、中/EN 五键，切语言后同步切为英文词典，且页面无 role=tablist/tab", async () => {
+/** 没有三条杠的页上往右滑拉出对话列表。 */
+async function swipeOpenMobileDrawer(page: Page): Promise<void> {
+  await dispatchRealTouchSwipe(page, { fromX: 60, fromY: 500, toX: 260, toY: 502 });
+  await page.locator(MOBILE_DRAWER_SCOPE).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
+}
+
+async function expectBarWithoutTrigger(page: Page, where: string): Promise<void> {
+  expect(await page.getByTestId("sidebar-bottom-entries").filter({ visible: true }).count(), `${where}：有一条底栏`).toBe(1);
+  expect(await page.getByTestId("mobile-drawer-trigger").count(), `${where}：没有左上角三条杠`).toBe(0);
+}
+
+it("#648 验收 1（底部入口词典文字、无 tablist/tab 页签）：桌面底部是「工单、更多」、手机多一个「对话」，「更多」里有 CI、额度、设备、中/EN，切语言后同步切为英文词典，且页面无 role=tablist/tab", async () => {
   await withU10Board(PINNED_SPECS, async ({ openDesktop, openMobile }) => {
     const desktop = await openDesktop("zh-CN");
     await waitForBoardReady(desktop);
@@ -80,36 +93,27 @@ it("#648 验收 1（底部 5 入口词典文字、无 tablist/tab 页签）：�
       tablists: 0,
       tabs: 0,
     });
-    expect(await readBottomEntryLabels(desktop, SIDEBAR_SCOPE), "桌面中文底部入口应为 设备、工单、CI、额度、中/EN").toEqual([
-      "设备",
-      "工单",
-      "CI",
-      "额度",
-      "中/EN",
-    ]);
-    await desktop.locator(`${SIDEBAR_SCOPE} [data-testid="sidebar-bottom-entries"] [data-testid="devices-open-button"]`).waitFor({ state: "visible", timeout: 5_000 });
+    expect(await readBottomEntryLabels(desktop, SIDEBAR_SCOPE), "桌面中文底部入口应为 工单、更多").toEqual(["工单", "更多"]);
+    expect(await readMoreMenu(desktop), "桌面中文「更多」里的入口").toEqual(ZH_MORE);
     await switchBoardLocale(desktop);
 
     await expect
-      .poll(() => readBottomEntryLabels(desktop, SIDEBAR_SCOPE), { message: "桌面切英文后底部 5 个入口应从英文词典取值", timeout: 5_000 })
-      .toEqual(["Devices", "Issues", "CI", "Quota", expect.stringMatching(EN_LOCALE_TOGGLE_RE)]);
+      .poll(() => readBottomEntryLabels(desktop, SIDEBAR_SCOPE), { message: "桌面切英文后底部入口应从英文词典取值", timeout: 5_000 })
+      .toEqual(["Issues", "More"]);
+    expect(await readMoreMenu(desktop), "桌面切英文后「更多」里的入口").toEqual(EN_MORE);
     expect(await countTabRoleElements(desktop), "切英文后桌面仍不应存在 tablist/tab").toEqual({ tablists: 0, tabs: 0 });
 
     const mobile = await openMobile("zh-CN");
     await waitOpenDetail(mobile, "agent", "pinned-lead");
     await openMobileDrawer(mobile);
     expect(await countTabRoleElements(mobile), "手机抽屉内不应存在 role=tablist 或 role=tab").toEqual({ tablists: 0, tabs: 0 });
-    expect(await readBottomEntryLabels(mobile, MOBILE_DRAWER_SCOPE), "手机抽屉中文底部入口应为 设备、工单、CI、额度、中/EN").toEqual([
-      "设备",
-      "工单",
-      "CI",
-      "额度",
-      "中/EN",
-    ]);
+    expect(await readBottomEntryLabels(mobile, MOBILE_DRAWER_SCOPE), "手机抽屉中文底部入口应为 对话、工单、更多").toEqual(["对话", "工单", "更多"]);
+    expect(await readMoreMenu(mobile), "手机抽屉中文「更多」里的入口").toEqual(ZH_MORE);
     await switchBoardLocale(mobile);
     await expect
       .poll(() => readBottomEntryLabels(mobile, MOBILE_DRAWER_SCOPE), { message: "手机抽屉切英文后底部入口应切为英文词典", timeout: 5_000 })
-      .toEqual(["Devices", "Issues", "CI", "Quota", expect.stringMatching(EN_LOCALE_TOGGLE_RE)]);
+      .toEqual(["Conversations", "Issues", "More"]);
+    expect(await readMoreMenu(mobile), "手机抽屉切英文后「更多」里的入口").toEqual(EN_MORE);
   });
 });
 
@@ -138,7 +142,7 @@ it("#648 验收 2（电脑 1280×800 主区打开工单/CI）：左栏始终保�
   });
 });
 
-it("#648 验收 3（手机 390×844 抽屉打开工单/CI）：抽屉点工单或 CI 后抽屉关闭、主区显示对应页且带左上角三条杠，可再次拉出抽屉切换或切回对话", async () => {
+it("#648 验收 3（手机 390×844 抽屉打开工单/CI）：抽屉点工单或 CI 后抽屉关闭、主区显示对应页、有底栏没有三条杠，可右滑再次拉出抽屉切换或切回对话", async () => {
   await withU10Board(PINNED_SPECS, async ({ openMobile }) => {
     const page = await openMobile("zh-CN");
     await waitOpenDetail(page, "agent", "pinned-lead");
@@ -149,38 +153,38 @@ it("#648 验收 3（手机 390×844 抽屉打开工单/CI）：抽屉点工单�
     await expect
       .poll(() => page.locator(MOBILE_DRAWER_SCOPE).filter({ visible: true }).count(), { message: "手机抽屉点工单后抽屉必须关闭", timeout: 5_000 })
       .toBe(0);
-    expect(await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).count(), "手机工单页必须带左上角三条杠").toBeGreaterThan(0);
+    await expectBarWithoutTrigger(page, "手机工单页");
 
-    await openMobileDrawer(page);
+    await swipeOpenMobileDrawer(page);
     await openBoardPage(page, "ci", OPEN_WAITS);
     await page.getByTestId("sidebar-ci-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     await expect
       .poll(() => page.locator(MOBILE_DRAWER_SCOPE).filter({ visible: true }).count(), { message: "手机抽屉点 CI 后抽屉必须关闭", timeout: 5_000 })
       .toBe(0);
     expect(await page.getByTestId("sidebar-issues-page").filter({ visible: true }).count(), "切到 CI 页后工单页不再可见").toBe(0);
-    expect(await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).count(), "手机 CI 页必须带左上角三条杠").toBeGreaterThan(0);
+    await expectBarWithoutTrigger(page, "手机 CI 页");
 
-    await openMobileDrawer(page);
+    await swipeOpenMobileDrawer(page);
     await page.locator(`${MOBILE_DRAWER_SCOPE} [data-testid="agent-open-m1:t1"]`).filter({ visible: true }).first().click();
     await page.getByTestId("conversation-view").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     expect(await page.getByTestId("sidebar-ci-page").filter({ visible: true }).count(), "从抽屉切回对话后 CI 页不再可见").toBe(0);
   });
 });
 
-it("#648 验收 4（手机 390×844 满屏无选中列表打开工单/CI）：满屏列表无页签，点底部工单/CI 进入主区对应页且带左上角三条杠", async () => {
+it("#648 验收 4（手机 390×844 满屏无选中列表打开工单/CI）：满屏列表无页签，点底部工单/CI 进入主区对应页，有底栏、没有三条杠", async () => {
   await withU10Board(UNPINNED_SPECS, async ({ openMobile }) => {
     const issuesFlow = await openMobile("zh-CN");
     await waitForBoardReady(issuesFlow);
     expect(await countTabRoleElements(issuesFlow), "手机满屏列表不应存在 tablist/tab").toEqual({ tablists: 0, tabs: 0 });
     await openBoardPage(issuesFlow, "issues", OPEN_WAITS);
     await issuesFlow.getByTestId("sidebar-issues-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
-    expect(await issuesFlow.getByTestId("mobile-drawer-trigger").filter({ visible: true }).count(), "从满屏列表进工单页后必须带三条杠").toBeGreaterThan(0);
+    await expectBarWithoutTrigger(issuesFlow, "从满屏列表进工单页后");
 
     const ciFlow = await openMobile("zh-CN");
     await waitForBoardReady(ciFlow);
     await openBoardPage(ciFlow, "ci", OPEN_WAITS);
     await ciFlow.getByTestId("sidebar-ci-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
-    expect(await ciFlow.getByTestId("mobile-drawer-trigger").filter({ visible: true }).count(), "从满屏列表进 CI 页后必须带三条杠").toBeGreaterThan(0);
+    await expectBarWithoutTrigger(ciFlow, "从满屏列表进 CI 页后");
   });
 });
 
@@ -199,7 +203,7 @@ it("#648 验收 5（#613 手机视口安全区与桌面不回归）：390×844 �
     const mobileIssuesMetrics = await readViewportMetrics(mobile);
     expect(mobileIssuesMetrics.scrollWidth, "390×844 安全区下手机工单页无横向溢出").toBeLessThanOrEqual(mobileIssuesMetrics.clientWidth + 1);
 
-    await openMobileDrawer(mobile);
+    await swipeOpenMobileDrawer(mobile);
     await openBoardPage(mobile, "ci", OPEN_WAITS);
     await mobile.getByTestId("sidebar-ci-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     const mobileCiMetrics = await readViewportMetrics(mobile);

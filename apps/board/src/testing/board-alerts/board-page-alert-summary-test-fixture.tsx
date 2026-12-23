@@ -76,13 +76,16 @@ export function closeTerminal(board: SummaryBoard, spec: AgentSpec): void {
 
 // ---------- 走到哪一页 ----------
 
-/** 左栏：电脑上一直在；iPhone 在首页就是首页列表，在对话页 / 设备页要点左上角三条杠拉出来。 */
+/** 左栏：电脑上一直在；iPhone 在首页就是首页列表，在对话页点左上角三条杠拉出来，在设备页点底栏「对话」回去。 */
 async function showLeftList(board: SummaryBoard): Promise<HTMLElement> {
   if (board.device === "desktop") return screen.findByTestId("sidebar-project-list");
   const openDrawer = screen.queryByRole("dialog");
   if (openDrawer !== null) return within(openDrawer).findByTestId("project-list");
   const trigger = screen.queryByTestId("mobile-drawer-trigger");
-  if (trigger === null) return screen.findByTestId("project-list");
+  if (trigger === null) {
+    if (screen.queryByTestId("project-list") === null) await board.press(screen.getByTestId("conversations-open-button"));
+    return screen.findByTestId("project-list");
+  }
   await board.press(trigger);
   return within(await screen.findByRole("dialog")).findByTestId("project-list");
 }
