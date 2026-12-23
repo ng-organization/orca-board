@@ -10,12 +10,13 @@ export type InProgressChild = InProgressItem["children"][number];
 export type QueuedItem = OkBlock<"queued">["items"][number];
 export type JustMergedItem = OkBlock<"justMerged">["items"][number];
 export type OverviewIssueRef = QueuedItem["issue"];
+export type OverviewProgress = NonNullable<InProgressItem["progress"]>;
 export type WaitingFor = QueuedItem["waitingFor"];
 export type ProjectId = OverviewIssueRef["projectId"];
 
-/** A source that was read, or the reasons why it could not be. */
+/** `gaps`: the parts missing from a source that was read, or the reasons why it could not be read at all. */
 export type OverviewSource<Value> =
-  | { readonly ok: true; readonly value: Value }
+  | { readonly ok: true; readonly value: Value; readonly gaps: readonly OverviewGap[] }
   | { readonly ok: false; readonly gaps: readonly OverviewGap[] };
 
 interface WaitingAgent {
@@ -73,14 +74,12 @@ export interface WorkOverviewInput {
   readonly now: string;
   readonly waitingAgents: OverviewSource<readonly WaitingAgent[]>;
   readonly openReports: OverviewSource<readonly OpenReport[]>;
-  /** `gaps` of a source that was read: the projects missing from it. */
-  readonly reviewIssues:
-    | { readonly ok: true; readonly value: readonly ReviewIssue[]; readonly gaps: readonly OverviewGap[] }
-    | { readonly ok: false; readonly gaps: readonly OverviewGap[] };
+  readonly reviewIssues: OverviewSource<readonly ReviewIssue[]>;
   readonly openIssues: OverviewSource<ContractOutputs["journal"]["listOpen"]>;
   /** `merged` entries only, already limited to the period to show. */
   readonly mergedEntries: OverviewSource<ContractOutputs["journal"]["listByTime"]>;
   readonly groupQueues: OverviewSource<readonly GroupQueue[]>;
+  /** An issue that another one names but that is missing here needs a gap. */
   readonly issueInfo: OverviewSource<readonly IssueInfo[]>;
   readonly projects: OverviewSource<readonly OverviewProject[]>;
 }
