@@ -1,7 +1,7 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { createIsolatedToolBin, runRealGit } from "../../testing/fixtures/guard-runner.ts";
-import { createOutboundGhFixture, type OutboundGhFixture } from "./outbound-gh-test-fixture.ts";
+import { buildOrCleanup, createOutboundGhFixture, type OutboundGhFixture } from "./outbound-gh-test-fixture.ts";
 
 export type EnvOverrides = Readonly<Record<string, string | undefined>>;
 
@@ -35,6 +35,10 @@ export interface OutboundGhTargetFixture extends OutboundGhFixture {
 
 export async function createOutboundGhTargetFixture(): Promise<OutboundGhTargetFixture> {
   const fx = await createOutboundGhFixture();
+  return buildOrCleanup(fx.cleanup, () => addRealGit(fx));
+}
+
+async function addRealGit(fx: OutboundGhFixture): Promise<OutboundGhTargetFixture> {
   const tools = await createIsolatedToolBin({
     dir: join(fx.tempDir, "git-tool-bin"),
     hostEnv: process.env,
