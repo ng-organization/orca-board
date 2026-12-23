@@ -9,6 +9,7 @@ import {
   createOwnerQuoteMatcher,
   extractGitRangeContent,
   extractPrePushAddedTexts,
+  extractPrePushFiles,
   resolveNonShimGitBinary,
 } from "../index.ts";
 
@@ -161,7 +162,7 @@ it("设成 UTF-16、一次推两个分支，后一个的说明冒充前一个：
     localRef: `refs/heads/b${String(idx)}`, localSha: sha, remoteRef: `refs/heads/b${String(idx)}`, remoteSha: base,
   }));
   const added = await extractPrePushAddedTexts({ updates, gitBin, cwd, env });
-  const texts = added.ok ? added.commits.map((c) => (c.otherMessages ?? []).join("\n").includes(TEXT)) : added.message;
+  const texts = added.ok ? added.commits.map((c) => [c.message, ...(c.otherMessages ?? [])].join("\n").includes(TEXT)) : added.message;
   expect(texts).toEqual([false, true]);
 });
 
@@ -172,50 +173,101 @@ it.each(["author", "committer"] as const)("设成 UTF-16、%s 名字转出来带
   expect(LEAKS.filter((leak) => !leaks.includes(leak))).toEqual([]);
 });
 
-it("重取转码后的提交时 git 出错：两条路都算没查成", async () => {
-  git(["config", "i18n.logOutputEncoding", "UTF-16LE"]);
-  const sha = writeCommit({ parent: base, message: "clean" });
+/** 这几种输出编码只写得出少数字符：`source` 转得成，带换行、空格、`=`、`<`、`>` 的别的文字多半转不成。 */
+const NARROW_ENCODINGS = [
+  { encoding: "ISO_5428", source: "φδνϝυο ξραυ ιαλϟδολπ ϟρολ βιρδ", shown: "zephyr quay lanterns turn blue", inNames: true },
+  { encoding: "ISO_11548-1", source: "⡺⡥⡰⡨⡹⡲⠠⡱⡵⡡⡹⠠⡬⡡⡮⡴⡥⡲⡮⡳⠠⡴⡵⡲⡮⠠⡢⡬⡵⡥", shown: "zephyr quay lanterns turn blue", inNames: false },
+  { encoding: "BRF", source: "⠵⠑⠏⠓⠽⠗⠀⠟⠥⠁⠽⠀⠴⠂⠆⠒⠲⠢⠖⠶⠦⠔", shown: "ZEPHYR QUAY 0123456789", inNames: true },
+  { encoding: "INIS-CYRILLIC", source: "ЗЕПХЫР ЯУАЫ ЛАНТЕРНС ТУРН БЛУЕ", shown: "zephyr quay lanterns turn blue", inNames: true },
+];
+
+// 查密钥那条路的格式里有提交号和分隔用的空字节，多半整段转不成，主干也一样；
+// 没有父提交、名字也用这类字写时才转得成（盲文写不出分隔的空字节，还是转不成）。
+it.each(NARROW_ENCODINGS)("设成 $encoding：转出来的说明和名字照样查得到", async ({ encoding, source, shown, inNames }) => {
+  git(["config", "i18n.logOutputEncoding", encoding]);
+  expect((await readBothPaths(writeCommit({ parent: base, message: source }))).quotes).toContain(shown);
+  const person = `${source} <${source.slice(0, 3)}>`;
+  const root = writeCommit({ message: source, author: person, committer: person });
+  expect(await findInBothPaths(root, shown)).toEqual({ quotes: true, leaks: inNames });
+});
+
+it("git log 读到的和对象里读到的各算一份，不拼在一起", async () => {
+  git(["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
+  const sha = writeCommit({ parent: base, message: GARBLED });
+  const added = await extractForQuotes(sha);
+  const commit = added.ok ? added.commits[0] : undefined;
+  expect([commit?.message, commit?.otherMessages]).toEqual([GARBLED, [`${TEXT}\n`]]);
+  const range = await extractGitRangeContent({ revArgs: [`${base}..${sha}`], gitBin, cwd, env });
+  const messages = range.ok ? range.virtualFiles.map((f) => f.lines.filter((l) => l.location.includes("message")).map((l) => l.text)) : [];
+  expect(messages).toEqual([[TEXT], [GARBLED]]);
+});
+
+it("附注标签：git 吐的原样一份，按自己编码读的另算", async () => {
+  const header = `object ${base}\ntype commit\ntag v1\ntagger ${CLEAN} 1700000000 +0000\nencoding GBK\n\n`;
+  const sha = git(["hash-object", "-t", "tag", "-w", "--stdin"], Buffer.concat([Buffer.from(header), GBK_ZHONGWEN]));
+  const asUtf8 = GBK_ZHONGWEN.toString("utf8");
+  const update = { localRef: "refs/tags/v1", localSha: sha, remoteRef: "refs/tags/v1", remoteSha: "0".repeat(40) };
+  const added = await extractPrePushAddedTexts({ updates: [update], gitBin, cwd, env });
+  const tag = added.ok ? added.tags[0] : undefined;
+  expect([tag?.message, tag?.otherMessages]).toEqual(["中文", [asUtf8, asUtf8]]);
+  const range = await extractGitRangeContent({ revArgs: [], tags: [{ sha, refName: "refs/tags/v1" }], gitBin, cwd, env });
+  const bodies = range.ok ? range.virtualFiles.filter((f) => f.locationPrefix.startsWith("tag ")).map((f) => f.lines.at(-1)?.text) : [];
+  expect(bodies).toEqual([asUtf8, "中文", asUtf8]);
+  const pushed = await extractPrePushFiles({ updates: [update], gitBin, cwd, env });
+  const tagFiles = pushed.ok ? pushed.files.filter((f) => f.locationPrefix.startsWith("tag ")) : [];
+  expect(tagFiles.map((f) => f.lines.at(-1)?.text)).toEqual([asUtf8, "中文", asUtf8]);
+});
+
+/** 一个假 git：参数里带 `part` 的那次退出 3，别的照常。 */
+function breakGit(part: string): string {
   const brokenGit = join(cwd, "broken-git");
-  writeFileSync(brokenGit, `#!/bin/sh\ncase " $* " in *" log "*) exit 3;; esac\nexec "${gitBin}" "$@"\n`, { mode: 0o755 });
+  writeFileSync(brokenGit, `#!/bin/sh\ncase " $* " in *"${part}"*) exit 3;; esac\nexec "${gitBin}" "$@"\n`, { mode: 0o755 });
+  return brokenGit;
+}
+
+it.each([
+  { part: " log ", message: "git log -n 1 failed" },
+  { part: " cat-file --batch ", message: "git cat-file --batch failed" },
+])("读提交的哪一次 git 出错都算没查成：$message", async ({ part, message }) => {
+  const sha = writeCommit({ parent: base, message: "clean" });
   const update = { localRef: "refs/heads/main", localSha: sha, remoteRef: "refs/heads/main", remoteSha: base };
+  const brokenGit = breakGit(part);
   const added = await extractPrePushAddedTexts({ updates: [update], gitBin: brokenGit, cwd, env });
   const range = await extractGitRangeContent({ revArgs: [`${base}..${sha}`], gitBin: brokenGit, cwd, env });
   expect([added, range].map((res) => (res.ok ? "放行" : res.message))).toEqual([
-    expect.stringContaining("git log -n 1 failed"),
-    expect.stringContaining("git log -n 1 failed"),
+    expect.stringContaining(message),
+    expect.stringContaining(message),
   ]);
 });
 
-it("没设输出编码：说明再像分隔行，每条路也只起一次 rev-list、一次批量取，不起 git log", async () => {
-  const sha = writeCommit({ parent: base, message: `说明\n=\ncommit ${base}\n x\n=\n`, author: "编造甲 <a@example.invalid>" });
+it("每个提交都照旧起一次 git log，对象那边每条路只批量取一次；设没设输出编码都一样", async () => {
   const calls = join(cwd, "calls.txt");
   const countingGit = join(cwd, "counting-git");
   writeFileSync(countingGit, `#!/bin/sh\necho " $* " >> "${calls}"\nexec "${gitBin}" "$@"\n`, { mode: 0o755 });
+  const first = writeCommit({ parent: base, message: "clean" });
+  const sha = writeCommit({ parent: first, message: "clean" });
   const update = { localRef: "refs/heads/main", localSha: sha, remoteRef: "refs/heads/main", remoteSha: base };
   const count = (): readonly number[] => {
     const lines = readFileSync(calls, "utf8").split("\n");
     writeFileSync(calls, "");
-    return [" rev-list --reverse ", " cat-file --batch ", " log "].map((part) => lines.filter((line) => line.includes(part)).length);
+    return [" cat-file --batch ", " log ", " config --get-regexp ^i18n"].map((part) => lines.filter((line) => line.includes(part)).length);
   };
-  await extractPrePushAddedTexts({ updates: [update], gitBin: countingGit, cwd, env });
-  expect(count()).toEqual([1, 1, 0]);
-  await extractGitRangeContent({ revArgs: [`${base}..${sha}`], gitBin: countingGit, cwd, env });
-  expect(count()).toEqual([1, 1, 0]);
+  for (const encoding of ["", "ISO-8859-1"]) {
+    if (encoding !== "") git(["config", "i18n.logOutputEncoding", encoding]);
+    await extractPrePushAddedTexts({ updates: [update], gitBin: countingGit, cwd, env });
+    expect(count()).toEqual([1, 2, 0]);
+    await extractGitRangeContent({ revArgs: [`${base}..${sha}`], gitBin: countingGit, cwd, env });
+    expect(count()).toEqual([1, 2, 0]);
+  }
 });
 
 it("说明里贴着「commit <提交号>」、说明是空的：两条路都是提交一个不多一个不少，内容不串", async () => {
   const pasted = writeCommit({ parent: base, message: `first\ncommit ${"1".repeat(40)}\n\n  缩进\n` });
   const empty = writeCommit({ parent: pasted, message: "" });
   const last = writeCommit({ parent: empty, message: "last" });
-  const expected = [
-    [pasted, `first\ncommit ${"1".repeat(40)}\n\n  缩进\n`],
-    [empty, ""],
-    [last, "last"],
-  ];
+  const bodies = [[pasted, `first\ncommit ${"1".repeat(40)}\n\n  缩进\n`], [empty, ""], [last, "last"]] as const;
   const added = await extractForQuotes(last);
-  expect(added.ok ? added.commits.map((c) => [c.sha, c.message]) : added.message).toEqual(expected);
-  expect(added.ok ? added.commits.flatMap((c) => c.otherMessages ?? []) : added.message).toEqual([]);
+  expect(added.ok ? added.commits.map((c) => [c.sha, c.message]) : added.message).toEqual(bodies);
   const res = await extractGitRangeContent({ revArgs: [`${base}..${last}`], gitBin, cwd, env });
-  expect(res.ok ? res.commits.map((c) => [c.sha, c.message]) : res.message).toEqual(expected);
-  expect(res.ok ? res.virtualFiles.length : 0).toBe(3);
+  expect(res.ok ? res.commits.map((c) => c.sha) : res.message).toEqual([pasted, empty, last]);
 });

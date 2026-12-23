@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decodeGitObjectText, parseProbedCommits, readGitIdentity, splitBatchObjects } from "./git-range-tags.ts";
+import { decodeGitObjectText, readGitIdentity, splitBatchObjects } from "./git-range-tags.ts";
 
 const AUTHOR_LINE = "author Test <test@example.invalid> 1700000000 +0000";
 const GBK_ZHONGWEN = Buffer.from([0xd6, 0xd0, 0xce, 0xc4]);
@@ -86,30 +86,4 @@ it("名字和邮箱：写坏的行也读得全，只不读最后一个 > 后面�
   expect(read("author 没有邮箱")).toEqual({ name: "没有邮箱", email: "" });
   expect(read("author A> <b 1")).toEqual({ name: "A> <b 1", email: "" });
   expect(read("committer A <b> 1 +0000")).toEqual({ name: "", email: "" });
-});
-
-const SHA_A = "a".repeat(40);
-const SHA_B = "b".repeat(40);
-
-function parseProbed(text: string): ReturnType<typeof parseProbedCommits> {
-  return parseProbedCommits(Buffer.from(text, "utf8"));
-}
-
-it("没转过码：每个提交一份，缩进去掉，正文里贴的提交行和等号不算数", () => {
-  expect(parseProbed(`commit ${SHA_A}\n 说明\n \n commit ${SHA_B}\n =\n   缩进\n\n=\ncommit ${SHA_B}\n\n=\n`)).toEqual([
-    { sha: SHA_A, shown: `说明\n\ncommit ${SHA_B}\n=\n  缩进\n` },
-    { sha: SHA_B, shown: "" },
-  ]);
-  expect(parseProbed("")).toEqual([]);
-});
-
-it.each([
-  { label: "伪造的分隔行让拆出来的看着跟原样一样，git 自己的收尾行变了样", text: `commit ${SHA_A}\n clean\n=\ncommit ${SHA_B}\n clean\n\0=\0\n` },
-  { label: "伪造的那份正好收了尾，后面多出转过的收尾行", text: `commit ${SHA_A}\n clean\n=\n\0=\0\n` },
-  { label: "正文有一行没缩进", text: `commit ${SHA_A}\n clean\nx\n=\n` },
-  { label: "最后一个没收尾", text: `commit ${SHA_A}\n clean\n` },
-  { label: "结尾缺换行", text: `commit ${SHA_A}\n clean\n=` },
-  { label: "开头不是提交行", text: ` clean\n=\n` },
-])("$label：整份不信", ({ text }) => {
-  expect(parseProbed(text)).toBeNull();
 });

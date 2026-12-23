@@ -108,6 +108,10 @@ function hasPersonHit(subject: PrePushAddedCommit | PrePushAddedTag, checkText: 
   return (subject.people ?? []).some((person) => checkText(person).matched);
 }
 
+function tagNames({ tagName, otherTagNames }: PrePushAddedTag): readonly string[] {
+  return [tagName ?? "", ...(otherTagNames ?? [])].filter((name) => name.trim().length > 0);
+}
+
 function collectCommitQuoteFindings(
   commit: PrePushAddedCommit,
   checkText: (text: string) => OwnerQuoteCheckResult,
@@ -149,12 +153,7 @@ function collectRefAndTagQuoteFindings(
     }
   }
   for (const tag of tags) {
-    if (
-      tag.tagName !== undefined &&
-      tag.tagName.trim().length > 0 &&
-      !matchedPushedTagNames.has(tag.tagName) &&
-      checkText(tag.tagName).matched
-    ) {
+    if (tagNames(tag).some((name) => !matchedPushedTagNames.has(name) && checkText(name).matched)) {
       findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的标签名`);
     }
     if (hasMessageHit(tag, checkText)) findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的说明`);
@@ -208,7 +207,7 @@ export function hasAnyGitAddedQuoteHit(
     subjects.commits.some((c) => commitHasQuoteHit(c, checkText)) ||
     subjects.tags.some(
       (tag) =>
-        (tag.tagName !== undefined && tag.tagName.trim().length > 0 && checkText(tag.tagName).matched) ||
+        tagNames(tag).some((name) => checkText(name).matched) ||
         hasMessageHit(tag, checkText) ||
         hasPersonHit(tag, checkText),
     ) ||
