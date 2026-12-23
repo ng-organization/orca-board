@@ -27,7 +27,7 @@ export interface ComposerDraft {
   readonly submitting: boolean;
   readonly setSubmitting: (next: boolean) => void;
   readonly uploadQueue: ReturnType<typeof useImageUploadQueue>;
-  /** Aborted on sign-out, not when the page unmounts: a send outlives the page it started on. */
+  /** Aborted when the agent leaves or on sign-out, not when the page unmounts: a send outlives the page it started on. */
   readonly getSignal: () => AbortSignal;
 }
 
@@ -193,7 +193,7 @@ export function useComposerDraft(params: {
     setText: (next) => { store.update(draftKey, (prev) => ({ ...prev, text: next })); },
     setError: (code, detail = null) => { store.update(draftKey, (prev) => withComposerError(prev, code, detail)); },
     setSubmitting: (next) => { store.update(draftKey, (prev) => ({ ...prev, submitting: next })); },
-    getSignal: () => store.signal,
+    getSignal: () => store.signalOf(draftKey),
   };
 }
 
