@@ -61,13 +61,13 @@ function spaced(command: string): string[] {
   return [...joined, `  ${command}  `, `\n${command}\n`, `\t${command}\t`, command.replaceAll(/(\|\||&&|\|) /gu, "$1\n  ")];
 }
 
-/** 反斜杠加换行插在任何一个位置，shell 都当没有；单引号里和注释里除外。 */
+/** 反斜杠加换行在字里面和空白旁边等于没有；单引号里、注释里、两个符号中间和 `2>&1` 里面不是。 */
 function continued(command: string): string[] {
-  const literal = [...command.matchAll(/'[^']*'|#[^\n]*/gu)];
+  const literal = [...command.matchAll(/'[^']*'|#[^\n]*|2>&1/gu)];
   const inside = (at: number): boolean =>
     literal.some(({ index, 0: text }) => at > index && (text.startsWith("#") ? at <= index + text.length : at < index + text.length));
   return Array.from({ length: command.length + 1 }, (_, at) => at)
-    .filter((at) => !inside(at))
+    .filter((at) => !inside(at) && !/[;|&<>]{2}/u.test(command.slice(at - 1, at + 1)))
     .map((at) => `${command.slice(0, at)}\\\n${command.slice(at)}`);
 }
 

@@ -121,3 +121,11 @@ it("标准 3：单独一条 orca 也有长度上限", () => {
   expect(isSingleOrca(`orca report '${"a".repeat(90_000)}'`)).toBe(true);
   expect(isSingleOrca(`orca report '${"a".repeat(100_000)}'`)).toBe(false);
 });
+
+it("标准 1：续行挨着符号时 zsh 不把两边接成一个符号，后面的词是另一个程序", () => {
+  expect(wrongRoutes("sandbox", [
+    ["gh pr view 12 &\\\n>/dev/null evil", "放到后台，另外跑 evil"],
+    ["git ls-remote origin &\\\n>/dev/null evil", "同上"],
+    ["orca list &\\\n\\\n>/dev/null evil -x", "隔着两个续行也一样"],
+  ])).toEqual([]);
+});
