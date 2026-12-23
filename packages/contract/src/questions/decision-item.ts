@@ -15,12 +15,11 @@ export const InboxEntryIdSchema = z.string().min(1).max(INBOX_ENTRY_ID_MAX_LENGT
 export const InboxAnswerTextSchema = nonBlankText(ANSWER_TEXT_MAX_LENGTH, "answer text");
 
 /** All three are required: an option whose effects were not stated is `null` as a whole, never `false`. */
-export const OptionEffectSchema = z.strictObject({
+const OptionEffectSchema = z.strictObject({
   costsMoney: z.boolean(),
   sendsOut: z.boolean(),
   irreversible: z.boolean(),
 });
-export type OptionEffect = z.infer<typeof OptionEffectSchema>;
 
 const DecisionDetailsShape = {
   ifUndecided: nonBlankText(1000, "ifUndecided").optional(),
