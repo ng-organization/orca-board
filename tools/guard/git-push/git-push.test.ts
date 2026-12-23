@@ -227,4 +227,16 @@ it("两份启动脚本里，命令行参数只用在三处：分流、快速通�
     ...shared,
     'ORCA_BOARD_GIT_SHIM="${ORCA_BOARD_GIT_SHIM:-$0}" exec "$node_bin" "$check_script" "$@"',
   ]);
+
+  // 参数还能从 $arg、${!i}、/proc 里取回来，光看参数写法拦不全；真 git 的路径除了自检，也只许用在这几处。
+  const usesOfRealGit = (source: string): readonly string[] =>
+    source.replaceAll(/-[xdz] "\$real_git"|"\$real_git" (?:-ef|!=)|（\$\{real_git\}）/gu, "").split("\n")
+      .filter((line) => /\breal_git\b|\$\{?ORCA_BOARD_REAL_GIT|\/usr\/bin\/git\b/u.test(line)).map((line) => line.trim());
+  const fastExec = shared.slice(1);
+  expect(usesOfRealGit(renderSampleLauncher())).toEqual([
+    "real_git='/usr/bin/git'", ...fastExec, "ORCA_BOARD_REAL_GIT='/usr/bin/git' \\",
+  ]);
+  expect(usesOfRealGit(await readFile(SHIM_SCRIPT_PATH, "utf8"))).toEqual([
+    'real_git="${ORCA_BOARD_REAL_GIT:-}"', ...fastExec,
+  ]);
 });
