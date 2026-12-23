@@ -7,7 +7,7 @@ import { BoardListDrawer } from "./agents/shell/BoardListDrawer.tsx";
 import { BoardStateCard, DesktopSidebarChrome, NarrowListChrome, type SidebarChromeNavHandlers } from "./agents/sidebar/BoardSidebarChrome.tsx";
 import { DesktopEmptySelection } from "./agents/shell/DesktopEmptySelection.tsx";
 import { MobileDrawerContext, hasWaitingAgentOtherThan, type MobileDrawerController } from "./agents/shell/MobileDrawerContext.tsx";
-import type { BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
+import { PhoneBottomBar } from "./agents/shell/PhoneBottomBar.tsx";
 import { isMainStageSubpage, renderMainStageSubpage, toBottomNavEntry, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
 import { toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState, type MainSubpagesController, type WorkspaceSelection } from "./agents/sidebar/use-sidebar-workspace.ts";
 import { useSwipeOpenDrawer } from "./agents/sidebar/use-swipe-open-drawer.ts";
@@ -51,7 +51,7 @@ export interface BoardMainViewProps {
   readonly questionsController: QuestionsController; readonly quotesController: QuoteDraftsController;
   readonly isAuthenticated: boolean; readonly pairingView: ReactElement; readonly devicesView?: ReactElement | null;
   readonly activeMainPage: MainStagePage | null;
-  readonly onOpenMainPage: (page: BottomNavEntry) => void; readonly onCloseMainPage: () => void;
+  readonly onOpenMainPage: (page: MainStagePage) => void; readonly onCloseMainPage: () => void;
   readonly recentErrors?: RecentErrorsViewModel | undefined;
   readonly onToggleLocale: () => void; readonly isDisconnected: boolean; readonly isForegroundQuiet?: boolean | undefined;
   readonly versionMismatch: boolean; readonly isWideViewport: boolean;
@@ -136,7 +136,8 @@ function renderNarrowChrome(props: BoardMainViewProps, navHandlers: SidebarChrom
       locale={props.locale}
       waitingAgentCount={props.snapshot.waitingAgentCount}
       isDisconnected={props.isDisconnected}
-      activeBottomEntry={toBottomNavEntry(props.activeMainPage)}
+      activeBottomEntry={toBottomNavEntry(props.activeMainPage, props.isWideViewport)}
+      isWideViewport={props.isWideViewport}
       alertsNode={props.alertsNode}
       navHandlers={navHandlers}
       onToggleLocale={props.onToggleLocale}
@@ -147,20 +148,26 @@ function renderNarrowChrome(props: BoardMainViewProps, navHandlers: SidebarChrom
   );
 }
 
-function renderNonWorkspaceView(props: BoardMainViewProps, navHandlers: SidebarChromeNavHandlers): ReactElement | null {
+/** 不带左栏和右边内容区的满屏页：配对、读取中、没有 AI、手机上的对话列表。都不是就返回 null。 */
+function renderFullScreenView(props: BoardMainViewProps, navHandlers: SidebarChromeNavHandlers, listProps: Omit<BoardProjectListProps, "isSidebar">): ReactElement | null {
   if (!props.isAuthenticated) return props.pairingView;
   const activeDevicesView = props.devicesView ?? null;
   const isLoading = isSnapshotLoading(props);
   if (activeDevicesView !== null && props.isWideViewport && isLoading) {
     return renderNarrowChrome(props, navHandlers, activeDevicesView, true);
   }
-  if (isLoading && activeDevicesView === null && props.activeMainPage === null) {
+  if (activeDevicesView !== null || props.activeMainPage !== null) return null;
+  if (isLoading) {
     return renderNarrowChrome(props, navHandlers, <BoardStateCard testId="board-loading" body={t(props.locale, "board.loading_agents")} quiet />);
   }
-  if (!props.isWideViewport && props.snapshot.projects.length === 0 && props.selection === null && activeDevicesView === null && props.activeMainPage === null) {
-    return renderNarrowChrome(props, navHandlers, <BoardEmptyState locale={props.locale} />);
-  }
-  return null;
+  if (props.isWideViewport || props.selection !== null) return null;
+  return renderNarrowChrome(props, navHandlers, props.snapshot.projects.length === 0 ? <BoardEmptyState locale={props.locale} /> : <BoardProjectList {...listProps} isSidebar={false} />);
+}
+
+/** 手机上除了对话页（含它的子页）和普通终端页，每一页都有底栏。 */
+function hasPhoneBottomBar(props: BoardMainViewProps, isFullScreenView: boolean): boolean {
+  if (props.isWideViewport || !props.isAuthenticated) return false;
+  return isFullScreenView || props.activeMainPage !== null || (props.devicesView ?? null) !== null;
 }
 
 function renderStageBody(props: BoardMainViewProps, subpages: MainSubpagesController, issueDetailNode: ReactElement | null): ReactElement {
@@ -202,7 +209,7 @@ function DesktopSidebar(props: {
       locale={main.locale}
       waitingAgentCount={main.snapshot.waitingAgentCount}
       isDisconnected={main.isDisconnected}
-      activeBottomEntry={toBottomNavEntry(main.activeMainPage)}
+      activeBottomEntry={toBottomNavEntry(main.activeMainPage, main.isWideViewport)}
       sidebarRef={sidebarRef}
       navHandlers={navHandlers}
       onToggleLocale={main.onToggleLocale}
@@ -238,8 +245,13 @@ function useMainListModel(props: BoardMainViewProps, closeDrawer: () => void, ma
     isAuthenticated: props.isAuthenticated, isRecentErrorsActive: props.activeMainPage === "recent_errors",
     recentErrors: props.recentErrors, onBeforeNavigate: resetTransientOverlays,
   });
-  const openPage = (page: BottomNavEntry): void => { resetTransientOverlays(); props.onOpenMainPage(page); };
+  const openPage = (page: MainStagePage): void => {
+    resetTransientOverlays();
+    // 电脑上再点一次亮着的按钮会收起那一页；手机上留在那一页。
+    if (props.isWideViewport || props.activeMainPage !== page) props.onOpenMainPage(page);
+  };
   const navHandlers: SidebarChromeNavHandlers = {
+    onOpenConversations: () => { resetTransientOverlays(); props.onCloseMainPage(); props.onClearSelection(); },
     onOpenDevices: () => { openPage("devices"); }, onOpenIssues: () => { openPage("issues"); }, onOpenCi: () => { openPage("ci"); }, onOpenQuota: () => { openPage("quota"); },
     headerRecentErrors: recentErrorsNav.headerEntry,
   };
@@ -275,34 +287,29 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     () => ({ hasOtherWaitingAgent: hasOtherWaiting, isDisconnected: props.isDisconnected, onOpenDrawer: openDrawer }),
     [hasOtherWaiting, openDrawer, props.isDisconnected],
   );
-  const nonWorkspace = renderNonWorkspaceView(props, navHandlers);
-  if (nonWorkspace !== null) return <RecentErrorsNavigationContext value={recentErrorsContextValue}>{nonWorkspace}</RecentErrorsNavigationContext>;
   const issueDetailNode = activeIssue !== null ? (
     <IssueDetailView
       locale={props.locale} apiBundle={props.apiBundle} target={activeIssue} projects={props.snapshot.projects} alertsNode={props.alertsNode}
       onClose={subpages.closeIssueDetail} onOpenAgent={handleOpenIssueAgent} onUnauthorized={subpages.onUnauthorized} onVersionMismatch={props.onVersionMismatch}
     />
   ) : null;
-  if (!props.isWideViewport && (props.devicesView ?? null) === null && props.selection === null && props.activeMainPage === null && issueDetailNode === null) {
-    return (
-      <RecentErrorsNavigationContext value={recentErrorsContextValue}>
-        {renderNarrowChrome(props, navHandlers, <BoardProjectList {...listProps} isSidebar={false} />)}
-      </RecentErrorsNavigationContext>
-    );
-  }
+  const fullScreenView = renderFullScreenView(props, navHandlers, listProps);
+  const { headerRecentErrors, ...openHandlers } = navHandlers;
+  const bottomNav = { ...openHandlers, locale: props.locale, activeEntry: toBottomNavEntry(props.activeMainPage, props.isWideViewport), onToggleLocale: props.onToggleLocale };
   return (
     <RecentErrorsNavigationContext value={recentErrorsContextValue}>
       <MobileDrawerContext value={canRenderDrawer ? drawerController : null}>
-        <div className="board-workspace" data-testid="board-workspace">
-          {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
-          <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
-        </div>
+        {fullScreenView ?? (
+          <div className="board-workspace" data-testid="board-workspace">
+            {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
+            <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
+          </div>
+        )}
+        {hasPhoneBottomBar(props, fullScreenView !== null) ? <PhoneBottomBar {...bottomNav} /> : null}
         {canRenderDrawer ? (
           <BoardListDrawer
-            open={isDrawerOpen} onOpenChange={setIsDrawerOpen} locale={props.locale}
-            waitingAgentCount={props.snapshot.waitingAgentCount} isDisconnected={props.isDisconnected}
-            activeEntry={toBottomNavEntry(props.activeMainPage)} recentErrors={navHandlers.headerRecentErrors}
-            onOpenDevices={navHandlers.onOpenDevices} onOpenIssues={navHandlers.onOpenIssues} onOpenCi={navHandlers.onOpenCi} onOpenQuota={navHandlers.onOpenQuota} onToggleLocale={props.onToggleLocale}
+            {...bottomNav} open={isDrawerOpen} onOpenChange={setIsDrawerOpen}
+            waitingAgentCount={props.snapshot.waitingAgentCount} isDisconnected={props.isDisconnected} recentErrors={headerRecentErrors}
           >
             {renderListColumnBody(props, listProps, false)}
           </BoardListDrawer>

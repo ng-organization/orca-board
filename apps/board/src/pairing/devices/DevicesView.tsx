@@ -1,7 +1,6 @@
 import type { DeviceId, DeviceSummary } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { useRef, useState, type ReactElement } from "react";
-import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { BoardApiClientBundle, BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
@@ -211,12 +210,9 @@ function DevicesHeader(props: {
 }): ReactElement {
   return (
     <header className="flex w-full min-w-0 items-center justify-between gap-2 border-b border-border-subtle pb-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <MobileDrawerTrigger locale={props.locale} />
-        <h2 className="m-0 min-w-0 truncate text-project leading-tight font-semibold text-text-primary">
-          {t(props.locale, "board.devices_title")}
-        </h2>
-      </div>
+      <h2 className="m-0 min-w-0 truncate text-project leading-tight font-semibold text-text-primary">
+        {t(props.locale, "board.devices_title")}
+      </h2>
       <button
         type="button"
         data-testid="devices-add-button"
@@ -248,7 +244,7 @@ export function DevicesView(props: DevicesViewProps): ReactElement {
 
   return (
     <section
-      className="mx-auto flex min-h-0 w-full max-w-(--size-desktop-content-max) min-w-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain lg:pb-6"
+      className="mx-auto flex min-h-0 w-full max-w-(--size-desktop-content-max) min-w-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-y-contain pb-2 lg:pb-6"
       data-testid="devices-view"
     >
       <div className="flex w-full min-w-0 shrink-0 flex-col">

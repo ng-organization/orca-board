@@ -2,14 +2,11 @@ import type { Locale, LocalizedText } from "@orca-board/i18n";
 import type { ReactElement, RefObject } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import type { SafeJsxChildren } from "../shell/ShellDrawer.tsx";
-import { SidebarBottomEntries, type BottomNavEntry } from "../shell/SidebarBottomEntries.tsx";
+import type { BottomNavEntry, BottomNavHandlers } from "../shell/bottom-nav-entry.ts";
+import { SidebarBottomEntries } from "../shell/SidebarBottomEntries.tsx";
 import { SidebarHeader, type SidebarRecentErrorsEntry } from "../shell/SidebarHeader.tsx";
 
-export interface SidebarChromeNavHandlers {
-  readonly onOpenDevices: () => void;
-  readonly onOpenIssues: () => void;
-  readonly onOpenCi: () => void;
-  readonly onOpenQuota: () => void;
+export interface SidebarChromeNavHandlers extends BottomNavHandlers {
   readonly headerRecentErrors: SidebarRecentErrorsEntry | undefined;
 }
 
@@ -33,6 +30,7 @@ export function BoardStateCard(props: {
   );
 }
 
+/** 满屏的一列。手机上底栏在 PhoneBottomBar 里，这里只在宽屏（还没拿到列表时）自带一条。 */
 export function NarrowListChrome(props: {
   readonly locale: Locale;
   readonly waitingAgentCount: number;
@@ -41,10 +39,11 @@ export function NarrowListChrome(props: {
   readonly alertsNode?: ReactElement | null | undefined;
   readonly navHandlers: SidebarChromeNavHandlers;
   readonly onToggleLocale: () => void;
+  readonly isWideViewport: boolean;
   readonly hideHeader?: boolean;
   readonly children: SafeJsxChildren;
 }): ReactElement {
-  const { navHandlers } = props;
+  const { headerRecentErrors, ...openHandlers } = props.navHandlers;
   return (
     <div className="board-narrow-home flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col justify-between gap-2">
       {props.hideHeader === true ? null : (
@@ -53,21 +52,15 @@ export function NarrowListChrome(props: {
             locale={props.locale}
             waitingAgentCount={props.waitingAgentCount}
             isDisconnected={props.isDisconnected}
-            recentErrors={navHandlers.headerRecentErrors}
+            recentErrors={headerRecentErrors}
           />
           {props.alertsNode ?? null}
         </div>
       )}
       <div className="board-narrow-home-body">{props.children}</div>
-      <SidebarBottomEntries
-        locale={props.locale}
-        activeEntry={props.activeBottomEntry}
-        onOpenDevices={navHandlers.onOpenDevices}
-        onOpenIssues={navHandlers.onOpenIssues}
-        onOpenCi={navHandlers.onOpenCi}
-        onOpenQuota={navHandlers.onOpenQuota}
-        onToggleLocale={props.onToggleLocale}
-      />
+      {props.isWideViewport ? (
+        <SidebarBottomEntries {...openHandlers} layout="desktop" locale={props.locale} activeEntry={props.activeBottomEntry} onToggleLocale={props.onToggleLocale} />
+      ) : null}
     </div>
   );
 }
@@ -83,6 +76,7 @@ export function DesktopSidebarChrome(props: {
   readonly children: SafeJsxChildren;
 }): ReactElement {
   const { locale, waitingAgentCount, isDisconnected, activeBottomEntry, sidebarRef, navHandlers, onToggleLocale, children } = props;
+  const { headerRecentErrors, ...openHandlers } = navHandlers;
   return (
     <aside ref={sidebarRef} className="board-sidebar">
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain scroll-pt-(--size-sidebar-sticky-top) scroll-pb-(--size-sidebar-sticky-bottom)">
@@ -90,17 +84,15 @@ export function DesktopSidebarChrome(props: {
           locale={locale}
           waitingAgentCount={waitingAgentCount}
           isDisconnected={isDisconnected}
-          recentErrors={navHandlers.headerRecentErrors}
+          recentErrors={headerRecentErrors}
           className="sticky top-0 z-20 bg-bg-page"
         />
         <div className="flex-1">{children}</div>
         <SidebarBottomEntries
+          {...openHandlers}
+          layout="desktop"
           locale={locale}
           activeEntry={activeBottomEntry}
-          onOpenDevices={navHandlers.onOpenDevices}
-          onOpenIssues={navHandlers.onOpenIssues}
-          onOpenCi={navHandlers.onOpenCi}
-          onOpenQuota={navHandlers.onOpenQuota}
           onToggleLocale={onToggleLocale}
           className="sticky bottom-0 z-20 bg-bg-page"
         />

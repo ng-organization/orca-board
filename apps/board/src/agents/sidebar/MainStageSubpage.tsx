@@ -17,18 +17,20 @@ import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { RecentErrorsPage, RecentErrorsRefreshButton } from "../alerts/RecentErrorsPage.tsx";
 import { useRecentErrorsList } from "../alerts/use-recent-errors.ts";
 import type { RecentErrorsViewModel } from "../alerts/use-recent-errors-nav.ts";
-import type { BottomNavEntry } from "../shell/SidebarBottomEntries.tsx";
+import type { BottomNavEntry } from "../shell/bottom-nav-entry.ts";
 import { MainStageSubpageFrame } from "./MainStageSubpageFrame.tsx";
 import { SidebarProjectFilter, listRemoteRepoProjects } from "./SidebarProjectFilter.tsx";
 import type { MainSubpagesController } from "./use-sidebar-workspace.ts";
 
-export type MainStagePage = BottomNavEntry | "recent_errors";
+export type MainStagePage = "issues" | "ci" | "quota" | "devices" | "recent_errors";
 
 export function isMainStageSubpage(page: MainStagePage | null): boolean {
   return page === "issues" || page === "ci" || page === "quota" || page === "recent_errors";
 }
 
-export function toBottomNavEntry(page: MainStagePage | null): BottomNavEntry | null {
+/** 底栏上该亮哪个。没开哪一页时，手机上在看对话那一块，亮「对话」；电脑的底栏没有「对话」，都不亮。 */
+export function toBottomNavEntry(page: MainStagePage | null, isWideViewport: boolean): BottomNavEntry | null {
+  if (page === null) return isWideViewport ? null : "conversations";
   return page === "recent_errors" ? null : page;
 }
 

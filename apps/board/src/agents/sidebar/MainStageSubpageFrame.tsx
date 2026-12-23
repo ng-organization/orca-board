@@ -1,6 +1,5 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
-import { MobileDrawerTrigger } from "../shell/MobileDrawerTrigger.tsx";
 import type { SafeJsxChildren } from "../shell/ShellDrawer.tsx";
 
 export function MainStageSubpageFrame(props: {
@@ -18,7 +17,6 @@ export function MainStageSubpageFrame(props: {
     <section className="main-subpage-view" hidden={props.hidden === true}>
       <header className={headerClass}>
         <div className={headerAction !== null ? "flex min-w-0 flex-1 flex-nowrap items-center gap-1.5" : "detail-header-left"}>
-          <MobileDrawerTrigger locale={props.locale} />
           <div className="flex min-w-0 flex-col gap-0.5">
             <h2 className="detail-title">{props.title}</h2>
             {subtitle !== null ? (

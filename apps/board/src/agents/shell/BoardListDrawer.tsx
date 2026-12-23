@@ -1,10 +1,11 @@
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { ShellDrawer, type SafeJsxChildren } from "./ShellDrawer.tsx";
-import { SidebarBottomEntries, type BottomNavEntry } from "./SidebarBottomEntries.tsx";
+import type { BottomNavEntry, BottomNavHandlers } from "./bottom-nav-entry.ts";
+import { SidebarBottomEntries } from "./SidebarBottomEntries.tsx";
 import { SidebarHeader, type SidebarRecentErrorsEntry } from "./SidebarHeader.tsx";
 
-export interface BoardListDrawerProps {
+export interface BoardListDrawerProps extends BottomNavHandlers {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly locale: Locale;
@@ -12,16 +13,15 @@ export interface BoardListDrawerProps {
   readonly isDisconnected: boolean;
   readonly activeEntry: BottomNavEntry | null;
   readonly recentErrors?: SidebarRecentErrorsEntry | undefined;
-  readonly onOpenDevices: () => void;
-  readonly onOpenIssues: () => void;
-  readonly onOpenCi: () => void;
-  readonly onOpenQuota: () => void;
   readonly onToggleLocale: () => void;
   readonly children: SafeJsxChildren;
 }
 
 const MOBILE_DRAWER_TEST_ID = "mobile-drawer-content";
 const MOBILE_DRAWER_TRIGGER_SELECTOR = '[data-testid="mobile-drawer-trigger"]';
+/** 没有三条杠的页上，焦点还给页面底栏里亮着的那个；都不亮（出错记录页）就给「更多」。 */
+const PAGE_BAR_LIT_SELECTOR = '.board-phone-bar button[aria-pressed="true"]';
+const PAGE_BAR_MORE_SELECTOR = '.board-phone-bar [data-testid="more-open-button"]';
 const OPEN_OVERLAY_SELECTOR = '[role="menu"], [role="dialog"], [role="alertdialog"]';
 
 function isClosedOrHiddenOverlay(el: HTMLElement): boolean {
@@ -40,7 +40,9 @@ export function resolveMobileDrawerFinalFocus(
   doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
 ): HTMLElement | false {
   if (doc === undefined) return false;
-  const trigger = doc.querySelector<HTMLElement>(MOBILE_DRAWER_TRIGGER_SELECTOR);
+  const trigger = doc.querySelector<HTMLElement>(MOBILE_DRAWER_TRIGGER_SELECTOR)
+    ?? doc.querySelector<HTMLElement>(PAGE_BAR_LIT_SELECTOR)
+    ?? doc.querySelector<HTMLElement>(PAGE_BAR_MORE_SELECTOR);
   if (trigger === null) return false;
 
   const drawerPopup = doc.querySelector<HTMLElement>(`[data-testid="${MOBILE_DRAWER_TEST_ID}"]`);
@@ -80,12 +82,16 @@ export function BoardListDrawer(props: BoardListDrawerProps): ReactElement {
         {props.children}
       </div>
       <SidebarBottomEntries
+        layout="phone"
         locale={props.locale}
         activeEntry={props.activeEntry}
-        onOpenDevices={props.onOpenDevices}
+        onOpenConversations={props.onOpenConversations}
+        onOpenOverview={props.onOpenOverview}
         onOpenIssues={props.onOpenIssues}
         onOpenCi={props.onOpenCi}
         onOpenQuota={props.onOpenQuota}
+        onOpenDevices={props.onOpenDevices}
+        onOpenRoles={props.onOpenRoles}
         onToggleLocale={props.onToggleLocale}
       />
     </ShellDrawer>
