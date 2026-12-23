@@ -17,6 +17,8 @@ import type { DeliveryMatcher } from "./delivery-matcher.ts";
 
 const REMOTE_WORKING_POLL_MS = 1000;
 const RECENT_EVENT_RING_SIZE = 200;
+/** Shortest pause between two lookups made only to correct a page while a session is already being followed. */
+const PAGE_CORRECTION_LOOKUP_GAP_MS = 3000;
 
 export type TailLocateReason = "initial" | "recheck";
 
@@ -53,8 +55,9 @@ export class ActiveConversationTail {
   private pendingNudge = false;
   private pendingForceRelocate = false;
   private disposed = false;
-  /** A page may be showing "not found" or an outdated conversation: look again on every poll until the session is found. */
+  /** A page may be showing "not found" or an outdated conversation: keep looking until the session is found. */
   private lookingForSession = false;
+  private lastLookupEndedMs = 0;
   private reloadPageWhenReady = false;
 
   constructor(deps: ConversationTailDeps) {
@@ -67,6 +70,8 @@ export class ActiveConversationTail {
   getCurrentByteOffset(): number | null { return this.cursor !== null ? this.cursor.byteOffset : null; }
   isIdle(): boolean { return this.subscribers.size === 0 && !this.deps.deliveryMatcher.hasPending(this.deps.agentId, this.deps.now().getTime()); }
   keepLookingForSession(): void { this.lookingForSession = true; }
+  /** Absolute difference, so a clock set back does not stop the lookups. */
+  private isPageCorrectionDue(nowMs: number): boolean { return this.lookingForSession && Math.abs(nowMs - this.lastLookupEndedMs) >= PAGE_CORRECTION_LOOKUP_GAP_MS; }
   private currentTelemetry(runtime: AgentRuntimeTarget): ExplainedConversationTelemetry {
     return buildConversationTelemetry(runtime.terminal, runtime.summary.provider, this.state.telemetry, { kind: "found", hasReply: hasAgentReply(this.state.blocks) });
   }
@@ -124,7 +129,7 @@ export class ActiveConversationTail {
     forceRelocate: boolean, reason: TailLocateReason = "recheck",
   ): Promise<LocatedSession | "degraded" | null> {
     if (this.currentSession !== null && !forceRelocate) return this.currentSession;
-    const located = await this.deps.locateSession(runtime, reason);
+    const located = await this.deps.locateSession(runtime, reason).finally(() => { this.lastLookupEndedMs = this.deps.now().getTime(); });
     if (this.currentSession === null && pageShowsMiss(runtime, located, this.knownSessionIds.size > 0)) this.lookingForSession = true;
     if (located.kind === "unsupported") { if (!this.inFallback) { this.inFallback = true; this.emitReset("fallback_to_terminal", null); } return null; }
     if (located.kind === "temporarily_unavailable") {
@@ -138,9 +143,9 @@ export class ActiveConversationTail {
     this.deps.persistSession(located.session, null, false);
     this.currentSession = located.session;
     if (prev === null && this.initialPollCompleted && !wasKnown) this.pendingNewSessionReadFromZero = true;
-    // A new session read from its first line already replaces what the page shows; anything else needs a reload.
-    const streamsWholeFile = !wasKnown && located.session.fileExists && (prev !== null || this.initialPollCompleted);
-    this.reloadPageWhenReady ||= this.lookingForSession && !streamsWholeFile;
+    // Only the switch event clears what the page says; without a previous session there is no switch, so the page has to reload.
+    const switchCorrectsPage = prev !== null && !wasKnown && located.session.fileExists;
+    this.reloadPageWhenReady ||= this.lookingForSession && !switchCorrectsPage;
     this.lookingForSession = false;
     if (prev !== null && prev.sessionId !== located.session.sessionId) await this.switchSession(runtime, fileReader, providerReader, prev.sessionId, located.session, wasKnown);
     return this.currentSession;
@@ -194,8 +199,9 @@ export class ActiveConversationTail {
     return false;
   }
 
-  private emitReloadIfFoundAgain(sessionId: ConversationSessionId): void {
-    if (this.reloadPageWhenReady) { this.reloadPageWhenReady = false; this.emitReset("resync", sessionId); }
+  /** Runs after the poll has pushed its content, so a first message still arrives before the reload. */
+  private emitReloadIfFoundAgain(): void {
+    if (this.reloadPageWhenReady) { this.reloadPageWhenReady = false; this.emitReset("resync", this.getCurrentSessionId()); }
   }
 
   private syncFileExists(session: LocatedSession, exists: boolean): void {
@@ -215,13 +221,13 @@ export class ActiveConversationTail {
     const fileReader = this.deps.getFileReader(runtime);
     if (providerReader === null || fileReader === null) return;
     const needInitialLocate = !this.initialPollCompleted && this.currentSession === null;
-    const session = await this.ensureLocatedSession(runtime, fileReader, providerReader, forceRelocate || needInitialLocate || this.lookingForSession, needInitialLocate ? "initial" : "recheck");
+    const session = await this.ensureLocatedSession(runtime, fileReader, providerReader, forceRelocate || needInitialLocate || this.isPageCorrectionDue(nowMs), needInitialLocate ? "initial" : "recheck");
     if (session === "degraded") return;
     if (session === null) { this.initialPollCompleted = true; return; }
     if (!this.cursorInitialized && !(await this.initializeCursorForSession(runtime, fileReader, providerReader, session))) {
-      this.initialPollCompleted = true; this.emitReloadIfFoundAgain(session.sessionId); return;
+      this.initialPollCompleted = true; return;
     }
-    this.initialPollCompleted = true; this.emitReloadIfFoundAgain(session.sessionId);
+    this.initialPollCompleted = true;
     const inc = await readIncrementalJsonl(fileReader, session.filePath, this.cursor);
     this.cursor = inc.nextCursor;
     if (inc.rotated) { this.fileWasGrowing = false; this.state = createBlockStreamState(); this.lastEmittedTelemetryKey = null; this.inFallback = false; this.emitReset("file_rotated", session.sessionId); return; }
@@ -246,6 +252,7 @@ export class ActiveConversationTail {
       const runtime = this.deps.getRuntime();
       if (runtime === null) { this.dispose(); return; }
       await this.runPollBody(runtime, forceRelocate);
+      this.emitReloadIfFoundAgain();
     } catch (err: unknown) {
       this.deps.logger.debug("conversation_tail_poll_failed", { agentId: this.deps.agentId, error: err });
     } finally {
