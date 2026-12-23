@@ -30,11 +30,15 @@ it("接手提示写明每件「要你定」答没答：答过的带原文，被�
   expect(prompt).not.toContain("question 4");
 });
 
-it("没答的不受最近几条限制，别的旧条目照旧不列", () => {
+it("没答的和最近答的都不受最近几条限制，一条不重复、照原来的先后；更早答的、别的旧条目不列", () => {
+  const answeredAt = (minute: number) => ({ answer: { ...ANSWER, at: new Date(Date.parse(NOW) + minute * 60_000).toISOString() } });
   const done = Array.from({ length: 40 }, () => 0).map((zero, index): WorkGroupInboxEntry => ({ ...ask(100 + index + zero), kind: "done", ask: undefined }));
-  const prompt = promptOf([ask(1), ask(2, { answer: ANSWER }), ...done]);
-  expect(prompt).toContain("[entry t1#1] (no answer yet)");
-  expect(prompt).not.toContain("t1#2");
+  // 答得最晚的排在最前面，答得最早的是第 33 条。
+  const answered = Array.from({ length: 32 }, () => 0).map((zero, index) => ask(2 + index + zero, answeredAt(60 - index)));
+  const prompt = promptOf([ask(1), ...answered, ...done]);
+  const listed = [...prompt.matchAll(/\[entry t1#(\d+)\]/gu)].map((match) => Number(match[1]));
+  expect(listed).toEqual(Array.from({ length: 31 }, () => 1).map((one, index) => one + index));
+  expect(prompt).toContain("question 2 [entry t1#2] (answered)\n  Answer: Take A\n  and skip B");
   expect(prompt).not.toContain("question 100");
 });
 
