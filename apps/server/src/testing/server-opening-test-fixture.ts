@@ -8,6 +8,7 @@ import {
 } from "@orca-board/contract";
 import { expect, vi } from "vitest";
 import { createNoopLogger } from "../adapters/logger.ts";
+import { loadRouteParts } from "../api/route-parts.ts";
 import type { HerdrMachineView, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { startServer, type RunningServer } from "../index.ts";
 import { makeTempDir, settle, stopScenes, useFakeClock } from "../service/board-queue-lag-test-fixture.ts";
@@ -108,10 +109,15 @@ function launch(world: World): Launch {
 
 /** Starts the server and has it answer once; fails when that takes longer than `limitMs`. */
 export async function openServer(world: World, limitMs = OPEN_LIMIT_MS): Promise<RunningServer> {
+  // The first import of these files in a test run waits on the test runner, which the fake clock cannot see.
+  await loadRouteParts();
   const launched = launch(world);
   world.current = launched;
   const openedAfterMs = await timeUntil(world, () => launched.server !== null, limitMs);
-  expect(openedAfterMs, "milliseconds from start to the first answer").toBeLessThanOrEqual(limitMs);
+  const pending = openedAfterMs > limitMs
+    ? `; pending: ${process.getActiveResourcesInfo().toSorted().join(",")}; child resources before: ${String(world.childrenBefore)}, now: ${String(childResources())}`
+    : "";
+  expect(openedAfterMs, `milliseconds from start to the first answer${pending}`).toBeLessThanOrEqual(limitMs);
   await launched.starting;
   if (launched.server === null) throw new Error("the server started without a handle");
   expect(await statusFor(launched.server, "/api/agents"), "first answer").toBe(200);
