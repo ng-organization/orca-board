@@ -80,6 +80,10 @@ it("引用文件和标准输入里的假密钥、假私人词都查出来，并�
   expect(await check(["issue", "comment", "23", "--body-file", "-"], fx.createTestDeps({ stdinText: `标准输入里的 ${TOKEN}\n` }))).toEqual(denied("github-pat", "标准输入 (-) 第 1 行"));
 });
 
+it("一次发几个文件时每个都查，不只查第一个", async () => {
+  expect(await check(["release", "upload", "v1.0.0", "clean.md", "secret.md"])).toEqual(denied("github-pat", "引用文件（release 附件，第 2 个） 第 2 行"));
+});
+
 it("引用文件的内容命中、文件名又带私人词时，不把文件名写出来", async () => {
   expect(await check(["issue", "comment", "1", "--body-file", `${PRIVATE_CODENAME}.md`])).toEqual(denied("github-pat", `${BODY_FILE} 第 1 行`));
 });
@@ -168,6 +172,22 @@ it("gh pr create --fill、-df 查本分支新增的提交说明：带假密钥�
   await runRealGit(realGitPath, repoDir, ["checkout", "-q", "-b", "feat-clean", "main"], env);
   await commit("c.txt", "clean feat");
   expect(await check(["pr", "create", "--fill", "--base", "main"], deps)).toEqual(allowedWith());
+});
+
+it("gh pr create --fill 查本分支比远端多出来的每个提交：带假密钥的在本地 main 上、后面又有干净提交，照样拦下", async () => {
+  const repoDir = await fx.makeDir("");
+  const { env, realGitPath } = fx;
+  const commit = (fileName: string, message: string): Promise<string> =>
+    commitTestFile({ realGitPath, repoDir, env, fileName, content: "ok\n", message });
+  const pushed = await commit("a.txt", "clean init");
+  await runRealGit(realGitPath, repoDir, ["update-ref", "refs/remotes/origin/main", pushed], env);
+  await commit("b.txt", `feat: 带假密钥 ${TOKEN}`);
+  await runRealGit(realGitPath, repoDir, ["checkout", "-q", "-b", "feat"], env);
+  await commit("c.txt", "clean feat");
+  const deps = createDefaultDeps({ env: { ...env, ORCA_BOARD_BOUND_REPO: undefined }, homeDir: fx.fakeHomeDir, cwd: repoDir, stdinIsTTY: true });
+  for (const base of [[], ["--base", "main"]]) {
+    expect(await check(["pr", "create", "--fill", ...base], deps), base.join(" ")).toEqual(denied("github-pat", "--fill 提交说明"));
+  }
 });
 
 it("gh pr create --fill 读不到提交说明时拦下，不当成没有提交说明：没有真 git、不在仓库里、git log 自己报错", async () => {
