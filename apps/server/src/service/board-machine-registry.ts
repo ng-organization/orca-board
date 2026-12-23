@@ -228,7 +228,9 @@ export class MachineRegistry {
         ownerMachineCode,
         resolvePrefixMachineCode: (prefix) => this.resolveMachineCodeForParentPrefix(prefix),
       }),
-      roleLabel: extractTerminalLabel(terminal.labels, "role"),
+      // Terminals started by `orca` carry only `orca.role`; hand-started ones carry `role`.
+      roleLabel:
+        extractTerminalLabel(terminal.labels, "role") ?? extractTerminalLabel(terminal.labels, "orca.role"),
       groupLabel: extractTerminalLabel(terminal.labels, "group"),
     };
   }
