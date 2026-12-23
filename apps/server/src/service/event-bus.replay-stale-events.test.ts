@@ -84,7 +84,7 @@ const LIVE_ACTIVITIES = new Map<AgentId, string | null>([
 ]);
 const SNAPSHOT_SOURCE = {
   getSnapshotProjects: (): readonly ProjectGroup[] => CURRENT_PROJECTS,
-  getLiveActivities: (): ReadonlyMap<AgentId, string | null> => LIVE_ACTIVITIES,
+  getLiveAgents: () => [...LIVE_ACTIVITIES].map(([id, activity]) => ({ id, activity })),
 };
 
 interface DbPaths { readonly dbFile: string; readonly backupsDir: string }

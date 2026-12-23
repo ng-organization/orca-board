@@ -179,17 +179,22 @@ export class BoardConversationActivityProbe {
   /** False when nothing can ever be read, so there is no first read to wait for. */
   canRead(target: ConversationActivityTarget): boolean {
     if (target.provider !== "agy" && target.provider !== "claude_code") return false;
-    return this.locateCache !== null || toLocatedFromStored(findCurrentStoredSession(this.store, target.agentId)) !== null;
+    return this.locateCache !== null || this.storedSession(target) !== null;
   }
 
   /** The remote session a batch can read right now, without any remote call. */
   peekSession(target: ConversationActivityTarget): LocatedSession | null {
-    if (this.locateCache === null) return toLocatedFromStored(findCurrentStoredSession(this.store, target.agentId));
+    if (this.locateCache === null) return this.storedSession(target);
     return this.locateCache.peek(target.agentId, toLocateTarget(target));
   }
 
+  /** The session the store remembers; may be out of date, but needs no lookup. */
+  storedSession(target: ConversationActivityTarget): LocatedSession | null {
+    return toLocatedFromStored(findCurrentStoredSession(this.store, target.agentId));
+  }
+
   async lookupSession(target: ConversationActivityTarget): Promise<ConversationSessionLookup> {
-    const stored = toLocatedFromStored(findCurrentStoredSession(this.store, target.agentId));
+    const stored = this.storedSession(target);
     const { machineCode, machineConnected } = target.machineInfo;
     const isLocal = machineCode === LOCAL_MACHINE_CODE;
     if (this.locateCache === null || (!isLocal && !machineConnected)) return toLookup(stored, "none");

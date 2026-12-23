@@ -173,7 +173,7 @@ class BoardServiceImpl implements BoardService {
       afterSeq,
       {
         getSnapshotProjects: () => this.buildOwnerProjectGroups(),
-        getLiveActivities: () => new Map(this.state.activitiesByAgentId),
+        getLiveAgents: () => this.buildOwnerProjectGroups().flatMap((project) => project.agents),
         getStallMinutes: () => this.state.stallMinutes,
       },
       signal, deviceId,

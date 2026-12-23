@@ -171,7 +171,8 @@ export class BoardConversationRounds {
 
   /**
    * Agents looked up longest ago go first. A machine that does not answer ends the pass for
-   * everyone: asking on would only wait for one time-out after another.
+   * everyone: asking on would only wait for one time-out after another. Those left are read
+   * from the session the store remembers; only without one does the round count as failed.
    */
   private async locateRemote(state: RoundBoardState, items: readonly RoundItem[]): Promise<void> {
     const queue = [...items].sort((a, b) => a.reads.lookedUpAs - b.reads.lookedUpAs);
@@ -181,7 +182,10 @@ export class BoardConversationRounds {
       item.reads.lookedUpAs = this.lookupCount;
       const lookup = await this.files.lookupSession(item.target);
       if (lookup.unanswered) {
-        const missed = [item, ...queue];
+        const missed = [item, ...queue].filter(({ target, reads }) => {
+          reads.fallbackSession = this.files.storedSession(target) ?? reads.fallbackSession;
+          return reads.fallbackSession === null;
+        });
         this.applyReadings(state, missed, missed.map(() => ({ kind: "failed", lastActivityAt: null })));
         return;
       }
