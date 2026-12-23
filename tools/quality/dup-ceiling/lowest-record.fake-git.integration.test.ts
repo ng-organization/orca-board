@@ -131,18 +131,48 @@ it("到点那一刻 git 刚好自己退了：照样当超时返回，不抛错",
   expect(await reading).toMatchObject({ ok: false, kind: "timeout" });
 });
 
-it("按 Ctrl-C：命令照样被中断，git 那一组也一起收掉", async () => {
-  await useStuckGit();
+/** 另起一条读记录的命令；prelude 在它加载被测代码之前跑。返回它是被哪个信号结束的。 */
+function startReadingCommand(prelude: string): { readonly kill: () => void; readonly exited: Promise<NodeJS.Signals | null> } {
   const moduleUrl = pathToFileURL(join(import.meta.dirname, "lowest-record.ts")).href;
-  const code = `import(${JSON.stringify(moduleUrl)}).then((m) => m.readLowestRecord({ cwd: ".", timeoutMs: 60000 }))`;
-  const command = spawn(process.execPath, ["-e", code], { cwd: dir, stdio: "ignore" });
+  const read = `import(${JSON.stringify(moduleUrl)}).then((m) => m.readLowestRecord({ cwd: ".", timeoutMs: 60000 }))`;
+  const command = spawn(process.execPath, ["-e", `${prelude}\n${read}`], { cwd: dir, stdio: "ignore" });
   const exited = new Promise<NodeJS.Signals | null>((resolveExit) => {
     command.on("exit", (...[, signal]) => { resolveExit(signal); });
   });
+  return { kill: () => { command.kill("SIGINT"); }, exited };
+}
+
+it("按 Ctrl-C：命令照样被中断，git 那一组也一起收掉", async () => {
+  await useStuckGit();
+  const command = startReadingCommand("");
   const childPid = waitForPid("child-pid");
-  command.kill("SIGINT");
-  expect(await exited).toBe("SIGINT");
+  command.kill();
+  expect(await command.exited).toBe("SIGINT");
   await expectGone(childPid);
+});
+
+// 从外面发信号撞不准「git 刚起来」那一下，所以让命令自己在 spawn 返回之前发：
+// 等 git 的子进程真起来了，给自己发 SIGINT，再停一会儿让信号落地。
+const INTERRUPT_INSIDE_SPAWN = `
+const childProcess = require("node:child_process");
+const { existsSync, readFileSync } = require("node:fs");
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const realSpawn = childProcess.spawn;
+childProcess.spawn = (...args) => {
+  const child = realSpawn(...args);
+  while (!(existsSync("child-pid") && readFileSync("child-pid", "utf8").endsWith("\\n"))) pause(10);
+  process.kill(process.pid, "SIGINT");
+  pause(200);
+  return child;
+};
+require("node:module").syncBuiltinESMExports();
+`;
+
+it("按 Ctrl-C 正赶上 git 刚起来：git 那一组照样收掉", async () => {
+  await useStuckGit();
+  const command = startReadingCommand(INTERRUPT_INSIDE_SPAWN);
+  expect(await command.exited).toBe("SIGINT");
+  await expectGone(waitForPid("child-pid"));
 });
 
 it("git 报错里的网址：@ 前那段抹掉，令牌不印出来，读和写都一样", async () => {

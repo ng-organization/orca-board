@@ -68,13 +68,17 @@ function killGitGroup(child: ChildProcess): void {
   }
 }
 
-/** git 单独成组，终端的 Ctrl-C 传不到它，得自己转：先收掉它，再让本进程照常被中断。返回的函数撤掉转发。 */
-function killGitGroupOnSignal(child: ChildProcess): () => void {
+/**
+ * git 单独成组，终端的 Ctrl-C 传不到它，得自己转：先收掉它，再让本进程照常被中断。返回的函数撤掉转发。
+ * 要在起 git 之前装：先起后装，信号落在中间就按默认处理直接结束本进程，git 那组没人收。
+ */
+function killGitGroupOnSignal(startedGit: () => ChildProcess | undefined): () => void {
   const stop = (): void => {
     for (const signal of FORWARDED_SIGNALS) process.removeListener(signal, onSignal);
   };
   const onSignal = (signal: NodeJS.Signals): void => {
-    killGitGroup(child);
+    const child = startedGit();
+    if (child !== undefined) killGitGroup(child);
     stop();
     process.kill(process.pid, signal);
   };
@@ -89,13 +93,15 @@ function dropUrlCredentials(text: string): string {
 
 function runGit(args: readonly string[], call: GitCall): Promise<GitOutcome> {
   return new Promise((resolvePromise, rejectPromise) => {
+    let started: ChildProcess | undefined;
+    const stopForwarding = killGitGroupOnSignal(() => started);
     const child = spawn("git", args, {
       cwd: call.cwd,
       env: { ...process.env, ...NO_PROMPT_ENV, ...call.env },
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
-    const stopForwarding = killGitGroupOnSignal(child);
+    started = child;
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let timedOut = false;
