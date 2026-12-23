@@ -302,9 +302,9 @@ interface Relaunched {
 }
 
 function hookRelaunch(core: SupervisorCore, hooks: RelaunchHooks): Pick<ServiceDeps, "herdrClient" | "herdrDispatch"> {
-  const { getDoc } = core.client;
-  const { setDoc } = core.dispatch;
-  if (getDoc === undefined || setDoc === undefined) throw new Error("fake herdr-core has no shared documents");
+  const missing = (method: string): Promise<never> => Promise.reject(new Error(`fake herdr-core has no ${method}`));
+  const getDoc: NonNullable<ServiceDeps["herdrClient"]["getDoc"]> = (params) => core.client.getDoc?.(params) ?? missing("getDoc");
+  const setDoc: NonNullable<HerdrDispatchPort["setDoc"]> = (params) => core.dispatch.setDoc?.(params) ?? missing("setDoc");
   let step: "before" | "launched" | "swapped" | "reread" = "before";
   return {
     herdrClient: {
