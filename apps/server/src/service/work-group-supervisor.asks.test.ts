@@ -1,4 +1,4 @@
-// 验收测试：#1342 巡检只提醒还没人答的「要你定」（接口口径第 8 节），提醒里带编号；负责人换号的接手提示写明答没答（补充七），换人途中答的也在里面（补充八）。
+// 验收测试：#1342 巡检只提醒还没人答的「要你定」（接口口径第 8 节），提醒里带编号；负责人换号的接手提示写明答没答（补充七），换人途中答的也在里面（补充八），最近答过的不受最近几条的限制（补充九）。
 // 从「等全部组」的正式入口看提醒，对接的终端看推送；换号也从这里走，看真发给新终端的那段话。不起后台。
 import type { AccountBindingEntry, AiProgramEntry, RoleEntry, SupervisorNotice } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
@@ -68,8 +68,10 @@ it("提醒对接的话里带着编号：从话里取出来直接拿去答，答�
 const linesWith = (prompt: string, id: string): readonly string[] =>
   prompt.split(/\n(?=- |#)/u).filter((line) => line.split(/[^\w#:]+/u).includes(id));
 
+const seqs = (count: number): readonly string[] => Array.from({ length: count }, (_, index) => String(index + 1));
+
 it("换号的接手提示：没答的一条不少，不受最近几条的限制；答过的带答复原文，没记的写明没记，顶掉的不列", async () => {
-  const numbers = [...new Array<null>(40).keys()].map((index) => String(index + 1));
+  const numbers = seqs(40);
   const answer = { at: "2026-12-20T07:30:00.000Z", by: { kind: "owner", terminalId: null }, text: "先不迁，**周五**再说", via: "sent", deliveredTo: "m1:t1" };
   const waiting = numbers.map((seq) => askEntry(`t5#${seq}`));
   const done = numbers.map((seq) => askEntry(`t6#${seq}`, { kind: "done", read: true }, null));
@@ -102,8 +104,9 @@ const OUTDATED = "The latest inbox could not be read";
 const READ_FAILED = "lead_takeover_inbox_read_failed";
 const SECRET = "先不迁，**周五**再说";
 
-/** 换号途中插一手的地方：查额度时、旧终端停了新终端还没起好时、正要写花名册时、换成以后读收件箱时、往新终端发提示时。 */
+/** 换号途中插一手的地方：负责人停住以后巡检还没来时、查额度时、旧终端停了新终端还没起好时、正要写花名册时、换成以后读收件箱时、往新终端发提示时。 */
 interface During {
+  readonly stalled?: () => Promise<unknown>;
   readonly quota?: () => Promise<unknown>;
   readonly launching?: () => Promise<unknown>;
   readonly swapping?: () => Promise<unknown>;
@@ -116,6 +119,7 @@ async function relaunchLead(rig: AsksRig, during: During): Promise<readonly Supe
   const core = new SupervisorCore(rig.core, { now: rig.now, nowMs: () => rig.now().getTime(), advanceMinutes: () => undefined });
   core.setScreen("t1", "Wait until quota resets (in 2h).");
   await core.setStatus("t1", "blocked");
+  await during.stalled?.();
   let quotaReads = 0;
   const groups = createWorkGroupService({
     ...rig.serviceDeps(), configVersion: "a".repeat(64), roles: [LEAD_ROLE], aiPrograms: [PROGRAM], accountBindings: BINDINGS,
@@ -183,6 +187,44 @@ it.each<{ when: string; toldTo: string; during: (answer: () => Promise<unknown>)
   expect(linesWith(inbox, "t1#1")[0]).toContain(SECRET);
   expect(linesWith(inbox, "t1#2")).toEqual([expect.stringContaining("no answer yet")]);
   expect(inbox).not.toContain(OUTDATED);
+});
+
+/** 35 条已读的普通上报，把前面的条目挤出最后 30 条。 */
+const laterReports = (): readonly Fields[] => seqs(35).map((seq) => askEntry(`t6#${seq}`, { kind: "done", read: true }, null));
+
+it.each<{ when: string; toldTo: string; during: (answer: () => Promise<unknown>) => During }>([
+  { when: "换人途中", toldTo: "t8", during: (launching) => ({ launching }) },
+  { when: "负责人停住以后、换人以前", toldTo: "t1", during: (stalled) => ({ stalled }) },
+])("问题后面压了 35 条上报（答在：$when）：发给新负责人的提示照样写明答过，带答复原文", async ({ toldTo, during }) => {
+  const rig = await startAsksRig();
+  rig.putInbox(GROUP_A, [askEntry("t1#1"), ...laterReports()]);
+  const notices = await relaunchLead(rig, during(answerFirst(rig)));
+
+  expect(notices.map((notice) => notice.kind)).toEqual(["quota_relaunched"]);
+  expect(rig.textsTo(toldTo).filter((text) => text.includes(SECRET))).toHaveLength(1);
+  const inbox = inboxSentToNewLead(rig);
+  expect(linesWith(inbox, "t1#1")).toEqual([expect.stringMatching(/\banswered\b/u)]);
+  expect(linesWith(inbox, "t1#1")[0]).toContain(SECRET);
+});
+
+it("最近答过的按答复时间只列 30 条：更早答过、又不在最后 30 条里的不列；两头都占的只列一遍，先后照收件箱", async () => {
+  const rig = await startAsksRig();
+  const answered = (id: string, at: string): Fields =>
+    askEntry(id, { answer: { at, by: { kind: "owner", terminalId: null }, text: `答复(${id})`, via: "sent", deliveredTo: "m1:t1" } });
+  // 答得早的 6 条夹在中间：按收件箱先后取，从哪头取都会取错。
+  const early = seqs(21).slice(15).map((seq) => `t5#${seq}`);
+  const older = seqs(35).map((seq) => `t5#${seq}`);
+  rig.putInbox(GROUP_A, [
+    ...older.map((id) => answered(id, early.includes(id) ? "2026-12-19T23:00:00.000Z" : "2026-12-20T07:30:00.000Z")), ...laterReports(),
+    answered("t1#1", "2026-12-20T07:40:00.000Z"), answered("t1#2", "2026-12-18T07:00:00.000Z"),
+  ]);
+  await relaunchLead(rig, {});
+
+  const inbox = inboxSentToNewLead(rig);
+  const listed = [...older.filter((id) => !early.includes(id)), "t1#1", "t1#2"];
+  expect([...inbox.matchAll(/\[entry ([^\]\s]+)\]/gu)].map((match) => match[1])).toEqual(listed);
+  for (const id of listed) expect(linesWith(inbox, id)[0], id).toContain(`答复(${id})`);
+  for (const id of early) expect(inbox).not.toContain(`答复(${id})`);
 });
 
 it.each([
