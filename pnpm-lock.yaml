@@ -173,6 +173,9 @@ settings:
 
 catalogs:
   default:
+    '@babel/parser':
+      specifier: 7.29.15
+      version: 7.29.15
     '@base-ui/react':
       specifier: 1.9.0
       version: 1.9.0
@@ -574,6 +577,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@babel/parser':
+        specifier: 'catalog:'
+        version: 7.29.15
       '@hono/node-server':
         specifier: 'catalog:'
         version: 2.1.11(hono@4.13.20)

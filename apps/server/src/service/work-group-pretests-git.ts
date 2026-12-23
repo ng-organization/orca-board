@@ -1,5 +1,7 @@
+import { isUtf8 } from "node:buffer";
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
+import { checkFixtureCompat } from "./pretests-fixture-compat.ts";
 
 const GIT_PRETESTS_TIMEOUT_SECONDS = 30;
 const LS_TREE_PATH_CHUNK_SIZE = 200;
@@ -7,6 +9,11 @@ const HEX_OBJECT_SHA_PATTERN = /^[0-9a-f]{40,64}$/iu;
 const GIT_MODE_PATTERN = /^[0-7]{6}$/u;
 const PARENT_HEADER_PREFIX = "parent ";
 const TREE_HEADER_PREFIX = "tree ";
+const TEST_FILE_PATTERN = /\.test\.tsx?$/u;
+/** `*-fixture`, `fixture`, `*test-helper*`, or anything under `test-fixtures/`; TypeScript only. */
+const SHARED_FIXTURE_PATTERN = /(?:(?:^|\/)(?:[^/]*-)?fixture|(?:^|\/)[^/]*test-helper[^/]*|(?:^|\/)test-fixtures\/.+)\.tsx?$/u;
+/** Regular files only: a symbolic link is also a blob, but its content is a path. */
+const REGULAR_FILE_ENTRY_PATTERN = /^(?<mode>100644|100755) blob (?<sha>[0-9a-f]+)$/u;
 
 export interface PretestsCheckDeps {
   readonly client: Pick<HerdrClientPort, "execOnMachine">;
@@ -75,7 +82,7 @@ async function execGitOnMachine(
   repoPath: string,
   gitArgs: readonly string[],
   topLevelFlags: readonly string[] = [],
-): Promise<{ readonly ok: true; readonly stdout: string } | PretestsFailureResult> {
+): Promise<{ readonly ok: true; readonly stdout: string; readonly bytes: Uint8Array } | PretestsFailureResult> {
   let res;
   try {
     res = await deps.client.execOnMachine(buildGitExecParams(machine, repoPath, gitArgs, topLevelFlags));
@@ -85,7 +92,7 @@ async function execGitOnMachine(
   if (res.timed_out) return fail("git_timeout", `timed out executing git on "${machine}".`);
   if (res.truncated) return fail("git_output_truncated", `failed: git output was truncated on "${machine}".`);
   const code = res.code ?? null;
-  return code === 0 ? { ok: true, stdout: res.stdout.toString("utf8") } : gitCommandFailed(machine, code, res.stderr.toString("utf8"));
+  return code === 0 ? { ok: true, stdout: res.stdout.toString("utf8"), bytes: res.stdout } : gitCommandFailed(machine, code, res.stderr.toString("utf8"));
 }
 
 async function resolveCommitSha(
@@ -225,9 +232,38 @@ async function readProtectedEntries(
   return diffOut.ok ? parseDiffTreeProtectedEntries(diffOut.stdout) : diffOut;
 }
 
+/** Lenient decoding would turn different invalid bytes into the same replacement character. */
+function decodeStrictUtf8(bytes: Uint8Array): string | undefined {
+  return isUtf8(bytes) ? new TextDecoder("utf-8").decode(bytes) : undefined;
+}
+
+/** The path as listed in the failure message, or undefined when the change is an accepted fixture addition. */
+async function describeTampering(
+  deps: PretestsCheckDeps,
+  args: ValidatedPretestsArgs,
+  change: { readonly path: string; readonly expected: string; readonly actual: string | undefined },
+): Promise<{ readonly ok: true; readonly tampered: string | undefined } | PretestsFailureResult> {
+  const before = REGULAR_FILE_ENTRY_PATTERN.exec(change.expected)?.groups;
+  const after = REGULAR_FILE_ENTRY_PATTERN.exec(change.actual ?? "")?.groups;
+  const isShared = !TEST_FILE_PATTERN.test(change.path) && SHARED_FIXTURE_PATTERN.test(change.path);
+  if (!isShared || before?.["sha"] === undefined || after?.["sha"] === undefined || before["mode"] !== after["mode"]) {
+    return { ok: true, tampered: change.path };
+  }
+  const oldBlob = await execGitOnMachine(deps, args.machine, args.repoPath, ["cat-file", "blob", before["sha"]]);
+  if (!oldBlob.ok) return oldBlob;
+  const newBlob = await execGitOnMachine(deps, args.machine, args.repoPath, ["cat-file", "blob", after["sha"]]);
+  if (!newBlob.ok) return newBlob;
+  const oldText = decodeStrictUtf8(oldBlob.bytes);
+  const newText = decodeStrictUtf8(newBlob.bytes);
+  if (oldText === undefined || newText === undefined) return { ok: true, tampered: `${change.path} (shared fixture is not valid UTF-8 text)` };
+  const compat = checkFixtureCompat({ path: change.path, before: oldText, after: newText });
+  return { ok: true, tampered: compat.ok ? undefined : `${change.path} (incompatible shared fixture change: ${compat.reason})` };
+}
+
 /**
- * Verifies on `input.machine` via `git` that every file added or modified in
- * `input.pretestsCommit` retains the exact same mode, object type, and SHA at `input.headCommit`.
+ * Verifies on `input.machine` via `git` that every file added or modified in `input.pretestsCommit`
+ * retains the exact same mode, object type, and SHA at `input.headCommit`. Shared test fixtures may
+ * differ in content, but only by backward-compatible additions.
  */
 export async function checkPretestsUnchanged(
   deps: PretestsCheckDeps,
@@ -253,8 +289,12 @@ export async function checkPretestsUnchanged(
   if (!headEntriesRes.ok) return headEntriesRes;
 
   const tampered: string[] = [];
-  for (const [filePath, expectedEntry] of parsedProtected.entries) {
-    if (headEntriesRes.entries.get(filePath) !== expectedEntry) tampered.push(filePath);
+  for (const [path, expected] of parsedProtected.entries) {
+    const actual = headEntriesRes.entries.get(path);
+    if (actual === expected) continue;
+    const verdict = await describeTampering(deps, args, { path, expected, actual });
+    if (!verdict.ok) return verdict;
+    if (verdict.tampered !== undefined) tampered.push(verdict.tampered);
   }
   return tampered.length > 0
     ? fail("pretests_modified", `failed: pre-written test file(s) modified, deleted, or renamed: ${tampered.join(", ")}`)

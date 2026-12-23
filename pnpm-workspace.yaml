@@ -3,6 +3,7 @@ packages:
   - "packages/*"
 
 catalog:
+  "@babel/parser": "7.29.15"
   "@base-ui/react": "1.9.0"
   "@eslint-react/eslint-plugin": "5.30.6"
   "@eslint/js": "10.0.1"
