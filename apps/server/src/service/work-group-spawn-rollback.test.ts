@@ -1,11 +1,15 @@
 // 起人失败以后撤干净的单测（不起后台；整条路的验收在 testing/work-groups-spawn-delivery.test.ts）：
 // 这次新建的分支也要撤，不然照报错提示重试会撞上「分支已存在」；撤不掉的要说出来，名册里的记录留给后面的清扫。
-import { ORCA_SLOTS_DOC_NAME, OrcaSlotsDocSchema, WorkGroupRosterDocSchema, workGroupRosterDocName } from "@orca-board/contract";
+import {
+  AgentIdSchema, ORCA_SLOTS_DOC_NAME, OrcaSlotsDocSchema, WorkGroupRoleIdentitySchema, WorkGroupRosterDocSchema, workGroupRosterDocName,
+} from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { RemoteExecParams } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
+import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
+import { createAuthService } from "./auth-service.ts";
 import { createAccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { emptyRollbackState, rollbackFailedSpawn } from "./work-group-spawn-rollback.ts";
@@ -43,6 +47,11 @@ const STAGED = {
   dirPath: "/tmp/orca-role.x", credentialFilePath: "/tmp/orca-role.x/token.json", orcaScriptPath: "/tmp/orca-role.x/orca",
   settingsFilePath: "/tmp/orca-role.x/settings.json", devicePath: "/usr/bin", command: ["agy"], providerEnv: {},
 };
+const AGENT_ID = AgentIdSchema.parse("m1:t9");
+const IDENTITY = WorkGroupRoleIdentitySchema.parse({
+  kind: "role", role: "worker", machineCode: "m1", projectId: BEFORE.projectId,
+  workGroupId: `m1:${BEFORE.groupId}`, issueNumber: 1254, roleInstanceId: "rol:0123456789ab",
+});
 const REMOVE_ROLE_DIR = `rm -rf -- ${STAGED.dirPath}`;
 
 /** 起到一半（已建工作目录、已占名额和账号）时撤掉。 */
@@ -72,15 +81,22 @@ async function rollback(worktree: typeof REMOTE_BRANCH & { readonly baseRef?: st
   const logger = createNoopLogger();
   const accountRuntime = createAccountSelectionRuntime({ logger, now: () => 0 });
   accountRuntime.registry.reserve("account", "m1").bind("t9");
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
+  const token = authService.generateSecretToken();
+  authService.registerPreparedCredential({ token, identity: IDENTITY, origin: "restricted_role", boundAgentId: AGENT_ID, isWorkerRole: true });
   const herdrDispatch = stuck
     ? { ...core.dispatch, killTerminal: () => Promise.reject(new Error("link down")) }
     : core.dispatch;
   const leftovers = await rollbackFailedSpawn({
-    deps: { herdrClient, herdrDispatch, logger, accountRuntime, cleanupTracker: new WorkGroupCleanupTracker({ herdrClient, logger }) },
+    deps: { herdrClient, herdrDispatch, logger, authService, accountRuntime, cleanupTracker: new WorkGroupCleanupTracker({ herdrClient, logger }) },
     validated: { target: { isLocal: true, machineCode: "m1", hcMachineName: "m1", hcMachineId: null } },
     rosterBefore: BEFORE,
     worktree,
-    state: { ...emptyRollbackState(true), staged: STAGED, terminalAddress: "t9", terminalId: "m1:t9", accountBound: true, rosterTouched: slotHolder !== PENDING },
+    state: {
+      ...emptyRollbackState(true), staged: STAGED, terminalAddress: "t9", terminalId: "m1:t9", agentId: AGENT_ID,
+      credentialRegistered: true, accountBound: true, rosterTouched: slotHolder !== PENDING,
+    },
     slotSpecs: [{ scope: SCOPE }],
     pendingHolder: PENDING,
     machineCtx: { byCode: new Map(), byName: new Map() },
@@ -90,6 +106,7 @@ async function rollback(worktree: typeof REMOTE_BRANCH & { readonly baseRef?: st
     roster: WorkGroupRosterDocSchema.parse(core.readDoc(docName).value),
     holders: OrcaSlotsDocSchema.parse(core.readDoc(ORCA_SLOTS_DOC_NAME).value).scopes.flatMap((scope) => scope.holders.map((item) => item.holder)),
     accounts: accountRuntime.registry.size(),
+    credential: authService.authenticateBearerHeader(`Bearer ${token}`),
   };
 }
 
@@ -132,8 +149,9 @@ it("工作目录删不掉：报出来，名册里留着它的登记，人照样�
   expect(roster.worktrees).toMatchObject([{ worktreePath: "/srv/trees/wk" }]);
 });
 
-it("终端没停掉：名额、账号占用、工作目录、分支和名册登记都留着，角色目录照撤，报错逐样列出", async () => {
-  const { leftovers, argvs, roster, holders, accounts } = await rollback(NEW_BRANCH, { stuck: true });
+it("终端没停掉：名额、账号占用、工作目录、分支和名册登记都留着，凭证和角色目录照撤，报错逐样列出", async () => {
+  const { leftovers, argvs, roster, holders, accounts, credential } = await rollback(NEW_BRANCH, { stuck: true });
+  expect(credential, "凭证已吊销").toBeNull();
   expect(argvs, "只撤角色目录").toEqual([REMOVE_ROLE_DIR]);
   expect(roster.members.map((member) => member.address)).toEqual(["t2", "t9"]);
   expect(roster.worktrees).toMatchObject([{ worktreePath: "/srv/trees/wk" }]);
