@@ -26,10 +26,11 @@ function guardPath(raw: string | undefined, ctx: RealProgramGuardContext): strin
   if (real < 0) return raw;
   const before = dirs.slice(0, real);
   if (before.includes(notFoundDir)) return raw;
-  const standIn = before.includes(quietDir)
-    ? notFoundDir
-    : ctx.touchDirFor(join(dirs[real] ?? "", DEFAULT_TAILSCALE_BIN));
-  return dirs.toSpliced(real, 0, standIn).join(delimiter);
+  // 记违规的替身在运行目录里，会先没；后面垫上常驻的，没了以后也只当没装。
+  const standIns = before.includes(quietDir)
+    ? [notFoundDir]
+    : [ctx.touchDirFor(join(dirs[real] ?? "", DEFAULT_TAILSCALE_BIN)), quietDir, notFoundDir];
+  return dirs.toSpliced(real, 0, ...standIns).join(delimiter);
 }
 
 /** 起子进程用的环境。不用改时原样返回同一个对象。 */
@@ -51,11 +52,10 @@ export function guardChildEnv(env: EnvMap, ctx: RealProgramGuardContext): EnvMap
 /** 测试进程自己的环境：替身排在第一个真的之前，没有真的就排最后。重复调用不会重复插。 */
 export function applyGuardToProcessEnv(env: Record<string, string | undefined>, ctx: Omit<RealProgramGuardContext, "touchDirFor">): void {
   const { quietDir, notFoundDir, missingAppBin } = ctx.standIns;
-  const dirs = splitPath(env["PATH"]);
-  if (!dirs.includes(quietDir)) {
-    const real = dirs.findIndex((dir) => dirHoldsRealProgram(dir, ctx.list));
-    env["PATH"] = dirs.toSpliced(real < 0 ? dirs.length : real, 0, quietDir, notFoundDir).join(delimiter);
-  }
+  // 先拿掉再插：嵌套的 vitest 会从外层继承到同一份替身，位置却在自己那几个真的后面。
+  const dirs = splitPath(env["PATH"]).filter((dir) => dir !== quietDir && dir !== notFoundDir);
+  const real = dirs.findIndex((dir) => dirHoldsRealProgram(dir, ctx.list));
+  env["PATH"] = dirs.toSpliced(real < 0 ? dirs.length : real, 0, quietDir, notFoundDir).join(delimiter);
   const explicit = env[ORCA_TAILSCALE_BIN_ENV]?.trim() ?? "";
   if (isAbsolute(explicit) && isRealProgram(explicit, ctx.list)) Reflect.deleteProperty(env, ORCA_TAILSCALE_BIN_ENV);
   env[ORCA_TAILSCALE_APP_BIN_ENV] = missingAppBin;
