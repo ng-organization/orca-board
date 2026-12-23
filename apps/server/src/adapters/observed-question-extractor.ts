@@ -9,7 +9,7 @@ import {
 } from "@orca-board/contract";
 import { z } from "zod";
 
-const ASK_TOOL_NAMES: ReadonlySet<string> = new Set([
+export const ASK_TOOL_NAMES: ReadonlySet<string> = new Set([
   "AskUserQuestion",
   "ask_question",
 ]);

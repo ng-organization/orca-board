@@ -10,6 +10,7 @@ import {
   OBSERVED_FREE_TEXT_NOT_ALLOWED_ERROR,
   OBSERVED_SCREEN_MISMATCH_ERROR,
   QUESTION_ALREADY_RESOLVED_ERROR,
+  QUESTION_CHANGED_ERROR,
   QUESTION_NOT_ANSWERABLE_ON_BOARD_ERROR,
   QUESTION_NOT_FOUND_ERROR,
 } from "./question-errors.ts";
@@ -115,7 +116,7 @@ export const answerQuestionProcedure = defineProcedure({
   path: "/questions/{questionId}/answer",
   summary: "Submit an owner answer for one pending question from a paired board device",
   description:
-    "Answers a single pending question by id (never batch approve-all). Strictly requires an owner credential issued to a paired board device (rejects owner CLI disk credentials with 403 BOARD_DEVICE_CREDENTIAL_REQUIRED so local AI processes cannot self-approve). Rejects login or unanswerable fallback items with 409 QUESTION_NOT_ANSWERABLE_ON_BOARD. For answerable observed questions, rejects free text with 400 OBSERVED_FREE_TEXT_NOT_ALLOWED, verifies the live terminal screen before sending allowlisted navigation/selection keys (409 OBSERVED_SCREEN_MISMATCH with 0 key presses on mismatch), and re-reads the screen to confirm the prompt passed. For worker roles, forces updatedPermissions[].destination='session'.",
+    "Answers a single pending question by id (never batch approve-all). Strictly requires an owner credential issued to a paired board device (rejects owner CLI disk credentials with 403 BOARD_DEVICE_CREDENTIAL_REQUIRED so local AI processes cannot self-approve). Rejects login or unanswerable fallback items with 409 QUESTION_NOT_ANSWERABLE_ON_BOARD. For answerable observed questions, rejects free text with 400 OBSERVED_FREE_TEXT_NOT_ALLOWED, reads the conversation again and rejects the answer with 409 QUESTION_CHANGED and 0 key presses when the AI now waits on another question than the one the id names, verifies the live terminal screen before sending allowlisted navigation/selection keys (409 OBSERVED_SCREEN_MISMATCH with 0 key presses on mismatch), and re-reads the screen to confirm the prompt passed. For worker roles, forces updatedPermissions[].destination='session'.",
   tags: ["questions"],
   access: OWNER_ONLY_ACCESS,
   cli: { exposeToAiCli: false },
@@ -124,6 +125,7 @@ export const answerQuestionProcedure = defineProcedure({
     ...BOARD_DEVICE_CREDENTIAL_REQUIRED_ERROR,
     ...QUESTION_NOT_FOUND_ERROR,
     ...QUESTION_ALREADY_RESOLVED_ERROR,
+    ...QUESTION_CHANGED_ERROR,
     ...QUESTION_NOT_ANSWERABLE_ON_BOARD_ERROR,
     ...INVALID_QUESTION_ANSWER_ERROR,
     ...OBSERVED_SCREEN_MISMATCH_ERROR,

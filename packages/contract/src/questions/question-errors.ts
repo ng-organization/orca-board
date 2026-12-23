@@ -5,6 +5,7 @@ import { QuestionIdSchema } from "./question-identifiers.ts";
 export const SEGMENT5_ERROR_CODES = [
   "QUESTION_NOT_FOUND",
   "QUESTION_ALREADY_RESOLVED",
+  "QUESTION_CHANGED",
   "QUESTION_NOT_ANSWERABLE_ON_BOARD",
   "BOARD_DEVICE_CREDENTIAL_REQUIRED",
   "INVALID_QUESTION_ANSWER",
@@ -28,6 +29,7 @@ export type Segment5AiHintCode = (typeof SEGMENT5_AI_HINT_CODES)[number];
 export const SEGMENT5_ERROR_MESSAGE_I18N_KEYS = {
   QUESTION_NOT_FOUND: "errors.message.question_not_found",
   QUESTION_ALREADY_RESOLVED: "errors.message.question_already_resolved",
+  QUESTION_CHANGED: "errors.message.question_changed",
   QUESTION_NOT_ANSWERABLE_ON_BOARD:
     "errors.message.question_not_answerable_on_board",
   BOARD_DEVICE_CREDENTIAL_REQUIRED:
@@ -56,6 +58,7 @@ export const SEGMENT5_AI_HINT_I18N_KEYS = {
 export const SEGMENT5_ERROR_EXIT_CATEGORIES = {
   QUESTION_NOT_FOUND: "error",
   QUESTION_ALREADY_RESOLVED: "error",
+  QUESTION_CHANGED: "error",
   QUESTION_NOT_ANSWERABLE_ON_BOARD: "error",
   BOARD_DEVICE_CREDENTIAL_REQUIRED: "auth",
   INVALID_QUESTION_ANSWER: "usage",
@@ -94,6 +97,21 @@ export const QUESTION_ALREADY_RESOLVED_ERROR = {
     status: 409,
     message: "QUESTION_ALREADY_RESOLVED",
     data: QuestionAlreadyResolvedErrorDataSchema,
+  },
+} as const satisfies ErrorMap;
+
+export const QuestionChangedErrorDataSchema = z.strictObject({
+  params: z.strictObject({ questionId: QuestionIdSchema }),
+  retryable: z.literal(false),
+  aiHint: z.literal("refresh_questions"),
+});
+
+/** The AI waits on another question than the one the answer was given to; no key was pressed. */
+export const QUESTION_CHANGED_ERROR = {
+  QUESTION_CHANGED: {
+    status: 409,
+    message: "QUESTION_CHANGED",
+    data: QuestionChangedErrorDataSchema,
   },
 } as const satisfies ErrorMap;
 

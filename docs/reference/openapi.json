@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-0130b822b63e33b4",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-0130b822b63e33b4. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-540cb5672f743524",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-540cb5672f743524. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -25678,7 +25678,7 @@
       "post": {
         "operationId": "questions.answer",
         "summary": "Submit an owner answer for one pending question from a paired board device",
-        "description": "Answers a single pending question by id (never batch approve-all). Strictly requires an owner credential issued to a paired board device (rejects owner CLI disk credentials with 403 BOARD_DEVICE_CREDENTIAL_REQUIRED so local AI processes cannot self-approve). Rejects login or unanswerable fallback items with 409 QUESTION_NOT_ANSWERABLE_ON_BOARD. For answerable observed questions, rejects free text with 400 OBSERVED_FREE_TEXT_NOT_ALLOWED, verifies the live terminal screen before sending allowlisted navigation/selection keys (409 OBSERVED_SCREEN_MISMATCH with 0 key presses on mismatch), and re-reads the screen to confirm the prompt passed. For worker roles, forces updatedPermissions[].destination='session'.",
+        "description": "Answers a single pending question by id (never batch approve-all). Strictly requires an owner credential issued to a paired board device (rejects owner CLI disk credentials with 403 BOARD_DEVICE_CREDENTIAL_REQUIRED so local AI processes cannot self-approve). Rejects login or unanswerable fallback items with 409 QUESTION_NOT_ANSWERABLE_ON_BOARD. For answerable observed questions, rejects free text with 400 OBSERVED_FREE_TEXT_NOT_ALLOWED, reads the conversation again and rejects the answer with 409 QUESTION_CHANGED and 0 key presses when the AI now waits on another question than the one the id names, verifies the live terminal screen before sending allowlisted navigation/selection keys (409 OBSERVED_SCREEN_MISMATCH with 0 key presses on mismatch), and re-reads the screen to confirm the prompt passed. For worker roles, forces updatedPermissions[].destination='session'.",
         "tags": [
           "questions"
         ],
@@ -26229,6 +26229,63 @@
                               "required": [
                                 "questionId",
                                 "status"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "retryable": {
+                              "const": false
+                            },
+                            "aiHint": {
+                              "const": "refresh_questions"
+                            }
+                          },
+                          "required": [
+                            "params",
+                            "retryable",
+                            "aiHint"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "defined",
+                        "code",
+                        "status",
+                        "message",
+                        "data"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defined": {
+                          "const": true
+                        },
+                        "code": {
+                          "const": "QUESTION_CHANGED"
+                        },
+                        "status": {
+                          "const": 409
+                        },
+                        "message": {
+                          "type": "string",
+                          "default": "QUESTION_CHANGED"
+                        },
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "params": {
+                              "type": "object",
+                              "properties": {
+                                "questionId": {
+                                  "type": "string",
+                                  "minLength": 10,
+                                  "maxLength": 66,
+                                  "pattern": "^q:[A-Za-z0-9][A-Za-z0-9_-]{7,63}$"
+                                }
+                              },
+                              "required": [
+                                "questionId"
                               ],
                               "additionalProperties": false
                             },

@@ -50,6 +50,8 @@ export function throwQuestionServiceError(err: QuestionServiceError): never {
       throw buildOrpcError("QUESTION_NOT_FOUND", 404, { questionId: err.questionId }, false, "reregister_question");
     case "QUESTION_ALREADY_RESOLVED":
       throw buildOrpcError("QUESTION_ALREADY_RESOLVED", 409, { questionId: err.questionId, status: err.status }, false, "refresh_questions");
+    case "QUESTION_CHANGED":
+      throw buildOrpcError("QUESTION_CHANGED", 409, { questionId: err.questionId }, false, "refresh_questions");
     case "BOARD_DEVICE_CREDENTIAL_REQUIRED":
       throw buildOrpcError("BOARD_DEVICE_CREDENTIAL_REQUIRED", 403, { procedure: err.procedure }, false, "use_paired_board_device");
     case "INVALID_QUESTION_ANSWER":

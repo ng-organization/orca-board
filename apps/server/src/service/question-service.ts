@@ -68,7 +68,7 @@ class QuestionServiceImpl implements QuestionService {
     this.resolvedRetentionMs = options.resolvedRetentionMs ?? DEFAULT_RESOLVED_RETENTION_MS;
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
       if (ev.kind === "removed" || ev.kind === "terminal_finished" || (ev.kind === "updated" && ev.status === "error")) {
-        this.observedTracker.clearAgentAnswered(ev.agentId);
+        this.observedTracker.forgetAgent(ev.agentId);
         this.cancelHookQuestionsForAgent(ev.agentId, "agent_removed");
         return;
       }
@@ -236,7 +236,8 @@ class QuestionServiceImpl implements QuestionService {
   }
 
   private async collectCurrentObserved(nowIso: string): Promise<readonly PendingQuestion[]> {
-    return this.observedTracker.applyCollected(await this.readObserved(nowIso));
+    const turn = this.observedTracker.startReading();
+    return this.observedTracker.applyCollected(await this.readObserved(nowIso), turn);
   }
 
   findPendingQuestionIdForAgent(agentId: AgentId): QuestionId | null {
@@ -278,6 +279,8 @@ class QuestionServiceImpl implements QuestionService {
         herdrDispatch: this.options.herdrDispatch, logger: this.options.logger, now: this.now,
         countPendingInMemory: () => this.countPendingInMemory(),
         ensureCollectedOnce: async () => { await this.collectCurrentObserved(this.now().toISOString()); },
+        rereadAgent: (agentId) => this.readObserved(this.now().toISOString(), agentId),
+        ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
       });
     }
     const record = this.records.get(input.questionId);

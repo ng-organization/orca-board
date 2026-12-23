@@ -192,6 +192,7 @@ const EXPECTED_MESSAGE_KEYS: Readonly<Record<BoardApiErrorCode, string>> = {
   MACHINE_BUSY_TIMEOUT: "errors.message.backend_unavailable",
   QUESTION_NOT_FOUND: "errors.message.agent_not_found",
   QUESTION_ALREADY_RESOLVED: "errors.message.forbidden",
+  QUESTION_CHANGED: "errors.message.forbidden",
   QUESTION_NOT_ANSWERABLE_ON_BOARD: "errors.message.forbidden",
   BOARD_DEVICE_CREDENTIAL_REQUIRED: "errors.message.forbidden",
   INVALID_QUESTION_ANSWER: "errors.message.invalid_input",

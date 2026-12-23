@@ -4,6 +4,7 @@ import {
   type ApprovalAnswerPayload,
   type AskUserAnswerEntry,
   type AskUserAnswerPayload,
+  type AskUserQuestionItem,
   type ObservedFreeTextReason,
   type ObservedScreenMismatchReason,
   type PendingQuestion,
@@ -18,6 +19,7 @@ import { validateAndBuildQuestionAnswer } from "./question-helpers.ts";
 import {
   isScreenCardStillShown,
   planScreenCardKeys,
+  showsSameDescriptions,
   type ScreenAskCardSource,
 } from "./questions/ask-card-answer.ts";
 import {
@@ -25,6 +27,7 @@ import {
   isSameAskItemStillOnScreen,
   planApprovalKeysForScreen,
   planAskUserKeysForScreen,
+  type ScreenKeyPlanResult,
 } from "./question-observed-screen.ts";
 
 const POST_KEYS_RETRY_DELAYS_MS: readonly number[] = [50, 100, 150, 200];
@@ -44,6 +47,7 @@ interface AnswerObservedQuestionParams {
   readonly answeredAt: string;
   /** Set when the card was read from the terminal screen, not from the conversation. */
   readonly screenCard?: ScreenAskCardSource;
+  readonly homeDir?: string;
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
@@ -111,39 +115,61 @@ async function confirmPromptClearedAfterKeys(params: {
   return "screen_unchanged_after_keys";
 }
 
-async function verifyAndPressApproval(params: {
-  readonly question: PendingQuestion;
-  readonly payload: ApprovalAnswerPayload;
+interface PressContext {
   readonly boardService: BoardService;
   readonly sendKeys: NonNullable<HerdrDispatchPort["sendTerminalKeys"]>;
   readonly terminalId: TerminalId;
   readonly hcAddress: string;
+  /** False once the board heard that the AI stopped anew, or went on, while this answer was being checked. */
+  readonly isSameStop: () => boolean;
   readonly sleep: (ms: number) => Promise<void>;
+}
+
+/** Presses the planned keys, unless the plan failed or the AI stopped anew, and waits until the prompt is gone. */
+async function pressPlannedKeys(
+  press: PressContext,
+  plan: ScreenKeyPlanResult,
+  isStillSamePrompt: (screenText: string) => boolean,
+): Promise<ObservedScreenMismatchReason | null> {
+  if (!plan.ok) return plan.reason;
+  if (!press.isSameStop()) return "prompt_not_on_screen";
+  if (!(await sendKeysSafely(press.sendKeys, press.hcAddress, plan.keys))) return "post_key_send_failed";
+  return confirmPromptClearedAfterKeys({
+    boardService: press.boardService,
+    terminalId: press.terminalId,
+    isStillSamePrompt,
+    sleep: press.sleep,
+  });
+}
+
+async function verifyAndPressApproval(params: PressContext & {
+  readonly question: PendingQuestion;
+  readonly payload: ApprovalAnswerPayload;
 }): Promise<ObservedScreenMismatchReason | null> {
   const detail = params.question.approval;
   if (detail === undefined) return "prompt_not_on_screen";
   const beforeScreen = await readScreenText(params.boardService, params.terminalId);
   if (beforeScreen === null) return "screen_read_failed";
   const plan = planApprovalKeysForScreen(beforeScreen, detail, params.payload);
-  if (!plan.ok) return plan.reason;
-  if (!(await sendKeysSafely(params.sendKeys, params.hcAddress, plan.keys))) return "post_key_send_failed";
-  return confirmPromptClearedAfterKeys({
-    boardService: params.boardService,
-    terminalId: params.terminalId,
-    isStillSamePrompt: (after) => isSameApprovalStillOnScreen(after, detail),
-    sleep: params.sleep,
-  });
+  return pressPlannedKeys(params, plan, (after) => isSameApprovalStillOnScreen(after, detail));
 }
 
-async function verifyAndPressAskBatch(params: {
+function planRecordCardKeys(
+  rawScreen: string,
+  item: AskUserQuestionItem,
+  entry: AskUserAnswerEntry,
+  homeDir: string | undefined,
+): ScreenKeyPlanResult {
+  const plan = planAskUserKeysForScreen(rawScreen, item, entry);
+  if (!plan.ok) return plan;
+  return showsSameDescriptions(rawScreen, item, homeDir) ? plan : { ok: false, reason: "question_mismatch" };
+}
+
+async function verifyAndPressAskBatch(params: PressContext & {
   readonly question: PendingQuestion;
   readonly payload: AskUserAnswerPayload;
   readonly screenCard: ScreenAskCardSource | undefined;
-  readonly boardService: BoardService;
-  readonly sendKeys: NonNullable<HerdrDispatchPort["sendTerminalKeys"]>;
-  readonly terminalId: TerminalId;
-  readonly hcAddress: string;
-  readonly sleep: (ms: number) => Promise<void>;
+  readonly homeDir: string | undefined;
 }): Promise<ObservedScreenMismatchReason | null> {
   const detail = params.question.askUser;
   const { screenCard } = params;
@@ -157,27 +183,20 @@ async function verifyAndPressAskBatch(params: {
     const beforeScreen = await readScreenText(params.boardService, params.terminalId);
     if (beforeScreen === null) return "screen_read_failed";
     const plan = screenCard === undefined
-      ? planAskUserKeysForScreen(beforeScreen, item, entry)
+      ? planRecordCardKeys(beforeScreen, item, entry, params.homeDir)
       : planScreenCardKeys(beforeScreen, item, entry, screenCard);
-    if (!plan.ok) return plan.reason;
-    if (!(await sendKeysSafely(params.sendKeys, params.hcAddress, plan.keys))) return "post_key_send_failed";
-    const postErr = await confirmPromptClearedAfterKeys({
-      boardService: params.boardService,
-      terminalId: params.terminalId,
-      isStillSamePrompt: (after) => screenCard === undefined
-        ? isSameAskItemStillOnScreen(after, item)
-        : isScreenCardStillShown(after, item),
-      sleep: params.sleep,
-    });
-    if (postErr !== null) return postErr;
+    const mismatch = await pressPlannedKeys(params, plan, (after) => screenCard === undefined
+      ? isSameAskItemStillOnScreen(after, item)
+      : isScreenCardStillShown(after, item));
+    if (mismatch !== null) return mismatch;
   }
   return null;
 }
 
 /**
- * False once the board knows the AI stopped to ask again after this card was read: the same words on the screen are then
- * another card. The waiting time comes from the board's memory, not from a fresh look at the terminal, so an identical
- * new card the board has not been told about yet is not caught here.
+ * For a card read from the screen: false once the board knows the AI stopped to ask again after it was read, since the
+ * same words on the screen are then another card. The waiting time comes from the board's memory, so an identical new
+ * card the board has not been told about yet is not caught here.
  */
 function isStillWaitingOnSameCard(summary: AgentSummary, question: PendingQuestion): boolean {
   return summary.status === "waiting" && summary.waitingKind === "answer" && summary.statusSince === question.askedAt;
@@ -220,15 +239,15 @@ export async function executeObservedQuestionAnswer(
   }
   const sendKeys = herdrDispatch.sendTerminalKeys.bind(herdrDispatch);
   const sleep = params.sleep ?? defaultSleep;
+  const { agentId } = question;
+  const { statusSince, terminalId } = runtime.summary;
+  const press: PressContext = {
+    boardService, sendKeys, sleep, terminalId, hcAddress: runtime.hcAddress,
+    isSameStop: () => boardService.getAgentRuntime(agentId)?.summary.statusSince === statusSince,
+  };
   const mismatch = payload.kind === "approval"
-    ? await verifyAndPressApproval({
-        question, payload, boardService, sendKeys,
-        terminalId: runtime.summary.terminalId, hcAddress: runtime.hcAddress, sleep,
-      })
-    : await verifyAndPressAskBatch({
-        question, payload, boardService, sendKeys, screenCard: params.screenCard,
-        terminalId: runtime.summary.terminalId, hcAddress: runtime.hcAddress, sleep,
-      });
+    ? await verifyAndPressApproval({ ...press, question, payload })
+    : await verifyAndPressAskBatch({ ...press, question, payload, screenCard: params.screenCard, homeDir: params.homeDir });
   if (mismatch !== null) return mismatchError(question.id, mismatch);
   return { ok: true, output: { questionId: question.id, serverTime: answeredAt, answer: built.resolved } };
 }
