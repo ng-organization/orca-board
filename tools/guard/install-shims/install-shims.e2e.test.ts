@@ -125,6 +125,8 @@ it("不传目录参数时装到账号级默认位置，启动文件写死新快�
   // 同机别的账号能改写启动文件或快照，就绕过了全部检查
   const modeOf = (path: string): string => (statSync(path).mode & 0o7777).toString(8);
   expect([gitShim, ghShim, newRoot, join(newRoot, "releases")].map(modeOf)).toEqual(["755", "755", "755", "755"]);
+  // 这两个目录的权限跟着安装时的 umask 走，只要求别的账号不能往里换文件
+  for (const dir of [dirname(gitShim), join(newRoot, "runtime")]) expect(statSync(dir).mode & 0o002, dir).toBe(0);
   const snapshot = [releaseDir, ...(await readdir(releaseDir, { recursive: true })).map((rel) => join(releaseDir, rel))];
   expect(snapshot).toContain(join(releaseDir, "check-git-push.mjs"));
   for (const path of snapshot) expect(["444", "555"], path).toContain(modeOf(path));

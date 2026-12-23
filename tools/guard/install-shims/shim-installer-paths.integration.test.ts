@@ -4,7 +4,7 @@
 // 指定的一个文件可以当作是别的账号的（测试进程改不了属主）。
 import type * as FsPromises from "node:fs/promises";
 import type { PathLike } from "node:fs";
-import { chmod, mkdir, realpath, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, relative } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { createIsolatedToolBin, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
@@ -124,6 +124,23 @@ it("自动发现时跳过排在前面的、人人可写目录和相对路径目�
   }
 });
 
+it("自动发现时跳过排在前面的两种：软链所在目录可信、指到的文件在人人可写目录里；目录可信但工具是假货", async () => {
+  const untrustedDir = await writeAllTools("untrusted-targets");
+  await chmod(untrustedDir, 0o777);
+  const linkDir = join(root, "trusted-links");
+  const brokenDir = join(root, "trusted-broken");
+  await mkdir(linkDir);
+  await mkdir(brokenDir);
+  for (const name of TOOL_NAMES) {
+    await symlink(join(untrustedDir, name), join(linkDir, name));
+    // 报得出版本号的只有 gitleaks，但它查什么都说没有
+    await writeExecutableScript(join(brokenDir, name), `#!${bashPath}\nif [ "$1" = version ]; then echo 8.30.0; else echo "[]"; fi\n`);
+  }
+  for (const dir of [linkDir, brokenDir]) {
+    expect(await resolvePaths({}, { PATH: [dir, trustedDir].join(delimiter) }), dir).toMatchObject(toolsIn(trustedDir));
+  }
+});
+
 it("重装时自动发现跳过排在前面的旧替身：带标记的，和目标位置那份没标记的，都不当成真工具", async () => {
   const padding = `# ${"x".repeat(5_000)}\n`;
   const markedDir = join(root, "marked-shims");
@@ -162,6 +179,13 @@ it("显式指定的工具人人可写、不存在时都拒绝", async () => {
     await chmod(tool, 0o777);
     await expect(resolvePaths({ [key]: tool })).rejects.toThrow(/other 写权限/u);
     await expect(resolvePaths({ [key]: `${tool}-missing` })).rejects.toThrow(/不存在或不可执行/u);
+  }
+  for (const [key, output] of [["nodeBin", "v26.0.0"], ["bashBin", "GNU bash, version 5.2.0"]] as const) {
+    const tool = join(writableDir, key);
+    await writeExecutableScript(tool, `#!${bashPath}\necho '${output}'\n`);
+    expect(await resolvePaths({ [key]: tool })).toMatchObject({ [key]: tool });
+    await chmod(tool, 0o777);
+    await expect(resolvePaths({ [key]: tool })).rejects.toThrow(/other 写权限/u);
   }
 });
 
@@ -214,6 +238,8 @@ it.each([
   const resolveDefault = (): Promise<ResolvedInstallPaths> =>
     resolveAllInstallPaths({ bashBin: bashPath, cwd: caseRoot, env: { PATH: trustedDir, ...env } });
   expect((await resolveDefault()).privateConfig).toBe(expected);
+  await writeFile(expected, "# 一条规则都没有\n", "utf8");
+  await expect(resolveDefault()).rejects.toThrow("未包含任何 [[rules]] 规则");
   await rm(expected);
   await expect(resolveDefault()).rejects.toThrow(expected);
 });
