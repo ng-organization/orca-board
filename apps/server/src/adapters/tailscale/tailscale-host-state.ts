@@ -55,8 +55,8 @@ export interface ProbeRoundContext {
 }
 
 interface ProbeRoundResult {
-  /** 这一轮认出了机器名。 */
-  readonly recognized: boolean;
+  /** 认出了机器名，`serve status` 也答上来了。只有 macOS 看这个。 */
+  readonly succeeded: boolean;
   /** Linux 隔多久再查；macOS 有自己的规矩，不看这个。 */
   readonly nextDelayMs: number;
 }
@@ -164,9 +164,9 @@ function applyRunningHostStatus(
 
 async function runSingleProbe(context: ProbeRoundContext, signal: AbortSignal): Promise<ProbeRoundResult> {
   const { state, runProbe, policy, logger } = context;
-  const cancelled: ProbeRoundResult = { recognized: false, nextDelayMs: policy.refreshMs };
+  const cancelled: ProbeRoundResult = { succeeded: false, nextDelayMs: policy.refreshMs };
   const fail = (failure: FailureReport): ProbeRoundResult => ({
-    recognized: false,
+    succeeded: false,
     nextDelayMs: recordProbeFailure(state, failure, policy, logger),
   });
   const outcome = await runProbe({ args: STATUS_JSON_ARGS, signal });
@@ -178,7 +178,7 @@ async function runSingleProbe(context: ProbeRoundContext, signal: AbortSignal): 
   const serveResult = await probeServeStatus(runProbe, signal, parsed.dnsName);
   if (isProbeCancelled(state, signal)) return cancelled;
   state.currentServeStatus = serveResult.ok ? serveResult.serveStatus : null;
-  return { recognized: true, nextDelayMs: policy.refreshMs };
+  return { succeeded: serveResult.ok, nextDelayMs: policy.refreshMs };
 }
 
 export async function runProbeRound(context: ProbeRoundContext): Promise<ProbeRoundResult> {
@@ -191,7 +191,7 @@ export async function runProbeRound(context: ProbeRoundContext): Promise<ProbeRo
     const nextDelayMs = isProbeCancelled(state, ac.signal)
       ? policy.refreshMs
       : recordProbeFailure(state, buildExecErrorReport(formatProbeErrorDetail(err), state.currentDnsName), policy, logger);
-    return { recognized: false, nextDelayMs };
+    return { succeeded: false, nextDelayMs };
   } finally {
     if (state.inFlightAbort === ac) state.inFlightAbort = null;
   }

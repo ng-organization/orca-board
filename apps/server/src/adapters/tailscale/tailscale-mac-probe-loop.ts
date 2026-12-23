@@ -1,29 +1,55 @@
 import type { TailscaleHostStatus } from "@orca-board/contract";
-import { extractErrorCode } from "./tailscale-host-cache.ts";
 import {
   READY_HOST_STATUS, readPairingBoardUrl, runProbeRound, type ProbeLoop, type ProbeRoundContext,
 } from "./tailscale-host-state.ts";
-import { createMacProbeSchedule } from "./tailscale-mac-probe-schedule.ts";
-import { readTailscaleAddressKey, type NetworkInterfacesReader } from "./tailscale-network-addresses.ts";
+import { createMacProbeSchedule, type MacProbeSchedule } from "./tailscale-mac-probe-schedule.ts";
+import { readTailscaleAddresses, type NetworkInterfacesReader } from "./tailscale-network-addresses.ts";
 
 interface MacProbeLoopOptions {
   readonly readNetworkInterfaces: NetworkInterfacesReader;
   readonly isInstalled: () => boolean;
 }
 
-/** 读网卡失败当成没变化；一直失败只记一次日志。 */
-function createAddressKeyReader(readNetworkInterfaces: NetworkInterfacesReader, logger: ProbeRoundContext["logger"]): () => string {
-  let lastKey = "";
+/** 看网卡最多隔这么久（`refreshSeconds` 更短就用更短的）：隔得久了，中间断了又连上会看不见。 */
+const MAX_LOOK_INTERVAL_MS = 5_000;
+
+type UnavailableHostStatus = Extract<TailscaleHostStatus, { readonly status: "unavailable" }>;
+
+interface NetworkWatch {
+  /** 看一眼网卡，把看到的报给 `MacProbeSchedule`。 */
+  look(): void;
+  /** 网卡上没有 Tailscale 地址时对外报的状态；有地址，或者还没看过网卡时是 null。 */
+  noAddressStatus(): UnavailableHostStatus | null;
+}
+
+function createNetworkWatch(
+  schedule: MacProbeSchedule,
+  logger: ProbeRoundContext["logger"],
+  options: MacProbeLoopOptions,
+): NetworkWatch {
+  let noAddressStatus: UnavailableHostStatus | null = null;
   let failing = false;
-  return () => {
-    try {
-      lastKey = readTailscaleAddressKey(readNetworkInterfaces);
+  return {
+    look(): void {
+      const result = readTailscaleAddresses(options.readNetworkInterfaces);
+      if (!result.ok) {
+        // 一直读不到只记一次日志。
+        if (!failing) logger.warn("tailscale_network_interfaces_error", { errorCode: result.errorCode });
+        failing = true;
+        schedule.noteLookFailed();
+        return;
+      }
       failing = false;
-    } catch (err: unknown) {
-      if (!failing) logger.warn("tailscale_network_interfaces_error", { errorCode: extractErrorCode(err) });
-      failing = true;
-    }
-    return lastKey;
+      schedule.noteAddresses(result.addressKey, Date.now());
+      if (schedule.hasAddress()) {
+        noAddressStatus = null;
+        return;
+      }
+      const reason = options.isInstalled() ? "not_running" : "not_installed";
+      if (noAddressStatus?.reason !== reason) logger.warn("tailscale_host_unavailable", { reason });
+      noAddressStatus = { status: "unavailable", reason };
+    },
+    noAddressStatus: () => noAddressStatus,
   };
 }
 
@@ -39,41 +65,33 @@ function describeWithAddress(state: ProbeRoundContext["state"], hasAddress: bool
  */
 export function createMacProbeLoop(context: ProbeRoundContext, options: MacProbeLoopOptions): ProbeLoop {
   const { state, policy, logger } = context;
-  const schedule = createMacProbeSchedule({ hasKnownName: state.currentDnsName !== null, lookIntervalMs: policy.refreshMs });
-  const readAddressKey = createAddressKeyReader(options.readNetworkInterfaces, logger);
-  /** 网卡上没有 Tailscale 地址时对外报的状态；有地址，或者还没看过网卡时是 null。 */
-  let noAddressStatus: Extract<TailscaleHostStatus, { readonly status: "unavailable" }> | null = null;
+  const lookIntervalMs = Math.min(policy.refreshMs, MAX_LOOK_INTERVAL_MS);
+  const schedule = createMacProbeSchedule({ hasKnownName: state.currentDnsName !== null, lookIntervalMs });
+  const network = createNetworkWatch(schedule, logger, options);
   let timer: ReturnType<typeof setTimeout> | null = null;
   let inFlight: Promise<void> = Promise.resolve();
 
-  const lookAtNetwork = (): void => {
-    schedule.noteAddresses(readAddressKey(), Date.now());
-    const reason = options.isInstalled() ? "not_running" : "not_installed";
-    if (!schedule.hasAddress() && noAddressStatus?.reason !== reason) logger.warn("tailscale_host_unavailable", { reason });
-    noAddressStatus = schedule.hasAddress() ? null : { status: "unavailable", reason };
-  };
-
-  /** 最迟隔 `refreshMs` 看一次网卡；该查的时刻更早就在那一刻醒。 */
+  /** 最迟隔 `lookIntervalMs` 看一次网卡；该查的时刻更早就在那一刻醒。 */
   const armTimer = (): void => {
     if (timer !== null) clearTimeout(timer);
     timer = null;
     if (state.stopped) return;
     const nextRoundAtMs = schedule.nextRoundAtMs();
-    const untilRoundMs = nextRoundAtMs === null ? policy.refreshMs : Math.max(0, nextRoundAtMs - Date.now());
-    timer = setTimeout(wake, Math.min(policy.refreshMs, untilRoundMs));
+    const untilRoundMs = nextRoundAtMs === null ? lookIntervalMs : Math.max(0, nextRoundAtMs - Date.now());
+    timer = setTimeout(wake, Math.min(lookIntervalMs, untilRoundMs));
     timer.unref();
   };
 
   const runRound = async (): Promise<void> => {
     schedule.noteRoundStarted();
-    const { recognized } = await runProbeRound(context);
-    schedule.noteRoundFinished(recognized, Date.now());
+    const { succeeded } = await runProbeRound(context);
+    schedule.noteRoundFinished(succeeded, Date.now());
     armTimer();
   };
 
   /** 每次都先看一眼网卡再决定，免得地址刚没了还去调。 */
   function wake(): void {
-    lookAtNetwork();
+    network.look();
     const nextRoundAtMs = schedule.nextRoundAtMs();
     if (nextRoundAtMs !== null && nextRoundAtMs <= Date.now()) inFlight = runRound();
     armTimer();
@@ -81,7 +99,7 @@ export function createMacProbeLoop(context: ProbeRoundContext, options: MacProbe
 
   const refreshOnDemand = (): void => {
     if (state.stopped || !schedule.mayRefreshOnDemand(Date.now())) return;
-    lookAtNetwork();
+    network.look();
     if (schedule.mayRefreshOnDemand(Date.now())) inFlight = runRound();
     armTimer();
   };
@@ -91,7 +109,7 @@ export function createMacProbeLoop(context: ProbeRoundContext, options: MacProbe
       wake();
       return inFlight;
     },
-    getHostStatus: () => noAddressStatus ?? describeWithAddress(state, schedule.hasAddress()),
+    getHostStatus: () => network.noAddressStatus() ?? describeWithAddress(state, schedule.hasAddress()),
     getPairingBoardUrl(backendPort): string | null {
       const url = schedule.hasAddress() ? readPairingBoardUrl(state, backendPort) : null;
       if (url === null) refreshOnDemand();

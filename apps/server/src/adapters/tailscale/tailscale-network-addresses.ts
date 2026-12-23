@@ -3,6 +3,7 @@ import { BlockList } from "node:net";
 import type { networkInterfaces } from "node:os";
 import { delimiter, join } from "node:path";
 import { resolveTailscaleCommand } from "@orca-board/host-runtime";
+import { extractErrorCode } from "./tailscale-host-cache.ts";
 
 export type NetworkInterfacesReader = () => ReturnType<typeof networkInterfaces>;
 
@@ -18,14 +19,23 @@ const TAILSCALE_RANGES = new BlockList();
 TAILSCALE_RANGES.addSubnet(TAILSCALE_IPV4_NETWORK, TAILSCALE_IPV4_PREFIX, "ipv4");
 TAILSCALE_RANGES.addSubnet(TAILSCALE_IPV6_NETWORK, TAILSCALE_IPV6_PREFIX, "ipv6");
 
-/** 本机网卡上的 Tailscale 地址，排好序拼成一串，用来比「变没变」；一个都没有就是空串。 */
-export function readTailscaleAddressKey(readNetworkInterfaces: NetworkInterfacesReader): string {
-  return Object.values(readNetworkInterfaces())
-    .flatMap((entries) => entries ?? [])
-    .filter(({ address, family }) => TAILSCALE_RANGES.check(address, family === "IPv6" ? "ipv6" : "ipv4"))
-    .map(({ address }) => address)
-    .sort()
-    .join(",");
+export type ReadTailscaleAddressesResult =
+  /** `addressKey`：本机网卡上的 Tailscale 地址，排好序拼成一串，用来比「变没变」；一个都没有就是空串。 */
+  | { readonly ok: true; readonly addressKey: string }
+  | { readonly ok: false; readonly errorCode: string };
+
+export function readTailscaleAddresses(readNetworkInterfaces: NetworkInterfacesReader): ReadTailscaleAddressesResult {
+  try {
+    const addressKey = Object.values(readNetworkInterfaces())
+      .flatMap((entries) => entries ?? [])
+      .filter(({ address, family }) => TAILSCALE_RANGES.check(address, family === "IPv6" ? "ipv6" : "ipv4"))
+      .map(({ address }) => address)
+      .sort()
+      .join(",");
+    return { ok: true, addressKey };
+  } catch (err: unknown) {
+    return { ok: false, errorCode: extractErrorCode(err) };
+  }
 }
 
 function isExecutableFile(candidate: string): boolean {
