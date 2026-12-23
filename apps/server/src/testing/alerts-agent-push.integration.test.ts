@@ -56,7 +56,7 @@ function expectContainsOneOf(text: string, candidates: readonly string[], what: 
   expect(candidates.some((c) => text.includes(c)), `${what}: "${text}" should contain one of ${JSON.stringify(candidates)}`).toBe(true);
 }
 
-it("AI 等你回答、另一个 AI 有新回复：SSE 带 questionId 和准确的未处理计数，只有手机收到加密推送，命中私人词的项目名和 AI 名换成中性称呼", async () => {
+it("AI 等你回答、另一个 AI 有新回复又等你批准（还没有问题号）：SSE 和未处理计数准确，只有手机收到加密推送，命中私人词的项目名和 AI 名换成中性称呼", async () => {
   const env = await bootAlertsServer();
   const stream = await openBoardStream(env);
   const { sub: phone } = await pairAndSubscribe(env, "Phone", "web.push.apple.com", "mobile");
@@ -80,6 +80,14 @@ it("AI 等你回答、另一个 AI 有新回复：SSE 带 questionId 和准确�
   const reply = await openNthPush(env, phone, 2);
   expectContainsOneOf(reply.body, NEUTRAL_AI, "private AI name becomes the neutral name");
   expectContainsOneOf(reply.body, NEUTRAL_PROJECT, "private project name becomes the neutral name");
+
+  from = stream.frames.length;
+  await env.core.setStatus(ORION.address, "blocked");
+  const approval = await alertFor(stream, from, ORION.id);
+  expect(approval).toMatchObject({ severity: "waiting", waitingKind: "approval", unreadCounts: { total: 2, waiting: 2, error: 0, newReply: 0 } });
+  expect(approval.items).toEqual([expect.objectContaining({ agentId: ORION.id, waitingKind: "approval", questionId: null })]);
+  const { url } = await openNthPush(env, phone, 3);
+  expect(url, "no pending question of its own: the link names the AI and carries no question").toBe(`/?agent=${encodeURIComponent(ORION.id)}&focus=waiting`);
   expect(env.inbox.to(laptop.endpoint), "Web Push only goes to phones, never to the desktop subscription").toHaveLength(0);
 });
 

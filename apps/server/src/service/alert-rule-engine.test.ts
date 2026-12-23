@@ -1,4 +1,5 @@
 // 提醒规则状态机：稳住窗长、离开就撤、已推上锁与重置、更要紧照推、重连快照。合并窗的行为在 alert-merge-buffer.test.ts。
+import { ProjectSummarySchema } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import {
   DEFAULT_ALERT_HOLD_MS,
@@ -278,4 +279,12 @@ it("重连快照：变回 idle 的和没了的撤掉压着的提醒，新冒出�
   expect(h.alerts()).toMatchObject([
     { severity: "error", tag: `agent:${C}`, merged: false, unreadCounts: { total: 1, waiting: 0, error: 1, newReply: 0 } },
   ]);
+});
+
+it("重连快照里的本机项目：AI 新出错照推，提醒写本机项目的编号和名字", async () => {
+  const project = ProjectSummarySchema.parse({ kind: "local", id: "local:m1:0123456789abcdef", machineCode: "m1", name: "scratch-notes" });
+  const h = startEngine({ baseline: [agentEntry(A, "idle", { project })] });
+  sendSnapshot(h.engine, "resync", [agentEntry(A, "error", { project })]);
+  await advanceTo(LATER);
+  expect(h.alerts()).toMatchObject([{ severity: "error", items: [{ agentId: A, projectId: project.id, projectName: "scratch-notes" }] }]);
 });
