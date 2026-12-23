@@ -42,6 +42,8 @@ const AFTER_ESCAPE = String.raw`(?<=\\[nrt])`;
 const WORD_START = String.raw`(?:(?<![A-Za-z0-9_])|${AFTER_ESCAPE})`;
 const NAME_START = String.raw`(?:(?<![A-Za-z0-9_-])|${AFTER_ESCAPE})`;
 const PATH_START = String.raw`(?:(?<![A-Za-z0-9._-])|${AFTER_ESCAPE})`;
+/** 名字到这里为止。后面的点只有再接着字才算名字的一部分，句末的点不算。 */
+const NAME_END = String.raw`(?!\.?[A-Za-z0-9_-])`;
 
 /** 中文标点，末尾那段连 MARK_HOLDER 也算在内。写在 `[]` 里用。 */
 const CJK_MARKS = String.raw`\u2014-\u2026\u3000-\u303F\uFF00-\uFFFF`;
@@ -78,20 +80,25 @@ const SECRET_RULES: readonly ScrubRule[] = [
 ];
 
 const LINE_BREAK = String.raw`(?:\r?\n|\\r\\n|\\n)`;
-/** PEM 正文每行 64 字以上；往上碰到比这短的，就是截断后剩的第一行。 */
+/** 正文每行 64 字以上；往上碰到比这短的，就是截断后剩的第一行。 */
 const MIN_KEY_LINE_LENGTH = 40;
+/** 正文上面的说明行，后面隔一个空行才算；限行数，免得在一长串说明行上反复重找。 */
+const KEY_HEADERS = String.raw`(?:(?:Version|Comment|Hash|Charset|MessageID|Proc-Type|DEK-Info): [^\r\n\\]*${LINE_BREAK}){1,8}[ \t]*${LINE_BREAK}`;
 
 /** 只剩后半段的私钥：洗掉 END 和它上面连着的正文。没有 END 的整串原样放回，不重新找。 */
 const KEY_TAIL_RULE: ScrubRule = {
   pattern: new RegExp(
-    String.raw`(?:^|(?<=\n|\\n))((?:[ \t]*[A-Za-z0-9+/=]+[ \t]*${LINE_BREAK})+)([ \t]*-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)?`,
+    String.raw`(?:^|(?<=\n|\\n))(${KEY_HEADERS})?((?:[ \t]*[A-Za-z0-9+/=]+[ \t]*${LINE_BREAK})+)([ \t]*-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)?`,
     "gu",
   ),
   onlyIf: /-----END [A-Z0-9 ]*PRIVATE KEY/u,
-  replace: ([run, body = "", end]) => {
+  replace: ([run, headers, body = "", end]) => {
     if (end === undefined) return run;
+    if (headers !== undefined) return "[redacted-private-key]";
     const lines = body.match(new RegExp(String.raw`[^\r\n\\]+${LINE_BREAK}`, "gu")) ?? [];
     let first = lines.length - 1;
+    // PGP 在正文后面另有一行 `=` 开头的校验码，再往上一行才是正文的末行。
+    if (first > 0 && /^\s*=[A-Za-z0-9+/]{4}(?![A-Za-z0-9+/=])/u.test(lines[first] ?? "")) first -= 1;
     while (first > 0) {
       first -= 1;
       if ((lines[first] ?? "").trim().length < MIN_KEY_LINE_LENGTH) break;
@@ -150,6 +157,7 @@ const GENERIC_HOME_RULES: readonly ScrubRule[] = [
   redactHome(String.raw`file:\/\/\/(?:home|Users)\/${HOME_NAME}`, "file://~"),
   redactHome(String.raw`${PATH_START}\/(?:home|Users)\/${HOME_NAME}`),
   redactHome(String.raw`[A-Za-z]:\\{1,2}[Uu][Ss][Ee][Rr][Ss]\\{1,2}${HOME_NAME}`),
+  redactHome(String.raw`${PATH_START}\\{1,2}(?:home|Users)\\{1,2}${HOME_NAME}`),
   // 网址编码的写法；前面可以紧跟别的编码，如 `%3D`。
   redactHome(
     String.raw`(?:${PATH_START}|(?<=%[0-9A-Fa-f]{2}))%2[Ff](?:home|Users)%2[Ff](?:[A-Za-z0-9._~+-]|%[89A-Fa-f][0-9A-Fa-f])+`,
@@ -169,11 +177,14 @@ function literalRule(target: string, replacement: string): ScrubRule {
 function buildHomeRules(homeDir: string): ScrubRule[] {
   const normalized = homeDir.replace(/[\\/]+$/u, "");
   if (normalized.length <= 1) return [...GENERIC_HOME_RULES];
-  const rules = [literalRule(`file://${normalized}`, "file://~"), literalRule(normalized, "~")];
-  const backslashVariant = normalized.replaceAll("/", "\\");
-  if (backslashVariant !== normalized) rules.push(literalRule(backslashVariant, "~"));
-  const encoded = escapeRegExp(encodeURIComponent(normalized));
-  rules.push({ pattern: new RegExp(encoded, "giu"), replace: () => "~" });
+  // 名字更长的是别人的家目录，留给后面的通用规则整个洗。
+  const literal = (path: string): string => escapeRegExp(path) + NAME_END;
+  const rules = [
+    redactHome(literal(`file://${normalized}`), "file://~"),
+    redactHome(literal(normalized)),
+    redactHome(literal(normalized.replaceAll("/", "\\"))),
+    { pattern: new RegExp(literal(encodeURIComponent(normalized)), "giu"), replace: () => "~" },
+  ];
   // `/root` 这种只有一级的不含人名，换成 `-root` 又太常见，不洗。
   if (normalized.lastIndexOf("/") > 0) {
     const dashed = normalized.replace(/[^A-Za-z0-9]/gu, "-");
@@ -231,7 +242,7 @@ function buildSshTargetRules(remotes: readonly RemoteMachineSanitizerEntry[]): S
     .sort((a, b) => b.target.length - a.target.length)
     .map(({ target, machineCode }) => ({
       pattern: new RegExp(
-        String.raw`(?:(?<![A-Za-z0-9._%+-])|${AFTER_ESCAPE})${escapeRegExp(target)}(?!\.?[A-Za-z0-9_-])((?::\d+)?)(\/(?:home|Users)\/${HOME_NAME})?`,
+        String.raw`(?:(?<![A-Za-z0-9._%+-])|${AFTER_ESCAPE})${escapeRegExp(target)}${NAME_END}((?::\d+)?)(\/(?:home|Users)\/${HOME_NAME})?`,
         "giu",
       ),
       // 紧跟在后面的家目录一起洗：换成代号以后，家目录规则会把它当成普通路径。

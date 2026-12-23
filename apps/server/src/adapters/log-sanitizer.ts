@@ -87,7 +87,10 @@ function buildLogRules(context: SanitizerContext): LogRules {
 /** 洗干净并去掉颜色码。私钥整段换掉，不像出口那样按片段换。 */
 function scrubLogText(raw: string, rules: readonly ScrubRule[]): string {
   const visible = stripAnsiAndFormatChars(raw);
-  if (visible.includes("-----BEGIN ") && visible.includes(" PRIVATE KEY-----")) {
+  if (
+    (visible.includes("-----BEGIN ") && visible.includes(" PRIVATE KEY-----")) ||
+    /-{5}BEGIN PGP PRIVATE KEY BLOCK-{5}/u.test(visible)
+  ) {
     return "[redacted-private-key]";
   }
   return stripAnsiAndFormatChars(scrubLossless(raw, rules));
