@@ -19,7 +19,7 @@ const PART_KEY = "work-groups/part-probe";
 
 // 同一批文件名，每份登记一个接口 batch.f<序号>；收不收由文件名和所在文件夹定。
 const ACCEPTED = [
-  "agents/e2e-helper.part.ts", "agents/test-fixture.part.ts", "config/contest.part.ts", "work-groups/plain.part.ts",
+  "agents/e2e-helper.part.ts", "agents/test-fixture.part.ts", "api-definition/probe-errors.part.ts", "config/contest.part.ts", "work-groups/plain.part.ts",
 ];
 const LEFT_OUT = [
   "agents/probe-test-fixture.part.ts", "agents/probe.e2e-helper.part.ts", "agents/probe.integration-helper.part.ts",
@@ -58,7 +58,7 @@ const PRINT_CONTRACT = `import * as c from "@orca-board/contract";
 const list = (router) => router === undefined ? [] : c.listContractProcedures(router).map((entry) => entry.keyPath);
 console.log(JSON.stringify({
   keyPaths: list(c.contract), baseKeyPaths: list(c["baseContract"]), version: c.CONTRACT_VERSION,
-  schemas: Object.keys(c.CONTRACT_COMMON_SCHEMAS), values: c["contractParts"]?.["${PART_KEY}"]?.values ?? null,
+  schemas: Object.keys(c.CONTRACT_COMMON_SCHEMAS), partValues: Object.fromEntries(Object.entries(c["contractParts"] ?? {}).map(([key, part]) => [key, part.values])),
 }));
 `;
 const BUILD_BOARD = `import { build } from "vite";
@@ -91,7 +91,7 @@ const ListingSchema = z.object({
   baseKeyPaths: z.array(z.string()),
   version: z.string(),
   schemas: z.array(z.string()),
-  values: z.unknown(),
+  partValues: z.record(z.string(), z.unknown()),
 });
 type Listing = z.infer<typeof ListingSchema>;
 const ChunksSchema = z.array(z.object({
@@ -179,7 +179,7 @@ async function importListing(root: string): Promise<Listing> {
     baseKeyPaths: keyPathsOf("baseContract"),
     version: readRecordProperty(loaded, "CONTRACT_VERSION"),
     schemas: Object.keys(z.record(z.string(), z.unknown()).parse(readRecordProperty(loaded, "CONTRACT_COMMON_SCHEMAS"))),
-    values: readRecordProperty(readRecordProperty(readRecordProperty(loaded, "contractParts"), PART_KEY), "values") ?? null,
+    partValues: z.record(z.string(), z.object({ values: z.unknown() }).transform((part) => part.values)).parse(readRecordProperty(loaded, "contractParts") ?? {}),
   });
 }
 
@@ -226,14 +226,14 @@ describe("加一份小文件，不改任何别的文件", () => {
   });
 
   it.each(["Node 直接跑", "Vitest", "看板打包", "替身打包"])(
-    "第 1、3、9 条：%s 有小文件里的接口、公共结构和 values，原来的接口都在，发版包不带的文件一份不收，版本号四处相同",
+    "第 1、3、9 条：%s 有小文件里的接口、公共结构，每份小文件的键都是「功能/名字」、values 取得到，原来的接口都在，发版包不带的文件一份不收，版本号四处相同",
     (place) => {
       const listing = listings.get(place);
       const fromParts = ["workGroups.partProbe", ...ACCEPTED.map(batchKeyPath)];
       expect(listing?.baseKeyPaths).toContain("workGroups.start");
       expect(listing?.keyPaths.toSorted()).toEqual([...(listing?.baseKeyPaths ?? []), ...fromParts].sort());
       expect(listing?.schemas).toEqual(expect.arrayContaining(["PartProbe", "OwnerIdentity"]));
-      expect(listing?.values).toEqual({ PART_PROBE_LIMIT: 7 });
+      expect(listing?.partValues).toEqual(Object.fromEntries([`${PART_KEY}.part.ts`, ...ACCEPTED].map((file) => [file.replace(/\.part\.ts$/u, ""), { PART_PROBE_LIMIT: 7 }])));
       expect(listing?.version).toBe(listings.get("Node 直接跑")?.version);
     },
   );
