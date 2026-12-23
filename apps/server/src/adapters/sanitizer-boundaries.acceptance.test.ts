@@ -85,6 +85,32 @@ it.each(SIDES)("补定 1：$side 里登记的那个地址还是换成机器代�
   expect(pass("连 bob@acme.com 失败", CONTEXT)).toBe("连 m2 失败");
 });
 
+const TAILNET_HOST = ["dev-mac", "tail-42ef", "ts", "net"].join(".");
+
+/** 登记的地址里有一截会先被别的规则换掉，用户名就单独剩下来。 */
+const REGISTERED_ADDRESSES = [
+  { kind: "Tailscale 域名", target: `carol@${TAILNET_HOST}`, hostName: "secret-workstation" },
+  { kind: "域名第一段跟本机名相同", target: "carol@workbench.example.net", hostName: "workbench" },
+  { kind: "域名第一段跟去掉 .local 的本机名相同", target: "carol@workbench.example.net", hostName: "workbench.local" },
+  { kind: "地址就是本机名", target: "carol@workbench", hostName: "workbench" },
+].map(({ kind, target, hostName }) => ({ kind, target, context: { ...contextWith(target), hostName } }));
+
+it.each(onEachSide(REGISTERED_ADDRESSES))("补定 12：$side 里登记的地址整个换成机器代号：$kind", ({ pass, target, context }) => {
+  expect(pass(`连 ${target} 失败`, context)).toBe("连 m2 失败");
+  expect(pass(`scp a.ts ${target}:/srv/a.ts，再连 ${target.toUpperCase()}。`, context)).toBe("scp a.ts m2:/srv/a.ts，再连 m2。");
+});
+
+it.each(onEachSide(REGISTERED_ADDRESSES.slice(0, 3)))("补定 12：$side 里同一台机器上别的用户名也不露出来：$kind", (entry) => {
+  const secret = entry.target.replace("carol", "dave");
+  expect(findProblems({ ...entry, before: "连 ", secret, after: " 失败", gone: ["dave"] })).toEqual([]);
+});
+
+it.each(SIDES)("补定 12：$side 里没带用户名的本机名还是换成 m1，域名照样洗", ({ pass }) => {
+  const [tailnet, sameName] = REGISTERED_ADDRESSES;
+  expect(pass("在 workbench 上失败", sameName?.context ?? CONTEXT)).toBe("在 m1 上失败");
+  expect(pass(`打开 https://${TAILNET_HOST}:8443/a`, tailnet?.context ?? CONTEXT)).toMatch(/^打开 https:\/\/(?!.*(?:dev-mac|tail-42ef)).+:8443\/a$/u);
+});
+
 const ENCODED_EMAILS: readonly Leak[] = [
   { kind: "单独出现", before: "账号 ", secret: "bob%40corp.com", after: " 登录失败", gone: ["bob", "corp"] },
   {

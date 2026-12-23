@@ -72,6 +72,19 @@ it.each(onEachSide(HOME_TEXTS))("补定 7：$side 里家目录洗干净，前后
   expect(findProblems(entry)).toEqual([]);
 });
 
+it.each(onEachSide(HOMES))("补定 13：$side 里$what 后面紧跟 | 或 & 就停，命令后半截还在", ({ pass, secret, gone }) => {
+  const swallowed = ["|", "||", "&", "&&"].filter((stop) => {
+    const out = pass(`cd ${secret}${stop}ls -a`);
+    return out.includes(gone) || !out.startsWith("cd ") || !out.endsWith(`${stop}ls -a`);
+  });
+  expect(swallowed).toEqual([]);
+});
+
+it.each(SIDES)("补定 13：$side 里 cd 家目录接着跑命令，只有家目录变成 ~", ({ pass }) => {
+  expect(pass("cd /home/carol&&ls")).toBe("cd ~&&ls");
+  expect(pass("ls /Users/bob|grep a&")).toBe("ls ~|grep a&");
+});
+
 const URL_STOPS = [" ", "\n", "\t", '"', "<", ">", "\\", "{", "}", "|", "`", "看", ...CHINESE_MARKS] as const;
 
 it.each(SIDES)("补定 8：$side 里网址参数值遇到网址里不会直接出现的字就停，& 和 # 处也停", ({ pass }) => {
