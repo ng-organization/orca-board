@@ -3,6 +3,7 @@ import {
   classifyQuotaUsageLevel,
   isQuotaWindowReset,
   QUOTA_UNAVAILABLE_REASON_I18N_KEYS,
+  type AgentQuotaUnavailableReason,
   type ListQuotaOutput,
   type QuotaAccount,
   type QuotaExtraPool,
@@ -36,6 +37,7 @@ export function getQuotaProviderDotClass(provider: QuotaProvider): string {
   }
 }
 
+/** One phrase per reason, for the quota page and for one agent; a reason without a phrase does not type-check. */
 const QUOTA_UNAVAILABLE_REASON_SHORT_I18N_KEYS = {
   not_configured: "quota.reason_short_not_configured",
   command_not_found: "quota.reason_short_command_not_found",
@@ -47,7 +49,15 @@ const QUOTA_UNAVAILABLE_REASON_SHORT_I18N_KEYS = {
   parse_error: "quota.reason_short_parse_error",
   command_failed: "quota.reason_short_command_failed",
   no_data: "quota.reason_short_no_data",
-} as const satisfies Readonly<Record<QuotaUnavailableReason, `quota.reason_short_${string}`>>;
+  remote_quota_not_queried: "quota.reason_short_remote_quota_not_queried",
+  account_not_identified: "quota.reason_short_account_not_identified",
+  account_label_unmapped: "quota.reason_short_account_label_unmapped",
+  account_not_listed: "quota.reason_short_account_not_listed",
+  session_quota_missing: "quota.reason_short_session_quota_missing",
+  session_quota_unreadable: "quota.reason_short_session_quota_unreadable",
+  session_quota_invalid: "quota.reason_short_session_quota_invalid",
+  session_quota_blocked: "quota.reason_short_session_quota_blocked",
+} as const satisfies Readonly<Record<AgentQuotaUnavailableReason, `quota.reason_short_${string}`>>;
 
 export function formatQuotaUnavailableReason(
   locale: Locale,
@@ -58,7 +68,7 @@ export function formatQuotaUnavailableReason(
 
 export function formatQuotaUnavailableShortReason(
   locale: Locale,
-  reason: QuotaUnavailableReason,
+  reason: AgentQuotaUnavailableReason,
 ): LocalizedText {
   return t(locale, QUOTA_UNAVAILABLE_REASON_SHORT_I18N_KEYS[reason]);
 }

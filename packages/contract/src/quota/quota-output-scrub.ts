@@ -24,6 +24,7 @@ import {
 import {
   AgentQuotaSourceSchema,
   AgentQuotaStatusSchema,
+  AgentQuotaUnavailableReasonSchema,
   QuotaProviderSchema,
   QuotaStatusSchema,
   type AgentQuotaSource,
@@ -254,6 +255,18 @@ function scrubNullableAgentQuotaSource(
   return scrubSchemaField(source, AgentQuotaSourceSchema, null, fieldPath, tracker);
 }
 
+/** Status and reason are scrubbed together: whatever gets cleared, "unavailable" still says why and the others never carry a reason. */
+function scrubAgentQuotaOutcome(
+  output: GetAgentQuotaOutput,
+  tracker: EmailScrubTracker,
+): Pick<GetAgentQuotaOutput, "status" | "unavailableReason"> {
+  const status = scrubSchemaField(output.status, AgentQuotaStatusSchema, "unavailable", "status", tracker);
+  const reason = output.unavailableReason === null
+    ? null
+    : scrubSchemaField(output.unavailableReason, AgentQuotaUnavailableReasonSchema, null, "unavailableReason", tracker);
+  return { status, unavailableReason: status === "unavailable" ? (reason ?? "no_data") : null };
+}
+
 /**
  * Inspects every string field and unexpected property in a `GetAgentQuotaOutput`
  * payload, clearing any email-like text or unscrubbed home directory path and
@@ -267,18 +280,7 @@ export function scrubEmailFromAgentQuotaOutput(
   const scrubbedOutput: GetAgentQuotaOutput = {
     agentId: scrubSchemaField(output.agentId, AgentIdSchema, FALLBACK_AGENT_ID, "agentId", tracker),
     provider: scrubSchemaField(output.provider, AgentProviderSchema, "other", "provider", tracker),
-    status: scrubSchemaField(
-      output.status,
-      AgentQuotaStatusSchema,
-      "unavailable",
-      "status",
-      tracker,
-    ),
-    unavailableReason: scrubNullableReasonField(
-      output.unavailableReason,
-      "unavailableReason",
-      tracker,
-    ),
+    ...scrubAgentQuotaOutcome(output, tracker),
     accountId:
       output.accountId !== null
         ? scrubAccountIdField(output.accountId, "accountId", tracker)

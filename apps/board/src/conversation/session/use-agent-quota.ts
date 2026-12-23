@@ -1,7 +1,6 @@
 import {
   GetAgentQuotaOutputSchema,
   type AgentId,
-  type AgentQuotaSource,
   type GetAgentQuotaOutput,
 } from "@orca-board/contract";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -12,7 +11,11 @@ import {
 } from "../../shared/api/api-client.ts";
 import { subscribeForegroundReturn } from "../../shared/api/foreground-wake.ts";
 
-const SELF_REPORTED_REFETCH_DEBOUNCE_MS = 250;
+const LIVE_REFETCH_DEBOUNCE_MS = 250;
+
+/** Why the last fetch brought nothing; the page's own state, never part of the quota data the server gives. */
+export type AgentQuotaFetchFailure = "backend_unreachable" | "backend_error";
+export interface ScopedAgentQuotaFailure { readonly agentId: AgentId; readonly failure: AgentQuotaFetchFailure }
 
 export interface UseAgentQuotaParams {
   readonly agentId: AgentId | null;
@@ -23,11 +26,13 @@ export interface UseAgentQuotaParams {
   readonly apiBundle: BoardApiClientBundle;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
+  /** Called with every finished fetch: the failure, or `null` once a fetch succeeds. Must be a stable function. */
+  readonly onFetchFailureChange?: (failure: ScopedAgentQuotaFailure | null) => void;
 }
 
 interface ScopedAgentQuota { readonly agentId: AgentId; readonly data: GetAgentQuotaOutput }
 interface AuthCallbacks { readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void }
-interface LastOutcome { readonly agentId: AgentId; readonly source: AgentQuotaSource | null | undefined }
+interface LastOutcome { readonly agentId: AgentId; readonly refetchOnLiveSignal: boolean }
 type TimerHandle = ReturnType<typeof globalThis.setTimeout>;
 
 type AgentQuotaFetchOutcome =
@@ -66,8 +71,14 @@ function dispatchAgentQuotaOutcome(
   else if (outcome.code === "CONTRACT_VERSION_MISMATCH") auth.onVersionMismatch();
 }
 
-function shouldRefetchForLiveSignal(hasResolved: boolean, source: AgentQuotaSource | null | undefined): boolean {
-  return hasResolved && (source === "session_self_reported" || source === null);
+/** Self-reports change with every reply; anything not found out or not fetched may have recovered since. */
+function shouldRefetchOnLiveSignal(outcome: AgentQuotaFetchOutcome): boolean {
+  return !outcome.ok || outcome.data.status === "unavailable" || outcome.data.source === "session_self_reported";
+}
+
+function toScopedFailure(agentId: AgentId, outcome: AgentQuotaFetchOutcome): ScopedAgentQuotaFailure | null {
+  if (outcome.ok) return null;
+  return { agentId, failure: outcome.code === "NETWORK_ERROR" ? "backend_unreachable" : "backend_error" };
 }
 
 function clearTimerRef(timerRef: RefObject<TimerHandle | null>): void {
@@ -95,12 +106,12 @@ function useLiveQuotaRefetch(params: {
     if (!enabled || agentId === null || prev.agentId !== agentId) return;
     if (telemetryRefreshKey === prev.telemetryRefreshKey && detailsOpenNonce === prev.detailsOpenNonce) return;
     const last = lastOutcomeRef.current;
-    if (!shouldRefetchForLiveSignal(last?.agentId === agentId, last?.source)) return;
+    if (last?.agentId !== agentId || !last.refetchOnLiveSignal) return;
     clearTimerRef(debounceTimerRef);
     const timer = globalThis.setTimeout(() => {
       debounceTimerRef.current = null;
       runFetchRef.current?.();
-    }, SELF_REPORTED_REFETCH_DEBOUNCE_MS);
+    }, LIVE_REFETCH_DEBOUNCE_MS);
     debounceTimerRef.current = timer;
     return () => {
       globalThis.clearTimeout(timer);
@@ -110,7 +121,7 @@ function useLiveQuotaRefetch(params: {
 }
 
 export function useAgentQuota(params: UseAgentQuotaParams): GetAgentQuotaOutput | null {
-  const { agentId, modelId, enabled, apiBundle, telemetryRefreshKey = 0, detailsOpenNonce = 0 } = params;
+  const { agentId, modelId, enabled, apiBundle, onFetchFailureChange, telemetryRefreshKey = 0, detailsOpenNonce = 0 } = params;
   const [scopedQuota, setScopedQuota] = useState<ScopedAgentQuota | null>(null);
   const authRef = useRef<AuthCallbacks>({ onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch });
   const lastOutcomeRef = useRef<LastOutcome | null>(null);
@@ -134,7 +145,8 @@ export function useAgentQuota(params: UseAgentQuotaParams): GetAgentQuotaOutput 
       activeController = controller;
       const apply = (outcome: AgentQuotaFetchOutcome): void => {
         if (controller.signal.aborted || currentSeq !== requestSeq) return;
-        if (outcome.ok) lastOutcomeRef.current = { agentId, source: outcome.data.source };
+        lastOutcomeRef.current = { agentId, refetchOnLiveSignal: shouldRefetchOnLiveSignal(outcome) };
+        onFetchFailureChange?.(toScopedFailure(agentId, outcome));
         dispatchAgentQuotaOutcome(agentId, outcome, authRef.current, setScopedQuota);
       };
       fetchAgentQuotaSafe(apiBundle, agentId, modelId, controller.signal).then(
@@ -152,7 +164,7 @@ export function useAgentQuota(params: UseAgentQuotaParams): GetAgentQuotaOutput 
       activeController?.abort();
       activeController = null;
     };
-  }, [agentId, apiBundle, enabled, modelId]);
+  }, [agentId, apiBundle, enabled, modelId, onFetchFailureChange]);
 
   useLiveQuotaRefetch({ agentId, enabled, telemetryRefreshKey, detailsOpenNonce, lastOutcomeRef, runFetchRef, debounceTimerRef });
   return enabled && agentId !== null && scopedQuota?.agentId === agentId ? scopedQuota.data : null;

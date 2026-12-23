@@ -8,6 +8,7 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { formatUnknownReason } from "../session/unknown-reason-labels.ts";
+import type { AgentQuotaFetchFailure } from "../session/use-agent-quota.ts";
 import { DetailQuotaSection } from "./ContextQuotaSection.tsx";
 import {
   formatContextUnreportedHint,
@@ -21,6 +22,7 @@ export interface ContextUsageDetailsProps {
   readonly provider: AgentProvider | null;
   readonly telemetry: ConversationTelemetry | null;
   readonly quota: GetAgentQuotaOutput | null;
+  readonly quotaFetchFailure?: AgentQuotaFetchFailure | null | undefined;
   readonly referenceNowMs: number;
 }
 
@@ -158,7 +160,10 @@ export function ContextUsageDetails(props: ContextUsageDetailsProps): ReactEleme
     <div className="flex min-w-0 flex-col gap-3">
       <DetailModelSection locale={props.locale} telemetry={props.telemetry} />
       <DetailContextSection locale={props.locale} provider={props.provider} telemetry={props.telemetry} />
-      <DetailQuotaSection locale={props.locale} quota={props.quota} referenceNowMs={props.referenceNowMs} />
+      <DetailQuotaSection
+        locale={props.locale} quota={props.quota} fetchFailure={props.quotaFetchFailure ?? null}
+        referenceNowMs={props.referenceNowMs}
+      />
     </div>
   );
 }

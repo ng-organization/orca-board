@@ -9,6 +9,7 @@ import type {
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import type { AgentQuotaFetchFailure } from "../session/use-agent-quota.ts";
 import { ContextUsageDetails } from "./ContextUsageDetails.tsx";
 import {
   computeEffectiveHasHighUsage,
@@ -23,6 +24,7 @@ export interface ContextUsageControlProps {
   readonly provider: AgentProvider | null;
   readonly telemetry: ConversationTelemetry | null;
   readonly quota: GetAgentQuotaOutput | null;
+  readonly quotaFetchFailure?: AgentQuotaFetchFailure | null | undefined;
   readonly referenceNowMs: number;
   readonly onDetailsOpen?: () => void;
 }
@@ -288,7 +290,7 @@ export function ContextUsageControl(props: ContextUsageControlProps): ReactEleme
     closeLabel: t(locale, "conversation.context_sheet_close"),
     hasHighQuota,
     display,
-    detailProps: { locale, provider, telemetry, quota, referenceNowMs: effectiveNowMs },
+    detailProps: { locale, provider, telemetry, quota, quotaFetchFailure: props.quotaFetchFailure, referenceNowMs: effectiveNowMs },
   };
   return isDesktop ? <DesktopContextPopover {...overlayProps} /> : <MobileContextBottomSheet {...overlayProps} />;
 }

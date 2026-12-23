@@ -18,6 +18,7 @@ import {
 } from "../../agents/state/labels.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { resolveTreeRowLabels } from "../../terminals/tree/role-labels.ts";
+import type { AgentQuotaFetchFailure } from "../session/use-agent-quota.ts";
 import { ContextUsageControl } from "./ContextUsageControl.tsx";
 import { formatReasoningEffortLabel, isLongRoleLabel } from "./context-usage-format.ts";
 import { ConversationMenu } from "./ConversationMenu.tsx";
@@ -36,6 +37,7 @@ export interface ConversationHeaderBarProps {
   readonly agent: AgentSummary | null;
   readonly telemetry?: ConversationTelemetry | null | undefined;
   readonly quota?: GetAgentQuotaOutput | null | undefined;
+  readonly quotaFetchFailure?: AgentQuotaFetchFailure | null | undefined;
   readonly referenceNowMs?: number | undefined;
   readonly stallMinutes?: number | undefined;
   readonly isDisconnected?: boolean;
@@ -260,7 +262,7 @@ export function ConversationHeaderBar(props: ConversationHeaderBarProps): ReactE
           {agent !== null ? (
             <ContextUsageControl
               agentKey={agent.id} locale={locale} provider={agent.provider}
-              telemetry={props.telemetry ?? null} quota={props.quota ?? null}
+              telemetry={props.telemetry ?? null} quota={props.quota ?? null} quotaFetchFailure={props.quotaFetchFailure}
               referenceNowMs={props.referenceNowMs ?? 0}
               {...(props.onQuotaDetailsOpen !== undefined ? { onDetailsOpen: props.onQuotaDetailsOpen } : {})}
             />

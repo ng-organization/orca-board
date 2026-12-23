@@ -2,9 +2,9 @@ import {
   QUOTA_THIRD_PARTY_POOL_KEY,
   classifyQuotaUsageLevel,
   isQuotaWindowReset,
+  type AgentQuotaUnavailableReason,
   type GetAgentQuotaOutput,
   type QuotaMeasuredWindow,
-  type QuotaUnavailableReason,
   type QuotaWindow,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
@@ -16,6 +16,7 @@ import {
 } from "../../quota/quota-labels.ts";
 import { QuotaResetText } from "../../quota/QuotaWindowCell.tsx";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import type { AgentQuotaFetchFailure } from "../session/use-agent-quota.ts";
 import {
   formatQuotaAsOfLabel,
   isAgentQuotaStale,
@@ -25,7 +26,7 @@ import {
 const SECTION_CLASS = "flex flex-col gap-1.5 border-t border-border-subtle pt-3";
 const ROW_BETWEEN_CLASS = "flex min-w-0 items-baseline justify-between gap-2";
 
-function formatUnavailableQuotaText(locale: Locale, reason: QuotaUnavailableReason | null): LocalizedText {
+function formatUnavailableQuotaText(locale: Locale, reason: AgentQuotaUnavailableReason | null): LocalizedText {
   if (reason === "not_configured") return t(locale, "quota.provider_not_configured");
   if (reason !== null) {
     return t(locale, "quota.account_unavailable_with_reason", {
@@ -158,33 +159,48 @@ function SelfReportedQuotaSection(props: {
   );
 }
 
+const FETCH_FAILURE_KEYS = {
+  backend_unreachable: "quota.agent_fetch_backend_unreachable",
+  backend_error: "quota.agent_fetch_backend_error",
+} as const satisfies Readonly<Record<AgentQuotaFetchFailure, `quota.agent_fetch_${string}`>>;
+
+/** No quota data yet: still loading, or the last fetch failed. */
+function formatPendingQuotaText(locale: Locale, failure: AgentQuotaFetchFailure | null): LocalizedText {
+  if (failure === null) return t(locale, "quota.loading");
+  return t(locale, "quota.account_unavailable_with_reason", { reason: t(locale, FETCH_FAILURE_KEYS[failure]) });
+}
+
+function PlainQuotaSection(props: { readonly sectionLabel: LocalizedText; readonly text: LocalizedText }): ReactElement {
+  return (
+    <div className={SECTION_CLASS}>
+      <div className={ROW_BETWEEN_CLASS}>
+        <span className="shrink-0 text-compact text-text-muted">{props.sectionLabel}</span>
+        <span className="min-w-0 text-right text-compact text-text-muted">{props.text}</span>
+      </div>
+    </div>
+  );
+}
+
 export function DetailQuotaSection(props: {
   readonly locale: Locale;
   readonly quota: GetAgentQuotaOutput | null;
+  readonly fetchFailure?: AgentQuotaFetchFailure | null;
   readonly referenceNowMs: number;
 }): ReactElement {
   const { locale, quota, referenceNowMs } = props;
   const sectionLabel = t(locale, "conversation.detail_account_quota");
-  if (quota === null || quota.status === "unidentified") {
-    return (
-      <div className={SECTION_CLASS}>
-        <div className={ROW_BETWEEN_CLASS}>
-          <span className="shrink-0 text-compact text-text-muted">{sectionLabel}</span>
-          <span className="text-caption font-medium text-text-muted">{t(locale, "quota.window_not_reported")}</span>
-        </div>
-      </div>
-    );
-  }
+  if (quota === null) return <PlainQuotaSection sectionLabel={sectionLabel} text={formatPendingQuotaText(locale, props.fetchFailure ?? null)} />;
+  if (quota.status === "not_reported") return <PlainQuotaSection sectionLabel={sectionLabel} text={t(locale, "quota.agent_not_reported")} />;
   if (quota.status === "unavailable") {
     const unavailableText = formatUnavailableQuotaText(locale, quota.unavailableReason);
-    const hasAccountId = quota.slotNumber !== null || quota.accountId !== null;
+    if (quota.slotNumber === null && quota.accountId === null) return <PlainQuotaSection sectionLabel={sectionLabel} text={unavailableText} />;
     return (
       <div className={SECTION_CLASS}>
         <div className="flex min-w-0 items-center justify-between gap-2">
           <span className="shrink-0 text-compact text-text-muted">{sectionLabel}</span>
-          {hasAccountId ? <AccountIdentityTags locale={locale} quota={quota} /> : <span className="text-compact text-text-muted">{unavailableText}</span>}
+          <AccountIdentityTags locale={locale} quota={quota} />
         </div>
-        {hasAccountId ? <p className="m-0 text-compact leading-compact text-text-muted">{unavailableText}</p> : null}
+        <p className="m-0 text-compact leading-compact text-text-muted">{unavailableText}</p>
       </div>
     );
   }

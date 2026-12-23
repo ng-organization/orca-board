@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AgentIdSchema, IsoTimestampSchema } from "../shared/identifiers.ts";
 import { hasUnscrubbedHomePath } from "../shared/opaque-id-and-home-path.ts";
-import { QUOTA_UNAVAILABLE_REASONS } from "../shared/unknown-reasons.ts";
+import { AGENT_QUOTA_UNAVAILABLE_REASONS, QUOTA_UNAVAILABLE_REASONS } from "../shared/unknown-reasons.ts";
 import { AgentProviderSchema } from "../shared/vocabulary.ts";
 import { containsEmailLikeText } from "./quota-email-scrub.ts";
 import { QuotaRecommendedToolSchema } from "./quota-tool-schemas.ts";
@@ -181,13 +181,17 @@ export const ListQuotaOutputSchema = z.strictObject({
 });
 export type ListQuotaOutput = z.infer<typeof ListQuotaOutputSchema>;
 
+/** `not_reported`: this kind of agent has no account quota at all. `unavailable`: it does, but the board could not find it out. */
 export const AGENT_QUOTA_STATUSES = [
   "matched",
-  "unidentified",
+  "not_reported",
   "unavailable",
 ] as const;
 export const AgentQuotaStatusSchema = z.enum(AGENT_QUOTA_STATUSES);
 export type AgentQuotaStatus = z.infer<typeof AgentQuotaStatusSchema>;
+
+export const AgentQuotaUnavailableReasonSchema = z.enum(AGENT_QUOTA_UNAVAILABLE_REASONS);
+export type AgentQuotaUnavailableReason = z.infer<typeof AgentQuotaUnavailableReasonSchema>;
 
 export const AGENT_QUOTA_SOURCES = [
   "account_pool",
@@ -207,7 +211,7 @@ export const GetAgentQuotaOutputSchema = z.strictObject({
   agentId: AgentIdSchema,
   provider: AgentProviderSchema,
   status: AgentQuotaStatusSchema,
-  unavailableReason: QuotaUnavailableReasonSchema.nullable(),
+  unavailableReason: AgentQuotaUnavailableReasonSchema.nullable(),
   accountId: QuotaAccountIdSchema.nullable(),
   slotNumber: z.number().int().positive().nullable(),
   shortName: NonEmailShortTextSchema.nullable(),
@@ -220,7 +224,10 @@ export const GetAgentQuotaOutputSchema = z.strictObject({
   fetchedAt: IsoTimestampSchema,
   source: AgentQuotaSourceSchema.nullable().optional(),
   staleAt: IsoTimestampSchema.nullable().optional(),
-});
+}).refine(
+  (output) => (output.status === "unavailable") === (output.unavailableReason !== null),
+  { message: "unavailableReason is required when status is unavailable and forbidden otherwise", path: ["unavailableReason"] },
+);
 export type GetAgentQuotaOutput = z.infer<typeof GetAgentQuotaOutputSchema>;
 
 export const SessionSelfReportedQuotaWindowSchema = z.discriminatedUnion(
