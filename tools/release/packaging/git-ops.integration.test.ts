@@ -2,8 +2,9 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import { resolveNonShimGitBinary } from "@orca-board/leak-scan";
 import { afterEach, expect, it, vi } from "vitest";
 import { resolveGitCommitSha, streamGitArchiveToDirectory } from "./git-ops.ts";
 
@@ -258,4 +259,53 @@ it("resolves cleanly and reaps git process when bsdtar closes stdin early with c
   const gitPid = Number((await readFile(gitPidFile, "utf8")).trim());
   expect(Number.isInteger(gitPid) && gitPid > 0).toBe(true);
   expect(isProcessAlive(gitPid)).toBe(false);
+});
+
+// 防泄露替身会拒绝经 PATH 调用的 `git -c …`（#293）；CI 上没装替身，靠这条守住导出提交那一步（#1321）。
+it("streamGitArchiveToDirectory exports through a PATH git that rejects the global -c flag", async () => {
+  const { repoDir, headSha } = await createStandaloneGitRepo();
+  const workDir = await makeTempDir("orca-git-ops-no-dash-c-");
+  const basePath = process.env["PATH"] ?? "";
+  const fakeBin = join(workDir, "bin-git-no-dash-c");
+  const callLog = join(workDir, "git-calls.log");
+  const destDir = join(workDir, "dest");
+
+  await mkdir(fakeBin, { recursive: true });
+  // 真 git 在换 PATH 之前就找好；只找得到替身时直接报错，免得假 git 一直转回自己。
+  const realGit = resolveNonShimGitBinary("git", { PATH: basePath });
+  if (!isAbsolute(realGit)) {
+    throw new Error(`PATH 上找不到真 git（跳过防泄露替身之后）：${realGit}`);
+  }
+  // 只拒子命令前面的全局 -c，子命令自己的 -c 放行；常见的带值全局参数连值一起跳过，免得把值当成子命令。
+  await writeFile(
+    join(fakeBin, "git"),
+    [
+      "#!/bin/sh",
+      `printf '%s\\n' "$*" >> ${shellQuote(callLog)}`,
+      "skip=0",
+      'for arg in "$@"; do',
+      '  if [ "$skip" = 1 ]; then skip=0; continue; fi',
+      '  case "$arg" in',
+      `    -c*) printf '假 git 拒绝了全局参数 -c：git %s\\n' "$*" >&2; exit 1 ;;`,
+      "    -C|--git-dir|--work-tree|--namespace) skip=1 ;;",
+      "    -*) ;;",
+      "    *) break ;;",
+      "  esac",
+      "done",
+      `exec ${shellQuote(realGit)} "$@"`,
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+
+  vi.stubEnv("PATH", `${fakeBin}${delimiter}${basePath}`);
+  await streamGitArchiveToDirectory(repoDir, headSha, destDir);
+  expect(await readFile(join(destDir, "nested/hello.txt"), "utf8")).toBe("clean-export\n");
+  expect((await readFile(callLog, "utf8")).split("\n")).toContain(`archive --format=tar ${headSha}`);
+
+  await expect(
+    execFileAsync("git", ["-C", repoDir, "-c", "core.quotepath=false", "rev-parse", "HEAD"]),
+  ).rejects.toThrow("假 git 拒绝了全局参数 -c");
+  const { stdout } = await execFileAsync("git", ["-C", repoDir, "ls-files", "-c"]);
+  expect(stdout, "子命令自己的 -c 不该被拒").toContain("nested/hello.txt");
 });
