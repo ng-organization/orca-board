@@ -1,6 +1,6 @@
 // Node-by-node comparison: every existing node must survive unchanged; additions are accepted
 // only in the listed places. Anything else is reported as a difference.
-import { childNode, childNodes, isNode, isRecord, meaningfulKeys, type AstNode } from "./pretests-fixture-compat-ast.ts";
+import { childNode, childNodes, identifierName, isNode, isRecord, meaningfulKeys, staticKey, type AstNode } from "./pretests-fixture-compat-ast.ts";
 import { compareLists, nameProblem, type CompareContext, type CompareEngine, type NodeComparer } from "./pretests-fixture-compat-context.ts";
 import { compareFunctions, compareTypeMembers } from "./pretests-fixture-compat-functions.ts";
 import { guardedIfProblem } from "./pretests-fixture-compat-guards.ts";
@@ -10,7 +10,7 @@ import { compareArrays, compareObjectLiterals } from "./pretests-fixture-compat-
 import { declaredNames, isFunctionNode } from "./pretests-fixture-compat-names.ts";
 
 function newStatementProblem(added: AstNode, ctx: CompareContext): Problem {
-  if (added.type === "IfStatement") return guardedIfProblem(added, ctx.facts, ctx.after);
+  if (added.type === "IfStatement") return guardedIfProblem(added, ctx);
   if (added.type !== "VariableDeclaration") return `new ${added.type} in an existing function body`;
   const problem = nameProblem(declaredNames(added), ctx.before) ?? newConstProblem(added);
   return problem === undefined ? undefined : `new declaration in an existing function body: ${problem}`;
@@ -29,33 +29,51 @@ function compareStatements(before: readonly AstNode[], after: readonly AstNode[]
   });
 }
 
+/** The name a call chain starts from: `expect` for `expect(x).not.toBe`, `this` for `this.a.b`. */
 function calleeRoot(callee: AstNode | undefined): string | undefined {
   if (callee === undefined) return undefined;
-  if (callee.type === "Identifier") return String(callee["name"]);
-  return calleeRoot(childNode(callee, "object") ?? childNode(callee, "callee"));
+  if (callee.type === "ThisExpression") return "this";
+  return identifierName(callee) ?? calleeRoot(childNode(callee, "object") ?? childNode(callee, "callee") ?? childNode(callee, "tag"));
 }
 
-export function isAssertionCall(node: AstNode, roots: ReadonlySet<string>): boolean {
-  if (node.type !== "CallExpression" && node.type !== "OptionalCallExpression") return false;
-  const root = calleeRoot(childNode(node, "callee"));
-  return root !== undefined && roots.has(root);
+/** These hand their argument straight back, so it goes wherever the call result goes. */
+const PASS_THROUGH_ROOTS: ReadonlySet<string> = new Set(["Promise", "JSON"]);
+
+/** Only code outside this file takes the argument as plain input; anything else may spread, keep or assert on it. */
+function isArgumentFrozen(root: string | undefined, callee: AstNode | undefined, ctx: CompareContext): boolean {
+  if (root === undefined) return true;
+  if (PASS_THROUGH_ROOTS.has(root)) return ctx.frozen || ctx.module.bindings.has(root);
+  const method = callee === undefined ? undefined : staticKey(callee, "property");
+  const isLocal = method !== undefined && ctx.module.functions.has(method);
+  return isLocal || !(root === "this" || ctx.module.imports.has(root));
 }
 
 function compareCalls(before: AstNode, after: AstNode, ctx: CompareContext): Problem {
-  const inAssertion = ctx.inAssertion || isAssertionCall(before, ctx.assertions.roots);
-  return compareFields(before, after, ctx, ["arguments"])
-    ?? compareValues(before["arguments"], after["arguments"], { ...ctx, inAssertion, inArgument: true }, "arguments");
+  const callee = childNode(before, "callee");
+  const root = calleeRoot(callee);
+  const args: CompareContext = {
+    ...ctx,
+    inTestApi: ctx.inTestApi || (root !== undefined && ctx.testApi.all.has(root)),
+    frozen: isArgumentFrozen(root, callee, ctx),
+    inArgument: true,
+  };
+  return compareFields(before, after, ctx, ["arguments"]) ?? compareValues(before["arguments"], after["arguments"], args, "arguments");
 }
 
 function compareDeclarators(before: AstNode, after: AstNode, ctx: CompareContext): Problem {
   const id = childNode(before, "id");
-  const name = id?.type === "Identifier" ? String(id["name"]) : undefined;
-  const init = childNode(before, "init");
-  const isLiteral = init?.type === "ObjectExpression" || init?.type === "ArrayExpression" || init?.type.startsWith("TS") === true;
-  const inAssertion = ctx.inAssertion || (isLiteral && name !== undefined && ctx.assertions.operands.has(name));
-  return compareFields(before, after, ctx, ["init"])
-    ?? compareValues(before["init"], after["init"], { ...ctx, inAssertion, functionName: isFunctionNode(init) ? name : undefined }, "init");
+  const name = identifierName(id);
+  const isFunction = isFunctionNode(childNode(before, "init"));
+  const init: CompareContext = {
+    ...ctx,
+    frozen: !isFunction || name === undefined || ctx.module.used.has(name),
+    // A type annotation may already let callers pass more than the function itself declares.
+    functionName: isFunction && childNode(id, "typeAnnotation") === undefined ? name : undefined,
+  };
+  return compareFields(before, after, ctx, ["init"]) ?? compareValues(before["init"], after["init"], init, "init");
 }
+
+const compareFrozen: NodeComparer = (before, after, ctx) => compareFields(before, after, { ...ctx, frozen: true });
 
 const COMPARERS: Readonly<Record<string, NodeComparer>> = {
   BlockStatement: (before, after, ctx) => ctx.inBody
@@ -74,7 +92,10 @@ const COMPARERS: Readonly<Record<string, NodeComparer>> = {
   OptionalCallExpression: compareCalls,
   NewExpression: compareCalls,
   VariableDeclarator: compareDeclarators,
-  JSXExpressionContainer: (before, after, ctx) => compareFields(before, after, { ...ctx, inArgument: true }),
+  AssignmentExpression: compareFrozen,
+  SpreadElement: compareFrozen,
+  JSXSpreadAttribute: compareFrozen,
+  JSXExpressionContainer: (before, after, ctx) => compareFields(before, after, { ...ctx, inArgument: true, frozen: true }),
   JSXElement: (before, after, ctx) => compareFields(before, after, ctx, ["children"]) ?? compareValues(jsxChildren(before), jsxChildren(after), ctx, "children"),
   JSXFragment: (before, after, ctx) => compareFields(before, after, ctx, ["children"]) ?? compareValues(jsxChildren(before), jsxChildren(after), ctx, "children"),
 };
