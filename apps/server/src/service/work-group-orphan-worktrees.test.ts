@@ -1,140 +1,6 @@
 // #1227：巡检删目录前的现判。前一个清理占着同一仓库的队，排队期间情况变了就不许删。
-import { WORK_GROUPS_INDEX_DOC_NAME, WorkGroupRosterDocSchema } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
-import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
-import type { HerdrClientPort, HerdrExecResult, RemoteExecParams } from "../adapters/herdr-types.ts";
-import { createNoopLogger } from "../adapters/logger.ts";
-import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
-import { createWorktreeReapGate, runGcSweep } from "./work-group-gc-sweep.ts";
-import type { WorkGroupReapDeps } from "./work-group-reap.ts";
-import { runInRepoQueue } from "./work-group-repo-queue.ts";
-
-const GROUP_ID = "wg-101-abc001";
-const NOW_ISO = "2026-12-22T00:00:00.000Z";
-const GAP_SECONDS = 300;
-const SHA = "a".repeat(40);
-const IDLE_ROUNDS = 50;
-let worldCount = 0;
-
-interface Tree { branch?: string; locked?: boolean; dirty?: boolean; merged?: boolean }
-/** `path` 是要看它删没删的那个目录。 */
-interface Case { readonly when: string; readonly change: (world: World, path: string) => unknown }
-type RosterPatch = Readonly<Record<string, unknown>> & { readonly worktrees?: readonly unknown[] };
-
-const nextLoop = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
-const idle = async (): Promise<void> => { for (let i = 0; i < IDLE_ROUNDS; i += 1) await nextLoop(); };
-
-/** 内存里的一台机器：一个仓库、若干工作目录和普通目录，默认分支叫 trunk。 */
-class World {
-  readonly core = new FakeWorkGroupCore("/srv/elsewhere");
-  readonly trees = new Map<string, Tree>();
-  readonly links = new Map<string, string>();
-  readonly dirs = new Set<string>();
-  readonly calls: string[] = [];
-  readonly root: string;
-  readonly repoPath: string;
-  listFails = false;
-  terminalsFail = false;
-  private nowMs = 1_000_000;
-  readonly logs: { readonly event: string; readonly fields: unknown }[] = [];
-  private readonly gate: ReturnType<typeof createWorktreeReapGate>;
-
-  constructor(gapSeconds = GAP_SECONDS) {
-    this.gate = createWorktreeReapGate({ gapSeconds, nowMs: () => this.nowMs });
-    worldCount += 1;
-    this.root = `/srv/orphans${String(worldCount)}`;
-    this.repoPath = `${this.root}/repo`;
-    this.core.writeDocDirect(WORK_GROUPS_INDEX_DOC_NAME, { groups: [GROUP_ID] });
-    this.patch({});
-  }
-
-  wt(name: string): string { return `${this.root}/wt/${name}`; }
-
-  /**
-   * 让 wt/ 成为受管根目录、让这个仓库进巡检名单；两条都不会在这个仓库的队里排按单回收，
-   * 这样 sweepWhileQueued 卡住的就是要测的那条删除本身。
-   */
-  private anchors(): readonly RosterPatch[] {
-    return [
-      { ...this.record(this.wt("anchor"), "feat/anchor"), repoPath: `${this.root}/other-repo` },
-      { machineCode: "m1", branch: "feat/no-path", repoPath: this.repoPath, issueNumber: 101 },
-    ];
-  }
-
-  record(worktreePath: string, branch: string): RosterPatch {
-    return { machineCode: "m1", branch, repoPath: this.repoPath, worktreePath, issueNumber: 101 };
-  }
-
-  patch(patch: RosterPatch): void {
-    const base = {
-      groupId: GROUP_ID, projectId: "repo:0123456789abcdef", issueNumber: 101, issueQueue: [], completedIssues: [], leadTerminalId: "m1:t1",
-      configVersion: "0".repeat(64), createdAt: NOW_ISO, members: [], scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
-    };
-    const { worktrees = [], ...rest } = patch;
-    this.core.writeDocDirect(`owg-${GROUP_ID}`, { ...base, ...rest, worktrees: [...this.anchors(), ...worktrees] });
-  }
-
-  async sweep(advanceSeconds = 0): Promise<void> {
-    this.nowMs += advanceSeconds * 1_000;
-    const client: HerdrClientPort = {
-      ...this.core.client,
-      listTerminals: (all) => (this.terminalsFail ? Promise.reject(new Error("connection lost")) : this.core.client.listTerminals(all)),
-      execOnMachine: (params) => Promise.resolve(this.exec(params)),
-    };
-    const deps: WorkGroupReapDeps = {
-      herdrClient: client, herdrDispatch: this.core.dispatch, logger: { ...createNoopLogger(), info: (event, fields) => { this.logs.push({ event, fields }); } }, nowIso: NOW_ISO,
-      boardService: { listMachineStates: () => [] }, store: { ensureMachineCode: () => "m2" },
-    };
-    const roster = WorkGroupRosterDocSchema.parse(this.core.readDoc(`owg-${GROUP_ID}`).value);
-    const { terminals } = await client.listTerminals(true);
-    await runGcSweep(deps, { rosters: [roster], terminals, machineCtx: { byCode: new Map(), byName: new Map() }, worktrees: true, gate: this.gate });
-  }
-
-  /** 占住这个仓库的队，触发一轮巡检；等它排上队以后跑 `change`，再放行。 */
-  async sweepWhileQueued(advanceSeconds: number, change: () => unknown): Promise<void> {
-    const held = Promise.withResolvers<undefined>();
-    const holder = runInRepoQueue({ machine: "m1", repoPath: this.repoPath }, () => held.promise);
-    const sweep = this.sweep(advanceSeconds);
-    try {
-      await idle();
-      await change();
-    } finally {
-      held.resolve(undefined);
-      await Promise.all([holder, sweep]);
-    }
-  }
-
-  removals(): readonly string[] { return this.calls.filter((call) => / worktree remove |^rm /u.test(call)); }
-
-  private exec(params: RemoteExecParams): HerdrExecResult {
-    const { argv } = params;
-    const last = argv.at(-1) ?? "";
-    this.calls.push(argv.join(" "));
-    if (argv[0] === "realpath") return this.realpath(last);
-    if (argv[0] === "test") return fakeHcExecResult({ code: this.trees.has(last) ? 0 : 1 });
-    if (argv[0] === "rm") this.dirs.delete(last);
-    if (argv[0] === "gh") return fakeHcExecResult({ code: 1, stderr: "offline" });
-    return argv[0] === "git" ? this.git(argv, last) : fakeHcExecResult();
-  }
-
-  private realpath(path: string): HerdrExecResult {
-    const link = [...this.links].find(([from]) => path === from || path.startsWith(`${from}/`));
-    return fakeHcExecResult({ stdout: `${link === undefined ? path : link[1] + path.slice(link[0].length)}\n` });
-  }
-
-  private git(argv: readonly string[], last: string): HerdrExecResult {
-    if (argv.includes("symbolic-ref")) return fakeHcExecResult({ stdout: "refs/remotes/origin/trunk\n" });
-    if (argv.includes("merge-base")) return fakeHcExecResult({ code: last === "refs/remotes/origin/trunk" ? 0 : 1 });
-    if (argv.includes("status")) return fakeHcExecResult({ stdout: this.trees.get(argv[2] ?? "")?.dirty === true ? "?? new.md\n" : "" });
-    if (argv.includes("remove")) this.trees.delete(last);
-    if (!argv.includes("list")) return fakeHcExecResult();
-    if (argv[2] !== this.repoPath) return fakeHcExecResult({ stdout: `worktree ${String(argv[2])}\nHEAD ${SHA}\n\n` });
-    if (this.listFails) return fakeHcExecResult({ code: 128, stderr: "fatal: not a git repository\n" });
-    const blocks = [...this.trees].map(([path, tree]) =>
-      [`worktree ${path}`, `HEAD ${SHA}`, tree.branch !== undefined ? `branch refs/heads/${tree.branch}` : "detached", ...(tree.locked === true ? ["locked busy"] : [])].join("\n"));
-    return fakeHcExecResult({ stdout: `${[`worktree ${this.repoPath}\nHEAD ${SHA}\nbranch refs/heads/trunk`, ...blocks].join("\n\n")}\n\n` });
-  }
-}
+import { GAP_SECONDS, GROUP_ID, World, type Case, type Tree } from "./work-group-orphan-worktrees-test-fixture.ts";
 
 /** 一个已经看到过一次的孤儿；下一轮拨过间隔就该删。 */
 async function seenOrphan(tree: Tree = {}): Promise<{ readonly world: World; readonly orphan: string }> {
@@ -169,7 +35,90 @@ describe("孤儿工作目录：排队轮到时现判", () => {
   });
 });
 
+const REBUILT_SHA = "b".repeat(40);
+
+describe("孤儿工作目录：真删前最后再核一遍", () => {
+  it("最后一遍不再解真实路径：查完改动以后，到删之前没有一条 realpath", async () => {
+    const { world, orphan } = await seenOrphan();
+    await world.core.addTerminal("m1:t9", {}, `${world.root}/somewhere`);
+    await world.sweep(GAP_SECONDS);
+    const removeAt = world.calls.indexOf(`git -C ${world.repoPath} worktree remove -- ${orphan}`);
+    expect(removeAt).toBeGreaterThan(0);
+    const statusAt = world.calls.findLastIndex((call) => call.includes(" status "));
+    expect(world.calls.slice(statusAt, removeAt).filter((call) => call.startsWith("realpath "))).toEqual([]);
+    expect(world.calls.slice(0, statusAt).some((call) => call.startsWith("realpath ")), "真实路径应在前面解好").toBe(true);
+  });
+
+  it.each<Case>([
+    { when: "进了活终端", change: (world, orphan) => world.core.addTerminal("m1:t9", {}, orphan) },
+    { when: "登记进了组文档", change: (world, orphan) => { world.patch({ worktrees: [world.record(orphan, "feat/late")] }); } },
+    { when: "有了新提交", change: (world, orphan) => { world.trees.set(orphan, { head: REBUILT_SHA }); } },
+    { when: "被锁上了", change: (world, orphan) => { world.trees.set(orphan, { locked: true }); } },
+  ])("看完改动之后$when：不删", async ({ change }) => {
+    const { world, orphan } = await seenOrphan();
+    let changed = false;
+    world.afterCall = async (call) => {
+      if (changed || !call.startsWith(`git -C ${orphan} status`)) return;
+      changed = true;
+      await change(world, orphan);
+    };
+    await world.sweep(GAP_SECONDS);
+    expect(changed, "应已走到看改动这一步").toBe(true);
+    expect(world.removals()).toEqual([]);
+  });
+});
+
 describe("孤儿工作目录：计时与范围", () => {
+  it("有人在里面待过：人走以后要重新满一个间隔才收", async () => {
+    const { world, orphan } = await seenOrphan();
+    await world.core.addTerminal("m1:t9", {}, orphan);
+    await world.sweep(GAP_SECONDS / 2);
+    await world.core.finish("m1:t9");
+    await world.sweep(GAP_SECONDS / 2);
+    expect(world.trees.has(orphan), "人刚走，不许收").toBe(true);
+    await world.sweep(GAP_SECONDS - 1);
+    expect(world.trees.has(orphan)).toBe(true);
+    await world.sweep(1);
+    expect(world.trees.has(orphan)).toBe(false);
+  });
+
+  it.each<{ readonly what: string; readonly tree: Tree }>([
+    { what: "HEAD", tree: { head: REBUILT_SHA } },
+    { what: "分支", tree: { branch: "feat/rebuilt" } },
+  ])("同一路径删了重建、$what 不一样了：从头计时", async ({ tree }) => {
+    const { world, orphan } = await seenOrphan();
+    world.trees.set(orphan, tree);
+    await world.sweep(GAP_SECONDS);
+    expect(world.trees.has(orphan), "新目录才第一次看到").toBe(true);
+    await world.sweep(GAP_SECONDS);
+    expect(world.trees.has(orphan)).toBe(false);
+  });
+});
+
+describe("孤儿工作目录：不收的情形", () => {
+  it.each<{ readonly what: string; readonly tree: Tree; readonly reason: string }>([
+    { what: "被忽略的 .env", tree: { ignoredEnv: "config/.env.local\n" }, reason: "ignored_env_file" },
+    { what: "嵌套的 git 目录", tree: { nestedGit: true }, reason: "nested_git" },
+  ])("里面有$what：不收，记日志说明原因", async ({ tree, reason }) => {
+    const { world, orphan } = await seenOrphan(tree);
+    await world.sweep(GAP_SECONDS);
+    expect(world.removals()).toEqual([]);
+    expect(world.logs).toContainEqual({ event: "work_group_orphan_worktree_skipped", fields: { machine: "m1", repoPath: world.repoPath, worktreePath: orphan, reason } });
+  });
+
+  it("受管根目录以外的：歇一个间隔再查，中间不再解任何真实路径", async () => {
+    const world = new World();
+    world.trees.set(`${world.root}/elsewhere/left`, {});
+    const realpaths = (): number => world.calls.filter((call) => call.startsWith("realpath ")).length;
+    await world.sweep();
+    const first = realpaths();
+    expect(first).toBeGreaterThan(0);
+    await world.sweep(GAP_SECONDS - 1);
+    expect(realpaths()).toBe(first);
+    await world.sweep(1);
+    expect(realpaths()).toBeGreaterThan(first);
+  });
+
   it("中间有一轮没查成，就重新计时", async () => {
     const { world, orphan } = await seenOrphan();
     world.listFails = true;
@@ -180,11 +129,17 @@ describe("孤儿工作目录：计时与范围", () => {
     await world.sweep(GAP_SECONDS);
     expect(world.trees.has(orphan)).toBe(false);
   });
+});
 
+describe("孤儿工作目录：对不上登记就不删", () => {
   it.each<Case>([
     { when: "里面还放着另一个工作目录", change: (world, orphan) => { world.trees.set(`${orphan}/.worktrees/inner`, { branch: "feat/inner" }); } },
     { when: "登记的分支挪到了这个目录", change: (world) => { world.patch({ worktrees: [world.record(world.wt("moved-away"), "feat/moved")] }); } },
     { when: "有一条登记的路径不是绝对路径，对不上是哪个目录", change: (world) => { world.patch({ worktrees: [world.record("../wt/orphan", "feat/relative")] }); } },
+    { when: "登记的路径这次没解出来（realpath 被杀），它可能就是这个目录", change: (world) => {
+      world.killedRealpath = `${world.root}/alias`;
+      world.patch({ worktrees: [world.record(world.killedRealpath, "feat/alias")] });
+    } },
     { when: "登记的路径经过符号链接", change: (world) => {
       world.links.set(`${world.root}/link`, `${world.root}/wt`);
       world.patch({ worktrees: [world.record(`${world.root}/link/orphan`, "feat/via-link")] });
@@ -216,42 +171,5 @@ describe("孤儿工作目录：计时与范围", () => {
     await world.sweep();
     await world.sweep(GAP_SECONDS);
     expect(world.trees.has(deep)).toBe(true);
-  });
-});
-
-describe("验收临时目录：排队轮到时现判", () => {
-  const seed = (world: World): string => {
-    const scratch = `${world.root}/scratch-90`;
-    world.dirs.add(scratch);
-    world.trees.set(`${scratch}/pretests`, {});
-    world.patch({ completedIssues: [90], scratchDirs: [{ machineCode: "m1", path: scratch, repoPath: world.repoPath, issueNumber: 90 }] });
-    return scratch;
-  };
-
-  it("排队期间什么都没变：摘登记、删目录、移出组文档", async () => {
-    const world = new World();
-    const scratch = seed(world);
-    await world.sweepWhileQueued(0, () => { expect(world.removals()).toEqual([]); });
-    expect(world.dirs.has(scratch)).toBe(false);
-    expect(world.trees.has(`${scratch}/pretests`)).toBe(false);
-    expect(world.core.readDoc(`owg-${GROUP_ID}`).value).toMatchObject({ scratchDirs: [] });
-  });
-
-  it.each<Case>([
-    { when: "这张单又排进了队", change: (world, scratch) => { world.patch({ issueQueue: [90], completedIssues: [90], scratchDirs: [{ machineCode: "m1", path: scratch, repoPath: world.repoPath, issueNumber: 90 }] }); } },
-    { when: "登记撤掉了", change: (world) => { world.patch({ completedIssues: [90] }); } },
-    { when: "进了活终端", change: (world, scratch) => world.core.addTerminal("m1:t9", {}, scratch) },
-    { when: "里面登记了一个工作目录", change: (world, scratch) => {
-      world.patch({
-        completedIssues: [90], scratchDirs: [{ machineCode: "m1", path: scratch, repoPath: world.repoPath, issueNumber: 90 }],
-        worktrees: [world.record(`${scratch}/pretests`, "feat/inside")],
-      });
-    } },
-  ])("排队期间$when：一条删除命令都不发", async ({ change }) => {
-    const world = new World();
-    const scratch = seed(world);
-    await world.sweepWhileQueued(0, () => change(world, scratch));
-    expect(world.removals()).toEqual([]);
-    expect(world.dirs.has(scratch)).toBe(true);
   });
 });

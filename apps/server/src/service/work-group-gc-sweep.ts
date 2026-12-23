@@ -68,6 +68,6 @@ export async function runGcSweep(deps: WorkGroupReapDeps, input: GcSweepInput): 
     }
   }
   if (input.worktrees && input.gate !== undefined) {
-    await sweepOrphanWorktrees(deps, { rosters: input.rosters, machineCtx: input.machineCtx, gate: input.gate });
+    await sweepOrphanWorktrees(deps, { rosters: input.rosters, terminals: input.terminals, machineCtx: input.machineCtx, gate: input.gate });
   }
 }
