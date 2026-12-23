@@ -92,6 +92,13 @@ type AnswerResult = z.infer<typeof AnswerResultSchema>;
 
 type ServiceDeps = Pick<ServicePartDeps, "herdrClient" | "herdrDispatch" | "boardService" | "store" | "eventBus" | "logger" | "now">;
 
+/** 从叫醒、提醒的那句话里取出条目编号；没带就报出整句话。 */
+export function entryIdIn(text: string | undefined): string {
+  const id = /\[entry ([^\]\s]+)\]/u.exec(text ?? "")?.[1];
+  if (id === undefined) throw new Error(`no [entry ...] in: ${text ?? "(nothing was sent)"}`);
+  return id;
+}
+
 /** 出错写成错误码，成功写成 status，一眼能比。 */
 export const outcomeOf = (result: AnswerResult): string => (result.ok ? result.output.status : result.code);
 
@@ -132,8 +139,8 @@ export class AsksRig {
   readonly logger: ServerLogger;
   readonly events: () => Promise<readonly Fields[]>;
   nowIso = START;
-  /** 每次真要往终端发话之前调一下；抛错就当没送到。 */
-  beforeSend: (terminalId: string) => void = () => undefined;
+  /** 每次真要往终端发话之前调一下；抛错就当没送到，返回 Promise 就停在送到一半，等它好了再送。 */
+  beforeSend: (terminalId: string) => unknown = () => undefined;
   /** 每次写文档之前调一下；抛错就当没写成。 */
   beforeWrite: (docName: string) => void = () => undefined;
   private readonly eventBus: BoardEventBus;
@@ -184,7 +191,7 @@ export class AsksRig {
     const inner = this.core.dispatch;
     return {
       ...inner,
-      sendToTerminal: async (params) => { this.beforeSend(toAddress(params.terminal)); return inner.sendToTerminal(params); },
+      sendToTerminal: async (params) => { await this.beforeSend(toAddress(params.terminal)); return inner.sendToTerminal(params); },
       setDoc: async (params) => {
         this.beforeWrite(params.name);
         if (inner.setDoc === undefined) throw new Error("fake herdr-core has no setDoc");

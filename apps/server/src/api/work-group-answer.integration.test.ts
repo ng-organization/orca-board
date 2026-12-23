@@ -48,6 +48,13 @@ function thinCli(h: Harness, server: RunningServer, groupId: string, role: strin
 const decide = (question: string, ...extra: readonly string[]): string[] =>
   ["report", "decide", "--question", question, "--option", "现在迁", "--option", "先不迁", "--option", "只迁一半", "--recommendation", "先不迁", "--reason", "没有回滚窗口", ...extra];
 
+/** 报完「要你定」，瘦命令行印出来的那个编号。 */
+function printedId(output: string): string {
+  const id = /[\w:.-]+#\d+/u.exec(output)?.[0];
+  if (id === undefined) throw new Error(`没印编号：${output}`);
+  return id;
+}
+
 const InboxSchema = z.looseObject({ inbox: z.array(z.looseObject({ id: z.string(), ask: z.unknown().optional(), answer: z.unknown().optional(), supersededBy: z.unknown().optional() })) });
 async function readInbox(server: RunningServer, groupId: string) {
   return InboxSchema.parse(okJson(await call(server, "GET", `/work-groups/${groupId}`), "workGroups.get")).inbox;
@@ -67,20 +74,20 @@ it("组员报、负责人答、再答一次、拿旧问法答、只记一笔：�
     return output;
   };
 
-  await ok(worker(...decide("要不要现在迁移？", "--if-undecided", "发布往后推", "--option-effect", "1:money,irreversible", "--option-effect", "2:none")));
-  await ok(lead("answer", "t5#1", TEXT));
-  expect(await ok(lead("answer", "t5#1", "改主意了")), "印出上次答的").toContain(TEXT);
+  const first = printedId(await ok(worker(...decide("要不要现在迁移？", "--if-undecided", "发布往后推", "--option-effect", "1:money,irreversible", "--option-effect", "2:none"))));
+  await ok(lead("answer", first, TEXT));
+  expect(await ok(lead("answer", first, "改主意了")), "印出上次答的").toContain(TEXT);
   expect(h.core.sendsTo("m1:t5").map((send) => send.text)).toEqual([expect.stringContaining(TEXT)]);
 
-  await ok(worker(...decide("要人去点一下吗？", "--needs", "act", "--step", "打开设置", "--step", "点同意", "--device", "phone")));
-  await ok(worker(...decide("只迁一半行不行？", "--replaces", "t5#2")));
-  const stale = await lead("answer", "t5#2", TEXT);
+  const second = printedId(await ok(worker(...decide("要人去点一下吗？", "--needs", "act", "--step", "打开设置", "--step", "点同意", "--device", "phone"))));
+  const third = printedId(await ok(worker(...decide("只迁一半行不行？", "--replaces", second))));
+  const stale = await lead("answer", second, TEXT);
   expect(stale.code, stale.output).toBe(1);
   expect(stale.output).toContain("只迁一半行不行？");
   for (const bad of [["--option-effect", "1:money", "--option-effect", "1:out"], ["--option-effect", "4:money"]]) {
     expect((await worker(...decide("写错的后果", ...bad))).code, bad.join(" ")).not.toBe(0);
   }
-  await ok(worker("answer", "t5#3", "当面说过了", "--received"));
+  await ok(worker("answer", third, "当面说过了", "--received"));
 
   const inbox = await readInbox(server, groupId);
   const effects = [{ costsMoney: true, sendsOut: false, irreversible: true }, { costsMoney: false, sendsOut: false, irreversible: false }, null];
@@ -95,4 +102,5 @@ it("组员报、负责人答、再答一次、拿旧问法答、只记一笔：�
     for (const change of changes) expect(change).toMatchObject({ projectId: PROJECT_ID, groupId });
   }, { timeout: 2_000, interval: 20 });
   expect(JSON.stringify(stream.frames)).not.toContain("先不做迁移");
+  expect(await ok(worker("report", "stuck", "--where", "build", "--tried", "rerun", "--needs", "token")), "别的上报照旧不印").toBe("");
 });

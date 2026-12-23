@@ -66,6 +66,19 @@ it("负责人报的单子做完了、没记答复：也拦下，写明没记；�
   expect(await disband(rig)).toMatchObject({ ok: true, output: { disbanded: true } });
 });
 
+it.each(["t1", "m1:t1"])("负责人的角色名不叫 lead、只剩标签补来的占位（报的人写作 %s）：也拦下；同名角色的组员报的不拦", async (from) => {
+  const rig = await busyRig();
+  const placeholder = { recoveredFromLabel: true, role: "lead-small" };
+  rig.putInbox(GROUP_A, [askEntry("t1#1", { ...placeholder, from }, null), askEntry("t5#1", { ...placeholder, summary: "组员问的" }, null)]);
+  const refused = await disband(rig, true);
+  expect(refused).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+  expect(JSON.stringify(refused)).toContain("t1#1");
+  expect(JSON.stringify(refused)).not.toContain("组员问的");
+
+  expect(await rig.answer(OWNER, { entryId: "t1#1", text: "先不迁" })).toMatchObject({ ok: true });
+  expect(await disband(rig)).toMatchObject({ ok: true, output: { disbanded: true } });
+});
+
 it("只剩组员报的、升级前留下的：照常解散", async () => {
   const rig = await startAsksRig();
   rig.putRoster(GROUP_A, { completedIssues: [ISSUE_A] });
