@@ -22,6 +22,9 @@ function execFolder(call: ExecCall): string | null {
 it("第 5 条：别的机器上的 AI：git 经 herdr-core 的 exec 在那台机器上、那个目录里跑，返回格式跟第 1 条一样", async () => {
   await withFilesEnv({ repos: { "remote-app": REPO }, terminals: [AI_ON_BOX2] }, async (env) => {
     // 只看本次请求新增的 exec：服务启动时解析项目会在父目录探测外层仓库，跟 /files 无关。
+    // 认项目在开门以后做（#1388），先等认完再取基线。
+    const kinds = () => env.server.boardService.listAgents({ kind: "owner" }).projects.map((project) => project.kind);
+    await expect.poll(kinds, { timeout: 3_000, interval: 25 }).not.toContain("resolving");
     const before = env.execCalls().length;
     const reply = okReply(await env.listFiles(env.agentId(AI_ON_BOX2.name), { limit: 200 }));
     expect(reply.root).toBe(env.dirOf("remote-app"));
