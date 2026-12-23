@@ -131,6 +131,17 @@ it.each(Object.keys(CLEAN_FILES))("不误报：%s", (path) => {
   expect(findingsIn(path)).toEqual([]);
 });
 
+it("^ 开头的路径规则不误报更深的同名目录：单独扫一份", async () => {
+  const relPath = "other/config/prod/secret.txt";
+  const res = await scanVirtualFilesWithGitleaks({
+    files: [{ relPath, locationPrefix: "s", lines: [{ location: "s line 1", text: "干净内容" }] }],
+    env: fx.baseEnv,
+    gitleaksBin: "gitleaks",
+    privateConfigPath: fx.privateConfigPath,
+  });
+  expect(res).toEqual({ kind: "clean" });
+});
+
 it("命中清单不带密钥、私人词和文件名原文", () => {
   const text = findings.join("\n");
   for (const raw of [TOKEN, STRIPE, BEARER, PRIVATE_HOST, "SuperSecretPass123", "secret-notes.txt"]) {
@@ -177,18 +188,19 @@ it("git 能报版本、取改动时才失败，提取照样报错", async () => 
 });
 
 it.each([
-  { label: "密钥那遍", slowWhen: "*" },
-  { label: "私人词那遍", slowWhen: "*fake-private.toml*" },
-])("gitleaks 到点还没扫完（$label）算出错，不算干净", async ({ slowWhen }) => {
+  { label: "密钥那遍", slowWhen: "*default.toml*", failed: "默认密钥规则扫描失败" },
+  { label: "私人词那遍", slowWhen: "*fake-private.toml*", failed: "本机私人词规则扫描失败" },
+])("gitleaks 到点还没扫完（只慢 $label）算出错，不算干净", async ({ slowWhen, failed }) => {
   const slowGitleaks = join(fx.tempDir, "slow-gitleaks");
   await writeExecutableScript(slowGitleaks, `#!/bin/sh\ncase "$*" in ${slowWhen}) exec /bin/sleep 30 ;; esac\necho "[]"\n`);
   const res = await scanVirtualFilesWithGitleaks({
     files: [{ relPath: "s.txt", locationPrefix: "s", lines: [{ location: "s line 1", text: `token=${TOKEN}` }] }],
     env: fx.baseEnv,
     gitleaksBin: slowGitleaks,
+    defaultConfigPath: join(fx.tempDir, "default.toml"),
     privateConfigPath: fx.privateConfigPath,
     timeoutMs: 500,
   });
   expect(res.kind).toBe("error");
-  expect(JSON.stringify(res)).toContain("timed out");
+  expect(res).toHaveProperty("message", expect.stringMatching(new RegExp(`^${failed}.*timed out`, "u")));
 });
