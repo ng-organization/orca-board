@@ -1,9 +1,14 @@
 // 负责人额度用完换号重起时挑哪个号：跟起角色共用同一套排序和跳过规则，对接的号不进候选。
-import { workGroupRosterDocName, type QuotaAccount, type RoleEntry, type WorkGroupRosterDoc } from "@orca-board/contract";
-import { expect, it } from "vitest";
-import type { HerdrRunParams } from "../adapters/herdr-types.ts";
+import { AgentIdSchema, workGroupRosterDocName, type QuotaAccount, type RoleEntry, type WorkGroupRosterDoc } from "@orca-board/contract";
+import { expect, it, onTestFinished } from "vitest";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { HerdrClientPort, HerdrRunParams } from "../adapters/herdr-types.ts";
+import { createNoopLogger } from "../adapters/logger.ts";
 import { CLAUDE, LIAISON, NOW, account, accountRuntime, bound, liveTerminal, quota, quotaServiceOf } from "../testing/work-group-account-test-fixture.ts";
 import { FakeWorkGroupCore } from "../testing/work-group-core-test-fixture.ts";
+import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixture.ts";
+import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
+import type { LeadLauncher, LeadRelaunchWiring } from "./work-group-lead-relaunch-launch.ts";
 import {
   QuotaRelaunchThrottle, relaunchQuotaExhaustedLead, resolveLaunchArgv, resolveRelaunchPool, selectReplacementAccount,
 } from "./work-group-supervisor-relaunch.ts";
@@ -24,6 +29,23 @@ function relaunchInput(leadRole: RoleEntry, core = new FakeWorkGroupCore("/work"
   };
 }
 
+/** 第一次起负责人那几步的替身：不写文件，只把账号包到命令上；凭证服务是内存里真的那个。 */
+function withLaunchWiring<T extends { readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort }>(input: T): T & { readonly launchWiring: LeadRelaunchWiring } {
+  const { herdrClient, herdrDispatch } = input;
+  const logger = createNoopLogger();
+  const board = createMemoryBoard(herdrClient, logger);
+  onTestFinished(() => board.close());
+  const leadLauncher: LeadLauncher = {
+    buildIdentity: () => ({ kind: "standalone_agent", machineCode: "m1", agentId: AgentIdSchema.parse("m1:t-new") }),
+    stage: ({ wrapCommand }) => Promise.resolve({
+      dirPath: "/tmp/orca-role.unit", credentialFilePath: "", orcaScriptPath: "", settingsFilePath: "", devicePath: "", providerEnv: {}, command: wrapCommand(["claude"]),
+    }),
+    run: ({ labels }, staged) => herdrDispatch.runTerminal({ argv: staged.command, labels }),
+  };
+  const cleanupTracker = new WorkGroupCleanupTracker({ herdrClient, authService: board.authService, logger });
+  return { ...input, launchWiring: { leadLauncher, authService: board.authService, cleanupTracker, getApiBaseUrl: () => "local-api", logger } };
+}
+
 /** 真走一遍换号重起：停旧终端、用新号起新终端。返回结果和起终端的参数。 */
 async function relaunch(aliases: readonly string[], accounts: readonly QuotaAccount[]) {
   const core = new FakeWorkGroupCore("/work");
@@ -31,10 +53,10 @@ async function relaunch(aliases: readonly string[], accounts: readonly QuotaAcco
   await core.addTerminal("t-lead");
   const runs: HerdrRunParams[] = [];
   const input = relaunchInput(leadWith(...aliases), core);
-  const outcome = await relaunchQuotaExhaustedLead({
+  const outcome = await relaunchQuotaExhaustedLead(withLaunchWiring({
     ...input, accountBindings: aliases.map((alias, i) => claude(alias, String(i + 1))), quotaOutput: quota({ claude_code: accounts }),
     herdrDispatch: { ...core.dispatch, runTerminal: (params) => { runs.push(params); return Promise.resolve(liveTerminal("t-new", params.labels)); } },
-  });
+  }));
   return { outcome, runs };
 }
 
@@ -63,7 +85,7 @@ it("候选里没有对接配的号；写成 m1 的绑定按本机编号也认得
     accountBindings: [claude("claude-a", "1"), { ...claude("claude-b", "2"), machineId: "core-1" }, claude("claude-liaison", "3")],
   };
   expect(resolveRelaunchPool(input)).toEqual(["claude-a", "claude-b"]);
-  expect(resolveLaunchArgv({ ...input, buildLeadCommand: () => ["claude"] }, "claude-a", "takeover").slice(0, 3)).toEqual(["cswap", "run", "1"]);
+  expect(resolveLaunchArgv(input, "claude-a", ["claude"]).slice(0, 3)).toEqual(["cswap", "run", "1"]);
 });
 
 it("对接没配号时，候选里没有本机的默认登录号", () => {

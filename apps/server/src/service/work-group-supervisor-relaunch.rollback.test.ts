@@ -1,4 +1,5 @@
 import {
+  AgentIdSchema,
   WorkGroupRosterDocSchema,
   workGroupRosterDocName,
   type AccountBindingEntry,
@@ -7,8 +8,11 @@ import {
   type RoleEntry,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
-import { expect, it } from "vitest";
-import type { HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { expect, it, onTestFinished } from "vitest";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import type { HerdrClientPort, HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { createNoopLogger } from "../adapters/logger.ts";
+import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixture.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
 import {
   QuotaRelaunchThrottle,
@@ -17,6 +21,8 @@ import {
 } from "./work-group-supervisor-relaunch.ts";
 import { createAccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { selectAccountForRole } from "./work-group-account-select.ts";
+import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
+import type { LeadLauncher, LeadRelaunchWiring } from "./work-group-lead-relaunch-launch.ts";
 
 const NOW = Date.UTC(2026, 11, 20, 12, 0, 0);
 const GROUP = "wg-1029-relxt1";
@@ -148,6 +154,23 @@ async function setupHarness(rosterLeadId = OLD_LEAD): Promise<{ readonly core: F
   return { core, steps, runTerminal };
 }
 
+/** 第一次起负责人那几步的替身：不写文件，只把账号包到命令上；凭证服务是内存里真的那个。 */
+function withLaunchWiring<T extends { readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort }>(input: T): T & { readonly launchWiring: LeadRelaunchWiring } {
+  const { herdrClient, herdrDispatch } = input;
+  const logger = createNoopLogger();
+  const board = createMemoryBoard(herdrClient, logger);
+  onTestFinished(() => board.close());
+  const leadLauncher: LeadLauncher = {
+    buildIdentity: () => ({ kind: "standalone_agent", machineCode: "m1", agentId: AgentIdSchema.parse("m1:t-new") }),
+    stage: ({ wrapCommand }) => Promise.resolve({
+      dirPath: "/tmp/orca-role.unit", credentialFilePath: "", orcaScriptPath: "", settingsFilePath: "", devicePath: "", providerEnv: {}, command: wrapCommand(["claude"]),
+    }),
+    run: ({ labels }, staged) => herdrDispatch.runTerminal({ argv: staged.command, labels }),
+  };
+  const cleanupTracker = new WorkGroupCleanupTracker({ herdrClient, authService: board.authService, logger });
+  return { ...input, launchWiring: { leadLauncher, authService: board.authService, cleanupTracker, getApiBaseUrl: () => "local-api", logger } };
+}
+
 // #1148: the old selectAlternateLeadAccount was replaced by the shared selectAccountForRole; these cases keep
 // the original intent (skip the current account, known quota before unknown, load before usage) on the new ranking.
 async function pickAlternate(input: {
@@ -213,7 +236,7 @@ it("prefers known 30% account over accounts with unavailable or not_reported win
 
 it("returns launch_failed when stopping old terminal throws a non-not_found error", async () => {
   const h = await setupHarness(OLD_LEAD);
-  const out = await relaunchQuotaExhaustedLead({
+  const out = await relaunchQuotaExhaustedLead(withLaunchWiring({
     roster: makeRoster(OLD_LEAD), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,
     aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: [bind("claude-a"), bind("claude-b")], terminals: [],
     throttle: new QuotaRelaunchThrottle({ gapMinutes: 10 }), herdrClient: h.core.client,
@@ -223,7 +246,7 @@ it("returns launch_failed when stopping old terminal throws a non-not_found erro
       runTerminal: h.runTerminal,
     },
     reason: "quota", nowMs: NOW,
-  });
+  }));
   expect(out).toMatchObject({ ok: false, code: "launch_failed", reason: "permission denied" });
   expect(h.steps).toEqual([]);
 });
@@ -231,30 +254,30 @@ it("returns launch_failed when stopping old terminal throws a non-not_found erro
 it("checks alternate account before consuming throttle cooldown", async () => {
   const h = await setupHarness();
   const throttle = new QuotaRelaunchThrottle({ gapMinutes: 10 });
-  const missing = await relaunchQuotaExhaustedLead({
+  const missing = await relaunchQuotaExhaustedLead(withLaunchWiring({
     roster: makeRoster(), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,
     aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: [bind("claude-a")], terminals: [],
     throttle, herdrClient: h.core.client, herdrDispatch: { ...h.core.dispatch, runTerminal: h.runTerminal }, reason: "quota", nowMs: NOW,
-  });
+  }));
   expect(missing).toMatchObject({ ok: false, code: "no_alternate_account" });
   expect(throttle.lastRelaunchAt(GROUP)).toBeNull();
 });
 
 it("updates roster CAS before sendToTerminal and cleans up new terminal if CAS conflicts or send fails", async () => {
   const conflictHarness = await setupHarness("t-other-lead");
-  const conflictOut = await relaunchQuotaExhaustedLead({
+  const conflictOut = await relaunchQuotaExhaustedLead(withLaunchWiring({
     roster: makeRoster(OLD_LEAD), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,
     aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: [bind("claude-a"), bind("claude-b")], terminals: [],
     throttle: new QuotaRelaunchThrottle({ gapMinutes: 10 }), herdrClient: conflictHarness.core.client,
     herdrDispatch: { ...conflictHarness.core.dispatch, runTerminal: conflictHarness.runTerminal }, reason: "quota", nowMs: NOW,
-  });
+  }));
   expect(conflictOut).toMatchObject({ ok: false, code: "launch_failed" });
   expect([...conflictHarness.core.kills, ...conflictHarness.core.removes]).toContain("t-new1");
   expect(conflictHarness.core.sendsTo("t-new1")).toEqual([]);
   expect(WorkGroupRosterDocSchema.parse(conflictHarness.core.readDoc(workGroupRosterDocName(GROUP)).value).leadTerminalId).toBe("t-other-lead");
 
   const sendFailHarness = await setupHarness(OLD_LEAD);
-  const sendFailOut = await relaunchQuotaExhaustedLead({
+  const sendFailOut = await relaunchQuotaExhaustedLead(withLaunchWiring({
     roster: makeRoster(OLD_LEAD), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,
     aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: [bind("claude-a"), bind("claude-b")], terminals: [],
     throttle: new QuotaRelaunchThrottle({ gapMinutes: 10 }), herdrClient: sendFailHarness.core.client,
@@ -264,7 +287,7 @@ it("updates roster CAS before sendToTerminal and cleans up new terminal if CAS c
       sendToTerminal: () => Promise.reject(new Error("send failed")),
     },
     reason: "quota", nowMs: NOW,
-  });
+  }));
   expect(sendFailOut).toMatchObject({ ok: false, code: "launch_failed", reason: "send failed" });
   expect([...sendFailHarness.core.kills, ...sendFailHarness.core.removes]).toContain("t-new1");
   expect(WorkGroupRosterDocSchema.parse(sendFailHarness.core.readDoc(workGroupRosterDocName(GROUP)).value).leadTerminalId).toBe(OLD_LEAD);
@@ -274,7 +297,7 @@ it("updates roster CAS before sendToTerminal and cleans up new terminal if CAS c
 it("refuses to report ok when roster doc is missing (group disbanded) and cleans up launched terminal", async () => {
   const core = new FakeWorkGroupCore("/work/fake-repo");
   await core.addTerminal(OLD_LEAD, { group: GROUP, "orca.role": "lead", "orca.account": "claude-a" });
-  const out = await relaunchQuotaExhaustedLead({
+  const out = await relaunchQuotaExhaustedLead(withLaunchWiring({
     roster: makeRoster(OLD_LEAD), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,
     aiProgram: CLAUDE_PROGRAM, machineId: "m1", accountBindings: [bind("claude-a"), bind("claude-b")], terminals: [],
     throttle: new QuotaRelaunchThrottle({ gapMinutes: 10 }), herdrClient: core.client,
@@ -286,7 +309,7 @@ it("refuses to report ok when roster doc is missing (group disbanded) and cleans
       },
     },
     reason: "quota", nowMs: NOW,
-  });
+  }));
   expect(out).toMatchObject({ ok: false, code: "launch_failed" });
   expect([...core.kills, ...core.removes]).toContain("t-new1");
 });
