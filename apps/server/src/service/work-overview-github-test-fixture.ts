@@ -66,6 +66,8 @@ export class FakeGithub {
   answerWith: (call: GhCall) => unknown = () => undefined;
   /** 每次回答前先等它。 */
   gate: Promise<void> = Promise.resolve();
+  /** 改过名的仓库，旧名对新名：照旧名问得到，回来的 `url` 都是新名。 */
+  readonly renamed = new Map<string, string>();
   private readonly repos = new Map<string, readonly FakeIssue[]>();
 
   setIssues(issues: readonly FakeIssue[], remote = REMOTE): void {
@@ -127,7 +129,7 @@ export class FakeGithub {
   }
 
   private link(remote: string, ref: number | string): Record<string, unknown> {
-    const url = typeof ref === "string" ? ref : `https://${remote}/issues/${String(ref)}`;
+    const url = typeof ref === "string" ? ref : `https://${this.renamed.get(remote) ?? remote}/issues/${String(ref)}`;
     const number = Number(url.split("/").at(-1));
     const known = typeof ref === "number" ? this.issuesOf(remote).find((issue) => issue.number === ref) : undefined;
     return { id: `I_${String(number)}`, number, state: known?.state ?? "OPEN", title: known?.title ?? "Somewhere else", url };
