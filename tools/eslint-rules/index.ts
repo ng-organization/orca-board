@@ -6,6 +6,7 @@ import { noFixedSleepInTestRule } from "./test-rules/no-fixed-sleep-in-test.ts";
 import { noHardcodedJsxTextRule } from "./i18n/no-hardcoded-jsx-text.ts";
 import { noHeavyOpsInUnitTestRule } from "./test-rules/no-heavy-ops-in-unit-test.ts";
 import { noMockOwnModulesRule } from "./test-rules/no-mock-own-modules.ts";
+import { noSourceTextReadInTestRule } from "./test-rules/no-source-text-read-in-test.ts";
 import { noSwallowedErrorRule } from "./errors/no-swallowed-error.ts";
 import { noTestRetryRule } from "./test-rules/no-test-retry.ts";
 import { noTestTimeoutOverrideRule } from "./test-rules/no-test-timeout-override.ts";
@@ -38,6 +39,7 @@ const localPlugin = {
     "no-hardcoded-jsx-text": noHardcodedJsxTextRule,
     "no-heavy-ops-in-unit-test": noHeavyOpsInUnitTestRule,
     "no-mock-own-modules": noMockOwnModulesRule,
+    "no-source-text-read-in-test": noSourceTextReadInTestRule,
     "no-swallowed-error": noSwallowedErrorRule,
     "no-test-retry": noTestRetryRule,
     "no-test-timeout-override": noTestTimeoutOverrideRule,

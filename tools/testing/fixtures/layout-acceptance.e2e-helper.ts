@@ -3,6 +3,7 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, wri
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ICruiseOptions } from "dependency-cruiser";
+import { NUMBERED_TEST_LIST, isNumberedTestFile } from "../../quality/legacy-tests/test-file-scope.ts";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 export const OPENED_BLOCKS_FILE = "tools/layout/opened-blocks.ts";
@@ -16,6 +17,11 @@ const REAL_CHECK_FILES = [
   "tools/layout/block-layout-check.ts", "tools/layout/check-layout.ts", "tools/layout/depcruise-rules.ts",
   "tools/layout/layout-rules.ts", "tools/layout/naming-rules.ts", "tools/layout/opened-blocks.ts",
   "tools/layout/source-rules.ts", "tools/layout/structure-rules.ts", "tools/layout/test-placement-rules.ts", "tools/layout/vocabulary.ts",
+  "tools/quality/legacy-tests/legacy-list-file.ts", "tools/quality/legacy-tests/legacy-test-lists.ts",
+  "tools/quality/legacy-tests/merge-base-file.ts", "tools/quality/legacy-tests/test-file-scope.ts",
+  "tools/eslint-rules/core/ast-nodes.ts", "tools/eslint-rules/core/rule-creator.ts",
+  "tools/eslint-rules/test-rules/no-source-text-read-in-test.ts", "tools/eslint-rules/test-rules/path-shapes.ts",
+  "tools/eslint-rules/test-rules/value-origin-syntax.ts", "tools/eslint-rules/test-rules/value-origins.ts",
 ] as const;
 
 type CheckLayoutModule = typeof import("../../layout/check-layout.ts");
@@ -190,7 +196,11 @@ export async function createSmallLayoutRepo(params: {
   const hostFiles = params.includeHostRuntime === true ? await listHostRuntimeFiles() : [];
   const stubPkgDirs = pkgDirs.filter((dir) => !(params.includeHostRuntime === true && dir === "packages/host-runtime"));
   await copyFilesBetween(REPO_ROOT, repo, [...REAL_CHECK_FILES, ...hostFiles, ...stubPkgDirs.map((d) => `${d}/package.json`)]);
-  await writeFiles(repo, { ...(await collectExportStubEntries(stubPkgDirs)), ...(params.extraStubs ?? {}) });
+  // 拷进来的 host-runtime 里有带单号的存量测试：小仓库也要有自己的清单，检查照常拦清单以外的。
+  const numberedList = `${JSON.stringify(hostFiles.filter(isNumberedTestFile), null, 2)}\n`;
+  await writeFiles(repo, {
+    ...(await collectExportStubEntries(stubPkgDirs)), [NUMBERED_TEST_LIST]: numberedList, ...(params.extraStubs ?? {}),
+  });
   await linkWorkspaceNodeModules(repo, pkgDirs);
   return { work, repo, openedBlocksRevision: 0 };
 }
