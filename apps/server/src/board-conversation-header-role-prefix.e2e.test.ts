@@ -26,7 +26,7 @@ const LABELS = {
   "zh-CN": { trigger: /上下文用量/u, sheetTitle: "模型与用量" },
   en: { trigger: /context usage/iu, sheetTitle: "Model & usage" },
 } as const;
-const COLLAPSED = ':is([data-testid="sidebar-project-list"], [data-testid="project-list"]) :is(button, [role="button"], [role="treeitem"])[aria-expanded="false"]';
+const COLLAPSED = '[data-testid^="project-row-"] [aria-expanded="false"], [role="treeitem"][aria-expanded="false"]';
 
 let board: HeaderBoard | null = null;
 

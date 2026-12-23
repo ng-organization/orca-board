@@ -36,8 +36,8 @@ import {
 // - a collapsed place is opened by a `button` (or `role="button"`) with `aria-expanded="false"`.
 
 const EMPTY_SESSION_LOCATOR: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };
-// 只认列表里的：底栏的「更多」也带 aria-expanded，点了会盖住列表。
-const COLLAPSED_TOGGLE = ':is([data-testid="sidebar-project-list"], [data-testid="project-list"]) :is(button, [role="button"])[aria-expanded="false"]';
+// 只认项目行和树上的行：底栏的「更多」也带 aria-expanded，点了会盖住列表。
+const COLLAPSED_TOGGLE = '[data-testid^="project-row-"] [aria-expanded="false"], [role="treeitem"][aria-expanded="false"]';
 const MAX_EXPAND_CLICKS = 30;
 const TREE_SCREEN = "TREE_352_SCREEN";
 

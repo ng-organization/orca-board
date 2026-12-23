@@ -5,6 +5,7 @@
 import { cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CODER_ID, HELPER_ID, VIEWPORTS, registerDraftBoardHooks } from "../conversation/composer-draft-test-fixture.tsx";
+import { backToBoardList, openBoardPage } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 import {
   attachImage,
   enterView,
@@ -78,11 +79,11 @@ describe.each(VIEWPORTS)("$name $width×$height：切走再回来", (view) => {
     const board = mountUnsentBoard(view);
     await board.open(CODER_ID);
     await typeInComposer(CODER_DRAFT);
-    const drawer = screen.queryByTestId("mobile-drawer-trigger");
-    if (drawer !== null) board.press(drawer);
-    board.press(await screen.findByTestId("devices-open-button"));
+    await openBoardPage(board.press, "devices");
     await waitFor(() => { expect(screen.queryByTestId("conversation-view")).toBeNull(); });
 
+    // 手机的设备页拉不出列表，先点「对话」回列表；电脑左栏一直在，直接点那个 AI。
+    if (view.name === "phone") await backToBoardList(board.press);
     await board.open(CODER_ID);
     expect(await readComposer()).toBe(CODER_DRAFT);
   });

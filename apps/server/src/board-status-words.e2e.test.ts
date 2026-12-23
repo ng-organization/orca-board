@@ -146,8 +146,8 @@ const LEFT_COLUMN_JS = `(() => {
   const all = [...document.querySelectorAll('aside, [role="complementary"]')].filter(shown);
   return all.find((el) => !all.some((other) => other !== el && other.contains(el))) ?? null;
 })`;
-// 只认列表里的：底栏的「更多」也带 aria-expanded，点了会盖住列表。
-const COLLAPSED = ':is([data-testid="sidebar-project-list"], [data-testid="project-list"]) :is(button, [role="button"], [role="treeitem"])[aria-expanded="false"]';
+// 只认项目行和树上的行：底栏的「更多」也带 aria-expanded，点了会盖住列表。
+const COLLAPSED = '[data-testid^="project-row-"] [aria-expanded="false"], [role="treeitem"][aria-expanded="false"]';
 const MAX_EXPAND_CLICKS = 30;
 
 async function hasLeftColumn(page: Page): Promise<boolean> {

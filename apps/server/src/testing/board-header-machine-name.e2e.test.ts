@@ -145,8 +145,8 @@ type Press = (target: Locator) => Promise<void>;
 const CLICK: Press = (target) => target.click();
 const TAP: Press = (target) => target.tap();
 const LIST_SELECTOR = '[data-testid="sidebar-project-list"], [data-testid="project-list"]';
-// 只认列表里的：底栏的「更多」也带 aria-expanded，点了会盖住列表。
-const COLLAPSED = ':is([data-testid="sidebar-project-list"], [data-testid="project-list"]) :is(button, [role="button"], [role="treeitem"])[aria-expanded="false"]';
+// 只认项目行和树上的行：底栏的「更多」也带 aria-expanded，点了会盖住列表。
+const COLLAPSED = '[data-testid^="project-row-"] [aria-expanded="false"], [role="treeitem"][aria-expanded="false"]';
 
 async function expandAll(scope: Locator, press: Press): Promise<void> {
   const collapsed = scope.locator(COLLAPSED).filter({ visible: true });
