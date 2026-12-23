@@ -1,197 +1,93 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useRef, type ReactElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+// 电脑鼠标的引用浮层：贴在选区最后一行的右下、不出屏幕、不滚动页面，鼠标松手立刻更新、按下立刻收；以及代码首尾空行的修剪。
+import { act, fireEvent } from "@testing-library/react";
+import { expect, it } from "vitest";
 import {
-  ReplyQuoteButton,
-  computeClampedQuotePosition,
-  getSelectionRect,
-  trimCodeBlankEdgeLines,
-} from "./ReplyQuoteButton.tsx";
+  changeSelection, clearSelection, elementOf, FULL_BOTTOM, MARGIN, mountReplies, placeSelection, queryBar, queryButton, SELECTION_RIGHT, selectSpan,
+  setupQuoteTests, START_SCROLL_TOP, wait,
+} from "../../testing/conversation/reply-quote-touch-test-fixture.tsx";
+import { getQuoteButton, pressQuoteButton } from "./quote-selection-test-fixture.tsx";
+import { replyBlock, replyElement } from "./reply-markdown-test-fixture.tsx";
+import { computeClampedQuotePosition, getSelectionRect, trimCodeBlankEdgeLines } from "./ReplyQuoteButton.tsx";
 
-afterEach(() => {
-  document.getSelection()?.removeAllRanges();
-  cleanup();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
+setupQuoteTests();
+
+it.each([
+  { label: "去掉首尾空行，留住开头缩进和中间空行", raw: "\n   \n  if (ok) {\n\n    run();\n  }\n  \n", expected: "  if (ok) {\n\n    run();\n  }" },
+  { label: "CRLF 和 CR 统一成 LF", raw: "\r\n  alpha();\r  beta();\r\n", expected: "  alpha();\n  beta();" },
+  { label: "只有空白行时算空", raw: "   \n\t\n  ", expected: "" },
+])("引用代码：$label", ({ raw, expected }) => {
+  expect(trimCodeBlankEdgeLines(raw)).toBe(expected);
 });
 
-describe("trimCodeBlankEdgeLines", () => {
-  it("keeps leading indentation and internal blank lines while trimming blank outer lines", () => {
-    expect(
-      trimCodeBlankEdgeLines("\n   \n  if (ok) {\n\n    run();\n  }\n  \n"),
-    ).toBe("  if (ok) {\n\n    run();\n  }");
-  });
-
-  it("normalizes CRLF and CR line endings", () => {
-    expect(trimCodeBlankEdgeLines("\r\n  alpha();\r\n  beta();\r\n")).toBe("  alpha();\n  beta();");
-  });
-
-  it("returns empty string when only whitespace and blank lines are selected", () => {
-    expect(trimCodeBlankEdgeLines("   \n\t\n  ")).toBe("");
-  });
-});
-
-describe("getSelectionRect", () => {
-  it("returns the last non-empty client rect on multiline selection and skips trailing zero-width rect", () => {
-    const firstLine = new DOMRect(16, 180, 350, 22);
-    const lastLine = new DOMRect(16, 204, 112, 22);
-    const trailingCaret = new DOMRect(16, 228, 0, 22);
-    const rects = [firstLine, lastLine, trailingCaret];
-    const range = document.createRange();
-    Object.defineProperty(range, "getBoundingClientRect", { value: () => new DOMRect(16, 180, 350, 70) });
-    Object.defineProperty(range, "getClientRects", {
-      value: () => ({ length: rects.length, item: (i: number) => rects[i] ?? null }),
-    });
-    expect(getSelectionRect(range)).toBe(lastLine);
-  });
-});
-
-const mobileViewport = { left: 0, top: 0, width: 390, height: 844 };
-const scrollerRect = new DOMRect(0, 56, 390, 680);
-const buttonSize = { width: 76, height: 44 };
-
-describe("computeClampedQuotePosition placement", () => {
-  it("places button below and to the bottom-right of the last selected line on 390px mobile viewport", () => {
-    const pos = computeClampedQuotePosition({
-      selectionRect: new DOMRect(120, 200, 150, 24), scrollerRect, viewport: mobileViewport, buttonSize,
-    });
-    expect(pos).toEqual({ top: 232, left: 278 });
-  });
-
-  it("clamps horizontal position inside viewport when selection touches left or right edge", () => {
-    const leftEdge = computeClampedQuotePosition({
-      selectionRect: new DOMRect(-20, 200, 10, 20), scrollerRect, viewport: mobileViewport, buttonSize,
-    });
-    expect(leftEdge).toEqual({ top: 228, left: 8 });
-    const rightEdge = computeClampedQuotePosition({
-      selectionRect: new DOMRect(370, 200, 20, 20), scrollerRect, viewport: mobileViewport, buttonSize,
-    });
-    expect(rightEdge).toEqual({ top: 228, left: 306 });
-  });
-
-  it("keeps entire 44px button inside viewport when selection is near bottom edge", () => {
-    const nearBottom = computeClampedQuotePosition({
-      selectionRect: new DOMRect(100, 790, 120, 24),
-      scrollerRect: new DOMRect(0, 56, 390, 788),
-      viewport: mobileViewport, buttonSize,
-    });
-    expect(nearBottom).toEqual({ top: 792, left: 228 });
-  });
-});
-
-describe("computeClampedQuotePosition visibility and visualViewport", () => {
-  it("returns null when selection has scrolled completely outside visible scroller", () => {
-    expect(computeClampedQuotePosition({
-      selectionRect: new DOMRect(40, 20, 120, 20), scrollerRect, viewport: mobileViewport, buttonSize,
-    })).toBeNull();
-    expect(computeClampedQuotePosition({
-      selectionRect: new DOMRect(40, 750, 120, 20), scrollerRect, viewport: mobileViewport, buttonSize,
-    })).toBeNull();
-  });
-
-  it("respects visualViewport offset and shrunk height when soft keyboard is visible", () => {
-    const pos = computeClampedQuotePosition({
-      selectionRect: new DOMRect(100, 480, 120, 20), scrollerRect,
-      viewport: { left: 0, top: 10, width: 390, height: 500 }, buttonSize,
-    });
-    expect(pos).toEqual({ top: 458, left: 228 });
-  });
-});
-
-function QuoteHarness(): ReactElement {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  return (
-    <div ref={scrollRef} data-testid="quote-scroller">
-      <article data-quote-reply="true">
-        <div data-quote-content="true">
-          <p data-testid="quote-para">First selection target and second selection target.</p>
-        </div>
-      </article>
-      <ReplyQuoteButton locale="zh-CN" scrollRef={scrollRef} onQuote={() => undefined} />
-    </div>
-  );
-}
-
-function selectTextInPara(para: HTMLElement, start: number, end: number): void {
-  const textNode = para.firstChild;
-  if (!(textNode instanceof Text)) throw new Error("missing paragraph text node");
-  const sel = document.getSelection();
-  if (sel === null) throw new Error("missing selection");
-  sel.removeAllRanges();
+it("跨行选区取最后一个有宽度的行，跳过末尾零宽的光标矩形", () => {
+  const lastLine = new DOMRect(16, 204, 112, 22);
+  const rects = [new DOMRect(16, 180, 350, 22), lastLine, new DOMRect(16, 228, 0, 22)];
   const range = document.createRange();
-  range.setStart(textNode, start);
-  range.setEnd(textNode, end);
-  sel.addRange(range);
-}
-
-it("updates ReplyQuoteButton immediately on 0ms macrotask when selectionchange fires right after mouseup", () => {
-  vi.useFakeTimers();
-  Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
-  Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
-
-  let activeRect = new DOMRect(40, 180, 100, 22);
-  vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(() => activeRect);
-  vi.spyOn(Range.prototype, "getClientRects").mockImplementation(() =>
-    Object.assign([activeRect], { item: (i: number) => (i === 0 ? activeRect : null) }),
-  );
-
-  render(<QuoteHarness />);
-  Object.defineProperty(screen.getByTestId("quote-scroller"), "getBoundingClientRect", { value: () => scrollerRect });
-  const para = screen.getByTestId("quote-para");
-
-  selectTextInPara(para, 0, 15);
-  act(() => {
-    document.dispatchEvent(new Event("selectionchange"));
-    fireEvent.mouseUp(para);
-    vi.advanceTimersByTime(0);
-  });
-  expect(Number.parseFloat(screen.getByTestId("reply-quote-button").style.top)).toBe(210);
-  expect(Number.parseFloat(screen.getByTestId("reply-quote-button").style.left)).toBe(148);
-
-  activeRect = new DOMRect(40, 240, 180, 22);
-  selectTextInPara(para, 0, 32);
-  act(() => {
-    fireEvent.mouseUp(para);
-    document.dispatchEvent(new Event("selectionchange"));
-    vi.advanceTimersByTime(0);
-  });
-  expect(Number.parseFloat(screen.getByTestId("reply-quote-button").style.top)).toBe(270);
-  expect(Number.parseFloat(screen.getByTestId("reply-quote-button").style.left)).toBe(228);
+  Object.defineProperty(range, "getClientRects", { value: () => ({ length: rects.length, item: (i: number) => rects[i] ?? null }) });
+  expect(getSelectionRect(range)).toBe(lastLine);
 });
 
-it("does not flash ReplyQuoteButton synchronously on mouseup when clicking inside selection collapses it before 0ms macrotask", () => {
-  vi.useFakeTimers();
-  Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
-  Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 });
+const SCREEN = { left: 0, top: 0, width: 390, height: 844 };
 
-  const rect = new DOMRect(40, 180, 100, 22);
-  vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(() => rect);
-  vi.spyOn(Range.prototype, "getClientRects").mockImplementation(() =>
-    Object.assign([rect], { item: (i: number) => (i === 0 ? rect : null) }),
-  );
+it.each([
+  { label: "贴在选区右下", selection: [120, 200, 150, 24], expected: { top: 232, left: 278 } },
+  { label: "选区贴左边，不出左边", selection: [-20, 200, 10, 20], expected: { top: 228, left: 8 } },
+  { label: "选区贴右边，不出右边", selection: [370, 200, 20, 20], expected: { top: 228, left: 306 } },
+  { label: "选区贴屏幕底边，整颗按钮仍在屏幕里", selection: [100, 790, 120, 24], scrollerHeight: 788, expected: { top: 792, left: 228 } },
+  { label: "软键盘弹出、可视区变矮且有偏移，跟着往上收", selection: [100, 480, 120, 20], viewport: { ...SCREEN, top: 10, height: 500 }, expected: { top: 458, left: 228 } },
+  { label: "选区滚出上沿，不显示", selection: [40, 20, 120, 20], expected: null },
+  { label: "选区滚出下沿，不显示", selection: [40, 750, 120, 20], expected: null },
+])("浮层位置：$label", ({ selection: [x, y, width, height], scrollerHeight = 680, viewport = SCREEN, expected }) => {
+  expect(computeClampedQuotePosition({
+    selectionRect: new DOMRect(x, y, width, height), scrollerRect: new DOMRect(0, 56, 390, scrollerHeight), viewport, buttonSize: { width: 76, height: 44 },
+  })).toEqual(expected);
+});
 
-  render(<QuoteHarness />);
-  Object.defineProperty(screen.getByTestId("quote-scroller"), "getBoundingClientRect", { value: () => scrollerRect });
-  const para = screen.getByTestId("quote-para");
+const REPLY_TEXT = "**结论。**后文紧跟着写；全角标点「按住」、（别挡），行吗？中英混排 Safari 拖到这里。";
+const WHOLE = "结论。后文紧跟着写；全角标点「按住」、（别挡），行吗？中英混排 Safari 拖到这里。";
 
-  selectTextInPara(para, 0, 15);
-  act(() => {
-    fireEvent.mouseUp(para);
-    vi.advanceTimersByTime(0);
-  });
-  expect(screen.queryByTestId("reply-quote-button")).not.toBeNull();
+function mountDesktop(bottom: number) {
+  const env = mountReplies("fine", [replyBlock("r-1", REPLY_TEXT)]);
+  placeSelection(env.scroller, { bottom });
+  const reply = replyElement("r-1");
+  return { ...env, reply, target: elementOf(reply, "后文") };
+}
 
-  act(() => {
-    fireEvent.mouseDown(para);
-    fireEvent.mouseUp(para);
-  });
-  expect(screen.queryByTestId("reply-quote-button")).toBeNull();
+function expectPillBelow(bottom: number): void {
+  const pill = getQuoteButton();
+  expect(pill.className).toContain("fixed");
+  expect([pill.style.top, pill.style.left]).toEqual([`${String(bottom + MARGIN)}px`, `${String(SELECTION_RIGHT + MARGIN)}px`]);
+}
 
-  act(() => {
-    document.getSelection()?.removeAllRanges();
-    document.dispatchEvent(new Event("selectionchange"));
-    vi.advanceTimersByTime(200);
-  });
-  expect(screen.queryByTestId("reply-quote-button")).toBeNull();
+it("鼠标松手后浮层马上出现、马上跟到新选区，不等防抖；选区超出滚动区底边也不滚动，点了照常引用", () => {
+  const { scroller, reply, target, onQuote } = mountDesktop(200);
+  changeSelection(() => { selectSpan(reply, "结论。"); fireEvent.mouseUp(target); }, 0);
+  expectPillBelow(200);
+
+  placeSelection(scroller, { bottom: FULL_BOTTOM + 6, lines: 5 });
+  act(() => { selectSpan(reply, "结论。", "拖到这里。"); fireEvent.mouseUp(target); });
+  changeSelection(() => undefined, 0);
+  expectPillBelow(FULL_BOTTOM + 6);
+  wait(1500);
+  expect(queryBar()).toBeNull();
+  expect(scroller.scrollTop).toBe(START_SCROLL_TOP);
+  pressQuoteButton(getQuoteButton());
+  expect(onQuote).toHaveBeenCalledTimes(1);
+  expect(onQuote).toHaveBeenCalledWith({ text: WHOLE, fromCode: false });
+});
+
+it("在浮层外按下鼠标，选区还在也立刻收起；松手时不闪回来，随后选区折叠也不再出现", () => {
+  const { reply, target } = mountDesktop(200);
+  selectSpan(reply, "结论。");
+  act(() => { fireEvent.mouseUp(target); });
+  wait(0);
+  expect(queryButton()).not.toBeNull();
+  act(() => { fireEvent.mouseDown(target); });
+  expect(document.getSelection()?.isCollapsed).toBe(false);
+  expect(queryButton()).toBeNull();
+  act(() => { fireEvent.mouseUp(target); });
+  expect(queryButton()).toBeNull();
+  changeSelection(clearSelection);
+  expect(queryButton()).toBeNull();
 });
