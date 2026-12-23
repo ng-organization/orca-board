@@ -1,4 +1,5 @@
 import {
+  captureReadOnlyGitBuffer,
   captureReadOnlyGitText,
   formatGitFailure,
   verifyGitBinary,
@@ -106,43 +107,86 @@ async function extractCommitChangedFiles(params: {
   return { ok: true, changedFiles };
 }
 
-async function listCommitShas(
+export interface ListedCommit {
+  readonly sha: string;
+  /** What `git log` shows for it, converted as the repository's i18n settings say. */
+  readonly logged: GitObjectView;
+}
+
+/** Bodies are indented by one space, so only git's own lines can start with `commit <sha>`. */
+const LOGGED_FORMATS = {
+  message: "--format=%w(0,1,1)%B",
+  "people-and-message": "--format=%w(0,1,1)%an <%ae>%n%cn <%ce>%n%B",
+} as const;
+const LISTED_COMMIT_RE = /(?<=^|\n)commit ([0-9a-f]{40}(?:[0-9a-f]{24})?)\n/gu;
+
+function toLoggedView(bytes: Buffer, content: keyof typeof LOGGED_FORMATS): GitObjectView {
+  const text = bytes.toString("utf8").replace(/(?<=^|\n) /gu, "");
+  if (content === "message") return { text, header: "", body: text };
+  const [author = "", committer = "", ...body] = text.split("\n");
+  return { text, header: `author ${author}\ncommitter ${committer}`, body: body.join("\n") };
+}
+
+/**
+ * Lists a revision range together with what `git log` would show for every commit, all from
+ * the one `git rev-list` that is needed anyway. Git converts each format as a whole and gives
+ * up as a whole, so what goes into one format decides what gets converted.
+ */
+export async function listCommits(
   ctx: GitRangeCtx,
   revArgs: readonly string[],
-  maxCommits: number | undefined,
+  content: keyof typeof LOGGED_FORMATS,
 ): Promise<
-  | { readonly ok: true; readonly shas: readonly string[] }
-  | GitRangeExtractFailure
+  | { readonly ok: true; readonly commits: readonly ListedCommit[] }
+  | { readonly ok: false; readonly message: string }
 > {
-  if (revArgs.length === 0) {
-    return { ok: true, shas: [] };
-  }
-  const revList = await captureReadOnlyGitText(
+  if (revArgs.length === 0) return { ok: true, commits: [] };
+  const res = await captureReadOnlyGitBuffer(
     ctx.gitBin,
-    ["rev-list", "--reverse", ...revArgs],
+    ["rev-list", "--reverse", LOGGED_FORMATS[content], ...revArgs],
     ctx.cwd,
     ctx.env,
   );
-  if (revList.exitCode !== 0) {
-    return {
-      ok: false,
-      code: "git_error",
-      message: formatGitFailure("git rev-list", revList.exitCode, revList.stderr),
-    };
+  if (res.exitCode !== 0) {
+    return { ok: false, message: formatGitFailure("git rev-list", res.exitCode, res.stderr) };
   }
-  const shas = revList.stdout
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-  if (maxCommits !== undefined && shas.length > maxCommits) {
-    return {
-      ok: false,
-      code: "limit_exceeded",
-      limitKind: "max_commits",
-      message: `commit count exceeds maxCommits (${String(shas.length)} > ${String(maxCommits)})`,
-    };
+  const heads = [...res.stdout.toString("latin1").matchAll(LISTED_COMMIT_RE)];
+  if (res.stdout.length > 0 && heads[0]?.index !== 0) {
+    return { ok: false, message: "git rev-list printed something other than commits" };
   }
-  return { ok: true, shas };
+  const commits = heads.map((head, idx) => ({
+    sha: head[1] ?? "",
+    logged: toLoggedView(res.stdout.subarray(head.index + head[0].length, heads[idx + 1]?.index), content),
+  }));
+  return { ok: true, commits };
+}
+
+function isAlreadyCovered(logged: GitObjectView, view: GitObjectView): boolean {
+  const samePeople =
+    logged.header.length === 0 ||
+    (["author", "committer"] as const).every((role) => {
+      const [a, b] = [readGitIdentity(logged.header, role), readGitIdentity(view.header, role)];
+      return a.name === b.name && a.email === b.email;
+    });
+  return samePeople && view.body.includes(logged.body.trim());
+}
+
+/**
+ * Reads every reading of the listed commits. What `git log` shows is only added when it says
+ * something else: garbled text can come out readable when converted once more.
+ */
+export async function readCommitViews(
+  ctx: GitRangeCtx,
+  commits: readonly ListedCommit[],
+): ReturnType<typeof readGitObjectViews> {
+  const res = await readGitObjectViews(ctx, "commit", commits.map(({ sha }) => sha));
+  if (!res.ok) return res;
+  const objects = res.objects.map((views, idx): GitObjectViews => {
+    const logged = commits[idx]?.logged;
+    const isCovered = logged === undefined || views.some((view) => isAlreadyCovered(logged, view));
+    return isCovered ? views : [...views, logged];
+  });
+  return { ok: true, objects };
 }
 
 async function extractSingleCommit(params: {
@@ -203,9 +247,17 @@ export async function extractGitRangeContent(params: {
   if (gitErr !== null) return { ok: false, code: "invalid_git", message: gitErr };
 
   const limits = params.limits ?? {};
-  const listRes = await listCommitShas(params, params.revArgs, limits.maxCommits);
-  if (!listRes.ok) return listRes;
-  const objectsRes = await readGitObjectViews(params, "commit", listRes.shas);
+  const listRes = await listCommits(params, params.revArgs, "people-and-message");
+  if (!listRes.ok) return { ok: false, code: "git_error", message: listRes.message };
+  if (limits.maxCommits !== undefined && listRes.commits.length > limits.maxCommits) {
+    return {
+      ok: false,
+      code: "limit_exceeded",
+      limitKind: "max_commits",
+      message: `commit count exceeds maxCommits (${String(listRes.commits.length)} > ${String(limits.maxCommits)})`,
+    };
+  }
+  const objectsRes = await readCommitViews(params, listRes.commits);
   if (!objectsRes.ok) return { ok: false, code: "git_error", message: objectsRes.message };
 
   const commits: ExtractedGitCommit[] = [];
@@ -216,7 +268,7 @@ export async function extractGitRangeContent(params: {
   for (const [idx, views] of objectsRes.objects.entries()) {
     const commitRes = await extractSingleCommit({
       ctx: params,
-      sha: listRes.shas[idx] ?? "",
+      sha: listRes.commits[idx]?.sha ?? "",
       views,
       commitIndex: idx + 1,
       limits,

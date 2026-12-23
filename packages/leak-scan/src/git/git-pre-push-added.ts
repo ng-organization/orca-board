@@ -1,5 +1,6 @@
 import { runGitTextOrError, type GitExecContext } from "./git-extract.ts";
-import { readGitIdentity, readGitObjectViews, type GitObjectViews } from "./git-range-tags.ts";
+import { listCommits, readCommitViews } from "./git-range-extract.ts";
+import { readGitIdentity, type GitObjectViews } from "./git-range-tags.ts";
 import {
   appendBinaryFallbackFiles,
   collectFilesWithTextHunks,
@@ -22,8 +23,8 @@ export type { PrePushAddedBlob, PrePushAddedFile, PrePushAddedLine };
 /** What a commit or tag says besides its main text. */
 interface ObjectTexts {
   readonly message: string;
-  /** The same message read as UTF-8, when its encoding header gives another text. */
-  readonly messageAsUtf8?: string;
+  /** The same message in its other possible readings, when they give another text. */
+  readonly otherMessages?: readonly string[];
   /** Author and committer, or tagger, each as `Name <email>`. */
   readonly people?: readonly string[];
 }
@@ -69,15 +70,15 @@ function extractAnnotatedTagName(views: GitObjectViews): string {
 function collectObjectTexts(
   views: GitObjectViews,
   roles: readonly ("author" | "committer" | "tagger")[],
-): Required<Pick<ObjectTexts, "message" | "people">> & ObjectTexts {
+): Required<ObjectTexts> {
   const people = views.flatMap(({ header }) =>
     roles
       .map((role) => readGitIdentity(header, role))
       .filter(({ name, email }) => name.length > 0 || email.length > 0)
       .map(({ name, email }) => `${name} <${email}>`),
   );
-  const [main, asUtf8] = views;
-  return { message: main.body, people, ...(asUtf8 !== undefined ? { messageAsUtf8: asUtf8.body } : {}) };
+  const [main, ...others] = views;
+  return { message: main.body, otherMessages: others.map((view) => view.body), people };
 }
 
 function classifyPushedRemoteRef(remoteRef: string): PrePushAddedRef | null {
@@ -183,17 +184,14 @@ async function collectCommitsForRange(params: {
   readonly commits: PrePushAddedCommit[];
 }): Promise<string | null> {
   const { ctx, revArgs, seenCommits, commits } = params;
-  const revList = await runGitTextOrError(ctx, ["rev-list", "--reverse", ...revArgs], "git rev-list");
-  if (!revList.ok) return revList.message;
+  const listed = await listCommits(ctx, revArgs, "message");
+  if (!listed.ok) return listed.message;
 
-  const shas = revList.stdout
-    .split(/\r?\n/u)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0 && !seenCommits.has(s));
-  const read = await readGitObjectViews(ctx, "commit", shas);
+  const newCommits = listed.commits.filter(({ sha }) => !seenCommits.has(sha));
+  const read = await readCommitViews(ctx, newCommits);
   if (!read.ok) return read.message;
   for (const [idx, views] of read.objects.entries()) {
-    const sha = shas[idx] ?? "";
+    const sha = newCommits[idx]?.sha ?? "";
     seenCommits.add(sha);
     const extracted = await extractCommitAddedContent(ctx, sha, views);
     if (!extracted.ok) return extracted.message;

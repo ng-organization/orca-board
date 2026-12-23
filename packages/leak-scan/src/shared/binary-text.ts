@@ -222,3 +222,57 @@ export function decodeOutboundTextCandidates(bytes: Uint8Array): readonly string
   }
   return out;
 }
+
+/** Labels that promise plain ASCII, although `TextDecoder` reads all of them as windows-1252. */
+const ASCII_ONLY_LABELS: ReadonlySet<string> = new Set(["ansi_x3.4-1968", "ascii", "us-ascii"]);
+
+function createStrictDecoder(label: string): TextDecoder | null {
+  try {
+    return new TextDecoder(label, { fatal: true });
+  } catch (err: unknown) {
+    if (err instanceof RangeError) return null;
+    throw err;
+  }
+}
+
+function decodeStrictly(decoder: TextDecoder, bytes: Uint8Array): string | null {
+  try {
+    return decoder.decode(bytes);
+  } catch (err: unknown) {
+    if (err instanceof TypeError) return null;
+    throw err;
+  }
+}
+
+export type LabeledTextResult =
+  | { readonly ok: true; readonly readings: readonly [string, ...string[]] }
+  | { readonly ok: false; readonly reason: "unknown_encoding" | "not_ascii_compatible" | "mismatch" };
+
+/**
+ * Decodes text whose encoding is only claimed by a label written in the same bytes (none
+ * means UTF-8), or says why it cannot. The first reading follows the label. A label can
+ * also be wrong without any decoding error, so the other plausible readings come after it:
+ * UTF-8 whenever that differs, and GB18030 when the label is a single-byte encoding, which
+ * accepts any bytes at all.
+ */
+export function decodeLabeledText(bytes: Uint8Array, label: string | undefined): LabeledTextResult {
+  const decoder = label === undefined ? STRICT_UTF8_DECODER : createStrictDecoder(label);
+  if (decoder === null) return { ok: false, reason: "unknown_encoding" };
+  // The label itself was read as ASCII, so an encoding that reads those bytes differently (UTF-16) cannot be right.
+  if (label !== undefined && decodeStrictly(decoder, Buffer.from(label, "latin1")) !== label) {
+    return { ok: false, reason: "not_ascii_compatible" };
+  }
+  const text = decodeStrictly(decoder, bytes);
+  const breaksAsciiLabel =
+    label !== undefined && ASCII_ONLY_LABELS.has(label.toLowerCase()) && bytes.some((byte) => byte > 0x7f);
+  if (text === null || breaksAsciiLabel) return { ok: false, reason: "mismatch" };
+
+  const others = new Set([toBufferView(bytes).toString("utf8")]);
+  const isSingleByteText = text.length === bytes.length;
+  if (isSingleByteText && !isValidUtf8Bytes(bytes)) {
+    const asGb18030 = decodeStrictly(new TextDecoder("gb18030", { fatal: true }), bytes);
+    if (asGb18030 !== null) others.add(asGb18030);
+  }
+  others.delete(text);
+  return { ok: true, readings: [text, ...others] };
+}
