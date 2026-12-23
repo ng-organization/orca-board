@@ -34,6 +34,19 @@ export interface World {
 
 interface Launch { readonly starting: Promise<void>; server: RunningServer | null }
 
+const TAILSCALE_ADDRESS = [100, 64, 0, 7].join(".");
+
+/** macOS only asks for the name while a network interface has a Tailscale address; whether this computer has one must not matter. */
+vi.mock("node:os", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:os")>()),
+  networkInterfaces: () => ({
+    utun4: [{
+      address: TAILSCALE_ADDRESS, family: "IPv4", netmask: "255.255.255.255", cidr: `${TAILSCALE_ADDRESS}/32`,
+      mac: "00:00:00:00:00:00", internal: false,
+    }],
+  }),
+}));
+
 const worlds: World[] = [];
 
 const childResources = (): number => process.getActiveResourcesInfo().filter((kind) => CHILD_RESOURCES.has(kind)).length;
