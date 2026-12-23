@@ -298,3 +298,10 @@ it("picks the earliest pending approval per agent and switches when earlier item
     "<span>EMPTY</span>",
   );
 });
+
+// 工具名和入参照 Antigravity 真实对话记录：写文件叫 write_file / edit_file，每个字符串值外面还包着一层引号。
+it.each(["write_file", "edit_file"])("#1487 criterion 4: names only the file for an Antigravity %s approval, without path or quotes", (toolName) => {
+  const agent = makeApprovalAgent({ provider: "agy" });
+  const pending = buildObservedToolApproval(toolName, { Path: '"/work/alpha/notes.md"', Content: '"hello"' });
+  expect(resolveRowActivity("zh-CN", agent, pending).text).toBe("写文件 notes.md");
+});
