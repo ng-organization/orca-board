@@ -5,7 +5,7 @@ import { SCENARIOS, type ScenarioName } from "./ci-workflow-scenario.e2e-helper.
 import type { NeedResult } from "./ci-workflow-jobs.e2e-helper.ts";
 
 const JOBS_THAT_RUN: Readonly<Record<ScenarioName, readonly string[]>> = {
-  "push-main": ["static", "test-unit", "test-integration", "test-e2e"],
+  "push-main": ["warm-cache"],
   "pr-normal": ["pr-guard", "static", "test-unit", "test-integration", "test-e2e", "bug-regression"],
   "pr-check-adjustment": ["pr-guard", "static", "test-unit", "test-integration", "test-e2e", "bug-regression"],
   "merge-group": ["static", "test-unit", "test-integration", "test-e2e"],

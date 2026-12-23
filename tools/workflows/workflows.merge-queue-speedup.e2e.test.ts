@@ -180,10 +180,10 @@ describe("#1107 验收标准 2：ci.yml 消除空转任务与解除串行阻塞"
     expect(problems).toEqual([]);
   });
 
-  it("验收标准 2：test-unit / test-integration / test-e2e 在 merge_group 与 push(main) 下 pr-guard skipped 时激活，PR 下仅 pr-guard success 激活", () => {
+  it("验收标准 2：test-unit / test-integration / test-e2e 在 merge_group 下 pr-guard skipped 时激活、push(main) 下不激活，PR 下仅 pr-guard success 激活", () => {
     const problems: string[] = [];
     const matrix: readonly [ScenarioName, NeedResult, boolean][] = [
-      ["merge-group", "skipped", true], ["push-main", "skipped", true],
+      ["merge-group", "skipped", true], ["push-main", "skipped", false],
       ["pr-normal", "success", true], ["pr-normal", "failure", false],
       ["pr-normal", "cancelled", false], ["pr-normal", "skipped", false],
     ];
