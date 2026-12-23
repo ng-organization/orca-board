@@ -8,7 +8,7 @@ import {
   buildAskpassPage, canReveal, cardOf, measure, readCardFrame, readPaintedTexts, readTraces, withAskpassPage,
   type AskpassPageBuild, type AskpassPageRequest,
 } from "./board-askpass-card-page-test-fixture.ts";
-import { contrastRatio } from "./board-page-alert-summary-1157-page-test-fixture.ts";
+import { contrastRatio } from "./board-page-alert-summary-page-test-fixture.ts";
 
 // 密码审批卡（AskpassApprovalHost）要真排版、真焦点、真按键的部分：验收标准第 1、3、4、5、6、10、11、12、13 条。
 // 电脑 1280px 用鼠标和键盘；iPhone 390px 开 hasTouch、一律 .tap()。其余在 apps/board/src/questions/questions.askpass-*.test.tsx。
