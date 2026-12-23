@@ -1,0 +1,31 @@
+import { LOCAL_MACHINE_CODE, ORCA_BASE_ROLE_LABEL, ORCA_BASE_TERMINAL_NAME, type WorkGroupRosterDoc } from "@orca-board/contract";
+import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import { resolveTerminalRef, sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+
+/**
+ * 这个组自己起的负责人终端；借来的返回 null，解散时不关。
+ * 借来的负责人也可能带着本组的 `group` 标签，所以还要看是不是 orca 起的。
+ */
+export function findOwnLead(
+  roster: Pick<WorkGroupRosterDoc, "groupId" | "leadTerminalId">, terminals: readonly HerdrTerminal[], machineCtx: MachineLookupContext,
+): HerdrTerminal | null {
+  const lead = terminals.find((item) => item.state === "live" && sameTerminalRef(item.address, roster.leadTerminalId, machineCtx));
+  return lead?.labels["group"] === roster.groupId && lead.labels["orca.managed"] === "1" ? lead : null;
+}
+
+/**
+ * 主控机上没有别的组在用的底座；还有人用、或说不准，就返回 null。
+ * 在用：下面还挂着别人的活终端，或别的组的负责人现在不在（重新起的时候要用底座）。
+ */
+export function findUnusedBase(
+  input: { readonly groupId: string; readonly otherRosters: readonly Pick<WorkGroupRosterDoc, "leadTerminalId">[]; readonly terminals: readonly HerdrTerminal[]; readonly machineCtx: MachineLookupContext },
+): HerdrTerminal | null {
+  const { groupId, otherRosters, machineCtx } = input;
+  const live = input.terminals.filter((item) => item.state === "live");
+  const base = live.find((item) => item.name === ORCA_BASE_TERMINAL_NAME && item.labels["orca.role"] === ORCA_BASE_ROLE_LABEL
+    && resolveTerminalRef(item.address, machineCtx).terminalId.startsWith(`${LOCAL_MACHINE_CODE}:`));
+  if (base === undefined) return null;
+  const hasOtherChild = live.some((item) => item.parent !== null && item.labels["group"] !== groupId && sameTerminalRef(item.parent, base.address, machineCtx));
+  const leadMissing = otherRosters.some(({ leadTerminalId }) => !live.some((item) => sameTerminalRef(item.address, leadTerminalId, machineCtx)));
+  return hasOtherChild || leadMissing ? null : base;
+}
