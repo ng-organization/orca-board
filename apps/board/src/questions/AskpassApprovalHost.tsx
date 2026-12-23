@@ -77,7 +77,7 @@ function DetailRow(props: { readonly label: LocalizedText; readonly children: Re
  */
 function ArgumentBox(props: { readonly locale: Locale; readonly value: string }): ReactElement {
   return (
-    <bdo dir="ltr" data-argument="" className="rounded-sm border border-solid border-border-strong bg-bg-raised px-1 font-mono text-text-primary">
+    <bdo dir="ltr" data-argument="" className="rounded-sm border border-solid border-border-strong bg-bg-raised px-1 font-mono whitespace-break-spaces text-text-primary">
       {t(props.locale, "questions.raw_text", { text: quoteArgument(props.value) })}
     </bdo>
   );
