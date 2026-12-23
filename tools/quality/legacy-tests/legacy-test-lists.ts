@@ -32,7 +32,7 @@ const SOURCE_READ_RULE = "orca/no-source-text-read-in-test";
 const linter = new TSESLint.Linter({ configType: "flat" });
 
 /** 跟 ESLint 里拦新文件用的是同一条规则，这里只是换成对一段文本跑。 */
-export function readsRepoSourceText(filePath: string, text: string): boolean {
+function readsRepoSourceText(filePath: string, text: string): boolean {
   if (!text.includes("readFile")) return false;
   const messages = linter.verify(
     text,
