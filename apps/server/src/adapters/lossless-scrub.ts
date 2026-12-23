@@ -19,10 +19,14 @@ export interface SanitizerContext {
 const ANSI_CSI_PATTERN = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;?]*[ -/]*[@-~]`, "gu");
 const FORMAT_CHAR_PATTERN = /\p{Cf}/gu;
 
+/** 颜色码写成转义文字，嵌着的 JSON 和日志里常见。跟真的颜色码一样拿开、放回。 */
+const ESCAPED_CSI = String.raw`\\(?:u001[bB]|x1[bB]|033)\[[0-9;?]*[ -/]*[@-~]`;
+
 /** 第二遍清洗时占住颜色码位置的字：不是文字，任何一条规则都不会越过它。 */
 const MARK_HOLDER = "\uFFFF";
+/** 第一组是紧贴在邮箱用户名前面的转义颜色码：它前后算两个词，免得把前面的词也洗掉。 */
 const HIDDEN_PATTERN = new RegExp(
-  `${ANSI_CSI_PATTERN.source}|${FORMAT_CHAR_PATTERN.source}|${MARK_HOLDER}`,
+  `(${ESCAPED_CSI})(?=[A-Za-z0-9._%+-]+@)|${ANSI_CSI_PATTERN.source}|${ESCAPED_CSI}|${FORMAT_CHAR_PATTERN.source}|${MARK_HOLDER}`,
   "gu",
 );
 
@@ -42,8 +46,11 @@ const PATH_START = String.raw`(?:(?<![A-Za-z0-9._-])|${AFTER_ESCAPE})`;
 /** 中文标点，末尾那段连 MARK_HOLDER 也算在内。写在 `[]` 里用。 */
 const CJK_MARKS = String.raw`\u2014-\u2026\u3000-\u303F\uFF00-\uFFFF`;
 /** 网址里不可能直接出现的字；逗号、括号、单引号可能是密码的一部分，不算。 */
-const URL_STOPS = String.raw`\s"<>\\{}|` + "`" + String.raw`\p{Script=Han}${CJK_MARKS}`;
-const HOME_NAME = String.raw`[^/\s"'` + "`" + String.raw`,:;()\[\]{}<>\\${CJK_MARKS}]+`;
+const HARD_STOPS = String.raw`\s"<>\\\p{Script=Han}${CJK_MARKS}`;
+/** 这几个本该编码，但有人会直接写进密码；参数值遇到就停，密码只在端口后面停。 */
+const SOFT_STOPS = "{}|^`";
+const URL_STOPS = `${HARD_STOPS}{}|\``;
+const HOME_NAME = String.raw`[^/\s"'` + "`" + String.raw`,:;()\[\]{}<>|&\\${CJK_MARKS}]+`;
 
 function redactToken(body: string, flags = "gu"): ScrubRule {
   return { pattern: new RegExp(WORD_START + body, flags), replace: () => "[redacted]" };
@@ -64,7 +71,7 @@ const SECRET_RULES: readonly ScrubRule[] = [
   redactToken(String.raw`sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}\b`),
   redactToken(String.raw`orca_[A-Za-z0-9._~+/-]{16,}\b`),
   // 从 `://` 找起，协议名用回看确认：从协议名找起的话，一长串字母会越找越慢。
-  redactAfterHead(String.raw`(?<=[a-z][a-z0-9+.-]*)(:\/\/[^/\s:@]+:)[^/${URL_STOPS}]+@`, "@"),
+  redactAfterHead(String.raw`(?<=[a-z][a-z0-9+.-]*)(:\/\/[^/\s:@]+:)(?!\d+[${SOFT_STOPS}])[^/${HARD_STOPS}]+@`, "@"),
   redactAfterHead(
     String.raw`([?&](?:token|key|sig|signature|secret|password|auth)=)[^&#${URL_STOPS}]+`,
   ),
@@ -115,41 +122,25 @@ const EMAIL_DOMAIN = String.raw`([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)`;
  * `git@主机` 和带版本号的包名，所以这里另写。每串字不管是不是邮箱都一口吞掉，
  * 不会从中间重新找起，长文字上用时跟长度成正比。
  */
-function buildEmailRules(sshTargets: readonly string[]): ScrubRule[] {
-  const targets = sshTargets.flatMap((target) =>
-    buildNameRules(target, "", 3).map(({ pattern }) => ({
-      text: target.trim().toLowerCase(),
-      pattern: new RegExp(pattern.source, "iuy"),
-    })),
-  );
-  // 只放过登记过、后面的机器名规则真能整个换掉的地址；差一个字都照洗。
-  const isSshTarget = (input: string, start: number, address: string): boolean =>
-    targets.some(({ text, pattern }) => {
-      const offset = text.indexOf(address.toLowerCase());
-      if (offset < 0 || offset > start) return false;
-      pattern.lastIndex = start - offset;
-      return pattern.test(input);
-    });
-  const replace = (match: RegExpExecArray): string => {
-    const [run, domain] = match;
-    if (domain === undefined) return run;
-    const isEscaped = match.input[match.index - 1] === "\\" && /^[nrt]/u.test(run);
-    const address = run.slice(isEscaped ? 1 : 0).replace(/^[._%+-]+/u, "");
-    if (/^(?:git)?(?:@|%40)/u.test(address) || VERSION_PATTERN.test(domain)) return run;
-    const head = run.slice(0, run.length - address.length);
-    if (isSshTarget(match.input, match.index + head.length, address)) return run;
-    return `${head}[redacted-email]`;
-  };
-  return [
-    { pattern: new RegExp(`[A-Za-z0-9._%+-]+(?:@${EMAIL_DOMAIN})?`, "gu"), onlyIf: /@/u, replace },
-    {
-      // 网址编码的写法。别的 `%3D` 这类单独吞掉，免得把 `3D` 当成用户名的开头。
-      pattern: new RegExp(`(?:[A-Za-z0-9._+-]|%2[Bb])+(?:%40${EMAIL_DOMAIN})?|%[0-9A-Fa-f]{2}`, "gu"),
-      onlyIf: /%40/u,
-      replace,
-    },
-  ];
+function redactEmail(match: RegExpExecArray): string {
+  const [run, domain] = match;
+  if (domain === undefined) return run;
+  const isEscaped = match.input[match.index - 1] === "\\" && /^[nrt]/u.test(run);
+  const address = run.slice(isEscaped ? 1 : 0).replace(/^[._%+-]+/u, "");
+  if (/^(?:git)?(?:@|%40)/u.test(address) || VERSION_PATTERN.test(domain)) return run;
+  const head = run.slice(0, run.length - address.length);
+  return `${head}[redacted-email]`;
 }
+
+const EMAIL_RULES: readonly ScrubRule[] = [
+  { pattern: new RegExp(`[A-Za-z0-9._%+-]+(?:@${EMAIL_DOMAIN})?`, "gu"), onlyIf: /@/u, replace: redactEmail },
+  {
+    // 网址编码的写法。别的 `%3D` 这类单独吞掉，免得把 `3D` 当成用户名的开头。
+    pattern: new RegExp(`(?:[A-Za-z0-9._+-]|%2[Bb])+(?:%40${EMAIL_DOMAIN})?|%[0-9A-Fa-f]{2}`, "gu"),
+    onlyIf: /%40/u,
+    replace: redactEmail,
+  },
+];
 
 function redactHome(source: string, replacement = "~"): ScrubRule {
   return { pattern: new RegExp(source, "gu"), replace: () => replacement };
@@ -229,6 +220,25 @@ function buildLocalHostRules(hostName: string): ScrubRule[] {
   return [...rules, ...buildNameRules(trimmed.slice(0, -".local".length), "m1")];
 }
 
+/**
+ * 登记的 `用户名@主机` 整个换成机器代号。要赶在邮箱、域名、机器名规则前面：等它们先换掉
+ * 主机那截，用户名就单独剩下来了。前后多一个字都不算登记的地址，留给邮箱规则洗。
+ */
+function buildSshTargetRules(remotes: readonly RemoteMachineSanitizerEntry[]): ScrubRule[] {
+  return remotes
+    .map(({ target, machineCode }) => ({ target: target.trim(), machineCode }))
+    .filter(({ target }) => target.includes("@"))
+    .sort((a, b) => b.target.length - a.target.length)
+    .map(({ target, machineCode }) => ({
+      pattern: new RegExp(
+        String.raw`(?:(?<![A-Za-z0-9._%+-])|${AFTER_ESCAPE})${escapeRegExp(target)}(?!\.?[A-Za-z0-9_-])((?::\d+)?)(\/(?:home|Users)\/${HOME_NAME})?`,
+        "giu",
+      ),
+      // 紧跟在后面的家目录一起洗：换成代号以后，家目录规则会把它当成普通路径。
+      replace: ([, port = "", home]) => `${machineCode}${port}${home === undefined ? "" : "~"}`,
+    }));
+}
+
 function buildMachineNameRules(context: SanitizerContext): ScrubRule[] {
   const remotes = context.remoteMachines ?? [];
   const pairs = remotes.flatMap((entry) =>
@@ -252,14 +262,14 @@ export function buildLosslessRules(
   options?: { readonly keepMachineNames?: boolean },
 ): readonly ScrubRule[] {
   const keepMachineNames = options?.keepMachineNames === true;
-  const sshTargets = keepMachineNames ? [] : (context.remoteMachines ?? []).map(({ target }) => target);
   return [
     KEY_TAIL_RULE,
     ...SECRET_RULES,
     ...(context.extraSecrets ?? [])
       .filter((secret) => secret.length >= 8)
       .map((secret) => literalRule(secret, "[redacted]")),
-    ...buildEmailRules(sshTargets),
+    ...(keepMachineNames ? [] : buildSshTargetRules(context.remoteMachines ?? [])),
+    ...EMAIL_RULES,
     TAILSCALE_RULE,
     ...buildHomeRules(context.homeDir),
     ...(keepMachineNames ? [] : buildMachineNameRules(context)),
@@ -281,16 +291,20 @@ interface MarkedText {
   readonly marks: readonly HiddenMark[];
 }
 
-function splitHiddenMarks(raw: string): MarkedText {
+/** `hidden` 按先后列出拿开的每一段，包括留了 MARK_HOLDER 在 `visible` 里占位的。 */
+function splitHiddenMarks(raw: string): MarkedText & { readonly hidden: readonly string[] } {
   const marks: HiddenMark[] = [];
+  const hidden: string[] = [];
   let visible = "";
   let cursor = 0;
   for (const match of raw.matchAll(HIDDEN_PATTERN)) {
     visible += raw.slice(cursor, match.index);
-    marks.push({ at: visible.length, text: match[0] });
+    hidden.push(match[0]);
+    if (match[1] === undefined) marks.push({ at: visible.length, text: MARK_HOLDER });
+    else visible += MARK_HOLDER;
     cursor = match.index + match[0].length;
   }
-  return { visible: visible + raw.slice(cursor), marks };
+  return { visible: visible + raw.slice(cursor), marks, hidden };
 }
 
 function joinHiddenMarks({ visible, marks }: MarkedText): string {
@@ -349,13 +363,10 @@ function applyRule(input: MarkedText, rule: ScrubRule): MarkedText {
  * 这种贴在一起的才认得出。顺序不能反，先分段会留下半截令牌。
  */
 export function scrubLossless(raw: string, rules: readonly ScrubRule[]): string {
-  const whole = rules.reduce(applyRule, splitHiddenMarks(raw));
-  if (whole.marks.length === 0) return whole.visible;
-  const held = joinHiddenMarks({
-    visible: whole.visible,
-    marks: whole.marks.map(({ at }) => ({ at, text: MARK_HOLDER })),
-  });
-  const washed = rules.reduce(applyRule, { visible: held, marks: [] }).visible;
+  const { visible, marks, hidden } = splitHiddenMarks(raw);
+  const whole = rules.reduce(applyRule, { visible, marks });
+  if (hidden.length === 0) return whole.visible;
+  const washed = rules.reduce(applyRule, { visible: joinHiddenMarks(whole), marks: [] }).visible;
   let next = 0;
-  return washed.replaceAll(MARK_HOLDER, () => whole.marks[next++]?.text ?? "");
+  return washed.replaceAll(MARK_HOLDER, () => hidden[next++] ?? "");
 }
