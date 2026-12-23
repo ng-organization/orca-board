@@ -72,6 +72,33 @@ it("sudo 起不来时写明原因，断开登记、删掉临时目录、收走�
   expect(process.listenerCount("SIGTERM")).toBe(listeners);
 });
 
+it("#1218 验收 10：子进程不理信号时照样立刻断开后台，等它结束后返回 128 加信号编号、删掉目录", async () => {
+  const { root, socketPath, backend } = await createAskpassWorld(PASSWORD);
+  vi.stubEnv("TMPDIR", root);
+  const [sudoPath, started, release] = [join(root, "deaf-sudo"), join(root, "started"), join(root, "release")];
+  // Real sudo runs as root, so our signal never reaches it. This one gives up by itself after 3 seconds.
+  await writeFile(sudoPath, [
+    "#!/bin/sh", "trap '' TERM", `: > '${started}'`, "n=0",
+    `while [ "$n" -lt 60 ] && [ ! -e '${release}' ]; do n=$((n + 1)); sleep 0.05; done`, "exit 0", "",
+  ].join("\n"));
+  await chmod(sudoPath, 0o755);
+  const sessionDirs = async (): Promise<number> => (await readdir(root)).filter((name) => name.startsWith("orca-askpass-")).length;
+  const running = executeSudoCommand({ args: ["--reason", REASON, "--", "true"], socketPath, cwd: root, sudoPath });
+  try {
+    await vi.waitFor(() => { expect(existsSync(started)).toBe(true); }, 2_000);
+    expect(backend.openInitiatorCount()).toBe(1);
+    process.emit("SIGTERM", "SIGTERM");
+    await vi.waitFor(() => { expect(backend.openInitiatorCount()).toBe(0); });
+    // Still there: the backend was dropped while the child was running, not because it had ended.
+    expect(await sessionDirs()).toBe(1);
+  } finally {
+    await writeFile(release, "");
+    await running;
+  }
+  expect(await running).toEqual({ ok: true, exitCode: 143 });
+  expect(await sessionDirs()).toBe(0);
+});
+
 it("命令和参数超过线上格式的上限时报太长，不启动 sudo", async () => {
   const { root, socketPath, backend } = await createAskpassWorld(PASSWORD);
   const result = await executeSudoCommand({
