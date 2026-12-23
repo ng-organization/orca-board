@@ -115,3 +115,27 @@ it("拦下任意嵌套层级的 acceptance/ 文件夹，并指明移到被测文
   expect(deepMsg).toContain("移到被测文件旁");
   expect(deepMsg).toContain(".acceptance.<种类>.test.ts");
 });
+
+it("第 1 条：登记用的小文件和它旁边的测试不计入两个文件数上限，普通文件和普通测试多一份照旧拦下", () => {
+  const dir = "packages/contract/src/config";
+  const names = new Array<string>(12).fill("item").map((base, i) => `${base}-${String(i + 1)}`);
+  // 12 个非测试文件加 12 个测试：两个上限都正好到顶。
+  const full = [
+    "packages/contract/src/index.ts",
+    ...names.map((name) => `${dir}/${name}.ts`),
+    ...names.map((name) => `${dir}/${name}.test.ts`),
+  ];
+  const withParts = [...full, `${dir}/watchdog.part.ts`, `${dir}/watchdog.part.test.ts`];
+  expect(checkBlockStructureAndNaming("packages/contract", withParts)).toEqual([]);
+
+  const limitMessages = (extraFile: string): readonly string[] =>
+    checkBlockStructureAndNaming("packages/contract", [...withParts, extraFile])
+      .filter((v) => v.path === dir)
+      .map((v) => v.message);
+  // 只认 .part.ts 和 .part.test.ts；名字里带 part 的普通文件照样计数。
+  expect(limitMessages(`${dir}/watchdog-part.ts`)).toEqual([
+    expect.stringContaining("13 个非测试文件"),
+    expect.stringContaining("25 个文件"),
+  ]);
+  expect(limitMessages(`${dir}/item-1.extra.test.ts`)).toEqual([expect.stringContaining("25 个文件")]);
+});
