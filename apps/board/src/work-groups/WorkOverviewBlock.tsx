@@ -2,7 +2,7 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useEffect, useId, useRef, type ReactElement, type Ref } from "react";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import {
-  formatBlockCount, formatBlockName, formatEmptyBlock, formatGaps, formatUnavailable, type BlockKey, type WorkOverview,
+  formatBlockCount, formatBlockName, formatEmptyBlock, formatGaps, formatUnavailable, isPartial, type BlockKey, type WorkOverview,
 } from "./work-overview-text.ts";
 
 const DOT_CLASSES: Readonly<Record<BlockKey, string>> = {
@@ -51,7 +51,7 @@ export function OverviewNotice(props: {
   );
 }
 
-function BlockNotices(props: {
+function BlockNotice(props: {
   readonly locale: Locale;
   readonly blockKey: BlockKey;
   readonly block: WorkOverview[BlockKey];
@@ -61,16 +61,12 @@ function BlockNotices(props: {
   if (block.status === "unavailable") {
     return <OverviewNotice locale={locale} tone="danger" lines={[formatUnavailable(locale, block.gaps)]} retry={retry} />;
   }
+  if (!isPartial(block)) return null;
   const { unrecordedCount } = block;
-  const lines = formatGaps(locale, blockKey, block.gaps);
-  return (
-    <>
-      {unrecordedCount > 0 ? (
-        <OverviewNotice locale={locale} tone="warning" lines={[t(locale, "work_overview.unrecorded", { count: unrecordedCount })]} retry={null} />
-      ) : null}
-      {lines.length > 0 ? <OverviewNotice locale={locale} tone="warning" lines={lines} retry={retry} /> : null}
-    </>
-  );
+  const gapLines = formatGaps(locale, blockKey, block.gaps);
+  const unrecordedLines = unrecordedCount > 0 ? [t(locale, "work_overview.unrecorded", { count: unrecordedCount })] : [];
+  // Reading again does not record what is missing from the journal: retrying only helps with gaps.
+  return <OverviewNotice locale={locale} tone="warning" lines={[...unrecordedLines, ...gapLines]} retry={gapLines.length > 0 ? retry : null} />;
 }
 
 function OverviewList(props: {
@@ -123,7 +119,7 @@ export function OverviewBlock(props: {
   const headingId = useId();
   const isDimmed = blockKey === "waiting" && !isWaitingLit(blockKey, block);
   const litClass = isWaitingLit(blockKey, block) ? "text-status-waiting-fg" : "";
-  const isKnownEmpty = block.status === "ok" && rows.length === 0 && block.gaps.length === 0;
+  const isKnownEmpty = block.status === "ok" && rows.length === 0 && !isPartial(block);
   return (
     <section
       ref={sectionRef} aria-labelledby={headingId} tabIndex={-1}
@@ -134,7 +130,7 @@ export function OverviewBlock(props: {
         <h3 id={headingId} className={mergeClassNames("m-0 text-agent leading-compact font-semibold", litClass)}>{formatBlockName(locale, blockKey)}</h3>
         <span className={mergeClassNames("text-caption text-text-muted tabular-nums", litClass)}>{formatBlockCount(locale, block)}</span>
       </div>
-      <BlockNotices locale={locale} blockKey={blockKey} block={block} retry={retry} />
+      <BlockNotice locale={locale} blockKey={blockKey} block={block} retry={retry} />
       {isKnownEmpty ? <p className="m-0 px-2 pt-1.5 pb-2 text-agent leading-compact text-text-muted">{formatEmptyBlock(locale, blockKey)}</p> : null}
       {rows.length > 0 ? (
         <OverviewList locale={locale} rows={rows} limit={limit} isShowingAll={isShowingAll} onShowAll={onShowAll} />

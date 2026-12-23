@@ -2,7 +2,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useRef, useState, type ReactElement } from "react";
 import { toggleIdInSet } from "../agents/sidebar/use-sidebar-workspace.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
-import { formatBlockCount, formatBlockName, issueKey, type BlockKey, type OverviewItem, type WorkOverview } from "./work-overview-text.ts";
+import { formatBlockCount, formatBlockName, isPartial, issueKey, type BlockKey, type OverviewItem, type WorkOverview } from "./work-overview-text.ts";
 import { OverviewBlock, OverviewNotice, isWaitingLit, type RetryControl } from "./WorkOverviewBlock.tsx";
 import { InProgressRow, JustMergedRow, QueuedRow, WaitingRow, type RowContext } from "./WorkOverviewRows.tsx";
 
@@ -35,7 +35,7 @@ function JumpBar(props: { readonly locale: Locale; readonly data: WorkOverview; 
     >
       {BLOCK_KEYS.map((key) => {
         const block = data[key];
-        const isPlainNumber = block.status === "ok" && block.gaps.length === 0;
+        const isPlainNumber = block.status === "ok" && !isPartial(block);
         const litClass = isWaitingLit(key, block) ? "text-status-waiting-fg" : "";
         return (
           <button

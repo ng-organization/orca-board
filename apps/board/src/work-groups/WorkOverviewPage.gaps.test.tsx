@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import {
-  block, countOf, doing, found, gap, githubGap, idleChild, issue, lost, merged, minutesAgo, numberedIssues, overview, progress, renderPage, row,
+  NOW_MS, block, buttonIn, countOf, doing, found, gap, githubGap, idleChild, issue, lost, merged, minutesAgo, numberedIssues, overview, progress, renderPage, row,
   split, startedChild, textOf, waiting,
 } from "./work-overview-test-fixture.ts";
 
-// #1348 验收测试写完以后才定的口径（最后一条留言三处），和验收没管到的几个边角。
+// #1348 验收测试写完以后才定的口径（第三、四条补充留言），和验收没管到的几个边角。
 
 const TREE = issue(1194, "手机看板：键盘弹出后一打字，背后的对话内容会往下跳");
 
@@ -44,9 +44,35 @@ it("等你定查得到零条又缺来源时，标题和数字不亮琥珀色", (
   expect(screen.getByRole("heading", { name: "等你定" }).className).not.toContain("status-waiting");
 });
 
-it("不准的、不到一分钟的写「至少 0 分钟」，不写「至少 不到 1 分钟」", () => {
-  renderPage(overview({ inProgress: found([doing(TREE, progress("coding", 0, "no_later_than"))]) }));
-  expect(row("在做", TREE).textContent).toContain("至少 0 分钟");
+it("时间不准、又不到一分钟的写「时长查不到」；满一分钟起写「至少」", () => {
+  const data = overview({ inProgress: found([doing(TREE, progress("coding", 0, "no_later_than"))]) });
+  const { update } = renderPage(data);
+  expect(row("在做", TREE).textContent).toContain("时长查不到");
+  expect(row("在做", TREE).textContent).not.toMatch(/至少|分钟/u);
+  update(data, { nowMs: NOW_MS + 60_000 });
+  expect(row("在做", TREE).textContent).toContain("至少 1 分钟");
+});
+
+it("来源齐、只是有几笔没记上：数字写「至少 N」，零条写「至少 0」、不写「没有」；都记上了才写 0 和「没有」", () => {
+  const { update } = renderPage(overview({ inProgress: found([doing(TREE, progress("coding", 9))], [], 2), justMerged: found([], [], 2) }));
+  expect([countOf("在做"), countOf("刚做完")]).toEqual(["至少 1", "至少 0"]);
+  expect(textOf("刚做完")).toContain("可能不全 · 有 2 笔没记上");
+  expect(textOf("刚做完")).not.toContain("没有合入的单");
+  update(overview({}));
+  expect([countOf("在做"), countOf("刚做完")]).toEqual(["0", "0"]);
+  expect(textOf("刚做完")).toContain("最近 24 小时没有合入的单");
+});
+
+it("没记上和缺来源写在同一个提示框里，共用一个「重试」；只有没记上时不放「重试」", () => {
+  const { update } = renderPage(overview({ inProgress: found([doing(TREE, progress("coding", 9))], [gap("terminals"), gap("journal")], 2) }));
+  const notices = within(block("在做")).getAllByRole("status");
+  expect(notices.map((notice) => [...notice.querySelectorAll("p")].map((line) => line.textContent))).toEqual([
+    ["可能不全 · 有 2 笔没记上", "排队的情况查不到，这里可能不全", "刚做完的情况查不到，这里可能不全"],
+  ]);
+  expect(within(block("在做")).getAllByRole("button", { name: "重试" })).toHaveLength(1);
+  update(overview({ inProgress: found([doing(TREE, progress("coding", 9))], [], 2) }));
+  expect(within(block("在做")).getAllByRole("status")).toHaveLength(1);
+  expect(buttonIn("在做", "重试")).toBeNull();
 });
 
 it("大单的总数照接口给的写，列出来的小单比总数多也不倒推", () => {
