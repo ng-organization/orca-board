@@ -101,6 +101,30 @@ it.each(PLACES)("原话在 $place 里：退出码非 0、远端不变，只点�
   expect([...echoedQuotes(res.output, Object.values(QUOTE)), ...conversationPathLeaks(fx.home, res.output)]).toEqual([]);
 });
 
+it("push --force 改写已推历史、新历史带原话：照拦，远端还在原提交，点名那一行，不回显原话", async () => {
+  await fx.commitFile("normal.md", `${CLEAN_TEXTS[0]}\n`, "普通提交");
+  await fx.pushDirectly(["main"]);
+  const before = await fx.remoteRefs();
+  await fx.gitLocal(["reset", "-q", "--hard", "HEAD~1"]);
+  const sha = await fx.commitFile("forced.md", `${CLEAN_TEXTS[2]}\n${QUOTE.commitMsg}\n`, "改写历史");
+  const res = await fx.pushViaShim(["--force", "origin", "main"]);
+  expect({ exitedZero: res.exitedZero, remoteRefs: res.remoteRefs }, res.output).toEqual({ exitedZero: false, remoteRefs: before });
+  expect(findingsIn(res.output)).toEqual([located.line(sha, "forced.md", 2)]);
+  expect(echoedQuotes(res.output, Object.values(QUOTE))).toEqual([]);
+});
+
+it("仓库配置用 pushurl 把 origin 换到别的仓：原话在 origin 的旁支上、那个仓没有，照拦，那个仓收不到任何引用", async () => {
+  const sha = await fx.commitFile("notify.md", `${QUOTE.fileLine}\n`, "通知开关");
+  await fx.pushDirectly(["main:refs/heads/draft"]);
+  const otherRepo = join(fx.tempDir, "other-public.git");
+  await fx.gitLocal(["init", "-q", "--bare", otherRepo]);
+  await fx.gitLocal(["config", "--local", "remote.origin.pushurl", otherRepo]);
+  const res = await fx.pushViaShim(["origin", "main"]);
+  expect({ exitedZero: res.exitedZero, otherRefs: await fx.gitLocal(["ls-remote", otherRepo]) }, res.output).toEqual({ exitedZero: false, otherRefs: "" });
+  expect(findingsIn(res.output)).toEqual([located.line(sha, "notify.md", 1)]);
+  expect(echoedQuotes(res.output, Object.values(QUOTE))).toEqual([]);
+});
+
 it("放行码只放行同一批提交推到同一个目标：换目标、换提交都照拦，原样重推才过", async () => {
   const before = await fx.remoteRefs();
   const sha = await fx.commitFile("notify.md", `${QUOTE.fileLine}\n`, "通知开关");
