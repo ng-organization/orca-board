@@ -1,10 +1,10 @@
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import type { HerdrMachineView } from "../adapters/herdr-types.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
+import { failureCode } from "./work-group-device-check-shims.ts";
 import {
   deleteRemoteQuoteSnapshotDir,
   findListedRemoteMachine,
-  formatQuoteSyncError,
   isInvalidMachineToken,
   resolveConnectedRemoteTarget,
   type QuoteSyncClientPort,
@@ -18,6 +18,8 @@ import {
 } from "./work-group-quote-sync-transfer.ts";
 
 const DEFAULT_QUOTE_SYNC_DEBOUNCE_MS = 60_000;
+/** Thrown by our own exporter; the only wording worth repeating instead of a code. */
+const LOCAL_INDEX_MISSING = "Local owner-quote index database is missing";
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/iu;
 
 export interface ExportedQuoteSnapshot {
@@ -51,6 +53,12 @@ function resolveNonNegativeMs(raw: unknown, fallback: number): number {
   return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? Math.trunc(raw) : fallback;
 }
 
+function exportFailure(err: unknown): string {
+  return err instanceof Error && err.message.startsWith(LOCAL_INDEX_MISSING)
+    ? `${LOCAL_INDEX_MISSING} (local_index_missing)`
+    : failureCode(err);
+}
+
 async function exportAndValidateSnapshot(
   deps: WorkGroupQuoteSyncDeps,
 ): Promise<{ readonly ok: true; readonly payload: PreparedSnapshotPayload } | { readonly ok: false; readonly reason: string }> {
@@ -58,7 +66,7 @@ async function exportAndValidateSnapshot(
   try {
     exported = await deps.exportSnapshot();
   } catch (err: unknown) {
-    return { ok: false, reason: `Failed to export quote snapshot: ${formatQuoteSyncError(err)}` };
+    return { ok: false, reason: `Failed to export quote snapshot: ${exportFailure(err)}` };
   }
   const sha = typeof exported.snapshotSha256 === "string" ? exported.snapshotSha256.trim() : "";
   if (!SHA256_HEX_RE.test(sha)) {
@@ -95,7 +103,7 @@ async function resolveActiveConnectedMachines(
     }
     return { ok: true, machines: [...resolved] };
   } catch (err: unknown) {
-    return { ok: false, reason: formatQuoteSyncError(err) };
+    return { ok: false, reason: `Listing active member machines failed (${failureCode(err)})` };
   }
 }
 
@@ -153,7 +161,7 @@ class WorkGroupQuoteSyncImpl implements WorkGroupQuoteSync {
     this.#clearDebounceTimers();
     this.#flushChain = this.#flushChain
       .then(() => this.#flushDebouncedPush())
-      .catch((err: unknown): QuoteSyncOutcome => ({ ok: false, reason: formatQuoteSyncError(err) }));
+      .catch((err: unknown): QuoteSyncOutcome => ({ ok: false, reason: `Quote snapshot push failed (${failureCode(err)})` }));
   }
 
   #isInvalidOrHub(machine: string): string | null {
@@ -252,7 +260,7 @@ class WorkGroupQuoteSyncImpl implements WorkGroupQuoteSync {
     try {
       machines = await this.#deps.client.listMachines();
     } catch (err: unknown) {
-      return { ok: false, reason: formatQuoteSyncError(err) };
+      return { ok: false, reason: `Listing machines failed (${failureCode(err)})` };
     }
     const target = findListedRemoteMachine(machines, machine);
     if (target === undefined) return { ok: false, reason: `Unknown remote machine "${machine}"` };

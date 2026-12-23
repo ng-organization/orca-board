@@ -1,14 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
+import { failureCode } from "./work-group-device-check-shims.ts";
 import {
-  describeExecFailure,
   ensurePrivateDir0700,
-  formatQuoteSyncError,
   inspectExistingSnapshot,
   readExistingMeta,
   readRemoteSha256,
   resolveRemoteContext,
-  runRemoteExec,
+  runRemoteStep,
   verifyExpectedMode,
   type QuoteSyncClientPort,
   type QuoteSyncDispatchPort,
@@ -41,13 +40,31 @@ function cancelledOutcome(
   return null;
 }
 
+async function writeRemoteFile(
+  dispatch: QuoteSyncDispatchPort,
+  machineName: string,
+  step: string,
+  path: string,
+  bytes: Buffer,
+): Promise<QuoteSyncOutcome> {
+  if (dispatch.writeFile === undefined) {
+    return { ok: false, reason: "HerdrDispatchPort.writeFile is unavailable" };
+  }
+  try {
+    await dispatch.writeFile({ path, dataBase64: bytes.toString("base64"), on: machineName });
+    return { ok: true };
+  } catch (err: unknown) {
+    return { ok: false, reason: `${step} failed on "${machineName}" (${failureCode(err)})` };
+  }
+}
+
 async function cleanupRemoteTempFiles(
   client: QuoteSyncClientPort,
   machineName: string,
   paths: readonly string[],
 ): Promise<void> {
   if (paths.length === 0) return;
-  await runRemoteExec(client, machineName, ["rm", "-f", "--", ...paths]);
+  await runRemoteStep(client, machineName, "rm temp files", ["rm", "-f", "--", ...paths]);
 }
 
 async function writeAtomicMeta0600(
@@ -57,26 +74,20 @@ async function writeAtomicMeta0600(
   meta: RemoteQuoteMeta,
   nonce: string,
 ): Promise<QuoteSyncOutcome> {
-  if (dispatch.writeFile === undefined) {
-    return { ok: false, reason: "HerdrDispatchPort.writeFile is unavailable" };
-  }
   const tmpMetaPath = posix.join(ctx.privateDir, `.meta.${nonce}.tmp`);
   let needsCleanup = true;
   try {
     const jsonBytes = Buffer.from(JSON.stringify(meta), "utf8");
-    await dispatch.writeFile({ path: tmpMetaPath, dataBase64: jsonBytes.toString("base64"), on: ctx.machineName });
-    const ch = await runRemoteExec(client, ctx.machineName, ["chmod", "600", tmpMetaPath]);
+    const written = await writeRemoteFile(dispatch, ctx.machineName, "Writing meta", tmpMetaPath, jsonBytes);
+    if (!written.ok) return written;
+    const ch = await runRemoteStep(client, ctx.machineName, "chmod 600 meta", ["chmod", "600", tmpMetaPath]);
     if (!ch.ok) return ch;
-    if (ch.res.code !== 0) return { ok: false, reason: describeExecFailure("chmod 600 meta", ctx.machineName, ch.res) };
     const tmpMode = await verifyExpectedMode(client, ctx, tmpMetaPath, 0o600);
     if (!tmpMode.ok) return tmpMode;
-    const mv = await runRemoteExec(client, ctx.machineName, ["mv", "-f", "--", tmpMetaPath, ctx.metaPath]);
+    const mv = await runRemoteStep(client, ctx.machineName, "mv meta", ["mv", "-f", "--", tmpMetaPath, ctx.metaPath]);
     if (!mv.ok) return mv;
-    if (mv.res.code !== 0) return { ok: false, reason: describeExecFailure("mv meta", ctx.machineName, mv.res) };
     needsCleanup = false;
     return await verifyExpectedMode(client, ctx, ctx.metaPath, 0o600);
-  } catch (err: unknown) {
-    return { ok: false, reason: formatQuoteSyncError(err) };
   } finally {
     if (needsCleanup) await cleanupRemoteTempFiles(client, ctx.machineName, [tmpMetaPath]);
   }
@@ -92,9 +103,6 @@ async function writeChunksAndAssemble(
   tempPaths: Set<string>,
   isCancelled?: IsSyncCancelled,
 ): Promise<QuoteSyncOutcome> {
-  if (dispatch.writeFile === undefined) {
-    return { ok: false, reason: "HerdrDispatchPort.writeFile is unavailable" };
-  }
   const partPaths: string[] = [];
   for (let offset = 0, idx = 0; offset < bytes.byteLength; offset += MAX_QUOTE_SNAPSHOT_CHUNK_BYTES, idx += 1) {
     const cancelled = cancelledOutcome(ctx.machineName, isCancelled);
@@ -103,20 +111,18 @@ async function writeChunksAndAssemble(
     partPaths.push(partPath);
     tempPaths.add(partPath);
     const slice = bytes.subarray(offset, Math.min(offset + MAX_QUOTE_SNAPSHOT_CHUNK_BYTES, bytes.byteLength));
-    await dispatch.writeFile({ path: partPath, dataBase64: slice.toString("base64"), on: ctx.machineName });
+    const written = await writeRemoteFile(dispatch, ctx.machineName, "Writing snapshot chunk", partPath, slice);
+    if (!written.ok) return written;
   }
   const cancelled = cancelledOutcome(ctx.machineName, isCancelled);
   if (cancelled !== null) return cancelled;
   tempPaths.add(tmpSnapPath);
-  const assemble = await runRemoteExec(client, ctx.machineName, [
+  const assemble = await runRemoteStep(client, ctx.machineName, "assemble snapshot chunks", [
     "sh", "-c", 'umask 077 && cat -- "$@" > "$0"', tmpSnapPath, ...partPaths,
   ]);
   if (!assemble.ok) return assemble;
-  if (assemble.res.code !== 0) {
-    return { ok: false, reason: describeExecFailure("assemble snapshot chunks", ctx.machineName, assemble.res) };
-  }
-  const rmParts = await runRemoteExec(client, ctx.machineName, ["rm", "-f", "--", ...partPaths]);
-  if (rmParts.ok && rmParts.res.code === 0) {
+  const rmParts = await runRemoteStep(client, ctx.machineName, "rm snapshot chunks", ["rm", "-f", "--", ...partPaths]);
+  if (rmParts.ok) {
     for (const part of partPaths) tempPaths.delete(part);
   }
   return { ok: true };
@@ -131,24 +137,21 @@ async function stageSnapshotTempFile(
   tempPaths: Set<string>,
   isCancelled?: IsSyncCancelled,
 ): Promise<{ readonly ok: true; readonly tmpSnapPath: string } | { readonly ok: false; readonly reason: string }> {
-  if (dispatch.writeFile === undefined) {
-    return { ok: false, reason: "HerdrDispatchPort.writeFile is unavailable" };
-  }
   const tmpSnapPath = posix.join(ctx.privateDir, `.snapshot.${nonce}.tmp`);
   if (bytes.byteLength <= MAX_QUOTE_SNAPSHOT_CHUNK_BYTES) {
     const cancelled = cancelledOutcome(ctx.machineName, isCancelled);
     if (cancelled !== null) return cancelled;
     tempPaths.add(tmpSnapPath);
-    await dispatch.writeFile({ path: tmpSnapPath, dataBase64: bytes.toString("base64"), on: ctx.machineName });
+    const written = await writeRemoteFile(dispatch, ctx.machineName, "Writing snapshot", tmpSnapPath, bytes);
+    if (!written.ok) return written;
   } else {
     const assembled = await writeChunksAndAssemble(client, dispatch, ctx, bytes, nonce, tmpSnapPath, tempPaths, isCancelled);
     if (!assembled.ok) return assembled;
   }
   const cancelled = cancelledOutcome(ctx.machineName, isCancelled);
   if (cancelled !== null) return cancelled;
-  const ch = await runRemoteExec(client, ctx.machineName, ["chmod", "600", tmpSnapPath]);
+  const ch = await runRemoteStep(client, ctx.machineName, "chmod 600 snapshot", ["chmod", "600", tmpSnapPath]);
   if (!ch.ok) return ch;
-  if (ch.res.code !== 0) return { ok: false, reason: describeExecFailure("chmod 600 snapshot", ctx.machineName, ch.res) };
   return { ok: true, tmpSnapPath };
 }
 
@@ -163,7 +166,7 @@ async function verifySnapshotFile0600AndSha(
   const shaRes = await readRemoteSha256(client, ctx, filePath);
   if (!shaRes.ok) return { ok: false, reason: shaRes.reason };
   if (shaRes.sha256 !== expectedFileSha256.toLowerCase()) {
-    return { ok: false, reason: `Remote snapshot digest mismatch on "${ctx.machineName}"` };
+    return { ok: false, reason: `Remote snapshot digest mismatch on "${ctx.machineName}" (digest_mismatch)` };
   }
   return { ok: true };
 }
@@ -185,9 +188,8 @@ async function transferAndReplaceSnapshot(
     if (!preVerify.ok) return preVerify;
     const beforeMv = cancelledOutcome(ctx.machineName, isCancelled);
     if (beforeMv !== null) return beforeMv;
-    const mv = await runRemoteExec(client, ctx.machineName, ["mv", "-f", "--", staged.tmpSnapPath, ctx.snapshotPath]);
+    const mv = await runRemoteStep(client, ctx.machineName, "mv snapshot", ["mv", "-f", "--", staged.tmpSnapPath, ctx.snapshotPath]);
     if (!mv.ok) return mv;
-    if (mv.res.code !== 0) return { ok: false, reason: describeExecFailure("mv snapshot", ctx.machineName, mv.res) };
     tempPaths.delete(staged.tmpSnapPath);
     const postVerify = await verifySnapshotFile0600AndSha(client, ctx, ctx.snapshotPath, payload.fileSha256);
     if (!postVerify.ok) return postVerify;
@@ -201,7 +203,7 @@ async function transferAndReplaceSnapshot(
     };
     return await writeAtomicMeta0600(client, dispatch, ctx, nextMeta, nonce);
   } catch (err: unknown) {
-    return { ok: false, reason: formatQuoteSyncError(err) };
+    return { ok: false, reason: `Quote snapshot transfer failed on "${ctx.machineName}" (${failureCode(err)})` };
   } finally {
     await cleanupRemoteTempFiles(client, ctx.machineName, [...tempPaths]);
   }

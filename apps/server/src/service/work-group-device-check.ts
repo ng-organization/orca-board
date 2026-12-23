@@ -3,11 +3,13 @@ import {
   evaluateHcVersionOutput,
 } from "@orca-board/host-runtime";
 import {
-  execFailureDetail,
+  exitDetail,
   failCheck,
+  knownOsName,
   passCheck,
   runDeviceExec,
   runShimSecurityChecks,
+  shownVersion,
   type DeviceCheckItem,
   type DevicePreflightDeps,
 } from "./work-group-device-check-shims.ts";
@@ -59,7 +61,7 @@ async function checkHcVersion(
   if (res.result.code !== 0) {
     return failCheck(
       "hc_version",
-      `${roleLabel} hc --version failed: ${execFailureDetail(res.result)}`,
+      `${roleLabel} hc --version failed: ${exitDetail(res.result)}`,
       fix,
     );
   }
@@ -67,15 +69,15 @@ async function checkHcVersion(
   const evaluation = evaluateHcVersionOutput(stdout);
   if (!evaluation.ok) {
     if (evaluation.reason === "unparseable") {
-      return failCheck("hc_version", `${roleLabel} hc version could not be parsed from "${stdout}"`, fix);
+      return failCheck("hc_version", `${roleLabel} hc version could not be read (version_unreadable)`, fix);
     }
     return failCheck(
       "hc_version",
-      `${roleLabel} herdr-core ${evaluation.version ?? "unknown"} is older than required ${minText}`,
+      `${roleLabel} herdr-core ${shownVersion(stdout)} is older than required ${minText} (version_too_old)`,
       fix,
     );
   }
-  return passCheck("hc_version", `${roleLabel} herdr-core ${evaluation.version} >= ${minText}`);
+  return passCheck("hc_version", `${roleLabel} herdr-core ${shownVersion(stdout)} >= ${minText}`);
 }
 
 async function checkGhAuth(deps: DevicePreflightDeps, machine: string): Promise<DeviceCheckItem> {
@@ -83,7 +85,7 @@ async function checkGhAuth(deps: DevicePreflightDeps, machine: string): Promise<
   const res = await runDeviceExec(deps.client, machine, ["gh", "auth", "status"]);
   if (!res.ok) return failCheck("gh_auth", `failed to run gh auth status: ${res.reason}`, fix);
   if (res.result.code !== 0) {
-    return failCheck("gh_auth", `gh is not authenticated on "${machine}": ${execFailureDetail(res.result)}`, fix);
+    return failCheck("gh_auth", `gh is not authenticated on "${machine}": ${exitDetail(res.result)}`, fix);
   }
   return passCheck("gh_auth", `gh is authenticated on "${machine}"`);
 }
@@ -98,11 +100,10 @@ async function checkRuntime(deps: DevicePreflightDeps, machine: string): Promise
       continue;
     }
     if (res.result.code !== 0) {
-      missing.push(`${bin} (${execFailureDetail(res.result)})`);
+      missing.push(`${bin} (${exitDetail(res.result)})`);
       continue;
     }
-    const ver = res.result.stdout.toString("utf8").trim();
-    versions.push(`${bin} ${ver}`);
+    versions.push(`${bin} ${shownVersion(res.result.stdout.toString("utf8"))}`);
   }
   if (missing.length > 0) {
     return failCheck(
@@ -115,36 +116,29 @@ async function checkRuntime(deps: DevicePreflightDeps, machine: string): Promise
 }
 
 async function checkLinuxLinger(deps: DevicePreflightDeps, machine: string): Promise<DeviceCheckItem> {
+  const id = "keeps_running_after_logout";
   const userRes = await runDeviceExec(deps.client, machine, ["id", "-un"]);
   const user = userRes.ok && userRes.result.code === 0 ? userRes.result.stdout.toString("utf8").trim() : "";
   if (user.length === 0) {
+    const ended = userRes.ok ? exitDetail(userRes.result) : userRes.reason;
     return failCheck(
-      "keeps_running_after_logout",
-      `failed to resolve login user on "${machine}" for linger check`,
+      id,
+      `failed to resolve the login user on "${machine}" for linger check: ${ended}`,
       `Ensure \`id -un\` works on "${machine}".`,
     );
   }
-  const fix = `Run \`loginctl enable-linger ${user}\` on "${machine}".`;
-  const lingerRes = await runDeviceExec(deps.client, machine, [
-    "loginctl",
-    "show-user",
-    user,
-    "-p",
-    "Linger",
-  ]);
-  if (!lingerRes.ok) {
-    return failCheck("keeps_running_after_logout", `failed to check linger on "${machine}": ${lingerRes.reason}`, fix);
+  const fix = `Run \`loginctl enable-linger "$(id -un)"\` on "${machine}".`;
+  const lingerRes = await runDeviceExec(deps.client, machine, ["loginctl", "show-user", user, "-p", "Linger"]);
+  if (!lingerRes.ok) return failCheck(id, `failed to check linger on "${machine}": ${lingerRes.reason}`, fix);
+  if (lingerRes.result.code !== 0) {
+    return failCheck(id, `failed to check linger on "${machine}": ${exitDetail(lingerRes.result)}`, fix);
   }
   const lingerLine = lingerRes.result.stdout.toString("utf8").trim();
-  if (lingerRes.result.code !== 0 || lingerLine !== "Linger=yes") {
-    const shown = lingerLine.length > 0 ? lingerLine : execFailureDetail(lingerRes.result);
-    return failCheck(
-      "keeps_running_after_logout",
-      `systemd linger is not enabled for user "${user}" on "${machine}" (${shown})`,
-      fix,
-    );
+  if (lingerLine !== "Linger=yes") {
+    const shown = lingerLine === "Linger=no" ? "linger_disabled" : "linger_state_unreadable";
+    return failCheck(id, `systemd linger is not enabled for the login user on "${machine}" (${shown})`, fix);
   }
-  return passCheck("keeps_running_after_logout", `systemd linger is enabled for "${user}"`);
+  return passCheck(id, "systemd linger is enabled for the login user");
 }
 
 async function checkKeepsRunningAfterLogout(
@@ -159,14 +153,14 @@ async function checkKeepsRunningAfterLogout(
       `Ensure "${machine}" is reachable and supports \`uname -s\`.`,
     );
   }
-  const osName = osRes.result.stdout.toString("utf8").trim();
-  if (osRes.result.code !== 0 || osName.length === 0) {
+  if (osRes.result.code !== 0) {
     return failCheck(
       "keeps_running_after_logout",
-      `uname -s failed on "${machine}": ${execFailureDetail(osRes.result)}`,
+      `uname -s failed on "${machine}": ${exitDetail(osRes.result)}`,
       `Verify OS tooling on "${machine}".`,
     );
   }
+  const osName = knownOsName(osRes.result);
   if (osName === "Darwin") {
     return {
       id: "keeps_running_after_logout",
@@ -177,7 +171,9 @@ async function checkKeepsRunningAfterLogout(
   if (osName !== "Linux") {
     return failCheck(
       "keeps_running_after_logout",
-      `unsupported OS "${osName}" on "${machine}" for linger check`,
+      osName === null
+        ? `uname -s on "${machine}" answered a system name that could not be read (os_name_unreadable)`
+        : `unsupported OS "${osName}" on "${machine}" for linger check (unsupported_os)`,
       `Verify logout persistence manually on "${machine}".`,
     );
   }

@@ -1,6 +1,6 @@
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
-import { execFailureDetail, runDeviceExec } from "./work-group-device-check-shims.ts";
+import { exitDetail, runDeviceExec } from "./work-group-device-check-shims.ts";
 
 const SKILL_NAME = "gemini-task-worker";
 export const AGENT_DESKTOP_BIN = "agent-desktop";
@@ -57,10 +57,6 @@ export type InstallOutcome =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: string };
 
-export function errorDetail(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 /**
  * Resolves the target device's absolute HOME path. Never falls back to literal `~`.
  */
@@ -73,38 +69,35 @@ export async function resolveHomeDir(
     return { ok: false, reason: `failed to resolve HOME on "${machine}": ${res.reason}` };
   }
   if (res.result.code !== 0) {
-    return { ok: false, reason: `HOME lookup failed on "${machine}": ${execFailureDetail(res.result)}` };
+    return { ok: false, reason: `HOME lookup failed on "${machine}": ${exitDetail(res.result)}` };
   }
   const home = res.result.stdout.toString("utf8").trim().replace(/\/+$/u, "");
   if (home.length === 0 || !home.startsWith("/")) {
-    const shown = home.length > 0 ? home : "(empty)";
-    return {
-      ok: false,
-      reason: `HOME on "${machine}" is not an absolute path (got "${shown}").`,
-    };
+    return { ok: false, reason: `HOME on "${machine}" is ${home.length > 0 ? "not an absolute path" : "empty, not an absolute path"}.` };
   }
   return { ok: true, path: home };
 }
 
 /**
  * Runs POSIX `test <flag> <path>`, distinguishing exit code 1 (absent) from
- * execution errors, timeouts, and exit codes >= 2.
+ * execution errors, timeouts, and exit codes >= 2. Errors name the item, not its path.
  */
 export async function probePath(
   client: GeminiAppPreflightDeps["client"],
   machine: string,
   flag: "-d" | "-f" | "-x",
   targetPath: string,
+  item: string,
 ): Promise<PathProbeOutcome> {
   const res = await runDeviceExec(client, machine, ["test", flag, targetPath]);
   if (!res.ok) {
-    return { status: "error", reason: `probe "test ${flag} ${targetPath}" failed: ${res.reason}` };
+    return { status: "error", reason: `probe for ${item} failed: ${res.reason}` };
   }
   if (res.result.code === 0) return { status: "present" };
   if (res.result.code === 1) return { status: "absent" };
   return {
     status: "error",
-    reason: `probe "test ${flag} ${targetPath}" exited unexpectedly: ${execFailureDetail(res.result)}`,
+    reason: `probe for ${item} exited unexpectedly: ${exitDetail(res.result)}`,
   };
 }
 
@@ -125,7 +118,7 @@ async function probeWhich(
   if (res.result.code === 1) return { status: "absent" };
   return {
     status: "error",
-    reason: `probe "which ${bin}" exited unexpectedly: ${execFailureDetail(res.result)}`,
+    reason: `probe "which ${bin}" exited unexpectedly: ${exitDetail(res.result)}`,
   };
 }
 
@@ -137,7 +130,7 @@ async function probeSkillFiles(
   let absentFound = false;
   for (const relFile of SKILL_REQUIRED_FILES) {
     const filePath = `${home}/${SKILL_REL_PATH}/${relFile}`;
-    const outcome = await probePath(client, machine, "-f", filePath);
+    const outcome = await probePath(client, machine, "-f", filePath, `${SKILL_NAME} (${relFile})`);
     if (outcome.status === "error") return outcome;
     if (outcome.status === "absent") absentFound = true;
   }
@@ -151,7 +144,7 @@ async function probeAgentDesktop(
 ): Promise<PathProbeOutcome> {
   const whichOutcome = await probeWhich(client, machine, AGENT_DESKTOP_BIN);
   if (whichOutcome.status !== "absent") return whichOutcome;
-  return probePath(client, machine, "-x", `${home}/${LOCAL_BIN_REL_PATH}`);
+  return probePath(client, machine, "-x", `${home}/${LOCAL_BIN_REL_PATH}`, `${AGENT_DESKTOP_BIN} in the home directory`);
 }
 
 /**
@@ -187,18 +180,18 @@ async function installSkillToHome(
   if (source.length === 0 || source.startsWith("-")) {
     return {
       ok: false,
-      reason: `no valid skillSource configured for "${SKILL_NAME}"; provide a git repository URL or path via deps.skillSource (or install manually into "${targetDir}").`,
+      reason: `no valid skillSource configured for "${SKILL_NAME}"; provide a git repository URL or path via deps.skillSource (or install manually into "~/${SKILL_REL_PATH}").`,
     };
   }
   const res = await runDeviceExec(deps.client, machine, ["git", "clone", "--depth", "1", "--", source, targetDir]);
   if (!res.ok) return { ok: false, reason: `git clone failed: ${res.reason}` };
-  if (res.result.code !== 0) return { ok: false, reason: `git clone failed: ${execFailureDetail(res.result)}` };
+  if (res.result.code !== 0) return { ok: false, reason: `git clone failed: ${exitDetail(res.result)}` };
   const verified = await probeSkillFiles(deps.client, machine, home);
   if (verified.status === "present") return { ok: true };
   if (verified.status === "error") return { ok: false, reason: `post-install verification failed: ${verified.reason}` };
   return {
     ok: false,
-    reason: `installed directory "${targetDir}" is missing required files (${SKILL_REQUIRED_FILES.join(", ")}).`,
+    reason: `installed directory "~/${SKILL_REL_PATH}" is missing required files (${SKILL_REQUIRED_FILES.join(", ")}).`,
   };
 }
 
@@ -210,13 +203,13 @@ async function installAgentDesktopToHome(
   const prefix = `${home}/.local`;
   const res = await runDeviceExec(client, machine, ["npm", "install", "-g", "--prefix", prefix, AGENT_DESKTOP_BIN]);
   if (!res.ok) return { ok: false, reason: `npm install failed: ${res.reason}` };
-  if (res.result.code !== 0) return { ok: false, reason: `npm install failed: ${execFailureDetail(res.result)}` };
+  if (res.result.code !== 0) return { ok: false, reason: `npm install failed: ${exitDetail(res.result)}` };
   const verified = await probeAgentDesktop(client, machine, home);
   if (verified.status === "present") return { ok: true };
   if (verified.status === "error") return { ok: false, reason: `post-install verification failed: ${verified.reason}` };
   return {
     ok: false,
-    reason: `${AGENT_DESKTOP_BIN} was not executable at "${home}/${LOCAL_BIN_REL_PATH}" or on PATH after install.`,
+    reason: `${AGENT_DESKTOP_BIN} was not executable at "~/${LOCAL_BIN_REL_PATH}" or on PATH after install.`,
   };
 }
 
