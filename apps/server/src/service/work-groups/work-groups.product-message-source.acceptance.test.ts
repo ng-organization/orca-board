@@ -66,10 +66,20 @@ describe("第 3 条：七处产品发的都带外壳（工作组服务）", () =
     const rig = await createProductRig();
     const groupId = await startStaffedGroup(rig, [501, 502, 503]);
     await sendWorkerReport(rig, groupId, "finished the first block", 501);
-    expect(rig.wire.sentTexts("t1")).toEqual([productEnvelope(
-      `[${groupId}] ${WORKER} (worker) done #1: finished the first block\n`
+    const forwarded = productEnvelope(`[${groupId}] ${WORKER} (worker) done #1: #501 finished the first block`);
+    expect(rig.wire.sentTexts("t1"), "工人报做完只转述，不推进队列").toEqual([forwarded]);
+
+    const res = await rig.service.reportWorkGroup(OWNER, {
+      groupId, from: "m1:t1", seq: 1,
+      report: { kind: "done", summary: "merged the first block", links: [PULL_REQUEST_URL], evidence: "checks green", issueNumber: 501 },
+    });
+    if (!res.ok) throw new Error(JSON.stringify(res));
+    const advanced = productEnvelope(
+      `[${groupId}] m1:t1 (lead) done #1: merged the first block\n`
       + "Issue #501 completed. Remaining queue: #502, #503. Please continue with #502.",
-    )]);
+    );
+    expect(rig.wire.sentTexts("t1"), "负责人报做完才推进队列").toEqual([forwarded, advanced]);
+    expect(rig.wire.sentTexts(), "两条都只发给负责人").toEqual([forwarded, advanced]);
   });
 
   it("第 3 条之五：合并结果", async () => {
