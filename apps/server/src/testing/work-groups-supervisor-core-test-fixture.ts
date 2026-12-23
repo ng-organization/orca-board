@@ -4,6 +4,7 @@
 // - terminal.run 起新终端（换号重起时新负责人从这里出来，记下每次 run 的参数）。
 // 共享文档、终端列表、send / kill / rm 仍走 #805 假 core；测试只看这里记下的调用，不绑工人内部函数名。
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import { SpawnCore } from "./work-group-spawn-core-test-fixture.ts";
 import {
   HerdrTerminalSchema,
   type HerdrClientHandlers, type HerdrClientPort, type HerdrFactEvent, type HerdrRunParams, type HerdrSendParams,
@@ -51,9 +52,13 @@ export class SupervisorCore {
   private nextTerminal = FIRST_RUN_TERMINAL;
   private eventSeq = 1_000_000;
 
+  private readonly staging: SpawnCore;
+
   constructor(base: FakeWorkGroupCore, clock: FakeClock) {
     this.base = base;
     this.clock = clock;
+    // 换号重起要投放设置和章程：写文件、跑命令借派角色那套假设备来答。
+    this.staging = new SpawnCore(base);
     this.client = this.buildClient();
     this.dispatch = this.buildDispatch();
   }
@@ -106,6 +111,7 @@ export class SupervisorCore {
     const inner = this.base.client;
     return {
       ...inner,
+      execOnMachine: (params) => this.staging.client.execOnMachine(params),
       start: (handlers) => {
         this.handlers = handlers;
         return inner.start(this.wrapHandlers(handlers));
@@ -131,6 +137,10 @@ export class SupervisorCore {
   }
 
   private buildDispatch(): HerdrDispatchPort {
-    return { ...this.base.dispatch, runTerminal: (params) => this.run(params) };
+    return {
+      ...this.base.dispatch,
+      writeFile: (params) => this.staging.dispatch.writeFile?.(params) ?? Promise.reject(new Error("fake core has no file.write")),
+      runTerminal: (params) => this.run(params),
+    };
   }
 }
