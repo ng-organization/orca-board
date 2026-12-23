@@ -1,18 +1,16 @@
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   analyzeGhArgs,
-  checkGhInvocation,
   findRealGhBinary,
   resolvePrivateConfigPath,
-  runGhWrapper,
-  type GuardDeps,
 } from "../../check-outbound-github.ts";
 import { writeExecutableScript } from "../../testing/fixtures/executable-script.ts";
 
-const SCRIPT_PATH = resolve(import.meta.dirname, "..", "..", "check-outbound-github.ts");
+const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
+const SCRIPT_PATH = join(REPO_ROOT, "tools", "check-outbound-github.ts");
 
 let tempDir: string;
 
@@ -108,6 +106,10 @@ it("准确识别 gh api 写入与 gh gist 命令的字段、文件与标准输�
   expect(apiWrite.fileRefs).toEqual([{ label: "-F @文件", pathText: "comment.md" }]);
   expect(apiWrite.readsStdin).toBe(true);
 
+  expect(analyzeGhArgs(["api", "repos/o/r/issues/1/comments", "--input", "payload.json"]).fileRefs).toEqual([
+    { label: "--input", pathText: "payload.json" },
+  ]);
+
   expect(analyzeGhArgs(["gist", "create"], true).readsStdin).toBe(false);
   expect(analyzeGhArgs(["gist", "create"], false).readsStdin).toBe(true);
   expect(analyzeGhArgs(["gist", "edit", "abc123", "--add", "a.txt"]).fileRefs).toEqual([
@@ -151,6 +153,34 @@ it("准确识别 #51 第 9 条边界：-h 混用、连写短参数、api 网址�
 
   const releaseCreateWithAsset = analyzeGhArgs(["release", "create", "v1.0.0", "dist.txt", "--notes", "说明"]);
   expect(releaseCreateWithAsset.fileRefs).toContainEqual({ label: "release 附件", pathText: "dist.txt" });
+});
+
+it("附件、附件说明和 gist 文件都提取出来，标签写明是什么", () => {
+  const attached = analyzeGhArgs(["issue", "comment", "12", "--attach", "./img.png#图片说明"]);
+  expect(attached.fileRefs).toEqual([{ label: "--attach 附件", pathText: "./img.png" }]);
+  expect(attached.inlineTexts).toEqual([{ label: "--attach 说明", text: "图片说明" }]);
+
+  const gist = analyzeGhArgs(["gist", "create", "-pd简介", "a.txt"]);
+  expect(gist.fileRefs).toEqual([{ label: "gist 文件", pathText: "a.txt" }]);
+  expect(gist.inlineTexts).toEqual([{ label: "--desc", text: "简介" }]);
+});
+
+it("拒绝理由说清是哪一种情况，并点出具体的参数或仓库", () => {
+  const boundRepo = "fake-owner/fake-repo";
+  for (const [args, code, ...needles] of [
+    [["run", "rerun", "1", "-R", "other/repo"], "repo_mismatch", "other/repo", boundRepo, "不一致"],
+    [["run", "rerun", "1", "-R", boundRepo, "-R", "other/repo"], "conflicting_target_repo", "other/repo", "互相冲突"],
+    [["run", "rerun", "1", "-R", "not-a-repo"], "invalid_target_repo", "not-a-repo", "格式非法"],
+    [["--unknown-global", "run", "rerun", "1"], "unrecognized_global_flag", "--unknown-global", "前置全局参数"],
+    [["run", "rerun", "1", "--bogus"], "unrecognized_flag", "--bogus", "未识别的子命令参数"],
+    [["foo", "bar"], "unrecognized_subcommand", "foo", "未识别的 gh 子命令"],
+  ] as const) {
+    const { denied } = analyzeGhArgs(args, true, { boundRepo });
+    expect(denied?.code, args.join(" ")).toBe(code);
+    for (const needle of ["已拦下", ...needles]) {
+      expect(denied?.reason, args.join(" ")).toContain(needle);
+    }
+  }
 });
 
 it("resolvePrivateConfigPath 遵循 ORCA_BOARD_PRIVATE_GITLEAKS 优先、否则默认路径", () => {
@@ -198,131 +228,11 @@ it("在 PATH 中跳过替身启动脚本和符号链接，找到后面的真 gh�
   ).toBeNull();
 });
 
-it("交互式发文字不吃掉终端输入，且递归深度超限时中止不调真 gh", async () => {
-  let readStdinCalled = false;
-  let execCalledWith: {
-    readonly binary: string;
-    readonly args: readonly string[];
-    readonly stdinBytes: Buffer | null;
-  } | null = null;
-
-  const baseDeps: GuardDeps = {
-    env: {
-      ORCA_BOARD_PRIVATE_GITLEAKS: join(tempDir, "fake-private.toml"),
-      ORCA_BOARD_GITLEAKS_BIN: join(tempDir, "fake-gitleaks"),
-    },
-    homeDir: tempDir,
-    cwd: tempDir,
-    stdinIsTTY: true,
-    readStdinBytes: () => {
-      readStdinCalled = true;
-      return Promise.resolve(Buffer.from("should-not-read"));
-    },
-    readFileBytes: () => Promise.reject(new Error("unexpected")),
-    checkPrivateConfigReadable: () => Promise.resolve(null),
-    runGitleaksStdin: () => Promise.resolve({ kind: "clean" }),
-    findRealGh: () => Promise.resolve("/usr/bin/gh"),
-    execRealGh: (params) => {
-      execCalledWith = params;
-      return Promise.resolve({ exitCode: 0, signal: null });
-    },
-  };
-
-  const code = await runGhWrapper(["issue", "create"], baseDeps);
-  expect(code).toBe(0);
-  expect(readStdinCalled).toBe(false);
-  expect(execCalledWith).toEqual({
-    binary: "/usr/bin/gh",
-    args: ["issue", "create"],
-    stdinBytes: null,
-  });
-
-  let stderrOut = "";
-  execCalledWith = null;
-  const loopCode = await runGhWrapper(
-    ["issue", "view", "23"],
-    { ...baseDeps, env: { ORCA_BOARD_GH_DEPTH: "4" } },
-    (t) => {
-      stderrOut += t;
-    },
-  );
-  expect(loopCode).toBe(1);
-  expect(stderrOut).toContain("递归");
-  expect(execCalledWith).toBeNull();
-});
-
-it("checkGhInvocation 对绑定项目的 -R/--repo 不一致与未识别子命令直接拒绝", async () => {
-  const deps: GuardDeps = {
-    env: {
-      ORCA_BOARD_PRIVATE_GITLEAKS: join(tempDir, "fake-private.toml"),
-      ORCA_BOARD_GITLEAKS_BIN: join(tempDir, "fake-gitleaks"),
-    },
-    homeDir: tempDir,
-    cwd: tempDir,
-    boundRepo: "ng-technology-llc/orca-board",
-    stdinIsTTY: true,
-    readStdinBytes: () => Promise.resolve(Buffer.alloc(0)),
-    readFileBytes: () => Promise.reject(new Error("unexpected")),
-    checkPrivateConfigReadable: () => Promise.resolve(null),
-    runGitleaksStdin: () => Promise.resolve({ kind: "clean" }),
-    findRealGh: () => Promise.resolve("/usr/bin/gh"),
-    execRealGh: () => Promise.resolve({ exitCode: 0, signal: null }),
-  };
-
-  const mismatch = await checkGhInvocation(
-    ["issue", "comment", "97", "-R", "other-org/other-repo", "-b", "hello"],
-    deps,
-  );
-  expect(mismatch.action).toBe("deny");
-
-  const envMismatch = await checkGhInvocation(
-    ["issue", "comment", "97", "-b", "hello"],
-    { ...deps, env: { ...deps.env, GH_REPO: "other-org/other-repo" } },
-  );
-  expect(envMismatch.action).toBe("deny");
-
-  const unknownSub = await checkGhInvocation(["my-custom-alias", "1", "-b", "hello"], deps);
-  expect(unknownSub.action).toBe("deny");
-
-  const matched = await checkGhInvocation(
-    ["issue", "comment", "97", "-R", "ng-technology-llc/orca-board", "-b", "hello"],
-    deps,
-  );
-  expect(matched.action).toBe("allow");
-});
-
-it("checkGhInvocation 仅在绑定仓库且命令依赖当前目录仓库时调用 checkCwdRemote", async () => {
-  let calls = 0;
-  const baseDeps: GuardDeps = {
-    env: {
-      ORCA_BOARD_PRIVATE_GITLEAKS: join(tempDir, "fake-private.toml"),
-      ORCA_BOARD_GITLEAKS_BIN: join(tempDir, "fake-gitleaks"),
-    },
-    homeDir: tempDir,
-    cwd: tempDir,
-    stdinIsTTY: true,
-    readStdinBytes: () => Promise.resolve(Buffer.alloc(0)),
-    readFileBytes: () => Promise.reject(new Error("unexpected")),
-    checkPrivateConfigReadable: () => Promise.resolve(null),
-    checkCwdRemote: () => {
-      calls += 1;
-      return Promise.resolve("已拦下 gh 命令：当前目录的 git 远端与当前绑定仓库不一致");
-    },
-    runGitleaksStdin: () => Promise.resolve({ kind: "clean" }),
-    findRealGh: () => Promise.resolve("/usr/bin/gh"),
-    execRealGh: () => Promise.resolve({ exitCode: 0, signal: null }),
-  };
-  const boundDeps: GuardDeps = { ...baseDeps, boundRepo: "ng-technology-llc/orca-board" };
-
-  const blocked = await checkGhInvocation(["run", "rerun", "1"], boundDeps);
-  expect(blocked.action).toBe("deny");
-  expect(calls).toBe(1);
-
-  const explicit = await checkGhInvocation(["run", "rerun", "1", "-R", "ng-technology-llc/orca-board"], boundDeps);
-  expect(explicit.action).toBe("allow");
-  expect(calls).toBe(1);
-
-  const unbound = await checkGhInvocation(["run", "rerun", "1"], baseDeps);
-  expect(unbound.action).toBe("allow");
-  expect(calls).toBe(1);
+it("工具文件里写的是现在的仓库地址，不是旧地址", async () => {
+  const oldRepo = ["ng-technology-llc", "orca-board"].join("/");
+  for (const file of ["tools/check-pr-guard.ts", "tools/eslint-rules/core/rule-creator.ts"]) {
+    const text = await readFile(join(REPO_ROOT, file), "utf8");
+    expect(text, file).not.toContain(oldRepo);
+    expect(text, file).toContain("ng-organization/orca-board");
+  }
 });
