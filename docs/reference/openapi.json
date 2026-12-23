@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-87ceb63ba1e31cf8",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-87ceb63ba1e31cf8. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-0130b822b63e33b4",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-0130b822b63e33b4. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -6911,6 +6911,69 @@
             "minLength": 1,
             "maxLength": 160
           },
+          "modelTier": {
+            "enum": [
+              "light",
+              "medium",
+              "strong"
+            ],
+            "type": "string"
+          },
+          "rootRoleId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          },
+          "fallbackSelection": {
+            "type": "object",
+            "properties": {
+              "selected": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "skipped": {
+                "type": "array",
+                "maxItems": 17,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "candidate": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    }
+                  },
+                  "required": [
+                    "candidate",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "selected",
+              "skipped"
+            ],
+            "additionalProperties": false
+          },
           "degradedToSameVendor": {
             "type": "boolean"
           },
@@ -7284,6 +7347,14 @@
                   "minLength": 1,
                   "maxLength": 160
                 },
+                "modelTier": {
+                  "enum": [
+                    "light",
+                    "medium",
+                    "strong"
+                  ],
+                  "type": "string"
+                },
                 "minModelTier": {
                   "enum": [
                     "light",
@@ -7469,6 +7540,14 @@
                           "peerVendorIs"
                         ],
                         "additionalProperties": false
+                      },
+                      "modelTier": {
+                        "enum": [
+                          "light",
+                          "medium",
+                          "strong"
+                        ],
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -8394,6 +8473,76 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 160
+          },
+          "modelTier": {
+            "enum": [
+              "light",
+              "medium",
+              "strong"
+            ],
+            "type": "string"
+          },
+          "rootRoleId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+          },
+          "fallbackSelection": {
+            "type": "object",
+            "properties": {
+              "selected": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "skipped": {
+                "type": "array",
+                "maxItems": 17,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "candidate": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reason": {
+                      "enum": [
+                        "when_not_matched",
+                        "same_vendor_conflict",
+                        "same_model_conflict",
+                        "below_min_model_tier",
+                        "no_account_available",
+                        "command_not_installed",
+                        "model_not_available"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "candidate",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "selected",
+              "skipped"
+            ],
+            "additionalProperties": false
           },
           "degradedToSameVendor": {
             "type": "boolean"

@@ -1,11 +1,12 @@
 import { z } from "zod";
-import { AiProgramIdSchema, FixedModelIdSchema, TargetMachineSchema } from "../config/ai-programs.ts";
+import { AiProgramIdSchema, FixedModelIdSchema, ModelTierSchema, TargetMachineSchema } from "../config/ai-programs.ts";
 import { AccountSelectionRecordSchema } from "../quota/account-selection-schemas.ts";
 import { IssueNumberSchema } from "../shared/collaboration-identifiers.ts";
 import { MAX_AGENT_NAME_LENGTH } from "../shared/identifiers.ts";
 import { RoleIdSchema } from "../shared/vocabulary.ts";
 import { SlotScopeSchema } from "./slot-schemas.ts";
 import {
+  FallbackSelectionSchema,
   WorkGroupDocGroupIdSchema,
   WorkGroupTerminalRefSchema,
 } from "./work-group-schemas.ts";
@@ -103,6 +104,10 @@ export const SpawnWorkGroupOutputSchema = z.strictObject({
   role: RoleIdSchema,
   aiProgram: AiProgramIdSchema,
   model: FixedModelIdSchema,
+  /** Absent when no `[model_tiers]` prefix matches the model. */
+  modelTier: ModelTierSchema.optional(),
+  rootRoleId: RoleIdSchema.optional(),
+  fallbackSelection: FallbackSelectionSchema.optional(),
   degradedToSameVendor: z.boolean(),
   accountSelection: AccountSelectionRecordSchema.optional(),
   warning: z.string().min(1).max(2000).optional(),

@@ -232,3 +232,25 @@ describe("resolveRoleCandidates (#1160)", () => {
     expect(candidates.every(({ role: r }) => r.id === "worker" && !("fallbacks" in r) && !("order" in r))).toBe(true);
   });
 });
+
+describe("model tiers recorded in the role table (#1366)", () => {
+  it("fills in the tier of the main config and of every fallback, ignoring values handed in", () => {
+    const worker = makeRole("worker", {
+      model: "claude-sonnet-5-5", modelTier: "light",
+      fallbacks: [
+        { id: "same_model", order: 1, effort: "low" },
+        { id: "stronger", order: 2, model: "claude-opus-5-5", modelTier: "light" },
+        { id: "unlisted", order: 3, model: "gpt-9", modelTier: "strong" },
+      ],
+    });
+    const { roles } = OrchestrationTablesSchema.parse({
+      modelTiers: { strong: ["claude-opus-"], medium: ["claude-sonnet-"], light: ["claude-haiku-"] },
+      roles: [makeRole("liaison"), worker], aiPrograms: [makeProgram("claude_code")],
+      workflow: [makeNode("open_issue", 1)], reportKinds: ["done", "decide", "stuck"],
+    });
+    const parsed = roles.find((role) => role.id === "worker") ?? makeRole("missing");
+    expect(resolveRoleCandidates(parsed).map(({ fallback, role }) => [fallback?.id ?? null, role.modelTier])).toEqual([
+      [null, "medium"], ["same_model", "medium"], ["stronger", "strong"], ["unlisted", undefined],
+    ]);
+  });
+});
