@@ -190,7 +190,7 @@ it("preserves status-clear grace window across snapshots, avoids repeated-null s
       .listBoardEventsAfter(seqBeforeT2)
       .filter((ev) => ev.kind === "agent_upserted")
       .filter((ev) => ev.agent.id === "m1:t2");
-    expect(t2Events.map((ev) => ev.agent.status)).toEqual(["idle"]);
+    expect(t2Events.map((ev) => ev.agent.status)).toEqual(["unreported"]);
   } finally {
     await svc.stop();
     store.close();

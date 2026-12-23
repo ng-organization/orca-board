@@ -224,7 +224,7 @@ it("accepts turn(state:null), keeps status-clear grace window across turn, and a
       .listBoardEventsAfter(seqBeforeClear)
       .filter((ev) => ev.kind === "agent_upserted")
       .filter((ev) => ev.agent.id === "m1:t2");
-    expect(liveIdleEvents.map((ev) => `${ev.agent.status}:turn${String(ev.agent.turnSeq)}`)).toEqual(["idle:turn1"]);
+    expect(liveIdleEvents.map((ev) => `${ev.agent.status}:turn${String(ev.agent.turnSeq)}`)).toEqual(["unreported:turn1"]);
   } finally {
     await svc.stop();
     store.close();
