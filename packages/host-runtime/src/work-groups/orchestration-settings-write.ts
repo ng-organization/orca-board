@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, truncateSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { open, readFile, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ORCHESTRATION_OVERRIDE_FILE_NAME } from "../config/orchestration-config.ts";
 import { fsyncFileOrDir } from "../files/atomic-fs.ts";
-import { errorCodeOf, overrideFilePath } from "./orchestration-settings-load.ts";
+import { errorCodeOf, realOverrideFilePath } from "./orchestration-settings-load.ts";
 import type { SettingsEditPlan } from "./orchestration-settings-plan.ts";
 import type {
   EditOrchestrationSettingsOptions,
@@ -21,6 +21,7 @@ const TEMPORARY_PREFIX = `.${ORCHESTRATION_OVERRIDE_FILE_NAME}.edit-`;
 class StepFailure extends Error {
   readonly step: SettingsWriteStep;
   readonly errorCode: string | null;
+  notRestored: SettingsWriteFailed["notRestored"];
 
   constructor(step: SettingsWriteStep, errorCode: string | null, cause?: Error) {
     super(`editing orchestration settings failed at step "${step}"`, { cause });
@@ -40,8 +41,25 @@ export async function runWriteStep<T>(step: SettingsWriteStep, action: () => T |
   }
 }
 
+/** Any system error counts: its text carries a path, so it must not leave as it is. Other errors are bugs and give `null`. */
 export function writeFailureOf(err: unknown): SettingsWriteFailed | null {
-  return err instanceof StepFailure ? { ok: false, code: "WRITE_FAILED", step: err.step, errorCode: err.errorCode } : null;
+  if (!(err instanceof StepFailure)) {
+    const errorCode = errorCodeOf(err);
+    return errorCode === null ? null : { ok: false, code: "WRITE_FAILED", step: "write", errorCode };
+  }
+  const { step, errorCode, notRestored } = err;
+  return { ok: false, code: "WRITE_FAILED", step, errorCode, ...(notRestored !== undefined ? { notRestored } : {}) };
+}
+
+/** For clean-up that must not hide the result of the edit or stop the clean-up after it. */
+export function attempt(action: () => void): boolean {
+  try {
+    action();
+    return true;
+  } catch (err: unknown) {
+    if (errorCodeOf(err) === null) throw err;
+    return false;
+  }
 }
 
 async function writeDurably(path: string, text: string, flags: "wx" | "a"): Promise<void> {
@@ -64,17 +82,22 @@ const REAL_FILE_ACTIONS: OrchestrationSettingsFileActions = {
 interface EditTransaction {
   readonly files: OrchestrationSettingsFileActions;
   readonly target: string;
-  /** Run in reverse order when a later step fails. */
-  readonly undo: (() => void)[];
+  readonly original: string | null;
+  /** Set once the new content is in place. */
+  restore: (() => void) | null;
+  /** The copy of the original: removed only when the original itself is back. */
+  backupPath: string | null;
+  /** Each runs even when the others fail. */
+  readonly cleanUps: (() => void)[];
 }
 
-async function keepBackup({ files, undo }: EditTransaction, stateDir: string, at: string, original: string): Promise<{ readonly file: string; readonly path: string }> {
+async function keepBackup(transaction: EditTransaction, stateDir: string, at: string, original: string): Promise<{ readonly file: string; readonly path: string }> {
   const file = `orchestration-${at.replaceAll(/[:.]/gu, "-")}-${randomBytes(4).toString("hex")}.toml`;
   const path = join(stateDir, BACKUPS_DIR_NAME, file);
   await runWriteStep("backup", async () => {
     mkdirSync(join(stateDir, BACKUPS_DIR_NAME), { recursive: true, mode: 0o700 });
-    undo.push(() => { rmSync(path, { force: true }); });
-    await files.writeFile(path, original);
+    transaction.backupPath = path;
+    await transaction.files.writeFile(path, original);
   });
   return { file, path };
 }
@@ -90,14 +113,16 @@ function removeLeftovers(configDir: string): void {
  * Swaps the new content in. The previous file is copied next to it first: putting it back is then a rename, which still works
  * when the disk is full. Returns the clean-up to run once the edit is final.
  */
-async function replaceFile({ files, target, undo }: EditTransaction, configDir: string, text: string, hadFile: boolean): Promise<() => void> {
-  const temporary = join(configDir, `${TEMPORARY_PREFIX}${randomBytes(5).toString("hex")}.tmp`);
+async function replaceFile(transaction: EditTransaction, text: string): Promise<() => void> {
+  const { files, target, original, cleanUps } = transaction;
+  const directory = dirname(target);
+  const temporary = join(directory, `${TEMPORARY_PREFIX}${randomBytes(5).toString("hex")}.tmp`);
   const previous = `${temporary}.previous`;
   const removePrevious = (): void => { rmSync(previous, { force: true }); };
-  undo.push(() => { rmSync(temporary, { force: true }); }, removePrevious);
+  cleanUps.push(() => { rmSync(temporary, { force: true }); }, removePrevious);
   await runWriteStep("write", async () => {
-    removeLeftovers(configDir);
-    if (hadFile) {
+    removeLeftovers(directory);
+    if (original !== null) {
       copyFileSync(target, previous);
       fsyncFileOrDir(previous, false);
     }
@@ -105,22 +130,22 @@ async function replaceFile({ files, target, undo }: EditTransaction, configDir: 
   });
   if ((await runWriteStep("verify", () => files.readFile(temporary))) !== text) throw new StepFailure("verify", null);
   await runWriteStep("rename", () => files.rename(temporary, target));
-  undo.push(() => {
-    if (hadFile) renameSync(previous, target);
-    else rmSync(target, { force: true });
-  });
-  await runWriteStep("rename", () => { fsyncFileOrDir(configDir, true); });
+  transaction.restore = () => {
+    if (original === null) rmSync(target, { force: true });
+    else if (!attempt(() => { renameSync(previous, target); })) writeFileSync(target, original, "utf8");
+  };
+  await runWriteStep("rename", () => { fsyncFileOrDir(directory, true); });
   return removePrevious;
 }
 
-async function appendHistory({ files, undo }: EditTransaction, stateDir: string, entry: object): Promise<void> {
+async function appendHistory({ files, cleanUps }: EditTransaction, stateDir: string, entry: object): Promise<void> {
   await runWriteStep("record", async () => {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     const history = join(stateDir, HISTORY_FILE_NAME);
     const size = existsSync(history) ? statSync(history).size : null;
     // A process killed while recording leaves half a line: end it, so that this record stays readable.
     const endHalfLine = size !== null && size > 0 && readFileSync(history).at(-1) !== 0x0a ? "\n" : "";
-    undo.push(() => {
+    cleanUps.push(() => {
       if (size === null) rmSync(history, { force: true });
       else truncateSync(history, size);
     });
@@ -128,20 +153,32 @@ async function appendHistory({ files, undo }: EditTransaction, stateDir: string,
   });
 }
 
+/** Puts the original back before anything else, so that no other failure can get in the way. */
+function rollBack({ restore, backupPath, cleanUps }: EditTransaction): SettingsWriteFailed["notRestored"] {
+  const restored = restore === null || attempt(restore);
+  for (const cleanUp of cleanUps) attempt(cleanUp);
+  if (!restored) return { backupFile: backupPath === null ? null : basename(backupPath) };
+  if (backupPath !== null) attempt(() => { rmSync(backupPath, { force: true }); });
+  return undefined;
+}
+
 /** Backs up, replaces and records, in that order. A failure at any step puts everything back as it was. */
 export async function writeSettingsEdit(options: EditOrchestrationSettingsOptions, original: string | null, plan: SettingsEditPlan): Promise<SettingsEdited> {
-  const { configDir, stateDir, actor } = options;
+  const { stateDir, actor } = options;
   const { version, changes } = plan;
   const at = (options.now?.() ?? new Date()).toISOString();
-  const transaction: EditTransaction = { files: { ...REAL_FILE_ACTIONS, ...options.fileActions }, target: overrideFilePath(options), undo: [] };
+  const transaction: EditTransaction = {
+    files: { ...REAL_FILE_ACTIONS, ...options.fileActions }, target: realOverrideFilePath(options), original, restore: null, backupPath: null, cleanUps: [],
+  };
   try {
     const backup = original === null ? null : await keepBackup(transaction, stateDir, at, original);
-    const removePrevious = await replaceFile(transaction, configDir, plan.text, original !== null);
+    const removePrevious = await replaceFile(transaction, plan.text);
     await appendHistory(transaction, stateDir, { at, actor, changes, backupFile: backup?.file ?? null });
-    removePrevious();
+    attempt(removePrevious);
     return { ok: true, version, changes, backupFile: backup?.file ?? null, backupPathLocalOnly: backup?.path ?? null };
   } catch (err: unknown) {
-    for (const undoStep of transaction.undo.toReversed()) undoStep();
+    const notRestored = rollBack(transaction);
+    if (err instanceof StepFailure) err.notRestored = notRestored;
     throw err;
   }
 }

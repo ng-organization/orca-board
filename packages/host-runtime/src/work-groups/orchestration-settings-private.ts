@@ -5,8 +5,26 @@ import type { AppliedSettingChange, OrchestrationSetting, SettingPath } from "./
 const HIDDEN = "[hidden]";
 /** Account references, wrapper commands and their arguments: everything but the alias may be private. */
 const PRIVATE_SECTION = "account_bindings";
-const EMAIL = /[^\s"'=<>]+@[^\s"'<>]+\.[^\s"'<>]+/gu;
-const ABSOLUTE_PATH = /(?<![^\s"'=:,[(])(?:~?\/[^\s/"']|[A-Za-z]:\\)[^\s"']*/gu;
+/** The last label must be letters, so `tool@1.2.3` is a version and not an address. */
+const EMAIL = /[^\s"'=<>@]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu;
+const WEB_HOST = /https?:\/\/[A-Za-z0-9.-]+(?::\d+)?/gu;
+/**
+ * A slash starts a local path unless an ASCII word or `.`/`..` right before it makes the path relative. One segment alone
+ * (`/review`) may be a command and stays. Folder names may contain spaces, so there is no telling where a path ends.
+ */
+const LOCAL_PATHS: readonly RegExp[] = [
+  /(?<![A-Za-z0-9_-]|(?<![^\s"'`(])\.{1,2})\/+[^\s/][^/\n]*\//u,
+  /(?<![\w-])-{1,2}[A-Za-z]\/+[^\s/]/u,
+  /(?<![A-Za-z0-9_])~[A-Za-z0-9_.-]*[/\\]/u,
+  /(?<![A-Za-z])[A-Za-z]:[/\\]/u,
+  /\\\\[^\s\\]+\\/u,
+  /file:\//iu,
+];
+
+function hasLocalPath(text: string): boolean {
+  const withoutHosts = text.replaceAll(WEB_HOST, "x");
+  return LOCAL_PATHS.some((pattern) => pattern.test(withoutHosts));
+}
 
 interface IssueText {
   readonly path: string;
@@ -32,7 +50,8 @@ export interface SettingsPrivacyFilter {
 export async function loadPrivacyFilter(): Promise<SettingsPrivacyFilter> {
   const { hasSensitiveTextLeak } = await import("@orca-board/contract");
   const hideText = (text: string): string => {
-    const shown = text.replaceAll(EMAIL, HIDDEN).replaceAll(ABSOLUTE_PATH, HIDDEN);
+    if (hasLocalPath(text)) return HIDDEN;
+    const shown = text.replaceAll(EMAIL, HIDDEN);
     return hasSensitiveTextLeak(shown) ? HIDDEN : shown;
   };
   const hideValue = (value: unknown): unknown => {

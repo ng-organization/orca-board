@@ -27,13 +27,32 @@ const markedPaths = (view: SettingsView): readonly string[] =>
 describe("看到的角色设置", () => {
   it.each([
     { name: "邮箱", secret: EMAIL, shown: "Ask [hidden] first." },
-    { name: "本机路径", secret: LOCAL_PATH, shown: "Ask [hidden] first." },
+    { name: "本机路径", secret: LOCAL_PATH, shown: "[hidden]" },
     { name: "密钥", secret: FAKE_KEY, shown: "[hidden]" },
   ])("summary 里写了$name：看到的没有，这一项带标记，别的项不带", async ({ secret, shown }) => {
     const view = await readOk(makeSettingsDirs(`[roles.lead]\nsummary = "Ask ${secret} first."\neffort = "high"\n`));
     expect(settingsOf(view).find((item) => item.path.join(".") === "roles.lead.summary")).toMatchObject({ value: shown, hasHiddenContent: true });
     expect(markedPaths(view)).toEqual(["roles.lead.summary"]);
     expect(JSON.stringify(view)).not.toContain(secret);
+  });
+
+  it.each([
+    "见/opt/acme/notes", "（/srv/data/x）", "`/opt/acme/x`", "先看;/opt/acme/x", "file:///opt/acme", "见~/work/x", "放在/Users/bob/My Documents/plan",
+    "/My Documents/plan", "**/opt/acme/x**", "-I/opt/acme/include", "见C:\\work\\x", "\\\\server\\share", "说明见https://example.com/a，另见/opt/acme/x",
+    "GET /api/v1/tasks", "请联系someone@example.com确认",
+  ])("%s：遮全并带标记", async (text) => {
+    const view = await readOk(makeSettingsDirs(`[roles.lead]\nsummary = ${JSON.stringify(text)}\n`));
+    expect(markedPaths(view)).toEqual(["roles.lead.summary"]);
+    const shown = settingsOf(view).find((item) => item.path.join(".") === "roles.lead.summary")?.value;
+    expect(shown).not.toMatch(/acme|srv|work|bob|Documents|server|v1|someone/u);
+  });
+
+  it.each([
+    "Use /review first.", "tool@1.2.3", "先跑 /review，再合", "docs/adr/0033 和 ./tools/x/y", "read / write / run", "https://example.com/a/b", "审查/验收",
+  ])("%s：不算私密，照常显示", async (text) => {
+    const view = await readOk(makeSettingsDirs(`[roles.lead]\nsummary = ${JSON.stringify(text)}\n`));
+    expect(markedPaths(view)).toEqual([]);
+    expect(settingsOf(view).find((item) => item.path.join(".") === "roles.lead.summary")?.value).toBe(text);
   });
 
   it("只有默认值里有私密内容时，也遮掉并带标记", async () => {

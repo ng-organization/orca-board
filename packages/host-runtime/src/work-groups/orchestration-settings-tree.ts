@@ -13,26 +13,31 @@ function rowId(row: unknown): string | null {
   return isPlainObject(row) && typeof row["id"] === "string" ? row["id"] : null;
 }
 
-function valueToToml(value: unknown): unknown {
+/**
+ * The loader renames only the fields of a row, and in rows inside a row (fallbacks) also the fields of their tables. Any other
+ * table holds names the user made up, such as model prefixes: those stay as written.
+ */
+function valueToToml(value: unknown, depth: "section" | "row" | "inner row"): unknown {
   if (Array.isArray(value)) {
-    if (value.length === 0 || value.some((row) => rowId(row) === null)) return value.map(valueToToml);
+    if (value.length === 0 || value.some((row) => rowId(row) === null)) return value;
+    const rowDepth = depth === "section" ? "row" : "inner row";
     return Object.fromEntries(value.map((row: unknown) => {
-      const { id, ...fields } = isPlainObject(row) ? row : {};
-      return [id, valueToToml(fields)];
+      const { id, ...fields } = asTable(row);
+      return [id, rowToToml(fields, rowDepth)];
     }));
   }
-  return isPlainObject(value) ? tableToToml(value, false) : value;
+  return isPlainObject(value) && depth !== "row" ? rowToToml(value, depth === "section" ? "row" : depth) : value;
 }
 
-function tableToToml(table: Readonly<TomlTable>, isSection: boolean): TomlTable {
+function rowToToml(row: Readonly<TomlTable>, depth: "row" | "inner row"): TomlTable {
   return Object.fromEntries(
-    Object.entries(table).filter(([, value]) => value !== undefined).map(([key, value]) => [toTomlKey(key, isSection), valueToToml(value)]),
+    Object.entries(row).filter(([, value]) => value !== undefined).map(([key, value]) => [toTomlKey(key, false), valueToToml(value, depth)]),
   );
 }
 
 /** The loaded config written the way TOML spells it: snake_case keys, rows with an id keyed by that id. */
 export function configToToml(config: object): TomlTable {
-  return tableToToml({ ...config }, true);
+  return Object.fromEntries(Object.entries(config).map(([key, value]) => [toTomlKey(key, true), valueToToml(value, "section")]));
 }
 
 export function asTable(value: unknown): TomlTable {
@@ -73,6 +78,25 @@ export function withoutValueAt(node: unknown, path: SettingPath): unknown {
   const others = Object.entries(asTable(node)).filter(([name]) => name !== key);
   if (kept === undefined && others.length === 0) return undefined;
   return kept === undefined ? Object.fromEntries(others) : { ...asTable(node), [key]: kept };
+}
+
+/** Whether the loader reads the key at this place as a field, in either spelling, and not as a name the user made up. */
+function isFieldAt(path: SettingPath, index: number, value: unknown): boolean {
+  const inFallback = path[0] === "roles" && path[2] === "fallbacks";
+  return index === 2 || (index === 1 && !isPlainObject(value)) || (inFallback && (index === 4 || index === 5));
+}
+
+/**
+ * The loader also accepts fields in camelCase, and that spelling usually wins over the other one. Respells what is written on the
+ * way to `path`, so that an edit replaces it instead of standing beside it without effect.
+ */
+export function withPathSpelling(doc: TomlTable, path: SettingPath): TomlTable {
+  return path.reduce((current, key, index) => {
+    const parent = path.slice(0, index);
+    const others = Object.entries(asTable(valueAt(current, parent)))
+      .filter(([name, value]) => name !== key && isFieldAt(path, index, value) && toTomlKey(name, false) === toTomlKey(key, false));
+    return others.reduce((next, [name, value]) => asTable(withoutValueAt(withValueAt(next, [...parent, key], value), [...parent, name])), current);
+  }, doc);
 }
 
 export function isSameValue(a: unknown, b: unknown): boolean {
