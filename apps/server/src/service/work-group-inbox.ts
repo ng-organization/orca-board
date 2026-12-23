@@ -115,7 +115,8 @@ function readReporterTicket(params: DeliverReportParams): string | undefined {
 
 function buildInboxEntry(params: DeliverReportParams, roster: WorkGroupRosterDoc): WorkGroupInboxEntry {
   const fromLead = isReportFromLead(params, roster);
-  const issueNumber = fromLead ? roster.issueNumber : parseTicketLabel(readReporterTicket(params));
+  // 组员带着自己小单号的记小单；没贴单号的，干的就是这一组眼下这张。
+  const issueNumber = (fromLead ? null : parseTicketLabel(readReporterTicket(params))) ?? roster.issueNumber;
   return {
     id: reportEntryId(params), seq: params.seq, time: params.nowIso, from: params.fromRef,
     role: parseRoleLabelOrDefault(params.role), kind: params.kind, summary: params.summary, links: [...params.links],
