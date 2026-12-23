@@ -9,6 +9,7 @@ import {
   runGitWrapper,
   stripInjectedHooksPathParam,
 } from "../../check-git-push.ts";
+import { GIT_GUARD_DENIED_ENV_KEYS, isSafeEditorEnvValue } from "@orca-board/outbound-args";
 import { writeExecutableScript } from "../../testing/fixtures/executable-script.ts";
 import {
   GIT_AI_ENV_WHITELIST,
@@ -35,6 +36,7 @@ it("非 push、帮助与版本命令一律放行，push 正确拆分全局参数
     [],
     ["status"],
     ["diff", "--stat"],
+    ["diff", "--staged"],
     ["log", "-n", "5"],
     ["commit", "-m", "fix push handling"],
     ["-C", "/tmp/repo", "rev-parse", "HEAD"],
@@ -67,6 +69,12 @@ it("非 push、帮助与版本命令一律放行，push 正确拆分全局参数
     code: "disallowed_global_flag",
   });
 
+  expect(analyzeGitArgs(["--attr-source", "HEAD", "push", "origin", "main"])).toMatchObject({
+    kind: "push",
+    globalArgs: ["--attr-source", "HEAD"],
+    sanitizedPushArgs: ["origin", "main"],
+  });
+
   expect(analyzeGitArgs(["push", "--no-verify", "origin", "main"])).toEqual({
     kind: "push",
     globalArgs: [],
@@ -90,36 +98,14 @@ it("非 push、帮助与版本命令一律放行，push 正确拆分全局参数
 });
 
 it("-o / --push-option / --repo 等参数值为 -h 或 --help 时不误判为帮助（#51 第 8 条）", () => {
-  expect(
-    analyzeGitArgs(["push", "-o", "-h", "--no-verify", "origin", "main"]),
-  ).toEqual({
-    kind: "push",
-    globalArgs: [],
-    sanitizedPushArgs: ["-o", "-h", "origin", "main"],
-    skipRepoHook: true,
-  });
-  expect(
-    analyzeGitArgs(["push", "--push-option", "--help", "--no-verify", "origin", "main"]),
-  ).toEqual({
-    kind: "push",
-    globalArgs: [],
-    sanitizedPushArgs: ["--push-option", "--help", "origin", "main"],
-    skipRepoHook: true,
-  });
-  expect(
-    analyzeGitArgs(["push", "-fo", "-h", "--no-verify", "origin", "main"]),
-  ).toEqual({
-    kind: "push",
-    globalArgs: [],
-    sanitizedPushArgs: ["-fo", "-h", "origin", "main"],
-    skipRepoHook: true,
-  });
-  expect(analyzeGitArgs(["push", "--repo", "-h", "origin", "main"])).toEqual({
-    kind: "push",
-    globalArgs: [],
-    sanitizedPushArgs: ["--repo", "-h", "origin", "main"],
-    skipRepoHook: false,
-  });
+  for (const valueArgs of [["-o", "-h"], ["--push-option", "--help"], ["-fo", "-h"], ["--repo", "-h"]]) {
+    expect(analyzeGitArgs(["push", ...valueArgs, "--no-verify", "origin", "main"])).toEqual({
+      kind: "push",
+      globalArgs: [],
+      sanitizedPushArgs: [...valueArgs, "origin", "main"],
+      skipRepoHook: true,
+    });
+  }
 });
 
 it("parsePrePushUpdates 用 Zod 校验 4 列格式与合法 SHA", () => {
@@ -200,42 +186,6 @@ it("跳过替身启动脚本和符号链接找到真 git，并支持 ORCA_BOARD_
   expect(stderrOut).toContain("递归");
 });
 
-it("带值全局参数表在 analyzeGitArgs、git-push-shim.sh 与内联启动脚本三处完全一致（含 --attr-source）", async () => {
-  expect(
-    analyzeGitArgs(["--attr-source", "HEAD", "push", "origin", "main"]),
-  ).toEqual({
-    kind: "push",
-    globalArgs: ["--attr-source", "HEAD"],
-    sanitizedPushArgs: ["origin", "main"],
-    skipRepoHook: false,
-  });
-
-  const expectedSorted = [...GIT_GLOBAL_VALUE_FLAGS].sort();
-  const shimSource = await readFile(SHIM_SCRIPT_PATH, "utf8");
-  const shimMatch = /^\s+([^\n)]+)\)\n\s+skip_next=1/mu.exec(shimSource);
-  expect(shimMatch).not.toBeNull();
-  const shimFlags = (shimMatch?.[1] ?? "").split("|").sort();
-  expect(shimFlags).toEqual(expectedSorted);
-
-  const launcher = renderGitLauncherScript({
-    version: "v1-deadbeef",
-    digest: "a".repeat(64),
-    bashBin: "/usr/bin/bash",
-    nodeBin: "/usr/bin/node",
-    realGit: "/usr/bin/git",
-    realGh: "/usr/bin/gh",
-    gitleaksBin: "/usr/bin/gitleaks",
-    privateConfig: "/opt/private.toml",
-    gitShimPath: "/opt/bin/git",
-    ghShimPath: "/opt/bin/gh",
-    releaseDir: "/opt/releases/v1-deadbeef",
-  });
-  const launcherMatch = /^\s+([^\n)]+)\)\s*skip_next=1\s*;;/mu.exec(launcher);
-  expect(launcherMatch).not.toBeNull();
-  const launcherFlags = (launcherMatch?.[1] ?? "").split("|").sort();
-  expect(launcherFlags).toEqual(expectedSorted);
-});
-
 it("parseWrapperDepth 与 runGitWrapper 拒绝负数、小数与算术注入字符串", async () => {
   expect(parseWrapperDepth(undefined)).toEqual({ ok: true, depth: 0 });
   expect(parseWrapperDepth("2")).toEqual({ ok: true, depth: 2 });
@@ -255,18 +205,32 @@ it("parseWrapperDepth 与 runGitWrapper 拒绝负数、小数与算术注入字�
   expect(stderrOut).toContain("非法");
 });
 
-it("rev-parse 快速通道安全参数表与环境变量白名单在 outbound-args、git-push-shim.sh 与内联启动脚本三处完全一致", async () => {
-  const expectedRevFlags = [...GIT_FAST_PATH_REV_PARSE_FLAGS].sort();
-  const expectedEnvWl = [...GIT_AI_ENV_WHITELIST].sort();
-  const shimSource = await readFile(SHIM_SCRIPT_PATH, "utf8");
-  const shimRevMatch = /if \[ "\$in_rev_parse" -eq 1 \]; then\n\s+case "\$arg" in\n\s+([^\n)]+)\)/mu.exec(shimSource);
-  expect(shimRevMatch).not.toBeNull();
-  expect((shimRevMatch?.[1] ?? "").split("|").sort()).toEqual(expectedRevFlags);
+interface BashFastPathLists {
+  readonly valueFlags: readonly string[];
+  readonly revParseFlags: readonly string[];
+  readonly deniedEnv: readonly string[];
+  readonly editorKeys: readonly string[];
+  readonly editorValues: readonly string[];
+  readonly envWhitelist: readonly string[];
+}
 
-  const shimEnvMatches = [...shimSource.matchAll(/case "\$_orca_v" in\n\s+([^\n)]+)\)/gmu)];
-  expect(shimEnvMatches.length).toBe(2);
-  expect((shimEnvMatches[1]?.[1] ?? "").split("|").sort()).toEqual(expectedEnvWl);
+/** 从 bash 源码里取出快速通道的各张名单；取不到就是空的，比对会失败。 */
+function readFastPathLists(source: string): BashFastPathLists {
+  const pick = (pattern: RegExp, separator = "|"): readonly string[] =>
+    (pattern.exec(source)?.[1] ?? "").split(separator).sort();
+  const envCases = [...source.matchAll(/case "\$_orca_v" in\n\s+([^\n)]+)\)/gu)];
+  expect(envCases).toHaveLength(2);
+  return {
+    valueFlags: pick(/^\s+([^\n)]+)\)\s*skip_next=1/mu),
+    revParseFlags: pick(/if \[ "\$in_rev_parse" -eq 1 \]; then\n\s+case "\$arg" in\n\s+([^\n)]+)\)/u),
+    deniedEnv: (envCases[0]?.[1] ?? "").split("|").sort(),
+    editorKeys: pick(/for _orca_ed in ([^;\n]+); do/u, " "),
+    editorValues: pick(/case "\$_orca_ed_val" in\n\s+([^\n)]+)\)/u),
+    envWhitelist: (envCases[1]?.[1] ?? "").split("|").sort(),
+  };
+}
 
+it("快速通道的参数表、环境变量名单、编辑器名单，在共用包、git-push-shim.sh 与内联启动脚本三处一致", async () => {
   const launcher = renderGitLauncherScript({
     version: "v1-deadbeef",
     digest: "a".repeat(64),
@@ -280,11 +244,17 @@ it("rev-parse 快速通道安全参数表与环境变量白名单在 outbound-ar
     ghShimPath: "/opt/bin/gh",
     releaseDir: "/opt/releases/v1-deadbeef",
   });
-  const launcherRevMatch = /if \[ "\$in_rev_parse" -eq 1 \]; then\n\s+case "\$arg" in\n\s+([^\n)]+)\)/mu.exec(launcher);
-  expect(launcherRevMatch).not.toBeNull();
-  expect((launcherRevMatch?.[1] ?? "").split("|").sort()).toEqual(expectedRevFlags);
-
-  const launcherEnvMatches = [...launcher.matchAll(/case "\$_orca_v" in\n\s+([^\n)]+)\)/gmu)];
-  expect(launcherEnvMatches.length).toBe(2);
-  expect((launcherEnvMatches[1]?.[1] ?? "").split("|").sort()).toEqual(expectedEnvWl);
+  for (const source of [await readFile(SHIM_SCRIPT_PATH, "utf8"), launcher]) {
+    const { editorValues, ...lists } = readFastPathLists(source);
+    expect(lists).toEqual({
+      valueFlags: [...GIT_GLOBAL_VALUE_FLAGS].sort(),
+      revParseFlags: [...GIT_FAST_PATH_REV_PARSE_FLAGS].sort(),
+      deniedEnv: [...GIT_GUARD_DENIED_ENV_KEYS, "GIT_CONFIG_KEY_*", "GIT_CONFIG_VALUE_*", "DYLD_*"].sort(),
+      editorKeys: ["EDITOR", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "VISUAL"],
+      envWhitelist: [...GIT_AI_ENV_WHITELIST].sort(),
+    });
+    expect(editorValues).toContain("vim");
+    // 快速通道放行的编辑器，完整检查也必须认为安全；`""` 是没设。
+    expect(editorValues.filter((value) => value !== '""' && !isSafeEditorEnvValue(value))).toEqual([]);
+  }
 });
