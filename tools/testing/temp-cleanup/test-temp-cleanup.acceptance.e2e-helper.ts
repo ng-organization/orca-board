@@ -1,12 +1,13 @@
 // #1101 验收预写的辅助：沙盒、子 vitest 的起停、停在测试中途的运行、目录小工具。契约写在 test-temp-cleanup.acceptance.e2e.test.ts 文件头。
 // 子 vitest 一律单独成进程组（detached），既能按标准 2 整组 kill -9，也能在测试结束时整组收掉。
 // 删目录只删本文件 mkdtemp 建的、前缀核对过的路径；删之前先把里面的只读目录改回可写。
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { chmod, lstat, lutimes, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 
@@ -248,14 +249,15 @@ export async function backdateTree(path: string, ageMs: number): Promise<void> {
 
 const HELD_TAG = "P1101-HELD";
 
-/** 停在中途：建好临时目录（可选只读子目录）、在短目录里挂着 socket，往 fd 1 报上路径，等放行文件出现。 */
-function holdProbe(release: string, locked: boolean): string {
+/** 停在中途：建好临时目录（可选只读子目录）、在短目录里挂着 socket，跑完 leave 里另给的语句，往 fd 1 报上路径，等放行文件出现。 */
+function holdProbe(release: string, locked: boolean, leave: readonly string[]): string {
   return probe(
     'it("p1101 hold: stop in the middle of a test", async () => {',
     "  const made = fs.mkdtempSync(join(tmpdir(), 'orca-probe-hold-')); fs.writeFileSync(join(made, 'note.txt'), 'x');",
     `  if (${lit(locked)}) { const ro = join(made, 'locked'); fs.mkdirSync(ro); fs.writeFileSync(join(ro, 'inside.txt'), 'x'); fs.chmodSync(ro, 0o500); }`,
     "  const socketDir = process.env.ORCA_SHORT_SOCKET_DIR; const server = socketDir === undefined ? null : createServer();",
     "  if (server !== null) await new Promise((ok, bad) => { server.once('error', bad); server.listen(join(socketDir, 'hold.sock'), ok); });",
+    ...leave,
     "  const seen = { tmpdir: tmpdir(), home: process.env.HOME ?? null, socketDir: socketDir ?? null, made };",
     `  fs.writeSync(1, ${lit(`${HELD_TAG} `)} + JSON.stringify(seen) + "\\n");`,
     `  while (!fs.existsSync(${lit(release)})) await new Promise((ok) => setTimeout(ok, 25));`,
@@ -274,10 +276,10 @@ export interface Held {
   readonly release: string;
 }
 
-/** 起一次停在测试中途的运行，等它报上自己的运行目录、短 socket 目录和建的目录。 */
-export async function startHeld(scope: Scope, sb: Sandbox, role: string, locked: boolean): Promise<Held> {
+/** 起一次停在测试中途的运行，等它报上自己的运行目录、短 socket 目录和建的目录；leave 是停住之前在那条测试里多跑的语句。 */
+export async function startHeld(scope: Scope, sb: Sandbox, role: string, locked: boolean, leave: readonly string[] = []): Promise<Held> {
   const release = join(sb.signals, `${role}.release`);
-  const root = await writeChildRoot(sb, role, { [`hold-${role}`]: holdProbe(release, locked) });
+  const root = await writeChildRoot(sb, role, { [`hold-${role}`]: holdProbe(release, locked, leave) });
   const run = startChild(scope, sb, root, {}, HELD_TIMEOUT_MS);
   const seen = parseJson(await run.line(HELD_TAG), HoldReportSchema);
   return { run, runDir: runDirIn(sb.sys, seen.tmpdir, seen.home), shortDir: topChildOf(sb.shortBase, seen.socketDir), made: seen.made, release };
@@ -298,4 +300,29 @@ export async function backdateRun(held: Held, ageMs: number): Promise<void> {
   for (const dir of [held.runDir, held.shortDir]) {
     if (dir !== null) await backdateTree(dir, ageMs);
   }
+}
+
+// ---- 不属于任何一次子 vitest 运行的旁人 ----
+
+export interface Leftovers {
+  readonly dirs: readonly string[];
+  readonly files: readonly string[];
+}
+
+const STRANGER = [
+  "const fs = require('node:fs'); const { dirs, files } = JSON.parse(process.argv[1]);",
+  "for (const dir of dirs) fs.mkdirSync(dir); for (const file of files) fs.writeFileSync(file, 'x');",
+  "process.stdout.write(String(process.pid));",
+].join(" ");
+
+/** 起一个跟各次子 vitest 都没有父子关系的进程，建好这些目录和文件就退出；返回它的进程号（返回时已经退出）。 */
+export async function strangerLeaves(left: Leftovers): Promise<number> {
+  const { stdout } = await promisify(execFile)(process.execPath, ["-e", STRANGER, JSON.stringify(left)]);
+  return Number(stdout);
+}
+
+/** 只跑一次、给同一组里几条测试共用的现场。 */
+export function once<T>(make: () => Promise<T>): () => Promise<T> {
+  let made: Promise<T> | null = null;
+  return () => (made ??= make());
 }
