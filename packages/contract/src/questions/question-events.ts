@@ -6,7 +6,7 @@ import {
   SnapshotEventSchema,
   type BoardEventApplyDecision,
 } from "../agents/events.ts";
-import { EventSeqSchema, IsoTimestampSchema } from "../shared/identifiers.ts";
+import { EventSeqSchema, IsoTimestampSchema, ProjectIdSchema } from "../shared/identifiers.ts";
 import {
   ALL_EVENT_KINDS,
   ConversationUpdatedEventSchema,
@@ -26,7 +26,7 @@ import {
 } from "../alerts/alert-events.ts";
 import { QuestionIdSchema } from "./question-identifiers.ts";
 
-export const SEGMENT5_EVENT_KINDS = ["questions_changed"] as const;
+export const SEGMENT5_EVENT_KINDS = ["questions_changed", "inbox_changed"] as const;
 
 export const ALL_SEGMENT5_EVENT_KINDS = [
   ...ALL_EVENT_KINDS,
@@ -53,6 +53,16 @@ export const QuestionsChangedEventSchema = z.strictObject({
 });
 export type QuestionsChangedEvent = z.infer<typeof QuestionsChangedEventSchema>;
 
+/** Says that a report inbox changed, without its content; `groupId` is `dispatch` for the dispatch inbox. */
+export const InboxChangedEventSchema = z.strictObject({
+  kind: z.literal("inbox_changed"),
+  seq: EventSeqSchema,
+  serverTime: IsoTimestampSchema,
+  projectId: ProjectIdSchema.nullable(),
+  groupId: z.string().min(1).max(32),
+});
+export type InboxChangedEvent = z.infer<typeof InboxChangedEventSchema>;
+
 export const Segment5BoardEventSchema = z.discriminatedUnion("kind", [
   SnapshotEventSchema,
   AgentUpsertedEventSchema,
@@ -62,6 +72,7 @@ export const Segment5BoardEventSchema = z.discriminatedUnion("kind", [
   TerminalRemovedEventSchema,
   ConversationUpdatedEventSchema,
   QuestionsChangedEventSchema,
+  InboxChangedEventSchema,
   AlertTriggeredEventSchema,
   VapidRotatedEventSchema,
   PushDeliveryAlertEventSchema,
@@ -70,6 +81,7 @@ export type Segment5BoardEvent = z.infer<typeof Segment5BoardEventSchema>;
 
 type Segment5OrAlertEphemeralEvent =
   | QuestionsChangedEvent
+  | InboxChangedEvent
   | AlertTriggeredEvent
   | VapidRotatedEvent
   | PushDeliveryAlertEvent;
@@ -79,6 +91,7 @@ function isSegment5OrAlertEphemeralEvent(
 ): event is Segment5OrAlertEphemeralEvent {
   return (
     event.kind === "questions_changed" ||
+    event.kind === "inbox_changed" ||
     event.kind === "alert_triggered" ||
     event.kind === "vapid_rotated" ||
     event.kind === "push_delivery_alert"
