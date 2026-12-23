@@ -78,3 +78,16 @@ it("Mac 上机器忙、看网卡晚了 5 秒——不算睡过，每小时那一
   await harness.advanceTo(HOUR_MS + 5 * SECOND_MS);
   expect(harness.probe.calls.slice(callsBefore).map((call) => call.command)).toEqual(["status", "serve"]);
 });
+
+it("标准3：Mac 上系统时钟往回拨了 1 天——从发现那刻重新数满 60 秒查一轮，之后照旧每小时一轮，不会几小时不查", async () => {
+  const { probe, hosts } = await startPlatformResolver({ platform: "darwin", tunnelAddresses: [TAILSCALE_IPV4] });
+  await vi.advanceTimersByTimeAsync(10 * MINUTE_MS);
+  jumpClock(-24 * HOUR_MS);
+  await vi.advanceTimersByTimeAsync(SETTLE_MS - SECOND_MS);
+  expect(probe.countOf("status"), "第 59 秒").toBe(1);
+  await vi.advanceTimersByTimeAsync(6 * SECOND_MS);
+  expect(probe.countOf("status"), "重新稳满 60 秒").toBe(2);
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  expect(probe.countOf("status"), "又过 1 小时").toBe(3);
+  expect(hosts()).toEqual([KNOWN_HOST]);
+});
