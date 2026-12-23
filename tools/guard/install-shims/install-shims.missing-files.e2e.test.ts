@@ -1,8 +1,10 @@
-// 启动文件里写死的私人词配置、gitleaks 后来没了怎么办。共用一次安装：只传别的 --bin-dir、不传 --install-dir，旧位置还在。
-import { rm, symlink } from "node:fs/promises";
+// 启动文件里写死的私人词配置、gitleaks 后来没了怎么办，以及调用方的哪些变量要原样传下去。共用一次安装：只传别的 --bin-dir、不传 --install-dir，旧位置还在。
+import { readFile, rm, symlink } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
-import { spawnCommand } from "../../testing/fixtures/guard-runner.ts";
+import { spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
+import { writeEchoProgram } from "../git-push/git-push-shim-test-fixture.ts";
+import { PASS_ENV } from "../owner-quote/owner-quote-shim-test-fixture.ts";
 import { createInstallerFixture, type InstallerFixture } from "./install-shims-test-fixture.ts";
 import {
   createPushRepo,
@@ -118,4 +120,23 @@ it("gitleaks 没了：git 不推、gh 不发，PATH 里、调用方变量指的�
   expect(comment.code).toBe(1);
   expect(comment.stderr).toContain("gitleaks");
   expect(await observedGh.calls()).toEqual([]);
+});
+
+it("启动文件只写死自己那几个变量：对话和缓存在哪、绑定仓库、放行码、gh 的目标都原样传给检查程序，丢了就会少查", async () => {
+  const echo = join(fx.tempDir, "echo-check");
+  await writeEchoProgram(echo);
+  const kept = [
+    "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", PASS_ENV,
+    "ORCA_BOARD_BOUND_REPO", "ORCA_BOARD_BOUND_REPO_ALIASES", "GH_REPO", "GH_HOST", "GIT_DIR",
+  ].map((name) => [name, `/kept/${name}`] as const);
+  for (const [name, args] of [["git", ["status"]], ["gh", ["issue", "view", "61"]]] as const) {
+    // 只把最后一行写死的 node 换成会照实打印的脚本
+    const launcher = join(fx.tempDir, `echo-${name}`);
+    const source = await readFile(join(binDir, name), "utf8");
+    await writeExecutableScript(launcher, source.replace(/(?<=\nexec )'[^']+'/u, `'${echo}'`));
+    const res = await spawnCommand({ bin: launcher, args, cwd: fx.tempDir, env: { ...env, ...Object.fromEntries(kept) } });
+    expect(res.stdout.split("\n"), res.stderr).toEqual(
+      expect.arrayContaining([...args.map((arg) => `ARG:${arg}`), ...kept.map((pair) => pair.join("="))]),
+    );
+  }
 });
