@@ -7,7 +7,7 @@ import { BoardListDrawer } from "./agents/shell/BoardListDrawer.tsx";
 import { BoardStateCard, DesktopSidebarChrome, NarrowListChrome, type SidebarChromeNavHandlers } from "./agents/sidebar/BoardSidebarChrome.tsx";
 import { DesktopEmptySelection } from "./agents/shell/DesktopEmptySelection.tsx";
 import { MobileDrawerContext, hasWaitingAgentOtherThan, type MobileDrawerController } from "./agents/shell/MobileDrawerContext.tsx";
-import { PhoneBottomBar } from "./agents/shell/PhoneBottomBar.tsx";
+import { PhoneBottomBar } from "./agents/bottom-nav/PhoneBottomBar.tsx";
 import { isMainStageSubpage, renderMainStageSubpage, toBottomNavEntry, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
 import { toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState, type MainSubpagesController, type WorkspaceSelection } from "./agents/sidebar/use-sidebar-workspace.ts";
 import { useSwipeOpenDrawer } from "./agents/sidebar/use-swipe-open-drawer.ts";

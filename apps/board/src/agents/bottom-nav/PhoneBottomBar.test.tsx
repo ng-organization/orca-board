@@ -3,8 +3,8 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import { userEvent } from "@testing-library/user-event";
 import { useState, type ReactElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { BottomNavEntry } from "../bottom-nav/bottom-nav-entry.ts";
-import { BoardListDrawer } from "./BoardListDrawer.tsx";
+import type { BottomNavEntry } from "./bottom-nav-entry.ts";
+import { BoardListDrawer } from "../shell/BoardListDrawer.tsx";
 import { PhoneBottomBar } from "./PhoneBottomBar.tsx";
 
 afterEach(cleanup);

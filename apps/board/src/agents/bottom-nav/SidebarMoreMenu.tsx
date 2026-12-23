@@ -2,9 +2,9 @@ import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
-import { bottomNavButtonClass, bottomNavIconClass } from "../bottom-nav/bottom-nav-button-class.ts";
-import { isMoreMenuEntry, type BottomNavEntry, type BottomNavLayout, type MoreMenuHandlers } from "../bottom-nav/bottom-nav-entry.ts";
-import { BottomNavIcon, type BottomNavIconName } from "../bottom-nav/BottomNavIcon.tsx";
+import { bottomNavButtonClass, bottomNavIconClass } from "./bottom-nav-button-class.ts";
+import { isMoreMenuEntry, type BottomNavEntry, type BottomNavLayout, type MoreMenuHandlers } from "./bottom-nav-entry.ts";
+import { BottomNavIcon, type BottomNavIconName } from "./BottomNavIcon.tsx";
 
 export interface SidebarMoreMenuProps extends MoreMenuHandlers {
   readonly locale: Locale;
@@ -26,8 +26,8 @@ const MENU_STYLES: Readonly<Record<BottomNavLayout, MoreMenuStyle>> = {
     positioner: "fixed! inset-x-0! top-auto! bottom-0! z-50 w-full! transform-none! outline-none",
     popup:
       "max-h-dvh w-full overflow-y-auto overscroll-contain rounded-t-xl border-t border-border-subtle bg-bg-surface pt-4 pb-(--size-ctx-sheet-safe-bottom) text-text-primary shadow-card outline-none transition-transform duration-200 ease-out motion-reduce:transition-none data-ending-style:translate-y-full data-starting-style:translate-y-full",
-    item: "min-h-13 gap-3 px-5 text-body",
-    separator: "mx-5 my-1.5",
+    item: "min-h-13 gap-3 px-4 text-body",
+    separator: "mx-4 my-1.5",
   },
   desktop: {
     positioner: "z-50 outline-none",
@@ -109,7 +109,7 @@ export function SidebarMoreMenu(props: SidebarMoreMenuProps): ReactElement {
         ) : null}
         <MenuPrimitive.Positioner side="top" align="end" sideOffset={6} className={styles.positioner}>
           <MenuPrimitive.Popup data-testid="more-menu-popup" aria-label={label} className={styles.popup}>
-            {isPhone ? <p aria-hidden="true" className="m-0 px-5 pb-2 text-project leading-tight font-semibold">{label}</p> : null}
+            {isPhone ? <p aria-hidden="true" className="m-0 px-4 pb-2 text-project leading-tight font-semibold">{label}</p> : null}
             <MoreMenuRows {...props} styles={styles} />
           </MenuPrimitive.Popup>
         </MenuPrimitive.Positioner>
