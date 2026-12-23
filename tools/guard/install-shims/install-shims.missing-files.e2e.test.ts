@@ -1,4 +1,4 @@
-// 启动文件里写死的私人词配置、gitleaks 后来没了怎么办。共用一次安装：用别的 --bin-dir 装，旧位置还在。
+// 启动文件里写死的私人词配置、gitleaks 后来没了怎么办。共用一次安装：只传别的 --bin-dir、不传 --install-dir，旧位置还在。
 import { rm, symlink } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
@@ -49,7 +49,6 @@ beforeAll(async () => {
   accountBefore = await snapshotTree(account.root);
   install = await runInstallerCli(fx, account, [
     "--bin-dir", binDir,
-    "--install-dir", join(account.root, "other-install"),
     "--private-config", pinnedConfig,
     "--gitleaks-bin", pinnedGitleaks,
   ]);
@@ -87,10 +86,10 @@ function commentWithGh(): ReturnType<typeof spawnCommand> {
   return spawnCommand({ bin: join(binDir, "gh"), args: ["issue", "comment", "61", "--body", "干净评论"], cwd: fx.tempDir, env });
 }
 
-it("装到别的 --bin-dir 时不动旧位置和默认位置的启动文件，并说明旧位置还在、怎样才会迁", () => {
+it("装到别的 --bin-dir、没传 --install-dir 时不动旧位置和默认位置的启动文件，并说明旧位置还在、怎样才会迁", () => {
   expect(install.code, install.stderr).toBe(0);
   expect(install.stdout).toMatch(new RegExp(`${oldRoot} 仍在.*不传 --bin-dir 重新运行`, "u"));
-  const kept = Object.entries(accountAfter).filter(([rel]) => !/^other-(?:bin|install)(?:\/|$)/u.test(rel));
+  const kept = Object.entries(accountAfter).filter(([rel]) => !/^(?:other-bin|xdg-data\/orca-board-shims)(?:\/|$)/u.test(rel));
   expect(Object.fromEntries(kept)).toEqual(accountBefore);
 });
 
