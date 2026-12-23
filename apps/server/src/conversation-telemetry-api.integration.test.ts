@@ -12,7 +12,7 @@ import {
   type EventFeed, type FakeTerminal, type JsonRecord, type TelemetryServer,
 } from "./conversation-header-test-fixture.ts";
 import { runCleanups, startGroup } from "./testing/work-groups-805-test-fixture.ts";
-import { REMOTE, bootSpawn, createSpawnHarness, spawn, spawnOk, startedRun, workerBody, type SpawnConfig } from "./testing/work-groups-855-test-fixture.ts";
+import { REMOTE, bootSpawn, createSpawnHarness, spawn, spawnOk, startedRun, workerBody } from "./testing/work-groups-855-test-fixture.ts";
 
 /** 命令参数里每个 --effort 后面跟的值（--effort=x 也算），看有没有、有几个。 */
 function effortArgs(argv: readonly string[]): readonly string[] {
@@ -25,10 +25,12 @@ function effortArgs(argv: readonly string[]): readonly string[] {
 describe("派角色时记录思考强度", () => {
   afterEach(runCleanups);
 
+  const CLAUDE_CODE_REVIEWER = '[roles.reviewer]\nai_program = "claude_code"\nmodel = "claude-opus-5-5"\n';
+
   /** 派一个 agy 工人（gemini-helium-high）和一个 claude_code 审查（claude-opus-5-5），返回两次 terminal.run 的参数。 */
-  async function spawnWorkerAndReviewer(config?: SpawnConfig) {
+  async function spawnWorkerAndReviewer(roles: string) {
     const h = await createSpawnHarness();
-    const { server } = await bootSpawn(h, config);
+    const { server } = await bootSpawn(h, { roles });
     const { groupId } = await startGroup(server);
     spawnOk(await spawn(server, groupId, workerBody()), "spawn agy worker");
     spawnOk(await spawn(server, groupId, { role: "reviewer", machine: REMOTE, name: "rv-855", ticket: 855 }), "spawn claude_code reviewer");
@@ -36,7 +38,7 @@ describe("派角色时记录思考强度", () => {
   }
 
   it("角色配了 effort：标签取配置值（优先于模型后缀 -high），两种程序的命令都带且只带一次 --effort", async () => {
-    const { worker, reviewer } = await spawnWorkerAndReviewer({ roles: '[roles.worker]\neffort = "xhigh"\n\n[roles.reviewer]\neffort = "max"\n' });
+    const { worker, reviewer } = await spawnWorkerAndReviewer(`[roles.worker]\neffort = "xhigh"\n\n${CLAUDE_CODE_REVIEWER}effort = "max"\n`);
     expect(worker.labels?.["orca.effort"]).toBe("xhigh");
     expect(reviewer.labels?.["orca.effort"]).toBe("max");
     expect(effortArgs(worker.argv), JSON.stringify(worker.argv)).toEqual(["xhigh"]);
@@ -44,7 +46,7 @@ describe("派角色时记录思考强度", () => {
   });
 
   it("角色没配 effort：标签取模型后缀 high；模型不带后缀时不写 orca.effort", async () => {
-    const { worker, reviewer } = await spawnWorkerAndReviewer();
+    const { worker, reviewer } = await spawnWorkerAndReviewer(CLAUDE_CODE_REVIEWER);
     expect(worker.labels?.["orca.effort"]).toBe("high");
     expect(reviewer.labels ?? {}).not.toHaveProperty("orca.effort");
   });
