@@ -5,6 +5,12 @@ type SecretLocation = (typeof SECRET_LOCATIONS)[number];
 /** 接在前缀后面的字；Claude 比对不分大小写，只列小写。`-` 放最后，不然会被当成范围。 */
 const NAME_CHARS = "0123456789_abcdefghijklmnopqrstuvwxyz.~-";
 
+/**
+ * 上面没列的字：空格、`@`、括号这类符号和所有非英文字，只跳过不会出现在文件名里的 `/`。
+ * 单独接在字表前面，不并进 `NAME_CHARS`：从那里去掉要留的字，碰上符号会把范围拆坏。
+ */
+const OTHER_CHAR_RANGES = "\u0001-,:-@[-^`{-}\u007f-\uffff";
+
 function anywhere(namePattern: string): string {
   return `Read(//**/${namePattern})`;
 }
@@ -22,7 +28,7 @@ function prefixPatterns(prefix: string, except: readonly string[]): readonly str
   return [...steps].flatMap((step) => {
     const onward = new Set(tails.filter((tail) => tail.startsWith(step)).map((tail) => tail.charAt(step.length)));
     const astray = NAME_CHARS.replaceAll(/./gu, (char) => (onward.has(char) ? "" : char));
-    const strayed = `${prefix}${step}[${astray}]*`;
+    const strayed = `${prefix}${step}[${OTHER_CHAR_RANGES}${astray}]*`;
     return tails.includes(step) ? [strayed] : [`${prefix}${step}`, strayed];
   });
 }

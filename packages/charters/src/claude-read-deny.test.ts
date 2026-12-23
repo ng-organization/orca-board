@@ -7,12 +7,15 @@ const ENV_RULES = claudeReadDenyRules([
   { kind: "file_name", name: ".env.", match: "prefix", except: [".env.example", ".env.sample", ".env.template"] },
 ]);
 
-/** 只对「任何目录」那种禁止项的文件名部分。 */
+/**
+ * 只对「任何目录」那种禁止项的文件名部分。
+ * 两边都先变小写再比，不用正则的 `i`：`iu` 会把区间里两个长得特别的字当成 s、k，误判成盖住了样例名。
+ */
 function deniesName(rules: readonly string[], name: string): boolean {
   return rules.some((rule) => {
     const glob = /^Read\(\/\/\*\*\/(?<glob>[^/]+)\)$/u.exec(rule)?.groups?.["glob"];
     if (glob === undefined) return false;
-    return new RegExp(`^${glob.replaceAll(".", String.raw`\.`).replaceAll("*", ".*")}$`, "iu").test(name);
+    return new RegExp(`^${glob.replaceAll(".", String.raw`\.`).replaceAll("*", ".*")}$`.toLowerCase(), "u").test(name.toLowerCase());
   });
 }
 
@@ -34,10 +37,10 @@ describe("密钥位置转成 Claude 的禁止项（#1449）", () => {
   it("留例外时，一个字一个字地挡住走岔的名字", () => {
     expect(claudeReadDenyRules([{ kind: "file_name", name: "k.", match: "prefix", except: ["k.ab"] }])).toEqual([
       "Read(//**/k.)",
-      "Read(//**/k.[0123456789_bcdefghijklmnopqrstuvwxyz.~-]*)",
+      "Read(//**/k.[\u0001-,:-@[-^`{-}\u007f-\uffff0123456789_bcdefghijklmnopqrstuvwxyz.~-]*)",
       "Read(//**/k.a)",
-      "Read(//**/k.a[0123456789_acdefghijklmnopqrstuvwxyz.~-]*)",
-      "Read(//**/k.ab[0123456789_abcdefghijklmnopqrstuvwxyz.~-]*)",
+      "Read(//**/k.a[\u0001-,:-@[-^`{-}\u007f-\uffff0123456789_acdefghijklmnopqrstuvwxyz.~-]*)",
+      "Read(//**/k.ab[\u0001-,:-@[-^`{-}\u007f-\uffff0123456789_abcdefghijklmnopqrstuvwxyz.~-]*)",
     ]);
   });
 
@@ -54,12 +57,13 @@ describe("密钥位置转成 Claude 的禁止项（#1449）", () => {
   it.each([
     ".env.exampl", ".env.example.local", ".env.examples", ".env.e", ".env.s", ".env.templat", ".env.template-old",
     ".env.zone7", ".env.local", ".env.LOCAL", ".env.production", ".env.production.local", ".env.1", ".env.",
+    ".env. copy", ".env.@prod", ".env.(1)", ".env.[1]", ".env.`x`", ".env.生产", ".env.é", ".env.example 副本", ".env.example@old", ".env.e生产",
   ])("%s 不能读", (name) => {
     expect(deniesName(ENV_RULES, name)).toBe(true);
   });
 
-  it("钩子的登录文件不能读", () => {
-    expect(deniesName(CLAUDE_SECRET_READ_DENY, "hook-credential.json")).toBe(true);
+  it.each(["hook-credential.json", "owner-credential.json", "antigravity-oauth-token"])("%s 不能读", (name) => {
+    expect(deniesName(CLAUDE_SECRET_READ_DENY, name)).toBe(true);
   });
 
   it("名单里每一处都转出了禁止项", () => {
