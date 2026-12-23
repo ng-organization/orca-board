@@ -168,9 +168,12 @@ async function scanRepo(machineScan: MachineScan, repoPath: string): Promise<rea
   return scanned.flatMap((changes) => (changes === null ? [] : [changes]));
 }
 
-async function scanMachine(deps: GcRulesDeps, input: ScanChangedFilesInput, view: LiveView | null, machineCode: string): Promise<MachineChangedFiles> {
+type LiveRead = { readonly ok: true; readonly view: LiveView } | { readonly ok: false; readonly detail: string };
+
+async function scanMachine(deps: GcRulesDeps, input: ScanChangedFilesInput, live: LiveRead, machineCode: string): Promise<MachineChangedFiles> {
   const unknown = (reason: ScanFailureReason, detail: string): MachineChangedFiles => ({ machineCode, state: "unknown", reason, detail });
-  if (view === null) return unknown("command_failed", "could not read the terminal list");
+  if (!live.ok) return unknown("command_failed", live.detail);
+  const { view } = live;
   const online = resolveOnlineMachine(machineCode, view.machineCtx);
   if (online === null) return unknown("offline", `machine "${machineCode}" is not connected`);
   const machine = online.hcMachineName;
@@ -185,7 +188,10 @@ async function scanMachine(deps: GcRulesDeps, input: ScanChangedFilesInput, view
 }
 
 export async function scanChangedFiles(deps: GcRulesDeps, input: ScanChangedFilesInput): Promise<readonly MachineChangedFiles[]> {
-  const view = await input.readLiveView().catch(() => null);
+  const live = await input.readLiveView().then(
+    (view): LiveRead => ({ ok: true, view }),
+    (err: unknown): LiveRead => ({ ok: false, detail: `could not read the terminal list: ${failureCode(err)}` }),
+  );
   const machineCodes = [...new Set(input.repos.map((repo) => repo.machineCode))];
-  return Promise.all(machineCodes.map((machineCode) => scanMachine(deps, input, view, machineCode)));
+  return Promise.all(machineCodes.map((machineCode) => scanMachine(deps, input, live, machineCode)));
 }
