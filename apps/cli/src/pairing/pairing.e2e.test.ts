@@ -21,7 +21,7 @@ import {
   TEST_DEVICE_ID_2,
   TEST_PAIRING_SHORT_CODE,
   startFakeSegment2Backend,
-} from "../testing/fake-pairing-backend.integration-helper.ts";
+} from "./fake-pairing-backend.integration-helper.ts";
 import { CLI_DETAIL_I18N_KEYS } from "../shared/messages.ts";
 import {
   ALT_SCREEN_ENTER,

@@ -21,6 +21,7 @@ import { afterEach, expect, it } from "vitest";
 import {
   CLI_EXIT_CODES, createDefaultCliDeps, parseSystemdUnitEnvironmentFile, resolveServiceFiles, resolveServiceIdentity, runOrcaCli, type TailscaleCommandRunner,
 } from "../index.ts";
+import { outOf, preRollbackBackups, shimNodeOf } from "../testing/release-upgrade.integration-helper.ts";
 import {
   OLD_MARK, ROWS, SECRETS, VERSION, addDeviceRow, calls, countRows, createWorld, disposeWorlds, fakeCommand, findFiles, isStartCmd, isStopCmd, parseDoc, readText, runCli,
   seedDatabase, seedInstalledService, seedInstalledShims, snapshotTree, writeText, type CliRun, type FakeHost, type Sandbox,
@@ -31,9 +32,7 @@ afterEach(disposeWorlds);
 const OK = CLI_EXIT_CODES.OK;
 const DNS = `${SECRETS.host}.${SECRETS.tailnet}`;
 const OWNER_HOME = userInfo().homedir;
-const outOf = (run: CliRun): string => `${run.stdout}\n${run.stderr}`;
 const execFileP = promisify(execFile);
-const shimNodeOf = (sb: Sandbox): string => join(sb.shimsDir, "runtime", "node");
 /** 替身运行时是否完全可用：git / gh 替身 exec 的 node 都是 <shimsDir>/runtime/node，它是独立可执行的普通文件（非软链）且真能跑起来。 */
 async function shimRuntime(sb: Sandbox): Promise<Record<string, unknown>> {
   const bound = (await Promise.all(["git", "gh"].map((s) => readText(join(sb.binDir, s))))).map((t) => /^exec\s+'([^']+)'\s+'[^']+\.mjs'/mu.exec(t)?.[1] ?? "unbound");
@@ -183,7 +182,7 @@ it("AC3: 来自 orca setup --adopt 的安装执行 orca upgrade --rollback --yes
   const mark = host.commands.length;
   const run = await runCli(sb, host, ["upgrade", "--rollback", "--yes"]);
   expect(run.exitCode, outOf(run)).toBe(OK);
-  const pre = (await readdir(sb.backupsDir)).filter((n) => /^pre-rollback-.+\.sqlite$/u.test(n)).map((n) => join(sb.backupsDir, n));
+  const pre = preRollbackBackups(sb);
   expect({ unit: await readText(host.serviceFile), env: await readText(envFile), rows: countRows(sb.dbFile), kind: await host.unitKind(), up: host.up, newAliveAtRestore: host.commands.slice(mark).find((c) => c.unit === "old")?.newPidAlive, pre: pre.length })
     .toEqual({ unit: unitText, env: envText, rows: ROWS, kind: "old", up: true, newAliveAtRestore: false, pre: 1 });
   expect({ mode: (await stat(pre[0] ?? "")).mode & 0o777, rows: countRows(pre[0] ?? "") }).toEqual({ mode: 0o600, rows: { ...ROWS, devices: ROWS.devices + 1 } });
