@@ -18,6 +18,7 @@ const STARTUP_STOPS = {
   trust_unknown_wording: "the program is stopped at a trust dialog that asks for something other than trusting this directory",
   trust_press_failed: "the program is stopped at a trust dialog and the confirming key could not be sent",
   trust_no_reaction: "the program is stopped at a trust dialog that did not react to the confirmation",
+  trust_unsettled: "the program is stopped at a trust dialog that kept changing or could not be read in full, so it was not confirmed automatically",
   add_directory: "the program is stopped at a dialog that asks to add a directory",
   login: "the program is stopped at a login dialog",
   permission: "the program is stopped at a permission dialog",

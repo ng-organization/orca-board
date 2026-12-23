@@ -9,7 +9,6 @@ import { judgeTrustDirectory, type LaunchPlace } from "./work-group-trust-direct
 const START_TIMEOUT_MS = 60_000;
 const REACTION_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 500;
-const SCREEN_LINES = 60;
 const MAX_CURSOR_MOVES = 3;
 
 /** Where the options of a trust dialog are and which directories it shows; unknown parts are null. */
@@ -47,8 +46,8 @@ export interface StartupDialogParams {
 
 type Look =
   | { readonly kind: "past"; readonly state: string }
-  /** `stop` is what it counts as when the time runs out. */
-  | { readonly kind: "waiting"; readonly state: string; readonly stop: StartupStop }
+  /** `stop` is what it counts as when the time runs out; `screenRead` is false when this look did not get to see the screen. */
+  | { readonly kind: "waiting"; readonly state: string; readonly stop: StartupStop; readonly screenRead: boolean }
   | { readonly kind: "stopped"; readonly state: string; readonly stop: StartupStop }
   | { readonly kind: "trust"; readonly state: string; readonly choice: TrustDialogChoice | null };
 
@@ -59,6 +58,8 @@ interface Progress {
   /** What the previous look would have stopped for: a half-drawn screen must not end a launch. */
   suspected: StartupStop | null;
   missedLast: boolean;
+  /** Whether the last screen that could be read showed a trust dialog. */
+  atTrustDialog: boolean;
 }
 
 function classifyScreen(params: StartupDialogParams, status: HerdrStatus | null, screenLines: readonly string[]): Look {
@@ -67,13 +68,13 @@ function classifyScreen(params: StartupDialogParams, status: HerdrStatus | null,
   if (dialog?.kind === "trust") return { kind: "trust", state, choice: dialog.choice };
   if (dialog !== null && dialog.kind !== "unrecognized") return { kind: "stopped", state, stop: dialog.kind };
   if (status?.kind === "login" || status?.kind === "permission") return { kind: "stopped", state, stop: status.kind };
-  return dialog !== null || status !== null ? { kind: "stopped", state, stop: "unrecognized" } : { kind: "waiting", state, stop: "no_response" };
+  return dialog !== null || status !== null ? { kind: "stopped", state, stop: "unrecognized" } : { kind: "waiting", state, stop: "no_response", screenRead: true };
 }
 
-/** Null when the screen could not be read, or not all of it. */
+/** What is on the screen now, without history; null when it could not be read, or not all of it. */
 async function readScreenLines(params: StartupDialogParams): Promise<readonly string[] | null> {
   try {
-    const screen = await params.herdrClient.readTerminalScreen?.({ terminal: params.address, lines: SCREEN_LINES });
+    const screen = await params.herdrClient.readTerminalScreen?.({ terminal: params.address });
     return screen?.complete === true ? screen.text.split("\n") : null;
   } catch (err: unknown) {
     return err instanceof Error ? null : null;
@@ -98,20 +99,26 @@ export async function readLaunchedState(params: Pick<StartupDialogParams, "herdr
   return (terminal.reported ? terminal.status?.state : undefined) ?? "unreported";
 }
 
-async function lookOnce(params: StartupDialogParams, progress: Progress): Promise<Look> {
+async function observe(params: StartupDialogParams, progress: Progress): Promise<Look> {
   const listed = await listOrNull(params);
-  if (listed === null) return { kind: "waiting", state: "unknown", stop: "no_response" };
+  if (listed === null) return { kind: "waiting", state: "unknown", stop: "no_response", screenRead: false };
   const terminal = listed.terminals.find((item) => item.address === params.address);
   // A remote list may lag behind a fresh terminal once; missing twice means it is gone, which the delivery reports.
   const missedTwice = terminal === undefined && progress.missedLast;
   progress.missedLast = terminal === undefined;
-  if (terminal === undefined) return missedTwice ? { kind: "past", state: "gone" } : { kind: "waiting", state: "unknown", stop: "no_response" };
+  if (terminal === undefined) return missedTwice ? { kind: "past", state: "gone" } : { kind: "waiting", state: "unknown", stop: "no_response", screenRead: false };
   if (terminal.state === "finished") return { kind: "past", state: "exited" };
   const status = terminal.reported ? (terminal.status ?? null) : null;
   if (status !== null && status.state !== "blocked") return { kind: "past", state: status.state };
   const screenLines = await readScreenLines(params);
-  if (screenLines === null) return { kind: "waiting", state: status?.state ?? "unreported", stop: status !== null ? "screen_unreadable" : "no_response" };
+  if (screenLines === null) return { kind: "waiting", state: status?.state ?? "unreported", stop: status !== null ? "screen_unreadable" : "no_response", screenRead: false };
   return classifyScreen(params, status, screenLines);
+}
+
+async function lookOnce(params: StartupDialogParams, progress: Progress): Promise<Look> {
+  const look = await observe(params, progress);
+  if (look.kind !== "waiting" || look.screenRead) progress.atTrustDialog = look.kind === "trust";
+  return look;
 }
 
 async function pressKeys(params: StartupDialogParams, keys: readonly string[]): Promise<boolean> {
@@ -151,13 +158,19 @@ async function answerTrust(params: StartupDialogParams, { choice, state }: Extra
   return null;
 }
 
+/** What to report when the time ran out on a look that is no reason to stop by itself. */
+function stopAtDeadline(seen: Look, progress: Progress): StartupStop {
+  if (progress.atTrustDialog) return progress.confirmedAtMs !== null ? "trust_no_reaction" : "trust_unsettled";
+  return seen.kind === "waiting" ? seen.stop : "no_response";
+}
+
 /**
  * Waits until a freshly started program is past the dialogs it may open with. The trust dialog is confirmed, once, when
  * it is about exactly the place of this launch; every other dialog is left alone and ends the launch.
  * Returns what was confirmed, for whoever launched it to pass on, or null.
  */
 export async function passStartupDialogs(params: StartupDialogParams): Promise<TrustConfirmed | null> {
-  const progress: Progress = { confirmedAtMs: null, confirmed: null, cursorMoves: 0, suspected: null, missedLast: false };
+  const progress: Progress = { confirmedAtMs: null, confirmed: null, cursorMoves: 0, suspected: null, missedLast: false, atTrustDialog: false };
   const deadline = Date.now() + START_TIMEOUT_MS;
   for (;;) {
     const seen = await lookOnce(params, progress);
@@ -165,7 +178,7 @@ export async function passStartupDialogs(params: StartupDialogParams): Promise<T
     const stop = seen.kind === "trust" ? await answerTrust(params, seen, progress) : seen.kind === "stopped" ? seen.stop : null;
     if (stop !== null && stop === progress.suspected) throw startupStopError(stop, params.address, seen.state);
     progress.suspected = stop;
-    if (Date.now() + POLL_INTERVAL_MS > deadline) throw startupStopError(stop ?? (seen.kind === "waiting" ? seen.stop : "no_response"), params.address, seen.state);
+    if (Date.now() + POLL_INTERVAL_MS > deadline) throw startupStopError(stop ?? stopAtDeadline(seen, progress), params.address, seen.state);
     await new Promise((resolve) => { setTimeout(resolve, POLL_INTERVAL_MS); });
   }
 }
