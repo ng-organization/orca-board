@@ -10,6 +10,8 @@ import {
   listTreeBlobs,
   peelAnnotatedTagChain,
   preparePrePushContext,
+  type FullHistoryReason,
+  type PushedRemoteHistory,
 } from "./git-pre-push-range.ts";
 import {
   formatPathToken,
@@ -116,8 +118,7 @@ async function extractUpdateCommitRange(params: {
   readonly ctx: GitExecContext;
   readonly update: PrePushUpdate;
   readonly targetSha: string;
-  readonly remoteName: string;
-  readonly isConfiguredRemote: boolean;
+  readonly remoteHistory: PushedRemoteHistory;
   readonly seenRanges: Set<string>;
   readonly files: ScanVirtualFile[];
 }): Promise<string | null> {
@@ -136,8 +137,7 @@ async function extractSinglePrePushUpdate(params: {
   readonly ctx: GitExecContext;
   readonly update: PrePushUpdate;
   readonly updateIndex: number;
-  readonly remoteName: string;
-  readonly isConfiguredRemote: boolean;
+  readonly remoteHistory: PushedRemoteHistory;
   readonly seenRanges: Set<string>;
   readonly seenObjects: Set<string>;
   readonly seenRefs: Set<string>;
@@ -183,8 +183,7 @@ async function extractSinglePrePushUpdate(params: {
     ctx,
     update,
     targetSha: peeled.targetSha,
-    remoteName: params.remoteName,
-    isConfiguredRemote: params.isConfiguredRemote,
+    remoteHistory: params.remoteHistory,
     seenRanges: params.seenRanges,
     files,
   });
@@ -197,14 +196,17 @@ export async function extractPrePushFiles(params: {
   readonly gitBin: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
+  /** Called before the slow part when the scan has to start from the first commit. */
+  readonly onFullHistory?: (reason: FullHistoryReason) => void;
 }): Promise<ExtractFilesOutcome> {
   const prepared = await preparePrePushContext({
     ctx: params,
+    updates: params.updates,
+    ...(params.onFullHistory !== undefined ? { onFullHistory: params.onFullHistory } : {}),
     ...(params.remoteName !== undefined ? { remoteName: params.remoteName } : {}),
     ...(params.remoteUrl !== undefined ? { remoteUrl: params.remoteUrl } : {}),
   });
   if (!prepared.ok) return prepared;
-  const { remoteName, isConfiguredRemote } = prepared.context;
 
   const files: ScanVirtualFile[] = [];
   const seenRanges = new Set<string>();
@@ -216,8 +218,7 @@ export async function extractPrePushFiles(params: {
       ctx: params,
       update,
       updateIndex: idx + 1,
-      remoteName,
-      isConfiguredRemote,
+      remoteHistory: prepared.remoteHistory,
       seenRanges,
       seenObjects,
       seenRefs,

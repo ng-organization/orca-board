@@ -10,6 +10,7 @@ import {
   extractGitCommitFiles,
   extractGitStagedFiles,
   extractPrePushFiles,
+  formatFullHistoryNotice,
   scanVirtualFilesWithGitleaks,
   type ExtractFilesOutcome,
 } from "./virtual-scan.ts";
@@ -25,13 +26,14 @@ import {
 import { GIT_WRAPPER_MARKERS } from "../git-push/shim-config.ts";
 
 export const SCAN_GIT_USAGE =
-  "用法：node tools/guard-shared.ts scan-git --staged|--pre-push|--all [--config <path>] [--private] [-- <remote>]\n";
+  "用法：node tools/guard-shared.ts scan-git --staged|--pre-push|--all [--config <path>] [--private] [-- <remote> [<url>]]\n";
 
 interface ParsedScanGitArgs {
   readonly mode: "staged" | "pre-push" | "all";
   readonly configPath?: string;
   readonly usePrivate: boolean;
   readonly remoteName?: string;
+  readonly remoteUrl?: string;
 }
 
 const MODE_FLAGS: Readonly<Record<string, "staged" | "pre-push" | "all">> = {
@@ -47,11 +49,13 @@ function parseScanGitArgs(
   let configPath: string | undefined;
   let usePrivate = false;
   let remoteName: string | undefined;
+  let remoteUrl: string | undefined;
 
   for (let i = 0; i < args.length; ) {
     const arg = args[i] ?? "";
     if (arg === "--") {
       remoteName = args[i + 1];
+      remoteUrl = args[i + 2];
       break;
     }
     const modeMatch = MODE_FLAGS[arg];
@@ -76,6 +80,7 @@ function parseScanGitArgs(
       usePrivate,
       ...(configPath !== undefined ? { configPath } : {}),
       ...(remoteName !== undefined ? { remoteName } : {}),
+      ...(remoteUrl !== undefined ? { remoteUrl } : {}),
     },
   };
 }
@@ -108,7 +113,9 @@ async function extractForMode(params: {
     gitBin: realGit,
     cwd,
     env,
+    onFullHistory: (reason) => { process.stderr.write(formatFullHistoryNotice(reason)); },
     ...(parsed.remoteName !== undefined ? { remoteName: parsed.remoteName } : {}),
+    ...(parsed.remoteUrl !== undefined ? { remoteUrl: parsed.remoteUrl } : {}),
   });
 }
 
