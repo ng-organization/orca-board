@@ -165,49 +165,43 @@ it("acquireDeviceQuota：自动回收死进程遗留的互斥锁目录与损坏�
 });
 
 describe("resolveAndClampRequestedSlots", () => {
-  it("当 CLI 或环境变量请求的 maxWorkers 超过同设备上限时，同步封顶 vitest 与所有子工程配置并提示", () => {
-    const unitProject = { config: { maxWorkers: 8 } };
-    const e2eProject = { config: { maxWorkers: 8 } };
-    const ctx = {
-      config: unitProject.config,
-      vitest: {
-        config: { maxWorkers: 8 },
-        projects: [unitProject, e2eProject],
-      },
+  function resolveWith(options: { readonly maxWorkers: number; readonly fileCount: number; readonly watch?: boolean }) {
+    const unitProject = { config: { maxWorkers: options.maxWorkers } };
+    const e2eProject = { config: { maxWorkers: options.maxWorkers } };
+    const vitest = {
+      config: { maxWorkers: options.maxWorkers, watch: options.watch ?? false },
+      projects: [unitProject, e2eProject],
+      state: { getPaths: () => Array<string>(options.fileCount).fill("probe.test.ts") },
     };
     const notices: string[] = [];
-
-    const slots = resolveAndClampRequestedSlots(ctx, 2, 4, (text) => {
+    const slots = resolveAndClampRequestedSlots({ config: unitProject.config, vitest }, 2, 4, (text) => {
       notices.push(text);
     });
+    return { slots, limits: [vitest, unitProject, e2eProject].map(({ config }) => config.maxWorkers), notices };
+  }
 
+  it("请求的 maxWorkers 和文件数都超过同设备上限时，同步封顶 vitest 与所有子工程配置并提示", () => {
+    const { slots, limits, notices } = resolveWith({ maxWorkers: 8, fileCount: 5 });
     expect(slots).toBe(4);
-    expect(ctx.vitest.config.maxWorkers).toBe(4);
-    expect(unitProject.config.maxWorkers).toBe(4);
-    expect(e2eProject.config.maxWorkers).toBe(4);
+    expect(limits).toEqual([4, 4, 4]);
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain("8");
     expect(notices[0]).toContain("4");
   });
 
-  it("请求的 maxWorkers 不超过同设备上限时保持原值且不输出提示", () => {
-    const unitProject = { config: { maxWorkers: 2 } };
-    const ctx = {
-      config: unitProject.config,
-      vitest: {
-        config: { maxWorkers: 2 },
-        projects: [unitProject],
-      },
-    };
-    const notices: string[] = [];
+  it("文件数比请求的少时，vitest 与所有子工程一起压到文件数，不输出封顶提示", () => {
+    expect(resolveWith({ maxWorkers: 8, fileCount: 3 })).toEqual({ slots: 3, limits: [3, 3, 3], notices: [] });
+  });
 
-    const slots = resolveAndClampRequestedSlots(ctx, 2, 4, (text) => {
-      notices.push(text);
-    });
+  it("请求的 maxWorkers 不超过文件数和同设备上限时保持原值且不输出提示", () => {
+    expect(resolveWith({ maxWorkers: 2, fileCount: 3 })).toEqual({ slots: 2, limits: [2, 2, 2], notices: [] });
+  });
 
-    expect(slots).toBe(2);
-    expect(ctx.vitest.config.maxWorkers).toBe(2);
-    expect(unitProject.config.maxWorkers).toBe(2);
-    expect(notices).toEqual([]);
+  it("监视模式不看文件数，照请求的要", () => {
+    expect(resolveWith({ maxWorkers: 2, fileCount: 1, watch: true })).toEqual({ slots: 2, limits: [2, 2, 2], notices: [] });
+  });
+
+  it("清单是空的时不看文件数，照请求的要", () => {
+    expect(resolveWith({ maxWorkers: 2, fileCount: 0 })).toEqual({ slots: 2, limits: [2, 2, 2], notices: [] });
   });
 });
