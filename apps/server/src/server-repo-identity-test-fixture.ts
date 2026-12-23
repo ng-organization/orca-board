@@ -227,6 +227,10 @@ export async function boardGroups(sandbox: RepoSandbox, terminals: readonly Term
     await vi.waitFor(async () => {
       groups = await listGroups(activeServer);
       expect(groups.flatMap((group) => group.members).sort()).toEqual(wanted);
+    }, { timeout: 3_000, interval: 25 });
+    // The board opens first and identifies folders afterwards, one at a time on a remote machine, so that has a wait of its own.
+    await vi.waitFor(async () => {
+      groups = await listGroups(activeServer);
       expect(groups.map((group) => group.kind)).not.toContain("resolving");
     }, { timeout: 3_000, interval: 25 });
     return groups;
