@@ -1,4 +1,4 @@
-import { previousTerminalId, type FailureCode, type LiaisonRegistry, type Stage } from "./liaison-registry.ts";
+import { previousTerminalId, type FailureCode, type CoordinatorRegistry, type Stage } from "./coordinator-registry.ts";
 import type { ForEntry, ForReplacement, ForTerminal, Instruction, Launch, Of, ReplacementEvent } from "./replacement-record.ts";
 
 /*
@@ -17,24 +17,24 @@ export type ReplacementAction =
   | Of<"send_instruction", ForEntry & { readonly to: string; readonly code: Instruction["code"] }>
   | Of<"send_message", ForEntry & { readonly to: string; readonly text: string }>
   | Of<"check_delivery", ForEntry & { readonly to: string }>
-  | Of<"push", { readonly code: "replacement_failed"; readonly stage: Stage; readonly reason: FailureCode } | { readonly code: "no_liaison" }>
+  | Of<"push", { readonly code: "replacement_failed"; readonly stage: Stage; readonly reason: FailureCode } | { readonly code: "no_coordinator" }>
   | Of<"reread_registry">;
 
 interface Derived {
-  readonly registry: LiaisonRegistry;
+  readonly registry: CoordinatorRegistry;
   readonly actions: readonly ReplacementAction[];
 }
 
-const queued = ({ instructions, messages }: LiaisonRegistry): number => instructions.length + messages.length;
+const queued = ({ instructions, messages }: CoordinatorRegistry): number => instructions.length + messages.length;
 
 /** A send that failed waits for the next tick, so only these moments may send the head of the queue. */
-function maySend(before: LiaisonRegistry, after: LiaisonRegistry, event: ReplacementEvent): boolean {
+function maySend(before: CoordinatorRegistry, after: CoordinatorRegistry, event: ReplacementEvent): boolean {
   if (event.type === "message_received") return queued(before) === 0;
   return isRetryMoment(event) || (event.type === "delivery_confirmed" && queued(after) < queued(before));
 }
 
 /** Marks the head of the queue as being sent. Nothing is sent from asking for the note until that is settled. */
-function sendNext(registry: LiaisonRegistry): Derived {
+function sendNext(registry: CoordinatorRegistry): Derived {
   const { current, instructions, messages, replacement } = registry;
   const held = replacement?.stage === "requesting_handoff" || replacement?.stage === "verifying_takeover";
   if (current === null || current.gone || held || entryInFlight(registry) !== undefined) return { registry, actions: [] };
@@ -50,11 +50,11 @@ function sendNext(registry: LiaisonRegistry): Derived {
   return { registry: { ...registry, messages: [{ ...message, sendingTo: to }, ...laterMessages] }, actions: [{ type: "send_message", to, id, text }] };
 }
 
-const entryInFlight = ({ instructions, messages }: LiaisonRegistry): Instruction | LiaisonRegistry["messages"][number] | undefined =>
+const entryInFlight = ({ instructions, messages }: CoordinatorRegistry): Instruction | CoordinatorRegistry["messages"][number] | undefined =>
   [...instructions, ...messages].find((entry) => entry.sendingTo !== null);
 
 /** Issued once, when the registry first calls for them. */
-function calledForOnce({ current, replacement }: LiaisonRegistry): readonly ReplacementAction[] {
+function calledForOnce({ current, replacement }: CoordinatorRegistry): readonly ReplacementAction[] {
   if (replacement === null) return [];
   const { id: replacementId, candidate, launch, onFacts, probe, stage } = replacement;
   if (stage === "starting_next") {
@@ -71,7 +71,7 @@ function calledForOnce({ current, replacement }: LiaisonRegistry): readonly Repl
 }
 
 /** Repeated until the registry stops calling for them. */
-function calledForUntilDone(registry: LiaisonRegistry): readonly ReplacementAction[] {
+function calledForUntilDone(registry: CoordinatorRegistry): readonly ReplacementAction[] {
   const { current, pendingClose, replacement } = registry;
   const closing = pendingClose.map(({ credentialRevoked, terminalId }): ReplacementAction => ({ type: credentialRevoked ? "close_previous" : "revoke_credential", terminalId }));
   if (replacement?.stage === "rolling_back") {
@@ -87,17 +87,17 @@ function calledForUntilDone(registry: LiaisonRegistry): readonly ReplacementActi
 }
 
 /** Dead, and no replacement under way that began with a living one. A start does not end the vacancy until it succeeds. */
-const isVacant = ({ current, replacement }: LiaisonRegistry): boolean =>
+const isVacant = ({ current, replacement }: CoordinatorRegistry): boolean =>
   current?.gone === true && (replacement === null || replacement.kind === "start" || replacement.stage === "rolling_back");
 
 /** The same failure at the same stage as last time is not news; a success in between has cleared the last one. */
-function pushes(before: LiaisonRegistry, after: LiaisonRegistry): readonly ReplacementAction[] {
+function pushes(before: CoordinatorRegistry, after: CoordinatorRegistry): readonly ReplacementAction[] {
   const [last, failure] = [before.lastFailure, after.lastFailure];
   const isNews = failure !== null && (failure.stage !== last?.stage || failure.code !== last.code);
   const becameVacant = isVacant(after) && !isVacant(before);
   return [
     ...(isNews ? [{ type: "push", code: "replacement_failed", stage: failure.stage, reason: failure.code } as const] : []),
-    ...(becameVacant ? [{ type: "push", code: "no_liaison" } as const] : []),
+    ...(becameVacant ? [{ type: "push", code: "no_coordinator" } as const] : []),
   ];
 }
 
@@ -111,7 +111,7 @@ const isResuming = (event: ReplacementEvent): boolean => event.type === "backend
 const isRetryMoment = (event: ReplacementEvent): boolean => event.type === "tick" || isResuming(event);
 
 /** What to do about the step from `before` to `after`, and `after` with the entry that is being sent marked. */
-export function deriveActions(before: LiaisonRegistry, after: LiaisonRegistry, event: ReplacementEvent): Derived {
+export function deriveActions(before: CoordinatorRegistry, after: CoordinatorRegistry, event: ReplacementEvent): Derived {
   const unanswered = isResuming(event) ? entryInFlight(after) : undefined;
   const checks: readonly ReplacementAction[] = unanswered === undefined || unanswered.sendingTo === null
     ? []

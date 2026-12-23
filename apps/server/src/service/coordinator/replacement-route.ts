@@ -1,6 +1,6 @@
 import {
-  previousTerminalId, type CurrentCondition, type FailureCode, type LiaisonRegistry, type Replacement, type Stage,
-} from "./liaison-registry.ts";
+  previousTerminalId, type CurrentCondition, type FailureCode, type CoordinatorRegistry, type Replacement, type Stage,
+} from "./coordinator-registry.ts";
 import { isOverdue, isSameLaunch, type Instruction, type ReplacementEvent } from "./replacement-record.ts";
 
 /*
@@ -24,7 +24,7 @@ interface Seen {
   /** The deadline has come. Only a tick can tell, because only a tick says why nothing happened. */
   readonly overdue: boolean;
   readonly trouble: FailureCode | null;
-  /** For a start: it is certain that no other liaison is alive. */
+  /** For a start: it is certain that no other coordinator is alive. */
   readonly nobodyAlive: boolean;
   readonly currentGone: boolean;
   readonly previousRevoked: boolean;
@@ -63,7 +63,7 @@ const ROUTES: {
   rolling_back: (seen) => (seen.candidateClosed ? { to: "finished" } : STAY),
 };
 
-function see(registry: LiaisonRegistry, event: ReplacementEvent, now: number): Seen {
+function see(registry: CoordinatorRegistry, event: ReplacementEvent, now: number): Seen {
   const { current, pendingClose, replacement } = registry;
   const previousId = previousTerminalId(registry);
   return {
@@ -88,7 +88,7 @@ function troubleFor(replacement: Replacement, event: ReplacementEvent): FailureC
   return event.type === "current_checked" && event.alive && kind === "start" && candidate !== null ? "current_alive" : null;
 }
 
-export function advanceStage(registry: LiaisonRegistry, event: ReplacementEvent, now: number): LiaisonRegistry {
+export function advanceStage(registry: CoordinatorRegistry, event: ReplacementEvent, now: number): CoordinatorRegistry {
   const { replacement } = registry;
   if (replacement === null) return registry;
   const move = ROUTES[replacement.stage](see(registry, event, now), replacement);
@@ -109,7 +109,7 @@ export function advanceStage(registry: LiaisonRegistry, event: ReplacementEvent,
   }
 }
 
-function promote(registry: LiaisonRegistry, replacement: Replacement, candidate: NonNullable<Replacement["candidate"]>): LiaisonRegistry {
+function promote(registry: CoordinatorRegistry, replacement: Replacement, candidate: NonNullable<Replacement["candidate"]>): CoordinatorRegistry {
   const previous = registry.current;
   const term = (previous?.term ?? 0) + 1;
   const retired = previous === null
@@ -123,16 +123,16 @@ function promote(registry: LiaisonRegistry, replacement: Replacement, candidate:
     replacement: { ...replacement, stage: "swapping", deadlineAt: null, waitDisconnected: previous === null },
     lastHandoff: replacement.handoff ?? registry.lastHandoff,
     // Whatever else was queued here was meant for an earlier term.
-    instructions: [{ id: `${replacement.id}:you_are_liaison`, code: "you_are_liaison", term, sendingTo: null }],
+    instructions: [{ id: `${replacement.id}:you_are_coordinator`, code: "you_are_coordinator", term, sendingTo: null }],
     lastFailure: null,
     lastDeferral: null,
     retryNotBefore: null,
-    // Measured on the previous liaison; the new one counts from its own.
+    // Measured on the previous coordinator; the new one counts from its own.
     usage: null,
   };
 }
 
-function rollBack(registry: LiaisonRegistry, replacement: Replacement, code: FailureCode, now: number): LiaisonRegistry {
+function rollBack(registry: CoordinatorRegistry, replacement: Replacement, code: FailureCode, now: number): CoordinatorRegistry {
   const { current } = registry;
   const apology: readonly Instruction[] = current !== null && replacement.currentAsked
     ? [{ id: `${replacement.id}:not_replaced`, code: "not_replaced", term: current.term, sendingTo: null }]
@@ -147,7 +147,7 @@ function rollBack(registry: LiaisonRegistry, replacement: Replacement, code: Fai
   };
 }
 
-function defer(registry: LiaisonRegistry, replacement: Replacement, current: CurrentCondition, now: number): LiaisonRegistry {
+function defer(registry: CoordinatorRegistry, replacement: Replacement, current: CurrentCondition, now: number): CoordinatorRegistry {
   return {
     ...registry,
     replacement: replacement.candidate === null ? null : { ...replacement, stage: "rolling_back", deadlineAt: null },
