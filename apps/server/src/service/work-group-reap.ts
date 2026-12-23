@@ -12,7 +12,9 @@ import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import { execRmRf, execStopIsolatedSession, isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
-import { LIVE_VIEW_UNAVAILABLE, checkFreshLiveTerminalsInside, dropScratchWorktrees, reapMergedWorktree, type LiveView } from "./work-group-gc-rules.ts";
+import { LIVE_VIEW_UNAVAILABLE, checkFreshLiveTerminalsInside, dropScratchWorktrees, reapMergedWorktree, type DropScratchWorktreesInput, type LiveView } from "./work-group-gc-rules.ts";
+import { isIssueInUse } from "./work-group-protected-paths.ts";
+import { isIssueCompleted, provesMerged, refuseByGithubIssue, refuseScratchRemoval } from "./work-group-scratch-rules.ts";
 import { buildMachineLookupFromViews, buildStrictMachineLookupFromViews, resolveTerminalRef, sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 export interface WorkGroupReapDeps {
@@ -38,15 +40,20 @@ interface RemovedKeys {
   readonly clearedMemberIds: Set<string>;
 }
 
-/** 巡检清扫用：同一工作目录刚被判过「不能收」就先歇一阵，避免每轮都去问 gh。 */
+/** 巡检清扫用：刚被判过「不能收」的先歇一阵，避免每轮都去问 gh；顺带记孤儿工作目录是从什么时候起的。 */
 export interface WorktreeReapGate {
   readonly isCoolingDown: (key: string) => boolean;
   readonly recordSkip: (key: string) => void;
+  /** 这一轮又看到它是孤儿；从第一次看到起已满间隔就返回 true。 */
+  readonly markOrphan: (key: string) => boolean;
+  /** 这一轮没确认是孤儿的，计时作废。 */
+  readonly keepOrphans: (keys: ReadonlySet<string>) => void;
 }
 
 /**
  * `issueNumber` 为数字时只收这一张单登记的资源；为 `null` 是巡检清扫：
- * 工作目录看全部单（靠合入证据挡未合入的），临时目录与会话只收「能证明成员已退出」的，验收临时目录不动。
+ * 工作目录看全部单（靠合入证据挡未合入的），临时目录与会话只收「能证明成员已退出」的，
+ * 验收临时目录只在 `worktrees` 为 true 时收「能证明单已完结」的。
  */
 export interface ReapScope {
   readonly issueNumber: number | null;
@@ -62,6 +69,8 @@ interface ReapState {
   readonly terminals: readonly HerdrTerminal[];
   readonly machineCtx: MachineLookupContext;
   readonly removed: RemovedKeys;
+  /** 这一轮判定分支已合入的工作目录登记。 */
+  readonly mergedWorktrees: Set<string>;
   readonly exitedAgentIds: Set<string>;
 }
 
@@ -85,7 +94,7 @@ function isAgentLiveOrOffline(agentId: string, terminals: readonly HerdrTerminal
 }
 
 /** 排队轮到后用：现列终端，并用严格机器视图（不在这份名单里的机器一律当不在线）。 */
-async function readLiveView(deps: WorkGroupReapDeps): Promise<LiveView> {
+export async function readLiveView(deps: WorkGroupReapDeps): Promise<LiveView> {
   const listed = await deps.herdrClient.listTerminals(true);
   return {
     terminals: listed.terminals,
@@ -103,6 +112,7 @@ async function reapIssueWorktrees(state: ReapState): Promise<void> {
       { client: state.deps.herdrClient },
       { machine: online.hcMachineName, machineCode: wt.machineCode, repoPath: wt.repoPath, worktreePath: wt.worktreePath, branch: wt.branch, readLiveView: () => readLiveView(state.deps) },
     );
+    if (provesMerged(result)) state.mergedWorktrees.add(wtKey(wt));
     if (result.status === "reaped") {
       state.removed.worktrees.add(wtKey(wt));
       continue;
@@ -116,40 +126,74 @@ async function reapIssueWorktrees(state: ReapState): Promise<void> {
   }
 }
 
-async function dropAndRemoveScratch(state: ReapState, scratch: WorkGroupScratchDirRecord, machine: string): Promise<void> {
-  const client = state.deps.herdrClient;
+type ScratchLiveCheck = NonNullable<DropScratchWorktreesInput["liveCheck"]>;
+type ScratchRecheck = NonNullable<DropScratchWorktreesInput["recheck"]>;
+interface ScratchTarget { readonly scratch: WorkGroupScratchDirRecord; readonly machine: string; readonly liveCheck: ScratchLiveCheck; readonly recheck?: ScratchRecheck; }
+
+/** 先让主仓库摘掉目录里嵌套的工作目录登记；返回 false 表示没摘成，目录不能删。 */
+async function dropNestedWorktrees(state: ReapState, target: ScratchTarget, repoPath: string): Promise<boolean> {
+  const { scratch, ...input } = target;
+  const logCtx = { groupId: state.roster.groupId, issueNumber: state.issueNumber, path: scratch.path };
+  const dropped = await dropScratchWorktrees({ client: state.deps.herdrClient }, { ...input, repoPath, scratchDir: scratch.path });
+  if (dropped.blockedBy !== undefined) {
+    state.deps.logger.info("work_group_reap_scratch_skipped", { ...logCtx, reason: dropped.blockedBy.state, ...("detail" in dropped.blockedBy ? { detail: dropped.blockedBy.detail } : {}) });
+    return false;
+  }
+  if (!dropped.ok) state.deps.logger.warn("work_group_reap_scratch_worktree_drop_failed", { ...logCtx, error: dropped.error });
+  return dropped.ok;
+}
+
+async function refuseScratchNow(state: ReapState, target: ScratchTarget): Promise<string | null> {
+  const live = await checkFreshLiveTerminalsInside({ client: state.deps.herdrClient }, { machine: target.machine, targetPath: target.scratch.path, ...target.liveCheck });
+  return live.state === "clear" ? await target.recheck?.() ?? null : live.state;
+}
+
+/** `recheck` 给了就在每次动手前再问一遍（巡检用）；返回 false 表示这次没收掉。 */
+async function dropAndRemoveScratch(state: ReapState, scratch: WorkGroupScratchDirRecord, machine: string, recheck?: ScratchRecheck): Promise<boolean> {
   const logCtx = { groupId: state.roster.groupId, issueNumber: state.issueNumber, path: scratch.path };
   if (!isSafeCleanupDirPath(scratch.path)) {
     state.deps.logger.warn("work_group_reap_scratch_unsafe_path", logCtx);
-    return;
+    return false;
   }
   const liveCheck = { machineCode: scratch.machineCode, readLiveView: () => readLiveView(state.deps) };
-  if (scratch.repoPath === undefined) {
-    const live = await checkFreshLiveTerminalsInside({ client }, { machine, targetPath: scratch.path, ...liveCheck });
-    if (live.state !== "clear") {
-      state.deps.logger.info("work_group_reap_scratch_skipped", { ...logCtx, reason: live.state });
-      return;
-    }
-  } else {
-    const dropped = await dropScratchWorktrees({ client }, { machine, repoPath: scratch.repoPath, scratchDir: scratch.path, liveCheck });
-    if (dropped.blockedBy !== undefined) {
-      state.deps.logger.info("work_group_reap_scratch_skipped", { ...logCtx, reason: dropped.blockedBy.state });
-      return;
-    }
-    if (!dropped.ok) {
-      state.deps.logger.warn("work_group_reap_scratch_worktree_drop_failed", { ...logCtx, error: dropped.error });
+  const target: ScratchTarget = { scratch, machine, liveCheck, ...(recheck !== undefined ? { recheck } : {}) };
+  if (scratch.repoPath !== undefined && !(await dropNestedWorktrees(state, target, scratch.repoPath))) return false;
+  // 摘嵌套登记可能要好一阵，巡检在删目录前再查一遍。
+  const refusal = scratch.repoPath === undefined || recheck !== undefined ? await refuseScratchNow(state, target) : null;
+  if (refusal !== null) {
+    state.deps.logger.info("work_group_reap_scratch_skipped", { ...logCtx, reason: refusal });
+    return false;
+  }
+  if (!(await execRmRf(state.deps, machine, scratch.path)).ok) return false;
+  state.removed.scratchDirs.add(scratchKey(scratch));
+  return true;
+}
+
+async function sweepScratchDir(state: ReapState, scratch: WorkGroupScratchDirRecord, machine: string): Promise<void> {
+  const { deps, roster, gate } = state;
+  const gateKey = `scratch\0${roster.groupId}\0${scratchKey(scratch)}\0${String(scratch.issueNumber)}`;
+  const branches = roster.worktrees.filter((w) => w.issueNumber === scratch.issueNumber);
+  const branchMerged = branches.length > 0 && branches.every((w) => state.mergedWorktrees.has(wtKey(w)));
+  if (!branchMerged && !isIssueCompleted(roster, scratch.issueNumber)) {
+    if (gate?.isCoolingDown(gateKey) === true) return;
+    const refusal = await refuseByGithubIssue({ client: deps.herdrClient }, machine, scratch);
+    if (refusal !== null) {
+      gate?.recordSkip(gateKey);
+      deps.logger.info("work_group_reap_scratch_skipped", { groupId: roster.groupId, issueNumber: scratch.issueNumber ?? null, path: scratch.path, reason: refusal });
       return;
     }
   }
-  if ((await execRmRf(state.deps, machine, scratch.path)).ok) state.removed.scratchDirs.add(scratchKey(scratch));
+  const removed = await dropAndRemoveScratch(state, scratch, machine, () => refuseScratchRemoval(deps.herdrClient, { groupId: roster.groupId, machine, scratch }));
+  if (!removed) gate?.recordSkip(gateKey);
 }
 
-async function reapIssueScratchDirs(state: ReapState): Promise<void> {
-  if (state.issueNumber === null) return;
+async function reapIssueScratchDirs(state: ReapState, sweep: boolean): Promise<void> {
   for (const scratch of state.roster.scratchDirs) {
-    if (scratch.issueNumber !== state.issueNumber) continue;
+    if (state.issueNumber === null ? !sweep || isIssueInUse(state.roster, scratch.issueNumber) : scratch.issueNumber !== state.issueNumber) continue;
     const online = resolveOnlineMachine(scratch.machineCode, state.machineCtx);
-    if (online !== null) await dropAndRemoveScratch(state, scratch, online.hcMachineName);
+    if (online === null) continue;
+    if (state.issueNumber === null) await sweepScratchDir(state, scratch, online.hcMachineName);
+    else await dropAndRemoveScratch(state, scratch, online.hcMachineName);
   }
 }
 
@@ -252,10 +296,10 @@ export async function reapRosterResources(
     deps, roster: input.roster, issueNumber: input.scope.issueNumber, gate: input.scope.gate, terminals: input.terminals,
     machineCtx: input.machineCtx,
     removed: { worktrees: new Set(), scratchDirs: new Set(), isolatedSessions: new Set(), pendingCleanupDirs: new Set(), clearedMemberIds: new Set() },
-    exitedAgentIds: new Set(),
+    mergedWorktrees: new Set(), exitedAgentIds: new Set(),
   };
   if (input.scope.worktrees) await reapIssueWorktrees(state);
-  await reapIssueScratchDirs(state);
+  await reapIssueScratchDirs(state, input.scope.worktrees);
   await stopIsolatedSessions(state);
   await cleanPendingDirsAndMemberStages(state);
   await applyReapRemovals(deps, input.roster.groupId, state.removed);

@@ -39,6 +39,8 @@ export interface DropScratchWorktreesInput {
   readonly machine: string; readonly repoPath: string; readonly scratchDir: string;
   /** 给了就在轮到之后现查活终端，不是 clear 就不删；解散时成员终端已全部停掉，不用给。 */
   readonly liveCheck?: Pick<FreshLiveTerminalCheckInput, "machineCode" | "readLiveView">;
+  /** 轮到之后再问一次还能不能删；返回原因就不删。 */
+  readonly recheck?: () => Promise<string | null>;
 }
 export interface DropScratchWorktreesResult {
   readonly ok: boolean; readonly removedPaths: readonly string[]; readonly error?: string;
@@ -53,19 +55,19 @@ const MergedPrRowSchema = z.looseObject({
   number: z.number().int().positive(), state: z.string(), headRefName: z.string().optional(), headRefOid: z.string().min(1),
 });
 
-const normalizePath = (raw: string): string => {
+export const normalizePath = (raw: string): string => {
   const trimmed = raw.trim();
   return trimmed === "/" ? "/" : trimmed.replace(/\/+$/u, "");
 };
 
-function isPathInside(candidate: string, root: string): boolean {
+export function isPathInside(candidate: string, root: string): boolean {
   const normCandidate = normalizePath(candidate);
   const normRoot = normalizePath(root);
   if (normCandidate.length === 0 || normRoot.length === 0) return false;
   return normRoot === "/" ? normCandidate.startsWith("/") : normCandidate === normRoot || normCandidate.startsWith(`${normRoot}/`);
 }
 
-async function execSafe(
+export async function execSafe(
   deps: GcRulesDeps, machine: string, argv: readonly string[], cwd?: string,
 ): Promise<{ readonly ok: true; readonly res: HerdrExecResult } | { readonly ok: false; readonly detail: string }> {
   try {
@@ -211,7 +213,7 @@ async function verifyMergePositiveEvidence(deps: GcRulesDeps, input: EvaluateWor
   return checkCherryMerged(deps, input, head.sha);
 }
 
-async function checkWorktreeClean(
+export async function checkWorktreeClean(
   deps: GcRulesDeps, machine: string, worktreePath: string,
 ): Promise<{ readonly ok: true; readonly exists: boolean } | { readonly ok: false; readonly reason: string; readonly detail?: string }> {
   const existsExec = await execSafe(deps, machine, ["test", "-e", worktreePath]);
@@ -219,7 +221,7 @@ async function checkWorktreeClean(
   if (existsExec.res.timed_out) return { ok: false, reason: "exists_check_failed", detail: formatExecFailure("test -e", machine, existsExec.res) };
   if (existsExec.res.code === 1) return { ok: true, exists: false };
   if (existsExec.res.code !== 0) return { ok: false, reason: "exists_check_failed", detail: formatExecFailure("test -e", machine, existsExec.res) };
-  const statusExec = await execSafe(deps, machine, ["git", "-C", worktreePath, "status", "--porcelain"]);
+  const statusExec = await execSafe(deps, machine, ["git", "-C", worktreePath, "status", "--porcelain", "--untracked-files=normal"]);
   if (!statusExec.ok) return { ok: false, reason: "status_check_failed", detail: statusExec.detail };
   if (statusExec.res.timed_out || statusExec.res.code !== 0) {
     return { ok: false, reason: "status_check_failed", detail: formatExecFailure("git status --porcelain", machine, statusExec.res) };
@@ -245,10 +247,31 @@ export async function evaluateWorktreeReapEligibility(
   return { eligible: true, evidence: mergeCheck.evidence, worktreeExists: cleanCheck.exists, localHead: mergeCheck.localHead };
 }
 
-const parseWorktreeListPorcelain = (stdout: string): readonly string[] =>
-  stdout.split(/\r?\n/u).filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length).trim()).filter((p) => p.length > 0);
+export interface ListedWorktree {
+  readonly path: string; readonly head: string | null; readonly branch: string | null; readonly locked: boolean; readonly prunable: boolean;
+}
 
-async function runCheckedGit(deps: GcRulesDeps, machine: string, label: string, argv: readonly string[]): Promise<string | null> {
+function parseWorktreeBlock(block: string): readonly ListedWorktree[] {
+  const lines = block.split(/\r?\n/u);
+  const value = (label: string): string | null => lines.find((line) => line.startsWith(`${label} `))?.slice(label.length + 1).trim() ?? null;
+  const has = (label: string): boolean => lines.some((line) => line === label || line.startsWith(`${label} `));
+  const path = value("worktree") ?? "";
+  if (path.length === 0) return [];
+  return [{ path, head: value("HEAD"), branch: value("branch")?.replace(/^refs\/heads\//u, "") ?? null, locked: has("locked"), prunable: has("prunable") }];
+}
+
+/** 列出仓库登记的全部工作目录；第一条总是主仓库自己。 */
+export async function listWorktrees(
+  deps: GcRulesDeps, machine: string, repoPath: string,
+): Promise<{ readonly ok: true; readonly worktrees: readonly ListedWorktree[] } | { readonly ok: false; readonly detail: string }> {
+  const exec = await execSafe(deps, machine, ["git", "-C", repoPath, "worktree", "list", "--porcelain"]);
+  if (!exec.ok) return exec;
+  if (exec.res.timed_out || exec.res.code !== 0) return { ok: false, detail: formatExecFailure("git worktree list", machine, exec.res) };
+  if (exec.res.truncated) return { ok: false, detail: "git worktree list output was truncated" };
+  return { ok: true, worktrees: exec.res.stdout.toString("utf8").split(/\r?\n\r?\n/u).flatMap(parseWorktreeBlock) };
+}
+
+export async function runCheckedGit(deps: GcRulesDeps, machine: string, label: string, argv: readonly string[]): Promise<string | null> {
   const exec = await execSafe(deps, machine, argv);
   if (exec.ok && !exec.res.timed_out && exec.res.code === 0) return null;
   return exec.ok ? formatExecFailure(label, machine, exec.res) : exec.detail;
@@ -268,17 +291,16 @@ async function dropScratchWorktreesNow(deps: GcRulesDeps, input: DropScratchWork
     const live = await checkFreshLiveTerminalsInside(deps, { machine: input.machine, targetPath: input.scratchDir, ...input.liveCheck });
     if (live.state !== "clear") return { ok: false, removedPaths: [], blockedBy: live };
   }
-  const listExec = await execSafe(deps, input.machine, ["git", "-C", input.repoPath, "worktree", "list", "--porcelain"]);
-  if (!listExec.ok) return { ok: false, removedPaths: [], error: listExec.detail };
-  if (listExec.res.timed_out || listExec.res.code !== 0) {
-    return { ok: false, removedPaths: [], error: formatExecFailure("git worktree list", input.machine, listExec.res) };
-  }
+  const refusal = await input.recheck?.() ?? null;
+  if (refusal !== null) return { ok: false, removedPaths: [], blockedBy: { state: "unknown", detail: refusal } };
+  const listed = await listWorktrees(deps, input.machine, input.repoPath);
+  if (!listed.ok) return { ok: false, removedPaths: [], error: listed.detail };
   const [rootsRes, repoRootsRes] = await Promise.all([resolveTargetPathSet(deps, input.machine, input.scratchDir), resolveTargetPathSet(deps, input.machine, input.repoPath)]);
   const roots = rootsRes.ok ? rootsRes.roots : [normalizePath(input.scratchDir)];
   const repoRoots = repoRootsRes.ok ? repoRootsRes.roots : [normalizePath(input.repoPath)];
   const removedPaths: string[] = [];
   const errors: string[] = [];
-  for (const wtPath of parseWorktreeListPorcelain(listExec.res.stdout.toString("utf8"))) {
+  for (const { path: wtPath } of listed.worktrees) {
     if (repoRoots.some((repoRoot) => normalizePath(wtPath) === repoRoot) || !roots.some((root) => isPathInside(wtPath, root))) continue;
     const err = await runCheckedGit(deps, input.machine, "git worktree remove --force", ["git", "-C", input.repoPath, "worktree", "remove", "--force", "--", wtPath]);
     if (err !== null) errors.push(err);
