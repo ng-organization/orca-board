@@ -26,7 +26,9 @@ import {
   validateDoneIssueForRoster,
   wakeLeadForReport,
 } from "./work-group-queue.ts";
+import { runInReportLane } from "./work-group-report-lane.ts";
 import {
+  resolveTerminalRef,
   sameTerminalRef,
   type MachineLookupContext,
   type ResolvedTerminalRef,
@@ -64,20 +66,24 @@ export function pruneInboxEntries(
   return retained;
 }
 
-export interface DeliverReportParams {
+/** 一次上报是谁的、第几号，记在哪个组。 */
+export interface ReportTarget {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly groupId: WorkGroupDocGroupId;
-  readonly fromRef: string;
   readonly resolvedMember: ResolvedTerminalRef;
   readonly role: string;
   readonly seq: number;
+  readonly machineCtx: MachineLookupContext;
+}
+
+export interface DeliverReportParams extends ReportTarget {
+  readonly fromRef: string;
   readonly kind: ReportKind;
   readonly summary: string;
   readonly links: readonly string[];
   readonly recoveredFromLabel: boolean;
   readonly nowIso: string;
-  readonly machineCtx: MachineLookupContext;
   readonly reportIssueNumber?: number;
   readonly listedTerminals?: readonly HerdrTerminal[];
   readonly onReportAdvanced?: (groupId: WorkGroupDocGroupId) => void;
@@ -89,19 +95,27 @@ export type DeliverReportOutcome =
   | { readonly ok: false; readonly code: "INVALID_INPUT"; readonly field: string; readonly message: string }
   | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE"; readonly message: string };
 
+function reportEntryId(target: Pick<ReportTarget, "resolvedMember" | "seq">): string {
+  return `${target.resolvedMember.address}#${String(target.seq)}`;
+}
+
 function buildInboxEntry(params: DeliverReportParams): WorkGroupInboxEntry {
   return {
-    id: `${params.resolvedMember.address}#${String(params.seq)}`, seq: params.seq, time: params.nowIso, from: params.fromRef,
+    id: reportEntryId(params), seq: params.seq, time: params.nowIso, from: params.fromRef,
     role: parseRoleLabelOrDefault(params.role), kind: params.kind, summary: params.summary, links: [...params.links],
     read: false, ...(params.recoveredFromLabel ? { recoveredFromLabel: true } : {}),
   };
+}
+
+function isMemberRef(member: WorkGroupMemberRecord, ref: ResolvedTerminalRef, machineCtx: MachineLookupContext): boolean {
+  return sameTerminalRef(member.terminalId, ref.terminalId, machineCtx) || sameTerminalRef(member.address, ref.address, machineCtx);
 }
 
 function upsertRosterMember(
   members: readonly WorkGroupMemberRecord[], resolvedMember: ResolvedTerminalRef, role: string, seq: number, machineCtx: MachineLookupContext,
 ): { readonly nextMembers: WorkGroupMemberRecord[]; readonly prevSeq: number; readonly deliveredSeq: number } {
   const validRole = parseRoleLabelOrDefault(role);
-  const idx = members.findIndex((m) => sameTerminalRef(m.terminalId, resolvedMember.terminalId, machineCtx) || sameTerminalRef(m.address, resolvedMember.address, machineCtx));
+  const idx = members.findIndex((m) => isMemberRef(m, resolvedMember, machineCtx));
   if (idx < 0) {
     return { nextMembers: [...members, { terminalId: resolvedMember.terminalId, address: resolvedMember.address, role: validRole, deliveredReportSeq: seq }], prevSeq: 0, deliveredSeq: seq };
   }
@@ -112,85 +126,59 @@ function upsertRosterMember(
   return { nextMembers: members.map((item, i) => (i === idx ? updated : item)), prevSeq, deliveredSeq };
 }
 
-type InboxUpsertOutcome = "inserted" | "upgraded" | "duplicate";
-
-function findMatchingInboxIndex(
-  entries: readonly WorkGroupInboxEntry[],
-  entry: WorkGroupInboxEntry,
-  machineCtx: MachineLookupContext,
-): number {
-  return entries.findIndex(
-    (item) =>
-      item.id === entry.id ||
-      (item.seq === entry.seq && sameTerminalRef(item.from, entry.from, machineCtx)),
-  );
+export function findReportEntry(entries: readonly WorkGroupInboxEntry[], target: ReportTarget): WorkGroupInboxEntry | undefined {
+  const id = reportEntryId(target);
+  return entries.find((item) => item.id === id || (item.seq === target.seq && sameTerminalRef(item.from, target.resolvedMember.terminalId, target.machineCtx)));
 }
 
-async function upsertInboxEntryCas(
-  params: DeliverReportParams,
-  entry: WorkGroupInboxEntry,
-): Promise<InboxUpsertOutcome> {
-  return casUpdateDoc<WorkGroupInboxDoc, InboxUpsertOutcome>({
+export async function readReportEntry(target: ReportTarget): Promise<WorkGroupInboxEntry | undefined> {
+  const inboxDoc = await readDocOrNull(target.herdrClient, workGroupInboxDocName(target.groupId), (raw) => WorkGroupInboxDocSchema.parse(raw));
+  return findReportEntry(inboxDoc.value?.entries ?? [], target);
+}
+
+/** 写进收件箱，返回写完后收件箱里的那条：正式的替换占位，其余情况已有的那条不动。 */
+function upsertInboxEntryCas(params: DeliverReportParams, entry: WorkGroupInboxEntry): Promise<WorkGroupInboxEntry> {
+  return casUpdateDoc<WorkGroupInboxDoc, WorkGroupInboxEntry>({
     herdrClient: params.herdrClient,
     herdrDispatch: params.herdrDispatch,
     docName: workGroupInboxDocName(params.groupId),
     parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
     mutate: (current) => {
       const base: WorkGroupInboxDoc = current ?? { groupId: params.groupId, entries: [] };
-      const existingIdx = findMatchingInboxIndex(base.entries, entry, params.machineCtx);
-      if (existingIdx >= 0) {
-        const prev = base.entries[existingIdx];
-        if (prev?.recoveredFromLabel === true && !params.recoveredFromLabel) {
-          const upgraded: WorkGroupInboxEntry = { ...entry, recoveredFromLabel: false };
-          const entries = base.entries.map((item, i) => (i === existingIdx ? upgraded : item));
-          return { nextDoc: { groupId: params.groupId, entries }, shouldWrite: true, result: "upgraded" };
-        }
-        return { nextDoc: base, shouldWrite: false, result: "duplicate" };
+      const prev = findReportEntry(base.entries, params);
+      if (prev === undefined) {
+        return { nextDoc: { groupId: params.groupId, entries: pruneInboxEntries([...base.entries, entry]) }, shouldWrite: true, result: entry };
       }
-      const pruned = pruneInboxEntries([...base.entries, entry]);
-      return { nextDoc: { groupId: params.groupId, entries: pruned }, shouldWrite: true, result: "inserted" };
+      if (prev.recoveredFromLabel !== true || params.recoveredFromLabel) return { nextDoc: base, shouldWrite: false, result: prev };
+      const upgraded: WorkGroupInboxEntry = { ...entry, recoveredFromLabel: false };
+      return { nextDoc: { groupId: params.groupId, entries: base.entries.map((item) => (item === prev ? upgraded : item)) }, shouldWrite: true, result: upgraded };
     },
   });
 }
 
-async function hasRecoverablePlaceholder(
-  params: DeliverReportParams,
-  entry: WorkGroupInboxEntry,
-): Promise<boolean> {
-  const inboxDoc = await readDocOrNull(params.herdrClient, workGroupInboxDocName(params.groupId), (raw) =>
-    WorkGroupInboxDocSchema.parse(raw),
-  );
-  const entries = inboxDoc.value?.entries ?? [];
-  const idx = findMatchingInboxIndex(entries, entry, params.machineCtx);
-  return idx >= 0 && entries[idx]?.recoveredFromLabel === true;
-}
-
-interface RosterAdvanceOutcome {
-  readonly found: boolean;
-  readonly advanced: boolean;
-  readonly deliveredSeq: number;
-  readonly leadRef: string;
-}
-
-function advanceRosterSeqCas(params: DeliverReportParams): Promise<RosterAdvanceOutcome> {
-  return casUpdateDoc<WorkGroupRosterDoc, RosterAdvanceOutcome>({
-    herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch,
-    docName: workGroupRosterDocName(params.groupId), parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
+/** 把已送达序号推到这一次（只增不减），返回推进后的序号；组不在了返回 null。`clearPending` 为真时一并收掉这一次的换单记录。 */
+export function advanceDeliveredSeqCas(target: ReportTarget, clearPending: boolean): Promise<number | null> {
+  return casUpdateDoc<WorkGroupRosterDoc, number | null>({
+    herdrClient: target.herdrClient, herdrDispatch: target.herdrDispatch,
+    docName: workGroupRosterDocName(target.groupId), parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
     mutate: (current) => {
-      if (current === null) return { nextDoc: null, shouldWrite: false, result: { found: false, advanced: false, deliveredSeq: 0, leadRef: "" } };
-      const upserted = upsertRosterMember(current.members, params.resolvedMember, params.role, params.seq, params.machineCtx);
-      const advanced = params.seq > upserted.prevSeq;
-      const base = matchesPendingQueueAdvance(current.pendingQueueAdvance, params.resolvedMember, params.seq, params.machineCtx)
+      if (current === null) return { nextDoc: null, shouldWrite: false, result: null };
+      const upserted = upsertRosterMember(current.members, target.resolvedMember, target.role, target.seq, target.machineCtx);
+      const base = clearPending && matchesPendingQueueAdvance(current.pendingQueueAdvance, target.resolvedMember, target.seq, target.machineCtx)
         ? omitPendingQueueAdvance(current) : current;
-      const shouldWrite = advanced || upserted.nextMembers.length !== current.members.length || base !== current;
-      return { nextDoc: { ...base, members: upserted.nextMembers }, shouldWrite, result: { found: true, advanced, deliveredSeq: upserted.deliveredSeq, leadRef: current.leadTerminalId } };
+      const shouldWrite = target.seq > upserted.prevSeq || base !== current;
+      return { nextDoc: { ...base, members: upserted.nextMembers }, shouldWrite, result: upserted.deliveredSeq };
     },
   });
+}
+
+/** 换到一半的那次已经跟负责人说过了（只是正式那句一直没补来）：不再拦着后面的上报。 */
+function isPendingAdvanceTold(roster: WorkGroupRosterDoc, pending: WorkGroupPendingQueueAdvance, machineCtx: MachineLookupContext): boolean {
+  return roster.members.some((m) => m.deliveredReportSeq >= pending.seq && isMemberRef(m, resolveTerminalRef(pending.from, machineCtx), machineCtx));
 }
 
 type BeginQueuedOutcome =
   | { readonly status: "not_found" }
-  | { readonly status: "already_delivered"; readonly deliveredSeq: number }
   | { readonly status: "pending_conflict"; readonly pending: WorkGroupPendingQueueAdvance }
   | { readonly status: "queue_mismatch"; readonly actualHead: number | null }
   | { readonly status: "ready"; readonly pending: WorkGroupPendingQueueAdvance; readonly leadRef: string };
@@ -201,13 +189,12 @@ function beginQueuedReportCas(params: DeliverReportParams, expectedQueueHead: nu
     docName: workGroupRosterDocName(params.groupId), parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
     mutate: (current) => {
       if (current === null) return { nextDoc: null, shouldWrite: false, result: { status: "not_found" } };
-      const prevSeq = current.members.find((m) => sameTerminalRef(m.terminalId, params.resolvedMember.terminalId, params.machineCtx) || sameTerminalRef(m.address, params.resolvedMember.address, params.machineCtx))?.deliveredReportSeq ?? 0;
-      if (params.seq <= prevSeq) return { nextDoc: current, shouldWrite: false, result: { status: "already_delivered", deliveredSeq: prevSeq } };
       const existingPending = current.pendingQueueAdvance;
-      if (existingPending !== undefined) {
-        return matchesPendingQueueAdvance(existingPending, params.resolvedMember, params.seq, params.machineCtx)
-          ? { nextDoc: current, shouldWrite: false, result: { status: "ready", pending: existingPending, leadRef: current.leadTerminalId } }
-          : { nextDoc: current, shouldWrite: false, result: { status: "pending_conflict", pending: existingPending } };
+      if (matchesPendingQueueAdvance(existingPending, params.resolvedMember, params.seq, params.machineCtx)) {
+        return { nextDoc: current, shouldWrite: false, result: { status: "ready", pending: existingPending, leadRef: current.leadTerminalId } };
+      }
+      if (existingPending !== undefined && !isPendingAdvanceTold(current, existingPending, params.machineCtx)) {
+        return { nextDoc: current, shouldWrite: false, result: { status: "pending_conflict", pending: existingPending } };
       }
       if (expectedQueueHead === undefined) return { nextDoc: current, shouldWrite: false, result: { status: "queue_mismatch", actualHead: current.issueQueue[0] ?? null } };
       const dequeued = dequeueIssueFromRoster(current, expectedQueueHead);
@@ -221,7 +208,7 @@ function beginQueuedReportCas(params: DeliverReportParams, expectedQueueHead: nu
 function sendWake(params: DeliverReportParams, entry: WorkGroupInboxEntry, leadRef: string, queueAdvanced?: WorkGroupQueueAdvanced): Promise<WorkGroupQueueAdvanced | undefined> {
   return wakeLeadForReport({
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, leadRef,
-    baseText: `[${params.groupId}] ${params.resolvedMember.terminalId} (${entry.role}) ${params.kind} #${String(params.seq)}: ${params.summary}`,
+    baseText: `[${params.groupId}] ${params.resolvedMember.terminalId} (${entry.role}) ${entry.kind} #${String(params.seq)}: ${entry.summary}`,
     machineCtx: params.machineCtx,
     ...(params.listedTerminals !== undefined ? { listedTerminals: params.listedTerminals } : {}),
     ...(queueAdvanced !== undefined ? { queueAdvanced } : {}),
@@ -240,40 +227,71 @@ function checkDoneQueueTarget(params: DeliverReportParams, roster: WorkGroupRost
 async function deliverQueuedReport(params: DeliverReportParams, entry: WorkGroupInboxEntry, expectedQueueHead: number | undefined): Promise<DeliverReportOutcome> {
   const began = await beginQueuedReportCas(params, expectedQueueHead);
   if (began.status === "not_found") return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
-  if (began.status === "already_delivered") return { ok: true, deduplicated: true, deliveredReportSeq: began.deliveredSeq };
   if (began.status === "pending_conflict") {
     return { ok: false, code: "BACKEND_UNAVAILABLE", message: `Queued report advance for #${String(began.pending.completedIssue)} (seq ${String(began.pending.seq)}) is still pending completion.` };
   }
   if (began.status === "queue_mismatch") {
     return { ok: false, code: "INVALID_INPUT", field: "report.issueNumber", message: formatQueueMismatchMessage(expectedQueueHead ?? began.actualHead ?? 0, began.actualHead) };
   }
-  await upsertInboxEntryCas(params, entry);
-  const queueAdvanced = await sendWake(params, entry, began.leadRef, { completedIssue: began.pending.completedIssue, nextIssue: began.pending.nextIssue, remainingIssues: began.pending.remainingIssues });
-  const finalized = await advanceRosterSeqCas(params);
-  if (!finalized.found) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
-  return { ok: true, deduplicated: false, deliveredReportSeq: finalized.deliveredSeq, ...(queueAdvanced !== undefined ? { queueAdvanced } : {}) };
+  const { completedIssue, nextIssue, remainingIssues } = began.pending;
+  return recordAndWake(params, entry, began.leadRef, { completedIssue, nextIssue, remainingIssues });
 }
 
-export async function deliverWorkGroupReport(params: DeliverReportParams): Promise<DeliverReportOutcome> {
-  const initialRoster = await readDocOrNull(params.herdrClient, workGroupRosterDocName(params.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw));
-  if (initialRoster.value === null) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
-  const entry = buildInboxEntry(params);
-  const existing = initialRoster.value.members.find((m) => sameTerminalRef(m.terminalId, params.resolvedMember.terminalId, params.machineCtx) || sameTerminalRef(m.address, params.resolvedMember.address, params.machineCtx));
-  if (existing !== undefined && existing.deliveredReportSeq >= params.seq && (params.recoveredFromLabel || !(await hasRecoverablePlaceholder(params, entry)))) {
-    return { ok: true, deduplicated: true, deliveredReportSeq: existing.deliveredReportSeq };
+/** 先叫醒再推进序号：序号到了就是负责人已经知道；中途失败或后台重启，再来一次会接着叫，不会当成重复。 */
+async function recordAndWake(params: DeliverReportParams, entry: WorkGroupInboxEntry, leadRef: string, advance?: WorkGroupQueueAdvanced): Promise<DeliverReportOutcome> {
+  const recorded = await upsertInboxEntryCas(params, entry);
+  const queueAdvanced = await sendWake(params, recorded, leadRef, advance);
+  const deliveredReportSeq = await advanceDeliveredSeqCas(params, recorded.recoveredFromLabel !== true);
+  if (deliveredReportSeq === null) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
+  return { ok: true, deduplicated: false, deliveredReportSeq, ...(queueAdvanced !== undefined ? { queueAdvanced } : {}) };
+}
+
+/**
+ * 序号到了只说明负责人被叫过或这次被拒过，不等于正式办完：
+ * 收件箱里还是占位、这一号没有条目（被拒后撤掉了）、换单还没收尾，这三种正式的都要照常处理。
+ */
+async function isFormallySettled(params: DeliverReportParams, roster: WorkGroupRosterDoc, deliveredSeq: number): Promise<boolean> {
+  if (matchesPendingQueueAdvance(roster.pendingQueueAdvance, params.resolvedMember, params.seq, params.machineCtx)) return false;
+  const recorded = await readReportEntry(params);
+  return recorded === undefined ? deliveredSeq > params.seq : recorded.recoveredFromLabel !== true;
+}
+
+async function readRosterForReport(target: ReportTarget): Promise<{ readonly roster: WorkGroupRosterDoc; readonly deliveredSeq: number } | null> {
+  const { value: roster } = await readDocOrNull(target.herdrClient, workGroupRosterDocName(target.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw));
+  if (roster === null) return null;
+  const member = roster.members.find((m) => isMemberRef(m, target.resolvedMember, target.machineCtx));
+  return { roster, deliveredSeq: member?.deliveredReportSeq ?? 0 };
+}
+
+async function deliverInLane(params: DeliverReportParams): Promise<DeliverReportOutcome> {
+  const state = await readRosterForReport(params);
+  if (state === null) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
+  const { roster, deliveredSeq } = state;
+  if (deliveredSeq >= params.seq && (params.recoveredFromLabel || (await isFormallySettled(params, roster, deliveredSeq)))) {
+    return { ok: true, deduplicated: true, deliveredReportSeq: deliveredSeq };
   }
-  if (!params.recoveredFromLabel && matchesPendingQueueAdvance(initialRoster.value.pendingQueueAdvance, params.resolvedMember, params.seq, params.machineCtx)) {
+  const entry = buildInboxEntry(params);
+  if (matchesPendingQueueAdvance(roster.pendingQueueAdvance, params.resolvedMember, params.seq, params.machineCtx)) {
     return deliverQueuedReport(params, entry, undefined);
   }
-  const target = checkDoneQueueTarget(params, initialRoster.value);
+  const target = checkDoneQueueTarget(params, roster);
   if (!target.ok) return { ok: false, code: "INVALID_INPUT", field: "report.issueNumber", message: target.message };
   if (target.expectedHead !== undefined) return deliverQueuedReport(params, entry, target.expectedHead);
-  const inboxOutcome = await upsertInboxEntryCas(params, entry);
-  const step = await advanceRosterSeqCas(params);
-  if (!step.found) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
-  const shouldWake = step.advanced || inboxOutcome === "upgraded";
-  if (shouldWake) await sendWake(params, entry, step.leadRef);
-  return { ok: true, deduplicated: !shouldWake, deliveredReportSeq: step.deliveredSeq };
+  return recordAndWake(params, entry, roster.leadTerminalId);
+}
+
+export function deliverWorkGroupReport(params: DeliverReportParams): Promise<DeliverReportOutcome> {
+  return runInReportLane(params, () => deliverInLane(params));
+}
+
+/** 先看到标签：只把占位放进收件箱，不推进序号、不叫醒。返回这一次是否还等着叫醒负责人。 */
+export function recordReportPlaceholder(params: DeliverReportParams): Promise<boolean> {
+  return runInReportLane(params, async () => {
+    const state = await readRosterForReport(params);
+    if (state === null || state.deliveredSeq >= params.seq) return false;
+    await upsertInboxEntryCas(params, buildInboxEntry(params));
+    return true;
+  });
 }
 
 export function findMemberRoleFromTerminals(

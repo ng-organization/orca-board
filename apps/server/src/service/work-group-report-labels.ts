@@ -13,7 +13,9 @@ import {
   type HerdrFactEvent,
   type HerdrSnapshotPayload,
 } from "../adapters/herdr-types.ts";
-import { deliverWorkGroupReport, parseRoleLabelOrDefault } from "./work-group-inbox.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
+import { deliverWorkGroupReport, parseRoleLabelOrDefault, recordReportPlaceholder, type DeliverReportParams } from "./work-group-inbox.ts";
+import { waitForReportWake } from "./work-group-report-lane.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 const POSITIVE_INT_LABEL_PATTERN = /^[1-9][0-9]{0,14}$/u;
@@ -74,6 +76,27 @@ export function extractLabelsFromFactEvent(
   return null;
 }
 
+type LabelWakeOptions = Pick<Parameters<typeof reconcileSingleTerminalReport>[0], "reportLabelWakeDelayMs" | "closeSignal" | "logger">;
+
+/** 等一小会儿再叫醒负责人；在后台跑，失败自己记一条，不往外抛。 */
+async function wakeAfterDelay(report: DeliverReportParams, options: LabelWakeOptions): Promise<void> {
+  try {
+    if (await waitForReportWake(options.reportLabelWakeDelayMs, options.closeSignal)) await deliverWorkGroupReport(report);
+  } catch (err: unknown) {
+    options.logger.warn("work_group_report_label_wake_failed", {
+      groupId: report.groupId,
+      terminal: report.resolvedMember.terminalId,
+      seq: report.seq,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * 占位写完就返回，等待和叫醒在后台接着走（`wakeSettled`，从不 reject，不关心的可以不等）。
+ * 等的时候正式的到了或被拒了，序号已经推进，到点就什么也不做；
+ * 同一个标签看到几次、等了几份都只叫一次，后台重启后再看到标签会重新等。
+ */
 export async function reconcileSingleTerminalReport(params: {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
@@ -82,11 +105,14 @@ export async function reconcileSingleTerminalReport(params: {
   readonly machineCtx: MachineLookupContext;
   readonly nowIso: string;
   readonly onReportAdvanced?: (groupId: WorkGroupDocGroupId) => void;
-}): Promise<void> {
+  readonly reportLabelWakeDelayMs?: number;
+  readonly closeSignal?: AbortSignal;
+  readonly logger: Pick<ServerLogger, "warn">;
+}): Promise<{ readonly wakeSettled: Promise<void> }> {
   const extracted = extractValidReportLabels(params.labels);
-  if (extracted === null) return;
+  if (extracted === null) return { wakeSettled: Promise.resolve() };
   const resolvedMember = resolveTerminalRef(params.address, params.machineCtx);
-  await deliverWorkGroupReport({
+  const report: DeliverReportParams = {
     herdrClient: params.herdrClient,
     herdrDispatch: params.herdrDispatch,
     groupId: extracted.groupId,
@@ -101,7 +127,9 @@ export async function reconcileSingleTerminalReport(params: {
     nowIso: params.nowIso,
     machineCtx: params.machineCtx,
     ...(params.onReportAdvanced !== undefined ? { onReportAdvanced: params.onReportAdvanced } : {}),
-  });
+  };
+  const awaitingWake = await recordReportPlaceholder(report);
+  return { wakeSettled: awaitingWake ? wakeAfterDelay(report, params) : Promise.resolve() };
 }
 
 export interface HerdrActivityObserver {
