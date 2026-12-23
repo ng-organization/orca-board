@@ -14,7 +14,7 @@ import {
   spawnCommand,
   writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
-import { readGhCalls, writeRecordingGh } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { readGhCalls, writeRecordingGh } from "../../testing/real-program-guard/guard-workspace.ts";
 import { textWith } from "./outbound-gh-decision-test-fixture.ts";
 import {
   BOUND_REPO,

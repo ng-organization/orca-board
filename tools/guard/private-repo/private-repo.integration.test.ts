@@ -9,7 +9,7 @@ import {
   readGhCalls,
   removeGuardTempDir,
   writeRecordingGh,
-} from "../../testing/temp-cleanup/guard-workspace.ts";
+} from "../../testing/real-program-guard/guard-workspace.ts";
 import { runPrePushLeakAndQuoteChecks } from "../git-push/git-push-exec.ts";
 import { checkPrivateGitHubPushTarget, runGhVisibilityCommand } from "./private-repo.ts";
 

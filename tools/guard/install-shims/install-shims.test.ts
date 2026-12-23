@@ -5,7 +5,7 @@ import { resolveNonShimGitBinary } from "@orca-board/leak-scan";
 import { findRealGitBinary } from "../../check-git-push.ts";
 import { findRealGhBinary } from "../../check-outbound-github.ts";
 import { writeExecutableScript } from "../../testing/fixtures/executable-script.ts";
-import { createGuardTempDir, removeGuardTempDir } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { createGuardTempDir, removeGuardTempDir } from "../../testing/real-program-guard/guard-workspace.ts";
 import { requireAbsoluteEnvPath, type AbsolutePathResult } from "../git-push/shim-config.ts";
 import {
   INSTALL_SHIMS_USAGE,

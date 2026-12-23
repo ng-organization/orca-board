@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveNonShimGitBinary } from "@orca-board/leak-scan";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { cleanupGuardTempDirs, createGuardRepoPair, createGuardTempDir, type GuardRepoPair } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { cleanupGuardTempDirs, createGuardRepoPair, createGuardTempDir, type GuardRepoPair } from "../../testing/real-program-guard/guard-workspace.ts";
 import { OWNER_QUOTE_PASS_ENV, checkGhOutboundOwnerQuotes, checkGitPushOwnerQuotes, formatOwnerQuoteGuardFailure, type OwnerQuoteGuardOutcome } from "./owner-quote-guard.ts";
 import { DAY_MS, fakeQuote, writeAgyConversation } from "./owner-quote-role-test-fixture.ts";
 import { GIT_ISOLATION_ENV, commitFiles, git, type GitTool } from "./owner-quote-public-main-test-fixture.ts";

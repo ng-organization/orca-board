@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, rmSync, truncateSync, writeFileSync } from "no
 import { dirname, join, relative } from "node:path";
 import { resolveNonShimGitBinary } from "@orca-board/leak-scan";
 import { afterAll, beforeEach, expect, it } from "vitest";
-import { cleanupGuardTempDirs } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { cleanupGuardTempDirs } from "../../testing/real-program-guard/guard-workspace.ts";
 import { N, Q, createPublicMainWorkspace, leaksIn, leaksInFiles, snapshotFiles, writtenFilesSince } from "./owner-quote-public-main-test-fixture.ts";
 import { DAY_MS, ROLE_MARKER, fakeQuote, writeClaudeConversation, writeExcludeList } from "./owner-quote-role-test-fixture.ts";
 import {

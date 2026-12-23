@@ -5,7 +5,7 @@
 import { mkdir } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
-import { readGhCalls } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { readGhCalls } from "../../testing/real-program-guard/guard-workspace.ts";
 import { createGitPushFixture, type GitPushFixture } from "../git-push/git-push-test-fixture.ts";
 
 const OWNER = "orca-board-fixture-owner";

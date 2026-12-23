@@ -1,7 +1,7 @@
 // 哪些算交办人的话：AI 回话、工具结果、系统附加、hc 外壳里转来的、角色对话都不收，其余照收。
 // 在测试进程里直接调命令行入口；经真进程的边界见 owner-quote.e2e.test.ts。
 import { afterAll, expect, it } from "vitest";
-import { cleanupGuardTempDirs } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { cleanupGuardTempDirs } from "../../testing/real-program-guard/guard-workspace.ts";
 import {
   NEGATIVES,
   OWNER,

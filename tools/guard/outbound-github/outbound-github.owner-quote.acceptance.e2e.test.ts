@@ -6,7 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { buildFakeGitHubToken } from "../../testing/fixtures/guard-runner.ts";
-import { cleanupGuardTempDirs } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { cleanupGuardTempDirs } from "../../testing/real-program-guard/guard-workspace.ts";
 import { GH_REPOS, GIT_ISOLATION_ENV, N, Q, commitFiles, ghSlug, git, httpsUrl, makeGhRepo } from "../owner-quote/owner-quote-public-main-test-fixture.ts";
 import { writeExcludeList } from "../owner-quote/owner-quote-role-test-fixture.ts";
 import { CLEAN_TEXTS, PASS_ENV, QUOTE, readPassCode } from "../owner-quote/owner-quote-shim-test-fixture.ts";

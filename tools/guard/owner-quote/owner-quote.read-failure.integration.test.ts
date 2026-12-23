@@ -1,7 +1,7 @@
 // 对话打得开、读到一半才出错（磁盘坏、网络盘断开）：退出 2，不当成没查到。换掉 readSync 来造，权限造不出这种。
 import { appendFileSync } from "node:fs";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
-import { cleanupGuardTempDirs } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { cleanupGuardTempDirs } from "../../testing/real-program-guard/guard-workspace.ts";
 import { fakeQuote, writeExcludeList } from "./owner-quote-role-test-fixture.ts";
 import { OWNER, check, claudeOwnerLine, createWorkspace, probeOf, runSub, type Workspace } from "./owner-quote-test-fixture.ts";
 

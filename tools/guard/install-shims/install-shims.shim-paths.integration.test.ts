@@ -3,7 +3,7 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { findRealGitBinary } from "../../check-git-push.ts";
 import { createDefaultDeps, runGhWrapper } from "../../check-outbound-github.ts";
-import { readGhCalls, writeRecordingGh } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { readGhCalls, writeRecordingGh } from "../../testing/real-program-guard/guard-workspace.ts";
 import { createOutboundGhFixture, type OutboundGhFixture } from "../outbound-github/outbound-gh-test-fixture.ts";
 import { writePrivateConfig } from "./installed-shims-test-fixture.ts";
 

@@ -8,7 +8,7 @@ import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises
 import { delimiter, dirname, join, relative } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { createIsolatedToolBin, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
-import { createGuardTempDir, removeGuardTempDir } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { createGuardTempDir, removeGuardTempDir } from "../../testing/real-program-guard/guard-workspace.ts";
 import { writePrivateConfig } from "./installed-shims-test-fixture.ts";
 import { resolveAllInstallPaths, type InstallShimsParams, type ResolvedInstallPaths } from "./shim-installer-paths.ts";
 

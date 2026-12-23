@@ -12,7 +12,7 @@ import {
   spawnCommand,
   writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
-import { createGuardRepoPair, readGhCalls, writeRecordingGh } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { createGuardRepoPair, readGhCalls, writeRecordingGh } from "../../testing/real-program-guard/guard-workspace.ts";
 
 const ACCOUNT_DIR_KEYS = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const;
 const OLD_VERSION = "01d01d00-5eed5eed";
