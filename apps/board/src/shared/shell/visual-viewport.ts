@@ -73,14 +73,26 @@ function measureShellBoxHeight(shellEl: HTMLElement): number {
   );
 }
 
+/** 只带外壳的类名、不带行内高度的空元素：高度规则跟真外壳同一套，不占位置、看不见、读屏软件读不到。 */
+function createShellHeightProbe(shellEl: HTMLElement): HTMLElement {
+  const probe = shellEl.ownerDocument.createElement("div");
+  probe.className = shellEl.className;
+  probe.setAttribute("aria-hidden", "true");
+  probe.style.position = "fixed"; probe.style.top = "0"; probe.style.left = "0";
+  probe.style.visibility = "hidden"; probe.style.pointerEvents = "none";
+  return probe;
+}
+
+/**
+ * 量「没有行内高度时外壳多高」。不许为了量去动真外壳的样式：外壳一变高，对话区的 scrollTop 就被浏览器夹小，改回来也不恢复（#1194）。
+ * 量具放在 body 末尾、同一个同步任务里拿掉，外壳上的 MutationObserver 看不到它，别处按类名找外壳也碰不到它。
+ */
 function sampleUnstyledShellHeight(shellEl: HTMLElement): number {
-  const { style } = shellEl;
-  const prevMin = style.minHeight, prevHeight = style.height, prevMax = style.maxHeight;
-  if (prevMin === "" && prevHeight === "" && prevMax === "") return measureShellBoxHeight(shellEl);
-  style.minHeight = ""; style.height = ""; style.maxHeight = "";
-  try { return measureShellBoxHeight(shellEl); } finally {
-    style.minHeight = prevMin; style.height = prevHeight; style.maxHeight = prevMax;
-  }
+  const probe = createShellHeightProbe(shellEl);
+  try {
+    shellEl.ownerDocument.body.append(probe);
+    return measureShellBoxHeight(probe);
+  } finally { probe.remove(); }
 }
 
 function invalidateNaturalShellHeight(shellEl: HTMLElement): void {

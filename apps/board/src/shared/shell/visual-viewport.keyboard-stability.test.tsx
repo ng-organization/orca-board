@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   KEYBOARD_OPEN_CLASS,
   bindDetailVisualViewport,
+  syncDetailShellViewport,
   type VisualViewportLike,
 } from "./visual-viewport.ts";
 
@@ -249,5 +250,48 @@ describe("#672 visualViewport 独立窗口 100vh 与收起/双指放大退让", 
     expect(window.scrollY).toBe(0);
     expect(dom.shell.style.height).toBe("");
     expect(dom.shell.classList.contains(KEYBOARD_OPEN_CLASS)).toBe(false);
+  });
+});
+
+describe("#1194 重量没键盘时的高度，不碰真外壳", () => {
+  function openKeyboardThenStaleInnerHeight(): { readonly shell: HTMLDivElement; readonly textarea: HTMLTextAreaElement } {
+    const win = patchWindowViewport(844);
+    const dom = mountShellWithTextarea(844);
+    cleanups.push(bindDetailVisualViewport(dom.shell, window), dom.unmount, win.restore);
+    win.setInnerHeight(520);
+    win.vv.height = 520;
+    win.vv.hub.emit("resize");
+    expect(dom.shell.style.height).toBe("520px");
+    // iOS 停稳后 innerHeight 悄悄变回原值，不发事件：下一次 input 会重量
+    win.setInnerHeight(844);
+    return dom;
+  }
+
+  it("打字触发重量时，真外壳的行内样式和子节点一次都没变过，量具用完就拿掉", () => {
+    const { shell, textarea } = openKeyboardThenStaleInnerHeight();
+    const observer = new MutationObserver(() => undefined);
+    observer.observe(shell, { attributes: true, childList: true, subtree: true });
+    cleanups.push(() => { observer.disconnect(); });
+    const append = vi.spyOn(document.body, "append");
+    cleanups.push(() => { append.mockRestore(); });
+
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const probe = append.mock.calls[0]?.[0];
+    if (!(probe instanceof HTMLElement)) throw new Error("前提：这次 input 真的重量了一次");
+    expect(probe.classList.contains("board-shell--detail-open")).toBe(true);
+    expect([probe.style.height, probe.style.minHeight, probe.style.maxHeight]).toEqual(["", "", ""]);
+    expect([probe.getAttribute("aria-hidden"), probe.style.position, probe.style.visibility]).toEqual(["true", "fixed", "hidden"]);
+    expect(observer.takeRecords()).toEqual([]);
+    expect([...document.querySelectorAll(".board-shell")]).toEqual([shell]);
+    expect(shell.style.height).toBe("520px");
+  });
+
+  it("量的时候出错，量具也要拿掉", () => {
+    const { shell } = openKeyboardThenStaleInnerHeight();
+    const offsetHeight = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => { throw new Error("measure failed"); });
+    cleanups.push(() => { offsetHeight.mockRestore(); });
+    expect(() => syncDetailShellViewport(shell, window)).toThrow("measure failed");
+    expect([...document.querySelectorAll(".board-shell")]).toEqual([shell]);
   });
 });
