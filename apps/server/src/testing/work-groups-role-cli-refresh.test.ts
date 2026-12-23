@@ -14,6 +14,7 @@ import {
 } from "./work-groups-role-cli-refresh-test-fixture.ts";
 
 afterEach(async () => {
+  vi.useRealTimers();
   await stopServers();
   await runCleanups();
 });
@@ -47,6 +48,14 @@ async function team(): Promise<Team> {
 async function remoteTurns(h: RefreshHarness, state: "connected" | "unreachable"): Promise<void> {
   h.disk.setRemote(state);
   await h.core.setRemoteState(state);
+}
+
+/** 再过一分钟：后台按点醒来要做的都做一遍（要先开假时间）。 */
+async function aMinuteLater(server: RunningServer): Promise<void> {
+  for (let i = 0; i < 4; i += 1) {
+    await vi.advanceTimersByTimeAsync(15_000);
+    await recentErrors(server);
+  }
 }
 
 /** 目录里除 orca 以外的全部文件。 */
@@ -99,14 +108,20 @@ it("设备后来连上：不重启后台就接着换；只换一次、只报一�
   const { h, old, lead, there } = await team();
   await retire(h, old, [lead, there]);
   await remoteTurns(h, "unreachable");
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   const server = await bootOn(h);
   const wanted = await freshOrca(h, server, lead.groupId);
   await reportedFor(server, there);
   await remoteTurns(h, "unreachable");
+  await aMinuteLater(server);
   await remoteTurns(h, "connected");
+  await aMinuteLater(server);
   await expectSwapped(h, [there], wanted);
   const swapped = orcaOf(h, there);
-  for (const state of ["unreachable", "connected", "unreachable", "connected"] as const) await remoteTurns(h, state);
+  for (const state of ["unreachable", "connected", "unreachable", "connected"] as const) {
+    await remoteTurns(h, state);
+    await aMinuteLater(server);
+  }
   await startWorker(h, server, lead.groupId, "wk-later", REMOTE);
   expect(orcaOf(h, there), "同一份文件，没有再写").toEqual(swapped);
   const reports = (await recentErrors(server)).filter((item) => mentions(item.summary, there));
