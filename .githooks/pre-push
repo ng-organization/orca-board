@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
 # 推送前扫这次要推出去的每个提交。仓库是公开的，推送就是公开，这是最后一道。
 set -euo pipefail
-exec node "$(dirname "$0")/../tools/guard-shared.ts" scan-git --pre-push --config .gitleaks.toml --private -- "$@"
+node "$(dirname "$0")/../tools/guard-shared.ts" scan-git --pre-push --config .gitleaks.toml --private -- "$@"
+
+# 防泄露过了，顺带盘点本机脚本：满 7 天才真查，只提示。它怎么坏都不影响推送；30 秒封顶做在程序里。
+node "$(dirname "$0")/../tools/quality/audit-scripts.ts" --weekly </dev/null >&2 || true

@@ -204,7 +204,7 @@ function formatOutcomeViolation(
   }
 }
 
-async function verifyMarkersWithGitHub(
+export async function verifyMarkersWithGitHub(
   markers: readonly StopgapMarker[],
   source: StopgapCheckSource,
 ): Promise<readonly StopgapViolation[]> {
