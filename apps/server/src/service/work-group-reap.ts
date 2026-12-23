@@ -13,10 +13,13 @@ import type { BoardService } from "./board-service.ts";
 import { execRmRf, execStopIsolatedSession, isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { withRealPathCache, type GcRulesDeps } from "./work-group-gc-exec.ts";
-import { LIVE_VIEW_UNAVAILABLE, checkScratchBlocked, dropScratchWorktrees, reapMergedWorktree, type DropScratchWorktreesInput, type DropScratchWorktreesResult, type LiveView } from "./work-group-gc-rules.ts";
+import { LIVE_VIEW_UNAVAILABLE, checkScratchBlocked, dropScratchWorktrees, reapMergedWorktree, type DropScratchWorktreesInput, type DropScratchWorktreesResult, type LiveView, type ReapMergedWorktreeResult } from "./work-group-gc-rules.ts";
 import { isIssueInUse } from "./work-group-protected-paths.ts";
+import { reportKeptDirectory } from "./work-group-reap-notice.ts";
+import { describeScratchRefusal } from "./work-group-scratch-commits.ts";
 import { isIssueCompleted, refuseByGithubIssue, refuseScratchRemoval } from "./work-group-scratch-rules.ts";
 import { buildMachineLookupFromViews, buildStrictMachineLookupFromViews, resolveTerminalRef, sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+import { describeTreeRefusal, type TreeRefusal } from "./work-group-tree-checks.ts";
 
 export interface WorkGroupReapDeps {
   readonly herdrClient: HerdrClientPort;
@@ -105,6 +108,23 @@ export async function readLiveView(deps: WorkGroupReapDeps): Promise<LiveView> {
   };
 }
 
+/** 巡检每轮都看全部登记：单还在办，分支没合入是正常的，不去打扰负责人。 */
+const isStillWorking = (state: ReapState, wt: WorkGroupWorktreeRecord, refusal: TreeRefusal): boolean =>
+  state.issueNumber === null && !refusal.mergeProven && isIssueInUse(state.roster, wt.issueNumber) && !isIssueCompleted(state.roster, wt.issueNumber);
+
+async function reportWorktreeSkipped(state: ReapState, wt: WorkGroupWorktreeRecord, result: Extract<ReapMergedWorktreeResult, { readonly status: "skipped" }>): Promise<void> {
+  const { worktreePath, reason, detail, refusal } = result;
+  // 名单没取到就没判过，不进冷却，下一轮巡检再试。
+  if (reason !== LIVE_VIEW_UNAVAILABLE) state.gate?.recordSkip(wtKey(wt));
+  state.deps.logger.info("work_group_reap_worktree_skipped", {
+    groupId: state.roster.groupId, issueNumber: state.issueNumber, branch: wt.branch, worktreePath, reason, ...(detail !== undefined ? { detail } : {}),
+  });
+  if (refusal === undefined || isStillWorking(state, wt, refusal)) return;
+  await reportKeptDirectory(state.deps, state.roster.groupId, state.machineCtx, {
+    machineCode: wt.machineCode, path: worktreePath, branch: wt.branch, kind: refusal.kind, text: describeTreeRefusal(refusal, wt.branch),
+  });
+}
+
 async function reapIssueWorktrees(state: ReapState): Promise<void> {
   for (const wt of state.roster.worktrees) {
     if (!worktreeInScope(state, wt.issueNumber) || wt.repoPath === undefined || wt.worktreePath === undefined) continue;
@@ -120,31 +140,32 @@ async function reapIssueWorktrees(state: ReapState): Promise<void> {
       state.removed.worktrees.add(wtKey(wt));
       continue;
     }
-    // 名单没取到就没判过，不进冷却，下一轮巡检再试。
-    if (result.reason !== LIVE_VIEW_UNAVAILABLE) state.gate?.recordSkip(wtKey(wt));
-    state.deps.logger.info("work_group_reap_worktree_skipped", {
-      groupId: state.roster.groupId, issueNumber: state.issueNumber, branch: wt.branch, worktreePath: wt.worktreePath,
-      reason: result.reason, ...(result.detail !== undefined ? { detail: result.detail } : {}),
-    });
+    await reportWorktreeSkipped(state, wt, result);
   }
 }
 
 type ScratchGuard = Pick<DropScratchWorktreesInput, "machine" | "scratchDir" | "liveCheck" | "recheck">;
 
 /** 先让主仓库摘掉目录里嵌套的工作目录登记；返回 false 表示没摘成，目录不能删。 */
-async function dropNestedWorktrees(state: ReapState, git: GcRulesDeps, guard: ScratchGuard, repoPath: string): Promise<boolean> {
+async function dropNestedWorktrees(state: ReapState, git: GcRulesDeps, scratch: WorkGroupScratchDirRecord, guard: ScratchGuard, repoPath: string): Promise<boolean> {
   const dropped = await dropScratchWorktrees(git, { ...guard, repoPath });
-  if (dropped.blockedBy !== undefined) logScratchBlocked(state, guard.scratchDir, dropped.blockedBy);
+  if (dropped.blockedBy !== undefined) await reportScratchBlocked(state, scratch, dropped.blockedBy);
   else if (!dropped.ok) {
     state.deps.logger.warn("work_group_reap_scratch_worktree_drop_failed", { groupId: state.roster.groupId, issueNumber: state.issueNumber, path: guard.scratchDir, error: dropped.error });
   }
   return dropped.ok;
 }
 
-function logScratchBlocked(state: ReapState, path: string, blockedBy: NonNullable<DropScratchWorktreesResult["blockedBy"]>): void {
-  state.deps.logger.info("work_group_reap_scratch_skipped", {
-    groupId: state.roster.groupId, issueNumber: state.issueNumber, path, reason: blockedBy.state, ...("detail" in blockedBy ? { detail: blockedBy.detail } : {}),
-  });
+async function reportScratchBlocked(state: ReapState, scratch: WorkGroupScratchDirRecord, blockedBy: NonNullable<DropScratchWorktreesResult["blockedBy"]>): Promise<void> {
+  const fields = { groupId: state.roster.groupId, issueNumber: state.issueNumber, path: scratch.path };
+  if (blockedBy.state !== "commits") {
+    state.deps.logger.info("work_group_reap_scratch_skipped", { ...fields, reason: blockedBy.state, ...("detail" in blockedBy ? { detail: blockedBy.detail } : {}) });
+    return;
+  }
+  const { kind } = blockedBy.refusal;
+  const text = describeScratchRefusal(blockedBy.refusal);
+  state.deps.logger.info("work_group_reap_scratch_skipped", { ...fields, reason: kind, detail: text });
+  await reportKeptDirectory(state.deps, state.roster.groupId, state.machineCtx, { machineCode: scratch.machineCode, path: scratch.path, kind, text });
 }
 
 /** `recheck` 给了就在每次动手前再问一遍登记（巡检用）；返回 false 表示这次没收掉。 */
@@ -161,10 +182,10 @@ async function dropAndRemoveScratch(
   };
   // 没有嵌套登记要摘时，先查一遍把慢的真实路径解好，下面那一遍才快。
   if (scratch.repoPath === undefined) await checkScratchBlocked(git, guard);
-  else if (!(await dropNestedWorktrees(state, git, guard, scratch.repoPath))) return false;
+  else if (!(await dropNestedWorktrees(state, git, scratch, guard, scratch.repoPath))) return false;
   const blockedBy = await checkScratchBlocked(git, guard);
   if (blockedBy !== null) {
-    logScratchBlocked(state, scratch.path, blockedBy);
+    await reportScratchBlocked(state, scratch, blockedBy);
     return false;
   }
   if (!(await execRmRf(state.deps, machine, scratch.path)).ok) return false;

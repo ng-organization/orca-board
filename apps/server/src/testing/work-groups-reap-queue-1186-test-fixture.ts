@@ -293,6 +293,10 @@ export class CleanupWorld {
 
   private readGit(call: ExecCall, last: string): HerdrExecResult {
     const args = gitArgs(call.argv) ?? [];
+    // 目录现在的分支和提交：都停在登记的那条上，提交就是已合入 PR 的头提交。
+    const here = this.trees.get(this.key(call.machine, trimSlash(call.argv[2] ?? "")));
+    if (here !== undefined && args[0] === "symbolic-ref") return ok(`refs/heads/${here.branch}\n`);
+    if (here !== undefined && args[0] === "rev-parse" && last === "HEAD") return ok(`${HEAD_SHA}\n`);
     if (args[0] === "rev-parse") {
       return this.branches.has(this.key(call.machine, last.replace(/^refs\/heads\//u, ""))) ? ok(`${HEAD_SHA}\n`) : failed(128, "fatal: Needed a single revision");
     }
