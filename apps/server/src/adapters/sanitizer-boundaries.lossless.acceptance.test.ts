@@ -273,3 +273,34 @@ it.each(withContexts([
 ]))("补定 15：$side 里前后有边界的登记地址换成机器代号：$text", ({ passWith, text, washed }) => {
   expect(passWith(text, REGISTERED)).toBe(washed);
 });
+
+const AMY: SanitizerContext = { homeDir: "/home/amy", hostName: "secret-workstation" };
+const AnyJsonSchema = z.record(z.string(), z.string());
+
+/** 按里层 JSON 写进去、洗完再解析出来比，路径里的反斜杠在文字里就是双的。 */
+const PLAIN_BACKSLASH_PATHS = [
+  String.raw`App\Users\UserController`,
+  String.raw`src\Users\index.ts`,
+  String.raw`src\home\index.ts`,
+  String.raw`D:\work\Users\index.ts`,
+  String.raw`my-app\Users\index.ts`,
+] as const;
+
+it.each(withContexts(PLAIN_BACKSLASH_PATHS.map((path) => ({ path }))))(
+  "补定 16：$side 里嵌着的 JSON 有 $path，一字不变，仍解析得开",
+  ({ passWith, path }) => {
+    const text = JSON.stringify({ path, log: `第一行\n${path}\n改 ${path}:3` });
+    expect(passWith(text, AMY)).toBe(text);
+    expect(passWith(`改 ${path} 失败`, AMY)).toBe(`改 ${path} 失败`);
+  },
+);
+
+it.each(withContexts([
+  { path: String.raw`\home\amyx\a`, washed: String.raw`~\a` },
+  { path: String.raw`\home\amy\a`, washed: String.raw`~\a` },
+  { path: String.raw`\Users\bob\a`, washed: String.raw`~\a` },
+  { path: String.raw`C:\Users\bob`, washed: "~" },
+]))("补定 16：$side 里嵌着的 JSON 有真家目录 $path，开头和转义换行后面的都洗", ({ passWith, path, washed }) => {
+  const recordOf = (home: string): Record<string, string> => ({ cwd: home, log: `第一行\n${home}\r\n${home}\t${home}`, note: `读不到 ${home}` });
+  expect(parseJson(passWith(JSON.stringify(recordOf(path)), AMY), AnyJsonSchema)).toEqual(recordOf(washed));
+});
