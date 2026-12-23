@@ -1,5 +1,6 @@
 import { isPlainObject } from "../config/orchestration-merge.ts";
-import type { AppliedSettingChange, SettingPath } from "./orchestration-settings-types.ts";
+import { isSameValue } from "./orchestration-settings-tree.ts";
+import type { AppliedSettingChange, OrchestrationSetting, SettingPath } from "./orchestration-settings-types.ts";
 
 const HIDDEN = "[hidden]";
 /** Account references, wrapper commands and their arguments: everything but the alias may be private. */
@@ -15,7 +16,10 @@ interface IssueText {
 
 /** Hides emails, local paths and recognizable secrets in everything that goes to callers or into the change history. */
 export interface SettingsPrivacyFilter {
+  readonly text: (text: string) => string;
   readonly path: (path: SettingPath) => SettingPath;
+  /** Marks the setting when anything in it had to be hidden. */
+  readonly setting: (setting: OrchestrationSetting) => OrchestrationSetting;
   readonly change: (change: AppliedSettingChange) => AppliedSettingChange;
   /**
    * Only the first line of a message is kept: TOML syntax errors quote the file below it. An issue path is one text joined with
@@ -39,7 +43,13 @@ export async function loadPrivacyFilter(): Promise<SettingsPrivacyFilter> {
   };
   const hidePath = (path: SettingPath): SettingPath => path.map(hideText);
   return {
+    text: hideText,
     path: hidePath,
+    setting: (setting) => {
+      const { path, value, defaultValue } = setting;
+      const shown = { path: hidePath(path), value: hideValue(value), defaultValue: hideValue(defaultValue) };
+      return { ...setting, ...shown, ...(isSameValue(shown, { path, value, defaultValue }) ? {} : { hasHiddenContent: true }) };
+    },
     change: ({ path, from, to }) => {
       const show = (value: unknown): unknown => (path[0] === PRIVATE_SECTION && (value ?? null) !== null ? HIDDEN : hideValue(value));
       return { path: hidePath(path), from: show(from), to: show(to) };
