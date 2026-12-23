@@ -53,6 +53,23 @@ describe("#1107 check 对 PR 守卫输出 is_bug 的显式校验", () => {
   });
 });
 
+describe("#1410 check 对是不是草稿的显式校验", () => {
+  it("PR 下读不到是不是草稿（draft 缺失、为空、别的值）时，即使上游结果都符合正式 PR 的要求也判红，不当成正式", () => {
+    const required = Object.fromEntries(needsOf(ci.jobs[CHECK_ID]).map((n): [string, NeedResult] => [n, requiredResult("pr-normal", n)]));
+    const redWhenDraftIs = (draft: string): boolean => {
+      const jobs = Object.entries(ci.jobs).map(([jobId, job]) => {
+        const steps = job.steps.map((step) => (step.env !== undefined && "IS_DRAFT" in step.env ? { ...step, env: { ...step.env, IS_DRAFT: draft } } : step));
+        return [jobId, jobId === CHECK_ID ? { ...job, steps } : job] as const;
+      });
+      const gate = runGate({ ...ci, jobs: Object.fromEntries(jobs) }, "pr-normal", required);
+      return gate.ran && gate.red;
+    };
+    const unreadable = ["${{ github.event.pull_request.no_such_field }}", "", "TRUE", "0"];
+    expect(unreadable.filter((draft) => !redWhenDraftIs(draft))).toEqual([]);
+    expect(redWhenDraftIs("false")).toBe(false);
+  });
+});
+
 describe("#1107 运行被取消时不再起测试 job", () => {
   it("test-unit / test-integration / test-e2e 在四种触发下，运行被取消（cancelled()）时 job 级 if 判假；未取消且 PR 守卫结果符合时，照表该跑的判真、该跳过的判假", () => {
     const problems: string[] = [];
