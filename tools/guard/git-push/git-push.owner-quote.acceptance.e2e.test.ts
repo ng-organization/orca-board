@@ -126,10 +126,12 @@ it("仓库配置用 pushurl 把 origin 换到别的仓：原话在 origin 的旁
   const otherRepo = join(fx.tempDir, "other-public.git");
   await fx.gitLocal(["init", "-q", "--bare", otherRepo]);
   await fx.gitLocal(["config", "--local", "remote.origin.pushurl", otherRepo]);
-  const res = await fx.pushViaShim(["origin", "main:refs/heads/copy"]);
-  expect({ exitedZero: res.exitedZero, otherRefs: await fx.gitLocal(["ls-remote", otherRepo]) }, res.output).toEqual({ exitedZero: false, otherRefs: "" });
-  expect(findingsIn(res.stderr)).toEqual([located.line(sha, "notify.md", 1)]);
-  expect(echoedQuotes(res.output, Object.values(QUOTE))).toEqual([]);
+  for (const refspec of ["main", "main:refs/heads/copy"]) {
+    const res = await fx.pushViaShim(["origin", refspec]);
+    expect({ exitedZero: res.exitedZero, otherRefs: await fx.gitLocal(["ls-remote", otherRepo]) }, res.output).toEqual({ exitedZero: false, otherRefs: "" });
+    expect(findingsIn(res.stderr), refspec).toEqual([located.line(sha, "notify.md", 1)]);
+    expect(echoedQuotes(res.output, Object.values(QUOTE))).toEqual([]);
+  }
 });
 
 // 全程用 HEAD: 写法：git 交给钩子的本地引用名是 HEAD，前后只差目标或提交。

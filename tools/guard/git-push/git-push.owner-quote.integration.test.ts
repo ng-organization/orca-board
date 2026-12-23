@@ -166,6 +166,14 @@ it.each([
   { what: "目标分支名", refspecs: TO_B, change: () => Promise.resolve({}) },
   { what: "一起推的引用", refspecs: [...TO_A, ...TO_B], change: () => Promise.resolve({}) },
   {
+    what: "提交",
+    refspecs: TO_A,
+    change: async () => {
+      await fx.gitSigned(["commit", "--amend", "-q", "-m", "通知开关（改了说明）"]);
+      return {};
+    },
+  },
+  {
     what: "目标分支在远端的旧提交",
     refspecs: TO_A,
     change: async () => {
