@@ -108,9 +108,12 @@ function unsolvedIssues(original: string, before: TomlTable, broken: Issues, aft
   return [...broken.filter((old) => after.some((issue) => issue.path === old.path)), ...revealed];
 }
 
-async function listAppliedChanges(options: EditOrchestrationSettingsOptions, before: TomlTable, after: TomlTable): Promise<readonly AppliedSettingChange[]> {
+/** `written` is the file as it was, `before` the same with the spelling of the edited fields evened out. */
+async function listAppliedChanges(
+  options: EditOrchestrationSettingsOptions, written: TomlTable, before: TomlTable, after: TomlTable,
+): Promise<readonly AppliedSettingChange[]> {
   const hidePrivate = await loadPrivacyFilter();
-  const [treeBefore, treeAfter] = [await loadTree(options, before), await loadTree(options, after)];
+  const [treeBefore, treeAfter] = [await loadTree(options, written), await loadTree(options, after)];
   const applied = new Map<string, AppliedSettingChange>();
   for (const { path } of options.changes) {
     const [writtenBefore, writtenAfter] = [valueAt(before, path), valueAt(after, path)];
@@ -153,5 +156,5 @@ export async function planSettingsEdit(
     const unsolved = current.ok ? [] : unsolvedIssues(original ?? "", written, current.issues, next.issues, options.changes);
     return unsolved.length > 0 ? overrideFileInvalid(unsolved) : invalidSettings(next.issues, options.changes);
   }
-  return { ok: true, version: next.config.version, text, changes: await listAppliedChanges(options, before, after) };
+  return { ok: true, version: next.config.version, text, changes: await listAppliedChanges(options, written, before, after) };
 }

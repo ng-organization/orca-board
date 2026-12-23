@@ -38,9 +38,11 @@ function effectiveOrigin(fieldOrigins: LoadedSettings["origins"]["fieldOrigins"]
   const usual = fieldOrigins.get(fieldOriginKey(...path));
   if (camel === undefined || usual === undefined) return usual ?? camel;
   const keys = [...fieldOrigins.keys()];
-  const positionOf = (field: SettingPath): number => keys.indexOf(fieldOriginKey(section, camel.inheritedFrom ?? id, ...field));
-  const isAddedAfter = positionOf(rest) < 0 || positionOf(rest) > positionOf(camelRest);
-  return isAddedAfter ? usual : camel;
+  // Compared in the role that wrote the camelCase key: what that role inherited came before it, what it lacks was added below it.
+  const [usualKey, camelKey] = [rest, camelRest].map((field) => fieldOriginKey(section, camel.inheritedFrom ?? id, ...field));
+  const usualThere = fieldOrigins.get(usualKey ?? "");
+  if (usualThere === undefined) return usual;
+  return usualThere.inheritedFrom === undefined && keys.indexOf(usualKey ?? "") > keys.indexOf(camelKey ?? "") ? usual : camel;
 }
 
 function originOf({ fieldOrigins, envOverrides }: LoadedSettings["origins"], path: SettingPath): OrchestrationSettingOrigin {
