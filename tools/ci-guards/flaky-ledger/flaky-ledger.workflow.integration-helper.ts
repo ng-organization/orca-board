@@ -45,11 +45,12 @@ export interface LoadedFlakyLedgerWorkflow {
   readonly wf: FlakyLedgerWorkflow;
 }
 
-export function loadFlakyLedgerWorkflow(): LoadedFlakyLedgerWorkflow {
-  const content = readFileSync(resolve(REPO_ROOT, WORKFLOW_REL_PATH), "utf8");
+/** 不给路径就是流水账自己那份；别的「主干上跑、只写一处」的工作流也用这套来验。 */
+export function loadFlakyLedgerWorkflow(relPath: string = WORKFLOW_REL_PATH): LoadedFlakyLedgerWorkflow {
+  const content = readFileSync(resolve(REPO_ROOT, relPath), "utf8");
   const doc = parseDocument(content);
   if (doc.errors.length > 0) {
-    throw new Error(`${WORKFLOW_REL_PATH} YAML 语法错误：${doc.errors.map((e) => e.message).join("; ")}`);
+    throw new Error(`${relPath} YAML 语法错误：${doc.errors.map((e) => e.message).join("; ")}`);
   }
   return { content, wf: WorkflowSchema.parse(doc.toJS()) };
 }
