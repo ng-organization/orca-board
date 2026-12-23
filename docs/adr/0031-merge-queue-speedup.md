@@ -50,22 +50,23 @@
 ### 1. `ci.yml`（本单代码改动）
 
 - `pr-guard` 加 job 级 `if: github.event_name == 'pull_request'`；`bug-regression` 加 job 级 `if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'`。
-- `test-unit`、`test-integration`、`test-e2e` 保留 `needs: [pr-guard]`，加 job 级 `if: always() && !cancelled() && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')`：PR 下仍必须等 `pr-guard` 成功（失败、取消、跳过都不放行）；`merge_group` 与 `push(main)` 下 `pr-guard` 被跳过，测试任务与 `static` 同时从 +0 分钟启动。`always()` 只是为了让任务在上游被跳过时仍能运行，会连「运行已被取消」也放过，所以必须再加 `!cancelled()`：运行被人工或后续的僵尸清理取消后，不再起新的 8 个测试任务（6 个 `e2e` 分片加 `unit`、`integration`）。`check` 的 `if: always()` 不变，取消时它照跑并判红。
+- `test-unit`、`test-integration`、`test-e2e` 保留 `needs: [pr-guard]`，加 job 级 `if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')`（其中 `github.event_name != 'push'` 是 #1344 加的，`static` 也加了 `if: github.event_name != 'push'`）：PR 下仍必须等 `pr-guard` 成功（失败、取消、跳过都不放行）；`merge_group` 下 `pr-guard` 被跳过，测试任务与 `static` 同时从 +0 分钟启动；`push(main)` 下这三个任务和 `static` 都跳过，只跑 `warm-cache`（#1344 改，见「合进主干只留缓存」）。`always()` 只是为了让任务在上游被跳过时仍能运行，会连「运行已被取消」也放过，所以必须再加 `!cancelled()`：运行被人工或后续的僵尸清理取消后，不再起新的 8 个测试任务（6 个 `e2e` 分片加 `unit`、`integration`）。`check` 的 `if: always()` 不变，取消时它照跑并判红。
 - `check` 保持 `if: always()`、`needs` 直接列出其余全部任务，判定改成按事件严格 fail-closed：
 
-  | 任务 | `pull_request` | `pull_request` 且 `is_bug` 为 `true` | `merge_group` / `push` |
-  | :- | :- | :- | :- |
-  | `static`、`test-unit`、`test-integration`、`test-e2e` | 必须 `success` | 必须 `success` | 必须 `success` |
-  | `pr-guard` | 必须 `success` | 必须 `success` | 必须 `skipped` |
-  | `bug-regression` | 必须 `skipped` | 必须 `success` | 必须 `skipped` |
+  | 任务 | `pull_request` | `pull_request` 且 `is_bug` 为 `true` | `merge_group` | `push(main)`（#1344 改） |
+  | :- | :- | :- | :- | :- |
+  | `static`、`test-unit`、`test-integration`、`test-e2e` | 必须 `success` | 必须 `success` | 必须 `success` | 必须 `skipped` |
+  | `pr-guard` | 必须 `success` | 必须 `success` | 必须 `skipped` | 必须 `skipped` |
+  | `bug-regression` | 必须 `skipped` | 必须 `success` | 必须 `skipped` | 必须 `skipped` |
+  | `warm-cache`（#1344 加） | 必须 `skipped` | 必须 `skipped` | 必须 `skipped` | 必须 `success` |
 
   凡不等于上表要求的结果（含该跳过却成功、该成功却被跳过）一律判红；`needs` 里出现表外任务也判红。`pull_request` 下还要求 `pr-guard` 输出的 `is_bug` 必须恰好是 `true` 或 `false`，缺失、为空或别的值一律判红，堵住输出异常时 bug PR 被当成非 bug PR 而绕过 `bug-regression` 的缝隙。
-- 顶层 `concurrency`：同一 PR 的 `pull_request` 按 PR 号分组、`cancel-in-progress` 为 `true`（新推送取消旧运行）；`merge_group` 与 `push` 的 `cancel-in-progress` 为 `false`，组名带事件名、`ref` 和提交号，按各自 ref 隔离。组名里带提交号是有意的：`cancel-in-progress: false` 时同组只允许 1 个运行加 1 个排队，新的排队运行会替换旧的排队运行（[官方文档](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs)），连推两次 `main` 会让前一次的主干验证悄悄消失；每个提交单独成组就不会被替换。
+- 顶层 `concurrency`：同一 PR 的 `pull_request` 按 PR 号分组、`cancel-in-progress` 为 `true`（新推送取消旧运行）；`merge_group` 与 `push` 的 `cancel-in-progress` 为 `false`，组名带事件名、`ref` 和提交号，按各自 ref 隔离。组名里带提交号是有意的：`cancel-in-progress: false` 时同组只允许 1 个运行加 1 个排队，新的排队运行会替换旧的排队运行（[官方文档](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs)），连推两次 `main` 会让前一次的主干验证悄悄消失；每个提交单独成组就不会被替换。主干那一遍后来改为只存缓存，分组规则不变（#1344 改）。
 - 所有第三方 action 仍钉 40 位提交号；超时上限不变（`check` ≤ 5 分钟，其余 ≤ 15 分钟）。
 
 ### 2. 守卫测试与模拟器同步（不放松）
 
-`workflows.ci-parallel.acceptance.e2e.test.ts` 的 `check` 判红测试改成按触发给出「要求的结果」，对每个上游任务的每个**不等于要求**的结果都必须判红（比原来「非 success 判红」更严）；`ci-workflow-jobs.e2e-helper.ts` 里模拟 `check` 时只在 `pr-guard` 结果为 `success` 时才带上 PR 守卫的模拟输出，模拟整份工作流时按上游是否真被激活传递 `skipped` 或 `success`；另补两条测试：运行被取消时三个测试任务的 job 级 `if` 为假、`is_bug` 异常时 `check` 判红；`workflows.merge-queue.acceptance.integration.test.ts` 只允许 `pr-guard` / `bug-regression` 这两个本身不带任何必过脚本的任务在 `merge_group` 下被 job 级 `if` 跳过，必过脚本是否仍被别的任务照跑由原有的逐脚本覆盖检查兜底。预写验收测试 `workflows.merge-queue-speedup.e2e.test.ts` 不改。
+`workflows.ci-parallel.acceptance.e2e.test.ts` 的 `check` 判红测试改成按触发给出「要求的结果」，对每个上游任务的每个**不等于要求**的结果都必须判红（比原来「非 success 判红」更严）；`ci-workflow-jobs.e2e-helper.ts` 里模拟 `check` 时只在 `pr-guard` 结果为 `success` 时才带上 PR 守卫的模拟输出，模拟整份工作流时按上游是否真被激活传递 `skipped` 或 `success`；另补两条测试：运行被取消时三个测试任务的 job 级 `if` 为假、`is_bug` 异常时 `check` 判红；`workflows.merge-queue.acceptance.integration.test.ts` 只允许 `pr-guard` / `bug-regression` 这两个本身不带任何必过脚本的任务在 `merge_group` 下被 job 级 `if` 跳过，必过脚本是否仍被别的任务照跑由原有的逐脚本覆盖检查兜底。预写验收测试 `workflows.merge-queue-speedup.e2e.test.ts` 不改。#1344 起，`push(main)` 下要求的结果改成只有 `warm-cache` 必须 `success`、其余必须 `skipped`，由 `workflows.main-warm-cache.e2e.test.ts` 和上面几份测试一起核；`merge_group` 下允许被 job 级 `if` 跳过的任务多了一个 `warm-cache`，它同样不得带任何必过脚本。
 
 ### 3. 配套（拆为别的小单，不在本单）
 
@@ -76,7 +77,7 @@
 
 ## 改动前后对照：检查与测试一条不少
 
-改动前基线取绿运行 `#50754817231`；改动后由 `workflows.merge-queue-speedup.e2e.test.ts` 与 `workflows.ci-parallel.acceptance.e2e.test.ts` 在 `push-main`、`pr-normal`、`pr-check-adjustment`、`merge-group` 四种触发下逐项核对。
+改动前基线取绿运行 `#50754817231`；改动后由 `workflows.merge-queue-speedup.e2e.test.ts` 与 `workflows.ci-parallel.acceptance.e2e.test.ts` 在 `push-main`、`pr-normal`、`pr-check-adjustment`、`merge-group` 四种触发下逐项核对。#1344 起，下表说的是 PR 和合并队列：`push(main)` 不再重跑，它测的是合并队列里刚全绿的同一个提交。
 
 | 项目 | 改动前 | 改动后 |
 | :- | :- | :- |
@@ -91,7 +92,33 @@
 | PR 防改松与 bug 回归（`sync-base-config`、`pnpm install --frozen-lockfile --force`、`check-bug-regression.ts`） | 照跑 | 照跑；`merge_group` / `push` 上本来就不跑 |
 | `check:decisions` / `check:glossary` 比较基准 | 不变 | 不变 |
 
-没有任何一条测试被挪到「只在别处跑」「抽样跑」或「跳过」，也没有带放松参数。
+没有任何一条测试被挪到「只在别处跑」「抽样跑」或「跳过」，也没有带放松参数。#1344 起 `push(main)` 那一遍重复的不再跑，PR 和合并队列要跑的仍一条不少，这句话对它们照旧成立。
+
+## 合进主干只留缓存（#1344）
+
+照决定第 135 条。合进主干那一遍不再跑静态检查和三类测试，只跑 `warm-cache`：装依赖、装浏览器，把两份缓存存在主干上。
+
+**为什么能停。** 它测的是合并队列里刚全绿的同一个提交。从 2026-12-19 06:15 到 2026-12-23 07:16（UTC），主干跑完的 166 遍，提交全都在合并队列里绿过；其中红了 22 遍，那些提交在队列里也都绿过，没有一遍可能是新问题。检查机不够用，这一遍白占着。
+
+**谁在用主干那一遍的结果。** 逐个核过，没有人靠它放行：
+
+| 谁 | 用的是什么 | 结论 |
+| :- | :- | :- |
+| 发版（`release.yml`） | 核标签指的提交在不在主干上，加固定公钥和发版序号 | 不看检查结果 |
+| 清理过期运行（`merge-queue-cancel-stale.yml`） | 只处理 `merge_group` 的运行 | 不受影响 |
+| 偶发台账（`merge-queue-flaky-ledger.yml`） | 只认 `merge_group` 且失败的运行 | 不受影响 |
+| 改标签重跑（`sync-issue-label-ci.yml`） | 只重跑 PR 触发的运行 | 不受影响 |
+| 合并队列和必过检查 | 看 PR 和队列分支上的 `check`、`gitleaks`、`guard` | 不看主干 |
+| 看板的 CI 页 | 列正在跑、在排队的和最近 10 次运行 | 只显示，不拿来放行 |
+| 看板的合入判断 | 看 PR 头那个提交的检查 | 不受影响 |
+| 装和升级 | 认盖过章的发版和校验和 | 不看检查结果 |
+| 仓库外的开发用偶发记账程序 | 把「红在主干上」当作偶发的一个来源 | 少一个来源，不断：「同一提交又红又绿」和队列台账照记 |
+
+**缓存为什么要留。** GitHub 只让一个分支取自己、基准分支和默认分支的缓存。主干不存，每个新 PR、每个队列分支都要重新下载。所以 `warm-cache` 的机器、pnpm 缓存参数、浏览器缓存的位置和键跟 `test-e2e` 一字不差，由测试核。
+
+**前提。** 主干只能经合并队列进，Ruleset 里没有绕过者。以后要是加了绕过者，直接推上主干的提交就没有任何测试兜底，得先把这一件退回。
+
+**怎么退回。** `git revert` #1344 的实现和它的验收测试，走正常 PR 与合并队列合入；退回后合进主干恢复跑静态检查和三类测试，`warm-cache` 去掉，缓存由原来的任务存。退回这一件不依赖别的；反过来，要退回 #1107 的工作流改动，得先退这一件。
 
 ## 考虑过的做法
 
