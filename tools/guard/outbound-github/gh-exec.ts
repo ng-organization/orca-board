@@ -22,6 +22,10 @@ import { resolveLocalGitTargetContext } from "./gh-git-fill.ts";
 export interface OutboundTextPart {
   readonly label: string;
   readonly text: string;
+  /** 名字类的文字，按路径多查一份拆开 `/`、`.`、`_` 的副本。 */
+  readonly isPath?: boolean;
+  /** 内容来自哪个文件。路径本身查过没问题才写进提示。 */
+  readonly displayPath?: string;
 }
 
 function assembleOutboundScanPayload(parts: readonly OutboundTextPart[]): {
@@ -35,7 +39,7 @@ function assembleOutboundScanPayload(parts: readonly OutboundTextPart[]): {
       ? part.text.slice(0, -1).split("\n")
       : part.text.split("\n");
     for (const [idx, text] of rawLines.entries()) {
-      lines.push({ location: `${part.label} 第 ${String(idx + 1)} 行`, text });
+      lines.push({ location: `${part.label} 第 ${String(idx + 1)} 行`, text, ...(part.isPath === true ? { isPath: true } : {}) });
     }
   }
   return buildScanPayload(lines, {
@@ -112,9 +116,7 @@ export interface OutboundLeakAndQuoteParams {
   }) => OwnerQuoteGuardOutcome | Promise<OwnerQuoteGuardOutcome>;
 }
 
-export async function runOutboundLeakAndQuoteChecks(
-  params: OutboundLeakAndQuoteParams,
-): Promise<string | null> {
+async function scanOutboundParts(params: OutboundLeakAndQuoteParams): Promise<string | null> {
   const payload = assembleOutboundScanPayload(params.parts);
   // 先完成 gitleaks 扫描，再执行同步的原话库检查，避免原话库冷建或等锁阻塞事件循环把 gitleaks 误报成超时。
   const [defaultOutcome, privateOutcome] = await Promise.all([
@@ -164,6 +166,25 @@ export async function runOutboundLeakAndQuoteChecks(
     (msg): msg is string => msg !== null && msg.length > 0,
   );
   return denyReasons.length > 0 ? denyReasons.join("\n\n") : null;
+}
+
+/** 提示里提到的文件，路径本身也过一遍同样的检查，全都没问题才列出来。 */
+async function describeMentionedFiles(params: OutboundLeakAndQuoteParams, denyReason: string): Promise<string> {
+  const pathByLabel = new Map<string, string>();
+  for (const part of params.parts) {
+    if (part.displayPath !== undefined && denyReason.includes(part.label)) pathByLabel.set(part.label, part.displayPath);
+  }
+  if (pathByLabel.size === 0) return "";
+  const pathParts = [...pathByLabel].map(([label, text]) => ({ label, text, isPath: true }));
+  if ((await scanOutboundParts({ ...params, parts: pathParts })) !== null) return "";
+  return ["", ...[...pathByLabel].map(([label, path]) => `${label}：${path}`)].join("\n");
+}
+
+export async function runOutboundLeakAndQuoteChecks(
+  params: OutboundLeakAndQuoteParams,
+): Promise<string | null> {
+  const denyReason = await scanOutboundParts(params);
+  return denyReason === null ? null : `${denyReason}${await describeMentionedFiles(params, denyReason)}`;
 }
 
 export function createPinnedGitleaksStdinRunner(

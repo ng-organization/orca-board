@@ -16,13 +16,18 @@ interface InlineTextItem {
 interface FileRefItem {
   readonly label: string;
   readonly pathText: string;
+  readonly longerPathTexts?: readonly string[];
+  readonly expandsGlob?: true;
 }
+
+type SentNameItem = NonNullable<Extract<GhCommandDecision, { readonly kind: "outbound" }>["sentNames"]>[number];
 
 export interface OutboundCommandPlan {
   readonly isOutbound: boolean;
   readonly summary: string;
   readonly inlineTexts: readonly InlineTextItem[];
   readonly fileRefs: readonly FileRefItem[];
+  readonly sentNames?: readonly SentNameItem[];
   readonly readsStdin: boolean;
   readonly fillsFromGit?: boolean;
   readonly baseBranch?: string;
@@ -50,6 +55,16 @@ function mapFileRefLabel(item: GhFileRefItem): string {
   return item.label;
 }
 
+/**
+ * 认不出的参数、子命令原样打印会把写在里面的内容带出来：去掉 `=` 后面的值，
+ * 剩下的不像参数名或命令名（只有字母和连字符）就不显示。
+ */
+function describeUnrecognized(detail: string): string {
+  const name = detail.startsWith("-") ? detail.replace(/=.*$/su, "") : detail;
+  const looksLikeName = /^(?:-{1,2}[A-Za-z][A-Za-z-]*|[A-Za-z][A-Za-z-]*(?: [A-Za-z][A-Za-z-]*)?)$/u.test(name);
+  return looksLikeName ? name : "写法不像参数名或命令名，不显示";
+}
+
 function formatGhDenyReason(decision: Extract<GhCommandDecision, { readonly kind: "deny" }>): string {
   const prefix = decision.summary !== undefined ? `已拦下 ${decision.summary}` : "已拦下 gh 命令";
   switch (decision.code) {
@@ -60,11 +75,11 @@ function formatGhDenyReason(decision: Extract<GhCommandDecision, { readonly kind
     case "invalid_target_repo":
       return `${prefix}：目标仓库或绑定仓库配置格式非法（${decision.detail}），已拒绝。`;
     case "unrecognized_global_flag":
-      return `${prefix}：未识别的前置全局参数（${decision.detail}），不能确认命令类型，拒绝直接放行。`;
+      return `${prefix}：未识别的前置全局参数（${describeUnrecognized(decision.detail)}），不能确认命令类型，拒绝直接放行。`;
     case "unrecognized_flag":
-      return `${prefix}：未识别的子命令参数（${decision.detail}），不能确认是否夹带外发内容或跨仓目标，拒绝直接放行。`;
+      return `${prefix}：未识别的子命令参数（${describeUnrecognized(decision.detail)}），不能确认是否夹带外发内容或跨仓目标，拒绝直接放行。`;
     case "unrecognized_subcommand":
-      return `${prefix}：未识别的 gh 子命令（${decision.detail}，可能为自定义别名或扩展），不能确认是否往外写，拒绝直接放行。`;
+      return `${prefix}：未识别的 gh 子命令（${describeUnrecognized(decision.detail)}，可能为自定义别名或扩展），不能确认是否往外写，拒绝直接放行。`;
     case "action_not_allowed":
       return `${prefix}：不在允许清单内的 gh 操作（${decision.detail}），已拒绝。`;
   }
@@ -114,7 +129,10 @@ export function analyzeGhArgs(
     fileRefs: decision.fileRefs.map((item) => ({
       label: mapFileRefLabel(item),
       pathText: item.pathText,
+      ...(item.longerPathTexts !== undefined ? { longerPathTexts: item.longerPathTexts } : {}),
+      ...(item.expandsGlob === true ? { expandsGlob: true } : {}),
     })),
+    ...(decision.sentNames !== undefined ? { sentNames: decision.sentNames } : {}),
     readsStdin: decision.readsStdin,
     ...(decision.fillsFromGit === true ? { fillsFromGit: true } : {}),
     ...(decision.baseBranch !== undefined ? { baseBranch: decision.baseBranch } : {}),

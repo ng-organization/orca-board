@@ -23,6 +23,7 @@ import {
   type GhReadRestScanResult,
 } from "../rules/read-scan.ts";
 import { STANDARD_GH_RULES } from "../rules/rules.ts";
+import { sentNamesPart } from "./sent-names.ts";
 import { scanStandardGhRule } from "./standard.ts";
 
 export type { AnalyzeGhOptions, GhCommandDecision, GhDenyCode, GhOutboundPlan };
@@ -66,6 +67,7 @@ function evaluateStandardRule(params: {
     summary,
     inlineTexts: scanned.inlineTexts,
     fileRefs: scanned.fileRefs,
+    ...sentNamesPart(scanned.sentNames ?? []),
     readsStdin: scanned.readsStdin,
     ...(scanned.fillsFromGit ? { fillsFromGit: true } : {}),
     ...(scanned.baseBranch !== undefined ? { baseBranch: scanned.baseBranch } : {}),

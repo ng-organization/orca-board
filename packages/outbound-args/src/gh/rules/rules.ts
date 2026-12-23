@@ -20,6 +20,16 @@ export interface GhFileRefItem {
   readonly kind: GhPayloadLabelKind;
   readonly label: string;
   readonly pathText: string;
+  /** 只有 `--attach` 有：这些更长的路径若在磁盘上存在，gh 发的是它而不是 pathText。 */
+  readonly longerPathTexts?: readonly string[];
+  /** 路径里有通配符，gh 会自己展开，发的不一定是 pathText 这个文件。 */
+  readonly expandsGlob?: true;
+}
+
+/** gh 会发出去的名字：标签名，或者文件路径的最后一段。 */
+export interface GhSentNameItem {
+  readonly kind: "tag_name" | "file_name";
+  readonly text: string;
 }
 
 export interface FlagSpec {
@@ -36,6 +46,9 @@ export interface SubcommandRule {
   readonly supportsAttach?: boolean;
   readonly supportsRecover?: boolean;
   readonly positionalFilesAfterFirst?: boolean;
+  /** 第一个位置参数是标签名。 */
+  readonly firstPositionalIsTag?: boolean;
+  readonly tagLong?: readonly string[];
   readonly positionalUrlRepoMode?: PositionalUrlRepoMode;
   readonly otherValueLong?: readonly string[];
   readonly otherValueShort?: readonly string[];
@@ -149,7 +162,9 @@ const RELEASE_RULE: SubcommandRule = {
   ],
   fileFlag: { label: "--notes-file", long: ["--notes-file"], short: ["F"] },
   positionalFilesAfterFirst: true,
-  otherValueLong: ["--repo", "--target", "--discussion-category", "--notes-start-tag", "--tag"],
+  firstPositionalIsTag: true,
+  tagLong: ["--tag"],
+  otherValueLong: ["--repo", "--target", "--discussion-category", "--notes-start-tag"],
   otherValueShort: ["R"],
   boolLong: [
     "--draft", "--fail-on-no-commits", "--generate-notes", "--latest",
@@ -223,6 +238,7 @@ export const STANDARD_GH_RULES: Readonly<Record<string, SubcommandRule>> = {
     requireFlagMatch: false,
     textFlags: [],
     positionalFilesAfterFirst: true,
+    firstPositionalIsTag: true,
     otherValueLong: ["--repo"],
     otherValueShort: ["R"],
     boolLong: ["--clobber"],

@@ -5,13 +5,14 @@ import {
   matchValueFlag,
   scanArgsWithDoubleDash,
 } from "../rules/flags.ts";
-import type { GhFileRefItem, GhInlineTextItem } from "../rules/rules.ts";
+import type { GhFileRefItem, GhInlineTextItem, GhSentNameItem } from "../rules/rules.ts";
 
 export interface RawGhOutboundExtract {
   readonly isOutbound: boolean;
   readonly summary: string;
   readonly inlineTexts: readonly GhInlineTextItem[];
   readonly fileRefs: readonly GhFileRefItem[];
+  readonly sentNames?: readonly GhSentNameItem[];
   readonly readsStdin: boolean;
   readonly rawRepos: readonly string[];
   readonly endpoints?: readonly string[];

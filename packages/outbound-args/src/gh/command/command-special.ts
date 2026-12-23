@@ -8,7 +8,8 @@ import { inspectGhApiArgs } from "./api.ts";
 import { hasNonEmptyGhRepoEnv, resolveUsesCwdRepoPart } from "../repo/cwd-remote.ts";
 import { inspectGhGistArgs } from "./gist.ts";
 import { isApiEndpointRepoPlaceholder, type ParsedGhRepoRef } from "../repo/repo-ref.ts";
-import type { GhFileRefItem, GhInlineTextItem } from "../rules/rules.ts";
+import type { GhFileRefItem, GhInlineTextItem, GhSentNameItem } from "../rules/rules.ts";
+import { sentNamesPart } from "./sent-names.ts";
 
 export type GhDenyCode =
   | "unrecognized_global_flag"
@@ -26,6 +27,7 @@ export interface GhOutboundPlan {
   readonly summary: string;
   readonly inlineTexts: readonly GhInlineTextItem[];
   readonly fileRefs: readonly GhFileRefItem[];
+  readonly sentNames?: readonly GhSentNameItem[];
   readonly readsStdin: boolean;
   readonly fillsFromGit?: boolean;
   readonly baseBranch?: string;
@@ -201,6 +203,7 @@ export function evaluateGistCommand(
     summary: extracted.summary,
     inlineTexts: extracted.inlineTexts,
     fileRefs: extracted.fileRefs,
+    ...sentNamesPart(extracted.sentNames ?? []),
     readsStdin: extracted.readsStdin,
   };
 }

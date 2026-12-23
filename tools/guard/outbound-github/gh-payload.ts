@@ -1,5 +1,5 @@
 import { isAbsolute, resolve } from "node:path";
-import { decodeOutboundTextCandidates } from "@orca-board/leak-scan";
+import { decodeOutboundTextCandidates, getErrorCode } from "@orca-board/leak-scan";
 import { formatPathForDisplay } from "../git-push/shim-config.ts";
 import { formatUnknownError } from "../../guard-shared.ts";
 import type { OutboundCommandPlan } from "./gh-args.ts";
@@ -14,10 +14,74 @@ export interface OutboundPayloadDeps {
   readonly readGitFillMessages?: (baseBranch?: string, headBranch?: string) => Promise<string>;
 }
 
-function pushDecodedCandidates(parts: OutboundTextPart[], label: string, bytes: Uint8Array): void {
+type FileRef = OutboundCommandPlan["fileRefs"][number];
+
+function pushDecodedCandidates(parts: OutboundTextPart[], part: Omit<OutboundTextPart, "text">, bytes: Uint8Array): void {
   for (const candidate of decodeOutboundTextCandidates(bytes)) {
-    parts.push({ label, text: candidate });
+    parts.push({ ...part, text: candidate });
   }
+}
+
+function resolveRefPath(pathText: string, deps: OutboundPayloadDeps): string {
+  return isAbsolute(pathText) ? pathText : resolve(deps.cwd, pathText);
+}
+
+const MISSING_FILE_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "ENAMETOOLONG"]);
+
+/** 只有确定不存在才算不存在；读不了、说不清的都当存在。 */
+async function mayExist(pathText: string, deps: OutboundPayloadDeps): Promise<boolean> {
+  try {
+    await deps.readFileBytes(resolveRefPath(pathText, deps));
+    return true;
+  } catch (err: unknown) {
+    return !MISSING_FILE_CODES.has(getErrorCode(err) ?? "");
+  }
+}
+
+/** gh 实际发的可能不是我们读的那个文件时返回原因。提示不带路径：路径里可能就有不该露的内容。 */
+async function findAmbiguousFileRef(ref: FileRef, where: string, deps: OutboundPayloadDeps): Promise<string | null> {
+  if (ref.expandsGlob === true) {
+    return `${where}的路径里有通配符，gh 会自己展开，不能确认发的是哪个文件。请逐个写出文件`;
+  }
+  for (const longer of ref.longerPathTexts ?? []) {
+    if (await mayExist(longer, deps)) {
+      return `${where}里的 # 有不止一种拆法，不能确认发的是哪个文件。请给文件换个不带 # 的名字`;
+    }
+  }
+  return null;
+}
+
+async function collectFileParts(
+  plan: OutboundCommandPlan,
+  deps: OutboundPayloadDeps,
+  parts: OutboundTextPart[],
+): Promise<string | null> {
+  const countByLabel = new Map<string, number>();
+  for (const ref of plan.fileRefs) {
+    const ordinal = (countByLabel.get(ref.label) ?? 0) + 1;
+    countByLabel.set(ref.label, ordinal);
+    const where = `引用文件（${ref.label}，第 ${String(ordinal)} 个）`;
+    const ambiguous = await findAmbiguousFileRef(ref, where, deps);
+    if (ambiguous !== null) return `已拦下 ${plan.summary}：${ambiguous}。`;
+    const displayPath = formatPathForDisplay(ref.pathText, deps.env, deps.homeDir);
+    try {
+      const bytes = await deps.readFileBytes(resolveRefPath(ref.pathText, deps));
+      pushDecodedCandidates(parts, { label: where, displayPath }, bytes);
+    } catch (err: unknown) {
+      // 系统报错的原文带着路径，只留错误码。
+      return `已拦下 ${plan.summary}：无法读取引用文件（${ref.label}，第 ${String(ordinal)} 个；${getErrorCode(err) ?? "读取出错"}），不能查就不发。`;
+    }
+  }
+  return null;
+}
+
+function buildSentNameParts(plan: OutboundCommandPlan): readonly OutboundTextPart[] {
+  let fileCount = 0;
+  return (plan.sentNames ?? []).map((item) => {
+    if (item.kind === "tag_name") return { label: "标签名", text: item.text, isPath: true };
+    fileCount += 1;
+    return { label: `文件名（第 ${String(fileCount)} 个）`, text: item.text, isPath: true };
+  });
 }
 
 export async function collectOutboundParts(
@@ -29,18 +93,8 @@ export async function collectOutboundParts(
 > {
   const parts: OutboundTextPart[] = plan.inlineTexts.map((item) => ({ label: item.label, text: item.text }));
 
-  for (const ref of plan.fileRefs) {
-    const resolvedPath = isAbsolute(ref.pathText) ? ref.pathText : resolve(deps.cwd, ref.pathText);
-    const displayPath = formatPathForDisplay(ref.pathText, deps.env, deps.homeDir);
-    try {
-      pushDecodedCandidates(parts, `引用文件 ${displayPath}`, await deps.readFileBytes(resolvedPath));
-    } catch (err: unknown) {
-      return {
-        ok: false,
-        reason: `已拦下 ${plan.summary}：无法读取引用文件 ${displayPath}（${formatUnknownError(err)}），不能查就不发。`,
-      };
-    }
-  }
+  const fileDeny = await collectFileParts(plan, deps, parts);
+  if (fileDeny !== null) return { ok: false, reason: fileDeny };
 
   let stdinBytes: Buffer | null = null;
   if (plan.readsStdin) {
@@ -52,7 +106,7 @@ export async function collectOutboundParts(
         reason: `已拦下 ${plan.summary}：无法读取标准输入（${formatUnknownError(err)}），不能查就不发。`,
       };
     }
-    pushDecodedCandidates(parts, "标准输入 (-)", stdinBytes);
+    pushDecodedCandidates(parts, { label: "标准输入 (-)" }, stdinBytes);
   }
 
   if (plan.fillsFromGit === true) {
@@ -72,5 +126,7 @@ export async function collectOutboundParts(
       };
     }
   }
+  // 名字放在最后，不插进原来相邻的几段中间，免得拆散跨段的原话。
+  parts.push(...buildSentNameParts(plan));
   return { ok: true, parts, stdinBytes };
 }

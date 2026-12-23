@@ -5,7 +5,13 @@ import {
   partitionPositionalUrlRepos,
   scanArgsWithDoubleDash,
 } from "../rules/flags.ts";
-import type { FlagSpec, GhFileRefItem, GhInlineTextItem, SubcommandRule } from "../rules/rules.ts";
+import type { FlagSpec, GhFileRefItem, GhInlineTextItem, GhSentNameItem, SubcommandRule } from "../rules/rules.ts";
+import {
+  pushSentTagName,
+  recordAttachArg,
+  recordReleaseAssetArg,
+  sentNamesPart,
+} from "./sent-names.ts";
 
 const FILL_LONG_FLAGS = new Set([
   "--fill",
@@ -19,6 +25,7 @@ const FILL_LONG_FLAGS = new Set([
 export interface StandardRuleScanOutput {
   readonly inlineTexts: readonly GhInlineTextItem[];
   readonly fileRefs: readonly GhFileRefItem[];
+  readonly sentNames?: readonly GhSentNameItem[];
   readonly rawRepos: readonly string[];
   readonly auxiliaryRepos: readonly string[];
   readonly readsStdin: boolean;
@@ -33,6 +40,7 @@ export interface StandardRuleScanOutput {
 interface StandardScanState {
   readonly inlineTexts: GhInlineTextItem[];
   readonly fileRefs: GhFileRefItem[];
+  readonly sentNames: GhSentNameItem[];
   readonly positionals: string[];
   readonly rawRepos: string[];
   readonly textShortMap: ReadonlyMap<string, FlagSpec>;
@@ -53,20 +61,6 @@ function recordFileFlagValue(label: string, val: string, state: StandardScanStat
   state.matchedAny = true;
   if (val === "-") state.readsStdin = true;
   else if (val.length > 0) state.fileRefs.push({ kind: "flag", label, pathText: val });
-}
-
-function recordAttachValue(rawAttach: string, state: StandardScanState): void {
-  const hashIdx = rawAttach.indexOf("#");
-  const pathText = hashIdx === -1 ? rawAttach : rawAttach.slice(0, hashIdx);
-  const altText = hashIdx === -1 ? "" : rawAttach.slice(hashIdx + 1);
-  if (pathText.length > 0) {
-    state.fileRefs.push({ kind: "attach_file", label: "--attach", pathText });
-    state.matchedAny = true;
-  }
-  if (altText.length > 0) {
-    state.inlineTexts.push({ kind: "attach_alt", label: "--attach alt", text: altText });
-    state.matchedAny = true;
-  }
 }
 
 function stepStandardTextOrFileLongFlag(
@@ -106,7 +100,10 @@ function stepStandardLongFlag(
   if (repoMatch !== null) { state.rawRepos.push(repoMatch.value); return repoMatch.nextIndex; }
   if (rule.supportsAttach === true) {
     const attachMatch = matchValueFlag(args, index, ["--attach"], []);
-    if (attachMatch !== null) { recordAttachValue(attachMatch.value, state); return attachMatch.nextIndex; }
+    if (attachMatch !== null) {
+      if (recordAttachArg(attachMatch.value, state)) state.matchedAny = true;
+      return attachMatch.nextIndex;
+    }
   }
   if (rule.supportsRecover === true) {
     const recoverMatch = matchValueFlag(args, index, ["--recover"], []);
@@ -118,10 +115,10 @@ function stepStandardLongFlag(
   }
   const textOrFile = stepStandardTextOrFileLongFlag(args, index, rule, state);
   if (textOrFile !== null) return textOrFile;
-  if (rule.otherValueLong !== undefined) {
-    const other = matchValueFlag(args, index, rule.otherValueLong, []);
-    if (other !== null) return other.nextIndex;
-  }
+  const tagMatch = matchValueFlag(args, index, rule.tagLong ?? [], []);
+  if (tagMatch !== null) { pushSentTagName(state.sentNames, tagMatch.value); return tagMatch.nextIndex; }
+  const other = matchValueFlag(args, index, rule.otherValueLong ?? [], []);
+  if (other !== null) return other.nextIndex;
   if (matchBooleanLongFlag(arg, state.boolLongSet)) return index + 1;
   state.unrecognizedFlag ??= arg;
   return index + 1;
@@ -236,19 +233,11 @@ function stepStandardArg(
   return index + 1;
 }
 
-function collectReleasePositionalAssets(state: StandardScanState): void {
-  for (const rawAsset of state.positionals.slice(1)) {
-    const hashIdx = rawAsset.indexOf("#");
-    const pathText = hashIdx === -1 ? rawAsset : rawAsset.slice(0, hashIdx);
-    const labelText = hashIdx === -1 ? "" : rawAsset.slice(hashIdx + 1);
-    if (pathText.length > 0) {
-      state.fileRefs.push({ kind: "release_asset", label: "release asset", pathText });
-      state.matchedAny = true;
-    }
-    if (labelText.length > 0) {
-      state.inlineTexts.push({ kind: "release_asset_label", label: "release asset label", text: labelText });
-      state.matchedAny = true;
-    }
+function recordTagAndAssetPositionals(rule: SubcommandRule, state: StandardScanState): void {
+  if (rule.firstPositionalIsTag === true) pushSentTagName(state.sentNames, state.positionals[0]);
+  if (rule.positionalFilesAfterFirst !== true) return;
+  for (const asset of state.positionals.slice(1)) {
+    if (recordReleaseAssetArg(asset, state)) state.matchedAny = true;
   }
 }
 
@@ -262,7 +251,7 @@ export function scanStandardGhRule(
     for (const sc of tf.short) textShortMap.set(sc, tf);
   }
   const state: StandardScanState = {
-    inlineTexts: [], fileRefs: [], positionals: [], rawRepos: [...leadingRepos],
+    inlineTexts: [], fileRefs: [], sentNames: [], positionals: [], rawRepos: [...leadingRepos],
     textShortMap, fileShortSet: new Set(rule.fileFlag?.short ?? []),
     otherShortSet: new Set(rule.otherValueShort ?? []),
     boolLongSet: new Set([...(rule.boolLong ?? []), "--help"]),
@@ -281,9 +270,7 @@ export function scanStandardGhRule(
     rule.positionalUrlRepoMode ?? "none",
   );
   state.rawRepos.push(...partitioned.overrideRepos);
-  if (rule.positionalFilesAfterFirst === true && state.positionals.length > 1) {
-    collectReleasePositionalAssets(state);
-  }
+  recordTagAndAssetPositionals(rule, state);
   const hasPayload =
     state.inlineTexts.length > 0 || state.fileRefs.length > 0 || state.readsStdin || state.fillsFromGit;
   const isHelpOnly = state.sawStandaloneHelp && !hasPayload;
@@ -291,6 +278,7 @@ export function scanStandardGhRule(
   return {
     inlineTexts: state.inlineTexts,
     fileRefs: state.fileRefs,
+    ...sentNamesPart(state.sentNames),
     rawRepos: state.rawRepos,
     auxiliaryRepos: partitioned.auxiliaryRepos,
     readsStdin: state.readsStdin,

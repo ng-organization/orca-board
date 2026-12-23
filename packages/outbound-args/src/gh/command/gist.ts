@@ -5,7 +5,8 @@ import {
   matchValueFlag,
   scanArgsWithDoubleDash,
 } from "../rules/flags.ts";
-import type { GhFileRefItem, GhInlineTextItem } from "../rules/rules.ts";
+import type { GhFileRefItem, GhInlineTextItem, GhSentNameItem } from "../rules/rules.ts";
+import { globPart, pushSentFileName, sentNamesPart } from "./sent-names.ts";
 
 interface GistScanState {
   readsStdin: boolean;
@@ -13,6 +14,7 @@ interface GistScanState {
   unrecognizedFlag: string | undefined;
   readonly inlineTexts: GhInlineTextItem[];
   readonly fileRefs: GhFileRefItem[];
+  readonly sentNames: GhSentNameItem[];
 }
 
 const GIST_CREATE_BOOL_LONG = new Set(["--public", "--web", "--help"]);
@@ -20,7 +22,10 @@ const GIST_EDIT_BOOL_LONG = new Set(["--help"]);
 
 function recordGistAddValue(val: string, state: GistScanState): void {
   if (val === "-") state.readsStdin = true;
-  else if (val.length > 0) state.fileRefs.push({ kind: "flag", label: "--add", pathText: val });
+  else if (val.length > 0) {
+    state.fileRefs.push({ kind: "flag", label: "--add", pathText: val });
+    pushSentFileName(state.sentNames, val);
+  }
 }
 
 function applyGistShortChar(params: {
@@ -123,7 +128,13 @@ function collectGistTargets(
   for (const target of fileTargets) {
     if (target === "-") state.readsStdin = true;
     else if (target.length > 0) {
-      state.fileRefs.push({ kind: "gist_file", label: "gist file", pathText: target });
+      // edit 的第二个位置参数只发内容：文件名用 --filename / --add 的，也不展开通配符。
+      const isCreate = action !== "edit";
+      state.fileRefs.push({
+        kind: "gist_file", label: "gist file", pathText: target,
+        ...(isCreate ? globPart(target) : {}),
+      });
+      if (isCreate) pushSentFileName(state.sentNames, target);
     }
   }
 }
@@ -135,7 +146,7 @@ export function inspectGhGistArgs(
 ): RawGhOutboundExtract {
   const state: GistScanState = {
     readsStdin: false, sawStandaloneHelp: false, unrecognizedFlag: undefined,
-    inlineTexts: [], fileRefs: [],
+    inlineTexts: [], fileRefs: [], sentNames: [],
   };
   const positionals: string[] = [];
   scanArgsWithDoubleDash(
@@ -163,6 +174,7 @@ export function inspectGhGistArgs(
     summary: `gh gist ${action}`,
     inlineTexts: state.inlineTexts,
     fileRefs: state.fileRefs,
+    ...sentNamesPart(state.sentNames),
     readsStdin: state.readsStdin,
     rawRepos: [],
   };
