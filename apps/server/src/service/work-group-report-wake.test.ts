@@ -2,8 +2,9 @@
 import { workGroupRosterDocName } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  GROUP_ID, LEAD, WAKE_DELAY_MS, cutAfterAdvance, formal, inbox, queuedGroup, roster, seeLabel, wakes, type Rig,
+  GROUP_ID, LEAD, WAKE_DELAY_MS, cutAfterAdvance, formal, inbox, queuedGroup, roster, seeLabel, target, wakes, type Rig,
 } from "./work-group-report-test-fixture.ts";
+import { claimLabelWake, isAwaitingFormalReport, waitForReportWake } from "./work-group-report-wake.ts";
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -124,4 +125,30 @@ it("标签到点叫醒失败：记一条告警、不往外抛，也不算叫过�
   await vi.advanceTimersByTimeAsync(WAKE_DELAY_MS);
   await again;
   expect(wakes(rig)).toHaveLength(1);
+});
+
+it("还在等正式那句，只算等的那一段：到点开始叫、叫失败、后台关了，都不算在等", async () => {
+  const rig = await queuedGroup();
+  const awaiting = (seq: number): boolean => isAwaitingFormalReport(rig.client, GROUP_ID, { from: LEAD, seq });
+  expect(awaiting(1), "没有记录").toBe(false);
+
+  const claim = claimLabelWake(target(rig, 1));
+  if (claim === null) throw new Error("expected a claim");
+  const due = waitForReportWake(claim, WAKE_DELAY_MS);
+  await vi.advanceTimersByTimeAsync(WAKE_DELAY_MS - 1);
+  expect([awaiting(1), awaiting(2)]).toEqual([true, false]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await due).toBe(true);
+  expect(awaiting(1), "正在叫").toBe(false);
+  expect(claimLabelWake(target(rig, 1)), "正在叫的时候仍只留一份").toBeNull();
+  claim.release(true);
+  expect(awaiting(1), "叫失败").toBe(false);
+
+  const closing = new AbortController();
+  const seen = seeLabel(rig, 2, closing.signal);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(awaiting(2)).toBe(true);
+  closing.abort();
+  await seen;
+  expect(awaiting(2), "后台关了").toBe(false);
 });
