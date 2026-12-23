@@ -161,14 +161,12 @@ function coverageProblems(scenario: ScenarioName, full: ReadonlySet<string>): re
   return problems;
 }
 
-// 与改动前 ci.yml 一致：check:decisions 普通/调整 PR 比 merge-base、push 比 before、合并队列比 merge_group.base_sha；
+// 与改动前 ci.yml 一致：check:decisions 普通/调整 PR 比 merge-base、合并队列比 merge_group.base_sha（合进主干不再跑静态检查）；
 // check:glossary PR 下不带 --base 查全量。
 const DECISIONS_BASE: Readonly<Partial<Record<ScenarioName, string>>> = {
-  "push-main": SHA.pushBefore,
   "pr-normal": SHA.prMergeBase, "pr-check-adjustment": SHA.prMergeBase, "merge-group": SHA.mergeGroupBase,
 };
 const GLOSSARY_BASE: Readonly<Partial<Record<ScenarioName, string>>> = {
-  "push-main": SHA.pushBefore,
   "merge-group": SHA.mergeGroupBase,
 };
 
@@ -245,7 +243,7 @@ describe("#617 验收标准 1：拆成并行 job，e2e 用矩阵分片，测试�
     expect(problems).toEqual([]);
   });
 
-  it("e2e 用 strategy.matrix 拆成 ≥ 3 个并行分片、1/N..N/N 一片不缺；四种触发下上游 job 合起来跑的测试文件与 vitest.config.ts 全部 project 一个不差", () => {
+  it("e2e 用 strategy.matrix 拆成 ≥ 3 个并行分片、1/N..N/N 一片不缺；除合进主干外，各触发下上游 job 合起来跑的测试文件与 vitest.config.ts 全部 project 一个不差", () => {
     const problems: string[] = [];
     const full = listed([]);
     if (full.error !== null) problems.push(full.error);
@@ -279,7 +277,7 @@ describe("#617 验收标准 2：检查不放松，check 汇总 fail-closed，ADR
     expect(problems).toEqual([]);
   });
 
-  it("原有 15 项静态检查、装依赖后钩子核对、bug 单旧代码回归核对都在 check 的上游 job 里，四种触发下照跑、不带 continue-on-error，比较基准参数不变", () => {
+  it("原有 15 项静态检查、装依赖后钩子核对、bug 单旧代码回归核对都在 check 的上游 job 里，除合进主干外各触发下照跑、不带 continue-on-error，比较基准参数不变", () => {
     expect(FULL_SUITE_SCENARIOS.flatMap(keptChecksProblems)).toEqual([]);
   });
 
