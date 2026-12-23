@@ -1,12 +1,12 @@
 import {
-  applyExemptions, asList, calleeOf, hidesWords, HOLE_OPEN, isFnNode, isTestSupportFile, lineOf, lineOfScriptText, numProp, parseProgram, prop, scriptTexts, strProp, unwrap, visit, type AstNode,
+  applyExemptions, asList, calleeOf, hidesWords, HOLE_CLOSE, HOLE_OPEN, isFnNode, isTestSupportFile, lineOf, lineOfScriptText, numProp, parseProgram, prop, scriptTexts, strProp, unwrap, visit, type AstNode,
 } from "./board-mobile-quote-ready-ast-test-fixture.ts";
 
 // 「不自己打包看板、不自起浏览器、不自造假内核」的扫描（规矩和正反例见 shared-fixture-usage-guard.test.ts）。
 // 打包、浏览器、假 hc 脚本三条管 apps/server/src 的每一个文件：违规写法藏进名字看不出是夹具的辅助里，也一样拦得住，不用顺着引入去找。
 // 帧协议一条只管测试和测试辅助文件，业务代码本来就要用它。
 // 每条先用关键字筛文件，筛中的才解析语法树。关键字只挑「语法树上报出来就一定写着」的字，所以不比语法树窄；
-// 唯一的例外是把关键字本身拆成两截再拼（"json" + "rpc"），不管。
+// 唯一的例外是把脚本开头的 #! 拆成两截再拼，不管。
 
 export type SharedFixtureRule = "board-bundle" | "own-browser" | "fake-hc-script" | "herdr-protocol";
 export interface SharedFixtureProblem { readonly file: string; readonly line: number; readonly rule: SharedFixtureRule | "stale-exemption"; readonly message: string }
@@ -141,7 +141,7 @@ function heldBrowserNames(src: string): ReadonlySet<string> | null {
     const before = src.slice(Math.max(0, index - 300), index);
     const start = before.length - (/(?:[\w$]+[!?]*\s*\.\s*|\bawait\s*|[\s(])*[\w$]*$/u.exec(before)?.[0].length ?? 0);
     const lead = before.slice(0, start);
-    if ((start === 0 && index > 300) || /[)\]/"'`]$|[^=]>$/u.test(lead)) return null;
+    if ((start === 0 && index > 300) || /[.)\]/"'`]$|[^=]>$/u.test(lead)) return null;
     if (!lead.endsWith("=")) continue;
     const name = /([\w$]+)\s*!?\s*(?::[^=;{}()]*)?=$/u.exec(lead)?.[1];
     if (name === undefined) return null;
@@ -186,11 +186,11 @@ function browserCloseNodes(nodes: readonly AstNode[]): readonly AstNode[] {
 
 // 占位写法也算（#!__NODE__，写盘时才换成真路径）。
 const NODE_SHEBANG_RE = new RegExp(`#!(?:[^\\n${HOLE_OPEN}]*node|${HOLE_OPEN}process\\.execPath)`, "iu");
-// 筛选用的，比 isHcBody 宽。
-const HC_WORD_RE = /jsonrpc|(?:terminal|machine)\.list|events\.subscribe|stdin\.pipe\(/u;
 const HC_REPLY_RE = /\bjsonrpc\b|\b(?:terminal|machine)\.list\b|\bevents\.subscribe\b/u;
 const STATIC_HC_BUILDER = "buildStaticFakeHcConnectSource";
-const isHcBody = (text: string): boolean => HC_REPLY_RE.test(text) || (/\bstdin\.pipe\(/u.test(text) && /\.pipe\(\s*process\.stdout\b/u.test(text));
+// 独占一行又解不开的插值（函数返回、别的文件引入、对象成员、参数传入）：看不到正文是什么，当作假 hc。
+const HIDDEN_BODY_RE = new RegExp(`(?:^|\\n)[ \\t]*${HOLE_OPEN}[^${HOLE_CLOSE}]*${HOLE_CLOSE}[ \\t]*;?[ \\t]*(?:\\n|$)`, "u");
+const isHcBody = (text: string): boolean => HC_REPLY_RE.test(text) || HIDDEN_BODY_RE.test(text) || (/\bstdin\.pipe\(/u.test(text) && /\.pipe\(\s*process\.stdout\b/u.test(text));
 
 const fakeHcLines = (src: string, nodes: readonly AstNode[], body: readonly AstNode[]): readonly number[] => [
   ...linesOf(src, moduleUses(nodes, (source) => source.startsWith(".")).filter((u) => u.name === STATIC_HC_BUILDER).map((u) => u.node)),
@@ -237,7 +237,7 @@ const RULES: Readonly<Record<SharedFixtureRule, Rule>> = {
   "fake-hc-script": {
     testSupportOnly: false,
     message: "do not write a fake hc / hc-relay script inline: use startFakeHerdrServer (or writeFakeHcRelay) from testing/fake-herdr-server.ts",
-    mayMatch: (src) => src.includes(STATIC_HC_BUILDER) || (src.includes("#!") && HC_WORD_RE.test(src)),
+    mayMatch: (src) => src.includes(STATIC_HC_BUILDER) || src.includes("#!"),
     linesIn: fakeHcLines,
   },
   "herdr-protocol": {
@@ -259,12 +259,15 @@ export const SHARED_FIXTURE_EXEMPTIONS: readonly SharedFixtureExemption[] = [
   { file: "board-seg5.e2e.test.ts", rule: "own-browser", reason: "kept standalone by #922: launches and closes a browser of its own" },
   { file: "board.e2e.test.ts", rule: "own-browser", reason: "kept standalone by #922: launches and closes a browser of its own and times both" },
   { file: "testing/board-browser-shared.e2e.test.ts", rule: "own-browser", reason: "closes the shared browser on purpose to check that the next visit relaunches it" },
+  { file: "adapters/github-cli.review.integration.test.ts", rule: "fake-hc-script", reason: "a fake gh, not hc: each test passes its body in as a parameter" },
   { file: "adapters/herdr-hello-test-fixture.test.ts", rule: "fake-hc-script", reason: "unit test of the static fake hc builder itself" },
+  { file: "adapters/herdr-hello-test-fixture.ts", rule: "fake-hc-script", reason: "the static fake hc builder itself: its runtime comes from another file" },
   { file: "adapters/sqlite/sqlite-migration-list.hub-removal-startup.acceptance.e2e.test.ts", rule: "fake-hc-script", reason: "protected acceptance test: boots a separate backend process on a minimal hc of its own" },
   { file: "agent-slash-commands-fakes-test-fixture.ts", rule: "fake-hc-script", reason: "its machine.exec really runs the program with the given folder, stdin and timeout" },
   { file: "board.e2e.test.ts", rule: "fake-hc-script", reason: "its fake hc dumps HC_SESSION and its pid so the test can check isolation and kill it" },
   { file: "hc-dbus-isolation.acceptance.e2e.test.ts", rule: "fake-hc-script", reason: "protected acceptance test: its fake hc reports the environment it was started with" },
   { file: "segment5.e2e.test.ts", rule: "fake-hc-script", reason: "its fake hc reports the environment it was started with and relays pushed events" },
+  { file: "service/work-group-thin-cli.ts", rule: "fake-hc-script", reason: "product code, not a fake hc: builds the orca CLI installed on other machines from sections in other files" },
   { file: "testing/fake-herdr-protocol.ts", rule: "fake-hc-script", reason: "part of the shared fake core: writes its relay" },
   { file: "testing/fake-herdr-relay.ts", rule: "fake-hc-script", reason: "part of the shared fake core: source of its relay script" },
   { file: "testing/hub-routes-removed.acceptance.integration.test.ts", rule: "fake-hc-script", reason: "protected acceptance test: boots a backend on a minimal hc of its own" },

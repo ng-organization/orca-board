@@ -152,10 +152,11 @@ class ScriptTextBuilder {
     });
   }
 
-  /** 引用的同文件常量的正文；几处同名又分不清是哪个时，inlineAll 全拼进来（每个在一段里只拼一次），否则取最后一个。 */
-  private constTexts(raw: AstNode, depth: number): readonly AstNode[] {
+  /** 引用的同文件常量的正文，引用的不是这种常量时返回 null；几处同名又分不清是哪个时，inlineAll 全拼进来（每个在一段里只拼一次），否则取最后一个。 */
+  private constTexts(raw: AstNode, depth: number): readonly AstNode[] | null {
     const n = textSource(raw);
-    const inits = n?.type === "Identifier" && depth < 4 ? (this.consts.get(strProp(n, "name")) ?? []) : [];
+    const inits = n?.type === "Identifier" && depth < 4 ? this.consts.get(strProp(n, "name")) : undefined;
+    if (inits === undefined) return null;
     const picked = this.inlineAll ? inits.filter((init) => !this.here.has(init)) : inits.slice(-1);
     picked.forEach((init) => { this.here.add(init); this.inlined.add(init); });
     return picked;
@@ -163,15 +164,14 @@ class ScriptTextBuilder {
 
   /** 数组里的一项：引用同文件常量的（[HEAD, ...BODY]）把常量的正文拼进来。 */
   private item(raw: AstNode, depth: number): void {
-    const inits = this.constTexts(raw, depth);
-    (inits.length > 0 ? inits : [raw]).forEach((n) => { this.add(n, depth + 1); });
+    (this.constTexts(raw, depth) ?? [raw]).forEach((n) => { this.add(n, depth + 1); });
   }
 
   /** 加号的一边、模板的一个插值：inlineAll 时跟数组里的一项一样拼常量，否则只记名字。 */
   private piece(raw: AstNode, depth: number): void {
-    const inits = this.inlineAll ? this.constTexts(raw, depth) : [];
-    if (inits.length > 0) inits.forEach((n) => { this.add(n, depth + 1); });
-    else this.add(raw, depth);
+    const inits = this.inlineAll ? this.constTexts(raw, depth) : null;
+    if (inits === null) this.add(raw, depth);
+    else inits.forEach((n) => { this.add(n, depth + 1); });
   }
 
   private add(raw: AstNode, depth: number): void {
