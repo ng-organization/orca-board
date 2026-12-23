@@ -78,7 +78,7 @@ export const zhCnErrors = {
   "errors.askpass.not_running": "连不上本机看板服务，命令没有执行。请先运行 orca serve 启动看板服务，再重试。",
   "errors.askpass.connection_lost": "本机看板服务中途断开，密码请求已作废。请确认 orca serve 正常运行后重试。",
   "errors.askpass.backend_refused": "本机看板服务没有受理密码请求（{code}）。请稍后重试；仍不行就重启 orca serve。",
-  "errors.askpass.socket_insecure": "密码通道的目录或套接字不属于当前用户，或其他用户也能读写，已拒绝连接。请检查 {path} 的所有者和权限。",
+  "errors.askpass.socket_insecure": "密码通道的目录或套接字不属于当前账号，或其他账号也能读写，已拒绝连接。请检查 {path} 的所有者和权限。",
   "errors.askpass.launch_failed": "无法启动 {program}（{code}），命令没有执行。",
   "errors.askpass.stdout_is_terminal": "标准输出是终端，已拒绝取密码。这个辅助程序只能由 sudo、ssh-add 或 ssh-keygen 启动。",
   "errors.askpass.session_missing": "找不到这次命令的会话文件，已拒绝取密码。请通过 orca sudo 或 orca askpass 执行命令。",

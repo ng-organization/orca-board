@@ -4,7 +4,7 @@ import { defaultCliTranslator, type CliTranslator } from "../shared/messages.ts"
 import { AskpassError, type AskpassCommandResult } from "./askpass-failure.ts";
 import { runWithAskpass, type AskpassRunOptions } from "./askpass-run.ts";
 
-export interface ExecuteAskpassCommandOptions extends AskpassRunOptions {
+interface ExecuteAskpassCommandOptions extends AskpassRunOptions {
   /** Code-level seams only: never read from the environment, options or PATH. */
   readonly sshAddPath?: string;
   readonly sshKeygenPath?: string;
@@ -21,7 +21,7 @@ export function executeAskpassCommand(options: ExecuteAskpassCommandOptions): Pr
       throw new AskpassError("unsupported_program", { program });
     }
     // The tool sets SSH_ASKPASS_PROMPT itself; an inherited value would turn every prompt into a confirmation.
-    const { SSH_ASKPASS_PROMPT: _inherited, ...toolEnv } = env;
+    const toolEnv = { ...env, SSH_ASKPASS_PROMPT: undefined };
     return {
       program,
       file: toolPaths[program],

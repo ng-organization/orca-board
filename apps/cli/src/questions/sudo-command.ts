@@ -6,7 +6,7 @@ import { runWithAskpass, type AskpassRunOptions } from "./askpass-run.ts";
 
 const DEFAULT_SUDO_PATH = "/usr/bin/sudo";
 
-export interface ExecuteSudoCommandOptions extends AskpassRunOptions {
+interface ExecuteSudoCommandOptions extends AskpassRunOptions {
   /** Code-level seam only: never read from the environment, options or PATH. */
   readonly sudoPath?: string;
 }
