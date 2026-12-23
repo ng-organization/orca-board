@@ -55,7 +55,7 @@ export interface StartServerOptions {
   readonly projectResolver?: StartServerProjectResolverOption; readonly sessionLocator?: SessionLocatorPort;
   readonly localFileReader?: FileSliceReaderPort;
   readonly createGithubCliAdapter?: GithubCliAdapterFactory; readonly githubCliTimeoutMs?: number;
-  readonly githubMergeAdapter?: GithubMergeAdapter; readonly mergePollIntervalMs?: number;
+  readonly githubMergeAdapter?: GithubMergeAdapter; readonly mergePollIntervalMs?: number; readonly reportLabelWakeDelayMs?: number;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly logger?: ServerLogger; readonly boardDistDir?: string; readonly now?: () => Date;
   readonly allowInsecureRemoteSpawnUrl?: boolean; readonly alerts?: StartServerAlertsOptions; readonly servicePartsDir?: string;
@@ -182,7 +182,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, sessionLocator, remoteQueue, logger, homeOpt, nowOpt,
     ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
     ...(options?.githubMergeAdapter !== undefined ? { githubMergeAdapter: options.githubMergeAdapter } : {}),
-    ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}),
+    ...(options?.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {}), ...(options?.reportLabelWakeDelayMs !== undefined ? { reportLabelWakeDelayMs: options.reportLabelWakeDelayMs } : {}),
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
   });
   boardRef.current = boardService;

@@ -34,7 +34,7 @@ import {
 import { throwQuestionServiceError } from "./segment5-handlers.ts";
 import {
   CHECK_DEVICE_RAW_BODY_SPEC, DISBAND_RAW_BODY_SPEC, DISPATCH_RAW_BODY_SPEC, MERGE_RAW_BODY_SPEC, SPAWN_RAW_BODY_SPEC, START_SIDE_RAW_BODY_SPEC, WAIT_ALL_RAW_BODY_SPEC,
-  requireWorkGroupService, runCheckedWorkGroupCall, unwrapWorkGroupResult,
+  createRefusedReportMiddleware, requireWorkGroupService, runCheckedWorkGroupCall, unwrapWorkGroupResult,
 } from "./work-group-handlers.ts";
 
 export { attachLeaseToStream };
@@ -228,7 +228,7 @@ function buildWorkGroupAndSlotHandlers(guarded: GuardedImplementer, options: Res
       get: guarded.workGroups.get.handler(({ input, context }) => unwrapWorkGroupResult(svc().getWorkGroup(id(context), input))),
       checkDevice: guarded.workGroups.checkDevice.handler(({ input, context }) => runCheckedWorkGroupCall(context, CHECK_DEVICE_RAW_BODY_SPEC, () => svc().checkDevice(id(context), input))),
       spawn: guarded.workGroups.spawn.handler(({ input, context }) => runCheckedWorkGroupCall(context, SPAWN_RAW_BODY_SPEC, () => svc().spawnWorkGroup(id(context), input))),
-      report: guarded.workGroups.report.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { seq: "number" } }, () => svc().reportWorkGroup(id(context), input))),
+      report: guarded.workGroups.use(createRefusedReportMiddleware((caller, raw) => options.workGroupService?.withdrawRefusedReport(caller, raw))).report.handler(({ input, context }) => runCheckedWorkGroupCall(context, { expectedTypes: { seq: "number" } }, () => svc().reportWorkGroup(id(context), input))),
       setQueue: guarded.workGroups.setQueue.handler(({ input, context }) => unwrapWorkGroupResult(svc().setWorkGroupQueue(id(context), input))),
       wait: guarded.workGroups.wait.handler(({ input, context, signal }) => runCheckedWorkGroupCall(context, { expectedTypes: { timeoutSeconds: "number" } }, () => svc().waitWorkGroup(id(context), input, signal ?? context.signal))),
       waitAll: guarded.workGroups.waitAll.handler(({ input, context, signal }) => runCheckedWorkGroupCall(context, WAIT_ALL_RAW_BODY_SPEC, () => svc().waitAllWorkGroups(id(context), input, signal ?? context.signal))),

@@ -1,4 +1,5 @@
-import { ORPCError } from "@orpc/server";
+import type { Identity } from "@orca-board/contract";
+import { ORPCError, ValidationError, os } from "@orpc/server";
 import type { WorkGroupResult, WorkGroupService, WorkGroupServiceError } from "../service/work-group-service.ts";
 import type { RequestContext } from "./orpc-shared.ts";
 import { buildOrpcError, requireService } from "./segment3-handlers.ts";
@@ -169,6 +170,35 @@ export async function runCheckedWorkGroupCall<T>(
 ): Promise<T> {
   await assertStrictRawJsonBody(context, spec);
   return unwrapWorkGroupResult(call());
+}
+
+interface AuthenticatedContext extends RequestContext {
+  readonly identity: Identity | null;
+}
+
+function isInputValidationError(err: unknown): boolean {
+  return err instanceof ORPCError && err.code === "BAD_REQUEST" && err.cause instanceof ValidationError;
+}
+
+type WithdrawRefusedReport = (identity: Identity, rawInput: unknown) => Promise<unknown> | undefined;
+
+function buildRefusedReportMiddleware(withdraw: WithdrawRefusedReport) {
+  return os.$context<AuthenticatedContext>().middleware(async ({ context, next }, rawInput: unknown) => {
+    try {
+      return await next();
+    } catch (err: unknown) {
+      if (context.identity !== null && isInputValidationError(err)) await withdraw(context.identity, rawInput);
+      throw err;
+    }
+  });
+}
+
+/**
+ * 字段不齐的上报在进服务之前就被退回，它的占位也要撤：在这里接住，交给 `withdraw`，再把原来的错误照样抛出去。
+ * 要挂在 `report` 的上一层（鉴权之后、字段校验之前），直接挂在 `report` 上就晚了。`withdraw` 自己接住失败，不 reject。
+ */
+export function createRefusedReportMiddleware(withdraw: WithdrawRefusedReport): ReturnType<typeof buildRefusedReportMiddleware> {
+  return buildRefusedReportMiddleware(withdraw);
 }
 
 export function requireWorkGroupService(service: WorkGroupService | undefined): WorkGroupService {

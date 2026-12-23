@@ -8,8 +8,9 @@ import {
 afterEach(() => { vi.useRealTimers(); });
 
 /** 给负责人发话一直失败；贴标签照真的那样又引来一次标签事件。 */
-function unreachableLead(rig: Rig, seq: number): { readonly rig: Rig; readonly sends: () => number } {
+function unreachableLead(rig: Rig, seq: number): { readonly rig: Rig; readonly sends: () => number; readonly echoed: readonly Promise<void>[] } {
   let sends = 0;
+  const echoed: Promise<void>[] = [];
   const failing: Rig = {
     ...rig,
     client: {
@@ -17,13 +18,13 @@ function unreachableLead(rig: Rig, seq: number): { readonly rig: Rig; readonly s
       setTerminalLabels: async (params) => {
         if (rig.client.setTerminalLabels === undefined) throw new Error("no setTerminalLabels");
         const terminal = await rig.client.setTerminalLabels(params);
-        void seeLabel(failing, seq);
+        echoed.push(seeLabel(failing, seq));
         return terminal;
       },
     },
     dispatch: { ...rig.dispatch, sendToTerminal: () => { sends += 1; return Promise.reject(new Error("send boom")); } },
   };
-  return { rig: failing, sends: () => sends };
+  return { rig: failing, sends: () => sends, echoed };
 }
 
 it("等着的时候再看到同一个标签：并进已有的那份，不多等一份；换一个序号的另算", async () => {
@@ -41,7 +42,7 @@ it("等着的时候再看到同一个标签：并进已有的那份，不多等�
 
 it("单已换、叫醒一直失败，贴新单号又引来标签事件：叫几次就停，不转圈也不越等越多；正式的重发照样办完", async () => {
   const base = await queuedGroup();
-  const { rig, sends } = unreachableLead(base, 1);
+  const { rig, sends, echoed } = unreachableLead(base, 1);
   await expect(formal(rig, 1, 101)).rejects.toThrow("send boom");
   await vi.advanceTimersByTimeAsync(WAKE_DELAY_MS * 100);
   expect(sends(), "请求叫一次、照标签叫一次；叫的时候引来的标签事件并掉，不再转").toBe(2);
@@ -56,9 +57,9 @@ it("单已换、叫醒一直失败，贴新单号又引来标签事件：叫几�
   }
   expect(sends(), "照标签最多叫三次").toBe(4);
   expect(rig.warnings).toHaveLength(3);
+  await Promise.all(echoed);
 
-  expect(await formal({ ...rig, client: { ...rig.client, setTerminalLabels: base.client.setTerminalLabels }, dispatch: base.dispatch }, 1, 101))
-    .toMatchObject({ ok: true, deduplicated: false, queueAdvanced: { nextIssue: 102 } });
+  expect(await formal(base, 1, 101)).toMatchObject({ ok: true, deduplicated: false, queueAdvanced: { nextIssue: 102 } });
   expect(roster(rig)).toMatchObject({ issueQueue: [102], completedIssues: [101] });
   expect(wakes(rig)).toHaveLength(1);
 });

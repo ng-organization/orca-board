@@ -1,10 +1,11 @@
 // 上报标签先到、正式的后到（或被拒、或一直没来）时，两份文档和叫醒各是什么样。
 // 真后台的先后、重启由 testing/ 下的集成测试管；这里在内存假核心上直接调函数。
+import { ProjectIdSchema, type Identity } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import { deliverWorkGroupReport } from "./work-group-inbox.ts";
 import { runInReportLane } from "./work-group-report-lane.ts";
-import { parseRefusedReportRef } from "./work-group-report-refusal.ts";
+import { resolveRefusedReportRef } from "./work-group-report-refusal.ts";
 import {
   CTX, GROUP_ID, LEAD, NOW, WAKE_DELAY_MS, cutAfterAdvance, formal, inbox, queuedGroup, roster, seeLabel, target, wakes, withdraw,
 } from "./work-group-report-test-fixture.ts";
@@ -28,7 +29,7 @@ it("只有标签：等的时候不叫醒也不推进序号，到点叫一次；�
   expect(roster(rig)).toMatchObject({ issueQueue: [101, 102], members: [{ deliveredReportSeq: 1 }] });
 });
 
-it.each([{ when: "等叫醒的时候", woken: false }, { when: "已经按占位叫醒过", woken: true }])("$when正式的到了：换一次单，占位换成正式那句", async ({ woken }) => {
+it.each([{ when: "等叫醒的时候", woken: false }, { when: "已经按占位叫醒过", woken: true }])("正式的到了（$when）：换一次单，占位换成正式那句", async ({ woken }) => {
   const rig = await queuedGroup();
   const seen = seeLabel(rig, 1);
   if (woken) {
@@ -146,10 +147,17 @@ it("同一个人排队时，前一条失败不挡后一条", async () => {
   await expect(next).resolves.toBe("ran");
 });
 
-it("字段不齐的上报：组号、来源、序号认得出才给撤占位用", () => {
-  expect(parseRefusedReportRef({ groupId: GROUP_ID, from: LEAD, seq: 1, report: { kind: "done" } })).toEqual({ groupId: GROUP_ID, from: LEAD, seq: 1 });
-  expect(parseRefusedReportRef({ groupId: GROUP_ID, from: LEAD, seq: "x", report: {} })).toBeNull();
-  expect(parseRefusedReportRef(null)).toBeNull();
+it("字段不齐的上报：组号、来源、序号认得出，来的又是本组凭证，才给撤占位用", () => {
+  const raw = { groupId: GROUP_ID, from: LEAD, seq: 1, report: { kind: "done" } };
+  const roleIn = (workGroupId: string): Identity => ({
+    kind: "role", role: "worker", machineCode: "m1", projectId: ProjectIdSchema.parse("repo:abcdef0123456789"), workGroupId, issueNumber: 101,
+  });
+  const ref = { groupId: GROUP_ID, from: LEAD, seq: 1 };
+  expect(resolveRefusedReportRef({ kind: "owner" }, raw)).toEqual(ref);
+  expect(resolveRefusedReportRef(roleIn(GROUP_ID), raw)).toEqual(ref);
+  expect(resolveRefusedReportRef(roleIn("wg-999-other1"), raw), "别的组的凭证").toBeNull();
+  expect(resolveRefusedReportRef({ kind: "owner" }, { ...raw, seq: "x" })).toBeNull();
+  expect(resolveRefusedReportRef({ kind: "owner" }, null)).toBeNull();
 });
 
 it("一个人的上报卡在叫醒负责人上：另一个人的照样报完", async () => {

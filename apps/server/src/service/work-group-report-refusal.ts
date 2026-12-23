@@ -2,11 +2,13 @@ import {
   ReportWorkGroupInputSchema,
   WorkGroupInboxDocSchema,
   workGroupInboxDocName,
+  type Identity,
   type ReportWorkGroupInput,
   type WorkGroupInboxDoc,
 } from "@orca-board/contract";
 import { z } from "zod";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import { checkGroupAccess } from "./work-group-access.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
 import {
   advanceDeliveredSeqCas, deliverInLane, findReportEntry, readReportEntry,
@@ -22,10 +24,11 @@ const RefusedReportRefSchema = z.object({
   seq: ReportWorkGroupInputSchema.shape.seq,
 });
 
-/** 字段不齐的上报里，认得出是哪个组、谁、第几号才能撤它的占位；认不出返回 null。 */
-export function parseRefusedReportRef(rawInput: unknown): RefusedReportRef | null {
+/** 字段不齐的上报里，认得出是哪个组、谁、第几号，来的又是本组凭证，才能撤它的占位；否则返回 null。 */
+export function resolveRefusedReportRef(identity: Identity, rawInput: unknown): RefusedReportRef | null {
   const parsed = RefusedReportRefSchema.safeParse(rawInput);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success || checkGroupAccess(identity, parsed.data.groupId, "workGroups.report") !== null) return null;
+  return parsed.data;
 }
 
 function wearsReportLabel(target: ReportTarget, terminals: readonly HerdrTerminal[]): boolean {

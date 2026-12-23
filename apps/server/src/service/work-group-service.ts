@@ -30,7 +30,7 @@ import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
 import { normalizeStartIssueQueue, setWorkGroupQueueInDocs } from "./work-group-queue.ts";
 import { reapMergedIssueResources } from "./work-group-reap.ts";
 import { reconcileWorkGroupFactEvent, reconcileWorkGroupSnapshot, scheduleWorkGroupBoardContextRefresh } from "./work-group-reconcile.ts";
-import { runReportWorkGroupOp, runWaitWorkGroupOp } from "./work-group-report-ops.ts";
+import { runReportWorkGroupOp, runWaitWorkGroupOp, runWithdrawRefusedReportOp } from "./work-group-report-ops.ts";
 import { disbandWorkGroupInDocs, getWorkGroupFromDocs, listWorkGroupsFromDocs, startWorkGroupInDocs, type RosterOpContext } from "./work-group-roster-ops.ts";
 import { startSideTaskOp } from "./work-group-side.ts";
 import { acquireSlotInDoc, listSlotsFromDoc, releaseSlotInDoc } from "./work-group-slots.ts";
@@ -56,7 +56,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   private readonly activePendingSlotHolders = new Set<string>(); private readonly activeSpawningAgentIds = new Set<AgentId>();
   private readonly inFlightMergeEnqueues = new Map<string, Promise<WorkGroupResult<WorkGroupMergeTaskRecord | MergeWorkGroupOutput>>>();
   private readonly baseTerminalFlight: BaseTerminalFlight = { current: null };
-  private localCoreId: string | null = null; private closed = false;
+  private localCoreId: string | null = null; private closed = false; private readonly closing = new AbortController();
 
   constructor(options: WorkGroupServiceOptions) {
     this.opts = options; this.roles = options.roles ?? []; this.aiPrograms = options.aiPrograms ?? [];
@@ -90,9 +90,9 @@ class WorkGroupServiceImpl implements WorkGroupService {
     return {
       herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService,
       store: this.opts.store, ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}),
-      cleanupTracker: this.cleanupTracker, activePendingSlotHolders: this.activePendingSlotHolders,
-      activeSpawningAgentIds: this.activeSpawningAgentIds, logger: this.opts.logger, now: this.now,
-      onReportAdvanced: (gid: WorkGroupDocGroupId) => { this.notifyWaiters(gid); },
+      cleanupTracker: this.cleanupTracker, activePendingSlotHolders: this.activePendingSlotHolders, activeSpawningAgentIds: this.activeSpawningAgentIds,
+      logger: this.opts.logger, now: this.now, onReportAdvanced: (gid: WorkGroupDocGroupId) => { this.notifyWaiters(gid); },
+      closeSignal: this.closing.signal, ...(this.opts.reportLabelWakeDelayMs !== undefined ? { reportLabelWakeDelayMs: this.opts.reportLabelWakeDelayMs } : {}),
     };
   }
 
@@ -255,6 +255,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     const denied = checkGroupAccess(identity, input.groupId, "workGroups.report");
     return denied !== null ? Promise.resolve(denied) : this.wrapCall(() => runReportWorkGroupOp(this.reportWaitDeps(), input));
   }
+  withdrawRefusedReport(identity: Identity, rawInput: unknown): Promise<WorkGroupResult<undefined>> { return this.wrapCall(() => runWithdrawRefusedReportOp(this.reportWaitDeps(), identity, rawInput)); }
   setWorkGroupQueue(identity: Identity, input: SetWorkGroupQueueInput): Promise<WorkGroupResult<SetWorkGroupQueueOutput>> {
     const groupDenied = checkGroupAccess(identity, input.groupId, "workGroups.setQueue");
     if (groupDenied !== null) return Promise.resolve(groupDenied);
@@ -322,9 +323,8 @@ class WorkGroupServiceImpl implements WorkGroupService {
     if (!this.isClosed() && (event.type === "status" || event.type === "finished" || event.type === "removed" || event.type === "labels")) this.supervisor.triggerEventPatrol();
   }
   close(): void {
-    this.closed = true; this.mergeWatcher.close(); this.supervisor.close(); this.opts.quoteSync?.close();
-    for (const set of this.waitListeners.values()) for (const fn of [...set]) fn();
-    this.waitListeners.clear();
+    this.closed = true; this.closing.abort(); this.mergeWatcher.close(); this.supervisor.close(); this.opts.quoteSync?.close();
+    for (const set of this.waitListeners.values()) for (const fn of [...set]) fn(); this.waitListeners.clear();
   }
 }
 

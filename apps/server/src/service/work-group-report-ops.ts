@@ -3,6 +3,7 @@ import {
   WorkGroupRosterDocSchema,
   workGroupInboxDocName,
   workGroupRosterDocName,
+  type Identity,
   type ReportWorkGroupInput,
   type ReportWorkGroupOutput,
   type WaitWorkGroupInput,
@@ -14,7 +15,7 @@ import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts"
 import { isReportFromGroupMember, type WorkGroupResult } from "./work-group-access.ts";
 import { DocBackendUnavailableError, readDocOrNull } from "./work-group-doc-cas.ts";
 import { findMemberRoleFromTerminals, summarizeReportPayload, type ReportTarget } from "./work-group-inbox.ts";
-import { deliverOrWithdrawReport, withdrawRefusedReport, type RefusedReportRef } from "./work-group-report-refusal.ts";
+import { deliverOrWithdrawReport, resolveRefusedReportRef, withdrawRefusedReport, type RefusedReportRef } from "./work-group-report-refusal.ts";
 import type { RosterOpContext } from "./work-group-roster-ops.ts";
 import { buildMachineLookupFromViews, loadFreshMachineLookup, resolveTerminalRef } from "./work-group-terminal-address.ts";
 
@@ -50,10 +51,13 @@ async function resolveReporter(deps: ReportAndWaitDeps, ref: RefusedReportRef): 
   return { ok: true, target, terminals: listed.terminals };
 }
 
-/** 字段不齐、进不了 `runReportWorkGroupOp` 就被退回的上报：是组里人发的，占位一样要撤。 */
-export async function runWithdrawRefusedReportOp(deps: ReportAndWaitDeps, ref: RefusedReportRef): Promise<void> {
+/** 字段不齐、进不了 `runReportWorkGroupOp` 就被退回的上报：用本组凭证、替组里人发的，占位一样要撤。 */
+export async function runWithdrawRefusedReportOp(deps: ReportAndWaitDeps, identity: Identity, rawInput: unknown): Promise<WorkGroupResult<undefined>> {
+  const ref = resolveRefusedReportRef(identity, rawInput);
+  if (ref === null) return { ok: true, output: undefined };
   const reporter = await resolveReporter(deps, ref);
   if (reporter.ok) await withdrawRefusedReport(reporter.target, reporter.terminals);
+  return { ok: true, output: undefined };
 }
 
 export async function runReportWorkGroupOp(
