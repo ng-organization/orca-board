@@ -13,7 +13,7 @@ type ContractPartKey = Extract<keyof ContractParts, string>;
 type ContractOf<Key extends ContractPartKey> =
   ContractParts[Key] extends { readonly contract: infer Contract extends AnyContractRouter } ? Contract : never;
 
-/** Handlers go through services; these are what services themselves are built on. */
+/** Handlers go through services; these are what services themselves are built on. Left out of the type only: the object still holds them. */
 type NotForHandlers = "config" | "getOrchestration" | "store" | "herdrClient" | "herdrDispatch" | "eventBus";
 
 export interface RoutePartServices extends Omit<ServicePartDeps, NotForHandlers> {
@@ -107,13 +107,28 @@ function mergeHandlers(existing: HandlerGroup, added: HandlerGroup): HandlerGrou
   return merged;
 }
 
-function handledPaths(group: HandlerGroup, prefix = ""): readonly string[] {
-  return Object.entries(group).flatMap(([key, child]) =>
-    isProcedure(child) ? [`${prefix}${key}`] : handledPaths(child, `${prefix}${key}.`));
+/** The two objects that say which procedure something is, whether it is the contract's own or a handler. */
+interface ProcedureIdentity {
+  readonly "~orpc": { readonly route: object; readonly meta: object };
 }
 
-function declaredPaths(contract: ContractGroup): readonly string[] {
-  return listContractProcedures(contract).map((entry) => entry.keyPath);
+type ProceduresByPath = ReadonlyMap<string, ProcedureIdentity>;
+
+function handledProcedures(group: HandlerGroup, prefix = ""): ProceduresByPath {
+  return new Map(Object.entries(group).flatMap(([key, child]): readonly (readonly [string, ProcedureIdentity])[] =>
+    isProcedure(child) ? [[`${prefix}${key}`, child]] : [...handledProcedures(child, `${prefix}${key}.`)]));
+}
+
+function declaredProcedures(contract: ContractGroup): ProceduresByPath {
+  return new Map(listContractProcedures(contract).map((entry) => [entry.keyPath, entry.procedure]));
+}
+
+/**
+ * Requests are matched and checked by what the handler carries, not by the name it is filed under. oRPC hands the
+ * contract's own `route` (address) and `meta` (access) objects on to the handler; a test fails if an upgrade changes that.
+ */
+function implementsProcedure(handler: ProcedureIdentity | undefined, declared: ProcedureIdentity): boolean {
+  return handler?.["~orpc"].route === declared["~orpc"].route && handler["~orpc"].meta === declared["~orpc"].meta;
 }
 
 function buildHandlers({ file, part }: FoundRoutePart, contract: ContractGroup, ctx: RoutePartServices): HandlerGroup {
@@ -130,42 +145,45 @@ function quote(keyPaths: readonly string[]): string {
   return keyPaths.map((keyPath) => `"${keyPath}"`).join(", ");
 }
 
-/** Records who handles what, and throws when a handler is unknown to the contract part, taken, or missing. */
-function claimProcedures(found: FoundRoutePart, declared: readonly string[], handled: readonly string[], fileByProcedure: Map<string, string>): void {
+/** Records who handles what, and throws when a handler is unknown to the contract part, taken, missing, or filed under another's name. */
+function claimProcedures(found: FoundRoutePart, declared: ProceduresByPath, handled: ProceduresByPath, fileByProcedure: Map<string, string>): void {
   const { file, part: { contractPart } } = found;
-  const unknown = handled.filter((keyPath) => !declared.includes(keyPath));
+  const handledPaths = [...handled.keys()];
+  const unknown = handledPaths.filter((keyPath) => !declared.has(keyPath));
   if (unknown.length > 0) throw new Error(`Route part ${file} handles ${quote(unknown)}, not declared by contract part ${contractPart}`);
-  const taken = handled.filter((keyPath) => fileByProcedure.has(keyPath));
+  const taken = handledPaths.filter((keyPath) => fileByProcedure.has(keyPath));
   if (taken.length > 0) {
     const files = new Set(taken.map((keyPath) => fileByProcedure.get(keyPath)));
     throw new Error(`${quote(taken)} handled more than once: ${[...files, file].join(" and ")}`);
   }
-  const missing = declared.filter((keyPath) => !handled.includes(keyPath));
+  const missing = [...declared.keys()].filter((keyPath) => !handled.has(keyPath));
   if (missing.length > 0) throw new Error(`Route part ${file} has no handler for ${quote(missing)} of contract part ${contractPart}`);
-  for (const keyPath of handled) fileByProcedure.set(keyPath, file);
+  const misfiled = [...declared].filter(([keyPath, procedure]) => !implementsProcedure(handled.get(keyPath), procedure)).map(([keyPath]) => keyPath);
+  if (misfiled.length > 0) throw new Error(`Route part ${file} has the handler of a different procedure under ${quote(misfiled)}; build each one from guarded.<same name>`);
+  for (const keyPath of handledPaths) fileByProcedure.set(keyPath, file);
 }
 
 /**
  * Merges the route parts into the hand-written router without touching it, and throws, naming the procedure
- * and the files, unless every procedure of every contract part has exactly one handler.
+ * and the files, unless every procedure of every contract part has exactly one handler, made for it.
  *
  * Callers see the type of `base`: what the parts add is only reached over HTTP, never by name.
  */
 export function assembleRouter<Base extends object>(sources: RoutePartSources & { readonly base: Base }): Base;
 export function assembleRouter({ base, routeParts, contractParts: parts, ctx }: RoutePartSources & { readonly base: object }): object {
   const baseHandlers = readHandlers(BASE_ROUTER_FILE, base);
-  const fileByProcedure = new Map(handledPaths(baseHandlers).map((keyPath) => [keyPath, BASE_ROUTER_FILE]));
+  const fileByProcedure = new Map([...handledProcedures(baseHandlers).keys()].map((keyPath) => [keyPath, BASE_ROUTER_FILE]));
   let router = baseHandlers;
   for (const found of routeParts) {
     const { file, part } = found;
     const contract = Object.hasOwn(parts, part.contractPart) ? parts[part.contractPart]?.contract : undefined;
     if (contract === undefined) throw new Error(`Route part ${file} is for contract part ${part.contractPart}, which does not exist`);
     const handlers = buildHandlers(found, contract, ctx);
-    claimProcedures(found, declaredPaths(contract), handledPaths(handlers), fileByProcedure);
+    claimProcedures(found, declaredProcedures(contract), handledProcedures(handlers), fileByProcedure);
     router = mergeHandlers(router, handlers);
   }
   for (const [key, { contract }] of Object.entries(parts)) {
-    const missing = declaredPaths(contract).filter((keyPath) => !fileByProcedure.has(keyPath));
+    const missing = [...declaredProcedures(contract).keys()].filter((keyPath) => !fileByProcedure.has(keyPath));
     if (missing.length > 0) throw new Error(`No route part handles ${quote(missing)} of contract part ${key}`);
   }
   return routeParts.length === 0 ? base : router;
