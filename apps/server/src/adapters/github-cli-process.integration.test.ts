@@ -110,13 +110,15 @@ function writeOverflowFakeGh(): { readonly ghCommand: string; readonly pidFile: 
   const dir = makeTempDir("orca-gh-overflow-");
   const ghCommand = join(dir, "gh");
   const pidFile = join(dir, "leader.pid");
+  const tempPidFile = `${pidFile}.tmp`;
   writeExecutableScript(
     ghCommand,
     [
       `#!${process.execPath}`,
       `const fs = require("node:fs");`,
       `process.on("SIGTERM", () => {});`,
-      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), "utf8");`,
+      `fs.writeFileSync(${JSON.stringify(tempPidFile)}, String(process.pid), "utf8");`,
+      `fs.renameSync(${JSON.stringify(tempPidFile)}, ${JSON.stringify(pidFile)});`,
       `const chunk = Buffer.alloc(1024 * 1024, "a");`,
       `let written = 0;`,
       `function pump() {`,
