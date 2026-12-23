@@ -10,11 +10,12 @@ interface GitDir { readonly probe: HerdrExecResult; readonly unpushed?: string; 
 const clone = (unpushed = ""): GitDir => ({ probe: fakeHcExecResult({ stdout: "\n.git\n" }), unpushed });
 const linked = (unpushed = ""): GitDir => ({ probe: fakeHcExecResult({ stdout: "\n/srv/repo/.git/worktrees/one\n" }), unpushed });
 
-function fakeScratch(dirs: Readonly<Record<string, GitDir>>, found: Partial<Record<"test" | "find", HerdrExecResult>> = {}) {
+function fakeScratch(dirs: Readonly<Record<string, GitDir>>, found: Partial<Record<"test" | "find" | "realpath", HerdrExecResult>> = {}) {
   const calls: string[] = [];
   const execOnMachine = ({ argv }: RemoteExecParams): Promise<HerdrExecResult> => {
     calls.push(argv.join(" "));
     if (argv[0] === "test") return Promise.resolve(found.test ?? fakeHcExecResult());
+    if (argv[0] === "realpath") return Promise.resolve(found.realpath ?? fakeHcExecResult({ stdout: `${argv[1] ?? ""}\n` }));
     if (argv[0] === "find") return Promise.resolve(found.find ?? fakeHcExecResult({ stdout: Object.keys(dirs).map((dir) => `${dir}/.git\n`).join("") }));
     const dir = dirs[argv[2] ?? ""];
     if (dir === undefined) return Promise.resolve(fakeHcExecResult({ code: 128 }));
@@ -49,8 +50,16 @@ describe("checkScratchCommits", () => {
     expect(await fakeScratch({ [`${SCRATCH}/app`]: { probe: outer } }).check()).toMatchObject({ ok: false, kind: "unknown" });
   });
 
+  it("登记的路径是符号链接 → 到真实路径里找", async () => {
+    const { calls, check } = fakeScratch({ "/data/real/app": clone(`${SHA}\n`) }, { realpath: fakeHcExecResult({ stdout: "/data/real\n" }) });
+    expect(await check()).toMatchObject({ ok: false, kind: "unpushed", findings: [{ gitDir: "/data/real/app" }] });
+    expect(calls.filter((call) => call.startsWith("find "))).toEqual([expect.stringMatching(/^find \/data\/real /u)]);
+  });
+
   it.each([
     { when: "目录在不在问不出来", found: { test: fakeHcExecResult({ code: null, timedOut: true }) } },
+    { when: "真实路径解不出来", found: { realpath: fakeHcExecResult({ code: 137 }) } },
+    { when: "刚还在、解真实路径时没了", found: { realpath: fakeHcExecResult({ code: 1 }) } },
     { when: "find 报错", found: { find: fakeHcExecResult({ code: 1, stderr: "Permission denied" }) } },
     { when: "find 的输出被截断", found: { find: { ...fakeHcExecResult(), truncated: true } } },
   ])("$when → 查不出来", async ({ found }) => {

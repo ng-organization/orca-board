@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { readStdout, type CheckFailure, type GcRulesDeps } from "./work-group-gc-exec.ts";
+import { readRealPath, readStdout, type CheckFailure, type GcRulesDeps } from "./work-group-gc-exec.ts";
 import { checkPathExists, findStrayCommits, listCommits } from "./work-group-tree-checks.ts";
 
 /** 哪个 git 目录没过；`commits` 是没推的那几条线各自最前面的提交，没查成时为空。 */
@@ -43,7 +43,10 @@ export async function checkScratchCommits(deps: GcRulesDeps, machine: string, sc
   const found = await checkPathExists(deps, machine, scratchDir);
   if (!found.ok) return unknown(scratchDir, found.detail);
   if (!found.exists) return { ok: true };
-  const listed = await readStdout(deps, machine, "find", ["find", scratchDir, "-name", "node_modules", "-prune", "-o", "-name", ".git", "-print"]);
+  // find 不跟着最后一级的符号链接走；后面摘登记删的是真实路径里的，查的也得是它。
+  const resolved = await readRealPath(deps, machine, scratchDir);
+  if (!resolved.ok || resolved.real === null) return unknown(scratchDir, resolved.ok ? "could not resolve the real path" : resolved.detail);
+  const listed = await readStdout(deps, machine, "find", ["find", resolved.real, "-name", "node_modules", "-prune", "-o", "-name", ".git", "-print"]);
   if (!listed.ok) return unknown(scratchDir, listed.detail);
   const refusals: ScratchCommitRefusal[] = [];
   for (const entry of listed.stdout.split(/\r?\n/u).filter((line) => line.length > 0)) {

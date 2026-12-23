@@ -31,7 +31,8 @@ const SHA = "a".repeat(40);
 const TREE = { groupId: "wg-1-abc123", machine: "m1", repoPath: "/srv/repo-disband", worktreePath: "/srv/wt/one", branch: "feat/1" };
 
 /** 分支没换、PR 头提交就是本地头提交、干净；`answers` 按子命令改其中几样。 */
-function fakeMachine(answers: Readonly<Record<string, HerdrExecResult>>) {
+function fakeMachine(answers: Readonly<Record<string, HerdrExecResult>>, movesAfterCheck = false) {
+  let headLooks = 0;
   const steps: string[] = [];
   const defaults: Readonly<Record<string, HerdrExecResult>> = {
     gh: fakeHcExecResult({ stdout: JSON.stringify([{ number: 1, state: "MERGED", headRefOid: SHA }]) }),
@@ -41,6 +42,9 @@ function fakeMachine(answers: Readonly<Record<string, HerdrExecResult>>) {
     execOnMachine: ({ argv }: RemoteExecParams) => {
       const verb = argv[0] === "git" ? argv[3] ?? "" : argv[0] ?? "";
       if (verb === "worktree" || verb === "rm") steps.push(argv.slice(argv[0] === "git" ? 3 : 0).join(" "));
+      if (verb === "rev-parse" && argv.at(-1) === "HEAD") headLooks += 1;
+      if (verb === "rev-parse" && movesAfterCheck && headLooks > 1) return Promise.resolve(fakeHcExecResult({ stdout: `${"b".repeat(40)}\n` }));
+      if (verb === "realpath") return Promise.resolve(fakeHcExecResult({ stdout: `${argv[1] ?? ""}\n` }));
       return Promise.resolve(answers[verb] ?? defaults[verb] ?? fakeHcExecResult());
     },
   } satisfies Pick<HerdrClientPort, "execOnMachine">;
@@ -63,6 +67,14 @@ describe("解散收登记的工作目录", () => {
   ])("不带 force：$status，一条删除命令都不发", async ({ status, answers }) => {
     const { steps, deps } = fakeMachine(answers);
     expect(await removeDisbandedWorktree(deps, { ...TREE, force: false })).toMatchObject({ status });
+    expect(steps).toEqual([]);
+  });
+
+  it("三样都过以后、动手之前又多了一个提交 → 不删", async () => {
+    const { steps, deps } = fakeMachine({}, true);
+    const outcome = await removeDisbandedWorktree(deps, { ...TREE, force: false });
+    expect(outcome.status).toBe("check_failed_preserved");
+    expect(outcome.detail).toContain("head_changed");
     expect(steps).toEqual([]);
   });
 
@@ -95,7 +107,7 @@ describe("解散收登记的工作目录", () => {
 
 describe("解散收验收临时目录", () => {
   const clean = async (answers: Readonly<Record<string, HerdrExecResult>>, options?: { readonly force: boolean }) => {
-    const { steps, deps } = fakeMachine({ realpath: fakeHcExecResult({ stdout: "/srv/scratch\n" }), find: fakeHcExecResult({ stdout: "/srv/scratch/app/.git\n" }), "rev-parse": fakeHcExecResult({ stdout: "\n.git\n" }), ...answers });
+    const { steps, deps } = fakeMachine({ find: fakeHcExecResult({ stdout: "/srv/scratch/app/.git\n" }), "rev-parse": fakeHcExecResult({ stdout: "\n.git\n" }), ...answers });
     return { steps, items: await cleanupDisbandedRosterAssets(deps, rosterWithScratch("/srv/scratch"), { byCode: new Map(), byName: new Map() }, options) };
   };
   const UNPUSHED = { "rev-list": fakeHcExecResult({ stdout: `${SHA}\n` }) };
