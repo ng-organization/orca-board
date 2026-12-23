@@ -137,12 +137,27 @@ export interface DraftBoard {
   readonly resumeAgent: (agentId: AgentId) => void;
   /** 切换某个 AI 所在机器的可达性（只用于 m2 上的 claude-remote）。 */
   readonly setReachable: (agentId: AgentId, reachable: boolean) => void;
+  /** 改某个 AI 的状态（只用于能收消息的几种状态）。 */
+  readonly setStatus: (agentId: AgentId, status: "idle" | "working" | "new_reply") => void;
+  /** AI 走了：终端关掉，从列表里消失。 */
+  readonly removeAgent: (agentId: AgentId) => void;
+  /** 推一条「待答问题有变化」，看板随后重新拉问题列表。 */
+  readonly pushQuestionsChanged: () => void;
 }
 
+/** 假后台此刻认的 AI 名单（状态随事件变），给包在外面的假接口核对用。 */
+export type AgentRoster = readonly AgentSummary[];
+export type WrapDraftFetch = (base: typeof globalThis.fetch, roster: AgentRoster) => typeof globalThis.fetch;
+
 function createBoardEvents(server: FakeSeg5ServerState, agents: AgentSummary[]) {
-  const stream = new QueueStream<Segment5BoardEvent>();
+  let stream = new QueueStream<Segment5BoardEvent>();
   let seq = 1;
-  stream.push(Segment5BoardEventSchema.parse({ kind: "snapshot", seq, serverTime: SERVER_TIME, reason: "initial", projects: [{ ...PROJECT, agents }] }));
+  /** 每次连上都是一条新的流，先给一份此刻的快照（退出再登录会连第二次）。 */
+  const subscribe = (signal: AbortSignal): AsyncIterable<Segment5BoardEvent> => {
+    stream = new QueueStream<Segment5BoardEvent>();
+    stream.push(Segment5BoardEventSchema.parse({ kind: "snapshot", seq, serverTime: SERVER_TIME, reason: "initial", projects: [{ ...PROJECT, agents }] }));
+    return stream.toIterable(signal);
+  };
   const upsert = (agentId: AgentId, patch: Record<string, unknown>): void => {
     const index = agents.findIndex((a) => a.id === agentId);
     const current = agents[index];
@@ -152,28 +167,33 @@ function createBoardEvents(server: FakeSeg5ServerState, agents: AgentSummary[]) 
     if (event.kind === "agent_upserted") agents[index] = event.agent;
     stream.push(event);
   };
+  const remove = (agentId: AgentId): void => {
+    agents.splice(agents.findIndex((a) => a.id === agentId), 1);
+    seq += 1;
+    stream.push(Segment5BoardEventSchema.parse({ kind: "agent_removed", seq, serverTime: SERVER_TIME, projectId: PROJECT.id, agentId }));
+  };
   const questionsChanged = (changeKind: "registered" | "cancelled"): void => {
     stream.push(Segment5BoardEventSchema.parse({
       kind: "questions_changed", seq, serverTime: SERVER_TIME, pendingCount: server.questions.length, changeKind, questionId: null,
     }));
   };
-  return { stream, upsert, questionsChanged };
+  return { subscribe, upsert, remove, questionsChanged };
 }
 
-/** 挂一个已登录的看板（onReload 是替身）；一开始没有待答问题。 */
-export function mountDraftBoard(): DraftBoard {
+/** 挂一个已登录的看板（onReload 是替身）；一开始没有待答问题。wrapFetch 可以在假接口外面再包一层。 */
+export function mountDraftBoard(wrapFetch: WrapDraftFetch = (base) => base): DraftBoard {
   const server: FakeSeg5ServerState = { questions: [], listCalls: 0, answerCalls: [] };
-  const events = createBoardEvents(server, makeDraftBoardAgents());
+  const agents = makeDraftBoardAgents();
+  const events = createBoardEvents(server, agents);
   const credentialStore = createBrowserCredentialStore(createMemoryStorage());
   credentialStore.write("tok-owner-868");
-  const conversationEvents = new QueueStream<ConversationEvent>();
   const onReload = vi.fn<() => void>();
   render(
     <BoardApp
       baseUrl={BOARD_ORIGIN} credentialStore={credentialStore} initialLocale="zh-CN" onReload={onReload} now={() => Date.now()}
-      apiBundle={createBoardApiClient({ baseUrl: BOARD_ORIGIN, getToken: () => credentialStore.read(), fetch: createDraftApiFetch(server) })}
-      eventStreamAdapter={{ subscribeEvents: (...args) => Promise.resolve(events.stream.toIterable(args[1].signal)) }}
-      conversationStreamAdapter={{ subscribeConversation: (...args) => Promise.resolve(conversationEvents.toIterable(args[1].signal)) }}
+      apiBundle={createBoardApiClient({ baseUrl: BOARD_ORIGIN, getToken: () => credentialStore.read(), fetch: wrapFetch(createDraftApiFetch(server), agents) })}
+      eventStreamAdapter={{ subscribeEvents: (...args) => Promise.resolve(events.subscribe(args[1].signal)) }}
+      conversationStreamAdapter={{ subscribeConversation: (...args) => Promise.resolve(new QueueStream<ConversationEvent>().toIterable(args[1].signal)) }}
       locationHistory={{ location: { pathname: "/", search: "", hash: "" }, history: { replaceState: () => undefined } }}
     />,
   );
@@ -193,23 +213,29 @@ export function mountDraftBoard(): DraftBoard {
     },
     resumeAgent: (agentId) => { events.upsert(agentId, { status: "working", waitingKind: null, activity: "Continuing" }); },
     setReachable: (agentId, reachable) => { events.upsert(agentId, { machineReachable: reachable }); },
+    setStatus: (agentId, status) => { events.upsert(agentId, { status, waitingKind: null }); },
+    removeAgent: events.remove,
+    pushQuestionsChanged: () => { events.questionsChanged("cancelled"); },
   };
 }
 
-async function findAgentList(): Promise<HTMLElement> {
+type Press = (el: HTMLElement) => void;
+const clickWithMouse: Press = (el) => { fireEvent.click(el); };
+
+async function findAgentList(press: Press): Promise<HTMLElement> {
   const drawerTrigger = screen.queryByTestId("mobile-drawer-trigger");
   if (drawerTrigger === null) return screen.findByTestId(/^(sidebar-)?project-list$/u);
-  fireEvent.click(drawerTrigger);
+  press(drawerTrigger);
   return within(await screen.findByRole("dialog")).findByTestId(/^(sidebar-)?project-list$/u);
 }
 
-/** 打开某个 AI 的对话。手机宽度下若已在对话页，先点左上角打开抽屉再从列表里选。 */
-export async function openAgent(agentId: AgentId): Promise<void> {
-  const list = await findAgentList();
+/** 打开某个 AI 的对话。手机宽度下若已在对话页，先点左上角打开抽屉再从列表里选。press 是怎么点（默认鼠标）。 */
+export async function openAgent(agentId: AgentId, press: Press = clickWithMouse): Promise<void> {
+  const list = await findAgentList(press);
   const row = await within(list).findByTestId(`project-row-${PROJECT.id}`);
   const toggle = row.querySelector('[aria-expanded="false"]');
-  if (toggle instanceof HTMLElement) fireEvent.click(toggle);
-  fireEvent.click(await within(list).findByTestId(`agent-open-${agentId}`));
+  if (toggle instanceof HTMLElement) press(toggle);
+  press(await within(list).findByTestId(`agent-open-${agentId}`));
   await waitFor(() => { expect(screen.queryByRole("dialog")).toBeNull(); });
   await screen.findByTestId("conversation-view");
 }
