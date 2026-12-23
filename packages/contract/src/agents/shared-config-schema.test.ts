@@ -145,7 +145,7 @@ it("rejects invalid shared sections and reconnect_max_ms < reconnect_initial_ms"
 });
 
 it.each([
-  { key: "github_refresh_seconds", min: 10, max: 3600 },
+  { key: "github_refresh_seconds", min: 60, max: 3600 },
   { key: "merged_hours", min: 1, max: 168 },
 ])("[work_overview] $key：只收 $min 到 $max 的整数，写错时指明是这一项", ({ key, min, max }) => {
   const problems = (value: unknown): unknown[] => [

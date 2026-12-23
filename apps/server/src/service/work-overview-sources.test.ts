@@ -43,6 +43,13 @@ it("等你的 AI：只列等你的，起始时间用 statusSince，那句话从�
   ]));
 });
 
+it("补充九第 4 条：一个 AI 有几条没答的，取最早的那条，跟卡片上是同一条；不拿别的 AI 的", async () => {
+  const world = new OverviewWorld();
+  world.agents = [{ id: "m1:t_a" }, { id: "m1:t_b" }];
+  world.questions = { "m1:t_b": "另一个 AI 问的", "m1:t_a": ["先问的", "中间问的", "最后问的"] };
+  expect(byAgent(itemsOf((await world.load()).waitingAgents))).toMatchObject([{ question: "先问的" }, { question: "另一个 AI 问的" }]);
+});
+
 it("等你的 AI：提问服务出错，AI 照列，那句话写 null", async () => {
   const world = new OverviewWorld();
   world.agents = [{ id: "m1:t_a" }];
@@ -151,6 +158,17 @@ it("各组排着的单：照名册的先后，去掉正在做的那张；解散�
   world.core.writeDocDirect(WORK_GROUPS_INDEX_DOC_NAME, { groups: [GROUP, OTHER_GROUP, "wg-9-zzz999"] });
   const { groupQueues } = await world.load();
   expect({ ...groupQueues, value: itemsOf(groupQueues).toSorted((left, right) => left.projectId.localeCompare(right.projectId)) }).toEqual(ok([QUEUE, OTHER_QUEUE]));
+});
+
+it.each([
+  { label: "做完了、队列空了：没有正在做的", completedIssues: [101], issueQueue: [], currentIssue: null, queuedIssues: [] },
+  { label: "做完了、后面还排着别的：没有正在做的，后面的照列", completedIssues: [101], issueQueue: [103], currentIssue: null, queuedIssues: [103] },
+  { label: "做完了又重新排进来：照样是正在做的", completedIssues: [101], issueQueue: [101, 103], currentIssue: 101, queuedIssues: [103] },
+  { label: "做完的是别的单：不受影响", completedIssues: [99], issueQueue: [], currentIssue: 101, queuedIssues: [] },
+])("补充九第 3 条：名册停在 101 上，$label", async ({ completedIssues, issueQueue, currentIssue, queuedIssues }) => {
+  const world = new OverviewWorld();
+  world.setGroups([{ groupId: GROUP, issueNumber: 101, completedIssues, issueQueue }]);
+  expect((await world.load()).groupQueues).toEqual(ok([{ projectId: PROJECT, currentIssue, queuedIssues }]));
 });
 
 it("各组排着的单：名册的目录读不出来是整个断了", async () => {

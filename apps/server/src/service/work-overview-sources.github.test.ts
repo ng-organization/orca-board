@@ -2,24 +2,14 @@
 // 几个组共用一个号，所以除了结果对不对，还数问了几次、带了什么参数。时间只看 world.nowMs。
 import { ISSUES_LIST_MAX_ITEMS } from "@orca-board/contract";
 import { expect, it } from "vitest";
-import { flagOf, type FakeIssue, type GhCall } from "./work-overview-github-test-fixture.ts";
+import { flagOf, type GhCall } from "./work-overview-github-test-fixture.ts";
 import {
-  HOUR_MS, MINUTE_MS, OTHER_PROJECT, OTHER_REMOTE, OverviewWorld, PROJECT, ago, githubGap, infoOf, itemsOf, numbersOf, ok, type Loaded,
+  HOUR_MS, MINUTE_MS, OTHER_PROJECT, OTHER_REMOTE, OverviewWorld, PROJECT, REVIEW_LABEL, ago, githubGap, infoOf, itemsOf, labeled, numbersOf, ok,
+  oldIssue, worldWith, type Loaded,
 } from "./work-overview-sources-test-fixture.ts";
 
-const LONG_AGO = ago(90 * 24 * HOUR_MS);
-const REVIEW_LABEL = "ready-for-human";
-const oldIssue = (number: number, fields: Partial<FakeIssue> = {}): FakeIssue =>
-  ({ number, title: `早就关了的 ${String(number)}`, state: "CLOSED", closedAt: LONG_AGO, ...fields });
-const labeled = (at: string, label = REVIEW_LABEL): NonNullable<FakeIssue["timeline"]>[number] => ({ event: "labeled", label, at });
 const anyGithubGap = githubGap(expect.any(String));
 const anyTime: unknown = expect.any(String);
-
-function worldWith(...issues: readonly FakeIssue[]): OverviewWorld {
-  const world = new OverviewWorld();
-  world.github.setIssues(issues);
-  return world;
-}
 
 /** 该有的单里，既没取到、又没写缺口的那几张。 */
 function lostSilently(loaded: Loaded, expected: readonly number[], projectId = PROJECT): number[] {
@@ -46,7 +36,7 @@ it("第 1 条：一轮就两次列表，开着的一次、最近关的一次，�
   expect(world.github.calls.map((call) => call.what).toSorted()).toEqual(["list closed", "list open"]);
   for (const { args } of world.github.calls) {
     expect(flagOf(args, "--limit")).toBe(String(ISSUES_LIST_MAX_ITEMS));
-    expect(flagOf(args, "--json")?.split(",")).toEqual(expect.arrayContaining(["number", "title", "state", "labels", "updatedAt", "parent", "subIssues"]));
+    expect(flagOf(args, "--json")?.split(",")).toEqual(expect.arrayContaining(["number", "title", "state", "labels", "updatedAt", "url", "parent", "subIssues"]));
   }
 });
 
@@ -239,10 +229,14 @@ it("第 4 条：小单没给全的，带缺口", async () => {
   expect(loaded.issueInfo.gaps).toEqual([anyGithubGap]);
 });
 
-it.each([null, "gitlab.com/acme/widgets"])("第 5 条：不在 GitHub 上的项目（%s）不算缺，也不去问", async (remote) => {
+it.each([
+  { label: "本机的目录，没有仓库地址", id: "local:m1:0123456789abcdef", remote: null },
+  { label: "地址在别的网站", id: PROJECT, remote: "gitlab.com/acme/widgets" },
+])("第 5 条：不在 GitHub 上的项目（$label）不算缺，也不去问", async ({ id, remote }) => {
   const world = new OverviewWorld();
-  world.remotes = { [PROJECT]: remote };
-  world.startWork(101);
+  world.projects = [{ id, name: "widgets" }];
+  world.remotes = { [id]: remote };
+  world.startWork(101, id);
   const { issueInfo, reviewIssues } = await world.load();
   expect([issueInfo, reviewIssues]).toEqual([ok([]), ok([])]);
   expect(world.github.calls).toEqual([]);
@@ -265,6 +259,7 @@ it("第 6 条：几个页面同时查，共用正在取的那一轮", async () =
 const FAILURES: readonly { readonly label: string; readonly reason: string; readonly fail: (world: OverviewWorld) => void }[] = [
   { label: "两次都失败", reason: "not_logged_in", fail: ({ github }) => { github.failWhen = () => "not_logged_in"; } },
   { label: "回来的不成样子", reason: "failed", fail: ({ github }) => { github.answerWith = () => ({ message: "Server Error" }); } },
+  { label: "补充九第 1 条：有远端的项目，仓库地址眼下认不出", reason: "failed", fail: (world) => { world.remotes = { [PROJECT]: null }; } },
   { label: "查仓库地址报错", reason: "failed", fail: (world) => { world.remotes = { [PROJECT]: new Error("boom") }; } },
 ];
 function repair(world: OverviewWorld): void {
