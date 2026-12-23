@@ -1,5 +1,5 @@
 // 验收测试：#1347 四块放在一起：排队、刚做完、逐个断开来源、真的没有、两个项目同号。纯函数，手摆来源。
-// 「等你定」「在做」的细则在旁边两份里测；口径见 #1347 的正文和两条留言。
+// 「等你定」「在做」的细则在旁边两份里测；口径见 #1347 的正文和四条留言。
 import { expect, it } from "vitest";
 import {
   OTHER_PROJECT, PROJECT, at, buildOverview, down, gapOf, info, issueRef, mergedEntry, mergedOf, numbersOf, ok, okBlock, openIssue, openOf, progressOf,
@@ -107,6 +107,40 @@ it("补充 4：流水账断了：排队把各组排着的全列，有大单的�
     issueInfo: ok([info(200, "大单", { childNumbers: [201, 202] }), info(201, "小单一", { parentNumber: 200 }), info(202, "小单二", { parentNumber: 200 })]),
   });
   expect(queued).toEqual(okBlock([queuedRow(202, 201, "小单二"), queuedRow(301, 202)], [JOURNAL]));
+});
+
+/** 大单 200 带 201、202；201、302 关了，202、303 刚合入，都还挂在组里。 */
+const LEFTOVERS: Sources = {
+  mergedEntries: mergedOf([mergedEntry(202, 40, 1402), mergedEntry(303, 50, 1403)]),
+  issueInfo: ok([
+    info(200, "大单", { childNumbers: [201, 202] }), info(201, "关了的小单", { parentNumber: 200, closed: true }), info(202, "合入的小单", { parentNumber: 200 }),
+    info(302, "关了的单", { closed: true }), info(304, "关了又在做的", { closed: true }),
+  ]),
+};
+
+it("补充四第 3 条：关了的、刚合入的还挂在组里：不列进排队，有没有大单都一样；关了又在做的照旧算在做", async () => {
+  const { inProgress, queued } = await buildOverview({
+    ...LEFTOVERS, openIssues: openOf([openIssue(304, [["coding", 10]])]), groupQueues: ok([queueOf(101, [301, 201, 202, 302, 303, 304])]),
+  });
+  expect(inProgress).toEqual(okBlock([{ issue: issueRef(304, "关了又在做的"), progress: progressOf(["coding", 10]), children: [], childrenTotal: 0 }]));
+  expect(queued).toEqual(okBlock([queuedRow(301, 101)]));
+});
+
+it("补充四第 4 条：流水账断了：大单、小单照旧全列进排队，查得到已经关了的、刚合入的不列", async () => {
+  const { queued } = await buildOverview({
+    ...LEFTOVERS, openIssues: down(JOURNAL), groupQueues: ok([queueOf(101, [301, 200, 203, 201, 202, 302, 303])]),
+  });
+  expect(queued).toEqual(okBlock([queuedRow(301, 101), queuedRow(200, 301, "大单"), queuedRow(203, 200)], [JOURNAL]));
+});
+
+it.each([
+  ["跳过做完的，等前面最近一张没做完的", { openIssues: openOf([]) }, queueOf(101, [302, 305, 303, 306]), [queuedRow(305, 101), queuedRow(306, 305)]],
+  ["关了、还在做的不算做完，照旧等它", { openIssues: openOf([openIssue(304, [["coding", 10]])]) }, queueOf(101, [304, 305]), [queuedRow(305, 304)]],
+  ["正在做的那张也做完了，前面没有别的：写「不知道」", { openIssues: openOf([]) }, queueOf(303, [302, 305]), [queuedRow(305, null)]],
+  ["流水账断了也一样", { openIssues: down(JOURNAL) }, queueOf(302, [303, 305, 302, 306]), [queuedRow(305, null), queuedRow(306, 305)]],
+])("补充四第 5 条：排在做完的单后面：%s", async (name, openIssues, queue, rows) => {
+  const { queued } = await buildOverview({ ...LEFTOVERS, ...openIssues, groupQueues: ok([queue]) });
+  expect(queued.items, name).toEqual(rows);
 });
 
 /** 两个项目的大单、小单、排着的、合入的全都同号，只有内容不同。 */
