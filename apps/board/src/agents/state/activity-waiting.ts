@@ -76,10 +76,29 @@ export function resolveEffectiveAnomaly(
   return null;
 }
 
-export function isSevereAnomaly(anomaly: AgentAnomaly): boolean {
-  return (
-    anomaly.kind === "quota_exhausted" || anomaly.kind === "approval_stuck"
-  );
+export type AnomalyTone = "waiting" | "muted" | "danger";
+
+export function resolveAnomalyTone(anomaly: AgentAnomaly): AnomalyTone {
+  switch (anomaly.kind) {
+    case "approval_stuck":
+      return "waiting";
+    case "stalled":
+    case "done_idle":
+      return "muted";
+    case "quota_exhausted":
+      return "danger";
+  }
+}
+
+export function resolveAnomalyBadgeColorClass(anomaly: AgentAnomaly): string {
+  switch (resolveAnomalyTone(anomaly)) {
+    case "danger":
+      return "bg-status-error-bg text-danger-fg";
+    case "waiting":
+      return "bg-warning-badge-bg text-status-waiting-fg";
+    case "muted":
+      return "bg-bg-raised text-text-muted";
+  }
 }
 
 export function attentionSinceOfAgent(

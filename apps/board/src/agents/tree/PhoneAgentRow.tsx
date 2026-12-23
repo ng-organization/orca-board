@@ -10,16 +10,19 @@ import {
 } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { resolveRowWaitingText } from "../state/activity-waiting.ts";
 import type { AgentRowText } from "../state/labels.ts";
-import { AnomalyBadge, getRowActivityText } from "./AgentRowParts.tsx";
+import { AnomalyBadge } from "./AgentRowParts.tsx";
+import type { ResolvedRowActivity } from "./approval-activity.ts";
 
-const ROLE_SEPARATOR = "：";
+const ROLE_SEPARATOR = "\uFF1A";
 const ICON_SLOT_CLASS = "mr-1.5 flex w-5 shrink-0 justify-center";
 
-/** The name without its leading role: line 2 already says it. `hideRoleTag` means the name does start with that role. */
+/** Strips `<role>：` when the name begins with its own role followed by non-empty rest; keeps bare role names intact. */
 function nameWithoutRole(displayName: string, labels: AgentRowText["rowLabels"]): string {
   if (!labels.hideRoleTag) return displayName;
+  const sepIndex = displayName.indexOf(ROLE_SEPARATOR);
+  if (sepIndex < 0) return displayName;
   const ownPrefix = `${labels.roleLabel ?? ""}${ROLE_SEPARATOR}`;
-  const prefixLength = displayName.startsWith(ownPrefix) ? ownPrefix.length : displayName.indexOf(ROLE_SEPARATOR) + 1;
+  const prefixLength = displayName.startsWith(ownPrefix) ? ownPrefix.length : sepIndex + 1;
   const rest = displayName.slice(prefixLength).trim();
   return rest.length > 0 ? rest : displayName;
 }
@@ -57,6 +60,7 @@ interface PhoneAgentRowProps {
   readonly text: AgentRowText;
   readonly guides: readonly TreeGuide[];
   readonly anomaly: AgentAnomaly | null;
+  readonly activity: ResolvedRowActivity;
   readonly referenceNowMs: number;
   readonly isSelected: boolean;
   /** Id of line 2 after the role: describes the row to screen readers in full even where the screen cuts it off. The row's name already says the role. */
@@ -65,13 +69,33 @@ interface PhoneAgentRowProps {
   readonly onSelectAgent: (agent: AgentSummary) => void;
 }
 
-function PhoneDetailLine(props: PhoneAgentRowProps): ReactElement {
-  const { locale, agent, anomaly, referenceNowMs } = props;
+function resolvePhoneDetail(
+  locale: Locale,
+  agent: AgentSummary,
+  anomaly: AgentAnomaly | null,
+  activity: ResolvedRowActivity,
+  referenceNowMs: number,
+): ResolvedRowActivity {
+  const waitingText = resolveRowWaitingText(locale, agent, anomaly, referenceNowMs);
+  const preferApprovalActivity =
+    agent.status === "waiting" &&
+    agent.waitingKind === "approval" &&
+    agent.waitingOn?.kind === "owner" &&
+    activity.text !== null;
+  if (waitingText !== null && !preferApprovalActivity) {
+    return { text: waitingText, title: waitingText };
+  }
+  return activity;
+}
+
+function PhoneDetailLine(props: PhoneAgentRowProps & { readonly showRoleTag: boolean }): ReactElement {
+  const { locale, agent, anomaly, activity, referenceNowMs, showRoleTag } = props;
   const { roleLabel } = props.text.rowLabels;
-  const detail = resolveRowWaitingText(locale, agent, anomaly, referenceNowMs) ?? getRowActivityText(locale, agent);
+  const detail = resolvePhoneDetail(locale, agent, anomaly, activity, referenceNowMs);
+  const hideActivityTime = anomaly?.kind === "stalled";
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-caption leading-tight" title={detail ?? undefined}>
-      {roleLabel !== null ? (
+    <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-caption leading-tight" title={detail.title ?? undefined}>
+      {showRoleTag && roleLabel !== null ? (
         <span className="max-w-24 shrink-0 truncate text-accent" data-label-key="role" title={t(locale, "board.terminal_role_aria", { value: roleLabel })}>
           {t(locale, "board.terminal_role_tag", { value: roleLabel })}
         </span>
@@ -86,10 +110,12 @@ function PhoneDetailLine(props: PhoneAgentRowProps): ReactElement {
             {t(locale, "board.unreported_hint")}
           </span>
         ) : null}
-        {detail !== null ? <span className={mergeClassNames("min-w-0 flex-1 truncate", detailColorClass(agent.status))}>{detail}</span> : null}
-        <span className={mergeClassNames("ml-auto shrink-0 whitespace-nowrap tabular-nums", props.isSelected ? "text-text-secondary" : "text-text-muted")}>
-          {formatRelativeActivity(locale, agent.lastActivityAt ?? agent.statusSince, referenceNowMs)}
-        </span>
+        {detail.text !== null ? <span className={mergeClassNames("min-w-0 flex-1 truncate", detailColorClass(agent.status))}>{detail.text}</span> : null}
+        {!hideActivityTime ? (
+          <span className={mergeClassNames("ml-auto shrink-0 whitespace-nowrap tabular-nums", props.isSelected ? "text-text-secondary" : "text-text-muted")}>
+            {formatRelativeActivity(locale, agent.lastActivityAt ?? agent.statusSince, referenceNowMs)}
+          </span>
+        ) : null}
       </span>
     </span>
   );
@@ -98,6 +124,8 @@ function PhoneDetailLine(props: PhoneAgentRowProps): ReactElement {
 export function PhoneAgentRow(props: PhoneAgentRowProps): ReactElement {
   const { locale, agent, text } = props;
   const isPinned = agent.pinnedAt !== undefined;
+  const shownName = nameWithoutRole(text.displayName, text.rowLabels);
+  const showRoleTag = text.rowLabels.roleLabel !== null && (!text.rowLabels.hideRoleTag || shownName !== text.displayName);
   return (
     <div className={mergeClassNames("agent-row-container relative flex h-11 min-w-0 items-stretch", isPinned && "agent-row-container--pinned")}>
       {agent.status === "waiting" ? (
@@ -112,15 +140,17 @@ export function PhoneAgentRow(props: PhoneAgentRowProps): ReactElement {
         <TreeGuides guides={props.guides} />
         <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
           <span className="flex min-w-0 items-center">
-            <span className={ICON_SLOT_CLASS}><SidebarStatusDot locale={locale} kind={resolveAgentDotKind(agent.status)} name={text.displayName} /></span>
+            <span className={ICON_SLOT_CLASS}>
+              <SidebarStatusDot locale={locale} kind={resolveAgentDotKind(agent.status)} name={text.displayName} paused={props.anomaly !== null} />
+            </span>
             <span className="min-w-0 truncate text-agent leading-tight font-medium" title={t(locale, "board.agent_name", { name: text.displayName })}>
-              {t(locale, "board.agent_name", { name: nameWithoutRole(text.displayName, text.rowLabels) })}
+              {t(locale, "board.agent_name", { name: shownName })}
             </span>
             {isPinned ? <span data-pin-icon="true" aria-hidden="true" className="terminal-pin-icon ml-1 shrink-0 text-accent" /> : null}
           </span>
           <span className="flex min-w-0 items-center">
             <span className={ICON_SLOT_CLASS}><TerminalFamilyIcon family={agent.provider} /></span>
-            <PhoneDetailLine {...props} />
+            <PhoneDetailLine {...props} showRoleTag={showRoleTag} />
           </span>
         </span>
       </button>

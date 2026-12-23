@@ -9,15 +9,20 @@ import {
   TerminalLabelTags,
   type TreeGuide,
 } from "../../terminals/tree/TerminalTreeParts.tsx";
+import { useIsPhoneViewport } from "../sidebar/board-viewport.ts";
 import {
   DEFAULT_STALL_MINUTES,
-  isSevereAnomaly,
+  resolveAnomalyTone,
   resolveEffectiveAnomaly,
   resolveRowWaitingText,
 } from "../state/activity-waiting.ts";
-import { useIsPhoneViewport } from "../sidebar/board-viewport.ts";
 import { resolveAgentRowText } from "../state/labels.ts";
-import { AnomalyBadge, getRowActivityText } from "./AgentRowParts.tsx";
+import { AnomalyBadge } from "./AgentRowParts.tsx";
+import {
+  resolveRowActivity,
+  usePendingApprovalForAgent,
+  type ResolvedRowActivity,
+} from "./approval-activity.ts";
 import { PhoneAgentRow } from "./PhoneAgentRow.tsx";
 
 export interface AgentRowProps {
@@ -44,19 +49,12 @@ function resolveAgentRowClassName(
   isWaiting: boolean,
   anomaly: AgentAnomaly | null,
 ): string {
-  const anomalyRing =
-    anomaly !== null
-      ? isSevereAnomaly(anomaly)
-        ? "ring-1 ring-inset ring-danger-border"
-        : "ring-1 ring-inset ring-border-waiting"
-      : "";
+  const tone = anomaly !== null ? resolveAnomalyTone(anomaly) : null;
   const surfaceClass = isSelected
-    ? mergeClassNames("agent-row-item--selected bg-bg-selected", anomalyRing)
-    : anomaly !== null
-      ? isSevereAnomaly(anomaly)
-        ? "agent-row-item--anomaly bg-danger-bg ring-1 ring-inset ring-danger-border hover:bg-danger-bg"
-        : "agent-row-item--anomaly bg-status-waiting-bg ring-1 ring-inset ring-border-waiting hover:bg-status-waiting-bg"
-      : isWaiting
+    ? "agent-row-item--selected bg-bg-selected"
+    : tone === "danger"
+      ? "agent-row-item--anomaly bg-danger-bg hover:bg-danger-bg"
+      : isWaiting || tone === "waiting"
         ? "agent-row-item--waiting bg-status-waiting-bg hover:bg-bg-hover"
         : "bg-transparent hover:bg-bg-hover";
   return mergeClassNames(
@@ -72,9 +70,10 @@ function AgentRowPrimaryLine(props: {
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
   readonly hideRoleTag: boolean;
+  readonly hideActivityTime: boolean;
   readonly referenceNowMs: number;
 }): ReactElement {
-  const { locale, agent, displayName, roleLabel, groupLabel, hideRoleTag, referenceNowMs } = props;
+  const { locale, agent, displayName, roleLabel, groupLabel, hideRoleTag, hideActivityTime, referenceNowMs } = props;
   const machineReachable = isAgentMachineReachable(agent);
   const lastActivityIso = agent.lastActivityAt ?? agent.statusSince;
   return (
@@ -104,9 +103,11 @@ function AgentRowPrimaryLine(props: {
           <span className="machine-unreachable-tag">{t(locale, "board.machine_unreachable")}</span>
         ) : null}
       </span>
-      <span className="agent-activity-time shrink-0 font-mono text-caption leading-tight whitespace-nowrap text-text-muted tabular-nums">
-        {formatRelativeActivity(locale, lastActivityIso, referenceNowMs)}
-      </span>
+      {!hideActivityTime ? (
+        <span className="agent-activity-time shrink-0 font-mono text-caption leading-tight whitespace-nowrap text-text-muted tabular-nums">
+          {formatRelativeActivity(locale, lastActivityIso, referenceNowMs)}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -115,20 +116,20 @@ function AgentRowSecondaryLine(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
   readonly anomaly: AgentAnomaly | null;
+  readonly activity: ResolvedRowActivity;
   readonly referenceNowMs: number;
 }): ReactElement | null {
-  const { locale, agent, anomaly, referenceNowMs } = props;
+  const { locale, agent, anomaly, activity, referenceNowMs } = props;
   const waitingText = resolveRowWaitingText(locale, agent, anomaly, referenceNowMs);
-  const activityText = getRowActivityText(locale, agent);
   const isUnreported = agent.status === "unreported";
-  if (anomaly === null && waitingText === null && activityText === null && !isUnreported) return null;
+  if (anomaly === null && waitingText === null && activity.text === null && !isUnreported) return null;
   const badgeNode = anomaly !== null ? <AnomalyBadge locale={locale} agent={agent} anomaly={anomaly} referenceNowMs={referenceNowMs} /> : null;
-  const activityNode = activityText !== null ? (
+  const activityNode = activity.text !== null ? (
     <span
       className={mergeClassNames("min-w-0 flex-1 truncate text-caption leading-tight", agent.status === "error" ? "text-status-error-fg" : "text-text-secondary")}
-      title={activityText}
+      title={activity.title ?? activity.text}
     >
-      {activityText}
+      {activity.text}
     </span>
   ) : null;
   const inlineWithActivity = badgeNode !== null && waitingText === null && activityNode !== null;
@@ -163,9 +164,11 @@ function AgentRowView(props: AgentRowProps): ReactElement {
   } = props;
   const isPhone = useIsPhoneViewport();
   const detailId = useId();
+  const pendingApproval = usePendingApprovalForAgent(agent.id);
   const text = resolveAgentRowText(locale, agent, isSidebar, suppressGroupLabel);
   const dotKind = resolveAgentDotKind(agent.status);
   const anomaly = resolveEffectiveAnomaly(agent, referenceNowMs, stallMinutes);
+  const activity = resolveRowActivity(locale, agent, pendingApproval);
   const rowRef = useRef<HTMLLIElement | null>(null);
   const rename = useAgentRowRename({
     agent, isSidebar,
@@ -186,14 +189,15 @@ function AgentRowView(props: AgentRowProps): ReactElement {
     >
       {isPhone ? (
         <PhoneAgentRow
-          locale={locale} agent={agent} text={text} guides={guides} anomaly={anomaly} referenceNowMs={referenceNowMs}
-          isSelected={isSelected} detailId={detailId} onFocusRow={onFocusRow} onSelectAgent={onSelectAgent}
+          locale={locale} agent={agent} text={text} guides={guides} anomaly={anomaly} activity={activity}
+          referenceNowMs={referenceNowMs} isSelected={isSelected} detailId={detailId}
+          onFocusRow={onFocusRow} onSelectAgent={onSelectAgent}
         />
       ) : (
         <RenamableAgentRowBody
           locale={locale} agent={agent} displayName={text.displayName} isSidebar={isSidebar}
           guides={guides} rowTitle={text.rowTitle} openAriaLabel={text.openAriaLabel}
-          dotKind={dotKind} canRename={onRenameAgent !== undefined} rename={rename}
+          dotKind={dotKind} dotPaused={anomaly !== null} canRename={onRenameAgent !== undefined} rename={rename}
           onFocusRow={onFocusRow} onSelectAgent={onSelectAgent} onMarkReadAgent={onMarkReadAgent}
           {...(onTogglePin !== undefined ? { onTogglePin } : {})}
           cells={
@@ -202,9 +206,10 @@ function AgentRowView(props: AgentRowProps): ReactElement {
                 locale={locale} agent={agent} displayName={text.displayName}
                 roleLabel={text.rowLabels.roleLabel} groupLabel={text.rowLabels.groupLabel}
                 hideRoleTag={text.rowLabels.hideRoleTag}
+                hideActivityTime={anomaly?.kind === "stalled"}
                 referenceNowMs={referenceNowMs}
               />
-              <AgentRowSecondaryLine locale={locale} agent={agent} anomaly={anomaly} referenceNowMs={referenceNowMs} />
+              <AgentRowSecondaryLine locale={locale} agent={agent} anomaly={anomaly} activity={activity} referenceNowMs={referenceNowMs} />
             </>
           }
         />

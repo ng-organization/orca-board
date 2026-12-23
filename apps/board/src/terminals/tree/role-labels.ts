@@ -38,9 +38,11 @@ function lookupDisplayRoleMessageKey(roleLabel: string | null) {
   return Object.entries(DISPLAY_ROLE_MESSAGE_KEYS).find(([key]) => key === target)?.[1] ?? null;
 }
 
-/** True when the visible display name already begins with the localized or zh-CN role name followed by `：`. */
-function hasRolePrefixInName(displayName: string, localizedRole: string | null, zhRole: string | null): boolean {
-  const matches = (label: string | null): boolean => label !== null && label.length > 0 && displayName.startsWith(`${label}：`);
+/** True when the visible display name already equals or begins with (`<role>：`) the localized or zh-CN role name. */
+function hasRoleInName(displayName: string, localizedRole: string | null, zhRole: string | null): boolean {
+  const trimmed = displayName.trim();
+  const matches = (label: string | null): boolean =>
+    label !== null && label.length > 0 && (trimmed === label || trimmed.startsWith(`${label}\uFF1A`));
   return matches(localizedRole) || (zhRole !== localizedRole && matches(zhRole));
 }
 
@@ -65,6 +67,6 @@ export function resolveTreeRowLabels(
   return {
     roleLabel: localizedRoleLabel,
     groupLabel: suppressGroupLabel || hideSideGroup ? null : groupLabel,
-    hideRoleTag: displayName !== undefined && hasRolePrefixInName(displayName, localizedRoleLabel, zhRoleLabel),
+    hideRoleTag: displayName !== undefined && hasRoleInName(displayName, localizedRoleLabel, zhRoleLabel),
   };
 }

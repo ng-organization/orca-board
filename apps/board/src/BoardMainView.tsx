@@ -12,6 +12,7 @@ import { isMainStageSubpage, renderMainStageSubpage, toBottomNavEntry, type Main
 import { toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState, type MainSubpagesController, type WorkspaceSelection } from "./agents/sidebar/use-sidebar-workspace.ts";
 import { useSwipeOpenDrawer } from "./agents/sidebar/use-swipe-open-drawer.ts";
 import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
+import { PendingApprovalsContext, usePendingApprovalsByAgent } from "./agents/tree/approval-activity.ts";
 import { projectDisplayName } from "./agents/tree/ProjectRowHeader.tsx";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
 import { buildTerminalTree, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
@@ -78,21 +79,24 @@ function BoardProjectList(props: BoardProjectListProps): ReactElement {
   const activeSelection = props.activeMainPage === null ? props.selection : null;
   const selectedAgentId = activeSelection?.kind === "agent" ? activeSelection.agentId : null;
   const selectedTerminalId = activeSelection?.kind === "terminal" ? activeSelection.terminalId : null;
+  const pendingApprovals = usePendingApprovalsByAgent(props.questionsController.snapshot.questions);
   const pinOpts = props.onTogglePin !== undefined ? { onTogglePin: props.onTogglePin } : {};
   const renameOpts = props.onRenameAgent !== undefined ? { onRenameAgent: props.onRenameAgent } : {};
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-testid={props.isSidebar ? "sidebar-project-list" : "project-list"}>
-      {props.sections.map((section) => (
-        <ProjectSection
-          key={section.project.id} locale={props.locale} section={section} isSidebar={props.isSidebar}
-          isProjectExpanded={props.expandedProjectIds.has(section.project.id)} expandedToggleIds={props.expandedToggleIds}
-          referenceNowMs={props.referenceNowMs} stallMinutes={props.snapshot.stallMinutes} selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
-          onToggleProject={props.onToggleProject} onTogglePlainGroup={props.onTogglePlainGroup}
-          onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent} onSelectTerminal={props.onSelectTerminal}
-          {...renameOpts} {...pinOpts}
-        />
-      ))}
-    </div>
+    <PendingApprovalsContext value={pendingApprovals}>
+      <div className="flex min-w-0 flex-col gap-2" data-testid={props.isSidebar ? "sidebar-project-list" : "project-list"}>
+        {props.sections.map((section) => (
+          <ProjectSection
+            key={section.project.id} locale={props.locale} section={section} isSidebar={props.isSidebar}
+            isProjectExpanded={props.expandedProjectIds.has(section.project.id)} expandedToggleIds={props.expandedToggleIds}
+            referenceNowMs={props.referenceNowMs} stallMinutes={props.snapshot.stallMinutes} selectedAgentId={selectedAgentId} selectedTerminalId={selectedTerminalId}
+            onToggleProject={props.onToggleProject} onTogglePlainGroup={props.onTogglePlainGroup}
+            onSelectAgent={props.onSelectAgent} onMarkReadAgent={props.onMarkReadAgent} onSelectTerminal={props.onSelectTerminal}
+            {...renameOpts} {...pinOpts}
+          />
+        ))}
+      </div>
+    </PendingApprovalsContext>
   );
 }
 
@@ -134,14 +138,9 @@ function isSnapshotLoading(props: Pick<BoardMainViewProps, "snapshot" | "version
 function renderNarrowChrome(props: BoardMainViewProps, navHandlers: SidebarChromeNavHandlers, children: ReactElement, hideHeader?: boolean): ReactElement {
   return (
     <NarrowListChrome
-      locale={props.locale}
-      waitingAgentCount={props.snapshot.waitingAgentCount}
-      isDisconnected={props.isDisconnected}
-      activeBottomEntry={toBottomNavEntry(props.activeMainPage, props.isWideViewport)}
-      isWideViewport={props.isWideViewport}
-      alertsNode={props.alertsNode}
-      navHandlers={navHandlers}
-      onToggleLocale={props.onToggleLocale}
+      locale={props.locale} waitingAgentCount={props.snapshot.waitingAgentCount} isDisconnected={props.isDisconnected}
+      activeBottomEntry={toBottomNavEntry(props.activeMainPage, props.isWideViewport)} isWideViewport={props.isWideViewport}
+      alertsNode={props.alertsNode} navHandlers={navHandlers} onToggleLocale={props.onToggleLocale}
       {...(hideHeader === true ? { hideHeader: true } : {})}
     >
       {children}

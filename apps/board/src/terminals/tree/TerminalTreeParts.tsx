@@ -229,6 +229,7 @@ function renderStatusDotGlyph(kind: SidebarStatusDotKind): ReactElement {
 export interface StatusDotIconProps {
   readonly kind: SidebarStatusDotKind;
   readonly className?: string;
+  readonly paused?: boolean;
 }
 
 export function StatusDotIcon(props: StatusDotIconProps): ReactElement {
@@ -236,7 +237,7 @@ export function StatusDotIcon(props: StatusDotIconProps): ReactElement {
     <svg
       className={mergeClassNames(
         props.className ?? "block size-(--size-status-dot) shrink-0",
-        props.kind === "working" && "animate-spin motion-reduce:animate-none",
+        props.kind === "working" && props.paused !== true && "animate-spin motion-reduce:animate-none",
       )}
       viewBox="0 0 12 12"
       aria-hidden="true"
@@ -250,6 +251,7 @@ export interface SidebarStatusDotProps {
   readonly locale: Locale;
   readonly kind: SidebarStatusDotKind;
   readonly name: string;
+  readonly paused?: boolean;
   readonly onMarkRead?: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined;
 }
 
@@ -271,7 +273,7 @@ export function SidebarStatusDot(props: SidebarStatusDotProps): ReactElement {
   }
   return (
     <span className={STATUS_DOT_CLASS[props.kind]} data-status-dot={props.kind} aria-hidden="true">
-      <StatusDotIcon kind={props.kind} />
+      <StatusDotIcon kind={props.kind} {...(props.paused === true ? { paused: true } : {})} />
     </span>
   );
 }
