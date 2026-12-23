@@ -626,6 +626,9 @@ importers:
       '@orca-board/contract':
         specifier: workspace:*
         version: link:../contract
+      '@orca-board/host-runtime':
+        specifier: workspace:*
+        version: link:../host-runtime
 
   packages/contract:
     dependencies:

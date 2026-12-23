@@ -7,6 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@orca-board/contract": "workspace:*"
+    "@orca-board/contract": "workspace:*",
+    "@orca-board/host-runtime": "workspace:*"
   }
 }
