@@ -31,7 +31,7 @@ type InboxAnswer = NonNullable<WorkGroupInboxEntry["answer"]>;
 type FoundRecipient = Extract<AnswerRecipient, { readonly status: "found" }>;
 
 /** An answer that was let in and not sent yet. `deliverAnswer` checks everything again, because time may have passed. */
-export interface AcceptedAnswer {
+interface AcceptedAnswer {
   readonly caller: AnswerCaller;
   readonly input: AnswerInput;
   readonly groupId: InboxGroupId;

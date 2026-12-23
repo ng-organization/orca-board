@@ -1,7 +1,7 @@
 import { DEFAULT_LEAD_ROLE_ID, type WorkGroupInboxEntry, type WorkGroupRosterDoc } from "@orca-board/contract";
 
 /** What a person is shown about one `decide` entry. `unrecorded`: the work moved on and nobody noted the answer. */
-export type AskState = "waiting" | "answered" | "superseded" | "unrecorded";
+type AskState = "waiting" | "answered" | "superseded" | "unrecorded";
 
 /**
  * Nobody has answered this `decide` entry yet. Reminders and pruning use it, so it also holds for `unrecorded` ones:
@@ -11,7 +11,10 @@ export function isAwaitingAnswer(entry: WorkGroupInboxEntry): boolean {
   return entry.kind === "decide" && entry.answer === undefined && entry.supersededBy === undefined;
 }
 
-/** `null` for entries that are not `decide`. The order of the checks is part of the definition. */
+/**
+ * `null` for entries that are not `decide`. The order of the checks is part of the definition.
+ * @public The overview page (#1206) shows it.
+ */
 export function describeAsk(entry: WorkGroupInboxEntry, roster: WorkGroupRosterDoc | null): AskState | null {
   if (entry.kind !== "decide") return null;
   if (entry.supersededBy !== undefined) return "superseded";
