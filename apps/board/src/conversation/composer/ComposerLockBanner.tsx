@@ -290,7 +290,7 @@ export function ComposerImageStrip(props: {
 }): ReactElement | null {
   if (props.images.length === 0) return null;
   return (
-    <div className="flex flex-wrap items-center gap-2" data-testid="composer-image-strip">
+    <div className="flex flex-wrap items-center gap-2 select-none" data-testid="composer-image-strip">
       {props.images.map((item) => (
         <ComposerImageChip
           key={item.localId} locale={props.locale} item={item} disabled={props.disabled}

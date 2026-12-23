@@ -10,7 +10,7 @@ export interface SelectionHandlers {
 }
 
 export interface TouchHoldHandlers {
-  readonly onTouchStart: (target: EventTarget | null) => void;
+  readonly onTouchStart: (target: EventTarget | null, isFirstTouch: boolean) => void;
   readonly onTouchPointerDown: (target: EventTarget | null, pointerId: number, isPrimary: boolean) => void;
   readonly onTouchMove: () => void;
   readonly onTouchPointerEnd: (pointerId: number) => void;
@@ -46,7 +46,9 @@ export function attachSelectionListeners(scroller: HTMLDivElement | null, handle
 }
 
 export function attachTouchHoldListeners(handlers: TouchHoldHandlers): () => void {
-  const onTouchStart = (event: TouchEvent): void => { handlers.onTouchStart(event.target); };
+  const onTouchStart = (event: TouchEvent): void => {
+    handlers.onTouchStart(event.target, event.touches.length <= 1);
+  };
   const onTouchEnd = (event: TouchEvent): void => { if (event.touches.length === 0) handlers.onTouchAllReleased(); };
   const onPointerDown = (event: PointerEvent): void => {
     if (event.pointerType === "touch") handlers.onTouchPointerDown(event.target, event.pointerId, event.isPrimary);

@@ -131,6 +131,13 @@ function shouldKeepOnOutsideDown(target: EventTarget | null, refs: QuoteControlR
   return docked && evaluateSelectionQuote(refs.scrollRef.current, refs.buttonRef.current, true) !== null;
 }
 
+function flushPendingDockedScroll(refs: QuoteControlRefs): void {
+  const state = refs.stateRef.current;
+  if (!state.pendingScroll) return;
+  state.pendingScroll = false;
+  if (state.active && refs.scrollRef.current !== null) scrollSelectionIntoDockedView(refs.scrollRef.current);
+}
+
 function flushTouchHoldRelease(refs: QuoteControlRefs, scheduler: SyncScheduler): void {
   const state = refs.stateRef.current;
   clearTouchHoldState(state);
@@ -140,9 +147,7 @@ function flushTouchHoldRelease(refs: QuoteControlRefs, scheduler: SyncScheduler)
     scheduler.schedule(TOUCH_RELEASE_MOUNT_DELAY_MS);
     return;
   }
-  if (!state.pendingScroll) return;
-  state.pendingScroll = false;
-  if (state.active && refs.scrollRef.current !== null) scrollSelectionIntoDockedView(refs.scrollRef.current);
+  flushPendingDockedScroll(refs);
 }
 
 function resetTransientSyncState(state: QuoteSyncState): void {
@@ -176,10 +181,10 @@ function createTouchHoldHandlers(
   refreshSilence: () => void,
 ): TouchHoldHandlers {
   const state = refs.stateRef.current;
-  const beginHold = (target: EventTarget | null): boolean => {
+  const beginHold = (target: EventTarget | null, resetCycle: boolean): boolean => {
     if (isTargetInsideQuoteControl(target, refs.buttonRef.current, refs.barRef.current)) return false;
     clearCollapseTimer(state);
-    if (!state.touchHeld) {
+    if (!state.touchHeld || resetCycle) {
       clearSilenceTimer(state);
       state.touchSelectionChanges = 0;
       state.lastTouchRange = null;
@@ -188,9 +193,9 @@ function createTouchHoldHandlers(
     return true;
   };
   return {
-    onTouchStart: (target) => { beginHold(target); },
+    onTouchStart: (target, isFirstTouch) => { beginHold(target, isFirstTouch); },
     onTouchPointerDown: (target, pointerId, isPrimary) => {
-      if (!beginHold(target)) return;
+      if (!beginHold(target, isPrimary)) return;
       if (isPrimary) state.touchPointers.clear();
       state.touchPointers.add(pointerId);
     },
@@ -203,31 +208,36 @@ function createTouchHoldHandlers(
   };
 }
 
-function recordDeferredTouchSelection(
+function recordTouchHoldSelection(
   state: QuoteSyncState,
   range: Range,
   scheduler: SyncScheduler,
   refreshSilence: () => void,
 ): void {
   clearCollapseTimer(state);
-  state.deferredMount = true;
   if (!isSameRangeSnapshot(state.lastTouchRange, range)) {
     state.lastTouchRange = snapshotRange(range);
     state.touchSelectionChanges += 1;
   }
-  scheduler.clear();
+  if (!state.active) {
+    state.deferredMount = true;
+    scheduler.clear();
+  } else {
+    scheduler.schedule(SELECTION_DEBOUNCE_MS);
+  }
   refreshSilence();
 }
 
-function scheduleSilenceTimer(state: QuoteSyncState, scheduler: SyncScheduler, syncNow: () => void): void {
+function scheduleSilenceTimer(refs: QuoteControlRefs, scheduler: SyncScheduler, syncNow: () => void): void {
+  const state = refs.stateRef.current;
   if (!state.touchHeld || state.touchSelectionChanges < TOUCH_SILENCE_MIN_CHANGES) return;
   clearSilenceTimer(state);
   state.silenceTimer = setTimeout(() => {
+    const shouldSync = state.deferredMount || !state.active;
     clearTouchHoldState(state);
     if (state.pressing) { state.resyncAfterRelease = true; return; }
-    state.deferredMount = false;
-    scheduler.clear();
-    syncNow();
+    if (shouldSync) { state.deferredMount = false; scheduler.clear(); syncNow(); return; }
+    flushPendingDockedScroll(refs);
   }, TOUCH_SILENCE_FALLBACK_MS);
 }
 
@@ -245,8 +255,9 @@ export function mountQuoteSelectionSync(
     if (shouldDeferMount()) { state.deferredMount = true; return true; }
     return false;
   });
-  const refreshSilence = (): void => { scheduleSilenceTimer(state, scheduler, syncNow); };
+  const refreshSilence = (): void => { scheduleSilenceTimer(refs, scheduler, syncNow); };
   const resetAndHide = (clearHoldNow: boolean): void => {
+    const hadHoldSelection = state.touchSelectionChanges > 0 || state.deferredMount;
     state.pressing = false;
     state.resyncAfterRelease = false;
     state.deferredMount = false;
@@ -254,7 +265,7 @@ export function mountQuoteSelectionSync(
     clearSilenceTimer(state);
     scheduler.clear();
     if (clearHoldNow) clearTouchHoldState(state);
-    else if (state.touchHeld) scheduleCollapsedHoldReset(state);
+    else if (state.touchHeld && hadHoldSelection) scheduleCollapsedHoldReset(state);
     onUpdate(null);
   };
   const releaseAndSync = (): void => {
@@ -270,7 +281,7 @@ export function mountQuoteSelectionSync(
       if (sel === null || sel.isCollapsed || sel.rangeCount === 0) {
         if (state.pressing) state.resyncAfterRelease = true;
         else resetAndHide(false);
-      } else if (shouldDeferMount()) recordDeferredTouchSelection(state, sel.getRangeAt(0), scheduler, refreshSilence);
+      } else if (docked && state.touchHeld) recordTouchHoldSelection(state, sel.getRangeAt(0), scheduler, refreshSilence);
       else scheduler.schedule(SELECTION_DEBOUNCE_MS);
     },
     onMouseUp: (event) => { if (!isTargetInsideQuoteControl(event.target, refs.buttonRef.current, refs.barRef.current)) scheduler.schedule(0); },
