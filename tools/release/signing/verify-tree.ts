@@ -146,14 +146,20 @@ export async function verifyArtifactsMatchCleanCommitBuild(params: {
   try {
     const stagingAppDir = join(workDir, "ref-app");
     // 两件事都在往 workDir 里写：都停了才能往下走到清理，不然删目录的 ENOTEMPTY 会盖住真原因（#1323）。
+    // 做应用目录失败就叫停下载，不然下载一直不回来时，这里也一直等不完。
+    const nodeDownload = new AbortController();
     const [stageResult, nodeBinariesResult] = await Promise.allSettled([
       stageApp({
         repoRoot: params.repoRoot,
         commitSha: params.manifest.commitSha,
         stagingAppDir,
         publicKeyPath: params.pinnedPublicKey.filePath,
+      }).catch((err: unknown) => {
+        nodeDownload.abort();
+        throw err;
       }),
       resolveOfficialNodeBinaries({
+        signal: nodeDownload.signal,
         nodeVersion: params.manifest.nodeVersion,
         targets: RELEASE_TARGETS,
         cacheDir: params.cacheDir ?? join(workDir, "node-cache"),
