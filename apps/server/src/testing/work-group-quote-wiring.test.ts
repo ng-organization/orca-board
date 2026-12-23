@@ -38,44 +38,47 @@ async function bootQuote(h: WiringHarness, quoteIndex = true) {
   return { server, groupId };
 }
 
-function stepOf(h: WiringHarness, what: string, pred: (entry: TimelineEntry) => boolean): TimelineEntry {
-  const found = h.wiring.timeline.find(pred);
-  if (found === undefined) throw new Error(`no ${what} in timeline: ${JSON.stringify(h.wiring.timeline.map((e) => e.detail))}`);
-  return found;
+/** 时间线上第一个对得上的步骤发生时，box2 上的快照是否已落定；没有这一步则为 undefined。 */
+function quoteReadyAt(h: WiringHarness, pred: (entry: TimelineEntry) => boolean): boolean | undefined {
+  return h.wiring.timeline.find(pred)?.quoteReady;
 }
 
 it("派本机 m1 不同步；派远端 box2 先把纯哈希快照落进私有目录（0600、只含 docs / meta / postings），再建 worktree、起角色终端；随后撤销配对设备、关服都正常收尾", async () => {
   const h = await createWiringHarness();
   const { server, groupId } = await bootQuote(h);
-  spawnOk(await spawn(server, groupId, workerBody({ machine: "m1", name: "wk-local" })), "spawn worker → m1");
-  expect(h.wiring.timeline.filter((e) => e.quote).map((e) => e.detail), "local spawn never syncs a remote snapshot").toEqual([]);
+  const local = await spawn(server, groupId, workerBody({ machine: "m1", name: "wk-local" }));
+  expect.soft(h.wiring.timeline.filter((e) => e.quote).map((e) => e.detail), "local spawn never syncs a remote snapshot").toEqual([]);
 
-  spawnOk(await spawn(server, groupId, workerBody({ worktree: WORKTREE })), "spawn worker → box2");
+  const remote = await spawn(server, groupId, workerBody({ worktree: WORKTREE }));
   const snapshot = h.wiring.settledSnapshot();
-  if (snapshot === undefined) throw new Error("box2 private quote directory holds no settled pure-hash snapshot");
-  expect(snapshot.mode & 0o077, `snapshot mode ${snapshot.mode.toString(8)}`).toBe(0);
-  expect(sqliteTables(snapshot.data), "pure-hash snapshot strips the local files table").toEqual(["docs", "meta", "postings"]);
-  const worktree = stepOf(h, "git worktree add on box2", (e) => e.kind === "exec" && e.machine === REMOTE && e.detail.includes("worktree add"));
-  const run = stepOf(h, "role terminal.run on box2", (e) => e.kind === "run" && e.role && e.machine === REMOTE);
-  expect({ worktree: worktree.quoteReady, run: run.quoteReady }, "snapshot settled on box2 before worktree / terminal.run").toEqual({ worktree: true, run: true });
-  expect(h.wiring.quote.violations, "quote sync never touches the hub itself").toEqual([]);
+  expect.soft(snapshot === undefined ? "no settled snapshot on box2" : snapshot.mode & 0o077, "snapshot is private").toBe(0);
+  expect.soft(snapshot === undefined ? [] : sqliteTables(snapshot.data), "pure-hash snapshot strips the local files table").toEqual(["docs", "meta", "postings"]);
+  const ready = {
+    worktree: quoteReadyAt(h, (e) => e.kind === "exec" && e.machine === REMOTE && e.detail.includes("worktree add")),
+    run: quoteReadyAt(h, (e) => e.kind === "run" && e.role && e.machine === REMOTE),
+  };
+  expect.soft(ready, "snapshot settled on box2 before worktree / terminal.run").toEqual({ worktree: true, run: true });
+  expect.soft(h.wiring.quote.violations, "quote sync never touches the hub itself").toEqual([]);
 
   const pairing = await createPairingOk(server);
   const exchanged = ExchangePairingOutputSchema.parse(okJson(await exchangeNow(server, byCode(pairing.code)), "pairing.exchange"));
-  expect((await revokeDevice(server, exchanged.device.id, server.ownerToken)).status, "devices.revoke").toBe(200);
-  expect(await tokenStatus(server, server.ownerToken), "server keeps serving after the revoke").toBe(200);
-  await expect(server.stop(), "server.stop() settles without throwing (timers and queues are released)").resolves.toBeUndefined();
+  expect.soft((await revokeDevice(server, exchanged.device.id, server.ownerToken)).status, "devices.revoke").toBe(200);
+  expect.soft(await tokenStatus(server, server.ownerToken), "server keeps serving after the revoke").toBe(200);
+  await expect.soft(server.stop(), "server.stop() settles without throwing (timers and queues are released)").resolves.toBeUndefined();
+  spawnOk(local, "spawn worker → m1");
+  spawnOk(remote, "spawn worker → box2");
 });
 
 it("本机原话索引库缺失 → 派往 box2 硬拒（决定第 70 条），不建 worktree、不起终端；派本机 m1 照常成功", async () => {
   const h = await createWiringHarness();
   const { server, groupId } = await bootQuote(h, false);
   const remote = await spawn(server, groupId, workerBody({ worktree: WORKTREE }));
+  expect.soft(await leftovers(h, server), "missing local quote index").toEqual(NOTHING_LEFT);
+  expect.soft(h.wiring.settledSnapshot(), "nothing reached box2").toBeUndefined();
+  const local = await spawn(server, groupId, workerBody({ machine: "m1", name: "wk-local" }));
+  expect.soft(h.wiring.roleRuns().map((r) => r.params.on ?? "m1")).toEqual(["m1"]);
   expectRejected(remote, "spawn worker → box2 without a local quote index", QUOTE_REASON);
-  expect(await leftovers(h, server), "missing local quote index").toEqual(NOTHING_LEFT);
-  expect(h.wiring.settledSnapshot(), "nothing reached box2").toBeUndefined();
-  spawnOk(await spawn(server, groupId, workerBody({ machine: "m1", name: "wk-local" })), "spawn worker → m1");
-  expect(h.wiring.roleRuns().map((r) => r.params.on ?? "m1")).toEqual(["m1"]);
+  spawnOk(local, "spawn worker → m1");
 });
 
 it("往 box2 同步快照失败（私有目录写不进去）→ 硬拒派往 box2，不建 worktree、不起终端", async () => {
@@ -83,6 +86,6 @@ it("往 box2 同步快照失败（私有目录写不进去）→ 硬拒派往 bo
   h.wiring.quote.device(REMOTE).fs.faults.readOnlyHome = true;
   const { server, groupId } = await bootQuote(h);
   const remote = await spawn(server, groupId, workerBody({ worktree: WORKTREE }));
+  expect.soft(await leftovers(h, server), "quote sync failure").toEqual(NOTHING_LEFT);
   expectRejected(remote, "spawn worker → box2 when quote sync fails", QUOTE_REASON);
-  expect(await leftovers(h, server), "quote sync failure").toEqual(NOTHING_LEFT);
 });

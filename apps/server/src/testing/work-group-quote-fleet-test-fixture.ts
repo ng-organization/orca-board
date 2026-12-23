@@ -51,7 +51,6 @@ export class FakeDevice {
   readonly name: string;
   readonly os: "Darwin" | "Linux";
   state: HerdrMachineState;
-  listed = true;
   chunkWrites = 0;
   /** 任何端口调用（不管设备连没连上）指向本设备的次数。 */
   attempts = 0;
@@ -113,7 +112,7 @@ export class FakeFleet {
       throw new Error(`${via}: quote sync must never touch the hub itself`);
     }
     const dev = this.devices.get(machine);
-    if (dev === undefined || !dev.listed) {
+    if (dev === undefined) {
       this.violations.push(`${via} aimed at unknown machine "${machine}"`);
       throw new Error(`${via}: machine_unknown ${machine}`);
     }
@@ -132,7 +131,6 @@ export class FakeRemoteClient implements Pick<HerdrClientPort, "execOnMachine" |
 
   listMachines(): Promise<readonly HerdrMachineView[]> {
     const views = [...this.#fleet.devices.values()]
-      .filter((d) => d.listed)
       .map((d) => ({ name: d.name, target: d.name, id: d.name, host: `${d.name}.lan`, version: "0.1.23", state: d.state }));
     return Promise.resolve(views);
   }
