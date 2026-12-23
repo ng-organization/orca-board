@@ -195,7 +195,8 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
   applyEvent(event: Segment5BoardEvent, localNowMs: number = Date.now()): BoardEventApplyStatus {
     const decision = shouldApplySegment5BoardEvent(event, this.snapshot.lastAppliedDurableSeq);
     if (decision.resync) return "resync_required";
-    if (!decision.apply) return "ignored";
+    // Only tells pages that show the work journal to ask again; nothing kept here comes from it.
+    if (!decision.apply || event.kind === "journal_changed") return "ignored";
     if (event.kind === "questions_changed") {
       return this.applyQuestionsChanged(event.serverTime, localNowMs);
     }

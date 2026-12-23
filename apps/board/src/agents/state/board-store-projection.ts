@@ -145,6 +145,7 @@ type EphemeralBoardEventKind =
   | "agent_activity"
   | "conversation_updated"
   | "questions_changed"
+  | "journal_changed"
   | "alert_triggered"
   | "vapid_rotated"
   | "push_delivery_alert";
