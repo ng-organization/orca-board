@@ -2,7 +2,6 @@
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { checkGhInvocation, runGhWrapper, type GuardDeps } from "../../check-outbound-github.ts";
-import { allowedWith, deniedWith } from "./outbound-gh-decision-test-fixture.ts";
 
 const BOUND = "fake-new-org/fake-repo";
 const OLD = "fake-old-org/fake-repo";
@@ -28,15 +27,27 @@ function stubDeps(overrides: Partial<GuardDeps> = {}, env: GuardDeps["env"] = {}
   };
 }
 
+// check:deps 不许单测引用 tools/guard 下的夹具，所以这两个断言在这里另写一份内存版。
+/** 拦下，理由写明「已拦下」并含 needles 每一项，不含 forbidden 任何一项。 */
+function deniedWith(needles: readonly string[], forbidden: readonly string[] = []): unknown {
+  const reason: unknown = expect.toSatisfy(
+    (text: string) => ["已拦下", ...needles].every((part) => text.includes(part)) && !forbidden.some((part) => text.includes(part)),
+    `应含 ${needles.join("、")}，不应含 ${forbidden.join("、")}`,
+  );
+  return { action: "deny", reason };
+}
+
+const ALLOWED = { action: "allow", stdinBytes: null };
+
 it("把绑定仓库、别名和 GH_REPO 交给参数判断：指向别处或认不出的命令拒绝，指向绑定仓库或别名放行", async () => {
   const env = { ORCA_BOARD_BOUND_REPO: BOUND, ORCA_BOARD_BOUND_REPO_ALIASES: ` ${OLD} ` };
   expect(await checkGhInvocation([...COMMENT, "-R", OTHER], stubDeps({}, env))).toEqual(deniedWith([OTHER, "不一致"]));
   expect(await checkGhInvocation(COMMENT, stubDeps({}, { ...env, GH_REPO: OTHER }))).toEqual(deniedWith([OTHER, "不一致"]));
   // 命令名的位置上可能是正文，不像命令名就不许原样打出来。
   expect(await checkGhInvocation(["my-custom-alias", "1", "-b", "hello"], stubDeps({}, env))).toEqual(deniedWith(["未识别的 gh 子命令", "不显示"], ["my-custom-alias"]));
-  expect(await checkGhInvocation([...COMMENT, "-R", BOUND], stubDeps({}, env))).toEqual(allowedWith());
-  expect(await checkGhInvocation([...COMMENT, "-R", OLD], stubDeps({}, env))).toEqual(allowedWith());
-  expect(await checkGhInvocation(["api", `repos/${OLD}/pulls`], stubDeps({}, env))).toEqual(allowedWith());
+  expect(await checkGhInvocation([...COMMENT, "-R", BOUND], stubDeps({}, env))).toEqual(ALLOWED);
+  expect(await checkGhInvocation([...COMMENT, "-R", OLD], stubDeps({}, env))).toEqual(ALLOWED);
+  expect(await checkGhInvocation(["api", `repos/${OLD}/pulls`], stubDeps({}, env))).toEqual(ALLOWED);
 });
 
 it("绑定仓库和别名由调用方直接传入、没设环境变量时一样算数", async () => {
@@ -47,8 +58,8 @@ it("绑定仓库和别名由调用方直接传入、没设环境变量时一样�
       Promise.resolve(`已拦下：核对了 ${boundRepo} 和 ${String(boundRepoAliases)}`),
   });
   expect(await checkGhInvocation([...COMMENT, "-R", OTHER], direct)).toEqual(deniedWith([OTHER, "不一致"]));
-  expect(await checkGhInvocation([...COMMENT, "-R", BOUND], direct)).toEqual(allowedWith());
-  expect(await checkGhInvocation([...COMMENT, "-R", OLD], direct)).toEqual(allowedWith());
+  expect(await checkGhInvocation([...COMMENT, "-R", BOUND], direct)).toEqual(ALLOWED);
+  expect(await checkGhInvocation([...COMMENT, "-R", OLD], direct)).toEqual(ALLOWED);
   expect(await checkGhInvocation(["run", "rerun", "1"], direct)).toEqual(deniedWith([`核对了 ${BOUND} 和 ${OLD}`]));
 });
 
@@ -87,9 +98,9 @@ it("只在设了绑定仓库、命令又依赖当前目录时核对远端，并�
     ["run", "rerun", "--help"],
     ["run", "rerun", "1", "-R", BOUND],
   ]) {
-    expect(await checkGhInvocation(args, deps(bound)), args.join(" ")).toEqual(allowedWith());
+    expect(await checkGhInvocation(args, deps(bound)), args.join(" ")).toEqual(ALLOWED);
   }
-  expect(await checkGhInvocation(["run", "rerun", "1"], deps({}))).toEqual(allowedWith());
+  expect(await checkGhInvocation(["run", "rerun", "1"], deps({}))).toEqual(ALLOWED);
   expect(seen).toHaveLength(cwdCommands.length);
 });
 
@@ -99,7 +110,7 @@ it("绑定配置写坏时一律拒绝：只设别名没设绑定仓库、别名�
   for (const aliases of ["not-a-repo", OLD, ","]) {
     expect(await checkGhInvocation(elsewhere, stubDeps({}, { ORCA_BOARD_BOUND_REPO_ALIASES: aliases }))).toEqual(deniedWith(["未同时设置 ORCA_BOARD_BOUND_REPO"]));
   }
-  expect(await checkGhInvocation(elsewhere, stubDeps({}, { ORCA_BOARD_BOUND_REPO_ALIASES: "   " }))).toEqual(allowedWith());
+  expect(await checkGhInvocation(elsewhere, stubDeps({}, { ORCA_BOARD_BOUND_REPO_ALIASES: "   " }))).toEqual(ALLOWED);
 
   for (const args of [explicit, ["api", `repos/${BOUND}/pulls`], ["run", "rerun", "1"], ["auth", "status"]]) {
     const env = { ORCA_BOARD_BOUND_REPO: BOUND, ORCA_BOARD_BOUND_REPO_ALIASES: `${OLD},not-a-repo` };
@@ -118,8 +129,8 @@ it("两遍扫描任意一遍缺 gitleaks、报错时，发文字的命令拦下�
     const broken = failing({ kind: "error", message: "gitleaks timed out after 30s" });
     expect(await checkGhInvocation(COMMENT, missing)).toEqual(deniedWith(["未找到 gitleaks"]));
     expect(await checkGhInvocation(COMMENT, broken)).toEqual(deniedWith([`${source}扫描失败`, "timed out", "不能查就不发"]));
-    expect(await checkGhInvocation(["issue", "view", "23"], missing)).toEqual(allowedWith());
-    expect(await checkGhInvocation(["pr", "list"], broken)).toEqual(allowedWith());
+    expect(await checkGhInvocation(["issue", "view", "23"], missing)).toEqual(ALLOWED);
+    expect(await checkGhInvocation(["pr", "list"], broken)).toEqual(ALLOWED);
   }
 });
 
@@ -128,8 +139,8 @@ it("没设私人词配置、配置用不了时，发文字的命令拦下；不�
   const unusable = stubDeps({ checkPrivateConfigReadable: () => Promise.resolve("里面没有规则") });
   expect(await checkGhInvocation(COMMENT, unset)).toEqual(deniedWith(["缺本机私人词配置"]));
   expect(await checkGhInvocation(COMMENT, unusable)).toEqual(deniedWith(["缺本机私人词配置", "里面没有规则"]));
-  expect(await checkGhInvocation(["pr", "list"], unset)).toEqual(allowedWith());
-  expect(await checkGhInvocation(["pr", "list"], unusable)).toEqual(allowedWith());
+  expect(await checkGhInvocation(["pr", "list"], unset)).toEqual(ALLOWED);
+  expect(await checkGhInvocation(["pr", "list"], unusable)).toEqual(ALLOWED);
 });
 
 it("引用文件、标准输入、--fill 的提交说明读不到时拦下", async () => {
