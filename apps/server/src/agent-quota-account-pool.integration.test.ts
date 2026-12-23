@@ -4,10 +4,10 @@
 // - agy 终端的前台进程是最里层的 agy，跟终端根进程不是同一个：收集进程树时漏传根 PID，就连不到终端、认不出账号。
 // - PATH 最前面放一个什么都不吐的假 pgrep，macOS 上只能靠 ps 父子表往下认（本机 pgrep 收不到 agy-swap 下的子进程时就是这样）；
 //   Linux 上后台按 /proc 收进程树、不调 pgrep。
-// - 查额度命令故意慢 400 毫秒，beforeAll 里几个请求同时来，看冷启动时是不是只执行一次；之后整份测试都在 3 分钟缓存内。
+// - 查额度命令故意慢 400 毫秒，beforeAll 里几个请求同时来，看冷启动时是不是只执行一次；之后都在 3 分钟缓存内，只有最后一条拨过缓存期再执行一次。
 // 造数里的邮箱、别名、路径都是假隐私串，响应里一个都不能有。分档线两侧、选额度池、短名映射的全部分支在内存单测里。
 // 对话自报归属见 agent-quota-self-reported.integration.test.ts。
-import { GetAgentQuotaOutputSchema, LOCAL_MACHINE_CODE, RemoteRepoProjectIdSchema, findQuotaLeakViolations, type GetAgentQuotaOutput } from "@orca-board/contract";
+import { GetAgentQuotaOutputSchema, LOCAL_MACHINE_CODE, ListQuotaOutputSchema, RemoteRepoProjectIdSchema, findQuotaLeakViolations, type GetAgentQuotaOutput } from "@orca-board/contract";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { apiGet, cleanupTelemetry, spawnProcessTree, startTelemetryServer, type ApiReply, type JsonRecord, type TelemetryServer } from "./conversation-header-test-fixture.ts";
 import { cleanupQuotaApi, installPathTrap, writeFakeQuotaCommand, type FakeQuotaCommand } from "./quota-api-test-fixture.ts";
@@ -18,6 +18,7 @@ const EMAIL_LIKE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/u;
 const RESETS_AT = "2026-12-19T12:00:00Z";
 const FETCHED_AT = "2026-12-15T08:55:00Z";
 const COMMAND_DELAY_MS = 400;
+const AGY_USAGE_AGE_SECONDS = 60;
 
 /** cswap：2 号 5 小时正好 80%；它的按模型周限里混进一条拿邮箱当名字的；5 号是全局 active 且用得很满（认不出账号时绝不能拿它猜）。 */
 function cswapStdout(): string {
@@ -30,11 +31,16 @@ function cswapStdout(): string {
   return JSON.stringify({ schemaVersion: 1, activeAccountNumber: 5, accounts: [account(2, 80, 10), account(5, 95, 97)] });
 }
 
+/** cswap：唯一的 2 号被限流，没有一个账号报得出数据时间。 */
+const RATE_LIMITED_CSWAP = JSON.stringify({
+  schemaVersion: 1, activeAccountNumber: 2, accounts: [{ number: 2, email: LEAK.email, active: true, usageStatus: "unavailable", usage: null, usageError: "http-429" }],
+});
+
 /** agy-swap：1 号是全局 active 且用得很满；7 号主池 5% / 30%、第三方池 10% / 85%，正在跑的 agy 进程归它。 */
 function agySwapStdout(agyPid: number): string {
   const bucket = (usedPct: number): JsonRecord => ({ usedPct, resetsAt: RESETS_AT });
   const account = (number: number, usage: JsonRecord): JsonRecord => ({
-    number, email: LEAK.email, alias: LEAK.alias, active: number === 1, usageStatus: "ok", usage, usageAgeSeconds: 60, models: ["gemini-4-neon-high"],
+    number, email: LEAK.email, alias: LEAK.alias, active: number === 1, usageStatus: "ok", usage, usageAgeSeconds: AGY_USAGE_AGE_SECONDS, models: ["gemini-4-neon-high"],
   });
   return JSON.stringify({
     schemaVersion: 1, activeAccountNumber: 1, backend: "file",
@@ -49,7 +55,8 @@ function agySwapStdout(agyPid: number): string {
 interface Fleet {
   readonly started: TelemetryServer;
   readonly commands: readonly FakeQuotaCommand[];
-  readonly advanceSeconds: (seconds: number) => void;
+  /** 拨后台的钟，返回拨完的时刻（毫秒）。 */
+  readonly advanceSeconds: (seconds: number) => number;
 }
 
 async function startFleet(): Promise<Fleet> {
@@ -73,7 +80,11 @@ async function startFleet(): Promise<Fleet> {
       { address: "codex", app: "codex", argv: ["codex"], labels: { "orca.account": "codex-solo" } },
     ],
   });
-  return { started, commands: [claude, agy], advanceSeconds: (seconds) => { nowMs += seconds * 1_000; } };
+  const advanceSeconds = (seconds: number): number => {
+    nowMs += seconds * 1_000;
+    return nowMs;
+  };
+  return { started, commands: [claude, agy], advanceSeconds };
 }
 
 let fleet: Fleet | null = null;
@@ -164,4 +175,14 @@ it("与 GET /quota 共用缓存：冷启动时同时来的请求、之后 3 分�
   for (const address of ["claude-labeled", "agy-on-gemini"]) await quotaOf(address);
   expect((await apiGet(ready().started.server, "/quota")).status).toBe(200);
   expect(ready().commands.map((command) => command.calls())).toEqual([1, 1]);
+});
+
+it("缓存过期后重查，Claude Code 的账号全被限流、报不出数据时间：这一组的 dataUpdatedAt 用命令跑完的时刻；agy 照旧用它自己报的", async () => {
+  ready().commands[0]?.setPlan({ stdout: RATE_LIMITED_CSWAP });
+  const ranAtMs = ready().advanceSeconds(200);
+  const { providers } = ListQuotaOutputSchema.parse((await apiGet(ready().started.server, "/quota")).body);
+  expect(providers.filter(({ status }) => status === "ok").map(({ provider, dataUpdatedAt }) => [provider, dataUpdatedAt])).toEqual([
+    ["claude_code", new Date(ranAtMs).toISOString()],
+    ["agy", new Date(ranAtMs - AGY_USAGE_AGE_SECONDS * 1_000).toISOString()],
+  ]);
 });
