@@ -93,6 +93,7 @@ export async function runReportWorkGroupOp(
         seq: input.seq,
         deliveredReportSeq: outcome.deliveredReportSeq,
         deduplicated: outcome.deduplicated,
+        ...(outcome.entryId !== undefined ? { entryId: outcome.entryId } : {}),
         ...(outcome.queueAdvanced !== undefined ? { queueAdvanced: outcome.queueAdvanced } : {}),
       },
     };

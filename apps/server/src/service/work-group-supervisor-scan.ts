@@ -17,7 +17,7 @@ import type { GitRunner } from "../adapters/project-resolver-git.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
-import { isAwaitingAnswer } from "./work-group-asks.ts";
+import { isAwaitingAnswer, tagEntryToAnswer } from "./work-group-asks.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { runGcSweep } from "./work-group-gc-sweep.ts";
 import { checkMainAheadWatches } from "./work-group-main-ahead.ts";
@@ -65,7 +65,7 @@ function buildReportNotice(groupId: WorkGroupRosterDoc["groupId"], entry: WorkGr
     groupId,
     terminal: entry.from,
     links: [...entry.links],
-    meta: { seq: entry.seq, role: entry.role, reportKind: entry.kind },
+    meta: { seq: entry.seq, role: entry.role, reportKind: entry.kind, ...(entry.kind === "decide" ? { entryId: entry.id } : {}) },
   };
 }
 
@@ -256,7 +256,9 @@ async function pushSingleNoticeToLiaisons(params: {
   readonly logger: ServerLogger;
 }): Promise<boolean> {
   const scope = params.notice.groupId !== undefined ? ` [${params.notice.groupId}]` : "";
-  const text = `[orca:supervisor] ${params.notice.kind}${scope}: ${params.notice.summary}`;
+  const entryId = params.notice.meta?.["entryId"];
+  const tag = typeof entryId === "string" ? tagEntryToAnswer({ id: entryId, kind: "decide" }) : "";
+  const text = `[orca:supervisor] ${params.notice.kind}${scope}: ${params.notice.summary}${tag}`;
   let delivered = false;
   for (const liaison of params.liveLiaisons) {
     try {

@@ -1,7 +1,10 @@
 import { DEFAULT_LEAD_ROLE_ID, type WorkGroupInboxEntry, type WorkGroupRosterDoc } from "@orca-board/contract";
+import { sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+
+const NO_MACHINES: MachineLookupContext = { byCode: new Map(), byName: new Map() };
 
 /** What a person is shown about one `decide` entry. `unrecorded`: the work moved on and nobody noted the answer. */
-type AskState = "waiting" | "answered" | "superseded" | "unrecorded";
+export type AskState = "waiting" | "answered" | "superseded" | "unrecorded";
 
 /**
  * Nobody has answered this `decide` entry yet. Reminders and pruning use it, so it also holds for `unrecorded` ones:
@@ -30,6 +33,11 @@ export function describeAsk(entry: WorkGroupInboxEntry, roster: WorkGroupRosterD
   return "waiting";
 }
 
+/** Goes at the end of a message about a report, so that whoever reads it can answer by this id. */
+export function tagEntryToAnswer(entry: Pick<WorkGroupInboxEntry, "id" | "kind">): string {
+  return entry.kind === "decide" ? ` [entry ${entry.id}]` : "";
+}
+
 export function isReportedByLead(entry: WorkGroupInboxEntry): boolean {
   return entry.ask?.fromLead ?? entry.role === DEFAULT_LEAD_ROLE_ID;
 }
@@ -38,10 +46,14 @@ export function isReportedByLead(entry: WorkGroupInboxEntry): boolean {
  * What the lead asked and nobody noted an answer to, `unrecorded` included: the inbox goes away with the group, and then
  * nobody would see it again. Members report to the lead, so what they asked may go with it. Entries from before answers
  * could be recorded do not count; noting something on each of them would tell nobody anything.
+ * A lead may have another role name, and an entry known only from its label does not say who led: the roster does.
  */
-export function findAsksBlockingDisband(entries: readonly WorkGroupInboxEntry[], roster: WorkGroupRosterDoc): readonly WorkGroupInboxEntry[] {
+export function findAsksBlockingDisband(
+  entries: readonly WorkGroupInboxEntry[], roster: WorkGroupRosterDoc, machineCtx: MachineLookupContext = NO_MACHINES,
+): readonly WorkGroupInboxEntry[] {
   return entries.filter((entry) => {
     const state = describeAsk(entry, roster);
-    return isReportedByLead(entry) && (state === "waiting" || state === "unrecorded") && !isOlderThanAnswers(entry);
+    const byLead = isReportedByLead(entry) || (entry.ask === undefined && sameTerminalRef(entry.from, roster.leadTerminalId, machineCtx));
+    return byLead && (state === "waiting" || state === "unrecorded") && !isOlderThanAnswers(entry);
   });
 }

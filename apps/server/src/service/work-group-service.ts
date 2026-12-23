@@ -220,7 +220,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     const groupDenied = checkGroupAccess(identity, input.groupId, "workGroups.disband");
     if (groupDenied !== null) return Promise.resolve(groupDenied);
     return this.wrapCall(async () => {
-      const denied = (await this.checkSpawnerPermission(identity, input.groupId, checkDisbandWorkGroupAccess)) ?? (await checkAsksBeforeDisband(this.opts, input.groupId));
+      const denied = (await this.checkSpawnerPermission(identity, input.groupId, checkDisbandWorkGroupAccess)) ?? (await checkAsksBeforeDisband(this.opts, input.groupId, await this.freshMachineLookup()));
       if (denied !== null) return denied;
       const onCleanupGroup = (refs: readonly string[], ctx: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[2], members: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[3]) =>
         this.cleanupTracker.cleanupGroup(input.groupId, refs, ctx, members);

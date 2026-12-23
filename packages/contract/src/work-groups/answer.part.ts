@@ -13,7 +13,7 @@ const InboxGroupIdSchema = z.string().refine(
 
 const AnswerWorkGroupInputSchema = z.strictObject({
   entryId: InboxEntryIdSchema,
-  text: InboxAnswerTextSchema,
+  text: InboxAnswerTextSchema.describe('What to answer. When it starts with "-", write it as --text "- ..."'),
   groupId: InboxGroupIdSchema.optional(),
   version: z.number().int().min(1).optional(),
   received: z.boolean().default(false),
