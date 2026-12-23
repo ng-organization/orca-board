@@ -61,14 +61,14 @@ export async function handleWorkGroupAnswerCommand(params: {
   readonly input: unknown;
 }): Promise<CliExitCode> {
   const { deps, globals, overrides, contractVersion, input } = params;
-  let status: AnswerOutput["status"] | null = null;
+  const statuses: AnswerOutput["status"][] = [];
   const code = await runAuthenticatedCliAction(deps, globals, overrides, contractVersion, async (opts) => {
     const result = await callContractProcedure(opts, ["workGroups", "answer"], input);
     if (!result.ok) return result;
     const output = AnswerWorkGroupOutputSchema.parse(result.data);
-    status = output.status;
+    statuses.push(output.status);
     deps.writeStderr(`${describeOutcome(output, deps.translator)}\n`);
     return result;
   });
-  return code === CLI_EXIT_CODES.OK && status === "superseded" ? CLI_EXIT_CODES.ERROR : code;
+  return code === CLI_EXIT_CODES.OK && statuses.includes("superseded") ? CLI_EXIT_CODES.ERROR : code;
 }

@@ -5,10 +5,16 @@ import { InboxAnswerTextSchema, InboxEntryIdSchema } from "../questions/decision
 import { WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID } from "./work-group-dispatch-schemas.ts";
 import { WorkGroupDocGroupIdSchema, WorkGroupInboxEntrySchema } from "./work-group-schemas.ts";
 
+/** One string rather than a union, so that the generated command takes it as plain text. */
+const InboxGroupIdSchema = z.string().refine(
+  (value) => value === WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID || WorkGroupDocGroupIdSchema.safeParse(value).success,
+  `groupId must be a work group id or "${WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID}"`,
+);
+
 const AnswerWorkGroupInputSchema = z.strictObject({
   entryId: InboxEntryIdSchema,
   text: InboxAnswerTextSchema,
-  groupId: z.union([WorkGroupDocGroupIdSchema, z.literal(WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID)]).optional(),
+  groupId: InboxGroupIdSchema.optional(),
   version: z.number().int().min(1).optional(),
   received: z.boolean().default(false),
 });
