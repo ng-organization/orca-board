@@ -39,6 +39,7 @@ const REQUIRED_CI_SCRIPTS = [
   "check:dup",
   "check:unused",
   "check:stopgap",
+  "check:external-scripts",
   "check:adr",
   "check:glossary",
   "check:i18n",
