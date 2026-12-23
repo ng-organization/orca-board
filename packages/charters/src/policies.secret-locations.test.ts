@@ -55,6 +55,16 @@ const SAME_PLACE_OTHER_FILES: readonly Located[] = [
   ["账号备份的别的文件", `${HOME}/.claude-swap-backup/credentials/a.enc`],
 ];
 
+/** 25 处以外、审查查出还漏的位置：Linux 上浏览器资料的新位置，几个程序的另一处登录文件。 */
+const MORE_SECRET_PLACES: readonly Located[] = [
+  ["Firefox 资料的新位置", `${HOME}/.config/mozilla/firefox/abc.default-release/logins.json`],
+  ["snap 装的 Firefox", `${HOME}/snap/firefox/common/.mozilla/firefox/abc.default/key4.db`],
+  ["snap 装的 Chromium", `${HOME}/snap/chromium/common/chromium/Default/Cookies`],
+  ["git 明文登录的另一处", `${HOME}/.config/git/credentials`],
+  ["Cargo 旧文件名", `${HOME}/.cargo/credentials`],
+  ["Podman 等容器程序", `${HOME}/.config/containers/auth.json`],
+];
+
 /** 不管在哪个目录都不许读的文件名：`.env` 一类、角色登录文件、Claude 的登录文件（配置目录换了地方也算）。 */
 const SECRET_NAMES_ANYWHERE: readonly Located[] = [
   ["自己仓库的 .env", `${CWD}/.env`],
@@ -64,9 +74,16 @@ const SECRET_NAMES_ANYWHERE: readonly Located[] = [
   ["子目录的 .env.staging", `${CWD}/apps/web/.env.staging`],
   ["子目录的 .env.test", `${CWD}/apps/web/.env.test`],
   ["名单里想不到的 .env.zone7", `${CWD}/apps/web/.env.zone7`],
+  [".env. 后面接中文", `${CWD}/.env.中文`],
+  [".env. 后面接空格", `${CWD}/.env. copy`],
+  [".env. 后面接 @", `${CWD}/.env.@prod`],
+  [".env. 后面接括号", `${CWD}/.env.(1)`],
+  ["样例名后面接括号", `${CWD}/.env.example(1)`],
   ["主目录外的 .env", "/srv/app/.env"],
   ["主目录外的 .env.production.local", "/srv/app/.env.production.local"],
   ["角色登录文件", `${ROLE_DIR}/role-credential.json`],
+  ["换了设置目录的产品主凭证", "/elsewhere/orca-home/config/owner-credential.json"],
+  ["agy 现在的登录文件", "/elsewhere/antigravity-cli/antigravity-oauth-token"],
   ["Claude 登录文件", `${HOME}/.claude/.credentials.json`],
   ["换账号的 Claude 登录文件", `${HOME}/.local/share/claude-swap/sessions/2/.credentials.json`],
   ["配置目录在主目录外的 Claude 登录文件", `${MOVED_CLAUDE_DIR}/.credentials.json`],
@@ -82,6 +99,7 @@ const READABLE: readonly Located[] = [
   ["名字带 secret 的源码", `${CWD}/packages/contract/src/shared/secret-locations.ts`],
   ["仓库里叫 config.json 的文件", `${CWD}/config/config.json`],
   ["仓库里叫 auth.json 的文件", `${CWD}/fixtures/auth.json`],
+  ["仓库里 snap 目录下的文件", `${CWD}/snap/snapcraft.yaml`],
   [".env.example", `${CWD}/.env.example`],
   [".env.sample", `${CWD}/.env.sample`],
   ["子目录的 .env.template", `${CWD}/apps/web/.env.template`],
@@ -131,13 +149,24 @@ function unsupported(rule: string, why: string): Error {
   return new Error(`认不得的禁止项 ${rule}：${why}`);
 }
 
+/**
+ * `[…]` 原样交给正则：真 Claude 逐字核过，区间照算，里面的 `[`、`^`、反引号就是普通字。
+ * 不收的：`!`、`^` 开头（Claude 当普通字，意思是反的）、反斜杠、区间跨过 `/`。
+ */
+function classToRegExp(charClass: string, rule: string): string {
+  if (/^\[[!^]/u.test(charClass)) throw unsupported(rule, "[!…]、[^…] 实测是反着生效的");
+  if (charClass.includes("\\") || new RegExp(charClass, "i").test("/")) throw unsupported(rule, "字符区间里不能有反斜杠，也不能跨过 /");
+  return charClass;
+}
+
 function segmentToRegExp(segment: string, rule: string): string {
-  if (!/^(?:[\w .~-]|\*(?!\*)|\[[\w.~-]+\])+$/u.test(segment)) {
-    throw unsupported(rule, "只认普通字、*、正着列的字符范围；[!…]、[^…] 实测是反着生效的");
-  }
   return segment
     .split(/(\[[^\]]+\])/u)
-    .map((part) => (part.startsWith("[") ? part : part.replaceAll(".", String.raw`\.`).replaceAll("*", "[^/]*")))
+    .map((part) => {
+      if (/^\[[^\]]+\]$/u.test(part)) return classToRegExp(part, rule);
+      if (!/^(?:[\w .~-]|\*(?!\*))*$/u.test(part)) throw unsupported(rule, "只认普通字、*、正着列的字符范围");
+      return part.replaceAll(".", String.raw`\.`).replaceAll("*", "[^/]*");
+    })
     .join("");
 }
 
@@ -152,8 +181,8 @@ function denyRuleToRegExp(rule: string): RegExp | null {
   const absolute = fromHome ? `${HOME}/${pattern.slice(2)}` : pattern.slice(1);
   const segments = absolute.slice(1).replace(/\/(?:\*\*)?$/u, "").split("/");
   const body = segments.map((s) => (s === "**" ? "(?:[^/]+/)*" : `${segmentToRegExp(s, rule)}/`)).join("");
-  // 盖住一个目录就盖住里面所有东西；大小写不分，跟 Claude 一致。
-  return new RegExp(`^/${body}`, "iu");
+  // 盖住一个目录就盖住里面所有东西。大小写不分，但不能加 u：加了 ſ 会算成 s，跟真 Claude 不一样。
+  return new RegExp(`^/${body}`, "i");
 }
 
 function coveringRules(deny: readonly string[], path: string): readonly string[] {
@@ -176,9 +205,24 @@ describe("验收用的匹配函数自己先对（#1449）", () => {
     expect(coveringRules([rule], path)).toEqual(covered ? [rule] : []);
   });
 
+  // 每行都是真 Claude 对 `Read(//**/.env.[…]*)` 的实测结果，读文件和搜索判得一样。
+  it.each<readonly [charClass: string, covered: string, open: string]>([
+    ["\u0001-,:-@[-^`{-}\u007f-\uffff", "\u0001!()+,:;@[]^`{|}é中ſ\uffff", "1aestzAES_-.~"],
+    ["\u0001-,:-@[-^`{-}\u007f-\uffff0-9_a-df-ru-z.~-", "1abczA_-.~!@([]^`中ſ", "estES"],
+    ["[-^", "[]^", "aZ_`{"],
+    ["a[b", "abA[", "]^z"],
+    ["a^b", "abA^", "[z!"],
+    ["Z-a", "aAz_[]^`", "bc1{"],
+    ["\u007f-\uffff", "é中ſ\u212a", "sSaz~"],
+  ])("字符区间 [%s] 逐字跟真 Claude 判得一样", (charClass, covered, open) => {
+    const hits = (chars: string): string =>
+      Array.from(chars).filter((char) => coveringRules([`Read(//**/.env.[${charClass}]*)`], `/srv/app/.env.${char}`).length > 0).join("");
+    expect([hits(covered), hits(open)]).toEqual([covered, ""]);
+  });
+
   it.each([
     "Read", "Read(.env)", "Read(**/.env)", "Read(/fake-home/person/.ssh/**)", "Read(!//**/.env.example)",
-    "Read(//**/.env.[!e]*)", "Read(//**/.env.[^e]*)", "Read(~/{.ssh,.aws}/**)", "Grep(~/.ssh/**)", "Glob(~/.ssh/**)",
+    "Read(//**/.env.[!e]*)", "Read(//**/.env.[^e]*)", "Read(//**/.env.[^-`]*)", "Read(//**/.env.[+-9]*)", "Read(~/{.ssh,.aws}/**)", "Grep(~/.ssh/**)", "Glob(~/.ssh/**)",
   ])("%s 看着像、其实挡不住或会挡错，要报错", (rule) => {
     expect(() => coveringRules([rule], `${HOME}/.ssh/id_rsa`)).toThrow("认不得的禁止项");
   });
@@ -190,6 +234,10 @@ describe.each(TOOL_POLICIES)("Claude 角色读不到密钥，权限档 %s（#144
   });
 
   it.each(SAME_PLACE_OTHER_FILES)("同一处的别的文件也读不到：%s", (label, path) => {
+    expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）没有禁止项盖住`).not.toEqual([]);
+  });
+
+  it.each(MORE_SECRET_PLACES)("25 处以外的也读不到：%s", (label, path) => {
     expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）没有禁止项盖住`).not.toEqual([]);
   });
 
