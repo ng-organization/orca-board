@@ -15,8 +15,8 @@ import {
 } from "./board-agent-publishing.ts";
 import { applyFactEventToTerminal, buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import { withAgentMachineReachability } from "./board-machine-registry.ts";
-import { reconcileOtherProjectTerminals } from "./board-project-grouping.ts";
 import { parseProjectLabel } from "./board-project-labels.ts";
+import { reconcileOtherProjectTerminals } from "./board-project-moves.ts";
 import {
   collectConnectedMachines,
   pruneMissingAfterSnapshotForBoard,
@@ -124,6 +124,7 @@ function trackLineageOnBoard(state: BoardRuntimeState, prepared: PreparedTermina
     prepared.parentLabels.parentTerminalId,
     prepared.parentLabels.groupLabel,
     parseProjectLabel(prepared.terminal.labels),
+    prepared.terminal.state === "live",
   );
 }
 

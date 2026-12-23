@@ -58,6 +58,9 @@ export function restoreBoardLineageAndCrashes(
       restored.entry.summary.terminalId,
       restored.entry.project,
       restored.entry.summary.parentTerminalId,
+      null,
+      null,
+      false,
     );
   }
   return { projectsById, publishedByAgentId, lineage, preRestartAgentIds };
