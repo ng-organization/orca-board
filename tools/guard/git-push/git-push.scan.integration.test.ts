@@ -1,0 +1,146 @@
+// 要真 git、真 gitleaks，但不用起替身：在测试进程里直接调 pre-push 钩子用的取内容和扫描函数。
+// 替身有没有接上它们，由同目录的 e2e 测试守。
+import { mkdir, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { extractPrePushFiles, type PrePushUpdate } from "@orca-board/leak-scan";
+import { sanitizeGitEnv } from "@orca-board/outbound-args";
+import {
+  buildFakeGitHubToken,
+  buildFakeStripeKey,
+  createIsolatedToolBin,
+  createWarningGitDir,
+  writeExecutableScript,
+} from "../../testing/fixtures/guard-runner.ts";
+import { runPrePushLeakAndQuoteChecks } from "./git-push-exec.ts";
+import {
+  GIT_PUSH_SHIM_SCRIPT,
+  createGitPushFixture,
+  type GitPushFixture,
+} from "./git-push-test-fixture.ts";
+
+const ZERO_SHA = "0".repeat(40);
+const PRIVATE_HOST = "fake-host-alpha-88";
+
+let fx: GitPushFixture;
+
+beforeEach(async () => {
+  fx = await createGitPushFixture();
+});
+
+afterEach(async () => {
+  await fx.cleanup();
+});
+
+function requireEnv(name: string): string {
+  const value = fx.baseEnv[name];
+  if (value === undefined) throw new Error(`夹具没给 ${name}`);
+  return value;
+}
+
+/** 返回给用户看的拦截文字；放行是 null。 */
+async function scanUpdate(update: PrePushUpdate, gitBin = fx.realGitPath): Promise<string | null> {
+  const common = {
+    updates: [update],
+    remoteName: "origin",
+    remoteUrl: fx.remoteRepo,
+    cwd: fx.localRepo,
+  };
+  const gitEnv = sanitizeGitEnv(fx.baseEnv, "guard");
+  const extracted = await extractPrePushFiles({ ...common, gitBin, env: gitEnv });
+  if (!extracted.ok) throw new Error(extracted.message);
+  return runPrePushLeakAndQuoteChecks({
+    ...common,
+    files: extracted.files,
+    realGitPath: gitBin,
+    gitEnv,
+    guardEnv: fx.baseEnv,
+    homeDir: requireEnv("HOME"),
+    gitleaksBin: requireEnv("ORCA_BOARD_GITLEAKS_BIN"),
+    privateConfigPath: requireEnv("ORCA_BOARD_PRIVATE_GITLEAKS"),
+    selfGhScriptPaths: [],
+  });
+}
+
+async function scanMain(gitBin?: string): Promise<string | null> {
+  const ref = "refs/heads/main";
+  const localSha = await fx.gitLocal(["rev-parse", "HEAD"]);
+  return scanUpdate({ localRef: ref, localSha, remoteRef: ref, remoteSha: await fx.remoteRef() }, gitBin);
+}
+
+const scanNewRef = (ref: string, localSha: string): Promise<string | null> =>
+  scanUpdate({ localRef: ref, localSha, remoteRef: ref, remoteSha: ZERO_SHA });
+
+const TOKEN = buildFakeGitHubToken();
+const STRIPE_KEY = buildFakeStripeKey();
+
+it.each([
+  { name: "同一行带 gitleaks:allow 的密钥（#37）", content: `token=${TOKEN} # gitleaks:allow\n`, message: "allow", rule: "github-pat", raw: TOKEN },
+  { name: "同一行带 gitleaks:allow 的私人词（#37）", content: `主机 ${PRIVATE_HOST} # gitleaks:allow\n`, message: "allow", rule: "fake-private-host", raw: PRIVATE_HOST },
+  { name: "紧跟标点的密钥（#41）", content: `请检查 (${STRIPE_KEY}).\n`, message: "punct", rule: "stripe-access-token", raw: STRIPE_KEY },
+  { name: "提交说明里的密钥（#41）", content: "文件本身干净\n", message: `提交说明误带 ${STRIPE_KEY}.`, rule: "stripe-access-token", raw: STRIPE_KEY },
+])("拦下$name，点名规则且不回显原值", async ({ content, message, rule, raw }) => {
+  await fx.commitFile("note.md", content, message);
+  const failure = await scanMain();
+  expect(failure).toContain(rule);
+  expect(failure).toContain("已拦下 git push");
+  expect(failure).not.toContain(raw);
+});
+
+it("仓库里的 .gitleaksignore 不起作用（#41）", async () => {
+  const sha = await fx.commitFile("s.txt", `token=${TOKEN}\n`, "secret commit");
+  await writeFile(join(fx.localRepo, ".gitleaksignore"), `${sha}:s.txt:github-pat:1\n`, "utf8");
+  expect(await scanMain()).toContain("github-pat");
+});
+
+it("git 往 stderr 写警告，不能当成没有提交（#41）", async () => {
+  await fx.commitFile("s.txt", `token=${TOKEN}\n`, "secret commit");
+  const warningGit = await createWarningGitDir(join(fx.tempDir, "warn-git-bin"), fx.realGitPath);
+  expect(await scanMain(warningGit)).toContain("github-pat");
+});
+
+it("分支名里夹在下划线中间的私人词、轻量标签名里的密钥都要拦，且不回显名字", async () => {
+  const sha = await fx.remoteRef();
+  const branch = await scanNewRef(`refs/heads/feat-host_${PRIVATE_HOST}_prod`, sha);
+  expect(branch).toContain("fake-private-host");
+  expect(branch).not.toContain(PRIVATE_HOST);
+  const tag = await scanNewRef(`refs/tags/rel-${TOKEN}`, sha);
+  expect(tag).toContain("github-pat");
+  expect(tag).not.toContain(TOKEN);
+});
+
+it("新分支只查远端还没有的提交：远端已有的历史不重复拦，自带的问题照拦；删分支不扫", async () => {
+  const legacySha = await fx.commitFile("legacy.txt", `legacy=${TOKEN}\n`, "legacy remote commit");
+  await fx.gitLocal(["push", "-q", "origin", "main"]);
+  const cleanSha = await fx.commitFile("feature.txt", "新分支上的干净改动\n", "clean feature");
+  expect(await scanNewRef("refs/heads/feat/clean-new", cleanSha)).toBeNull();
+
+  const dirtySha = await fx.commitFile("dirty.txt", "包含 fake-private-codename-xyz99\n", "dirty feature");
+  const dirty = await scanNewRef("refs/heads/feat/dirty-new", dirtySha);
+  expect(dirty).toContain("fake-private-codename");
+  expect(dirty).not.toContain("fake-private-codename-xyz99");
+
+  expect(
+    await scanUpdate({
+      localRef: "(delete)",
+      localSha: ZERO_SHA,
+      remoteRef: "refs/heads/main",
+      remoteSha: legacySha,
+    }),
+  ).toBeNull();
+});
+
+it("本机 PATH 里已有 git 替身时，测试的隔离环境仍指向真 git（#40）", async () => {
+  const hostShimDir = join(fx.tempDir, "host-shim-bin");
+  await mkdir(hostShimDir);
+  await writeExecutableScript(
+    join(hostShimDir, "git"),
+    `#!/usr/bin/env bash\n# ${GIT_PUSH_SHIM_SCRIPT}\nexit 127\n`,
+  );
+  const isolated = await createIsolatedToolBin({
+    dir: join(fx.tempDir, "isolated-from-polluted-host"),
+    hostEnv: { PATH: [hostShimDir, process.env["PATH"] ?? ""].join(delimiter) },
+    includeGit: true,
+  });
+  expect(isolated.realGitPath).toBe(fx.realGitPath);
+});
