@@ -53,6 +53,7 @@ function makeBox(): Box {
   tool("codex", 'echo "codex 1.0.0"');
   tool("cswap", `printf '%s\\n' '${STANDARD_JSON}'`);
   for (const name of ["curl", "wget", "sudo", "uv", "pip", "pipx"]) tool(name, "exit 1");
+  tool("tailscale", "exit 1");
   const env = {
     HOME: home, USER: "orca-verify", LOGNAME: "orca-verify", ORCA_HOME: orcaHome, ORCA_ISOLATED_RUN: "1", ORCA_LANG: "en",
     ORCA_INSTALL_ROOT: join(root, "install"), PATH: [fakeBin, "/usr/bin", "/bin"].join(delimiter),
