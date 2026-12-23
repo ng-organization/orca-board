@@ -102,7 +102,7 @@ export class ArtifactFiles {
   }
 
   hasFiles(id: string, count: number): boolean {
-    return Array.from({ length: count }, (_, index) => join(this.rootDir, id, String(index + 1)))
+    return Array.from(Array.from({ length: count }).keys(), (index) => join(this.rootDir, id, String(index + 1)))
       .every((path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true);
   }
 
