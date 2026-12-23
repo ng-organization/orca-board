@@ -78,6 +78,12 @@ for (const [name, setup, wording] of failures) it(`${name}：报错和日志写�
   expect(`${outcome}${logs}`).not.toMatch(/link lost|nothing was typed|SCREEN-MARK|\/work/u);
 });
 
+const failureCodes: readonly (readonly [string, Error, string])[] = [["连不上那台机器", broken, "unreachable"], ["一直说还在启动", starting, "unavailable"]];
+for (const [name, sendError, code] of failureCodes) it(`${name}：日志里的原因码取发话那一下的原错误`, async () => {
+  const { logs } = await run({ state: "idle", sendError });
+  expect(logs).toMatch(new RegExp(`work_group_first_message_failed.*"reason":"${code}"`, "u"));
+});
+
 it("终端没撤成、还在的：让人到那个终端上看，看完关掉", async () => {
   const { outcome } = await run({ state: "working", staysAfter: true });
   expect(outcome).toMatch(/still running: open terminal t9, see what it is doing, close it, then retry\.$/u);
