@@ -12,6 +12,7 @@ import { writeExcludeList } from "../owner-quote/owner-quote-role-test-fixture.t
 import { CLEAN_TEXTS, PASS_ENV, QUOTE, readPassCode } from "../owner-quote/owner-quote-shim-test-fixture.ts";
 import { listCacheFiles } from "../owner-quote/owner-quote-test-fixture.ts";
 import {
+  NO_GIT_ENV,
   PRIVATE_WORD,
   openPublicMainGuard,
   openQuoteGuard,
@@ -36,14 +37,14 @@ it("正文带原话被拦并给出放行码；同一条命令带码放行、参�
   expect(otherRepo.outcome, otherRepo.output).toEqual(shimBlocked("原话"));
 });
 
-it("--body-file 带原话被拦；文件内容改了、发到另一个 PR，旧放行码都不认；内容改回去才认", async () => {
+it("没有真 git 的机器上，--body-file 带原话被拦；文件内容改了、发到另一个 PR，旧放行码都不认；内容改回去才认", async () => {
   const guard = await openQuoteGuard();
   const original = `进展说明\n\n> ${QUOTE.ghFile}\n`;
   const file = await guard.writeText("comment.md", original);
   const args = ["pr", "comment", "5", "--body-file", file];
-  const first = await guard.run(args);
+  const first = await guard.run(args, { env: NO_GIT_ENV });
   expect(first.outcome, first.output).toEqual(shimBlocked("原话"));
-  const env = { [PASS_ENV]: readPassCode(first.output) };
+  const env = { ...NO_GIT_ENV, [PASS_ENV]: readPassCode(first.output) };
   const otherPr = await guard.run(["pr", "comment", "6", "--body-file", file], { env });
   expect(otherPr.outcome, otherPr.output).toEqual(shimBlocked("原话"));
   await guard.writeText("comment.md", `${original}补一句\n`);
