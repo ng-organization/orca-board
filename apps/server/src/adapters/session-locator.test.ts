@@ -21,16 +21,9 @@ import {
 
 function makeFakeHerdrClient(overrides?: Partial<HerdrClientPort>): HerdrClientPort {
   return {
-    start: vi.fn(),
-    listMachines: vi.fn(),
-    listTerminals: vi.fn(),
-    readTerminalScreen: vi.fn(),
-    putTerminalFile: vi.fn(),
-    interruptTerminal: vi.fn(),
-    execOnMachine: vi.fn(),
-    isConnected: () => true,
-    close: vi.fn(),
-    ...overrides,
+    start: vi.fn(), listMachines: vi.fn(), listTerminals: vi.fn(), readTerminalScreen: vi.fn(),
+    putTerminalFile: vi.fn(), interruptTerminal: vi.fn(), execOnMachine: vi.fn(),
+    isConnected: () => true, close: vi.fn(), ...overrides,
   };
 }
 
@@ -40,6 +33,7 @@ function makeFakeProbe(params: {
   readonly existing?: readonly string[];
   readonly dirs?: Readonly<Record<string, readonly string[]>>;
   readonly openFiles?: Readonly<Record<number, readonly string[]>>;
+  readonly configDirs?: Readonly<Record<number, string | null>>;
   readonly readSpy?: (path: string) => void;
 }): LocalProcessProbe {
   const existingSet = new Set(params.existing ?? Object.keys(params.files ?? {}));
@@ -52,6 +46,7 @@ function makeFakeProbe(params: {
     },
     fileExists: (path) => Promise.resolve(existingSet.has(path)),
     listDirEntries: (dir) => Promise.resolve(params.dirs?.[dir] ?? []),
+    readClaudeConfigDir: (pid) => Promise.resolve(params.configDirs?.[pid] ?? null),
   };
 }
 
@@ -94,20 +89,12 @@ it("Claude locator strictly reads <pid>.json (never *.key), validates procStart,
   });
 
   const locator = createSessionLocator({
-    herdrClient: makeFakeHerdrClient(),
-    remoteQueue: new PerMachineSerialQueue(),
-    remoteExecTimeoutSeconds: 5,
-    claudeHomeDir: claudeHome,
-    localProbe: probe,
+    herdrClient: makeFakeHerdrClient(), remoteQueue: new PerMachineSerialQueue(),
+    remoteExecTimeoutSeconds: 5, claudeHomeDir: claudeHome, localProbe: probe,
   });
   const res = await locator.locate({
-    provider: "claude_code",
-    machineCode: LOCAL_MACHINE_CODE,
-    hcMachineName: null,
-    machineConnected: true,
-    rootPid: 10,
-    foregroundPid: 30,
-    cwd: "/workspace/missing-direct",
+    provider: "claude_code", machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true,
+    rootPid: 10, foregroundPid: 30, cwd: "/workspace/missing-direct",
   });
   expect(res).toEqual({
     kind: "located",
@@ -218,19 +205,12 @@ it("agy locator derives dataDir 2 levels up from presence/<id>.lock (supports ag
 
 it("returns unsupported for non-Claude/agy providers like codex", async () => {
   const locator = createSessionLocator({
-    herdrClient: makeFakeHerdrClient(),
-    remoteQueue: new PerMachineSerialQueue(),
-    remoteExecTimeoutSeconds: 5,
+    herdrClient: makeFakeHerdrClient(), remoteQueue: new PerMachineSerialQueue(), remoteExecTimeoutSeconds: 5,
   });
   expect(
     await locator.locate({
-      provider: "codex",
-      machineCode: LOCAL_MACHINE_CODE,
-      hcMachineName: null,
-    machineConnected: true,
-      rootPid: 10,
-      foregroundPid: 10,
-      cwd: "/workspace/demo",
+      provider: "codex", machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineConnected: true,
+      rootPid: 10, foregroundPid: 10, cwd: "/workspace/demo",
     }),
   ).toEqual({ kind: "unsupported" });
 });
@@ -281,4 +261,48 @@ it("remote file slice reader handles >64 MiB files by byte offset, MISSING, and 
   expect(slice.bytes.toString("utf8")).toBe(`{"line":"tail"}\n`);
   expect((await reader.statFile("/remote/none.jsonl")).exists).toBe(false);
   await expect(reader.statFile("/remote/err.jsonl")).rejects.toBeInstanceOf(RemoteMachineExecError);
+});
+
+it("locates Claude via process CLAUDE_CONFIG_DIR with shared projects fallback, corrupt JSON fallback, and running signal", async () => {
+  const claudeHome = "/virtual/claude";
+  const cswapDir = "/virtual/cswap-a";
+  const sharedJsonl = join(claudeHome, "projects", encodeClaudeProjectDirName("/repo/demo"), "sess-cswap.jsonl");
+  const baseTarget = {
+    provider: "claude_code" as const, machineCode: LOCAL_MACHINE_CODE, hcMachineName: null,
+    machineConnected: true, rootPid: 50, foregroundPid: 50, cwd: "/repo/demo",
+  };
+  const cswapLocator = createSessionLocator({
+    herdrClient: makeFakeHerdrClient(), remoteQueue: new PerMachineSerialQueue(), remoteExecTimeoutSeconds: 5, claudeHomeDir: claudeHome,
+    localProbe: makeFakeProbe({
+      procs: [{ pid: 50, ppid: 1, startTimeTicks: 500, comm: "claude" }],
+      configDirs: { 50: cswapDir },
+      files: { [join(cswapDir, "sessions", "50.json")]: JSON.stringify({ sessionId: "sess-cswap", procStart: 500, cwd: "/repo/demo" }) },
+      existing: [sharedJsonl],
+    }),
+  });
+  expect(await cswapLocator.locate(baseTarget)).toMatchObject({ kind: "located", session: { sessionId: "sess-cswap", filePath: sharedJsonl, fileExists: true } });
+
+  const corruptFallback = createSessionLocator({
+    herdrClient: makeFakeHerdrClient(), remoteQueue: new PerMachineSerialQueue(), remoteExecTimeoutSeconds: 5, claudeHomeDir: claudeHome,
+    localProbe: makeFakeProbe({
+      procs: [{ pid: 50, ppid: 1, startTimeTicks: 500, comm: "claude" }],
+      configDirs: { 50: cswapDir },
+      files: {
+        [join(cswapDir, "sessions", "50.json")]: "{corrupt",
+        [join(claudeHome, "sessions", "50.json")]: JSON.stringify({ sessionId: "sess-default", procStart: 500 }),
+      },
+      existing: [],
+    }),
+  });
+  expect(await corruptFallback.locate(baseTarget)).toMatchObject({ kind: "located", session: { sessionId: "sess-default", fileExists: false } });
+  expect((await corruptFallback.locateWithMeta?.(baseTarget))?.result).toMatchObject({ kind: "located", reason: "transcript_missing" });
+
+  const unregRunning = createSessionLocator({
+    herdrClient: makeFakeHerdrClient(), remoteQueue: new PerMachineSerialQueue(), remoteExecTimeoutSeconds: 5, claudeHomeDir: claudeHome,
+    localProbe: makeFakeProbe({ procs: [{ pid: 50, ppid: 1, startTimeTicks: 500, comm: "claude" }], configDirs: { 50: cswapDir } }),
+  });
+  expect(await unregRunning.locate(baseTarget)).toEqual({ kind: "empty" });
+  expect(await unregRunning.locateWithMeta?.(baseTarget)).toEqual({
+    result: { kind: "empty", foregroundAlive: true, reason: "registration_in_other_dir" }, meta: null,
+  });
 });

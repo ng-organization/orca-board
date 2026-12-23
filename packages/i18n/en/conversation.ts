@@ -9,6 +9,9 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.empty_title": "No conversation yet",
   "conversation.empty_body":
     "This AI just started and has not spoken yet. Messages will appear here live.",
+  "conversation.empty_not_found_title": "Could not find conversation record",
+  "conversation.empty_not_found_body":
+    "This AI is running, but its session registration file could not be found.",
   "conversation.agent_exited_notice": "This AI has exited",
   "conversation.load_older": "Load earlier messages",
   "conversation.loading_older": "Loading earlier messages…",

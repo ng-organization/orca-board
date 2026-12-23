@@ -1,6 +1,12 @@
 import { expect, it } from "vitest";
 import type { BoundedCommandResult, RunBoundedCommandOptions } from "./bounded-command.ts";
-import { listLinuxSubtreeProcesses, type LinuxProcFsDeps } from "./process-subtree-linux.ts";
+import {
+  extractLinuxClaudeConfigDir,
+  listLinuxSubtreeProcesses,
+  readLinuxClaudeConfigDir,
+  type LinuxProcFsDeps,
+} from "./process-subtree-linux.ts";
+import { extractPosixClaudeConfigDir, readPosixClaudeConfigDir } from "./process-tree.ts";
 import {
   isBareShellProcessStatus,
   isLocalPidAlive,
@@ -134,4 +140,32 @@ it("POSIX subtree caps pgrep concurrency, honors overall deadline, propagates ps
       runCommand: () => Promise.resolve({ ok: false, kind: "timeout", exitCode: null, signal: "SIGTERM", stdout: "", stderr: "" }),
     }),
   ).rejects.toMatchObject({ killed: true });
+});
+
+it("extracts single CLAUDE_CONFIG_DIR across Linux environ and macOS ps boundaries without leaking other keys", async () => {
+  const linuxBuf = Buffer.from(
+    "OTHER_CLAUDE_CONFIG_DIR=/wrong\0ANTHROPIC_API_KEY=secret-1\0CLAUDE_CONFIG_DIR=/opt/cswap/acct 1\0OPENAI_API_KEY=secret-2\0",
+  );
+  expect(extractLinuxClaudeConfigDir(linuxBuf)).toBe("/opt/cswap/acct 1");
+  expect(extractLinuxClaudeConfigDir(Buffer.from("CLAUDE_CONFIG_DIR=   \0NEXT=1"))).toBeNull();
+  expect(await readLinuxClaudeConfigDir(42, () => Promise.resolve(linuxBuf))).toBe("/opt/cswap/acct 1");
+  expect(
+    await readLinuxClaudeConfigDir(42, () => Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }))),
+  ).toBeNull();
+
+  const cmdOnly = "/opt/node -e const x='CLAUDE_CONFIG_DIR=/fake-arg'";
+  const envOut = `${cmdOnly} OTHER_CLAUDE_CONFIG_DIR=/bad CLAUDE_CONFIG_DIR=/Users/Alice Smith/cswap 2 OPENAI_API_KEY=canary\n`;
+  expect(extractPosixClaudeConfigDir(envOut, `${cmdOnly}\n`)).toBe("/Users/Alice Smith/cswap 2");
+  expect(extractPosixClaudeConfigDir(`${cmdOnly}\n`, `${cmdOnly}\n`)).toBeNull();
+  expect(extractPosixClaudeConfigDir("claude PATH=/bin CLAUDE_CONFIG_DIR= NEXT=1")).toBeNull();
+  expect(
+    await readPosixClaudeConfigDir(42, (opts) =>
+      Promise.resolve({ ok: true, exitCode: 0, stderr: "", stdout: opts.argv.includes("-E") ? envOut : `${cmdOnly}\n` }),
+    ),
+  ).toBe("/Users/Alice Smith/cswap 2");
+  expect(
+    await readPosixClaudeConfigDir(42, () =>
+      Promise.resolve({ ok: false, kind: "spawn_error", exitCode: null, signal: null, stdout: "", stderr: "EPERM" }),
+    ),
+  ).toBeNull();
 });

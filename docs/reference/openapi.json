@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-399476eaade5be91",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-399476eaade5be91. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-f899512a27a05473",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-f899512a27a05473. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -3129,6 +3129,13 @@
               },
               "hasMoreOlder": {
                 "const": false
+              },
+              "emptyReason": {
+                "enum": [
+                  "no_messages",
+                  "session_not_found"
+                ],
+                "type": "string"
               }
             },
             "required": [

@@ -174,7 +174,8 @@ class ConversationServiceImpl implements ConversationService {
     if (targetRes.kind === "empty" || (targetRes.kind === "session" && !targetRes.session.fileExists && targetRes.isCurrent)) {
       if (input.beforeCursor !== undefined) return { ok: false, code: "INVALID_CURSOR", field: "beforeCursor" };
       const telemetry = buildConversationTelemetry(runtime.terminal, runtime.summary.provider, createRawConversationTelemetry());
-      return { ok: true, output: buildEmptyConversationOutput({ agentId: input.agentId, serverTime: nowIso, conversationSeq, hasPreviousSessions, telemetry }) };
+      const emptyReason = targetRes.kind === "empty" ? targetRes.emptyReason : undefined;
+      return { ok: true, output: buildEmptyConversationOutput({ agentId: input.agentId, serverTime: nowIso, conversationSeq, hasPreviousSessions, ...(emptyReason !== undefined ? { emptyReason } : {}), telemetry }) };
     }
     if (targetRes.kind === "fallback") {
       const telemetry = buildConversationTelemetry(runtime.terminal, runtime.summary.provider, createRawConversationTelemetry());

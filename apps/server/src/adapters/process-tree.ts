@@ -1,12 +1,18 @@
 import { readdir, readFile, readlink, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { runBoundedCommand, toBoundedCommandError } from "./bounded-command.ts";
-import { isExpectedFsAccessError, type SubtreeDebugLogger } from "./process-subtree-linux.ts";
+import {
+  isExpectedFsAccessError,
+  readLinuxClaudeConfigDir,
+  type SubtreeDebugLogger,
+} from "./process-subtree-linux.ts";
 import {
   createCoalescedProcessLister,
   inspectLinuxLocalProcess,
   inspectPosixLocalProcess,
   isBareShellProcessStatus,
+  isLocalPidAlive,
+  isPossibleShellComm,
   isProcessCommandFailure,
   type ListProcessesOptions,
 } from "./process-subtree.ts";
@@ -17,7 +23,11 @@ import {
   type ProcessNodeInfo,
 } from "./remote-process-check.ts";
 
-export { isBareShellProcessStatus, isProcessCommandFailure };
+export {
+  isBareShellProcessStatus,
+  isPossibleShellComm,
+  isProcessCommandFailure,
+};
 export type { ListProcessesOptions, LocalProcessStatus, ProcessNodeInfo };
 
 export interface LocalProcessProbe {
@@ -27,6 +37,60 @@ export interface LocalProcessProbe {
   fileExists(filePath: string): Promise<boolean>;
   listDirEntries(dirPath: string): Promise<readonly string[]>;
   inspectLocalProcess?(pid: number): Promise<LocalProcessStatus>;
+  readClaudeConfigDir?(pid: number): Promise<string | null>;
+}
+
+const CLAUDE_CONFIG_ENV_RE = /(?:^| )CLAUDE_CONFIG_DIR=(.*?)(?= [A-Za-z_][A-Za-z0-9_]*=|$)/gu;
+
+/**
+ * Extracts strictly the single `CLAUDE_CONFIG_DIR` value from `ps -E -ww -o command=`
+ * output, stripping the optional `ps -ww -o command=` prefix first so arguments cannot
+ * be confused with environment variables and no other variable is retained.
+ */
+export function extractPosixClaudeConfigDir(
+  psEnvCommandOut: string,
+  psCommandOnlyOut?: string | null,
+): string | null {
+  const envLine = psEnvCommandOut.replace(/[\r\n]+$/u, "");
+  if (!envLine.includes("CLAUDE_CONFIG_DIR=")) return null;
+  let segment = envLine;
+  let takeLast = true;
+  if (psCommandOnlyOut !== undefined && psCommandOnlyOut !== null) {
+    const cmdLine = psCommandOnlyOut.replace(/[\r\n]+$/u, "");
+    if (cmdLine.length > 0 && envLine.startsWith(cmdLine)) {
+      if (envLine.length === cmdLine.length) return null;
+      if (envLine[cmdLine.length] === " ") {
+        segment = envLine.slice(cmdLine.length + 1);
+        takeLast = false;
+      }
+    }
+  }
+  const matches = [...segment.matchAll(CLAUDE_CONFIG_ENV_RE)];
+  if (matches.length === 0) return null;
+  const picked = takeLast ? matches[matches.length - 1] : matches[0];
+  const value = picked?.[1]?.trim() ?? "";
+  return value.length > 0 ? value : null;
+}
+
+export async function readPosixClaudeConfigDir(
+  pid: number,
+  runCommand: typeof runBoundedCommand = runBoundedCommand,
+): Promise<string | null> {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  const envRes = await runCommand({
+    argv: ["ps", "-E", "-ww", "-o", "command=", "-p", String(pid)],
+    timeoutMs: 2000,
+    maxBufferBytes: 2 * 1024 * 1024,
+  });
+  if (!envRes.ok || !envRes.stdout.includes("CLAUDE_CONFIG_DIR=")) {
+    return null;
+  }
+  const cmdRes = await runCommand({
+    argv: ["ps", "-ww", "-o", "command=", "-p", String(pid)],
+    timeoutMs: 2000,
+    maxBufferBytes: 256 * 1024,
+  });
+  return extractPosixClaudeConfigDir(envRes.stdout, cmdRes.ok ? cmdRes.stdout : null);
 }
 
 /**
@@ -103,6 +167,10 @@ export function createLocalProcessProbe(options?: { readonly logger?: SubtreeDeb
       return listProcesses(listOptions);
     },
     inspectLocalProcess,
+    readClaudeConfigDir(pid: number): Promise<string | null> {
+      if (!isLocalPidAlive(pid)) return Promise.resolve(null);
+      return isLinux ? readLinuxClaudeConfigDir(pid) : readPosixClaudeConfigDir(pid);
+    },
     listOpenFiles(pid: number): Promise<readonly string[]> {
       return isLinux ? listLinuxOpenFiles(pid) : listLsofOpenFiles(pid);
     },

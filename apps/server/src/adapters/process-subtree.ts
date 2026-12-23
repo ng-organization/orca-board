@@ -38,7 +38,7 @@ function normalizeCommBasename(comm: string): string {
   return (parts[parts.length - 1] ?? "").replace(/^-+/u, "").toLowerCase();
 }
 
-function isPossibleShellComm(comm: string | null): boolean {
+export function isPossibleShellComm(comm: string | null): boolean {
   return comm !== null && POSIX_SHELL_NAMES.has(normalizeCommBasename(comm));
 }
 

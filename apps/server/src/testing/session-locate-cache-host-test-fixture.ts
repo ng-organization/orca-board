@@ -16,6 +16,7 @@ export interface HostProcess {
   readonly ppid: number;
   readonly comm: string;
   readonly argv: readonly string[];
+  readonly claudeConfigDir?: string | null;
 }
 
 export interface ProbeCounts {
@@ -128,7 +129,7 @@ export class FakeHost {
   }
 
   createProbe(): LocalProcessProbe {
-    const fakes: Pick<LocalProcessProbe, "listProcesses" | "listOpenFiles" | "readFileText" | "fileExists" | "listDirEntries"> = {
+    const fakes: Pick<LocalProcessProbe, "listProcesses" | "listOpenFiles" | "readFileText" | "fileExists" | "listDirEntries" | "readClaudeConfigDir"> = {
       listProcesses: (): Promise<readonly ProcessNodeInfo[]> => {
         this.listProcessesCalls += 1;
         return Promise.resolve([...this.processes.values()].map((p) => ({ pid: p.pid, ppid: p.ppid, startTimeTicks: null, comm: p.comm })));
@@ -140,6 +141,7 @@ export class FakeHost {
       readFileText: (path: string): Promise<string | null> => Promise.resolve(readTextOrNull(path)),
       fileExists: (path: string): Promise<boolean> => Promise.resolve(existsSync(path)),
       listDirEntries: (path: string): Promise<readonly string[]> => Promise.resolve(listDirOrEmpty(path)),
+      readClaudeConfigDir: (pid: number): Promise<string | null> => Promise.resolve(this.processes.get(pid)?.claudeConfigDir ?? null),
     };
     return { ...createLocalProcessProbe(), ...fakes };
   }

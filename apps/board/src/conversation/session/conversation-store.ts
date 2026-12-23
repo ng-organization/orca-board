@@ -107,7 +107,7 @@ class ConversationStoreImpl
     const keepRetrying = this.snapshot.retryingMessages;
     if (page.mode === "empty") {
       this.setSnapshot({
-        ...INITIAL_SNAPSHOT, ...baseVersions, mode: "empty", isCurrentSession: true,
+        ...INITIAL_SNAPSHOT, ...baseVersions, mode: "empty", emptyReason: page.emptyReason ?? null, isCurrentSession: true,
         hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
         trackedMessages: keepTracked, retryingMessages: keepRetrying, deliveryByBlockId: baseDelivery, refreshingCached,
       });
@@ -197,7 +197,7 @@ class ConversationStoreImpl
     );
     this.dequeuedTracked = pruneStaleDequeuedAfterAppend({ beforeCount, afterDequeued: this.dequeuedTracked, appendedBlocks: newlyAppended });
     return {
-      ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
+      ...this.snapshot, mode: "conversation", emptyReason: null, sessionId: event.sessionId,
       conversationSeq: nextSeq, blocks: nextBlocks, trackedMessages: rec.tracked,
       deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: this.snapshot.liveAppendVersion + 1,
@@ -211,7 +211,7 @@ class ConversationStoreImpl
         return this.applyLiveBlocksAppended(event, nextSeq);
       case "conversation_block_updated":
         return {
-          ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
+          ...this.snapshot, mode: "conversation", emptyReason: null, sessionId: event.sessionId,
           conversationSeq: nextSeq, blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.block]),
           liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null, errorDetail: null,
         };
@@ -233,7 +233,7 @@ class ConversationStoreImpl
       case "conversation_session_switched":
         this.dequeuedTracked = [];
         return {
-          ...this.snapshot, mode: "conversation", sessionId: event.sessionId,
+          ...this.snapshot, mode: "conversation", emptyReason: null, sessionId: event.sessionId,
           isCurrentSession: true, hasPreviousSessions: true, conversationSeq: nextSeq,
           telemetry: this.snapshot.telemetry !== null ? { ...this.snapshot.telemetry, contextUsage: null } : null,
           blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.divider]),

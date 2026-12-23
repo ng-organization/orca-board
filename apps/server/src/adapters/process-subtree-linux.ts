@@ -159,6 +159,45 @@ async function readLinuxCmdline(pid: number): Promise<readonly string[]> {
   }
 }
 
+const CLAUDE_CONFIG_DIR_PREFIX = Buffer.from("CLAUDE_CONFIG_DIR=", "utf8");
+
+/**
+ * Extracts strictly the single `CLAUDE_CONFIG_DIR` value from a NUL-delimited
+ * Linux `/proc/<pid>/environ` buffer without decoding any other variable.
+ */
+export function extractLinuxClaudeConfigDir(buf: Buffer): string | null {
+  let start = 0;
+  while (start < buf.length) {
+    const end = buf.indexOf(0x00, start);
+    const stop = end >= 0 ? end : buf.length;
+    const entryLen = stop - start;
+    if (
+      entryLen >= CLAUDE_CONFIG_DIR_PREFIX.length &&
+      buf.subarray(start, start + CLAUDE_CONFIG_DIR_PREFIX.length).equals(CLAUDE_CONFIG_DIR_PREFIX)
+    ) {
+      const val = buf.subarray(start + CLAUDE_CONFIG_DIR_PREFIX.length, stop).toString("utf8").trim();
+      return val.length > 0 ? val : null;
+    }
+    if (end < 0) break;
+    start = end + 1;
+  }
+  return null;
+}
+
+export async function readLinuxClaudeConfigDir(
+  pid: number,
+  readBytes: (path: string) => Promise<Buffer> = (path) => readFile(path),
+): Promise<string | null> {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  try {
+    const buf = await readBytes(join("/proc", String(pid), "environ"));
+    return extractLinuxClaudeConfigDir(buf);
+  } catch (err: unknown) {
+    if (isExpectedFsAccessError(err)) return null;
+    throw err;
+  }
+}
+
 export async function inspectLinuxLocalProcess(pid: number): Promise<LocalProcessStatus> {
   try {
     const statRaw = await readFile(join("/proc", String(pid), "stat"), "utf8");

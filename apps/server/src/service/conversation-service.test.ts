@@ -134,7 +134,7 @@ it("cursor-signer binds cursors to (scope, agentId, sessionId, outputId) with ze
   });
 });
 
-it("returns empty mode (never terminal_fallback) before first message and enforces self_only RBAC", async () => {
+it("returns empty mode (never terminal_fallback) before first message, distinguishes missing Claude registration, and enforces self_only RBAC", async () => {
   const { service, store } = makeHarness({
     locateResult: () => ({
       kind: "located",
@@ -149,6 +149,8 @@ it("returns empty mode (never terminal_fallback) before first message and enforc
   });
   const ok = await service.getConversation(OWNER, { agentId: AGENT_1 });
   expect(ok).toMatchObject({ ok: true, output: { mode: "empty", blocks: [] } });
+  if (!ok.ok || ok.output.mode !== "empty") throw new Error("Expected empty conversation output");
+  expect(ok.output.emptyReason).toBeUndefined();
   expect(await service.getConversation(ROLE_OTHER, { agentId: AGENT_1 })).toEqual({
     ok: false,
     code: "FORBIDDEN",
@@ -157,6 +159,17 @@ it("returns empty mode (never terminal_fallback) before first message and enforc
   });
   service.close();
   store.close();
+
+  const missingReg = makeHarness({
+    locateResult: () => ({ kind: "empty", foregroundAlive: true }),
+  });
+  const missingRes = await missingReg.service.getConversation(OWNER, { agentId: AGENT_1 });
+  expect(missingRes).toMatchObject({
+    ok: true,
+    output: { mode: "empty", emptyReason: "session_not_found", blocks: [] },
+  });
+  missingReg.service.close();
+  missingReg.store.close();
 });
 
 it("falls back to terminal screen for unsupported provider and >=5 consecutive unreadable lines", async () => {
