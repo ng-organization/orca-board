@@ -141,3 +141,42 @@ it("正好放满期限那一刻算到期：再放同一份，照新的收", asyn
 
   expect((await place(store, draftOf([BODY]))).alreadyPlaced).toBe(false);
 });
+
+it.each<{ readonly label: string; readonly failing: "listPlacedBefore" | "markCleared" }>([
+  { label: "查到期的那一步", failing: "listPlacedBefore" },
+  { label: "改记录的那一步", failing: "markCleared" },
+])("定时清理时$label出错：不抛错，只记错误码，不带标题和文件名", async ({ failing }) => {
+  const failure = Object.assign(new Error("绝密标题甲 绝密文件名丙.png"), { code: "ERR_SQLITE_ERROR" });
+  const fail = (): never => { throw failure; };
+  const { store, advanceDays, logText } = await createStoreHarness({ wrap: () => ({ [failing]: fail }) });
+  await place(store, draftOf([BODY], { title: "绝密标题甲", files: [draftFile(BODY, { originalName: "绝密文件名丙.png" })] }));
+  advanceDays(31);
+
+  await store.clearExpired();
+
+  expect(logText()).toContain("artifact_expiry_failed");
+  expect(logText()).toContain("ERR_SQLITE_ERROR");
+  expect(logText()).not.toContain("绝密");
+});
+
+it("定时清理时一条记录改不动，别的照清", async () => {
+  let stuck = "";
+  const { store, rootDir, advanceDays, logText } = await createStoreHarness({
+    wrap: (repo) => ({
+      markCleared: (id, cleared) => {
+        if (id === stuck) throw new Error("database is locked");
+        return repo.markCleared(id, cleared);
+      },
+    }),
+  });
+  const first = await place(store, draftOf([BODY], { title: "一" }));
+  advanceDays(1);
+  await place(store, draftOf([BODY], { title: "二" }));
+  stuck = first.record.id;
+  advanceDays(31);
+
+  await store.clearExpired();
+
+  expect(listDisk(rootDir)).toEqual(pathsOf(first.record));
+  expect(logText()).toContain(stuck);
+});
