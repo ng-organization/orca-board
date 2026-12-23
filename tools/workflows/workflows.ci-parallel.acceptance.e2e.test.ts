@@ -48,6 +48,7 @@ import {
   type JobRun,
   type NeedResult,
 } from "../testing/fixtures/ci-workflow-jobs.e2e-helper.ts";
+import { FULL_SUITE_SCENARIOS, requiredResult } from "../testing/fixtures/ci-workflow-plan.e2e-helper.ts";
 import { evaluateWorkflowFilePolicies, extractWorkflowTriggerEvents } from "./policy.ts";
 
 const STATIC_SCRIPTS = [
@@ -57,17 +58,12 @@ const STATIC_SCRIPTS = [
 const STATIC_SET: ReadonlySet<string> = new Set(STATIC_SCRIPTS);
 const PROJECTS = ["unit", "integration", "e2e"] as const;
 const ALL_RESULTS: readonly NeedResult[] = ["success", "failure", "cancelled", "skipped"];
-// #1107：pr-guard 只在 pull_request 下跑，bug-regression 只在 bug PR 下跑（模拟的 PR 守卫输出 is_bug 为 true）；其余 job 任何触发都必须 success。
-const PR_ONLY_JOBS: ReadonlySet<string> = new Set(["pr-guard", "bug-regression"]);
 const PR_SCENARIOS: ReadonlySet<ScenarioName> = new Set(["pr-normal", "pr-check-adjustment"]);
 const PINNED_USES_RE = /^[^/\s@]+\/[^\s@]+@[0-9a-f]{40}$/u;
 const HOOKS_VERIFY_RE = /\bgit\s+config\b[^\n]*core\.hooksPath[\s\S]*\.githooks/u;
 
 const ci = loadCi();
 
-function requiredResult(scenario: ScenarioName, jobId: string): NeedResult {
-  return PR_ONLY_JOBS.has(jobId) && !PR_SCENARIOS.has(scenario) ? "skipped" : "success";
-}
 const CHECK_ID = checkJobIds(ci)[0] ?? "check";
 const simulations = new Map<ScenarioName, readonly JobRun[]>();
 const listings = new Map<string, ListedFiles>();
@@ -167,11 +163,13 @@ function coverageProblems(scenario: ScenarioName, full: ReadonlySet<string>): re
 
 // 与改动前 ci.yml 一致：check:decisions 普通/调整 PR 比 merge-base、push 比 before、合并队列比 merge_group.base_sha；
 // check:glossary PR 下不带 --base 查全量。
-const DECISIONS_BASE: Readonly<Record<ScenarioName, string>> = {
-  "push-main": SHA.pushBefore, "pr-normal": SHA.prMergeBase, "pr-check-adjustment": SHA.prMergeBase, "merge-group": SHA.mergeGroupBase,
+const DECISIONS_BASE: Readonly<Partial<Record<ScenarioName, string>>> = {
+  "push-main": SHA.pushBefore,
+  "pr-normal": SHA.prMergeBase, "pr-check-adjustment": SHA.prMergeBase, "merge-group": SHA.mergeGroupBase,
 };
-const GLOSSARY_BASE: Readonly<Record<ScenarioName, string | null>> = {
-  "push-main": SHA.pushBefore, "pr-normal": null, "pr-check-adjustment": null, "merge-group": SHA.mergeGroupBase,
+const GLOSSARY_BASE: Readonly<Partial<Record<ScenarioName, string>>> = {
+  "push-main": SHA.pushBefore,
+  "merge-group": SHA.mergeGroupBase,
 };
 
 function baseProblems(scenario: ScenarioName, calls: readonly Call[]): readonly string[] {
@@ -179,8 +177,8 @@ function baseProblems(scenario: ScenarioName, calls: readonly Call[]): readonly 
     ...new Set(calls.flatMap((c) => c.expanded.scripts.filter((s) => s.name === script).map((s) => flagValue(s.args, "--base")))),
   ];
   const wanted: readonly [string, string | null][] = [
-    ["check:decisions", DECISIONS_BASE[scenario]],
-    ["check:glossary", GLOSSARY_BASE[scenario]],
+    ["check:decisions", DECISIONS_BASE[scenario] ?? null],
+    ["check:glossary", GLOSSARY_BASE[scenario] ?? null],
   ];
   return wanted
     .filter(([script, base]) => JSON.stringify(basesOf(script)) !== JSON.stringify([base]))
@@ -243,7 +241,7 @@ describe("#617 验收标准 1：拆成并行 job，e2e 用矩阵分片，测试�
     for (const step of (check?.steps ?? []).filter((s) => runsCheckInText(s.run))) {
       problems.push(`check 自己在跑检查或测试（「${step.name ?? "未命名步骤"}」），它应只做汇总`);
     }
-    for (const scenario of SCENARIOS) problems.push(...splitProblems(scenario));
+    for (const scenario of FULL_SUITE_SCENARIOS) problems.push(...splitProblems(scenario));
     expect(problems).toEqual([]);
   });
 
@@ -257,7 +255,7 @@ describe("#617 验收标准 1：拆成并行 job，e2e 用矩阵分片，测试�
     for (const file of allTestFilesOnDisk().filter((f) => !fullFiles.has(f))) {
       problems.push(`测试文件 ${file} 不属于 vitest.config.ts 的任何 project，全量也不会跑`);
     }
-    for (const scenario of SCENARIOS) {
+    for (const scenario of FULL_SUITE_SCENARIOS) {
       problems.push(...coverageProblems(scenario, new Set(full.files)), ...e2eShardProblems(scenario));
     }
     expect(problems).toEqual([]);
@@ -282,7 +280,7 @@ describe("#617 验收标准 2：检查不放松，check 汇总 fail-closed，ADR
   });
 
   it("原有 15 项静态检查、装依赖后钩子核对、bug 单旧代码回归核对都在 check 的上游 job 里，四种触发下照跑、不带 continue-on-error，比较基准参数不变", () => {
-    expect(SCENARIOS.flatMap(keptChecksProblems)).toEqual([]);
+    expect(FULL_SUITE_SCENARIOS.flatMap(keptChecksProblems)).toEqual([]);
   });
 
   it("普通 PR（mode=normal）下，每个跑检查或测试的上游 job 都先 sync-base-config --base <base_sha>，再 pnpm install --frozen-lockfile --force，之后才跑检查", () => {
