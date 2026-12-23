@@ -13,9 +13,19 @@ export const OPERATION_RE = /更新|重建|重置|同步|索引|写入|初始化
 /** 报错里说明占锁者没登记到本工具链（外部或未知进程）。 */
 export const UNREGISTERED_HOLDER_RE = /未登记|无法识别|未知|外部/u;
 
+/** 报错里把占锁者的操作说成「更新」（同步点停住的都是更新那一步）。 */
+export const UPDATE_OPERATION_RE = /更新/u;
+
 /** 报错里点名占锁进程号：`pid=<号>`。 */
 export function holderPidRe(pid: number): RegExp {
   return new RegExp(`pid=${String(pid)}(?!\\d)`, "u");
+}
+
+/** 这些进程里，号码出现在报错里的有哪几个（只回称呼；不管报错怎么写号码，出现就算点到）。 */
+export function mentionedProcesses(text: string, pids: Readonly<Record<string, number>>): readonly string[] {
+  return Object.entries(pids)
+    .filter(([, pid]) => new RegExp(`(?<!\\d)${String(pid)}(?!\\d)`, "u").test(text))
+    .map(([label]) => label);
 }
 
 function withRealpath(paths: readonly string[]): readonly string[] {

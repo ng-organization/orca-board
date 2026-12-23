@@ -7,7 +7,7 @@
 // 标准 3：替身自己的等锁上限是默认 60 秒，测试不能真等。所以在本进程里跑替身入口 runGhWrapper，
 //   原话检查换成「用 300 毫秒等锁上限调原话库公开接口，抛错就交给 formatSafeOwnerQuoteError」，
 //   真 gh 换成记录调用的假函数；看退出码、真 gh 调用次数和替身写到 stderr 的报错：
-//   - 场景 A：本工具链更新子进程拿着写锁时被冻住（SIGSTOP），经替身发一句新原话：要么因查不了而拦下，
+//   - 场景 A：本工具链更新子进程刚拿到写锁、还没写完占锁登记就停住（SIGSTOP，#1150 的占锁登记标准 1），经替身发一句新原话：要么因查不了而拦下，
 //     报错带 SQLITE_BUSY/SQLITE_LOCKED 和占锁者 `pid=<号>`、操作说明；要么照样查完并因原话拦下。两种都不许交给真 gh。
 //   - 场景 B：未知外部进程直接 BEGIN EXCLUSIVE 占着库，经替身发不含原话的评论也必须拦下，报错保留 SQLITE_BUSY/SQLITE_LOCKED、
 //     说明占锁者没登记到本工具链。
@@ -202,10 +202,10 @@ it("标准 2：子进程冷建大批量对话期间，经 gh 替身发不含原�
   });
 });
 
-it("标准 3（场景 A）：本工具链更新进程拿着锁卡住不放时经替身发新原话，一律不交给真 gh；查不了就拦下并在 stderr 点名占锁者 pid=<号> 和操作、不泄露路径与原话", async () => {
+it("占锁登记标准 1、标准 3（场景 A）：本工具链更新进程已拿到写锁、还没写完占锁登记时停住，经替身发新原话，一律不交给真 gh；查不了就拦下并在 stderr 点名占锁者 pid=<号> 和操作、不泄露路径与原话", async () => {
   updateOwnerQuoteCache(defaultQuoteOptions());
-  writeBulkCorpus(join(home.homeDir, ".claude"), 300);
-  const updater = startUpdater({ env: updaterEnv() });
+  writeBulkCorpus(join(home.homeDir, ".claude"), 40);
+  const updater = startUpdater({ env: updaterEnv(), syncPoint: "lock-acquired" });
   await freezeUpdaterHoldingWriteLock(updater, quoteDbPath());
   writeClaudeTranscript(join(home.homeDir, ".claude"), "-tmp-sample-repo", FRESH_SESSION, [SYNTH.freshQuote]);
   const res = await runWrapperWithShortWait(["issue", "comment", "9", "--body", `按要求：${SYNTH.freshQuote}。`]);
