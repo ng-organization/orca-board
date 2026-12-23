@@ -227,7 +227,7 @@ function hasAdjacentFlagPair(args: readonly string[], flag: string, value: strin
 }
 
 describe("renderRoleLaunchAssets codex adapter", () => {
-  it("maps tool policies to codex sandbox/approval flag pairs and passes charter via developer_instructions", () => {
+  it("maps tool policies to codex sandbox/approval flag pairs and hands the charter over as a private file, not in the arguments", () => {
     const codex = makeProgram("codex", "builtin:codex", "cli");
     const codexWorker = renderRoleLaunchAssets({
       role: makeRole("worker", codex, "gpt-5.5-codex", { toolPolicy: "worker" }),
@@ -239,7 +239,10 @@ describe("renderRoleLaunchAssets codex adapter", () => {
     expect(hasAdjacentFlagPair(codexWorker.cliArgs, "--model", "gpt-5.5-codex")).toBe(true);
     expect(hasAdjacentFlagPair(codexWorker.cliArgs, "--sandbox", "danger-full-access")).toBe(true);
     expect(hasAdjacentFlagPair(codexWorker.cliArgs, "--ask-for-approval", "never")).toBe(true);
-    expect(codexWorker.cliArgs.some((arg, idx) => arg === "--config" && (codexWorker.cliArgs[idx + 1]?.startsWith("developer_instructions=") ?? false) && (codexWorker.cliArgs[idx + 1]?.includes("# Worker Charter") ?? false))).toBe(true);
+    expect(codexWorker.cliArgs.join("\n")).not.toContain("# Worker Charter");
+    const charterFile = codexWorker.files.find((file) => file.content.includes("# Worker Charter"));
+    expect(charterFile?.mode).toBe(0o600);
+    expect(Object.values(codexWorker.providerEnv)).toContain(`/private/codex-role/${charterFile?.relativePath ?? ""}`);
     expect(codexWorker.statusReporting).toBe("osc7501");
 
     const codexReadOnly = renderRoleLaunchAssets({
