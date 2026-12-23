@@ -1,127 +1,81 @@
-import { DeviceIdSchema, DeviceNameSchema } from "@orca-board/contract";
+// 推送回执怎么改订阅的状态；建表、读写和撤设备在 sqlite-push-subscriptions.test.ts。
 import { expect, it } from "vitest";
-import { createSqliteStore, type StoragePort } from "./sqlite-store.ts";
+import { PUSH_DEVICE, PUSH_ENDPOINTS, createPushDatabase, createSubscribedPushStore, pairPushDevice, subscribePush } from "../testing/web-push-test-fixture.ts";
+import type { RecordPushDeliveryReceiptInput } from "./sqlite-push-subscriptions.ts";
 
-const DEV_ID = DeviceIdSchema.parse("dev:pushreceipttest1");
-const ENDPOINT_A = "https://web.push.apple.com/QGuYw2m0vB7xVqS1Lm9a";
-const ENDPOINT_B = "https://web.push.apple.com/QGuYw2m0vB7xVqS1Lm9b";
-const P256DH = `BA${"orca988".repeat(12)}A`;
-const AUTH = `${"auth988".repeat(3)}w`;
-const VAPID_PUB = `BA${"vapid988".repeat(10)}orcaA`;
+const { apple: APPLE, appleRenewed: APPLE_RENEWED } = PUSH_ENDPOINTS;
+const HTTP_STATUS = { ok: 201, failed: 503, expired: 410 } as const;
 
-function makeStoreWithDevice(): StoragePort {
-  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
-  store.savePairedDevice({
-    deviceId: DEV_ID,
-    tokenHash: "hash_receipt_test_1",
-    name: DeviceNameSchema.parse("Receipt Phone"),
-    pairedAt: "2026-12-20T09:00:00.000Z",
-  });
-  return store;
+/** 一条回执；不给 endpoint 就是按设备更新的旧式回执。 */
+function receipt(status: keyof typeof HTTP_STATUS, attemptedAt: string, endpoint?: string): RecordPushDeliveryReceiptInput {
+  const httpStatus = HTTP_STATUS[status];
+  return {
+    deviceId: PUSH_DEVICE, status, attemptedAt, httpStatus,
+    ...(status === "ok" ? {} : { errorCode: `http_${String(httpStatus)}` }),
+    ...(endpoint === undefined ? {} : { endpoint }),
+  };
 }
 
-function subscribe(store: StoragePort, endpoint: string, nowIso: string) {
-  return store.upsertPushSubscription({
-    deviceId: DEV_ID,
-    endpoint,
-    keys: { p256dh: P256DH, auth: AUTH },
-    vapidPublicKey: VAPID_PUB,
-    clientKind: "mobile",
-    nowIso,
+it("不带地址的回执按设备更新：failed 递增连续失败，ok 清零并记下成功时间，跨重开保持", () => {
+  const db = createPushDatabase();
+  const first = db.open();
+  pairPushDevice(first);
+  subscribePush(first, { endpoint: APPLE });
+  expect(first.recordPushDeliveryReceipt(receipt("failed", "2026-12-20T10:00:00.000Z"))).toMatchObject({
+    endpoint: APPLE, lastPushStatus: "failed", lastPushAt: "2026-12-20T10:00:00.000Z", lastSuccessAt: null, consecutiveFailures: 1,
   });
-}
+  first.recordPushDeliveryReceipt(receipt("failed", "2026-12-20T10:05:00.000Z"));
 
-it("clears stale failed status fields when re-subscribing", () => {
-  const store = makeStoreWithDevice();
-  try {
-    subscribe(store, ENDPOINT_A, "2026-12-20T09:01:00.000Z");
-    store.recordPushDeliveryReceipt({
-      deviceId: DEV_ID, endpoint: ENDPOINT_A, status: "failed",
-      attemptedAt: "2026-12-20T09:05:00.000Z", httpStatus: 503, errorCode: "http_503",
-    });
-    expect(store.getPushSubscription(DEV_ID)).toMatchObject({
-      lastPushStatus: "failed", lastHttpStatus: 503, lastErrorCode: "http_503", consecutiveFailures: 1,
-    });
-    expect(subscribe(store, ENDPOINT_B, "2026-12-20T09:10:00.000Z")).toMatchObject({
-      endpoint: ENDPOINT_B, subscribed: true, lastPushStatus: null,
-      lastHttpStatus: null, lastErrorCode: null, consecutiveFailures: 0,
-    });
-  } finally {
-    store.close();
-  }
+  const second = db.open();
+  expect(second.getPushSubscription(PUSH_DEVICE)).toMatchObject({
+    lastPushStatus: "failed", lastPushAt: "2026-12-20T10:05:00.000Z", consecutiveFailures: 2, lastHttpStatus: 503, lastErrorCode: "http_503",
+  });
+  second.recordPushDeliveryReceipt(receipt("ok", "2026-12-20T10:10:00.000Z"));
+
+  expect(db.open().getPushSubscription(PUSH_DEVICE)).toMatchObject({
+    lastPushStatus: "ok", lastPushAt: "2026-12-20T10:10:00.000Z", lastSuccessAt: "2026-12-20T10:10:00.000Z",
+    consecutiveFailures: 0, lastHttpStatus: 201, lastErrorCode: null,
+  });
 });
 
-it("clears stale expired status fields when re-subscribing", () => {
-  const store = makeStoreWithDevice();
-  try {
-    subscribe(store, ENDPOINT_B, "2026-12-20T09:10:00.000Z");
-    store.recordPushDeliveryReceipt({
-      deviceId: DEV_ID, endpoint: ENDPOINT_B, status: "expired",
-      attemptedAt: "2026-12-20T09:15:00.000Z", httpStatus: 410, errorCode: "http_410",
-    });
-    expect(store.getPushSubscription(DEV_ID)).toMatchObject({
-      subscribed: false, endpoint: null, lastPushStatus: "expired",
-      lastHttpStatus: 410, lastErrorCode: "http_410", consecutiveFailures: 1,
-    });
-    expect(subscribe(store, ENDPOINT_A, "2026-12-20T09:20:00.000Z")).toMatchObject({
-      endpoint: ENDPOINT_A, subscribed: true, lastPushStatus: null,
-      lastHttpStatus: null, lastErrorCode: null, consecutiveFailures: 0,
-    });
-  } finally {
-    store.close();
-  }
+it("expired 后不可再发，状态和时间跨重开保留；重新订阅后恢复可发", () => {
+  const db = createPushDatabase();
+  const first = db.open();
+  pairPushDevice(first);
+  subscribePush(first, { endpoint: APPLE });
+  first.recordPushDeliveryReceipt(receipt("ok", "2026-12-20T10:00:00.000Z"));
+  const expired = first.recordPushDeliveryReceipt(receipt("expired", "2026-12-20T11:00:00.000Z"));
+  expect(expired).toMatchObject({ subscribed: false, endpoint: null, keys: null, lastPushStatus: "expired", lastPushAt: "2026-12-20T11:00:00.000Z" });
+
+  const second = db.open();
+  expect(second.getPushSubscription(PUSH_DEVICE)).toEqual(expired);
+  expect(subscribePush(second, { endpoint: APPLE_RENEWED })).toMatchObject({ endpoint: APPLE_RENEWED, subscribed: true });
 });
 
-it("ignores late expired/failed/ok receipts for old endpoint A after re-subscribing to B", () => {
-  const store = makeStoreWithDevice();
-  try {
-    subscribe(store, ENDPOINT_A, "2026-12-20T10:00:00.000Z");
-    const subB = subscribe(store, ENDPOINT_B, "2026-12-20T10:01:00.000Z");
-    const lateResults = [
-      store.recordPushDeliveryReceipt({
-        deviceId: DEV_ID, endpoint: ENDPOINT_A, status: "expired",
-        attemptedAt: "2026-12-20T10:02:00.000Z", httpStatus: 410, errorCode: "http_410",
-      }),
-      store.recordPushDeliveryReceipt({
-        deviceId: DEV_ID, endpoint: ENDPOINT_A, status: "failed",
-        attemptedAt: "2026-12-20T10:03:00.000Z", httpStatus: 500, errorCode: "http_500",
-      }),
-      store.recordPushDeliveryReceipt({
-        deviceId: DEV_ID, endpoint: ENDPOINT_A, status: "ok",
-        attemptedAt: "2026-12-20T10:04:00.000Z", httpStatus: 201,
-      }),
-    ];
-    expect(lateResults).toEqual([null, null, null]);
-    expect(store.getPushSubscription(DEV_ID)).toEqual(subB);
-  } finally {
-    store.close();
-  }
+it("地址对得上的 ok 回执正常更新", () => {
+  const store = createSubscribedPushStore({ endpoint: APPLE });
+  expect(store.recordPushDeliveryReceipt(receipt("ok", "2026-12-20T10:05:00.000Z", APPLE))).toMatchObject({
+    endpoint: APPLE, subscribed: true, lastPushStatus: "ok", lastSuccessAt: "2026-12-20T10:05:00.000Z",
+    lastHttpStatus: 201, lastErrorCode: null, consecutiveFailures: 0,
+  });
 });
 
-it("updates matching endpoint B and keeps legacy device_id-only receipt behavior", () => {
-  const store = makeStoreWithDevice();
-  try {
-    subscribe(store, ENDPOINT_B, "2026-12-20T10:01:00.000Z");
-    expect(
-      store.recordPushDeliveryReceipt({
-        deviceId: DEV_ID, endpoint: ENDPOINT_B, status: "ok",
-        attemptedAt: "2026-12-20T10:05:00.000Z", httpStatus: 201,
-      }),
-    ).toMatchObject({
-      endpoint: ENDPOINT_B, subscribed: true, lastPushStatus: "ok",
-      lastSuccessAt: "2026-12-20T10:05:00.000Z", lastHttpStatus: 201,
-      lastErrorCode: null, consecutiveFailures: 0,
-    });
-    expect(
-      store.recordPushDeliveryReceipt({
-        deviceId: DEV_ID, status: "failed",
-        attemptedAt: "2026-12-20T10:06:00.000Z", httpStatus: 502, errorCode: "http_502",
-      }),
-    ).toMatchObject({
-      endpoint: ENDPOINT_B, lastPushStatus: "failed",
-      lastHttpStatus: 502, lastErrorCode: "http_502", consecutiveFailures: 1,
-    });
-  } finally {
-    store.close();
-  }
+it.each([
+  ["failed", { subscribed: true, endpoint: APPLE, lastHttpStatus: 503, lastErrorCode: "http_503" }],
+  ["expired", { subscribed: false, endpoint: null, lastHttpStatus: 410, lastErrorCode: "http_410" }],
+] as const)("%s 之后重新订阅，上次的状态、错误和失败次数全清", (status, recorded) => {
+  const store = createSubscribedPushStore({ endpoint: APPLE });
+  expect(store.recordPushDeliveryReceipt(receipt(status, "2026-12-20T10:05:00.000Z", APPLE))).toMatchObject({
+    ...recorded, lastPushStatus: status, consecutiveFailures: 1,
+  });
+  expect(subscribePush(store, { endpoint: APPLE_RENEWED })).toMatchObject({
+    endpoint: APPLE_RENEWED, subscribed: true, lastPushStatus: null, lastHttpStatus: null, lastErrorCode: null, consecutiveFailures: 0,
+  });
+});
+
+it.each(["expired", "failed", "ok"] as const)("换了订阅以后，旧地址迟到的 %s 回执不生效，新订阅一个字段不变", (status) => {
+  const store = createSubscribedPushStore({ endpoint: APPLE });
+  const renewed = subscribePush(store, { endpoint: APPLE_RENEWED });
+  expect(store.recordPushDeliveryReceipt(receipt(status, "2026-12-20T10:05:00.000Z", APPLE))).toBeNull();
+  expect(store.getPushSubscription(PUSH_DEVICE)).toEqual(renewed);
 });
