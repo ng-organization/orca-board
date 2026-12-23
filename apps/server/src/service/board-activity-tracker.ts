@@ -144,12 +144,13 @@ export class BoardActivityTracker {
   }
 
   /**
-   * Until the first read settles, leaves out the last activity time and "stalled". The page
-   * judges "stalled" from that time by itself, and an old status time is no proof of silence.
+   * Until the first read settles, leaves out the last activity time, "stalled" and "done_idle". The
+   * page judges "stalled" from that time by itself, and an old status time is no proof of silence.
    */
   withholdUnread(agent: AgentSummary): AgentSummary {
     if (!this.isAwaitingFirstRead(agent.id)) return agent;
-    const shown = { ...agent, anomaly: agent.anomaly?.kind === "stalled" ? null : agent.anomaly };
+    const silence = agent.anomaly?.kind === "stalled" || agent.anomaly?.kind === "done_idle";
+    const shown = { ...agent, anomaly: silence ? null : agent.anomaly };
     delete shown.lastActivityAt;
     return shown;
   }
