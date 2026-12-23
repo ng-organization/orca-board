@@ -42,6 +42,37 @@ describe("验收临时目录：排队轮到时现判", () => {
   it.each<Case>([
     { when: "进了活终端", change: (world, scratch) => world.core.addTerminal("m1:t9", {}, scratch) },
     { when: "登记撤掉了", change: (world) => { world.patch({ completedIssues: [90] }); } },
+  ])("里面没有嵌套登记、排队期间$when：连 prune 也不发", async ({ change }) => {
+    const world = new World();
+    const scratch = seed(world);
+    world.trees.delete(`${scratch}/pretests`);
+    await world.sweepWhileQueued(0, () => change(world, scratch));
+    expect(world.calls.filter((call) => call.includes("worktree prune"))).toEqual([]);
+    expect(world.removals()).toEqual([]);
+    expect(world.dirs.has(scratch)).toBe(true);
+  });
+
+  it.each<Case>([
+    { when: "进了活终端", change: (world, scratch) => world.core.addTerminal("m1:t9", {}, scratch) },
+    { when: "登记撤掉了", change: (world) => { world.patch({ completedIssues: [90] }); } },
+  ])("列完要摘的登记、动手摘之前$when：一条删除命令都不发", async ({ change }) => {
+    const world = new World();
+    const scratch = seed(world);
+    let changed = false;
+    world.afterCall = async (call) => {
+      if (changed || !call.endsWith("worktree list --porcelain")) return;
+      changed = true;
+      await change(world, scratch);
+    };
+    await world.sweep();
+    expect(changed, "应已走到列登记这一步").toBe(true);
+    expect(world.removals()).toEqual([]);
+    expect(world.trees.has(`${scratch}/pretests`)).toBe(true);
+  });
+
+  it.each<Case>([
+    { when: "进了活终端", change: (world, scratch) => world.core.addTerminal("m1:t9", {}, scratch) },
+    { when: "登记撤掉了", change: (world) => { world.patch({ completedIssues: [90] }); } },
   ])("摘完嵌套登记、删目录之前$when：不删目录", async ({ change }) => {
     const world = new World();
     const scratch = seed(world);
