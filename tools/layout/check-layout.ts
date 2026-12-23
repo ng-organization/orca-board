@@ -9,6 +9,8 @@ import {
   readRepoTrackedFileText,
   runCliIfMain,
 } from "../quality/check-shared.ts";
+import { checkLegacyTestLists } from "../quality/legacy-tests/legacy-test-lists.ts";
+import { readMergeBaseFileText } from "../quality/legacy-tests/merge-base-file.ts";
 import { checkOpenedBlockLayouts } from "./block-layout-check.ts";
 import {
   ALLOWED_APPS,
@@ -43,6 +45,8 @@ export interface LayoutViolation {
 export interface LayoutCheckSource {
   readonly listTrackedFiles: () => Promise<readonly string[]>;
   readonly readTrackedFileText: (filePath: string) => Promise<string | null>;
+  /** HEAD 跟 origin/main 分叉点上那份文件的内容，那时没有这个文件给 null；不传就不跟基准比。 */
+  readonly readBaselineFileText?: (filePath: string) => Promise<string | null>;
 }
 
 export interface LayoutCheckResult {
@@ -249,6 +253,7 @@ export async function checkLayout(
     if (violation !== null) violations.push(violation);
   }
   violations.push(...(await checkOpenedBlockLayouts(sortedFiles, source.readTrackedFileText)));
+  violations.push(...(await checkLegacyTestLists(sortedFiles, source.readTrackedFileText, source.readBaselineFileText)));
   violations.sort((a, b) => compareCodeUnitOrder(a.path, b.path));
 
   return { ok: violations.length === 0, checkedFiles: sortedFiles.length, violations };
@@ -259,6 +264,7 @@ export function createDefaultSource(cwd: string): LayoutCheckSource {
     listTrackedFiles: () => listGitTrackedFiles(cwd),
     readTrackedFileText: (filePath) =>
       readRepoTrackedFileText(cwd, filePath, { fatalUtf8: true }),
+    readBaselineFileText: (filePath) => readMergeBaseFileText(cwd, filePath),
   };
 }
 
