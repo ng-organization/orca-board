@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import type { RoleId } from "@orca-board/contract";
+import { CONFIG_FILE_NAME } from "@orca-board/host-runtime";
 import { resolveRoleCharterBundle } from "./defaults.ts";
 import { getToolPolicyPreset } from "./policies.ts";
 import type {
@@ -211,7 +212,7 @@ const CODEX_CHARTER_HOOK =
  * 哈希算法官方没写：改钩子的任何一处都要换这个值，测试按实测出来的算法核对。
  */
 const CODEX_CHARTER_HOOK_TRUST =
-  'hooks.state={"/<session-flags>/config.toml:session_start:0:0"={trusted_hash="sha256:7c7260c7860d89a9ede477c61411de462fad9ba0815e151963e9346e53570880"}}';
+  `hooks.state={"/<session-flags>/${CONFIG_FILE_NAME}:session_start:0:0"={trusted_hash="sha256:7c7260c7860d89a9ede477c61411de462fad9ba0815e151963e9346e53570880"}}`;
 
 function renderCodexAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   const { input, preset, bundle } = ctx;
