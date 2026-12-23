@@ -2,6 +2,7 @@ import {
   HOST_RUNTIME_CAPABILITY_RULES,
   LAYOUT_DEPCRUISE_RULES,
   TEST_DIR_PATH_PATTERN,
+  WORK_JOURNAL_RULE,
 } from "./tools/layout/depcruise-rules.ts";
 
 /** @type {import("dependency-cruiser").IConfiguration} */
@@ -277,6 +278,7 @@ export default {
       },
     },
     ...HOST_RUNTIME_CAPABILITY_RULES,
+    WORK_JOURNAL_RULE,
     ...LAYOUT_DEPCRUISE_RULES,
   ],
   options: {

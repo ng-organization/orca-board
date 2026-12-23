@@ -64,6 +64,21 @@ export const HOST_RUNTIME_CAPABILITY_RULES: readonly IForbiddenRuleType[] = [
   HOST_RUNTIME_SUBPROCESS_RULE,
 ];
 
+/** 流水账只记已经发生的事；要判断现状得读现有的文档。 */
+export const WORK_JOURNAL_RULE: IForbiddenRuleType = {
+  name: "work-journal-is-history-only",
+  severity: "error",
+  comment:
+    "流水账只是历史，不许拿它决定下一步：起角色、放行、合并、收尾的代码不准直接引用 work-journal-read.ts。要判断现状，请读花名册、收件箱、合并任务这些现有的文档；只记一笔的，引用 work-journal-write.ts。",
+  from: {
+    path: "^apps/server/src/service/work-group-(?:spawn[^/]*|lead-launch|supervisor-relaunch|queue|merge[^/]*|disband-cleanup|cleanup[^/]*|orphan-cleanup|reap)\\.ts$",
+    pathNot: "\\.test\\.ts$",
+  },
+  to: {
+    path: "^apps/server/src/service/work-journal-read\\.ts$",
+  },
+};
+
 function buildServerSharedRules(slug: string): readonly IForbiddenRuleType[] {
   return [
     {
