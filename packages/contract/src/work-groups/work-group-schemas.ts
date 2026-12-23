@@ -16,10 +16,6 @@ import { RoleIdSchema } from "../shared/vocabulary.ts";
 import {
   HERDR_DOC_NAME_MAX_LENGTH, HerdrDocNameSchema, SlotHolderRefSchema, type HerdrDocName,
 } from "./slot-schemas.ts";
-import {
-  WorkGroupDisbandScratchDirItemSchema,
-  WorkGroupDisbandWorktreeItemSchema,
-} from "./work-group-cleanup-schemas.ts";
 
 export const WORK_GROUP_DOC_PREFIX_ROSTER = "owg-" as const;
 export const WORK_GROUP_DOC_PREFIX_INBOX = "oin-" as const;
@@ -304,7 +300,30 @@ export const WaitWorkGroupOutputSchema = z.strictObject({
 });
 export type WaitWorkGroupOutput = z.infer<typeof WaitWorkGroupOutputSchema>;
 
-export * from "./work-group-cleanup-schemas.ts";
+/** `*_preserved` means the directory was kept, and names the check it did not pass. */
+export const WORK_GROUP_WORKTREE_CLEANUP_STATUSES = [
+  "removed", "dirty_preserved", "already_absent", "branch_changed_preserved", "detached_preserved",
+  "unmerged_preserved", "unpushed_preserved", "check_failed_preserved",
+] as const;
+export const WorkGroupWorktreeCleanupStatusSchema = z.enum(WORK_GROUP_WORKTREE_CLEANUP_STATUSES);
+export type WorkGroupWorktreeCleanupStatus = z.infer<typeof WorkGroupWorktreeCleanupStatusSchema>;
+
+export const WORK_GROUP_CLEANUP_DETAIL_MAX = 2000;
+export const WorkGroupDisbandWorktreeItemSchema = z.strictObject({
+  machineCode: MachineCodeSchema,
+  worktreePath: z.string().min(1).max(1024),
+  status: WorkGroupWorktreeCleanupStatusSchema,
+  detail: z.string().min(1).max(WORK_GROUP_CLEANUP_DETAIL_MAX).optional(),
+});
+export type WorkGroupDisbandWorktreeItem = z.infer<typeof WorkGroupDisbandWorktreeItemSchema>;
+
+export const WorkGroupDisbandScratchDirItemSchema = z.strictObject({
+  machineCode: MachineCodeSchema,
+  path: z.string().min(1).max(1024),
+  status: z.enum(["removed", "unpushed_preserved", "check_failed_preserved", "remove_failed"]),
+  detail: z.string().min(1).max(WORK_GROUP_CLEANUP_DETAIL_MAX).optional(),
+});
+export type WorkGroupDisbandScratchDirItem = z.infer<typeof WorkGroupDisbandScratchDirItemSchema>;
 
 export const DisbandWorkGroupInputSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
