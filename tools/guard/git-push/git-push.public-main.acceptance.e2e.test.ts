@@ -60,19 +60,26 @@ it("远端 main 上没有的原话：照拦、远端不变，点名提交和那�
     exitedZero: false,
     remoteRefs: { "refs/heads/main": published },
   });
-  expect(findingsIn(res.output)).toEqual([located.message(sha), located.line(sha, "notes.md", 2)]);
+  expect(findingsIn(res.stderr)).toEqual([located.message(sha), located.line(sha, "notes.md", 2)]);
   expect(written, "应该写下了原话库一类的缓存").toBeGreaterThan(0);
   expect(leaks).toEqual([]);
 });
 
-it("只在本地 main、还没推的不算公开：推别的分支带同一句，照拦", async () => {
+it("只在本地 main、还没推的不算公开：推别的分支带同一句，照拦；main 推上去以后，同一个新分支能推", async () => {
   const before = await fx.remoteRefs();
   await fx.commit({ [PUBLIC_FILE]: publicFileText() }, "公开笔记（还没推）");
   await fx.gitLocal(["checkout", "-q", "-b", "topic", "refs/remotes/origin/main"]);
   const sha = await fx.commit({ "release-notes.md": `按要求：${Q}。\n` }, "发版记录");
   const res = await fx.pushViaShim(["origin", "topic"]);
   expect({ exitedZero: res.exitedZero, remoteRefs: res.remoteRefs }, res.output).toEqual({ exitedZero: false, remoteRefs: before });
-  expect(findingsIn(res.output)).toEqual([located.line(sha, "release-notes.md", 1)]);
+  expect(findingsIn(res.stderr)).toEqual([located.line(sha, "release-notes.md", 1)]);
+  await fx.pushDirectly(["main"]);
+  const published = await fx.remoteRefs();
+  const again = await fx.pushViaShim(["origin", "topic"]);
+  expect({ exitedZero: again.exitedZero, remoteRefs: again.remoteRefs }, again.output).toEqual({
+    exitedZero: true,
+    remoteRefs: { ...published, "refs/heads/topic": sha },
+  });
 });
 
 it("直接推网址、没有远端名：同一个仓库的 main 上有也不扣，照拦", async () => {
@@ -83,5 +90,5 @@ it("直接推网址、没有远端名：同一个仓库的 main 上有也不扣�
     exitedZero: false,
     remoteRefs: { "refs/heads/main": published },
   });
-  expect(findingsIn(res.output)).toEqual([located.line(sha, "release-notes.md", 1)]);
+  expect(findingsIn(res.stderr)).toEqual([located.line(sha, "release-notes.md", 1)]);
 });

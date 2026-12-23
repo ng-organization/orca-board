@@ -75,6 +75,13 @@ const PLACES: readonly { readonly place: string; readonly prepare: () => Promise
     },
   },
   {
+    place: "只推名字、没有新提交的新分支名",
+    prepare: async () => {
+      await fx.gitLocal(["branch", QUOTE.ghBody]);
+      return { refs: [QUOTE.ghBody], findings: [located.branch(QUOTE.ghBody)] };
+    },
+  },
+  {
     place: "轻量标签名和附注标签名",
     prepare: async () => {
       await fx.gitLocal(["tag", QUOTE.fileLine]);
@@ -92,12 +99,12 @@ const PLACES: readonly { readonly place: string; readonly prepare: () => Promise
   },
 ];
 
-it.each(PLACES)("原话在 $place 里：退出码非 0、远端不变，只点名那一处，输出里没有原话和对话路径", async ({ prepare }) => {
+it.each(PLACES)("原话在 $place 里：退出码非 0、远端不变，标准错误里只点名那一处，输出里没有原话和对话路径", async ({ prepare }) => {
   const before = await fx.remoteRefs();
   const { refs, findings } = await prepare();
   const res = await fx.pushViaShim(["origin", ...refs]);
   expect({ exitedZero: res.exitedZero, remoteRefs: res.remoteRefs }, res.output).toEqual({ exitedZero: false, remoteRefs: before });
-  expect([...findingsIn(res.output)].sort()).toEqual([...findings].sort());
+  expect([...findingsIn(res.stderr)].sort()).toEqual([...findings].sort());
   expect([...echoedQuotes(res.output, Object.values(QUOTE)), ...conversationPathLeaks(fx.home, res.output)]).toEqual([]);
 });
 
@@ -109,7 +116,7 @@ it("push --force 改写已推历史、新历史带原话：照拦，远端还在
   const sha = await fx.commitFile("forced.md", `${CLEAN_TEXTS[2]}\n${QUOTE.commitMsg}\n`, "改写历史");
   const res = await fx.pushViaShim(["--force", "origin", "main"]);
   expect({ exitedZero: res.exitedZero, remoteRefs: res.remoteRefs }, res.output).toEqual({ exitedZero: false, remoteRefs: before });
-  expect(findingsIn(res.output)).toEqual([located.line(sha, "forced.md", 2)]);
+  expect(findingsIn(res.stderr)).toEqual([located.line(sha, "forced.md", 2)]);
   expect(echoedQuotes(res.output, Object.values(QUOTE))).toEqual([]);
 });
 
@@ -119,25 +126,26 @@ it("仓库配置用 pushurl 把 origin 换到别的仓：原话在 origin 的旁
   const otherRepo = join(fx.tempDir, "other-public.git");
   await fx.gitLocal(["init", "-q", "--bare", otherRepo]);
   await fx.gitLocal(["config", "--local", "remote.origin.pushurl", otherRepo]);
-  const res = await fx.pushViaShim(["origin", "main"]);
+  const res = await fx.pushViaShim(["origin", "main:refs/heads/copy"]);
   expect({ exitedZero: res.exitedZero, otherRefs: await fx.gitLocal(["ls-remote", otherRepo]) }, res.output).toEqual({ exitedZero: false, otherRefs: "" });
-  expect(findingsIn(res.output)).toEqual([located.line(sha, "notify.md", 1)]);
+  expect(findingsIn(res.stderr)).toEqual([located.line(sha, "notify.md", 1)]);
   expect(echoedQuotes(res.output, Object.values(QUOTE))).toEqual([]);
 });
 
-it("放行码只放行同一批提交推到同一个目标：换目标、换提交都照拦，原样重推才过", async () => {
+// 全程用 HEAD: 写法：git 交给钩子的本地引用名是 HEAD，前后只差目标或提交。
+it("HEAD 推到别的分支，放行码只放行同一批提交推到同一个目标：换目标、换提交都照拦，原样重推才过", async () => {
   const before = await fx.remoteRefs();
   const sha = await fx.commitFile("notify.md", `${QUOTE.fileLine}\n`, "通知开关");
-  const first = await fx.pushViaShim(["origin", "main:refs/heads/a"]);
-  const pass = { [PASS_ENV]: readPassCode(first.output) };
-  const otherTarget = await fx.pushViaShim(["origin", "main:refs/heads/b"], pass);
+  const first = await fx.pushViaShim(["origin", "HEAD:refs/heads/a"]);
+  const pass = { [PASS_ENV]: readPassCode(first.stderr) };
+  const otherTarget = await fx.pushViaShim(["origin", "HEAD:refs/heads/b"], pass);
   await fx.gitSigned(["commit", "--amend", "-q", "-m", "通知开关（改了说明）"]);
-  const otherCommit = await fx.pushViaShim(["origin", "main:refs/heads/a"], pass);
+  const otherCommit = await fx.pushViaShim(["origin", "HEAD:refs/heads/a"], pass);
   for (const res of [first, otherTarget, otherCommit]) {
     expect({ exitedZero: res.exitedZero, remoteRefs: res.remoteRefs }, res.output).toEqual({ exitedZero: false, remoteRefs: before });
   }
   await fx.gitLocal(["reset", "-q", "--hard", sha]);
-  const again = await fx.pushViaShim(["origin", "main:refs/heads/a"], pass);
+  const again = await fx.pushViaShim(["origin", "HEAD:refs/heads/a"], pass);
   expect({ exitedZero: again.exitedZero, remoteRefs: again.remoteRefs }, again.output).toEqual({
     exitedZero: true,
     remoteRefs: { ...before, "refs/heads/a": sha },
@@ -151,10 +159,10 @@ it.each([
   const before = await fx.remoteRefs();
   await fx.commitFile("mixed.md", `${QUOTE.fileLine}\n部署用 ${secret} 这个\n`, "混合");
   const first = await fx.pushViaShim(["origin", "main"]);
-  const again = await fx.pushViaShim(["origin", "main"], { [PASS_ENV]: readPassCode(first.output) });
+  const again = await fx.pushViaShim(["origin", "main"], { [PASS_ENV]: readPassCode(first.stderr) });
   for (const res of [first, again]) {
     expect({ exitedZero: res.exitedZero, remoteRefs: res.remoteRefs }, res.output).toEqual({ exitedZero: false, remoteRefs: before });
-    expect(res.output).toContain(rule);
+    expect(res.stderr).toContain(rule);
     expect(res.output).not.toContain(secret);
   }
   expect(again.output, "码对得上，原话那一项不该再拦").not.toContain("疑似交办人原话");
@@ -167,29 +175,31 @@ it("默认位置的排除清单写坏：查不了就不放行，干净提交也�
   await fx.commitFile("notes.md", `${CLEAN_TEXTS[2]}\n`, "补充说明");
   const res = await fx.pushViaShim(["origin", "main"], { [XDG_CONFIG_HOME_ENV]: xdgConfigHome });
   expect({ exitedZero: res.exitedZero, remoteRefs: res.remoteRefs }, res.output).toEqual({ exitedZero: false, remoteRefs: before });
-  expect(res.output).toContain("不能查就不推");
+  expect(res.stderr).toContain("不能查就不推");
   expect([xdgConfigHome, "/tmp/old-role-worktrees"].filter((needle) => res.output.includes(needle))).toEqual([]);
 });
 
-it("只在 CLAUDE_CONFIG_DIR 那份对话里的原话：替身把这个变量传进钩子，照拦", async () => {
+it("设了 CLAUDE_CONFIG_DIR：替身把它传进钩子，只在那份对话里的和 ~/.claude 里的原话都拦", async () => {
   const quote = "导出的对账单文件名里要带上月份和账户尾号，同一个月重复导出时在后面追加序号而不是直接覆盖";
   const configDir = join(fx.tempDir, "claude-alt");
   const projectDir = join(configDir, "projects", "-tmp-sample-repo");
   mkdirSync(projectDir, { recursive: true });
   writeFileSync(join(projectDir, "3f9a1c7e-5b2d-4e80-9c61-0d4b7a2e8f15.jsonl"), claudeOwnerLine(quote), "utf8");
   const before = await fx.remoteRefs();
-  const sha = await fx.commitFile("export.md", `# 导出\n\n- 文件名：${quote}。\n`, "补导出说明");
+  const sha = await fx.commitFile("export.md", `# 导出\n\n- 文件名：${quote}。\n`, `补导出说明\n\n按要求：${QUOTE.commitMsg}。`);
   const res = await fx.pushViaShim(["origin", "main"], { CLAUDE_CONFIG_DIR: configDir });
   expect({ exitedZero: res.exitedZero, remoteRefs: res.remoteRefs }, res.output).toEqual({ exitedZero: false, remoteRefs: before });
-  expect(findingsIn(res.output)).toEqual([located.line(sha, "export.md", 3)]);
+  expect(findingsIn(res.stderr)).toEqual([located.message(sha), located.line(sha, "export.md", 3)]);
 });
 
-it("只引 AI 回话、零星同字的提交，连同名字干净的新分支、轻量标签、附注标签，一次推上去；原话库建在 XDG_CACHE_HOME 下", async () => {
+it("只引 AI 回话、零星同字的提交，连同名字干净的新分支、轻量标签、附注标签，设了 CLAUDE_CONFIG_DIR 也照样一次推上去；原话库建在 XDG_CACHE_HOME 下", async () => {
   const sha = await fx.commitFile("c.md", `${CLEAN_TEXTS[0]}\n${CLEAN_TEXTS[2]}\n`, CLEAN_TEXTS[1]);
   await fx.gitLocal(["tag", "v1.2.0"]);
   await fx.gitSigned(["tag", "-a", "v1.2.1", "-m", "发布说明：调整了发布脚本的参数顺序"]);
   const annotated = await fx.gitLocal(["rev-parse", "refs/tags/v1.2.1"]);
-  const res = await fx.pushViaShim(["origin", "main", "main:refs/heads/feat-clean-names", "refs/tags/v1.2.0", "refs/tags/v1.2.1"]);
+  const res = await fx.pushViaShim(["origin", "main", "main:refs/heads/feat-clean-names", "refs/tags/v1.2.0", "refs/tags/v1.2.1"], {
+    CLAUDE_CONFIG_DIR: join(fx.tempDir, "elsewhere", "claude-home"),
+  });
   expect({ exitedZero: res.exitedZero, remoteRefs: res.remoteRefs }, res.output).toEqual({
     exitedZero: true,
     remoteRefs: { "refs/heads/main": sha, "refs/heads/feat-clean-names": sha, "refs/tags/v1.2.0": sha, "refs/tags/v1.2.1": annotated },
