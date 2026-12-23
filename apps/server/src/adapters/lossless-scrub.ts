@@ -85,8 +85,8 @@ const LINE_BREAK = String.raw`(?:\r?\n|(?:\\{1,2}r)?\\{1,2}n)`;
 const MIN_KEY_LINE_LENGTH = 40;
 /** 前面贴着字的第一行，如 `stderr: MIIE…`，至少这么长才算正文：短的多半是普通的词。 */
 const MIN_GLUED_LENGTH = 16;
-/** 正文上面的说明行，后面隔一个空行才算；限行数，免得在一长串说明行上反复重找。 */
-const KEY_HEADERS = String.raw`(?:(?:Version|Comment|Hash|Charset|MessageID|Proc-Type|DEK-Info): [^\r\n\\]*${LINE_BREAK}){1,8}[ \t]*${LINE_BREAK}`;
+/** 正文上面的说明行，后面隔一个空行才算；限行数、限每行长度，免得在一长串说明行上反复重找。 */
+const KEY_HEADERS = String.raw`(?:(?:Version|Comment|Hash|Charset|MessageID|Proc-Type|DEK-Info): [^\r\n\\]{0,512}${LINE_BREAK}){1,8}[ \t]*${LINE_BREAK}`;
 
 /** 只剩后半段的私钥：洗掉 END 和它上面连着的正文。没有 END 的整串原样放回，不重新找。 */
 const KEY_TAIL_RULE: ScrubRule = {
