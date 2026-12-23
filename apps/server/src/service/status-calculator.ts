@@ -157,6 +157,8 @@ const MAX_DEFAULT_FOLDER_LENGTH = 80;
 const TERMINAL_ADDRESS_NAME_RE = /^(?:[A-Za-z0-9._-]+[:/])?t\d+p?$/iu;
 const NUMERIC_TAB_INDEX_RE = /^\d+$/u;
 const TRAILING_TAB_INDEX_WHERE_RE = /^(?:.+\s\/\s)?\d+$/u;
+const HERDR_TITLE_LABEL = "title";
+const WHERE_SEPARATOR = " / ";
 
 function normalizeDisplayText(raw: string | null | undefined, maxLength?: number): string | null {
   if (raw === undefined || raw === null) {
@@ -286,7 +288,35 @@ export function resolveAgentDisplayParts(
   return { name: folderName, customName: null, defaultFolderName: folderName };
 }
 
+/** The title part of a `where` label (`<project> / <title>`), or null when it is empty or a tab index. */
+function extractWhereTitle(rawWhere: string | undefined): string | null {
+  // Padding restores the separator's own spaces when trimming ate them (`orca-board / `).
+  const padded = ` ${normalizeDisplayText(rawWhere) ?? ""} `;
+  const separatorIdx = padded.indexOf(WHERE_SEPARATOR);
+  const title = separatorIdx < 0 ? padded : padded.slice(separatorIdx + WHERE_SEPARATOR.length);
+  return TRAILING_TAB_INDEX_WHERE_RE.test(title.trim())
+    ? null
+    : normalizeDisplayText(title, MAX_AGENT_NAME_LENGTH);
+}
+
+/**
+ * Resolves a plain terminal's display name in tiers:
+ * 1. `orca.name` terminal label
+ * 2. `title` terminal label (not the window title the program reports, `terminal.title`)
+ * 3. Herdr `where` terminal label: the part after its first ` / `, or the whole value without one,
+ *    unless that is empty or a numeric tab index (`4`, `A / 4`)
+ * 4. herdr-core's terminal name, as is (addresses and digits included)
+ * 5. the terminal's short ID
+ * Labels are cleaned of control characters and outer whitespace; blank ones count as unset.
+ */
 export function extractPlainTerminalDisplayName(terminal: HerdrTerminal): string {
+  const labelName =
+    normalizeDisplayText(terminal.labels[ORCA_NAME_LABEL], MAX_AGENT_NAME_LENGTH) ??
+    normalizeDisplayText(terminal.labels[HERDR_TITLE_LABEL], MAX_AGENT_NAME_LENGTH) ??
+    extractWhereTitle(terminal.labels[HERDR_WHERE_LABEL]);
+  if (labelName !== null) {
+    return labelName;
+  }
   const named = terminal.name?.trim();
   if (named !== undefined && named.length > 0) {
     return named.slice(0, MAX_AGENT_NAME_LENGTH);
