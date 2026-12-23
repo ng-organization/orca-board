@@ -1,4 +1,4 @@
-// 验收测试：#1347 进度总览的接口小文件，和它返回的数据长什么样。口径见 #1347 的三条留言：键 work-groups/overview，
+// 验收测试：#1347 进度总览的接口小文件，和它返回的数据长什么样。口径见 #1347 的五条留言：键 work-groups/overview，
 // GET /work-overview，不收参数，只有交办人凭证能用，不给 AI 的命令行；数据结构写在同一份里，WorkOverviewSchema 从 values 取。
 // 模块在运行时读取：没写时跑不过，但能过类型检查与 lint。
 import { expect, it } from "vitest";
@@ -89,7 +89,7 @@ const FULL = {
         agentName: "负责人 claude", since: SINCE, target: { type: "agent", agentId: "m1:t_9" },
       },
       {
-        id: "review/102", kind: "review", question: "iPhone 真机核对：贴顶的四个数不被状态栏挡住", issue: issue(102, "iPhone 真机核对：贴顶的四个数不被状态栏挡住"),
+        id: "review/repo:0123456789abcdef#102", kind: "review", question: "iPhone 真机核对：贴顶的四个数不被状态栏挡住", issue: issue(102, "iPhone 真机核对：贴顶的四个数不被状态栏挡住"),
         agentName: null, since: SINCE, target: { type: "issue", projectId: PROJECT, number: 102 },
       },
     ],
@@ -220,4 +220,15 @@ it("取值照口径：口径里有的都收，没有的都拒", async () => {
     ["时间不是 ISO 8601", changed([...WAITING, "since"], "昨天下午")],
     ["没记上的笔数是负的", changed(["inProgress", "unrecordedCount"], -1)],
   ], false)).toEqual([]);
+});
+
+it("补充五第 9 条：等你定的 id 只收三种写法，带机器名的混不进来", async () => {
+  const withId = (id: string) => [id, changed([...WAITING, "id"], id)] as const;
+  expect(await mismatches([
+    "agent/m1:t_9", "report/wg-101-abc123_3", `review/${PROJECT}#102`, "review/local:m2:0123456789abcdef#7",
+  ].map(withId), true)).toEqual([]);
+  expect(await mismatches([
+    "agent/box2/t_9", "agent/t_9", "agent/", "report/box2/t5#1", "report/m1:t_9", "report/", "review/102", "review/box2#102", `review/${PROJECT}#0`, `review/${PROJECT}`,
+    "other/m1:t_9", "m1:t_9", " agent/m1:t_9", `review/${PROJECT}#102 box2`,
+  ].map(withId), false)).toEqual([]);
 });
