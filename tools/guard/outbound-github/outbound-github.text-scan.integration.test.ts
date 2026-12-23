@@ -12,7 +12,11 @@ import {
   commitTestFile,
   runRealGit,
 } from "../../testing/fixtures/guard-runner.ts";
-import { createOutboundGhTargetFixture, type OutboundGhTargetFixture } from "./outbound-gh-target-test-fixture.ts";
+import {
+  WITHOUT_GIT_ISOLATION,
+  createOutboundGhTargetFixture,
+  type OutboundGhTargetFixture,
+} from "./outbound-gh-target-test-fixture.ts";
 import { allowedWith, deniedWith } from "./outbound-gh-decision-test-fixture.ts";
 
 const TOKEN = buildFakeGitHubToken();
@@ -117,7 +121,7 @@ it("gh pr create --fill、-df 查本分支新增的提交说明：带假密钥�
   const commit = (fileName: string, message: string): Promise<string> =>
     commitTestFile({ realGitPath, repoDir, env, fileName, content: "ok\n", message });
   const deps = createDefaultDeps({
-    env: { ...env, ORCA_BOARD_BOUND_REPO: undefined },
+    env: { ...env, ...WITHOUT_GIT_ISOLATION, ORCA_BOARD_BOUND_REPO: undefined },
     homeDir: fx.fakeHomeDir,
     cwd: repoDir,
     stdinIsTTY: true,
