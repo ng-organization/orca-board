@@ -1,4 +1,4 @@
-// 公开主干上已有的原话不算泄露：在测试进程里直接调检查函数，测全怎么挑远端、什么算公开、缓存里留了什么。
+// 公开主干上已有的原话不算泄露：在测试进程里跑，测全怎么挑远端、什么算公开、缓存里留了什么。
 // 夹具不联网：远端网址是编的，远端引用用 git update-ref 造。经真替身的代表在 outbound-github.owner-quote.acceptance.e2e.test.ts 里。
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +24,7 @@ import {
   type PlantedConversations,
   type RemoteSpec,
 } from "../owner-quote/owner-quote-public-main-test-fixture.ts";
-import { ALLOWED, denied, openPublicMainGuard, type QuoteGuard } from "./outbound-quote-test-fixture.ts";
+import { blocked, openPublicMainGuard, passed, type QuoteGuard } from "./outbound-quote-test-fixture.ts";
 
 let guard: QuoteGuard<PlantedConversations>;
 
@@ -65,24 +65,28 @@ it("只有 origin 时不带 -R：origin/main 上有的句子换列表符、反�
   const cwd = repoDir("solo");
   for (const { label, text } of Q_VARIANTS) {
     for (const command of ["issue", "pr"]) {
-      const res = await guard.check([command, "create", "--title", "发版记录", "--body", text], { cwd });
-      expect(res.outcome, `${command} ${label}：${res.output}`).toEqual(ALLOWED);
+      const args = [command, "create", "--title", "发版记录", "--body", text];
+      const res = await guard.check(args, { cwd });
+      expect(res.outcome, `${command} ${label}：${res.stderr}`).toEqual(passed(args));
     }
   }
   const file = await guard.writeText("issue-body.md", [CLEAN_LINES[0], ...Q_VARIANTS.map((v) => v.text), CLEAN_LINES[1]].join("\n"));
-  const res = await guard.check(["issue", "edit", "5", "--body-file", file], { cwd });
-  expect(res.outcome, res.output).toEqual(ALLOWED);
+  for (const args of [["issue", "edit", "5", "--body-file", file], ["issue", "comment", "7", "--body", `按要求：${Q}。`]]) {
+    const res = await guard.check(args, { cwd });
+    expect(res.outcome, res.stderr).toEqual(passed(args));
+  }
 });
 
 it.each([
-  { label: "https 写法的远端，main 有这句", command: "issue", target: GH_REPOS.httpsQ, outcome: ALLOWED },
-  { label: "git@ 写法的远端，main 有这句", command: "pr", target: GH_REPOS.scpQ, outcome: ALLOWED },
-  { label: "ssh:// 写法的远端，main 有这句", command: "issue", target: GH_REPOS.sshUrlQ, outcome: ALLOWED },
-  { label: "有远端，但它的 main 没有这句", command: "issue", target: GH_REPOS.otherClean, outcome: denied("原话") },
-  { label: "没有远端指向它", command: "issue", target: GH_REPOS.unknown, outcome: denied("原话") },
-] as const)("几个远端里照 -R 挑：$command create，$label", async ({ command, target, outcome }) => {
-  const res = await guard.check(createWithQ(command, target), { cwd: repoDir("multi") });
-  expect(res.outcome, res.output).toEqual(outcome);
+  { label: "https 写法的远端，main 有这句", command: "issue", target: GH_REPOS.httpsQ, isPublic: true },
+  { label: "git@ 写法的远端，main 有这句", command: "pr", target: GH_REPOS.scpQ, isPublic: true },
+  { label: "ssh:// 写法的远端，main 有这句", command: "issue", target: GH_REPOS.sshUrlQ, isPublic: true },
+  { label: "有远端，但它的 main 没有这句", command: "issue", target: GH_REPOS.otherClean, isPublic: false },
+  { label: "没有远端指向它", command: "issue", target: GH_REPOS.unknown, isPublic: false },
+] as const)("几个远端里照 -R 挑：$command create，$label", async ({ command, target, isPublic }) => {
+  const args = createWithQ(command, target);
+  const res = await guard.check(args, { cwd: repoDir("multi") });
+  expect(res.outcome, res.stderr).toEqual(isPublic ? passed(args) : blocked("原话"));
 });
 
 it.each([
@@ -92,20 +96,21 @@ it.each([
 ])("$label：照拦；同一条命令在 origin/main 有这句的仓库里放行", async ({ repo }) => {
   const args = createWithQ("issue", GH_REPOS.httpsQ);
   const here = await guard.check(args, { cwd: repoDir(repo) });
-  expect(here.outcome, here.output).toEqual(denied("原话"));
+  expect(here.outcome, here.stderr).toEqual(blocked("原话"));
   const control = await guard.check(args, { cwd: repoDir("solo") });
-  expect(control.outcome, control.output).toEqual(ALLOWED);
+  expect(control.outcome, control.stderr).toEqual(passed(args));
 });
 
 it.each([
   { label: "没进任何仓库的原话（中间夹着公开的短词组），工单评论", line: N, args: ["issue", "comment", "7"] },
-  { label: "没进任何仓库的原话（中间夹着公开的短词组），PR 正文", line: N, args: ["pr", "create", "--title", "值班约定"] },
+  { label: "没进任何仓库的原话（中间夹着公开的短词组），PR 正文", line: N, args: ["pr", "create", "--title", "值班约定"], inline: true },
   { label: "一行里前半公开、后半没公开，工单正文", line: Q_THEN_N, args: ["issue", "create", "--title", "发版记录"] },
-])("$label：照拦，点出是第 2 行", async ({ line, args }) => {
-  const file = await guard.writeText("body.md", [CLEAN_LINES[0], line, CLEAN_LINES[1]].join("\n"));
-  const res = await guard.check([...args, "--body-file", file], { cwd: repoDir("solo") });
-  expect(res.outcome, res.output).toEqual(denied("原话"));
-  expect(res.output.match(/第\s*\d+(?:\s*[-–~至到]\s*\d+)?\s*行/gu)).toEqual(["第 2 行"]);
+])("$label：照拦，点出是第 2 行", async ({ line, args, inline }) => {
+  const text = [CLEAN_LINES[0], line, CLEAN_LINES[1]].join("\n");
+  const body = inline === true ? ["--body", text] : ["--body-file", await guard.writeText("body.md", text)];
+  const res = await guard.check([...args, ...body], { cwd: repoDir("solo") });
+  expect(res.outcome, res.stderr).toEqual(blocked("原话"));
+  expect(res.stderr.match(/第\s*\d+(?:\s*[-–~至到]\s*\d+)?\s*行/gu)).toEqual(["第 2 行"]);
 });
 
 it("新仓库、新缓存目录里扣掉公开段以后，写下的文件里没有原话、公开文件的文字和文件名、仓库路径", async () => {
@@ -114,9 +119,10 @@ it("新仓库、新缓存目录里扣掉公开段以后，写下的文件里没�
   const freshCache = join(guard.tempDir, "fresh-xdg-cache");
   mkdirSync(freshCache);
   const before = snapshotFiles(guard.tempDir);
-  const res = await guard.check(createWithQ("issue", GH_REPOS.httpsQ), { cwd, env: { XDG_CACHE_HOME: freshCache } });
-  expect(res.outcome, res.output).toEqual(ALLOWED);
-  const written = writtenFilesSince(guard.tempDir, before);
+  const args = createWithQ("issue", GH_REPOS.httpsQ);
+  const res = await guard.check(args, { cwd, env: { XDG_CACHE_HOME: freshCache } });
+  expect(res.outcome, res.stderr).toEqual(passed(args));
+  const written = writtenFilesSince(guard.tempDir, before).filter((f) => f.rel !== "real-gh-calls.log");
   expect(written.map((f) => f.rel).filter((rel) => rel.endsWith("public-main.sqlite"))).toHaveLength(1);
   expect(leaksInFiles(written, [cwd, guard.home.conversationFile, guard.home.homeDir])).toEqual([]);
 });
