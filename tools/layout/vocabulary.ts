@@ -42,6 +42,7 @@ export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "questions", glossaryTerm: "问题", description: "AI 向交办人提出的问题与审批" },
   { name: "quota", glossaryTerm: null, description: "各 AI 程序用量额度读取与看板展示" },
   { name: "release", glossaryTerm: null, description: "发版打包、签名与升级校验" },
+  { name: "remote-history", glossaryTerm: null, description: "向推送网址核实远端已有哪些提交" },
   { name: "system-service", glossaryTerm: null, description: "本机后台守护服务的安装与管理" },
   { name: "tar", glossaryTerm: null, description: "本机 tar 归档打包与安全解包读写" },
   { name: "terminals", glossaryTerm: "终端", description: "herdr-core 托管的终端与屏幕视图" },
