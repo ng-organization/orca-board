@@ -2,6 +2,8 @@
 // 只替换 node:fs/promises 的 stat 三处：系统目录里的 git、gh、gitleaks 当作不存在（不然总是先找到系统自带的，
 // 轮不到测试摆的假工具，拦没拦都看不出来）；临时目录的上级当作 root 独占（/tmp 人人可写，不然摆什么都不可信）；
 // 指定的一个文件可以当作是别的账号的（测试进程改不了属主）。
+// 几样工具是同时校验的：一样被拒，调用就算完，同时起的 gitleaks 试查还在后台跑。所以要核的是「别的工具被拒」时，
+// 一律用 resolveRejected，它传的是轻的 gitleaks 替身，不让真扫描堆到后面的测试头上（#1586）。
 import type * as FsPromises from "node:fs/promises";
 import type { PathLike } from "node:fs";
 import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -11,6 +13,7 @@ import { createIsolatedToolBin, writeExecutableScript } from "../../testing/fixt
 import { createGuardTempDir, removeGuardTempDir } from "../../testing/real-program-guard/guard-workspace.ts";
 import { writePrivateConfig } from "./installed-shims-test-fixture.ts";
 import { resolveAllInstallPaths, type InstallShimsParams, type ResolvedInstallPaths } from "./shim-installer-paths.ts";
+import { verifyGitleaksBinary } from "./shim-probes.ts";
 
 const fakeFs = vi.hoisted(() => ({ trustedRoot: "", foreignFile: "" }));
 
@@ -35,6 +38,7 @@ type ToolName = (typeof TOOL_NAMES)[number];
 let root: string;
 let bashPath: string;
 let realGitleaks: string;
+let lightGitleaks: string;
 let trustedDir: string;
 let privateConfig: string;
 
@@ -62,6 +66,12 @@ beforeAll(async () => {
   privateConfig = join(root, "private.toml");
   await writePrivateConfig(privateConfig);
   trustedDir = await writeAllTools("trusted-bin");
+  lightGitleaks = join(root, "light-gitleaks");
+  const probeReport = JSON.stringify([{ RuleID: "github-pat", File: "", StartLine: 1, StartColumn: 7 }]);
+  await writeExecutableScript(lightGitleaks, `#!${bashPath}\nif [ "$1" = version ]; then echo 8.30.0; else echo '${probeReport}'; fi\n`);
+  // 替身自己过不了校验的话，会抢在要核的原因前面报错
+  const lightError = await verifyGitleaksBinary(lightGitleaks, root, {});
+  if (lightError !== null) throw new Error(`轻的 gitleaks 替身过不了校验：${lightError}`);
 });
 
 afterAll(async () => {
@@ -81,6 +91,11 @@ function resolvePaths(
     env: { PATH: trustedDir, HOME: join(root, "home"), ...env },
     ...params,
   });
+}
+
+/** 核「被拒」：没点名要核 gitleaks 的，都用轻的替身；params 里自己写了 gitleaksBin 就以它为准。 */
+function resolveRejected(params: InstallShimsParams): Promise<ResolvedInstallPaths> {
+  return resolvePaths({ gitleaksBin: lightGitleaks, ...params });
 }
 
 function toolsIn(dir: string): Partial<ResolvedInstallPaths> {
@@ -118,7 +133,9 @@ it("自动发现时跳过排在前面的、人人可写目录和相对路径目�
 
   for (const [key, name] of [["realGit", "git"], ["realGh", "gh"], ["gitleaksBin", "gitleaks"]] as const) {
     const rest = Object.fromEntries(Object.entries(toolsIn(trustedDir)).filter(([field]) => field !== key));
-    await expect(resolvePaths(rest, { PATH: fakesFirst })).rejects.toThrow(
+    // 轮到 gitleaks 自己被拒时不指定它；另外两次用轻的替身，不在后台留下真扫描
+    const params = key === "gitleaksBin" ? rest : { ...rest, gitleaksBin: lightGitleaks };
+    await expect(resolvePaths(params, { PATH: fakesFirst })).rejects.toThrow(
       new RegExp(`未找到可信的.*${join(untrustedDir, name)}（.*other 写权限`, "u"),
     );
   }
@@ -154,10 +171,10 @@ it("重装时自动发现跳过排在前面的旧替身：带标记的，和目�
   const paths = await resolvePaths({ binDir }, { PATH: [binDir, markedDir, trustedDir].join(delimiter) });
   expect(paths).toMatchObject({ realGit: join(trustedDir, "git"), realGh: join(trustedDir, "gh") });
 
-  await expect(resolvePaths({ binDir, realGit: join(binDir, "git") })).rejects.toThrow(/真 git .*替身自身/u);
-  await expect(resolvePaths({ binDir, realGh: join(binDir, "gh") })).rejects.toThrow(/真 gh .*替身自身/u);
-  await expect(resolvePaths({ realGit: join(markedDir, "git") })).rejects.toThrow(/真 git .*替身自身/u);
-  await expect(resolvePaths({ realGh: join(markedDir, "gh") })).rejects.toThrow(/真 gh .*替身自身/u);
+  await expect(resolveRejected({ binDir, realGit: join(binDir, "git") })).rejects.toThrow(/真 git .*替身自身/u);
+  await expect(resolveRejected({ binDir, realGh: join(binDir, "gh") })).rejects.toThrow(/真 gh .*替身自身/u);
+  await expect(resolveRejected({ realGit: join(markedDir, "git") })).rejects.toThrow(/真 git .*替身自身/u);
+  await expect(resolveRejected({ realGh: join(markedDir, "gh") })).rejects.toThrow(/真 gh .*替身自身/u);
 });
 
 it.each([
@@ -171,7 +188,7 @@ it.each([
 ])("显式指定的 $key 是假货（$script）时拒绝", async ({ key, script, reason }) => {
   const fake = join(root, "fake-tool");
   await writeExecutableScript(fake, `#!${bashPath}\n${script}\n`);
-  await expect(resolvePaths({ [key]: fake })).rejects.toThrow(reason);
+  await expect(resolveRejected({ [key]: fake })).rejects.toThrow(reason);
 });
 
 it.each([
@@ -181,19 +198,26 @@ it.each([
 ] as const)("显式指定的 $name 人人可写、不存在时都拒绝", async ({ key, name }) => {
   const tool = await writeWorkingTool(join(root, "writable-tools"), name);
   await chmod(tool, 0o777);
-  await expect(resolvePaths({ [key]: tool })).rejects.toThrow(/other 写权限/u);
-  await expect(resolvePaths({ [key]: `${tool}-missing` })).rejects.toThrow(/不存在或不可执行/u);
+  await expect(resolveRejected({ [key]: tool })).rejects.toThrow(/other 写权限/u);
+  await expect(resolveRejected({ [key]: `${tool}-missing` })).rejects.toThrow(/不存在或不可执行/u);
 });
 
-it.each([
+const EXPLICIT_RUNTIMES = [
   { key: "nodeBin", output: "v26.0.0" },
   { key: "bashBin", output: "GNU bash, version 5.2.0" },
-])("显式指定的 $key 平常能用，人人可写时拒绝", async ({ key, output }) => {
+] as const;
+
+it.each(EXPLICIT_RUNTIMES)("显式指定的 $key 平常能用", async ({ key, output }) => {
   const tool = join(root, `explicit-${key}`);
   await writeExecutableScript(tool, `#!${bashPath}\necho '${output}'\n`);
   expect(await resolvePaths({ [key]: tool })).toMatchObject({ [key]: tool });
+});
+
+it.each(EXPLICIT_RUNTIMES)("显式指定的 $key 人人可写时拒绝", async ({ key, output }) => {
+  const tool = join(root, `writable-${key}`);
+  await writeExecutableScript(tool, `#!${bashPath}\necho '${output}'\n`);
   await chmod(tool, 0o777);
-  await expect(resolvePaths({ [key]: tool })).rejects.toThrow(/other 写权限/u);
+  await expect(resolveRejected({ [key]: tool })).rejects.toThrow(/other 写权限/u);
 });
 
 it("用当前的 node 时，它的属主不是 root 也不是自己就拒绝；没指定和指定成当前这份都一样", async () => {
@@ -262,5 +286,5 @@ it("经软链指定的工具也按它指向的文件查权限", async () => {
   await chmod(join(dir, "gh"), 0o777);
   const link = join(dirname(dir), "gh-link");
   await symlink(join(dir, "gh"), link);
-  await expect(resolvePaths({ realGh: link })).rejects.toThrow(/other 写权限/u);
+  await expect(resolveRejected({ realGh: link })).rejects.toThrow(/other 写权限/u);
 });
