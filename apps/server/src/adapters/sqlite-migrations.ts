@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import {
@@ -16,6 +17,7 @@ import {
   SQLITE_FOLDER_MIGRATIONS,
   type SqliteMigration,
 } from "./sqlite/sqlite-migration-list.ts";
+import { loadSqliteMigrations } from "./sqlite/sqlite-migration-parts.ts";
 
 const MIGRATION_V7_ROLE_RUNTIME_SQL = `
   CREATE TABLE hub_role_instances (
@@ -73,7 +75,8 @@ const MIGRATION_V7_ROLE_RUNTIME_SQL = `
 
 export type { SqliteMigration };
 
-export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
+/** Closed: every newer migration is its own file under `sqlite/migrations/`. */
+const BUILT_IN_SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
   {
     version: 1,
     name: "segment_1_initial_schema",
@@ -216,6 +219,14 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
   },
   ...SQLITE_FOLDER_MIGRATIONS,
 ];
+
+function loadMigrationsWithParts(dir: string): readonly SqliteMigration[] {
+  return loadSqliteMigrations({ legacy: BUILT_IN_SQLITE_MIGRATIONS, dir });
+}
+
+export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = loadMigrationsWithParts(
+  join(import.meta.dirname, "sqlite", "migrations"),
+);
 
 const UserVersionRowSchema = z.object({
   user_version: z.number().int().nonnegative(),
