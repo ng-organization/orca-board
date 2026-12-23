@@ -133,11 +133,18 @@ it.each([
   expect.soft(env.wiring.spawn.started()).toHaveLength(1);
 });
 
-it.each(["worker", "worker_complex"])("审查节点上用另一家的模型就放行，不算降级：干活的是 %s", async (role) => {
-  const { env, review } = await reviewAfterWorker({ toml: `[roles.reviewer]\n${NO_ROLE_RULE}`, role, body: AT_REVIEW_NODE });
+it.each([
+  { name: "干活的是 worker", role: "worker", reviewer: "" },
+  { name: "干活的是 worker_complex", role: "worker_complex", reviewer: "" },
+  { name: "审查跑在 claude_code 上，另外去问目标设备的 agy 装了哪几家", role: "worker", reviewer: 'ai_program = "claude_code"\nmodel = "claude-opus-5-5"\n' },
+])("审查节点上用另一家的模型就放行，不算降级：$name", async ({ role, reviewer }) => {
+  const { env, review } = await reviewAfterWorker({ toml: `[roles.reviewer]\n${reviewer}${NO_ROLE_RULE}`, role, body: AT_REVIEW_NODE });
   expect(review.status, review.text).toBe(200);
   expect(parseJson(review.text, SpawnedSchema).degradedToSameVendor).toBe(false);
   expect(env.wiring.spawn.started()).toHaveLength(2);
+  const listedOn = (machine: string) => env.wiring.spawn.devices.execsWith(machine, "agy", "models").map((exec) => exec.argv);
+  const listing = ["agy", "models", "--plain"];
+  expect({ m1: listedOn("m1"), box2: listedOn(REMOTE) }, "派干活的、派审查各问一次，都问目标设备").toEqual({ m1: [], box2: [listing, listing] });
 });
 
 it("只装了一家、模型不同：放行，返回里标降级并带告警，花名册或终端标签里也标出来", async () => {
