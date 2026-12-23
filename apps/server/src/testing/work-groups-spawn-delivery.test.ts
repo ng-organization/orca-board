@@ -210,7 +210,9 @@ it("口径三.5：配置里不报状态的自定义程序直接发（still start
   const h = await createDeliveryHarness();
   const google = [HOMEBREW, WORKER, "[roles.reviewer]", 'ai_program = "homebrew"', 'model = "gemini-helium-low"', 'min_model_tier = "light"', 'must_differ_vendor_from = ["worker"]'];
   const others = ["liaison", "verifier", "researcher", "side_reviewer", "prototyper"].flatMap((id) => [`[roles.${id}]`, 'ai_program = "agy"', 'model = "gemini-4-neon-high"']);
-  const { server, groupId } = await bootGroup(h, [...google, ...others].join("\n"));
+  // 默认备选里的 Claude Code 会接手，也会让设备上算有两家：都去掉。
+  const noClaude = ["worker", "reviewer"].flatMap((id) => [`[roles.${id}.fallbacks.sonnet_claude_code]`, "remove = true"]);
+  const { server, groupId } = await bootGroup(h, [...google, ...others, ...noClaude].join("\n"));
   for (const machine of ["m1", REMOTE]) h.spawn.devices.profile(machine).models = SINGLE_VENDOR_MODELS;
   spawnOk(await spawnTimed(h, server, groupId, body({ prompt: undefined })), "worker without a task");
   h.delivery.plan = [at(0, "unreported")];
