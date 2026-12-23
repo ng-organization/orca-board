@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BrowserContext, Page } from "playwright-core";
+import type { BrowserContext, FileChooser, Page } from "playwright-core";
 import { z } from "zod";
 import { ConversationSessionIdSchema } from "@orca-board/contract";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
@@ -161,6 +161,19 @@ export async function withComposerBoard(
 /** Waits two animation frames so layout and any resize-on-input work have landed (no fixed sleep). */
 export async function settleFrames(page: Page): Promise<void> {
   await page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))");
+}
+
+/**
+ * Runs `trigger` and returns the file chooser it opens. `waitForEvent("filechooser")` switches the browser's interception on
+ * without waiting for it, and key presses travel on a separate path that can overtake it: the chooser then opens and closes
+ * unseen (#1237). The evaluate goes down the same ordered channel as the switch, so once it answers interception is on.
+ */
+export async function openFileChooser(page: Page, trigger: () => Promise<void>, options: { readonly timeout?: number } = {}): Promise<FileChooser> {
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser", options),
+    page.evaluate("null").then(trigger),
+  ]);
+  return chooser;
 }
 
 // Shared in-page helpers: element boxes, the capsule lookup, and how "drawn" a box is.

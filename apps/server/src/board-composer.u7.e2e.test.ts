@@ -12,7 +12,7 @@ import {
   startBoardServer,
   withServerAndBrowser,
 } from "./board-composer-slash-picker-test-fixture.ts";
-import { settleFrames } from "./board-composer-test-fixture.ts";
+import { openFileChooser, settleFrames } from "./board-composer-test-fixture.ts";
 import { openAgentConversation } from "./board-conversation-u5-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
 
@@ -162,10 +162,8 @@ async function verifyAttachAndSlashInteractions(page: Page): Promise<void> {
   await page.keyboard.press("Escape");
   await textarea.fill("");
 
-  const [fileChooser] = await Promise.all([
-    page.waitForEvent("filechooser", { timeout: 3_000 }),
-    (await attachButton(page)).click(),
-  ]);
+  const attach = await attachButton(page);
+  const fileChooser = await openFileChooser(page, () => attach.click(), { timeout: 3_000 });
   await fileChooser.setFiles({ name: "u7-preview.png", mimeType: "image/png", buffer: TINY_PNG });
   await page.getByTestId("message-composer").getByText("u7-preview.png").waitFor({ state: "visible", timeout: 5_000 });
 }
