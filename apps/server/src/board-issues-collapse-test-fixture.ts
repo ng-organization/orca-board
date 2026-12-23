@@ -156,12 +156,12 @@ async function openWindow(
   page.on("pageerror", (err) => { pageErrors.push(err.message); });
   const press = (target: Locator): Promise<void> => (vp.touch ? target.tap() : target.click());
   await page.goto(await freshLoginUrl(server));
-  await openBoardPage(page, "issues", { press, entryMs: 8_000, pageMs: null });
+  await openBoardPage(page, "issues", { press, entryMs: 8_000, drawerEntryMs: null, pageMs: null });
   return {
     page, issues: page.getByTestId("sidebar-issues-page"), pageErrors, press,
     listCalls: (spec) => state.calls.get(spec.name) ?? 0,
     heal: (spec) => { state.failing.delete(spec.name); },
-    reload: async () => { await page.reload(); await openBoardPage(page, "issues", { press, entryMs: 8_000, pageMs: null }); },
+    reload: async () => { await page.reload(); await openBoardPage(page, "issues", { press, entryMs: 8_000, drawerEntryMs: null, pageMs: null }); },
     close: () => context.close(),
   };
 }
