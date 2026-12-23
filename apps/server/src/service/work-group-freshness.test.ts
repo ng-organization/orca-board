@@ -25,6 +25,7 @@ const FRESH: Answers = {
   "rev-parse --git-path": { stdout: ".git/state\n" },
   "test -e": { code: 1 },
   "printenv HOME": { stdout: "/home/bob\n" },
+  "sh -c": { stdout: "/home/bob\n" },
 };
 const counts = (own: number, missing: number): Answers => ({ "rev-list": { stdout: `${String(own)}\t${String(missing)}\n` } });
 
@@ -171,20 +172,42 @@ describe("不露登录用户名，也不带命令打印的原话", () => {
   });
 
   it("现成目录就是主目录本身", async () => {
-    const { command, message } = await behind({ kind: "existing_dir", dir: "/root" }, { "rev-parse --show-toplevel": { stdout: "/root\n" }, "printenv HOME": { stdout: "/root/\n" }, ...counts(0, 1) });
+    const { command, message } = await behind({ kind: "existing_dir", dir: "/root" }, { "rev-parse --show-toplevel": { stdout: "/root\n" }, "printenv HOME": { stdout: "/root/\n" }, "sh -c": { stdout: "/root\n" }, ...counts(0, 1) });
     expect(command).toMatch(/^git -C "\$HOME" fetch .* && git -C "\$HOME" rebase /u);
     expect(message).toContain('directory "~"');
   });
 
-  it.each<{ name: string; home: FakeHcExecOutput | Error }>([
+  const HOMES_UNKNOWN: readonly { name: string; home: FakeHcExecOutput | Error }[] = [
     { name: "主目录是别处", home: { stdout: "/home/bo\n" } },
     { name: "问不到主目录", home: { code: 1 } },
     { name: "问主目录的命令发不出去", home: new Error("down") },
     { name: "主目录不是绝对路径", home: { stdout: "\n" } },
-  ])("$name：命令里原样写路径，不因此拒绝", async ({ home }) => {
-    const { command } = await behind({ kind: "resume_branch", ...HOME_PLACE }, { ...counts(2, 3), "printenv HOME": home });
-    expect(command).toContain(String.raw`git -C '/home/bob/it'\''s a repo' worktree add -- '/home/bob/wt new.rebase'`);
-    expect(command).not.toContain("$HOME");
+  ];
+  const answersFor = (home: FakeHcExecOutput | Error): Answers => ({ ...counts(2, 3), "printenv HOME": home, "sh -c": home });
+
+  it.each(HOMES_UNKNOWN)("$name，路径又像别人的主目录：不给命令，只写说明", async ({ home }) => {
+    for (const root of ["/home/bob", "/var/home/bob", "/data/home/bob", "/Users/bob", "/root"]) {
+      const { result } = await check({ kind: "resume_branch", repoPath: `${root}/repo`, worktreePath: `${root}/wt`, branch: "feat/x" }, answersFor(home));
+      expect(result).toMatchObject({ state: "behind" });
+      const message = result.state === "behind" ? result.message : "";
+      expect(message).not.toMatch(/bob|\/root|\ngit /u);
+      expect(message).toMatch(/no command is shown/iu);
+      expect(message).toContain('rebase branch "feat/x" onto "origin/main"');
+    }
+  });
+
+  it.each(HOMES_UNKNOWN)("$name，路径不像主目录：命令照给", async ({ home }) => {
+    const { command } = await behind(RESUME, answersFor(home));
+    expect(command).toContain("git -C '/repo' worktree add -- '/wt/new.rebase'");
+  });
+
+  it("主目录是软链接：git 给的真实位置也认得出来，命令里不带账号名", async () => {
+    const { command, message } = await behind({ kind: "existing_dir", dir: "/home/bob/wt" }, {
+      "rev-parse --show-toplevel": { stdout: "/disk2/people/bob/wt\n" }, "sh -c": { stdout: "/disk2/people/bob\n" }, ...counts(0, 1),
+    });
+    expect(command).toMatch(/^git -C "\$HOME"\/'wt' fetch /u);
+    expect(message).toContain('directory "~/wt"');
+    expect(message).not.toContain("bob");
   });
 
   it("没落后就不去问主目录", async () => {
