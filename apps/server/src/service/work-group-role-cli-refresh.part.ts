@@ -1,4 +1,4 @@
-import { AgentIdSchema, LOCAL_MACHINE_CODE, RECENT_ERROR_SUMMARY_MAX_LENGTH } from "@orca-board/contract";
+import { AgentIdSchema, LOCAL_MACHINE_CODE, RECENT_ERROR_SUMMARY_MAX_LENGTH, type RecentErrorReason } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
@@ -27,16 +27,16 @@ const UNSEEN: ReadonlySet<Problem> = new Set(["unreachable", "unknown_dir", "rec
 /** 什么时候自己再看：`soon` 从 5 秒起越隔越久；`later` 只剩不在线的，按最长间隔看一眼，免得漏了重连快照。 */
 type NextLook = "soon" | "later" | "none";
 
-/** 为什么没换成、怎么办。看板这一栏总共 200 个字符，还要列出是哪几个，写短些。 */
-const PROBLEM_TEXT: Readonly<Record<Problem, string>> = {
-  unreachable: "its device is offline or not answering. It is replaced automatically when the device reconnects.",
-  records_unreadable: "work group records could not be read. It is retried automatically.",
-  unknown_dir: "its role directory could not be identified. Restart this role.",
-  missing: "its role directory or the command in it is gone. Restart this role.",
-  not_role_dir: "the recorded directory is not a role directory of this product. Restart this role.",
-  denied: "writing to its role directory was denied (permission). Restart this role.",
-  disk_full: "its device has no free disk space to write to. Free some space, then restart the backend.",
-  write_failed: "writing to its role directory failed. Restart this role.",
+/** 原因码给页面从词典取字，几种情形怎么办一样的归一个码；英文那句进日志和 `summary`，总共 200 个字符还要列出是哪几个，写短些。 */
+const PROBLEMS: Readonly<Record<Problem, { readonly code: RecentErrorReason["code"]; readonly text: string }>> = {
+  unreachable: { code: "role_cli_unreachable", text: "its device is offline or not answering. It is replaced automatically when the device reconnects." },
+  records_unreadable: { code: "role_cli_records_unreadable", text: "work group records could not be read. It is retried automatically." },
+  unknown_dir: { code: "role_cli_launch_files_missing", text: "its role directory could not be identified. Restart this role." },
+  missing: { code: "role_cli_launch_files_missing", text: "its role directory or the command in it is gone. Restart this role." },
+  not_role_dir: { code: "role_cli_launch_files_missing", text: "the recorded directory is not a role directory of this product. Restart this role." },
+  denied: { code: "role_cli_write_failed", text: "writing to its role directory was denied (permission). Restart this role." },
+  disk_full: { code: "role_cli_disk_full", text: "its device has no free disk space to write to. Free some space, then restart the backend." },
+  write_failed: { code: "role_cli_write_failed", text: "writing to its role directory failed. Restart this role." },
 };
 
 interface Tracked {
@@ -58,7 +58,7 @@ interface Looked {
 
 /** 看板这一栏里的一句。名字放不下就只列编号，编号也放不下就在末尾写还有几个。 */
 function reportLine(problem: Problem, holders: readonly RoleCliHolder[]): string {
-  const tail = ` ${UNSEEN.has(problem) ? "may still have" : "still has"} the old orca command: ${PROBLEM_TEXT[problem]}`;
+  const tail = ` ${UNSEEN.has(problem) ? "may still have" : "still has"} the old orca command: ${PROBLEMS[problem].text}`;
   const room = RECENT_ERROR_SUMMARY_MAX_LENGTH - tail.length;
   const named = holders.map((holder) => `${holder.name.slice(0, NAME_MAX_LENGTH)} (${holder.id})`).join(", ");
   if (holders.length === 1 || named.length <= room) return `${named}${tail}`;
@@ -69,6 +69,15 @@ function reportLine(problem: Problem, holders: readonly RoleCliHolder[]): string
   let shown = holders.length;
   while (shown > 1 && ids(shown).length > room) shown -= 1;
   return `${ids(shown)}${tail}`;
+}
+
+/** `listRoleCliHolders` 给没名字也没角色标签的终端填的占位。 */
+const UNNAMED = "role";
+
+/** 页面上显示的名字；认不出、分不开的用编号。 */
+function reasonNames(holders: readonly RoleCliHolder[]): string[] {
+  const shared = (name: string): boolean => holders.filter((holder) => holder.name === name).length > 1;
+  return holders.map(({ id, name }) => (name === UNNAMED || name.trim() === "" ? id : shared(name) ? `${name} ${id}` : name));
 }
 
 interface RefreshDeps extends RoleCliHolderDeps {
@@ -220,12 +229,16 @@ export class RoleCliRefresh {
     if (fresh.length === 0) return;
     const due = await this.dropFinished(await this.dropStrangers(fresh, rostersComplete));
     if (this.isClosed()) return;
-    for (const [problem, same] of Map.groupBy(due, (item) => item.problem)) {
+    for (const [code, same] of Map.groupBy(due, (item) => PROBLEMS[item.problem].code)) {
       const holders = same.map((item) => item.holder);
-      for (const holder of holders) this.markReported(holder, problem);
+      for (const { holder, problem } of same) this.markReported(holder, problem);
       // 看板那一句放不下时，是哪几个以这条日志为准。
-      this.deps.logger.warn("role_cli_not_refreshed", { problem, terminals: holders.map((holder) => holder.id).join(" ") });
-      this.deps.recentErrorsService.recordUnexpectedError({ step: "workGroups.refreshRoleCli", event: "role_cli_not_refreshed", error: reportLine(problem, holders) });
+      const problems = [...new Set(same.map((item) => item.problem))].join(" ");
+      this.deps.logger.warn("role_cli_not_refreshed", { problem: problems, terminals: holders.map((holder) => holder.id).join(" ") });
+      const [first] = same;
+      if (first === undefined) continue;
+      const reason = { code, names: reasonNames(holders), count: holders.length };
+      this.deps.recentErrorsService.recordUnexpectedError({ step: "workGroups.refreshRoleCli", event: "role_cli_not_refreshed", error: reportLine(first.problem, holders), reason });
     }
   }
 

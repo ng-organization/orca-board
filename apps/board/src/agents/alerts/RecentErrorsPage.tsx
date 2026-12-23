@@ -28,6 +28,34 @@ function formatRecentErrorTime(locale: Locale, isoTimestamp: string): string {
   });
 }
 
+type ErrorReason = NonNullable<RecentErrorEntry["reason"]>;
+
+/** 名字合起来最多这么长，放不下就少列几个；个数认 `reason.count`。至少列一个。 */
+const NAMES_MAX_LENGTH = 72;
+
+const REASON_KEYS = {
+  role_cli_unreachable: { one: "errors.role_cli.unreachable_one", many: "errors.role_cli.unreachable_many" },
+  role_cli_records_unreadable: { one: "errors.role_cli.records_unreadable_one", many: "errors.role_cli.records_unreadable_many" },
+  role_cli_launch_files_missing: { one: "errors.role_cli.launch_files_missing_one", many: "errors.role_cli.launch_files_missing_many" },
+  role_cli_write_failed: { one: "errors.role_cli.write_failed_one", many: "errors.role_cli.write_failed_many" },
+  role_cli_disk_full: { one: "errors.role_cli.disk_full_one", many: "errors.role_cli.disk_full_many" },
+} as const satisfies Record<ErrorReason["code"], unknown>;
+
+function formatReason(locale: Locale, reason: ErrorReason): LocalizedText {
+  const separator = t(locale, "errors.role_cli.name_separator");
+  let shown = reason.names.slice(0, 1);
+  for (const name of reason.names.slice(1)) {
+    if ([...shown, name].join(separator).length > NAMES_MAX_LENGTH) break;
+    shown = [...shown, name];
+  }
+  const joined = shown.join(separator);
+  const names = shown.length < reason.count ? t(locale, "errors.role_cli.names_cut", { names: joined }) : joined;
+  const keys = REASON_KEYS[reason.code];
+  return reason.count === 1
+    ? t(locale, keys.one, { names: joined })
+    : t(locale, keys.many, { names, count: reason.count });
+}
+
 function RecentErrorsRetryButton(props: {
   readonly locale: Locale;
   readonly disabled: boolean;
@@ -124,8 +152,13 @@ function RecentErrorCard(props: {
         </time>
         <span className="min-w-0 wrap-anywhere">{retryLabel}</span>
       </div>
-      <p className="m-0 w-full max-w-full min-w-0 rounded-md bg-bg-page px-3 py-1.5 font-mono text-caption leading-body wrap-anywhere text-text-secondary">
-        {t(locale, "errors.recent.raw_value", { value: entry.summary })}
+      <p
+        className={mergeClassNames(
+          "m-0 w-full max-w-full min-w-0 rounded-md bg-bg-page px-3 py-1.5 text-caption leading-body wrap-anywhere text-text-secondary",
+          entry.reason === undefined && "font-mono",
+        )}
+      >
+        {entry.reason === undefined ? t(locale, "errors.recent.raw_value", { value: entry.summary }) : formatReason(locale, entry.reason)}
       </p>
     </li>
   );
