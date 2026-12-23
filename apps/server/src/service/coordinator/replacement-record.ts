@@ -1,4 +1,4 @@
-import { previousTerminalId, type CurrentCondition, type LiaisonRegistry, type Replacement, type Stage } from "./liaison-registry.ts";
+import { previousTerminalId, type CurrentCondition, type CoordinatorRegistry, type Replacement, type Stage } from "./coordinator-registry.ts";
 
 /*
  * Step 1 of replacement-machine.ts: the events, and writing down what each of them says.
@@ -6,9 +6,9 @@ import { previousTerminalId, type CurrentCondition, type LiaisonRegistry, type R
  * that nothing here moves a replacement to another stage, and nothing here makes another terminal current.
  */
 
-type Json = NonNullable<LiaisonRegistry["lastHandoff"]>["body"];
+type Json = NonNullable<CoordinatorRegistry["lastHandoff"]>["body"];
 export type Launch = Replacement["launch"];
-export type Instruction = LiaisonRegistry["instructions"][number];
+export type Instruction = CoordinatorRegistry["instructions"][number];
 export type Of<Type extends string, Rest = unknown> = Rest & { readonly type: Type };
 export interface ForReplacement { readonly replacementId: string }
 export interface ForTerminal { readonly terminalId: string }
@@ -17,7 +17,7 @@ interface Request extends ForReplacement { readonly launch: Launch; readonly lim
 interface Submission extends ForReplacement { readonly body: Json; readonly passed: boolean }
 
 type ReplaceRequested = Of<"replace_requested", Request & {
-  readonly reason: Exclude<Replacement["reason"], "no_liaison">; readonly onFacts: boolean; readonly probeCode: string;
+  readonly reason: Exclude<Replacement["reason"], "no_coordinator">; readonly onFacts: boolean; readonly probeCode: string;
 }>;
 type StartRequested = Of<"start_requested", Request & { readonly currentAlive: boolean }>;
 type CandidateStarted = Of<"candidate_started", ForReplacement & ForTerminal & { readonly actual: Launch; readonly current: CurrentCondition }>;
@@ -38,7 +38,7 @@ type StageEvent =
   | Of<"message_received", ForEntry & { readonly text: string }>
   | Of<"delivery_confirmed" | "delivery_failed", ForEntry>
   | Of<"backend_restarted">;
-export type ReplacementEvent = StageEvent | Of<"promotion_unsettled", { readonly reread: LiaisonRegistry | null }>;
+export type ReplacementEvent = StageEvent | Of<"promotion_unsettled", { readonly reread: CoordinatorRegistry | null }>;
 
 /** The only stage in which each of these events means anything. */
 const MEANT_FOR: Readonly<Record<ProgressEvent["type"], Stage>> = {
@@ -50,7 +50,7 @@ const MEANT_FOR: Readonly<Record<ProgressEvent["type"], Stage>> = {
   labels_switched: "swapping",
 };
 
-export function record(registry: LiaisonRegistry, event: StageEvent, now: number): LiaisonRegistry {
+export function record(registry: CoordinatorRegistry, event: StageEvent, now: number): CoordinatorRegistry {
   const { current, replacement, pendingClose } = registry;
   switch (event.type) {
     case "replace_requested":
@@ -102,12 +102,12 @@ function progress({ candidate, onFacts, probe }: Replacement, event: ProgressEve
   }
 }
 
-/** With no living liaison there is nothing to hand over, so either request becomes the same start. */
-function newReplacement({ current }: LiaisonRegistry, event: ReplaceRequested | StartRequested, now: number): Replacement {
+/** With no living coordinator there is nothing to hand over, so either request becomes the same start. */
+function newReplacement({ current }: CoordinatorRegistry, event: ReplaceRequested | StartRequested, now: number): Replacement {
   const { launch, limits, replacementId: id } = event;
   const blank = { id, launch, limits, candidate: null, currentAsked: false, handoff: null, confirmation: null, waitDisconnected: false, labelsSwitched: false };
   if (event.type === "start_requested" || current === null || current.gone) {
-    return { ...blank, kind: "start", reason: "no_liaison", stage: "starting_next", deadlineAt: now + limits.stepMs, idleDeadlineAt: null, onFacts: true, probe: null };
+    return { ...blank, kind: "start", reason: "no_coordinator", stage: "starting_next", deadlineAt: now + limits.stepMs, idleDeadlineAt: null, onFacts: true, probe: null };
   }
   const idleDeadlineAt = now + limits.idleWaitMs;
   const probe = { code: event.probeCode, answered: false };
@@ -115,13 +115,13 @@ function newReplacement({ current }: LiaisonRegistry, event: ReplaceRequested | 
 }
 
 /** The same replacement goes on: only the settings follow the newer request, and only `refusalOf` lets it come this far. */
-function joinWaiting(registry: LiaisonRegistry, replacement: Replacement, event: ReplaceRequested, now: number): LiaisonRegistry {
+function joinWaiting(registry: CoordinatorRegistry, replacement: Replacement, event: ReplaceRequested, now: number): CoordinatorRegistry {
   const joined = { ...registry, replacement: { ...replacement, launch: event.launch } };
   return event.onFacts ? giveUpOnNote(joined, now) : joined;
 }
 
-/** Assembling the facts instead gets a full step of its own, however late the current liaison dropped out. */
-function giveUpOnNote(registry: LiaisonRegistry, now: number): LiaisonRegistry {
+/** Assembling the facts instead gets a full step of its own, however late the current coordinator dropped out. */
+function giveUpOnNote(registry: CoordinatorRegistry, now: number): CoordinatorRegistry {
   const { replacement } = registry;
   if (replacement === null || replacement.onFacts || replacement.stage === "swapping" || replacement.stage === "rolling_back") return registry;
   const deadlineAt = replacement.stage === "requesting_handoff" ? now + replacement.limits.stepMs : replacement.deadlineAt;
@@ -129,22 +129,22 @@ function giveUpOnNote(registry: LiaisonRegistry, now: number): LiaisonRegistry {
 }
 
 const cannotWrite = (current: CurrentCondition): boolean => current === "quota_exhausted" || current === "login_expired";
-/** While waiting there is no point in waiting on; later the current liaison may still be writing until the deadline. */
+/** While waiting there is no point in waiting on; later the current coordinator may still be writing until the deadline. */
 const isTimeToGiveUp = (replacement: Replacement | null, current: CurrentCondition, now: number): boolean =>
   cannotWrite(current) && (replacement?.stage === "waiting_idle" || isOverdue(replacement, now));
 export const isSameLaunch = (a: Launch, b: Launch): boolean => a.accountId === b.accountId && a.model === b.model && a.effort === b.effort;
 export const isOverdue = (replacement: Replacement | null, now: number): boolean => replacement !== null && replacement.deadlineAt !== null && now >= replacement.deadlineAt;
 
-function store(registry: LiaisonRegistry, id: string, text: string): LiaisonRegistry {
+function store(registry: CoordinatorRegistry, id: string, text: string): CoordinatorRegistry {
   const { messages, processedIds } = registry;
   const known = messages.some((message) => message.id === id) || processedIds.others.includes(id) || processedIds.reports.includes(id);
   return known ? registry : { ...registry, messages: [...messages, { id, text, sendingTo: null }] };
 }
 
 /** An answer counts only for the entry that is being sent. */
-function settleDelivery(registry: LiaisonRegistry, id: string, delivered: boolean): LiaisonRegistry {
+function settleDelivery(registry: CoordinatorRegistry, id: string, delivered: boolean): CoordinatorRegistry {
   const { instructions, messages, processedIds } = registry;
-  const settle = <Entry extends Instruction | LiaisonRegistry["messages"][number]>(queue: readonly Entry[]): readonly Entry[] =>
+  const settle = <Entry extends Instruction | CoordinatorRegistry["messages"][number]>(queue: readonly Entry[]): readonly Entry[] =>
     queue.flatMap((entry) => {
       if (entry.id !== id || entry.sendingTo === null) return [entry];
       return delivered ? [] : [{ ...entry, sendingTo: null }];

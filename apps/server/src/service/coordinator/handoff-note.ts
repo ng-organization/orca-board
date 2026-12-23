@@ -4,7 +4,7 @@ import { z } from "zod";
 const NONE = "none";
 const NOT_WRITTEN = "not_written_by_previous";
 
-/** Checks only: the value itself is passed on untouched, so what the liaison wrote survives byte for byte. */
+/** Checks only: the value itself is passed on untouched, so what the coordinator wrote survives byte for byte. */
 const NonBlankTextSchema = z.string().refine((value) => value.trim().length > 0);
 const CheckSchema = z.enum(["checked", "unchecked"]);
 
@@ -33,7 +33,7 @@ interface HandoffSections {
 type Section = keyof HandoffSections;
 type FactSection = "groups" | "questions";
 
-type HandoffSource = { kind: "previous_liaison" } | { kind: "facts"; previousSessionId: string | null };
+type HandoffSource = { kind: "previous_coordinator" } | { kind: "facts"; previousSessionId: string | null };
 interface HandoffNote {
   source: HandoffSource;
   sections: HandoffSections;
@@ -57,7 +57,7 @@ type HandoffNoteCheck =
 
 type PickEntrySchema<Entry> = (entry: RawRecord) => z.ZodType<Entry>;
 
-/** Extra fields are reported only once everything else is right: dropping them would lose what the liaison wrote. */
+/** Extra fields are reported only once everything else is right: dropping them would lose what the coordinator wrote. */
 function readEntry<Entry extends object>(
   rawEntry: RawRecord,
   schema: z.ZodType<Entry>,
@@ -94,7 +94,7 @@ function readSection<Entry extends object>(
   return entries;
 }
 
-/** The "not written" marker is the backend's own; the previous liaison cannot use it to skip a section. */
+/** The "not written" marker is the backend's own; the previous coordinator cannot use it to skip a section. */
 function orNotWritten<Entry>(source: HandoffSource, schema: z.ZodType<Entry>): PickEntrySchema<Entry | NotWrittenEntry> {
   return (entry) => (source.kind === "facts" && entry["code"] === NOT_WRITTEN ? NotWrittenEntrySchema : schema);
 }
@@ -151,8 +151,8 @@ function listOrNone<Entry>(entries: Entry[]): SectionValue<Entry> {
 }
 
 /**
- * For a previous liaison that cannot write its own note. Lead terminals and askers are left out on purpose:
- * the new liaison has to look them up to pass the takeover check.
+ * For a previous coordinator that cannot write its own note. Lead terminals and askers are left out on purpose:
+ * the new coordinator has to look them up to pass the takeover check.
  */
 export function buildHandoffNoteFromFacts(input: {
   readonly facts: HandoffFacts;

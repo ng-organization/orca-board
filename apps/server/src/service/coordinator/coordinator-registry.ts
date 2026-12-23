@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /*
- * The liaison registry: one stored document per project, the only place that says who the liaison is.
+ * The coordinator registry: one stored document per project, the only place that says who the coordinator is.
  * It is read back long after it was written, so every object is strict and every type is derived from the schema.
  */
 
@@ -16,7 +16,7 @@ const BodySchema = z.json();
 const StageSchema = z.enum([
   "waiting_idle", "starting_next", "requesting_handoff", "verifying_takeover", "swapping", "rolling_back",
 ]);
-/** What the current liaison was doing when last looked at. Being dead is not one of these, see `current.gone`. */
+/** What the current coordinator was doing when last looked at. Being dead is not one of these, see `current.gone`. */
 const CurrentConditionSchema = z.enum([
   "idle", "answering", "waiting_for_answer", "quota_exhausted", "login_expired", "unreadable",
 ]);
@@ -38,7 +38,7 @@ const HandoffSchema = z.strictObject({ origin: z.enum(["current", "facts"]), bod
 const ReplacementSchema = z.strictObject({
   id: IdSchema,
   kind: z.enum(["replace", "start"]),
-  reason: z.enum(["manual", "settings_changed", "nearly_full", "no_liaison"]),
+  reason: z.enum(["manual", "settings_changed", "nearly_full", "no_coordinator"]),
   stage: StageSchema,
   /** Null in the stages that are retried until done. */
   deadlineAt: TimeSchema.nullable(),
@@ -49,7 +49,7 @@ const ReplacementSchema = z.strictObject({
   candidate: CandidateSchema.nullable(),
   /** Nobody is going to write the note: it is assembled from facts, and no end of turn is waited for. */
   onFacts: z.boolean(),
-  /** The current liaison was asked for a note, so it has to be told if the replacement is called off. */
+  /** The current coordinator was asked for a note, so it has to be told if the replacement is called off. */
   currentAsked: z.boolean(),
   handoff: HandoffSchema.nullable(),
   confirmation: z.strictObject({ body: BodySchema }).readonly().nullable(),
@@ -61,15 +61,15 @@ const ReplacementSchema = z.strictObject({
 /** `sendingTo` is the terminal it was handed to while the outcome is unknown; at most one entry of both queues has it. */
 const InstructionSchema = z.strictObject({
   id: IdSchema,
-  code: z.enum(["you_are_liaison", "not_replaced"]),
+  code: z.enum(["you_are_coordinator", "not_replaced"]),
   term: z.int().positive(),
   sendingTo: IdSchema.nullable(),
 }).readonly();
 const MessageSchema = z.strictObject({ id: IdSchema, text: z.string(), sendingTo: IdSchema.nullable() }).readonly();
 
-export const LiaisonRegistrySchema = z.strictObject({
+export const CoordinatorRegistrySchema = z.strictObject({
   projectId: IdSchema,
-  /** Null only before the first liaison ever; a dead one stays, with `gone` set, until the next takes over. */
+  /** Null only before the first coordinator ever; a dead one stays, with `gone` set, until the next takes over. */
   current: TermHolderSchema.extend({ gone: z.boolean() }).readonly().nullable(),
   pendingClose: z.array(TermHolderSchema.extend({ credentialRevoked: z.boolean() }).readonly()).readonly(),
   /** Newest last, the current one included. */
@@ -90,26 +90,26 @@ export const LiaisonRegistrySchema = z.strictObject({
 }).refine(({ current, recentTerminalIds }) => current === null || recentTerminalIds.at(-1) === current.terminalId, {
   // `previousTerminalId` relies on it: without it a replacement would never finish swapping.
   path: ["recentTerminalIds"],
-  error: "the current liaison must be the newest of the recent terminals",
+  error: "the current coordinator must be the newest of the recent terminals",
 }).readonly();
 
-export type LiaisonRegistry = z.infer<typeof LiaisonRegistrySchema>;
+export type CoordinatorRegistry = z.infer<typeof CoordinatorRegistrySchema>;
 export type Replacement = z.infer<typeof ReplacementSchema>;
 export type Stage = z.infer<typeof StageSchema>;
 export type CurrentCondition = z.infer<typeof CurrentConditionSchema>;
 export type FailureCode = z.infer<typeof FailureCodeSchema>;
 
-type LiaisonStanding = "current" | "candidate" | "pending_close" | "former" | "none";
+type CoordinatorStanding = "current" | "candidate" | "pending_close" | "former" | "none";
 
-/** The one answer to "is this terminal the liaison". A former liaison is recognized for the last 20 terms. */
-export function liaisonStanding(registry: LiaisonRegistry, terminalId: string): LiaisonStanding {
+/** The one answer to "is this terminal the coordinator". A former coordinator is recognized for the last 20 terms. */
+export function coordinatorStanding(registry: CoordinatorRegistry, terminalId: string): CoordinatorStanding {
   if (registry.current?.terminalId === terminalId) return "current";
   if (registry.replacement?.candidate?.terminalId === terminalId) return "candidate";
   if (registry.pendingClose.some((previous) => previous.terminalId === terminalId)) return "pending_close";
   return registry.recentTerminalIds.includes(terminalId) ? "former" : "none";
 }
 
-/** While swapping: the liaison before the current one, still known after its terminal has been closed. */
-export function previousTerminalId(registry: LiaisonRegistry): string | null {
+/** While swapping: the coordinator before the current one, still known after its terminal has been closed. */
+export function previousTerminalId(registry: CoordinatorRegistry): string | null {
   return registry.recentTerminalIds.at(-2) ?? null;
 }

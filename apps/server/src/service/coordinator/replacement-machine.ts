@@ -1,10 +1,10 @@
-import type { LiaisonRegistry } from "./liaison-registry.ts";
+import type { CoordinatorRegistry } from "./coordinator-registry.ts";
 import { deriveActions, type ReplacementAction } from "./replacement-actions.ts";
 import { isSameLaunch, record, type ReplacementEvent } from "./replacement-record.ts";
 import { advanceStage } from "./replacement-route.ts";
 
 /*
- * Replacing the liaison, as a pure function: registry + event + time => next registry + what to do.
+ * Replacing the coordinator, as a pure function: registry + event + time => next registry + what to do.
  *
  * One event goes through four steps:
  * 1. record  (replacement-record.ts) writes down what the event says. It opens a replacement when one is requested, but
@@ -20,13 +20,13 @@ import { advanceStage } from "./replacement-route.ts";
  */
 
 interface AdvanceResult {
-  readonly registry: LiaisonRegistry;
+  readonly registry: CoordinatorRegistry;
   readonly actions: readonly ReplacementAction[];
   readonly refused: "in_progress" | "current_alive" | null;
 }
 
 /** While waiting, a second request joins the first, unless a candidate is already up with other settings. */
-function refusalOf({ replacement }: LiaisonRegistry, event: ReplacementEvent): AdvanceResult["refused"] {
+function refusalOf({ replacement }: CoordinatorRegistry, event: ReplacementEvent): AdvanceResult["refused"] {
   if (event.type !== "replace_requested" && event.type !== "start_requested") return null;
   if (replacement === null) return event.type === "start_requested" && event.currentAlive ? "current_alive" : null;
   const joins = event.type === "replace_requested" && replacement.stage === "waiting_idle"
@@ -34,7 +34,7 @@ function refusalOf({ replacement }: LiaisonRegistry, event: ReplacementEvent): A
   return joins ? null : "in_progress";
 }
 
-export function advanceReplacement(registry: LiaisonRegistry, event: ReplacementEvent, now: number): AdvanceResult {
+export function advanceReplacement(registry: CoordinatorRegistry, event: ReplacementEvent, now: number): AdvanceResult {
   if (event.type === "promotion_unsettled") {
     const { reread } = event;
     if (reread === null) return { registry, actions: [{ type: "reread_registry" }], refused: null };
