@@ -56,6 +56,8 @@ interface MemoryOptions {
   readonly toml?: string;
   /** 在假核心外面包了一层的端口；不给就用假核心自己的。 */
   readonly ports?: { readonly client: HerdrClientPort; readonly dispatch: HerdrDispatchPort };
+  /** 工作组服务不接凭证服务。 */
+  readonly withoutAuth?: true;
 }
 
 export async function startMemoryWorkGroups(core: FakeWorkGroupCore, options: MemoryOptions = {}): Promise<MemoryWorkGroups> {
@@ -67,7 +69,7 @@ export async function startMemoryWorkGroups(core: FakeWorkGroupCore, options: Me
   const board = createMemoryBoard(wrapHerdrClientWithObserver(client, () => observer), logger);
   const { boardService, store, authService, ownerToken } = board;
   const service = createWorkGroupService({
-    herdrClient: client, herdrDispatch: dispatch, boardService, store, authService,
+    herdrClient: client, herdrDispatch: dispatch, boardService, store, ...(options.withoutAuth === true ? {} : { authService }),
     configVersion: orchestration.version, roles: orchestration.roles, logger,
   });
   observer = { onSnapshot: (s) => service.handleHerdrSnapshot(s), onEvent: (e) => service.handleHerdrFactEvent(e) };

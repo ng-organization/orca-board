@@ -101,12 +101,12 @@ it("group 不是 wg- 组号、序号不是正整数、上报种类不是 done / 
   expect(core.docSets.filter((rec) => /side|ABCDEF/u.test(rec.name))).toEqual([]);
 });
 
-it("一个终端对账出错只记告警，快照里其余终端照样对账", async () => {
+it("一个终端对账出错只记告警，快照里其余终端照样对账；没接凭证服务、标签没带链接也一样入箱", async () => {
   const core = await memoryCore();
-  const wg = await startMemoryWorkGroups(core);
+  const wg = await startMemoryWorkGroups(core, { withoutAuth: true });
   const groupId = await startGroup(wg);
   const terminal = (address: string, group: string): HerdrTerminal => ({
-    address, parent: null, labels: { group, "orca.role": "worker", ...reportLabels("1") },
+    address, parent: null, labels: { group, "orca.role": "worker", "orca.report": "done", "orca.report.seq": "1" },
     argv: [], cwd: "/", state: "live", created_ms: 0, title: address, turn: 0, reported: false,
   });
   const getDoc = core.client.getDoc?.bind(core.client);
@@ -120,5 +120,5 @@ it("一个终端对账出错只记告警，快照里其余终端照样对账", a
   });
 
   expect(wg.warnings).toContain("work_group_snapshot_terminal_reconcile_failed");
-  expect(inboxOf(core, groupId).map((entry) => entry.from)).toEqual(["m1:t2"]);
+  expect(inboxOf(core, groupId).map(({ from, links }) => ({ from, links }))).toEqual([{ from: "m1:t2", links: [] }]);
 });
