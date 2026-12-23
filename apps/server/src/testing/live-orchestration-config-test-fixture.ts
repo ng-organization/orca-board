@@ -17,12 +17,13 @@ import { join } from "node:path";
 import { API_PREFIX, DEFAULT_ORCHESTRATION_LIMITS, ProjectIdSchema, type Identity } from "@orca-board/contract";
 import { loadOrchestrationConfig, type LoadedOrchestrationConfig } from "@orca-board/host-runtime";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
-import { createNoopLogger } from "../adapters/logger.ts";
-import { createSqliteStore } from "../adapters/sqlite-store.ts";
-import { createAuthService } from "../service/auth-service.ts";
-import { createBoardService } from "../service/board-service.ts";
+import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
+import { createSqliteStore, type StoragePort } from "../adapters/sqlite-store.ts";
+import { createAuthService, type AuthService } from "../service/auth-service.ts";
+import { createBoardService, type BoardService } from "../service/board-service.ts";
 import { createBoardEventBus } from "../service/event-bus.ts";
-import { createWorkGroupService } from "../service/work-group-service.ts";
+import { createWorkGroupService, type WorkGroupService } from "../service/work-group-service.ts";
 import { FakeWorkGroupCore } from "./work-groups-805-core-test-fixture.ts";
 import type { RunRecord } from "./work-groups-855-core-test-fixture.ts";
 import { LOCAL_CORE_ID, WiringCore } from "./work-groups-910-core-test-fixture.ts";
@@ -146,14 +147,21 @@ export function makeLiveTempDir(): string {
   return dir;
 }
 
-export const OTHER_PROJECT_RESOLVER = {
-  resolveProject: () => Promise.resolve({ kind: "other" as const, id: "other" as const, machineCode: null, name: "Other" }),
+export const OTHER_PROJECT_RESOLVER: ProjectResolverPort = {
+  resolveProject: () => Promise.resolve({ kind: "other", id: "other", machineCode: null, name: "Other" }),
   lookupRemoteRepo: () => Promise.resolve(null),
   clearCache: () => undefined,
 };
 
+export interface LiveBoard {
+  readonly logger: ServerLogger;
+  readonly store: StoragePort;
+  readonly authService: AuthService;
+  readonly boardService: BoardService;
+}
+
 /** 内存 SQLite、凭证服务和看板服务，接在给定的假 herdr-core 上。 */
-export async function startLiveBoard(core: FakeWorkGroupCore, client: HerdrClientPort) {
+export async function startLiveBoard(core: FakeWorkGroupCore, client: HerdrClientPort): Promise<LiveBoard> {
   const logger = createNoopLogger();
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
@@ -173,7 +181,7 @@ type HerdrPorts = Pick<WiringCore, "client" | "dispatch">;
 /** 只创建一次的工作组服务，读 live.current；静态参数永远是启动时那份。 */
 export async function createLiveWorkGroupService(
   core: FakeWorkGroupCore, ports: HerdrPorts, live: LiveConfig, now?: () => Date,
-): Promise<ReturnType<typeof createWorkGroupService>> {
+): Promise<WorkGroupService> {
   const board = await startLiveBoard(core, ports.client);
   const service = createWorkGroupService({
     herdrClient: ports.client, herdrDispatch: ports.dispatch, boardService: board.boardService, store: board.store,
@@ -188,7 +196,16 @@ export async function createLiveWorkGroupService(
   return service;
 }
 
-export async function setupLiveWorkGroups(live: LiveConfig) {
+export interface LiveWorkGroups {
+  readonly core: FakeWorkGroupCore;
+  readonly wiring: WiringCore;
+  readonly service: WorkGroupService;
+  readonly holdNext: () => HeldCall;
+  /** 某个角色起过的终端，按先后。 */
+  readonly launches: (role: string) => readonly LaunchView[];
+}
+
+export async function setupLiveWorkGroups(live: LiveConfig): Promise<LiveWorkGroups> {
   const core = new FakeWorkGroupCore("/tmp/orca-live-config-work");
   await core.addTerminal("m1:t1");
   const wiring = new WiringCore(core);
@@ -196,8 +213,7 @@ export async function setupLiveWorkGroups(live: LiveConfig) {
   const service = await createLiveWorkGroupService(core, { client: held.client, dispatch: wiring.dispatch }, live);
   return {
     core, wiring, service, holdNext: held.holdNext,
-    /** 某个角色起过的终端，按先后。 */
-    launches: (role: string): readonly LaunchView[] =>
+    launches: (role) =>
       wiring.roleRuns().filter((run) => run.params.labels?.["orca.role"] === role).map(launchView),
   };
 }

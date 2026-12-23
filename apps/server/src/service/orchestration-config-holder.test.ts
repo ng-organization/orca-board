@@ -88,6 +88,10 @@ const BROKEN_CONFIGS = [
   { name: "不认识的段", toml: `${NEW_TOML}\n[rolez.worker]\nmodel = "x"\n`, issue: { path: "rolez", message: 'Unknown top-level section "rolez"' } },
   { name: "角色里不认识的项", toml: `${NEW_TOML}\n[roles.reviewer]\nmodle = "claude-opus-5-5"\n`, issue: { path: "roles.reviewer.modle" } },
   { name: "引用了没有的 AI 程序", toml: `${NEW_TOML}\n[roles.reviewer]\nai_program = "missing_ai"\n`, issue: { path: "roles.reviewer.ai_program" } },
+  {
+    name: "模型低于角色的最低档位", toml: `${NEW_TOML}\n[roles.reviewer]\nmodel = "claude-haiku-5-5"\n`,
+    issue: { path: "roles.reviewer.model", message: 'role "reviewer" model "claude-haiku-5-5" is tier "light", below min_model_tier = "medium"' },
+  },
 ] as const;
 
 describe("标准 8：新配置不合格", () => {
