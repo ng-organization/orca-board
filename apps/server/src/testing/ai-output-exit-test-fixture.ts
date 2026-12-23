@@ -10,9 +10,12 @@ import {
 import { loadOrchestrationConfig } from "@orca-board/host-runtime";
 import { z } from "zod";
 import { createFileLogger, type ServerLogger } from "../adapters/logger.ts";
-import { createHttpApp } from "../api/http-app.ts";
+import { createHttpApp, loadPartRoutes } from "../api/http-app.ts";
 import { closeHttpServerGracefully, listenHttpServer } from "../server-lifecycle.ts";
 import { createQuestionService } from "../service/question-service.ts";
+import { createRecentErrorsService } from "../service/recent-errors-service.ts";
+import type { ServicePartDeps } from "../service/service-parts.ts";
+import { createWorkGroupAnswerService } from "../service/work-group-answer-service.ts";
 import { createWorkGroupService } from "../service/work-group-service.ts";
 import { GROUP, PATH_VALUES, PROJECT } from "./ai-output-exit-samples-test-fixture.ts";
 import { FakeWorkGroupCore } from "./work-group-core-test-fixture.ts";
@@ -81,7 +84,8 @@ export async function startExitHarness(): Promise<ExitHarness> {
   const { logger, diagnosticLines } = openLogger();
   const core = new FakeWorkGroupCore("/tmp/orca-ai-exit");
   const board = createMemoryBoard(core.client, logger);
-  const { authService, boardService, store } = board;
+  const { authService, boardService, store, eventBus } = board;
+  const recentErrorsService = createRecentErrorsService({ logger });
   const { version, roles } = await loadOrchestrationConfig();
   const workGroupService = createWorkGroupService({
     herdrClient: core.client, herdrDispatch: core.dispatch, boardService, store, authService, configVersion: version, roles, logger,
@@ -89,8 +93,16 @@ export async function startExitHarness(): Promise<ExitHarness> {
   await boardService.start();
   let answer: Answer | null = null;
   const current = (): Answer | null => answer;
+  const answerService = createWorkGroupAnswerService({
+    herdrClient: core.client, herdrDispatch: core.dispatch, boardService, store, eventBus, logger, now: () => new Date(),
+  });
+  // 照真后台的样子收全部路由小文件；鉴权之外的服务只给它们眼下用到的，新的小文件要用别的就在这里补。
+  const partRoutes = await loadPartRoutes({
+    deps: z.custom<ServicePartDeps>().parse({ authService, logger, recentErrorsService }),
+    services: { workGroupAnswerService: answerFor(answerService, current) },
+  });
   const app = createHttpApp({
-    authService, logger, sseHeartbeatSeconds: 30,
+    authService, logger, recentErrorsService, partRoutes, sseHeartbeatSeconds: 30,
     boardService: answerFor(boardService, current, new Set(["listAgents"])),
     workGroupService: answerFor(workGroupService, current),
     questionService: answerFor(createQuestionService({ boardService, store, logger }), current),
