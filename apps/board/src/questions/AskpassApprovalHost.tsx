@@ -1,19 +1,19 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
+import { Fragment, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { readWindowViewportState, subscribeWindowViewport } from "../shared/shell/visual-viewport-store.ts";
 import {
   createAskpassCountdownClock,
-  formatAskpassCommand,
-  revealHiddenChars,
+  quoteArgument,
+  revealText,
   useAskpassSubmission,
   type AskpassCountdownClock,
   type AskpassFailureReason,
   type AskpassHandlers,
   type AskpassPhase,
   type AskpassProgram,
-  type TypingInterruption,
+  type InterruptedAt,
 } from "./askpass-approval.ts";
 
 interface AskpassApprovalRequest {
@@ -46,7 +46,7 @@ function formatFailure(locale: Locale, reason: AskpassFailureReason): LocalizedT
   }
 }
 
-function resolveNotice(locale: Locale, phase: AskpassPhase, expired: boolean, attempt: number): AskpassNotice | null {
+function resolveNotice(locale: Locale, phase: AskpassPhase, expired: boolean, request: AskpassApprovalRequest): AskpassNotice | null {
   if (phase.kind === "submitting") return { tone: "info", text: t(locale, "questions.submitting") };
   if (phase.kind === "done") {
     return {
@@ -57,7 +57,8 @@ function resolveNotice(locale: Locale, phase: AskpassPhase, expired: boolean, at
   if (phase.kind === "closed") return { tone: "problem", text: formatFailure(locale, phase.reason) };
   if (expired) return { tone: "problem", text: formatFailure(locale, "expired") };
   if (phase.failure !== null) return { tone: "problem", text: formatFailure(locale, phase.failure) };
-  return attempt > 1 ? { tone: "problem", text: t(locale, "questions.askpass_wrong_password") } : null;
+  // ssh-keygen and ssh-add ask several different questions in one run; only sudo repeats because the password was wrong.
+  return request.program === "sudo" && request.attempt > 1 ? { tone: "problem", text: t(locale, "questions.askpass_wrong_password") } : null;
 }
 
 function DetailRow(props: { readonly label: LocalizedText; readonly children: ReactElement }): ReactElement {
@@ -69,25 +70,48 @@ function DetailRow(props: { readonly label: LocalizedText; readonly children: Re
   );
 }
 
-/** bdo keeps right-to-left letters in typed order, so they cannot reshuffle a command or a path. */
+/**
+ * One box per argument, so the boundary never depends on quote characters alone. A box that wraps stays open at the break
+ * (no box-decoration-clone), so one argument on two lines does not look like two.
+ * bdo keeps right-to-left letters in typed order, so they cannot reshuffle a command or a path.
+ */
+function ArgumentBox(props: { readonly locale: Locale; readonly value: string }): ReactElement {
+  return (
+    <bdo dir="ltr" data-argument="" className="rounded-sm border border-solid border-border-strong bg-bg-raised px-1 font-mono text-text-primary">
+      {t(props.locale, "questions.raw_text", { text: quoteArgument(props.value) })}
+    </bdo>
+  );
+}
+
+/** For sudo, argv leaves the program out; for ssh-add and ssh-keygen, argv already starts with it. */
+function CommandLine(props: { readonly locale: Locale; readonly request: AskpassApprovalRequest }): ReactElement {
+  const { locale, request } = props;
+  return (
+    <div className="rounded-lg border border-solid border-border-subtle bg-terminal-bg px-3 py-2 font-mono leading-prose text-terminal-fg">
+      {request.program === "sudo" ? t(locale, "questions.raw_text", { text: request.program }) : null}
+      {request.argv.map((argument, index) => (
+        <Fragment key={`${String(index)}:${argument}`}>{t(locale, "questions.raw_text", { text: " " })}<ArgumentBox locale={locale} value={argument} /></Fragment>
+      ))}
+    </div>
+  );
+}
+
 function AskpassDetails(props: { readonly locale: Locale; readonly request: AskpassApprovalRequest }): ReactElement {
   const { locale, request } = props;
   return (
     <dl className="m-0 flex min-h-20 min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-1" tabIndex={0}>
       <DetailRow label={t(locale, "questions.askpass_command_label")}>
-        <bdo dir="ltr" className="block rounded-lg border border-solid border-border-subtle bg-terminal-bg px-3 py-2 font-mono text-terminal-fg">
-          {t(locale, "questions.raw_text", { text: formatAskpassCommand(request.program, request.argv) })}
-        </bdo>
+        <CommandLine locale={locale} request={request} />
       </DetailRow>
       <DetailRow label={t(locale, "questions.askpass_cwd_label")}>
-        <bdo dir="ltr" className="font-mono">{t(locale, "questions.raw_text", { text: revealHiddenChars(request.cwd) })}</bdo>
+        <ArgumentBox locale={locale} value={request.cwd} />
       </DetailRow>
       <DetailRow label={t(locale, "questions.askpass_reason_label")}>
-        <span>{t(locale, "questions.raw_text", { text: revealHiddenChars(request.reason) })}</span>
+        <span>{t(locale, "questions.raw_text", { text: revealText(request.reason) })}</span>
       </DetailRow>
       {request.terminalLabel !== null ? (
         <DetailRow label={t(locale, "questions.askpass_terminal_label")}>
-          <span>{t(locale, "questions.raw_text", { text: revealHiddenChars(request.terminalLabel) })}</span>
+          <span>{t(locale, "questions.raw_text", { text: revealText(request.terminalLabel) })}</span>
         </DetailRow>
       ) : null}
     </dl>
@@ -100,11 +124,13 @@ function AskpassControls(props: {
   readonly usable: boolean;
   readonly hasPassword: boolean;
   readonly notice: AskpassNotice | null;
+  readonly prompt: string;
   readonly onInput: () => void;
   readonly onReject: () => void;
 }): ReactElement {
-  const { locale, inputRef, usable, hasPassword, notice, onInput, onReject } = props;
+  const { locale, inputRef, usable, hasPassword, notice, prompt, onInput, onReject } = props;
   const inputId = useId();
+  const promptId = useId();
   return (
     <div className="flex min-w-0 shrink-0 flex-col gap-2 px-4 pt-3 pb-4">
       <p
@@ -113,11 +139,17 @@ function AskpassControls(props: {
       >
         {notice?.text}
       </p>
+      {prompt.trim() === "" ? null : (
+        <p id={promptId} className="m-0 max-h-20 shrink-0 overflow-y-auto text-caption leading-compact wrap-anywhere whitespace-pre-wrap text-text-primary">
+          {t(locale, "questions.askpass_prompt", { prompt: revealText(prompt) })}
+        </p>
+      )}
       <label htmlFor={inputId} className="text-compact leading-tight font-medium text-text-muted">
         {t(locale, "questions.askpass_password_label")}
       </label>
       <input
         ref={inputRef} id={inputId} type="password" autoComplete="current-password"
+        aria-describedby={prompt.trim() === "" ? undefined : promptId}
         disabled={!usable} onChange={onInput}
         className="min-h-11 w-full min-w-0 rounded-lg border border-solid border-border-strong bg-bg-subtle px-3 py-2 text-body leading-tight text-text-primary focus-visible:border-accent focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
       />
@@ -145,7 +177,7 @@ interface AskpassApprovalCardProps extends AskpassHandlers {
   readonly waitingBehind: number;
   readonly clock: AskpassCountdownClock;
   readonly keyboardOpen: boolean;
-  readonly interruptionRef: RefObject<TypingInterruption>;
+  readonly interruptedAtRef: RefObject<InterruptedAt>;
 }
 
 /** Mount with key={requestId}: a new request must start from an empty password box and no leftover result. */
@@ -153,9 +185,9 @@ function AskpassApprovalCard(props: AskpassApprovalCardProps): ReactElement {
   const { locale, request, waitingBehind, clock } = props;
   const titleId = useId();
   const secondsLeft = useSyncExternalStore(clock.subscribe, () => clock.secondsUntil(request.expiresAt));
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const { phase, hasPassword, noteInput, approve, reject } = useAskpassSubmission(request.requestId, props, inputRef, props.interruptionRef);
   const expired = secondsLeft <= 0;
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const { phase, hasPassword, noteInput, approve, reject } = useAskpassSubmission(request.requestId, props, inputRef, props.interruptedAtRef, expired);
   const usable = phase.kind === "open" && !expired;
 
   return (
@@ -183,7 +215,8 @@ function AskpassApprovalCard(props: AskpassApprovalCardProps): ReactElement {
         <AskpassDetails locale={locale} request={request} />
         <AskpassControls
           locale={locale} inputRef={inputRef} usable={usable} hasPassword={hasPassword} onInput={noteInput} onReject={reject}
-          notice={resolveNotice(locale, phase, expired, request.attempt)}
+          prompt={request.prompt}
+          notice={resolveNotice(locale, phase, expired, request)}
         />
       </form>
     </div>
@@ -208,7 +241,7 @@ const readKeyboardOpen = (): boolean => readWindowViewportState()?.keyboardOpen 
 export function AskpassApprovalHost(props: AskpassApprovalHostProps): ReactElement {
   const { locale, requests, serverTime } = props;
   const [clock] = useState(() => createAskpassCountdownClock(serverTime));
-  const interruptionRef = useRef<TypingInterruption>(null);
+  const interruptedAtRef = useRef<InterruptedAt>(null);
   const visibleHeight = useSyncExternalStore(subscribeWindowViewport, readVisibleHeight);
   const visibleTop = useSyncExternalStore(subscribeWindowViewport, readVisibleTop);
   const keyboardOpen = useSyncExternalStore(subscribeWindowViewport, readKeyboardOpen);
@@ -218,7 +251,7 @@ export function AskpassApprovalHost(props: AskpassApprovalHostProps): ReactEleme
   return (
     <>
       <span role="status" className="sr-only">
-        {current === undefined ? null : t(locale, "questions.askpass_announcement", { reason: revealHiddenChars(current.reason) })}
+        {current === undefined ? null : t(locale, "questions.askpass_announcement", { reason: revealText(current.reason) })}
       </span>
       {current === undefined ? null : createPortal(
         <div
@@ -227,7 +260,7 @@ export function AskpassApprovalHost(props: AskpassApprovalHostProps): ReactEleme
         >
           <AskpassApprovalCard
             key={current.requestId} locale={locale} request={current} waitingBehind={requests.length - 1}
-            clock={clock} keyboardOpen={keyboardOpen} interruptionRef={interruptionRef}
+            clock={clock} keyboardOpen={keyboardOpen} interruptedAtRef={interruptedAtRef}
             onApprove={props.onApprove} onReject={props.onReject}
           />
         </div>,

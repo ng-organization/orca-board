@@ -85,25 +85,26 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.askpass_cwd_label": "Directory",
   "questions.askpass_reason_label": "Purpose",
   "questions.askpass_terminal_label": "Terminal",
+  "questions.askpass_prompt": "Program prompt: {prompt}",
   "questions.askpass_password_label": "Password",
   "questions.askpass_approve_button": "Approve and run",
   "questions.askpass_reject_button": "Reject",
   "questions.askpass_approved": "Approved",
   "questions.askpass_rejected": "Rejected",
   "questions.askpass_wrong_password":
-    "The last password was incorrect. Enter it again",
+    "The last password was incorrect. Enter it again.",
   "questions.askpass_expired":
-    "This request has expired and can no longer be approved",
+    "This request has expired and can no longer be approved.",
   "questions.askpass_cancelled":
-    "This request was cancelled. The command is no longer waiting for a password",
+    "This request was cancelled. The command is no longer waiting for a password.",
   "questions.askpass_already_rejected":
-    "This request was already rejected and cannot be changed",
+    "This request was already rejected and cannot be changed.",
   "questions.askpass_already_approved":
-    "This request was already approved and cannot be changed",
+    "This request was already approved and cannot be changed.",
   "questions.askpass_gone":
-    "This request was not found. It may already be handled",
+    "This request was not found. It may already be handled.",
   "questions.askpass_invalid_password":
-    "The password is too long or contains unsupported characters such as line breaks. Enter it again",
+    "The password is too long or contains unsupported characters such as line breaks. Enter it again.",
   "questions.askpass_unconfirmed":
-    "Connection lost. Delivery is not confirmed. Wait for this card to update",
+    "Connection lost. Delivery is not confirmed. Wait for this card to update.",
 });
