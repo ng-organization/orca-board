@@ -5,7 +5,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { BoardAlerts, doesOfflineNoticeShowTailscaleHint, resolveVisibleBoardAlerts, useForegroundQuietWindow } from "./agents/alerts/BoardAlerts.tsx";
 import { useRecentErrorsBoardState } from "./agents/alerts/use-recent-errors-nav.ts";
 import { defaultReloadPage, formatBoardDocumentTitle, readIsWideViewport, subscribeWideViewport } from "./agents/sidebar/board-viewport.ts";
-import type { BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
 import { isMainStageSubpage, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
 import { useBoardRuntimeAlerts } from "./alerts/BoardRuntimeAlerts.tsx";
 import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
@@ -170,7 +169,7 @@ function usePinnedDefaultNavigation(
   return {
     ...handlers,
     recentErrorsViewModel: recentErrors.viewModel,
-    openMainPage: (page: BottomNavEntry): void => { autoOpen.markManualNavigation(); recentErrors.clearHighlight(); setActiveMainPage((prev) => (prev === page ? null : page)); },
+    openMainPage: (page: MainStagePage): void => { autoOpen.markManualNavigation(); recentErrors.clearHighlight(); setActiveMainPage((prev) => (prev === page ? null : page)); },
     closeMainPage: (): void => { recentErrors.clearHighlight(); setActiveMainPage(null); },
   };
 }

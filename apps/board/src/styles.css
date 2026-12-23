@@ -33,6 +33,7 @@ body:has(.board-shell--detail-open) {
 @utility board-detail-stage { min-width: 0; }
 @utility board-narrow-home { min-width: 0; }
 @utility board-narrow-home-body { min-width: 0; }
+@utility board-phone-bar { min-width: 0; }
 
 .board-shell {
   width: 100%; min-width: 0; max-width: 100%; min-height: 100dvh; overflow-x: clip;
@@ -67,7 +68,13 @@ body:has(.board-shell--detail-open) {
 
 .board-shell--detail-open .board-sidebar { position: static; max-height: none; height: 100%; padding-bottom: calc(var(--spacing) * 3 + var(--space-safe-bottom)); }
 .board-detail-stage { width: 100%; min-width: 0; max-width: 100%; min-height: 0; overflow-x: clip; display: flex; flex-direction: column; }
-.board-narrow-home-body { flex: 1; display: flex; flex-direction: column; min-width: 0; max-width: 100%; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; }
+.board-narrow-home-body { flex: 1; display: flex; flex-direction: column; min-width: 0; max-width: 100%; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding-bottom: calc(var(--spacing) * 2); }
+
+/* 手机底栏（#1345）：整屏锁高，内容在底栏上面滚；底栏贴着屏幕左右和底边，底部安全区只由它让一次 */
+.board-shell:has(.board-phone-bar) { min-height: 0; height: 100dvh; max-height: 100dvh; padding-bottom: 0; overflow: hidden; }
+.board-phone-bar { flex-shrink: 0; margin-inline: calc(var(--spacing) * -3); padding-bottom: var(--space-safe-bottom); }
+.board-main:has(> .board-phone-bar) > :not(.board-phone-bar) { --space-safe-bottom: 0px; }
+@media (display-mode: standalone), (display-mode: fullscreen) { .board-shell:has(.board-phone-bar) { height: 100vh; max-height: 100vh; } }
 
 @utility message-composer {
   background: transparent;
@@ -289,6 +296,7 @@ li:focus-within > .agent-row-container .row-hover-actions,
   }
   @media (display-mode: standalone), (display-mode: fullscreen) { .board-shell { height: 100vh; max-height: 100vh; } }
   .board-shell--detail-open { padding: calc(var(--spacing) * 2 + var(--space-safe-top)) calc(var(--spacing) * 2) 0; }
+  .board-phone-bar { margin-inline: calc(var(--spacing) * -2); }
   .detail-header { flex-wrap: wrap; padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2); }
   .detail-header--nowrap { flex-wrap: nowrap; }
   .detail-header-left { flex-wrap: wrap; max-width: 100%; }

@@ -1,114 +1,64 @@
-import { t, type Locale } from "@orca-board/i18n";
+import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import { bottomNavButtonClass, bottomNavIconClass } from "./bottom-nav-button-class.ts";
+import type { BottomNavEntry, BottomNavHandlers, BottomNavLayout } from "./bottom-nav-entry.ts";
+import { BottomNavIcon } from "./BottomNavIcon.tsx";
+import { SidebarMoreMenu } from "./SidebarMoreMenu.tsx";
 
-export type BottomNavEntry = "devices" | "issues" | "ci" | "quota";
-
-export interface SidebarBottomEntriesProps {
+export interface SidebarBottomEntriesProps extends BottomNavHandlers {
   readonly locale: Locale;
-  readonly activeEntry?: BottomNavEntry | null;
-  readonly onOpenDevices: () => void;
-  readonly onOpenIssues: () => void;
-  readonly onOpenCi: () => void;
-  readonly onOpenQuota: () => void;
+  readonly layout: BottomNavLayout;
+  readonly activeEntry: BottomNavEntry | null;
   readonly onToggleLocale: () => void;
   readonly className?: string;
 }
 
-function DevicesIcon(): ReactElement {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="size-3 shrink-0">
-      <rect x="3" y="4" width="18" height="12" rx="2" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-      <line x1="2" y1="20" x2="22" y2="20" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function IssuesIcon(): ReactElement {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="size-3 shrink-0">
-      <rect x="5" y="3" width="14" height="18" rx="2" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-      <line x1="9" y1="8" x2="15" y2="8" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-      <line x1="9" y1="12" x2="15" y2="12" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-      <line x1="9" y1="16" x2="12" y2="16" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function CiIcon(): ReactElement {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="size-3 shrink-0">
-      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.9" />
-      <polyline points="8.5 12.5 11 15 15.5 9.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function QuotaIcon(): ReactElement {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="size-3 shrink-0">
-      <path d="M5 17a8 8 0 1 1 14 0" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-      <line x1="12" y1="13" x2="16" y2="9" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-      <circle cx="12" cy="13" r="1.4" fill="currentColor" />
-    </svg>
-  );
-}
-
-const ENTRY_BASE_CLASS =
-  "inline-flex min-w-0 cursor-pointer items-center justify-center gap-0.5 rounded-md border px-1 py-1.5 text-caption leading-tight font-medium whitespace-nowrap";
-const ENTRY_ACTIVE_CLASS = "border-accent bg-bg-selected text-accent";
-const ENTRY_IDLE_CLASS =
-  "border-transparent bg-transparent text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary";
-
-function entryButtonClass(active: boolean): string {
-  return mergeClassNames(ENTRY_BASE_CLASS, active ? ENTRY_ACTIVE_CLASS : ENTRY_IDLE_CLASS);
-}
-
 function BottomNavButton(props: {
-  readonly testId: string;
-  readonly active: boolean;
+  readonly entry: "conversations" | "overview" | "issues";
+  readonly layout: BottomNavLayout;
+  readonly activeEntry: BottomNavEntry | null;
+  readonly label: LocalizedText;
   readonly onClick: () => void;
-  readonly icon: ReactElement;
-  readonly label: ReturnType<typeof t>;
 }): ReactElement {
+  const active = props.activeEntry === props.entry;
   return (
     <button
-      type="button"
-      data-testid={props.testId}
-      aria-pressed={props.active}
-      onClick={props.onClick}
-      className={entryButtonClass(props.active)}
+      type="button" data-testid={`${props.entry}-open-button`} aria-pressed={active} onClick={props.onClick}
+      className={bottomNavButtonClass(props.layout, active)}
     >
-      {props.icon}
+      <BottomNavIcon name={props.entry} className={bottomNavIconClass(props.layout)} />
       <span>{props.label}</span>
     </button>
   );
 }
 
+const BAR_LAYOUT_CLASS: Readonly<Record<BottomNavLayout, string>> = {
+  phone: "gap-0.5 px-1 py-1",
+  // 高度就是左栏滚动时给底栏留的那一截，两处用同一个数，选中的行不会被压住。
+  desktop: "h-(--size-sidebar-sticky-bottom) gap-1 px-1.5 py-1",
+};
+
 export function SidebarBottomEntries(props: SidebarBottomEntriesProps): ReactElement {
-  const activeEntry = props.activeEntry ?? null;
+  const { locale, layout, activeEntry } = props;
+  const shared = { layout, activeEntry };
   return (
     <nav
       data-testid="sidebar-bottom-entries"
-      aria-label={t(props.locale, "board.sidebar_bottom_nav_aria")}
-      className={mergeClassNames(
-        "flex shrink-0 items-center justify-between gap-0.5 border-t border-border-subtle px-1.5 py-2",
-        props.className,
-      )}
+      aria-label={t(locale, "board.sidebar_bottom_nav_aria")}
+      className={mergeClassNames("flex shrink-0 items-center border-t border-border-subtle", BAR_LAYOUT_CLASS[layout], props.className)}
     >
-      <BottomNavButton testId="devices-open-button" active={activeEntry === "devices"} onClick={props.onOpenDevices} icon={<DevicesIcon />} label={t(props.locale, "board.devices_entry")} />
-      <BottomNavButton testId="issues-open-button" active={activeEntry === "issues"} onClick={props.onOpenIssues} icon={<IssuesIcon />} label={t(props.locale, "board.issues_entry")} />
-      <BottomNavButton testId="ci-open-button" active={activeEntry === "ci"} onClick={props.onOpenCi} icon={<CiIcon />} label={t(props.locale, "board.ci_entry")} />
-      <BottomNavButton testId="quota-open-button" active={activeEntry === "quota"} onClick={props.onOpenQuota} icon={<QuotaIcon />} label={t(props.locale, "board.quota_entry")} />
-      <button
-        type="button"
-        data-testid="locale-toggle"
-        aria-label={t(props.locale, "board.locale_toggle_aria")}
-        onClick={props.onToggleLocale}
-        className={mergeClassNames(entryButtonClass(false), "shrink-0")}
-      >
-        <span>{t(props.locale, "board.locale_toggle_short")}</span>
-      </button>
+      {layout === "phone" ? (
+        <BottomNavButton {...shared} entry="conversations" label={t(locale, "board.conversations_title")} onClick={props.onOpenConversations} />
+      ) : null}
+      {props.onOpenOverview !== undefined ? (
+        <BottomNavButton {...shared} entry="overview" label={t(locale, "board.overview_entry")} onClick={props.onOpenOverview} />
+      ) : null}
+      <BottomNavButton {...shared} entry="issues" label={t(locale, "board.issues_entry")} onClick={props.onOpenIssues} />
+      <SidebarMoreMenu
+        {...shared} locale={locale} onOpenCi={props.onOpenCi} onOpenQuota={props.onOpenQuota} onOpenDevices={props.onOpenDevices}
+        onOpenRoles={props.onOpenRoles} onToggleLocale={props.onToggleLocale}
+      />
     </nav>
   );
 }
