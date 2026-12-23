@@ -60,8 +60,8 @@ export interface MemorySpawn {
   /** 绑在 `groupId` 组里的角色凭证。 */
   readonly roleToken: (role: string, groupId: string) => string;
   readonly roster: (groupId: string) => WorkGroupRosterDoc;
-  /** 拒派后不该留下的东西：角色终端、投放的文件、投放目录与 worktree，以及名额。 */
-  readonly leftovers: () => Promise<{ readonly sideEffects: readonly string[]; readonly slots: readonly string[] }>;
+  /** 拒派后不该留下的东西：起过的终端（带不带角色标签都算）、投放的文件、投放目录与 worktree，以及名额。 */
+  readonly leftovers: () => Promise<{ readonly terminals: readonly string[]; readonly sideEffects: readonly string[]; readonly slots: readonly string[] }>;
   readonly advanceMs: (ms: number) => void;
   readonly close: () => Promise<void>;
 }
@@ -129,7 +129,11 @@ export async function startMemorySpawn(options: MemorySpawnOptions = {}): Promis
     roster: (groupId) => WorkGroupRosterDocSchema.parse(core.readDoc(workGroupRosterDocName(WorkGroupDocGroupIdSchema.parse(groupId))).value),
     leftovers: async () => {
       const { slots } = parseJson((await send("GET", "/slots")).text, ListSlotsOutputSchema);
-      return { sideEffects: wiring.sideEffects().filter((effect) => !effect.endsWith(VERSION_PROBE)), slots: slots.flatMap((slot) => [...slot.holders, ...slot.queue].map((entry) => entry.holder)) };
+      return {
+        terminals: wiring.spawn.runs.map((run) => run.params.argv.join(" ")),
+        sideEffects: wiring.sideEffects().filter((effect) => !effect.endsWith(VERSION_PROBE)),
+        slots: slots.flatMap((slot) => [...slot.holders, ...slot.queue].map((entry) => entry.holder)),
+      };
     },
     advanceMs: (ms) => { nowMs += ms; },
     close: async () => {

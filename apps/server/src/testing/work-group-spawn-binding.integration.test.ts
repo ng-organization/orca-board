@@ -55,5 +55,6 @@ it.each([
   const { env, res } = await spawnWorker(toml, ON_REMOTE);
   expect.soft(res.status, res.text).toBe(400);
   for (const reason of reasons) expect.soft(res.text).toMatch(reason);
-  expect.soft(await env.leftovers()).toEqual({ sideEffects: [], slots: [] });
+  // 副作用这里不滤掉 pnpm --version：拒派要在设备核对之前
+  expect.soft({ ...await env.leftovers(), sideEffects: env.wiring.sideEffects() }).toEqual({ terminals: [], sideEffects: [], slots: [] });
 });

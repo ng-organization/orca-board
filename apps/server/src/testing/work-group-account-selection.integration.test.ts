@@ -68,7 +68,7 @@ it("一个能用的号都没有就拒派，把原因记进花名册", async () =
   expect.soft(env.roster(groupId).recentSelectionFailures).toEqual([
     containing({ role: "worker", code: "NO_ACCOUNT_AVAILABLE", accountSelection: containing({ selectedAlias: null, skippedByReason: { quota_exhausted: 1 } }) }),
   ]);
-  expect.soft(await env.leftovers()).toEqual({ sideEffects: [], slots: [] });
+  expect.soft(await env.leftovers()).toEqual({ terminals: [], sideEffects: [], slots: [] });
 });
 
 it("快重置的外借号和池里的空号轮着用，不扎堆；在跑的对接终端占着的号不借", async () => {
