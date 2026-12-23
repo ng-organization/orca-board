@@ -10,14 +10,14 @@ import { closeMemorySpawns, startMemorySpawn } from "./work-group-memory-spawn-t
 afterEach(closeMemorySpawns);
 
 const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
-const NOTHING = { sideEffects: [], slots: [] };
+const NOTHING = { terminals: [], sideEffects: [], slots: [] };
 const WORKER = { role: "worker", machine: REMOTE, name: "wk", prompt: "Implement step 1." };
 const REVIEWER = { role: "reviewer", machine: REMOTE, name: "rv" };
 const REVIEWER_ON_GOOGLE = '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-helium-low"\nmin_model_tier = "light"\n';
 const NO_ROLE_RULE = "must_differ_vendor_from = []\n";
 
 const DeviceCheckSchema = z.looseObject({
-  ok: z.boolean(), machine: z.string(), checks: z.array(z.looseObject({ id: z.string(), status: z.string(), fix: z.string().optional() })),
+  ok: z.boolean(), machine: z.string(), checks: z.array(z.looseObject({ id: z.string(), status: z.string(), message: z.string(), fix: z.string().optional() })),
 });
 const SpawnedSchema = z.looseObject({ degradedToSameVendor: z.boolean(), warning: z.string().optional() });
 
@@ -96,7 +96,7 @@ it("节点要求核对模型，目标设备上有：放行", async () => {
   const env = await startMemorySpawn();
   const res = await env.spawn(await env.startGroup(), { role: "lead", name: "ld", workflowNode: "dispatch" });
   expect(res.status, res.text).toBe(200);
-  expect(env.wiring.roleRuns()).toHaveLength(1);
+  expect(env.wiring.spawn.started()).toHaveLength(1);
 });
 
 /** 组里先有一个 google 的干活角色 `role`，再派审查；`oneVendor` 是两台设备上都只列得出 google 的模型。 */
@@ -121,28 +121,28 @@ it.each([
     name: "只装了一家，但模型也一样", toml: ALL_ON_GOOGLE.replace('model = "gemini-helium-low"', 'model = "gemini-helium-high"'), oneVendor: true,
     reasons: [/gemini-helium-high/u],
   },
-  { name: "角色表没要求，审查节点自己要求", toml: REVIEWER_ON_GOOGLE + NO_ROLE_RULE, body: AT_REVIEW_NODE, reasons: [/vendor_differs_from_worker/u, /google/u, /peer role \\"worker\\"/u] },
+  { name: "角色表没要求，审查节点自己要求", toml: REVIEWER_ON_GOOGLE + NO_ROLE_RULE, body: AT_REVIEW_NODE, reasons: [/"field":"workflowNode"/u, /vendor_differs_from_worker/u, /google/u, /peer role \\"worker\\"/u] },
   {
     name: "审查节点按角色是不是干活的来认，不认名字叫 worker", toml: REVIEWER_ON_GOOGLE + NO_ROLE_RULE, role: "worker_complex", body: AT_REVIEW_NODE,
-    reasons: [/vendor_differs_from_worker/u, /google/u, /peer role \\"worker_complex\\"/u],
+    reasons: [/"field":"workflowNode"/u, /vendor_differs_from_worker/u, /google/u, /peer role \\"worker_complex\\"/u],
   },
 ])("审查跟干活的撞了就拒派并说明，不起审查终端：$name", async ({ reasons, toml, role, oneVendor, body }) => {
   const { env, review } = await reviewAfterWorker({ toml, role, oneVendor, body });
   expect.soft(review.status, review.text).toBe(400);
   for (const reason of reasons) expect.soft(review.text).toMatch(reason);
-  expect.soft(env.wiring.roleRuns()).toHaveLength(1);
+  expect.soft(env.wiring.spawn.started()).toHaveLength(1);
 });
 
 it.each(["worker", "worker_complex"])("审查节点上用另一家的模型就放行，不算降级：干活的是 %s", async (role) => {
   const { env, review } = await reviewAfterWorker({ toml: `[roles.reviewer]\n${NO_ROLE_RULE}`, role, body: AT_REVIEW_NODE });
   expect(review.status, review.text).toBe(200);
   expect(parseJson(review.text, SpawnedSchema).degradedToSameVendor).toBe(false);
-  expect(env.wiring.roleRuns()).toHaveLength(2);
+  expect(env.wiring.spawn.started()).toHaveLength(2);
 });
 
 it("只装了一家、模型不同：放行，返回里标降级并带告警，花名册或终端标签里也标出来", async () => {
   const { env, groupId, review } = await reviewAfterWorker({ toml: ALL_ON_GOOGLE, oneVendor: true });
   expect(review.status, review.text).toBe(200);
   expect(parseJson(review.text, SpawnedSchema)).toMatchObject({ degradedToSameVendor: true, warning: matching(/\S/u) });
-  expect(JSON.stringify([env.wiring.roleRuns()[1]?.params.labels, env.roster(groupId)])).toMatch(/degrad/iu);
+  expect(JSON.stringify([env.wiring.spawn.started()[1]?.params.labels, env.roster(groupId)])).toMatch(/degrad/iu);
 });

@@ -33,7 +33,7 @@ it("改了工人的模型：旧组派工人用旧模型，新组用新模型，�
     models.push(parseJson(res.text, z.looseObject({ model: z.string() })).model);
   }
   expect.soft(models).toEqual(["gemini-helium-high", "gemini-helium-low"]);
-  expect.soft(env.wiring.roleRuns().map((run) => run.params.labels?.["orca.model"])).toEqual(["gemini-helium-high", "gemini-helium-low"]);
+  expect.soft(env.wiring.spawn.started().map((run) => run.params.labels?.["orca.model"])).toEqual(["gemini-helium-high", "gemini-helium-low"]);
   expect.soft({ a: await lockedVersion(env, groupA), b: await lockedVersion(env, groupB) }).toEqual(versions);
 });
 
@@ -47,7 +47,7 @@ it("给审查节点加了不同家的要求：旧组照旧放行同家审查，�
   const inB = await env.spawn(groupB, reviewer("rv-b"));
   expect.soft(inB.status, inB.text).toBe(400);
   expect.soft(inB.text).toContain("vendor_differs_from_worker");
-  expect.soft(env.wiring.roleRuns()).toHaveLength(3);
+  expect.soft(env.wiring.spawn.started()).toHaveLength(3);
 });
 
 it("把派角色的权限从负责人挪给审查：旧组还是只有负责人能解散", async () => {
@@ -56,6 +56,7 @@ it("把派角色的权限从负责人挪给审查：旧组还是只有负责人�
   const disbandAs = (role: string) => env.send("POST", `/work-groups/${groupA}/disband`, { force: false }, env.roleToken(role, groupA));
   const byReviewer = await disbandAs("reviewer");
   expect.soft(byReviewer.status, byReviewer.text).toBe(403);
+  expect.soft(byReviewer.text).toContain('"code":"FORBIDDEN"');
   expect.soft(byReviewer.text).toContain("workGroups.disband");
   const byLead = await disbandAs("lead");
   expect.soft(byLead.status, byLead.text).toBe(200);

@@ -41,13 +41,14 @@ it("设备、模型、流程节点、绕过开关：哪一样不过都拒派，�
   expect.soft([noModel.status, noModel.text]).toEqual([400, expect.stringMatching(/model_id_available.*gemini-4-neon-ultra/u)]);
   const left = await leftovers(h, server);
   expect.soft({ ...left, sideEffects: left.sideEffects.filter((effect) => !effect.endsWith(VERSION_PROBE)) }).toEqual(NOTHING_LEFT);
+  expect.soft(h.wiring.spawn.runs).toEqual([]);
 });
 
 it("都过了才起：远端和本机各按自己的 herdr-core 设备编号命中绑定", async () => {
-  const before = h.wiring.roleRuns().length;
+  const before = h.wiring.spawn.started().length;
   const statuses = [(await spawn(server, groupId, workerBody())).status, (await spawn(server, groupId, workerBody({ machine: "m1", name: "wk-local" }))).status];
   expect.soft(statuses).toEqual([200, 200]);
-  expect.soft(h.wiring.roleRuns().slice(before).map((run) => [run.params.on, ...run.params.argv.slice(0, 3)])).toEqual([
+  expect.soft(h.wiring.spawn.started().slice(before).map((run) => [run.params.on, ...run.params.argv.slice(0, 3)])).toEqual([
     [REMOTE, "agy-swap", "run", "5"], [undefined, "agy-swap", "run", "8"],
   ]);
 });
@@ -55,12 +56,12 @@ it("都过了才起：远端和本机各按自己的 herdr-core 设备编号命�
 it("改表后换空数据目录重启：旧组按起组时的表走，新组按新表走", async () => {
   await server.stop();
   server = await bootWiring(h, { toml: AFTER });
-  const before = h.wiring.roleRuns().length;
+  const before = h.wiring.spawn.started().length;
   const fresh = (await startGroup(server)).groupId;
   const statuses: number[] = [];
   for (const [group, tag] of [[groupId, "old"], [fresh, "new"]] as const) {
     statuses.push((await spawn(server, group, workerBody({ name: `wk-${tag}-2` }))).status, (await spawn(server, group, { ...REVIEW, name: `rv-${tag}` })).status);
   }
   expect.soft(statuses).toEqual([200, 200, 200, 400]);
-  expect.soft(h.wiring.roleRuns().slice(before).map((run) => run.params.labels?.["orca.model"])).toEqual(["gemini-helium-high", "gemini-4-neon-high", "gemini-helium-low"]);
+  expect.soft(h.wiring.spawn.started().slice(before).map((run) => run.params.labels?.["orca.model"])).toEqual(["gemini-helium-high", "gemini-4-neon-high", "gemini-helium-low"]);
 });
