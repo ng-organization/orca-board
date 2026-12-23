@@ -94,6 +94,15 @@ describe("validateDoneIssueForRoster", () => {
     const bad = validateDoneIssueForRoster(unqueued, true, "plain done", 56);
     expect(bad.ok ? "" : bad.message).toContain("55");
   });
+
+  it("never advances for a member and accepts only issues related to the group or its own ticket", () => {
+    const queued = { ...makeRoster({ issueNumber: 102, issueQueue: [102, 103], completedIssues: [101] }), worktrees: [{ machineCode: "m1", branch: "b", issueNumber: 201 }] };
+    for (const issue of [101, 102, 103, 201]) expect(validateDoneIssueForRoster(queued, false, "part done", issue)).toEqual({ ok: true });
+    expect(validateDoneIssueForRoster(queued, false, "part done", 301, "301")).toEqual({ ok: true });
+    const refused = validateDoneIssueForRoster(queued, false, "part done", 301, "302");
+    expect(refused.ok ? "" : refused.message).toMatch(/#301 .*#102/u);
+    expect(validateDoneIssueForRoster(queued, true, "all done", 301, "301").ok).toBe(false);
+  });
 });
 
 describe("queue helpers and thin CLI generation", () => {

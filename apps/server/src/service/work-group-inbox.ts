@@ -35,6 +35,7 @@ import {
 } from "./work-group-terminal-address.ts";
 
 const DEFAULT_MEMBER_ROLE = "worker";
+const REPORT_SUMMARY_MAX_LENGTH = 2000;
 
 export function parseRoleLabelOrDefault(rawRole: string | undefined): string {
   if (rawRole !== undefined) {
@@ -46,9 +47,9 @@ export function parseRoleLabelOrDefault(rawRole: string | undefined): string {
 
 export function summarizeReportPayload(payload: ReportPayload): { readonly kind: ReportKind; readonly summary: string; readonly links: readonly string[] } {
   switch (payload.kind) {
-    case "done": return { kind: "done", summary: payload.summary.slice(0, 2000), links: payload.links };
-    case "decide": return { kind: "decide", summary: `${payload.question} -> ${payload.recommendation} (${payload.reason})`.slice(0, 2000), links: [] };
-    case "stuck": return { kind: "stuck", summary: `${payload.where}: ${payload.needs} (${payload.tried})`.slice(0, 2000), links: [] };
+    case "done": return { kind: "done", summary: payload.summary.slice(0, REPORT_SUMMARY_MAX_LENGTH), links: payload.links };
+    case "decide": return { kind: "decide", summary: `${payload.question} -> ${payload.recommendation} (${payload.reason})`.slice(0, REPORT_SUMMARY_MAX_LENGTH), links: [] };
+    case "stuck": return { kind: "stuck", summary: `${payload.where}: ${payload.needs} (${payload.tried})`.slice(0, REPORT_SUMMARY_MAX_LENGTH), links: [] };
   }
 }
 
@@ -105,6 +106,12 @@ function buildInboxEntry(params: DeliverReportParams): WorkGroupInboxEntry {
     role: parseRoleLabelOrDefault(params.role), kind: params.kind, summary: params.summary, links: [...params.links],
     read: false, ...(params.recoveredFromLabel ? { recoveredFromLabel: true } : {}),
   };
+}
+
+/** 组员报的是哪张小单写在总结最前面：收件箱和叫醒负责人的话都用这一句，总结太长截的是后面。 */
+function withMemberIssue(params: DeliverReportParams, isFromLead: boolean): DeliverReportParams {
+  if (isFromLead || params.reportIssueNumber === undefined) return params;
+  return { ...params, summary: `#${String(params.reportIssueNumber)} ${params.summary}`.slice(0, REPORT_SUMMARY_MAX_LENGTH) };
 }
 
 function isMemberRef(member: WorkGroupMemberRecord, ref: ResolvedTerminalRef, machineCtx: MachineLookupContext): boolean {
@@ -217,10 +224,14 @@ function sendWake(params: DeliverReportParams, entry: WorkGroupInboxEntry, leadR
   });
 }
 
-function checkDoneQueueTarget(params: DeliverReportParams, roster: WorkGroupRosterDoc): { readonly ok: true; readonly expectedHead?: number } | { readonly ok: false; readonly message: string } {
+function isReportFromLead(params: DeliverReportParams, roster: WorkGroupRosterDoc): boolean {
+  return sameTerminalRef(roster.leadTerminalId, params.resolvedMember.terminalId, params.machineCtx) || sameTerminalRef(roster.leadTerminalId, params.resolvedMember.address, params.machineCtx);
+}
+
+function checkDoneQueueTarget(params: DeliverReportParams, roster: WorkGroupRosterDoc, isFromLead: boolean): { readonly ok: true; readonly expectedHead?: number } | { readonly ok: false; readonly message: string } {
   if (params.recoveredFromLabel || params.kind !== "done") return { ok: true };
-  const isFromLead = sameTerminalRef(roster.leadTerminalId, params.resolvedMember.terminalId, params.machineCtx) || sameTerminalRef(roster.leadTerminalId, params.resolvedMember.address, params.machineCtx);
-  const validation = validateDoneIssueForRoster(roster, isFromLead, params.summary, params.reportIssueNumber);
+  const reporterTicket = params.listedTerminals?.find((t) => t.address === params.resolvedMember.address)?.labels["orca.ticket"];
+  const validation = validateDoneIssueForRoster(roster, isFromLead, params.summary, params.reportIssueNumber, reporterTicket);
   if (!validation.ok) return { ok: false, message: validation.message };
   return validation.advanceFromIssue !== undefined ? { ok: true, expectedHead: validation.advanceFromIssue } : { ok: true };
 }
@@ -272,11 +283,12 @@ export async function deliverInLane(params: DeliverReportParams): Promise<Delive
   if (deliveredSeq >= params.seq && (params.recoveredFromLabel || (await isFormallySettled(params, roster, deliveredSeq)))) {
     return { ok: true, deduplicated: true, deliveredReportSeq: deliveredSeq };
   }
-  const entry = buildInboxEntry(params);
+  const isFromLead = isReportFromLead(params, roster);
+  const entry = buildInboxEntry(withMemberIssue(params, isFromLead));
   if (matchesPendingQueueAdvance(roster.pendingQueueAdvance, params.resolvedMember, params.seq, params.machineCtx)) {
     return deliverQueuedReport(params, entry, undefined);
   }
-  const target = checkDoneQueueTarget(params, roster);
+  const target = checkDoneQueueTarget(params, roster, isFromLead);
   if (!target.ok) return { ok: false, code: "INVALID_INPUT", field: "report.issueNumber", message: target.message };
   if (target.expectedHead !== undefined) return deliverQueuedReport(params, entry, target.expectedHead);
   return recordAndWake(params, entry, roster.leadTerminalId);
