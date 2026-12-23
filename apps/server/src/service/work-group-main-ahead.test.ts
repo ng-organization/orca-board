@@ -1,94 +1,41 @@
-// 验收测试：#1029（#1013 子单 2）第 4 条——主干有新合入时提醒，过滤规则可配（只改文档不报）、同一 headSha 只报一次、git 出错跳过不抛。
+// 主干有新合入时提醒：过滤规则可配（默认只改文档不报），同一个主干提交只报一次，git 出错跳过这一项、不抛错。
 // git 全部走注入的假执行器：按参数回放「仓库 / 已部署目录」的状态，不起子进程、不联网、不碰真实仓库。目录全是假的。
-//
-// 待实现（apps/server/src/service/work-group-main-ahead.ts）的公开契约（见 #1029 评论）：
-//   matchesGlobPattern(filePath, pattern) → boolean
-//   areAllChangedFilesIgnored(changedFiles, ignorePatterns) → boolean
-//   checkMainAheadWatches({ watches, seenHeadByWatchId, runGit? }) → Promise<readonly {
-//     kind: "main_ahead", dedupeKey: "main-ahead:<watchId>:<headSha>", watchId, repoDir, deployedDir, aheadCount, latestCommit, headSha, summary }[]>
-//
-// 这里的约定：
-//   - watches 每项同子单 1 的 MainAheadWatchEntry：{ id, repoDir, deployedDir, remote, branch, ignorePatterns }（watchId = id）。
-//   - seenHeadByWatchId 是 Map<watchId, headSha>，由本函数读写（报过的、全被过滤掉的 headSha 都记进去）。
-//   - runGit 与 adapters/project-resolver-git.ts 的 GitRunner 同形：(cwd, args) → Promise<{ ok: true, stdout } | { ok: false, kind, reason }>；
-//     参数顺序写成 (args, cwd)、传 { cwd, args } 或用 `-C <目录>` 也认。git 命令失败时可能回 ok: false，也可能直接抛错。
-//   - 假 git 认得：fetch、rev-parse（含 <remote>/<branch> 的回最新主干，已部署目录里的 HEAD 回部署所用提交）、
-//     rev-list / log（--count 回条数，否则每行「<sha> <标题>」，新的在前）、diff --name-only（回改动文件）；其余命令回空输出。
+// 假 git 认得 rev-parse（已部署目录回部署所用提交，否则回最新主干）、rev-list --count、log、diff；其余命令回空输出。
+import type { GitCommandOutcome, GitRunner } from "../adapters/project-resolver-git.ts";
 import { expect, it } from "vitest";
-import { z } from "zod";
-
-// ───────── 按约定对齐：只改这一节 ─────────
-const MODULE_PATH = "./work-group-main-ahead.ts";
-const pick = async (name: string): Promise<(...args: unknown[]) => Promise<unknown>> => {
-  const loaded: unknown = await import(MODULE_PATH);
-  const target: unknown = loaded !== null && typeof loaded === "object" ? Reflect.get(loaded, name) : null;
-  if (typeof target === "function") return (...args) => Promise.resolve<unknown>(Reflect.apply(target, undefined, args));
-  throw new Error(`#1029 待实现：${MODULE_PATH} 没有导出函数 ${name}`);
-};
-// ─────────────────────────────────────────
+import { areAllChangedFilesIgnored, checkMainAheadWatches, matchesGlobPattern } from "./work-group-main-ahead.ts";
 
 const DEFAULT_IGNORE = ["docs/**", "*.md"];
 const HEAD = "b".repeat(40);
 const USED = "a".repeat(40);
-const MIDDLE = "c".repeat(40);
-const NoticesSchema = z.array(z.object({
-  kind: z.string(), dedupeKey: z.string(), watchId: z.string(), repoDir: z.string(), deployedDir: z.string(),
-  aheadCount: z.number(), latestCommit: z.string(), headSha: z.string(),
-}));
+const CODE_CHANGE = ["apps/server/src/index.ts"];
 
-interface Watch {
-  readonly id: string;
-  readonly repoDir: string;
-  readonly deployedDir: string;
-  readonly remote: string;
-  readonly branch: string;
-  readonly ignorePatterns: readonly string[];
-}
+type CheckInput = Parameters<typeof checkMainAheadWatches>[0];
+type Watch = CheckInput["watches"][number];
+
 interface RepoScene {
   readonly watch: Watch;
-  readonly changed: readonly string[];
+  /** diff 回的改动文件；给函数时按 diff 的参数回。 */
+  readonly changed: readonly string[] | ((args: readonly string[]) => readonly string[]);
+  /** 主干比已部署的多几个提交，默认 2。 */
+  readonly ahead?: number;
   readonly fetch?: "ok" | "fails" | "throws";
 }
-type GitOutcome = { readonly ok: true; readonly stdout: string } | { readonly ok: false; readonly kind: "transient"; readonly reason: string };
 
-const watchOf = (id: string, ignorePatterns: readonly string[] = DEFAULT_IGNORE): Watch => ({
-  id, repoDir: `/work/${id}-repo`, deployedDir: `/work/${id}-deployed`, remote: "origin", branch: "main", ignorePatterns,
-});
-
-function isStringList(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
+function watchOf(id: string, ignorePatterns: readonly string[] = DEFAULT_IGNORE): Watch {
+  return { id, repoDir: `/work/${id}-repo`, deployedDir: `/work/${id}-deployed`, remote: "origin", branch: "main", ignorePatterns };
 }
 
-function readGitCall(params: readonly unknown[]): { readonly cwd: string; readonly args: readonly string[] } {
-  const [first] = params;
-  const bag = typeof first === "object" && first !== null && !isStringList(first) ? first : null;
-  const rawArgs: unknown = bag !== null ? Reflect.get(bag, "args") ?? Reflect.get(bag, "argv") : params.find(isStringList);
-  const rawCwd: unknown = bag !== null ? Reflect.get(bag, "cwd") : params.find((p) => typeof p === "string");
-  const args = isStringList(rawArgs) ? rawArgs : [];
-  const dashC = args.indexOf("-C");
-  const cwd = dashC >= 0 ? args[dashC + 1] : rawCwd;
-  return { cwd: typeof cwd === "string" ? cwd : "", args };
+function answer({ watch, changed, ahead = 2 }: RepoScene, cwd: string, args: readonly string[]): string {
+  if (args.includes("diff")) return `${(typeof changed === "function" ? changed(args) : changed).join("\n")}\n`;
+  if (args.includes("rev-list")) return `${String(ahead)}\n`;
+  if (args.includes("log")) return `${HEAD} feat(server): touch entry point\n`;
+  if (args.includes("rev-parse")) return `${cwd === watch.deployedDir ? USED : HEAD}\n`;
+  return "";
 }
 
-function commitListing(args: readonly string[]): string {
-  if (args.includes("--count")) return "2\n";
-  const rows = [`${HEAD} feat(server): touch entry point`, `${MIDDLE} chore: earlier change`];
-  const onlyLatest = args.some((a) => a === "-1" || a === "-n1" || a === "--max-count=1");
-  return `${(onlyLatest ? rows.slice(0, 1) : rows).join("\n")}\n`;
-}
-
-function answer(scene: RepoScene, cwd: string, args: readonly string[]): string {
-  const { watch } = scene;
-  if (args.includes("diff")) return `${scene.changed.join("\n")}\n`;
-  if (args.includes("rev-list") || args.includes("log")) return commitListing(args);
-  if (!args.includes("rev-parse")) return "";
-  const asksRemote = args.some((a) => a.includes(`${watch.remote}/${watch.branch}`));
-  return `${!asksRemote && cwd === watch.deployedDir ? USED : HEAD}\n`;
-}
-
-function fakeGit(scenes: readonly RepoScene[]): (...params: unknown[]) => Promise<GitOutcome> {
-  return (...params: unknown[]): Promise<GitOutcome> => {
-    const { cwd, args } = readGitCall(params);
+function fakeGit(scenes: readonly RepoScene[]): GitRunner {
+  return (cwd, args): Promise<GitCommandOutcome> => {
     const scene = scenes.find((s) => s.watch.repoDir === cwd || s.watch.deployedDir === cwd);
     if (scene === undefined) return Promise.resolve({ ok: false, kind: "transient", reason: `unknown dir ${cwd}` });
     if (args.includes("fetch") && scene.fetch === "throws") return Promise.reject(new Error("fatal: unable to access remote: network is unreachable"));
@@ -97,56 +44,72 @@ function fakeGit(scenes: readonly RepoScene[]): (...params: unknown[]) => Promis
   };
 }
 
-async function scan(scenes: readonly RepoScene[], seen = new Map<string, string>()): Promise<z.infer<typeof NoticesSchema>> {
-  const check = await pick("checkMainAheadWatches");
-  const out = await check({ watches: scenes.map((s) => s.watch), seenHeadByWatchId: seen, runGit: fakeGit(scenes) });
-  return NoticesSchema.parse(out);
+function scan(scenes: readonly RepoScene[], seenHeadByWatchId: CheckInput["seenHeadByWatchId"] = new Map()) {
+  return checkMainAheadWatches({ watches: scenes.map((s) => s.watch), seenHeadByWatchId, runGit: fakeGit(scenes) });
 }
 
-it("#1029 标准4：默认过滤 docs/**、*.md 命中 docs/guide.md 与 README.md，不命中 apps/server/src/index.ts", async () => {
-  const matches = await pick("matchesGlobPattern");
-  expect(await matches("docs/guide.md", "docs/**")).toBe(true);
-  expect(await matches("docs/deep/nested/plan.png", "docs/**")).toBe(true);
-  expect(await matches("README.md", "*.md")).toBe(true);
-  expect(await matches("apps/server/src/index.ts", "docs/**")).toBe(false);
-  expect(await matches("apps/server/src/index.ts", "*.md")).toBe(false);
-  const allIgnored = await pick("areAllChangedFilesIgnored");
-  expect(await allIgnored(["docs/guide.md"], DEFAULT_IGNORE)).toBe(true);
-  expect(await allIgnored(["README.md"], DEFAULT_IGNORE)).toBe(true);
-  expect(await allIgnored(["docs/guide.md", "README.md"], DEFAULT_IGNORE)).toBe(true);
-  expect(await allIgnored(["docs/guide.md", "apps/server/src/index.ts"], DEFAULT_IGNORE)).toBe(false);
+it.each([
+  ["docs/guide.md", "docs/**", true], ["docs/deep/nested/plan.png", "docs/**", true], ["./docs/a.md", "docs/**", true],
+  ["README.md", "*.md", true], ["apps/server/src/index.ts", "docs/**", false], ["apps/server/src/index.ts", "*.md", false],
+  ["src/index.ts", "src/*.ts", true], ["src/a/index.ts", "src/*.ts", false],
+  ["file1.txt", "file?.txt", true], ["file/.txt", "file?.txt", false],
+  ["a/b.ts", "a/**/b.ts", true], ["a/x/y/b.ts", "a/**/b.ts", true], ["ax/b.ts", "a/**/b.ts", false], ["b.ts", "**/b.ts", true],
+  ["a".repeat(80), "a*a*a*a*a*a*a*a*b", false],
+])("过滤规则认路径：%s 对 %s → %s", (path, pattern, expected) => {
+  expect(matchesGlobPattern(path, pattern)).toBe(expected);
 });
 
 it.each([
-  [["docs/guide.md"]],
-  [["README.md"]],
-  [["docs/guide.md", "README.md"]],
-])("#1029 标准4：主干新合入只改了 %j（命中默认过滤）时不报", async (changed) => {
+  [["docs/guide.md"], DEFAULT_IGNORE, true], [["README.md"], DEFAULT_IGNORE, true], [["docs/guide.md", "README.md"], DEFAULT_IGNORE, true],
+  [["docs/guide.md", ...CODE_CHANGE], DEFAULT_IGNORE, false], [[], ["docs/**"], true], [["a.ts"], [], false],
+])("改动 %j 按规则 %j 是否全被过滤掉：%s", (changed, patterns, expected) => {
+  expect(areAllChangedFilesIgnored(changed, patterns)).toBe(expected);
+});
+
+it.each([[["docs/guide.md"]], [["README.md"]], [["docs/guide.md", "README.md"]]])("主干新合入只改了 %j（命中默认过滤）时不报", async (changed) => {
   expect(await scan([{ watch: watchOf("demo"), changed }])).toEqual([]);
 });
 
-it("#1029 标准4：改了 apps/server/src/index.ts 时报 1 次，同一 headSha 再扫不重复报", async () => {
+it("改了代码时报 1 次，同一个主干提交再扫不重复报", async () => {
   const seen = new Map<string, string>();
-  const scene: RepoScene = { watch: watchOf("demo"), changed: ["apps/server/src/index.ts"] };
+  const scene: RepoScene = { watch: watchOf("demo"), changed: CODE_CHANGE };
   const first = await scan([scene], seen);
   expect(first).toHaveLength(1);
   expect(first[0]).toMatchObject({
     kind: "main_ahead", watchId: "demo", headSha: HEAD, aheadCount: 2, dedupeKey: `main-ahead:demo:${HEAD}`,
     repoDir: scene.watch.repoDir, deployedDir: scene.watch.deployedDir,
+    latestCommit: `${HEAD} feat(server): touch entry point`,
   });
   expect(await scan([scene], seen)).toEqual([]);
   expect(await scan([scene], new Map([["demo", HEAD]]))).toEqual([]);
 });
 
-it("#1029 标准4：自定义 ignorePatterns（notes/**）生效：同样只改 notes/ 下的文件，按自定义规则不报、按默认规则要报", async () => {
+it("自定义 ignorePatterns 生效：同样只改 notes/ 下的文件，按 notes/** 不报，按默认规则要报", async () => {
   const changed = ["notes/plan.txt"];
   expect(await scan([{ watch: watchOf("demo", ["notes/**"]), changed }])).toEqual([]);
   expect(await scan([{ watch: watchOf("demo"), changed }])).toHaveLength(1);
 });
 
-it.each(["fails", "throws"] as const)("#1029 标准4：git fetch 失败（%s）时跳过这一项、不抛错，其它监视照常检查", async (fetch) => {
-  const broken: RepoScene = { watch: watchOf("broken"), changed: ["apps/server/src/index.ts"], fetch };
-  const healthy: RepoScene = { watch: watchOf("healthy"), changed: ["apps/server/src/index.ts"] };
-  const notices = await scan([broken, healthy]);
+it.each(["fails", "throws"] as const)("git fetch 失败（%s）时跳过这一项、不抛错，其他监视照常检查", async (fetch) => {
+  const notices = await scan([
+    { watch: watchOf("broken"), changed: CODE_CHANGE, fetch },
+    { watch: watchOf("healthy"), changed: CODE_CHANGE },
+  ]);
   expect(notices.map((n) => n.watchId)).toEqual(["healthy"]);
+});
+
+it("主干没有比已部署的多出提交时不报", async () => {
+  expect(await scan([{ watch: watchOf("demo"), changed: CODE_CHANGE, ahead: 0 }])).toEqual([]);
+});
+
+it("已部署目录自己多出来的提交不算主干改动：用三点 diff 比，只剩文档改动就不报，并记下这个主干提交", async () => {
+  const diffs: (readonly string[])[] = [];
+  const seen = new Map<string, string>();
+  const changed = (args: readonly string[]): readonly string[] => {
+    diffs.push(args);
+    return args.includes(`${USED}...${HEAD}`) ? ["docs/notes.md"] : ["apps/server/src/diverged.ts"];
+  };
+  expect(await scan([{ watch: watchOf("demo"), changed, ahead: 1 }], seen)).toEqual([]);
+  expect(diffs).toEqual([["diff", "--name-only", `${USED}...${HEAD}`]]);
+  expect(seen.get("demo")).toBe(HEAD);
 });
