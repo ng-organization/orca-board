@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { listPartFileNames } from "../files/part-modules.ts";
+import { listPartFileNames } from "./part-modules.ts";
 
 /** Last version of the server's built-in migration list. That list is closed: newer versions are files. */
 const LAST_BUILT_IN_SCHEMA_VERSION = 19;
