@@ -32,7 +32,7 @@ async function expectScratchReaped(h: OrphanHarness, groupId: string, dirs: read
   }, SOON);
 }
 
-describe("巡检补收已完结单的验收临时目录", () => {
+describe("巡检补收已完结单的验收临时目录：该收的", () => {
   it("标准1：单在 completedIssues 里、GitHub 上已关闭、或登记的分支已合入，三种都收；先摘嵌套的 git 登记再删目录，并移出 scratchDirs", async () => {
     const h = await createOrphanHarness([{ branch: MERGED_BRANCH, kind: "merged" }]);
     const { world } = h.rh;
@@ -60,7 +60,9 @@ describe("巡检补收已完结单的验收临时目录", () => {
     expect(nested.filter((path) => world.worktreeList().includes(path)), "嵌套的 git 工作目录登记应已摘掉").toEqual([]);
     expect(deletedWhileRegistered, "删目录时里面的 git 登记应已先摘掉").toEqual([]);
   });
+});
 
+describe("巡检补收已完结单的验收临时目录：不许动的", () => {
   it("标准2：正在办的、排队的、有活终端的、没有单号的、还开着的、查不到状态的，一律不动；同一轮里已关闭的那张照收", async () => {
     const h = await createOrphanHarness([]);
     const { world, core } = h.rh;

@@ -42,7 +42,22 @@ function disturbed(h: OrphanHarness, paths: readonly string[]): readonly string[
   return paths.filter((path) => !existsSync(join(path, ".git")) || !listed.includes(`${path}\n`));
 }
 
-describe("巡检收孤儿工作目录", () => {
+/** 一个该收的孤儿（ORPHAN）加上 `specs`；`detached` 再建一个没登记的干净工作目录。 */
+async function bootWithOrphan(...specs: readonly BranchSpec[]) {
+  const h = await createOrphanHarness(anchorAnd({ branch: ORPHAN, kind: "merged" }, ...specs));
+  const booted = await bootAnchored(h);
+  const { world, core } = h.rh;
+  const detached = (path: string): string => addDetachedWorktree(world.repoPath, path, "origin/main");
+  return { h, world, core, ...booted, detached };
+}
+
+/** 巡检过一个间隔，作参照的 ORPHAN 应收掉。 */
+async function reapReference(h: OrphanHarness, server: Parameters<typeof patrolPastGap>[1]): Promise<void> {
+  await patrolPastGap(h, server);
+  await expectOrphansReaped(h, [h.rh.world.worktreePath(ORPHAN)]);
+}
+
+describe("巡检收孤儿工作目录：计时", () => {
   it("标准3：干净、已在默认分支里、没登记的工作目录（含 detached HEAD），没满间隔不动，满了就摘登记并删目录，分支留着", async () => {
     const h = await createOrphanHarness(anchorAnd({ branch: ORPHAN, kind: "merged" }, { branch: FRESH, kind: "fresh" }));
     const { world } = h.rh;
@@ -61,85 +76,94 @@ describe("巡检收孤儿工作目录", () => {
     expectWorktreeKept(h.rh, groupId, ANCHOR, "登记着的工作目录");
   });
 
-  it("标准4：刚出现还没满间隔的不动；中间登记过又撤掉的，从撤掉以后重新计时", async () => {
-    const h = await createOrphanHarness(anchorAnd({ branch: ORPHAN, kind: "merged" }, { branch: FRESH, kind: "fresh" }));
-    const { world } = h.rh;
-    const { server, groupId } = await bootAnchored(h);
-    const [old, registered] = [world.worktreePath(ORPHAN), world.worktreePath(FRESH)];
+  it("标准4：刚出现还没满间隔的不动", async () => {
+    const { h, world, server, detached } = await bootWithOrphan();
+
+    await patrolOnce(server);
+    h.advanceSeconds(GAP_SECONDS / 2);
+    const late = detached(inWt(h.rh, "late"));
+    await patrolOnce(server);
+    h.advanceSeconds(GAP_SECONDS / 2 + 1);
+    await patrolOnce(server);
+
+    await expectOrphansReaped(h, [world.worktreePath(ORPHAN)]);
+    expect(disturbed(h, [late]), "刚出现的还没满间隔").toEqual([]);
+    h.advanceSeconds(GAP_SECONDS + 1);
+    await patrolOnce(server);
+    await expectOrphansReaped(h, [late]);
+  });
+
+  it("标准4：中间登记过又撤掉的，从撤掉以后重新计时", async () => {
+    const { h, world, server, groupId } = await bootWithOrphan({ branch: FRESH, kind: "fresh" });
+    const registered = world.worktreePath(FRESH);
     const anchor = worktreeRecord(h.rh, ANCHOR, FIRST);
 
     await patrolOnce(server);
     h.advanceSeconds(GAP_SECONDS / 2);
-    const late = addDetachedWorktree(world.repoPath, inWt(h.rh, "late"), "origin/main");
     patchRoster(h.rh, groupId, { worktrees: [anchor, worktreeRecord(h.rh, FRESH, SECOND)] });
     await patrolOnce(server);
     patchRoster(h.rh, groupId, { worktrees: [anchor] });
     h.advanceSeconds(GAP_SECONDS / 2 + 1);
     await patrolOnce(server);
 
-    await expectOrphansReaped(h, [old]);
-    expect(disturbed(h, [late, registered]), "刚出现的、计时作废的都还没满间隔").toEqual([]);
+    await expectOrphansReaped(h, [world.worktreePath(ORPHAN)]);
+    expect(disturbed(h, [registered]), "计时作废的还没满间隔").toEqual([]);
     h.advanceSeconds(GAP_SECONDS + 1);
     await patrolOnce(server);
-    await expectOrphansReaped(h, [late, registered]);
+    await expectOrphansReaped(h, [registered]);
   });
+});
 
-  it("标准4：有未提交改动、有主干上没有的提交的都不动", async () => {
-    const h = await createOrphanHarness(anchorAnd({ branch: ORPHAN, kind: "merged" }, { branch: OPEN, kind: "open" }, { branch: REBASED, kind: "rebased" }));
-    const { world } = h.rh;
-    const { server } = await bootAnchored(h);
-    const detached = (name: string): string => addDetachedWorktree(world.repoPath, inWt(h.rh, name), "origin/main");
-    const [untracked, modified, ahead] = [detached("untracked"), detached("modified"), detached("ahead")];
+describe("巡检收孤儿工作目录：各种不许动的", () => {
+  it("标准4：有未提交改动的不动", async () => {
+    const { h, server, detached } = await bootWithOrphan();
+    const [untracked, modified] = [detached(inWt(h.rh, "untracked")), detached(inWt(h.rh, "modified"))];
     writeFileSync(join(untracked, "draft.md"), "draft\n", "utf8");
     writeFileSync(join(modified, "README.md"), "# changed\n", "utf8");
-    runGit(ahead, "commit", "-q", "--allow-empty", "-m", "wip: only here");
-
-    await patrolPastGap(h, server);
-
-    await expectOrphansReaped(h, [world.worktreePath(ORPHAN)]);
+    await reapReference(h, server);
     expect(disturbed(h, [untracked, modified]), "有未提交改动").toEqual([]);
+  });
+
+  it("标准4：有主干上没有的提交的不动", async () => {
+    const { h, world, server, detached } = await bootWithOrphan({ branch: OPEN, kind: "open" }, { branch: REBASED, kind: "rebased" });
+    const ahead = detached(inWt(h.rh, "ahead"));
+    runGit(ahead, "commit", "-q", "--allow-empty", "-m", "wip: only here");
+    await reapReference(h, server);
     expect(disturbed(h, [ahead, world.worktreePath(OPEN), world.worktreePath(REBASED)]), "有主干上没有的提交").toEqual([]);
   });
 
   it("标准4：有活终端在里面的、git worktree lock 锁住的都不动", async () => {
-    const h = await createOrphanHarness(anchorAnd({ branch: ORPHAN, kind: "merged" }));
-    const { world, core } = h.rh;
-    const { server } = await bootAnchored(h);
-    const [busy, locked] = [inWt(h.rh, "busy"), inWt(h.rh, "locked")];
-    for (const path of [busy, locked]) addDetachedWorktree(world.repoPath, path, "origin/main");
+    const { h, world, core, server, detached } = await bootWithOrphan();
+    const [busy, locked] = [detached(inWt(h.rh, "busy")), detached(inWt(h.rh, "locked"))];
     await core.addTerminal("m1:t9", {}, join(busy, "src"));
     runGit(world.repoPath, "worktree", "lock", locked);
-
-    await patrolPastGap(h, server);
-
-    await expectOrphansReaped(h, [world.worktreePath(ORPHAN)]);
+    await reapReference(h, server);
     expect(disturbed(h, [busy]), "有活终端在里面").toEqual([]);
     expect(disturbed(h, [locked]), "git worktree lock 锁住的").toEqual([]);
   });
 
-  it("标准4：主仓库自己、登记在别的组里的、经符号链接登记的、在验收临时目录里面的都不动", async () => {
-    const h = await createOrphanHarness(anchorAnd({ branch: ORPHAN, kind: "merged" }, { branch: FRESH, kind: "fresh" }));
-    const { world } = h.rh;
-    const { server, groupId } = await bootAnchored(h);
+  it("标准4：主仓库自己、登记在别的组里的都不动", async () => {
+    const { h, world, server, detached } = await bootWithOrphan({ branch: FRESH, kind: "fresh" });
     const otherGroup = await startOtherGroup(server, h.rh, "m1:t2", 201);
-    const record = (worktreePath: string, branch: string) => ({ machineCode: "m1", branch, repoPath: world.repoPath, worktreePath, issueNumber: 201 });
-    // 登记的路径经过符号链接，git 列出来的是真实路径。
-    symlinkSync(join(world.root, "wt"), join(world.root, "wt-link"));
-    const viaLink = addDetachedWorktree(world.repoPath, inWt(h.rh, "via-link"), "origin/main");
     // 直接放在 git/ 下，让主仓库的上一级也成为受管根目录。
-    const besideRepo = addDetachedWorktree(world.repoPath, join(world.root, "beside-repo"), "origin/main");
-    const scratch = world.makeDir("wt/scratch-101");
-    const nested = world.addNestedWorktree(scratch);
-    appendRoster(h.rh, groupId, { scratchDirs: [{ machineCode: "m1", path: scratch, repoPath: world.repoPath, issueNumber: FIRST }] });
-    appendRoster(h.rh, otherGroup, {
-      worktrees: [worktreeRecord(h.rh, FRESH, 201), record(join(world.root, "wt-link", "via-link"), "feat/via-link"), record(besideRepo, "feat/beside-repo")],
-    });
-
-    await patrolPastGap(h, server);
-
-    await expectOrphansReaped(h, [world.worktreePath(ORPHAN)]);
+    const besideRepo = detached(join(world.root, "beside-repo"));
+    appendRoster(h.rh, otherGroup, { worktrees: [worktreeRecord(h.rh, FRESH, 201), { ...worktreeRecord(h.rh, "feat/beside-repo", 201), worktreePath: besideRepo }] });
+    await reapReference(h, server);
     expect(existsSync(join(world.repoPath, ".git", "HEAD")), "主仓库不许动").toBe(true);
     expect(disturbed(h, [world.worktreePath(FRESH), besideRepo]), "登记在别的组里").toEqual([]);
+  });
+
+  it("标准4：经符号链接登记的、在验收临时目录里面的都不动", async () => {
+    const { h, world, server, groupId, detached } = await bootWithOrphan();
+    const otherGroup = await startOtherGroup(server, h.rh, "m1:t2", 201);
+    // 登记的路径经过符号链接，git 列出来的是真实路径。
+    symlinkSync(join(world.root, "wt"), join(world.root, "wt-link"));
+    const viaLink = detached(inWt(h.rh, "via-link"));
+    const scratch = world.makeDir("wt/scratch-101");
+    const nested = world.addNestedWorktree(scratch);
+    appendRoster(h.rh, otherGroup, { worktrees: [{ ...worktreeRecord(h.rh, "feat/via-link", 201), worktreePath: join(world.root, "wt-link", "via-link") }] });
+    appendRoster(h.rh, groupId, { scratchDirs: [{ machineCode: "m1", path: scratch, repoPath: world.repoPath, issueNumber: FIRST }] });
+    await reapReference(h, server);
     expect(disturbed(h, [viaLink]), "登记的是经过符号链接的同一个目录").toEqual([]);
     expect(disturbed(h, [nested]), "在某个组的 scratchDirs 里面").toEqual([]);
   });
