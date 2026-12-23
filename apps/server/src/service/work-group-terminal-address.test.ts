@@ -1,6 +1,6 @@
 import { MachineCodeSchema } from "@orca-board/contract";
 import { expect, it } from "vitest";
-import { refuseAmbiguousAddress, sanitizeAiExitOutput } from "./ai-output-exit.ts";
+import { refuseAmbiguousAddress, restoreEntryIdInputs, sanitizeAiExitOutput } from "./ai-output-exit.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 /** 每台设备写成 [代号, 设备名]。 */
@@ -63,5 +63,16 @@ it("只有一种认法、或两种认到同一台时放行", () => {
   const logger = loggerWith(["m2", "box2"], ["m3", "m3"], ["m4", "m9"]);
   for (const from of ["box2/t5", "m2/t5", "m3/t5", "m9/t5", "m1/t5", "ghost/t5", "m2:t5", "t5"]) {
     expect(() => { refuseAmbiguousAddress({ from, summary: "m9/t5" }, logger); }, from).not.toThrow();
+  }
+});
+
+it("收件箱编号里的代号换回设备名：设备名优先，m1 是本机，认不出的和看板传的真编号原样", () => {
+  const logger = loggerWith(["m2", "box2"], ["m3", "m4"], ["m4", "spare"]);
+  for (const [given, expected] of [
+    ["m2/t41#1", "box2/t41#1"], ["m4/t5#1", "m4/t5#1"], ["m1/t5#1", "t5#1"],
+    ["box2/t41#1", "box2/t41#1"], ["m9/t1#1", "m9/t1#1"], ["t5#1", "t5#1"],
+  ] as const) {
+    expect(restoreEntryIdInputs({ entryId: given, report: { replaces: given } }, logger), given)
+      .toEqual({ entryId: expected, report: { replaces: expected } });
   }
 });

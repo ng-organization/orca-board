@@ -18,6 +18,8 @@ export interface AiExitTrace {
   exposedToAi?: boolean;
   /** 凭证验过以后才有。 */
   identity?: Identity;
+  /** 调用方原样传来的入参，换回设备名之前的。 */
+  callerInput?: unknown;
 }
 
 /** 记着清洗表的日志实例；每次现取，运行中登记的机器下一次请求就生效。 */
@@ -63,16 +65,54 @@ const ADDRESS_INPUT_FIELDS = ["from", "holder", "leadTerminalId", "baseTerminalI
 const AMBIGUOUS_ADDRESS_MESSAGE =
   'This address is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. Use the terminalId from an earlier response instead, in the form <machine code>:<terminal>.';
 
+/** 收件箱编号是「地址#序号」，库里记的地址用设备名，查找时整串比对，进来时就得换回去。 */
+const ENTRY_ID_INPUT_PATHS = ["entryId", "report.replaces"] as const;
+
+function readRemotes(logger: AiExitLogger) {
+  return logger.getSanitizerContext?.().remoteMachines ?? [];
+}
+
+function readPath(input: unknown, path: string): unknown {
+  return path.split(".").reduce<unknown>((value, key) => {
+    if (typeof value !== "object" || value === null) return undefined;
+    const next: unknown = Reflect.get(value, key);
+    return next;
+  }, input);
+}
+
+/** 认法跟终端地址一样：设备名优先，查不到才按代号认；本机的地址不带前缀。 */
+function withDeviceName(value: unknown, logger: AiExitLogger): unknown {
+  if (typeof value !== "string" || !value.includes("/")) return value;
+  const slash = value.indexOf("/");
+  const prefix = value.slice(0, slash);
+  const remotes = readRemotes(logger);
+  if (remotes.some((remote) => remote.name === prefix)) return value;
+  if (prefix === LOCAL_MACHINE_CODE) return value.slice(slash + 1);
+  const coded = remotes.find((remote) => remote.machineCode === prefix);
+  return coded === undefined ? value : `${coded.name}${value.slice(slash)}`;
+}
+
+/** 把收件箱编号里代号写法的地址换回设备名；返回新的一份。看板传的本来就是设备名，原样过。 */
+export function restoreEntryIdInputs(input: unknown, logger: AiExitLogger): unknown {
+  if (typeof input !== "object" || input === null) return input;
+  let restored: object = input;
+  if ("entryId" in input) restored = { ...restored, entryId: withDeviceName(input.entryId, logger) };
+  if ("report" in input && typeof input.report === "object" && input.report !== null && "replaces" in input.report) {
+    restored = { ...restored, report: { ...input.report, replaces: withDeviceName(input.report.replaces, logger) } };
+  }
+  return restored;
+}
+
 /**
  * 回来的地址可能是照返回里的代号写的（`m2/t5`）。前半截要是一台设备的名字、又是另一台设备的代号，
  * 就不知道说的是哪台，拒掉。只查调用方传进来的入参；内部按地址配对的流程照旧认名字，不经过这里。
  */
 export function refuseAmbiguousAddress(input: unknown, logger: AiExitLogger): void {
   if (typeof input !== "object" || input === null) return;
-  const remotes = logger.getSanitizerContext?.().remoteMachines ?? [];
+  const remotes = readRemotes(logger);
   const codes = new Set<string>([LOCAL_MACHINE_CODE, ...remotes.map((remote) => remote.machineCode)]);
-  for (const field of ADDRESS_INPUT_FIELDS) {
-    const value: unknown = Reflect.get(input, field);
+  for (const field of [...ADDRESS_INPUT_FIELDS, ...ENTRY_ID_INPUT_PATHS]) {
+    const value = readPath(input, field);
     if (typeof value !== "string" || !value.includes("/")) continue;
     const prefix = value.slice(0, value.indexOf("/"));
     const named = remotes.find((remote) => remote.name === prefix);
