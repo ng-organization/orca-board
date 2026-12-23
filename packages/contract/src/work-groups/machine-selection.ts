@@ -1,37 +1,21 @@
 import { z } from "zod";
 import { MachineCodeSchema, type MachineCode } from "../shared/identifiers.ts";
+import {
+  MACHINE_LOAD_REASONS,
+  judgeMachineLoad,
+  type MachineLoadLimits,
+  type MachineLoadSnapshot,
+  type MachineMemoryPressure,
+} from "./machine-load-verdict.ts";
 
-export const MACHINE_MEMORY_PRESSURES = ["normal", "warn", "critical", "unknown"] as const;
-export const MachineMemoryPressureSchema = z.enum(MACHINE_MEMORY_PRESSURES);
-export type MachineMemoryPressure = z.infer<typeof MachineMemoryPressureSchema>;
-
-export const MACHINE_LOAD_STATUSES = ["ok", "unreachable", "probe_timeout", "probe_failed"] as const;
-export const MachineLoadStatusSchema = z.enum(MACHINE_LOAD_STATUSES);
-export type MachineLoadStatus = z.infer<typeof MachineLoadStatusSchema>;
-
-export const MachineLoadSnapshotSchema = z.strictObject({
-  machineCode: MachineCodeSchema,
-  status: MachineLoadStatusSchema,
-  loadAvg1m: z.number().nonnegative().nullable(),
-  cpuCores: z.number().int().positive().nullable(),
-  loadPerCore: z.number().nonnegative().nullable(),
-  availableMemoryPct: z.number().min(0).max(100).nullable(),
-  memoryPressure: MachineMemoryPressureSchema,
-  sampledAtMs: z.number(),
-});
-export type MachineLoadSnapshot = z.infer<typeof MachineLoadSnapshotSchema>;
+export * from "./machine-load-verdict.ts";
 
 export const MACHINE_SKIP_REASONS = [
   // Deferrable (queueable) machine reasons
-  "machine_unreachable",
+  ...MACHINE_LOAD_REASONS,
   "machine_busy",
-  "machine_load_high",
-  "machine_memory_pressure",
-  "machine_heavy_limit",
-  "machine_probe_timeout",
   // Permanent per-machine reasons
   "machine_unregistered",
-  "machine_probe_failed",
   "machine_preflight_failed",
   "machine_command_missing",
   "machine_model_unavailable",
@@ -63,24 +47,19 @@ export const MachineSelectionRecordSchema = z.strictObject({
 });
 export type MachineSelectionRecord = z.infer<typeof MachineSelectionRecordSchema>;
 
-export interface MachineAdmissionLimits {
-  readonly machineMaxLoadPerCore: number;
-  readonly machineMinAvailableMemPct: number;
-  readonly machineCoresPerHeavyTask: number;
-}
+export type MachineAdmissionLimits = MachineLoadLimits;
 
 export interface MachineCandidate {
   readonly machineCode: MachineCode;
   readonly registered: boolean;
   readonly configOrder: number;
-  readonly overrideMaxHeavyTasks?: number;
 }
 
 export interface RankCandidateMachinesInput {
   readonly candidates: readonly MachineCandidate[];
   readonly snapshots: ReadonlyMap<MachineCode, MachineLoadSnapshot>;
+  /** Only orders admitted machines; never compared against a cap. */
   readonly heavyTaskLoads: ReadonlyMap<MachineCode, number>;
-  readonly effectiveHeavyWorkload: boolean;
   readonly exemptFromLoadAdmission: boolean;
   readonly limits: MachineAdmissionLimits;
 }
@@ -119,22 +98,6 @@ type ClassificationOutcome =
   | { readonly bucket: "deferred"; readonly entry: SkippedMachineCandidate }
   | { readonly bucket: "rejected"; readonly entry: SkippedMachineCandidate };
 
-/**
- * Resolves the effective max heavy-task concurrency for a machine.
- * Returns `null` when unlimited (either per-machine override 0 or cores-per-task 0).
- */
-export function resolveEffectiveMaxHeavyTasks(
-  cpuCores: number,
-  limits: MachineAdmissionLimits,
-  machineOverrideMaxHeavyTasks: number | undefined,
-): number | null {
-  if (machineOverrideMaxHeavyTasks !== undefined) {
-    return machineOverrideMaxHeavyTasks === 0 ? null : machineOverrideMaxHeavyTasks;
-  }
-  if (limits.machineCoresPerHeavyTask === 0) return null;
-  return Math.max(1, Math.floor(cpuCores / limits.machineCoresPerHeavyTask));
-}
-
 function memoryPressureRank(pressure: MachineMemoryPressure): number {
   switch (pressure) {
     case "normal":
@@ -163,37 +126,10 @@ function compareAdmittedEntries(a: SortableAdmittedEntry, b: SortableAdmittedEnt
 
 function makeSkippedEntry(
   machineCode: MachineCode,
-  reasons: readonly [MachineSkipReason, ...MachineSkipReason[]],
+  reason: MachineSkipReason,
+  allReasons: readonly MachineSkipReason[] = [reason],
 ): SkippedMachineCandidate {
-  const [reason] = reasons;
-  return reasons.length > 1 ? { machineCode, reason, allReasons: [...reasons] } : { machineCode, reason };
-}
-
-function collectBusyReasons(
-  snapshot: MachineLoadSnapshot,
-  candidate: MachineCandidate,
-  heavyTaskLoad: number,
-  input: RankCandidateMachinesInput,
-): MachineSkipReason[] {
-  const reasons: MachineSkipReason[] = [];
-  if (snapshot.loadPerCore !== null && snapshot.loadPerCore > input.limits.machineMaxLoadPerCore) {
-    reasons.push("machine_load_high");
-  }
-  const memBelowLimit =
-    snapshot.availableMemoryPct !== null && snapshot.availableMemoryPct < input.limits.machineMinAvailableMemPct;
-  if (snapshot.memoryPressure === "warn" || snapshot.memoryPressure === "critical" || memBelowLimit) {
-    reasons.push("machine_memory_pressure");
-  }
-  const maxHeavyTasks =
-    snapshot.cpuCores !== null
-      ? resolveEffectiveMaxHeavyTasks(snapshot.cpuCores, input.limits, candidate.overrideMaxHeavyTasks)
-      : candidate.overrideMaxHeavyTasks !== undefined && candidate.overrideMaxHeavyTasks !== 0
-        ? candidate.overrideMaxHeavyTasks
-        : null;
-  if (input.effectiveHeavyWorkload && maxHeavyTasks !== null && heavyTaskLoad >= maxHeavyTasks) {
-    reasons.push("machine_heavy_limit");
-  }
-  return reasons;
+  return allReasons.length > 1 ? { machineCode, reason, allReasons: [...allReasons] } : { machineCode, reason };
 }
 
 function buildSelectionRecord(
@@ -218,47 +154,31 @@ function buildSelectionRecord(
   return MachineSelectionRecordSchema.parse({ selectedMachineCode, queued, totalCandidates, skippedByReason, skippedSample });
 }
 
-function classifyUnavailable(
-  candidate: MachineCandidate,
-  snapshot: MachineLoadSnapshot | undefined,
-): ClassificationOutcome | null {
-  if (!candidate.registered) {
-    return { bucket: "rejected", entry: makeSkippedEntry(candidate.machineCode, ["machine_unregistered"]) };
-  }
-  if (snapshot === undefined || snapshot.status === "unreachable") {
-    return { bucket: "deferred", entry: makeSkippedEntry(candidate.machineCode, ["machine_unreachable"]) };
-  }
-  if (snapshot.status === "probe_timeout") {
-    return { bucket: "deferred", entry: makeSkippedEntry(candidate.machineCode, ["machine_probe_timeout"]) };
-  }
-  if (snapshot.status === "probe_failed") {
-    return { bucket: "rejected", entry: makeSkippedEntry(candidate.machineCode, ["machine_probe_failed"]) };
-  }
-  return null;
-}
-
 function classifyCandidate(candidate: MachineCandidate, input: RankCandidateMachinesInput): ClassificationOutcome {
-  const snapshot = input.snapshots.get(candidate.machineCode);
-  const unavailable = classifyUnavailable(candidate, snapshot);
-  if (unavailable !== null || snapshot === undefined) {
-    return unavailable ?? { bucket: "deferred", entry: makeSkippedEntry(candidate.machineCode, ["machine_unreachable"]) };
+  const { machineCode, configOrder } = candidate;
+  if (!candidate.registered) {
+    return { bucket: "rejected", entry: makeSkippedEntry(machineCode, "machine_unregistered") };
   }
-  const effectiveHeavyTaskLoad = input.heavyTaskLoads.get(candidate.machineCode) ?? 0;
-  if (!input.exemptFromLoadAdmission) {
-    const busyReasons = collectBusyReasons(snapshot, candidate, effectiveHeavyTaskLoad, input);
-    const firstReason = busyReasons[0];
+  const snapshot = input.snapshots.get(machineCode);
+  if (snapshot === undefined) {
+    return { bucket: "deferred", entry: makeSkippedEntry(machineCode, "machine_unreachable") };
+  }
+  // The exemption skips load figures only; a machine that could not be probed still has to wait.
+  if (!input.exemptFromLoadAdmission || snapshot.status !== "ok") {
+    const { reasons } = judgeMachineLoad(snapshot, input.limits);
+    const [firstReason] = reasons;
     if (firstReason !== undefined) {
-      return { bucket: "deferred", entry: makeSkippedEntry(candidate.machineCode, [firstReason, ...busyReasons.slice(1)]) };
+      return { bucket: "deferred", entry: makeSkippedEntry(machineCode, firstReason, reasons) };
     }
   }
   return {
     bucket: "admitted",
     entry: {
-      machineCode: candidate.machineCode,
-      effectiveHeavyTaskLoad,
+      machineCode,
+      effectiveHeavyTaskLoad: input.heavyTaskLoads.get(machineCode) ?? 0,
       loadPerCore: snapshot.loadPerCore,
       memoryPressure: snapshot.memoryPressure,
-      configOrder: candidate.configOrder,
+      configOrder,
       memoryCriticalWarning: snapshot.memoryPressure === "critical",
     },
   };
