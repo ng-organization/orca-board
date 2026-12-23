@@ -177,6 +177,19 @@ it("没设绑定仓库时不核对远端；标准输入查完原样转给真 gh�
   expect(await readFile(receivedPath, "utf8")).toBe(body);
 });
 
+it("没绑定、没指定真 git、PATH 里也没有 git 时：照样查文字，不发文字的照常交给真 gh", async () => {
+  const env = {
+    ORCA_BOARD_BOUND_REPO: undefined,
+    ORCA_BOARD_REAL_GIT: undefined,
+    PATH: [dirname(shimBin), dirname(realGh), fx.toolBinDir].join(delimiter),
+  };
+  const leaking = await gh(plainDir, ["issue", "comment", "23", "--body", "含 fake-private-codename-xyz99"], env);
+  expect(leaking).toEqual(blocked(["fake-private-codename"], ["fake-private-codename-xyz99"]));
+  const view = ["issue", "view", "23"];
+  expect(await gh(plainDir, view, env)).toEqual(passed(view));
+  expect(await gh(plainDir, RERUN, { ...env, ORCA_BOARD_BOUND_REPO: BOUND_REPO })).toEqual(passed(RERUN));
+});
+
 it("本机 PATH 里已有 gh 替身时，隔离工具目录不会把它带进来", async () => {
   const isolated = await createIsolatedToolBin({
     dir: join(fx.tempDir, "isolated-from-polluted-host"),
