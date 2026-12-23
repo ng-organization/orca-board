@@ -8,12 +8,12 @@ import {
   runCliIfMain,
 } from "../quality/check-shared.ts";
 import {
-  extractLocaleFeatures,
   formatPlaceholders,
   parseIndexModule,
   type I18nViolation,
   type ParsedMessageEntry,
 } from "./ast-inspect.ts";
+import { extractLocaleFeatures, getFeatureKeyPrefix, isDictionaryPart } from "./dictionary-files.ts";
 import {
   checkDisallowedTestSuffixViolation,
   checkI18nSubtreeViolation,
@@ -59,7 +59,8 @@ async function checkIndexAggregation(
   }
   const parsed = parseIndexModule(indexPath, FileTextSchema.parse(raw));
   violations.push(...parsed.violations);
-  for (const feature of [...features.keys()].sort(compareCodeUnitOrder)) {
+  const listedFeatures = [...features.keys()].filter((feature) => !isDictionaryPart(feature));
+  for (const feature of listedFeatures.sort(compareCodeUnitOrder)) {
     const importedId = parsed.featureToIdentifier.get(feature);
     if (importedId === undefined) {
       violations.push({
@@ -142,8 +143,9 @@ async function checkPairedFeatureModule(
     });
     return;
   }
-  const zhMod = parseDictionaryModule(zhPath, FileTextSchema.parse(zhRaw), feature);
-  const enMod = parseDictionaryModule(enPath, FileTextSchema.parse(enRaw), feature);
+  const keyPrefix = getFeatureKeyPrefix(feature);
+  const zhMod = parseDictionaryModule(zhPath, FileTextSchema.parse(zhRaw), keyPrefix);
+  const enMod = parseDictionaryModule(enPath, FileTextSchema.parse(enRaw), keyPrefix);
   violations.push(...zhMod.violations, ...enMod.violations);
   compareFeatureEntries(zhMod.entries, enMod.entries, zhPath, enPath, violations);
   checkPairedUiCopyEntries(zhMod.entries, enMod.entries, violations);
