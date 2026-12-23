@@ -1,7 +1,10 @@
 import { expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
+import { HerdrRpcError } from "../adapters/herdr-rpc-protocol.ts";
 import type { HerdrExecResult } from "../adapters/herdr-types.ts";
+import { startSideTaskOp } from "./work-group-side.ts";
 import { withSideRoleDir, writeSideRoleFiles, type SideRoleDirDeps } from "./work-group-side-role-dir.ts";
+import { makeDeps } from "./work-group-side-test-fixture.ts";
 
 const SIDE_ID = "side-0123456789ab";
 const DIR = `/tmp/orca-side-${SIDE_ID}.AbCdEf0123`;
@@ -93,4 +96,30 @@ it("reports both the failure and the directory left behind when removal fails to
   });
   const message = await failureOf(deps);
   for (const part of [DIR, "disk full", "could not be removed", "busy"]) expect(message).toContain(part);
+});
+
+// 两种错照真实接口的样子写：核心回报起不来，和等核心回话超时。
+it.each([
+  { how: "is refused", err: new HerdrRpcError(-32000, "spawn_failed", { kind: "spawn_failed" }), step: "spawn_failed" },
+  { how: "times out", err: new Error("herdr RPC timeout after 30000ms on run:terminal.run"), step: "terminal.run" },
+])("startSideTaskOp removes the role directory it made when starting the terminal $how", async ({ err, step }) => {
+  const prompt = "Side task body that must stay out of errors.";
+  const { deps, writes, execs, order } = makeDeps({
+    machines: [{ name: "box2", target: "ssh://box2", id: "box2-id", host: "box2", version: "1", state: "connected" }],
+  });
+  const runTerminal = (): Promise<never> => {
+    order.push("run");
+    return Promise.reject(err);
+  };
+  const message = await startSideTaskOp({ ...deps, herdrDispatch: { ...deps.herdrDispatch, runTerminal } }, {
+    role: "researcher", purpose: "Private purpose", prompt, machine: "box2", cwd: "/o", outputFile: "/o/r.md",
+  }).then(() => "resolved", (caught: unknown) => (caught instanceof Error ? caught.message : "non-error"));
+
+  const taskFile = writes.find((file) => file.content.includes(prompt))?.path ?? "";
+  expect(taskFile).toMatch(/^\/tmp\/orca-side-side-[0-9a-f]{12}\.AbCdEf0123\/task-prompt\.md$/u);
+  const dir = taskFile.slice(0, -"/task-prompt.md".length);
+  expect(execs.filter((argv) => argv[0] === "rm")).toEqual([["rm", "-rf", "--", dir]]);
+  expect(order.slice(-2)).toEqual(["run", "rm"]);
+  for (const part of ["box2", dir, step]) expect(message).toContain(part);
+  for (const secret of [prompt, "Private purpose"]) expect(message).not.toContain(secret);
 });
