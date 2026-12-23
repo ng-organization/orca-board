@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// 从对话记录里认出来的题，题号只按 AI 拼，同一个 AI 先后两道题会是同一个题号。认题要连题面一起认：
+// 题号一样、题面换了也要分得开。认题要连题面一起认：
 // 题号一样、题面换了，上一道填的不许带过去；题面没变，被顶掉再露出来，填的还在。电脑、手机两种视图跑同一张表。
 // 改前：卡片只按题号认，屏幕上直接换成第二道题时，第一道勾的、打的字、翻到第几题全留在第二道上。
 // 认出来的题后台一律不给自由回答，所以勾选用认出来的题，自由回答用同样造法的普通题（题号一样、题面不一样）。
@@ -27,7 +27,7 @@ import {
   type UnsentBoard,
 } from "./unsent-drafts-test-fixture.tsx";
 
-const OBSERVED_QID = "q:obs_m1_t1";
+const OBSERVED_QID = "q:unsentsameid0";
 const HOOK_QID = "q:unsentsameid1";
 const APPROVAL_QID = "q:unsentappr0002";
 const EARLIER = "2026-12-20T10:01:00.000Z";
