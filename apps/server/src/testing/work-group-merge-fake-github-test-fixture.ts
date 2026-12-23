@@ -1,0 +1,164 @@
+// 合并测试用的假 GitHub：一个可执行的假 `gh`（子进程），接到的参数逐行记进日志，按「剧本」回包：
+// - `gh api graphql`：还没有成功的 `gh pr merge` 之前按 beforeMerge 顺序回；成功合过一次之后改按 afterMerge 顺序回；
+//   两张表都是最后一条一直重复。回包形状用 graphqlReply（GitHub GraphQL 原字段名）。
+// - `gh pr merge`：按 merge 回（默认退出 0）；退出 0 就记为「已合过」。
+// - 其他调用一律退出 1。
+// 测试中途可以 replan() 换剧本（「已合过」保留，两张表都从头读），用来模拟 GitHub 上 PR 状态变化。
+import { mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseJson } from "@orca-board/contract";
+import { z } from "zod";
+import { createGithubMergeAdapter, type GithubMergeAdapter } from "../adapters/github-merge.ts";
+import {
+  MERGE_REPO_SLUG,
+  graphqlReply,
+  type PrStateFixture,
+  type RollupNode,
+  type ScriptedReply,
+} from "../adapters/github-merge-fake-gh-test-fixture.ts";
+
+export interface GhScript {
+  readonly beforeMerge: readonly ScriptedReply[];
+  readonly afterMerge?: readonly ScriptedReply[];
+  readonly merge?: ScriptedReply;
+}
+
+export interface FakeGithub {
+  readonly command: string;
+  replan(script: GhScript): void;
+  mergeCalls(): readonly (readonly string[])[];
+  graphqlCallCount(): number;
+}
+
+const ArgvLineSchema = z.array(z.string());
+const cleanups: (() => void | Promise<void>)[] = [];
+
+/** 登记一件收尾的事，由 runMergeCleanups 倒着做。 */
+export function onMergeCleanup(cleanup: () => void | Promise<void>): void {
+  cleanups.push(cleanup);
+}
+
+/** 放进 afterEach（在删 herdr-core 目录的 runCleanups 之前）：停后台、删假 gh 目录。 */
+export async function runMergeCleanups(): Promise<void> {
+  while (cleanups.length > 0) await cleanups.pop()?.();
+}
+
+const FAKE_GH_BODY = String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(path.join(DIR, "argv.jsonl"), JSON.stringify(args) + "\n");
+const script = JSON.parse(fs.readFileSync(path.join(DIR, "script.json"), "utf8"));
+const progressPath = path.join(DIR, "progress.json");
+const saved = fs.existsSync(progressPath) ? JSON.parse(fs.readFileSync(progressPath, "utf8")) : { merged: false, epoch: -1, reads: 0 };
+const progress = saved.epoch === script.epoch ? saved : { merged: saved.merged, epoch: script.epoch, reads: 0 };
+function pick(list) { return list[Math.min(progress.reads, list.length - 1)]; }
+let reply = { exitCode: 1, stderr: "fake gh: unexpected call: " + args.join(" ") + "\n" };
+if (args[0] === "api" && args.includes("graphql")) {
+  reply = pick(progress.merged && script.afterMerge ? script.afterMerge : script.beforeMerge);
+  progress.reads += 1;
+} else if (args[0] === "pr" && args[1] === "merge") {
+  reply = script.merge || { exitCode: 0 };
+  if ((reply.exitCode || 0) === 0) { progress.merged = true; progress.reads = 0; }
+}
+fs.writeFileSync(progressPath, JSON.stringify(progress));
+if (reply.stdout) process.stdout.write(reply.stdout);
+if (reply.stderr) process.stderr.write(reply.stderr);
+process.exitCode = reply.exitCode || 0;
+`;
+
+export function createFakeGithub(script: GhScript): FakeGithub {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "orca-merge-gh-")));
+  cleanups.push(() => { rmSync(dir, { recursive: true, force: true }); });
+  let epoch = 0;
+  const writeScript = (next: GhScript): void => {
+    const temp = join(dir, "script.json.tmp");
+    writeFileSync(temp, JSON.stringify({ ...next, epoch }), "utf8");
+    renameSync(temp, join(dir, "script.json"));
+  };
+  writeScript(script);
+  const command = join(dir, "gh");
+  writeFileSync(command, `#!${process.execPath}\nconst DIR = ${JSON.stringify(dir)};\n${FAKE_GH_BODY}`, { encoding: "utf8", mode: 0o755 });
+  const calls = (): readonly (readonly string[])[] => {
+    let text = "";
+    try {
+      text = readFileSync(join(dir, "argv.jsonl"), "utf8");
+    } catch (err: unknown) {
+      if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) throw err;
+    }
+    return text.split("\n").filter((line) => line.length > 0).map((line) => parseJson(line, ArgvLineSchema));
+  };
+  return {
+    command,
+    replan: (next) => {
+      epoch += 1;
+      writeScript(next);
+    },
+    mergeCalls: () => calls().filter((argv) => argv[0] === "pr" && argv[1] === "merge"),
+    graphqlCallCount: () => calls().filter((argv) => argv[0] === "api" && argv.includes("graphql")).length,
+  };
+}
+
+/** 真适配器：gh 指向假 GitHub，退避 sleep 立即返回。 */
+export function adapterFor(github: FakeGithub): GithubMergeAdapter {
+  return createGithubMergeAdapter({ ghCommand: github.command, timeoutMs: 4_000, sleep: () => Promise.resolve() });
+}
+
+/** 一条 GitHub GraphQL 回包；allowed 只列仓库允许的合入方式时，其余方式改成不允许。 */
+export function prState(fixture: PrStateFixture, allowed?: readonly ("rebase" | "squash" | "merge")[]): ScriptedReply {
+  const reply = graphqlReply(fixture);
+  if (allowed === undefined) return reply;
+  const RepoSchema = z.looseObject({ data: z.looseObject({ repository: z.looseObject({}) }) });
+  const parsed = parseJson(reply.stdout ?? "", RepoSchema);
+  const repository = {
+    ...parsed.data.repository,
+    rebaseMergeAllowed: allowed.includes("rebase"),
+    squashMergeAllowed: allowed.includes("squash"),
+    mergeCommitAllowed: allowed.includes("merge"),
+  };
+  return { ...reply, stdout: JSON.stringify({ ...parsed, data: { ...parsed.data, repository } }) };
+}
+
+/** 网页报错：gh 退出 1，stdout 是 HTML，stderr 是 JSON 解析失败。 */
+export const HTML_ERROR: ScriptedReply = {
+  exitCode: 1,
+  stdout: "<!DOCTYPE html><html><head><title>Unicorn! 502</title></head><body>502 Bad Gateway</body></html>\n",
+  stderr: "invalid character '<' looking for beginning of value\n",
+};
+
+/** 失败检查：名称与链接互不包含，测试分别查名称和链接。 */
+export const FAILED_CHECKS = [
+  { name: "typecheck-strict", url: `https://github.com/${MERGE_REPO_SLUG}/actions/runs/7001/job/88` },
+  { name: "ci/jenkins", url: "https://ci.example.test/jenkins/77" },
+] as const;
+
+const FAILED_ROLLUP: readonly RollupNode[] = [
+  { __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: `https://github.com/${MERGE_REPO_SLUG}/actions/runs/7001/job/1` },
+  { __typename: "CheckRun", name: FAILED_CHECKS[0].name, status: "COMPLETED", conclusion: "FAILURE", detailsUrl: FAILED_CHECKS[0].url },
+  { __typename: "StatusContext", context: FAILED_CHECKS[1].name, state: "FAILURE", targetUrl: FAILED_CHECKS[1].url },
+];
+
+const GREEN_ROLLUP: readonly RollupNode[] = [
+  { __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: `https://github.com/${MERGE_REPO_SLUG}/actions/runs/7001/job/1` },
+];
+const PENDING_ROLLUP: readonly RollupNode[] = [
+  ...GREEN_ROLLUP,
+  { __typename: "CheckRun", name: "e2e", status: "IN_PROGRESS", conclusion: null, detailsUrl: `https://github.com/${MERGE_REPO_SLUG}/actions/runs/7001/job/2` },
+];
+
+/** 常用的 PR 状态（要求合并队列的仓库）。 */
+export const PR = {
+  queueGreen: prState({ requiresMergeQueue: true, rollupState: "SUCCESS", checks: GREEN_ROLLUP }),
+  queuePending: prState({ requiresMergeQueue: true, rollupState: "PENDING", checks: PENDING_ROLLUP }),
+  inQueue: prState({ requiresMergeQueue: true, isInMergeQueue: true, rollupState: "SUCCESS", checks: GREEN_ROLLUP }),
+  autoMergePending: prState({ requiresMergeQueue: true, autoMergeEnabled: true, rollupState: "PENDING", checks: PENDING_ROLLUP }),
+  merged: prState({ requiresMergeQueue: true, state: "MERGED", rollupState: "SUCCESS", checks: GREEN_ROLLUP }),
+  /** 真被踢出：OPEN、不在队列、没开自动合并、有失败检查。 */
+  ejected: prState({ requiresMergeQueue: true, rollupState: "FAILURE", checks: FAILED_ROLLUP }),
+} as const;
+
+/** 非合并队列仓库、检查全绿的 PR（allowed 为仓库允许的合入方式）。 */
+export function directGreen(allowed?: readonly ("rebase" | "squash" | "merge")[]): ScriptedReply {
+  return prState({ requiresMergeQueue: false, rollupState: "SUCCESS", checks: GREEN_ROLLUP }, allowed);
+}

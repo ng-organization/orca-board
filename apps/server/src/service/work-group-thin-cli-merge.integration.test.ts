@@ -3,39 +3,49 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
+import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
+import { z } from "zod";
 import { buildThinOrcaCliScript } from "./work-group-thin-cli.ts";
 
-const GROUP = "wg-1056-abc123";
+const GROUP = "wg-123-abc123";
+/** 环境里默认的组故意跟 GROUP 不同：--group-id / --group 没被认出来就会打到别的组、拿到 404。 */
+const OTHER_GROUP = "wg-456-def456";
 const cleanups: (() => void | Promise<void>)[] = [];
 
 afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()?.();
 });
 
-async function startWaitingStub(): Promise<string> {
+/** 只会回 waiting 的后台替身；`bodies` 按顺序记下收到的合并请求体。 */
+async function startWaitingStub(): Promise<{ readonly apiUrl: string; readonly bodies: readonly unknown[] }> {
+  const bodies: unknown[] = [];
   const server: Server = createServer((req, res) => {
-    const okPath = req.method === "POST" && req.url === `/api/work-groups/${GROUP}/merge`;
-    res.writeHead(okPath ? 200 : 404, { "content-type": "application/json" });
-    res.end(JSON.stringify({
-      groupId: GROUP,
-      prNumber: 42,
-      prUrl: "https://github.com/acme/widgets/pull/42",
-      repoSlug: "acme/widgets",
-      headCommit: "1f0e2d3c4b5a69788796a5b4c3d2e1f00a1b2c3d",
-      method: "merge_queue",
-      status: "waiting",
-      enqueued: true,
-      inboxSeq: null,
-      failedChecks: [],
-      summary: "PR #42 waiting",
-    }));
+    text(req).then((body) => {
+      bodies.push(parseJson(body, z.unknown()));
+      const okPath = req.method === "POST" && req.url === `/api/work-groups/${GROUP}/merge`;
+      res.writeHead(okPath ? 200 : 404, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        groupId: GROUP,
+        prNumber: 42,
+        prUrl: "https://github.com/acme/widgets/pull/42",
+        repoSlug: "acme/widgets",
+        headCommit: "1f0e2d3c4b5a69788796a5b4c3d2e1f00a1b2c3d",
+        method: "merge_queue",
+        status: "waiting",
+        enqueued: true,
+        inboxSeq: null,
+        failedChecks: [],
+        summary: "PR #42 waiting",
+      }));
+    }, (err: unknown) => { res.destroy(err instanceof Error ? err : new Error(String(err))); });
   });
   await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", () => { resolve(); }); });
   cleanups.push(() => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }));
   const addr = server.address();
   if (addr === null || typeof addr === "string") throw new Error("unexpected address");
-  return `http://127.0.0.1:${String(addr.port)}/api`;
+  return { apiUrl: `http://127.0.0.1:${String(addr.port)}/api`, bodies };
 }
 
 function runThin(apiUrl: string, args: readonly string[]): Promise<{ readonly code: number; readonly stdout: string }> {
@@ -45,7 +55,7 @@ function runThin(apiUrl: string, args: readonly string[]): Promise<{ readonly co
   writeFileSync(script, buildThinOrcaCliScript(), { mode: 0o700 });
   const tokenFile = join(dir, "token.json");
   writeFileSync(tokenFile, JSON.stringify({ token: "tok", backendUrl: apiUrl }), { mode: 0o600 });
-  const env = { PATH: "/usr/bin:/bin", HOME: dir, ORCA_TOKEN_FILE: tokenFile, ORCA_API_URL: apiUrl, ORCA_WORK_GROUP_ID: GROUP };
+  const env = { PATH: "/usr/bin:/bin", HOME: dir, ORCA_TOKEN_FILE: tokenFile, ORCA_API_URL: apiUrl, ORCA_WORK_GROUP_ID: OTHER_GROUP };
   return new Promise((done) => {
     execFile(process.execPath, [script, ...args], { env, timeout: 4_000 }, (err, stdout) => {
       done({ code: err === null ? 0 : typeof err.code === "number" ? err.code : 1, stdout });
@@ -53,13 +63,14 @@ function runThin(apiUrl: string, args: readonly string[]): Promise<{ readonly co
   });
 }
 
-it("thin-cli exits non-zero when waiting is returned without --no-wait, and exits 0 with --no-wait", async () => {
-  const apiUrl = await startWaitingStub();
+it("thin-cli exits non-zero when waiting is returned without --no-wait, and exits 0 with --no-wait (sent as wait: false)", async () => {
+  const { apiUrl, bodies } = await startWaitingStub();
   const interrupted = await runThin(apiUrl, ["work-group", "merge", "--group-id", GROUP, "--pr", "42"]);
   expect(interrupted.code).not.toBe(0);
   expect(interrupted.stdout).toContain('"waiting"');
 
-  const asyncMode = await runThin(apiUrl, ["work-group", "merge", "--group-id", GROUP, "--pr", "42", "--no-wait"]);
+  const asyncMode = await runThin(apiUrl, ["work-group", "merge", "--group", GROUP, "--pr", "42", "--no-wait"]);
   expect(asyncMode.code).toBe(0);
   expect(asyncMode.stdout).toContain('"waiting"');
+  expect(bodies).toEqual([{ pr: 42 }, { pr: 42, wait: false }]);
 });
