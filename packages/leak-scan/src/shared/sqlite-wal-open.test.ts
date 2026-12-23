@@ -89,16 +89,17 @@ it("configures auto_vacuum=INCREMENTAL on a brand-new empty DB and keeps pre-ini
 
 it("reclaims at most maxPages per incremental vacuum run", () => {
   const dir = makeTempDir("wal-open-budget-");
-  const db = createPopulatedBlobDb(join(dir, "inc.sqlite"), 40, false);
+  const dbPath = join(dir, "inc.sqlite");
+  const db = createPopulatedBlobDb(dbPath, 40, false);
   try {
     const freelistBefore = readPragmaInt(db, "freelist_count");
     expect(freelistBefore).toBeGreaterThan(20);
-    runIncrementalVacuumIfNeeded(db, 5);
+    runIncrementalVacuumIfNeeded(db, dbPath, 5);
     const freelistAfterStep = readPragmaInt(db, "freelist_count");
     expect(freelistAfterStep).toBeLessThan(freelistBefore);
     expect(freelistAfterStep).toBeGreaterThan(0);
     expect(freelistBefore - freelistAfterStep).toBeLessThanOrEqual(5);
-    runIncrementalVacuumIfNeeded(db, 100);
+    runIncrementalVacuumIfNeeded(db, dbPath, 100);
     expect(readPragmaInt(db, "freelist_count")).toBe(0);
   } finally {
     db.close();
@@ -107,11 +108,12 @@ it("reclaims at most maxPages per incremental vacuum run", () => {
 
 it("leaves legacy auto_vacuum=NONE databases untouched on incremental vacuum", () => {
   const dir = makeTempDir("wal-open-legacy-");
-  const legacy = createPopulatedBlobDb(join(dir, "legacy.sqlite"), 10, true);
+  const dbPath = join(dir, "legacy.sqlite");
+  const legacy = createPopulatedBlobDb(dbPath, 10, true);
   try {
     const freelistBefore = readPragmaInt(legacy, "freelist_count");
     expect(freelistBefore).toBeGreaterThan(0);
-    runIncrementalVacuumIfNeeded(legacy, 100);
+    runIncrementalVacuumIfNeeded(legacy, dbPath, 100);
     expect(readPragmaInt(legacy, "freelist_count")).toBe(freelistBefore);
     expect(readPragmaInt(legacy, "auto_vacuum")).toBe(0);
   } finally {

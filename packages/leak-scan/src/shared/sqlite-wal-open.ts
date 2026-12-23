@@ -3,7 +3,7 @@ import { buildBloomFromPostings, computeBloomSha256, computeTargetBloomBytes } f
 import {
   DEFAULT_CACHE_BUSY_TIMEOUT_MS, OwnerQuoteCacheError, acquireWriteLockWithHolder,
   cleanupStaleHolderFiles, ensureDbFileCreatedPrivate, extractSafeCacheErrorCode,
-  isCorruptSqliteError, removeDbFiles, tightenDbFilePermissions, toCacheIoError, withResetFileLock,
+  isCorruptSqliteError, removeDbFiles, runSelfLockingWrite, tightenDbFilePermissions, toCacheIoError, withResetFileLock,
 } from "./sqlite-cache-error.ts";
 
 const DEFAULT_JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
@@ -30,8 +30,24 @@ function readIntPragma(db: DatabaseSync, pragma: string): number {
   return typeof value === "number" || typeof value === "bigint" ? Number(value) : -1;
 }
 
+function vacuumUnderWriteLock(db: DatabaseSync, dbPath: string, pages: number): void {
+  const release = acquireWriteLockWithHolder(dbPath, "update", () => {
+    db.exec("BEGIN IMMEDIATE;");
+  });
+  try {
+    db.exec(`PRAGMA incremental_vacuum(${String(pages)});`);
+    db.exec("COMMIT;");
+  } catch (err: unknown) {
+    rollbackQuietly(db);
+    throw err;
+  } finally {
+    release();
+  }
+}
+
 export function runIncrementalVacuumIfNeeded(
   db: DatabaseSync,
+  dbPath: string,
   maxPages = DEFAULT_INCREMENTAL_VACUUM_PAGES,
 ): void {
   const pages = Math.trunc(maxPages);
@@ -39,9 +55,9 @@ export function runIncrementalVacuumIfNeeded(
   try {
     if (readIntPragma(db, "auto_vacuum") !== AUTO_VACUUM_INCREMENTAL) return;
     if (readIntPragma(db, "freelist_count") <= 0) return;
-    db.exec(`PRAGMA incremental_vacuum(${String(pages)});`);
+    vacuumUnderWriteLock(db, dbPath, pages);
   } catch (err: unknown) {
-    const safeCode = extractSafeCacheErrorCode(err);
+    const safeCode = err instanceof OwnerQuoteCacheError ? err.fsCode : extractSafeCacheErrorCode(err);
     if (safeCode === "SQLITE_BUSY" || safeCode === "SQLITE_LOCKED") return;
     throw err;
   }
@@ -56,13 +72,11 @@ function configureWalConnection(db: DatabaseSync, dbPath: string, busyTimeoutMs:
   db.exec("PRAGMA wal_autocheckpoint = 4000;");
   db.exec(`PRAGMA journal_size_limit = ${String(DEFAULT_JOURNAL_SIZE_LIMIT_BYTES)};`);
   if (readJournalMode(db) !== "wal") {
-    let switchedMode = "";
-    const release = acquireWriteLockWithHolder(dbPath, "init", () => {
+    const switchedMode = runSelfLockingWrite(dbPath, "init", () => {
       if (readIntPragma(db, "page_count") === 0) db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
       const updated = db.prepare("PRAGMA journal_mode = WAL").get()?.["journal_mode"];
-      switchedMode = typeof updated === "string" ? updated.toLowerCase() : "";
+      return typeof updated === "string" ? updated.toLowerCase() : "";
     });
-    release();
     if (switchedMode !== "wal") throw new OwnerQuoteCacheError("cache_io_error");
   }
   tightenDbFilePermissions(dbPath);
@@ -105,6 +119,7 @@ function runWriteValidationOnOpenDb<T>(
     if (state === null) return { kind: "corrupt" };
     db.exec("COMMIT;");
     inTx = false;
+    release();
     tightenDbFilePermissions(dbPath);
     return { kind: "ok", db, state };
   } finally {
@@ -248,6 +263,7 @@ function tryCommitBloomCandidate<TMeta extends BloomMetaLike, TSnapshot>(
     }
     opts.db.exec("COMMIT;");
     inTx = false;
+    release();
     tightenDbFilePermissions(opts.dbPath);
     return { kind: "done", state: { ...opts.toSnapshot(live, candidate.rebuilt), writeGen: nextGen } };
   } finally {

@@ -133,32 +133,61 @@ export function toCacheIoError(
   return new OwnerQuoteCacheError("cache_io_error", safeCode, holder);
 }
 
+function registerWaiterOrThrow(
+  dbPath: string,
+  operation: OwnerQuoteLockOperation,
+): LockRegistration {
+  try {
+    return registerLockWaiter(dbPath, operation);
+  } catch (err: unknown) {
+    throw toCacheIoError(err, dbPath);
+  }
+}
+
 /**
  * Registers as waiting before `acquire` and as holding right after it, so a process stopped
  * between taking the SQLite lock and recording that fact can still be named by others.
+ *
+ * `acquire` must return with the write lock still held. Call the returned release (idempotent)
+ * right after COMMIT or ROLLBACK, before any other work: a record that outlives the lock makes
+ * others blame this process for a lock somebody else holds.
  */
 export function acquireWriteLockWithHolder(
   dbPath: string,
   operation: OwnerQuoteLockOperation,
   acquire: () => void,
 ): () => void {
-  let registration: LockRegistration;
-  try {
-    registration = registerLockWaiter(dbPath, operation);
-  } catch (err: unknown) {
-    throw toCacheIoError(err, dbPath);
-  }
-  const { holderPath } = registration;
+  const registration = registerWaiterOrThrow(dbPath, operation);
+  const release = (): void => {
+    removeFileQuietly(registration.holderPath);
+  };
   try {
     acquire();
     markLockHeld(registration);
   } catch (err: unknown) {
-    removeFileQuietly(holderPath);
+    release();
     throw toCacheIoError(err, dbPath);
   }
-  return () => {
+  return release;
+}
+
+/**
+ * For a statement that takes and drops the write lock by itself and cannot run in a transaction.
+ * The caller never knows when it holds the lock, so it stays registered as waiting throughout.
+ */
+export function runSelfLockingWrite<T>(
+  dbPath: string,
+  operation: OwnerQuoteLockOperation,
+  write: () => T,
+): T {
+  const { holderPath } = registerWaiterOrThrow(dbPath, operation);
+  try {
+    return write();
+  } catch (err: unknown) {
+    throw toCacheIoError(err, dbPath);
+  } finally {
     removeFileQuietly(holderPath);
-  };
+  }
 }
 
 export function ensureCacheDirWritable(cacheDir: string): void {

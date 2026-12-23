@@ -241,7 +241,6 @@ function writePublicMainTreeInOpenTx(params: PersistPublicMainTreeParams): {
     bloomDirty: inserted.bloomDirty,
   });
   params.db.exec("COMMIT;");
-  tightenDbFilePermissions(params.dbPath);
   return {
     committed: true,
     result: {
@@ -262,6 +261,10 @@ export function persistPublicMainTreeInTx(
   try {
     const out = writePublicMainTreeInOpenTx(params);
     committed = out.committed;
+    if (committed) {
+      releaseHolder();
+      tightenDbFilePermissions(params.dbPath);
+    }
     return out.result;
   } catch (err: unknown) {
     throw toCacheIoError(err, params.dbPath, PUBLIC_MAIN_RESET_LOCK);

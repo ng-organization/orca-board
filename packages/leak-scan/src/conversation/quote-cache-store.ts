@@ -94,12 +94,11 @@ export class QuoteCacheStore {
       this.rollback();
       throw toCacheIoError(err, this.dbPath);
     }
+    this.clearWriteHolder();
     try {
-      if (shouldVacuum) runIncrementalVacuumIfNeeded(this.db);
+      if (shouldVacuum) runIncrementalVacuumIfNeeded(this.db, this.dbPath);
     } catch (err: unknown) {
       throw toCacheIoError(err, this.dbPath);
-    } finally {
-      this.clearWriteHolder();
     }
     tightenDbFilePermissions(this.dbPath);
   }
