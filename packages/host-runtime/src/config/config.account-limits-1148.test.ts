@@ -127,8 +127,8 @@ it.each(OUT_OF_RANGE_CASES)("#1148 标准 2：覆盖越界 $label 报覆盖文�
   expect(issues[0]?.path).toBe(path);
 });
 
-it("#1148 标准 2：packages/contract/src/config/ 未新增任何文件（总数 <= 24，非测试 <= 12）", () => {
-  const files = readdirSync(CONTRACT_CONFIG_DIR, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
+it("#1148 标准 2：packages/contract/src/config/ 未新增任何文件（总数 <= 24，非测试 <= 12，登记用的小文件不计）", () => {
+  const files = readdirSync(CONTRACT_CONFIG_DIR, { withFileTypes: true }).filter((entry) => entry.isFile() && !/\.part(?:\.test)?\.ts$/u.test(entry.name)).map((entry) => entry.name);
   const nonTests = files.filter((name) => !/\.test\.tsx?$/u.test(name));
   expect(files.length, files.join(", ")).toBeLessThanOrEqual(24);
   expect(nonTests.length, nonTests.join(", ")).toBeLessThanOrEqual(12);

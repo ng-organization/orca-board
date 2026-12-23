@@ -13,6 +13,11 @@ const found = import.meta.glob<unknown>(
   { eager: true },
 );
 
+/** Vite writes files next to this one as `./x.part.ts` and all others as `../<feature>/x.part.ts`. */
+function toPartFile(globPath: string): string {
+  return globPath.replace(/^\.\//u, "api-definition/").replace(/^\.\.\//u, "");
+}
+
 export const contractPartModules: readonly ContractPartModule[] = Object.entries(found)
-  .map(([path, module]) => ({ file: path.replace(/^\.\.\//u, ""), module }))
+  .map(([path, module]) => ({ file: toPartFile(path), module }))
   .sort((a, b) => (a.file < b.file ? -1 : 1));
