@@ -9,6 +9,7 @@ import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createAccountSelectionRuntime, type AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { buildProtectedLiaisonAliases, selectAccountForRole, type SelectAccountForRoleResult } from "./work-group-account-select.ts";
+import { ASK_LANES_WAIT_MS, waitForAskLanes } from "./work-group-ask-lane.ts";
 import { describeAsk, isAwaitingAnswer, tagEntryToAnswer, type AskState } from "./work-group-asks.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
@@ -19,7 +20,7 @@ const TAKEOVER_HEADING = "# Lead Takeover Context";
 const ASK_STATE_TEXT: Readonly<Record<Exclude<AskState, "superseded">, string>> = {
   answered: "answered", waiting: "no answer yet", unrecorded: "no answer was recorded",
 };
-const OUTDATED_INBOX_NOTE = "The latest inbox could not be read: answers given while the lead was being replaced may be missing below. Check an entry marked \"no answer yet\" before asking again.";
+const OUTDATED_INBOX_NOTE = "The latest inbox could not be read, or an answer was still being delivered: answers given while the lead was being replaced may be missing below. Check an entry marked \"no answer yet\" before asking again.";
 const MS_PER_MINUTE = 60_000;
 const INBOX_TAIL_LIMIT = 30;
 const PRESERVED_LEAD_LABEL_KEYS: readonly string[] = ["group", "orca.role", "orca.name", "orca.ticket", "orca.model"];
@@ -58,7 +59,7 @@ interface BuildLeadTakeoverPromptInput {
   readonly newAccountAlias: string;
   readonly reason: string;
   readonly charterText?: string;
-  /** The latest inbox could not be read; the prompt says so. */
+  /** The inbox may lack the latest answers; the prompt says so. */
   readonly inboxOutdated?: boolean;
 }
 
@@ -329,9 +330,11 @@ async function relaunchOnAccount(
     expectedLeadId: input.roster.leadTerminalId, expectedTerminalAddress: input.leadTerminal.address, newLeadAddress: launched.address,
   });
   if (!casOutcome.ok) return failAndRollback(input, launched.address, casOutcome.reason);
-  // Only now: from here on answers go straight to the new lead.
+  // Only now: from here on answers go straight to the new lead. One already on its way to the old lead is recorded after it was sent, so wait for that.
+  const settled = await waitForAskLanes(input.herdrClient, input.roster.groupId);
+  if (!settled) input.accountRuntime?.logger.warn("lead_takeover_answers_still_sending", { groupId: input.roster.groupId, waitedMs: ASK_LANES_WAIT_MS });
   const latestInbox = await readLatestInbox(input);
-  const takeoverPrompt = buildLeadTakeoverPrompt({ ...promptInput, inbox: latestInbox ?? input.inbox, inboxOutdated: latestInbox === null });
+  const takeoverPrompt = buildLeadTakeoverPrompt({ ...promptInput, inbox: latestInbox ?? input.inbox, inboxOutdated: latestInbox === null || !settled });
   try {
     await input.herdrDispatch.sendToTerminal({ terminal: launched.address, text: takeoverPrompt });
   } catch (err: unknown) {

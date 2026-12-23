@@ -31,7 +31,7 @@ import {
 } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
 
-const SEND_CALL_TIMEOUT_MS = 70_000;
+export const SEND_CALL_TIMEOUT_MS = 70_000;
 const RUN_CALL_TIMEOUT_MS = 30_000;
 const CONTROL_CALL_TIMEOUT_MS = 30_000;
 const KEYS_CALL_TIMEOUT_MS = 15_000;
