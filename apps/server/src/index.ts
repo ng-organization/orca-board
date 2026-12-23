@@ -23,7 +23,7 @@ import { createSqliteStore, type StoragePort } from "./adapters/sqlite-store.ts"
 import { API_PREFIX, createHttpApp } from "./api/http-app.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, executeServerTeardown, isServiceModeEnv, listenHttpServer, recordStartupFailure, type ServerTeardownSteps } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
-import { buildSpawnUrlConfig, createCoreBoardAndWorkGroups, createDefaultLoggerAndLock, createGithubCiRuntime, createServerRecentErrorsService, createServerTailscaleHostResolver, loadServerOrchestrationConfig, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveInstalledReleaseMetadata, resolveProjectResolver, type GithubCliAdapterFactory, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
+import { buildSpawnUrlConfig, createCoreBoardAndWorkGroups, createDefaultLoggerAndLock, createGithubCiRuntime, createServerRecentErrorsService, createServerTailscaleHostResolver, createServicePartsRunner, defineServicePart, loadServerOrchestrationConfig, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveInstalledReleaseMetadata, resolveProjectResolver, type GithubCliAdapterFactory, type ServicePartDeps, type ServicePartRegistry, type ServicePartsRunner, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
 import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
 import { createAgentFilesService, type AgentFilesService } from "./service/agent-files-service.ts";
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
@@ -44,9 +44,9 @@ import type { WorkGroupService } from "./service/work-group-service.ts";
 
 export { LOAD_PROBE_CACHE_TTL_MS, LOAD_PROBE_TIMEOUT_SECONDS, MachineLoadService, REMOTE_LOAD_PROBE_SCRIPT, parseLinuxLoadProbeOutput, parseMacOsLoadProbeOutput, type LocalLoadProbeDeps, type LocalMemoryProbeResult, type MachineLoadProbeMetrics, type MachineLoadProbeOptions, type MachineLoadProbeTarget, type MachineLoadServiceDeps } from "./service/machine-load-service.ts";
 export {
-  API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, loadServerConfig, resolveAccountNumberByShortName, resolveAccountShortNameByNumber,
+  API_PREFIX, ConfigValidationError, ServerAlreadyRunningError, defineServicePart, loadServerConfig, resolveAccountNumberByShortName, resolveAccountShortNameByNumber,
   type AccountsConfigMap, type AgentActionService, type AgentFilesService, type AgentLaunchService, type AgentSlashCommandsService, type AuthService, type BoardEventBus, type BoardService, type ConversationService, type FileSliceReaderPort, type HerdrClientPort, type HerdrDispatchPort, type IssuesService,
-  type LoadConfigOptions, type OwnerSendService, type ProjectResolverPort, type QuestionService, type QuotaSectionConfig, type QuotaService, type ServerConfig, type ServerLogger, type SessionLocatorPort, type StoragePort, type WorkGroupService,
+  type LoadConfigOptions, type OwnerSendService, type ProjectResolverPort, type QuestionService, type QuotaSectionConfig, type QuotaService, type ServerConfig, type ServerLogger, type ServicePartDeps, type ServicePartRegistry, type SessionLocatorPort, type StoragePort, type WorkGroupService,
 };
 
 export interface StartServerOptions {
@@ -58,7 +58,7 @@ export interface StartServerOptions {
   readonly githubMergeAdapter?: GithubMergeAdapter; readonly mergePollIntervalMs?: number;
   readonly claudeHomeDir?: string; readonly claudeBin?: string; readonly agyBin?: string;
   readonly logger?: ServerLogger; readonly boardDistDir?: string; readonly now?: () => Date;
-  readonly allowInsecureRemoteSpawnUrl?: boolean; readonly alerts?: StartServerAlertsOptions;
+  readonly allowInsecureRemoteSpawnUrl?: boolean; readonly alerts?: StartServerAlertsOptions; readonly servicePartsDir?: string;
 }
 
 export interface RunningServer {
@@ -69,7 +69,7 @@ export interface RunningServer {
   readonly agentSlashCommandsService: AgentSlashCommandsService; readonly agentFilesService: AgentFilesService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService; readonly workGroupService: WorkGroupService;
   readonly agentLaunchService: AgentLaunchService; readonly issuesService: IssuesService; readonly quotaService: QuotaService;
-  readonly store: StoragePort; readonly logger: ServerLogger;
+  readonly store: StoragePort; readonly logger: ServerLogger; readonly serviceParts: ServicePartsRunner["services"];
   isShuttingDown(): boolean; stop(): Promise<void>;
 }
 
@@ -80,7 +80,7 @@ interface AssembledRuntime {
   readonly conversationService: ConversationService; readonly agentActionService: AgentActionService;
   readonly agentSlashCommandsService: AgentSlashCommandsService; readonly agentFilesService: AgentFilesService;
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService; readonly workGroupService: WorkGroupService;
-  readonly agentLaunchService: AgentLaunchService; readonly alertsService: AlertsService;
+  readonly agentLaunchService: AgentLaunchService; readonly alertsService: AlertsService; readonly serviceParts: ServicePartsRunner;
   readonly recentErrorsService: ReturnType<typeof createServerRecentErrorsService>; readonly boundPortRef: { port: number };
 }
 
@@ -192,7 +192,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
   });
   const recentErrorsService = createServerRecentErrorsService(config, logger, options);
-  return { herdrScope, tailscaleHostResolver, githubCliAdapter, projectResolver, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, ...agentServices, workGroupService, recentErrorsService, boundPortRef };
+  return { herdrScope, tailscaleHostResolver, githubCliAdapter, projectResolver, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, ...agentServices, workGroupService, recentErrorsService, boundPortRef, serviceParts: createServicePartsRunner({ config, loadOrchestration: (localCoreId) => loadServerOrchestrationConfig(config, options, localCoreId, logger), store, logger, herdrClient, herdrDispatch, eventBus, authService, boardService, workGroupService, ciService, issuesService, quotaService, recentErrorsService, ...agentServices }, options) };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
@@ -203,7 +203,7 @@ async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
 }
 
 function buildRuntimeTeardown(runtime: AssembledRuntime): NonNullable<ServerTeardownSteps["runtime"]> {
-  return { stopServices: () => stopRuntimeServices(runtime), flushDeviceUsage: () => { runtime.authService.flushDeviceUsage(); }, closeStore: () => { runtime.store.close(); } };
+  return { stopServices: () => runtime.serviceParts.closeBefore(() => stopRuntimeServices(runtime)), flushDeviceUsage: () => { runtime.authService.flushDeviceUsage(); }, closeStore: () => { runtime.store.close(); } };
 }
 
 function createRunningServerHandle(params: {
@@ -226,7 +226,7 @@ function createRunningServerHandle(params: {
     agentSlashCommandsService: params.runtime.agentSlashCommandsService, agentFilesService: params.runtime.agentFilesService,
     ownerSendService: params.runtime.ownerSendService, questionService: params.runtime.questionService, workGroupService: params.runtime.workGroupService,
     agentLaunchService: params.runtime.agentLaunchService, issuesService: params.runtime.issuesService, quotaService: params.runtime.quotaService,
-    store: params.runtime.store, logger: params.logger,
+    store: params.runtime.store, logger: params.logger, serviceParts: params.runtime.serviceParts.services,
     isShuttingDown(): boolean { return params.shutdownState.shuttingDown; },
     stop(): Promise<void> { stopPromise ??= performStop(); return stopPromise; },
   };
@@ -246,7 +246,7 @@ export async function startServer(options?: StartServerOptions): Promise<Running
   try {
     runtime = assembleRuntime(config, orchestration, logger, options);
     const activeRuntime = runtime;
-    await Promise.all([activeRuntime.boardService.start(), activeRuntime.tailscaleHostResolver.start()]);
+    await activeRuntime.serviceParts.startAround(() => Promise.all([activeRuntime.boardService.start(), activeRuntime.tailscaleHostResolver.start()]));
     const localCoreId = activeRuntime.boardService.getLocalCoreId?.() ?? null;
     if (localCoreId !== null) await loadServerOrchestrationConfig(config, options, localCoreId, logger);
     const readBoardStaticAsset = resolveBoardStaticReader(options);

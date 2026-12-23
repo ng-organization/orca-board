@@ -39,6 +39,7 @@ const DEFAULT_BOARD_DIST_DIR = resolve(import.meta.dirname, "../../board/dist");
 const DEFAULT_GITHUB_CLI_CACHE_TTL_MS = 30_000;
 
 export { resolveGithubCliTimeoutMs, type TailscaleHostResolver };
+export { createServicePartsRunner, defineServicePart, type ServicePartDeps, type ServicePartRegistry, type ServicePartsRunner } from "./service/service-parts.ts";
 
 export type GithubCliAdapterFactory = (options: GithubCliAdapterOptions) => GithubCliAdapter;
 
