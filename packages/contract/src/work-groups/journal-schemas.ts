@@ -305,8 +305,13 @@ export type NoteJournalOutput = z.infer<typeof NoteJournalOutputSchema>;
 
 const KindsFilterSchema = z.array(JournalEntryKindSchema).min(1);
 
+/** Accepts what `ProjectIdSchema` accepts, but as one string instead of a union, so that the generated command reads it as plain text. */
+const ProjectIdFilterSchema = z
+  .string()
+  .refine((value) => ProjectIdSchema.safeParse(value).success, "projectId must look like repo:<hex> or local:m<N>:<hex>");
+
 export const ListJournalByIssueInputSchema = z.strictObject({
-  projectId: ProjectIdSchema,
+  projectId: ProjectIdFilterSchema,
   issue: IssueNumberSchema,
   kinds: KindsFilterSchema.optional(),
   groupId: WorkGroupDocGroupIdSchema.optional(),
@@ -317,13 +322,13 @@ export const ListJournalByTimeInputSchema = z.strictObject({
   from: IsoTimestampSchema,
   to: IsoTimestampSchema,
   kinds: KindsFilterSchema.optional(),
-  projectId: ProjectIdSchema.optional(),
+  projectId: ProjectIdFilterSchema.optional(),
   groupId: WorkGroupDocGroupIdSchema.optional(),
 });
 export type ListJournalByTimeInput = z.infer<typeof ListJournalByTimeInputSchema>;
 
 export const ListOpenJournalInputSchema = z.strictObject({
-  projectId: ProjectIdSchema.optional(),
+  projectId: ProjectIdFilterSchema.optional(),
   groupId: WorkGroupDocGroupIdSchema.optional(),
 });
 export type ListOpenJournalInput = z.infer<typeof ListOpenJournalInputSchema>;
