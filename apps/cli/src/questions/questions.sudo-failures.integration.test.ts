@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { createI18nCliTranslator } from "../shared/messages.ts";
+import { AskpassError, buildAskpassFailure, type AskpassFailureKind } from "./askpass-failure.ts";
 import type { CommandOutcome } from "./askpass-process.integration-helper.ts";
 import {
   createAskpassSandbox, disposeAskpassSandboxes, type AskpassSandbox, type AskpassSandboxOptions,
@@ -26,29 +28,46 @@ function describeFailure(outcome: CommandOutcome | undefined): { exitCode: numbe
   return { exitCode, detail: envelope.error.detail ?? "", reason: envelope.error.params["reason"] };
 }
 
-it("#1218 验收 5、12：拒绝、过期、作废、后台断开时目标命令没跑，退出码非 0，中英文都写明原因", async () => {
-  const cases: Array<{ decision: ClaimDecision; reason: string; zh: RegExp }> = [
-    { decision: { kind: "deny", reason: "rejected" }, reason: "rejected", zh: /拒绝/u },
-    { decision: { kind: "deny", reason: "expired" }, reason: "expired", zh: /60 秒/u },
-    { decision: { kind: "deny", reason: "cancelled" }, reason: "cancelled", zh: CHINESE },
-    { decision: { kind: "drop" }, reason: "backend_unavailable", zh: /断开/u },
-  ];
-  const seen = await Promise.all(cases.flatMap(({ decision, reason, zh }) =>
-    (["zh-CN", "en"] as const).map(async (locale) => {
-      const sandbox = await createSandbox({ locale, decide: () => decision });
-      const run = await sandbox.run("sudo", ["--reason", REASON, "--", ...sandbox.targetCommand()]);
-      const failure = describeFailure(run.outcomes[0]);
-      expect(failure.exitCode).not.toBe(0);
-      expect(run.code).toBe(failure.exitCode);
-      expect(failure.reason).toBe(reason);
-      expect(failure.detail).toMatch(locale === "zh-CN" ? zh : /^[^\p{Script=Han}]+$/u);
-      expect(sandbox.starts("target")).toEqual([]);
-      const answers = sandbox.events().filter((event) => event.event === "askpass");
-      expect(answers.map((answer) => answer.stdoutHex)).toEqual([""]);
-      expect(answers[0]?.code).not.toBe(0);
-      return failure.detail;
-    })));
-  expect(new Set(seen).size).toBe(seen.length);
+interface UnapprovedCase {
+  readonly name: string;
+  readonly decision: ClaimDecision;
+  readonly kind: AskpassFailureKind;
+  readonly reason: string;
+  readonly zh: RegExp;
+}
+
+const UNAPPROVED_CASES: readonly UnapprovedCase[] = [
+  { name: "密码请求被拒绝", decision: { kind: "deny", reason: "rejected" }, kind: "rejected", reason: "rejected", zh: /拒绝/u },
+  { name: "密码请求过期", decision: { kind: "deny", reason: "expired" }, kind: "expired", reason: "expired", zh: /60 秒/u },
+  { name: "密码请求作废", decision: { kind: "deny", reason: "cancelled" }, kind: "cancelled", reason: "cancelled", zh: CHINESE },
+  { name: "后台中途断开", decision: { kind: "drop" }, kind: "connection_lost", reason: "backend_unavailable", zh: /断开/u },
+];
+const UNAPPROVED_RUNS = UNAPPROVED_CASES.flatMap((unapproved) =>
+  (["zh-CN", "en"] as const).map((locale) => ({ ...unapproved, locale })));
+
+/** Which of the eight texts read exactly like this one. Taken from the dictionary, so no case needs another one to run. */
+function findSameTexts(detail: string): string[] {
+  return UNAPPROVED_RUNS
+    .filter(({ kind, locale }) =>
+      describeFailure(buildAskpassFailure(new AskpassError(kind), createI18nCliTranslator(locale))).detail === detail)
+    .map(({ kind, locale }) => `${kind} ${locale}`);
+}
+
+it.each(UNAPPROVED_RUNS)("#1218 验收 5、12：$name，目标命令没跑，退出码非 0，写明原因，不跟别的原因同一句（$locale）", async (
+  { decision, kind, reason, zh, locale },
+) => {
+  const sandbox = await createSandbox({ locale, decide: () => decision });
+  const run = await sandbox.run("sudo", ["--reason", REASON, "--", ...sandbox.targetCommand()]);
+  const failure = describeFailure(run.outcomes[0]);
+  expect(failure.exitCode).not.toBe(0);
+  expect(run.code).toBe(failure.exitCode);
+  expect(failure.reason).toBe(reason);
+  expect(failure.detail).toMatch(locale === "zh-CN" ? zh : /^[^\p{Script=Han}]+$/u);
+  expect(findSameTexts(failure.detail)).toEqual([`${kind} ${locale}`]);
+  expect(sandbox.starts("target")).toEqual([]);
+  const answers = sandbox.events().filter((event) => event.event === "askpass");
+  expect(answers.map((answer) => answer.stdoutHex)).toEqual([""]);
+  expect(answers[0]?.code).not.toBe(0);
 });
 
 it("#1218 验收 6、12：后台没开或连不上时不启动 sudo、不在终端要密码，写明先启动本机看板服务", async () => {
@@ -101,23 +120,22 @@ function isAlive(pid: number): boolean {
   }
 }
 
-it("#1218 验收 2、10：收到 SIGINT、SIGTERM、SIGHUP 时断开后台、转给子进程、删掉目录，不留辅助程序", async () => {
-  const signals = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const;
-  await Promise.all(signals.map(async ([signal, exitCode]) => {
-    const sandbox = await createSandbox({ decide: () => ({ kind: "hold" }) });
-    const running = await sandbox.start("sudo", [["--reason", REASON, "--", ...sandbox.targetCommand()]]);
-    await Promise.race([running.done, vi.waitFor(() => { expect(sandbox.backend.claims).toHaveLength(1); }, 4_000)]);
-    expect(sandbox.backend.openInitiatorCount()).toBe(1);
-    running.kill(signal);
-    const run = await running.done;
+it.each([
+  ["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129],
+] as const)("#1218 验收 2、10：收到 %s 时断开后台、转给子进程、删掉目录，不留辅助程序", async (signal, exitCode) => {
+  const sandbox = await createSandbox({ decide: () => ({ kind: "hold" }) });
+  const running = await sandbox.start("sudo", [["--reason", REASON, "--", ...sandbox.targetCommand()]]);
+  await Promise.race([running.done, vi.waitFor(() => { expect(sandbox.backend.claims).toHaveLength(1); }, 4_000)]);
+  expect(sandbox.backend.openInitiatorCount()).toBe(1);
+  running.kill(signal);
+  const run = await running.done;
 
-    expect({ code: run.code, outcomes: run.outcomes }).toEqual({ code: exitCode, outcomes: [{ ok: true, exitCode }] });
-    expect(sandbox.events().filter((event) => event.event === "signal")).toEqual([{ event: "signal", signal }]);
-    expect(existsSync(dirname(sandbox.starts("sudo")[0]?.askpass?.path ?? "/"))).toBe(false);
-    expect(sandbox.starts("target")).toEqual([]);
-    const helperPid = sandbox.starts("helper")[0]?.pid ?? process.pid;
-    await vi.waitFor(() => {
-      expect({ initiators: sandbox.backend.openInitiatorCount(), helper: isAlive(helperPid) }).toEqual({ initiators: 0, helper: false });
-    });
-  }));
+  expect({ code: run.code, outcomes: run.outcomes }).toEqual({ code: exitCode, outcomes: [{ ok: true, exitCode }] });
+  expect(sandbox.events().filter((event) => event.event === "signal")).toEqual([{ event: "signal", signal }]);
+  expect(existsSync(dirname(sandbox.starts("sudo")[0]?.askpass?.path ?? "/"))).toBe(false);
+  expect(sandbox.starts("target")).toEqual([]);
+  const helperPid = sandbox.starts("helper")[0]?.pid ?? process.pid;
+  await vi.waitFor(() => {
+    expect({ initiators: sandbox.backend.openInitiatorCount(), helper: isAlive(helperPid) }).toEqual({ initiators: 0, helper: false });
+  });
 });

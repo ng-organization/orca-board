@@ -64,11 +64,12 @@ it("#1218 验收 2：辅助脚本和会话文件只有自己能用，令牌不�
   }));
 });
 
-it("#1218 验收 4、11：连跑两条各自登记、各自要密码；没有 HC_TERMINAL_ID 时登记 null 且照常执行；500 字用途可用", async () => {
+it("#1218 验收 4、11：连跑两条各自登记、各自要密码", async () => {
   const sandbox = await createAskpassSandbox({
     password: PASSWORD, decide: () => ({ kind: "approve", password: PASSWORD }),
   });
-  const args = ["--reason", "修".repeat(500), "--", ...sandbox.targetCommand()];
+  // Two whole runs in one test: a shell as the target keeps it to one Node start less per run.
+  const args = ["--reason", REASON, "--", "/bin/sh", "-c", "exit 7"];
   const run = await (await sandbox.start("sudo", [args, args])).done;
 
   expect(run.outcomes).toEqual([{ ok: true, exitCode: 7 }, { ok: true, exitCode: 7 }]);
@@ -77,24 +78,37 @@ it("#1218 验收 4、11：连跑两条各自登记、各自要密码；没有 HC
   expect(sandbox.backend.claims.map((claim) => claim.sessionToken)).toEqual(sandbox.backend.tokens);
 });
 
-it("#1218 验收 4：密码输错时 sudo 再问，同一次命令再登记一次；三次都错时原样带回 sudo 的退出码", async () => {
-  const wrong = { kind: "approve", password: "输错的 密码" } as const;
-  const [retried, exhausted] = await Promise.all([2, 4].map(async (correctFrom) => {
-    const sandbox = await createAskpassSandbox({
-      password: PASSWORD,
-      decide: (claimNumber) => (claimNumber < correctFrom ? wrong : { kind: "approve", password: PASSWORD }),
-    });
-    const run = await sandbox.run("sudo", ["--reason", REASON, "--", ...sandbox.targetCommand()]);
-    const token = sandbox.backend.tokens[0];
-    return {
-      outcomes: run.outcomes,
-      opens: sandbox.backend.opens.length,
-      claims: sandbox.backend.claims.filter((claim) => claim.sessionToken === token).length,
-      targets: sandbox.starts("target").length,
-    };
-  }));
-  expect(retried).toEqual({ outcomes: [{ ok: true, exitCode: 7 }], opens: 1, claims: 2, targets: 1 });
-  expect(exhausted).toEqual({ outcomes: [{ ok: true, exitCode: 1 }], opens: 1, claims: 3, targets: 0 });
+it.each([
+  { name: "没有 HC_TERMINAL_ID 时登记 null 且照常执行", reason: REASON },
+  { name: "500 字用途可用", reason: "修".repeat(500) },
+])("#1218 验收 4、11：$name", async ({ reason }) => {
+  const sandbox = await createAskpassSandbox({
+    password: PASSWORD, decide: () => ({ kind: "approve", password: PASSWORD }),
+  });
+  const run = await sandbox.run("sudo", ["--reason", reason, "--", ...sandbox.targetCommand()]);
+
+  expect(run.outcomes).toEqual([{ ok: true, exitCode: 7 }]);
+  expect(sandbox.backend.opens.map((open) => ({ reason: open.reason, terminalId: open.terminalId })))
+    .toEqual([{ reason, terminalId: null }]);
+  expect(sandbox.backend.claims.map((claim) => claim.sessionToken)).toEqual(sandbox.backend.tokens);
+});
+
+it.each([
+  { name: "输错一次时 sudo 再问，同一次命令再登记一次", correctFrom: 2, exitCode: 7, claims: 2, targets: 1 },
+  { name: "三次都错时原样带回 sudo 的退出码", correctFrom: 4, exitCode: 1, claims: 3, targets: 0 },
+])("#1218 验收 4：密码$name", async ({ correctFrom, exitCode, claims, targets }) => {
+  const sandbox = await createAskpassSandbox({
+    password: PASSWORD,
+    decide: (claimNumber) => ({ kind: "approve", password: claimNumber < correctFrom ? "输错的 密码" : PASSWORD }),
+  });
+  const run = await sandbox.run("sudo", ["--reason", REASON, "--", ...sandbox.targetCommand()]);
+  const token = sandbox.backend.tokens[0];
+  expect({
+    outcomes: run.outcomes,
+    opens: sandbox.backend.opens.length,
+    claims: sandbox.backend.claims.filter((claim) => claim.sessionToken === token).length,
+    targets: sandbox.starts("target").length,
+  }).toEqual({ outcomes: [{ ok: true, exitCode }], opens: 1, claims, targets });
 });
 
 it("#1218 验收 7：套接字或目录别人能读写、或不属于当前用户时拒绝连接，也不启动 sudo", async () => {
