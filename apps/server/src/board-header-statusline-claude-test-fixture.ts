@@ -23,7 +23,7 @@ const skipSessionFile = process.argv[3] === "--skip-session-file";
 const writeSession = (sessionId) => {
   if (skipSessionFile) return;
   mkdirSync(join(configDir, "sessions"), { recursive: true });
-  const file = join(configDir, "sessions", process.pid + ".json"); // 后台只按 <pid>.json 读，临时文件不会被读到
+  const file = join(configDir, "sessions", process.pid + ".json"); // The backend reads only <pid>.json by exact name, so it never picks up the temp file.
   writeFileSync(file + ".tmp", JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now() }));
   renameSync(file + ".tmp", file);
 };
