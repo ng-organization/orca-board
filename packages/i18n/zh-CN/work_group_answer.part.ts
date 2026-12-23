@@ -1,6 +1,6 @@
 /** 回答「等你定」的问题（orca work-group answer）的中文文案。 */
 export const part = {
-  "work_group_answer.command_summary": "回答「等你定」的问题：送达提问的 AI，并标为已回答",
+  "work_group_answer.command_summary": "回答「等你定」的问题：送达问这件事的 AI，并标为已回答",
   "work_group_answer.answered": "已回答 {entryId}，已送达 {terminal}",
   "work_group_answer.recorded": "{entryId} 已标为已回答，没有另外发送",
   "work_group_answer.already_answered": "{entryId} 已在 {at} 回答过，这次没有发送。上次的回答：{text}\n要更改，直接给这个 AI 发消息。",
