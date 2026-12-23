@@ -1,3 +1,4 @@
+import { hasEmbeddedAgyEffortTier } from "@orca-board/charters";
 import {
   LOCAL_MACHINE_CODE,
   SlotScopeSchema,
@@ -8,6 +9,7 @@ import {
   type AiProgramEntry,
   type Identity,
   type ProjectOverridesTable,
+  type ReasoningEffort,
   type RoleEntry,
   type SpawnWorkGroupInput,
   type SpawnWorkGroupWorktreeInput,
@@ -115,12 +117,32 @@ export function resolveSpawnDisplayName(
   return input.name ?? `${role.id}-${String(ticket)}`;
 }
 
+/**
+ * agy drops both the model and the effort for its own default model when `--effort`
+ * disagrees with the tier in the model name (#1314), so there the name decides alone.
+ */
+function isEffortSetByModelName(
+  role: Pick<RoleEntry, "model">,
+  program: Pick<AiProgramEntry, "adapter">,
+): boolean {
+  return program.adapter === "builtin:agy" && hasEmbeddedAgyEffortTier(role.model);
+}
+
+/** The effort a role's terminal really runs with, as written to the `orca.effort` label. */
+export function resolveRoleEffort(
+  role: Pick<RoleEntry, "effort" | "model">,
+  program: Pick<AiProgramEntry, "adapter">,
+): ReasoningEffort | null {
+  const modelEffort = parseModelMetadata(role.model).effort;
+  return isEffortSetByModelName(role, program) ? modelEffort : (role.effort ?? modelEffort);
+}
+
 export function appendExplicitEffortArg(
   command: readonly string[],
-  role: Pick<RoleEntry, "effort">,
+  role: Pick<RoleEntry, "effort" | "model">,
   program: Pick<AiProgramEntry, "adapter">,
 ): readonly string[] {
-  if (role.effort === undefined) {
+  if (role.effort === undefined || isEffortSetByModelName(role, program)) {
     return command;
   }
   if (program.adapter !== "builtin:claude_code" && program.adapter !== "builtin:agy") {
@@ -142,7 +164,7 @@ export function buildSpawnTerminalLabels(
   preChecks: SpawnPreCheckOutcome,
 ): Record<string, string> {
   const { role, program } = validated;
-  const resolvedEffort = role.effort ?? parseModelMetadata(role.model).effort;
+  const resolvedEffort = resolveRoleEffort(role, program);
   const primaryAccountAlias = normalizeRoleAccountAliases(role.accountAlias)[0];
   return {
     group: input.groupId,
