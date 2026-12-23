@@ -9,6 +9,7 @@ import {
   type ListRecentErrorsOutput,
   type RecentErrorEntry,
   type RecentErrorId,
+  type RecentErrorReason,
 } from "@orca-board/contract";
 import {
   createDefaultSanitizerContext,
@@ -21,6 +22,7 @@ import { scrubHomePaths, truncateUtf16Safe } from "../adapters/path-scrubber.ts"
 const DEFAULT_MAX_RECENT_ERRORS = 100;
 const FALLBACK_STEP = "server.unexpected";
 const FALLBACK_SUMMARY = "Unexpected error";
+const REASON_NAME_MAX_LENGTH = 40;
 const LINE_BREAK_CONTROL_PATTERN = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
 const STACK_LINE_PATTERN = /^\s*(?:at\s+|Caused by:\s*)/iu;
 
@@ -35,6 +37,7 @@ interface RecordUnexpectedErrorInput {
   readonly retryable?: boolean;
   readonly event?: string;
   readonly logger?: UnexpectedErrorLogger;
+  readonly reason?: RecentErrorReason;
 }
 
 export interface RecentErrorsServiceOptions {
@@ -115,6 +118,16 @@ function sanitizeSummary(
   return clipped.length > 0 ? clipped : FALLBACK_SUMMARY;
 }
 
+/** 名字是终端标签里来的，什么都可能写，跟 `summary` 一样脱敏；脱敏完再截短，免得敏感内容被截成认不出的半截。 */
+function sanitizeReason(
+  reason: RecentErrorReason,
+  context: SanitizerContext,
+  logger: UnexpectedErrorLogger | undefined,
+): RecentErrorReason {
+  const clean = (name: string): string => truncateUtf16Safe(sanitizeSummary(name, context, logger), REASON_NAME_MAX_LENGTH).trim();
+  return { ...reason, names: reason.names.map(clean) };
+}
+
 function allocateUniqueErrorId(
   generate: () => RecentErrorId,
   activeIds: ReadonlySet<string>,
@@ -158,8 +171,10 @@ class RecentErrorsServiceImpl implements RecentErrorsService {
     const step = sanitizeStep(input.step);
     const summary = sanitizeSummary(input.error, this.sanitizerContext, activeLogger);
     const fingerprint = `${step}\0${summary}`;
+    const reason = input.reason === undefined ? undefined : sanitizeReason(input.reason, this.sanitizerContext, activeLogger);
     const nowIso = this.now().toISOString();
     const existing = this.entries.get(fingerprint);
+    const kept = reason ?? existing?.reason;
 
     let entry: RecentErrorEntry;
     if (existing !== undefined) {
@@ -172,6 +187,7 @@ class RecentErrorsServiceImpl implements RecentErrorsService {
         count: existing.count + 1,
         firstSeenAt: existing.firstSeenAt,
         lastSeenAt: nowIso,
+        ...(kept === undefined ? {} : { reason: kept }),
       };
     } else {
       const errorId = allocateUniqueErrorId(this.generateErrorId, this.activeIds);
@@ -184,6 +200,7 @@ class RecentErrorsServiceImpl implements RecentErrorsService {
         count: 1,
         firstSeenAt: nowIso,
         lastSeenAt: nowIso,
+        ...(kept === undefined ? {} : { reason: kept }),
       };
     }
 

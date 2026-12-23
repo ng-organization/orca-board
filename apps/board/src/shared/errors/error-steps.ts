@@ -39,6 +39,7 @@ const STEP_I18N_KEY_ENTRIES = [
   ["alerts.sendTestPush", "errors.step.alerts_update"],
   ["alerts.rotateVapid", "errors.step.alerts_update"],
   ["alerts.reportPresence", "errors.step.alerts_update"],
+  ["workGroups.refreshRoleCli", "errors.step.work_groups_refresh_cli"],
 ] as const;
 
 type StepI18nKey = (typeof STEP_I18N_KEY_ENTRIES)[number][1] | "errors.step.fallback";
