@@ -6,6 +6,7 @@ import {
   type DevicePushStatus,
   type MachineCode,
   type PushSubscriptionKeys,
+  type QuestionId,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -18,9 +19,9 @@ import {
   type PushReceiptStore,
 } from "../adapters/web-push-sender.ts";
 import type { AlertTriggeredDraft, PrivateTextField } from "./alert-payload-builder.ts";
+import type { AlertQuestionLookup } from "./alert-question-lookup.ts";
 import type { AlertRuleEngine } from "./alert-rule-engine.ts";
 import type { AgentLifecycleEvent, BoardService } from "./board-service.ts";
-import type { QuestionService } from "./question-service.ts";
 
 export const STALE_REMINDER_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 export const OWNER_HOST_PRESENCE_DEVICE_ID: DeviceId = DeviceIdSchema.parse("dev:owner-host");
@@ -115,10 +116,8 @@ export function buildFilterPrivateText(
 
 export function enrichDraftWithQuestionIds(
   draft: AlertTriggeredDraft,
-  questionService: QuestionService | undefined,
+  findQuestionId: (agentId: AgentId) => QuestionId | null,
 ): AlertTriggeredDraft {
-  const findQuestionId = questionService?.findPendingQuestionIdForAgent?.bind(questionService);
-  if (findQuestionId === undefined) return draft;
   let changed = false;
   const items = [];
   for (const item of draft.items) {
@@ -225,6 +224,7 @@ function shouldTreatAsFirstMachineBaseline(
 export function createBoardLifecycleBridge(params: {
   readonly boardService: BoardService;
   readonly ruleEngine: AlertRuleEngine;
+  readonly questionLookup: Pick<AlertQuestionLookup, "observe" | "forget">;
   readonly logger: ServerLogger;
   readonly isClosed: () => boolean;
 }): (event: AgentLifecycleEvent) => void {
@@ -253,11 +253,14 @@ export function createBoardLifecycleBridge(params: {
       const baselineOnly = shouldTreatAsFirstMachineBaseline(
         state, runtime.summary.machineCode, runtime.summary.id, runtime.summary.machineReachable,
       );
+      if (baselineOnly || runtime.summary.machineReachable === false) params.questionLookup.forget(event.agentId);
+      else params.questionLookup.observe(runtime.summary);
       params.ruleEngine.onAgentUpserted({ project: runtime.project, agent: runtime.summary, ...(baselineOnly ? { baselineOnly: true } : {}) });
       return;
     }
     if (event.kind === "removed" || event.kind === "terminal_finished") {
       state.seenFirstConnectAgents.delete(event.agentId);
+      params.questionLookup.forget(event.agentId);
       params.ruleEngine.onAgentRemoved(event.agentId);
       return;
     }

@@ -14,6 +14,7 @@ import { createDefaultWebPushFetch } from "../adapters/web-push-http.ts";
 import { createWebPushSender, type PushDeliveryAlert, type PushFetchFn, type PushReceiptStore, type WebPushSender } from "../adapters/web-push-sender.ts";
 import { buildAlertPushPayload, type AlertTriggeredDraft, type PrivateTextField } from "./alert-payload-builder.ts";
 import { createAlertPresenceTracker, type AlertPresenceTracker, type AlertPresenceTrackerOptions } from "./alert-presence-tracker.ts";
+import { createAlertQuestionLookup, type AlertQuestionLookup } from "./alert-question-lookup.ts";
 import { createAlertRuleEngine, type AlertRuleEngine, type AlertRuleEngineOptions } from "./alert-rule-engine.ts";
 import {
   AlertsServiceError, OWNER_HOST_PRESENCE_DEVICE_ID, buildFilterPrivateText,
@@ -72,6 +73,7 @@ class AlertsServiceImpl implements AlertsService {
   private readonly shutdownController = new AbortController();
   private readonly filterPrivateText: (text: string, field: PrivateTextField) => Promise<string>;
   private readonly presenceTracker: AlertPresenceTracker;
+  private readonly questionLookup: AlertQuestionLookup;
   private readonly ruleEngine: AlertRuleEngine;
   private readonly unsubscribeBoard: () => void;
   private readonly unsubscribeRevoke: () => void;
@@ -103,6 +105,10 @@ class AlertsServiceImpl implements AlertsService {
     this.filterPrivateText = buildFilterPrivateText(privacyFilter, this.locale);
     this.presenceTracker = createAlertPresenceTracker(options.alerts?.presence);
     this.sender = this.buildSender(this.currentVapid);
+    this.questionLookup = createAlertQuestionLookup({
+      questionService: options.questionService, logger: options.logger,
+      isPushWanted: () => selectEligibleMobileSubscriptions(options.store, this.currentVapid.publicKey).length > 0,
+    });
     this.ruleEngine = createAlertRuleEngine({
       presenceTracker: { getSuppressionState: () => this.presenceTracker.getSuppressionState(this.now().getTime()) },
       emitSseAlert: (draft) => { this.emitSseAlert(draft); },
@@ -120,7 +126,7 @@ class AlertsServiceImpl implements AlertsService {
     });
     this.unsubscribeBoard = options.boardService.onAgentLifecycleChange(
       createBoardLifecycleBridge({
-        boardService: options.boardService, ruleEngine: this.ruleEngine,
+        boardService: options.boardService, ruleEngine: this.ruleEngine, questionLookup: this.questionLookup,
         logger: options.logger, isClosed: () => this.isClosed(),
       }),
     );
@@ -161,7 +167,9 @@ class AlertsServiceImpl implements AlertsService {
   private emitSseAlert(draft: AlertTriggeredDraft): void {
     if (this.isClosed()) return;
     try {
-      this.options.eventBus.publishAlertEvent(enrichDraftWithQuestionIds(draft, this.options.questionService));
+      this.options.eventBus.publishAlertEvent(enrichDraftWithQuestionIds(
+        draft, (agentId) => this.options.questionService?.findPendingQuestionIdForAgent?.(agentId) ?? null,
+      ));
     } catch (err: unknown) {
       this.options.logger.warn("alerts_sse_emit_failed", {
         reason: err instanceof Error ? err.message : String(err),
@@ -176,7 +184,7 @@ class AlertsServiceImpl implements AlertsService {
   private async deliverAlertPush(draft: AlertTriggeredDraft): Promise<void> {
     if (this.isClosed()) return;
     if (selectEligibleMobileSubscriptions(this.options.store, this.currentVapid.publicKey).length === 0) return;
-    const enriched = enrichDraftWithQuestionIds(draft, this.options.questionService);
+    const enriched = enrichDraftWithQuestionIds(draft, (agentId) => this.questionLookup.findQuestionId(agentId));
     const payload = await buildAlertPushPayload(enriched, { locale: this.locale, filterPrivateText: this.filterPrivateText });
     if (this.isClosed()) return;
     const activeVapidKey = this.currentVapid.publicKey;
@@ -271,6 +279,7 @@ class AlertsServiceImpl implements AlertsService {
     this.unsubscribeBoard();
     this.unsubscribeRevoke();
     this.ruleEngine.close();
+    this.questionLookup.close();
     this.shutdownController.abort();
   }
 }

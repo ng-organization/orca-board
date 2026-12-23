@@ -6,6 +6,7 @@ import type { WorkspaceSelection } from "../agents/sidebar/use-sidebar-workspace
 import type { BoardStore, BoardStoreSnapshot } from "../agents/state/board-store.ts";
 import type { PairingDeviceEnvironment } from "../pairing/exchange/device-environment.ts";
 import type { LocationHistoryLike } from "../pairing/shell/auth.ts";
+import { questionFocus, useQuestionFocusEndsOnLeave } from "../questions/question-focus.ts";
 import type { BoardApiClientBundle } from "../shared/api/api-client.ts";
 import { PageAlertStack } from "./PageAlertStack.tsx";
 import {
@@ -146,9 +147,13 @@ export function useBoardRuntimeAlerts(
     [boardStore, onClearMainPage, onSelectAgent, onSelectAgentById],
   );
 
+  useQuestionFocusEndsOnLeave(currentVisibleAgentId);
   useAlertNavigationEffects({
     isAuthenticated, hasSnapshot: snapshot.hasSnapshot, initialTarget, locationTarget,
-    onNavigateTarget: (target) => { openAgentById(target.agentId); },
+    onNavigateTarget: (target) => {
+      questionFocus.followAlert(target);
+      openAgentById(target.agentId);
+    },
   });
 
   const pushController = useBoardPushController({

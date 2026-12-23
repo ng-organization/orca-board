@@ -12,6 +12,7 @@ import {
   useSelectionScrollPause,
   type SelectionScrollPause,
 } from "./use-conversation-scroll-selection.ts";
+import { useLandAtLatestOnAlert } from "./use-land-at-latest-on-alert.ts";
 
 const NEAR_BOTTOM_THRESHOLD_PX = 64;
 const AUTO_LOAD_OLDER_THRESHOLD_PX = 80;
@@ -291,5 +292,6 @@ export function useConversationScroll(params: {
     hasMoreOlder: snapshot.hasMoreOlder, loadingOlder: snapshot.loadingOlder,
     onLoadOlder, onFollowBottom: followBottom, setIsScrolled, setHasUnseenNew,
   });
+  useLandAtLatestOnAlert(scrollRef, actions.jumpToLatest);
   return { isScrolled, hasUnseenNew, ...actions };
 }
