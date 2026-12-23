@@ -10,9 +10,11 @@ import {
   ONE_FRAME_MS, placeSelection, press, queryBar, selectSpan, setRange, setupQuoteTests, START_SCROLL_TOP, tapQuoteButton, wait, type Point,
 } from "./reply-quote-touch-test-fixture.tsx";
 
-const REPLY_TEXT = "**结论。**后文紧跟着写，中间不加空格；全角标点「按住」、（别挡），行吗？可以！中英混排 iOS 27.3 Safari 上长按这一整段，松手才挂引用条。";
+/** 长段落：预览和引用都要一字不少。 */
+const REST = "后文紧跟着写，中间不加空格；全角标点「按住」、（别挡），行吗？可以！……中英混排 iOS 27.3 Safari 上长按这一整段：系统先画出选区和拖动把手，再弹出编辑菜单；这时底部引用条要是抢先挂出来，把滚动区顶矮一截，手指底下的字就换成了别的段落，选区会一路跨段延伸，菜单也跟着消失。所以要等手指全部抬起，松手才挂引用条。";
+const REPLY_TEXT = `**结论。**${REST}`;
 const TAIL = "松手才挂引用条。";
-const WHOLE = "结论。后文紧跟着写，中间不加空格；全角标点「按住」、（别挡），行吗？可以！中英混排 iOS 27.3 Safari 上长按这一整段，松手才挂引用条。";
+const WHOLE = `结论。${REST}`;
 /** 落在挂条后会被盖住的最底一截里；选区底边比手指低 10px。 */
 const FINGER: Point = { x: 80, y: FULL_BOTTOM - 15 };
 const SECOND_FINGER: Point = { x: 260, y: FULL_BOTTOM - 30 };
@@ -91,6 +93,21 @@ it("按住期间系统 cancel 触摸，按全部抬起算，挂出引用条", ()
   changeSelection(() => { selectSpan(reply, "结论。", TAIL); });
   expect(now()).toEqual(UNTOUCHED);
   lift(target, FINGER, { cancel: true });
+  wait(ONE_FRAME_MS);
+  expectDockedBar(scroller, WHOLE);
+});
+
+it("按住期间选区闪空又马上重选，仍算按住：不挂引用条，松手后才挂出", () => {
+  const { reply, scroller, target, now } = mountPhone();
+  press(target, FINGER);
+  changeSelection(() => { selectSpan(reply, "结论。"); });
+  changeSelection(() => {
+    clearSelection();
+    document.dispatchEvent(new Event("selectionchange"));
+    selectSpan(reply, "结论。", TAIL);
+  });
+  expect(now()).toEqual(UNTOUCHED);
+  lift(target, FINGER);
   wait(ONE_FRAME_MS);
   expectDockedBar(scroller, WHOLE);
 });

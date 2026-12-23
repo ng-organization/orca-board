@@ -4,7 +4,7 @@ import { act, fireEvent } from "@testing-library/react";
 import { expect, it } from "vitest";
 import {
   changeSelection, clearSelection, elementOf, FULL_BOTTOM, MARGIN, mountReplies, placeSelection, queryBar, queryButton, SELECTION_RIGHT, selectSpan,
-  setupQuoteTests, START_SCROLL_TOP, wait,
+  setupQuoteTests, START_SCROLL_TOP, stubPhoneWindow, wait,
 } from "../../testing/conversation/reply-quote-touch-test-fixture.tsx";
 import { getQuoteButton, pressQuoteButton } from "./quote-selection-test-fixture.tsx";
 import { replyBlock, replyElement } from "./reply-markdown-test-fixture.tsx";
@@ -47,7 +47,9 @@ it.each([
 const REPLY_TEXT = "**结论。**后文紧跟着写；全角标点「按住」、（别挡），行吗？中英混排 Safari 拖到这里。";
 const WHOLE = "结论。后文紧跟着写；全角标点「按住」、（别挡），行吗？中英混排 Safari 拖到这里。";
 
+/** 鼠标模式、390 宽的窄窗口：窄窗口也按鼠标算。 */
 function mountDesktop(bottom: number) {
+  stubPhoneWindow();
   const env = mountReplies("fine", [replyBlock("r-1", REPLY_TEXT)]);
   placeSelection(env.scroller, { bottom });
   const reply = replyElement("r-1");
@@ -62,7 +64,9 @@ function expectPillBelow(bottom: number): void {
 
 it("鼠标松手后浮层马上出现、马上跟到新选区，不等防抖；选区超出滚动区底边也不滚动，点了照常引用", () => {
   const { scroller, reply, target, onQuote } = mountDesktop(200);
-  changeSelection(() => { selectSpan(reply, "结论。"); fireEvent.mouseUp(target); }, 0);
+  const mouse = { pointerType: "mouse", clientX: 80, clientY: 190 };
+  act(() => { fireEvent.pointerDown(target, mouse); fireEvent.mouseDown(target, mouse); });
+  changeSelection(() => { selectSpan(reply, "结论。"); fireEvent.pointerUp(target, mouse); fireEvent.mouseUp(target, mouse); }, 0);
   expectPillBelow(200);
 
   placeSelection(scroller, { bottom: FULL_BOTTOM + 6, lines: 5 });

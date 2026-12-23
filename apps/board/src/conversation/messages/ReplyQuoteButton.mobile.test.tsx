@@ -5,7 +5,7 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import {
   changeSelection, clearSelection, DOCKED_BOTTOM, expectDockedBar, mountReplies, placeSelection, queryBar, queryButton, selectSpan, setRange,
-  setupQuoteTests, wait, type MediaApi, type Pointer,
+  setupQuoteTests, stubPhoneWindow, wait, type MediaApi, type Pointer,
 } from "../../testing/conversation/reply-quote-touch-test-fixture.tsx";
 import { findTextNode } from "./quote-selection-test-fixture.tsx";
 import { replyBlock, replyElement } from "./reply-markdown-test-fixture.tsx";
@@ -164,7 +164,8 @@ it.each<{ label: string; api: MediaApi }>([
   expectPill();
 });
 
-it("没有 matchMedia 时按鼠标算，出浮层", () => {
+it("没有 matchMedia 时，手机宽的窗口也按鼠标算，出浮层", () => {
+  stubPhoneWindow();
   const { scroller, selectFirst } = mount("fine", { api: "missing" });
   placeSelection(scroller, { bottom: DOCKED_BOTTOM - 100 });
   selectFirst();
