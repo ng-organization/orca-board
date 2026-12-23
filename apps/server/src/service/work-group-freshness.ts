@@ -71,11 +71,31 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** 命令里的路径：真的在那台机器的主目录下才写成 `"$HOME"`，不露登录用户名又照样能展开；不在或问不到就原样写。 */
-function shellPath(path: string, home: string | null): string {
-  if (home === null) return shellQuote(path);
-  if (path === home) return '"$HOME"';
-  return path.startsWith(`${home}/`) ? `"$HOME"/${shellQuote(path.slice(home.length + 1))}` : shellQuote(path);
+/** 看着像某个账号主目录的前缀：路径里带着登录用户名。 */
+const HOME_LIKE = /^(?:(?:\/[^/]+)*?\/(?:home|Users)\/[^/]+|\/root)(?=\/|$)/u;
+
+/** 在那台机器的主目录下时，主目录之后的部分（主目录本身是空串）；不在是 null。 */
+function belowHome(path: string, homes: readonly string[]): string | null {
+  const home = homes.find((dir) => path === dir || path.startsWith(`${dir}/`));
+  return home === undefined ? null : path.slice(home.length);
+}
+
+/** 命令里的路径：真的在那台机器的主目录下才写成 `"$HOME"`，不露登录用户名又照样能展开；不在就原样写。 */
+function shellPath(path: string, homes: readonly string[]): string {
+  const rest = belowHome(path, homes);
+  if (rest === null) return shellQuote(path);
+  return rest === "" ? '"$HOME"' : `"$HOME"/${shellQuote(rest.slice(1))}`;
+}
+
+/** 这个路径写进命令会不会带出登录用户名：不在问到的主目录下，看着却像主目录。 */
+function namesAccount(path: string, homes: readonly string[]): boolean {
+  return belowHome(path, homes) === null && HOME_LIKE.test(path);
+}
+
+/** 说明里的路径：主目录一律写成 ~。 */
+function hideHome(path: string, homes: readonly string[]): string {
+  const rest = belowHome(path, homes);
+  return rest === null ? path.replace(HOME_LIKE, "~") : `~${rest}`;
 }
 
 /** 读 `git ls-remote --symref origin HEAD`；远端没说 HEAD 指向哪个分支时返回 null。 */
@@ -128,12 +148,16 @@ async function runGit(
   return { ok: true, value: ran.value.stdout.toString("utf8") };
 }
 
-/** 那台机器登录用户真实的主目录；问不到就是 null。 */
-async function readHome(deps: FreshnessDeps, machine: string): Promise<string | null> {
-  const ran = await runOn(deps, machine, "printenv", ["printenv", HOME_ENV], SHORT_GIT_TIMEOUT_SECONDS);
-  if (!ran.ok || ran.value.timed_out || ran.value.code !== 0) return null;
-  const home = ran.value.stdout.toString("utf8").replace(/\r?\n$/u, "").replace(/\/+$/u, "");
-  return home.startsWith("/") ? home : null;
+/** 那台机器登录用户的主目录：环境里写的和它的真实位置（git 给的路径是后者）。问不到的不算。 */
+async function readHomes(deps: FreshnessDeps, machine: string): Promise<readonly string[]> {
+  const homes: string[] = [];
+  for (const argv of [["printenv", HOME_ENV], ["sh", "-c", "cd && pwd -P"]]) {
+    const ran = await runOn(deps, machine, argv[0] ?? "", argv, SHORT_GIT_TIMEOUT_SECONDS);
+    if (!ran.ok || ran.value.timed_out || ran.value.code !== 0) continue;
+    const home = ran.value.stdout.toString("utf8").replace(/\r?\n$/u, "").replace(/\/+$/u, "");
+    if (home.startsWith("/")) homes.push(home);
+  }
+  return homes;
 }
 
 /** 变基停在半路时 HEAD 已经在新主干上，光数提交会当成最新，所以要另查。null 表示没有做到一半的变基。 */
@@ -200,9 +224,9 @@ const rebaseDirOf = (target: WorktreePlace): string => `${target.worktreePath.re
  *   变基动的就是本地分支，所以跑完本地、远端一致，原样的请求能直接起。
  * - 新建分支：从 baseRef 建出这个分支再变基；空的 lease 表示远端已有同名分支时不推。
  */
-function buildRebaseCommand(target: FreshnessTarget, found: Comparison, home: string | null): string {
+function buildRebaseCommand(target: FreshnessTarget, found: Comparison, homes: readonly string[]): string {
   const { gitDir, defaultBranch, commit } = found;
-  const gitCommand = (dir: string, ...args: readonly string[]): string => ["git", "-C", shellPath(dir, home), ...args].join(" ");
+  const gitCommand = (dir: string, ...args: readonly string[]): string => ["git", "-C", shellPath(dir, homes), ...args].join(" ");
   const refspec = shellQuote(trackingRefspec(defaultBranch));
   const upstream = shellQuote(`${REMOTES_PREFIX}${defaultBranch}`);
   const fetchDefault = gitCommand(gitDir, "fetch", ORIGIN_REMOTE_NAME, refspec);
@@ -215,24 +239,24 @@ function buildRebaseCommand(target: FreshnessTarget, found: Comparison, home: st
   return [
     isNew ? fetchDefault : `${fetchDefault} ${shellQuote(`${localRef}:${localRef}`)}`,
     isNew
-      ? gitCommand(gitDir, "worktree", "add", "--no-track", "-b", branch, "--", shellPath(tempDir, home), commit)
-      : gitCommand(gitDir, "worktree", "add", "--", shellPath(tempDir, home), branch),
+      ? gitCommand(gitDir, "worktree", "add", "--no-track", "-b", branch, "--", shellPath(tempDir, homes), commit)
+      : gitCommand(gitDir, "worktree", "add", "--", shellPath(tempDir, homes), branch),
     gitCommand(tempDir, "rebase", upstream),
     gitCommand(tempDir, "push", "-u", lease, ORIGIN_REMOTE_NAME, shellQuote(localRef)),
-    gitCommand(gitDir, "worktree", "remove", "--", shellPath(tempDir, home)),
+    gitCommand(gitDir, "worktree", "remove", "--", shellPath(tempDir, homes)),
   ].join(" && ");
 }
 
-function describeSubject(target: FreshnessTarget, machine: string): string {
+function describeSubject(target: FreshnessTarget, machine: string, shown: (path: string) => string = shownPath): string {
   const on = `on machine "${machine}"`;
-  if (target.kind === "existing_dir") return target.dir === undefined ? `the default directory ${on}` : `directory "${shownPath(target.dir)}" ${on}`;
+  if (target.kind === "existing_dir") return target.dir === undefined ? `the default directory ${on}` : `directory "${shown(target.dir)}" ${on}`;
   const what = target.kind === "new_branch" ? `baseRef "${target.baseRef}"` : `branch "${ORIGIN_REMOTE_NAME}/${target.branch}"`;
-  return `${what} for worktree "${shownPath(target.worktreePath)}" (repository "${shownPath(target.repoPath)}") ${on}`;
+  return `${what} for worktree "${shown(target.worktreePath)}" (repository "${shown(target.repoPath)}") ${on}`;
 }
 
-function nextStepLines(target: FreshnessTarget, found: Comparison): readonly string[] {
+function nextStepLines(target: FreshnessTarget, found: Comparison, shown: (path: string) => string): readonly string[] {
   if (target.kind === "existing_dir") return ["If the rebase stops on conflicts, resolve them there and run git rebase --continue until it is done.", "Then send the same request again."];
-  const conflict = `If the rebase stops on conflicts, finish it in "${shownPath(rebaseDirOf(target))}", then run the rest of the line.`;
+  const conflict = `If the rebase stops on conflicts, finish it in "${shown(rebaseDirOf(target))}", then run the rest of the line.`;
   if (target.kind === "resume_branch") return [conflict, "Then send the same request again."];
   return [
     conflict,
@@ -243,15 +267,26 @@ function nextStepLines(target: FreshnessTarget, found: Comparison): readonly str
   ];
 }
 
-function describeBehind(target: FreshnessTarget, found: Comparison, command: string): string {
+/** 给不出不带账号名的命令时，只说要做什么。 */
+function byHandLines(target: FreshnessTarget, found: Comparison): readonly string[] {
+  const onto = `"${ORIGIN_REMOTE_NAME}/${found.defaultBranch}"`;
+  const what = target.kind === "existing_dir" ? "it" : target.kind === "new_branch" ? `baseRef "${target.baseRef}"` : `branch "${target.branch}"`;
+  return [
+    "No command is shown: it would carry the name of an account in a home directory path.",
+    `Fetch "${ORIGIN_REMOTE_NAME}" there, rebase ${what} onto ${onto}${target.kind === "existing_dir" ? "" : " and push it"}, then send the same request again.`,
+  ];
+}
+
+/** `command` 是 null：给不出能露给人看的命令。 */
+function describeBehind(target: FreshnessTarget, found: Comparison, command: string | null, homes: readonly string[]): string {
+  const shown = (path: string): string => hideHome(path, homes);
   const subject = target.kind === "existing_dir"
-    ? `directory "${shownPath(found.gitDir)}" on machine "${found.machine}"`
-    : describeSubject(target, found.machine);
+    ? `directory "${shown(found.gitDir)}" on machine "${found.machine}"`
+    : describeSubject(target, found.machine, shown);
   const commits = `${String(found.behind)} ${found.behind === 1 ? "commit" : "commits"}`;
   return [
     `Refusing to start: ${subject} is ${commits} behind the default branch "${found.defaultBranch}". Rebase it on that machine first:`,
-    command,
-    ...nextStepLines(target, found),
+    ...(command === null ? byHandLines(target, found) : [command, ...nextStepLines(target, found, shown)]),
   ].join("\n");
 }
 
@@ -270,10 +305,13 @@ export async function checkFreshness(
   if (!compared.ok) return unverified(compared.detail);
   const found = compared.value;
   if (found.behind === 0) return { state: "fresh" };
-  const command = buildRebaseCommand(target, found, await readHome(deps, machine));
+  const homes = await readHomes(deps, machine);
+  const command = buildRebaseCommand(target, found, homes);
   // 命令必须是一行；路径里带换行就给不出来。
   if (/[\r\n]/u.test(command)) return unverified("its path contains a line break");
-  return { state: "behind", behind: found.behind, message: describeBehind(target, found, command) };
+  const paths = target.kind === "existing_dir" ? [found.gitDir] : [found.gitDir, target.worktreePath];
+  const shownCommand = paths.some((path) => namesAccount(path, homes)) ? null : command;
+  return { state: "behind", behind: found.behind, message: describeBehind(target, found, shownCommand, homes) };
 }
 
 /** 不在最新主干上就给出拒绝用的错误；放行时是 null。 */
