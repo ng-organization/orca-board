@@ -4,6 +4,7 @@ import { AiProgramIdSchema, FixedModelIdSchema, TargetMachineSchema } from "../c
 import { AccountAliasSchema } from "../config/roles.ts";
 import { ProjectIdSchema } from "../shared/identifiers.ts";
 import { RoleIdSchema } from "../shared/vocabulary.ts";
+import { TrustConfirmedSchema } from "./work-group-dispatch-schemas.ts";
 import { WorkGroupTerminalRefSchema } from "./work-group-schemas.ts";
 
 export const DEFAULT_SIDE_CONCLUSION_MARKER = "REVIEW-DONE";
@@ -61,6 +62,7 @@ export const StartSideTaskOutputSchema = z.strictObject({
   marker: z.string().min(1).max(120),
   degradedToSameVendor: z.boolean(),
   warning: z.string().min(1).max(2000).optional(),
+  trustConfirmed: TrustConfirmedSchema.optional(),
   labels: z.record(z.string(), z.string()),
 });
 export type StartSideTaskOutput = z.infer<typeof StartSideTaskOutputSchema>;

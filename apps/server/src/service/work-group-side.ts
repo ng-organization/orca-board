@@ -5,10 +5,11 @@ import { HOME_ENV, formatRemoteDefaultPath } from "@orca-board/host-runtime";
 import {
   DEFAULT_SIDE_CONCLUSION_MARKER, LOCAL_MACHINE_CODE, normalizeRoleAccountAliases,
   type AccountBindingEntry, type AiProgramEntry, type Identity, type RoleEntry,
-  type StartSideTaskInput, type StartSideTaskOutput,
+  type StartSideTaskInput, type StartSideTaskOutput, type TrustConfirmed,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
@@ -19,6 +20,8 @@ import {
   validateSideRole,
   type SideVendorOutcome,
 } from "./work-group-side-checks.ts";
+import { runLaunchStep } from "./work-group-launch-failure.ts";
+import { launchSideProgram, reportSideFailure, sideTerminalName } from "./work-group-side-delivery.ts";
 import { runSideExec, withSideRoleDir, writeSideRoleFiles, type SideRoleDirDeps } from "./work-group-side-role-dir.ts";
 import { resolveTargetMachineFromViews, type ResolvedSpawnTargetMachine } from "./work-group-spawn-checks.ts";
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
@@ -28,7 +31,7 @@ const SETTINGS_FILENAME = "role-settings.json";
 const SIDE_FILE_MODE = 0o600;
 
 export interface StartSideTaskDeps {
-  readonly herdrClient: Pick<HerdrClientPort, "listTerminals" | "execOnMachine">;
+  readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly boardService: Pick<BoardService, "listMachineStates">;
   readonly store: Pick<StoragePort, "ensureMachineCode">;
@@ -39,6 +42,7 @@ export interface StartSideTaskDeps {
   readonly localCoreId: string | null;
   readonly stateDir: string | undefined;
   readonly nowIso: string;
+  readonly logger?: ServerLogger;
 }
 
 interface SideLaunchAsset {
@@ -114,6 +118,7 @@ function buildSideLaunchAsset(params: {
     targetMachineCoreId: params.target.hcMachineId,
     targetMachineName: params.target.hcMachineName,
     accountBindings: params.deps.accountBindings,
+    localCoreId: params.deps.localCoreId,
   });
   return { command, providerEnv: rendered.providerEnv, settingsJson: rendered.settingsJson, files: rendered.files };
 }
@@ -162,7 +167,7 @@ async function ensureSideDir(
   await runSideExec(client, target, ["chmod", "0700", dirPath]);
 }
 
-async function launchSideTerminal(params: {
+interface SideLaunchParams {
   readonly deps: StartSideTaskDeps;
   readonly input: StartSideTaskInput;
   readonly role: RoleEntry;
@@ -170,7 +175,66 @@ async function launchSideTerminal(params: {
   readonly target: ResolvedSpawnTargetMachine;
   readonly vendorRes: SideVendorOutcome;
   readonly stateDir: string;
-}): Promise<StartSideTaskOutput> {
+  readonly logger: ServerLogger;
+  /** Filled as the launch goes, for the report when it fails. */
+  readonly progress: { address: string | null };
+}
+
+interface SideTask {
+  readonly sideId: string;
+  readonly cwd: string;
+  readonly outputFile: string;
+  readonly marker: string;
+  readonly labels: Record<string, string>;
+}
+
+/** Puts the role directory in place, then starts the program and hands it the task; the directory goes again on failure. */
+async function stageAndLaunchSide(params: SideLaunchParams, task: SideTask) {
+  const { sideId, cwd, outputFile, marker, labels } = task;
+  const roleDirDeps: SideRoleDirDeps = { client: params.deps.herdrClient, dispatch: params.deps.herdrDispatch, target: params.target };
+  const prompt = buildSideTaskPrompt(params.input, outputFile, marker);
+  return withSideRoleDir(roleDirDeps, sideId, async (roleDirPath) => {
+    const settingsFilePath = posix.join(roleDirPath, SETTINGS_FILENAME);
+    const asset = await runLaunchStep("stage_files", async () => buildSideLaunchAsset({ ...params, roleDirPath, settingsFilePath, cwd }));
+    await writeSideRoleFiles(roleDirDeps, roleDirPath, [
+      { relativePath: SETTINGS_FILENAME, content: asset.settingsJson, mode: SIDE_FILE_MODE },
+      ...asset.files,
+      { relativePath: "task-prompt.md", content: prompt, mode: SIDE_FILE_MODE },
+    ]);
+    const env = buildSideEnv({
+      providerEnv: asset.providerEnv, sideId, outputFile, marker,
+      roleId: params.role.id, target: params.target, projectId: params.input.projectId,
+    });
+    return launchSideProgram({
+      herdrClient: params.deps.herdrClient, herdrDispatch: params.deps.herdrDispatch, logger: params.logger, program: params.program, prompt,
+      place: { cwd, machine: params.target.isLocal ? LOCAL_MACHINE_CODE : params.target.hcMachineName },
+      run: {
+        ...(params.target.isLocal ? {} : { on: params.target.hcMachineName }),
+        cwd, name: sideTerminalName(params.role.id, sideId), argv: asset.command, labels, env,
+      },
+    }, (address) => { params.progress.address = address; });
+  });
+}
+
+function sideOutput(
+  params: SideLaunchParams,
+  task: SideTask,
+  launched: { readonly terminal: { readonly address: string }; readonly trustConfirmed?: TrustConfirmed },
+): StartSideTaskOutput {
+  const primaryAccountAlias = normalizeRoleAccountAliases(params.role.accountAlias)[0];
+  return {
+    sideId: task.sideId, role: params.role.id, terminalId: launched.terminal.address,
+    machine: params.target.isLocal ? LOCAL_MACHINE_CODE : params.target.hcMachineName,
+    aiProgram: params.program.id, model: params.role.model, vendor: params.vendorRes.vendor,
+    ...(primaryAccountAlias !== undefined ? { accountAlias: primaryAccountAlias } : {}),
+    outputFile: task.outputFile, marker: task.marker, degradedToSameVendor: params.vendorRes.degradedToSameVendor,
+    ...(params.vendorRes.warning !== undefined ? { warning: params.vendorRes.warning } : {}),
+    ...(launched.trustConfirmed !== undefined ? { trustConfirmed: launched.trustConfirmed } : {}),
+    labels: task.labels,
+  };
+}
+
+async function launchSideTerminal(params: SideLaunchParams): Promise<StartSideTaskOutput> {
   const sideId = `side-${randomBytes(6).toString("hex")}`;
   const needsDefaultDir = params.input.cwd === undefined || params.input.outputFile === undefined;
   const defaultDir = needsDefaultDir
@@ -183,34 +247,8 @@ async function launchSideTerminal(params: {
   if (needsDefaultDir) {
     await ensureSideDir(params.deps.herdrClient, params.target, defaultDir);
   }
-  const roleDirDeps: SideRoleDirDeps = { client: params.deps.herdrClient, dispatch: params.deps.herdrDispatch, target: params.target };
-  const terminal = await withSideRoleDir(roleDirDeps, sideId, async (roleDirPath) => {
-    const settingsFilePath = posix.join(roleDirPath, SETTINGS_FILENAME);
-    const asset = buildSideLaunchAsset({ ...params, roleDirPath, settingsFilePath, cwd });
-    await writeSideRoleFiles(roleDirDeps, roleDirPath, [
-      { relativePath: SETTINGS_FILENAME, content: asset.settingsJson, mode: SIDE_FILE_MODE },
-      ...asset.files,
-      { relativePath: "task-prompt.md", content: buildSideTaskPrompt(params.input, outputFile, marker), mode: SIDE_FILE_MODE },
-    ]);
-    const env = buildSideEnv({
-      providerEnv: asset.providerEnv, sideId, outputFile, marker,
-      roleId: params.role.id, target: params.target, projectId: params.input.projectId,
-    });
-    return params.deps.herdrDispatch.runTerminal({
-      ...(params.target.isLocal ? {} : { on: params.target.hcMachineName }),
-      cwd, name: params.role.displayName, argv: asset.command, labels, env,
-    });
-  });
-  const primaryAccountAlias = normalizeRoleAccountAliases(params.role.accountAlias)[0];
-  return {
-    sideId, role: params.role.id, terminalId: terminal.address,
-    machine: params.target.isLocal ? LOCAL_MACHINE_CODE : params.target.hcMachineName,
-    aiProgram: params.program.id, model: params.role.model, vendor: params.vendorRes.vendor,
-    ...(primaryAccountAlias !== undefined ? { accountAlias: primaryAccountAlias } : {}),
-    outputFile, marker, degradedToSameVendor: params.vendorRes.degradedToSameVendor,
-    ...(params.vendorRes.warning !== undefined ? { warning: params.vendorRes.warning } : {}),
-    labels,
-  };
+  const task: SideTask = { sideId, cwd, outputFile, marker, labels };
+  return sideOutput(params, task, await stageAndLaunchSide(params, task));
 }
 
 async function resolveSideTarget(
@@ -229,8 +267,28 @@ async function resolveSideTarget(
     localCoreId: deps.localCoreId,
   });
   if (!targetRes.ok) return targetRes;
-  const bindingRes = validateRoleAccountBinding({ role, program, target: targetRes.target, accountBindings: deps.accountBindings });
+  const bindingRes = validateRoleAccountBinding({ role, program, target: targetRes.target, accountBindings: deps.accountBindings, localCoreId: deps.localCoreId });
   return bindingRes.ok ? { ok: true, target: targetRes.target } : bindingRes;
+}
+
+/** Everything looked at before anything is made: the machine, the account, the vendor rules and the worktree. */
+async function checkSideTarget(
+  deps: StartSideTaskDeps,
+  input: StartSideTaskInput,
+  role: RoleEntry,
+  program: AiProgramEntry,
+): Promise<{ readonly ok: true; readonly target: ResolvedSpawnTargetMachine; readonly vendorRes: SideVendorOutcome } | WorkGroupServiceError> {
+  const targetRes = await resolveSideTarget(deps, input, role, program);
+  if (!targetRes.ok) return targetRes;
+  const vendorRes = await evaluateSideVendorPolicy({
+    herdrClient: deps.herdrClient, roles: deps.roles, aiPrograms: deps.aiPrograms, input, role, program, target: targetRes.target,
+  });
+  if (!vendorRes.ok) return vendorRes;
+  if (input.cwd !== undefined && sideNeedsFreshWorktree(input)) {
+    const refusal = await refuseUnlessFresh({ client: deps.herdrClient }, targetRes.target.hcMachineName, { kind: "existing_dir", dir: input.cwd });
+    if (refusal !== null) return refusal;
+  }
+  return { ok: true, target: targetRes.target, vendorRes };
 }
 
 export async function startSideTaskOp(
@@ -245,32 +303,21 @@ export async function startSideTaskOp(
   }
   const roleRes = validateSideRole(input.role, deps.roles, deps.aiPrograms);
   if (!roleRes.ok) return roleRes;
-  const targetRes = await resolveSideTarget(deps, input, roleRes.role, roleRes.program);
-  if (!targetRes.ok) return targetRes;
-  const vendorRes = await evaluateSideVendorPolicy({
-    herdrClient: deps.herdrClient,
-    roles: deps.roles,
-    aiPrograms: deps.aiPrograms,
-    input,
-    role: roleRes.role,
-    program: roleRes.program,
-    target: targetRes.target,
-  });
-  if (!vendorRes.ok) return vendorRes;
-  if (input.cwd !== undefined && sideNeedsFreshWorktree(input)) {
-    const refusal = await refuseUnlessFresh({ client: deps.herdrClient }, targetRes.target.hcMachineName, { kind: "existing_dir", dir: input.cwd });
-    if (refusal !== null) return refusal;
+  const logger = deps.logger ?? createNoopLogger();
+  const progress: SideLaunchParams["progress"] = { address: null };
+  try {
+    const checked = await runLaunchStep("prepare", () => checkSideTarget(deps, input, roleRes.role, roleRes.program));
+    if (!checked.ok) return checked;
+    const { target, vendorRes } = checked;
+    return {
+      ok: true,
+      output: await launchSideTerminal({
+        deps, input, role: roleRes.role, program: roleRes.program, target, vendorRes, stateDir, logger, progress,
+      }),
+    };
+  } catch (err: unknown) {
+    const message = await reportSideFailure({ herdrClient: deps.herdrClient, logger, err, address: progress.address });
+    if (message === null) throw err;
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message };
   }
-  return {
-    ok: true,
-    output: await launchSideTerminal({
-      deps,
-      input,
-      role: roleRes.role,
-      program: roleRes.program,
-      target: targetRes.target,
-      vendorRes,
-      stateDir,
-    }),
-  };
 }
