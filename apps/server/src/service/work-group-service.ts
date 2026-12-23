@@ -23,6 +23,8 @@ import { removeMachineQuoteSnapshotWithLog, WorkGroupCleanupTracker } from "./wo
 import { checkDispatchWorkGroupsAccess, dispatchWorkGroupsOp, runReportDispatchOp } from "./work-group-dispatch.ts";
 import { createGeminiAppPreflightChecker, type GeminiAppPreflightChecker } from "./work-group-gemini-preflight.ts";
 import { startWorkGroupWithDirectLead, type BaseTerminalFlight } from "./work-group-lead-launch.ts";
+import { checkAsksBeforeDisband } from "./work-group-asks-read.ts";
+import { connectInboxPush } from "./work-group-inbox-changes.ts";
 import { runMergeWorkGroupOp } from "./work-group-merge.ts";
 import { WorkGroupMergeWatcher, type WorkGroupMergeWatcherDeps } from "./work-group-merge-watcher.ts";
 import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
@@ -59,7 +61,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   private localCoreId: string | null = null; private closed = false; private readonly closing = new AbortController();
 
   constructor(options: WorkGroupServiceOptions) {
-    this.opts = options; this.roles = options.roles ?? []; this.aiPrograms = options.aiPrograms ?? [];
+    this.opts = options; connectInboxPush(options, this.closing.signal); this.roles = options.roles ?? []; this.aiPrograms = options.aiPrograms ?? [];
     this.workflow = options.workflow ?? []; this.accountBindings = options.accountBindings ?? [];
     this.mergeConfig = options.mergeConfig ?? { ...ORCHESTRATION_MERGE_DEFAULTS };
     this.projectOverrides = options.projectOverrides ?? []; this.projectMergeMethodOrigins = options.projectMergeMethodOrigins ?? {};
@@ -218,7 +220,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     const groupDenied = checkGroupAccess(identity, input.groupId, "workGroups.disband");
     if (groupDenied !== null) return Promise.resolve(groupDenied);
     return this.wrapCall(async () => {
-      const denied = await this.checkSpawnerPermission(identity, input.groupId, checkDisbandWorkGroupAccess);
+      const denied = (await this.checkSpawnerPermission(identity, input.groupId, checkDisbandWorkGroupAccess)) ?? (await checkAsksBeforeDisband(this.opts, input.groupId));
       if (denied !== null) return denied;
       const onCleanupGroup = (refs: readonly string[], ctx: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[2], members: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[3]) =>
         this.cleanupTracker.cleanupGroup(input.groupId, refs, ctx, members);
@@ -302,9 +304,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     return this.wrapCall(async () => ({ ok: true, output: await listSlotsFromDoc(this.opts.herdrClient, await this.freshMachineLookup()) }));
   }
 
-  removeMachineQuoteSnapshot(machine: string): Promise<QuoteSyncOutcome> {
-    return removeMachineQuoteSnapshotWithLog(this.opts.quoteSync, this.opts.logger, machine);
-  }
+  removeMachineQuoteSnapshot(machine: string): Promise<QuoteSyncOutcome> { return removeMachineQuoteSnapshotWithLog(this.opts.quoteSync, this.opts.logger, machine); }
 
   private isClosed(): boolean { return this.closed; }
   private releaseReservationOnTerminalEnd(event: HerdrFactEvent): void {
