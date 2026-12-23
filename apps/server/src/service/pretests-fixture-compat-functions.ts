@@ -8,7 +8,7 @@ import { patternNames } from "./pretests-fixture-compat-names.ts";
 
 /** Collected while walking the parameter list, then used for the function body. */
 interface InputFacts {
-  readonly absent: Set<string>;
+  readonly absent: Map<string, string | undefined>;
   readonly absentFields: Map<string, (field: string) => boolean>;
   readonly plainParams: Set<string>;
 }
@@ -48,7 +48,7 @@ function comparePattern(before: AstNode, after: AstNode, absent: ReadonlySet<str
       const problem = keyProblem(key) ?? nameProblem(names, ctx.before) ?? newPatternProblem(binding);
       if (problem !== undefined) return `new destructured field "${key ?? names.join(", ")}" ${problem}`;
       const name = identifierName(binding);
-      if (name !== undefined && key !== undefined && absent.has(key)) inputs.absent.add(name);
+      if (name !== undefined && key !== undefined && absent.has(key)) inputs.absent.set(name, key);
       recordPlainParam(binding, inputs, ctx);
       return undefined;
     },
@@ -80,13 +80,13 @@ function newParameterProblem(param: AstNode, ctx: CompareContext): Problem {
 function recordAbsentParameter(param: AstNode, inputs: InputFacts): void {
   const target = parameterTarget(param);
   const name = identifierName(target);
-  if (param.type === "Identifier" && name !== undefined) inputs.absent.add(name);
+  if (param.type === "Identifier" && name !== undefined) inputs.absent.set(name, undefined);
   const fallback = childNode(param, "right");
   if (fallback?.type !== "ObjectExpression" || childNodes(fallback, "properties").length > 0) return;
   if (name !== undefined) inputs.absentFields.set(name, () => true);
   for (const property of childNodes(target, "properties")) {
     const field = property.type === "RestElement" ? undefined : identifierName(fieldBinding(property));
-    if (field !== undefined) inputs.absent.add(field);
+    if (field !== undefined) inputs.absent.set(field, undefined);
   }
 }
 
@@ -100,8 +100,8 @@ function compareParameters(before: AstNode, after: AstNode, name: string | undef
     return problem === undefined ? undefined : `parameter "${patternNames(param).join(", ")}": ${problem}`;
   });
   if (changed !== undefined) return changed;
-  // Passed around as a value, the function may already receive extra arguments.
-  const onlyCalledDirectly = name !== undefined && !ctx.module.escaped.has(name);
+  // Passed around as a value or overloaded, the function may already receive extra arguments.
+  const onlyCalledDirectly = name !== undefined && !ctx.module.escaped.has(name) && ctx.module.bindings.get(name) === 1;
   return firstProblem(newParams.slice(oldParams.length), (param) => {
     const problem = newParameterProblem(param, ctx);
     if (problem !== undefined) return problem;
@@ -111,13 +111,20 @@ function compareParameters(before: AstNode, after: AstNode, name: string | undef
   });
 }
 
+/** What the function returns may be stored, spread or asserted on wherever this file uses the function. */
+function isResultReused(node: AstNode, outer: CompareContext): boolean {
+  const own = node.type === "FunctionDeclaration" ? identifierName(childNode(node, "id")) : staticKey(node);
+  const isReused = own !== undefined && outer.module.used.has(own);
+  return node.type === "FunctionDeclaration" ? isReused : isReused || outer.frozen;
+}
+
 export function compareFunctions(before: AstNode, after: AstNode, outer: CompareContext): Problem {
   const inputs: InputFacts = {
-    absent: new Set(outer.facts.absent),
+    absent: new Map(outer.facts.absent),
     absentFields: new Map(outer.facts.absentFields),
     plainParams: new Set(outer.plainParams),
   };
-  const signature: CompareContext = { ...outer, inBody: false, inArgument: false, functionName: undefined };
+  const signature: CompareContext = { ...outer, inBody: false, frozen: isResultReused(before, outer), functionName: undefined };
   const name = before.type === "FunctionDeclaration" ? identifierName(childNode(before, "id")) : outer.functionName;
   const problem = compareParameters(before, after, name, inputs, signature) ?? outer.engine.fields(before, after, signature, ["params", "body"]);
   if (problem !== undefined) return problem;

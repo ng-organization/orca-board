@@ -1,5 +1,5 @@
 // Which names a piece of fixture code uses, binds, reassigns or passes around as values.
-import { childNode, childNodes, identifierName, isNode, walkAst, type AstNode } from "./pretests-fixture-compat-ast.ts";
+import { childNode, childNodes, identifierName, isNode, staticKey, walkAst, type AstNode } from "./pretests-fixture-compat-ast.ts";
 
 export interface NameFacts {
   /** Every name the code mentions as a value, a type or a binding. */
@@ -7,10 +7,15 @@ export interface NameFacts {
   /** How many times each name is bound, as a value or as a type. */
   readonly bindings: ReadonlyMap<string, number>;
   readonly reassigned: ReadonlySet<string>;
+  /** Names of functions, variables and members that existing code reads or calls. */
+  readonly used: ReadonlySet<string>;
   /** Names used other than by a plain direct call, so somebody else may choose the arguments. */
   readonly escaped: ReadonlySet<string>;
-  /** Names that may hold a function: imports, functions, classes. */
-  readonly callables: ReadonlySet<string>;
+  /** Names that hold a function or class declared here, methods included. */
+  readonly functions: ReadonlySet<string>;
+  readonly imports: ReadonlySet<string>;
+  /** Property names written anywhere, in values and in types. */
+  readonly keys: ReadonlySet<string>;
 }
 
 /** `parent type -> key` slots that hold a label or property name instead of a reference. */
@@ -30,8 +35,8 @@ const NAME_ONLY_SLOTS: Readonly<Record<string, string>> = {
   ExportSpecifier: "exported",
   ExportNamespaceSpecifier: "exported",
 };
-/** Slots where mentioning a function does not hand it to unknown callers. */
-const NON_ESCAPING_PARENTS: ReadonlySet<string> = new Set([
+/** Slots that declare, export or describe a name without running or passing on what it holds. */
+const NON_REFERENCE_PARENTS: ReadonlySet<string> = new Set([
   "FunctionDeclaration", "TSDeclareFunction", "TSTypeQuery", "ExportSpecifier", "ExportDefaultDeclaration",
 ]);
 const FUNCTION_TYPES: ReadonlySet<string> = new Set([
@@ -93,37 +98,54 @@ function mentionedName(node: AstNode, parent: AstNode | undefined, key: string):
   return isLabelOnly ? undefined : identifierName(node);
 }
 
+function isReference(parent: AstNode | undefined, key: string): boolean {
+  if (parent === undefined || NON_REFERENCE_PARENTS.has(parent.type)) return false;
+  return !(parent.type === "VariableDeclarator" && key === "id");
+}
+
 function isPlainCall(call: AstNode): boolean {
   return childNodes(call, "arguments").every((arg) => arg.type !== "SpreadElement");
 }
 
 function escapes(parent: AstNode | undefined, key: string): boolean {
-  if (parent === undefined || NON_ESCAPING_PARENTS.has(parent.type)) return false;
-  if (parent.type === "VariableDeclarator" && key === "id") return false;
-  return !(parent.type === "CallExpression" && key === "callee" && isPlainCall(parent));
+  return !(parent?.type === "CallExpression" && key === "callee" && isPlainCall(parent));
 }
 
-function callableNames(node: AstNode): readonly string[] {
+function functionNames(node: AstNode): readonly (string | undefined)[] {
   if (node.type === "VariableDeclarator") return isFunctionNode(childNode(node, "init")) ? patternNames(childNode(node, "id")) : [];
-  return /^(?:Function|Class|Import)/u.test(node.type) ? patternNames(childNode(node, "local") ?? childNode(node, "id")) : [];
+  if (node.type === "ObjectMethod" || node.type === "ClassMethod" || (node.type === "ObjectProperty" && isFunctionNode(childNode(node, "value")))) {
+    return [staticKey(node)];
+  }
+  return NAMED_DECLARATION_PATTERN.test(node.type) ? patternNames(childNode(node, "id")) : [];
 }
 
 export function collectNames(root: AstNode): NameFacts {
   const mentioned = new Set<string>();
   const bindings = new Map<string, number>();
   const reassigned = new Set<string>();
+  const used = new Set<string>();
   const escaped = new Set<string>();
-  const callables = new Set<string>();
+  const functions = new Set<string>();
+  const imports = new Set<string>();
+  const keys = new Set<string>();
+  const addAll = (target: Set<string>, names: readonly (string | undefined)[]): void => {
+    for (const name of names) if (name !== undefined) target.add(name);
+  };
   walkAst(root, (node, parent, key) => {
     for (const name of boundNames(node)) bindings.set(name, (bindings.get(name) ?? 0) + 1);
-    for (const name of reassignedNames(node)) reassigned.add(name);
-    for (const name of callableNames(node)) callables.add(name);
+    addAll(reassigned, reassignedNames(node));
+    addAll(functions, functionNames(node));
+    if (/^Import.*Specifier$/u.test(node.type)) addAll(imports, boundNames(node));
+    addAll(keys, [staticKey(node)]);
+    if (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") addAll(used, [staticKey(node, "property")]);
     const name = mentionedName(node, parent, key);
     if (name === undefined) return;
     mentioned.add(name);
+    if (!isReference(parent, key)) return;
+    used.add(name);
     if (escapes(parent, key)) escaped.add(name);
   });
-  return { mentioned, bindings, reassigned, escaped, callables };
+  return { mentioned, bindings, reassigned, used, escaped, functions, imports, keys };
 }
 
 /** Names a top-level statement introduces into the module. */

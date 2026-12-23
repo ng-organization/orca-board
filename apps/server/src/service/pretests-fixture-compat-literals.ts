@@ -1,7 +1,7 @@
 // Object and array literals inside existing function bodies: which additions keep the old result intact.
 import { childNode, childNodes, isNode, staticKey, type AstNode } from "./pretests-fixture-compat-ast.ts";
 import { carriesNewCode, compareLists, type CompareContext } from "./pretests-fixture-compat-context.ts";
-import { guardedSpreadProblem } from "./pretests-fixture-compat-guards.ts";
+import { guardedSpreadProblem, isAbsentInput, markUnreached } from "./pretests-fixture-compat-guards.ts";
 import { newPropertyProblem, type Problem } from "./pretests-fixture-compat-inert.ts";
 
 /** Keys an existing spread may write; undefined when the source does not show them all. */
@@ -30,10 +30,13 @@ export function compareObjectLiterals(before: AstNode, after: AstNode, ctx: Comp
   const oldItems = childNodes(before, "properties");
   const added = new Set<string>();
   const insertProperty = (property: AstNode, matched: number): Problem => {
-    if (property.type === "SpreadElement") return guardedSpreadProblem(property, ctx.facts, ctx.after);
-    if (ctx.inAssertion) return "new property changes what an existing assertion compares";
+    if (property.type === "SpreadElement") return guardedSpreadProblem(property, ctx);
+    if (ctx.inTestApi) return "new property changes what the test runner is given";
     const key = staticKey(property);
     if (key === undefined) return "new property has a computed name";
+    const isPassedOn = isAbsentInput(childNode(property, "value"), ctx);
+    if (ctx.frozen && (!isPassedOn || ctx.module.keys.has(key))) return `new property "${key}" is added to an object that existing code stores, spreads or hands on`;
+    if (isPassedOn) markUnreached(property, ctx);
     if (literalKeys(oldItems.slice(0, matched)) === undefined) return `new property "${key}" may overwrite values spread in before it`;
     const existing = oldItems.flatMap((item) => literalKeys([item]) ?? []);
     if (existing.includes(key) || added.has(key)) return `new property "${key}" repeats an existing one`;
@@ -60,7 +63,7 @@ export function compareArrays(before: AstNode, after: AstNode, ctx: CompareConte
   if (hasHoles(before) || hasHoles(after)) return ctx.engine.fields(before, after, ctx);
   return compareLists(childNodes(before, "elements"), childNodes(after, "elements"), {
     match: (old, now) => ctx.engine.nodes(old, now, ctx),
-    insert: (added) => (added.type === "SpreadElement" ? guardedSpreadProblem(added, ctx.facts, ctx.after) : "new array element"),
+    insert: (added) => (added.type === "SpreadElement" ? guardedSpreadProblem(added, ctx) : "new array element"),
     missing: (old) => `existing array element was removed, changed or moved (${old.type})`,
   });
 }

@@ -1,8 +1,8 @@
 // Shared test fixtures may grow after the pre-written tests were committed, but only by additions that
 // cannot change what those tests check (ADR 0024, #1223). Pure functions, no other backend module needed.
-import { childNode, childNodes, parseFixture, walkAst, type AstNode, type ParsedFixture } from "./pretests-fixture-compat-ast.ts";
-import { COMPARE_ENGINE, isAssertionCall } from "./pretests-fixture-compat-compare.ts";
-import { compareLists, nameProblem, type AssertionFacts, type CompareContext } from "./pretests-fixture-compat-context.ts";
+import { childNode, childNodes, parseFixture, someNode, staticKey, walkAst, type AstNode, type ParsedFixture } from "./pretests-fixture-compat-ast.ts";
+import { COMPARE_ENGINE } from "./pretests-fixture-compat-compare.ts";
+import { compareLists, nameProblem, type CompareContext, type Reliance, type TestApi } from "./pretests-fixture-compat-context.ts";
 import { NO_CALLER_FACTS, collectTypes, type TypeTables } from "./pretests-fixture-compat-guards.ts";
 import { classProblem, firstProblem, inertProblem, newConstProblem, type Problem } from "./pretests-fixture-compat-inert.ts";
 import { collectNames, declaredNames, type NameFacts } from "./pretests-fixture-compat-names.ts";
@@ -16,17 +16,29 @@ export interface FixtureCompatInput {
 
 export type FixtureCompatResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
+interface StatementFacts {
+  readonly names: NameFacts;
+  readonly asserts: boolean;
+}
+
 interface ModuleFacts {
   readonly statements: readonly AstNode[];
+  /** Collected once per old statement: a large file would otherwise be walked again for every addition. */
+  readonly perStatement: ReadonlyMap<AstNode, StatementFacts>;
+  /** Declared name -> position of the first old statement declaring it. */
+  readonly origins: ReadonlyMap<string, number>;
   readonly names: NameFacts;
   readonly types: TypeTables;
-  readonly assertionRoots: ReadonlySet<string>;
+  readonly testApi: TestApi;
+  readonly reliance: Reliance;
   /** `export * from` hides which names are already exported. */
   readonly reexportsAll: boolean;
 }
 
 const ASSERT_MODULE_PATTERN = /^(?:node:)?assert(?:\/strict)?$/u;
-const VITEST_ASSERTIONS: ReadonlySet<string> = new Set(["expect", "assert", "expectTypeOf", "assertType", "should", "chai"]);
+const TEST_MODULE_PATTERN = /^(?:vitest|(?:node:)?test)$/u;
+const ASSERTION_NAME_PATTERN = /^(?:expect|assert|should$|chai$)/iu;
+const TEST_GLOBALS = ["it", "test", "describe", "suite", "bench"] as const;
 
 function nameText(node: AstNode | undefined): string {
   const text = node?.["name"] ?? node?.["value"];
@@ -58,30 +70,46 @@ function describeStatement(statement: AstNode): string {
   return call.length > 0 ? `top-level ${call}(...)` : `top-level ${statement.type}`;
 }
 
-function assertionRootsOf(statements: readonly AstNode[]): ReadonlySet<string> {
-  const roots = new Set(["expect", "assert"]);
-  for (const statement of statements) {
+/** `vi` is left out: its helpers take ordinary callbacks and options. */
+function collectTestApi(statements: readonly AstNode[]): TestApi {
+  const assertions = new Set(["expect", "assert"]);
+  const all = new Set<string>(TEST_GLOBALS);
+  for (const statement of statements.filter((candidate) => candidate.type === "ImportDeclaration")) {
     const source = nameText(childNode(statement, "source"));
     for (const specifier of childNodes(statement, "specifiers")) {
-      const local = childNode(specifier, "local");
-      const isAssertion = ASSERT_MODULE_PATTERN.test(source) || (source === "vitest" && VITEST_ASSERTIONS.has(nameText(childNode(specifier, "imported"))));
-      if (statement.type === "ImportDeclaration" && isAssertion && local !== undefined) roots.add(nameText(local));
+      const imported = nameText(childNode(specifier, "imported"));
+      const local = nameText(childNode(specifier, "local"));
+      if (ASSERT_MODULE_PATTERN.test(source) || ASSERTION_NAME_PATTERN.test(imported)) assertions.add(local);
+      if (TEST_MODULE_PATTERN.test(source) && imported !== "vi") all.add(local);
     }
   }
-  return roots;
+  return { assertions, all: new Set([...assertions, ...all]) };
 }
 
-function assertionFactsOf(statement: AstNode, roots: ReadonlySet<string>): AssertionFacts {
-  const operands = new Set<string>();
-  walkAst(statement, (node) => {
-    if (!isAssertionCall(node, roots)) return;
-    for (const argument of childNodes(node, "arguments")) {
-      walkAst(argument, (part) => {
-        if (part.type === "Identifier") operands.add(nameText(part));
-      });
+/** A statement asserts when it names an assertion, throws by itself, or names something in this file that does. */
+function collectStatementFacts(statements: readonly AstNode[], testApi: TestApi): ReadonlyMap<AstNode, StatementFacts> {
+  const entries = statements.map((statement) => ({ statement, names: collectNames(statement), throws: someNode(statement, (node) => node.type === "ThrowStatement") }));
+  const asserting = new Set(testApi.assertions);
+  const failing = new Set<AstNode>();
+  let before = -1;
+  while (before < failing.size) {
+    before = failing.size;
+    for (const { statement, names, throws: hasThrow } of entries) {
+      const isFailing = !failing.has(statement) && statement.type !== "ImportDeclaration" && (hasThrow || [...names.mentioned].some((name) => asserting.has(name)));
+      if (!isFailing) continue;
+      failing.add(statement);
+      for (const name of namesOf(statement)) asserting.add(name);
     }
-  });
-  return { roots, operands };
+  }
+  return new Map(entries.map(({ statement, names }) => [statement, { names, asserts: failing.has(statement) }]));
+}
+
+function collectOrigins(statements: readonly AstNode[]): ReadonlyMap<string, number> {
+  const origins = new Map<string, number>();
+  for (const [index, statement] of statements.entries()) {
+    for (const name of namesOf(statement)) origins.set(name, origins.get(name) ?? index);
+  }
+  return origins;
 }
 
 function newSpecifierProblem(specifier: AstNode, owner: AstNode, facts: ModuleFacts): Problem {
@@ -137,17 +165,21 @@ function newStatementProblem(statement: AstNode, facts: ModuleFacts): Problem {
 }
 
 function contextFor(before: AstNode, after: AstNode, facts: ModuleFacts): CompareContext {
+  const known = facts.perStatement.get(before);
   return {
     engine: COMPARE_ENGINE,
     types: facts.types,
     module: facts.names,
-    before: collectNames(before),
+    before: known?.names ?? facts.names,
     after: collectNames(after),
-    assertions: assertionFactsOf(before, facts.assertionRoots),
+    asserts: known?.asserts ?? true,
+    testApi: facts.testApi,
+    reliance: facts.reliance,
     facts: NO_CALLER_FACTS,
     plainParams: new Set(),
     inBody: false,
-    inAssertion: false,
+    inTestApi: false,
+    frozen: true,
     inArgument: false,
     functionName: undefined,
   };
@@ -191,8 +223,8 @@ function reusedNameProblem(statement: AstNode, matched: number, difference: Prob
   const names = namesOf(statement);
   const expected = facts.statements[matched];
   if (expected !== undefined && namesOf(expected).some((name) => names.includes(name))) return `${describeStatement(expected)}: ${difference ?? "changed"}`;
-  const origin = facts.statements.findIndex((candidate) => namesOf(candidate).some((name) => names.includes(name)));
-  if (origin === -1) return undefined;
+  const origin = names.map((name) => facts.origins.get(name)).find((index) => index !== undefined);
+  if (origin === undefined) return undefined;
   if (origin < matched || expected === undefined) return `${names.join(", ")}: declared again`;
   return `${describeStatement(expected)}: existing top-level code was removed, renamed, changed or moved`;
 }
@@ -214,9 +246,29 @@ function compareModules(statements: readonly AstNode[], facts: ModuleFacts): Pro
   });
 }
 
+const KEY_WRITERS: ReadonlySet<string> = new Set(["ObjectMethod", "ClassMethod", "ClassProperty"]);
+
+function writtenKey(node: AstNode, parent: AstNode | undefined): string | undefined {
+  if (KEY_WRITERS.has(node.type) || (node.type === "ObjectProperty" && parent?.type === "ObjectExpression")) return staticKey(node);
+  if (node.type === "JSXAttribute") return nameText(childNode(node, "name"));
+  const target = node.type === "AssignmentExpression" ? childNode(node, "left") : undefined;
+  return target === undefined ? undefined : staticKey(target, "property");
+}
+
+/** "Earlier callers never set this field" fails as soon as anything in the file writes it for them. */
+function relianceProblem(program: AstNode, reliance: Reliance): Problem {
+  let written: string | undefined;
+  walkAst(program, (node, parent) => {
+    const key = reliance.unreached.has(node) ? undefined : writtenKey(node, parent);
+    if (key !== undefined && reliance.unwrittenKeys.has(key)) written ??= key;
+  });
+  return written === undefined ? undefined : `new optional field "${written}" guards a new branch, but this file already writes a field with that name`;
+}
+
 function comparePrograms(before: ParsedFixture, after: ParsedFixture): Problem {
   const statements = childNodes(before.program, "body");
   const names = collectNames(before.program);
+  const testApi = collectTestApi(statements);
   const facts: ModuleFacts = {
     statements,
     names,
@@ -224,13 +276,17 @@ function comparePrograms(before: ParsedFixture, after: ParsedFixture): Problem {
       before: collectTypes(statements.map(unwrapExport), names),
       after: collectTypes(childNodes(after.program, "body").map(unwrapExport), collectNames(after.program)),
     },
-    assertionRoots: assertionRootsOf(statements),
+    testApi,
+    perStatement: collectStatementFacts(statements, testApi),
+    origins: collectOrigins(statements),
+    reliance: { unwrittenKeys: new Set(), unreached: new Set() },
     reexportsAll: statements.some((statement) => statement.type === "ExportAllDeclaration"),
   };
   const ctx = contextFor(before.program, after.program, facts);
   if (before.jsxPragmas.join("\n") !== after.jsxPragmas.join("\n")) return "JSX pragma comments changed";
   const header = COMPARE_ENGINE.fields(before.program, after.program, ctx, ["body", "extra"]);
-  return header === undefined ? compareModules(childNodes(after.program, "body"), facts) : `file directives changed: ${header}`;
+  if (header !== undefined) return `file directives changed: ${header}`;
+  return compareModules(childNodes(after.program, "body"), facts) ?? relianceProblem(after.program, facts.reliance);
 }
 
 function parseSide(side: string, path: string, source: string): { readonly parsed: ParsedFixture } | { readonly reason: string } {

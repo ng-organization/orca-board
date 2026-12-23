@@ -21,7 +21,10 @@ const INERT_WRAPPERS: Readonly<Record<string, readonly string[]>> = {
   TSInstantiationExpression: ["expression"],
 };
 const INERT_UNARY_OPERATORS: ReadonlySet<unknown> = new Set(["-", "+", "!", "~", "typeof", "void"]);
-/** Casting or `!` can hide a null, and reading through it would throw before the existing statements run. */
+/**
+ * Casting or `!` hides a missing value from the type checker, so reading through it is refused. Reads that
+ * can still throw (a missing nested value, a name declared later, mixed bigint math) are left to `typecheck`.
+ */
 const SAFE_MEMBER_OBJECTS: ReadonlySet<string> = new Set([
   "Identifier", "ThisExpression", "MetaProperty", "MemberExpression", "OptionalMemberExpression", "StringLiteral", "TemplateLiteral",
 ]);
