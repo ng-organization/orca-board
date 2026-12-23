@@ -53,13 +53,13 @@ const UNRESOLVED_REMOTE: ReadonlyArray<readonly [string, GitAnswer, string]> = [
   ["远端文件夹没了", FOLDER_GONE, "remote_git_cwd_missing"],
 ];
 
-it.each(UNRESOLVED_REMOTE)("没查到｜%s：归「其他」，原因短词读得到", async (_label, answer, reason) => {
+it.each(UNRESOLVED_REMOTE)("没查到｜%s：归「其他」，原因短词读得到", async (...[, answer, reason]) => {
   const t = setupUnresolved(always(answer));
   expect(await t.remote()).toEqual(OTHER_PROJECT_SUMMARY);
   expect(t.reason()).toBe(reason);
 });
 
-it.each(UNRESOLVED_REMOTE)("没查到｜%s：不当成确定的结果存，故障过去自己认回来并通知", async (_label, answer) => {
+it.each(UNRESOLVED_REMOTE)("没查到｜%s：不当成确定的结果存，故障过去自己认回来并通知", async (...[, answer]) => {
   const t = setupUnresolved(always(answer));
   await t.remote();
   await nextRetry();
@@ -73,7 +73,7 @@ it.each(UNRESOLVED_REMOTE)("没查到｜%s：不当成确定的结果存，故�
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it.each(UNRESOLVED_REMOTE)("没查到｜%s：以前认出过的照旧用上次的，存盘那条不删", async (_label, answer) => {
+it.each(UNRESOLVED_REMOTE)("没查到｜%s：以前认出过的照旧用上次的，存盘那条不删", async (...[, answer]) => {
   const known = knownEntry("m2");
   const t = setupUnresolved(always(answer), { known });
   expect(await t.remote()).toEqual(known.project);
@@ -106,7 +106,7 @@ function setupUnreadable(code: string, known?: StoreEntry) {
   return { ...t, folder };
 }
 
-it.each(UNREADABLE_FOLDER)("没查到｜目录读不了（%s）：归「其他」，带原因，读得了以后自己认回来并通知", async (_label, code) => {
+it.each(UNREADABLE_FOLDER)("没查到｜目录读不了（%s）：归「其他」，带原因，读得了以后自己认回来并通知", async (...[, code]) => {
   const t = setupUnreadable(code);
   expect(await t.local()).toEqual(OTHER_PROJECT_SUMMARY);
   expect(t.reason(LOCAL_MACHINE_CODE)).toBe(`local_realpath_${code}`);
@@ -117,7 +117,7 @@ it.each(UNREADABLE_FOLDER)("没查到｜目录读不了（%s）：归「其他�
   expect(t.reason(LOCAL_MACHINE_CODE)).toBeNull();
 });
 
-it.each(UNREADABLE_FOLDER)("没查到｜目录读不了（%s）：以前认出过的照旧用上次的，存盘那条不删", async (_label, code) => {
+it.each(UNREADABLE_FOLDER)("没查到｜目录读不了（%s）：以前认出过的照旧用上次的，存盘那条不删", async (...[, code]) => {
   const known = knownEntry(LOCAL_MACHINE_CODE);
   const t = setupUnreadable(code, known);
   await t.local();
@@ -126,7 +126,7 @@ it.each(UNREADABLE_FOLDER)("没查到｜目录读不了（%s）：以前认出�
   expect(t.saved()).toEqual([known.project]);
 });
 
-it.each(UNREADABLE_FOLDER)("日志｜目录读不了（%s）：重试时原因没变就只写一条，不带路径", async (_label, code) => {
+it.each(UNREADABLE_FOLDER)("日志｜目录读不了（%s）：重试时原因没变就只写一条，不带路径", async (...[, code]) => {
   const t = setupUnreadable(code);
   await t.local();
   await nextRetry();
@@ -177,7 +177,7 @@ const STILL_RESOLVING: ReadonlyArray<readonly [string, GitAnswer, string]> = [
   ["远端调用失败", rpcError("unreachable"), "remote_git_rpc_unreachable"],
 ];
 
-it.each(STILL_RESOLVING)("没查到｜%s：照旧归「正在识别项目…」，原因短词读得到", async (_label, answer, reason) => {
+it.each(STILL_RESOLVING)("没查到｜%s：照旧归「正在识别项目…」，原因短词读得到", async (...[, answer, reason]) => {
   const t = setupUnresolved(always(answer));
   expect(await t.remote()).toEqual(RESOLVING_PROJECT_SUMMARY);
   expect(t.reason()).toBe(reason);
@@ -197,7 +197,7 @@ const UNRESOLVED_FOLLOW_UP: ReadonlyArray<readonly [string, GitAnswers, string]>
   ["问本地 origin 的仓库时文件夹没了", originIsFolder(says(TARGET), always(FOLDER_GONE)), "remote_git_cwd_missing"],
 ];
 
-it.each(UNRESOLVED_FOLLOW_UP)("没查到｜认出仓库以后，%s：归组照旧，带原因，不存，自己认回来并通知", async (_label, answers, reason) => {
+it.each(UNRESOLVED_FOLLOW_UP)("没查到｜认出仓库以后，%s：归组照旧，带原因，不存，自己认回来并通知", async (...[, answers, reason]) => {
   const t = setupUnresolved(answers);
   expect(await t.remote()).toMatchObject(LOCAL_PROJECT);
   expect(t.reason()).toBe(reason);
@@ -210,7 +210,7 @@ it.each(UNRESOLVED_FOLLOW_UP)("没查到｜认出仓库以后，%s：归组照�
   expect(t.reason()).toBeNull();
 });
 
-it.each(UNRESOLVED_FOLLOW_UP)("没查到｜认出仓库以后，%s：以前认出过的照旧用上次的，存盘那条不换", async (_label, answers) => {
+it.each(UNRESOLVED_FOLLOW_UP)("没查到｜认出仓库以后，%s：以前认出过的照旧用上次的，存盘那条不换", async (...[, answers]) => {
   const known = knownEntry("m2");
   const t = setupUnresolved(answers, { known });
   await t.remote();
@@ -226,7 +226,7 @@ const DEFINITIVE: ReadonlyArray<readonly [string, GitAnswers, object]> = [
   ["本地 origin 不是仓库", originIsFolder(NOT_A_GITDIR, healthy), LOCAL_PROJECT],
 ];
 
-it.each(DEFINITIVE)("照旧｜git 明确答了「没有」，%s：当确定的结果，只查一次", async (_label, answers, project) => {
+it.each(DEFINITIVE)("照旧｜git 明确答了「没有」，%s：当确定的结果，只查一次", async (...[, answers, project]) => {
   const t = setupUnresolved(answers);
   expect(await t.remote()).toMatchObject(project);
   const asked = t.sent.length;
@@ -236,7 +236,7 @@ it.each(DEFINITIVE)("照旧｜git 明确答了「没有」，%s：当确定的�
   expect(t.sent).toHaveLength(asked);
 });
 
-it.each(DEFINITIVE)("原因｜git 明确答了「没有」，%s：没有「没查到」的原因", async (_label, answers) => {
+it.each(DEFINITIVE)("原因｜git 明确答了「没有」，%s：没有「没查到」的原因", async (...[, answers]) => {
   const t = setupUnresolved(answers);
   await t.remote();
   expect(t.reason()).toBeNull();

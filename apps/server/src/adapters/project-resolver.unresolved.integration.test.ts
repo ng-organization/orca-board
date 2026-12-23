@@ -100,7 +100,7 @@ const BROKEN: ReadonlyArray<readonly [string, BrokenFolder]> = [
   }],
 ];
 
-it.each(BROKEN)("没查到｜本机%s：归「其他」，带原因，修好以后自己认回来并通知", async (_label, { breakIt, fixIt, reason }) => {
+it.each(BROKEN)("没查到｜本机%s：归「其他」，带原因，修好以后自己认回来并通知", async (...[, { breakIt, fixIt, reason }]) => {
   const dir = join(root, "widgets");
   breakIt(dir);
   const t = setup(dir);
