@@ -3,7 +3,7 @@ import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/ap
 import { ObservableState } from "../../shared/store/observable-store.ts";
 import { dropQueueBoundTracked, pruneStaleDequeuedAfterAppend, reconcileQueuedAndTrackedWithBlocks, syncTrackedWithQueuedMessages } from "./conversation-queue-view.ts";
 import { INITIAL_CONVERSATION_SNAPSHOT, appendRetryingMessage, buildMergedOutboundSnapshot, markAllRetryingMessagesFailed, markRetryingMessageFailed, removeRetryingMessage, toRecordOutboundInput, type RecordOutboundMessageInput } from "../delivery/conversation-store-outbound.ts";
-import { applyDeliveryUpdatedEvent, computePageApplyVersions, mergeAppendedBlocks, mergePrependedBlocks, mergeResyncedBlocks, updateTrackedListForDelivery, type ConversationStoreSnapshot, type ConversationViewMode, type RecordedDeliveryEvent, type RetryingFailureCode, type RetryingOutboundMessage, type TrackedOutboundMessage } from "./conversation-store-state.ts";
+import { applyDeliveryUpdatedEvent, computePageApplyVersions, mergeAppendedBlocks, mergePrependedBlocks, mergeResyncedBlocks, resetTelemetryForNewSession, updateTrackedListForDelivery, type ConversationStoreSnapshot, type ConversationViewMode, type RecordedDeliveryEvent, type RetryingFailureCode, type RetryingOutboundMessage, type TrackedOutboundMessage } from "./conversation-store-state.ts";
 
 export type { ConversationStoreSnapshot, ConversationViewMode, TrackedOutboundMessage };
 export type ConversationEventApplyStatus = "applied" | "ignored" | "reload_required";
@@ -107,7 +107,7 @@ class ConversationStoreImpl
     const keepRetrying = this.snapshot.retryingMessages;
     if (page.mode === "empty") {
       this.setSnapshot({
-        ...INITIAL_SNAPSHOT, ...baseVersions, mode: "empty", emptyReason: page.emptyReason ?? null, isCurrentSession: true,
+        ...INITIAL_SNAPSHOT, ...baseVersions, mode: "empty", emptyReason: page.emptyReason ?? null, unknownReason: page.unknownReason ?? null, isCurrentSession: true,
         hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
         trackedMessages: keepTracked, retryingMessages: keepRetrying, deliveryByBlockId: baseDelivery, refreshingCached,
       });
@@ -131,7 +131,7 @@ class ConversationStoreImpl
     this.dequeuedTracked = [];
     this.setSnapshot({
       ...INITIAL_SNAPSHOT, ...baseVersions, mode: "conversation",
-      sessionId: page.sessionId, isCurrentSession: page.isCurrentSession,
+      sessionId: page.sessionId, isCurrentSession: page.isCurrentSession, possiblyOutdated: page.possiblyOutdated ?? null,
       hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq, telemetry,
       blocks: page.blocks, queuedMessages: nextQueued, olderCursor: page.olderCursor, hasMoreOlder: page.hasMoreOlder,
       trackedMessages: rec.tracked, retryingMessages: keepRetrying, deliveryByBlockId: rec.deliveryByBlockId, refreshingCached,
@@ -161,7 +161,7 @@ class ConversationStoreImpl
     const rec = this.reconcileWithDequeued(synced.tracked, mergedBlocks, cur.deliveryByBlockId, nextQueued, this.reloadedBlockIds);
     this.dequeuedTracked = [];
     this.setSnapshot({
-      ...cur, hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq,
+      ...cur, possiblyOutdated: page.possiblyOutdated ?? null, hasPreviousSessions: page.hasPreviousSessions, conversationSeq: page.conversationSeq,
       telemetry: page.telemetry !== undefined ? page.telemetry : cur.telemetry,
       blocks: mergedBlocks, queuedMessages: nextQueued, trackedMessages: rec.tracked, deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: addedNewBlock ? cur.liveAppendVersion + 1 : cur.liveAppendVersion,
@@ -197,7 +197,7 @@ class ConversationStoreImpl
     );
     this.dequeuedTracked = pruneStaleDequeuedAfterAppend({ beforeCount, afterDequeued: this.dequeuedTracked, appendedBlocks: newlyAppended });
     return {
-      ...this.snapshot, mode: "conversation", emptyReason: null, sessionId: event.sessionId,
+      ...this.snapshot, mode: "conversation", emptyReason: null, unknownReason: null, sessionId: event.sessionId,
       conversationSeq: nextSeq, blocks: nextBlocks, trackedMessages: rec.tracked,
       deliveryByBlockId: rec.deliveryByBlockId,
       liveAppendVersion: this.snapshot.liveAppendVersion + 1,
@@ -211,7 +211,7 @@ class ConversationStoreImpl
         return this.applyLiveBlocksAppended(event, nextSeq);
       case "conversation_block_updated":
         return {
-          ...this.snapshot, mode: "conversation", emptyReason: null, sessionId: event.sessionId,
+          ...this.snapshot, mode: "conversation", emptyReason: null, unknownReason: null, sessionId: event.sessionId,
           conversationSeq: nextSeq, blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.block]),
           liveContentVersion: this.snapshot.liveContentVersion + 1, errorCode: null, errorDetail: null,
         };
@@ -233,9 +233,9 @@ class ConversationStoreImpl
       case "conversation_session_switched":
         this.dequeuedTracked = [];
         return {
-          ...this.snapshot, mode: "conversation", emptyReason: null, sessionId: event.sessionId,
-          isCurrentSession: true, hasPreviousSessions: true, conversationSeq: nextSeq,
-          telemetry: this.snapshot.telemetry !== null ? { ...this.snapshot.telemetry, contextUsage: null } : null,
+          ...this.snapshot, mode: "conversation", emptyReason: null, unknownReason: null, sessionId: event.sessionId,
+          isCurrentSession: true, possiblyOutdated: null, hasPreviousSessions: true, conversationSeq: nextSeq,
+          telemetry: resetTelemetryForNewSession(this.snapshot.telemetry),
           blocks: mergeAppendedBlocks(this.snapshot.blocks, [event.divider]),
           queuedMessages: [], trackedMessages: dropQueueBoundTracked(this.snapshot.trackedMessages),
           liveAppendVersion: this.snapshot.liveAppendVersion + 1,

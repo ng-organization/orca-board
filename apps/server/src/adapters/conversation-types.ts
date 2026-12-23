@@ -3,6 +3,7 @@ import type {
   ConversationBlock,
   ConversationBlockId,
   ConversationSessionId,
+  ConversationUnknownReason,
   MachineCode,
   OutputRefId,
   ReasoningEffort,
@@ -43,7 +44,7 @@ export type SessionLocateResult =
   | {
       readonly kind: "empty";
       readonly foregroundAlive?: boolean;
-      readonly reason?: SessionLocateMissReason;
+      readonly reason?: ConversationUnknownReason;
     }
   | { readonly kind: "unsupported"; readonly foregroundAlive?: boolean }
   | { readonly kind: "unreachable" }

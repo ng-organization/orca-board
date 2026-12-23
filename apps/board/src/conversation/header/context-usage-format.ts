@@ -5,6 +5,8 @@ import {
   isQuotaWindowReset,
   type AgentProvider,
   type ContextUsageLevel,
+  type ContextUsageMissing,
+  type ContextUsageUnknownReason,
   type ConversationContextUsage,
   type GetAgentQuotaOutput,
   type QuotaMeasuredWindow,
@@ -67,6 +69,8 @@ export function formatCompactTokens(tokens: number): string {
 
 export type ResolvedContextUsageDisplay =
   | { readonly kind: "unreported" }
+  | { readonly kind: "no_reply_yet" }
+  | { readonly kind: "unknown"; readonly reason: ContextUsageUnknownReason }
   | {
       readonly kind: "reported";
       readonly displayPct: number;
@@ -77,9 +81,11 @@ export type ResolvedContextUsageDisplay =
 
 export function resolveContextUsageDisplay(
   contextUsage: ConversationContextUsage | null | undefined,
+  missing?: ContextUsageMissing,
 ): ResolvedContextUsageDisplay {
   if (contextUsage === null || contextUsage === undefined) {
-    return { kind: "unreported" };
+    if (missing?.status === "unknown") return { kind: "unknown", reason: missing.reason };
+    return { kind: missing?.status === "no_reply_yet" ? "no_reply_yet" : "unreported" };
   }
   const displayPct = Math.min(100, Math.max(0, Math.round(contextUsage.usedPct)));
   return {
@@ -220,6 +226,12 @@ function resolveHighQuotaAlert(
   );
 }
 
+const MISSING_USAGE_TRIGGER_KEYS = {
+  unreported: { plain: "conversation.context_trigger_unreported_label", alert: "conversation.context_trigger_unreported_alert_label" },
+  no_reply_yet: { plain: "conversation.context_trigger_no_reply_label", alert: "conversation.context_trigger_no_reply_alert_label" },
+  unknown: { plain: "conversation.context_trigger_unknown_label", alert: "conversation.context_trigger_unknown_alert_label" },
+} as const satisfies Readonly<Record<Exclude<ResolvedContextUsageDisplay["kind"], "reported">, object>>;
+
 export function formatContextTriggerAriaLabel(
   locale: Locale,
   contextDisplay: ResolvedContextUsageDisplay,
@@ -239,13 +251,14 @@ export function formatContextTriggerAriaLabel(
       percent: contextDisplay.displayPct,
     });
   }
+  const keys = MISSING_USAGE_TRIGGER_KEYS[contextDisplay.kind];
   if (highQuota !== null) {
-    return t(locale, "conversation.context_trigger_unreported_alert_label", {
+    return t(locale, keys.alert, {
       window: highQuota.windowLabel,
       quotaPct: highQuota.quotaPct,
     });
   }
-  return t(locale, "conversation.context_trigger_unreported_label");
+  return t(locale, keys.plain);
 }
 
 export function formatContextUnreportedHint(

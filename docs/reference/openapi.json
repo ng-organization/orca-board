@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-27646f847d8d0e6e",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-27646f847d8d0e6e. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-bd7d2fe0491d3d8f",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-bd7d2fe0491d3d8f. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -3011,6 +3011,83 @@
                 "type": "null"
               }
             ]
+          },
+          "contextUsageMissing": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "const": "not_reported"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "const": "no_reply_yet"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "const": "unknown"
+                  },
+                  "reason": {
+                    "enum": [
+                      "registration_in_other_dir",
+                      "registration_corrupt",
+                      "proc_start_mismatch",
+                      "missing_pid",
+                      "remote_script_failed",
+                      "remote_exec_timeout",
+                      "remote_lsof_failed",
+                      "transcript_missing",
+                      "registration_not_found",
+                      "session_lock_not_found",
+                      "agent_exited",
+                      "local_probe_failed",
+                      "context_limit_unknown",
+                      "usage_record_not_found"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "modelUnknownReason": {
+            "enum": [
+              "registration_in_other_dir",
+              "registration_corrupt",
+              "proc_start_mismatch",
+              "missing_pid",
+              "remote_script_failed",
+              "remote_exec_timeout",
+              "remote_lsof_failed",
+              "transcript_missing",
+              "registration_not_found",
+              "session_lock_not_found",
+              "agent_exited",
+              "local_probe_failed"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -3195,6 +3272,23 @@
                   "session_not_found"
                 ],
                 "type": "string"
+              },
+              "unknownReason": {
+                "enum": [
+                  "registration_in_other_dir",
+                  "registration_corrupt",
+                  "proc_start_mismatch",
+                  "missing_pid",
+                  "remote_script_failed",
+                  "remote_exec_timeout",
+                  "remote_lsof_failed",
+                  "transcript_missing",
+                  "registration_not_found",
+                  "session_lock_not_found",
+                  "agent_exited",
+                  "local_probe_failed"
+                ],
+                "type": "string"
               }
             },
             "required": [
@@ -3274,6 +3368,32 @@
               },
               "hasMoreOlder": {
                 "type": "boolean"
+              },
+              "possiblyOutdated": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "enum": [
+                      "registration_in_other_dir",
+                      "registration_corrupt",
+                      "proc_start_mismatch",
+                      "missing_pid",
+                      "remote_script_failed",
+                      "remote_exec_timeout",
+                      "remote_lsof_failed",
+                      "transcript_missing",
+                      "registration_not_found",
+                      "session_lock_not_found",
+                      "agent_exited",
+                      "local_probe_failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reason"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [

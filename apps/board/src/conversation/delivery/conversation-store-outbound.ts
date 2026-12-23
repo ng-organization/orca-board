@@ -18,7 +18,7 @@ import {
 } from "../session/conversation-store-state.ts";
 
 export const INITIAL_CONVERSATION_SNAPSHOT: ConversationStoreSnapshot = {
-  mode: "loading", emptyReason: null, sessionId: null, isCurrentSession: true, hasPreviousSessions: false,
+  mode: "loading", emptyReason: null, unknownReason: null, possiblyOutdated: null, sessionId: null, isCurrentSession: true, hasPreviousSessions: false,
   conversationSeq: null, telemetry: null, blocks: [], queuedMessages: [], olderCursor: null, hasMoreOlder: false,
   fallbackReason: null, fallbackTerminalId: null, trackedMessages: [], retryingMessages: [], deliveryByBlockId: {},
   loadingOlder: false, refreshingCached: false, errorCode: null, errorDetail: null, liveAppendVersion: 0, liveContentVersion: 0, prependVersion: 0, telemetryVersion: 0,

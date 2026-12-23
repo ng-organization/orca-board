@@ -4,7 +4,7 @@ import {
   QueuedConversationMessageSchema,
   validateQueuedMessagesUnique,
 } from "./conversation-blocks.ts";
-import { ConversationTelemetrySchema } from "./conversation-telemetry.ts";
+import { ConversationTelemetrySchema, ConversationUnknownReasonSchema } from "./conversation-telemetry.ts";
 import {
   AgentIdSchema,
   EventSeqSchema,
@@ -14,11 +14,14 @@ import {
   type AgentId,
 } from "../shared/identifiers.ts";
 import type { Identity } from "../shared/identity.ts";
+import { SESSION_LOCATE_MISS_REASONS } from "../shared/unknown-reasons.ts";
 import {
   ConversationCursorSchema,
   ConversationSessionIdSchema,
   OutputRefIdSchema,
 } from "../shared/session-identifiers.ts";
+
+export * from "../shared/unknown-reasons.ts";
 
 export const CONVERSATION_DEFAULT_PAGE_LIMIT = 50;
 export const CONVERSATION_MAX_PAGE_LIMIT = 200;
@@ -80,23 +83,42 @@ export const CONVERSATION_EMPTY_REASONS = ["no_messages", "session_not_found"] a
 export const ConversationEmptyReasonSchema = z.enum(CONVERSATION_EMPTY_REASONS);
 export type ConversationEmptyReason = z.infer<typeof ConversationEmptyReasonSchema>;
 
-export const SESSION_LOCATE_MISS_REASONS = [
-  "registration_in_other_dir", "registration_corrupt", "proc_start_mismatch", "missing_pid",
-  "remote_script_failed", "remote_exec_timeout", "remote_lsof_failed", "transcript_missing",
-] as const;
 export const SessionLocateMissReasonSchema = z.enum(SESSION_LOCATE_MISS_REASONS);
 export type SessionLocateMissReason = z.infer<typeof SessionLocateMissReasonSchema>;
 
-const EmptyConversationOutputSchema = z.strictObject({
-  ...ConversationOutputBaseFields,
-  mode: z.literal("empty"),
-  sessionId: z.null(),
-  isCurrentSession: z.literal(true),
-  blocks: z.array(ConversationBlockSchema).max(0),
-  olderCursor: z.null(),
-  hasMoreOlder: z.literal(false),
-  emptyReason: ConversationEmptyReasonSchema.optional(),
+/**
+ * `emptyReason` left out means `no_messages` (the agent really has not spoken).
+ * `session_not_found` means the conversation could not be found and must say why.
+ */
+const EmptyConversationOutputSchema = z
+  .strictObject({
+    ...ConversationOutputBaseFields,
+    mode: z.literal("empty"),
+    sessionId: z.null(),
+    isCurrentSession: z.literal(true),
+    blocks: z.array(ConversationBlockSchema).max(0),
+    olderCursor: z.null(),
+    hasMoreOlder: z.literal(false),
+    emptyReason: ConversationEmptyReasonSchema.optional(),
+    unknownReason: ConversationUnknownReasonSchema.optional(),
+  })
+  .superRefine((output, ctx) => {
+    const isNotFound = output.emptyReason === "session_not_found";
+    if (isNotFound === (output.unknownReason !== undefined)) return;
+    ctx.addIssue({
+      code: "custom",
+      path: ["unknownReason"],
+      message: isNotFound
+        ? "unknownReason is required when emptyReason is session_not_found"
+        : "unknownReason is only allowed when emptyReason is session_not_found",
+    });
+  });
+
+/** The page shows the last known conversation because the latest one could not be looked up. */
+export const ConversationPossiblyOutdatedSchema = z.strictObject({
+  reason: ConversationUnknownReasonSchema,
 });
+export type ConversationPossiblyOutdated = z.infer<typeof ConversationPossiblyOutdatedSchema>;
 
 function checkCursorConsistency(
   hasMore: boolean,
@@ -158,6 +180,7 @@ const ActiveConversationOutputSchema = z
     queuedMessages: z.array(QueuedConversationMessageSchema).optional(),
     olderCursor: ConversationCursorSchema.nullable(),
     hasMoreOlder: z.boolean(),
+    possiblyOutdated: ConversationPossiblyOutdatedSchema.optional(),
   })
   .superRefine((output, ctx) => {
     checkCursorConsistency(output.hasMoreOlder, output.olderCursor, "olderCursor", ctx);

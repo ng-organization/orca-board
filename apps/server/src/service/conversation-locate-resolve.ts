@@ -1,4 +1,4 @@
-import { LOCAL_MACHINE_CODE, type AgentId, type ConversationEmptyReason, type ConversationSessionId } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, type AgentId, type ConversationSessionId, type ConversationUnknownReason } from "@orca-board/contract";
 import type { LocatedSession, SessionLocateResult } from "../adapters/conversation-types.ts";
 import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -6,6 +6,7 @@ import { RemoteMachineExecError } from "../adapters/remote-file-slice-reader.ts"
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AgentRuntimeTarget } from "./board-service.ts";
 import type { ConversationErrorResult } from "./conversation-paging.ts";
+import { resolveEmptyUnknownReason, toUnknownReason } from "./conversation-unknown-reason.ts";
 
 export interface ResolvedPreSendWatermark {
   readonly sessionId: ConversationSessionId | null;
@@ -23,8 +24,16 @@ export type TargetSessionForGetResult =
       readonly sessionId: ConversationSessionId | null;
       readonly isCurrent: boolean;
     }
-  | { readonly kind: "empty"; readonly emptyReason?: ConversationEmptyReason }
-  | { readonly kind: "session"; readonly session: LocatedSession; readonly isCurrent: boolean };
+  /** `unknownReason: null` means the agent really has not spoken yet. */
+  | { readonly kind: "empty"; readonly unknownReason: ConversationUnknownReason | null }
+  /** `outdatedReason` is set when the latest session could not be looked up and the last known one stands in. */
+  | { readonly kind: "session"; readonly session: LocatedSession; readonly isCurrent: boolean; readonly outdatedReason: ConversationUnknownReason | null };
+
+/** Whether a read had to say "not found", or show the last known conversation instead of the latest. */
+export function missedLatestSession(target: TargetSessionForGetResult): boolean {
+  if (target.kind === "empty") return target.unknownReason !== null;
+  return target.kind === "session" && target.outdatedReason !== null;
+}
 
 export function findPersistedConversationSession(
   store: StoragePort,
@@ -40,16 +49,6 @@ export function findPersistedConversationSession(
     fullFilePath: current.fullFilePath,
     fileExists: true,
   };
-}
-
-function toEmptyTargetResult(
-  runtime: AgentRuntimeTarget,
-  located: Extract<SessionLocateResult, { readonly kind: "empty" }>,
-): TargetSessionForGetResult {
-  if (runtime.summary.provider === "claude_code" && located.foregroundAlive === true) {
-    return { kind: "empty", emptyReason: "session_not_found" };
-  }
-  return { kind: "empty" };
 }
 
 export async function resolveTargetSessionForGet(params: {
@@ -74,6 +73,7 @@ export async function resolveTargetSessionForGet(params: {
       kind: "session",
       session: { provider: stored.provider, sessionId: stored.sessionId, filePath: stored.filePath, fullFilePath: stored.fullFilePath, fileExists: true },
       isCurrent: stored.isCurrent,
+      outdatedReason: null,
     };
   }
   const located = await params.locateForRuntime(runtime);
@@ -86,7 +86,7 @@ export async function resolveTargetSessionForGet(params: {
       logger.warn("conversation_locate_degraded_to_known_session", {
         agentId: runtime.summary.id, scope: located.scope, reason: located.reason, sessionId: known.sessionId,
       });
-      return { kind: "session", session: known, isCurrent: true };
+      return { kind: "session", session: known, isCurrent: true, outdatedReason: toUnknownReason(located) };
     }
     logger.warn("conversation_locate_temporarily_unavailable", {
       agentId: runtime.summary.id, scope: located.scope, reason: located.reason, machineCode: runtime.summary.machineCode,
@@ -96,9 +96,12 @@ export async function resolveTargetSessionForGet(params: {
       : { kind: "error", error: { ok: false, code: "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE", agentId: runtime.summary.id } };
   }
   if (located.kind === "unsupported") return { kind: "fallback", reason: "unsupported_provider", sessionId: null, isCurrent: true };
-  if (located.kind === "empty") return toEmptyTargetResult(runtime, located);
+  if (located.kind === "empty") {
+    const hasStoredSession = store.listConversationSessions(runtime.summary.id).length > 0;
+    return { kind: "empty", unknownReason: resolveEmptyUnknownReason(runtime, located, hasStoredSession) };
+  }
   params.persistLocatedSession(runtime.summary.id, located.session, null);
-  return { kind: "session", session: located.session, isCurrent: true };
+  return { kind: "session", session: located.session, isCurrent: true, outdatedReason: null };
 }
 
 type PreSendLocateAttempt =

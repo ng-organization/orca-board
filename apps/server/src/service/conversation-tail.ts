@@ -1,8 +1,7 @@
 import {
-  CONVERSATION_STREAM_MIN_INTERVAL_MS, ConversationBlockSchema, LOCAL_MACHINE_CODE,
+  CONVERSATION_STREAM_MIN_INTERVAL_MS, LOCAL_MACHINE_CODE,
   type AgentId, type ConversationEvent, type ConversationResetReason, type ConversationSessionId,
 } from "@orca-board/contract";
-import { makeBlockId } from "../adapters/block-sanitizer.ts";
 import type { LocatedSession, ProviderConversationReader, SessionLocateResult } from "../adapters/conversation-types.ts";
 import { createTailCursorAtOffset, initTailCursorAtEof, readIncrementalJsonl, type JsonlTailCursor } from "../adapters/jsonl-cursor-reader.ts";
 import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
@@ -11,8 +10,9 @@ import type { AgentRuntimeTarget } from "./board-service.ts";
 import type { ConversationOutputStore } from "./conversation-output-store.ts";
 import { applyJsonlLinesToState, createBlockStreamState, shouldFallbackToTerminal, type BlockStreamState } from "./conversation-parser.ts";
 import { logUnrecognizedRecordOnce, type ParsedStreamSegment } from "./conversation-queue-state.ts";
-import { buildConversationTelemetry, serializeTelemetryKey } from "./conversation-telemetry.ts";
-import { buildInitialReplayFrames, drainTailSubscriber, waitForPromiseOrAbort, type TailSubscriber } from "./conversation-tail-stream.ts";
+import { buildConversationTelemetry, serializeTelemetryKey, type ExplainedConversationTelemetry } from "./conversation-telemetry.ts";
+import { buildInitialReplayFrames, buildSessionSwitchedEvent, drainTailSubscriber, waitForPromiseOrAbort, type TailSubscriber } from "./conversation-tail-stream.ts";
+import { hasAgentReply, pageShowsMiss } from "./conversation-unknown-reason.ts";
 import type { DeliveryMatcher } from "./delivery-matcher.ts";
 
 const REMOTE_WORKING_POLL_MS = 1000;
@@ -53,6 +53,9 @@ export class ActiveConversationTail {
   private pendingNudge = false;
   private pendingForceRelocate = false;
   private disposed = false;
+  /** A page may be showing "not found" or an outdated conversation: look again on every poll until the session is found. */
+  private lookingForSession = false;
+  private reloadPageWhenReady = false;
 
   constructor(deps: ConversationTailDeps) {
     this.deps = deps; this.knownSessionIds = new Set(deps.snapshotKnownSessionIds());
@@ -63,9 +66,11 @@ export class ActiveConversationTail {
   getCurrentSessionId(): ConversationSessionId | null { return this.currentSession?.sessionId ?? null; }
   getCurrentByteOffset(): number | null { return this.cursor !== null ? this.cursor.byteOffset : null; }
   isIdle(): boolean { return this.subscribers.size === 0 && !this.deps.deliveryMatcher.hasPending(this.deps.agentId, this.deps.now().getTime()); }
-  private snapshotTelemetryKey(runtime: AgentRuntimeTarget): string {
-    return serializeTelemetryKey(buildConversationTelemetry(runtime.terminal, runtime.summary.provider, this.state.telemetry));
+  keepLookingForSession(): void { this.lookingForSession = true; }
+  private currentTelemetry(runtime: AgentRuntimeTarget): ExplainedConversationTelemetry {
+    return buildConversationTelemetry(runtime.terminal, runtime.summary.provider, this.state.telemetry, { kind: "found", hasReply: hasAgentReply(this.state.blocks) });
   }
+  private snapshotTelemetryKey(runtime: AgentRuntimeTarget): string { return serializeTelemetryKey(this.currentTelemetry(runtime)); }
 
   private pushEvent(event: ConversationEvent): void {
     this.recentEvents.push(event);
@@ -81,17 +86,6 @@ export class ActiveConversationTail {
   private emitReset(reason: ConversationResetReason, sessionId: ConversationSessionId | null): void {
     this.seq += 1;
     this.pushEvent({ kind: "conversation_reset", seq: this.seq, serverTime: this.deps.now().toISOString(), agentId: this.deps.agentId, reason, sessionId });
-  }
-
-  private emitSessionSwitch(previous: ConversationSessionId | null, next: LocatedSession): void {
-    this.seq += 1;
-    const nowIso = this.deps.now().toISOString();
-    const divider = ConversationBlockSchema.parse({
-      kind: "divider", id: makeBlockId("sw", this.seq, 0), sessionId: next.sessionId,
-      timestamp: nowIso, reason: "session_switched", summary: null, previousSessionId: previous,
-    });
-    if (divider.kind !== "divider") return;
-    this.pushEvent({ kind: "conversation_session_switched", seq: this.seq, serverTime: nowIso, agentId: this.deps.agentId, previousSessionId: previous, sessionId: next.sessionId, divider });
   }
 
   private emitParsedSegments(sessionId: ConversationSessionId, segments: readonly ParsedStreamSegment[]): void {
@@ -117,7 +111,7 @@ export class ActiveConversationTail {
   }
 
   private emitTelemetryIfChanged(runtime: AgentRuntimeTarget, sessionId: ConversationSessionId | null): void {
-    const telemetry = buildConversationTelemetry(runtime.terminal, runtime.summary.provider, this.state.telemetry);
+    const telemetry = this.currentTelemetry(runtime);
     const key = serializeTelemetryKey(telemetry);
     if (this.lastEmittedTelemetryKey === key) return;
     this.lastEmittedTelemetryKey = key;
@@ -131,25 +125,38 @@ export class ActiveConversationTail {
   ): Promise<LocatedSession | "degraded" | null> {
     if (this.currentSession !== null && !forceRelocate) return this.currentSession;
     const located = await this.deps.locateSession(runtime, reason);
+    if (this.currentSession === null && pageShowsMiss(runtime, located, this.knownSessionIds.size > 0)) this.lookingForSession = true;
     if (located.kind === "unsupported") { if (!this.inFallback) { this.inFallback = true; this.emitReset("fallback_to_terminal", null); } return null; }
     if (located.kind === "temporarily_unavailable") {
       this.deps.logger.warn("conversation_tail_locate_degraded", { agentId: this.deps.agentId, scope: located.scope, reason: located.reason, hasKnownSession: this.currentSession !== null });
       return this.currentSession ?? "degraded";
     }
-    if (located.kind !== "located") return null;
+    if (located.kind !== "located") return this.currentSession;
     const prev = this.currentSession;
     const wasKnown = this.knownSessionIds.has(located.session.sessionId);
     this.knownSessionIds.add(located.session.sessionId);
     this.deps.persistSession(located.session, null, false);
     this.currentSession = located.session;
     if (prev === null && this.initialPollCompleted && !wasKnown) this.pendingNewSessionReadFromZero = true;
-    if (prev !== null && prev.sessionId !== located.session.sessionId) {
-      this.cursor = null; this.cursorInitialized = false; this.state = createBlockStreamState(); this.lastEmittedTelemetryKey = null; this.inFallback = false;
-      if (wasKnown) { this.pendingSessionSwitchInit = true; await this.initializeCursorForSession(runtime, fileReader, providerReader, located.session); }
-      else { this.deps.deliveryMatcher.anchorSessionWatermark(this.deps.agentId, located.session.sessionId, 0); this.cursorInitialized = true; }
-      this.emitSessionSwitch(prev.sessionId, located.session);
-    }
+    // A new session read from its first line already replaces what the page shows; anything else needs a reload.
+    const streamsWholeFile = !wasKnown && located.session.fileExists && (prev !== null || this.initialPollCompleted);
+    this.reloadPageWhenReady ||= this.lookingForSession && !streamsWholeFile;
+    this.lookingForSession = false;
+    if (prev !== null && prev.sessionId !== located.session.sessionId) await this.switchSession(runtime, fileReader, providerReader, prev.sessionId, located.session, wasKnown);
     return this.currentSession;
+  }
+
+  private async switchSession(
+    runtime: AgentRuntimeTarget, fileReader: FileSliceReaderPort, providerReader: ProviderConversationReader,
+    previous: ConversationSessionId, next: LocatedSession, wasKnown: boolean,
+  ): Promise<void> {
+    this.cursor = null; this.cursorInitialized = false; this.state = createBlockStreamState(); this.lastEmittedTelemetryKey = null; this.inFallback = false;
+    if (wasKnown) { this.pendingSessionSwitchInit = true; await this.initializeCursorForSession(runtime, fileReader, providerReader, next); }
+    else { this.deps.deliveryMatcher.anchorSessionWatermark(this.deps.agentId, next.sessionId, 0); this.cursorInitialized = true; }
+    this.seq += 1;
+    this.pushEvent(buildSessionSwitchedEvent({ seq: this.seq, nowIso: this.deps.now().toISOString(), agentId: this.deps.agentId, previous, next: next.sessionId }));
+    // After a switch the page assumes there was no reply yet; going back to a session with replies has to correct that.
+    if (wasKnown && hasAgentReply(this.state.blocks)) { this.lastEmittedTelemetryKey = null; this.emitTelemetryIfChanged(runtime, next.sessionId); }
   }
 
   private async initializeCursorForSession(
@@ -187,6 +194,10 @@ export class ActiveConversationTail {
     return false;
   }
 
+  private emitReloadIfFoundAgain(sessionId: ConversationSessionId): void {
+    if (this.reloadPageWhenReady) { this.reloadPageWhenReady = false; this.emitReset("resync", sessionId); }
+  }
+
   private syncFileExists(session: LocatedSession, exists: boolean): void {
     if (exists !== session.fileExists) this.currentSession = { ...session, fileExists: exists };
   }
@@ -204,13 +215,13 @@ export class ActiveConversationTail {
     const fileReader = this.deps.getFileReader(runtime);
     if (providerReader === null || fileReader === null) return;
     const needInitialLocate = !this.initialPollCompleted && this.currentSession === null;
-    const session = await this.ensureLocatedSession(runtime, fileReader, providerReader, forceRelocate || needInitialLocate, needInitialLocate ? "initial" : "recheck");
+    const session = await this.ensureLocatedSession(runtime, fileReader, providerReader, forceRelocate || needInitialLocate || this.lookingForSession, needInitialLocate ? "initial" : "recheck");
     if (session === "degraded") return;
     if (session === null) { this.initialPollCompleted = true; return; }
     if (!this.cursorInitialized && !(await this.initializeCursorForSession(runtime, fileReader, providerReader, session))) {
-      this.initialPollCompleted = true; return;
+      this.initialPollCompleted = true; this.emitReloadIfFoundAgain(session.sessionId); return;
     }
-    this.initialPollCompleted = true;
+    this.initialPollCompleted = true; this.emitReloadIfFoundAgain(session.sessionId);
     const inc = await readIncrementalJsonl(fileReader, session.filePath, this.cursor);
     this.cursor = inc.nextCursor;
     if (inc.rotated) { this.fileWasGrowing = false; this.state = createBlockStreamState(); this.lastEmittedTelemetryKey = null; this.inFallback = false; this.emitReset("file_rotated", session.sessionId); return; }

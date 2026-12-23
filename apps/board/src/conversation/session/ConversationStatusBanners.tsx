@@ -1,4 +1,4 @@
-import type { ConversationSessionSummary } from "@orca-board/contract";
+import type { ConversationSessionSummary, ConversationUnknownReason } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { formatBoardApiError } from "../../agents/state/labels.ts";
@@ -7,6 +7,7 @@ import { DetailedOrFallbackError } from "../../shared/errors/DetailedErrorAlert.
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { ConversationViewMode } from "./conversation-store.ts";
 import { formatSessionStartedAt } from "./SessionSelector.tsx";
+import { formatUnknownReason } from "./unknown-reason-labels.ts";
 
 function isSoftRetryingConversationError(code: BoardApiErrorCode | null): boolean {
   return (
@@ -22,6 +23,8 @@ export interface ConversationStatusBannersProps {
   readonly viewedSession: ConversationSessionSummary | null;
   readonly refreshingCached: boolean;
   readonly mode: ConversationViewMode;
+  /** Set while the last known conversation stands in for one that could not be looked up. */
+  readonly outdatedReason: ConversationUnknownReason | null;
   readonly errorCode: BoardApiErrorCode | null;
   readonly errorDetail: InternalErrorDetail | null;
 }
@@ -93,6 +96,15 @@ export function ConversationStatusBanners(
           className="shrink-0 border-b border-solid border-border-subtle bg-status-waiting-bg px-3 py-2 text-caption text-status-waiting-fg"
         >
           {t(props.locale, "conversation.agent_exited_notice")}
+        </div>
+      ) : null}
+      {props.outdatedReason !== null ? (
+        <div
+          role="status"
+          data-testid="conversation-outdated-notice"
+          className="shrink-0 border-b border-solid border-border-subtle bg-status-waiting-bg px-3 py-2 text-caption text-status-waiting-fg"
+        >
+          {t(props.locale, "conversation.possibly_outdated_notice", { reason: formatUnknownReason(props.locale, props.outdatedReason) })}
         </div>
       ) : null}
       {showSoftRetryBanner && props.errorCode !== null ? (

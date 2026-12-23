@@ -11,8 +11,21 @@ export const zhCnConversation = {
   "conversation.empty_body":
     "这个 AI 刚启动还没说过话，开始对话后会实时显示在这里。",
   "conversation.empty_not_found_title": "找不到这段对话的记录",
-  "conversation.empty_not_found_body":
-    "这个 AI 正在运行，但未找到对应的会话登记文件。",
+  "conversation.possibly_outdated_notice": "可能不是最新的：{reason}",
+  "conversation.unknown_reason_registration_in_other_dir": "这个 AI 用的是另一个配置目录，里面没有会话登记",
+  "conversation.unknown_reason_registration_corrupt": "会话登记文件已损坏",
+  "conversation.unknown_reason_proc_start_mismatch": "会话登记对应的是另一个进程",
+  "conversation.unknown_reason_missing_pid": "终端里找不到这个 AI 的进程",
+  "conversation.unknown_reason_remote_script_failed": "对应电脑上的查找程序执行失败",
+  "conversation.unknown_reason_remote_exec_timeout": "在对应电脑上查找超时",
+  "conversation.unknown_reason_remote_lsof_failed": "读不到这个 AI 在对应电脑上打开的文件",
+  "conversation.unknown_reason_transcript_missing": "对话文件已不存在",
+  "conversation.unknown_reason_registration_not_found": "没有找到这个 AI 的会话登记",
+  "conversation.unknown_reason_session_lock_not_found": "没有找到这个 AI 的会话锁文件",
+  "conversation.unknown_reason_agent_exited": "这个 AI 已退出，没有存下对话",
+  "conversation.unknown_reason_local_probe_failed": "读不到本机的进程信息",
+  "conversation.unknown_reason_context_limit_unknown": "不知道这个型号的上下文上限",
+  "conversation.unknown_reason_usage_record_not_found": "对话记录里没有读到用量",
   "conversation.agent_exited_notice": "这个 AI 已退出",
   "conversation.load_older": "加载更早的对话",
   "conversation.loading_older": "正在加载更早内容…",
@@ -43,6 +56,7 @@ export const zhCnConversation = {
   "conversation.detail_context_unreported_by_provider":
     "{provider} 不报上下文用量",
   "conversation.detail_context_unreported": "不报上下文用量",
+  "conversation.detail_context_no_reply_yet": "还没有回复",
   "conversation.detail_account_quota": "账号额度",
   "conversation.context_trigger_label":
     "上下文用量 {percent}%，查看模型与账号额度",
@@ -52,6 +66,14 @@ export const zhCnConversation = {
     "不报上下文用量，查看模型与账号额度",
   "conversation.context_trigger_unreported_alert_label":
     "不报上下文用量，账号 {window} 额度已用 {quotaPct}%",
+  "conversation.context_trigger_unknown_label":
+    "查不到上下文用量，查看模型与账号额度",
+  "conversation.context_trigger_unknown_alert_label":
+    "查不到上下文用量，账号 {window} 额度已用 {quotaPct}%",
+  "conversation.context_trigger_no_reply_label":
+    "还没有上下文用量，查看模型与账号额度",
+  "conversation.context_trigger_no_reply_alert_label":
+    "还没有上下文用量，账号 {window} 额度已用 {quotaPct}%",
   "conversation.more_actions_aria": "更多操作",
   "conversation.rename_title": "改名",
   "conversation.rename_clear_aria": "清空名字",

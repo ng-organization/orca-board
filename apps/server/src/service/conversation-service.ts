@@ -1,6 +1,6 @@
 import {
   CONVERSATION_OUTPUT_MAX_BYTES, LOCAL_MACHINE_CODE, canIdentityReadAgentConversation,
-  type AgentId, type AgentProvider, type ConversationSessionId, type GetConversationInput,
+  type AgentId, type AgentProvider, type ConversationSessionId, type ConversationUnknownReason, type GetConversationInput,
   type GetConversationOutputInput, type Identity, type OutboundMessageId,
 } from "@orca-board/contract";
 import { createAgyConversationReader } from "../adapters/agy-reader.ts";
@@ -12,17 +12,17 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import { PerMachineSerialQueue, RemoteMachineExecError, createRemoteFileSliceReader } from "../adapters/remote-file-slice-reader.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AgentRuntimeTarget, BoardService } from "./board-service.ts";
-import { findPersistedConversationSession, resolvePreSendWatermark, resolveTargetSessionForGet, type ResolvedPreSendWatermark } from "./conversation-locate-resolve.ts";
+import { findPersistedConversationSession, missedLatestSession, resolvePreSendWatermark, resolveTargetSessionForGet, type ResolvedPreSendWatermark } from "./conversation-locate-resolve.ts";
 import { ConversationOutputStore, sliceUtf8TextByBytes } from "./conversation-output-store.ts";
 import {
-  buildEmptyConversationOutput, buildFallbackConversationOutput, loadSessionConversationPage,
+  loadSessionConversationPage, replyWithEmptyPage, replyWithFallbackPage,
   toRemoteExecErrorResult, toStoredSessionsSummary,
   type ConversationErrorResult, type GetConversationResult, type GetOutputResult, type ListSessionsResult, type SubscribeConversationResult,
 } from "./conversation-paging.ts";
 import { logUnrecognizedRecordOnce } from "./conversation-queue-state.ts";
-import { buildConversationTelemetry, createRawConversationTelemetry } from "./conversation-telemetry.ts";
 import { ActiveConversationTail } from "./conversation-tail.ts";
 import { emptyConversationStream } from "./conversation-tail-stream.ts";
+import { ConversationReadHistory } from "./conversation-unknown-reason.ts";
 import { createCursorSigner, type CursorSigner } from "./cursor-signer.ts";
 import { DeliveryMatcher } from "./delivery-matcher.ts";
 import { SessionLocateCache, buildSessionLocateTarget, type SessionLocateReason } from "./session-locate-cache.ts";
@@ -67,6 +67,7 @@ class ConversationServiceImpl implements ConversationService {
   private readonly readers: ReadonlyMap<AgentProvider, ProviderConversationReader>;
   private readonly activeTails = new Map<AgentId, ActiveConversationTail>();
   private readonly warnedUnrecognizedByAgent = new Map<AgentId, Set<string>>();
+  private readonly readHistory = new ConversationReadHistory();
   private readonly unsubscribeLifecycle: () => void;
 
   constructor(options: ConversationServiceOptions) {
@@ -101,6 +102,7 @@ class ConversationServiceImpl implements ConversationService {
     this.outputStore.deleteForAgent(agentId);
     this.deliveryMatcher.deleteForAgent(agentId);
     this.warnedUnrecognizedByAgent.delete(agentId);
+    this.readHistory.delete(agentId);
   }
 
   private getAgentWarnSet(agentId: AgentId): Set<string> {
@@ -123,7 +125,7 @@ class ConversationServiceImpl implements ConversationService {
     if (target === null) {
       const persisted = findPersistedConversationSession(this.options.store, runtime.summary.id);
       if (persisted !== null) return Promise.resolve({ kind: "located", session: persisted });
-      return Promise.resolve(runtime.summary.provider === "claude_code" || runtime.summary.provider === "agy" ? { kind: "empty" } : { kind: "unsupported" });
+      return Promise.resolve(runtime.summary.provider === "claude_code" || runtime.summary.provider === "agy" ? { kind: "empty", reason: "agent_exited" } : { kind: "unsupported" });
     }
     return this.locateCache.locate(runtime.summary.id, target, reason);
   }
@@ -147,13 +149,29 @@ class ConversationServiceImpl implements ConversationService {
       locateSession: (runtime, reason) => this.locateForRuntime(runtime, reason),
       getFileReader: (runtime) => this.getFileReader(runtime),
       getProviderReader: (provider) => this.readers.get(provider) ?? null,
-      persistSession: (session, title, hasNewActivity) => { this.persistLocatedSession(agentId, session, title, hasNewActivity); },
+      persistSession: (session, title, hasNewActivity) => {
+        this.persistLocatedSession(agentId, session, title, hasNewActivity);
+        if (hasNewActivity === true) this.readHistory.markContentRead(agentId, session.sessionId);
+      },
       snapshotKnownSessionIds: () => this.options.store.listConversationSessions(agentId).map((s) => s.sessionId),
       onConversationSeqAdvanced: (id, seq) => { this.options.boardService.notifyConversationUpdated(id, seq); },
       onEmpty: (id) => { const cur = this.activeTails.get(id); if (cur !== undefined && cur.isIdle()) { cur.dispose(); this.activeTails.delete(id); } },
     });
+    if (this.readHistory.isMissed(agentId)) tail.keepLookingForSession();
     this.activeTails.set(agentId, tail);
     return tail;
+  }
+
+  /** Remembers whether this read found the latest session; the live tail then keeps looking and has the page reload once it is found. */
+  private noteReadOutcome(agentId: AgentId, missed: boolean): void {
+    this.readHistory.setMissed(agentId, missed);
+    if (missed) this.activeTails.get(agentId)?.keepLookingForSession();
+  }
+
+  /** A session whose file is not there: never written yet (`null`), or gone after it had content. */
+  private explainMissingFile(agentId: AgentId, sessionId: ConversationSessionId, outdatedReason: ConversationUnknownReason | null): ConversationUnknownReason | null {
+    if (outdatedReason !== null) return outdatedReason;
+    return this.readHistory.hadContent(agentId, sessionId, this.options.store.getConversationSession(agentId, sessionId)) ? "transcript_missing" : null;
   }
 
   async getConversation(identity: Identity, input: GetConversationInput): Promise<GetConversationResult> {
@@ -171,31 +189,27 @@ class ConversationServiceImpl implements ConversationService {
     });
     const hasPreviousSessions = this.options.store.listConversationSessions(input.agentId).length > 1;
     if (targetRes.kind === "error") return targetRes.error;
-    if (targetRes.kind === "empty" || (targetRes.kind === "session" && !targetRes.session.fileExists && targetRes.isCurrent)) {
-      if (input.beforeCursor !== undefined) return { ok: false, code: "INVALID_CURSOR", field: "beforeCursor" };
-      const telemetry = buildConversationTelemetry(runtime.terminal, runtime.summary.provider, createRawConversationTelemetry());
-      const emptyReason = targetRes.kind === "empty" ? targetRes.emptyReason : undefined;
-      return { ok: true, output: buildEmptyConversationOutput({ agentId: input.agentId, serverTime: nowIso, conversationSeq, hasPreviousSessions, ...(emptyReason !== undefined ? { emptyReason } : {}), telemetry }) };
-    }
-    if (targetRes.kind === "fallback") {
-      const telemetry = buildConversationTelemetry(runtime.terminal, runtime.summary.provider, createRawConversationTelemetry());
-      return { ok: true, output: buildFallbackConversationOutput({ agentId: input.agentId, terminalId: runtime.summary.terminalId, serverTime: nowIso, conversationSeq, hasPreviousSessions, sessionId: targetRes.sessionId, isCurrentSession: targetRes.isCurrent, fallbackReason: targetRes.reason, telemetry }) };
-    }
+    if (input.sessionId === undefined) this.noteReadOutcome(input.agentId, missedLatestSession(targetRes));
+    const base = { agentId: input.agentId, serverTime: nowIso, conversationSeq, hasPreviousSessions };
+    if (targetRes.kind === "empty") return replyWithEmptyPage(input, runtime, base, targetRes.unknownReason);
+    if (targetRes.kind === "fallback") return replyWithFallbackPage(runtime, base, targetRes);
+    const { session, isCurrent, outdatedReason } = targetRes;
+    const missingFileReason = isCurrent ? this.explainMissingFile(input.agentId, session.sessionId, outdatedReason) : "transcript_missing";
+    if (isCurrent && !session.fileExists) return replyWithEmptyPage(input, runtime, base, missingFileReason);
     const fileReader = this.getFileReader(runtime);
-    const providerReader = this.readers.get(targetRes.session.provider);
+    const providerReader = this.readers.get(session.provider);
     if (fileReader === null) return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: runtime.summary.machineCode };
-    if (providerReader === undefined) {
-      const telemetry = buildConversationTelemetry(runtime.terminal, runtime.summary.provider, createRawConversationTelemetry());
-      return { ok: true, output: buildFallbackConversationOutput({ agentId: input.agentId, terminalId: runtime.summary.terminalId, serverTime: nowIso, conversationSeq, hasPreviousSessions, sessionId: targetRes.session.sessionId, isCurrentSession: targetRes.isCurrent, fallbackReason: "unsupported_provider", telemetry }) };
-    }
+    if (providerReader === undefined) return replyWithFallbackPage(runtime, base, { sessionId: session.sessionId, isCurrent, reason: "unsupported_provider" });
     return loadSessionConversationPage({
-      input, runtime, session: targetRes.session, isCurrent: targetRes.isCurrent, fileReader, providerReader,
+      input, runtime, session, isCurrent, fileReader, providerReader,
       outputStore: this.outputStore, deliveryMatcher: this.deliveryMatcher, cursorSigner: this.cursorSigner,
       conversationSeq, hasPreviousSessions, nowIso, nowMs: nowDate.getTime(),
       ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
-      onTitle: (title) => { this.persistLocatedSession(input.agentId, targetRes.session, title); },
+      missingFileReason, outdatedReason,
+      onContentRead: () => { this.readHistory.markContentRead(input.agentId, session.sessionId); },
+      onTitle: (title) => { this.persistLocatedSession(input.agentId, session, title); },
       onUnrecognizedRecord: (signal) => {
-        logUnrecognizedRecordOnce({ seenKeys: this.getAgentWarnSet(input.agentId), logger: this.options.logger, agentId: input.agentId, session: targetRes.session, signal });
+        logUnrecognizedRecordOnce({ seenKeys: this.getAgentWarnSet(input.agentId), logger: this.options.logger, agentId: input.agentId, session, signal });
       },
     });
   }

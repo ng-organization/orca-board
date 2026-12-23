@@ -4,7 +4,10 @@ import {
   computeContextUsage,
   parseModelMetadata,
   type AgentProvider,
+  type ContextUsageMissing,
+  type ConversationContextUsage,
   type ConversationTelemetry,
+  type ConversationUnknownReason,
   type ParsedModelMetadata,
   type ReasoningEffort,
 } from "@orca-board/contract";
@@ -51,6 +54,22 @@ function mergeOlderRawTelemetry(
     effort: newer.modelId !== null ? newer.effort : older.effort,
     usedTokens: newer.usedTokens ?? older.usedTokens,
   };
+}
+
+/** Whether the conversation behind this telemetry was found, and whether the agent has replied in it. */
+export type ConversationLookup =
+  | { readonly kind: "found"; readonly hasReply: boolean }
+  | { readonly kind: "unknown"; readonly reason: ConversationUnknownReason };
+
+/** What the server must send: no context usage always comes with why (ADR 0029). */
+export type ExplainedConversationTelemetry = Omit<ConversationTelemetry, "contextUsage" | "contextUsageMissing"> & (
+  | { readonly contextUsage: ConversationContextUsage }
+  | { readonly contextUsage: null; readonly contextUsageMissing: ContextUsageMissing }
+);
+
+/** `reason: null` means the agent really has not spoken yet. */
+export function lookupOfEmptyConversation(reason: ConversationUnknownReason | null): ConversationLookup {
+  return reason !== null ? { kind: "unknown", reason } : { kind: "found", hasReply: false };
 }
 
 function nonEmptyTrimmed(value: string | null | undefined): string | null {
@@ -139,7 +158,9 @@ function assembleConversationTelemetry(
   parsed: ParsedModelMetadata,
   usedTokens: number | null,
   maxContextTokens: number | null,
-): ConversationTelemetry {
+  lookup: ConversationLookup,
+  missing: ContextUsageMissing,
+): ExplainedConversationTelemetry {
   const contextUsage =
     usedTokens !== null && maxContextTokens !== null
       ? computeContextUsage(usedTokens, maxContextTokens)
@@ -149,14 +170,25 @@ function assembleConversationTelemetry(
     modelShortName: parsed.modelShortName,
     modelFullName: parsed.modelFullName,
     effort: parsed.effort,
-    contextUsage,
+    ...(contextUsage !== null ? { contextUsage } : { contextUsage, contextUsageMissing: missing }),
+    ...(parsed.modelId === null && lookup.kind === "unknown" ? { modelUnknownReason: lookup.reason } : {}),
   };
+}
+
+const NOT_REPORTED: ContextUsageMissing = { status: "not_reported" };
+
+function explainMissingClaudeUsage(raw: RawConversationTelemetry, lookup: ConversationLookup): ContextUsageMissing {
+  if (lookup.kind === "unknown") return { status: "unknown", reason: lookup.reason };
+  if (raw.usedTokens !== null) return { status: "unknown", reason: "context_limit_unknown" };
+  const replied = lookup.hasReply || raw.modelId !== null;
+  return replied ? { status: "unknown", reason: "usage_record_not_found" } : { status: "no_reply_yet" };
 }
 
 function buildClaudeTelemetry(
   term: TerminalTelemetryMeta,
   raw: RawConversationTelemetry,
-): ConversationTelemetry {
+  lookup: ConversationLookup,
+): ExplainedConversationTelemetry {
   const modelSource = term.isManaged
     ? (term.labelModel ?? raw.modelId ?? term.argvModel)
     : (raw.modelId ?? term.argvModel);
@@ -171,13 +203,14 @@ function buildClaudeTelemetry(
     windowSource === parsed.modelId
       ? parsed.maxContextTokens
       : parseModelMetadata(windowSource).maxContextTokens;
-  return assembleConversationTelemetry(parsed, raw.usedTokens, maxContextTokens);
+  return assembleConversationTelemetry(parsed, raw.usedTokens, maxContextTokens, lookup, explainMissingClaudeUsage(raw, lookup));
 }
 
 function buildAgyTelemetry(
   term: TerminalTelemetryMeta,
   raw: RawConversationTelemetry,
-): ConversationTelemetry {
+  lookup: ConversationLookup,
+): ExplainedConversationTelemetry {
   const modelSource = term.isManaged
     ? (term.labelModel ?? term.argvModel ?? raw.modelId)
     : (term.argvModel ?? raw.modelId);
@@ -186,7 +219,7 @@ function buildAgyTelemetry(
   const maxContextTokens =
     parsed.maxContextTokens ??
     (raw.modelId !== null ? parseModelMetadata(raw.modelId).maxContextTokens : null);
-  return assembleConversationTelemetry(parsed, raw.usedTokens, maxContextTokens);
+  return assembleConversationTelemetry(parsed, raw.usedTokens, maxContextTokens, lookup, NOT_REPORTED);
 }
 
 /**
@@ -198,12 +231,13 @@ export function buildConversationTelemetry(
   terminal: HerdrTerminal | null,
   provider: AgentProvider,
   raw: RawConversationTelemetry,
-): ConversationTelemetry {
+  lookup: ConversationLookup = { kind: "found", hasReply: false },
+): ExplainedConversationTelemetry {
   const term = extractTerminalTelemetryMeta(terminal);
-  if (provider === "claude_code") return buildClaudeTelemetry(term, raw);
-  if (provider === "agy") return buildAgyTelemetry(term, raw);
+  if (provider === "claude_code") return buildClaudeTelemetry(term, raw, lookup);
+  if (provider === "agy") return buildAgyTelemetry(term, raw, lookup);
   const parsed = parseModelMetadata(term.labelModel ?? term.argvModel, term.labelEffort ?? term.argvEffort);
-  return assembleConversationTelemetry(parsed, null, null);
+  return assembleConversationTelemetry(parsed, null, null, lookup, NOT_REPORTED);
 }
 
 export function serializeTelemetryKey(telemetry: ConversationTelemetry): string {

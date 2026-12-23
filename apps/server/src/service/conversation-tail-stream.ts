@@ -1,4 +1,5 @@
-import type { ConversationEvent, ConversationSessionId, AgentId } from "@orca-board/contract";
+import { DividerBlockSchema, type AgentId, type ConversationEvent, type ConversationSessionId } from "@orca-board/contract";
+import { makeBlockId } from "../adapters/block-sanitizer.ts";
 
 export interface TailSubscriber {
   readonly buffer: ConversationEvent[];
@@ -80,6 +81,21 @@ export function drainTailSubscriber(params: {
 
 export async function* emptyConversationStream(): AsyncGenerator<ConversationEvent, void, void> {
   // intentionally yields nothing
+}
+
+export function buildSessionSwitchedEvent(params: {
+  readonly seq: number;
+  readonly nowIso: string;
+  readonly agentId: AgentId;
+  readonly previous: ConversationSessionId | null;
+  readonly next: ConversationSessionId;
+}): ConversationEvent {
+  const { seq, nowIso, agentId, previous, next } = params;
+  const divider = DividerBlockSchema.parse({
+    kind: "divider", id: makeBlockId("sw", seq, 0), sessionId: next,
+    timestamp: nowIso, reason: "session_switched", summary: null, previousSessionId: previous,
+  });
+  return { kind: "conversation_session_switched", seq, serverTime: nowIso, agentId, previousSessionId: previous, sessionId: next, divider };
 }
 
 export function buildInitialReplayFrames(params: {
