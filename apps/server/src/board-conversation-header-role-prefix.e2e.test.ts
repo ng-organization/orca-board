@@ -2,16 +2,16 @@ import type { Locator } from "playwright-core";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import { resolveLocalMachineDisplayName } from "./adapters/config.ts";
-import { readSubtitle } from "./board-header-model-context-943-cases-test-fixture.ts";
+import { readSubtitle } from "./board-header-measure-test-fixture.ts";
 import {
   PHONE, claudeReply, startHeaderBoard, type HeaderBoard, type HeaderTerminal, type HeaderWindow,
-} from "./board-header-model-context-943-test-fixture.ts";
+} from "./board-header-page-test-fixture.ts";
 import { ownerLine } from "./conversation-header-test-fixture.ts";
 
 // #981 验收（看板 e2e，手机 390×844、触屏、手指 tap）：打开名为「负责人：首页项目卡」（role=lead）的对话，
 // 标题下的元信息行看得到的字里不再出现「负责人」，也不留开头的「·」或连续的「··」，来源和状态照常；读屏照样读得到「负责人」。
 // 对照：不带角色前缀的 claude-liaison（role=liaison），元信息行照常出现「对接」。
-// 真后台 + 预打包看板 + 进程内假 herdr-core（#943 夹具）；只读页面上看得到 / 读屏读得到的东西。
+// 真后台 + 预打包看板 + 进程内假 herdr-core（夹具 board-header-page-test-fixture.ts）；只读页面上看得到 / 读屏读得到的东西。
 
 const LEAD_NAME = "负责人：首页项目卡";
 const LIAISON_NAME = "claude-liaison";
@@ -19,19 +19,15 @@ const LOCAL_MACHINE = resolveLocalMachineDisplayName(null);
 const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 const records = (ask: string) => [ownerLine(1, ask), claudeReply(2, "claude-opus-5-5", 120_000, "好的，马上看。")];
 const TERMINALS: readonly HeaderTerminal[] = [
-  { address: "t1", name: LEAD_NAME, app: "claude-code", argv: ["claude"], labels: { role: "lead" }, records: records("首页项目卡改好了吗？") },
-  { address: "t2", name: LIAISON_NAME, app: "claude-code", argv: ["claude"], labels: { role: "liaison" }, records: records("帮我对接一下。") },
+  { address: "t1", name: LEAD_NAME, app: "claude-code", labels: { role: "lead" }, records: records("首页项目卡改好了吗？") },
+  { address: "t2", name: LIAISON_NAME, app: "claude-code", labels: { role: "liaison" }, records: records("帮我对接一下。") },
 ];
-const LABELS = {
-  "zh-CN": { trigger: /上下文用量/u, sheetTitle: "模型与用量" },
-  en: { trigger: /context usage/iu, sheetTitle: "Model & usage" },
-} as const;
 const COLLAPSED = '[data-testid^="project-row-"] [aria-expanded="false"], [role="treeitem"][aria-expanded="false"]';
 
 let board: HeaderBoard | null = null;
 
 beforeAll(async () => {
-  board = await startHeaderBoard(TERMINALS, LABELS);
+  board = await startHeaderBoard(TERMINALS);
 });
 
 afterAll(async () => {
@@ -40,7 +36,7 @@ afterAll(async () => {
 
 async function withPhone(body: (win: HeaderWindow) => Promise<void>): Promise<void> {
   if (board === null) throw new Error("#981 header board was not started");
-  const win = await board.open(PHONE, "zh-CN", {});
+  const win = await board.open(PHONE, "zh-CN");
   try {
     await body(win);
   } finally {
