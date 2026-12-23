@@ -14,7 +14,6 @@ import {
   SECRET,
   commitClean,
   commitLeaks,
-  createBareRepo,
   hasCommit,
   unnamedCommits,
 } from "./remote-history-test-fixture.ts";
@@ -51,12 +50,8 @@ function shimRepo(): Repo {
 }
 
 /** 仓库自带钩子那边的仓：main 已经推到远端。 */
-async function hooksRepo(): Promise<Repo> {
-  const tool = { realGitPath: hooks.realGitPath, env: hooks.baseEnv };
-  const remote = await createBareRepo(tool, join(hooks.tempDir, "remote.git"));
-  await hooks.git(["remote", "add", "origin", remote]);
-  await hooks.git(["push", "-q", "origin", "main"]);
-  return { tool, dir: hooks.repoDir, remote, git: hooks.git };
+function hooksRepo(): Repo {
+  return { tool: { realGitPath: hooks.realGitPath, env: hooks.baseEnv }, dir: hooks.repoDir, remote: hooks.remoteRepo, git: hooks.git };
 }
 
 /** commit-graph 和 multi-pack-index 是同一种分块格式：改掉其中一块，再补上结尾的校验和。 */
@@ -139,7 +134,7 @@ it.each([
 });
 
 it("仓库自带的钩子：commit-graph 把旧提交藏起来，推送时用 -c 停用缓存——拦下", async () => {
-  const repo = await hooksRepo();
+  const repo = hooksRepo();
   const { leak, tip } = await commitOldBranch(repo);
   await forgeParent(repo, false, tip, await repo.git(["rev-parse", "refs/remotes/origin/main"]));
   const res = await pushWithRepoHook(repo, "old", { config: "core.commitGraph=false" });
@@ -147,7 +142,7 @@ it("仓库自带的钩子：commit-graph 把旧提交藏起来，推送时用 -c
 });
 
 it("仓库自带的钩子：commit-graph 把旧提交藏起来，用 GIT_TEST_COMMIT_GRAPH 重开缓存，推送因为一行不相干的 grafts 不用它——拦下", async () => {
-  const repo = await hooksRepo();
+  const repo = hooksRepo();
   const { leak, tip } = await commitOldBranch(repo);
   await forgeParent(repo, false, tip, await repo.git(["rev-parse", "refs/remotes/origin/main"]));
   writeFileSync(join(repo.dir, ".git", "info", "grafts"), `${"1".repeat(40)}\n`);
@@ -156,7 +151,7 @@ it("仓库自带的钩子：commit-graph 把旧提交藏起来，用 GIT_TEST_CO
 });
 
 it("仓库自带的钩子：multi-pack-index 把带密钥的提交指到干净的提交上，推送时用 -c 停用缓存——拦下", async () => {
-  const repo = await hooksRepo();
+  const repo = hooksRepo();
   const base = await repo.git(["rev-parse", "HEAD"]);
   const clean = await commitClean(repo.tool, repo.dir);
   await repo.git(["branch", "clean-copy"]);

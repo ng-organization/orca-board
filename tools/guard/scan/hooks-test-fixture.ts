@@ -15,7 +15,6 @@ import {
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const HOOKS_DIR = join(REPO_ROOT, ".githooks");
-const PRE_PUSH_URL = "https://example.invalid/repo.git";
 export const ZERO_SHA = "0".repeat(40);
 /** 只写在夹具仓库的 .gitleaks.toml 里，内置规则认不出：命中它才说明扫描用上了仓库自己的配置。规则里拆成 [w]，免得配置文件自己命中。 */
 export const REPO_RULE_WORD = "fixture-repo-only-word";
@@ -28,11 +27,20 @@ regex = '''fixture-repo-only-[w]ord'''
 type Env = Readonly<Record<string, string | undefined>>;
 type RunResult = Awaited<ReturnType<typeof spawnCommand>>;
 
+/** 推 main 一条分支，网址由测试指定。 */
+interface PrePushToUrl {
+  readonly url: string;
+  readonly newSha: string;
+  readonly oldSha: string;
+}
+
 export interface HooksTestFixture {
   readonly tempDir: string;
   readonly toolBinDir: string;
   readonly realGitPath: string;
   readonly repoDir: string;
+  /** origin 指着的裸仓库，已经有 main。 */
+  readonly remoteRepo: string;
   readonly baseSha: string;
   readonly privateConfigPath: string;
   readonly baseEnv: Env;
@@ -42,8 +50,12 @@ export interface HooksTestFixture {
   readonly runPreCommit: (env?: Env) => Promise<RunResult>;
   /** 建附注标签，返回标签对象的 sha。 */
   readonly annotatedTag: (name: string, target: string, message: string) => Promise<string>;
-  /** stdin 是 git 交给钩子的引用清单。 */
-  readonly runPrePush: (stdin: string, env?: Env, remoteName?: string) => Promise<RunResult>;
+  /** 再加一个远端：真的裸仓库，已经有 main。返回它的目录。 */
+  readonly addRemote: (name: string) => Promise<string>;
+  /** git 推送时交给钩子的网址；remote 是远端名，也可以直接是网址。 */
+  readonly pushUrlOf: (remote: string) => Promise<string>;
+  /** 给字符串时，它是 git 交给钩子的引用清单，网址取这个远端配的。 */
+  readonly runPrePush: (push: string | PrePushToUrl, env?: Env, remoteName?: string) => Promise<RunResult>;
   readonly cleanup: () => Promise<void>;
 }
 
@@ -54,15 +66,38 @@ async function writeFiles(dir: string, files: Readonly<Record<string, string | B
   }
 }
 
-async function writeRepoConfig(repoDir: string): Promise<void> {
+async function stageRepoConfig(git: HooksTestFixture["git"], repoDir: string): Promise<void> {
   const target = join(repoDir, ".gitleaks.toml");
   await copyFile(join(REPO_ROOT, ".gitleaks.toml"), target);
   await appendFile(target, REPO_RULE);
+  await git(["add", ".gitleaks.toml"]);
 }
 
 async function annotatedTag(git: HooksTestFixture["git"], name: string, target: string, message: string): Promise<string> {
   await git(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "tag", "-a", name, target, "-m", message]);
   return git(["rev-parse", `refs/tags/${name}`]);
+}
+
+async function addRemote(fx: Pick<HooksTestFixture, "tempDir" | "git">, name: string): Promise<string> {
+  const dir = join(fx.tempDir, `${name}.git`);
+  await mkdir(dir);
+  await fx.git(["init", "--bare", "-q", "-b", "main"], dir);
+  await fx.git(["remote", "add", name, dir]);
+  await fx.git(["push", "-q", name, "main"]);
+  return dir;
+}
+
+async function runPrePush(
+  fx: Pick<HooksTestFixture, "repoDir" | "pushUrlOf">,
+  push: string | PrePushToUrl,
+  env: Env,
+  remoteName: string,
+): Promise<RunResult> {
+  const { url, stdin } =
+    typeof push === "string"
+      ? { url: await fx.pushUrlOf(remoteName), stdin: push }
+      : { url: push.url, stdin: `refs/heads/main ${push.newSha} refs/heads/main ${push.oldSha}\n` };
+  return spawnCommand({ bin: join(HOOKS_DIR, "pre-push"), args: [remoteName, url], cwd: fx.repoDir, env, stdin });
 }
 
 /** 本地仓库已提交 .gitleaks.toml，origin 是临时目录里的裸仓库；钩子和扫描都用真 git、真 gitleaks。 */
@@ -87,8 +122,9 @@ export async function createHooksTestFixture(): Promise<HooksTestFixture> {
     GIT_CONFIG_NOSYSTEM: "1",
     ORCA_BOARD_PRIVATE_GITLEAKS: privateConfigPath,
   };
-  const { localRepo: repoDir } = await createGuardRepoPair({ dir: tempDir, realGitPath, env: baseEnv });
+  const { localRepo: repoDir, remoteRepo } = await createGuardRepoPair({ dir: tempDir, realGitPath, env: baseEnv });
   const git: HooksTestFixture["git"] = (args, cwd = repoDir) => runRealGit(realGitPath, cwd, args, baseEnv);
+  const pushUrlOf: HooksTestFixture["pushUrlOf"] = (remote) => git(["ls-remote", "--get-url", remote]);
   const commitFile: HooksTestFixture["commitFile"] = (fileName, content, message, authorName) =>
     commitTestFile({
       realGitPath,
@@ -99,8 +135,7 @@ export async function createHooksTestFixture(): Promise<HooksTestFixture> {
       message,
       ...(authorName !== undefined ? { authorName } : {}),
     });
-  await writeRepoConfig(repoDir);
-  await git(["add", ".gitleaks.toml"]);
+  await stageRepoConfig(git, repoDir);
   const baseSha = await commitFile("base.txt", "干净的起点\n", "base");
   await git(["push", "-q", "origin", "main"]);
 
@@ -109,6 +144,7 @@ export async function createHooksTestFixture(): Promise<HooksTestFixture> {
     toolBinDir,
     realGitPath,
     repoDir,
+    remoteRepo,
     baseSha,
     privateConfigPath,
     baseEnv,
@@ -121,8 +157,9 @@ export async function createHooksTestFixture(): Promise<HooksTestFixture> {
     annotatedTag: (name, target, message) => annotatedTag(git, name, target, message),
     runPreCommit: (env = baseEnv) =>
       spawnCommand({ bin: join(HOOKS_DIR, "pre-commit"), args: [], cwd: repoDir, env }),
-    runPrePush: (stdin, env = baseEnv, remoteName = "origin") =>
-      spawnCommand({ bin: join(HOOKS_DIR, "pre-push"), args: [remoteName, PRE_PUSH_URL], cwd: repoDir, env, stdin }),
+    addRemote: (name) => addRemote({ tempDir, git }, name),
+    pushUrlOf,
+    runPrePush: (push, env = baseEnv, remoteName = "origin") => runPrePush({ repoDir, pushUrlOf }, push, env, remoteName),
     cleanup: () => removeGuardTempDir(tempDir),
   };
 }
