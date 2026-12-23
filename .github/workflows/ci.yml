@@ -11,6 +11,7 @@
 # check 事件感知严格核对：static / test-unit / test-integration / test-e2e 在正式 PR 和 merge_group 必须 success、push 必须 skipped，warm-cache 正好相反；pr-guard 在 PR 必须 success、非 PR 必须 skipped；
 # bug-regression 在正式的 bug PR 必须 success、非 bug PR 与非 PR 必须 skipped；其余结果一律判红。merge_group 的 PR 策略由 merge-group-guard.yml 在主干信任根上执行，不受本次改动影响。
 # 草稿 PR 不跑 test-e2e 和 bug-regression，check 一律判红；转成正式（ready_for_review）自动跑全套（#1410）。被跳过的必过检查 GitHub 当成通过，草稿留下绿的或跳过的，没跑过全套的提交就能进合并队列。
+# 改动全是真实文档时，三个测试任务只跑会读真实文档的那组（e2e 只在第 1 片跑）；由各任务装依赖之前的 scope 步骤判，PR 目标不是默认分支、pr-guard 查到的头已经不是事件里的头、或输出不是恰好 docs 就跑全套（#1654）。
 # concurrency：同一 PR 的新推送取消旧的 pull_request 运行；merge_group 与 push 按各自 ref 加提交号独立成组且绝不取消（组内带 sha，避免同组排队时旧的等待运行被替换）。
 name: ci
 
@@ -193,6 +194,19 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      - name: Decide test scope (docs-only or full)
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_BRANCH: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || needs.pr-guard.outputs.merge_base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          GUARD_HEAD_SHA: ${{ needs.pr-guard.outputs.head_sha }}
+        # PR 的目标不是默认分支、或 pr-guard 查到的头已经不是事件里的头时不给基准，脚本就判 full。在 shell 里比是因为表达式里的 == 不分大小写。
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && { [ "$TARGET_BRANCH" != "$DEFAULT_BRANCH" ] || [ "$GUARD_HEAD_SHA" != "$HEAD_SHA" ]; }; then BASE_SHA=""; fi
+          node tools/testing/runner-isolation/decide-test-scope.ts --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: Install dependencies without lifecycle scripts for PR base sync
         if: github.event_name == 'pull_request'
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -220,7 +234,14 @@ jobs:
           tools/install-actionlint.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Test (unit)
+        if: steps.scope.outputs.scope != 'docs'
         run: pnpm run test --project unit
+      - name: Test (unit, docs-only change)
+        if: steps.scope.outputs.scope == 'docs'
+        run: |
+          files=$(node tools/testing/runner-isolation/doc-reading-tests.ts --project unit)
+          [ -n "$files" ] || { echo "没有列出会读真实文档的 unit 测试" >&2; exit 1; }
+          printf '%s\n' "$files" | xargs pnpm run test --project unit
 
   test-integration:
     needs: [pr-guard]
@@ -236,6 +257,19 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      - name: Decide test scope (docs-only or full)
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_BRANCH: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || needs.pr-guard.outputs.merge_base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          GUARD_HEAD_SHA: ${{ needs.pr-guard.outputs.head_sha }}
+        # PR 的目标不是默认分支、或 pr-guard 查到的头已经不是事件里的头时不给基准，脚本就判 full。在 shell 里比是因为表达式里的 == 不分大小写。
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && { [ "$TARGET_BRANCH" != "$DEFAULT_BRANCH" ] || [ "$GUARD_HEAD_SHA" != "$HEAD_SHA" ]; }; then BASE_SHA=""; fi
+          node tools/testing/runner-isolation/decide-test-scope.ts --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: Install dependencies without lifecycle scripts for PR base sync
         if: github.event_name == 'pull_request'
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -263,7 +297,14 @@ jobs:
           tools/install-actionlint.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Test (integration)
+        if: steps.scope.outputs.scope != 'docs'
         run: pnpm run test --project integration
+      - name: Test (integration, docs-only change)
+        if: steps.scope.outputs.scope == 'docs'
+        run: |
+          files=$(node tools/testing/runner-isolation/doc-reading-tests.ts --project integration)
+          [ -n "$files" ] || { echo "没有列出会读真实文档的 integration 测试" >&2; exit 1; }
+          printf '%s\n' "$files" | xargs pnpm run test --project integration
 
   test-e2e:
     needs: [pr-guard]
@@ -283,44 +324,71 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      - name: Decide test scope (docs-only or full)
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_BRANCH: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || needs.pr-guard.outputs.merge_base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          GUARD_HEAD_SHA: ${{ needs.pr-guard.outputs.head_sha }}
+        # PR 的目标不是默认分支、或 pr-guard 查到的头已经不是事件里的头时不给基准，脚本就判 full。在 shell 里比是因为表达式里的 == 不分大小写。
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && { [ "$TARGET_BRANCH" != "$DEFAULT_BRANCH" ] || [ "$GUARD_HEAD_SHA" != "$HEAD_SHA" ]; }; then BASE_SHA=""; fi
+          node tools/testing/runner-isolation/decide-test-scope.ts --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: Install dependencies without lifecycle scripts for PR base sync
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Apply base branch check configs and tools for normal PR
-        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.mode == 'normal'
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.mode == 'normal' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         env:
           PR_BASE_SHA: ${{ needs.pr-guard.outputs.base_sha }}
         run: |
           node tools/run-with-ci-env.ts node tools/check-pr-guard.ts sync-base-config \
             --base "$PR_BASE_SHA"
       - name: Install dependencies (PR reinstall with lifecycle scripts)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         run: pnpm install --frozen-lockfile --force
       - name: Install dependencies
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         run: pnpm install --frozen-lockfile
       - name: Verify git hooks path enabled by install
+        if: steps.scope.outputs.scope != 'docs' || matrix.shard == 1
         run: test "$(git config --get core.hooksPath)" = ".githooks"
       - name: Install the pinned gitleaks
+        if: steps.scope.outputs.scope != 'docs' || matrix.shard == 1
         run: |
           tools/install-gitleaks.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Install the pinned actionlint
+        if: steps.scope.outputs.scope != 'docs' || matrix.shard == 1
         run: |
           tools/install-actionlint.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Cache Playwright chromium-headless-shell
+        if: steps.scope.outputs.scope != 'docs' || matrix.shard == 1
         id: playwright_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-headless-shell-${{ hashFiles('pnpm-workspace.yaml', 'tools/testing/headless-browser/install-chromium-headless-shell.sh') }}
       - name: Install and verify pinned Playwright chromium-headless-shell
+        if: steps.scope.outputs.scope != 'docs' || matrix.shard == 1
         run: bash tools/testing/headless-browser/install-chromium-headless-shell.sh
       - name: Test (e2e shard ${{ matrix.shard }}/6)
+        if: steps.scope.outputs.scope != 'docs'
         env:
           ORCA_REQUIRE_PINNED_HEADLESS_SHELL: "1"
         run: pnpm run test --project e2e --shard=${{ matrix.shard }}/6
+      - name: Test (e2e, docs-only change)
+        if: steps.scope.outputs.scope == 'docs' && matrix.shard == 1
+        env:
+          ORCA_REQUIRE_PINNED_HEADLESS_SHELL: "1"
+        run: |
+          files=$(node tools/testing/runner-isolation/doc-reading-tests.ts --project e2e)
+          [ -n "$files" ] || { echo "没有列出会读真实文档的 e2e 测试" >&2; exit 1; }
+          printf '%s\n' "$files" | xargs pnpm run test --project e2e
 
   bug-regression:
     needs: [pr-guard]

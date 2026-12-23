@@ -25,10 +25,14 @@ export const SHA = {
   prHead: "6".repeat(40),
   mergeGroupBase: "1".repeat(40),
   head: "2".repeat(40),
+  movedHead: "7".repeat(40),
 } as const;
 export const ALL_OK: StatusFlags = { success: true, failure: false, cancelled: false };
 
-export type ScenarioName = "push-main" | "pr-normal" | "pr-check-adjustment" | "merge-group" | "pr-draft" | "pr-ready";
+export type ScenarioName =
+  | "push-main" | "pr-normal" | "pr-check-adjustment" | "merge-group" | "pr-draft" | "pr-ready"
+  // #1654：目标分支不是默认分支（含只差大小写）、pr-guard 现查到的头已经不是事件里的头。
+  | "pr-other-base" | "pr-base-case" | "pr-head-moved";
 export const SCENARIOS: readonly ScenarioName[] = ["push-main", "pr-normal", "pr-check-adjustment", "merge-group"];
 
 /** PR 触发的事件字段：event.action、pull_request.draft、PR 守卫判出的 mode；不是 PR 的触发没有这一格。 */
@@ -36,6 +40,8 @@ interface PullRequestFacts {
   readonly action: string;
   readonly draft: boolean;
   readonly mode: "normal" | "check-adjustment";
+  readonly baseRef?: string;
+  readonly guardHeadSha?: string;
 }
 
 const SCENARIO_FACTS: Readonly<Record<ScenarioName, { readonly event: string; readonly pr?: PullRequestFacts }>> = {
@@ -45,6 +51,9 @@ const SCENARIO_FACTS: Readonly<Record<ScenarioName, { readonly event: string; re
   "pr-draft": { event: "pull_request", pr: { action: "synchronize", draft: true, mode: "normal" } },
   "pr-ready": { event: "pull_request", pr: { action: "ready_for_review", draft: false, mode: "normal" } },
   "merge-group": { event: "merge_group" },
+  "pr-other-base": { event: "pull_request", pr: { action: "synchronize", draft: false, mode: "normal", baseRef: "feat/other" } },
+  "pr-base-case": { event: "pull_request", pr: { action: "synchronize", draft: false, mode: "normal", baseRef: "Main" } },
+  "pr-head-moved": { event: "pull_request", pr: { action: "synchronize", draft: false, mode: "normal", guardHeadSha: SHA.movedHead } },
 };
 const FAKE_REPOSITORY = "example-org/orca-board";
 const FAKE_TOKEN = "ghs_acceptance_fake_token";
@@ -96,7 +105,7 @@ export function prGuardOutputs(scenario: ScenarioName): Readonly<Record<string, 
     is_bug: "true",
     base_sha: SHA.prBase,
     merge_base_sha: SHA.prMergeBase,
-    head_sha: SHA.prHead,
+    head_sha: pr.guardHeadSha ?? SHA.prHead,
   };
 }
 
@@ -115,14 +124,14 @@ function githubContext(scenario: ScenarioName): Readonly<Record<string, unknown>
   }
   const pullRequest = {
     number: 4242,
-    base: { sha: SHA.prBase, ref: "main" },
+    base: { sha: SHA.prBase, ref: SCENARIO_FACTS[scenario].pr?.baseRef ?? "main" },
     head: { sha: SHA.prHead, ref: "feat/4242" },
     labels: [],
     draft: SCENARIO_FACTS[scenario].pr?.draft ?? false,
   };
   const event = { action: SCENARIO_FACTS[scenario].pr?.action ?? "", number: 4242, pull_request: pullRequest, repository };
   const ref = "refs/pull/4242/merge";
-  return { ...common, ref, ref_name: "4242/merge", base_ref: "main", head_ref: "feat/4242", event };
+  return { ...common, ref, ref_name: "4242/merge", base_ref: pullRequest.base.ref, head_ref: "feat/4242", event };
 }
 
 /** 求值所需的上下文：哪种触发、needs / matrix / strategy / steps / env，以及状态函数的取值。 */
