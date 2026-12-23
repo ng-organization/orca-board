@@ -29,7 +29,7 @@ export interface MachineEntry { readonly machineCode: string; readonly name: str
 
 /** 40 行的文件；`edits` 把第几行换成什么。改动隔得够远，几处改动互不挨着。 */
 export function lines(edits: Readonly<Record<number, string>> = {}): string {
-  return Array.from({ length: LINES_PER_FILE }, (_, at) => `${edits[at + 1] ?? `line ${String(at + 1)}`}\n`).join("");
+  return [...Array.from({ length: LINES_PER_FILE }).keys()].map((at) => `${edits[at + 1] ?? `line ${String(at + 1)}`}\n`).join("");
 }
 
 export function machineCtx(entries: readonly MachineEntry[]): LiveView["machineCtx"] {

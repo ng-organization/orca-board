@@ -58,7 +58,7 @@ describe("没查成的机器写明原因", () => {
 
   it.each([{ when: "超时", trouble: TIMED_OUT }, { when: "退出码不是 0", trouble: FAILED }, { when: "截断", trouble: TRUNCATED }])("$when：detail 有话说，但不带命令打印的内容", async ({ trouble }) => {
     const result = resultOf(await scanTroubled([trouble]), "m2");
-    expect(result).toMatchObject({ detail: expect.stringMatching(/\S/u) });
+    expect(result.state === "unknown" ? result.detail : "").toMatch(/\S/u);
     expect(JSON.stringify(result)).not.toContain(PRINTED);
   });
 });
