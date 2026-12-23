@@ -264,7 +264,8 @@ async function readRosterForReport(target: ReportTarget): Promise<{ readonly ros
   return { roster, deliveredSeq: member?.deliveredReportSeq ?? 0 };
 }
 
-async function deliverInLane(params: DeliverReportParams): Promise<DeliverReportOutcome> {
+/** 已经排到队里的人用；外面用 `deliverWorkGroupReport`。 */
+export async function deliverInLane(params: DeliverReportParams): Promise<DeliverReportOutcome> {
   const state = await readRosterForReport(params);
   if (state === null) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
   const { roster, deliveredSeq } = state;

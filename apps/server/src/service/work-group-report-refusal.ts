@@ -8,7 +8,10 @@ import {
 import { z } from "zod";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
-import { advanceDeliveredSeqCas, findReportEntry, readReportEntry, type ReportTarget } from "./work-group-inbox.ts";
+import {
+  advanceDeliveredSeqCas, deliverInLane, findReportEntry, readReportEntry,
+  type DeliverReportOutcome, type DeliverReportParams, type ReportTarget,
+} from "./work-group-inbox.ts";
 import { runInReportLane } from "./work-group-report-lane.ts";
 
 export type RefusedReportRef = Pick<ReportWorkGroupInput, "groupId" | "from" | "seq">;
@@ -48,16 +51,27 @@ async function removePlaceholder(target: ReportTarget): Promise<void> {
   });
 }
 
+async function withdrawInLane(target: ReportTarget, terminals: readonly HerdrTerminal[]): Promise<void> {
+  const recorded = await readReportEntry(target);
+  if (recorded === undefined ? !wearsReportLabel(target, terminals) : recorded.recoveredFromLabel !== true) return;
+  await advanceDeliveredSeqCas(target, false);
+  if (recorded !== undefined) await removePlaceholder(target);
+}
+
 /**
  * 正式的那条被拒后撤掉占位。先把序号推到这一次再撤：序号到了而收件箱里没有这一条，就是被拒过，
  * 同一个标签再被看到（重连、重启、还在等叫醒的那份）都不会补回来，也不叫醒。
  * 没贴过这个标签、也没有占位的，两份文档原样不动；已经收下的正式那条不动。
  */
 export function withdrawRefusedReport(target: ReportTarget, terminals: readonly HerdrTerminal[]): Promise<void> {
-  return runInReportLane(target, async () => {
-    const recorded = await readReportEntry(target);
-    if (recorded === undefined ? !wearsReportLabel(target, terminals) : recorded.recoveredFromLabel !== true) return;
-    await advanceDeliveredSeqCas(target, false);
-    if (recorded !== undefined) await removePlaceholder(target);
+  return runInReportLane(target, () => withdrawInLane(target, terminals));
+}
+
+/** 正式的上报：判了拒收就在同一次排队里撤掉占位，到点的叫醒插不进中间。 */
+export function deliverOrWithdrawReport(params: DeliverReportParams, terminals: readonly HerdrTerminal[]): Promise<DeliverReportOutcome> {
+  return runInReportLane(params, async () => {
+    const outcome = await deliverInLane(params);
+    if (!outcome.ok && outcome.code === "INVALID_INPUT") await withdrawInLane(params, terminals);
+    return outcome;
   });
 }
