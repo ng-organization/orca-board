@@ -43,6 +43,7 @@ async function findingsOfPush(params: {
     files: extracted.files,
     env: fx.baseEnv,
     gitleaksBin: "gitleaks",
+    defaultConfigPath: join(fx.repoDir, ".gitleaks.toml"),
     privateConfigPath: fx.privateConfigPath,
   });
   if (outcome.kind === "clean") return [];
@@ -60,8 +61,14 @@ it("提交已在另一个远端，推到这个远端或直接推网址都照扫�
   const newSha = await fx.commitFile("s.txt", `token=${TOKEN}\n`, "only on mirror");
   await fx.git(["push", "-q", "mirror", "topic"]);
 
-  expect(await findingsOfPush({ remoteName: "origin", newSha })).toContainEqual(expect.stringContaining("github-pat"));
-  expect(await findingsOfPush({ remoteName: mirrorRepo, newSha })).toContainEqual(expect.stringContaining("github-pat"));
+  // oldSha：远端上这个分支还没有（全 0），或者已有旧提交。
+  for (const oldSha of [ZERO_SHA, fx.baseSha]) {
+    for (const remoteName of ["origin", mirrorRepo]) {
+      expect(await findingsOfPush({ remoteName, newSha, oldSha }), `${remoteName} ${oldSha}`).toContainEqual(
+        expect.stringContaining("github-pat"),
+      );
+    }
+  }
   expect(await findingsOfPush({ remoteName: "mirror", newSha })).toEqual([]);
 });
 

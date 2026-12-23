@@ -1,11 +1,13 @@
 // 私有仓库分流接到真推送、真 gh 替身上的代表（决定第 106 条）；网址写法和可见性回答的枚举在 private-repo.test.ts。
-import { join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { buildFakeGitHubToken, spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 import { OUTBOUND_GH_SCRIPT } from "../outbound-github/outbound-gh-test-fixture.ts";
 import { QUOTE, plantOwnerQuoteHome } from "../owner-quote/owner-quote-shim-test-fixture.ts";
 import {
   PRIVATE_REPO,
+  PRIVATE_SSH_URL,
   PRIVATE_URL,
   PRIVATE_WORD,
   PUBLIC_REPO,
@@ -50,13 +52,17 @@ function visibilityQuery(repo: string): readonly string[] {
   return ["repo", "view", `github.com/${repo}`, "--json", "visibility,nameWithOwner,url"];
 }
 
-it("推往确认是私有的仓库：文件和提交说明带私人词都放行，按远端名推、直接写网址推都一样", async () => {
+it("推往确认是私有的仓库：文件和提交说明带私人词都放行，按远端名推、直接写网址推、ssh:// 网址都一样", async () => {
   const byName = await p.fx.commitFile("ops.md", PRIVATE_LINE, `换机器\n\n今天换到 ${PRIVATE_WORD}`);
   await expectPushed(await p.push(PUSH_ORIGIN), p.privateBare, byName);
 
   const byUrl = await p.fx.commitFile("ops.md", `${PRIVATE_LINE}又换回 ${PRIVATE_WORD}\n`, "再换");
   await expectPushed(await p.push(["push", PRIVATE_URL, "main"]), p.privateBare, byUrl);
-  expect(await p.ghCalls()).toEqual([visibilityQuery(PRIVATE_REPO), visibilityQuery(PRIVATE_REPO)]);
+
+  await p.fx.gitLocal(["remote", "set-url", "origin", PRIVATE_SSH_URL]);
+  const bySsh = await p.fx.commitFile("log.md", PRIVATE_LINE, "记一笔");
+  await expectPushed(await p.push(PUSH_ORIGIN), p.privateBare, bySsh);
+  expect(await p.ghCalls()).toEqual(Array(3).fill(visibilityQuery(PRIVATE_REPO)));
 });
 
 it("推往确认是私有的仓库：密钥和交办人原话照拦", async () => {
@@ -68,7 +74,9 @@ it("推往确认是私有的仓库：密钥和交办人原话照拦", async () =
   expect(secretPush.stderr).toContain("默认密钥规则");
 
   await p.fx.gitLocal(["reset", "-q", "--hard", head]);
-  const home = plantOwnerQuoteHome({ tempDir: p.fx.tempDir, homeDir: join(p.fx.tempDir, "quote-home") });
+  const homeDir = p.env["HOME"];
+  if (homeDir === undefined) throw new Error("推送夹具没给 HOME");
+  const home = plantOwnerQuoteHome({ tempDir: p.fx.tempDir, homeDir });
   await p.fx.commitFile("notes.md", `需求：${QUOTE.fileLine}\n${PRIVATE_LINE}`, "记需求");
   const quotePush = await p.push(PUSH_ORIGIN, { ...p.env, ...home.env });
   await expectBlocked(quotePush, { bare: p.privateBare, head, reason: "交办人原话", raw: QUOTE.fileLine });
@@ -87,13 +95,18 @@ it("推往公开仓库照拦私人词，判的是这次推的远端、不是 ori
   expect(await p.ghCalls()).toEqual(Array(3).fill(visibilityQuery(PUBLIC_REPO)));
 });
 
-it("查不清是不是私有（gh 失败、远端不是 GitHub）时照拦私人词；干净提交推得上去", async () => {
-  await p.breakGh();
+it("查不清是不是私有（没有 gh、gh 失败、远端不是 GitHub）时照拦私人词；干净提交推得上去", async () => {
+  const noGhEnv = { ...p.env, PATH: [p.fx.shimDir, p.fx.toolBinDir].join(delimiter), ORCA_BOARD_REAL_GH: undefined };
   const head = await p.fx.commitFile("ops.md", "例行记录\n", "例行记录");
-  await expectPushed(await p.push(PUSH_ORIGIN), p.privateBare, head);
+  await expectPushed(await p.push(PUSH_ORIGIN, noGhEnv), p.privateBare, head);
 
   await p.fx.commitFile("ops.md", PRIVATE_LINE, "记巡检机器");
   const blocked = { bare: p.privateBare, head, reason: PRIVATE_RULE, raw: PRIVATE_WORD };
+  const noGh = await p.push(PUSH_ORIGIN, noGhEnv);
+  await expectBlocked(noGh, blocked);
+  expect(noGh.stderr).toContain("未设置可信的 ORCA_BOARD_REAL_GH");
+
+  await p.breakGh();
   const ghFailed = await p.push(PUSH_ORIGIN);
   await expectBlocked(ghFailed, blocked);
   expect(ghFailed.stderr).toContain("gh 退出码 1");
@@ -105,13 +118,16 @@ it("查不清是不是私有（gh 失败、远端不是 GitHub）时照拦私人
 });
 
 it("gh 替身不分流：往私有仓库发带私人词的评论照拦、真 gh 零调用；干净评论原样交给真 gh", async () => {
-  const ghShim = join(p.fx.shimDir, "gh");
+  const shimDir = join(p.fx.tempDir, "gh-shim-bin");
+  await mkdir(shimDir);
+  const ghShim = join(shimDir, "gh");
+  const env = { ...p.env, PATH: [shimDir, p.fakeGhDir, p.fx.toolBinDir].join(delimiter) };
   await writeExecutableScript(
     ghShim,
     `#!/bin/bash\nexec env ORCA_BOARD_GH_SHIM="$0" "${process.execPath}" "${OUTBOUND_GH_SCRIPT}" "$@"\n`,
   );
   const comment = (...args: readonly string[]): Promise<RunResult> =>
-    spawnCommand({ bin: ghShim, args: ["issue", "comment", "5", ...args], cwd: p.fx.localRepo, env: p.env });
+    spawnCommand({ bin: ghShim, args: ["issue", "comment", "5", ...args], cwd: p.fx.localRepo, env });
   const commentCalls = async (): Promise<string[][]> => (await p.ghCalls()).filter((call) => call[0] === "issue");
 
   for (const repoArgs of [["-R", PRIVATE_REPO], []]) {
