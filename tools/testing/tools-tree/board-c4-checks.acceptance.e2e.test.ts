@@ -10,6 +10,7 @@
 //    违规文件（仓库相对路径，或相对 apps/board/src/ 的路径）；删掉这份 .css、只剩白名单 5 份后，同一项通过。
 // 3. 只跑这一项，一次一个，不把 `check` 里别的检查一起开跑：那会拖慢同一台机器上的浏览器测试（#1486）。
 //    要复制整个仓库、起真命令，所以放在 e2e 层。
+// @reads-real-docs: 把当前工作目录整个复制到临时目录，复制时会读到文档
 import { spawn } from "node:child_process";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
