@@ -11,6 +11,7 @@ import {
 } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { CLAUDE_SECRET_READ_DENY } from "./claude-read-deny.ts";
 import { DEFAULT_COMMON_RULES, renderRoleLaunchAssets, type RenderedRoleLaunchAssets } from "./index.ts";
 
 const ROLE_DIR = "/tmp/orca-role.Ab12Cd34Ef";
@@ -111,7 +112,7 @@ describe("Claude 角色启动时不停在加目录确认框上", () => {
     expect(argValue(command, "--settings")).toBe(SETTINGS_FILE);
     const { permissions } = parseJson(settingsJson, SettingsSchema);
     expect(permissions.additionalDirectories).toEqual([ROLE_DIR]);
-    expect(permissions.deny).toEqual(["Edit", "Write", "NotebookEdit"]);
+    expect(permissions.deny).toEqual(["Edit", "Write", "NotebookEdit", ...CLAUDE_SECRET_READ_DENY]);
   });
 });
 

@@ -5,6 +5,7 @@ import {
 } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { CLAUDE_SECRET_READ_DENY } from "./claude-read-deny.ts";
 import {
   DEFAULT_COMMON_RULES,
   DEFAULT_ROLE_CHARTERS,
@@ -113,7 +114,7 @@ describe("packages/charters validation and Claude rendering", () => {
     const settings = parseJson(assets.settingsJson, SettingsDocSchema);
     expect(settings["permissions"]).toEqual({
       allow: ["Read", "Glob", "Grep", "Bash(orca *)"],
-      deny: ["Edit", "Write", "NotebookEdit"],
+      deny: ["Edit", "Write", "NotebookEdit", ...CLAUDE_SECRET_READ_DENY],
       additionalDirectories: ["/private/orca-role-1"],
     });
   });
@@ -216,7 +217,7 @@ describe("renderRoleLaunchAssets verifier tool permissions", () => {
         "Bash(pnpm test*)",
         "Bash(pnpm run test*)",
       ],
-      deny: ["Bash(git push*)"],
+      deny: ["Bash(git push*)", ...CLAUDE_SECRET_READ_DENY],
       additionalDirectories: ["/private/orca-role-3"],
     });
   });
