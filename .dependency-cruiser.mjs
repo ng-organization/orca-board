@@ -145,10 +145,35 @@ export default {
         "packages/contract 运行在浏览器与本机两端，正式代码禁止引用 Node 内置模块（node:*，含 import type 与动态 import()）。这段要用本机能力，挪到 packages/host-runtime（见 docs/adr/0012-code-standards-layout-docs.md）。",
       from: {
         path: "^packages/contract/src/",
-        pathNot: "\\.test\\.ts$",
+        // 只有按文件名找小文件的这一份要扫目录，按完整路径放行，别的文件照拦。
+        pathNot: "(?:\\.test\\.ts$|^packages/contract/src/api-definition/part-modules\\.node\\.ts$)",
       },
       to: {
         dependencyTypes: ["core"],
+      },
+    },
+    {
+      name: "part-no-own-package-entry",
+      severity: "error",
+      comment:
+        "登记用的小文件（*.part.ts）不准引自己包的入口（src/index.ts 或自己的包名），会绕成一圈，启动时加载不了。请直接引定义用的模块、包里共用的 shared/ 和自己功能里的文件（见 docs/adr/ 里「公共登记处拆成各功能自己的小文件」）。",
+      from: {
+        path: "^(apps|packages)/([^/]+)/.+\\.part\\.ts$",
+      },
+      to: {
+        path: "^(?:$1/$2/src/index\\.ts|@orca-board/$2)$",
+      },
+    },
+    {
+      name: "part-no-contract-aggregate",
+      severity: "error",
+      comment:
+        "登记用的小文件（*.part.ts）不准引汇总整份契约的 contract.ts，会绕成一圈，启动时加载不了。请直接引定义用的模块、包里共用的 shared/ 和自己功能里的文件（见 docs/adr/ 里「公共登记处拆成各功能自己的小文件」）。",
+      from: {
+        path: "\\.part\\.ts$",
+      },
+      to: {
+        path: "^packages/contract/src/api-definition/contract\\.ts$",
       },
     },
     {

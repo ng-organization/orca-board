@@ -21,7 +21,23 @@
       "entry": ["src/pairing/shell/service-worker.ts", "src/pairing/shell/boot-fallback.ts"],
       "project": ["src/**/*.{ts,tsx}"]
     },
+    "apps/server": {
+      "entry": [
+        "src/service/**/*.part.ts",
+        "src/api/**/*.part.ts",
+        "src/adapters/sqlite/migrations/*.part.ts"
+      ],
+      "project": ["src/**/*.{ts,tsx}"]
+    },
     "packages/*": {
+      "project": ["src/**/*.{ts,tsx}", "zh-CN/**/*.ts", "en/**/*.ts"]
+    },
+    "packages/contract": {
+      "entry": ["src/*/*.part.ts"],
+      "project": ["src/**/*.{ts,tsx}"]
+    },
+    "packages/i18n": {
+      "entry": ["{zh-CN,en}/*.part.ts"],
       "project": ["src/**/*.{ts,tsx}", "zh-CN/**/*.ts", "en/**/*.ts"]
     },
     "packages/host-runtime": {

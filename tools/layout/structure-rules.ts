@@ -212,6 +212,17 @@ function checkPackageRequiresFeatureDirs(block: string, index: DirTreeIndex, vio
   });
 }
 
+/**
+ * 登记用的小文件（<名字>.part.ts）和紧挨它的 <名字>.part.test.ts 不计入文件数上限：
+ * 每个功能往同一个文件夹各加一份，计数的话，各自都绿的两张单合到一起就会红。
+ */
+function excludeRegistrationParts(directFiles: readonly string[]): readonly string[] {
+  const parts = new Set(directFiles.filter((filePath) => filePath.endsWith(".part.ts")));
+  return directFiles.filter(
+    (filePath) => !parts.has(filePath) && !parts.has(filePath.replace(/\.part\.test\.ts$/u, ".part.ts")),
+  );
+}
+
 function checkSingleDirFlatLimits(
   dirPath: string,
   codeRoot: string,
@@ -219,17 +230,18 @@ function checkSingleDirFlatLimits(
   directSubdirsCount: number,
   violations: LayoutRuleViolation[],
 ): void {
-  const nonTestCount = directFiles.filter((filePath) => !isTestFilePath(filePath)).length;
+  const countedFiles = excludeRegistrationParts(directFiles);
+  const nonTestCount = countedFiles.filter((filePath) => !isTestFilePath(filePath)).length;
   if (nonTestCount > MAX_DIRECT_NON_TEST_FILES) {
     violations.push({
       path: dirPath,
       message: `文件夹 "${dirPath}/" 直接放置了 ${String(nonTestCount)} 个非测试文件，超过上限 ${String(MAX_DIRECT_NON_TEST_FILES)} 个；请按子职责拆分子文件夹或将不相关文件移入 ${codeRoot}/<功能>/（见 docs/adr/0012-code-standards-layout-docs.md）。`,
     });
   }
-  if (directFiles.length > MAX_DIRECT_TOTAL_FILES) {
+  if (countedFiles.length > MAX_DIRECT_TOTAL_FILES) {
     violations.push({
       path: dirPath,
-      message: `文件夹 "${dirPath}/" 直接放置了 ${String(directFiles.length)} 个文件（含测试），超过上限 ${String(MAX_DIRECT_TOTAL_FILES)} 个；请按子职责拆分或移入对应功能文件夹（见 docs/adr/0012-code-standards-layout-docs.md）。`,
+      message: `文件夹 "${dirPath}/" 直接放置了 ${String(countedFiles.length)} 个文件（含测试），超过上限 ${String(MAX_DIRECT_TOTAL_FILES)} 个；请按子职责拆分或移入对应功能文件夹（见 docs/adr/0012-code-standards-layout-docs.md）。`,
     });
   }
   if (directSubdirsCount > MAX_DIRECT_SUBDIRS) {
