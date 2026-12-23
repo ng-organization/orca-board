@@ -269,7 +269,8 @@ it("最近答过的按答复时间只列 30 条：更早答过、又不在最后
   for (const id of early) expect(inbox).not.toContain(`答复(${id})`);
 });
 
-it.each(["起终端", "发提示"])("%s报错、报错里带着整段接手提示：失败原因、推给对接的话和日志里都没有答复原文", async (step) => {
+// 失败原因只说哪一步没成，不带异常原文（ADR 0032 §3.7）。
+it.each([["起终端", "could not start the terminal"], ["发提示", "Sending the first message failed"]] as const)("%s报错、报错里带着整段接手提示：失败原因、推给对接的话和日志里都没有答复原文", async (step, said) => {
   const rig = await startAsksRig();
   const answer = { at: rig.nowIso, by: { kind: "owner", terminalId: null }, text: SECRET, via: "sent", deliveredTo: "m1:t1" };
   rig.putInbox(GROUP_A, [askEntry("t1#1", { answer })]);
@@ -277,10 +278,13 @@ it.each(["起终端", "发提示"])("%s报错、报错里带着整段接手提�
     roster: rosterDoc(GROUP_A), inbox: rig.inbox(), newAccountAlias: "acct-b", reason: "quota", charterText: "charter",
   }]));
   expect(prompt).toContain(SECRET);
-  const refuse = (text: string): never => { throw new Error(`refused by core: ${text}`); };
-  const { notices } = await relaunchLead(rig, step === "起终端" ? { launching: () => Promise.reject(new Error(`refused by core: ${prompt}`)) } : { sending: refuse });
+  const thrown: string[] = [];
+  const refuse = (text: string): never => { thrown.push(text); throw new Error(`refused by core: ${text}`); };
+  const { notices } = await relaunchLead(rig, step === "起终端" ? { launching: () => Promise.resolve().then(() => refuse(prompt)) } : { sending: refuse });
 
-  const refused: unknown = expect.stringContaining("refused by core");
-  expect(notices).toEqual([expect.objectContaining({ kind: "quota_relaunch_failed", summary: refused })]);
+  expect(thrown.join("\n"), "这一步真的走到了，抛出去的报错里带着答复原文").toContain(SECRET);
+  const atStep: unknown = expect.stringContaining(said);
+  expect(notices).toEqual([expect.objectContaining({ kind: "quota_relaunch_failed", summary: atStep })]);
+  expect(notices[0]?.summary).not.toContain("refused by core");
   for (const seen of [notices, rig.textsTo("t8"), rig.logs]) expect(JSON.stringify(seen)).not.toContain(SECRET);
 });
