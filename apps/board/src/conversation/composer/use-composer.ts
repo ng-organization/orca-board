@@ -1,6 +1,6 @@
 import { isAgentStatusSendable, type AgentId, type AgentSummary, type OutboundMessageId, type SendAgentMessageOutput, type SendableAgentStatus } from "@orca-board/contract";
 import { useMutation } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   classifyApiError,
   extractInternalErrorDetail,
@@ -13,6 +13,7 @@ import {
   isRetryableSendError,
   type PendingRetryMessageInput,
 } from "../delivery/outbound-send-retry.ts";
+import { ComposerDraftStore, withComposerError } from "./composer-draft-store.ts";
 import { formatQuotedMessage, type ComposerQuote } from "./composer-quote-format.ts";
 import type { ComposerImageItem } from "./image-attachments.ts";
 import { useImageUploadQueue } from "../attachments/use-image-upload-queue.ts";
@@ -26,7 +27,8 @@ export interface ComposerDraft {
   readonly submitting: boolean;
   readonly setSubmitting: (next: boolean) => void;
   readonly uploadQueue: ReturnType<typeof useImageUploadQueue>;
-  readonly setAskHasDraft: (hasDraft: boolean) => void;
+  /** Aborted on sign-out, not when the page unmounts: a send outlives the page it started on. */
+  readonly getSignal: () => AbortSignal;
 }
 
 export interface UseComposerControllerParams {
@@ -70,13 +72,6 @@ function clearSubmittedDraft(
   if (sentQuotes.length > 0) onQuotesSent(sentQuotes);
 }
 
-interface SendMessageLifecycle {
-  readonly beginAttempt: () => AbortController;
-  readonly endAttempt: (controller: AbortController) => void;
-  readonly isStale: (agentId: AgentId, signal: AbortSignal) => boolean;
-  readonly canSettle: (agentId: AgentId) => boolean;
-}
-
 type FirstSendResult =
   | { readonly ok: true; readonly output: SendAgentMessageOutput }
   | { readonly ok: false; readonly stale: true }
@@ -89,7 +84,6 @@ async function sendFirstAttemptSafe(
     readonly text: string; readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
   },
   signal: AbortSignal,
-  isStale: () => boolean,
 ): Promise<FirstSendResult> {
   try {
     const output = await apiBundle.client.agents.sendMessage(
@@ -99,9 +93,9 @@ async function sendFirstAttemptSafe(
       },
       { signal },
     );
-    return isStale() ? { ok: false, stale: true } : { ok: true, output };
+    return signal.aborted ? { ok: false, stale: true } : { ok: true, output };
   } catch (err: unknown) {
-    if (isStale()) return { ok: false, stale: true };
+    if (signal.aborted) return { ok: false, stale: true };
     return { ok: false, stale: false, code: classifyApiError(err), detail: extractInternalErrorDetail(err) };
   }
 }
@@ -109,7 +103,6 @@ async function sendFirstAttemptSafe(
 function useSendMessageMutation(params: {
   readonly apiBundle: BoardApiClientBundle;
   readonly draft: ComposerDraft;
-  readonly lifecycle: SendMessageLifecycle;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
   readonly onMessageSent: (output: SendAgentMessageOutput, sentText: string) => void;
   readonly onTransientSendFailure?: ((entry: PendingRetryMessageInput) => void) | undefined;
@@ -122,12 +115,9 @@ function useSendMessageMutation(params: {
       readonly text: string; readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
       readonly sentQuotes: readonly ComposerQuote[];
     }) => {
-      const controller = params.lifecycle.beginAttempt();
+      const signal = params.draft.getSignal();
       try {
-        const res = await sendFirstAttemptSafe(
-          params.apiBundle, input, controller.signal,
-          () => params.lifecycle.isStale(input.agentId, controller.signal),
-        );
+        const res = await sendFirstAttemptSafe(params.apiBundle, input, signal);
         if (res.ok) {
           clearSubmittedDraft(params.draft, input.sentQuotes, params.onQuotesSent);
           params.onMessageSent(res.output, input.text);
@@ -143,8 +133,7 @@ function useSendMessageMutation(params: {
           } else params.draft.setError(res.code, res.detail);
         }
       } finally {
-        params.lifecycle.endAttempt(controller);
-        if (params.lifecycle.canSettle(input.agentId)) params.draft.setSubmitting(false);
+        if (!signal.aborted) params.draft.setSubmitting(false);
       }
     },
   });
@@ -179,25 +168,33 @@ function deriveSubmitState(params: {
   return { sendableStatus, hasFailedImage, readyImageIds, canSubmit };
 }
 
+/** Key of the draft of a composer that is not backed by a shared store. */
+const LOCAL_DRAFT_KEY = "local";
+
 export function useComposerDraft(params: {
   readonly apiBundle: BoardApiClientBundle;
+  /** Where drafts are kept by agent; without it the draft lives and dies with this composer. */
+  readonly store?: ComposerDraftStore | undefined;
+  readonly draftKey?: AgentId | undefined;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
   readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
 }): ComposerDraft {
-  const { apiBundle, onUnauthorized, onVersionMismatch, onComposerDraftChange } = params;
-  const [text, setText] = useState<string>("");
-  const [errorState, setErrorState] = useState<{ readonly code: BoardApiErrorCode | null; readonly detail: InternalErrorDetail | null }>({ code: null, detail: null });
-  const setError = (code: BoardApiErrorCode | null, detail: InternalErrorDetail | null = null): void => {
-    setErrorState({ code, detail: code === "INTERNAL_ERROR" ? detail : null });
-  };
-  const [submitting, setSubmitting] = useState<boolean>(false);
-  const [askHasDraft, setAskHasDraft] = useState<boolean>(false);
-  const uploadQueue = useImageUploadQueue({ apiBundle, onUnauthorized, onVersionMismatch, onError: setError });
-  const hasAnyDraft = text.trim().length > 0 || uploadQueue.images.length > 0 || askHasDraft;
+  const { apiBundle, draftKey = LOCAL_DRAFT_KEY, onUnauthorized, onVersionMismatch, onComposerDraftChange } = params;
+  const [localStore] = useState<ComposerDraftStore>(() => new ComposerDraftStore());
+  const store = params.store ?? localStore;
+  const { text, images, errorCode, errorDetail, submitting } = useSyncExternalStore((l) => store.subscribe(l), () => store.read(draftKey));
+  const uploadQueue = useImageUploadQueue({ apiBundle, store, draftKey, onUnauthorized, onVersionMismatch });
+  const hasAnyDraft = text.trim().length > 0 || images.length > 0;
   useEffect(() => { onComposerDraftChange?.(hasAnyDraft); }, [hasAnyDraft, onComposerDraftChange]);
   useEffect(() => () => { onComposerDraftChange?.(false); }, [onComposerDraftChange]);
-  return { text, setText, errorCode: errorState.code, errorDetail: errorState.detail, setError, submitting, setSubmitting, uploadQueue, setAskHasDraft };
+  return {
+    text, errorCode, errorDetail, submitting, uploadQueue,
+    setText: (next) => { store.update(draftKey, (prev) => ({ ...prev, text: next })); },
+    setError: (code, detail = null) => { store.update(draftKey, (prev) => withComposerError(prev, code, detail)); },
+    setSubmitting: (next) => { store.update(draftKey, (prev) => ({ ...prev, submitting: next })); },
+    getSignal: () => store.signal,
+  };
 }
 
 export function useComposerController(params: UseComposerControllerParams): ComposerController {
@@ -205,30 +202,8 @@ export function useComposerController(params: UseComposerControllerParams): Comp
   const internalDraft = useComposerDraft({ apiBundle, onUnauthorized, onVersionMismatch });
   const draft = params.draft ?? internalDraft;
   const { text, setText, errorCode, errorDetail, setError, submitting, setSubmitting, uploadQueue } = draft;
-  const activeAgentId = agent?.id ?? null;
-  const activeAgentIdRef = useRef<AgentId | null>(activeAgentId);
-  const inFlightAbortRef = useRef<AbortController | null>(null);
-  const unmountedRef = useRef<boolean>(false);
-  useEffect(() => {
-    unmountedRef.current = false;
-    activeAgentIdRef.current = activeAgentId;
-    return () => { inFlightAbortRef.current?.abort(); inFlightAbortRef.current = null; };
-  }, [activeAgentId]);
-  useEffect(() => () => { unmountedRef.current = true; inFlightAbortRef.current?.abort(); inFlightAbortRef.current = null; }, []);
-  const lifecycle: SendMessageLifecycle = {
-    beginAttempt: () => {
-      const c = new AbortController();
-      inFlightAbortRef.current = c;
-      return c;
-    },
-    endAttempt: (c) => {
-      if (inFlightAbortRef.current === c) inFlightAbortRef.current = null;
-    },
-    isStale: (id, signal) => signal.aborted || unmountedRef.current || activeAgentIdRef.current !== id,
-    canSettle: (id) => !unmountedRef.current && activeAgentIdRef.current === id,
-  };
   const sendMutation = useSendMessageMutation({
-    apiBundle, draft, lifecycle,
+    apiBundle, draft,
     onQuotesSent, onMessageSent: params.onMessageSent,
     onTransientSendFailure: params.onTransientSendFailure, onUnauthorized, onVersionMismatch,
   });

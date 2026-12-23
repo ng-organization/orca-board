@@ -186,8 +186,9 @@ function ConversationComposerDock(props: {
   readonly onBumpScroll: () => void;
 }): ReactElement {
   const { viewProps, conv, quotes } = props;
+  const { unsent } = viewProps.quotesController;
   const composerDraft = useComposerDraft({
-    apiBundle: viewProps.apiBundle, onUnauthorized: viewProps.onUnauthorized,
+    store: unsent.composer, draftKey: viewProps.agentId, apiBundle: viewProps.apiBundle, onUnauthorized: viewProps.onUnauthorized,
     onVersionMismatch: viewProps.onVersionMismatch, onComposerDraftChange: viewProps.onComposerDraftChange,
   });
   const viewingPrevious = conv.viewingSessionId !== null;
@@ -212,7 +213,7 @@ function ConversationComposerDock(props: {
       <AskUserDockPanel
         key={activeQuestion.id} locale={viewProps.locale} question={activeQuestion} detail={activeQuestion.askUser}
         isSubmitting={snapshot.submittingIds.has(activeQuestion.id)} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote}
-        onComposerDraftChange={composerDraft.setAskHasDraft}
+        draftStore={unsent.ask}
         onSubmitAnswer={(questionId, answer) => { submitAnswer(questionId, answer); }} onOpenTerminal={props.onOpenTerminal}
       />
     );
@@ -239,7 +240,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const [scrollNonce, setScrollNonce] = useState<number>(0);
   const [quotaDetailsOpenNonce, setQuotaDetailsOpenNonce] = useState<number>(0);
   const conv = useConversation({
-    agentId, agent, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter,
+    agentId, outbound: props.quotesController.unsent.outbound, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter,
     conversationCache: props.conversationCache, onUnauthorized, onVersionMismatch,
   });
   const { sessionSwitchBus, selectSession } = useSessionSwitch(conv.selectSession);

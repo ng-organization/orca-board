@@ -1,0 +1,129 @@
+import type { AgentId, AgentSummary, OutboundMessageId, SendAgentMessageOutput } from "@orca-board/contract";
+import type { BoardApiClientBundle, BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import type { RetryingFailureCode, RetryingOutboundMessage } from "../session/conversation-store-state.ts";
+import type { ConversationStore } from "../session/conversation-store.ts";
+import { toRecordOutboundInput } from "./conversation-store-outbound.ts";
+import { OutboundSendRetryController, type PendingRetryMessageInput, type RetryMessageSink } from "./outbound-send-retry.ts";
+
+export interface OutboundSendLink {
+  readonly apiBundle: BoardApiClientBundle;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+}
+
+/** One agent's messages that are not delivered yet, mirrored into whichever conversation view is open. */
+class AgentOutbox implements RetryMessageSink {
+  private readonly messages = new Map<OutboundMessageId, RetryingOutboundMessage>();
+  private view: ConversationStore | null = null;
+
+  get size(): number {
+    return this.messages.size;
+  }
+
+  attachView(view: ConversationStore): () => void {
+    this.view = view;
+    for (const message of this.messages.values()) view.addRetryingOutboundMessage(message);
+    return () => { if (this.view === view) this.view = null; };
+  }
+
+  addRetryingOutboundMessage(message: RetryingOutboundMessage): void {
+    this.messages.set(message.messageId, message);
+    this.view?.addRetryingOutboundMessage(message);
+  }
+
+  removeRetryingOutboundMessage(messageId: OutboundMessageId): void {
+    this.messages.delete(messageId);
+    this.view?.removeRetryingOutboundMessage(messageId);
+  }
+
+  markRetryingOutboundMessageFailed(messageId: OutboundMessageId, failureCode: RetryingFailureCode): void {
+    this.fail(messageId, failureCode);
+    this.view?.markRetryingOutboundMessageFailed(messageId, failureCode);
+  }
+
+  markAllRetryingOutboundMessagesFailed(failureCode: RetryingFailureCode): void {
+    for (const message of this.messages.values()) {
+      if (message.status !== "failed") this.fail(message.messageId, failureCode);
+    }
+    this.view?.markAllRetryingOutboundMessagesFailed(failureCode);
+  }
+
+  resolveRetryingOutboundMessage(messageId: OutboundMessageId, output: SendAgentMessageOutput, text: string): void {
+    this.messages.delete(messageId);
+    this.view?.resolveRetryingOutboundMessage(messageId, output, text);
+  }
+
+  recordSent(output: SendAgentMessageOutput, text: string): void {
+    this.view?.recordOutboundMessage(toRecordOutboundInput(output, text));
+  }
+
+  setError(code: BoardApiErrorCode | null): void {
+    this.view?.setError(code);
+  }
+
+  clear(): void {
+    for (const messageId of [...this.messages.keys()]) this.removeRetryingOutboundMessage(messageId);
+  }
+
+  private fail(messageId: OutboundMessageId, failureCode: RetryingFailureCode): void {
+    const message = this.messages.get(messageId);
+    if (message !== undefined) this.messages.set(messageId, { ...message, status: "failed", failureCode });
+  }
+}
+
+/**
+ * Retries and failed sends keyed by agent. Lives above the conversation page: retries keep running
+ * while another agent is open, and a failure nobody was watching is still there on return. Memory only.
+ */
+export class OutboundSendStore {
+  private readonly readAgent: (agentId: AgentId) => AgentSummary | null;
+  private readonly outboxes = new Map<AgentId, AgentOutbox>();
+  private readonly controllers = new Map<AgentId, OutboundSendRetryController>();
+
+  constructor(readAgent: (agentId: AgentId) => AgentSummary | null) {
+    this.readAgent = readAgent;
+  }
+
+  /** Shows this agent's undelivered messages in the open view; call after every reset of that view's store. */
+  attachView(agentId: AgentId, view: ConversationStore): () => void {
+    return this.outboxOf(agentId).attachView(view);
+  }
+
+  enqueue(input: PendingRetryMessageInput, link: OutboundSendLink): void {
+    const { agentId } = input;
+    let controller = this.controllers.get(agentId);
+    if (controller === undefined) {
+      controller = new OutboundSendRetryController({
+        ...link, agentId, store: this.outboxOf(agentId), getAgent: () => this.readAgent(agentId),
+      });
+      this.controllers.set(agentId, controller);
+    }
+    controller.enqueue(input);
+  }
+
+  cancel(agentId: AgentId, messageId: OutboundMessageId): void {
+    this.controllers.get(agentId)?.cancel(messageId);
+  }
+
+  recordSent(agentId: AgentId, output: SendAgentMessageOutput, text: string): void {
+    this.outboxOf(agentId).recordSent(output, text);
+  }
+
+  hasUnsent(): boolean {
+    return [...this.outboxes.values()].some((outbox) => outbox.size > 0);
+  }
+
+  clearAll(): void {
+    for (const controller of this.controllers.values()) controller.dispose();
+    this.controllers.clear();
+    for (const outbox of this.outboxes.values()) outbox.clear();
+  }
+
+  private outboxOf(agentId: AgentId): AgentOutbox {
+    const existing = this.outboxes.get(agentId);
+    if (existing !== undefined) return existing;
+    const created = new AgentOutbox();
+    this.outboxes.set(agentId, created);
+    return created;
+  }
+}

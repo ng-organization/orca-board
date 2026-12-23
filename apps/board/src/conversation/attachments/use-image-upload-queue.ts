@@ -1,13 +1,7 @@
 import type { AgentId, SendableAgentStatus } from "@orca-board/contract";
 import { useMutation } from "@tanstack/react-query";
-import { useRef, useState } from "react";
-import {
-  classifyApiError,
-  extractInternalErrorDetail,
-  type BoardApiClientBundle,
-  type BoardApiErrorCode,
-  type InternalErrorDetail,
-} from "../../shared/api/api-client.ts";
+import { classifyApiError, extractInternalErrorDetail, type BoardApiClientBundle, type BoardApiErrorCode } from "../../shared/api/api-client.ts";
+import { withComposerError, type ComposerDraftStore } from "../composer/composer-draft-store.ts";
 import { createPendingImageItem, readImageAsDataUrl, validateImageFileForUpload, type ComposerImageItem } from "../composer/image-attachments.ts";
 
 interface UploadImageRequest {
@@ -15,68 +9,79 @@ interface UploadImageRequest {
   readonly file: File; readonly isRetry: boolean;
 }
 
-function useImageUploadMutation(params: {
+interface ImageUploadQueueParams {
   readonly apiBundle: BoardApiClientBundle;
-  readonly setImages: React.Dispatch<React.SetStateAction<readonly ComposerImageItem[]>>;
-  readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
-  readonly onError: (code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null) => void;
-}) {
+  readonly store: ComposerDraftStore;
+  readonly draftKey: string;
+  readonly onUnauthorized: () => void;
+  readonly onVersionMismatch: () => void;
+}
+
+function patchImage(
+  images: readonly ComposerImageItem[], localId: string, patch: Partial<ComposerImageItem>,
+): readonly ComposerImageItem[] {
+  return images.map((item) => (item.localId === localId ? { ...item, ...patch } : item));
+}
+
+function hasFailedImage(images: readonly ComposerImageItem[]): boolean {
+  return images.some((item) => item.status === "error");
+}
+
+/** Results go to the store, not the page, so an upload that finishes after switching agents still counts. */
+function useImageUploadMutation(params: ImageUploadQueueParams) {
+  const { apiBundle, store, draftKey } = params;
   return useMutation({
-    mutationFn: async (req: UploadImageRequest) => {
-      const previewDataUrl = await readImageAsDataUrl(req.file);
-      params.setImages((prev) => prev.map((item) => (item.localId === req.localId ? { ...item, previewDataUrl } : item)));
-      const uploaded = await params.apiBundle.client.agents.uploadImage({
-        agentId: req.agentId, expectedStatus: req.expectedStatus, file: req.file,
-      });
-      return { localId: req.localId, imageId: uploaded.imageId, isRetry: req.isRetry };
-    },
-    onSuccess: ({ localId, imageId, isRetry }) => {
-      params.setImages((prev) => {
-        const next = prev.map((item) =>
-          item.localId === localId ? { ...item, status: "ready" as const, imageId, errorCode: null } : item,
+    mutationFn: async (req: UploadImageRequest): Promise<void> => {
+      const { signal } = store;
+      try {
+        const previewDataUrl = await readImageAsDataUrl(req.file);
+        if (signal.aborted) return;
+        store.update(draftKey, (prev) => ({ ...prev, images: patchImage(prev.images, req.localId, { previewDataUrl }) }));
+        const { imageId } = await apiBundle.client.agents.uploadImage(
+          { agentId: req.agentId, expectedStatus: req.expectedStatus, file: req.file }, { signal },
         );
-        if (isRetry && !next.some((item) => item.status === "error")) params.onError(null);
-        return next;
-      });
-    },
-    onError: (err: unknown, req) => {
-      const code = classifyApiError(err);
-      if (code === "UNAUTHORIZED") params.onUnauthorized();
-      else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
-      else {
-        params.onError(code, extractInternalErrorDetail(err));
-        params.setImages((prev) =>
-          prev.map((item) => (item.localId === req.localId ? { ...item, status: "error", errorCode: code } : item)),
-        );
+        if (signal.aborted) return;
+        store.update(draftKey, (prev) => {
+          const next = { ...prev, images: patchImage(prev.images, req.localId, { status: "ready", imageId, errorCode: null }) };
+          return req.isRetry && !hasFailedImage(next.images) ? withComposerError(next, null) : next;
+        });
+      } catch (err: unknown) {
+        if (signal.aborted) return;
+        const code = classifyApiError(err);
+        if (code === "UNAUTHORIZED") params.onUnauthorized();
+        else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
+        else {
+          store.update(draftKey, (prev) => withComposerError(
+            { ...prev, images: patchImage(prev.images, req.localId, { status: "error", errorCode: code }) }, code, extractInternalErrorDetail(err),
+          ));
+        }
       }
     },
   });
 }
 
 function enqueueImageBatch(params: {
-  readonly files: readonly File[]; readonly existingCount: number; readonly agentId: AgentId;
-  readonly expectedStatus: SendableAgentStatus; readonly nextSeqRef: React.RefObject<number>;
-  readonly setImages: React.Dispatch<React.SetStateAction<readonly ComposerImageItem[]>>;
-  readonly mutate: (req: UploadImageRequest) => void; readonly onError: (code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null) => void;
+  readonly files: readonly File[]; readonly agentId: AgentId; readonly expectedStatus: SendableAgentStatus;
+  readonly store: ComposerDraftStore; readonly draftKey: string; readonly mutate: (req: UploadImageRequest) => void;
 }): void {
-  let count = params.existingCount;
+  const { store, draftKey } = params;
+  let count = store.read(draftKey).images.length;
   let batchError: BoardApiErrorCode | null = null;
-  let enqueuedAny = false;
+  const added: ComposerImageItem[] = [];
   for (const file of params.files) {
     const validation = validateImageFileForUpload(file, count);
     if (!validation.ok) {
-      if (batchError === null) batchError = validation.code;
+      batchError ??= validation.code;
       continue;
     }
     count += 1;
-    enqueuedAny = true;
-    const localId = `img-${String(params.nextSeqRef.current)}`;
-    params.nextSeqRef.current += 1;
-    params.setImages((prev) => [...prev, createPendingImageItem(localId, file, validation.mimeType)]);
+    added.push(createPendingImageItem(store.nextImageLocalId(), file, validation.mimeType));
+  }
+  if (batchError === null && added.length === 0) return;
+  store.update(draftKey, (prev) => withComposerError({ ...prev, images: [...prev.images, ...added] }, batchError));
+  for (const { localId, file } of added) {
     params.mutate({ localId, agentId: params.agentId, expectedStatus: params.expectedStatus, file, isRetry: false });
   }
-  if (batchError !== null) params.onError(batchError);
-  else if (enqueuedAny) params.onError(null);
 }
 
 export interface ImageUploadQueue {
@@ -88,50 +93,37 @@ export interface ImageUploadQueue {
   readonly clearImages: () => void;
 }
 
-export function useImageUploadQueue(params: {
-  readonly apiBundle: BoardApiClientBundle;
-  readonly onUnauthorized: () => void;
-  readonly onVersionMismatch: () => void;
-  readonly onError: (code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null) => void;
-}): ImageUploadQueue {
-  const [images, setImages] = useState<readonly ComposerImageItem[]>([]);
-  const nextImageSeqRef = useRef<number>(1);
-  const uploadMutation = useImageUploadMutation({ ...params, setImages });
+export function useImageUploadQueue(params: ImageUploadQueueParams): ImageUploadQueue {
+  const { store, draftKey } = params;
+  const { images } = store.read(draftKey);
+  const uploadMutation = useImageUploadMutation(params);
 
   const retryItems = (
     targets: readonly ComposerImageItem[], agentId: AgentId, expectedStatus: SendableAgentStatus,
   ): void => {
-    if (targets.length === 0) return;
-    const retryIds = new Set(targets.map((item) => item.localId));
-    setImages((prev) => prev.map((item) => (retryIds.has(item.localId) ? { ...item, status: "uploading", errorCode: null } : item)));
-    for (const item of targets) {
-      uploadMutation.mutate({ localId: item.localId, agentId, expectedStatus, file: item.file, isRetry: true });
+    for (const { localId, file } of targets) {
+      store.update(draftKey, (prev) => ({ ...prev, images: patchImage(prev.images, localId, { status: "uploading", errorCode: null }) }));
+      uploadMutation.mutate({ localId, agentId, expectedStatus, file, isRetry: true });
     }
   };
 
   return {
     images,
-    enqueueFiles: (files: readonly File[], agentId: AgentId, expectedStatus: SendableAgentStatus) => {
-      enqueueImageBatch({
-        files, existingCount: images.length, agentId, expectedStatus,
-        nextSeqRef: nextImageSeqRef, setImages, mutate: uploadMutation.mutate, onError: params.onError,
-      });
+    enqueueFiles: (files, agentId, expectedStatus) => {
+      enqueueImageBatch({ files, agentId, expectedStatus, store, draftKey, mutate: uploadMutation.mutate });
     },
-    retryImage: (localId: string, agentId: AgentId, expectedStatus: SendableAgentStatus) => {
-      const target = images.find((item) => item.localId === localId && item.status === "error");
-      if (target !== undefined) retryItems([target], agentId, expectedStatus);
+    retryImage: (localId, agentId, expectedStatus) => {
+      retryItems(images.filter((item) => item.localId === localId && item.status === "error"), agentId, expectedStatus);
     },
-    retryAllFailed: (agentId: AgentId, expectedStatus: SendableAgentStatus) => {
+    retryAllFailed: (agentId, expectedStatus) => {
       retryItems(images.filter((item) => item.status === "error"), agentId, expectedStatus);
     },
-    removeImage: (localId: string): void => {
-      setImages((prev) => {
-        const removed = prev.find((item) => item.localId === localId);
-        const next = prev.filter((item) => item.localId !== localId);
-        if (removed?.status === "error" && !next.some((item) => item.status === "error")) params.onError(null);
-        return next;
+    removeImage: (localId) => {
+      store.update(draftKey, (prev) => {
+        const next = { ...prev, images: prev.images.filter((item) => item.localId !== localId) };
+        return hasFailedImage(prev.images) && !hasFailedImage(next.images) ? withComposerError(next, null) : next;
       });
     },
-    clearImages: (): void => { setImages([]); },
+    clearImages: () => { store.update(draftKey, (prev) => ({ ...prev, images: [] })); },
   };
 }

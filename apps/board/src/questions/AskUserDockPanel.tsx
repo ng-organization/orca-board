@@ -1,12 +1,13 @@
 import type { AskUserOption, AskUserQuestionDetail, AskUserQuestionItem, PendingQuestion, QuestionId, SubmitQuestionAnswerPayload } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useEffect, useRef, useState, type ReactElement, type RefObject } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
 import type { ComposerQuote } from "../conversation/composer/composer-quote-format.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { DockFallbackScreenPre, DockManualTerminalNotice, DockPanelShell, DockSecondaryTerminalButton } from "./ApprovalDockPanel.tsx";
+import { AskDraftStore, askDraftKey } from "./ask-draft-store.ts";
 import {
   EMPTY_ASK_DRAFT, buildAskUserSubmitPayload, countUnansweredAskItems,
-  hasAskDraftFreeText, isAskDraftAnswered, toggleAskOptionInDraft, updateAskFreeTextInDraft, type AskItemDraft,
+  isAskDraftAnswered, toggleAskOptionInDraft, updateAskFreeTextInDraft, type AskItemDraft,
 } from "./ask-user-draft.ts";
 
 export interface AskUserDockPanelProps {
@@ -18,7 +19,8 @@ export interface AskUserDockPanelProps {
   readonly onRemoveQuote: (index: number) => void;
   readonly onSubmitAnswer: (questionId: QuestionId, answer: SubmitQuestionAnswerPayload) => void;
   readonly onOpenTerminal: () => void;
-  readonly onComposerDraftChange?: ((hasDraft: boolean) => void) | undefined;
+  /** Where half-filled cards are kept; without it the draft lives and dies with this panel. */
+  readonly draftStore?: AskDraftStore | undefined;
 }
 
 function ensureOptionRowVisible(container: HTMLElement | null, target: HTMLElement): void {
@@ -254,23 +256,21 @@ function AskNavigationFooter(props: {
 }
 
 export function AskUserDockPanel(props: AskUserDockPanelProps): ReactElement | null {
-  const { locale, question, detail, isSubmitting, onComposerDraftChange } = props;
-  const [rawStepIndex, setRawStepIndex] = useState<number>(0);
-  const [drafts, setDrafts] = useState<Readonly<Record<number, AskItemDraft>>>({});
+  const { locale, question, detail, isSubmitting } = props;
+  const [localStore] = useState<AskDraftStore>(() => new AskDraftStore());
+  const store = props.draftStore ?? localStore;
+  const draftKey = askDraftKey(question.id, detail);
+  const { stepIndex: rawStepIndex, drafts } = useSyncExternalStore((l) => store.subscribe(l), () => store.read(draftKey));
   const totalSteps = detail.items.length;
   const stepIndex = totalSteps > 0 ? Math.min(rawStepIndex, totalSteps - 1) : 0;
   const currentItem = detail.items[stepIndex];
   const isObserved = question.source === "observed";
-  const hasFreeTextDraft =
-    currentItem !== undefined && question.answerableOnBoard && !isObserved && hasAskDraftFreeText(detail.items, drafts);
-  useEffect(() => {
-    onComposerDraftChange?.(hasFreeTextDraft);
-  }, [hasFreeTextDraft, onComposerDraftChange]);
-  useEffect(() => () => {
-    onComposerDraftChange?.(false);
-  }, [onComposerDraftChange]);
   if (currentItem === undefined) return null;
   const currentDraft = drafts[stepIndex] ?? EMPTY_ASK_DRAFT;
+  const goToStep = (next: number): void => { store.update(draftKey, (card) => ({ ...card, stepIndex: next })); };
+  const updateItem = (change: (prev: AskItemDraft) => AskItemDraft): void => {
+    store.update(draftKey, (card) => ({ ...card, drafts: { ...card.drafts, [stepIndex]: change(card.drafts[stepIndex] ?? EMPTY_ASK_DRAFT) } }));
+  };
 
   return (
     <DockPanelShell
@@ -284,16 +284,16 @@ export function AskUserDockPanel(props: AskUserDockPanelProps): ReactElement | n
           <AskAnswerableOptionList
             locale={locale} questionId={question.id} stepIndex={stepIndex} item={currentItem}
             hideFreeText={isObserved} draft={currentDraft} disabled={isSubmitting}
-            onToggleOption={(label) => { setDrafts((prev) => ({ ...prev, [stepIndex]: toggleAskOptionInDraft(prev[stepIndex] ?? EMPTY_ASK_DRAFT, label, currentItem.multiSelect) })); }}
-            onChangeFreeText={(nextText) => { setDrafts((prev) => ({ ...prev, [stepIndex]: updateAskFreeTextInDraft(prev[stepIndex] ?? EMPTY_ASK_DRAFT, nextText, currentItem.multiSelect) })); }}
+            onToggleOption={(label) => { updateItem((prev) => toggleAskOptionInDraft(prev, label, currentItem.multiSelect)); }}
+            onChangeFreeText={(nextText) => { updateItem((prev) => updateAskFreeTextInDraft(prev, nextText, currentItem.multiSelect)); }}
           />
           <AskNavigationFooter
             locale={locale} questionId={question.id} stepIndex={stepIndex} isLastStep={stepIndex >= totalSteps - 1}
             showTerminalButton={isObserved} isCurrentAnswered={isAskDraftAnswered(currentDraft)}
             unansweredCount={countUnansweredAskItems(detail.items, drafts)} isSubmitting={isSubmitting}
             onOpenTerminal={props.onOpenTerminal}
-            onPrev={() => { setRawStepIndex((idx) => Math.max(0, idx - 1)); }}
-            onNext={() => { setRawStepIndex((idx) => Math.min(totalSteps - 1, idx + 1)); }}
+            onPrev={() => { goToStep(Math.max(0, stepIndex - 1)); }}
+            onNext={() => { goToStep(Math.min(totalSteps - 1, stepIndex + 1)); }}
             onSubmit={() => { const payload = buildAskUserSubmitPayload(detail.items, drafts); if (payload !== null) props.onSubmitAnswer(question.id, payload); }}
           />
         </>

@@ -1,0 +1,73 @@
+import { AgentIdSchema, OutboundMessageIdSchema, type AgentId } from "@orca-board/contract";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createBoardApiClient } from "../../shared/api/api-client.ts";
+import { createConversationStore } from "../session/conversation-store.ts";
+import { OutboundSendStore, type OutboundSendLink } from "./outbound-send-store.ts";
+
+const CODER = AgentIdSchema.parse("m1:t1");
+const HELPER = AgentIdSchema.parse("m1:t2");
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+
+function makeLink(status: number, code: string): { readonly link: OutboundSendLink; readonly calls: string[] } {
+  const calls: string[] = [];
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130", getToken: () => "tok-outbound",
+    fetch: (input, init) => {
+      calls.push((input instanceof Request ? input : new Request(input, init)).url);
+      const body = { defined: true, status, code, message: code, data: { params: {}, retryable: status === 503, aiHint: "retry_with_backoff" } };
+      return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
+    },
+  });
+  return { calls, link: { apiBundle, onUnauthorized: () => undefined, onVersionMismatch: () => undefined } };
+}
+
+function message(agentId: AgentId, id: string) {
+  return { messageId: OutboundMessageIdSchema.parse(id), agentId, expectedStatus: "idle", text: "hello", imageIds: [] } as const;
+}
+
+it("a failure nobody watched is shown to the next view of that agent only, and keeps counting as unsent", async () => {
+  const outbound = new OutboundSendStore(() => null);
+  const { link } = makeLink(404, "AGENT_NOT_FOUND");
+  const input = message(CODER, "msg:outbound0000001");
+  outbound.enqueue(input, link);
+  await vi.advanceTimersByTimeAsync(1_000);
+
+  const coderView = createConversationStore();
+  const helperView = createConversationStore();
+  outbound.attachView(CODER, coderView);
+  outbound.attachView(HELPER, helperView);
+  expect(coderView.getSnapshot().retryingMessages).toMatchObject([{ messageId: input.messageId, status: "failed", failureCode: "AGENT_NOT_FOUND" }]);
+  expect(helperView.getSnapshot().retryingMessages).toEqual([]);
+  expect(outbound.hasUnsent()).toBe(true);
+});
+
+it("a detached view gets no more updates, and detaching late does not cut off the view that replaced it", () => {
+  const outbound = new OutboundSendStore(() => null);
+  const { link } = makeLink(503, "TERMINAL_NOT_READY");
+  const oldView = createConversationStore();
+  const newView = createConversationStore();
+  const detachOld = outbound.attachView(CODER, oldView);
+  outbound.attachView(CODER, newView);
+  detachOld();
+  outbound.enqueue(message(CODER, "msg:outbound0000002"), link);
+  expect(oldView.getSnapshot().retryingMessages).toEqual([]);
+  expect(newView.getSnapshot().retryingMessages).toHaveLength(1);
+  outbound.clearAll();
+});
+
+it("sign-out stops every agent's retries and forgets the messages", async () => {
+  const outbound = new OutboundSendStore(() => null);
+  const { link, calls } = makeLink(503, "TERMINAL_NOT_READY");
+  outbound.enqueue(message(CODER, "msg:outbound0000003"), link);
+  outbound.enqueue(message(HELPER, "msg:outbound0000004"), link);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(calls).toHaveLength(2);
+
+  outbound.clearAll();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(outbound.hasUnsent()).toBe(false);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(calls).toHaveLength(2);
+});

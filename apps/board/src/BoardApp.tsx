@@ -95,7 +95,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const skipAutoSignInRef = useRef<boolean>(props.session.initialToken !== null || props.session.initialAttempt !== null);
   const markPairingStarted = (): void => { skipAutoSignInRef.current = true; };
   const alerts = useAlertErrorState();
-  const quotesController = useQuoteDrafts();
+  const quotesController = useQuoteDrafts(props.session);
   const snapshot = useSyncExternalStore((l) => props.session.boardStore.subscribe(l), () => props.session.boardStore.getSnapshot());
   const authHandlers = useSessionAuthHandlers({
     session: props.session, clearQuotes: quotesController.clearAll,

@@ -1,3 +1,5 @@
+import type { UnsentDrafts } from "./unsent-drafts.ts";
+
 export interface ComposerQuote {
   readonly text: string;
   readonly fromCode: boolean;
@@ -8,8 +10,11 @@ export interface QuoteDraftsController {
   readonly addQuote: (agentId: string, quote: ComposerQuote) => void;
   readonly removeQuote: (agentId: string, index: number) => void;
   readonly markQuotesSent: (agentId: string, sentQuotes: readonly ComposerQuote[]) => void;
+  /** Clears quotes and every other unsent draft (sign-out). */
   readonly clearAll: () => void;
+  /** True when any agent still has quotes or any other unsent draft. */
   readonly hasAnyQuotes?: () => boolean;
+  readonly unsent: UnsentDrafts;
 }
 
 export interface ParsedLeadingQuote {

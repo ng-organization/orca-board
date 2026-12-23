@@ -106,7 +106,7 @@ function TraceOutputSection(props: {
           ) : null}
           <span
             data-testid="output-truncated-badge"
-            className="shrink-0 rounded-full bg-status-waiting-bg px-1.5 py-px text-caption leading-tight font-semibold whitespace-nowrap text-status-waiting-fg"
+            className="shrink-0 rounded-full bg-bg-raised px-1.5 py-px text-caption leading-tight font-semibold whitespace-nowrap text-text-muted"
           >
             {t(ctx.locale, "conversation.truncated_badge")}
           </span>
@@ -220,7 +220,7 @@ function TraceTriggerContent(props: {
       {props.anyTruncated ? (
         <span
           data-trace-badge="true"
-          className="shrink-0 rounded-full bg-status-waiting-bg px-1.5 py-px text-caption leading-tight font-semibold whitespace-nowrap text-status-waiting-fg"
+          className="shrink-0 rounded-full bg-bg-raised px-1.5 py-px text-caption leading-tight font-semibold whitespace-nowrap text-text-muted"
         >
           {t(props.locale, "conversation.truncated_badge")}
         </span>
