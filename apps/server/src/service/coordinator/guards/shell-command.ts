@@ -237,7 +237,7 @@ function readRedirect(scanner: Scanner, list: CommandList, found: string): void 
   const operator = found.replace(/^\d+/u, "");
   if (target === null) fail(scanner);
   else if (operator === "<") list.draft.readsFrom.push(target);
-  else if (operator.startsWith("<")) {
+  else if (operator.startsWith("<") && operator !== "<>") {
     list.draft.hasInput = true;
     if (operator === "<<" || operator === "<<-") list.heredocs.push({ delimiter: target.text, stripTabs: operator === "<<-" });
   } else if (operator !== ">&" || !DUPLICATED_DESCRIPTOR.test(target.text)) list.draft.writesTo.push(target);
@@ -263,8 +263,10 @@ function readToken(scanner: Scanner, list: CommandList): void {
     finishCommand(list, joiner);
     return;
   }
+  const start = scanner.at;
   const word = readWord(scanner);
-  if (word === null || word.text === "[[") fail(scanner);
+  // Quoted it is an ordinary word.
+  if (word === null || scanner.text.slice(start, scanner.at) === "[[") fail(scanner);
   else list.draft.words.push(word);
 }
 

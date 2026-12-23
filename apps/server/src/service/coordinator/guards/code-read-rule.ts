@@ -81,7 +81,8 @@ function readGitCall(words: readonly ShellWord[], start: Directory): GitCall | n
 
 /** The part after the colon of <rev>:<path>, `:<path>` and `:<stage>:<path>`; null when the word has none. */
 function pathInRevision({ text, known }: ShellWord): ShellWord | null {
-  const found = text.startsWith("-") ? null : /^(?::[0-3]:|[^:]*:)(.*)$/su.exec(text);
+  // :/<text> searches the commit messages.
+  const found = text.startsWith("-") || text.startsWith(":/") ? null : /^(?::[0-3]:|[^:]*:)(.*)$/su.exec(text);
   const path = found?.[1];
   if (path === undefined) return null;
   return { text: path === "" ? "." : path, known: known || !path.includes("$") };
