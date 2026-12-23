@@ -21,7 +21,7 @@ const MORE_ENTRY = "more-open-button";
 const MORE_POPUP = "more-menu-popup";
 /** 直接在底栏上的；别的都收在「更多」里。 */
 const BAR_ENTRIES: ReadonlySet<string> = new Set([CONVERSATIONS_ENTRY, PAGES.issues.entry]);
-const DRAWER_CLOSED_MS = 5_000;
+const CLOSED_MS = 5_000;
 
 /** 等待上限（毫秒）。`null` 是不写上限，跟着这个浏览器窗口的默认值走。 */
 type WaitLimit = number | null;
@@ -81,6 +81,8 @@ async function pressEntry(page: Page, entryId: string, options: EntryOptions, li
   }
   await waitUntil(menuEntry, "visible", drawerEntryMs);
   await press(menuEntry);
+  // 收完才算点完：正在消失的那层还看得见，下一步会点到它身上。
+  await waitUntil(shown(page, MORE_POPUP), "hidden", CLOSED_MS);
 }
 
 /** 点开底栏上的「更多」，读里面从上到下每一行的字，再按 Esc 收起。抽屉开着就点抽屉里那条。 */
@@ -101,8 +103,7 @@ export async function openBoardPage(page: Page, target: BoardPage, options: Page
   if ((await view.count()) > 0) throw new Error(`page "${target}" is already open: pressing its entry could close it`);
   await pressEntry(page, PAGES[target].entry, options, entryMs);
   await waitUntil(view, "visible", pageMs);
-  await waitUntil(drawerOf(page), "hidden", DRAWER_CLOSED_MS);
-  await waitUntil(shown(page, MORE_POPUP), "hidden", DRAWER_CLOSED_MS);
+  await waitUntil(drawerOf(page), "hidden", CLOSED_MS);
 }
 
 async function openPageName(page: Page): Promise<BoardPage> {
@@ -119,7 +120,7 @@ export async function backToBoardList(page: Page, options: PageOptions = {}): Pr
   const onPhone = (await shown(page, CONVERSATIONS_ENTRY).count()) > 0;
   await pressEntry(page, onPhone ? CONVERSATIONS_ENTRY : entry, options, entryMs);
   await waitUntil(shown(page, view), "hidden", pageMs);
-  await waitUntil(drawerOf(page), "hidden", DRAWER_CLOSED_MS);
+  await waitUntil(drawerOf(page), "hidden", CLOSED_MS);
 }
 
 /** 切换界面语言。抽屉开着的话，切完照旧开着。 */
