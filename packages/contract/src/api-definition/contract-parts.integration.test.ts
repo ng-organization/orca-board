@@ -62,12 +62,12 @@ console.log(JSON.stringify({
 }));
 `;
 const BUILD_BOARD = `import { build } from "vite";
-const result = await build({ root: import.meta.dirname, logLevel: "silent", build: { write: false, minify: false, rolldownOptions: { input: "print-contract.js" } } });
+const result = await build({ root: "apps/board", logLevel: "silent", build: { write: false, minify: false, rolldownOptions: { input: "print-contract.js" } } });
 const chunks = [result].flat().flatMap((item) => item.output).filter((item) => item.type === "chunk");
 console.log(JSON.stringify(chunks.map((chunk) => ({ fileName: chunk.fileName, isEntry: chunk.isEntry, code: chunk.code, moduleIds: chunk.moduleIds }))));
 `;
 const BUILD_SHIMS = `import { bundleShimSnapshotToDir } from ${JSON.stringify(pathToFileURL(join(REPO_ROOT, "tools/guard/install-shims/shim-snapshot-bundle.ts")).href)};
-await bundleShimSnapshotToDir({ sourceRoot: import.meta.dirname, stagingDir: process.argv[2], bashBin: "/bin/bash", sourceCommit: null, nodeVersion: process.version, lockReadonly: false });
+await bundleShimSnapshotToDir({ sourceRoot: process.cwd(), stagingDir: process.argv[2], bashBin: "/bin/bash", sourceCommit: null, nodeVersion: process.version, lockReadonly: false });
 `;
 const SHIM_ENTRIES = ["tools/check-git-push.ts", "tools/check-outbound-github.ts", "tools/guard/owner-quote/owner-quote.ts"];
 
@@ -269,7 +269,8 @@ async function findUnregisteredParts(contractSrc: string, workDir: string): Prom
   const registry = `import type { ContractPartRegistry } from "${from}/api-definition/contract-part.ts";\n`;
   await put(workDir, {
     "package.json": `{"type":"module"}`,
-    "tsconfig.json": JSON.stringify({ extends: join(REPO_ROOT, "tsconfig.base.json"), compilerOptions: { types: [] }, include: ["*.ts"] }),
+    // 直接用整仓的 tsconfig.json（带 Node 的类型）；临时目录里没有 node_modules，要指明去仓库里找类型。
+    "tsconfig.json": JSON.stringify({ extends: join(REPO_ROOT, "tsconfig.json"), compilerOptions: { typeRoots: [join(REPO_ROOT, "node_modules/@types")] }, include: ["*.ts"] }),
     "registry.ts": `${registry}export type Keys = keyof ContractPartRegistry;\n`,
     ...Object.fromEntries(found.map((file, index) => [`part-${String(index)}.ts`, `${registry}import type { part } from "${from}/${file}";
 export const own = (registered: ContractPartRegistry["${file.replace(/\.part\.ts$/u, "")}"]): typeof part => registered;\n`])),
@@ -281,11 +282,12 @@ export const own = (registered: ContractPartRegistry["${file.replace(/\.part\.ts
 }
 
 describe("登记表里的键", () => {
-  it("第 5 条：键跟文件路径对不上的、没写类型登记的，逐份报出文件；登记对的不报", async () => {
+  it("第 5 条：键跟文件路径对不上的、没写类型登记的，逐份报出文件；登记对的不报，引了工作组数据结构（间接用到 URL）的也不报", async () => {
     const sample = workspace("registry");
     await copyContractPackage(sample);
     await put(join(sample, CONTRACT_SRC), {
       [`${PART_KEY}.part.ts`]: PROBE_PART + registration(PART_KEY),
+      "work-groups/uses-roster.part.ts": `import { WorkGroupRosterDocSchema } from "./work-group-schemas.ts";\n${PROBE_PART.replace("z.strictObject({ fromPart: z.literal(7) })", "WorkGroupRosterDocSchema")}${registration("work-groups/uses-roster")}`,
       "agents/misnamed.part.ts": PROBE_PART + registration("agents/another-name"),
       "config/unregistered.part.ts": PROBE_PART,
     });
