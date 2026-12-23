@@ -141,6 +141,8 @@ export interface DraftBoard {
   readonly setStatus: (agentId: AgentId, status: "idle" | "working" | "new_reply") => void;
   /** AI 走了：终端关掉，从列表里消失。 */
   readonly removeAgent: (agentId: AgentId) => void;
+  /** 走了以后，同一个终端里又起了一个 AI，编号跟原来一样，空闲：回到列表，假后台也认得它、收得下消息。 */
+  readonly returnAgent: (agentId: AgentId) => void;
   /** 推一条「待答问题有变化」，看板随后重新拉问题列表。 */
   readonly pushQuestionsChanged: () => void;
 }
@@ -215,6 +217,11 @@ export function mountDraftBoard(wrapFetch: WrapDraftFetch = (base) => base): Dra
     setReachable: (agentId, reachable) => { events.upsert(agentId, { machineReachable: reachable }); },
     setStatus: (agentId, status) => { events.upsert(agentId, { status, waitingKind: null }); },
     removeAgent: events.remove,
+    returnAgent: (agentId) => {
+      if (agents.some((a) => a.id === agentId)) throw new Error(`fixture agent ${agentId} has not left`);
+      agents.push(...makeDraftBoardAgents().filter((a) => a.id === agentId));
+      events.upsert(agentId, { status: "idle", waitingKind: null, activity: null });
+    },
     pushQuestionsChanged: () => { events.questionsChanged("cancelled"); },
   };
 }
