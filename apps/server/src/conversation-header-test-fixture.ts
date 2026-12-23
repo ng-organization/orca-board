@@ -2,6 +2,7 @@
 // - 终端的 app / argv / labels / pid 由测试给；看板编号是 m1:<地址>。
 // - 读终端屏幕一律回一块带「ctx 87%」字样的假屏幕：后台绝不许拿屏幕去猜上下文用量。
 // - machine.exec 里只有 ps 真在本机跑（看额度归属要按真实进程树），其余命令一律报失败。
+// - tailscale 换成一个只会失败的假命令，后台碰不到本机真的 Tailscale。
 // - 对话记录（Claude Code JSONL 行或 agy transcript 步骤）写在临时目录，会话定位按终端 cwd 指到对应文件；没给记录的终端当还没有会话。
 // - 要按真实进程树认账号的测试用 spawnProcessTree 起一棵三层真进程树；测试只读它，一份测试文件起一次、整份共用。
 // 只经 HTTP 调用；不碰本机真工具、真配置与真实数据，所有文件与进程在测试结束时由 cleanupTelemetry 收掉。
@@ -29,6 +30,8 @@ export interface FakeTerminal {
   readonly labels?: Readonly<Record<string, string>>;
   /** 终端进程 pid（额度归属从这里往下找进程树）；不给就是本测试进程。 */
   readonly pid?: number;
+  /** 终端里正在前台跑的进程 pid；不给就跟终端进程同一个。 */
+  readonly foregroundPid?: number;
   /** 对话记录（Claude Code JSONL 行或 agy transcript 步骤）。 */
   readonly records?: readonly JsonRecord[];
 }
@@ -62,7 +65,7 @@ function toHerdrTerminal(spec: FakeTerminal, cwd: string, index: number): HerdrT
     address: spec.address, name: `${spec.app}-${spec.address}`, parent: null, labels: { ...spec.labels }, argv: [...spec.argv],
     cwd, state: "live", created_ms: created, title: "", turn: 1, reported: true, pid,
     status: { state: "idle", app: spec.app }, status_ms: created,
-    foreground: { pid, name: spec.argv[0] ?? spec.app, argv: [...spec.argv], cwd },
+    foreground: { pid: spec.foregroundPid ?? pid, name: spec.argv[0] ?? spec.app, argv: [...spec.argv], cwd },
   };
 }
 
@@ -135,8 +138,10 @@ export async function startTelemetryServer(setup: TelemetryServerSetup): Promise
   mkdirSync(join(orcaHome, "config"), { recursive: true, mode: 0o700 });
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(orcaHome, "config", "config.toml"), setup.configToml ?? "", { encoding: "utf8", mode: 0o600 });
+  const tailscaleBin = join(root, "fake-tailscale");
+  writeFileSync(tailscaleBin, "#!/bin/sh\nexit 1\n", { encoding: "utf8", mode: 0o755 });
   const server = await startServer({
-    configOptions: { env: { ORCA_HOME: orcaHome, ORCA_PORT: "0" }, homeDir },
+    configOptions: { env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_TAILSCALE_BIN: tailscaleBin }, homeDir },
     herdrClient: createFakeCore(placed.map((p) => p.terminal)),
     sessionLocator: locatorFor(placed),
     boardDistDir: "",

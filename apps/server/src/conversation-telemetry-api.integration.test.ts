@@ -3,10 +3,10 @@
 // - GET /agents/{agentId}/conversation 的 telemetry，以及对话记录追加后事件流 conversation_telemetry_updated 与 GET 的更新。
 // - 每块假屏幕都写着「ctx 87% (174k/200k)」：接口里不许出现这组数（不拿终端屏幕猜用量）。
 // 模型元数据、70% / 90% 分档、缺字段时怎么加的全部分支在内存单测里。
-// 夹具见 conversation-header-test-fixture.ts、agy-transcript-1171-test-fixture.ts 与 testing/work-groups-855-test-fixture.ts。
+// 夹具见 conversation-header-test-fixture.ts、agy-transcript-test-fixture.ts 与 testing/work-groups-855-test-fixture.ts。
 import { ConversationEventSchema, GetConversationOutputSchema, type ConversationTelemetry } from "@orca-board/contract";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { agyLongTailAfter, agyPlanner, agyRounds } from "./agy-transcript-1171-test-fixture.ts";
+import { agyLongTailAfter, agyPlanner, agyRounds } from "./agy-transcript-test-fixture.ts";
 import {
   apiGet, appendRecord, cleanupTelemetry, compactLine, openConversationFeed, ownerLine, replyLine, startTelemetryServer, syntheticLine,
   type EventFeed, type FakeTerminal, type JsonRecord, type TelemetryServer,
