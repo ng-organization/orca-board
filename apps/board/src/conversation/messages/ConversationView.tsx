@@ -26,7 +26,7 @@ import type { ConversationPageCache } from "../session/conversation-page-cache.t
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
 import { ConversationStatusBanners } from "../session/ConversationStatusBanners.tsx";
 import { SessionSelector } from "../session/SessionSelector.tsx";
-import { useAgentQuota } from "../session/use-agent-quota.ts";
+import { useAgentQuota, type ScopedAgentQuotaFailure } from "../session/use-agent-quota.ts";
 import { useConversation } from "../session/use-conversation.ts";
 import { ConversationMessageList } from "./ConversationMessageList.tsx";
 
@@ -240,6 +240,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const { locale, apiBundle, agentId, agent, onUnauthorized, onVersionMismatch } = props;
   const [manualTerminalMode, setManualTerminalMode] = useState<boolean>(false);
   const [scrollNonce, setScrollNonce] = useState<number>(0);
+  const [quotaFetchFailure, setQuotaFetchFailure] = useState<ScopedAgentQuotaFailure | null>(null);
   const [quotaDetailsOpenNonce, setQuotaDetailsOpenNonce] = useState<number>(0);
   const conv = useConversation({
     agentId, outbound: props.quotesController.unsent.outbound, apiBundle, conversationStreamAdapter: props.conversationStreamAdapter,
@@ -252,7 +253,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const agentQuota = useAgentQuota({
     agentId: agent !== null ? agentId : null, modelId: conv.snapshot.telemetry?.modelId ?? null,
     enabled: isMainConversation && agent !== null, telemetryRefreshKey: conv.snapshot.telemetryVersion,
-    detailsOpenNonce: quotaDetailsOpenNonce, apiBundle, onUnauthorized, onVersionMismatch,
+    detailsOpenNonce: quotaDetailsOpenNonce, onFetchFailureChange: setQuotaFetchFailure, apiBundle, onUnauthorized, onVersionMismatch,
   });
   const { clearPostDenyPrompt } = props.questionsController;
   const decisionCount = props.questionsController.snapshot.decisionsByAgent[agentId]?.length ?? 0;
@@ -269,6 +270,7 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
     <section className={stage.isShowingTerminal ? "conversation-view conversation-view--terminal" : "conversation-view"} data-testid="conversation-view">
       <ConversationHeaderBar
         locale={locale} agent={agent} telemetry={conv.snapshot.telemetry} quota={agentQuota}
+        quotaFetchFailure={quotaFetchFailure?.agentId === agentId ? quotaFetchFailure.failure : null}
         referenceNowMs={props.referenceNowMs} stallMinutes={props.stallMinutes} isDisconnected={props.isDisconnected === true}
         manualTerminalMode={stage.showManualTerminal} sessionsOpen={stage.showSessionsList}
         viewingPreviousSession={conv.viewingSessionId !== null ? { order: stage.viewedSession?.order ?? null } : null}

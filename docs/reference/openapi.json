@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-80137e5b62c798e3",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-80137e5b62c798e3. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-dbb30093991035f8",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-dbb30093991035f8. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -34436,7 +34436,7 @@
                     "status": {
                       "enum": [
                         "matched",
-                        "unidentified",
+                        "not_reported",
                         "unavailable"
                       ],
                       "type": "string"
@@ -34454,7 +34454,15 @@
                             "timeout",
                             "parse_error",
                             "command_failed",
-                            "no_data"
+                            "no_data",
+                            "remote_quota_not_queried",
+                            "account_not_identified",
+                            "account_label_unmapped",
+                            "account_not_listed",
+                            "session_quota_missing",
+                            "session_quota_unreadable",
+                            "session_quota_invalid",
+                            "session_quota_blocked"
                           ],
                           "type": "string"
                         },

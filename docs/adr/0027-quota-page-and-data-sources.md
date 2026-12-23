@@ -90,7 +90,7 @@ agy-worker = "2"
 - **为 #737 预留「这个 AI 用哪个号」的三级认法**（照 #737「不猜」，**绝不拿工具全局 `active` 当作某终端在用的号**，并与 ADR 0026 §1 对齐）：
   1. 读终端标签 `orca.account` 里的**账号短名**（ADR 0026 §1），通过 ADR 0026 那张按机器 `id`（本机 `m1`）的「短名 → 编号」映射表查到本机账号编号 `accountId`，再按 `(provider, accountId)` 匹配；
   2. 工具上报的「进程号 → 账号编号」映射（`agy-swap` 的 `runningInstances[].{ pid, accountNumber }` 已有，结合主干已有 `apps/server/src/adapters/process-tree.ts`，仅当 `pid` 落在当前终端进程树内才认；`cswap` 暂无此字段，后续在 `cswap` 另补，orca-board 侧先留统一接口）；
-  3. 两级都认不出时返回空（界面显示 `—`）。
+  3. 两级都认不出时算没查到，必须带原因：终端没带标签是 `account_not_identified`，标签上的短名在配置里找不到是 `account_label_unmapped`；认出了编号、额度命令的结果里没有它是 `account_not_listed`。界面写「查不到 · 原因」，不拿工具当前账号顶上；`—` 只留给查到了账号、工具没报某个窗口。没带标签的 Claude Code 对话另有自报一级，见 [ADR 0029](0029-claude-statusline-session-quota.md)。
   - 同时，#737 选哪组窗口按该 AI **正在使用的模型**决定：例如 `agy` 上运行 Claude/GPT 模型时读取该账号 `extraPools` 中的第三方模型 5 小时/7 天窗口，80% 红点按所选窗口计算。
 - **防泄露多层兜底**：
   - 白名单字段提取：解析器当场丢弃 `email`、`alias`、`organizationName`、`organizationUuid`、`cwd`、`account` 与全部 `stderr`；

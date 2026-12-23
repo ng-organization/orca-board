@@ -6,6 +6,7 @@ import {
   type AgentId,
   type AgentProvider,
   type AgentQuotaSource,
+  type AgentQuotaUnavailableReason,
   type GetAgentQuotaInput,
   type GetAgentQuotaOutput,
   type ListQuotaOutput,
@@ -58,8 +59,8 @@ function finalizeOutput(raw: GetAgentQuotaOutput, logger: Pick<ServerLogger, "wa
 function emptyOutput(params: {
   readonly agentId: AgentId;
   readonly provider: AgentProvider;
-  readonly status: "unidentified" | "unavailable";
-  readonly unavailableReason: GetAgentQuotaOutput["unavailableReason"];
+  /** Why the quota is unknown; `null` when this kind of agent has no account quota at all. */
+  readonly reason: AgentQuotaUnavailableReason | null;
   readonly account: Pick<QuotaAccount, "accountId" | "slotNumber" | "shortName" | "dataUpdatedAt"> | null;
   readonly dataUpdatedAt: string | null;
   readonly stale: boolean;
@@ -69,8 +70,8 @@ function emptyOutput(params: {
   return {
     agentId: params.agentId,
     provider: params.provider,
-    status: params.status,
-    unavailableReason: params.unavailableReason,
+    status: params.reason === null ? "not_reported" : "unavailable",
+    unavailableReason: params.reason,
     accountId: params.account?.accountId ?? null,
     slotNumber: params.account?.slotNumber ?? null,
     shortName: params.account?.shortName ?? null,
@@ -103,13 +104,19 @@ function createMemoizedProcessTreeLoader(
   };
 }
 
+/** `identified` without an account means the tool's result does not list the account this agent uses. */
+interface AccountLookup {
+  readonly identified: boolean;
+  readonly account: QuotaAccount | undefined;
+}
+
 async function lookupAccountForAgent(params: {
   readonly quotaService: QuotaService;
   readonly provider: QuotaProvider;
   readonly terminal: AgentQuotaRuntimeView["terminal"];
   readonly group: QuotaProviderGroup;
   readonly getProcessTree: () => Promise<readonly ProcessNodeInfo[]>;
-}): Promise<QuotaAccount | undefined> {
+}): Promise<AccountLookup> {
   const accountLabel = params.terminal?.labels["orca.account"] ?? null;
   const terminalPid = params.terminal?.pid ?? null;
   let accountId = params.quotaService.resolveAgentQuotaAccount({
@@ -123,7 +130,10 @@ async function lookupAccountForAgent(params: {
       });
     }
   }
-  return accountId !== null ? params.group.accounts.find((a) => a.accountId === accountId) : undefined;
+  return {
+    identified: accountId !== null,
+    account: accountId !== null ? params.group.accounts.find((a) => a.accountId === accountId) : undefined,
+  };
 }
 
 function buildAccountOutput(params: {
@@ -138,8 +148,7 @@ function buildAccountOutput(params: {
   const { account, group, quotaOutput } = params;
   if (account.status !== "ok") {
     return emptyOutput({
-      agentId: params.agentId, provider: params.provider, status: "unavailable",
-      unavailableReason: account.unavailableReason ?? "no_data", account,
+      agentId: params.agentId, provider: params.provider, reason: account.unavailableReason ?? "no_data", account,
       dataUpdatedAt: account.dataUpdatedAt, stale: group.stale ?? false, fetchedAt: quotaOutput.fetchedAt,
     });
   }
@@ -180,11 +189,11 @@ async function fetchPoolOutcome(params: {
     params.refresh !== undefined ? { refresh: params.refresh } : undefined,
   );
   const group = quotaOutput.providers.find((g) => g.provider === params.provider);
-  const account =
+  const lookup: AccountLookup =
     group !== undefined && group.status === "ok"
       ? await lookupAccountForAgent({ ...params, group })
-      : undefined;
-  return { quotaOutput, group, account };
+      : { identified: false, account: undefined };
+  return { quotaOutput, group, ...lookup };
 }
 
 async function resolvePoolOnlyQuota(params: {
@@ -196,21 +205,21 @@ async function resolvePoolOnlyQuota(params: {
   readonly hasAccountLabel: boolean;
   readonly getProcessTree: () => Promise<readonly ProcessNodeInfo[]>;
 }): Promise<GetAgentQuotaOutput> {
-  const { quotaOutput, group, account } = await fetchPoolOutcome({
+  const { quotaOutput, group, account, identified } = await fetchPoolOutcome({
     quotaService: params.quotaService, provider: params.provider,
     terminal: params.runtime.terminal, refresh: params.input.refresh, getProcessTree: params.getProcessTree,
   });
   if (group === undefined || group.status !== "ok") {
     return emptyOutput({
-      agentId: params.agentId, provider: params.provider, status: "unavailable",
-      unavailableReason: group?.unavailableReason ?? "not_configured", account: null,
+      agentId: params.agentId, provider: params.provider, reason: group?.unavailableReason ?? "not_configured", account: null,
       dataUpdatedAt: group?.dataUpdatedAt ?? null, stale: group?.stale ?? false, fetchedAt: quotaOutput.fetchedAt,
       ...(params.hasAccountLabel ? { source: "account_pool" as const } : {}),
     });
   }
   if (account === undefined) {
+    const unidentifiedReason = params.hasAccountLabel ? "account_label_unmapped" : "account_not_identified";
     return emptyOutput({
-      agentId: params.agentId, provider: params.provider, status: "unidentified", unavailableReason: null,
+      agentId: params.agentId, provider: params.provider, reason: identified ? "account_not_listed" : unidentifiedReason,
       account: null, dataUpdatedAt: group.dataUpdatedAt, stale: group.stale ?? false, fetchedAt: quotaOutput.fetchedAt,
     });
   }
@@ -230,8 +239,9 @@ async function resolveUnlabeledClaudeQuota(params: {
   readonly getCurrentSessionId: ((agentId: AgentId) => string | null) | undefined;
   readonly getProcessTree: () => Promise<readonly ProcessNodeInfo[]>;
   readonly nowFn: () => Date;
+  readonly logger: Pick<ServerLogger, "warn">;
 }): Promise<GetAgentQuotaOutput> {
-  const [poolOutcome, selfReportedRecord] = await Promise.all([
+  const [poolOutcome, selfReported] = await Promise.all([
     fetchPoolOutcome({
       quotaService: params.quotaService, provider: "claude_code",
       terminal: params.runtime.terminal, refresh: params.input.refresh, getProcessTree: params.getProcessTree,
@@ -239,6 +249,7 @@ async function resolveUnlabeledClaudeQuota(params: {
     readSelfReportedRecord({
       sessionQuotaStore: params.sessionQuotaStore, terminal: params.runtime.terminal,
       agentId: params.agentId, getProcessTree: params.getProcessTree, getCurrentSessionId: params.getCurrentSessionId,
+      logger: params.logger,
     }),
   ]);
   if (poolOutcome.group !== undefined && poolOutcome.group.status === "ok" && poolOutcome.account !== undefined) {
@@ -248,24 +259,25 @@ async function resolveUnlabeledClaudeQuota(params: {
       requestedModelId: params.input.modelId,
     });
   }
-  if (selfReportedRecord !== null) {
+  if (selfReported.record !== null) {
     return buildSelfReportedOutput({
-      agentId: params.agentId, record: selfReportedRecord, staleAfterSeconds: params.staleAfterSeconds,
+      agentId: params.agentId, record: selfReported.record, staleAfterSeconds: params.staleAfterSeconds,
       nowMs: params.nowFn().getTime(), fetchedAt: poolOutcome.quotaOutput.fetchedAt,
     });
   }
   const { group, quotaOutput } = poolOutcome;
-  const failureReason = group !== undefined && group.status !== "ok" ? group.unavailableReason : null;
+  const failureReason = group?.status === "ok" ? null : (group?.unavailableReason ?? "not_configured");
   if (group !== undefined && failureReason !== null && failureReason !== "not_configured") {
     // source stays null: the board re-fetches on opening details only when it is not account_pool.
     return emptyOutput({
-      agentId: params.agentId, provider: "claude_code", status: "unavailable", unavailableReason: failureReason,
+      agentId: params.agentId, provider: "claude_code", reason: failureReason,
       account: null, dataUpdatedAt: group.dataUpdatedAt, stale: group.stale ?? false,
       fetchedAt: quotaOutput.fetchedAt, source: null,
     });
   }
+  const missingReason = poolOutcome.identified ? "account_not_listed" : "session_quota_missing";
   return emptyOutput({
-    agentId: params.agentId, provider: "claude_code", status: "unidentified", unavailableReason: null,
+    agentId: params.agentId, provider: "claude_code", reason: selfReported.problem ?? failureReason ?? missingReason,
     account: null, dataUpdatedAt: null, stale: false, fetchedAt: quotaOutput.fetchedAt, source: null,
   });
 }
@@ -284,11 +296,12 @@ export async function resolveAgentQuota(params: ResolveAgentQuotaParams): Promis
     return { ok: false, code: "AGENT_NOT_FOUND", agentId: input.agentId };
   }
   const provider = runtime.summary.provider;
-  if (runtime.summary.machineCode !== LOCAL_MACHINE_CODE || !isQuotaProvider(provider)) {
+  const hasQuota = isQuotaProvider(provider);
+  if (!hasQuota || runtime.summary.machineCode !== LOCAL_MACHINE_CODE) {
     return {
       ok: true,
       output: finalizeOutput(emptyOutput({
-        agentId: input.agentId, provider, status: "unidentified", unavailableReason: null,
+        agentId: input.agentId, provider, reason: hasQuota ? "remote_quota_not_queried" : null,
         account: null, dataUpdatedAt: null, stale: false, fetchedAt: nowFn().toISOString(),
       }), logger),
     };
@@ -301,7 +314,7 @@ export async function resolveAgentQuota(params: ResolveAgentQuotaParams): Promis
       : await resolveUnlabeledClaudeQuota({
           agentId: input.agentId, runtime, quotaService, sessionQuotaStore: params.sessionQuotaStore, input,
           staleAfterSeconds: params.staleAfterSeconds ?? QUOTA_CONFIG_DEFAULTS.session_self_reported_stale_seconds,
-          getCurrentSessionId: params.getCurrentSessionId, getProcessTree, nowFn,
+          getCurrentSessionId: params.getCurrentSessionId, getProcessTree, nowFn, logger,
         });
   return { ok: true, output: finalizeOutput(output, logger) };
 }
