@@ -1,8 +1,8 @@
 // #986 验收测试夹具（#972 对话额度 4/4）第二半：真后台 + 预打包看板 + 进程内假 herdr-core，共享浏览器。
 // - 终端一律是没打 orca.account、没配 quota_command 的手工 Claude Code；每个终端 = 一棵真起的「sh → 假 Claude Code」两层进程树，
 //   herdr-core 的 machine.exec 里只有 ps 真在本机跑。
-// - 后台用真的会话定位，只看本机 ~/.claude 的替身（空的）：假 Claude 的 sessions/<pid>.json 写在 ~/.claude 以外的账号目录，
-//   后台定位不到对话、也就拿不到对话服务的当前 sessionId——额度只能靠包装脚本写下的 by-pid 索引对上（cswap run 的真实处境）。
+// - 后台用真的会话定位；#1193 修好后已能读取 CLAUDE_CONFIG_DIR/sessions/<pid>.json。
+//   SeatSpec986.skipSessionFile 默认 false；需要隔离对话服务 fallbackSessionId 兜底、只测 by-pid 索引的座位传 true（不写 sessions/<pid>.json）。
 // - 往终端喂状态栏一律走 settings.json 里装好的真包装脚本（<ORCA_HOME>/bin/orca-claude-statusline → 真 bridge.ts）。
 // - 后台的钟 = 真实时间 + 可拨偏移；open 时给 clock: true 就在页面装 Playwright 时钟；advance 把后台、这个窗口与之后喂状态栏时的
 //   桥接进程（经 NODE_OPTIONS 预加载）三只钟一起往前拨。
@@ -30,6 +30,8 @@ export interface SeatSpec986 {
   readonly name: string;
   /** 假 Claude 起来时的会话号。 */
   readonly sessionId: string;
+  /** 不向账号目录写入 sessions/<pid>.json，用于隔离对话服务的 fallbackSessionId 兜底（默认 false）。 */
+  readonly skipSessionFile?: boolean;
 }
 
 interface Seat986 {
@@ -124,7 +126,7 @@ export async function startQuotaWorld986(specs: readonly SeatSpec986[], labels: 
     for (const spec of specs) {
       const cwd = join(repo, spec.address);
       mkdirSync(cwd, { recursive: true });
-      seats.push({ spec, cwd, claude: await startFakeClaude(claude, cwd, spec.sessionId) });
+      seats.push({ spec, cwd, claude: await startFakeClaude(claude, cwd, spec.sessionId, { skipSessionFile: spec.skipSessionFile === true }) });
     }
     const createdMs = Date.now() - 10 * 60_000;
     const env = { ORCA_HOME: claude.orcaHome, ORCA_PORT: "0" };

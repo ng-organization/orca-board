@@ -5,7 +5,7 @@
 // - 隔离 ORCA_HOME 下搭托管安装布局 install/versions/v986/{bin/node, app} + install/current 软链（app 指回本仓库，
 //   bin/node 指向当前 Node），再调真实 installClaudeStatusline 把包装脚本装进 <ORCA_HOME>/bin/orca-claude-statusline。
 // - 假 Claude Code：终端里的 sh 起的一个 Node 进程，环境里 CLAUDE_CONFIG_DIR 指向账号目录；启动时把
-//   sessions/<pid>.json 写进账号目录（真 Claude 的做法，后台读不到 ~/.claude 下的它），收到测试指令时按 Claude Code 的跑法
+//   sessions/<pid>.json 写进账号目录（真 Claude 的做法；传 skipSessionFile: true 时跳过写入，用于隔离对话服务定位兜底），收到测试指令时按 Claude Code 的跑法
 //   读账号目录 settings.json 的 statusLine.command，用 /bin/bash -c 跑它、stdin 喂状态栏 JSON，原样交回 stdout/stderr 字节与退出码。
 // - 只碰临时目录，不碰本机真实 Claude Code 设置与本机 bin 目录。
 import { spawn, type ChildProcess } from "node:child_process";
@@ -38,6 +38,7 @@ const FAKE_CLAUDE_SCRIPT = [
   'import { join } from "node:path";',
   'import { createInterface } from "node:readline";',
   "const configDir = process.env.CLAUDE_CONFIG_DIR;",
+  'const skipSessionFile = process.argv[3] === "--skip-session-file";',
   "const writeSession = (sessionId) => {",
   '  mkdirSync(join(configDir, "sessions"), { recursive: true });',
   '  writeFileSync(join(configDir, "sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now() }));',
@@ -51,10 +52,10 @@ const FAKE_CLAUDE_SCRIPT = [
   '  child.stdin.end(Buffer.from(stdin, "base64"));',
   "});",
   'const reply = (msg) => process.stdout.write(`${JSON.stringify(msg)}\\n`);',
-  "writeSession(process.argv[2]);",
+  "if (!skipSessionFile) writeSession(process.argv[2]);",
   'createInterface({ input: process.stdin }).on("line", async (line) => {',
   "  const msg = JSON.parse(line);",
-  '  if (msg.op === "session") { writeSession(msg.sessionId); reply({ id: msg.id }); return; }',
+  '  if (msg.op === "session") { if (!skipSessionFile) writeSession(msg.sessionId); reply({ id: msg.id }); return; }',
   "  const command = msg.command ?? statusCommand();",
   "  reply({ id: msg.id, ...(await run(command, msg.stdin, msg.env ?? {})) });",
   "});",
@@ -173,8 +174,14 @@ function fakeClaudeEnv(world: ClaudeWorld986): Record<string, string> {
 }
 
 /** 在 cwd 里起「终端 sh → 假 Claude Code」两层进程，等它报上自己的 pid。 */
-export async function startFakeClaude(world: ClaudeWorld986, cwd: string, sessionId: string): Promise<FakeClaude986> {
-  const shell: ChildProcess = spawn("/bin/sh", ["-c", '"$0" "$@"; exit $?', process.execPath, world.fakeClaudeScript, sessionId], {
+export async function startFakeClaude(
+  world: ClaudeWorld986,
+  cwd: string,
+  sessionId: string,
+  startOptions?: { readonly skipSessionFile?: boolean },
+): Promise<FakeClaude986> {
+  const args = startOptions?.skipSessionFile === true ? [sessionId, "--skip-session-file"] : [sessionId];
+  const shell: ChildProcess = spawn("/bin/sh", ["-c", '"$0" "$@"; exit $?', process.execPath, world.fakeClaudeScript, ...args], {
     cwd, env: fakeClaudeEnv(world), stdio: ["pipe", "pipe", "ignore"],
   });
   const waiting = new Map<number, (line: string) => void>();

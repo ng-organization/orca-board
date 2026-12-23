@@ -14,6 +14,8 @@ import { startQuotaWorld986, type QuotaWorld986, type Window986 } from "./board-
 // - 埋错 #2：先让真链路把额度对上（正对照），再把 by-pid 与 session_id 的对应关系弄错——指向一个不存在的 session_id、记到终端进程树以外的
 //   进程号下、或指到另一个对话的 session_id——看板与接口都对不上目标额度（显示「—」或别人的数），说明对应关系一旦写错端到端必红；
 //   之后假 Claude 再喂一次（额度没变），包装脚本把 by-pid 改回正确的 session_id，看板又对上。
+//   注：#1193 修好后对话服务已能读取 CLAUDE_CONFIG_DIR/sessions/<pid>.json；m1 设 skipSessionFile: true 不写会话登记文件，
+//   以隔离对话服务的 fallbackSessionId 兜底，确保纯 by-pid 埋错用例只测 by-pid 对应关系。
 // - refreshInterval：过期阈值配成 60 秒（quota.session_self_reported_stale_seconds 允许的最小值）。后台、页面（Playwright 时钟）与桥接进程
 //   （经 NODE_OPTIONS 预加载拨 Date.now）三只钟一起往前拨，每 5 秒按 Claude Code 的 refreshInterval 重复喂同一份额度：
 //   转存文件一字不改、receivedAt 不刷新；越过阈值后看板明确显示「已过期 · 截至 …」，7 天 88% 的小红点灭掉。
@@ -24,7 +26,7 @@ const SID = {
   r1: "0195c8b4-0986-7000-8000-0000000000f1", wrong: "0195c8b4-0986-7000-8000-00000000dead",
 } as const;
 const SEATS = [
-  { address: "m1", name: "mapping-target", sessionId: SID.m1 },
+  { address: "m1", name: "mapping-target", sessionId: SID.m1, skipSessionFile: true },
   { address: "m2", name: "mapping-other", sessionId: SID.m2 },
   { address: "r1", name: "refresh-interval", sessionId: SID.r1 },
 ];
