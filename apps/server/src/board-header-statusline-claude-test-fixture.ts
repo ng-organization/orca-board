@@ -15,7 +15,7 @@ import { killGroupAtCleanup } from "./conversation-header-test-fixture.ts";
 
 const FAKE_CLAUDE_SCRIPT = `
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 const configDir = process.env.CLAUDE_CONFIG_DIR;
@@ -23,7 +23,9 @@ const skipSessionFile = process.argv[3] === "--skip-session-file";
 const writeSession = (sessionId) => {
   if (skipSessionFile) return;
   mkdirSync(join(configDir, "sessions"), { recursive: true });
-  writeFileSync(join(configDir, "sessions", process.pid + ".json"), JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now() }));
+  const file = join(configDir, "sessions", process.pid + ".json"); // 后台只按 <pid>.json 读，临时文件不会被读到
+  writeFileSync(file + ".tmp", JSON.stringify({ pid: process.pid, sessionId, cwd: process.cwd(), startedAt: Date.now() }));
+  renameSync(file + ".tmp", file);
 };
 const reply = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
 const runStatusLine = (stdin, env) => new Promise((done) => {
