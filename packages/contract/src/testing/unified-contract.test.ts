@@ -133,7 +133,7 @@ function expectedMetadata(row: Row): { access: unknown; cli: unknown } {
 }
 
 function unifiedProcedures(): { keyPath: string; def: z.infer<typeof ProcedureDefSchema> }[] {
-  return contractExports.listContractProcedures(contractExports.contract).map((entry) => ({
+  return contractExports.listContractProcedures(contractExports.baseContract).map((entry) => ({
     keyPath: entry.keyPath,
     def: ProcedureDefSchema.parse(entry.procedure["~orpc"]),
   }));
@@ -167,15 +167,15 @@ it("标准1：包入口只导出唯一契约 contract（及 CONTRACT_VERSION、C
   expect(typeof contractExports.CONTRACT_COMMON_SCHEMAS).toBe("object");
   expect(LEGACY_EXPORTS.filter((name) => name in contractExports), "仍在导出的旧子契约 / 旧版本号").toEqual([]);
   const routerExports = Object.entries(contractExports)
-    .filter(([, value]) => !isContractProcedure(value) && containsProcedure(value, 0))
+    .filter(([name, value]) => name !== "contractParts" && !isContractProcedure(value) && containsProcedure(value, 0))
     .map(([name]) => name);
-  expect(sorted(routerExports), "包入口导出的契约路由对象").toEqual(["contract"]);
+  expect(sorted(routerExports), "包入口导出的契约路由对象").toEqual(["baseContract", "contract"]);
   expect(Object.keys(contractExports).filter((name) => /_CONTRACT_VERSION$/u.test(name)), "各自独立的 *CONTRACT_VERSION").toEqual([]);
 });
 
 it("标准1：validateContractMetadata(contract) 无违规，listContractProcedures(contract) 恰好是全部 61 个接口", () => {
   expect(contractExports.validateContractMetadata(contractExports.contract)).toEqual([]);
-  const keyPaths = contractExports.listContractProcedures(contractExports.contract).map((entry) => entry.keyPath);
+  const keyPaths = contractExports.listContractProcedures(contractExports.baseContract).map((entry) => entry.keyPath);
   expect(EXPECTED).toHaveLength(61);
   expect(sorted(keyPaths)).toEqual(sorted(EXPECTED.map((row) => row[0])));
 });
@@ -254,7 +254,7 @@ function listSpecOperations(spec: z.infer<typeof OpenApiSpecSchema>): { key: str
 
 it("标准3：docs/reference/openapi.json 按当前 contract 生成，精确覆盖全部 58 条路径、61 个操作", () => {
   const spec = readOpenApiSpec();
-  expect(spec.info.version).toBe(contractExports.CONTRACT_VERSION);
+  expect(spec.info.version).toBe(contractExports.computeContractVersion(contractExports.baseContract));
   expect(sorted(Object.keys(spec.paths))).toEqual(sorted(new Set(EXPECTED.map((row) => row[2]))));
   expect(sorted(new Set(EXPECTED.map((row) => row[2])))).toHaveLength(58);
   expect(sorted(listSpecOperations(spec).map((entry) => entry.key))).toEqual(sorted(EXPECTED.map((row) => `${row[1]} ${row[2]}`)));

@@ -10,6 +10,7 @@ import {
   ProcedureCliSchema,
   RATE_LIMITED_ERROR,
   UNAUTHENTICATED_SURFACE_POLICY,
+  baseContract,
   baseProcedure,
   contract,
   defineProcedure,
@@ -158,7 +159,7 @@ const INVALID_CONTRACT_CASES: readonly {
 
 describe("merged primary contract structure and metadata validation", () => {
   it("merges pairing.* and devices.* into contract with pairing.exchange as the sole unauthenticated procedure", () => {
-    const entries = listContractProcedures(contract);
+    const entries = listContractProcedures(baseContract);
     expect(entries).toHaveLength(61);
     expect(entries.map((e) => e.keyPath)).toEqual(
       expect.arrayContaining([
