@@ -10,7 +10,7 @@ import {
 } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { resolveRowWaitingText } from "../state/activity-waiting.ts";
 import type { AgentRowText } from "../state/labels.ts";
-import { AnomalyBadge, getRowActivityText } from "./agent-row-parts.tsx";
+import { AnomalyBadge, getRowActivityText } from "./AgentRowParts.tsx";
 
 const ROLE_SEPARATOR = "：";
 const ICON_SLOT_CLASS = "mr-1.5 flex w-5 shrink-0 justify-center";
@@ -59,7 +59,7 @@ interface PhoneAgentRowProps {
   readonly anomaly: AgentAnomaly | null;
   readonly referenceNowMs: number;
   readonly isSelected: boolean;
-  /** Id of line 2, which describes the row to screen readers in full even where the screen cuts it off. */
+  /** Id of line 2 after the role: describes the row to screen readers in full even where the screen cuts it off. The row's name already says the role. */
   readonly detailId: string;
   readonly onFocusRow: (() => void) | undefined;
   readonly onSelectAgent: (agent: AgentSummary) => void;
@@ -70,24 +70,26 @@ function PhoneDetailLine(props: PhoneAgentRowProps): ReactElement {
   const { roleLabel } = props.text.rowLabels;
   const detail = resolveRowWaitingText(locale, agent, anomaly, referenceNowMs) ?? getRowActivityText(locale, agent);
   return (
-    <span id={props.detailId} className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-caption leading-tight" title={detail ?? undefined}>
+    <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-caption leading-tight" title={detail ?? undefined}>
       {roleLabel !== null ? (
         <span className="max-w-24 shrink-0 truncate text-accent" data-label-key="role" title={t(locale, "board.terminal_role_aria", { value: roleLabel })}>
           {t(locale, "board.terminal_role_tag", { value: roleLabel })}
         </span>
       ) : null}
-      <MachineMarks locale={locale} agent={agent} />
-      {anomaly !== null ? (
-        <AnomalyBadge locale={locale} agent={agent} anomaly={anomaly} referenceNowMs={referenceNowMs} className="block min-w-6 shrink truncate py-0.5" />
-      ) : null}
-      {agent.status === "unreported" ? (
-        <span className="agent-unreported-hint min-w-6 shrink truncate text-status-waiting-fg" title={t(locale, "board.unreported_hint")}>
-          {t(locale, "board.unreported_hint")}
+      <span id={props.detailId} className="flex min-w-0 flex-1 items-center gap-1">
+        <MachineMarks locale={locale} agent={agent} />
+        {anomaly !== null ? (
+          <AnomalyBadge locale={locale} agent={agent} anomaly={anomaly} referenceNowMs={referenceNowMs} className="block min-w-6 shrink truncate py-0.5" />
+        ) : null}
+        {agent.status === "unreported" ? (
+          <span className="agent-unreported-hint min-w-6 shrink truncate text-status-waiting-fg" title={t(locale, "board.unreported_hint")}>
+            {t(locale, "board.unreported_hint")}
+          </span>
+        ) : null}
+        {detail !== null ? <span className={mergeClassNames("min-w-0 flex-1 truncate", detailColorClass(agent.status))}>{detail}</span> : null}
+        <span className={mergeClassNames("ml-auto shrink-0 whitespace-nowrap tabular-nums", props.isSelected ? "text-text-secondary" : "text-text-muted")}>
+          {formatRelativeActivity(locale, agent.lastActivityAt ?? agent.statusSince, referenceNowMs)}
         </span>
-      ) : null}
-      {detail !== null ? <span className={mergeClassNames("min-w-0 flex-1 truncate", detailColorClass(agent.status))}>{detail}</span> : null}
-      <span className={mergeClassNames("ml-auto shrink-0 whitespace-nowrap tabular-nums", props.isSelected ? "text-text-secondary" : "text-text-muted")}>
-        {formatRelativeActivity(locale, agent.lastActivityAt ?? agent.statusSince, referenceNowMs)}
       </span>
     </span>
   );
