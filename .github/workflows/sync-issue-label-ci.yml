@@ -1,5 +1,5 @@
 # 当工单的 bug 或 check-adjustment 标签被增删时，自动触发关联未关闭 PR 的 CI 与防改松守卫重跑，
-# 使 PR 检查立即按工单最新标签刷新结果。
+# 使 PR 检查立即按工单最新标签刷新结果。标签变动之后才开始的检查不碰；没能重跑成的，在 PR 上留言说明怎么手动重跑。
 name: sync-issue-label-ci
 
 on:
@@ -15,8 +15,25 @@ permissions:
 jobs:
   sync-label:
     if: github.event.label.name == 'bug' || github.event.label.name == 'check-adjustment'
+    # 同一张工单一次只跑一条：两条同时跑，会把对方刚重跑起来的检查取消掉。
+    # 不掐正在跑的；GitHub 默认只留一条排队，几条做的事一样，跑一条就够。
+    # 文档不保证同组的先后，留下的偶尔是稍早的那条；只差一两秒，检查开跑后装完依赖才读标签，照样读到新的。
+    # 文档没写 if 和 concurrency 谁先算，所以不靠先后：无关标签用自己的 run_id 当组名，不会把排队的挤掉。
+    concurrency:
+      group: >-
+        sync-issue-label-${{ (github.event.label.name == 'bug' || github.event.label.name == 'check-adjustment') && github.event.issue.number || format('unrelated-{0}', github.run_id) }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # 程序自己最多等 9 分钟（rerun-after-label-change.ts 的 TOTAL_WAIT_MS；各 PR、各遍检查同时等，不随个数变长）。
+    # 剩下 6 分钟留给前面装依赖（实测半分钟内）和后面重跑、留言，保证超时以前来得及在 PR 上说明。
+    timeout-minutes: 15
+    # job 级权限会整个替换上面那份，所以读权限要重写一遍。
+    # pull-requests: write 只用来在没能重跑成的 PR 上留言；不用 issues: write，那一项能改工单标签，而标签决定检查放不放行。
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -31,7 +48,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           LABEL_NAME: ${{ github.event.label.name }}
+          LABEL_CHANGED_AT: ${{ github.event.issue.updated_at }}
         run: |
           node tools/run-with-ci-env.ts node tools/ci-guards/github/check-issue-label-sync.ts \
             --issue "$ISSUE_NUMBER" \
-            --label "$LABEL_NAME"
+            --label "$LABEL_NAME" \
+            --changed-at "$LABEL_CHANGED_AT"

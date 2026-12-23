@@ -1,34 +1,36 @@
+import { z } from "zod";
 import { formatUnknownError, runCliIfMain } from "../../quality/check-shared.ts";
 import { parseFlagArgs, requirePositiveIntFlag } from "../pr-policy/cli-args.ts";
 import {
-  cancelWorkflowRun,
-  getWorkflowRun,
   listOpenPullRequests,
-  listWorkflowRunsForHeadSha,
-  rerunWorkflowRun,
-  type WorkflowRunSummary,
+  type OpenPullRequestSummary,
 } from "./github-actions-api.ts";
-import type { GitHubApiClientOptions } from "./github-api.ts";
+import { fetchPullRequestDetails, type GitHubApiClientOptions } from "./github-api.ts";
+import {
+  commentOnFailedReruns,
+  describeFailedRun,
+  describeUnreadableRuns,
+  type RerunFailureNotice,
+} from "./label-sync-comment.ts";
+import {
+  createWaitPlan,
+  handleLatestRun,
+  listLatestCheckRuns,
+  type HandledRun,
+  type WaitPlan,
+  type WaitRunCompletionOptions,
+} from "./rerun-after-label-change.ts";
 import {
   WATCHED_ISSUE_LABELS,
   extractClosingIssueNumbers,
 } from "../pr-policy/policy.ts";
 import { resolveGitHubCredentialsAndRepo } from "../../quality/stopgap-github.ts";
 
-const TARGET_WORKFLOW_PATHS: ReadonlySet<string> = new Set([
-  ".github/workflows/ci.yml",
-  ".github/workflows/pr-policy-guard.yml",
-]);
+/** 列 PR 失败时不知道该在哪个 PR 上留言，只能再试：隔 5 秒一次，躲过接口偶尔的一次出错。 */
+const LIST_PRS_ATTEMPTS = 3;
+const LIST_PRS_RETRY_MS = 5_000;
 
-const DEFAULT_POLL_INTERVAL_MS = 5_000;
-const DEFAULT_WAIT_TIMEOUT_MS = 180_000;
-
-export interface WaitRunCompletionOptions {
-  readonly pollIntervalMs?: number;
-  readonly timeoutMs?: number;
-  readonly sleep?: (ms: number) => Promise<void>;
-  readonly now?: () => number;
-}
+const LabelChangedAtSchema = z.iso.datetime({ offset: true });
 
 export interface LabelSyncOutcome {
   readonly ok: boolean;
@@ -40,144 +42,182 @@ export interface LabelSyncOutcome {
   readonly errors: readonly string[];
 }
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolvePromise) => {
-    setTimeout(resolvePromise, ms);
-  });
-}
-
-function selectLatestRunsPerWorkflow(
-  runs: readonly WorkflowRunSummary[],
-): readonly WorkflowRunSummary[] {
-  const byPath = new Map<string, WorkflowRunSummary>();
-  for (const run of runs) {
-    if (!TARGET_WORKFLOW_PATHS.has(run.path)) continue;
-    if (run.event !== "pull_request" && run.event !== "pull_request_target") continue;
-    const existing = byPath.get(run.path);
-    if (existing === undefined || run.id > existing.id) {
-      byPath.set(run.path, run);
-    }
+function parseLabelChangedAt(raw: string): number {
+  const parsed = LabelChangedAtSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new Error(
+      `标签变动时间（--changed-at）必须是 ISO 时间，例如 2026-12-23T00:00:00Z，当前为 "${raw}"`,
+    );
   }
-  return [...byPath.values()];
+  return Date.parse(parsed.data);
 }
 
-async function waitForRunToComplete(params: {
+interface LabelSyncJob {
   readonly client: GitHubApiClientOptions;
-  readonly prNumber: number;
-  readonly run: WorkflowRunSummary;
-  readonly waitOptions: WaitRunCompletionOptions;
-}): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-  const pollIntervalMs = params.waitOptions.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  const timeoutMs = params.waitOptions.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
-  const sleep = params.waitOptions.sleep ?? defaultSleep;
-  const now = params.waitOptions.now ?? Date.now;
+  readonly issueNumber: number;
+  readonly labelName: string;
+  readonly labelChangedAtMs: number;
+  readonly plan: WaitPlan;
+}
 
-  const cancelRes = await cancelWorkflowRun(params.client, params.run.id);
-  const cancelNote = cancelRes.ok ? "" : `（取消请求返回 ${cancelRes.message}）`;
-  const deadline = now() + timeoutMs;
+interface PrSyncReport {
+  readonly triggeredRunIds: readonly number[];
+  readonly skippedMessages: readonly string[];
+  readonly errors: readonly string[];
+}
 
-  while (now() <= deadline) {
-    const latest = await getWorkflowRun(params.client, params.run.id);
-    if (latest.status === "completed") {
-      return { ok: true };
-    }
-    if (now() >= deadline) {
-      break;
-    }
-    await sleep(pollIntervalMs);
+type RoundResult =
+  | { readonly kind: "handled"; readonly headSha: string; readonly runs: readonly HandledRun[] }
+  | { readonly kind: "unreadable"; readonly headSha: string; readonly reason: string };
+
+/** 把这个提交上两个工作流最新的一遍各处理一次；earlier 是上一轮的结果。 */
+async function runRound(
+  job: LabelSyncJob,
+  pr: { readonly number: number; readonly headSha: string },
+  earlier: readonly HandledRun[],
+): Promise<RoundResult> {
+  const { headSha } = pr;
+  const { client, labelChangedAtMs, plan } = job;
+  const context = { client, prNumber: pr.number, labelChangedAtMs, plan };
+  try {
+    const latestRuns = await listLatestCheckRuns(client, headSha);
+    const runs = await Promise.all(
+      latestRuns.map(async (run) => ({
+        run,
+        outcome: await handleLatestRun(context, run, earlier),
+      })),
+    );
+    return { kind: "handled", headSha, runs };
+  } catch (err: unknown) {
+    return { kind: "unreadable", headSha, reason: formatUnknownError(err) };
   }
+}
 
+async function readCurrentHead(
+  job: LabelSyncJob,
+  pr: OpenPullRequestSummary,
+): Promise<{ readonly closed: boolean; readonly headSha: string; readonly notes: readonly string[] }> {
+  try {
+    const { closed, headSha } = await fetchPullRequestDetails(job.client, pr.number);
+    return { closed, headSha, notes: [] };
+  } catch (err: unknown) {
+    const note = `收尾时没查到 PR #${String(pr.number)} 的现状，按开头的提交核对：${formatUnknownError(err)}`;
+    return { closed: false, headSha: pr.headSha, notes: [note] };
+  }
+}
+
+async function reportPr(
+  job: LabelSyncJob,
+  prNumber: number,
+  last: RoundResult,
+): Promise<Omit<PrSyncReport, "triggeredRunIds">> {
+  const skippedMessages: string[] = [];
+  const errors: string[] = [];
+  const notices: RerunFailureNotice[] = [];
+  const prLabel = `PR #${String(prNumber)}`;
+  if (last.kind === "unreadable") {
+    errors.push(`${prLabel} 没能核对检查：${last.reason}`);
+    notices.push(describeUnreadableRuns(last.headSha, last.reason));
+  } else if (last.runs.length === 0) {
+    skippedMessages.push(
+      `${prLabel}（${last.headSha.slice(0, 8)}）尚无历史 ci/pr-policy-guard 运行记录。`,
+    );
+  }
+  for (const { run, outcome } of last.kind === "handled" ? last.runs : []) {
+    const label = `${prLabel} 的 ${run.path}（run ${String(run.id)}）`;
+    if (outcome.kind === "untouched") {
+      skippedMessages.push(`${label}${outcome.note}。`);
+    } else if (outcome.kind === "failed") {
+      errors.push(`重跑 ${label}失败：${outcome.reason}`);
+      notices.push(describeFailedRun(outcome));
+    }
+  }
+  const { client, issueNumber, labelName } = job;
+  const commented = await commentOnFailedReruns({ client, prNumber, issueNumber, labelName, notices });
   return {
-    ok: false,
-    error: `等待 PR #${String(params.prNumber)} 的在途工作流 ${params.run.path}（run ${String(params.run.id)}，原状态 ${params.run.status}）结束超时${cancelNote}`,
+    skippedMessages: [...skippedMessages, ...commented.notes],
+    errors: [...errors, ...commented.errors],
   };
 }
 
-async function handleSingleWorkflowRun(params: {
-  readonly client: GitHubApiClientOptions;
-  readonly prNumber: number;
-  readonly run: WorkflowRunSummary;
-  readonly waitOptions: WaitRunCompletionOptions;
-  readonly triggeredRunIds: number[];
-  readonly errors: string[];
-}): Promise<void> {
-  if (params.run.status !== "completed") {
-    const waited = await waitForRunToComplete({
-      client: params.client,
-      prNumber: params.prNumber,
-      run: params.run,
-      waitOptions: params.waitOptions,
-    });
-    if (!waited.ok) {
-      params.errors.push(waited.error);
-      return;
-    }
+/**
+ * 处理两轮。读完状态到动手之间，别人可能推了提交、改了正文或重跑过，所以第一轮做完，
+ * 照 PR 现在的头提交再核一次：不是「晚于标签、没被取消」的补一次重跑，只补这一次。
+ * 只有第二轮还没跑成的才报错、留言。
+ */
+async function syncOnePr(job: LabelSyncJob, pr: OpenPullRequestSummary): Promise<PrSyncReport> {
+  const first = await runRound(job, pr, []);
+  const firstRuns = first.kind === "handled" ? first.runs : [];
+  const now = await readCurrentHead(job, pr);
+  const last: RoundResult = now.closed
+    ? { kind: "handled", headSha: now.headSha, runs: [] }
+    : await runRound(job, { number: pr.number, headSha: now.headSha }, firstRuns);
+  const lastRuns = last.kind === "handled" ? last.runs : [];
+  const restarted = [...firstRuns, ...lastRuns].filter(({ outcome }) => outcome.kind === "restarted");
+  const triggeredRunIds = [...new Set(restarted.map(({ run }) => run.id))];
+  if (now.closed) {
+    return { triggeredRunIds, skippedMessages: [`PR #${String(pr.number)} 已经关掉，不再处理。`], errors: [] };
   }
-  const rerunRes = await rerunWorkflowRun(params.client, params.run.id);
-  if (rerunRes.ok) {
-    params.triggeredRunIds.push(params.run.id);
-  } else {
-    params.errors.push(
-      `重跑 PR #${String(params.prNumber)} 的 ${params.run.path}（run ${String(params.run.id)}）失败：${rerunRes.message}`,
-    );
-  }
+  const notes = [...now.notes];
+  // 收尾没查到检查的，第一轮做过什么就照实报什么。
+  const useFirst = last.kind === "unreadable" && first.kind === "handled";
+  if (useFirst) notes.push(`PR #${String(pr.number)} 收尾没核对成，以第一轮为准：${last.reason}`);
+  const report = await reportPr(job, pr.number, useFirst ? first : last);
+  return { ...report, triggeredRunIds, skippedMessages: [...notes, ...report.skippedMessages] };
 }
 
+async function listOpenPrsWithRetry(
+  client: GitHubApiClientOptions,
+  plan: WaitPlan,
+): Promise<readonly OpenPullRequestSummary[]> {
+  for (let attempt = 1; attempt < LIST_PRS_ATTEMPTS; attempt += 1) {
+    try {
+      return await listOpenPullRequests(client);
+    } catch (err: unknown) {
+      process.stderr.write(`${formatUnknownError(err)}，稍后再试\n`);
+      await plan.sleep(LIST_PRS_RETRY_MS);
+    }
+  }
+  return listOpenPullRequests(client);
+}
+
+/** labelChangedAt 是标签变动的时间：晚于它才开始的检查本来就读得到新标签，不碰。 */
 export async function syncIssueLabelChangeToOpenPrs(params: {
   readonly client: GitHubApiClientOptions;
   readonly issueNumber: number;
   readonly labelName: string;
+  readonly labelChangedAt: string;
   readonly waitOptions?: WaitRunCompletionOptions;
 }): Promise<LabelSyncOutcome> {
-  if (!WATCHED_ISSUE_LABELS.has(params.labelName)) {
+  const labelChangedAtMs = parseLabelChangedAt(params.labelChangedAt);
+  const { client, issueNumber, labelName } = params;
+  if (!WATCHED_ISSUE_LABELS.has(labelName)) {
     return {
       ok: true,
-      issueNumber: params.issueNumber,
-      labelName: params.labelName,
+      issueNumber,
+      labelName,
       matchedPrNumbers: [],
       triggeredRunIds: [],
-      skippedMessages: [`标签 "${params.labelName}" 不影响 CI 守卫策略，无需重跑。`],
+      skippedMessages: [`标签 "${labelName}" 不影响 CI 守卫策略，无需重跑。`],
       errors: [],
     };
   }
 
-  const openPrs = await listOpenPullRequests(params.client);
+  const plan = createWaitPlan(params.waitOptions ?? {});
+  const job: LabelSyncJob = { client, issueNumber, labelName, labelChangedAtMs, plan };
+  const openPrs = await listOpenPrsWithRetry(client, plan);
   const matchedPrs = openPrs.filter((pr) =>
-    extractClosingIssueNumbers(pr.body, params.client.repo).includes(params.issueNumber),
+    extractClosingIssueNumbers(pr.body, client.repo).includes(issueNumber),
   );
-  const triggeredRunIds: number[] = [];
-  const skippedMessages: string[] = [];
-  const errors: string[] = [];
-  const waitOptions = params.waitOptions ?? {};
-
-  for (const pr of matchedPrs) {
-    const runs = await listWorkflowRunsForHeadSha(params.client, pr.headSha);
-    const latestRuns = selectLatestRunsPerWorkflow(runs);
-    if (latestRuns.length === 0) {
-      skippedMessages.push(
-        `PR #${String(pr.number)}（${pr.headSha.slice(0, 8)}）尚无历史 ci/pr-policy-guard 运行记录。`,
-      );
-      continue;
-    }
-    for (const run of latestRuns) {
-      await handleSingleWorkflowRun({
-        client: params.client,
-        prNumber: pr.number,
-        run,
-        waitOptions,
-        triggeredRunIds,
-        errors,
-      });
-    }
-  }
-
+  const reports = await Promise.all(matchedPrs.map((pr) => syncOnePr(job, pr)));
+  const errors = reports.flatMap((report) => report.errors);
   return {
     ok: errors.length === 0,
-    issueNumber: params.issueNumber,
-    labelName: params.labelName,
+    issueNumber,
+    labelName,
     matchedPrNumbers: matchedPrs.map((pr) => pr.number),
-    triggeredRunIds,
-    skippedMessages,
+    triggeredRunIds: reports.flatMap((report) => report.triggeredRunIds),
+    skippedMessages: reports.flatMap((report) => report.skippedMessages),
     errors,
   };
 }
@@ -189,11 +229,14 @@ async function runCli(): Promise<void> {
   if (labelName === undefined || labelName.length === 0) {
     throw new Error("参数 --label 不能为空");
   }
+  const labelChangedAt = values.get("changed-at") ?? "";
+  parseLabelChangedAt(labelChangedAt);
   const creds = await resolveGitHubCredentialsAndRepo(process.cwd());
   const outcome = await syncIssueLabelChangeToOpenPrs({
     client: { repo: creds.repo, token: creds.token },
     issueNumber,
     labelName,
+    labelChangedAt,
   });
   const prSummary =
     outcome.matchedPrNumbers.length > 0
