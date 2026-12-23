@@ -17,7 +17,7 @@ import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { RecentErrorsPage, RecentErrorsRefreshButton } from "../alerts/RecentErrorsPage.tsx";
 import { useRecentErrorsList } from "../alerts/use-recent-errors.ts";
 import type { RecentErrorsViewModel } from "../alerts/use-recent-errors-nav.ts";
-import type { BottomNavEntry } from "../shell/bottom-nav-entry.ts";
+import type { BottomNavEntry } from "../bottom-nav/bottom-nav-entry.ts";
 import { MainStageSubpageFrame } from "./MainStageSubpageFrame.tsx";
 import { SidebarProjectFilter, listRemoteRepoProjects } from "./SidebarProjectFilter.tsx";
 import type { MainSubpagesController } from "./use-sidebar-workspace.ts";

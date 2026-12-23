@@ -2,9 +2,9 @@ import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
-import { bottomNavButtonClass, bottomNavIconClass } from "./bottom-nav-button-class.ts";
-import { isMoreMenuEntry, type BottomNavEntry, type BottomNavLayout, type MoreMenuHandlers } from "./bottom-nav-entry.ts";
-import { BottomNavIcon, type BottomNavIconName } from "./BottomNavIcon.tsx";
+import { bottomNavButtonClass, bottomNavIconClass } from "../bottom-nav/bottom-nav-button-class.ts";
+import { isMoreMenuEntry, type BottomNavEntry, type BottomNavLayout, type MoreMenuHandlers } from "../bottom-nav/bottom-nav-entry.ts";
+import { BottomNavIcon, type BottomNavIconName } from "../bottom-nav/BottomNavIcon.tsx";
 
 export interface SidebarMoreMenuProps extends MoreMenuHandlers {
   readonly locale: Locale;

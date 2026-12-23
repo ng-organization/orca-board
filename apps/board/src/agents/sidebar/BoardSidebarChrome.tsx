@@ -2,7 +2,7 @@ import type { Locale, LocalizedText } from "@orca-board/i18n";
 import type { ReactElement, RefObject } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import type { SafeJsxChildren } from "../shell/ShellDrawer.tsx";
-import type { BottomNavEntry, BottomNavHandlers } from "../shell/bottom-nav-entry.ts";
+import type { BottomNavEntry, BottomNavHandlers } from "../bottom-nav/bottom-nav-entry.ts";
 import { SidebarBottomEntries } from "../shell/SidebarBottomEntries.tsx";
 import { SidebarHeader, type SidebarRecentErrorsEntry } from "../shell/SidebarHeader.tsx";
 

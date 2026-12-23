@@ -16,7 +16,7 @@ import { projectDisplayName } from "./agents/tree/ProjectRowHeader.tsx";
 import { ProjectSection } from "./agents/tree/ProjectSection.tsx";
 import { buildTerminalTree, type ProjectTreeSection } from "./agents/tree/terminal-tree.ts";
 import { resolveCurrentVisibleAgentId } from "./alerts/page-alert-summary.ts";
-import { createBoardNavHandlers } from "./board-main-view-navigation.ts";
+import { createBoardNavHandlers } from "./agents/sidebar/board-main-view-navigation.ts";
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
 import { ConversationView } from "./conversation/messages/ConversationView.tsx";
 import type { ConversationPageCache } from "./conversation/session/conversation-page-cache.ts";
