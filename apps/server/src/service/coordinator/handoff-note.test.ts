@@ -5,8 +5,8 @@ import { expect, it } from "vitest";
  * Contract of ./handoff-note.ts (two exports, both pure and synchronous).
  *
  * Section value: the literal "none", or a non-empty array of entries. Anything else counts as empty.
- * Every entry carries `check`. `sections` is raw input from the previous liaison, hence `unknown`;
- * `source` is decided by the backend and never read from what the liaison submitted.
+ * Every entry carries `check`. `sections` is raw input from the previous coordinator, hence `unknown`;
+ * `source` is decided by the backend and never read from what the coordinator submitted.
  * Free text is returned byte for byte: no trimming, no normalising. Blank text counts as missing.
  * All problems are reported at once: format problems first (section order, then entry index, then the
  * field order declared below), then `not_listed` (groups before questions, in the order of `facts`).
@@ -18,7 +18,7 @@ interface GroupEntry { groupId: string; issueNumber: number; check: Check }
 interface QuestionEntry { questionId: string; text: string; check: Check }
 interface TextEntry { text: string; check: Check }
 interface WorkaroundEntry { text: string; removeWhen: string; check: Check }
-/** Only valid when source.kind is "facts"; from the previous liaison it is an entry without `text`. */
+/** Only valid when source.kind is "facts"; from the previous coordinator it is an entry without `text`. */
 interface NotWrittenEntry { code: "not_written_by_previous"; check: "unchecked" }
 interface HandoffSections {
   groups: "none" | GroupEntry[];
@@ -28,7 +28,7 @@ interface HandoffSections {
   retractions: "none" | (TextEntry | NotWrittenEntry)[];
 }
 /** previousSessionId is null when the backend cannot find it. */
-type HandoffSource = { kind: "previous_liaison" } | { kind: "facts"; previousSessionId: string | null };
+type HandoffSource = { kind: "previous_coordinator" } | { kind: "facts"; previousSessionId: string | null };
 interface HandoffNote { source: HandoffSource; sections: HandoffSections }
 interface HandoffFacts {
   groups: { groupId: string; leadTerminalId: string; issueNumber: number }[];
@@ -44,7 +44,7 @@ type HandoffNoteCheck =
   | { ok: false; problems: HandoffNoteProblem[] };
 interface HandoffNoteModule {
   checkHandoffNote: (input: { source: HandoffSource; sections: unknown; facts: HandoffFacts }) => HandoffNoteCheck;
-  /** Front sections: known facts, or "none". Lead terminals and askers stay out: the new liaison must look them up. */
+  /** Front sections: known facts, or "none". Lead terminals and askers stay out: the new coordinator must look them up. */
   buildHandoffNoteFromFacts: (input: { facts: HandoffFacts; previousSessionId: string | null }) => HandoffNote;
 }
 
@@ -61,7 +61,7 @@ async function loadModule(): Promise<HandoffNoteModule> {
 }
 
 const SECTIONS: readonly Section[] = ["groups", "questions", "commitments", "workarounds", "retractions"];
-const FROM_LIAISON: HandoffSource = { kind: "previous_liaison" };
+const FROM_COORDINATOR: HandoffSource = { kind: "previous_coordinator" };
 const NO_FACTS: HandoffFacts = { groups: [], questions: [] };
 const ALL_NONE: HandoffSections = {
   groups: "none", questions: "none", commitments: "none", workarounds: "none", retractions: "none",
@@ -103,22 +103,22 @@ it("每一格分别空着：漏写、空列表、空字符串都报缺，并说�
   const { checkHandoffNote } = await loadModule();
   for (const empty of [undefined, [], ""]) {
     const results = SECTIONS.map((section) =>
-      checkHandoffNote({ source: FROM_LIAISON, sections: { ...ALL_NONE, [section]: empty }, facts: NO_FACTS }));
+      checkHandoffNote({ source: FROM_COORDINATOR, sections: { ...ALL_NONE, [section]: empty }, facts: NO_FACTS }));
     expect(results).toEqual(SECTIONS.map((section) => ({ ok: false, problems: [{ code: "section_empty", section }] })));
   }
 });
 
 it("每一格都明确写「无」、后台也没有在跑的和待答的：通过", async () => {
   const { checkHandoffNote } = await loadModule();
-  expect(checkHandoffNote({ source: FROM_LIAISON, sections: ALL_NONE, facts: NO_FACTS }))
-    .toEqual({ ok: true, note: { source: FROM_LIAISON, sections: ALL_NONE }, extras: [] });
+  expect(checkHandoffNote({ source: FROM_COORDINATOR, sections: ALL_NONE, facts: NO_FACTS }))
+    .toEqual({ ok: true, note: { source: FROM_COORDINATOR, sections: ALL_NONE }, extras: [] });
 });
 
 it("漏一个在跑的组：报出组号", async () => {
   const { checkHandoffNote } = await loadModule();
   const sections = writtenSections();
   const missingGroup = { ...sections, groups: sections.groups.slice(0, 1) };
-  expect(checkHandoffNote({ source: FROM_LIAISON, sections: missingGroup, facts: FACTS }))
+  expect(checkHandoffNote({ source: FROM_COORDINATOR, sections: missingGroup, facts: FACTS }))
     .toEqual({ ok: false, problems: [{ code: "not_listed", section: "groups", id: "wg-1160-d4e5f6" }] });
 });
 
@@ -126,14 +126,14 @@ it("漏一件待答的事：报出问题编号", async () => {
   const { checkHandoffNote } = await loadModule();
   const sections = writtenSections();
   const missingQuestion = { ...sections, questions: sections.questions.slice(1) };
-  expect(checkHandoffNote({ source: FROM_LIAISON, sections: missingQuestion, facts: FACTS }))
+  expect(checkHandoffNote({ source: FROM_COORDINATOR, sections: missingQuestion, facts: FACTS }))
     .toEqual({ ok: false, problems: [{ code: "not_listed", section: "questions", id: "q:merge1190ab" }] });
 });
 
 it("前两格写「无」或空着、后台却查得到：漏掉的编号跟空着的格一次全报出来", async () => {
   const { checkHandoffNote } = await loadModule();
   const sections = { ...writtenSections(), groups: "none", questions: [] };
-  expect(checkHandoffNote({ source: FROM_LIAISON, sections, facts: FACTS })).toEqual({
+  expect(checkHandoffNote({ source: FROM_COORDINATOR, sections, facts: FACTS })).toEqual({
     ok: false,
     problems: [
       { code: "section_empty", section: "questions" },
@@ -148,9 +148,9 @@ it("前两格写「无」或空着、后台却查得到：漏掉的编号跟空�
 it("多写一个已经散了的组、一件已经答完的事：通过，只带标注", async () => {
   const { checkHandoffNote } = await loadModule();
   const facts = { groups: FACTS.groups.slice(0, 1), questions: FACTS.questions.slice(0, 1) };
-  expect(checkHandoffNote({ source: FROM_LIAISON, sections: writtenSections(), facts })).toEqual({
+  expect(checkHandoffNote({ source: FROM_COORDINATOR, sections: writtenSections(), facts })).toEqual({
     ok: true,
-    note: { source: FROM_LIAISON, sections: writtenSections() },
+    note: { source: FROM_COORDINATOR, sections: writtenSections() },
     extras: [{ section: "groups", id: "wg-1160-d4e5f6" }, { section: "questions", id: "q:quota1160cd" }],
   });
 });
@@ -164,7 +164,7 @@ it("条目缺编号、单号、正文、拆除条件，或没标「查过／没�
     workarounds: [{ text: "先手动重启。", removeWhen: " ", check: "checked" }],
     retractions: [{ text: "\n", check: "checked" }],
   };
-  expect(checkHandoffNote({ source: FROM_LIAISON, sections, facts: NO_FACTS })).toEqual({
+  expect(checkHandoffNote({ source: FROM_COORDINATOR, sections, facts: NO_FACTS })).toEqual({
     ok: false,
     problems: [
       { code: "entry_invalid", section: "groups", index: 0, field: "issueNumber" },
@@ -179,8 +179,8 @@ it("条目缺编号、单号、正文、拆除条件，或没标「查过／没�
 
 it("内容原样进、原样出：不加空格的加粗、全角标点、中英混排、反引号、引号和换行一字不动，标「没核」也通过", async () => {
   const { checkHandoffNote } = await loadModule();
-  expect(checkHandoffNote({ source: FROM_LIAISON, sections: writtenSections(), facts: FACTS }))
-    .toEqual({ ok: true, note: { source: FROM_LIAISON, sections: writtenSections() }, extras: [] });
+  expect(checkHandoffNote({ source: FROM_COORDINATOR, sections: writtenSections(), facts: FACTS }))
+    .toEqual({ ok: true, note: { source: FROM_COORDINATOR, sections: writtenSections() }, extras: [] });
 });
 
 it("按事实拼的那份：前两格是事实，后三格都是「旧对接没写，没核」，标出来源和旧会话编号，能通过校验", async () => {
@@ -217,6 +217,6 @@ it("按事实拼时没有在跑的组、没有待答的事：前两格写「无�
 it("旧对接自己交的单不能拿「旧对接没写」顶数：按缺正文报", async () => {
   const { checkHandoffNote } = await loadModule();
   const sections = { ...ALL_NONE, commitments: [{ code: "not_written_by_previous", check: "unchecked" }] };
-  expect(checkHandoffNote({ source: FROM_LIAISON, sections, facts: NO_FACTS }))
+  expect(checkHandoffNote({ source: FROM_COORDINATOR, sections, facts: NO_FACTS }))
     .toEqual({ ok: false, problems: [{ code: "entry_invalid", section: "commitments", index: 0, field: "text" }] });
 });

@@ -2,23 +2,23 @@
 import { expect, it } from "vitest";
 import {
   candidateOf, createWorld, FIRST, LAUNCH, probeCodeOf, replaceRequest, startRequest, worldAt,
-  type AdvanceResult, type FailureCode, type LiaisonWorld, type Stage,
+  type AdvanceResult, type FailureCode, type CoordinatorWorld, type Stage,
 } from "./replacement-machine-test-fixture.ts";
 
 const NEXT = candidateOf("r1");
-const NO_LIAISON = { type: "push", code: "no_liaison" };
+const NO_COORDINATOR = { type: "push", code: "no_coordinator" };
 const failurePush = (stage: Stage, reason: FailureCode): object => ({ type: "push", code: "replacement_failed", stage, reason });
 const typesOf = (result: AdvanceResult): readonly string[] => result.actions.map((action) => action.type);
 
 /** 转正那次写已经发出去、结果还不知道：world 里还是旧的登记，promoted 是要写进去的那份。 */
-async function promotionInFlight(): Promise<{ world: LiaisonWorld; promoted: AdvanceResult }> {
+async function promotionInFlight(): Promise<{ world: CoordinatorWorld; promoted: AdvanceResult }> {
   const world = await worldAt("verifying_takeover");
   world.runPending();
   const promoted = world.preview({ type: "tick", current: "idle" });
   expect(promoted.registry.replacement?.stage).toBe("swapping");
   return { world, promoted };
 }
-function expectOldStillInCharge(world: LiaisonWorld): void {
+function expectOldStillInCharge(world: CoordinatorWorld): void {
   expect(world.registry).toMatchObject({ current: { terminalId: FIRST, term: 1, gone: false }, pendingClose: [], replacement: null });
   expect([...world.alive]).toEqual([FIRST]);
   expect(world.trace.filter((line) => line.endsWith(FIRST))).toEqual([]);
@@ -30,7 +30,7 @@ it("转正是一次写：换现任、任期加一、旧的进待关清单、「�
   expect(promoted.registry).toMatchObject({
     current: { terminalId: NEXT, accountId: LAUNCH.accountId, term: 2, gone: false },
     pendingClose: [{ terminalId: FIRST, accountId: "account-a", term: 1, credentialRevoked: false }],
-    instructions: [{ code: "you_are_liaison", term: 2 }],
+    instructions: [{ code: "you_are_coordinator", term: 2 }],
   });
 });
 
@@ -42,7 +42,7 @@ it("转正那次写报错、重读到是新的：往前走到换成，旧的才�
   world.settle();
   expect(world.registry).toMatchObject({ current: { terminalId: NEXT, term: 2 }, replacement: null, pendingClose: [] });
   expect(world.trace).toEqual([`revoke ${FIRST}`, `close ${FIRST}`]);
-  expect(world.received(NEXT)).toEqual(["you_are_liaison"]);
+  expect(world.received(NEXT)).toEqual(["you_are_coordinator"]);
 });
 
 it("转正那次写报错、重读到是旧的：退回，候选收掉，旧的照常", async () => {
@@ -118,7 +118,7 @@ it("两个都死：不管谁先死，候选收掉，只报一次「没有对接�
     for (const terminalId of order) world.die(terminalId);
     world.settle();
     expect(world.registry).toMatchObject({ replacement: null, current: { terminalId: FIRST, term: 1, gone: true } });
-    expect(world.pushes.filter((push) => JSON.stringify(push) === JSON.stringify(NO_LIAISON))).toHaveLength(1);
+    expect(world.pushes.filter((push) => JSON.stringify(push) === JSON.stringify(NO_COORDINATOR))).toHaveLength(1);
     expect(world.feed(startRequest("s1")).refused).toBeNull();
   }
 });
@@ -135,7 +135,7 @@ it("重启时旧的也死了：等旧的那步往下走；中间三步退回，�
     world.die(FIRST);
     world.settle();
     expect(world.registry).toMatchObject({ replacement: null, current: { terminalId: FIRST, gone: true } });
-    expect(world.pushes).toContainEqual(NO_LIAISON);
+    expect(world.pushes).toContainEqual(NO_COORDINATOR);
     expect([...world.alive]).toEqual([]);
   }
 });
@@ -145,7 +145,7 @@ it("转正后新的死了：当场结束，start 能进；旧的先吊销再关�
     const world = await worldAt("swapping");
     world.muted.add("revoke_credential");
     world.runPending();
-    expect(world.die(NEXT).actions).toContainEqual(NO_LIAISON);
+    expect(world.die(NEXT).actions).toContainEqual(NO_COORDINATOR);
     expect(world.registry).toMatchObject({ replacement: null, current: { terminalId: NEXT, term: 2, gone: true }, pendingClose: [{ terminalId: FIRST }] });
     for (let count = 0; count < restarts; count += 1) world.restart();
     world.settle();

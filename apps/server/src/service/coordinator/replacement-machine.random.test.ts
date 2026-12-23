@@ -2,7 +2,7 @@
 import { expect, it } from "vitest";
 import {
   createWorld, replaceRequest, startRequest,
-  type CurrentCondition, type LiaisonWorld, type ReplacementEvent,
+  type CurrentCondition, type CoordinatorWorld, type ReplacementEvent,
 } from "./replacement-machine-test-fixture.ts";
 
 const SEEDS = 60;
@@ -24,13 +24,13 @@ function randomFrom(seed: number): (below: number) => number {
 
 class RandomRun {
   readonly log: string[] = [];
-  private readonly world: LiaisonWorld;
+  private readonly world: CoordinatorWorld;
   private readonly random: (below: number) => number;
   private readonly replies: ReplacementEvent[] = [];
   private readonly sent: string[] = [];
   private requests = 0;
 
-  constructor(world: LiaisonWorld, seed: number) {
+  constructor(world: CoordinatorWorld, seed: number) {
     this.world = world;
     this.random = randomFrom(seed);
   }
@@ -132,13 +132,13 @@ class RandomRun {
     return this.world.alive.has(this.world.registry.current?.terminalId ?? "");
   }
 
-  private problemAfter(before: LiaisonWorld["registry"]["current"]): string | null {
+  private problemAfter(before: CoordinatorWorld["registry"]["current"]): string | null {
     const { current, pendingClose, replacement, messages } = this.world.registry;
     if (this.world.violations.length > 0) return this.world.violations.join("; ");
     const grew = (current?.term ?? 0) - (before?.term ?? 0);
     if (grew !== (current?.terminalId === before?.terminalId ? 0 : 1)) return `term went from ${String(before?.term)} to ${String(current?.term)}`;
     const others = [...pendingClose.map((old) => old.terminalId), replacement?.candidate?.terminalId];
-    if (current !== null && others.includes(current.terminalId) && replacement?.stage !== "swapping") return "the current liaison is also something else";
+    if (current !== null && others.includes(current.terminalId) && replacement?.stage !== "swapping") return "the current coordinator is also something else";
     const arrived = this.arrivedIds();
     if (arrived.some((id, index) => id !== this.sent[index])) return `lost, repeated or out of order: ${arrived.join(" ")}`;
     const stored = messages.map((message) => message.id);

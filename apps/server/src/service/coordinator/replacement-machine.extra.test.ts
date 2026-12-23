@@ -2,13 +2,13 @@
 import { expect, it } from "vitest";
 import {
   candidateOf, createWorld, emptyRegistry, FIRST, LAUNCH, LIMITS, replaceRequest, startRequest, worldAt,
-  type AdvanceResult, type LiaisonWorld, type ReplacementAction,
+  type AdvanceResult, type CoordinatorWorld, type ReplacementAction,
 } from "./replacement-machine-test-fixture.ts";
 
 const NEXT = candidateOf("r1");
 const typesOf = (result: AdvanceResult): readonly string[] => result.actions.map((action) => action.type);
 
-async function worldWithDeadLiaison(): Promise<LiaisonWorld> {
+async function worldWithDeadCoordinator(): Promise<CoordinatorWorld> {
   const world = await createWorld();
   world.die(FIRST);
   world.runPending();
@@ -60,7 +60,7 @@ it("上一次换新迟到的回话：起不来、收掉了、现任死没死，�
   rollingBack.feed({ type: "candidate_closed", replacementId: "r0" });
   expect(rollingBack.stage).toBe("rolling_back");
 
-  const checking = await worldWithDeadLiaison();
+  const checking = await worldWithDeadCoordinator();
   checking.feed(startRequest("s1"));
   checking.runNext();
   for (const alive of [true, false]) checking.feed({ type: "current_checked", replacementId: "s0", alive });
@@ -122,7 +122,7 @@ it("期限只由定时查看来判：过了期限才到的接手单照收，来�
 });
 
 it("start 核对现任死没死，一直没回话：到期限退回，不转正", async () => {
-  const world = await worldWithDeadLiaison();
+  const world = await worldWithDeadCoordinator();
   world.feed(startRequest("s1"));
   world.runNext();
   world.pending = [];
@@ -167,11 +167,11 @@ it("正发给旧的那条，换成以后重启：查的是旧的收没收到，�
   expect(world.restart().actions).toContainEqual({ type: "check_delivery", to: FIRST, id: "id of 发给旧的" });
   world.feed({ type: "delivery_confirmed", id: "id of 发给旧的" });
   world.settle();
-  expect(world.received(NEXT)).toEqual(["you_are_liaison"]);
+  expect(world.received(NEXT)).toEqual(["you_are_coordinator"]);
 });
 
 it("没有活的对接时不发消息，先留着", async () => {
-  const world = await worldWithDeadLiaison();
+  const world = await worldWithDeadCoordinator();
   world.receive("有人吗？");
   expect(world.pending).toEqual([]);
   expect(typesOf(world.tick())).toEqual([]);
@@ -188,7 +188,7 @@ it("start 时才发现现任死了：记下来，推一次「没有对接」；s
   world.settle();
   expect(world.stage).toBeNull();
   expect(world.pushes).toEqual([
-    { type: "push", code: "no_liaison" },
+    { type: "push", code: "no_coordinator" },
     { type: "push", code: "replacement_failed", stage: "starting_next", reason: "candidate_start_failed" },
   ]);
 });
@@ -218,7 +218,7 @@ it("换成一次以后，上次失败和「几点以后才能再试」一起清�
 });
 
 it("候选起好的回话来两次：第二次什么都不改", async () => {
-  const world = await worldWithDeadLiaison();
+  const world = await worldWithDeadCoordinator();
   world.feed(startRequest("s1"));
   world.runNext();
   const before = world.registry;
@@ -259,7 +259,7 @@ it("两句交代都没发出去：先说「你现在是对接」，再说「这�
   world.tickAtDeadline("answering");
   world.blocked.clear();
   world.settle();
-  expect(world.received(NEXT)).toEqual(["you_are_liaison", "not_replaced"]);
+  expect(world.received(NEXT)).toEqual(["you_are_coordinator", "not_replaced"]);
 });
 
 it("确认过了、试探码不对：旧的说完也不转正", async () => {
@@ -281,7 +281,7 @@ it("还没到那一步就来的确认、试探、换标签：不先记下来", a
 });
 
 it("start 核对现任的时候，新起的死了：退回，不转正", async () => {
-  const world = await worldWithDeadLiaison();
+  const world = await worldWithDeadCoordinator();
   world.feed(startRequest("s1"));
   world.runNext();
   world.die(candidateOf("s1"));

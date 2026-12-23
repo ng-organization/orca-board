@@ -2,19 +2,19 @@
 import { expect, it } from "vitest";
 import {
   candidateOf, createWorld, emptyRegistry, FIRST, LIMITS, replaceRequest, startRequest, worldAt, worldWaitingAgain,
-  type CurrentCondition, type LiaisonWorld,
+  type CurrentCondition, type CoordinatorWorld,
 } from "./replacement-machine-test-fixture.ts";
 
 const NEXT = candidateOf("r1");
 const STARTED = candidateOf("s1");
 
 /** 现任死了、没在换：该用 start 的时候。 */
-async function worldWithDeadLiaison(): Promise<LiaisonWorld> {
+async function worldWithDeadCoordinator(): Promise<CoordinatorWorld> {
   const world = await createWorld();
   world.die(FIRST);
   return world;
 }
-function expectReplaced(world: LiaisonWorld): void {
+function expectReplaced(world: CoordinatorWorld): void {
   expect(world.registry).toMatchObject({ replacement: null, current: { terminalId: NEXT, term: 2, gone: false }, pendingClose: [] });
   expect([...world.alive]).toEqual([NEXT]);
 }
@@ -226,7 +226,7 @@ it("接手单没过、确认没过、试探码不对：都不往下走；期限�
 });
 
 it("start 只有起新的和换过去：不做三样核对，任期加一，存着的消息和后台消息归它", async () => {
-  const world = await worldWithDeadLiaison();
+  const world = await worldWithDeadCoordinator();
   const notices = [{ id: "report:wg-1160:7", body: { summary: "#1160 交差了" }, batchId: null }];
   const lastHandoff = { origin: "current", body: { 承诺: "none" } } as const;
   world.registry = { ...world.registry, notices, lastHandoff };
@@ -238,14 +238,14 @@ it("start 只有起新的和换过去：不做三样核对，任期加一，存�
   world.muted.add("ask_handoff").add("assemble_facts").add("request_confirmation").add("send_probe");
   world.settle();
   expect(world.registry).toMatchObject({ replacement: null, current: { terminalId: STARTED, term: 2, gone: false }, notices, lastHandoff });
-  expect(world.received(STARTED)).toEqual(["you_are_liaison", "对接是不是挂了？**在不在**"]);
+  expect(world.received(STARTED)).toEqual(["you_are_coordinator", "对接是不是挂了？**在不在**"]);
 });
 
 it("现任已经死了点「换新」：每一步都跟 start 一样，不做三样核对，任期加一", async () => {
-  const [replaced, started] = [await worldWithDeadLiaison(), await worldWithDeadLiaison()];
+  const [replaced, started] = [await worldWithDeadCoordinator(), await worldWithDeadCoordinator()];
   const requested = [replaced.feed(replaceRequest("s1")), started.feed(startRequest("s1"))];
   expect(requested[0]).toEqual(requested[1]);
-  expect(replaced.registry.replacement).toMatchObject({ kind: "start", reason: "no_liaison", stage: "starting_next" });
+  expect(replaced.registry.replacement).toMatchObject({ kind: "start", reason: "no_coordinator", stage: "starting_next" });
   for (const world of [replaced, started]) {
     world.muted.add("ask_handoff").add("assemble_facts").add("request_confirmation").add("send_probe");
     world.settle();
@@ -275,7 +275,7 @@ it("位子只有一个：换新进行中来 start、start 进行中来换新或�
     expect(world.feed(startRequest("s1"))).toMatchObject({ refused: "in_progress", actions: [] });
     expect(world.registry).toEqual(before);
   }
-  const starting = await worldWithDeadLiaison();
+  const starting = await worldWithDeadCoordinator();
   starting.feed(startRequest("s1"));
   const before = starting.registry;
   for (const late of [replaceRequest("r1"), replaceRequest("r1", true), startRequest("s2")]) {
@@ -287,7 +287,7 @@ it("位子只有一个：换新进行中来 start、start 进行中来换新或�
 });
 
 it("start 起到一半重启：按编号收掉候选，位子空出来，能再起", async () => {
-  const world = await worldWithDeadLiaison();
+  const world = await worldWithDeadCoordinator();
   world.feed(startRequest("s1"));
   world.perform();
   expect(world.restart().actions).toContainEqual({ type: "close_candidate", replacementId: "s1", terminalId: null });
@@ -300,7 +300,7 @@ it("start 起到一半重启：按编号收掉候选，位子空出来，能再�
 });
 
 it("start 转正前发现现任又活着：不转正，收掉候选，它还是对接", async () => {
-  const world = await worldWithDeadLiaison();
+  const world = await worldWithDeadCoordinator();
   world.feed(startRequest("s1"));
   world.alive.add(FIRST);
   world.settle();
