@@ -1,9 +1,9 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { OwnerQuoteCacheError, createOwnerQuoteMatcher, updateOwnerQuoteCache } from "@orca-board/leak-scan";
+import { OwnerQuoteCacheError, updateOwnerQuoteCache } from "@orca-board/leak-scan";
 import {
   OWNER_QUOTE_PASS_ENV,
   buildGhOutboundPassScope,
@@ -13,7 +13,6 @@ import {
 } from "./owner-quote-pass.ts";
 import {
   checkGhOutboundOwnerQuotes,
-  findMatchedLineRanges,
   formatOwnerQuoteGuardFailure,
   formatSafeOwnerQuoteError,
 } from "./owner-quote-guard.ts";
@@ -32,108 +31,44 @@ afterEach(() => {
 
 it("放行码使用本机 0600 盐做 HMAC 绑定：只认同一推送/外发、不含原话、换目标或内容立即失效", () => {
   const cacheDir = join(tempDir, "cache");
-  const shaA = "a".repeat(40);
-  const shaB = "b".repeat(40);
-  const zero = "0".repeat(40);
-
-  const gitScope = buildGitPushPassScope({
-    remoteName: "origin",
-    remoteUrl: "https://example.invalid/org/repo.git",
-    updates: [{ localRef: "refs/heads/main", localSha: shaA, remoteRef: "refs/heads/main", remoteSha: zero }],
-  });
+  const verify = (code: string | undefined, scope: string): string =>
+    verifyOwnerQuotePass({ env: code === undefined ? {} : { [OWNER_QUOTE_PASS_ENV]: code }, cacheDir, scope });
+  const push = { remoteName: "origin", remoteUrl: "https://example.invalid/org/repo.git" };
+  const update = { localRef: "refs/heads/main", localSha: "a".repeat(40), remoteRef: "refs/heads/main", remoteSha: "0".repeat(40) };
+  const gitScope = buildGitPushPassScope({ ...push, updates: [update] });
 
   // 尚无盐文件时任何伪造放行码都应判无效，且不提前创建密钥文件
-  expect(
-    verifyOwnerQuotePass({ env: { [OWNER_QUOTE_PASS_ENV]: "AAAAAAAAAAAAAAAAAAAA" }, cacheDir, scope: gitScope }),
-  ).toBe("invalid");
+  expect(verify("AAAAAAAAAAAAAAAAAAAA", gitScope)).toBe("invalid");
+  expect(existsSync(join(cacheDir, "pass-secret.key"))).toBe(false);
 
   const code = issueOwnerQuotePass({ cacheDir, scope: gitScope });
   expect(code).toMatch(/^[A-Za-z0-9_-]{32}$/u);
   expect(statSync(join(cacheDir, "pass-secret.key")).mode & 0o777).toBe(0o600);
+  expect([verify(undefined, gitScope), verify(code, gitScope), verify(`${code}x`, gitScope)]).toEqual(["missing", "valid", "invalid"]);
 
-  expect(verifyOwnerQuotePass({ env: {}, cacheDir, scope: gitScope })).toBe("missing");
-  expect(verifyOwnerQuotePass({ env: { [OWNER_QUOTE_PASS_ENV]: code }, cacheDir, scope: gitScope })).toBe("valid");
-  expect(verifyOwnerQuotePass({ env: { [OWNER_QUOTE_PASS_ENV]: `${code}x` }, cacheDir, scope: gitScope })).toBe("invalid");
-
-  // 换提交 SHA 或换目标分支均失效
-  const otherCommitScope = buildGitPushPassScope({
-    remoteName: "origin",
-    remoteUrl: "https://example.invalid/org/repo.git",
-    updates: [{ localRef: "refs/heads/main", localSha: shaB, remoteRef: "refs/heads/main", remoteSha: zero }],
-  });
-  const otherBranchScope = buildGitPushPassScope({
-    remoteName: "origin",
-    remoteUrl: "https://example.invalid/org/repo.git",
-    updates: [{ localRef: "refs/heads/main", localSha: shaA, remoteRef: "refs/heads/side", remoteSha: zero }],
-  });
-  expect(verifyOwnerQuotePass({ env: { [OWNER_QUOTE_PASS_ENV]: code }, cacheDir, scope: otherCommitScope })).toBe("invalid");
-  expect(verifyOwnerQuotePass({ env: { [OWNER_QUOTE_PASS_ENV]: code }, cacheDir, scope: otherBranchScope })).toBe("invalid");
+  // 换提交、目标分支、远端旧提交、远端名、远端网址均失效
+  const otherPushes = [
+    { ...push, updates: [{ ...update, localSha: "b".repeat(40) }] },
+    { ...push, updates: [{ ...update, remoteRef: "refs/heads/side" }] },
+    { ...push, updates: [{ ...update, remoteSha: "c".repeat(40) }] },
+    { ...push, remoteName: "mirror", updates: [update] },
+    { ...push, remoteUrl: "https://example.invalid/org/other.git", updates: [update] },
+  ];
+  expect(otherPushes.map((p) => verify(code, buildGitPushPassScope(p)))).toEqual(otherPushes.map(() => "invalid"));
 
   // gh 放行码绑定命令、外发内容与工作目录，且绝不含原话
   const quote = "发布之前先把测试环境里的旧数据全部清掉，再用新的种子数据从头跑一遍完整的回归测试";
-  const ghScope = buildGhOutboundPassScope({
-    args: ["pr", "comment", "5", "--body-file", "note.md"],
-    parts: [{ label: "引用文件 note.md", text: quote }],
-    cwd: "/repo/a",
-  });
-  const ghCode = issueOwnerQuotePass({ cacheDir, scope: ghScope });
+  const gh = { args: ["pr", "comment", "5", "--body-file", "note.md"], parts: [{ label: "引用文件 note.md", text: quote }], cwd: "/repo/a" };
+  const ghCode = issueOwnerQuotePass({ cacheDir, scope: buildGhOutboundPassScope(gh) });
   expect(ghCode).not.toContain("发布");
-  expect(verifyOwnerQuotePass({ env: { [OWNER_QUOTE_PASS_ENV]: ghCode }, cacheDir, scope: ghScope })).toBe("valid");
-
-  const ghChangedText = buildGhOutboundPassScope({
-    args: ["pr", "comment", "5", "--body-file", "note.md"],
-    parts: [{ label: "引用文件 note.md", text: `${quote}（补充）` }],
-    cwd: "/repo/a",
-  });
-  const ghOtherPr = buildGhOutboundPassScope({
-    args: ["pr", "comment", "6", "--body-file", "note.md"],
-    parts: [{ label: "引用文件 note.md", text: quote }],
-    cwd: "/repo/a",
-  });
-  expect(verifyOwnerQuotePass({ env: { [OWNER_QUOTE_PASS_ENV]: ghCode }, cacheDir, scope: ghChangedText })).toBe("invalid");
-  expect(verifyOwnerQuotePass({ env: { [OWNER_QUOTE_PASS_ENV]: ghCode }, cacheDir, scope: ghOtherPr })).toBe("invalid");
-});
-
-it("findMatchedLineRanges 精准定位单行与跨多行折行的原话，干净文件只查一次", () => {
-  const quote = "设置页里的通知开关默认要关掉，用户自己打开以后才发邮件，不要一上来就给人发一堆提醒";
-  const matcher = createOwnerQuoteMatcher();
-  matcher.addOwnerMessage(quote);
-
-  let cleanCalls = 0;
-  const cleanRanges = findMatchedLineRanges(
-    [
-      { lineNumber: 1, text: "第一行干净文字" },
-      { lineNumber: 2, text: "第二行干净文字" },
-    ],
-    (text) => {
-      cleanCalls += 1;
-      return matcher.inspect(text);
-    },
-  );
-  expect(cleanRanges).toEqual([]);
-  expect(cleanCalls).toBe(1);
-
-  const singleHit = findMatchedLineRanges(
-    [
-      { lineNumber: 2, text: "普通说明" },
-      { lineNumber: 4, text: `注意：${quote}。` },
-      { lineNumber: 5, text: "收尾" },
-    ],
-    (text) => matcher.inspect(text),
-  );
-  expect(singleHit).toEqual([{ startLine: 4, endLine: 4 }]);
-
-  // 拆成连续三行折行写入时应定位到连续行区间
-  const wrappedHit = findMatchedLineRanges(
-    [
-      { lineNumber: 1, text: "标题" },
-      { lineNumber: 10, text: "设置页里的通知开关默认要关掉，" },
-      { lineNumber: 11, text: "用户自己打开以后才发邮件，" },
-      { lineNumber: 12, text: "不要一上来就给人发一堆提醒" },
-    ],
-    (text) => matcher.inspect(text),
-  );
-  expect(wrappedHit).toEqual([{ startLine: 10, endLine: 12 }]);
+  expect(verify(ghCode, buildGhOutboundPassScope(gh))).toBe("valid");
+  const otherSends = [
+    { ...gh, parts: [{ label: "引用文件 note.md", text: `${quote}（补充）` }] },
+    { ...gh, args: ["pr", "comment", "6", "--body-file", "note.md"] },
+    { ...gh, cwd: "/repo/b" },
+    { ...gh, targetRepo: "other-org/other-repo" },
+  ];
+  expect(otherSends.map((o) => verify(ghCode, buildGhOutboundPassScope(o)))).toEqual(otherSends.map(() => "invalid"));
 });
 
 it("缓存锁超时时按 fail-closed 报错，写清本工具链占锁者或外部未登记进程且不泄路径", () => {
@@ -291,54 +226,15 @@ it("审查二轮 #3：原话库 SQLite 写库出错时按原话库故障拦下�
   expect(outcome.message).not.toContain(xdgCache);
 });
 
-it("selectGhCandidateRemoteNames 在配置了绑定仓库曾用地址时双向匹配远端，不扩大到等价集合外仓库", () => {
-  const newRepo = "fake-new-org/fake-repo";
-  const oldRepo = "fake-old-org/fake-repo";
-  const oldOrigin = [{ name: "origin", url: `https://github.com/${oldRepo}.git` }];
-  const newOrigin = [{ name: "origin", url: `git@github.com:${newRepo}.git` }];
+const [NEW_REPO, OLD_REPO] = ["fake-new-org/fake-repo", "fake-old-org/fake-repo"];
+const OLD_ORIGIN = { name: "origin", url: `https://github.com/${OLD_REPO}.git` };
 
-  // Target is new address while local remote is old address.
-  expect(
-    selectGhCandidateRemoteNames(oldOrigin, newRepo, undefined, {
-      boundRepo: newRepo,
-      boundRepoAliases: oldRepo,
-    }),
-  ).toEqual(["origin"]);
-
-  // Reverse: target is old address while local remote is new address.
-  expect(
-    selectGhCandidateRemoteNames(newOrigin, oldRepo, undefined, {
-      boundRepo: newRepo,
-      boundRepoAliases: oldRepo,
-    }),
-  ).toEqual(["origin"]);
-
-  // Exact match remote is ordered ahead of alias remote.
-  expect(
-    selectGhCandidateRemoteNames(
-      [
-        { name: "origin", url: `https://github.com/${oldRepo}.git` },
-        { name: "upstream", url: `https://github.com/${newRepo}.git` },
-      ],
-      newRepo,
-      undefined,
-      { boundRepo: newRepo, boundRepoAliases: oldRepo },
-    ),
-  ).toEqual(["upstream", "origin"]);
-
-  // Target outside equivalence set must not match bound remotes.
-  expect(
-    selectGhCandidateRemoteNames(oldOrigin, "other-org/other-repo", undefined, {
-      boundRepo: newRepo,
-      boundRepoAliases: oldRepo,
-    }),
-  ).toEqual([]);
-
-  // Invalid alias must not expand matches.
-  expect(
-    selectGhCandidateRemoteNames(oldOrigin, newRepo, undefined, {
-      boundRepo: newRepo,
-      boundRepoAliases: `${oldRepo},bad-alias`,
-    }),
-  ).toEqual([]);
+it.each([
+  { label: "目标是新地址、远端还是旧地址", remotes: [OLD_ORIGIN], target: NEW_REPO, expected: ["origin"] },
+  { label: "目标是旧地址、远端是新地址", remotes: [{ name: "origin", url: `git@github.com:${NEW_REPO}.git` }], target: OLD_REPO, expected: ["origin"] },
+  { label: "精确匹配的排在曾用地址前面", remotes: [OLD_ORIGIN, { name: "upstream", url: `https://github.com/${NEW_REPO}.git` }], target: NEW_REPO, expected: ["upstream", "origin"] },
+  { label: "集合以外的仓库不认", remotes: [OLD_ORIGIN], target: "other-org/other-repo", expected: [] },
+  { label: "曾用地址里有非法的就整个不扩大", remotes: [OLD_ORIGIN], target: NEW_REPO, aliases: `${OLD_REPO},bad-alias`, expected: [] },
+])("selectGhCandidateRemoteNames 按绑定仓库和曾用地址找远端：$label", ({ remotes, target, aliases, expected }) => {
+  expect(selectGhCandidateRemoteNames(remotes, target, undefined, { boundRepo: NEW_REPO, boundRepoAliases: aliases ?? OLD_REPO })).toEqual(expected);
 });

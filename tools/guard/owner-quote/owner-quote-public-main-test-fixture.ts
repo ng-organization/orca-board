@@ -18,12 +18,13 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import {
   DEFAULT_OWNER_QUOTE_PROSE_THRESHOLD_UNITS,
-  createOwnerQuoteMatcher,
   extractOwnerMessagesFromConversation,
   tokenizeMixedUnits,
 } from "@orca-board/leak-scan";
 import { runRealGit } from "../../testing/fixtures/guard-runner.ts";
-import { quoteWindows } from "./owner-quote-test-fixture.ts";
+import { createGuardRepoPair } from "../../testing/fixtures/guard-workspace.ts";
+import { writeClaudeConversation } from "./owner-quote-role-test-fixture.ts";
+import { matcherOf, quoteWindows, type Workspace } from "./owner-quote-test-fixture.ts";
 
 /** 交办人原话 Q：够线，原样在公开文件里。 */
 export const Q = "每回出新版以前先把改动按模块分组列清楚，模块名字写在最前头，用户看得懂的放上面，内部重构一律放到最后";
@@ -97,7 +98,6 @@ export function sshUrl(repo: string): string {
 }
 
 const CLAUDE_SESSION = "6e2b9d41-7c58-4a13-b0f6-2d9e4c1a8f57";
-const AI_REPLY = "好的，收到，我这就去改。";
 
 /** 跟真 git 一起用的环境：不读本机全局、系统 git 配置。 */
 export const GIT_ISOLATION_ENV = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } as const;
@@ -111,21 +111,10 @@ export interface PlantedConversations {
   readonly sessionId: string;
 }
 
-function jsonLine(value: unknown): string {
-  return `${JSON.stringify(value)}\n`;
-}
-
-/** 一份 Claude Code 对话的内容：交办人说了 Q、N，每句后面跟一句 AI 回话；时间戳是一小时前。 */
-export function conversationText(sessionId: string, cwd: string): string {
-  const timestamp = new Date(Date.now() - 3_600_000).toISOString();
-  const common = { sessionId, cwd, timestamp };
-  return [Q, N]
-    .map(
-      (text) =>
-        jsonLine({ type: "user", ...common, message: { role: "user", content: text } }) +
-        jsonLine({ type: "assistant", ...common, message: { role: "assistant", content: [{ type: "text", text: AI_REPLY }] } }),
-    )
-    .join("");
+/** 在 Claude Code 根目录下摆一份对话：交办人一小时前说了 Q、N。返回对话文件路径。 */
+function plantQuotes(claudeRoot: string): string {
+  const at = Date.now() - 3_600_000;
+  return writeClaudeConversation(claudeRoot, { sessionId: CLAUDE_SESSION, cwd: "/tmp/public-main", turns: [{ text: Q, at }, { text: N, at }] }).file;
 }
 
 /** 照默认位置（$HOME/.claude/projects/...）摆一份夹具对话，替身不用任何参数就该找到；XDG_* 都指到 tempDir 下。 */
@@ -135,9 +124,7 @@ export function plantConversations(params: { readonly tempDir: string; readonly 
   const xdgCacheHome = join(tempDir, "xdg-cache");
   const xdgConfigHome = join(tempDir, "xdg-config");
   for (const d of [homeDir, xdgDataHome, xdgCacheHome, xdgConfigHome]) mkdirSync(d, { recursive: true });
-  const conversationFile = join(homeDir, ".claude", "projects", "-tmp-public-main", `${CLAUDE_SESSION}.jsonl`);
-  mkdirSync(dirname(conversationFile), { recursive: true });
-  writeFileSync(conversationFile, conversationText(CLAUDE_SESSION, "/tmp/public-main"), "utf8");
+  const conversationFile = plantQuotes(join(homeDir, ".claude"));
   return {
     env: { HOME: homeDir, XDG_DATA_HOME: xdgDataHome, XDG_CACHE_HOME: xdgCacheHome, XDG_CONFIG_HOME: xdgConfigHome },
     homeDir,
@@ -217,6 +204,28 @@ export async function makeGhRepo(
   if (spec.localMainHasQ === true) await git(tool, repoDir, ["reset", "-q", "--hard", withQ]);
 }
 
+export interface PublicMainWorkspace {
+  readonly ws: Workspace;
+  readonly tool: GitTool;
+  readonly conversationFile: string;
+  readonly repoDir: string;
+  readonly remoteDir: string;
+}
+
+/**
+ * 在工作区里摆上 Q、N 的对话和一个仓库：公开文件（含 Q）已推到本地 bare 远端，随后在本地 main 删掉、没推。
+ * 所以只有按「本地记下的远端 main」扣才判得对。PATH 里没有 git，只能照 ORCA_BOARD_REAL_GIT 找。
+ */
+export async function createPublicMainWorkspace(base: Workspace, realGitPath: string): Promise<PublicMainWorkspace> {
+  const tool: GitTool = { realGitPath, env: { ...base.env, ...GIT_ISOLATION_ENV } };
+  const ws: Workspace = { ...base, env: { ...tool.env, PATH: join(base.dir, "no-tools"), ORCA_BOARD_REAL_GIT: realGitPath } };
+  const { localRepo: repoDir, remoteRepo: remoteDir } = await createGuardRepoPair({ dir: ws.dir, realGitPath, env: tool.env });
+  await commitFiles(tool, repoDir, { [PUBLIC_FILE]: publicFileText() }, "公开笔记");
+  await git(tool, repoDir, ["push", "-q", "origin", "main"]);
+  await git(tool, repoDir, ["reset", "-q", "--hard", "HEAD~1"]);
+  return { ws, tool, conversationFile: plantQuotes(ws.claudeRoot), repoDir, remoteDir };
+}
+
 // ---------- 夹具自检 ----------
 
 function units(text: string): number {
@@ -230,8 +239,7 @@ function units(text: string): number {
  */
 export function selfCheckPublicMainFixture(conversationFile: string): unknown {
   const messages = extractOwnerMessagesFromConversation("claude_code", readFileSync(conversationFile, "utf8"));
-  const matcher = createOwnerQuoteMatcher();
-  for (const m of messages) matcher.addOwnerMessage(m);
+  const matcher = matcherOf(messages);
   const hit = (text: string): boolean => matcher.inspect(text).matched;
   return {
     ownerMessages: messages,
