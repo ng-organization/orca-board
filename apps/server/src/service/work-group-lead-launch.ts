@@ -3,7 +3,7 @@ import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
   DEFAULT_LEAD_ROLE_ID, LOCAL_MACHINE_CODE, ORCA_BASE_ROLE_LABEL, ORCA_BASE_TERMINAL_NAME,
   WorkGroupRoleIdentitySchema, WorkGroupRosterDocSchema, normalizeRoleAccountAliases, parseModelMetadata, resolveRoleTargetMachine, workGroupRosterDocName,
-  type AccountBindingEntry, type AiProgramEntry, type RoleEntry,
+  type AccountBindingEntry, type AiProgramEntry, type Identity, type RoleEntry,
   type StartWorkGroupInput, type StartWorkGroupOutput, type WorkGroupDocGroupId,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
@@ -23,7 +23,7 @@ import {
 } from "./work-group-roster-ops.ts";
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
-import { stageWorkGroupRoleAssets } from "./work-group-staging.ts";
+import { stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
 import { buildMachineLookupFromViews, resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 interface BaseTerminalRef { readonly terminalId: string; readonly address: string; }
@@ -198,16 +198,56 @@ async function rollbackDirectLead(deps: DirectLeadLaunchDeps, groupId: WorkGroup
   })];
 }
 
-function buildLeadIdentity(groupId: WorkGroupDocGroupId, input: StartWorkGroupInput, role: RoleEntry) {
+/** Everything that decides how a lead starts, apart from its credential. */
+export interface LeadLaunchRequest {
+  readonly groupId: WorkGroupDocGroupId;
+  readonly projectId: string;
+  readonly issueNumber: number;
+  readonly role: RoleEntry;
+  readonly program: AiProgramEntry;
+  /** Prefixes a finished launch command with the account the lead runs on. */
+  readonly wrapCommand: (command: readonly string[]) => readonly string[];
+  readonly cwd: string | undefined;
+  readonly prompt: string | undefined;
+  readonly labels: Readonly<Record<string, string>>;
+  readonly name: string;
+  /** Null starts the terminal without a parent. */
+  readonly parent: string | null;
+}
+
+/** The first-launch steps of a lead; a relaunch goes through the same ones instead of keeping its own. */
+export interface LeadLauncher {
+  /** Null when the group, project and role do not add up to a valid identity. */
+  readonly buildIdentity: (request: LeadLaunchRequest) => Identity | null;
+  /** Writes settings, permission rules, charter and credential file; rejects unless every one of them is in place. */
+  readonly stage: (request: LeadLaunchRequest, credential: { readonly token: string; readonly backendUrl: string }) => Promise<StagedRoleAssets>;
+  readonly run: (request: LeadLaunchRequest, staged: StagedRoleAssets, backendUrl: string) => Promise<HerdrTerminal>;
+}
+
+function buildLeadIdentity({ groupId, projectId, issueNumber, role }: Pick<LeadLaunchRequest, "groupId" | "projectId" | "issueNumber" | "role">) {
   return WorkGroupRoleIdentitySchema.safeParse({
-    kind: "role",
-    role: role.id,
-    machineCode: LOCAL_MACHINE_CODE,
-    projectId: input.projectId,
-    workGroupId: `${LOCAL_MACHINE_CODE}:${groupId}`,
-    issueNumber: input.issueNumber,
-    roleInstanceId: `rol:${randomBytes(6).toString("hex")}`,
+    kind: "role", role: role.id, machineCode: LOCAL_MACHINE_CODE, projectId, workGroupId: `${LOCAL_MACHINE_CODE}:${groupId}`,
+    issueNumber, roleInstanceId: `rol:${randomBytes(6).toString("hex")}`,
   });
+}
+
+export function createLeadLauncher(deps: Pick<DirectLeadLaunchDeps, "herdrClient" | "herdrDispatch">): LeadLauncher {
+  return {
+    buildIdentity: (request) => buildLeadIdentity(request).data ?? null,
+    stage: ({ role, program, wrapCommand, cwd, prompt, issueNumber }, credential) => stageWorkGroupRoleAssets({
+      herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program,
+      wrapCliCommand: (command) => wrapCommand(appendExplicitEffortArg(command, role, program)),
+      ...(program.mode === "gemini_app" ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } } : {}),
+      ...credential, ...(cwd !== undefined ? { cwd } : {}), ticket: issueNumber, ...(prompt !== undefined ? { prompt } : {}),
+    }),
+    run: ({ groupId, role, cwd, name, parent, labels }, staged, backendUrl) => deps.herdrDispatch.runTerminal({
+      ...(parent !== null ? { parent } : { noParent: true }), ...(cwd !== undefined ? { cwd } : {}), name, argv: staged.command, labels,
+      env: {
+        ...staged.providerEnv, PATH: `${staged.dirPath}:${staged.devicePath}`, ORCA_API_URL: backendUrl,
+        ORCA_TOKEN_FILE: staged.credentialFilePath, ORCA_WORK_GROUP_ID: groupId, ORCA_ROLE: role.id, ORCA_MACHINE: LOCAL_MACHINE_CODE,
+      },
+    }),
+  };
 }
 
 async function stageAndRunLeadTerminal(params: {
@@ -219,28 +259,20 @@ async function stageAndRunLeadTerminal(params: {
   readonly token: string;
   readonly state: LaunchedRoleRollbackState;
 }) {
-  const { deps, groupId, input, validated, baseAddress, token, state } = params;
-  const { role, program, backendUrl } = validated;
-  const displayName = input.name ?? `${role.id}-${String(input.issueNumber)}`;
-  const staged = await runLaunchStep("stage_files", () => stageWorkGroupRoleAssets({
-    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program,
-    wrapCliCommand: (command) => applyAccountBindingToCommand({
-      command: appendExplicitEffortArg(command, role, program), role, targetMachineCoreId: deps.localCoreId,
-      targetMachineName: LOCAL_MACHINE_CODE, accountBindings: deps.accountBindings, localCoreId: deps.localCoreId,
+  const { deps, groupId, input, validated: { role, program, backendUrl }, state } = params;
+  const name = input.name ?? `${role.id}-${String(input.issueNumber)}`;
+  const launcher = createLeadLauncher(deps);
+  const request: LeadLaunchRequest = {
+    groupId, projectId: input.projectId, issueNumber: input.issueNumber, role, program, cwd: input.cwd, prompt: input.prompt,
+    name, parent: params.baseAddress, labels: buildLeadLabels(groupId, name, input, role, program),
+    wrapCommand: (command) => applyAccountBindingToCommand({
+      command, role, targetMachineCoreId: deps.localCoreId, targetMachineName: LOCAL_MACHINE_CODE, accountBindings: deps.accountBindings,
+      localCoreId: deps.localCoreId,
     }),
-    ...(program.mode === "gemini_app" ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } } : {}),
-    token, backendUrl, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), ticket: input.issueNumber,
-    ...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
-  }));
+  };
+  const staged = await runLaunchStep("stage_files", () => launcher.stage(request, { token: params.token, backendUrl }));
   state.staged = staged;
-  const terminal = await runLaunchStep("start_terminal", () => deps.herdrDispatch.runTerminal({
-    parent: baseAddress, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), name: displayName, argv: staged.command,
-    labels: buildLeadLabels(groupId, displayName, input, role, program),
-    env: {
-      ...staged.providerEnv, PATH: `${staged.dirPath}:${staged.devicePath}`, ORCA_API_URL: backendUrl,
-      ORCA_TOKEN_FILE: staged.credentialFilePath, ORCA_WORK_GROUP_ID: groupId, ORCA_ROLE: role.id, ORCA_MACHINE: LOCAL_MACHINE_CODE,
-    },
-  }));
+  const terminal = await runLaunchStep("start_terminal", () => launcher.run(request, staged, backendUrl));
   state.terminalAddress = terminal.address;
   return { staged, terminal };
 }
@@ -260,7 +292,7 @@ export async function startWorkGroupWithDirectLead(
     const ensured = await ensureMasterBaseTerminal(deps.herdrClient, deps.herdrDispatch, listed.terminals, machineCtx, deps.baseTerminalFlight);
     return { base: ensured, groupId: await allocateUniqueGroupId(deps.herdrClient, input.issueNumber) };
   });
-  const identityRes = buildLeadIdentity(groupId, input, role);
+  const identityRes = buildLeadIdentity({ groupId, projectId: input.projectId, issueNumber: input.issueNumber, role });
   if (!identityRes.success) {
     return invalidInput("leadRole", `Lead identity rejected for "${role.id}": ${identityRes.error.issues.map((i) => i.message).join("; ")}`);
   }

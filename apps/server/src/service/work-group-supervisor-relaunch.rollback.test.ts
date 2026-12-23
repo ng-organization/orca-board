@@ -22,7 +22,8 @@ import {
 import { createAccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { selectAccountForRole } from "./work-group-account-select.ts";
 import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
-import type { LeadLauncher, LeadRelaunchWiring } from "./work-group-lead-relaunch-launch.ts";
+import type { LeadLauncher } from "./work-group-lead-launch.ts";
+import type { LeadRelaunchWiring } from "./work-group-lead-relaunch-launch.ts";
 
 const NOW = Date.UTC(2026, 11, 20, 12, 0, 0);
 const GROUP = "wg-1029-relxt1";
@@ -289,7 +290,7 @@ it("updates roster CAS before sendToTerminal and cleans up new terminal if CAS c
     },
     reason: "quota", nowMs: NOW,
   }));
-  expect(sendFailOut).toMatchObject({ ok: false, code: "launch_failed", reason: "Failed to send the takeover prompt to the replacement lead (call_failed)" });
+  expect(sendFailOut).toMatchObject({ ok: false, code: "launch_failed", reason: expect.stringContaining("Sending the first message failed") as unknown });
   expect(JSON.stringify(sendFailOut)).not.toContain("send failed");
   expect([...sendFailHarness.core.kills, ...sendFailHarness.core.removes]).toContain("t-new1");
   expect(WorkGroupRosterDocSchema.parse(sendFailHarness.core.readDoc(workGroupRosterDocName(GROUP)).value).leadTerminalId).toBe(OLD_LEAD);
