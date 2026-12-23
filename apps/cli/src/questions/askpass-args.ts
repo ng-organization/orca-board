@@ -77,7 +77,9 @@ function matchesUsage(usage: ToolUsage, args: readonly string[]): boolean {
       files += 1;
       continue;
     }
-    // Checked wherever it stands: some systems also read options placed after the files.
+    // After the first file OpenSSH may stop reading options: `ssh-add key -t 1h` would add the key
+    // without the limit shown on the approval card.
+    if (files > 0) return false;
     const option = Object.hasOwn(usage.options, arg) ? usage.options[arg] : undefined;
     if (option === undefined || (seen.has(arg) && option.repeatable !== true)) return false;
     seen.add(arg);

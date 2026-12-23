@@ -71,7 +71,7 @@ export const zhCnErrors = {
   "errors.askpass.missing_command": "缺少要执行的命令，请写在 -- 后面。",
   "errors.askpass.unknown_option": "不认识的参数 {option}；要执行的命令请写在 -- 后面。",
   "errors.askpass.unsupported_program": "orca askpass 只能执行 ssh-add 或 ssh-keygen，不支持 {program}。",
-  "errors.askpass.unsupported_usage": "orca askpass 只支持解锁私钥的几种用法：ssh-keygen -Y sign -f <钥匙> -n <用途名> [-O <选项>] <待签文件>；ssh-keygen -y -f <钥匙>；ssh-add [-t <时长>] [-c] [-q] [-v] [钥匙文件…]。选项要分开写。换口令、生成钥匙请在终端里直接执行。",
+  "errors.askpass.unsupported_usage": "orca askpass 只支持解锁私钥的几种用法：ssh-keygen -Y sign -f <私钥> -n <用途名> [-O <选项>] <待签文件>；ssh-keygen -y -f <私钥>；ssh-add [-t <时长>] [-c] [-q] [-v] [私钥文件…]。选项要分开写。换口令、生成私钥请在终端里直接执行。",
   "errors.askpass.command_too_long": "命令和参数太长，无法登记到看板，请缩短后重试。",
   "errors.askpass.rejected": "密码请求在看板上被拒绝，命令没有执行。",
   "errors.askpass.expired": "60 秒内没有人批准密码请求，命令没有执行。",

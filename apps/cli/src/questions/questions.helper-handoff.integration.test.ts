@@ -5,7 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { executeAskpassCommand } from "./askpass-command.ts";
-import { registerAskpassCommand } from "./askpass-connection.ts";
+import { claimAskpassPassword, registerAskpassCommand } from "./askpass-connection.ts";
 import { ASKPASS_PROCESS_PATH, type ProcessConfig } from "./askpass-process.integration-helper.ts";
 import { readAskpassSession, withAskpassSessionDir } from "./askpass-session.ts";
 import { startFakeAskpassBackend, type FakeAskpassBackend } from "./fake-askpass-backend.integration-helper.ts";
@@ -149,6 +149,24 @@ it("后台接了连接却 5 秒不应答时，放弃并断开", async () => {
   await new Promise((resolve) => { server.close(resolve); });
 });
 
+it("收密码的读缓冲区用完整块清零，交出去的密码不受影响", async () => {
+  const { root, socketPath } = await createAskpassWorld(PASSWORD);
+  const registration = await registerAskpassCommand(
+    socketPath, { program: "sudo", argv: ["true"], cwd: root, reason: REASON, terminalId: null }, new AbortController().signal,
+  );
+  const from = vi.spyOn(Buffer, "from");
+  const password = await claimAskpassPassword({ socketPath, sessionToken: registration.sessionToken }, "[sudo] password: ");
+  const calls: ReadonlyArray<readonly unknown[]> = from.mock.calls;
+  // Views on memory passed in by the caller: the read buffer itself and one view per read.
+  const views = calls.flatMap(([source]) => (source instanceof ArrayBuffer ? [Buffer.from(source)] : []));
+  from.mockRestore();
+  registration.close();
+
+  expect(password.toString("utf8")).toBe(PASSWORD);
+  expect(views.length).toBeGreaterThan(1);
+  expect(views.every((view) => view.every((byte) => byte === 0))).toBe(true);
+});
+
 it("会话文件是软链接、或别人能读时拒绝使用", async () => {
   const { root, socketPath } = await createAskpassWorld("假密码");
   const session = { socketPath, sessionToken: "a".repeat(64) };
@@ -191,6 +209,8 @@ it.each([
   ["解锁代理", ["ssh-add", "-X"]],
   ["ssh-add 连写", ["ssh-add", "-cx"]],
   ["文件后面再跟选项", ["ssh-add", KEY, "-x"]],
+  ["钥匙文件后面再跟允许的选项", ["ssh-add", KEY, "-t", "1h"]],
+  ["待签文件后面再跟允许的选项", ["ssh-keygen", "-Y", "sign", "-f", KEY, "data", "-n", "file"]],
   ["从标准输入读钥匙", ["ssh-add", "-"]],
   ["空文件名", ["ssh-add", ""]],
 ])("只放行解锁私钥的用法，%s 不登记也不启动", async (...[, command]) => {
@@ -199,11 +219,11 @@ it.each([
   expect(world.backend.connectionCount()).toBe(0);
 });
 
-it("支持的几种用法照常登记，参数原样，顺序不限", async () => {
+it("支持的几种用法照常登记，参数原样，选项之间的先后不限", async () => {
   const world = await createAskpassWorld("假口令");
   const commands = [
     ["ssh-keygen", ...SIGN, "data"],
-    ["ssh-keygen", "-O", "hashalg=sha512", "data", "-n", "file", "-O", "print-pubkey", "-f", KEY, "-Y", "sign"],
+    ["ssh-keygen", "-O", "hashalg=sha512", "-n", "file", "-O", "print-pubkey", "-f", KEY, "-Y", "sign", "data"],
     ["ssh-keygen", "-y", "-f", KEY], ["ssh-keygen", "-f", KEY, "-y"],
     ["ssh-add"], ["ssh-add", KEY, "other key"], ["ssh-add", "-t", "1h", "-c", "-q", "-v", KEY],
   ];
