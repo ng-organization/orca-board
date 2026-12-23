@@ -99,6 +99,14 @@ function findAddedEntries(list: LegacyList, listed: readonly string[], base: rea
   }));
 }
 
+/** 分叉点上有这份清单、现在却读不到：不能当成没有清单，ESLint 那边可能正顺着符号链接读另一份。 */
+function missingListViolation(list: LegacyList): LegacyListViolation {
+  return {
+    path: list.path,
+    message: `主干分叉点上有这份清单，现在却读不到：它被删了，或换成了符号链接之类的非普通文本文件。请用 git checkout "$(git merge-base HEAD origin/main)" -- ${list.path} 恢复成普通文件，再删掉过时的行；一行都不剩时也要留着文件，内容写 []（${ADR_HINT}）。`,
+  };
+}
+
 async function checkOneList(
   list: LegacyList,
   sortedFiles: readonly string[],
@@ -113,11 +121,13 @@ async function checkOneList(
     path: filePath,
     message: `这个文件${tracked.has(filePath) ? "已经不违规" : "已经不在仓库里"}，却还列在 ${list.path} 里；请在同一个 PR 里把这一行删掉（${REGENERATE_HINT}）。`,
   }));
-  if (text === null || readBaselineFileText === undefined) return violations;
+  if (readBaselineFileText === undefined) return violations;
   try {
     const baseText = await readBaselineFileText(list.path);
     // 基准上还没有这份清单：首次引入，放行。
-    if (baseText !== null) violations.push(...findAddedEntries(list, listed, parseLegacyList(list.path, baseText)));
+    if (baseText === null) return violations;
+    if (text === null) violations.push(missingListViolation(list));
+    else violations.push(...findAddedEntries(list, listed, parseLegacyList(list.path, baseText)));
   } catch (err: unknown) {
     violations.push({
       path: list.path,
