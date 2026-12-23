@@ -1,3 +1,4 @@
+// 在目标设备上跑 Gemini App 活的独立脚本：真起 node 子进程，gemini_ctl.py 与 orca 换成记账的假程序。
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -13,11 +14,11 @@ import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
-import { OSC_7501_PREFIX, OSC_BEL } from "../service/work-group-gemini-adapter.ts";
+import { OSC_7501_PREFIX, OSC_BEL } from "./work-group-gemini-adapter.ts";
 import {
   GEMINI_APP_RUNNER_FILENAME,
   buildGeminiAppRunnerScript,
-} from "../service/work-group-gemini-runner.ts";
+} from "./work-group-gemini-runner.ts";
 
 const tempDirs: string[] = [];
 
@@ -110,7 +111,7 @@ function makeSandbox(opts?: {
   readonly orcaExitCode?: number;
   readonly initGit?: boolean;
 }) {
-  const root = mkdtempSync(join(tmpdir(), "orca-910-gem-runner-"));
+  const root = mkdtempSync(join(tmpdir(), "orca-gemini-runner-"));
   tempDirs.push(root);
   const roleDir = join(root, "role");
   const projectDir = join(root, "project");
@@ -129,8 +130,10 @@ function makeSandbox(opts?: {
     mkdirSync(ctlDir, { recursive: true });
     writeFileSync(join(ctlDir, "gemini_ctl.py"), buildStubCtl(ctlLog, opts.ctlBody), { mode: 0o755 });
   }
+  const blankFile = join(roleDir, "blank.md");
+  writeFileSync(blankFile, "   \n  ");
   const taskFile = join(roleDir, "task-prompt.md");
-  writeFileSync(taskFile, "# Task 910\n\nImplement the runner safely.\n", { mode: 0o600 });
+  writeFileSync(taskFile, "# Demo task\n\nImplement the runner safely.\n", { mode: 0o600 });
   const baseEnv = cleanGitEnv(process.env);
   if (opts?.initGit === true) {
     spawnSync("git", ["init", "-q", projectDir], { encoding: "utf8", env: baseEnv });
@@ -139,78 +142,42 @@ function makeSandbox(opts?: {
     spawnSync(process.execPath, [runnerPath, ...args], {
       cwd: projectDir,
       encoding: "utf8",
-      env: { ...baseEnv, HOME: homeDir, PATH: `${binDir}:${baseEnv["PATH"] ?? ""}`, ORCA_TICKET: "910", ...envPatch },
+      env: { ...baseEnv, HOME: homeDir, PATH: `${binDir}:${baseEnv["PATH"] ?? ""}`, ORCA_TICKET: "demo", ...envPatch },
     });
   const readJsonl = (filePath: string): string[][] =>
     existsSync(filePath)
       ? readFileSync(filePath, "utf8").trim().split("\n").filter((l) => l.length > 0).map((l) => parseJson(l, StringArraySchema))
       : [];
-  return { root, roleDir, projectDir, homeDir, taskFile, run, orcaCalls: () => readJsonl(orcaLog), ctlCalls: () => readJsonl(ctlLog) };
+  return { root, roleDir, projectDir, taskFile, blankFile, run, orcaCalls: () => readJsonl(orcaLog), ctlCalls: () => readJsonl(ctlLog) };
 }
+
+type Sandbox = ReturnType<typeof makeSandbox>;
 
 function hasLineBreak(text: string): boolean {
   return /[\r\n\u2028\u2029]/u.test(text) || text.includes("\u000b") || text.includes("\u000c") || text.includes("\u0085");
 }
 
-it("blocks, reports stuck, and exits non-zero when --task-file is missing or empty", () => {
-  const sb = makeSandbox({ ctlBody: ["sys.exit(0)"] });
-
-  const missingFlag = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir]);
-  expect(missingFlag.status).not.toBe(0);
-  const events1 = parseOscEvents(missingFlag.stdout);
-  expect(events1.some((e) => e.state === "blocked" || e.state === "error")).toBe(true);
-  expect(events1.some((e) => e.state === "done")).toBe(false);
-  expect(sb.orcaCalls()[0]?.slice(0, 3)).toEqual(["work-group", "report", "stuck"]);
-
-  const emptyFile = join(sb.roleDir, "empty.md");
-  writeFileSync(emptyFile, "   \n  ");
-  const emptyRes = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", emptyFile]);
-  expect(emptyRes.status).not.toBe(0);
-  expect(parseOscEvents(emptyRes.stdout).some((e) => e.state === "done")).toBe(false);
-  expect(sb.orcaCalls().length).toBe(2);
-
-  const missingFileRes = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", join(sb.roleDir, "nope.md")]);
-  expect(missingFileRes.status).not.toBe(0);
-  expect(parseOscEvents(missingFileRes.stdout).some((e) => e.state === "done")).toBe(false);
-  expect(sb.orcaCalls().length).toBe(3);
-});
-
-it("blocks, reports stuck, and exits non-zero when gemini_ctl.py is missing", () => {
-  const sb = makeSandbox();
-  const res = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", sb.taskFile]);
-  expect(res.status).not.toBe(0);
-  const events = parseOscEvents(res.stdout);
-  expect(events.some((e) => e.state === "blocked")).toBe(true);
-  expect(events.some((e) => e.state === "done")).toBe(false);
+it.each([
+  { label: "没给 --cwd", code: "MISSING_CWD", args: (sb: Sandbox) => ["--task-file", sb.taskFile] },
+  { label: "--cwd 指的目录不存在", code: "MISSING_CWD", args: (sb: Sandbox) => ["--cwd", join(sb.root, "no-such-dir"), "--task-file", sb.taskFile] },
+  { label: "没给 --task-file", code: "MISSING_TASK_FILE", args: (sb: Sandbox) => ["--cwd", sb.projectDir] },
+  { label: "任务文件只有空白", code: "MISSING_TASK_FILE", args: (sb: Sandbox) => ["--cwd", sb.projectDir, "--task-file", sb.blankFile] },
+  { label: "任务文件不存在", code: "MISSING_TASK_FILE", args: (sb: Sandbox) => ["--cwd", sb.projectDir, "--task-file", join(sb.roleDir, "nope.md")] },
+  { label: "设备上没有 gemini_ctl.py", code: "MISSING_GEMINI_CTL", ctl: false, args: (sb: Sandbox) => ["--cwd", sb.projectDir, "--task-file", sb.taskFile] },
+])("$label → 发 blocked、上报一次卡住（$code）、退出码非 0，不碰 gemini_ctl.py", ({ code, ctl, args }) => {
+  const sb = makeSandbox(ctl === false ? {} : { ctlBody: ["sys.exit(0)"] });
+  const res = sb.run(["--role-dir", sb.roleDir, ...args(sb)]);
+  expect(res.status).toBe(1);
+  expect(parseOscEvents(res.stdout).map((e) => e.state)).toEqual(["working", "blocked"]);
   expect(sb.orcaCalls()).toHaveLength(1);
-  expect(sb.orcaCalls()[0]?.join(" ")).toMatch(/MISSING_GEMINI_CTL/u);
-});
-
-it("blocks, reports stuck, and exits non-zero when --cwd is missing or invalid", () => {
-  const sb = makeSandbox({ ctlBody: ["sys.exit(0)"] });
-  const res = sb.run(["--role-dir", sb.roleDir, "--cwd", join(sb.root, "no-such-dir"), "--task-file", sb.taskFile]);
-  expect(res.status).not.toBe(0);
-  const events = parseOscEvents(res.stdout);
-  expect(events.some((e) => e.state === "blocked")).toBe(true);
-  expect(events.some((e) => e.state === "done")).toBe(false);
-  expect(sb.orcaCalls()[0]?.join(" ")).toMatch(/MISSING_CWD/u);
-});
-
-it("blocks, reports stuck, never calls gemini_ctl.py, and exits non-zero when --cwd is omitted", () => {
-  const sb = makeSandbox({ ctlBody: ["sys.exit(0)"] });
-  const res = sb.run(["--role-dir", sb.roleDir, "--task-file", sb.taskFile]);
-  expect(res.status).not.toBe(0);
-  const events = parseOscEvents(res.stdout);
-  expect(events.some((e) => e.state === "blocked")).toBe(true);
-  expect(events.some((e) => e.state === "done")).toBe(false);
-  expect(sb.ctlCalls()).toEqual([]);
   expect(sb.orcaCalls()[0]?.slice(0, 3)).toEqual(["work-group", "report", "stuck"]);
-  expect(sb.orcaCalls()[0]?.join(" ")).toMatch(/MISSING_CWD/u);
+  expect(sb.orcaCalls()[0]?.join(" ")).toContain(code);
+  expect(sb.ctlCalls()).toEqual([]);
 });
 
-it("drives new-task -> send --new-session (single-line prompt) -> wait-report and exits 0 on success", () => {
+it("正常跑完：依次 new-task、send --new-session（单行提示）、wait-report，发 done、退出码 0", () => {
   const sb = makeSandbox({ initGit: true, ctlBody: ["sys.exit(0)"] });
-  const res = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", sb.taskFile, "--ticket", "910"]);
+  const res = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", sb.taskFile, "--ticket", "demo"]);
   expect(res.status).toBe(0);
   expect(parseOscEvents(res.stdout).map((e) => e.state)).toEqual(["working", "done"]);
   expect(sb.orcaCalls()).toEqual([]);
@@ -218,18 +185,18 @@ it("drives new-task -> send --new-session (single-line prompt) -> wait-report an
   const calls = sb.ctlCalls();
   expect(calls.map((c) => c[0])).toEqual(["new-task", "send", "wait-report"]);
   expect(calls[0]).toEqual(["new-task", "--project", sb.projectDir]);
-  expect(calls[1]?.slice(0, 6)).toEqual(["send", "--project", sb.projectDir, "--new-session", "--task", "910"]);
+  expect(calls[1]?.slice(0, 6)).toEqual(["send", "--project", sb.projectDir, "--new-session", "--task", "demo"]);
   const promptIdx = calls[1]?.indexOf("--prompt") ?? -1;
   const prompt = promptIdx >= 0 ? (calls[1]?.[promptIdx + 1] ?? "") : "";
-  expect(prompt).toContain(".scratch/bridge/910-01-task-FROM-lead.md");
+  expect(prompt).toContain(".scratch/bridge/demo-01-task-FROM-lead.md");
   expect(hasLineBreak(prompt)).toBe(false);
-  expect(calls[2]).toEqual(["wait-report", "--project", sb.projectDir, "--report", "910-02-report-FROM-carbon.md"]);
+  expect(calls[2]).toEqual(["wait-report", "--project", sb.projectDir, "--report", "demo-02-report-FROM-carbon.md"]);
 
-  expect(readFileSync(join(sb.projectDir, ".scratch", "bridge", "910-01-task-FROM-lead.md"), "utf8")).toContain("# Task 910");
+  expect(readFileSync(join(sb.projectDir, ".scratch", "bridge", "demo-01-task-FROM-lead.md"), "utf8")).toContain("# Demo task");
   expect(readFileSync(join(sb.projectDir, ".git", "info", "exclude"), "utf8")).toContain(".scratch/");
 });
 
-it("emits blocked, reports stuck with unlock remediation, and prints stderr when reportStuck fails on SCREEN_LOCKED", () => {
+it("中途锁屏：发 blocked、上报卡住并写明怎么解锁；连上报都失败时把原因打到 stderr", () => {
   const sb = makeSandbox({
     orcaExitCode: 2,
     ctlBody: [
@@ -250,19 +217,19 @@ it("emits blocked, reports stuck with unlock remediation, and prints stderr when
   expect(res.stderr).toMatch(/orca work-group report stuck failed/u);
 });
 
-it("handles wait-report exit 7 (done-unverified) based on report file presence", () => {
+it("wait-report 退出码 7（没核实完成）：没有报告文件算没完成、原样退出 7；有报告才算完成", () => {
   const sb = makeSandbox({
     ctlBody: ["if cmd == 'wait-report':", "    sys.exit(7)", "sys.exit(0)"],
   });
-  const noReport = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", sb.taskFile, "--ticket", "910"]);
+  const noReport = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", sb.taskFile, "--ticket", "demo"]);
   expect(noReport.status).toBe(7);
   expect(parseOscEvents(noReport.stdout).some((e) => e.state === "done")).toBe(false);
   expect(sb.orcaCalls()).toHaveLength(1);
 
-  const reportPath = join(sb.projectDir, ".scratch", "bridge", "910-02-report-FROM-carbon.md");
+  const reportPath = join(sb.projectDir, ".scratch", "bridge", "demo-02-report-FROM-carbon.md");
   mkdirSync(join(sb.projectDir, ".scratch", "bridge"), { recursive: true });
   writeFileSync(reportPath, "# Done\n\nAll checks passed.\n");
-  const withReport = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", sb.taskFile, "--ticket", "910"]);
+  const withReport = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", sb.taskFile, "--ticket", "demo"]);
   expect(withReport.status).toBe(0);
   expect(parseOscEvents(withReport.stdout).map((e) => e.state)).toEqual(["working", "done"]);
 });

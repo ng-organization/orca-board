@@ -1,7 +1,5 @@
-// 验收测试：#910（#746 M1c-3a）第 2 条——Gemini App 可选能力（#862 M5）接入 workGroups.spawn。
-// 角色 worker 改成 invocation = "gemini_app"、ai_program = "gemini_app"（内置 builtin:gemini_app，默认设备 m1）。
-// 黑盒：真后台 + 假设备（Gemini 4 项预检的探测约定见 work-groups-910-core-test-fixture.ts 文件头），
-// 只看 HTTP 结果、副作用记录与 orca-slots。
+// Gemini App 角色接进 workGroups.spawn：角色 worker 改成 invocation = "gemini_app"、ai_program = "gemini_app"。
+// 黑盒：真后台 + 假设备，只看 HTTP 结果、副作用记录与 orca-slots；预检、名额各分支由 service/ 下同名模块的测试守着。
 //
 // 测试约定：
 // - 双层名额：project:<projectId>（上限 = 角色 max_concurrent_per_project）与 resource:<目标设备 herdr-core id>:gemini_app
@@ -51,7 +49,7 @@ async function slots(server: RunningServer): Promise<{ readonly resource: SlotVi
   return { resource: await slotView(server, RESOURCE), project: await slotView(server, PROJECT) };
 }
 
-it("#910 第2条：目标与候选 macOS 都没过 4 项预检（缺 agent-desktop / gemini-task-worker、锁屏）→ 直接拒派并说明缺什么、需确认安装，零副作用且绝不退回命令行", async () => {
+it("目标与候选 macOS 都没过 4 项预检（缺 agent-desktop / gemini-task-worker、锁屏）→ 直接拒派并说明缺什么、需确认安装，零副作用且绝不退回命令行", async () => {
   const h = await createWiringHarness();
   h.wiring.prepareMac(REMOTE, { agentDesktop: false, skill: false });
   h.wiring.prepareMac("m1", { agentDesktop: false, locked: true });
@@ -64,20 +62,25 @@ it("#910 第2条：目标与候选 macOS 都没过 4 项预检（缺 agent-deskt
   expect(cliRuns(h), "never silently fall back to a CLI AI program").toEqual([]);
 });
 
-it("#910 第2条：box2 过 4 项预检 → 派单成功，在 box2 起 Gemini App 角色终端，并同时占 project:<projectId> 与 resource:<box2 设备 id>:gemini_app", async () => {
+it("box2 过 4 项预检 → 派单成功，在 box2 起 Gemini App 角色终端并同时占两层名额；第二个派单因设备名额已满被拒，不留半占的项目名额", async () => {
   const h = await createWiringHarness();
   h.wiring.prepareMac(REMOTE);
   const { server, groupId } = await bootGemini(h);
-  spawnOk(await spawn(server, groupId, workerBody({ name: "wk-gem" })), "spawn gemini_app → box2");
+  spawnOk(await spawn(server, groupId, workerBody({ name: "wk-gem-1" })), "first gemini_app → box2");
   expect(h.wiring.roleRuns().map((run) => run.params.on)).toEqual([REMOTE]);
   expect(cliRuns(h), "gemini_app role is not launched as a CLI AI program").toEqual([]);
   const held = await slots(server);
   expect({ resource: held.resource.holders.length, project: held.project.holders.length }).toEqual({ resource: 1, project: 1 });
   expect([...held.resource.queue, ...held.project.queue]).toEqual([]);
   expect(held.resource.holders, "both layers are held by the same spawned role").toEqual(held.project.holders);
+
+  const second = await spawn(server, groupId, workerBody({ name: "wk-gem-2" }));
+  expectRejected(second, "second gemini_app on the same macOS", /gemini/iu);
+  expect(await slots(server), "second spawn leaves no project: / resource: holder or queue entry").toEqual(held);
+  expect(h.wiring.roleRuns(), "only the first role terminal was started").toHaveLength(1);
 });
 
-it("#910 第2条：角色带 accountAlias 时 resource 名额作用域带 :<accountAlias>", async () => {
+it("角色带 accountAlias 时 resource 名额作用域带 :<accountAlias>", async () => {
   const h = await createWiringHarness();
   h.wiring.prepareMac(REMOTE);
   const { server, groupId } = await bootGemini(h, [geminiWorker("gemini-main"), binding(REMOTE_ID, "gemini-main", "default")]);
@@ -85,16 +88,4 @@ it("#910 第2条：角色带 accountAlias 时 resource 名额作用域带 :<acco
   expect((await slotView(server, `${RESOURCE}:gemini-main`)).holders).toHaveLength(1);
   expect((await slotView(server, RESOURCE)).holders, "the alias-less scope stays untouched").toEqual([]);
   expect((await slotView(server, PROJECT)).holders).toHaveLength(1);
-});
-
-it("#910 第2条：同一台 macOS 已有一个 gemini_app 在跑时，第二个派单因 resource 名额已满被拒并干净回滚（不留半占的 project: 名额）", async () => {
-  const h = await createWiringHarness();
-  h.wiring.prepareMac(REMOTE);
-  const { server, groupId } = await bootGemini(h);
-  spawnOk(await spawn(server, groupId, workerBody({ name: "wk-gem-1" })), "first gemini_app → box2");
-  const before = await slots(server);
-  const second = await spawn(server, groupId, workerBody({ name: "wk-gem-2" }));
-  expectRejected(second, "second gemini_app on the same macOS", /gemini/iu);
-  expect(await slots(server), "second spawn leaves no project: / resource: holder or queue entry").toEqual(before);
-  expect(h.wiring.roleRuns(), "only the first role terminal was started").toHaveLength(1);
 });
