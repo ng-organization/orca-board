@@ -282,6 +282,8 @@ li:focus-within > .agent-row-container .row-hover-actions,
   .board-workspace { display: flex; flex-direction: column; width: 100%; min-width: 0; max-width: 100%; }
   .board-sidebar { display: none; }
   .board-detail-stage { flex: 1; }
+  /* 窄屏上这些页底下都有底栏，安全区由底栏让（#1345） */
+  .main-subpage-scroll { padding-bottom: calc(var(--spacing) * 2); }
 }
 
 /* Mobile (< 768px): keep last so #603 and #613 rules win cascade */

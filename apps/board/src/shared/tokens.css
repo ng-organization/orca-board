@@ -208,6 +208,3 @@
   --size-diff-gutter-width: 32px;
   --size-quote-btn-min: 44px;
 }
-
-/* 手机页面有底栏时（#1345）：底部安全区由底栏让，上面的内容不再让 */
-.board-main:has(> .board-phone-bar) > :not(.board-phone-bar) { --space-safe-bottom: 0px; }
