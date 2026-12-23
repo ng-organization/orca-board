@@ -26,3 +26,10 @@ export function requiredResult(scenario: ScenarioName, jobId: string): NeedResul
 
 /** 跑静态检查和全套测试的触发。 */
 export const FULL_SUITE_SCENARIOS: readonly ScenarioName[] = SCENARIOS.filter((s) => requiredResult(s, "static") === "success");
+
+/** 改动全是真实文档时只跑读文档测试的任务，及各自的 vitest project；表里别的任务照常跑，跳过的照常跳过。 */
+export const DOC_TESTS_ONLY_JOBS: Readonly<Partial<Record<string, string>>> = {
+  "test-unit": "unit",
+  "test-integration": "integration",
+  "test-e2e": "e2e",
+};
