@@ -62,6 +62,10 @@ it("gh 起不来时把原因带出来", async () => {
   expect(outcome).toHaveProperty("reason", expect.stringMatching(/^无法运行 gh 校验仓库可见性：.*ENOENT/u));
 });
 
+const PUSH_MAIN = { localRef: "refs/heads/main", localSha: SOME_SHA, remoteRef: "refs/heads/main", remoteSha: ZERO_SHA };
+const DELETE_OLD = { localRef: "(delete)", localSha: ZERO_SHA, remoteRef: "refs/heads/old", remoteSha: SOME_SHA };
+type PrePushUpdate = typeof PUSH_MAIN;
+
 interface PrePushRun {
   readonly failure: string | null;
   readonly ghCalls: readonly (readonly string[])[];
@@ -72,7 +76,7 @@ interface PrePushRun {
 async function runChecks(params: {
   readonly gh: { readonly exitCode?: number; readonly stdout?: string };
   readonly privateHit: boolean;
-  readonly deleteOnly?: boolean;
+  readonly updates?: readonly PrePushUpdate[];
 }): Promise<PrePushRun> {
   const realGitPath = join(tempDir, "git");
   await writeExecutableScript(
@@ -94,11 +98,7 @@ async function runChecks(params: {
   const notices: string[] = [];
   const failure = await runPrePushLeakAndQuoteChecks({
     files: [{ relPath: "notes.txt", locationPrefix: "notes", lines: [{ text: "sample", location: "notes 1" }] }],
-    updates: [
-      params.deleteOnly === true
-        ? { localRef: "(delete)", localSha: ZERO_SHA, remoteRef: "refs/heads/old", remoteSha: SOME_SHA }
-        : { localRef: "refs/heads/main", localSha: SOME_SHA, remoteRef: "refs/heads/main", remoteSha: ZERO_SHA },
-    ],
+    updates: params.updates ?? [PUSH_MAIN],
     remoteName: "origin",
     remoteUrl: REMOTE,
     realGitPath,
@@ -115,7 +115,7 @@ async function runChecks(params: {
 }
 
 it("只删分支时不问 gh，也不提没确认私有", async () => {
-  const run = await runChecks({ gh: { exitCode: 1 }, privateHit: true, deleteOnly: true });
+  const run = await runChecks({ gh: { exitCode: 1 }, privateHit: true, updates: [DELETE_OLD] });
   expect(run.failure).toContain("[本机私人词规则]");
   expect(run.failure).not.toContain("未确认目标是 GitHub 私有仓库");
   expect(run.ghCalls).toEqual([]);
@@ -135,8 +135,11 @@ it("没确认私有、内容干净时放行", async () => {
   expect(clean.ghCalls).toHaveLength(1);
 });
 
-it("确认私有时不查私人词，并提示跳过了哪一项", async () => {
-  const run = await runChecks({ gh: { stdout: PRIVATE_ANSWER }, privateHit: true });
+it.each([
+  { label: "只推分支", updates: [PUSH_MAIN] },
+  { label: "同一次里还删了分支", updates: [DELETE_OLD, PUSH_MAIN] },
+])("确认私有时不查私人词，并提示跳过了哪一项（$label）", async ({ updates }) => {
+  const run = await runChecks({ gh: { stdout: PRIVATE_ANSWER }, privateHit: true, updates });
   expect(run.failure).toBeNull();
   expect(run.notices.join("")).toContain("已跳过本机私人词检查；默认密钥规则和交办人原话照查");
 });
