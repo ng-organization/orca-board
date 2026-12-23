@@ -5,6 +5,7 @@ import { zhCnCliQuota } from "./cli_quota.ts";
 import { zhCnCliService } from "./cli_service.ts";
 import { zhCnCliSide } from "./cli_side.ts";
 import { zhCnCliStatusline } from "./cli_statusline.ts";
+import { zhCnCliWatchdog } from "./cli_watchdog.ts";
 import { zhCnCommon } from "./common.ts";
 import { zhCnConversation } from "./conversation.ts";
 import { zhCnErrors } from "./errors.ts";
@@ -20,6 +21,7 @@ export const zhCnMessages = {
   ...zhCnCliService,
   ...zhCnCliSide,
   ...zhCnCliStatusline,
+  ...zhCnCliWatchdog,
   ...zhCnCommon,
   ...zhCnConversation,
   ...zhCnErrors,

@@ -27,7 +27,7 @@ const ACCESS = {
 type AccessKey = keyof typeof ACCESS;
 type Row = readonly [keyPath: string, method: string, path: string, access: AccessKey, exposeToAiCli: boolean, exposeToOwnerCli?: boolean];
 
-// 全量接口元数据：原 45 个接口 + #988 新增 6 个 alerts 接口 + #1039 新增 board.listRecentErrors + #1056 新增 workGroups.merge + #1098 新增 workGroups.setQueue + #1030 新增 workGroups.waitAll + #1127 新增 workGroups.dispatch 与 workGroups.reportDispatch + #1085 新增 side.start（共 58 个操作、55 条路径）。
+// 全量接口元数据：原 45 个接口 + #988 新增 6 个 alerts 接口 + #1039 新增 board.listRecentErrors + #1056 新增 workGroups.merge + #1098 新增 workGroups.setQueue + #1030 新增 workGroups.waitAll + #1127 新增 workGroups.dispatch 与 workGroups.reportDispatch + #1085 新增 side.start + #1196 新增 3 个 watchdog 接口（共 61 个操作、58 条路径）。
 const EXPECTED: readonly Row[] = [
   ["agents.interrupt", "POST", "/agents/{agentId}/interrupt", "owner", false],
   ["agents.launch", "POST", "/agents/launch", "owner", false],
@@ -74,6 +74,9 @@ const EXPECTED: readonly Row[] = [
   ["terminals.resizeScreen", "POST", "/terminals/{terminalId}/screen/resize", "owner", false],
   ["terminals.sendScreenInput", "POST", "/terminals/{terminalId}/screen/input", "owner", false],
   ["terminals.watchScreen", "GET", "/terminals/{terminalId}/screen/stream", "owner", false],
+  ["watchdog.feedback", "POST", "/watchdog/feedback", "owner", false, true],
+  ["watchdog.stats", "GET", "/watchdog/stats", "owner", false, true],
+  ["watchdog.status", "GET", "/watchdog/status", "owner", false, true],
   ["workGroups.checkDevice", "POST", "/work-groups/devices/{machine}/check", "ownerRole", true],
   ["workGroups.disband", "POST", "/work-groups/{groupId}/disband", "ownerRole", true],
   ["workGroups.dispatch", "POST", "/work-groups/dispatch", "ownerRole", true],
@@ -91,6 +94,7 @@ const EXPECTED: readonly Row[] = [
 
 const CLI_VISIBLE_BEFORE: readonly string[] = [
   "agents.list", "alerts.rotateVapid", "questions.cancel", "questions.register", "questions.wait", "slots.acquire", "slots.list", "slots.release",
+  "watchdog.feedback", "watchdog.stats", "watchdog.status",
   "workGroups.checkDevice", "workGroups.disband", "workGroups.dispatch", "workGroups.get", "workGroups.list", "workGroups.merge", "workGroups.report",
   "workGroups.reportDispatch", "workGroups.setQueue", "workGroups.spawn", "workGroups.start", "workGroups.wait", "workGroups.waitAll",
 ];
@@ -169,14 +173,14 @@ it("标准1：包入口只导出唯一契约 contract（及 CONTRACT_VERSION、C
   expect(Object.keys(contractExports).filter((name) => /_CONTRACT_VERSION$/u.test(name)), "各自独立的 *CONTRACT_VERSION").toEqual([]);
 });
 
-it("标准1：validateContractMetadata(contract) 无违规，listContractProcedures(contract) 恰好是全部 58 个接口", () => {
+it("标准1：validateContractMetadata(contract) 无违规，listContractProcedures(contract) 恰好是全部 61 个接口", () => {
   expect(contractExports.validateContractMetadata(contractExports.contract)).toEqual([]);
   const keyPaths = contractExports.listContractProcedures(contractExports.contract).map((entry) => entry.keyPath);
-  expect(EXPECTED).toHaveLength(58);
+  expect(EXPECTED).toHaveLength(61);
   expect(sorted(keyPaths)).toEqual(sorted(EXPECTED.map((row) => row[0])));
 });
 
-it("标准1：contract 中 58 个接口的 method / path / access / cli 元数据与契约一致", () => {
+it("标准1：contract 中 61 个接口的 method / path / access / cli 元数据与契约一致", () => {
   const actual = Object.fromEntries(unifiedProcedures().map(({ keyPath, def }) => [
     keyPath, { method: def.route.method, path: def.route.path, access: def.meta.access, cli: def.meta.cli },
   ]));
@@ -248,11 +252,11 @@ function listSpecOperations(spec: z.infer<typeof OpenApiSpecSchema>): { key: str
     .map(([method, operation]) => ({ key: `${method.toUpperCase()} ${path}`, operation })));
 }
 
-it("标准3：docs/reference/openapi.json 按当前 contract 生成，精确覆盖全部 55 条路径、58 个操作", () => {
+it("标准3：docs/reference/openapi.json 按当前 contract 生成，精确覆盖全部 58 条路径、61 个操作", () => {
   const spec = readOpenApiSpec();
   expect(spec.info.version).toBe(contractExports.CONTRACT_VERSION);
   expect(sorted(Object.keys(spec.paths))).toEqual(sorted(new Set(EXPECTED.map((row) => row[2]))));
-  expect(sorted(new Set(EXPECTED.map((row) => row[2])))).toHaveLength(55);
+  expect(sorted(new Set(EXPECTED.map((row) => row[2])))).toHaveLength(58);
   expect(sorted(listSpecOperations(spec).map((entry) => entry.key))).toEqual(sorted(EXPECTED.map((row) => `${row[1]} ${row[2]}`)));
 });
 
@@ -267,10 +271,10 @@ it("标准3：openapi.json 每个操作的 x-orca-access 与改前一字不差�
   expect(actual).toEqual(expected);
 });
 
-it("标准4：contract 中命令行可见（exposeToAiCli 或 exposeToOwnerCli 为 true）的接口集合与当前 21 个严格一致", () => {
+it("标准4：contract 中命令行可见（exposeToAiCli 或 exposeToOwnerCli 为 true）的接口集合与当前 24 个严格一致", () => {
   const visible = unifiedProcedures()
     .filter(({ def }) => def.meta.cli.exposeToAiCli || def.meta.cli.exposeToOwnerCli === true)
     .map(({ keyPath }) => keyPath);
-  expect(CLI_VISIBLE_BEFORE).toHaveLength(21);
+  expect(CLI_VISIBLE_BEFORE).toHaveLength(24);
   expect(sorted(visible)).toEqual(sorted(CLI_VISIBLE_BEFORE));
 });

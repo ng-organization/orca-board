@@ -148,4 +148,20 @@ export const SQLITE_FOLDER_MIGRATIONS: SqliteMigration[] = [
       `);
     },
   },
+  {
+    version: 19,
+    name: "create_watchdog_feedback",
+    up(db: DatabaseSync): void {
+      db.exec(`
+        CREATE TABLE watchdog_feedback (
+          feedback_id TEXT PRIMARY KEY,
+          terminal_id TEXT NOT NULL,
+          verdict TEXT NOT NULL,
+          reason_kind TEXT,
+          note TEXT,
+          recorded_at TEXT NOT NULL
+        ) STRICT;
+      `);
+    },
+  },
 ];

@@ -81,6 +81,9 @@ export const CLI_DETAIL_I18N_KEYS = {
   COMMAND_QUESTIONS_WAIT_SUMMARY: "cli.help.command.questions.wait",
   COMMAND_QUESTIONS_CANCEL_SUMMARY: "cli.help.command.questions.cancel",
   COMMAND_ALERTS_ROTATE_VAPID_SUMMARY: "cli.help.command.alerts.rotate_vapid",
+  COMMAND_WATCHDOG_STATUS_SUMMARY: "cli_watchdog.help.command.status",
+  COMMAND_WATCHDOG_FEEDBACK_SUMMARY: "cli_watchdog.help.command.feedback",
+  COMMAND_WATCHDOG_STATS_SUMMARY: "cli_watchdog.help.command.stats",
   BACKEND_NOT_RUNNING: "cli.error.backend_not_running",
   CREDENTIAL_MISSING: "cli.error.credential_missing",
   CREDENTIAL_INVALID: "cli.error.credential_invalid",
@@ -172,6 +175,9 @@ export const PROCEDURE_SUMMARY_I18N_KEYS: Readonly<
   "questions.cancel": CLI_DETAIL_I18N_KEYS.COMMAND_QUESTIONS_CANCEL_SUMMARY,
   "alerts.rotateVapid": CLI_DETAIL_I18N_KEYS.COMMAND_ALERTS_ROTATE_VAPID_SUMMARY,
   ...WORK_GROUP_PROCEDURE_SUMMARY_I18N_KEYS,
+  "watchdog.status": CLI_DETAIL_I18N_KEYS.COMMAND_WATCHDOG_STATUS_SUMMARY,
+  "watchdog.feedback": CLI_DETAIL_I18N_KEYS.COMMAND_WATCHDOG_FEEDBACK_SUMMARY,
+  "watchdog.stats": CLI_DETAIL_I18N_KEYS.COMMAND_WATCHDOG_STATS_SUMMARY,
 };
 
 const PLACEHOLDER_PATTERN = /\{([A-Za-z][A-Za-z0-9_]*)\}/gu;
