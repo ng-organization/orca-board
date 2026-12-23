@@ -25,6 +25,9 @@ beforeEach(() => {
   oldRepo = createBare("old.git");
   localRepo = join(tempDir, "local");
   git(tempDir, ["init", "-q", "-b", "main", localRepo]);
+  // 提交、推送会在后台自动起一次维护，它的锁文件会让「一个字节没动」的前后快照对不上。
+  git(localRepo, ["config", "maintenance.auto", "false"]);
+  git(localRepo, ["config", "gc.auto", "0"]);
   git(localRepo, ["remote", "add", "origin", oldRepo]);
   commit("first");
   git(localRepo, ["push", "-q", "origin", "main"]);
