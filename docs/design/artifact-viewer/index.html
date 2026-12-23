@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>样图：查看页和工单详情的样子图</title>
+<title>工单里的样图 · 挑排法</title>
 <style id="tokens">
 /* 从 apps/board/src/shared/tokens.css 原样抄来，只把 @theme 换成 :root */
 :root {
@@ -353,12 +353,16 @@ button { font: inherit; color: inherit; cursor: pointer; } a { color: inherit; t
 
 /* 目录页 */
 .toc { max-width: var(--size-reading-col); margin: 0 auto; padding: 24px 16px calc(24px + var(--space-safe-bottom)); display: flex; flex-direction: column; gap: 8px; } .toc h1 { font-size: var(--text-project); } .toc p { color: var(--color-text-muted); line-height: var(--leading-body); margin-bottom: 8px; }
-.toc a { display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 10px 12px; border-radius: var(--radius-xl); background: var(--color-bg-subtle); font-size: var(--text-agent); } .toc a b { flex: none; width: 28px; color: var(--color-accent); }
+.toc a { display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 10px 12px; border-radius: var(--radius-xl); background: var(--color-bg-subtle); font-size: var(--text-agent); } .toc a b { flex: none; width: 28px; color: var(--color-accent); } .toc .rec { margin-left: 8px; font-style: normal; font-size: var(--text-caption); color: var(--color-accent); }
 </style>
 </head>
 <body>
 <script>
 const Q = new URLSearchParams(location.search), V = Q.get('v') || '', PC = matchMedia('(min-width: 1024px)').matches;
+const EN = Q.get('lang') === 'en'; document.documentElement.lang = EN ? 'en' : 'zh-CN';
+const TR = [["iPhone 和 iPad 的主屏幕应用与 Safari 存储隔开，无法在这里打开样图。", "On iPhone and iPad, Home Screen apps do not share storage with Safari, so mockups cannot be opened here."], ["每台新设备只需配对一次，之后打开看板无需再次登录。设备丢失可在「设备」页随时撤掉。", "Each new device only needs to pair once and stays signed in on future visits. Lost devices can be revoked anytime from Devices."], ["在已配对的看板进入「设备 → 添加设备」扫码或查看短码，或在装有看板的电脑上运行 orca pair。", "Open Devices → Add device on an already paired board to scan or view a short code, or run orca pair on the host computer."], ["点浏览器工具栏里的「分享」按钮，选「添加到主屏幕」并确认添加，再从主屏幕点开看板图标，输入 8 位短码完成配对。", "Tap the Share button in the Safari toolbar, tap Add to Home Screen and confirm. Then open the icon from your Home Screen and enter the 8-character short code to pair."], ["这份样图未过期，也未删除，但找不到文件。需要查看时，可让 AI 重新上传。", "This mockup has not expired or been deleted, but its file cannot be found. Ask an AI to upload it again if you need it."], ["样图到期后自动清除。需要查看时，可让 AI 重新上传。", "Mockups are cleared automatically when they expire. Ask an AI to upload it again if you need it."], ["内容无法恢复。需要查看时，可让 AI 重新上传。", "The content cannot be restored. Ask an AI to upload it again if you need it."], ["内容由 AI 编写，请勿填写密码或配对码", "Written by AI. Do not enter passwords or pairing codes"], ["已过期，12 月 21 日清除", "Expired, cleared Dec 21"], ["AI 上传的网页", "Web page from AI"], ["连不上后台，请稍后重试。", "Cannot connect to the backend. Please try again later."], ["在主屏幕的看板中查看样图", "View mockups in the Home Screen board"], ["打开主屏幕上的看板。", "Open the board from your Home Screen."], ["点「工单」，打开工单 #101。", "Tap Issues, then open issue #101."], ["在「样图」中选择要查看的样图。", "Under Mockups, choose the one to view."], ["主屏幕还没有看板", "No board on your Home Screen yet"], ["配对后自动打开这份样图", "This mockup opens after pairing"], ["如何获取 8 位短码", "How to get an 8-character short code"], ["8 位短码", "8-character short code"], ["配对这台设备", "Pair this device"], ["显示在设备列表里", "Shown in device list"], ["设备名", "Device name"], ["电脑上的 Chrome", "Chrome desktop"], ["安卓手机（Chrome）", "Android (Chrome)"], [">配对<", ">Pair<"], ["标注：正在读取", "Note: loading"], ["标注：读取失败", "Note: failed to load"], ["正在读取样图…", "Loading mockup…"], ["未找到文件", "File not found"], ["左右滑动切换，点图片查看原尺寸", "Swipe to switch, tap for full size"], ["点图片查看原尺寸，按 ← → 切换", "Click for full size, press ← → to switch"], ["再点图片可适应宽度", "Click again to fit width"], ["查看原尺寸", "View full size"], ["适应宽度", "Fit width"], ["上一张", "Previous"], ["下一张", "Next"], ["在 GitHub 打开", "Open on GitHub"], ["关联 PR", "Pull requests"], ["留言 · 1", "Comments · 1"], ["草稿", "Draft"], ["工作组 shop-101", "Work group shop-101"], [">工作组<", ">Work groups<"], ["本机命令", "Local CLI"], ["处理中", "Processing"], ["待查看", "To review"], ["重试", "Retry"], ["返回", "Back"], ["已过期", "Expired"], ["已删除", "Deleted"], ["2 张图片", "2 images"], ["4 张图片", "4 images"], ["6 张图片", "6 images"], ["1 张图片", "1 image"], ["对话", "Conversations"], ["设备", "Devices"], ["工单", "Issues"], ["额度", "Quota"], ["中/EN", "EN/ZH"], ["2 个 AI", "2 AIs"], ["1 个 AI", "1 AI"], ["刚刚", "just now"], ["3 分钟", "3m"], ["看板地址", "Board address"], ["结账页改版：付款前看清总价", "Checkout redesign: show the total before payment"], ["结账页两种排法，手机和电脑各一套", "Two checkout layouts for phone and computer"], ["购物车改版 · 样图", "Cart redesign · Mockup"], ["购物车改版样图", "Cart redesign mockup"], ["付款按钮颜色对比", "Payment button color comparison"], ["总价挪到最上面的截图", "Screenshot with the total on top"], ["旧版结账页截图", "Old checkout screenshots"], ["结账页改版", "Checkout redesign"], ["画样图", "Draw mockups"], ["样图已上传", "Mockup uploaded"], ["等待第 2 份样图", "Waiting for the second mockup"], ["要做什么", "What to do"], ["怎么算成功", "Success criteria"], ["付款前一眼看到总价和优惠", "Show the total and discounts before payment"], ["手机和电脑各一套排法", "One layout each for phone and computer"], ["交办人看图点头", "The owner approves the mockup"], ["先看排法，再定颜色。", "Settle the layout first, then the colors."], ["示例账号", "sample-user"], ["示例商品", "Sample item"], ["示例商店", "Sample shop"], ["示例网站", "Sample site"], ["两种排法，点按钮切换。数据是编的。", "Two layouts. Use the buttons to switch. Sample data."], ["样图，数据是编的", "Mockup with sample data"], ["排法一", "Layout 1"], ["排法二", "Layout 2"], ["结账页排法 ", "Checkout layout "], ["结账 · 排法 ", "Checkout · Layout "], ["，电脑", ", computer"], ["合计", "Total"], ["去付款", "Pay"], ["收货地址", "Address"], ["优惠券", "Coupons"], ["对接", "Liaison"], ["样图", "Mockups"], ["网页", "Web page"], ["：", ": "]].sort((a, b) => b[0].length - a[0].length);
+const MON = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+const tr = s => EN ? TR.reduce((t, [z, e]) => t.replaceAll(z, e), s.replace(/(\d+)年(\d+)月(\d+)日/g, (_, y, m, d) => `${MON[m - 1]} ${+d}, ${y}`)) : s;
 const svg = (d, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const LEFT = svg('<path d="M15 18l-6-6 6-6"/>'), RIGHT = svg('<path d="M9 18l6-6-6-6"/>'), OUT = svg('<path d="M7 17L17 7M8 7h9v9"/>');
 const DOT = { working: '<path d="M6 1.75A4.25 4.25 0 1 1 1.75 6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>', reply: '<circle cx="6" cy="6" r="4.25" fill="currentColor"/>', done: '<circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.5"/>' };
@@ -366,21 +370,21 @@ const dot = k => `<svg viewBox="0 0 12 12" style="color:var(--color-status-${k}-
 
 /* 全是假数据 */
 const ITEMS = [
-  { t: '购物车改版样子图', k: '网页', by: '工作组 shop-101', at: '2026年12月23日 09:12', to: '3' },
-  { t: '结账页两种排法，手机和电脑各一套', k: '4 张图', by: '工作组 shop-101', at: '2026年12月22日 14:30', to: '2a' },
-  { t: '付款按钮颜色对比', k: '2 张图', by: '对接', at: '2026年12月20日 18:05', gone: '已删除' },
-  { t: '总价挪到最上面的截图', k: '1 张图', by: '本机命令', at: '2026年12月18日 11:40', to: '2a' },
-  { t: '旧版结账页截图', k: '6 张图', by: '工作组 shop-101', at: '2026年11月21日 16:22', gone: '已过期' },
+  { t: '购物车改版样图', k: '网页', by: 'shop-101', at: '2026年12月23日 09:12', to: '3' },
+  { t: '结账页两种排法，手机和电脑各一套', k: '4 张图片', by: 'shop-101', at: '2026年12月22日 14:30', to: '2a' },
+  { t: '付款按钮颜色对比', k: '2 张图片', by: '对接', at: '2026年12月20日 18:05', gone: '已删除' },
+  { t: '总价挪到最上面的截图', k: '1 张图片', by: '本机命令', at: '2026年12月18日 11:40', to: '2a' },
+  { t: '旧版结账页截图', k: '6 张图片', by: 'shop-101', at: '2026年11月21日 16:22', gone: '已过期' },
 ];
 
 /* 假截图：手机竖图 1170×2532，电脑横图 2560×1600 */
 const bar = (x, y, w, h, c = 'g', r = 6) => `<rect class="${c}" x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"/>`;
 const txt = (x, y, s, z = 'var(--text-body)', a = '', c = '') => `<text class="${c}" x="${x}" y="${y}" style="font-size:${z}" ${a}>${s}</text>`;
-const phoneShot = n => `<svg class="shot" style="--nat:1170px" viewBox="0 0 390 844" role="img" aria-label="结账页排法 ${n}">${txt(20, 64, '结账 · 排法 ' + n, 'var(--text-project)', 'font-weight="700"')}${txt(20, 88, '样子图，数据是假的', 'var(--text-caption)')}
+const phoneShot = n => `<svg class="shot" style="--nat:1170px" viewBox="0 0 390 844" role="img" aria-label="结账页排法 ${n}">${txt(20, 64, '结账 · 排法 ' + n, 'var(--text-project)', 'font-weight="700"')}${txt(20, 88, '样图，数据是编的', 'var(--text-caption)')}
 ${(n === 'A' ? [120, 212, 304] : [250, 342, 434]).map((y, i) => bar(20, y, 72, 72, 'g', 8) + txt(106, y + 28, '示例商品 ' + (i + 1)) + bar(106, y + 44, 120, 12) + txt(370, y + 28, '¥ ' + (i + 1) * 10, 'var(--text-body)', 'text-anchor="end"')).join('')}
 ${n === 'A' ? bar(20, 410, 350, 1, 'g2', 0) + txt(20, 450, '合计') + txt(370, 450, '¥ 60', 'var(--text-project)', 'text-anchor="end" font-weight="700"') + bar(20, 480, 350, 52, 'k', 12) + txt(195, 512, '去付款', 'var(--text-body)', 'text-anchor="middle" font-weight="600"') : bar(20, 112, 350, 112, 'g', 12) + txt(36, 146, '合计') + txt(354, 146, '¥ 60', 'var(--text-project)', 'text-anchor="end" font-weight="700"') + bar(36, 164, 318, 46, 'k', 10) + txt(195, 193, '去付款', 'var(--text-body)', 'text-anchor="middle" font-weight="600"')}
 ${bar(20, 570, 350, 110, 'g', 12)}${txt(36, 604, '收货地址')}${bar(36, 622, 240, 12, 'g2')}${bar(36, 646, 160, 12, 'g2')}${bar(20, 700, 350, 110, 'g', 12)}${txt(36, 734, '优惠券')}${bar(36, 752, 200, 12, 'g2')}</svg>`;
-const pcShot = n => `<svg class="shot" style="--nat:2560px" viewBox="0 0 1280 800" role="img" aria-label="结账页排法 ${n}，电脑">${bar(0, 0, 1280, 72, 'g', 0)}${txt(48, 44, '示例商店', 'var(--text-project)', 'font-weight="700"')}${txt(48, 124, '结账 · 排法 ' + n, 'var(--text-project)', 'font-weight="700"')}${txt(48, 150, '样子图，数据是假的', 'var(--text-caption)')}
+const pcShot = n => `<svg class="shot" style="--nat:2560px" viewBox="0 0 1280 800" role="img" aria-label="结账页排法 ${n}，电脑">${bar(0, 0, 1280, 72, 'g', 0)}${txt(48, 44, '示例商店', 'var(--text-project)', 'font-weight="700"')}${txt(48, 124, '结账 · 排法 ' + n, 'var(--text-project)', 'font-weight="700"')}${txt(48, 150, '样图，数据是编的', 'var(--text-caption)')}
 ${[190, 310, 430, 550].map((y, i) => bar(n === 'A' ? 48 : 480, y, 96, 96, 'g', 8) + txt(n === 'A' ? 168 : 600, y + 36, '示例商品 ' + (i + 1)) + bar(n === 'A' ? 168 : 600, y + 54, 260, 12) + txt(n === 'A' ? 800 : 1232, y + 36, '¥ ' + (i + 1) * 10, 'var(--text-body)', 'text-anchor="end"')).join('')}
 ${(x => bar(x, 190, 376, 300, 'g', 12) + txt(x + 28, 236, '合计') + txt(x + 348, 236, '¥ 100', 'var(--text-project)', 'text-anchor="end" font-weight="700"') + bar(x + 28, 264, 220, 12, 'g2') + bar(x + 28, 290, 180, 12, 'g2') + bar(x + 28, 400, 320, 56, 'k', 12) + txt(x + 188, 434, '去付款', 'var(--text-body)', 'text-anchor="middle" font-weight="600"'))(n === 'A' ? 856 : 48)}</svg>`;
 const IMGS = [phoneShot('A'), phoneShot('B'), pcShot('A'), pcShot('B')];
@@ -391,7 +395,7 @@ const fakePage = () => { const d = Q.get('dark'); return `<!doctype html><meta n
 h1{margin:0;font-size:var(--text-project)}p{margin:0 0 16px;font-size:var(--text-caption)}.b{background:var(${d ? '--color-bg-raised' : '--color-text-primary'});border-radius:var(--radius-xl)}
 nav{display:flex;gap:8px;margin-bottom:16px}button{min-height:44px;padding:0 16px;border:1px solid var(--color-text-secondary);border-radius:var(--radius-xl);background:none;color:inherit;font:inherit}button.on,.pay{background:var(--color-accent-strong);color:var(--color-qr-fg);border-color:transparent}
 .r{display:flex;gap:12px;align-items:center;margin-bottom:12px}.r .b{width:64px;height:64px}.r span{flex:1}.sum{padding:16px;display:flex;justify-content:space-between;align-items:center}main{display:flex;flex-direction:column}main.two .sum{order:-1;margin-bottom:16px}@media(min-width:700px){main{display:grid;grid-template-columns:1fr 280px;gap:24px;align-items:start}main.two .sum{margin:0}}</style>
-<h1>购物车改版 · 样子图</h1><p>两种排法，点一下切换。数据是假的。</p><nav><button class="on">排法一</button><button>排法二</button></nav><main><div>${[1, 2, 3, 4].map(i => `<div class="r"><div class="b"></div><span>示例商品 ${i}</span>¥ ${i * 10}</div>`).join('')}</div><div class="b sum"><span>合计 ¥ 100</span><button class="pay">去付款</button></div></main>
+<h1>购物车改版 · 样图</h1><p>两种排法，点按钮切换。数据是编的。</p><nav><button class="on">排法一</button><button>排法二</button></nav><main><div>${[1, 2, 3, 4].map(i => `<div class="r"><div class="b"></div><span>示例商品 ${i}</span>¥ ${i * 10}</div>`).join('')}</div><div class="b sum"><span>合计 ¥ 100</span><button class="pay">去付款</button></div></main>
 <script>const b=[...document.querySelectorAll('nav button')];b.forEach((x,i)=>x.onclick=()=>{b.forEach(y=>y.className='');x.className='on';document.querySelector('main').className=i?'two':''})<\/script>`; };
 
 /* 各块 */
@@ -403,58 +407,61 @@ const issue = l => `<header class="head"><a class="btn back" href="?">${LEFT}返
 <section class="sec"><h3>样图 · ${ITEMS.length}</h3>${l}</section>
 <div class="md body"><h2>要做什么</h2><ul><li>付款前一眼看到总价和优惠</li><li>手机和电脑各一套排法</li></ul><h2>怎么算成功</h2><ul><li>交办人看图点头</li></ul></div>
 <section class="sec"><h3>关联 PR</h3><div class="pr">PR #103<span class="chip">草稿</span></div></section>
-<section class="sec"><h3>工作组</h3><div class="grp"><b>shop-101</b><div class="mem">结账页改版<span class="badge" style="color:var(--color-status-working-fg)">${dot('working')}处理中</span></div><div class="mem">画样子图<span class="badge" style="color:var(--color-status-reply-fg)">${dot('reply')}待查看</span></div></div></section>
+<section class="sec"><h3>工作组</h3><div class="grp"><b>shop-101</b><div class="mem">结账页改版<span class="badge" style="color:var(--color-status-working-fg)">${dot('working')}处理中</span></div><div class="mem">画样图<span class="badge" style="color:var(--color-status-reply-fg)">${dot('reply')}待查看</span></div></div></section>
 <section class="sec"><h3>留言 · 1</h3><div class="cm"><span>示例账号</span><time>2026年12月21日 10:03</time></div><div class="md">先看排法，再定颜色。</div></section></div>`;
 const vhead = i => `<header class="head vh"><a class="btn back" href="?v=1a">${LEFT}返回</a>${i ? `<div class="tt"><h2>${i.t}</h2><div class="meta"><span class="nw">${i.by}</span><span class="nw num">${i.at}</span></div></div>` : ''}</header>`;
-const images = () => vhead(ITEMS[1]) + `<div class="pages" tabindex="-1">${IMGS.map(s => `<div class="page"><button aria-label="看原尺寸">${s}</button></div>`).join('')}</div>
+const images = () => vhead(ITEMS[1]) + `<div class="pages" tabindex="-1">${IMGS.map(s => `<div class="page"><button aria-label="查看原尺寸">${s}</button></div>`).join('')}</div>
 <footer class="foot"><button class="btn pc-only" data-go="-1">${LEFT}上一张</button><b class="num" aria-live="polite"></b><button class="btn pc-only" data-go="1">下一张${RIGHT}</button><span class="hint"></span></footer>`;
-const web = () => vhead(ITEMS[0]) + `<p class="warn"><b>AI 放的网页</b><span>里面的内容由 AI 编写，不要在里面填密码或配对码</span></p><div class="frame"><iframe title="AI 放的网页：${ITEMS[0].t}" sandbox="allow-scripts"></iframe></div>`;
+const web = () => vhead(ITEMS[0]) + `<p class="warn"><b>AI 上传的网页</b><span>内容由 AI 编写，请勿填写密码或配对码</span></p><div class="frame"><iframe title="AI 上传的网页：${ITEMS[0].t}" sandbox="allow-scripts"></iframe></div>`;
 const gone = (i, h, p) => vhead(i) + `<div class="msg"><h3>${h}</h3><p>${p}</p></div>`;
 const brand = `<header class="brand"><span><i>${svg('<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 10l3.5 3L7 16M13 16h4"/>')}</i>orca-board</span><button>中/EN</button></header>`;
-const pair = () => `<div class="pair">${brand}<section class="ps"><div><h2>配对这台设备</h2><p>每台新设备只需配对一次，之后打开看板无需再次登录。设备丢失可在「设备」页随时撤掉。</p><p class="add">配对后打开这份样图</p></div>
+const pair = () => `<div class="pair">${brand}<section class="ps"><div><h2>配对这台设备</h2><p>每台新设备只需配对一次，之后打开看板无需再次登录。设备丢失可在「设备」页随时撤掉。</p><p class="add">配对后自动打开这份样图</p></div>
 <div class="form"><label><span>8 位短码</span><input class="mono" placeholder="XXXX-XXXX"></label><label><span>设备名<small>显示在设备列表里</small></span><input value="${PC ? '电脑上的 Chrome' : '安卓手机（Chrome）'}"></label><button>配对</button></div>
 <div class="tips"><b>如何获取 8 位短码</b><p>在已配对的看板进入「设备 → 添加设备」扫码或查看短码，或在装有看板的电脑上运行 orca pair。</p></div></section></div><div class="url">看板地址</div>`;
-const safari = () => `<div class="pair">${brand}<section class="ps"><div><h2>打开主屏幕上的看板看样图</h2><p>iPhone 和 iPad 的主屏幕应用与 Safari 存储隔开，这里打不开样图。</p></div>
-<ol class="steps">${['打开主屏幕上的看板。', '点「工单」，进工单 #101。', '样图在最上面，点开就能看。'].map((s, i) => `<li><i>${i + 1}</i><span>${s}</span></li>`).join('')}</ol>
-<div class="tips"><b>主屏幕上还没有看板</b><p>点浏览器工具栏里的「分享」按钮，选「添加到主屏幕」并确认添加，再从主屏幕点开看板图标，输入 8 位短码完成配对。</p></div></section></div><div class="url">看板地址</div>`;
-const both = () => `<div class="two"><div class="half"><div class="cap">样子图标注：正在读取</div>${vhead()}<div class="msg"><p role="status">正在读取样图…</p></div></div><div class="half"><div class="cap">样子图标注：读取失败</div>${vhead()}<div class="err" role="alert"><span>连不上后台，请稍后重试。</span><button class="btn big">重试</button></div></div></div>`;
+const safari = () => `<div class="pair">${brand}<section class="ps"><div><h2>在主屏幕的看板中查看样图</h2><p>iPhone 和 iPad 的主屏幕应用与 Safari 存储隔开，无法在这里打开样图。</p></div>
+<ol class="steps">${['打开主屏幕上的看板。', '点「工单」，打开工单 #101。', '在「样图」中选择要查看的样图。'].map((s, i) => `<li><i>${i + 1}</i><span>${s}</span></li>`).join('')}</ol>
+<div class="tips"><b>主屏幕还没有看板</b><p>点浏览器工具栏里的「分享」按钮，选「添加到主屏幕」并确认添加，再从主屏幕点开看板图标，输入 8 位短码完成配对。</p></div></section></div><div class="url">看板地址</div>`;
+const both = () => `<div class="two"><div class="half"><div class="cap">标注：正在读取</div>${vhead()}<div class="msg"><p role="status">正在读取样图…</p></div></div><div class="half"><div class="cap">标注：读取失败</div>${vhead()}<div class="err" role="alert"><span>连不上后台，请稍后重试。</span><button class="btn big">重试</button></div></div></div>`;
 const side = `<aside class="side"><div class="side-h">对话</div><div class="side-l"><div class="proj"><div class="proj-h"><i class="chev"></i>示例商店<small>2 个 AI</small></div>
-<div class="ag">${dot('working')}<div><b>结账页改版<time>刚刚</time></b><p>等工人交第 2 份</p></div></div><div class="ag">${dot('reply')}<div><b>画样子图<time>3 分钟</time></b><p>样图放好了</p></div></div></div>
+<div class="ag">${dot('working')}<div><b>结账页改版<time>刚刚</time></b><p>等待第 2 份样图</p></div></div><div class="ag">${dot('reply')}<div><b>画样图<time>3 分钟</time></b><p>样图已上传</p></div></div></div>
 <div class="proj shut"><div class="proj-h"><i class="chev"></i>示例网站<small>1 个 AI</small></div></div></div><nav class="side-n"><span>设备</span><span class="on">工单</span><span>CI</span><span>额度</span><span>中/EN</span></nav></aside>`;
 
 const SCREENS = {
-  '1a': ['工单详情里的「样图」，排法 A：一条一行（推荐）', () => issue(listA())],
-  '1b': ['工单详情里的「样图」，排法 B：带小图的卡片', () => issue(listB())],
-  '2a': ['看图：按宽度铺满', images], '2b': ['看图：原尺寸', images],
-  '3': ['看网页', web],
-  '4': ['已过期', () => gone(ITEMS[4], '已过期，12 月 21 日清掉', '样图到期自动清掉。需要再看，可以让 AI 重新放一份。')],
-  '5': ['已删除', () => gone(ITEMS[2], '已删除', '内容不能恢复。需要再看，可以让 AI 重新放一份。')],
-  '6': ['文件不在了', () => gone(ITEMS[3], '文件不在了', '这份样图没到期，也没删除，但文件找不到了。需要再看，可以让 AI 重新放一份。')],
-  '7': ['没配对时打开样图地址', pair], '8': ['iPhone 上在 Safari 打开', safari], '9': ['正在读取、读取失败', both],
+  '1a': ['一份一行，只有文字<i class="rec">推荐</i>', () => issue(listA())],
+  '1b': ['两列卡片，带小图', () => issue(listB())],
+  '2a': ['看图片：适应宽度', images], '2b': ['看图片：原尺寸', images],
+  '3': ['看 AI 上传的网页', web],
+  '4': ['已过期', () => gone(ITEMS[4], '已过期，12 月 21 日清除', '样图到期后自动清除。需要查看时，可让 AI 重新上传。')],
+  '5': ['已删除', () => gone(ITEMS[2], '已删除', '内容无法恢复。需要查看时，可让 AI 重新上传。')],
+  '6': ['未找到文件', () => gone(ITEMS[3], '未找到文件', '这份样图未过期，也未删除，但找不到文件。需要查看时，可让 AI 重新上传。')],
+  '7': ['没配对的设备打开样图地址', pair], '8': ['在 iPhone 的 Safari 里打开', safari], '9': ['正在读取、读取失败', both],
 };
 const chrome = `<div class="sysbar"><span>9:41</span><svg viewBox="0 0 24 13" aria-hidden="true"><rect x=".5" y=".5" width="20" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="2.5" y="2.5" width="16" height="8" rx="1.5" fill="currentColor"/><path d="M22.5 4.5v4" stroke="currentColor"/></svg></div><i class="home"></i>`;
 const cur = SCREENS[V];
-if (!cur) document.body.innerHTML = `<main class="toc"><h1>样图：查看页和工单详情的样子图</h1><p>点一屏看一屏，手机宽和电脑宽各有一套。数据全是假的。</p>${Object.entries(SCREENS).sort(([a], [b]) => a.localeCompare(b)).map(([k, s]) => `<a href="?v=${k}"><b>${k}</b><span>${s[0]}</span></a>`).join('')}</main>`;
-else document.body.innerHTML = chrome + `<div class="shell">${V === '7' || V === '8' ? cur[1]() : `<div class="work">${side}<div class="stage">${cur[1]()}</div></div>`}</div>`;
+if (!cur) document.body.innerHTML = `<main class="toc"><h1>工单里的样图怎么列？请你挑甲或乙</h1><p>回「甲」或「乙」就行，推荐甲：手机上更省地方，打开也快。其余几屏是点开以后的画面，不用挑。内容都是编的。</p>${Object.entries(SCREENS).sort(([a], [b]) => a.localeCompare(b)).map(([k, s]) => `<a href="?v=${k}"><b>${{'1a':'甲','1b':'乙'}[k] || k}</b><span>${s[0]}</span></a>`).join('')}<a href="?v=1a&lang=en"><b>EN</b><span>看英文界面</span></a></main>`;
+else document.body.innerHTML = tr(chrome + `<div class="shell">${V === '7' || V === '8' ? cur[1]() : `<div class="work">${side}<div class="stage">${cur[1]()}</div></div>`}</div>`);
+/* 英文下，页内链接带着 lang；点「中/EN」切换 */
+if (EN) document.querySelectorAll('a[href^="?v"]').forEach(x => { x.search = x.search + '&lang=en'; });
+document.querySelectorAll('button, span').forEach(x => { if (/^(中\/EN|EN\/ZH)$/.test(x.textContent)) x.onclick = () => { Q.set('lang', EN ? 'zh' : 'en'); location.search = Q; }; });
 
-const f = document.querySelector('iframe'); if (f) f.srcdoc = fakePage();
+const f = document.querySelector('iframe'); if (f) f.srcdoc = tr(fakePage());
 const box = document.querySelector('.pages');
 if (box) {
   const stage = document.querySelector('.stage'), pages = [...box.children], N = pages.length; let n = Number(Q.get('n')) || (PC ? 3 : 2);
   /* 小图不放大到超过原尺寸 */
   pages.forEach(p => { p.firstChild.style.maxWidth = p.querySelector('svg').style.getPropertyValue('--nat'); });
-  const paint = () => { const full = stage.classList.contains('full'); document.querySelector('.foot b').textContent = `第 ${n} 张 / 共 ${N} 张`;
+  const paint = () => { const full = stage.classList.contains('full'); document.querySelector('.foot b').textContent = EN ? `Image ${n} of ${N}` : `第 ${n} 张 / 共 ${N} 张`;
     document.querySelectorAll('[data-go]').forEach(b => { b.disabled = n + Number(b.dataset.go) < 1 || n + Number(b.dataset.go) > N; });
-    document.querySelector('.hint').textContent = full ? '再点一下按宽度铺满' : PC ? '点图看原尺寸，按 ← → 翻页' : '左右滑动翻页，点图看原尺寸'; };
+    document.querySelector('.hint').textContent = tr(full ? '再点图片可适应宽度' : PC ? '点图片查看原尺寸，按 ← → 切换' : '左右滑动切换，点图片查看原尺寸').replace('Click again', PC ? 'Click again' : 'Tap again'); };
   const go = k => { n = Math.min(N, Math.max(1, k)); box.scrollLeft = (n - 1) * box.clientWidth; paint(); };
-  const zoom = on => { stage.classList.toggle('full', on); pages.forEach(p => { p.firstChild.style.maxWidth = on ? 'none' : p.querySelector('svg').style.getPropertyValue('--nat'); p.firstChild.setAttribute('aria-label', on ? '按宽度铺满' : '看原尺寸'); p.scrollTo(0, 0); }); go(n); };
+  const zoom = on => { stage.classList.toggle('full', on); pages.forEach(p => { p.firstChild.style.maxWidth = on ? 'none' : p.querySelector('svg').style.getPropertyValue('--nat'); p.firstChild.setAttribute('aria-label', tr(on ? '适应宽度' : '查看原尺寸')); p.scrollTo(0, 0); }); go(n); };
   box.addEventListener('scroll', () => { if (stage.classList.contains('full')) return; const k = Math.round(box.scrollLeft / box.clientWidth) + 1; if (k !== n) { n = k; paint(); } });
   pages.forEach(p => { p.firstChild.onclick = () => zoom(!stage.classList.contains('full')); });
   document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go(n + Number(b.dataset.go)); });
   addEventListener('keydown', e => { if (e.key === 'ArrowLeft') { e.preventDefault(); go(n - 1); } if (e.key === 'ArrowRight') { e.preventDefault(); go(n + 1); } });
   zoom(V === '2b');
 }
-if (/^[2-6]/.test(V)) addEventListener('keydown', e => { if (e.key === 'Escape') location.search = '?v=1a'; });
+if (/^[2-6]/.test(V)) addEventListener('keydown', e => { if (e.key === 'Escape') location.search = '?v=1a' + (EN ? '&lang=en' : ''); });
 </script>
 </body>
 </html>
