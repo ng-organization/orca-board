@@ -25,7 +25,8 @@ const CLIENT_PATIENCE_MS = 3_000;
 const done = (): void => undefined;
 
 function kindOf(argv: readonly string[]): CommandKind {
-  if (argv[0] === "git") return "project";
+  // 主干起远端 git 写成 `env LC_ALL=C git …`（#1268）。
+  if (argv[0] === "git" || (argv[0] === "env" && argv.includes("git"))) return "project";
   return argv[0] === LOCATE_ARGV[0] ? "locate" : "read";
 }
 
@@ -110,7 +111,7 @@ export class SlowCore extends LagCore {
 
   private answerGit({ argv, cwd = "" }: RemoteExecParams): HerdrExecResult {
     const origin = this.origins.get(cwd);
-    if (origin === undefined) return fakeHcExecResult({ code: 128, stderr: "fatal: not a git repository" });
+    if (origin === undefined) return fakeHcExecResult({ code: 128, stderr: "fatal: not a git repository (or any of the parent directories): .git" });
     return fakeHcExecResult({ stdout: argv.includes("get-url") ? `${origin}\n` : `${cwd}/.git\n` });
   }
 }
