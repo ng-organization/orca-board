@@ -166,7 +166,7 @@ async function verifyAndPressAskBatch(params: {
       terminalId: params.terminalId,
       isStillSamePrompt: (after) => screenCard === undefined
         ? isSameAskItemStillOnScreen(after, item)
-        : isScreenCardStillShown(after, item, screenCard),
+        : isScreenCardStillShown(after, item),
       sleep: params.sleep,
     });
     if (postErr !== null) return postErr;
@@ -174,7 +174,11 @@ async function verifyAndPressAskBatch(params: {
   return null;
 }
 
-/** The AI stopped to ask again after this card was read: the same words on the screen are another card. */
+/**
+ * False once the board knows the AI stopped to ask again after this card was read: the same words on the screen are then
+ * another card. The waiting time comes from the board's memory, not from a fresh look at the terminal, so an identical
+ * new card the board has not been told about yet is not caught here.
+ */
 function isStillWaitingOnSameCard(summary: AgentSummary, question: PendingQuestion): boolean {
   return summary.status === "waiting" && summary.waitingKind === "answer" && summary.statusSince === question.askedAt;
 }
