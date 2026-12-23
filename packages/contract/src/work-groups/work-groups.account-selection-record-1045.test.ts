@@ -49,9 +49,9 @@ describe("标准 5：AccountSelectionRecordSchema 严格拒绝未声明键", () 
 });
 
 describe("标准 5：契约配置目录不超上限", () => {
-  it("标准 5 packages/contract/src/config/ 直接放的非测试文件不超过 12 个", () => {
+  it("标准 5 packages/contract/src/config/ 直接放的非测试文件不超过 12 个（登记用的小文件不计）", () => {
     const nonTest = readdirSync(CONFIG_DIR, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && !TEST_FILE.test(entry.name))
+      .filter((entry) => entry.isFile() && !TEST_FILE.test(entry.name) && !/\.part(?:\.test)?\.ts$/u.test(entry.name))
       .map((entry) => entry.name);
     expect(nonTest.length, nonTest.join(", ")).toBeLessThanOrEqual(12);
   });

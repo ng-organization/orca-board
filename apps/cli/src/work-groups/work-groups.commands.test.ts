@@ -2,7 +2,7 @@
 // 加了新命令要在 COMMANDS 里补一行，漏了第一条用例会红。merge 的退出码、report 的贴标签各有单独的测试文件。
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { contract, listContractProcedures, parseJson } from "@orca-board/contract";
+import { baseContract, contract, listContractProcedures, parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { DEFAULT_CLI_ALIASES, generateCliCommands, routeCliArgv } from "../index.ts";
@@ -173,7 +173,7 @@ async function terminalWithFakeHc(): Promise<{ readonly env: Readonly<Record<str
 }
 
 it("表里正好是契约里全部工作组和席位接口、全部写法，且都开放给 AI 命令行", () => {
-  const entries = listContractProcedures(contract).filter((entry) => /^(?:workGroups|slots)\./u.test(entry.keyPath));
+  const entries = listContractProcedures(baseContract).filter((entry) => /^(?:workGroups|slots)\./u.test(entry.keyPath));
   expect.soft(entries.map((entry) => entry.keyPath).sort()).toEqual(COMMANDS.map((row) => row.keyPath).sort());
   for (const entry of entries) {
     expect.soft(CliMetaSchema.parse(entry.procedure["~orpc"].meta).cli.exposeToAiCli, entry.keyPath).toBe(true);
