@@ -125,3 +125,30 @@ it("说明文字：看不见或冒充空格的字符写成转义，普通空格�
   }
   expect(revealText("a\r\n\tb")).toBe("a\\r\\n\\tb");
 });
+
+it("连着换三张：没聚焦的第二张 6 秒后也被取消，第三张不抢焦点；再过 5 秒来的照常自动聚焦", async () => {
+  const [second, third, fourth] = ["req-2", "req-3", "req-4"].map((id) => ({ ...request(id), expiresAt: serverTimeAfter(90_000) }));
+  if (second === undefined || third === undefined || fourth === undefined) throw new Error("missing sample requests");
+  const mounted = mountAskpass({ requests: [A] });
+  expect(document.activeElement).toBe(passwordInput());
+  mounted.update({ requests: [second] });
+  await advance(6_000);
+  expect(document.activeElement).not.toBe(passwordInput());
+  mounted.update({ requests: [third] });
+  await advance(0);
+  expect(document.activeElement).not.toBe(passwordInput());
+  mounted.update({ requests: [] });
+  await advance(5_000);
+  mounted.update({ requests: [fourth] });
+  await advance(0);
+  expect(document.activeElement).toBe(passwordInput());
+});
+
+it("一个字母叠很多组合符号：原样留 2 个，多的写成转义；画出来是空白的 U+1D159 也转义", () => {
+  const stacked = `a${"\u0301".repeat(40)}b`;
+  const shown = `a\u0301\u0301${"\\u{301}".repeat(38)}b`;
+  expect(quoteArgument(stacked)).toBe(`'${shown}'`);
+  expect(revealText(stacked)).toBe(shown);
+  expect(revealText("a\u034f\u0338")).toBe("a\\u{34f}\\u{338}");
+  expect(quoteArgument("a\u{1d159}b")).toBe("'a\\u{1d159}b'");
+});

@@ -6,7 +6,7 @@ export type AskpassProgram = "sudo" | "ssh-add" | "ssh-keygen";
 
 // Everything that is invisible, reorders text or only looks like a plain space:
 // controls, format/bidi characters, unassigned code points, line separators, blank fillers and non-ASCII spaces.
-const DECEPTIVE_CHARS = /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const DECEPTIVE_CHARS = /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}]/gu;
 
 function escapeDeceptiveChar(char: string): string {
   switch (char) {
@@ -20,6 +20,9 @@ function escapeDeceptiveChar(char: string): string {
 
 // Combining marks with no letter or digit to sit on would be drawn over the quote, slash or space before them.
 const STRAY_MARKS = /(?:^|[^\p{L}\p{N}\p{M}])\p{M}+/gu;
+// Dozens of marks stacked on one letter draw a bar over the lines around it; real writing rarely needs more than two.
+const MAX_STACKED_MARKS = 2;
+const STACKED_MARKS = /\p{M}{3,}/gu;
 
 // Characters that look like a quote or a backslash (Unicode confusables of ', " and \).
 const QUOTE_OR_BACKSLASH_LOOKALIKES =
@@ -31,8 +34,12 @@ function escapeCodePoint(char: string): string {
 
 function revealHiddenChars(text: string): string {
   return text
+    .replace(DECEPTIVE_CHARS, escapeDeceptiveChar)
     .replace(STRAY_MARKS, (run) => run.replace(/\p{M}/gu, escapeCodePoint))
-    .replace(DECEPTIVE_CHARS, escapeDeceptiveChar);
+    .replace(STACKED_MARKS, (run) => {
+      const marks = Array.from(run);
+      return [...marks.slice(0, MAX_STACKED_MARKS), ...marks.slice(MAX_STACKED_MARKS).map(escapeCodePoint)].join("");
+    });
 }
 
 /** For prose from the requester: hidden characters become visible escapes, and a typed "\n" stays distinct from a real one. */
@@ -145,7 +152,7 @@ interface SubmissionTrace {
 /**
  * Focuses the password box on wide screens unless someone is typing elsewhere, and wipes everything when the card goes away.
  * If the previous card vanished without the user deciding it (expired, cancelled), the next one leaves focus alone for a few
- * seconds: keystrokes meant for the old card, plus Enter, would otherwise approve a command nobody has read.
+ * seconds, and so does the one after it if that card vanishes too: keystrokes meant for the old card, plus Enter, would otherwise approve a command nobody has read.
  */
 function usePasswordBoxLifecycle(
   inputRef: RefObject<HTMLInputElement | null>,
@@ -166,7 +173,7 @@ function usePasswordBoxLifecycle(
     return () => {
       input.removeEventListener("focus", noteFocus);
       if (trace.decidedByUser) interruptedAtRef.current = null;
-      else if (hadFocus || document.activeElement === input) interruptedAtRef.current = performance.now();
+      else if (hadFocus || justInterrupted || document.activeElement === input) interruptedAtRef.current = performance.now();
       input.value = "";
       trace.password?.fill(0);
     };
