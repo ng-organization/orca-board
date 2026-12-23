@@ -53,6 +53,8 @@ const KNOWN: readonly KnownTests[] = [
       "apps/server/src/quota-guide-docs.test.ts",
       "apps/board/src/conversation/header/ConversationHeaderBar.role-prefix.test.tsx",
       "tools/docs/decisions/decisions-format.acceptance.test.ts",
+      // 直接读：docs/push-guard.md。
+      "tools/guard/private-repo/private-repo.test.ts",
       // 经夹具读：board-alerts-copy-test-fixture.ts 现读 GLOSSARY.md，测试在同目录和在别的目录各一个。
       "apps/board/src/testing/board-alerts/BoardApp.page-alert-summary.test.tsx",
       "apps/board/src/pairing/devices/DevicesView.push-status.test.tsx",
@@ -74,9 +76,8 @@ const KNOWN: readonly KnownTests[] = [
     project: "e2e",
     suffix: /\.e2e\.test\.tsx?$/u,
     reads: [
-      // 直接读：docs/decisions.md（文件一加载就读）、docs/push-guard.md、按目录找出来的 ADR 0017。
+      // 直接读：docs/decisions.md（文件一加载就读）、按目录找出来的 ADR 0017。
       "tools/docs/decisions/check-decisions.acceptance.e2e.test.ts",
-      "tools/guard/private-repo/private-repo.e2e.test.ts",
       "apps/server/src/board-observed-question-keys.adr.e2e.test.ts",
       // 经夹具读：board-rename-test-fixture.ts 的 adr0024Names 读 ADR 0024。
       "apps/server/src/testing/board-rename.e2e.test.ts",
