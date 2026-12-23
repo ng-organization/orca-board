@@ -46,7 +46,8 @@ const REPOS = {
 } as const;
 
 const repoDir = (name: string): string => join(guard.tempDir, name);
-const issueWithQ = (target: string): readonly string[] => ["issue", "create", "-R", ghSlug(target), "--title", "发版记录", "--body", `按要求：${Q}。`];
+const createWithQ = (command: "issue" | "pr", target: string): readonly string[] =>
+  [command, "create", "-R", ghSlug(target), "--title", "发版记录", "--body", `按要求：${Q}。`];
 
 beforeAll(async () => {
   guard = await openPublicMainGuard();
@@ -63,8 +64,10 @@ it("夹具自检：对话里挑出 Q、N 两句、判得对", () => {
 it("只有 origin 时不带 -R：origin/main 上有的句子换列表符、反引号、标点都放行，正文和文件一样", async () => {
   const cwd = repoDir("solo");
   for (const { label, text } of Q_VARIANTS) {
-    const res = await guard.check(["issue", "create", "--title", "发版记录", "--body", text], { cwd });
-    expect(res.outcome, `${label}：${res.output}`).toEqual(ALLOWED);
+    for (const command of ["issue", "pr"]) {
+      const res = await guard.check([command, "create", "--title", "发版记录", "--body", text], { cwd });
+      expect(res.outcome, `${command} ${label}：${res.output}`).toEqual(ALLOWED);
+    }
   }
   const file = await guard.writeText("issue-body.md", [CLEAN_LINES[0], ...Q_VARIANTS.map((v) => v.text), CLEAN_LINES[1]].join("\n"));
   const res = await guard.check(["issue", "edit", "5", "--body-file", file], { cwd });
@@ -72,13 +75,13 @@ it("只有 origin 时不带 -R：origin/main 上有的句子换列表符、反�
 });
 
 it.each([
-  { label: "https 写法的远端，main 有这句", target: GH_REPOS.httpsQ, outcome: ALLOWED },
-  { label: "git@ 写法的远端，main 有这句", target: GH_REPOS.scpQ, outcome: ALLOWED },
-  { label: "ssh:// 写法的远端，main 有这句", target: GH_REPOS.sshUrlQ, outcome: ALLOWED },
-  { label: "有远端，但它的 main 没有这句", target: GH_REPOS.otherClean, outcome: denied("原话") },
-  { label: "没有远端指向它", target: GH_REPOS.unknown, outcome: denied("原话") },
-])("几个远端里照 -R 挑：$label", async ({ target, outcome }) => {
-  const res = await guard.check(issueWithQ(target), { cwd: repoDir("multi") });
+  { label: "https 写法的远端，main 有这句", command: "issue", target: GH_REPOS.httpsQ, outcome: ALLOWED },
+  { label: "git@ 写法的远端，main 有这句", command: "pr", target: GH_REPOS.scpQ, outcome: ALLOWED },
+  { label: "ssh:// 写法的远端，main 有这句", command: "issue", target: GH_REPOS.sshUrlQ, outcome: ALLOWED },
+  { label: "有远端，但它的 main 没有这句", command: "issue", target: GH_REPOS.otherClean, outcome: denied("原话") },
+  { label: "没有远端指向它", command: "issue", target: GH_REPOS.unknown, outcome: denied("原话") },
+] as const)("几个远端里照 -R 挑：$command create，$label", async ({ command, target, outcome }) => {
+  const res = await guard.check(createWithQ(command, target), { cwd: repoDir("multi") });
   expect(res.outcome, res.output).toEqual(outcome);
 });
 
@@ -87,7 +90,7 @@ it.each([
   { label: "只在远端的非 main 分支上", repo: "branch-only" },
   { label: "当前目录不是 git 仓库", repo: "not-a-repo" },
 ])("$label：照拦；同一条命令在 origin/main 有这句的仓库里放行", async ({ repo }) => {
-  const args = issueWithQ(GH_REPOS.httpsQ);
+  const args = createWithQ("issue", GH_REPOS.httpsQ);
   const here = await guard.check(args, { cwd: repoDir(repo) });
   expect(here.outcome, here.output).toEqual(denied("原话"));
   const control = await guard.check(args, { cwd: repoDir("solo") });
@@ -95,11 +98,12 @@ it.each([
 });
 
 it.each([
-  { label: "没进任何仓库的原话（中间夹着公开的短词组）", line: N },
-  { label: "一行里前半公开、后半没公开", line: Q_THEN_N },
-])("$label：照拦，点出是第 2 行", async ({ line }) => {
+  { label: "没进任何仓库的原话（中间夹着公开的短词组），工单评论", line: N, args: ["issue", "comment", "7"] },
+  { label: "没进任何仓库的原话（中间夹着公开的短词组），PR 正文", line: N, args: ["pr", "create", "--title", "值班约定"] },
+  { label: "一行里前半公开、后半没公开，工单正文", line: Q_THEN_N, args: ["issue", "create", "--title", "发版记录"] },
+])("$label：照拦，点出是第 2 行", async ({ line, args }) => {
   const file = await guard.writeText("body.md", [CLEAN_LINES[0], line, CLEAN_LINES[1]].join("\n"));
-  const res = await guard.check(["issue", "comment", "7", "--body-file", file], { cwd: repoDir("solo") });
+  const res = await guard.check([...args, "--body-file", file], { cwd: repoDir("solo") });
   expect(res.outcome, res.output).toEqual(denied("原话"));
   expect(res.output.match(/第\s*\d+(?:\s*[-–~至到]\s*\d+)?\s*行/gu)).toEqual(["第 2 行"]);
 });
@@ -110,7 +114,7 @@ it("新仓库、新缓存目录里扣掉公开段以后，写下的文件里没�
   const freshCache = join(guard.tempDir, "fresh-xdg-cache");
   mkdirSync(freshCache);
   const before = snapshotFiles(guard.tempDir);
-  const res = await guard.check(issueWithQ(GH_REPOS.httpsQ), { cwd, env: { XDG_CACHE_HOME: freshCache } });
+  const res = await guard.check(createWithQ("issue", GH_REPOS.httpsQ), { cwd, env: { XDG_CACHE_HOME: freshCache } });
   expect(res.outcome, res.output).toEqual(ALLOWED);
   const written = writtenFilesSince(guard.tempDir, before);
   expect(written.map((f) => f.rel).filter((rel) => rel.endsWith("public-main.sqlite"))).toHaveLength(1);
