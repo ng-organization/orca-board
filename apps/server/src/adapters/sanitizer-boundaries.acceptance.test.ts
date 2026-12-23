@@ -4,7 +4,7 @@ import { z } from "zod";
 import { sanitizeAiOutput } from "./ai-output-sanitizer.ts";
 import { sanitizeLogFields, sanitizeLogString, type SanitizerContext } from "./log-sanitizer.ts";
 
-/** 「不能漏」的六条：贴着别的字、换了写法的敏感片段照样洗掉，旁边的字留着。 */
+/** 「不能漏」的几条：贴着别的字、换了写法的敏感片段照样洗掉，旁边的字留着。 */
 
 const RED = "\u001b[31m";
 const RESET = "\u001b[0m";
@@ -162,6 +162,44 @@ it.each(SIDES)("补定 3、9：$side 里嵌着的 JSON 洗完仍解析得开，�
   expect(log).toMatch(/^开头\n[\s\S]*\n结尾$/u);
 });
 
+/** 颜色码写成转义文字：日志和 JSON 里常见，跟真的颜色码不同，这几个字本身要留着。 */
+const ESCAPED_COLORS = [
+  String.raw`\u001b[31m`,
+  String.raw`\u001B[1;31m`,
+  String.raw`\x1b[31m`,
+  String.raw`\x1b[38;5;196m`,
+  String.raw`\033[31m`,
+] as const;
+
+const AFTER_ESCAPED_COLOR: readonly Leak[] = ESCAPED_COLORS.flatMap((color) =>
+  [...GLUED, { what: "邮箱", head: "", secret: "dev@corp.com", gone: ["dev", "corp"] }].map(({ what, head, secret, gone }) => ({
+    kind: `${what}，前面是 ${color}`, before: `OK${color}${head}`, secret, after: String.raw`\u001b[0m 失效`, gone,
+  })),
+);
+
+it.each(onEachSide(AFTER_ESCAPED_COLOR))("补定 11：$side 里紧跟在转义颜色码后面的照样洗：$kind", (entry) => {
+  expect(findProblems(entry)).toEqual([]);
+});
+
+it.each(SIDES)("补定 11：$side 里嵌着的 JSON 带转义颜色码，洗完仍解析得开，颜色码还在", ({ pass }) => {
+  const secrets = ["dev@corp.com", "orca_super_secret_token_999999", "remote-laptop"];
+  const lines = ["开头", ...secrets.map((secret) => `${RED}${secret}${RESET}`), "结尾"];
+  const { log } = parseJson(pass(JSON.stringify({ log: lines.join("\n") }), CONTEXT), z.object({ log: z.string() }));
+  expect(log).not.toMatch(/dev@|orca_|remote-laptop/u);
+  const washed = log.split("\n");
+  expect(washed).toHaveLength(lines.length);
+  expect([washed[0], washed.at(-1)]).toEqual(["开头", "结尾"]);
+  expect(washed.slice(1, -1).filter((line) => line.startsWith(RED) && line.endsWith(RESET))).toHaveLength(secrets.length);
+});
+
+it.each(onEachSide(ESCAPED_COLORS.map((color) => ({ color }))))(
+  "补定 11：$side 里转义颜色码 $color 后面不是敏感内容的，一字不差",
+  ({ pass, color }) => {
+    const text = `${color}失败 2 个 ${color}git@github.com:acme/widget.git ${color}react@18.x ${color}done`;
+    expect(pass(text, CONTEXT)).toBe(text);
+  },
+);
+
 const FIELD_SIDES = [
   { side: "日志", passFields: (fields: Readonly<Record<string, unknown>>): unknown => sanitizeLogFields(fields, CONTEXT) },
   { side: "出口", passFields: (fields: Readonly<Record<string, unknown>>): unknown => sanitizeAiOutput(fields, CONTEXT) },
@@ -173,10 +211,12 @@ const FIELD_NAMES = [
   { kind: "令牌紧贴颜色码", name: `OK${RED}orca_super_secret_token_999999`, gone: ["orca_", "secret_token"] },
   { kind: "令牌紧贴转义换行", name: String.raw`OK\norca_super_secret_token_999999`, gone: ["orca_", "secret_token"] },
   { kind: "网址编码的邮箱", name: "bob%40corp.com", gone: ["bob", "corp"] },
+  { kind: "令牌紧贴转义颜色码", name: String.raw`OK\u001b[31morca_super_secret_token_999999`, gone: ["orca_", "secret_token"] },
+  { kind: "邮箱紧贴转义颜色码", name: String.raw`OK\x1b[31mdev@corp.com`, gone: ["dev@", "corp"] },
 ] as const;
 
 it.each(FIELD_SIDES.flatMap((side) => FIELD_NAMES.map((entry) => ({ ...side, ...entry }))))(
-  "补定 2、3、4：$side 的字段名照样洗，值还在：$kind",
+  "补定 2、3、4、11：$side 的字段名照样洗，值还在：$kind",
   ({ passFields, name, gone }) => {
     const out = JSON.stringify(passFields({ [name]: "外层的值", nested: { [name]: "里层的值" } }));
     for (const word of gone) expect(out).not.toContain(word);
