@@ -78,6 +78,18 @@ it.each(titled([
   expect(res.output).toMatch(/gitleaks 检出/u);
 });
 
+it.each(titled([
+  { args: ["api", "-iX=GET", "search/issues", "-f"] },
+  { args: ["api", "-iX=HEAD", "search/issues", "-f"] },
+]))("$title 方法连写又带 =，字段里带密钥拦下，干净的原样发出", async ({ args }) => {
+  const dirty = await fx.run([...args, `q=${DIRTY_INPUT.密钥}`], "", "管道");
+  expect({ code: dirty.code, calls: callsAsText(dirty) }).toEqual({ code: 1, calls: [] });
+  expect(dirty.output).toMatch(/gitleaks 检出/u);
+  const cleanArgs = [...args, "q=干净"];
+  const clean = await fx.run(cleanArgs, "", "管道");
+  expect({ code: clean.code, calls: callsAsText(clean) }).toEqual({ code: 0, calls: [{ args: cleanArgs, stdin: "" }] });
+});
+
 it("短参数后面只有一个 = 时，跟 gh 一样把 = 当成值，去查叫 = 的文件", () => {
   expect(analyzeGhCommand(["issue", "comment", "1", "-F="])).toMatchObject({ kind: "outbound", fileRefs: [{ pathText: "=" }] });
 });
