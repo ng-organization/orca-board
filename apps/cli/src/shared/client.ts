@@ -204,6 +204,22 @@ export function createOrcaOpenApiLink(
   });
 }
 
+/**
+ * Only launching a lead or a dispatcher words its failures for people. Messages of every other procedure may still hold
+ * raw error text and local paths, and so may `start` when it only registers a lead terminal that already runs.
+ */
+function wordsFailuresForPeople(pathSegments: readonly string[], input: unknown): boolean {
+  const procedure = pathSegments.join(".");
+  if (procedure === "workGroups.dispatch") return true;
+  return procedure === "workGroups.start" && !(typeof input === "object" && input !== null && "leadTerminalId" in input);
+}
+
+/** The bare error code as message means the backend had nothing to add to the generic sentence. */
+function withServerMessage(failure: CliFailure, err: unknown): CliFailure {
+  const { error } = failure.envelope;
+  if (!(err instanceof ORPCError) || err.code !== error.code || err.message.length === 0 || err.message === error.code) return failure;
+  return { ...failure, envelope: { error: { ...error, message: err.message } } };
+}
 
 export async function callContractProcedure(
   options: OrcaClientOptions,
@@ -215,14 +231,8 @@ export async function callContractProcedure(
     const data = await link.call(pathSegments, input, { context: {} });
     return { ok: true, data };
   } catch (err: unknown) {
-    return {
-      ok: false,
-      failure: normalizeTransportError(
-        err,
-        options.apiBaseUrl,
-        options.translator,
-      ),
-    };
+    const failure = normalizeTransportError(err, options.apiBaseUrl, options.translator);
+    return { ok: false, failure: wordsFailuresForPeople(pathSegments, input) ? withServerMessage(failure, err) : failure };
   }
 }
 
