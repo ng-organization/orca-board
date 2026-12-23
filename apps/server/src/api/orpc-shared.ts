@@ -9,6 +9,14 @@ import { SmartCoercionPlugin } from "@orpc/json-schema";
 import type { OpenAPIHandlerOptions } from "@orpc/openapi/fetch";
 import { ORPCError, os } from "@orpc/server";
 import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
+import {
+  isExposedToAi,
+  needsAiSanitizing,
+  sanitizeAiOutput,
+  sanitizeAiOutputError,
+  type AiExitTrace,
+} from "../adapters/ai-output-sanitizer.ts";
+import { createDefaultSanitizerContext, type SanitizerContext } from "../adapters/log-sanitizer.ts";
 import type { AuthenticatedCredential, AuthService } from "../service/auth-service.ts";
 import type { RecentErrorsService } from "../service/recent-errors-service.ts";
 import {
@@ -25,6 +33,8 @@ export interface ApiLogger {
   warn(event: string, fields?: Readonly<Record<string, unknown>>): void;
   error(event: string, fields?: Readonly<Record<string, unknown>>): void;
   sanitizeText?(raw: string): string;
+  /** The current cleaning table; machines registered while running show up on the next call. */
+  getSanitizerContext?(): SanitizerContext;
 }
 
 export interface RequestContext {
@@ -34,6 +44,8 @@ export interface RequestContext {
   readonly idempotencyKeyHeader?: string | undefined;
   readonly signal: AbortSignal | undefined;
   readonly readRawJsonBody?: () => Promise<unknown>;
+  /** Set by the handler's outermost interceptor. */
+  readonly exitTrace?: AiExitTrace;
 }
 
 export interface ResolvedAuthContext {
@@ -132,6 +144,7 @@ function enforceContractAuth(params: {
       throw buildForbiddenOrpcError(auth.identity, params.path);
     }
     resolvedAuth = auth;
+    if (params.context.exitTrace !== undefined) params.context.exitTrace.identity = auth.identity;
   }
 
   return { identity: resolvedAuth?.identity ?? null, auth: resolvedAuth, procedurePath };
@@ -171,16 +184,88 @@ export function createContractAuthMiddleware(
   );
 }
 
+interface ExitDeps {
+  readonly logger: ApiLogger;
+  readonly recentErrors: RecentErrorsService;
+}
+
+type ProcedureInterceptor = NonNullable<OpenAPIHandlerOptions<RequestContext>["clientInterceptors"]>[number];
+type HandlerInterceptor = NonNullable<OpenAPIHandlerOptions<RequestContext>["interceptors"]>[number];
+
+/** A failing wash must not let the original through, so it becomes a plain internal error. */
+function washForAi<T>(deps: ExitDeps, trace: AiExitTrace, wash: (context: SanitizerContext) => T): T {
+  try {
+    return wash(deps.logger.getSanitizerContext?.() ?? createDefaultSanitizerContext());
+  } catch (failure: unknown) {
+    throw buildTrackedInternalOrpcError({
+      step: trace.procedure ?? "http.api",
+      error: new Error("AI output sanitizing failed", { cause: failure }),
+      event: "ai_output_sanitize_failed",
+      logger: deps.logger,
+      recentErrors: deps.recentErrors,
+    });
+  }
+}
+
+/** Success is washed here, on the objects the procedure returned: serializing drops what their toJSON would do. */
+function createProcedureInterceptor(deps: ExitDeps): ProcedureInterceptor {
+  return async (interceptOpts) => {
+    const step = interceptOpts.path.join(".");
+    const trace = interceptOpts.context.exitTrace;
+    if (trace !== undefined) {
+      trace.procedure = step;
+      trace.exposedToAi = isExposedToAi(interceptOpts.procedure["~orpc"].meta);
+    }
+    let output: unknown;
+    try {
+      output = await interceptOpts.next();
+    } catch (err: unknown) {
+      throw normalizeApiOrpcError({
+        error: err,
+        step: step.length > 0 ? step : "http.api",
+        logger: deps.logger,
+        recentErrors: deps.recentErrors,
+        beforeProcedure: false,
+      });
+    }
+    if (trace === undefined || !needsAiSanitizing(trace)) return output;
+    return washForAi(deps, trace, (context) => sanitizeAiOutput(output, context));
+  };
+}
+
+/** Every error of the API leaves through here. */
+function createHandlerInterceptor(deps: ExitDeps): HandlerInterceptor {
+  return async (interceptOpts) => {
+    const trace: AiExitTrace = {};
+    try {
+      return await interceptOpts.next({
+        ...interceptOpts,
+        context: { ...interceptOpts.context, exitTrace: trace },
+      });
+    } catch (err: unknown) {
+      // Records unexpected errors in the log (which cleans itself) before anything is washed away.
+      const normalized = normalizeApiOrpcError({
+        error: err,
+        step: deriveHttpErrorStep(interceptOpts.request.url.pathname),
+        logger: deps.logger,
+        recentErrors: deps.recentErrors,
+        beforeProcedure: trace.procedure === undefined,
+      });
+      if (!needsAiSanitizing(trace) || !(normalized instanceof ORPCError)) throw normalized;
+      throw washForAi(deps, trace, (context) => sanitizeAiOutputError(normalized, context));
+    }
+  };
+}
+
 export function buildOpenApiHandlerOptions(options: {
   readonly logger: ApiLogger;
   readonly recentErrorsService?: RecentErrorsService;
   readonly sseHeartbeatSeconds?: number;
 }): OpenAPIHandlerOptions<RequestContext> {
-  const recentErrors = resolveRecentErrorsService(
-    options.recentErrorsService,
-    options.logger,
-  );
-  const enteredProcedureContexts = new WeakSet<RequestContext>();
+  const deps: ExitDeps = {
+    logger: options.logger,
+    recentErrors: resolveRecentErrorsService(options.recentErrorsService, options.logger),
+  };
   return {
     plugins: [
       new SmartCoercionPlugin({
@@ -196,38 +281,8 @@ export function buildOpenApiHandlerOptions(options: {
           eventIteratorInitialComment: "connected",
         }
       : {}),
-    clientInterceptors: [
-      async (interceptOpts) => {
-        enteredProcedureContexts.add(interceptOpts.context);
-        try {
-          return await interceptOpts.next();
-        } catch (err: unknown) {
-          const step = interceptOpts.path.join(".");
-          throw normalizeApiOrpcError({
-            error: err,
-            step: step.length > 0 ? step : "http.api",
-            logger: options.logger,
-            recentErrors,
-            beforeProcedure: false,
-          });
-        }
-      },
-    ],
-    interceptors: [
-      async (interceptOpts) => {
-        try {
-          return await interceptOpts.next();
-        } catch (err: unknown) {
-          throw normalizeApiOrpcError({
-            error: err,
-            step: deriveHttpErrorStep(interceptOpts.request.url.pathname),
-            logger: options.logger,
-            recentErrors,
-            beforeProcedure: !enteredProcedureContexts.has(interceptOpts.context),
-          });
-        }
-      },
-    ],
+    clientInterceptors: [createProcedureInterceptor(deps)],
+    interceptors: [createHandlerInterceptor(deps)],
   };
 }
 
