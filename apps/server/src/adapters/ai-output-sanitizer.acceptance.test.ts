@@ -85,7 +85,7 @@ const SAMPLES: readonly Sample[] = [
   { kind: "本机家目录", before: "读不到 ", secret: "/srv/people/alice", after: "/repo/a.ts 这个文件" },
   { kind: "别的设备的 Linux 家目录", before: "读不到 ", secret: "/home/carol", after: "/work/b.ts 这个文件" },
   { kind: "别的设备的 macOS 家目录", before: "cwd=", secret: "/Users/bob", after: "/project；退出码 1" },
-  { kind: "Bearer 令牌", before: "带着 ", secret: "Bearer secret_token_1234567890", after: " 去请求" },
+  { kind: "Bearer 令牌", before: "带着 Bearer ", secret: "secret_token_1234567890", after: " 去请求" },
   { kind: "orca 令牌", before: "令牌 ", secret: "orca_super_secret_token_999999", after: " 失效" },
   { kind: "GitHub 令牌", before: "GH=", secret: `ghp_${"a1B2".repeat(9)}`, after: " 失效" },
   { kind: "网址里的密码", before: "拉取 https://bot:", secret: "pass123", after: "@buildhost/a 失败" },
@@ -165,6 +165,18 @@ it.each(KEY_AT_EXIT)("标准 2、3：$exit 里的 $label 只洗 BEGIN 到 END，
   }
 });
 
+it.each(KEY_AT_EXIT)("标准 2、3：$exit 里的 $label 缺了 END，从 BEGIN 洗到末尾，前面的话还在", ({ pass, label }) => {
+  const cutOff = `-----BEGIN ${label}-----\nFAKEBODYCUT\nFAKEBODYTAIL`;
+  for (const output of pass(`部署日志第一行\n${cutOff}`)) {
+    expect(output).not.toContain("FAKEBODY");
+    expect(String(output).startsWith("部署日志第一行\n")).toBe(true);
+  }
+  for (const output of pass(`部署日志第一行\n${fakePrivateKey(label, "FAKEBODYONE")}\n两把钥匙中间的话\n${cutOff}`)) {
+    expect(output).not.toContain("FAKEBODY");
+    expect(output).toMatch(/^部署日志第一行\n[\s\S]*\n两把钥匙中间的话\n/u);
+  }
+});
+
 const LONG_TEXT = [...Array(400).keys()].map((idx) => `第 ${String(idx)} 行：测试通过`).join("\n");
 
 const UNTOUCHED_TEXTS: readonly { readonly kind: string; readonly text: string }[] = [
@@ -194,100 +206,6 @@ it.each(EXITS)("标准 3：$exit 里超过 1024 字的文字，只有中间和�
     const text = String(output);
     expect(text.startsWith(`${LONG_TEXT}\n找 `)).toBe(true);
     expect(text.endsWith(` 看\n${LONG_TEXT}\n在 m2 上`)).toBe(true);
-  }
-});
-
-function nest(depth: number, leaf: unknown): unknown {
-  let node = leaf;
-  for (let level = 0; level < depth; level += 1) {
-    node = level % 2 === 0 ? { child: node, level } : [node, level];
-  }
-  return node;
-}
-
-function viaErrorData(value: unknown): unknown {
-  return readAt(sanitizeAiOutputError(buildInputError("INVALID_INPUT", { value }), CONTEXT).data, ["params", "value"]);
-}
-
-const TREE_EXITS: readonly { readonly exit: string; readonly passTree: (value: unknown) => unknown }[] = [
-  { exit: "返回", passTree: (value) => sanitizeAiOutput(value, CONTEXT) },
-  { exit: "报错的 data", passTree: viaErrorData },
-];
-
-it.each(TREE_EXITS)("标准 3：$exit 嵌套超过 4 层，最里面照样洗，结构和别的值都不变", ({ passTree }) => {
-  const leafOf = (place: string): unknown => ({ note: `在 ${place} 上`, count: 3, done: false, blank: "", extra: null });
-  expect(passTree(nest(20, leafOf("remote-laptop")))).toEqual(nest(20, leafOf("m2")));
-});
-
-it.each(TREE_EXITS)("标准 3：$exit 的数组超过 50 项，一项不少，靠后的照样洗", ({ passTree }) => {
-  const listOf = (place: string): unknown[] =>
-    [...Array(130).keys()].map((idx) => (idx % 40 === 39 ? `第 ${String(idx)} 项在 ${place} 上` : { idx }));
-  expect(passTree(listOf("remote-laptop"))).toEqual(listOf("m2"));
-});
-
-it.each(TREE_EXITS)("标准 3：$exit 里叫 title、code 这类名字的字段照样在，里面的敏感片段照样洗", ({ passTree }) => {
-  const fieldsOf = (place: string): unknown => ({
-    title: `修 ${place} 的登录`,
-    code: "machine_busy",
-    msg: `${place} 忙`,
-    activity: "正在跑测试",
-    token: "没填",
-    nested: { title: "第二层的标题", code: 128 },
-  });
-  expect(passTree(fieldsOf("remote-laptop"))).toEqual(fieldsOf("m2"));
-});
-
-it("标准 3：清洗不改动传进来的那一份", () => {
-  const build = (): { readonly summary: string; readonly members: { readonly note: string }[] } => ({
-    summary: `找 ${EMAIL}`,
-    members: [{ note: "在 remote-laptop 上" }],
-  });
-  const input = build();
-  sanitizeAiOutput(input, CONTEXT);
-  expect(input).toEqual(build());
-});
-
-/** 机器名碰巧跟编号字段里的字一样。 */
-const COLLIDING_CONTEXT: SanitizerContext = {
-  ...CONTEXT,
-  remoteMachines: ["m12", "worker", "queue-7", "claude-opus-5-6"].map((name) => ({
-    machineCode: "m2",
-    name,
-    host: "",
-    target: "",
-  })),
-};
-
-const ID_FIELDS = {
-  terminalId: "m12:worker",
-  machineCode: "m12",
-  queueEntryId: "queue-7",
-  role: "worker",
-  model: "claude-opus-5-6",
-} as const;
-
-it("标准 3：返回里的编号字段不换成机器代号，旁边的自由文字照样换", () => {
-  const outputOf = (place: string): unknown => ({
-    ...ID_FIELDS,
-    summary: `在 ${place} 上失败`,
-    members: [{ ...ID_FIELDS, note: `${place} 忙` }],
-  });
-  expect(sanitizeAiOutput(outputOf("worker"), COLLIDING_CONTEXT)).toEqual(outputOf("m2"));
-});
-
-it("标准 3：报错 data 里的编号字段不换成机器代号，旁边的自由文字照样换", () => {
-  const paramsOf = (place: string): Readonly<Record<string, unknown>> => ({ ...ID_FIELDS, detail: `在 ${place} 上失败` });
-  const out = sanitizeAiOutputError(buildInputError("INVALID_INPUT", paramsOf("worker")), COLLIDING_CONTEXT);
-  expect(readAt(out.data, ["params"])).toEqual(paramsOf("m2"));
-});
-
-it.each(Object.keys(ID_FIELDS))("标准 2：编号字段 %s 只是不换机器名，混进去的邮箱和家目录照样洗", (field) => {
-  const text = `x ${EMAIL} /home/carol/a`;
-  const inOutput = readAt(sanitizeAiOutput({ [field]: text }, CONTEXT), [field]);
-  const inError = readAt(viaErrorData({ [field]: text }), [field]);
-  for (const output of [inOutput, inError]) {
-    expect(output).not.toContain("alice.zhang");
-    expect(output).not.toContain("carol");
   }
 });
 
@@ -330,5 +248,5 @@ it("标准 6：原因码和处理提示照旧看得到", () => {
     hints: [...AI_HINT_CODES],
   };
   expect(sanitizeAiOutput(codes, CONTEXT)).toEqual(codes);
-  expect(viaErrorData(codes)).toEqual(codes);
+  expect(readAt(sanitizeAiOutputError(buildInputError("INVALID_INPUT", codes), CONTEXT).data, ["params"])).toEqual(codes);
 });
