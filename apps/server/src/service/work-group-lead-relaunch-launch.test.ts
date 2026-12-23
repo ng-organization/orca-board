@@ -14,10 +14,12 @@ import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixtu
 import { SpawnCore } from "../testing/work-group-spawn-core-test-fixture.ts";
 import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import {
-  launchReplacementLead, resolveLeadRelaunchDeps, type LeadLaunchRequest, type LeadLauncher, type LeadRelaunchDeps, type LeadRelaunchWiring,
+  launchReplacementLead, resolveLeadRelaunchDeps, resolveReplacementPlacement, type LeadLaunchRequest, type LeadLauncher, type LeadRelaunchDeps, type LeadRelaunchWiring,
 } from "./work-group-lead-relaunch-launch.ts";
 import { stageWorkGroupRoleAssets } from "./work-group-staging.ts";
+import { checkAndRelaunchQuotaLead } from "./work-group-supervisor-quota-scan.ts";
 import { QuotaRelaunchThrottle, relaunchQuotaExhaustedLead } from "./work-group-supervisor-relaunch.ts";
+import { buildMachineLookupFromViews } from "./work-group-terminal-address.ts";
 
 const SECRET_TEXT = "/home/someone/.secret refused for someone@example.com";
 const CHARTER = "# Relaunch Charter\n- Keep the evidence.";
@@ -210,14 +212,14 @@ const FIRST_LABELS = {
 };
 
 /** 从旧负责人 `old` 真走一遍换号重起。`wired: false` 是后台没接好；`role` 盖在负责人角色配置上。 */
-async function relaunchFrom(rig: Rig, old: Partial<HerdrTerminal>, wired = true, role: Partial<RoleEntry> = {}) {
+async function relaunchFrom(rig: Rig, old: Partial<HerdrTerminal>, wired = true, role: Partial<RoleEntry> = {}, others: readonly HerdrTerminal[] = []) {
   const { launcher: leadLauncher, authService, cleanupTracker, logger, herdrClient, herdrDispatch } = rig.deps;
   rig.core.writeDocDirect(workGroupRosterDocName(ROSTER.groupId), ROSTER);
   const throttle = new QuotaRelaunchThrottle({ gapMinutes: 1 });
   const outcome = await relaunchQuotaExhaustedLead({
     roster: ROSTER, inbox: [], leadTerminal: { ...liveTerminal(OLD, FIRST_LABELS), ...old }, leadRole: { ...LEAD, accountAlias: ["old-account", "new-account"], ...role },
     aiProgram: CLAUDE, machineId: "m1", accountBindings: [bound("old-account", "1", "cswap"), bound("new-account", "2", "cswap")],
-    terminals: [liveTerminal("t0")], throttle, herdrClient, herdrDispatch, reason: "quota exhausted", nowMs: NOW,
+    terminals: [liveTerminal("t0"), { ...liveTerminal("t-ended"), state: "finished" }, ...others], throttle, herdrClient, herdrDispatch, reason: "quota exhausted", nowMs: NOW,
     ...(wired ? { launchWiring: { leadLauncher, authService, cleanupTracker, logger, getApiBaseUrl: () => BACKEND_URL } } : {}),
   });
   return { outcome, throttle, run: rig.spawn.runs[0]?.params };
@@ -241,17 +243,28 @@ it("旧负责人原来没有的标签不多出来", async () => {
   expect(run?.labels).toEqual({ ...own, "orca.account": "new-account" });
 });
 
-it.each<{ readonly what: string; readonly old: Partial<HerdrTerminal>; readonly name: string }>([
+it.each<{ readonly what: string; readonly old: Partial<HerdrTerminal>; readonly role?: string; readonly others?: readonly HerdrTerminal[]; readonly name: string }>([
   { what: "沿用旧终端的名字", old: { name: "lead-named" }, name: "lead-named" },
-  { what: "旧终端没起过名，用 orca.name", old: { name: OLD }, name: "lead-one" },
-  { what: "连 orca.name 也没有，用角色和单号", old: { name: OLD, labels: {} }, name: "lead-1" },
-])("终端名：$what", async ({ old, name }) => {
-  expect((await relaunchFrom(await newRig(), old)).run?.name).toBe(name);
+  { what: "没起过名，orca.name 是 lead #2", old: { name: OLD, labels: { "orca.name": "lead #2" } }, name: "lead-1" },
+  { what: "没起过名，orca.name 是中文", old: { name: OLD, labels: { "orca.name": "修登录页" } }, name: "lead-1" },
+  { what: "没起过名，也没有 orca.name", old: { name: OLD, labels: {} }, name: "lead-1" },
+  { what: "旧终端的名字核心不收", old: { name: "Lead One" }, name: "lead-1" },
+  { what: "角色编号太长，单号不能截掉", old: { name: OLD }, role: "l".repeat(32), name: `${"l".repeat(30)}-1` },
+  { what: "这个名字正被别的活终端用着", old: { name: OLD }, others: [{ ...liveTerminal("t5"), name: "lead-1" }], name: "lead-1-2" },
+  { what: "用过这个名字的终端已经结束", old: { name: OLD }, others: [{ ...liveTerminal("t5"), name: "lead-1", state: "finished" }], name: "lead-1" },
+])("终端名：$what", async ({ old, role = "lead", others = [], name }) => {
+  const { run } = await relaunchFrom(await newRig(), old, true, { id: role }, others);
+  expect(run?.name).toBe(name);
+  expect(run?.name, "核心只收这些字符").toMatch(/^[a-z0-9_-]{1,32}$/u);
 });
 
-it("挂在旧负责人原来的上级下面；没有上级、或上级已经不在了，就不挂", async () => {
+it("角色编号里有核心不收的字符：换成短横线，大写变小写", () => {
+  expect(resolveReplacementPlacement({ previous: liveTerminal(OLD), terminals: [], roleId: "lead.Small", issueNumber: 1 })).toEqual({ name: "lead-small-1", parent: null });
+});
+
+it("挂在旧负责人原来的上级下面；没有上级、上级不在了或已经结束，就不挂", async () => {
   expect((await relaunchFrom(await newRig(), { parent: "t0" })).run).toMatchObject({ parent: "t0" });
-  for (const parent of [null, "t-gone"]) {
+  for (const parent of [null, "t-gone", "t-ended"]) {
     const { run } = await relaunchFrom(await newRig(), { parent });
     expect(run).toMatchObject({ noParent: true });
     expect(run?.parent).toBeUndefined();
@@ -275,4 +288,31 @@ it("自定义负责人角色没有章程可用：报重起失败，旧负责人�
   const { outcome } = await relaunchFrom(rig, {}, true, { id: "custom_lead", charter: undefined });
   expect(outcome).toMatchObject({ ok: false, code: "launch_failed" });
   expect([rig.core.kills, rig.spawn.runs]).toEqual([[], []]);
+});
+
+describe("巡检发现额度用完以后重起，角色和 AI 程序来自同一份表", () => {
+  const role = (model: string): RoleEntry => ({ ...LEAD, model, accountAlias: ["old-account", "new-account"] });
+  const pinned = { roles: [role("claude-pinned")], aiPrograms: [{ ...CLAUDE, command: ["pinned-claude"] }], workflow: [] };
+  const current = { roles: [role("claude-current")], aiPrograms: [{ ...CLAUDE, command: ["current-claude"] }] };
+
+  it.each([
+    { what: "建组时锁定过：配置改了也按锁定的来", roster: { ...ROSTER, pinnedTables: pinned }, used: pinned },
+    { what: "没锁定过：都用当前配置", roster: ROSTER, used: current },
+  ])("$what", async ({ roster, used }) => {
+    const { deps } = await newRig();
+    const stage = vi.spyOn(deps.launcher, "stage").mockRejectedValue(new Error("stop here"));
+    const nowIso = new Date(NOW).toISOString();
+    const lead: HerdrTerminal = { ...liveTerminal(OLD, FIRST_LABELS), status: { state: "error", msg: "Claude usage limit reached. Your limit will reset at 5pm." } };
+    await checkAndRelaunchQuotaLead({
+      deps: {
+        ...deps, ...current, leadLauncher: deps.launcher, getApiBaseUrl: () => BACKEND_URL, getLocalCoreId: () => null,
+        accountBindings: [bound("old-account", "1", "cswap"), bound("new-account", "2", "cswap")], throttle: new QuotaRelaunchThrottle({ gapMinutes: 1 }),
+      },
+      roster, inbox: [], terminals: [lead], nowMs: NOW, nowIso, getQuotaOutcome: () => Promise.resolve({ ok: false, reason: "none" }),
+      machineCtx: buildMachineLookupFromViews({ boardService: { listMachineStates: () => [] }, store: { ensureMachineCode: () => "m2" }, machines: [], nowIso }),
+    });
+    const [request] = stage.mock.calls[0] ?? [];
+    expect({ model: request?.role.model, command: request?.program.command })
+      .toEqual({ model: used.roles[0]?.model, command: used.aiPrograms[0]?.command });
+  });
 });

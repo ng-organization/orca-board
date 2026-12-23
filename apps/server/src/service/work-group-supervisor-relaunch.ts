@@ -14,7 +14,7 @@ import { ASK_LANES_WAIT_MS, waitForAskLanes } from "./work-group-ask-lane.ts";
 import { describeAsk, isAwaitingAnswer, tagEntryToAnswer, type AskState } from "./work-group-asks.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import {
-  launchReplacementLead, resolveLeadRelaunchDeps, type LaunchedReplacementLead, type LeadLaunchRequest, type LeadRelaunchDeps, type LeadRelaunchWiring,
+  launchReplacementLead, resolveLeadRelaunchDeps, resolveReplacementPlacement, type LaunchedReplacementLead, type LeadLaunchRequest, type LeadRelaunchDeps, type LeadRelaunchWiring,
 } from "./work-group-lead-relaunch-launch.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
@@ -231,12 +231,6 @@ export function resolveLaunchArgv(
   }).argv;
 }
 
-/** herdr-core names an unnamed terminal after its address; that is not a name to hand on. */
-function replacementName({ leadTerminal, leadRole, roster }: RelaunchQuotaExhaustedLeadInput): string {
-  const { name, address, labels } = leadTerminal;
-  return typeof name === "string" && name.length > 0 && name !== address ? name : (labels["orca.name"] ?? `${leadRole.id}-${String(roster.issueNumber)}`);
-}
-
 function buildLaunchRequest(input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, prompt: string): LeadLaunchRequest {
   const { roster, leadRole, leadTerminal } = input;
   return {
@@ -244,7 +238,7 @@ function buildLaunchRequest(input: RelaunchQuotaExhaustedLeadInput, accountAlias
     role: { ...leadRole, accountAlias }, program: input.aiProgram,
     wrapCommand: (command) => resolveLaunchArgv(input, accountAlias, command),
     cwd: leadTerminal.cwd, prompt, labels: buildReplacementLabels(leadTerminal.labels, roster, accountAlias),
-    name: replacementName(input), parent: input.terminals.some((t) => t.address === leadTerminal.parent) ? leadTerminal.parent : null,
+    ...resolveReplacementPlacement({ previous: leadTerminal, terminals: input.terminals, roleId: leadRole.id, issueNumber: roster.issueNumber }),
   };
 }
 

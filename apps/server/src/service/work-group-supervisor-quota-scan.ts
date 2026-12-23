@@ -55,21 +55,21 @@ export async function readQuotaOutputOutcome(
   }
 }
 
+type RoleTables = Pick<QuotaScanDeps, "roles" | "aiPrograms">;
+
+/** Role and program come from one set of tables: those pinned when the group started, or else the current ones. */
 function resolveLeadRoleAndProgram(
-  roster: WorkGroupRosterDoc,
-  lead: HerdrTerminal,
-  fallbackRoles: readonly RoleEntry[],
-  aiPrograms: readonly AiProgramEntry[],
-): { readonly leadRole: RoleEntry; readonly aiProgram: AiProgramEntry } | null {
-  const effectiveRoles = roster.pinnedTables?.roles ?? fallbackRoles;
+  roster: WorkGroupRosterDoc, lead: HerdrTerminal, current: RoleTables,
+): { readonly leadRole: RoleEntry; readonly aiProgram: AiProgramEntry; readonly tables: RoleTables } | null {
+  const tables: RoleTables = roster.pinnedTables ?? current;
   const labelRole = lead.labels["orca.role"];
   const leadRole =
-    (labelRole !== undefined ? effectiveRoles.find((r) => r.id === labelRole) : undefined) ??
-    effectiveRoles.find((r) => r.id === "lead") ??
-    effectiveRoles.find((r) => r.canSpawnChildren);
+    (labelRole !== undefined ? tables.roles.find((r) => r.id === labelRole) : undefined) ??
+    tables.roles.find((r) => r.id === "lead") ??
+    tables.roles.find((r) => r.canSpawnChildren);
   if (leadRole === undefined) return null;
-  const aiProgram = aiPrograms.find((p) => p.id === leadRole.aiProgram);
-  return aiProgram !== undefined ? { leadRole, aiProgram } : null;
+  const aiProgram = tables.aiPrograms.find((p) => p.id === leadRole.aiProgram);
+  return aiProgram !== undefined ? { leadRole, aiProgram, tables } : null;
 }
 
 function resolveMasterMachineId(
@@ -180,7 +180,7 @@ export async function checkAndRelaunchQuotaLead(params: {
     ...(quotaOutput !== undefined ? { quotaOutput } : {}),
   });
   if (!verdict.exhausted) return NO_QUOTA_ACTION;
-  const resolved = resolveLeadRoleAndProgram(roster, lead, deps.roles, deps.aiPrograms);
+  const resolved = resolveLeadRoleAndProgram(roster, lead, deps);
   if (resolved === null) {
     return { handledQuota: true, relaunched: false, notice: buildMissingRoleNotice(roster, lead, verdict.source, nowIso) };
   }
@@ -191,7 +191,7 @@ export async function checkAndRelaunchQuotaLead(params: {
     leadRole: resolved.leadRole,
     aiProgram: resolved.aiProgram,
     machineId: resolveMasterMachineId(deps.accountBindings, deps.getLocalCoreId()),
-    localCoreId: deps.getLocalCoreId(), aiPrograms: deps.aiPrograms, allRoles: deps.roles,
+    localCoreId: deps.getLocalCoreId(), aiPrograms: resolved.tables.aiPrograms, allRoles: resolved.tables.roles,
     ...(deps.accountRuntime !== undefined ? { accountRuntime: deps.accountRuntime } : {}),
     accountBindings: deps.accountBindings,
     terminals,
