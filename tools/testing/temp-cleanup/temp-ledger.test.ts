@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import * as fs from "node:fs";
 import { mkdir as mkdirNamed } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -6,6 +7,7 @@ import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { recordMade } from "./temp-ledger-hooks-fs.ts";
 import { ledgerEnvChanges, literalPathsIn } from "./temp-ledger-hooks-process.ts";
 import { TEMP_LEDGER_ENV, decodeRuns, encodeRuns, ledgerFileOf } from "./temp-ledger-recorder.ts";
 import { closeTempLedger, leaveTempLedger, openTempLedger } from "./temp-ledger.ts";
@@ -198,12 +200,13 @@ describe("temp ledger leaves another run's directory alone when this run only wr
   });
 });
 
-describe("temp ledger never treats a broken ledger as no leaks", () => {
-  const breakWrites = (): void => {
-    fs.rmSync(ledgerFileOf(box.runRoot));
-    fs.mkdirSync(ledgerFileOf(box.runRoot));
-  };
+/** 账本换成目录：之后每次记账都写不进。 */
+function breakWrites(): void {
+  fs.rmSync(ledgerFileOf(box.runRoot));
+  fs.mkdirSync(ledgerFileOf(box.runRoot));
+}
 
+describe("temp ledger leaves nothing behind when it cannot be written", () => {
   it("refuses to create the entry when the ledger is not writable, in all three styles", async () => {
     breakWrites();
     const problem = /ledger is not writable/u;
@@ -211,9 +214,55 @@ describe("temp ledger never treats a broken ledger as no leaks", () => {
     await expect(fs.promises.mkdir(at("orca-promise"))).rejects.toThrow(problem);
     expect(() => { fs.mkdir(at("orca-callback"), () => undefined); }).toThrow(problem);
     await expect(promisify(fs.mkdtemp)(at("orca-mkdtemp-"))).rejects.toThrow(problem);
-    expect(fs.readdirSync(box.shared).filter((name) => !name.startsWith("orca-mkdtemp-"))).toEqual([]);
+    expect(fs.readdirSync(box.shared)).toEqual([]);
   });
 
+  it("takes back the directory it just made when mkdtemp cannot be recorded, in every style", async () => {
+    breakWrites();
+    const problem = /ledger is not writable/u;
+    expect(() => fs.mkdtempSync(at("orca-sync-"))).toThrow(problem);
+    expect(() => fs.mkdtempSync(at("orca-buffer-"), "buffer")).toThrow(problem);
+    expect(() => fs.mkdtempDisposableSync(at("orca-sync-disposable-"))).toThrow(problem);
+    await expect(promisify(fs.mkdtemp)(at("orca-callback-"))).rejects.toThrow(problem);
+    await expect(fs.promises.mkdtemp(at("orca-promise-"))).rejects.toThrow(problem);
+    await expect(fs.promises.mkdtempDisposable(at("orca-promise-disposable-"))).rejects.toThrow(problem);
+    expect(fs.readdirSync(box.shared)).toEqual([]);
+  });
+
+  it("reports both errors and deletes nothing when the directory cannot be taken back", () => {
+    fs.mkdirSync(at("orca-not-empty"));
+    fs.writeFileSync(join(at("orca-not-empty"), "keep"), "x");
+    breakWrites();
+    expect(() => { recordMade(at("orca-not-empty")); }).toThrow(/ledger is not writable.*could not be removed.*ENOTEMPTY/u);
+    expect(fs.existsSync(join(at("orca-not-empty"), "keep"))).toBe(true);
+  });
+
+  it("creates nothing through any record-first call when the ledger is not writable", async () => {
+    breakWrites();
+    const problem = /ledger is not writable/u;
+    const attempts: Readonly<Record<string, () => unknown>> = {
+      write: () => { fs.writeFileSync(at("orca-write"), "x"); },
+      append: () => { fs.appendFileSync(at("orca-append"), "x"); },
+      open: () => fs.openSync(at("orca-open"), "w"),
+      copy: () => { fs.copyFileSync(source(), at("orca-copy")); },
+      cp: () => { fs.cpSync(source(), at("orca-cp")); },
+      link: () => { fs.linkSync(source(), at("orca-link")); },
+      symlink: () => { fs.symlinkSync(source(), at("orca-symlink")); },
+      rename: () => { fs.renameSync(source(), at("orca-rename")); },
+      sqlite: () => new DatabaseSync(at("orca-sqlite")),
+      socket: () => createServer().listen(at("orca-socket")),
+    };
+    for (const [name, attempt] of Object.entries(attempts)) expect(attempt, name).toThrow(problem);
+    const stream = fs.createWriteStream(at("orca-stream"));
+    const streamErrors: unknown[] = await once(stream, "error");
+    expect(String(streamErrors[0])).toMatch(problem);
+    expect(fs.readdirSync(box.shared)).toEqual([]);
+    expect(fs.existsSync(source())).toBe(true);
+  });
+
+});
+
+describe("temp ledger never treats a broken ledger as no leaks", () => {
   it("reports an unwritable, missing or corrupt ledger when the run ends", () => {
     fs.appendFileSync(ledgerFileOf(box.runRoot), "add half-a-line\n");
     expect(() => closeTempLedger(box.runRoot)).toThrow(/ledger is corrupt .*line 1/u);

@@ -7,6 +7,8 @@ type Callable = (this: unknown, ...args: unknown[]) => unknown;
 type BeginArgs = (args: readonly unknown[]) => PendingEntry[];
 
 const { O_CREAT } = fs.constants;
+// 装挂钩之前先留一份原函数，不受别的预加载影响。
+const { rmdirSync } = fs;
 
 function opensForCreate(flags: unknown): boolean {
   if (typeof flags === "number") return (flags & O_CREAT) !== 0;
@@ -99,9 +101,34 @@ function hookCreator(name: string, begin: BeginArgs): void {
   });
 }
 
-/** mkdtemp 返回路径，mkdtempDisposable 返回带 path 的对象。 */
-function recordMade(result: unknown): void {
-  recordCreated(typeof result === "object" && result !== null && "path" in result ? result.path : result);
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * mkdtemp 返回路径，mkdtempDisposable 返回带 path 的对象。它只能先建后记；记不上就把刚建的收回再报错：
+ * 调用方可能吞掉这个错，账之后又写得进，留着就成了收尾认不出的残留。只删空目录，绝不递归。
+ */
+export function recordMade(result: unknown): void {
+  const made: unknown = typeof result === "object" && result !== null && "path" in result ? result.path : result;
+  try {
+    recordCreated(made);
+  } catch (ledgerErr: unknown) {
+    if (typeof made === "string" || Buffer.isBuffer(made)) takeBack(made, ledgerErr);
+    throw ledgerErr;
+  }
+}
+
+function takeBack(dir: string | Buffer, ledgerErr: unknown): void {
+  try {
+    rmdirSync(dir);
+  } catch (removeErr: unknown) {
+    throw new AggregateError(
+      [ledgerErr, removeErr],
+      `${messageOf(ledgerErr)}; the directory just made could not be removed either: ${messageOf(removeErr)}`,
+      { cause: removeErr },
+    );
+  }
 }
 
 function hookMkdtemp(): void {
