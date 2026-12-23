@@ -1,8 +1,9 @@
 /**
  * Temporary sandbox for the owner-copy guard (#205) real-process tests: HOME, XDG dirs and
  * XDG_RUNTIME_DIR live in a fresh temp dir, DBUS_SESSION_BUS_ADDRESS points nowhere, PATH starts with
- * fake systemctl/launchctl/loginctl/hc, and every node child process preloads the seatbelt.
- * The seatbelt is self-tested against a canary dir and a canary port held here before the sandbox is handed out.
+ * fake systemctl/launchctl/loginctl/hc/tailscale, and every node child process preloads the seatbelt.
+ * The seatbelt is self-tested against a canary dir and a canary port held here before the first sandbox of this
+ * process is handed out; cleaning a sandbox up first stops every process that was started from it.
  */
 import { spawn } from "node:child_process";
 import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -13,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { parseJson } from "@orca-board/contract";
 import { DEFAULT_DARWIN_LABEL, DEFAULT_SERVICE_NAME } from "@orca-board/host-runtime";
 import { z } from "zod";
-import { seatbeltSelfTestSource, seatbeltSource } from "./owner-copy-seatbelt.e2e-helper.ts";
+import { seatbeltSelfTestSource, seatbeltSource, stopSandboxProcesses } from "./owner-copy-seatbelt.e2e-helper.ts";
 
 export const OWNER_PORT = 47821;
 export const MARKER = "ORCA_ISOLATED_RUN";
@@ -147,6 +148,7 @@ export interface GuardSandbox {
   readonly env: Readonly<Record<string, string>>;
   readonly recordFile: string;
   readonly managerLog: string;
+  /** Stops every process started from this sandbox, then deletes it. */
   readonly cleanup: () => Promise<void>;
 }
 
@@ -206,6 +208,15 @@ const FAKE_HC = [
   "",
 ].join("\n");
 
+/** A Tailscale that is installed but switched off: same answer every time, without asking the host's daemon. */
+const FAKE_TAILSCALE = `#!/bin/sh
+case "$*" in
+  "status --json") printf '{"BackendState":"Stopped"}\\n' ;;
+  "serve status --json") printf '{}\\n' ;;
+  *) printf 'fake tailscale: unsupported: %s\\n' "$*" >&2; exit 1 ;;
+esac
+`;
+
 async function selfTestSeatbelt(root: string, env: Readonly<Record<string, string>>, canary: RecordingServer): Promise<void> {
   const canaryDir = join(root, "canary");
   const run = await runNode(["--input-type=module", "-e", seatbeltSelfTestSource(canaryDir, canary.port)], env);
@@ -219,6 +230,22 @@ async function selfTestSeatbelt(root: string, env: Readonly<Record<string, strin
     record.includes(`connect ${String(canary.port)}`);
   if (!ok) {
     throw new Error(`seatbelt self-test failed; refusing to run anything that could reach the owner's copy: ${JSON.stringify({ outcome, stderr: run.stderr, record })}`);
+  }
+}
+
+let seatbeltProof: Promise<void> | undefined;
+
+/**
+ * Runs the self-test for the first sandbox of this process and shares the result with later ones: the seatbelt's code is
+ * the same in all of them. Only a pass is kept; after a failure the next sandbox is tested again from scratch.
+ */
+async function requireWorkingSeatbelt(root: string, env: Readonly<Record<string, string>>, canary: RecordingServer): Promise<void> {
+  const proof = seatbeltProof ??= selfTestSeatbelt(root, env, canary);
+  try {
+    await proof;
+  } catch (err: unknown) {
+    if (seatbeltProof === proof) seatbeltProof = undefined;
+    throw err;
   }
 }
 
@@ -238,6 +265,7 @@ async function populateSandbox(root: string, canary: RecordingServer, cleanup: (
   for (const name of ["systemctl", "loginctl"]) await writeExecutable(d("fakebin", name), managerScript);
   await writeExecutable(d("fakebin", "launchctl"), buildFakeLaunchctl(d("managers.log"), d("launchd-state")));
   await writeExecutable(d("fakebin", "hc"), FAKE_HC);
+  await writeExecutable(d("fakebin", "tailscale"), FAKE_TAILSCALE);
   const env: Record<string, string> = {
     PATH: `${d("fakebin")}:${process.env["PATH"] ?? "/usr/bin:/bin"}`,
     HOME: d("home"),
@@ -251,7 +279,7 @@ async function populateSandbox(root: string, canary: RecordingServer, cleanup: (
     ORCA_LANG: "en",
     NODE_OPTIONS: `--import=${pathToFileURL(seatbelt).href}`,
   };
-  await selfTestSeatbelt(root, env, canary);
+  await requireWorkingSeatbelt(root, env, canary);
   return {
     root, home: d("home"), iso: d("iso"), xdgConfig: d("xdg/config"), xdgState: d("xdg/state"),
     fakeHc: await writeExecutable(d("fake-hc"), FAKE_HC), env,
@@ -263,6 +291,7 @@ export async function createGuardSandbox(): Promise<GuardSandbox> {
   const root = await mkdtemp(join(tmpdir(), SANDBOX_PREFIX));
   const canary = await startRecordingServer();
   const cleanup = async (): Promise<void> => {
+    await stopSandboxProcesses(root);
     await canary.close();
     if (root.startsWith(`${tmpdir()}${sep}${SANDBOX_PREFIX}`)) await rm(root, { recursive: true, force: true });
   };
