@@ -232,7 +232,7 @@ export async function openPhoneDrawer(page: Page): Promise<Locator> {
     };
     check();
   })`));
-  if (stoppedAt !== null) throw new Error(`抽屉 5 秒内没有贴住屏幕左边停稳，最后左边在 ${String(stoppedAt)}px`);
+  if (stoppedAt !== null) throw new Error(`phone drawer did not come to rest at the left screen edge within 5s; last left edge: ${String(stoppedAt)}px`);
   await expandProjects(drawer, (t) => t.tap());
   return drawer;
 }
