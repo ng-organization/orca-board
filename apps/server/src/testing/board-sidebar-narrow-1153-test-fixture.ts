@@ -75,7 +75,7 @@ const READ_CELLS = `((args) => {
   };
 })`;
 
-/** 抽屉里终端 `terminalId` 那一行：名字 `name` 所在元素、整段符合 `timePattern`（正则源码）的时间元素，各自是否完整显示。 */
+/** 抽屉里终端 `terminalId` 那一行：名字 `name` 所在元素、整段符合 `timePattern`（正则源码，如相对时间或停住标记）的元素，各自是否完整显示。 */
 export async function readDrawerRowCells(page: Page, terminalId: string, name: string, timePattern: string): Promise<RowCells> {
   const raw: unknown = await page.evaluate(`${READ_CELLS}(${JSON.stringify({ id: terminalId, name, timePattern })})`);
   return RowCellsSchema.parse(raw);
