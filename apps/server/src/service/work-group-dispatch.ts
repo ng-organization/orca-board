@@ -13,9 +13,11 @@ import {
   resolveRoleTargetMachine,
   type AccountBindingEntry,
   type AiProgramEntry,
+  type DispatchInboxDoc,
   type DispatchWorkGroupsInput,
   type DispatchWorkGroupsOutput,
   type Identity,
+  type ProjectId,
   type ReportDispatchInput,
   type ReportDispatchOutput,
   type RoleEntry,
@@ -28,10 +30,14 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import { forbiddenError, type WorkGroupResult, type WorkGroupServiceError } from "./work-group-access.ts";
+import { buildInboxAsk, parseTicketLabel, placeReport, type PlacedReport } from "./work-group-ask-entry.ts";
+import { runInAskLane } from "./work-group-ask-lane.ts";
+import { tagEntryToAnswer } from "./work-group-asks.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
 import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-group-gemini-runner.ts";
 import { findMemberRoleFromTerminals, pruneInboxEntries, summarizeReportPayload } from "./work-group-inbox.ts";
+import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
 import { rollbackLaunchedRole, type LaunchedRoleRollbackState } from "./work-group-lead-launch.ts";
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
@@ -255,6 +261,29 @@ async function wakeLiaisonBestEffort(
   }
 }
 
+/** The project a terminal's label names, or `null` when the board does not know it. */
+function findBoardProject(boardService: Pick<BoardService, "listAgents">, label: string | undefined): ProjectId | null {
+  return boardService.listAgents({ kind: "owner" }).projects.find((project) => project.id === label)?.id ?? null;
+}
+
+/** A new version of a question waits for an answer to the old one that is being delivered. */
+function recordDispatchReport(
+  deps: Pick<DispatchServiceDeps, "herdrClient" | "herdrDispatch">, report: WorkGroupInboxEntry, replaces: string | undefined, machineCtx: MachineLookupContext,
+): Promise<PlacedReport> {
+  const place = () => casUpdateDoc<DispatchInboxDoc, PlacedReport>({
+    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, docName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
+    parseDoc: (raw) => DispatchInboxDocSchema.parse(raw),
+    mutate: (current) => {
+      const base: DispatchInboxDoc = current ?? { groupId: WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID, entries: [] };
+      const isOwn = (item: WorkGroupInboxEntry): boolean => sameTerminalRef(item.from, report.from, machineCtx);
+      const existing = base.entries.find((item) => item.id === report.id || (item.seq === report.seq && isOwn(item)));
+      const placed = placeReport({ entries: base.entries, report, existing, replaces, isOwn });
+      return { nextDoc: placed.changed ? { ...base, entries: pruneInboxEntries(placed.entries) } : base, shouldWrite: placed.changed, result: placed };
+    },
+  });
+  return replaces === undefined ? place() : runInAskLane(deps.herdrClient, WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID, replaces, place);
+}
+
 export async function runReportDispatchOp(
   deps: Pick<DispatchServiceDeps, "herdrClient" | "herdrDispatch" | "boardService" | "store" | "logger" | "nowIso">,
   identity: Identity,
@@ -266,26 +295,23 @@ export async function runReportDispatchOp(
   const targetTerminal = listed.terminals.find((t) => t.address === resolvedFrom.address);
   if (!canReportDispatch(identity, resolvedFrom, targetTerminal, machineCtx)) return forbiddenError(identity, "workGroups.reportDispatch");
   const compact = summarizeReportPayload(input.report);
-  const entry: WorkGroupInboxEntry = {
+  const projectId = findBoardProject(deps.boardService, targetTerminal?.labels["orca.project"]);
+  const issueNumber = parseTicketLabel(targetTerminal?.labels["orca.ticket"]);
+  const report: WorkGroupInboxEntry = {
     id: `${resolvedFrom.address}#${String(input.seq)}`, seq: input.seq, time: deps.nowIso, from: input.from,
     role: findMemberRoleFromTerminals(listed.terminals, resolvedFrom), kind: compact.kind, summary: compact.summary,
     links: [...compact.links], read: false,
+    ...(input.report.kind === "decide" ? { ask: buildInboxAsk(input.report, { fromLead: false, issueNumber, projectId }, deps.nowIso) } : {}),
   };
-  const outcome = await casUpdateDoc({
-    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, docName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME,
-    parseDoc: (raw) => DispatchInboxDocSchema.parse(raw),
-    mutate: (current) => {
-      const base = current ?? { groupId: WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID, entries: [] };
-      const existing = base.entries.find((item) => item.id === entry.id || (item.seq === entry.seq && sameTerminalRef(item.from, entry.from, machineCtx)));
-      if (existing !== undefined) return { nextDoc: base, shouldWrite: false, result: { entry: existing, duplicate: true } };
-      return { nextDoc: { groupId: WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID, entries: pruneInboxEntries([...base.entries, entry]) }, shouldWrite: true, result: { entry, duplicate: false } };
-    },
-  });
-  if (!outcome.duplicate) {
+  const outcome = await recordDispatchReport(deps, report, input.report.kind === "decide" ? input.report.replaces : undefined, machineCtx);
+  if (!outcome.ok) return invalidInput("report.replaces", outcome.message);
+  const { entry } = outcome;
+  if (outcome.changed) {
+    notifyInboxChanged(deps.herdrClient, { projectId, groupId: WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID });
     const liaison = findMasterLiaisonTerminal(listed.terminals, machineCtx, targetTerminal?.labels["orca.project"]);
     if (liaison !== null) {
-      await wakeLiaisonBestEffort(deps, liaison, `[${WORK_GROUP_DISPATCH_INBOX_DOC_NAME}] ${resolvedFrom.terminalId} (${entry.role}) ${entry.kind} #${String(entry.seq)}: ${entry.summary}`);
+      await wakeLiaisonBestEffort(deps, liaison, `[${WORK_GROUP_DISPATCH_INBOX_DOC_NAME}] ${resolvedFrom.terminalId} (${entry.role}) ${entry.kind} #${String(entry.seq)}: ${entry.summary}${tagEntryToAnswer(entry)}`);
     }
   }
-  return { ok: true, output: { inboxDocName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME, entry: outcome.entry, duplicate: outcome.duplicate } };
+  return { ok: true, output: { inboxDocName: WORK_GROUP_DISPATCH_INBOX_DOC_NAME, entry, duplicate: !outcome.changed } };
 }
