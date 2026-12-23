@@ -12,7 +12,7 @@ export const JOURNAL_NOTE_MAX_LENGTH = 500;
 export const JOURNAL_NO_COMMIT = "none";
 
 export const JOURNAL_VERDICT_KINDS = ["review_passed", "review_rejected", "judge_passed", "judge_rejected"] as const;
-export const JournalVerdictKindSchema = z.enum(JOURNAL_VERDICT_KINDS);
+const JournalVerdictKindSchema = z.enum(JOURNAL_VERDICT_KINDS);
 export type JournalVerdictKind = z.infer<typeof JournalVerdictKindSchema>;
 
 /** Stored for good: a kind may be added, but never renamed or removed. */
@@ -35,24 +35,21 @@ export const JOURNAL_ENTRY_KINDS = [
   "mistake",
   "group_disbanded",
 ] as const;
-export const JournalEntryKindSchema = z.enum(JOURNAL_ENTRY_KINDS);
+const JournalEntryKindSchema = z.enum(JOURNAL_ENTRY_KINDS);
 export type JournalEntryKind = z.infer<typeof JournalEntryKindSchema>;
 
 /** The only kinds accepted from the command; every other kind is written by the backend. */
 export const JOURNAL_NOTE_KINDS = ["rework_reason", "mistake", ...JOURNAL_VERDICT_KINDS] as const;
-export const JournalNoteKindSchema = z.enum(JOURNAL_NOTE_KINDS);
-export type JournalNoteKind = z.infer<typeof JournalNoteKindSchema>;
+const JournalNoteKindSchema = z.enum(JOURNAL_NOTE_KINDS);
 
 export const JOURNAL_STEPS = ["write_tests", "implement", "review", "judge"] as const;
-export const JournalStepSchema = z.enum(JOURNAL_STEPS);
-export type JournalStep = z.infer<typeof JournalStepSchema>;
+const JournalStepSchema = z.enum(JOURNAL_STEPS);
 
+/** @public `overview.part.ts` (#1347) imports it. */
 export const JournalPrecisionSchema = z.enum(["exact", "no_later_than", "unknown"]);
-export type JournalPrecision = z.infer<typeof JournalPrecisionSchema>;
 
 /** `live`: recorded as it happened. `backfill`: recovered later. `ai`: sent with the command. */
-export const JournalSourceSchema = z.enum(["live", "backfill", "ai"]);
-export type JournalSource = z.infer<typeof JournalSourceSchema>;
+const JournalSourceSchema = z.enum(["live", "backfill", "ai"]);
 
 export function isJournalVerdictKind(kind: string): kind is JournalVerdictKind {
   return JournalVerdictKindSchema.safeParse(kind).success;
@@ -217,7 +214,6 @@ export const JournalEntrySchema = z.strictObject({
   commit: JournalCommitSchema.nullable(),
   note: JournalNoteTextSchema.nullable(),
 });
-export type JournalEntry = z.infer<typeof JournalEntrySchema>;
 
 // ---------------------------------------------------------------------------------------------
 // Progress of one issue
@@ -236,10 +232,10 @@ export const JOURNAL_STAGES = [
   "ejected",
   "pr_closed",
 ] as const;
+/** @public `overview.part.ts` (#1347) imports it. */
 export const JournalStageSchema = z.enum(JOURNAL_STAGES);
-export type JournalStage = z.infer<typeof JournalStageSchema>;
 
-export const JournalProgressStepSchema = z.strictObject({
+const JournalProgressStepSchema = z.strictObject({
   stage: JournalStageSchema,
   since: IsoTimestampSchema.nullable(),
   precision: JournalPrecisionSchema,
@@ -248,7 +244,6 @@ export const JournalProgressStepSchema = z.strictObject({
   /** When that role ended without handing over or giving a verdict. */
   endedAt: IsoTimestampSchema.nullable(),
 });
-export type JournalProgressStep = z.infer<typeof JournalProgressStepSchema>;
 
 export const JournalProgressSchema = z.strictObject({
   done: z.boolean(),
@@ -262,7 +257,6 @@ export const JournalProgressSchema = z.strictObject({
   /** Empty once done. Several entries when several reviews or judges are still open. */
   steps: z.array(JournalProgressStepSchema),
 });
-export type JournalProgress = z.infer<typeof JournalProgressSchema>;
 
 // ---------------------------------------------------------------------------------------------
 // Procedure inputs and outputs
@@ -294,14 +288,12 @@ export const NoteJournalInputSchema = z
       }
     }
   });
-export type NoteJournalInput = z.infer<typeof NoteJournalInputSchema>;
 
 export const NoteJournalOutputSchema = z.strictObject({
   entry: JournalEntrySchema,
   /** True when it had been recorded before; `entry` is then the stored one. */
   duplicate: z.boolean(),
 });
-export type NoteJournalOutput = z.infer<typeof NoteJournalOutputSchema>;
 
 const KindsFilterSchema = z.array(JournalEntryKindSchema).min(1);
 
@@ -316,7 +308,6 @@ export const ListJournalByIssueInputSchema = z.strictObject({
   kinds: KindsFilterSchema.optional(),
   groupId: WorkGroupDocGroupIdSchema.optional(),
 });
-export type ListJournalByIssueInput = z.infer<typeof ListJournalByIssueInputSchema>;
 
 export const ListJournalByTimeInputSchema = z.strictObject({
   from: IsoTimestampSchema,
@@ -325,13 +316,11 @@ export const ListJournalByTimeInputSchema = z.strictObject({
   projectId: ProjectIdFilterSchema.optional(),
   groupId: WorkGroupDocGroupIdSchema.optional(),
 });
-export type ListJournalByTimeInput = z.infer<typeof ListJournalByTimeInputSchema>;
 
 export const ListOpenJournalInputSchema = z.strictObject({
   projectId: ProjectIdFilterSchema.optional(),
   groupId: WorkGroupDocGroupIdSchema.optional(),
 });
-export type ListOpenJournalInput = z.infer<typeof ListOpenJournalInputSchema>;
 
 /** Entries still waiting to be written, over the whole journal whatever the filter. */
 const UnrecordedCountSchema = z.number().int().nonnegative();
@@ -340,13 +329,11 @@ export const ListJournalByTimeOutputSchema = z.strictObject({
   entries: z.array(JournalEntrySchema),
   unrecordedCount: UnrecordedCountSchema,
 });
-export type ListJournalByTimeOutput = z.infer<typeof ListJournalByTimeOutputSchema>;
 
 export const ListJournalByIssueOutputSchema = ListJournalByTimeOutputSchema.extend({
   /** Computed from every entry of the issue, whatever `kinds` asks for. */
   progress: JournalProgressSchema,
 });
-export type ListJournalByIssueOutput = z.infer<typeof ListJournalByIssueOutputSchema>;
 
 export const OpenJournalIssueSchema = z.strictObject({
   projectId: ProjectIdSchema,
@@ -356,10 +343,8 @@ export const OpenJournalIssueSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
   progress: JournalProgressSchema,
 });
-export type OpenJournalIssue = z.infer<typeof OpenJournalIssueSchema>;
 
 export const ListOpenJournalOutputSchema = z.strictObject({
   issues: z.array(OpenJournalIssueSchema),
   unrecordedCount: UnrecordedCountSchema,
 });
-export type ListOpenJournalOutput = z.infer<typeof ListOpenJournalOutputSchema>;
