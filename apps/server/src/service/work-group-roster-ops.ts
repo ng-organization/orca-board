@@ -254,16 +254,9 @@ export async function clearMemberStagedDirInRoster(params: {
           return m;
         }
         changed = true;
-        return {
-          terminalId: m.terminalId,
-          address: m.address,
-          role: m.role,
-          deliveredReportSeq: m.deliveredReportSeq,
-          ...(m.aiProgram !== undefined ? { aiProgram: m.aiProgram } : {}),
-          ...(m.model !== undefined ? { model: m.model } : {}),
-          ...(m.degradedToSameVendor !== undefined ? { degradedToSameVendor: m.degradedToSameVendor } : {}),
-          ...(m.agentId !== undefined ? { agentId: m.agentId } : {}),
-        };
+        const cleared: WorkGroupMemberRecord = { ...m };
+        delete cleared.stagedDir;
+        return cleared;
       });
       return { nextDoc: { ...current, members }, shouldWrite: changed, result: changed };
     },

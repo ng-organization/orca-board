@@ -108,7 +108,7 @@ function upsertRosterMember(
   const existing = members[idx];
   const prevSeq = existing?.deliveredReportSeq ?? 0;
   const deliveredSeq = Math.max(prevSeq, seq);
-  const updated: WorkGroupMemberRecord = { terminalId: resolvedMember.terminalId, address: resolvedMember.address, role: existing?.role ?? validRole, deliveredReportSeq: deliveredSeq };
+  const updated: WorkGroupMemberRecord = { role: validRole, ...existing, terminalId: resolvedMember.terminalId, address: resolvedMember.address, deliveredReportSeq: deliveredSeq };
   return { nextMembers: members.map((item, i) => (i === idx ? updated : item)), prevSeq, deliveredSeq };
 }
 
