@@ -22,6 +22,7 @@ const STARTUP_STOPS = {
   login: "the program is stopped at a login dialog",
   permission: "the program is stopped at a permission dialog",
   unrecognized: "the program is stopped at an unrecognized dialog",
+  screen_unreadable: "the program is waiting for an answer, but its screen could not be read",
   no_response: "the program did not respond in time",
 } as const;
 export type StartupStop = keyof typeof STARTUP_STOPS;
