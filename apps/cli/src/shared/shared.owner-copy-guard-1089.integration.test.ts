@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { REFUSED_BEFORE_ACTING } from "../shared/owner-copy-guard.e2e-helper.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const E2E_FILE = join(HERE, "serve-command.owner-copy-guard.e2e.test.ts");
+const E2E_FILE = join(HERE, "..", "system-service", "serve-command.owner-copy-guard.e2e.test.ts");
 const SANDBOX_HELPER = join(HERE, "..", "shared", "owner-copy-sandbox.e2e-helper.ts");
 const GUARD_HELPER = join(HERE, "..", "shared", "owner-copy-guard.e2e-helper.ts");
 const VITEST_CONFIG = join(HERE, "..", "..", "..", "..", "vitest.config.ts");
