@@ -89,6 +89,7 @@ function MobileHeaderAndDrawerHarness(): ReactElement {
         waitingAgentCount={0}
         isDisconnected={false}
         activeEntry={null}
+        onOpenConversations={() => undefined}
         onOpenDevices={() => undefined}
         onOpenIssues={() => undefined}
         onOpenCi={() => undefined}

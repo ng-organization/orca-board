@@ -4,7 +4,7 @@ import { z } from "zod";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { NARROW, withConversationBoard } from "./board-conversation-style-test-fixture.ts";
 import { boxOf, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
-import { switchBoardLocale } from "./testing/board-open-page-test-fixture.ts";
+import { readMoreMenu, switchBoardLocale } from "./testing/board-open-page-test-fixture.ts";
 
 // #641 验收标准（手机 390×844）：满屏列表、三条杠抽屉交互、滚动不穿透、琥珀点，以及 #613 安全区与视口锁定。
 
@@ -159,7 +159,7 @@ async function waitForDialogClosed(page: Page): Promise<void> {
   ).toBe(0);
 }
 
-it("#641 验收 2（手机 390×844 满屏列表）：没置顶没打开对话时满屏显示列表，无全局顶栏与连接小标，列表顶有对话与等待数，列表底有设备与语言入口", async () => {
+it("#641 验收 2（手机 390×844 满屏列表）：没置顶没打开对话时满屏显示列表，无全局顶栏与连接小标，列表顶有对话与等待数，列表底有「对话、工单、更多」，设备与语言在「更多」里", async () => {
   await withShellBoard(HOME_TERMINALS, async ({ openBoard }) => {
     const page = await openBoard({ viewport: MOBILE, locale: "zh-CN", waitForList: false });
     await waitForListVisible(page);
@@ -180,8 +180,8 @@ it("#641 验收 2（手机 390×844 满屏列表）：没置顶没打开对话�
 
     const bottomEntries = page.getByTestId("sidebar-bottom-entries").filter({ visible: true });
     await bottomEntries.waitFor({ state: "visible", timeout: 5_000 });
-    expect.soft(await bottomEntries.getByTestId("devices-open-button").isVisible(), "列表底有「设备」入口").toBe(true);
-    expect.soft(await bottomEntries.getByTestId("locale-toggle").isVisible(), "列表底有「中/EN」入口").toBe(true);
+    expect.soft((await bottomEntries.getByRole("button").allInnerTexts()).map((text) => text.trim()), "列表底是「对话、工单、更多」").toEqual(["对话", "工单", "更多"]);
+    expect.soft(await readMoreMenu(page), "「更多」里有「设备」和「中/EN」入口").toEqual(["CI", "额度", "设备", "切换界面语言 中/EN"]);
 
     const viewport = await readViewportMetrics(page);
     expect(viewport.scrollWidth, "满屏列表无横向溢出").toBeLessThanOrEqual(viewport.clientWidth + 1);

@@ -29,9 +29,9 @@ import {
   textOf,
   toggleOf,
 } from "./sidebar-issues-test-fixture.tsx";
-import { openBoardPage } from "./open-board-page-test-fixture.ts";
+import { moreMenuTexts, openBoardPage, openMoreMenu } from "./open-board-page-test-fixture.ts";
 
-// #532 验收标准 1–5、7（按 #648 U11 / #771 更新，组件测试，宽屏 1280px）：左栏底部五入口接通主区「工单」与「CI」子页（并在 CI 与语言切换之间含「额度」），左栏始终保留对话列表，工单页带按项目筛选控件。
+// #532 验收标准 1–5、7（按 #648 U11 / #771 更新，组件测试，宽屏 1280px）：左栏底部「工单、更多」接通主区「工单」与「CI」子页（CI、额度、设备、语言切换在「更多」里），左栏始终保留对话列表，工单页带按项目筛选控件。
 
 afterEach(() => {
   cleanup();
@@ -42,33 +42,35 @@ interface EntriesSeen {
   readonly tabCount: number;
   readonly headerTitle: string;
   readonly labels: string[];
+  readonly moreLabels: string[];
   readonly pressed: (string | null)[];
   readonly listShown: boolean;
   readonly issuesShown: boolean;
 }
 
 async function readDefaultEntries(locale: Locale): Promise<EntriesSeen> {
-  const { sidebar } = await openBoardWithConversation(locale);
+  const { user, sidebar } = await openBoardWithConversation(locale);
   const entries = bottomEntriesOf(sidebar);
-  const seen: EntriesSeen = {
+  const seen: Omit<EntriesSeen, "moreLabels"> = {
     tabCount: sidebar.querySelectorAll('[role="tablist"], [role="tab"]').length,
     headerTitle: sidebar.querySelector('[data-testid="sidebar-header"]')?.textContent.trim() ?? "",
     labels: entries.map(textOf),
-    pressed: entries.slice(0, 4).map((el) => el.getAttribute("aria-pressed")),
+    pressed: entries.map((el) => el.getAttribute("aria-pressed")),
     listShown: conversationListShown(sidebar),
     issuesShown: issuesPage() !== null,
   };
+  const moreLabels = moreMenuTexts(await openMoreMenu((el) => user.click(el), sidebar));
   cleanup();
-  return seen;
+  return { ...seen, moreLabels };
 }
 
-it("#532 第 1 条（按 #648 U11 / #771 更新）：左栏无 tablist，顶部显示对话标题，底部有设备、工单、CI、额度、语言切换五个入口，默认均未按下且左栏始终显示对话列表", async () => {
+it("#532 第 1 条（按 #648 U11 / #771 更新）：左栏无 tablist，顶部显示对话标题，底部有「工单、更多」，「更多」里有 CI、额度、设备、语言切换，默认均未按下且左栏始终显示对话列表", async () => {
   const zh = await readDefaultEntries("zh-CN");
   const en = await readDefaultEntries("en");
-  const defaults = { tabCount: 0, pressed: ["false", "false", "false", "false"], listShown: true, issuesShown: false };
-  expect(zh).toEqual({ headerTitle: "对话", labels: ["设备", "工单", "CI", "额度", "中/EN"], ...defaults });
-  expect(en).toEqual({ headerTitle: enMessages["board.conversations_title"], labels: ["Devices", "Issues", "CI", "Quota", "EN/ZH"], ...defaults });
-  const enIssues = en.labels[1] ?? "";
+  const defaults = { tabCount: 0, pressed: ["false", "false"], listShown: true, issuesShown: false };
+  expect(zh).toEqual({ headerTitle: "对话", labels: ["工单", "更多"], moreLabels: ["CI", "额度", "设备", "切换界面语言", "中/EN"], ...defaults });
+  expect(en).toEqual({ headerTitle: enMessages["board.conversations_title"], labels: ["Issues", "More"], moreLabels: ["CI", "Quota", "Devices", "Switch display language", "EN/ZH"], ...defaults });
+  const enIssues = en.labels[0] ?? "";
   expect(enIssues).toMatch(/^[A-Za-z][A-Za-z -]*$/u);
   const zhKeys = keysWithValue("zh-CN", "工单");
   expect(keysWithValue("en", enIssues).filter((key) => zhKeys.includes(key))).not.toEqual([]);
@@ -113,23 +115,25 @@ it("#532 第 2 条（按 #648 U11 更新）：点底部「工单」后右侧主�
   expect(readTree(), "切回后项目展开状态与选中的对话完整保留").toEqual(before);
 });
 
-it("#532 第 3 条（按 #648 U11 更新）：底部「工单」「CI」按钮通过 aria-pressed 互斥高亮并在主区切换，点左栏对话后清除高亮", async () => {
+it("#532 第 3 条（按 #648 U11 更新）：底部「工单」和「更多」里的「CI」用键盘打开，「工单」「更多」通过 aria-pressed 互斥高亮并在主区切换，点左栏对话后清除高亮", async () => {
   const { user, sidebar } = await openBoardWithConversation("zh-CN");
   const issuesBtn = bottomEntryByTestId(sidebar, "issues-open-button");
-  const ciBtn = bottomEntryByTestId(sidebar, "ci-open-button");
+  const moreBtn = bottomEntryByTestId(sidebar, "more-open-button");
 
   issuesBtn.focus();
   await user.keyboard("{Enter}");
   await waitFor(() => {
     expect(issuesBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(ciBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(moreBtn.getAttribute("aria-pressed")).toBe("false");
     expect(issuesPage(detailStage() ?? document)).not.toBeNull();
   });
 
-  ciBtn.focus();
+  moreBtn.focus();
   await user.keyboard("{Enter}");
+  await screen.findByTestId("more-menu-popup");
+  await user.keyboard("{Home}{Enter}");
   await waitFor(() => {
-    expect(ciBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(moreBtn.getAttribute("aria-pressed")).toBe("true");
     expect(issuesBtn.getAttribute("aria-pressed")).toBe("false");
     expect(ciPage(detailStage() ?? document)).not.toBeNull();
     expect(issuesPage()).toBeNull();
@@ -140,7 +144,7 @@ it("#532 第 3 条（按 #648 U11 更新）：底部「工单」「CI」按钮�
   await user.click(agentRow);
   await waitFor(() => {
     expect(issuesBtn.getAttribute("aria-pressed")).toBe("false");
-    expect(ciBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(moreBtn.getAttribute("aria-pressed")).toBe("false");
     expect(screen.queryByTestId("conversation-view")).not.toBeNull();
   });
 });

@@ -9,7 +9,7 @@ import {
   type QuotaBoard, type QuotaPageHandle,
 } from "./board-quota-test-fixture.ts";
 import { LEAK, PRIVATE_TOKENS } from "./quota-tool-output-test-fixture.ts";
-import { openBoardPage, switchBoardLocale, tapEntry } from "./testing/board-open-page-test-fixture.ts";
+import { openBoardPage, readMoreMenu, switchBoardLocale, tapEntry } from "./testing/board-open-page-test-fixture.ts";
 
 // #771 验收测试（#738 额度页 5/5）：真后台 + 真浏览器 + 假查额度命令（Claude Code 走公开标准格式、agy 走 agy-swap 格式，
 // Codex 不配命令）。造数里每个账号都带邮箱、工具人名别名、组织名等隐私字段，配置里给短名「主力」「备用」「Gemini 主号（夜班）」。
@@ -167,6 +167,8 @@ it("#771 验收 2（电脑 1280×800 鼠标）：同一份数据在宽屏下同�
   }
 });
 
+const ZH_MORE = ["CI", "额度", "设备", "切换界面语言 中/EN"];
+
 async function switchLocale(handle: QuotaPageHandle, expectFirst: string): Promise<readonly string[]> {
   await switchBoardLocale(handle.page);
   await expect.poll(async () => (await measureBottomNav(handle.page, NAV)).buttons[0]?.text, {
@@ -196,16 +198,19 @@ it("#771 验收 5（电脑 1280×800）：切到英文后额度页标题、分�
   try {
     await openBoardPage(handle.page, "quota", { entryMs: null });
     await waitForQuotaRows(handle);
-    expect.soft((await measureBottomNav(handle.page, NAV)).buttons.map((b) => b.text), "中文底行入口").toEqual(["设备", "工单", "CI", "额度", "中/EN"]);
+    expect.soft((await measureBottomNav(handle.page, NAV)).buttons.map((b) => b.text), "中文底行入口").toEqual(["工单", "更多"]);
+    expect.soft(await readMoreMenu(handle.page), "中文「更多」里的入口").toEqual(ZH_MORE);
     await expect.poll(() => quotaRefreshButton(quotaRoot(handle.page, TITLE), /^刷新/u).isVisible(), { message: "中文刷新按钮", timeout: 3_000 }).toBe(true);
 
-    const english = await switchLocale(handle, "Devices");
-    const quotaEn = english[3] ?? "";
-    expect.soft([english[0], english[1], english[2], english[4]], "英文底行入口").toEqual(["Devices", "Issues", "CI", "EN/ZH"]);
+    expect.soft(await switchLocale(handle, "Issues"), "英文底行入口").toEqual(["Issues", "More"]);
+    const english = await readMoreMenu(handle.page);
+    const quotaEn = english[1] ?? "";
+    expect.soft([english[0], english[2], english[3]], "英文「更多」里的入口").toEqual(["CI", "Devices", "Switch display language EN/ZH"]);
     expect(quotaEn.length > 0 && !HAN_OR_FULLWIDTH.test(quotaEn), `英文「额度」入口有字且不含中文（实际「${quotaEn}」）`).toBe(true);
     await expectEnglishQuotaPage(handle, quotaEn);
 
-    expect(await switchLocale(handle, "设备"), "切回中文后底行入口复原").toEqual(["设备", "工单", "CI", "额度", "中/EN"]);
+    expect(await switchLocale(handle, "工单"), "切回中文后底行入口复原").toEqual(["工单", "更多"]);
+    expect(await readMoreMenu(handle.page), "切回中文后「更多」里的入口复原").toEqual(ZH_MORE);
     await quotaHeading(handle.page, TITLE).waitFor({ state: "visible", timeout: 5_000 });
   } finally {
     await handle.close();

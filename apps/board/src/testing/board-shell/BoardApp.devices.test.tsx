@@ -24,7 +24,7 @@ import {
   createMemoryStorage,
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
-import { backToBoardList, openBoardPage, switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
+import { backToBoardList, openBoardPage, openMoreMenu, switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 const SAMPLE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
 const SERVER_TIME = "2026-12-15T12:00:00.000Z";
@@ -234,7 +234,7 @@ it("toggles devices page on desktop without back/drawer buttons, omits self revo
   });
 });
 
-it("opens mobile drawer from devices page header hamburger and navigates back via drawer entry", async () => {
+it("shows no hamburger on the mobile devices page and navigates back to the list via the bottom bar", async () => {
   const harness = await mountDevicesAppHarness(390);
 
   await screen.findByTestId("project-list");
@@ -242,9 +242,8 @@ it("opens mobile drawer from devices page header hamburger and navigates back vi
   await screen.findByText("This MacBook");
   expect(screen.queryByTestId("devices-back-button")).toBeNull();
 
-  const trigger = screen.getByTestId("mobile-drawer-trigger");
-  await harness.user.click(trigger);
-  await screen.findByRole("dialog");
+  expect(screen.queryByTestId("mobile-drawer-trigger")).toBeNull();
+  expect(screen.getAllByTestId("sidebar-bottom-entries")).toHaveLength(1);
   await backToBoardList((el) => harness.user.click(el));
 
   await waitFor(() => {
@@ -286,10 +285,11 @@ it("keeps bottom entries visible on desktop while snapshot is loading so owner c
   await screen.findByText("This MacBook");
   expect(devicesView.closest(".board-detail-stage")).toBeNull();
   expect(screen.getAllByTestId("sidebar-bottom-entries")).toHaveLength(1);
-  expect(screen.getByTestId("devices-open-button").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByTestId("more-open-button").getAttribute("aria-pressed")).toBe("true");
 
   await switchBoardLocale((el) => user.click(el));
   expect(screen.getByTestId(`device-row-${SELF_ID}`).textContent).toContain("This device");
+  await openMoreMenu((el) => user.click(el));
   expect(screen.getByTestId("devices-open-button").textContent).toContain("Devices");
 
   await backToBoardList((el) => user.click(el));

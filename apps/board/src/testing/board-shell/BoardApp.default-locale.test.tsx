@@ -14,7 +14,7 @@ import type { ConversationStreamAdapter } from "../../conversation/session/conve
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { classifyApiError, createBoardApiClient, type BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { createMemoryStorage, QueueStream } from "../conversation/board-conversation-test-fixture.ts";
-import { switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
+import { openMoreMenu, switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 const LOCALE_STORAGE_KEY = "orca-board.locale";
 const BASE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
@@ -131,15 +131,17 @@ it("applies server defaultLocale when localStorage has no user preference withou
   setNavigatorLanguage("en-US");
   globalThis.localStorage.removeItem(LOCALE_STORAGE_KEY);
 
-  mountAuthenticatedBoard({
+  const { user } = mountAuthenticatedBoard({
     settingsHandler: () => Promise.resolve(jsonResponse({ defaultLocale: "zh-CN" })),
   });
 
   await waitFor(() => {
     expect(screen.getByTestId("sidebar-header").textContent).toBe("对话");
   });
-  expect(screen.getByTestId("devices-open-button").textContent).toBe("设备");
   expect(screen.getByTestId("issues-open-button").textContent).toBe("工单");
+  expect(screen.getByTestId("more-open-button").textContent).toBe("更多");
+  await openMoreMenu((el) => user.click(el));
+  expect(screen.getByTestId("devices-open-button").textContent).toBe("设备");
   expect(screen.getByTestId("ci-open-button").textContent).toBe("CI");
   expect(globalThis.localStorage.getItem(LOCALE_STORAGE_KEY)).toBeNull();
 });
@@ -158,7 +160,7 @@ it("falls back to browser navigator.language when defaultLocale is null or setti
   expect(screen.getByTestId("issues-open-button").textContent).toBe("Issues");
   cleanup();
 
-  const { flushSettings } = mountAuthenticatedBoard({
+  const { user, flushSettings } = mountAuthenticatedBoard({
     settingsHandler: () => Promise.reject(new TypeError("network down")),
   });
   await flushSettings();
@@ -166,6 +168,7 @@ it("falls back to browser navigator.language when defaultLocale is null or setti
   await waitFor(() => {
     expect(screen.getByTestId("sidebar-header").textContent).toBe("Conversations");
   });
+  await openMoreMenu((el) => user.click(el));
   expect(screen.getByTestId("devices-open-button").textContent).toBe("Devices");
   expect(screen.queryByTestId("error-banner")).toBeNull();
 });

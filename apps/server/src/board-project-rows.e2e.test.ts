@@ -18,6 +18,7 @@ import {
   type RowsBoard,
   type RowsProject,
 } from "./board-project-rows-test-fixture.ts";
+import { readMoreMenu } from "./testing/board-open-page-test-fixture.ts";
 
 // #457 验收标准 1、3、7（真浏览器 + 假 herdr-core，1280px 宽，打开一个 AI 的对话后量左栏）。
 // 标准 7 已按 #648 U11 / #771 更新：左栏移除 role=tablist / role=tab，底部单行五个入口排在所有项目行下方。
@@ -105,8 +106,8 @@ interface BottomEntriesSummary {
   readonly entries: readonly { readonly text: string; readonly pressed: string | null; readonly shown: boolean; readonly disabled: boolean }[];
 }
 
-const EXPECTED_ZH_ENTRIES = ["设备", "工单", "CI", "额度", "中/EN"] as const;
-const EXPECTED_EN_ENTRIES = ["Devices", "Issues", "CI", "Quota", "EN/ZH"] as const;
+const EXPECTED_ZH = { bar: ["工单", "更多"], more: ["CI", "额度", "设备", "切换界面语言 中/EN"] } as const;
+const EXPECTED_EN = { bar: ["Issues", "More"], more: ["CI", "Quota", "Devices", "Switch display language EN/ZH"] } as const;
 
 function summarizeBottomEntries(state: SidebarState): BottomEntriesSummary {
   const bar = state.bottomBars[0];
@@ -129,27 +130,22 @@ function summarizeBottomEntries(state: SidebarState): BottomEntriesSummary {
   };
 }
 
-it("#457 标准 7 底部入口（按 #648 U11 / #771 更新，真浏览器）：左栏移除 role=tablist/tab，所有项目行下方有一排五个底部入口（设备、工单、CI、额度、语言切换），可见且未禁用", async () => {
+it("#457 标准 7 底部入口（按 #648 U11 / #771 更新，真浏览器）：左栏移除 role=tablist/tab，所有项目行下方有一排底部入口「工单、更多」，可见且未禁用；CI、额度、设备、语言切换在「更多」里", async () => {
   const checked: BoardLocale[] = [];
   for (const locale of ["zh-CN", "en"] as const) {
-    const labels = locale === "zh-CN" ? EXPECTED_ZH_ENTRIES : EXPECTED_EN_ENTRIES;
+    const labels = locale === "zh-CN" ? EXPECTED_ZH : EXPECTED_EN;
     await withRowsBoard({ locale, openByName: "alpha-lead" }, async ({ page }: RowsBoard) => {
       await expect.poll(async () => summarizeBottomEntries(await readSidebar(page)), {
-        message: `${locale}：左栏无 role=tablist/tab，底部一排五个入口排在所有项目行下方`,
+        message: `${locale}：左栏无 role=tablist/tab，底部一排「工单、更多」排在所有项目行下方`,
         timeout: 5_000,
       }).toEqual({
         tabLists: 0,
         tabs: 0,
         bottomBars: 1,
         belowProjectRows: true,
-        entries: [
-          { text: labels[0], pressed: "false", shown: true, disabled: false },
-          { text: labels[1], pressed: "false", shown: true, disabled: false },
-          { text: labels[2], pressed: "false", shown: true, disabled: false },
-          { text: labels[3], pressed: "false", shown: true, disabled: false },
-          { text: labels[4], pressed: null, shown: true, disabled: false },
-        ],
+        entries: labels.bar.map((text) => ({ text, pressed: "false", shown: true, disabled: false })),
       });
+      expect(await readMoreMenu(page), `${locale}：「更多」里的入口`).toEqual(labels.more);
     });
     checked.push(locale);
   }

@@ -9,7 +9,7 @@ import { openAgentConversation } from "./board-conversation-u5-test-fixture.ts";
 import { routeQuotaPayload } from "./board-quota-data-test-fixture.ts";
 import { readPageOverflow } from "./board-quota-measure-test-fixture.ts";
 import { quotaHeading, quotaRoot, startQuotaBoard, type QuotaBoard } from "./board-quota-test-fixture.ts";
-import { openBoardPage, tapEntry } from "./testing/board-open-page-test-fixture.ts";
+import { backToBoardList, openBoardPage, tapEntry } from "./testing/board-open-page-test-fixture.ts";
 
 const TITLE = "额度";
 /** 2 天 23 小时 30 分：跟现在一定不是同一天，测试跑多慢都还是「2 天 23 小时」。 */
@@ -123,6 +123,7 @@ it.each([390, 320])("手机触屏 %i 宽：额度页和对话面板都放得下�
     await quotaHeading(page, TITLE).waitFor({ state: "visible", timeout: 5_000 });
     expect(await overflowOnceReadable(page, quotaRoot(page, TITLE), "page", `额度页 ${String(width)}`), "整页没有横向溢出").toBeLessThanOrEqual(0);
 
+    await backToBoardList(page, { press: tapEntry, entryMs: null });
     await openAgentConversation(page, "m1:t1");
     await page.getByTestId("conversation-view").locator("header").first().getByRole("button", { name: /额度/u }).tap();
     const panel = page.getByRole("dialog", { name: "模型与用量" });

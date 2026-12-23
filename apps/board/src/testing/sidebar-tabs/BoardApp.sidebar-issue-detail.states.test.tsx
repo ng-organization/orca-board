@@ -208,7 +208,8 @@ async function openNarrowIssues(locale: Locale, detailApi: FakeIssueDetailApi = 
   await screen.findByTestId("project-list");
   await openBoardPage((el) => user.click(el), "issues");
   const page = await waitFor(() => {
-    expect(screen.queryByTestId("mobile-drawer-trigger"), "390px 工单主区顶部带左上汉堡按钮").not.toBeNull();
+    expect(screen.queryByTestId("mobile-drawer-trigger"), "390px 工单主区顶部没有左上汉堡按钮").toBeNull();
+    expect(screen.queryByTestId("sidebar-bottom-entries"), "390px 工单主区底下有底栏").not.toBeNull();
     const found = issuesPage(document.body);
     if (found === null) throw new Error("narrow view has no sidebar-issues-page");
     return found;

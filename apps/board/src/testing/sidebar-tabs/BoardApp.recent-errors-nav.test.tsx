@@ -90,7 +90,7 @@ afterEach(() => {
   setViewportWidth(1024);
 });
 
-it("clears selected issue and preserves mobile drawer trigger when jumping from issue detail error to recent errors", async () => {
+it("clears selected issue and keeps the mobile bottom bar (no drawer trigger) when jumping from issue detail error to recent errors", async () => {
   const baseFetch = createFakeSeg3Fetch(
     { sendAttempts: 0, interruptCalls: 0, markReadCalls: 0, uploadedImages: 0 },
     new QueueStream<ConversationEvent>(),
@@ -144,9 +144,10 @@ it("clears selected issue and preserves mobile drawer trigger when jumping from 
   const highlighted = await within(recentPage).findByTestId(`recent-error-row-${ISSUE_ERROR_ID}`);
   expect(highlighted.getAttribute("data-highlighted")).toBe("true");
 
-  const drawerTrigger = screen.getByTestId("mobile-drawer-trigger");
-  fireEvent.click(drawerTrigger);
-  expect(await screen.findByTestId("mobile-drawer-content")).toBeTruthy();
+  expect(screen.queryByTestId("mobile-drawer-trigger")).toBeNull();
+  fireEvent.click(within(screen.getByTestId("sidebar-bottom-entries")).getByTestId("conversations-open-button"));
+  expect(await screen.findByTestId("project-list")).toBeTruthy();
+  expect(screen.queryByTestId("recent-errors-page")).toBeNull();
 });
 
 it("refetches recent errors and updates highlight and badge when jumping with a new errorId while recent errors page is already open", async () => {

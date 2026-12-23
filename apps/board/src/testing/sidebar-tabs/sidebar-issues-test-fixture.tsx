@@ -118,7 +118,7 @@ export function selectedTreeItem(sidebar: HTMLElement): string | null {
   return sidebar.querySelector('[role="treeitem"][aria-selected="true"]')?.getAttribute("data-terminal-id") ?? null;
 }
 
-export type BottomEntryTestId = "devices-open-button" | "issues-open-button" | "ci-open-button" | "locale-toggle";
+export type BottomEntryTestId = "issues-open-button" | "more-open-button";
 
 export function bottomEntriesOf(scope: ParentNode = document): HTMLElement[] {
   return Array.from(scope.querySelectorAll<HTMLElement>('[data-testid="sidebar-bottom-entries"] button'));

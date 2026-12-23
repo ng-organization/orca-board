@@ -147,7 +147,8 @@ it("#532 第 6 条（按 #648 U11 更新）：手机宽度 390px 下能从底部
       await openMobileIssuesEntry(page);
       const issuesPage = page.getByTestId("sidebar-issues-page");
       await issuesPage.waitFor({ state: "visible", timeout: 5_000 });
-      await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 5_000 });
+      await page.getByTestId("sidebar-bottom-entries").filter({ visible: true }).waitFor({ state: "visible", timeout: 5_000 });
+      expect(await page.getByTestId("mobile-drawer-trigger").count(), "工单页没有三条杠").toBe(0);
 
       await chooseProject(issuesPage, target);
       await expect.poll(() => selectedProject(issuesPage), { message: `390px 宽下用筛选控件选中「${target}」`, timeout: 5_000 }).toBe(target);

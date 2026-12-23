@@ -26,7 +26,7 @@ import {
 import { startServer, type RunningServer } from "./index.ts";
 import { cleanupQuotaApi, writeFakeQuotaCommand } from "./quota-api-test-fixture.ts";
 import { LEAK, PRIVATE_TOKENS } from "./quota-tool-output-test-fixture.ts";
-import { openBoardPage, switchBoardLocale, tapEntry } from "./testing/board-open-page-test-fixture.ts";
+import { openBoardPage, readMoreMenu, switchBoardLocale, tapEntry } from "./testing/board-open-page-test-fixture.ts";
 
 const TITLE = "额度";
 const NAV = /^(看板底部入口|Board navigation)$/u;
@@ -200,11 +200,11 @@ async function pageText(page: Page, title: string): Promise<string> {
 
 /** 点中/EN 切到英文，等底行入口换成英文，返回英文的额度页标题（底行同一位置的入口名）。 */
 async function switchToEnglish(page: Page): Promise<string> {
-  const index = (await measureBottomNav(page, NAV)).buttons.findIndex((button) => button.text === TITLE);
+  const index = (await readMoreMenu(page)).indexOf(TITLE);
   await switchBoardLocale(page);
-  await expect.poll(async () => (await measureBottomNav(page, NAV)).buttons[0]?.text, { message: "切英文后底行第一个入口变成 Devices", timeout: 5_000 })
-    .toBe("Devices");
-  const title = (await measureBottomNav(page, NAV)).buttons[index]?.text ?? "";
+  await expect.poll(async () => (await measureBottomNav(page, NAV)).buttons[0]?.text, { message: "切英文后底行第一个入口变成 Issues", timeout: 5_000 })
+    .toBe("Issues");
+  const title = (await readMoreMenu(page))[index] ?? "";
   expect(title.length > 0 && !HAN_OR_FULLWIDTH.test(title), `英文「额度」入口有字且不含中文（实际「${title}」）`).toBe(true);
   await quotaHeading(page, title).waitFor({ state: "visible", timeout: 5_000 });
   return title;

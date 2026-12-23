@@ -34,7 +34,7 @@ import {
 //   it that carries `aria-expanded`. Clicking it opens / closes the project; Tab can land on it;
 // - the project block `data-testid="project-section-<project id>"` (#431) holds the project row and, under it,
 //   the project's tree; every terminal row is `[role="treeitem"][data-terminal-id="m1:<address>"]` (#352);
-// - the bottom entry bar `[data-testid="sidebar-bottom-entries"]` sits below the project rows with four buttons (`role="tablist"` removed in #648).
+// - the bottom entry bar `[data-testid="sidebar-bottom-entries"]` sits below the project rows; CI, quota, devices and the language switch live in its "more" menu (`role="tablist"` removed in #648).
 // Project ids come from the server's own `GET /api/agents`.
 
 const NO_SESSION: SessionLocatorPort = { locate: () => Promise.resolve({ kind: "empty" }) };

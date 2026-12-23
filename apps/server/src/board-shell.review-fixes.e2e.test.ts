@@ -215,8 +215,8 @@ it("#398 审查 4 吸顶报错条：滚到底后全局报错条不盖住左栏�
 
     for (const locator of [
       page.getByTestId("sidebar-header").filter({ visible: true }),
-      page.getByTestId("devices-open-button").filter({ visible: true }),
-      page.getByTestId("locale-toggle").filter({ visible: true }),
+      page.getByTestId("issues-open-button").filter({ visible: true }),
+      page.getByTestId("more-open-button").filter({ visible: true }),
     ]) {
       const itemBox = await boxOf(locator);
       expect(boxesOverlap(bannerBox, itemBox), "吸顶报错条不能盖住左栏头尾元素").toBe(false);
@@ -243,8 +243,9 @@ it("#398 审查 5 窄屏列表头与底部入口：320–360 宽中英文都不�
       expect(overflow.scrollWidth, `${String(c.width)}px ${c.locale}：页面不横向溢出`).toBeLessThanOrEqual(overflow.clientWidth);
       for (const locator of [
         page.getByTestId("sidebar-header").getByText(c.title, { exact: true }),
-        page.getByTestId("devices-open-button").filter({ visible: true }),
-        page.getByTestId("locale-toggle").filter({ visible: true }),
+        page.getByTestId("conversations-open-button").filter({ visible: true }),
+        page.getByTestId("issues-open-button").filter({ visible: true }),
+        page.getByTestId("more-open-button").filter({ visible: true }),
       ]) {
         const box = await boxOf(locator);
         expect(box.left, `${String(c.width)}px ${c.locale}：元素不超出左沿`).toBeGreaterThanOrEqual(-0.5);
