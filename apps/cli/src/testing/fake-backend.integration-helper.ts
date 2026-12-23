@@ -1,14 +1,16 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { OpenAPIHandler } from "@orpc/openapi/node";
-import { implement } from "@orpc/server";
+import { ORPCError, implement } from "@orpc/server";
 import {
   AUTHORIZATION_HEADER,
   CONTRACT_VERSION,
   CONTRACT_VERSION_HEADER,
   PAIRING_TTL_SECONDS,
   contract,
+  listContractProcedures,
   type AgentSummary,
+  type AnyContractRouter,
   type DeviceSummary,
   type ListAgentsOutput,
 } from "@orca-board/contract";
@@ -271,26 +273,18 @@ export async function startOpenApiHttpServer(
   };
 }
 
-function createFakeWorkGroupAndSlotHandlers() {
-  const unavailable = ({ errors }: { readonly errors: { readonly BACKEND_UNAVAILABLE: (input: { readonly data: { readonly params: Record<string, never>; readonly retryable: true; readonly aiHint: "retry_with_backoff" } }) => Error } }): never => {
-    throw errors.BACKEND_UNAVAILABLE({ data: { params: {}, retryable: true, aiHint: "retry_with_backoff" } });
-  };
-  return {
-    workGroups: {
-      start: os.workGroups.start.handler(unavailable), list: os.workGroups.list.handler(() => ({ workGroups: [] })),
-      get: os.workGroups.get.handler(unavailable), checkDevice: os.workGroups.checkDevice.handler(unavailable),
-      spawn: os.workGroups.spawn.handler(unavailable), report: os.workGroups.report.handler(unavailable),
-      setQueue: os.workGroups.setQueue.handler(unavailable),
-      wait: os.workGroups.wait.handler(unavailable), waitAll: os.workGroups.waitAll.handler(unavailable),
-      disband: os.workGroups.disband.handler(unavailable), merge: os.workGroups.merge.handler(unavailable),
-      dispatch: os.workGroups.dispatch.handler(unavailable),
-      reportDispatch: os.workGroups.reportDispatch.handler(unavailable),
-    },
-    slots: {
-      acquire: os.slots.acquire.handler(unavailable), release: os.slots.release.handler(unavailable),
-      list: os.slots.list.handler(() => ({ slots: [] })),
-    },
-  };
+/** A handler answering BACKEND_UNAVAILABLE for every procedure of the contract that `written` leaves out. */
+function createUnavailableHandlers(written: AnyContractRouter) {
+  const writtenPaths = new Set(listContractProcedures(written).map((entry) => entry.keyPath));
+  return Object.fromEntries(
+    listContractProcedures(contract)
+      .filter((entry) => !writtenPaths.has(entry.keyPath))
+      .map((entry) => [entry.keyPath, implement(entry.procedure).handler(() => {
+        throw new ORPCError("BACKEND_UNAVAILABLE", {
+          status: 503, message: "BACKEND_UNAVAILABLE", data: { params: {}, retryable: true, aiHint: "retry_with_backoff" },
+        });
+      })]),
+  );
 }
 
 export async function startFakeContractBackend(options?: FakeBackendOptions): Promise<FakeBackendHandle> {
@@ -308,7 +302,8 @@ export async function startFakeContractBackend(options?: FakeBackendOptions): Pr
     },
     pairing: createFakePairingHandlers(serverVersion, pairingTtlSeconds, createdPairingDeviceNames),
     devices: createFakeDeviceHandlers(serverVersion, devices),
-    ...createFakeWorkGroupAndSlotHandlers(),
+    workGroups: { list: os.workGroups.list.handler(() => ({ workGroups: [] })) },
+    slots: { list: os.slots.list.handler(() => ({ slots: [] })) },
   };
-  return startOpenApiHttpServer(new OpenAPIHandler(router), createdPairingDeviceNames);
+  return startOpenApiHttpServer(new OpenAPIHandler({ ...router, unavailable: createUnavailableHandlers(router) }), createdPairingDeviceNames);
 }
