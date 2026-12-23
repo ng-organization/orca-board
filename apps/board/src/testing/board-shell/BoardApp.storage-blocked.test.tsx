@@ -18,7 +18,7 @@ import {
   UpgradableEventStream, backgroundWhile, blockBrowserStorages, mountBoardWithoutReloadProp, restoreBrowserStorages,
   setNavigatorLanguage, stubPageReload, watchUncaughtErrors, type BlockMode, type ErrorWatch,
 } from "./storage-blocked-test-fixture.tsx";
-import { switchBoardLocale, waitForBoardEntries } from "./open-board-page-test-fixture.ts";
+import { switchBoardLocale, waitForBoardEntries } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 const BLOCK_MODES: ReadonlyArray<{ readonly mode: BlockMode; readonly label: string }> = [
   { mode: "getter-throws", label: "一取 localStorage / sessionStorage 就抛 SecurityError" },

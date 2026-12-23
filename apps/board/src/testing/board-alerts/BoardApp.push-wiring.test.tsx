@@ -22,7 +22,7 @@ import {
 } from "./board-alerts-data-test-fixture.ts";
 import { renderAlertsBoard, resetBoardBetweenTests, tap } from "./board-alerts-render-test-fixture.tsx";
 import { CURRENT_DEVICE_ID, createAlertsFakeServer, type AlertsFakeServer } from "./board-alerts-server-test-fixture.ts";
-import { switchBoardLocale } from "../board-shell/open-board-page-test-fixture.ts";
+import { switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 const FACTORY: ProjectSpec = { id: "local:m1:aaaaaaaaaaaaaaaa", name: "社交内容工厂" };
 const REBUILD: ProjectSpec = { id: "local:m1:bbbbbbbbbbbbbbbb", name: "看板重构" };

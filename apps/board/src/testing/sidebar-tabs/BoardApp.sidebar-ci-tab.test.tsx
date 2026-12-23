@@ -44,7 +44,7 @@ import {
   setViewportWidth,
   textOf,
 } from "./sidebar-issues-test-fixture.tsx";
-import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
+import { openBoardPage } from "./open-board-page-test-fixture.ts";
 
 // #546 验收标准 1–7（按 #648 U11 更新，组件测试，宽屏 1280px）：通过左栏底部「CI」入口在右侧主区显示 CI 页（运行列表、机器、筛选），左栏保留对话列表。
 

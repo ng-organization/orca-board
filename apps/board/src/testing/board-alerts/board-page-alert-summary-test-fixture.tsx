@@ -12,7 +12,7 @@ import {
 } from "./board-alerts-data-test-fixture.ts";
 import { renderAlertsBoard, tap, type BoardEventFeed } from "./board-alerts-render-test-fixture.tsx";
 import { createAlertsFakeServer } from "./board-alerts-server-test-fixture.ts";
-import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
+import { openBoardPage } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 export type SummaryDevice = "desktop" | "iphone_standalone";
 

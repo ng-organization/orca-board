@@ -51,7 +51,7 @@ import {
   setViewportWidth,
   textOf,
 } from "./sidebar-issues-test-fixture.tsx";
-import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
+import { openBoardPage } from "./open-board-page-test-fixture.ts";
 
 // #555 验收标准 4–6（按 #648 U11 更新，组件测试）：
 // 4. 读详情时显示「读取中」；读失败（GITHUB_UNAVAILABLE 各原因，以及 ISSUE_NOT_FOUND 专门的「工单不存在」文案）显示对应文案与「重试」。

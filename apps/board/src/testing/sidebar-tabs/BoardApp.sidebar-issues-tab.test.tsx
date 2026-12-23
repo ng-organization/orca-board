@@ -29,7 +29,7 @@ import {
   textOf,
   toggleOf,
 } from "./sidebar-issues-test-fixture.tsx";
-import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
+import { openBoardPage } from "./open-board-page-test-fixture.ts";
 
 // #532 验收标准 1–5、7（按 #648 U11 / #771 更新，组件测试，宽屏 1280px）：左栏底部五入口接通主区「工单」与「CI」子页（并在 CI 与语言切换之间含「额度」），左栏始终保留对话列表，工单页带按项目筛选控件。
 

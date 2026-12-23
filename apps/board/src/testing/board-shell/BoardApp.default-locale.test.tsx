@@ -14,7 +14,7 @@ import type { ConversationStreamAdapter } from "../../conversation/session/conve
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { classifyApiError, createBoardApiClient, type BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { createMemoryStorage, QueueStream } from "../conversation/board-conversation-test-fixture.ts";
-import { switchBoardLocale } from "./open-board-page-test-fixture.ts";
+import { switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 const LOCALE_STORAGE_KEY = "orca-board.locale";
 const BASE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;

@@ -21,7 +21,7 @@ import {
   createMemoryStorage,
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
-import { switchBoardLocale } from "./open-board-page-test-fixture.ts";
+import { switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 const ZH_HINT = "先看手机上的 Tailscale 是否已连接";
 const EN_HINT = "Check whether Tailscale is connected on your phone";

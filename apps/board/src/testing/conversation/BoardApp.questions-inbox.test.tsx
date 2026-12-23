@@ -16,7 +16,7 @@ import {
   makeSeg5BoardSnapshot,
   type FakeSeg5ServerState,
 } from "./board-questions-test-fixture.ts";
-import { switchBoardLocale } from "../board-shell/open-board-page-test-fixture.ts";
+import { switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 function setupSeg5Board(state: FakeSeg5ServerState) {
   const storage = createMemoryStorage();

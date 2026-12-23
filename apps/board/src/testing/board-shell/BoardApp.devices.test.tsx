@@ -24,7 +24,7 @@ import {
   createMemoryStorage,
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
-import { backToBoardList, openBoardPage, switchBoardLocale } from "./open-board-page-test-fixture.ts";
+import { backToBoardList, openBoardPage, switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 const SAMPLE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
 const SERVER_TIME = "2026-12-15T12:00:00.000Z";

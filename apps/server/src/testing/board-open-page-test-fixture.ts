@@ -1,18 +1,18 @@
 // 「打开某页」只写在这一处（真浏览器测试）：打开设备、工单、CI、额度，切换界面语言，回对话列表。
-// 底栏换排法时只改这份。组件测试用的是 apps/board/src/testing/board-shell/open-board-page-test-fixture.ts。
+// 底栏换排法时只改这份。组件测试用的是 apps/board/src/testing/sidebar-tabs/open-board-page-test-fixture.ts。
 // 手机上底栏只在满屏列表和抽屉里：别的页先拉出抽屉再点，抽屉已经开着就直接用。
 import type { Locator, Page } from "playwright-core";
 
-export type BoardPage = "devices" | "issues" | "ci" | "quota";
 /** 电脑用鼠标点，手机要用手指点的传 `tapEntry`。 */
 export type PressLocator = (target: Locator, options?: { readonly timeout?: number }) => Promise<void>;
 
-const PAGES: Readonly<Record<BoardPage, { readonly entry: string; readonly view: string }>> = {
+const PAGES = {
   devices: { entry: "devices-open-button", view: "devices-view" },
   issues: { entry: "issues-open-button", view: "sidebar-issues-page" },
   ci: { entry: "ci-open-button", view: "sidebar-ci-page" },
   quota: { entry: "quota-open-button", view: "quota-page" },
-};
+} as const;
+export type BoardPage = keyof typeof PAGES;
 const PAGE_NAMES = ["devices", "issues", "ci", "quota"] as const;
 const LOCALE_ENTRY = "locale-toggle";
 const DRAWER_CLOSED_MS = 5_000;
