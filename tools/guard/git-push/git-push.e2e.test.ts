@@ -1,11 +1,7 @@
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import {
-  buildFakeGitHubToken,
-  buildFakeStripeKey,
-  writeExecutableScript,
-} from "../../testing/fixtures/guard-runner.ts";
-import { refusalProblems, runGitCommand } from "./git-push-shim-test-fixture.ts";
+import { buildFakeGitHubToken, buildFakeStripeKey, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
+import { echoedArgs, refusalProblems, runGitCommand, writeEchoProgram } from "./git-push-shim-test-fixture.ts";
 import {
   CHECK_GIT_PUSH_SCRIPT,
   createGitPushFixture,
@@ -51,17 +47,7 @@ it("快速通道遇到受禁变量或不安全的编辑器变量，转去完整�
 
 it("参数、标准输入原样交给真 git，退出码原样带回，名单外的环境变量清掉，递归层数加一：快速通道、普通命令、推送都一样", async () => {
   const echoGit = join(fx.tempDir, "echo-git");
-  await writeExecutableScript(
-    echoGit,
-    [
-      "#!/usr/bin/env bash",
-      'case "$*" in --version) echo "git version 2.50.0"; exit 0 ;; *--path-format=*) exit 1 ;; esac',
-      "printf 'ARG:%s\\n' \"$@\"",
-      "env",
-      'IFS= read -r line; echo "STDIN:$line"; exit 7',
-      "",
-    ].join("\n"),
-  );
+  await writeEchoProgram(echoGit);
   const env = {
     ORCA_BOARD_REAL_GIT: echoGit,
     SOME_UNRELATED_SECRET: "x",
@@ -79,7 +65,7 @@ it("参数、标准输入原样交给真 git，退出码原样带回，名单外
     const res = await runGitCommand(fx, args, { env, stdin: "一行 输入\n" });
     expect(res.code, res.stderr).toBe(7);
     const lines = res.stdout.split("\n");
-    expect(lines.filter((line) => line.startsWith("ARG:"))).toEqual(forwarded.map((arg) => `ARG:${arg}`));
+    expect(echoedArgs(res)).toEqual(forwarded);
     expect(lines).toContain("STDIN:一行 输入");
     expect(lines).toContain("GIT_AUTHOR_NAME=Kept Author");
     expect(lines).toContain("ORCA_BOARD_GIT_DEPTH=1");
@@ -167,4 +153,24 @@ it("缺 gitleaks 或缺私人词配置时推送被拦，别的 git 命令不受�
     const push = await runGitCommand(fx, ["push", "origin", "main"], { env });
     expect(refusalProblems(push, [reason])).toEqual([]);
   }
+});
+
+it("取不到推送内容、看不懂钩子收到的输入时，都不放行", async () => {
+  const brokenGit = join(fx.tempDir, "broken-git");
+  await writeExecutableScript(
+    brokenGit,
+    `#!/bin/sh\ncase "$*" in *cat-file*) echo "simulated failure" >&2; exit 128 ;; esac\nexec "${fx.realGitPath}" "$@"\n`,
+  );
+  await fx.commitFile("ok.txt", "干净内容\n", "clean commit");
+  const unreadable = await runGitCommand(fx, ["push", "origin", "main"], {
+    env: { ORCA_BOARD_REAL_GIT: brokenGit },
+  });
+  expect(refusalProblems(unreadable, ["已拦下 git push", "simulated failure", "不能查就不推"])).toEqual([]);
+
+  // git 自己不会送出坏输入，所以直接跑它要叫的那个钩子：退出码非 0，git 就停。
+  const malformed = await runGitCommand(fx, ["origin", fx.remoteRepo], {
+    bin: join(GIT_PUSH_HOOKS_DIR, "pre-push"),
+    stdin: "refs/heads/main not-a-sha refs/heads/main\n",
+  });
+  expect(refusalProblems(malformed, ["已拦下 git push", "不能查就不推"])).toEqual([]);
 });

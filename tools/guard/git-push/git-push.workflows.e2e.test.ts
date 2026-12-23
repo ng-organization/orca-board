@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { connect as netConnect, createServer as createNetServer } from "node:net";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest";
 import { findRealGhBinary } from "../../check-outbound-github.ts";
 import { buildFakeGitHubToken, runRealGit, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 import {
@@ -107,6 +107,7 @@ it("装好的替身排在 PATH 首位：真 gh 经替身执行 repo clone 与 pr
   const realGh = await findRealGhBinary({ env: process.env });
   const installed = await createInstalledShimFixture(realGh ?? undefined);
   const { installer, homeDir, ghShim, localRepo, remoteRepo, realGitPath, baseEnv } = installed;
+  onTestFinished(installer.cleanup);
   const git = (repo: string, args: readonly string[]): Promise<string> =>
     runRealGit(realGitPath, repo, args, baseEnv);
   const mockGh = await startLocalGitHubMock(installer.tempDir, remoteRepo);
@@ -146,34 +147,33 @@ it("装好的替身排在 PATH 首位：真 gh 经替身执行 repo clone 与 pr
     await expect(stat(join(cloneTarget, "pr1.txt"))).resolves.toBeDefined();
   } finally {
     await mockGh.close();
-    await installer.cleanup();
   }
 });
 
 interface DailyCase {
   readonly args: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
-  /** 证明命令真的原样跑到了，而不只是退出码为 0。 */
-  readonly shows?: string;
+  /** 证明命令真的原样跑到了（git 把进度写在 stderr）；没东西可看的不写，只比退出码。 */
+  readonly shows?: { readonly stdout: RegExp } | { readonly stderr: RegExp };
 }
 
 it.each<{ readonly name: string; readonly cases: readonly DailyCase[] }>([
   {
     name: "status、diff --no-ext-diff、log --no-textconv、fetch（GIT_TERMINAL_PROMPT=0）",
     cases: [
-      { args: ["status", "-sb"], shows: "## main...origin/main [ahead 2]" },
-      { args: ["diff", "--no-ext-diff", "HEAD~1"], shows: "+line2" },
-      { args: ["log", "--no-textconv", "-1", "--oneline"], shows: "second commit" },
+      { args: ["status", "-sb"], shows: { stdout: /^## main\.\.\.origin\/main \[ahead 2\]$/mu } },
+      { args: ["diff", "--no-ext-diff", "HEAD~1"], shows: { stdout: /^\+line2$/mu } },
+      { args: ["log", "--no-textconv", "-1", "--oneline"], shows: { stdout: /second commit/u } },
       { args: ["fetch", "--prune", "origin"], env: { GIT_TERMINAL_PROMPT: "0" } },
     ],
   },
   {
     name: "commit --amend（GIT_EDITOR=:）、rebase -i（GIT_SEQUENCE_EDITOR=:）、switch、push -u",
     cases: [
-      { args: ["commit", "--amend", "--allow-empty"], env: { EDITOR: "vim", GIT_EDITOR: ":" }, shows: "second commit" },
-      { args: ["rebase", "-i", "HEAD~2"], env: { EDITOR: "vim", GIT_SEQUENCE_EDITOR: ":" } },
-      { args: ["switch", "-c", "feat/daily"] },
-      { args: ["push", "-u", "origin", "feat/daily"], shows: "feat/daily" },
+      { args: ["commit", "--amend", "--allow-empty"], env: { EDITOR: "vim", GIT_EDITOR: ":" }, shows: { stdout: /second commit/u } },
+      { args: ["rebase", "-i", "HEAD~2"], env: { EDITOR: "vim", GIT_SEQUENCE_EDITOR: ":" }, shows: { stderr: /Successfully rebased/u } },
+      { args: ["switch", "-c", "feat/daily"], shows: { stderr: /'feat\/daily'/u } },
+      { args: ["push", "-u", "origin", "feat/daily"], shows: { stdout: /feat\/daily/u } },
     ],
   },
 ])("日常命令经替身全通：$name", async ({ cases }) => {
@@ -185,8 +185,10 @@ it.each<{ readonly name: string; readonly cases: readonly DailyCase[] }>([
   await fx.commitFile("b.txt", "line2\n", "second commit");
   for (const { args, env, shows } of cases) {
     const res = await runGitCommand(fx, args, { env: { ...ORDINARY_ENV, ...env } });
-    expect(res.code, `日常命令应成功：git ${args.join(" ")}\n${res.stderr}`).toBe(0);
-    expect(res.stdout, `git ${args.join(" ")}`).toContain(shows ?? "");
+    expect(res, `日常命令应成功：git ${args.join(" ")}\n${res.stderr}`).toMatchObject({
+      code: 0,
+      ...Object.fromEntries(Object.entries(shows ?? {}).map(([stream, text]) => [stream, expect.stringMatching(text)])),
+    });
   }
 });
 

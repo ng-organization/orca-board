@@ -31,80 +31,42 @@ afterEach(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
 
+const pushPlan = (globalArgs: readonly string[], sanitizedPushArgs: readonly string[], skipRepoHook = false) =>
+  ({ kind: "push", globalArgs, sanitizedPushArgs, skipRepoHook }) as const;
+
 it("非 push、帮助与版本命令一律放行，push 正确拆分全局参数并处理 --no-verify", () => {
-  const passthroughCases: ReadonlyArray<readonly string[]> = [
-    [],
-    ["status"],
-    ["diff", "--stat"],
-    ["diff", "--staged"],
-    ["log", "-n", "5"],
-    ["commit", "-m", "fix push handling"],
-    ["-C", "/tmp/repo", "rev-parse", "HEAD"],
-    ["--version"],
-    ["--version", "push"],
-    ["--help", "push"],
-    ["push", "--help"],
-    ["push", "-h"],
-  ];
-
-  for (const args of passthroughCases) {
-    expect(analyzeGitArgs(args), `应放行：git ${args.join(" ")}`).toEqual({
-      kind: "passthrough",
-    });
+  const passthrough = { kind: "passthrough" } as const;
+  for (const [args, plan] of [
+    [[], passthrough],
+    [["status"], passthrough],
+    [["diff", "--stat"], passthrough],
+    [["diff", "--staged"], passthrough],
+    [["log", "-n", "5"], passthrough],
+    [["commit", "-m", "fix push handling"], passthrough],
+    [["-C", "/tmp/repo", "rev-parse", "HEAD"], passthrough],
+    [["--version"], passthrough],
+    [["--version", "push"], passthrough],
+    [["--help", "push"], passthrough],
+    [["push", "--help"], passthrough],
+    [["push", "-h"], passthrough],
+    [["-C", "/tmp/repo", "push", "origin", "main"], pushPlan(["-C", "/tmp/repo"], ["origin", "main"])],
+    [["--attr-source", "HEAD", "push", "origin", "main"], pushPlan(["--attr-source", "HEAD"], ["origin", "main"])],
+    [["push", "--no-verify", "origin", "main"], pushPlan([], ["origin", "main"], true)],
+    [["push", "--no-verify", "--verify", "origin", "main"], pushPlan([], ["--verify", "origin", "main"])],
+    [["push", "origin", "--", "--no-verify"], pushPlan([], ["origin", "--", "--no-verify"])],
+  ] as const) {
+    expect(analyzeGitArgs(args), `git ${args.join(" ")}`).toEqual(plan);
   }
-
-  expect(
-    analyzeGitArgs(["-C", "/tmp/repo", "push", "origin", "main"]),
-  ).toEqual({
-    kind: "push",
-    globalArgs: ["-C", "/tmp/repo"],
-    sanitizedPushArgs: ["origin", "main"],
-    skipRepoHook: false,
-  });
-
   expect(
     analyzeGitArgs(["-C", "/tmp/repo", "-c", "user.name=t", "push", "origin", "main"]),
-  ).toMatchObject({
-    kind: "deny",
-    code: "disallowed_global_flag",
-  });
-
-  expect(analyzeGitArgs(["--attr-source", "HEAD", "push", "origin", "main"])).toMatchObject({
-    kind: "push",
-    globalArgs: ["--attr-source", "HEAD"],
-    sanitizedPushArgs: ["origin", "main"],
-  });
-
-  expect(analyzeGitArgs(["push", "--no-verify", "origin", "main"])).toEqual({
-    kind: "push",
-    globalArgs: [],
-    sanitizedPushArgs: ["origin", "main"],
-    skipRepoHook: true,
-  });
-
-  expect(analyzeGitArgs(["push", "--no-verify", "--verify", "origin", "main"])).toEqual({
-    kind: "push",
-    globalArgs: [],
-    sanitizedPushArgs: ["--verify", "origin", "main"],
-    skipRepoHook: false,
-  });
-
-  expect(analyzeGitArgs(["push", "origin", "--", "--no-verify"])).toEqual({
-    kind: "push",
-    globalArgs: [],
-    sanitizedPushArgs: ["origin", "--", "--no-verify"],
-    skipRepoHook: false,
-  });
+  ).toMatchObject({ kind: "deny", code: "disallowed_global_flag" });
 });
 
 it("-o / --push-option / --repo 等参数值为 -h 或 --help 时不误判为帮助（#51 第 8 条）", () => {
   for (const valueArgs of [["-o", "-h"], ["--push-option", "--help"], ["-fo", "-h"], ["--repo", "-h"]]) {
-    expect(analyzeGitArgs(["push", ...valueArgs, "--no-verify", "origin", "main"])).toEqual({
-      kind: "push",
-      globalArgs: [],
-      sanitizedPushArgs: [...valueArgs, "origin", "main"],
-      skipRepoHook: true,
-    });
+    expect(analyzeGitArgs(["push", ...valueArgs, "--no-verify", "origin", "main"])).toEqual(
+      pushPlan([], [...valueArgs, "origin", "main"], true),
+    );
   }
 });
 
@@ -113,14 +75,7 @@ it("parsePrePushUpdates 用 Zod 校验 4 列格式与合法 SHA", () => {
   const shaB = "0".repeat(40);
   expect(
     parsePrePushUpdates(`refs/heads/main ${shaA} refs/heads/main ${shaB}\n\n`),
-  ).toEqual([
-    {
-      localRef: "refs/heads/main",
-      localSha: shaA,
-      remoteRef: "refs/heads/main",
-      remoteSha: shaB,
-    },
-  ]);
+  ).toEqual([{ localRef: "refs/heads/main", localSha: shaA, remoteRef: "refs/heads/main", remoteSha: shaB }]);
 
   expect(() => parsePrePushUpdates("bad-line-only-two-cols abc")).toThrow();
   expect(() =>
@@ -129,12 +84,7 @@ it("parsePrePushUpdates 用 Zod 校验 4 列格式与合法 SHA", () => {
 });
 
 it("stripInjectedHooksPathParam 只移除注入的 core.hooksPath，保留原有 -c 参数", () => {
-  expect(
-    stripInjectedHooksPathParam(
-      "'core.hooksPath'='/tmp/injected-hooks'",
-      "/tmp/injected-hooks",
-    ),
-  ).toBeUndefined();
+  expect(stripInjectedHooksPathParam("'core.hooksPath'='/tmp/injected-hooks'", "/tmp/injected-hooks")).toBeUndefined();
 
   expect(
     stripInjectedHooksPathParam(
@@ -230,21 +180,24 @@ function readFastPathLists(source: string): BashFastPathLists {
   };
 }
 
+/** 从取子命令到走完快速通道的整段，去掉排版差别，名单排好序。 */
+function readRouting(source: string): readonly string[] {
+  const routing = /^subcmd=""\n[\s\S]*?exec "\$real_git" "\$@"$/mu.exec(source)?.[0];
+  if (routing === undefined) throw new Error("脚本里找不到分流那一段");
+  return routing.split(/[\s;)]+/u).map((word) => word.split("|").sort().join("|"));
+}
+
 it("快速通道的参数表、环境变量名单、编辑器名单，在共用包、git-push-shim.sh 与内联启动脚本三处一致", async () => {
   const launcher = renderGitLauncherScript({
-    version: "v1-deadbeef",
-    digest: "a".repeat(64),
-    bashBin: "/usr/bin/bash",
-    nodeBin: "/usr/bin/node",
-    realGit: "/usr/bin/git",
-    realGh: "/usr/bin/gh",
-    gitleaksBin: "/usr/bin/gitleaks",
-    privateConfig: "/opt/private.toml",
-    gitShimPath: "/opt/bin/git",
-    ghShimPath: "/opt/bin/gh",
-    releaseDir: "/opt/releases/v1-deadbeef",
+    version: "v1-deadbeef", digest: "a".repeat(64), releaseDir: "/opt/releases/v1-deadbeef",
+    bashBin: "/usr/bin/bash", nodeBin: "/usr/bin/node", realGit: "/usr/bin/git", realGh: "/usr/bin/gh",
+    gitleaksBin: "/usr/bin/gitleaks", privateConfig: "/opt/private.toml",
+    gitShimPath: "/opt/bin/git", ghShimPath: "/opt/bin/gh",
   });
-  for (const source of [await readFile(SHIM_SCRIPT_PATH, "utf8"), launcher]) {
+  const shim = await readFile(SHIM_SCRIPT_PATH, "utf8");
+  // e2e 大多跑的是 git-push-shim.sh；装好的那份给哪个子命令多开一条快速通道，在这里现形。
+  expect(readRouting(launcher)).toEqual(readRouting(shim));
+  for (const source of [shim, launcher]) {
     const { editorValues, ...lists } = readFastPathLists(source);
     expect(lists).toEqual({
       valueFlags: [...GIT_GLOBAL_VALUE_FLAGS].sort(),
