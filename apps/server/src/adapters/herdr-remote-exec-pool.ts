@@ -15,6 +15,9 @@ export interface HerdrRemoteExecPoolDeps {
   readonly logger: ServerLogger;
 }
 
+/** Conversation reads have a connection of their own: a connection runs one command at a time. */
+const CONVERSATION_KEY_SUFFIX = "\0conversation";
+
 export class HerdrRemoteExecPool {
   private readonly deps: HerdrRemoteExecPoolDeps;
   private readonly conns = new Map<string, HerdrConnection>();
@@ -71,7 +74,8 @@ export class HerdrRemoteExecPool {
     if (params.dedicated === true) {
       return this.execDedicated(params);
     }
-    const connKey = params.onLocalCore === true ? "" : params.machineName;
+    const machineKey = params.onLocalCore === true ? "" : params.machineName;
+    const connKey = params.channel === "conversation" ? `${machineKey}${CONVERSATION_KEY_SUFFIX}` : machineKey;
     const conn = this.ensureConnection(connKey, params.machineCode);
     try {
       return await callExecOnMachine(conn, params);
@@ -81,6 +85,17 @@ export class HerdrRemoteExecPool {
         await conn.close();
       }
       throw err;
+    }
+  }
+
+  /** Drops the conversation connections; reads under way fail at once and the next read opens anew. */
+  closeConversationConnections(): void {
+    for (const [connKey, conn] of [...this.conns]) {
+      if (!connKey.endsWith(CONVERSATION_KEY_SUFFIX)) continue;
+      this.conns.delete(connKey);
+      conn.close().catch((err: unknown) => {
+        this.deps.logger.debug("herdr_exec_connection_close_failed", { error: err });
+      });
     }
   }
 

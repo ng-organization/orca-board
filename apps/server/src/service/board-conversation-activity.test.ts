@@ -225,10 +225,9 @@ it("#1153 unit: future timestamps beyond 5s skew in tail JSONL created_at and SQ
       readTail: () => Promise.reject(new Error("io failed")),
     },
   });
-  expect(await failingProbe.probe({
-    agentId: futAgentId, provider: "agy", terminal: makeAgyWorkingTerminal("tfut", cwd),
-    machineInfo: disconnectedMachine, nowMs: NOW,
-  })).toBeNull();
+  expect(await failingProbe.readLocal({
+    agentId: futAgentId, provider: "agy", terminal: makeAgyWorkingTerminal("tfut", cwd), machineInfo: disconnectedMachine,
+  }, () => NOW)).toEqual({ kind: "failed", lastActivityAt: null });
   offlineProbe.clear();
 });
 
@@ -265,8 +264,10 @@ it("#1153 unit: BoardConversationActivityProbe.delete(agentId) evicts agent file
   const machineInfo = { machineCode: LOCAL_MACHINE_CODE, machineLabel: "Local", machineConnected: true, hcMachineName: null };
   const agentA = AgentIdSchema.parse("m1:ta");
   const agentB = AgentIdSchema.parse("m1:tb");
-  const runProbe = (agentId: typeof agentA, addr: string) =>
-    probe.probe({ agentId, provider: "agy", terminal: makeAgyWorkingTerminal(addr, `/work/${addr}`), machineInfo, nowMs: NOW });
+  const runProbe = async (agentId: typeof agentA, addr: string) => {
+    const target = { agentId, provider: "agy", terminal: makeAgyWorkingTerminal(addr, `/work/${addr}`), machineInfo } as const;
+    return (await probe.readLocal(target, () => NOW)).lastActivityAt;
+  };
 
   expect(await runProbe(agentA, "ta")).toBe(iso(NOW - 5 * MIN));
   expect(readTailCalls).toBe(1);

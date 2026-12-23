@@ -203,6 +203,7 @@ async function execRemoteSlice(
       res = await options.herdrClient.execOnMachine({
         machineName: options.machineName,
         machineCode: options.machineCode,
+        channel: "conversation",
         argv: [
           "sh", "-c", REMOTE_SHELL_DRIVER, "_",
           REMOTE_READ_PY, filePath, mode, serializedArg1, String(cappedMax),

@@ -38,7 +38,7 @@ interface SubscriberQueue {
 }
 
 interface AgentActivityExtras {
-  readonly lastActivityAt?: string;
+  readonly lastActivityAt?: string | undefined;
   readonly waitingOn?: AgentWaitingOn | null;
   readonly anomaly?: AgentAnomaly | null;
 }

@@ -71,7 +71,7 @@ export interface BoardActivityEventState {
 
 interface AgentLiveSnapshotEntry {
   readonly activity: string | null;
-  readonly lastActivityAt: string;
+  readonly lastActivityAt: string | undefined;
   readonly waitingOn: AgentWaitingOn | null;
   readonly anomaly: AgentAnomaly | null;
 }
@@ -170,7 +170,7 @@ function snapshotBoardLiveFields(
   for (const agent of decorateBoardAgents(state)) {
     out.set(agent.id, {
       activity: agent.activity,
-      lastActivityAt: agent.lastActivityAt ?? agent.statusSince,
+      lastActivityAt: agent.lastActivityAt,
       waitingOn: agent.waitingOn ?? null,
       anomaly: agent.anomaly ?? null,
     });

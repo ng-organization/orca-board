@@ -9,6 +9,7 @@ import {
   type HerdrTerminal,
 } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
+import { queueLagWatchFor, type QueueLagWatch } from "./queue-lag-watch.ts";
 
 export type BufferedSyncItem =
   | { readonly kind: "event"; readonly fact: HerdrFactEvent }
@@ -79,6 +80,7 @@ export interface HerdrEventDispatcherDeps {
 
 export class HerdrEventDispatcher {
   private readonly deps: HerdrEventDispatcherDeps;
+  private readonly lag: QueueLagWatch;
   private syncingInitial = false;
   private bufferedSyncItems: BufferedSyncItem[] = [];
   private lastDispatchedSeq: number | null = null;
@@ -86,6 +88,7 @@ export class HerdrEventDispatcher {
 
   constructor(deps: HerdrEventDispatcherDeps) {
     this.deps = deps;
+    this.lag = queueLagWatchFor(deps.logger);
   }
 
   beginInitialSync(): void {
@@ -111,8 +114,14 @@ export class HerdrEventDispatcher {
   }
 
   enqueue(gen: number, label: string, work: () => Promise<void> | void): Promise<void> {
+    const ticket = this.lag.enter("arrivals", label === "snapshot" || label === "missed" ? "snapshot" : "event");
     const next = this.dispatchTail.then(async () => {
-      if (!this.deps.isStale(gen)) await work();
+      this.lag.begin("arrivals", ticket);
+      try {
+        if (!this.deps.isStale(gen)) await work();
+      } finally {
+        this.lag.end("arrivals");
+      }
     });
     this.dispatchTail = next.catch((err: unknown) => {
       this.deps.logger.error("herdr_dispatch_failed", { label, error: err });
