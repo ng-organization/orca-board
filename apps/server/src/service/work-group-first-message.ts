@@ -1,5 +1,7 @@
 import type { AiProgramEntry, TrustConfirmed } from "@orca-board/contract";
-import { unconfirmedDeliveryError } from "./work-group-launch-failure.ts";
+import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
+import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import { deliveryError, type DeliveryFailure } from "./work-group-launch-failure.ts";
 import { deliverSpawnPrompt } from "./work-group-spawn-delivery.ts";
 import { passStartupDialogs, readLaunchedState, type StartupDialogParams } from "./work-group-startup-dialogs.ts";
 
@@ -11,8 +13,38 @@ export interface FirstMessageParams extends StartupDialogParams {
 export interface FirstMessageOutcome {
   /** Set when a trust dialog was confirmed on the way; whoever launched it must be told. */
   readonly trustConfirmed?: TrustConfirmed;
-  /** Set when the program does not report whether it took the message up. */
-  readonly warning?: string;
+}
+
+/** herdr-core refuses while the output of a program has not settled; nothing was typed then. */
+function isRefusedAsStarting(err: unknown): boolean {
+  return extractHerdrRpcErrorKind(err) === "unavailable" && err instanceof Error && err.message.includes("still starting");
+}
+
+type SendingReached = "nothing_sent" | "send_failed" | "sent";
+
+/** The same port, noting how far sending got. */
+function watchSending(dispatch: HerdrDispatchPort): { readonly port: HerdrDispatchPort; readonly reached: () => SendingReached } {
+  let reached: SendingReached = "nothing_sent";
+  const port: HerdrDispatchPort = {
+    runTerminal: (params) => dispatch.runTerminal(params),
+    sendToTerminal: async (params) => {
+      try {
+        const result = await dispatch.sendToTerminal(params);
+        reached = "sent";
+        return result;
+      } catch (err: unknown) {
+        if (!isRefusedAsStarting(err)) reached = "send_failed";
+        throw err;
+      }
+    },
+  };
+  return { port, reached: () => reached };
+}
+
+function nameFailure(reached: SendingReached, state: string): DeliveryFailure {
+  if (reached === "sent") return "not_started";
+  if (reached === "send_failed") return "send_failed";
+  return state === "exited" || state === "gone" ? "exited" : "not_ready";
 }
 
 /**
@@ -20,14 +52,19 @@ export interface FirstMessageOutcome {
  * input, taken up. Throws a LaunchStoppedError otherwise; the caller then rolls back and reports it.
  */
 export async function deliverFirstMessage(params: FirstMessageParams): Promise<FirstMessageOutcome> {
-  const { herdrClient, herdrDispatch, address, prompt, program } = params;
+  const { herdrClient, address, prompt, program } = params;
   // A program that never reports its status gives no sign of being past its dialogs, so there is nothing to wait for.
   const trustConfirmed = program.statusReporting === "unknown" ? null : await passStartupDialogs(params);
+  const sending = watchSending(params.herdrDispatch);
+  let warning: string | undefined;
   try {
-    const warning = await deliverSpawnPrompt({ herdrClient, herdrDispatch, address, prompt, program });
-    return { ...(trustConfirmed !== null ? { trustConfirmed } : {}), ...(warning !== undefined ? { warning } : {}) };
+    warning = await deliverSpawnPrompt({ herdrClient, herdrDispatch: sending.port, address, prompt, program });
   } catch (err: unknown) {
     const state = await readLaunchedState(params);
-    throw unconfirmedDeliveryError(address, state, err);
+    const failure = nameFailure(sending.reached(), state);
+    params.logger.warn("work_group_first_message_failed", { terminal: address, step: failure, reason: extractHerdrRpcErrorKind(err) ?? "call_failed" });
+    throw deliveryError(failure, address, state);
   }
+  if (warning !== undefined) params.logger.warn("work_group_first_message_unconfirmed", { terminal: address, reason: warning });
+  return trustConfirmed !== null ? { trustConfirmed } : {};
 }

@@ -40,20 +40,35 @@ export function launchErrorKind(err: unknown): string {
   return extractHerdrRpcErrorKind(err) ?? "call_failed";
 }
 
+/** What reaching the first message can fail at once no dialog is in the way. */
+const DELIVERY_FAILURES = {
+  not_ready: "The first message was not sent: the program did not become ready for input in time",
+  exited: "The first message was not sent: the program exited before it could take input",
+  send_failed: "Sending the first message failed, and whether it arrived could not be confirmed",
+  not_started: "The first message was sent, but the program could not be confirmed to have started working on it",
+} as const;
+export type DeliveryFailure = keyof typeof DELIVERY_FAILURES;
+
+/** What there is to see at the terminal of a failed launch: a dialog to answer, how the program does, or nothing. */
+type WorthSeeing = "dialog" | "program" | "nothing";
+
 /** A launch that ended for a known reason; the message holds nothing that may not be shown. */
 export class LaunchStoppedError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
+  readonly worthSeeing: WorthSeeing;
+  constructor(message: string, worthSeeing: WorthSeeing) {
+    super(message);
     this.name = "LaunchStoppedError";
+    this.worthSeeing = worthSeeing;
   }
 }
 
-export function startupStopError(stop: StartupStop, address: string, state: string, cause?: unknown): LaunchStoppedError {
-  return new LaunchStoppedError(`The first message was not delivered: ${STARTUP_STOPS[stop]}. Terminal ${address} state: ${state}.`, { cause });
+export function startupStopError(stop: StartupStop, address: string, state: string): LaunchStoppedError {
+  const message = `The first message was not delivered: ${STARTUP_STOPS[stop]}. Terminal ${address} state: ${state}.`;
+  return new LaunchStoppedError(message, stop === "no_response" ? "program" : "dialog");
 }
 
-export function unconfirmedDeliveryError(address: string, state: string, cause: unknown): LaunchStoppedError {
-  return new LaunchStoppedError(`The first message could not be confirmed as delivered. Terminal ${address} state: ${state}.`, { cause });
+export function deliveryError(failure: DeliveryFailure, address: string, state: string): LaunchStoppedError {
+  return new LaunchStoppedError(`${DELIVERY_FAILURES[failure]}. Terminal ${address} state: ${state}.`, state === "blocked" ? "dialog" : "program");
 }
 
 /** Runs one step of a launch; whatever it throws is reported as that step, with an error kind only. */
@@ -62,7 +77,7 @@ export async function runLaunchStep<T>(step: LaunchStep, run: () => Promise<T>):
     return await run();
   } catch (err: unknown) {
     if (err instanceof LaunchStoppedError) throw err;
-    throw new LaunchStoppedError(`The launch failed: could not ${LAUNCH_STEPS[step]} (${launchErrorKind(err)}). Check herdr-core on that machine, then retry.`);
+    throw new LaunchStoppedError(`The launch failed: could not ${LAUNCH_STEPS[step]} (${launchErrorKind(err)}). Check herdr-core on that machine, then retry.`, "nothing");
   }
 }
 
@@ -75,11 +90,21 @@ async function isStillRunning(client: HerdrClientPort, address: string): Promise
   }
 }
 
-function nextStep(address: string, running: boolean | null): string {
-  const open = `open terminal ${address}, answer what it asks there, then retry.`;
-  const again = "start the same program by hand in the same directory on that machine, answer what it asks, then retry.";
-  if (running === null) return `Whether the terminal was removed is unknown. If it is still running, ${open} Otherwise ${again}`;
-  return running ? `The terminal is still running: ${open}` : `The terminal was removed: ${again}`;
+const AT_TERMINAL: Readonly<Record<WorthSeeing, string>> = {
+  dialog: "answer what it asks there, close it, then retry.",
+  program: "see what it is doing, close it, then retry.",
+  nothing: "close it, then retry.",
+};
+const BY_HAND: Readonly<Record<WorthSeeing, string>> = {
+  dialog: "start the same program by hand in the same directory on that machine, answer what it asks, then retry.",
+  program: "start the same program by hand in the same directory on that machine to see whether it comes up, then retry.",
+  nothing: "retry.",
+};
+
+function nextStep(address: string, running: boolean | null, worthSeeing: WorthSeeing): string {
+  const open = `open terminal ${address}, ${AT_TERMINAL[worthSeeing]}`;
+  if (running === null) return `Whether the terminal was removed is unknown. If it is still running, ${open} Otherwise ${BY_HAND[worthSeeing]}`;
+  return running ? `The terminal is still running: ${open}` : `The terminal was removed: ${BY_HAND[worthSeeing]}`;
 }
 
 /** Call after the rollback: what to do next depends on whether the terminal is really gone. Logs and returns the same text. */
@@ -88,10 +113,16 @@ export async function reportLaunchFailure(params: {
   readonly logger: ServerLogger;
   readonly err: unknown;
   readonly address: string | null;
+  /** What the rollback could not remove, in fixed words. */
+  readonly leftovers: readonly string[];
 }): Promise<string> {
-  const { err, address } = params;
-  const cause = err instanceof LaunchStoppedError ? err.message : `The launch failed (${launchErrorKind(err)}).`;
-  const text = address === null ? cause : `${cause} ${nextStep(address, await isStillRunning(params.herdrClient, address))}`;
+  const { err, address, leftovers } = params;
+  const stopped = err instanceof LaunchStoppedError ? err : new LaunchStoppedError(`The launch failed (${launchErrorKind(err)}).`, "nothing");
+  const text = [
+    stopped.message,
+    ...(address !== null ? [nextStep(address, await isStillRunning(params.herdrClient, address), stopped.worthSeeing)] : []),
+    ...(leftovers.length > 0 ? [`Cleanup was incomplete, left behind: ${leftovers.join(", ")}; check that machine before retrying.`] : []),
+  ].join(" ");
   params.logger.warn("work_group_launch_failed", { terminal: address, reason: text });
   return text;
 }

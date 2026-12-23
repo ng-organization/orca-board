@@ -40,7 +40,7 @@ import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-g
 import { findMemberRoleFromTerminals, pruneInboxEntries, summarizeReportPayload } from "./work-group-inbox.ts";
 import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
 import { reportLaunchFailure, runLaunchStep } from "./work-group-launch-failure.ts";
-import { rollbackLaunchedRole, type LaunchedRoleRollbackState } from "./work-group-lead-launch.ts";
+import { rollbackLaunchedRole, type LaunchedRoleRollbackState } from "./work-group-launch-rollback.ts";
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
 import { stageWorkGroupRoleAssets } from "./work-group-staging.ts";
@@ -206,8 +206,8 @@ export async function dispatchWorkGroupsOp(
       },
     };
   } catch (err: unknown) {
-    await rollbackLaunchedRole(deps, "work_group_dispatch_rollback", state);
-    return { ok: false, code: "BACKEND_UNAVAILABLE", message: await reportLaunchFailure({ ...deps, err, address: state.terminalAddress }) };
+    const leftovers = await rollbackLaunchedRole(deps, "work_group_dispatch_rollback", state);
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: await reportLaunchFailure({ ...deps, err, address: state.terminalAddress, leftovers }) };
   }
 }
 
