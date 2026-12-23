@@ -28,7 +28,7 @@ interface StartedWithDefaultGrace {
 }
 
 function startWithDefaultGrace(runStatusProbe: ProbeRunner): StartedWithDefaultGrace {
-  const resolver = createTailscaleHostResolver({ refreshSeconds: 30, logger: createRecordingLogger(), runStatusProbe });
+  const resolver = createTailscaleHostResolver({ platform: "linux", refreshSeconds: 30, logger: createRecordingLogger(), runStatusProbe });
   started.push(resolver);
   let settled = false;
   const startPromise = resolver.start().then(() => { settled = true; });

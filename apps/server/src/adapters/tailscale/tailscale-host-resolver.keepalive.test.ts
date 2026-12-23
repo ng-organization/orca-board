@@ -32,7 +32,7 @@ async function startRecognized(refreshSeconds = REFRESH_SECONDS): Promise<Harnes
   const logger = createRecordingLogger();
   const probe = createScriptedStatusProbe(answerRunning(KNOWN_HOST));
   const resolver = createTailscaleHostResolver({
-    refreshSeconds, initialSettleGraceMs: 0, logger, runStatusProbe: probe.runStatusProbe,
+    platform: "linux", refreshSeconds, initialSettleGraceMs: 0, logger, runStatusProbe: probe.runStatusProbe,
   });
   started.push(resolver);
   await resolver.start();

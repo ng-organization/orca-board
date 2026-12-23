@@ -34,15 +34,17 @@ export function formatProbeErrorDetail(err: unknown): string {
   return "tailscale probe failed";
 }
 
-export function createSubprocessStatusProbeRunner(
-  bin: string,
-  timeoutMs: number,
-  env?: Readonly<Record<string, string | undefined>>,
-): TailscaleStatusProbeRunner {
+export function createSubprocessStatusProbeRunner(options: {
+  readonly bin: string;
+  readonly timeoutMs: number;
+  readonly env: Readonly<Record<string, string | undefined>> | undefined;
+  readonly platform: NodeJS.Platform;
+}): TailscaleStatusProbeRunner {
+  const { bin, timeoutMs, env, platform } = options;
   return ({ args, signal }) =>
     new Promise<TailscaleCommandOutcome>((resolvePromise) => {
       try {
-        const resolved = resolveTailscaleCommand({ bin, env });
+        const resolved = resolveTailscaleCommand({ bin, env, platform });
         execFile(
           resolved.bin,
           [...args],
