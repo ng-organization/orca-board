@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { checkI18n, type I18nCheckSource } from "./check-i18n.ts";
+import { checkI18n, formatViolationReport, type I18nCheckSource } from "./check-i18n.ts";
 
 function createMemoryI18nSource(
   files: Readonly<Record<string, string>>,
@@ -175,5 +175,90 @@ it("含 Unicode 转义的键引用不被快筛漏认，且多文件并发读取�
   expect(result.scannedSourceFiles).toBe(2);
   expect(result.violations.map((v) => v.message)).toEqual([
     expect.stringContaining('"common.unused"'),
+  ]);
+});
+
+const ZH_PART = "packages/i18n/zh-CN/watchdog.part.ts";
+const EN_PART = "packages/i18n/en/watchdog.part.ts";
+
+const FILES_WITH_PART_PAIR: Readonly<Record<string, string>> = {
+  ...VALID_MULTI_FEATURE_FILES,
+  [ZH_PART]: [
+    "export const part = {",
+    '  "watchdog.title": "**看门狗。**盯着没动静的 AI",',
+    '  "watchdog.idle": "{name}（{minutes} 分钟没动静）",',
+    "} as const;",
+  ].join("\n"),
+  [EN_PART]: [
+    'import { defineTranslation } from "../src/types.ts";',
+    'import type { part as zhCnPart } from "../zh-CN/watchdog.part.ts";',
+    "export const part = defineTranslation<typeof zhCnPart>()({",
+    '  "watchdog.title": "**Watchdog.** Watches idle agents",',
+    '  "watchdog.idle": "{name} (idle for {minutes} min)",',
+    "});",
+  ].join("\n"),
+  "apps/board/src/watchdog.ts": 'export const used = ["watchdog.title", "watchdog.idle"];\n',
+};
+
+async function reportLines(
+  overrides: Readonly<Record<string, string>>,
+  removed: readonly string[] = [],
+): Promise<readonly string[]> {
+  const files = Object.fromEntries(
+    Object.entries({ ...FILES_WITH_PART_PAIR, ...overrides }).filter(([path]) => !removed.includes(path)),
+  );
+  const { ok, violations } = await checkI18n(createMemoryI18nSource(files));
+  expect(ok).toBe(violations.length === 0);
+  return violations.map((violation) => formatViolationReport([violation]));
+}
+
+function linesWith(lines: readonly string[], ...needles: readonly string[]): readonly string[] {
+  return lines.filter((line) => needles.every((needle) => line.includes(needle)));
+}
+
+it("第 5 条：成对的词典小文件不登记进 index.ts 也通过，键照样计入总数", async () => {
+  expect(await reportLines({})).toEqual([]);
+  const result = await checkI18n(createMemoryI18nSource(FILES_WITH_PART_PAIR));
+  expect(result.keyCount).toBe(5);
+});
+
+it("第 5 条：词典小文件只有一种语言时拦下，写明缺的是哪份文件", async () => {
+  expect(linesWith(await reportLines({}, [EN_PART]), EN_PART)).not.toEqual([]);
+  expect(linesWith(await reportLines({}, [ZH_PART]), ZH_PART)).not.toEqual([]);
+});
+
+it("第 5 条：词典小文件两种语言的键或占位符不一样时拦下，写明文件和键", async () => {
+  const lines = await reportLines({
+    [EN_PART]: [
+      "export const part = {",
+      '  "watchdog.idle": "{name} (idle for {hours} h)",',
+      '  "watchdog.extra": "Extra",',
+      "} as const;",
+    ].join("\n"),
+  });
+  expect(linesWith(lines, EN_PART, '"watchdog.title"')).not.toEqual([]);
+  expect(linesWith(lines, EN_PART, '"watchdog.extra"')).not.toEqual([]);
+  expect(linesWith(lines, EN_PART, '"watchdog.idle"', "{minutes}", "{hours}")).not.toEqual([]);
+});
+
+it("第 5 条：词典小文件的键跟普通词典文件重复时拦下，两份文件都写明", async () => {
+  const lines = await reportLines({
+    "packages/i18n/zh-CN/common.part.ts": 'export const part = { "common.ok": "好的" } as const;\n',
+    "packages/i18n/en/common.part.ts": 'export const part = { "common.ok": "Fine" } as const;\n',
+  });
+  expect(
+    linesWith(lines, '"common.ok"', "packages/i18n/zh-CN/common.part.ts", "packages/i18n/zh-CN/common.ts"),
+  ).not.toEqual([]);
+});
+
+it("第 5 条：有词典小文件时，普通词典文件没登记进 index.ts 照旧拦下，且只报它", async () => {
+  const lines = await reportLines({
+    "packages/i18n/zh-CN/extra.ts": 'export const zhCnExtra = { "extra.title": "多出来的" } as const;\n',
+    "packages/i18n/en/extra.ts": 'export const enExtra = { "extra.title": "Extra" } as const;\n',
+    "apps/board/src/extra.ts": 'export const used = "extra.title";\n',
+  });
+  expect(lines).toEqual([
+    expect.stringMatching(/^packages\/i18n\/en\/index\.ts:.*"\.\/extra\.ts"/u),
+    expect.stringMatching(/^packages\/i18n\/zh-CN\/index\.ts:.*"\.\/extra\.ts"/u),
   ]);
 });
