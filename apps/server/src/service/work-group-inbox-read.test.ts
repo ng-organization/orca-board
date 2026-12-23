@@ -85,6 +85,13 @@ it.each([
   expect(readSeqs(rig)).toEqual([2]);
 });
 
+it.each(["done", "stuck"] as const)("合入消息（%s）送到就标，不看已送达序号；没送到的那条不动", async (kind) => {
+  const merge = (seq: number): WorkGroupInboxEntry => entry(seq, { id: `merge:pr#${String(seq)}`, from: "orca:merge", role: "merge", kind });
+  const rig = await groupWith([merge(1), merge(2), entry(1)], 0);
+  expect(await mark(rig, [sent(1, { id: "merge:pr#1" }), sent(1)]), "组员那条没叫到负责人，照旧交回去").toEqual([sent(1)]);
+  expect(inbox(rig)).toEqual([{ ...merge(1), read: true }, merge(2), entry(1)]);
+});
+
 it("标完按保留条数清最早的已读，没办完的、没送到的再早也不清，文档只写一次", async () => {
   const total = RETENTION + 12;
   const rig = await groupWith([entry(1, { recoveredFromLabel: true }), ...range(2, total).map((seq) => entry(seq))], total);

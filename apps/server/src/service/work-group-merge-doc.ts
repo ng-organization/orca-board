@@ -25,10 +25,11 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { ActiveMergeTaskSummary } from "./board-activity-state.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
-import { pruneInboxEntries } from "./work-group-inbox.ts";
+import { pruneInboxDoc } from "./work-group-inbox.ts";
 import { loadFreshMachineLookup, resolveTerminalRef } from "./work-group-terminal-address.ts";
 
-const MERGE_INBOX_FROM = "orca:merge";
+/** 合入消息是后台自己写进收件箱的，不是哪个组员报的。 */
+export const MERGE_INBOX_FROM = "orca:merge";
 const MERGE_INBOX_ROLE = "merge";
 const MAX_SUMMARY_LENGTH = 2000;
 const MAX_LINK_LENGTH = 512;
@@ -157,7 +158,7 @@ export async function deliverMergeTerminalReport(
       const prevMax = base.entries.reduce((max, item) => (item.from === MERGE_INBOX_FROM && item.seq > max ? item.seq : max), 0);
       const seq = prevMax + 1;
       const entry: WorkGroupInboxEntry = { id: entryId, seq, time: nowIso, from: MERGE_INBOX_FROM, role: MERGE_INBOX_ROLE, kind, summary, links, read: false };
-      return { nextDoc: { groupId: params.groupId, entries: pruneInboxEntries([...base.entries, entry]) }, shouldWrite: true, result: { seq, inserted: true } };
+      return { nextDoc: pruneInboxDoc({ ...base, entries: [...base.entries, entry] }), shouldWrite: true, result: { seq, inserted: true } };
     },
   });
   if (inboxRes.inserted) {

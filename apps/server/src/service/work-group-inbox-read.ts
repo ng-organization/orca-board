@@ -9,6 +9,7 @@ import {
 } from "@orca-board/contract";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { isLeadTold, pruneInboxDoc, type ReportTarget } from "./work-group-inbox.ts";
+import { MERGE_INBOX_FROM } from "./work-group-merge-doc.ts";
 import { matchesPendingQueueAdvance } from "./work-group-queue.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
@@ -28,8 +29,9 @@ function isSameFormalEntry(entry: WorkGroupInboxEntry, sent: DeliveredReport): b
   return entry.recoveredFromLabel !== true && !sent.placeholder && entry.id === sent.id && entry.summary === sent.summary;
 }
 
-/** 负责人已经叫到，换单也收尾了。 */
+/** 负责人已经叫到，换单也收尾了。合入消息没有已送达序号，也没人会重发，送到就算办完。 */
 function isReportFinished(roster: WorkGroupRosterDoc, entry: WorkGroupInboxEntry, machineCtx: MachineLookupContext): boolean {
+  if (entry.from === MERGE_INBOX_FROM) return true;
   if (matchesPendingQueueAdvance(roster.pendingQueueAdvance, resolveTerminalRef(entry.from, machineCtx), entry.seq, machineCtx)) return false;
   return isLeadTold(roster, entry, machineCtx);
 }
