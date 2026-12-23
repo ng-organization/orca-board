@@ -1,4 +1,4 @@
-// createServicePartsRunner 把 githubCli 原样交给服务小文件；没收到就是没有，不另造一份。
+// createServicePartsRunner 把 githubCli 原样交给服务小文件，不另造一份。
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,11 +23,10 @@ async function depsGivenToPart(sources: Pick<ServicePartSources, "githubCli">): 
   return z.custom<object>((value) => typeof value === "object" && value !== null).parse(Reflect.get(runner.services, "probe"));
 }
 
-it("收到 githubCli 就把同一份交给小文件；没收到，小文件那里就没有", async () => {
-  const githubCli: NonNullable<ServicePartDeps["githubCli"]> = {
+it("收到的 githubCli 就是小文件拿到的那一份", async () => {
+  const githubCli: ServicePartDeps["githubCli"] = {
     readJson: () => Promise.resolve({ ok: true, data: "json" }), readApi: () => Promise.resolve({ ok: true, data: "api" }),
   };
 
   expect(Reflect.get(await depsGivenToPart({ githubCli }), "githubCli")).toBe(githubCli);
-  expect(await depsGivenToPart({})).not.toHaveProperty("githubCli");
 });

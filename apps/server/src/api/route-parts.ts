@@ -14,7 +14,7 @@ type ContractOf<Key extends ContractPartKey> =
   ContractParts[Key] extends { readonly contract: infer Contract extends AnyContractRouter } ? Contract : never;
 
 /** Handlers go through services; these are what services themselves are built on. Left out of the type only: the object still holds them. */
-type NotForHandlers = "config" | "getOrchestration" | "store" | "herdrClient" | "herdrDispatch" | "eventBus";
+type NotForHandlers = "config" | "getOrchestration" | "store" | "herdrClient" | "herdrDispatch" | "githubCli" | "eventBus";
 
 export interface RoutePartServices extends Omit<ServicePartDeps, NotForHandlers> {
   /** Services made by `*.part.ts` files, by name. Partial because one exists only if its file was loaded. */

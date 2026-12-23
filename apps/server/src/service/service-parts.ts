@@ -51,11 +51,8 @@ export interface ServicePartDeps {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly projectResolver: ProjectResolverPort;
-  /**
-   * The one adapter the whole server shares. No `dispose` here: the server closes it after every part, so a part must not.
-   * Optional only until `startServer` passes it (#1329); it becomes required in the same change.
-   */
-  readonly githubCli?: Pick<GithubCliAdapter, "readJson" | "readApi">;
+  /** The one adapter the whole server shares. No `dispose` here: the server closes it after every part, so a part must not. */
+  readonly githubCli: Pick<GithubCliAdapter, "readJson" | "readApi">;
   readonly eventBus: BoardEventBus;
   readonly now: () => Date;
   readonly authService: AuthService;
