@@ -11,6 +11,7 @@ import {
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
+import { rememberTitleRound } from "./agent-activity-text.ts";
 import {
   decorateAgentsWithActivityAndAnomaly,
   type ActiveMergeTaskSummary,
@@ -28,6 +29,7 @@ import {
   buildDecoratedOwnerProjects,
   type PlainTerminalRegistry,
 } from "./plain-terminal-registry.ts";
+import { extractAgentActivity } from "./status-calculator.ts";
 
 export function restoreBoardLineageAndCrashes(
   store: StoragePort,
@@ -154,7 +156,8 @@ export function decorateAgentForPublish(
   const terminal = addr !== undefined ? state.terminalsByAddress.get(addr) : undefined;
   state.activityTracker.recordSummary(
     summary,
-    activity,
+    // The program's own words, not the line shown: a hidden "1 shell" turning into "2 shells" is activity.
+    terminal !== undefined ? extractAgentActivity(terminal) : activity,
     convSeq,
     terminal,
     state.now().toISOString(),
@@ -164,7 +167,7 @@ export function decorateAgentForPublish(
     (item) => item.id === summary.id,
   );
   if (matched === undefined) return summary;
-  return {
+  const decorated: AgentSummary = {
     ...summary,
     ...(matched.lastActivityAt !== undefined
       ? { lastActivityAt: matched.lastActivityAt }
@@ -172,6 +175,10 @@ export function decorateAgentForPublish(
     waitingOn: matched.waitingOn ?? null,
     anomaly: matched.anomaly ?? null,
   };
+  if (terminal !== undefined) {
+    rememberTitleRound(state.publishedByAgentId.get(summary.id)?.summary, decorated, terminal);
+  }
+  return decorated;
 }
 
 function snapshotBoardLiveFields(

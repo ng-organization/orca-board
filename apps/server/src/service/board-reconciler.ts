@@ -23,7 +23,7 @@ import { pinnedAtField } from "./pin-label.ts";
 import {
   classifyTerminalExit,
   computeLiveAgentStatus,
-  extractAgentActivity,
+  describeAgentActivity,
   extractPlainTerminalDisplayName,
   resolveAgentDisplayParts,
   type AgentDisplayParts,
@@ -283,7 +283,7 @@ export function projectLiveTerminal(params: {
     terminal: params.terminal, nextStatus: computed.status,
     nextWaitingKind: computed.waitingKind, prev: params.prevSummary,
   });
-  const activity = extractAgentActivity(params.terminal);
+  const activity = describeAgentActivity(params.terminal, params.provider, params.prevSummary);
   const summary = buildLiveSummary({
     agentId: params.agentId, terminalId: params.terminalId, labels: params.terminal.labels,
     parentLabels: params.parentLabels, machineInfo: params.machineInfo,
