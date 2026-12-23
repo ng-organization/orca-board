@@ -22,6 +22,8 @@ const SCRIPT_NAME = "check:style-tokens";
 const ENTRY = "tools/quality/check-style-tokens.ts";
 const RUN_LINE_RE = /(?:^|\n)\s*pnpm run check:style-tokens(?:\s|$)/u;
 const ALWAYS_RUNS_IF_RE = /^\s*(?:\$\{\{\s*)?(?:success|always)\(\)\s*(?:\}\}\s*)?$/u;
+/** 合进主干那一遍测的是合并队列里刚全绿的同一个提交，不重跑（#1344，照决定第 135 条）。任务级条件只多认这一种写法。 */
+const SKIPS_ONLY_MAIN_PUSH_IF = "github.event_name != 'push'";
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-324-unit-");
 const TOKENS_PATH = "apps/board/src/shared/tokens.css";
 const BASE_TOKENS = ["@theme static {", "  --color-text-primary: #0f172a;", "  --spacing: 4px;", "}"];
@@ -96,6 +98,11 @@ function alwaysRuns(condition: z.infer<typeof IfSchema>): boolean {
   return condition === undefined || condition === true || (typeof condition === "string" && ALWAYS_RUNS_IF_RE.test(condition));
 }
 
+/** PR 和合并队列每次都跑：不带条件，或者只跳过合进主干那一遍。只用在 job 上，步骤仍然不许带条件。 */
+function jobAlwaysRunsBeforeMerge(condition: z.infer<typeof IfSchema>): boolean {
+  return alwaysRuns(condition) || (typeof condition === "string" && condition.trim() === SKIPS_ONLY_MAIN_PUSH_IF);
+}
+
 function failsTheJob(continueOnError: z.infer<typeof ContinueSchema>): boolean {
   return continueOnError === undefined || continueOnError === false;
 }
@@ -116,18 +123,18 @@ describe("#324 1 pnpm run check:style-tokens 存在，pnpm run check 和 CI 都�
     expect((scripts["check"] ?? "").split("&&").map((part) => part.trim())).toContain(`pnpm run ${SCRIPT_NAME}`);
   });
 
-  it("#324 1：CI 有一步跑 pnpm run check:style-tokens，这一步和所在的 job 每次都跑（不带条件）、失败就让 CI 红", async () => {
+  it("#324 1：CI 有一步跑 pnpm run check:style-tokens，PR 和合并队列每次都跑（步骤不带条件，所在的 job 最多只跳过合进主干那一遍，#1344）、失败就让 CI 红", async () => {
     const workflow = WorkflowSchema.parse(parseYaml(await readFile(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8")));
     const steps = Object.values(workflow.jobs).flatMap((job) =>
       (job.steps ?? [])
         .filter((step) => RUN_LINE_RE.test(step.run ?? ""))
         .map((step) => ({
-          runsEveryTime: alwaysRuns(job.if) && alwaysRuns(step.if),
+          runsBeforeEveryMerge: jobAlwaysRunsBeforeMerge(job.if) && alwaysRuns(step.if),
           failsCi: failsTheJob(job["continue-on-error"]) && failsTheJob(step["continue-on-error"]),
         })),
     );
     expect(steps.length).toBeGreaterThan(0);
-    expect(steps).toContainEqual({ runsEveryTime: true, failsCi: true });
+    expect(steps).toContainEqual({ runsBeforeEveryMerge: true, failsCi: true });
   });
 });
 
