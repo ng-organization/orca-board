@@ -125,7 +125,7 @@ function dispatchBuiltinCommand(
 /** The backend may have stored it before the call failed; only the same value can be sent again without a second copy. */
 function emitResendHints(deps: CliRuntimeDeps, generated: readonly GeneratedOptionValue[]): void {
   for (const { flagName, value } of generated) {
-    deps.writeStderr(`${deps.translator("cli.generated_option.resend_hint", { flag: flagName, value })}\n`);
+    deps.writeStderr(`${deps.translator("cli_generated_option.resend_hint", { flag: flagName, value })}\n`);
   }
 }
 
