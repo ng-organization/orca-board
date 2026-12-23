@@ -35,6 +35,7 @@ const GIVE_UP = [
   { name: "改动：最后一页还有一题没答", screen: claudeScreen("steps-submit").replace("通知渠道 ✔", "通知渠道"), statusText: STATUS },
   { name: "改动：后面几题的选项长到可能折了行", screen: time.replace("2. 明早 9 点", `2. ${"明早九点".repeat(14)}`), statusText: STATUS },
   { name: "改动：说明里有一行以下一个编号开头", screen: time.replace("       等 QA 早班确认后再发", "       等 QA 早班\n       3. 确认后再发"), statusText: STATUS },
+  { name: "改动：题目上面几行卷走了，只在底下写着「↑ 2 more lines」", screen: time.replace("    3. Type something else\n", "    3. Type something else\n  ↑ 2 more lines\n"), statusText: STATUS },
   { name: "改动：两个选项一模一样", screen: time.replace("2. 明早 9 点", "2. 今晚 22:00"), statusText: STATUS },
   { name: "单题卡，状态文字说的是别的题", screen: single, statusText: "answer: 什么时候发布？ (今晚 22:00 · 明早 9 点)" },
   { name: "单题卡，没有状态文字", screen: single, statusText: null },
