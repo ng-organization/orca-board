@@ -22,7 +22,7 @@ const DESKTOP_CONTENT_MAX_PX = 1280;
 
 const MSG_TERMINALS: readonly U6TerminalSpec[] = [
   { address: "t1", name: "u6-history-bot", project: "u6-repo", state: "idle", records: buildU6HistoryRecords() },
-  { address: "t5", name: "u6-empty-bot", project: "u6-repo", state: "idle" },
+  { address: "t5", name: "u6-empty-bot", project: "u6-repo", state: "idle", turn: 0 },
 ];
 
 const MsgLayoutSchema = z.object({

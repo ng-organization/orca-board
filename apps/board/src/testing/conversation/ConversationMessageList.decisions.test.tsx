@@ -138,7 +138,7 @@ it("renders distinct empty copy when emptyReason is session_not_found vs default
   const store = createConversationStore();
   store.applyInitialPage(GetConversationOutputSchema.parse({
     agentId: "m1:t1", serverTime: "2026-12-16T08:10:00.000Z", conversationSeq: 1, hasPreviousSessions: false,
-    mode: "empty", emptyReason: "session_not_found", sessionId: null, isCurrentSession: true,
+    mode: "empty", emptyReason: "session_not_found", unknownReason: "registration_not_found", sessionId: null, isCurrentSession: true,
     blocks: [], olderCursor: null, hasMoreOlder: false,
   }));
   const view = renderMessageList(store.getSnapshot(), []);

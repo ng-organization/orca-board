@@ -34,6 +34,8 @@ export interface U6TerminalSpec {
   readonly project: string;
   readonly state: U6HcState;
   readonly statusMs?: number;
+  /** 说过几轮话，不写是 1；真没说过话的写 0。 */
+  readonly turn?: number;
   readonly activityMsg?: string;
   readonly records?: readonly U6Record[];
 }
@@ -67,7 +69,7 @@ function toU6TerminalSpec(spec: U6TerminalSpec, idx: number, rootDir: string): F
     argv: ["claude"],
     pid,
     createdMs: born,
-    turn: 1,
+    turn: spec.turn ?? 1,
     reported: true,
     status: buildU6Status(spec.state, spec.activityMsg),
     statusMs: spec.statusMs ?? born + 30_000,
