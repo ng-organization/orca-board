@@ -208,7 +208,7 @@ const UNSURE = /(?:sent|deliver\w*)[^"]*(?:cannot|can't|could not|unable|not)[^"
 
 it("口径三.5：配置里不报状态的自定义程序直接发（still starting 照样再试），成功时在 warning 里写明已发出、无法确认收到，原有的告警还在", async () => {
   const h = await createDeliveryHarness();
-  const google = [HOMEBREW, WORKER, "[roles.reviewer]", 'ai_program = "homebrew"', 'model = "gemini-helium-low"', 'must_differ_vendor_from = ["worker"]'];
+  const google = [HOMEBREW, WORKER, "[roles.reviewer]", 'ai_program = "homebrew"', 'model = "gemini-helium-low"', 'min_model_tier = "light"', 'must_differ_vendor_from = ["worker"]'];
   const others = ["liaison", "verifier", "researcher", "side_reviewer", "prototyper"].flatMap((id) => [`[roles.${id}]`, 'ai_program = "agy"', 'model = "gemini-4-neon-high"']);
   const { server, groupId } = await bootGroup(h, [...google, ...others].join("\n"));
   for (const machine of ["m1", REMOTE]) h.spawn.devices.profile(machine).models = SINGLE_VENDOR_MODELS;
