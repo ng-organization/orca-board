@@ -1,4 +1,5 @@
-// build(ctx) 拿到的 guarded 带着身份检查，serviceParts 是传进来的那份；处理函数没写完、build 抛错时报错写明文件；子文件夹里的小文件也收。
+// build(ctx) 拿到的 guarded 带着身份检查，serviceParts 是传进来的那份；处理函数没写完、build 抛错时报错写明文件；子文件夹里的小文件也收；
+// 核对处理函数实现的是哪个接口，靠的是 oRPC 把契约里的 route、meta 原样带过去。
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,4 +75,18 @@ it("子文件夹里的路由小文件也收，按路径排序", async () => {
   writeFileSync(join(dir, "a/deep/x.part.ts"), source, "utf8");
 
   expect((await loadRouteParts(dir)).map((found) => found.file)).toEqual(["a/deep/x.part.ts", "b.part.ts"]);
+});
+
+it("oRPC 把契约接口的 route 和 meta 对象原样带给处理函数，包一层 guarded.router(...) 也一样；升级后变了这里会红", () => {
+  const { assemble } = setup(({ guarded }) => {
+    const implementer = ImplementerSchema.parse(guarded);
+    return implementer.router({ probe: implementer.probe.handler(() => ({ caller: "", service: "" })) });
+  });
+  const declared = contract.probe["~orpc"];
+  const handler = probeOf(assemble())["~orpc"];
+
+  expect(declared.route.path).toBe("/probe");
+  expect(declared.meta.access).toBeDefined();
+  expect(handler.route).toBe(declared.route);
+  expect(handler.meta).toBe(declared.meta);
 });
