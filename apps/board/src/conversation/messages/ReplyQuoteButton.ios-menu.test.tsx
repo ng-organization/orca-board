@@ -69,7 +69,7 @@ it("没挂引用条（不能引用）时，选中文字后滚动区缩高同样�
 it.each([
   { label: "没有选区", change: clearSelection },
   { label: "选区折叠成光标", change: () => { selectSpan(replyElement("b-r2"), "reply body"); document.getSelection()?.collapseToStart(); } },
-])("$label时，滚动区缩高照旧贴底", ({ change }) => {
+])("滚动区缩高照旧贴底：$label", ({ change }) => {
   const { scroller, shrinkBy } = mountPinned(false);
   changeSelection(change);
   shrinkBy(BAR_HEIGHT);
