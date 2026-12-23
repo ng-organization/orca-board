@@ -37,7 +37,8 @@ interface RecordUnexpectedErrorInput {
   readonly retryable?: boolean;
   readonly event?: string;
   readonly logger?: UnexpectedErrorLogger;
-  readonly reason?: RecentErrorReason;
+  /** `ids` 跟 `names` 一一对应，只用来给重名的分开。 */
+  readonly reason?: RecentErrorReason & { readonly ids?: readonly string[] };
 }
 
 export interface RecentErrorsServiceOptions {
@@ -120,12 +121,18 @@ function sanitizeSummary(
 
 /** 名字是终端标签里来的，什么都可能写，跟 `summary` 一样脱敏；脱敏完再截短，免得敏感内容被截成认不出的半截。 */
 function sanitizeReason(
-  reason: RecentErrorReason,
+  { ids, ...reason }: NonNullable<RecordUnexpectedErrorInput["reason"]>,
   context: SanitizerContext,
   logger: UnexpectedErrorLogger | undefined,
 ): RecentErrorReason {
-  const clean = (name: string): string => truncateUtf16Safe(sanitizeSummary(name, context, logger), REASON_NAME_MAX_LENGTH).trim();
-  return { ...reason, names: reason.names.map(clean) };
+  const names = reason.names.map((name) => truncateUtf16Safe(sanitizeSummary(name, context, logger), REASON_NAME_MAX_LENGTH).trim());
+  // 脱敏、截短以后才知道哪些重名；编号最后拼，不会被截掉。
+  const labelled = names.map((name, index) => {
+    const id = ids?.[index];
+    const shared = names.indexOf(name) !== names.lastIndexOf(name);
+    return shared && id !== undefined ? `${name} ${id}` : name;
+  });
+  return { ...reason, names: labelled };
 }
 
 function allocateUniqueErrorId(

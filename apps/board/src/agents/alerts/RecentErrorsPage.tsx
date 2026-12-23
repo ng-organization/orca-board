@@ -150,7 +150,8 @@ function RecentErrorCard(props: {
         <time className="min-w-0 wrap-anywhere tabular-nums" dateTime={entry.lastSeenAt}>
           {t(locale, "errors.recent.last_seen", { time: timeText })}
         </time>
-        <span className="min-w-0 wrap-anywhere">{retryLabel}</span>
+        {/* 带原因码的说明里写了怎么办，再写能不能重试会打架。 */}
+        {entry.reason === undefined ? <span className="min-w-0 wrap-anywhere">{retryLabel}</span> : null}
       </div>
       <p
         className={mergeClassNames(
