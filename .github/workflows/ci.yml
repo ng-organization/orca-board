@@ -150,6 +150,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm run check:stopgap
+      - name: Check references to scripts outside the repo
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm run check:external-scripts
       - name: Check ADR format
         run: pnpm run check:adr
       - name: Check glossary forbidden terms
