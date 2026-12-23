@@ -7,6 +7,7 @@ import {
   ACCOUNT_SELECTION_FAILURES_MAX, AccountSelectionFailureRecordSchema, AccountSelectionRecordReadSchema,
 } from "../quota/account-selection-record-read.ts";
 import { ReportKindSchema, ReportPayloadSchema, WorkflowNodeSchema } from "../config/workflow.ts";
+import { InboxAnswerSchema, InboxAskSchema, InboxEntryIdSchema } from "../questions/decision-item.ts";
 import { IssueNumberSchema, Sha256HexSchema } from "../shared/collaboration-identifiers.ts";
 import {
   AgentIdSchema, IsoTimestampSchema, MAX_AGENT_NAME_LENGTH, MachineCodeSchema, OrcaWorkGroupLabelSchema, ProjectIdSchema,
@@ -176,7 +177,7 @@ export const WorkGroupIndexDocSchema = z.strictObject({
 export type WorkGroupIndexDoc = z.infer<typeof WorkGroupIndexDocSchema>;
 
 export const WorkGroupInboxEntrySchema = z.strictObject({
-  id: z.string().min(1).max(180),
+  id: InboxEntryIdSchema,
   seq: z.number().int().min(1),
   time: IsoTimestampSchema,
   from: WorkGroupTerminalRefSchema,
@@ -186,6 +187,7 @@ export const WorkGroupInboxEntrySchema = z.strictObject({
   links: z.array(z.string().min(1).max(512)),
   read: z.boolean(),
   recoveredFromLabel: z.boolean().optional(),
+  ask: InboxAskSchema.optional(), answer: InboxAnswerSchema.optional(), supersededBy: InboxEntryIdSchema.optional(),
 });
 export type WorkGroupInboxEntry = z.infer<typeof WorkGroupInboxEntrySchema>;
 
@@ -277,6 +279,8 @@ export const ReportWorkGroupOutputSchema = z.strictObject({
   seq: z.number().int().min(1),
   deliveredReportSeq: z.number().int().nonnegative(),
   deduplicated: z.boolean(),
+  /** The inbox entry of this report. Missing when it was reported before and the entry is gone by now. */
+  entryId: InboxEntryIdSchema.optional(),
   queueAdvanced: WorkGroupQueueAdvancedSchema.optional(),
 });
 export type ReportWorkGroupOutput = z.infer<typeof ReportWorkGroupOutputSchema>;
@@ -330,6 +334,4 @@ export const DisbandWorkGroupOutputSchema = z.strictObject({
   releasedHolders: z.array(SlotHolderRefSchema),
   worktrees: z.array(WorkGroupDisbandWorktreeItemSchema),
 });
-export type DisbandWorkGroupOutput = z.infer<
-  typeof DisbandWorkGroupOutputSchema
->;
+export type DisbandWorkGroupOutput = z.infer<typeof DisbandWorkGroupOutputSchema>;

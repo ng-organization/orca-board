@@ -31,6 +31,7 @@ import { pruneDesktopRegistry, resolveDesktopRegistryWorktrees, type DesktopRegi
 import { cleanupDisbandedRosterAssets } from "./work-group-disband-cleanup.ts";
 import { DocBackendUnavailableError, casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { parseRoleLabelOrDefault } from "./work-group-inbox.ts";
+import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
 import { releaseGroupHoldersInDoc } from "./work-group-slots.ts";
 import {
   buildMachineLookupFromViews,
@@ -309,5 +310,6 @@ export async function disbandWorkGroupInDocs(
     mutate: () => ({ nextDoc: null, shouldWrite: true, result: undefined }),
   });
   await updateIndexDoc(ctx, input.groupId, "remove");
+  notifyInboxChanged(ctx.herdrClient, { projectId: rosterDoc.value.projectId, groupId: input.groupId });
   return { groupId: input.groupId, disbanded: true, stoppedMembers, releasedHolders: [...releasedHolders], worktrees };
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DecisionFieldsShape, checkDecisionFields } from "../questions/decision-item.ts";
 import { IssueNumberSchema } from "../shared/collaboration-identifiers.ts";
 import { RoleIdSchema } from "../shared/vocabulary.ts";
 import { AccountBindingTableSchema } from "./account-bindings.ts";
@@ -81,7 +82,8 @@ export const DecideReportPayloadSchema = z.strictObject({
     ),
   recommendation: nonBlankTextSchema(500, "recommendation"),
   reason: nonBlankTextSchema(2000, "reason"),
-});
+  ...DecisionFieldsShape,
+}).superRefine(checkDecisionFields);
 export type DecideReportPayload = z.infer<typeof DecideReportPayloadSchema>;
 
 export const StuckReportPayloadSchema = z.strictObject({
