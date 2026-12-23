@@ -112,10 +112,10 @@ const MORE_MENU = {
   en: ["CI", "Quota", "Devices", "Switch display language EN/ZH"],
 } as const;
 
-/** 等左栏标题和底栏都换成这种语言，再点开「更多」看里面的入口。 */
-async function expectBoardIn(page: Page, expected: "zh-CN" | "en", message: string, timeout: number): Promise<void> {
+/** 等左栏标题和底栏都换成这种语言，再点开「更多」，读出里面的入口。 */
+async function readMoreOnceIn(page: Page, expected: "zh-CN" | "en", message: string, timeout: number): Promise<readonly string[]> {
   await expect.poll(() => readLocaleCheck(page, expected), { message, timeout }).toEqual(expected === "zh-CN" ? EXPECTED_ZH : EXPECTED_EN);
-  expect(await readMoreMenu(page), `${message}（「更多」里的入口）`).toEqual(MORE_MENU[expected]);
+  return readMoreMenu(page);
 }
 
 async function reloadAndWaitReady(page: Page): Promise<void> {
@@ -130,7 +130,7 @@ it("#648 验收（默认语言 1 · config.toml）：安装设 [board].default_l
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    await expectBoardIn(page, "zh-CN", "安装设了中文时，即使浏览器是 en-US 也应默认显示中文（对话、工单、更多）", 6_000);
+    expect(await readMoreOnceIn(page, "zh-CN", "安装设了中文时，即使浏览器是 en-US 也应默认显示中文（对话、工单、更多）", 6_000), "「更多」里的入口").toEqual(MORE_MENU["zh-CN"]);
   });
 });
 
@@ -139,7 +139,7 @@ it("#648 验收（默认语言 2 · 未配置回退浏览器）：安装未设 d
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    await expectBoardIn(page, "en", "安装未设 default_locale 时，浏览器 en-US 应默认显示英文（Conversations、Issues、More）", 6_000);
+    expect(await readMoreOnceIn(page, "en", "安装未设 default_locale 时，浏览器 en-US 应默认显示英文（Conversations、Issues、More）", 6_000), "「更多」里的入口").toEqual(MORE_MENU.en);
   });
 });
 
@@ -148,13 +148,13 @@ it("#648 验收（默认语言 3a · 手动切换覆盖安装默认）：安装�
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    await expectBoardIn(page, "zh-CN", "首次打开应先采用安装默认语言中文", 6_000);
+    expect(await readMoreOnceIn(page, "zh-CN", "首次打开应先采用安装默认语言中文", 6_000), "「更多」里的入口").toEqual(MORE_MENU["zh-CN"]);
 
     await switchBoardLocale(page);
-    await expectBoardIn(page, "en", "点击中/EN 后应切为英文", 5_000);
+    expect(await readMoreOnceIn(page, "en", "点击中/EN 后应切为英文", 5_000), "「更多」里的入口").toEqual(MORE_MENU.en);
 
     await reloadAndWaitReady(page);
-    await expectBoardIn(page, "en", "刷新后应仍保持手动切换的英文，不被安装默认语言中文覆盖", 6_000);
+    expect(await readMoreOnceIn(page, "en", "刷新后应仍保持手动切换的英文，不被安装默认语言中文覆盖", 6_000), "「更多」里的入口").toEqual(MORE_MENU.en);
   });
 });
 
@@ -163,13 +163,13 @@ it("#648 验收（默认语言 3b · 手动切换覆盖浏览器语言）：安�
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    await expectBoardIn(page, "en", "首次打开应先按浏览器 en-US 显示英文", 6_000);
+    expect(await readMoreOnceIn(page, "en", "首次打开应先按浏览器 en-US 显示英文", 6_000), "「更多」里的入口").toEqual(MORE_MENU.en);
 
     await switchBoardLocale(page);
-    await expectBoardIn(page, "zh-CN", "点击中/EN 后应切为中文", 5_000);
+    expect(await readMoreOnceIn(page, "zh-CN", "点击中/EN 后应切为中文", 5_000), "「更多」里的入口").toEqual(MORE_MENU["zh-CN"]);
 
     await reloadAndWaitReady(page);
-    await expectBoardIn(page, "zh-CN", "刷新后应仍保持手动切换的中文，不被浏览器 en-US 覆盖", 6_000);
+    expect(await readMoreOnceIn(page, "zh-CN", "刷新后应仍保持手动切换的中文，不被浏览器 en-US 覆盖", 6_000), "「更多」里的入口").toEqual(MORE_MENU["zh-CN"]);
   });
 });
 
@@ -178,6 +178,6 @@ it("#648 验收（默认语言 · 环境变量 ORCA_DEFAULT_LOCALE）：未在 c
     const page = await openDesktop("en-US");
     await waitForBoardReady(page);
 
-    await expectBoardIn(page, "zh-CN", "设置环境变量 ORCA_DEFAULT_LOCALE=zh-CN 后，浏览器 en-US 应默认显示中文", 6_000);
+    expect(await readMoreOnceIn(page, "zh-CN", "设置环境变量 ORCA_DEFAULT_LOCALE=zh-CN 后，浏览器 en-US 应默认显示中文", 6_000), "「更多」里的入口").toEqual(MORE_MENU["zh-CN"]);
   });
 });
