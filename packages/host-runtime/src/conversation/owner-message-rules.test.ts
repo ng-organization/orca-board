@@ -173,38 +173,35 @@ describe("agy owner-message rules", () => {
   it("recognizes USER_INPUT steps and strips wrappers", () => {
     expect(isAgyOwnerStep({ type: "USER_INPUT" })).toBe(true);
     expect(isAgyOwnerStep({ type: "PLANNER_RESPONSE" })).toBe(false);
-
     expect(
-      stripAgyUserWrappers(
-        "<USER_REQUEST>\n  hello owner  \n</USER_REQUEST>\n<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>",
-      ),
+      stripAgyUserWrappers("<USER_REQUEST>\n  hello owner  \n</USER_REQUEST>\n<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>"),
     ).toBe("hello owner");
     expect(
       stripAgyUserWrappers(
         "<EPHEMERAL_MESSAGE>temp</EPHEMERAL_MESSAGE>\n<USER_SETTINGS_CHANGE>cfg</USER_SETTINGS_CHANGE><SYSTEM_MESSAGE>sys</SYSTEM_MESSAGE>actual prompt",
       ),
     ).toBe("actual prompt");
-    expect(
-      stripAgyUserWrappers("<ADDITIONAL_METADATA>meta only</ADDITIONAL_METADATA>"),
-    ).toBe("");
+    expect(stripAgyUserWrappers("<ADDITIONAL_METADATA>meta only</ADDITIONAL_METADATA>")).toBe("");
+    expect(extractAgyOwnerMessageFromStep({ type: "USER_INPUT", content: "<USER_REQUEST>ship the fix</USER_REQUEST>" })).toBe("ship the fix");
+    expect(extractAgyOwnerMessageFromStep({ type: "USER_INPUT", content: "<ADDITIONAL_METADATA>meta only</ADDITIONAL_METADATA>" })).toBeNull();
+    expect(extractAgyOwnerMessageFromStep({ type: "PLANNER_RESPONSE", content: "assistant text" })).toBeNull();
+  });
 
+  it("strips truncated unclosed system tags and unclosed USER_REQUEST headers without leaking metadata", () => {
+    expect(
+      stripAgyUserWrappers(
+        "actual prompt\n<ADDITIONAL_METADATA>\n/compact-handoff is a [Slash Command]:\n/home/example/.agents/skills/compact-handoff/SKILL.md\nSKILL_BODY_TRUNCATED",
+      ),
+    ).toBe("actual prompt");
     expect(
       extractAgyOwnerMessageFromStep({
         type: "USER_INPUT",
-        content: "<USER_REQUEST>ship the fix</USER_REQUEST>",
-      }),
-    ).toBe("ship the fix");
-    expect(
-      extractAgyOwnerMessageFromStep({
-        type: "USER_INPUT",
-        content: "<ADDITIONAL_METADATA>meta only</ADDITIONAL_METADATA>",
+        content: "<ADDITIONAL_METADATA>\n/home/example/.agents/skills/x/SKILL.md\nTRUNCATED_NO_CLOSE",
       }),
     ).toBeNull();
     expect(
-      extractAgyOwnerMessageFromStep({
-        type: "PLANNER_RESPONSE",
-        content: "assistant text",
-      }),
-    ).toBeNull();
+      stripAgyUserWrappers("<SYSTEM_MESSAGE>sys</SYSTEM_MESSAGE>\n<USER_REQUEST>\n  long owner prompt truncated mid-stream"),
+    ).toBe("long owner prompt truncated mid-stream");
+    expect(extractAgyOwnerMessageFromStep({ type: "USER_INPUT", content: "<USER_REQUEST>\n   " })).toBeNull();
   });
 });

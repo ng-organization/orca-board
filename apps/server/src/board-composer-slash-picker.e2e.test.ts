@@ -130,19 +130,20 @@ it("验收 6 先取一次：打开 Claude 对话未打字已预取清单，接�
   });
 });
 
-it("验收 7 agy 的 AI：对话页里打 / 不弹列表，清单接口一次都没被调用", async () => {
+it("验收 7 agy 的 AI：对话页里打 / 同样弹出命令列表并按当前 AI 拉取清单", async () => {
   await withPickerBoard({ startAgent: "agy" }, async (board) => {
     const { page } = board;
     await typeInComposer(page, "/");
+    await commandList(page).waitFor({ state: "visible" });
+    await page.getByRole("option").filter({ hasText: "/grilling" }).first().waitFor({ state: "visible" });
     const composer = await readComposer(page);
     expect.soft(composer.value, "/ 打进去了").toBe("/");
-    expect.soft(await commandList(page).count(), "agy 对话里打 / 不弹列表").toBe(0);
-    expect.soft(composer.expanded, "发话框没有标成展开").not.toBe("true");
+    expect.soft(composer.expanded, "发话框标成展开").toBe("true");
+    expect(board.listCalls().filter((c) => c.agentId === AGY_AGENT_ID).length, "取了 agy 的清单").toBeGreaterThanOrEqual(1);
 
     await board.openAgent("claude");
     await typeInComposer(page, "/");
     await expect.poll(() => board.listCalls().filter((c) => c.agentId === CLAUDE_AGENT_ID).length, { timeout: 3_000 }).toBeGreaterThanOrEqual(1);
-    expect(board.listCalls().filter((c) => c.agentId === AGY_AGENT_ID), "agy 的清单接口一次都没被调用").toEqual([]);
   });
 });
 

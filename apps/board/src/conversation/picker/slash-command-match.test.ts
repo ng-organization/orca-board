@@ -113,3 +113,18 @@ it("builds stable, unique, valid HTML option ids from command names", () => {
     expect(id).toMatch(/^[A-Za-z0-9_-]+$/u);
   }
 });
+
+it("prunes 40-segment repeated-token commands without exponential backtracking", () => {
+  const repeatedName = Array.from({ length: 40 }, () => "a").join("-");
+  const indexed = indexSlashCommands([cmd(repeatedName, " pathological repeated segments ")]);
+  const started = performance.now();
+  const mismatch = filterSlashCommands(indexed, `${"a".repeat(20)}b`);
+  const tooLong = filterSlashCommands(indexed, "a".repeat(41));
+  const matched = filterSlashCommands(indexed, "a".repeat(20));
+  const elapsedMs = performance.now() - started;
+
+  expect(mismatch).toEqual([]);
+  expect(tooLong).toEqual([]);
+  expect(matched.map((c) => c.name)).toEqual([repeatedName]);
+  expect(elapsedMs).toBeLessThan(50);
+});

@@ -1,7 +1,20 @@
-import { ConversationBlockSchema, parseJson, type OutputRefId, type ToolCallStatus } from "@orca-board/contract";
-import { extractAgyOwnerMessageFromStep, isAgyOwnerStep } from "@orca-board/host-runtime";
 import {
-  AgyStepSchema, extractAgyPlannerTelemetry, resolveAgyFullOutput, stripAgyUserWrappers, type AgyStep,
+  ConversationBlockSchema,
+  parseJson,
+  type OutputRefId,
+  type ToolCallStatus,
+} from "@orca-board/contract";
+import {
+  extractAgyOwnerMessageFromStep,
+  isAgyOwnerStep,
+} from "@orca-board/host-runtime";
+import {
+  AgyStepSchema,
+  extractAgyLoadedSkill,
+  extractAgyPlannerTelemetry,
+  resolveAgyFullOutput,
+  stripAgyUserWrappers,
+  type AgyStep,
 } from "./agy-full-output.ts";
 import {
   extractFileEditDiff, extractToolSummary, makeBlockId, normalizeIsoTimestamp, sanitizeRecordTypeToken,
@@ -131,6 +144,7 @@ function parseAgyUserInput(
   ctx: ParseLineContext,
 ): readonly ParsedLineEffect[] {
   const stripped = extractAgyOwnerMessageFromStep(step) ?? "";
+  const loadedSkill = extractAgyLoadedSkill(step.content);
   const fullRef = hasTruncatedField(step, "content")
     ? registerAgyFullRef(step, "content", ctx)
     : null;
@@ -143,6 +157,7 @@ function parseAgyUserInput(
       sessionId: ctx.sessionId,
       timestamp,
       text: truncated.preview,
+      ...(loadedSkill !== null ? { loadedSkill } : {}),
       imageCount: 0,
       truncated: truncated.truncated,
       outputId: truncated.outputId,

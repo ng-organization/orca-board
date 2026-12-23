@@ -101,41 +101,79 @@ const UNUSED_HERDR: HerdrClientPort = {
   close: () => Promise.resolve(),
 };
 
-it("returns AGENT_NOT_FOUND, non-Claude unsupported, MACHINE_UNREACHABLE, and missing cwd cleanly", async () => {
+it("returns AGENT_NOT_FOUND, unsupported providers, MACHINE_UNREACHABLE, and missing cwd cleanly", async () => {
   const runtimes = new Map<string, AgentRuntimeTarget>([
-    ["m1:agy1", makeRuntime({ agentId: "m1:agy1", provider: "agy" })],
+    ["m1:codex1", makeRuntime({ agentId: "m1:codex1", provider: "codex" })],
+    ["m1:other1", makeRuntime({ agentId: "m1:other1", provider: "other" })],
     ["m2:off", makeRuntime({ agentId: "m2:off", machineCode: "m2", machineConnected: false })],
     ["m1:nocwd", makeRuntime({ agentId: "m1:nocwd", noTerminal: true })],
   ]);
   const probeClaude = vi.fn();
+  const probeAgy = vi.fn();
   const service = createAgentSlashCommandsService({
     boardService: makeFakeBoardService(runtimes),
     herdrClient: UNUSED_HERDR,
     logger: createNoopLogger(),
     probeTimeoutSeconds: 15,
     probeClaude,
+    probeAgy,
   });
 
   expect(await service.listSlashCommands({ agentId: AgentIdSchema.parse("m1:missing") })).toEqual({
-    ok: false,
-    code: "AGENT_NOT_FOUND",
-    agentId: "m1:missing",
+    ok: false, code: "AGENT_NOT_FOUND", agentId: "m1:missing",
   });
-  expect(await service.listSlashCommands({ agentId: AgentIdSchema.parse("m1:agy1") })).toEqual({
-    ok: true,
-    output: { supported: false, commands: [], fetchedAt: null },
+  expect(await service.listSlashCommands({ agentId: AgentIdSchema.parse("m1:codex1") })).toEqual({
+    ok: true, output: { supported: false, commands: [], fetchedAt: null },
+  });
+  expect(await service.listSlashCommands({ agentId: AgentIdSchema.parse("m1:other1") })).toEqual({
+    ok: true, output: { supported: false, commands: [], fetchedAt: null },
   });
   expect(await service.listSlashCommands({ agentId: AgentIdSchema.parse("m2:off") })).toEqual({
-    ok: false,
-    code: "MACHINE_UNREACHABLE",
-    machineCode: "m2",
+    ok: false, code: "MACHINE_UNREACHABLE", machineCode: "m2",
   });
   expect(await service.listSlashCommands({ agentId: AgentIdSchema.parse("m1:nocwd") })).toEqual({
-    ok: false,
-    code: "SLASH_COMMANDS_UNAVAILABLE",
-    reason: "terminal_cwd_unavailable",
+    ok: false, code: "SLASH_COMMANDS_UNAVAILABLE", reason: "terminal_cwd_unavailable",
   });
   expect(probeClaude).not.toHaveBeenCalled();
+  expect(probeAgy).not.toHaveBeenCalled();
+});
+
+it("supports agy and keeps agy cache isolated from claude_code in the same directory", async () => {
+  const runtimes = new Map<string, AgentRuntimeTarget>([
+    ["m1:agy1", makeRuntime({ agentId: "m1:agy1", provider: "agy" })],
+    ["m1:claude1", makeRuntime({ agentId: "m1:claude1", provider: "claude_code" })],
+  ]);
+  const probeClaude = vi.fn(() =>
+    Promise.resolve({
+      ok: true as const,
+      commands: [{ name: "claude-only", description: "Claude skill", argumentHint: null, aliases: [], builtin: false }],
+    }),
+  );
+  const probeAgy = vi.fn(() =>
+    Promise.resolve({
+      ok: true as const,
+      commands: [{ name: "grill-me", description: "Grill plan", argumentHint: null, aliases: [], builtin: true }],
+    }),
+  );
+  const service = createAgentSlashCommandsService({
+    boardService: makeFakeBoardService(runtimes),
+    herdrClient: UNUSED_HERDR,
+    logger: createNoopLogger(),
+    probeTimeoutSeconds: 15,
+    probeClaude,
+    probeAgy,
+  });
+
+  expect(await service.listSlashCommands({ agentId: AgentIdSchema.parse("m1:agy1") })).toMatchObject({
+    ok: true, output: { supported: true, commands: [{ name: "grill-me", builtin: true }] },
+  });
+  expect(probeAgy).toHaveBeenCalledTimes(1);
+  expect(probeClaude).not.toHaveBeenCalled();
+
+  expect(await service.listSlashCommands({ agentId: AgentIdSchema.parse("m1:claude1") })).toMatchObject({
+    ok: true, output: { supported: true, commands: [{ name: "claude-only", builtin: false }] },
+  });
+  expect(probeClaude).toHaveBeenCalledTimes(1);
 });
 
 it("does not cache failures and ignores stale inflight probe completion after refresh", async () => {
