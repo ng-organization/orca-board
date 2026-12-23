@@ -190,11 +190,12 @@ function beginQueuedReportCas(params: DeliverReportParams, expectedQueueHead: nu
     mutate: (current) => {
       if (current === null) return { nextDoc: null, shouldWrite: false, result: { status: "not_found" } };
       const existingPending = current.pendingQueueAdvance;
-      if (matchesPendingQueueAdvance(existingPending, params.resolvedMember, params.seq, params.machineCtx)) {
-        return { nextDoc: current, shouldWrite: false, result: { status: "ready", pending: existingPending, leadRef: current.leadTerminalId } };
-      }
-      if (existingPending !== undefined && !isPendingAdvanceTold(current, existingPending, params.machineCtx)) {
-        return { nextDoc: current, shouldWrite: false, result: { status: "pending_conflict", pending: existingPending } };
+      if (existingPending !== undefined) {
+        const resuming: boolean = matchesPendingQueueAdvance(existingPending, params.resolvedMember, params.seq, params.machineCtx);
+        if (resuming) return { nextDoc: current, shouldWrite: false, result: { status: "ready", pending: existingPending, leadRef: current.leadTerminalId } };
+        if (!isPendingAdvanceTold(current, existingPending, params.machineCtx)) {
+          return { nextDoc: current, shouldWrite: false, result: { status: "pending_conflict", pending: existingPending } };
+        }
       }
       if (expectedQueueHead === undefined) return { nextDoc: current, shouldWrite: false, result: { status: "queue_mismatch", actualHead: current.issueQueue[0] ?? null } };
       const dequeued = dequeueIssueFromRoster(current, expectedQueueHead);

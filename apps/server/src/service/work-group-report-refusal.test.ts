@@ -178,10 +178,10 @@ it("等的时候后台关了：不叫醒、不推进序号；重启后再看到�
 
 /** 换单写进了组文档，正式那句还没进收件箱，后台就断了。 */
 async function cutAfterAdvance(rig: Rig): Promise<void> {
-  const setDoc = rig.dispatch.setDoc;
   const dying: HerdrDispatchPort = {
     ...rig.dispatch,
-    setDoc: (params) => (params.name === workGroupInboxDocName(GROUP_ID) || setDoc === undefined ? Promise.reject(new Error("backend gone")) : setDoc(params)),
+    setDoc: (params) => (params.name === workGroupInboxDocName(GROUP_ID) || rig.dispatch.setDoc === undefined
+      ? Promise.reject(new Error("backend gone")) : rig.dispatch.setDoc(params)),
   };
   await expect(formal({ ...rig, dispatch: dying }, 1, 101)).rejects.toThrow("backend gone");
   expect(roster(rig)).toMatchObject({ issueQueue: [102], pendingQueueAdvance: { seq: 1 } });
@@ -213,11 +213,13 @@ it("换到一半断了、正式的一直没重发：叫醒过以后，下一张�
   expect(roster(rig)).toMatchObject({ issueQueue: [], completedIssues: [101, 102] });
 });
 
-it("叫醒那一步失败：不算办完，同一个序号重发会接着叫", async () => {
+it("正式那句已进、叫醒那一步失败：不算办完，中间夹一条被拒的也不算，同一个序号重发会接着叫", async () => {
   const rig = await queuedGroup();
   const dispatch: HerdrDispatchPort = { ...rig.dispatch, sendToTerminal: () => Promise.reject(new Error("send boom")) };
   const stuck = { ...target(rig, 1), kind: "stuck" as const, summary: "build: token", links: [], fromRef: LEAD, recoveredFromLabel: false, nowIso: NOW };
   await expect(deliverWorkGroupReport({ ...stuck, herdrDispatch: dispatch })).rejects.toThrow("send boom");
+  await rig.core.setLabels(LEAD, { "orca.report": "stuck", "orca.report.seq": "1" });
+  await withdraw(rig, 1);
   expect(await deliverWorkGroupReport(stuck)).toMatchObject({ ok: true, deduplicated: false });
   expect(wakes(rig)).toHaveLength(1);
   expect(inbox(rig)).toHaveLength(1);
