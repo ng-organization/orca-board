@@ -12,6 +12,7 @@ const OWNER = "orca-board-fixture-owner";
 export const PRIVATE_REPO = `${OWNER}/ops-private`;
 export const PUBLIC_REPO = `${OWNER}/ops-public`;
 export const PRIVATE_URL = `git@github.com:${PRIVATE_REPO}.git`;
+export const PRIVATE_SSH_URL = `ssh://git@github.com/${PRIVATE_REPO}.git`;
 export const PUBLIC_URL = `git@github.com:${PUBLIC_REPO}.git`;
 
 /** 夹具私人词配置（buildFakePrivateConfigToml）里的词。 */
@@ -25,6 +26,7 @@ export interface PrivateRepoFixture {
   /** origin 是私有仓库，pub 是公开仓库；这两个是它们背后的裸仓库。 */
   readonly privateBare: string;
   readonly publicBare: string;
+  readonly fakeGhDir: string;
   readonly env: Env;
   readonly ghCalls: () => Promise<string[][]>;
   /** 让假 gh 查可见性时以退出码 1 失败。 */
@@ -103,6 +105,7 @@ export async function createPrivateRepoFixture(): Promise<PrivateRepoFixture> {
     fx,
     privateBare,
     publicBare,
+    fakeGhDir: ghDir,
     env,
     ghCalls: () => readGhCalls(ghLog),
     breakGh: () => writeFakeGh(ghPath, ghLog, true),
