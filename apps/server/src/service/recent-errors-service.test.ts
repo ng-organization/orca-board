@@ -176,3 +176,35 @@ it("handles non-Error values, empty messages, and oversized strings without leak
   const fromObject = service.recordUnexpectedError({ step: "agents.list", error: { opaque: true } });
   expect(fromObject.summary).toBe("Unexpected error");
 });
+
+it("#1648 原因码和参数原样记下、合并后还在；名字照说明一样脱敏", () => {
+  const { logger } = createTempLogger();
+  logger.registerRemoteMachines([
+    { machineCode: "m2", name: "buildbox", host: "buildbox.lan", target: "ops@buildbox.lan" },
+  ]);
+  const service = createRecentErrorsService({
+    logger,
+    sanitizerContext: { homeDir: "/Users/owner-demo", hostName: "studio-box.local" },
+  });
+  const reason = {
+    code: "role_cli_write_failed" as const,
+    names: ["前端工人", "alice@example.com", `${FAKE_GH_CLASSIC} on studio-box.local`, "ops@buildbox.lan /Users/owner-demo/repo"],
+    count: 7,
+  };
+  const input = { step: "workGroups.refreshRoleCli", error: "4 of 7 still have the old orca command", reason };
+
+  service.recordUnexpectedError(input);
+  service.recordUnexpectedError(input);
+  const [entry, ...others] = service.listRecentErrors().items;
+
+  expect(others).toEqual([]);
+  expect(entry?.count).toBe(2);
+  expect(entry?.reason).toMatchObject({ code: "role_cli_write_failed", count: 7 });
+  expect(entry?.reason?.names).toHaveLength(4);
+  expect(entry?.reason?.names[0]).toBe("前端工人");
+  const forbidden = ["alice@example.com", FAKE_GH_CLASSIC, "studio-box", "buildbox", "/Users/owner-demo"];
+  expect(forbidden.filter((item) => JSON.stringify(entry?.reason).includes(item))).toEqual([]);
+
+  const plain = service.recordUnexpectedError({ step: "agents.list", error: "boom" });
+  expect(plain.reason).toBeUndefined();
+});
