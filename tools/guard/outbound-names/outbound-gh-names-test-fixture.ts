@@ -10,7 +10,7 @@ import {
   plantOwnerQuoteHome,
   type OwnerQuoteHome,
 } from "../owner-quote/owner-quote-shim-test-fixture.ts";
-import { createOutboundGhFixture, type OutboundGhFixture } from "./outbound-gh-test-fixture.ts";
+import { createOutboundGhFixture, type OutboundGhFixture } from "../outbound-github/outbound-gh-test-fixture.ts";
 
 export type DirtyKind = "密钥" | "私人词" | "原话";
 export const DIRTY_KINDS: readonly DirtyKind[] = ["密钥", "私人词", "原话"];

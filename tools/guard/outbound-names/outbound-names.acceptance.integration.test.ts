@@ -17,7 +17,7 @@ import {
   leakedKinds,
   type GhNamesFixture,
 } from "./outbound-gh-names-test-fixture.ts";
-import { requireDeniedReason } from "./outbound-gh-test-fixture.ts";
+import { requireDeniedReason } from "../outbound-github/outbound-gh-test-fixture.ts";
 
 let fx: GhNamesFixture;
 

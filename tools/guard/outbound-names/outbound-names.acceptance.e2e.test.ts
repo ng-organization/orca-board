@@ -13,7 +13,7 @@ import {
   leakedKinds,
   type GhNamesFixture,
 } from "./outbound-gh-names-test-fixture.ts";
-import { OUTBOUND_GH_SCRIPT } from "./outbound-gh-test-fixture.ts";
+import { OUTBOUND_GH_SCRIPT } from "../outbound-github/outbound-gh-test-fixture.ts";
 
 let fx: GhNamesFixture;
 let shimPath: string;
