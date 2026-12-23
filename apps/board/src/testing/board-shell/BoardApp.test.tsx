@@ -242,7 +242,7 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
   await expandProjectIn(user, "project-list", "repo:2222222222222222");
   await expandProjectIn(user, "project-list", "repo:1111111111111111");
   expect(screen.getByText("15 分钟前")).toBeTruthy();
-  expect(screen.getByText("Approve command")).toBeTruthy();
+  expect(screen.queryByText("Approve command")).toBeNull();
   assertSidebarRowStatus("agent-row-m1:t2", "waiting", "等你 · 要批准");
   assertSidebarRowStatus("agent-row-m1:t1", "unseen", "待查看");
 
