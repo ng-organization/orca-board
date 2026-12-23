@@ -30,10 +30,14 @@ export function formatEmptyBlock(locale: Locale, key: BlockKey): LocalizedText {
   }
 }
 
+/** Whether the block was read, but something may be missing from its items. */
+export const isPartial = (block: WorkOverview[BlockKey]): boolean =>
+  block.status === "ok" && (block.gaps.length > 0 || block.unrecordedCount > 0);
+
 export function formatBlockCount(locale: Locale, block: WorkOverview[BlockKey]): LocalizedText {
   if (block.status === "unavailable") return t(locale, "work_overview.count_unavailable");
   const count = block.items.length;
-  return block.gaps.length > 0 ? t(locale, "work_overview.at_least", { value: count }) : t(locale, "work_overview.count", { count });
+  return isPartial(block) ? t(locale, "work_overview.at_least", { value: count }) : t(locale, "work_overview.count", { count });
 }
 
 export function formatStage(locale: Locale, stage: Progress["stage"]): LocalizedText {
@@ -55,10 +59,9 @@ export function formatStage(locale: Locale, stage: Progress["stage"]): Localized
 export function formatStageDuration(locale: Locale, { since, precision }: Progress, nowMs: number): LocalizedText {
   if (since === null || precision === "unknown") return t(locale, "work_overview.duration_unknown");
   if (precision === "exact") return formatStatusDuration(locale, since, nowMs);
-  const isUnderMinute = nowMs - Date.parse(since) < MS_PER_MINUTE;
-  // "At least under a minute" says nothing, so the lower bound is written as 0 minutes.
-  const value = isUnderMinute ? t(locale, "board.duration_minutes", { count: 0 }) : formatStatusDuration(locale, since, nowMs);
-  return t(locale, "work_overview.at_least", { value });
+  // A lower bound under a minute says nothing about how long it has been.
+  if (nowMs - Date.parse(since) < MS_PER_MINUTE) return t(locale, "work_overview.duration_unknown");
+  return t(locale, "work_overview.at_least", { value: formatStatusDuration(locale, since, nowMs) });
 }
 
 export function formatWaitingFor(locale: Locale, waitingFor: OverviewItem<"queued">["waitingFor"]): LocalizedText {
