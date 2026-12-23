@@ -20,6 +20,7 @@ import { parseHerdrAddress, type TerminalParentLabels } from "./board-helpers.ts
 import {
   buildRestoredProject,
   machineReachabilityField,
+  retainedExitStatus,
   type ResolvedMachineTarget,
 } from "./board-reconciler.ts";
 
@@ -263,7 +264,7 @@ export function loadActiveCrashEntries(
       id: record.agentId, terminalId: record.terminalId, machineCode: record.machineCode, machineLabel,
       projectId: project.id, ...displayNameFields(restoredDisplayParts(record)),
       parentTerminalId: null, roleLabel: null, groupLabel: null, provider: record.provider,
-      status: "error", waitingKind: null, statusSince: record.crashedAt ?? record.updatedAt,
+      status: retainedExitStatus(record), waitingKind: null, statusSince: record.crashedAt ?? record.updatedAt,
       activity: null, turnSeq: record.readUpToTurn,
     };
     restored.push({ agentId: record.agentId, entry: { summary, project } });
