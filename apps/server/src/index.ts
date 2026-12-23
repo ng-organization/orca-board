@@ -192,7 +192,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
   });
   const recentErrorsService = createServerRecentErrorsService(config, logger, options);
-  return { herdrScope, tailscaleHostResolver, githubCliAdapter, projectResolver, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, ...agentServices, workGroupService, recentErrorsService, boundPortRef, serviceParts: createServicePartsRunner({ config, loadOrchestration: (localCoreId) => loadServerOrchestrationConfig(config, options, localCoreId, logger), store, logger, herdrClient, herdrDispatch, eventBus, authService, boardService, workGroupService, ciService, issuesService, quotaService, recentErrorsService, ...agentServices }, options) };
+  return { herdrScope, tailscaleHostResolver, githubCliAdapter, projectResolver, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, ...agentServices, workGroupService, recentErrorsService, boundPortRef, serviceParts: createServicePartsRunner({ config, loadOrchestration: (localCoreId) => loadServerOrchestrationConfig(config, options, localCoreId, logger), store, logger, herdrClient, herdrDispatch, projectResolver, eventBus, authService, boardService, workGroupService, ciService, issuesService, quotaService, recentErrorsService, ...agentServices }, options) };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {

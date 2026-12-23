@@ -3,6 +3,7 @@ import type { ServerConfig } from "../adapters/config.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AgentActionService } from "./agent-action-service.ts";
 import type { AgentFilesService } from "./agent-files-service.ts";
@@ -48,6 +49,7 @@ export interface ServicePartDeps {
   readonly logger: ServerLogger;
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
+  readonly projectResolver: ProjectResolverPort;
   readonly eventBus: BoardEventBus;
   readonly now: () => Date;
   readonly authService: AuthService;
