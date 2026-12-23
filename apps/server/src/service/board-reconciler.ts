@@ -132,6 +132,13 @@ export function buildRestoredProject(
   return null;
 }
 
+/** Status of a finished agent kept on the board: a crash is an error, an unknown exit is not. */
+export function retainedExitStatus(
+  record: Pick<StoredAgentRecord, "crashedAt">,
+): "error" | "unreported" {
+  return record.crashedAt === null ? "unreported" : "error";
+}
+
 export function isRetainedCrashTerminal(params: {
   readonly terminal: HerdrTerminal;
   readonly nowDate: Date;
@@ -180,7 +187,8 @@ export function projectFinishedTerminal(params: {
   readonly store: StoragePort;
   readonly homeDir?: string;
 }): ReconcileOutcome {
-  if (classifyTerminalExit(params.terminal) === "normal") {
+  const exit = classifyTerminalExit(params.terminal);
+  if (exit === "normal") {
     return { action: "remove", deletePersisted: true };
   }
   const crashMs = params.terminal.finished_ms ?? params.nowDate.getTime();
@@ -193,16 +201,18 @@ export function projectFinishedTerminal(params: {
   }
 
   const { project } = params;
-  const crashedAtIso = new Date(crashMs).toISOString();
+  const finishedAtIso = new Date(crashMs).toISOString();
   const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir, project.name);
   const labelSeenTurn = parseHerdrSeenLabel(params.terminal.labels);
   const persistedProjectFields =
     project.kind === "resolving"
       ? {}
       : { lastProjectId: project.id, lastProjectKind: project.kind, lastProjectName: project.name };
+  // An expiry without `crashedAt` marks an unknown exit; `retainedExitStatus` reads it back after a restart.
+  const crashedAt = exit === "crashed" ? finishedAtIso : null;
   params.store.upsertAgentRecord({
     agentId: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
-    provider: params.provider, crashedAt: crashedAtIso, crashExpiresAt: expiresAtIso,
+    provider: params.provider, crashedAt, crashExpiresAt: expiresAtIso,
     ...persistedProjectFields,
     lastName: persistedDisplayName(displayParts), updatedAt: nowIso,
     ...(labelSeenTurn !== null ? { readUpToTurn: labelSeenTurn } : {}),
@@ -211,7 +221,7 @@ export function projectFinishedTerminal(params: {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: resolveMachineTargetLabel(params.machineInfo), projectId: project.id,
     ...displayNameFields(displayParts), ...pinnedAtField(params.terminal.labels), ...params.parentLabels,
-    provider: params.provider, status: "error", waitingKind: null, statusSince: crashedAtIso,
+    provider: params.provider, status: retainedExitStatus({ crashedAt }), waitingKind: null, statusSince: finishedAtIso,
     activity: null, turnSeq: params.terminal.turn,
     ...machineReachabilityField(params.machineInfo),
   };

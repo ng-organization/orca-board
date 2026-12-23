@@ -25,9 +25,11 @@ const NORMAL_SHUTDOWN_REASONS: ReadonlySet<string> = new Set([
   "host_shutdown",
   "stopped_by_restart",
 ]);
+const CRASH_REASONS: ReadonlySet<string> = new Set(["killed", "holder_lost", "signaled"]);
 const MAX_ACTIVITY_LENGTH = 500;
 
-export type ExitClassification = "normal" | "crashed";
+/** `unknown`: nothing herdr-core reported says whether the exit was normal or a crash. */
+export type ExitClassification = "normal" | "crashed" | "unknown";
 
 export function classifyTerminalExit(terminal: {
   readonly exit_code?: number | null | undefined;
@@ -46,10 +48,8 @@ export function classifyTerminalExit(terminal: {
   if (reason !== null && NORMAL_SHUTDOWN_REASONS.has(reason)) {
     return "normal";
   }
-  if (reason === "killed" || reason === "holder_lost" || reason === "signaled") {
-    return "crashed";
-  }
-  return "normal";
+  // A bare `exited` says that it ended, not how, so it stays unknown like an unlisted reason.
+  return reason !== null && CRASH_REASONS.has(reason) ? "crashed" : "unknown";
 }
 
 function mapBlockedKindToWaitingKind(
@@ -99,6 +99,7 @@ function computeLiveStatusFromReport(
 
 export function computeLiveAgentStatus(params: {
   readonly status: HerdrStatus | null | undefined;
+  /** Whether this terminal ever reported. Does not affect the result: see the empty-status case. */
   readonly reported: boolean;
   readonly turn: number;
   readonly readUpToTurn: number;
@@ -110,9 +111,9 @@ export function computeLiveAgentStatus(params: {
       params.readUpToTurn,
     );
   }
-  return params.reported
-    ? { status: "idle", waitingKind: null }
-    : { status: "unreported", waitingKind: null };
+  // An empty status is never "idle", even if this terminal reported before: the agent may be a new
+  // one in the same shell, exiting, suspended, or have lent the terminal to another program.
+  return { status: "unreported", waitingKind: null };
 }
 
 function normalizeOptionalText(raw: string | undefined): string | null {
