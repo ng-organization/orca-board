@@ -1,5 +1,5 @@
 // 验收测试：按键之前框还是不是刚才那个、屏读全了没有。
-// 从「把第一句话送到」这一步（deliverFirstMessage）进，画面用真起一次抓下来的样子，认框的规矩由测试给（后台自己那份还没接上）。
+// 从「把第一句话送到」这一步（deliverFirstMessage）进，画面用真起一次抓下来的样子，认框走后台自己的规矩。
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
@@ -14,7 +14,6 @@ afterEach(() => { vi.useRealTimers(); });
 const CWD = "/srv/orca/worktrees/wk-recheck";
 const HOME = "/home/someone";
 const ADDRESS = "t9";
-const TITLE = " Trust this folder?";
 const NO = 0;
 const YES = 1;
 
@@ -75,18 +74,6 @@ async function launch(scene: Scene) {
       },
     },
     logger: createNoopLogger(),
-    readStartupDialog: ({ screenLines }) => {
-      const title = screenLines.indexOf(TITLE);
-      if (title < 0) return screenLines.some((line) => line.includes("❯")) ? { kind: "unrecognized" } : null;
-      const options = screenLines.filter((line) => /^ [❯ ] (?:No|Yes),/u.test(line));
-      return {
-        kind: "trust",
-        choice: {
-          consentOptionIndex: options.findIndex((line) => line.includes("Yes,")), cursorOptionIndex: options.findIndex((line) => line.includes("❯")),
-          shownDirectory: screenLines[title + 2]?.trim() ?? null, openedFromDirectory: null,
-        },
-      };
-    },
     address: ADDRESS, prompt: "go", program: { id: "claude_code", adapter: "builtin:claude_code", statusReporting: "osc7501" },
     place: { cwd: CWD, machine: LOCAL_MACHINE_CODE },
   }).then((value) => value.trustConfirmed ?? "delivered", (err: unknown) => String(err));
