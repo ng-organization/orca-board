@@ -48,7 +48,7 @@ function thinCli(h: Harness, server: RunningServer, groupId: string, role: strin
 const decide = (question: string, ...extra: readonly string[]): string[] =>
   ["report", "decide", "--question", question, "--option", "现在迁", "--option", "先不迁", "--option", "只迁一半", "--recommendation", "先不迁", "--reason", "没有回滚窗口", ...extra];
 
-const InboxSchema = z.looseObject({ inbox: z.array(z.looseObject({ id: z.string(), ask: z.unknown(), answer: z.unknown(), supersededBy: z.unknown() })) });
+const InboxSchema = z.looseObject({ inbox: z.array(z.looseObject({ id: z.string(), ask: z.unknown().optional(), answer: z.unknown().optional(), supersededBy: z.unknown().optional() })) });
 async function readInbox(server: RunningServer, groupId: string) {
   return InboxSchema.parse(okJson(await call(server, "GET", `/work-groups/${groupId}`), "workGroups.get")).inbox;
 }
