@@ -234,7 +234,7 @@ export function IssueDetailView(props: IssueDetailViewProps): ReactElement {
     >
       <IssueDetailHeader locale={props.locale} issueNumber={props.target.number} detail={detail} onClose={props.onClose} />
       {props.alertsNode ?? null}
-      <div className="flex min-h-0 w-full max-w-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain pb-(--space-safe-bottom)">
+      <div className="flex min-h-0 w-full max-w-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain lg:pb-(--space-safe-bottom)">
         <div className="flex w-full max-w-full min-w-0 flex-col px-4 pt-4 pb-6">
           <IssueDetailBody
             locale={props.locale} entry={entry} projectName={projectName}
