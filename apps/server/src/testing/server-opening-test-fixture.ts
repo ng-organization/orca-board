@@ -48,6 +48,23 @@ vi.mock("node:os", async (importOriginal) => ({
   }),
 }));
 
+/**
+ * Each part directory is really loaded once per test file. Under the test runner importing a file again asks another
+ * process, a wait the fake clock cannot see; a real Node asks nobody for a file it has already imported.
+ */
+vi.mock("@orca-board/host-runtime", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@orca-board/host-runtime")>();
+  const loaded = new Map<string, ReturnType<typeof real.loadPartModules>>();
+  return {
+    ...real,
+    loadPartModules: (dir: string) => {
+      const modules = loaded.get(dir) ?? real.loadPartModules(dir);
+      loaded.set(dir, modules);
+      return modules;
+    },
+  };
+});
+
 const worlds: World[] = [];
 
 const childResources = (): number => process.getActiveResourcesInfo().filter((kind) => CHILD_RESOURCES.has(kind)).length;
