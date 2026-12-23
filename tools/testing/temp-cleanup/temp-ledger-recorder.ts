@@ -79,11 +79,20 @@ function applyLine(line: string, added: Map<string, string>): boolean {
   return kind === "void" && path === undefined && added.delete(id);
 }
 
+/** 每条都带着换行一次写完；账尾没有换行就是最后一条没写全，再往后追加会粘成另一条。 */
+function assertLastLineComplete(file: string): void {
+  const raw = readFileSync(file, "utf8");
+  if (raw !== "" && !raw.endsWith("\n")) {
+    throw new TempLedgerError(`Test temp ledger is corrupt (${file}): its last line is cut off: ${raw.slice(raw.lastIndexOf("\n") + 1)}`);
+  }
+}
+
 /** 收尾读账。账没了、写不进、有认不出的行，一律报错，不当成「没有漏」。 */
 export function closeAndReadLedger(runRoot: string): ReadonlySet<string> {
   const file = ledgerFileOf(runRoot);
   let raw: string;
   try {
+    assertLastLineComplete(file);
     appendLine(runRoot, "end");
     raw = readFileSync(file, "utf8");
   } catch (err: unknown) {
@@ -208,20 +217,29 @@ function sharedDirAt(parent: string, shared: readonly SharedDir[]): SharedDir | 
   return info === undefined ? undefined : shared.find((item) => item.ino === info.ino && item.dev === info.dev);
 }
 
-/** 路径经过的、共用目录直接一层的 orca-*；路上的符号链接（macOS 的 /tmp 等）按同一个目录认。 */
-function sharedEntriesOn(path: string, shared: readonly SharedDir[]): string[] {
+interface SharedEntry {
+  readonly path: string;
+  /** 这个条目就是路径本身；false 表示只是路上经过的上层目录，可能是别人的。 */
+  readonly isTarget: boolean;
+}
+
+/** 路径上、共用目录直接一层的 orca-*；路上的符号链接（macOS 的 /tmp 等）按同一个目录认。 */
+function sharedEntriesOn(path: string, shared: readonly SharedDir[]): SharedEntry[] {
   const parts = resolve(path).split(sep);
-  const found: string[] = [];
+  const found: SharedEntry[] = [];
   for (const [index, name] of parts.entries()) {
     if (!name.startsWith(ENTRY_PREFIX)) continue;
     const parent = parts.slice(0, index).join(sep);
     const base = sharedDirAt(parent === "" ? sep : parent, shared);
-    if (base !== undefined) found.push(join(base.dir, name));
+    if (base !== undefined) found.push({ path: join(base.dir, name), isTarget: index === parts.length - 1 });
   }
   return found;
 }
 
-/** 动手之前记账：只记现在还没有的。replaces 表示会顶掉原有的（改名），原来有也算这次建的。 */
+/**
+ * 动手之前记账：只记现在还没有的。replaces 表示会顶掉原有的（改名）：目标本身原来有也算这次建的，
+ * 经过的上层目录不会被顶掉，仍是原来没有才记。
+ */
 export function beginCreate(value: unknown, replaces = false): PendingEntry[] {
   const { runs } = recorderState();
   const path = runs.length === 0 ? null : toPathText(value);
@@ -229,9 +247,9 @@ export function beginCreate(value: unknown, replaces = false): PendingEntry[] {
   const pending: PendingEntry[] = [];
   for (const run of runs) {
     for (const entry of sharedEntriesOn(path, run.shared)) {
-      const existed = entryExists(entry);
-      if (!existed || replaces) {
-        pending.push({ runRoot: run.runRoot, id: appendAdd(run.runRoot, entry), path: entry, existed });
+      const existed = entryExists(entry.path);
+      if (!existed || (replaces && entry.isTarget)) {
+        pending.push({ runRoot: run.runRoot, id: appendAdd(run.runRoot, entry.path), path: entry.path, existed });
       }
     }
   }
@@ -246,11 +264,13 @@ export function voidFailed(pending: readonly PendingEntry[], err: unknown): void
   }
 }
 
-/** 事后才知道名字的（mkdtemp）：建成后立刻记。 */
+/** 事后才知道名字的（mkdtemp）：建成后立刻记。它只建最后一层，经过的上层目录一定原来就有，不记。 */
 export function recordCreated(value: unknown): void {
   const path = toPathText(value);
   if (path === null) return;
   for (const run of recorderState().runs) {
-    for (const entry of sharedEntriesOn(path, run.shared)) appendAdd(run.runRoot, entry);
+    for (const entry of sharedEntriesOn(path, run.shared)) {
+      if (entry.isTarget) appendAdd(run.runRoot, entry.path);
+    }
   }
 }

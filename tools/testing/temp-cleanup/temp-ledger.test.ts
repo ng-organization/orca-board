@@ -40,6 +40,14 @@ const source = (): string => join(box.root, "source");
 const recorded = (): string[] => [...closeTempLedger(box.runRoot)].map((path) => basename(path)).sort();
 const present = (): string[] => fs.readdirSync(box.shared).filter((name) => name.startsWith("orca-")).sort();
 
+/** 模拟别人先建好的东西：不进账，之后换一本新账再开记。 */
+function madeByOthers(make: () => void): void {
+  leaveTempLedger(box.runRoot);
+  make();
+  fs.rmSync(ledgerFileOf(box.runRoot));
+  openTempLedger({ runRoot: box.runRoot, baseDirs: [box.shared] });
+}
+
 describe("temp ledger records every way an orca-* entry can appear", () => {
   it("sync calls", () => {
     fs.mkdirSync(join(box.shared, "orca-mkdir", "a", "b"), { recursive: true });
@@ -100,11 +108,13 @@ describe("temp ledger records callback-style creators and sockets", () => {
     const base = fs.mkdtempSync(join(process.env["ORCA_SHORT_SOCKET_DIR"] ?? tmpdir(), "led-"));
     const run = join(box.root, "socket-run");
     fs.mkdirSync(run);
+    fs.mkdirSync(join(base, "orca-others"));
     openTempLedger({ runRoot: run, baseDirs: [fs.realpathSync(base)] });
-    const servers = [createServer(), createServer()];
+    const servers = [createServer(), createServer(), createServer()];
     try {
       await new Promise<void>((done) => { servers[0]?.listen(join(base, "orca-1"), done); });
       await new Promise<void>((done) => { servers[1]?.listen({ path: join(base, "orca-2") }, done); });
+      await new Promise<void>((done) => { servers[2]?.listen(join(base, "orca-others", "s"), done); });
       expect([...closeTempLedger(run)].map((path) => basename(path)).sort()).toEqual(["orca-1", "orca-2"]);
     } finally {
       leaveTempLedger(run);
@@ -121,10 +131,7 @@ describe("temp ledger records only what this run made", () => {
   });
 
   it("skips entries that already existed, deeper or unrelated paths, reads, and failed calls", async () => {
-    leaveTempLedger(box.runRoot);
-    fs.mkdirSync(at("orca-others"));
-    fs.rmSync(ledgerFileOf(box.runRoot));
-    openTempLedger({ runRoot: box.runRoot, baseDirs: [box.shared] });
+    madeByOthers(() => { fs.mkdirSync(at("orca-others")); });
 
     fs.mkdirSync(at("orca-others"), { recursive: true });
     fs.writeFileSync(join(at("orca-others"), "orca-inner"), "x");
@@ -139,6 +146,55 @@ describe("temp ledger records only what this run made", () => {
   it("keeps names, arity and results of the wrapped calls", () => {
     expect([fs.mkdirSync.name, fs.mkdir.length, fs.promises.mkdir.name]).toEqual(["mkdirSync", 3, "mkdir"]);
     expect(fs.mkdirSync(join(at("orca-result"), "a"), { recursive: true })).toBe(at("orca-result"));
+  });
+});
+
+describe("temp ledger leaves another run's directory alone when this run only writes inside it", () => {
+  const inside = (name: string): string => join(at("orca-others"), name);
+  beforeEach(() => {
+    madeByOthers(() => { fs.mkdirSync(at("orca-others")); });
+    for (const name of ["r1", "r2", "r3"]) fs.writeFileSync(join(box.root, name), "x");
+  });
+
+  it("rename, in all three styles", async () => {
+    fs.renameSync(join(box.root, "r1"), inside("r1"));
+    await promisify(fs.rename)(join(box.root, "r2"), inside("r2"));
+    await fs.promises.rename(join(box.root, "r3"), inside("r3"));
+    expect(fs.readdirSync(at("orca-others"))).toEqual(["r1", "r2", "r3"]);
+    expect(recorded()).toEqual([]);
+  });
+
+  it("mkdtemp, in all three styles", async () => {
+    fs.mkdtempSync(inside("sync-"));
+    fs.mkdtempDisposableSync(inside("sync-disposable-"));
+    await promisify(fs.mkdtemp)(inside("callback-"));
+    await fs.promises.mkdtemp(inside("promise-"));
+    await fs.promises.mkdtempDisposable(inside("promise-disposable-"));
+    expect(fs.readdirSync(at("orca-others"))).toHaveLength(5);
+    expect(recorded()).toEqual([]);
+  });
+
+  it("every other creator", () => {
+    fs.mkdirSync(join(inside("mkdir"), "deep"), { recursive: true });
+    fs.writeFileSync(inside("write"), "x");
+    fs.appendFileSync(inside("append"), "x");
+    fs.closeSync(fs.openSync(inside("open"), "w"));
+    fs.copyFileSync(source(), inside("copy"));
+    fs.cpSync(source(), inside("cp"));
+    fs.linkSync(source(), inside("link"));
+    fs.symlinkSync(source(), inside("symlink"));
+    new DatabaseSync(inside("sqlite")).close();
+    expect(fs.readdirSync(at("orca-others"))).toHaveLength(9);
+    expect(recorded()).toEqual([]);
+  });
+
+  it("still records a rename that replaces an entry directly in the shared directory, in all three styles", async () => {
+    const targets = ["orca-r1", "orca-r2", "orca-r3"];
+    madeByOthers(() => { for (const name of targets) fs.writeFileSync(at(name), "others"); });
+    fs.renameSync(join(box.root, "r1"), at("orca-r1"));
+    await promisify(fs.rename)(join(box.root, "r2"), at("orca-r2"));
+    await fs.promises.rename(join(box.root, "r3"), at("orca-r3"));
+    expect(recorded()).toEqual(targets);
   });
 });
 
@@ -161,10 +217,21 @@ describe("temp ledger never treats a broken ledger as no leaks", () => {
   it("reports an unwritable, missing or corrupt ledger when the run ends", () => {
     fs.appendFileSync(ledgerFileOf(box.runRoot), "add half-a-line\n");
     expect(() => closeTempLedger(box.runRoot)).toThrow(/ledger is corrupt .*line 1/u);
+    fs.chmodSync(ledgerFileOf(box.runRoot), 0o400);
+    expect(() => closeTempLedger(box.runRoot)).toThrow(/ledger is not writable/u);
     fs.rmSync(ledgerFileOf(box.runRoot));
-    expect(() => closeTempLedger(box.runRoot)).toThrow(/ledger is not writable/u);
+    expect(() => closeTempLedger(box.runRoot)).toThrow(/ledger is not readable/u);
     fs.mkdirSync(ledgerFileOf(box.runRoot));
-    expect(() => closeTempLedger(box.runRoot)).toThrow(/ledger is not writable/u);
+    expect(() => closeTempLedger(box.runRoot)).toThrow(/ledger is not readable/u);
+  });
+
+  it.each([
+    { where: "inside a path", text: "add 1.0.1.1 %2Fs%2Forca-lea" },
+    { where: "only before the newline", text: "add 1.0.1.1 %2Fs%2Forca-leaked" },
+    { where: "inside a void", text: "add 1.0.1.1 %2Fs%2Forca-leaked\nvoid 1.0.1" },
+  ])("reports a ledger whose last line was cut $where", ({ text }) => {
+    fs.writeFileSync(ledgerFileOf(box.runRoot), text);
+    expect(() => closeTempLedger(box.runRoot)).toThrow(/ledger is corrupt .*last line is cut off/u);
   });
 
   it("does not fail a process that outlives a run whose directory is already gone", () => {
