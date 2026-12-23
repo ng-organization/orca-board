@@ -16,7 +16,8 @@ export type GuardedCall =
   | { readonly blockedPath: string }
   | { readonly blockedPath: null; readonly args: readonly unknown[] };
 
-const SHELL_NAMES: ReadonlySet<string> = new Set(["sh", "bash", "dash", "zsh", "ksh"]);
+/** 会把自己的参数当命令跑的程序。 */
+const COMMAND_RUNNERS: ReadonlySet<string> = new Set(["sh", "bash", "dash", "zsh", "ksh", "env", "nohup", "timeout"]);
 const SHELL_WORD_BREAK = /[\s;&|()<>'"`$=]+/u;
 
 function isOptionsObject(value: unknown): value is Record<string, unknown> {
@@ -59,11 +60,11 @@ function findRealInCommandText(text: string, ctx: RealProgramGuardContext): stri
   return text.split(SHELL_WORD_BREAK).find((word) => isAbsolute(word) && isRealProgram(word, ctx.list)) ?? null;
 }
 
-/** 这次调用里由 shell 解释的文字；不经过 shell 时回 null。 */
+/** 这次调用里会被当命令跑的文字；没有时回 null。 */
 function shellTextOf(method: ChildProcessMethod, file: string, list: readonly unknown[], options: SplitCall["options"]): string | null {
   const viaShell = method === "exec" || method === "execSync"
     || (method !== "fork" && Boolean(options?.["shell"]));
-  if (viaShell || SHELL_NAMES.has(basename(file))) return [file, ...list.map(String)].join(" ");
+  if (viaShell || COMMAND_RUNNERS.has(basename(file))) return [file, ...list.map(String)].join(" ");
   return null;
 }
 

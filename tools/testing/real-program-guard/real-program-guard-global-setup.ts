@@ -1,7 +1,8 @@
 // 每次运行一次：趁 PATH 没被改，记下哪些是真的，造好替身，收尾时核对。
 import { tmpdir } from "node:os";
-import { delimiter } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { ORCA_TAILSCALE_APP_BIN_ENV } from "@orca-board/host-runtime";
+import { resolveDefaultCompileCacheDir } from "../temp-cleanup/temp-cleanup-config.ts";
 import { collectRealPrograms, type RealProgramList } from "./real-program-list.ts";
 import { assertNoRealProgramTouches, createStandIns, type StandIns } from "./real-program-stand-ins.ts";
 
@@ -23,9 +24,21 @@ export interface RealProgramGuardProjectLike {
   readonly provide: (key: "realProgramGuard", value: ProvidedRealProgramGuard) => void;
 }
 
-export function prepareRealProgramGuard(env: Readonly<Record<string, string | undefined>>, parentDir: string): ProvidedRealProgramGuard {
-  const found = collectRealPrograms(env);
-  const standIns = createStandIns(parentDir);
+/**
+ * 常驻替身的目录，跟编译缓存并排。环境传空的：隔离那一步已经把 HOME、XDG 换成临时目录，
+ * 不看环境就会按系统登记的主目录来算，不会落进一个待会儿要删的地方。
+ */
+function persistentStandInDir(): string {
+  return join(dirname(resolveDefaultCompileCacheDir({})), "orca-board-test-stand-ins");
+}
+
+export function prepareRealProgramGuard(
+  env: Readonly<Record<string, string | undefined>>,
+  runDir: string,
+  persistentDir: string,
+): ProvidedRealProgramGuard {
+  const found = collectRealPrograms(env, persistentDir);
+  const standIns = createStandIns(runDir, persistentDir);
   const recorder = { path: standIns.recorderBin, canonical: standIns.recorderBin };
   return { list: { ...found, programs: [recorder, ...found.programs] }, standIns };
 }
@@ -51,7 +64,7 @@ export default function setupRealProgramGuard(project: RealProgramGuardProjectLi
   const holder: typeof globalThis & { [ACTIVE_KEY]?: ProvidedRealProgramGuard } = globalThis;
   const existing = holder[ACTIVE_KEY];
   // 隔离那一步先跑，这时 tmpdir() 已经在本次运行自己的目录里，跟着它一起清掉。
-  const guard = existing ?? prepareRealProgramGuard(process.env, tmpdir());
+  const guard = existing ?? prepareRealProgramGuard(process.env, tmpdir(), persistentStandInDir());
   project.provide("realProgramGuard", guard);
   if (existing !== undefined) return;
   holder[ACTIVE_KEY] = guard;

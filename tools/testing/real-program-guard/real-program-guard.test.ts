@@ -1,5 +1,5 @@
 // 挡法的判断逻辑：哪些算真的、环境怎么改、调用拦不拦、收尾认不认账。只算和读写临时文件，不起进程。
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { MACOS_TAILSCALE_APP_BIN, resolveTailscaleCommand } from "@orca-board/host-runtime";
@@ -24,7 +24,7 @@ function program(...parts: readonly string[]): string {
 }
 
 function contextFor(env: EnvMap): RealProgramGuardContext & { readonly reporter: RealProgramReporter } {
-  const guard = prepareRealProgramGuard(env, root);
+  const guard = prepareRealProgramGuard(env, root, join(root, "persistent"));
   const reporter = new RealProgramReporter(guard.standIns, () => "some.test.ts > some test");
   return { ...guard, touchDirFor: reporter.touchDirFor, reporter };
 }
@@ -32,7 +32,7 @@ function contextFor(env: EnvMap): RealProgramGuardContext & { readonly reporter:
 it("counts every tailscale on PATH, both variables and the macOS app path as real, through symlinks", () => {
   const [first, second, app] = [program("a", "tailscale"), program("b", "tailscale"), program("app", "Orca Tailscale")];
   const emptyDir = join(root, "empty");
-  const list = collectRealPrograms({ PATH: [dirname(first), emptyDir, dirname(second)].join(delimiter), ORCA_TAILSCALE_APP_BIN: app });
+  const list = collectRealPrograms({ PATH: [dirname(first), emptyDir, dirname(second)].join(delimiter), ORCA_TAILSCALE_APP_BIN: app }, join(root, "persistent"));
   const link = join(root, "renamed");
   symlinkSync(second, link);
   for (const file of [first, second, app, link, MACOS_TAILSCALE_APP_BIN]) expect(isRealProgram(file, list), file).toBe(true);
@@ -44,7 +44,7 @@ it("does not block a multi-call program just because the real tailscale is a lin
   const multi = program("lib", "multi");
   mkdirSync(join(root, "bin"));
   symlinkSync(multi, join(root, "bin", "tailscale"));
-  const list = collectRealPrograms({ PATH: join(root, "bin") });
+  const list = collectRealPrograms({ PATH: join(root, "bin") }, join(root, "persistent"));
   expect(isRealProgram(join(root, "bin", "tailscale"), list)).toBe(true);
   expect(isRealProgram(multi, list)).toBe(false);
 });
@@ -79,7 +79,7 @@ it("guards a child PATH only as far as it reaches a real one", () => {
   expect(pathOf("/no/tailscale/here")).toEqual(["/no/tailscale/here"]);
   expect(pathOf([quietDir, dirname(real)].join(delimiter))).toEqual([quietDir, notFoundDir, dirname(real)]);
   const own = pathOf(["/mine", dirname(real)].join(delimiter));
-  expect(own).toEqual(["/mine", expect.stringContaining(ctx.standIns.touchesDir), dirname(real)]);
+  expect(own).toEqual(["/mine", expect.stringContaining(ctx.standIns.touchesDir), quietDir, notFoundDir, dirname(real)]);
 });
 
 // 只装了 macOS 应用、PATH 里没有 tailscale 的电脑。产品代码的平台用参数传成 darwin。
@@ -139,6 +139,39 @@ it("finds the real path inside text a shell will run", () => {
   expect(guardCall("spawn", [text, { shell: true }], ctx)).toEqual({ blockedPath: real });
   expect(guardCall("spawnSync", ["/bin/sh", ["-c", text]], ctx)).toEqual({ blockedPath: real });
   expect(guardCall("spawnSync", ["cat", [real]], ctx).blockedPath).toBeNull();
+});
+
+it.each([["env", ["A=1"]], ["/usr/bin/nohup", []], ["timeout", ["5"]]])("finds the real path handed to %s", (runner, before) => {
+  const real = program("real", "tailscale");
+  expect(guardCall("spawn", [runner, [...before, real, "status"]], contextFor({ PATH: dirname(real) }))).toEqual({ blockedPath: real });
+});
+
+it("a nested vitest does not take the stand-ins it inherited for real ones, and moves them ahead of its own real one", () => {
+  const [outerReal, innerReal] = [program("outer", "tailscale"), program("inner", "tailscale")];
+  const outer = contextFor({ PATH: dirname(outerReal) });
+  const inherited: Record<string, string | undefined> = { PATH: dirname(outerReal) };
+  applyGuardToProcessEnv(inherited, outer);
+  const env = { PATH: [dirname(innerReal), inherited["PATH"]].join(delimiter) };
+  const inner = contextFor(env);
+  const { quietDir, quietBin, notFoundDir } = inner.standIns;
+  expect(quietDir).toBe(outer.standIns.quietDir);
+  expect(isRealProgram(quietBin, inner.list)).toBe(false);
+  applyGuardToProcessEnv(env, inner);
+  expect(env.PATH.split(delimiter)).toEqual([quietDir, notFoundDir, dirname(innerReal), dirname(outerReal)]);
+});
+
+it("keeps an intact persistent stand-in as it is and replaces a damaged one", () => {
+  const { quietBin } = contextFor({ PATH: "/nowhere" }).standIns;
+  const first = statSync(quietBin);
+  contextFor({ PATH: "/nowhere" });
+  expect(statSync(quietBin).ino).toBe(first.ino);
+  const intact = readFileSync(quietBin, "utf8");
+  for (const damage of [() => { writeFileSync(quietBin, "#!/bin/sh\n"); }, () => { chmodSync(quietBin, 0o644); }, () => { rmSync(quietBin); }]) {
+    damage();
+    contextFor({ PATH: "/nowhere" });
+    expect({ content: readFileSync(quietBin, "utf8"), mode: statSync(quietBin).mode & 0o777 }).toEqual({ content: intact, mode: 0o755 });
+  }
+  expect(readdirSync(dirname(quietBin))).toEqual(["tailscale"]);
 });
 
 const CALLBACK = (): void => undefined;

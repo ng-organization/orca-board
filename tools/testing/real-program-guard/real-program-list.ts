@@ -1,6 +1,6 @@
 // 「真的 tailscale」有哪些、某个路径算不算真的。平台、环境都从参数进，不读全局。
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { basename, delimiter, isAbsolute, join } from "node:path";
+import { basename, delimiter, isAbsolute, join, sep } from "node:path";
 import {
   DEFAULT_TAILSCALE_BIN,
   MACOS_TAILSCALE_APP_BIN,
@@ -60,13 +60,13 @@ export function isExecutableFile(file: string): boolean {
   return statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
-/** 必须在 PATH 被改之前调用。 */
-export function collectRealPrograms(env: EnvMap): RealProgramList {
+/** 必须在 PATH 被改之前调用。standInRoot 下面的是外层 vitest 传进来的常驻替身，不算真的。 */
+export function collectRealPrograms(env: EnvMap, standInRoot: string): RealProgramList {
   const cleanDirs: string[] = [];
   const found: string[] = [];
   for (const dir of new Set([...splitPath(env["PATH"]), ...COMMON_BIN_DIRS])) {
     const candidate = join(dir, DEFAULT_TAILSCALE_BIN);
-    if (isExecutableFile(candidate)) found.push(candidate);
+    if (!dir.startsWith(`${standInRoot}${sep}`) && isExecutableFile(candidate)) found.push(candidate);
     else cleanDirs.push(dir);
   }
   for (const key of [ORCA_TAILSCALE_BIN_ENV, ORCA_TAILSCALE_APP_BIN_ENV]) {
