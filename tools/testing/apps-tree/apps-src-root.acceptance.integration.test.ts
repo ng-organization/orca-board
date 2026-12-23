@@ -17,12 +17,11 @@ const BOARD_ROOT_FILES: readonly string[] = [
   "use-board-session.ts",
 ];
 
-// 单子「做什么」第 2 条：命令工具 src/ 根上只留这 6 个。
+// 单子「做什么」第 2 条：命令工具 src/ 根上只留这 5 个。
 const CLI_ROOT_FILES: readonly string[] = [
   "bin.ts",
   "builtin-handlers.ts",
   "index.ts",
-  "practice-bin.ts",
   "runner.ts",
   "runtime-deps.ts",
 ];
@@ -55,7 +54,7 @@ it("第 5 条：apps/board/src 根上的文件不超出单子列的 7 个", asyn
   expect(extra, `apps/board/src 根上多出 ${String(extra.length)} 个文件`).toEqual([]);
 });
 
-it("第 5 条：apps/cli/src 根上的文件不超出单子列的 6 个", async () => {
+it("第 5 条：apps/cli/src 根上的文件不超出单子列的 5 个", async () => {
   const extra = (await srcRootFiles("apps/cli/src")).filter((name) => !CLI_ROOT_FILES.includes(name));
   expect(extra, `apps/cli/src 根上多出 ${String(extra.length)} 个文件`).toEqual([]);
 });
