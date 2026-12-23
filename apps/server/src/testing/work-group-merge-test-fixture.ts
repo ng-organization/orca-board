@@ -107,10 +107,10 @@ export function mergeOutput(res: ApiResult, label: string): MergeOutput {
   return parseJson(res.text, MergeOutputSchema);
 }
 
-/** 拒合并：不是 2xx，也不是 401 未登录 / 404 接口不存在。 */
+/** 拒合并：不是 2xx，也不是 401 未登录 / 404 接口不存在。软断言：不满足也接着往下查，用例照样判红。 */
 export function expectRefused(res: ApiResult, label: string): void {
   const refused = res.status >= 400 && res.status !== 401 && res.status !== 404;
-  expect(refused, `${label}: expected a refusal (not 2xx/401/404), got HTTP ${String(res.status)}: ${res.text.slice(0, 600)}`).toBe(true);
+  expect.soft(refused, `${label}: expected a refusal (not 2xx/401/404), got HTTP ${String(res.status)}: ${res.text.slice(0, 600)}`).toBe(true);
 }
 
 type JsonObject = Readonly<Record<string, unknown>>;

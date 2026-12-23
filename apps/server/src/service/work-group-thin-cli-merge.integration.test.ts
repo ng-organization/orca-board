@@ -63,14 +63,14 @@ function runThin(apiUrl: string, args: readonly string[]): Promise<{ readonly co
   });
 }
 
-it("thin-cli exits non-zero when waiting is returned without --no-wait, and exits 0 with --no-wait (sent as wait: false)", async () => {
+it("thin-cli exits non-zero when waiting is returned without --no-wait, and exits 0 with --no-wait (sent as wait: false), passing --wait-minutes through", async () => {
   const { apiUrl, bodies } = await startWaitingStub();
-  const interrupted = await runThin(apiUrl, ["work-group", "merge", "--group-id", GROUP, "--pr", "42"]);
+  const interrupted = await runThin(apiUrl, ["work-group", "merge", "--group-id", GROUP, "--pr", "42", "--wait-minutes", "7"]);
   expect(interrupted.code).not.toBe(0);
   expect(interrupted.stdout).toContain('"waiting"');
 
   const asyncMode = await runThin(apiUrl, ["work-group", "merge", "--group", GROUP, "--pr", "42", "--no-wait"]);
   expect(asyncMode.code).toBe(0);
   expect(asyncMode.stdout).toContain('"waiting"');
-  expect(bodies).toEqual([{ pr: 42 }, { pr: 42, wait: false }]);
+  expect(bodies).toEqual([{ pr: 42, waitMinutes: 7 }, { pr: 42, wait: false }]);
 });

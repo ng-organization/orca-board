@@ -65,22 +65,27 @@ it("`orca work-groups merge` 入队一次并等到合入：打印 merged 与 PR 
   await expectDoneEntry(h, groupId);
 });
 
+// 两种情形共用一个后台，各包一层软断言：前一种不对或抛错，后一种照跑、各自报。
 it("没合成时退出非 0：`orca work-group merge` 头提交对不上被后台拒合（不调 gh pr merge、不写 done）；`orca work-groups merge` 被踢出（输出带失败检查名称和链接，oin- 写 stuck）", async () => {
   const { h, github, server, groupId } = await bootMergeGroup({ beforeMerge: [PR.queueGreen], afterMerge: [PR.inQueue, PR.ejected] });
 
-  const stale = input({ groupId, headCommit: STALE_SHA });
-  const refused = await runOrca(server, ["work-group", "merge", "--input-json", stale]);
-  expect(refused.code, refused.output).not.toBe(0);
-  expect(refused.output.replaceAll(stale, ""), "应是后台因头提交对不上拒合并（不算回显的原参数）").toMatch(/head/iu);
-  expect(github.mergeCalls()).toEqual([]);
-  expect(entriesOfKind(h, groupId, "done")).toEqual([]);
+  await expect.soft((async () => {
+    const stale = input({ groupId, headCommit: STALE_SHA });
+    const refused = await runOrca(server, ["work-group", "merge", "--input-json", stale]);
+    expect.soft(refused.code, refused.output).not.toBe(0);
+    expect.soft(refused.output.replaceAll(stale, ""), "应是后台因头提交对不上拒合并（不算回显的原参数）").toMatch(/head/iu);
+    expect.soft(github.mergeCalls()).toEqual([]);
+    expect.soft(entriesOfKind(h, groupId, "done")).toEqual([]);
+  })(), "头提交对不上").resolves.toBeUndefined();
 
-  const ejected = await runOrca(server, ["work-groups", "merge", "--input-json", input({ groupId })]);
-  expect(ejected.code, ejected.output).not.toBe(0);
-  expect(ejected.output).toContain("ejected");
-  for (const check of FAILED_CHECKS) {
-    expect(ejected.output).toContain(check.name);
-    expect(ejected.output).toContain(check.url);
-  }
-  await expectStuckEntry(h, groupId);
+  await expect.soft((async () => {
+    const ejected = await runOrca(server, ["work-groups", "merge", "--input-json", input({ groupId })]);
+    expect.soft(ejected.code, ejected.output).not.toBe(0);
+    expect.soft(ejected.output).toContain("ejected");
+    for (const check of FAILED_CHECKS) {
+      expect.soft(ejected.output).toContain(check.name);
+      expect.soft(ejected.output).toContain(check.url);
+    }
+    await expectStuckEntry(h, groupId);
+  })(), "被踢出").resolves.toBeUndefined();
 });
