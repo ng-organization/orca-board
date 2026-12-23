@@ -74,21 +74,21 @@ function phoneLines(row: HTMLElement, name: string, second: readonly string[]): 
 }
 
 const PHONE_CASES = [
-  ["在等手下就不写在干什么", { ...REMOTE, ...WAITING }, ["工人", "build-box-01", "等手下（2 个：甲、乙）", "3 分钟前"], "正在核对"],
-  ["没在等就写在干什么，本机不写机器", {}, ["工人", "正在核对第 2 份", "3 分钟前"], "本机"],
-  ["又有异常标记又在等，标记在前", { ...REMOTE, ...WAITING, status: "idle", anomaly: { kind: "quota_exhausted", since: minutesAgo(5) } }, ["工人", "build-box-01", "额度已满", "等手下（2 个：甲、乙）", "3 分钟前"], "正在核对"],
-  ["停住的写标记和在干什么", { lastActivityAt: minutesAgo(45) }, ["工人", "停住 45 分钟", "正在核对第 2 份", "45 分钟前"], "等手下"],
-  ["还没报过状态", { status: "unreported", activity: null }, ["工人", "启动时错过上报", "3 分钟前"], "正在核对"],
-  ["机器连不上", { ...REMOTE, machineReachable: false }, ["工人", "build-box-01", "对应电脑连不上", "3 分钟前"], "等手下"],
+  ["在等手下就不写在干什么", { ...REMOTE, ...WAITING }, ["工人", "build-box-01", "等手下（2 个：甲、乙）", "3 分钟前"], ["正在核对"]],
+  ["没在等就写在干什么，本机不写机器", {}, ["工人", "正在核对第 2 份", "3 分钟前"], ["本机"]],
+  ["又有异常标记又在等，标记在前", { ...REMOTE, ...WAITING, status: "idle", anomaly: { kind: "quota_exhausted", since: minutesAgo(5) } }, ["工人", "build-box-01", "额度已满", "等手下（2 个：甲、乙）", "3 分钟前"], ["正在核对"]],
+  ["停住的写标记和在干什么", { lastActivityAt: minutesAgo(45) }, ["工人", "停住 45 分钟", "正在核对第 2 份"], ["等手下", "45 分钟前"]],
+  ["还没报过状态", { status: "unreported", activity: null }, ["工人", "启动时错过上报", "3 分钟前"], ["正在核对"]],
+  ["机器连不上", { ...REMOTE, machineReachable: false }, ["工人", "build-box-01", "对应电脑连不上", "3 分钟前"], ["等手下"]],
 ] as const;
 
 describe.each([["isSidebar=true", true], ["isSidebar=false", false]] as const)("手机 390px（%s）一行里的内容在哪一行", (...[, isSidebar]) => {
-  it.each(PHONE_CASES)("%s", (...[, patch, second, absent]) => {
+  it.each(PHONE_CASES)("%s", (...[, patch, second, absentList]) => {
     const row = renderRow(PHONE_WIDTH, agentWith(patch), isSidebar);
     const lines = phoneLines(row, "核对开关", second);
     expect(lines.first, "第一行只有名字，不带「工人：」").toBe("核对开关");
     expect(row.textContent.split("工人").length - 1, "角色只写一次").toBe(1);
-    expect(row.textContent, "不该写的").not.toContain(absent);
+    for (const absent of absentList) expect(row.textContent, "不该写的").not.toContain(absent);
   });
 });
 

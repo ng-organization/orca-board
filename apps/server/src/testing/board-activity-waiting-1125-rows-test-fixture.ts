@@ -147,12 +147,19 @@ function hasLabel(text: string, label: RegExp | string): boolean {
 export function anomalyTopFacts(rows: readonly RowFacts[], copy: RowCopy): Facts {
   const at = (key: RowKey): number => rows.findIndex((row) => row.id === ROWS[key]);
   const normal = rowOf(rows, "normal");
+  const comparable = (row: RowFacts): boolean =>
+    row.id !== MISSING.id && normal.id !== MISSING.id && !row.selected && !normal.selected;
   const labels = { stalled: copy.stalled, doneIdle: copy.doneIdle, quota: copy.quota } as const;
   const facts: Facts = {};
   for (const key of ANOMALY_KEYS) {
     const row = rowOf(rows, key);
     facts[`${key} shows ${String(labels[key])}`] = hasLabel(row.text, labels[key]);
-    facts[`${key} has a row-wide background / border / shadow the normal AI does not`] = extraPaint(row, normal).length > 0;
+    if (key === "quota") {
+      facts[`${key} has a row-wide background / border / shadow the normal AI does not`] = extraPaint(row, normal).length > 0;
+    } else {
+      facts[`${key} has no extra row-wide background / border / shadow compared with the normal AI`] =
+        comparable(row) && extraPaint(row, normal).length === 0;
+    }
     facts[`${key} comes before the normal AI`] = at(key) >= 0 && at(key) < at("normal");
     facts[`${key} comes before the merge lead`] = at(key) >= 0 && at(key) < at("mergeLead");
   }
