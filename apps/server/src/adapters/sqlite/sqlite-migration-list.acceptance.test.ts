@@ -1,19 +1,17 @@
-// #240 验收预写：B③。往 adapters/sqlite/ 的新迁移清单里加一条迁移，
+// #240 验收预写：B③。往 adapters/sqlite/ 加一条迁移，
 // runSqliteMigrations 建新库时排在旧迁移之后按顺序跑到；旧库升级时这条只跑一次，已有表的行数不变。
-// 「往新清单里加一条」的做法：在服务端迁移模块（../sqlite-migrations.ts）加载之前，把夹具迁移追加进新清单，
-// 再加载迁移模块、用默认清单跑——和在新清单文件里多写一条等价，sqlite-migrations.ts 一行不动。
-// 测试假定：新清单在 ./sqlite-migration-list.ts，导出名 SQLITE_FOLDER_MIGRATIONS，是普通（未冻结）数组，
-// 元素和旧清单同形（version / name / up(db)），版本号接着旧清单往后排。
+// 加迁移的做法（#1328 起一版一个文件）：夹具写成一份迁移小文件，放进临时的迁移文件夹，由 loadSqliteMigrations 接在旧清单后面。
+// 旧清单已封住：版本号接着它往后排，从程序取，不写死；以后真加的迁移不影响这里。
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
-import { SQLITE_FOLDER_MIGRATIONS } from "./sqlite-migration-list.ts";
+import { SQLITE_MIGRATIONS, runSqliteMigrations } from "../sqlite-migrations.ts";
+import { SQLITE_FOLDER_MIGRATIONS, type SqliteMigration } from "./sqlite-migration-list.ts";
+import { loadSqliteMigrations, makePartsDir, partFileName, partSource } from "./sqlite-migration-parts-test-fixture.ts";
 
-// 主干上旧清单（sqlite-migrations.ts）最后一条迁移的版本号；旧清单以后不再加迁移。
-const MAIN_LAST_VERSION = 8;
 const FIXTURE_NAME = "acceptance_240_fixture";
 const FIXTURE_TABLE = "acceptance_240_fixture";
 
@@ -60,33 +58,27 @@ function versionsUpTo(last: number): number[] {
   return versions;
 }
 
-function isAppendable<T>(list: readonly T[]): list is T[] {
-  return !Object.isFrozen(list);
-}
-
 // 每跑一次夹具迁移，记下它开跑那一刻库的 user_version（证明它排在哪条之后）。
+// 小文件是单独加载的模块，跟这里只能经全局变量共用这份记录。
 const fixtureRuns: number[] = [];
-const fixtureVersion = Math.max(MAIN_LAST_VERSION, ...SQLITE_FOLDER_MIGRATIONS.map((m) => m.version)) + 1;
-const fixtureMigration = {
-  version: fixtureVersion,
-  name: FIXTURE_NAME,
-  up(db: DatabaseSync): void {
-    fixtureRuns.push(readUserVersion(db));
-    db.exec(`CREATE TABLE ${FIXTURE_TABLE} (id INTEGER PRIMARY KEY) STRICT`);
-  },
-};
+const RUNS_GLOBAL = "acceptanceFixtureRuns";
+const fixtureVersion = Math.max(...SQLITE_FOLDER_MIGRATIONS.map((m) => m.version)) + 1;
+const legacyMigrations = SQLITE_MIGRATIONS.filter((m) => m.version < fixtureVersion);
+const FIXTURE_UP_BODY = `
+    globalThis.${RUNS_GLOBAL}.push(db.prepare("PRAGMA user_version").get().user_version);
+    db.exec("CREATE TABLE ${FIXTURE_TABLE} (id INTEGER PRIMARY KEY) STRICT");
+  `;
 
-const loadMigrations = () => import("../sqlite-migrations.ts");
-let migrations: Awaited<ReturnType<typeof loadMigrations>>;
+let migrations: readonly SqliteMigration[] = [];
+let partsRoot = "";
 let workDir = "";
 
 beforeAll(async () => {
-  if (!isAppendable(SQLITE_FOLDER_MIGRATIONS)) {
-    throw new Error("新清单 SQLITE_FOLDER_MIGRATIONS 被冻结了，测试没法模拟「往新清单里加一条迁移」");
-  }
-  SQLITE_FOLDER_MIGRATIONS.push(fixtureMigration);
-  migrations = await loadMigrations();
+  Reflect.set(globalThis, RUNS_GLOBAL, fixtureRuns);
+  const parts = makePartsDir({ [partFileName(fixtureVersion, "acceptance-fixture")]: partSource(FIXTURE_NAME, FIXTURE_UP_BODY) });
+  partsRoot = parts.root;
   workDir = mkdtempSync(join(tmpdir(), "orca-240-b3-"));
+  migrations = await loadSqliteMigrations({ legacy: legacyMigrations, dir: parts.dir });
 });
 
 beforeEach(() => {
@@ -94,50 +86,51 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  if (workDir !== "") rmSync(workDir, { recursive: true, force: true });
+  Reflect.deleteProperty(globalThis, RUNS_GLOBAL);
+  for (const dir of [workDir, partsRoot]) if (dir !== "") rmSync(dir, { recursive: true, force: true });
 });
 
-it("#240 B③ 新库：往新清单加的一条迁移，runSqliteMigrations 建新库时排在旧迁移之后、按版本顺序跑到", () => {
+it("#240 B③ 新库：多一份小文件加的一条迁移，runSqliteMigrations 建新库时排在旧迁移之后、按版本顺序跑到", () => {
   const db = new DatabaseSync(":memory:");
-  const result = migrations.runSqliteMigrations({ db, dbFile: ":memory:", backupsDir: join(workDir, "backups-new") });
+  const result = runSqliteMigrations({ db, dbFile: ":memory:", backupsDir: join(workDir, "backups-new"), migrations });
 
   expect(result.fromVersion).toBe(0);
-  expect(result.appliedVersions, "建新库应从 1 起按顺序一条不落跑到新清单里的这条").toEqual(
+  expect(result.appliedVersions, "建新库应从 1 起按顺序一条不落跑到小文件里的这条").toEqual(
     versionsUpTo(fixtureVersion),
   );
   expect(result.toVersion).toBe(fixtureVersion);
-  expect(fixtureRuns, "新清单里的这条应恰好跑一次，且在前面所有迁移跑完之后").toEqual([fixtureVersion - 1]);
+  expect(fixtureRuns, "小文件里的这条应恰好跑一次，且在前面所有迁移跑完之后").toEqual([fixtureVersion - 1]);
   expect(readUserVersion(db)).toBe(fixtureVersion);
   expect(listTables(db)).toContain(FIXTURE_TABLE);
   db.close();
 });
 
-it("#240 B③ 旧库升级：新清单里的迁移只跑一次，已有表的行数不变", () => {
+it("#240 B③ 旧库升级：小文件里的迁移只跑一次，已有表的行数不变", () => {
   const dbFile = join(workDir, "old.sqlite");
   const backupsDir = join(workDir, "backups-old");
 
   const oldDb = new DatabaseSync(dbFile);
-  migrations.runSqliteMigrations({
+  runSqliteMigrations({
     db: oldDb,
     dbFile,
     backupsDir,
-    migrations: migrations.SQLITE_MIGRATIONS.filter((m) => m.name !== FIXTURE_NAME),
+    migrations: migrations.filter((m) => m.name !== FIXTURE_NAME),
   });
-  expect(readUserVersion(oldDb), "旧库应停在新清单这条之前").toBe(fixtureVersion - 1);
+  expect(readUserVersion(oldDb), "旧库应停在小文件这条之前").toBe(fixtureVersion - 1);
   seedSampleRows(oldDb);
   const before = countRowsPerTable(oldDb);
   expect(before).toMatchObject({ machines: 2, board_events: 3, one_time_codes: 1, staged_hook_assets: 1 });
   oldDb.close();
 
   const upgradedDb = new DatabaseSync(dbFile);
-  const first = migrations.runSqliteMigrations({ db: upgradedDb, dbFile, backupsDir });
+  const first = runSqliteMigrations({ db: upgradedDb, dbFile, backupsDir, migrations });
   expect(first.fromVersion).toBe(fixtureVersion - 1);
   expect(first.appliedVersions).toEqual([fixtureVersion]);
   expect(countRowsPerTable(upgradedDb), "已有表行数不变，只多出夹具建的空表").toEqual({ ...before, [FIXTURE_TABLE]: 0 });
   upgradedDb.close();
 
   const reopenedDb = new DatabaseSync(dbFile);
-  const second = migrations.runSqliteMigrations({ db: reopenedDb, dbFile, backupsDir });
+  const second = runSqliteMigrations({ db: reopenedDb, dbFile, backupsDir, migrations });
   expect(second.appliedVersions, "再次启动不应重跑").toEqual([]);
   expect(fixtureRuns, "整个升级过程中新迁移只跑一次").toEqual([fixtureVersion - 1]);
   expect(countRowsPerTable(reopenedDb)).toEqual({ ...before, [FIXTURE_TABLE]: 0 });
