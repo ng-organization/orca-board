@@ -46,6 +46,12 @@ it("订阅还在但登记时的钥匙已不是当前钥匙：算已订阅、钥�
   });
 });
 
+it("推送服务说订阅已失效（expired）：才失败 1 次也要求重开", () => {
+  expect(computeDevicePushStatus({ ...NEVER_SUCCEEDED, lastPushStatus: "expired", consecutiveFailures: 1 }, "key-at-subscribe", CREATED_MS)).toMatchObject({
+    lastPushStatus: "expired", consecutiveFailures: 1, needsReenableAlert: true,
+  });
+});
+
 it("从没推成功过的，从登记时起刚好满 30 天提示，差 1 毫秒不提示", () => {
   const staleAt = (ageMs: number): boolean => computeDevicePushStatus(NEVER_SUCCEEDED, "key-at-subscribe", CREATED_MS + ageMs).staleReminderSuggested;
   expect(staleAt(STALE_REMINDER_WINDOW_MS - 1)).toBe(false);

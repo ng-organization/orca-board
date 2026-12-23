@@ -4,7 +4,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AgentIdSchema, DeviceIdSchema, type DeviceId, type Segment5BoardEvent } from "@orca-board/contract";
+import { AgentIdSchema, DeviceIdSchema, type DeviceId, type PushDeliveryAlertEvent, type Segment5BoardEvent } from "@orca-board/contract";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
@@ -49,7 +49,7 @@ function startAlerts({ env, scanLines = () => Promise.resolve({ kind: "clean" })
     dataDir, ...(env !== undefined ? { env } : {}), store, authService, boardService: board.service, eventBus, logger,
     alerts: { pushFetch: push.fetch, privacy: { privateConfigPath: join(dataDir, "private.toml"), scanLines } },
   });
-  const stream = collectAlertedAgents(eventBus.subscribe(undefined, { getSnapshotProjects: () => [], getLiveActivities: () => new Map() }));
+  const stream = collectBoardAlerts(eventBus.subscribe(undefined, { getSnapshotProjects: () => [], getLiveActivities: () => new Map() }));
   onTestFinished(async () => {
     service.close();
     eventBus.closeAllSubscribers();
@@ -57,7 +57,7 @@ function startAlerts({ env, scanLines = () => Promise.resolve({ kind: "clean" })
     store.close();
   });
   return {
-    service, store, authService, board, push, warnings, alertedAgents: stream.alerted,
+    service, store, authService, board, push, warnings, alerted: stream.alerted, deliveryAlerts: stream.deliveryAlerts,
     /** 配对一台设备并登记订阅，返回推送地址。 */
     subscribe: (deviceId: DeviceId, clientKind: "mobile" | "desktop" = "mobile", label = "first"): string => {
       if (store.getDevice(deviceId) === null) pairPushDevice(store, deviceId);
@@ -68,15 +68,24 @@ function startAlerts({ env, scanLines = () => Promise.resolve({ kind: "clean" })
   };
 }
 
-/** 一直读看板事件流到它关掉，每条提醒记下它说的 AI。 */
-function collectAlertedAgents(events: AsyncIterable<Segment5BoardEvent>): { readonly alerted: readonly string[][]; readonly ended: Promise<void> } {
-  const alerted: string[][] = [];
+interface BoardAlerts {
+  /** 每条提醒一项：`类型:说到的 AI`，合并的几个 AI 按编号排。 */
+  readonly alerted: readonly string[];
+  readonly deliveryAlerts: readonly PushDeliveryAlertEvent[];
+  readonly ended: Promise<void>;
+}
+
+/** 一直读看板事件流到它关掉，记下提醒和推送失效告警。 */
+function collectBoardAlerts(events: AsyncIterable<Segment5BoardEvent>): BoardAlerts {
+  const alerted: string[] = [];
+  const deliveryAlerts: PushDeliveryAlertEvent[] = [];
   const read = async (): Promise<void> => {
     for await (const event of events) {
-      if (event.kind === "alert_triggered") alerted.push(event.items.map((item) => item.agentId));
+      if (event.kind === "alert_triggered") alerted.push(`${event.severity}:${event.items.map((item) => item.agentId).sort().join(",")}`);
+      if (event.kind === "push_delivery_alert") deliveryAlerts.push(event);
     }
   };
-  return { alerted, ended: read() };
+  return { alerted, deliveryAlerts, ended: read() };
 }
 
 /** 等推送清单正好是 `expected`（每条的地址和紧急程度：新回复 normal，其余 high）。 */
@@ -98,61 +107,112 @@ it("没订阅过的设备退订不报错，返回 unsubscribed: false", () => {
 });
 
 it("交办人看过以后，同一个 AI 再出错会重新提醒", async () => {
-  const { board, alertedAgents } = startAlerts();
+  const { board, alerted } = startAlerts();
   board.reconcile([agentEntry("m1:t1", "working")]);
   board.upsert(agentEntry("m1:t1", "error"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  expect(alertedAgents).toEqual([["m1:t1"]]);
+  expect(alerted).toEqual(["error:m1:t1"]);
 
   board.service.markAgentRead(AgentIdSchema.parse("m1:t1"));
   board.upsert(agentEntry("m1:t1", "working"));
   board.upsert(agentEntry("m1:t1", "error"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  expect(alertedAgents).toEqual([["m1:t1"], ["m1:t1"]]);
+  expect(alerted).toEqual(["error:m1:t1", "error:m1:t1"]);
 });
 
 it("远端 AI 断线重连后状态没变不提醒；断线期间变了、重连时已出错，提醒一次", async () => {
-  const { board, alertedAgents } = startAlerts();
+  const { board, alerted } = startAlerts();
   board.reconcile([agentEntry("m2:t1", "waiting:approval", { unreachable: true })], ["m1", "m2"]);
   board.upsert(agentEntry("m2:t1", "waiting:approval"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  expect(alertedAgents).toEqual([]);
+  expect(alerted).toEqual([]);
 
   board.upsert(agentEntry("m2:t1", "working", { unreachable: true }));
   board.upsert(agentEntry("m2:t1", "error"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  expect(alertedAgents).toEqual([["m2:t1"]]);
+  expect(alerted).toEqual(["error:m2:t1"]);
 });
 
 it("后台跑起来以后才连上的机器：里面早就在等你、出错的 AI 不提醒，之后才出错的照常提醒并推手机", async () => {
-  const { board, push, alertedAgents, subscribe } = startAlerts();
+  const { board, push, alerted, subscribe } = startAlerts();
   const phone = subscribe(PHONE);
   board.reconcile([]);
   board.upsert(agentEntry("m3:t1", "waiting:approval"));
   board.upsert(agentEntry("m3:t2", "error"));
   board.upsert(agentEntry("m3:t3", "working"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  expect(alertedAgents).toEqual([]);
+  expect(alerted).toEqual([]);
 
   board.upsert(agentEntry("m3:t3", "error"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  expect(alertedAgents).toEqual([["m3:t3"]]);
+  expect(alerted).toEqual(["error:m3:t3"]);
   await expectPushes(push, [[phone, "high"]]);
 });
 
 it.each(["removed", "terminal_finished"] as const)("AI 出错还没稳住，终端就没了（%s）：不提醒", async (how) => {
-  const { board, alertedAgents } = startAlerts();
+  const { board, alerted } = startAlerts();
   const failed = agentEntry("m1:t1", "error");
   board.reconcile([]);
   board.upsert(failed);
   await vi.advanceTimersByTimeAsync(500);
   board.remove(failed.agent.id, how);
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  expect(alertedAgents).toEqual([]);
+  expect(alerted).toEqual([]);
+});
+
+it("两个 AI 同时出错：看板一条合并提醒，手机只推一条", async () => {
+  const { board, push, alerted, subscribe } = startAlerts();
+  const phone = subscribe(PHONE);
+  board.reconcile([]);
+  board.upsert(agentEntry("m1:t1", "error"));
+  board.upsert(agentEntry("m1:t2", "error"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  expect(alerted).toEqual(["error:m1:t1,m1:t2"]);
+
+  board.upsert(agentEntry("m1:t3", "new_reply"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await expectPushes(push, [[phone, "high"], [phone, "normal"]]);
+});
+
+it("新回复还没看，同一个 AI 又等你批准：照样再提醒、再推一次", async () => {
+  const { board, push, alerted, subscribe } = startAlerts();
+  const phone = subscribe(PHONE);
+  board.reconcile([]);
+  board.upsert(agentEntry("m1:t1", "new_reply"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await expectPushes(push, [[phone, "normal"]]);
+  board.upsert(agentEntry("m1:t1", "waiting:approval"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await expectPushes(push, [[phone, "normal"], [phone, "high"]]);
+  expect(alerted).toEqual(["new_reply:m1:t1", "waiting:m1:t1"]);
+});
+
+it("AI 提醒推手机失败要记账：前两次只计数，满 3 次要求重开并向看板告警，订阅还在", async () => {
+  const { service, store, board, push, deliveryAlerts, subscribe } = startAlerts();
+  subscribe(PHONE);
+  push.script(403);
+  board.reconcile([]);
+  const failNext = async (agentId: string, failures: number): Promise<void> => {
+    board.upsert(agentEntry(agentId, "error"));
+    await vi.advanceTimersByTimeAsync(SETTLED_MS);
+    await vi.waitFor(() => {
+      expect(store.getPushSubscription(PHONE)).toMatchObject({ subscribed: true, lastPushStatus: "failed", lastHttpStatus: 403, consecutiveFailures: failures });
+    });
+  };
+  await failNext("m1:t1", 1);
+  await failNext("m1:t2", 2);
+  expect(service.getDevicePushStatus(PHONE).needsReenableAlert).toBe(false);
+  expect(deliveryAlerts).toEqual([]);
+
+  await failNext("m1:t3", 3);
+  expect(service.getDevicePushStatus(PHONE).needsReenableAlert).toBe(true);
+  await vi.waitFor(() => {
+    expect(deliveryAlerts).toEqual([expect.objectContaining({ deviceId: PHONE, reason: "consecutive_failures", consecutiveFailures: 3 })]);
+  });
 });
 
 it("有人在用看板时提醒照上看板、不推手机，测试提醒不受影响；报不可见、3 分钟没动过都算没在用；宿主看板也算；从不推电脑", async () => {
-  const { service, board, push, alertedAgents, subscribe } = startAlerts();
+  const { service, board, push, alerted, subscribe } = startAlerts();
   const phone = subscribe(PHONE);
   subscribe(LAPTOP, "desktop");
   board.reconcile([]);
@@ -180,7 +240,7 @@ it("有人在用看板时提醒照上看板、不推手机，测试提醒不受�
   expect(service.reportPresence(null, { visible: false }).pushSuppressed).toBe(false);
   await settle("m1:t5", "new_reply");
   await expectPushes(push, [[phone, "normal"], [phone, "high"], [phone, "high"], [phone, "normal"]]);
-  expect(alertedAgents).toEqual([["m1:t1"], ["m1:t2"], ["m1:t3"], ["m1:t4"], ["m1:t5"]]);
+  expect(alerted).toEqual(["error:m1:t1", "new_reply:m1:t2", "error:m1:t3", "error:m1:t4", "new_reply:m1:t5"]);
 });
 
 it("30 天没有成功推送才提示重开；推成功一次从那时重新算", async () => {
@@ -247,11 +307,11 @@ it("停服打断 503 的重试等待：调用方收到报错，不再发、不�
 });
 
 it("往看板发提醒时出错不崩，记 alerts_sse_emit_failed 警告", async () => {
-  const { board, store, warnings, alertedAgents } = startAlerts();
+  const { board, store, warnings, alerted } = startAlerts();
   board.reconcile([]);
   board.upsert(agentEntry("m1:t1", "error"));
   vi.spyOn(store, "getEventRetentionBounds").mockImplementation(() => { throw new Error("database is locked"); });
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
   expect(warnings).toContain("alerts_sse_emit_failed");
-  expect(alertedAgents).toEqual([]);
+  expect(alerted).toEqual([]);
 });
