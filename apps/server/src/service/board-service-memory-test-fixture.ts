@@ -2,10 +2,11 @@
 // lifecycle events as the real one, always after the state they announce is readable through getAgentRuntime / listAgents.
 //
 //   const board = createMemoryBoard();
-//   board.reconcile([{ project, agent }], ["m1", "m2"]);  // first call is the startup snapshot, later ones are reconnects
+//   board.reconcile([{ project, agent }], ["m1", "m2"]);  // the startup snapshot; once per board. Reconnects are not modelled: the real
+//                                                         // service first emits updated / removed for every difference (integration tests cover it)
 //   board.upsert({ project, agent });                     // new state of one AI
 //   board.remove(agent.id, "terminal_finished");          // gone from the board
-//   board.service.markAgentRead(agent.id);                // the owner read it
+//   board.service.markAgentRead(agent.id);                // the owner read it; new_reply turns idle only once the latest turn is read
 import {
   LOCAL_MACHINE_CODE,
   type AgentId,
@@ -38,12 +39,19 @@ function runtimeOf({ project, agent }: BoardEntry): AgentRuntimeTarget {
   };
 }
 
+/** The AI after its replies up to `readTurn` were read; the same object when that changes nothing. */
+function afterRead(agent: AgentSummary, readTurn: number): AgentSummary {
+  if (agent.status !== "new_reply" || readTurn < Math.max(agent.turnSeq, 1)) return agent;
+  return { ...agent, status: "idle", waitingKind: null, statusSince: new Date().toISOString() };
+}
+
 function notInMemoryBoard(): never {
   throw new Error("the in-memory board has no terminals or event stream");
 }
 
 export function createMemoryBoard(): MemoryBoard {
   const entries = new Map<AgentId, BoardEntry>();
+  const readUpToTurn = new Map<AgentId, number>();
   const listeners = new Set<AgentLifecycleListener>();
   let reconciled = false;
   const emit = (event: AgentLifecycleEvent): void => {
@@ -61,11 +69,13 @@ export function createMemoryBoard(): MemoryBoard {
     markAgentRead: (agentId, upToTurn) => {
       const entry = entries.get(agentId);
       if (entry === undefined) return { ok: false, code: "AGENT_NOT_FOUND" };
-      const changed = entry.agent.status === "new_reply";
-      const agent: AgentSummary = changed ? { ...entry.agent, status: "idle", waitingKind: null } : entry.agent;
+      const readTurn = Math.max(readUpToTurn.get(agentId) ?? 0, upToTurn ?? Math.max(entry.agent.turnSeq, 1));
+      readUpToTurn.set(agentId, readTurn);
+      const agent = afterRead(entry.agent, readTurn);
+      const changed = agent !== entry.agent;
       if (changed) upsert({ ...entry, agent });
       emit({ kind: "marked_read", agentId });
-      return { ok: true, output: { agentId, readUpToTurn: upToTurn ?? agent.turnSeq, status: agent.status, changed } };
+      return { ok: true, output: { agentId, readUpToTurn: readTurn, status: agent.status, changed } };
     },
     subscribeEvents: notInMemoryBoard,
     listMachineStates: () => [],
@@ -87,11 +97,10 @@ export function createMemoryBoard(): MemoryBoard {
   return {
     service,
     reconcile: (next, connectedMachines = [LOCAL_MACHINE_CODE]) => {
-      entries.clear();
-      for (const entry of next) entries.set(entry.agent.id, entry);
-      const isInitial = !reconciled;
+      if (reconciled) throw new Error("the in-memory board only models the startup snapshot; use upsert / remove afterwards");
       reconciled = true;
-      emit({ kind: "snapshot_reconciled", liveAgentIds: new Set(entries.keys()), connectedMachines: new Set(connectedMachines), isInitial });
+      for (const entry of next) entries.set(entry.agent.id, entry);
+      emit({ kind: "snapshot_reconciled", liveAgentIds: new Set(entries.keys()), connectedMachines: new Set(connectedMachines), isInitial: true });
     },
     upsert,
     remove: (agentId, how) => {

@@ -83,6 +83,25 @@ it("AI 等你回答、另一个 AI 有新回复：SSE 带 questionId 和准确�
   expect(env.inbox.to(laptop.endpoint), "Web Push only goes to phones, never to the desktop subscription").toHaveLength(0);
 });
 
+it("两个 AI 同时有新回复：SSE 只发一条合并提醒，手机只响一次，合并文案不含命令原文和私人词", async () => {
+  const env = await bootAlertsServer();
+  const stream = await openBoardStream(env);
+  const { sub: phone } = await pairAndSubscribe(env, "Phone", "web.push.apple.com", "mobile");
+
+  const from = stream.frames.length;
+  await env.core.setStatus(LARK.address, "done");
+  await env.core.setStatus(ORION.address, "done");
+  const merged = await waitForEvent(stream, from, AlertTriggeredEventSchema, (e) => e.agentCount === 2, "merged alert_triggered");
+  expect(merged).toMatchObject({ merged: true, severity: "new_reply", unreadCounts: { total: 2, waiting: 0, error: 0, newReply: 2 } });
+  expect(merged.items.map((item) => item.agentId).sort()).toEqual([LARK.id, ORION.id]);
+  await openNthPush(env, phone, 1);
+
+  await cycleTo(env, LARK, "error");
+  await waitForEvent(stream, from, AlertTriggeredEventSchema, (e) => e.severity === "error", "alert_triggered for the error");
+  expect((await openNthPush(env, phone, 2)).body, "the next push is the later error, not a second one for the merged alert").toContain(LARK.name);
+  expect(eventsAfter(stream, from, AlertTriggeredEventSchema).map((e) => e.agentCount), "one merged alert, then the error").toEqual([2, 1]);
+});
+
 async function waitForRemoteReachable(env: AlertsEnv, reachable: boolean): Promise<void> {
   await vi.waitFor(async () => {
     const members = await readMembers(env.server);
@@ -105,12 +124,12 @@ it("启动时已在等你的 AI、远端机器连上时状态没变的 AI、herd
   env.core.setMachineState(REMOTE_MACHINE, "connected");
   await waitForRemoteReachable(env, true);
   await env.core.resendSnapshot();
-  const alerted = (): boolean => eventsAfter(stream, from, AlertTriggeredEventSchema).length > 0 || env.inbox.received.length > 0;
+  const alerted = (): boolean => eventsAfter(stream, from, AlertTriggeredEventSchema).length > 0 || env.inbox.requests.length > 0;
   await expectNotWithin(alerted, 400, "no alert for states that were already there before the backend saw them");
 
   await env.core.setStatus(REMOTE.address, "error");
   expect(await alertFor(stream, from, REMOTE.id)).toMatchObject({ severity: "error", agentCount: 1, unreadCounts: { total: 2, waiting: 1, error: 1, newReply: 0 } });
-  await waitForPushCount(env, sub.endpoint, 1);
+  expect((await openNthPush(env, sub, 1)).body, "the error push names the AI and leaks no command").toContain(REMOTE.name);
 });
 
 /** 本进程里还挂着的计时器个数（稳住、合并、干活重置计时器都算在内）。 */
@@ -132,5 +151,5 @@ it("有 AI 正在稳住、合并窗里还压着提醒时 server.stop() 正常结
   await env.server.stop();
   expect(env.server.isShuttingDown()).toBe(true);
   expect(activeTimeouts(), "server.stop() cleared every hold / merge / working-reset timer").toBeLessThanOrEqual(timersBefore);
-  await expectNotWithin(() => env.inbox.received.length > 1, 900, "no delayed push after server.stop()");
+  await expectNotWithin(() => env.inbox.requests.length > 1, 900, "no delayed push after server.stop()");
 });

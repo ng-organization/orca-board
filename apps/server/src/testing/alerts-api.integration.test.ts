@@ -69,7 +69,7 @@ it("六个提醒接口都只认交办人：不带凭证、凭证无效回 401，
   }
 });
 
-it("配对设备拿到合法 VAPID 公钥与中性 sub，白名单订阅登记成功；非白名单地址、无设备的宿主凭证被 400 拒收；设备列表带推送状态", async () => {
+it("配对设备拿到合法 VAPID 公钥与中性 sub，白名单订阅登记成功；非白名单地址、无设备的宿主凭证被 400 拒收；设备列表带推送状态，31 天没推过的提示重开", async () => {
   const env = await bootAlertsServer();
   const phone = await pairDevice(env, "Phone");
   const laptop = await pairDevice(env, "Laptop");
@@ -95,7 +95,23 @@ it("配对设备拿到合法 VAPID 公钥与中性 sub，白名单订阅登记�
 
   expect(await pushStatusOf(env, phone.deviceId)).toEqual({ subscribed: true, vapidPublicKeyMatches: true, ...NEVER_PUSHED });
   expect(await pushStatusOf(env, laptop.deviceId), "rejected endpoints were not stored").toEqual({ subscribed: false, vapidPublicKeyMatches: false, ...NEVER_PUSHED });
-  expect(env.inbox.received, "subscribing sends nothing").toHaveLength(0);
+  expect(env.inbox.requests, "subscribing sends nothing").toHaveLength(0);
+
+  env.clock.advance(31 * 24 * 60 * 60 * 1000);
+  expect(await pushStatusOf(env, phone.deviceId), "31 days without any push").toMatchObject({ subscribed: true, staleReminderSuggested: true });
+});
+
+it("宿主看板（没有设备号）经接口上报：开着算在用；开着但 3 分钟没动过、报不可见都不算", async () => {
+  const env = await bootAlertsServer();
+  const report = (body: Record<string, unknown>) => callOk(env, "POST", "/alerts/presence", env.server.ownerToken, ReportPresenceOutputSchema, body);
+
+  const using = await report({ visible: true });
+  expect(using.pushSuppressed).toBe(true);
+  expect(Date.parse(using.suppressUntil ?? "")).toBeGreaterThan(Date.parse(using.serverTime));
+  expect(await report({ visible: true, interactedAt: env.clock.offsetIso(-3 * 60_000) })).toMatchObject({ pushSuppressed: false, suppressUntil: null });
+
+  expect((await report({ visible: true })).pushSuppressed).toBe(true);
+  expect(await report({ visible: false })).toMatchObject({ pushSuppressed: false, suppressUntil: null });
 });
 
 it("测试提醒：201 记 ok；连续失败满 3 次、收到 410 各经 SSE 告警并要求重开；重新订阅后发到新地址；退订后不再发；没订阅、不认识的设备 404", async () => {
@@ -111,7 +127,7 @@ it("测试提醒：201 记 ok；连续失败满 3 次、收到 410 各经 SSE �
   expect(afterOk).toMatchObject({ subscribed: true, vapidPublicKeyMatches: true, lastPushStatus: "ok", consecutiveFailures: 0, needsReenableAlert: false });
   expect(afterOk.lastSuccessAt).not.toBeNull();
 
-  env.inbox.answerNext(sub.endpoint, 403, 3);
+  env.inbox.script(403);
   const from = stream.frames.length;
   await expectTestPush(env, phone, "failed", 403);
   await expectTestPush(env, phone, "failed", 403);
@@ -119,7 +135,7 @@ it("测试提醒：201 记 ok；连续失败满 3 次、收到 410 各经 SSE �
   await expectTestPush(env, phone, "failed", 403);
   expect(await pushStatusOf(env, phone.deviceId)).toMatchObject({ subscribed: true, consecutiveFailures: 3, needsReenableAlert: true, lastPushStatus: "failed" });
 
-  env.inbox.answerNext(sub.endpoint, 410);
+  env.inbox.script(410);
   await expectTestPush(env, phone, "expired", 410);
   expect(await pushStatusOf(env, phone.deviceId)).toMatchObject({ subscribed: false, lastPushStatus: "expired", needsReenableAlert: true });
   await waitForEvent(stream, from, PushDeliveryAlertEventSchema, (e) => e.reason === "expired", "push_delivery_alert (expired)");
@@ -135,6 +151,7 @@ it("测试提醒：201 记 ok；连续失败满 3 次、收到 410 各经 SSE �
 
 async function expectResubscribeThenDelete(env: AlertsEnv, phone: PairedDevice, vapidPublicKey: string): Promise<void> {
   const renewed = createSubscription("web.push.apple.com", "phone-renewed");
+  env.inbox.script(201);
   await callOk(env, "POST", "/alerts/push/subscribe", phone.token, SubscribePushOutputSchema, subscribeBody(renewed));
   expect(await pushStatusOf(env, phone.deviceId), "re-subscribing clears the re-enable warning").toMatchObject({ subscribed: true, needsReenableAlert: false, consecutiveFailures: 0 });
   await expectTestPush(env, phone, "ok", 201);

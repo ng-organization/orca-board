@@ -18,7 +18,7 @@ import { statusAndCode, type ApiResult, type TestClock } from "../device-pairing
 import { deviceApi, pairNamedDevice } from "../device-revoke-test-fixture.ts";
 import { startServer, type RunningServer } from "../index.ts";
 import { readMembers } from "./agent-machine-reachable-test-fixture.ts";
-import { PushInbox, createSubscription, subscribeBody, type FakeSubscription } from "./alerts-push-inbox-test-fixture.ts";
+import { createPushInbox, createSubscription, subscribeBody, type FakeSubscription, type PushInbox } from "./alerts-push-inbox-test-fixture.ts";
 import { BoardStream } from "./project-other-group-upgrade-test-fixture.ts";
 
 /** 项目名和第二个 AI 的名字命中本机私人词（`PRIVATE_WORDS`）；第一个 AI 的名字是干净的。 */
@@ -178,7 +178,7 @@ export async function bootAlertsServer(options: BootOptions = {}): Promise<Alert
   const privateConfigPath = join(root, "private-gitleaks.toml");
   writeFileSync(privateConfigPath, "# private words for tests\n", "utf8");
   const core = new FakeAlertsCore(options.ais ?? [{ ...LARK, state: "working" }, { ...ORION, state: "working" }], options.machines ?? {}, workDir);
-  const inbox = new PushInbox();
+  const inbox = createPushInbox();
   const clock = createOffsetClock();
   const scanner = createPrivateWordScanner();
   const server = await startServer({
