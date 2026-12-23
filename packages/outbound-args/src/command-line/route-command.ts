@@ -1,7 +1,7 @@
 import { isGhQuery } from "../gh/query/gh-query.ts";
 import { GIT_GLOBAL_VALUE_FLAGS } from "../git/constants.ts";
 import { isPipeFilter } from "./pipe-filter.ts";
-import { MAX_SOURCE_LENGTH, UnsupportedSyntax, splitCommand, type Pipeline } from "./split-command.ts";
+import { MAX_SOURCE_LENGTH, UnsupportedSyntax, joinContinuedLines, splitCommand, type Pipeline } from "./split-command.ts";
 
 export interface RouteCommandInput {
   readonly command: string;
@@ -73,9 +73,11 @@ function programKind(argv: readonly string[], isPiped: boolean, input: RouteComm
   }
 }
 
+/** Looks at the words as the shell would read them, so that quotes and continued lines hide nothing. */
 function mentionsNetwork(command: string): boolean {
-  return MENTIONS_GH_OR_ORCA.test(command)
-    || command.split(/[\n;|&]/u).some((part) => MENTIONS_GIT.test(part) && MENTIONS_REMOTE_ACTION.test(part));
+  const bare = joinContinuedLines(command).replaceAll(/[\\'"]/gu, "");
+  return MENTIONS_GH_OR_ORCA.test(bare)
+    || bare.split(/[\n;|&]/u).some((part) => MENTIONS_GIT.test(part) && MENTIONS_REMOTE_ACTION.test(part));
 }
 
 function inSandbox(command: string, reason: string): CommandRoute {
