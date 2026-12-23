@@ -6,6 +6,7 @@ import {
   SnapshotEventSchema,
   type BoardEventApplyDecision,
 } from "../agents/events.ts";
+import { IssueNumberSchema } from "../shared/collaboration-identifiers.ts";
 import { EventSeqSchema, IsoTimestampSchema, ProjectIdSchema } from "../shared/identifiers.ts";
 import {
   ALL_EVENT_KINDS,
@@ -26,7 +27,7 @@ import {
 } from "../alerts/alert-events.ts";
 import { QuestionIdSchema } from "./question-identifiers.ts";
 
-export const SEGMENT5_EVENT_KINDS = ["questions_changed", "inbox_changed"] as const;
+export const SEGMENT5_EVENT_KINDS = ["questions_changed", "inbox_changed", "journal_changed"] as const;
 
 export const ALL_SEGMENT5_EVENT_KINDS = [
   ...ALL_EVENT_KINDS,
@@ -63,6 +64,16 @@ export const InboxChangedEventSchema = z.strictObject({
 });
 export type InboxChangedEvent = z.infer<typeof InboxChangedEventSchema>;
 
+/** Says that the work journal has a new entry for this issue, without its content; `issue` is null for a disbanded group. */
+export const JournalChangedEventSchema = z.strictObject({
+  kind: z.literal("journal_changed"),
+  seq: EventSeqSchema,
+  serverTime: IsoTimestampSchema,
+  projectId: ProjectIdSchema,
+  issue: IssueNumberSchema.nullable(),
+});
+export type JournalChangedEvent = z.infer<typeof JournalChangedEventSchema>;
+
 export const Segment5BoardEventSchema = z.discriminatedUnion("kind", [
   SnapshotEventSchema,
   AgentUpsertedEventSchema,
@@ -73,6 +84,7 @@ export const Segment5BoardEventSchema = z.discriminatedUnion("kind", [
   ConversationUpdatedEventSchema,
   QuestionsChangedEventSchema,
   InboxChangedEventSchema,
+  JournalChangedEventSchema,
   AlertTriggeredEventSchema,
   VapidRotatedEventSchema,
   PushDeliveryAlertEventSchema,
@@ -82,6 +94,7 @@ export type Segment5BoardEvent = z.infer<typeof Segment5BoardEventSchema>;
 type Segment5OrAlertEphemeralEvent =
   | QuestionsChangedEvent
   | InboxChangedEvent
+  | JournalChangedEvent
   | AlertTriggeredEvent
   | VapidRotatedEvent
   | PushDeliveryAlertEvent;
@@ -92,6 +105,7 @@ function isSegment5OrAlertEphemeralEvent(
   return (
     event.kind === "questions_changed" ||
     event.kind === "inbox_changed" ||
+    event.kind === "journal_changed" ||
     event.kind === "alert_triggered" ||
     event.kind === "vapid_rotated" ||
     event.kind === "push_delivery_alert"
