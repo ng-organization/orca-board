@@ -6,6 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,8 +14,9 @@ import {
   CONTRACT_VERSION_HEADER,
   parseJson,
 } from "@orca-board/contract";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import type { HerdrClientPort } from "./adapters/herdr-types.ts";
 import { ServerAlreadyRunningError, startServer, type RunningServer } from "./index.ts";
 import {
   startFakeHerdrServer,
@@ -143,6 +145,22 @@ function assertNoSecretsOrActivityOnDisk(server: RunningServer, token: string): 
   }
 }
 
+function createHerdrClientWithConnectedMachine(): HerdrClientPort {
+  const machines = [
+    { name: "remote-box", target: "via", id: "hc-remote", host: "remote-box", session: "default", version: "1.0.0", state: "connected" as const },
+  ];
+  return {
+    start: async (handlers) => {
+      await handlers.onSnapshot({ source: "initial", seq: 1, terminals: [], machines });
+    },
+    close: () => Promise.resolve(),
+    isConnected: () => true,
+    listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines }),
+    listMachines: () => Promise.resolve(machines),
+    execOnMachine: () => Promise.reject(new Error("no remote exec in this test")),
+  };
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
@@ -196,5 +214,23 @@ it("groups worktrees, enforces exclusive lock, streams SSE replay, and keeps act
   } finally {
     if (server !== null) await server.stop();
     await fakeHerdr.close();
+  }
+});
+
+// 后台只听 127.0.0.1 上自己那一个端口（ADR 0013）：启动时多开任何一个监听都算错。
+it("opens exactly one listener on startup: its own HTTP port", async () => {
+  const rootDir = makeTempDir("orca-srv-listen-");
+  const listenSpy = vi.spyOn(Server.prototype, "listen");
+  let server: RunningServer | null = null;
+  try {
+    server = await startServer({
+      configOptions: { env: { ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0" }, homeDir: rootDir },
+      herdrClient: createHerdrClientWithConnectedMachine(),
+    });
+    expect(listenSpy).toHaveBeenCalledTimes(1);
+    expect((await fetch(`${server.baseUrl}/health`)).status).toBe(200);
+  } finally {
+    listenSpy.mockRestore();
+    if (server !== null) await server.stop();
   }
 });

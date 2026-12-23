@@ -21,10 +21,12 @@ const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const SELF = "apps/server/src/testing/removed-isolation-search.acceptance.integration.test.ts";
 const PREWRITTEN_FILES: ReadonlySet<string> = new Set([
   SELF,
+  "apps/cli/src/testing/hub-config-rejected.acceptance.test.ts",
   "apps/cli/src/testing/removed-isolation-commands.acceptance.e2e.test.ts",
   "apps/cli/src/testing/removed-isolation-config.acceptance.test.ts",
   "apps/server/src/adapters/sqlite/sqlite-removed-isolation-upgrade.acceptance-fixture.sql",
   "apps/server/src/adapters/sqlite/sqlite-removed-isolation-upgrade.acceptance.integration.test.ts",
+  "apps/server/src/testing/hub-config-rejected.acceptance.test.ts",
   "apps/server/src/testing/removed-isolation-api.acceptance.integration.test.ts",
   "apps/server/src/testing/removed-isolation-config.acceptance.test.ts",
   "apps/server/src/testing/removed-isolation-launch.acceptance.e2e.test.ts",
