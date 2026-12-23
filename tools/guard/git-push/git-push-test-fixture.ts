@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, join, resolve } from "node:path";
 import {
   buildFakePrivateConfigToml,
@@ -8,6 +7,11 @@ import {
   runRealGit,
   writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
+import {
+  createGuardRepoPair,
+  createGuardTempDir,
+  removeGuardTempDir,
+} from "../../testing/fixtures/guard-workspace.ts";
 
 export const CHECK_GIT_PUSH_SCRIPT = resolve(import.meta.dirname, "..", "..", "check-git-push.ts");
 export const GIT_PUSH_SHIM_SCRIPT = resolve(import.meta.dirname, "..", "..", "git-push-shim.sh");
@@ -31,7 +35,7 @@ export interface GitPushFixture {
 }
 
 export async function createGitPushFixture(): Promise<GitPushFixture> {
-  const tempDir = await mkdtemp(join(tmpdir(), "orca-push-guard-e2e-"));
+  const tempDir = await createGuardTempDir("orca-push-guard-e2e-");
   const fakeHomeDir = join(tempDir, "fake-home");
   await mkdir(fakeHomeDir);
   const fakePrivateConfigPath = join(tempDir, "fake-gitleaks-private.toml");
@@ -67,19 +71,14 @@ export async function createGitPushFixture(): Promise<GitPushFixture> {
     ORCA_BOARD_PRIVATE_GITLEAKS: fakePrivateConfigPath,
   };
 
-  const remoteRepo = join(tempDir, "remote.git");
-  const localRepo = join(tempDir, "local-repo");
-  await mkdir(remoteRepo);
-  await mkdir(localRepo);
-  await runRealGit(realGitPath, remoteRepo, ["init", "--bare", "-q", "-b", "main"], baseEnv);
-  await runRealGit(realGitPath, localRepo, ["init", "-q", "-b", "main"], baseEnv);
-  await runRealGit(realGitPath, localRepo, ["remote", "add", "origin", remoteRepo], baseEnv);
+  const { remoteRepo, localRepo } = await createGuardRepoPair({
+    dir: tempDir,
+    realGitPath,
+    env: baseEnv,
+  });
 
   const commitFile = (fileName: string, content: string, message: string): Promise<string> =>
     commitTestFile({ realGitPath, repoDir: localRepo, env: baseEnv, fileName, content, message });
-
-  await commitFile("README.md", "初始干净内容\n", "init");
-  await runRealGit(realGitPath, localRepo, ["push", "-q", "-u", "origin", "main"], baseEnv);
 
   return {
     tempDir,
@@ -94,6 +93,6 @@ export async function createGitPushFixture(): Promise<GitPushFixture> {
     remoteRef: (ref = "refs/heads/main", env = baseEnv) =>
       runRealGit(realGitPath, remoteRepo, ["rev-parse", ref], env),
     commitFile,
-    cleanup: () => rm(tempDir, { recursive: true, force: true }),
+    cleanup: () => removeGuardTempDir(tempDir),
   };
 }
