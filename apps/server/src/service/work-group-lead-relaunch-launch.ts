@@ -76,6 +76,34 @@ export function resolveLeadRelaunchDeps(
   return { ok: true, deps: { launcher, authService, cleanupTracker, backendUrl, logger, ...herdr } };
 }
 
+/** What herdr-core accepts as a terminal name; it must also be unique among live terminals. */
+const TERMINAL_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/u;
+const TERMINAL_NAME_MAX = 32;
+
+/**
+ * Where the replacement goes: the name and parent of the previous lead, as far as herdr-core would still take them.
+ * Settled before the previous lead is stopped, since a refused name would leave the group without any lead.
+ * The `orca.name` label is no source for the name: people edit it on the board, in any language.
+ */
+export function resolveReplacementPlacement(from: {
+  readonly previous: HerdrTerminal; readonly terminals: readonly HerdrTerminal[]; readonly roleId: string; readonly issueNumber: number;
+}): Pick<LeadLaunchRequest, "name" | "parent"> {
+  const { previous } = from;
+  const live = from.terminals.filter((t) => t.state === "live" && t.address !== previous.address);
+  const parent = live.some((t) => t.address === previous.parent) ? previous.parent : null;
+  // An unnamed terminal is listed under its address, which is not a name to hand on.
+  if (typeof previous.name === "string" && previous.name !== previous.address && TERMINAL_NAME_PATTERN.test(previous.name)) {
+    return { name: previous.name, parent };
+  }
+  const base = from.roleId.toLowerCase().replace(/[^a-z0-9_-]/gu, "-");
+  const withSuffix = (suffix: string): string => `${base.slice(0, TERMINAL_NAME_MAX - suffix.length)}${suffix}`;
+  const ticket = `-${String(from.issueNumber)}`;
+  const taken = new Set(live.map((t) => t.name));
+  let name = withSuffix(ticket);
+  for (let n = 2; taken.has(name); n += 1) name = withSuffix(`${ticket}-${String(n)}`);
+  return { name, parent };
+}
+
 /** Stops the terminal first and on its own, so that one that cannot be stopped is reported instead of only logged. */
 async function rollBack(deps: LeadRelaunchDeps, state: LaunchedRoleRollbackState): Promise<string | null> {
   let leftover: string | null = null;
