@@ -194,14 +194,15 @@ export async function passStartupDialogs(params: StartupDialogParams): Promise<T
 
 /**
  * The last look right before a message goes out, whatever the program says of itself: a dialog may have opened since it
- * was past the others. After a confirmation only a dialog of another kind counts, as the old one may still be shown.
+ * was past the others. After a confirmation the old dialog may still be shown, so a trust dialog that is still about the
+ * directory of this launch is let through; anything else stops it, as ever.
  */
 export async function findDialogBeforeSending(params: StartupDialogParams, confirmed: boolean): Promise<StartupStop | null> {
   if (params.herdrClient.readTerminalScreen === undefined) return null;
   const screenLines = await readScreenLines(params);
-  if (screenLines === null) return confirmed ? null : "screen_unreadable";
+  if (screenLines === null) return "screen_unreadable";
   const dialog = readStartupDialog({ adapter: params.program.adapter, status: null, screenLines });
   if (dialog === null) return null;
-  if (confirmed) return dialog.kind === "add_directory" || dialog.kind === "login" ? dialog.kind : null;
+  if (confirmed && dialog.kind === "trust" && dialog.choice !== null && (await judgeTrustDirectory(params.herdrClient, params.place, dialog.choice)) === null) return null;
   return dialog.kind === "trust" || dialog.kind === "trust_contradicted" ? "trust_late" : dialog.kind;
 }

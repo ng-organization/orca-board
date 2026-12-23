@@ -20,7 +20,10 @@ type StartupDialog =
 
 const ADD_DIRECTORY_TITLE = /^adding a new directory:$/iu;
 const LOGIN_TITLE = /^select login method:?$/iu;
-/** The prompt rules name programs by their command, the role tables by adapter. */
+/**
+ * The prompt rules name programs by their command, the role tables by adapter. Only Claude's trust dialog is confirmed
+ * so far: the rules for agy do not match what the real program shows yet (#1629).
+ */
 const RULE_PROGRAMS: Readonly<Partial<Record<AiProgramEntry["adapter"], string>>> = { "builtin:claude_code": "claude", "builtin:agy": "agy" };
 
 function confirmableChoice(match: WatchdogPromptMatch | null): TrustDialogChoice | null {

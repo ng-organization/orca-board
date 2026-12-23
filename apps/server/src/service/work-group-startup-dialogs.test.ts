@@ -30,6 +30,8 @@ interface Setup {
   readonly keysFail?: boolean;
   /** 按了确认框也不走。 */
   readonly stuck?: boolean;
+  /** 按下回车以后发生的事。 */
+  readonly afterEnter?: (screen: Screen) => void;
   /** 核目录每条命令跑完时发生的事。 */
   readonly whileChecking?: (screen: Screen) => void;
   /** 每次读屏时发生的事，`reads` 从 1 数。 */
@@ -92,6 +94,7 @@ async function run(setup: Setup) {
         for (const key of params.keys) {
           if (key === "down") screen.cursor += 1;
           if (key === "enter" && !stuck) open = false;
+          if (key === "enter") setup.afterEnter?.(screen);
         }
         return Promise.resolve({ status: "blocked", turn: 0 });
       },
@@ -217,6 +220,7 @@ for (const [name, status] of saysOtherwise) it(`屏上是信任框、目录也�
 });
 
 const says = (state: "idle" | "done"): HerdrStatus => ({ state });
+// agy 这份是规矩照着写的手画样本，真 agy 的框现在认不出（#1629）。
 const openBoxes: readonly (readonly [string, Setup, readonly string[]])[] = [
   ["Claude 的框", {}, ["down", "enter"]],
   ["agy 的框", { adapter: "builtin:agy", cwd: "/work/repo", rawScreen: AGY_TRUST }, ["enter"]],
@@ -280,4 +284,16 @@ it("框后面还跟着正文：排版认不准，一个键都不按", async () =
   const { outcome, keys, sent } = await run({ below: "\n more output after the dialog" });
   expect(outcome).toMatch(/wording or layout/u);
   expect([keys, sent]).toEqual([[], []]);
+});
+
+const thenReportsIdle = (reads: number): HerdrStatus => (reads < 2 ? { state: "blocked", kind: "permission", msg: "trust this folder" } : says("idle"));
+const opensNext: readonly (readonly [string, (screen: Screen) => void, RegExp])[] = [
+  ["别的目录的信任框", (screen) => { screen.dialog = trustAt("/work/elsewhere"); }, /trust dialog that showed up just before the message/u],
+  ["不认识的框", (screen) => { screen.dialog = other; }, /unrecognized/u],
+  ["读不全的屏", (screen) => { screen.complete = false; }, /screen of the program could not be read/u],
+];
+for (const [name, afterEnter, wording] of opensNext) it(`确认以后又出了${name}、程序报 idle：不发话，不再按键`, async () => {
+  const { outcome, keys, sent } = await run({ stuck: true, cursor: 1, status: thenReportsIdle, afterEnter });
+  expect(outcome).toMatch(wording);
+  expect([keys, sent]).toEqual([["enter"], []]);
 });
