@@ -36,6 +36,8 @@ const API_OTHER_VALUE_SHORT = new Set(["q", "p", "t"]);
 
 interface ApiScanState {
   explicitMethod: string | undefined;
+  /** 方法写在连写短参数里又带 `=`，如 `-iX=GET`：就算是只读方法，内容也照查。 */
+  sawClusteredMethodWithEquals: boolean;
   readonly hostnames: string[];
   hasWritePayload: boolean;
   hasHeader: boolean;
@@ -88,6 +90,7 @@ function stepApiShortCluster(
     if (ch === "h") { state.sawStandaloneHelp = true; continue; }
     if (ch === "X" || ch === "H" || ch === "F" || ch === "f" || API_OTHER_VALUE_SHORT.has(ch)) {
       const tail = extractShortClusterTail(args, index, arg, pos);
+      if (ch === "X" && pos > 1 && arg[pos + 1] === "=") state.sawClusteredMethodWithEquals = true;
       applyApiShortValue(ch, tail.value, state);
       return tail.nextIdx;
     }
@@ -177,7 +180,7 @@ function finalizeApiExtract(state: ApiScanState): RawGhOutboundExtract {
       ? state.explicitMethod
       : state.hasWritePayload ? "POST" : "GET";
   const hasQueryEndpoint = state.endpoints.some((e) => e.includes("?"));
-  const isWrite = !GH_API_READ_METHODS.has(effectiveMethod);
+  const isWrite = !GH_API_READ_METHODS.has(effectiveMethod) || state.sawClusteredMethodWithEquals;
   // 写明 GET 也一样发得出去：-F 的 @文件、@- 拼进网址，--input 当请求体。
   const sendsReadContent = state.readsStdin || state.fileRefs.length > 0;
   if (!isWrite && !state.hasHeader && !hasQueryEndpoint && !sendsReadContent) {
@@ -204,7 +207,7 @@ function finalizeApiExtract(state: ApiScanState): RawGhOutboundExtract {
 
 export function inspectGhApiArgs(args: readonly string[]): RawGhOutboundExtract {
   const state: ApiScanState = {
-    explicitMethod: undefined, hostnames: [], hasWritePayload: false,
+    explicitMethod: undefined, sawClusteredMethodWithEquals: false, hostnames: [], hasWritePayload: false,
     hasHeader: false, readsStdin: false, sawStandaloneHelp: false,
     unrecognizedFlag: undefined, inlineTexts: [], endpoints: [], fileRefs: [],
   };
