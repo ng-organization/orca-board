@@ -16,6 +16,7 @@ import { parseJson } from "@orca-board/contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { SQLITE_MIGRATIONS, runSqliteMigrations } from "../sqlite-migrations.ts";
+import { SQLITE_FOLDER_MIGRATIONS } from "./sqlite-migration-list.ts";
 
 const MAIN_LAST_VERSION = 14;
 const OLD_DB_SQL = readFileSync(join(import.meta.dirname, "sqlite-migration-list.hub-removal.acceptance.old-db-v14.test.sql"), "utf8");
@@ -62,7 +63,7 @@ const V14_NON_HUB_TABLES = [
   "one_time_codes",
   "staged_hook_assets",
 ];
-// v14 旧库升到最新后仍保留并应原样保留数据的表（不含 #342 删掉的中枢表和 #343 删掉的五张隔离/前台表）。
+// v14 旧库升到旧清单最后一版后仍保留并应原样保留数据的表（不含 #342 删掉的中枢表和 #343 删掉的五张隔离/前台表）。
 const V14_KEPT_TABLES = [
   "agent_records",
   "board_events",
@@ -72,8 +73,11 @@ const V14_KEPT_TABLES = [
   "one_time_codes",
   "staged_hook_assets",
 ];
-// 最新迁移跑完后的全部用户表（含 #575 v17 新增的 devices 表与 #988 v18 新增的 push_subscriptions 表、#1196 v19 新增的 watchdog_feedback 表）。
-const LATEST_TABLES = [
+// 旧清单已封住（#1328 起一版一个文件），它最后一版的号不会再变；整份表只比到这一版，以后加迁移不用改这里。
+const SEALED_VERSION = Math.max(...SQLITE_FOLDER_MIGRATIONS.map((migration) => migration.version));
+const SEALED_MIGRATIONS = SQLITE_MIGRATIONS.filter((migration) => migration.version <= SEALED_VERSION);
+// 旧清单跑完后的全部用户表（含 #575 v17 新增的 devices 表与 #988 v18 新增的 push_subscriptions 表、#1196 v19 新增的 watchdog_feedback 表）。
+const SEALED_TABLES = [
   "agent_records",
   "board_events",
   "conversation_sessions",
@@ -195,8 +199,13 @@ describe("criterion 4: new database and old database upgrade", () => {
     const tables = listUserTables(db);
     expect(tables.filter(isHubTable)).toEqual([]);
     expect(tables.filter((table) => TASK_ACCOUNTING_TABLES.includes(table))).toEqual([]);
-    expect(tables).toEqual(LATEST_TABLES);
     db.close();
+
+    const sealedDb = new DatabaseSync(":memory:");
+    runSqliteMigrations({ db: sealedDb, dbFile: ":memory:", backupsDir: "", migrations: SEALED_MIGRATIONS });
+    expect(readUserVersion(sealedDb)).toBe(SEALED_VERSION);
+    expect(listUserTables(sealedDb)).toEqual(SEALED_TABLES);
+    sealedDb.close();
   });
 
   it("criterion 4: upgrading the v14 old database drops the hub_ and per-task accounting tables and keeps every other table's rows as they were", () => {
@@ -210,18 +219,25 @@ describe("criterion 4: new database and old database upgrade", () => {
     expect(Object.values(keptRowsBefore).every((rows) => rows.length > 0)).toBe(true);
 
     const db = new DatabaseSync(dbFile);
-    const result = runSqliteMigrations({ db, dbFile, backupsDir: join(root, "backups") });
+    const result = runSqliteMigrations({ db, dbFile, backupsDir: join(root, "backups"), migrations: SEALED_MIGRATIONS });
     expect(result.fromVersion).toBe(MAIN_LAST_VERSION);
-    expect(result.toVersion).toBe(latestVersion());
-    expect(readUserVersion(db)).toBe(latestVersion());
+    expect(result.toVersion).toBe(SEALED_VERSION);
+    expect(readUserVersion(db)).toBe(SEALED_VERSION);
 
     const tables = listUserTables(db);
     expect(tables.filter(isHubTable), "中枢的表应已删掉").toEqual([]);
     expect(tables.filter((table) => TASK_ACCOUNTING_TABLES.includes(table)), "每件活记账的表应已删掉").toEqual([]);
-    expect(tables).toEqual(LATEST_TABLES);
+    expect(tables).toEqual(SEALED_TABLES);
     expect(countRows(db, "devices")).toBe(0);
     const keptRowsAfter = Object.fromEntries(V14_KEPT_TABLES.map((table) => [table, readRows(db, table)]));
     expect(keptRowsAfter, "别的表的数据应原样").toEqual(keptRowsBefore);
+
+    const latest = runSqliteMigrations({ db, dbFile, backupsDir: join(root, "backups") });
+    expect(latest.toVersion).toBe(latestVersion());
+    expect(readUserVersion(db)).toBe(latestVersion());
+    const latestTables = listUserTables(db);
+    expect(latestTables.filter(isHubTable), "接着升到最新，中枢的表也不该回来").toEqual([]);
+    expect(latestTables.filter((table) => TASK_ACCOUNTING_TABLES.includes(table)), "接着升到最新，每件活记账的表也不该回来").toEqual([]);
     db.close();
   });
 });

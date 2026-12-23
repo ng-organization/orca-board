@@ -16,7 +16,7 @@ import { loadServerConfig } from "../config.ts";
 const SERVER_ENTRY = join(import.meta.dirname, "../../index.ts");
 const OLD_DB_SQL = readFileSync(join(import.meta.dirname, "sqlite-migration-list.hub-removal.acceptance.old-db-v14.test.sql"), "utf8");
 const OWNER_TOKEN = "orca_acceptance_342_owner_token_0123456789abcdef";
-// 升到最新后仍留下的表（不含 #342 删掉的中枢表和 #343 删掉的五张隔离/前台表，含 #575 新增的 devices 表、#988 新增的 push_subscriptions 表与 #1196 新增的 watchdog_feedback 表）。
+// 当时升到最新后留下的表，以后加迁移只要这些还在就行，不用改这里（#1328；不含 #342 删掉的中枢表和 #343 删掉的五张隔离/前台表，含 #575 新增的 devices 表、#988 新增的 push_subscriptions 表与 #1196 新增的 watchdog_feedback 表）。
 const KEPT_TABLES = [
   "agent_records",
   "board_events",
@@ -144,5 +144,5 @@ it("criterion 4: the backend process starts normally on the v14 old database, se
     .map((row) => z.object({ name: z.string() }).parse(row).name);
   db.close();
   expect(tables.filter((table) => table.startsWith("hub_")), "后台起来后中枢的表应已删掉").toEqual([]);
-  expect(tables).toEqual(KEPT_TABLES);
+  expect(tables, "当时留下的表应都还在").toEqual(expect.arrayContaining(KEPT_TABLES));
 });
