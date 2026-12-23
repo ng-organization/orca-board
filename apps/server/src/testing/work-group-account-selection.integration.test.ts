@@ -20,6 +20,9 @@ function workerPool(aliases: readonly string[], extra = ""): string {
   return [`[roles.worker]\naccount_alias = [${names}]\nmax_concurrent_per_project = 3\n${extra}`, ...aliases.map((alias, i) => bindingToml("m1", alias, "agy_swap", String(i + 1)))].join("\n");
 }
 
+// 去掉默认备选：这里看的是号都用不了就拒派，留着会自动换到下一条
+const WORKER_ALONE = '[roles.worker.fallbacks.sonnet_agy]\nremove = true\n[roles.worker.fallbacks.sonnet_claude_code]\nremove = true\n';
+
 const SelectionSchema = z.looseObject({ selectedAlias: z.string(), borrowedExpiring: z.boolean() });
 
 async function spawnWorker(env: MemorySpawn, groupId: string, name: string) {
@@ -62,7 +65,7 @@ it("用满的号和五小时快满的号都跳过，各记一次原因", async (
 });
 
 it("一个能用的号都没有就拒派，把原因记进花名册", async () => {
-  const env = await startMemorySpawn({ toml: workerPool(["agy-full"]), accounts: [account("1", [100, 40], { fiveHour: [10, 2] })] });
+  const env = await startMemorySpawn({ toml: `${workerPool(["agy-full"])}\n${WORKER_ALONE}`, accounts: [account("1", [100, 40], { fiveHour: [10, 2] })] });
   const groupId = await env.startGroup();
   const res = await env.spawn(groupId, { role: "worker", name: "wk" });
   expect.soft(res.status, res.text).toBe(400);

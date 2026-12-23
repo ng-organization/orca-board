@@ -71,20 +71,20 @@ it("缓存里没有的模型会重查一次，刚上新的模型不用等缓存�
   expect(calls).toHaveLength(2);
 });
 
-const FAILURES: readonly { readonly name: string; readonly reply: FakeHcExecOutput | Error; readonly reason: string }[] = [
+const FAILURES: readonly { readonly name: string; readonly reply: FakeHcExecOutput | Error; readonly reason: string; readonly exitCode?: number }[] = [
   { name: "列表里只有前缀相近的", reply: { stdout: "gemini-3-pro-preview\ngemini-3-flash\n" }, reason: "model_not_available" },
-  { name: "命令非零退出，哪怕输出里有这个模型", reply: { code: 1, stdout: LIST, stderr: "error: simulated" }, reason: "model_check_failed" },
-  { name: "命令非零退出、什么都没说", reply: { code: 2 }, reason: "model_check_failed" },
+  { name: "命令非零退出，哪怕输出里有这个模型", reply: { code: 1, stdout: LIST, stderr: "error: simulated" }, reason: "model_check_failed", exitCode: 1 },
+  { name: "命令非零退出、什么都没说", reply: { code: 2 }, reason: "model_check_failed", exitCode: 2 },
   { name: "命令超时", reply: { code: null, timedOut: true, stdout: LIST }, reason: "model_check_timeout" },
   { name: "设备连不上", reply: new Error("machine_unreachable"), reason: "model_check_exec_failed" },
   { name: "列表是空的", reply: { stdout: "\n  \n" }, reason: "model_list_empty" },
-  { name: "程序没装（退出码 127）", reply: { code: 127, stderr: "sh: agy: command not found\n" }, reason: "command_not_installed" },
+  { name: "程序没装（退出码 127）", reply: { code: 127, stderr: "sh: agy: command not found\n" }, reason: "command_not_installed", exitCode: 127 },
   { name: "程序没装（ENOENT）", reply: Object.assign(new Error("spawn agy ENOENT"), { code: "ENOENT" }), reason: "command_not_installed" },
 ];
 
-it.each(FAILURES)("拒绝并点名设备、程序、模型，而且不缓存：$name", async ({ reply, reason }) => {
+it.each(FAILURES)("拒绝并点名设备、程序、模型，而且不缓存：$name", async ({ reply, ...expected }) => {
   const { calls, checker } = setup(() => reply);
-  for (const attempt of [1, 2]) expect.soft(await checker.check(PRO), `第 ${String(attempt)} 次`).toEqual({ ok: false, reason, message: NAMES_ALL_THREE });
+  for (const attempt of [1, 2]) expect.soft(await checker.check(PRO), `第 ${String(attempt)} 次`).toEqual({ ok: false, reason: expected.reason, message: NAMES_ALL_THREE, exitCode: expected.exitCode });
   expect(calls).toHaveLength(2);
 });
 
