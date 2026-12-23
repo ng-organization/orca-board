@@ -18,6 +18,7 @@ import type { AskpassSession } from "./askpass-session.ts";
 
 /** How long the backend may take to answer the first message; approval itself is timed by the backend. */
 const HANDSHAKE_TIMEOUT_MS = 5_000;
+const READ_BUFFER_BYTES = 4_096;
 
 function isPrivateToCurrentUser(info: Stats): boolean {
   return info.uid === process.getuid?.() && (info.mode & 0o077) === 0;
@@ -36,8 +37,11 @@ async function assertPrivateSocket(socketPath: string): Promise<void> {
       throw new AskpassError("socket_insecure", { path: socketPath });
     }
   } catch (err: unknown) {
-    if (isMissingFsErrorCode(extractFsErrorCode(err))) throw new AskpassError("not_running");
-    throw err;
+    if (err instanceof AskpassError) throw err;
+    // Anything but "missing" (such as a parent directory we may not enter) leaves the owner unverified.
+    throw isMissingFsErrorCode(extractFsErrorCode(err))
+      ? new AskpassError("not_running")
+      : new AskpassError("socket_insecure", { path: socketDir });
   }
 }
 
@@ -50,24 +54,88 @@ function encodeMessage(message: AskpassControlMessage): Buffer {
   }
 }
 
-async function* readFrames(socket: Socket, decoder: AskpassFrameDecoder): AsyncGenerator<AskpassFrame, void, undefined> {
-  try {
-    for await (const chunk of socket) {
-      if (!Buffer.isBuffer(chunk)) throw new TypeError("askpass socket must deliver raw bytes");
-      yield* decoder.push(chunk);
-    }
-  } finally {
-    decoder.dispose();
+/** Frames in arrival order; the socket callback fills it, `take` waits for the next one. */
+class FrameInbox {
+  readonly #decoder: AskpassFrameDecoder;
+  readonly #frames: AskpassFrame[] = [];
+  #waiter: ((frame: AskpassFrame | null) => void) | null = null;
+  #ended = false;
+
+  constructor(decoder: AskpassFrameDecoder) {
+    this.#decoder = decoder;
   }
+
+  push(chunk: Buffer): void {
+    if (this.#ended) return;
+    this.#frames.push(...this.#decoder.push(chunk));
+    this.#deliver();
+  }
+
+  /** No more bytes will come: drops a half-received frame, keeps complete ones. */
+  end(): void {
+    this.#ended = true;
+    this.#decoder.dispose();
+    this.#deliver();
+  }
+
+  /** Wipes a password nobody took. */
+  discard(): void {
+    for (const frame of this.#frames.splice(0)) {
+      if (frame.kind === "password") frame.password.fill(0);
+    }
+    this.end();
+  }
+
+  /** Null once the connection has ended and every frame was taken. */
+  take(): Promise<AskpassFrame | null> {
+    return new Promise((resolve) => {
+      this.#waiter = resolve;
+      this.#deliver();
+    });
+  }
+
+  #deliver(): void {
+    if (this.#waiter === null || (this.#frames.length === 0 && !this.#ended)) return;
+    const waiter = this.#waiter;
+    this.#waiter = null;
+    waiter(this.#frames.shift() ?? null);
+  }
+}
+
+/**
+ * Reads into a buffer of our own that is wiped after every read. The default socket
+ * reader leaves a full copy of the password in memory it allocated and freed itself.
+ */
+function openSocket(socketPath: string, inbox: FrameInbox): Socket {
+  const socket = createConnection({
+    path: socketPath,
+    onread: {
+      buffer: Buffer.from(new ArrayBuffer(READ_BUFFER_BYTES)),
+      callback: (bytes, buffer) => {
+        const chunk = Buffer.from(buffer.buffer, buffer.byteOffset, bytes);
+        try {
+          inbox.push(chunk);
+        } catch (err: unknown) {
+          // Thrown into the event loop it would end the process before the session directory is removed.
+          socket.destroy(err instanceof Error ? err : new Error(String(err)));
+        } finally {
+          chunk.fill(0);
+        }
+        return true;
+      },
+    },
+  });
+  socket.once("close", () => { inbox.end(); });
+  return socket;
 }
 
 class BackendConnection {
   readonly #socket: Socket;
-  readonly #frames: AsyncGenerator<AskpassFrame, void, undefined>;
+  readonly #inbox: FrameInbox;
 
-  private constructor(socket: Socket, decoder: AskpassFrameDecoder) {
+  private constructor(socket: Socket, inbox: FrameInbox) {
     this.#socket = socket;
-    this.#frames = readFrames(socket, decoder);
+    this.#inbox = inbox;
   }
 
   /** Connects, sends the first message and returns the reply along with the open connection. */
@@ -76,10 +144,10 @@ class BackendConnection {
   ): Promise<{ readonly connection: BackendConnection; readonly reply: AskpassFrame }> {
     assertOwnerCopyAllowed({ files: [socketPath] });
     const frame = encodeMessage(message);
-    const decoder = await createAskpassFrameDecoder();
+    const inbox = new FrameInbox(await createAskpassFrameDecoder());
     await assertPrivateSocket(socketPath);
     aborted?.throwIfAborted();
-    const socket = createConnection(socketPath);
+    const socket = openSocket(socketPath, inbox);
     let connected = false;
     // Reads and the connect wait below report the failure; this only keeps a late error from being fatal.
     socket.on("error", () => { socket.destroy(); });
@@ -88,11 +156,12 @@ class BackendConnection {
     try {
       await once(socket, "connect");
       connected = true;
-      const connection = new BackendConnection(socket, decoder);
+      const connection = new BackendConnection(socket, inbox);
       socket.write(frame);
       return { connection, reply: await connection.receive() };
     } catch (err: unknown) {
       socket.destroy();
+      inbox.discard();
       if (connected) throw err;
       throw new AskpassError("not_running");
     } finally {
@@ -102,11 +171,8 @@ class BackendConnection {
 
   /** Next frame; a refusal, a broken stream or a lost connection is thrown as an AskpassError. */
   async receive(): Promise<AskpassFrame> {
-    const next = await this.#frames.next().catch(() => {
-      throw new AskpassError("connection_lost");
-    });
-    if (next.done === true) throw new AskpassError("connection_lost");
-    const frame = next.value;
+    const frame = await this.#inbox.take();
+    if (frame === null) throw new AskpassError("connection_lost");
     if (frame.kind === "invalid") throw new AskpassError("backend_refused", { code: frame.code });
     if (frame.kind === "control" && frame.message.type === "error") {
       const { code } = frame.message;
@@ -118,6 +184,7 @@ class BackendConnection {
 
   close(): void {
     this.#socket.destroy();
+    this.#inbox.discard();
   }
 }
 
