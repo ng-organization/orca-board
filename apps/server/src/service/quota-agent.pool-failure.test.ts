@@ -8,7 +8,7 @@ import {
 } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import { createNoopLogger } from "../adapters/logger.ts";
-import { buildReport } from "../session-quota-979-test-fixture.ts";
+import { buildReport } from "../session-self-reported-quota-test-fixture.ts";
 import { resolveAgentQuota } from "./quota-agent.ts";
 
 const NOW = "2026-12-22T12:00:00.000Z";
