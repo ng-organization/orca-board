@@ -95,6 +95,35 @@ export function readGitIdentity(header: string, role: "author" | "committer" | "
     : { name: value.slice(0, open).trim(), email: value.slice(open + 1, close) };
 }
 
+/** What a commit or tag says, as the lists for the check hold it. */
+export interface ObjectTexts {
+  /** The object's own reading of its message. */
+  readonly message: string;
+  /** What git printed for it, unchanged, and the object's other readings; each checked on its own. */
+  readonly otherMessages?: readonly string[];
+  /** Author and committer, or tagger, each as `Name <email>`. */
+  readonly people?: readonly string[];
+}
+
+export function readObjectTexts(
+  views: readonly GitObjectView[],
+  printed: string,
+  roles: readonly ("author" | "committer" | "tagger")[],
+): Required<ObjectTexts> {
+  const people = views.flatMap(({ header }) =>
+    roles
+      .map((role) => readGitIdentity(header, role))
+      .filter(({ name, email }) => name.length > 0 || email.length > 0)
+      .map(({ name, email }) => `${name} <${email}>`),
+  );
+  const [own, ...others] = views;
+  return {
+    message: own?.body ?? printed,
+    otherMessages: [printed, ...others.map((view) => view.body)],
+    people,
+  };
+}
+
 /**
  * Splits `git cat-file --batch` output. The type and the length of every object are checked:
  * output that is cut short or out of step must never pass for fewer objects to look at.
@@ -118,42 +147,6 @@ export function splitBatchObjects(
     offset = end + 1;
   }
   return { ok: true, objects };
-}
-
-export interface ListedCommit {
-  readonly sha: string;
-  /** What git showed for it; null when the listing was converted beyond reading. */
-  readonly shown: string | null;
-}
-
-const LISTED_COMMIT_RE = /^commit ([0-9a-f]{40}(?:[0-9a-f]{24})?)$/u;
-
-/**
- * Reads what `git rev-list` printed with a probe format, or null when it cannot be trusted.
- * Git indents every line of a commit and closes it with a bare `=`. A commit can only fake
- * these lines when the output encoding turns other characters into ASCII, and then git's own
- * closing line, printed after everything the commit says, does not come out as `=` either.
- */
-export function parseProbedCommits(output: Buffer): readonly ListedCommit[] | null {
-  const lines = output.toString("latin1").split("\n");
-  if (lines.pop() !== "") return null;
-  const commits: ListedCommit[] = [];
-  let open: { readonly sha: string; readonly shown: string[] } | null = null;
-  for (const line of lines) {
-    if (open === null) {
-      const sha = LISTED_COMMIT_RE.exec(line)?.[1];
-      if (sha === undefined) return null;
-      open = { sha, shown: [] };
-    } else if (line === "=") {
-      commits.push({ sha: open.sha, shown: Buffer.from(open.shown.join("\n"), "latin1").toString("utf8") });
-      open = null;
-    } else if (line === "" || line.startsWith(" ")) {
-      open.shown.push(line.slice(1));
-    } else {
-      return null;
-    }
-  }
-  return open === null ? commits : null;
 }
 
 /**
@@ -190,29 +183,9 @@ export async function readGitObjectViews(
   return { ok: true, objects };
 }
 
-/** Reads one annotated tag; `text` holds every reading of it, `targetSha` what it points at. */
-export async function readAnnotatedTag(
-  ctx: GitRangeCtx,
-  sha: string,
-): Promise<
-  | {
-      readonly ok: true;
-      readonly views: GitObjectViews;
-      readonly text: string;
-      readonly targetSha: string | null;
-    }
-  | { readonly ok: false; readonly message: string }
-> {
-  const res = await readGitObjectViews(ctx, "tag", [sha]);
-  if (!res.ok) return res;
-  const views = res.objects[0];
-  if (views === undefined) return { ok: false, message: `git cat-file --batch did not return tag ${sha.slice(0, 8)}` };
-  return {
-    ok: true,
-    views,
-    text: views.map((view) => view.text).join("\n"),
-    targetSha: TAG_OBJECT_LINE_RE.exec(views[0].header)?.[1] ?? null,
-  };
+export function parseTagTargetSha(tagContent: string): string | null {
+  const match = TAG_OBJECT_LINE_RE.exec(tagContent);
+  return match?.[1] ?? null;
 }
 
 function appendRefNameVirtualFile(
@@ -241,6 +214,14 @@ function appendRefNameVirtualFile(
   }
 }
 
+function buildTagVirtualFile(prefix: string, text: string): ScanVirtualFile {
+  return {
+    locationPrefix: prefix,
+    safeLocationPrefix: prefix,
+    lines: text.split("\n").map((line, idx) => ({ location: `${prefix} line ${String(idx + 1)}`, text: line })),
+  };
+}
+
 async function peelSingleTagChain(params: {
   readonly ctx: GitRangeCtx;
   readonly input: GitTagInput;
@@ -261,26 +242,28 @@ async function peelSingleTagChain(params: {
   }
 
   while (typeRes.stdout.trim() === "tag") {
-    const tag = await readAnnotatedTag(ctx, currentSha);
-    if (!tag.ok) return { ok: false, code: "git_error", message: tag.message };
+    const tagRes = await captureReadOnlyGitText(ctx.gitBin, ["cat-file", "tag", currentSha], ctx.cwd, ctx.env);
+    if (tagRes.exitCode !== 0) {
+      return {
+        ok: false,
+        code: "git_error",
+        message: formatGitFailure("git cat-file tag", tagRes.exitCode, tagRes.stderr),
+      };
+    }
     if (!seenTagShas.has(currentSha)) {
       seenTagShas.add(currentSha);
-      tags.push({ refName: input.refName, sha: currentSha, content: tag.text });
+      tags.push({ refName: input.refName, sha: currentSha, content: tagRes.stdout });
       const shortSha = currentSha.slice(0, 8);
       const prefix = `tag (${shortSha}, ${refToken})`;
-      for (const view of tag.views) {
-        virtualFiles.push({
-          locationPrefix: prefix,
-          safeLocationPrefix: prefix,
-          lines: view.text.split("\n").map((text, idx) => ({
-            location: `${prefix} line ${String(idx + 1)}`,
-            text,
-          })),
-        });
-      }
+      virtualFiles.push(buildTagVirtualFile(prefix, tagRes.stdout));
+      // Appended: what the object says by its own encoding, each reading as a file of its own.
+      const read = await readGitObjectViews(ctx, "tag", [currentSha]);
+      if (!read.ok) return { ok: false, code: "git_error", message: read.message };
+      virtualFiles.push(...read.objects.flat().map((view) => buildTagVirtualFile(prefix, view.text)));
     }
-    if (tag.targetSha === null || tag.targetSha === currentSha) break;
-    currentSha = tag.targetSha;
+    const nextSha = parseTagTargetSha(tagRes.stdout);
+    if (nextSha === null || nextSha === currentSha) break;
+    currentSha = nextSha;
     typeRes = await captureReadOnlyGitText(ctx.gitBin, ["cat-file", "-t", currentSha], ctx.cwd, ctx.env);
     if (typeRes.exitCode !== 0) {
       return {

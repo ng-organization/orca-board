@@ -1,5 +1,4 @@
 import {
-  captureReadOnlyGitBuffer,
   captureReadOnlyGitText,
   formatGitFailure,
   verifyGitBinary,
@@ -20,12 +19,9 @@ import {
 } from "./git-range-entries.ts";
 import {
   extractRequestedTagsAndRefs,
-  parseProbedCommits,
   readGitIdentity,
   readGitObjectViews,
   type GitObjectView,
-  type GitObjectViews,
-  type ListedCommit,
 } from "./git-range-tags.ts";
 import type { ScanVirtualFile } from "../shared/types.ts";
 
@@ -39,35 +35,40 @@ export {
   type GitTagInput,
 };
 
-type CommitMetadata = Omit<ExtractedGitCommit, "sha" | "shortSha" | "changedFiles">;
-
-function readCommitMetadata(view: GitObjectView): CommitMetadata {
-  const author = readGitIdentity(view.header, "author");
-  const committer = readGitIdentity(view.header, "committer");
+async function readCommitMetadata(
+  ctx: GitRangeCtx,
+  sha: string,
+): Promise<
+  | {
+      readonly ok: true;
+      readonly parents: readonly string[];
+      readonly authorName: string;
+      readonly authorEmail: string;
+      readonly committerName: string;
+      readonly committerEmail: string;
+      readonly message: string;
+    }
+  | { readonly ok: false; readonly message: string }
+> {
+  const res = await captureReadOnlyGitText(
+    ctx.gitBin,
+    ["log", "-n", "1", "--format=%P%x00%an%x00%ae%x00%cn%x00%ce%x00%B", sha],
+    ctx.cwd,
+    ctx.env,
+  );
+  if (res.exitCode !== 0) {
+    return { ok: false, message: formatGitFailure("git log -n 1", res.exitCode, res.stderr) };
+  }
+  const fields = res.stdout.split("\0");
+  const parentsRaw = (fields[0] ?? "").trim();
   return {
-    parents: view.header
-      .split("\n")
-      .filter((line) => line.startsWith("parent "))
-      .map((line) => line.slice("parent ".length)),
-    authorName: author.name,
-    authorEmail: author.email,
-    committerName: committer.name,
-    committerEmail: committer.email,
-    message: view.body,
-  };
-}
-
-/** Fields that an encoding full of NUL bytes tears apart all end up in the message. */
-function readLoggedMetadata(logged: string): CommitMetadata {
-  const [parents = "", authorName = "", authorEmail = "", committerName = "", committerEmail = "", ...message] =
-    logged.split("\0");
-  return {
-    parents: parents.split(" "),
-    authorName,
-    authorEmail,
-    committerName,
-    committerEmail,
-    message: message.join("\0"),
+    ok: true,
+    parents: parentsRaw.length > 0 ? parentsRaw.split(/\s+/) : [],
+    authorName: fields[1] ?? "",
+    authorEmail: fields[2] ?? "",
+    committerName: fields[3] ?? "",
+    committerEmail: fields[4] ?? "",
+    message: fields.slice(5).join("\0"),
   };
 }
 
@@ -123,101 +124,48 @@ async function extractCommitChangedFiles(params: {
   return { ok: true, changedFiles };
 }
 
-/**
- * For each kind of content: what to ask `git rev-list` to print along the way, only to see
- * whether the repository's i18n settings change anything, and the `git log` format whose
- * whole output is checked when they do.
- */
-const LOGGED_FORMATS = {
-  message: { probe: "%w(0,1,1)%B%w(0,0,0)%n=", full: "%B" },
-  "people-and-message": {
-    probe: "%w(0,1,1)%an <%ae>%n%cn <%ce>%n%B%w(0,0,0)%n=",
-    full: "%P%x00%an%x00%ae%x00%cn%x00%ce%x00%B",
-  },
-} as const;
-type LoggedContent = keyof typeof LOGGED_FORMATS;
-
-/** Lists a revision range and probes, in the same `git rev-list`, how git shows every commit. */
-export async function listCommits(
+async function listCommitShas(
   ctx: GitRangeCtx,
   revArgs: readonly string[],
-  content: LoggedContent,
+  maxCommits: number | undefined,
 ): Promise<
-  | { readonly ok: true; readonly commits: readonly ListedCommit[] }
-  | { readonly ok: false; readonly message: string }
+  | { readonly ok: true; readonly shas: readonly string[] }
+  | GitRangeExtractFailure
 > {
-  if (revArgs.length === 0) return { ok: true, commits: [] };
-  const list = (flags: readonly string[]): ReturnType<typeof captureReadOnlyGitBuffer> =>
-    captureReadOnlyGitBuffer(ctx.gitBin, ["rev-list", "--reverse", ...flags, ...revArgs], ctx.cwd, ctx.env);
-  const probed = await list([`--format=${LOGGED_FORMATS[content].probe}`]);
-  const commits = probed.exitCode === 0 ? parseProbedCommits(probed.stdout) : null;
-  if (commits !== null) return { ok: true, commits };
-
-  const plain = probed.exitCode === 0 ? await list([]) : probed;
-  if (plain.exitCode !== 0) {
-    return { ok: false, message: formatGitFailure("git rev-list", plain.exitCode, plain.stderr) };
+  if (revArgs.length === 0) {
+    return { ok: true, shas: [] };
   }
-  const shas = plain.stdout.toString("latin1").split("\n").filter((line) => line.length > 0);
-  return { ok: true, commits: shas.map((sha) => ({ sha, shown: null })) };
-}
-
-/**
- * Being part of a longer body is not enough: `git log` stops at a NUL byte, and what follows
- * can change how the part before it is judged (it may close a code block, for one).
- */
-function isShownAsRead(shown: string, view: GitObjectView, content: LoggedContent): boolean {
-  if (content === "message") return shown.trim() === view.body.trim();
-  const [author, committer, ...body] = shown.split("\n");
-  const [a, c] = [readGitIdentity(view.header, "author"), readGitIdentity(view.header, "committer")];
-  return (
-    author === `${a.name} <${a.email}>` &&
-    committer === `${c.name} <${c.email}>` &&
-    body.join("\n").trim() === view.body.trim()
+  const revList = await captureReadOnlyGitText(
+    ctx.gitBin,
+    ["rev-list", "--reverse", ...revArgs],
+    ctx.cwd,
+    ctx.env,
   );
-}
-
-export interface ReadCommit {
-  readonly sha: string;
-  readonly views: GitObjectViews;
-  /** All that `git log` prints for it, when that is not what `views` say; never split or cut. */
-  readonly logged: string | null;
-}
-
-/**
- * Reads every reading of the listed commits. A commit that git shows differently is asked for
- * once more on its own: garbled text can come out readable when converted again, and only the
- * output for a single commit has no boundaries that its content could fake.
- */
-export async function readCommits(
-  ctx: GitRangeCtx,
-  listed: readonly ListedCommit[],
-  content: LoggedContent,
-): Promise<
-  | { readonly ok: true; readonly commits: readonly ReadCommit[] }
-  | { readonly ok: false; readonly message: string }
-> {
-  const res = await readGitObjectViews(ctx, "commit", listed.map(({ sha }) => sha));
-  if (!res.ok) return res;
-  const commits: ReadCommit[] = [];
-  for (const [idx, views] of res.objects.entries()) {
-    const { sha, shown } = listed[idx] ?? { sha: "", shown: null };
-    if (shown !== null && views.some((view) => isShownAsRead(shown, view, content))) {
-      commits.push({ sha, views, logged: null });
-      continue;
-    }
-    const args = ["log", "-n", "1", `--format=${LOGGED_FORMATS[content].full}`, sha];
-    const log = await captureReadOnlyGitText(ctx.gitBin, args, ctx.cwd, ctx.env);
-    if (log.exitCode !== 0) {
-      return { ok: false, message: formatGitFailure("git log -n 1", log.exitCode, log.stderr) };
-    }
-    commits.push({ sha, views, logged: log.stdout });
+  if (revList.exitCode !== 0) {
+    return {
+      ok: false,
+      code: "git_error",
+      message: formatGitFailure("git rev-list", revList.exitCode, revList.stderr),
+    };
   }
-  return { ok: true, commits };
+  const shas = revList.stdout
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (maxCommits !== undefined && shas.length > maxCommits) {
+    return {
+      ok: false,
+      code: "limit_exceeded",
+      limitKind: "max_commits",
+      message: `commit count exceeds maxCommits (${String(shas.length)} > ${String(maxCommits)})`,
+    };
+  }
+  return { ok: true, shas };
 }
 
 async function extractSingleCommit(params: {
   readonly ctx: GitRangeCtx;
-  readonly source: ReadCommit;
+  readonly sha: string;
   readonly commitIndex: number;
   readonly limits: GitRangeLimits;
   readonly totalBytesRef: { value: number };
@@ -227,11 +175,13 @@ async function extractSingleCommit(params: {
   | { readonly ok: true; readonly commit: ExtractedGitCommit }
   | GitRangeExtractFailure
 > {
-  const { sha, views, logged } = params.source;
-  const shortSha = sha.slice(0, 8);
+  const shortSha = params.sha.slice(0, 8);
+  const meta = await readCommitMetadata(params.ctx, params.sha);
+  if (!meta.ok) return { ok: false, code: "git_error", message: meta.message };
+
   const filesRes = await extractCommitChangedFiles({
     ctx: params.ctx,
-    sha,
+    sha: params.sha,
     commitIndex: params.commitIndex,
     shortSha,
     limits: params.limits,
@@ -241,18 +191,59 @@ async function extractSingleCommit(params: {
   });
   if (!filesRes.ok) return filesRes;
 
-  const toCommit = (metadata: CommitMetadata): ExtractedGitCommit => ({
-    sha,
+  const commit: ExtractedGitCommit = {
+    sha: params.sha,
     shortSha,
-    ...metadata,
+    parents: meta.parents,
+    authorName: meta.authorName,
+    authorEmail: meta.authorEmail,
+    committerName: meta.committerName,
+    committerEmail: meta.committerEmail,
+    message: meta.message,
     changedFiles: filesRes.changedFiles,
-  });
-  const readings = [...views.map(readCommitMetadata), ...(logged !== null ? [readLoggedMetadata(logged)] : [])];
-  for (const metadata of readings) {
-    const metaVf = buildCommitMetaVirtualFile(toCommit(metadata), params.commitIndex);
-    if (metaVf !== null) params.virtualFiles.push(metaVf);
+  };
+  const metaVf = buildCommitMetaVirtualFile(commit, params.commitIndex);
+  if (metaVf !== null) params.virtualFiles.push(metaVf);
+  return { ok: true, commit };
+}
+
+function readObjectMetadata({ header, body }: GitObjectView): Omit<ExtractedGitCommit, "sha" | "shortSha" | "changedFiles"> {
+  const author = readGitIdentity(header, "author");
+  const committer = readGitIdentity(header, "committer");
+  return {
+    parents: header
+      .split("\n")
+      .filter((line) => line.startsWith("parent "))
+      .map((line) => line.slice("parent ".length)),
+    authorName: author.name,
+    authorEmail: author.email,
+    committerName: committer.name,
+    committerEmail: committer.email,
+    message: body,
+  };
+}
+
+/**
+ * Adds, after everything `git log` said, what each commit object says by its own encoding.
+ * Each reading is a file of its own, so it cannot change how the others are judged. The
+ * commits returned are described by their own reading, which no i18n setting can re-encode.
+ */
+async function appendObjectReadings(
+  ctx: GitRangeCtx,
+  commits: ExtractedGitCommit[],
+  virtualFiles: ScanVirtualFile[],
+): Promise<GitRangeExtractFailure | null> {
+  const read = await readGitObjectViews(ctx, "commit", commits.map(({ sha }) => sha));
+  if (!read.ok) return { ok: false, code: "git_error", message: read.message };
+  for (const [idx, commit] of commits.entries()) {
+    const readings = (read.objects[idx] ?? []).map((view) => ({ ...commit, ...readObjectMetadata(view) }));
+    for (const reading of readings) {
+      const metaVf = buildCommitMetaVirtualFile(reading, idx + 1);
+      if (metaVf !== null) virtualFiles.push(metaVf);
+    }
+    commits[idx] = readings[0] ?? commit;
   }
-  return { ok: true, commit: toCommit(readCommitMetadata(views[0])) };
+  return null;
 }
 
 /**
@@ -274,28 +265,18 @@ export async function extractGitRangeContent(params: {
   if (gitErr !== null) return { ok: false, code: "invalid_git", message: gitErr };
 
   const limits = params.limits ?? {};
-  const listRes = await listCommits(params, params.revArgs, "people-and-message");
-  if (!listRes.ok) return { ok: false, code: "git_error", message: listRes.message };
-  if (limits.maxCommits !== undefined && listRes.commits.length > limits.maxCommits) {
-    return {
-      ok: false,
-      code: "limit_exceeded",
-      limitKind: "max_commits",
-      message: `commit count exceeds maxCommits (${String(listRes.commits.length)} > ${String(limits.maxCommits)})`,
-    };
-  }
-  const readRes = await readCommits(params, listRes.commits, "people-and-message");
-  if (!readRes.ok) return { ok: false, code: "git_error", message: readRes.message };
+  const listRes = await listCommitShas(params, params.revArgs, limits.maxCommits);
+  if (!listRes.ok) return listRes;
 
   const commits: ExtractedGitCommit[] = [];
   const virtualFiles: ScanVirtualFile[] = [];
   const totalBytesRef = { value: 0 };
   const blobCache = new Map<string, Buffer>();
 
-  for (const [idx, source] of readRes.commits.entries()) {
+  for (const [idx, sha] of listRes.shas.entries()) {
     const commitRes = await extractSingleCommit({
       ctx: params,
-      source,
+      sha,
       commitIndex: idx + 1,
       limits,
       totalBytesRef,
@@ -305,6 +286,9 @@ export async function extractGitRangeContent(params: {
     if (!commitRes.ok) return commitRes;
     commits.push(commitRes.commit);
   }
+
+  const appended = await appendObjectReadings(params, commits, virtualFiles);
+  if (appended !== null) return appended;
 
   const tagsRes = await extractRequestedTagsAndRefs(
     params,

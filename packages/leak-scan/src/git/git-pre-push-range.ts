@@ -1,6 +1,6 @@
 import { captureReadOnlyGitText, verifyGitBinary } from "./git-command.ts";
 import { runGitTextOrError, type GitExecContext } from "./git-extract.ts";
-import { readAnnotatedTag, type GitObjectViews } from "./git-range-tags.ts";
+import { parseTagTargetSha, readGitObjectViews, type GitObjectView } from "./git-range-tags.ts";
 import { askRemoteHistory, findPublishedBoundary, type RemoteHistory, type UnaskableCause } from "../remote-history/git-remote-history.ts";
 import { isZeroSha, type PrePushUpdate } from "../shared/types.ts";
 
@@ -65,15 +65,16 @@ export async function preparePrePushContext(params: {
 }
 
 /**
- * Peels nested annotated git tags starting at `initialSha`, invoking `onTag`
- * once per unique tag object and returning the final peeled object SHA and type.
- * `rawTag` is everything to scan (all readings of the tag); `views` keeps them apart.
+ * Peels nested annotated git tags starting at `initialSha`, invoking `onTag` for
+ * per unique tag object and returning the final peeled object SHA and type. `onTag` is
+ * first given what `git cat-file tag` prints, then, one call each and with `view`, every
+ * reading of the object by its own encoding.
  */
 export async function peelAnnotatedTagChain(params: {
   readonly ctx: GitExecContext;
   readonly initialSha: string;
   readonly seenTagShas: Set<string>;
-  readonly onTag: (tagSha: string, rawTag: string, views: GitObjectViews) => void;
+  readonly onTag: (tagSha: string, rawTag: string, view?: GitObjectView) => void;
 }): Promise<
   | { readonly ok: true; readonly targetSha: string; readonly finalType: string }
   | { readonly ok: false; readonly message: string }
@@ -84,14 +85,18 @@ export async function peelAnnotatedTagChain(params: {
   if (!typeRes.ok) return typeRes;
 
   while (typeRes.stdout.trim() === "tag") {
-    const tag = await readAnnotatedTag(ctx, targetSha);
-    if (!tag.ok) return tag;
+    const tagRes = await runGitTextOrError(ctx, ["cat-file", "tag", targetSha], "git cat-file tag");
+    if (!tagRes.ok) return tagRes;
     if (!seenTagShas.has(targetSha)) {
       seenTagShas.add(targetSha);
-      onTag(targetSha, tag.text, tag.views);
+      onTag(targetSha, tagRes.stdout);
+      const read = await readGitObjectViews(ctx, "tag", [targetSha]);
+      if (!read.ok) return read;
+      for (const view of read.objects.flat()) onTag(targetSha, view.text, view);
     }
-    if (tag.targetSha === null || tag.targetSha === targetSha) break;
-    targetSha = tag.targetSha;
+    const nextSha = parseTagTargetSha(tagRes.stdout);
+    if (nextSha === null || nextSha === targetSha) break;
+    targetSha = nextSha;
     typeRes = await runGitTextOrError(ctx, ["cat-file", "-t", targetSha], "git cat-file -t");
     if (!typeRes.ok) return typeRes;
   }
