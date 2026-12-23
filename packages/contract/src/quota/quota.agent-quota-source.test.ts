@@ -71,7 +71,7 @@ describe("#974 验收 3① GetAgentQuotaOutputSchema 接受带或不带 source/s
   it.each([
     { label: "账号池来源", response: { ...POOL_RESPONSE, source: "account_pool", staleAt: null } },
     { label: "对话自报来源带过期时刻", response: SELF_REPORTED_RESPONSE },
-    { label: "来源与过期时刻都为 null", response: { ...POOL_RESPONSE, status: "unidentified", accountId: null, slotNumber: null, shortName: null, fiveHour: null, sevenDay: null, source: null, staleAt: null } },
+    { label: "来源与过期时刻都为 null", response: { ...POOL_RESPONSE, status: "unavailable", unavailableReason: "account_not_identified", accountId: null, slotNumber: null, shortName: null, fiveHour: null, sevenDay: null, source: null, staleAt: null } },
     { label: "只带 source", response: { ...POOL_RESPONSE, source: "account_pool" } },
     { label: "只带 staleAt", response: { ...POOL_RESPONSE, staleAt: null } },
   ])("#974 验收 3① 接受：$label", ({ response }) => {
