@@ -129,11 +129,25 @@ export class ArtifactStore {
     return this.clear(id, "deleted") ? "removed" : "already_cleared";
   }
 
-  /** For the timer: looks at records only, so an upload between its rename and its record is safe. */
+  /**
+   * For the timer: looks at records only, so an upload between its rename and its record is safe.
+   * Logs and never throws, because an error inside a timer would take the server down.
+   */
   clearExpired(): void {
-    const cutoff = this.options.now().getTime() - this.options.limits.retentionDays * DAY_MS;
-    for (const record of this.options.repo.listPlacedBefore(new Date(cutoff).toISOString())) {
-      this.clear(record.id, "expired");
+    let expired: readonly ArtifactRecord[];
+    try {
+      const cutoff = this.options.now().getTime() - this.options.limits.retentionDays * DAY_MS;
+      expired = this.options.repo.listPlacedBefore(new Date(cutoff).toISOString());
+    } catch (err: unknown) {
+      this.options.logger.error("artifact_expiry_failed", { code: fileErrorCode(err) });
+      return;
+    }
+    for (const { id } of expired) {
+      try {
+        this.clear(id, "expired");
+      } catch (err: unknown) {
+        this.options.logger.error("artifact_expiry_failed", { artifactId: id, code: fileErrorCode(err) });
+      }
     }
   }
 

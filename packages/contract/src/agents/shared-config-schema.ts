@@ -85,7 +85,8 @@ const ArtifactsFieldsSchema = z.strictObject({
   max_images: PositiveIntegerSchema,
   max_request_bytes: PositiveIntegerSchema,
   max_total_bytes: PositiveIntegerSchema,
-  retention_days: PositiveIntegerSchema,
+  // A hundred years: far past it, "now minus retention" is no longer a date.
+  retention_days: PositiveIntegerSchema.max(36_500),
 });
 
 export const PartialArtifactsSectionSchema = ArtifactsFieldsSchema.partial();

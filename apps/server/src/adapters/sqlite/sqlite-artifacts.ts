@@ -169,3 +169,17 @@ export class SqliteArtifactRepo {
     return SumRowSchema.parse(row).total;
   }
 }
+
+/** Kept here and not on the storage itself, so that holding a `StoragePort` does not hand out artifact records. */
+const repos = new WeakMap<object, SqliteArtifactRepo>();
+
+/** Called once by the storage as it opens, so artifacts share its connection. */
+export function attachArtifacts(storage: object, db: DatabaseSync): void {
+  repos.set(storage, new SqliteArtifactRepo(db));
+}
+
+export function artifactRepoOf(storage: object): SqliteArtifactRepo {
+  const repo = repos.get(storage);
+  if (repo === undefined) throw new Error("this storage was not opened with artifact records");
+  return repo;
+}
