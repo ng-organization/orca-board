@@ -76,12 +76,14 @@ const FORCE_DISABLE_TYPE_SERVICE_CONFIG: Linter.Config = {
 function createRepoEslint(options: {
   readonly cwd: string;
   readonly overrideConfig: Linter.Config[];
+  readonly ruleFilter?: ESLint.Options["ruleFilter"];
 }): ESLint {
   return new ESLint({
     cwd: options.cwd,
     overrideConfigFile: true,
     baseConfig: [...getRepoEslintBaseConfig()],
     overrideConfig: options.overrideConfig,
+    ...(options.ruleFilter === undefined ? {} : { ruleFilter: options.ruleFilter }),
   });
 }
 
@@ -90,14 +92,18 @@ function createRepoEslint(options: {
  * 默认同时关闭依赖类型信息的 `orca/no-hardcoded-jsx-text`，用于测纯 AST 规则、测试规则、体积/复杂度规则和 React hooks 规则，
  * 避免冷启动整仓 TypeScript Program；如需保留 `orca/no-hardcoded-jsx-text`（例如验证缺失类型服务时的拦截报错）或追加语法级覆盖配置，
  * 可传 `disableHardcodedJsxText: false` 或 `extraOverrideConfig`（末尾仍强制锁死 `projectService: false` 与 `project: false`）。
+ * 只想跑其中几条规则时传 `onlyRuleIds`：配置照旧，其余规则不执行。
  */
 export function createSyntaxOnlyRepoEslint(options?: {
   readonly disableHardcodedJsxText?: boolean;
   readonly extraOverrideConfig?: readonly Linter.Config[];
+  readonly onlyRuleIds?: ReadonlySet<string>;
 }): ESLint {
   const disableHardcodedJsxText = options?.disableHardcodedJsxText ?? true;
+  const onlyRuleIds = options?.onlyRuleIds === undefined ? undefined : new Set(options.onlyRuleIds);
   return createRepoEslint({
     cwd: REPO_ROOT,
+    ...(onlyRuleIds === undefined ? {} : { ruleFilter: ({ ruleId }) => onlyRuleIds.has(ruleId) }),
     overrideConfig: [
       tseslint.configs.disableTypeChecked,
       ...(disableHardcodedJsxText ? [SYNTAX_ONLY_DISABLE_HARDCODED_JSX_CONFIG] : []),
