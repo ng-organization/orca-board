@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
 import {
-  askpassSocketPath, cleanupAskpass, deniedEvents, errorEvents, isWiped, makeStateDir, notPending, outcomeEvent, startAskpass,
+  askpassSocketPath, cleanupAskpass, connectWire, deniedEvents, errorEvents, isWiped, makeStateDir, notPending, outcomeEvent, startAskpass,
 } from "./askpass-test-fixture.ts";
 
 const passwordBytes = (): Buffer => Buffer.from("假密码-Pa ss$1", "utf8");
@@ -79,7 +79,7 @@ it("标准 11：只关服务，挂着的请求也全作废，取密码端被断�
 it("标准 11：有批准过的、有还挂着的请求时关掉，进程自己退出，不被 60 秒的定时器拖住", async () => {
   const moduleUrl = (path: string): string => JSON.stringify(new URL(path, import.meta.url).href);
   const script = `
-    import { connectWire, controlFrame } from ${moduleUrl("./askpass-test-fixture.ts")};
+    import { ${connectWire.name}, controlFrame } from ${moduleUrl("./askpass-test-fixture.ts")};
     import { createNoopLogger } from ${moduleUrl("../adapters/logger.ts")};
     import { createAskpassService } from ${moduleUrl("../service/askpass-service.ts")};
     import { startAskpassSocketServer } from ${moduleUrl("../adapters/askpass-socket-server.ts")};
@@ -88,7 +88,7 @@ it("标准 11：有批准过的、有还挂着的请求时关掉，进程自己�
     const service = createAskpassService({ ttlMs: 60_000, logger });
     const server = await startAskpassSocketServer({ socketPath, service, logger });
     const ask = async (message) => {
-      const client = await connectWire(socketPath);
+      const client = await ${connectWire.name}(socketPath);
       client.socket.write(controlFrame({ v: 1, ...message }));
       return client.control();
     };
