@@ -1,14 +1,11 @@
 import { ORPCError } from "@orpc/server";
+import { mapFields } from "./log-sanitizer.ts";
 import {
-  ANSI_CSI_PATTERN,
-  FORMAT_CHAR_PATTERN,
   buildLosslessRules,
-  mapFields,
+  scrubLossless,
   type SanitizerContext,
   type ScrubRule,
-} from "./log-sanitizer.ts";
-
-const HIDDEN_PATTERN = new RegExp(`${ANSI_CSI_PATTERN.source}|${FORMAT_CHAR_PATTERN.source}`, "gu");
+} from "./lossless-scrub.ts";
 
 /** 只装编号的字段：设备名碰巧跟编号同字时，换了会让 AI 拿着错的编号去调接口。 */
 const ID_FIELD_NAMES: ReadonlySet<string> = new Set([
@@ -29,87 +26,6 @@ const PRIVATE_KEY_RULE: ScrubRule = {
     /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/gu,
   replace: () => "[redacted-private-key]",
 };
-
-/** 看不见的字（颜色码、连接符）和它在可见文字里的位置。 */
-interface HiddenMark {
-  readonly at: number;
-  readonly text: string;
-}
-
-interface MarkedText {
-  readonly visible: string;
-  readonly marks: readonly HiddenMark[];
-}
-
-function splitHiddenMarks(raw: string): MarkedText {
-  const marks: HiddenMark[] = [];
-  let visible = "";
-  let cursor = 0;
-  for (const match of raw.matchAll(HIDDEN_PATTERN)) {
-    visible += raw.slice(cursor, match.index);
-    marks.push({ at: visible.length, text: match[0] });
-    cursor = match.index + match[0].length;
-  }
-  return { visible: visible + raw.slice(cursor), marks };
-}
-
-function joinHiddenMarks({ visible, marks }: MarkedText): string {
-  let out = "";
-  let cursor = 0;
-  for (const mark of marks) {
-    out += visible.slice(cursor, mark.at) + mark.text;
-    cursor = mark.at;
-  }
-  return out + visible.slice(cursor);
-}
-
-function countSharedPrefix(left: string, right: string): number {
-  const limit = Math.min(left.length, right.length);
-  let count = 0;
-  while (count < limit && left[count] === right[count]) count += 1;
-  return count;
-}
-
-/** 换掉命中的片段，并把看不见的字挪到新位置；落在片段里面的，排到替换文字后面。 */
-function applyRule(input: MarkedText, rule: ScrubRule): MarkedText {
-  const { visible, marks } = input;
-  if (rule.onlyIf?.test(visible) === false) return input;
-  const moved: HiddenMark[] = [];
-  let out = "";
-  let cursor = 0;
-  const moveMarks = (until: number, place: (at: number) => number): void => {
-    for (let mark = marks[moved.length]; mark !== undefined && mark.at <= until; mark = marks[moved.length]) {
-      moved.push({ at: place(mark.at), text: mark.text });
-    }
-  };
-  for (const match of visible.matchAll(rule.pattern)) {
-    const replacement = rule.replace(match);
-    if (replacement === match[0]) continue;
-    // 开头没变的字（如 `Bearer `）不算片段，里面的颜色码留在原处。
-    const keptHead = countSharedPrefix(match[0], replacement);
-    const from = match.index + keptHead;
-    const to = match.index + match[0].length;
-    out += visible.slice(cursor, from);
-    const shift = out.length - from;
-    moveMarks(from, (at) => at + shift);
-    out += replacement.slice(keptHead);
-    const end = out.length;
-    moveMarks(to, () => end);
-    cursor = to;
-  }
-  if (cursor === 0) return input;
-  const shift = out.length - cursor;
-  moveMarks(visible.length, (at) => at + shift);
-  return { visible: out + visible.slice(cursor), marks: moved };
-}
-
-/**
- * 按规则洗一段文字，除了换掉的片段一字不差。颜色码和连接符先拿开再找，洗完放回原处：
- * 留在里面的话，紧跟在颜色码后面的令牌、机器名会认不出来。
- */
-function scrubLossless(raw: string, rules: readonly ScrubRule[]): string {
-  return joinHiddenMarks(rules.reduce(applyRule, splitHiddenMarks(raw)));
-}
 
 interface OutputRules {
   readonly text: readonly ScrubRule[];
