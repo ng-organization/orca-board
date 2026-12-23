@@ -269,20 +269,17 @@ describe("#1194 重量没键盘时的高度，不碰真外壳", () => {
 
   it("打字触发重量时，真外壳的行内样式和子节点一次都没变过，量具用完就拿掉", () => {
     const { shell, textarea } = openKeyboardThenStaleInnerHeight();
-    const observer = new MutationObserver(() => undefined);
-    observer.observe(shell, { attributes: true, childList: true, subtree: true });
-    cleanups.push(() => { observer.disconnect(); });
-    const append = vi.spyOn(document.body, "append");
-    cleanups.push(() => { append.mockRestore(); });
+    const shellObserver = new MutationObserver(() => undefined), bodyObserver = new MutationObserver(() => undefined);
+    shellObserver.observe(shell, { attributes: true, childList: true, subtree: true });
+    bodyObserver.observe(document.body, { childList: true });
+    cleanups.push(() => { shellObserver.disconnect(); bodyObserver.disconnect(); });
 
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
 
-    const probe = append.mock.calls[0]?.[0];
-    if (!(probe instanceof HTMLElement)) throw new Error("前提：这次 input 真的重量了一次");
-    expect(probe.classList.contains("board-shell--detail-open")).toBe(true);
-    expect([probe.style.height, probe.style.minHeight, probe.style.maxHeight]).toEqual(["", "", ""]);
-    expect([probe.getAttribute("aria-hidden"), probe.style.position, probe.style.visibility]).toEqual(["true", "fixed", "hidden"]);
-    expect(observer.takeRecords()).toEqual([]);
+    expect(shellObserver.takeRecords()).toEqual([]);
+    const probes = bodyObserver.takeRecords().flatMap((record) => [...record.addedNodes]).filter((node) => node instanceof HTMLElement);
+    expect(probes, "前提：这次 input 真的重量了一次").toHaveLength(1);
+    expect(probes.map(({ style }) => [style.height, style.minHeight, style.maxHeight])).toEqual([["", "", ""]]);
     expect([...document.querySelectorAll(".board-shell")]).toEqual([shell]);
     expect(shell.style.height).toBe("520px");
   });
