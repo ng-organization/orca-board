@@ -64,7 +64,7 @@ it("当场就答得出来的直接给，不先放「正在识别」，也不再�
 it("排着队时目录关掉了就不问；停下以后排着的全丢，在问的答回来也不存、不通知", async () => {
   const { stateDir, resolver, asked, folders, told } = setup();
   const closed = new Set<string>();
-  resolver.setRetryActiveChecker?.((_machine, cwd) => !closed.has(cwd));
+  resolver.setRetryActiveChecker?.((...[, cwd]) => !closed.has(cwd));
   for (const cwd of ["/a", "/b", "/c", "/d"]) await resolver.resolveProject(inputFor(M2, cwd));
   closed.add("/b");
   asked.get("/a")?.resolve(OTHER_PROJECT_SUMMARY);
