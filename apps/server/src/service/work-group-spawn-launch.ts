@@ -36,7 +36,7 @@ interface CommitContext {
   readonly rollbackState: SpawnRollbackState;
   readonly machineCtx: MachineLookupContext;
   readonly accountSelection: AccountSelectionRecord | null;
-  readonly fallbackSelection?: FallbackSelection;
+  readonly fallbackSelection: FallbackSelection;
 }
 
 function registerAndTrackRole(params: CommitContext, agentId: AgentId, terminalId: string): void {
@@ -87,7 +87,7 @@ async function persistCommittedMember(params: CommitContext, agentId: AgentId, t
       model: role.model,
       ...(role.modelTier !== undefined ? { modelTier: role.modelTier } : {}),
       rootRoleId: role.rootRoleId ?? role.id,
-      ...(params.fallbackSelection !== undefined ? { fallbackSelection: params.fallbackSelection } : {}),
+      fallbackSelection: params.fallbackSelection,
       agentId,
       stagedDir: params.staged.dirPath,
       ...(params.preChecks.degradedToSameVendor ? { degradedToSameVendor: true } : {}),
@@ -146,7 +146,7 @@ export interface LaunchParams {
   readonly accountSelection: AccountSelectionRecord | null;
   readonly reservation: AccountReservation | null;
   /** Which candidate of the role was started and which were passed over; kept on the roster member. */
-  readonly fallbackSelection?: FallbackSelection;
+  readonly fallbackSelection: FallbackSelection;
 }
 
 async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbackState, preparedToken: string) {

@@ -2,6 +2,7 @@ import {
   LOCAL_MACHINE_CODE,
   type AiProgramEntry,
 } from "@orca-board/contract";
+import { exitDetail } from "../adapters/failure-code.ts";
 import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
 import {
   evaluateVendorDifference,
@@ -52,7 +53,7 @@ export type TargetModelCheckResult =
 
 /** Why a model check failed, without anything the command printed. */
 export function describeModelCheckFailure({ reason, exitCode }: ModelCheckFailure): string {
-  return exitCode === undefined ? reason : `${reason}, exit code ${String(exitCode ?? "null")}`;
+  return exitCode === undefined ? reason : `${reason}, ${exitDetail({ code: exitCode })}`;
 }
 
 export interface TargetModelChecker {

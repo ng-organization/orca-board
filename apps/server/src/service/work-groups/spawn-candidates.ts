@@ -8,7 +8,7 @@ import type { WorkGroupServiceError } from "../work-group-access.ts";
 import { createProgramMissingProbe, type ProgramMissingProbe } from "../work-group-model-check.ts";
 import { pickSpawnAccount, type SelectionFailure, type SpawnAccountPick } from "../work-group-spawn-account.ts";
 import {
-  runSpawnPreChecks, validateSpawnRoleAndTarget,
+  atEntryStep, runSpawnPreChecks, validateSpawnRoleAndTarget,
   type ResolvedSpawnTargetMachine, type SpawnPreCheckOutcome, type ValidatedRoleAndTarget,
 } from "../work-group-spawn-checks.ts";
 import type { SpawnWorkGroupDeps } from "../work-group-spawn-helpers.ts";
@@ -139,9 +139,9 @@ async function settleTarget(
   const { deps } = ctx;
   if (validated.program.mode === "gemini_app") {
     const { accountBindings, localCoreId, geminiPreflight, boardService, store, nowIso } = deps;
-    const res = await selectAndValidateGeminiTarget({
+    const res = await atEntryStep("Checking the Gemini app", () => selectAndValidateGeminiTarget({
       input: ctx.input, validated, machines: ctx.listed.machines, accountBindings, localCoreId, geminiPreflight, boardService, store, nowIso,
-    });
+    }));
     if (res.ok) return res.value;
     // Only the account setup is reported against the role; everything else means the app cannot be used there.
     if (res.code === "INVALID_INPUT" && res.field === "role") return { kind: "stop", error: accountSetupError(candidate, res) };
@@ -165,16 +165,17 @@ async function checkPicked(
   if (!identityRes.ok) return { kind: "stop", error: identityRes };
   const backendUrlRes = resolveSpawnBackendUrl(deps, validated.target.isLocal);
   if (!backendUrlRes.ok) return { kind: "stop", error: backendUrlRes };
-  const prepared = await ctx.prepareTarget?.(validated.target);
+  const { prepareTarget } = ctx;
+  const prepared = prepareTarget === undefined ? undefined : await atEntryStep("Preparing the target device", () => prepareTarget(validated.target));
   if (prepared?.ok === false) return { kind: "stop", error: prepared };
   const { role, ...rules } = vendorRuleParams(ctx, validated.role);
-  const preChecks = await runSpawnPreChecks({
+  const preChecks = await atEntryStep("Checking the target device", () => runSpawnPreChecks({
     ...rules, herdrClient: deps.herdrClient, validated: { ...validated, role }, availableVendors, isProgramMissing: ctx.isProgramMissing, logger: deps.logger,
     projectId: roster.projectId, accountModelVerified: pick.accountModelVerified,
     ...(deps.projectOverrides !== undefined ? { projectOverrides: deps.projectOverrides } : {}),
     ...(deps.projectMergeMethodOrigins !== undefined ? { projectMergeMethodOrigins: deps.projectMergeMethodOrigins } : {}),
     ...(input.pretests !== undefined ? { pretests: input.pretests } : {}),
-  });
+  }));
   if (!preChecks.ok) return fromRefusal(preChecks);
   return {
     kind: "ready",
@@ -247,9 +248,9 @@ async function usableVendorsForChain(
     if (!located.ok) return { kind: "stop", error: located };
     machineNames.add(located.value.target.hcMachineName);
   }
-  const usable = await collectUsableVendors({
+  const usable = await atEntryStep("Finding out which AI programs the device has", () => collectUsableVendors({
     deps: ctx.deps, machineNames: [...machineNames], roles: ctx.roles, aiPrograms: ctx.aiPrograms, isProgramMissing: ctx.isProgramMissing,
-  });
+  }));
   return usable.ok ? { kind: "vendors", vendors: usable.vendors } : skipFor("same_vendor_conflict", usable);
 }
 
@@ -273,6 +274,7 @@ async function retrySameVendor(ctx: ProbingContext, firstPass: readonly SkippedC
  * not start the role, takes no slot and writes no document, so a dry run can use it too, without `prepareTarget`: it
  * then just releases the reservation. A Gemini app candidate is not free of side effects, though: checking the app
  * really opens a temporary terminal on the target device and may record that installing its helpers was asked about.
+ * Calls that throw name their step; answer them with `entryFailure`.
  */
 export async function evaluateSpawnCandidates(params: SpawnCandidatesContext): Promise<SpawnCandidatesResult> {
   const ctx: ProbingContext = {

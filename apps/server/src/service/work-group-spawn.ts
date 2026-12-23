@@ -90,7 +90,7 @@ async function launchSelected(
 ): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
   const { validated, identity, preChecks, backendUrl, pick } = ready;
   const launched = await launchAndCommitRole({
-    ...ctx, validated, identity, preChecks, backendUrl, accountSelection: pick.selection, reservation: pick.reservation,
+    ...ctx, validated, identity, preChecks, backendUrl, fallbackSelection, accountSelection: pick.selection, reservation: pick.reservation,
   });
   if (!launched.ok) return launched;
   const { id, rootRoleId = id, modelTier } = validated.role;

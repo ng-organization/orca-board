@@ -21,15 +21,8 @@ import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
 import { DocBackendUnavailableError } from "./work-group-doc-cas.ts";
 import { describeModelCheckFailure, verifyTargetDeviceModelUncached, type ProgramMissingProbe, type TargetModelCheckResult } from "./work-group-model-check.ts";
-import {
-  checkMergeMethodAllowed,
-  runPretestsWorkflowGate,
-  type MergeMethodOverrideOrigin,
-} from "./work-group-node-checks.ts";
-import {
-  formatPreflightRefusalMessage,
-  runControllerDevicePreflight,
-} from "./work-group-preflight-expected.ts";
+import { checkMergeMethodAllowed, runPretestsWorkflowGate, type MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
+import { formatPreflightRefusalMessage, runControllerDevicePreflight } from "./work-group-preflight-expected.ts";
 import { evaluateSpawnVendorRules, type SpawnCheckRefusal } from "./work-group-spawn-vendor.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
@@ -316,14 +309,9 @@ export async function runSpawnPreChecks(
   const vendorRes = await evaluateSpawnVendorRules({
     herdrClient: params.herdrClient,
     hcMachineName: target.hcMachineName,
-    role,
-    primaryProgram: program,
-    primaryModelCheck: modelCheck,
-    mergedRoster: params.mergedRoster,
-    terminals: params.terminals,
-    roles: params.roles,
-    aiPrograms: params.aiPrograms,
-    machineCtx: params.machineCtx,
+    role, primaryProgram: program, primaryModelCheck: modelCheck,
+    mergedRoster: params.mergedRoster, terminals: params.terminals, machineCtx: params.machineCtx,
+    roles: params.roles, aiPrograms: params.aiPrograms,
     ...(params.availableVendors !== undefined ? { availableVendors: params.availableVendors } : {}),
     ...(params.workflowNode !== undefined ? { workflowNode: params.workflowNode } : {}),
   });

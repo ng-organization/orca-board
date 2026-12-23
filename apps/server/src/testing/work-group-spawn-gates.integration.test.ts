@@ -17,8 +17,10 @@ const WORKER = { role: "worker", machine: REMOTE, name: "wk", prompt: "Implement
 const REVIEWER = { role: "reviewer", machine: REMOTE, name: "rv", ...slot("reviewer") };
 // 去掉默认备选：这里看的是主配置不行就拒派，留着会自动换到下一条
 const WORKER_ALONE = '[roles.worker.fallbacks.sonnet_agy]\nremove = true\n[roles.worker.fallbacks.sonnet_claude_code]\nremove = true\n';
-const REVIEWER_ALONE = '[roles.reviewer.fallbacks.sonnet_claude_code]\nremove = true\n[roles.reviewer.fallbacks.carbon_gemini_app]\nremove = true\n[roles.reviewer.fallbacks.neon_agy]\nremove = true\n';
+const REVIEWER_ALONE = '[roles.reviewer.fallbacks.carbon_gemini_app]\nremove = true\n[roles.reviewer.fallbacks.neon_agy]\nremove = true\n';
 const REVIEWER_ON_GOOGLE = `${REVIEWER_ALONE}[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-helium-low"\nmin_model_tier = "light"\n`;
+// 审查自己也跑在 agy 上，用的是另一家的模型
+const REVIEWER_ON_AGY = 'ai_program = "agy"\nmodel = "claude-sonnet-5-5-high"\n';
 const NO_ROLE_RULE = "must_differ_vendor_from = []\n";
 
 const DeviceCheckSchema = z.looseObject({
@@ -142,8 +144,8 @@ it.each([
 });
 
 it.each([
-  { name: "干活的是 worker", role: "worker", reviewer: "", listings: 2 },
-  { name: "干活的是 worker_complex", role: "worker_complex", reviewer: "", listings: 2 },
+  { name: "干活的是 worker", role: "worker", reviewer: REVIEWER_ON_AGY, listings: 2 },
+  { name: "干活的是 worker_complex", role: "worker_complex", reviewer: REVIEWER_ON_AGY, listings: 2 },
   { name: "审查跑在 claude_code 上，跟干活的不撞，不再去问 agy 装了哪几家", role: "worker", reviewer: 'ai_program = "claude_code"\nmodel = "claude-opus-5-5"\n', listings: 1 },
 ])("审查节点上用另一家的模型就放行，不算降级：$name", async ({ role, reviewer, listings }) => {
   const { env, review } = await reviewAfterWorker({ toml: `[roles.reviewer]\n${reviewer}${NO_ROLE_RULE}`, role, body: AT_REVIEW_NODE });
