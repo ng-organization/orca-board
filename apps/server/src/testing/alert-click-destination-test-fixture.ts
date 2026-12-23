@@ -22,7 +22,7 @@ import { registerSeg5Question } from "../board-seg5-test-fixture.ts";
 import { deviceApi } from "../device-revoke-test-fixture.ts";
 import { startServer, type RunningServer } from "../index.ts";
 import { REPO_PROJECT_ID, SceneCore, terminal } from "../service/board-activity-1124-test-fixture.ts";
-import { PushInbox, createSubscription, openPush, subscribeBody, type FakeSubscription } from "./alerts-1032-push-test-fixture.ts";
+import { createPushInbox, createSubscription, openPush, subscribeBody, type FakeSubscription, type PushInbox } from "./alerts-push-inbox-test-fixture.ts";
 import { IPHONE, type ClaudeRecord } from "./board-wide-layout-scrollbar-test-fixture.ts";
 
 const NavigateMessageSchema = z.looseObject({ agentId: z.string(), focus: z.string(), questionId: z.string().nullable(), url: z.string() });
@@ -173,7 +173,7 @@ function createAsk(server: RunningServer, core: SceneCore, inbox: PushInbox, sub
 /** 起一套后台和一台已登录、已订阅推送的手机；`ais` 都在项目 `projectName` 里、开始时在干活。结束后全部收掉。 */
 export async function withAlertPhone(projectName: string, ais: readonly PhoneAi[], run: (phone: AlertPhone) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "orca-alert-click-"));
-  const inbox = new PushInbox();
+  const inbox = createPushInbox();
   const core = new SceneCore(ais.map((ai, index) => {
     const pid = FIRST_PID + index;
     const cwd = `/work/social-factory-${ai.address}`;
