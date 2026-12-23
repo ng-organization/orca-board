@@ -5,10 +5,10 @@
 import { mkdirSync } from "node:fs";
 import { OrchestrationConfigError } from "../config/orchestration-config.ts";
 import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
-import { overrideFileInvalid, overrideFilePath, readOverrideText } from "./orchestration-settings-load.ts";
+import { overrideFileInvalid, overrideFilePath, readOverrideForEdit } from "./orchestration-settings-load.ts";
 import { acquireSettingsLock } from "./orchestration-settings-lock.ts";
 import { planSettingsEdit } from "./orchestration-settings-plan.ts";
-import { runWriteStep, writeFailureOf, writeSettingsEdit } from "./orchestration-settings-write.ts";
+import { attempt, runWriteStep, writeFailureOf, writeSettingsEdit } from "./orchestration-settings-write.ts";
 import type { EditOrchestrationSettingsOptions, OrchestrationSettingsEditResult } from "./orchestration-settings-types.ts";
 
 export { readOrchestrationSettings } from "./orchestration-settings-read.ts";
@@ -23,7 +23,7 @@ export type {
 
 /** Reads the file only now, inside the lock, so an edit made while waiting is kept. */
 async function editWhileLocked(options: EditOrchestrationSettingsOptions): Promise<OrchestrationSettingsEditResult> {
-  const original = readOverrideText(options);
+  const original = readOverrideForEdit(options);
   const plan = await planSettingsEdit(options, original);
   if (!plan.ok) return plan;
   if (plan.changes.length === 0) return { ok: true, version: plan.version, changes: [], backupFile: null, backupPathLocalOnly: null };
@@ -42,7 +42,8 @@ export async function editOrchestrationSettings(options: EditOrchestrationSettin
     try {
       return await editWhileLocked(options);
     } finally {
-      release();
+      // The result stands: a lock that cannot be removed is taken over once this process is gone.
+      attempt(release);
     }
   } catch (err: unknown) {
     if (err instanceof OrchestrationConfigError) return overrideFileInvalid(err.issues);

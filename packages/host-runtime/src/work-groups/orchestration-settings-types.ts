@@ -115,6 +115,11 @@ export interface SettingsWriteFailed {
   readonly code: "WRITE_FAILED";
   readonly step: SettingsWriteStep;
   readonly errorCode: string | null;
+  /**
+   * Present only when putting the original file back failed as well: the override file may then hold the new content or be gone.
+   * `backupFile` still holds the original, `null` when there was no file before.
+   */
+  readonly notRestored?: { readonly backupFile: string | null };
 }
 
 export interface SettingsEdited {

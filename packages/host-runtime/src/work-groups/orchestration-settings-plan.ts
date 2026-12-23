@@ -5,7 +5,7 @@ import { findTomlPathLine } from "../config/toml-merge.ts";
 import { loadSettings, overrideFileInvalid, type SettingsLoad } from "./orchestration-settings-load.ts";
 import { loadPrivacyFilter } from "./orchestration-settings-private.ts";
 import {
-  asTable, configToToml, findWrittenPath, isSameValue, valueAt, withValueAt, withoutValueAt, type TomlTable,
+  asTable, configToToml, findWrittenPath, isSameValue, valueAt, withPathSpelling, withValueAt, withoutValueAt, type TomlTable,
 } from "./orchestration-settings-tree.ts";
 import type {
   AppliedSettingChange,
@@ -141,15 +141,16 @@ async function checkStartingPoint(
 export async function planSettingsEdit(
   options: EditOrchestrationSettingsOptions, original: string | null,
 ): Promise<SettingsEditPlan | OverrideFileInvalid | SettingsVersionConflict | InvalidSettings> {
-  const before = parseTomlOrThrow(ORCHESTRATION_OVERRIDE_FILE_NAME, original ?? "");
+  const written = parseTomlOrThrow(ORCHESTRATION_OVERRIDE_FILE_NAME, original ?? "");
   const current = await loadSettings(options, original);
   const refused = await checkStartingPoint(options, current);
   if (refused !== null) return refused;
+  const before = options.changes.reduce((doc, { path }) => withPathSpelling(doc, path), written);
   const after = await applyChanges(options, before);
   const text = stringify(after);
   const next = await loadSettings(options, text);
   if (!next.ok) {
-    const unsolved = current.ok ? [] : unsolvedIssues(original ?? "", before, current.issues, next.issues, options.changes);
+    const unsolved = current.ok ? [] : unsolvedIssues(original ?? "", written, current.issues, next.issues, options.changes);
     return unsolved.length > 0 ? overrideFileInvalid(unsolved) : invalidSettings(next.issues, options.changes);
   }
   return { ok: true, version: next.config.version, text, changes: await listAppliedChanges(options, before, after) };

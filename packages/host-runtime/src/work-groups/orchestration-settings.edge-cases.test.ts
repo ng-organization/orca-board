@@ -93,7 +93,7 @@ describe("改动本身", () => {
       { path: ["account_bindings"], action: "set", value: [binding] },
       { path: ["ai_programs", "agy", "model_check_command"], action: "set", value: ["/opt/example/agy", "--home=/opt/example/home", "models"] },
     ]);
-    expect(result).toMatchObject({ ok: true, changes: [{ to: "[hidden]" }, { to: ["[hidden]", "--home=[hidden]", "models"] }] });
+    expect(result).toMatchObject({ ok: true, changes: [{ to: "[hidden]" }, { to: ["[hidden]", "[hidden]", "models"] }] });
     for (const secret of ["someone@", "/opt/example", "placeholder-token"]) expect(JSON.stringify(result) + historyText(dirs)).not.toContain(secret);
     expect(readOverrideDoc(dirs)).toMatchObject({ account_bindings: [binding] });
   });
