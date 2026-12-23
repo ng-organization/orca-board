@@ -136,20 +136,7 @@ export {
   type TerminalId,
   type WorkGroupId,
 } from "./shared/identifiers.ts";
-export {
-  IdentitySchema,
-  LiaisonRoleIdentitySchema,
-  OwnerIdentitySchema,
-  RoleIdentitySchema,
-  StandaloneAgentIdentitySchema,
-  WorkGroupRoleIdentitySchema,
-  type Identity,
-  type LiaisonRoleIdentity,
-  type OwnerIdentity,
-  type RoleIdentity,
-  type StandaloneAgentIdentity,
-  type WorkGroupRoleIdentity,
-} from "./shared/identity.ts";
+export * from "./shared/identity.ts";
 export { parseJson } from "./api-definition/parse-json.ts";
 export {
   BearerAccessSchema,
