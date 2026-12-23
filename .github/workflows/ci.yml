@@ -8,8 +8,9 @@
 # #1107（合并队列提速，见 ADR 0031）：pr-guard 与 bug-regression 的全部步骤本来就只在 pull_request（bug-regression 还要 is_bug 为 true）下执行，
 # 在 merge_group / push 上只跑 4 秒空框架却各排队 4–6 分钟并阻塞后续 9 个测试 job，故改为 job 级 if 直接跳过（0 台机器）；
 # test-unit / test-integration / test-e2e 仍 needs pr-guard，用 always() && !cancelled() 加事件判断：PR 下必须 pr-guard 成功才跑，merge_group 下与 static 同时启动，push 下跳过；运行被取消（人工或僵尸清理）时不再起新的测试 job。
-# check 事件感知严格核对：static / test-unit / test-integration / test-e2e 在 PR 和 merge_group 必须 success、push 必须 skipped，warm-cache 正好相反；pr-guard 在 PR 必须 success、非 PR 必须 skipped；
-# bug-regression 在 bug PR 必须 success、非 bug PR 与非 PR 必须 skipped；其余结果一律判红。merge_group 的 PR 策略由 merge-group-guard.yml 在主干信任根上执行，不受本次改动影响。
+# check 事件感知严格核对：static / test-unit / test-integration / test-e2e 在正式 PR 和 merge_group 必须 success、push 必须 skipped，warm-cache 正好相反；pr-guard 在 PR 必须 success、非 PR 必须 skipped；
+# bug-regression 在正式的 bug PR 必须 success、非 bug PR 与非 PR 必须 skipped；其余结果一律判红。merge_group 的 PR 策略由 merge-group-guard.yml 在主干信任根上执行，不受本次改动影响。
+# 草稿 PR 不跑 test-e2e 和 bug-regression，check 一律判红；转成正式（ready_for_review）自动跑全套（#1410）。被跳过的必过检查 GitHub 当成通过，草稿留下绿的或跳过的，没跑过全套的提交就能进合并队列。
 # concurrency：同一 PR 的新推送取消旧的 pull_request 运行；merge_group 与 push 按各自 ref 加提交号独立成组且绝不取消（组内带 sha，避免同组排队时旧的等待运行被替换）。
 name: ci
 
@@ -17,7 +18,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   merge_group:
 
 permissions:
@@ -262,7 +263,7 @@ jobs:
 
   test-e2e:
     needs: [pr-guard]
-    if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
+    if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success') && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -319,7 +320,7 @@ jobs:
 
   bug-regression:
     needs: [pr-guard]
-    if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'
+    if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true' && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -414,6 +415,7 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
           IS_BUG: ${{ needs.pr-guard.outputs.is_bug }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           node -e '
           const needs = JSON.parse(process.env.NEEDS_JSON || "{}");
@@ -434,6 +436,14 @@ jobs:
             "pr-guard": isPr ? "success" : "skipped",
             "bug-regression": isBug ? "success" : "skipped",
           };
+          if (isPr && process.env.IS_DRAFT !== "true" && process.env.IS_DRAFT !== "false") {
+            problems.push(`github.event.pull_request.draft must be "true" or "false" for pull_request, got "${String(process.env.IS_DRAFT)}"`);
+          }
+          if (isPr && process.env.IS_DRAFT === "true") {
+            expected["test-e2e"] = "skipped";
+            expected["bug-regression"] = "skipped";
+            problems.push("这个 PR 是草稿，没跑浏览器测试（test-e2e），check 一律判红，不能进合并队列。转成正式（Ready for review）会自动跑全套。不要重跑这一遍：重跑沿用旧事件，永远按草稿算。已经转了正式还看到这条，就改一下标题，或关掉再打开。");
+          }
           for (const [job, want] of Object.entries(expected)) {
             const got = needs[job]?.result;
             if (got !== want) problems.push(`Job "${job}" finished with result "${String(got)}", expected "${want}" for event "${process.env.EVENT_NAME}"`);

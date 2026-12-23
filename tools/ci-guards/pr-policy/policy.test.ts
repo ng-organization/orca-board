@@ -185,7 +185,7 @@ it("真实仓库工作流与 jscpd 配置满足安全隔离、实时 base_sha �
 
   expect(jscpdJson).toContain('"gitignore": false');
 
-  expect(ciYml).toContain("types: [opened, synchronize, reopened, edited]");
+  expect(ciYml).toContain("types: [opened, synchronize, reopened, edited, ready_for_review]");
   expect(ciYml).toContain("evaluate-local");
   expect(ciYml).toContain("sync-base-config");
   expect(ciYml).toContain("check-bug-regression.ts");
