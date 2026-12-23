@@ -34,7 +34,8 @@ const isInsideRoot = (target: string, root: string): boolean => target === root 
 function execForSide(params: RemoteExecParams, root: string, devices: FakeDevices): Promise<HerdrExecResult> {
   const bin = basename(params.argv[0] ?? "");
   if (bin === "agy") return Promise.resolve(devices.exec(params));
-  if (bin === "chmod") return Promise.resolve(fakeHcExecResult());
+  if (bin === "chmod" || bin === "install") return Promise.resolve(fakeHcExecResult());
+  if (bin === "mktemp") return Promise.resolve(fakeHcExecResult({ stdout: `${(params.argv.at(-1) ?? "").replace(/X+$/u, "AbCdEf0123")}\n` }));
   if (CONFINED_WRITE_BINS.has(bin)) {
     const paths = params.argv.slice(1).filter((arg) => arg.startsWith("/"));
     if (paths.length === 0 || !paths.every((p) => isInsideRoot(p, root))) {
