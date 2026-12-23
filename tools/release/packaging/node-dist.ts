@@ -58,7 +58,8 @@ export function parseNodeShasumsText(
 function settleUnlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const onAbort = () => {
-      reject(signal.reason);
+      const reason: unknown = signal.reason;
+      reject(reason instanceof Error ? reason : new Error("下载已叫停。", { cause: reason }));
     };
     signal.addEventListener("abort", onAbort, { once: true });
     void work.then(resolve, reject).finally(() => {
