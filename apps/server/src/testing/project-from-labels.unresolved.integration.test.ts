@@ -51,7 +51,7 @@ it.each(CASES)("验收 4 $title → 负责人先写「正在识别项目…」�
       expect(placesOf(stream, "m1:t11"), "组里还没有工人").toEqual(["resolving"]);
 
       await addAndSettle({ core, stream, specs: [terminal("t12", "claude", f[worker], "t11", labels)], marker: "t91", markerCwd });
-      expect(placesOf(stream, "m1:t11"), "工人起来以后").toEqual(["resolving", worker]);
+      await expect.poll(() => placesOf(stream, "m1:t11"), { ...SETTLE, message: "工人起来以后" }).toEqual(["resolving", worker]);
       expect(await readPlaces(server, ["m1:t11", "m1:t12"])).toEqual({ "m1:t11": worker, "m1:t12": worker });
     });
   });

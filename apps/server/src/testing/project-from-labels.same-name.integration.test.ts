@@ -67,7 +67,7 @@ it("出现同名的本地仓库 → 负责人写「正在识别项目…」；�
     const lead = terminal("t3", "claude", f.loose("lead"), null, crewLabels("g1", NAME_A, "lead 1"));
     await addAndSettle({ core, stream, specs: [lead], marker: "t90", markerCwd });
     await addAndSettle({ core, stream, specs: [terminal("t2", "claude", twin, null)], marker: "t91", markerCwd });
-    expect(placesOf(stream, "m1:t3")).toEqual(["A", "resolving"]);
+    await expect.poll(() => placesOf(stream, "m1:t3"), SETTLE).toEqual(["A", "resolving"]);
     core.remove("t2");
     await addAndSettle({ core, stream, specs: [], marker: "t92", markerCwd });
     expect(placesOf(stream, "m1:t3")).toEqual(["A", "resolving", "A"]);
@@ -80,9 +80,10 @@ it("标签中途改成另一个项目、再去掉 → 归属跟着变，去掉�
     const leadWith = (labels: Record<string, string>) => terminal("t3", "claude", f.loose("lead"), null, labels);
     const inC = terminal("t2", "claude", f.C, null);
     await addAndSettle({ core, stream, specs: [inC, leadWith(crewLabels("g1", NAME_A, "lead 1"))], marker: "t90", markerCwd });
+    await expect.poll(() => placesOf(stream, "m1:t2").at(-1), { ...SETTLE, message: "看板已经认得仓库 C" }).toBe("C");
     await addAndSettle({ core, stream, specs: [leadWith(crewLabels("g1", NAME_C, "lead 1"))], marker: "t91", markerCwd });
     await addAndSettle({ core, stream, specs: [leadWith({ group: "g1" })], marker: "t92", markerCwd });
-    expect(placesOf(stream, "m1:t3")).toEqual(["A", "C", "other"]);
+    await expect.poll(() => placesOf(stream, "m1:t3"), SETTLE).toEqual(["A", "C", "other"]);
   });
 });
 
