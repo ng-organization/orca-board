@@ -1,9 +1,10 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type {
   AccountBindingTable,
   AiProgramTable,
   MainAheadWatchTable,
+  ModelTiers,
   OrchestrationLimits,
   OrchestrationMergeConfig,
   OrchestrationWorktreeConfig,
@@ -11,7 +12,6 @@ import type {
   RoleTable,
   WorkflowTable,
 } from "@orca-board/contract";
-import { parse as parseToml, TomlError } from "smol-toml";
 import type { z } from "zod";
 import {
   checkLocalMachineKeyDuplicates,
@@ -25,63 +25,35 @@ import {
   type OrchestrationConfigWarningSink,
 } from "./orchestration-account-guards.ts";
 import {
-  SectionNormalizeError,
-  applyRoleEnvOverrides,
   canonicalJson,
   convertKeysToCamel,
   convertRowKeysToCamel,
   locateIssueSource,
   mapIssuePathToTomlPath,
-  mergeKeyedSection,
-  normalizeKeyedSection,
+  type IssueLocation,
   type OrchestrationPathLookup,
 } from "./orchestration-merge.ts";
 import {
   buildOrchestrationLookup,
   buildProjectMergeMethodOrigins,
   formatOrchestrationIssueHint,
-  mergeSingleTableSection,
   type OrchestrationFieldOrigin,
 } from "./orchestration-projects-config.ts";
-import { findTomlPathLine, parseTomlKeyPath, parseTomlTableHeader } from "./toml-merge.ts";
+import { applyRoleEnvOverrides, expandRoleInheritance, fallbacksToArray, mergeRoleRow, type ExpandedRoles } from "./orchestration-role-expansion.ts";
+import {
+  OrchestrationConfigError,
+  assertKnownTopLevelSections,
+  mergeSectionOrThrow,
+  mergeSingleTableOrThrow,
+  parseTomlOrThrow,
+  readOptionalFile,
+  type OrchestrationConfigIssue,
+} from "./orchestration-source.ts";
 
-export type { OrchestrationFieldOrigin };
+export { OrchestrationConfigError, type OrchestrationConfigIssue, type OrchestrationFieldOrigin };
 
 export const ORCHESTRATION_DEFAULTS_TOML_PATH = resolve(import.meta.dirname, "orchestration-tables.toml");
 export const ORCHESTRATION_OVERRIDE_FILE_NAME = "orchestration.toml";
-const ALLOWED_TOP_LEVEL_SECTIONS: ReadonlySet<string> = new Set([
-  "roles",
-  "ai_programs",
-  "workflow",
-  "account_bindings",
-  "merge",
-  "projects",
-  "limits",
-  "main_ahead",
-  "worktree",
-]);
-
-export interface OrchestrationConfigIssue {
-  readonly source: string;
-  readonly line: number | null;
-  readonly path: string;
-  readonly message: string;
-  readonly hint: string;
-}
-
-export class OrchestrationConfigError extends Error {
-  readonly issues: readonly OrchestrationConfigIssue[];
-  constructor(issues: readonly OrchestrationConfigIssue[]) {
-    const summary = issues.map((issue) => {
-      const loc = issue.line !== null ? `${issue.source}:${String(issue.line)}` : issue.source;
-      const field = issue.path.length > 0 ? ` (${issue.path})` : "";
-      return `${loc}${field}: ${issue.message}. Hint: ${issue.hint}`;
-    }).join("\n");
-    super(`Invalid orchestration configuration:\n${summary}`);
-    this.name = "OrchestrationConfigError";
-    this.issues = issues;
-  }
-}
 
 export interface LoadOrchestrationConfigOptions extends OrchestrationConfigWarningSink {
   /** Test injection: replaces the bundled default table text (reported under `defaultsSource`). */
@@ -95,6 +67,7 @@ export interface LoadOrchestrationConfigOptions extends OrchestrationConfigWarni
 
 export interface LoadedOrchestrationConfig {
   readonly version: string;
+  readonly modelTiers: ModelTiers;
   readonly roles: RoleTable;
   readonly aiPrograms: AiProgramTable;
   readonly workflow: WorkflowTable;
@@ -108,62 +81,6 @@ export interface LoadedOrchestrationConfig {
   readonly projectMergeMethodOrigins: Readonly<Record<string, OrchestrationFieldOrigin>>;
 }
 
-function readOptionalFile(filePath: string): string | null {
-  const stat = statSync(filePath, { throwIfNoEntry: false });
-  if (stat === undefined) return null;
-  if (stat.isDirectory()) {
-    throw new OrchestrationConfigError([{
-      source: filePath, line: null, path: "",
-      message: `Expected a TOML file, but "${filePath}" is a directory`,
-      hint: "Pass the path to an orchestration TOML file instead of a directory.",
-    }]);
-  }
-  return readFileSync(filePath, "utf8");
-}
-
-function parseTomlOrThrow(source: string, tomlText: string): Record<string, unknown> {
-  try {
-    return parseToml(tomlText);
-  } catch (err: unknown) {
-    if (err instanceof TomlError) {
-      throw new OrchestrationConfigError([{
-        source, line: err.line, path: "", message: err.message,
-        hint: "Fix the TOML syntax error on the indicated line.",
-      }]);
-    }
-    throw err;
-  }
-}
-
-function findTopLevelKeyLine(tomlText: string, key: string): number | null {
-  const lines = tomlText.split(/\r?\n/u);
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? "";
-    const header = parseTomlTableHeader(line);
-    if (header !== null) {
-      if (header.path[0] === key) return i + 1;
-      continue;
-    }
-    const trimmed = line.trim();
-    if (trimmed.includes("=")) {
-      const lhs = trimmed.slice(0, trimmed.indexOf("=")).trim();
-      const firstSeg = parseTomlKeyPath(lhs)?.[0] ?? lhs;
-      if (firstSeg === key) return i + 1;
-    }
-  }
-  return findTomlPathLine(tomlText, [key]);
-}
-
-function assertKnownTopLevelSections(doc: Readonly<Record<string, unknown>>, source: string, tomlText: string): void {
-  const unknown = Object.keys(doc).filter((key) => !ALLOWED_TOP_LEVEL_SECTIONS.has(key));
-  if (unknown.length === 0) return;
-  throw new OrchestrationConfigError(unknown.map((key) => ({
-    source, line: findTopLevelKeyLine(tomlText, key), path: key,
-    message: `Unknown top-level section "${key}"`,
-    hint: `Allowed sections are: ${[...ALLOWED_TOP_LEVEL_SECTIONS].join(", ")}.`,
-  })));
-}
-
 function buildZodIssues(
   issues: readonly z.core.$ZodIssue[],
   lookup: OrchestrationPathLookup,
@@ -171,12 +88,13 @@ function buildZodIssues(
 ): OrchestrationConfigIssue[] {
   return issues.map((issue) => {
     const rawPath = issue.code === "unrecognized_keys" && issue.keys[0] !== undefined ? [...issue.path, issue.keys[0]] : issue.path;
-    const tomlPath = mapIssuePathToTomlPath(rawPath, lookup.idsBySection);
+    const tomlPath = mapIssuePathToTomlPath(rawPath, lookup);
     const pathText = tomlPath.join(".");
-    const { source, line } = tomlPath[0] === "account_bindings"
+    const { source, line, inheritedFrom }: IssueLocation = tomlPath[0] === "account_bindings"
       ? locateAccountBindingIssueSource(tomlPath, bindingCtx)
       : locateIssueSource(tomlPath, lookup);
-    return { source, line, path: pathText, message: issue.message, hint: formatOrchestrationIssueHint(issue, pathText) };
+    const message = inheritedFrom === undefined ? issue.message : `${issue.message} (inherited from ${inheritedFrom})`;
+    return { source, line, path: pathText, message, hint: formatOrchestrationIssueHint(issue, pathText) };
   });
 }
 
@@ -189,44 +107,33 @@ function resolveOverrideInput(options?: LoadOrchestrationConfigOptions): { reado
   return { source: null, text: null };
 }
 
-function mergeSectionOrThrow(
-  sectionName: string, baseRaw: unknown, overrideRaw: unknown,
-  overrideSource: string | null, overrideText: string | null, defaultsText: string,
-): ReturnType<typeof mergeKeyedSection> {
-  try {
-    return mergeKeyedSection(sectionName, normalizeKeyedSection(baseRaw, sectionName), normalizeKeyedSection(overrideRaw, sectionName));
-  } catch (err: unknown) {
-    const path = err instanceof SectionNormalizeError ? err.path : [sectionName];
-    const message = err instanceof Error ? err.message : String(err);
-    const source = overrideSource ?? "orchestration-tables.toml";
-    throw new OrchestrationConfigError([{
-      source, line: findTomlPathLine(overrideText ?? defaultsText, path), path: path.join("."), message,
-      hint: `Use [${sectionName}.<id>] tables (or [[${sectionName}]] with unique id = "...").`,
-    }]);
-  }
-}
-
-function mergeSingleTableOrThrow(
-  sectionName: string, baseRaw: unknown, overrideRaw: unknown,
-  overrideSource: string | null, overrideText: string | null, defaultsText: string,
-): ReturnType<typeof mergeSingleTableSection> {
-  try {
-    return mergeSingleTableSection(sectionName, baseRaw, overrideRaw);
-  } catch (err: unknown) {
-    const path = err instanceof SectionNormalizeError ? err.path : [sectionName];
-    const message = err instanceof Error ? err.message : String(err);
-    const source = overrideRaw !== undefined && overrideSource !== null ? overrideSource : "orchestration-tables.toml";
-    const text = overrideRaw !== undefined && overrideText !== null ? overrideText : defaultsText;
-    throw new OrchestrationConfigError([{
-      source, line: findTomlPathLine(text, path), path: path.join("."), message,
-      hint: `Declare [${sectionName}] as a TOML table.`,
-    }]);
-  }
-}
-
 function rowsToArray(rows: Readonly<Record<string, Record<string, unknown>>>): { readonly ids: readonly string[]; readonly items: Record<string, unknown>[] } {
   const entries = Object.entries(rows);
   return { ids: entries.map(([id]) => id), items: entries.map(([id, row]) => convertRowKeysToCamel(id, row)) };
+}
+
+/** Resolves `extends` on the merged role rows; environment overrides come after it and never reach child roles. */
+function expandRolesOrThrow(roleMerged: ReturnType<typeof mergeSectionOrThrow>, lookup: OrchestrationPathLookup): ExpandedRoles {
+  const expanded = expandRoleInheritance(roleMerged);
+  if (expanded.issues.length > 0) {
+    throw new OrchestrationConfigError(expanded.issues.map(({ path, message, hint }) => {
+      const { source, line } = locateIssueSource(path, lookup);
+      return { source, line, path: path.join("."), message, hint };
+    }));
+  }
+  return expanded;
+}
+
+function rolesToArray(rows: ExpandedRoles["rows"]): ReturnType<typeof rowsToArray> & { readonly fallbackIdsByRole: Record<string, readonly string[]> } {
+  const list = rowsToArray(rows);
+  const fallbackIdsByRole: Record<string, readonly string[]> = {};
+  const items = list.items.map((item, index) => {
+    const id = list.ids[index] ?? "";
+    const { ids, items: fallbacks } = fallbacksToArray(rows[id] ?? {});
+    fallbackIdsByRole[id] = ids;
+    return { ...item, fallbacks };
+  });
+  return { ids: list.ids, items, fallbackIdsByRole };
 }
 
 /**
@@ -243,7 +150,7 @@ export function resolveEffectiveOrchestrationRoleIds(options?: {
   const overrideDoc = override.text !== null && override.text.trim().length > 0
     ? parseTomlOrThrow(override.source ?? ORCHESTRATION_OVERRIDE_FILE_NAME, override.text)
     : {};
-  const roleMerged = mergeSectionOrThrow("roles", defaultsDoc["roles"], overrideDoc["roles"], override.source, override.text, defaultsText);
+  const roleMerged = mergeSectionOrThrow("roles", defaultsDoc["roles"], overrideDoc["roles"], override.source, override.text, defaultsText, mergeRoleRow);
   return new Set(Object.keys(roleMerged.rows));
 }
 
@@ -259,64 +166,75 @@ function readDefaultsOrThrow(
   return { defaultsText, defaultsSource, defaultsDoc };
 }
 
+function mergeAllSections(
+  defaultsDoc: Readonly<Record<string, unknown>>, defaultsText: string,
+  overrideDoc: Readonly<Record<string, unknown>>, override: ReturnType<typeof resolveOverrideInput>,
+) {
+  const keyed = (name: string, mergeRow?: typeof mergeRoleRow) =>
+    mergeSectionOrThrow(name, defaultsDoc[name], overrideDoc[name], override.source, override.text, defaultsText, mergeRow);
+  const single = (name: string) =>
+    mergeSingleTableOrThrow(name, defaultsDoc[name], overrideDoc[name], override.source, override.text, defaultsText);
+  return {
+    roles: keyed("roles", mergeRoleRow), programs: keyed("ai_programs"), workflow: keyed("workflow"),
+    projects: keyed("projects"), mainAhead: keyed("main_ahead"),
+    merge: single("merge"), limits: single("limits"), worktree: single("worktree"), modelTiers: single("model_tiers"),
+  };
+}
+
+function readBindingsOrThrow(raw: unknown, source: string, text: string): readonly Record<string, unknown>[] {
+  const bindings = normalizeAccountBindingsSection(raw, source, text);
+  if (!bindings.ok) throw new OrchestrationConfigError([bindings.issue]);
+  return bindings.items;
+}
+
 export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigOptions): Promise<LoadedOrchestrationConfig> {
-  const { OrchestrationLimitsSchema, OrchestrationTablesSchema, REPORT_KINDS, isLocalMachineBindingKey, sha256Hex } = await import("@orca-board/contract");
+  const { OrchestrationLimitsSchema, OrchestrationTablesSchema, REPORT_KINDS, isLocalMachineBindingKey, sha256Hex, sortRoleFallbacks } = await import("@orca-board/contract");
   const { defaultsText, defaultsSource, defaultsDoc } = readDefaultsOrThrow(options, Object.keys(OrchestrationLimitsSchema.shape));
   const override = resolveOverrideInput(options);
-  const overrideDoc = override.text !== null && override.text.trim().length > 0
-    ? parseTomlOrThrow(override.source ?? "orchestration.toml", override.text)
-    : {};
-  if (override.text !== null) assertKnownTopLevelSections(overrideDoc, override.source ?? "orchestration.toml", override.text);
+  const overrideSource = override.source ?? ORCHESTRATION_OVERRIDE_FILE_NAME;
+  const overrideDoc = override.text !== null && override.text.trim().length > 0 ? parseTomlOrThrow(overrideSource, override.text) : {};
+  if (override.text !== null) assertKnownTopLevelSections(overrideDoc, overrideSource, override.text);
 
-  const roleMerged = mergeSectionOrThrow("roles", defaultsDoc["roles"], overrideDoc["roles"], override.source, override.text, defaultsText);
-  const progMerged = mergeSectionOrThrow("ai_programs", defaultsDoc["ai_programs"], overrideDoc["ai_programs"], override.source, override.text, defaultsText);
-  const flowMerged = mergeSectionOrThrow("workflow", defaultsDoc["workflow"], overrideDoc["workflow"], override.source, override.text, defaultsText);
-  const mergeMerged = mergeSingleTableOrThrow("merge", defaultsDoc["merge"], overrideDoc["merge"], override.source, override.text, defaultsText);
-  const projectsMerged = mergeSectionOrThrow("projects", defaultsDoc["projects"], overrideDoc["projects"], override.source, override.text, defaultsText);
-  const limitsMerged = mergeSingleTableOrThrow("limits", defaultsDoc["limits"], overrideDoc["limits"], override.source, override.text, defaultsText);
-  const mainAheadMerged = mergeSectionOrThrow("main_ahead", defaultsDoc["main_ahead"], overrideDoc["main_ahead"], override.source, override.text, defaultsText);
-  const worktreeMerged = mergeSingleTableOrThrow("worktree", defaultsDoc["worktree"], overrideDoc["worktree"], override.source, override.text, defaultsText);
-  const defaultBindings = normalizeAccountBindingsSection(defaultsDoc["account_bindings"], defaultsSource, defaultsText);
-  if (!defaultBindings.ok) throw new OrchestrationConfigError([defaultBindings.issue]);
-  const overrideBindings = normalizeAccountBindingsSection(overrideDoc["account_bindings"], override.source ?? ORCHESTRATION_OVERRIDE_FILE_NAME, override.text ?? "");
-  if (!overrideBindings.ok) throw new OrchestrationConfigError([overrideBindings.issue]);
-  const envOverrides = applyRoleEnvOverrides(roleMerged.rows, options?.env ?? {});
-
-  const rolesList = rowsToArray(roleMerged.rows);
-  const programsList = rowsToArray(progMerged.rows);
-  const workflowList = rowsToArray(flowMerged.rows);
-  const projectsList = rowsToArray(projectsMerged.rows);
-  const mainAheadList = rowsToArray(mainAheadMerged.rows);
-  const lookup = buildOrchestrationLookup({
-    rolesIds: rolesList.ids, programIds: programsList.ids, workflowIds: workflowList.ids,
-    projectIds: projectsList.ids, mainAheadIds: mainAheadList.ids,
-    fieldOriginMaps: [
-      roleMerged.fieldOrigins, progMerged.fieldOrigins, flowMerged.fieldOrigins,
-      mergeMerged.fieldOrigins, projectsMerged.fieldOrigins, limitsMerged.fieldOrigins, mainAheadMerged.fieldOrigins, worktreeMerged.fieldOrigins,
-    ],
-    rowOriginMaps: [roleMerged.rowOrigins, progMerged.rowOrigins, flowMerged.rowOrigins, projectsMerged.rowOrigins, mainAheadMerged.rowOrigins],
-    envOverrides, override, defaultsText,
+  const merged = mergeAllSections(defaultsDoc, defaultsText, overrideDoc, override);
+  const defaultBindings = readBindingsOrThrow(defaultsDoc["account_bindings"], defaultsSource, defaultsText);
+  const overrideBindings = readBindingsOrThrow(overrideDoc["account_bindings"], overrideSource, override.text ?? "");
+  const programsList = rowsToArray(merged.programs.rows);
+  const workflowList = rowsToArray(merged.workflow.rows);
+  const projectsList = rowsToArray(merged.projects.rows);
+  const mainAheadList = rowsToArray(merged.mainAhead.rows);
+  const sections = Object.values(merged);
+  const baseLookup = buildOrchestrationLookup({
+    rolesIds: Object.keys(merged.roles.rows), programIds: programsList.ids, workflowIds: workflowList.ids,
+    projectIds: projectsList.ids, mainAheadIds: mainAheadList.ids, fallbackIdsByRole: {},
+    fieldOriginMaps: sections.map((section) => section.fieldOrigins),
+    rowOriginMaps: sections.flatMap((section) => ("rowOrigins" in section ? [section.rowOrigins] : [])),
+    envOverrides: [], override, defaultsText,
   });
+  const expanded = expandRolesOrThrow(merged.roles, baseLookup);
+  const envOverrides = applyRoleEnvOverrides(expanded.rows, options?.env ?? {});
+  const rolesList = rolesToArray(expanded.rows);
+  const lookup: OrchestrationPathLookup = {
+    ...baseLookup, envOverrides, fallbackIdsByRole: rolesList.fallbackIdsByRole,
+    fieldOrigins: new Map([...baseLookup.fieldOrigins, ...expanded.fieldOrigins]),
+  };
   const bindingCtx: AccountBindingSourceContext = {
-    defaultsCount: defaultBindings.items.length, overrideSource: override.source, overrideToml: override.text, defaultsToml: defaultsText,
+    defaultsCount: defaultBindings.length, overrideSource: override.source, overrideToml: override.text, defaultsToml: defaultsText,
   };
   const parsed = OrchestrationTablesSchema.safeParse({
+    modelTiers: convertKeysToCamel(merged.modelTiers.row),
     roles: rolesList.items, aiPrograms: programsList.items, workflow: workflowList.items,
-    accountBindings: [...defaultBindings.items, ...overrideBindings.items],
-    merge: convertKeysToCamel(mergeMerged.row), projectOverrides: projectsList.items,
-    limits: convertKeysToCamel(limitsMerged.row), mainAhead: mainAheadList.items,
-    worktree: convertKeysToCamel(worktreeMerged.row), reportKinds: [...REPORT_KINDS],
+    accountBindings: [...defaultBindings, ...overrideBindings],
+    merge: convertKeysToCamel(merged.merge.row), projectOverrides: projectsList.items,
+    limits: convertKeysToCamel(merged.limits.row), mainAhead: mainAheadList.items,
+    worktree: convertKeysToCamel(merged.worktree.row), reportKinds: [...REPORT_KINDS],
   });
   if (!parsed.success) throw new OrchestrationConfigError(buildZodIssues(parsed.error.issues, lookup, bindingCtx));
-  const localDupIssues = checkLocalMachineKeyDuplicates(
-    parsed.data.accountBindings,
-    options?.localCoreId,
-    bindingCtx,
-    isLocalMachineBindingKey,
-  );
+  const localDupIssues = checkLocalMachineKeyDuplicates(parsed.data.accountBindings, options?.localCoreId, bindingCtx, isLocalMachineBindingKey);
   if (localDupIssues.length > 0) throw new OrchestrationConfigError(localDupIssues);
-  const liaisonIssues = checkLiaisonAccountGuards(parsed.data.roles, parsed.data.accountBindings, bindingCtx, { ...options });
+  const roles = parsed.data.roles.map((role) => ({ ...role, fallbacks: sortRoleFallbacks(role.fallbacks ?? []) }));
+  const liaisonIssues = checkLiaisonAccountGuards(roles, parsed.data.accountBindings, bindingCtx, { ...options });
   if (liaisonIssues.length > 0) throw new OrchestrationConfigError(liaisonIssues);
-  const projectMergeMethodOrigins = buildProjectMergeMethodOrigins(parsed.data.projectOverrides, lookup);
-  return { version: sha256Hex(canonicalJson(parsed.data)), ...parsed.data, projectMergeMethodOrigins };
+  const tables = { ...parsed.data, roles };
+  const projectMergeMethodOrigins = buildProjectMergeMethodOrigins(tables.projectOverrides, lookup);
+  return { version: sha256Hex(canonicalJson(tables)), ...tables, projectMergeMethodOrigins };
 }

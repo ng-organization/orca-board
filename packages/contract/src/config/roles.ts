@@ -3,9 +3,7 @@ import { ReasoningEffortSchema } from "../conversation/conversation-telemetry.ts
 import { LOCAL_MACHINE_CODE } from "../shared/identifiers.ts";
 import { LIAISON_ROLE_ID, RoleIdSchema } from "../shared/vocabulary.ts";
 import {
-  AiProgramIdSchema,
-  AiProgramModeSchema,
-  TargetMachineSchema,
+  AiProgramIdSchema, AiProgramModeSchema, FixedModelIdSchema, ModelTierSchema, TargetMachineSchema,
   type AiProgramEntry,
 } from "./ai-programs.ts";
 
@@ -23,43 +21,6 @@ const UNFILLED_PLACEHOLDER_PATTERNS: readonly RegExp[] = [
   /\b(?:TBD|FIXME)\b/u,
   /\bTODO:/u,
 ];
-
-const AMBIGUOUS_MODEL_ALIASES: ReadonlySet<string> = new Set([
-  "latest",
-  "auto",
-  "default",
-  "current",
-  "stable",
-  "any",
-  "none",
-  "best",
-  "fable",
-  "opus",
-  "opusplan",
-  "sonnet",
-  "haiku",
-  "flash",
-  "flash-lite",
-  "pro",
-  "mini",
-  "nano",
-  "claude",
-  "gemini",
-  "gpt",
-  "codex",
-]);
-
-const BRACKET_CONTEXT_SUFFIX_PATTERN = /\[\d+[kKmM]?\]$/u;
-const FLOATING_MODEL_SUFFIX_PATTERN = /[-:]latest$/iu;
-
-function isFixedModelId(value: string): boolean {
-  const base = value.replace(BRACKET_CONTEXT_SUFFIX_PATTERN, "").toLowerCase();
-  return (
-    base.length > 0 &&
-    !AMBIGUOUS_MODEL_ALIASES.has(base) &&
-    !FLOATING_MODEL_SUFFIX_PATTERN.test(base)
-  );
-}
 
 export function validateRoleCharterText(text: string): string | null {
   const trimmed = text.trim();
@@ -85,32 +46,11 @@ export const CharterOverrideSchema = z.string().superRefine((text, ctx) => {
   }
 });
 
-export const FixedModelIdSchema = z
-  .string()
-  .trim()
-  .min(1, "model must be a fixed model id, not empty")
-  .max(160)
-  .refine(
-    (value) => !/[\s\p{Cc}]/u.test(value),
-    "model must not contain whitespace or control characters",
-  )
-  .refine(
-    isFixedModelId,
-    "model must be a fixed model id, not an ambiguous or floating alias (e.g. latest/auto/default/*-latest/opus/opusplan/best/flash-lite)",
-  );
-
 export const MAX_ROLE_ACCOUNT_ALIASES = 32;
 
-export const ACCOUNT_SELECTION_STRATEGIES = [
-  "quota_and_load",
-  "ordered_first_available",
-] as const;
-export const AccountSelectionStrategySchema = z.enum(
-  ACCOUNT_SELECTION_STRATEGIES,
-);
-export type AccountSelectionStrategy = z.infer<
-  typeof AccountSelectionStrategySchema
->;
+export const ACCOUNT_SELECTION_STRATEGIES = ["quota_and_load", "ordered_first_available"] as const;
+export const AccountSelectionStrategySchema = z.enum(ACCOUNT_SELECTION_STRATEGIES);
+export type AccountSelectionStrategy = z.infer<typeof AccountSelectionStrategySchema>;
 
 export const AccountAliasSchema = z
   .string()
@@ -133,19 +73,14 @@ const RoleAccountAliasArraySchema = z
     `accountAlias array must contain at most ${String(MAX_ROLE_ACCOUNT_ALIASES)} entries`,
   )
   .superRefine((aliases, ctx) => {
-    const seen = new Set<string>();
-    for (let i = 0; i < aliases.length; i += 1) {
-      const alias = aliases[i];
-      if (alias === undefined) continue;
-      if (seen.has(alias)) {
-        ctx.addIssue({
-          code: "custom",
-          path: [i],
-          message: `duplicate accountAlias "${alias}" in role account pool`,
-        });
-      }
-      seen.add(alias);
-    }
+    aliases.forEach((alias, i) => {
+      if (aliases.indexOf(alias) === i) return;
+      ctx.addIssue({
+        code: "custom",
+        path: [i],
+        message: `duplicate accountAlias "${alias}" in role account pool`,
+      });
+    });
   });
 
 export const RoleAccountAliasSchema = z.union([
@@ -173,58 +108,188 @@ export function isMasterPinnedRole(
   return role.id === LIAISON_ROLE_ID || role.canSpawnChildren;
 }
 
-export const RoleEntrySchema = z
-  .strictObject({
-    id: RoleIdSchema,
-    layer: RoleLayerSchema,
-    displayName: z.string().min(1).max(80),
-    summary: z.string().min(1).max(300),
-    charter: CharterOverrideSchema.optional(),
-    invocation: AiProgramModeSchema,
-    aiProgram: AiProgramIdSchema,
-    model: FixedModelIdSchema,
-    effort: ReasoningEffortSchema.optional(),
-    accountAlias: RoleAccountAliasSchema.optional(),
-    accountSelectionStrategy: AccountSelectionStrategySchema.optional(),
-    allowBorrowExpiring: z.boolean().optional(),
-    machine: TargetMachineSchema.optional(),
-    canSpawnChildren: z.boolean().default(false),
-    mustDifferVendorFrom: z.array(RoleIdSchema).default([]),
-    escalateQuestionsToParent: z.boolean().default(false),
-    maxConcurrentPerProject: z.number().int().min(1).max(64).optional(),
-    toolPolicy: ToolPolicySchema,
-  })
-  .superRefine((role, ctx) => {
-    if (
-      isMasterPinnedRole(role) &&
-      role.machine !== undefined &&
-      role.machine !== LOCAL_MACHINE_CODE
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["machine"],
-        message: `role "${role.id}" must run on "${LOCAL_MACHINE_CODE}" (liaison and roles with canSpawnChildren=true cannot be pinned to remote machine "${role.machine}")`,
-      });
-    }
-    if (
-      role.invocation === "gemini_app" &&
-      normalizeRoleAccountAliases(role.accountAlias).length > 1
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["accountAlias"],
-        message: `role "${role.id}" with invocation "gemini_app" supports at most one accountAlias`,
-      });
-    }
-    if (role.mustDifferVendorFrom.includes(role.id)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["mustDifferVendorFrom"],
-        message: `role "${role.id}" cannot list itself in mustDifferVendorFrom`,
-      });
-    }
+export const RoleKindSchema = z.enum(["work_group", "side"]);
+export type RoleKind = z.infer<typeof RoleKindSchema>;
+
+export const MAX_ROLE_FALLBACKS = 16;
+
+/** Role settings a fallback may replace; everything else is fixed by the role itself (ADR 0032 section 4.2). */
+const RoleFallbackOverridesSchema = z.strictObject({
+  invocation: AiProgramModeSchema.optional(),
+  aiProgram: AiProgramIdSchema.optional(),
+  model: FixedModelIdSchema.optional(),
+  effort: ReasoningEffortSchema.optional(),
+  accountAlias: RoleAccountAliasSchema.optional(),
+  accountSelectionStrategy: AccountSelectionStrategySchema.optional(),
+  allowBorrowExpiring: z.boolean().optional(),
+  machine: TargetMachineSchema.optional(),
+});
+export type RoleFallbackOverrides = z.infer<typeof RoleFallbackOverridesSchema>;
+
+export const RoleFallbackSchema = RoleFallbackOverridesSchema.extend({
+  id: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/u, "fallback id must match ^[a-z][a-z0-9_-]{0,31}$"),
+  order: z.number().int("order must be a positive integer").min(1, "order must be a positive integer"),
+  when: z.strictObject({ peerVendorIs: z.strictObject({ role: RoleIdSchema, vendor: z.string().min(1).max(64) }) }).optional(),
+});
+export type RoleFallback = z.infer<typeof RoleFallbackSchema>;
+
+const RoleFallbacksSchema = z
+  .array(RoleFallbackSchema)
+  .max(MAX_ROLE_FALLBACKS, `a role supports at most ${String(MAX_ROLE_FALLBACKS)} fallbacks`)
+  .superRefine((fallbacks, ctx) => {
+    fallbacks.forEach((fallback, index) => {
+      const earlier = fallbacks.slice(0, index);
+      if (earlier.some((other) => other.id === fallback.id)) {
+        ctx.addIssue({ code: "custom", path: [index, "id"], message: `duplicate fallback id "${fallback.id}"` });
+      }
+      const sameOrder = earlier.find((other) => other.order === fallback.order);
+      if (sameOrder !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: [index, "order"],
+          message: `fallback "${fallback.id}" has the same order ${String(fallback.order)} as fallback "${sameOrder.id}"`,
+          params: { hint: "Give every fallback of a role a different positive integer order." },
+        });
+      }
+    });
   });
-export type RoleEntry = z.infer<typeof RoleEntrySchema>;
+
+/**
+ * `kind`, `rootRoleId` and `fallbacks` are always filled in by the config loader. They stay optional here
+ * because role tables pinned in older rosters lack them: read absent as "work_group", the role's own id, and none.
+ */
+const RoleEntryObjectSchema = z.strictObject({
+  id: RoleIdSchema,
+  layer: RoleLayerSchema,
+  kind: RoleKindSchema.optional(),
+  /** Topmost role of the `extends` chain; computed by the loader, never written in TOML. */
+  rootRoleId: RoleIdSchema.optional(),
+  displayName: z.string().min(1).max(80),
+  summary: z.string().min(1).max(300),
+  charter: CharterOverrideSchema.optional(),
+  invocation: AiProgramModeSchema,
+  aiProgram: AiProgramIdSchema,
+  model: FixedModelIdSchema,
+  minModelTier: ModelTierSchema.optional(),
+  effort: ReasoningEffortSchema.optional(),
+  accountAlias: RoleAccountAliasSchema.optional(),
+  accountSelectionStrategy: AccountSelectionStrategySchema.optional(),
+  allowBorrowExpiring: z.boolean().optional(),
+  machine: TargetMachineSchema.optional(),
+  canSpawnChildren: z.boolean().default(false),
+  mustDifferVendorFrom: z.array(RoleIdSchema).default([]),
+  escalateQuestionsToParent: z.boolean().default(false),
+  maxConcurrentPerProject: z.number().int().min(1).max(64).optional(),
+  toolPolicy: ToolPolicySchema,
+  fallbacks: RoleFallbacksSchema.optional(),
+});
+export type RoleEntry = z.infer<typeof RoleEntryObjectSchema>;
+
+/** One launch candidate: the role with every setting filled in, plus the fallback it came from (`null` = main config). */
+export interface RoleCandidate {
+  readonly fallback: RoleFallback | null;
+  readonly role: Omit<RoleEntry, "fallbacks">;
+}
+
+/** Drops the fallback bookkeeping (`id`, `order`, `when`) and keeps the settings it replaces. */
+const FallbackSettingsSchema = RoleFallbackOverridesSchema.strip();
+
+export function sortRoleFallbacks(fallbacks: readonly RoleFallback[]): RoleFallback[] {
+  return [...fallbacks].sort((a, b) => a.order - b.order);
+}
+
+/**
+ * Expands a role into `[main config, ...fallbacks by ascending order]`. This is the only definition of what a
+ * fallback looks like once it takes effect; config validation and role launching must both go through it.
+ * A fallback that switches the AI program without naming accounts drops the role's accounts: an alias is bound
+ * to one account tool per device, so it means nothing to another program.
+ */
+export function resolveRoleCandidates(role: RoleEntry): readonly RoleCandidate[] {
+  const { fallbacks = [], ...main } = role;
+  const { accountAlias, ...mainWithoutAccount } = main;
+  return [
+    { fallback: null, role: main },
+    ...sortRoleFallbacks(fallbacks).map((fallback): RoleCandidate => {
+      const overrides = FallbackSettingsSchema.parse(fallback);
+      const switchesProgram = overrides.aiProgram !== undefined && overrides.aiProgram !== main.aiProgram;
+      const base = switchesProgram || accountAlias === undefined ? mainWithoutAccount : main;
+      return {
+        fallback,
+        role: {
+          ...base, ...overrides,
+          invocation: overrides.invocation ?? main.invocation,
+          aiProgram: overrides.aiProgram ?? main.aiProgram,
+          model: overrides.model ?? main.model,
+        },
+      };
+    }),
+  ];
+}
+
+/**
+ * Schema path (below the role) to blame when a check over `fields` fails for `candidate`, or `null` when the
+ * fallback sets none of them: it then fails exactly as the main config does, which is already reported.
+ */
+export function roleCandidateIssuePath(
+  role: RoleEntry,
+  candidate: RoleCandidate,
+  fields: readonly [keyof RoleFallbackOverrides, ...(keyof RoleFallbackOverrides)[]],
+): (string | number)[] | null {
+  const { fallback } = candidate;
+  if (fallback === null) return [fields[0]];
+  const field = fields.find((name) => fallback[name] !== undefined);
+  return field === undefined ? null : ["fallbacks", (role.fallbacks ?? []).indexOf(fallback), field];
+}
+
+export function describeRoleCandidate(candidate: RoleCandidate): string {
+  const role = `role "${candidate.role.id}"`;
+  return candidate.fallback === null ? role : `${role} fallback "${candidate.fallback.id}"`;
+}
+
+function checkRoleCandidates(role: RoleEntry, ctx: z.RefinementCtx): void {
+  for (const candidate of resolveRoleCandidates(role)) {
+    const { machine, invocation, accountAlias } = candidate.role;
+    const machinePath = roleCandidateIssuePath(role, candidate, ["machine"]);
+    if (machinePath !== null && isMasterPinnedRole(role) && machine !== undefined && machine !== LOCAL_MACHINE_CODE) {
+      ctx.addIssue({
+        code: "custom",
+        path: machinePath,
+        message: `${describeRoleCandidate(candidate)} must run on "${LOCAL_MACHINE_CODE}" (liaison and roles with canSpawnChildren=true cannot be pinned to remote machine "${machine}")`,
+      });
+    }
+    const accountPath = roleCandidateIssuePath(role, candidate, ["accountAlias", "invocation", "aiProgram"]);
+    if (accountPath !== null && invocation === "gemini_app" && normalizeRoleAccountAliases(accountAlias).length > 1) {
+      ctx.addIssue({
+        code: "custom",
+        path: accountPath,
+        message: `${describeRoleCandidate(candidate)} with invocation "gemini_app" supports at most one accountAlias`,
+      });
+    }
+  }
+}
+
+function checkSideRole(role: RoleEntry, ctx: z.RefinementCtx): void {
+  if (role.kind !== "side") return;
+  const hint = 'Roles with kind = "side" need layer = 1 and can_spawn_children = false.';
+  if (role.layer !== 1) {
+    ctx.addIssue({ code: "custom", path: ["layer"], message: `side role "${role.id}" must be on layer 1`, params: { hint } });
+  }
+  if (role.canSpawnChildren) {
+    ctx.addIssue({ code: "custom", path: ["canSpawnChildren"], message: `side role "${role.id}" cannot spawn children`, params: { hint } });
+  }
+}
+
+export const RoleEntrySchema = RoleEntryObjectSchema.superRefine((role, ctx) => {
+  checkRoleCandidates(role, ctx);
+  checkSideRole(role, ctx);
+  if (role.mustDifferVendorFrom.includes(role.id)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["mustDifferVendorFrom"],
+      message: `role "${role.id}" cannot list itself in mustDifferVendorFrom`,
+    });
+  }
+});
 
 function checkRoleVendorReferences(
   roles: readonly RoleEntry[],

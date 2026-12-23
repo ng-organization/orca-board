@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { AiProgramIdSchema, TargetMachineSchema } from "../config/ai-programs.ts";
-import { FixedModelIdSchema } from "../config/roles.ts";
+import { AiProgramIdSchema, FixedModelIdSchema, TargetMachineSchema } from "../config/ai-programs.ts";
 import { AccountSelectionRecordSchema } from "../quota/account-selection-schemas.ts";
 import { IssueNumberSchema } from "../shared/collaboration-identifiers.ts";
 import { MAX_AGENT_NAME_LENGTH } from "../shared/identifiers.ts";

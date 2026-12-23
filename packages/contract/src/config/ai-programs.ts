@@ -119,6 +119,57 @@ export const AiProgramTableSchema = z
   });
 export type AiProgramTable = z.infer<typeof AiProgramTableSchema>;
 
+const AMBIGUOUS_MODEL_ALIASES: ReadonlySet<string> = new Set([
+  "latest",
+  "auto",
+  "default",
+  "current",
+  "stable",
+  "any",
+  "none",
+  "best",
+  "fable",
+  "opus",
+  "opusplan",
+  "sonnet",
+  "haiku",
+  "flash",
+  "flash-lite",
+  "pro",
+  "mini",
+  "nano",
+  "claude",
+  "gemini",
+  "gpt",
+  "codex",
+]);
+
+const BRACKET_CONTEXT_SUFFIX_PATTERN = /\[\d+[kKmM]?\]$/u;
+const FLOATING_MODEL_SUFFIX_PATTERN = /[-:]latest$/iu;
+
+function isFixedModelId(value: string): boolean {
+  const base = value.replace(BRACKET_CONTEXT_SUFFIX_PATTERN, "").toLowerCase();
+  return (
+    base.length > 0 &&
+    !AMBIGUOUS_MODEL_ALIASES.has(base) &&
+    !FLOATING_MODEL_SUFFIX_PATTERN.test(base)
+  );
+}
+
+export const FixedModelIdSchema = z
+  .string()
+  .trim()
+  .min(1, "model must be a fixed model id, not empty")
+  .max(160)
+  .refine(
+    (value) => !/[\s\p{Cc}]/u.test(value),
+    "model must not contain whitespace or control characters",
+  )
+  .refine(
+    isFixedModelId,
+    "model must be a fixed model id, not an ambiguous or floating alias (e.g. latest/auto/default/*-latest/opus/opusplan/best/flash-lite)",
+  );
+
 function matchesVendorPrefix(modelLower: string, prefixLower: string): boolean {
   if (!modelLower.startsWith(prefixLower)) {
     return false;
@@ -130,6 +181,18 @@ function matchesVendorPrefix(modelLower: string, prefixLower: string): boolean {
   return next === undefined || !/[a-z]/u.test(next);
 }
 
+/** Longest matching prefix wins (case-insensitive); shared by vendor and capability-tier resolution. */
+function matchLongestPrefix<T>(modelId: string, rules: readonly (readonly [string, T])[]): T | null {
+  const normalized = modelId.trim().toLowerCase();
+  let best: { readonly length: number; readonly value: T } | null = null;
+  for (const [rawPrefix, value] of rules) {
+    const prefix = rawPrefix.trim().toLowerCase();
+    if (prefix.length === 0 || (best !== null && prefix.length <= best.length)) continue;
+    if (matchesVendorPrefix(normalized, prefix)) best = { length: prefix.length, value };
+  }
+  return best?.value ?? null;
+}
+
 /**
  * Resolves the model vendor from `modelId` using the program's prefix rules
  * (longest prefix wins; single-letter prefixes require a non-letter boundary
@@ -139,20 +202,51 @@ export function resolveModelVendor(
   modelId: string,
   program: Pick<AiProgramEntry, "modelVendorRules">,
 ): string | null {
-  const normalized = modelId.trim().toLowerCase();
-  if (normalized.length === 0) {
-    return null;
-  }
-  const rules = Object.entries(program.modelVendorRules)
-    .map(([prefix, vendor]) => [prefix.trim().toLowerCase(), vendor] as const)
-    .filter(([prefix]) => prefix.length > 0)
-    .sort((a, b) => b[0].length - a[0].length);
-  for (const [prefix, vendor] of rules) {
-    if (matchesVendorPrefix(normalized, prefix)) {
-      return vendor;
+  return matchLongestPrefix(modelId, Object.entries(program.modelVendorRules));
+}
+
+/** Model capability tiers, weakest first (ADR 0032 section 4.1). */
+export const MODEL_TIERS = ["light", "medium", "strong"] as const;
+export const ModelTierSchema = z.enum(MODEL_TIERS);
+export type ModelTier = z.infer<typeof ModelTierSchema>;
+
+const ModelTierPrefixesSchema = z
+  .array(z.string().trim().min(1, "model tier prefix must not be empty").max(160))
+  .min(1, "model tier must list at least one model id prefix");
+
+export const ModelTiersSchema = z
+  .strictObject({
+    strong: ModelTierPrefixesSchema,
+    medium: ModelTierPrefixesSchema,
+    light: ModelTierPrefixesSchema,
+  })
+  .superRefine((tiers, ctx) => {
+    const entries = MODEL_TIERS.flatMap((tier) =>
+      tiers[tier].map((prefix, index) => ({ tier, index, prefix, key: prefix.toLowerCase() })),
+    );
+    for (const entry of entries) {
+      const clash = entries.find((other) => other.key === entry.key && other.tier !== entry.tier);
+      if (clash === undefined) continue;
+      ctx.addIssue({
+        code: "custom",
+        path: [entry.tier, entry.index],
+        message: `model prefix "${entry.prefix}" is listed in both tier "${entry.tier}" and tier "${clash.tier}"`,
+        params: { hint: "Keep each model id prefix in exactly one [model_tiers] tier." },
+      });
     }
-  }
-  return null;
+  });
+export type ModelTiers = z.infer<typeof ModelTiersSchema>;
+
+/** Capability tier of a fixed model id, or `null` when no `[model_tiers]` prefix matches it. */
+export function resolveModelTier(model: string, modelTiers: ModelTiers): ModelTier | null {
+  return matchLongestPrefix(
+    model,
+    MODEL_TIERS.flatMap((tier) => modelTiers[tier].map((prefix) => [prefix, tier] as const)),
+  );
+}
+
+export function isModelTierAtLeast(tier: ModelTier, minimum: ModelTier): boolean {
+  return MODEL_TIERS.indexOf(tier) >= MODEL_TIERS.indexOf(minimum);
 }
 
 /**

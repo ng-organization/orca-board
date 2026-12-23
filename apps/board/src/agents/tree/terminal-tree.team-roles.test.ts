@@ -226,4 +226,5 @@ it("suppresses redundant side group label for side roles while keeping localized
     groupLabel: "side",
     hideRoleTag: false,
   });
+  expect(resolveTreeRowLabels("zh-CN", "worker_complex", "g-live", false).roleLabel).toBe("工人");
 });

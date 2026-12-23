@@ -10,6 +10,7 @@ import {
   WorkflowTableSchema,
   inferProjectMergeMethod,
   resolveModelVendor,
+  resolveRoleCandidates,
   type AiProgramEntry,
   type RoleEntry,
   type WorkflowNode,
@@ -208,5 +209,26 @@ describe("OrchestrationMergeConfigSchema and ProjectOverridesTableSchema", () =>
     if (!parsed.success) return;
     expect(parsed.data.merge).toEqual(ORCHESTRATION_MERGE_DEFAULTS);
     expect(parsed.data.projectOverrides).toEqual([]);
+  });
+});
+
+describe("resolveRoleCandidates (#1160)", () => {
+  it("lists the main config first, then complete fallbacks by ascending order", () => {
+    const role = makeRole("worker", {
+      effort: "high", machine: "build-box", accountAlias: ["a", "b"],
+      fallbacks: [
+        { id: "late", order: 10, aiProgram: "claude_code", model: "claude-sonnet-5-5" },
+        { id: "other_program", order: 2, aiProgram: "agy", model: "gemini-4-neon-high", effort: "low" },
+        { id: "named_account", order: 3, aiProgram: "agy", accountAlias: "c" },
+      ],
+    });
+    const candidates = resolveRoleCandidates(role);
+    expect(candidates.map(({ fallback, role: r }) => [fallback?.id ?? null, r.aiProgram, r.model, r.effort, r.machine, r.accountAlias])).toEqual([
+      [null, "claude_code", "claude-opus-5-5", "high", "build-box", ["a", "b"]],
+      ["other_program", "agy", "gemini-4-neon-high", "low", "build-box", undefined],
+      ["named_account", "agy", "claude-opus-5-5", "high", "build-box", "c"],
+      ["late", "claude_code", "claude-sonnet-5-5", "high", "build-box", ["a", "b"]],
+    ]);
+    expect(candidates.every(({ role: r }) => r.id === "worker" && !("fallbacks" in r) && !("order" in r))).toBe(true);
   });
 });

@@ -84,16 +84,19 @@ export function validateCharterText(
   return reason !== null ? { role, reason } : null;
 }
 
+/** `rootRoleId` is the top of the role's `extends` chain; its default charter applies when the role has none of its own. */
 export function resolveRoleCharterBundle(
   role: RoleId,
   roleCharterOverride?: string,
   overrides?: Partial<RoleCharterBundle>,
+  rootRoleId?: RoleId,
 ): RoleCharterBundle {
   const commonRules = (overrides?.commonRules ?? DEFAULT_COMMON_RULES).trim();
   const rawRoleCharter =
     overrides?.roleCharter ??
     roleCharterOverride ??
-    DEFAULT_ROLE_CHARTERS[role];
+    DEFAULT_ROLE_CHARTERS[role] ??
+    (rootRoleId !== undefined ? DEFAULT_ROLE_CHARTERS[rootRoleId] : undefined);
   if (rawRoleCharter === undefined) {
     throw new Error(
       `Missing charter text for custom role "${role}": provide role.charter or overrides.roleCharter`,

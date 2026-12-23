@@ -2,14 +2,23 @@ import { z } from "zod";
 import { IssueNumberSchema } from "../shared/collaboration-identifiers.ts";
 import { RoleIdSchema } from "../shared/vocabulary.ts";
 import { AccountBindingTableSchema } from "./account-bindings.ts";
-import { AiProgramTableSchema } from "./ai-programs.ts";
 import {
+  AiProgramTableSchema, ModelTiersSchema, isModelTierAtLeast, resolveModelTier,
+  type AiProgramEntry, type ModelTiers,
+} from "./ai-programs.ts";
+import {
+  DEFAULT_ORCHESTRATION_LIMITS,
+  MainAheadWatchTableSchema,
   ORCHESTRATION_MERGE_DEFAULTS,
+  OrchestrationLimitsSchema,
   OrchestrationMergeConfigSchema,
   OrchestrationWorktreeConfigSchema,
   ProjectOverridesTableSchema,
 } from "./project-merge.ts";
-import { RoleTableSchema, normalizeRoleAccountAliases } from "./roles.ts";
+import {
+  RoleTableSchema, describeRoleCandidate, normalizeRoleAccountAliases, resolveRoleCandidates, roleCandidateIssuePath,
+  type RoleCandidate, type RoleEntry, type RoleTable,
+} from "./roles.ts";
 
 export const REPORT_KINDS = ["done", "decide", "stuck"] as const;
 export const ReportKindSchema = z.enum(REPORT_KINDS);
@@ -157,52 +166,112 @@ export const WorkflowTableSchema = z
   });
 export type WorkflowTable = z.infer<typeof WorkflowTableSchema>;
 
-function validateRoleProgramRefs(
-  roles: z.infer<typeof RoleTableSchema>,
-  programsById: ReadonlyMap<string, z.infer<typeof AiProgramTableSchema>[number]>,
-  ctx: z.RefinementCtx,
+type RoleTables = {
+  readonly roles: RoleTable;
+  readonly programsById: ReadonlyMap<string, AiProgramEntry>;
+  readonly modelTiers: ModelTiers;
+};
+
+function checkCandidateProgram(
+  role: RoleEntry, candidate: RoleCandidate, programsById: RoleTables["programsById"],
+  report: (path: (string | number)[] | null, message: string) => void,
 ): void {
-  for (let i = 0; i < roles.length; i += 1) {
-    const role = roles[i];
-    if (role === undefined) continue;
-    const program = programsById.get(role.aiProgram);
-    if (program === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["roles", i, "aiProgram"],
-        message: `role "${role.id}" references unknown aiProgram "${role.aiProgram}"`,
-      });
-      continue;
-    }
-    if (role.invocation !== program.mode) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["roles", i, "invocation"],
-        message: `role "${role.id}" invocation "${role.invocation}" does not match aiProgram "${program.id}" mode "${program.mode}"`,
-      });
-    }
-    if (
-      program.mode === "gemini_app" &&
-      normalizeRoleAccountAliases(role.accountAlias).length > 1
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["roles", i, "accountAlias"],
-        message: `role "${role.id}" using gemini_app program "${program.id}" supports at most one accountAlias`,
-      });
-    }
+  const label = describeRoleCandidate(candidate);
+  const { aiProgram, invocation, accountAlias } = candidate.role;
+  const program = programsById.get(aiProgram);
+  if (program === undefined) {
+    report(roleCandidateIssuePath(role, candidate, ["aiProgram"]), `${label} references unknown aiProgram "${aiProgram}"`);
+    return;
   }
+  if (invocation !== program.mode) {
+    report(
+      roleCandidateIssuePath(role, candidate, ["invocation", "aiProgram"]),
+      `${label} invocation "${invocation}" does not match aiProgram "${program.id}" mode "${program.mode}"`,
+    );
+  }
+  if (program.mode === "gemini_app" && normalizeRoleAccountAliases(accountAlias).length > 1) {
+    report(
+      roleCandidateIssuePath(role, candidate, ["accountAlias", "aiProgram", "invocation"]),
+      `${label} using gemini_app program "${program.id}" supports at most one accountAlias`,
+    );
+  }
+}
+
+function describeTierViolation(candidate: RoleCandidate, modelTiers: ModelTiers): { readonly message: string; readonly hint: string } | null {
+  const { model, minModelTier } = candidate.role;
+  if (minModelTier === undefined) return null;
+  const tier = resolveModelTier(model, modelTiers);
+  if (tier !== null && isModelTierAtLeast(tier, minModelTier)) return null;
+  const label = describeRoleCandidate(candidate);
+  return tier === null
+    ? {
+        message: `${label} model "${model}" matches no [model_tiers] prefix, so min_model_tier = "${minModelTier}" cannot be checked`,
+        hint: "Add a prefix for this model to the right tier under [model_tiers] in the local orchestration.toml; a local tier list replaces the default one, so repeat the prefixes you still need.",
+      }
+    : {
+        message: `${label} model "${model}" is tier "${tier}", below min_model_tier = "${minModelTier}"`,
+        hint: `Use a model of tier "${minModelTier}" or above.`,
+      };
+}
+
+function validateRoleCandidates(tables: RoleTables, ctx: z.RefinementCtx): void {
+  tables.roles.forEach((role, i) => {
+    for (const candidate of resolveRoleCandidates(role)) {
+      const report = (path: (string | number)[] | null, message: string, hint?: string): void => {
+        if (path === null) return;
+        ctx.addIssue({ code: "custom", path: ["roles", i, ...path], message, ...(hint !== undefined ? { params: { hint } } : {}) });
+      };
+      checkCandidateProgram(role, candidate, tables.programsById, report);
+      const violation = describeTierViolation(candidate, tables.modelTiers);
+      if (violation !== null) report(roleCandidateIssuePath(role, candidate, ["model"]), violation.message, violation.hint);
+    }
+  });
+}
+
+function validatePeerVendorConditions(tables: RoleTables, ctx: z.RefinementCtx): void {
+  const rootRoleIds = new Set(tables.roles.filter((role) => (role.rootRoleId ?? role.id) === role.id).map((role) => role.id));
+  const vendors = new Set([...tables.programsById.values()].flatMap((program) => Object.values(program.modelVendorRules)));
+  tables.roles.forEach((role, i) => {
+    (role.fallbacks ?? []).forEach((fallback, j) => {
+      const peer = fallback.when?.peerVendorIs;
+      if (peer === undefined) return;
+      const path = ["roles", i, "fallbacks", j, "when", "peerVendorIs"];
+      if (!rootRoleIds.has(peer.role)) {
+        ctx.addIssue({
+          code: "custom", path: [...path, "role"],
+          message: `role "${role.id}" fallback "${fallback.id}" condition peer_vendor_is.role "${peer.role}" is not a root role`,
+          params: { hint: "Name an existing role that does not declare extends." },
+        });
+      }
+      if (!vendors.has(peer.vendor)) {
+        ctx.addIssue({
+          code: "custom", path: [...path, "vendor"],
+          message: `role "${role.id}" fallback "${fallback.id}" condition peer_vendor_is.vendor "${peer.vendor}" is not a known vendor`,
+          params: { hint: `Use a vendor from ai_programs.*.model_vendor_rules: ${[...vendors].sort().join(", ")}.` },
+        });
+      }
+    });
+  });
 }
 
 function validateWorkflowRefs(
   workflow: WorkflowTable,
-  roleIds: ReadonlySet<string>,
+  rolesById: ReadonlyMap<string, RoleEntry>,
   ctx: z.RefinementCtx,
 ): void {
   for (let i = 0; i < workflow.length; i += 1) {
     const node = workflow[i];
     if (node === undefined) continue;
-    if (!roleIds.has(node.ownerRole)) {
+    const owner = rolesById.get(node.ownerRole);
+    if (owner?.kind === "side") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["workflow", i, "ownerRole"],
+        message: `workflow node "${node.id}" cannot be owned by side role "${node.ownerRole}"`,
+        params: { hint: 'Side roles stay outside work groups; pick a role without kind = "side".' },
+      });
+    }
+    if (owner === undefined) {
       ctx.addIssue({
         code: "custom",
         path: ["workflow", i, "ownerRole"],
@@ -212,87 +281,10 @@ function validateWorkflowRefs(
   }
 }
 
-export const DEFAULT_ORCHESTRATION_LIMITS = {
-  stallMinutes: 20,
-  quotaRelaunchGapMinutes: 10,
-  newGroupGraceSeconds: 180,
-  supervisorIntervalSeconds: 30,
-  gcSweepGapSeconds: 300,
-  accountQuotaCapPct: 100, fiveHourQuotaCapPct: 90, burnBeforeResetHours: 12, borrowMinRemainingPct: 10, quotaMaxStaleSeconds: 1800,
-} as const;
-
-export const OrchestrationLimitsSchema = z.strictObject({
-  stallMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.stallMinutes),
-  quotaRelaunchGapMinutes: z.number().int().min(1).max(1440).default(DEFAULT_ORCHESTRATION_LIMITS.quotaRelaunchGapMinutes),
-  newGroupGraceSeconds: z.number().int().min(0).max(3600).default(DEFAULT_ORCHESTRATION_LIMITS.newGroupGraceSeconds),
-  supervisorIntervalSeconds: z.number().int().min(1).max(600).default(DEFAULT_ORCHESTRATION_LIMITS.supervisorIntervalSeconds),
-  gcSweepGapSeconds: z.number().int().min(0).max(86400).default(DEFAULT_ORCHESTRATION_LIMITS.gcSweepGapSeconds),
-  accountQuotaCapPct: z.number().int().min(1).max(100).default(DEFAULT_ORCHESTRATION_LIMITS.accountQuotaCapPct),
-  fiveHourQuotaCapPct: z.number().int().min(1).max(100).default(DEFAULT_ORCHESTRATION_LIMITS.fiveHourQuotaCapPct),
-  burnBeforeResetHours: z.number().int().min(0).max(168).default(DEFAULT_ORCHESTRATION_LIMITS.burnBeforeResetHours),
-  borrowMinRemainingPct: z.number().int().min(1).max(100).default(DEFAULT_ORCHESTRATION_LIMITS.borrowMinRemainingPct),
-  quotaMaxStaleSeconds: z.number().int().min(60).max(86400).default(DEFAULT_ORCHESTRATION_LIMITS.quotaMaxStaleSeconds),
-});
-export type OrchestrationLimits = z.infer<typeof OrchestrationLimitsSchema>;
-
-export const DEFAULT_MAIN_AHEAD_IGNORE_PATTERNS = ["docs/**", "*.md"] as const;
-
-function noControlPathSchema(label: string) {
-  return z
-    .string()
-    .min(1)
-    .max(1024)
-    .refine(isNonBlankText, `${label} must not be blank`)
-    .refine((value) => !/\p{Cc}/u.test(value), `${label} must not contain control characters`);
-}
-
-function noWhitespaceTokenSchema(maxLength: number, label: string) {
-  return z
-    .string()
-    .min(1)
-    .max(maxLength)
-    .refine((value) => !/[\s\p{Cc}]/u.test(value), `${label} must not contain whitespace or control characters`);
-}
-
-export const MainAheadWatchEntrySchema = z.strictObject({
-  id: z
-    .string()
-    .regex(
-      /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/u,
-      "mainAhead watch id must match ^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$",
-    ),
-  repoDir: noControlPathSchema("repoDir"),
-  deployedDir: noControlPathSchema("deployedDir"),
-  remote: noWhitespaceTokenSchema(64, "remote").default("origin"),
-  branch: noWhitespaceTokenSchema(128, "branch").default("main"),
-  ignorePatterns: z
-    .array(z.string().min(1).max(200))
-    .max(64)
-    .default(() => [...DEFAULT_MAIN_AHEAD_IGNORE_PATTERNS]),
-});
-export type MainAheadWatchEntry = z.infer<typeof MainAheadWatchEntrySchema>;
-
-export const MainAheadWatchTableSchema = z
-  .array(MainAheadWatchEntrySchema)
-  .superRefine((entries, ctx) => {
-    const seen = new Set<string>();
-    for (let i = 0; i < entries.length; i += 1) {
-      const entry = entries[i];
-      if (entry === undefined) continue;
-      if (seen.has(entry.id)) {
-        ctx.addIssue({
-          code: "custom",
-          path: [i, "id"],
-          message: `duplicate mainAhead watch id "${entry.id}"`,
-        });
-      }
-      seen.add(entry.id);
-    }
-  });
-export type MainAheadWatchTable = z.infer<typeof MainAheadWatchTableSchema>;
-
 export const OrchestrationTablesSchema = z
   .strictObject({
+    /** Omitted by callers that predate tiers: no prefix is known then, so no role may declare `minModelTier`. */
+    modelTiers: ModelTiersSchema.default(() => ({ strong: [], medium: [], light: [] })),
     roles: RoleTableSchema,
     aiPrograms: AiProgramTableSchema,
     workflow: WorkflowTableSchema,
@@ -312,8 +304,9 @@ export const OrchestrationTablesSchema = z
     const programsById = new Map(
       tables.aiPrograms.map((program) => [program.id, program]),
     );
-    const roleIds = new Set(tables.roles.map((role) => role.id));
-    validateRoleProgramRefs(tables.roles, programsById, ctx);
-    validateWorkflowRefs(tables.workflow, roleIds, ctx);
+    const roleTables: RoleTables = { roles: tables.roles, programsById, modelTiers: tables.modelTiers };
+    validateRoleCandidates(roleTables, ctx);
+    validatePeerVendorConditions(roleTables, ctx);
+    validateWorkflowRefs(tables.workflow, new Map(tables.roles.map((role) => [role.id, role])), ctx);
   });
 export type OrchestrationTables = z.infer<typeof OrchestrationTablesSchema>;

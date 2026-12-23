@@ -23,7 +23,7 @@ export function parseKnownTeamRole(roleLabel: string | null): KnownTeamRoleKey |
   if (roleLabel === "liaison" || roleLabel === "dispatcher" || roleLabel === "lead" || roleLabel === "reviewer" || roleLabel === "verifier") {
     return DIRECT_TEAM_ROLES.has(roleLabel) ? roleLabel : null;
   }
-  return roleLabel === "worker" || roleLabel.startsWith("worker.") ? "worker" : null;
+  return roleLabel === "worker" || roleLabel === "worker_complex" || roleLabel.startsWith("worker.") ? "worker" : null;
 }
 
 export function isSideRole(roleLabel: string | null, groupLabel: string | null): boolean {

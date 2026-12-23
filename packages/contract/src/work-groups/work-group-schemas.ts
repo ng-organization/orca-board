@@ -1,11 +1,12 @@
 import { z } from "zod";
 import {
   AiProgramIdSchema,
+  FixedModelIdSchema,
   PinnedAiProgramEntrySchema,
   TargetMachineSchema,
   type PinnedAiProgramEntry,
 } from "../config/ai-programs.ts";
-import { FixedModelIdSchema, RoleEntrySchema } from "../config/roles.ts";
+import { RoleEntrySchema } from "../config/roles.ts";
 import {
   ACCOUNT_SELECTION_FAILURES_MAX,
   AccountSelectionFailureRecordSchema,

@@ -221,15 +221,26 @@ interface TomlScanState {
   readonly arrayCounters: Map<string, number>;
 }
 
+/** Inserts the current element index after every array-of-tables segment a nested header passes through. */
+function resolveHeaderPath(path: readonly string[], arrayCounters: ReadonlyMap<string, number>): readonly string[] {
+  const resolved: string[] = [];
+  path.forEach((segment, index) => {
+    resolved.push(segment);
+    const arrayIndex = index < path.length - 1 ? arrayCounters.get(resolved.join("\0")) : undefined;
+    if (arrayIndex !== undefined) resolved.push(String(arrayIndex));
+  });
+  return resolved;
+}
+
 function applyTableHeader(
   header: { readonly isArrayTable: boolean; readonly path: readonly string[] },
   lineNumber: number,
   target: readonly string[],
   state: TomlScanState,
 ): void {
-  state.currentSection = header.path;
+  state.currentSection = resolveHeaderPath(header.path, state.arrayCounters);
   if (header.isArrayTable) {
-    const key = header.path.join(".");
+    const key = state.currentSection.join("\0");
     const nextIdx = (state.arrayCounters.get(key) ?? -1) + 1;
     state.arrayCounters.set(key, nextIdx);
     state.currentArrayIndex = nextIdx;

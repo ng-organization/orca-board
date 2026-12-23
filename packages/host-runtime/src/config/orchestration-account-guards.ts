@@ -56,10 +56,10 @@ export function findMissingDefaultLimitKeys(
   return issues;
 }
 
+/** Every account a role may run on: its own plus those named by its fallbacks. */
 function aliasesOf(role: RoleTable[number]): readonly string[] {
-  const alias = role.accountAlias;
-  if (alias === undefined) return [];
-  return Array.isArray(alias) ? alias : [alias];
+  const declared = [role.accountAlias, ...(role.fallbacks ?? []).map((fallback) => fallback.accountAlias)];
+  return [...new Set(declared.flatMap((alias) => alias ?? []))];
 }
 
 /**

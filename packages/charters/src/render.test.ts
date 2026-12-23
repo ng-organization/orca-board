@@ -284,4 +284,14 @@ describe("renderRoleLaunchAssets gemini_app and custom adapters", () => {
     expect(customAssets.command).toEqual(["my-tool", "--model", "acme-coder-1"]);
     expect(customAssets.statusReporting).toBe("unknown");
   });
+
+  it("gives a role that extends worker the worker charter unless it brings its own (#1160)", () => {
+    const agy = makeProgram("agy", "builtin:agy", "cli");
+    const render = (extra: Partial<RoleEntry>): string => renderRoleLaunchAssets({
+      role: makeRole("worker_complex", agy, "gemini-4-neon-high", { toolPolicy: "worker", rootRoleId: "worker", ...extra }),
+      program: agy, roleDirPath: "/private/role", settingsFilePath: "/private/role/settings.json", cwd: "/workspace/repo",
+    }).files[0]?.content ?? "";
+    expect(render({})).toContain(DEFAULT_ROLE_CHARTERS["worker"]);
+    expect(render({ charter: "# Own Charter" })).not.toContain(DEFAULT_ROLE_CHARTERS["worker"]);
+  });
 });
