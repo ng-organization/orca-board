@@ -23,8 +23,10 @@ it("发版包不带的小文件一律算放错，跟发版打包的筛选一致"
     "watchdog-test-fixture.part.ts",
     "watchdog.integration-helper.part.ts",
     "watchdog.e2e-helper.part.ts",
+    "watchdog.test.part.ts",
+    "watchdog.integration.test.part.ts",
   ].map((name) => `apps/server/src/service/${name}`);
   const leftOut = files.filter((file) => isExcludedFromReleaseCopy(file));
-  expect(leftOut).toHaveLength(7);
+  expect(leftOut).toHaveLength(9);
   expect(checkPartPlacement(files).map(({ path }) => path)).toEqual(leftOut);
 });

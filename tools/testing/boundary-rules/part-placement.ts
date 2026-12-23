@@ -37,7 +37,7 @@ const PART_PLACES: readonly PartPlace[] = [
 
 /** 发版包不带的文件，跟 tools/release/packaging/staging.ts 的筛选一致；程序也就不会收。 */
 const LEFT_OUT_OF_RELEASE_RE =
-  /(?:^|\/)(?:(?:node_modules|dist|coverage|testing)\/|[^/]+(?:-test-fixture|\.(?:integration|e2e)-helper)\.[^/]+$)/u;
+  /(?:^|\/)(?:(?:node_modules|dist|coverage|testing)\/|[^/]+(?:\.test|-test-fixture|\.(?:integration|e2e)-helper)\.[^/]+$)/u;
 
 function isWellPlaced(filePath: string): boolean {
   if (LEFT_OUT_OF_RELEASE_RE.test(filePath)) return false;
@@ -67,7 +67,7 @@ export function checkPartPlacement(files: readonly string[]): readonly PartPlace
       const places = suggestPlaces(filePath).map(({ dir, shape }) => `${dir}${shape}`);
       return {
         path: filePath,
-        message: `登记用的小文件 "${filePath}" 放在这里，程序不会收进来；请移到 ${places.join("、")}，不要放进 testing/，文件名也不要带 -test-fixture、.integration-helper 或 .e2e-helper。`,
+        message: `登记用的小文件 "${filePath}" 放在这里，程序不会收进来；请移到 ${places.join("、")}，不要放进 testing/，文件名也不要带 .test、-test-fixture、.integration-helper 或 .e2e-helper。`,
       };
     });
 }
