@@ -11,7 +11,7 @@ import {
   createGuardRepoPair,
   createGuardTempDir,
   removeGuardTempDir,
-} from "../../testing/fixtures/guard-workspace.ts";
+} from "../../testing/temp-cleanup/guard-workspace.ts";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 export const INSTALL_SHIMS_SCRIPT = resolve(import.meta.dirname, "..", "..", "install-shims.ts");

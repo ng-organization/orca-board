@@ -1,7 +1,7 @@
 // 缓存只存哈希和数字，两路输出只有判定：搜不到原话、路径、会话号、工作目录、清单内容（各种编码都搜）。
 import { basename, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { cleanupGuardTempDirs } from "../../testing/fixtures/guard-workspace.ts";
+import { cleanupGuardTempDirs } from "../../testing/temp-cleanup/guard-workspace.ts";
 import {
   NEGATIVES,
   POSITIVES,

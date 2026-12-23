@@ -1,7 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { createIsolatedToolBin, runRealGit, spawnCommand } from "./guard-runner.ts";
+import { createIsolatedToolBin, runRealGit, spawnCommand } from "../fixtures/guard-runner.ts";
 import {
   cleanupGuardTempDirs,
   createGuardRepoPair,

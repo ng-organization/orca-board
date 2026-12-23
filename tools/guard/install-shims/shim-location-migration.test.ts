@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { access, chmod, lstat, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { createGuardTempDir, removeGuardTempDir } from "../../testing/fixtures/guard-workspace.ts";
+import { createGuardTempDir, removeGuardTempDir } from "../../testing/temp-cleanup/guard-workspace.ts";
 import { migrateLegacyShimsIfNeeded, resolveInstallLocationPlan, type ResolvedInstallLocationPlan } from "./shim-location-migration.ts";
 
 let root: string;
