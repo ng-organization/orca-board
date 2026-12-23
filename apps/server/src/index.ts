@@ -30,6 +30,7 @@ import { createAgentLaunchService, type AgentLaunchService } from "./service/age
 import { createAgentSlashCommandsService, type AgentSlashCommandsService } from "./service/agent-slash-commands-service.ts";
 import { createAlertsService, type AlertsService, type StartServerAlertsOptions } from "./service/alerts-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
+import { createBoardProjectResolver } from "./service/board-project-resolver.ts";
 import type { BoardService } from "./service/board-service.ts";
 import type { CiService } from "./service/ci-service.ts";
 import { createConversationService, type ConversationService } from "./service/conversation-service.ts";
@@ -164,7 +165,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     herdrClient, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, localProbe,
     ...(options?.claudeHomeDir !== undefined ? { claudeHomeDir: options.claudeHomeDir } : {}),
   });
-  const projectResolver = resolveProjectResolver(config, herdrClient, logger, options?.projectResolver, options?.now);
+  const projectResolver = createBoardProjectResolver(resolveProjectResolver(config, herdrClient, logger, options?.projectResolver, options?.now), { stateDir: config.paths.stateDir, logger, ...nowOpt });
   const { boardService, workGroupService, eventBus } = createCoreBoardAndWorkGroups({
     config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService, quotaService,
     getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, sessionLocator, remoteQueue, logger, homeOpt, nowOpt,
@@ -234,7 +235,11 @@ export async function startServer(options?: StartServerOptions): Promise<Running
   try {
     runtime = assembleRuntime(config, orchestration, logger, options);
     const activeRuntime = runtime;
-    await activeRuntime.serviceParts.startAround(() => Promise.all([activeRuntime.boardService.start(), activeRuntime.tailscaleHostResolver.start()]));
+    await activeRuntime.serviceParts.startAround(() => {
+      // The port opens without this name: until it is known, requests using it are refused.
+      activeRuntime.tailscaleHostResolver.start().catch((err: unknown) => { logger.error("tailscale_host_start_failed", { error: err }); });
+      return activeRuntime.boardService.start();
+    });
     const localCoreId = activeRuntime.boardService.getLocalCoreId?.() ?? null;
     if (localCoreId !== null) await loadServerOrchestrationConfig(config, options, localCoreId, logger);
     const readBoardStaticAsset = resolveBoardStaticReader(options);
