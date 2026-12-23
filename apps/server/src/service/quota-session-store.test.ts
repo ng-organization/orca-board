@@ -94,3 +94,18 @@ it("filters stale updatedAt and Linux procStartTicks mismatches, preferring non-
   });
   expect(winner).toBe("sess-claude-new");
 });
+
+it("ignores a lone by-pid index written before the terminal was created, since the pid may have been reused", async () => {
+  const { stateDir, byPidDir } = makeStateDir();
+  const store = createSessionQuotaStore({ stateDir });
+  const terminalCreatedMs = Date.parse("2026-12-20T05:00:00.000Z");
+  const lookUpWithIndexWrittenAt = (updatedAtMs: number): Promise<string | null> => {
+    writeJson(join(byPidDir, "201.json"), {
+      schemaVersion: 1, pid: 201, sessionId: "sess-only", updatedAt: new Date(updatedAtMs).toISOString(), procStartTicks: null,
+    });
+    return store.findSessionIdByProcessNodes({ terminalCreatedMs, nodes: [{ pid: 201, ppid: 1, startTimeTicks: null, comm: "claude" }] });
+  };
+
+  expect(await lookUpWithIndexWrittenAt(terminalCreatedMs - 60_000)).toBeNull();
+  expect(await lookUpWithIndexWrittenAt(terminalCreatedMs + 1_000)).toBe("sess-only");
+});
