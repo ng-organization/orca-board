@@ -12,9 +12,9 @@ import type { ReactElement } from "react";
 import {
   floorQuotaPct,
   formatQuotaAccountLabel,
-  formatQuotaResetLabel,
   formatQuotaUnavailableShortReason,
 } from "../../quota/quota-labels.ts";
+import { QuotaResetText } from "../../quota/QuotaWindowCell.tsx";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import {
   formatQuotaAsOfLabel,
@@ -70,9 +70,11 @@ function MeasuredQuotaWindowRow(props: {
           <span>{label}</span>
         </span>
         <span className="inline-flex min-w-0 items-baseline gap-2 text-compact tabular-nums">
-          <span className={pctClass}>{t(locale, "quota.window_pct", { pct })}</span>
+          <span className={mergeClassNames("shrink-0", pctClass)}>{t(locale, "quota.window_pct", { pct })}</span>
           {win.resetsAt !== null ? (
-            <span className="truncate text-text-muted">{formatQuotaResetLabel(locale, win.resetsAt, referenceNowMs)}</span>
+            <span className="flex min-w-0 flex-wrap justify-end gap-x-1 text-text-muted">
+              <QuotaResetText locale={locale} window={win} referenceNowMs={referenceNowMs} />
+            </span>
           ) : null}
         </span>
       </div>
@@ -88,13 +90,12 @@ function DetailQuotaWindowRow(props: {
   readonly label: LocalizedText;
   readonly window: QuotaWindow;
   readonly referenceNowMs: number;
-  readonly isReset?: boolean;
   readonly muted?: boolean;
 }): ReactElement {
   if (props.window.status !== "measured") {
     return <StaticQuotaWindowRow label={props.label} text={resolveNonMeasuredWindowText(props.locale, props.window)} />;
   }
-  if (props.isReset === true) {
+  if (isQuotaWindowReset(props.window, props.referenceNowMs)) {
     return <StaticQuotaWindowRow label={props.label} text={t(props.locale, "quota.window_reset_awaiting_refresh")} />;
   }
   return (
@@ -138,7 +139,6 @@ function SelfReportedQuotaSection(props: {
   const asOf = formatQuotaAsOfLabel(locale, quota.dataUpdatedAt, referenceNowMs);
   const fiveHourWindow = quota.fiveHour ?? { status: "not_reported" as const };
   const sevenDayWindow = quota.sevenDay ?? { status: "not_reported" as const };
-  const hasValidClock = Number.isFinite(referenceNowMs) && referenceNowMs > 0;
   return (
     <div className={SECTION_CLASS}>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -152,8 +152,8 @@ function SelfReportedQuotaSection(props: {
           {stale ? t(locale, "quota.expired_as_of", { asOf }) : asOf}
         </p>
       ) : null}
-      <DetailQuotaWindowRow locale={locale} label={t(locale, "quota.window_five_hour")} window={fiveHourWindow} referenceNowMs={referenceNowMs} isReset={hasValidClock && isQuotaWindowReset(fiveHourWindow, referenceNowMs)} muted={stale} />
-      <DetailQuotaWindowRow locale={locale} label={t(locale, "quota.window_seven_day")} window={sevenDayWindow} referenceNowMs={referenceNowMs} isReset={hasValidClock && isQuotaWindowReset(sevenDayWindow, referenceNowMs)} muted={stale} />
+      <DetailQuotaWindowRow locale={locale} label={t(locale, "quota.window_five_hour")} window={fiveHourWindow} referenceNowMs={referenceNowMs} muted={stale} />
+      <DetailQuotaWindowRow locale={locale} label={t(locale, "quota.window_seven_day")} window={sevenDayWindow} referenceNowMs={referenceNowMs} muted={stale} />
     </div>
   );
 }

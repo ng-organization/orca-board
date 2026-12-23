@@ -1,5 +1,5 @@
-import type { QuotaAccount, QuotaExtraPool } from "@orca-board/contract";
-import { t, type Locale } from "@orca-board/i18n";
+import { isQuotaWindowReset, type QuotaAccount, type QuotaExtraPool, type QuotaWindow } from "@orca-board/contract";
+import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { QuotaWindowCell } from "./QuotaWindowCell.tsx";
 import {
@@ -18,9 +18,9 @@ export interface QuotaAccountRowProps {
   readonly referenceNowMs: number;
 }
 
-function AccountBadges(props: { readonly locale: Locale; readonly account: QuotaAccount }): ReactElement | null {
-  const { locale, account } = props;
-  const exhausted = account.status === "ok" && isAccountExhausted(account);
+function AccountBadges(props: QuotaAccountRowProps): ReactElement | null {
+  const { locale, account, referenceNowMs } = props;
+  const exhausted = account.status === "ok" && isAccountExhausted(account, referenceNowMs);
   const showAny = account.active || account.disabled || account.planLabel !== null || exhausted;
   if (!showAny) return null;
 
@@ -50,21 +50,31 @@ function AccountBadges(props: { readonly locale: Locale; readonly account: Quota
   );
 }
 
-function ExtraPoolRow(props: { readonly locale: Locale; readonly pool: QuotaExtraPool }): ReactElement {
-  const { locale, pool } = props;
+function formatPoolWindowValue(locale: Locale, window: QuotaWindow, referenceNowMs: number): LocalizedText {
+  return isQuotaWindowReset(window, referenceNowMs)
+    ? t(locale, "quota.window_reset_awaiting_refresh")
+    : formatQuotaCompactWindowValue(locale, window);
+}
+
+function ExtraPoolRow(props: {
+  readonly locale: Locale;
+  readonly pool: QuotaExtraPool;
+  readonly referenceNowMs: number;
+}): ReactElement {
+  const { locale, pool, referenceNowMs } = props;
   const fiveHour = t(locale, "quota.extra_pool_window", {
     label: t(locale, "quota.window_five_hour"),
-    value: formatQuotaCompactWindowValue(locale, pool.fiveHour),
+    value: formatPoolWindowValue(locale, pool.fiveHour, referenceNowMs),
   });
   const sevenDay = t(locale, "quota.extra_pool_window", {
     label: t(locale, "quota.window_seven_day"),
-    value: formatQuotaCompactWindowValue(locale, pool.sevenDay),
+    value: formatPoolWindowValue(locale, pool.sevenDay, referenceNowMs),
   });
 
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md bg-bg-subtle px-2 py-1 text-caption leading-tight text-text-secondary tabular-nums">
       <span className="min-w-0 wrap-anywhere text-text-muted">{formatQuotaExtraPoolLabel(locale, pool)}</span>
-      <span className="whitespace-nowrap">
+      <span className="min-w-0">
         {t(locale, "quota.extra_pool_pair", { fiveHour, sevenDay })}
       </span>
     </div>
@@ -108,7 +118,7 @@ export function QuotaAccountRow(props: QuotaAccountRowProps): ReactElement {
           <span className="min-w-0 text-agent leading-tight font-semibold wrap-anywhere text-text-primary tabular-nums">
             {formatQuotaAccountLabel(locale, account)}
           </span>
-          <AccountBadges locale={locale} account={account} />
+          <AccountBadges locale={locale} account={account} referenceNowMs={referenceNowMs} />
         </div>
 
         {account.status === "unavailable" ? (
@@ -136,7 +146,7 @@ export function QuotaAccountRow(props: QuotaAccountRowProps): ReactElement {
       {account.extraPools.length > 0 ? (
         <div className="flex flex-col gap-1">
           {account.extraPools.map((pool) => (
-            <ExtraPoolRow key={pool.poolKey} locale={locale} pool={pool} />
+            <ExtraPoolRow key={pool.poolKey} locale={locale} pool={pool} referenceNowMs={referenceNowMs} />
           ))}
         </div>
       ) : null}

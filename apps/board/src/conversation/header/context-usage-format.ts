@@ -121,10 +121,13 @@ export function computeEffectiveHasHighUsage(
   referenceNowMs?: number,
 ): boolean {
   if (quota === null || quota === undefined || quota.status !== "matched") return false;
-  if (quota.source !== "session_self_reported") return quota.hasHighUsage;
   const nowMs = referenceNowMs ?? 0;
   if (nowMs <= 0 || !Number.isFinite(nowMs)) return quota.hasHighUsage;
-  if (isAgentQuotaStale(quota, nowMs)) return false;
+  if (isSelfReportedQuota(quota)) {
+    if (isAgentQuotaStale(quota, nowMs)) return false;
+  } else if (!isQuotaWindowReset(quota.fiveHour, nowMs) && !isQuotaWindowReset(quota.sevenDay, nowMs)) {
+    return quota.hasHighUsage;
+  }
   const isActiveHigh = (win: QuotaWindow | null): boolean =>
     win !== null &&
     win.status === "measured" &&
@@ -156,12 +159,10 @@ export function formatQuotaAsOfLabel(
 
 function asActiveMeasuredWindow(
   window: QuotaWindow | null,
-  isSelfReported: boolean,
   referenceNowMs: number | undefined,
 ): QuotaMeasuredWindow | null {
   if (window?.status !== "measured") return null;
   if (
-    isSelfReported &&
     referenceNowMs !== undefined &&
     referenceNowMs > 0 &&
     isQuotaWindowReset(window, referenceNowMs)
@@ -193,9 +194,8 @@ function resolveHighQuotaAlert(
   if (!computeEffectiveHasHighUsage(quota, referenceNowMs) || quota === null || quota === undefined) {
     return null;
   }
-  const selfReported = isSelfReportedQuota(quota);
-  const fiveMeasured = asActiveMeasuredWindow(quota.fiveHour, selfReported, referenceNowMs);
-  const sevenMeasured = asActiveMeasuredWindow(quota.sevenDay, selfReported, referenceNowMs);
+  const fiveMeasured = asActiveMeasuredWindow(quota.fiveHour, referenceNowMs);
+  const sevenMeasured = asActiveMeasuredWindow(quota.sevenDay, referenceNowMs);
   const fiveCandidate =
     fiveMeasured !== null
       ? { label: t(locale, "quota.window_five_hour"), window: fiveMeasured }

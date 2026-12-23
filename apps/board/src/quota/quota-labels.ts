@@ -1,10 +1,12 @@
 import {
   QUOTA_THIRD_PARTY_POOL_KEY,
   classifyQuotaUsageLevel,
+  isQuotaWindowReset,
   QUOTA_UNAVAILABLE_REASON_I18N_KEYS,
   type ListQuotaOutput,
   type QuotaAccount,
   type QuotaExtraPool,
+  type QuotaMeasuredWindow,
   type QuotaProvider,
   type QuotaProviderGroup,
   type QuotaUnavailableReason,
@@ -154,6 +156,41 @@ export function formatQuotaResetLabel(
   return t(locale, "quota.window_reset_date_at", { date: dateLabel, time: clock });
 }
 
+const MINUTE_MS = 60_000;
+const MINUTES_PER_HOUR = 60;
+const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
+
+function formatRemaining(locale: Locale, remainingMs: number): LocalizedText {
+  const totalMinutes = Math.floor(remainingMs / MINUTE_MS);
+  if (totalMinutes < 1) return t(locale, "quota.window_remaining_under_minute");
+  const days = Math.floor(totalMinutes / MINUTES_PER_DAY);
+  const hours = Math.floor((totalMinutes % MINUTES_PER_DAY) / MINUTES_PER_HOUR);
+  const minutes = totalMinutes % MINUTES_PER_HOUR;
+  if (days > 0) {
+    return hours > 0
+      ? t(locale, "quota.window_remaining_days_hours", { days, hours })
+      : t(locale, "quota.window_remaining_days", { days });
+  }
+  if (hours > 0) {
+    return minutes > 0
+      ? t(locale, "quota.window_remaining_hours_minutes", { hours, minutes })
+      : t(locale, "quota.window_remaining_hours", { hours });
+  }
+  return t(locale, "quota.window_remaining_minutes", { minutes });
+}
+
+/** 重置时刻和还剩多久，按「·」分成两段，窄屏只在两段之间折行；没有可用的时刻或时钟时只有第一段。 */
+export function formatQuotaResetParts(
+  locale: Locale,
+  window: QuotaMeasuredWindow,
+  referenceNowMs: number,
+): readonly LocalizedText[] {
+  const reset = formatQuotaResetLabel(locale, window.resetsAt, referenceNowMs);
+  const remainingMs = window.resetsAt === null ? Number.NaN : Date.parse(window.resetsAt) - referenceNowMs;
+  if (!(referenceNowMs > 0 && remainingMs > 0)) return [reset];
+  return [t(locale, "quota.window_reset_lead", { reset }), formatRemaining(locale, remainingMs)];
+}
+
 export function formatQuotaHeaderSummary(
   locale: Locale,
   data: ListQuotaOutput,
@@ -208,10 +245,11 @@ export function formatQuotaCompactWindowValue(
   }
 }
 
-export function isAccountExhausted(account: QuotaAccount): boolean {
-  return (
-    classifyQuotaUsageLevel(account.fiveHour) === "exhausted" ||
-    classifyQuotaUsageLevel(account.sevenDay) === "exhausted"
+/** 给了「现在」时，过了重置点的窗口不算用满：它的百分比是上一轮的。 */
+export function isAccountExhausted(account: QuotaAccount, referenceNowMs = Number.NaN): boolean {
+  return [account.fiveHour, account.sevenDay].some(
+    (window) =>
+      classifyQuotaUsageLevel(window) === "exhausted" && !isQuotaWindowReset(window, referenceNowMs),
   );
 }
 
