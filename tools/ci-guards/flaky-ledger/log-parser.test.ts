@@ -1,9 +1,13 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseDocument } from "yaml";
+import { z } from "zod";
 import {
   cleanJobLogLine,
   dedupeFailureEntries,
   extractFailuresFromJobLog,
-  isSummaryCheckJob,
+  isTestJob,
   normalizeJobGroupName,
   stripAnsi,
 } from "./log-parser.ts";
@@ -21,10 +25,10 @@ describe("log-parser", () => {
     expect(cleanJobLogLine(raw)).toBe("Error: boom");
   });
 
-  it("识别汇总 job check 并归一化分片 job 名", () => {
-    expect(isSummaryCheckJob("check")).toBe(true);
-    expect(isSummaryCheckJob(" CHECK ")).toBe(true);
-    expect(isSummaryCheckJob("test-unit")).toBe(false);
+  it("汇总 job check 不算测试类 job，并归一化分片 job 名", () => {
+    expect(isTestJob("check")).toBe(false);
+    expect(isTestJob(" CHECK ")).toBe(false);
+    expect(isTestJob("test-unit")).toBe(true);
     expect(normalizeJobGroupName("test-e2e (3)")).toBe("test-e2e");
     expect(normalizeJobGroupName("test-unit")).toBe("test-unit");
   });
@@ -71,4 +75,20 @@ describe("log-parser", () => {
     const second = { kind: "fault", key: "test-e2e: timeout", displayName: "test-e2e: timeout" } as const;
     expect(dedupeFailureEntries([first, second, first])).toEqual([first, second]);
   });
+});
+
+it("ci.yml 里跑 pnpm run test 的 job 与测试类 job 名单一致，且没有另设显示名", () => {
+  const ciPath = resolve(import.meta.dirname, "../../../.github/workflows/ci.yml");
+  const { jobs } = z.object({
+    jobs: z.record(z.string(), z.looseObject({
+      name: z.string().optional(),
+      steps: z.array(z.looseObject({ run: z.string().optional() })),
+    })),
+  }).parse(parseDocument(readFileSync(ciPath, "utf8")).toJS());
+  const runsTests = Object.entries(jobs)
+    .filter(([, job]) => job.steps.some((step) => /\bpnpm run test(?:\s|$)/u.test(step.run ?? "")));
+
+  expect(runsTests.map(([id]) => id).sort()).toEqual(Object.keys(jobs).filter(isTestJob).sort());
+  expect(runsTests.map(([id]) => id).sort()).toEqual(["test-e2e", "test-integration", "test-unit"]);
+  expect(runsTests.filter(([, job]) => job.name !== undefined)).toEqual([]);
 });

@@ -19,6 +19,8 @@ const ERROR_SUMMARY_RE = /^(?:[A-Za-z0-9_]*Error|UnhandledRejection):\s*(?<detai
 const ACTION_ERROR_LINE_RE = /^##\[error\](?<detail>.+)$/u;
 const IGNORED_ERROR_LINE_RE =
   /^(?:Process completed with exit code \d+\.?|\[ELIFECYCLE\]|ELIFECYCLE\b|Upstream job\b)/u;
+/** 记入偶发失败台账的测试类 job，对应 ci.yml 的 job 名（不含分片后缀）；不在名单里的一律不记账。 */
+const TEST_JOB_GROUPS: ReadonlySet<string> = new Set(["test-unit", "test-integration", "test-e2e"]);
 const JOB_SHARD_SUFFIX_RE = /\s+\(\d+\)$/u;
 const LINE_COL_SUFFIX_RE = /:\d+:\d+\b/gu;
 
@@ -83,12 +85,15 @@ export function cleanJobLogLine(rawLine: string): string {
   return stripAnsi(noTs).trim();
 }
 
-export function isSummaryCheckJob(jobName: string): boolean {
-  return jobName.trim().toLowerCase() === "check";
-}
-
 export function normalizeJobGroupName(jobName: string): string {
   return jobName.trim().replace(JOB_SHARD_SUFFIX_RE, "");
+}
+
+/**
+ * 判断 job 是否为测试类任务（含分片）；只有这类 job 的失败才下载日志并记入台账。
+ */
+export function isTestJob(jobName: string): boolean {
+  return TEST_JOB_GROUPS.has(normalizeJobGroupName(jobName));
 }
 
 function normalizeTestFilePath(rawPath: string): string {
@@ -128,7 +133,7 @@ function extractFaultSummary(lines: readonly string[]): string {
  * 从单个失败测试 job 的原始日志中提取失败标识（优先 Vitest FAIL 文件路径，否则提取归一化故障键）。
  */
 export function extractFailuresFromJobLog(jobName: string, rawLog: string): readonly FailureEntry[] {
-  if (isSummaryCheckJob(jobName)) {
+  if (!isTestJob(jobName)) {
     return [];
   }
   const lines = rawLog.split("\n").map(cleanJobLogLine).filter((line) => line.length > 0);

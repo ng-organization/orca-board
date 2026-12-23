@@ -176,3 +176,33 @@ it("工作流 concurrency 按 run 隔离，且 workflow_dispatch 仅限默认分
   expect(checkout?.with?.["ref"]).toBe("${{ github.event.repository.default_branch }}");
   expect(checkout?.with?.["persist-credentials"]).toBe(false);
 });
+
+it("只下载失败的测试类 job 日志；没有失败的测试类 job 时一份日志也不下载，直接跳过", async () => {
+  const runWithFailingJobs = async (names: readonly string[]): Promise<{ readonly skipped: boolean; readonly logUrls: readonly string[] }> => {
+    const logUrls: string[] = [];
+    const jobs = names.map((name, idx) => ({ id: idx + 1, name, conclusion: "failure" }));
+    const issues: MemIssue[] = [{ number: 1, title: LEDGER_TITLE, body: "ledger", state: "open", labels: [], comments: [] }];
+    const noWait = (): Promise<void> => Promise.resolve();
+    const baseFetch = createConcurrentFetch({
+      issues, nextIssueNumber: 2, nextCommentId: 1, beforeLedgerWrite: noWait, afterLedgerWrite: noWait,
+      beforeSecondSearch: noWait, onIssueCreated: () => undefined,
+    });
+    const outcome = await recordMergeQueueFlaky({
+      client: {
+        repo: { owner: "acme-test", repo: "flaky-fixture" }, token: "tok", apiBase: "https://api.github.com",
+        fetchImpl: (url, init) => {
+          if (url.includes("/logs")) logUrls.push(url);
+          return url.includes("/runs/") && url.includes("/jobs") ? json({ jobs }) : baseFetch(url, init);
+        },
+      },
+      runId: 201, nowIso: new Date(T0).toISOString(), windowDays: 7, threshold: 2,
+    });
+    return { skipped: outcome.skippedReason !== null, logUrls };
+  };
+
+  const mixed = await runWithFailingJobs(["static", "test-e2e (3)", "check"]);
+  expect(mixed.skipped).toBe(false);
+  expect(mixed.logUrls).toHaveLength(1);
+  expect(mixed.logUrls[0]).toContain("/jobs/2/logs");
+  expect(await runWithFailingJobs(["static", "pr-guard", "check"])).toEqual({ skipped: true, logUrls: [] });
+});
