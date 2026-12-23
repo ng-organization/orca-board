@@ -1,5 +1,5 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { listGitTrackedFiles, readRepoTrackedFileText, runCliIfMain } from "../check-shared.ts";
 import { parseLegacyList } from "./legacy-list-file.ts";
 import { buildLegacyListTexts } from "./legacy-test-lists.ts";
@@ -11,6 +11,7 @@ async function runCli(): Promise<void> {
     readRepoTrackedFileText(cwd, filePath, { fatalUtf8: true }),
   );
   for (const [listPath, text] of texts) {
+    await mkdir(dirname(join(cwd, listPath)), { recursive: true });
     await writeFile(join(cwd, listPath), text, "utf8");
     process.stdout.write(`${listPath}：${String(parseLegacyList(listPath, text).length)} 个存量文件\n`);
   }

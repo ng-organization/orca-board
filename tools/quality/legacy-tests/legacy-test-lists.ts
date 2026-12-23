@@ -111,7 +111,7 @@ async function checkOneList(
   const offenders = new Set(await collectOffenders(list, listed.filter((filePath) => tracked.has(filePath)), readFileText));
   const violations = listed.filter((filePath) => !offenders.has(filePath)).map((filePath) => ({
     path: filePath,
-    message: `这个文件${tracked.has(filePath) ? "已经不违规" : "已经不在仓库里"}，却还列在 ${list.path} 里；请把这一行删掉（${REGENERATE_HINT}）。`,
+    message: `这个文件${tracked.has(filePath) ? "已经不违规" : "已经不在仓库里"}，却还列在 ${list.path} 里；请在同一个 PR 里把这一行删掉（${REGENERATE_HINT}）。`,
   }));
   if (text === null || readBaselineFileText === undefined) return violations;
   try {
@@ -139,7 +139,7 @@ export async function checkLegacyTestLists(
     .filter((filePath) => isNumberedTestFile(filePath) && !listed.has(filePath))
     .map((filePath) => ({
       path: filePath,
-      message: `测试和测试夹具的文件名不准带工单号或返工轮次（3 至 5 位数字，或 r 加数字）；${NUMBERED_FIX}（${ADR_HINT}）。`,
+      message: `测试和测试夹具的文件名不准带工单号或返工轮次（3 至 5 位数字，或 r 加数字；年份、端口、尺寸、状态码也算，请改用文字）；${NUMBERED_FIX}（${ADR_HINT}）。`,
     }));
   for (const list of LEGACY_LISTS) {
     violations.push(...(await checkOneList(list, sortedFiles, readFileText, readBaselineFileText)));

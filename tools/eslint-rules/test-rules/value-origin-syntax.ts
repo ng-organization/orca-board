@@ -134,6 +134,7 @@ interface EndingCheck {
   /** 被检查的是参数本身（空），还是它的哪个成员（`entry.name` 是 ["name"]）。 */
   readonly keys: readonly OriginKey[];
   readonly ending: string;
+  readonly isNegated: boolean;
 }
 
 /** `file.endsWith(".md")`、`entry.name.endsWith(".md")`；不是这种写法给 null。 */
@@ -149,7 +150,7 @@ function toEndingCheck(node: TSESTree.Node, param: string): EndingCheck | null {
     receiver = unwrap(receiver.object);
   }
   const isParam = receiver.type === AST_NODE_TYPES.Identifier && receiver.name === param;
-  return ending !== null && isParam && !keys.includes(ANY_KEY) ? { keys, ending } : null;
+  return ending !== null && isParam && !keys.includes(ANY_KEY) ? { keys, ending, isNegated: false } : null;
 }
 
 /** 条件里每个 endsWith 检查，不管是不是必须成立；用来看有没有提到源码扩展名。 */
@@ -157,7 +158,9 @@ function allEndingChecks(node: TSESTree.Node, param: string): readonly EndingChe
   if (node.type === AST_NODE_TYPES.LogicalExpression) {
     return [...allEndingChecks(node.left, param), ...allEndingChecks(node.right, param)];
   }
-  if (node.type === AST_NODE_TYPES.UnaryExpression) return allEndingChecks(node.argument, param);
+  if (node.type === AST_NODE_TYPES.UnaryExpression) {
+    return allEndingChecks(node.argument, param).map((check) => ({ ...check, isNegated: !check.isNegated }));
+  }
   const check = toEndingCheck(node, param);
   return check === null ? [] : [check];
 }
@@ -170,10 +173,11 @@ function requiredConditions(node: TSESTree.Node): readonly TSESTree.Node[] {
 }
 
 /**
- * `.filter`、`.find` 的回调保证了挑出来的元素（或它的 keys 成员）以什么非源码扩展名结尾；保证不了给 null。
- * 只认直接写在调用里、整个就是一个条件的回调；回调里还提到源码扩展名的也不认。
+ * `.filter`、`.find` 的回调写明了挑出来的元素（或它的 keys 成员）以什么结尾；看不出来给 null。
+ * 非源码扩展名要必须成立、回调里又没提到源码扩展名才算；源码扩展名只要正面提到就算（可能挑中源码）。
+ * 只认直接写在调用里、整个就是一个条件的回调。
  */
-export function guaranteedEnding(callback: TSESTree.Node | undefined, keys: readonly OriginKey[]): string | null {
+export function pickedEnding(callback: TSESTree.Node | undefined, keys: readonly OriginKey[]): string | null {
   if (callback === undefined || !isFunctionNode(callback)) return null;
   const [param] = callback.params;
   if (param?.type !== AST_NODE_TYPES.Identifier) return null;
@@ -181,7 +185,11 @@ export function guaranteedEnding(callback: TSESTree.Node | undefined, keys: read
   const returned = statement?.type === AST_NODE_TYPES.ReturnStatement ? statement.argument : null;
   const condition = callback.body.type === AST_NODE_TYPES.BlockStatement ? returned : callback.body;
   if (condition === null) return null;
-  if (allEndingChecks(condition, param.name).some((check) => mayEndLikeSource(check.ending))) return null;
+  const isSameMember = (check: EndingCheck | null): boolean => check?.keys.join("|") === keys.join("|");
+  const sourceChecks = allEndingChecks(condition, param.name).filter((check) => mayEndLikeSource(check.ending));
+  if (sourceChecks.length > 0) {
+    return sourceChecks.find((check) => !check.isNegated && isSameMember(check))?.ending ?? null;
+  }
   const required = requiredConditions(condition).map((part) => toEndingCheck(part, param.name));
-  return required.find((check) => check?.keys.join("|") === keys.join("|"))?.ending ?? null;
+  return required.find(isSameMember)?.ending ?? null;
 }
