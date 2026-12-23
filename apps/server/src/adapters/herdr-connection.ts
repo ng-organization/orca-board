@@ -200,8 +200,9 @@ class HerdrConnectionImpl implements HerdrConnection {
           ? setTimeout(() => {
               this.pending.delete(id);
               rejectResult(
-                new Error(
-                  `herdr RPC timeout after ${String(timeoutMs)}ms on ${this.options.label}:${method}`,
+                Object.assign(
+                  new Error(`herdr RPC timeout after ${String(timeoutMs)}ms on ${this.options.label}:${method}`),
+                  { code: "timeout" },
                 ),
               );
             }, timeoutMs)
