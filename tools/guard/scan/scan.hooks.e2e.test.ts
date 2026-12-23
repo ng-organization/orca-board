@@ -80,12 +80,16 @@ it("pre-push 拦密钥和私人词，放行注释和 .gitleaksignore 不管用�
   const secretPush = await fx.runPrePush(pushLine(secretSha, fx.baseSha));
   expect(blockedBy(["github-pat", "fixture-repo-rule"], secretPush)).toEqual(BLOCKED);
 
+  // 按网址推，本地的跟踪引用不动：远端已有它们，只有清单里的旧提交号说得出来。
+  const pushedElsewhere = async (sha: string) => fx.git(["push", "-q", fx.remoteRepo, `${sha}:refs/heads/main`]);
+  await pushedElsewhere(secretSha);
   const privateSha = await fx.commitFile("p.p12", ALLOWED_PRIVATE_LINE, "private");
   const privatePush = await fx.runPrePush(pushLine(privateSha, secretSha));
   expect(blockedBy(["fake-private-host", "pkcs12-file"], privatePush), "私人词和按路径的规则").toEqual(BLOCKED);
 
   expect(blockedBy("扫描失败", await fx.runPrePush(`refs/heads/main ${privateSha}\n`)), "引用清单残缺").toEqual(BLOCKED);
 
+  await pushedElsewhere(privateSha);
   const cleanSha = await fx.commitFile("ok.txt", "干净提交\n", "clean");
   expect(await fx.runPrePush(pushLine(cleanSha, privateSha))).toMatchObject(PASSED);
 });
@@ -102,7 +106,7 @@ it("pre-push 把远端名和整张引用清单交给扫描：换底强推不重�
   expect(await fx.runPrePush(pushLine(newSha, oldSha, "refs/heads/feat"))).toMatchObject(PASSED);
 
   // 提交已在 origin、不在 mirror；清单里还跟着一条删分支。
-  await fx.git(["remote", "add", "mirror", join(fx.tempDir, "mirror.git")]);
+  await fx.addRemote("mirror");
   const messageSha = await fx.commitFile("msg.txt", "干净\n", `说明带 ${TOKEN}`);
   await fx.git(["push", "-q", "origin", "HEAD:refs/heads/topic"]);
   const newBranch = `${pushLine(messageSha, ZERO_SHA, "refs/heads/topic")}(delete) ${ZERO_SHA} refs/heads/gone ${fx.baseSha}\n`;

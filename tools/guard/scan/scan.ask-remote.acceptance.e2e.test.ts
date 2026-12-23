@@ -33,8 +33,7 @@ let unaskable: UnaskableRemote | undefined;
 beforeEach(async () => {
   fx = await createHooksTestFixture();
   tool = { realGitPath: fx.realGitPath, env: fx.baseEnv };
-  oldRepo = await createBareRepo(tool, join(fx.tempDir, "old.git"));
-  await fx.git(["remote", "add", "origin", oldRepo]);
+  oldRepo = fx.remoteRepo;
 });
 
 afterEach(async () => {

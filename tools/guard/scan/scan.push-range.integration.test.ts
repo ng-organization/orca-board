@@ -1,7 +1,7 @@
 // 提交前、推送前到底扫哪些提交、标签和文件：真 git 仓库，直接调提取函数再扫，不经钩子。
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { buildFakeGitHubToken, commitTestFile } from "../../testing/fixtures/guard-runner.ts";
 import { ZERO_SHA, createHooksTestFixture, type HooksTestFixture } from "./hooks-test-fixture.ts";
 import {
@@ -16,16 +16,13 @@ const PRIVATE_HOST = "fake-host-alpha-88";
 let fx: HooksTestFixture;
 let mirrorRepo: string;
 
-beforeAll(async () => {
+// 每条用新仓库：远端答过的话在一个进程里只问一次、一直沿用，共用仓库会拿到前一条的旧回答。
+beforeEach(async () => {
   fx = await createHooksTestFixture();
-  mirrorRepo = join(fx.tempDir, "mirror.git");
-  await mkdir(mirrorRepo);
-  await fx.git(["init", "--bare", "-q", "-b", "main"], mirrorRepo);
-  await fx.git(["remote", "add", "mirror", mirrorRepo]);
-  await fx.git(["push", "-q", "mirror", "main"]);
+  mirrorRepo = await fx.addRemote("mirror");
 });
 
-afterAll(async () => {
+afterEach(async () => {
   await fx.cleanup();
 });
 
@@ -56,6 +53,7 @@ async function findingsOfPush(params: {
     await extractPrePushFiles({
       updates: [update],
       remoteName: params.remoteName,
+      remoteUrl: await fx.pushUrlOf(params.remoteName),
       gitBin: fx.realGitPath,
       cwd: fx.repoDir,
       env: fx.baseEnv,
@@ -107,6 +105,7 @@ it("变基后强推：远端 main 上已有的提交不重扫，新提交的作�
   await fx.git(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "rebase", "-q", "main"]);
   const rebasedSha = await fx.git(["rev-parse", "HEAD"]);
   expect(await findingsOfPush({ remoteName: "origin", newSha: rebasedSha, oldSha })).toEqual([]);
+  await fx.git(["push", "-q", "--force", "origin", "rebased"]);
 
   const newSha = await fx.commitFile("mine.txt", "干净\n", "clean", PRIVATE_HOST);
   const people = await findingsOfPush({ remoteName: "origin", newSha, oldSha: rebasedSha });
