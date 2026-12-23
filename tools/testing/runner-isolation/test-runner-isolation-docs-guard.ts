@@ -111,7 +111,8 @@ function patchMethod(owner: object, name: string, before: (args: unknown[]) => u
 function watchCopiedTree(state: DocsGuardState, args: unknown[]): unknown[] {
   const [source, target, options, ...rest] = args;
   record(state, toRealDoc, source);
-  const filter: unknown = typeof options === "object" && options !== null ? Reflect.get(options, "filter") : undefined;
+  const given: object = typeof options === "object" && options !== null ? options : {};
+  const filter: unknown = Reflect.get(given, "filter");
   if (typeof filter !== "function") {
     record(state, anyDocInDir, source);
     return args;
@@ -130,7 +131,7 @@ function watchCopiedTree(state: DocsGuardState, args: unknown[]): unknown[] {
       return keep;
     });
   };
-  return [source, target, { ...options, filter: watchedFilter }, ...rest];
+  return [source, target, { ...given, filter: watchedFilter }, ...rest];
 }
 
 function installHooks(state: DocsGuardState): void {
@@ -204,11 +205,7 @@ function takeChildReads(dir: string): readonly string[] {
   });
 }
 
-async function describeMissedReader(testFile: string, docs: readonly string[]): Promise<string | null> {
-  if (docs.length === 0) return null;
-  // 真读到文档了才加载、才去认，平时不花这份时间。
-  const { isRecognizedDocReader } = await import("./doc-reading-tests.ts");
-  if (isRecognizedDocReader(testFile)) return null;
+function describeMissedReader(testFile: string, docs: readonly string[]): string {
   return [
     `${testFile} reads real docs but is not recognized as a doc-reading test: ${[...new Set(docs)].sort().join(", ")}.`,
     "A docs-only change would skip it. Add this line to the test file:",
@@ -221,8 +218,10 @@ async function assertCurrentFileRecognized(): Promise<void> {
   const testFile = getCurrentTestFile();
   if (testFile === null) return;
   const docs = [...state.reads, ...(state.childReportDir === null ? [] : takeChildReads(state.childReportDir))];
-  const message = await describeMissedReader(testFile, docs);
-  if (message !== null) throw new Error(message);
+  if (docs.length === 0) return;
+  // 真读到文档了才加载、才去认，平时不花这份时间。
+  const { isRecognizedDocReader } = await import("./doc-reading-tests.ts");
+  if (!isRecognizedDocReader(testFile)) throw new Error(describeMissedReader(testFile, docs));
 }
 
 export async function registerDocsGuardHooks(): Promise<void> {
@@ -232,14 +231,19 @@ export async function registerDocsGuardHooks(): Promise<void> {
   afterAll(assertCurrentFileRecognized);
 }
 
-/** 整次运行收尾时再查一遍：测试文件结束以后，还活着的子进程才读的文档。 */
-export async function assertNoLateDocReads(reportsBase: string): Promise<void> {
+/**
+ * 整次运行收尾时再查一遍：测试文件结束以后，还活着的子进程才读的文档。
+ * 怎么认由调用方传进来：收尾时 vitest 已经在关，这里再去加载模块不可靠；也不能在文件头引，子进程预加载时会跟着读。
+ */
+export function assertNoLateDocReads(reportsBase: string, isRecognized: (testFile: string) => boolean): void {
   if (!fs.existsSync(reportsBase)) return;
   const messages: string[] = [];
   for (const name of readdirSync(reportsBase).sort()) {
     const dir = join(reportsBase, name);
-    const message = await describeMissedReader(readFileSync(join(dir, TEST_FILE_NOTE), "utf8"), takeChildReads(dir));
-    if (message !== null) messages.push(message);
+    const docs = takeChildReads(dir);
+    if (docs.length === 0) continue;
+    const testFile = readFileSync(join(dir, TEST_FILE_NOTE), "utf8");
+    if (!isRecognized(testFile)) messages.push(describeMissedReader(testFile, docs));
   }
   if (messages.length > 0) throw new Error(messages.join("\n"));
 }

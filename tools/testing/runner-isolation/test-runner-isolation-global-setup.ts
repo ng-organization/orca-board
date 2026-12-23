@@ -31,7 +31,9 @@ import {
 } from "../temp-cleanup/temp-cleanup-run.ts";
 import { sweepStaleTestRuns } from "../temp-cleanup/temp-cleanup-sweep.ts";
 import { closeTempLedger, leaveTempLedger, openTempLedger } from "../temp-cleanup/temp-ledger.ts";
+import { isRecognizedDocReader } from "./doc-reading-tests.ts";
 import { pinTestRunnerCaches } from "./test-runner-isolation-cache.ts";
+import { DOC_READS_DIR_NAME, assertNoLateDocReads } from "./test-runner-isolation-docs-guard.ts";
 import {
   UNIT_PORT_VIOLATIONS_DIR_NAME,
   assertNoPersistedUnitPortViolations,
@@ -155,32 +157,36 @@ function createIsolationCloseHandler(
   isOwner: () => boolean,
 ): () => Promise<void> {
   return async () => {
-    let deferredError: Error | null = null;
-    let ledger: ReadonlySet<string> | Error;
-    try {
-      assertNoPersistedUnitPortViolations(runRoot);
-    } catch (err: unknown) {
-      deferredError = toError(err, "Unit port guard check failed.");
-    } finally {
-      if (isOwner()) {
-        Reflect.deleteProperty(globalThis, ACTIVE_ISOLATION_KEY);
+    // 几样各查各的，哪样报错都不耽误别的；第一个抛出去，其余的写到 stderr。
+    const errors: Error[] = [];
+    const collect = async (message: string, step: () => void | Promise<void>): Promise<void> => {
+      try {
+        await step();
+      } catch (err: unknown) {
+        errors.push(toError(err, message));
       }
-      // 账在运行目录里：先停掉还在跑的会话，再读账，最后才删目录。
-      stopSessionsBestEffort(shortSocketDir);
-      stopSessionsBestEffort(runRoot);
-      ledger = readLedgerOrError(runRoot);
-      await removeRunDirs(runRoot, shortSocketDir);
+    };
+    await collect("Unit port guard check failed.", () => { assertNoPersistedUnitPortViolations(runRoot); });
+    if (isOwner()) {
+      Reflect.deleteProperty(globalThis, ACTIVE_ISOLATION_KEY);
     }
-    const leakError = await findLeakError(snapshot, ledger);
-    if (deferredError !== null) {
-      if (leakError !== null) {
-        process.stderr.write(`${leakError.message}\n`);
-      }
-      throw deferredError;
+    // 读文档的记录和账都在运行目录里：先停掉还在跑的会话，再读这两样，最后才删目录。
+    stopSessionsBestEffort(shortSocketDir);
+    stopSessionsBestEffort(runRoot);
+    await collect("Docs guard check failed.", () => {
+      assertNoLateDocReads(join(runRoot, DOC_READS_DIR_NAME), isRecognizedDocReader);
+    });
+    const ledger = readLedgerOrError(runRoot);
+    await collect("Test run directory cleanup failed.", () => removeRunDirs(runRoot, shortSocketDir));
+    await collect("Test temp directory leak check failed.", async () => {
+      const leakError = await findLeakError(snapshot, ledger);
+      if (leakError !== null) throw leakError;
+    });
+    const [first, ...others] = errors;
+    for (const other of others) {
+      process.stderr.write(`${other.message}\n`);
     }
-    if (leakError !== null) {
-      throw leakError;
-    }
+    if (first !== undefined) throw first;
   };
 }
 

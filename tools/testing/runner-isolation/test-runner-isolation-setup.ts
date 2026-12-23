@@ -15,6 +15,7 @@ import { forceRemoveDirSync } from "../temp-cleanup/temp-cleanup-fs.ts";
 import { stopHerdrCoreSessionsInRootSync } from "../temp-cleanup/temp-cleanup-herdr.ts";
 import { assertTempLedgerJoined } from "../temp-cleanup/temp-ledger.ts";
 import { pinTestRunnerCaches } from "./test-runner-isolation-cache.ts";
+import { DOC_READS_DIR_NAME, installDocsGuard, registerDocsGuardHooks } from "./test-runner-isolation-docs-guard.ts";
 import {
   UNIT_PORT_VIOLATIONS_DIR_NAME,
   installOwnerPortGuard,
@@ -152,6 +153,7 @@ function setupFileIsolation(): void {
       : null,
   );
   installOwnerPortGuard();
+  installDocsGuard(join(isInRunRoot ? runParent : fileRoot, DOC_READS_DIR_NAME));
   const shortSocketDir = process.env[ORCA_SHORT_SOCKET_DIR_ENV];
   const nodeCompileCacheDir = process.env[NODE_COMPILE_CACHE_ENV];
   installSubprocessIsolationGuard({
@@ -167,3 +169,4 @@ function setupFileIsolation(): void {
 
 setupFileIsolation();
 await registerUnitPortGuardHooks();
+await registerDocsGuardHooks();

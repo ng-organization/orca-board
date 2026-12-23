@@ -2,6 +2,7 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { promisify } from "node:util";
 import { patchSubprocessIsolationEnv } from "@orca-board/host-runtime";
+import { withDocsGuardPreload } from "./test-runner-isolation-docs-guard.ts";
 
 export interface SubprocessIsolationState {
   markerValue: string;
@@ -51,13 +52,13 @@ function patchOptions(
     realRuntimeDirs: state.realRuntimeDirs,
   };
   if (!isRecordObject(rawOptions)) {
-    return { env: patchSubprocessIsolationEnv(undefined, patchOpts) };
+    return { env: withDocsGuardPreload(patchSubprocessIsolationEnv(undefined, patchOpts)) };
   }
   const rawEnv = rawOptions["env"];
   const inputEnv = isRecordObject(rawEnv) ? toStringEnvMap(rawEnv) : undefined;
   return {
     ...rawOptions,
-    env: patchSubprocessIsolationEnv(inputEnv, patchOpts),
+    env: withDocsGuardPreload(patchSubprocessIsolationEnv(inputEnv, patchOpts)),
   };
 }
 
