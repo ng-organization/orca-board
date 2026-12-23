@@ -56,7 +56,7 @@ export function isHarmlessJqProgram(program: string): boolean {
     // Between `if` and `end` a comma does not separate the fields of an object.
     if (/^(?:[{[(]|if)$/u.test(token)) opened.push(token);
     if (/^(?:[}\])]|end)$/u.test(token)) opened.pop();
-    if (/^(?:try|def|-)$/u.test(token)) unclosed += 1;
+    if (/^(?:try|def|elif|as|-)$/u.test(token)) unclosed += 1;
     if (opened.length + unclosed > MAX_DEPTH) return false;
     return JQ_MARK.test(token) || JQ_WORDS.has(token);
   });

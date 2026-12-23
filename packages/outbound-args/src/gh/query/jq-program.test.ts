@@ -41,3 +41,12 @@ it.each(["try ", "-", "def map: ", "try 1 catch "])("不用收尾也能一层套
 it("并排写的不算套：长但平的程序照收", () => {
   expect(isHarmlessJqProgram(Array.from({ length: 200 }, () => "[.a] | {b} | (.c)").join(" | "))).toBe(true);
 });
+
+it.each<readonly [word: string, nested: (depth: number) => string]>([
+  ["elif", (depth) => `if . then 1 ${"elif . then 1 ".repeat(depth)}else 1 end`],
+  ["as", (depth) => `${". as $x | ".repeat(depth)}1`],
+  ["reduce", (depth) => `${"reduce ".repeat(depth)}1${" as $x (0;1)".repeat(depth)}`],
+])("elif、as、reduce 套着写也有上限｜%s", (_word, nested) => {
+  expect(isHarmlessJqProgram(nested(49))).toBe(true);
+  expect(isHarmlessJqProgram(nested(51))).toBe(false);
+});
