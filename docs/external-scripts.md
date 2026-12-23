@@ -8,7 +8,7 @@
 
 **会拦下的**，报出文件、行、列：
 
-- 家目录或缓存目录下的脚本：以 `~/`、`$HOME/`、`$XDG_CACHE_HOME/` 这类写法或 `.cache/` 开头，以 `.sh`、`.py`、`.ts`、`.js` 等脚本扩展名结尾的路径。
+- 家目录或缓存目录下的脚本：以 `~/`、`$HOME/`、`$XDG_CACHE_HOME/` 这类写法或 `.cache/` 开头，以 `.sh`、`.py`、`.ts`、`.js` 等脚本扩展名结尾的路径。双引号在变量后面就收的写法（`"$HOME"/` 开头）也算。
 - 家目录的绝对路径：`/home/` 或 `/Users/` 后面跟着账号名，再往下还有一级的，不看扩展名。
 
 **不拦的**：只讲目录或配置文件的路径，例如 `~/.config/orca-board/config.toml`；产品自己装的东西，即防泄露替身目录 `orca-board-shims/` 和 `orca` 命令本身。放行名单只写在 `tools/quality/external-scripts/external-script-paths.ts` 一处。

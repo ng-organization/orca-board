@@ -31,4 +31,32 @@ describe("findExternalScriptPaths", () => {
   it("放行的后面紧跟着不放行的，后一个照样报", () => {
     expect(paths("node ~/.local/share/orca-board-shims/current/a.mjs && ~/b.sh")).toEqual(["~/b.sh"]);
   });
+
+  // 列指向变量的 $，跟整段包在引号里时一样；开头那个引号不算路径。
+  it.each([
+    '$HOME"/x.sh',
+    '${HOME}"/bin/x.sh',
+    '$XDG_CACHE_HOME"/x.sh',
+    '${XDG_CACHE_HOME}"/orca-board/x.sh',
+    '${XDG_CACHE_HOME:-$HOME/.cache}"/x.sh',
+    '$XDG_DATA_HOME"/orca-board-shims/../x.sh',
+    '${XDG_DATA_HOME:-$HOME/.local/share}"/orca-board-shims-old/x.mjs',
+  ])('引号在变量后面就收，照样报："%s', (path) => {
+    expect(findExternalScriptPaths(`跑 bash "${path} --all`)).toEqual([{ column: 9, path }]);
+  });
+
+  it("写在别的字符串里、引号带反斜杠，照样报", () => {
+    expect(paths('text = "跑 \\"$HOME\\"/bin/x.sh"')).toEqual(['$HOME\\"/bin/x.sh']);
+  });
+
+  it.each([
+    'ls "$HOME"/scripts/',
+    'cat "$HOME"/.config/orca-board/config.toml',
+    'cd "${XDG_CACHE_HOME:-$HOME/.cache}"/orca-board',
+    'echo "$HOME" && node tools/x.ts',
+    'node "$XDG_DATA_HOME"/orca-board-shims/current/owner-quote.mjs',
+    'node "${XDG_DATA_HOME:-$HOME/.local/share}"/orca-board/../orca-board-shims/current/a.mjs',
+  ])("引号在变量后面就收，但没有脚本扩展名或在放行名单里，不报：%s", (line) => {
+    expect(paths(line)).toEqual([]);
+  });
 });
