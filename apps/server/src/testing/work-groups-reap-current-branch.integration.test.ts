@@ -181,20 +181,29 @@ describe("解散带 force", () => {
 
 describe("没推的提交怎么算", () => {
   it.each([
-    { label: "上游落后于本地", upstream: true, goneKind: "merged" },
-    { label: "没设上游", upstream: false, goneKind: "rebased" },
-  ] as const)("$label 的不收，写明原因；推过、合入（$goneKind）后远端分支已删的照常收", async ({ label, upstream, goneKind }) => {
-    const gone = "feat/101-remote-gone";
-    const scene = await openScene([{ branch: UNPUSHED, kind: "rebased" }, { branch: gone, kind: goneKind }]);
+    { label: "上游落后于本地", upstream: true },
+    { label: "没设上游", upstream: false },
+  ])("$label 的不收，写明原因", async ({ label, upstream }) => {
+    const scene = await openScene([{ branch: UNPUSHED, kind: "rebased" }]);
     const head = mergeLocally(scene, UNPUSHED);
     if (!upstream) gitIn(scene, UNPUSHED, "branch", "--unset-upstream");
-    dropRemoteBranch(scene, gone);
 
-    await collectByIssue(scene, [UNPUSHED, gone]);
+    await collectByIssue(scene, [UNPUSHED]);
 
-    await expectWorktreeReaped(scene.rh, scene.groupId, gone);
+    await waitForVerdict(scene, UNPUSHED);
     expect(treeOf(scene, UNPUSHED), label).toEqual({ directory: true, head });
     expect(skipReasons(scene, UNPUSHED), "没收的原因要写明").not.toEqual([]);
+  });
+
+  it.each(["merged", "rebased"] as const)("推过、合入（%s）后远端分支已删的照常收", async (kind) => {
+    const gone = "feat/101-remote-gone";
+    const scene = await openScene([{ branch: gone, kind }]);
+    dropRemoteBranch(scene, gone);
+
+    await collectByIssue(scene, [gone]);
+
+    await expectWorktreeReaped(scene.rh, scene.groupId, gone);
+    expect(treeOf(scene, gone), "推过、合入了的，远端分支没了也照常收").toEqual(GONE);
   });
 });
 
