@@ -8,7 +8,7 @@ const MS_PER_SECOND = 1_000;
 const MAX_GATE_ENTRIES = 2_000;
 
 /**
- * 判过「不能收」的歇 `gapSeconds` 秒再判，填 0 就不歇；孤儿工作目录也按这个间隔计时。
+ * 判过「不能收」的歇 `gapSeconds` 秒再判，填 0 就不歇；孤儿工作目录也按这个间隔计时，填 0 就不收孤儿。
  * 全放内存：后台重启就重新计，宁可晚收。
  */
 export function createWorktreeReapGate(params: { readonly gapSeconds: number; readonly nowMs: () => number }): WorktreeReapGate {
@@ -16,6 +16,7 @@ export function createWorktreeReapGate(params: { readonly gapSeconds: number; re
   const orphanSinceMs = new Map<string, number>();
   const gapMs = params.gapSeconds * MS_PER_SECOND;
   return {
+    gapSeconds: params.gapSeconds,
     isCoolingDown: (key) => {
       const at = skippedAtMs.get(key);
       if (at === undefined) return false;
