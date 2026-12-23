@@ -16,7 +16,7 @@ import type { ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
 import { resolveSelectionMachineId, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
-/** One execution (one spawn call) may spend at most this long on per-account model checks. */
+/** One execution (one spawn call, all its candidates together) may spend at most this long on per-account model checks. */
 const ACCOUNT_MODEL_CHECK_BUDGET_MS = 90_000;
 
 export interface SpawnAccountPick {
@@ -49,6 +49,8 @@ interface VerifierContext {
   readonly machineId: string;
   readonly localCoreId: string | null;
   readonly bindings: readonly AccountBindingEntry[];
+  /** When the execution started checking; left out, it starts here. */
+  readonly checksStartedAtMs?: number;
 }
 
 /** Per-account model check through the account wrapper; errors are classified without ever exposing raw output. */
@@ -56,7 +58,8 @@ export function buildCandidateVerifier(ctx: VerifierContext): ((c: { accountAlia
   const command = ctx.program.modelCheckCommand;
   const { modelChecker } = ctx.runtime;
   if (command === undefined || command.length === 0 || modelChecker === undefined) return undefined;
-  const startedAtMs = ctx.runtime.now();
+  const startedAtMs = ctx.checksStartedAtMs ?? ctx.runtime.now();
+  const outOfTime = (): boolean => ctx.runtime.now() - startedAtMs >= ACCOUNT_MODEL_CHECK_BUDGET_MS;
   let isolationUnavailable = false;
   let deviceProbe: Promise<boolean> | null = null;
   const bareProbe = async (): Promise<boolean> => {
@@ -64,11 +67,10 @@ export function buildCandidateVerifier(ctx: VerifierContext): ((c: { accountAlia
     return bare.ok || bare.reason !== "command_not_installed";
   };
   return async ({ accountAlias, binding }) => {
-    deviceProbe ??= bareProbe();
-    if (!(await deviceProbe)) return { ok: false, scope: "device", reason: "command_not_installed" };
-    if (ctx.runtime.now() - startedAtMs >= ACCOUNT_MODEL_CHECK_BUDGET_MS) {
-      return { ok: false, scope: "device", reason: "model_check_budget_exceeded" };
-    }
+    // An earlier candidate may have used up the time, so not even the probe starts then.
+    if (!outOfTime()) deviceProbe ??= bareProbe();
+    if (deviceProbe !== null && !(await deviceProbe)) return { ok: false, scope: "device", reason: "command_not_installed" };
+    if (outOfTime()) return { ok: false, scope: "device", reason: "model_check_budget_exceeded" };
     if (isolationUnavailable && binding.adapter !== "default") {
       return { ok: false, scope: "account", reason: "account_isolation_unavailable" };
     }
@@ -136,6 +138,8 @@ export interface PickSpawnAccountParams {
   readonly listed: HerdrListResult;
   readonly snapshotCapturedAtMs: number;
   readonly machineCtx: MachineLookupContext;
+  /** Taken once per spawn and shared by all its candidates. */
+  readonly checksStartedAtMs?: number;
 }
 
 /** The failure in the terms of the candidate chain, from what the checks of the individual accounts answered. */
@@ -164,6 +168,7 @@ export async function pickSpawnAccount(params: PickSpawnAccountParams): Promise<
   const verifyCandidate = buildCandidateVerifier({
     runtime, program, model: role.model, machine: target.hcMachineName, machineId,
     localCoreId: deps.localCoreId, bindings: deps.accountBindings,
+    ...(params.checksStartedAtMs !== undefined ? { checksStartedAtMs: params.checksStartedAtMs } : {}),
   });
   const rejections = new Set<string>();
   const verifyAndNote = verifyCandidate === undefined ? undefined : async (candidate: Parameters<typeof verifyCandidate>[0]) => {

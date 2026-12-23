@@ -3,8 +3,16 @@ import { loadOrchestrationConfig } from "@orca-board/host-runtime";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeHcExecResult } from "../../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrExecResult } from "../../adapters/herdr-types.ts";
+import { createNoopLogger } from "../../adapters/logger.ts";
+import { createSqliteStore } from "../../adapters/sqlite-store.ts";
 import { boot, runCleanups, startGroup } from "../../testing/work-groups-805-test-fixture.ts";
 import { REMOTE, bootSpawn, createSpawnHarness, expectRefused, spawn, spawnOk, workerBody } from "../../testing/work-groups-855-test-fixture.ts";
+import { createBoardService } from "../board-service.ts";
+import { createBoardEventBus } from "../event-bus.ts";
+import { createAccountSelectionRuntime } from "../work-group-account-runtime.ts";
+import { WorkGroupCleanupTracker } from "../work-group-cleanup.ts";
+import type { SpawnWorkGroupDeps } from "../work-group-spawn-helpers.ts";
+import { evaluateSpawnCandidates } from "./spawn-candidates.ts";
 
 afterEach(runCleanups);
 
@@ -65,14 +73,22 @@ const AGY_MODELS = '[ai_programs.agy]\nmodel_check_command = ["agy", "models", "
 /** A same-vendor way out for the reviewer, behind the default fallbacks. */
 const REVIEWER_NEON = '[roles.reviewer.fallbacks.same_vendor]\norder = 9\nai_program = "agy"\nmodel = "gemini-4-neon-high"';
 
-/** A group with a Google worker on a device where agy only lists Google models; `claude` answers lookups of that command. */
-async function groupOnGoogleDevice(toml: string, claude: () => Promise<HerdrExecResult>) {
+/**
+ * A group with a Google worker on a device where agy only lists Google models; `claude` answers lookups of that
+ * command, and `afterWorker` may answer any other command once the worker runs.
+ */
+async function groupOnGoogleDevice(
+  toml: string, claude: () => Promise<HerdrExecResult>, afterWorker?: (argv: readonly string[]) => HerdrExecResult | undefined,
+) {
   const h = await createSpawnHarness();
   h.spawn.devices.profile(REMOTE).models = ["gemini-helium-high", "gemini-4-neon-high"];
   const lookups: string[] = [];
+  let workerRuns = false;
   const client = {
     ...h.spawn.client,
     execOnMachine: (params: Parameters<typeof h.spawn.client.execOnMachine>[0]) => {
+      const answer = workerRuns ? afterWorker?.(params.argv) : undefined;
+      if (answer !== undefined) return Promise.resolve(answer);
       if (!params.argv.includes("claude")) return h.spawn.client.execOnMachine(params);
       lookups.push(params.argv.join(" "));
       return claude();
@@ -81,6 +97,7 @@ async function groupOnGoogleDevice(toml: string, claude: () => Promise<HerdrExec
   const { server } = await boot(h, `${AGY_MODELS}\n${toml}\n`, { client, dispatch: h.spawn.dispatch });
   const { groupId } = await startGroup(server);
   spawnOk(await spawn(server, groupId, workerBody()), "google worker");
+  workerRuns = true;
   return { h, lookups, review: () => spawn(server, groupId, { role: "reviewer", machine: REMOTE, name: "rv" }) };
 }
 
@@ -136,5 +153,123 @@ describe("candidates that stop the spawn instead of being passed over", () => {
     expect(spawnOk(await spawn(server, groupId, { role: "reviewer", machine: REMOTE, name: "rv" }), "reviewer")).toMatchObject({
       aiProgram: "claude_code", fallbackSelection: { selected: "sonnet_claude_code", skipped: [{ candidate: null, reason: "command_not_installed" }] },
     });
+  });
+
+  it("stops when the workflow node must verify the model but the program has no command for it", async () => {
+    const h = await createSpawnHarness();
+    const { server } = await bootSpawn(h, { roles: '[roles.verifier.fallbacks.neon]\norder = 9\nai_program = "agy"\nmodel = "gemini-4-neon-high"' });
+    h.spawn.devices.profile(REMOTE).models = ["gemini-4-neon-high"];
+    const { groupId } = await startGroup(server);
+    const res = await spawn(server, groupId, { role: "verifier", machine: REMOTE, name: "vf", workflowNode: "write_tests" });
+    expectRefused(res, "model cannot be verified", /model_id_available/u);
+    for (const part of ["claude_code", "model_check_command"]) expect(res.text).toContain(part);
+    expect(res.text).not.toContain("No usable candidate");
+    expect(h.spawn.started()).toHaveLength(0);
+  });
+});
+
+const PRINTED = ["someone@example.com", "/home/someone/.secret-dir"];
+const START_MS = Date.parse("2026-12-23T00:00:00.000Z");
+
+/** Evaluates a role of an empty group on the master machine, without a server around it. */
+async function evaluateLocally(
+  roleId: string, toml: string, exec: (argv: readonly string[]) => HerdrExecResult | undefined, now: () => number = () => START_MS,
+) {
+  const { roles, aiPrograms, accountBindings } = await loadOrchestrationConfig({ localOverrideToml: `${AGY_MODELS}\n${toml}` });
+  const role = roles.find((entry) => entry.id === roleId);
+  if (role === undefined) throw new Error(`no role ${roleId}`);
+  const h = await createSpawnHarness();
+  const herdrClient = {
+    ...h.spawn.client,
+    execOnMachine: (params: Parameters<typeof h.spawn.client.execOnMachine>[0]) => {
+      const answer = exec(params.argv);
+      return answer === undefined ? h.spawn.client.execOnMachine(params) : Promise.resolve(answer);
+    },
+  };
+  const logger = createNoopLogger();
+  const herdrDispatch = h.spawn.dispatch;
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const boardService = createBoardService({
+    herdrClient, store, logger, eventBus: createBoardEventBus({ store, retentionMaxEvents: 10, retentionMaxHours: 1 }),
+    projectResolver: {
+      resolveProject: () => Promise.resolve({ kind: "other", id: "other", machineCode: null, name: "Other" }),
+      lookupRemoteRepo: () => Promise.resolve(null), clearCache: () => undefined,
+    },
+    activityThrottleMs: 10, crashedAgentRetentionHours: 1, machinePollIntervalMs: 60_000,
+  });
+  const deps: SpawnWorkGroupDeps = {
+    herdrClient, herdrDispatch, store, boardService, callerIdentity: { kind: "owner" }, roles, workflow: [],
+    cleanupTracker: new WorkGroupCleanupTracker({ herdrClient, herdrDispatch, logger }), activePendingSlotHolders: new Set(), activeSpawningAgentIds: new Set(),
+    aiPrograms, accountBindings, logger, localCoreId: "hub-core-id", nowIso: new Date(START_MS).toISOString(),
+    getApiBaseUrl: () => "http://127.0.0.1:1",
+    accountRuntime: createAccountSelectionRuntime({ herdrClient, logger, now }),
+    geminiPreflight: {
+      check: ({ machine }) => Promise.resolve({
+        ok: false, machine, checks: [], missingDependencies: [], needsInstallConsent: false, message: `probe failed: ${PRINTED.join(" at ")}`,
+      }),
+      answerInstallConsent: () => Promise.reject(new Error("must not install anything")),
+    },
+  };
+  const result = await evaluateSpawnCandidates({
+    deps, input: { groupId: "wg-1366-chain1", role: roleId, machine: "m1" }, role, roles, aiPrograms, workflowNode: undefined,
+    roster: WorkGroupRosterDocSchema.parse({
+      groupId: "wg-1366-chain1", projectId: "repo:0123456789abcdef", issueNumber: 1366, leadTerminalId: "m1:t1", members: [],
+      configVersion: "0".repeat(64), createdAt: new Date(START_MS).toISOString(),
+    }),
+    listed: { machines: [], terminals: [], hidden_finished: 0 }, machineCtx: { byCode: new Map(), byName: new Map() }, snapshotCapturedAtMs: START_MS,
+  });
+  return { role, result };
+}
+
+describe("a chain where no candidate can start", () => {
+  it("answers with reasons and exit codes, never with what the commands printed", async () => {
+    const { h, review } = await groupOnGoogleDevice(
+      REVIEWER_NEON, () => Promise.resolve(fakeHcExecResult({ code: 127 })),
+      (argv) => argv[0] === "agy" ? fakeHcExecResult({ code: 3, stderr: PRINTED.join(" at ") }) : undefined,
+    );
+    const res = await review();
+    expectRefused(res, "nothing can start", /No usable candidate/u);
+    for (const part of ["main config: model_not_available", "same_vendor: same_vendor_conflict", "model_check_failed", "exit code 3"]) {
+      expect(res.text).toContain(part);
+    }
+    for (const part of PRINTED) {
+      expect(res.text).not.toContain(part);
+      expect(JSON.stringify([...h.core.docs.values()])).not.toContain(part);
+    }
+  });
+
+  it("spends the time limit for checking accounts once per spawn, not once per candidate", async () => {
+    let now = START_MS;
+    const calls: string[] = [];
+    const accounts = ["a1", "a2", "a3", "a4", "a5"];
+    const { role, result } = await evaluateLocally("worker", [
+      "[roles.worker]", `account_alias = ${JSON.stringify(accounts)}`,
+      "[roles.worker.fallbacks.sonnet_claude_code]", "remove = true",
+      "[roles.worker.fallbacks.neon]", "order = 9", 'model = "gemini-4-neon-high"',
+      ...accounts.flatMap((alias, i) => [
+        "[[account_bindings]]", 'machine_id = "hub-core-id"', `account_alias = "${alias}"`, 'adapter = "agy_swap"', `account_ref = "${String(i + 1)}"`,
+      ]),
+    ].join("\n"), ([command]) => {
+      if (command === "agy") return fakeHcExecResult({ stdout: "gemini-4-neon-high\n" });
+      if (command !== "agy-swap") return undefined;
+      calls.push(command);
+      now += 30_000;
+      return fakeHcExecResult({ code: null, timedOut: true });
+    }, () => now);
+    expect(resolveRoleCandidates(role)).toHaveLength(3);
+    expect(result).toMatchObject({ ok: false, failure: { code: "NO_CANDIDATE_AVAILABLE" } });
+    expect((now - START_MS) / 1000).toBe(90);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("does not pass on what the checks of the Gemini app printed either", async () => {
+    const app = '[roles.reviewer.fallbacks.app]\norder = 8\ninvocation = "gemini_app"\nai_program = "gemini_app"\nmodel = "gemini-app-carbon"';
+    const { result } = await evaluateLocally("reviewer", app, (argv) => {
+      if (argv[0] === "agy") return fakeHcExecResult({ code: 3 });
+      return argv.includes("claude") ? fakeHcExecResult({ code: 127 }) : undefined;
+    });
+    expect(result).toMatchObject({ ok: false, failure: { code: "NO_CANDIDATE_AVAILABLE" } });
+    expect(JSON.stringify(result)).toContain("app: command_not_installed (");
+    for (const part of PRINTED) expect(JSON.stringify(result)).not.toContain(part);
   });
 });

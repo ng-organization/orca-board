@@ -32,6 +32,15 @@ interface TargetModelCheckInput {
   readonly argv?: readonly string[];
 }
 
+interface ModelCheckFailure {
+  readonly ok: false;
+  readonly reason: string;
+  /** May quote what the command printed; use `describeModelCheckFailure` for anything that leaves the server. */
+  readonly message: string;
+  /** Set when the command ran and ended with an error. */
+  readonly exitCode?: number | null | undefined;
+}
+
 export type TargetModelCheckResult =
   | { readonly ok: true; readonly verified: true; readonly models?: ReadonlySet<string> }
   | {
@@ -39,7 +48,12 @@ export type TargetModelCheckResult =
       readonly verified: false;
       readonly reason: "no_model_check_command";
     }
-  | { readonly ok: false; readonly reason: string; readonly message: string };
+  | ModelCheckFailure;
+
+/** Why a model check failed, without anything the command printed. */
+export function describeModelCheckFailure({ reason, exitCode }: ModelCheckFailure): string {
+  return exitCode === undefined ? reason : `${reason}, exit code ${String(exitCode ?? "null")}`;
+}
 
 export interface TargetModelChecker {
   check(input: TargetModelCheckInput): Promise<TargetModelCheckResult>;
@@ -111,7 +125,7 @@ async function listWrappedAccountModels(
   argv: readonly string[],
 ): Promise<
   | { readonly ok: true; readonly models: ReadonlySet<string> }
-  | { readonly ok: false; readonly reason: string; readonly message: string }
+  | ModelCheckFailure
 > {
   const fail = (reason: string, detail: string) => ({
     ok: false as const, reason, message: formatCheckFailure(machine, programId, model, detail),
@@ -163,7 +177,7 @@ export async function listTargetDeviceModels(
   modelForError = "*",
 ): Promise<
   | { readonly ok: true; readonly models: ReadonlySet<string> }
-  | { readonly ok: false; readonly reason: string; readonly message: string }
+  | ModelCheckFailure
 > {
   const command = program.modelCheckCommand;
   if (command === undefined || command.length === 0) {
@@ -203,6 +217,7 @@ export async function listTargetDeviceModels(
         ? "command_not_installed"
         : "model_check_failed",
       message: formatCheckFailure(machine, program.id, modelForError, detail),
+      exitCode: res.code,
     };
   }
   const models = parseModelList(res.stdout);
@@ -274,12 +289,7 @@ export async function verifyTargetDeviceModelUncached(
       return {
         ok: false,
         reason: "no_model_check_command",
-        message: formatCheckFailure(
-          input.machine,
-          input.program.id,
-          input.model,
-          "no modelCheckCommand is configured",
-        ),
+        message: formatCheckFailure(input.machine, input.program.id, input.model, "no modelCheckCommand is configured"),
       };
     }
     return { ok: true, verified: false, reason: "no_model_check_command" };
@@ -290,12 +300,7 @@ export async function verifyTargetDeviceModelUncached(
     return {
       ok: false,
       reason: "model_not_available",
-      message: formatCheckFailure(
-        input.machine,
-        input.program.id,
-        input.model,
-        "model is not in the target device's available model list",
-      ),
+      message: formatCheckFailure(input.machine, input.program.id, input.model, "model is not in the target device's available model list"),
     };
   }
   return { ok: true, verified: true, models: fetched.models };

@@ -10,6 +10,7 @@ import {
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
 import {
+  describeModelCheckFailure,
   evaluateVendorDifference,
   listTargetDeviceModels,
   type TargetModelCheckResult,
@@ -117,7 +118,7 @@ async function collectOneProgramVendors(params: {
     }
     return invalidInput(
       "role",
-      `Cannot verify available model vendors because AI program "${params.program.id}" model check failed on "${params.hcMachineName}" (${listed.reason}): ${listed.message}. Refusing to downgrade vendor check.`,
+      `Cannot verify available model vendors because AI program "${params.program.id}" model check failed on "${params.hcMachineName}" (${describeModelCheckFailure(listed)}). Refusing to downgrade vendor check.`,
     );
   }
   const referencedModels = params.roles.filter((r) => r.aiProgram === params.program.id).map((r) => r.model);

@@ -1,6 +1,7 @@
 import { AiProgramEntrySchema, RoleEntrySchema, type AiProgramEntry, type RoleEntry } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { fakeHcExecResult } from "../../adapters/herdr-exec-test-fixture.ts";
+import type { HerdrExecResult } from "../../adapters/herdr-types.ts";
 import { FakeWorkGroupCore } from "../../testing/work-groups-805-core-test-fixture.ts";
 import { collectUsableVendors } from "./spawn-candidate-vendors.ts";
 
@@ -24,6 +25,7 @@ const APP = program("gemini_app", "gemini_app", { gemini: "google" });
 async function usable(params: {
   readonly installed: Readonly<Record<string, string>>; readonly machines: readonly string[]; readonly programs: readonly AiProgramEntry[];
   readonly roles: readonly RoleEntry[]; readonly appWorks?: boolean; readonly missing?: readonly string[];
+  readonly listing?: () => Promise<HerdrExecResult>;
 }) {
   const appChecks: string[] = [];
   const core = new FakeWorkGroupCore("/tmp/work-1366-vendors");
@@ -32,6 +34,7 @@ async function usable(params: {
       herdrClient: {
         ...core.client,
         execOnMachine: ({ machineName }) => {
+          if (params.listing !== undefined) return params.listing();
           const models = params.installed[machineName];
           return Promise.resolve(fakeHcExecResult(models === undefined ? { code: 127, stderr: "agy: command not found" } : { stdout: models }));
         },
@@ -75,4 +78,15 @@ it("counts the Gemini app only where it works, and checks it only while the answ
   expect(await usable({ ...onlyClaude, appWorks: false })).toEqual({ vendors: ["anthropic"], appChecks: ["m1"] });
   expect(await usable({ ...onlyClaude, appWorks: true })).toEqual({ vendors: ["anthropic", "google"], appChecks: ["m1"] });
   expect(await usable({ ...base, installed: { m1: "gemini-4-neon-high\n" }, appWorks: true })).toEqual({ vendors: ["google"], appChecks: [] });
+});
+
+it("refuses when a model list fails, without repeating what the command printed", async () => {
+  const printed = "login expired for someone@example.com at /home/someone/.secret-dir";
+  const base = { installed: {}, machines: ["m1"], programs: [AGY], roles: [role("reviewer", {})] };
+  const exited = await usable({ ...base, listing: () => Promise.resolve(fakeHcExecResult({ code: 3, stderr: printed })) });
+  const threw = await usable({ ...base, listing: () => Promise.reject(new Error(printed)) });
+  expect([exited.vendors, threw.vendors]).toMatchObject([{ ok: false }, { ok: false }]);
+  expect(JSON.stringify(exited)).toContain("(model_check_failed, exit code 3)");
+  expect(JSON.stringify(threw)).toContain("(model_check_exec_failed)");
+  expect(JSON.stringify([exited, threw])).not.toMatch(/someone/u);
 });
