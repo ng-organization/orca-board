@@ -5,9 +5,10 @@
 //   - 一个真去冷建大批量合成对话的更新子进程（本工具链进程）；
 //   - 一个直接用 node:sqlite 独占库文件的外部子进程（不是本工具链的进程）；
 //   - 库文件此刻能不能拿到写锁：只用来对齐时机（保证旧代码上查询一定撞在长写事务里、冻住更新进程时它确实拿着锁），
-//     不拿来判对错，也不假定锁是怎么加的。
+//     不拿来判对错。
+// 要把更新子进程停在哪一步，由子进程自己到点停下（见 UpdaterSyncPoint），父进程不轮询碰运气。
 // 对话全是编的，放在系统临时目录下。判报错内容、泄露、权限的小工具在 owner-quote-lock-check-test-fixture.ts。
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -24,7 +25,7 @@ export const CONCURRENT_QUERY_BUSY_MS = 1_000;
 export const LOCKED_QUERY_BUSY_MS = 300;
 const SUSTAINED_LOCK_MS = 150;
 const START_FALLBACK_MS = 2_000;
-const FREEZE_CONFIRM_MS = 150;
+const STOPPED_CONFIRM_MS = 2_000;
 const SQLITE_BUSY = 5;
 const SQLITE_LOCKED = 6;
 
@@ -150,9 +151,41 @@ export async function stopAllLockChildren(): Promise<void> {
   await Promise.all(all.map((t) => t.exited));
 }
 
+/**
+ * 更新子进程的同步点，都落在它第一个 BEGIN IMMEDIATE 写事务上：
+ *   - `lock-acquired`：BEGIN IMMEDIATE 真正拿到写锁之后、返回给调用方之前停住（写锁在手，调用方还没机会做拿锁后的登记）；
+ *   - `before-commit`：这个写事务 COMMIT 之前停住（登记完、事务进行中）；
+ *   - `queued`：发 BEGIN IMMEDIATE 之前报到，不停住，接着照默认等锁上限真的去排队等锁。
+ * 库要先建好（updateOwnerQuoteCache 跑过一遍）再起子进程：建好的库打开时不写，第一个写事务就是「更新」那一步；
+ * 没建好的库第一个写事务会是初始化。
+ */
+export type UpdaterSyncPoint = "lock-acquired" | "before-commit" | "queued";
+
+const SYNC_POINT_LINE = "sync-point";
+
+// 同步点只在子进程里包一层 DatabaseSync.prototype.exec，不用给生产代码加钩子。
+// 报到用 writeSync：停住之前这一行一定已经写进管道。
 const UPDATER_SCRIPT = `
-const m = await import(process.argv[1]);
+import { writeSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 const a = JSON.parse(process.argv[2]);
+const report = () => writeSync(1, "${SYNC_POINT_LINE}\\n");
+const stopSelf = () => { report(); process.kill(process.pid, "SIGSTOP"); };
+if (typeof a.syncPoint === "string") {
+  const realExec = DatabaseSync.prototype.exec;
+  let writeTxDb = null;
+  let reached = false;
+  DatabaseSync.prototype.exec = function (sql) {
+    const beginsWrite = /^\\s*BEGIN\\s+IMMEDIATE\\b/iu.test(sql);
+    const here = (point, hit) => !reached && a.syncPoint === point && hit && (reached = true);
+    if (here("queued", beginsWrite)) report();
+    if (here("before-commit", writeTxDb === this && /^\\s*COMMIT\\b/iu.test(sql))) stopSelf();
+    realExec.call(this, sql);
+    if (beginsWrite) writeTxDb = this;
+    if (here("lock-acquired", beginsWrite)) stopSelf();
+  };
+}
+const m = await import(process.argv[1]);
 const env = process.env;
 const opts = typeof a.cacheDir === "string"
   ? { roots: a.roots, cacheDir: a.cacheDir }
@@ -167,39 +200,50 @@ export interface UpdaterChild {
   readonly child: ChildProcess;
   readonly ready: Promise<void>;
   readonly isDone: () => boolean;
+  /** 等它报到同步点；没到同步点就跑完或退出则失败。 */
+  readonly waitForSyncPoint: () => Promise<void>;
 }
 
 /**
  * 起一个本工具链的更新子进程：调 updateOwnerQuoteCache（默认等锁上限）把对话冷建进原话库。
  * 给了 roots/cacheDir 就用给的；不给就照替身的默认规则从 env 里找（HOME、XDG_DATA_HOME、XDG_CACHE_HOME）。
+ * 给了 syncPoint 就在那一步停住或报到。
  */
 export function startUpdater(params: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly roots?: readonly string[];
   readonly cacheDir?: string;
+  readonly syncPoint?: UpdaterSyncPoint;
 }): UpdaterChild {
-  const spec = params.cacheDir !== undefined ? { roots: params.roots ?? [], cacheDir: params.cacheDir } : {};
+  const target = params.cacheDir !== undefined ? { roots: params.roots ?? [], cacheDir: params.cacheDir } : {};
+  const spec = { ...target, syncPoint: params.syncPoint };
   const t = startNodeChild(UPDATER_SCRIPT, [LEAK_SCAN_ENTRY, JSON.stringify(spec)], params.env);
-  return { pid: t.pid, child: t.child, ready: waitForLine(t, "ready"), isDone: () => t.lines.includes("done") };
+  return {
+    pid: t.pid,
+    child: t.child,
+    ready: waitForLine(t, "ready"),
+    isDone: () => t.lines.includes("done"),
+    waitForSyncPoint: () => waitForLine(t, SYNC_POINT_LINE),
+  };
 }
 
 const FOREIGN_LOCKER_SCRIPT = `
 import { DatabaseSync } from "node:sqlite";
 const db = new DatabaseSync(process.argv[1]);
-db.exec("PRAGMA locking_mode = EXCLUSIVE;");
-db.exec("BEGIN EXCLUSIVE;");
+if (process.argv[2] === "exclusive") db.exec("PRAGMA locking_mode = EXCLUSIVE;");
+db.exec(process.argv[2] === "exclusive" ? "BEGIN EXCLUSIVE;" : "BEGIN IMMEDIATE;");
 db.prepare("SELECT count(*) AS n FROM sqlite_master").get();
 process.stdout.write("locked\\n");
 process.stdin.resume();
 process.stdin.on("end", () => { db.exec("ROLLBACK;"); db.close(); process.exit(0); });
 `;
 
-/**
- * 起一个不属于本工具链的外部子进程，直接用 node:sqlite 对库文件 BEGIN EXCLUSIVE 并一直拿着
- * （另设独占锁模式，不管库是哪种日志模式，别的进程都读写不了）。返回放锁函数。
- */
-export async function holdForeignExclusiveLock(dbPath: string): Promise<{ readonly release: () => Promise<void> }> {
-  const t = startNodeChild(FOREIGN_LOCKER_SCRIPT, [dbPath], { PATH: process.env["PATH"] });
+export interface ForeignLock {
+  readonly release: () => Promise<void>;
+}
+
+async function holdForeignLock(dbPath: string, mode: "exclusive" | "write"): Promise<ForeignLock> {
+  const t = startNodeChild(FOREIGN_LOCKER_SCRIPT, [dbPath, mode], { PATH: process.env["PATH"] });
   await waitForLine(t, "locked");
   return {
     release: async () => {
@@ -207,6 +251,22 @@ export async function holdForeignExclusiveLock(dbPath: string): Promise<{ readon
       await t.exited;
     },
   };
+}
+
+/**
+ * 起一个不属于本工具链的外部子进程，直接用 node:sqlite 对库文件 BEGIN EXCLUSIVE 并一直拿着
+ * （另设独占锁模式，不管库是哪种日志模式，别的进程都读写不了）。返回放锁函数。
+ */
+export function holdForeignExclusiveLock(dbPath: string): Promise<ForeignLock> {
+  return holdForeignLock(dbPath, "exclusive");
+}
+
+/**
+ * 同上，但只用 BEGIN IMMEDIATE 占写锁：别的进程照常能打开、能读，要写时才排队等锁
+ * （独占锁会把别的进程挡在打开那一步，走不到排队）。
+ */
+export function holdForeignWriteLock(dbPath: string): Promise<ForeignLock> {
+  return holdForeignLock(dbPath, "write");
 }
 
 function isSqliteLockError(err: unknown): boolean {
@@ -251,18 +311,22 @@ export async function waitForLongUpdateInFlight(updater: UpdaterChild, dbPath: s
   );
 }
 
-/** 在更新子进程拿着写锁的当口把它冻住（SIGSTOP）；冻住后确认锁仍被它占着才返回，否则放开重试。 */
+function isProcessStopped(pid: number): boolean {
+  const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+  return ps.status === 0 && ps.stdout.trim().startsWith("T");
+}
+
+/**
+ * 等更新子进程在它的同步点（`lock-acquired` 或 `before-commit`）自己停住；
+ * 确认它真的停了、写锁也真的还被占着才返回，夹具自己失灵时直接报错，不会假绿。
+ */
 export async function freezeUpdaterHoldingWriteLock(updater: UpdaterChild, dbPath: string): Promise<void> {
-  await updater.ready;
+  await updater.waitForSyncPoint();
   await vi.waitFor(
     () => {
-      if (updater.isDone()) throw new Error("更新子进程已经跑完，没冻住");
-      if (!isWriteLockHeld(dbPath, 0)) throw new Error("更新子进程此刻没拿写锁");
-      updater.child.kill("SIGSTOP");
-      if (isWriteLockHeld(dbPath, FREEZE_CONFIRM_MS)) return;
-      updater.child.kill("SIGCONT");
-      throw new Error("冻住时恰好不在写事务里");
+      if (!isProcessStopped(updater.pid)) throw new Error("更新子进程报到了同步点，却没停住");
     },
-    { timeout: 10_000, interval: 2 },
+    { timeout: STOPPED_CONFIRM_MS, interval: 5 },
   );
+  if (!isWriteLockHeld(dbPath, 0)) throw new Error("更新子进程停住了，写锁却没被占着");
 }
