@@ -45,6 +45,7 @@ import {
   OwnerCopyCollisionError,
   buildOwnerCopyGuardFailure,
 } from "./shared/owner-copy-guard.ts";
+import { handleWorkGroupAnswerCommand, toAnswerFlags } from "./work-groups/answer-command.ts";
 import { handleWorkGroupMergeCommand } from "./work-groups/merge-command.ts";
 import {
   executeWorkGroupReportCommand,
@@ -128,7 +129,9 @@ async function handleGeneratedCommand(
   contractVersion: string,
   deps: CliRuntimeDeps,
 ): Promise<CliExitCode> {
-  const parsed = parseGeneratedCommandArgs(command, args, deps.translator);
+  const flags = command.keyPath === "workGroups.answer" ? toAnswerFlags(args, deps.translator) : { ok: true as const, args };
+  if (!flags.ok) return emitCliFailure(deps, flags.failure);
+  const parsed = parseGeneratedCommandArgs(command, flags.args, deps.translator);
   if (!parsed.ok) return emitCliFailure(deps, parsed.failure);
   if (parsed.help || globals.help) {
     deps.writeStdout(formatCommandHelp(command, contractVersion, deps.translator));
@@ -149,6 +152,9 @@ async function handleGeneratedCommand(
       contractVersion,
       input: parsed.input,
     });
+  }
+  if (command.keyPath === "workGroups.answer") {
+    return handleWorkGroupAnswerCommand({ deps, globals, overrides: parsed, contractVersion, input: parsed.input });
   }
   return runAuthenticatedCliAction(deps, globals, parsed, contractVersion, (opts) =>
     callContractProcedure(opts, command.pathSegments, parsed.input),

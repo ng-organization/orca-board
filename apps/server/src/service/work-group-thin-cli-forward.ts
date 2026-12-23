@@ -1,4 +1,7 @@
+import { CLI_ANSWER_SECTION } from "./work-group-thin-cli-answer.ts";
+
 export const CLI_FORWARD_SECTION = [
+  CLI_ANSWER_SECTION,
   "function parseBoolFlag(flags, key) {",
   "  const vals = flags.get(key);",
   "  if (!vals || vals.length === 0) return false;",
@@ -116,6 +119,10 @@ export const CLI_FORWARD_SECTION = [
   '    const { positionals, flags } = parseArgs(args, ["group", "group-id"], ["json"]);',
   '    const groupId = positionals[0] ?? requiredOne(flags, ["group", "group-id"], auth.groupId);',
   '    printResponse(await apiRequest(auth, "GET", `/work-groups/${encodeURIComponent(groupId)}`));',
+  "    return true;",
+  "  }",
+  '  if (cmd === "answer") {',
+  "    await handleWorkGroupAnswer(auth, args);",
   "    return true;",
   "  }",
   '  if (cmd === "wait") {',
