@@ -15,9 +15,10 @@ const STARTUP_STOPS = {
   trust_worktree:
     "the program is stopped at a trust dialog opened from a git worktree, which would trust the whole repository and is not confirmed automatically; confirm it once by hand",
   trust_home: "the program is stopped at a trust dialog that covers the home directory, which is never confirmed automatically",
-  trust_unknown_wording: "the program is stopped at a trust dialog that asks for something other than trusting this directory",
+  trust_unknown_wording: "the program is stopped at a trust dialog that has a wording or layout that cannot be confirmed automatically",
   trust_contradicted:
     "the program is stopped at what looks like a trust dialog, but the status it reports does not say so, so it was not confirmed automatically",
+  trust_late: "the program is stopped at a trust dialog that showed up just before the message was to be sent, so it was not confirmed automatically",
   trust_press_failed: "the program is stopped at a trust dialog and the confirming key could not be sent",
   trust_no_reaction: "the program is stopped at a trust dialog that did not react to the confirmation",
   trust_unsettled: "the program is stopped at a trust dialog that kept changing or could not be read in full, so it was not confirmed automatically",
@@ -25,7 +26,7 @@ const STARTUP_STOPS = {
   login: "the program is stopped at a login dialog",
   permission: "the program is stopped at a permission dialog",
   unrecognized: "the program is stopped at an unrecognized dialog",
-  screen_unreadable: "the program is waiting for an answer, but its screen could not be read",
+  screen_unreadable: "the screen of the program could not be read, so whether a dialog is open is unknown",
   no_response: "the program did not respond in time",
 } as const;
 export type StartupStop = keyof typeof STARTUP_STOPS;

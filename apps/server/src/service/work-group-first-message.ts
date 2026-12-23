@@ -2,9 +2,9 @@ import type { AiProgramEntry, TrustConfirmed } from "@orca-board/contract";
 import { failureCode } from "../adapters/failure-code.ts";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import { deliveryError, type DeliveryFailure } from "./work-group-launch-failure.ts";
+import { deliveryError, startupStopError, type DeliveryFailure, type LaunchStoppedError } from "./work-group-launch-failure.ts";
 import { deliverSpawnPrompt } from "./work-group-spawn-delivery.ts";
-import { passStartupDialogs, readLaunchedState, type StartupDialogParams } from "./work-group-startup-dialogs.ts";
+import { findDialogBeforeSending, passStartupDialogs, readLaunchedState, type StartupDialogParams } from "./work-group-startup-dialogs.ts";
 
 export interface FirstMessageParams extends StartupDialogParams {
   readonly program: Pick<AiProgramEntry, "id" | "adapter" | "statusReporting">;
@@ -28,15 +28,20 @@ interface WatchedSending {
   readonly reached: () => SendingReached;
   /** Why the last attempt failed, as a known code; null when it did not. The delivery rewraps the error, which loses it. */
   readonly failedWith: () => string | null;
+  /** Set when nothing was sent because a dialog was in the way. */
+  readonly stoppedAt: () => LaunchStoppedError | null;
 }
 
-/** The same port, noting how far sending got. */
-function watchSending(dispatch: HerdrDispatchPort): WatchedSending {
+/** The same port, looking for a dialog before each send and noting how far sending got. */
+function watchSending(dispatch: HerdrDispatchPort, lookForDialog: () => Promise<LaunchStoppedError | null>): WatchedSending {
+  let stoppedAt: LaunchStoppedError | null = null;
   let reached: SendingReached = "nothing_sent";
   let failedWith: string | null = null;
   const port: HerdrDispatchPort = {
     runTerminal: (params) => dispatch.runTerminal(params),
     sendToTerminal: async (params) => {
+      stoppedAt = await lookForDialog();
+      if (stoppedAt !== null) throw stoppedAt;
       try {
         const result = await dispatch.sendToTerminal(params);
         reached = "sent";
@@ -49,7 +54,7 @@ function watchSending(dispatch: HerdrDispatchPort): WatchedSending {
       }
     },
   };
-  return { port, reached: () => reached, failedWith: () => failedWith };
+  return { port, reached: () => reached, failedWith: () => failedWith, stoppedAt: () => stoppedAt };
 }
 
 function nameFailure(reached: SendingReached, state: string): DeliveryFailure {
@@ -64,13 +69,17 @@ function nameFailure(reached: SendingReached, state: string): DeliveryFailure {
  */
 export async function deliverFirstMessage(params: FirstMessageParams): Promise<FirstMessageOutcome> {
   const { herdrClient, address, prompt, program } = params;
-  // A program that never reports its status gives no sign of being past its dialogs, so there is nothing to wait for.
-  const trustConfirmed = program.statusReporting === "unknown" ? null : await passStartupDialogs(params);
-  const sending = watchSending(params.herdrDispatch);
+  const trustConfirmed = await passStartupDialogs(params);
+  const sending = watchSending(params.herdrDispatch, async () => {
+    const stop = await findDialogBeforeSending(params, trustConfirmed !== null);
+    return stop === null ? null : startupStopError(stop, address, await readLaunchedState(params));
+  });
   let warning: string | undefined;
   try {
     warning = await deliverSpawnPrompt({ herdrClient, herdrDispatch: sending.port, address, prompt, program });
   } catch (err: unknown) {
+    const stopped = sending.stoppedAt();
+    if (stopped !== null) throw stopped;
     const state = await readLaunchedState(params);
     const failure = nameFailure(sending.reached(), state);
     params.logger.warn("work_group_first_message_failed", { terminal: address, step: failure, reason: sending.failedWith() ?? failureCode(err) });

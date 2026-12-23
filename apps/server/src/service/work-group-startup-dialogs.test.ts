@@ -6,6 +6,7 @@ import type { HerdrStatus, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { addDirectoryDialog, apiKeyDialog, renderDialog, trustDialog, type Dialog } from "../testing/claude-startup-dialogs-test-fixture.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
+import { AGY_TRUST } from "../testing/watchdog-screens-1168-test-fixture.ts";
 import { deliverFirstMessage } from "./work-group-first-message.ts";
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -33,6 +34,14 @@ interface Setup {
   readonly whileChecking?: (screen: Screen) => void;
   /** 每次读屏时发生的事，`reads` 从 1 数。 */
   readonly onRead?: (screen: Screen, reads: number) => void;
+  readonly adapter?: "builtin:claude_code" | "builtin:agy";
+  /** 整屏照这段字画，不用 `dialog`。 */
+  readonly rawScreen?: string;
+  /** 框后面还跟着的正文。 */
+  readonly below?: string;
+  readonly reportsStatus?: boolean;
+  /** 框开着时程序报的状态，不给就照框自己的。 */
+  readonly status?: (reads: number) => HerdrStatus;
 }
 
 /** 屏上现在的样子，测试可以半路改。 */
@@ -60,13 +69,13 @@ async function run(setup: Setup) {
       ...core.client,
       listTerminals: async (all) => {
         const listed = await core.client.listTerminals(all);
-        const status = open ? screen.dialog.status : { state: "idle" as const };
-        return { ...listed, terminals: listed.terminals.map((terminal) => ({ ...terminal, reported: true, status })) };
+        const status = setup.reportsStatus === false ? null : open ? setup.status?.(reads) ?? screen.dialog.status : { state: "idle" as const };
+        return { ...listed, terminals: listed.terminals.map((terminal) => ({ ...terminal, reported: status !== null, status })) };
       },
       readTerminalScreen: () => {
         reads += 1;
         setup.onRead?.(screen, reads);
-        return Promise.resolve({ text: open ? renderDialog(screen.dialog, screen.cursor) : "", complete: screen.complete, how: "plain" });
+        return Promise.resolve({ text: open ? `${setup.rawScreen ?? renderDialog(screen.dialog, screen.cursor)}${setup.below ?? ""}` : "", complete: screen.complete, how: "plain" });
       },
       execOnMachine: (params) => {
         execs.push(params);
@@ -88,7 +97,7 @@ async function run(setup: Setup) {
       },
     },
     logger: { ...createNoopLogger(), info: log, warn: log },
-    address, prompt: "go", program: { id: "claude_code", adapter: "builtin:claude_code", statusReporting: "osc7501" },
+    address, prompt: "go", program: { id: "claude_code", adapter: setup.adapter ?? "builtin:claude_code", statusReporting: setup.reportsStatus === false ? "unknown" : "osc7501" },
     place: { cwd, machine },
   }).then((value) => JSON.stringify(value), (err: unknown) => String(err));
   await vi.advanceTimersByTimeAsync(130_000);
@@ -118,8 +127,8 @@ const refused: readonly (readonly [string, Setup, RegExp])[] = [
   ["就在主目录里起", { cwd: HOME }, /home directory/u],
   ["屏上是主目录的上级", { cwd: "/home" }, /home directory/u],
   ["在 git worktree 里起", { dialog: trustAt(MAIN, { openedFrom: CWD, scope: "repository" }) }, /git worktree.*whole repository.*by hand/u],
-  ["同意的范围还带上主目录", { dialog: trustAt(CWD, { scope: "repository and home" }) }, /something other/u],
-  ["光标在哪看不出来", { cursor: -1 }, /something other/u],
+  ["同意的范围还带上主目录", { dialog: trustAt(CWD, { scope: "repository and home" }) }, /wording or layout/u],
+  ["光标在哪看不出来", { cursor: -1 }, /wording or layout/u],
   ["加目录的框", { dialog: addDirectoryDialog(CWD, ABOVE) }, /add a directory/u],
   ["不认识的框", { dialog: apiKeyDialog("...789", ABOVE) }, /unrecognized/u],
 ];
@@ -171,7 +180,7 @@ it("读屏没读全：不按，读全了才按", async () => {
   expect(outcome).toContain("trustConfirmed");
   const never = await run({ onRead: (screen) => { screen.complete = false; } });
   expect(never.keys).toEqual([]);
-  expect(never.outcome).toMatch(/screen could not be read/u);
+  expect(never.outcome).toMatch(/screen of the program could not be read/u);
 });
 
 const neverSettles: readonly (readonly [string, Setup])[] = [
@@ -204,5 +213,71 @@ for (const [name, status] of saysOtherwise) it(`屏上是信任框、目录也�
   expect(outcome).toMatch(/looks like a trust dialog, but the status it reports does not say so/u);
   expect(outcome).toContain(`Terminal t9 state: ${status.state}.`);
   expect(outcome).not.toContain(status.msg ?? "");
+  expect([keys, sent]).toEqual([[], []]);
+});
+
+const says = (state: "idle" | "done"): HerdrStatus => ({ state });
+const openBoxes: readonly (readonly [string, Setup, readonly string[]])[] = [
+  ["Claude 的框", {}, ["down", "enter"]],
+  ["agy 的框", { adapter: "builtin:agy", cwd: "/work/repo", rawScreen: AGY_TRUST }, ["enter"]],
+];
+for (const state of ["idle", "done"] as const) for (const [name, setup, expected] of openBoxes) {
+  it(`${name}还开着、程序却报 ${state}：先核目录确认，确认完才发话`, async () => {
+    const { outcome, keys, execs, sent } = await run({ ...setup, status: () => says(state) });
+    expect(execs.length).toBeGreaterThan(0);
+    expect(keys).toEqual(expected);
+    expect(sent).toEqual(["go"]);
+    expect(outcome).toContain("trustConfirmed");
+  });
+  it(`${name}开着、报 ${state}、目录对不上：一个键都不按，不发话`, async () => {
+    const { outcome, keys, sent } = await run({ ...setup, cwd: "/work/elsewhere", dialog: trustAt(CWD), status: () => says(state) });
+    expect(outcome).toMatch(/does not match/u);
+    expect([keys, sent]).toEqual([[], []]);
+  });
+}
+
+it("确认以后旧画面还留着、程序报 idle：照旧发话，不当成没反应", async () => {
+  // 头两眼（认框、核完目录再看）还停在框上，按了回车以后报 idle，框的画面没走。
+  const { outcome, keys, sent } = await run({
+    stuck: true, cursor: 1,
+    status: (reads) => (reads < 2 ? { state: "blocked", kind: "permission", msg: "trust this folder" } : says("idle")),
+  });
+  expect(outcome).toContain("trustConfirmed");
+  expect([keys, sent]).toEqual([["enter"], ["go"]]);
+});
+
+it("先报忙、后来报 idle 时屏上冒出了框：发话前再看一眼，不发", async () => {
+  let looked = false;
+  const { outcome, keys, sent } = await run({ status: () => { const state = looked ? "idle" : "working"; looked = true; return { state }; } });
+  expect(outcome).toMatch(/trust dialog that showed up just before the message/u);
+  expect([keys, sent]).toEqual([[], []]);
+});
+
+it("报 idle、屏却读不全：不知道有没有框，不发话", async () => {
+  const { outcome, keys, sent } = await run({ status: () => says("idle"), onRead: (screen) => { screen.complete = false; } });
+  expect(outcome).toMatch(/screen of the program could not be read/u);
+  expect([keys, sent]).toEqual([[], []]);
+});
+
+it("不报状态的程序停在信任框上：一样先核目录再确认，才发话", async () => {
+  const { outcome, keys, sent } = await run({ reportsStatus: false });
+  expect(outcome).toContain("trustConfirmed");
+  expect([keys, sent]).toEqual([["down", "enter"], ["go"]]);
+});
+
+it("不报状态的程序停在别的框上：不发话", async () => {
+  const { outcome, keys, sent } = await run({ reportsStatus: false, dialog: apiKeyDialog("...789", ABOVE) });
+  expect(outcome).toMatch(/unrecognized/u);
+  expect([keys, sent]).toEqual([[], []]);
+});
+
+it("在等登录、屏上没有认得的菜单：写停在登录框上", async () => {
+  const { outcome } = await run({ rawScreen: "Waiting for sign-in", status: () => ({ state: "blocked", kind: "auth" }) });
+  expect(outcome).toMatch(/stopped at a login dialog/u);
+});
+
+it("框后面还跟着正文：排版认不准，一个键都不按", async () => {
+  const { outcome, keys, sent } = await run({ below: "\n more output after the dialog" });
+  expect(outcome).toMatch(/wording or layout/u);
   expect([keys, sent]).toEqual([[], []]);
 });

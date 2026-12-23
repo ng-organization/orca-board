@@ -11,13 +11,15 @@ const START_TIMEOUT_MS = 60_000;
 const REACTION_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 500;
 const MAX_CURSOR_MOVES = 3;
+/** How long the screen of a program that never reports its status has to stay the same before it counts as past. */
+const UNREPORTING_SETTLE_MS = 5_000;
 
 export interface StartupDialogParams {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly logger: ServerLogger;
   readonly address: string;
-  readonly program: Pick<AiProgramEntry, "adapter">;
+  readonly program: Pick<AiProgramEntry, "adapter" | "statusReporting">;
   readonly place: LaunchPlace;
 }
 
@@ -37,6 +39,8 @@ interface Progress {
   missedLast: boolean;
   /** Whether the last screen that could be read showed a trust dialog. */
   atTrustDialog: boolean;
+  /** The screen without a dialog that a program without status has been showing, and since when. */
+  settled: { readonly screen: string; readonly sinceMs: number } | null;
 }
 
 function classifyScreen(params: StartupDialogParams, status: HerdrStatus | null, screenLines: readonly string[]): Look {
@@ -44,8 +48,9 @@ function classifyScreen(params: StartupDialogParams, status: HerdrStatus | null,
   const dialog = readStartupDialog({ adapter: params.program.adapter, status, screenLines });
   if (dialog?.kind === "trust") return { kind: "trust", state, choice: dialog.choice };
   if (dialog !== null && dialog.kind !== "unrecognized") return { kind: "stopped", state, stop: dialog.kind };
-  if (status?.kind === "login" || status?.kind === "permission") return { kind: "stopped", state, stop: status.kind };
-  if (dialog === null && status?.state === "error") return { kind: "past", state };
+  if (status?.kind === "auth") return { kind: "stopped", state, stop: "login" };
+  if (status?.kind === "permission") return { kind: "stopped", state, stop: "permission" };
+  if (dialog === null && status !== null && status.state !== "blocked") return { kind: "past", state };
   return dialog !== null || status !== null ? { kind: "stopped", state, stop: "unrecognized" } : { kind: "waiting", state, stop: "no_response", screenRead: true };
 }
 
@@ -77,6 +82,29 @@ export async function readLaunchedState(params: Pick<StartupDialogParams, "herdr
   return (terminal.reported ? terminal.status?.state : undefined) ?? "unreported";
 }
 
+/** The same screen without a dialog for a while is all a program without status can show of being past its dialogs. */
+function settle(params: StartupDialogParams, progress: Progress, screenLines: readonly string[], look: Look): Look {
+  if (params.program.statusReporting !== "unknown" || look.kind !== "waiting") {
+    progress.settled = null;
+    return look;
+  }
+  const screen = screenLines.join("\n");
+  if (progress.settled?.screen !== screen) progress.settled = { screen, sinceMs: Date.now() };
+  return Date.now() - progress.settled.sinceMs >= UNREPORTING_SETTLE_MS ? { kind: "past", state: look.state } : look;
+}
+
+/** What it means that the screen could not be looked at; never that there is no dialog where a message would follow. */
+function withoutScreen(params: StartupDialogParams, status: HerdrStatus | null): Look {
+  const state = status?.state ?? "unreported";
+  // Nothing is sent to a program that reports an error; the delivery reports it.
+  if (status?.state === "error") return { kind: "past", state };
+  const mayBeSentTo = status !== null ? status.state !== "blocked" : params.program.statusReporting === "unknown";
+  // herdr-core always offers to read a screen; a port without that leaves nothing to wait for.
+  if (mayBeSentTo && params.herdrClient.readTerminalScreen === undefined) return { kind: "past", state };
+  const stop = status !== null || mayBeSentTo ? "screen_unreadable" : "no_response";
+  return { kind: "waiting", state, stop, screenRead: false };
+}
+
 async function observe(params: StartupDialogParams, progress: Progress): Promise<Look> {
   const listed = await listOrNull(params);
   if (listed === null) return { kind: "waiting", state: "unknown", stop: "no_response", screenRead: false };
@@ -87,12 +115,13 @@ async function observe(params: StartupDialogParams, progress: Progress): Promise
   if (terminal === undefined) return missedTwice ? { kind: "past", state: "gone" } : { kind: "waiting", state: "unknown", stop: "no_response", screenRead: false };
   if (terminal.state === "finished") return { kind: "past", state: "exited" };
   const status = terminal.reported ? (terminal.status ?? null) : null;
-  if (status !== null && status.state !== "blocked" && status.state !== "error") return { kind: "past", state: status.state };
+  // A working program is not sent to yet. After the confirmation the old dialog may still be on the screen.
+  const busy = status?.state === "working";
+  const confirmedAndOn = progress.confirmedAtMs !== null && status !== null && status.state !== "blocked" && status.state !== "error";
+  if (status !== null && (busy || confirmedAndOn)) return { kind: "past", state: status.state };
   const screenLines = await readScreenLines(params);
-  // An error only matters here when a dialog is on the screen; without one the delivery reports it.
-  if (screenLines === null && status?.state === "error") return { kind: "past", state: status.state };
-  if (screenLines === null) return { kind: "waiting", state: status?.state ?? "unreported", stop: status !== null ? "screen_unreadable" : "no_response", screenRead: false };
-  return classifyScreen(params, status, screenLines);
+  if (screenLines === null) return withoutScreen(params, status);
+  return settle(params, progress, screenLines, classifyScreen(params, status, screenLines));
 }
 
 async function lookOnce(params: StartupDialogParams, progress: Progress): Promise<Look> {
@@ -150,7 +179,7 @@ function stopAtDeadline(seen: Look, progress: Progress): StartupStop {
  * Returns what was confirmed, for whoever launched it to pass on, or null.
  */
 export async function passStartupDialogs(params: StartupDialogParams): Promise<TrustConfirmed | null> {
-  const progress: Progress = { confirmedAtMs: null, confirmed: null, cursorMoves: 0, suspected: null, missedLast: false, atTrustDialog: false };
+  const progress: Progress = { confirmedAtMs: null, confirmed: null, cursorMoves: 0, suspected: null, missedLast: false, atTrustDialog: false, settled: null };
   const deadline = Date.now() + START_TIMEOUT_MS;
   for (;;) {
     const seen = await lookOnce(params, progress);
@@ -161,4 +190,18 @@ export async function passStartupDialogs(params: StartupDialogParams): Promise<T
     if (Date.now() + POLL_INTERVAL_MS > deadline) throw startupStopError(stop ?? stopAtDeadline(seen, progress), params.address, seen.state);
     await new Promise((resolve) => { setTimeout(resolve, POLL_INTERVAL_MS); });
   }
+}
+
+/**
+ * The last look right before a message goes out, whatever the program says of itself: a dialog may have opened since it
+ * was past the others. After a confirmation only a dialog of another kind counts, as the old one may still be shown.
+ */
+export async function findDialogBeforeSending(params: StartupDialogParams, confirmed: boolean): Promise<StartupStop | null> {
+  if (params.herdrClient.readTerminalScreen === undefined) return null;
+  const screenLines = await readScreenLines(params);
+  if (screenLines === null) return confirmed ? null : "screen_unreadable";
+  const dialog = readStartupDialog({ adapter: params.program.adapter, status: null, screenLines });
+  if (dialog === null) return null;
+  if (confirmed) return dialog.kind === "add_directory" || dialog.kind === "login" ? dialog.kind : null;
+  return dialog.kind === "trust" || dialog.kind === "trust_contradicted" ? "trust_late" : dialog.kind;
 }
