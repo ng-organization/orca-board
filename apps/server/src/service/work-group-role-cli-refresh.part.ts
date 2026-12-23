@@ -71,15 +71,6 @@ function reportLine(problem: Problem, holders: readonly RoleCliHolder[]): string
   return `${ids(shown)}${tail}`;
 }
 
-/** `listRoleCliHolders` 给没名字也没角色标签的终端填的占位。 */
-const UNNAMED = "role";
-
-/** 页面上显示的名字；认不出、分不开的用编号。 */
-function reasonNames(holders: readonly RoleCliHolder[]): string[] {
-  const shared = (name: string): boolean => holders.filter((holder) => holder.name === name).length > 1;
-  return holders.map(({ id, name }) => (name === UNNAMED || name.trim() === "" ? id : shared(name) ? `${name} ${id}` : name));
-}
-
 interface RefreshDeps extends RoleCliHolderDeps {
   readonly store: Pick<StoragePort, "ensureMachineCode" | "hasValidCredentialForAgent">;
   readonly boardService: Pick<BoardService, "listMachineStates" | "onAgentLifecycleChange">;
@@ -237,7 +228,7 @@ export class RoleCliRefresh {
       this.deps.logger.warn("role_cli_not_refreshed", { problem: problems, terminals: holders.map((holder) => holder.id).join(" ") });
       const [first] = same;
       if (first === undefined) continue;
-      const reason = { code, names: reasonNames(holders), count: holders.length };
+      const reason = { code, names: holders.map((holder) => holder.ownName ?? holder.id), ids: holders.map((holder) => holder.id), count: holders.length };
       this.deps.recentErrorsService.recordUnexpectedError({ step: "workGroups.refreshRoleCli", event: "role_cli_not_refreshed", error: reportLine(first.problem, holders), reason });
     }
   }

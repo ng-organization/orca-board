@@ -19,6 +19,8 @@ export interface RoleCliHolder {
   /** 看板上的编号，如 `m2:t101`。 */
   readonly id: string;
   readonly name: string;
+  /** 给人认的名字；没起名字为 null，角色名不算。 */
+  readonly ownName: string | null;
   readonly machineCode: string;
   readonly machine: string;
   readonly online: boolean;
@@ -69,9 +71,11 @@ function liveHolder(terminal: HerdrTerminal, id: string, online: boolean, record
   const dir = recordedDir ?? roleDirFromArgv(terminal.argv);
   if (terminal.state !== "live" || (recordedDir === undefined && !isRoleTerminal(labels, dir))) return null;
   const slash = terminal.address.indexOf("/");
+  const ownName = labels["orca.name"]?.trim() ?? "";
   return {
     id, dir, online,
     name: labels["orca.name"] ?? labels["orca.role"] ?? "role",
+    ownName: ownName === "" ? null : ownName,
     machineCode: id.slice(0, id.indexOf(":")),
     machine: slash > 0 ? terminal.address.slice(0, slash) : LOCAL_MACHINE_CODE,
     pid: terminal.pid ?? null,
@@ -94,7 +98,7 @@ export async function listRoleCliHolders(deps: RoleCliHolderDeps): Promise<RoleC
   const offline = members.flatMap(({ member, ref }): RoleCliHolder[] => {
     if (!ref.isOffline || seen.has(ref.terminalId) || member.stagedDir === undefined) return [];
     const machineCode = ref.terminalId.slice(0, ref.terminalId.indexOf(":"));
-    return [{ id: ref.terminalId, name: member.role, machineCode, machine: machineCode, online: false, dir: member.stagedDir, pid: null, side: false, createdMs: null }];
+    return [{ id: ref.terminalId, name: member.role, ownName: null, machineCode, machine: machineCode, online: false, dir: member.stagedDir, pid: null, side: false, createdMs: null }];
   });
   const connected = [...ctx.byCode.values()].filter((info) => info.state === "connected").map((info) => info.machineCode);
   return { holders: [...live, ...offline], connectedMachines: new Set([LOCAL_MACHINE_CODE, ...connected]), rosterFailures: roster.failures };
