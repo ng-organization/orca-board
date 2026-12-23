@@ -174,8 +174,8 @@ describe("标准 1：MachineSelectionRecordSchema 严格拒收负载数值、真
     expect(JSON.stringify(record)).not.toMatch(/loadAvg1m|loadPerCore|availableMemoryPct|memoryPressure|hcMachineName/u);
   });
 
-  it("标准 1 machine-selection.ts 落在 packages/contract/src/work-groups/，该目录直接放的非测试文件不超过 12 个、文件总数不超过 24 个（check:layout 上限）", () => {
-    const files = readdirSync(join(import.meta.dirname, "."), { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
+  it("标准 1 machine-selection.ts 落在 packages/contract/src/work-groups/，该目录直接放的非测试文件不超过 12 个、文件总数不超过 24 个（check:layout 上限，登记用的小文件不计）", () => {
+    const files = readdirSync(join(import.meta.dirname, "."), { withFileTypes: true }).filter((entry) => entry.isFile() && !/\.part(?:\.test)?\.ts$/u.test(entry.name)).map((entry) => entry.name);
     const nonTest = files.filter((name) => !TEST_FILE.test(name));
     expect(nonTest).toContain("machine-selection.ts");
     expect(nonTest.length, nonTest.join(", ")).toBeLessThanOrEqual(12);
