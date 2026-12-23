@@ -7,8 +7,9 @@ import { bindingToml, closeMemorySpawns, startMemorySpawn } from "./work-group-m
 
 afterEach(closeMemorySpawns);
 
-const AGY_WORKER = '[roles.worker]\naccount_alias = "agy-helium"\n';
-const CLAUDE_WORKER = '[roles.worker]\nai_program = "claude_code"\nmodel = "claude-opus-5-5"\naccount_alias = "claude-ultra"\n';
+// 写了并发上限，起成了才会占名额；不写的话「拒派后没占名额」永远成立
+const AGY_WORKER = '[roles.worker]\naccount_alias = "agy-helium"\nmax_concurrent_per_project = 2\n';
+const CLAUDE_WORKER = '[roles.worker]\nai_program = "claude_code"\nmodel = "claude-opus-5-5"\naccount_alias = "claude-ultra"\nmax_concurrent_per_project = 2\n';
 const ON_REMOTE = {
   machine: REMOTE,
   worktree: { originUrl: ORIGIN_URL, repoPath: "/srv/orca/repos/repo", worktreePath: "/srv/orca/worktrees/wg-a", branch: "feat/a", baseRef: "origin/main" },
@@ -37,6 +38,7 @@ it.each([
   const { env, res } = await spawnWorker(toml, target);
   expect(res.status, res.text).toBe(200);
   expect(env.wiring.roleRuns().map((run) => run.params.on)).toEqual([on]);
+  expect((await env.leftovers()).slots, "起成了就占一个名额").toHaveLength(1);
   const argv = env.wiring.roleRuns()[0]?.params.argv ?? [];
   expect(argv.slice(0, 3)).toEqual(wrapped);
   const inner = argv.slice(argv.indexOf("--") + 1);

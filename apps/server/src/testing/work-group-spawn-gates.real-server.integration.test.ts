@@ -9,12 +9,13 @@ import { spawn, workerBody } from "./work-group-spawn-test-fixture.ts";
 import { NOTHING_LEFT, bootWiring, createWiringHarness, leftovers, type WiringHarness } from "./work-group-wiring-test-fixture.ts";
 import type { RunningServer } from "../index.ts";
 
+// 负责人、工人都写了并发上限，起成了才会占名额；不写的话「没占名额」永远成立。工人在三条用例里一共起 4 个
 const BASE = [
-  AGY_MODELS, '[roles.lead]\nmodel = "gemini-4-neon-ultra"', binding(REMOTE_ID, "agy-helium", "agy_swap", "5"), binding(LOCAL_CORE_ID, "agy-helium", "agy_swap", "8"),
+  AGY_MODELS, '[roles.lead]\nmodel = "gemini-4-neon-ultra"\nmax_concurrent_per_project = 1', binding(REMOTE_ID, "agy-helium", "agy_swap", "5"), binding(LOCAL_CORE_ID, "agy-helium", "agy_swap", "8"),
   '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\nmust_differ_vendor_from = []',
 ];
-const BEFORE = [...BASE, '[roles.worker]\naccount_alias = "agy-helium"', "[workflow.review]\nchecks = []"].join("\n");
-const AFTER = [...BASE, '[roles.worker]\naccount_alias = "agy-helium"\nmodel = "gemini-helium-low"', '[workflow.review]\nchecks = ["vendor_differs_from_worker"]'].join("\n");
+const BEFORE = [...BASE, '[roles.worker]\naccount_alias = "agy-helium"\nmax_concurrent_per_project = 4', "[workflow.review]\nchecks = []"].join("\n");
+const AFTER = [...BASE, '[roles.worker]\naccount_alias = "agy-helium"\nmax_concurrent_per_project = 4\nmodel = "gemini-helium-low"', '[workflow.review]\nchecks = ["vendor_differs_from_worker"]'].join("\n");
 const REVIEW = { role: "reviewer", machine: REMOTE, workflowNode: "review" };
 
 let h: WiringHarness;
@@ -48,6 +49,7 @@ it("都过了才起：远端和本机各按自己的 herdr-core 设备编号命�
   const before = h.wiring.spawn.started().length;
   const statuses = [(await spawn(server, groupId, workerBody())).status, (await spawn(server, groupId, workerBody({ machine: "m1", name: "wk-local" }))).status];
   expect.soft(statuses).toEqual([200, 200]);
+  expect.soft((await leftovers(h, server)).slots, "起成的两个各占一个名额").toHaveLength(2);
   expect.soft(h.wiring.spawn.started().slice(before).map((run) => [run.params.on, ...run.params.argv.slice(0, 3)])).toEqual([
     [REMOTE, "agy-swap", "run", "5"], [undefined, "agy-swap", "run", "8"],
   ]);
