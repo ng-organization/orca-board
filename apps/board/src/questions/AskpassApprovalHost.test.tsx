@@ -4,7 +4,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   SERVER_START, advance, cardButton, mountAskpass, passwordInput, serverTimeAfter, startDeviceClock, typePassword, type AskpassRequest,
-} from "../testing/conversation/askpass-approval-test-fixture.tsx";
+} from "../testing/questions/askpass-approval-test-fixture.tsx";
 import { formatAskpassCommand, revealHiddenChars } from "./askpass-approval.ts";
 
 function request(requestId: string): AskpassRequest {
