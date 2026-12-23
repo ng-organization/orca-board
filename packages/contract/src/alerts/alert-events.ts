@@ -95,3 +95,97 @@ export const PushDeliveryAlertEventSchema = z.strictObject({
   consecutiveFailures: z.number().int().nonnegative(),
 });
 export type PushDeliveryAlertEvent = z.infer<typeof PushDeliveryAlertEventSchema>;
+
+/**
+ * Query parameters of the link a tapped alert opens: `/?agent=<id>&focus=<severity>[&question=<id>]`.
+ * The backend builds the link and the board reads it, so its format lives only here.
+ */
+export const ALERT_NAVIGATION_PARAMS = {
+  agent: "agent",
+  focus: "focus",
+  question: "question",
+} as const;
+
+/** Where tapping a single-AI alert lands on the board. */
+export interface AlertNavigationTarget {
+  readonly agentId: string;
+  readonly focus: AlertSeverity;
+  readonly questionId: string | null;
+}
+
+function tryParseUrl(raw: string, base?: string): URL | null {
+  try {
+    return base === undefined ? new URL(raw) : new URL(raw, base);
+  } catch (err: unknown) {
+    if (err instanceof TypeError) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+function isHttpProtocol(protocol: string): boolean {
+  return protocol === "http:" || protocol === "https:";
+}
+
+function parseOptionalQuestionId(rawQuestion: string | null): string | null {
+  if (rawQuestion === null) {
+    return null;
+  }
+  const parsed = QuestionIdSchema.safeParse(rawQuestion);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Reads an alert link; anything off-origin or malformed yields null. */
+export function parseAlertNavigationUrl(
+  rawUrl: string,
+  origin: string,
+): AlertNavigationTarget | null {
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  const originUrl = tryParseUrl(origin);
+  if (originUrl === null || !isHttpProtocol(originUrl.protocol)) {
+    return null;
+  }
+  const parsed = tryParseUrl(trimmed, originUrl.origin);
+  if (
+    parsed === null ||
+    parsed.origin !== originUrl.origin ||
+    parsed.protocol !== originUrl.protocol ||
+    parsed.pathname !== "/"
+  ) {
+    return null;
+  }
+  const parsedAgent = AgentIdSchema.safeParse(parsed.searchParams.get(ALERT_NAVIGATION_PARAMS.agent));
+  if (!parsedAgent.success) {
+    return null;
+  }
+  const parsedFocus = AlertSeveritySchema.safeParse(
+    parsed.searchParams.get(ALERT_NAVIGATION_PARAMS.focus),
+  );
+  if (!parsedFocus.success) {
+    return null;
+  }
+  const questionId = parseOptionalQuestionId(
+    parsed.searchParams.get(ALERT_NAVIGATION_PARAMS.question),
+  );
+  return {
+    agentId: parsedAgent.data,
+    focus: parsedFocus.data,
+    questionId,
+  };
+}
+
+export function buildAlertNavigationUrl(target: AlertNavigationTarget): string {
+  const agentId = AgentIdSchema.parse(target.agentId);
+  const focus = AlertSeveritySchema.parse(target.focus);
+  const params = new URLSearchParams();
+  params.set(ALERT_NAVIGATION_PARAMS.agent, agentId);
+  params.set(ALERT_NAVIGATION_PARAMS.focus, focus);
+  if (target.questionId !== null) {
+    params.set(ALERT_NAVIGATION_PARAMS.question, QuestionIdSchema.parse(target.questionId));
+  }
+  return `/?${params.toString()}`;
+}

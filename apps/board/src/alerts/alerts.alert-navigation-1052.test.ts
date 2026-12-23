@@ -13,7 +13,7 @@ const ORIGIN = "https://board.example";
 const AGENT_ID = AgentIdSchema.parse("m1:claude-7f3a");
 const QUESTION_ID = QuestionIdSchema.parse("q:askperm0001");
 
-const loadNavigation = () => import("./alert-navigation.ts");
+const loadNavigation = () => import("@orca-board/contract");
 
 function readQuery(url: string): { readonly origin: string; readonly pathname: string; readonly params: URLSearchParams } {
   const parsed = new URL(url, ORIGIN);

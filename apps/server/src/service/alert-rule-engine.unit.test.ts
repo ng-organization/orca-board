@@ -229,7 +229,7 @@ it("builds English single payload and checks filter field tags", async () => {
     options,
   );
   expect(payload.body).toBe("Claude · orca-board · waiting for login");
-  expect(payload.url).toBe("/?agentId=m1%3At1&focus=login");
+  expect(payload.url).toBe("/?agent=m1%3At1&focus=waiting");
   expect(fieldsSeen).toEqual(["agentName", "projectName"]);
 });
 
@@ -292,7 +292,7 @@ it("handles waitingKind answer with questionId and null fallback in zh-CN", asyn
     unreadCounts: { total: 1, waiting: 1, error: 0, newReply: 0 },
   });
   expect(answerPayload.body).toBe("Claude · orca-board · 等你回答");
-  expect(answerPayload.url).toBe("/?agentId=m1%3At1&focus=q%3A00000001");
+  expect(answerPayload.url).toBe("/?agent=m1%3At1&focus=waiting&question=q%3A00000001");
 
   const fallbackPayload = await buildAlertPushPayload({
     kind: "alert_triggered",

@@ -1,15 +1,14 @@
 import {
+  ALERT_NAVIGATION_PARAMS,
   AgentIdSchema,
   AlertSeveritySchema,
   QuestionIdSchema,
+  parseAlertNavigationUrl,
+  type AlertNavigationTarget,
 } from "@orca-board/contract";
 import { useEffect, useRef } from "react";
 import { z } from "zod";
 import type { LocationHistoryLike } from "../pairing/shell/auth.ts";
-import {
-  parseAlertNavigationUrl,
-  type AlertNavigationTarget,
-} from "./alert-navigation.ts";
 
 const NavigateAlertMessageSchema = z.object({
   type: z.literal("orca:navigate-alert"),
@@ -18,8 +17,6 @@ const NavigateAlertMessageSchema = z.object({
   focus: AlertSeveritySchema,
   questionId: QuestionIdSchema.nullable().optional(),
 });
-
-const ALERT_QUERY_KEYS = ["agent", "focus", "question"] as const;
 
 function resolveNavigationOrigin(fallbackBaseUrl: string): string {
   if (typeof window !== "undefined" && window.location.origin.startsWith("http")) {
@@ -40,7 +37,7 @@ export function readInitialAlertNavigationTarget(
 function stripAlertQueryParams(locationTarget: LocationHistoryLike): void {
   const params = new URLSearchParams(locationTarget.location.search);
   let changed = false;
-  for (const key of ALERT_QUERY_KEYS) {
+  for (const key of Object.values(ALERT_NAVIGATION_PARAMS)) {
     if (params.has(key)) {
       params.delete(key);
       changed = true;
