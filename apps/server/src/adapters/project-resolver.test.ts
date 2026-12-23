@@ -126,7 +126,8 @@ it("skips remote machine.exec when machine is disconnected and caches successful
   expect(execCalls).toBe(2);
 });
 
-it("handles remote hc spawn_failed and dangling remote origin as deterministic cacheable fallback", async () => {
+it("treats a dangling remote origin as a deterministic cacheable fallback, but keeps retrying a remote folder git cannot start in", async () => {
+  vi.useFakeTimers();
   let execCalls = 0;
   const resolver = createProjectResolver({
     herdrClient: makeHcLikeClient(new Set(["/remote/a", "/remote/b"]), () => {
@@ -134,6 +135,8 @@ it("handles remote hc spawn_failed and dangling remote origin as deterministic c
     }),
     cacheTtlMs: 60_000,
     remoteExecTimeoutSeconds: 5,
+    retryBackoffMs: [100],
+    random: () => 1,
     logger: createNoopLogger(),
   });
 
@@ -152,16 +155,20 @@ it("handles remote hc spawn_failed and dangling remote origin as deterministic c
     machineCode: "m2", hcMachineName: "box", cwd: "/remote/a", machineConnected: true,
   })).toEqual(fromA);
   expect(execCalls).toBe(callsBeforeCache);
+  expect(vi.getTimerCount()).toBe(0);
 
   const fromGone = await resolver.resolveProject({
     machineCode: "m2", hcMachineName: "box", cwd: "/remote/gone", machineConnected: true,
   });
   expect(fromGone).toEqual(OTHER_PROJECT_SUMMARY);
   const callsAfterGone = execCalls;
-  await resolver.resolveProject({
+  expect(await resolver.resolveProject({
     machineCode: "m2", hcMachineName: "box", cwd: "/remote/gone", machineConnected: true,
-  });
+  })).toEqual(OTHER_PROJECT_SUMMARY);
   expect(execCalls).toBe(callsAfterGone);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(execCalls).toBe(callsAfterGone + 1);
+  resolver.dispose?.();
 });
 
 it("keeps previously resolved remote repo after machine disconnects and TTL expires, while unseen paths become other", async () => {
@@ -219,8 +226,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("falls back to other without retrying when local realpath throws permanent EACCES or ENOTDIR", async () => {
+it("falls back to other but keeps retrying when local realpath throws EACCES or ENOTDIR", async () => {
   vi.useFakeTimers();
+  const lookedUp: string[] = [];
   const resolver = createProjectResolver({
     herdrClient: {
       start: () => Promise.resolve(),
@@ -233,13 +241,16 @@ it("falls back to other without retrying when local realpath throws permanent EA
     cacheTtlMs: 60_000,
     remoteExecTimeoutSeconds: 5,
     retryBackoffMs: [100],
+    random: () => 1,
     logger: createNoopLogger(),
-    resolveLocalRealpath: (cwd) =>
-      Promise.reject(
+    resolveLocalRealpath: (cwd) => {
+      lookedUp.push(cwd);
+      return Promise.reject(
         cwd === "/restricted/denied"
           ? Object.assign(new Error("EACCES: denied"), { code: "EACCES" })
           : Object.assign(new Error("ENOTDIR: not a dir"), { code: "ENOTDIR" }),
-      ),
+      );
+    },
     runLocalGit: () => Promise.resolve({ ok: false, kind: "git_exit", reason: "unused" }),
   });
 
@@ -249,6 +260,8 @@ it("falls back to other without retrying when local realpath throws permanent EA
   expect(await resolver.resolveProject({
     machineCode: "m1", hcMachineName: null, cwd: "/restricted/notdir", machineConnected: true,
   })).toEqual(OTHER_PROJECT_SUMMARY);
-  expect(vi.getTimerCount()).toBe(0);
+  expect(lookedUp).toEqual(["/restricted/denied", "/restricted/notdir"]);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(lookedUp).toEqual(["/restricted/denied", "/restricted/notdir", "/restricted/denied", "/restricted/notdir"]);
   resolver.dispose?.();
 });
