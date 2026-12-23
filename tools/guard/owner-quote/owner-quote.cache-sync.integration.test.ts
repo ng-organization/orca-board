@@ -8,6 +8,7 @@ import {
   agyAiLine,
   agyOwnerLine,
   check,
+  claudeAiLine,
   claudeOwnerLine,
   createWorkspace,
   foundAmong,
@@ -100,6 +101,16 @@ it("对话文件被换成更大的另一份、新话在开头：整份重读，�
   expect(await update(ws)).toEqual({ files: 2, bytesRead: Buffer.byteLength(replacement, "utf8") });
   expect(await foundAmong(ws, ["换过以后"])).toEqual(["换过以后"]);
   expect([(await check(ws, OWNER.zhCard)).matched, (await check(ws, OWNER.zhMoney)).matched]).toEqual([true, false]);
+});
+
+it("对话很长、要分几次读时，正好跨在两次读交界上的那句也查得到", async () => {
+  const line = claudeOwnerLine(fakeQuote("跨在交界上"));
+  // 源码每次读 256 KB：前面垫到只剩半句，这一句就跨在交界上。
+  const paddingBytes = 256 * 1024 - Math.floor(Buffer.byteLength(line, "utf8") / 2);
+  const padding = claudeAiLine("a".repeat(paddingBytes - Buffer.byteLength(claudeAiLine(""), "utf8")));
+  expect(Buffer.byteLength(padding, "utf8")).toBe(paddingBytes);
+  writeFileSync(ws.claudeFile, padding + line);
+  expect(await foundAmong(ws, ["跨在交界上"])).toEqual(["跨在交界上"]);
 });
 
 // ---------- 缓存坏了 ----------
