@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   SERVER_START, advance, card, cardButton, cardText, mountAskpass, passwordInput, queryCard, screenTexts, serverTimeAfter,
   typePassword, startDeviceClock, type AskpassFailureReason, type AskpassRequest,
-} from "../testing/conversation/askpass-approval-test-fixture.tsx";
+} from "../testing/questions/askpass-approval-test-fixture.tsx";
 
 const APPROVE = "批准执行";
 const PASSWORD = "假密码-Pa ss$1";
@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 it("验收 1：卡上有完整命令、工作目录、用途、终端和剩余秒数；一次只显示等得最久的那条，并写明后面还有几个", () => {
-  const later = Array.from({ length: 7 }, (_, i) => request({ requestId: `req-later-${String(i)}`, argv: ["later-command"], reason: "后来的请求" }));
+  const later = Array.from(Array(7).keys(), (i) => request({ requestId: `req-later-${String(i)}`, argv: ["later-command"], reason: "后来的请求" }));
   mountAskpass({ requests: [request(), ...later] });
   const text = cardText();
   for (const part of ["sudo", "installer", "-pkg", "/srv/demo/安装 包.pkg", "-target", "/srv/demo/项目 A", REASON, "claude-构建"]) {
@@ -81,7 +81,7 @@ it("验收 2：每个参数各自加引号；换行、控制字符、零宽字�
   for (const code of ["1b", "200b", "202e", "2066", "feff"]) {
     expect.soft(text, `U+${code.toUpperCase()} 写成看得见的转义`).toMatch(new RegExp(`(?:\\\\u\\{?0*|\\\\x|U\\+0*)${code}`, "iu"));
   }
-  const raw = [...text].filter((char) => /[\p{Cf}\u2028\u2029]/u.test(char) || (/\p{Cc}/u.test(char) && !/[\n\t]/u.test(char)));
+  const raw = Array.from(text).filter((char) => /[\p{Cf}\u2028\u2029]/u.test(char) || (/\p{Cc}/u.test(char) && !/[\n\t]/u.test(char)));
   expect(raw.map((char) => char.codePointAt(0)?.toString(16)), "卡上没有原样的控制、零宽、方向字符").toEqual([]);
 });
 

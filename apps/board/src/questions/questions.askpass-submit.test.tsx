@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   SERVER_START, advance, cardButton, mountAskpass, passwordInput, queryCard, reactHoldsText, screenTexts, serverTimeAfter, typePassword,
   startDeviceClock, type AskpassRequest,
-} from "../testing/conversation/askpass-approval-test-fixture.tsx";
+} from "../testing/questions/askpass-approval-test-fixture.tsx";
 
 const APPROVE = "批准执行";
 const REJECT = "拒绝";

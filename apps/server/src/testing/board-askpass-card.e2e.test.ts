@@ -25,7 +25,7 @@ const PHONE = { viewport: { ...U15_MOBILE }, hasTouch: true, isMobile: true } as
 const DESKTOP = { viewport: { ...U15_DESKTOP } } as const;
 const LONG_ARGV: readonly string[] = [
   "FIRST_ARG_MARK", "--archive", "--delete", "--exclude", "node modules/缓存 目录", "--exclude", "*.log",
-  ...Array.from({ length: 14 }, (_, i) => `/srv/demo/发版 素材/第 ${String(i + 1)} 批 "final" build/asset-bundle-${String(i + 1)}.tar.zst`),
+  ...Array.from(Array(14).keys(), (i) => `/srv/demo/发版 素材/第 ${String(i + 1)} 批 "final" build/asset-bundle-${String(i + 1)}.tar.zst`),
   "--chown=deploy:deploy", "/srv/demo/backup/it's the last one/LAST_ARG_MARK",
 ];
 const REASON = "把 14 批发版素材同步到备份盘（用 rsync，会删掉目标里多余的文件），做完「构建服务」要重启；只影响本机，不碰 production 环境。";
