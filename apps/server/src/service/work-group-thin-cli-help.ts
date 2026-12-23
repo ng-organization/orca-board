@@ -6,6 +6,7 @@ const COMMANDS: readonly (readonly [command: string, about: string])[] = [
   ["work-group dispatch", "Start a dispatcher for an event"],
   ["work-group queue [group]", "Replace the issue queue of a work group"],
   ["work-group get [group]", "Show a work group"],
+  ["work-group answer <entry-id> <text>", "Answer a decision a role asked for"],
   ["work-group wait [group]", "Wait for new inbox entries"],
   ["work-group spawn [group]", "Start a role in a work group"],
   ["work-group disband [group]", "Disband a work group"],
