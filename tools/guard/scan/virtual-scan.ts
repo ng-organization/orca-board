@@ -27,14 +27,33 @@ export {
 export type FullHistoryReason = "nothing_shared" | "unaskable" | "not_configured_url";
 
 const FULL_HISTORY_CAUSES: Readonly<Record<FullHistoryReason, string>> = {
-  unaskable: "问不到远端已经有哪些提交（可能是断网、没权限、超时或 git 版本太老）",
+  unaskable: "问不到远端已经有哪些提交",
   nothing_shared: "远端跟本地没有共同的历史",
   not_configured_url: "推送网址跟这个远端名配的网址对不上（或是直接推网址），本地没有它的记录可用",
 };
 
+/** 为什么没问出来；跟 extractPrePushFiles 回报的逐个对应。message 是洗过的 git 报错，可能是空的。 */
+export type UnaskableCause =
+  | { readonly kind: "timeout" | "url_rewritten" | "no_url" }
+  | { readonly kind: "git"; readonly message: string };
+
+function describeUnaskableCause(cause: UnaskableCause): string {
+  switch (cause.kind) {
+    case "timeout":
+      return "等到超时，远端也没答完";
+    case "url_rewritten":
+      return "推送网址会被 insteadOf 改写到别处";
+    case "no_url":
+      return "没有推送网址";
+    case "git":
+      return cause.message.length > 0 ? `git 报错：${cause.message}` : "git 没说原因";
+  }
+}
+
 /** 这次推送不能只查新提交时，给人看的一行说明；不带网址（可能有凭证）。 */
-export function formatFullHistoryNotice(reason: FullHistoryReason): string {
-  return `[推送检查] ${FULL_HISTORY_CAUSES[reason]}，这次改查全部历史（要更新的分支在远端已有的部分除外），会比平常慢。\n`;
+export function formatFullHistoryNotice(reason: FullHistoryReason, cause?: UnaskableCause): string {
+  const why = cause === undefined ? "" : `（${describeUnaskableCause(cause)}）`;
+  return `[推送检查] ${FULL_HISTORY_CAUSES[reason]}${why}，这次改查全部历史（要更新的分支在远端已有的部分除外），会比平常慢。\n`;
 }
 
 const ZH_DIFF_FORMATTER: DiffLocationFormatter = {

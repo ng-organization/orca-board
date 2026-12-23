@@ -12,6 +12,7 @@ import {
   preparePrePushContext,
   type FullHistoryReason,
 } from "./git-pre-push-range.ts";
+import type { UnaskableCause } from "../remote-history/git-remote-history.ts";
 import {
   formatPathToken,
   formatRefToken,
@@ -196,7 +197,7 @@ export async function extractPrePushFiles(params: {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   /** Called before the slow part when the scan has to start from the first commit. */
-  readonly onFullHistory?: (reason: FullHistoryReason) => void;
+  readonly onFullHistory?: (reason: FullHistoryReason, cause?: UnaskableCause) => void;
 }): Promise<ExtractFilesOutcome> {
   const prepared = await preparePrePushContext({
     ctx: params,

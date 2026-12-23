@@ -1,6 +1,11 @@
 import { captureReadOnlyGitBuffer, captureReadOnlyGitText } from "../git/git-command.ts";
 import type { GitExecContext } from "../git/git-extract.ts";
-import { runRemoteQuery } from "./git-remote-query.ts";
+import { runRemoteQuery, washGitMessage, type RemoteQueryResult } from "./git-remote-query.ts";
+
+/** Why the remote gave no usable answer. `message` is git's own, washed, and may be empty. */
+export type UnaskableCause =
+  | { readonly kind: "timeout" | "url_rewritten" | "no_url" }
+  | { readonly kind: "git"; readonly message: string };
 
 /**
  * What the remote behind a push URL said about the commits this repository has
@@ -9,7 +14,7 @@ import { runRemoteQuery } from "./git-remote-query.ts";
 export type RemoteHistory =
   | { readonly kind: "known"; readonly commits: readonly string[] }
   | { readonly kind: "nothing_shared" }
-  | { readonly kind: "unaskable" };
+  | { readonly kind: "unaskable"; readonly cause: UnaskableCause };
 
 export interface AskRemoteHistoryParams {
   readonly ctx: GitExecContext;
@@ -17,40 +22,89 @@ export interface AskRemoteHistoryParams {
   readonly pushUrl: string;
 }
 
-/** Upper bound for asking one remote; past it the remote counts as unaskable. */
+/** Upper bound for all questions to one remote together; past it the remote counts as unaskable. */
 const ASK_REMOTE_TIMEOUT_MS = 15_000;
 const COMMIT_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
-/** What git (LC_ALL=C) dies with when the remote is reachable but acknowledged no commit. */
-const NOTHING_ACKNOWLEDGED = "expected 'acknowledgments'";
+/**
+ * What git (LC_ALL=C) dies with when it ran out of commits to offer before the
+ * remote was satisfied. An empty remote causes it, but so do a tracking ref the
+ * remote never had and a large number of refs it does have: it proves nothing.
+ */
+const NEGOTIATION_GAVE_UP = "expected 'acknowledgments'";
+
+function listAcknowledged(answer: RemoteQueryResult): readonly string[] {
+  if (answer.exitCode !== 0) return [];
+  return answer.stdout.split(/\r?\n/u).filter((line) => COMMIT_SHA_RE.test(line));
+}
+
+/** The only proof that a remote shares nothing: it answered, and has no refs. */
+function listsNothing(refs: RemoteQueryResult): boolean {
+  return refs.exitCode === 0 && refs.stdout.trim().length === 0;
+}
+
+function explainFailure(result: RemoteQueryResult, url: string): UnaskableCause {
+  return result.timedOut ? { kind: "timeout" } : { kind: "git", message: washGitMessage(result.stderr, url) };
+}
+
+/**
+ * The tracking ref of the remote's main branch. Guessing wrong is harmless: the
+ * remote still has to acknowledge the commits, so at worst more gets scanned.
+ */
+async function findMainTrackingRef(ctx: GitExecContext, remoteName: string): Promise<string | null> {
+  const prefix = `refs/remotes/${remoteName}/`;
+  for (const branch of ["HEAD", "main", "master"]) {
+    const found = await captureReadOnlyGitText(
+      ctx.gitBin,
+      ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", `${prefix}${branch}`],
+      ctx.cwd,
+      ctx.env,
+    );
+    const ref = found.stdout.trim();
+    if (found.exitCode === 0 && ref.startsWith(prefix)) return ref;
+  }
+  return null;
+}
 
 async function queryRemoteHistory(params: AskRemoteHistoryParams): Promise<RemoteHistory> {
   const { gitBin, cwd, env } = params.ctx;
+  const url = params.pushUrl;
   const tracked = await captureReadOnlyGitText(
     gitBin,
     ["rev-list", "-n", "1", "--no-walk", `--remotes=${params.remoteName}`],
     cwd,
     env,
   );
-  if (tracked.exitCode !== 0) return { kind: "unaskable" };
+  if (tracked.exitCode !== 0) {
+    return { kind: "unaskable", cause: { kind: "git", message: washGitMessage(tracked.stderr, url) } };
+  }
   if (tracked.stdout.trim().length === 0) return { kind: "known", commits: [] };
 
-  const url = params.pushUrl;
-  if (url.trim().length === 0) return { kind: "unaskable" };
+  if (url.trim().length === 0) return { kind: "unaskable", cause: { kind: "no_url" } };
   const base = { gitBin, cwd, env, deadline: AbortSignal.timeout(ASK_REMOTE_TIMEOUT_MS) };
   // fetch rewrites the URL once more (insteadOf, or a remote that happens to be named like it).
   const resolved = await runRemoteQuery({ ...base, query: { kind: "resolve-url", url } });
-  if (resolved.exitCode !== 0 || resolved.stdout.replace(/\r?\n$/u, "") !== url) {
-    return { kind: "unaskable" };
+  if (resolved.exitCode !== 0) return { kind: "unaskable", cause: explainFailure(resolved, url) };
+  if (resolved.stdout.replace(/\r?\n$/u, "") !== url) return { kind: "unaskable", cause: { kind: "url_rewritten" } };
+
+  const negotiate = (tips: string): Promise<RemoteQueryResult> =>
+    runRemoteQuery({ ...base, query: { kind: "negotiate", url, tips } });
+  let answer = await negotiate(`refs/remotes/${params.remoteName}/*`);
+  let commits = listAcknowledged(answer);
+  if (commits.length === 0 && !answer.timedOut) {
+    // Whatever went wrong, one ref is the easier question; a dead connection fails again within the same deadline.
+    const mainRef = await findMainTrackingRef(params.ctx, params.remoteName);
+    if (mainRef !== null) {
+      answer = await negotiate(mainRef);
+      commits = listAcknowledged(answer);
+    }
   }
-  const answer = await runRemoteQuery({
-    ...base,
-    query: { kind: "negotiate", url, tipGlob: `refs/remotes/${params.remoteName}/*` },
-  });
-  if (answer.exitCode !== 0) {
-    return { kind: answer.stderr.includes(NOTHING_ACKNOWLEDGED) ? "nothing_shared" : "unaskable" };
-  }
-  const commits = answer.stdout.split(/\r?\n/u).filter((line) => COMMIT_SHA_RE.test(line));
-  return commits.length > 0 ? { kind: "known", commits } : { kind: "nothing_shared" };
+  if (commits.length > 0) return { kind: "known", commits };
+
+  // Reached, but vouched for nothing: worth asking whether there is anything at all.
+  const reached = answer.exitCode === 0 || answer.stderr.includes(NEGOTIATION_GAVE_UP);
+  const refs = reached ? await runRemoteQuery({ ...base, query: { kind: "list-refs", url } }) : null;
+  if (refs !== null && listsNothing(refs)) return { kind: "nothing_shared" };
+  return { kind: "unaskable", cause: explainFailure(refs === null || refs.exitCode === 0 ? answer : refs, url) };
 }
 
 const answers = new Map<string, Promise<RemoteHistory>>();

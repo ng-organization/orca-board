@@ -1,7 +1,7 @@
 import { captureReadOnlyGitText, verifyGitBinary } from "./git-command.ts";
 import { runGitTextOrError, type GitExecContext } from "./git-extract.ts";
 import { parseTagTargetSha } from "./git-range-tags.ts";
-import { askRemoteHistory, findPublishedBoundary, type RemoteHistory } from "../remote-history/git-remote-history.ts";
+import { askRemoteHistory, findPublishedBoundary, type RemoteHistory, type UnaskableCause } from "../remote-history/git-remote-history.ts";
 import { isZeroSha, type PrePushUpdate } from "../shared/types.ts";
 
 /**
@@ -40,7 +40,7 @@ export async function preparePrePushContext(params: {
   readonly updates: readonly PrePushUpdate[];
   readonly remoteName?: string;
   readonly remoteUrl?: string;
-  readonly onFullHistory?: (reason: FullHistoryReason) => void;
+  readonly onFullHistory?: (reason: FullHistoryReason, cause?: UnaskableCause) => void;
 }): Promise<
   | { readonly ok: true; readonly publishedCommits: readonly string[] }
   | { readonly ok: false; readonly message: string }
@@ -60,7 +60,7 @@ export async function preparePrePushContext(params: {
   }
   const history = await askRemoteHistory({ ctx, remoteName, pushUrl: remoteUrl });
   if (history.kind === "known") return { ok: true, publishedCommits: history.commits };
-  params.onFullHistory?.(history.kind);
+  params.onFullHistory?.(history.kind, history.kind === "unaskable" ? history.cause : undefined);
   return { ok: true, publishedCommits: [] };
 }
 

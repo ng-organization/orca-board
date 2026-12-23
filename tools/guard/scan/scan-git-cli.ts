@@ -113,7 +113,7 @@ async function extractForMode(params: {
     gitBin: realGit,
     cwd,
     env,
-    onFullHistory: (reason) => { process.stderr.write(formatFullHistoryNotice(reason)); },
+    onFullHistory: (reason, cause) => { process.stderr.write(formatFullHistoryNotice(reason, cause)); },
     ...(parsed.remoteName !== undefined ? { remoteName: parsed.remoteName } : {}),
     ...(parsed.remoteUrl !== undefined ? { remoteUrl: parsed.remoteUrl } : {}),
   });
