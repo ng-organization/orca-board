@@ -96,7 +96,11 @@ const InProgressItemSchema = z.strictObject({
   progress: OverviewProgressSchema.nullable(),
   /** Unfinished sub-issues only. */
   children: z.array(InProgressChildSchema),
-  /** Every sub-issue, finished ones included. */
+  /**
+   * Every lowest-level sub-issue, finished ones included. Not to be compared with `children`: a parent
+   * with work of its own is listed there without being counted here, and a sub-issue that nothing is
+   * known about is counted here without being listed. The difference is not the number of finished ones.
+   */
   childrenTotal: z.number().int().nonnegative(),
 });
 
@@ -133,6 +137,7 @@ const overviewProcedure = defineProcedure({
 export const part = defineContractPart({
   contract: { workGroups: { overview: overviewProcedure } },
   commonSchemas: { WorkOverview: { schema: WorkOverviewSchema } },
+  cliSummaryKeys: { "workGroups.overview": "work_overview_cli.command_overview_summary" },
   values: { WorkOverviewSchema },
 });
 

@@ -129,6 +129,8 @@ export class IssueBook {
   private readonly projectNames: ReadonlyMap<string, string>;
   private readonly open: ReadonlyMap<string, OverviewProgress>;
   private readonly merged: ReadonlySet<string>;
+  /** Every issue a group is on or has lined up. */
+  private readonly inGroups: ReadonlySet<string>;
   private readonly lined: ReadonlyMap<string, readonly QueueLine[]>;
 
   constructor(input: WorkOverviewInput) {
@@ -136,6 +138,8 @@ export class IssueBook {
     this.projectNames = new Map(valueOr(input.projects, []).map((project) => [project.projectId, project.projectName]));
     this.open = readOpen(input);
     this.merged = readMerged(input);
+    this.inGroups = new Set(valueOr(input.groupQueues, []).flatMap(({ projectId, currentIssue, queuedIssues }) =>
+      [...(currentIssue === null ? [] : [currentIssue]), ...queuedIssues].map((number) => issueKey({ projectId, number }))));
     this.queues = valueOr(input.groupQueues, []).map((queue) => this.readQueue(queue, input.openIssues.ok));
     this.lined = Map.groupBy(this.queues.flat(), issueKey);
     const inJournal = input.openIssues.ok ? input.openIssues.value.issues : [];
@@ -165,9 +169,15 @@ export class IssueBook {
     return { kind: this.infos.has(key) ? "idle" : "unknown" };
   }
 
-  /** GitHub decides; merge records only count for issues it could not be asked about. */
+  /**
+   * GitHub decides, with one exception: a merged issue that was never closed there is done as well,
+   * unless a group has it lined up again. Without an answer from GitHub, merge records decide.
+   */
   private isDone(key: string): boolean {
-    return !this.open.has(key) && (this.infos.get(key)?.closed ?? this.merged.has(key));
+    if (this.open.has(key)) return false;
+    const info = this.infos.get(key);
+    if (info === undefined) return this.merged.has(key);
+    return info.closed || (this.merged.has(key) && !this.inGroups.has(key));
   }
 
   /** Each issue waits for the nearest unfinished one before it, whether that one has started or not. */
