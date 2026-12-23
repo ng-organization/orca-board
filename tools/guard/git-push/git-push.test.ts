@@ -187,13 +187,16 @@ function readRouting(source: string): readonly string[] {
   return routing.split(/[\s;)]+/u).map((word) => word.split("|").sort().join("|"));
 }
 
-it("快速通道的参数表、环境变量名单、编辑器名单，在共用包、git-push-shim.sh 与内联启动脚本三处一致", async () => {
-  const launcher = renderGitLauncherScript({
+const renderSampleLauncher = (): string =>
+  renderGitLauncherScript({
     version: "v1-deadbeef", digest: "a".repeat(64), releaseDir: "/opt/releases/v1-deadbeef",
     bashBin: "/usr/bin/bash", nodeBin: "/usr/bin/node", realGit: "/usr/bin/git", realGh: "/usr/bin/gh",
     gitleaksBin: "/usr/bin/gitleaks", privateConfig: "/opt/private.toml",
     gitShimPath: "/opt/bin/git", ghShimPath: "/opt/bin/gh",
   });
+
+it("快速通道的参数表、环境变量名单、编辑器名单，在共用包、git-push-shim.sh 与内联启动脚本三处一致", async () => {
+  const launcher = renderSampleLauncher();
   const shim = await readFile(SHIM_SCRIPT_PATH, "utf8");
   // e2e 大多跑的是 git-push-shim.sh；装好的那份给哪个子命令多开一条快速通道，在这里现形。
   expect(readRouting(launcher)).toEqual(readRouting(shim));
@@ -210,4 +213,18 @@ it("快速通道的参数表、环境变量名单、编辑器名单，在共用�
     // 快速通道放行的编辑器，完整检查也必须认为安全；`""` 是没设。
     expect(editorValues.filter((value) => value !== '""' && !isSafeEditorEnvValue(value))).toEqual([]);
   }
+});
+
+it("两份启动脚本里，命令行参数只用在三处：分流、快速通道的真 git、检查程序；分流段前后都不许另开直通真 git 的口子", async () => {
+  const usesOfArgs = (source: string): readonly string[] =>
+    source.split("\n").filter((line) => /\$\{?[@*1-9]/u.test(line)).map((line) => line.trim());
+  const shared = ['for arg in "$@"; do', 'ORCA_BOARD_GIT_DEPTH="$((depth + 1))" exec "$real_git" "$@"'];
+  expect(usesOfArgs(renderSampleLauncher())).toEqual([
+    ...shared,
+    "exec '/usr/bin/node' '/opt/releases/v1-deadbeef/check-git-push.mjs' \"$@\"",
+  ]);
+  expect(usesOfArgs(await readFile(SHIM_SCRIPT_PATH, "utf8"))).toEqual([
+    ...shared,
+    'ORCA_BOARD_GIT_SHIM="${ORCA_BOARD_GIT_SHIM:-$0}" exec "$node_bin" "$check_script" "$@"',
+  ]);
 });
