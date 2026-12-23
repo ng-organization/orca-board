@@ -165,7 +165,8 @@ class BoardProjectResolver implements ProjectResolverPort {
     // "Resolving" is no answer; a folder known to be outside any repository stays where it is.
     if (project.kind === "resolving" && this.plainFolders.has(folder)) return;
     this.placed.set(key, project);
-    if (project.kind === "resolving") return;
+    // Nor is "other" when git could not be made to answer: the folder may well be a repository.
+    if (project.kind === "resolving" || (project.kind === "other" && this.lookupUnresolvedReason(folder.machineCode, folder.cwd) !== null)) return;
     if (project.kind === "other") {
       this.repoFolders.delete(key);
       this.plainFolders.add(folder);
@@ -182,6 +183,10 @@ class BoardProjectResolver implements ProjectResolverPort {
 
   lookupRemoteRepo(projectId: Parameters<ProjectResolverPort["lookupRemoteRepo"]>[0]): Promise<string | null> {
     return this.inner.lookupRemoteRepo(projectId);
+  }
+
+  lookupUnresolvedReason(machineCode: MachineCode, cwd: string): string | null {
+    return this.inner.lookupUnresolvedReason?.(machineCode, cwd) ?? null;
   }
 
   clearCache(): void {
