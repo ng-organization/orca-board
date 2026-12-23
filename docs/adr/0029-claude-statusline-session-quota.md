@@ -166,7 +166,7 @@ Claude Code 每次刷新自定义状态栏（`statusLine`）时，会将本对�
      2. 回落查 `conversationService` 已定位并持久化的当前对话 `sessionId`（保证与看板正在展示的对话一致，也兼容终端已结束留看的情况）。
    - 读取 `<stateDir>/claude-session-quota/<sessionId>.json`，经白名单与防泄露校验：
      - **命中合法记录**：返回 `status: "matched"`、`source: "session_self_reported"`、`accountId: null`、`slotNumber: null`、`shortName: null`、`poolKey: null`、`fiveHour`、`sevenDay`、`dataUpdatedAt: record.receivedAt`、`stale`、`staleAt`、`hasHighUsage`；
-     - **未命中记录**：返回 `status: "unidentified"`、`source: null`、`staleAt: null`（看板照旧显示 `—`）。
+     - **未命中记录**：返回 `status: "unidentified"`、`source: null`、`staleAt: null`（看板照旧显示 `—`）；额度命令失败的，带原因：返回 `status: "unavailable"` 加失败原因，`source` 仍是 `null`（没配额度命令的 `not_configured` 不算失败，照旧）。
 - 其余 AI 程序（`agy`、`codex`）及远端机器逻辑保持原样，不破坏 `#940` 既有测试。
 
 #### 3.3 记录级年龄过期 vs 窗口级重置过期
