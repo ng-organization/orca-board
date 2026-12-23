@@ -62,3 +62,37 @@ for (const route of ROUTES) {
     }
   });
 }
+
+/** 四种没送到，各有各的说法；`sent` 是话到底发出去没有（null：发话时断了线，说不准）。 */
+const CAUSES = [
+  { name: "一直在忙，等不到能收字", plan: [at(0, "working")], steps: [], sent: false, says: /\bready\b|(?:tak|accept)\w* (?:any )?input|still (?:busy|working|starting)|(?:never|not) .*\bidle\b/iu },
+  { name: "没发就退出了", plan: [at(3, "exited")], steps: [], sent: false, says: /\bexit(?:ed|s)?\b|\bquit\b|\bterminated\b|no longer running|stopped running/iu },
+  {
+    name: "发话时断了线", plan: [at(1, "idle")], steps: [{ error: rpcError("unavailable", "delivery link lost") }], sent: null,
+    says: /(?:send|sent|typ|deliver)\w*[^".]*(?:\bfail|\berror|interrupt|\blost\b|broke|call_failed|unavailable)|(?:\bfail\w*|\berror)[^".]*\bsend|connection|disconnect/iu,
+  },
+  {
+    name: "字打进去了却没开始干", plan: [at(1, "idle")], steps: [{ started: false }], sent: true,
+    says: /(?:\bnot|n't|never|\bno sign)\b[^".]*(?:start|beg[aiu]n|work|react|respon|pick|t[ao]ke?n? it up|taken up)/iu,
+  },
+] as const;
+const UNSURE = /(?:could not|couldn't|cannot|can't|unable to|not)[^".]*(?:confirm|verif)|unconfirmed|unverified/iu;
+
+for (const route of ROUTES) it(`${NAMES[route.role]}：第一句话没送到的四种原因，报错和日志各说各的，没发出去的不说没法确认送到`, async () => {
+  const told: string[] = [];
+  for (const { name, plan, steps, sent, says } of CAUSES) {
+    const { h, res, address } = await start(route, plan, steps);
+    vi.useRealTimers();
+    expect(res.status, res.text.slice(0, 400)).toBeGreaterThanOrEqual(400);
+    // 「state: …」每种都带，光靠它分不算说清了原因；工作组编号、终端地址每次不同，也不算。
+    const plain = (text: string): string => text.replaceAll(/state: \w+/gu, "").replaceAll(new RegExp(String.raw`\b${address}\b`, "gu"), "").replaceAll(/wg-\d+-\w+/gu, "");
+    const logged = readLogs(h).split("\n").filter((line) => new RegExp(String.raw`\b${address}\b`, "u").test(line) && /launch|deliver|message/iu.test(line)).map(plain).join("\n");
+    const reply = plain(res.text);
+    told.push(reply);
+    for (const [where, text] of [["报错", reply], ["日志", logged]] as const) {
+      expect.soft(text, `${name}：${where}里说清是这一种`).toMatch(says);
+      expect.soft(sent === false && UNSURE.test(text), `${name}：话没发出去，${where}里不说没法确认送到：${text}`).toBe(false);
+    }
+  }
+  expect(new Set(told).size, `四种各有各的说法：\n${told.join("\n")}`).toBe(CAUSES.length);
+});
