@@ -15,6 +15,7 @@ import {
   GH_SAFE_READ_SUBCOMMANDS,
   GH_SAFE_ROOT_SUBCOMMANDS,
   isRootHelpOrVersion,
+  mayTurnHelpOff,
   scanLeadingGhFlags,
 } from "../rules/flags.ts";
 import {
@@ -103,7 +104,7 @@ function evaluatePassthroughRuleSubcommand(params: {
     group,
     action,
     hasExplicitRepo: leadingRepos.length > 0 || scan.rawRepos.length > 0 || hasNonEmptyGhRepoEnv(options?.env),
-    sawHelp: sawLeadingHelp || scan.sawHelp === true,
+    sawHelp: sawLeadingHelp || (scan.sawHelp === true && !mayTurnHelpOff(rest)),
   });
   return { kind: "passthrough", group, action, restArgs: rest, ...repoFields(repoCheck), ...cwdPart };
 }
@@ -116,7 +117,8 @@ function evaluateGroupAction(params: {
   readonly sawLeadingHelp: boolean;
   readonly options: AnalyzeGhOptions | undefined;
 }): GhCommandDecision {
-  const { group, action, rest, leadingRepos, sawLeadingHelp, options } = params;
+  const { group, action, rest, leadingRepos, options } = params;
+  const sawLeadingHelp = params.sawLeadingHelp && !mayTurnHelpOff(rest);
   const key = `${group}:${action}`;
   if (group === "gist" && (action === "create" || action === "new" || action === "edit")) {
     return evaluateGistCommand(action, rest, leadingRepos, sawLeadingHelp, options);
