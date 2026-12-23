@@ -26,7 +26,7 @@ describe("work-group-gc-rules evaluateWorktreeReapEligibility", () => {
       if (params.argv[0] === "gh") return fakeHcExecResult({ code: 1, stderr: "offline" });
       return fakeHcExecResult();
     });
-    expect(await evaluateWorktreeReapEligibility(deps, BASE_INPUT)).toMatchObject({ eligible: false, reason: "merge_check_failed" });
+    expect(await evaluateWorktreeReapEligibility(deps, BASE_INPUT)).toMatchObject({ eligible: false, mergeProven: false, reason: "merge_check_failed" });
   });
 
   it("rejects empty git cherry output even when a merged PR exists", async () => {
@@ -52,6 +52,11 @@ describe("work-group-gc-rules evaluateWorktreeReapEligibility", () => {
       eligible: false,
       reason: "status_check_failed",
     });
+  });
+
+  it("已证明合入、只是有未提交改动：不收，但说明已合入", async () => {
+    const deps = fakeClient((params) => fakeHcExecResult({ stdout: params.argv.includes("rev-parse") ? "abc123\n" : params.argv.includes("status") ? "?? new.md\n" : "" }));
+    expect(await evaluateWorktreeReapEligibility(deps, { ...BASE_INPUT, mergedPrHeads: ["abc123"] })).toMatchObject({ eligible: false, mergeProven: true, reason: "dirty_worktree" });
   });
 
   it("rejects invalid branch names starting with dash", async () => {

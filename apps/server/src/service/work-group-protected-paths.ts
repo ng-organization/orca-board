@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import type { WorkGroupRosterDoc } from "@orca-board/contract";
-import { execSafe, isPathInside, normalizePath, type GcRulesDeps, type ListedWorktree } from "./work-group-gc-rules.ts";
-import { formatExecFailure, hasUnsafeText } from "./work-group-worktree-helpers.ts";
+import { isPathInside, normalizePath, readRealPath, type CheckFailure, type GcRulesDeps, type ListedWorktree } from "./work-group-gc-exec.ts";
+import { hasUnsafeText } from "./work-group-worktree-helpers.ts";
 
 /** 同一个位置的几种写法：登记的原样，以及解开符号链接后的真实路径。 */
 type PathForms = readonly string[];
@@ -22,29 +22,20 @@ export interface ProtectedPaths {
   readonly branches: readonly { readonly branch: string; readonly repoPath: string | undefined }[];
 }
 
-type ProtectedPathsResult = { readonly ok: true; readonly paths: ProtectedPaths } | { readonly ok: false; readonly detail: string };
+type ProtectedPathsResult = { readonly ok: true; readonly paths: ProtectedPaths } | CheckFailure;
 type RealPathReader = (path: string) => Promise<string | null>;
 
 /** 没写单号的一律当在用。 */
 export const isIssueInUse = (roster: WorkGroupRosterDoc, issueNumber: number | undefined): boolean =>
   issueNumber === undefined || roster.issueNumber === issueNumber || roster.issueQueue.includes(issueNumber);
 
-/** 解开符号链接；路径不存在返回 null，查不出来（超时、发不出去、不是绝对路径）就抛错。 */
-function createRealPathReader(deps: GcRulesDeps, machine: string): RealPathReader {
-  const cache = new Map<string, string | null>();
-  return async (path) => {
-    const known = cache.get(path);
-    if (known !== undefined) return known;
-    if (hasUnsafeText(path) || !path.startsWith("/")) throw new Error(`cannot resolve registered path "${path}"`);
-    const exec = await execSafe(deps, machine, ["realpath", path]);
-    if (!exec.ok) throw new Error(exec.detail);
-    if (exec.res.timed_out || exec.res.code === null) throw new Error(formatExecFailure("realpath", machine, exec.res));
-    const real = exec.res.code === 0 ? normalizePath(exec.res.stdout.toString("utf8")) : null;
-    if (real !== null && !real.startsWith("/")) throw new Error(`realpath returned no absolute path for "${path}"`);
-    cache.set(path, real);
-    return real;
-  };
-}
+/** 路径不存在返回 null，查不出来就抛错。 */
+const createRealPathReader = (deps: GcRulesDeps, machine: string): RealPathReader => async (path) => {
+  if (hasUnsafeText(path) || !path.startsWith("/")) throw new Error(`cannot resolve registered path "${path}"`);
+  const resolved = await readRealPath(deps, machine, path);
+  if (!resolved.ok) throw new Error(resolved.detail);
+  return resolved.real;
+};
 
 async function readForms(readReal: RealPathReader, raw: string): Promise<PathForms> {
   const path = normalizePath(raw);
@@ -92,7 +83,7 @@ export async function loadProtectedPaths(
 export const formsInside = (inner: PathForms, outer: PathForms): boolean => inner.some((path) => outer.some((root) => isPathInside(path, root)));
 const formsOverlap = (left: PathForms, right: PathForms): boolean => formsInside(left, right) || formsInside(right, left);
 
-export async function readPathForms(deps: GcRulesDeps, machine: string, path: string): Promise<{ readonly ok: true; readonly forms: PathForms } | { readonly ok: false; readonly detail: string }> {
+export async function readPathForms(deps: GcRulesDeps, machine: string, path: string): Promise<{ readonly ok: true; readonly forms: PathForms } | CheckFailure> {
   try {
     return { ok: true, forms: await readForms(createRealPathReader(deps, machine), path) };
   } catch (err: unknown) {
