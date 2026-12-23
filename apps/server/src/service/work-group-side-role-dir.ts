@@ -1,12 +1,13 @@
 import { posix } from "node:path";
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrExecResult, RemoteExecParams } from "../adapters/herdr-types.ts";
 import type { ResolvedSpawnTargetMachine } from "./work-group-spawn-checks.ts";
 
 // 旁支任务的角色目录放在公共 /tmp 里，里面有章程、设置和整段任务，同机别的账号不许看到。
 // 先收紧、后写：mktemp -d 一步建成 0700，子目录逐层建成 0700，然后才写内容。
 // 核心的 file.write 不认权限参数，文件从落地到 chmod 之间，靠外层目录已经是 0700 挡住。
+// 报错会原样进接口返回和日志（ADR 0032 §3.7）：message 只写哪一步、退出码或超时，路径、命令输出和别处来的异常原文只留在 cause。
 
 const SIDE_EXEC_TIMEOUT_SECONDS = 30;
 const PRIVATE_DIR_MODE = "0700";
@@ -26,9 +27,8 @@ export interface SideRoleFile {
   readonly mode: number;
 }
 
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
+/** message 全是这里写死的话，可以放心再拼进别的报错。 */
+class SideStepError extends Error {}
 
 function sideExecParams(target: ResolvedSpawnTargetMachine, argv: readonly string[]): RemoteExecParams {
   return {
@@ -44,11 +44,16 @@ export async function runSideExec(
   target: ResolvedSpawnTargetMachine,
   argv: readonly string[],
 ): Promise<string> {
-  const res = await client.execOnMachine(sideExecParams(target, argv));
+  const failed = (outcome: string, cause: unknown): SideStepError =>
+    new SideStepError(`side dir ${argv[0] ?? "exec"} failed on "${target.hcMachineName}" (${outcome})`, { cause });
+  let res: HerdrExecResult;
+  try {
+    res = await client.execOnMachine(sideExecParams(target, argv));
+  } catch (err: unknown) {
+    throw failed("no result", err);
+  }
   if (res.timed_out || res.code !== 0) {
-    const stderr = res.stderr.toString("utf8").trim();
-    const outcome = res.timed_out ? "timed out" : `exit code ${String(res.code)}`;
-    throw new Error(`side dir ${argv[0] ?? "exec"} failed on "${target.hcMachineName}" (${outcome})${stderr.length > 0 ? `: ${stderr}` : ""}`);
+    throw failed(res.timed_out ? "timed out" : `exit code ${String(res.code)}`, new Error(res.stderr.toString("utf8").trim()));
   }
   return res.stdout.toString("utf8");
 }
@@ -57,25 +62,20 @@ export async function runSideExec(
 async function createSideRoleDir(deps: SideRoleDirDeps, sideId: string): Promise<string> {
   const base = `${ROLE_DIR_PREFIX}${sideId}.`;
   const template = posix.join(ROLE_DIR_PARENT, `${base}XXXXXXXXXX`);
-  let printed: string;
-  try {
-    printed = await runSideExec(deps.client, deps.target, ["mktemp", "-d", template]);
-  } catch (err: unknown) {
-    throw new Error(`Could not create side role dir "${template}" on "${deps.target.hcMachineName}": ${errorText(err)}`, { cause: err });
-  }
+  const printed = await runSideExec(deps.client, deps.target, ["mktemp", "-d", template]);
   const dirPath = printed.replace(/\n$/u, "");
   if (!ROLE_DIR_RE.test(dirPath) || !dirPath.startsWith(posix.join(ROLE_DIR_PARENT, base))) {
-    throw new Error(`mktemp returned an unexpected side role dir on "${deps.target.hcMachineName}" for "${template}": ${JSON.stringify(printed)}`);
+    throw new SideStepError(`mktemp returned an unexpected side role dir on "${deps.target.hcMachineName}" for ${sideId}`, { cause: new Error(printed) });
   }
   return dirPath;
 }
 
 async function removeSideRoleDir(deps: SideRoleDirDeps, dirPath: string): Promise<void> {
-  if (!ROLE_DIR_RE.test(dirPath)) throw new Error(`Refusing to remove unexpected side role dir ${JSON.stringify(dirPath)}`);
+  if (!ROLE_DIR_RE.test(dirPath)) throw new SideStepError("refusing to remove an unexpected side role dir", { cause: new Error(dirPath) });
   await runSideExec(deps.client, deps.target, ["rm", "-rf", "--", dirPath]);
 }
 
-/** 建一个只有自己能进的角色目录交给 use；use 失败就把这次建的目录删掉，再把原来的错报出去。 */
+/** 建一个只有自己能进的角色目录交给 use；use 失败就把这次建的目录删掉，原来的错原样抛出去。 */
 export async function withSideRoleDir<T>(
   deps: SideRoleDirDeps,
   sideId: string,
@@ -85,13 +85,14 @@ export async function withSideRoleDir<T>(
   try {
     return await use(dirPath);
   } catch (err: unknown) {
-    const message = `Side role dir "${dirPath}" on "${deps.target.hcMachineName}": ${errorText(err)}`;
     try {
       await removeSideRoleDir(deps, dirPath);
     } catch (cleanupErr: unknown) {
-      throw new AggregateError([err, cleanupErr], `${message}; the directory could not be removed: ${errorText(cleanupErr)}`, { cause: cleanupErr });
+      const failed = err instanceof SideStepError ? err.message : "launching the side task failed";
+      const why = cleanupErr instanceof SideStepError ? cleanupErr.message : "removal failed";
+      throw new AggregateError([err, cleanupErr], `${failed}; the role dir of ${sideId} was not removed: ${why}`, { cause: cleanupErr });
     }
-    throw new Error(message, { cause: err });
+    throw err;
   }
 }
 
@@ -125,7 +126,7 @@ export async function writeSideRoleFiles(
         dataBase64: Buffer.from(file.content, "utf8").toString("base64"),
       });
     } catch (err: unknown) {
-      throw new Error(`writing "${file.relativePath}" failed: ${errorText(err)}`, { cause: err });
+      throw new SideStepError(`side dir write of "${file.relativePath}" failed on "${target.hcMachineName}"`, { cause: err });
     }
     await runSideExec(client, target, ["chmod", file.mode.toString(8).padStart(4, "0"), path]);
   }
