@@ -8,6 +8,7 @@ import { z } from "zod";
 import { openHerdrConnection } from "../adapters/herdr-connection.ts";
 import { createFileLogger } from "../adapters/logger.ts";
 import { startServer } from "../index.ts";
+import { entryFailure } from "../service/work-group-spawn-checks.ts";
 import { releaseFakeHerdrResources, startFakeHerdrServerForTest } from "./fake-herdr-server-contract-test-fixture.ts";
 
 const RAW = "raw-text raw-owner@example.com /home/raw-owner/private/notes.toml";
@@ -67,15 +68,31 @@ it("撤销设备时底层调用抛异常：告警落盘，跟着落盘的调试�
   expect(tracesIn(log)).toEqual([]);
 });
 
+const LIMITS = { maxDiagnosticFileBytes: 1e6, maxDiagnosticFiles: 2, maxOperationFileBytes: 1e6, maxOperationFiles: 2, maxUsageFileBytes: 1e6, maxUsageFiles: 2, ringBufferSize: 50 };
+
+it("hc 一直不答：返回和日志都写明是超时，报错仍以 herdr RPC timeout 开头", async () => {
+  const root = scratch();
+  const logDir = join(root, "log");
+  const logger = createFileLogger({ logDir, ...LIMITS });
+  const conn = openHerdrConnection({ bin: script(root, "hc", ["cat >/dev/null"]), label: "probe", logger });
+  cleanups.push(() => conn.close());
+  const failure: unknown = await conn.call("machine.list", {}, z.unknown(), 50).catch((err: unknown) => err);
+  expect(failure instanceof Error ? failure.message : "").toMatch(/^herdr RPC timeout after 50ms/u);
+  // 告警一写，前面攒着的调试日志就跟着落盘。
+  expect(entryFailure(logger, "Listing machines", failure)).toMatchObject({ message: "Listing machines failed (timeout)" });
+  const lines = readLog(logDir).split("\n");
+  expect(lines.find((line) => line.includes("herdr_rpc_call_failed"))).toContain('"reason":"timeout"');
+  expect(lines.find((line) => line.includes("work_group_service_error"))).toContain("(timeout)");
+});
+
 it.each([
   { title: "hc 起不来", bin: () => "/opt/raw-owner/bin/hc", event: "herdr_connect_spawn_error", says: "ENOENT" },
   { title: "hc 答的不是 JSON", bin: (root: string) => script(root, "hc", [`printf '%s\\n' '${RAW}'`, "cat >/dev/null"]), event: "herdr_rpc_malformed_line", says: "bytes" },
 ])("$title：连接层直接写的告警里没有原文，关闭原因里也没有", async ({ bin, event, says }) => {
   const root = scratch();
   const logDir = join(root, "log");
-  const limits = { maxDiagnosticFileBytes: 1e6, maxDiagnosticFiles: 2, maxOperationFileBytes: 1e6, maxOperationFiles: 2, maxUsageFileBytes: 1e6, maxUsageFiles: 2, ringBufferSize: 50 };
   const closed: string[] = [];
-  const conn = openHerdrConnection({ bin: bin(root), label: "probe", logger: createFileLogger({ logDir, ...limits }), onClose: (reason) => { closed.push(reason); } });
+  const conn = openHerdrConnection({ bin: bin(root), label: "probe", logger: createFileLogger({ logDir, ...LIMITS }), onClose: (reason) => { closed.push(reason); } });
   cleanups.push(() => conn.close());
   const call = conn.call("machine.list", {}, z.unknown(), 2_000);
   const rejected = expect(call).rejects.toThrow("herdr");
