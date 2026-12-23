@@ -36,6 +36,8 @@ export interface AlertPresenceReader {
 
 export interface AlertRuleEngineOptions {
   readonly presenceTracker: AlertPresenceReader;
+  /** The alert of this AI is held long enough and now waits in the merge window; must not throw. */
+  readonly onMergeWindowEntered?: (agent: AgentSummary) => void;
   readonly emitSseAlert: (event: AlertTriggeredDraft) => void;
   readonly sendWebPush: (event: AlertTriggeredDraft) => void;
   readonly holdMs?: Partial<Readonly<Record<AlertSeverity, number>>>;
@@ -68,6 +70,7 @@ interface UpsertContext {
   readonly mergeBuffer: MergeBuffer;
   readonly holdMs: Readonly<Record<AlertSeverity, number>>;
   readonly workingResetMs: number;
+  readonly onMergeWindowEntered: ((agent: AgentSummary) => void) | undefined;
 }
 
 function clearTimer(timer: ReturnType<typeof setTimeout> | null): null {
@@ -192,6 +195,7 @@ function scheduleHoldTimer(ctx: UpsertContext, entry: TrackedAgent, severity: Al
     if (current.agent.status !== severity) return;
     if (isSuppressedByLock(current.pushedSeverity, severity)) return;
     ctx.mergeBuffer.enqueue(buildTriggeredItem(current), severity);
+    ctx.onMergeWindowEntered?.(current.agent);
   }, ctx.holdMs[severity]);
 }
 
@@ -293,6 +297,7 @@ export function createAlertRuleEngine(options: AlertRuleEngineOptions): AlertRul
     mergeBuffer,
     holdMs,
     workingResetMs: options.workingResetMs ?? DEFAULT_ALERT_WORKING_RESET_MS,
+    onMergeWindowEntered: options.onMergeWindowEntered,
   };
   let hasBaseline = false;
 

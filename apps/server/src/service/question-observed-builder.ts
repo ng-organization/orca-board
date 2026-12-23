@@ -33,6 +33,8 @@ export interface CollectObservedQuestionsParams {
   readonly homeDir?: string;
   readonly logger?: ServerLogger;
   readonly agentsWithActiveHook: ReadonlySet<AgentId>;
+  /** Reads this AI alone; the result then says nothing about the others, nor about machines that need a login. */
+  readonly onlyAgentId?: AgentId;
   readonly startingQuestionNumber: number;
   readonly nowIso: string;
 }
@@ -276,12 +278,13 @@ export async function collectObservedQuestions(
   for (const project of params.boardService.listAgents({ kind: "owner" }).projects) {
     for (const agent of project.agents) {
       if (agent.status !== "waiting" || params.agentsWithActiveHook.has(agent.id)) continue;
+      if (params.onlyAgentId !== undefined && agent.id !== params.onlyAgentId) continue;
       items.push(await buildObservedAgentQuestion(agent, project.name, nextSeq, ctx));
       nextSeq += 1;
     }
   }
 
-  for (const machine of params.boardService.listMachineStates()) {
+  for (const machine of params.onlyAgentId === undefined ? params.boardService.listMachineStates() : []) {
     if (machine.state !== "needs_login") continue;
     const id = makeObservedQuestionId("login", `machine_${machine.machineCode}`);
     readOnlyIds.set(id, "login_on_machine");

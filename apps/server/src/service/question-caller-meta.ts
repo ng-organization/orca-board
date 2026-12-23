@@ -75,6 +75,7 @@ export interface QuestionService {
   cancelQuestion(caller: QuestionCaller, input: CancelQuestionInput): CancelQuestionResult;
   listQuestions(): Promise<ListQuestionsOutput>;
   findPendingQuestionIdForAgent?(agentId: AgentId): QuestionId | null;
+  readPendingQuestionIdForAgent(agentId: AgentId): Promise<QuestionId | null>;
   answerQuestion(auth: AuthenticatedCredential, input: AnswerQuestionInput): Promise<AnswerQuestionResult>;
   sweepStaleQuestionsOnce(): void;
   close(): void;
