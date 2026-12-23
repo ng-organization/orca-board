@@ -13,7 +13,7 @@ import {
 import {
   createGuardTempDir,
   removeGuardTempDir,
-} from "../../testing/temp-cleanup/guard-workspace.ts";
+} from "../../testing/real-program-guard/guard-workspace.ts";
 
 export const OUTBOUND_GH_SCRIPT = resolve(import.meta.dirname, "..", "..", "check-outbound-github.ts");
 

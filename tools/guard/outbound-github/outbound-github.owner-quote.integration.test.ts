@@ -5,7 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildFakeGitHubToken } from "../../testing/fixtures/guard-runner.ts";
-import { cleanupGuardTempDirs } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { cleanupGuardTempDirs } from "../../testing/real-program-guard/guard-workspace.ts";
 import { GH_REPOS, GIT_ISOLATION_ENV, commitFiles, git, httpsUrl } from "../owner-quote/owner-quote-public-main-test-fixture.ts";
 import { defaultExcludeFileIn, writeExcludeList } from "../owner-quote/owner-quote-role-test-fixture.ts";
 import {

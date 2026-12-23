@@ -10,7 +10,7 @@ import {
   spawnCommand,
   writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
-import { readGhCalls, writeRecordingGh } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { readGhCalls, writeRecordingGh } from "../../testing/real-program-guard/guard-workspace.ts";
 import {
   GIT_ISOLATION_ENV,
   leaksIn,

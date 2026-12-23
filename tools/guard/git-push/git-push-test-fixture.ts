@@ -11,7 +11,7 @@ import {
   createGuardRepoPair,
   createGuardTempDir,
   removeGuardTempDir,
-} from "../../testing/temp-cleanup/guard-workspace.ts";
+} from "../../testing/real-program-guard/guard-workspace.ts";
 
 export const CHECK_GIT_PUSH_SCRIPT = resolve(import.meta.dirname, "..", "..", "check-git-push.ts");
 export const GIT_PUSH_SHIM_SCRIPT = resolve(import.meta.dirname, "..", "..", "git-push-shim.sh");

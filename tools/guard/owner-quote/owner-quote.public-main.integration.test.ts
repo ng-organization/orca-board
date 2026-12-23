@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveNonShimGitBinary } from "@orca-board/leak-scan";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { cleanupGuardTempDirs } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { cleanupGuardTempDirs } from "../../testing/real-program-guard/guard-workspace.ts";
 import { openGhPublicMainSessionIfNeeded } from "./owner-quote-public-main.ts";
 import {
   EXPECTED_PUBLIC_MAIN_SELF_CHECK,

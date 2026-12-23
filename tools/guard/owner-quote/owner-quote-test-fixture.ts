@@ -8,7 +8,7 @@ import { XDG_CONFIG_HOME_ENV } from "@orca-board/host-runtime";
 import { createOwnerQuoteMatcher, extractOwnerMessagesFromConversation } from "@orca-board/leak-scan";
 import { z } from "zod";
 import { spawnCommand } from "../../testing/fixtures/guard-runner.ts";
-import { createGuardTempDir } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { createGuardTempDir } from "../../testing/real-program-guard/guard-workspace.ts";
 import { runOwnerQuoteCli } from "./owner-quote.ts";
 import { defaultExcludeFileIn, fakeQuote, jsonLine } from "./owner-quote-role-test-fixture.ts";
 

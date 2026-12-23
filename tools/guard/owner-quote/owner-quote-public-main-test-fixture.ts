@@ -22,7 +22,7 @@ import {
   tokenizeMixedUnits,
 } from "@orca-board/leak-scan";
 import { runRealGit } from "../../testing/fixtures/guard-runner.ts";
-import { createGuardRepoPair } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { createGuardRepoPair } from "../../testing/real-program-guard/guard-workspace.ts";
 import { writeClaudeConversation } from "./owner-quote-role-test-fixture.ts";
 import { matcherOf, quoteWindows, type Workspace } from "./owner-quote-test-fixture.ts";
 

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { MAX_SHIM_SCRIPT_BYTES } from "@orca-board/leak-scan";
 import { findRealGitBinary } from "../../check-git-push.ts";
 import { findRealGhBinary } from "../../check-outbound-github.ts";
-import { createGuardTempDir, removeGuardTempDir } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { createGuardTempDir, removeGuardTempDir } from "../../testing/real-program-guard/guard-workspace.ts";
 import { renderGhLauncherScript, renderGitLauncherScript } from "../install-shims/shim-installer-render.ts";
 import { verifyExplicitRealBinary } from "./fs-binary.ts";
 

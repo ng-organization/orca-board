@@ -2,7 +2,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { cleanupGuardTempDirs } from "../../testing/temp-cleanup/guard-workspace.ts";
+import { cleanupGuardTempDirs } from "../../testing/real-program-guard/guard-workspace.ts";
 import { createWorkspace, foundAmong, outputLeaks, runSub, update, type Workspace } from "./owner-quote-test-fixture.ts";
 import { fakeQuote, writeAgyConversation, writeClaudeConversation, writeExcludeList } from "./owner-quote-role-test-fixture.ts";
 
