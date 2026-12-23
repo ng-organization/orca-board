@@ -20,6 +20,7 @@ import type { BoardService } from "./board-service.ts";
 import type { QuotaService } from "./quota-service.ts";
 import type { WatchdogService } from "./watchdog-service.ts";
 import type { WorkGroupResult } from "./work-group-access.ts";
+import type { DesktopRegistryPath } from "./work-group-desktop-registry.ts";
 import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
@@ -35,6 +36,8 @@ export interface WorkGroupServiceOptions {
   readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
   /** 只有上报标签时，占位进收件箱后等多久才叫醒负责人（毫秒）。 */
   readonly reportLabelWakeDelayMs?: number;
+  /** 各台机器上桌面工人注册表的路径；不给就不碰注册表。 */
+  readonly desktopRegistryPath?: DesktopRegistryPath;
   readonly mergePollIntervalMs?: number; readonly quoteSync?: WorkGroupQuoteSync; readonly authService?: AuthService; readonly stateDir?: string;
   readonly getApiBaseUrl?: () => string; readonly getRemoteApiBaseUrl?: () => string | null;
   readonly allowInsecureRemoteSpawnUrl?: boolean; readonly logger: ServerLogger; readonly now?: () => Date;

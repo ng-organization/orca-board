@@ -28,6 +28,7 @@ import { createIssuesService, type IssuesService } from "./service/issues-servic
 import type { QuotaService } from "./service/quota-service.ts";
 import type { AuthService } from "./service/auth-service.ts";
 import { createRecentErrorsService, type RecentErrorsService } from "./service/recent-errors-service.ts";
+import { homeDesktopRegistryPath, type DesktopRegistryPath } from "./service/work-group-desktop-registry.ts";
 import { createRuntimeWorkGroupQuoteSync } from "./service/work-group-quote-runtime.ts";
 import { wrapHerdrClientWithObserver, type HerdrActivityObserver } from "./service/work-group-report-labels.ts";
 import { createWorkGroupService, type WorkGroupService } from "./service/work-group-service.ts";
@@ -267,7 +268,7 @@ export function createCoreBoardAndWorkGroups(params: {
   readonly authService: AuthService; readonly quotaService?: QuotaService;
   readonly getApiBaseUrl: () => string; readonly getRemoteApiBaseUrl: () => string | null;
   readonly allowInsecureRemoteSpawnUrl: boolean; readonly githubMergeAdapter?: GithubMergeAdapter;
-  readonly mergePollIntervalMs?: number; readonly reportLabelWakeDelayMs?: number; readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly mergePollIntervalMs?: number; readonly reportLabelWakeDelayMs?: number; readonly desktopRegistryPath?: DesktopRegistryPath; readonly env?: Readonly<Record<string, string | undefined>>;
   readonly sessionLocator?: SessionLocatorPort; readonly localFileReader?: FileSliceReaderPort; readonly remoteQueue?: PerMachineSerialQueue;
   readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
 }): { readonly boardService: BoardService; readonly workGroupService: WorkGroupService; readonly eventBus: BoardEventBus } {
@@ -303,6 +304,7 @@ export function createCoreBoardAndWorkGroups(params: {
     ...(params.githubMergeAdapter !== undefined ? { githubMergeAdapter: params.githubMergeAdapter } : {}),
     ...(params.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: params.mergePollIntervalMs } : {}),
     ...(params.reportLabelWakeDelayMs !== undefined ? { reportLabelWakeDelayMs: params.reportLabelWakeDelayMs } : {}),
+    ...(params.desktopRegistryPath !== undefined || !params.config.paths.isolated ? { desktopRegistryPath: params.desktopRegistryPath ?? homeDesktopRegistryPath } : {}),
     supervisorLimits: params.orchestration.limits, mainAheadWatches: params.orchestration.mainAhead,
     ...(params.quotaService !== undefined ? { quotaService: params.quotaService } : {}), quoteSync,
     authService: params.authService, stateDir: params.config.paths.stateDir, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,

@@ -27,6 +27,7 @@ import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts"
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
+import { pruneDesktopRegistry, resolveDesktopRegistryWorktrees, type DesktopRegistryPath, type DesktopRegistryWorktree } from "./work-group-desktop-registry.ts";
 import { cleanupDisbandedRosterAssets } from "./work-group-disband-cleanup.ts";
 import { DocBackendUnavailableError, casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { parseRoleLabelOrDefault } from "./work-group-inbox.ts";
@@ -49,6 +50,7 @@ export interface RosterOpContext {
   readonly store: StoragePort;
   readonly configVersion: string;
   readonly pinnedTables?: WorkGroupPinnedTables;
+  readonly desktopRegistryPath?: DesktopRegistryPath;
   readonly logger: ServerLogger;
   readonly nowIso: string;
 }
@@ -222,17 +224,19 @@ async function cleanupRegisteredWorktrees(
   machineCtx: MachineLookupContext,
   force: boolean,
 ): Promise<WorkGroupDisbandWorktreeItem[]> {
-  const results: WorkGroupDisbandWorktreeItem[] = [];
-  for (const wt of worktrees) {
-    if (wt.repoPath === undefined || wt.worktreePath === undefined) continue;
-    const hcMachineName = wt.machineCode === LOCAL_MACHINE_CODE ? LOCAL_MACHINE_CODE : (machineCtx.byCode.get(wt.machineCode)?.hcMachineName ?? wt.machineCode);
-    const cleaned = await cleanupWorkGroupWorktree(
-      { client: ctx.herdrClient, dispatch: ctx.herdrDispatch },
-      { machine: hcMachineName, repoPath: wt.repoPath, worktreePath: wt.worktreePath, force },
-    );
-    results.push({ machineCode: wt.machineCode, worktreePath: wt.worktreePath, status: cleaned.status });
+  const registered = worktrees.flatMap(({ machineCode, repoPath, worktreePath }) => {
+    if (repoPath === undefined || worktreePath === undefined) return [];
+    const machine = machineCode === LOCAL_MACHINE_CODE ? LOCAL_MACHINE_CODE : (machineCtx.byCode.get(machineCode)?.hcMachineName ?? machineCode);
+    return [{ machineCode, machine, repoPath, worktreePath }];
+  });
+  const registryDeps = { client: ctx.herdrClient, logger: ctx.logger, registryPath: ctx.desktopRegistryPath };
+  const cleaned: (DesktopRegistryWorktree & WorkGroupDisbandWorktreeItem)[] = [];
+  for (const wt of await resolveDesktopRegistryWorktrees(registryDeps, registered)) {
+    const { status } = await cleanupWorkGroupWorktree({ client: ctx.herdrClient, dispatch: ctx.herdrDispatch }, { machine: wt.machine, repoPath: wt.repoPath, worktreePath: wt.worktreePath, force });
+    cleaned.push({ ...wt, status });
   }
-  return results;
+  await pruneDesktopRegistry(registryDeps, cleaned.filter((wt) => wt.status !== "dirty_preserved"));
+  return cleaned.map(({ machineCode, worktreePath, status }) => ({ machineCode, worktreePath, status }));
 }
 
 export async function clearMemberStagedDirInRoster(params: {
