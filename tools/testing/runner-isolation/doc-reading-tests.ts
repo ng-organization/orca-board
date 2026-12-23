@@ -80,7 +80,7 @@ function climbsToRepoRoot(file: string, code: string): boolean {
 }
 
 function isTestSupportFile(file: string): boolean {
-  return TEST_SUPPORT_NAME.test(basename(file)) || dirname(file).split(sep).includes("testing");
+  return TEST_SUPPORT_NAME.test(basename(file)) || toRepoPath(dirname(file)).split("/").includes("testing");
 }
 
 /** 按名字引进来的常量里，有没有值是文档路径的。 */

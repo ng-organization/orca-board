@@ -2,7 +2,7 @@
 // 复制整个目录、经软链接读、子进程原有的 NODE_OPTIONS 保留。
 // 另加一条：整次运行收尾时，端口守卫、迟到的读文档记录、残留三样同时出错，三样都报得出来。
 // 不起子进程：把一个临时目录登记成汇报目录，看守卫往里记了哪些文档。
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cp as cpCallback, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -67,6 +67,36 @@ it("#1265 复制目录时给了 filter：只记真正复制了的文档，同步
   expect([readdirSync(syncTarget), readdirSync(asyncTarget)]).toEqual([["triage-labels.md"], ["triage-labels.md"]]);
 });
 
+it("#1265 复制时的 filter 收到的 this 照旧是选项对象，三种写法都是", async () => {
+  const optionsWithThis = (): { recursive: true; skip: string; filter: (this: unknown, source: string) => boolean } => ({
+    recursive: true,
+    skip: "domain.md",
+    filter(source) {
+      const skip: unknown = typeof this === "object" && this !== null ? Reflect.get(this, "skip") : undefined;
+      return typeof skip === "string" && !source.endsWith(skip);
+    },
+  });
+  const source = join(REPO, "docs/agents");
+  const kept = readdirSync(source).filter((name) => name !== "domain.md").sort();
+  const targets = [newTarget(), newTarget(), newTarget()] as const;
+  await docsRecordedBy(async () => {
+    cpSync(source, targets[0], optionsWithThis());
+    await cp(source, targets[1], optionsWithThis());
+    await new Promise<void>((done, fail) => {
+      cpCallback(source, targets[2], optionsWithThis(), (err) => { if (err === null) done(); else fail(err); });
+    });
+  });
+  expect(targets.map((target) => readdirSync(target).sort())).toEqual([kept, kept, kept]);
+});
+
+it.for([0, ""])("#1265 filter 返回 %j 跟 Node 一样算不复制，不记成读了文档", async (skipped) => {
+  const target = newTarget();
+  const filter = (source: string): unknown => (source.endsWith(".md") ? skipped : 1);
+  // 类型上 filter 只许返回布尔值，Node 实际按真假值判断；经 Reflect.apply 照原样交过去。
+  const docs = await docsRecordedBy(() => Reflect.apply(cpSync, undefined, [join(REPO, "docs/agents"), target, { recursive: true, filter }]));
+  expect({ docs, copied: readdirSync(target) }).toEqual({ docs: [], copied: [] });
+});
+
 it("#1265 经软链接读：链到真实文档或文档目录的都记成仓库里的路径，链到临时目录里假文档的不记", async () => {
   const links = mkdtempSync(join(work, "links-"));
   mkdirSync(join(links, "docs"));
@@ -80,14 +110,14 @@ it("#1265 经软链接读：链到真实文档或文档目录的都记成仓库�
   expect(docs).toEqual(["GLOSSARY.md", "docs/ui-copy.md"]);
 });
 
-it("#1265 子进程原有的 NODE_OPTIONS 原样留在最前，只在后面接一个预加载；重复接不再加，别的变量和传入的对象都不动", () => {
+it("#1265 子进程原有的 NODE_OPTIONS 原样留在最前，只在后面接预加载和汇报目录；重复接不再加，别的变量和传入的对象都不动", () => {
   installDocsGuard(childReports);
   const existing = "--import=file:///srv/probe%20dir/probe.mjs --max-old-space-size=512";
   const env = { KEEP: "yes", NODE_OPTIONS: existing };
   const patched = withDocsGuardPreload(env);
   const added = patched["NODE_OPTIONS"]?.slice(existing.length) ?? "";
   expect(patched).toEqual({ KEEP: "yes", NODE_OPTIONS: `${existing}${added}` });
-  expect(added).toMatch(/^ --import=file:\/\/\S+\/test-runner-isolation-docs-guard\.ts\?doc-reads=\S+$/u);
+  expect(added).toMatch(/^ "?--require=[^"]+\/test-runner-isolation-docs-guard\.ts"? --disable-warning=orca-doc-reads:[^\s"]+$/u);
   expect(withDocsGuardPreload(patched)).toEqual(patched);
   expect(withDocsGuardPreload({})).toEqual({ NODE_OPTIONS: added.trim() });
   expect(env).toEqual({ KEEP: "yes", NODE_OPTIONS: existing });
