@@ -66,7 +66,7 @@ export async function preparePrePushContext(params: {
 
 /**
  * Peels nested annotated git tags starting at `initialSha`, invoking `onTag` for
- * per unique tag object and returning the final peeled object SHA and type. `onTag` is
+ * each unique tag object and returning the final peeled object SHA and type. `onTag` is
  * first given what `git cat-file tag` prints, then, one call each and with `view`, every
  * reading of the object by its own encoding.
  */
