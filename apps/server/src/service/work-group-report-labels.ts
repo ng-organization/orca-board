@@ -15,7 +15,7 @@ import {
 } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { deliverWorkGroupReport, parseRoleLabelOrDefault, recordReportPlaceholder, type DeliverReportParams } from "./work-group-inbox.ts";
-import { waitForReportWake } from "./work-group-report-lane.ts";
+import { claimLabelWake, waitForReportWake, type LabelWakeClaim } from "./work-group-report-wake.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 const POSITIVE_INT_LABEL_PATTERN = /^[1-9][0-9]{0,14}$/u;
@@ -79,23 +79,37 @@ export function extractLabelsFromFactEvent(
 type LabelWakeOptions = Pick<Parameters<typeof reconcileSingleTerminalReport>[0], "reportLabelWakeDelayMs" | "closeSignal" | "logger">;
 
 /** 等一小会儿再叫醒负责人；在后台跑，失败自己记一条，不往外抛。 */
-async function wakeAfterDelay(report: DeliverReportParams, options: LabelWakeOptions): Promise<void> {
+async function wakeAfterDelay(report: DeliverReportParams, options: LabelWakeOptions, claim: LabelWakeClaim): Promise<void> {
   try {
     if (await waitForReportWake(options.reportLabelWakeDelayMs, options.closeSignal)) await deliverWorkGroupReport(report);
+    claim.release(false);
   } catch (err: unknown) {
+    const willRetry = claim.release(true);
     options.logger.warn("work_group_report_label_wake_failed", {
       groupId: report.groupId,
       terminal: report.resolvedMember.terminalId,
       seq: report.seq,
+      willRetry,
       error: err instanceof Error ? err.message : String(err),
     });
+  }
+}
+
+async function recordClaimedPlaceholder(report: DeliverReportParams, claim: LabelWakeClaim): Promise<boolean> {
+  let awaitingWake = false;
+  try {
+    awaitingWake = await recordReportPlaceholder(report);
+    return awaitingWake;
+  } finally {
+    if (!awaitingWake) claim.release(false);
   }
 }
 
 /**
  * 占位写完就返回，等待和叫醒在后台接着走（`wakeSettled`，从不 reject，不关心的可以不等）。
  * 等的时候正式的到了或被拒了，序号已经推进，到点就什么也不做；
- * 同一个标签看到几次、等了几份都只叫一次，后台重启后再看到标签会重新等。
+ * 等着或正在叫醒的时候再看到同一个标签，并进已有的那份；叫醒失败了等下次看到标签再试，次数有上限。
+ * 后台重启后再看到标签会重新等。
  */
 export async function reconcileSingleTerminalReport(params: {
   readonly herdrClient: HerdrClientPort;
@@ -128,8 +142,9 @@ export async function reconcileSingleTerminalReport(params: {
     machineCtx: params.machineCtx,
     ...(params.onReportAdvanced !== undefined ? { onReportAdvanced: params.onReportAdvanced } : {}),
   };
-  const awaitingWake = await recordReportPlaceholder(report);
-  return { wakeSettled: awaitingWake ? wakeAfterDelay(report, params) : Promise.resolve() };
+  const claim = claimLabelWake(report);
+  if (claim === null || !(await recordClaimedPlaceholder(report, claim))) return { wakeSettled: Promise.resolve() };
+  return { wakeSettled: wakeAfterDelay(report, params, claim) };
 }
 
 export interface HerdrActivityObserver {

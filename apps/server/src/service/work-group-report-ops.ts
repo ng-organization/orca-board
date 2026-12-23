@@ -13,8 +13,8 @@ import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { isReportFromGroupMember, type WorkGroupResult } from "./work-group-access.ts";
 import { DocBackendUnavailableError, readDocOrNull } from "./work-group-doc-cas.ts";
-import { deliverWorkGroupReport, findMemberRoleFromTerminals, summarizeReportPayload, type ReportTarget } from "./work-group-inbox.ts";
-import { withdrawRefusedReport, type RefusedReportRef } from "./work-group-report-refusal.ts";
+import { findMemberRoleFromTerminals, summarizeReportPayload, type ReportTarget } from "./work-group-inbox.ts";
+import { deliverOrWithdrawReport, withdrawRefusedReport, type RefusedReportRef } from "./work-group-report-refusal.ts";
 import type { RosterOpContext } from "./work-group-roster-ops.ts";
 import { buildMachineLookupFromViews, loadFreshMachineLookup, resolveTerminalRef } from "./work-group-terminal-address.ts";
 
@@ -63,7 +63,7 @@ export async function runReportWorkGroupOp(
   const reporter = await resolveReporter(deps, input);
   if (!reporter.ok) return reporter;
   const compact = summarizeReportPayload(input.report);
-  const outcome = await deliverWorkGroupReport({
+  const outcome = await deliverOrWithdrawReport({
     ...reporter.target,
     fromRef: input.from,
     kind: compact.kind,
@@ -76,7 +76,7 @@ export async function runReportWorkGroupOp(
       : {}),
     listedTerminals: reporter.terminals,
     onReportAdvanced: deps.notifyWaiters,
-  });
+  }, reporter.terminals);
   if (outcome.ok) {
     if (outcome.queueAdvanced !== undefined && deps.onQueueAdvanced !== undefined) {
       await deps.onQueueAdvanced(input.groupId, outcome.queueAdvanced.completedIssue);
@@ -96,7 +96,6 @@ export async function runReportWorkGroupOp(
     return { ok: false, code: "BACKEND_UNAVAILABLE", message: outcome.message };
   }
   if (outcome.code === "WORK_GROUP_NOT_FOUND") return { ok: false, code: "INVALID_INPUT", field: "groupId" };
-  await withdrawRefusedReport(reporter.target, reporter.terminals);
   return { ok: false, code: "INVALID_INPUT", field: outcome.field, message: outcome.message };
 }
 

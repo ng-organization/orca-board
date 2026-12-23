@@ -2,9 +2,6 @@ import type { WorkGroupDocGroupId } from "@orca-board/contract";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ResolvedTerminalRef } from "./work-group-terminal-address.ts";
 
-/** 只有标签时，占位进收件箱后等多久还没等到正式的那条才叫醒负责人：盖得住一次正常请求的往返。 */
-const DEFAULT_REPORT_LABEL_WAKE_DELAY_MS = 700;
-
 interface ReportLane {
   readonly herdrClient: HerdrClientPort;
   readonly groupId: WorkGroupDocGroupId;
@@ -30,21 +27,4 @@ export function runInReportLane<T>(lane: ReportLane, task: () => Promise<T>): Pr
   const tail: Promise<void> = run.then(release, release);
   tails.set(key, tail);
   return run;
-}
-
-/** 等到该叫醒的时候返回 true；后台先关了就返回 false，重启后看到标签会重新等。 */
-export function waitForReportWake(delayMs: number = DEFAULT_REPORT_LABEL_WAKE_DELAY_MS, closeSignal?: AbortSignal): Promise<boolean> {
-  if (closeSignal?.aborted === true) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const onClose = (): void => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    const timer = setTimeout(() => {
-      closeSignal?.removeEventListener("abort", onClose);
-      resolve(true);
-    }, delayMs);
-    timer.unref();
-    closeSignal?.addEventListener("abort", onClose, { once: true });
-  });
 }
