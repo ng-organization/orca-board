@@ -23,7 +23,7 @@ const SCENE = {
   terminals: [
     agyTerminal("t1", {
       name: "lead-1153", created_ms: NOW - 19 * 60 * MIN, status_ms: NOW - (17 * 60 + 57) * MIN,
-      labels: { group: GROUP, "orca.role": "lead", "orca.name": LEAD_FULL_NAME },
+      labels: { group: GROUP, role: "lead", "orca.role": "lead", "orca.name": LEAD_FULL_NAME },
     }),
     agyTerminal("t2", { name: "wk-acceptance", labels: { "orca.name": WORKER_NAME }, created_ms: NOW - 60 * MIN, status_ms: NOW - 6 * MIN }),
     agyTerminal("t3", { name: SIDE_NAME, labels: { where: "orca-board / 4" }, created_ms: NOW - 60 * MIN, status_ms: NOW - 3 * MIN }),
