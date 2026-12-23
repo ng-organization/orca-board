@@ -8,6 +8,8 @@
 //   或这 64 字节的 base64 文本（可带一个结尾换行）。
 // 钥匙全是临时生成的测试钥匙（公钥写在临时目录，不碰仓库正式公钥路径）。release:sign --tag 与 release.yml 部分见
 // signing.install-script-github.acceptance.e2e.test.ts。
+// 考的是 install.sh 的字节、签名、上传和公开顺序，跟应用目录里装了什么无关，所以打包和盖章前核对共用一份轻量应用目录（#1167）；
+// 真构建加盖章前核对由 packaging.e2e.test.ts 守着。
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
@@ -33,6 +35,7 @@ import {
   readPublicKeyFile,
   removeAll,
 } from "./install-script-signature.e2e-helper.ts";
+import { lightStageApp } from "./light-release.integration-helper.ts";
 import { runReleaseSignDirectory, type RunSignResult } from "./sign-ops.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
@@ -66,6 +69,7 @@ function signDirectory(fx: PackedReleaseFixture, artifactsDir: string, onPrompt:
     publicKeyPath: fx.pubPath,
     minPreviousSeq: 0,
     localNodeBin: fx.nodeShim,
+    stageApp: lightStageApp(),
     env: {},
     promptPassphrase: () => {
       onPrompt();

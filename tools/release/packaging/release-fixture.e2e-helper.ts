@@ -13,8 +13,6 @@ export interface BuildPackedReleaseFixtureOptions {
   readonly repoRoot: string;
   readonly passphrase: string;
   readonly tempDirs: string[];
-  readonly version?: string;
-  readonly releaseSeq?: number;
   readonly skipSmokeTest?: boolean;
 }
 
@@ -44,8 +42,7 @@ export async function buildPackedReleaseFixture(
 ): Promise<PackedReleaseFixture> {
   const workDir = await mkdtemp(join(tmpdir(), "orca-release-e2e-fixture-"));
   options.tempDirs.push(workDir);
-  const version = options.version ?? "0.1.0";
-  const releaseSeq = options.releaseSeq ?? 1;
+  const version = "0.1.0";
   const tag = `v${version}`;
   const privPath = join(workDir, "owner-keys", "release-signing.key.pem");
   const pubPath = join(workDir, "release-signing.pub.pem");
@@ -67,7 +64,7 @@ export async function buildPackedReleaseFixture(
   const packed = await packageReleaseTargets({
     repoRoot: options.repoRoot,
     version,
-    releaseSeq,
+    releaseSeq: 1,
     tag,
     commitSha: headSha,
     nodeVersion,

@@ -5,6 +5,8 @@
 //   全部上传完才公开。install.sh.sig 的格式约定见 signing.install-script.acceptance.e2e.test.ts。
 // - .github/workflows/release.yml 的 publish 作业把 dist-release/install.sh 一起做来源证明并挂进草稿 Release。
 // GitHub 全部假注入，不发真实网络请求；发版标签只建在借用本仓库对象的临时 git 仓库里（GitHub 侧标成预发布），不动真实仓库。
+// 考的是 install.sh 的字节、签名、上传和公开顺序，跟应用目录里装了什么无关，所以打包和盖章前核对共用一份轻量应用目录（#1167）；
+// 真构建加盖章前核对由 packaging.e2e.test.ts 守着。
 import { readFile, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import {
@@ -31,6 +33,7 @@ import {
   readPublicKeyFile,
   removeAll,
 } from "./install-script-signature.e2e-helper.ts";
+import { lightStageApp } from "./light-release.integration-helper.ts";
 import { runReleaseSignGitHubTag } from "./sign-github.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
@@ -132,6 +135,7 @@ async function signViaFakeGitHub(fx: PackedReleaseFixture, draftHasInstallScript
     privateKeyPath: fx.privPath,
     publicKeyPath: fx.pubPath,
     localNodeBin: fx.nodeShim,
+    stageApp: lightStageApp(),
     env: {},
     promptPassphrase: () => {
       record.prompted = true;
