@@ -1,5 +1,6 @@
 // 负责人报「做完」时，终端标签和正式请求谁先到、同时到、重发、换到一半重启，队列都只换一次，收件箱里最后是正式那句。
 import { afterEach, describe, expect, it } from "vitest";
+import type { ApiResult } from "../device-pairing-test-fixture.ts";
 import { LEAD, addMember, okJson, report, runCleanups } from "./work-groups-805-test-fixture.ts";
 import { leadDone, leadLabels, queueState } from "./work-groups-queue-1098-test-fixture.ts";
 import {
@@ -17,7 +18,8 @@ describe("先后到", () => {
   it("标签先到、请求后到：换到第二张，占位换成正式那句", async () => {
     const group = await startTwoIssueGroup();
     await labelArrives(group, LEAD, "done", 1);
-    okJson(await reportFirstDone(group), "lead done #101");
+    const res = await reportFirstDone(group);
+    expect(res.status, res.text).toBe(200);
     await expectAdvancedOnce(group);
   });
 
@@ -71,7 +73,8 @@ describe("同时在途", () => {
     await group.qh.core.setLabels(LEAD, reportLabels("done", 1));
     await group.ports.settle();
     hold.release();
-    okJson(await response, "lead done #101");
+    const res = await response;
+    expect(res.status, res.text).toBe(200);
     await expectAdvancedOnce(group);
   });
 
@@ -87,7 +90,8 @@ describe("同时在途", () => {
     const response = reportFirstDone(group);
     await Promise.race([response, group.ports.idleAfterNextCall()]);
     hold.release();
-    okJson(await response, "lead done #101");
+    const res = await response;
+    expect(res.status, res.text).toBe(200);
     await expectAdvancedOnce(group);
   });
 
@@ -100,8 +104,8 @@ describe("同时在途", () => {
     const second = reportFirstDone(group);
     await Promise.race([second, group.ports.idleAfterNextCall()]);
     hold.release();
-    okJson(await first, "lead done #101 (first)");
-    okJson(await second, "lead done #101 (second)");
+    const answers = await Promise.all([first, second]);
+    expect(answers.map((res) => res.status), JSON.stringify(answers)).toEqual([200, 200]);
     await expectAdvancedOnce(group);
   });
 });
@@ -115,26 +119,29 @@ const BREAKPOINTS: readonly { readonly at: string; readonly when: "before" | "af
 
 describe("换到一半后台重启，再重发", () => {
   // 守住现状：「重启时才看到标签」里断在已叫负责人之后的那种，修之前就是对的；其余修之前都不对。
-  async function dieRestartResend(group: QueuedGroup, breakpoint: (typeof BREAKPOINTS)[number]): Promise<void> {
+  async function dieRestartResend(group: QueuedGroup, breakpoint: (typeof BREAKPOINTS)[number]): Promise<{ readonly revived: QueuedGroup; readonly resent: ApiResult }> {
     group.ports.killAt(breakpoint.when, breakpoint.point(group));
     const cut = await reportFirstDone(group);
     expect(group.ports.killed, `请求应当走到断点，却先返回了 HTTP ${String(cut.status)} ${cut.text}`).toBe(true);
     const revived = await restartBackend(group);
-    okJson(await reportFirstDone(revived), "重启后重发 lead done #101");
-    await expectAdvancedOnce(revived);
+    return { revived, resent: await reportFirstDone(revived) };
   }
 
   it.each(BREAKPOINTS)("占位先进，断在$at：只换一次", async (breakpoint) => {
     const group = await startTwoIssueGroup();
     await labelArrives(group, LEAD, "done", 1);
-    await dieRestartResend(group, breakpoint);
+    const { revived, resent } = await dieRestartResend(group, breakpoint);
+    expect(resent.status, resent.text).toBe(200);
+    await expectAdvancedOnce(revived);
   });
 
   it.each(BREAKPOINTS)("标签贴上了但后台重启时才看到，断在$at：只换一次", async (breakpoint) => {
     const group = await startTwoIssueGroup();
     group.qh.core.detach();
     await group.qh.core.setLabels(LEAD, reportLabels("done", 1));
-    await dieRestartResend(group, breakpoint);
+    const { revived, resent } = await dieRestartResend(group, breakpoint);
+    expect(resent.status, resent.text).toBe(200);
+    await expectAdvancedOnce(revived);
   });
 });
 

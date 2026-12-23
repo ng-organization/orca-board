@@ -1,7 +1,6 @@
 // 换单时「上报标签」与「上报请求」谁先到的夹具：在排队夹具的假 herdr-core 端口外再包一层，
 // 能把后台的某一次写入卡住（做必现的交错），也能让后台死在某一次写入前后（做换到一半重启）。
 // 标签走假 herdr-core 的标签事件，请求走 HTTP；断点只按外面看得到的写入认，不绑后台内部的函数和先后次序。
-import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect } from "vitest";
 import { z } from "zod";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
@@ -14,7 +13,7 @@ import {
   createQueueHarness, expectAdvancedTo, leadDone, queueState, startQueueGroup, type QueueHarness,
 } from "./work-groups-queue-1098-test-fixture.ts";
 
-export const FORMAL_SUMMARY = "完成 #101，PR 已合入";
+export const FORMAL_SUMMARY = "Finished #101, PR merged";
 const LEAD_NAME = "lead-1098 #101";
 /** 长到整条用例里都不会到点：看「等待期间」的样子。 */
 const WAKE_PARKED_MS = 60_000;
@@ -33,7 +32,7 @@ interface Hold {
 }
 
 /** 一个后台进程眼里的 herdr-core。 */
-export class InterceptedPorts {
+class InterceptedPorts {
   readonly client: HerdrClientPort;
   readonly dispatch: HerdrDispatchPort;
   killed = false;
@@ -55,13 +54,13 @@ export class InterceptedPorts {
       }),
       listTerminals: (all) => this.read(() => client.listTerminals(all)),
       listMachines: () => this.read(() => client.listMachines()),
-      getDoc: (params) => this.read(() => required(client.getDoc)(params)),
-      setTerminalLabels: (params) => this.write({ kind: "label" }, () => required(client.setTerminalLabels)(params)),
+      getDoc: (params) => this.read(() => required(client.getDoc?.(params))),
+      setTerminalLabels: (params) => this.write({ kind: "label" }, () => required(client.setTerminalLabels?.(params))),
     };
     this.dispatch = {
       ...dispatch,
       sendToTerminal: (params) => this.write({ kind: "send" }, () => dispatch.sendToTerminal(params)),
-      setDoc: (params) => this.write({ kind: "doc", name: params.name, value: params.value }, () => required(dispatch.setDoc)(params)),
+      setDoc: (params) => this.write({ kind: "doc", name: params.name, value: params.value }, () => required(dispatch.setDoc?.(params))),
     };
   }
 
@@ -134,9 +133,15 @@ export class InterceptedPorts {
   }
 }
 
-function required<T>(method: T | undefined): T {
-  if (method === undefined) throw new Error("fake core lost a port method");
-  return method;
+/** 端口里可选的方法没有时，`?.()` 得到 undefined，这里直接报错。 */
+function required<T>(result: T | undefined): T {
+  if (result === undefined) throw new Error("fake core lost a port method");
+  return result;
+}
+
+/** 让出一轮事件循环：已经排上的 Promise 都跑完再回来，不按时长等。 */
+function nextTurn(): Promise<void> {
+  return new Promise((resolve) => { setImmediate(resolve); });
 }
 
 export interface QueuedGroup {
@@ -188,7 +193,7 @@ export function reportLabels(kind: "done" | "decide" | "stuck", seq: number): Re
 export async function labelArrives(group: QueuedGroup, id: string, kind: "done" | "decide" | "stuck", seq: number): Promise<void> {
   await group.qh.core.setLabels(id, reportLabels(kind, seq));
   await group.ports.settle();
-  expect(entriesOf(group, seq), "标签先到时应先留一条占位").toMatchObject([{ kind, recoveredFromLabel: true }]);
+  expect(entriesOf(group, seq), "a label seen first should leave one placeholder").toMatchObject([{ kind, recoveredFromLabel: true }]);
 }
 
 export function entriesOf(group: QueuedGroup, seq: number): ReturnType<typeof inboxEntries> {
@@ -206,7 +211,7 @@ export async function expectHeld(reached: Promise<void>, response: Promise<ApiRe
     reached.then(() => "held"),
     response.then((res) => `answered HTTP ${String(res.status)} ${res.text}`),
   ]);
-  expect(first, "请求应当走到换单的写入，不能没换单就返回").toBe("held");
+  expect(first, "the report must reach the held write instead of answering without advancing the queue").toBe("held");
 }
 
 function queueIn(value: unknown): string | null {
@@ -242,14 +247,14 @@ function queueHistory(group: QueuedGroup): string[] {
 export async function expectAdvancedOnce(group: QueuedGroup): Promise<void> {
   await group.ports.settle();
   expect(queueState(group.qh, group.groupId)).toEqual({ issueNumber: 102, issueQueue: [102], completedIssues: [101] });
-  expect(queueHistory(group), "队列只换一次").toEqual(["[101,102]", "[102]"]);
+  expect(queueHistory(group), "the queue advances exactly once").toEqual(["[101,102]", "[102]"]);
   const entries = entriesOf(group, 1);
-  expect(entries, "这次上报在收件箱里只有一条").toHaveLength(1);
+  expect(entries, "exactly one inbox entry for this report").toHaveLength(1);
   expect(entries[0]).toMatchObject({ kind: "done", summary: FORMAL_SUMMARY });
-  expect(entries[0]?.["recoveredFromLabel"], "是正式那句，不是占位").not.toBe(true);
+  expect(entries[0]?.["recoveredFromLabel"], "the formal entry, not the placeholder").not.toBe(true);
   await expectAdvancedTo(group.qh, 0, 102, LEAD_NAME);
 
-  okJson(await leadDone(group.server, group.groupId, 2, "完成 #102", 102), "换单收尾后接着报 done #102");
+  okJson(await leadDone(group.server, group.groupId, 2, "Finished #102", 102), "lead done #102 after the advance settled");
   expect(queueHistory(group)).toEqual(["[101,102]", "[102]", "[]"]);
 }
 

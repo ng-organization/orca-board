@@ -165,7 +165,8 @@ it("被拒后改对了用同一个序号重报：照常收下，只换一次单"
   await labelArrives(group, LEAD, "done", 1);
   expectRefused(await reportWrongIssue(group));
   await group.qh.core.setLabels(LEAD, reportLabels("done", 1));
-  okJson(await reportFirstDone(group), "改对后的 lead done #101");
+  const res = await reportFirstDone(group);
+  expect(res.status, res.text).toBe(200);
   await expectAdvancedOnce(group);
 });
 
