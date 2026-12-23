@@ -152,7 +152,7 @@ const DUAL_OUTPUT = { fiveHour: measured(23.5), sevenDay: measured(41.2), stale:
 it.each([
   { address: "by-pid", how: "by-pid 索引" },
   { address: "current-chat", how: "当前对话的会话号" },
-])("没配查额度命令时，经$how读到对话自报的两条窗口", async ({ address }) => {
+])("没配查额度命令时，经 $how 读到对话自报的两条窗口", async ({ address }) => {
   const c = started(unconfigured);
   expect(await quotaOf(c, address)).toMatchObject(selfReported(c, address, DUAL_OUTPUT));
 });

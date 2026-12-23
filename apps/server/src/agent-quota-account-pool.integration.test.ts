@@ -18,14 +18,14 @@ const RESETS_AT = "2026-12-19T12:00:00Z";
 const FETCHED_AT = "2026-12-15T08:55:00Z";
 const COMMAND_DELAY_MS = 400;
 
-/** cswap：2 号 5 小时正好 80%；5 号是全局 active 且用得很满（认不出账号时绝不能拿它猜）。 */
+/** cswap：2 号 5 小时正好 80%；3 号在配置里的短名是个邮箱；5 号是全局 active 且用得很满（认不出账号时绝不能拿它猜）。 */
 function cswapStdout(): string {
   const account = (number: number, fiveHourPct: number, sevenDayPct: number): JsonRecord => ({
     number, email: LEAK.email, organizationName: LEAK.organizationName, alias: LEAK.alias, active: number === 5, usageStatus: "ok",
     usage: { fiveHour: { pct: fiveHourPct, resetsAt: RESETS_AT }, sevenDay: { pct: sevenDayPct, resetsAt: RESETS_AT } },
     plan: { label: "Max 5x", tier: "default_claude_max_5x", expired: false }, usageFetchedAt: FETCHED_AT,
   });
-  return JSON.stringify({ schemaVersion: 1, activeAccountNumber: 5, accounts: [account(2, 80, 10), account(5, 95, 97)] });
+  return JSON.stringify({ schemaVersion: 1, activeAccountNumber: 5, accounts: [account(2, 80, 10), account(3, 20, 30), account(5, 95, 97)] });
 }
 
 /** agy-swap：1 号是全局 active 且用得很满；7 号主池 5% / 30%、第三方池 10% / 85%，正在跑的 agy 进程归它。 */
@@ -60,10 +60,11 @@ async function startFleet(): Promise<Fleet> {
     now: () => new Date(nowMs),
     configToml: [
       "[providers.claude_code]", `quota_command = ${JSON.stringify(claude.argv)}`, "[providers.agy]", `quota_command = ${JSON.stringify(agy.argv)}`,
-      `[accounts.${LOCAL_MACHINE_CODE}.claude_code]`, 'claude-hot = "2"', `[accounts.${LOCAL_MACHINE_CODE}.codex]`, 'codex-solo = "1"', "",
+      `[accounts.${LOCAL_MACHINE_CODE}.claude_code]`, 'claude-hot = "2"', `${JSON.stringify(LEAK.email)} = "3"`, `[accounts.${LOCAL_MACHINE_CODE}.codex]`, 'codex-solo = "1"', "",
     ].join("\n"),
     terminals: [
       { address: "claude-labeled", app: "claude-code", argv: ["claude"], labels: { "orca.account": "claude-hot" } },
+      { address: "claude-email-name", app: "claude-code", argv: ["claude"], labels: { "orca.account": LEAK.email } },
       { address: "claude-stray", app: "claude-code", argv: ["claude"], pid: stray.rootPid },
       { address: "agy-on-claude", app: "agy", argv: ["agy", "--model", "claude-opus-5-5-high"], pid: inUse.rootPid },
       { address: "agy-on-gemini", app: "agy", argv: ["agy", "--model", "gemini-4-neon-high"], pid: inUse.rootPid },
@@ -123,6 +124,10 @@ it("带 orca.account 标签：按短名表认到 2 号，5 小时正好 80% 就�
     agentId: "m1:claude-labeled", provider: "claude_code", status: "matched", unavailableReason: null, source: "account_pool",
     accountId: "2", shortName: "claude-hot", fiveHour: measured(80), sevenDay: measured(10), hasHighUsage: true,
   });
+});
+
+it("账号短名配成了邮箱：照样认到 3 号，响应里的短名擦成 null", async () => {
+  expect(await quotaOf("claude-email-name")).toMatchObject({ status: "matched", accountId: "3", shortName: null, fiveHour: measured(20), sevenDay: measured(30) });
 });
 
 it("没标签的 agy 按进程树（终端 → 包装 → agy）认到 7 号：跑 Claude 模型用第三方池，跑 Gemini 用主池", async () => {
