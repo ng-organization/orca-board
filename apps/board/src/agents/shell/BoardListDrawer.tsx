@@ -1,7 +1,7 @@
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { ShellDrawer, type SafeJsxChildren } from "./ShellDrawer.tsx";
-import type { BottomNavEntry, BottomNavHandlers } from "./bottom-nav-entry.ts";
+import type { BottomNavEntry, BottomNavHandlers } from "../bottom-nav/bottom-nav-entry.ts";
 import { SidebarBottomEntries } from "./SidebarBottomEntries.tsx";
 import { SidebarHeader, type SidebarRecentErrorsEntry } from "./SidebarHeader.tsx";
 

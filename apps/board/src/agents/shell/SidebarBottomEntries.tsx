@@ -1,9 +1,9 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
-import { bottomNavButtonClass, bottomNavIconClass } from "./bottom-nav-button-class.ts";
-import type { BottomNavEntry, BottomNavHandlers, BottomNavLayout } from "./bottom-nav-entry.ts";
-import { BottomNavIcon } from "./BottomNavIcon.tsx";
+import { bottomNavButtonClass, bottomNavIconClass } from "../bottom-nav/bottom-nav-button-class.ts";
+import type { BottomNavEntry, BottomNavHandlers, BottomNavLayout } from "../bottom-nav/bottom-nav-entry.ts";
+import { BottomNavIcon } from "../bottom-nav/BottomNavIcon.tsx";
 import { SidebarMoreMenu } from "./SidebarMoreMenu.tsx";
 
 export interface SidebarBottomEntriesProps extends BottomNavHandlers {

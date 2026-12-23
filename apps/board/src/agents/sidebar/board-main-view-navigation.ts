@@ -1,6 +1,6 @@
-import type { SidebarRecentErrorsEntry } from "./agents/shell/SidebarHeader.tsx";
-import type { SidebarChromeNavHandlers } from "./agents/sidebar/BoardSidebarChrome.tsx";
-import type { MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
+import type { SidebarRecentErrorsEntry } from "../shell/SidebarHeader.tsx";
+import type { SidebarChromeNavHandlers } from "./BoardSidebarChrome.tsx";
+import type { MainStagePage } from "./MainStageSubpage.tsx";
 
 export interface BoardNavigationInput {
   readonly isWideViewport: boolean;
