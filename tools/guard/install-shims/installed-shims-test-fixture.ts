@@ -61,6 +61,7 @@ function assertSafeToRunInstaller(account: ShimAccount, args: readonly string[])
     resolveEffectiveHomeDir(account.env),
     resolveXdgDataHome({ env: account.env }),
     ...ACCOUNT_DIR_KEYS.map((key) => account.env[key] ?? ""),
+    ...(account.env["ORCA_HOME"] === undefined ? [] : [account.env["ORCA_HOME"]]),
     ...args.flatMap((arg, i) => (/^--(?:bin|install)-dir$/u.test(arg) ? [resolve(account.root, args[i + 1] ?? "")] : [])),
   ];
   const unsafe = targets.filter(
@@ -71,13 +72,18 @@ function assertSafeToRunInstaller(account: ShimAccount, args: readonly string[])
   }
 }
 
-/** 真跑一次安装命令，环境跟平常机器一样：不设 GIT_CONFIG_* 这类 git 隔离变量。没传的 `--node-bin`、`--private-config` 由安装程序自己定。 */
+/**
+ * 真跑一次安装命令，环境跟平常机器一样：不设 GIT_CONFIG_* 这类 git 隔离变量。没传的 `--node-bin`、`--private-config` 由安装程序自己定；
+ * `findBash` 时连 `--bash-bin` 也不传。
+ */
 export async function runInstallerCli(
   fx: InstallerFixture,
   account: ShimAccount,
   extraArgs: readonly string[],
+  options: { readonly env?: Readonly<Record<string, string>>; readonly findBash?: boolean } = {},
 ): Promise<CommandResult> {
-  assertSafeToRunInstaller(account, extraArgs);
+  const env = { ...account.env, ...options.env };
+  assertSafeToRunInstaller({ ...account, env }, extraArgs);
   return spawnCommand({
     bin: process.execPath,
     args: [
@@ -85,11 +91,11 @@ export async function runInstallerCli(
       "--real-git", fx.realGitPath,
       "--real-gh", fx.realGhPath,
       "--gitleaks-bin", fx.gitleaksPath,
-      "--bash-bin", fx.bashPath,
+      ...(options.findBash === true ? [] : ["--bash-bin", fx.bashPath]),
       ...extraArgs,
     ],
     cwd: account.root,
-    env: { ...account.env, GIT_CONFIG_GLOBAL: undefined, GIT_CONFIG_NOSYSTEM: undefined },
+    env: { ...env, GIT_CONFIG_GLOBAL: undefined, GIT_CONFIG_NOSYSTEM: undefined },
   });
 }
 

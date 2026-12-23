@@ -228,7 +228,7 @@ it.each([
     expected: "custom/words.toml",
     decoys: [`home/.config/${PRIVATE_FILE}`],
   },
-])("没传 --private-config、$name 时，写死的私人词配置就是该在的那份；那份没了就拒装并写明位置", async (item) => {
+])("传了别的目录、没传 --private-config、$name 时，写死的私人词配置就是该在的那份；那份没了就拒装并写明位置", async (item) => {
   const caseRoot = join(root, `private-${item.name.replaceAll(" ", "-")}`);
   const expected = join(caseRoot, item.expected);
   for (const file of [expected, ...item.decoys.map((decoy) => join(caseRoot, decoy))]) await writePrivateConfig(file);
@@ -236,7 +236,13 @@ it.each([
     Object.entries({ HOME: "<root>/home", ...item.env }).map(([key, value]) => [key, value.replace("<root>", caseRoot)]),
   );
   const resolveDefault = (): Promise<ResolvedInstallPaths> =>
-    resolveAllInstallPaths({ bashBin: bashPath, cwd: caseRoot, env: { PATH: trustedDir, ...env } });
+    resolveAllInstallPaths({
+      bashBin: bashPath,
+      binDir: join(caseRoot, "other-bin"),
+      installDir: join(caseRoot, "other-install"),
+      cwd: caseRoot,
+      env: { PATH: trustedDir, ...env },
+    });
   expect((await resolveDefault()).privateConfig).toBe(expected);
   await writeFile(expected, "# 一条规则都没有\n", "utf8");
   await expect(resolveDefault()).rejects.toThrow("未包含任何 [[rules]] 规则");
