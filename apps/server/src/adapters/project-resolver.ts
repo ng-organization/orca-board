@@ -1,7 +1,6 @@
 import {
   LOCAL_MACHINE_CODE,
   OTHER_PROJECT_SUMMARY,
-  RESOLVING_PROJECT_SUMMARY,
   type MachineCode,
   type ProjectId,
   type ProjectSummary,
@@ -46,6 +45,11 @@ export interface ProjectResolverPort {
    * instance can be looked up; local projects, `"other"`, and unseen IDs return `null`.
    */
   lookupRemoteRepo(projectId: ProjectId): Promise<string | null>;
+  /**
+   * Why the latest lookup of this folder could not find out its project, as a short token without paths, machine names
+   * or command text. `null` when it found out (a project, or definitely no repository) or was never asked.
+   */
+  lookupUnresolvedReason?(machineCode: MachineCode, cwd: string): string | null;
   clearCache(): void;
   onProjectResolved?(listener: (event: ProjectResolvedNotification) => void): () => void;
   setRetryActiveChecker?(checker: ((machineCode: MachineCode, cwd: string) => boolean) | null): void;
@@ -74,6 +78,12 @@ interface CacheEntry {
   readonly expiresAtMs: number;
 }
 
+interface UnresolvedLookup {
+  /** What the board shows until a lookup succeeds. */
+  readonly project: ProjectSummary;
+  readonly reason: string;
+}
+
 interface RetryState {
   attempt: number;
   timer: NodeJS.Timeout | null;
@@ -92,6 +102,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
   private readonly probeCtx: GitProbeContext;
   private readonly cache = new Map<string, CacheEntry>();
   private readonly lastKnownProjects = new Map<string, ProjectSummary>();
+  private readonly unresolvedLookups = new Map<string, UnresolvedLookup>();
   private readonly remoteReposByProjectId = new Map<ProjectId, string>();
   private readonly inflight = new Map<string, Promise<ProjectSummary>>();
   private readonly retryStates = new Map<string, RetryState>();
@@ -197,16 +208,35 @@ class ProjectResolverImpl implements ProjectResolverPort {
     }
   }
 
+  /**
+   * A project found earlier wins over "could not find out". A repository whose follow-up question failed is shown as
+   * found but never confirmed, so it only lasts until a better answer comes.
+   */
+  private projectWhileUnresolved(key: string, found: ProjectSummary): ProjectSummary {
+    const confirmed = this.lastKnownProjects.get(key);
+    if (confirmed !== undefined) return confirmed;
+    const previous = this.unresolvedLookups.get(key)?.project;
+    return !isPersistableProject(found) && previous !== undefined && isPersistableProject(previous) ? previous : found;
+  }
+
+  private applyUnresolved(input: ResolveProjectInput, key: string, found: ProjectSummary, reason: string, isBackground: boolean): ProjectSummary {
+    const project = this.projectWhileUnresolved(key, found);
+    const shownBefore = this.unresolvedLookups.get(key)?.project ?? this.lastKnownProjects.get(key);
+    this.unresolvedLookups.set(key, { project, reason });
+    this.scheduleRetry(key, input);
+    if (isBackground && !projectSummaryEquals(shownBefore, project)) {
+      this.notifyResolved({ machineCode: input.machineCode, cwd: input.cwd, project });
+    }
+    return project;
+  }
+
   private applyOutcome(input: ResolveProjectInput, key: string, outcome: UncachedProjectOutcome, isBackground: boolean): ProjectSummary {
     if (this.disposed) return outcome.project;
     if (outcome.project.kind === "remote_repo" && outcome.normalizedRemote !== undefined) {
       this.remoteReposByProjectId.set(outcome.project.id, outcome.normalizedRemote);
     }
-    if (!outcome.cacheable) {
-      if (input.machineCode === LOCAL_MACHINE_CODE || input.machineConnected) this.scheduleRetry(key, input);
-      else this.clearRetryState(key);
-      return outcome.project;
-    }
+    if (!outcome.cacheable) return this.applyUnresolved(input, key, outcome.project, outcome.failure.reason, isBackground);
+    this.unresolvedLookups.delete(key);
     const prevLastKnown = this.lastKnownProjects.get(key);
     const wasRetrying = this.retryStates.has(key);
     this.clearRetryState(key);
@@ -225,7 +255,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
     if (existing !== undefined) return existing;
     const promise = probeProjectOnce({
       ctx: this.probeCtx, machineCode: input.machineCode, hcMachineName: input.hcMachineName,
-      cwd: input.cwd, machineConnected: input.machineConnected, lastKnown: this.lastKnownProjects.get(key),
+      cwd: input.cwd, previousReason: this.unresolvedLookups.get(key)?.reason ?? null,
     })
       .then((outcome) => this.applyOutcome(input, key, outcome, isBackground))
       .finally(() => { this.inflight.delete(key); });
@@ -241,12 +271,15 @@ class ProjectResolverImpl implements ProjectResolverPort {
     }
     if (input.machineCode !== LOCAL_MACHINE_CODE && !input.machineConnected) {
       this.clearRetryState(key);
-      return this.lastKnownProjects.get(key) ?? OTHER_PROJECT_SUMMARY;
+      const project = this.projectWhileUnresolved(key, OTHER_PROJECT_SUMMARY);
+      if (!isPersistableProject(project)) this.unresolvedLookups.set(key, { project, reason: "remote_machine_disconnected" });
+      return project;
     }
     const pendingRetry = this.retryStates.get(key);
-    if (pendingRetry !== undefined) {
+    const unresolved = this.unresolvedLookups.get(key);
+    if (pendingRetry !== undefined && unresolved !== undefined) {
       pendingRetry.lastInput = input;
-      return this.lastKnownProjects.get(key) ?? RESOLVING_PROJECT_SUMMARY;
+      return unresolved.project;
     }
     const lastKnown = this.lastKnownProjects.get(key);
     if (lastKnown !== undefined) {
@@ -260,6 +293,10 @@ class ProjectResolverImpl implements ProjectResolverPort {
 
   lookupRemoteRepo(projectId: ProjectId): Promise<string | null> {
     return Promise.resolve(this.remoteReposByProjectId.get(projectId) ?? null);
+  }
+
+  lookupUnresolvedReason(machineCode: MachineCode, cwd: string): string | null {
+    return this.unresolvedLookups.get(makeCacheKey(machineCode, cwd))?.reason ?? null;
   }
 
   onProjectResolved(listener: (event: ProjectResolvedNotification) => void): () => void {
@@ -291,6 +328,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
   clearCache(): void {
     this.cache.clear();
     this.lastKnownProjects.clear();
+    this.unresolvedLookups.clear();
     for (const key of [...this.retryStates.keys()]) this.clearRetryState(key);
   }
 
@@ -302,8 +340,6 @@ class ProjectResolverImpl implements ProjectResolverPort {
   }
 }
 
-export function createProjectResolver(
-  options: ProjectResolverOptions,
-): ProjectResolverPort {
+export function createProjectResolver(options: ProjectResolverOptions): ProjectResolverPort {
   return new ProjectResolverImpl(options);
 }

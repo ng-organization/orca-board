@@ -7,7 +7,6 @@ import {
   OTHER_PROJECT_SUMMARY,
   RESOLVING_PROJECT_SUMMARY,
   type MachineCode,
-  type ProjectSummary,
   type RemoteAliases,
 } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "./herdr-actions.ts";
@@ -16,17 +15,27 @@ import type { ServerLogger } from "./logger.ts";
 import {
   classifyLocalGitError,
   classifyRealpathError,
+  isDefiniteGitNo,
   logGitTransientFailure,
+  sanitizeLookupReason,
 } from "./project-resolver-diagnostics.ts";
 import {
   COMMON_DIR_ARGS,
   resolveGitRepositoryProject,
   type GitCommandOutcome,
+  type GitLookupFailure,
   type GitRunner,
   type UncachedProjectOutcome,
 } from "./project-resolver-git.ts";
 
 const execFileAsync = promisify(execFile);
+
+function classifyLocalGitExit(err: unknown, args: readonly string[], reason: string): GitCommandOutcome {
+  const stderr = err instanceof Error && "stderr" in err && typeof err.stderr === "string" ? err.stderr : "";
+  if (isDefiniteGitNo(args, stderr)) return { ok: false, kind: "git_exit", reason };
+  const cwdMissing = /^fatal: cannot change to '.*': No such file or directory$/msu.test(stderr);
+  return { ok: false, kind: "unresolved", reason: cwdMissing ? "local_git_cwd_missing" : reason };
+}
 
 export async function defaultRunLocalGit(
   cwd: string,
@@ -37,13 +46,15 @@ export async function defaultRunLocalGit(
     const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
       timeout: 3000,
       maxBuffer: 256 * 1024,
+      // Failures are told apart by git's error text, so its language must not depend on the machine.
+      env: { ...process.env, LC_ALL: "C" },
     });
     return { ok: true, stdout: stdout.trim() };
   } catch (err: unknown) {
     const durationMs = Math.max(0, Date.now() - startedMs);
     const classified = classifyLocalGitError(err);
     if (classified.kind === "git_exit") {
-      return { ok: false, kind: "git_exit", reason: classified.reason };
+      return classifyLocalGitExit(err, args, classified.reason);
     }
     return { ok: false, kind: "transient", reason: classified.reason, durationMs };
   }
@@ -109,7 +120,7 @@ function classifyRemoteExecFailure(result: {
   readonly timed_out: boolean;
   readonly signal?: number | null | undefined;
   readonly code?: number | null | undefined;
-}): { readonly kind: "transient" | "git_exit"; readonly reason: string } | null {
+}): { readonly kind: "transient" | "unresolved" | "git_exit"; readonly reason: string } | null {
   if (result.timed_out) return { kind: "transient", reason: "remote_git_timeout" };
   if (result.signal !== null && result.signal !== undefined) {
     return { kind: "transient", reason: `remote_git_signal_${String(result.signal)}` };
@@ -120,6 +131,8 @@ function classifyRemoteExecFailure(result: {
   if (result.code > 128) {
     return { kind: "transient", reason: `remote_git_exit_signal_${String(result.code - 128)}` };
   }
+  // `env` ran but found no `git`.
+  if (result.code === 127) return { kind: "unresolved", reason: "remote_git_spawn_failed" };
   if (result.code !== 0) {
     return { kind: "git_exit", reason: `remote_git_exit_${String(result.code)}` };
   }
@@ -139,7 +152,9 @@ async function runRemoteGit(
       machineName: hcMachineName,
       machineCode,
       cwd,
-      argv: ["git", ...args],
+      // `LC_ALL=C` keeps git's error text in English. Starting `env` also tells a missing git (`env` exits 127)
+      // from a missing folder (herdr-core cannot start `env` there: `spawn_failed`).
+      argv: ["env", "LC_ALL=C", "git", ...args],
       timeoutSeconds: ctx.remoteExecTimeoutSeconds,
     });
     const durationMs =
@@ -151,102 +166,101 @@ async function runRemoteGit(
       if (failure.kind === "transient") {
         return remoteTransientOutcome(ctx, machineCode, failure.reason, durationMs);
       }
-      return { ok: false, kind: "git_exit", reason: failure.reason };
+      const isDefiniteNo = failure.kind === "git_exit" && isDefiniteGitNo(args, result.stderr.toString("utf8"));
+      return { ok: false, kind: isDefiniteNo ? "git_exit" : "unresolved", reason: failure.reason };
     }
     return { ok: true, stdout: result.stdout.toString("utf8").trim() };
   } catch (err: unknown) {
     const rpcKind = extractHerdrRpcErrorKind(err);
     if (rpcKind === "spawn_failed") {
-      return { ok: false, kind: "git_exit", reason: "remote_git_spawn_failed" };
+      return { ok: false, kind: "unresolved", reason: "remote_git_cwd_missing" };
     }
     const reason = rpcKind !== null ? `remote_git_rpc_${rpcKind}` : "remote_git_rpc_error";
     return remoteTransientOutcome(ctx, machineCode, reason, Math.max(0, ctx.now() - startedMs));
   }
 }
 
-async function resolveWithGitRunner(params: {
+interface ProbeParams {
   readonly ctx: GitProbeContext;
   readonly machineCode: MachineCode;
-  readonly canonicalCwd: string;
-  readonly lastKnown: ProjectSummary | undefined;
-  readonly runGit: GitRunner;
-}): Promise<UncachedProjectOutcome> {
-  const commonDirRes = await params.runGit(params.canonicalCwd, COMMON_DIR_ARGS);
-  if (!commonDirRes.ok) {
-    if (commonDirRes.kind === "transient") {
-      return { project: params.lastKnown ?? RESOLVING_PROJECT_SUMMARY, cacheable: false };
-    }
-    return { project: OTHER_PROJECT_SUMMARY, cacheable: true };
-  }
-  if (commonDirRes.stdout.length === 0) {
+  readonly hcMachineName: string | null;
+  readonly cwd: string;
+  /** Why the previous attempt found nothing out; the same reason is not logged again. */
+  readonly previousReason: string | null;
+}
+
+function failedOutcome(failure: GitLookupFailure): UncachedProjectOutcome {
+  const project = failure.kind === "transient" ? RESOLVING_PROJECT_SUMMARY : OTHER_PROJECT_SUMMARY;
+  return { project, cacheable: false, failure };
+}
+
+async function lookUpWithGit(params: ProbeParams, canonicalCwd: string, runGit: GitRunner): Promise<UncachedProjectOutcome> {
+  const commonDirRes = await runGit(canonicalCwd, COMMON_DIR_ARGS);
+  if (!commonDirRes.ok && commonDirRes.kind !== "git_exit") return failedOutcome(commonDirRes);
+  if (!commonDirRes.ok || commonDirRes.stdout.length === 0) {
     return { project: OTHER_PROJECT_SUMMARY, cacheable: true };
   }
   const outcome = await resolveGitRepositoryProject({
     machineCode: params.machineCode,
     initialCommonDir: commonDirRes.stdout,
-    initialProbeCwd: params.canonicalCwd,
+    initialProbeCwd: canonicalCwd,
     ...(params.ctx.remoteAliases !== undefined
       ? { remoteAliases: params.ctx.remoteAliases }
       : {}),
-    runGit: params.runGit,
+    runGit,
   });
-  if (!outcome.cacheable) {
-    return { project: params.lastKnown ?? RESOLVING_PROJECT_SUMMARY, cacheable: false };
-  }
-  return outcome;
+  return !outcome.cacheable && outcome.failure.kind === "transient" ? failedOutcome(outcome.failure) : outcome;
 }
 
-export async function probeProjectOnce(params: {
-  readonly ctx: GitProbeContext;
-  readonly machineCode: MachineCode;
-  readonly hcMachineName: string | null;
-  readonly cwd: string;
-  readonly machineConnected: boolean;
-  readonly lastKnown: ProjectSummary | undefined;
-}): Promise<UncachedProjectOutcome> {
-  if (params.machineCode === LOCAL_MACHINE_CODE || params.hcMachineName === null) {
-    const startedMs = params.ctx.now();
-    let canonicalCwd: string;
-    try {
-      canonicalCwd = await params.ctx.resolveLocalRealpath(params.cwd);
-    } catch (err: unknown) {
-      const classified = classifyRealpathError(err);
-      const durationMs = Math.max(0, params.ctx.now() - startedMs);
-      if (classified.kind === "transient") {
-        logGitTransientFailure({
-          logger: params.ctx.logger,
-          machineCode: params.machineCode,
-          scope: "local",
-          reason: classified.reason,
-          durationMs,
-        });
-        return { project: params.lastKnown ?? RESOLVING_PROJECT_SUMMARY, cacheable: false };
-      }
-      params.ctx.logger.warn("local_realpath_failed", {
-        machineCode: params.machineCode,
-        reason: classified.reason,
-        durationMs,
-      });
-      return { project: OTHER_PROJECT_SUMMARY, cacheable: true };
-    }
-    return resolveWithGitRunner({
-      ctx: params.ctx,
+async function probeWithGit(
+  params: ProbeParams,
+  scope: "local" | "remote",
+  canonicalCwd: string,
+  runGit: GitRunner,
+): Promise<UncachedProjectOutcome> {
+  const startedMs = params.ctx.now();
+  const outcome = await lookUpWithGit(params, canonicalCwd, runGit);
+  if (outcome.cacheable) return outcome;
+  const reason = sanitizeLookupReason(outcome.failure.reason, scope);
+  // Transient failures were already logged by the run that failed.
+  if (outcome.failure.kind === "unresolved" && reason !== params.previousReason) {
+    params.ctx.logger.warn("project_git_unresolved", {
       machineCode: params.machineCode,
-      canonicalCwd,
-      lastKnown: params.lastKnown,
-      runGit: (cwd, args) => executeLocalGit(params.ctx, cwd, args),
+      scope,
+      reason,
+      durationMs: Math.max(0, params.ctx.now() - startedMs),
     });
   }
-  if (!params.machineConnected) {
-    return { project: params.lastKnown ?? OTHER_PROJECT_SUMMARY, cacheable: false };
+  return { ...outcome, failure: { ...outcome.failure, reason } };
+}
+
+function realpathFailure(params: ProbeParams, err: unknown, durationMs: number): UncachedProjectOutcome {
+  const { kind, reason } = classifyRealpathError(err);
+  const { logger } = params.ctx;
+  if (kind === "transient") {
+    logGitTransientFailure({ logger, machineCode: params.machineCode, scope: "local", reason, durationMs });
+    return failedOutcome({ ok: false, kind: "transient", reason });
   }
-  const hcMachineName = params.hcMachineName;
-  return resolveWithGitRunner({
-    ctx: params.ctx,
-    machineCode: params.machineCode,
-    canonicalCwd: params.cwd,
-    lastKnown: params.lastKnown,
-    runGit: (cwd, args) =>
-      runRemoteGit(params.ctx, params.machineCode, hcMachineName, cwd, args),
-  });
+  if (reason !== params.previousReason) {
+    logger.warn("local_realpath_failed", { machineCode: params.machineCode, reason, durationMs });
+  }
+  return failedOutcome({ ok: false, kind: "unresolved", reason });
+}
+
+/** Asks once. The caller keeps disconnected machines away and decides what an unanswered lookup shows. */
+export async function probeProjectOnce(params: ProbeParams): Promise<UncachedProjectOutcome> {
+  const { ctx, machineCode, hcMachineName } = params;
+  if (machineCode !== LOCAL_MACHINE_CODE && hcMachineName !== null) {
+    return probeWithGit(params, "remote", params.cwd, (cwd, args) =>
+      runRemoteGit(ctx, machineCode, hcMachineName, cwd, args),
+    );
+  }
+  const startedMs = ctx.now();
+  let canonicalCwd: string;
+  try {
+    canonicalCwd = await ctx.resolveLocalRealpath(params.cwd);
+  } catch (err: unknown) {
+    return realpathFailure(params, err, Math.max(0, ctx.now() - startedMs));
+  }
+  return probeWithGit(params, "local", canonicalCwd, (cwd, args) => executeLocalGit(ctx, cwd, args));
 }
