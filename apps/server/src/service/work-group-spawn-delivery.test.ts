@@ -36,3 +36,37 @@ it("一直查不到状态：到 60 秒算没送到，不发，报错带上查不
   expect(sent).toEqual([]);
   expect(outcome).toMatch(/not delivered.*link hiccup/su);
 });
+
+/** 一直在干、等不到空闲的终端，等到第 5 秒时出 `change` 这件事；返回第几秒判的失败。 */
+async function failAfter(address: string, change: (core: FakeWorkGroupCore) => Promise<void>) {
+  const core = new FakeWorkGroupCore("/srv");
+  await core.addTerminal(address);
+  const herdrClient = {
+    ...core.client,
+    listTerminals: async (all?: boolean) => {
+      const listed = await core.client.listTerminals(all);
+      return { ...listed, terminals: listed.terminals.map((terminal) => ({ ...terminal, reported: false, status: null })) };
+    },
+  };
+  const startedAt = Date.now();
+  const outcome = deliverSpawnPrompt({
+    herdrClient, herdrDispatch: core.dispatch, address, prompt: "go", program: { id: "agy", statusReporting: "osc7501" },
+  }).then(() => ({ text: "delivered", seconds: 0 }), (err: unknown) => ({ text: String(err), seconds: (Date.now() - startedAt) / 1_000 }));
+  await vi.advanceTimersByTimeAsync(5_000);
+  await change(core);
+  await vi.advanceTimersByTimeAsync(61_000);
+  expect(core.sends).toEqual([]);
+  return outcome;
+}
+
+it("等待途中终端从列表里没了（比如组被解散）：当成已退出，马上判失败", async () => {
+  const { text, seconds } = await failAfter("t9", (core) => core.remove("t9"));
+  expect(text).toMatch(/not delivered.*state: exited/su);
+  expect(seconds).toBeLessThan(7);
+});
+
+it("设备断线时它的终端不在列表里，不等于退出：接着查到 60 秒", async () => {
+  const { text, seconds } = await failAfter("box2/t9", (core) => core.setRemoteState("unreachable"));
+  expect(text).toMatch(/not delivered.*state: unknown/su);
+  expect(seconds).toBeGreaterThan(55);
+});

@@ -24,13 +24,15 @@ const BEFORE = WorkGroupRosterDocSchema.parse({
   members: [{ terminalId: "m1:t2", address: "t2", role: "reviewer", deliveredReportSeq: 0 }],
 });
 
-/** 起到一半（已建工作目录、已写名册）时撤掉；argv 里同时含 `failing` 每一项的命令回失败。 */
-async function rollback(worktree: typeof REMOTE_BRANCH & { readonly baseRef?: string }, failing: readonly string[] = []) {
+/** 起到一半（已建工作目录、已写名册）时撤掉；argv 里同时含 `failing` 每一项的命令回失败；`stuck` 时终端停不掉。 */
+async function rollback(worktree: typeof REMOTE_BRANCH & { readonly baseRef?: string }, failing: readonly string[] = [], stuck = false) {
   const core = new FakeWorkGroupCore("/srv");
   const argvs: string[] = [];
   const herdrClient = {
     ...core.client,
     execOnMachine: (params: RemoteExecParams) => {
+      // 跟真 herdr-core 一样：主控机不是一台「远端设备」，没标 onLocalCore 就找不到它。
+      if (params.machineName === "m1" && params.onLocalCore !== true) return Promise.reject(new Error("unknown machine m1"));
       argvs.push(params.argv.join(" "));
       const fails = failing.length > 0 && failing.every((part) => params.argv.includes(part));
       return Promise.resolve(fakeHcExecResult(fails ? { code: 1, stderr: "refused\n" } : {}));
@@ -44,8 +46,11 @@ async function rollback(worktree: typeof REMOTE_BRANCH & { readonly baseRef?: st
     worktrees: [{ machineCode: "m1", branch: worktree.branch, repoPath: worktree.repoPath, worktreePath: worktree.worktreePath, issueNumber: 1254 }],
   });
   const logger = createNoopLogger();
+  const herdrDispatch = stuck
+    ? { ...core.dispatch, killTerminal: () => Promise.reject(new Error("link down")) }
+    : core.dispatch;
   const leftovers = await rollbackFailedSpawn({
-    deps: { herdrClient, herdrDispatch: core.dispatch, logger, cleanupTracker: new WorkGroupCleanupTracker({ herdrClient, logger }) },
+    deps: { herdrClient, herdrDispatch, logger, cleanupTracker: new WorkGroupCleanupTracker({ herdrClient, logger }) },
     validated: { target: { isLocal: true, machineCode: "m1", hcMachineName: "m1", hcMachineId: null } },
     rosterBefore: BEFORE,
     worktree,
@@ -62,29 +67,38 @@ const DELETE_BRANCH = "git -C /srv/repo branch -D -- feat/wk";
 
 it("新建的工作目录和分支一起撤掉，名册回到起之前", async () => {
   const { leftovers, argvs, roster } = await rollback(NEW_BRANCH);
-  expect(leftovers).toEqual([]);
+  expect(leftovers).toBe("");
   expect(argvs.filter((argv) => argv === REMOVE_TREE || argv === DELETE_BRANCH)).toEqual([REMOVE_TREE, DELETE_BRANCH]);
   expect(roster).toEqual(BEFORE);
 });
 
 it("从远端检出的分支不删", async () => {
   const { leftovers, argvs } = await rollback(REMOTE_BRANCH);
-  expect(leftovers).toEqual([]);
+  expect(leftovers).toBe("");
   expect(argvs).toContain(REMOVE_TREE);
   expect(argvs).not.toContain(DELETE_BRANCH);
 });
 
 it("新分支上已经有自己的提交就留着，并报出来", async () => {
   const { leftovers, argvs, roster } = await rollback(NEW_BRANCH, ["merge-base"]);
-  expect(leftovers).toEqual(["branch feat/wk"]);
+  expect(leftovers).toContain("(branch feat/wk)");
   expect(argvs).not.toContain(DELETE_BRANCH);
   expect(roster).toEqual(BEFORE);
 });
 
 it("工作目录删不掉：报出来，名册里留着它的登记，人照样撤掉", async () => {
   const { leftovers, argvs, roster } = await rollback(NEW_BRANCH, ["worktree", "remove"]);
-  expect(leftovers).toEqual(["worktree /srv/trees/wk"]);
+  expect(leftovers).toContain("(worktree /srv/trees/wk, branch feat/wk)");
   expect(argvs).not.toContain(DELETE_BRANCH);
   expect(roster.members).toEqual(BEFORE.members);
   expect(roster.worktrees).toMatchObject([{ worktreePath: "/srv/trees/wk" }]);
+});
+
+it("终端没停掉：对方可能还在写，工作目录、分支和名册里的登记都留着，报错写明先去停掉它", async () => {
+  const { leftovers, argvs, roster } = await rollback(NEW_BRANCH, [], true);
+  expect(argvs).not.toContain(REMOVE_TREE);
+  expect(argvs).not.toContain(DELETE_BRANCH);
+  expect(roster.members.map((member) => member.address)).toEqual(["t2", "t9"]);
+  expect(roster.worktrees).toMatchObject([{ worktreePath: "/srv/trees/wk" }]);
+  expect(leftovers).toMatch(/terminal t9 could not be stopped.*worktree \/srv\/trees\/wk, branch feat\/wk.*Stop terminal t9 .*first/su);
 });

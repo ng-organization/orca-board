@@ -4,8 +4,6 @@ import {
   LOCAL_MACHINE_CODE,
   LiaisonRoleIdentitySchema,
   WorkGroupRoleIdentitySchema,
-  WorkGroupRosterDocSchema,
-  workGroupRosterDocName,
   type AgentId,
   type RoleIdentity,
   type SpawnWorkGroupInput,
@@ -13,14 +11,14 @@ import {
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
-import { casUpdateDoc } from "./work-group-doc-cas.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import { releaseGroupHoldersInDoc } from "./work-group-slots.ts";
 import type { ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
 import type { SlotReservationSpec, SpawnWorkGroupDeps } from "./work-group-spawn-helpers.ts";
+import { removeSpawnedMemberFromRoster } from "./work-group-spawn-unregister.ts";
 import { removeStagedRoleDir, type StagedRoleAssets } from "./work-group-staging.ts";
-import { sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
-import { SHORT_GIT_TIMEOUT_SECONDS } from "./work-group-worktree-helpers.ts";
+import type { MachineLookupContext } from "./work-group-terminal-address.ts";
+import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams } from "./work-group-worktree-helpers.ts";
 import { cleanupWorkGroupWorktree } from "./work-group-worktree.ts";
 
 export interface SpawnRollbackState {
@@ -178,21 +176,29 @@ interface RollbackParams {
  * A branch that already carries commits of its own is kept.
  */
 async function deleteUnusedNewBranch(params: RollbackParams, wt: SpawnWorkGroupWorktreeInput, baseRef: string): Promise<void> {
-  const git = (...args: readonly string[]) => params.deps.herdrClient.execOnMachine({
-    machineName: params.validated.target.hcMachineName,
-    argv: ["git", "-C", wt.repoPath, ...args],
-    timeoutSeconds: SHORT_GIT_TIMEOUT_SECONDS,
-  });
+  const git = (...args: readonly string[]) => params.deps.herdrClient.execOnMachine(
+    buildExecParams(params.validated.target.hcMachineName, ["git", "-C", wt.repoPath, ...args], SHORT_GIT_TIMEOUT_SECONDS),
+  );
   const unused = await git("merge-base", "--is-ancestor", `refs/heads/${wt.branch}`, baseRef);
   if (unused.timed_out || unused.code !== 0) throw new Error(`branch "${wt.branch}" has commits of its own or could not be checked; kept`);
   const removed = await git("branch", "-D", "--", wt.branch);
   if (removed.timed_out || removed.code !== 0) throw new Error(`git branch -D ${wt.branch} failed: ${removed.stderr.toString("utf8").trim()}`);
 }
 
-/** Removes the worktree and branch this spawn created; tells whether the worktree is gone. */
-async function removeCreatedWorktree(params: RollbackParams, leftovers: string[]): Promise<boolean> {
+/**
+ * Removes the worktree and branch this spawn created; tells whether the worktree is gone.
+ * With the terminal still running they stay: the program may be writing there.
+ */
+async function removeCreatedWorktree(params: RollbackParams, terminalStopped: boolean, leftovers: string[]): Promise<boolean> {
   const { deps, worktree: wt } = params;
   if (!params.state.worktreeCreated || wt === undefined) return true;
+  const { baseRef } = wt;
+  // Without a base ref the branch came from the remote and can simply be checked out again.
+  const newBranch = baseRef !== undefined ? [`branch ${wt.branch}`] : [];
+  if (!terminalStopped) {
+    leftovers.push(`worktree ${wt.worktreePath}`, ...newBranch);
+    return false;
+  }
   // Created moments ago by this very spawn, so whatever the stopped program left in it goes too.
   const removed = await runRollbackStep(deps, leftovers, {
     event: "work_group_spawn_rollback_worktree_failed",
@@ -204,9 +210,9 @@ async function removeCreatedWorktree(params: RollbackParams, leftovers: string[]
       );
     },
   });
-  const { baseRef } = wt;
-  // Without a base ref the branch came from the remote and can simply be checked out again.
-  if (removed.ok && baseRef !== undefined) {
+  if (!removed.ok) {
+    leftovers.push(...newBranch);
+  } else if (baseRef !== undefined) {
     await runRollbackStep(deps, leftovers, {
       event: "work_group_spawn_rollback_branch_failed",
       what: `branch ${wt.branch}`,
@@ -216,54 +222,21 @@ async function removeCreatedWorktree(params: RollbackParams, leftovers: string[]
   return removed.ok;
 }
 
-/**
- * Takes this spawn's member out of the roster. Records that existed before the spawn stay, and so does the
- * record of a directory that could not be removed: later sweeps and disband still need it to finish the job.
- */
-async function removeSpawnedMemberFromRoster(
-  params: RollbackParams,
-  terminalId: string,
-  gone: { readonly stagedDir: boolean; readonly worktree: boolean },
-): Promise<void> {
-  const { deps, rosterBefore, machineCtx, state, worktree } = params;
-  const { machineCode } = params.validated.target;
-  const isTree = (item: WorkGroupRosterDoc["worktrees"][number]): boolean =>
-    worktree !== undefined && item.machineCode === machineCode && item.worktreePath === worktree.worktreePath;
-  const dropTree = gone.worktree && !rosterBefore.worktrees.some(isTree);
-  const isMember = (item: WorkGroupRosterDoc["members"][number]): boolean => sameTerminalRef(item.terminalId, terminalId, machineCtx);
-  const previous = rosterBefore.members.filter(isMember);
-  await casUpdateDoc({
-    herdrClient: deps.herdrClient,
-    herdrDispatch: deps.herdrDispatch,
-    docName: workGroupRosterDocName(rosterBefore.groupId),
-    parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
-    mutate: (current) => {
-      if (current === null) return { nextDoc: null, shouldWrite: false, result: undefined };
-      const nextDoc: WorkGroupRosterDoc = {
-        ...current,
-        members: [...current.members.filter((item) => !isMember(item)), ...previous],
-        worktrees: dropTree ? current.worktrees.filter((item) => !isTree(item)) : current.worktrees,
-        pendingCleanupDirs: gone.stagedDir
-          ? current.pendingCleanupDirs.filter((item) => item.machineCode !== machineCode || item.dirPath !== state.staged?.dirPath)
-          : current.pendingCleanupDirs,
-      };
-      return { nextDoc, shouldWrite: true, result: undefined };
-    },
-  });
-}
-
-async function stopSpawnedTerminal(params: RollbackParams, leftovers: string[]): Promise<void> {
+/** Stops the terminal and takes back its credential; tells whether the terminal is stopped. */
+async function stopSpawnedTerminal(params: RollbackParams, leftovers: string[]): Promise<boolean> {
   const { deps, state } = params;
+  let stopped = true;
   if (state.terminalAddress !== null) {
     const address = state.terminalAddress;
     deps.accountRuntime?.registry.releaseAddress(address);
-    await runRollbackStep(deps, leftovers, {
+    const step = await runRollbackStep(deps, [], {
       event: "work_group_spawn_rollback_terminal_failed",
       what: `terminal ${address}`,
       run: () => stopMemberTerminal(deps.herdrDispatch, address),
     });
+    stopped = step.ok;
   }
-  if (state.agentId === null) return;
+  if (state.agentId === null) return stopped;
   const agentId = state.agentId;
   if (state.credentialRegistered) {
     await runRollbackStep(deps, leftovers, {
@@ -273,6 +246,7 @@ async function stopSpawnedTerminal(params: RollbackParams, leftovers: string[]):
     });
   }
   if (state.trackedInCleanup) deps.cleanupTracker.untrack(agentId);
+  return stopped;
 }
 
 /** Tells whether the role directory is gone. */
@@ -301,21 +275,39 @@ async function releaseSpawnedSlots(params: RollbackParams, leftovers: string[]):
   });
 }
 
-/** Undoes everything a failed spawn set up. Returns what could not be undone (empty when all is back to before). */
-export async function rollbackFailedSpawn(params: RollbackParams): Promise<readonly string[]> {
+function describeLeftovers(address: string | null, terminalStopped: boolean, leftovers: readonly string[]): string {
+  const left = leftovers.length > 0 ? ` (${leftovers.join(", ")})` : "";
+  if (!terminalStopped && address !== null) {
+    return `Cleanup after the failed spawn was incomplete: terminal ${address} could not be stopped and may still be running; left in place${left}. Stop terminal ${address} on that machine first, then clean up and retry.`;
+  }
+  return leftovers.length > 0 ? `Cleanup after the failed spawn was incomplete${left}; check that machine before retrying.` : "";
+}
+
+/** Undoes everything a failed spawn set up. Returns a message about what is left (empty when all is back to before). */
+export async function rollbackFailedSpawn(params: RollbackParams): Promise<string> {
   const { deps, state } = params;
   const leftovers: string[] = [];
-  await stopSpawnedTerminal(params, leftovers);
+  const terminal = await stopSpawnedTerminal(params, leftovers);
   const stagedDir = await removeSpawnedRoleDir(params, leftovers);
   await releaseSpawnedSlots(params, leftovers);
-  const worktree = await removeCreatedWorktree(params, leftovers);
+  const worktree = await removeCreatedWorktree(params, terminal, leftovers);
   const { terminalId } = state;
   if (state.rosterTouched && terminalId !== null) {
     await runRollbackStep(deps, leftovers, {
       event: "work_group_spawn_rollback_roster_failed",
       what: "roster entry",
-      run: () => removeSpawnedMemberFromRoster(params, terminalId, { stagedDir, worktree }),
+      run: () => removeSpawnedMemberFromRoster({
+        herdrClient: deps.herdrClient,
+        herdrDispatch: deps.herdrDispatch,
+        rosterBefore: params.rosterBefore,
+        machineCtx: params.machineCtx,
+        machineCode: params.validated.target.machineCode,
+        terminalId,
+        stagedDirPath: state.staged?.dirPath,
+        worktreePath: params.worktree?.worktreePath,
+        gone: { terminal, stagedDir, worktree },
+      }),
     });
   }
-  return leftovers;
+  return describeLeftovers(state.terminalAddress, terminal, leftovers);
 }
