@@ -1,0 +1,33 @@
+# 主干最低测试重复率（#1320）：每次合进主干量一遍测试文件的重复率，比记录低就更新远端引用
+# refs/orca-board/lowest-test-dup；check:dup 拿它收紧上限，PR 只读不写。
+# 不配 concurrency：GitHub 会把排队中的旧运行顶掉，那一次的低数就丢了；同时写由写的时候比对来挡。
+name: lowest-test-dup
+
+on:
+  push:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Record lowest test duplication
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node tools/quality/dup-ceiling/record-lowest-dup.ts
