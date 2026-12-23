@@ -4,7 +4,7 @@ import { countRedDots, readSheetLayout } from "./board-header-model-context-943-
 import { DESKTOP, type HeaderLocale, type HeaderViewport } from "./board-header-model-context-943-test-fixture.ts";
 import { readTextCollisions, readTextColor } from "./board-header-quota-979-measure-test-fixture.ts";
 import { IPHONE_375, startQuotaBoard, type QuotaBoard979, type QuotaWindow979 } from "./board-header-quota-979-test-fixture.ts";
-import type { ReportSpec } from "./session-quota-979-test-fixture.ts";
+import type { ReportSpec } from "./session-self-reported-quota-test-fixture.ts";
 
 // #979 验收测试（#972 对话额度 3/4）第 3 条第 1 点 + 第 2 条的页面部分：手工起的 Claude Code 对话（没打 orca.account、没配 quota_command），
 // 转存文件按契约格式放进后台的 <stateDir>/claude-session-quota/，看板真打 GET /quota/agents/{agentId} 拿对话自报额度。

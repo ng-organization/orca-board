@@ -1,10 +1,11 @@
-// #940 验收测试夹具（#737 对话页头 1/2）：真起后台（startServer，临时 ORCA_HOME、端口 0），herdr-core 换成进程内假客户端。
+// 对话页头（模型、上下文用量、账号额度）接口测试与页面测试共用的夹具：真起后台（startServer，临时 ORCA_HOME、端口 0），herdr-core 换成进程内假客户端。
 // - 终端的 app / argv / labels / pid 由测试给；看板编号是 m1:<地址>。
 // - 读终端屏幕一律回一块带「ctx 87%」字样的假屏幕：后台绝不许拿屏幕去猜上下文用量。
 // - machine.exec 里只有 ps 真在本机跑（看额度归属要按真实进程树），其余命令一律报失败。
 // - 对话记录（Claude Code JSONL 行或 agy transcript 步骤）写在临时目录，会话定位按终端 cwd 指到对应文件；没给记录的终端当还没有会话。
+// - 要按真实进程树认账号的测试用 spawnProcessTree 起一棵三层真进程树；测试只读它，一份测试文件起一次、整份共用。
 // 只经 HTTP 调用；不碰本机真工具、真配置与真实数据，所有文件与进程在测试结束时由 cleanupTelemetry 收掉。
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,6 +86,9 @@ function createFakeCore(terminals: readonly HerdrTerminal[]): HerdrClientPort {
   };
 }
 
+/** 假会话定位给这个地址的终端报的会话号（对话自报额度按它找转存文件）。 */
+export const locatedSessionId = (address: string): string => `sess-${address}`;
+
 function locatorFor(placed: readonly PlacedTerminal[]): SessionLocatorPort {
   return {
     locate: (target) => {
@@ -93,7 +97,7 @@ function locatorFor(placed: readonly PlacedTerminal[]): SessionLocatorPort {
       return Promise.resolve({
         kind: "located",
         session: {
-          provider: target.provider, sessionId: ConversationSessionIdSchema.parse(`sess-940-${hit.spec.address}`),
+          provider: target.provider, sessionId: ConversationSessionIdSchema.parse(locatedSessionId(hit.spec.address)),
           filePath: hit.file, fullFilePath: null, fileExists: true,
         },
       });
@@ -115,7 +119,7 @@ export interface TelemetryServer {
 }
 
 export async function startTelemetryServer(setup: TelemetryServerSetup): Promise<TelemetryServer> {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-940-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-conversation-header-")));
   cleanups.push(() => {
     rmSync(root, { recursive: true, force: true });
   });
@@ -216,13 +220,18 @@ export async function openConversationFeed(server: RunningServer, agentId: strin
 export interface LiveProcessTree {
   /** 根进程：当作终端进程。 */
   readonly rootPid: number;
-  /** 根进程起的子进程：当作终端里真正在跑的 AI 进程。 */
+  /** 隔着一层包装进程的最里层进程：当作终端里真正在跑的 AI 进程。 */
   readonly leafPid: number;
 }
 
-const TREE_ROOT_SCRIPT =
-  "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });" +
-  "process.stdout.write(String(c.pid) + '\\n'); setInterval(() => {}, 1000);";
+const TREE_LEVELS = 3;
+// 每层先往继承下来的 stdout 打自己的 pid，再起下一层，所以 pid 一定按「根 → 包装 → AI」的先后到。
+const TREE_SCRIPT = [
+  "const levels = Number(process.argv[1]);",
+  "process.stdout.write(process.pid + '\\n');",
+  "if (levels > 1) require('node:child_process').spawn(process.execPath, ['-e', process.env.TREE_SCRIPT, String(levels - 1)], { stdio: ['ignore', 'inherit', 'ignore'] });",
+  "setInterval(() => {}, 1000);",
+].join("\n");
 
 function killIfAlive(pid: number): void {
   try {
@@ -232,34 +241,31 @@ function killIfAlive(pid: number): void {
   }
 }
 
-function readLeafPid(root: ChildProcess): Promise<number> {
-  return new Promise((resolveLeaf, reject) => {
-    let text = "";
-    root.stdout?.on("data", (chunk: Buffer) => {
-      text += chunk.toString("utf8");
-      const newline = text.indexOf("\n");
-      if (newline >= 0) resolveLeaf(Number(text.slice(0, newline)));
+/** 起一棵三层的真进程树（根 → 包装 → AI），测试结束一起杀掉。 */
+export function spawnProcessTree(): Promise<LiveProcessTree> {
+  const root = spawn(process.execPath, ["-e", TREE_SCRIPT, String(TREE_LEVELS)], {
+    stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TREE_SCRIPT },
+  });
+  const pids: number[] = [];
+  let pending = "";
+  return new Promise((resolveTree, reject) => {
+    root.stdout.on("data", (chunk: Buffer) => {
+      const lines = (pending + chunk.toString("utf8")).split("\n");
+      pending = lines.pop() ?? "";
+      for (const pid of lines.map(Number)) {
+        pids.push(pid);
+        cleanups.push(() => {
+          killIfAlive(pid);
+        });
+      }
+      const [rootPid, , leafPid] = pids;
+      if (rootPid !== undefined && leafPid !== undefined) resolveTree({ rootPid, leafPid });
     });
     root.once("error", reject);
     root.once("exit", (code) => {
       reject(new Error(`process tree root exited early with code ${String(code)}`));
     });
   });
-}
-
-/** 起一棵两层的真进程树（根 → 叶），测试结束一起杀掉。 */
-export async function spawnProcessTree(): Promise<LiveProcessTree> {
-  const root = spawn(process.execPath, ["-e", TREE_ROOT_SCRIPT], { stdio: ["ignore", "pipe", "ignore"] });
-  const rootPid = root.pid;
-  if (rootPid === undefined) throw new Error("failed to start process tree root");
-  cleanups.push(() => {
-    killIfAlive(rootPid);
-  });
-  const leafPid = await readLeafPid(root);
-  cleanups.push(() => {
-    killIfAlive(leafPid);
-  });
-  return { rootPid, leafPid };
 }
 
 // ───────── Claude Code 对话记录（照 #737 评论里实测 2.1.326 的字段） ─────────

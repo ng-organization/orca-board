@@ -1,6 +1,6 @@
-// #979 验收测试用的额度转存造数（#972 对话额度 3/4）：照 ADR 0029 第 2.1 节与 @orca-board/contract 的
+// Claude Code 对话自报额度的转存造数：照 ADR 0029 第 2.1 节与 @orca-board/contract 的
 // SessionSelfReportedQuotaRecord / SessionQuotaPidIndexRecord，手工把「按 sessionId 存的额度」与「by-pid 进程号索引」
-// 放进 <stateDir>/claude-session-quota/（目录 0700、文件 0600），不依赖小单 2a（#978）的包装脚本。
+// 放进 <stateDir>/claude-session-quota/（目录 0700、文件 0600），不依赖真正写转存的包装脚本。
 // - 合法文件先过契约校验（validateSessionQuotaRecord / validateSessionQuotaPidIndex），造数写错直接抛错，免得测试因造数错而误判；
 // - 篡改过的文件（塞进白名单外的字段）原样写，不校验；
 // - 一律「同目录临时文件 + rename」原子写，测试中途改写时后台不会读到半截文件。

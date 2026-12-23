@@ -7,7 +7,7 @@ import { countRedDots, readHeaderLayout, readTriggerPaint, type HeaderLayout } f
 import {
   DESKTOP, PHONE, startHeaderBoard, type HeaderBoard, type HeaderViewport, type HeaderWindow, type QuotaBook,
 } from "./board-header-model-context-943-test-fixture.ts";
-import { compactLine, ownerLine } from "./header-telemetry-940-test-fixture.ts";
+import { compactLine, ownerLine } from "./conversation-header-test-fixture.ts";
 
 // #943 验收测试（#737 对话页头 2/2）第 1、2 条：页头副标题的模型简称与思考强度、390 宽不挤爆；常驻上下文圆圈的位置、
 // 三档颜色与灰环、自动压缩后实时回退、账号额度 ≥ 80% 小红点。第 3–5 条在 board-header-model-context-943.details.e2e.test.ts。
