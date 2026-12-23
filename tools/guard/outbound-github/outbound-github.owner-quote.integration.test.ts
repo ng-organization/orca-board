@@ -174,18 +174,25 @@ onEachMachine("外发写法", () => {
 });
 
 onEachMachine("密钥、私人词和读不了的恢复文件", () => {
-  it("开着原话检查时，命令行正文里不带原话的假密钥、私人词照拦", async () => {
+  it("开着原话检查时，命令行正文里不带原话的假密钥照拦", async () => {
     const secret = await guard.check(["pr", "comment", "2", "--body", `token=${buildFakeGitHubToken()}`], { realGitleaks: true });
     expect(secret.outcome, secret.stderr).toEqual(blocked("密钥"));
+  });
+
+  it("开着原话检查时，命令行正文里不带原话的私人词照拦", async () => {
     const privateWord = await guard.check(comment(`部署在 ${PRIVATE_WORD} 上`), { realGitleaks: true });
     expect(privateWord.outcome, privateWord.stderr).toEqual(blocked("私人词"));
   });
 
-  it("开着原话检查时，UTF-16 恢复文件、UTF-16 标准输入里不带原话的假密钥、私人词照拦", async () => {
-    const both = `token=${buildFakeGitHubToken()}\ndeploy target is ${PRIVATE_WORD}\n`;
+  const both = `token=${buildFakeGitHubToken()}\ndeploy target is ${PRIVATE_WORD}\n`;
+
+  it("开着原话检查时，UTF-16 恢复文件里不带原话的假密钥、私人词照拦", async () => {
     const recover = await guard.writeText("recover.json", utf16le(both));
     const file = await guard.check(["issue", "create", "--recover", recover], { realGitleaks: true });
     expect(file.outcome, file.stderr).toEqual(blocked("密钥", "私人词"));
+  });
+
+  it("开着原话检查时，UTF-16 标准输入里不带原话的假密钥、私人词照拦", async () => {
     const stdin = await guard.check(["pr", "comment", "5", "--body-file", "-"], { realGitleaks: true, stdin: utf16be(both) });
     expect(stdin.outcome, stdin.stderr).toEqual(blocked("密钥", "私人词"));
   });

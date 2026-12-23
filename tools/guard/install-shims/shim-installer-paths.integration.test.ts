@@ -124,21 +124,23 @@ it("自动发现时跳过排在前面的、人人可写目录和相对路径目�
   }
 });
 
-it("自动发现时跳过排在前面的两种：软链所在目录可信、指到的文件在人人可写目录里；目录可信但工具是假货", async () => {
+it("自动发现时跳过排在前面的：软链所在目录可信、指到的文件在人人可写目录里", async () => {
   const untrustedDir = await writeAllTools("untrusted-targets");
   await chmod(untrustedDir, 0o777);
   const linkDir = join(root, "trusted-links");
-  const brokenDir = join(root, "trusted-broken");
   await mkdir(linkDir);
+  for (const name of TOOL_NAMES) await symlink(join(untrustedDir, name), join(linkDir, name));
+  expect(await resolvePaths({}, { PATH: [linkDir, trustedDir].join(delimiter) })).toMatchObject(toolsIn(trustedDir));
+});
+
+it("自动发现时跳过排在前面的：目录可信但工具是假货", async () => {
+  const brokenDir = join(root, "trusted-broken");
   await mkdir(brokenDir);
   for (const name of TOOL_NAMES) {
-    await symlink(join(untrustedDir, name), join(linkDir, name));
     // 报得出版本号的只有 gitleaks，但它查什么都说没有
     await writeExecutableScript(join(brokenDir, name), `#!${bashPath}\nif [ "$1" = version ]; then echo 8.30.0; else echo "[]"; fi\n`);
   }
-  for (const dir of [linkDir, brokenDir]) {
-    expect(await resolvePaths({}, { PATH: [dir, trustedDir].join(delimiter) }), dir).toMatchObject(toolsIn(trustedDir));
-  }
+  expect(await resolvePaths({}, { PATH: [brokenDir, trustedDir].join(delimiter) })).toMatchObject(toolsIn(trustedDir));
 });
 
 it("重装时自动发现跳过排在前面的旧替身：带标记的，和目标位置那份没标记的，都不当成真工具", async () => {
@@ -172,21 +174,26 @@ it.each([
   await expect(resolvePaths({ [key]: fake })).rejects.toThrow(reason);
 });
 
-it("显式指定的工具人人可写、不存在时都拒绝", async () => {
-  const writableDir = await writeAllTools("writable-tools");
-  for (const [key, name] of [["realGit", "git"], ["realGh", "gh"], ["gitleaksBin", "gitleaks"]] as const) {
-    const tool = join(writableDir, name);
-    await chmod(tool, 0o777);
-    await expect(resolvePaths({ [key]: tool })).rejects.toThrow(/other 写权限/u);
-    await expect(resolvePaths({ [key]: `${tool}-missing` })).rejects.toThrow(/不存在或不可执行/u);
-  }
-  for (const [key, output] of [["nodeBin", "v26.0.0"], ["bashBin", "GNU bash, version 5.2.0"]] as const) {
-    const tool = join(writableDir, key);
-    await writeExecutableScript(tool, `#!${bashPath}\necho '${output}'\n`);
-    expect(await resolvePaths({ [key]: tool })).toMatchObject({ [key]: tool });
-    await chmod(tool, 0o777);
-    await expect(resolvePaths({ [key]: tool })).rejects.toThrow(/other 写权限/u);
-  }
+it.each([
+  { key: "realGit", name: "git" },
+  { key: "realGh", name: "gh" },
+  { key: "gitleaksBin", name: "gitleaks" },
+] as const)("显式指定的 $name 人人可写、不存在时都拒绝", async ({ key, name }) => {
+  const tool = await writeWorkingTool(join(root, "writable-tools"), name);
+  await chmod(tool, 0o777);
+  await expect(resolvePaths({ [key]: tool })).rejects.toThrow(/other 写权限/u);
+  await expect(resolvePaths({ [key]: `${tool}-missing` })).rejects.toThrow(/不存在或不可执行/u);
+});
+
+it.each([
+  { key: "nodeBin", output: "v26.0.0" },
+  { key: "bashBin", output: "GNU bash, version 5.2.0" },
+])("显式指定的 $key 平常能用，人人可写时拒绝", async ({ key, output }) => {
+  const tool = join(root, `explicit-${key}`);
+  await writeExecutableScript(tool, `#!${bashPath}\necho '${output}'\n`);
+  expect(await resolvePaths({ [key]: tool })).toMatchObject({ [key]: tool });
+  await chmod(tool, 0o777);
+  await expect(resolvePaths({ [key]: tool })).rejects.toThrow(/other 写权限/u);
 });
 
 it("用当前的 node 时，它的属主不是 root 也不是自己就拒绝；没指定和指定成当前这份都一样", async () => {

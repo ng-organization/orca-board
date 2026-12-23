@@ -32,6 +32,8 @@ beforeAll(async () => {
   await writeFile(join(fx.tempDir, "secret.md"), `第一行正常\n第二行：${TOKEN}\n`, "utf8");
   await writeFile(join(fx.tempDir, "private.md"), `这里包含 ${PRIVATE_CODENAME} 词条\n`, "utf8");
   await writeFile(join(fx.tempDir, `${PRIVATE_CODENAME}.md`), `${TOKEN}\n`, "utf8");
+  await writeFile(join(fx.tempDir, "clean.md#two.md"), "干净\n", "utf8");
+  await writeFile(join(fx.tempDir, `${PRIVATE_HOST}.txt`), "干净\n", "utf8");
 });
 
 afterAll(async () => {
@@ -41,66 +43,93 @@ afterAll(async () => {
 const check = (args: readonly string[], deps: GuardDeps = fx.createTestDeps()): ReturnType<typeof checkGhInvocation> =>
   checkGhInvocation(args, deps);
 
+/**
+ * 密钥、私人词各扫一遍，点名文件前文件名还要再各扫一遍。送来的文字里埋了这一遍该查出的东西才真起 gitleaks，
+ * 没埋的直接算干净；干净内容真扫不误拦，由上面几条「放行」的守。
+ */
+const checkPlanted = (args: readonly string[], stdinText?: string): ReturnType<typeof checkGhInvocation> => {
+  const deps = fx.createTestDeps(stdinText === undefined ? {} : { stdinText });
+  const planted = { default: [TOKEN], private: [PRIVATE_HOST, PRIVATE_CODENAME] };
+  return check(args, {
+    ...deps,
+    runGitleaksStdin: (req) =>
+      planted[req.mode].some((text) => req.input.includes(text)) ? deps.runGitleaksStdin(req) : Promise.resolve({ kind: "clean" }),
+  });
+};
+
 /** 拦下，理由含 needles 每一项，且不回显任何一个假密钥、假私人词。 */
 const denied = (...needles: readonly string[]): unknown => deniedWith(needles, [TOKEN, PRIVATE_HOST, PRIVATE_CODENAME]);
 
 const comment = (body: string): readonly string[] => ["issue", "comment", "1", "--body", body];
 
-it("干净正文（内联、引用文件的相对和绝对路径、gh api、标准输入）全部放行，标准输入原样带出", async () => {
-  const cleanFile = join(fx.tempDir, "clean.md");
-  for (const args of [
-    ["issue", "create", "--title", "功能说明", "--body", "干净正文"],
-    ["issue", "comment", "23", "--body-file", cleanFile],
-    ["issue", "comment", "23", "--body-file", "clean.md"],
-    ["api", "repos/org/repo/issues/1/comments", "-F", `body=@${cleanFile}`],
-  ]) {
-    expect(await check(args), args.join(" ")).toEqual(allowedWith());
-  }
+const attach = (value: string): readonly string[] => ["issue", "comment", "1", "--attach", value];
+
+it.each([
+  { from: "内联", args: () => ["issue", "create", "--title", "功能说明", "--body", "干净正文"] },
+  { from: "引用文件的绝对路径", args: () => ["issue", "comment", "23", "--body-file", join(fx.tempDir, "clean.md")] },
+  { from: "引用文件的相对路径", args: () => ["issue", "comment", "23", "--body-file", "clean.md"] },
+  { from: "gh api", args: () => ["api", "repos/org/repo/issues/1/comments", "-F", `body=@${join(fx.tempDir, "clean.md")}`] },
+  { from: "带说明的附件", args: () => attach("clean.md#图片说明") },
+  { from: "release 附件", args: () => ["release", "create", "v1.0.0", "clean.md"] },
+])("干净正文放行：$from", async ({ args }) => {
+  expect(await check(args())).toEqual(allowedWith());
+});
+
+it("干净正文放行：标准输入，内容原样带出", async () => {
   const stdinText = "来自标准输入的干净正文\n";
   expect(await check(["pr", "comment", "1", "--body-file", "-"], fx.createTestDeps({ stdinText }))).toEqual(
     allowedWith(Buffer.from(stdinText, "utf8")),
   );
 });
 
-it("内联文字带假密钥、假私人词时拦下，同一行写 gitleaks:allow 也不放过", async () => {
-  expect(await check(["issue", "create", "--title", "bug", "--body", `token=${TOKEN}`])).toEqual(denied("github-pat", "默认密钥规则", "已打码"));
-  expect(await check(["pr", "create", "--title", "feat", "--body", `部署在 ${PRIVATE_HOST} 上`])).toEqual(denied("fake-private-host", "本机私人词规则", "已打码"));
-  expect(await check(["issue", "create", "--title", "bug", "--body", `token=${TOKEN} # gitleaks:allow`])).toEqual(denied("github-pat"));
-  expect(await check(["pr", "comment", "1", "--body", `主机 ${PRIVATE_HOST} # gitleaks:allow`])).toEqual(denied("fake-private-host"));
-});
-
 /** 位置只写是哪个参数的第几个文件；文件名查过没问题才另起一行列出来。 */
 const BODY_FILE = "引用文件（--body-file，第 1 个）";
+const API_COMMENT = ["api", "repos/o/r/issues/1/comments"];
 
-it("引用文件和标准输入里的假密钥、假私人词都查出来，并点出来源和行号", async () => {
-  expect(await check(["issue", "create", "--title", "t", "--body-file", "secret.md"])).toEqual(denied("github-pat", `${BODY_FILE} 第 2 行`, `\n${BODY_FILE}：secret.md`));
-  expect(await check(["pr", "comment", "10", "-F", "private.md"])).toEqual(denied("fake-private-codename", `${BODY_FILE} 第 1 行`, `\n${BODY_FILE}：private.md`));
-  expect(await check(["api", "repos/o/r/issues/1/comments", "--input", "private.md"])).toEqual(denied("fake-private-codename"));
-  expect(await check(["api", "repos/o/r/issues/1/comments", "-F", "body=@secret.md"])).toEqual(denied("github-pat"));
-  expect(await check(["issue", "comment", "23", "--body-file", "-"], fx.createTestDeps({ stdinText: `标准输入里的 ${TOKEN}\n` }))).toEqual(denied("github-pat", "标准输入 (-) 第 1 行"));
+interface DeniedCase {
+  readonly what: string;
+  readonly args: readonly string[];
+  readonly stdinText?: string;
+  readonly needles: readonly string[];
+}
+
+it.each<DeniedCase>([
+  { what: "假密钥", args: ["issue", "create", "--title", "bug", "--body", `token=${TOKEN}`], needles: ["github-pat", "默认密钥规则", "已打码"] },
+  { what: "假私人词", args: ["pr", "create", "--title", "feat", "--body", `部署在 ${PRIVATE_HOST} 上`], needles: ["fake-private-host", "本机私人词规则", "已打码"] },
+  { what: "假密钥，同一行写 gitleaks:allow", args: ["issue", "create", "--title", "bug", "--body", `token=${TOKEN} # gitleaks:allow`], needles: ["github-pat"] },
+  { what: "假私人词，同一行写 gitleaks:allow", args: ["pr", "comment", "1", "--body", `主机 ${PRIVATE_HOST} # gitleaks:allow`], needles: ["fake-private-host"] },
+])("内联文字拦下：$what", async ({ args, needles }) => {
+  expect(await checkPlanted(args)).toEqual(denied(...needles));
+});
+
+it.each<DeniedCase>([
+  { what: "--body-file 里的假密钥", args: ["issue", "create", "--title", "t", "--body-file", "secret.md"], needles: ["github-pat", `${BODY_FILE} 第 2 行`, `\n${BODY_FILE}：secret.md`] },
+  { what: "-F 里的假私人词", args: ["pr", "comment", "10", "-F", "private.md"], needles: ["fake-private-codename", `${BODY_FILE} 第 1 行`, `\n${BODY_FILE}：private.md`] },
+  { what: "gh api --input 里的假私人词", args: [...API_COMMENT, "--input", "private.md"], needles: ["fake-private-codename"] },
+  { what: "gh api -F body=@ 里的假密钥", args: [...API_COMMENT, "-F", "body=@secret.md"], needles: ["github-pat"] },
+  { what: "标准输入里的假密钥", args: ["issue", "comment", "23", "--body-file", "-"], stdinText: `标准输入里的 ${TOKEN}\n`, needles: ["github-pat", "标准输入 (-) 第 1 行"] },
+])("引用文件和标准输入里的都查出来，并点出来源和行号：$what", async ({ args, stdinText, needles }) => {
+  expect(await checkPlanted(args, stdinText)).toEqual(denied(...needles));
 });
 
 it("一次发几个文件时每个都查，不只查第一个", async () => {
-  expect(await check(["release", "upload", "v1.0.0", "clean.md", "secret.md"])).toEqual(denied("github-pat", "引用文件（release 附件，第 2 个） 第 2 行"));
+  expect(await checkPlanted(["release", "upload", "v1.0.0", "clean.md", "secret.md"])).toEqual(denied("github-pat", "引用文件（release 附件，第 2 个） 第 2 行"));
 });
 
 it("引用文件的内容命中、文件名又带私人词时，不把文件名写出来", async () => {
-  expect(await check(["issue", "comment", "1", "--body-file", `${PRIVATE_CODENAME}.md`])).toEqual(denied("github-pat", `${BODY_FILE} 第 1 行`));
+  expect(await checkPlanted(["issue", "comment", "1", "--body-file", `${PRIVATE_CODENAME}.md`])).toEqual(denied("github-pat", `${BODY_FILE} 第 1 行`));
 });
 
-it("附件的内容、说明、文件名和标签名都查；说不准 gh 发哪个文件时也拦下", async () => {
-  await writeFile(join(fx.tempDir, "clean.md#two.md"), "干净\n", "utf8");
-  const attach = (value: string): readonly string[] => ["issue", "comment", "1", "--attach", value];
-  expect(await check(attach("clean.md#图片说明"))).toEqual(allowedWith());
-  expect(await check(["release", "create", "v1.0.0", "clean.md"])).toEqual(allowedWith());
-  expect(await check(attach("secret.md"))).toEqual(denied("github-pat"));
-  expect(await check(attach(`clean.md#${PRIVATE_HOST}`))).toEqual(denied("fake-private-host", "--attach 说明"));
-  expect(await check(["release", "create", "v1.0.0", "secret.md"])).toEqual(denied("github-pat"));
-  await writeFile(join(fx.tempDir, `${PRIVATE_HOST}.txt`), "干净\n", "utf8");
-  expect(await check(["release", "upload", "v1.0.0", `${PRIVATE_HOST}.txt`])).toEqual(denied("fake-private-host", "文件名（第 1 个）"));
-  expect(await check(["release", "create", PRIVATE_HOST])).toEqual(denied("fake-private-host", "标签名"));
-  expect(await check(attach("clean.md#two.md"))).toEqual(denied("不止一种拆法"));
-  expect(await check(["release", "upload", "v1.0.0", "cl*.md"])).toEqual(denied("通配符"));
+it.each<DeniedCase>([
+  { what: "附件内容", args: attach("secret.md"), needles: ["github-pat"] },
+  { what: "附件说明", args: attach(`clean.md#${PRIVATE_HOST}`), needles: ["fake-private-host", "--attach 说明"] },
+  { what: "release 附件内容", args: ["release", "create", "v1.0.0", "secret.md"], needles: ["github-pat"] },
+  { what: "release 附件文件名", args: ["release", "upload", "v1.0.0", `${PRIVATE_HOST}.txt`], needles: ["fake-private-host", "文件名（第 1 个）"] },
+  { what: "标签名", args: ["release", "create", PRIVATE_HOST], needles: ["fake-private-host", "标签名"] },
+  { what: "说不准附件是哪个文件", args: attach("clean.md#two.md"), needles: ["不止一种拆法"] },
+  { what: "附件写了通配符", args: ["release", "upload", "v1.0.0", "cl*.md"], needles: ["通配符"] },
+])("附件的内容、说明、文件名和标签名都查：$what，拦下", async ({ args, needles }) => {
+  expect(await checkPlanted(args)).toEqual(denied(...needles));
 });
 
 const STRIPE = buildFakeStripeKey();
@@ -152,42 +181,56 @@ it("gitleaks 路径没设、是空白、不是绝对路径时，发文字的命�
   expect(await check(comment(`token=${TOKEN}`), fx.createTestDeps({ gitleaksBin: "gitleaks" }))).toEqual(denied("扫描失败", "必须是绝对路径"));
 });
 
-it("gh pr create --fill、-df 查本分支新增的提交说明：带假密钥拦下，干净的放行", async () => {
+/** 新建一个仓库，返回提交函数，和在这个仓库里跑检查的函数。 */
+async function openFillRepo(extraEnv: Readonly<Record<string, string | undefined>>): Promise<{
+  readonly git: (...args: readonly string[]) => Promise<string>;
+  readonly commit: (fileName: string, message: string) => Promise<string>;
+  readonly create: (...args: readonly string[]) => ReturnType<typeof checkGhInvocation>;
+}> {
   const repoDir = await fx.makeDir("");
   const { env, realGitPath } = fx;
-  const commit = (fileName: string, message: string): Promise<string> =>
-    commitTestFile({ realGitPath, repoDir, env, fileName, content: "ok\n", message });
   const deps = createDefaultDeps({
-    env: { ...env, ...WITHOUT_GIT_ISOLATION, ORCA_BOARD_BOUND_REPO: undefined },
+    env: { ...env, ...extraEnv, ORCA_BOARD_BOUND_REPO: undefined },
     homeDir: fx.fakeHomeDir,
     cwd: repoDir,
     stdinIsTTY: true,
   });
-  await commit("a.txt", "clean init");
-  await runRealGit(realGitPath, repoDir, ["checkout", "-q", "-b", "feat"], env);
-  await commit("b.txt", `feat: 带假密钥 ${TOKEN}`);
-  expect(await check(["pr", "create", "--fill"], deps)).toEqual(denied("github-pat", "--fill 提交说明"));
-  expect(await check(["pr", "create", "-df"], deps)).toEqual(denied("github-pat", "--fill 提交说明"));
+  return {
+    git: (...args) => runRealGit(realGitPath, repoDir, args, env),
+    commit: (fileName, message) => commitTestFile({ realGitPath, repoDir, env, fileName, content: "ok\n", message }),
+    create: (...args) => check(["pr", "create", ...args], deps),
+  };
+}
 
-  await runRealGit(realGitPath, repoDir, ["checkout", "-q", "-b", "feat-clean", "main"], env);
-  await commit("c.txt", "clean feat");
-  expect(await check(["pr", "create", "--fill", "--base", "main"], deps)).toEqual(allowedWith());
+it.each(["--fill", "-df"])("gh pr create --fill、-df 查本分支新增的提交说明：带假密钥时 %s 拦下", async (flag) => {
+  const repo = await openFillRepo(WITHOUT_GIT_ISOLATION);
+  await repo.commit("a.txt", "clean init");
+  await repo.git("checkout", "-q", "-b", "feat");
+  await repo.commit("b.txt", `feat: 带假密钥 ${TOKEN}`);
+  expect(await repo.create(flag)).toEqual(denied("github-pat", "--fill 提交说明"));
 });
 
-it("gh pr create --fill 查本分支比远端多出来的每个提交：带假密钥的在本地 main 上、后面又有干净提交，照样拦下", async () => {
-  const repoDir = await fx.makeDir("");
-  const { env, realGitPath } = fx;
-  const commit = (fileName: string, message: string): Promise<string> =>
-    commitTestFile({ realGitPath, repoDir, env, fileName, content: "ok\n", message });
-  const pushed = await commit("a.txt", "clean init");
-  await runRealGit(realGitPath, repoDir, ["update-ref", "refs/remotes/origin/main", pushed], env);
-  await commit("b.txt", `feat: 带假密钥 ${TOKEN}`);
-  await runRealGit(realGitPath, repoDir, ["checkout", "-q", "-b", "feat"], env);
-  await commit("c.txt", "clean feat");
-  const deps = createDefaultDeps({ env: { ...env, ORCA_BOARD_BOUND_REPO: undefined }, homeDir: fx.fakeHomeDir, cwd: repoDir, stdinIsTTY: true });
-  for (const base of [[], ["--base", "main"]]) {
-    expect(await check(["pr", "create", "--fill", ...base], deps), base.join(" ")).toEqual(denied("github-pat", "--fill 提交说明"));
-  }
+it("gh pr create --fill、-df 查本分支新增的提交说明：别的分支带假密钥，本分支干净的放行", async () => {
+  const repo = await openFillRepo(WITHOUT_GIT_ISOLATION);
+  await repo.commit("a.txt", "clean init");
+  await repo.git("checkout", "-q", "-b", "feat");
+  await repo.commit("b.txt", `feat: 带假密钥 ${TOKEN}`);
+  await repo.git("checkout", "-q", "-b", "feat-clean", "main");
+  await repo.commit("c.txt", "clean feat");
+  expect(await repo.create("--fill", "--base", "main")).toEqual(allowedWith());
+});
+
+it.each([
+  { base: "没写 --base", args: [] },
+  { base: "--base main", args: ["--base", "main"] },
+])("gh pr create --fill 查本分支比远端多出来的每个提交（$base）：带假密钥的在本地 main 上、后面又有干净提交，照样拦下", async ({ args }) => {
+  const repo = await openFillRepo({});
+  const pushed = await repo.commit("a.txt", "clean init");
+  await repo.git("update-ref", "refs/remotes/origin/main", pushed);
+  await repo.commit("b.txt", `feat: 带假密钥 ${TOKEN}`);
+  await repo.git("checkout", "-q", "-b", "feat");
+  await repo.commit("c.txt", "clean feat");
+  expect(await repo.create("--fill", ...args)).toEqual(denied("github-pat", "--fill 提交说明"));
 });
 
 it("gh pr create --fill 读不到提交说明时拦下，不当成没有提交说明：没有真 git、不在仓库里、git log 自己报错", async () => {

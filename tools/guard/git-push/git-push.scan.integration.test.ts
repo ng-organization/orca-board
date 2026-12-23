@@ -179,17 +179,28 @@ it("一次推两个新分支，前一个干净，后一个里的密钥照样要�
   ).toContain("github-pat");
 });
 
-it("新分支只查远端还没有的提交：远端已有的历史不重复拦，自带的问题照拦；删分支不扫", async () => {
+/** 远端 main 的历史里早有密钥，本地在它后面又有一个干净提交。 */
+async function publishLegacySecret(): Promise<{ readonly legacySha: string; readonly cleanSha: string }> {
   const legacySha = await fx.commitFile("legacy.txt", `legacy=${TOKEN}\n`, "legacy remote commit");
   await fx.gitLocal(["push", "-q", "origin", "main"]);
-  const cleanSha = await fx.commitFile("feature.txt", "新分支上的干净改动\n", "clean feature");
-  expect(await scanNewRef("refs/heads/feat/clean-new", cleanSha)).toBeNull();
+  return { legacySha, cleanSha: await fx.commitFile("feature.txt", "新分支上的干净改动\n", "clean feature") };
+}
 
+it("新分支只查远端还没有的提交：远端已有的历史不重复拦", async () => {
+  const { cleanSha } = await publishLegacySecret();
+  expect(await scanNewRef("refs/heads/feat/clean-new", cleanSha)).toBeNull();
+});
+
+it("新分支只查远端还没有的提交：自带的问题照拦", async () => {
+  await publishLegacySecret();
   const dirtySha = await fx.commitFile("dirty.txt", "包含 fake-private-codename-xyz99\n", "dirty feature");
   const dirty = await scanNewRef("refs/heads/feat/dirty-new", dirtySha);
   expect(dirty).toContain("fake-private-codename");
   expect(dirty).not.toContain("fake-private-codename-xyz99");
+});
 
+it("删分支不扫", async () => {
+  const { legacySha } = await publishLegacySecret();
   expect(
     await scanUpdates([
       { localRef: "(delete)", localSha: ZERO_SHA, remoteRef: "refs/heads/main", remoteSha: legacySha },
