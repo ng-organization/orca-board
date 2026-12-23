@@ -54,6 +54,11 @@
 | 二进制容量与省略号 | `8 MiB`、`…` | `8 MiB`、`…` | 不用 `MB`，不用三个英文句点 `...` |
 | 团队角色 | `对接` / `调度` / `负责人` / `工人` / `审查` / `验收` | `Liaison` / `Dispatcher` / `Lead` / `Worker` / `Reviewer` / `Verifier` | 对应 `board.team_role_*`，用于列表行、对话页与读屏 |
 | 旁活角色 | `调研` / `独立审查` / `原型` | `Researcher` / `Side reviewer` / `Prototyper` | 对应 `board.team_role_*`，仅用于显示与读屏，不参与工作组父子归属 |
+| 「等你定」页的三个页签 | `要回答` / `要操作` / `已处理` | `Answer` / `Action` / `Handled` | 页签名，不跟状态词 `等你`、`完成` 混写 |
+| 先不处理，到时候再提 | `延后` / `已延后` / `取消延后` | `Snooze` / `Snoozed` / `Unsnooze` | 状态与动作同词根 |
+| 在别处已经答了、做了 | `标为已回答` / `标为已完成` | `Mark as answered` / `Mark as done` | 与 `标为已查看` 同一构词（不用 `标为答过`） |
+| 选项带的风险 | `产生费用` / `对外发送` / `无法恢复` | `Costs money` / `Sent externally` / `Irreversible` | 只写后果本身，不用口语 |
+| 空状态 | `暂无 X` | `No X` | 末尾不加句号，不用 `没有 X` |
 
 ## 一手资料依据
 

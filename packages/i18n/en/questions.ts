@@ -23,7 +23,7 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.ask_multi_hint": "Select one or more",
   "questions.ask_recommended_badge": "Recommended",
   "questions.ask_other_label": "Other",
-  "questions.ask_other_placeholder": "Type your own…",
+  "questions.ask_other_placeholder": "Enter another answer…",
   "questions.ask_other_input_aria": "Other answer",
   "questions.ask_prev_button": "Previous",
   "questions.ask_next_button": "Next",
