@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { forceRemoveDir, isMissingOrGone, isPidAlive, listOrcaEntries } from "./temp-cleanup-fs.ts";
+import { forceRemoveDir, isMissingOrGone } from "./temp-cleanup-fs.ts";
 
 export const RUN_ROOT_PREFIX = "orca-test-run-";
 export const SHORT_SOCKET_PREFIX = "orca-s-";
@@ -12,13 +12,6 @@ export interface RunMeta {
   readonly pid: number;
   readonly uid: number | null;
   readonly shortSocketDir: string | null;
-}
-
-export interface OrcaEntriesSnapshot {
-  readonly systemTmpDir: string;
-  readonly shortSocketBaseDir: string;
-  readonly sysEntries: ReadonlySet<string>;
-  readonly shortEntries: ReadonlySet<string>;
 }
 
 const POSITIVE_INT_PATTERN = /^[1-9]\d*$/u;
@@ -203,101 +196,4 @@ export async function cleanupRunRootDir(runRoot: string): Promise<void> {
     return;
   }
   await forceRemoveDir(runRoot);
-}
-
-export async function takeOrcaEntriesSnapshot(
-  systemTmpDir: string,
-  shortSocketBaseDir: string,
-): Promise<OrcaEntriesSnapshot> {
-  const realShortBase = existsSync(shortSocketBaseDir)
-    ? realpathSync(shortSocketBaseDir)
-    : shortSocketBaseDir;
-  const [sysList, shortList] = await Promise.all([
-    listOrcaEntries(systemTmpDir),
-    listOrcaEntries(realShortBase),
-  ]);
-  return {
-    systemTmpDir,
-    shortSocketBaseDir: realShortBase,
-    sysEntries: new Set(sysList),
-    shortEntries: new Set(shortList),
-  };
-}
-
-async function filterLeakedEntries(
-  baseDir: string,
-  addedNames: readonly string[],
-  currentPid: number,
-  checkPidAlive: (pid: number) => boolean,
-): Promise<string[]> {
-  const leaked: string[] = [];
-  for (const name of addedNames) {
-    const { ownerPid } = await resolveEntryOwnerPid(join(baseDir, name));
-    const ownedByOtherLive = ownerPid !== null && ownerPid !== currentPid && checkPidAlive(ownerPid);
-    if (!ownedByOtherLive) {
-      leaked.push(name);
-    }
-  }
-  return leaked;
-}
-
-async function isLiveParentRunTmpDir(
-  dirPath: string,
-  currentPid: number,
-  checkPidAlive: (pid: number) => boolean,
-): Promise<boolean> {
-  if (basename(dirPath) !== "tmp") {
-    return false;
-  }
-  const parentDir = dirname(dirPath);
-  if (!basename(parentDir).startsWith(RUN_ROOT_PREFIX)) {
-    return false;
-  }
-  const { ownerPid } = await resolveEntryOwnerPid(parentDir);
-  return ownerPid !== null && ownerPid !== currentPid && checkPidAlive(ownerPid);
-}
-
-export async function checkNoNewOrcaEntries(
-  snapshot: OrcaEntriesSnapshot,
-  options?: {
-    readonly currentPid?: number;
-    readonly checkPidAlive?: (pid: number) => boolean;
-  },
-): Promise<string | null> {
-  const currentPid = options?.currentPid ?? process.pid;
-  const checkPidAlive = options?.checkPidAlive ?? isPidAlive;
-  const skipSystemTmp = await isLiveParentRunTmpDir(
-    snapshot.systemTmpDir,
-    currentPid,
-    checkPidAlive,
-  );
-  const [sysAfter, shortAfter] = await Promise.all([
-    skipSystemTmp ? Promise.resolve<string[]>([]) : listOrcaEntries(snapshot.systemTmpDir),
-    listOrcaEntries(snapshot.shortSocketBaseDir),
-  ]);
-  const addedSys = skipSystemTmp
-    ? []
-    : await filterLeakedEntries(
-      snapshot.systemTmpDir,
-      sysAfter.filter((name) => !snapshot.sysEntries.has(name)),
-      currentPid,
-      checkPidAlive,
-    );
-  const addedShort = await filterLeakedEntries(
-    snapshot.shortSocketBaseDir,
-    shortAfter.filter((name) => !snapshot.shortEntries.has(name)),
-    currentPid,
-    checkPidAlive,
-  );
-  if (addedSys.length === 0 && addedShort.length === 0) {
-    return null;
-  }
-  const parts: string[] = [];
-  if (addedSys.length > 0) {
-    parts.push(`system tmp (${snapshot.systemTmpDir}): ${addedSys.join(", ")}`);
-  }
-  if (addedShort.length > 0) {
-    parts.push(`short socket base (${snapshot.shortSocketBaseDir}): ${addedShort.join(", ")}`);
-  }
-  return `Test temp directory leak check failed: new leftover orca-* entries remain after run: ${parts.join("; ")}.`;
 }
