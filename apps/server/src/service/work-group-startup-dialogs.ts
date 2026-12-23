@@ -4,34 +4,13 @@ import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrListResult, HerdrStatus } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { startupStopError, type StartupStop } from "./work-group-launch-failure.ts";
+import { readStartupDialog, type TrustDialogChoice } from "./work-group-startup-screen.ts";
 import { judgeTrustDirectory, type LaunchPlace } from "./work-group-trust-directory.ts";
 
 const START_TIMEOUT_MS = 60_000;
 const REACTION_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 500;
 const MAX_CURSOR_MOVES = 3;
-
-/** Where the options of a trust dialog are and which directories it shows; unknown parts are null. */
-export interface TrustDialogChoice {
-  readonly consentOptionIndex: number | null;
-  readonly cursorOptionIndex: number | null;
-  readonly shownDirectory: string | null;
-  /** Only shown in a git worktree, where the dialog is about the main repository. */
-  readonly openedFromDirectory: string | null;
-}
-
-export type StartupDialog =
-  /** `choice` is null when the wording is not one that may be confirmed automatically. */
-  | { readonly kind: "trust"; readonly choice: TrustDialogChoice | null }
-  | { readonly kind: "add_directory" | "login" | "unrecognized" };
-
-/** Names the dialog on a screen, or null when it shows none. */
-type StartupDialogReader = (screen: {
-  readonly adapter: AiProgramEntry["adapter"];
-  readonly status: HerdrStatus | null;
-  /** Top to bottom, untrimmed. */
-  readonly screenLines: readonly string[];
-}) => StartupDialog | null;
 
 export interface StartupDialogParams {
   readonly herdrClient: HerdrClientPort;
@@ -40,8 +19,6 @@ export interface StartupDialogParams {
   readonly address: string;
   readonly program: Pick<AiProgramEntry, "adapter">;
   readonly place: LaunchPlace;
-  /** Without it every dialog counts as unrecognised, and one the program does not report is not noticed. */
-  readonly readStartupDialog?: StartupDialogReader | undefined;
 }
 
 type Look =
@@ -64,10 +41,11 @@ interface Progress {
 
 function classifyScreen(params: StartupDialogParams, status: HerdrStatus | null, screenLines: readonly string[]): Look {
   const state = status?.state ?? "unreported";
-  const dialog = params.readStartupDialog?.({ adapter: params.program.adapter, status, screenLines }) ?? null;
+  const dialog = readStartupDialog({ adapter: params.program.adapter, status, screenLines });
   if (dialog?.kind === "trust") return { kind: "trust", state, choice: dialog.choice };
   if (dialog !== null && dialog.kind !== "unrecognized") return { kind: "stopped", state, stop: dialog.kind };
   if (status?.kind === "login" || status?.kind === "permission") return { kind: "stopped", state, stop: status.kind };
+  if (dialog === null && status?.state === "error") return { kind: "past", state };
   return dialog !== null || status !== null ? { kind: "stopped", state, stop: "unrecognized" } : { kind: "waiting", state, stop: "no_response", screenRead: true };
 }
 
@@ -109,8 +87,10 @@ async function observe(params: StartupDialogParams, progress: Progress): Promise
   if (terminal === undefined) return missedTwice ? { kind: "past", state: "gone" } : { kind: "waiting", state: "unknown", stop: "no_response", screenRead: false };
   if (terminal.state === "finished") return { kind: "past", state: "exited" };
   const status = terminal.reported ? (terminal.status ?? null) : null;
-  if (status !== null && status.state !== "blocked") return { kind: "past", state: status.state };
+  if (status !== null && status.state !== "blocked" && status.state !== "error") return { kind: "past", state: status.state };
   const screenLines = await readScreenLines(params);
+  // An error only matters here when a dialog is on the screen; without one the delivery reports it.
+  if (screenLines === null && status?.state === "error") return { kind: "past", state: status.state };
   if (screenLines === null) return { kind: "waiting", state: status?.state ?? "unreported", stop: status !== null ? "screen_unreadable" : "no_response", screenRead: false };
   return classifyScreen(params, status, screenLines);
 }

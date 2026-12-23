@@ -1,12 +1,12 @@
-// 过启动框的单测：认框用假的，查核目录、只确认一次、失败怎么写。真画面和整条路的验收在 testing/work-groups-first-trust.test.ts。
+// 过启动框的单测：画面照真起抓的画，认框走真规矩，查核目录、只确认一次、失败怎么写。整条路的验收在 testing/work-groups-first-trust.test.ts。
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
-import type { RemoteExecParams } from "../adapters/herdr-types.ts";
+import type { HerdrStatus, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
+import { addDirectoryDialog, apiKeyDialog, renderDialog, trustDialog, type Dialog } from "../testing/claude-startup-dialogs-test-fixture.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
 import { deliverFirstMessage } from "./work-group-first-message.ts";
-import type { StartupDialog, TrustDialogChoice } from "./work-group-startup-dialogs.ts";
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
@@ -14,10 +14,16 @@ afterEach(() => { vi.useRealTimers(); });
 const CWD = "/work/wt";
 const MAIN = "/work/main";
 const HOME = "/home/someone";
+/** 框上面留着的旧输出，不许带进报错和日志。 */
+const ABOVE = [" SCREEN-MARK"];
+const trustAt = (directory: string, rest: Partial<Parameters<typeof trustDialog>[0]> = {}): Dialog => trustDialog({ directory, above: ABOVE, ...rest });
+const SPACED = "/work/with some words/that wraps at a space/repo";
 
 interface Setup {
-  readonly dialog?: StartupDialog | null;
-  readonly choice?: Partial<TrustDialogChoice>;
+  /** 不给就是这次目录的信任框。 */
+  readonly dialog?: Dialog;
+  /** 光标起先在第几项，-1 是哪儿都没有；不给就照框自己的。 */
+  readonly cursor?: number;
   readonly cwd?: string;
   readonly machine?: string;
   readonly keysFail?: boolean;
@@ -31,7 +37,7 @@ interface Setup {
 
 /** 屏上现在的样子，测试可以半路改。 */
 interface Screen {
-  dialog: StartupDialog | null;
+  dialog: Dialog;
   cursor: number;
   complete: boolean;
 }
@@ -41,9 +47,10 @@ async function run(setup: Setup) {
   const address = machine === LOCAL_MACHINE_CODE ? "t9" : `${machine}/t9`;
   const core = new FakeWorkGroupCore("/srv");
   await core.addTerminal(address);
-  const screen: Screen = { dialog: setup.dialog ?? null, cursor: 0, complete: true };
+  const dialog = setup.dialog ?? trustDialog({ directory: cwd, above: ABOVE });
+  const screen: Screen = { dialog, cursor: setup.cursor ?? dialog.initialCursor, complete: true };
   let reads = 0;
-  let open = setup.dialog !== null;
+  let open = true;
   const keys: string[] = [];
   const execs: RemoteExecParams[] = [];
   const logs: string[] = [];
@@ -53,13 +60,13 @@ async function run(setup: Setup) {
       ...core.client,
       listTerminals: async (all) => {
         const listed = await core.client.listTerminals(all);
-        const status = open ? { state: "blocked" as const } : { state: "idle" as const };
+        const status = open ? screen.dialog.status : { state: "idle" as const };
         return { ...listed, terminals: listed.terminals.map((terminal) => ({ ...terminal, reported: true, status })) };
       },
       readTerminalScreen: () => {
         reads += 1;
         setup.onRead?.(screen, reads);
-        return Promise.resolve({ text: "SCREEN-MARK", complete: screen.complete, how: "plain" });
+        return Promise.resolve({ text: open ? renderDialog(screen.dialog, screen.cursor) : "", complete: screen.complete, how: "plain" });
       },
       execOnMachine: (params) => {
         execs.push(params);
@@ -81,10 +88,6 @@ async function run(setup: Setup) {
       },
     },
     logger: { ...createNoopLogger(), info: log, warn: log },
-    readStartupDialog: () => screen.dialog ?? {
-      kind: "trust",
-      choice: { consentOptionIndex: 1, cursorOptionIndex: screen.cursor, shownDirectory: cwd, openedFromDirectory: null, ...setup.choice },
-    },
     address, prompt: "go", program: { id: "claude_code", adapter: "builtin:claude_code", statusReporting: "osc7501" },
     place: { cwd, machine },
   }).then((value) => JSON.stringify(value), (err: unknown) => String(err));
@@ -109,29 +112,29 @@ it("起在远端设备上：核目录的命令都发到那台", async () => {
 });
 
 const refused: readonly (readonly [string, Setup, RegExp])[] = [
-  ["屏上是另一个目录", { choice: { shownDirectory: `${CWD}-2` } }, /does not match/u],
-  ["屏上是上级", { choice: { shownDirectory: "/work" } }, /parent directory.*repository root/u],
-  ["屏上目录读不准", { choice: { shownDirectory: null } }, /could not be verified/u],
+  ["屏上是另一个目录", { dialog: trustAt(`${CWD}-2`) }, /does not match/u],
+  ["屏上是上级", { dialog: trustAt("/work", { scope: "repository" }) }, /parent directory.*repository root/u],
+  ["屏上目录读不准", { cwd: SPACED, dialog: trustAt(SPACED, { columns: 40 }) }, /could not be verified/u],
   ["就在主目录里起", { cwd: HOME }, /home directory/u],
   ["屏上是主目录的上级", { cwd: "/home" }, /home directory/u],
-  ["在 git worktree 里起", { choice: { shownDirectory: MAIN, openedFromDirectory: CWD } }, /git worktree.*whole repository.*by hand/u],
-  ["问法不认识", { dialog: { kind: "trust", choice: null } }, /something other/u],
-  ["光标在哪看不出来", { choice: { cursorOptionIndex: null } }, /something other/u],
-  ["加目录的框", { dialog: { kind: "add_directory" } }, /add a directory/u],
-  ["不认识的框", { dialog: { kind: "unrecognized" } }, /unrecognized/u],
+  ["在 git worktree 里起", { dialog: trustAt(MAIN, { openedFrom: CWD, scope: "repository" }) }, /git worktree.*whole repository.*by hand/u],
+  ["同意的范围还带上主目录", { dialog: trustAt(CWD, { scope: "repository and home" }) }, /something other/u],
+  ["光标在哪看不出来", { cursor: -1 }, /something other/u],
+  ["加目录的框", { dialog: addDirectoryDialog(CWD, ABOVE) }, /add a directory/u],
+  ["不认识的框", { dialog: apiKeyDialog("...789", ABOVE) }, /unrecognized/u],
 ];
 for (const [name, setup, wording] of refused) it(`${name}：一个键都不按、不发话，报错写明停在哪一类框`, async () => {
   const { outcome, keys, sent } = await run(setup);
   expect(outcome).toMatch(wording);
-  expect(outcome).toMatch(/not delivered.*Terminal t9 state: blocked/u);
+  expect(outcome).toMatch(/not delivered.*Terminal t9 state: (?:blocked|unreported)/u);
   expect(outcome).not.toMatch(/\/work|\/home\/|SCREEN-MARK/u);
   expect(keys).toEqual([]);
   expect(sent).toEqual([]);
 });
 
 const pressedOnce: readonly (readonly [string, Setup, RegExp])[] = [
-  ["按了框不走", { stuck: true, choice: { cursorOptionIndex: 1 } }, /did not react/u],
-  ["确认的键没送出去", { keysFail: true, choice: { cursorOptionIndex: 1 } }, /key could not be sent/u],
+  ["按了框不走", { stuck: true, cursor: 1 }, /did not react/u],
+  ["确认的键没送出去", { keysFail: true, cursor: 1 }, /key could not be sent/u],
 ];
 for (const [name, setup, wording] of pressedOnce) it(`${name}：确认只按一次，不发话`, async () => {
   const { outcome, keys, sent } = await run(setup);
@@ -141,10 +144,10 @@ for (const [name, setup, wording] of pressedOnce) it(`${name}：确认只按一�
   expect(sent).toEqual([]);
 });
 
-const other: StartupDialog = { kind: "unrecognized" };
+const other = apiKeyDialog("...789", ABOVE);
 it.each([0, 1])("核目录那会儿换成了别的框：一个键都不按（光标起先在第 %i 项）", async (start) => {
   const { outcome, keys } = await run({
-    onRead: (screen, reads) => { if (reads === 1) screen.cursor = start; },
+    cursor: start,
     whileChecking: (screen) => { screen.dialog = other; },
   });
   expect(keys).toEqual([]);
@@ -154,7 +157,7 @@ it.each([0, 1])("核目录那会儿换成了别的框：一个键都不按（光
 it("核目录那会儿光标挪了：这一眼不按，重看以后按新的位置来", async () => {
   let moved = false;
   const { outcome, keys } = await run({
-    onRead: (screen, reads) => { if (reads === 1) screen.cursor = 1; },
+    cursor: 1,
     whileChecking: (screen) => { if (!moved) { moved = true; screen.cursor = 0; } },
   });
   expect(keys).toEqual(["down", "enter"]);
@@ -184,7 +187,22 @@ for (const [name, setup] of neverSettles) it(`信任框一直在，${name}：到
 });
 
 it("框只画了一半认不出，下一眼就好了：不算停住，照样确认", async () => {
-  const { outcome, keys } = await run({ onRead: (screen, reads) => { screen.dialog = reads === 1 ? other : null; } });
+  const { outcome, keys } = await run({ onRead: (screen, reads) => { screen.dialog = reads === 1 ? other : trustAt(CWD); } });
   expect(keys).toEqual(["down", "enter"]);
   expect(outcome).toContain("trustConfirmed");
+});
+
+const saysOtherwise: readonly (readonly [string, HerdrStatus])[] = [
+  ["出错了", { state: "error", app: "claude-code", kind: "quota", msg: "usage limit" }],
+  ["在问别的事", { state: "blocked", app: "claude-code", kind: "question", msg: "pick one" }],
+  ["在等登录", { state: "blocked", app: "claude-code", kind: "login", msg: "log in" }],
+  ["要的是别的许可", { state: "blocked", app: "claude-code", kind: "permission", msg: "run a command" }],
+  ["停住了，说明写的是别的", { state: "blocked", app: "claude-code", msg: "waiting for a tool" }],
+];
+for (const [name, status] of saysOtherwise) it(`屏上是信任框、目录也对，程序自己却说${name}：不按键、不发话，写明停在像信任框的框上、跟它报的对不上`, async () => {
+  const { outcome, keys, sent } = await run({ dialog: { ...trustAt(CWD), status } });
+  expect(outcome).toMatch(/looks like a trust dialog, but the status it reports does not say so/u);
+  expect(outcome).toContain(`Terminal t9 state: ${status.state}.`);
+  expect(outcome).not.toContain(status.msg ?? "");
+  expect([keys, sent]).toEqual([[], []]);
 });
