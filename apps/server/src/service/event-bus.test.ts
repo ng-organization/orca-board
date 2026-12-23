@@ -38,6 +38,9 @@ function makeUpsertedDraft(agentIdStr: string, status: "working" | "idle") {
   };
 }
 
+const liveAgents = (activities: ReadonlyMap<AgentId, string | null>) =>
+  [...activities].map(([id, activity]) => ({ id, activity }));
+
 it("emits initial snapshot, replays in-window events + live activities, and resyncs out-of-window", async () => {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   let tickMs = Date.parse("2026-12-06T10:00:00.000Z");
@@ -55,7 +58,7 @@ it("emits initial snapshot, replays in-window events + live activities, and resy
   expect(seqs).toEqual([1, 2, 3]);
 
   const activities = new Map<AgentId, string | null>([[AgentIdSchema.parse("m1:t2"), "Live step 2"]]);
-  const source = { getSnapshotProjects: () => [], getLiveActivities: () => activities };
+  const source = { getSnapshotProjects: () => [], getLiveAgents: () => liveAgents(activities) };
 
   const ac1 = new AbortController();
   const first = await bus.subscribe(undefined, source, ac1.signal).next();
@@ -81,7 +84,7 @@ it("emits initial snapshot, replays in-window events + live activities, and resy
   const clearedActivities = new Map<AgentId, string | null>([
     [AgentIdSchema.parse("m1:t2"), null],
   ]);
-  const clearedSource = { getSnapshotProjects: () => [], getLiveActivities: () => clearedActivities };
+  const clearedSource = { getSnapshotProjects: () => [], getLiveAgents: () => liveAgents(clearedActivities) };
   const acCleared = new AbortController();
   const clearedIter = bus.subscribe(3, clearedSource, acCleared.signal);
   const clearedFrame = await clearedIter.next();
@@ -103,7 +106,7 @@ it("emits initial snapshot, replays in-window events + live activities, and resy
 it("delivers live events published immediately after subscription without gaps", async () => {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const bus = createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24 });
-  const source = { getSnapshotProjects: () => [], getLiveActivities: () => new Map<AgentId, string | null>() };
+  const source = { getSnapshotProjects: () => [], getLiveAgents: () => [] };
 
   const ac = new AbortController();
   const iter = bus.subscribe(undefined, source, ac.signal);
@@ -123,7 +126,7 @@ it("delivers live events published immediately after subscription without gaps",
 it("flushes already-buffered durable events before ending stream on closeAllSubscribers", async () => {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const bus = createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24 });
-  const source = { getSnapshotProjects: () => [], getLiveActivities: () => new Map<AgentId, string | null>() };
+  const source = { getSnapshotProjects: () => [], getLiveAgents: () => [] };
 
   const iter = bus.subscribe(undefined, source);
   expect((await iter.next()).value).toMatchObject({ kind: "snapshot", seq: 0 });
@@ -146,7 +149,7 @@ it("flushes already-buffered durable events before ending stream on closeAllSubs
 it("disconnects only subscribers registered to a revoked device without leaking buffered frames", async () => {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const bus = createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24 });
-  const source = { getSnapshotProjects: () => [], getLiveActivities: () => new Map<AgentId, string | null>() };
+  const source = { getSnapshotProjects: () => [], getLiveAgents: () => [] };
   const devA = DeviceIdSchema.parse("dev:0194b8c2a1f04e7a");
   const devB = DeviceIdSchema.parse("dev:0194b8c2a1f04e7b");
 
@@ -184,7 +187,7 @@ it("disconnects only subscribers registered to a revoked device without leaking 
 it("emits ephemeral alert_triggered, vapid_rotated, and push_delivery_alert events without advancing durable seq", async () => {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const bus = createBoardEventBus({ store, retentionMaxEvents: 100, retentionMaxHours: 24, now: () => new Date("2026-12-20T12:00:00.000Z") });
-  const source = { getSnapshotProjects: () => [], getLiveActivities: () => new Map<AgentId, string | null>() };
+  const source = { getSnapshotProjects: () => [], getLiveAgents: () => [] };
   const ac = new AbortController();
   const iter = bus.subscribe(undefined, source, ac.signal);
   expect((await iter.next()).value).toMatchObject({ kind: "snapshot", seq: 0 });

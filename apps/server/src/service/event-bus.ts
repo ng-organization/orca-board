@@ -1,6 +1,6 @@
 import {
   decideSseResumeAction,
-  type AgentActivityEvent, type AgentAnomaly, type AgentId, type AgentWaitingOn, type AlertTriggeredEvent,
+  type AgentActivityEvent, type AgentAnomaly, type AgentId, type AgentSummary, type AgentWaitingOn, type AlertTriggeredEvent,
   type ConversationUpdatedEvent, type DeviceId, type ProjectGroup,
   type PushDeliveryAlertEvent, type QuestionId, type QuestionsChangedEvent,
   type Segment5BoardEvent, type SnapshotEvent, type VapidRotatedEvent,
@@ -24,9 +24,13 @@ export interface EventBusOptions {
   readonly now?: () => Date;
 }
 
+/** What the page shows about an agent that never enters the store. */
+type LiveAgentFields = Pick<AgentSummary, "id" | "activity" | "lastActivityAt" | "waitingOn" | "anomaly">;
+
 interface SnapshotSource {
   readonly getSnapshotProjects: () => readonly ProjectGroup[];
-  readonly getLiveActivities: () => ReadonlyMap<AgentId, string | null>;
+  /** Must come from the same list as the snapshot, so a resumed page ends up like a fresh one. */
+  readonly getLiveAgents: () => readonly LiveAgentFields[];
   readonly getStallMinutes?: () => number;
 }
 
@@ -39,8 +43,8 @@ interface SubscriberQueue {
 
 interface AgentActivityExtras {
   readonly lastActivityAt?: string | undefined;
-  readonly waitingOn?: AgentWaitingOn | null;
-  readonly anomaly?: AgentAnomaly | null;
+  readonly waitingOn?: AgentWaitingOn | null | undefined;
+  readonly anomaly?: AgentAnomaly | null | undefined;
 }
 
 export interface BoardEventBus {
@@ -53,6 +57,17 @@ export interface BoardEventBus {
   subscribe(afterSeq: number | undefined, source: SnapshotSource, signal?: AbortSignal, deviceId?: DeviceId | null): AsyncGenerator<Segment5BoardEvent, void, void>;
   closeSubscribersForDevice(deviceId: DeviceId): number;
   closeAllSubscribers(): void;
+}
+
+function buildActivityEvent(
+  base: Pick<AgentActivityEvent, "seq" | "serverTime" | "agentId" | "activity">, extras: AgentActivityExtras | undefined,
+): AgentActivityEvent {
+  return {
+    kind: "agent_activity", ...base,
+    ...(extras?.lastActivityAt !== undefined ? { lastActivityAt: extras.lastActivityAt } : {}),
+    ...(extras?.waitingOn !== undefined ? { waitingOn: extras.waitingOn } : {}),
+    ...(extras?.anomaly !== undefined ? { anomaly: extras.anomaly } : {}),
+  };
 }
 
 function hydrateLiveActivity(persisted: DurableBoardEvent, liveActivity: string | null | undefined): Segment5BoardEvent {
@@ -131,16 +146,9 @@ class BoardEventBusImpl implements BoardEventBus {
   }
 
   publishActivity(agentId: AgentId, activity: string | null, extras?: AgentActivityExtras): AgentActivityEvent {
-    const event: AgentActivityEvent = {
-      kind: "agent_activity",
-      seq: this.options.store.getEventRetentionBounds().latestSeq,
-      serverTime: this.now().toISOString(),
-      agentId,
-      activity,
-      ...(extras?.lastActivityAt !== undefined ? { lastActivityAt: extras.lastActivityAt } : {}),
-      ...(extras?.waitingOn !== undefined ? { waitingOn: extras.waitingOn } : {}),
-      ...(extras?.anomaly !== undefined ? { anomaly: extras.anomaly } : {}),
-    };
+    const event = buildActivityEvent({
+      seq: this.options.store.getEventRetentionBounds().latestSeq, serverTime: this.now().toISOString(), agentId, activity,
+    }, extras);
     this.pushToAll(event);
     return event;
   }
@@ -207,8 +215,9 @@ class BoardEventBusImpl implements BoardEventBus {
     const replay = this.options.store.replayBoardEventsAfter(afterSeq ?? 0, bounds.latestSeq);
     if (!replay.ok) return this.buildSnapshotFrames("resync", bounds.latestSeq, serverTime, source);
     const frames: Segment5BoardEvent[] = [...replay.events];
-    for (const [agentId, activity] of source.getLiveActivities().entries()) {
-      frames.push({ kind: "agent_activity", seq: bounds.latestSeq, serverTime, agentId, activity });
+    // Activity times, waits and anomalies are never stored: replayed events may lack them.
+    for (const agent of source.getLiveAgents()) {
+      frames.push(buildActivityEvent({ seq: bounds.latestSeq, serverTime, agentId: agent.id, activity: agent.activity }, agent));
     }
     return { frames, watermarkSeq: bounds.latestSeq };
   }
