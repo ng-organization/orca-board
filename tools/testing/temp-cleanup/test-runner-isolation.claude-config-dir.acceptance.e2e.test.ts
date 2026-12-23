@@ -20,7 +20,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   REPO, Scope, isInside, killGroup, lit, probe, tail, writeChildRoot, type ChildResult, type RunningChild, type Sandbox,
-} from "../temp-cleanup/test-temp-cleanup.acceptance.e2e-helper.ts";
+} from "./test-temp-cleanup.acceptance.e2e-helper.ts";
 
 const PROJECTS = ["unit", "integration", "e2e"] as const;
 type Project = (typeof PROJECTS)[number];
