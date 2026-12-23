@@ -65,7 +65,7 @@ export const listAgentSlashCommandsProcedure = defineProcedure({
   path: "/agents/{agentId}/slash-commands",
   summary: "List slash commands available to an agent",
   description:
-    "Owner-only endpoint that queries the agent's Claude Code runtime (via herdr-core exec in its working directory, cached for 10 minutes per machine and working directory unless refresh=true) and returns available skills, custom commands, plugin commands, and built-in commands with home paths scrubbed. Non-Claude providers return supported=false with an empty list without spawning any process.",
+    "Owner-only endpoint that lists slash commands available to a Claude Code or agy agent (cached for 10 minutes per provider, machine, and working directory unless refresh=true) and returns available skills, custom commands, plugin commands, and conversational built-in commands with home and absolute paths scrubbed. Unsupported providers (such as codex and other) return supported=false with an empty list without spawning any process.",
   tags: ["agents"],
   access: {
     auth: "bearer",

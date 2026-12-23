@@ -1,5 +1,6 @@
 import type {
   AgentId,
+  AgentProvider,
   AgentSummary,
   ListAgentSlashCommandsOutput,
   SlashCommand,
@@ -77,6 +78,10 @@ interface AuthCallbacks {
 const EMPTY_COMMANDS: readonly SlashCommand[] = [];
 const SLASH_COMMANDS_GC_MS = 10 * 60 * 1000;
 
+function supportsSlashCommandsProvider(provider: AgentProvider): boolean {
+  return provider === "claude_code" || provider === "agy";
+}
+
 function classifySlashError(err: unknown): SlashCommandsError {
   const code = classifyApiError(err);
   if (code === "SLASH_COMMANDS_UNAVAILABLE") {
@@ -105,7 +110,7 @@ async function fetchSlashCommandsOrThrow(
 }
 
 function deriveSlashStoreView(params: {
-  readonly claudeAgentId: AgentId | null;
+  readonly slashAgentId: AgentId | null;
   readonly queryPending: boolean;
   readonly queryError: unknown;
   readonly queryData: ListAgentSlashCommandsOutput | undefined;
@@ -113,7 +118,7 @@ function deriveSlashStoreView(params: {
   readonly refreshShowLoading: boolean;
   readonly refreshError: unknown;
 }): SlashStoreView {
-  if (params.claudeAgentId === null) {
+  if (params.slashAgentId === null) {
     return { status: "idle", supported: false, commands: EMPTY_COMMANDS, refreshing: false, error: null };
   }
   if (params.refreshPending && params.refreshShowLoading) {
@@ -139,7 +144,7 @@ function deriveSlashStoreView(params: {
 
 function useSlashCommandsStore(params: {
   readonly apiBundle: BoardApiClientBundle;
-  readonly claudeAgentId: AgentId | null;
+  readonly slashAgentId: AgentId | null;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
 }): {
@@ -147,7 +152,7 @@ function useSlashCommandsStore(params: {
   readonly refresh: () => void;
   readonly retry: () => void;
 } {
-  const { apiBundle, claudeAgentId, onUnauthorized, onVersionMismatch } = params;
+  const { apiBundle, slashAgentId, onUnauthorized, onVersionMismatch } = params;
   const queryClient = useQueryClient();
   const callbacksRef = useRef<AuthCallbacks>({ onUnauthorized, onVersionMismatch });
   const [refreshShowLoading, setRefreshShowLoading] = useState<boolean>(false);
@@ -157,7 +162,7 @@ function useSlashCommandsStore(params: {
   }, [onUnauthorized, onVersionMismatch]);
 
   const query = useQuery({
-    queryKey: ["slash-commands", claudeAgentId],
+    queryKey: ["slash-commands", slashAgentId],
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: SLASH_COMMANDS_GC_MS,
     retry: false,
@@ -165,9 +170,9 @@ function useSlashCommandsStore(params: {
     refetchOnReconnect: false,
     refetchOnMount: false,
     queryFn:
-      claudeAgentId === null
+      slashAgentId === null
         ? skipToken
-        : () => fetchSlashCommandsOrThrow(apiBundle, claudeAgentId, false, callbacksRef.current),
+        : () => fetchSlashCommandsOrThrow(apiBundle, slashAgentId, false, callbacksRef.current),
   });
 
   const refreshMutation = useMutation({
@@ -179,17 +184,17 @@ function useSlashCommandsStore(params: {
   });
 
   const triggerReload = useCallback((showLoading: boolean): void => {
-    if (claudeAgentId === null) return;
+    if (slashAgentId === null) return;
     setRefreshShowLoading(showLoading);
-    refreshMutation.mutate(claudeAgentId);
-  }, [claudeAgentId, refreshMutation]);
+    refreshMutation.mutate(slashAgentId);
+  }, [slashAgentId, refreshMutation]);
 
   const refresh = useCallback((): void => { triggerReload(false); }, [triggerReload]);
   const retry = useCallback((): void => { triggerReload(true); }, [triggerReload]);
-  const sameAgentMutation = refreshMutation.variables === claudeAgentId;
+  const sameAgentMutation = refreshMutation.variables === slashAgentId;
 
   const state = deriveSlashStoreView({
-    claudeAgentId,
+    slashAgentId,
     queryPending: query.isPending,
     queryError: query.error,
     queryData: query.data,
@@ -206,20 +211,20 @@ export function useSlashCommandPicker(
 ): SlashCommandPickerState {
   const { apiBundle, agent, isLocked, sending, text, isComposingRef, onSelectText } = params;
   const listboxId = `${useId()}-slash-listbox`;
-  const claudeAgentId: AgentId | null =
-    agent !== null && agent.provider === "claude_code" ? agent.id : null;
+  const slashAgentId: AgentId | null =
+    agent !== null && supportsSlashCommandsProvider(agent.provider) ? agent.id : null;
   const { state, refresh, retry } = useSlashCommandsStore({
-    apiBundle, claudeAgentId,
+    apiBundle, slashAgentId,
     onUnauthorized: params.onUnauthorized, onVersionMismatch: params.onVersionMismatch,
   });
 
-  const isSupported = claudeAgentId !== null && state.supported;
+  const isSupported = slashAgentId !== null && state.supported;
   const query = isSupported && !isLocked && !sending ? extractSlashQuery(text) : null;
   const [dismissedForAgentId, setDismissedForAgentId] = useState<AgentId | null>(null);
-  if (dismissedForAgentId !== null && (query === null || dismissedForAgentId !== claudeAgentId)) {
+  if (dismissedForAgentId !== null && (query === null || dismissedForAgentId !== slashAgentId)) {
     setDismissedForAgentId(null);
   }
-  const isDismissed = dismissedForAgentId !== null && dismissedForAgentId === claudeAgentId;
+  const isDismissed = dismissedForAgentId !== null && dismissedForAgentId === slashAgentId;
   const isOpen = query !== null && !isDismissed;
 
   const indexedCommands = useMemo(() => indexSlashCommands(state.commands), [state.commands]);
@@ -245,10 +250,10 @@ export function useSlashCommandPicker(
     if (event.nativeEvent.isComposing || isComposingRef.current) return false;
     return handlePickerKeyNavigation({
       event, isOpen, activeIndex, items: filteredCommands,
-      onDismiss: () => { setDismissedForAgentId(claudeAgentId); },
+      onDismiss: () => { setDismissedForAgentId(slashAgentId); },
       onMoveHighlight: setHighlightedIndex, onSelect: selectCommand,
     });
-  }, [isComposingRef, isOpen, activeIndex, filteredCommands, claudeAgentId, setHighlightedIndex, selectCommand]);
+  }, [isComposingRef, isOpen, activeIndex, filteredCommands, slashAgentId, setHighlightedIndex, selectCommand]);
 
   return {
     isSupported, isOpen, status: state.status, refreshing: state.refreshing,

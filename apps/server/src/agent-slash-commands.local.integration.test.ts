@@ -38,11 +38,14 @@ it("第 1 条：假 claude 收到的参数正好是那串（没有 --bare），�
   });
 });
 
-it("第 4 条：agy 的 AI 返回 200、supported: false、commands: []，没有起任何探测（假 claude、假 agy 都没跑，herdr-core 没收到 exec）", async () => {
+it("第 4 条：本机的 agy AI 返回 200、supported: true 与对话型内置命令清单，且不起假 claude 或假 agy 进程", async () => {
   await withSlashEnv({ terminals: [{ name: "agy-here", provider: "agy", dir: "beta" }] }, async (env) => {
     const reply = okReply(await env.slashCommands(env.agentId("agy-here")));
-    expect(reply.supported).toBe(false);
-    expect(reply.commands).toEqual([]);
+    expect(reply.supported).toBe(true);
+    const names = reply.commands.map((command) => command.name);
+    expect(names).toEqual(expect.arrayContaining(["compact", "clear", "grill-me", "plan"]));
+    expect(names).not.toContain("config");
+    expectFetchedAtIsTime(reply);
     expect(env.claudeRuns()).toEqual([]);
     expect(env.agyStarts()).toBe(0);
     expect(env.execCalls()).toEqual([]);

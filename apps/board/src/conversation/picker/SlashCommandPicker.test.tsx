@@ -1,10 +1,5 @@
 // @vitest-environment happy-dom
-import {
-  AgentSummarySchema,
-  parseJson,
-  type AgentSummary,
-  type SlashCommand,
-} from "@orca-board/contract";
+import { AgentSummarySchema, parseJson, type AgentProvider, type AgentSummary, type SlashCommand } from "@orca-board/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -18,14 +13,14 @@ afterEach(() => {
 });
 
 function makeAgent(
-  provider: "claude_code" | "agy",
+  provider: AgentProvider,
   overrides?: { readonly id?: "m1:t1" | "m1:t2" | "m1:t3"; readonly status?: "idle" | "waiting" },
 ): AgentSummary {
   const id = overrides?.id ?? (provider === "claude_code" ? "m1:t1" : "m1:t2");
   const status = overrides?.status ?? "idle";
   return AgentSummarySchema.parse({
     id, terminalId: id, machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111",
-    name: provider === "claude_code" ? `claude-${id}` : "agy-dev",
+    name: provider === "claude_code" ? `claude-${id}` : `${provider}-dev`,
     parentTerminalId: null, roleLabel: null, groupLabel: null, provider, status,
     waitingKind: status === "waiting" ? "approval" : null,
     statusSince: "2026-12-10T09:00:00.000Z", activity: null, turnSeq: 1,
@@ -190,12 +185,12 @@ it("handles 150 commands smoothly when filtering and navigating", async () => {
   expect(textarea instanceof HTMLTextAreaElement ? textarea.selectionStart : -1).toBe(11);
 });
 
-it("does not open picker when backend reports supported=false or agent is agy", async () => {
+it("does not open picker when backend reports supported=false or agent provider is unsupported", async () => {
   const user = userEvent.setup();
-  const agyRun = renderComposer({ agent: makeAgent("agy") });
+  const codexRun = renderComposer({ agent: makeAgent("codex") });
   await user.type(screen.getByTestId("composer-textarea"), "/");
   expect(screen.queryByRole("listbox")).toBeNull();
-  expect(agyRun.calls).toEqual([]);
+  expect(codexRun.calls).toEqual([]);
   cleanup();
 
   const unsupportedRun = renderComposer({

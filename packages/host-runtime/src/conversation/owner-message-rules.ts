@@ -16,9 +16,10 @@ const CLAUDE_SYSTEM_REMINDER_RE =
   /<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/giu;
 const CLAUDE_TASK_NOTIFICATION_PREFIX_RE = /^\s*<task-notification\b/iu;
 
-const AGY_USER_REQUEST_TAG_RE = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/iu;
+const AGY_USER_REQUEST_TAG_RE = /<USER_REQUEST\b[^>]*>([\s\S]*)<\/USER_REQUEST>/iu;
+const AGY_UNCLOSED_USER_REQUEST_RE = /<USER_REQUEST\b[^>]*>([\s\S]*)$/iu;
 const AGY_STRIPPED_SYSTEM_TAGS_RE =
-  /<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|EPHEMERAL_MESSAGE)[^>]*>[\s\S]*?<\/(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|EPHEMERAL_MESSAGE)>/giu;
+  /<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_MESSAGE|EPHEMERAL_MESSAGE)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/giu;
 
 export interface ClaudeConversationOwnerText {
   readonly text: string;
@@ -309,7 +310,12 @@ export function stripAgyUserWrappers(rawContent: string): string {
   if (match?.[1] !== undefined) {
     return match[1].trim();
   }
-  return rawContent.replace(AGY_STRIPPED_SYSTEM_TAGS_RE, "").trim();
+  const withoutSystem = rawContent.replace(AGY_STRIPPED_SYSTEM_TAGS_RE, "");
+  const unclosed = AGY_UNCLOSED_USER_REQUEST_RE.exec(withoutSystem);
+  if (unclosed?.[1] !== undefined) {
+    return unclosed[1].trim();
+  }
+  return withoutSystem.trim();
 }
 
 /**

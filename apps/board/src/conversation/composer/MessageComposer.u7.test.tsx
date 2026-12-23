@@ -133,7 +133,7 @@ it("attaches images via attach button and opens slash skill picker via typing /"
   await waitFor(() => { expect(screen.getByText("u7-unit.png")).toBeTruthy(); });
 });
 
-it("disables slash command picker and slash placeholder hint for non-Claude agents", async () => {
+it("disables slash command picker and slash placeholder hint for unsupported agents while enabling them for agy and Claude", async () => {
   const user = userEvent.setup();
   const { rerenderWith } = renderU7Composer({ locale: "zh-CN", agent: makeAgent("working", { provider: "codex" }) });
 
@@ -143,9 +143,15 @@ it("disables slash command picker and slash placeholder hint for non-Claude agen
   await user.type(textarea, "/");
   expect(screen.queryByRole("listbox")).toBeNull();
 
-  rerenderWith({ locale: "zh-CN", agent: makeAgent("working", { provider: "agy" }) });
+  rerenderWith({ locale: "zh-CN", agent: makeAgent("working", { provider: "other" }) });
   expect(textarea.placeholder).not.toContain("/");
   expect(screen.queryByRole("listbox")).toBeNull();
+
+  rerenderWith({ locale: "zh-CN", agent: makeAgent("working", { provider: "agy" }) });
+  await waitFor(() => { expect(textarea.placeholder).toContain("/"); });
+  await user.clear(textarea);
+  await user.type(textarea, "/gri");
+  await waitFor(() => { expect(screen.getByRole("listbox").textContent).toContain("/grilling"); });
 
   rerenderWith({ locale: "zh-CN", agent: makeAgent("working", { provider: "claude_code" }) });
   await waitFor(() => { expect(textarea.placeholder).toContain("/"); });

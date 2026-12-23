@@ -12,7 +12,7 @@ import {
   splitCompleteLinesFromBuffer,
 } from "./jsonl-line-scanner.ts";
 import type { FileSliceReaderPort } from "./local-file-slice-reader.ts";
-import { scrubHomePaths } from "./path-scrubber.ts";
+import { scrubHomePaths, truncateUtf16Safe } from "./path-scrubber.ts";
 
 const AgyToolCallSchema = z.object({
   id: z.string().optional(),
@@ -39,6 +39,49 @@ export const AgyStepSchema = z.object({
 export type AgyStep = z.infer<typeof AgyStepSchema>;
 
 export { stripAgyUserWrappers };
+
+const AGY_USER_REQUEST_SPAN_RE =
+  /<USER_REQUEST\b[^>]*>(?:[\s\S]*<\/USER_REQUEST>|[\s\S]*$)/giu;
+const AGY_ADDITIONAL_METADATA_RE =
+  /<ADDITIONAL_METADATA\b[^>]*>([\s\S]*?)(?:<\/ADDITIONAL_METADATA>|$)/giu;
+const AGY_METADATA_ATTACHMENT_BLOCK_RE =
+  /<(FILE|DIRECTORY|CODE_CONTEXT|TERMINAL|URL_CONTENT)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/giu;
+const AGY_SLASH_COMMAND_HEADER_RE =
+  /(?:^|\r?\n)\/([^\s[\]<>()]+)[ \t]+is a \[Slash Command\]:/gu;
+const AGY_EXPLICIT_SKILL_RE =
+  /<SKILL>\s*The user has explicitly invoked the \(([^()\r\n]+)\) skill\b/gu;
+
+function sanitizeAgyLoadedSkillName(raw: string | undefined): string | null {
+  const trimmed = raw?.trim().replace(/^\/+/u, "") ?? "";
+  if (trimmed.length === 0 || trimmed === "." || trimmed === "..") return null;
+  if (trimmed.includes("/") || trimmed.includes("\\")) return null;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return null;
+  }
+  return truncateUtf16Safe(trimmed, 200);
+}
+
+function firstValidSkillMatch(text: string, pattern: RegExp): string | null {
+  for (const match of text.matchAll(pattern)) {
+    const valid = sanitizeAgyLoadedSkillName(match[1]);
+    if (valid !== null) return valid;
+  }
+  return null;
+}
+
+export function extractAgyLoadedSkill(rawContent: string | undefined): string | null {
+  if (rawContent === undefined || rawContent.length === 0) return null;
+  const outsideUserRequest = rawContent.replace(AGY_USER_REQUEST_SPAN_RE, "");
+  for (const match of outsideUserRequest.matchAll(AGY_ADDITIONAL_METADATA_RE)) {
+    const cleanedMeta = (match[1] ?? "").replace(AGY_METADATA_ATTACHMENT_BLOCK_RE, "\n");
+    const matched =
+      firstValidSkillMatch(cleanedMeta, AGY_SLASH_COMMAND_HEADER_RE) ??
+      firstValidSkillMatch(cleanedMeta, AGY_EXPLICIT_SKILL_RE);
+    if (matched !== null) return matched;
+  }
+  return null;
+}
 
 function readNonNegativeTokenCount(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;

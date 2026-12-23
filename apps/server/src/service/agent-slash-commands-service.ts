@@ -1,10 +1,16 @@
 import {
   LOCAL_MACHINE_CODE,
   type AgentId,
+  type AgentProvider,
   type ListAgentSlashCommandsInput,
   type ListAgentSlashCommandsOutput,
   type MachineCode,
 } from "@orca-board/contract";
+import {
+  probeAgySlashCommands,
+  type ProbeAgySlashCommandsOptions,
+  type ProbeAgySlashCommandsResult,
+} from "../adapters/agy-slash-commands-probe.ts";
 import {
   probeClaudeSlashCommands,
   type ProbeClaudeSlashCommandsOptions,
@@ -16,6 +22,12 @@ import { normalizeWorkingDirKey, resolveAgentWorkingDir } from "./agent-working-
 import type { BoardService } from "./board-service.ts";
 
 const SLASH_COMMANDS_CACHE_TTL_MS = 10 * 60 * 1000;
+
+type SlashSupportedProvider = Extract<AgentProvider, "claude_code" | "agy">;
+
+function isSlashSupportedProvider(provider: AgentProvider): provider is SlashSupportedProvider {
+  return provider === "claude_code" || provider === "agy";
+}
 
 export type AgentSlashCommandsError =
   | { readonly ok: false; readonly code: "AGENT_NOT_FOUND"; readonly agentId: AgentId }
@@ -36,6 +48,9 @@ export interface AgentSlashCommandsServiceOptions {
   readonly probeClaude?: (
     options: ProbeClaudeSlashCommandsOptions,
   ) => Promise<ProbeClaudeSlashCommandsResult>;
+  readonly probeAgy?: (
+    options: ProbeAgySlashCommandsOptions,
+  ) => Promise<ProbeAgySlashCommandsResult>;
 }
 
 export interface AgentSlashCommandsService {
@@ -51,6 +66,7 @@ interface CacheEntry {
 type ProbeTargetResolution =
   | {
       readonly kind: "probe";
+      readonly provider: SlashSupportedProvider;
       readonly machineName: string | null;
       readonly machineCode: MachineCode;
       readonly cwd: string;
@@ -64,6 +80,9 @@ class AgentSlashCommandsServiceImpl implements AgentSlashCommandsService {
   private readonly probeClaude: (
     options: ProbeClaudeSlashCommandsOptions,
   ) => Promise<ProbeClaudeSlashCommandsResult>;
+  private readonly probeAgy: (
+    options: ProbeAgySlashCommandsOptions,
+  ) => Promise<ProbeAgySlashCommandsResult>;
   private readonly cache = new Map<string, CacheEntry>();
   private readonly inflightNormal = new Map<string, Promise<ListAgentSlashCommandsResult>>();
   private readonly inflightRefresh = new Map<string, Promise<ListAgentSlashCommandsResult>>();
@@ -73,6 +92,7 @@ class AgentSlashCommandsServiceImpl implements AgentSlashCommandsService {
     this.options = options;
     this.now = options.now ?? (() => new Date());
     this.probeClaude = options.probeClaude ?? probeClaudeSlashCommands;
+    this.probeAgy = options.probeAgy ?? probeAgySlashCommands;
   }
 
   private resolveProbeTarget(agentId: AgentId): ProbeTargetResolution {
@@ -80,7 +100,8 @@ class AgentSlashCommandsServiceImpl implements AgentSlashCommandsService {
     if (runtime === null) {
       return { kind: "done", result: { ok: false, code: "AGENT_NOT_FOUND", agentId } };
     }
-    if (runtime.summary.provider !== "claude_code") {
+    const { provider } = runtime.summary;
+    if (!isSlashSupportedProvider(provider)) {
       return {
         kind: "done",
         result: { ok: true, output: { supported: false, commands: [], fetchedAt: null } },
@@ -103,21 +124,23 @@ class AgentSlashCommandsServiceImpl implements AgentSlashCommandsService {
     }
     return {
       kind: "probe",
+      provider,
       machineName: hcMachineName,
       machineCode,
       cwd,
-      cacheKey: `${machineCode}\0${normalizeWorkingDirKey(cwd)}`,
+      cacheKey: `${provider}\0${machineCode}\0${normalizeWorkingDirKey(cwd)}`,
     };
   }
 
   private async runProbeAndCache(params: {
+    readonly provider: SlashSupportedProvider;
     readonly cacheKey: string;
     readonly seq: number;
     readonly machineName: string | null;
     readonly machineCode: MachineCode;
     readonly cwd: string;
   }): Promise<ListAgentSlashCommandsResult> {
-    const res = await this.probeClaude({
+    const probeOptions = {
       herdrClient: this.options.herdrClient,
       machineName: params.machineName,
       machineCode: params.machineCode,
@@ -125,7 +148,11 @@ class AgentSlashCommandsServiceImpl implements AgentSlashCommandsService {
       timeoutSeconds: this.options.probeTimeoutSeconds,
       logger: this.options.logger,
       ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
-    });
+    };
+    const res =
+      params.provider === "claude_code"
+        ? await this.probeClaude(probeOptions)
+        : await this.probeAgy(probeOptions);
     if (!res.ok) return res;
 
     const fetchedAtMs = this.now().getTime();
@@ -165,6 +192,7 @@ class AgentSlashCommandsServiceImpl implements AgentSlashCommandsService {
     this.nextProbeSeq += 1;
     const inflightMap = isRefresh ? this.inflightRefresh : this.inflightNormal;
     const probePromise = this.runProbeAndCache({
+      provider: target.provider,
       cacheKey: target.cacheKey,
       seq: this.nextProbeSeq,
       machineName: target.machineName,
