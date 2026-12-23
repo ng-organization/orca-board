@@ -40,8 +40,9 @@ it("真后台在空数据目录上起来：停机、运行、断线期间贴的�
   await expect.soft(expectDelivered(3), "重连快照").resolves.toBeUndefined();
 
   const detail = okJson(await call(server, "GET", `/work-groups/${groupId}`), "workGroups.get");
+  const recovered = (seq: number) => ({ seq, links: [`pr#${String(seq)}`], recoveredFromLabel: true });
   expect(detail).toMatchObject({
     workGroup: { groupId, configVersion: before.orchestration.version, members: [{ address: "box2/t41", deliveredReportSeq: 3 }] },
-    inbox: [{ seq: 1, links: ["pr#1"] }, { seq: 2, links: ["pr#2"] }, { seq: 3, links: ["pr#3"] }],
+    inbox: [recovered(1), recovered(2), recovered(3)],
   });
 });

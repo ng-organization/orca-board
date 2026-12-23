@@ -14,8 +14,10 @@ import type { HerdrClientPort, HerdrSetTerminalLabelsParams, HerdrTerminal } fro
 import type { RunningServer } from "../index.ts";
 import { PROJECT_ID, findString } from "./work-group-api-test-fixture.ts";
 import { toAddress, type FakeWorkGroupCore } from "./work-group-core-test-fixture.ts";
-import { LEAD, SETTLE, call, createHarness, okJson, type Harness } from "./work-group-server-test-fixture.ts";
+import { LEAD, call, createHarness, okJson, type Harness } from "./work-group-server-test-fixture.ts";
 
+/** 等负责人标签换过来的时限：比单条用例的 3 秒短，等不到时报的是在等什么，而不是用例超时。 */
+const LABEL_SETTLE = { timeout: 2_000, interval: 20 } as const;
 const GROUP_ID = /^wg-\d+-[a-z0-9]{6}$/u;
 
 export interface QueueHarness extends Harness {
@@ -91,7 +93,7 @@ export async function expectLeadOn(h: Harness, issue: number, previousName: stri
     expect(labels["orca.ticket"], `lead orca.ticket should switch to ${String(issue)}`).toBe(String(issue));
     expect(labels["orca.name"] ?? "", "lead orca.name should follow the new issue").toMatch(issueTag(issue));
     expect(labels["orca.name"], "lead orca.name should differ from before the switch").not.toBe(previousName);
-  }, SETTLE);
+  }, LABEL_SETTLE);
 }
 
 /** 一次操作可能碰到的全部外部状态：owg-/oin- 文档、负责人标签、改标签与发给负责人的次数。 */
