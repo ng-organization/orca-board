@@ -1,6 +1,6 @@
 import { ISSUES_LIST_MAX_ITEMS, IsoTimestampSchema, type GithubUnavailableReason } from "@orca-board/contract";
 import { z } from "zod";
-import { parseGithubRemote, type GithubReadResult } from "../adapters/github-cli-rules.ts";
+import type { GithubReadResult } from "../adapters/github-cli-rules.ts";
 import { scrubHomePaths } from "../adapters/path-scrubber.ts";
 import type { ServicePartDeps } from "./service-parts.ts";
 import type { IssueInfo, ProjectId } from "./work-overview-types.ts";
@@ -9,8 +9,9 @@ import type { IssueInfo, ProjectId } from "./work-overview-types.ts";
 // asked for when another source names them, and never more than a few per round.
 
 const REVIEW_LABEL = "ready-for-human";
-const JSON_FIELDS = "number,title,state,labels,updatedAt,parent,subIssues";
+const JSON_FIELDS = "number,title,url,state,labels,updatedAt,parent,subIssues";
 const MAX_VIEWS_PER_ROUND = 20;
+const MAX_LABEL_READS_PER_ROUND = 20;
 const PARALLEL_REQUESTS = 5;
 const EVENTS_PER_PAGE = 100;
 const MAX_EVENT_PAGES = 10;
@@ -25,6 +26,7 @@ const LinkSchema = z.object({ number: z.number().int().min(1), title: z.string()
 const IssueSchema = z.object({
   number: z.number().int().min(1),
   title: z.string(),
+  url: z.url(),
   state: z.enum(["OPEN", "CLOSED"]),
   labels: z.array(z.object({ name: z.string() })),
   updatedAt: IsoTimestampSchema,
@@ -58,10 +60,11 @@ interface Lists {
   readonly closedFailure: Reason | null;
 }
 
-/** Single issues asked for since `startedMs`; the allowance is shared by every query of the round. */
+/** What was asked for since `startedMs`; the allowances are shared by every query of the round. */
 interface Round {
   readonly startedMs: number;
   viewsLeft: number;
+  labelReadsLeft: number;
   readonly viewed: Map<number, KnownIssue>;
   readonly absent: Map<number, Reason>;
 }
@@ -92,20 +95,22 @@ export interface ProjectIssuesOptions {
 
 const isPresent = <Value>(value: Value | null): value is Value => value !== null;
 
-function repoSlug(url: string): string | null {
+/** The repository an issue is in, from the address of the issue. */
+function repoOf(url: string): string {
   const { host, pathname } = new URL(url);
-  const [, owner = "", repo = ""] = pathname.split("/");
-  return parseGithubRemote(`${host}/${owner}/${repo}`)?.slug ?? null;
+  return [host, ...pathname.split("/").slice(1, 3)].join("/").toLowerCase();
 }
 
-function toKnownIssue(raw: z.infer<typeof IssueSchema>, slug: string | null, askedAtMs: number): KnownIssue {
-  const { number, title, state, labels, updatedAt, parent, subIssues } = raw;
+function toKnownIssue(raw: z.infer<typeof IssueSchema>, askedAtMs: number): KnownIssue {
+  const { number, title, url: ownUrl, state, labels, updatedAt, parent, subIssues } = raw;
+  // Not compared with the address the project is registered under: that may be from before a rename.
+  const isSameRepo = ({ url }: { readonly url: string }): boolean => repoOf(url) === repoOf(ownUrl);
   return {
     number, title, updatedAt, askedAtMs,
     closed: state === "CLOSED",
     needsReview: labels.some(({ name }) => name === REVIEW_LABEL),
-    parentNumber: parent !== null && repoSlug(parent.url) === slug ? parent.number : null,
-    children: subIssues.nodes.filter(({ url }) => repoSlug(url) === slug)
+    parentNumber: parent !== null && isSameRepo(parent) ? parent.number : null,
+    children: subIssues.nodes.filter(isSameRepo)
       .map((child) => ({ number: child.number, title: child.title, closed: child.state === "CLOSED" })),
     childrenCut: subIssues.totalCount > subIssues.nodes.length,
   };
@@ -119,7 +124,10 @@ export class ProjectIssues {
   private round: Round | null = null;
   /** Closed issues that were asked for once; the lists win if one is opened again. */
   private readonly closedIssues = new Map<number, KnownIssue>();
+  /** `null` when it could not be told, which stays so until the issue changes. */
   private readonly labelTimes = new Map<number, { readonly updatedAt: string; readonly labeledAt: string | null }>();
+  /** Issues whose label time was asked for, the one asked longest ago first. */
+  private readonly labelReads = new Set<number>();
 
   constructor(projectId: ProjectId, options: ProjectIssuesOptions) {
     this.projectId = projectId;
@@ -139,7 +147,7 @@ export class ProjectIssues {
     const missingFailures = missing.map((number) => round.absent.get(number) ?? viewFailure ?? listFailures[0] ?? "failed");
     const isCut = [...lists.issues.values()].filter((issue) => !issue.closed).length >= ISSUES_LIST_MAX_ITEMS;
     const cutFailures: readonly Reason[] = isCut ? ["failed"] : [];
-    const reviews = await this.readReviews(reachable, lists);
+    const reviews = await this.readReviews(reachable, lists, round);
     return {
       infos: this.toInfos(known, request),
       infoFailures: [...listFailures, ...cutFailures, ...missingFailures, ...(incomplete ? ["failed" as const] : [])],
@@ -160,7 +168,8 @@ export class ProjectIssues {
       return { askedAtMs: nowMs, issues: last?.issues ?? new Map(), openFailure: "failed", closedFailure: "failed" };
     }
     if (last !== null && nowMs - last.askedAtMs < this.options.refreshSeconds * 1_000) return last;
-    const closedSince = new Date(nowMs - (this.options.mergedHours + 1) * HOUR_MS).toISOString();
+    // A whole hour, so that the request stays the same for a while and can be answered from the cache of `gh`.
+    const closedSince = new Date((Math.floor(nowMs / HOUR_MS) - this.options.mergedHours - 1) * HOUR_MS).toISOString();
     const [open, closed] = await Promise.all([
       this.readList(remote, ["--state", "open"], nowMs),
       this.readList(remote, ["--state", "closed", "--search", `closed:>=${closedSince}`], nowMs),
@@ -180,8 +189,7 @@ export class ProjectIssues {
     const result = await this.options.githubCli.readJson(remote, args);
     const parsed = this.parse(result, z.array(IssueSchema));
     if (!parsed.ok) return { issues: [], failure: this.fail(parsed.reason) };
-    const slug = parseGithubRemote(remote)?.slug ?? null;
-    return { issues: parsed.data.map((issue) => toKnownIssue(issue, slug, nowMs)), failure: null };
+    return { issues: parsed.data.map((issue) => toKnownIssue(issue, nowMs)), failure: null };
   }
 
   private parse<Data>(result: GithubReadResult, schema: z.ZodType<Data>): { readonly ok: true; readonly data: Data } | { readonly ok: false; readonly reason: Reason } {
@@ -192,7 +200,7 @@ export class ProjectIssues {
 
   private currentRound(nowMs: number): Round {
     if (this.round === null || nowMs - this.round.startedMs >= this.options.refreshSeconds * 1_000) {
-      this.round = { startedMs: nowMs, viewsLeft: MAX_VIEWS_PER_ROUND, viewed: new Map(), absent: new Map() };
+      this.round = { startedMs: nowMs, viewsLeft: MAX_VIEWS_PER_ROUND, labelReadsLeft: MAX_LABEL_READS_PER_ROUND, viewed: new Map(), absent: new Map() };
     }
     return this.round;
   }
@@ -243,7 +251,7 @@ export class ProjectIssues {
     }
     const parsed = this.parse(result, IssueSchema);
     if (!parsed.ok) return this.fail(parsed.reason);
-    const issue = toKnownIssue(parsed.data, parseGithubRemote(remote)?.slug ?? null, round.startedMs);
+    const issue = toKnownIssue(parsed.data, round.startedMs);
     // Kept under the number that was asked for, so that the same question is not asked again.
     (issue.closed ? this.closedIssues : round.viewed).set(number, issue);
     return null;
@@ -264,12 +272,17 @@ export class ProjectIssues {
     return [...infos, ...closedChildren];
   }
 
-  private async readReviews(remote: string | null, lists: Lists): Promise<{ readonly items: ProjectIssuesResult["reviews"]; readonly failures: readonly Reason[] }> {
+  private async readReviews(remote: string | null, lists: Lists, round: Round): Promise<{ readonly items: ProjectIssuesResult["reviews"]; readonly failures: readonly Reason[] }> {
     const issues = [...lists.issues.values()].filter((issue) => issue.needsReview && !issue.closed);
     const unread = issues.filter((issue) => this.labelTimes.get(issue.number)?.updatedAt !== issue.updatedAt);
+    // Those never asked for come first, then the others in turn, so that a failing one cannot hold up the rest.
+    const askedBefore = [...this.labelReads];
+    const queue = unread.toSorted((left, right) => askedBefore.indexOf(left.number) - askedBefore.indexOf(right.number));
     const failures: Reason[] = [];
-    for (let start = 0; remote !== null && failures.length === 0 && start < unread.length; start += PARALLEL_REQUESTS) {
-      const batch = unread.slice(start, start + PARALLEL_REQUESTS);
+    while (remote !== null && failures.length === 0) {
+      const batch = queue.splice(0, Math.min(PARALLEL_REQUESTS, round.labelReadsLeft));
+      if (batch.length === 0) break;
+      round.labelReadsLeft -= batch.length;
       failures.push(...(await Promise.all(batch.map((issue) => this.readLabelTime(remote, issue)))).filter(isPresent));
     }
     const items = issues.map(({ number, updatedAt }) => {
@@ -281,6 +294,8 @@ export class ProjectIssues {
   }
 
   private async readLabelTime(remote: string, { number, updatedAt }: KnownIssue): Promise<Reason | null> {
+    this.labelReads.delete(number);
+    this.labelReads.add(number);
     let labeledAt: string | null = null;
     for (let page = 1; page <= MAX_EVENT_PAGES; page += 1) {
       const path = `repos/{owner}/{repo}/issues/${String(number)}/timeline?per_page=${String(EVENTS_PER_PAGE)}&page=${String(page)}`;
@@ -294,6 +309,8 @@ export class ProjectIssues {
       }
     }
     // The latest label may be on a page that was not read, so an earlier one must not pass for it.
-    return this.fail("failed");
+    this.labelTimes.set(number, { updatedAt, labeledAt: null });
+    this.fail("failed");
+    return null;
   }
 }
