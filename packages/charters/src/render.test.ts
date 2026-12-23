@@ -98,10 +98,12 @@ describe("packages/charters validation and Claude rendering", () => {
     expect(assets.cliArgs).toContain("--agents");
     const agents = parseJson(
       assets.cliArgs[assets.cliArgs.indexOf("--agents") + 1] ?? "",
-      z.record(z.string(), z.object({ prompt: z.string(), disallowedTools: z.array(z.string()) })),
+      z.record(z.string(), z.object({ disallowedTools: z.array(z.string()) })),
     );
     expect(agents["orca-lead"]?.disallowedTools).toEqual(["Edit", "Write", "NotebookEdit"]);
-    expect(agents["orca-lead"]?.prompt).toContain("# Lead Charter");
+    expect(assets.cliArgs).toContain("--append-system-prompt-file");
+    const charterPath = assets.cliArgs[assets.cliArgs.indexOf("--append-system-prompt-file") + 1];
+    expect(assets.files.find((file) => `/private/orca-role-1/${file.relativePath}` === charterPath)?.content).toContain("# Lead Charter");
     expect(assets.cliArgs).toContain("--effort");
     expect(assets.cliArgs).toContain("--permission-mode");
     expect(assets.providerEnv).toEqual({
