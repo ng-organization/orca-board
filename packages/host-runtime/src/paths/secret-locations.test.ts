@@ -9,6 +9,9 @@ describe("密钥位置名单（#1449）", () => {
     ["Linux 的 Chrome", ".config/google-chrome"],
     ["Linux 的 Chromium", ".config/chromium"],
     ["Linux 的 Firefox", ".mozilla"],
+    ["Linux 新版 Firefox", ".config/mozilla"],
+    ["snap 装的 Firefox", "snap/firefox"],
+    ["snap 装的 Chromium", "snap/chromium"],
     ["Linux 的钥匙串", ".local/share/keyrings"],
     ["Linux 的账号备份：登录", ".local/share/claude-swap/credentials"],
     ["Linux 的账号备份：设置", ".local/share/claude-swap/configs"],
@@ -18,8 +21,20 @@ describe("密钥位置名单（#1449）", () => {
     expect(SECRET_LOCATIONS, `${label}不在名单里`).toContainEqual({ kind: "home_dir", path });
   });
 
-  it("钩子的登录文件在哪个目录都算", () => {
-    expect(SECRET_LOCATIONS).toContainEqual({ kind: "file_name", name: "hook-credential.json", match: "exact", except: [] });
+  it.each([
+    ["git 明文登录的另一处", ".config/git/credentials"],
+    ["Cargo 登录的旧文件名", ".cargo/credentials"],
+    ["容器仓库登录", ".config/containers/auth.json"],
+  ])("%s 这一个文件算", (label, path) => {
+    expect(SECRET_LOCATIONS, `${label}不在名单里`).toContainEqual({ kind: "home_file", path });
+  });
+
+  it.each([
+    ["钩子的登录文件", "hook-credential.json"],
+    ["产品主凭证", "owner-credential.json"],
+    ["agy 的登录文件", "antigravity-oauth-token"],
+  ])("%s在哪个目录都算", (label, name) => {
+    expect(SECRET_LOCATIONS, `${label}不在名单里`).toContainEqual({ kind: "file_name", name, match: "exact", except: [] });
   });
 
   it("路径都相对主目录：头尾不带斜杠，不带 ~、.. 和通配符", () => {
