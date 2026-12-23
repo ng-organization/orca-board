@@ -32,6 +32,18 @@ import {
   type SlotReservationSpec,
 } from "./work-group-spawn-helpers.ts";
 
+interface GeminiSelectionParams {
+  readonly input: SpawnWorkGroupInput;
+  readonly validated: ValidatedRoleAndTarget;
+  readonly machines: readonly HerdrMachineView[];
+  readonly accountBindings: readonly AccountBindingEntry[];
+  readonly localCoreId: string | null;
+  readonly geminiPreflight: GeminiAppPreflightChecker;
+  readonly boardService: BoardService;
+  readonly store: StoragePort;
+  readonly nowIso: string;
+}
+
 function invalidRoleOrMachine(field: "role" | "machine", message: string): WorkGroupServiceError {
   return { ok: false, code: "INVALID_INPUT", field, message };
 }
@@ -136,33 +148,30 @@ export async function probeGeminiAppLoggedIn(
   return res.ok && res.result.code === 0 && res.result.stdout.toString("utf8").trim().length > 0;
 }
 
-function buildGeminiCandidateNames(params: {
-  readonly input: SpawnWorkGroupInput;
-  readonly validated: ValidatedRoleAndTarget;
-  readonly machines: readonly HerdrMachineView[];
-}): readonly string[] {
-  const { role, target } = params.validated;
-  if (
-    params.input.machine !== undefined ||
-    role.machine !== undefined ||
-    isMasterPinnedRole(role)
-  ) {
-    return [target.hcMachineName];
+/** 照设备列表里的这一项认设备（按设备编号，不会认到别人）；不在线的给 null。 */
+function targetOfView(params: GeminiSelectionParams, view: HerdrMachineView): ResolvedSpawnTargetMachine | null {
+  const resolved = resolveTargetMachineFromViews({ ...params, rawMachine: view.id, machines: [view] });
+  return resolved.ok ? resolved.target : null;
+}
+
+/**
+ * 候选是认定好的设备，后面不再拿设备名重认：设备名可能正好是另一台的代号。
+ * 角色表或 AI 程序配置里写的是设备名时，名字匹配优先于代号匹配。
+ */
+function buildGeminiCandidates(params: GeminiSelectionParams): readonly ResolvedSpawnTargetMachine[] {
+  const { role, program, target } = params.validated;
+  const pinned = isMasterPinnedRole(role);
+  const configured = pinned || params.input.machine !== undefined ? undefined : (role.machine ?? program.defaultMachine);
+  const named = configured === LOCAL_MACHINE_CODE ? undefined : params.machines.find((m) => m.name === configured);
+  const preferred = named === undefined ? target : targetOfView(params, named);
+  const fixed = params.input.machine !== undefined || role.machine !== undefined || pinned;
+  const local = fixed ? null : resolveTargetMachineFromViews({ ...params, rawMachine: LOCAL_MACHINE_CODE });
+  const others = fixed ? [] : params.machines.filter((m) => m.state === "connected").map((m) => targetOfView(params, m));
+  const byName = new Map<string, ResolvedSpawnTargetMachine>();
+  for (const candidate of [preferred, local?.ok === true ? local.target : null, ...others]) {
+    if (candidate !== null && !byName.has(candidate.hcMachineName)) byName.set(candidate.hcMachineName, candidate);
   }
-  const seen = new Set<string>();
-  const ordered: string[] = [];
-  const pushUnique = (name: string): void => {
-    if (!seen.has(name)) {
-      seen.add(name);
-      ordered.push(name);
-    }
-  };
-  pushUnique(target.hcMachineName);
-  pushUnique(LOCAL_MACHINE_CODE);
-  for (const m of params.machines) {
-    if (m.state === "connected") pushUnique(m.name);
-  }
-  return ordered;
+  return [...byName.values()];
 }
 
 function formatGeminiSelectionRefusal(
@@ -179,86 +188,46 @@ function formatGeminiSelectionRefusal(
   return invalidRoleOrMachine("machine", `${selected.message}${consentHint}`);
 }
 
-function filterBindingEligibleCandidates(params: {
-  readonly rawCandidates: readonly string[];
-  readonly role: RoleEntry;
-  readonly program: AiProgramEntry;
-  readonly machines: readonly HerdrMachineView[];
-  readonly accountBindings: readonly AccountBindingEntry[];
-  readonly localCoreId: string | null;
-  readonly boardService: BoardService;
-  readonly store: StoragePort;
-  readonly nowIso: string;
-}): {
-  readonly candidates: readonly string[];
+function filterBindingEligibleCandidates(params: GeminiSelectionParams): {
+  readonly candidates: readonly ResolvedSpawnTargetMachine[];
   readonly firstBindingError: WorkGroupServiceError | null;
 } {
-  const candidates: string[] = [];
+  const { role, program } = params.validated;
+  const candidates: ResolvedSpawnTargetMachine[] = [];
   let firstBindingError: WorkGroupServiceError | null = null;
-  for (const candidateName of params.rawCandidates) {
-    const resolved = resolveTargetMachineFromViews({
-      rawMachine: candidateName,
-      machines: params.machines,
-      boardService: params.boardService,
-      store: params.store,
-      nowIso: params.nowIso,
-      localCoreId: params.localCoreId,
-    });
-    if (!resolved.ok) continue;
+  for (const target of buildGeminiCandidates(params)) {
     const bindingRes = validateRoleAccountBinding({
-      role: params.role,
-      program: params.program,
-      target: resolved.target,
-      accountBindings: params.accountBindings,
-      localCoreId: params.localCoreId,
+      role, program, target, accountBindings: params.accountBindings, localCoreId: params.localCoreId,
     });
-    if (bindingRes.ok) candidates.push(resolved.target.hcMachineName);
+    if (bindingRes.ok) candidates.push(target);
     else firstBindingError ??= bindingRes;
   }
   return { candidates, firstBindingError };
 }
 
-export async function selectAndValidateGeminiTarget(params: {
-  readonly input: SpawnWorkGroupInput;
-  readonly validated: ValidatedRoleAndTarget;
-  readonly machines: readonly HerdrMachineView[];
-  readonly accountBindings: readonly AccountBindingEntry[];
-  readonly localCoreId: string | null;
-  readonly geminiPreflight: GeminiAppPreflightChecker;
-  readonly boardService: BoardService;
-  readonly store: StoragePort;
-  readonly nowIso: string;
-}): Promise<{ readonly ok: true; readonly value: ValidatedRoleAndTarget } | WorkGroupServiceError> {
+export async function selectAndValidateGeminiTarget(params: GeminiSelectionParams): Promise<{ readonly ok: true; readonly value: ValidatedRoleAndTarget } | WorkGroupServiceError> {
   const { role, program } = params.validated;
-  const rawCandidates = buildGeminiCandidateNames(params);
-  const filtered = filterBindingEligibleCandidates({ ...params, rawCandidates, role, program });
+  const filtered = filterBindingEligibleCandidates(params);
   if (filtered.candidates.length === 0 && filtered.firstBindingError !== null) {
     return filtered.firstBindingError;
   }
   const selected = await selectGeminiAppDevice(
     { checker: params.geminiPreflight },
-    { candidates: filtered.candidates },
+    { candidates: filtered.candidates.map((candidate) => candidate.hcMachineName) },
   );
   if (!selected.ok) return formatGeminiSelectionRefusal(selected);
-  const finalTargetRes = resolveTargetMachineFromViews({
-    rawMachine: selected.machine,
-    machines: params.machines,
-    boardService: params.boardService,
-    store: params.store,
-    nowIso: params.nowIso,
-    localCoreId: params.localCoreId,
-  });
-  if (!finalTargetRes.ok) return finalTargetRes;
+  const finalTarget = filtered.candidates.find((candidate) => candidate.hcMachineName === selected.machine);
+  if (finalTarget === undefined) return invalidRoleOrMachine("machine", "The selected machine is not one of the candidates.");
   if (
-    finalTargetRes.target.isLocal &&
-    (finalTargetRes.target.hcMachineId === null || finalTargetRes.target.hcMachineId.length === 0)
+    finalTarget.isLocal &&
+    (finalTarget.hcMachineId === null || finalTarget.hcMachineId.length === 0)
   ) {
     return invalidRoleOrMachine(
       "machine",
       'Refusing local gemini_app spawn on "m1" because local herdr-core id (localCore.id) has not been received from snapshot yet.',
     );
   }
-  return { ok: true, value: { role, program, target: finalTargetRes.target } };
+  return { ok: true, value: { role, program, target: finalTarget } };
 }
 
 export function buildEffectiveSlotReservations(params: {
