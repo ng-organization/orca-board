@@ -61,7 +61,8 @@ function resolveOwnProjectSafely(params: {
 }): Promise<ProjectSummary> {
   return resolveTerminalOwnProject({
     terminal: params.terminal, machineInfo: params.machineInfo, projectResolver: params.projectResolver,
-  }).catch((err: unknown) => {
+  // A terminal that already has a project keeps it until the new folder is identified, then moves once.
+  }).then((project) => (project.kind === "resolving" ? params.lineage.ownProjects.get(params.terminalId) ?? project : project)).catch((err: unknown) => {
     params.logger.warn("resolve_terminal_project_failed", {
       terminalId: params.terminalId, machineCode: params.machineInfo.machineCode, error: err,
     });
