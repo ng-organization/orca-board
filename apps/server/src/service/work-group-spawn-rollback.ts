@@ -146,14 +146,14 @@ async function runRollbackStep(
   deps: Pick<RollbackDeps, "logger">,
   leftovers: string[],
   step: { readonly event: string; readonly what: string; readonly run: () => Promise<void> | void },
-): Promise<boolean> {
+): Promise<{ readonly ok: boolean }> {
   try {
     await step.run();
-    return true;
+    return { ok: true };
   } catch (err: unknown) {
     deps.logger.warn(step.event, { reason: failureReason(err) });
     leftovers.push(step.what);
-    return false;
+    return { ok: false };
   }
 }
 
@@ -209,7 +209,7 @@ async function removeCreatedWorktree(params: RollbackParams, terminalStopped: bo
       );
     },
   });
-  if (!removed) {
+  if (!removed.ok) {
     leftovers.push(...newBranch);
   } else if (baseRef !== undefined) {
     await runRollbackStep(deps, leftovers, {
@@ -218,8 +218,8 @@ async function removeCreatedWorktree(params: RollbackParams, terminalStopped: bo
       run: () => deleteUnusedNewBranch(params, wt, baseRef),
     });
   }
-  params.state.worktreeRemoved = removed;
-  return removed;
+  params.state.worktreeRemoved = removed.ok;
+  return removed.ok;
 }
 
 /** Stops the terminal and takes back its credential; tells whether the terminal is stopped. */
@@ -228,11 +228,12 @@ async function stopSpawnedTerminal(params: RollbackParams, leftovers: string[]):
   let stopped = true;
   if (state.terminalAddress !== null) {
     const address = state.terminalAddress;
-    stopped = await runRollbackStep(deps, [], {
+    const step = await runRollbackStep(deps, [], {
       event: "work_group_spawn_rollback_terminal_failed",
       what: `terminal ${address}`,
       run: () => stopMemberTerminal(deps.herdrDispatch, address),
     });
+    stopped = step.ok;
     if (stopped) deps.accountRuntime?.registry.releaseAddress(address);
     else if (state.accountBound) leftovers.push("account reservation");
   }
@@ -254,11 +255,12 @@ async function removeSpawnedRoleDir(params: RollbackParams, leftovers: string[])
   const { staged } = params.state;
   if (staged === null) return true;
   const { target } = params.validated;
-  return runRollbackStep(params.deps, leftovers, {
+  const removed = await runRollbackStep(params.deps, leftovers, {
     event: "work_group_spawn_rollback_dir_failed",
     what: `role directory ${staged.dirPath}`,
     run: () => removeStagedRoleDir(params.deps.herdrClient, target.hcMachineName, target.isLocal, staged.dirPath),
   });
+  return removed.ok;
 }
 
 /**
@@ -273,7 +275,7 @@ async function keepSpawnedSlots(params: RollbackParams, terminalRef: string, lef
     what: slots,
     run: () => rebindSlotHolderInDoc({ herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch }, params.pendingHolder, terminalRef, params.machineCtx),
   });
-  leftovers.push(moved ? slots : `${slots} could not be moved to that terminal and may be released while it still runs`);
+  leftovers.push(moved.ok ? slots : `${slots} could not be moved to that terminal and may be released while it still runs`);
 }
 
 async function settleSpawnedSlots(params: RollbackParams, terminalStopped: boolean, leftovers: string[]): Promise<void> {
