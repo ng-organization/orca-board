@@ -16,6 +16,7 @@ import {
   type FastOpenAgent,
   type FastOpenHarness,
 } from "./conversation-fast-open-test-fixture.tsx";
+import { switchBoardLocale } from "../../testing/board-shell/open-board-page-test-fixture.ts";
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -138,7 +139,7 @@ it("[AC-4] iPhone 390×844 触屏：手指点语言切换成英文后再走 A �
   const b: FastOpenAgent = { id: "m1:t44", name: "ac4-beta-en" };
   const h = renderFastOpenBoard([a, b], "zh-CN");
   await screen.findByTestId("project-list");
-  await tap(user, screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => tap(user, el));
   await waitFor(() => { expect(document.documentElement.lang).toBe("en"); });
   await tapABackToA(h, user, a, b, { shown: /Updating/iu, otherLocale: /更新中/u });
 });

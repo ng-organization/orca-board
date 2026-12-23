@@ -44,6 +44,7 @@ import {
   setViewportWidth,
   textOf,
 } from "./sidebar-issues-test-fixture.tsx";
+import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
 
 // #546 验收标准 1–7（按 #648 U11 更新，组件测试，宽屏 1280px）：通过左栏底部「CI」入口在右侧主区显示 CI 页（运行列表、机器、筛选），左栏保留对话列表。
 
@@ -73,7 +74,7 @@ it("#546 第 1 条（按 #648 U11 更新）：左栏底部入口有「CI」，�
   await waitFor(() => { expect(screen.queryByTestId("conversation-view"), "点左栏对话后主区回到对话视图").not.toBeNull(); });
   expect(bottomEntryByTestId(sidebar, "ci-open-button").getAttribute("aria-pressed"), "切走后 CI 不再按下").toBe("false");
 
-  await user.click(bottomEntryByTestId(sidebar, "issues-open-button"));
+  await openBoardPage((el) => user.click(el), "issues");
   await waitFor(() => {
     const stage = detailStage();
     expect(stage !== null ? issuesPage(stage) : null, "切到「工单」后主区工单页出来").not.toBeNull();

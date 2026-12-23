@@ -15,6 +15,7 @@ import {
   createMemoryStorage,
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
+import { backToBoardList, openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
 
 // #457 标准 7（按 #648 U11 / #771 更新，组件测试，宽屏 1280px）：左栏顶部不再有 role=tablist / role=tab，顶部标题为「对话」/「Conversations」，
 // 底部单行五个入口为「设备」「工单」「CI」「额度」「中/EN」（英文为「Devices」「Issues」「CI」「Quota」「EN/ZH」），排在项目列表后面，文字均来自共享词典键。
@@ -191,7 +192,7 @@ it("手机窄屏（390px）首帧快照未到达时点工单或 CI 可唤出抽�
   await screen.findByTestId("board-loading");
   expect(shell?.classList.contains("board-shell--detail-open")).toBe(false);
 
-  await user.click(screen.getByTestId("issues-open-button"));
+  await openBoardPage((el) => user.click(el), "issues");
   await screen.findByTestId("sidebar-issues-page");
   expect(shell?.classList.contains("board-shell--detail-open")).toBe(true);
 
@@ -201,7 +202,7 @@ it("手机窄屏（390px）首帧快照未到达时点工单或 CI 可唤出抽�
   expect(within(drawerInIssues).getByTestId("board-loading")).toBeTruthy();
   expect(within(drawerInIssues).queryByTestId("board-empty")).toBeNull();
 
-  await user.click(within(drawerInIssues).getByTestId("ci-open-button"));
+  await openBoardPage((el) => user.click(el), "ci");
   await screen.findByTestId("sidebar-ci-page");
   await waitFor(() => { expect(screen.queryByTestId("mobile-drawer-content")).toBeNull(); });
 
@@ -210,13 +211,13 @@ it("手机窄屏（390px）首帧快照未到达时点工单或 CI 可唤出抽�
   expect(within(drawerInCi).getByTestId("board-loading")).toBeTruthy();
   expect(within(drawerInCi).queryByTestId("board-empty")).toBeNull();
 
-  await user.click(within(drawerInCi).getByTestId("devices-open-button"));
+  await openBoardPage((el) => user.click(el), "devices");
   await screen.findByTestId("devices-view");
   expect(screen.queryByTestId("devices-back-button")).toBeNull();
   await user.click(screen.getByTestId("mobile-drawer-trigger"));
   const drawerInDevices = await screen.findByTestId("mobile-drawer-content");
   expect(within(drawerInDevices).getByTestId("board-loading")).toBeTruthy();
-  await user.click(within(drawerInDevices).getByTestId("devices-open-button"));
+  await backToBoardList((el) => user.click(el));
   await screen.findByTestId("board-loading");
   expect(shell?.classList.contains("board-shell--detail-open")).toBe(false);
 });

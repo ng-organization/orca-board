@@ -9,6 +9,7 @@ import { openDevicePage, withPairingBoard } from "./board-pairing-page-test-fixt
 import { registerSeg5Question } from "./board-seg5-test-fixture.ts";
 import { openConversation as openRenameConversation, withRenameBoard, type RenameLayout } from "./testing/board-rename-test-fixture.ts";
 import { makeRepo } from "./testing/project-other-group-test-fixture.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #603 验收测试：手机宽度下所有可打字框与原生下拉选择框计算字号 ≥ 16px，通用样式兜底不误伤非文本输入，
 // 不锁页面缩放，电脑宽度字号不回归，手机发话框布局与交互不回归。
@@ -18,7 +19,6 @@ const MOBILE_390 = { width: 390, height: 844 } as const;
 const MOBILE_360 = { width: 360, height: 740 } as const;
 const SHORT_CODE_INPUT_NAME = /短码|配对码|short code|pairing code/iu;
 const DEVICE_NAME_INPUT_NAME = /设备名|device name/iu;
-const DEVICES_ENTRY_NAME = /设备|devices/iu;
 const ADD_DEVICE_BUTTON_NAME = /加新设备|添加设备|配对新设备|新增设备|add device|pair.*device|new device/iu;
 const RENAME_CONTROL = /改名|重命名|起名|rename/iu;
 
@@ -104,20 +104,9 @@ async function openRenameInput(page: Page, agentId: string): Promise<Locator> {
   return input;
 }
 
-async function openMobileBottomEntry(page: Page, testId: "issues-open-button" | "ci-open-button"): Promise<void> {
+async function openMobileBottomEntry(page: Page, target: "issues" | "ci"): Promise<void> {
   await settleFrames(page);
-  const direct = page.getByTestId(testId).filter({ visible: true }).first();
-  const drawerTrigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
-  await page.locator(`[data-testid="${testId}"], [data-testid="mobile-drawer-trigger"]`).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 5_000 });
-  if ((await direct.count()) > 0) {
-    await direct.click();
-    return;
-  }
-  await drawerTrigger.click({ timeout: 5_000 });
-  const inDrawer = page.getByTestId("mobile-drawer-content").getByTestId(testId).filter({ visible: true }).first();
-  await inDrawer.waitFor({ state: "visible", timeout: 5_000 });
-  await inDrawer.click();
-  await expect.poll(() => page.getByTestId("mobile-drawer-content").filter({ visible: true }).count(), { timeout: 5_000 }).toBe(0);
+  await openBoardPage(page, target, { triggerPressMs: 5_000 });
 }
 
 async function readComposerBoxState(page: Page): Promise<z.infer<typeof ComposerBoxStateSchema>> {
@@ -182,10 +171,7 @@ it("验收第 2 条（配对页与设备页）：手机宽度下配对页（390�
 
     const devicesTarget = await openSignedInBoard(env, { profile: "android_chrome", locale: "zh-CN", viewport: MOBILE_390 });
     try {
-      const entry = devicesTarget.page.getByRole("button", { name: DEVICES_ENTRY_NAME })
-        .or(devicesTarget.page.getByRole("link", { name: DEVICES_ENTRY_NAME }))
-        .or(devicesTarget.page.getByRole("tab", { name: DEVICES_ENTRY_NAME })).first();
-      await entry.click();
+      await openBoardPage(devicesTarget.page, "devices", { entryMs: null });
       await expect.poll(async () => (await devicesTarget.page.locator("body").innerText()).includes("Desk Pad"), { message: "390px 设备页列出预置设备", timeout: 5_000 }).toBe(true);
       expect(smallControls(await scanTypableFontSizes(devicesTarget.page)), "390px 设备页所有可打字框 ≥ 16px").toEqual([]);
       await devicesTarget.page.getByRole("button", { name: ADD_DEVICE_BUTTON_NAME }).first().click();
@@ -199,12 +185,12 @@ it("验收第 2 条（工单/CI 筛选框与手机起名框）：390×844 下项
   await withRenameBoard(renameRepoLayout, async ({ boot, open }) => {
     const page = await open(await boot());
     await page.setViewportSize(MOBILE_390);
-    await openMobileBottomEntry(page, "issues-open-button");
+    await openMobileBottomEntry(page, "issues");
     const issuesSelect = page.getByTestId("sidebar-issues-page").locator("select").first();
     await issuesSelect.waitFor({ state: "visible", timeout: 5_000 });
     expect.soft(await readLocatorFontSize(issuesSelect), "390px 工单页项目筛选 <select> ≥ 16px").toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);
 
-    await openMobileBottomEntry(page, "ci-open-button");
+    await openMobileBottomEntry(page, "ci");
     const ciSelect = page.getByTestId("sidebar-ci-page").locator("select").first();
     await ciSelect.waitFor({ state: "visible", timeout: 5_000 });
     expect.soft(await readLocatorFontSize(ciSelect), "390px CI 页项目筛选 <select> ≥ 16px").toBeGreaterThanOrEqual(MIN_MOBILE_FONT_PX);

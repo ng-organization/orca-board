@@ -27,6 +27,7 @@ import {
   setViewportWidth,
   textOf,
 } from "../../testing/sidebar-tabs/sidebar-issues-test-fixture.tsx";
+import { switchBoardLocale } from "../../testing/board-shell/open-board-page-test-fixture.ts";
 
 afterEach(() => {
   cleanup();
@@ -54,7 +55,7 @@ it("renders CI header project & runner summary only when ready, updating across 
   const ci = new FakeCiApi([]);
   ci.reply = () => pending.promise;
 
-  const { user, sidebar, page } = await openCi("zh-CN", ci);
+  const { user, page } = await openCi("zh-CN", ci);
   expect(readSubpageHeaderText()).not.toMatch(/个项目/u);
 
   pending.resolve(makeCiProjects());
@@ -63,16 +64,14 @@ it("renders CI header project & runner summary only when ready, updating across 
     expect(readSubpageHeaderText()).toMatch(/2\s*个项目\s*·\s*3\s*台自托管机器/u);
   });
 
-  const localeToggle = sidebar.querySelector<HTMLElement>('[data-testid="locale-toggle"]');
-  if (localeToggle === null) throw new Error("missing locale-toggle");
-  await user.click(localeToggle);
+  await switchBoardLocale((el) => user.click(el));
   await waitFor(() => {
     const headerText = readSubpageHeaderText();
     expect(headerText).toMatch(/\b2\s+projects\s*·\s*3\s+self-hosted\s+runners\b/u);
     expect(headerText).not.toMatch(/[\u4e00-\u9fff]/u);
   });
 
-  await user.click(localeToggle);
+  await switchBoardLocale((el) => user.click(el));
   await waitFor(() => {
     expect(readSubpageHeaderText()).toMatch(/2\s*个项目\s*·\s*3\s*台自托管机器/u);
   });

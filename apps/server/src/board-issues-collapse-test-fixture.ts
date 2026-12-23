@@ -12,6 +12,7 @@ import { z } from "zod";
 import { createScopedBoardContexts, getSharedBoardBrowser, type ScopedBoardContexts } from "./board-browser-test-fixture.ts";
 import { fakeHcSource, freshLoginUrl, startBoardServer } from "./board-composer-slash-picker-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #930 验收测试夹具：真后台 + 预打包看板 + 假 herdr-core（每个项目一个带 GitHub origin 的仓库、一个 AI），共享浏览器。
 // 工单列表和详情一律在浏览器里用 context.route 回假数据（不改后台、不碰 GitHub）。项目和单的内容由测试文件给。
@@ -142,19 +143,6 @@ export interface IssuesWindow {
   readonly close: () => Promise<void>;
 }
 
-async function openIssuesPage(page: Page, press: (target: Locator) => Promise<void>): Promise<void> {
-  const entry = page.getByTestId("issues-open-button").filter({ visible: true }).first();
-  const drawer = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
-  await entry.or(drawer).first().waitFor({ state: "visible", timeout: 8_000 });
-  if (await entry.isVisible()) {
-    await press(entry);
-  } else {
-    await press(drawer);
-    await press(page.getByTestId("mobile-drawer-content").getByTestId("issues-open-button").first());
-  }
-  await page.getByTestId("sidebar-issues-page").waitFor({ state: "visible" });
-}
-
 async function openWindow(
   contexts: ScopedBoardContexts<BrowserContext>, server: RunningServer, state: IssuesRouteState, vp: ViewportSpec,
   initScript: string | undefined,
@@ -168,12 +156,12 @@ async function openWindow(
   page.on("pageerror", (err) => { pageErrors.push(err.message); });
   const press = (target: Locator): Promise<void> => (vp.touch ? target.tap() : target.click());
   await page.goto(await freshLoginUrl(server));
-  await openIssuesPage(page, press);
+  await openBoardPage(page, "issues", { press, entryMs: 8_000, pageMs: null });
   return {
     page, issues: page.getByTestId("sidebar-issues-page"), pageErrors, press,
     listCalls: (spec) => state.calls.get(spec.name) ?? 0,
     heal: (spec) => { state.failing.delete(spec.name); },
-    reload: async () => { await page.reload(); await openIssuesPage(page, press); },
+    reload: async () => { await page.reload(); await openBoardPage(page, "issues", { press, entryMs: 8_000, pageMs: null }); },
     close: () => context.close(),
   };
 }

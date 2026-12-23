@@ -18,6 +18,7 @@ import type { ConversationStreamAdapter } from "../../conversation/session/conve
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { createMemoryStorage, QueueStream } from "../conversation/board-conversation-test-fixture.ts";
+import { openBoardPage } from "./open-board-page-test-fixture.ts";
 
 const ALPHA_ID = "repo:1111111111111111";
 const BETA_ID = "repo:2222222222222222";
@@ -50,7 +51,7 @@ async function expandAndOpenAlphaAgent(user: ReturnType<typeof userEvent.setup>)
 }
 
 async function openIssuesAndExpandAlpha(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(screen.getByTestId("issues-open-button"));
+  await openBoardPage((el) => user.click(el), "issues");
   const alphaCard = await screen.findByTestId(`issues-project-${ALPHA_ID}`);
   const toggle = within(within(alphaCard).getByRole("heading", { level: 3 })).getByRole("button");
   if (toggle.getAttribute("aria-expanded") === "false") {

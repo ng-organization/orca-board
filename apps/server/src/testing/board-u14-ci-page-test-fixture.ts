@@ -12,6 +12,7 @@ import {
 import { withBoardTools } from "./project-other-group-board-test-fixture.ts";
 import type { CoreTerminalSpec } from "./project-other-group-core-test-fixture.ts";
 import { makeRepo, readAgents, withOtherGroupEnv } from "./project-other-group-test-fixture.ts";
+import { openBoardPage } from "./board-open-page-test-fixture.ts";
 
 // Browser e2e fixture for #651 (U14 CI page):
 // real backend with two remote_repo projects + built board + Playwright + /api/ci route control.
@@ -109,12 +110,7 @@ export async function withU14CiBoard(
 
 export async function openCiPage(page: Page): Promise<void> {
   await waitForBoardReady(page);
-  const direct = page.getByTestId("ci-open-button").filter({ visible: true }).first();
-  if ((await direct.count()) === 0) {
-    await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().click();
-  }
-  await page.getByTestId("ci-open-button").filter({ visible: true }).first().click();
-  await page.getByTestId("sidebar-ci-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+  await openBoardPage(page, "ci", { entryMs: null, pageMs: 8_000 });
 }
 
 const CiHeaderInfoSchema = z.object({

@@ -18,6 +18,7 @@ import {
   UpgradableEventStream, backgroundWhile, blockBrowserStorages, mountBoardWithoutReloadProp, restoreBrowserStorages,
   setNavigatorLanguage, stubPageReload, watchUncaughtErrors, type BlockMode, type ErrorWatch,
 } from "./storage-blocked-test-fixture.tsx";
+import { switchBoardLocale, waitForBoardEntries } from "./open-board-page-test-fixture.ts";
 
 const BLOCK_MODES: ReadonlyArray<{ readonly mode: BlockMode; readonly label: string }> = [
   { mode: "getter-throws", label: "一取 localStorage / sessionStorage 就抛 SecurityError" },
@@ -99,13 +100,13 @@ it.each(BLOCK_MODES)(
     setNavigatorLanguage("en-US");
     installHealthStub(build("b1"));
     mountBoardWithoutReloadProp(new UpgradableEventStream().adapter);
-    await screen.findByTestId("locale-toggle");
+    await waitForBoardEntries();
     await flushAsync();
     expect(document.documentElement.lang, "浏览器语言是英文 → 看板默认英文").toBe("en");
 
-    fireEvent.click(screen.getByTestId("locale-toggle"));
+    await switchBoardLocale((el) => fireEvent.click(el));
     await waitFor(() => { expect(document.documentElement.lang, "点一下切到中文").toBe("zh-CN"); });
-    fireEvent.click(screen.getByTestId("locale-toggle"));
+    await switchBoardLocale((el) => fireEvent.click(el));
     await waitFor(() => { expect(document.documentElement.lang, "再点一下切回英文").toBe("en"); });
 
     expect(screen.queryByTestId("error-banner"), "页面上不出错误提示").toBeNull();

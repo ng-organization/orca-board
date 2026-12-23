@@ -160,17 +160,8 @@ async function openQuotaPage(
 }
 
 // ───────── Locators (by landmark, role and accessible name) ─────────
-/** The visible bottom-entries landmark (in the open drawer when there is one). */
-export function visibleBottomNav(page: Page, navName: RegExp): Locator {
-  return page.getByRole("navigation", { name: navName }).filter({ visible: true }).last();
-}
-
 export function drawerBottomNav(page: Page, navName: RegExp): Locator {
   return page.getByTestId("mobile-drawer-content").getByRole("navigation", { name: navName });
-}
-
-export function entryButton(nav: Locator, name: string): Locator {
-  return nav.getByRole("button", { name, exact: true });
 }
 
 export function visibleButton(page: Page, name: RegExp): Locator {

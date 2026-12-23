@@ -12,6 +12,7 @@ import {
 } from "./board-alerts-data-test-fixture.ts";
 import { renderAlertsBoard, tap, type BoardEventFeed } from "./board-alerts-render-test-fixture.tsx";
 import { createAlertsFakeServer } from "./board-alerts-server-test-fixture.ts";
+import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
 
 export type SummaryDevice = "desktop" | "iphone_standalone";
 
@@ -112,11 +113,7 @@ export async function openConversation(board: SummaryBoard, spec: AgentSpec): Pr
 }
 
 export async function openDevicesPage(board: SummaryBoard): Promise<void> {
-  const scope = board.device === "desktop" ? document.body : (await showLeftList(board)).closest('[role="dialog"]') ?? document.body;
-  const entry = within(scope instanceof HTMLElement ? scope : document.body).getAllByTestId("devices-open-button").find(isShown);
-  if (entry === undefined) throw new Error("devices page entry not found");
-  await board.press(entry);
-  await screen.findByTestId("devices-view");
+  await openBoardPage(board.press, "devices");
   await waitFor(() => { expect(screen.queryByRole("dialog"), "drawer closes on the devices page").toBeNull(); });
 }
 

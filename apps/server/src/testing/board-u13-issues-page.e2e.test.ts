@@ -13,6 +13,7 @@ import {
   type MultiRepoGhData,
 } from "./board-u13-issues-page-test-fixture.ts";
 import { closedIssue, isoDaysAgo, openIssue } from "./issues-api-gh-test-fixture.ts";
+import { switchBoardLocale } from "./board-open-page-test-fixture.ts";
 
 // #650（界面重做 U13：工单页和工单详情）开工前验收测试。
 // 全程使用真实后端（含多仓库假 gh CLI）+ 真实构建前端 + Playwright，只依赖稳定 data-testid、ARIA 与词典可见文字。
@@ -239,10 +240,10 @@ it("#650 验收 4（工单详情完整内容、留言带数量与页头操作）
     expect(await ghLink.getAttribute("target")).toBe("_blank");
     expect(await ghLink.getAttribute("rel")).toContain("noopener");
 
-    await page.locator('aside.board-sidebar [data-testid="locale-toggle"]').click();
+    await switchBoardLocale(page);
     await detailView.getByRole("link", { name: "Open on GitHub" }).first().waitFor({ state: "visible", timeout: 5_000 });
     const enHeadings = (await detailView.getByRole("heading").allInnerTexts()).map((s) => s.replace(/\s+/gu, " ").trim());
-    await page.locator('aside.board-sidebar [data-testid="locale-toggle"]').click();
+    await switchBoardLocale(page);
 
     await detailView.getByTestId("issue-detail-close").click();
     await expect.poll(() => page.getByTestId("issue-detail-view").filter({ visible: true }).count(), { timeout: 5_000 }).toBe(0);

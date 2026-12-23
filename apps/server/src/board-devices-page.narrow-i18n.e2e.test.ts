@@ -11,6 +11,7 @@ import {
 import { decodeRenderedQr } from "./board-devices-qr-decode-test-fixture.ts";
 import { horizontalOverflow } from "./board-offline-notice-test-fixture.ts";
 import { withPairingBoard, type PairingBoardEnv } from "./board-pairing-page-test-fixture.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #573 / #640 验收标准第 7 条：
 // 390px、360px 宽度下中英文设备页（含列表、本机标记、很久没用标记、撤设备二次确认）
@@ -44,7 +45,7 @@ async function checkNarrowDevicesAndRevokeConfirm(
     .or(page.getByRole("tab", { name: DEVICES_ENTRY_NAME }))
     .first();
   await expectFitsWidth(entry, width, `${tag}入口`);
-  await entry.click();
+  await openBoardPage(page, "devices", { entryMs: null });
 
   await expect.poll(async () => (await page.locator("body").innerText()).includes("Old Phone"), {
     message: `${tag}：列出超 30 天设备`,

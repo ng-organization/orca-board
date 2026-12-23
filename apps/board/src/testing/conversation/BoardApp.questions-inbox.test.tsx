@@ -16,6 +16,7 @@ import {
   makeSeg5BoardSnapshot,
   type FakeSeg5ServerState,
 } from "./board-questions-test-fixture.ts";
+import { switchBoardLocale } from "../board-shell/open-board-page-test-fixture.ts";
 
 function setupSeg5Board(state: FakeSeg5ServerState) {
   const storage = createMemoryStorage();
@@ -93,7 +94,7 @@ async function verifyRemoteMachineLoginLock(user: ReturnType<typeof userEvent.se
   expect(screen.queryByTestId("question-login-notice-q:login_machine_m2")).toBeNull();
   expect(within(lockBanner).getByRole("button", { name: "看终端画面" })).toBeTruthy();
 
-  await user.click(screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => user.click(el));
   expect(screen.getByTestId("composer-lock-banner").textContent).toContain("Machine gpu-box requires re-login");
   expect(within(screen.getByTestId("composer-lock-banner")).getByRole("button", { name: "Terminal screen" })).toBeTruthy();
 }

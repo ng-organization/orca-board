@@ -15,6 +15,7 @@ import {
   type FastOpenAgent,
   type FastOpenHarness,
 } from "./conversation-fast-open-test-fixture.tsx";
+import { switchBoardLocale } from "../../testing/board-shell/open-board-page-test-fixture.ts";
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -102,7 +103,7 @@ it("[AC-3] 桌面 A → B → A：切回 A 瞬间先显示 A 上次的真实内�
   }, { timeout: 100 });
   await waitFor(() => { expect(h.server.firstScreenCalls(a.id).length, "切回 A 应重新读首屏").toBeGreaterThan(firstScreensBefore); });
 
-  await user.click(screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => user.click(el));
   expect(screen.getAllByText(/Updating/iu).length, "英文下提示为「Updating…」").toBeGreaterThan(0);
   expect(screen.queryByText(/更新中/u)).toBeNull();
   expectLastSeenAContent();

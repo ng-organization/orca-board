@@ -18,6 +18,7 @@ import {
   waitSeg5QuestionOnce,
 } from "./board-seg5-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import { switchBoardLocale } from "./testing/board-open-page-test-fixture.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
@@ -208,7 +209,7 @@ async function verifyReconnectSyncAndPrivacy(
   await page.getByTestId("mobile-drawer-trigger").click();
   const drawer = page.getByTestId("mobile-drawer-content");
   await drawer.waitFor({ state: "visible" });
-  await drawer.getByTestId("locale-toggle").click();
+  await switchBoardLocale(page);
   await page.keyboard.press("Escape");
   await page.getByText("Allow once").waitFor({ state: "visible" });
 }

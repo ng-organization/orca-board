@@ -24,13 +24,13 @@ import {
   BETA,
   BETA_ID,
   OPEN_AGENT,
-  bottomEntryByTestId,
   chooseFilter,
   detailStage,
   issuesPage,
   setViewportWidth,
   textOf,
 } from "./sidebar-issues-test-fixture.tsx";
+import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
 
 // #554 验收标准 3–5（按 #648 U11 更新，组件测试，宽屏 1280px）：主区工单页的读取中、出错重试、切走再切回重读、刷新、只列了一部分。
 
@@ -104,7 +104,7 @@ it("#554 第 4 条（切到工单页、换项目，按 #648 U11 更新）：切�
   const agentRow = sidebar.querySelector<HTMLElement>(`[data-testid="agent-open-${OPEN_AGENT}"]`);
   if (agentRow === null) throw new Error(`missing agent-open-${OPEN_AGENT}`);
   await user.click(agentRow);
-  await user.click(bottomEntryByTestId(sidebar, "issues-open-button"));
+  await openBoardPage((el) => user.click(el), "issues");
   await waitFor(() => { expect(api.callsFor(ALPHA_ID), "切走再切回工单页后重新读").toBeGreaterThan(beforeSwitch); });
 
   const back = await waitFor(() => {

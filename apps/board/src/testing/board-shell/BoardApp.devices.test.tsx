@@ -24,6 +24,7 @@ import {
   createMemoryStorage,
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
+import { backToBoardList, openBoardPage, switchBoardLocale } from "./open-board-page-test-fixture.ts";
 
 const SAMPLE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
 const SERVER_TIME = "2026-12-15T12:00:00.000Z";
@@ -198,17 +199,16 @@ it("toggles devices page on desktop without back/drawer buttons, omits self revo
   const harness = await mountDevicesAppHarness(1280);
 
   await screen.findByTestId("sidebar-project-list");
-  const devicesEntry = screen.getByTestId("devices-open-button");
-  await harness.user.click(devicesEntry);
+  await openBoardPage((el) => harness.user.click(el), "devices");
   await screen.findByText("This MacBook");
   expect(screen.queryByTestId("devices-back-button")).toBeNull();
   expect(screen.queryByTestId("mobile-drawer-trigger")).toBeNull();
 
-  await harness.user.click(devicesEntry);
+  await backToBoardList((el) => harness.user.click(el));
   expect(screen.queryByTestId("devices-view")).toBeNull();
   expect(screen.getByTestId("sidebar-project-list")).toBeTruthy();
 
-  await harness.user.click(devicesEntry);
+  await openBoardPage((el) => harness.user.click(el), "devices");
   const selfRow = await screen.findByTestId(`device-row-${SELF_ID}`);
   expect(selfRow.textContent).toContain("本机");
   expect(within(selfRow).queryByRole("button", { name: /撤/u })).toBeNull();
@@ -238,14 +238,14 @@ it("opens mobile drawer from devices page header hamburger and navigates back vi
   const harness = await mountDevicesAppHarness(390);
 
   await screen.findByTestId("project-list");
-  await harness.user.click(screen.getByTestId("devices-open-button"));
+  await openBoardPage((el) => harness.user.click(el), "devices");
   await screen.findByText("This MacBook");
   expect(screen.queryByTestId("devices-back-button")).toBeNull();
 
   const trigger = screen.getByTestId("mobile-drawer-trigger");
   await harness.user.click(trigger);
-  const drawerDialog = await screen.findByRole("dialog");
-  await harness.user.click(within(drawerDialog).getByTestId("devices-open-button"));
+  await screen.findByRole("dialog");
+  await backToBoardList((el) => harness.user.click(el));
 
   await waitFor(() => {
     expect(screen.queryByTestId("devices-view")).toBeNull();
@@ -282,19 +282,17 @@ it("keeps bottom entries visible on desktop while snapshot is loading so owner c
     />,
   );
   expect(screen.getByTestId("board-loading")).toBeTruthy();
-  await user.click(screen.getByTestId("devices-open-button"));
-
-  const devicesView = await screen.findByTestId("devices-view");
+  const devicesView = await openBoardPage((el) => user.click(el), "devices");
   await screen.findByText("This MacBook");
   expect(devicesView.closest(".board-detail-stage")).toBeNull();
   expect(screen.getAllByTestId("sidebar-bottom-entries")).toHaveLength(1);
   expect(screen.getByTestId("devices-open-button").getAttribute("aria-pressed")).toBe("true");
 
-  await user.click(screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => user.click(el));
   expect(screen.getByTestId(`device-row-${SELF_ID}`).textContent).toContain("This device");
   expect(screen.getByTestId("devices-open-button").textContent).toContain("Devices");
 
-  await user.click(screen.getByTestId("devices-open-button"));
+  await backToBoardList((el) => user.click(el));
   expect(screen.queryByTestId("devices-view")).toBeNull();
   expect(screen.getByTestId("board-loading").textContent).toMatch(/loading/iu);
 });

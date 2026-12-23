@@ -5,10 +5,11 @@ import {
   type RowProbe, type TextMarker,
 } from "./board-quota-measure-test-fixture.ts";
 import {
-  QUOTA_DESKTOP, QUOTA_MOBILE, entryButton, quotaHeading, quotaRefreshButton, quotaRoot, startQuotaBoard, visibleBottomNav,
-  visibleButton, type QuotaBoard, type QuotaPageHandle,
+  QUOTA_DESKTOP, QUOTA_MOBILE, quotaHeading, quotaRefreshButton, quotaRoot, startQuotaBoard,
+  type QuotaBoard, type QuotaPageHandle,
 } from "./board-quota-test-fixture.ts";
 import { LEAK, PRIVATE_TOKENS } from "./quota-tool-output-test-fixture.ts";
+import { openBoardPage, switchBoardLocale, tapEntry } from "./testing/board-open-page-test-fixture.ts";
 
 // #771 验收测试（#738 额度页 5/5）：真后台 + 真浏览器 + 假查额度命令（Claude Code 走公开标准格式、agy 走 agy-swap 格式，
 // Codex 不配命令）。造数里每个账号都带邮箱、工具人名别名、组织名等隐私字段，配置里给短名「主力」「备用」「Gemini 主号（夜班）」。
@@ -17,7 +18,6 @@ import { LEAK, PRIVATE_TOKENS } from "./quota-tool-output-test-fixture.ts";
 
 const TITLE = "额度";
 const NAV = /^(看板底部入口|Board navigation)$/u;
-const LOCALE_TOGGLE = /^(切换界面语言|Switch display language)$/u;
 const PERSON_ALIAS = "王小明（工具别名）";
 const SHORT_NAMES = ["主力", "备用", "Gemini 主号（夜班）"];
 const LEAK_TOKENS = [...PRIVATE_TOKENS, LEAK.email, LEAK.alias, "王小明", "工具别名"];
@@ -144,7 +144,7 @@ async function privateTextHits(handle: QuotaPageHandle): Promise<readonly string
 it("#771 验收 2 + 验收 4 第 7 条（iPhone 390×844 触屏 .tap()）：按程序分组只显示编号/短名，正常、偏高、用满、不限、—、查不到与第三方模型都直接显示，不出现邮箱，整页无横向溢出", async () => {
   const handle = await liveBoard().openPage({ viewport: QUOTA_MOBILE, touch: true });
   try {
-    await entryButton(visibleBottomNav(handle.page, NAV), TITLE).tap();
+    await openBoardPage(handle.page, "quota", { press: tapEntry, entryMs: null });
     await waitForQuotaRows(handle);
     await expectAllStates(handle);
     expect.soft(await privateTextHits(handle), "整页 DOM 文字与属性里没有邮箱、工具人名别名等隐私串").toEqual([]);
@@ -158,7 +158,7 @@ it("#771 验收 2 + 验收 4 第 7 条（iPhone 390×844 触屏 .tap()）：按�
 it("#771 验收 2（电脑 1280×800 鼠标）：同一份数据在宽屏下同样分组、区分全部状态、不出现邮箱", async () => {
   const handle = await liveBoard().openPage({ viewport: QUOTA_DESKTOP, touch: false });
   try {
-    await entryButton(visibleBottomNav(handle.page, NAV), TITLE).click();
+    await openBoardPage(handle.page, "quota", { entryMs: null });
     await waitForQuotaRows(handle);
     await expectAllStates(handle);
     expect(await privateTextHits(handle), "整页 DOM 文字与属性里没有邮箱、工具人名别名等隐私串").toEqual([]);
@@ -168,7 +168,7 @@ it("#771 验收 2（电脑 1280×800 鼠标）：同一份数据在宽屏下同�
 });
 
 async function switchLocale(handle: QuotaPageHandle, expectFirst: string): Promise<readonly string[]> {
-  await visibleButton(handle.page, LOCALE_TOGGLE).click();
+  await switchBoardLocale(handle.page);
   await expect.poll(async () => (await measureBottomNav(handle.page, NAV)).buttons[0]?.text, {
     message: `切换语言后底行第一个入口变成「${expectFirst}」`, timeout: 5_000,
   }).toBe(expectFirst);
@@ -194,7 +194,7 @@ async function expectEnglishQuotaPage(handle: QuotaPageHandle, title: string): P
 it("#771 验收 5（电脑 1280×800）：切到英文后额度页标题、分组状态、窗口标签、原因、刷新按钮与底行入口都切换，切回中文复原", async () => {
   const handle = await liveBoard().openPage({ viewport: QUOTA_DESKTOP, touch: false });
   try {
-    await entryButton(visibleBottomNav(handle.page, NAV), TITLE).click();
+    await openBoardPage(handle.page, "quota", { entryMs: null });
     await waitForQuotaRows(handle);
     expect.soft((await measureBottomNav(handle.page, NAV)).buttons.map((b) => b.text), "中文底行入口").toEqual(["设备", "工单", "CI", "额度", "中/EN"]);
     await expect.poll(() => quotaRefreshButton(quotaRoot(handle.page, TITLE), /^刷新/u).isVisible(), { message: "中文刷新按钮", timeout: 3_000 }).toBe(true);

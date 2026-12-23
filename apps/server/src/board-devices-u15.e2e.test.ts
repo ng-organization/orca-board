@@ -15,6 +15,7 @@ import {
   U15_DESKTOP, U15_MOBILE, U15_SAFE_BOTTOM_PX, U15_SAFE_TOP_PX,
   assertViewportMetaUnlocked, inspectQuietButtonStyle, isLocatorFocused, setSafeAreaInsets,
 } from "./board-u15-test-fixture.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #652（U15）设备页验收测试：页头三条杠抽屉与桌面左栏、添加设备与 390 宽二维码完整、31 天 vs 29 天边界、
 // 本机无撤掉、他机低调撤掉按钮 + Base UI AlertDialog 二次确认、#613 安全区与视口、Tailwind 目录清单。
@@ -37,13 +38,6 @@ const DrawerScrollCheckSchema = z.object({
 });
 const DevicesSafeHeaderSchema = z.object({ headerTop: z.number(), primaryTop: z.number() });
 const DevicesBottomGapSchema = z.object({ canScroll: z.boolean(), bottomGap: z.number() });
-
-async function openDevicesFromEntry(page: Page): Promise<void> {
-  const entry = page.getByTestId("devices-open-button").filter({ visible: true }).first();
-  await entry.waitFor({ state: "visible", timeout: 8_000 });
-  await entry.click();
-  await page.getByTestId("devices-view").waitFor({ state: "visible", timeout: 5_000 });
-}
 
 async function waitForDialogClosed(page: Page, role: "dialog" | "alertdialog"): Promise<void> {
   await expect.poll(
@@ -136,7 +130,7 @@ async function assertTriggerFocusReturned(page: Page, label: string): Promise<vo
 }
 
 async function verifyMobileDevicesDrawer(page: Page): Promise<void> {
-  await openDevicesFromEntry(page);
+  await openBoardPage(page, "devices", { entryMs: 8_000 });
   expect.soft(await page.getByTestId("devices-back-button").count(), "手机设备页不再有旧 devices-back-button").toBe(0);
 
   const trigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true });
@@ -183,7 +177,7 @@ it("#652 验收 1（设备页页头与导航）：手机 390×844 左上三条�
 
     const desktopPage = await openBoard({ viewport: U15_DESKTOP, locale: "zh-CN", waitForList: false });
     try {
-      await openDevicesFromEntry(desktopPage);
+      await openBoardPage(desktopPage, "devices", { entryMs: 8_000 });
       const leftCol = await readLeftColumnBox(desktopPage);
       expect(leftCol, "电脑 1280×800 左栏常开可见").not.toBeNull();
       if (leftCol === null) throw new Error("missing left column");
@@ -206,7 +200,7 @@ it("#652 验收 2（添加设备、390 宽二维码完整、31 天 vs 29 天边�
 
       const zh = await openSignedInBoard(env, { profile: "android_chrome", locale: "zh-CN", viewport: U15_MOBILE });
       try {
-        await openDevicesFromEntry(zh.page);
+        await openBoardPage(zh.page, "devices", { entryMs: 8_000 });
         await expect.poll(async () => (await zh.page.getByTestId("devices-view").innerText()).includes("Stale 31d Pad"), { timeout: 5_000 }).toBe(true);
 
         const addBtn = zh.page.locator('[data-testid="devices-view"] header').getByRole("button", { name: /^添加设备$/u });
@@ -234,7 +228,7 @@ it("#652 验收 2（添加设备、390 宽二维码完整、31 天 vs 29 天边�
 
       const en = await openSignedInBoard(env, { profile: "android_chrome", locale: "en", viewport: U15_MOBILE });
       try {
-        await openDevicesFromEntry(en.page);
+        await openBoardPage(en.page, "devices", { entryMs: 8_000 });
         await expect.poll(async () => (await en.page.getByTestId("devices-view").innerText()).includes("Stale 31d Pad"), { timeout: 5_000 }).toBe(true);
         await en.page.locator('[data-testid="devices-view"] header').getByRole("button", { name: /^Add device$/iu }).waitFor({ state: "visible", timeout: 5_000 });
         expect.soft(await readRowTextWithoutButtons(await findVisibleDeviceRow(en.page, "Stale 31d Pad")), "英文 31 天带 Inactive (30+ days)").toContain("Inactive (30+ days)");
@@ -254,7 +248,7 @@ it("#652 验收 3（本机无撤掉、他机低调按钮 + AlertDialog）：本�
     try {
       const selfDevice = (await listBackendDevices(env)).devices.find((d) => d.id !== spare.deviceId);
       if (selfDevice === undefined) throw new Error("missing self device");
-      await openDevicesFromEntry(target.page);
+      await openBoardPage(target.page, "devices", { entryMs: 8_000 });
       await expect.poll(async () => (await target.page.getByTestId("devices-view").innerText()).includes(spare.name), { timeout: 5_000 }).toBe(true);
 
       const selfRow = await findVisibleDeviceRow(target.page, selfDevice.name);
@@ -303,7 +297,7 @@ it("#652 验收 4（设备页 #613 安全区视口）：390×844 注入 59px/34p
     }
     const mobile = await openSignedInBoard(env, { profile: "iphone_standalone", locale: "zh-CN", viewport: U15_MOBILE });
     try {
-      await openDevicesFromEntry(mobile.page);
+      await openBoardPage(mobile.page, "devices", { entryMs: 8_000 });
       await expect.poll(async () => (await mobile.page.getByTestId("devices-view").innerText()).includes("List Device 16"), { timeout: 5_000 }).toBe(true);
       await assertViewportMetaUnlocked(mobile.page);
 

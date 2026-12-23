@@ -9,6 +9,7 @@ import {
   type Box,
   type ShellTerminal,
 } from "./board-shell-test-fixture.ts";
+import { switchBoardLocale } from "./testing/board-open-page-test-fixture.ts";
 
 // #641 改写自 #398 验收第 3 条：全局顶栏与连接状态小标退场后，列表顶部放「对话」与等待数摘要，
 // 列表底部放「设备」与「中/EN」入口；宽屏均位于常驻左栏内，窄屏分列满屏列表上下；中英文按钮平时背景透明且可切语言。
@@ -94,7 +95,7 @@ async function readLocaleButtonAlpha(page: Page): Promise<number> {
 }
 
 async function expectLocaleSwitchesToEnglish(page: Page, size: string): Promise<void> {
-  await page.getByTestId("locale-toggle").filter({ visible: true }).click();
+  await switchBoardLocale(page);
   await expect.poll(() => page.evaluate("document.documentElement.lang"), { message: `${size}：点中英文按钮后界面换成英文`, timeout: 3_000 }).toBe("en");
   const header = page.getByTestId("sidebar-header").filter({ visible: true });
   await header.getByText(LIST_HEADING.en, { exact: true }).waitFor({ state: "visible", timeout: 3_000 });

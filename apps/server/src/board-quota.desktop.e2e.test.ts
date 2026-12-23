@@ -2,9 +2,10 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { routeQuotaPayload } from "./board-quota-data-test-fixture.ts";
 import { measureBottomNav, probeRow, type NavMetrics } from "./board-quota-measure-test-fixture.ts";
 import {
-  QUOTA_DESKTOP, entryButton, quotaHeading, quotaRefreshButton, quotaRoot, startQuotaBoard, visibleBottomNav,
+  QUOTA_DESKTOP, quotaHeading, quotaRefreshButton, quotaRoot, startQuotaBoard,
   type QuotaBoard, type QuotaResponder,
 } from "./board-quota-test-fixture.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #771 验收测试（#738 额度页 5/5），电脑 1280×800、用鼠标：
 // 验收 1（左栏点「额度」进页并高亮，左栏底行 5 入口单行无溢出）、验收 3（点「刷新」发 refresh=true、刷新中禁用；
@@ -58,7 +59,7 @@ it("#771 验收 1（电脑 1280×800 鼠标）：左栏点「额度」进入额�
   const handle = await liveBoard().openPage({ viewport: QUOTA_DESKTOP, touch: false });
   const { page } = handle;
   try {
-    await entryButton(visibleBottomNav(page, NAV), TITLE).click();
+    await openBoardPage(page, "quota", { entryMs: null });
     await quotaHeading(page, TITLE).waitFor({ state: "visible", timeout: 5_000 });
     const nav = await measureBottomNav(page, NAV);
     expectSingleRow(nav);
@@ -83,7 +84,7 @@ it("#771 验收 3（电脑鼠标）：点「刷新」发 refresh=true、刷新�
   const handle = await liveBoard().openPage({ viewport: QUOTA_DESKTOP, touch: false, respond });
   const { page } = handle;
   try {
-    await entryButton(visibleBottomNav(page, NAV), TITLE).click();
+    await openBoardPage(page, "quota", { entryMs: null });
     await quotaHeading(page, TITLE).waitFor({ state: "visible", timeout: 5_000 });
     await expect.poll(async () => (await probeRow(page, TITLE, FIRST_ROW)).found, { message: "额度页列出第一次的数据", timeout: 5_000 }).toBe(true);
     const refresh = quotaRefreshButton(quotaRoot(page, TITLE), REFRESH);

@@ -9,6 +9,7 @@ import { createBrowserCredentialStore, type StorageLike } from "../../pairing/sh
 import { writeTokenToIndexedDb, type IndexedDbFactoryLike } from "../../pairing/shell/indexed-db-credentials.ts";
 import { createBoardApiClient, type BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { QueueStream, createFakeSeg3Fetch, makeSeg3BoardSnapshot } from "../conversation/board-conversation-test-fixture.ts";
+import { openBoardPage } from "./open-board-page-test-fixture.ts";
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -214,8 +215,7 @@ it("keeps wide-viewport devices page unlocked before snapshot arrives and locks 
         eventStreamAdapter={{ subscribeEvents: () => new Promise((...args) => { rejectSse = args[1]; }) }}
       />,
     );
-    screen.getByRole("button", { name: /^设备$/u }).click();
-    const devicesBefore = await screen.findByTestId("devices-view");
+    const devicesBefore = await openBoardPage((el) => { el.click(); }, "devices");
     const shell = view.container.querySelector(".board-shell");
     expect(shell?.classList.contains("board-shell--detail-open")).toBe(false);
     expect(devicesBefore.closest(".board-detail-stage")).toBeNull();

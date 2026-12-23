@@ -19,6 +19,7 @@ import {
   type FakeHerdrServerHandle,
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #532 验收标准第 6 条（真浏览器 + 假 herdr-core，手机宽 390×844）：能切到工单页、能用项目筛选控件，整页不出现横向滚动。
 // 造的看板：两个带 GitHub origin 的仓库（remote_repo）、一个没 origin 的本地仓库（local）、一个不在仓库里的目录（其他），
@@ -90,28 +91,10 @@ async function asOwner(server: RunningServer, method: "GET" | "POST", path: stri
 
 const ProjectsSchema = z.object({ projects: z.array(z.object({ id: z.string(), name: z.string(), kind: z.string() })) });
 
-async function visibleIssuesEntry(page: Page): Promise<Locator | null> {
-  const buttons = page.getByTestId("issues-open-button");
-  const count = await buttons.count();
-  for (let i = 0; i < count; i += 1) {
-    const button = buttons.nth(i);
-    if (await button.isVisible()) return button;
-  }
-  return null;
-}
-
 async function openMobileIssuesEntry(page: Page): Promise<void> {
   await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
   await page.waitForTimeout(300);
-  const direct = await visibleIssuesEntry(page);
-  if (direct !== null) {
-    await direct.click();
-    return;
-  }
-  await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().click({ timeout: 5_000 });
-  const inDrawer = page.getByTestId("mobile-drawer-content").getByTestId("issues-open-button").first();
-  await inDrawer.waitFor({ state: "visible", timeout: 5_000 });
-  await inDrawer.click();
+  await openBoardPage(page, "issues", { triggerPressMs: 5_000 });
 }
 
 async function chooseProject(issuesPage: Locator, name: string): Promise<void> {

@@ -19,6 +19,7 @@ import { eventually, holdsFor, liveScreen, waitScreenShows } from "./board-live-
 import { startServer } from "./index.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
 import { writeFakeHcRelay } from "./testing/fake-herdr-protocol.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 const DESKTOP_SIZE = { cols: 148, rows: 40 } as const;
 const SHELL_SPEC = { address: "t1", name: "vt625-shell", cols: 148, rows: 40 } as const;
@@ -144,12 +145,17 @@ async function openPlainFromList(page: Page, name: string): Promise<void> {
 }
 
 async function leaveMobileTerminalViaDrawer(page: Page, toAgentAddress?: string): Promise<void> {
+  if (toAgentAddress === undefined) {
+    await openBoardPage(page, "devices", { entryMs: null, pageMs: null });
+    await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
+    return;
+  }
   const trigger = page.getByTestId("mobile-drawer-trigger");
   await trigger.waitFor({ state: "visible" });
   await trigger.click();
   const drawer = page.getByTestId("mobile-drawer-content");
   await drawer.waitFor({ state: "visible" });
-  await (toAgentAddress !== undefined ? drawer.getByTestId(`agent-open-m1:${toAgentAddress}`) : drawer.getByTestId("devices-open-button")).click();
+  await drawer.getByTestId(`agent-open-m1:${toAgentAddress}`).click();
   await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
 }
 
