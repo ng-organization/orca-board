@@ -20,7 +20,7 @@ import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { buildInboxAsk, parseTicketLabel, placeReport, type PlacedReport } from "./work-group-ask-entry.ts";
 import { runInAskLane } from "./work-group-ask-lane.ts";
-import { isAwaitingAnswer, isReportedByLead } from "./work-group-asks.ts";
+import { isAwaitingAnswer, isReportedByLead, tagEntryToAnswer } from "./work-group-asks.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
 import {
@@ -100,7 +100,8 @@ export interface DeliverReportParams extends ReportTarget {
 }
 
 export type DeliverReportOutcome =
-  | { readonly ok: true; readonly deduplicated: boolean; readonly deliveredReportSeq: number; readonly queueAdvanced?: WorkGroupQueueAdvanced }
+  /** `entryId` 是收件箱里那一条的编号；重复上报时那条已经不在了就没有。 */
+  | { readonly ok: true; readonly deduplicated: boolean; readonly deliveredReportSeq: number; readonly entryId?: string; readonly queueAdvanced?: WorkGroupQueueAdvanced }
   | { readonly ok: false; readonly code: "WORK_GROUP_NOT_FOUND" }
   | { readonly ok: false; readonly code: "INVALID_INPUT"; readonly field: string; readonly message: string }
   | { readonly ok: false; readonly code: "BACKEND_UNAVAILABLE"; readonly message: string };
@@ -244,7 +245,7 @@ function beginQueuedReportCas(params: DeliverReportParams, expectedQueueHead: nu
 function sendWake(params: DeliverReportParams, entry: WorkGroupInboxEntry, leadRef: string, queueAdvanced?: WorkGroupQueueAdvanced): Promise<WorkGroupQueueAdvanced | undefined> {
   return wakeLeadForReport({
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, leadRef,
-    baseText: `[${params.groupId}] ${params.resolvedMember.terminalId} (${entry.role}) ${entry.kind} #${String(params.seq)}: ${entry.summary}`,
+    baseText: `[${params.groupId}] ${params.resolvedMember.terminalId} (${entry.role}) ${entry.kind} #${String(params.seq)}: ${entry.summary}${tagEntryToAnswer(entry)}`,
     machineCtx: params.machineCtx,
     ...(params.listedTerminals !== undefined ? { listedTerminals: params.listedTerminals } : {}),
     ...(queueAdvanced !== undefined ? { queueAdvanced } : {}),
@@ -284,16 +285,15 @@ async function recordAndWake(params: DeliverReportParams, entry: WorkGroupInboxE
   const queueAdvanced = await sendWake(params, recorded, roster.leadTerminalId, advance);
   const deliveredReportSeq = await advanceDeliveredSeqCas(params, recorded.recoveredFromLabel !== true);
   if (deliveredReportSeq === null) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
-  return { ok: true, deduplicated: false, deliveredReportSeq, ...(queueAdvanced !== undefined ? { queueAdvanced } : {}) };
+  return { ok: true, deduplicated: false, deliveredReportSeq, entryId: recorded.id, ...(queueAdvanced !== undefined ? { queueAdvanced } : {}) };
 }
 
 /**
  * 序号到了只说明负责人被叫过或这次被拒过，不等于正式办完：
  * 收件箱里还是占位、这一号没有条目（被拒后撤掉了）、换单还没收尾，这三种正式的都要照常处理。
  */
-async function isFormallySettled(params: DeliverReportParams, roster: WorkGroupRosterDoc, deliveredSeq: number): Promise<boolean> {
+function isFormallySettled(params: DeliverReportParams, roster: WorkGroupRosterDoc, deliveredSeq: number, recorded: WorkGroupInboxEntry | undefined): boolean {
   if (matchesPendingQueueAdvance(roster.pendingQueueAdvance, params.resolvedMember, params.seq, params.machineCtx)) return false;
-  const recorded = await readReportEntry(params);
   return recorded === undefined ? deliveredSeq > params.seq : recorded.recoveredFromLabel !== true;
 }
 
@@ -309,8 +309,11 @@ export async function deliverInLane(params: DeliverReportParams): Promise<Delive
   const state = await readRosterForReport(params);
   if (state === null) return { ok: false, code: "WORK_GROUP_NOT_FOUND" };
   const { roster, deliveredSeq } = state;
-  if (deliveredSeq >= params.seq && (params.recoveredFromLabel || (await isFormallySettled(params, roster, deliveredSeq)))) {
-    return { ok: true, deduplicated: true, deliveredReportSeq: deliveredSeq };
+  if (deliveredSeq >= params.seq) {
+    const recorded = params.recoveredFromLabel ? undefined : await readReportEntry(params);
+    if (params.recoveredFromLabel || isFormallySettled(params, roster, deliveredSeq, recorded)) {
+      return { ok: true, deduplicated: true, deliveredReportSeq: deliveredSeq, ...(recorded !== undefined ? { entryId: recorded.id } : {}) };
+    }
   }
   const isFromLead = isReportFromLead(params, roster);
   const entry = buildInboxEntry(withMemberIssue(params, isFromLead), roster);

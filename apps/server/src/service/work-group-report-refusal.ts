@@ -1,7 +1,9 @@
 import {
   ReportWorkGroupInputSchema,
   WorkGroupInboxDocSchema,
+  WorkGroupRosterDocSchema,
   workGroupInboxDocName,
+  workGroupRosterDocName,
   type Identity,
   type ReportWorkGroupInput,
   type WorkGroupInboxDoc,
@@ -9,11 +11,12 @@ import {
 import { z } from "zod";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { checkGroupAccess } from "./work-group-access.ts";
-import { casUpdateDoc } from "./work-group-doc-cas.ts";
+import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import {
   advanceDeliveredSeqCas, deliverInLane, findReportEntry, readReportEntry,
   type DeliverReportOutcome, type DeliverReportParams, type ReportTarget,
 } from "./work-group-inbox.ts";
+import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
 import { runInReportLane } from "./work-group-report-lane.ts";
 
 export type RefusedReportRef = Pick<ReportWorkGroupInput, "groupId" | "from" | "seq">;
@@ -41,17 +44,19 @@ function wearsReportLabel(target: ReportTarget, terminals: readonly HerdrTermina
 }
 
 async function removePlaceholder(target: ReportTarget): Promise<void> {
-  await casUpdateDoc<WorkGroupInboxDoc, undefined>({
+  const roster = await readDocOrNull(target.herdrClient, workGroupRosterDocName(target.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw));
+  const removed = await casUpdateDoc<WorkGroupInboxDoc, boolean>({
     herdrClient: target.herdrClient,
     herdrDispatch: target.herdrDispatch,
     docName: workGroupInboxDocName(target.groupId),
     parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
     mutate: (current) => {
       const entry = findReportEntry(current?.entries ?? [], target);
-      if (current === null || entry?.recoveredFromLabel !== true) return { nextDoc: current, shouldWrite: false, result: undefined };
-      return { nextDoc: { ...current, entries: current.entries.filter((item) => item !== entry) }, shouldWrite: true, result: undefined };
+      if (current === null || entry?.recoveredFromLabel !== true) return { nextDoc: current, shouldWrite: false, result: false };
+      return { nextDoc: { ...current, entries: current.entries.filter((item) => item !== entry) }, shouldWrite: true, result: true };
     },
   });
+  if (removed) notifyInboxChanged(target.herdrClient, { projectId: roster.value?.projectId ?? null, groupId: target.groupId });
 }
 
 async function withdrawInLane(target: ReportTarget, terminals: readonly HerdrTerminal[]): Promise<void> {

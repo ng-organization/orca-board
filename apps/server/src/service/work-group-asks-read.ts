@@ -18,6 +18,7 @@ import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
 import { describeAsk, findAsksBlockingDisband } from "./work-group-asks.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
+import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
 /** A work group id, or `dispatch` for the dispatch inbox. */
 export type InboxGroupId = string;
@@ -115,14 +116,14 @@ export async function readAllInboxes(deps: ReadDeps): Promise<AllInboxes> {
 }
 
 /** Why the group must not be disbanded yet, or `null`. Call it before anything is stopped or cleaned up. */
-export async function checkAsksBeforeDisband(deps: ReadDeps, groupId: WorkGroupDocGroupId): Promise<WorkGroupServiceError | null> {
+export async function checkAsksBeforeDisband(deps: ReadDeps, groupId: WorkGroupDocGroupId, machineCtx: MachineLookupContext): Promise<WorkGroupServiceError | null> {
   const read = await readInbox(deps, groupId);
   if (read.status === "no_group") return null;
   if (read.status === "unreadable") {
     return { ok: false, code: "BACKEND_UNAVAILABLE", message: `Cannot tell whether work group ${groupId} still has unanswered questions: its ${read.missing.doc} could not be read.` };
   }
   const { roster, entries } = read.inbox;
-  const blocking = roster === null ? [] : findAsksBlockingDisband(entries, roster);
+  const blocking = roster === null ? [] : findAsksBlockingDisband(entries, roster, machineCtx);
   if (blocking.length === 0) return null;
   const describe = (entry: WorkGroupInboxEntry): string => {
     const note = describeAsk(entry, roster) === "unrecorded" ? " [the issue is done, but no answer was recorded]" : "";
