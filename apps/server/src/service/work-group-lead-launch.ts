@@ -3,7 +3,7 @@ import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
   DEFAULT_LEAD_ROLE_ID, LOCAL_MACHINE_CODE, ORCA_BASE_ROLE_LABEL, ORCA_BASE_TERMINAL_NAME,
   WorkGroupRoleIdentitySchema, WorkGroupRosterDocSchema, normalizeRoleAccountAliases, parseModelMetadata, resolveRoleTargetMachine, workGroupRosterDocName,
-  type AccountBindingEntry, type AgentId, type AiProgramEntry, type RoleEntry,
+  type AccountBindingEntry, type AiProgramEntry, type RoleEntry,
   type StartWorkGroupInput, type StartWorkGroupOutput, type WorkGroupDocGroupId,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
@@ -16,13 +16,14 @@ import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { deliverFirstMessage } from "./work-group-first-message.ts";
 import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-group-gemini-runner.ts";
-import { launchErrorKind, reportLaunchFailure, runLaunchStep } from "./work-group-launch-failure.ts";
+import { reportLaunchFailure, runLaunchStep } from "./work-group-launch-failure.ts";
+import { rollbackLaunchedRole, runSafeRollback, type LaunchedRoleRollbackState } from "./work-group-launch-rollback.ts";
 import {
-  disbandWorkGroupInDocs, generateGroupId, startWorkGroupInDocs, stopMemberTerminal, type RosterOpContext,
+  disbandWorkGroupInDocs, generateGroupId, startWorkGroupInDocs, type RosterOpContext,
 } from "./work-group-roster-ops.ts";
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
-import { removeStagedRoleDir, stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
+import { stageWorkGroupRoleAssets } from "./work-group-staging.ts";
 import { buildMachineLookupFromViews, resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 interface BaseTerminalRef { readonly terminalId: string; readonly address: string; }
@@ -162,50 +163,12 @@ function buildLeadInitialPrompt(role: RoleEntry, prompt?: string): string {
   return parts.join("\n\n");
 }
 
-export interface LaunchedRoleRollbackState {
-  staged: StagedRoleAssets | null;
-  terminalAddress: string | null;
-  agentId: AgentId | null;
-  credentialRegistered: boolean;
-  tracked: boolean;
-  docsCreated?: boolean;
-}
-
-async function runSafeRollback(logger: ServerLogger, event: string, fn: () => Promise<void> | void): Promise<void> {
-  try {
-    await fn();
-  } catch (err: unknown) {
-    logger.warn(event, { reason: launchErrorKind(err) });
-  }
-}
-
-export async function rollbackLaunchedRole(
-  deps: Pick<DirectLeadLaunchDeps, "herdrClient" | "herdrDispatch" | "authService" | "cleanupTracker" | "logger">,
-  prefix: string,
-  state: LaunchedRoleRollbackState,
-): Promise<void> {
-  if (state.terminalAddress !== null) {
-    const addr = state.terminalAddress;
-    await runSafeRollback(deps.logger, `${prefix}_terminal_failed`, () => stopMemberTerminal(deps.herdrDispatch, addr));
-  }
-  if (state.credentialRegistered && state.agentId !== null) {
-    const id = state.agentId;
-    await runSafeRollback(deps.logger, `${prefix}_cred_failed`, () => { deps.authService?.revokeCredentialsForAgent(id); });
-  }
-  if (state.tracked && state.agentId !== null) deps.cleanupTracker.untrack(state.agentId);
-  if (state.staged !== null) {
-    const dir = state.staged.dirPath;
-    await runSafeRollback(deps.logger, `${prefix}_dir_failed`, () => removeStagedRoleDir(deps.herdrClient, LOCAL_MACHINE_CODE, true, dir));
-  }
-}
-
-async function rollbackDirectLead(deps: DirectLeadLaunchDeps, groupId: WorkGroupDocGroupId, state: LaunchedRoleRollbackState): Promise<void> {
-  await rollbackLaunchedRole(deps, "work_group_direct_lead_rollback", state);
-  if (state.docsCreated === true) {
-    await runSafeRollback(deps.logger, "work_group_direct_lead_rollback_docs_failed", async () => {
-      await disbandWorkGroupInDocs(deps.ctx, { groupId, force: false });
-    });
-  }
+async function rollbackDirectLead(deps: DirectLeadLaunchDeps, groupId: WorkGroupDocGroupId, state: LaunchedRoleRollbackState): Promise<readonly string[]> {
+  const leftovers = await rollbackLaunchedRole(deps, "work_group_direct_lead_rollback", state);
+  if (state.docsCreated !== true) return leftovers;
+  return [...leftovers, ...await runSafeRollback(deps.logger, "work_group_direct_lead_rollback_docs_failed", "work group record", async () => {
+    await disbandWorkGroupInDocs(deps.ctx, { groupId, force: false });
+  })];
 }
 
 function buildLeadIdentity(groupId: WorkGroupDocGroupId, input: StartWorkGroupInput, role: RoleEntry) {
@@ -292,7 +255,7 @@ export async function startWorkGroupWithDirectLead(
     });
     return { ok: true, output: { ...started, baseTerminalId: base.terminalId, leadLaunched: true } };
   } catch (err: unknown) {
-    await rollbackDirectLead(deps, groupId, state);
-    return { ok: false, code: "BACKEND_UNAVAILABLE", message: await reportLaunchFailure({ ...deps, err, address: state.terminalAddress }) };
+    const leftovers = await rollbackDirectLead(deps, groupId, state);
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: await reportLaunchFailure({ ...deps, err, address: state.terminalAddress, leftovers }) };
   }
 }
