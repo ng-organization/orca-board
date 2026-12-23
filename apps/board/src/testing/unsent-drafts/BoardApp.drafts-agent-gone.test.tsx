@@ -66,11 +66,6 @@ async function sendWhileDown(board: UnsentBoard): Promise<void> {
   await screen.findByText(RETRYING);
 }
 
-async function expectReloads(board: UnsentBoard, why: string): Promise<void> {
-  await foregroundAndSettle(health, build("b2"));
-  await waitFor(() => { expect(board.onReload, why).toHaveBeenCalledTimes(1); });
-}
-
 describe.each(VIEWPORTS)("$name $width×$height：甲走了，输入框里的字和图", (view) => {
   beforeEach(() => { enterView(view); });
 
@@ -79,7 +74,8 @@ describe.each(VIEWPORTS)("$name $width×$height：甲走了，输入框里的字
     await typeInComposer(DRAFT);
     if (viewing !== CODER_ID) await board.open(viewing);
     act(() => { board.removeAgent(CODER_ID); });
-    await expectReloads(board, "字看不见也清不掉，不能一直挡着");
+    await foregroundAndSettle(health, build("b2"));
+    await waitFor(() => { expect(board.onReload, "字看不见也清不掉，不能一直挡着").toHaveBeenCalledTimes(1); });
   });
 
   it("同编号再来：字还在、没自动发出去、又算草稿挡着换新版；图没了；人点发送，只送字", async () => {
@@ -133,7 +129,8 @@ describe.each(VIEWPORTS)("$name $width×$height：甲走了，没发出去的消
     await expectStillNoReload(board.onReload);
 
     await board.open(HELPER_ID);
-    await expectReloads(board, "离开就删，没有东西挡着了");
+    await foregroundAndSettle(health, build("b2"));
+    await waitFor(() => { expect(board.onReload, "离开就删，没有东西挡着了").toHaveBeenCalledTimes(1); });
   });
 
   it("第一次请求还没回就走了，随后回的是没准备好：不再试，也不送给同编号再来的；字回到输入框，能接着打", async () => {
