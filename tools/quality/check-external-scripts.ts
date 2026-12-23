@@ -12,7 +12,8 @@ import { findExternalScriptPaths, type ExternalPathHit } from "./external-script
 
 /** 扫哪些 git 跟踪的文件：叫人或 AI 去做事的地方。 */
 const SCANNED_FILES: readonly { readonly scope: string; readonly pattern: RegExp }[] = [
-  { scope: "章程", pattern: /^packages\/charters\//u },
+  // 测试文件不会发给 AI，里面写假路径很正常。
+  { scope: "章程", pattern: /^packages\/charters\/(?!.*\.test\.ts$)/u },
   { scope: "默认编排表", pattern: /^packages\/host-runtime\/src\/config\/[^/]+\.toml$/u },
   { scope: "给 AI 的常读说明", pattern: /^(?:AGENTS|CLAUDE)\.md$/u },
   { scope: "文档", pattern: /^docs\//u },
