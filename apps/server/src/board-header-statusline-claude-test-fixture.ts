@@ -11,7 +11,7 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
-import { killAtCleanup } from "./conversation-header-test-fixture.ts";
+import { killGroupAtCleanup } from "./conversation-header-test-fixture.ts";
 
 const FAKE_CLAUDE_SCRIPT = `
 import { spawn } from "node:child_process";
@@ -78,17 +78,17 @@ export interface FakeClaude {
   readonly useSession: (sessionId: string) => Promise<void>;
 }
 
-/** 起「终端 sh → 假 Claude Code」两层进程，等它报上自己的 pid；两个进程都登记给 cleanupTelemetry 收。 */
+/** 起「终端 sh → 假 Claude Code」两层进程，等它报上自己的 pid；两层同一个进程组，由 cleanupTelemetry 整组收。 */
 export async function startFakeClaude(options: FakeClaudeOptions): Promise<FakeClaude> {
   const [script, clockShift] = [join(options.root, "fake-claude.mjs"), join(options.root, "clock-shift.mjs")];
   writeFileSync(script, FAKE_CLAUDE_SCRIPT, "utf8");
   writeFileSync(clockShift, CLOCK_SHIFT_SCRIPT, "utf8");
   const args = [script, options.sessionId, ...(options.skipSessionFile ? ["--skip-session-file"] : [])];
   const shell = spawn("/bin/sh", ["-c", '"$0" "$@"; exit $?', process.execPath, ...args], {
-    cwd: options.cwd, stdio: ["pipe", "pipe", "ignore"],
+    cwd: options.cwd, detached: true, stdio: ["pipe", "pipe", "ignore"],
     env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: options.home, CLAUDE_CONFIG_DIR: options.accountDir, TMPDIR: tmpdir() },
   });
-  if (shell.pid !== undefined) killAtCleanup(shell.pid);
+  if (shell.pid !== undefined) killGroupAtCleanup(shell.pid);
   const waiting = new Map<number, (line: string) => void>();
   createInterface({ input: shell.stdout }).on("line", (line) => {
     const { id } = parseJson(line, ReplySchema);
@@ -107,7 +107,6 @@ export async function startFakeClaude(options: FakeClaudeOptions): Promise<FakeC
     shell.once("error", reject);
     shell.once("exit", (code) => { reject(new Error(`fake claude exited early with code ${String(code)}`)); });
   }), ReadySchema);
-  killAtCleanup(ready.pid);
   return {
     terminalPid: shell.pid ?? ready.pid, pid: ready.pid,
     status: async (stdin, clockOffsetMs) => {

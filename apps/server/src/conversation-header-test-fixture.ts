@@ -234,46 +234,48 @@ export interface LiveProcessTree {
 }
 
 const TREE_LEVELS = 3;
+// 每层发现父进程没了就自己退：进程组独立以后，测试被 Ctrl+C 打断时终端的信号到不了它们。
 // 每层先往继承下来的 stdout 打自己的 pid，再起下一层，所以 pid 一定按「根 → 包装 → AI」的先后到。
 const TREE_SCRIPT = [
   "const levels = Number(process.argv[1]);",
   "process.stdout.write(process.pid + '\\n');",
   "if (levels > 1) require('node:child_process').spawn(process.execPath, ['-e', process.env.TREE_SCRIPT, String(levels - 1)], { stdio: ['ignore', 'inherit', 'ignore'] });",
-  "setInterval(() => {}, 1000);",
+  "const parent = process.ppid;",
+  "setInterval(() => { if (process.ppid !== parent) process.exit(); }, 1000);",
 ].join("\n");
 
-function killIfAlive(pid: number): void {
+// 整组都退了报 ESRCH；退了还没收尸的那一瞬间，macOS 报 EPERM。组里全是自己起的进程，EPERM 只会是这种情况。
+const GROUP_GONE_CODES: readonly unknown[] = ["ESRCH", "EPERM"];
+
+function killGroupIfAlive(leaderPid: number): void {
   try {
-    process.kill(pid, "SIGKILL");
+    process.kill(-leaderPid, "SIGKILL");
   } catch (err: unknown) {
-    if (!(err instanceof Error && "code" in err && err.code === "ESRCH")) throw err;
+    if (!(err instanceof Error && "code" in err && GROUP_GONE_CODES.includes(err.code))) throw err;
   }
 }
 
-/** 登记：cleanupTelemetry 时杀掉这个进程（已经退了就算了）。 */
-export function killAtCleanup(pid: number): void {
+/** 登记：cleanupTelemetry 时整组杀掉（已经退了就算了）。leaderPid 必须是自己用 detached: true 起的进程，一起来就登记。 */
+export function killGroupAtCleanup(leaderPid: number): void {
   cleanups.push(() => {
-    killIfAlive(pid);
+    killGroupIfAlive(leaderPid);
   });
 }
 
 /** 起一棵三层的真进程树（根 → 包装 → AI），测试结束一起杀掉。 */
 export function spawnProcessTree(): Promise<LiveProcessTree> {
   const root = spawn(process.execPath, ["-e", TREE_SCRIPT, String(TREE_LEVELS)], {
-    stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TREE_SCRIPT },
+    detached: true, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TREE_SCRIPT },
   });
-  // 根进程起完就登记，不等它打印 pid：beforeAll 等到超时也不会漏杀。
-  if (root.pid !== undefined) killAtCleanup(root.pid);
+  // 根进程起完就按组登记，不等下面几层报 pid：什么时候收尾都不会漏杀。
+  if (root.pid !== undefined) killGroupAtCleanup(root.pid);
   const pids: number[] = [];
   let pending = "";
   return new Promise((resolveTree, reject) => {
     root.stdout.on("data", (chunk: Buffer) => {
       const lines = (pending + chunk.toString("utf8")).split("\n");
       pending = lines.pop() ?? "";
-      for (const pid of lines.map(Number)) {
-        pids.push(pid);
-        if (pid !== root.pid) killAtCleanup(pid);
-      }
+      pids.push(...lines.map(Number));
       const [rootPid, , leafPid] = pids;
       if (rootPid !== undefined && leafPid !== undefined) resolveTree({ rootPid, leafPid });
     });
