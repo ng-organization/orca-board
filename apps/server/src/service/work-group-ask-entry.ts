@@ -20,7 +20,7 @@ export function buildInboxAsk(report: DecideReportPayload, origin: AskOrigin, no
     ...(ifUndecided !== undefined ? { ifUndecided } : {}),
     ...(steps !== undefined ? { steps: [...steps] } : {}),
     ...(device !== undefined ? { device } : {}),
-    optionEffects: options.map((_, index) => optionEffects?.[index] ?? null),
+    optionEffects: optionEffects ?? options.map(() => null),
     version: 1, since: nowIso, ...origin,
   };
 }
