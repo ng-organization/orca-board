@@ -16,11 +16,16 @@ export interface OrchestrationSettingOrigin {
   readonly inheritedFrom: string | null;
 }
 
-interface OrchestrationSetting {
+export interface OrchestrationSetting {
   readonly path: SettingPath;
   readonly value: unknown;
   readonly defaultValue: unknown;
   readonly origin: OrchestrationSettingOrigin;
+  /**
+   * Present when an email, local path or secret was hidden in this entry. Such a setting is for looking at only: never save the
+   * value seen here back, or the placeholder ends up in the config. Resetting it or setting a whole new value is fine.
+   */
+  readonly hasHiddenContent?: true;
 }
 
 export interface OrchestrationRoleSettings {
@@ -29,6 +34,7 @@ export interface OrchestrationRoleSettings {
   readonly settings: readonly OrchestrationSetting[];
 }
 
+/** Names that contain private content are left out: hidden, they could not be chosen anyway. */
 export interface OrchestrationSettingChoices {
   readonly aiPrograms: readonly string[];
   readonly models: readonly string[];

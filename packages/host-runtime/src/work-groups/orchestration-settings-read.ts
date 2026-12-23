@@ -1,6 +1,7 @@
 import { OrchestrationConfigError, type LoadedOrchestrationConfig } from "../config/orchestration-config.ts";
 import { fieldOriginKey } from "../config/orchestration-merge.ts";
 import { loadSettings, overrideFileInvalid, readOverrideText, type SettingsLoad } from "./orchestration-settings-load.ts";
+import { loadPrivacyFilter, type SettingsPrivacyFilter } from "./orchestration-settings-private.ts";
 import { asTable, configToToml, valueAt, type TomlTable } from "./orchestration-settings-tree.ts";
 import type {
   OrchestrationRoleSettings,
@@ -35,7 +36,14 @@ function originOf({ fieldOrigins, envOverrides }: LoadedSettings["origins"], pat
   return { layer: origin?.layer ?? "defaults", inheritedFrom: origin?.inheritedFrom ?? null };
 }
 
-async function listChoices(shipped: LoadedOrchestrationConfig, current: LoadedOrchestrationConfig): Promise<OrchestrationSettingChoices> {
+function hideOrigin(origin: OrchestrationSettingOrigin, hidePrivate: SettingsPrivacyFilter): OrchestrationSettingOrigin {
+  return { ...origin, inheritedFrom: origin.inheritedFrom === null ? null : hidePrivate.text(origin.inheritedFrom) };
+}
+
+async function listChoices(
+  shipped: LoadedOrchestrationConfig, current: LoadedOrchestrationConfig, hidePrivate: SettingsPrivacyFilter,
+): Promise<OrchestrationSettingChoices> {
+  const withoutPrivate = (names: readonly string[]): string[] => [...new Set(names)].filter((name) => hidePrivate.text(name) === name);
   const { isAccountBindingCompatibleWithProgram, normalizeRoleAccountAliases, resolveRoleCandidates } = await import("@orca-board/contract");
   const candidates = current.roles.flatMap(resolveRoleCandidates);
   const models = [...shipped.roles.flatMap(resolveRoleCandidates), ...candidates].map(({ role }) => role.model);
@@ -44,12 +52,12 @@ async function listChoices(shipped: LoadedOrchestrationConfig, current: LoadedOr
     ...current.roles.flatMap((role) => [role, ...(role.fallbacks ?? [])]).flatMap((row) => normalizeRoleAccountAliases(row.accountAlias)),
   ];
   return {
-    aiPrograms: current.aiPrograms.map((program) => program.id),
-    models: [...new Set(models)],
-    accounts: [...new Set(aliases)].map((alias) => {
+    aiPrograms: withoutPrivate(current.aiPrograms.map((program) => program.id)),
+    models: withoutPrivate(models),
+    accounts: withoutPrivate(aliases).map((alias) => {
       const bindings = current.accountBindings.filter((binding) => binding.accountAlias === alias);
       const usable = current.aiPrograms.filter((program) => bindings.some((binding) => isAccountBindingCompatibleWithProgram(binding, program)));
-      return { alias, aiPrograms: usable.map((program) => program.id) };
+      return { alias, aiPrograms: withoutPrivate(usable.map((program) => program.id)) };
     }),
   };
 }
@@ -69,12 +77,13 @@ export async function readOrchestrationSettings(options: OrchestrationSettingsOp
   const shipped = await loadSettings({ ...options, env: {} }, null);
   if (!shipped.ok) return overrideFileInvalid(shipped.issues);
   const [tree, defaults] = [configToToml(current.config), configToToml(shipped.config)];
+  const hidePrivate = await loadPrivacyFilter();
   const roles = current.config.roles.map((role): OrchestrationRoleSettings => ({
-    id: role.id,
+    id: hidePrivate.text(role.id),
     minModelTier: role.minModelTier ?? null,
-    settings: listRoleSettings(tree, role.id).map(({ path, value }) => ({
-      path, value, defaultValue: valueAt(defaults, path) ?? null, origin: originOf(current.origins, path),
+    settings: listRoleSettings(tree, role.id).map(({ path, value }) => hidePrivate.setting({
+      path, value, defaultValue: valueAt(defaults, path) ?? null, origin: hideOrigin(originOf(current.origins, path), hidePrivate),
     })),
   }));
-  return { ok: true, version: current.config.version, roles, choices: await listChoices(shipped.config, current.config) };
+  return { ok: true, version: current.config.version, roles, choices: await listChoices(shipped.config, current.config, hidePrivate) };
 }
