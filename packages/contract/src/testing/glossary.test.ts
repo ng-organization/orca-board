@@ -32,6 +32,7 @@ const EXPECTED_GLOSSARY_PAIRS: Readonly<Record<string, string>> = {
   审查: GLOSSARY_TERMS.reviewer,
   工人: GLOSSARY_TERMS.worker,
   验收: GLOSSARY_TERMS.verifier,
+  占用: GLOSSARY_TERMS.fileClaim,
   看板: GLOSSARY_TERMS.board,
   终端: GLOSSARY_TERMS.terminal,
   "AI 程序": GLOSSARY_TERMS.aiProgram,

@@ -21,6 +21,7 @@ export const GLOSSARY_TERMS = {
   reviewer: "reviewer",
   worker: "worker",
   verifier: "verifier",
+  fileClaim: "file_claim",
   board: "board",
   terminal: "terminal",
   aiProgram: "ai_program",
