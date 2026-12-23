@@ -38,6 +38,10 @@ const VALID_BASE = {
     max_usage_files: 10,
     ring_buffer_size: 200,
   },
+  work_overview: {
+    github_refresh_seconds: 60,
+    merged_hours: 24,
+  },
 };
 
 it("allows unknown backend-only top-level sections while rejecting removed config sections", () => {
@@ -138,4 +142,26 @@ it("rejects invalid shared sections and reconnect_max_ms < reconnect_initial_ms"
       board: { default_locale: "zh-CN", extra_key: true },
     }).success,
   ).toBe(false);
+});
+
+it.each([
+  { key: "github_refresh_seconds", min: 10, max: 3600 },
+  { key: "merged_hours", min: 1, max: 168 },
+])("[work_overview] $key：只收 $min 到 $max 的整数，写错时指明是这一项", ({ key, min, max }) => {
+  const problems = (value: unknown): unknown[] => [
+    SharedMergedConfigSchema.safeParse({ ...VALID_BASE, work_overview: { ...VALID_BASE.work_overview, [key]: value } }),
+    SharedOverrideConfigSchema.safeParse({ work_overview: { [key]: value } }),
+  ].map(({ error }) => error?.issues.map((issue) => issue.path) ?? []);
+
+  for (const value of [min, max]) expect(problems(value), String(value)).toEqual([[], []]);
+  for (const value of [min - 1, max + 1, min + 0.5, String(min), null]) {
+    expect(problems(value), String(value)).toEqual([[["work_overview", key]], [["work_overview", key]]]);
+  }
+});
+
+it("[work_overview] 多余的键被拒，指明是这一节", () => {
+  const extra = { ...VALID_BASE.work_overview, refresh: 5 };
+  for (const result of [SharedMergedConfigSchema.safeParse({ ...VALID_BASE, work_overview: extra }), SharedOverrideConfigSchema.safeParse({ work_overview: extra })]) {
+    expect(result.error?.issues).toMatchObject([{ code: "unrecognized_keys", path: ["work_overview"], keys: ["refresh"] }]);
+  }
 });
