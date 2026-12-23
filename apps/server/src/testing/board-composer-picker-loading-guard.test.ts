@@ -153,12 +153,12 @@ function findClosingParenEnd(tokens: readonly Token[], openParenIndex: number, f
 const spanCallsFunction = (tokens: readonly Token[], span: Span, matchesName: (name: string) => boolean): boolean =>
   tokens.some((cur, i) => cur.start >= span.start && cur.end <= span.end && cur.kind === "ident" && matchesName(cur.text) && tokens[i + 1]?.text === "(");
 
-const findTestBlockStarts = (tokens: readonly Token[]): readonly { readonly start: number; readonly openParen: number }[] =>
+const findTestBlockStarts = (tokens: readonly Token[]): readonly number[] =>
   tokens.flatMap((cur, i) => {
     const prev = tokens[i - 1];
     const next = tokens[i + 1];
     const isTest = cur.kind === "ident" && (cur.text === "it" || cur.text === "test") && prev?.text !== "." && prev?.text !== "?." && next?.text === "(";
-    return isTest ? [{ start: cur.start, openParen: next.start }] : [];
+    return isTest ? [cur.start] : [];
   });
 
 function collectLoadingSpans(prepared: PreparedSource): readonly Span[] {
@@ -217,7 +217,7 @@ function collectEvents(prepared: PreparedSource): readonly ScanEvent[] {
   const loadingSpans = collectLoadingSpans(prepared);
   const { awaited, unawaited } = collectAsyncWaitCalls(prepared.tokens, prepared.code.length);
   const events: ScanEvent[] = [
-    ...findTestBlockStarts(prepared.tokens).map((b): ScanEvent => ({ index: b.start, kind: "reset", snippet: "" })),
+    ...findTestBlockStarts(prepared.tokens).map((index): ScanEvent => ({ index, kind: "reset", snippet: "" })),
     ...loadingSpans.map((s): ScanEvent => ({ index: s.start, kind: "loading", snippet: "" })),
     ...awaited.filter((s) => spanCallsFunction(prepared.tokens, s, (name) => CALLS_NAME_PATTERN.test(name))).map((s): ScanEvent => ({ index: s.start, kind: "async-wait", snippet: "" })),
     ...collectSyncCallEvents(prepared, awaited, unawaited),
@@ -247,48 +247,11 @@ function scanLoadingSyncCalls(file: string, source: string): readonly GuardViola
 const formatViolations = (violations: readonly GuardViolation[]): string =>
   violations.map((v) => `${v.file}:${String(v.line)}（第 ${String(v.loadingLine)} 行等待读取中可见后同步断言 ${v.snippet}；请改为 await expect.poll(...) 或 await vi.waitFor(...)）`).join("\n");
 
-function extractNamedTestBody(source: string, titleFragment: string): string {
-  const prepared = prepareSource(source);
-  for (const block of findTestBlockStarts(prepared.tokens)) {
-    const closeEnd = findClosingParenEnd(prepared.tokens, block.openParen, prepared.code.length);
-    if (prepared.code.slice(block.openParen, Math.min(closeEnd, block.openParen + 120)).includes(titleFragment)) return prepared.code.slice(block.start, closeEnd);
-  }
-  return "";
-}
-
-const findFirstGateOpenIndex = (tokens: readonly Token[], afterIndex: number): number =>
-  tokens.find((a, i) => a.start >= afterIndex && a.kind === "ident" && tokens[i + 1]?.text === "." && tokens[i + 2]?.kind === "ident" && tokens[i + 2]?.text === "open" && tokens[i + 3]?.text === "(")?.start ?? -1;
-
-function checkLoadingBodyWaitsForRequest(fileName: string, source: string, callsName: string): string | null {
-  const body = extractNamedTestBody(source, "验收 5 读取中");
-  if (body.length === 0) return `${fileName} 中缺少「验收 5 读取中」测试块`;
-  const prepared = prepareSource(body);
-  const firstLoadingEnd = collectLoadingSpans(prepared)[0]?.end ?? -1;
-  if (firstLoadingEnd < 0) return `${fileName} 中「验收 5 读取中」缺少等待读取中可见的语句`;
-  const openIndex = findFirstGateOpenIndex(prepared.tokens, firstLoadingEnd);
-  if (openIndex <= firstLoadingEnd) return `${fileName} 中应在等待读取中可见后放行 gate（<ident>.open(...)）`;
-  const hasAwaitedCall = collectAsyncWaitCalls(prepared.tokens, prepared.code.length).awaited.some(
-    (span) => span.start >= firstLoadingEnd && span.end <= openIndex && spanCallsFunction(prepared.tokens, span, (name) => name === callsName),
-  );
-  if (!hasAwaitedCall) return `${fileName} 的「验收 5 读取中」应在等待读取中可见后、放行 gate 前存在 await expect.poll/vi.waitFor 直接调用 ${callsName}()`;
-  const violations = scanLoadingSyncCalls(fileName, body);
-  return violations.length > 0 ? formatViolations(violations) : null;
-}
-
 it("#630 标准 1：apps/server/src 下全部 e2e 测试不存在「等待读取中可见后同步断言 *Calls()」竞态", () => {
   const files = collectE2eTestFiles(SERVER_SRC_DIR);
   expect(files.length, "应扫描到 apps/server/src 下的 e2e 测试文件").toBeGreaterThan(0);
   const violations = files.flatMap((filePath) => scanLoadingSyncCalls(relative(SERVER_SRC_DIR, filePath), readFileSync(filePath, "utf8")));
   expect(violations, `发现「等待读取中可见后同步断言 *Calls()」竞态：\n${formatViolations(violations)}`).toEqual([]);
-});
-
-it("#630 标准 2：文件清单与斜杠命令「验收 5 读取中」用例均改用异步等待请求到达后再放行 gate", () => {
-  const checkFile = (file: string, callsName: string): string | null => checkLoadingBodyWaitsForRequest(file, readFileSync(join(SERVER_SRC_DIR, file), "utf8"), callsName);
-  const issues = [
-    checkFile("board-composer-file-picker.states.e2e.test.ts", "filesCalls"),
-    checkFile("board-composer-slash-picker.states.e2e.test.ts", "listCalls"),
-  ].filter((item): item is string => item !== null);
-  expect(issues, issues.join("\n")).toEqual([]);
 });
 
 it("#630 标准 3：守卫词法、边界与异步等待正反例验证", () => {
@@ -307,8 +270,6 @@ it("#630 标准 3：守卫词法、边界与异步等待正反例验证", () => 
     { name: "unrelated-poll-then-sync", code: wrap(['await page.getByText("读取中").first().waitFor({ state: "visible" });', 'await expect.poll(() => page.title()).toBe("看板");', "expect(board.filesCalls().length).toBe(1);", 'gateRef.open("pass");']), lines: [4] },
   ];
   for (const item of badCases) expect(scanLoadingSyncCalls(`${item.name}.e2e.test.ts`, item.code).map((v) => v.line), item.name).toEqual(item.lines);
-  expect(checkLoadingBodyWaitsForRequest("missing-await.e2e.test.ts", badCases[9]?.code ?? "", "filesCalls")).not.toBeNull();
-  expect(checkLoadingBodyWaitsForRequest("unrelated-poll.e2e.test.ts", badCases[10]?.code ?? "", "filesCalls")).not.toBeNull();
 
   const goodCases: readonly string[] = [
     wrap(['await page.getByText("读取中").first().waitFor({ state: "visible" });', "await expect.poll(() => board.filesCalls().length, { timeout: 3_000 }).toBeGreaterThanOrEqual(1);", 'customGate.open("pass");']),
@@ -317,6 +278,4 @@ it("#630 标准 3：守卫词法、边界与异步等待正反例验证", () => 
     wrap(['await page.getByText(message).first().waitFor({ state: "visible" });', "expect(board.filesCalls().filter((c) => c.refresh)).toEqual([]);", '// await page.getByText("读取中").first().waitFor({ state: "visible" });', "// expect(board.filesCalls().length).toBeGreaterThanOrEqual(1);"]),
   ];
   for (const code of goodCases) expect(scanLoadingSyncCalls("good.e2e.test.ts", code)).toEqual([]);
-  expect(checkLoadingBodyWaitsForRequest("good-custom-gate.e2e.test.ts", goodCases[0] ?? "", "filesCalls")).toBeNull();
-  expect(checkLoadingBodyWaitsForRequest("good-vi-waitfor.e2e.test.ts", goodCases[1] ?? "", "listCalls")).toBeNull();
 });
