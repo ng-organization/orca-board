@@ -1,18 +1,20 @@
-// #874 验收测试夹具（四）：把还不存在的 apps/server/src/service/work-group-quote-sync.ts 动态装进来的测试台，
-// 假快照生成，以及「远端落地是否合规」的断言。假设备与假端口见 work-groups-874-fleet-test-fixture.ts。
+// 原话快照同步的测试台：假快照生成、接好假端口的服务，以及「远端落地是否合规」的断言。
+// 假设备与假端口见 testing/work-group-quote-fleet-test-fixture.ts。
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { expect } from "vitest";
 import { z } from "zod";
-import type { FakeDevice, FakeFleet } from "./work-groups-874-fleet-test-fixture.ts";
-import type { FileView } from "./work-groups-874-remote-fs-test-fixture.ts";
-import { field, loadOptionalModule } from "./work-groups-862-test-fixture.ts";
+import type { FakeDevice, FakeFleet } from "../testing/work-group-quote-fleet-test-fixture.ts";
+import type { FileView } from "../testing/work-group-quote-remote-fs-test-fixture.ts";
+import {
+  createWorkGroupQuoteSync, type EnsureQuoteSnapshotResult, type ExportedQuoteSnapshot, type WorkGroupQuoteSync,
+  type WorkGroupQuoteSyncDeps,
+} from "./work-group-quote-sync.ts";
 
-export const MiB = 1024 * 1024;
-export const CHUNK_LIMIT = 8 * MiB;
+export const CHUNK_LIMIT = 8 * 1024 * 1024;
 
-export interface Snap {
+interface Snap {
   /** 逻辑摘要 snapshot_sha256（真快照里是表内容摘要，不等于文件字节的 SHA-256；这里也故意不等）。 */
   readonly sha: string;
   readonly data: Buffer;
@@ -33,66 +35,54 @@ export function makeSnap(seed: number, size = 96 * 1024, bytesSeed = seed): Snap
   return { sha: createHash("sha256").update(`pure-hash-snapshot:${String(seed)}`).digest("hex"), data };
 }
 
-const QUOTE_SYNC_MODULE = "service/work-group-quote-sync.ts";
-const QUOTE_SYNC_FACTORY = "createWorkGroupQuoteSync";
-
 export interface QuoteSyncHarness {
-  readonly fleet: FakeFleet;
+  readonly svc: WorkGroupQuoteSync;
   readonly active: Set<string>;
   readonly clock: { now: number };
-  readonly exports: { count: number };
-  readonly pending: Promise<unknown>[];
+  /** 导出过几次；failure 设了就每次都导出失败。 */
+  readonly exports: { count: number; failure: Error | null };
   snap: Snap;
-  call(method: string, ...args: unknown[]): Promise<unknown>;
-  /** 同步调用（notifyOwnerConversationUpdated 用）：返回值若是 Promise 只收着不等。 */
-  fire(method: string, ...args: unknown[]): void;
 }
 
-/** 装上待实现模块，传入假端口与可控依赖；extra 里的键原样并进依赖（用来塞假「绕过开关」等）。 */
-export async function makeQuoteSync(
+/** 接上假端口与可控依赖的快照同步服务；deps 里的键原样并进依赖（也用来塞假「绕过开关」）。 */
+export function makeQuoteSync(
   fleet: FakeFleet,
-  options: { readonly active?: readonly string[]; readonly snap?: Snap; readonly extra?: Readonly<Record<string, unknown>> } = {},
-): Promise<QuoteSyncHarness> {
-  const mod = await loadOptionalModule(QUOTE_SYNC_MODULE).catch((err: unknown) => {
-    throw new Error(`#874 pending: ${String(err)}`);
-  });
-  const factory = mod[QUOTE_SYNC_FACTORY];
-  if (typeof factory !== "function") throw new Error(`#874 pending: ${QUOTE_SYNC_FACTORY} is not exported`);
-  const h: QuoteSyncHarness = {
-    fleet, active: new Set(options.active ?? []), clock: { now: 1_766_000_000_000 }, exports: { count: 0 }, pending: [],
-    snap: options.snap ?? makeSnap(1),
-    call: () => Promise.reject(new Error("not ready")),
-    fire: () => undefined,
-  };
-  const deps = {
+  options: {
+    readonly active?: readonly string[];
+    readonly snap?: Snap;
+    readonly deps?: Partial<WorkGroupQuoteSyncDeps> & Readonly<Record<string, unknown>>;
+  } = {},
+): QuoteSyncHarness {
+  const active = new Set(options.active ?? []);
+  const clock = { now: 1_766_000_000_000 };
+  const exports: QuoteSyncHarness["exports"] = { count: 0, failure: null };
+  const live = { snap: options.snap ?? makeSnap(1) };
+  const svc = createWorkGroupQuoteSync({
     client: fleet.client,
     dispatch: fleet.dispatch,
-    exportSnapshot: (): Promise<{ snapshotSha256: string; data: Uint8Array }> => {
-      h.exports.count += 1;
-      return Promise.resolve({ snapshotSha256: h.snap.sha, data: Buffer.from(h.snap.data) });
+    exportSnapshot: (): Promise<ExportedQuoteSnapshot> => {
+      exports.count += 1;
+      if (exports.failure !== null) return Promise.reject(exports.failure);
+      return Promise.resolve({ snapshotSha256: live.snap.sha, data: Buffer.from(live.snap.data) });
     },
-    listActiveMemberMachines: (): Promise<readonly string[]> => Promise.resolve([...h.active]),
-    now: (): number => h.clock.now,
-    ...options.extra,
-  };
-  const svc: unknown = await Promise.resolve(Reflect.apply(factory, undefined, [deps]));
-  const method = (name: string): ((...args: unknown[]) => unknown) => {
-    const fn = field(svc, name);
-    if (typeof fn !== "function") throw new Error(`#874 pending: ${QUOTE_SYNC_FACTORY}() result has no ${name}() method`);
-    return (...args) => {
-      const out: unknown = Reflect.apply(fn, svc, args);
-      return out;
-    };
-  };
-  h.call = async (name, ...args) => {
-    const out: unknown = await Promise.resolve(method(name)(...args));
-    return out;
-  };
-  h.fire = (name, ...args) => {
-    const out = method(name)(...args);
-    if (out instanceof Promise) h.pending.push(out.catch((err: unknown) => err));
-  };
-  return h;
+    listActiveMemberMachines: () => Promise.resolve([...active]),
+    now: () => clock.now,
+    ...options.deps,
+  });
+  return Object.assign(live, { svc, active, clock, exports });
+}
+
+const anyReason: unknown = expect.stringMatching(/\S/u);
+/** 失败的结果：ok 为 false，且 reason 写明了原因（非空白）。 */
+export const REFUSED: unknown = { ok: false, reason: anyReason };
+
+const SYNCED: EnsureQuoteSnapshotResult = { ok: true };
+
+/** 派活前同步一次并要求成功。 */
+export async function ensureOk(h: QuoteSyncHarness, ...machines: readonly string[]): Promise<void> {
+  for (const machine of machines) {
+    await expect(h.svc.ensureMachineQuoteSnapshot(machine), machine).resolves.toEqual(SYNCED);
+  }
 }
 
 const MetaSchema = z.object({
@@ -101,7 +91,7 @@ const MetaSchema = z.object({
   lastHubHeartbeatMs: z.number(),
 });
 
-export interface SyncedLayout {
+interface SyncedLayout {
   readonly dir: string;
   readonly snapshot: FileView;
   readonly meta: FileView;
