@@ -1,4 +1,4 @@
-// 验收测试：#1347「等你定」怎么归类、排序、写点开去哪。纯函数，手摆来源；口径见 #1347 的正文和两条留言。
+// 验收测试：#1347「等你定」怎么归类、排序、写点开去哪。纯函数，手摆来源；口径见 #1347 的正文和五条留言。
 import { expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -19,7 +19,7 @@ const waitingAgent = (agentId: string, minute: number, fields: Fields = {}): Fie
   agentId, agentName: `工人 ${agentId}`, waitingKind: "answer", question: "迁移要不要先做？（推荐：先不做）", since: at(minute), projectId: PROJECT, issueNumber: 101, ...fields,
 });
 const report = (fields: Fields = {}): Fields => ({
-  id: "wg-101-abc123/m1:t_9#3", agentId: "m1:t_9", agentName: "负责人 claude", question: "左栏入口叫「总览」还是「进度」？", reportedAt: at(5),
+  id: "wg-101-abc123_3", agentId: "m1:t_9", agentName: "负责人 claude", question: "左栏入口叫「总览」还是「进度」？", reportedAt: at(5),
   projectId: PROJECT, issueNumber: 101, ...fields,
 });
 const review = (number: number, minute: number | null, projectId = PROJECT): Fields =>
@@ -114,7 +114,7 @@ it("规则 7：单名、项目名查不到时照列，写 null，不拿项目编
 
 it("规则 2：同一个 AI 报了「要你定」又停在提问上，两条都列；每条 id 都不同，换了先后、单名、时刻也不变", async () => {
   const waitingAgents = [waitingAgent("m1:t_9", 40), waitingAgent("m1:t_1", 50)];
-  const reports = [report({ projectId: OTHER_PROJECT }), report({ projectId: OTHER_PROJECT, id: "wg-101-abc123/m1:t_9#4", reportedAt: at(6) })];
+  const reports = [report({ projectId: OTHER_PROJECT }), report({ projectId: OTHER_PROJECT, id: "wg-101-abc123_4", reportedAt: at(6) })];
   const reviews = [review(101, 1), review(101, 2, OTHER_PROJECT)];
   const first = await buildOverview({ waitingAgents: ok(waitingAgents), openReports: ok(reports), reviewIssues: reviewsOf(reviews), issueInfo: ISSUE_INFO });
   const again = await buildOverview({

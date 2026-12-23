@@ -12,16 +12,17 @@ export const LIAISON = "m1:t_liaison";
 export const at = (minute: number): string => new Date(Date.UTC(2026, 11, 20, 8, minute)).toISOString();
 
 export type Fields = Readonly<Record<string, unknown>>;
-type SourceName =
+export type SourceName =
   | "waitingAgents" | "openReports" | "reviewIssues" | "openIssues" | "mergedEntries" | "groupQueues" | "issueInfo" | "projects";
 export type Sources = Readonly<Partial<Record<SourceName | "now", unknown>>>;
 
-export const ok = (value: unknown): Fields => ({ ok: true, value });
+/** 查到了；`gaps` 是缺的那一部分，空数组就是齐的。 */
+export const ok = (value: unknown, gaps: readonly Fields[] = []): Fields => ({ ok: true, value, gaps });
 export const gapOf = (source: string, projectId: string | null = null, githubReason: string | null = null): Fields =>
   ({ source, projectId, githubReason });
 export const down = (...gaps: readonly Fields[]): Fields => ({ ok: false, gaps });
 
-export const reviewsOf = (issues: readonly Fields[], gaps: readonly Fields[] = []): Fields => ({ ...ok(issues), gaps });
+export const reviewsOf = (issues: readonly Fields[], gaps: readonly Fields[] = []): Fields => ok(issues, gaps);
 export const openOf = (issues: readonly Fields[], unrecordedCount = 0): Fields => ok({ issues, unrecordedCount });
 export const mergedOf = (entries: readonly Fields[], unrecordedCount = 0): Fields => ok({ entries, unrecordedCount });
 export const queueOf = (currentIssue: number | null, queuedIssues: readonly number[], projectId = PROJECT): Fields =>
@@ -55,17 +56,34 @@ export function mergedEntry(issue: number, minute: number | null, prNumber: numb
 
 export const info = (number: number, title: string, fields: Fields = {}): Fields =>
   ({ projectId: PROJECT, number, title, parentNumber: null, childNumbers: [], closed: false, ...fields });
+
+/** 不止一层的单：每张大单带哪几张。`missing` 里的只有别人提到它，自己查不到。 */
+export function tree(
+  parents: Readonly<Record<number, readonly number[]>>,
+  { closed = [], missing = [] }: { readonly closed?: readonly number[]; readonly missing?: readonly number[] } = {},
+  titleOf: (number: number) => string = (number) => `issue ${String(number)}`,
+): Fields {
+  const links = Object.entries(parents).map(([parent, children]) => ({ parent: Number(parent), children }));
+  const numbers = new Set([...links.flatMap(({ parent, children }) => [parent, ...children]), ...closed]);
+  return ok([...numbers].filter((number) => !missing.includes(number)).map((number) => info(number, titleOf(number), {
+    parentNumber: links.find(({ children }) => children.includes(number))?.parent ?? null,
+    childNumbers: links.find(({ parent }) => parent === number)?.children ?? [],
+    closed: closed.includes(number),
+  })));
+}
+
 export const issueRef = (number: number, title: string | null, projectId = PROJECT): Fields =>
   ({ projectId, projectName: PROJECT_NAMES[projectId] ?? null, number, title });
 
+export const PROJECTS = ok([
+  { projectId: PROJECT, projectName: PROJECT_NAMES[PROJECT], liaisonAgentId: LIAISON },
+  { projectId: OTHER_PROJECT, projectName: PROJECT_NAMES[OTHER_PROJECT], liaisonAgentId: null },
+]);
 const NOTHING: Readonly<Record<SourceName | "now", unknown>> = {
   now: at(600),
   waitingAgents: ok([]), openReports: ok([]), reviewIssues: reviewsOf([]), openIssues: openOf([]), mergedEntries: mergedOf([]),
   groupQueues: ok([]), issueInfo: ok([]),
-  projects: ok([
-    { projectId: PROJECT, projectName: PROJECT_NAMES[PROJECT], liaisonAgentId: LIAISON },
-    { projectId: OTHER_PROJECT, projectName: PROJECT_NAMES[OTHER_PROJECT], liaisonAgentId: null },
-  ]),
+  projects: PROJECTS,
 };
 
 const BlockSchema = z.looseObject({ status: z.string(), gaps: z.array(z.unknown()), items: z.array(z.looseObject({})).optional() });
