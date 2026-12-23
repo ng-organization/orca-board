@@ -8,9 +8,10 @@ import type { ApiResult } from "../device-pairing-test-fixture.ts";
 import type { RunningServer } from "../index.ts";
 import { boot, inboxEntries, okJson, report, runCleanups, startGroup } from "./work-groups-805-test-fixture.ts";
 import {
-  createQueueHarness, expectAdvancedTo, expectRejected, leadDone, leadLabels, leadTextsSince, queueState, sideEffects, startQueueGroup,
+  createQueueHarness, expectAdvancedTo, leadDone, leadLabels, leadTextsSince, queueState, sideEffects, startQueueGroup,
   type QueueHarness,
-} from "./work-groups-queue-1098-test-fixture.ts";
+} from "./work-group-queue-test-fixture.ts";
+import { expectRejected } from "./work-group-wiring-test-fixture.ts";
 
 afterEach(runCleanups);
 
@@ -121,7 +122,8 @@ it.each([
 
   const settled = await sideEffects(qh, groupId);
   const refused = await workerDone(scene, 2, STRANGER);
-  expectRejected({ ...refused, text: refused.text.replaceAll(groupId, "<group>") }, "worker done with an unrelated issue", current);
+  expect(refused.status, "worker done with an unrelated issue").toBe(400);
+  expectRejected({ ...refused, text: refused.text.replaceAll(groupId, "<group>") }, "worker done with an unrelated issue", /INVALID_INPUT/u, issueMention(current));
   expect(refused.text, "报错要写明带的是哪张").toMatch(issueMention(STRANGER));
   expect(await sideEffects(qh, groupId), "拒收后文档、标签、叫醒都原样").toEqual(settled);
 });
@@ -132,8 +134,12 @@ it("标准「负责人报做完照旧换单、单号写错照旧拒收」：工�
   okJson(await workerDone(scene, 1, SMALL_ISSUE), "worker done with its own small issue");
   const settled = await sideEffects(qh, groupId);
 
-  expectRejected(await leadDone(server, groupId, 1, "all merged", SMALL_ISSUE), "lead done with the worker's small issue", 101);
-  expectRejected(await leadDone(server, groupId, 1, "all merged", 102), "lead done skipping ahead", 101);
+  const withSmallIssue = await leadDone(server, groupId, 1, "all merged", SMALL_ISSUE);
+  expect(withSmallIssue.status, "lead done with the worker's small issue").toBe(400);
+  expectRejected(withSmallIssue, "lead done with the worker's small issue", /INVALID_INPUT/u, issueMention(101));
+  const skippingAhead = await leadDone(server, groupId, 1, "all merged", 102);
+  expect(skippingAhead.status, "lead done skipping ahead").toBe(400);
+  expectRejected(skippingAhead, "lead done skipping ahead", /INVALID_INPUT/u, issueMention(101));
   expect(await sideEffects(qh, groupId)).toEqual(settled);
 
   okJson(await leadDone(server, groupId, 1, "all merged", 101), "lead done #101");
