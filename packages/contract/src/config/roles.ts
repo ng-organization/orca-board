@@ -138,15 +138,13 @@ const RoleFallbacksSchema = z
   .max(MAX_ROLE_FALLBACKS, `a role supports at most ${String(MAX_ROLE_FALLBACKS)} fallbacks`)
   .superRefine((fallbacks, ctx) => {
     fallbacks.forEach((fallback, index) => {
-      const earlier = fallbacks.slice(0, index);
-      if (earlier.some((other) => other.id === fallback.id)) {
+      if (fallbacks.findIndex((other) => other.id === fallback.id) !== index) {
         ctx.addIssue({ code: "custom", path: [index, "id"], message: `duplicate fallback id "${fallback.id}"` });
       }
-      const sameOrder = earlier.find((other) => other.order === fallback.order);
+      const sameOrder = fallbacks.find((other) => other !== fallback && other.order === fallback.order);
       if (sameOrder !== undefined) {
         ctx.addIssue({
-          code: "custom",
-          path: [index, "order"],
+          code: "custom", path: [index, "order"],
           message: `fallback "${fallback.id}" has the same order ${String(fallback.order)} as fallback "${sameOrder.id}"`,
           params: { hint: "Give every fallback of a role a different positive integer order." },
         });
@@ -191,8 +189,13 @@ export interface RoleCandidate {
   readonly role: Omit<RoleEntry, "fallbacks">;
 }
 
-/** Drops the fallback bookkeeping (`id`, `order`, `when`) and keeps the settings it replaces. */
-const FallbackSettingsSchema = RoleFallbackOverridesSchema.strip();
+/** Only picks fields: candidates are also expanded while validating, when values may still be malformed. */
+function pickFallbackSettings({ ...settings }: Partial<RoleFallback>): RoleFallbackOverrides {
+  delete settings.id;
+  delete settings.order;
+  delete settings.when;
+  return settings;
+}
 
 export function sortRoleFallbacks(fallbacks: readonly RoleFallback[]): RoleFallback[] {
   return [...fallbacks].sort((a, b) => a.order - b.order);
@@ -210,7 +213,7 @@ export function resolveRoleCandidates(role: RoleEntry): readonly RoleCandidate[]
   return [
     { fallback: null, role: main },
     ...sortRoleFallbacks(fallbacks).map((fallback): RoleCandidate => {
-      const overrides = FallbackSettingsSchema.parse(fallback);
+      const overrides = pickFallbackSettings(fallback);
       const switchesProgram = overrides.aiProgram !== undefined && overrides.aiProgram !== main.aiProgram;
       const base = switchesProgram || accountAlias === undefined ? mainWithoutAccount : main;
       return {
@@ -218,8 +221,7 @@ export function resolveRoleCandidates(role: RoleEntry): readonly RoleCandidate[]
         role: {
           ...base, ...overrides,
           invocation: overrides.invocation ?? main.invocation,
-          aiProgram: overrides.aiProgram ?? main.aiProgram,
-          model: overrides.model ?? main.model,
+          aiProgram: overrides.aiProgram ?? main.aiProgram, model: overrides.model ?? main.model,
         },
       };
     }),

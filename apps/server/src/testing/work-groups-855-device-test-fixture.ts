@@ -17,7 +17,7 @@ import { DEVICE_HOME, FakeFs, splitShellScript, type ExecHandler, type ExecOut }
 
 export const DEVICE_PATH = "/usr/local/bin:/usr/bin:/bin";
 export const ORIGIN_URL = "https://example.com/org/repo.git";
-const MULTI_VENDOR_MODELS: readonly string[] = ["gemini-helium-high", "gemini-helium-low", "gemini-4-neon-high", "claude-opus-5-5"];
+const MULTI_VENDOR_MODELS: readonly string[] = ["gemini-helium-high", "gemini-helium-low", "gemini-4-neon-high", "claude-sonnet-5-5-high", "claude-opus-5-5"];
 export const SINGLE_VENDOR_MODELS: readonly string[] = ["gemini-helium-high", "gemini-helium-low", "gemini-4-neon-high"];
 
 const SHIM_BIN_DIR = "/opt/orca-shims/bin";
