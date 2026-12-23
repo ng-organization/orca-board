@@ -1,6 +1,7 @@
-import { enMessages } from "../en/index.ts";
+import { messagePartModules } from "#message-part-modules";
+import { enMessages as enBaseMessages } from "../en/index.ts";
 import { enShellRecovery } from "../en/shell_recovery.ts";
-import { zhCnMessages } from "../zh-CN/index.ts";
+import { zhCnMessages as zhCnBaseMessages } from "../zh-CN/index.ts";
 import { zhCnShellRecovery } from "../zh-CN/shell_recovery.ts";
 import {
   createTranslator,
@@ -11,6 +12,7 @@ import {
   type Translator,
   type TranslatorFn,
 } from "./format.ts";
+import { assembleMessages } from "./message-parts.ts";
 import {
   SUPPORTED_LOCALES,
   defineTranslation,
@@ -30,15 +32,16 @@ import {
   type PluralTemplate,
 } from "./types.ts";
 
+const messages = assembleMessages({ "zh-CN": zhCnBaseMessages, en: enBaseMessages }, messagePartModules);
+const zhCnMessages = messages["zh-CN"];
+const enMessages = messages.en;
+
 export type ZhCnMessages = typeof zhCnMessages;
 export type EnMessages = typeof enMessages;
 export type MessageKey = Extract<keyof ZhCnMessages, string>;
 
 export const defaultTranslator: Translator<ZhCnMessages, EnMessages> =
-  createTranslator({
-    "zh-CN": zhCnMessages,
-    en: enMessages,
-  });
+  createTranslator(messages);
 
 export const t: TranslatorFn<ZhCnMessages, EnMessages> = defaultTranslator.t;
 
