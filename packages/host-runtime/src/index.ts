@@ -270,6 +270,7 @@ export {
   type ConfigPathEntry,
 } from "./release/config-toml-patch.ts";
 export * from "./files/atomic-fs.ts";
+export * from "./files/part-modules.ts";
 export * from "./files/upgrade-coordinators.ts";
 export * from "./files/upgrade-resume-coordinator.ts";
 export * from "./files/upgrade-state-machine.ts";
