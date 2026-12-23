@@ -37,7 +37,7 @@ path = '''(?i)secret-notes\\.txt$'''
 
 [[rules]]
 id = "anchored-secret-path"
-path = '''^config/secret\\.txt$'''
+path = '''^config/prod/secret\\.txt$'''
 `;
 
 interface Sample {
@@ -78,14 +78,14 @@ const SAMPLES: readonly Sample[] = [
   { name: "内置路径规则 nuget.config", path: "nuget.config", content: NUGET_CONFIG, rule: "nuget-config-password", at: "line 1" },
   { name: "文件名里带私人词", path: `${PRIVATE_HOST}.txt`, content: "干净内容\n", rule: "fake-private-host", at: "path" },
   { name: "私人词配置里的路径规则", path: "secret-notes.txt", content: "干净内容\n", rule: "priv-path-rule", at: "path" },
-  { name: "^ 开头的路径规则", path: "config/secret.txt", content: "干净内容\n", rule: "anchored-secret-path", at: "path" },
+  { name: "^ 开头的路径规则", path: "config/prod/secret.txt", content: "干净内容\n", rule: "anchored-secret-path", at: "path" },
 ];
 
 const CLEAN_FILES: Readonly<Record<string, string>> = {
   "clean.txt": "干净内容\n",
   // 上一个提交里带密钥，这次把那一行删掉：只该扫新内容。
   "secret-removed.txt": "已删掉密钥的干净内容\n",
-  "other/config/secret.txt": "不在 ^ 锚定的位置\n",
+  "other/config/prod/secret.txt": "不在 ^ 锚定的位置\n",
 };
 
 let fx: HooksTestFixture;
@@ -174,4 +174,21 @@ it("git 能报版本、取改动时才失败，提取照样报错", async () => 
   const res = await extractGitStagedFiles({ gitBin: brokenGit, cwd: fx.repoDir, env: fx.baseEnv });
   expect(res.ok).toBe(false);
   expect(res).toHaveProperty("message", expect.stringContaining("fatal: simulated"));
+});
+
+it.each([
+  { label: "密钥那遍", slowWhen: "*" },
+  { label: "私人词那遍", slowWhen: "*fake-private.toml*" },
+])("gitleaks 到点还没扫完（$label）算出错，不算干净", async ({ slowWhen }) => {
+  const slowGitleaks = join(fx.tempDir, "slow-gitleaks");
+  await writeExecutableScript(slowGitleaks, `#!/bin/sh\ncase "$*" in ${slowWhen}) exec /bin/sleep 30 ;; esac\necho "[]"\n`);
+  const res = await scanVirtualFilesWithGitleaks({
+    files: [{ relPath: "s.txt", locationPrefix: "s", lines: [{ location: "s line 1", text: `token=${TOKEN}` }] }],
+    env: fx.baseEnv,
+    gitleaksBin: slowGitleaks,
+    privateConfigPath: fx.privateConfigPath,
+    timeoutMs: 500,
+  });
+  expect(res.kind).toBe("error");
+  expect(JSON.stringify(res)).toContain("timed out");
 });
