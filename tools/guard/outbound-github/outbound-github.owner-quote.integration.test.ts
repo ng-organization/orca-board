@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { buildFakeGitHubToken } from "../../testing/fixtures/guard-runner.ts";
 import { cleanupGuardTempDirs } from "../../testing/fixtures/guard-workspace.ts";
 import { commitFiles, git } from "../owner-quote/owner-quote-public-main-test-fixture.ts";
-import { writeExcludeList } from "../owner-quote/owner-quote-role-test-fixture.ts";
+import { defaultExcludeFileIn, writeExcludeList } from "../owner-quote/owner-quote-role-test-fixture.ts";
 import {
   CLEAN_TEXTS,
   DECOY_QUOTE,
@@ -19,7 +19,7 @@ import {
   type OwnerQuoteHome,
 } from "../owner-quote/owner-quote-shim-test-fixture.ts";
 import { listCacheFiles } from "../owner-quote/owner-quote-test-fixture.ts";
-import { ALLOWED, PRIVATE_WORD, denied, openQuoteGuard, utf16be, utf16le, type QuoteGuard } from "./outbound-quote-test-fixture.ts";
+import { ALLOWED, NO_GIT_ENV, PRIVATE_WORD, denied, openQuoteGuard, utf16be, utf16le, type QuoteGuard } from "./outbound-quote-test-fixture.ts";
 
 let guard: QuoteGuard<OwnerQuoteHome>;
 
@@ -45,9 +45,36 @@ it("命令行正文、标题带原话都拦，Claude Code 和 agy 对话里的�
     expect(res.outcome, res.output).toEqual(denied("原话"));
   }
   for (const text of CLEAN_TEXTS) {
-    const res = await guard.check(comment(text));
+    for (const args of [comment(text), ["pr", "create", "--title", "调整发布脚本", "--body", text]]) {
+      const res = await guard.check(args);
+      expect(res.outcome, res.output).toEqual(ALLOWED);
+    }
+  }
+});
+
+it.each([
+  { label: "没设", realGit: undefined },
+  { label: "是空的", realGit: "" },
+])("ORCA_BOARD_REAL_GIT $label、PATH 里也没有 git：原话照查，带原话的拦下，干净的放行", async ({ realGit }) => {
+  const env = { ...NO_GIT_ENV, ORCA_BOARD_REAL_GIT: realGit };
+  const viaFile = async (text: string) => ["pr", "comment", "5", "--body-file", await guard.writeText("body.md", text)];
+  for (const args of [comment(QUOTE.commitMsg), await viaFile(QUOTE.ghFile)]) {
+    const res = await guard.check(args, { env });
+    expect(res.outcome, res.output).toEqual(denied("原话"));
+  }
+  for (const args of [comment(CLEAN_TEXTS[0]), await viaFile(CLEAN_TEXTS[1])]) {
+    const res = await guard.check(args, { env });
     expect(res.outcome, res.output).toEqual(ALLOWED);
   }
+});
+
+it("XDG_CONFIG_HOME 没设时读 $HOME/.config 下的排除清单：清单里的对话跳过，别的照查", async () => {
+  const [claudeSession = ""] = guard.home.sessionIds;
+  writeExcludeList(defaultExcludeFileIn(join(guard.home.homeDir, ".config")), [`session ${claudeSession}`]);
+  const skipped = await guard.check(comment(QUOTE.commitMsg), { env: NO_GIT_ENV });
+  expect(skipped.outcome, skipped.output).toEqual(ALLOWED);
+  const kept = await guard.check(comment(QUOTE.fileLine), { env: NO_GIT_ENV });
+  expect(kept.outcome, kept.output).toEqual(denied("原话"));
 });
 
 const markdown = (line: string): string => `## Weekly sync notes (v2.3)\n\n- Status: tests are green.\n- Note: ${line}\n`;
@@ -91,11 +118,14 @@ it.each([
   }
 });
 
-it("开着原话检查时，不带原话的假密钥、私人词照拦：命令行正文、UTF-16 恢复文件、UTF-16 标准输入", async () => {
-  const secret = await guard.check(comment(`token=${buildFakeGitHubToken()}`), { realGitleaks: true });
+it("开着原话检查时，命令行正文里不带原话的假密钥、私人词照拦", async () => {
+  const secret = await guard.check(["pr", "comment", "2", "--body", `token=${buildFakeGitHubToken()}`], { realGitleaks: true });
   expect(secret.outcome, secret.output).toEqual(denied("密钥"));
   const privateWord = await guard.check(comment(`部署在 ${PRIVATE_WORD} 上`), { realGitleaks: true });
   expect(privateWord.outcome, privateWord.output).toEqual(denied("私人词"));
+});
+
+it("开着原话检查时，UTF-16 恢复文件、UTF-16 标准输入里不带原话的假密钥、私人词照拦", async () => {
   const both = `token=${buildFakeGitHubToken()}\ndeploy target is ${PRIVATE_WORD}\n`;
   const recover = await guard.writeText("recover.json", utf16le(both));
   const file = await guard.check(["issue", "create", "--recover", recover], { realGitleaks: true });
