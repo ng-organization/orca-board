@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   KEYBOARD_OPEN_CLASS, bindDetailVisualViewport, clearDetailShellViewportStyle, computeDetailViewportMetrics,
   formatBoardShellClassName, isPinchZoomed, isViewportLockedDetailOpen, syncDetailShellViewport,
@@ -164,6 +164,9 @@ describe("natural shell height stability without oscillation", () => {
     Object.defineProperty(shell, "getBoundingClientRect", {
       configurable: true, value: () => ({ x: 0, y: 0, top: 0, left: 0, width: 390, height: readBox(), right: 390, bottom: readBox(), toJSON: () => ({}) }),
     });
+    // 同类名、没有行内高度的元素跟真外壳吃同一套高度规则
+    const unstyledHeight = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function (this: HTMLElement) { return this.classList.contains("board-shell--detail-open") ? naturalHeight : 0; });
     Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => docClientHeight });
     const vv = createMockVisualViewport(520, 0), win = createMockWindow({ innerHeight: 520, innerWidth: 390, visualViewport: vv });
     const detach = bindDetailVisualViewport(shell, win);
@@ -183,7 +186,7 @@ describe("natural shell height stability without oscillation", () => {
       naturalHeight = 390; docClientHeight = 390; win.innerHeight = 390; win.innerWidth = 844; vv.height = 390;
       win.hub.emit("orientationchange"); expect(snap()).toBe(":false");
     } finally {
-      detach(); shell.remove();
+      detach(); shell.remove(); unstyledHeight.mockRestore();
       if (origClientHeight !== undefined) Object.defineProperty(document.documentElement, "clientHeight", origClientHeight);
       else Reflect.deleteProperty(document.documentElement, "clientHeight");
     }
