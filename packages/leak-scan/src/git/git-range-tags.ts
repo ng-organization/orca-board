@@ -120,6 +120,42 @@ export function splitBatchObjects(
   return { ok: true, objects };
 }
 
+export interface ListedCommit {
+  readonly sha: string;
+  /** What git showed for it; null when the listing was converted beyond reading. */
+  readonly shown: string | null;
+}
+
+const LISTED_COMMIT_RE = /^commit ([0-9a-f]{40}(?:[0-9a-f]{24})?)$/u;
+
+/**
+ * Reads what `git rev-list` printed with a probe format, or null when it cannot be trusted.
+ * Git indents every line of a commit and closes it with a bare `=`. A commit can only fake
+ * these lines when the output encoding turns other characters into ASCII, and then git's own
+ * closing line, printed after everything the commit says, does not come out as `=` either.
+ */
+export function parseProbedCommits(output: Buffer): readonly ListedCommit[] | null {
+  const lines = output.toString("latin1").split("\n");
+  if (lines.pop() !== "") return null;
+  const commits: ListedCommit[] = [];
+  let open: { readonly sha: string; readonly shown: string[] } | null = null;
+  for (const line of lines) {
+    if (open === null) {
+      const sha = LISTED_COMMIT_RE.exec(line)?.[1];
+      if (sha === undefined) return null;
+      open = { sha, shown: [] };
+    } else if (line === "=") {
+      commits.push({ sha: open.sha, shown: Buffer.from(open.shown.join("\n"), "latin1").toString("utf8") });
+      open = null;
+    } else if (line === "" || line.startsWith(" ")) {
+      open.shown.push(line.slice(1));
+    } else {
+      return null;
+    }
+  }
+  return open === null ? commits : null;
+}
+
 /**
  * Reads commit or tag objects, in the order asked, with a single git process. The bytes
  * come from the object itself, so no i18n setting of the repository can re-encode them.
