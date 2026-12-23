@@ -103,6 +103,9 @@ const passed = (args: readonly string[]): unknown => ({
 
 it("当前目录远端是别的仓库时拦下，不调真 gh", async () => {
   expect(await gh(otherDir, RERUN)).toEqual(blocked(["不一致", "绑定", OTHER_REPO]));
+  expect(await gh(otherDir, ["issue", "comment", "1", "--body", "hello"])).toEqual(
+    blocked(["已拦下 gh issue comment：", "不一致", OTHER_REPO]),
+  );
 });
 
 it("当前目录远端是绑定仓库时放行：参数（含空格、空串、引号、换行）、输出和退出码跟真 gh 一致", async () => {
@@ -168,9 +171,9 @@ it("正文带密钥或私人词时拦下且不回显，当前目录的 .gitleaks
   await writeFile(join(ignoringDir, ".gitleaksignore"), ignoreLines.join("\n"), "utf8");
 
   const tokenRun = await gh(ignoringDir, ["pr", "comment", "1", "--body", `token=${token}`]);
-  expect(tokenRun).toEqual(blocked(["github-pat"], [token]));
+  expect(tokenRun).toEqual(blocked(["已拦下 gh pr comment：", "github-pat"], [token]));
   const privateRun = await gh(ignoringDir, ["issue", "create", "--title", "t", "--body", "部署在 fake-host-alpha-88 上"]);
-  expect(privateRun).toEqual(blocked(["fake-private-host"], ["fake-host-alpha-88"]));
+  expect(privateRun).toEqual(blocked(["已拦下 gh issue create：", "fake-private-host"], ["fake-host-alpha-88"]));
 });
 
 it("引用文件（按当前目录找）、管道输入、--fill 指定分支的提交说明都真的查了", async () => {
