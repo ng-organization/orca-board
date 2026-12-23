@@ -1,6 +1,5 @@
 // 真的走一遍「报做完」和「加单」，看板要自己跟上，不靠重连或别的终端退出来补刷新。
 // 报完最后一张有三种走法：直接报；标签先到、正式那句后补；报到一半失败、由标签接着收尾。
-import { setImmediate as nextLoopTurn } from "node:timers/promises";
 import {
   WorkGroupDocGroupIdSchema, WorkGroupInboxDocSchema, WorkGroupRosterDocSchema, workGroupInboxDocName,
   type WorkGroupInboxEntry, type WorkGroupRosterDoc,
@@ -27,7 +26,7 @@ type QueueFields = Pick<WorkGroupRosterDoc, "issueNumber" | "issueQueue" | "comp
 const LAST_IN_PROGRESS: QueueFields = { issueNumber: 102, issueQueue: [102], completedIssues: [101] };
 const ALL_DONE: QueueFields = { issueNumber: 101, issueQueue: [], completedIssues: [101] };
 
-/** 起看板和工作组服务：负责人 t1 报过 #101，组员 t2 闲了 30 分钟；给负责人发话隔一轮事件循环才回来（真的要一个来回），发话前触发的刷新这时已经读完。 */
+/** 起看板和工作组服务：负责人 t1 报过 #101，组员 t2 闲了 30 分钟。 */
 async function bootGroup(queue: QueueFields) {
   const core = new SceneCore([
     leadTerminal(),
@@ -36,10 +35,7 @@ async function bootGroup(queue: QueueFields) {
   const setTerminalLabels: NonNullable<typeof core.client.setTerminalLabels> = (params) =>
     core.setLabels(params.terminal, params.labels);
   Object.assign(core.client, { setTerminalLabels });
-  const send = vi.spyOn(core.base.dispatch, "sendToTerminal").mockImplementation(async () => {
-    await nextLoopTurn();
-    return { turn: 1 };
-  });
+  const send = vi.spyOn(core.base.dispatch, "sendToTerminal");
   const { boardService, workGroupService } = await bootSceneServices(core, {
     reportLabelWakeDelayMs: 0,
     beforeStart: (version) => {
