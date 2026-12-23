@@ -16,14 +16,13 @@ import type { BrowserContext, Locator, Page } from "playwright-core";
 import { afterAll, beforeAll } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
-import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
-import type { HerdrClientPort, HerdrExecResult, HerdrTerminal, RemoteExecParams } from "./adapters/herdr-types.ts";
+import type { HerdrTerminal } from "./adapters/herdr-types.ts";
 import {
   bootWithBoardClock, bootWithDistCleanup, createScopedBoardContexts, getSharedBoardBrowser, mintBoardPairingCode, resolvePrebuiltBoardDist,
   type ScopedBoardContexts,
 } from "./board-browser-test-fixture.ts";
 import { conversationHeaderMenuTrigger, openAgentConversation } from "./board-conversation-u5-test-fixture.ts";
-import { apiGet, appendRecord, cleanupTelemetry, spawnProcessTree, type JsonRecord } from "./conversation-header-test-fixture.ts";
+import { apiGet, appendRecord, cleanupTelemetry, createFakeCore, isolatedConfig, spawnProcessTree, type JsonRecord } from "./conversation-header-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import { buildReport, placePidIndex, placeReport, type ReportSpec } from "./session-self-reported-quota-test-fixture.ts";
 
@@ -39,12 +38,15 @@ export const DESKTOP: HeaderViewport = { width: 1280, height: 800, touch: false 
 export const PHONE: HeaderViewport = { width: 390, height: 844, touch: true };
 export const IPHONE_375: HeaderViewport = { width: 375, height: 812, touch: true };
 
-export interface HeaderTerminal {
+export interface HeaderAgent {
   readonly address: string;
   /** 看板上的 AI 名字（页头标题）。 */
   readonly name: string;
   readonly app: "claude-code" | "agy";
   readonly labels?: Readonly<Record<string, string>>;
+}
+
+export interface HeaderTerminal extends HeaderAgent {
   readonly records: readonly JsonRecord[];
 }
 
@@ -59,17 +61,29 @@ export function claudeReply(second: number, model: string, usedTokens: number, t
   };
 }
 
-// ───────── 终端与假 herdr-core ─────────
-interface Seat {
-  readonly spec: HeaderTerminal;
+// ───────── 终端 ─────────
+export interface HeaderSeat {
+  readonly spec: HeaderAgent;
   readonly cwd: string;
-  readonly file: string;
   readonly terminalPid: number;
   /** 终端里真正在跑的 AI 进程（by-pid 索引按它写）。 */
   readonly aiPid: number;
 }
 
-async function placeSeat(root: string, repo: string, spec: HeaderTerminal): Promise<Seat> {
+interface TalkSeat extends HeaderSeat {
+  /** 这个 AI 的对话记录。 */
+  readonly file: string;
+}
+
+/** 在 root 下起一个空 git 仓库，各终端的工作目录都放在里面。 */
+export function initRepo(root: string): string {
+  const repo = join(root, "header-repo");
+  mkdirSync(repo, { recursive: true });
+  execFileSync("git", ["init", "-q", repo], { stdio: "ignore" });
+  return repo;
+}
+
+async function placeSeat(root: string, repo: string, spec: HeaderTerminal): Promise<TalkSeat> {
   const cwd = join(repo, spec.address);
   mkdirSync(cwd, { recursive: true });
   const file = join(root, `${spec.address}.jsonl`);
@@ -79,7 +93,7 @@ async function placeSeat(root: string, repo: string, spec: HeaderTerminal): Prom
   return { spec, cwd, file, terminalPid: tree.rootPid, aiPid: tree.leafPid };
 }
 
-function seatTerminal(seat: Seat, createdMs: number): HerdrTerminal {
+function seatTerminal(seat: HeaderSeat, createdMs: number): HerdrTerminal {
   const { spec, cwd } = seat;
   const command = spec.app === "agy" ? "agy" : "claude";
   return {
@@ -89,27 +103,9 @@ function seatTerminal(seat: Seat, createdMs: number): HerdrTerminal {
   };
 }
 
-function onlyPs(params: RemoteExecParams): HerdrExecResult {
-  const [bin, ...args] = params.argv;
-  if (bin !== "ps") return fakeHcExecResult({ code: 1, stderr: "only ps runs in the header page test core" });
-  return fakeHcExecResult({ stdout: execFileSync("ps", args, { encoding: "buffer", stdio: ["ignore", "pipe", "pipe"] }) });
-}
-
-/** 进程内假 herdr-core：给定终端快照，machine.exec 里只让 ps 真在本机跑。 */
-export function coreOf(terminals: readonly HerdrTerminal[]): HerdrClientPort {
-  const snapshot = { terminals: [...terminals], hidden_finished: 0, machines: [] };
-  return {
-    start: async (handlers) => { await handlers.onSnapshot({ source: "initial", seq: 1, terminals, machines: [] }); },
-    listTerminals: () => Promise.resolve(snapshot), listMachines: () => Promise.resolve([]),
-    execOnMachine: (params) => Promise.resolve(onlyPs(params)),
-    readTerminalScreen: () => Promise.resolve({ text: "> working", complete: true, how: "screen", why: null }),
-    isConnected: () => true, close: () => Promise.resolve(),
-  };
-}
-
 const sessionOf = (address: string): string => `sess-header-${address}`;
 
-function locatorOf(seats: readonly Seat[]): SessionLocatorPort {
+function locatorOf(seats: readonly TalkSeat[]): SessionLocatorPort {
   return {
     locate: (target) => {
       const seat = seats.find((s) => s.cwd === target.cwd);
@@ -120,7 +116,7 @@ function locatorOf(seats: readonly Seat[]): SessionLocatorPort {
   };
 }
 
-function seatAt(seats: readonly Seat[], address: string): Seat {
+export function seatAt<S extends HeaderSeat>(seats: readonly S[], address: string): S {
   const seat = seats.find((s) => s.spec.address === address);
   if (seat === undefined) throw new Error(`no header terminal at ${address}`);
   return seat;
@@ -182,7 +178,7 @@ function quotaAddress(url: string): string | null {
 }
 
 /** 开新页面、按需装 Playwright 时钟、用配对码登进看板，等侧栏项目列表出来。 */
-export async function pairedPage(server: RunningServer, context: BrowserContext, clock: boolean): Promise<Page> {
+async function pairedPage(server: RunningServer, context: BrowserContext, clock: boolean): Promise<Page> {
   const page = await context.newPage();
   if (clock) await page.clock.install();
   const code = await mintBoardPairingCode(server);
@@ -195,7 +191,7 @@ export async function pairedPage(server: RunningServer, context: BrowserContext,
 interface Live {
   readonly server: RunningServer;
   readonly contexts: ScopedBoardContexts<BrowserContext>;
-  readonly seats: readonly Seat[];
+  readonly seats: readonly HeaderSeat[];
 }
 
 async function openWindow(live: Live, vp: HeaderViewport, locale: HeaderLocale, options: WindowOptions): Promise<HeaderWindow> {
@@ -235,94 +231,128 @@ async function openWindow(live: Live, vp: HeaderViewport, locale: HeaderLocale, 
 }
 
 // ───────── 起后台 ─────────
-export interface HeaderBoard {
+export interface HeaderServerSetup {
+  readonly seats: readonly HeaderSeat[];
+  readonly configOptions: ReturnType<typeof isolatedConfig>;
+  readonly claudeHomeDir: string;
+  /** 不给就用后台真的会话定位。 */
+  readonly sessionLocator?: SessionLocatorPort;
+}
+
+export interface HeaderServer {
+  readonly server: RunningServer;
   readonly open: (vp: HeaderViewport, locale: HeaderLocale, options?: WindowOptions) => Promise<HeaderWindow>;
-  /** 按后台现在的钟放（或改写）这个 AI 的对话自报额度，并让它终端里 Claude 进程的 by-pid 索引指向这份转存。 */
-  readonly report: (address: string, spec: ReportSpec) => Promise<void>;
-  /** 往这个 AI 的对话记录末尾追加一行（像 Claude Code 边跑边写那样）。 */
-  readonly append: (address: string, record: JsonRecord) => void;
   /** 后台的钟与这个窗口的浏览器钟（须 open 时带 clock: true）一起往前拨。 */
   readonly advance: (win: HeaderWindow, ms: number) => Promise<void>;
+  /** 后台的钟现在比真实时间快多少毫秒。 */
+  readonly skewMs: () => number;
   readonly close: () => Promise<void>;
 }
 
-const ServerTimeSchema = z.object({ serverTime: z.string() });
-
-function boardOf(live: Live, skew: (ms: number) => void, close: () => Promise<void>): HeaderBoard {
+/** 按给定的终端起后台（预打包看板）和共享浏览器。 */
+export async function startHeaderServer(setup: HeaderServerSetup): Promise<HeaderServer> {
+  const { seats, ...options } = setup;
+  let skewMs = 0;
+  const createdMs = Date.now() - 10 * 60_000;
+  const herdrClient = createFakeCore(seats.map((seat, index) => seatTerminal(seat, createdMs + index * 1_000)));
+  const browser = await getSharedBoardBrowser();
+  const server = await bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) => bootWithBoardClock((now) => startServer({
+    boardDistDir, now, herdrClient, ...options,
+  }), () => new Date(Date.now() + skewMs)));
+  const live: Live = { server, contexts: createScopedBoardContexts(browser), seats };
   return {
-    open: (vp, locale, options = {}) => openWindow(live, vp, locale, options),
-    report: async (address, spec) => {
-      const nowMs = Date.parse(ServerTimeSchema.parse((await apiGet(live.server, "/agents")).body).serverTime);
-      const stateDir = live.server.config.paths.stateDir;
-      placeReport(stateDir, buildReport(sessionOf(address), spec, nowMs));
-      placePidIndex(stateDir, seatAt(live.seats, address).aiPid, sessionOf(address), nowMs);
-    },
-    append: (address, record) => { appendRecord(seatAt(live.seats, address).file, record); },
+    server,
+    open: (vp, locale, windowOptions = {}) => openWindow(live, vp, locale, windowOptions),
     advance: async (win, ms) => {
-      skew(ms);
+      skewMs += ms;
       await win.page.clock.fastForward(ms);
     },
-    close,
+    skewMs: () => skewMs,
+    close: async () => {
+      try {
+        await live.contexts.closeAll();
+      } finally {
+        await server.stop();
+      }
+    },
   };
 }
 
-/** 摆好隔离的 ORCA_HOME、家目录与只会失败的假 tailscale。 */
-function isolatedConfig(root: string): { readonly env: Readonly<Record<string, string>>; readonly homeDir: string } {
-  const [orcaHome, homeDir, tailscaleBin] = [join(root, "orca-home"), join(root, "home"), join(root, "fake-tailscale")];
-  mkdirSync(join(orcaHome, "config"), { recursive: true, mode: 0o700 });
-  mkdirSync(homeDir, { recursive: true, mode: 0o700 });
-  writeFileSync(tailscaleBin, "#!/bin/sh\nexit 1\n", { encoding: "utf8", mode: 0o755 });
-  return { env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_TAILSCALE_BIN: tailscaleBin }, homeDir };
-}
+interface Closable { readonly close: () => Promise<void> }
 
-/** 起一次后台（每个终端一份对话记录）和共享浏览器；起到一半失败就自己收干净。 */
-async function startHeaderBoard(terminals: readonly HeaderTerminal[]): Promise<HeaderBoard> {
+/** 在一个临时根目录里起；起到一半失败、或之后 close，都会杀掉登记过的进程并删掉这个目录。 */
+async function startInTempRoot<B extends Closable>(start: (root: string) => Promise<B>): Promise<{ readonly board: B; readonly close: () => Promise<void> }> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-header-page-")));
-  let server: RunningServer | null = null;
-  let skewMs = 0;
-  const teardown = async (): Promise<void> => {
-    await server?.stop();
+  const clean = async (): Promise<void> => {
     await cleanupTelemetry();
     rmSync(root, { recursive: true, force: true });
   };
   try {
-    const repo = join(root, "header-repo");
-    mkdirSync(repo, { recursive: true });
-    execFileSync("git", ["init", "-q", repo], { stdio: "ignore" });
-    const seats = await Promise.all(terminals.map((spec) => placeSeat(root, repo, spec)));
-    const createdMs = Date.now() - 10 * 60_000;
-    const herdrClient = coreOf(seats.map((seat, index) => seatTerminal(seat, createdMs + index * 1_000)));
-    server = await bootWithDistCleanup(await resolvePrebuiltBoardDist(), (boardDistDir) => bootWithBoardClock((now) => startServer({
-      boardDistDir, now, herdrClient, sessionLocator: locatorOf(seats), claudeHomeDir: join(root, "claude-home"), configOptions: isolatedConfig(root),
-    }), () => new Date(Date.now() + skewMs)));
-    const live: Live = { server, contexts: createScopedBoardContexts(await getSharedBoardBrowser()), seats };
-    return boardOf(live, (ms) => { skewMs += ms; }, async () => {
-      await live.contexts.closeAll();
-      await teardown();
-    });
+    const board = await start(root);
+    return {
+      board,
+      close: async () => {
+        try {
+          await board.close();
+        } finally {
+          await clean();
+        }
+      },
+    };
   } catch (err: unknown) {
-    await teardown();
+    await clean();
     throw err;
   }
 }
 
 /** 登记本文件的起后台与收尾：整份测试共用一个后台，用返回的函数取它，再用 open 开窗口。 */
-export function useHeaderBoard(terminals: readonly HeaderTerminal[]): () => HeaderBoard {
-  let starting: Promise<HeaderBoard> | null = null;
-  let board: HeaderBoard | null = null;
+export function useSharedBoard<B extends Closable>(start: (root: string) => Promise<B>): () => B {
+  let starting: ReturnType<typeof startInTempRoot<B>> | null = null;
+  let board: B | null = null;
   beforeAll(async () => {
-    starting = startHeaderBoard(terminals);
-    board = await starting;
+    starting = startInTempRoot(start);
+    ({ board } = await starting);
   });
   afterAll(async () => {
-    // beforeAll 超时的时候后台还在起：先杀已经登记的进程树，等它落定，再把后来起的收掉。
+    // beforeAll 超时的时候后台还在起：先杀已经登记的进程，等它落定，再把后来起的收掉。
     await cleanupTelemetry();
     const [started] = await Promise.allSettled(starting === null ? [] : [starting]);
     if (started?.status === "fulfilled") await started.value.close();
-    await cleanupTelemetry();
   });
   return () => {
     if (board === null) throw new Error("header board was not started");
     return board;
   };
+}
+
+// ───────── 对话记录与自报额度都由测试放的看板 ─────────
+export interface HeaderBoard extends Pick<HeaderServer, "open" | "advance" | "close"> {
+  /** 按后台现在的钟放（或改写）这个 AI 的对话自报额度，并让它终端里 Claude 进程的 by-pid 索引指向这份转存。 */
+  readonly report: (address: string, spec: ReportSpec) => Promise<void>;
+  /** 往这个 AI 的对话记录末尾追加一行（像 Claude Code 边跑边写那样）。 */
+  readonly append: (address: string, record: JsonRecord) => void;
+}
+
+const ServerTimeSchema = z.object({ serverTime: z.string() });
+
+async function startHeaderBoard(root: string, terminals: readonly HeaderTerminal[]): Promise<HeaderBoard> {
+  const repo = initRepo(root);
+  const seats = await Promise.all(terminals.map((spec) => placeSeat(root, repo, spec)));
+  const started = await startHeaderServer({
+    seats, sessionLocator: locatorOf(seats), claudeHomeDir: join(root, "claude-home"), configOptions: isolatedConfig(root),
+  });
+  const { stateDir } = started.server.config.paths;
+  return {
+    open: started.open, advance: started.advance, close: started.close,
+    report: async (address, spec) => {
+      const nowMs = Date.parse(ServerTimeSchema.parse((await apiGet(started.server, "/agents")).body).serverTime);
+      placeReport(stateDir, buildReport(sessionOf(address), spec, nowMs));
+      placePidIndex(stateDir, seatAt(seats, address).aiPid, sessionOf(address), nowMs);
+    },
+    append: (address, record) => { appendRecord(seatAt(seats, address).file, record); },
+  };
+}
+
+export function useHeaderBoard(terminals: readonly HeaderTerminal[]): () => HeaderBoard {
+  return useSharedBoard((root) => startHeaderBoard(root, terminals));
 }

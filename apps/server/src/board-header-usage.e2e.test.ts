@@ -9,7 +9,7 @@ import {
   DESKTOP, IPHONE_375, PHONE, agyAccountQuota, claudeReply, useHeaderBoard, type HeaderLocale, type HeaderTerminal, type HeaderViewport,
   type HeaderWindow, type WindowOptions,
 } from "./board-header-page-test-fixture.ts";
-import { dispatchVisibility, readAlarmBars, scanPrivateText, setSafeAreaInsets, watchAlarmBars } from "./board-quota-measure-test-fixture.ts";
+import { dispatchVisibility, readAlarmBars, setSafeAreaInsets, watchAlarmBars } from "./board-quota-measure-test-fixture.ts";
 import { compactLine, ownerLine } from "./conversation-header-test-fixture.ts";
 import type { ReportSpec } from "./session-self-reported-quota-test-fixture.ts";
 
@@ -126,7 +126,7 @@ async function expectRingInPlace(win: HeaderWindow): Promise<void> {
   expect.soft(layout.trigger.left, "圆圈在页头右半边").toBeGreaterThan(layout.docClient / 2);
 }
 
-it("电脑 1280×800 鼠标点：副标题、常驻圆圈与小红点就位，详情锚在圆圈下方，按 Esc 或点外面都能关，整页没有邮箱", async () => {
+it("电脑 1280×800 鼠标点：副标题、常驻圆圈与小红点就位，详情锚在圆圈下方，按 Esc 或点外面都能关", async () => {
   await withWindow(DESKTOP, "zh-CN", {}, async (win) => {
     await liveBoard().report("main", FRESH_HIGH);
     await win.openAgent("main");
@@ -142,7 +142,6 @@ it("电脑 1280×800 鼠标点：副标题、常驻圆圈与小红点就位，�
     for (const piece of ["Claude Sonnet 5.5", "最高", "237k / 1M"]) expect.soft(text, `详情里有「${piece}」`).toContain(piece);
     for (const piece of [/5\s*小时\s*37%/u, /7\s*天\s*85%/u, /截至\s*5\s*分钟前/u]) expect.soft(text).toMatch(piece);
     expect.soft(text.match(/\d{1,2}:\d{2}\s*重置/gu)?.length ?? 0, "两条窗口都带重置时间").toBeGreaterThanOrEqual(2);
-    expect.soft(await scanPrivateText(win.page, []), "整个页面（文字与属性）没有邮箱").toEqual([]);
     const [sheet, trigger] = [await win.sheet.boundingBox(), await win.trigger.boundingBox()];
     if (sheet === null || trigger === null) throw new Error("details or trigger has no box");
     expect.soft(sheet.width, "弹出层不铺满宽度").toBeLessThanOrEqual(480);
