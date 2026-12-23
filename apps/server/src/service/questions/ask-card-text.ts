@@ -23,14 +23,14 @@ export interface AskCardTexts {
 const STATUS_PREFIX_RE = /^answer:\s*/u;
 const LABEL_SEPARATOR = "·";
 const WIDE_CHAR_RE =
-  /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|\p{Extended_Pictographic}/u;
+  /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|\p{Extended_Pictographic}/gu;
 /** Claude leaves a little room at the right edge; the margin errs on the side of "may be wrapped". */
 const RIGHT_MARGIN = 4;
 
 const compact = (text: string): string => text.replace(/\s+/gu, "");
 
 function displayWidth(text: string): number {
-  return [...text].reduce((width, char) => width + (WIDE_CHAR_RE.test(char) ? 2 : 1), 0);
+  return text.replace(WIDE_CHAR_RE, "xx").length;
 }
 
 /** False only when the first word of the next line would still have fitted on this one, so nothing was wrapped. */
@@ -57,7 +57,8 @@ function findCuts(options: readonly AskOptionRows[], rest: string): readonly (re
 
 /** Cuts `length` non-space characters out of `text` starting at the `from`-th one, with the spaces between them kept. */
 function sliceByInk(text: string, from: number, length: number): string {
-  const ink = [...text.matchAll(/\S/gu)].flatMap((match) => Array.from({ length: match[0].length }, (_, unit) => match.index + unit));
+  const ink: number[] = [];
+  for (let at = 0; at < text.length; at += 1) if (/\S/u.test(text.charAt(at))) ink.push(at);
   return text.slice(ink[from] ?? 0, (ink[from + length - 1] ?? -1) + 1);
 }
 

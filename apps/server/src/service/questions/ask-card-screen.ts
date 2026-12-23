@@ -39,6 +39,8 @@ interface CardHeader {
 interface CardFrame {
   readonly header: CardHeader;
   readonly questionLines: readonly string[];
+  /** Several question lines without Claude's `│`: some of them may be other text. */
+  readonly questionUnsure: boolean;
   /** Columns of the terminal: the rule above the card spans all of them. */
   readonly columns: number;
 }
@@ -66,9 +68,11 @@ function readFrame(prompt: ParsedActivePrompt, firstRow: number): CardFrame | nu
   if (card.some((line) => SCROLLED_ROWS_RE.test(line))) return null;
   if (!PICK_FOOTER_RE.test(footer) || !CANCEL_FOOTER_RE.test(footer)) return null;
   const header = readHeader(prompt.lines[ruleAt + 1] ?? "");
-  const questionLines = readQuestionLines(prompt.lines.slice(ruleAt + 3, firstRow));
+  const questionRows = prompt.lines.slice(ruleAt + 3, firstRow);
+  const questionLines = readQuestionLines(questionRows);
   if (header === null || questionLines === null || questionLines.length === 0) return null;
-  return { header, questionLines, columns: (prompt.lines[ruleAt] ?? "").trim().length };
+  const questionUnsure = questionLines.length > 1 && !questionRows.some((line) => /^\s*│/u.test(line));
+  return { header, questionLines, questionUnsure, columns: (prompt.lines[ruleAt] ?? "").trim().length };
 }
 
 /** How many leading rows are the AI's own options; the rest must be exactly the rows Claude adds itself. */
@@ -158,7 +162,7 @@ export function readAskCardFromScreen(rawScreen: string, statusText: string | nu
   if (options === null) return null;
   const rows: AskCardRows = { question: frame.questionLines, options };
   const confirmed = splitByStatusText(rows, statusText);
-  const mayStandAlone = frame.header.kind === "steps" || statusNamesQuestion(rows.question, statusText);
+  const mayStandAlone = (frame.header.kind === "steps" && !frame.questionUnsure) || statusNamesQuestion(rows.question, statusText);
   const texts = confirmed ?? (mayStandAlone ? takeStandingText(rows, frame.columns) : null);
   if (texts === null) return null;
   return toCard(prompt, texts, prompt.options[0]?.checked !== null, frame.header.kind === "single" ? frame.header.title : undefined);

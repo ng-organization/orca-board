@@ -1,5 +1,4 @@
 import {
-  MAX_OBSERVED_SCREEN_CHARS,
   hasUnscrubbedHomePath,
   isAgentMachineReachable,
   type AgentId,
@@ -10,7 +9,6 @@ import {
   type ConversationSessionId,
   type PendingQuestion,
   type QuestionId,
-  type TerminalId,
 } from "@orca-board/contract";
 import {
   extractObservedQuestionFromBlocks,
@@ -22,7 +20,8 @@ import type { BoardService } from "./board-service.ts";
 import type { ConversationService } from "./conversation-service.ts";
 import { questionAgentNameFields, questionAgentNameProps } from "./question-agent-name.ts";
 import { makeObservedQuestionId } from "./question-helpers.ts";
-import { findOfferableCard, makeScreenCardId, type ScreenAskCardSource } from "./questions/ask-card-answer.ts";
+import type { ScreenAskCardSource } from "./questions/ask-card-answer.ts";
+import { NO_OBSERVED_SCREEN, readObservedScreen } from "./questions/observed-screen-read.ts";
 
 export type ObservedReadOnlyReason =
   | "observed_terminal_only"
@@ -53,10 +52,6 @@ const MAX_FULL_TOOL_INPUT_PAGES = 4;
 
 type ExtractionAttemptResult =
   | { readonly ok: true; readonly sessionAvailable: boolean; readonly extracted: ExtractedObservedQuestion | null }
-  | { readonly ok: false; readonly cause: unknown };
-
-type FallbackScreenReadResult =
-  | { readonly ok: true; readonly content: string | null }
   | { readonly ok: false; readonly cause: unknown };
 
 function logExtractFailure(
@@ -212,50 +207,12 @@ async function tryExtractFromConversation(
   }
 }
 
-async function tryReadFallbackScreen(
-  boardService: BoardService,
-  agentId: AgentId,
-  terminalId: TerminalId,
-  logger: ServerLogger | undefined,
-  homeDir: string | undefined,
-): Promise<FallbackScreenReadResult> {
-  try {
-    const screen = await boardService.readTerminalScreen(terminalId, 60);
-    if (!screen.ok || screen.output.content.trim().length === 0) return { ok: true, content: null };
-    return {
-      ok: true,
-      content: scrubHomePaths(screen.output.content, homeDir).slice(0, MAX_OBSERVED_SCREEN_CHARS),
-    };
-  } catch (err: unknown) {
-    logExtractFailure(logger, agentId, "screen", err, homeDir);
-    return { ok: false, cause: err };
-  }
-}
-
 interface BuildObservedContext {
   readonly collect: CollectObservedQuestionsParams;
   readonly readOnlyIds: Map<QuestionId, ObservedReadOnlyReason>;
   readonly answerableById: Map<QuestionId, PendingQuestion>;
   readonly extractionUnavailableIds: Set<QuestionId>;
   readonly screenCards: Map<QuestionId, ScreenAskCardSource>;
-}
-
-/** A plain read: asking for history as well makes herdr-core report the read as cut short. */
-async function tryReadCardFromScreen(
-  agent: AgentSummary,
-  { boardService, homeDir, logger }: CollectObservedQuestionsParams,
-): Promise<AskUserQuestionDetail | null> {
-  if (agent.provider !== "claude_code" || agent.waitingKind !== "answer") return null;
-  if (!isObservedAgentReachableForKeys(agent, boardService)) return null;
-  try {
-    const screen = await boardService.readTerminalScreen(agent.terminalId);
-    if (!screen.ok || screen.output.incomplete) return null;
-    const card = findOfferableCard(screen.output.content, agent.activity, homeDir);
-    return card === null ? null : { items: [card.item] };
-  } catch (err: unknown) {
-    logExtractFailure(logger, agent.id, "screen", err, homeDir);
-    return null;
-  }
 }
 
 async function buildObservedAgentQuestion(
@@ -273,20 +230,15 @@ async function buildObservedAgentQuestion(
     conversationService, agent.id, logger, homeDir,
   );
   const recorded = extraction.ok ? extraction.extracted : null;
-  const screenCard = recorded === null ? await tryReadCardFromScreen(agent, ctx.collect) : null;
-  const extracted: ExtractedObservedQuestion | null = screenCard === null ? recorded : { kind: "ask_user", askUser: screenCard };
-  const cardItem = screenCard?.items[0];
-  const id = cardItem === undefined ? recordId : makeScreenCardId(agent, cardItem);
-  if (cardItem !== undefined) ctx.screenCards.set(id, { statusText: agent.activity });
-  const sessionUnavailable = !extraction.ok || !extraction.sessionAvailable;
-  let fallbackScreen: string | null = null;
-  if (recorded === null && sessionUnavailable && isObservedAgentReachableForKeys(agent, boardService)) {
-    ctx.extractionUnavailableIds.add(recordId);
-  }
-  if (extracted === null) {
-    const screen = await tryReadFallbackScreen(boardService, agent.id, agent.terminalId, logger, homeDir);
-    fallbackScreen = screen.ok ? screen.content : null;
-  }
+  const canPressKeys = isObservedAgentReachableForKeys(agent, boardService);
+  const screen = recorded === null ? await readObservedScreen({ agent, boardService, homeDir, canPressKeys }) : NO_OBSERVED_SCREEN;
+  for (const cause of screen.failures) logExtractFailure(logger, agent.id, "screen", cause, homeDir);
+  const { card, fallback: fallbackScreen } = screen;
+  const extracted: ExtractedObservedQuestion | null = card === null ? recorded : { kind: "ask_user", askUser: card.detail };
+  const id = card?.id ?? recordId;
+  if (card !== null) ctx.screenCards.set(id, card.source);
+  const sessionAvailable = extraction.ok && extraction.sessionAvailable;
+  if (!sessionAvailable && canPressKeys) ctx.extractionUnavailableIds.add(recordId);
   const answerableOnBoard = canAnswerObservedExtraction(agent, boardService, extracted);
   if (!answerableOnBoard) ctx.readOnlyIds.set(id, "observed_terminal_only");
   const base = {

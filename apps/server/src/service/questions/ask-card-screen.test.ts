@@ -36,6 +36,7 @@ const GIVE_UP = [
   { name: "改动：后面几题的选项长到可能折了行", screen: time.replace("2. 明早 9 点", `2. ${"明早九点".repeat(14)}`), statusText: STATUS },
   { name: "改动：说明里有一行以下一个编号开头", screen: time.replace("       等 QA 早班确认后再发", "       等 QA 早班\n       3. 确认后再发"), statusText: STATUS },
   { name: "改动：题目上面几行卷走了，只在底下写着「↑ 2 more lines」", screen: time.replace("    3. Type something else\n", "    3. Type something else\n  ↑ 2 more lines\n"), statusText: STATUS },
+  { name: "改动：分步卡的题目上面多一行别的字，又没有「│」", screen: time.replace("  什么时候发布？\n  ❯", "  顺便说一句别的\n  什么时候发布？\n  ❯"), statusText: STATUS },
   { name: "改动：两个选项一模一样", screen: time.replace("2. 明早 9 点", "2. 今晚 22:00"), statusText: STATUS },
   { name: "单题卡，状态文字说的是别的题", screen: single, statusText: "answer: 什么时候发布？ (今晚 22:00 · 明早 9 点)" },
   { name: "单题卡，没有状态文字", screen: single, statusText: null },
@@ -73,6 +74,6 @@ it("按之前核对：换成下一题就一个键都不给；按完还停在原�
   const source = { statusText: STATUS };
   expect(planScreenCardKeys(time, item, entry, source)).toEqual({ ok: true, keys: ["down", "enter"] });
   expect(planScreenCardKeys(claudeScreen("steps-target"), item, entry, source)).toMatchObject({ ok: false });
-  expect(isScreenCardStillShown(time, item, source)).toBe(true);
-  expect(isScreenCardStillShown(claudeScreen("steps-submit"), item, source)).toBe(false);
+  expect(isScreenCardStillShown(time, item)).toBe(true);
+  expect(isScreenCardStillShown(claudeScreen("steps-submit"), item)).toBe(false);
 });

@@ -1,0 +1,71 @@
+import {
+  MAX_OBSERVED_SCREEN_CHARS,
+  type AgentSummary,
+  type AskUserQuestionDetail,
+  type QuestionId,
+} from "@orca-board/contract";
+import { scrubHomePaths } from "../../adapters/path-scrubber.ts";
+import type { BoardService } from "../board-service.ts";
+import { findOfferableCard, makeScreenCardId, type ScreenAskCardSource } from "./ask-card-answer.ts";
+
+interface ScreenCard {
+  readonly id: QuestionId;
+  readonly detail: AskUserQuestionDetail;
+  readonly source: ScreenAskCardSource;
+}
+
+/** What the terminal gives when the conversation holds no pending call: a card to click, or the screen to look at. */
+export interface ObservedScreen {
+  readonly card: ScreenCard | null;
+  readonly fallback: string | null;
+  /** Why a read failed; the caller logs it. */
+  readonly failures: readonly unknown[];
+}
+
+interface ObservedScreenParams {
+  readonly agent: AgentSummary;
+  readonly boardService: BoardService;
+  readonly homeDir: string | undefined;
+  /** Whether the board could press keys in this terminal at all. */
+  readonly canPressKeys: boolean;
+}
+
+type ReadResult<T> = { readonly ok: true; readonly value: T | null } | { readonly ok: false; readonly cause: unknown };
+
+export const NO_OBSERVED_SCREEN: ObservedScreen = { card: null, fallback: null, failures: [] };
+
+/** A plain read: asking for history as well makes herdr-core report the read as cut short. */
+async function readCard({ agent, boardService, homeDir, canPressKeys }: ObservedScreenParams): Promise<ReadResult<ScreenCard>> {
+  if (!canPressKeys || agent.provider !== "claude_code" || agent.waitingKind !== "answer") return { ok: true, value: null };
+  try {
+    const screen = await boardService.readTerminalScreen(agent.terminalId);
+    if (!screen.ok || screen.output.incomplete) return { ok: true, value: null };
+    const found = findOfferableCard(screen.output.content, agent.activity, homeDir);
+    if (found === null) return { ok: true, value: null };
+    const card = { id: makeScreenCardId(agent, found.item), detail: { items: [found.item] }, source: { statusText: agent.activity } };
+    return { ok: true, value: card };
+  } catch (cause: unknown) {
+    return { ok: false, cause };
+  }
+}
+
+async function readFallback({ agent, boardService, homeDir }: ObservedScreenParams): Promise<ReadResult<string>> {
+  try {
+    const screen = await boardService.readTerminalScreen(agent.terminalId, 60);
+    if (!screen.ok || screen.output.content.trim().length === 0) return { ok: true, value: null };
+    return { ok: true, value: scrubHomePaths(screen.output.content, homeDir).slice(0, MAX_OBSERVED_SCREEN_CHARS) };
+  } catch (cause: unknown) {
+    return { ok: false, cause };
+  }
+}
+
+export async function readObservedScreen(params: ObservedScreenParams): Promise<ObservedScreen> {
+  const card = await readCard(params);
+  if (card.ok && card.value !== null) return { card: card.value, fallback: null, failures: [] };
+  const fallback = await readFallback(params);
+  return {
+    card: null,
+    fallback: fallback.ok ? fallback.value : null,
+    failures: [card, fallback].flatMap((read) => (read.ok ? [] : [read.cause])),
+  };
+}
