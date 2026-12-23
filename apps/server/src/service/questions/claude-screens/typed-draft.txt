@@ -1,0 +1,22 @@
+@@ single-other-options 15-27
+● Answered Claude's questions:
+  ⎿  · 这次修复要合到哪个分支（main 还是 release）？ → hotfix/12-23
+
+● 已记下：这次修复合到 hotfix/12-23，从线上标签拉的热修分支。这是第三个答案，前面的 release-2026-12 和 main
+  都以这次为准。
+
+✻ Cogitated for 3s · done 1:18 AM
+@@ single-other-options 8-14
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · 目标分支
+
+  这次修复要合到哪个分支（main 还是 release）？
+    1. main（主干）
+       直接合入主干，今晚随 nightly 发布
+    2. release-2026-12
+       发到 12 月发布分支，先给 QA 验证
+    3. 先不合，开草稿 PR
+       只推分支、开草稿 PR，等你看过再说
+  ❯ 4. hi
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel

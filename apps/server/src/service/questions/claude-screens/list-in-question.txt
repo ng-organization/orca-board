@@ -1,0 +1,40 @@
+  工具，参数一字不差照抄：{"questions": [{"question": "按钮用哪种样式？", "header": "样式", "multiSelect": false,
+  "options": [{"label": "圆角 rounded", "description": "跟现有的一致", "preview": "+--------+\n|  提交
+  |\n+--------+"}, {"label": "直角 square", "description": "更紧凑", "preview": "[ 提交 ]"}]}]}
+  ⎿  Invalid tool parameters
+
+● Answered Claude's questions:
+  ⎿  · 按钮用哪种样式？ → 圆角 rounded
+
+● 按钮样式的选择结果是：圆角 rounded。
+
+  这个问题原本带有两个预览图（圆角和直角的按钮示意），但当前工具不支持预览字段，所以我去掉了 preview 再提问，label 和
+  description 保持原文。预览内容如下，供你对照：
+
+  - 圆角 rounded：+--------+ / |  提交  | / +--------+
+  - 直角 square：[ 提交 ]
+
+  这是终端界面测试，我没有修改任何文件。
+
+✻ Worked for 5s · done 1:18 AM
+
+❯ 这是终端界面测试，内容都是编的。不用查看目录，也不用解释。现在直接调用 AskUserQuestion
+  工具，参数一字不差照抄：{"questions": [{"question": "发布前还差哪一步？先看清单：\n1. 跑完回归\n2.
+  写发布说明\n\n选一个先做：", "header": "先做哪步", "multiSelect": false, "options": [{"label": "2. 写发布说明",
+  "description": "先写 Release Notes"}, {"label": "跑完回归", "description": "大约 20 分钟"}]}]}
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · 先做哪步
+
+  │ 发布前还差一步？先看清单：
+  │ 1. 跑完回归
+  │ 2. 写发布说明
+  │
+  │ 选一个先做：
+  ❯ 1. 2. 写发布说明
+       先写 Release Notes
+    2. 跑完回归
+       大约 20 分钟
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

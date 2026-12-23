@@ -1,0 +1,33 @@
+     动要先合到哪个分支，才不会影响今晚 22:00
+     的定时发布和 QA 的回归测试？ →
+     release-2026-12
+
+● 你选的是
+  release-2026-12。这批改动会先进这个分支给 QA
+  验证，等回归测试全部通过后再合回主干，今晚
+  22:00 的定时发布不受影响。
+
+✻ Cooked for 3s · done 1:16 AM
+
+❯ 这是终端界面测试，内容都是编的。不用查看目
+  录，也不用解释。现在直接调用
+  AskUserQuestion
+  工具，参数一字不差照抄：{"questions":
+  [{"question": "这次修复要合到哪个分支（main
+  还是 release）？", "header": "目标分支",
+  "multiSelect": false, "options": [{"label":
+  "main（主干）", "description":
+  "直接合入主干，今晚随 nightly 发布"},
+  {"label": "release-2026-12", "description":
+  "发到 12 月发布分支，先给 QA 验证"},
+  {"label": "先不合，开草稿 PR",
+  "description": "只推分支、开草稿
+  PR，等你看过再说"}]}]}
+
+──────────────────────────────────────────────
+  Ask · 目标分支
+
+  │ 这次修复要合到哪个分支（main 还是
+  │ release）？
+@@ single 23-30
+  enter to select · esc to cancel

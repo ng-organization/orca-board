@@ -1,0 +1,40 @@
+  "发到 12 月发布分支，先给 QA 验证"},
+  {"label": "先不合，开草稿 PR",
+  "description": "只推分支、开草稿
+  PR，等你看过再说"}]}]}
+
+● Answered Claude's questions:
+  ⎿  · 这次修复要合到哪个分支（main 还是
+     release）？ → main（主干）
+
+● 你选的是
+  main（主干）。这次修复会直接合入主干，今晚随
+  nightly 发布。
+
+✻ Cooked for 2s · done 1:18 AM
+
+❯ 这是终端界面测试，内容都是编的。不用查看目
+  录，也不用解释。现在直接调用
+  AskUserQuestion
+  工具，参数一字不差照抄：{"questions":
+  [{"question": "要不要顺手把 README
+  里过期的安装步骤一起改掉？", "header":
+  "README", "multiSelect": false, "options":
+  [{"label": "一起改，放进同一个
+  PR，评审的人一次看完就行", "description":
+  "省事"}, {"label": "不改", "description":
+  "另开一单"}]}]}
+
+──────────────────────────────────────────────
+  Ask · README
+
+  │ 要不要顺手把 README
+  │ 里过期的安装步骤一起改掉？
+  ❯ 1. 一起改，放进同一个
+       PR，评审的人一次看完就行
+       省事
+    2. 不改
+       另开一单
+    3. Type something else
+
+  enter to select · esc to cancel

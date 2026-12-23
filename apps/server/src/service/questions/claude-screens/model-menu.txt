@@ -1,0 +1,34 @@
+@@ steps-target 6-12
+● 已记下：这次修复合到 release-2026-12 分支，先给 QA 验证。
+
+✻ Cooked for 3s · done 1:16 AM
+
+❯ 这是终端界面测试，内容都是编的。不用查看目录，也不用解释。现在直接调用 AskUserQuestion
+  工具，参数一字不差照抄：{"questions": [{"question": "发布以后通知哪些地方？", "header": "通知渠道", "multiSelect":
+  true, "options": [{"label": "飞书群", "description": "发到 #release 群并 @值班同学"}, {"label": "邮件日报",
+  "description": "附在明早 9 点的日报里"}, {"label": "GitHub Release", "description": "写 Release
+  Notes，附变更清单"}]}]}
+
+● Answered Claude's questions:
+  ⎿  · 发布以后通知哪些地方？ → 飞书群, GitHub Release
+
+● 已记下：发布后通知飞书群（#release 群，@值班同学）和 GitHub Release（写 Release Notes，附变更清单）。邮件日报不通知。
+
+✻ Worked for 1s · done 1:16 AM
+
+❯ /model
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1.  Default (recommended)  Opus 5.6 · For complex work and everyday tasks
+    2.  Opus 5.6               For complex work and everyday tasks
+    3.  Sonnet 5.6             Most efficient for simpler tasks
+    4.  Fable 5.2              For your toughest challenges
+  ❯ 5.  Haiku 5.5 ✔            Fastest for quick answers
+    ▸   More models
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel
