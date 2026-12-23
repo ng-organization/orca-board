@@ -8,7 +8,10 @@ import {
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useRef, useState, type ReactElement } from "react";
 import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
-import { DEFAULT_STALL_MINUTES } from "../../agents/state/activity-waiting.ts";
+import {
+  DEFAULT_STALL_MINUTES,
+  resolveEffectiveAnomaly,
+} from "../../agents/state/activity-waiting.ts";
 import {
   formatAgentDisplayName,
   formatProviderLabel,
@@ -91,9 +94,9 @@ function SubpageSubtitleRow(props: {
 
 function ConversationHeaderSubtitle(props: {
   readonly locale: Locale; readonly agent: AgentSummary; readonly displayName: string;
-  readonly telemetry: ConversationTelemetry | null; readonly isDisconnected: boolean;
+  readonly telemetry: ConversationTelemetry | null; readonly isDisconnected: boolean; readonly dotPaused: boolean;
 }): ReactElement {
-  const { locale, agent, displayName, telemetry, isDisconnected } = props;
+  const { locale, agent, displayName, telemetry, isDisconnected, dotPaused } = props;
   const { roleLabel, hideRoleTag } = resolveTreeRowLabels(locale, agent.roleLabel, null, true, displayName);
   const role = roleLabel !== null && roleLabel.length > 0 ? roleLabel : null;
   const roleText = role !== null ? t(locale, "board.terminal_role_tag", { value: role }) : null;
@@ -138,7 +141,7 @@ function ConversationHeaderSubtitle(props: {
         </>
       ) : null}
       <span className={META_SEP_CLASS}>{separator}</span>
-      <HeaderStatusGroup locale={locale} agent={agent} isDisconnected={isDisconnected} />
+      <HeaderStatusGroup locale={locale} agent={agent} isDisconnected={isDisconnected} dotPaused={dotPaused} />
     </div>
   );
 }
@@ -205,6 +208,8 @@ function resolveHeaderChrome(props: ConversationHeaderBarProps, displayName: str
       showMenu: false,
     };
   }
+  const stallMinutes = props.stallMinutes ?? DEFAULT_STALL_MINUTES;
+  const anomaly = agent !== null ? resolveEffectiveAnomaly(agent, props.referenceNowMs, stallMinutes) : null;
   return {
     surfaceClass: "bg-bg-page",
     leftControl: <MobileDrawerTrigger locale={locale} />,
@@ -213,11 +218,11 @@ function resolveHeaderChrome(props: ConversationHeaderBarProps, displayName: str
         <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
           <ConversationHeaderSubtitle
             locale={locale} agent={agent} displayName={displayName}
-            telemetry={props.telemetry ?? null} isDisconnected={isDisconnected}
+            telemetry={props.telemetry ?? null} isDisconnected={isDisconnected} dotPaused={anomaly !== null}
           />
           <HeaderWaitingOrAnomalyMeta
-            locale={locale} agent={agent} isDisconnected={isDisconnected}
-            referenceNowMs={props.referenceNowMs} stallMinutes={props.stallMinutes ?? DEFAULT_STALL_MINUTES}
+            locale={locale} agent={agent} anomaly={anomaly} isDisconnected={isDisconnected}
+            referenceNowMs={props.referenceNowMs}
           />
         </div>
       )

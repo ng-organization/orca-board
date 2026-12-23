@@ -126,6 +126,7 @@ function AgentRowInlineIcons(props: {
   readonly displayName: string;
   readonly guides: readonly TreeGuide[];
   readonly dotKind: ReturnType<typeof resolveAgentDotKind>;
+  readonly dotPaused: boolean;
   readonly useUnseenSpacer: boolean;
 }): ReactElement {
   return (
@@ -135,7 +136,7 @@ function AgentRowInlineIcons(props: {
         <span className="agent-cell--status-spacer mt-2 mr-1 inline-block size-4 shrink-0 self-start" aria-hidden="true" />
       ) : (
         <span className="mr-1 flex shrink-0 items-start pt-2">
-          <SidebarStatusDot locale={props.locale} kind={props.dotKind} name={props.displayName} />
+          <SidebarStatusDot locale={props.locale} kind={props.dotKind} name={props.displayName} paused={props.dotPaused} />
         </span>
       )}
       <span className="mr-1.5 flex shrink-0 items-start pt-2">
@@ -199,6 +200,7 @@ export interface RenamableAgentRowBodyProps {
   readonly rowTitle: LocalizedText | undefined;
   readonly openAriaLabel: LocalizedText;
   readonly dotKind: ReturnType<typeof resolveAgentDotKind>;
+  readonly dotPaused?: boolean;
   readonly canRename: boolean;
   readonly rename: AgentRowRenameState;
   readonly onFocusRow: (() => void) | undefined;
@@ -210,6 +212,7 @@ export interface RenamableAgentRowBodyProps {
 
 export function RenamableAgentRowBody(props: RenamableAgentRowBodyProps): ReactElement {
   const { locale, agent, displayName, isSidebar, dotKind, rename } = props;
+  const dotPaused = props.dotPaused === true;
   const isPinned = agent.pinnedAt !== undefined;
   const isEditing = isSidebar && rename.editing;
   const interactiveUnseen = isSidebar && dotKind === "unseen" && !isEditing;
@@ -237,7 +240,7 @@ export function RenamableAgentRowBody(props: RenamableAgentRowBodyProps): ReactE
       ) : null}
       {isEditing ? (
         <div className="flex min-w-0 flex-1 items-stretch px-2">
-          <AgentRowInlineIcons locale={locale} agent={agent} displayName={displayName} guides={props.guides} dotKind={dotKind} useUnseenSpacer={false} />
+          <AgentRowInlineIcons locale={locale} agent={agent} displayName={displayName} guides={props.guides} dotKind={dotKind} dotPaused={dotPaused} useUnseenSpacer={false} />
           <AgentRenameEditor
             locale={locale} agent={agent} displayName={displayName} draft={rename.draft} saving={rename.saving}
             onChangeDraft={rename.changeDraft} onSubmit={rename.submit} onCancel={rename.cancel} onBlur={rename.blur}
@@ -250,7 +253,7 @@ export function RenamableAgentRowBody(props: RenamableAgentRowBodyProps): ReactE
           data-testid={`agent-open-${agent.id}`} title={props.rowTitle} aria-label={props.openAriaLabel}
           onClick={(e) => { focusAndRun(e.currentTarget, () => { props.onSelectAgent(agent); }); }}
         >
-          <AgentRowInlineIcons locale={locale} agent={agent} displayName={displayName} guides={props.guides} dotKind={dotKind} useUnseenSpacer={interactiveUnseen} />
+          <AgentRowInlineIcons locale={locale} agent={agent} displayName={displayName} guides={props.guides} dotKind={dotKind} dotPaused={dotPaused} useUnseenSpacer={interactiveUnseen} />
           <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-1">
             {props.cells}
           </span>

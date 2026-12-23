@@ -1,10 +1,9 @@
-import type { AgentStatus, AgentSummary } from "@orca-board/contract";
+import type { AgentAnomaly, AgentStatus, AgentSummary } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import {
   formatAnomalyLabel,
-  isSevereAnomaly,
-  resolveEffectiveAnomaly,
+  resolveAnomalyBadgeColorClass,
   resolveRowWaitingText,
 } from "../../agents/state/activity-waiting.ts";
 import {
@@ -72,8 +71,9 @@ export function HeaderStatusGroup(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
   readonly isDisconnected: boolean;
+  readonly dotPaused?: boolean;
 }): ReactElement {
-  const { locale, agent, isDisconnected } = props;
+  const { locale, agent, isDisconnected, dotPaused = false } = props;
   const fullStatusLabel = formatAgentStatusLabel(locale, agent);
   const visibleStatusLabel = resolveVisibleHeaderStatusLabel(locale, agent);
   const dotKind = resolveAgentDotKind(agent.status);
@@ -99,7 +99,7 @@ export function HeaderStatusGroup(props: {
           dotColorClass,
         )}
       >
-        <StatusDotIcon kind={dotKind} className="size-3 shrink-0" />
+        <StatusDotIcon kind={dotKind} paused={dotPaused} className="size-3 shrink-0" />
       </span>
       <span>{visibleStatusLabel}</span>
     </span>
@@ -109,13 +109,12 @@ export function HeaderStatusGroup(props: {
 export function HeaderWaitingOrAnomalyMeta(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
+  readonly anomaly: AgentAnomaly | null;
   readonly isDisconnected: boolean;
   readonly referenceNowMs: number | undefined;
-  readonly stallMinutes: number;
 }): ReactElement | null {
-  const { locale, agent, isDisconnected, referenceNowMs, stallMinutes } = props;
+  const { locale, agent, anomaly, isDisconnected, referenceNowMs } = props;
   if (agent.status === "waiting") return null;
-  const anomaly = resolveEffectiveAnomaly(agent, referenceNowMs, stallMinutes);
   const nowMs = referenceNowMs ?? 0;
   const label =
     anomaly !== null
@@ -124,11 +123,9 @@ export function HeaderWaitingOrAnomalyMeta(props: {
   if (label === null) return null;
   const colorClass = isDisconnected
     ? "bg-bg-subtle text-text-muted"
-    : anomaly !== null && isSevereAnomaly(anomaly)
-      ? "bg-status-error-bg font-semibold text-danger-fg"
-      : anomaly !== null
-        ? "bg-warning-badge-bg font-semibold text-status-waiting-fg"
-        : "bg-bg-raised text-text-secondary";
+    : anomaly !== null
+      ? mergeClassNames("font-semibold", resolveAnomalyBadgeColorClass(anomaly))
+      : "bg-bg-raised text-text-secondary";
   return (
     <span
       data-testid="conversation-header-waiting-or-anomaly"
