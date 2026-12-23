@@ -57,7 +57,20 @@ type HandoffNoteCheck =
 
 type PickEntrySchema<Entry> = (entry: RawRecord) => z.ZodType<Entry>;
 
-function readSection<Entry>(
+/** Extra fields are reported only once everything else is right: dropping them would lose what the liaison wrote. */
+function readEntry<Entry extends object>(
+  rawEntry: RawRecord,
+  schema: z.ZodType<Entry>,
+): { entry: Entry } | { invalidFields: string[] } {
+  const parsed = schema.safeParse(rawEntry);
+  if (!parsed.success) {
+    return { invalidFields: [...new Set(parsed.error.issues.map((issue) => issue.path.join(".")))] };
+  }
+  const extraFields = Object.keys(rawEntry).filter((field) => !Object.hasOwn(parsed.data, field));
+  return extraFields.length > 0 ? { invalidFields: extraFields } : { entry: parsed.data };
+}
+
+function readSection<Entry extends object>(
   section: Section,
   raw: unknown,
   pickSchema: PickEntrySchema<Entry>,
@@ -71,13 +84,12 @@ function readSection<Entry>(
   }
   const entries: Entry[] = [];
   for (const [index, rawEntry] of rawEntries.data.entries()) {
-    const parsed = pickSchema(rawEntry).safeParse(rawEntry);
-    if (parsed.success) {
-      entries.push(parsed.data);
+    const result = readEntry(rawEntry, pickSchema(rawEntry));
+    if ("entry" in result) {
+      entries.push(result.entry);
       continue;
     }
-    const fields = new Set(parsed.error.issues.map((issue) => issue.path.join(".")));
-    for (const field of fields) problems.push({ code: "entry_invalid", section, index, field });
+    for (const field of result.invalidFields) problems.push({ code: "entry_invalid", section, index, field });
   }
   return entries;
 }
