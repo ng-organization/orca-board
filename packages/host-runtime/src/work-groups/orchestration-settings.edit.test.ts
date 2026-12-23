@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { join } from "node:path";
-import { parseJson } from "@orca-board/contract";
+import { parseJson, resolveModelTier } from "@orca-board/contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { loadOrchestrationConfig } from "../config/orchestration-config.ts";
@@ -106,10 +106,11 @@ describe("标准 2：改一项", () => {
     const result = await editOk(dirs, [set(LEAD_MODEL, to)]);
     expect(readOverrideDoc(dirs)).toEqual(withValue(docBefore, LEAD_MODEL, to));
     const after = await loadAsStartup(dirs);
-    // 版本号本来就该变；projectMergeMethodOrigins 带文件行号，重写以后行号会变。
+    // 版本号本来就该变；projectMergeMethodOrigins 带文件行号，重写以后行号会变。modelTier 是按模型算出来的，跟着新模型走。
+    const modelTier = resolveModelTier(to, before.modelTiers);
     const ignored = { version: "", projectMergeMethodOrigins: {} };
     expect({ ...after, ...ignored }).toEqual({
-      ...before, ...ignored, roles: before.roles.map((role) => (role.id === "lead" ? { ...role, model: to } : role)),
+      ...before, ...ignored, roles: before.roles.map((role) => (role.id === "lead" ? { ...role, model: to, modelTier } : role)),
     });
     expect(result.changes).toEqual([{ path: LEAD_MODEL, from, to }]);
     expect(result.version).toBe(after.version);

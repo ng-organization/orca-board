@@ -15,7 +15,8 @@
 // 看，成功：{ ok: true, version, roles, choices }
 //   version：加载函数给的版本号。
 //   roles[]：{ id, minModelTier（没写是 null）, settings[] }，settings[] 是 { path, value, defaultValue, origin }。
-//     列出加载出来的角色带着的每一项（备选逐项列）；id、rootRoleId、extends 不是能单独改的值，不列。
+//     列出加载出来的角色带着的每一项（备选逐项列）；id、rootRoleId、extends 和按模型算出来的 modelTier
+//     （角色和备选都有）不是能单独改的值，不列。
 //     value、defaultValue 用 TOML 的写法，键名带下划线。defaultValue 是「没有本机覆盖文件时」的值，那时没有这一项就是 null。
 //     origin：{ layer: "defaults" | "override" | "env", inheritedFrom }；inheritedFrom 是真正写着这一项的角色，不是继承来的为 null。
 //     哪里都没写、由程序补上的值算 "defaults"。"env" 只在 ORCA_ROLE_* 真的生效时出现（起角色时现在就认它）。
@@ -168,8 +169,8 @@ function flattenRoles(config: LoadedOrchestrationConfig): Readonly<Record<string
     }
   };
   for (const role of config.roles) {
-    add(["roles", role.id], role, ["id", "rootRoleId", "fallbacks"]);
-    for (const fallback of role.fallbacks ?? []) add(["roles", role.id, "fallbacks", fallback.id], fallback, ["id"]);
+    add(["roles", role.id], role, ["id", "rootRoleId", "modelTier", "fallbacks"]);
+    for (const fallback of role.fallbacks ?? []) add(["roles", role.id, "fallbacks", fallback.id], fallback, ["id", "modelTier"]);
   }
   return out;
 }
