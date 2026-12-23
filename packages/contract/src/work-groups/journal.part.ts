@@ -77,7 +77,7 @@ const listByTimeProcedure = defineProcedure({
   path: "/journal/by-time",
   summary: "List what happened within a period",
   description:
-    "Returns the journal entries that happened from `from` to `to`, both included, ordered by when they happened. Entries whose time is unknown are left out; list them by issue instead. A role only sees entries of its own work group.",
+    "Returns the journal entries that happened from `from` to `to`, both included, ordered by when they happened. Entries whose time is unknown count by when they were recorded; their occurredAt is still null. A role only sees entries of its own work group.",
 })
   .input(ListJournalByTimeInputSchema)
   .output(ListJournalByTimeOutputSchema);

@@ -34,7 +34,7 @@ export const part = defineSqliteMigration({
       ) STRICT;
 
       CREATE INDEX idx_work_journal_issue ON work_journal(project_id, issue);
-      CREATE INDEX idx_work_journal_time ON work_journal(occurred_at);
+      CREATE INDEX idx_work_journal_time ON work_journal(COALESCE(occurred_at, recorded_at));
       CREATE INDEX idx_work_journal_group ON work_journal(group_id, kind);
     `);
   },
