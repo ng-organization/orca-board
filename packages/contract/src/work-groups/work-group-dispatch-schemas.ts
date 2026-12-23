@@ -31,6 +31,10 @@ export type DispatchWorkGroupsInput = z.infer<
   typeof DispatchWorkGroupsInputSchema
 >;
 
+/** What a launch trusted by confirming the trust dialog on its own: just the directory it was started in. */
+export const TrustConfirmedSchema = z.enum(["directory"]);
+export type TrustConfirmed = z.infer<typeof TrustConfirmedSchema>;
+
 export const DispatchWorkGroupsOutputSchema = z.strictObject({
   dispatchId: z.string().min(1).max(120),
   terminalId: WorkGroupTerminalRefSchema,
@@ -40,6 +44,7 @@ export const DispatchWorkGroupsOutputSchema = z.strictObject({
   aiProgram: AiProgramIdSchema,
   model: FixedModelIdSchema,
   inboxDocName: z.literal(WORK_GROUP_DISPATCH_INBOX_DOC_NAME),
+  trustConfirmed: TrustConfirmedSchema.optional(),
 });
 export type DispatchWorkGroupsOutput = z.infer<
   typeof DispatchWorkGroupsOutputSchema
