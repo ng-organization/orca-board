@@ -1,5 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   checkGhInvocation,
@@ -10,6 +9,10 @@ import {
   buildFakePrivateConfigToml,
   createIsolatedToolBin,
 } from "../../testing/fixtures/guard-runner.ts";
+import {
+  createGuardTempDir,
+  removeGuardTempDir,
+} from "../../testing/fixtures/guard-workspace.ts";
 
 export const OUTBOUND_GH_SCRIPT = resolve(import.meta.dirname, "..", "..", "check-outbound-github.ts");
 
@@ -39,7 +42,7 @@ export interface OutboundGhFixture {
 }
 
 export async function createOutboundGhFixture(): Promise<OutboundGhFixture> {
-  const tempDir = await mkdtemp(join(tmpdir(), "orca-outbound-e2e-"));
+  const tempDir = await createGuardTempDir("orca-outbound-e2e-");
   const fakeHomeDir = join(tempDir, "fake-home");
   const fakePrivateConfigPath = join(tempDir, "fake-gitleaks-private.toml");
   await writeFile(fakePrivateConfigPath, buildFakePrivateConfigToml(), "utf8");
@@ -90,6 +93,6 @@ export async function createOutboundGhFixture(): Promise<OutboundGhFixture> {
     gitleaksPath,
     toolBinDir,
     createTestDeps,
-    cleanup: () => rm(tempDir, { recursive: true, force: true }),
+    cleanup: () => removeGuardTempDir(tempDir),
   };
 }

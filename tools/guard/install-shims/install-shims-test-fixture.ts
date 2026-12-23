@@ -1,5 +1,4 @@
-import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   buildFakePrivateConfigToml,
@@ -8,7 +7,11 @@ import {
   runRealGit,
   writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
-import { unlockTreeWritable } from "./shim-integrity.ts";
+import {
+  createGuardRepoPair,
+  createGuardTempDir,
+  removeGuardTempDir,
+} from "../../testing/fixtures/guard-workspace.ts";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 export const INSTALL_SHIMS_SCRIPT = resolve(import.meta.dirname, "..", "..", "install-shims.ts");
@@ -48,22 +51,11 @@ async function initFixtureGitRepos(params: {
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
   };
-  const remoteRepo = join(params.tempDir, "remote.git");
-  const localRepo = join(params.tempDir, "local-repo");
-  await mkdir(remoteRepo);
-  await mkdir(localRepo);
-  await runRealGit(params.realGitPath, remoteRepo, ["init", "--bare", "-q", "-b", "main"], gitSetupEnv);
-  await runRealGit(params.realGitPath, localRepo, ["init", "-q", "-b", "main"], gitSetupEnv);
-  await runRealGit(params.realGitPath, localRepo, ["remote", "add", "origin", remoteRepo], gitSetupEnv);
-  await commitTestFile({
+  const { remoteRepo, localRepo } = await createGuardRepoPair({
+    dir: params.tempDir,
     realGitPath: params.realGitPath,
-    repoDir: localRepo,
     env: gitSetupEnv,
-    fileName: "README.md",
-    content: "init\n",
-    message: "init",
   });
-  await runRealGit(params.realGitPath, localRepo, ["push", "-q", "-u", "origin", "main"], gitSetupEnv);
   return { remoteRepo, localRepo, gitSetupEnv };
 }
 
@@ -90,7 +82,7 @@ async function createFakeRealGh(
 }
 
 export async function createInstallerFixture(): Promise<InstallerFixture> {
-  const tempDir = await mkdtemp(join(tmpdir(), "orca-install-shims-e2e-"));
+  const tempDir = await createGuardTempDir("orca-install-shims-e2e-");
   const binDir = join(tempDir, "installed-bin");
   const installDir = join(tempDir, "installed-shims");
   const privateConfigPath = join(tempDir, "fake-private.toml");
@@ -138,10 +130,7 @@ export async function createInstallerFixture(): Promise<InstallerFixture> {
       }),
     readRemoteMain: () =>
       runRealGit(realGitPath, repos.remoteRepo, ["rev-parse", "refs/heads/main"], repos.gitSetupEnv),
-    cleanup: async () => {
-      await unlockTreeWritable(tempDir);
-      await rm(tempDir, { recursive: true, force: true });
-    },
+    cleanup: () => removeGuardTempDir(tempDir),
   };
 }
 
