@@ -1,7 +1,7 @@
 import {
   decideSseResumeAction,
   type AgentActivityEvent, type AgentAnomaly, type AgentId, type AgentSummary, type AgentWaitingOn, type AlertTriggeredEvent,
-  type ConversationUpdatedEvent, type DeviceId, type InboxChangedEvent, type ProjectGroup,
+  type ConversationUpdatedEvent, type DeviceId, type InboxChangedEvent, type JournalChangedEvent, type ProjectGroup,
   type PushDeliveryAlertEvent, type QuestionId, type QuestionsChangedEvent,
   type Segment5BoardEvent, type SnapshotEvent, type VapidRotatedEvent,
 } from "@orca-board/contract";
@@ -53,6 +53,7 @@ export interface BoardEventBus {
   publishConversationUpdated(agentId: AgentId, conversationSeq: number): ConversationUpdatedEvent;
   publishQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): QuestionsChangedEvent;
   publishInboxChanged(projectId: InboxChangedEvent["projectId"], groupId: string): InboxChangedEvent;
+  publishJournalChanged(projectId: JournalChangedEvent["projectId"], issue: number | null): JournalChangedEvent;
   publishAlertEvent(draft: AlertEphemeralEventDraft): AlertEphemeralEvent;
   getLatestSeq(): number;
   subscribe(afterSeq: number | undefined, source: SnapshotSource, signal?: AbortSignal, deviceId?: DeviceId | null): AsyncGenerator<Segment5BoardEvent, void, void>;
@@ -85,6 +86,7 @@ function shouldEmitQueuedEvent(event: Segment5BoardEvent, watermarkSeq: number):
     event.kind === "conversation_updated" ||
     event.kind === "questions_changed" ||
     event.kind === "inbox_changed" ||
+    event.kind === "journal_changed" ||
     event.kind === "alert_triggered" ||
     event.kind === "vapid_rotated" ||
     event.kind === "push_delivery_alert"
@@ -187,6 +189,18 @@ class BoardEventBusImpl implements BoardEventBus {
       serverTime: this.now().toISOString(),
       projectId,
       groupId,
+    };
+    this.pushToAll(event);
+    return event;
+  }
+
+  publishJournalChanged(projectId: JournalChangedEvent["projectId"], issue: number | null): JournalChangedEvent {
+    const event: JournalChangedEvent = {
+      kind: "journal_changed",
+      seq: this.options.store.getEventRetentionBounds().latestSeq,
+      serverTime: this.now().toISOString(),
+      projectId,
+      issue,
     };
     this.pushToAll(event);
     return event;
