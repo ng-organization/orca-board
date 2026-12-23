@@ -1,6 +1,6 @@
 import { captureReadOnlyGitText, verifyGitBinary } from "./git-command.ts";
 import { runGitTextOrError, type GitExecContext } from "./git-extract.ts";
-import { parseTagTargetSha } from "./git-range-tags.ts";
+import { readAnnotatedTag, type GitObjectViews } from "./git-range-tags.ts";
 import { askRemoteHistory, findPublishedBoundary, type RemoteHistory, type UnaskableCause } from "../remote-history/git-remote-history.ts";
 import { isZeroSha, type PrePushUpdate } from "../shared/types.ts";
 
@@ -67,12 +67,13 @@ export async function preparePrePushContext(params: {
 /**
  * Peels nested annotated git tags starting at `initialSha`, invoking `onTag`
  * once per unique tag object and returning the final peeled object SHA and type.
+ * `rawTag` is everything to scan (all readings of the tag); `views` keeps them apart.
  */
 export async function peelAnnotatedTagChain(params: {
   readonly ctx: GitExecContext;
   readonly initialSha: string;
   readonly seenTagShas: Set<string>;
-  readonly onTag: (tagSha: string, rawTag: string) => void;
+  readonly onTag: (tagSha: string, rawTag: string, views: GitObjectViews) => void;
 }): Promise<
   | { readonly ok: true; readonly targetSha: string; readonly finalType: string }
   | { readonly ok: false; readonly message: string }
@@ -83,15 +84,14 @@ export async function peelAnnotatedTagChain(params: {
   if (!typeRes.ok) return typeRes;
 
   while (typeRes.stdout.trim() === "tag") {
-    const tagRes = await runGitTextOrError(ctx, ["cat-file", "tag", targetSha], "git cat-file tag");
-    if (!tagRes.ok) return tagRes;
+    const tag = await readAnnotatedTag(ctx, targetSha);
+    if (!tag.ok) return tag;
     if (!seenTagShas.has(targetSha)) {
       seenTagShas.add(targetSha);
-      onTag(targetSha, tagRes.stdout);
+      onTag(targetSha, tag.text, tag.views);
     }
-    const nextSha = parseTagTargetSha(tagRes.stdout);
-    if (nextSha === null || nextSha === targetSha) break;
-    targetSha = nextSha;
+    if (tag.targetSha === null || tag.targetSha === targetSha) break;
+    targetSha = tag.targetSha;
     typeRes = await runGitTextOrError(ctx, ["cat-file", "-t", targetSha], "git cat-file -t");
     if (!typeRes.ok) return typeRes;
   }

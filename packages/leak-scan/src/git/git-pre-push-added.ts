@@ -1,4 +1,5 @@
 import { runGitTextOrError, type GitExecContext } from "./git-extract.ts";
+import { readGitIdentity, readGitObjectViews, type GitObjectViews } from "./git-range-tags.ts";
 import {
   appendBinaryFallbackFiles,
   collectFilesWithTextHunks,
@@ -18,20 +19,27 @@ import { formatRefToken, isZeroSha, type PrePushUpdate } from "../shared/types.t
 
 export type { PrePushAddedBlob, PrePushAddedFile, PrePushAddedLine };
 
-export interface PrePushAddedCommit {
+/** What a commit or tag says besides its main text. */
+interface ObjectTexts {
+  readonly message: string;
+  /** The same message read as UTF-8, when its encoding header gives another text. */
+  readonly messageAsUtf8?: string;
+  /** Author and committer, or tagger, each as `Name <email>`. */
+  readonly people?: readonly string[];
+}
+
+export interface PrePushAddedCommit extends ObjectTexts {
   readonly sha: string;
   readonly shortSha: string;
-  readonly message: string;
   readonly files: readonly PrePushAddedFile[];
   readonly addedPaths?: readonly string[];
 }
 
-export interface PrePushAddedTag {
+export interface PrePushAddedTag extends ObjectTexts {
   readonly sha: string;
   readonly shortSha: string;
   readonly refToken: string;
   readonly tagName?: string;
-  readonly message: string;
 }
 
 export interface PrePushAddedRef {
@@ -52,15 +60,24 @@ export type ExtractPrePushAddedOutcome =
 
 const TAG_NAME_HEADER_RE = /^tag (.+)$/mu;
 
-function extractAnnotatedTagBody(rawTag: string): string {
-  const sepIdx = rawTag.indexOf("\n\n");
-  return sepIdx === -1 ? "" : rawTag.slice(sepIdx + 2);
+/** Git copies the ref name as is, whatever the tag's encoding header says, so every reading counts. */
+function extractAnnotatedTagName(views: GitObjectViews): string {
+  const names = views.map(({ header }) => TAG_NAME_HEADER_RE.exec(header)?.[1]?.trim() ?? "");
+  return [...new Set(names)].join(" ").trim();
 }
 
-function extractAnnotatedTagName(rawTag: string): string {
-  const sepIdx = rawTag.indexOf("\n\n");
-  const header = sepIdx === -1 ? rawTag : rawTag.slice(0, sepIdx);
-  return TAG_NAME_HEADER_RE.exec(header)?.[1]?.trim() ?? "";
+function collectObjectTexts(
+  views: GitObjectViews,
+  roles: readonly ("author" | "committer" | "tagger")[],
+): Required<Pick<ObjectTexts, "message" | "people">> & ObjectTexts {
+  const people = views.flatMap(({ header }) =>
+    roles
+      .map((role) => readGitIdentity(header, role))
+      .filter(({ name, email }) => name.length > 0 || email.length > 0)
+      .map(({ name, email }) => `${name} <${email}>`),
+  );
+  const [main, asUtf8] = views;
+  return { message: main.body, people, ...(asUtf8 !== undefined ? { messageAsUtf8: asUtf8.body } : {}) };
 }
 
 function classifyPushedRemoteRef(remoteRef: string): PrePushAddedRef | null {
@@ -93,16 +110,16 @@ function peelUpdateTags(params: {
     ctx: params.ctx,
     initialSha: params.initialSha,
     seenTagShas: params.seenTags,
-    onTag: (tagSha, rawTag) => {
-      const message = extractAnnotatedTagBody(rawTag);
-      const tagName = extractAnnotatedTagName(rawTag);
-      if (message.trim().length > 0 || tagName.length > 0) {
+    onTag: (...[tagSha, , views]) => {
+      const texts = collectObjectTexts(views, ["tagger"]);
+      const tagName = extractAnnotatedTagName(views);
+      if (texts.message.trim().length > 0 || tagName.length > 0 || texts.people.length > 0) {
         params.tags.push({
           sha: tagSha,
           shortSha: tagSha.slice(0, 8),
           refToken: params.refToken,
           ...(tagName.length > 0 ? { tagName } : {}),
-          message,
+          ...texts,
         });
       }
     },
@@ -112,10 +129,8 @@ function peelUpdateTags(params: {
 async function extractCommitAddedContent(
   ctx: GitExecContext,
   sha: string,
+  views: GitObjectViews,
 ): Promise<{ readonly ok: true; readonly commit: PrePushAddedCommit } | { readonly ok: false; readonly message: string }> {
-  const msgRes = await runGitTextOrError(ctx, ["log", "-n", "1", "--format=%B", sha], "git log -n 1");
-  if (!msgRes.ok) return msgRes;
-
   const diffRes = await runGitTextOrError(
     ctx,
     [
@@ -151,7 +166,13 @@ async function extractCommitAddedContent(
 
   return {
     ok: true,
-    commit: { sha, shortSha: sha.slice(0, 8), message: msgRes.stdout, files, addedPaths },
+    commit: {
+      sha,
+      shortSha: sha.slice(0, 8),
+      ...collectObjectTexts(views, ["author", "committer"]),
+      files,
+      addedPaths,
+    },
   };
 }
 
@@ -168,11 +189,13 @@ async function collectCommitsForRange(params: {
   const shas = revList.stdout
     .split(/\r?\n/u)
     .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-  for (const sha of shas) {
-    if (seenCommits.has(sha)) continue;
+    .filter((s) => s.length > 0 && !seenCommits.has(s));
+  const read = await readGitObjectViews(ctx, "commit", shas);
+  if (!read.ok) return read.message;
+  for (const [idx, views] of read.objects.entries()) {
+    const sha = shas[idx] ?? "";
     seenCommits.add(sha);
-    const extracted = await extractCommitAddedContent(ctx, sha);
+    const extracted = await extractCommitAddedContent(ctx, sha, views);
     if (!extracted.ok) return extracted.message;
     commits.push(extracted.commit);
   }

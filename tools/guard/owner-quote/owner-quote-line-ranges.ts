@@ -98,14 +98,23 @@ function formatSafeFileLabel(
   return checkText(filePath).matched ? `文件（${formatPathToken(filePath)}）` : `文件 ${filePath}`;
 }
 
+type CheckText = (text: string) => OwnerQuoteCheckResult;
+
+function hasMessageHit(subject: PrePushAddedCommit | PrePushAddedTag, checkText: CheckText): boolean {
+  return [subject.message, subject.messageAsUtf8 ?? ""].some((text) => text.trim().length > 0 && checkText(text).matched);
+}
+
+function hasPersonHit(subject: PrePushAddedCommit | PrePushAddedTag, checkText: CheckText): boolean {
+  return (subject.people ?? []).some((person) => checkText(person).matched);
+}
+
 function collectCommitQuoteFindings(
   commit: PrePushAddedCommit,
   checkText: (text: string) => OwnerQuoteCheckResult,
   findings: string[],
 ): void {
-  if (commit.message.trim().length > 0 && checkText(commit.message).matched) {
-    findings.push(`- 提交 ${commit.shortSha} 的提交说明`);
-  }
+  if (hasMessageHit(commit, checkText)) findings.push(`- 提交 ${commit.shortSha} 的提交说明`);
+  if (hasPersonHit(commit, checkText)) findings.push(`- 提交 ${commit.shortSha} 的作者或提交者（名字或邮箱）`);
   for (const addedPath of commit.addedPaths ?? []) {
     if (addedPath.trim().length > 0 && checkText(addedPath).matched) {
       findings.push(`- 提交 ${commit.shortSha} 的新增或重命名文件路径（${formatPathToken(addedPath)}）`);
@@ -148,8 +157,9 @@ function collectRefAndTagQuoteFindings(
     ) {
       findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的标签名`);
     }
-    if (tag.message.trim().length > 0 && checkText(tag.message).matched) {
-      findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的说明`);
+    if (hasMessageHit(tag, checkText)) findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的说明`);
+    if (hasPersonHit(tag, checkText)) {
+      findings.push(`- 附注标签 ${tag.shortSha}（${tag.refToken}）的打标签的人（名字或邮箱）`);
     }
   }
 }
@@ -180,7 +190,7 @@ function commitHasQuoteHit(
   commit: PrePushAddedCommit,
   checkText: (text: string) => OwnerQuoteCheckResult,
 ): boolean {
-  if (commit.message.trim().length > 0 && checkText(commit.message).matched) return true;
+  if (hasMessageHit(commit, checkText) || hasPersonHit(commit, checkText)) return true;
   if ((commit.addedPaths ?? []).some((p) => p.trim().length > 0 && checkText(p).matched)) {
     return true;
   }
@@ -199,7 +209,8 @@ export function hasAnyGitAddedQuoteHit(
     subjects.tags.some(
       (tag) =>
         (tag.tagName !== undefined && tag.tagName.trim().length > 0 && checkText(tag.tagName).matched) ||
-        (tag.message.trim().length > 0 && checkText(tag.message).matched),
+        hasMessageHit(tag, checkText) ||
+        hasPersonHit(tag, checkText),
     ) ||
     subjects.blobs.some(
       (b) =>

@@ -17,7 +17,13 @@ import {
   type GitTagInput,
   type RawDiffEntry,
 } from "./git-range-entries.ts";
-import { extractRequestedTagsAndRefs } from "./git-range-tags.ts";
+import {
+  extractRequestedTagsAndRefs,
+  readGitIdentity,
+  readGitObjectViews,
+  type GitObjectView,
+  type GitObjectViews,
+} from "./git-range-tags.ts";
 import type { ScanVirtualFile } from "../shared/types.ts";
 
 export {
@@ -30,40 +36,21 @@ export {
   type GitTagInput,
 };
 
-async function readCommitMetadata(
-  ctx: GitRangeCtx,
-  sha: string,
-): Promise<
-  | {
-      readonly ok: true;
-      readonly parents: readonly string[];
-      readonly authorName: string;
-      readonly authorEmail: string;
-      readonly committerName: string;
-      readonly committerEmail: string;
-      readonly message: string;
-    }
-  | { readonly ok: false; readonly message: string }
-> {
-  const res = await captureReadOnlyGitText(
-    ctx.gitBin,
-    ["log", "-n", "1", "--format=%P%x00%an%x00%ae%x00%cn%x00%ce%x00%B", sha],
-    ctx.cwd,
-    ctx.env,
-  );
-  if (res.exitCode !== 0) {
-    return { ok: false, message: formatGitFailure("git log -n 1", res.exitCode, res.stderr) };
-  }
-  const fields = res.stdout.split("\0");
-  const parentsRaw = (fields[0] ?? "").trim();
+function readCommitMetadata(
+  view: GitObjectView,
+): Omit<ExtractedGitCommit, "sha" | "shortSha" | "changedFiles"> {
+  const author = readGitIdentity(view.header, "author");
+  const committer = readGitIdentity(view.header, "committer");
   return {
-    ok: true,
-    parents: parentsRaw.length > 0 ? parentsRaw.split(/\s+/) : [],
-    authorName: fields[1] ?? "",
-    authorEmail: fields[2] ?? "",
-    committerName: fields[3] ?? "",
-    committerEmail: fields[4] ?? "",
-    message: fields.slice(5).join("\0"),
+    parents: view.header
+      .split("\n")
+      .filter((line) => line.startsWith("parent "))
+      .map((line) => line.slice("parent ".length)),
+    authorName: author.name,
+    authorEmail: author.email,
+    committerName: committer.name,
+    committerEmail: committer.email,
+    message: view.body,
   };
 }
 
@@ -161,6 +148,7 @@ async function listCommitShas(
 async function extractSingleCommit(params: {
   readonly ctx: GitRangeCtx;
   readonly sha: string;
+  readonly views: GitObjectViews;
   readonly commitIndex: number;
   readonly limits: GitRangeLimits;
   readonly totalBytesRef: { value: number };
@@ -171,9 +159,6 @@ async function extractSingleCommit(params: {
   | GitRangeExtractFailure
 > {
   const shortSha = params.sha.slice(0, 8);
-  const meta = await readCommitMetadata(params.ctx, params.sha);
-  if (!meta.ok) return { ok: false, code: "git_error", message: meta.message };
-
   const filesRes = await extractCommitChangedFiles({
     ctx: params.ctx,
     sha: params.sha,
@@ -186,20 +171,17 @@ async function extractSingleCommit(params: {
   });
   if (!filesRes.ok) return filesRes;
 
-  const commit: ExtractedGitCommit = {
+  const toCommit = (view: GitObjectView): ExtractedGitCommit => ({
     sha: params.sha,
     shortSha,
-    parents: meta.parents,
-    authorName: meta.authorName,
-    authorEmail: meta.authorEmail,
-    committerName: meta.committerName,
-    committerEmail: meta.committerEmail,
-    message: meta.message,
+    ...readCommitMetadata(view),
     changedFiles: filesRes.changedFiles,
-  };
-  const metaVf = buildCommitMetaVirtualFile(commit, params.commitIndex);
-  if (metaVf !== null) params.virtualFiles.push(metaVf);
-  return { ok: true, commit };
+  });
+  for (const view of params.views) {
+    const metaVf = buildCommitMetaVirtualFile(toCommit(view), params.commitIndex);
+    if (metaVf !== null) params.virtualFiles.push(metaVf);
+  }
+  return { ok: true, commit: toCommit(params.views[0]) };
 }
 
 /**
@@ -223,16 +205,19 @@ export async function extractGitRangeContent(params: {
   const limits = params.limits ?? {};
   const listRes = await listCommitShas(params, params.revArgs, limits.maxCommits);
   if (!listRes.ok) return listRes;
+  const objectsRes = await readGitObjectViews(params, "commit", listRes.shas);
+  if (!objectsRes.ok) return { ok: false, code: "git_error", message: objectsRes.message };
 
   const commits: ExtractedGitCommit[] = [];
   const virtualFiles: ScanVirtualFile[] = [];
   const totalBytesRef = { value: 0 };
   const blobCache = new Map<string, Buffer>();
 
-  for (const [idx, sha] of listRes.shas.entries()) {
+  for (const [idx, views] of objectsRes.objects.entries()) {
     const commitRes = await extractSingleCommit({
       ctx: params,
-      sha,
+      sha: listRes.shas[idx] ?? "",
+      views,
       commitIndex: idx + 1,
       limits,
       totalBytesRef,
