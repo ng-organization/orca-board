@@ -11,6 +11,11 @@ export function isAwaitingAnswer(entry: WorkGroupInboxEntry): boolean {
   return entry.kind === "decide" && entry.answer === undefined && entry.supersededBy === undefined;
 }
 
+/** Left over from before answers could be recorded at all. */
+function isOlderThanAnswers(entry: WorkGroupInboxEntry): boolean {
+  return entry.ask === undefined && entry.recoveredFromLabel !== true;
+}
+
 /**
  * `null` for entries that are not `decide`. The order of the checks is part of the definition.
  * @public The overview page (#1206) shows it.
@@ -21,8 +26,7 @@ export function describeAsk(entry: WorkGroupInboxEntry, roster: WorkGroupRosterD
   if (entry.answer !== undefined) return "answered";
   const issueNumber = entry.ask?.issueNumber ?? null;
   if (issueNumber !== null && roster?.completedIssues.includes(issueNumber) === true) return "unrecorded";
-  // Left over from before answers could be recorded at all.
-  if (entry.ask === undefined && entry.recoveredFromLabel !== true) return "unrecorded";
+  if (isOlderThanAnswers(entry)) return "unrecorded";
   return "waiting";
 }
 
@@ -30,7 +34,14 @@ export function isReportedByLead(entry: WorkGroupInboxEntry): boolean {
   return entry.ask?.fromLead ?? entry.role === DEFAULT_LEAD_ROLE_ID;
 }
 
-/** Members report to the lead, so what they asked may go away together with the group. */
+/**
+ * What the lead asked and nobody noted an answer to, `unrecorded` included: the inbox goes away with the group, and then
+ * nobody would see it again. Members report to the lead, so what they asked may go with it. Entries from before answers
+ * could be recorded do not count; noting something on each of them would tell nobody anything.
+ */
 export function findAsksBlockingDisband(entries: readonly WorkGroupInboxEntry[], roster: WorkGroupRosterDoc): readonly WorkGroupInboxEntry[] {
-  return entries.filter((entry) => isReportedByLead(entry) && describeAsk(entry, roster) === "waiting");
+  return entries.filter((entry) => {
+    const state = describeAsk(entry, roster);
+    return isReportedByLead(entry) && (state === "waiting" || state === "unrecorded") && !isOlderThanAnswers(entry);
+  });
 }

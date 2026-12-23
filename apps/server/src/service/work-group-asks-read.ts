@@ -16,7 +16,7 @@ import {
 } from "@orca-board/contract";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
-import { findAsksBlockingDisband } from "./work-group-asks.ts";
+import { describeAsk, findAsksBlockingDisband } from "./work-group-asks.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 
 /** A work group id, or `dispatch` for the dispatch inbox. */
@@ -122,13 +122,17 @@ export async function checkAsksBeforeDisband(deps: ReadDeps, groupId: WorkGroupD
     return { ok: false, code: "BACKEND_UNAVAILABLE", message: `Cannot tell whether work group ${groupId} still has unanswered questions: its ${read.missing.doc} could not be read.` };
   }
   const { roster, entries } = read.inbox;
-  const waiting = roster === null ? [] : findAsksBlockingDisband(entries, roster);
-  if (waiting.length === 0) return null;
+  const blocking = roster === null ? [] : findAsksBlockingDisband(entries, roster);
+  if (blocking.length === 0) return null;
+  const describe = (entry: WorkGroupInboxEntry): string => {
+    const note = describeAsk(entry, roster) === "unrecorded" ? " [the issue is done, but no answer was recorded]" : "";
+    return `- ${entry.id} (from ${entry.from})${note}: ${entry.ask?.question ?? entry.summary}`;
+  };
   return {
     ok: false, code: "INVALID_INPUT", field: "groupId",
     message: [
-      `Work group ${groupId} still has ${String(waiting.length)} unanswered question(s) from its lead (--force does not skip this):`,
-      ...waiting.map((entry) => `- ${entry.id} (from ${entry.from}): ${entry.ask?.question ?? entry.summary}`),
+      `Work group ${groupId} still has ${String(blocking.length)} question(s) without an answer from its lead (--force does not skip this):`,
+      ...blocking.map(describe),
       'Answer each one with: orca work-group answer <entry id> "<answer>"',
       'Or record why it no longer needs one: orca work-group answer <entry id> "<why>" --received',
     ].join("\n"),
