@@ -2,6 +2,7 @@ import { WorkGroupDocGroupIdSchema, WorkGroupInboxDocSchema } from "@orca-board/
 import { describe, expect, it, vi } from "vitest";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
+import { connectInboxPush } from "./work-group-inbox-changes.ts";
 import { reportKeptDirectory, type KeptDirectory } from "./work-group-reap-notice.ts";
 
 const GROUP_ID = WorkGroupDocGroupIdSchema.parse("wg-101-abc001");
@@ -34,6 +35,17 @@ describe("没收的目录告诉负责人", () => {
     await report({ ...KEPT, branch: "feat/2" });
     expect(entries().map((entry) => entry.seq)).toEqual([1, 2, 3, 4]);
     expect(core.sendsTo(LEAD)).toHaveLength(4);
+  });
+
+  it("写进收件箱就告诉看板一次；没有新写的不推", async () => {
+    const { core, report } = await setup();
+    const publishInboxChanged = vi.fn();
+    const close = new AbortController();
+    connectInboxPush({ herdrClient: core.client, eventBus: { publishInboxChanged }, logger: createNoopLogger() }, close.signal);
+    await report(KEPT);
+    await report(KEPT);
+    close.abort();
+    expect(publishInboxChanged.mock.calls).toEqual([["repo:0123456789abcdef", GROUP_ID]]);
   });
 
   it("两处同时报同一件事：只写一条、叫一次", async () => {
