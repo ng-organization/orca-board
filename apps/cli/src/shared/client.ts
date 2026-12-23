@@ -205,12 +205,12 @@ export function createOrcaOpenApiLink(
 }
 
 /**
- * Only launching a lead or a dispatcher words its failures for people. Messages of every other procedure may still hold
+ * Only launching a lead, a dispatcher or a side task words its failures for people. Messages of every other procedure may still hold
  * raw error text and local paths, and so may `start` when it only registers a lead terminal that already runs.
  */
 function wordsFailuresForPeople(pathSegments: readonly string[], input: unknown): boolean {
   const procedure = pathSegments.join(".");
-  if (procedure === "workGroups.dispatch") return true;
+  if (procedure === "workGroups.dispatch" || procedure === "side.start") return true;
   return procedure === "workGroups.start" && !(typeof input === "object" && input !== null && "leadTerminalId" in input);
 }
 
