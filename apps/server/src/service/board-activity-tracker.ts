@@ -1,4 +1,5 @@
 import type {
+  AgentAnomaly,
   AgentId,
   AgentSummary,
   OrcaSlotsDoc,
@@ -110,6 +111,25 @@ export function extractCompletedGroupIds(
 
 export class BoardActivityTracker {
   private readonly entries = new Map<AgentId, AgentActivityTrackerEntry>();
+  private readonly awaitingFirstRead = new Set<AgentId>();
+
+  /** The conversation file has not been read yet, so silence proves nothing so far. */
+  awaitFirstRead(agentId: AgentId): void {
+    this.awaitingFirstRead.add(agentId);
+  }
+
+  settleFirstRead(agentId: AgentId): void {
+    this.awaitingFirstRead.delete(agentId);
+  }
+
+  isAwaitingFirstRead(agentId: AgentId): boolean {
+    return this.awaitingFirstRead.has(agentId);
+  }
+
+  /** Holds back "stalled" until the first read settles; other anomalies pass through. */
+  withholdUnreadStall(agentId: AgentId, anomaly: AgentAnomaly | null): AgentAnomaly | null {
+    return anomaly?.kind === "stalled" && this.isAwaitingFirstRead(agentId) ? null : anomaly;
+  }
 
   record(params: {
     readonly agentId: AgentId;
@@ -191,16 +211,17 @@ export class BoardActivityTracker {
     });
   }
 
-  recordConversationActivity(
-    agentId: AgentId,
-    conversationActivityAt: string | null,
-  ): boolean {
+  isNewerActivity(agentId: AgentId, activityAt: string | null): boolean {
     const prev = this.entries.get(agentId);
-    if (prev === undefined || conversationActivityAt === null) return false;
-    const nextLast = maxIso([prev.lastActivityAt, conversationActivityAt]) ?? prev.lastActivityAt;
-    if (nextLast === prev.lastActivityAt) return false;
-    this.entries.set(agentId, { ...prev, lastActivityAt: nextLast });
-    return true;
+    return prev !== undefined && maxIso([prev.lastActivityAt, activityAt]) !== prev.lastActivityAt;
+  }
+
+  /** Moves the last activity forward; an older time changes nothing. */
+  recordConversationActivity(agentId: AgentId, conversationActivityAt: string | null): void {
+    const prev = this.entries.get(agentId);
+    if (prev === undefined || conversationActivityAt === null) return;
+    const lastActivityAt = maxIso([prev.lastActivityAt, conversationActivityAt]) ?? prev.lastActivityAt;
+    this.entries.set(agentId, { ...prev, lastActivityAt });
   }
 
   advanceConversation(agentId: AgentId, conversationSeq: number, nowIso: string): void {
@@ -220,5 +241,6 @@ export class BoardActivityTracker {
 
   delete(agentId: AgentId): void {
     this.entries.delete(agentId);
+    this.awaitingFirstRead.delete(agentId);
   }
 }

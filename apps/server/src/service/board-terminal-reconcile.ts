@@ -6,7 +6,7 @@ import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
-import type { ProbeConversationActivityFn } from "./board-conversation-activity.ts";
+import type { KnownConversationActivityFn } from "./board-conversation-rounds.ts";
 import { buildScopedIds, parseHerdrAddress, type TerminalParentLabels } from "./board-helpers.ts";
 import type { MachineRegistry, PublishedEntry } from "./board-machine-registry.ts";
 import type { ProjectLineageTracker } from "./board-project-grouping.ts";
@@ -183,7 +183,8 @@ export async function prepareTerminalForBoard(params: {
   readonly projectResolver: ProjectResolverPort;
   readonly lineage: ProjectLineageTracker;
   readonly logger: ServerLogger;
-  readonly probeConversationActivity?: ProbeConversationActivityFn;
+  /** Only looks up what the last read found; must never wait for a file (#1356). */
+  readonly probeConversationActivity?: KnownConversationActivityFn;
   readonly onFinishedRemove: (agentId: AgentId, terminalId: TerminalId) => void;
 }): Promise<PrepareTerminalResult> {
   const { terminal } = params;
@@ -198,12 +199,11 @@ export async function prepareTerminalForBoard(params: {
     params.onFinishedRemove(agentId, terminalId);
     return { status: "removed", agentId };
   }
-  const [ownProject, conversationActivityAt] = await Promise.all([
-    resolveOwnProjectSafely({ ...params, machineInfo, terminalId }),
-    provider !== null && terminal.state === "live" && params.probeConversationActivity !== undefined
-      ? params.probeConversationActivity({ agentId, provider, terminal, machineInfo, nowMs: params.nowDate.getTime() })
-      : Promise.resolve(null),
-  ]);
+  const conversationActivityAt =
+    provider !== null && terminal.state === "live"
+      ? (params.probeConversationActivity?.({ agentId, provider, terminal, machineInfo }) ?? null)
+      : null;
+  const ownProject = await resolveOwnProjectSafely({ ...params, machineInfo, terminalId });
   return {
     status: "active",
     prepared: { terminal, machineInfo, agentId, terminalId, parentLabels, provider, ownProject, conversationActivityAt },

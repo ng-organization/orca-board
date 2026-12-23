@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import {
   AgentIdSchema, ConversationSessionIdSchema, LOCAL_MACHINE_CODE, deriveLocalProjectId, type Segment5BoardEvent,
 } from "@orca-board/contract";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
@@ -66,6 +66,9 @@ function makeSingleCwdLocator(cwd: string, sessionId: string, filePath: string):
   };
 }
 
+/** #1356: agents are listed before their conversation is read; wait for the first round to land. */
+const FIRST_ROUND = { timeout: 3_000, interval: 10 } as const;
+
 function createTestBoard(params: {
   readonly core: SceneCore;
   readonly sessionLocator?: SessionLocatorPort;
@@ -104,10 +107,14 @@ it("#1153 unit: agy working 18h with continuously updated conversation record is
   const { board } = createTestBoard({ core, sessionLocator: makeSingleCwdLocator(cwd, "sess-t1", transcriptFile) });
   await board.start();
 
-  const initial = board.listAgents({ kind: "owner" }).projects[0]?.agents[0];
-  expect([initial?.status, initial?.statusSince, initial?.lastActivityAt, initial?.anomaly ?? null]).toEqual([
-    "working", iso(NOW - 18 * HOUR), iso(NOW - 25 * MIN), null,
-  ]);
+  const agentNow = () => board.listAgents({ kind: "owner" }).projects[0]?.agents[0];
+  expect([agentNow()?.status, agentNow()?.anomaly ?? null]).toEqual(["working", null]);
+  await vi.waitFor(() => {
+    const initial = agentNow();
+    expect([initial?.status, initial?.statusSince, initial?.lastActivityAt, initial?.anomaly ?? null]).toEqual([
+      "working", iso(NOW - 18 * HOUR), iso(NOW - 25 * MIN), null,
+    ]);
+  }, FIRST_ROUND);
 
   const ac = new AbortController();
   const events: Segment5BoardEvent[] = [];
@@ -119,18 +126,21 @@ it("#1153 unit: agy working 18h with continuously updated conversation record is
   core.clock.nowMs = NOW - 10 * MIN;
   appendAgyStep(transcriptFile, 3, NOW - 10 * MIN);
   await board.pollMachinesOnce();
+  await vi.waitFor(() => { expect(agentNow()?.lastActivityAt).toBe(iso(NOW - 10 * MIN)); }, FIRST_ROUND);
 
   core.clock.nowMs = NOW;
   appendAgyStep(transcriptFile, 4, NOW - 2 * MIN);
   await board.pollMachinesOnce();
 
-  const updated = board.listAgents({ kind: "owner" }).projects[0]?.agents[0];
-  expect([updated?.status, updated?.statusSince, updated?.lastActivityAt, updated?.anomaly ?? null]).toEqual([
-    "working", iso(NOW - 18 * HOUR), iso(NOW - 2 * MIN), null,
-  ]);
-  expect(
-    events.some((ev) => ev.kind === "agent_activity" && ev.lastActivityAt === iso(NOW - 2 * MIN) && ev.anomaly === null),
-  ).toBe(true);
+  await vi.waitFor(() => {
+    const updated = agentNow();
+    expect([updated?.status, updated?.statusSince, updated?.lastActivityAt, updated?.anomaly ?? null]).toEqual([
+      "working", iso(NOW - 18 * HOUR), iso(NOW - 2 * MIN), null,
+    ]);
+    expect(
+      events.some((ev) => ev.kind === "agent_activity" && ev.lastActivityAt === iso(NOW - 2 * MIN) && ev.anomaly === null),
+    ).toBe(true);
+  }, FIRST_ROUND);
 });
 
 it("#1153 unit: negative protection marks agy working 18h as stalled when conversation record is stale (40m ago) or unlocated", async () => {
@@ -152,14 +162,16 @@ it("#1153 unit: negative protection marks agy working 18h as stalled when conver
   });
   await board.start();
 
-  const agents = board.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
-  const t2 = agents.find((a) => a.terminalId === "m1:t2");
-  const t3 = agents.find((a) => a.terminalId === "m1:t3");
+  await vi.waitFor(() => {
+    const agents = board.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
+    const t2 = agents.find((a) => a.terminalId === "m1:t2");
+    const t3 = agents.find((a) => a.terminalId === "m1:t3");
 
-  expect(t2?.lastActivityAt).toBe(iso(NOW - 40 * MIN));
-  expect([field(t2?.anomaly, "kind"), field(t2?.anomaly, "since")]).toEqual(["stalled", iso(NOW - 40 * MIN)]);
-  expect(t3?.lastActivityAt).toBe(iso(NOW - 18 * HOUR));
-  expect([field(t3?.anomaly, "kind"), field(t3?.anomaly, "since")]).toEqual(["stalled", iso(NOW - 18 * HOUR)]);
+    expect(t2?.lastActivityAt).toBe(iso(NOW - 40 * MIN));
+    expect([field(t2?.anomaly, "kind"), field(t2?.anomaly, "since")]).toEqual(["stalled", iso(NOW - 40 * MIN)]);
+    expect(t3?.lastActivityAt).toBe(iso(NOW - 18 * HOUR));
+    expect([field(t3?.anomaly, "kind"), field(t3?.anomaly, "since")]).toEqual(["stalled", iso(NOW - 18 * HOUR)]);
+  }, FIRST_ROUND);
 });
 
 it("#1153 unit: extractLastRecordTimestampFromTail extracts latest valid agy created_at or claude timestamp", () => {
@@ -195,9 +207,11 @@ it("#1153 unit: future timestamps beyond 5s skew in tail JSONL created_at and SQ
   });
   await board.start();
 
-  const agent = board.listAgents({ kind: "owner" }).projects[0]?.agents[0];
-  expect(agent?.lastActivityAt).toBe(iso(NOW - 40 * MIN));
-  expect([field(agent?.anomaly, "kind"), field(agent?.anomaly, "since")]).toEqual(["stalled", iso(NOW - 40 * MIN)]);
+  await vi.waitFor(() => {
+    const agent = board.listAgents({ kind: "owner" }).projects[0]?.agents[0];
+    expect(agent?.lastActivityAt).toBe(iso(NOW - 40 * MIN));
+    expect([field(agent?.anomaly, "kind"), field(agent?.anomaly, "since")]).toEqual(["stalled", iso(NOW - 40 * MIN)]);
+  }, FIRST_ROUND);
 
   const offlineProbe = new BoardConversationActivityProbe({ store, herdrClient: core.client, logger: createNoopLogger() });
   const disconnectedMachine = {
