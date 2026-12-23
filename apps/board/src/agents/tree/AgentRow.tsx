@@ -1,6 +1,6 @@
 import { LOCAL_MACHINE_CODE, isAgentMachineReachable, type AgentAnomaly, type AgentSummary } from "@orca-board/contract";
-import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import { memo, useRef, type KeyboardEvent, type ReactElement } from "react";
+import { t, type Locale } from "@orca-board/i18n";
+import { memo, useId, useRef, type KeyboardEvent, type ReactElement } from "react";
 import { RenamableAgentRowBody, useAgentRowRename } from "../../conversation/rename/AgentRowRename.tsx";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { formatRelativeActivity } from "../../shared/store/duration.ts";
@@ -11,12 +11,14 @@ import {
 } from "../../terminals/tree/TerminalTreeParts.tsx";
 import {
   DEFAULT_STALL_MINUTES,
-  formatAnomalyLabel,
   isSevereAnomaly,
   resolveEffectiveAnomaly,
   resolveRowWaitingText,
 } from "../state/activity-waiting.ts";
+import { useIsPhoneViewport } from "../sidebar/board-viewport.ts";
 import { resolveAgentRowText } from "../state/labels.ts";
+import { AnomalyBadge, getRowActivityText } from "./agent-row-parts.tsx";
+import { PhoneAgentRow } from "./PhoneAgentRow.tsx";
 
 export interface AgentRowProps {
   readonly locale: Locale;
@@ -35,12 +37,6 @@ export interface AgentRowProps {
   readonly onMarkReadAgent: (agent: AgentSummary) => void;
   readonly onRenameAgent?: (agent: AgentSummary, name: string) => Promise<void>;
   readonly onTogglePin?: (terminalId: AgentSummary["terminalId"], nextPinned: boolean) => void;
-}
-
-function getRowActivityText(locale: Locale, agent: AgentSummary): LocalizedText | null {
-  return agent.activity !== null && agent.activity.length > 0
-    ? t(locale, "board.agent_activity", { activity: agent.activity })
-    : null;
 }
 
 function resolveAgentRowClassName(
@@ -115,27 +111,6 @@ function AgentRowPrimaryLine(props: {
   );
 }
 
-function AnomalyBadge(props: {
-  readonly locale: Locale;
-  readonly agent: AgentSummary;
-  readonly anomaly: AgentAnomaly;
-  readonly referenceNowMs: number;
-}): ReactElement {
-  const badgeClass = isSevereAnomaly(props.anomaly)
-    ? "bg-status-error-bg text-danger-fg ring-danger-border"
-    : "bg-warning-badge-bg text-status-waiting-fg ring-warning-border";
-  return (
-    <span
-      className={mergeClassNames(
-        "agent-anomaly-badge inline-flex shrink-0 items-center rounded-sm px-1 py-0 text-compact leading-none font-semibold whitespace-nowrap ring-1 ring-inset",
-        badgeClass,
-      )}
-    >
-      {formatAnomalyLabel(props.locale, props.agent, props.anomaly, props.referenceNowMs)}
-    </span>
-  );
-}
-
 function AgentRowSecondaryLine(props: {
   readonly locale: Locale;
   readonly agent: AgentSummary;
@@ -186,6 +161,8 @@ function AgentRowView(props: AgentRowProps): ReactElement {
     referenceNowMs, stallMinutes = DEFAULT_STALL_MINUTES, isSelected, tabIndex = -1, onFocusRow, onKeyDownRow,
     onSelectAgent, onMarkReadAgent, onRenameAgent, onTogglePin,
   } = props;
+  const isPhone = useIsPhoneViewport();
+  const detailId = useId();
   const text = resolveAgentRowText(locale, agent, isSidebar, suppressGroupLabel);
   const dotKind = resolveAgentDotKind(agent.status);
   const anomaly = resolveEffectiveAnomaly(agent, referenceNowMs, stallMinutes);
@@ -193,36 +170,44 @@ function AgentRowView(props: AgentRowProps): ReactElement {
   const rename = useAgentRowRename({
     agent, isSidebar,
     restoreFocus: () => { if (rowRef.current?.contains(document.activeElement) === true) rowRef.current.focus(); },
-    ...(onRenameAgent !== undefined ? { onRenameAgent } : {}),
+    ...(onRenameAgent !== undefined && !isPhone ? { onRenameAgent } : {}),
   });
   return (
     <li
       ref={rowRef} className={resolveAgentRowClassName(isSelected, agent.status === "waiting", anomaly)}
       role="treeitem" aria-level={depth + 1} aria-selected={isSelected} aria-label={text.rowAriaLabel}
+      aria-describedby={isPhone ? detailId : undefined}
       aria-keyshortcuts={isSidebar && dotKind === "unseen" ? "Space" : undefined}
       tabIndex={tabIndex} data-terminal-id={agent.terminalId}
       data-testid={`agent-row-${agent.id}`} data-agent-status={agent.status}
       data-agent-anomaly={anomaly?.kind}
       onFocus={onFocusRow} onKeyDown={(e) => { rename.handleRowKeyDown(e, onKeyDownRow); }}
     >
-      <RenamableAgentRowBody
-        locale={locale} agent={agent} displayName={text.displayName} isSidebar={isSidebar}
-        guides={guides} rowTitle={text.rowTitle} openAriaLabel={text.openAriaLabel}
-        dotKind={dotKind} canRename={onRenameAgent !== undefined} rename={rename}
-        onFocusRow={onFocusRow} onSelectAgent={onSelectAgent} onMarkReadAgent={onMarkReadAgent}
-        {...(onTogglePin !== undefined ? { onTogglePin } : {})}
-        cells={
-          <>
-            <AgentRowPrimaryLine
-              locale={locale} agent={agent} displayName={text.displayName}
-              roleLabel={text.rowLabels.roleLabel} groupLabel={text.rowLabels.groupLabel}
-              hideRoleTag={text.rowLabels.hideRoleTag}
-              referenceNowMs={referenceNowMs}
-            />
-            <AgentRowSecondaryLine locale={locale} agent={agent} anomaly={anomaly} referenceNowMs={referenceNowMs} />
-          </>
-        }
-      />
+      {isPhone ? (
+        <PhoneAgentRow
+          locale={locale} agent={agent} text={text} guides={guides} anomaly={anomaly} referenceNowMs={referenceNowMs}
+          isSelected={isSelected} detailId={detailId} onFocusRow={onFocusRow} onSelectAgent={onSelectAgent}
+        />
+      ) : (
+        <RenamableAgentRowBody
+          locale={locale} agent={agent} displayName={text.displayName} isSidebar={isSidebar}
+          guides={guides} rowTitle={text.rowTitle} openAriaLabel={text.openAriaLabel}
+          dotKind={dotKind} canRename={onRenameAgent !== undefined} rename={rename}
+          onFocusRow={onFocusRow} onSelectAgent={onSelectAgent} onMarkReadAgent={onMarkReadAgent}
+          {...(onTogglePin !== undefined ? { onTogglePin } : {})}
+          cells={
+            <>
+              <AgentRowPrimaryLine
+                locale={locale} agent={agent} displayName={text.displayName}
+                roleLabel={text.rowLabels.roleLabel} groupLabel={text.rowLabels.groupLabel}
+                hideRoleTag={text.rowLabels.hideRoleTag}
+                referenceNowMs={referenceNowMs}
+              />
+              <AgentRowSecondaryLine locale={locale} agent={agent} anomaly={anomaly} referenceNowMs={referenceNowMs} />
+            </>
+          }
+        />
+      )}
     </li>
   );
 }

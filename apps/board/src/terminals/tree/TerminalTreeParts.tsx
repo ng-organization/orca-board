@@ -1,6 +1,7 @@
 import type { AgentProvider, AgentStatus, WaitingKind } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { MouseEvent, ReactElement } from "react";
+import { useIsPhoneViewport } from "../../agents/sidebar/board-viewport.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 
 export type TreeGuide = "pipe" | "tee" | "elbow" | "blank";
@@ -13,6 +14,9 @@ const TREE_GUIDE_CLASS: Readonly<Record<TreeGuide, string>> = {
   elbow: "tree-guide tree-guide--elbow",
   blank: "tree-guide tree-guide--blank",
 };
+
+/** Phones indent by 8px a level and draw one plain line per level above the row. */
+const PHONE_GUIDE_CLASS = "relative w-2 shrink-0 before:absolute before:inset-y-0 before:left-1/2 before:w-px before:bg-border-strong";
 
 const FAMILY_ICON_CLASS: Readonly<Record<TerminalFamily, string>> = {
   claude_code: "block size-(--size-sidebar-family-icon) shrink-0 text-family-claude",
@@ -45,11 +49,12 @@ export interface TreeGuidesProps {
 }
 
 export function TreeGuides(props: TreeGuidesProps): ReactElement | null {
+  const isPhone = useIsPhoneViewport();
   if (props.guides.length === 0) return null;
   return (
     <span className="tree-guides" aria-hidden="true">
       {props.guides.map((guide, index) => (
-        <span key={`slot-${String(index)}-${guide}`} className={TREE_GUIDE_CLASS[guide]} />
+        <span key={`slot-${String(index)}-${guide}`} className={isPhone ? PHONE_GUIDE_CLASS : TREE_GUIDE_CLASS[guide]} />
       ))}
     </span>
   );

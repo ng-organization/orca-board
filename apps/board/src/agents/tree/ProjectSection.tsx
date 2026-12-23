@@ -20,6 +20,7 @@ import {
   ShellCollapsibleRoot,
 } from "../../shared/shell/ShellCollapsible.tsx";
 import { TreeRowItem } from "../../terminals/tree/ProjectTreeRows.tsx";
+import { useIsPhoneViewport } from "../sidebar/board-viewport.ts";
 import {
   ProjectCardHeader,
   projectDisplayName,
@@ -140,7 +141,11 @@ function ProjectTreeBlock(props: {
 }): ReactElement {
   const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
   const treeRef = useRef<HTMLUListElement>(null);
-  const rows = useMemo(() => flattenProjectTreeRows(props.section, props.expandedToggleIds), [props.section, props.expandedToggleIds]);
+  const isPhone = useIsPhoneViewport();
+  const rows = useMemo(
+    () => flattenProjectTreeRows(props.section, props.expandedToggleIds, { foldSingleLeadGroups: isPhone }),
+    [props.section, props.expandedToggleIds, isPhone],
+  );
   const selectedIndex = findSelectedRowIndex(rows, props.selectedAgentId, props.selectedTerminalId);
   const activeRowKey = resolveActiveRowKey(rows, focusedRowKey, selectedIndex);
 
