@@ -49,7 +49,7 @@ export const CASES: readonly ViolationCase[] = [
   c("第 1 条（环境变量类）：命令工具里读 ORCA_LOG_DIR", "apps/cli/src/conventions-sample.ts", "host-runtime", 'process.env["ORCA_LOG_DIR"]', 'process.env["ORCA_OTHER_DIR"]'),
   c("第 1 条（环境变量类）：后台里读 ORCA_PORT", "apps/server/src/conventions-sample.ts", "host-runtime", 'process.env["ORCA_PORT"]', 'process.env["ORCA_OTHER_PORT"]'),
   c('第 1 条（环境变量类）：tools 里读 XDG_CONFIG_HOME（env["XDG_CONFIG_HOME"]，同 sign-ops.ts 现有写法）', "tools/release/conventions-sample.ts", "host-runtime", 'env["XDG_CONFIG_HOME"]', 'env["XDG_OTHER_HOME"]'),
-  c('第 1 条（环境变量类）：命令工具里读 XDG_DATA_HOME（readNonEmptyEnv，同 practice/paths.ts 现有写法）', "apps/cli/src/practice/conventions-sample.ts", "host-runtime", 'readNonEmptyEnv(env, "XDG_DATA_HOME")', 'readNonEmptyEnv(env, "XDG_OTHER_HOME")'),
+  c('第 1 条（环境变量类）：命令工具里读 XDG_DATA_HOME（readNonEmptyEnv 写法）', "apps/cli/src/shared/conventions-sample.ts", "host-runtime", 'readNonEmptyEnv(env, "XDG_DATA_HOME")', 'readNonEmptyEnv(env, "XDG_OTHER_HOME")'),
   c('第 1 条（文件名类）：后台里写 "gitleaks-private.toml"', "apps/server/src/conventions-sample.ts", "host-runtime", '"gitleaks-private.toml"', '"gitleaks-public.toml"'),
   c("第 1 条（目录类）：后台字符串里写 $HOME/.local/state/orca-board", "apps/server/src/conventions-sample.ts", "host-runtime", `'mkdir -p "$HOME/.local/state/orca-board"'`, `'mkdir -p "$HOME/.local/state/other-app"'`),
   c("第 1 条（目录类）：命令工具模板字符串拼 .local/share/orca-board", "apps/cli/src/conventions-sample.ts", "host-runtime", "`${home}/.local/share/orca-board`", "`${home}/.local/share/other-app`"),
