@@ -55,7 +55,11 @@ export interface AskpassServiceOptions {
 export interface AskpassService extends AskpassSocketService {
   /** Longest-waiting first. */
   listPending(): AskpassPendingList;
-  /** Takes over the buffer: every byte of it is zero once the returned promise settles. */
+  /**
+   * Takes over the buffer: every byte of it is zero once the returned promise settles.
+   * Do not build it with Buffer.alloc when it is short (64 bytes or less): one more copy was seen to
+   * stay in memory after the wipe. Buffer.from leaves none.
+   */
   approve(requestId: string, password: Buffer): Promise<AskpassApproveResult>;
   reject(requestId: string): Promise<AskpassRejectResult>;
   close(): void;
