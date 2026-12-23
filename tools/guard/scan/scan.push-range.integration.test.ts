@@ -78,12 +78,16 @@ async function findingsAsNewAndExisting(remoteName: string, newSha: string): Pro
   };
 }
 
-it("提交已在另一个远端，按远端名推到这个远端照扫；推回它已在的远端不重扫", async () => {
+it("提交已在另一个远端，按远端名推到这个远端照扫", async () => {
   const newSha = await commitOnlyOnMirror("by-name");
   expect(await findingsAsNewAndExisting("origin", newSha)).toEqual({
     newBranch: SECRET_FOUND,
     existingBranch: SECRET_FOUND,
   });
+});
+
+it("提交已在另一个远端，推回它已在的远端不重扫", async () => {
+  const newSha = await commitOnlyOnMirror("by-name");
   expect(await findingsOfPush({ remoteName: "mirror", newSha })).toEqual([]);
 });
 
