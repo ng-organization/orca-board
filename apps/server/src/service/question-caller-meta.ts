@@ -24,6 +24,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthenticatedCredential } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import type { ConversationService } from "./conversation-service.ts";
+import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
 import { questionAgentNameOf, questionAgentNameOfRecord, type QuestionAgentNameFields } from "./question-agent-name.ts";
 import type { ObservedReadOnlyReason } from "./question-observed-builder.ts";
 
@@ -44,6 +45,8 @@ export interface QuestionServiceOptions {
   readonly store: StoragePort;
   readonly logger: ServerLogger;
   readonly roles?: RoleTable;
+  /** 当前编排配置；传了就以它为准，不再看 roles。 */
+  readonly getOrchestration?: () => Pick<LiveOrchestrationTables, "roles">;
   readonly homeDir?: string;
   readonly hookIdleGraceMs?: number;
   readonly resolvedRetentionMs?: number;

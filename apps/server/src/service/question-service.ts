@@ -50,7 +50,6 @@ const DEFAULT_SWEEP_INTERVAL_MS = 5_000;
 class QuestionServiceImpl implements QuestionService {
   private readonly options: QuestionServiceOptions;
   private readonly now: () => Date;
-  private readonly doesRoleEscalate: RoleEscalationPredicate;
   private readonly hookIdleGraceMs: number;
   private readonly resolvedRetentionMs: number;
   private readonly records = new Map<QuestionId, InternalQuestionRecord>();
@@ -63,7 +62,6 @@ class QuestionServiceImpl implements QuestionService {
   constructor(options: QuestionServiceOptions) {
     this.options = options;
     this.now = options.now ?? (() => new Date());
-    this.doesRoleEscalate = createRoleEscalationPredicate(options.roles);
     this.hookIdleGraceMs = options.hookIdleGraceMs ?? DEFAULT_HOOK_IDLE_GRACE_MS;
     this.resolvedRetentionMs = options.resolvedRetentionMs ?? DEFAULT_RESOLVED_RETENTION_MS;
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
@@ -79,6 +77,12 @@ class QuestionServiceImpl implements QuestionService {
     });
     this.sweepTimer = setInterval(() => { this.sweepStaleQuestionsOnce(); }, options.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS);
     this.sweepTimer.unref();
+  }
+
+  /** 按现在的角色表判断；一次操作只取一次。 */
+  private currentRoleEscalation(): RoleEscalationPredicate {
+    const { getOrchestration, roles } = this.options;
+    return createRoleEscalationPredicate(getOrchestration !== undefined ? getOrchestration().roles : roles);
   }
 
   private countPendingInMemory(): number {
@@ -144,8 +148,9 @@ class QuestionServiceImpl implements QuestionService {
   }
 
   registerQuestion(caller: QuestionCaller, input: RegisterQuestionInput): RegisterQuestionResult {
-    const auth = normalizeQuestionCaller(caller, this.doesRoleEscalate);
-    const meta = resolveQuestionCallerMetadata(auth, input, this.options.boardService, this.options.store, this.doesRoleEscalate);
+    const doesRoleEscalate = this.currentRoleEscalation();
+    const auth = normalizeQuestionCaller(caller, doesRoleEscalate);
+    const meta = resolveQuestionCallerMetadata(auth, input, this.options.boardService, this.options.store, doesRoleEscalate);
     if (!meta.ok) return meta;
     if (input.clientRequestId !== undefined) {
       for (const existing of this.records.values()) {
@@ -190,7 +195,7 @@ class QuestionServiceImpl implements QuestionService {
   }
 
   async waitQuestion(caller: QuestionCaller, input: WaitQuestionInput, signal?: AbortSignal): Promise<WaitQuestionResult> {
-    const auth = normalizeQuestionCaller(caller, this.doesRoleEscalate);
+    const auth = normalizeQuestionCaller(caller, this.currentRoleEscalation());
     const record = this.records.get(input.questionId);
     if (record === undefined) return { ok: false, code: "QUESTION_NOT_FOUND", questionId: input.questionId };
     if (!canAuthAccessOwnedQuestion(auth, record.ownerAuth, record.question.agentId)) return { ok: false, code: "FORBIDDEN", identity: auth.identity.kind, procedure: "questions.wait" };
@@ -214,7 +219,7 @@ class QuestionServiceImpl implements QuestionService {
   }
 
   cancelQuestion(caller: QuestionCaller, input: CancelQuestionInput): CancelQuestionResult {
-    const auth = normalizeQuestionCaller(caller, this.doesRoleEscalate);
+    const auth = normalizeQuestionCaller(caller, this.currentRoleEscalation());
     const record = this.records.get(input.questionId);
     if (record === undefined) return { ok: false, code: "QUESTION_NOT_FOUND", questionId: input.questionId };
     if (!canAuthAccessOwnedQuestion(auth, record.ownerAuth, record.question.agentId)) return { ok: false, code: "FORBIDDEN", identity: auth.identity.kind, procedure: "questions.cancel" };

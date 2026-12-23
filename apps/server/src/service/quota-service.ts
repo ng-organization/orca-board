@@ -8,6 +8,8 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import type { ListProcessesOptions, ProcessNodeInfo } from "../adapters/process-tree.ts";
 import { runQuotaCommand } from "../adapters/quota-command.ts";
 import { parseQuotaCommandOutput, type QuotaRunningInstance } from "../adapters/quota-parsers.ts";
+import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
+import { relabelQuotaGroup, type LabelledQuotaGroup } from "./quota-account-labels.ts";
 import {
   countRunningInstancesByAccount, resolveAgentQuotaAccount, type ResolveAgentQuotaAccountInput,
 } from "./quota-resolve-account.ts";
@@ -20,6 +22,8 @@ export interface CreateQuotaServiceOptions {
   readonly quotaConfig: QuotaSectionConfig;
   readonly accountsConfig: AccountsConfigMap;
   readonly accountBindings?: readonly AccountBindingEntry[] | undefined;
+  /** 当前编排配置；传了就以它为准，不再看 accountBindings。 */
+  readonly getOrchestration?: () => Pick<LiveOrchestrationTables, "accountBindings">;
   readonly localCoreId?: string | null | undefined;
   readonly getLocalCoreId?: (() => string | null | undefined) | undefined;
   readonly localMachineId?: string;
@@ -38,13 +42,12 @@ export interface QuotaService {
   dispose(): void;
 }
 
-interface ProviderFetchOutcome {
-  readonly group: QuotaProviderGroup;
+interface ProviderFetchOutcome extends LabelledQuotaGroup {
   readonly runningInstances: readonly QuotaRunningInstance[] | null;
 }
 
 interface CachedQuotaSnapshot {
-  readonly providers: readonly QuotaProviderGroup[];
+  readonly providers: readonly LabelledQuotaGroup[];
   readonly fetchedAt: string;
   readonly cachedAtMs: number;
 }
@@ -95,7 +98,7 @@ class QuotaServiceImpl implements QuotaService {
   private readonly quotaTools: QuotaToolsSection | undefined;
   private readonly quotaConfig: QuotaSectionConfig;
   private readonly accountsConfig: AccountsConfigMap;
-  private readonly accountBindings: readonly AccountBindingEntry[] | undefined;
+  private readonly getAccountBindings: () => readonly AccountBindingEntry[] | undefined;
   private readonly localCoreId: string | null | undefined;
   private readonly getLocalCoreId: (() => string | null | undefined) | undefined;
   private readonly localMachineId: string;
@@ -104,7 +107,7 @@ class QuotaServiceImpl implements QuotaService {
   private readonly env: Readonly<Record<string, string | undefined>> | undefined;
   private readonly listLocalProcessesFn: ((options?: ListProcessesOptions) => Promise<readonly ProcessNodeInfo[]>) | undefined;
   private readonly activeCancels = new Set<() => void>();
-  private readonly lastGoodGroups = new Map<QuotaProvider, QuotaProviderGroup>();
+  private readonly lastGoodGroups = new Map<QuotaProvider, LabelledQuotaGroup>();
   private readonly runningInstancesByProvider = new Map<QuotaProvider, readonly QuotaRunningInstance[]>();
   private cachedSnapshot: CachedQuotaSnapshot | null = null;
   private lastRefreshAttemptMs: number | null = null;
@@ -116,7 +119,8 @@ class QuotaServiceImpl implements QuotaService {
     this.quotaTools = options.quotaTools;
     this.quotaConfig = options.quotaConfig;
     this.accountsConfig = options.accountsConfig;
-    this.accountBindings = options.accountBindings;
+    const { accountBindings, getOrchestration } = options;
+    this.getAccountBindings = getOrchestration !== undefined ? () => getOrchestration().accountBindings : () => accountBindings;
     this.localCoreId = options.localCoreId;
     this.getLocalCoreId = options.getLocalCoreId;
     this.localMachineId = options.localMachineId ?? LOCAL_MACHINE_CODE;
@@ -150,10 +154,11 @@ class QuotaServiceImpl implements QuotaService {
   private buildFailureOutcome(provider: QuotaProvider, reason: QuotaUnavailableReason): ProviderFetchOutcome {
     const previous = this.lastGoodGroups.get(provider);
     if (previous !== undefined) {
-      return { group: staleGroupFromPrevious(previous, reason), runningInstances: null };
+      return { group: staleGroupFromPrevious(previous.group, reason), labelledWith: previous.labelledWith, runningInstances: null };
     }
     return {
       group: unavailableGroup(provider, reason, resolveRecommendedTool(this.quotaTools, provider)),
+      labelledWith: undefined,
       runningInstances: null,
     };
   }
@@ -162,7 +167,7 @@ class QuotaServiceImpl implements QuotaService {
     const argv = this.commands[provider];
     const recommendedTool = resolveRecommendedTool(this.quotaTools, provider);
     if (argv === undefined || argv.length === 0) {
-      return { group: unavailableGroup(provider, "not_configured", recommendedTool), runningInstances: null };
+      return { group: unavailableGroup(provider, "not_configured", recommendedTool), labelledWith: undefined, runningInstances: null };
     }
 
     const cmdResult = await runQuotaCommand({
@@ -184,12 +189,13 @@ class QuotaServiceImpl implements QuotaService {
     }
 
     const completedAtMs = this.now().getTime();
+    const accountBindings = this.getAccountBindings();
     const parsed = parseQuotaCommandOutput({
       stdout: cmdResult.stdout,
       provider,
       machineId: this.localMachineId,
       accountsConfig: this.accountsConfig,
-      accountBindings: this.accountBindings,
+      accountBindings,
       localCoreId: this.effectiveLocalCoreId(),
       completedAtMs,
     });
@@ -211,7 +217,7 @@ class QuotaServiceImpl implements QuotaService {
       dataUpdatedAt: parsed.groupDataUpdatedAt ?? new Date(completedAtMs).toISOString(),
       recommendedTool, accounts: [...parsed.accounts],
     };
-    return { group, runningInstances: parsed.runningInstances };
+    return { group, labelledWith: accountBindings, runningInstances: parsed.runningInstances };
   }
 
   private async refreshAllProviders(attemptMs: number): Promise<CachedQuotaSnapshot> {
@@ -219,17 +225,15 @@ class QuotaServiceImpl implements QuotaService {
     const outcomes = await Promise.all(
       QUOTA_PROVIDERS.map((provider) => this.fetchProvider(provider)),
     );
-    const providers: QuotaProviderGroup[] = [];
     for (const outcome of outcomes) {
-      providers.push(outcome.group);
       if (outcome.runningInstances !== null) {
         this.runningInstancesByProvider.set(outcome.group.provider, outcome.runningInstances);
-        this.lastGoodGroups.set(outcome.group.provider, outcome.group);
+        this.lastGoodGroups.set(outcome.group.provider, outcome);
       }
     }
     const completedMs = this.now().getTime();
     const snapshot: CachedQuotaSnapshot = {
-      providers,
+      providers: outcomes,
       fetchedAt: new Date(completedMs).toISOString(),
       cachedAtMs: completedMs,
     };
@@ -239,36 +243,34 @@ class QuotaServiceImpl implements QuotaService {
     return snapshot;
   }
 
+  private buildOutput(snapshot: Pick<CachedQuotaSnapshot, "providers" | "fetchedAt">, nowMs: number): ListQuotaOutput {
+    const context = {
+      accounts: this.accountsConfig, accountBindings: this.getAccountBindings(),
+      localCoreId: this.effectiveLocalCoreId(), machineId: this.localMachineId,
+    };
+    return buildFinalOutput({
+      providers: snapshot.providers.map((labelled) => relabelQuotaGroup(labelled, context)),
+      fetchedAt: snapshot.fetchedAt,
+      cacheTtlSeconds: this.quotaConfig.cache_ttl_seconds,
+      nextManualRefreshAt: this.computeNextManualRefreshAt(nowMs),
+      logger: this.logger,
+    });
+  }
+
   async listQuota(input?: ListQuotaInput): Promise<ListQuotaOutput> {
     const refreshRequested = input?.refresh === true;
     const nowMs = this.now().getTime();
     if (this.disposed) {
-      const providers =
-        this.cachedSnapshot !== null
-          ? this.cachedSnapshot.providers
-          : QUOTA_PROVIDERS.map((provider) =>
-              unavailableGroup(provider, "command_failed", resolveRecommendedTool(this.quotaTools, provider)),
-            );
-      const fetchedAt =
-        this.cachedSnapshot !== null
-          ? this.cachedSnapshot.fetchedAt
-          : new Date(nowMs).toISOString();
-      return buildFinalOutput({
-        providers,
-        fetchedAt,
-        cacheTtlSeconds: this.quotaConfig.cache_ttl_seconds,
-        nextManualRefreshAt: this.computeNextManualRefreshAt(nowMs),
-        logger: this.logger,
-      });
+      return this.buildOutput(this.cachedSnapshot ?? {
+        providers: QUOTA_PROVIDERS.map((provider) => ({
+          group: unavailableGroup(provider, "command_failed", resolveRecommendedTool(this.quotaTools, provider)),
+          labelledWith: undefined,
+        })),
+        fetchedAt: new Date(nowMs).toISOString(),
+      }, nowMs);
     }
     if (this.shouldUseCache(nowMs, refreshRequested) && this.cachedSnapshot !== null) {
-      return buildFinalOutput({
-        providers: this.cachedSnapshot.providers,
-        fetchedAt: this.cachedSnapshot.fetchedAt,
-        cacheTtlSeconds: this.quotaConfig.cache_ttl_seconds,
-        nextManualRefreshAt: this.computeNextManualRefreshAt(nowMs),
-        logger: this.logger,
-      });
+      return this.buildOutput(this.cachedSnapshot, nowMs);
     }
 
     if (this.inflightPromise === null) {
@@ -281,20 +283,14 @@ class QuotaServiceImpl implements QuotaService {
     }
 
     const snapshot = await this.inflightPromise;
-    return buildFinalOutput({
-      providers: snapshot.providers,
-      fetchedAt: snapshot.fetchedAt,
-      cacheTtlSeconds: this.quotaConfig.cache_ttl_seconds,
-      nextManualRefreshAt: this.computeNextManualRefreshAt(this.now().getTime()),
-      logger: this.logger,
-    });
+    return this.buildOutput(snapshot, this.now().getTime());
   }
 
   resolveAgentQuotaAccount(input: ResolveAgentQuotaAccountInput): string | null {
     const runningInstances = this.runningInstancesByProvider.get(input.provider) ?? [];
     return resolveAgentQuotaAccount(input, {
       accounts: this.accountsConfig,
-      accountBindings: this.accountBindings,
+      accountBindings: this.getAccountBindings(),
       localCoreId: this.effectiveLocalCoreId(),
       machineId: this.localMachineId,
       runningInstances,
