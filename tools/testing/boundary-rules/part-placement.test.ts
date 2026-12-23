@@ -17,6 +17,9 @@ const WELL_PLACED = [
   "packages/contract/src/work-groups/watchdog.part.ts",
   "apps/server/src/service/watchdog.part.ts",
   "apps/server/src/api/watchdog.part.ts",
+  // 后台这两处各层子文件夹都收（testing/ 除外）；契约只收功能文件夹下一层。
+  "apps/server/src/service/work-groups/watchdog.part.ts",
+  "apps/server/src/api/work-groups/watchdog.part.ts",
   "packages/i18n/zh-CN/watchdog.part.ts",
   "packages/i18n/en/watchdog.part.ts",
   "apps/server/src/adapters/sqlite/migrations/0019-watchdog.part.ts",
@@ -45,6 +48,7 @@ const MISPLACED: Readonly<Record<string, readonly string[]>> = {
   "packages/contract/src/watchdog.part.ts": [CONTRACT],
   "packages/contract/src/work-groups/watchdog-test-fixture.part.ts": [CONTRACT],
   "apps/server/src/service/testing/watchdog.part.ts": [SERVICE],
+  "apps/server/src/service/work-groups/testing/watchdog.part.ts": [SERVICE],
   "apps/server/src/service/watchdog-test-fixture.part.ts": [SERVICE],
   "apps/server/src/api/testing/watchdog.part.ts": [API],
   "packages/i18n/zh-CN/nested/watchdog.part.ts": [ZH],
