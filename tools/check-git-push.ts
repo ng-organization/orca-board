@@ -187,6 +187,7 @@ async function runCheckedGitPush(params: {
       hooksDirPath: HOOKS_DIR_PATH,
       origHookPath,
       skipRepoHook: plan.skipRepoHook,
+      pushArgs: plan.pushArgs,
     }),
   );
 }

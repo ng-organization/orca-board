@@ -43,6 +43,9 @@ describe("谁在推", () => {
     const env = { ORCA_ROLE: "worker", ORCA_ROLE_BRANCH: "feat/own", OTHER: "x" };
     expect(readPushRole(env)).toEqual(OWN);
     expect(roleEnv(env)).toEqual({ ORCA_ROLE: "worker", ORCA_ROLE_BRANCH: "feat/own" });
+    const leased = roleEnv(env, ["--force-with-lease", "origin"]);
+    expect(readPushRole(leased)).toEqual({ ...OWN, leased: true });
+    expect(roleEnv({}, ["--force-with-lease"])).toEqual({});
     expect(readPushRole({ ORCA_ROLE: "worker", ORCA_ROLE_BRANCH: "" })).toEqual({ ownBranch: null });
   });
 });
@@ -118,20 +121,44 @@ describe("钩子这一道", () => {
   });
 
   it.each([
-    ["改写别人的分支", update("refs/heads/feat/x", NEW_SHA, OLD_SHA), false, "not_own_branch"],
+    ["改写别人的分支", update("refs/heads/feat/x", NEW_SHA, OLD_SHA), false, "remote_not_contained"],
     ["往前推主干", update("refs/heads/main", NEW_SHA, OLD_SHA), true, "protected_branch"],
     ["删自己的分支", update("refs/heads/feat/own", NO_SHA, OLD_SHA), true, "delete_remote"],
-    ["动已有的标签", update("refs/tags/v1", NEW_SHA, OLD_SHA), true, "not_own_branch"],
+    ["动已有的标签", update("refs/tags/v1", NEW_SHA, OLD_SHA), true, "remote_not_contained"],
   ])("拒：%s", async (name, updates, movesAhead, code) => {
     expect(await hook(updates, { movesAhead }), name).toBe(code);
   });
 
   it("不知道自己是哪条分支时，改写哪条都不行；git 出错按拦处理", async () => {
     const own = update("refs/heads/feat/own", NEW_SHA, OLD_SHA);
-    expect(await hook(own, { movesAhead: false }, { ownBranch: null })).toBe("own_branch_unknown");
-    expect(await hook(update("refs/heads/feat/x", NEW_SHA, OLD_SHA), { broken: "merge-base" })).toBe("not_own_branch");
+    expect(await hook(own, { movesAhead: false }, { ownBranch: null })).toBe("remote_not_contained");
+    expect(await hook(update("refs/heads/feat/x", NEW_SHA, OLD_SHA), { broken: "merge-base" })).toBe("remote_not_contained");
     expect(await hook(own, { broken: "config" })).toBe("settings_unreadable");
   });
+
+  it("命令上带了保护的，钩子照旧说强推的规矩", async () => {
+    const other = update("refs/heads/feat/x", NEW_SHA, OLD_SHA);
+    expect(await hook(other, { movesAhead: false }, { ...OWN, leased: true })).toBe("not_own_branch");
+  });
+
+  it("远端直接写网址时，历史对不上也说远端那头的实情", async () => {
+    const own = update("refs/heads/feat/own", NEW_SHA, OLD_SHA);
+    expect(await refuseRoleUpdates(own, "../remote.git", OWN, fakeGit({ movesAhead: false }))).toBe("remote_not_contained");
+  });
+
+  it("远端叫任何名字，主干都不能直接推", async () => {
+    const main = update("refs/heads/main", NEW_SHA, OLD_SHA);
+    expect(await refuseRoleUpdates(main, "-q", OWN, fakeGit({ settings: ["remote.-q.url=../q.git"] }))).toBe("protected_branch");
+    const settings = ["remote.-q.url=../q.git", "remote.pushdefault=-q", "remote.-q.push=HEAD:refs/heads/main"];
+    expect(await command("", { settings })).toBe("protected_branch");
+  });
+});
+
+it("钩子说远端那头的实情时，只讲下一步，不提强推", () => {
+  const text = formatRoleRefusal("remote_not_contained", OWN);
+  expect(text).toContain("git fetch");
+  expect(text).toContain("换个新名字");
+  expect(text).not.toContain("--force");
 });
 
 it("报错写清原因和该怎么推；不知道自己的分支时不教强推", () => {

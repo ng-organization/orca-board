@@ -66,18 +66,47 @@ it.each([
   expect(rest).toEqual({ failed: true, tells: true });
 });
 
-it("远端有本地没取回的提交：推别人的分支拦下，说法是角色的规矩", async () => {
-  const box = await lab.open();
-  await box.moveAhead(OTHER);
-  await box.git("push", "-q", "origin", OTHER);
+/** 让远端那条分支多出一个本地没有的提交。 */
+async function leaveRemoteAhead(box: PushSandbox, branch: string): Promise<void> {
+  await box.moveAhead(branch);
+  await box.git("push", "-q", "origin", branch);
   await box.git("reset", "-q", "--hard", "HEAD~1");
-  await box.git("update-ref", `refs/remotes/origin/${OTHER}`, "HEAD");
+  await box.git("update-ref", `refs/remotes/origin/${branch}`, "HEAD");
   await box.git("reflog", "expire", "--expire=now", "--all");
   await box.git("prune", "--expire=now");
   await box.commit("another.txt", "另一个提交\n");
-  const { before, after, ...rest } = await pushAsRole(box, ["push", "origin", OTHER]);
-  expect(after).toEqual(before);
-  expect(rest).toEqual({ failed: true, tells: true });
+}
+
+it.each([
+  { name: "推别人的分支，远端有没取回的提交", args: ["push", "origin", OTHER], who: ROLE, prepare: (box: PushSandbox) => leaveRemoteAhead(box, OTHER) },
+  {
+    name: "没给分支名，推自己的分支，远端有没取回的提交",
+    args: ["push", "origin", OWN],
+    who: { ORCA_ROLE: "worker" },
+    prepare: (box: PushSandbox) => leaveRemoteAhead(box, OWN),
+  },
+  { name: "远端已有同名标签", args: ["push", "origin", "v1"], who: ROLE, prepare: (box: PushSandbox) => box.git("tag", "v1", "HEAD") },
+])("普通推送被拦时说真原因和下一步，不提强推：$name", async ({ args, who, prepare }) => {
+  const box = await lab.open();
+  await prepare(box);
+  const before = await box.remoteRefs();
+  const res = await box.viaShim(args, who);
+  expect(await box.remoteRefs(), res.stderr).toEqual(before);
+  expect(res.code).not.toBe(0);
+  expect(res.stderr).toContain("git fetch");
+  expect(res.stderr).not.toContain("--force");
+});
+
+it("远端叫任何名字，主干都不能直接推", async () => {
+  const box = await lab.open();
+  await box.moveAhead("main");
+  await box.git("config", "remote.-q.url", box.remoteRepo);
+  await box.git("config", "branch.main.pushRemote", "-q");
+  await box.git("config", "push.default", "current");
+  const before = await box.remoteRefs();
+  const res = await box.viaShim(["push"], ROLE);
+  expect(await box.remoteRefs(), res.stderr).toEqual(before);
+  expect(res.code).not.toBe(0);
 });
 
 const SEEN_ENV_HOOK = `#!/usr/bin/env bash\nprintf '%s|%s|%s\\n' "\${ORCA_ROLE-没有}" "\${ORCA_ROLE_BRANCH-没有}" "\${ORCA_ELSE-没有}" > "$(dirname "$0")/seen"\n`;
