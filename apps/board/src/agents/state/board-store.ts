@@ -164,6 +164,34 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     return "applied";
   }
 
+  private applyAlertEvent(
+    event: Extract<Segment5BoardEvent, { readonly kind: "alert_triggered" | "vapid_rotated" | "push_delivery_alert" }>,
+    localNowMs: number,
+  ): BoardEventApplyStatus {
+    const nextOffset = computeServerOffset(event.serverTime, localNowMs, this.snapshot.serverTimeOffsetMs);
+    if (event.kind === "alert_triggered") {
+      if (nextOffset !== this.snapshot.serverTimeOffsetMs || this.snapshot.errorCode !== null) {
+        this.setSnapshot({
+          ...this.snapshot,
+          serverTimeOffsetMs: nextOffset,
+          errorCode: null,
+          errorDetail: null,
+        });
+      }
+      return "applied";
+    }
+    if (event.kind === "vapid_rotated") this.alertSerial += 1;
+    const nextAlerts = applyAlertEphemeralEvent(this.snapshot, event, this.alertSerial);
+    this.setSnapshot({
+      ...this.snapshot,
+      ...nextAlerts,
+      serverTimeOffsetMs: nextOffset,
+      errorCode: null,
+      errorDetail: null,
+    });
+    return "applied";
+  }
+
   applyEvent(event: Segment5BoardEvent, localNowMs: number = Date.now()): BoardEventApplyStatus {
     const decision = shouldApplySegment5BoardEvent(event, this.snapshot.lastAppliedDurableSeq);
     if (decision.resync) return "resync_required";
@@ -172,16 +200,7 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
       return this.applyQuestionsChanged(event.serverTime, localNowMs);
     }
     if (isAlertEphemeralEvent(event)) {
-      this.alertSerial += 1;
-      const nextAlerts = applyAlertEphemeralEvent(this.snapshot, event, this.alertSerial);
-      this.setSnapshot({
-        ...this.snapshot,
-        ...nextAlerts,
-        serverTimeOffsetMs: computeServerOffset(event.serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
-        errorCode: null,
-        errorDetail: null,
-      });
-      return "applied";
+      return this.applyAlertEvent(event, localNowMs);
     }
     if (event.kind === "agent_activity") {
       const existing = this.agentsById.get(event.agentId);

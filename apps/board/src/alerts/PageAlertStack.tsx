@@ -49,14 +49,14 @@ function SummaryStatusDots(props: { readonly summary: PageAlertSummaryModel }): 
   const showError =
     summary.kind === "single" ? summary.item.status === "error" : summary.errorCount > 0;
   return (
-    <span className="inline-flex shrink-0 items-center gap-1" aria-hidden="true">
+    <span className="inline-flex shrink-0 items-center gap-0.5" aria-hidden="true">
       {showWaiting ? (
-        <span className="status-dot--waiting inline-flex items-center">
+        <span className="status-dot status-dot--waiting">
           <StatusDotIcon kind="waiting" />
         </span>
       ) : null}
       {showError ? (
-        <span className="status-dot--error inline-flex items-center">
+        <span className="status-dot status-dot--error">
           <StatusDotIcon kind="error" />
         </span>
       ) : null}
@@ -76,7 +76,10 @@ function SingleAgentSummaryCopy(props: {
       <span className="min-w-0 shrink truncate font-medium text-text-primary">
         {t(locale, "board.page_alert_summary_agent", { name: displayName })}
       </span>
-      <span className={mergeClassNames("shrink-0 whitespace-nowrap font-medium", statusTextToneClass(summary.item.status))}>
+      <span
+        data-summary-status={summary.item.status}
+        className={mergeClassNames("shrink-0 whitespace-nowrap font-medium", statusTextToneClass(summary.item.status))}
+      >
         {statusWord}
       </span>
     </>
@@ -94,7 +97,10 @@ function MultipleAgentsSummaryCopy(props: {
   return (
     <span className="min-w-0 truncate font-medium whitespace-nowrap text-text-primary">
       {t(locale, "board.page_alert_summary_lead", { count: leadCount })}
-      <span className={mergeClassNames("whitespace-nowrap", statusTextToneClass(leadStatus))}>
+      <span
+        data-summary-status={leadStatus}
+        className={mergeClassNames("whitespace-nowrap", statusTextToneClass(leadStatus))}
+      >
         {formatSummaryStatusWord(locale, leadStatus)}
       </span>
       {hasSecondaryError ? (
@@ -102,7 +108,7 @@ function MultipleAgentsSummaryCopy(props: {
           <span className="whitespace-nowrap text-text-secondary">
             {t(locale, "board.page_alert_summary_more", { count: summary.errorCount })}
           </span>
-          <span className="whitespace-nowrap text-status-error-fg">
+          <span data-summary-status="error" className="whitespace-nowrap text-status-error-fg">
             {formatSummaryStatusWord(locale, "error")}
           </span>
         </>
@@ -143,18 +149,18 @@ function PageAlertSummaryRow(props: {
     mobileDrawer?.onOpenDrawer();
   };
   return (
-    <div className="flex w-full min-w-0 px-1.5 py-1 lg:px-4">
+    <div className="flex w-full min-w-0 px-1.5 py-0.5 lg:px-4">
       <div
         role="status"
         aria-atomic="true"
         data-testid="page-alert-summary"
-        className="flex min-h-8 w-full max-w-full min-w-0 items-center rounded-md border border-solid border-border-subtle bg-bg-surface text-caption leading-tight text-text-primary"
+        className="flex min-h-7 w-full max-w-full min-w-0 items-center rounded-md border border-solid border-border-subtle bg-bg-surface text-caption leading-tight text-text-primary"
       >
         <button
           type="button"
           data-testid="page-alert-summary-open"
           onClick={handleOpen}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-l-md border-0 bg-transparent py-1.5 pr-1.5 pl-2 text-left font-sans text-caption leading-tight text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-l-md border-0 bg-transparent py-1 pr-1.5 pl-2 text-left font-sans text-caption leading-tight text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
         >
           <SummaryStatusDots summary={summary} />
           {summary.kind === "single" ? (
@@ -169,7 +175,7 @@ function PageAlertSummaryRow(props: {
           data-testid="page-alert-summary-dismiss"
           aria-label={t(locale, "board.page_alert_dismiss_aria")}
           onClick={props.onDismissSummary}
-          className="mr-0.5 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          className="mr-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
         >
           <SummaryDismissIcon />
         </button>

@@ -51,6 +51,20 @@ export function resolveCurrentVisibleAgentId(params: {
   return params.selection?.kind === "agent" ? params.selection.agentId : null;
 }
 
+export function isNarrowOverviewPage(params: {
+  readonly isWideViewport: boolean;
+  readonly activeMainPage: MainStagePage | null;
+  readonly hasDevicesView?: boolean;
+  readonly selection: WorkspaceSelection | null;
+}): boolean {
+  return (
+    !params.isWideViewport &&
+    params.activeMainPage === null &&
+    params.hasDevicesView !== true &&
+    params.selection === null
+  );
+}
+
 export function collectOtherAttentionItems(
   projects: readonly ProjectGroup[],
   currentVisibleAgentId: AgentId | null,

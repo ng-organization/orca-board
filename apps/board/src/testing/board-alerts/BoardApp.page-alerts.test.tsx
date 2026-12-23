@@ -159,11 +159,18 @@ it.each(["zh-CN", "en"] as const)("标准 2 合并摘要（电脑，%s）：待�
   expect(screen.queryByTestId("conversation-view"), "电脑左栏已开，多个时点摘要不跳进具体对话").toBeNull();
 });
 
-it("标准 2 iPhone 390×844 手指点按页面内提醒摘要：只有 1 个 AI 出错时 tap 直接跳到对应 AI", async () => {
+it("标准 2 iPhone 390×844 手指点按页面内提醒摘要：满屏列表不出重复摘要，进入另一 AI 对话页后只有 1 个 AI 出错时 tap 直接跳到对应 AI", async () => {
   install("iphone_standalone");
   const user = userEvent.setup();
   const { feed } = renderBoard("iphone_standalone");
   await waitForBoard();
+  expect(screen.queryAllByTestId("page-alert-summary"), "iPhone 满屏总览列表不渲染摘要行").toEqual([]);
+
+  const list = screen.getByTestId("project-list");
+  const toggle = within(list).getByTestId(`project-row-${COORDINATOR.project.id}`).querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await tap(user, toggle);
+  await tap(user, await within(list).findByTestId(`agent-open-${COORDINATOR.id}`));
+  await expectAgentSelected(COORDINATOR, "iphone_standalone");
 
   feed.push(agentStatusEvent(STYLIST, "error"));
   feed.push(alertTriggeredEvent({ agents: [STYLIST], severity: "error" }));

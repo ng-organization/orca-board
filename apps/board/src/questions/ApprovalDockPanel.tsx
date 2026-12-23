@@ -78,7 +78,7 @@ export function DockManualTerminalNotice(props: {
   const { locale, questionId, buttonTestId, onOpenTerminal } = props;
   return (
     <div className="flex w-full min-w-0 shrink-0 flex-col gap-2">
-      <p className="m-0 text-caption leading-body wrap-anywhere text-text-secondary" data-testid={`question-observed-notice-${questionId}`} role="status">
+      <p className="m-0 text-caption leading-compact wrap-anywhere text-text-secondary" data-testid={`question-observed-notice-${questionId}`} role="status">
         {t(locale, "questions.approval_manual_notice")}
       </p>
       <DockSecondaryTerminalButton locale={locale} testId={buttonTestId} onOpenTerminal={onOpenTerminal} />
@@ -95,7 +95,7 @@ export function DockPanelShell(props: {
   readonly isSubmitting: boolean;
   readonly quotes: readonly ComposerQuote[];
   readonly onRemoveQuote: (index: number) => void;
-  readonly gapClassName?: "gap-2" | "gap-3";
+  readonly gapClassName?: "gap-1.5" | "gap-2" | "gap-3";
   readonly children: SafeJsxChildren;
 }): ReactElement {
   return (
@@ -133,8 +133,9 @@ function formatSuggestionScope(
 function ApprovalPromptHeader(props: {
   readonly locale: Locale;
   readonly detail: ApprovalQuestionDetail;
+  readonly compact?: boolean;
 }): ReactElement {
-  const { locale, detail } = props;
+  const { locale, detail, compact } = props;
   const trimmedSummary = detail.summary?.trim() ?? "";
   const explanation = trimmedSummary.length > 0
     ? t(locale, "questions.raw_text", { text: trimmedSummary })
@@ -142,8 +143,18 @@ function ApprovalPromptHeader(props: {
 
   return (
     <div className="flex min-w-0 shrink-0 items-start gap-2">
-      <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-status-waiting-fg" />
-      <p className="m-0 min-w-0 flex-1 text-agent leading-body wrap-anywhere text-text-primary">{explanation}</p>
+      <span
+        aria-hidden="true"
+        className={mergeClassNames("size-2 shrink-0 rounded-full bg-status-waiting-fg", compact === true ? "mt-1" : "mt-1.5")}
+      />
+      <p
+        className={mergeClassNames(
+          "m-0 min-w-0 flex-1 wrap-anywhere text-text-primary",
+          compact === true ? "text-caption leading-compact" : "text-agent leading-body",
+        )}
+      >
+        {explanation}
+      </p>
     </div>
   );
 }
@@ -259,8 +270,9 @@ export function ApprovalDockPanel(props: ApprovalDockPanelProps): ReactElement {
       locale={locale} dockTestId="approval-dock" panelTestId={`approval-dock-${question.id}`}
       answerable={question.answerableOnBoard} ariaLabel={t(locale, "questions.approval_region_aria")}
       isSubmitting={isSubmitting} quotes={props.quotes} onRemoveQuote={props.onRemoveQuote}
+      gapClassName={question.answerableOnBoard ? "gap-3" : "gap-1.5"}
     >
-      <ApprovalPromptHeader locale={locale} detail={detail} />
+      <ApprovalPromptHeader locale={locale} detail={detail} compact={!question.answerableOnBoard} />
       <ApprovalCommandBlocks locale={locale} question={question} detail={detail} />
       {question.answerableOnBoard ? (
         <ApprovalActionStack

@@ -81,6 +81,7 @@ body:has(.board-shell--detail-open) {
 .board-shell--offline .status-dot,
 .board-shell--offline .status-badge,
 .board-shell--offline .agent-unreported-hint,
+.board-shell--offline [data-summary-status],
 .board-shell--offline [data-testid^="project-waiting-mark-"] { color: var(--color-text-muted); }
 .board-shell--offline .status-dot--button:hover { background: var(--color-bg-subtle); }
 .board-shell--offline .machine-tag--offline { color: var(--color-text-muted); border-color: var(--color-border-subtle); }

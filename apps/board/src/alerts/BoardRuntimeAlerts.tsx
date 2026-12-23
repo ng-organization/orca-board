@@ -1,6 +1,8 @@
 import type { AgentId, AgentSummary, ProjectGroup } from "@orca-board/contract";
 import type { Locale } from "@orca-board/i18n";
 import { useCallback, useMemo, useState, type ReactElement } from "react";
+import type { MainStagePage } from "../agents/sidebar/MainStageSubpage.tsx";
+import type { WorkspaceSelection } from "../agents/sidebar/use-sidebar-workspace.ts";
 import type { BoardStore, BoardStoreSnapshot } from "../agents/state/board-store.ts";
 import type { PairingDeviceEnvironment } from "../pairing/exchange/device-environment.ts";
 import type { LocationHistoryLike } from "../pairing/shell/auth.ts";
@@ -11,7 +13,9 @@ import {
   buildPageAlertSummary,
   collectOtherAttentionItems,
   createDismissedSnapshot,
+  isNarrowOverviewPage,
   reconcileDismissedSnapshot,
+  resolveCurrentVisibleAgentId,
   type PageAlertDismissedSnapshot,
   type PageAlertSummaryModel,
 } from "./page-alert-summary.ts";
@@ -25,7 +29,9 @@ export interface UseBoardRuntimeAlertsParams {
   readonly locale: Locale;
   readonly token: string | null;
   readonly snapshot: BoardStoreSnapshot;
-  readonly currentVisibleAgentId: AgentId | null;
+  readonly isWideViewport: boolean;
+  readonly activeMainPage: MainStagePage | null;
+  readonly selection: WorkspaceSelection | null;
   readonly apiBaseUrl: string;
   readonly apiBundle: BoardApiClientBundle;
   readonly boardStore: BoardStore;
@@ -57,6 +63,7 @@ function usePageAlertSummaryController(
   isAuthenticated: boolean,
   projects: readonly ProjectGroup[],
   currentVisibleAgentId: AgentId | null,
+  suppressSummary: boolean,
 ): {
   readonly summary: PageAlertSummaryModel | null;
   readonly dismissSummary: () => void;
@@ -73,8 +80,8 @@ function usePageAlertSummaryController(
     setDismissed(effectiveDismissed);
   }
   const summary = useMemo(
-    () => (isAuthenticated ? buildPageAlertSummary(otherItems, effectiveDismissed) : null),
-    [effectiveDismissed, isAuthenticated, otherItems],
+    () => (isAuthenticated && !suppressSummary ? buildPageAlertSummary(otherItems, effectiveDismissed) : null),
+    [effectiveDismissed, isAuthenticated, otherItems, suppressSummary],
   );
   const dismissSummary = useCallback((): void => {
     setDismissed(createDismissedSnapshot(otherItems));
@@ -113,17 +120,20 @@ export function useBoardRuntimeAlerts(
   params: UseBoardRuntimeAlertsParams,
 ): BoardRuntimeAlertsResult {
   const {
-    locale, token, snapshot, currentVisibleAgentId, apiBaseUrl, apiBundle, boardStore,
+    locale, token, snapshot, isWideViewport, activeMainPage, selection, apiBaseUrl, apiBundle, boardStore,
     deviceEnvironment, locationTarget, onClearMainPage, onSelectAgent, onSelectAgentById,
   } = params;
   const [initialTarget] = useState(() =>
     readInitialAlertNavigationTarget(locationTarget, apiBaseUrl),
   );
   const isAuthenticated = token !== null;
+  const currentVisibleAgentId = resolveCurrentVisibleAgentId({ activeMainPage, selection });
+  const suppressSummary = isNarrowOverviewPage({ isWideViewport, activeMainPage, selection });
   const { summary, dismissSummary } = usePageAlertSummaryController(
     isAuthenticated,
     snapshot.projects,
     currentVisibleAgentId,
+    suppressSummary,
   );
 
   const openAgentById = useCallback(

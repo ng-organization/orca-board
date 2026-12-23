@@ -8,7 +8,6 @@ import { defaultReloadPage, formatBoardDocumentTitle, readIsWideViewport, subscr
 import type { BottomNavEntry } from "./agents/shell/SidebarBottomEntries.tsx";
 import { isMainStageSubpage, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
 import { useBoardRuntimeAlerts } from "./alerts/BoardRuntimeAlerts.tsx";
-import { resolveCurrentVisibleAgentId } from "./alerts/page-alert-summary.ts";
 import { BoardMainView, type BoardSelection } from "./BoardMainView.tsx";
 import { useAutoOpenFirstPinned } from "./conversation/pin/pinned-items.ts";
 import { DevicesView } from "./pairing/devices/DevicesView.tsx";
@@ -224,13 +223,12 @@ function useBoardAlertsView(props: BoardRuntimeProps, state: ReturnType<typeof u
   return { isForegroundQuiet, visibleAlerts, offlineShowsTailscaleHint: doesOfflineNoticeShowTailscaleHint(offlineNotice), alertsNode };
 }
 
-function useBoardNavWithAlerts(props: BoardRuntimeProps, state: ReturnType<typeof useBoardRuntimeState>) {
+function useBoardNavWithAlerts(props: BoardRuntimeProps, state: ReturnType<typeof useBoardRuntimeState>, isWideViewport: boolean) {
   const navRef = useRef<{ selectAgent: (agent: AgentSummary) => void; selectAgentById: (agentId: AgentSummary["id"]) => void } | null>(null);
-  const currentVisibleAgentId = resolveCurrentVisibleAgentId({
-    activeMainPage: state.activeMainPage, selection: state.selection,
-  });
   const runtimeAlerts = useBoardRuntimeAlerts({
-    locale: props.locale, token: state.token, snapshot: state.snapshot, currentVisibleAgentId, apiBaseUrl: props.session.apiBaseUrl,
+    locale: props.locale, token: state.token, snapshot: state.snapshot,
+    isWideViewport, activeMainPage: state.activeMainPage, selection: state.selection,
+    apiBaseUrl: props.session.apiBaseUrl,
     apiBundle: props.session.apiBundle, boardStore: props.session.boardStore, deviceEnvironment: props.session.deviceEnvironment,
     locationTarget: props.session.locationTarget, onClearMainPage: () => { state.setActiveMainPage(null); },
     onSelectAgent: (agent) => { navRef.current?.selectAgent(agent); }, onSelectAgentById: (agentId) => { navRef.current?.selectAgentById(agentId); },
@@ -242,7 +240,8 @@ function useBoardNavWithAlerts(props: BoardRuntimeProps, state: ReturnType<typeo
 
 function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   const state = useBoardRuntimeState(props);
-  const { nav, pageAlertStackNode } = useBoardNavWithAlerts(props, state);
+  const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
+  const { nav, pageAlertStackNode } = useBoardNavWithAlerts(props, state, isWideViewport);
   const composerHasDraftRef = useRef<boolean>(false);
   const handleComposerDraftChange = useCallback((hasDraft: boolean): void => { composerHasDraftRef.current = hasDraft; }, []);
   const versionUpdate = useForegroundVersionUpdate({
@@ -253,7 +252,6 @@ function BoardRuntime(props: BoardRuntimeProps): ReactElement {
   useLayoutEffect(() => {
     if (typeof document !== "undefined") document.title = formatBoardDocumentTitle(props.locale, isAuthenticated ? state.snapshot.waitingAgentCount : 0);
   }, [isAuthenticated, props.locale, state.snapshot.waitingAgentCount]);
-  const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
   const hasMainSubpageOpen = isMainStageSubpage(state.activeMainPage);
   const hasDetailOpen = isViewportLockedDetailOpen({
     isAuthenticated, isWorkspaceReady: state.snapshot.hasSnapshot || state.versionMismatch || hasMainSubpageOpen, isWideViewport,
