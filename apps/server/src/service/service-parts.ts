@@ -1,5 +1,6 @@
 import { loadPartModules, type LoadedOrchestrationConfig } from "@orca-board/host-runtime";
 import type { ServerConfig } from "../adapters/config.ts";
+import type { GithubCliAdapter } from "../adapters/github-cli.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -50,6 +51,11 @@ export interface ServicePartDeps {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly projectResolver: ProjectResolverPort;
+  /**
+   * The one adapter the whole server shares. No `dispose` here: the server closes it after every part, so a part must not.
+   * Optional only until `startServer` passes it (#1329); it becomes required in the same change.
+   */
+  readonly githubCli?: Pick<GithubCliAdapter, "readJson" | "readApi">;
   readonly eventBus: BoardEventBus;
   readonly now: () => Date;
   readonly authService: AuthService;
