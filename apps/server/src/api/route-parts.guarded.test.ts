@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTRACT_VERSION, defineProcedure, type AnyContractRouter } from "@orca-board/contract";
 import { call, isProcedure, type AnyProcedure, type ImplementerInternalWithMiddlewares } from "@orpc/server";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, expectTypeOf, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { createAuthService } from "../service/auth-service.ts";
+import type { ServicePartDeps } from "../service/service-parts.ts";
 import type { RequestContext, ResolvedAuthContext } from "./orpc-shared.ts";
 import { assembleRouter, loadRouteParts, type FoundRoutePart, type RoutePartServices } from "./route-parts.ts";
 
@@ -64,6 +65,12 @@ it.each<{ readonly name: string; readonly build: FoundRoutePart["part"]["build"]
   const { assemble } = setup(build);
   expect(assemble).toThrow(PART_FILE);
   expect(assemble).toThrow(mentions);
+});
+
+it("githubCli 只给服务小文件，路由小文件的类型里没有：处理函数该走服务", () => {
+  expectTypeOf<ServicePartDeps>().toHaveProperty("githubCli");
+  expectTypeOf<RoutePartServices>().not.toHaveProperty("githubCli");
+  expect.assertions(0);
 });
 
 it("子文件夹里的路由小文件也收，按路径排序", async () => {
