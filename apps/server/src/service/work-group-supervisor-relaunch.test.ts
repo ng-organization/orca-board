@@ -7,7 +7,7 @@
 //   （#1148：旧 selectAlternateLeadAccount 已删除，换号共用 selectAccountForRole；下面的挑号用例改走它）
 //   buildLeadTakeoverPrompt({ roster, inbox, newAccountAlias, reason, charterText? }) → string
 //   relaunchQuotaExhaustedLead({ roster, inbox, leadTerminal, leadRole, aiProgram, machineId, accountBindings, terminals,
-//     quotaOutput?, throttle, herdrClient, herdrDispatch, reason, nowMs?, buildLeadCommand? })
+//     quotaOutput?, throttle, herdrClient, herdrDispatch, reason, nowMs?, launchWiring })
 //     → Promise<{ ok: true, newTerminalAddress, newAccountAlias, takeoverPrompt } | { ok: false, code: "throttled" | "no_alternate_account" | "launch_failed", reason }>
 //
 // 这里的约定：aiProgram 传 AiProgramEntry、leadRole 传 RoleEntry；machineId 与账号绑定的 machineId 都用 "m1"；
@@ -15,15 +15,19 @@
 // 接手说明送到新终端的方式不限：写在 runTerminal 参数里，或起好后 sendToTerminal 发过去都算。
 // 花名册 owg-<groupId> 的 leadTerminalId 改成新终端 address 或 "m1:<address>" 都算；旧终端 kill 或 rm 任一即算停掉。
 import {
-  WorkGroupRosterDocSchema, workGroupRosterDocName,
+  AgentIdSchema, WorkGroupRosterDocSchema, workGroupRosterDocName,
   type AccountBindingEntry, type AiProgramEntry, type ListQuotaOutput, type RoleEntry, type WorkGroupInboxEntry, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrRunParams, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { createNoopLogger } from "../adapters/logger.ts";
+import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixture.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
 import { createAccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { selectAccountForRole } from "./work-group-account-select.ts";
+import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
+import type { LeadLauncher, LeadRelaunchWiring } from "./work-group-lead-relaunch-launch.ts";
 
 // ───────── 按约定对齐：只改这一节 ─────────
 const MODULE_PATH = "./work-group-supervisor-relaunch.ts";
@@ -134,13 +138,30 @@ interface RelaunchArgs {
   readonly quotaOutput?: ListQuotaOutput;
 }
 
+/** 第一次起负责人那几步的替身：不写文件，只把账号包到命令上；凭证服务是内存里真的那个。 */
+function withLaunchWiring<T extends { readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort }>(input: T): T & { readonly launchWiring: LeadRelaunchWiring } {
+  const { herdrClient, herdrDispatch } = input;
+  const logger = createNoopLogger();
+  const board = createMemoryBoard(herdrClient, logger);
+  onTestFinished(() => board.close());
+  const leadLauncher: LeadLauncher = {
+    buildIdentity: () => ({ kind: "standalone_agent", machineCode: "m1", agentId: AgentIdSchema.parse("m1:t-new") }),
+    stage: ({ wrapCommand }) => Promise.resolve({
+      dirPath: "/tmp/orca-role.unit", credentialFilePath: "", orcaScriptPath: "", settingsFilePath: "", devicePath: "", providerEnv: {}, command: wrapCommand(["claude"]),
+    }),
+    run: ({ labels }, staged) => herdrDispatch.runTerminal({ argv: staged.command, labels }),
+  };
+  const cleanupTracker = new WorkGroupCleanupTracker({ herdrClient, authService: board.authService, logger });
+  return { ...input, launchWiring: { leadLauncher, authService: board.authService, cleanupTracker, getApiBaseUrl: () => "local-api", logger } };
+}
+
 function relaunch(h: Harness, args: RelaunchArgs): Promise<unknown> {
-  return call("relaunchQuotaExhaustedLead", {
+  return call("relaunchQuotaExhaustedLead", withLaunchWiring({
     roster: args.roster ?? ROSTER, inbox: INBOX, leadTerminal: args.lead, leadRole: { ...LEAD_ROLE, accountAlias: (args.bindings ?? ALL_BINDINGS).map((entry) => entry.accountAlias) },
     aiProgram: CLAUDE, machineId: "m1", accountBindings: args.bindings ?? ALL_BINDINGS, terminals: [args.lead], throttle: args.throttle,
     herdrClient: h.core.client, herdrDispatch: h.dispatch, reason: QUOTA_MSG, nowMs: args.nowMs,
     ...(args.quotaOutput !== undefined ? { quotaOutput: args.quotaOutput } : {}),
-  });
+  }));
 }
 
 async function pickAlternate(input: {

@@ -5,6 +5,7 @@ import {
   type AccountBindingEntry, type AiProgramEntry, type ListQuotaOutput, type RoleEntry,
   type WorkGroupInboxEntry, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
+import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createAccountSelectionRuntime, type AccountSelectionRuntime } from "./work-group-account-runtime.ts";
@@ -12,6 +13,9 @@ import { buildProtectedLiaisonAliases, selectAccountForRole, type SelectAccountF
 import { ASK_LANES_WAIT_MS, waitForAskLanes } from "./work-group-ask-lane.ts";
 import { describeAsk, isAwaitingAnswer, tagEntryToAnswer, type AskState } from "./work-group-asks.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
+import {
+  launchReplacementLead, resolveLeadRelaunchDeps, type LaunchedReplacementLead, type LeadLaunchRequest, type LeadRelaunchDeps, type LeadRelaunchWiring,
+} from "./work-group-lead-relaunch-launch.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
 import { normalizeLeadRef } from "./work-group-supervisor-quota.ts";
@@ -116,14 +120,6 @@ export function buildLeadTakeoverPrompt(input: BuildLeadTakeoverPromptInput): st
   ].join("\n");
 }
 
-interface LeadCommandBuilderInput {
-  readonly roster: WorkGroupRosterDoc;
-  readonly leadRole: RoleEntry;
-  readonly aiProgram: AiProgramEntry;
-  readonly accountAlias: string;
-  readonly takeoverPrompt: string;
-}
-
 interface RelaunchQuotaExhaustedLeadInput {
   readonly roster: WorkGroupRosterDoc;
   readonly inbox: readonly WorkGroupInboxEntry[];
@@ -143,8 +139,8 @@ interface RelaunchQuotaExhaustedLeadInput {
   readonly herdrDispatch: HerdrDispatchPort;
   readonly reason: string;
   readonly nowMs?: number;
-  readonly charterText?: string;
-  readonly buildLeadCommand?: (input: LeadCommandBuilderInput) => readonly string[];
+  /** Without all of it the relaunch is refused: a lead never starts without its own settings. */
+  readonly launchWiring?: LeadRelaunchWiring;
 }
 
 type RelaunchQuotaExhaustedLeadResult =
@@ -203,38 +199,46 @@ async function updateRosterLeadTerminal(params: {
       },
     });
   } catch (err: unknown) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: `Failed to update the lead in the group roster (${failureCode(err)})` };
   }
 }
 
 async function failAndRollback(
-  input: RelaunchQuotaExhaustedLeadInput,
-  newAddress: string,
-  reason: string,
-  restoreLeadId?: string,
+  input: RelaunchQuotaExhaustedLeadInput, lead: LaunchedReplacementLead, reason: string, restoreLeadId?: string,
 ): Promise<RelaunchQuotaExhaustedLeadResult> {
   const notes: string[] = [];
-  input.accountRuntime?.registry.releaseAddress(newAddress);
-  const cleanupErr = await stopSafely(input.herdrDispatch, newAddress);
-  if (cleanupErr !== null) notes.push(`cleanup failed: ${cleanupErr}`);
+  input.accountRuntime?.registry.releaseAddress(lead.address);
+  const leftover = await lead.rollback();
+  if (leftover !== null) notes.push(leftover);
   if (restoreLeadId !== undefined) {
     const restored = await updateRosterLeadTerminal({
       herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch,
-      groupId: input.roster.groupId, expectedLeadId: newAddress, newLeadAddress: restoreLeadId,
+      groupId: input.roster.groupId, expectedLeadId: lead.address, newLeadAddress: restoreLeadId,
     });
     if (!restored.ok) notes.push(`roster restore failed: ${restored.reason}`);
   }
   return { ok: false, code: "launch_failed", reason: notes.length > 0 ? `${reason} (${notes.join("; ")})` : reason };
 }
 
-export function resolveLaunchArgv(input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, takeoverPrompt: string): readonly string[] {
-  const rawCommand = input.buildLeadCommand !== undefined
-    ? input.buildLeadCommand({ roster: input.roster, leadRole: input.leadRole, aiProgram: input.aiProgram, accountAlias, takeoverPrompt })
-    : (input.aiProgram.command ?? [input.aiProgram.id]);
+/** Puts the chosen account in front of a complete launch command, resolving the binding the way the account was picked. */
+export function resolveLaunchArgv(
+  input: Pick<RelaunchQuotaExhaustedLeadInput, "accountBindings" | "machineId" | "localCoreId">, accountAlias: string, command: readonly string[],
+): readonly string[] {
+  const [innerCommand, ...innerArgs] = command;
+  if (innerCommand === undefined) throw new Error("the lead launch command is empty");
   return wrapCommandWithAccountBinding({
-    bindings: [...input.accountBindings], machineId: input.machineId, localCoreId: input.localCoreId, accountAlias,
-    innerCommand: rawCommand[0] ?? input.aiProgram.id, innerArgs: rawCommand.slice(1),
+    bindings: [...input.accountBindings], machineId: input.machineId, localCoreId: input.localCoreId, accountAlias, innerCommand, innerArgs,
   }).argv;
+}
+
+function buildLaunchRequest(input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, prompt: string): LeadLaunchRequest {
+  const { roster, leadRole, leadTerminal } = input;
+  return {
+    groupId: roster.groupId, projectId: roster.projectId, issueNumber: roster.issueNumber,
+    role: { ...leadRole, accountAlias }, program: input.aiProgram,
+    wrapCommand: (command) => resolveLaunchArgv(input, accountAlias, command),
+    cwd: leadTerminal.cwd, prompt, labels: buildReplacementLabels(leadTerminal.labels, roster, accountAlias),
+  };
 }
 
 const NOOP_ACCOUNT_LOG = { warn: (): void => undefined, info: (): void => undefined };
@@ -306,39 +310,41 @@ async function readLatestInbox(input: RelaunchQuotaExhaustedLeadInput): Promise<
 async function relaunchOnAccount(
   input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, bindReservation: (address: string) => void,
 ): Promise<RelaunchQuotaExhaustedLeadResult> {
+  const resolved = resolveLeadRelaunchDeps(input.launchWiring ?? {}, { herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch });
+  if (!resolved.ok) return { ok: false, code: "launch_failed", reason: resolved.reason };
   if (!input.throttle.tryAcquire(input.roster.groupId, input.nowMs)) {
     return { ok: false, code: "throttled", reason: `Quota relaunch for group "${input.roster.groupId}" is within minimum cooldown interval` };
   }
-  const promptInput = {
-    roster: input.roster, inbox: input.inbox, newAccountAlias: accountAlias, reason: input.reason,
-    ...(input.charterText !== undefined ? { charterText: input.charterText } : {}),
-  };
-  const argv = resolveLaunchArgv(input, accountAlias, buildLeadTakeoverPrompt(promptInput));
-  const stopErr = await stopSafely(input.herdrDispatch, input.leadTerminal.address);
-  if (stopErr !== null) return { ok: false, code: "launch_failed", reason: stopErr };
-  let launched: HerdrTerminal;
-  try {
-    launched = await input.herdrDispatch.runTerminal({
-      argv, cwd: input.leadTerminal.cwd, labels: buildReplacementLabels(input.leadTerminal.labels, input.roster, accountAlias),
-    });
-  } catch (err: unknown) {
-    return { ok: false, code: "launch_failed", reason: describeLaunchError(err) };
-  }
-  bindReservation(launched.address);
+  const promptInput = { roster: input.roster, inbox: input.inbox, newAccountAlias: accountAlias, reason: input.reason };
+  return startAndHandOver(input, resolved.deps, { promptInput, bindReservation });
+}
+
+async function startAndHandOver(
+  input: RelaunchQuotaExhaustedLeadInput, deps: LeadRelaunchDeps,
+  next: { readonly promptInput: BuildLeadTakeoverPromptInput; readonly bindReservation: (address: string) => void },
+): Promise<RelaunchQuotaExhaustedLeadResult> {
+  const { promptInput } = next;
+  const accountAlias = promptInput.newAccountAlias;
+  const launched = await launchReplacementLead(
+    deps, buildLaunchRequest(input, accountAlias, buildLeadTakeoverPrompt(promptInput)), () => stopSafely(input.herdrDispatch, input.leadTerminal.address),
+  );
+  if (!launched.ok) return { ok: false, code: "launch_failed", reason: launched.reason };
+  const { lead } = launched;
+  next.bindReservation(lead.address);
   const casOutcome = await updateRosterLeadTerminal({
     herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch, groupId: input.roster.groupId,
-    expectedLeadId: input.roster.leadTerminalId, expectedTerminalAddress: input.leadTerminal.address, newLeadAddress: launched.address,
+    expectedLeadId: input.roster.leadTerminalId, expectedTerminalAddress: input.leadTerminal.address, newLeadAddress: lead.address,
   });
-  if (!casOutcome.ok) return failAndRollback(input, launched.address, casOutcome.reason);
+  if (!casOutcome.ok) return failAndRollback(input, lead, casOutcome.reason);
   // Only now: from here on answers go straight to the new lead. One already on its way to the old lead is recorded after it was sent, so wait for that.
   const settled = await waitForAskLanes(input.herdrClient, input.roster.groupId);
   if (!settled) input.accountRuntime?.logger.warn("lead_takeover_answers_still_sending", { groupId: input.roster.groupId, waitedMs: ASK_LANES_WAIT_MS });
   const latestInbox = await readLatestInbox(input);
   const takeoverPrompt = buildLeadTakeoverPrompt({ ...promptInput, inbox: latestInbox ?? input.inbox, inboxOutdated: latestInbox === null || !settled });
   try {
-    await input.herdrDispatch.sendToTerminal({ terminal: launched.address, text: takeoverPrompt });
+    await input.herdrDispatch.sendToTerminal({ terminal: lead.address, text: takeoverPrompt });
   } catch (err: unknown) {
-    return failAndRollback(input, launched.address, describeLaunchError(err), casOutcome.previousLeadId);
+    return failAndRollback(input, lead, describeLaunchError(err), casOutcome.previousLeadId);
   }
-  return { ok: true, newTerminalAddress: launched.address, newAccountAlias: accountAlias, takeoverPrompt };
+  return { ok: true, newTerminalAddress: lead.address, newAccountAlias: accountAlias, takeoverPrompt };
 }
