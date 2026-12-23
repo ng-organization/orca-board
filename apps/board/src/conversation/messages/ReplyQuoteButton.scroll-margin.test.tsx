@@ -21,10 +21,15 @@ function mountPhone() {
   return { scroller, reply: replyElement("r-1") };
 }
 
+/** 选区位置固定、不跟着滚动走：挂条时补滚要是跑了两遍，scrollTop 就会多出一份。 */
+function placeFixed(scroller: HTMLElement, bottom: number, top?: number): void {
+  placeSelection(scroller, { bottom, lines: LINES, followScroll: false, ...(top === undefined ? {} : { top }) });
+}
+
 /** 手指按住选中整段、松手，等所有计时跑完；返回补滚了多少。 */
 function pushedAfterRelease(bottom: number, top?: number): number {
   const { scroller, reply } = mountPhone();
-  placeSelection(scroller, { bottom, lines: LINES, ...(top === undefined ? {} : { top }) });
+  placeFixed(scroller, bottom, top);
   const target = elementOf(reply, TAIL), finger = { x: 60, y: bottom - 11 };
   press(target, finger);
   changeSelection(() => { selectSpan(reply, "结论。", TAIL); });
@@ -48,11 +53,11 @@ it("选区被盖住 6px、但整段顶边只离滚动区上沿 10px：只补滚 
 
 it("没有手指按住时直接挂出引用条：完整可见不动，选区再变到被盖住 1px 才补滚到留 8px", () => {
   const { scroller, reply } = mountPhone();
-  placeSelection(scroller, { bottom: DOCKED_BOTTOM, lines: LINES });
+  placeFixed(scroller, DOCKED_BOTTOM);
   changeSelection(() => { selectSpan(reply, "结论。", "（底部）"); }, 1500);
   expectDockedBar(scroller, "结论。");
   expect(scroller.scrollTop).toBe(START_SCROLL_TOP);
-  placeSelection(scroller, { bottom: DOCKED_BOTTOM + 1, lines: LINES });
+  placeFixed(scroller, DOCKED_BOTTOM + 1);
   changeSelection(() => { selectSpan(reply, "结论。", TAIL); }, 1500);
   expectDockedBar(scroller, WHOLE);
   expect(scroller.scrollTop).toBe(START_SCROLL_TOP + 1 + MARGIN);
