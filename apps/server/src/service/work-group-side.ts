@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { join, posix } from "node:path";
-import { renderRoleLaunchAssets } from "@orca-board/charters";
+import { renderRoleLaunchAssets, type RenderedRoleFile } from "@orca-board/charters";
 import { HOME_ENV, formatRemoteDefaultPath } from "@orca-board/host-runtime";
 import {
   DEFAULT_SIDE_CONCLUSION_MARKER, LOCAL_MACHINE_CODE, normalizeRoleAccountAliases,
@@ -8,7 +8,7 @@ import {
   type StartSideTaskInput, type StartSideTaskOutput,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
@@ -18,11 +18,13 @@ import {
   validateSideRole,
   type SideVendorOutcome,
 } from "./work-group-side-checks.ts";
+import { runSideExec, withSideRoleDir, writeSideRoleFiles, type SideRoleDirDeps } from "./work-group-side-role-dir.ts";
 import { resolveTargetMachineFromViews, type ResolvedSpawnTargetMachine } from "./work-group-spawn-checks.ts";
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
 
-const SIDE_EXEC_TIMEOUT_SECONDS = 30;
+const SETTINGS_FILENAME = "role-settings.json";
+const SIDE_FILE_MODE = 0o600;
 
 export interface StartSideTaskDeps {
   readonly herdrClient: Pick<HerdrClientPort, "listTerminals" | "execOnMachine">;
@@ -42,7 +44,7 @@ interface SideLaunchAsset {
   readonly command: readonly string[];
   readonly providerEnv: Readonly<Record<string, string>>;
   readonly settingsJson: string;
-  readonly files: readonly { readonly relativePath: string; readonly content: string }[];
+  readonly files: readonly RenderedRoleFile[];
 }
 
 /** A side task without its own project id belongs to its caller's project; the owner has none, so it stays unset. */
@@ -115,30 +117,6 @@ function buildSideLaunchAsset(params: {
   return { command, providerEnv: rendered.providerEnv, settingsJson: rendered.settingsJson, files: rendered.files };
 }
 
-async function writeSideAssets(params: {
-  readonly dispatch: HerdrDispatchPort;
-  readonly target: ResolvedSpawnTargetMachine;
-  readonly roleDirPath: string;
-  readonly settingsFilePath: string;
-  readonly asset: SideLaunchAsset;
-  readonly promptText: string;
-}): Promise<void> {
-  if (params.dispatch.writeFile === undefined) return;
-  const targetOpt = params.target.isLocal ? {} : { on: params.target.hcMachineName };
-  const write = async (path: string, content: string): Promise<void> => {
-    await params.dispatch.writeFile?.({
-      ...targetOpt,
-      path,
-      dataBase64: Buffer.from(content, "utf8").toString("base64"),
-    });
-  };
-  await write(params.settingsFilePath, params.asset.settingsJson);
-  for (const file of params.asset.files) {
-    await write(posix.join(params.roleDirPath, file.relativePath), file.content);
-  }
-  await write(posix.join(params.roleDirPath, "task-prompt.md"), params.promptText);
-}
-
 function buildSideEnv(params: {
   readonly providerEnv: Readonly<Record<string, string>>;
   readonly sideId: string;
@@ -157,29 +135,6 @@ function buildSideEnv(params: {
     ORCA_MACHINE: params.target.isLocal ? LOCAL_MACHINE_CODE : params.target.hcMachineName,
     ...(params.projectId !== undefined ? { ORCA_PROJECT_ID: params.projectId } : {}),
   };
-}
-
-function sideExecParams(target: ResolvedSpawnTargetMachine, argv: readonly string[]): RemoteExecParams {
-  return {
-    machineName: target.isLocal ? LOCAL_MACHINE_CODE : target.hcMachineName,
-    ...(target.isLocal ? { onLocalCore: true } : {}),
-    argv,
-    timeoutSeconds: SIDE_EXEC_TIMEOUT_SECONDS,
-  };
-}
-
-async function runSideExec(
-  client: Pick<HerdrClientPort, "execOnMachine">,
-  target: ResolvedSpawnTargetMachine,
-  argv: readonly string[],
-): Promise<string> {
-  const res = await client.execOnMachine(sideExecParams(target, argv));
-  if (res.timed_out || res.code !== 0) {
-    const stderr = res.stderr.toString("utf8").trim();
-    const outcome = res.timed_out ? "timed out" : `exit code ${String(res.code)}`;
-    throw new Error(`side dir ${argv[0] ?? "exec"} failed on "${target.hcMachineName}" (${outcome})${stderr.length > 0 ? `: ${stderr}` : ""}`);
-  }
-  return res.stdout.toString("utf8");
 }
 
 /** 默认隔离目录：本机用 Hub 的数据目录；远端机用远端 HOME 下的默认数据目录，不拿 Hub 本机路径去远端建目录。 */
@@ -227,20 +182,23 @@ async function launchSideTerminal(params: {
   if (needsDefaultDir) {
     await ensureSideDir(params.deps.herdrClient, params.target, defaultDir);
   }
-  const roleDirPath = posix.join("/tmp", `orca-side-${sideId}`);
-  const settingsFilePath = posix.join(roleDirPath, "role-settings.json");
-  const asset = buildSideLaunchAsset({ ...params, roleDirPath, settingsFilePath, cwd });
-  await writeSideAssets({
-    dispatch: params.deps.herdrDispatch, target: params.target, roleDirPath,
-    settingsFilePath, asset, promptText: buildSideTaskPrompt(params.input, outputFile, marker),
-  });
-  const env = buildSideEnv({
-    providerEnv: asset.providerEnv, sideId, outputFile, marker,
-    roleId: params.role.id, target: params.target, projectId: params.input.projectId,
-  });
-  const terminal = await params.deps.herdrDispatch.runTerminal({
-    ...(params.target.isLocal ? {} : { on: params.target.hcMachineName }),
-    cwd, name: params.role.displayName, argv: asset.command, labels, env,
+  const roleDirDeps: SideRoleDirDeps = { client: params.deps.herdrClient, dispatch: params.deps.herdrDispatch, target: params.target };
+  const terminal = await withSideRoleDir(roleDirDeps, sideId, async (roleDirPath) => {
+    const settingsFilePath = posix.join(roleDirPath, SETTINGS_FILENAME);
+    const asset = buildSideLaunchAsset({ ...params, roleDirPath, settingsFilePath, cwd });
+    await writeSideRoleFiles(roleDirDeps, roleDirPath, [
+      { relativePath: SETTINGS_FILENAME, content: asset.settingsJson, mode: SIDE_FILE_MODE },
+      ...asset.files,
+      { relativePath: "task-prompt.md", content: buildSideTaskPrompt(params.input, outputFile, marker), mode: SIDE_FILE_MODE },
+    ]);
+    const env = buildSideEnv({
+      providerEnv: asset.providerEnv, sideId, outputFile, marker,
+      roleId: params.role.id, target: params.target, projectId: params.input.projectId,
+    });
+    return params.deps.herdrDispatch.runTerminal({
+      ...(params.target.isLocal ? {} : { on: params.target.hcMachineName }),
+      cwd, name: params.role.displayName, argv: asset.command, labels, env,
+    });
   });
   const primaryAccountAlias = normalizeRoleAccountAliases(params.role.accountAlias)[0];
   return {
