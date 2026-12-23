@@ -31,7 +31,7 @@ function JumpBar(props: { readonly locale: Locale; readonly data: WorkOverview; 
     // 48px plus the border: `scroll-mt` of the blocks matches it, so a heading never lands underneath.
     <nav
       aria-label={t(locale, "work_overview.jump_label")}
-      className="sticky top-0 z-10 grid grid-cols-4 border-b border-border-subtle bg-bg-page p-0.5 md:hidden"
+      className="sticky top-0 z-10 flex border-b border-border-subtle bg-bg-page p-0.5 md:hidden"
     >
       {BLOCK_KEYS.map((key) => {
         const block = data[key];
@@ -41,7 +41,7 @@ function JumpBar(props: { readonly locale: Locale; readonly data: WorkOverview; 
           <button
             key={key} type="button" onClick={() => { onJump(key); }}
             className={mergeClassNames(
-              "flex min-h-11 min-w-0 cursor-pointer appearance-none flex-col items-center justify-center rounded-lg border-0 bg-transparent px-0.5 text-caption leading-tight text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+              "flex min-h-11 min-w-0 flex-auto cursor-pointer appearance-none flex-col items-center justify-center rounded-lg border-0 bg-transparent px-0.5 text-caption leading-tight text-text-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
               litClass,
             )}
           >
