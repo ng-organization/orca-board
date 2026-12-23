@@ -104,3 +104,22 @@ describe("原话库变了立刻同步最新快照", () => {
     );
   });
 });
+
+describe("什么时候不同步", () => {
+  it("本机原话库不见了：拒派并写明原因，不拿缓存里的旧快照顶替，远端不动", async () => {
+    const h = createQuoteRuntimeHarness();
+    await expect(h.svc.ensureMachineQuoteSnapshot(REMOTE)).resolves.toEqual({ ok: true });
+    const before = readRemoteState(h, "first dispatch");
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(`${h.dbPath}${suffix}`, { force: true });
+    h.clock.now += 1_000;
+    const reason: unknown = expect.stringContaining("owner-quote index database is missing");
+    expect(await h.svc.ensureMachineQuoteSnapshot(REMOTE)).toEqual({ ok: false, reason });
+    expect(readRemoteState(h, "after refusal")).toEqual(before);
+  });
+
+  it("主控机本机的、已结束的、没有角色标签的终端都不算活跃的远端成员：心跳不碰远端", async () => {
+    const h = createQuoteRuntimeHarness([{ address: "w1" }, { state: "finished" }, { labels: { group: "wg-quote" } }]);
+    await expect(h.svc.sendHubHeartbeat()).resolves.toEqual({ ok: true });
+    expect(h.dev.attempts).toBe(0);
+  });
+});

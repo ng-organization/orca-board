@@ -102,6 +102,17 @@ describe("探测本身出错时如实报", () => {
     expect(checkOf(result, "gemini_app").message).toContain("window bridge unreachable");
   });
 
+  it("新开终端里没有 agent-desktop（退出码 127）：辅助功能不通过，写明退出码", async () => {
+    const check = checkOf(await checkMac({ agentDesktop: false }), "accessibility");
+    expect(check.status).toBe("fail");
+    expect(check.message).toContain("exit code 127");
+  });
+
+  it.each([["granted", "pass"], ["denied", "fail"]])("agent-desktop 把授权直接放在 data 下（%s）也认得", async (state, status) => {
+    const screen = JSON.stringify({ ok: true, command: "permissions", data: { accessibility: { state } } });
+    expect(checkOf(await checkMac({}, { screen }), "accessibility").status).toBe(status);
+  });
+
   it.each([
     { label: "屏幕上不是 JSON", options: { screen: "not json at all" }, reason: "no JSON object" },
     { label: "等终端超时", options: { wait: { ended: false, reason: "timeout", exit_code: null } }, reason: "timed out" },

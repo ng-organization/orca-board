@@ -75,6 +75,12 @@ describe("跑一件活", () => {
     expect(out.result.state).toBe("done");
   });
 
+  it("驱动没给总结：done 用默认说明，结果里不带 summary", async () => {
+    const out = await runAdapter({ ok: true });
+    expect(out.statuses.at(-1)).toEqual({ state: "done", app: "gemini_app", msg: "gemini_app task completed" });
+    expect(out.result).toEqual({ state: "done" });
+  });
+
   it.each([
     ...["SCREEN_LOCKED", "SESSION_LOGGED_OUT", "GEMINI_WINDOW_INACCESSIBLE"].map((code) => (
       { label: `驱动报 ${code}`, code, reply: { ok: false, code, message: `${code}: simulated mid-run failure` } as const }
