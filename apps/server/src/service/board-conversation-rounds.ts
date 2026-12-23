@@ -6,9 +6,10 @@ import { emitLiveDiff, snapshotBoardLiveFields, type BoardActivityEventState } f
 import type { BoardActivityTracker } from "./board-activity-tracker.ts";
 import {
   BoardConversationActivityProbe, describeReadFailure, type BoardConversationActivityProbeOptions,
-  type ConversationActivityReading, type ConversationActivityTarget, type RemoteActivityItem,
+  type ConversationActivityReading, type RemoteActivityItem,
 } from "./board-conversation-activity.ts";
 import type { MachineRegistry } from "./board-machine-registry.ts";
+import type { ConversationActivityTarget } from "./conversation-session-finder.ts";
 
 const LOCAL_READ_CONCURRENCY = 8;
 /** After this many failed rounds in a row the file counts as unreadable, not as "not read yet". */
@@ -62,7 +63,7 @@ export class BoardConversationRounds {
   probe(target: ConversationActivityTarget): string | null {
     const { lastActivityAt } = this.readsOf(target);
     // The terminal may have switched to a program without readable conversations.
-    if (!this.files.canRead(target)) this.tracker.settleFirstRead(target.agentId);
+    if (!this.files.sessions.canRead(target)) this.tracker.settleFirstRead(target.agentId);
     return lastActivityAt;
   }
 
@@ -100,7 +101,7 @@ export class BoardConversationRounds {
     if (existing !== undefined) return existing;
     const created: AgentReads = { lastActivityAt: null, failedInARow: 0, lookedUpAs: 0, fallbackSession: null };
     this.readsByAgent.set(target.agentId, created);
-    if (this.files.canRead(target)) this.tracker.awaitFirstRead(target.agentId);
+    if (this.files.sessions.canRead(target)) this.tracker.awaitFirstRead(target.agentId);
     return created;
   }
 
@@ -113,7 +114,7 @@ export class BoardConversationRounds {
       const machineInfo = state.machines.resolveForAddress(address);
       if (terminal?.state !== "live" || machineInfo === null) continue;
       const target = { agentId: summary.id, provider: summary.provider, terminal, machineInfo };
-      if (!this.files.canRead(target)) continue;
+      if (!this.files.sessions.canRead(target)) continue;
       const items = byMachine.get(machineInfo.machineCode) ?? [];
       items.push({ target, reads: this.readsOf(target) });
       byMachine.set(machineInfo.machineCode, items);
@@ -152,7 +153,7 @@ export class BoardConversationRounds {
   private startRemoteRound(state: RoundBoardState, machine: RemoteMachine, items: readonly RoundItem[]): void {
     const readable = this.withSessions(items);
     const readStarted = readable.length > 0 && this.runLane(`${machine.machineCode}:read`, () => this.readRemote(state, machine, readable));
-    const unlocated = items.filter(({ target }) => this.files.peekSession(target) === null);
+    const unlocated = items.filter(({ target }) => this.files.sessions.peekSession(target) === null);
     if (unlocated.length === 0) return;
     this.runLane(`${machine.machineCode}:locate`, async () => {
       await this.locateRemote(state, unlocated);
@@ -164,7 +165,7 @@ export class BoardConversationRounds {
 
   private withSessions(items: readonly RoundItem[]): readonly (RoundItem & RemoteActivityItem)[] {
     return items.flatMap((item) => {
-      const session = this.isCurrent(item) ? (this.files.peekSession(item.target) ?? item.reads.fallbackSession) : null;
+      const session = this.isCurrent(item) ? (this.files.sessions.peekSession(item.target) ?? item.reads.fallbackSession) : null;
       return session === null ? [] : [{ ...item, session }];
     });
   }
@@ -180,10 +181,10 @@ export class BoardConversationRounds {
       if (!this.isCurrent(item)) continue;
       this.lookupCount += 1;
       item.reads.lookedUpAs = this.lookupCount;
-      const lookup = await this.files.lookupSession(item.target);
+      const lookup = await this.files.sessions.lookupSession(item.target);
       if (lookup.unanswered) {
         const missed = [item, ...queue].filter(({ target, reads }) => {
-          reads.fallbackSession = this.files.storedSession(target) ?? reads.fallbackSession;
+          reads.fallbackSession = this.files.sessions.storedSession(target) ?? reads.fallbackSession;
           return reads.fallbackSession === null;
         });
         this.applyReadings(state, missed, missed.map(() => ({ kind: "failed", lastActivityAt: null })));

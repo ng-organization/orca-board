@@ -1,22 +1,17 @@
-import {
-  LOCAL_MACHINE_CODE, parseJson, type AgentId, type AgentProvider, type MachineCode,
-} from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, parseJson, type AgentId, type MachineCode } from "@orca-board/contract";
 import { z } from "zod";
-import type {
-  LocatedSession, SessionLocateTarget, SessionLocatorPort,
-} from "../adapters/conversation-types.ts";
-import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { LocatedSession, SessionLocatorPort } from "../adapters/conversation-types.ts";
+import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
 import {
   readRemoteFileTails, type TailBatchAnswer, type TailBatchRequest,
 } from "../adapters/remote-file-tail-batch.ts";
-import type { StoragePort, StoredConversationSession } from "../adapters/sqlite-store.ts";
+import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { maxIso } from "./board-activity-tracker.ts";
-import { getEffectiveCwd, type ResolvedMachineTarget } from "./board-reconciler.ts";
 import { ConversationFileCache, type FileToAsk } from "./conversation-file-cache.ts";
-import { SessionLocateCache } from "./session-locate-cache.ts";
+import { ConversationSessionFinder, type ConversationActivityTarget } from "./conversation-session-finder.ts";
 
 const TAIL_PROBE_BYTES = 16_384;
 /** Asked for only when the short tail holds no timed record, as when the last one is very long. */
@@ -39,13 +34,6 @@ export interface BoardConversationActivityProbeOptions {
   readonly remoteExecTimeoutSeconds?: number | undefined;
 }
 
-export interface ConversationActivityTarget {
-  readonly agentId: AgentId;
-  readonly provider: AgentProvider;
-  readonly terminal: HerdrTerminal;
-  readonly machineInfo: ResolvedMachineTarget;
-}
-
 /**
  * `failed` and `pending` mean "try again": they never say the agent has been quiet. `pending`
  * is a file that answered but whose tail is still to come, so it is not on the way to unreadable.
@@ -54,15 +42,6 @@ export interface ConversationActivityReading {
   readonly kind: "read" | "failed" | "pending";
   readonly lastActivityAt: string | null;
 }
-
-export type ConversationSessionLookup = (
-  | { readonly kind: "found"; readonly session: LocatedSession }
-  | { readonly kind: "none" }
-  | { readonly kind: "failed" }
-) & {
-  /** The machine could not be reached or did not answer in time. */
-  readonly unanswered: boolean;
-};
 
 export interface RemoteActivityItem {
   readonly target: ConversationActivityTarget;
@@ -105,32 +84,6 @@ export function extractLastRecordTimestampFromTail(tailText: string, nowMs: numb
   return null;
 }
 
-function toLocatedFromStored(stored: StoredConversationSession | undefined): LocatedSession | null {
-  if (stored === undefined || stored.filePath === null) return null;
-  return {
-    provider: stored.provider, sessionId: stored.sessionId,
-    filePath: stored.filePath, fullFilePath: stored.fullFilePath, fileExists: true,
-  };
-}
-
-function findCurrentStoredSession(store: StoragePort, agentId: AgentId): StoredConversationSession | undefined {
-  const sessions = store.listConversationSessions(agentId);
-  return sessions.find((s) => s.isCurrent) ?? sessions.at(-1);
-}
-
-function toLookup(session: LocatedSession | null, otherwise: "none" | "failed", unanswered = false): ConversationSessionLookup {
-  return session === null ? { kind: otherwise, unanswered } : { kind: "found", session, unanswered };
-}
-
-function toLocateTarget({ provider, terminal, machineInfo }: ConversationActivityTarget): SessionLocateTarget {
-  return {
-    provider, machineCode: machineInfo.machineCode,
-    hcMachineName: machineInfo.hcMachineName, machineConnected: machineInfo.machineConnected,
-    rootPid: terminal.pid ?? null, foregroundPid: terminal.foreground?.pid ?? null,
-    cwd: getEffectiveCwd(terminal),
-  };
-}
-
 function fileKeyOf(machineCode: MachineCode, filePath: string): string {
   return `${machineCode}\0${filePath}`;
 }
@@ -146,10 +99,9 @@ export function describeReadFailure(err: unknown): string {
 }
 
 export class BoardConversationActivityProbe {
-  private readonly store: StoragePort;
+  readonly sessions: ConversationSessionFinder;
   private readonly herdrClient: HerdrClientPort;
   private readonly logger: ServerLogger;
-  private readonly locateCache: SessionLocateCache | null;
   private readonly localFileReader: FileSliceReaderPort;
   private readonly remoteQueue: PerMachineSerialQueue;
   private readonly remoteExecTimeoutSeconds: number;
@@ -158,60 +110,29 @@ export class BoardConversationActivityProbe {
   private readonly recordSessions = new Map<AgentId, LocatedSession["sessionId"]>();
 
   constructor(options: BoardConversationActivityProbeOptions) {
-    this.store = options.store;
+    this.sessions = new ConversationSessionFinder(options.store, options.sessionLocator);
     this.herdrClient = options.herdrClient;
     this.logger = options.logger;
-    this.locateCache = options.sessionLocator !== undefined ? new SessionLocateCache(options.sessionLocator) : null;
     this.localFileReader = options.localFileReader ?? createLocalFileSliceReader();
     this.remoteQueue = options.remoteQueue ?? new PerMachineSerialQueue();
     this.remoteExecTimeoutSeconds = options.remoteExecTimeoutSeconds ?? DEFAULT_REMOTE_EXEC_TIMEOUT_SECONDS;
   }
 
   delete(agentId: AgentId): void {
-    this.locateCache?.delete(agentId);
+    this.sessions.delete(agentId);
     this.fileCache.keepOnly(agentId, new Set());
     this.recordSessions.delete(agentId);
   }
 
   clear(): void {
-    this.locateCache?.clear();
+    this.sessions.clear();
     this.fileCache.clear();
     this.recordSessions.clear();
   }
 
-  /** False when nothing can ever be read, so there is no first read to wait for. */
-  canRead(target: ConversationActivityTarget): boolean {
-    if (target.provider !== "agy" && target.provider !== "claude_code") return false;
-    return this.locateCache !== null || this.storedSession(target) !== null;
-  }
-
-  /** The remote session a batch can read right now, without any remote call. */
-  peekSession(target: ConversationActivityTarget): LocatedSession | null {
-    if (this.locateCache === null) return this.storedSession(target);
-    return this.locateCache.peek(target.agentId, toLocateTarget(target));
-  }
-
-  /** The session the store remembers; may be out of date, but needs no lookup. */
-  storedSession(target: ConversationActivityTarget): LocatedSession | null {
-    return toLocatedFromStored(findCurrentStoredSession(this.store, target.agentId));
-  }
-
-  async lookupSession(target: ConversationActivityTarget): Promise<ConversationSessionLookup> {
-    const stored = this.storedSession(target);
-    const { machineCode, machineConnected } = target.machineInfo;
-    const isLocal = machineCode === LOCAL_MACHINE_CODE;
-    if (this.locateCache === null || (!isLocal && !machineConnected)) return toLookup(stored, "none");
-    const located = await this.locateCache.locate(target.agentId, toLocateTarget(target), isLocal ? "recheck" : "read");
-    if (located.kind === "located") return toLookup(located.session, "none");
-    if (located.kind === "temporarily_unavailable") {
-      return toLookup(stored, "failed", located.reason === "remote_exec_timeout");
-    }
-    return located.kind === "unreachable" ? toLookup(null, "failed", true) : toLookup(null, "none");
-  }
-
   /** What the store alone says, when the files cannot be read; nothing once a record has been read. */
   readStored(target: ConversationActivityTarget, nowMs: number): ConversationActivityReading {
-    const stored = this.recordSessions.has(target.agentId) ? undefined : findCurrentStoredSession(this.store, target.agentId);
+    const stored = this.recordSessions.has(target.agentId) ? undefined : this.sessions.currentStored(target.agentId);
     return { kind: "read", lastActivityAt: parseIsoTimestampClamped(stored?.lastActivityAt, nowMs) };
   }
 
@@ -242,7 +163,7 @@ export class BoardConversationActivityProbe {
 
   private storedActivityOf(agentId: AgentId, session: LocatedSession, nowMs: number): string | null {
     if (this.recordSessions.has(agentId)) return null;
-    const stored = findCurrentStoredSession(this.store, agentId);
+    const stored = this.sessions.currentStored(agentId);
     return stored?.sessionId === session.sessionId ? parseIsoTimestampClamped(stored.lastActivityAt, nowMs) : null;
   }
 
@@ -279,7 +200,7 @@ export class BoardConversationActivityProbe {
       this.logger.debug("board_conversation_activity_probe_failed", { agentId, reason: describeReadFailure(err) });
     };
     try {
-      const lookup = await this.lookupSession(target);
+      const lookup = await this.sessions.lookupSession(target);
       if (lookup.kind === "failed") return { kind: "failed", lastActivityAt: null };
       if (lookup.kind === "none") {
         this.fileCache.keepOnly(agentId, new Set());
