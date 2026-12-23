@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-bd7d2fe0491d3d8f",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-bd7d2fe0491d3d8f. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-729c7ad34eee5557",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-729c7ad34eee5557. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -9716,9 +9716,19 @@
             "enum": [
               "removed",
               "dirty_preserved",
-              "already_absent"
+              "already_absent",
+              "branch_changed_preserved",
+              "detached_preserved",
+              "unmerged_preserved",
+              "unpushed_preserved",
+              "check_failed_preserved"
             ],
             "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
           }
         },
         "required": [
@@ -9779,6 +9789,45 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WorkGroupDisbandWorktreeItem"
+            }
+          },
+          "scratchDirs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "machineCode": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 7,
+                  "pattern": "^m[1-9][0-9]{0,5}$"
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "status": {
+                  "enum": [
+                    "removed",
+                    "unpushed_preserved",
+                    "check_failed_preserved",
+                    "remove_failed"
+                  ],
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                }
+              },
+              "required": [
+                "machineCode",
+                "path",
+                "status"
+              ],
+              "additionalProperties": false
             }
           }
         },
