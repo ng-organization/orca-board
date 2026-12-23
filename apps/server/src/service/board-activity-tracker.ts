@@ -81,13 +81,21 @@ export function extractGeminiSlotHolders(slotsDoc: OrcaSlotsDoc | null): Readonl
 
 const MERGE_INBOX_FROM = "orca:merge";
 
-function isGroupLeadOrMergeDone(
+/** The queue head stays queued until it is reported, so a non-empty queue means an issue is still open. */
+function hasUnfinishedQueue(roster: WorkGroupRosterDoc): boolean {
+  return roster.issueQueue.length > 0 || roster.pendingQueueAdvance !== undefined;
+}
+
+function isWorkGroupCompleted(
   roster: WorkGroupRosterDoc,
   inbox: WorkGroupInboxDoc,
 ): boolean {
+  if (hasUnfinishedQueue(roster)) return false;
   const leadNorm = normalizeLeadRef(roster.leadTerminalId);
   return inbox.entries.some((entry) => {
     if (entry.kind !== "done") return false;
+    // A placeholder recovered from a label only counts once the real report replaces it.
+    if (entry.recoveredFromLabel === true) return false;
     if (entry.from === MERGE_INBOX_FROM) return true;
     if (entry.role === "lead" || entry.role === "group_lead") return true;
     return normalizeLeadRef(entry.from) === leadNorm;
@@ -101,7 +109,7 @@ export function extractCompletedGroupIds(
   const completed = new Set<string>();
   for (const roster of rosters) {
     const inbox = inboxesByGroupId.get(roster.groupId);
-    if (inbox !== undefined && inbox !== null && isGroupLeadOrMergeDone(roster, inbox)) {
+    if (inbox !== undefined && inbox !== null && isWorkGroupCompleted(roster, inbox)) {
       completed.add(roster.groupId);
     }
   }
