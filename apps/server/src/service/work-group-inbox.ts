@@ -74,6 +74,11 @@ export function pruneInboxEntries(
   return retained;
 }
 
+/** 清掉旧的已读条目，文档里别的字段原样带着。工作组收件箱凡是要清的都走这里：清掉以后要另记什么，只在这一处加。 */
+export function pruneInboxDoc(doc: WorkGroupInboxDoc): WorkGroupInboxDoc {
+  return { ...doc, entries: pruneInboxEntries(doc.entries) };
+}
+
 /** 一次上报是谁的、第几号，记在哪个组。 */
 export interface ReportTarget {
   readonly herdrClient: HerdrClientPort;
@@ -208,9 +213,10 @@ export function advanceDeliveredSeqCas(target: ReportTarget, clearPending: boole
   });
 }
 
-/** 换到一半的那次已经跟负责人说过了（只是正式那句一直没补来）：不再拦着后面的上报。 */
-function isPendingAdvanceTold(roster: WorkGroupRosterDoc, pending: WorkGroupPendingQueueAdvance, machineCtx: MachineLookupContext): boolean {
-  return roster.members.some((m) => m.deliveredReportSeq >= pending.seq && isMemberRef(m, resolveTerminalRef(pending.from, machineCtx), machineCtx));
+/** 这一号已经跟负责人说过了：报的那个人，已送达序号到了这一号。 */
+export function isLeadTold(roster: WorkGroupRosterDoc, report: Pick<WorkGroupInboxEntry, "from" | "seq">, machineCtx: MachineLookupContext): boolean {
+  const from = resolveTerminalRef(report.from, machineCtx);
+  return roster.members.some((m) => m.deliveredReportSeq >= report.seq && isMemberRef(m, from, machineCtx));
 }
 
 type BeginQueuedOutcome =
@@ -229,7 +235,8 @@ function beginQueuedReportCas(params: DeliverReportParams, expectedQueueHead: nu
       if (existingPending !== undefined) {
         const resuming: boolean = matchesPendingQueueAdvance(existingPending, params.resolvedMember, params.seq, params.machineCtx);
         if (resuming) return { nextDoc: current, shouldWrite: false, result: { status: "ready", pending: existingPending, leadRef: current.leadTerminalId } };
-        if (!isPendingAdvanceTold(current, existingPending, params.machineCtx)) {
+        // 换到一半、但已经跟负责人说过的（只是正式那句一直没补来），不再拦着后面的上报。
+        if (!isLeadTold(current, existingPending, params.machineCtx)) {
           return { nextDoc: current, shouldWrite: false, result: { status: "pending_conflict", pending: existingPending } };
         }
       }
