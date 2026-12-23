@@ -91,53 +91,27 @@ it("标准1：共享组或查不清组可写（0775）拒绝，独占组可写�
   const groupWritableGh = await writeScript("gh-0775", 0o775);
   const owner = await fileOwner(groupWritableGh);
 
-  const sharedPolicy = makePolicy({
-    currentUid: owner.uid,
-    currentGid: owner.gid,
-    lookupGroupMembers: () => ({
-      ok: true,
-      groupName: "shared-grp",
-      members: [
-        { name: "me", uid: owner.uid },
-        { name: "other", uid: owner.uid + 1 },
-      ],
-    }),
-  });
-  const sharedRes = await resolvePinnedTrustedGhPaths({ ORCA_BOARD_REAL_GH: groupWritableGh }, { trustPolicy: sharedPolicy });
-  expect(sharedRes.ok).toBe(false);
-  expect(deniedReason(sharedRes)).toContain("shared-grp");
+  const me = { name: "me", uid: owner.uid };
+  const resolveWith = (lookup?: ReturnType<NonNullable<PathTrustPolicy["lookupGroupMembers"]>>): Promise<TrustedGhPathsResult> =>
+    resolvePinnedTrustedGhPaths({ ORCA_BOARD_REAL_GH: groupWritableGh }, {
+      trustPolicy: makePolicy({
+        currentUid: owner.uid,
+        currentGid: owner.gid,
+        ...(lookup !== undefined ? { lookupGroupMembers: () => lookup } : {}),
+      }),
+    });
+  const other = { name: "other", uid: owner.uid + 1 };
+  for (const [lookup, reason] of [
+    [{ ok: true, groupName: "shared-grp", members: [me, other] }, "shared-grp"],
+    [{ ok: false, reason: "查不清组成员" }, "无法确认独占"],
+    [undefined, "共享用户组写权限"],
+  ] as const) {
+    expect(deniedReason(await resolveWith(lookup))).toContain(reason);
+  }
 
-  const unknownPolicy = makePolicy({
-    currentUid: owner.uid,
-    currentGid: owner.gid,
-    lookupGroupMembers: () => ({ ok: false, reason: "查不清组成员" }),
-  });
-  const unknownRes = await resolvePinnedTrustedGhPaths({ ORCA_BOARD_REAL_GH: groupWritableGh }, { trustPolicy: unknownPolicy });
-  expect(unknownRes.ok).toBe(false);
-  expect(deniedReason(unknownRes)).toContain("无法确认独占");
-
-  const linuxSharedRes = await resolvePinnedTrustedGhPaths(
-    { ORCA_BOARD_REAL_GH: groupWritableGh },
-    { trustPolicy: makePolicy({ currentUid: owner.uid, currentGid: owner.gid }) },
-  );
-  expect(linuxSharedRes.ok).toBe(false);
-  expect(deniedReason(linuxSharedRes)).toContain("共享用户组写权限");
-
-  const exclusivePolicy = makePolicy({
-    currentUid: owner.uid,
-    currentGid: owner.gid,
-    lookupGroupMembers: () => ({
-      ok: true,
-      groupName: "only-me",
-      members: [
-        { name: "root", uid: 0 },
-        { name: "me", uid: owner.uid },
-      ],
-    }),
-  });
   const resolvedGroupWritable = await realpath(groupWritableGh);
   expect(
-    await resolvePinnedTrustedGhPaths({ ORCA_BOARD_REAL_GH: groupWritableGh }, { trustPolicy: exclusivePolicy }),
+    await resolveWith({ ok: true, groupName: "only-me", members: [{ name: "root", uid: 0 }, me] }),
   ).toEqual({
     ok: true,
     paths: resolvedGroupWritable === groupWritableGh ? [groupWritableGh] : [groupWritableGh, resolvedGroupWritable],

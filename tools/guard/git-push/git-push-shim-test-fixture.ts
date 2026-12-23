@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Server as NetServer } from "node:net";
 import { delimiter, join } from "node:path";
-import { runRealGit, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
+import { runRealGit, spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 import {
   createInstallerFixture,
   type InstallerFixture,
@@ -69,6 +69,29 @@ export function refusalProblems(
   ];
 }
 
+/**
+ * 顶替真 git 或 node 的脚本：打印收到的参数、环境变量和一行标准输入，退出码 7。
+ * 守卫自己的探测（版本号、钩子路径）照常应付过去。
+ */
+export async function writeEchoProgram(path: string): Promise<void> {
+  await writeExecutableScript(
+    path,
+    [
+      "#!/usr/bin/env bash",
+      'case "$*" in --version) echo "git version 2.50.0"; exit 0 ;; *--path-format=*) exit 1 ;; esac',
+      "printf 'ARG:%s\\n' \"$@\"",
+      "env",
+      'IFS= read -r line; echo "STDIN:$line"; exit 7',
+      "",
+    ].join("\n"),
+  );
+}
+
+/** 从 `writeEchoProgram` 的输出里取出它收到的参数。 */
+export function echoedArgs(run: ShimRun): readonly string[] {
+  return run.stdout.split("\n").flatMap((line) => (line.startsWith("ARG:") ? [line.slice(4)] : []));
+}
+
 export interface InstalledShimFixture extends ShimTarget {
   readonly installer: InstallerFixture;
   readonly homeDir: string;
@@ -78,6 +101,15 @@ export interface InstalledShimFixture extends ShimTarget {
 /** 经 installShims 装出启动脚本和打包好的检查程序，家目录也是假的。 */
 export async function createInstalledShimFixture(realGh?: string): Promise<InstalledShimFixture> {
   const installer = await createInstallerFixture();
+  try {
+    return await installInto(installer, realGh ?? installer.realGhPath);
+  } catch (err: unknown) {
+    await installer.cleanup();
+    throw err;
+  }
+}
+
+async function installInto(installer: InstallerFixture, realGh: string): Promise<InstalledShimFixture> {
   const homeDir = join(installer.tempDir, "installed-home");
   await mkdir(homeDir);
   await writeFile(
@@ -89,7 +121,7 @@ export async function createInstalledShimFixture(realGh?: string): Promise<Insta
     binDir: installer.binDir,
     installDir: installer.installDir,
     realGit: installer.realGitPath,
-    realGh: realGh ?? installer.realGhPath,
+    realGh,
     gitleaksBin: installer.gitleaksPath,
     privateConfig: installer.privateConfigPath,
     env: { HOME: homeDir, PATH: installer.toolBinDir, GIT_CONFIG_NOSYSTEM: "1" },
