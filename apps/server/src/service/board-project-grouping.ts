@@ -9,13 +9,18 @@ import {
   type AgentSummary,
   type MachineCode,
   type ProjectSummary,
+  type RemoteProjectAliasTarget,
+  type RemoteRepoProjectId,
   type TerminalId,
 } from "@orca-board/contract";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
+import { displayNameFields, persistedDisplayName } from "./agent-display-name.ts";
 import { projectSummaryEquals } from "./board-helpers.ts";
 import type { PublishedEntry } from "./board-machine-registry.ts";
+import { KnownProjects, type ProjectLabel } from "./board-project-labels.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import type { PlainTerminalRegistry } from "./plain-terminal-registry.ts";
+import type { AgentDisplayParts } from "./status-calculator.ts";
 
 const ORCA_GROUP_KEY_PREFIX = "orca:";
 
@@ -136,6 +141,17 @@ export class ProjectLineageTracker {
   readonly groupProjects = new Map<string, ProjectSummary>();
   private readonly groupMembers = new Map<string, Set<TerminalId>>();
   private readonly lastGroupProjects = new Map<string, ProjectSummary>();
+  private readonly projectLabels = new Map<TerminalId, ProjectLabel | null>();
+  private readonly knownProjects: KnownProjects;
+
+  constructor(remoteAliases?: ReadonlyMap<RemoteRepoProjectId, RemoteProjectAliasTarget>) {
+    this.knownProjects = new KnownProjects(remoteAliases);
+  }
+
+  /** Makes a project matchable by labels before any terminal in it is seen (records kept across a restart). */
+  rememberProject(project: ProjectSummary): void {
+    this.knownProjects.remember(project);
+  }
 
   private recomputeGroup(groupKey: string): void {
     const members = this.groupMembers.get(groupKey);
@@ -164,12 +180,15 @@ export class ProjectLineageTracker {
     ownProject: ProjectSummary,
     parentId: TerminalId | null,
     groupLabel: string | null = null,
+    projectLabel: ProjectLabel | null = null,
   ): void {
     const prevGroupKey = this.groupKeys.get(terminalId) ?? null;
     const nextGroupKey = buildGroupKey(terminalId, groupLabel);
     this.ownProjects.set(terminalId, ownProject);
     this.parentIds.set(terminalId, parentId);
     this.groupKeys.set(terminalId, nextGroupKey);
+    this.projectLabels.set(terminalId, projectLabel);
+    this.knownProjects.remember(ownProject);
     if (prevGroupKey !== null && prevGroupKey !== nextGroupKey) {
       this.groupMembers.get(prevGroupKey)?.delete(terminalId);
       this.recomputeGroup(prevGroupKey);
@@ -190,6 +209,7 @@ export class ProjectLineageTracker {
     this.ownProjects.delete(terminalId);
     this.parentIds.delete(terminalId);
     this.groupKeys.delete(terminalId);
+    this.projectLabels.delete(terminalId);
     if (prevGroupKey !== null) {
       this.groupMembers.get(prevGroupKey)?.delete(terminalId);
       this.recomputeGroup(prevGroupKey);
@@ -203,23 +223,29 @@ export class ProjectLineageTracker {
     }
   }
 
+  /** The labelled project first; without a usable label, the group vote, own folder and parents decide. */
   resolve(terminalId: TerminalId): ProjectSummary {
-    return resolveEffectiveProject({
+    const labelled = this.knownProjects.match(
+      this.projectLabels.get(terminalId) ?? null,
+      extractMachineCode(terminalId),
+    );
+    if (labelled.kind === "matched") return labelled.project;
+    const inherited = resolveEffectiveProject({
       terminalId,
       ownProjects: this.ownProjects,
       parentTerminalIds: this.parentIds,
       groupKeys: this.groupKeys,
       groupProjects: this.groupProjects,
     });
+    return labelled.kind === "unresolved" && inherited.kind === "other" ? RESOLVING_PROJECT_SUMMARY : inherited;
   }
 }
 
 export interface ReconcileOtherProjectsParams {
   readonly excludeTerminalId?: TerminalId;
-  readonly ownProjects: ReadonlyMap<TerminalId, ProjectSummary>;
-  readonly parentTerminalIds: ReadonlyMap<TerminalId, TerminalId | null>;
-  readonly groupKeys?: ReadonlyMap<TerminalId, string | null>;
-  readonly groupProjects?: ReadonlyMap<string, ProjectSummary>;
+  readonly lineage: Pick<ProjectLineageTracker, "ownProjects" | "resolve">;
+  /** Display name of a live agent under `projectName`; null when its terminal is gone (restored crash). */
+  readonly displayPartsOf: (agentId: AgentId, projectName: string) => AgentDisplayParts | null;
   readonly publishedByAgentId: ReadonlyMap<AgentId, PublishedEntry>;
   readonly activitiesByAgentId: ReadonlyMap<AgentId, string | null>;
   readonly plainTerminals: PlainTerminalRegistry;
@@ -232,6 +258,14 @@ export interface ReconcileOtherProjectsParams {
     project: ProjectSummary,
     activity: string | null,
   ) => void;
+}
+
+function withDisplayParts(summary: AgentSummary, parts: AgentDisplayParts | null): AgentSummary {
+  if (parts === null) return summary;
+  const next = { ...summary };
+  delete next.customName;
+  delete next.defaultFolderName;
+  return { ...next, ...displayNameFields(parts) };
 }
 
 function applyResolvedProjectChange(
@@ -251,16 +285,18 @@ function applyResolvedProjectChange(
             lastProjectKind: nextProject.kind,
             lastProjectName: nextProject.name,
           };
+    const displayParts = params.displayPartsOf(agentId, nextProject.name);
     params.store.upsertAgentRecord({
       agentId,
       terminalId,
       machineCode: agentEntry.summary.machineCode,
       provider: agentEntry.summary.provider,
       ...persistedProjectFields,
+      ...(displayParts !== null ? { lastName: persistedDisplayName(displayParts) } : {}),
       updatedAt: params.nowIso,
     });
     params.publishAgent(
-      { ...agentEntry.summary, projectId: nextProject.id },
+      withDisplayParts({ ...agentEntry.summary, projectId: nextProject.id }, displayParts),
       nextProject,
       params.activitiesByAgentId.get(agentId) ?? null,
     );
@@ -279,15 +315,8 @@ function applyResolvedProjectChange(
 }
 
 export function reconcileOtherProjectTerminals(params: ReconcileOtherProjectsParams): void {
-  for (const terminalId of params.ownProjects.keys()) {
+  for (const terminalId of params.lineage.ownProjects.keys()) {
     if (terminalId === params.excludeTerminalId) continue;
-    const nextProject = resolveEffectiveProject({
-      terminalId,
-      ownProjects: params.ownProjects,
-      parentTerminalIds: params.parentTerminalIds,
-      ...(params.groupKeys !== undefined ? { groupKeys: params.groupKeys } : {}),
-      ...(params.groupProjects !== undefined ? { groupProjects: params.groupProjects } : {}),
-    });
-    applyResolvedProjectChange(terminalId, nextProject, params);
+    applyResolvedProjectChange(terminalId, params.lineage.resolve(terminalId), params);
   }
 }

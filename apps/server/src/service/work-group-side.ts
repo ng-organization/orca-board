@@ -45,18 +45,25 @@ interface SideLaunchAsset {
   readonly files: readonly { readonly relativePath: string; readonly content: string }[];
 }
 
+/** A side task without its own project id belongs to its caller's project; the owner has none, so it stays unset. */
+function resolveSideProjectId(input: StartSideTaskInput, caller: Identity): string | null {
+  return input.projectId ?? (caller.kind === "role" ? caller.projectId : null);
+}
+
 function buildSideLabels(params: {
   readonly role: RoleEntry;
   readonly program: AiProgramEntry;
   readonly outputFile: string;
   readonly marker: string;
   readonly degradedToSameVendor: boolean;
+  readonly projectId: string | null;
 }): Record<string, string> {
   const primaryAccountAlias = normalizeRoleAccountAliases(params.role.accountAlias)[0];
   return {
     group: "side",
     "orca.managed": "1",
     "orca.side": "1",
+    ...(params.projectId !== null ? { "orca.project": params.projectId } : {}),
     "orca.role": params.role.id,
     "orca.provider": params.program.id,
     "orca.name": params.role.displayName,
@@ -216,7 +223,7 @@ async function launchSideTerminal(params: {
   const outputFile = params.input.outputFile ?? (params.target.isLocal ? join(defaultDir, "report.md") : posix.join(defaultDir, "report.md"));
   const cwd = params.input.cwd ?? defaultDir;
   const marker = params.input.marker ?? DEFAULT_SIDE_CONCLUSION_MARKER;
-  const labels = buildSideLabels({ role: params.role, program: params.program, outputFile, marker, degradedToSameVendor: params.vendorRes.degradedToSameVendor });
+  const labels = buildSideLabels({ role: params.role, program: params.program, outputFile, marker, degradedToSameVendor: params.vendorRes.degradedToSameVendor, projectId: resolveSideProjectId(params.input, params.deps.callerIdentity) });
   if (needsDefaultDir) {
     await ensureSideDir(params.deps.herdrClient, params.target, defaultDir);
   }

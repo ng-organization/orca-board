@@ -16,6 +16,7 @@ import {
 import { applyFactEventToTerminal, buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import { withAgentMachineReachability } from "./board-machine-registry.ts";
 import { reconcileOtherProjectTerminals } from "./board-project-grouping.ts";
+import { parseProjectLabel } from "./board-project-labels.ts";
 import {
   collectConnectedMachines,
   pruneMissingAfterSnapshotForBoard,
@@ -32,6 +33,7 @@ import {
   cancelProjectRetryIfUnusedOnBoard,
 } from "./board-project-retry-sync.ts";
 import { projectAgentTerminal } from "./board-terminal-screen.ts";
+import { resolveAgentDisplayParts } from "./status-calculator.ts";
 
 export function syncPublishedReachabilityOnBoard(
   state: BoardRuntimeState,
@@ -66,10 +68,14 @@ export function syncOtherProjectsOnBoard(
 ): void {
   reconcileOtherProjectTerminals({
     ...(excludeTerminalId !== undefined ? { excludeTerminalId } : {}),
-    ownProjects: state.lineage.ownProjects,
-    parentTerminalIds: state.lineage.parentIds,
-    groupKeys: state.lineage.groupKeys,
-    groupProjects: state.lineage.groupProjects,
+    lineage: state.lineage,
+    displayPartsOf: (agentId, projectName) => {
+      const address = state.addressByAgentId.get(agentId);
+      const terminal = address !== undefined ? state.terminalsByAddress.get(address) : undefined;
+      return terminal !== undefined
+        ? resolveAgentDisplayParts(terminal, state.options.homeDir, projectName)
+        : null;
+    },
     publishedByAgentId: state.publishedByAgentId,
     activitiesByAgentId: state.activitiesByAgentId,
     plainTerminals: state.plainTerminals,
@@ -109,6 +115,16 @@ function prepareTerminalOnBoard(
       emitBoardLifecycle(state, { kind: "terminal_finished", agentId });
     },
   });
+}
+
+function trackLineageOnBoard(state: BoardRuntimeState, prepared: PreparedTerminal): void {
+  state.lineage.set(
+    prepared.terminalId,
+    prepared.ownProject,
+    prepared.parentLabels.parentTerminalId,
+    prepared.parentLabels.groupLabel,
+    parseProjectLabel(prepared.terminal.labels),
+  );
 }
 
 function applyPreparedOnBoard(state: BoardRuntimeState, prepared: PreparedTerminal): void {
@@ -167,12 +183,7 @@ export async function reconcileSingleTerminalOnBoard(
     return result.agentId;
   }
   const { prepared } = result;
-  state.lineage.set(
-    prepared.terminalId,
-    prepared.ownProject,
-    prepared.parentLabels.parentTerminalId,
-    prepared.parentLabels.groupLabel,
-  );
+  trackLineageOnBoard(state, prepared);
   applyPreparedOnBoard(state, prepared);
   syncOtherProjectsOnBoard(state, prepared.terminalId);
   state.options.projectResolver.pruneInactiveRetries?.();
@@ -233,14 +244,7 @@ export async function applySnapshotToBoard(
       prepareTerminal: (t) => prepareTerminalOnBoard(state, t),
     });
   pruneMissingAfterSnapshotOnState({ state, snapshot, seenAgentIds, seenMachines });
-  for (const prepared of preparedList) {
-    state.lineage.set(
-      prepared.terminalId,
-      prepared.ownProject,
-      prepared.parentLabels.parentTerminalId,
-      prepared.parentLabels.groupLabel,
-    );
-  }
+  for (const prepared of preparedList) trackLineageOnBoard(state, prepared);
   for (const prepared of preparedList) applyPreparedOnBoard(state, prepared);
   syncOtherProjectsOnBoard(state);
   syncPublishedReachabilityOnBoard(state);

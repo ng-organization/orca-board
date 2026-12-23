@@ -1,12 +1,13 @@
-import type {
-  AgentAnomaly,
-  AgentId,
-  AgentSummary,
-  AgentWaitingOn,
-  ProjectGroup,
-  ProjectSummary,
-  RemoteProjectAliasTarget,
-  RemoteRepoProjectId,
+import {
+  isProjectCompatibleWithMachine,
+  type AgentAnomaly,
+  type AgentId,
+  type AgentSummary,
+  type AgentWaitingOn,
+  type ProjectGroup,
+  type ProjectSummary,
+  type RemoteProjectAliasTarget,
+  type RemoteRepoProjectId,
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
@@ -21,6 +22,7 @@ import {
   type PublishedEntry,
 } from "./board-machine-registry.ts";
 import { ProjectLineageTracker } from "./board-project-grouping.ts";
+import { buildRestoredProject } from "./board-reconciler.ts";
 import type { BoardEventBus } from "./event-bus.ts";
 import {
   buildDecoratedOwnerProjects,
@@ -40,9 +42,15 @@ export function restoreBoardLineageAndCrashes(
 } {
   const projectsById = new Map<string, ProjectSummary>();
   const publishedByAgentId = new Map<AgentId, PublishedEntry>();
-  const lineage = new ProjectLineageTracker();
+  const lineage = new ProjectLineageTracker(remoteProjectAliases);
   const preRestartAgentIds = new Set<AgentId>();
-  for (const rec of store.listAgentRecords()) preRestartAgentIds.add(rec.agentId);
+  for (const rec of store.listAgentRecords()) {
+    preRestartAgentIds.add(rec.agentId);
+    const project = buildRestoredProject(rec, remoteProjectAliases);
+    if (project !== null && isProjectCompatibleWithMachine(project.id, rec.machineCode)) {
+      lineage.rememberProject(project);
+    }
+  }
   for (const restored of loadActiveCrashEntries(store, nowIso, remoteProjectAliases, localMachineLabel)) {
     projectsById.set(restored.entry.project.id, restored.entry.project);
     publishedByAgentId.set(restored.agentId, restored.entry);
