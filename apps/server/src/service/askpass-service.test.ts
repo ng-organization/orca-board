@@ -25,7 +25,7 @@ function claimOne(onChanged?: (change: AskpassChange) => void): Waiting {
   const write = Promise.withResolvers<boolean>();
   const service = createAskpassService({ ttlMs: TTL_MS, logger: createNoopLogger(), ...(onChanged === undefined ? {} : { onChanged }) });
   const command = { program: "sudo", argv: ["true"], cwd: "/work", reason: "demo", terminalId: null } as const;
-  const session = service.openSession(command, { outcome: (_id, outcome) => { events.push(`outcome:${outcome}`); } });
+  const session = service.openSession(command, { outcome: (...[, outcome]) => { events.push(`outcome:${outcome}`); } });
   if (!session.ok) throw new Error("openSession failed");
   const peer: AskpassClaimPeer = {
     pending: () => { events.push("pending"); },
