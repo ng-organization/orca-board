@@ -148,6 +148,7 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
   const staged = await stageWorkGroupRoleAssets({
     herdrClient: params.deps.herdrClient,
     herdrDispatch: params.deps.herdrDispatch,
+    logger: params.deps.logger,
     hcMachineName: target.hcMachineName,
     isLocal: target.isLocal,
     role,
