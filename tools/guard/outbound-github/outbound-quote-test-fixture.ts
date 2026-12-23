@@ -2,6 +2,7 @@
 // 对话、仓库、密钥、私人词全是编的；HOME、XDG_* 都指到临时目录，不读本机真实的对话、缓存和配置。
 import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
+import { findRealGitBinary } from "../../check-git-push.ts";
 import { checkGhInvocation, createDefaultDeps } from "../../check-outbound-github.ts";
 import {
   buildFakeGitHubToken,
@@ -30,6 +31,18 @@ import { OUTBOUND_GH_SCRIPT, createOutboundGhFixture } from "./outbound-gh-test-
 type Env = Readonly<Record<string, string | undefined>>;
 
 export const PRIVATE_WORD = "fake-host-alpha-88";
+
+/**
+ * 盖在 env 上就变成没有真 git 的机器：夹具的 PATH 里本来就没有 git，再去掉指定的真 git、git 配置隔离和 XDG_CONFIG_HOME
+ * （排除清单退回 $HOME/.config）。
+ */
+export const NO_GIT_ENV: Env = {
+  ORCA_BOARD_REAL_GIT: undefined,
+  GIT_CONFIG_GLOBAL: undefined,
+  GIT_CONFIG_NOSYSTEM: undefined,
+  GIT_CEILING_DIRECTORIES: undefined,
+  XDG_CONFIG_HOME: undefined,
+};
 
 /** 拦截文字里认得出的原因；测试按整份名单比对，内部报错（查不了）不会冒充成查到了原话。 */
 const RULE_MARKERS = {
@@ -153,8 +166,10 @@ async function openGuard<Home extends { readonly env: Readonly<Record<string, st
   const base = await createOutboundGhFixture();
   const { tempDir, gitleaksPath } = base;
   const home = plant({ tempDir, homeDir: base.fakeHomeDir });
-  const tools = await createIsolatedToolBin({ dir: join(tempDir, "git-tool-bin"), hostEnv: process.env, includeGit: true });
-  if (tools.realGitPath === null) throw new Error("测试环境缺少真 git");
+  // PATH 里不放 git 和 gitleaks：替身只能用环境变量指定的那一份，去 PATH 里找就会露馅。
+  const tools = await createIsolatedToolBin({ dir: join(tempDir, "plain-tool-bin"), hostEnv: process.env });
+  const realGitPath = await findRealGitBinary({ env: process.env });
+  if (realGitPath === null) throw new Error("测试环境缺少真 git");
   const logPath = join(tempDir, "real-gh-calls.log");
   const bins = await writeGhBins(tempDir, logPath);
   const xdgConfigHome = join(tempDir, "xdg-config");
@@ -166,7 +181,7 @@ async function openGuard<Home extends { readonly env: Readonly<Record<string, st
     ...GIT_ISOLATION_ENV,
     GIT_CEILING_DIRECTORIES: dirname(tempDir),
     ORCA_BOARD_REAL_GH: bins.realGh,
-    ORCA_BOARD_REAL_GIT: tools.realGitPath,
+    ORCA_BOARD_REAL_GIT: realGitPath,
     ORCA_BOARD_GITLEAKS_BIN: gitleaksPath,
     ORCA_BOARD_PRIVATE_GITLEAKS: base.fakePrivateConfigPath,
   };
@@ -176,7 +191,7 @@ async function openGuard<Home extends { readonly env: Readonly<Record<string, st
   return {
     tempDir,
     home,
-    git: { realGitPath: tools.realGitPath, env: { PATH: tools.binDir, HOME: base.fakeHomeDir, ...GIT_ISOLATION_ENV } },
+    git: { realGitPath, env: { PATH: tools.binDir, HOME: base.fakeHomeDir, ...GIT_ISOLATION_ENV } },
     excludeFile,
     writeText: async (name, content) => {
       const filePath = join(tempDir, name);
