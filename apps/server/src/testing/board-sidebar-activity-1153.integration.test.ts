@@ -80,16 +80,18 @@ it("#1153 问题 1 反面保护：终端状态 18 小时没变、对话记录 40
   const quiet = (address: string) => agyTerminal(address, { name: `wk-quiet-${address}`, created_ms: NOW - 19 * HOUR, status_ms: NOW - 18 * HOUR });
   const scene = await boot({ terminals: [quiet("t2"), quiet("t3")], transcripts: { t2: NOW - 40 * MIN }, bootAtMs: NOW - MIN, settleAtMs: NOW });
   for (let round = 0; round < 3; round += 1) await nudgeScene(scene);
-  for (const address of ["t2", "t3"]) {
-    const agent = agentOf(scene.server.boardService, address);
-    const facts = {
-      status: agent.status, lastActivityOlderThanThreshold: lastActivityMs(agent) <= NOW - 20 * MIN,
-      anomalyKind: field(agent["anomaly"], "kind") ?? null, anomalySince: field(agent["anomaly"], "since") ?? null,
-    };
-    expect(facts, `工人 ${address}：确实很久没动静`).toEqual({
-      status: "working", lastActivityOlderThanThreshold: true, anomalyKind: "stalled", anomalySince: agent["lastActivityAt"],
-    });
-  }
+  await vi.waitFor(() => {
+    for (const address of ["t2", "t3"]) {
+      const agent = agentOf(scene.server.boardService, address);
+      const facts = {
+        status: agent.status, lastActivityOlderThanThreshold: lastActivityMs(agent) <= NOW - 20 * MIN,
+        anomalyKind: field(agent["anomaly"], "kind") ?? null, anomalySince: field(agent["anomaly"], "since") ?? null,
+      };
+      expect(facts, `工人 ${address}：确实很久没动静`).toEqual({
+        status: "working", lastActivityOlderThanThreshold: true, anomalyKind: "stalled", anomalySince: agent["lastActivityAt"],
+      });
+    }
+  }, SETTLE);
 });
 
 it("#1153 问题 3（旁活只显示数字）：对接手工起的旁活（不经工作组、where 为「orca-board / <标签页序号>」）显示终端名或用途标签，不显示纯数字", LONG, async () => {
