@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrSetTerminalLabelsParams } from "../adapters/herdr-types.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
-import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
+import { FakeWorkGroupCore } from "../testing/work-group-core-test-fixture.ts";
 import { checkSetWorkGroupQueueAccess } from "./work-group-access.ts";
 import { deliverWorkGroupReport } from "./work-group-inbox.ts";
 import { setWorkGroupQueueInDocs, updateLeadIssueLabels } from "./work-group-queue.ts";

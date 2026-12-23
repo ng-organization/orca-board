@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
+import { buildThinOrcaCliScript } from "../service/work-group-thin-cli.ts";
 import type { StagedAssets } from "./work-group-spawn-test-fixture.ts";
 
 interface FakeHc {
@@ -68,10 +69,21 @@ export function restoreStagedCli(dir: string, assets: StagedAssets, address: str
   return { script, env, hc };
 }
 
+/** 不经派角色投放，直接拿一份凭证连测试后台：在 `dir` 里放现生成的脚本和凭证，默认的组是 `groupId`。PATH 里没有假 hc。 */
+export function stageThinCli(dir: string, baseUrl: string, token: string, groupId: string): Pick<StagedCli, "script" | "env"> {
+  mkdirSync(dir, { recursive: true });
+  const script = join(dir, "orca");
+  const tokenFile = join(dir, "credential.json");
+  const backendUrl = `${baseUrl}/api`;
+  writeFileSync(script, buildThinOrcaCliScript(), { mode: 0o700 });
+  writeFileSync(tokenFile, JSON.stringify({ token, backendUrl }), { mode: 0o600 });
+  return { script, env: { PATH: "/usr/bin:/bin", HOME: dir, ORCA_TOKEN_FILE: tokenFile, ORCA_API_URL: backendUrl, ORCA_WORK_GROUP_ID: groupId } };
+}
+
 /** 用 node 跑一次轻量 orca；超时或被信号杀掉时 code 记 1。 */
-export function runThinCli(cli: Pick<StagedCli, "script" | "env">, args: readonly string[]): Promise<ThinRun> {
+export function runThinCli(cli: Pick<StagedCli, "script" | "env">, args: readonly string[], timeoutMs = 4_000): Promise<ThinRun> {
   return new Promise((done) => {
-    execFile(process.execPath, [cli.script, ...args], { env: cli.env, timeout: 4_000 }, (err, stdout, stderr) => {
+    execFile(process.execPath, [cli.script, ...args], { env: cli.env, timeout: timeoutMs }, (err, stdout, stderr) => {
       done({ code: err === null ? 0 : typeof err.code === "number" ? err.code : 1, stdout, stderr });
     });
   });

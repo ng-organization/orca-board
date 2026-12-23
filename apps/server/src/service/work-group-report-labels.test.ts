@@ -9,9 +9,7 @@ import type {
   HerdrTerminal,
 } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
-import { createBoardService } from "./board-service.ts";
-import { createBoardEventBus } from "./event-bus.ts";
-import { createSqliteStore } from "../adapters/sqlite-store.ts";
+import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixture.ts";
 import { wrapHerdrClientWithObserver } from "./work-group-report-labels.ts";
 import { createWorkGroupService } from "./work-group-service.ts";
 import { createDeniedHerdrDispatch } from "../adapters/herdr-dispatch.ts";
@@ -213,8 +211,6 @@ it("does not block handlers.onSnapshot or handlers.onEvent on slow or failing ob
 
 it("logs a warning instead of throwing when handleHerdrSnapshot or handleHerdrFactEvent hits a doc backend failure", async () => {
   const warnings: string[] = [];
-  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
-  const eventBus = createBoardEventBus({ store, retentionMaxEvents: 50, retentionMaxHours: 1 });
   const logger = {
     ...createNoopLogger(),
     warn: (event: string) => { warnings.push(event); },
@@ -225,11 +221,7 @@ it("logs a warning instead of throwing when handleHerdrSnapshot or handleHerdrFa
     }
   }
   const client = new FailingDocClient("fail");
-  const boardService = createBoardService({
-    herdrClient: client,
-    projectResolver: { resolveProject: () => Promise.resolve({ kind: "other", id: "other", machineCode: null, name: "Other" }), lookupRemoteRepo: () => Promise.resolve(null), clearCache: () => undefined },
-    store, eventBus, logger, activityThrottleMs: 10, crashedAgentRetentionHours: 1, machinePollIntervalMs: 60_000,
-  });
+  const { boardService, store, close } = createMemoryBoard(client, logger);
   const service = createWorkGroupService({
     herdrClient: client, herdrDispatch: createDeniedHerdrDispatch("denied"), boardService, store, configVersion: "v1", logger,
   });
@@ -237,5 +229,5 @@ it("logs a warning instead of throwing when handleHerdrSnapshot or handleHerdrFa
   await expect(service.handleHerdrFactEvent({ seq: 2, type: "finished", terminal: "t1", data: {} })).resolves.toBeUndefined();
   expect(warnings.length).toBeGreaterThanOrEqual(2);
   service.close();
-  store.close();
+  await close();
 });
