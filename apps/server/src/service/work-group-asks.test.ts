@@ -100,7 +100,7 @@ it("清旧的：没答的「要你定」一条不少，也不占已读 50 条的
   const read = (seq: number, fields: Fields = {}): WorkGroupInboxEntry => item(seq, { read: true, ...fields });
   const unanswered = [read(1), withoutAsk(2, { read: true }), withoutAsk(3, { read: true, recoveredFromLabel: true })];
   const oldest = [read(4, { answer: ANSWER }), read(5, { supersededBy: "t1#1" })];
-  const done = Array.from({ length: max }, (_, i) => withoutAsk(100 + i, { kind: "done", read: true }));
+  const done = [...new Array<null>(max).keys()].map((i) => withoutAsk(100 + i, { kind: "done", read: true }));
 
   const kept = pruneInboxEntries([...unanswered, ...oldest, ...done]).map((entry) => entry.id);
 
