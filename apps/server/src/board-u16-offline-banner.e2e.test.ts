@@ -114,26 +114,21 @@ async function assertClearedAfter401(page: Page, proxy: OfflineProxy, stage: str
   expect.soft(await readStageRoleBanners(page, "status"), `${stage}: 401 过 10 分钟也不显示断网横幅`).toEqual([]);
 }
 
-it("#653 验收 1（390×844 中英与 1280×800 中文）：整站断网细横幅在页头正下方、消息可见、输入框与加号/发送/停止键置灰且不误显锁住条，恢复后消失", async () => {
+it.each([
+  { label: "390×844 手机中文", viewport: U16_MOBILE, locale: "zh-CN" as const },
+  { label: "390×844 手机英文", viewport: U16_MOBILE, locale: "en" as const },
+  { label: "1280×800 桌面中文", viewport: U16_DESKTOP, locale: "zh-CN" as const },
+])("#653 验收 1（$label）：整站断网细横幅在页头正下方、消息可见、输入框与加号/发送/停止键置灰且不误显锁住条，恢复后消失", async ({ viewport, locale }) => {
+  expect.hasAssertions();
   await withU16Board(async ({ proxy, openBoard }) => {
-    const cases = [
-      { viewport: U16_MOBILE, locale: "zh-CN" as const },
-      { viewport: U16_MOBILE, locale: "en" as const },
-      { viewport: U16_DESKTOP, locale: "zh-CN" as const },
-    ];
-    let completed = 0;
-    for (const c of cases) {
-      const page = await openBoard({ viewport: c.viewport, locale: c.locale, useClock: true });
-      await runOfflineCycle(page, proxy, c.locale, c.viewport);
-      completed += 1;
-      await page.context().close();
-    }
-    expect(completed, "全部 3 组视口/语言均完成断网-恢复闭环").toBe(cases.length);
+    const page = await openBoard({ viewport, locale, useClock: true });
+    await runOfflineCycle(page, proxy, locale, viewport);
+    await page.context().close();
   });
 });
 
-it("#653 验收 1（401 凭证失效）：断网重连收 401 与连着断开重连收 401 均不显示断网横幅并清掉内容回配对页", async () => {
-  let verifiedScenarios = 0;
+it("#653 验收 1（390×844 手机中文，断网后重连收 401）：不显示断网横幅并清掉内容回配对页", async () => {
+  expect.hasAssertions();
   await withU16Board(async ({ proxy, openBoard }) => {
     const mobile = await openBoard({ viewport: U16_MOBILE, locale: "zh-CN", useClock: true });
     await openU16Conversation(mobile, U16_WORKING_AGENT_ID);
@@ -142,23 +137,23 @@ it("#653 验收 1（401 凭证失效）：断网重连收 401 与连着断开重
     proxy.rejectCredential();
     await goOnline(mobile, proxy);
     await assertClearedAfter401(mobile, proxy, "离线重连 401");
-    verifiedScenarios += 1;
     await mobile.context().close();
   });
+});
 
+it("#653 验收 1（1280×800 桌面中文，连着时事件流断开重连收 401）：不显示断网横幅并清掉内容回配对页", async () => {
+  expect.hasAssertions();
   await withU16Board(async ({ proxy, openBoard }) => {
     const desktop = await openBoard({ viewport: U16_DESKTOP, locale: "zh-CN", useClock: true });
     await openU16Conversation(desktop, U16_WORKING_AGENT_ID);
     proxy.rejectCredential();
     proxy.dropEvents();
     await assertClearedAfter401(desktop, proxy, "在线断流重连 401");
-    verifiedScenarios += 1;
     await desktop.context().close();
   });
-  expect(verifiedScenarios, "两种 401 场景均完成验证").toBe(2);
 });
 
-it("#653 验收 3（断网横幅态 #613 安全区、锁视口与 1280×800 桌面不回归）：390×844 页头顶边仍在 59–79px、底边 34–50px、不锁缩放；1280×800 左栏常开无溢出", async () => {
+it("#653 验收 3（390×844 手机中文，断网横幅态 #613 安全区与锁视口不回归）：页头顶边仍在 59–79px、底边 34–50px、不锁缩放", async () => {
   await withU16Board(async ({ proxy, openBoard }) => {
     const mobile = await openBoard({ viewport: U16_MOBILE, locale: "zh-CN", useClock: true });
     await openU16Conversation(mobile, U16_WORKING_AGENT_ID);
@@ -180,7 +175,11 @@ it("#653 验收 3（断网横幅态 #613 安全区、锁视口与 1280×800 桌�
     expect.soft(mGap, `断网时底部内容离屏底（${mGap.toFixed(1)}px）在 34–50px`).toBeLessThanOrEqual(U15_SAFE_BOTTOM_PX + 16 + 0.5);
     await goOnline(mobile, proxy);
     await mobile.context().close();
+  });
+});
 
+it("#653 验收 3（1280×800 桌面中文，断网横幅态不回归）：左栏常开、主区在左栏右侧、无溢出", async () => {
+  await withU16Board(async ({ proxy, openBoard }) => {
     const desktop = await openBoard({ viewport: U16_DESKTOP, locale: "zh-CN", useClock: true });
     await openU16Conversation(desktop, U16_WORKING_AGENT_ID);
     await goOffline(desktop, proxy, 2);

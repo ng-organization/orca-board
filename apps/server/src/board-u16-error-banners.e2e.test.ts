@@ -82,22 +82,23 @@ async function trigger426ThroughReloadGuard(page: Page, locale: U16Locale): Prom
   return waitFirstAlertBanner(page, "426 版本不符");
 }
 
-it("#653 验收 2（500 报错与 429 限流）：对话页页头正下方珊瑚红细横幅、消息不被遮挡、右侧「知道了」/ Dismiss 点击立即消失", async () => {
+it.each([
+  { label: "390×844 手机中文，500 报错", tag: "390×844 中文 500", locale: "zh-CN" as const, status: 500 as const, code: "INTERNAL_ERROR" as const },
+  { label: "390×844 手机英文，429 限流", tag: "390×844 英文 429", locale: "en" as const, status: 429 as const, code: "RATE_LIMITED" as const },
+])("#653 验收 2（$label）：对话页页头正下方珊瑚红细横幅、消息不被遮挡、右侧「知道了」/ Dismiss 点击立即消失", async ({ tag, locale, status, code }) => {
+  expect.hasAssertions();
   await withU16Board(async ({ openBoard }) => {
-    const mobileZh = await openBoard({ viewport: U16_MOBILE, locale: "zh-CN" });
-    await openU16Conversation(mobileZh, U16_IDLE_AGENT_ID);
-    await routePinError(mobileZh, 500, "INTERNAL_ERROR");
-    await triggerPinAction(mobileZh, "zh-CN");
-    await assertErrorBannerAndDismiss(mobileZh, "zh-CN", "390×844 中文 500");
-    await mobileZh.context().close();
+    const mobile = await openBoard({ viewport: U16_MOBILE, locale });
+    await openU16Conversation(mobile, U16_IDLE_AGENT_ID);
+    await routePinError(mobile, status, code);
+    await triggerPinAction(mobile, locale);
+    await assertErrorBannerAndDismiss(mobile, locale, tag);
+    await mobile.context().close();
+  });
+});
 
-    const mobileEn = await openBoard({ viewport: U16_MOBILE, locale: "en" });
-    await openU16Conversation(mobileEn, U16_IDLE_AGENT_ID);
-    await routePinError(mobileEn, 429, "RATE_LIMITED");
-    await triggerPinAction(mobileEn, "en");
-    await assertErrorBannerAndDismiss(mobileEn, "en", "390×844 英文 429");
-    await mobileEn.context().close();
-
+it("#653 验收 2（1280×800 桌面中文，429 限流）：对话页页头正下方珊瑚红细横幅、消息不被遮挡、右侧「知道了」点击立即消失，左栏常开无横向溢出", async () => {
+  await withU16Board(async ({ openBoard }) => {
     const desktopZh = await openBoard({ viewport: U16_DESKTOP, locale: "zh-CN" });
     await openU16Conversation(desktopZh, U16_IDLE_AGENT_ID);
     await routePinError(desktopZh, 429, "RATE_LIMITED");
@@ -112,7 +113,7 @@ it("#653 验收 2（500 报错与 429 限流）：对话页页头正下方珊瑚
   });
 });
 
-it("#653 验收 2（426 CONTRACT_VERSION_MISMATCH）：在 390×844 与 1280×800 均渲染同款页头下方细横幅，不压在页头之上", async () => {
+it("#653 验收 2（390×844 手机中文，426 CONTRACT_VERSION_MISMATCH）：渲染同款页头下方细横幅，不压在页头之上", async () => {
   await withU16Board(async ({ openBoard }) => {
     const mobile = await openBoard({ viewport: U16_MOBILE, locale: "zh-CN" });
     await openU16Conversation(mobile, U16_IDLE_AGENT_ID);
@@ -128,7 +129,11 @@ it("#653 验收 2（426 CONTRACT_VERSION_MISMATCH）：在 390×844 与 1280×80
     expect.soft(mLayout.headerBox.top, `390×844 426 时页头顶边（${mLayout.headerBox.top.toFixed(1)}px）仍在 59–79px`).toBeLessThanOrEqual(U15_SAFE_TOP_PX + 20 + 0.5);
     expect.soft(mLayout.ownerVisible && mLayout.aiVisible, "390×844 426 时已有对话消息仍可见").toBe(true);
     await mobile.context().close();
+  });
+});
 
+it("#653 验收 2（1280×800 桌面中文，426 CONTRACT_VERSION_MISMATCH）：渲染同款页头下方细横幅，不压在页头之上，左栏常开无横向溢出", async () => {
+  await withU16Board(async ({ openBoard }) => {
     const desktop = await openBoard({ viewport: U16_DESKTOP, locale: "zh-CN" });
     await openU16Conversation(desktop, U16_IDLE_AGENT_ID);
     const dBanner = await trigger426ThroughReloadGuard(desktop, "zh-CN");
@@ -142,7 +147,7 @@ it("#653 验收 2（426 CONTRACT_VERSION_MISMATCH）：在 390×844 与 1280×80
   });
 });
 
-it("#653 验收 3（出错横幅态 #613 安全区、锁视口与多视口不回归）：390×844 页头顶边仍在 59–79px、底边 34–50px、不锁缩放", async () => {
+it("#653 验收 3（390×844 手机中文，500 出错横幅态 #613 安全区与锁视口不回归）：页头顶边仍在 59–79px、底边 34–50px、不锁缩放", async () => {
   await withU16Board(async ({ openBoard }) => {
     const mobile = await openBoard({ viewport: U16_MOBILE, locale: "zh-CN" });
     await openU16Conversation(mobile, U16_IDLE_AGENT_ID);
