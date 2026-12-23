@@ -11,8 +11,10 @@ afterEach(closeMemorySpawns);
 
 const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 const NOTHING = { terminals: [], sideEffects: [], slots: [] };
-const WORKER = { role: "worker", machine: REMOTE, name: "wk", prompt: "Implement step 1." };
-const REVIEWER = { role: "reviewer", machine: REMOTE, name: "rv" };
+// 每个请求都带一个名额，起成了才会占；不带的话默认角色没有上限，「没占名额」永远成立
+const slot = (role: string) => ({ slotScopes: [`resource:${REMOTE}:${role}`] });
+const WORKER = { role: "worker", machine: REMOTE, name: "wk", prompt: "Implement step 1.", ...slot("worker") };
+const REVIEWER = { role: "reviewer", machine: REMOTE, name: "rv", ...slot("reviewer") };
 const REVIEWER_ON_GOOGLE = '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-helium-low"\nmin_model_tier = "light"\n';
 const NO_ROLE_RULE = "must_differ_vendor_from = []\n";
 
@@ -74,11 +76,11 @@ it.each([
     reasons: [/gemini-helium-ultra/u], modelLists: { m1: 0, box2: 1 },
   },
   {
-    name: "节点要求核对模型，负责人的模型在主控机的列表里没有", toml: '[roles.lead]\nmodel = "gemini-4-neon-ultra"\n', body: { role: "lead", name: "ld", workflowNode: "dispatch" },
+    name: "节点要求核对模型，负责人的模型在主控机的列表里没有", toml: '[roles.lead]\nmodel = "gemini-4-neon-ultra"\n', body: { role: "lead", name: "ld", workflowNode: "dispatch", ...slot("lead") },
     reasons: [/model_id_available/u, /gemini-4-neon-ultra/u], modelLists: { m1: 1, box2: 0 },
   },
   {
-    name: "节点要求比对预写测试，没给比对参数", toml: "", body: { role: "verifier", name: "vf", workflowNode: "judge" },
+    name: "节点要求比对预写测试，没给比对参数", toml: "", body: { role: "verifier", name: "vf", workflowNode: "judge", ...slot("verifier") },
     reasons: [/pretests_unchanged/u, /pretestsCommit/u], modelLists: { m1: 0, box2: 0 },
   },
   { name: "流程表里没有这个节点", toml: "", body: { ...WORKER, workflowNode: "no_such_node" }, reasons: [/no_such_node/u], modelLists: { m1: 0, box2: 0 } },
@@ -94,9 +96,10 @@ it.each([
 
 it("节点要求核对模型，目标设备上有：放行", async () => {
   const env = await startMemorySpawn();
-  const res = await env.spawn(await env.startGroup(), { role: "lead", name: "ld", workflowNode: "dispatch" });
+  const res = await env.spawn(await env.startGroup(), { role: "lead", name: "ld", workflowNode: "dispatch", ...slot("lead") });
   expect(res.status, res.text).toBe(200);
   expect(env.wiring.spawn.started()).toHaveLength(1);
+  expect((await env.leftovers()).slots, "起成了就占一个名额").toHaveLength(1);
 });
 
 /** 组里先有一个 google 的干活角色 `role`，再派审查；`oneVendor` 是两台设备上都只列得出 google 的模型。 */
@@ -131,6 +134,7 @@ it.each([
   expect.soft(review.status, review.text).toBe(400);
   for (const reason of reasons) expect.soft(review.text).toMatch(reason);
   expect.soft(env.wiring.spawn.started()).toHaveLength(1);
+  expect.soft((await env.leftovers()).slots, "只有干活的占着名额").toHaveLength(1);
 });
 
 it.each([
@@ -142,6 +146,7 @@ it.each([
   expect(review.status, review.text).toBe(200);
   expect(parseJson(review.text, SpawnedSchema).degradedToSameVendor).toBe(false);
   expect(env.wiring.spawn.started()).toHaveLength(2);
+  expect((await env.leftovers()).slots, "起成的两个各占一个名额").toHaveLength(2);
   const listedOn = (machine: string) => env.wiring.spawn.devices.execsWith(machine, "agy", "models").map((exec) => exec.argv);
   const listing = ["agy", "models", "--plain"];
   expect({ m1: listedOn("m1"), box2: listedOn(REMOTE) }, "派干活的、派审查各问一次，都问目标设备").toEqual({ m1: [], box2: [listing, listing] });
