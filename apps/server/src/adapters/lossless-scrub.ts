@@ -79,30 +79,36 @@ const SECRET_RULES: readonly ScrubRule[] = [
   ),
 ];
 
-const LINE_BREAK = String.raw`(?:\r?\n|\\r\\n|\\n)`;
+/** 换行，连同 JSON 嵌一层、两层以后写成的 `\n`、`\\n`。 */
+const LINE_BREAK = String.raw`(?:\r?\n|(?:\\{1,2}r)?\\{1,2}n)`;
 /** 正文每行 64 字以上；往上碰到比这短的，就是截断后剩的第一行。 */
 const MIN_KEY_LINE_LENGTH = 40;
+/** 前面贴着字的第一行，如 `stderr: MIIE…`，至少这么长才算正文：短的多半是普通的词。 */
+const MIN_GLUED_LENGTH = 16;
 /** 正文上面的说明行，后面隔一个空行才算；限行数，免得在一长串说明行上反复重找。 */
 const KEY_HEADERS = String.raw`(?:(?:Version|Comment|Hash|Charset|MessageID|Proc-Type|DEK-Info): [^\r\n\\]*${LINE_BREAK}){1,8}[ \t]*${LINE_BREAK}`;
 
 /** 只剩后半段的私钥：洗掉 END 和它上面连着的正文。没有 END 的整串原样放回，不重新找。 */
 const KEY_TAIL_RULE: ScrubRule = {
   pattern: new RegExp(
-    String.raw`(?:^|(?<=\n|\\n))(${KEY_HEADERS})?((?:[ \t]*[A-Za-z0-9+/=]+[ \t]*${LINE_BREAK})+)([ \t]*-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)?`,
+    String.raw`(?:^|(?<=\n|\\[nrt])|(?<![A-Za-z0-9+/=\\])(?=[A-Za-z0-9+/=]))(${KEY_HEADERS})?((?:[ \t]*[A-Za-z0-9+/=]+[ \t]*${LINE_BREAK})+)([ \t]*-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)?`,
     "gu",
   ),
   onlyIf: /-----END [A-Z0-9 ]*PRIVATE KEY/u,
-  replace: ([run, headers, body = "", end]) => {
+  replace: ({ 0: run, 1: headers, 2: body = "", 3: end, index, input }) => {
     if (end === undefined) return run;
     if (headers !== undefined) return "[redacted-private-key]";
     const lines = body.match(new RegExp(String.raw`[^\r\n\\]+${LINE_BREAK}`, "gu")) ?? [];
+    const lengthOf = (at: number): number => (lines[at] ?? "").trim().split(/[\s\\]/u, 1)[0]?.length ?? 0;
+    const isGlued = index > 0 && !/(?:\n|\\[nrt])$/u.test(input.slice(Math.max(0, index - 2), index));
     let first = lines.length - 1;
     // PGP 在正文后面另有一行 `=` 开头的校验码，再往上一行才是正文的末行。
     if (first > 0 && /^\s*=[A-Za-z0-9+/]{4}(?![A-Za-z0-9+/=])/u.test(lines[first] ?? "")) first -= 1;
     while (first > 0) {
       first -= 1;
-      if ((lines[first] ?? "").trim().length < MIN_KEY_LINE_LENGTH) break;
+      if (lengthOf(first) < MIN_KEY_LINE_LENGTH) break;
     }
+    if (first === 0 && isGlued && lengthOf(0) < MIN_GLUED_LENGTH) first = 1;
     return `${lines.slice(0, first).join("")}[redacted-private-key]`;
   },
 };
@@ -157,7 +163,8 @@ const GENERIC_HOME_RULES: readonly ScrubRule[] = [
   redactHome(String.raw`file:\/\/\/(?:home|Users)\/${HOME_NAME}`, "file://~"),
   redactHome(String.raw`${PATH_START}\/(?:home|Users)\/${HOME_NAME}`),
   redactHome(String.raw`[A-Za-z]:\\{1,2}[Uu][Ss][Ee][Rr][Ss]\\{1,2}${HOME_NAME}`),
-  redactHome(String.raw`${PATH_START}\\{1,2}(?:home|Users)\\{1,2}${HOME_NAME}`),
+  // 前面不能是反斜杠：`App\\Users\\a.ts` 里的第二个反斜杠不是开头。
+  redactHome(String.raw`(?:(?<![A-Za-z0-9._\\-])|${AFTER_ESCAPE})\\{1,2}(?:home|Users)\\{1,2}${HOME_NAME}`),
   // 网址编码的写法；前面可以紧跟别的编码，如 `%3D`。
   redactHome(
     String.raw`(?:${PATH_START}|(?<=%[0-9A-Fa-f]{2}))%2[Ff](?:home|Users)%2[Ff](?:[A-Za-z0-9._~+-]|%[89A-Fa-f][0-9A-Fa-f])+`,
@@ -196,8 +203,7 @@ function buildHomeRules(homeDir: string): ScrubRule[] {
 function buildNameRules(rawToken: string, replacement: string, minLength = 4): ScrubRule[] {
   const trimmed = rawToken.trim();
   if (trimmed.length < minLength) return [];
-  const lower = trimmed.toLowerCase();
-  if (lower === "localhost" || lower === "127.0.0.1") return [];
+  if (/^(?:localhost|127\.0\.0\.1)$/iu.test(trimmed)) return [];
   const pattern = new RegExp(`${NAME_START}${escapeRegExp(trimmed)}(?![A-Za-z0-9_-])`, "giu");
   return [{ pattern, replace: () => replacement }];
 }
@@ -207,9 +213,7 @@ function extractHostFromTarget(target: string): string | null {
   const atIdx = stripped.lastIndexOf("@");
   if (atIdx < 0) return null;
   const hostPart = stripped.slice(atIdx + 1).split("/")[0] ?? "";
-  const withoutPort = hostPart.startsWith("[")
-    ? hostPart
-    : (hostPart.split(":")[0] ?? "");
+  const withoutPort = hostPart.startsWith("[") ? hostPart : (hostPart.split(":")[0] ?? "");
   const trimmed = withoutPort.trim();
   return trimmed.length > 0 ? trimmed : null;
 }
