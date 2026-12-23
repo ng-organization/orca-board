@@ -46,6 +46,19 @@ it("把绑定仓库、别名和 GH_REPO 交给参数判断：指向别处或认�
   expect(await checkGhInvocation(["api", `repos/${OLD}/pulls`], stubDeps({}, env))).toEqual(ALLOWED);
 });
 
+it("绑定仓库和别名由调用方直接传入、没设环境变量时一样算数", async () => {
+  const direct = stubDeps({
+    boundRepo: BOUND,
+    boundRepoAliases: [OLD],
+    checkCwdRemote: ({ boundRepo, boundRepoAliases }) =>
+      Promise.resolve(`已拦下：核对了 ${boundRepo} 和 ${String(boundRepoAliases)}`),
+  });
+  expect(await checkGhInvocation([...COMMENT, "-R", OTHER], direct)).toEqual(deniedWith([OTHER, "不一致"]));
+  expect(await checkGhInvocation([...COMMENT, "-R", BOUND], direct)).toEqual(ALLOWED);
+  expect(await checkGhInvocation([...COMMENT, "-R", OLD], direct)).toEqual(ALLOWED);
+  expect(await checkGhInvocation(["run", "rerun", "1"], direct)).toEqual(deniedWith([`核对了 ${BOUND} 和 ${OLD}`]));
+});
+
 it("只在设了绑定仓库、命令又依赖当前目录时核对远端，并把绑定仓库和别名带过去", async () => {
   const seen: unknown[] = [];
   const deps = (env: GuardDeps["env"]): GuardDeps =>
@@ -58,7 +71,7 @@ it("只在设了绑定仓库、命令又依赖当前目录时核对远端，并�
       },
       env,
     );
-  const bound = { ORCA_BOARD_BOUND_REPO: BOUND, ORCA_BOARD_BOUND_REPO_ALIASES: OLD };
+  const bound = { ORCA_BOARD_BOUND_REPO: BOUND, ORCA_BOARD_BOUND_REPO_ALIASES: ` ${OLD} ` };
   const cwdCommands = [
     ["run", "rerun", "1"],
     ["run", "cancel", "1"],
@@ -66,12 +79,13 @@ it("只在设了绑定仓库、命令又依赖当前目录时核对远端，并�
     ["issue", "view", "1"],
     ["pr", "list"],
     ["api", "-X", "POST", "repos/:owner/:repo/actions/runs/1/rerun-failed-jobs"],
+    ["api", "-X", "POST", "repos/{owner}/{repo}/actions/runs/1/rerun-failed-jobs"],
     ["api", "repos/{owner}/{repo}/pulls"],
   ];
   for (const args of cwdCommands) {
     expect(await checkGhInvocation(args, deps(bound)), args.join(" ")).toEqual(deniedWith(["远端不一致"]));
   }
-  expect(seen).toEqual(cwdCommands.map(() => [BOUND, OLD]));
+  expect(seen).toEqual(cwdCommands.map(() => [BOUND, ` ${OLD} `]));
 
   for (const args of [
     ["--version"],
@@ -88,10 +102,11 @@ it("只在设了绑定仓库、命令又依赖当前目录时核对远端，并�
 
 it("绑定配置写坏时一律拒绝：只设别名没设绑定仓库、别名或绑定仓库非法；空白别名算没设", async () => {
   const explicit = ["issue", "view", "1", "-R", BOUND];
+  const elsewhere = ["issue", "view", "1", "-R", OTHER];
   for (const aliases of ["not-a-repo", OLD, ","]) {
-    expect(await checkGhInvocation(explicit, stubDeps({}, { ORCA_BOARD_BOUND_REPO_ALIASES: aliases }))).toEqual(deniedWith(["未同时设置 ORCA_BOARD_BOUND_REPO"]));
+    expect(await checkGhInvocation(elsewhere, stubDeps({}, { ORCA_BOARD_BOUND_REPO_ALIASES: aliases }))).toEqual(deniedWith(["未同时设置 ORCA_BOARD_BOUND_REPO"]));
   }
-  expect(await checkGhInvocation(explicit, stubDeps({}, { ORCA_BOARD_BOUND_REPO_ALIASES: "   " }))).toEqual(ALLOWED);
+  expect(await checkGhInvocation(elsewhere, stubDeps({}, { ORCA_BOARD_BOUND_REPO_ALIASES: "   " }))).toEqual(ALLOWED);
 
   for (const args of [explicit, ["api", `repos/${BOUND}/pulls`], ["run", "rerun", "1"], ["auth", "status"]]) {
     const env = { ORCA_BOARD_BOUND_REPO: BOUND, ORCA_BOARD_BOUND_REPO_ALIASES: `${OLD},not-a-repo` };
@@ -126,7 +141,7 @@ it("没设私人词配置、配置用不了时，发文字的命令拦下；不�
 
 it("引用文件、标准输入、--fill 的提交说明读不到时拦下", async () => {
   const fail = (): Promise<never> => Promise.reject(new Error("读不到"));
-  expect(await checkGhInvocation(["issue", "comment", "1", "-F", "missing.md"], stubDeps({ readFileBytes: fail }))).toEqual(deniedWith(["无法读取引用文件 missing.md"]));
+  expect(await checkGhInvocation(["issue", "create", "--title", "t", "--body-file", "missing.md"], stubDeps({ readFileBytes: fail }))).toEqual(deniedWith(["无法读取引用文件 missing.md"]));
   expect(await checkGhInvocation(["issue", "comment", "1", "-F", "-"], stubDeps({ readStdinBytes: fail }))).toEqual(deniedWith(["无法读取标准输入"]));
   expect(await checkGhInvocation(["pr", "create", "--fill"], stubDeps({ readGitFillMessages: fail }))).toEqual(deniedWith(["提交说明", "不能查就不发"]));
   expect(await checkGhInvocation(["pr", "create", "--fill"], stubDeps())).toEqual(deniedWith(["提交说明", "不能查就不发"]));
