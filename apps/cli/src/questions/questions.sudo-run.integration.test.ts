@@ -68,11 +68,10 @@ it("#1218 验收 4、11：连跑两条各自登记、各自要密码", async () 
   const sandbox = await createAskpassSandbox({
     password: PASSWORD, decide: () => ({ kind: "approve", password: PASSWORD }),
   });
-  // Two whole runs in one test: a shell as the target keeps it to one Node start less per run.
   const args = ["--reason", REASON, "--", "/bin/sh", "-c", "exit 7"];
-  const run = await (await sandbox.start("sudo", [args, args])).done;
+  const outcomes = [await sandbox.runSudoHere(args), await sandbox.runSudoHere(args)];
 
-  expect(run.outcomes).toEqual([{ ok: true, exitCode: 7 }, { ok: true, exitCode: 7 }]);
+  expect(outcomes).toEqual([{ ok: true, exitCode: 7 }, { ok: true, exitCode: 7 }]);
   expect(sandbox.backend.opens.map((open) => open.terminalId)).toEqual([null, null]);
   expect(new Set(sandbox.backend.tokens).size).toBe(2);
   expect(sandbox.backend.claims.map((claim) => claim.sessionToken)).toEqual(sandbox.backend.tokens);
@@ -101,10 +100,12 @@ it.each([
     password: PASSWORD,
     decide: (claimNumber) => ({ kind: "approve", password: claimNumber < correctFrom ? "输错的 密码" : PASSWORD }),
   });
-  const run = await sandbox.run("sudo", ["--reason", REASON, "--", ...sandbox.targetCommand()]);
+  // The target shares this process's input and output, so it gets empty ones.
+  const quietTarget = ["/bin/sh", "-c", 'exec "$@" </dev/null >/dev/null 2>&1', "sh", ...sandbox.targetCommand()];
+  const outcome = await sandbox.runSudoHere(["--reason", REASON, "--", ...quietTarget]);
   const token = sandbox.backend.tokens[0];
   expect({
-    outcomes: run.outcomes,
+    outcomes: [outcome],
     opens: sandbox.backend.opens.length,
     claims: sandbox.backend.claims.filter((claim) => claim.sessionToken === token).length,
     targets: sandbox.starts("target").length,
