@@ -1,9 +1,10 @@
 import {
-  applyExemptions, asList, calleeOf, childrenOf, HOLE_CLOSE, HOLE_OPEN, isFnNode, isTestSupportFile, lineOf, lineOfScriptText, parseProgram, scriptTexts, strProp, unwrap, type AstNode, type ScriptText,
+  applyExemptions, asList, calleeOf, childrenOf, hidesWords, HOLE_CLOSE, HOLE_OPEN, isFnNode, isTestSupportFile, lineOf, lineOfScriptText, parseProgram, scriptTexts, strProp, unwrap, type AstNode, type ScriptText,
 } from "./board-mobile-quote-ready-ast-test-fixture.ts";
 
 // 「假进程和测试之间传话的文件只整份替换」的扫描（规矩和正反例见 atomic-probe-file-guard.test.ts）。
-// 先用关键字筛文件，筛中的才解析语法树；关键字只许比语法树上的判断宽，不许窄。
+// 先用关键字筛文件，筛中的才解析语法树。关键字只挑「语法树上报出来就一定写着」的字，所以不比语法树窄；
+// 唯一的例外是把关键字本身拆成两截再拼（"write" + "File"），不管。
 
 export interface ProbeFileProblem { readonly file: string; readonly line: number; readonly kind: "script-write" | "polled-file-write" | "stale-exemption"; readonly target: string; readonly message: string }
 export interface ProbeFileExemption { readonly file: string; readonly target: string; readonly reason: string }
@@ -84,29 +85,92 @@ function directPolledWrites({ file, src }: SourceFile, body: readonly AstNode[],
   return problems;
 }
 
-const FILE_CALL_RE = /(?:readFile|writeFile)(?:Sync)?\(/gu;
-const FS_IMPORT_RE = /["'](?:node:)?fs(?:\/promises)?["']/gu;
+const FILE_WORD_RE = /readFile|writeFile/u;
+const CODE_TOKEN_RE = /"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\/|[`{}/]/gu;
+const TEMPLATE_TEXT_RE = /(?:[^\\`$]+|\\[\s\S]|\$(?!\{))*/uy;
+const REGEX_LITERAL_RE = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\//uy;
+// 斜杠前面是这些时，可能是除号也可能是正则的开头。
+const MAYBE_DIVISION_RE = /(?:[\w$)\]}"'`/]!?|\+\+|--)\s*$/u;
 
-/**
- * 可能有脚本正文在读写文件，三样占一样就解析：同一行前面有引号；前面的反引号是单数个，或者在插值里又开了一个（在模板里）；
- * 前后都有反引号，而且文件里提到 fs 不止一次（脚本自己也要引入 fs）。最后一样兜住反引号数错的，比如正则里单独写了一个。
- */
-function mayHoldScript(src: string): boolean {
-  const [open, close] = [src.indexOf("`"), src.lastIndexOf("`")];
-  const importsFsTwice = [...src.matchAll(FS_IMPORT_RE)].length > 1;
-  return [...src.matchAll(FILE_CALL_RE)].some(({ index }) => {
-    if (/["'`]/u.test(src.slice(src.lastIndexOf("\n", index) + 1, index))) return true;
-    if (open < 0 || index < open || index > close) return false;
-    const before = src.slice(0, index).replace(/\\[\s\S]/gu, "");
-    return importsFsTwice || before.split("`").length % 2 === 0 || /\$\{[^}`]*`[^`]*$/u.test(before);
-  });
+/** 从头到尾分一遍词，只为找出字符串和模板的正文。 */
+class TextFinder {
+  private readonly src: string;
+  private at = 0;
+  private depth = 0;
+  private readonly outer: number[] = [];
+
+  constructor(src: string) {
+    this.src = src;
+  }
+
+  /** 下一段正文；分完了返回 null，分不清时返回 "unsure"。 */
+  next(): { readonly text: string } | "unsure" | null {
+    for (;;) {
+      CODE_TOKEN_RE.lastIndex = this.at;
+      const m = CODE_TOKEN_RE.exec(this.src);
+      if (m === null) return null;
+      const token = m[0];
+      this.at = m.index + token.length;
+      if (token === "`" || (token === "}" && this.closesHole())) return { text: this.templateText() };
+      if (token.startsWith('"') || token.startsWith("'")) return { text: token };
+      if (token === "{") this.depth += 1;
+      if (token === "/" && !this.skipSlash(m.index)) return "unsure";
+    }
+  }
+
+  /** 右花括号：收掉的是模板的插值，还是普通的一对括号。 */
+  private closesHole(): boolean {
+    const isHole = this.depth === 0 && this.outer.length > 0;
+    this.depth = isHole ? (this.outer.pop() ?? 0) : this.depth - 1;
+    return isHole;
+  }
+
+  /** 读一段模板正文，停在下一个插值里面或模板结束之后。 */
+  private templateText(): string {
+    TEMPLATE_TEXT_RE.lastIndex = this.at;
+    const text = TEMPLATE_TEXT_RE.exec(this.src)?.[0] ?? "";
+    this.at += text.length + 1;
+    if (this.src.charAt(this.at - 1) === "$") {
+      this.at += 1;
+      this.outer.push(this.depth);
+      this.depth = 0;
+    }
+    return text;
+  }
+
+  /** 跳过除号或整个正则；分不清是哪个、又会影响后面怎么分的，返回 false。 */
+  private skipSlash(index: number): boolean {
+    const lineEnd = this.src.indexOf("\n", index);
+    if (!/["'`{}/]/u.test(this.src.slice(index + 1, lineEnd < 0 ? undefined : lineEnd))) return true;
+    if (MAYBE_DIVISION_RE.test(this.src.slice(Math.max(0, index - 80), index))) return false;
+    REGEX_LITERAL_RE.lastIndex = index;
+    const literal = REGEX_LITERAL_RE.exec(this.src)?.[0];
+    this.at = index + (literal?.length ?? 0);
+    return literal !== undefined;
+  }
 }
+
+/** 有没有哪段字符串或模板的正文提到读写文件；分不清的当作有。 */
+function mayHoldScript(src: string): boolean {
+  if (!FILE_WORD_RE.test(src)) return false;
+  const finder = new TextFinder(src);
+  for (let found = finder.next(); found !== null; found = finder.next()) {
+    if (found === "unsure" || FILE_WORD_RE.test(found.text)) return true;
+  }
+  return false;
+}
+
+/** 可能写了有人轮询的文件：同时写着某个写文件的函数名和那个文件的名字。 */
+function mayWriteAny(names: ReadonlySet<string>): (src: string) => boolean {
+  const nameRe = new RegExp(`(?<![\\w$])(?:${[...names].join("|").replaceAll("$", "\\$")})(?![\\w$])`, "u");
+  return (src) => WRITE_WORD_RE.test(src) && nameRe.test(src);
+}
+const WRITE_WORD_RE = /\b(?:writeFile|appendFile|truncate|createWriteStream|copyFile|cp|rename|open)(?:Sync)?\b/u;
 
 export const PROBE_FILE_EXEMPTIONS: readonly ProbeFileExemption[] = [
   { file: "adapters/bounded-command.integration.test.ts", target: "pidFile", reason: "the reader polls until the text is a positive pid, so an empty read only waits" },
   { file: "adapters/claude-slash-commands-probe.integration.test.ts", target: "childPidFile", reason: "read once, after the probe timed out and killed the writer" },
   { file: "adapters/claude-slash-commands-probe.integration.test.ts", target: "join(barrierDir, cwdTag)", reason: "only checked for existence, the content is never read" },
-  { file: "adapters/github-cli-process.integration.test.ts", target: "pidFile", reason: "read once, after the command has ended" },
   { file: "adapters/github-merge-fake-gh-test-fixture.ts", target: "counter", reason: "only the fake gh reads it, and the adapter calls gh one at a time" },
   { file: "adapters/github-merge.integration.test.ts", target: "pidFile", reason: "read once, after the command timed out and was killed" },
   { file: "board-devices-page.qr-tailscale.e2e.test.ts", target: "portFile", reason: "the fake tailscale takes an empty file as no port yet, the same as a missing one" },
@@ -125,13 +189,13 @@ export const PROBE_FILE_EXEMPTIONS: readonly ProbeFileExemption[] = [
 
 export function scanProbeFileWrites(sources: readonly SourceFile[], exemptions: readonly ProbeFileExemption[]): readonly ProbeFileProblem[] {
   const governed = sources.filter(({ file }) => isTestSupportFile(file));
-  const bodies = new Map(governed.filter(({ src }) => mayHoldScript(src)).map((s) => [s, parseProgram(s.file, s.src)]));
-  const scripts = [...bodies].flatMap(([{ file, src }, body]) => scriptTexts(src, body).map((script) => ({ file, src, script })));
+  const bodies = new Map(governed.filter(({ src }) => hidesWords(src) || mayHoldScript(src)).map((s) => [s, parseProgram(s.file, s.src)]));
+  const scripts = [...bodies].flatMap(([{ file, src }, body]) => scriptTexts(src, body, { inlineAll: false }).map((script) => ({ file, src, script })));
   const polled = new Set(scripts.flatMap(({ script }) => filesReadBy(script)));
-  const mayWritePolled = new RegExp(`\\b(?:writeFile|appendFile|truncate|createWriteStream|copyFile|cp|rename|open)(?:Sync)?\\([^;]*?\\b(?:${[...polled].join("|").replaceAll("$", "\\$")})\\b`, "u");
+  const mayWritePolled = mayWriteAny(polled);
   const problems = [
     ...scripts.flatMap(({ file, src, script }) => directScriptWrites(file, src, script)),
-    ...(polled.size === 0 ? [] : governed.filter(({ src }) => mayWritePolled.test(src)).flatMap((s) => directPolledWrites(s, bodies.get(s) ?? parseProgram(s.file, s.src), polled))),
+    ...(polled.size === 0 ? [] : governed.filter(({ src }) => hidesWords(src) || mayWritePolled(src)).flatMap((s) => directPolledWrites(s, bodies.get(s) ?? parseProgram(s.file, s.src), polled))),
   ];
   const { kept, stale } = applyExemptions<ProbeFileProblem, ProbeFileExemption>(problems, exemptions, (item) => `${item.file} ${item.target}`);
   return [...kept, ...stale.map(({ file, target }) => ({ file, line: 1, kind: "stale-exemption" as const, target, message: `nothing writes ${target} in place any more: remove the exemption (the rule: ${FIX})` }))];

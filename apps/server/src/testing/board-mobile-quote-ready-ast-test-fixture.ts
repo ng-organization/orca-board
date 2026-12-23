@@ -89,6 +89,9 @@ export function testCalls(body: readonly AstNode[]): readonly TestCall[] {
 /** 测试和测试辅助文件（*.test.ts、*-test-fixture.ts、*-helper.ts、testing/ 下的）；file 是相对 apps/server/src 的路径。 */
 export const isTestSupportFile = (file: string): boolean => /\.test\.ts$|-test-fixture\.ts$|-helper\.ts$|(?:^|\/)testing\//u.test(file);
 
+/** 有把普通字母写成转义的（\x76ite）或用反斜杠续行的，关键字对不上，一律去解析。 */
+export const hidesWords = (src: string): boolean => /\\(?:x[2-7]|u00[2-7]|u\{0*[2-7]|\r?\n)/u.test(src);
+
 /** 去掉登记过的例外；对不上任何现存问题的例外单独列出来。 */
 export function applyExemptions<P, E>(problems: readonly P[], exemptions: readonly E[], keyOf: (item: P | E) => string): { readonly kept: readonly P[]; readonly stale: readonly E[] } {
   const found = new Set(problems.map(keyOf));
@@ -109,25 +112,35 @@ export function unwrap(n: AstNode | null | undefined): AstNode | null {
 export interface ScriptText { readonly text: string; readonly parts: readonly { readonly offset: number; readonly node: AstNode }[] }
 export const HOLE_OPEN = "\u0001";
 export const HOLE_CLOSE = "\u0002";
+/** 字符串正文本身：剥掉 [...].join("\n") 和 String.raw 这类标签。 */
+function textSource(raw: AstNode | null | undefined): AstNode | null {
+  const n = unwrap(raw);
+  if (n?.type === "TaggedTemplateExpression") return prop(n, "quasi");
+  return n?.type === "CallExpression" && calleeOf(n).name === "join" ? textSource(calleeOf(n).object) : n;
+}
 const isTextNode = (n: AstNode): boolean =>
   n.type === "TemplateLiteral" || n.type === "ArrayExpression" || (n.type === "Literal" && typeof n["value"] === "string") || (n.type === "BinaryExpression" && n["operator"] === "+");
 
 class ScriptTextBuilder {
   readonly used = new Set<AstNode>();
   readonly inlined = new Set<AstNode>();
+  private readonly here = new Set<AstNode>();
   private text = "";
   private parts: { offset: number; node: AstNode }[] = [];
   private readonly src: string;
-  private readonly consts: ReadonlyMap<string, AstNode>;
+  private readonly consts: ReadonlyMap<string, readonly AstNode[]>;
+  private readonly inlineAll: boolean;
 
-  constructor(src: string, consts: ReadonlyMap<string, AstNode>) {
+  constructor(src: string, consts: ReadonlyMap<string, readonly AstNode[]>, inlineAll: boolean) {
     this.src = src;
     this.consts = consts;
+    this.inlineAll = inlineAll;
   }
 
   build(roots: readonly AstNode[]): ScriptText {
     this.text = "";
     this.parts = [];
+    this.here.clear();
     this.lines(roots, 0);
     return { text: this.text, parts: this.parts };
   }
@@ -139,21 +152,35 @@ class ScriptTextBuilder {
     });
   }
 
+  /** 引用的同文件常量的正文；几处同名又分不清是哪个时，inlineAll 全拼进来（每个在一段里只拼一次），否则取最后一个。 */
+  private constTexts(raw: AstNode, depth: number): readonly AstNode[] {
+    const n = textSource(raw);
+    const inits = n?.type === "Identifier" && depth < 4 ? (this.consts.get(strProp(n, "name")) ?? []) : [];
+    const picked = this.inlineAll ? inits.filter((init) => !this.here.has(init)) : inits.slice(-1);
+    picked.forEach((init) => { this.here.add(init); this.inlined.add(init); });
+    return picked;
+  }
+
   /** 数组里的一项：引用同文件常量的（[HEAD, ...BODY]）把常量的正文拼进来。 */
   private item(raw: AstNode, depth: number): void {
-    const n = unwrap(raw);
-    const init = n?.type === "Identifier" && depth < 4 ? this.consts.get(strProp(n, "name")) : undefined;
-    if (init !== undefined) this.inlined.add(init);
-    if (init !== undefined || n !== null) this.add(init ?? n ?? raw, depth + 1);
+    const inits = this.constTexts(raw, depth);
+    (inits.length > 0 ? inits : [raw]).forEach((n) => { this.add(n, depth + 1); });
+  }
+
+  /** 加号的一边、模板的一个插值：inlineAll 时跟数组里的一项一样拼常量，否则只记名字。 */
+  private piece(raw: AstNode, depth: number): void {
+    const inits = this.inlineAll ? this.constTexts(raw, depth) : [];
+    if (inits.length > 0) inits.forEach((n) => { this.add(n, depth + 1); });
+    else this.add(raw, depth);
   }
 
   private add(raw: AstNode, depth: number): void {
-    const n = unwrap(raw) ?? raw;
+    const n = (this.inlineAll ? textSource(raw) : unwrap(raw)) ?? raw;
     this.used.add(n);
     if (n.type === "Literal") this.literal(n);
-    else if (n.type === "TemplateLiteral") this.template(n);
+    else if (n.type === "TemplateLiteral") this.template(n, depth);
     else if (n.type === "ArrayExpression") this.lines(asList(n["elements"]), depth);
-    else if (n.type === "BinaryExpression" && n["operator"] === "+") asList([n["left"], n["right"]]).forEach((side) => { this.add(side, depth); });
+    else if (n.type === "BinaryExpression" && n["operator"] === "+") asList([n["left"], n["right"]]).forEach((side) => { this.piece(side, depth); });
     else if (n.type === "ConditionalExpression") this.lines(asList([n["consequent"], n["alternate"]]), depth);
     else this.hole(n);
   }
@@ -163,13 +190,14 @@ class ScriptTextBuilder {
     this.text += String(n["value"]);
   }
 
-  private template(n: AstNode): void {
+  private template(n: AstNode, depth: number): void {
     const holes = asList(n["expressions"]);
     asList(n["quasis"]).forEach((quasi, i) => {
       this.parts.push({ offset: this.text.length, node: quasi });
       this.text += cookedText(quasi);
       const hole = holes[i];
-      if (hole !== undefined) this.hole(hole);
+      if (hole !== undefined && this.inlineAll) this.piece(hole, depth);
+      else if (hole !== undefined) this.hole(hole);
     });
   }
 
@@ -181,18 +209,23 @@ class ScriptTextBuilder {
   }
 }
 
-/** 文件里每一段字符串正文：单个字符串、模板、加号拼接、逐行数组、一次 push 进数组的几行，各算一段；被拼进别段的不重复列。 */
-export function scriptTexts(src: string, body: readonly AstNode[]): readonly ScriptText[] {
-  const consts = new Map<string, AstNode>();
+/**
+ * 文件里每一段字符串正文：单个字符串、模板、加号拼接、逐行数组、一次 push 进数组的几行，各算一段；被拼进别段的不重复列。
+ * inlineAll：加号和插值引用的同文件常量也拼进正文；不开时只记名字（要按名字认文件的用这种）。
+ */
+export function scriptTexts(src: string, body: readonly AstNode[], { inlineAll }: { readonly inlineAll: boolean }): readonly ScriptText[] {
+  const consts = new Map<string, readonly AstNode[]>();
   const roots: { readonly at: AstNode; readonly items: readonly AstNode[] }[] = [];
   visit(body, (n) => {
-    const init = n.type === "VariableDeclarator" ? unwrap(prop(n, "init")) : null;
-    const joined = init?.type === "CallExpression" && calleeOf(init).name === "join" ? unwrap(calleeOf(init).object) : init;
-    if (joined !== null && isTextNode(joined)) consts.set(strProp(prop(n, "id"), "name"), joined);
+    const init = n.type === "VariableDeclarator" ? textSource(prop(n, "init")) : null;
+    if (init !== null && isTextNode(init)) {
+      const name = strProp(prop(n, "id"), "name");
+      consts.set(name, [...(consts.get(name) ?? []), init]);
+    }
     if (n.type === "CallExpression" && calleeOf(n).name === "push") roots.push({ at: n, items: asList(n["arguments"]) });
     if (isTextNode(n)) roots.push({ at: n, items: [n] });
   });
-  const builder = new ScriptTextBuilder(src, consts);
+  const builder = new ScriptTextBuilder(src, consts, inlineAll);
   const texts = roots.flatMap(({ at, items }) => (builder.used.has(at) && !builder.inlined.has(at) ? [] : [{ at, text: builder.build(items) }]));
   return texts.filter(({ at }) => !builder.inlined.has(at)).map(({ text }) => text);
 }
