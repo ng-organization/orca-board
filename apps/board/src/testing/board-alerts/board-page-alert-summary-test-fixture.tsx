@@ -1,16 +1,16 @@
-// #1157 验收测试共用（方案 A：页头下一行摘要）：把整个看板跑起来、开某个 AI 的对话、照真后台的先后推 AI 状态变化，按约定读顶部摘要。
-// 对外约定（testid / aria）写在 BoardApp.page-alert-summary-1157.test.tsx 文件头；这里只按那几个名字和读屏名字读，不认类名和排版。
+// 顶部提醒摘要（页头下一行）的测试共用：把整个看板跑起来、开某个 AI 的对话、照真后台的先后推 AI 状态变化，按约定读顶部摘要。
+// 对外约定（testid / aria）写在 BoardApp.page-alert-summary.test.tsx 文件头；这里只按那几个名字和读屏名字读，不认类名和排版。
 import type { WaitingKind } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, expect } from "vitest";
-import { installFakePushEnvironment, type FakePushEnvironment } from "./board-alerts-browser-test-fixture.ts";
+import { expect } from "vitest";
+import { installFakePushEnvironment } from "./board-alerts-browser-test-fixture.ts";
 import { visibleCopyOf } from "./board-alerts-copy-test-fixture.ts";
 import {
-  agentRemovedEvent, agentStatusEvent, alertTriggeredEvent, boardSnapshot, resetEventSeq, type AgentSpec,
+  agentRemovedEvent, agentStatusEvent, alertTriggeredEvent, boardSnapshot, type AgentSpec,
 } from "./board-alerts-data-test-fixture.ts";
-import { renderAlertsBoard, setViewport, tap, type BoardEventFeed } from "./board-alerts-render-test-fixture.tsx";
+import { renderAlertsBoard, tap, type BoardEventFeed } from "./board-alerts-render-test-fixture.tsx";
 import { createAlertsFakeServer } from "./board-alerts-server-test-fixture.ts";
 
 export type SummaryDevice = "desktop" | "iphone_standalone";
@@ -19,20 +19,6 @@ export type SummaryDevice = "desktop" | "iphone_standalone";
 export interface SummaryScene {
   readonly viewed: AgentSpec;
   readonly agents: readonly AgentSpec[];
-}
-
-/** 每个测试前后：事件号从头数、地址和左栏展开记录清空、视口复原。 */
-export function resetBoardBetweenTests(): void {
-  beforeEach(() => {
-    resetEventSeq();
-    window.history.replaceState(null, "", "/");
-    globalThis.localStorage.removeItem("orca-board.expanded-projects");
-  });
-  afterEach(() => {
-    cleanup();
-    window.history.replaceState(null, "", "/");
-    setViewport(1024, 768);
-  });
 }
 
 /** 要交办人动手的两种状态：等你（要批准 / 要回答 / 要登录）和出错。 */
@@ -47,7 +33,6 @@ export const HAS_ERROR: Attention = { status: "error" };
 export const IMMEDIATE_MS = 300;
 
 export interface SummaryBoard {
-  readonly env: FakePushEnvironment;
   readonly feed: BoardEventFeed;
   readonly device: SummaryDevice;
   readonly locale: Locale;
@@ -55,14 +40,14 @@ export interface SummaryBoard {
   readonly press: (target: Element) => Promise<void>;
 }
 
-/** 起看板，等左栏 / 首页列表出来。 */
-async function startSummaryBoard(device: SummaryDevice, scene: SummaryScene, locale: Locale): Promise<SummaryBoard> {
-  const env = installFakePushEnvironment({ device, permission: "granted" });
+/** 起看板，等左栏 / 首页列表出来；还没打开任何对话。 */
+export async function startSummaryBoard(device: SummaryDevice, scene: SummaryScene, locale: Locale): Promise<SummaryBoard> {
+  installFakePushEnvironment({ device, permission: "granted" });
   const user = userEvent.setup();
   const { feed } = renderAlertsBoard({ server: createAlertsFakeServer(), device, snapshot: boardSnapshot(scene.agents), locale });
   await screen.findByTestId(device === "desktop" ? "sidebar-project-list" : "project-list");
   const press = device === "desktop" ? (target: Element) => user.click(target) : (target: Element) => tap(user, target);
-  return { env, feed, device, locale, press };
+  return { feed, device, locale, press };
 }
 
 // ---------- 照真后台的先后推事件：先 agent_upserted（左栏状态变了），再 alert_triggered（后台的提醒） ----------

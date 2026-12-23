@@ -47,6 +47,22 @@ function makeProjects(agents: readonly AgentSummary[]): readonly ProjectGroup[] 
   ];
 }
 
+it.each([
+  { label: "waiting for approval", status: "waiting", waitingKind: "approval", counted: true },
+  { label: "waiting for an answer", status: "waiting", waitingKind: "answer", counted: true },
+  { label: "waiting for login", status: "waiting", waitingKind: "login", counted: true },
+  { label: "in error", status: "error", waitingKind: null, counted: true },
+  { label: "done with a new reply", status: "new_reply", waitingKind: null, counted: false },
+  { label: "working", status: "working", waitingKind: null, counted: false },
+  { label: "idle", status: "idle", waitingKind: null, counted: false },
+] as const)("agent $label: counted = $counted when it is another agent, never counted while its conversation is open", ({ status, waitingKind, counted }) => {
+  const agent = makeAgent("m1:t2", status, waitingKind);
+  const projects = makeProjects([makeAgent("m1:t1", "working"), agent]);
+
+  expect(collectOtherAttentionItems(projects, makeAgent("m1:t1", "working").id).map((item) => item.agentId)).toEqual(counted ? [agent.id] : []);
+  expect(collectOtherAttentionItems(projects, agent.id)).toEqual([]);
+});
+
 it("re-surfaces summary when a dismissed error agent escalates to waiting, and clears memory once all dismissed agents recover", () => {
   const initialProjects = makeProjects([makeAgent("m1:t1", "working"), makeAgent("m1:t2", "error")]);
   const initialOther = collectOtherAttentionItems(initialProjects, makeAgent("m1:t1", "working").id);

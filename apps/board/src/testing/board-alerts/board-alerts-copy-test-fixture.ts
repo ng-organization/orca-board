@@ -1,6 +1,6 @@
-// #1084 验收测试共用：界面文字检查。
-// 禁用词：GLOSSARY.md 里每条「别说」的词现读现用（跟词汇表保持同步），再加 #458 停用的英文状态旧叫法；
-// 中文旧叫法（#343、#458）由各测试文件拆开再拼后传进来，免得测试文件自己撞上全仓旧词扫描。
+// 提醒测试共用：界面文字检查。
+// 禁用词：GLOSSARY.md 里每条「别说」的词现读现用（跟词汇表保持同步），再加已停用的中英文状态旧叫法；
+// 中文旧叫法写成字符编码，免得这份文件自己撞上全仓旧词扫描。
 import { readTextFile } from "../style-checks/board-files-test-fixture.ts";
 
 export const HAN_RE = /\p{Script=Han}/u;
@@ -13,6 +13,7 @@ function repoRootFileUrl(fileName: string): URL {
 
 const GLOSSARY_AVOID_LINE = /^_别说_：(.+)$/u;
 const RETIRED_EN_STATUS_WORDS: readonly RegExp[] = [/\bworking\b/iu, /\bidle\b/iu, /\bnew[ _]reply\b/iu, /\bunreported\b/iu];
+const RETIRED_ZH_WORDS = /\u524d\u53f0|\u6709\u65b0\u56de\u590d|\u5728\u5e72\u6d3b|\u7a7a\u7740|\u4e0d\u62a5\u72b6\u6001/gu;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -28,20 +29,14 @@ function readGlossaryAvoidTerms(): readonly string[] {
   return terms;
 }
 
-export type ForbiddenWordFinder = (text: string) => readonly string[];
+let glossaryPatterns: readonly RegExp[] | null = null;
 
-/** 造一个禁用词查找函数：中文词按子串找，英文词按整词、不分大小写（含复数）找。 */
-export function forbiddenWordFinder(extraZh: readonly string[]): ForbiddenWordFinder {
-  const glossary = readGlossaryAvoidTerms();
-  const zhWords = [...glossary.filter((term) => HAN_RE.test(term)), ...extraZh];
-  const enPatterns = [
-    ...glossary.filter((term) => !HAN_RE.test(term)).map((term) => new RegExp(`\\b${escapeRegExp(term)}s?\\b`, "iu")),
-    ...RETIRED_EN_STATUS_WORDS,
-  ];
-  return (text) => [
-    ...zhWords.filter((word) => text.includes(word)),
-    ...enPatterns.flatMap((re) => re.exec(text)?.[0] ?? []),
-  ];
+/** 文字里出现的禁用词：中文按子串找，英文按整词、不分大小写（含复数）找。 */
+export function findForbiddenWords(text: string): readonly string[] {
+  glossaryPatterns ??= readGlossaryAvoidTerms().map((term) =>
+    HAN_RE.test(term) ? new RegExp(escapeRegExp(term), "u") : new RegExp(`\\b${escapeRegExp(term)}s?\\b`, "iu"));
+  return [...glossaryPatterns, ...RETIRED_EN_STATUS_WORDS].flatMap((re) => re.exec(text)?.[0] ?? [])
+    .concat(text.match(RETIRED_ZH_WORDS) ?? []);
 }
 
 /** 一个元素给人看的文字：正文、aria-label、title、placeholder。 */
