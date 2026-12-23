@@ -139,28 +139,36 @@ function isShown(el: Element): boolean {
   return el.closest('[hidden], [aria-hidden="true"], [inert]') === null;
 }
 
+/** 显示着的「页面内提醒」区；没有就报错，免得「区里不写什么」的断言对着空的也能过。 */
+function alertRegion(locale: Locale): HTMLElement {
+  const [region, ...extra] = screen.queryAllByRole("region", { name: t(locale, "board.page_alert_region_aria") }).filter(isShown);
+  if (region === undefined || extra.length > 0) throw new Error(`expected exactly one shown page alert region, found ${region === undefined ? "none" : String(extra.length + 1)}`);
+  return region;
+}
+
 /** 顶部提醒区里给人看的全部文字（正文 + aria-label + title）。 */
 export function regionCopy(locale: Locale): string {
-  return screen.queryAllByRole("region", { name: t(locale, "board.page_alert_region_aria") }).filter(isShown).map(visibleCopyOf).join(" | ");
+  return visibleCopyOf(alertRegion(locale));
 }
 
 export function shownSummaries(): HTMLElement[] {
   return screen.queryAllByTestId("page-alert-summary").filter(isShown);
 }
 
-/** 等到顶部恰好一行摘要，且 `matches` 成立，返回这一行。 */
-export function theSummary(matches: (copy: string) => boolean, what: string, timeout = 1_000): Promise<HTMLElement> {
+/** 等到顶部恰好一行摘要、在「页面内提醒」区里，且 `matches` 成立，返回这一行。 */
+export function theSummary(board: SummaryBoard, matches: (copy: string) => boolean, what: string, timeout = 1_000): Promise<HTMLElement> {
   return waitFor(() => {
     const summaries = shownSummaries();
     expect(summaries.length, "exactly one summary row at the top").toBe(1);
     const [summary] = summaries;
     if (summary === undefined || !matches(visibleCopyOf(summary))) throw new Error(`summary row is not yet ${what}: ${summaries.map(visibleCopyOf).join(" | ")}`);
+    expect(alertRegion(board.locale).contains(summary), "the summary row sits inside the page alert region").toBe(true);
     return summary;
   }, { timeout });
 }
 
-export function summaryNaming(spec: AgentSpec): Promise<HTMLElement> {
-  return theSummary((copy) => copy.includes(spec.name), `naming ${spec.name}`);
+export function summaryNaming(board: SummaryBoard, spec: AgentSpec): Promise<HTMLElement> {
+  return theSummary(board, (copy) => copy.includes(spec.name), `naming ${spec.name}`);
 }
 
 /** 不点关闭、不等倒计时：状态一变，摘要马上没了。 */
