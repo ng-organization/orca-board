@@ -27,6 +27,7 @@ import {
   type RequestContext,
 } from "./orpc-shared.ts";
 import type { RecentErrorsService } from "../service/recent-errors-service.ts";
+import { assembleRouter, type RoutePartSources } from "./route-parts.ts";
 import {
   buildInternalErrorResponseBody,
   deriveHttpErrorStep,
@@ -58,6 +59,8 @@ export interface CreateHttpAppOptions extends CreateOrpcRouterOptions {
   readonly pid?: number;
   readonly startedAt?: string;
   readonly buildMetadata?: HealthBuildMetadata;
+  /** Handlers written in `*.part.ts` files. Without it only the hand-written router is served. */
+  readonly partRoutes?: RoutePartSources;
 }
 
 const BOARD_SHELL_CSP =
@@ -228,8 +231,9 @@ function mountHttpErrorHandler(
 export function createHttpApp(options: CreateHttpAppOptions): Hono {
   const resolveExtraAllowedHosts = buildAllowedHostsResolver(options.allowedHosts, options.getAllowedHosts);
   const recentErrorsService = resolveRecentErrorsService(options.recentErrorsService, options.logger, options.now);
+  const base = createOrpcRouter({ ...options, recentErrorsService });
   const apiHandler = new OpenAPIHandler(
-    createOrpcRouter({ ...options, recentErrorsService }),
+    options.partRoutes === undefined ? base : assembleRouter({ base, ...options.partRoutes }),
     buildOpenApiHandlerOptions({ logger: options.logger, recentErrorsService, sseHeartbeatSeconds: options.sseHeartbeatSeconds }),
   );
   const app = new Hono();
