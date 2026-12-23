@@ -1,9 +1,9 @@
 // 本机排除清单：写了会话号、工作目录前缀的对话不收；清单坏了、读不了就报错退出，不当成没有清单。
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { cleanupGuardTempDirs } from "../../testing/fixtures/guard-workspace.ts";
-import { createWorkspace, foundAmong, runSub, update, type Workspace } from "./owner-quote-test-fixture.ts";
+import { createWorkspace, foundAmong, outputLeaks, runSub, update, type Workspace } from "./owner-quote-test-fixture.ts";
 import { fakeQuote, writeAgyConversation, writeClaudeConversation, writeExcludeList } from "./owner-quote-role-test-fixture.ts";
 
 const ROLE_PREFIX = "/tmp/role-worktrees";
@@ -48,8 +48,14 @@ const LISTS: readonly { readonly label: string; readonly lines: readonly string[
   },
 ];
 
-it("清单不存在时每份对话都查得到", async () => {
+it("清单不存在时每份对话都查得到；--exclude-file 指的文件不存在也一样，update 退出 0，两路输出都不带这个路径", async () => {
   expect(await foundAmong(ws, ALL, { cacheDir: join(ws.dir, "cache-none") })).toEqual(ALL);
+  const missing = join(ws.dir, "never-written", "unique-secret-list.txt");
+  const opts = { cacheDir: join(ws.dir, "cache-missing"), args: ["--exclude-file", missing] };
+  const runs = [await runSub(ws, "update", "", opts), await runSub(ws, "check", "随便一句话", opts)];
+  expect(runs.map((r) => [r.exitCode, r.stderr])).toEqual([[0, ""], [0, ""]]);
+  expect(outputLeaks(runs, [], [missing, "unique-secret-list"])).toEqual([]);
+  expect(await foundAmong(ws, ALL, opts)).toEqual(ALL);
 });
 
 it.each(LISTS)("清单写了「$label」：只有点到的对话查不到，放默认位置和用 --exclude-file 指都一样", async ({ label, lines, hidden }) => {
@@ -86,6 +92,7 @@ const BAD_LISTS: readonly { readonly label: string; readonly plant: (file: strin
   { label: "只有关键字没有值", plant: (f) => { writeExcludeList(f, [`cwd ${SECRET_VALUE}`, "session"]); }, stderr: "exclude_list_invalid" },
   { label: "不是 UTF-8", plant: (f) => { writeFileSync(f, Buffer.from([0x73, 0xff, 0xfe, 0x0a])); }, stderr: "exclude_list_invalid" },
   { label: "是个目录，读不了", plant: (f) => { mkdirSync(f); }, stderr: "exclude_list_unreadable (EISDIR)" },
+  { label: "没有读权限", plant: (f) => { chmodSync(writeExcludeList(f, ["session claude-main"]), 0); }, stderr: "exclude_list_unreadable (EACCES)" },
 ];
 
 it.each(BAD_LISTS)("清单$label：update、check 都退出 2，只报错误码，不带路径和清单内容", async ({ plant, stderr }) => {
