@@ -28,7 +28,7 @@ export const SHA = {
 } as const;
 export const ALL_OK: StatusFlags = { success: true, failure: false, cancelled: false };
 
-export type ScenarioName = "push-main" | "pr-normal" | "pr-check-adjustment" | "merge-group";
+export type ScenarioName = "push-main" | "pr-normal" | "pr-check-adjustment" | "merge-group" | "pr-draft" | "pr-ready";
 export const SCENARIOS: readonly ScenarioName[] = ["push-main", "pr-normal", "pr-check-adjustment", "merge-group"];
 
 /** PR 触发的事件字段：event.action、pull_request.draft、PR 守卫判出的 mode；不是 PR 的触发没有这一格。 */
@@ -42,6 +42,8 @@ const SCENARIO_FACTS: Readonly<Record<ScenarioName, { readonly event: string; re
   "push-main": { event: "push" },
   "pr-normal": { event: "pull_request", pr: { action: "synchronize", draft: false, mode: "normal" } },
   "pr-check-adjustment": { event: "pull_request", pr: { action: "synchronize", draft: false, mode: "check-adjustment" } },
+  "pr-draft": { event: "pull_request", pr: { action: "synchronize", draft: true, mode: "normal" } },
+  "pr-ready": { event: "pull_request", pr: { action: "ready_for_review", draft: false, mode: "normal" } },
   "merge-group": { event: "merge_group" },
 };
 const FAKE_REPOSITORY = "example-org/orca-board";
