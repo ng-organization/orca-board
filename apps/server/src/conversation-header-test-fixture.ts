@@ -75,7 +75,8 @@ function execInTestCore(params: RemoteExecParams): HerdrExecResult {
   return fakeHcExecResult({ stdout: execFileSync("ps", args, { encoding: "buffer", stdio: ["ignore", "pipe", "pipe"] }) });
 }
 
-function createFakeCore(terminals: readonly HerdrTerminal[]): HerdrClientPort {
+/** 进程内假 herdr-core：给定终端快照，machine.exec 里只让 ps 真在本机跑。 */
+export function createFakeCore(terminals: readonly HerdrTerminal[]): HerdrClientPort {
   return {
     start: async (handlers) => {
       await handlers.onSnapshot({ source: "initial", seq: 1, terminals, machines: [] });
@@ -108,6 +109,16 @@ function locatorFor(placed: readonly PlacedTerminal[]): SessionLocatorPort {
   };
 }
 
+/** 在 root 下摆好隔离的 ORCA_HOME（含 config/config.toml）、家目录与只会失败的假 tailscale，返回 startServer 的 configOptions。 */
+export function isolatedConfig(root: string, configToml = ""): { readonly env: Readonly<Record<string, string>>; readonly homeDir: string } {
+  const [orcaHome, homeDir, tailscaleBin] = [join(root, "orca-home"), join(root, "home"), join(root, "fake-tailscale")];
+  mkdirSync(join(orcaHome, "config"), { recursive: true, mode: 0o700 });
+  mkdirSync(homeDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(orcaHome, "config", "config.toml"), configToml, { encoding: "utf8", mode: 0o600 });
+  writeFileSync(tailscaleBin, "#!/bin/sh\nexit 1\n", { encoding: "utf8", mode: 0o755 });
+  return { env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_TAILSCALE_BIN: tailscaleBin }, homeDir };
+}
+
 export interface TelemetryServerSetup {
   readonly terminals: readonly FakeTerminal[];
   /** config/config.toml 的内容（额度命令、短名表等）。 */
@@ -133,15 +144,8 @@ export async function startTelemetryServer(setup: TelemetryServerSetup): Promise
     if (spec.records !== undefined) writeRecords(file, spec.records);
     return { spec, cwd, file, terminal: toHerdrTerminal(spec, cwd, index) };
   });
-  const orcaHome = join(root, "orca-home");
-  const homeDir = join(root, "home");
-  mkdirSync(join(orcaHome, "config"), { recursive: true, mode: 0o700 });
-  mkdirSync(homeDir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(orcaHome, "config", "config.toml"), setup.configToml ?? "", { encoding: "utf8", mode: 0o600 });
-  const tailscaleBin = join(root, "fake-tailscale");
-  writeFileSync(tailscaleBin, "#!/bin/sh\nexit 1\n", { encoding: "utf8", mode: 0o755 });
   const server = await startServer({
-    configOptions: { env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_TAILSCALE_BIN: tailscaleBin }, homeDir },
+    configOptions: isolatedConfig(root, setup.configToml),
     herdrClient: createFakeCore(placed.map((p) => p.terminal)),
     sessionLocator: locatorFor(placed),
     boardDistDir: "",
@@ -246,16 +250,18 @@ function killIfAlive(pid: number): void {
   }
 }
 
+/** 登记：cleanupTelemetry 时杀掉这个进程（已经退了就算了）。 */
+export function killAtCleanup(pid: number): void {
+  cleanups.push(() => {
+    killIfAlive(pid);
+  });
+}
+
 /** 起一棵三层的真进程树（根 → 包装 → AI），测试结束一起杀掉。 */
 export function spawnProcessTree(): Promise<LiveProcessTree> {
   const root = spawn(process.execPath, ["-e", TREE_SCRIPT, String(TREE_LEVELS)], {
     stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TREE_SCRIPT },
   });
-  const killAtCleanup = (pid: number): void => {
-    cleanups.push(() => {
-      killIfAlive(pid);
-    });
-  };
   // 根进程起完就登记，不等它打印 pid：beforeAll 等到超时也不会漏杀。
   if (root.pid !== undefined) killAtCleanup(root.pid);
   const pids: number[] = [];
