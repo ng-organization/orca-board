@@ -12,8 +12,11 @@ interface Cursor {
 /** Longer than this is never ordinary work. */
 export const MAX_SOURCE_LENGTH = 100_000;
 const CONTROL_CHARACTER = /(?![\t\n])\p{Cc}/u;
-/** Single quotes and comments, where a backslash at the end of a line stays; double quotes; any escaped character. */
-const KEPT_OR_ESCAPED = /('[^']*'|(?<![^ \t\n;|&])#[^\n]*)|("[^"\\]*(?:\\[^][^"\\]*)*")|\\[^]/gu;
+/**
+ * Single quotes and comments, where a backslash at the end of a line stays; double quotes; continued lines
+ * with the operator marks next to them; any other escaped character.
+ */
+const KEPT_OR_ESCAPED = /('[^']*'|(?<![^ \t\n;|&])#[^\n]*)|("[^"\\]*(?:\\[^][^"\\]*)*")|([;|&<>]?)(?:\\\n)+(?=([;|&<>])?)|\\[^]/gu;
 const BLANKS = /[ \t]+/uy;
 /** Only used where a new word may start: in the middle of a word `#` is no comment. */
 const BLANKS_AND_COMMENT = /[ \t]*(?:#[^\n]*)?/uy;
@@ -35,12 +38,16 @@ const RESERVED_WORDS: ReadonlySet<string> = new Set(
   "if then elif else fi for foreach select while until repeat do done case esac function coproc end".split(" "),
 );
 
-/** Removes each backslash at the end of a line together with the newline, as the shell does before it reads words. */
+/**
+ * Removes continued lines as zsh reads them: inside a word or next to a blank they are nothing, but next to
+ * an operator mark they still keep both sides apart, so `&` and `>` do not turn into `&>`.
+ */
 export function joinContinuedLines(source: string): string {
-  const join = (escaped: string): string => (escaped === "\\\n" ? "" : escaped);
-  return source.replaceAll(KEPT_OR_ESCAPED, (whole, kept?: string, quoted?: string) => {
+  return source.replaceAll(KEPT_OR_ESCAPED, (whole, kept?: string, quoted?: string, before?: string, after?: string) => {
     if (kept !== undefined) return kept;
-    return quoted === undefined ? join(whole) : quoted.replaceAll(/\\[^]/gu, join);
+    if (quoted !== undefined) return quoted.replaceAll(/\\[^]/gu, (escaped) => (escaped === "\\\n" ? "" : escaped));
+    if (before === undefined) return whole;
+    return before === "" && after === undefined ? "" : `${before} `;
   });
 }
 
