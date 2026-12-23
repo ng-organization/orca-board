@@ -6,8 +6,10 @@ import {
 } from "@orca-board/contract";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
+import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
+import { renderDialog, trustDialog } from "../testing/claude-startup-dialogs-test-fixture.ts";
 import { AGY, CLAUDE, LIAISON, NOW, bound, liveTerminal } from "../testing/work-group-account-test-fixture.ts";
 import { FakeWorkGroupCore } from "../testing/work-group-core-test-fixture.ts";
 import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixture.ts";
@@ -45,10 +47,7 @@ interface Rig {
   readonly leftDirs: () => readonly string[];
 }
 
-interface Faults {
-  readonly write?: string;
-  readonly chmod?: string;
-}
+type Faults = Partial<Readonly<Record<"write" | "chmod", string>>>;
 
 /** `faults`：投放目录里文件名带这个词的，写入或收紧权限被拒。 */
 async function newRig(faults: Faults = {}): Promise<Rig> {
@@ -56,16 +55,8 @@ async function newRig(faults: Faults = {}): Promise<Rig> {
   await core.addTerminal(OLD);
   const spawn = new SpawnCore(core);
   const refused = (word: string | undefined, path: string) => word !== undefined && path.includes(word);
-  const client: HerdrClientPort = {
-    ...spawn.client,
-    execOnMachine: (params) => (params.argv[0] === "chmod" && refused(faults.chmod, params.argv[2] ?? "")
-      ? Promise.reject(new Error(SECRET_TEXT)) : spawn.client.execOnMachine(params)),
-  };
-  const dispatch: HerdrDispatchPort = {
-    ...spawn.dispatch,
-    writeFile: (params) => (refused(faults.write, params.path) || spawn.dispatch.writeFile === undefined
-      ? Promise.reject(new Error(SECRET_TEXT)) : spawn.dispatch.writeFile(params)),
-  };
+  const client: HerdrClientPort = { ...spawn.client, execOnMachine: (params) => (params.argv[0] === "chmod" && refused(faults.chmod, params.argv[2] ?? "") ? Promise.reject(new Error(SECRET_TEXT)) : spawn.client.execOnMachine(params)) };
+  const dispatch: HerdrDispatchPort = { ...spawn.dispatch, writeFile: (params) => (refused(faults.write, params.path) || spawn.dispatch.writeFile === undefined ? Promise.reject(new Error(SECRET_TEXT)) : spawn.dispatch.writeFile(params)) };
   const logger = createNoopLogger();
   const board = createMemoryBoard(client, logger);
   onTestFinished(() => board.close());
@@ -73,15 +64,10 @@ async function newRig(faults: Faults = {}): Promise<Rig> {
     launcher: createLeadLauncher({ herdrClient: client, herdrDispatch: dispatch }), authService: board.authService, backendUrl: BACKEND_URL, logger, herdrClient: client, herdrDispatch: dispatch,
     cleanupTracker: new WorkGroupCleanupTracker({ herdrClient: client, authService: board.authService, logger }),
   };
-  const issued = () => spawn.writes.filter((write) => write.path.endsWith("role-credential.json"))
-    .flatMap((write) => /orca_[\w-]+/u.exec(write.data.toString("utf8")) ?? []);
-  const stopOld = async (): Promise<null> => {
-    await dispatch.killTerminal?.({ terminal: OLD });
-    return null;
-  };
+  const issued = () => spawn.writes.filter((write) => write.path.endsWith("role-credential.json")).flatMap((write) => /orca_[\w-]+/u.exec(write.data.toString("utf8")) ?? []);
+  const stopOld = async (): Promise<null> => { await dispatch.killTerminal?.({ terminal: OLD }); return null; };
   return {
-    core, spawn, deps, issued,
-    launch: (request = REQUEST) => launchReplacementLead(deps, request, stopOld),
+    core, spawn, deps, issued, launch: (request = REQUEST) => launchReplacementLead(deps, request, stopOld),
     usableTokens: () => issued().filter((token) => board.authService.authenticateBearerHeader(`Bearer ${token}`) !== null).length,
     leftDirs: () => spawn.leftovers(LOCAL_MACHINE_CODE, "/tmp").filter((path) => path.includes("orca-role")),
   };
@@ -279,6 +265,31 @@ it("投放用旧负责人的工作目录；接手说明里是配置写的章程�
   expect(prompt).toContain(bundle.commonRules);
   expect(prompt, "不能退回自带的负责人章程").not.toContain(bundle.roleCharter);
   expect(rig.core.sendsTo("t101").map((send) => send.text)).toEqual([prompt]);
+});
+
+it("过信任框时拿旧负责人的工作目录去比：对得上才确认", async () => {
+  const rig = await newRig();
+  const dialog = trustDialog({ directory: "/work/old-tree" });
+  const keys: string[] = [];
+  const { herdrClient: client, herdrDispatch: dispatch } = rig.deps;
+  const herdrClient: HerdrClientPort = {
+    ...client,
+    listTerminals: async (all) => { const listed = await client.listTerminals(all); return keys.includes("enter") ? listed : { ...listed, terminals: listed.terminals.map((t) => (t.address === "t101" ? { ...t, status: dialog.status } : t)) }; },
+    readTerminalScreen: () => Promise.resolve({ text: keys.includes("enter") ? "" : renderDialog(dialog, keys.length), complete: true, how: "plain", why: null }),
+    // 信任框那边问两次路径：起的那个目录（末尾带着传进去的目录）和主目录。
+    execOnMachine: (params) => (params.argv[2]?.endsWith("pwd -P") === true ? Promise.resolve(fakeHcExecResult({ stdout: `${params.argv.length > 3 ? params.argv.at(-1) ?? "" : "/home/someone"}\n` })) : client.execOnMachine(params)),
+  };
+  const herdrDispatch: HerdrDispatchPort = { ...dispatch, sendTerminalKeys: (params) => { keys.push(...params.keys); return Promise.resolve({ status: "blocked", turn: 0 }); } };
+  const { outcome } = await relaunchFrom({ ...rig, deps: { ...rig.deps, herdrClient, herdrDispatch } }, { cwd: "/work/old-tree" });
+  expect([outcome.ok, keys]).toEqual([true, ["down", "enter"]]);
+});
+
+it("组里登记改不成：原因只带原因码，不带异常原文", async () => {
+  const rig = await newRig();
+  const herdrDispatch: HerdrDispatchPort = { ...rig.deps.herdrDispatch, setDoc: () => Promise.reject(new Error(SECRET_TEXT)) };
+  const { outcome } = await relaunchFrom({ ...rig, deps: { ...rig.deps, herdrDispatch } }, {});
+  expect(outcome).toMatchObject({ ok: false, reason: expect.stringContaining("Failed to update the lead in the group roster (call_failed)") as unknown });
+  expect(JSON.stringify(outcome)).not.toContain(SECRET_TEXT);
 });
 
 it("自定义负责人角色没有章程可用：报重起失败，旧负责人不动", async () => {

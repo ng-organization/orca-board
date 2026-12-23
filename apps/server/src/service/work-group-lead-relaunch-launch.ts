@@ -50,6 +50,7 @@ export function resolveLeadRelaunchDeps(
   return { ok: true, deps: { launcher, authService, cleanupTracker, backendUrl, logger, ...herdr } };
 }
 
+/** The labels a first launch writes, minus the account. Others on the old terminal, such as its pending report, stay behind. */
 const PRESERVED_LEAD_LABEL_KEYS: readonly string[] = [
   "group", "orca.managed", "orca.project", "orca.role", "orca.ticket", "orca.model", "orca.provider", "orca.name", "orca.effort",
 ];

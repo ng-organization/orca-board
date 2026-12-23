@@ -30,8 +30,6 @@ const ASK_STATE_TEXT: Readonly<Record<Exclude<AskState, "superseded">, string>> 
 const OUTDATED_INBOX_NOTE = "The latest inbox could not be read, or an answer was still being delivered: answers given while the lead was being replaced may be missing below. Check an entry marked \"no answer yet\" before asking again.";
 const MS_PER_MINUTE = 60_000;
 const INBOX_TAIL_LIMIT = 30;
-/** The labels a first launch writes, minus the account. Others on the old terminal, such as its pending report, stay behind. */
-
 interface QuotaRelaunchThrottleOptions {
   readonly gapMinutes: number;
   readonly nowMs?: () => number;
