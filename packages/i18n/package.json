@@ -5,5 +5,12 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "imports": {
+    "#message-part-modules": {
+      "types": "./src/part-modules.bundled.ts",
+      "module": "./src/part-modules.bundled.ts",
+      "default": "./src/part-modules.node.ts"
+    }
   }
 }
