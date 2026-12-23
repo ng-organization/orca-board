@@ -120,3 +120,47 @@ describe("改 lead 的一项，其他角色加载出来的值全都不变", () =
     expect(result).toMatchObject(isRefused ? { code: "OVERRIDE_FILE_INVALID" } : { ok: true, changes: [{ path: LEAD_TIER, to: "light" }] });
   });
 });
+
+// 两种写法都认，加载时赢的是展开后那一行里排在后面的那个；来源要指向它。
+describe("看：驼峰写法遇上继承时的来源", () => {
+  const SCOUT = '[roles.scout]\nlayer = 2\ndisplay_name = "Scout"\nsummary = "Looks."\ninvocation = "cli"\nai_program = "agy"\nmodel = "gemini-4-neon-high"\ntool_policy = "read_only"\n';
+  const own = (value: string) => ({ value, origin: { layer: "override", inheritedFrom: null } });
+  const from = (value: string, parent: string) => ({ value, origin: { layer: "override", inheritedFrom: parent } });
+
+  it.each([
+    {
+      name: "父角色只写驼峰、子角色写下划线，子角色的在后面",
+      text: `${SCOUT}minModelTier = "light"\n\n[roles.scout_deep]\nextends = "scout"\nmin_model_tier = "medium"\n`,
+      field: ["min_model_tier"], expected: { scout: own("light"), scout_deep: own("medium") },
+    },
+    {
+      name: "父角色写下划线、子角色写驼峰",
+      text: `${SCOUT}min_model_tier = "medium"\n\n[roles.scout_deep]\nextends = "scout"\nminModelTier = "light"\n`,
+      field: ["min_model_tier"], expected: { scout: own("medium"), scout_deep: own("light") },
+    },
+    {
+      name: "父角色写驼峰盖住默认表、子角色的下划线不生效，隔一代也一样",
+      text: '[roles.worker]\ntoolPolicy = "read_only"\n\n[roles.worker_complex]\ntool_policy = "verifier"\n\n[roles.night]\nextends = "worker_complex"\n',
+      field: ["tool_policy"], expected: { worker: own("read_only"), worker_complex: from("read_only", "worker"), night: from("read_only", "worker") },
+    },
+    {
+      name: "默认表里有的项两种写法都写",
+      text: '[roles.lead]\ndisplayName = "驼峰"\ndisplay_name = "下划线"\n',
+      field: ["display_name"], expected: { lead: own("驼峰") },
+    },
+    {
+      name: "备选里的项",
+      text: '[roles.worker.fallbacks.spare]\norder = 9\nmodel = "claude-opus-5-5"\naiProgram = "claude_code"\n',
+      field: ["fallbacks", "spare", "ai_program"], expected: { worker: own("claude_code"), worker_complex: from("claude_code", "worker") },
+    },
+  ])("$name", async ({ text, field, expected }) => {
+    const dirs = makeSettingsDirs(text);
+    const view = await readOrchestrationSettings({ configDir: dirs.configDir, stateDir: dirs.stateDir });
+    const shown = Object.keys(expected).map((id) => {
+      const settings = view.ok ? view.roles.find((role) => role.id === id)?.settings : undefined;
+      const item = settings?.find((setting) => setting.path.join(".") === ["roles", id, ...field].join("."));
+      return [id, { value: item?.value, origin: item?.origin }];
+    });
+    expect(Object.fromEntries(shown)).toEqual(expected);
+  });
+});

@@ -1,8 +1,16 @@
-import { OrchestrationConfigError, type LoadedOrchestrationConfig } from "../config/orchestration-config.ts";
-import { fieldOriginKey } from "../config/orchestration-merge.ts";
+import { readFileSync } from "node:fs";
+import {
+  ORCHESTRATION_DEFAULTS_TOML_PATH,
+  ORCHESTRATION_OVERRIDE_FILE_NAME,
+  OrchestrationConfigError,
+  type LoadedOrchestrationConfig,
+} from "../config/orchestration-config.ts";
+import { convertKeysToCamel, fieldOriginKey } from "../config/orchestration-merge.ts";
+import { mergeSectionOrThrow, parseTomlOrThrow } from "../config/orchestration-source.ts";
 import { loadSettings, overrideFileInvalid, readOverrideText, type SettingsLoad } from "./orchestration-settings-load.ts";
 import { loadPrivacyFilter, type SettingsPrivacyFilter } from "./orchestration-settings-private.ts";
 import { asTable, configToToml, valueAt, type TomlTable } from "./orchestration-settings-tree.ts";
+import { applyRoleEnvOverrides, expandRoleInheritance, mergeRoleRow } from "./role-expansion.ts";
 import type {
   OrchestrationRoleSettings,
   OrchestrationSettingChoices,
@@ -27,12 +35,38 @@ function listRoleSettings(tree: TomlTable, roleId: string): readonly { readonly 
     Object.entries(row).filter(([key]) => !COMPUTED_KEYS.has(key)).map(([key, value]) => ({ path: [...prefix, key], value })));
 }
 
-function originOf({ fieldOrigins, envOverrides }: LoadedSettings["origins"], path: SettingPath): OrchestrationSettingOrigin {
-  const [, roleId, field] = path;
-  if (path.length === 3 && envOverrides.some((entry) => entry.roleId === roleId && entry.field === field)) {
+/**
+ * The role rows as the loader had them, built by its own steps, for the one thing the origins do not say: the order of the keys.
+ * Only for text the loader has already accepted.
+ */
+function writtenRoleRows(options: OrchestrationSettingsOptions, overrideText: string | null): TomlTable {
+  const defaultsText = options.defaultsToml ?? readFileSync(ORCHESTRATION_DEFAULTS_TOML_PATH, "utf8");
+  const defaults = parseTomlOrThrow("orchestration-tables.toml", defaultsText);
+  const override = parseTomlOrThrow(ORCHESTRATION_OVERRIDE_FILE_NAME, overrideText ?? "");
+  const merged = mergeSectionOrThrow(
+    "roles", defaults["roles"], override["roles"], ORCHESTRATION_OVERRIDE_FILE_NAME, overrideText, defaultsText, mergeRoleRow,
+  );
+  const { rows } = expandRoleInheritance(merged);
+  applyRoleEnvOverrides(rows, options.env ?? {});
+  return rows;
+}
+
+function camelName(key: string): string {
+  return Object.keys(convertKeysToCamel({ [key]: null }))[0] ?? key;
+}
+
+/** A field may be written in camelCase too, and then the loader uses whichever of the two spellings stands last in the row. */
+function writtenKey(row: TomlTable, field: string): string {
+  return Object.keys(row).findLast((key) => camelName(key) === camelName(field)) ?? field;
+}
+
+function originOf({ fieldOrigins, envOverrides }: LoadedSettings["origins"], rows: TomlTable, path: SettingPath): OrchestrationSettingOrigin {
+  const [, roleId] = path;
+  const key = writtenKey(asTable(valueAt(rows, path.slice(1, -1))), path.at(-1) ?? "");
+  if (path.length === 3 && envOverrides.some((entry) => entry.roleId === roleId && entry.field === key)) {
     return { layer: "env", inheritedFrom: null };
   }
-  const origin = fieldOrigins.get(fieldOriginKey(...path));
+  const origin = fieldOrigins.get(fieldOriginKey(...path.slice(0, -1), key));
   return { layer: origin?.layer ?? "defaults", inheritedFrom: origin?.inheritedFrom ?? null };
 }
 
@@ -62,9 +96,13 @@ async function listChoices(
   };
 }
 
-async function loadCurrent(options: OrchestrationSettingsOptions): Promise<SettingsLoad> {
+type CurrentSettings = (LoadedSettings & { readonly text: string | null }) | Exclude<SettingsLoad, LoadedSettings>;
+
+async function loadCurrent(options: OrchestrationSettingsOptions): Promise<CurrentSettings> {
   try {
-    return await loadSettings(options, readOverrideText(options));
+    const text = readOverrideText(options);
+    const loaded = await loadSettings(options, text);
+    return loaded.ok ? { ...loaded, text } : loaded;
   } catch (err: unknown) {
     if (err instanceof OrchestrationConfigError) return { ok: false, issues: err.issues };
     throw err;
@@ -78,11 +116,12 @@ export async function readOrchestrationSettings(options: OrchestrationSettingsOp
   if (!shipped.ok) return overrideFileInvalid(shipped.issues);
   const [tree, defaults] = [configToToml(current.config), configToToml(shipped.config)];
   const hidePrivate = await loadPrivacyFilter();
+  const rows = writtenRoleRows(options, current.text);
   const roles = current.config.roles.map((role): OrchestrationRoleSettings => ({
     id: hidePrivate.text(role.id),
     minModelTier: role.minModelTier ?? null,
     settings: listRoleSettings(tree, role.id).map(({ path, value }) => hidePrivate.setting({
-      path, value, defaultValue: valueAt(defaults, path) ?? null, origin: hideOrigin(originOf(current.origins, path), hidePrivate),
+      path, value, defaultValue: valueAt(defaults, path) ?? null, origin: hideOrigin(originOf(current.origins, rows, path), hidePrivate),
     })),
   }));
   return { ok: true, version: current.config.version, roles, choices: await listChoices(shipped.config, current.config, hidePrivate) };
