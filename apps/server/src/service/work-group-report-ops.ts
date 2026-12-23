@@ -78,6 +78,7 @@ export async function runReportWorkGroupOp(
     ...(input.report.kind === "done" && input.report.issueNumber !== undefined
       ? { reportIssueNumber: input.report.issueNumber }
       : {}),
+    ...(input.report.kind === "decide" ? { decision: input.report } : {}),
     listedTerminals: reporter.terminals,
     onReportAdvanced: deps.notifyWaiters,
   }, reporter.terminals);
