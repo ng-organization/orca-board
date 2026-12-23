@@ -11,6 +11,7 @@ import { ORPCError, os } from "@orpc/server";
 import { ZodToJsonSchemaConverter } from "@orpc/zod/zod4";
 import {
   isExposedToAi,
+  isOrpcError,
   needsAiSanitizing,
   sanitizeAiOutput,
   sanitizeAiOutputError,
@@ -251,7 +252,7 @@ function createHandlerInterceptor(deps: ExitDeps): HandlerInterceptor {
         recentErrors: deps.recentErrors,
         beforeProcedure: trace.procedure === undefined,
       });
-      if (!needsAiSanitizing(trace) || !(normalized instanceof ORPCError)) throw normalized;
+      if (!needsAiSanitizing(trace) || !isOrpcError(normalized)) throw normalized;
       throw washForAi(deps, trace, (context) => sanitizeAiOutputError(normalized, context));
     }
   };
@@ -262,10 +263,7 @@ export function buildOpenApiHandlerOptions(options: {
   readonly recentErrorsService?: RecentErrorsService;
   readonly sseHeartbeatSeconds?: number;
 }): OpenAPIHandlerOptions<RequestContext> {
-  const deps: ExitDeps = {
-    logger: options.logger,
-    recentErrors: resolveRecentErrorsService(options.recentErrorsService, options.logger),
-  };
+  const deps: ExitDeps = { logger: options.logger, recentErrors: resolveRecentErrorsService(options.recentErrorsService, options.logger) };
   return {
     plugins: [
       new SmartCoercionPlugin({
