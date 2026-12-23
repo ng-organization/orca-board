@@ -140,7 +140,7 @@ it("secrets.yml 的扫描命令扫全部历史：后来删掉的密钥照拦，�
   expect(blockedBy("github-pat", warned), "git 吐警告").toEqual(BLOCKED);
 });
 
-it("git 出毛病时照拦：失败就报扫描失败，只吐警告就照扫（提交前、推送前）", async () => {
+it("git 出毛病时照拦：找不到真 git 或失败就报出来，只吐警告就照扫（提交前、推送前）", async () => {
   const failDir = join(fx.tempDir, "fail-bin");
   await mkdir(failDir);
   await writeExecutableScript(join(failDir, "git"), '#!/usr/bin/env bash\necho "fatal: simulated" >&2\nexit 128\n');
@@ -151,6 +151,8 @@ it("git 出毛病时照拦：失败就报扫描失败，只吐警告就照扫（
   await fx.stage({ "a.txt": `token=${TOKEN}\n` });
   expect(blockedBy("扫描失败", await fx.runPreCommit(withGitFrom(failDir)))).toEqual(BLOCKED);
   expect(blockedBy("github-pat", await fx.runPreCommit(withGitFrom(warnDir)))).toEqual(BLOCKED);
+  const noGit = await fx.runPreCommit({ ...fx.baseEnv, ORCA_BOARD_REAL_GIT: join(fx.tempDir, "missing-git") });
+  expect(blockedBy("未找到 git", noGit), "找不到真 git").toEqual(BLOCKED);
   const sha = await fx.commitFile("b.txt", "干净\n", "secret");
   expect(blockedBy("github-pat", await fx.runPrePush(pushLine(sha, fx.baseSha), withGitFrom(warnDir)))).toEqual(BLOCKED);
 });
