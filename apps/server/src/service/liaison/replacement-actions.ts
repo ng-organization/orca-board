@@ -86,15 +86,15 @@ function calledForUntilDone(registry: LiaisonRegistry): readonly ReplacementActi
   ];
 }
 
-/** Dead, and nothing under way that could still bring up another. A start says so itself when it fails. */
+/** Dead, and no replacement under way that began with a living one. A start does not end the vacancy until it succeeds. */
 const isVacant = ({ current, replacement }: LiaisonRegistry): boolean =>
   current?.gone === true && (replacement === null || replacement.kind === "start" || replacement.stage === "rolling_back");
 
 /** The same failure at the same stage as last time is not news; a success in between has cleared the last one. */
-function pushes(before: LiaisonRegistry, after: LiaisonRegistry, event: ReplacementEvent): readonly ReplacementAction[] {
+function pushes(before: LiaisonRegistry, after: LiaisonRegistry): readonly ReplacementAction[] {
   const [last, failure] = [before.lastFailure, after.lastFailure];
   const isNews = failure !== null && (failure.stage !== last?.stage || failure.code !== last.code);
-  const becameVacant = isVacant(after) && !isVacant(before) && event.type !== "start_requested";
+  const becameVacant = isVacant(after) && !isVacant(before);
   return [
     ...(isNews ? [{ type: "push", code: "replacement_failed", stage: failure.stage, reason: failure.code } as const] : []),
     ...(becameVacant ? [{ type: "push", code: "no_liaison" } as const] : []),
@@ -120,7 +120,7 @@ export function deriveActions(before: LiaisonRegistry, after: LiaisonRegistry, e
   const actions = [
     ...newlyCalledFor(calledForOnce(before), calledForOnce(after)),
     ...newlyCalledFor(isRetryMoment(event) ? [] : calledForUntilDone(before), calledForUntilDone(after)),
-    ...pushes(before, after, event),
+    ...pushes(before, after),
     ...checks,
     ...sent.actions,
   ];

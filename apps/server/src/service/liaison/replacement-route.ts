@@ -1,7 +1,7 @@
 import {
   previousTerminalId, type CurrentCondition, type FailureCode, type LiaisonRegistry, type Replacement, type Stage,
 } from "./liaison-registry.ts";
-import { isOverdue, type Instruction, type Launch, type ReplacementEvent } from "./replacement-record.ts";
+import { isOverdue, isSameLaunch, type Instruction, type ReplacementEvent } from "./replacement-record.ts";
 
 /*
  * Steps 2 and 3 of replacement-machine.ts: ROUTES says where every stage can go, the functions below it make the move.
@@ -125,7 +125,10 @@ function promote(registry: LiaisonRegistry, replacement: Replacement, candidate:
     // Whatever else was queued here was meant for an earlier term.
     instructions: [{ id: `${replacement.id}:you_are_liaison`, code: "you_are_liaison", term, sendingTo: null }],
     lastFailure: null,
+    lastDeferral: null,
     retryNotBefore: null,
+    // Measured on the previous liaison; the new one counts from its own.
+    usage: null,
   };
 }
 
@@ -152,5 +155,3 @@ function defer(registry: LiaisonRegistry, replacement: Replacement, current: Cur
     retryNotBefore: now + replacement.limits.retryAfterMs,
   };
 }
-
-const isSameLaunch = (a: Launch, b: Launch): boolean => a.accountId === b.accountId && a.model === b.model && a.effort === b.effort;
