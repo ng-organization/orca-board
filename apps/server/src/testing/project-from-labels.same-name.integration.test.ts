@@ -87,19 +87,24 @@ it("标签中途改成另一个项目、再去掉 → 归属跟着变，去掉�
   });
 });
 
-it("标签指到别的电脑的本地项目 → 当作没写标签，在「其他」，不是「正在识别项目…」", async () => {
+it("标签指到别的电脑的本地项目 → 当作没写标签，最后在「其他」", async () => {
   await withRepoA({ machines: { box2: "connected" } }, async ({ root, core, f, server, stream }) => {
     const markerCwd = f.loose("marker");
     const solo = makeRepo(join(root, "work", "solo"), null);
     await addAndSettle({ core, stream, specs: [terminal("t2", "claude", solo, null)], marker: "t90", markerCwd });
-    const res = await fetch(`${server.baseUrl}${API_PREFIX}/agents`, { headers: ownerHeaders(server) });
-    const soloId = parseJson(await res.text(), NamedProjectsSchema).projects.find((project) => project.name === "solo")?.id;
+    const readSoloId = async (): Promise<string | undefined> => {
+      const res = await fetch(`${server.baseUrl}${API_PREFIX}/agents`, { headers: ownerHeaders(server) });
+      return parseJson(await res.text(), NamedProjectsSchema).projects.find((project) => project.name === "solo")?.id;
+    };
+    await expect.poll(readSoloId, { ...SETTLE, message: "看板已经认得 solo" }).toBeDefined();
+    const soloId = await readSoloId();
     if (soloId === undefined) throw new Error("the board does not list solo");
     const byName = terminal("box2/t1", "claude", f.loose("by-name"), null, crewLabels("g1", "solo", "lead 1"));
     const byId = terminal("box2/t2", "claude", f.loose("by-id"), null, { group: "g2", "orca.project": soloId });
     await addAndSettle({ core, stream, specs: [byName, byId], marker: "t91", markerCwd });
-    expect(placesOf(stream, "m2:t1")).toEqual(["other"]);
-    expect(placesOf(stream, "m2:t2")).toEqual(["other"]);
+    // 没认过的目录里新开的终端先放「正在识别项目…」，认出来挪一次（#1388）。
+    await expect.poll(() => placesOf(stream, "m2:t1"), SETTLE).toEqual(["resolving", "other"]);
+    await expect.poll(() => placesOf(stream, "m2:t2"), SETTLE).toEqual(["resolving", "other"]);
   });
 });
 
@@ -114,9 +119,13 @@ it("看板显示名是 alpha-repo，where 的前缀按另一份克隆写成 Alph
       terminal("t4", "claude", f.loose("mover"), null, { ...where("mover"), group: "g1" }),
     ];
     await addAndSettle({ core, stream, specs, marker: "t90", markerCwd });
-    expect(trailOf(stream, "m1:t2")).toEqual([{ place: "A", name: "worker" }]);
+    await expect.poll(() => trailOf(stream, "m1:t2"), SETTLE)
+      .toEqual([{ place: "resolving", name: "Alpha-Repo / worker" }, { place: "A", name: "worker" }]);
     expect(trailOf(stream, "m1:t3")).toEqual([{ place: "A", name: "lead 1" }]);
+    await expect.poll(() => placesOf(stream, "m1:t4").at(-1), SETTLE).toBe("other");
     await addAndSettle({ core, stream, specs: [terminal("t5", "claude", upper, null, { group: "g1" })], marker: "t91", markerCwd });
-    expect(trailOf(stream, "m1:t4")).toEqual([{ place: "other", name: "Alpha-Repo / mover" }, { place: "A", name: "mover" }]);
+    await expect.poll(() => trailOf(stream, "m1:t4"), SETTLE).toEqual([
+      { place: "resolving", name: "Alpha-Repo / mover" }, { place: "other", name: "Alpha-Repo / mover" }, { place: "A", name: "mover" },
+    ]);
   });
 });
