@@ -5,6 +5,7 @@ import { resolveNonShimGitBinary } from "@orca-board/leak-scan";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { cleanupGuardTempDirs, createGuardRepoPair, createGuardTempDir, type GuardRepoPair } from "../../testing/fixtures/guard-workspace.ts";
 import { OWNER_QUOTE_PASS_ENV, checkGhOutboundOwnerQuotes, checkGitPushOwnerQuotes, formatOwnerQuoteGuardFailure, type OwnerQuoteGuardOutcome } from "./owner-quote-guard.ts";
+import { DAY_MS, fakeQuote, writeAgyConversation } from "./owner-quote-role-test-fixture.ts";
 import { GIT_ISOLATION_ENV, commitFiles, git, type GitTool } from "./owner-quote-public-main-test-fixture.ts";
 import { QUOTE, plantOwnerQuoteHome } from "./owner-quote-shim-test-fixture.ts";
 
@@ -29,6 +30,8 @@ afterAll(cleanupGuardTempDirs);
 const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 
 interface PushOverrides {
+  /** 同一次推送里排在前面的别的引用。 */
+  readonly before?: Parameters<typeof checkGitPushOwnerQuotes>[0]["updates"];
   readonly remoteRef?: string;
   readonly gitBin?: string;
   readonly env?: Readonly<Record<string, string>>;
@@ -36,7 +39,7 @@ interface PushOverrides {
 
 function push(localSha: string, overrides: PushOverrides = {}): Promise<OwnerQuoteGuardOutcome> {
   return checkGitPushOwnerQuotes({
-    updates: [{ localRef: "refs/heads/topic", localSha, remoteRef: overrides.remoteRef ?? "refs/heads/topic", remoteSha: ZERO }],
+    updates: [...(overrides.before ?? []), { localRef: "refs/heads/topic", localSha, remoteRef: overrides.remoteRef ?? "refs/heads/topic", remoteSha: ZERO }],
     remoteName: "origin",
     remoteUrl: repo.remoteRepo,
     gitBin: overrides.gitBin ?? tool.realGitPath,
@@ -126,4 +129,40 @@ it("外发：原话整句、折行、拆在标题和正文里都拦，指明是�
   const passCode = split?.kind === "matched" ? split.passCode : "";
   expect(await send(head, tail, passCode)).toEqual({ kind: "bypassed" });
   expect(await send(QUOTE.fileLine, "普通正文", passCode)).toMatchObject({ kind: "matched", invalidPassProvided: true });
+});
+
+it("一次推几个引用时每个都查：前面是干净分支、是删除远端分支，后面那个带原话照拦", async () => {
+  const sha = await commitFiles(tool, repo.localRepo, { "docs/later.md": "干净内容\n" }, `按要求：${QUOTE.commitMsg}`);
+  await git(tool, repo.localRepo, ["reset", "-q", "--hard", cleanSha]);
+  const clean = { localRef: "refs/heads/clean", localSha: cleanSha, remoteRef: "refs/heads/clean", remoteSha: ZERO };
+  const deletion = { localRef: "(delete)", localSha: ZERO, remoteRef: "refs/heads/old", remoteSha: cleanSha };
+  const blocked = { kind: "matched", findings: [matching(/的提交说明$/u)] };
+  expect([await push(sha, { before: [clean] }), await push(sha, { before: [deletion] })]).toMatchObject([blocked, blocked]);
+});
+
+it("推送和外发都查 agy 槽位里的对话，往回看满 14 天：13 天前的照拦，15 天前的放行", async () => {
+  const [recent, old] = [fakeQuote("13 天前"), fakeQuote("15 天前")];
+  const now = Date.now();
+  writeAgyConversation(join(dir, "xdg-data", "agy-swap", "sessions", "slot-c", "antigravity-cli"), {
+    sessionId: "agy-window",
+    turns: [{ text: old, at: now - 15 * DAY_MS }, { text: recent, at: now - 13 * DAY_MS }],
+  });
+  const send = (text: string): Promise<OwnerQuoteGuardOutcome> =>
+    checkGhOutboundOwnerQuotes({ args: ["issue", "comment", "1"], parts: [{ label: "--body", text }], cwd: dir, env: tool.env });
+  const outcomes = [await send(recent), await send(old), await push(cleanSha, { remoteRef: `refs/heads/${recent}` }), await push(cleanSha, { remoteRef: `refs/heads/${old}` })];
+  expect(outcomes.map((o) => o.kind)).toEqual(["matched", "clean", "matched", "clean"]);
+});
+
+it("外发放行码连目标仓库一起认：换了 -R 指的仓库、换了 GH_REPO 都不认", async () => {
+  const send = (targetRepo: string, env: Readonly<Record<string, string>>): Promise<OwnerQuoteGuardOutcome> =>
+    checkGhOutboundOwnerQuotes({ args: ["issue", "comment", "1"], parts: [{ label: "--body", text: QUOTE.fileLine }], targetRepo, cwd: dir, env: { ...tool.env, ...env } });
+  const blocked = await send("org-a/repo", { GH_REPO: "org-a/repo" });
+  const pass = { [OWNER_QUOTE_PASS_ENV]: blocked.kind === "matched" ? blocked.passCode : "" };
+  const outcomes = [
+    await send("org-a/repo", { GH_REPO: "org-a/repo", ...pass }),
+    await send("org-b/repo", { GH_REPO: "org-a/repo", ...pass }),
+    await send("org-a/repo", { GH_REPO: "org-b/repo", ...pass }),
+  ];
+  const refused = { kind: "matched", invalidPassProvided: true };
+  expect(outcomes).toMatchObject([{ kind: "bypassed" }, refused, refused]);
 });

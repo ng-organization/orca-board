@@ -109,11 +109,12 @@ it("不认识的子命令、缓存目录建不起来、默认位置的清单写�
   expect(runs).toEqual(reasons.map((reason) => ({ exitCode: 2, stdout: "", stderr: `owner-quote: ${reason}\n` })));
 });
 
-it("不带位置参数时读默认位置的对话、写默认位置的缓存；update 也认 --exclude-file，写错照样退出 2", async () => {
+it("不带位置参数时读默认位置的对话、写默认位置的缓存；标准输入很长时末尾的原话也查得到；update 也认 --exclude-file，写错照样退出 2", async () => {
   const conversation = join(ws.dir, "home", ".claude", "projects", "-repo", "s1.jsonl");
   mkdirSync(dirname(conversation), { recursive: true });
   copyFileSync(ws.claudeFile, conversation);
   expect(parseCheck(await run(ws, ["check"], probeOf(OWNER.zhCard))).matched).toBe(true);
+  expect(parseCheck(await run(ws, ["check"], `${" ".repeat(300_000)}${probeOf(OWNER.zhCard)}`)).matched, "标准输入分几块到").toBe(true);
   expect(cacheLeaks(join(ws.dir, "xdg-cache"), ownerMessagesOf(ws), [conversation])).toEqual([]);
   const badList = writeListElsewhere(["workdir /tmp/some-private-place"]);
   expect(await run(ws, ["update", "--exclude-file", badList], "")).toEqual({ exitCode: 2, stdout: "", stderr: "owner-quote: exclude_list_invalid\n" });
