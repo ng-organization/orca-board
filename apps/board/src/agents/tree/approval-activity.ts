@@ -33,7 +33,9 @@ interface ExtractedApprovalFields {
 }
 
 const EMPTY_PENDING_APPROVALS: ReadonlyMap<AgentId, PendingQuestion> = new Map();
+const DESCRIPTION_KEYS = ["description", "Description"] as const;
 const FILE_PATH_KEYS = ["file_path", "TargetFile", "AbsolutePath", "Path", "path", "notebook_path"] as const;
+const URL_KEYS = ["url", "Url"] as const;
 const OPEN_URL_TOOL_NAMES: ReadonlySet<string> = new Set(["webfetch", "web_fetch"]);
 
 export const PendingApprovalsContext =
@@ -72,6 +74,20 @@ function cleanOptional(raw: string | null | undefined): string | null {
   if (raw === null || raw === undefined) return null;
   const collapsed = raw.replace(/\s+/gu, " ").trim();
   return collapsed.length > 0 ? collapsed : null;
+}
+
+function stripPairedOuterQuotes(value: string): string {
+  if (value.length >= 2) {
+    const first = value[0];
+    const last = value[value.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) return value.slice(1, -1);
+  }
+  return value;
+}
+
+function cleanUnquotedField(raw: string | null | undefined): string | null {
+  const cleaned = cleanOptional(raw);
+  return cleaned !== null ? cleanOptional(stripPairedOuterQuotes(cleaned)) : null;
 }
 
 function classifyApprovalToolKind(toolName: string): ApprovalToolKind {
@@ -194,7 +210,7 @@ function extractFromTruncatedApproval(
   toolKind: ApprovalToolKind,
 ): ExtractedApprovalFields {
   const topLevel = extractTopLevelJsonStrings(approval.inputPreview);
-  const prefixDesc = pickFromMap(topLevel, ["description"]);
+  const prefixDesc = cleanUnquotedField(pickFromMap(topLevel, DESCRIPTION_KEYS));
   const command =
     toolKind === "command"
       ? (cleanOptional(approval.command) ?? pickFromMap(topLevel, COMMAND_INPUT_KEYS))
@@ -206,13 +222,13 @@ function extractFromTruncatedApproval(
     summary !== null &&
     command !== null &&
     !isCommandSummaryFallback(approval.summary, summary, approval.command, command)
-      ? summary
+      ? cleanUnquotedField(summary)
       : null;
   return {
     toolKind,
     description: prefixDesc ?? hookCommandDesc,
-    filePath: pickFromMap(topLevel, FILE_PATH_KEYS),
-    url: pickFromMap(topLevel, ["url"]),
+    filePath: cleanUnquotedField(pickFromMap(topLevel, FILE_PATH_KEYS)),
+    url: cleanUnquotedField(pickFromMap(topLevel, URL_KEYS)),
     command,
   };
 }
@@ -230,9 +246,9 @@ function extractApprovalFields(
   if (fullInput === null) return extractFromTruncatedApproval(question, approval, toolKind);
   return {
     toolKind,
-    description: pickCleanString(fullInput, ["description"]),
-    filePath: pickCleanString(fullInput, FILE_PATH_KEYS),
-    url: pickCleanString(fullInput, ["url"]),
+    description: cleanUnquotedField(pickCleanString(fullInput, DESCRIPTION_KEYS)),
+    filePath: cleanUnquotedField(pickCleanString(fullInput, FILE_PATH_KEYS)),
+    url: cleanUnquotedField(pickCleanString(fullInput, URL_KEYS)),
     command:
       toolKind === "command"
         ? (cleanOptional(approval.command) ?? pickCleanString(fullInput, COMMAND_INPUT_KEYS))

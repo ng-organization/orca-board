@@ -120,6 +120,22 @@ function isOpaqueColor(bg: string): boolean {
   return bg !== "" && bg !== "transparent" && !/^rgba\([^)]*,\s*0(?:\.0+)?\)$/u.test(bg);
 }
 
+function assertStyleRowActivity(row: RowVisual, query: RowStyleQuery): void {
+  expect(row.found, `AI 行 ${query.name} 可见`).toBe(true);
+  expect(row.nameFontSize, `AI 名 ${query.name} 计算字号为 15px`).toBeCloseTo(15, 1);
+  if (query.terminalId === "m1:t2") {
+    expect(row.activityText, `停在批准上且无待批内容时，${query.name} 第二行不出现终端原话「${query.activity}」`).toBeNull();
+    return;
+  }
+  expect(row.activityText, `AI 行 ${query.name} 第二行显示在干什么（activity）`).toContain(query.activity);
+  expect(row.activityText ?? "", `AI 行 ${query.name} 第二行不包含状态词`).not.toMatch(STATUS_WORD_RE);
+  expect(row.activityFontSize, `AI 行 ${query.name} 说明字号为 13px`).toBeCloseTo(13, 1);
+  expect(
+    row.activityTop ?? -1,
+    `AI 行 ${query.name} 说明应在名字下方第二行（descTop=${String(row.activityTop)} vs nameBottom=${String(row.nameBottom)}）`,
+  ).toBeGreaterThanOrEqual((row.nameBottom ?? 0) - 4);
+}
+
 it("#647 验收 3（项目卡样式与字号、第二行不带状态词、读屏完整状态）：无描边浅底色卡与行、17px粗/15px/13px、第二行仅显示 activity、等你行读屏写全「等你 · 要批准」", async () => {
   await withU10Board(STYLE_SPECS, async ({ openDesktop }) => {
     const page = await openDesktop("zh-CN");
@@ -152,17 +168,10 @@ it("#647 验收 3（项目卡样式与字号、第二行不带状态词、读屏
     expect(waitingRow.rowMaxBorderPx, "等你行无描边（边框宽度 0px）").toBe(0);
 
     for (const query of STYLE_ROW_QUERIES) {
-      const row = requireRow(styles.rows, query.terminalId);
-      expect(row.found, `AI 行 ${query.name} 可见`).toBe(true);
-      expect(row.nameFontSize, `AI 名 ${query.name} 计算字号为 15px`).toBeCloseTo(15, 1);
-      expect(row.activityText, `AI 行 ${query.name} 第二行显示在干什么（activity）`).toContain(query.activity);
-      expect(row.activityText ?? "", `AI 行 ${query.name} 第二行不包含状态词`).not.toMatch(STATUS_WORD_RE);
-      expect(row.activityFontSize, `AI 行 ${query.name} 说明字号为 13px`).toBeCloseTo(13, 1);
-      expect(
-        row.activityTop ?? -1,
-        `AI 行 ${query.name} 说明应在名字下方第二行（descTop=${String(row.activityTop)} vs nameBottom=${String(row.nameBottom)}）`,
-      ).toBeGreaterThanOrEqual((row.nameBottom ?? 0) - 4);
+      assertStyleRowActivity(requireRow(styles.rows, query.terminalId), query);
     }
+    const waitingRowText = await page.locator(`${SIDEBAR_SCOPE} [data-terminal-id="m1:t2"]`).innerText();
+    expect(waitingRowText, "card-waiting 行内可见文字不出现终端原话「运行 pnpm test」").not.toContain("运行 pnpm test");
 
     expect(
       waitingRow.accessibleStatusTexts.some((text) => text.includes("等你 · 要批准")),

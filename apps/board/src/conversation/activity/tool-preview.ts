@@ -21,7 +21,7 @@ const EDIT_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   "edit", "multiedit", "edit_file",
   "replace_file_content", "multi_replace_file_content", "str_replace_editor", "notebookedit",
 ]);
-const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set(["write", "write_to_file"]);
+const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set(["write", "write_file", "write_to_file"]);
 
 const DEFAULT_MIDDLE_TRUNCATE_MAX = 56;
 const ToolInputObjectSchema = z.record(z.string(), z.unknown());

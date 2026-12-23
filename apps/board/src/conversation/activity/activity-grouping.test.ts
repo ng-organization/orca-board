@@ -231,6 +231,8 @@ it("formats bilingual multi-category trace labels and localizes built-in tool ac
 
   const writeTool = makeToolBlock({ id: "b-wr", toolName: "Write", summary: "src/out.ts" });
   expect(formatTraceGroupLabel("zh-CN", [writeTool])).toBe("写入 · src/out.ts");
+  const agyWriteFile = makeToolBlock({ id: "b-wf", toolName: "write_file", summary: "src/notes.md" });
+  expect(formatTraceGroupLabel("zh-CN", [agyWriteFile])).toBe("写入 · src/notes.md");
 
   const mcpTool = makeToolBlock({ id: "b-mcp", toolName: "mcp__demo__send", summary: "notify channel" });
   expect(formatTraceGroupLabel("zh-CN", [mcpTool])).toBe("mcp__demo__send · notify channel");

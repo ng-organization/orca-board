@@ -305,3 +305,27 @@ it.each(["write_file", "edit_file"])("#1487 criterion 4: names only the file for
   const pending = buildObservedToolApproval(toolName, { Path: '"/work/alpha/notes.md"', Content: '"hello"' });
   expect(resolveRowActivity("zh-CN", agent, pending).text).toBe("写文件 notes.md");
 });
+
+it("strips only one paired outer quote layer on filename, url, and description while keeping inner quotes intact", () => {
+  const agent = makeApprovalAgent({ provider: "agy" });
+  const quotedUrl = buildObservedToolApproval("web_fetch", { url: '"https://docs.example.test/hooks?q=\'1\'"' });
+  expect(resolveRowActivity("zh-CN", agent, quotedUrl).text).toBe("打开网址 https://docs.example.test/hooks?q='1'");
+
+  const quotedDescWithInner = buildObservedToolApproval("run_command", {
+    CommandLine: '"pnpm test"',
+    description: '"更新 "停住" 标记灰字"',
+  });
+  expect(resolveRowActivity("zh-CN", agent, quotedDescWithInner).text).toBe('更新 "停住" 标记灰字');
+
+  const doubleWrappedDesc = buildObservedToolApproval("write_file", {
+    Path: '"/work/alpha/notes.md"',
+    description: '""保留内层引号""',
+  });
+  expect(resolveRowActivity("zh-CN", agent, doubleWrappedDesc).text).toBe('"保留内层引号"');
+
+  const truncatedQuotedFile = buildObservedToolApproval("write_file", {
+    Path: '"/work/alpha/draft \'v2\'.md"',
+    Content: `"${"x".repeat(10_000)}"`,
+  });
+  expect(resolveRowActivity("zh-CN", agent, truncatedQuotedFile).text).toBe("写文件 draft 'v2'.md");
+});
