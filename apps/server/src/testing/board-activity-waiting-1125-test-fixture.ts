@@ -217,6 +217,22 @@ export async function openPhoneDrawer(page: Page): Promise<Locator> {
   await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().tap();
   const drawer = page.locator('[role="dialog"]').filter({ visible: true }).first();
   await drawer.waitFor({ state: "visible", timeout: 5_000 });
+  // 滑出来的途中也算「看得见」：等它贴住屏幕左边、连着 5 帧不动再往下走，不然量到的是半路上的位置。
+  const stoppedAt = z.number().nullable().parse(await page.evaluate(`new Promise((resolve) => {
+    const drawer = [...document.querySelectorAll('[role="dialog"]')].find((el) => el.checkVisibility());
+    const deadline = performance.now() + 5000;
+    let last = NaN, still = 0;
+    const check = () => {
+      const left = drawer.getBoundingClientRect().left;
+      still = left === last ? still + 1 : 0;
+      last = left;
+      if (still >= 5 && Math.abs(left) < 0.5) resolve(null);
+      else if (performance.now() > deadline) resolve(left);
+      else requestAnimationFrame(check);
+    };
+    check();
+  })`));
+  if (stoppedAt !== null) throw new Error(`抽屉 5 秒内没有贴住屏幕左边停稳，最后左边在 ${String(stoppedAt)}px`);
   await expandProjects(drawer, (t) => t.tap());
   return drawer;
 }
