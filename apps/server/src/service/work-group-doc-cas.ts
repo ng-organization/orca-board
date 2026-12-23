@@ -1,5 +1,6 @@
 import { HerdrDocNameSchema, type HerdrDocName } from "@orca-board/contract";
 import { z } from "zod";
+import { DescribedError } from "../adapters/failure-code.ts";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
@@ -11,7 +12,7 @@ const FallbackConflictErrorSchema = z.object({
   data: z.object({ kind: z.literal("conflict") }),
 });
 
-class DocCasConflictError extends Error {
+class DocCasConflictError extends DescribedError {
   readonly docName: HerdrDocName;
   readonly attempts: number;
 
