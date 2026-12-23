@@ -280,3 +280,4 @@ export * from "./claude-statusline/lifecycle-teardown.ts";
 export * from "./questions/askpass-frame-decoder.ts";
 export * from "./questions/askpass-wire.ts";
 export * from "./work-groups/orchestration-settings.ts";
+export * from "./work-groups/file-claims.ts";
