@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   LOCAL_MACHINE_CODE,
-  type AccountSelectionRecord, type AgentId, type RoleIdentity, type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type WorkGroupRosterDoc,
+  type AccountSelectionRecord, type AgentId, type FallbackSelection, type RoleIdentity, type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { AccountReservation } from "./work-group-account-reservations.ts";
@@ -36,6 +36,7 @@ interface CommitContext {
   readonly rollbackState: SpawnRollbackState;
   readonly machineCtx: MachineLookupContext;
   readonly accountSelection: AccountSelectionRecord | null;
+  readonly fallbackSelection?: FallbackSelection;
 }
 
 function registerAndTrackRole(params: CommitContext, agentId: AgentId, terminalId: string): void {
@@ -84,6 +85,9 @@ async function persistCommittedMember(params: CommitContext, agentId: AgentId, t
       deliveredReportSeq: 0,
       aiProgram: program.id,
       model: role.model,
+      ...(role.modelTier !== undefined ? { modelTier: role.modelTier } : {}),
+      rootRoleId: role.rootRoleId ?? role.id,
+      ...(params.fallbackSelection !== undefined ? { fallbackSelection: params.fallbackSelection } : {}),
       agentId,
       stagedDir: params.staged.dirPath,
       ...(params.preChecks.degradedToSameVendor ? { degradedToSameVendor: true } : {}),
@@ -141,6 +145,8 @@ export interface LaunchParams {
   readonly machineCtx: MachineLookupContext;
   readonly accountSelection: AccountSelectionRecord | null;
   readonly reservation: AccountReservation | null;
+  /** Which candidate of the role was started and which were passed over; kept on the roster member. */
+  readonly fallbackSelection?: FallbackSelection;
 }
 
 async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbackState, preparedToken: string) {
