@@ -1,8 +1,8 @@
-// 验收测试：#1347「在做」怎么写哪一步、怎么排、大单小单怎么合成一行。纯函数，手摆来源；口径见 #1347 的正文和四条留言。
+// 验收测试：#1347「在做」怎么写哪一步、怎么排、大单小单怎么合成一行。纯函数，手摆来源；口径见 #1347 的正文和五条留言。
 import { expect, it } from "vitest";
 import { z } from "zod";
 import {
-  buildOverview, down, gapOf, info, issueRef, mergedEntry, mergedOf, numbersOf, ok, okBlock, openIssue, openOf, progressOf, queueOf,
+  buildOverview, down, gapOf, info, issueRef, mergedEntry, mergedOf, numbersOf, ok, okBlock, openIssue, openOf, progressOf, queueOf, tree,
   type Fields, type Overview,
 } from "./work-overview-build-test-fixture.ts";
 
@@ -14,16 +14,6 @@ const family = (children: readonly number[], closed: readonly number[] = []): Fi
   info(200, PARENT_TITLE, { childNumbers: children }),
   ...children.map((number) => info(number, titleOf(number), { parentNumber: 200, closed: closed.includes(number) })),
 ]);
-/** 不止一层的单：每张大单带哪几张，名字都照 titleOf；`missing` 里的只有别人提到它，自己查不到。 */
-function tree(parents: Readonly<Record<number, readonly number[]>>, { closed = [], missing = [] }: { closed?: readonly number[]; missing?: readonly number[] } = {}): Fields {
-  const links = Object.entries(parents).map(([parent, children]) => ({ parent: Number(parent), children }));
-  const numbers = new Set(links.flatMap(({ parent, children }) => [parent, ...children]));
-  return ok([...numbers].filter((number) => !missing.includes(number)).map((number) => info(number, titleOf(number), {
-    parentNumber: links.find(({ children }) => children.includes(number))?.parent ?? null,
-    childNumbers: links.find(({ parent }) => parent === number)?.children ?? [],
-    closed: closed.includes(number),
-  })));
-}
 const plainRow = (number: number, step: Parameters<typeof progressOf>[0], title: string | null = null): Fields =>
   ({ issue: issueRef(number, title), progress: progressOf(step), children: [], childrenTotal: 0 });
 const doingChild = (number: number, step: Parameters<typeof progressOf>[0]): Fields =>
@@ -83,20 +73,19 @@ it("补充 1：合入了的、早就关了的小单不列，只算进总数；�
   const overview = await buildOverview({
     openIssues: openOf([openIssue(201, [["coding", 10]]), openIssue(205, [["coding", 20]])]),
     mergedEntries: mergedOf([mergedEntry(203, 5, 1303)]),
-    issueInfo: family([201, 202, 203, 204, 205], [202, 205]),
+    issueInfo: tree({ 200: [201, 202, 203, 204, 205] }, { closed: [202, 205], missing: [203] }, titleOf),
   });
   expect(inProgressOf(overview)).toEqual(okBlock([{
-    issue: issueRef(200, PARENT_TITLE), progress: null, childrenTotal: 5,
+    issue: issueRef(200, titleOf(200)), progress: null, childrenTotal: 5,
     children: [doingChild(201, ["coding", 10]), idleChild(204, null), doingChild(205, ["coding", 20])],
   }]));
 });
 
-it("补充 2：小单全合入，或一张都没开工也没排着：流水账里大单还是「拆单」，也不列", async () => {
-  const openIssues = openOf([openIssue(200, [["breakdown", 0]])]);
+it("补充 2：小单全合入，流水账里大单还是「拆单」；或者大单、小单都没开工也没排着：都不列", async () => {
   const allMerged = await buildOverview({
-    openIssues, mergedEntries: mergedOf([mergedEntry(202, 5, 1302)]), issueInfo: family([201, 202], [201, 202]),
+    openIssues: openOf([openIssue(200, [["breakdown", 0]])]), mergedEntries: mergedOf([mergedEntry(202, 5, 1302)]), issueInfo: family([201, 202], [201, 202]),
   });
-  const noneStarted = await buildOverview({ openIssues, issueInfo: family([201, 202]) });
+  const noneStarted = await buildOverview({ issueInfo: family([201, 202]) });
   expect([allMerged.inProgress, noneStarted.inProgress]).toEqual([okBlock([]), okBlock([])]);
 });
 
@@ -140,7 +129,7 @@ it.each([
       openIssue(200, [["breakdown", 0]]), openIssue(210, [["breakdown", 1]]), openIssue(301, [["coding", 5]]),
       openIssue(203, [["reviewing", 20]]), openIssue(211, [["coding", 10]]),
     ]),
-    issueInfo: tree(parents, { closed }),
+    issueInfo: tree(parents, { closed }, titleOf),
   });
   expect(inProgressOf(overview), name).toEqual(okBlock([
     plainRow(301, ["coding", 5]),
@@ -154,7 +143,7 @@ it.each([
 it("补充四第 1 条：最上面那张查不到：停在查得到的那一层", async () => {
   const overview = await buildOverview({
     openIssues: openOf([openIssue(211, [["coding", 10]]), openIssue(221, [["reviewing", 20]])]),
-    issueInfo: tree({ 200: [210], 210: [211, 220], 220: [221] }, { missing: [200] }),
+    issueInfo: tree({ 200: [210], 210: [211, 220], 220: [221] }, { missing: [200] }, titleOf),
   });
   expect(inProgressOf(overview)).toEqual(okBlock([{
     issue: issueRef(210, titleOf(210)), progress: null, childrenTotal: 2, children: [doingChild(211, ["coding", 10]), doingChild(221, ["reviewing", 20])],
@@ -165,7 +154,7 @@ it("补充四第 1 条：父子关系绕成圈：不卡死，圈里的单各自�
   const overview = await buildOverview({
     openIssues: openOf([openIssue(201, [["coding", 10]]), openIssue(202, [["reviewing", 20]]), openIssue(204, [["judging", 30]])]),
     groupQueues: ok([queueOf(202, [203])]),
-    issueInfo: tree({ 201: [202], 202: [203], 203: [201], 204: [204] }),
+    issueInfo: tree({ 201: [202], 202: [203], 203: [201], 204: [204] }, {}, titleOf),
   });
   expect(overview.inProgress).toEqual(okBlock([
     plainRow(201, ["coding", 10], titleOf(201)), plainRow(202, ["reviewing", 20], titleOf(202)), plainRow(204, ["judging", 30], titleOf(204)),
@@ -188,8 +177,10 @@ it.each([
   ["小单都做完了", [201, 202]],
   ["小单都还没开工也没排", []],
 ])("补充四第 2 条：%s，在做没有大单那一行：大单排着就照常列进排队", async (name, closed) => {
-  const overview = await buildOverview({ groupQueues: ok([queueOf(101, [200])]), issueInfo: family([201, 202], closed) });
-  expect(overview.inProgress, name).toEqual(okBlock([]));
+  const overview = await buildOverview({
+    openIssues: openOf([openIssue(101, [["coding", 10]])]), groupQueues: ok([queueOf(101, [200])]), issueInfo: family([201, 202], closed),
+  });
+  expect(overview.inProgress, name).toEqual(okBlock([plainRow(101, ["coding", 10])]));
   expect(overview.queued, name).toEqual(okBlock([{ issue: issueRef(200, PARENT_TITLE), waitingFor: { type: "group_predecessor", number: 101 } }]));
 });
 
