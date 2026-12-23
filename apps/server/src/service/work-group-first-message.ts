@@ -23,23 +23,33 @@ function isRefusedAsStarting(err: unknown): boolean {
 
 type SendingReached = "nothing_sent" | "send_failed" | "sent";
 
+interface WatchedSending {
+  readonly port: HerdrDispatchPort;
+  readonly reached: () => SendingReached;
+  /** Why the last attempt failed, as a known code; null when it did not. The delivery rewraps the error, which loses it. */
+  readonly failedWith: () => string | null;
+}
+
 /** The same port, noting how far sending got. */
-function watchSending(dispatch: HerdrDispatchPort): { readonly port: HerdrDispatchPort; readonly reached: () => SendingReached } {
+function watchSending(dispatch: HerdrDispatchPort): WatchedSending {
   let reached: SendingReached = "nothing_sent";
+  let failedWith: string | null = null;
   const port: HerdrDispatchPort = {
     runTerminal: (params) => dispatch.runTerminal(params),
     sendToTerminal: async (params) => {
       try {
         const result = await dispatch.sendToTerminal(params);
         reached = "sent";
+        failedWith = null;
         return result;
       } catch (err: unknown) {
+        failedWith = failureCode(err);
         if (!isRefusedAsStarting(err)) reached = "send_failed";
         throw err;
       }
     },
   };
-  return { port, reached: () => reached };
+  return { port, reached: () => reached, failedWith: () => failedWith };
 }
 
 function nameFailure(reached: SendingReached, state: string): DeliveryFailure {
@@ -63,7 +73,7 @@ export async function deliverFirstMessage(params: FirstMessageParams): Promise<F
   } catch (err: unknown) {
     const state = await readLaunchedState(params);
     const failure = nameFailure(sending.reached(), state);
-    params.logger.warn("work_group_first_message_failed", { terminal: address, step: failure, reason: failureCode(err) });
+    params.logger.warn("work_group_first_message_failed", { terminal: address, step: failure, reason: sending.failedWith() ?? failureCode(err) });
     throw deliveryError(failure, address, state);
   }
   if (warning !== undefined) params.logger.warn("work_group_first_message_unconfirmed", { terminal: address, reason: warning });
