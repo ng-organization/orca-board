@@ -96,7 +96,7 @@
 - 两张单抢到同一个号时，Git 不会冲突，合并队列在合到一起的内容上重跑检查会红；后合的那张把自己的文件改成下一个号，不碰别人的文件。
 - **已经合入主干的迁移，不许改号、改内容、删掉**，旧清单里的也一样；要改就再加一版。「改成下一个号」只适用于还没合入的。升过的库只认号：把已用过的号换成别的内容，号仍然连着，程序什么都不跑也不报错，新表就没建。由一条测试拿分支跟主干分叉处（`git merge-base`）的迁移文件和旧清单里的各版来比，动了就红；不跟主干最新的比，免得落后的分支被误判。
 - **「最新是第几版」只从文件算，不再手写。** `packages/host-runtime/src/release/dependency-checks.ts` 的 `SUPPORTED_SQLITE_SCHEMA_VERSION` 现在是手写的数，命令工具接管旧服务和升级前检查都用它，而命令工具不许引后台。改成 `host-runtime` 里的函数看迁移文件夹的文件名取最大号，一份都没有时用旧清单封住时的号。
-- 有三份受保护的验收测试，每加一版就得改，做迁移这一块时一次改好，以后不用再动：`sqlite-migration-list.hub-removal.acceptance.integration.test.ts` 和 `sqlite-migration-list.hub-removal-startup.acceptance.e2e.test.ts` 写死了升到最新后的全部表，前一份改成只跑到、只比到当时那一版，后一份起的是真后台、总会升到最新，改成查「当时那些表都还在，没有 `hub_` 开头的」；`sqlite-migration-list.acceptance.test.ts` 拿「旧清单最大号加 1」当夹具的号，改成把夹具写成一份迁移小文件，放进临时的迁移文件夹。其余写死版本号的测试也从程序取。
+- 写死版本号或全部表的旧测试改一次，以后加迁移不用再动：原来查旧库升级的两份 hub-removal 测试已并进 `sqlite-old-db-upgrade.e2e.test.ts`，只查还在用的表和数据都在、后台起得来，加表不用改它；`sqlite-migration-list.acceptance.test.ts` 拿「旧清单最大号加 1」当夹具的号，改成把夹具写成一份迁移小文件，放进临时的迁移文件夹。其余写死版本号的测试也从程序取。
 - 升级前备份、库比程序新时拒绝启动，都不变。
 
 ### 8. 只减不增
