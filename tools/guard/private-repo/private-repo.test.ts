@@ -1,7 +1,7 @@
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createGuardTempDir, removeGuardTempDir } from "../../testing/fixtures/guard-workspace.ts";
+import { createGuardTempDir, removeGuardTempDir } from "../../testing/temp-cleanup/guard-workspace.ts";
 import {
   DEFAULT_VISIBILITY_TIMEOUT_MS,
   checkPrivateGitHubPushTarget,

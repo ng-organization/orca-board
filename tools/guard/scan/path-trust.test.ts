@@ -1,7 +1,7 @@
 import { chmod, mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { createGuardTempDir, removeGuardTempDir } from "../../testing/fixtures/guard-workspace.ts";
+import { createGuardTempDir, removeGuardTempDir } from "../../testing/temp-cleanup/guard-workspace.ts";
 import { checkBinaryPathTrust, type PathTrustPolicy } from "./path-trust.ts";
 
 let tempDir: string;

@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { buildFakeGitHubToken, spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
-import { readGhCalls, writeRecordingGh } from "../../testing/fixtures/guard-workspace.ts";
+import { readGhCalls, writeRecordingGh } from "../../testing/temp-cleanup/guard-workspace.ts";
 import {
   CHECK_GIT_PUSH_SCRIPT,
   GIT_PUSH_SHIM_SCRIPT,

@@ -1,8 +1,8 @@
 import { chmod, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commitTestFile, runRealGit, writeExecutableScript } from "./guard-runner.ts";
-import { removeReadOnlyTree } from "./writable-tree-cleanup.ts";
+import { commitTestFile, runRealGit, writeExecutableScript } from "../fixtures/guard-runner.ts";
+import { removeReadOnlyTree } from "../fixtures/writable-tree-cleanup.ts";
 
 type GitEnv = Readonly<Record<string, string | undefined>>;
 
