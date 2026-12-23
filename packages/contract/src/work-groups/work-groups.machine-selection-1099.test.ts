@@ -1,4 +1,5 @@
-// #1099 验收测试（标准 1：选设备依据契约与防泄露边界；标准 2：rankCandidateMachines / resolveEffectiveMaxHeavyTasks 全分支与埋错）。
+// #1099 验收测试（标准 1：选设备依据契约与防泄露边界；标准 2：rankCandidateMachines 全分支与埋错）。
+// #1257 标准 11 改过判法（ADR 0033「改口」第 2、3 条）：不设重活上限；探测失败、缺项都是「查不到，先等」。下面的约定按改后的写。
 // 被测代码工人动手前还不存在：新增 packages/contract/src/work-groups/machine-selection.ts，并从 packages/contract/src/index.ts 导出。
 // 测试经 "../index.ts" 命名空间按名字取导出，没有功能代码时 typecheck / lint 照过、vitest 必红。
 // 测试即约定，小单没写死的地方这样定（照此实现，测试一字不改应全绿）：
@@ -7,19 +8,18 @@
 //     MachineLoadStatusSchema       z.enum(["ok", "unreachable", "probe_timeout", "probe_failed"])
 //     MachineLoadSnapshotSchema     { machineCode: MachineCode; status; loadAvg1m: number | null; cpuCores: number | null;
 //                                     loadPerCore: number | null; availableMemoryPct: number | null; memoryPressure; sampledAtMs: number }
-//     MachineSkipReasonSchema       z.enum([...第一类 6 个, ...第二类 6 个])（原因码照小单原文）
+//     MachineSkipReasonSchema       z.enum：第一类 machine_unreachable、machine_busy、machine_load_high、machine_memory_pressure、
+//                                   machine_probe_timeout、machine_probe_failed、machine_load_missing、machine_cores_missing、machine_memory_missing，
+//                                   加第二类其余 5 个；没有 machine_heavy_limit
 //     MachineSelectionRecordSchema  z.strictObject({ selectedMachineCode: MachineCode | null; queued: boolean; queueEntryId?: string;
 //                                     totalCandidates: number; skippedByReason: Record<string, number>;
 //                                     skippedSample: 最多 8 条，每条 strictObject { machineCode; reason; allReasons? } })
-// - resolveEffectiveMaxHeavyTasks(cpuCores: number, limits: MachineAdmissionLimits, machineOverrideMaxHeavyTasks: number | undefined)
-//     → number | null（null = 不限）
 // - rankCandidateMachines(input) 同步、无副作用。input：
-//     candidates: readonly { machineCode: MachineCode; registered: boolean; configOrder: number; overrideMaxHeavyTasks?: number }[]
+//     candidates: readonly { machineCode: MachineCode; registered: boolean; configOrder: number }[]
 //     snapshots: ReadonlyMap<MachineCode, MachineLoadSnapshot>   （缺键 = 没有快照，按 machine_unreachable）
-//     heavyTaskLoads: ReadonlyMap<MachineCode, number>          （各设备 effectiveHeavyTaskLoad，缺键按 0）
-//     effectiveHeavyWorkload: boolean
+//     heavyTaskLoads: ReadonlyMap<MachineCode, number>          （各设备 effectiveHeavyTaskLoad，缺键按 0；只用来排先后，不跟上限比）
 //     exemptFromLoadAdmission: boolean
-//     limits: MachineAdmissionLimits = { machineMaxLoadPerCore: number; machineMinAvailableMemPct: number; machineCoresPerHeavyTask: number }
+//     limits: MachineAdmissionLimits = { machineMaxLoadPerCore: number; machineMinAvailableMemPct: number }
 //   返回 { admitted, deferred, rejected, shouldQueue, record }：
 //     admitted   可准入设备，最该选的在前，每项至少 { machineCode, memoryCriticalWarning?: boolean }
 //     deferred   第一类暂缓可排队，每项 { machineCode, reason, allReasons? }（reason 为主原因，allReasons 列全部命中原因）
@@ -38,7 +38,7 @@ import * as contractNamespace from "../index.ts";
 type Json = Record<string, unknown>;
 
 const NOW_MS = Date.parse("2026-12-21T08:00:00.000Z");
-const LIMITS = { machineMaxLoadPerCore: 1.5, machineMinAvailableMemPct: 15, machineCoresPerHeavyTask: 4 } as const;
+const LIMITS = { machineMaxLoadPerCore: 1.5, machineMinAvailableMemPct: 15 } as const;
 const TEST_FILE = /\.test\.tsx?$/u;
 
 function contractExport(name: string): unknown {
@@ -85,14 +85,11 @@ interface MachineSpec {
   readonly snapshot?: Json | null;
   readonly heavyLoad?: number;
   readonly configOrder?: number;
-  readonly overrideMaxHeavyTasks?: number;
 }
 
 interface RankScenario {
   readonly machines: readonly MachineSpec[];
-  readonly effectiveHeavyWorkload?: boolean;
   readonly exemptFromLoadAdmission?: boolean;
-  readonly limits?: Partial<Record<keyof typeof LIMITS, number>>;
 }
 
 function buildRankInput(scenario: RankScenario): Json {
@@ -102,15 +99,13 @@ function buildRankInput(scenario: RankScenario): Json {
       machineCode: machine.code,
       registered: machine.registered ?? true,
       configOrder: machine.configOrder ?? index,
-      ...(machine.overrideMaxHeavyTasks === undefined ? {} : { overrideMaxHeavyTasks: machine.overrideMaxHeavyTasks }),
     })),
     snapshots: new Map(machines.flatMap((machine): [string, Json][] =>
       machine.snapshot === null ? [] : [[machine.code, machine.snapshot ?? okSnapshot(machine.code)]])),
     heavyTaskLoads: new Map(machines.flatMap((machine): [string, number][] =>
       machine.heavyLoad === undefined ? [] : [[machine.code, machine.heavyLoad]])),
-    effectiveHeavyWorkload: scenario.effectiveHeavyWorkload ?? true,
     exemptFromLoadAdmission: scenario.exemptFromLoadAdmission ?? false,
-    limits: { ...LIMITS, ...scenario.limits },
+    limits: LIMITS,
   };
 }
 
@@ -204,7 +199,10 @@ const BUSY_CASES: readonly { readonly label: string; readonly reason: string; re
   { label: "内存压力 warn", reason: "machine_memory_pressure", spec: (code) => ({ code, snapshot: okSnapshot(code, { memoryPressure: "warn" }) }) },
   { label: "内存压力 critical", reason: "machine_memory_pressure", spec: (code) => ({ code, snapshot: okSnapshot(code, { memoryPressure: "critical" }) }) },
   { label: "可用内存低于线", reason: "machine_memory_pressure", spec: (code) => ({ code, snapshot: okSnapshot(code, { availableMemoryPct: 14 }) }) },
-  { label: "重活数达上限（8 核每 4 核 1 个，已有 2 个）", reason: "machine_heavy_limit", spec: (code) => ({ code, heavyLoad: 2, snapshot: okSnapshot(code, { cpuCores: 8 }) }) },
+  { label: "探测失败", reason: "machine_probe_failed", spec: (code) => ({ code, snapshot: failedSnapshot(code, "probe_failed") }) },
+  { label: "探到了但缺负载", reason: "machine_load_missing", spec: (code) => ({ code, snapshot: okSnapshot(code, { loadPerCore: null }) }) },
+  { label: "探到了但缺核数", reason: "machine_cores_missing", spec: (code) => ({ code, snapshot: okSnapshot(code, { loadPerCore: null, loadAvg1m: 19.5, cpuCores: null }) }) },
+  { label: "探到了但缺可用内存", reason: "machine_memory_missing", spec: (code) => ({ code, snapshot: okSnapshot(code, { availableMemoryPct: null }) }) },
   { label: "探测超时", reason: "machine_probe_timeout", spec: (code) => ({ code, snapshot: failedSnapshot(code, "probe_timeout") }) },
   { label: "断开（unreachable）", reason: "machine_unreachable", spec: (code) => ({ code, snapshot: failedSnapshot(code, "unreachable") }) },
   { label: "断开（没有快照）", reason: "machine_unreachable", spec: (code) => ({ code, snapshot: null }) },
@@ -221,15 +219,12 @@ describe("标准 2 ②：两台都忙或断开时排队", () => {
     expect(result.shouldQueue).toBe(true);
   });
 
-  it("标准 2 ② 边界：重活数恰好达上限算忙；单核负载恰好等于线、可用内存恰好等于线不算忙", () => {
-    const result = rank({
-      machines: [
-        { code: "m2", heavyLoad: 2, snapshot: okSnapshot("m2", { cpuCores: 8 }) },
-        { code: "m3", snapshot: okSnapshot("m3", { loadPerCore: 1.5, availableMemoryPct: 15 }) },
-      ],
-    });
-    expect(result.admitted.map((entry) => entry.machineCode)).toEqual(["m3"]);
-    expect(reasonsOf(result.deferred, "m2")).toContain("machine_heavy_limit");
+  it("标准 2 ② 边界：单核负载恰好等于线、可用内存恰好等于线不算忙；重活多也不算忙，只是排在后面", () => {
+    const heavy: MachineSpec = { code: "m2", heavyLoad: 2, snapshot: okSnapshot("m2", { cpuCores: 8 }) };
+    const onTheLine: MachineSpec = { code: "m3", snapshot: okSnapshot("m3", { loadPerCore: 1.5, availableMemoryPct: 15 }) };
+    const result = rank({ machines: [heavy, onTheLine] });
+    expect(result.admitted.map((entry) => entry.machineCode)).toEqual(["m3", "m2"]);
+    expect(result.deferred).toEqual([]);
   });
 });
 
@@ -267,8 +262,9 @@ describe("标准 2 ④：多台空闲设备按 (effectiveHeavyTaskLoad, loadPerC
     expect(order).toEqual(["m3", "m4", "m2"]);
   });
 
-  it("标准 2 ④ 重活负载相同时单核负载低的排前，压过内存压力档与配置顺序，单核负载为 null 的排最后（埋错：loadPerCore 排序反过来必红）", () => {
+  it("标准 2 ④ 重活负载相同时单核负载低的排前，压过内存压力档与配置顺序，单核负载为 null 的（免查负载时才放行）排最后（埋错：loadPerCore 排序反过来必红）", () => {
     const order = admittedCodes({
+      exemptFromLoadAdmission: true,
       machines: [
         { code: "m2", snapshot: okSnapshot("m2", { loadPerCore: 0.9 }) },
         { code: "m3", snapshot: okSnapshot("m3", { loadPerCore: 0.2, memoryPressure: "unknown" }) },
@@ -293,36 +289,58 @@ describe("标准 2 ④：多台空闲设备按 (effectiveHeavyTaskLoad, loadPerC
   });
 });
 
-describe("标准 2 ⑤：resolveEffectiveMaxHeavyTasks 与按设备覆盖", () => {
-  const resolveMax = (cpuCores: number, coresPerHeavyTask: number, override: number | undefined): unknown =>
-    callContract("resolveEffectiveMaxHeavyTasks", [cpuCores, { ...LIMITS, machineCoresPerHeavyTask: coresPerHeavyTask }, override]);
-
-  it("标准 2 ⑤ 按核数自适应：32 核每 4 核 1 个 → 8，向下取整且至少 1", () => {
-    expect(resolveMax(32, 4, undefined)).toBe(8);
-    expect(resolveMax(10, 4, undefined)).toBe(2);
-    expect(resolveMax(2, 4, undefined)).toBe(1);
+describe("标准 2 ⑤（#1257 标准 11 改）：重活数不设上限", () => {
+  it("标准 11 重活再多，内存和负载没过线就放行、不排队；旧的上限入参传进来也不拦（埋错：把重活上限加回来必红）", () => {
+    const input = buildRankInput({ machines: [{ code: "m2", heavyLoad: 100, snapshot: okSnapshot("m2", { cpuCores: 2 }) }] });
+    const withOldCaps = {
+      ...input, effectiveHeavyWorkload: true, limits: { ...LIMITS, machineCoresPerHeavyTask: 4 },
+      candidates: [{ machineCode: "m2", registered: true, configOrder: 0, overrideMaxHeavyTasks: 1 }],
+    };
+    for (const each of [input, withOldCaps]) {
+      const result = RankResultSchema.parse(callContract("rankCandidateMachines", [each]));
+      expect(result.admitted.map((entry) => entry.machineCode)).toEqual(["m2"]);
+      expect(result.deferred).toEqual([]);
+      expect(result.shouldQueue).toBe(false);
+    }
   });
 
-  it("标准 2 ⑤ machineCoresPerHeavyTask = 0 时返回 null（不限），不做除以零", () => {
-    expect(resolveMax(32, 0, undefined)).toBeNull();
+  it("标准 11 原因码里没有 machine_heavy_limit，上限算法也不再导出", () => {
+    expect(recordSchema().safeParse({ ...VALID_RECORD, skippedByReason: {}, skippedSample: [{ machineCode: "m3", reason: "machine_heavy_limit" }] }).success).toBe(false);
+    expect(Object.keys(contractNamespace)).not.toContain("resolveEffectiveMaxHeavyTasks");
+  });
+});
+
+describe("标准 11（#1257）：查不到的先等，不当成永远不行，也不当成没过线", () => {
+  const unknownMachines: readonly MachineSpec[] = [
+    { code: "m2", snapshot: failedSnapshot("m2", "probe_failed") },
+    { code: "m3", snapshot: okSnapshot("m3", { loadPerCore: null, availableMemoryPct: null }) },
+  ];
+
+  it("标准 11 探测失败和缺项的都进 deferred，缺几项报几项，依据能过 MachineSelectionRecordSchema；旁边有空闲的就用空闲的", () => {
+    const result = rank({ machines: unknownMachines });
+    expect(result.rejected).toEqual([]);
+    expect(new Set(reasonsOf(result.deferred, "m2"))).toEqual(new Set(["machine_probe_failed"]));
+    expect(new Set(reasonsOf(result.deferred, "m3"))).toEqual(new Set(["machine_load_missing", "machine_memory_missing"]));
+    expect(result.shouldQueue).toBe(true);
+    expect(recordSchema().safeParse(result.record).success, JSON.stringify(result.record)).toBe(true);
+    const withIdle = rank({ machines: [...unknownMachines, { code: "m4" }] });
+    expect(withIdle.admitted.map((entry) => entry.machineCode)).toEqual(["m4"]);
+    expect(withIdle.shouldQueue).toBe(false);
   });
 
-  it("标准 2 ⑤ 按设备覆盖：0 表示不限（null），正整数直接用且优先于按核数推算", () => {
-    expect(resolveMax(32, 4, 0)).toBeNull();
-    expect(resolveMax(32, 4, 3)).toBe(3);
-    expect(resolveMax(32, 0, 3)).toBe(3);
-  });
-
-  it("标准 2 ⑤ rankCandidateMachines 照覆盖值拦重活：覆盖 1 且已有 1 个判 machine_heavy_limit，覆盖 0 或每核数为 0 时不拦", () => {
+  it("标准 11 免查负载的：缺项照样放行；连不上、超时、探测失败仍然要等", () => {
     const result = rank({
+      exemptFromLoadAdmission: true,
       machines: [
-        { code: "m2", heavyLoad: 1, overrideMaxHeavyTasks: 1 },
-        { code: "m3", heavyLoad: 50, overrideMaxHeavyTasks: 0 },
+        { code: "m2", snapshot: okSnapshot("m2", { loadPerCore: null, cpuCores: null, availableMemoryPct: null }) },
+        { code: "m3", snapshot: failedSnapshot("m3", "unreachable") },
+        { code: "m4", snapshot: failedSnapshot("m4", "probe_timeout") },
+        { code: "m5", snapshot: failedSnapshot("m5", "probe_failed") },
       ],
     });
-    expect(result.admitted.map((entry) => entry.machineCode)).toEqual(["m3"]);
-    expect(reasonsOf(result.deferred, "m2")).toContain("machine_heavy_limit");
-    expect(admittedCodes({ machines: [{ code: "m2", heavyLoad: 100 }], limits: { machineCoresPerHeavyTask: 0 } })).toEqual(["m2"]);
+    expect(result.admitted.map((entry) => entry.machineCode)).toEqual(["m2"]);
+    expect(codesOf(result.deferred)).toEqual(["m3", "m4", "m5"]);
+    expect(result.rejected).toEqual([]);
   });
 });
 
