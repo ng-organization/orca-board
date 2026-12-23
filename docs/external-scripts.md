@@ -4,7 +4,7 @@
 
 ## 检查：`pnpm run check:external-scripts`
 
-在 `pnpm run check` 里跑，查 git 跟踪的这几类文件：章程（`packages/charters/`）、默认编排表（`packages/host-runtime/src/config/` 下的 `.toml`）、根目录的 `AGENTS.md` 和 `CLAUDE.md`、`docs/`、`.github/workflows/`。
+在 `pnpm run check` 里跑，查 git 跟踪的这几类文件：章程（`packages/charters/`，不含测试文件 `*.test.ts`，它们不会发给 AI）、默认编排表（`packages/host-runtime/src/config/` 下的 `.toml`）、根目录的 `AGENTS.md` 和 `CLAUDE.md`、`docs/`、`.github/workflows/`。
 
 **会拦下的**，报出文件、行、列：
 
