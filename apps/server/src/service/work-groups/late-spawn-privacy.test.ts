@@ -106,16 +106,17 @@ const ADDRESS = `${REMOTE}/t101`;
 
 type Spawned = Awaited<ReturnType<typeof spawnBroken>>;
 
-/** 先开组，再照 `how` 弄坏，起一个角色；`logs` 是起角色期间写的日志，每条一行。 */
-async function spawnBroken(how: Broken, body: Readonly<Record<string, unknown>> = WORKER, waitMs = 0) {
-  const env = await startMemorySpawn({ toml: ONE_CANDIDATE, wrap: breakable });
+/** 先开组（给了 `peerModel` 就先起一个用它的工人），再照 `how` 弄坏，起一个角色；`logs` 是起角色期间写的日志，每条一行。 */
+async function spawnBroken(how: Broken, body: Readonly<Record<string, unknown>> = WORKER, waitMs = 0, peerModel?: string) {
+  const env = await startMemorySpawn({ toml: `${ONE_CANDIDATE}${peerModel === undefined ? "" : `[roles.worker]\nmodel = "${peerModel}"\n`}`, wrap: breakable });
   const groupId = await env.startGroup();
+  if (peerModel !== undefined) expect(JSON.stringify(await env.spawn(groupId, WORKER)), "先起的工人").toContain('"status":200');
   const before = env.logs.length;
   broken = how;
   if (waitMs > 0) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const pending = env.spawn(groupId, body);
   if (waitMs > 0) await vi.advanceTimersByTimeAsync(waitMs);
-  const { status, text } = await pending;
+  const { status, text } = await pending.finally(() => { broken = {}; });
   return { status, text, logs: env.logs.slice(before), runs: env.wiring.spawn.runs, core: env.core };
 }
 
@@ -127,9 +128,9 @@ function expectAnswer({ status, text, logs }: Spawned, expected: number, ...says
   for (const part of says) expect(text).toMatch(part);
 }
 
-/** 弄坏一条命令起角色，查过返回和日志，交回起了几个终端。 */
-async function runsAfter(part: RegExp, reply: Reply, expected: number, says: readonly RegExp[] = [], body: Readonly<Record<string, unknown>> = WORKER): Promise<number> {
-  const spawned = await spawnBroken(breakExec(part, reply), body);
+/** 弄坏一条命令起角色，查过返回和日志，交回一共起了几个终端（先起的工人也算）。 */
+async function runsAfter(part: RegExp, reply: Reply, expected: number, says: readonly RegExp[] = [], body: Readonly<Record<string, unknown>> = WORKER, peerModel?: string): Promise<number> {
+  const spawned = await spawnBroken(breakExec(part, reply), body, 0, peerModel);
   expectAnswer(spawned, expected, ...says);
   return spawned.runs.length;
 }
@@ -207,7 +208,9 @@ describe("核对模型没成", () => {
 
   const REVIEWER = { role: "reviewer", machine: REMOTE, name: "rv" };
   it.each([ON_STDERR, ...THROWN])("起角色照旧被拒，工人核对自己的模型、审查数设备上有几家模型都一样：$how", async ({ reply, says }) => {
-    for (const body of [WORKER, REVIEWER]) expect(await runsAfter(/^agy models/u, reply, 400, [/model check/iu, says], body)).toBe(0);
+    expect(await runsAfter(/^agy models/u, reply, 400, [/model check/iu, says], WORKER)).toBe(0);
+    // 组里已有同一家的工人，审查才要数设备上有几家模型；抛异常时这一路只写归哪一类。
+    expect(await runsAfter(/^agy models/u, reply, 400, [/model check/iu, reply instanceof Error ? /\bmodel_check_exec_failed\b/u : says], REVIEWER, "claude-sonnet-5-5-high"), "只有先起的工人").toBe(1);
   });
 
   it.each([{ code: 1, stderr: `${RAW}: command not found` }, enoent])("审查数设备上有几家模型时，别的程序没装：照旧跳过它、起得来（第 %# 种）", async (reply) => {
