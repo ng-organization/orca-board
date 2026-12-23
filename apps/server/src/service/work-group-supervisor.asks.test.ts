@@ -28,6 +28,16 @@ it("答过的、被新问法顶掉的不提醒，哪怕还标着没读；没答�
   for (const gone of ["答过的", "顶掉的"]) expect(pushed).not.toContain(gone);
 });
 
+it("标成已读、还没答的照样提醒：读没读跟答没答无关；已读的别的上报不再提醒", async () => {
+  const rig = await startAsksRig();
+  rig.putInbox(GROUP_A, [
+    askEntry("t1#1", { summary: "读过没答", read: true }), askEntry("t5#1", { summary: "读过的卡住", kind: "stuck", read: true }, null),
+    askEntry("t1#2", { summary: "没读没答" }),
+  ]);
+  expect(await reportNotices(rig)).toEqual(["读过没答", "没读没答"]);
+  expect(rig.textsTo("t8").filter((text) => text.includes("读过没答"))).toHaveLength(1);
+});
+
 it("答完、后台重启：不再提醒；没答的重启后还在", async () => {
   const rig = await startAsksRig();
   rig.putInbox(GROUP_A, [askEntry("t5#1", { summary: "第一件" }), askEntry("t5#2", { summary: "第二件" })]);
