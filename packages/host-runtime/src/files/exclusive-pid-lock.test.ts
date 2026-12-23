@@ -1,7 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { tryCreateExclusivePidLock } from "./exclusive-pid-lock.ts";
 import { acquireUpgradeLock, resolveUpgradeLockPath } from "../release/upgrade-lock-state.ts";
 
 const tempRoots: string[] = [];
@@ -78,4 +79,17 @@ describe("exclusive-pid-lock concurrent dead-PID & corrupt-lock reclamation", ()
       expect(existsSync(lockPath)).toBe(false);
     }
   });
+});
+
+it("removes the lock file it just created when it cannot finish writing it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "orca-lock-unfinished-"));
+  tempRoots.push(dir);
+  // Creating files works, but the directory cannot be opened to flush the new entry to disk.
+  chmodSync(dir, 0o300);
+  try {
+    expect(() => tryCreateExclusivePidLock(join(dir, "x.lock"), 2001, "2026-01-01T00:00:00.000Z")).toThrow(/EACCES/u);
+  } finally {
+    chmodSync(dir, 0o700);
+  }
+  expect(readdirSync(dir)).toEqual([]);
 });

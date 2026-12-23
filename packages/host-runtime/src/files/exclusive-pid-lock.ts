@@ -67,8 +67,10 @@ export function tryCreateExclusivePidLock(
 ): OwnedFileLock | null {
   const payload = buildPidLockPayload(pid, startedAt);
   let fd: number | null = null;
+  let created = false;
   try {
     fd = openSync(lockPath, "wx", 0o600);
+    created = true;
     writeSync(fd, payload, 0, "utf8");
     fsyncSync(fd);
     closeSync(fd);
@@ -78,6 +80,9 @@ export function tryCreateExclusivePidLock(
   } catch (err: unknown) {
     if (fd !== null) {
       closeSync(fd);
+    }
+    if (created) {
+      rmSync(lockPath, { force: true });
     }
     if (isFsErrnoCode(err, "EEXIST")) {
       return null;
