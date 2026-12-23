@@ -75,6 +75,33 @@ export const AgentsSectionSchema = z.strictObject({
     .optional(),
 });
 
+const PositiveIntegerSchema = z.number().int().positive();
+
+/** `[artifacts]`: every key is required, and there are no defaults outside defaults.toml. */
+const ArtifactsFieldsSchema = z.strictObject({
+  max_image_bytes: PositiveIntegerSchema,
+  max_html_bytes: PositiveIntegerSchema,
+  max_image_pixels: PositiveIntegerSchema,
+  max_images: PositiveIntegerSchema,
+  max_request_bytes: PositiveIntegerSchema,
+  max_total_bytes: PositiveIntegerSchema,
+  retention_days: PositiveIntegerSchema,
+});
+
+export const PartialArtifactsSectionSchema = ArtifactsFieldsSchema.partial();
+
+/** The whole section, with the limits checked against each other. */
+export const ArtifactsSectionSchema = ArtifactsFieldsSchema.superRefine((section, ctx) => {
+  for (const single of ["max_image_bytes", "max_html_bytes"] as const) {
+    if (section.max_request_bytes <= section[single]) {
+      ctx.addIssue({ code: "custom", path: ["max_request_bytes"], message: `max_request_bytes must be > ${single}` });
+    }
+  }
+  if (section.max_total_bytes < section.max_request_bytes) {
+    ctx.addIssue({ code: "custom", path: ["max_total_bytes"], message: "max_total_bytes must be >= max_request_bytes" });
+  }
+});
+
 export function refineSharedHerdrSection(
   cfg: { readonly herdr: { readonly reconnect_initial_ms: number; readonly reconnect_max_ms: number } },
   ctx: z.RefinementCtx,
@@ -191,6 +218,7 @@ export const SharedMergedConfigSchema = z
     models: z.array(ModelAssignmentSchema).optional(),
     quota_tools: QuotaToolsSectionSchema.optional(),
     agents: AgentsSectionSchema.optional(),
+    artifacts: ArtifactsSectionSchema.optional(),
     ...REMOVED_CONFIG_SECTION_SCHEMAS,
   })
   .superRefine(refineSharedHerdrSection);
@@ -207,5 +235,6 @@ export const SharedOverrideConfigSchema = z.looseObject({
   models: z.array(ModelAssignmentSchema).optional(),
   quota_tools: QuotaToolsSectionSchema.optional(),
   agents: AgentsSectionSchema.partial().optional(),
+  artifacts: PartialArtifactsSectionSchema.optional(),
   ...REMOVED_CONFIG_SECTION_SCHEMAS,
 });

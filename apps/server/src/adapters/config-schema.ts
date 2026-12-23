@@ -1,10 +1,12 @@
 import {
   AgentsSectionSchema,
+  ArtifactsSectionSchema,
   BoardSectionSchema,
   HerdrSectionSchema,
   LoggingSectionSchema,
   MAX_MACHINE_NAME_LENGTH,
   ModelAssignmentSchema,
+  PartialArtifactsSectionSchema,
   ProjectsSectionSchema,
   QuotaToolsSectionSchema,
   REMOVED_CONFIG_SECTION_SCHEMAS,
@@ -195,6 +197,7 @@ export const RawConfigSchema = z
     quota_tools: QuotaToolsSectionSchema.optional(),
     accounts: AccountsSectionSchema.optional(),
     agents: ServerAgentsSectionSchema,
+    artifacts: ArtifactsSectionSchema,
     ...REMOVED_CONFIG_SECTION_SCHEMAS,
   })
   .superRefine(refineSharedHerdrSection);
@@ -214,6 +217,7 @@ export const PartialOverrideConfigSchema = z.strictObject({
   quota_tools: QuotaToolsSectionSchema.optional(),
   accounts: AccountsSectionSchema.optional(),
   agents: AgentsSectionSchema.partial().optional(),
+  artifacts: PartialArtifactsSectionSchema.optional(),
   ...REMOVED_CONFIG_SECTION_SCHEMAS,
 });
 
