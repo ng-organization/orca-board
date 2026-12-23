@@ -4,10 +4,8 @@
 // 不绑规则名：同一路径下「违规写法」比「对照写法」多报出来的规则，就当作这条检查；
 // 照仓库现有 lint 规则测试的做法，用仓库真实的 eslint.config.ts、不带类型信息跑。
 import { join } from "node:path";
-import eslintReact from "@eslint-react/eslint-plugin";
-import { ESLint, type Linter } from "eslint";
-import tseslint from "typescript-eslint";
-import { REPO_ROOT, createSyntaxOnlyRepoEslint } from "../../testing/fixtures/eslint-runner.ts";
+import type { ESLint, Linter } from "eslint";
+import { REPO_ROOT, createSyntaxOnlyRepoEslint, warmRepoEslint } from "../../testing/fixtures/eslint-runner.ts";
 
 export type OwnerPackage = "host-runtime" | "contract" | "leak-scan";
 
@@ -88,16 +86,7 @@ export function createCheckOnlyEslint(ruleIds: ReadonlySet<string>): ESLint {
   const cacheKey = [...ruleIds].sort().join("\0");
   const cached = CHECK_ONLY_ESLINT_CACHE.get(cacheKey);
   if (cached !== undefined) return cached;
-  const frozenIds = new Set(ruleIds);
-  const eslint = new ESLint({
-    cwd: REPO_ROOT,
-    ruleFilter: ({ ruleId }) => frozenIds.has(ruleId),
-    overrideConfig: [
-      tseslint.configs.disableTypeChecked,
-      { files: ["apps/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"], rules: { "orca/no-hardcoded-jsx-text": "off" } },
-      { files: ["apps/board/**/*.{ts,tsx}"], ...eslintReact.configs["disable-type-checked"] },
-    ],
-  });
+  const eslint = createSyntaxOnlyRepoEslint({ onlyRuleIds: ruleIds });
   CHECK_ONLY_ESLINT_CACHE.set(cacheKey, eslint);
   return eslint;
 }
@@ -107,6 +96,10 @@ export interface CaseOutcomes {
   readonly checkRuleIds: ReadonlySet<string>;
 }
 
+/**
+ * 各测试文件都在 beforeAll 里调它；末尾顺带把只跑这条检查的 eslint 热好，
+ * 首次配置归一化的耗时就不会落进第一条用例。
+ */
 export async function collectCaseOutcomes(): Promise<CaseOutcomes> {
   const eslint = createSyntaxOnlyRepoEslint();
   const outcomes = new Map<string, CaseOutcome>();
@@ -118,5 +111,6 @@ export async function collectCaseOutcomes(): Promise<CaseOutcomes> {
     checkMessages.forEach((m) => checkRuleIds.add(m.ruleId ?? "fatal"));
     outcomes.set(item.name, { checkMessages });
   }
+  await warmRepoEslint(createCheckOnlyEslint(checkRuleIds));
   return { outcomes, checkRuleIds };
 }
