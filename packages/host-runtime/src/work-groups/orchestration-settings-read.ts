@@ -14,8 +14,8 @@ import type {
 
 type LoadedSettings = Extract<SettingsLoad, { readonly ok: true }>;
 
-/** Computed by the loader from `extends`, so nobody can set it. */
-const COMPUTED_ROLE_KEY = "root_role_id";
+/** Computed by the loader (from `extends`, and from the model with `[model_tiers]`), so nobody can set them. */
+const COMPUTED_KEYS: ReadonlySet<string> = new Set(["root_role_id", "model_tier"]);
 
 function listRoleSettings(tree: TomlTable, roleId: string): readonly { readonly path: SettingPath; readonly value: unknown }[] {
   const { fallbacks, ...own } = asTable(valueAt(tree, ["roles", roleId]));
@@ -24,7 +24,7 @@ function listRoleSettings(tree: TomlTable, roleId: string): readonly { readonly 
     ...Object.entries(asTable(fallbacks)).map(([id, row]) => [["roles", roleId, "fallbacks", id], asTable(row)] as const),
   ];
   return rows.flatMap(([prefix, row]) =>
-    Object.entries(row).filter(([key]) => key !== COMPUTED_ROLE_KEY).map(([key, value]) => ({ path: [...prefix, key], value })));
+    Object.entries(row).filter(([key]) => !COMPUTED_KEYS.has(key)).map(([key, value]) => ({ path: [...prefix, key], value })));
 }
 
 function originOf({ fieldOrigins, envOverrides }: LoadedSettings["origins"], path: SettingPath): OrchestrationSettingOrigin {

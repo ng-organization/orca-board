@@ -171,3 +171,11 @@ describe("被杀的进程留下的东西", () => {
     expect(lines).toEqual(['{"at":"20', expect.stringContaining('"stall_minutes"')]);
   });
 });
+
+it("看：按别的项算出来的值不列，角色和备选都一样", async () => {
+  const dirs = makeSettingsDirs('[roles.worker.fallbacks.spare]\norder = 9\nmodel = "claude-opus-5-5"\nai_program = "claude_code"\n');
+  const view = await readOrchestrationSettings({ configDir: dirs.configDir, stateDir: dirs.stateDir });
+  const paths = view.ok ? view.roles.flatMap((role) => role.settings.map((item) => item.path)) : [];
+  expect(paths).toContainEqual(["roles", "worker", "fallbacks", "spare", "model"]);
+  expect(paths.filter((path) => ["model_tier", "root_role_id"].includes(path.at(-1) ?? ""))).toEqual([]);
+});
