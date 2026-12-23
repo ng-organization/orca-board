@@ -1,8 +1,8 @@
 // 要真 git、真 gitleaks，但不用起替身：在测试进程里直接调 pre-push 钩子用的取内容和扫描函数。
 // 替身有没有接上它们，由同目录的 e2e 测试守。
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { extractPrePushFiles, type PrePushUpdate } from "@orca-board/leak-scan";
 import { sanitizeGitEnv } from "@orca-board/outbound-args";
 import {
@@ -39,7 +39,11 @@ function requireEnv(name: string): string {
 }
 
 /** 返回给用户看的拦截文字；放行是 null。 */
-async function scanUpdate(update: PrePushUpdate, gitBin = fx.realGitPath): Promise<string | null> {
+async function scanUpdate(
+  update: PrePushUpdate,
+  bins: { readonly git?: string; readonly gitleaks?: string } = {},
+): Promise<string | null> {
+  const gitBin = bins.git ?? fx.realGitPath;
   const common = {
     updates: [update],
     remoteName: "origin",
@@ -56,16 +60,16 @@ async function scanUpdate(update: PrePushUpdate, gitBin = fx.realGitPath): Promi
     gitEnv,
     guardEnv: fx.baseEnv,
     homeDir: requireEnv("HOME"),
-    gitleaksBin: requireEnv("ORCA_BOARD_GITLEAKS_BIN"),
+    gitleaksBin: bins.gitleaks ?? requireEnv("ORCA_BOARD_GITLEAKS_BIN"),
     privateConfigPath: requireEnv("ORCA_BOARD_PRIVATE_GITLEAKS"),
     selfGhScriptPaths: [],
   });
 }
 
-async function scanMain(gitBin?: string): Promise<string | null> {
+async function scanMain(bins?: Parameters<typeof scanUpdate>[1]): Promise<string | null> {
   const ref = "refs/heads/main";
   const localSha = await fx.gitLocal(["rev-parse", "HEAD"]);
-  return scanUpdate({ localRef: ref, localSha, remoteRef: ref, remoteSha: await fx.remoteRef() }, gitBin);
+  return scanUpdate({ localRef: ref, localSha, remoteRef: ref, remoteSha: await fx.remoteRef() }, bins);
 }
 
 const scanNewRef = (ref: string, localSha: string): Promise<string | null> =>
@@ -96,7 +100,44 @@ it("仓库里的 .gitleaksignore 不起作用（#41）", async () => {
 it("git 往 stderr 写警告，不能当成没有提交（#41）", async () => {
   await fx.commitFile("s.txt", `token=${TOKEN}\n`, "secret commit");
   const warningGit = await createWarningGitDir(join(fx.tempDir, "warn-git-bin"), fx.realGitPath);
-  expect(await scanMain(warningGit)).toContain("github-pat");
+  expect(await scanMain({ git: warningGit })).toContain("github-pat");
+});
+
+async function writeFakeGitleaks(line: string): Promise<string> {
+  const path = join(fx.tempDir, "fake-gitleaks");
+  await writeExecutableScript(path, `#!/bin/sh\n${line}\n`);
+  return path;
+}
+
+it.each([
+  { name: "默认规则那遍出错", line: "exit 2", reason: "默认密钥规则扫描失败" },
+  { name: "退出码 0 但没有报告", line: "exit 0", reason: "默认密钥规则扫描失败" },
+  { name: "只有私人词那遍出错", line: 'case "$*" in *--config*) exit 2 ;; esac; echo "[]"', reason: "本机私人词规则扫描失败" },
+])("gitleaks $name，不能查就不推", async ({ line, reason }) => {
+  await fx.commitFile("ok.txt", "干净内容\n", "clean commit");
+  const failure = await scanMain({ gitleaks: await writeFakeGitleaks(line) });
+  expect(failure).toContain(reason);
+  expect(failure).toContain("不能查就不推");
+});
+
+it("gitleaks 卡住超时，不能查就不推", async () => {
+  await fx.commitFile("ok.txt", "干净内容\n", "clean commit");
+  const started = join(fx.tempDir, "gitleaks-started");
+  const gitleaks = await writeFakeGitleaks(`echo x >> "${started}"; exec /bin/sleep 20`);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const scan = scanMain({ gitleaks });
+    // 默认规则和私人词两遍都卡住以后，再把时间拨过上限。
+    await vi.waitFor(async () => {
+      expect(await readFile(started, "utf8")).toBe("x\nx\n");
+    }, 4000);
+    vi.advanceTimersByTime(60_000);
+    const failure = await scan;
+    expect(failure).toContain("timed out");
+    expect(failure).toContain("不能查就不推");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("分支名里夹在下划线中间的私人词、轻量标签名里的密钥都要拦，且不回显名字", async () => {
