@@ -1,7 +1,8 @@
-// 补充测试：跟标准输入同一类的边角写法，--help 混用、gh api 用 GET 时从文件取内容、标准输入就是引用文件。
-// 一律起真的入口进程；真 gh 是只记参数和标准输入的假脚本，不联网、不真发。
+// 补充测试：跟标准输入同一类的边角写法，--help 混用、连写短参数夹 =、gh api 用 GET 时从文件取内容、标准输入就是引用文件。
+// 除了核对当前目录那条只看解析结果，一律起真的入口进程；真 gh 是只记参数和标准输入的假脚本，不联网、不真发。
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { analyzeGhCommand } from "@orca-board/outbound-args";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   CLEAN_INPUT,
@@ -27,10 +28,58 @@ afterAll(async () => {
 it.each(titled([
   { args: ["gist", "create", "--help", "--help=false"] },
   { args: ["gist", "create", "-h", "--help=false"] },
+  { args: ["gist", "--help", "create", "--help=false"] },
+  { args: ["--help", "gist", "create", "--help=false"] },
 ]))("$title 最后关掉了 --help，管道里带密钥照样拦下", async ({ args }) => {
   const res = await fx.run(args, DIRTY_INPUT.密钥, "管道");
   expect({ code: res.code, calls: callsAsText(res) }).toEqual({ code: 1, calls: [] });
   expect(res.output).toContain("标准输入");
+});
+
+it.each(titled([
+  { args: ["issue", "comment", "1", "--editor", "--help", "--help=false"] },
+  { args: ["pr", "comment", "1", "-eh", "--help=false"] },
+  { args: ["issue", "create", "-h", "--help=false"] },
+  { args: ["--help", "issue", "comment", "1", "--editor", "--help=false"] },
+]))("$title 最后关掉了 --help，没查过的管道内容不交给真 gh", async ({ args }) => {
+  const res = await fx.run(args, DIRTY_INPUT.密钥, "管道");
+  expect({ code: res.code, calls: callsAsText(res) }).toEqual({ code: 0, calls: [{ args, stdin: "" }] });
+});
+
+it("--help 写在最前面、后面又关掉的，正文里的密钥照样拦下", async () => {
+  const res = await fx.run(["--help", "issue", "comment", "1", "--body", DIRTY_INPUT.密钥, "--help=false"], "", "管道");
+  expect({ code: res.code, calls: callsAsText(res) }).toEqual({ code: 1, calls: [] });
+  expect(res.output).toContain("--body");
+});
+
+it.each(titled([
+  { args: ["issue", "comment", "1", "--editor", "--help", "--help=false"] },
+  { args: ["issue", "--help", "comment", "1", "--editor", "--help=false"] },
+  { args: ["api", "repos/:owner/:repo/issues", "--help", "--help=false"] },
+  { args: ["pr", "list", "--help", "--help=false"] },
+  { args: ["pr", "--help", "list", "--help=false"] },
+]))("$title 最后关掉了 --help，照样要核对当前目录是哪个仓库", ({ args }) => {
+  const options = { boundRepo: "o/r" };
+  expect(analyzeGhCommand(args, options)).toMatchObject({ usesCwdRepo: true });
+  expect(analyzeGhCommand(args.filter((arg) => arg !== "--help=false"), options)).not.toHaveProperty("usesCwdRepo");
+});
+
+it.each(titled([
+  { args: ["api", "-X", "GET", "search/issues", "-iF=q=@-"] },
+  { args: ["api", "repos/o/r/issues", "-iF=body=@-"] },
+  { args: ["api", "-X", "GET", "search/issues", "-iF=q=@dirty.txt"] },
+  { args: ["api", "repos/o/r/issues", "-iF=body=@dirty.txt"] },
+  { args: ["issue", "comment", "1", "-eF=-"] },
+  { args: ["issue", "comment", "1", "-eF=dirty.txt"] },
+]))("$title 连写的短参数里夹着 =，带密钥拦下", async ({ args }) => {
+  const fromStdin = args.some((arg) => arg.endsWith("-"));
+  const res = await fx.run(args, fromStdin ? DIRTY_INPUT.密钥 : CLEAN_INPUT, "管道");
+  expect({ code: res.code, calls: callsAsText(res) }).toEqual({ code: 1, calls: [] });
+  expect(res.output).toMatch(/gitleaks 检出/u);
+});
+
+it("短参数后面只有一个 = 时，跟 gh 一样把 = 当成值，去查叫 = 的文件", () => {
+  expect(analyzeGhCommand(["issue", "comment", "1", "-F="])).toMatchObject({ kind: "outbound", fileRefs: [{ pathText: "=" }] });
 });
 
 it.for(titled([

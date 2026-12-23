@@ -223,6 +223,8 @@ function stepStandardArg(
   state: StandardScanState,
 ): number {
   if (arg === "--help" || arg === "-h") { state.sawStandaloneHelp = true; return index + 1; }
+  // gh 认最后一次：`--help --help=false` 是真的要发。
+  if (arg === "--help=false") { state.sawStandaloneHelp = false; return index + 1; }
   if (rule.supportsFill === true) {
     const fillNext = stepFillSpecificArg(args, index, arg, state);
     if (fillNext !== null) return fillNext;

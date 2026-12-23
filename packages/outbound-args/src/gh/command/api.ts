@@ -134,7 +134,8 @@ function stepApiLongFlag(
   arg: string,
   state: ApiScanState,
 ): number {
-  if (arg === "--help") { state.sawStandaloneHelp = true; return index + 1; }
+  // gh 认最后一次：`--help --help=false` 是真的要发。
+  if (arg === "--help" || arg === "--help=false") { state.sawStandaloneHelp = arg === "--help"; return index + 1; }
   const methodFlag = matchValueFlag(args, index, ["--method"], []);
   if (methodFlag !== null) {
     state.explicitMethod = methodFlag.value.trim().toUpperCase();

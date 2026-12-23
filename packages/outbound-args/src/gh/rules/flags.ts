@@ -100,6 +100,10 @@ export function matchBooleanLongFlag(arg: string, names: ReadonlySet<string>): b
   return names.has(name) && (val === "true" || val === "false");
 }
 
+/**
+ * 取连写短参数里 `pos` 处那个开关的值。跟 gh 一样，开关不管排第几位，值前面的一个 `=` 都不算值；
+ * 只有一个 `=`、后面没东西时，`=` 本身就是值。
+ */
 export function extractShortClusterTail(
   args: readonly string[],
   index: number,
@@ -107,19 +111,24 @@ export function extractShortClusterTail(
   pos: number,
 ): { readonly value: string; readonly nextIdx: number } {
   if (pos < arg.length - 1) {
-    const value = pos === 1 && arg[2] === "=" ? arg.slice(3) : arg.slice(pos + 1);
+    const tail = arg.slice(pos + 1);
+    const value = tail.length > 1 && tail.startsWith("=") ? tail.slice(1) : tail;
     return { value, nextIdx: index + 1 };
   }
   return { value: args[index + 1] ?? "", nextIdx: index + 2 };
 }
 
+/**
+ * 后面写了 `--help=false`，前面的 `--help` 就可能不算数（gh 认最后一次），不能当成只看说明。
+ * 只看有没有写、不管是不是别的参数的值：认错了也只是多查。
+ */
+export function mayTurnHelpOff(args: readonly string[]): boolean {
+  return args.includes("--help=false");
+}
+
 export function isRootHelpOrVersion(args: readonly string[]): boolean {
-  return (
-    args[0] === "help" ||
-    args[0] === "--version" ||
-    args[0] === "--help" ||
-    args[0] === "-h"
-  );
+  if (args[0] === "help" || args[0] === "--version") return true;
+  return (args[0] === "--help" || args[0] === "-h") && !mayTurnHelpOff(args);
 }
 
 export function scanArgsWithDoubleDash(
