@@ -12,7 +12,7 @@ import { getJournalMemory, type JournalListener } from "./work-journal-pending.t
 const { JOURNAL_NOTE_MAX_LENGTH, JournalEntrySchema, isValidJournalId, mergedJournalId } =
   contractParts["work-groups/journal"].values;
 
-export type RecordEntryResult =
+type RecordEntryResult =
   | { readonly status: "recorded" | "duplicate"; readonly entry: JournalEntry }
   | { readonly status: "pending"; readonly entry: null };
 
@@ -117,6 +117,8 @@ export function tryRecordEntry(store: StoragePort, draft: JournalEntryDraft): Tr
  *
  * The id comes from the functions in `journal-schemas.ts`. The id and `terminalId` may name a terminal
  * as `<machine name>/<terminal>`; it is stored with the machine code.
+ *
+ * @public Later sub-issues of #1201 call it; the first one that does removes this line.
  */
 export function recordEntry(store: StoragePort, entry: JournalEntryDraft): RecordEntryResult {
   const result = tryRecordEntry(store, entry);
