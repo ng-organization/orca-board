@@ -1,5 +1,6 @@
 import {
   CONTRACT_VERSION,
+  baseContract,
   contract,
   defineProcedure,
 } from "@orca-board/contract";
@@ -52,7 +53,7 @@ function createSampleRichRouter() {
 }
 
 it("generates only exposeToAiCli=true procedures from contract and excludes hidden ones", () => {
-  const commands = generateCliCommands(contract, { aliases: DEFAULT_CLI_ALIASES });
+  const commands = generateCliCommands(baseContract, { aliases: DEFAULT_CLI_ALIASES });
   expect(commands.map((c) => c.keyPath)).toEqual([
     "agents.list",
     "alerts.rotateVapid",

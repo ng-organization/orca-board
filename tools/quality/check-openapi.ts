@@ -1,8 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
+  BASE_CONTRACT_COMMON_SCHEMAS,
   CONTRACT_COMMON_SCHEMAS,
   CONTRACT_VERSION_HEADER,
+  baseContract,
   computeContractVersion,
   contract,
   listContractProcedures,
@@ -43,7 +45,7 @@ export interface OpenApiCheckResult {
 
 export async function generateOpenApiDocument(
   router: AnyContractRouter = contract,
-  useCommonSchemas = router === contract,
+  useCommonSchemas = router === contract || router === baseContract,
 ): Promise<Record<string, unknown>> {
   const generator = new OpenAPIGenerator({
     schemaConverters: [new ZodToJsonSchemaConverter()],
@@ -58,7 +60,7 @@ export async function generateOpenApiDocument(
     ...(useCommonSchemas
       ? {
           commonSchemas: {
-            ...CONTRACT_COMMON_SCHEMAS,
+            ...(router === baseContract ? BASE_CONTRACT_COMMON_SCHEMAS : CONTRACT_COMMON_SCHEMAS),
             UndefinedError: { error: "UndefinedError" as const },
           },
         }
@@ -75,9 +77,10 @@ export async function generateOpenApiDocument(
   return spec;
 }
 
+/** The committed document only covers the hand-written contract, so that is what gets rendered by default. */
 export async function renderOpenApiJson(
-  router: AnyContractRouter = contract,
-  useCommonSchemas = router === contract,
+  router: AnyContractRouter = baseContract,
+  useCommonSchemas = router === baseContract || router === contract,
 ): Promise<string> {
   const doc = await generateOpenApiDocument(router, useCommonSchemas);
   return `${JSON.stringify(doc, null, 2)}\n`;
@@ -110,26 +113,42 @@ function buildFailureResult(
   };
 }
 
+/** Every procedure must carry full metadata; the ones left out of the committed document must still be describable. */
+async function checkWholeContract(
+  router: AnyContractRouter,
+  specRouter: AnyContractRouter,
+  useCommonSchemas: boolean,
+): Promise<readonly OpenApiViolation[]> {
+  const metadataViolations = validateContractMetadata(router);
+  if (metadataViolations.length > 0 || specRouter === router) {
+    return metadataViolations.map((v) => ({
+      path: `packages/contract (${v.procedure})`,
+      message: `${v.message}。请在 packages/contract 中通过 defineProcedure 声明完整元数据后再运行 pnpm run generate:openapi。`,
+    }));
+  }
+  try {
+    await generateOpenApiDocument(router, useCommonSchemas);
+    return [];
+  } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return [{ path: "packages/contract", message: `整份契约生成不出 OpenAPI 文档：${reason}` }];
+  }
+}
+
 export async function checkOpenApi(
   source: OpenApiCheckSource,
 ): Promise<OpenApiCheckResult> {
   const specPath = source.specPath ?? OPENAPI_RELATIVE_PATH;
   const router = source.router ?? contract;
+  // The committed document does not include the contract parts.
+  const specRouter = router === contract ? baseContract : router;
   const useCommonSchemas = source.useCommonSchemas ?? router === contract;
   const contractVersion = computeContractVersion(router);
   const procedureCount = listContractProcedures(router).length;
 
-  const metadataViolations = validateContractMetadata(router);
-  if (metadataViolations.length > 0) {
-    return buildFailureResult(
-      specPath,
-      contractVersion,
-      procedureCount,
-      metadataViolations.map((v) => ({
-        path: `packages/contract (${v.procedure})`,
-        message: `${v.message}。请在 packages/contract 中通过 defineProcedure 声明完整元数据后再运行 pnpm run generate:openapi。`,
-      })),
-    );
+  const contractViolations = await checkWholeContract(router, specRouter, useCommonSchemas);
+  if (contractViolations.length > 0) {
+    return buildFailureResult(specPath, contractVersion, procedureCount, contractViolations);
   }
 
   if (source.isSpecTracked !== undefined) {
@@ -144,7 +163,7 @@ export async function checkOpenApi(
     }
   }
 
-  const expected = await renderOpenApiJson(router, useCommonSchemas);
+  const expected = await renderOpenApiJson(specRouter, useCommonSchemas);
   const actual = await source.readSpecText();
   if (actual === null) {
     return buildFailureResult(specPath, contractVersion, procedureCount, [
@@ -160,7 +179,7 @@ export async function checkOpenApi(
     return buildFailureResult(specPath, contractVersion, procedureCount, [
       {
         path: specPath,
-        message: `${specPath} 与 packages/contract 生成结果不一致（首个差异在第 ${String(diffLine)} 行）；请勿手改生成物，运行 pnpm run generate:openapi 重新生成后提交。`,
+        message: `${specPath} 与 packages/contract 的 contract.ts 生成结果不一致（首个差异在第 ${String(diffLine)} 行）；请勿手改生成物，运行 pnpm run generate:openapi 重新生成后提交。`,
       },
     ]);
   }
@@ -194,7 +213,7 @@ export function createDefaultSource(
 export async function writeOpenApiSpec(
   cwd: string,
   specPath = OPENAPI_RELATIVE_PATH,
-  router: AnyContractRouter = contract,
+  router: AnyContractRouter = baseContract,
 ): Promise<{ readonly specPath: string; readonly contractVersion: string }> {
   const metadataViolations = validateContractMetadata(router);
   if (metadataViolations.length > 0) {
@@ -203,7 +222,7 @@ export async function writeOpenApiSpec(
       .join("\n");
     throw new Error(`接口清单元数据不完整，已拒绝生成 OpenAPI：\n${detail}`);
   }
-  const rendered = await renderOpenApiJson(router, router === contract);
+  const rendered = await renderOpenApiJson(router);
   const fullPath = join(cwd, specPath);
   await mkdir(dirname(fullPath), { recursive: true });
   await writeFile(fullPath, rendered, "utf8");
@@ -237,7 +256,7 @@ async function runCli(): Promise<void> {
     return;
   }
   process.stdout.write(
-    `OpenAPI 一致性检查通过：${result.specPath} 与 packages/contract 完全一致（版本 ${result.contractVersion}，共 ${String(result.procedureCount)} 个接口）。\n`,
+    `OpenAPI 一致性检查通过：${result.specPath} 与 packages/contract 的 contract.ts 完全一致；整份契约元数据齐全、能生成出文档（版本 ${result.contractVersion}，共 ${String(result.procedureCount)} 个接口）。\n`,
   );
 }
 
