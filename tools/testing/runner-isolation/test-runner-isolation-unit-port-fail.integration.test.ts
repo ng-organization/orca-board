@@ -18,38 +18,28 @@
 //   DBUS_SESSION_BUS_ADDRESS 指到不存在的地址，PATH 最前面放一律答「连不上」的假 systemctl、launchctl、loginctl；不碰 herdr-core。
 //   检查正常时，连 3000 的请求在发出前就被拦下。子 vitest 随本条用例超时或取消一起杀掉；小测试起的子进程服务在父进程退出、
 //   标准输入关掉时自己退出，最多活 30 秒。删目录只删 mkdtemp 返回、前缀核对过的路径。
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { removeReadOnlyTree } from "../fixtures/writable-tree-cleanup.ts";
+import {
+  ISOLATED_DIRS,
+  PREBUILT_BOARD_DIST_ENV,
+  createIsolatedVitestWorkspace,
+  runIsolatedVitest,
+  type IsolatedVitestWorkspace,
+} from "./isolated-vitest.integration-helper.ts";
 
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const VITEST_ENTRY = join(REPO, "node_modules", "vitest", "vitest.mjs");
 const WORK_PREFIX = "orca-967-unit-port-";
 const PROBE_PREFIX = "probe-967-";
-const PREBUILT_BOARD_DIST_ENV = "ORCA_TEST_PREBUILT_BOARD_DIST";
 const PREBUILT_BOARD_DIR_PREFIX = "orca-board-prebuilt-";
 const REAL_PORT = 3000;
 const OUTPUT_LIMIT = 6_000;
-/** 子 vitest 的家目录、XDG 目录和临时目录，都在工作区里。 */
-const ISOLATED_DIRS = {
-  HOME: "home", XDG_CONFIG_HOME: "config", XDG_DATA_HOME: "data", XDG_STATE_HOME: "state", XDG_CACHE_HOME: "cache", XDG_RUNTIME_DIR: "runtime", TMPDIR: "tmp",
-} as const;
-const UNREACHABLE_MANAGER = "#!/bin/sh\necho 'Failed to connect to bus: No such file or directory' >&2\nexit 1\n";
 
 // ---- 临时工作区和子 vitest ----
 
-interface Workspace {
-  readonly root: string;
-  readonly started: string;
-  readonly reports: string;
-  readonly env: Readonly<Record<string, string>>;
-}
+type Workspace = IsolatedVitestWorkspace;
 
 const undo: Array<() => Promise<void>> = [];
 
@@ -57,71 +47,10 @@ afterEach(async () => {
   for (let step = undo.pop(); step !== undefined; step = undo.pop()) await step();
 });
 
-/** 子 vitest 的配置：仓库的 vitest.config.ts 原样拿来，只换根目录；相对路径的 setupFiles、globalSetup、自定义 reporter 按仓库根解开。 */
-function childConfigSource(root: string): string {
-  return [
-    'import { isAbsolute, resolve } from "node:path";',
-    `import repoConfig from ${JSON.stringify(join(REPO, "vitest.config.ts"))};`,
-    `const repo = ${JSON.stringify(REPO)};`,
-    `const root = ${JSON.stringify(root)};`,
-    'const config = typeof repoConfig === "function" ? await repoConfig({ command: "serve", mode: "test" }) : repoConfig;',
-    'const fromRepo = (p) => (typeof p === "string" && !isAbsolute(p) && p.includes("/") ? resolve(repo, p) : p);',
-    "const listOf = (v) => (Array.isArray(v) ? v : [v]);",
-    "const reporterFromRepo = (r) => (Array.isArray(r) ? [fromRepo(r[0]), ...r.slice(1)] : fromRepo(r));",
-    "const withRepoPaths = (t) => (t === undefined ? t : {",
-    "  ...t,",
-    "  ...(t.setupFiles === undefined ? {} : { setupFiles: listOf(t.setupFiles).map(fromRepo) }),",
-    "  ...(t.globalSetup === undefined ? {} : { globalSetup: listOf(t.globalSetup).map(fromRepo) }),",
-    "  ...(t.reporters === undefined ? {} : { reporters: listOf(t.reporters).map(reporterFromRepo) }),",
-    "});",
-    "const projects = (config.test?.projects ?? [])",
-    '  .map((p) => (typeof p === "object" && p !== null ? { ...p, test: withRepoPaths(p.test) } : p));',
-    'export default { ...config, root, cacheDir: resolve(root, ".vite-cache"),',
-    "  test: { ...withRepoPaths(config.test), dir: root, projects, coverage: { enabled: false } } };",
-    "",
-  ].join("\n");
-}
-
 async function createWorkspace(options?: { readonly withPrebuiltBoardStub?: boolean }): Promise<Workspace> {
-  const root = await mkdtemp(join(tmpdir(), WORK_PREFIX));
-  undo.push(() => removeReadOnlyTree(root, WORK_PREFIX));
-  const at = (...parts: string[]): string => join(root, ...parts);
-  for (const dir of ["tools", "started", "reports", "bin", ...Object.values(ISOLATED_DIRS)]) {
-    await mkdir(at(dir), { recursive: true, mode: 0o700 });
-  }
-  for (const tool of ["systemctl", "launchctl", "loginctl"]) await writeFile(at("bin", tool), UNREACHABLE_MANAGER, { mode: 0o755 });
-  await writeFile(at("vitest.config.mjs"), childConfigSource(root), "utf8");
-  const env: Record<string, string> = Object.fromEntries(Object.entries(ISOLATED_DIRS).map(([key, dir]) => [key, at(dir)]));
-  env["PATH"] = `${at("bin")}:${process.env["PATH"] ?? "/usr/bin:/bin"}`;
-  env["DBUS_SESSION_BUS_ADDRESS"] = `unix:path=${at("runtime", "no-such-bus")}`;
-  env["NO_COLOR"] = "1";
-  if (options?.withPrebuiltBoardStub === true) {
-    // e2e 端口探针不渲染看板 UI；按 #889 的预打包目录复用契约提供只读占位目录，避免在 5s integration 时限内重打整套前端包。
-    const prebuiltDir = at("prebuilt-board");
-    const indexPath = join(prebuiltDir, "index.html");
-    await mkdir(prebuiltDir, { recursive: true, mode: 0o700 });
-    await writeFile(indexPath, "<!doctype html><title>probe</title>\n", "utf8");
-    await chmod(indexPath, 0o444);
-    await chmod(prebuiltDir, 0o555);
-    env[PREBUILT_BOARD_DIST_ENV] = prebuiltDir;
-  }
-  return { root, started: at("started"), reports: at("reports"), env };
-}
-
-interface ChildRun { readonly code: number | null; readonly output: string }
-
-/** 在工作区里直接跑 vitest，只认名字带 PROBE_PREFIX 的小测试；本条用例超时或取消时 signal 会把子进程杀掉。 */
-function runChildVitest(ws: Workspace, signal: AbortSignal): Promise<ChildRun> {
-  const args = [VITEST_ENTRY, "run", "--config", join(ws.root, "vitest.config.mjs"), "--root", ws.root, PROBE_PREFIX];
-  return new Promise((done, fail) => {
-    const child = spawn(process.execPath, args, { cwd: ws.root, env: ws.env, stdio: ["ignore", "pipe", "pipe"], signal, killSignal: "SIGKILL" });
-    let output = "";
-    const collect = (chunk: Buffer): void => { output += chunk.toString("utf8"); };
-    child.stdout.on("data", collect);
-    child.stderr.on("data", collect);
-    child.once("error", fail);
-    child.once("close", (code) => { done({ code, output }); });
-  });
+  const ws = await createIsolatedVitestWorkspace(WORK_PREFIX, options);
+  undo.push(ws.remove);
+  return ws;
 }
 
 function shownOutput(output: string): string {
@@ -248,7 +177,7 @@ describe("#967 第 1 条：unit 测试连真端口、把错误吞掉，跑 vites
     const ws = await createWorkspace();
     const port = testCase.elsewhere ? await listenElsewhere() : REAL_PORT;
     await writeFile(join(ws.root, "tools", probeFileName(testCase)), swallowProbeSource(ws, testCase, port), "utf8");
-    const run = await runChildVitest(ws, signal);
+    const run = await runIsolatedVitest(ws, [PROBE_PREFIX], signal);
     expect({
       ran: existsSync(join(ws.started, testCase.id)),
       exitedNonZero: run.code !== null && run.code !== 0,
@@ -357,7 +286,7 @@ describe("#967 第 2 条：unit 连本进程自建的端口照常通过，integr
     const ws = await createWorkspace({ withPrebuiltBoardStub: reachCase.project === "e2e" });
     await writeFile(join(ws.root, "service.cjs"), SERVICE_SOURCE, "utf8");
     await writeFile(join(ws.root, "tools", reachCase.fileName), reachProbeSource(ws, reachCase), "utf8");
-    const run = await runChildVitest(ws, signal);
+    const run = await runIsolatedVitest(ws, [PROBE_PREFIX], signal);
     const passed = (await readdir(ws.reports)).sort();
     const builtBoards = (await readdir(join(ws.root, ISOLATED_DIRS.TMPDIR))).filter((name) => name.startsWith(PREBUILT_BOARD_DIR_PREFIX));
     expect({ code: run.code, passed, builtBoards }, shownOutput(run.output)).toEqual({ code: 0, passed: expectedReports(reachCase), builtBoards: [] });
