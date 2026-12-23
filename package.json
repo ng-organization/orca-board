@@ -59,6 +59,7 @@
     "eslint-plugin-better-tailwindcss": "catalog:",
     "eslint-plugin-react-hooks": "catalog:",
     "eslint-plugin-sonarjs": "catalog:",
+    "happy-dom": "catalog:",
     "jiti": "catalog:",
     "jscpd": "catalog:",
     "knip": "catalog:",

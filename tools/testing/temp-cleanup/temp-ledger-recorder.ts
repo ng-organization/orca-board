@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+// URL 要从这里引：happy-dom 会换掉全局的 URL，用全局的认不出 Node 的 file: URL。
+import { URL, fileURLToPath } from "node:url";
 import { threadId } from "node:worker_threads";
 
 // 账本：一次运行一本，放在运行目录里，一行一条。
