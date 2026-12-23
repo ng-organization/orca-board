@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>样图：查看页和工单详情的样子图</title>
+<style id="tokens">
+/* 从 apps/board/src/shared/tokens.css 原样抄来，只把 @theme 换成 :root */
+:root {
+
+  /* 4px multiplier spacing base (no named --spacing-* keys so max-w-md resolves to container width) */
+  --spacing: 4px;
+
+  /* Surfaces & borders (adapted from herdr-app graphite preset & Herdr terminal) */
+  --color-bg-page: #101114;
+  --color-bg-surface: #17191d;
+  --color-bg-subtle: #1d2026;
+  --color-bg-raised: #232730;
+  --color-bg-raised-hover: #323846;
+  --color-bg-hover: #232730;
+  --color-bg-selected: #1a3868;
+  --color-border-subtle: #2a2e37;
+  --color-border-strong: #3a404d;
+  --color-tree-guide: #6d7586;
+  --color-border-waiting: #d99b38;
+
+  /* Terminal family icon accents (distinct per provider/plain in dark sidebar) */
+  --color-family-claude: #e09f6b;
+  --color-family-agy: #76a8ff;
+  --color-family-codex: #7cdbc5;
+  --color-family-other: #c69cff;
+  --color-family-plain: #9da3b0;
+
+  /* Text tiers (WCAG 2.2 AA >= 4.5:1 against page and surface backgrounds) */
+  --color-text-primary: #eeeeef;
+  --color-text-secondary: #bcc0ca;
+  --color-text-muted: #9da3b0;
+  --color-text-on-accent: #0e1014;
+  --color-prose-body: #d4d7de;
+  --color-prose-strong: #ffffff;
+
+  /* Accent, danger & warning */
+  --color-accent: #76a8ff;
+  --color-accent-strong: #5b93f7;
+  --color-accent-bg: #16253d;
+  --color-accent-bg-hover: #1d3150;
+  --color-accent-border: #2d4a7a;
+  --color-accent-ring: rgba(118, 168, 255, 0.24);
+  --color-danger-fg: #f6897e;
+  --color-danger-bg: #331919;
+  --color-danger-border: #6b2b2b;
+  --color-danger-solid: #f0705f;
+  --color-warning-border: #6e4f1d;
+  --color-warning-ring: rgba(217, 155, 56, 0.28);
+  --color-warning-badge-bg: rgba(243, 189, 99, 0.16);
+
+  /* Agent status pairs (WCAG 2.2 AA >= 4.5:1 fg on bg) */
+  --color-status-waiting-fg: #f3bd63;
+  --color-status-waiting-bg: #2f2310;
+  --color-status-working-fg: #82b4ff;
+  --color-status-working-bg: #15253d;
+  --color-status-reply-fg: #7cdbc5;
+  --color-status-reply-bg: #122a26;
+  --color-status-error-fg: #f6897e;
+  --color-status-error-bg: #331919;
+  --color-status-done-fg: #74d680;
+  --color-status-done-bg: #12291c;
+  --color-status-idle-fg: #bcc0ca;
+  --color-status-idle-bg: #22252d;
+  --color-status-unreported-fg: #9da3b0;
+  --color-status-unreported-bg: #1d2026;
+
+  /* File diff & terminal screen */
+  --color-diff-added-fg: #8be0a4;
+  --color-diff-added-bg: #12291c;
+  --color-diff-removed-fg: #f6897e;
+  --color-diff-removed-bg: #311819;
+  --color-terminal-bg: #0d0f12;
+  --color-terminal-fg: #d2d4d9;
+  --color-terminal-selection-bg: #264f78;
+  --color-terminal-ansi-0: #1e222a;
+  --color-terminal-ansi-1: #e06c75;
+  --color-terminal-ansi-2: #73c991;
+  --color-terminal-ansi-3: #e5c07b;
+  --color-terminal-ansi-4: #61afef;
+  --color-terminal-ansi-5: #c678dd;
+  --color-terminal-ansi-6: #56b6c2;
+  --color-terminal-ansi-7: #d2d4d9;
+  --color-terminal-ansi-8: #5c6370;
+  --color-terminal-ansi-9: #f4878f;
+  --color-terminal-ansi-10: #8fe0aa;
+  --color-terminal-ansi-11: #f2d394;
+  --color-terminal-ansi-12: #85c7ff;
+  --color-terminal-ansi-13: #da99ed;
+  --color-terminal-ansi-14: #7ad3de;
+  --color-terminal-ansi-15: #f4f5f7;
+
+  /* Elevation shadow colors & full shadow values */
+  --color-shadow: rgba(0, 0, 0, 0.45);
+  --color-shadow-float: rgba(0, 0, 0, 0.32);
+  --shadow-card: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --shadow-float: 0 2px 8px rgba(0, 0, 0, 0.32);
+
+  /* QR code surface colors (#573: high-contrast light quiet zone & dark modules) */
+  --color-qr-bg: #ffffff;
+  --color-qr-fg: #0e1014;
+
+  /* Auto-hiding thin scrollbar thumb colors (#1122) */
+  --color-scrollbar-thumb: rgba(157, 163, 176, 0.38);
+  --color-scrollbar-thumb-hover: rgba(157, 163, 176, 0.62);
+
+  /* Font families & UI v2 typography / line-height tokens */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-latin: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --text-body: 16px;
+  --text-body--line-height: 1.6;
+  --text-project: 17px;
+  --text-agent: 15px;
+  --text-subhead: 14px;
+  --text-caption: 13px;
+  --text-compact: 12px;
+  --text-micro: 11px;
+  --text-ring-pct: 9px;
+  --text-ring-pct-tight: 8px;
+  --leading-tight: 1.2;
+  --leading-compact: 1.4;
+  --leading-body: 1.6;
+  --leading-prose: 1.7;
+
+  /* Radius scale (from herdr-app gpui-base RadiusTokens) */
+  --radius-none: 0px;
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-composer: 20px;
+  --radius-full: 9999px;
+}
+
+:root {
+  color-scheme: dark;
+
+  --font-weight-prose-strong: 650;
+
+  /* Safe-area root variables (#613) */
+  --space-safe-top: env(safe-area-inset-top, 0px);
+  --space-safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* Border & tree geometry (guide slot/stroke adapted from herdr-app agents.js 9px+4px & 1.5px, scaled for dense <=24px rows) */
+  --size-border-width: 1px;
+  --size-tree-guide-width: 12px;
+  --size-tree-guide-stroke: 1px;
+
+  /* Sidebar label tag truncation targets (self-defined: shrink to 18px ellipsis before hiding at narrow container widths) */
+  --size-label-tag-min-width: 18px;
+  --size-label-tag-max-width: 84px;
+
+  /* Question card header truncation targets (keep AI label readable and machine tag visible on 360px screens) */
+  --size-question-agent-min-width: 48px;
+  --size-question-machine-min-width: 36px;
+
+  /* Sidebar status dots (self-defined: 12px icon inside 16px hit slot so single-line row stays <= 24px) */
+  --size-status-dot-slot: 16px;
+  --size-status-dot: 12px;
+
+  /* Sidebar tree row sizing & geometry (#472: 17px names, >=34px rows, aligned icons & 16px indent steps) */
+  --size-sidebar-row-height: 34px;
+  --size-sidebar-tree-guide-width: 16px;
+  --size-sidebar-family-icon: 16px;
+  --size-sidebar-label-tag-min-width: 28px;
+  --size-sidebar-status-dot-slot: 20px;
+  --size-sidebar-status-dot: 16px;
+  --size-sidebar-sticky-top: 48px;
+  --size-sidebar-sticky-bottom: 48px;
+
+  /* Conversation reading column, note cards, and composer */
+  --size-reading-col: 720px;
+  --size-note-max-width: 480px;
+  --size-composer-btn: 32px;
+  --size-composer-max-height: 180px;
+  --size-picker-list-max-height: min(224px, 42vh);
+
+  /* QR code sizing (#573) */
+  --size-qr-code: 200px;
+
+  /* UI v2 Board Shell sizing (#641, widened to GitHub Primer $width-xl in #1122) */
+  --size-desktop-content-max: 1280px;
+  --size-scrollbar-thickness: 6px;
+  --size-drawer-width: 320px;
+  --size-drawer-max-width: calc(100vw - 48px);
+  --size-icon-btn: 36px;
+
+  /* Conversation header context ring & detail overlay sizing (#943) */
+  --size-ctx-ring: 34px;
+  --size-ctx-quota-dot: 10px;
+  --size-ctx-popover-width: 316px;
+  --size-ctx-sheet-max-height: 75%;
+  --size-ctx-sheet-safe-bottom: max(calc(var(--spacing) * 4), var(--space-safe-bottom));
+  --size-meta-role-min-width: 3.25em;
+  --size-account-tag-max-width: 220px;
+
+  /* UI v2 U6 Conversation messages, diffs & trace sizing (#643) */
+  --size-owner-bubble-max-mobile: 80%;
+  --size-owner-bubble-max-desktop: 72%;
+  --size-empty-max-width: 320px;
+  --size-code-pre-max-height: 280px;
+  --size-diff-max-height: 320px;
+  --size-diff-gutter-width: 32px;
+  --size-quote-btn-min: 44px;
+}
+</style>
+<style>
+/* 假的手机边框：真机上由 env(safe-area-inset-*) 给，这里写死 iPhone 390×844 的值 */
+@media (max-width: 1023px) { :root { --space-safe-top: 47px; --space-safe-bottom: 34px; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--color-bg-page); color: var(--color-text-primary); font: var(--text-caption)/var(--leading-compact) var(--font-sans); -webkit-font-smoothing: antialiased; overflow-wrap: anywhere; }
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; } ul, ol { list-style: none; }
+button { font: inherit; color: inherit; cursor: pointer; } a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.nw { white-space: nowrap; } .num { font-variant-numeric: tabular-nums; } .mono { font-family: var(--font-mono); }
+
+/* —— 看板外壳：照 styles.css 的 .board-shell / .board-workspace —— */
+.shell { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; padding: calc(var(--spacing) * 3); padding-bottom: 0; }
+.work { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, var(--size-drawer-width)) minmax(0, 1fr); gap: calc(var(--spacing) * 3); }
+.stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.phone-only { display: none; }
+@media (max-width: 1023px) {
+  .shell { padding: calc(var(--spacing) * 2 + var(--space-safe-top)) calc(var(--spacing) * 2) 0; }
+  .work { display: flex; flex-direction: column; } .side, .pc-only { display: none !important; } .stage { flex: 1; }
+  .phone-only { display: initial; }
+}
+.sysbar { display: none; }
+@media (max-width: 1023px) {
+  .sysbar { display: flex; position: fixed; z-index: 9; top: 0; left: 0; right: 0; height: 47px; padding: 16px 28px 0; justify-content: space-between; font-size: var(--text-agent); font-weight: 600; line-height: var(--leading-tight); }
+  .sysbar svg { width: 24px; height: 13px; margin-top: 3px; }
+  .home { position: fixed; z-index: 9; left: 50%; bottom: 8px; width: 134px; height: 5px; margin-left: -67px; border-radius: var(--radius-full); background: var(--color-text-primary); }
+}
+
+/* —— 左栏（只有电脑上有） —— */
+.side { display: flex; flex-direction: column; min-height: 0; padding-bottom: calc(var(--spacing) * 3); }
+.side-h { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; font-size: var(--text-project); font-weight: 600; line-height: var(--leading-tight); min-height: 48px; }
+.side-l { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.proj { background: var(--color-bg-subtle); border-radius: var(--radius-xl); padding-bottom: 6px; }
+.proj.shut { padding-bottom: 0; }
+.proj-h { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 8px 12px; font-size: var(--text-project); font-weight: 600; line-height: var(--leading-tight); }
+.proj-h small { margin-left: auto; font-size: var(--text-caption); font-weight: 400; color: var(--color-text-muted); }
+.chev { width: 7px; height: 7px; margin: 0 5px 0 4px; border: solid var(--color-text-muted); border-width: 0 1.75px 1.75px 0; transform: rotate(45deg); flex: none; }
+.shut .chev { transform: rotate(-45deg); }
+.ag { display: flex; gap: 6px; padding: 6px 12px; align-items: flex-start; }
+.ag svg { flex: none; margin-top: 2px; width: 14px; height: 14px; }
+.ag div { flex: 1; min-width: 0; } .ag b { display: flex; justify-content: space-between; gap: 8px; font-size: var(--text-agent); font-weight: 500; line-height: var(--leading-tight); }
+.ag time { font: var(--text-caption)/var(--leading-tight) var(--font-mono); color: var(--color-text-muted); font-weight: 400; }
+.ag p { margin-top: 2px; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: var(--leading-tight); }
+.side-n { display: flex; justify-content: space-between; border-top: 1px solid var(--color-border-subtle); padding: 8px 6px; }
+.side-n span { padding: 6px 8px; border: 1px solid transparent; border-radius: var(--radius-md); font-weight: 500; line-height: var(--leading-tight); color: var(--color-text-secondary); }
+.side-n .on { border-color: var(--color-accent); background: var(--color-bg-selected); color: var(--color-accent); }
+
+/* —— 工单详情：照 IssueDetailView.tsx —— */
+.head { display: flex; align-items: center; gap: 8px; flex: none; padding: 8px 12px; border-bottom: 1px solid var(--color-border-subtle); }
+.btn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px; padding: 6px 12px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-bg-raised); font-weight: 500; line-height: var(--leading-tight); white-space: nowrap; }
+.btn:hover { border-color: var(--color-border-strong); background: var(--color-bg-raised-hover); }
+.btn svg { width: 14px; height: 14px; flex: none; } .btn.back { background: var(--color-bg-subtle); }
+.head .no { flex: 1; font-size: var(--text-project); font-weight: 600; line-height: var(--leading-tight); }
+.scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior-y: contain; padding: 16px 16px calc(24px + var(--space-safe-bottom)); display: flex; flex-direction: column; gap: 16px; }
+.scroll > * { flex: none; }
+.crumb { display: flex; gap: 6px; color: var(--color-text-muted); line-height: var(--leading-tight); margin-bottom: 6px; }
+.h-title { font-size: var(--text-project); line-height: var(--leading-body); font-weight: 700; }
+.md { font-size: var(--text-body); line-height: var(--leading-prose); color: var(--color-prose-body); }
+.md h2 { font-size: var(--text-agent); font-weight: 650; line-height: var(--leading-tight); color: var(--color-text-primary); margin: 8px 0 4px; } .md h2:first-child { margin-top: 0; }
+.md ul { list-style: disc; padding-left: 24px; margin-bottom: 14px; } .md li + li { margin-top: 8px; } .md > :last-child { margin-bottom: 0; }
+.sec { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--color-border-subtle); padding-top: 16px; }
+/* 样图放在正文前面，正文上头补一条现有的分隔线 */
+.md.body { border-top: 1px solid var(--color-border-subtle); padding-top: 16px; }
+.sec > h3 { font-size: var(--text-caption); line-height: var(--leading-tight); font-weight: 600; color: var(--color-text-muted); }
+.pr { display: flex; justify-content: space-between; align-items: center; background: var(--color-bg-subtle); border-radius: var(--radius-xl); padding: 8px 12px; font: 600 var(--text-agent)/var(--leading-tight) var(--font-mono); color: var(--color-accent); }
+.chip { flex: none; padding: 2px 8px; border-radius: var(--radius-full); background: var(--color-bg-raised); color: var(--color-text-muted); font: 500 var(--text-caption)/var(--leading-tight) var(--font-sans); white-space: nowrap; }
+.grp { background: var(--color-bg-subtle); border-radius: var(--radius-xl); padding: 8px 12px; } .grp > b { font: 600 var(--text-caption)/var(--leading-tight) var(--font-mono); color: var(--color-text-secondary); padding: 2px 4px; display: block; }
+.mem { display: flex; justify-content: space-between; align-items: center; padding: 8px; font-size: var(--text-agent); font-weight: 500; } .mem + .mem { border-top: 1px solid var(--color-border-subtle); }
+.badge { display: inline-flex; gap: 4px; align-items: center; font-size: var(--text-compact); font-weight: 600; } .badge svg { width: 12px; height: 12px; }
+.cm { display: flex; justify-content: space-between; font-weight: 600; } .cm time { font-weight: 400; color: var(--color-text-muted); }
+
+/* —— 新加：工单详情里的「样图」一节 —— */
+.meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--color-text-muted); line-height: var(--leading-tight); }
+/* 排法 A：一条一行，全是字 */
+.la { display: flex; flex-direction: column; gap: 6px; }
+.la > li > * { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 10px 12px; border-radius: var(--radius-xl); border: 1px solid transparent; }
+.la a { background: var(--color-bg-subtle); } .la a:hover, .lb a:hover { background: var(--color-bg-hover); }
+.la .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.la .t, .lb .t { font-size: var(--text-agent); font-weight: 500; line-height: var(--leading-compact); }
+.la .go { width: 14px; height: 14px; color: var(--color-text-muted); flex: none; }
+.la .gone, .lb .gone { border: 1px dashed var(--color-border-subtle); } .gone .t { color: var(--color-text-muted); font-weight: 400; }
+@media (min-width: 1024px) { .la .meta { justify-content: space-between; } }
+@media (max-width: 1023px) { .la .meta { flex-direction: column; } }
+/* 排法 B：带小图的卡片 */
+.lb { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 1024px) { .lb { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.lb > li > * { display: flex; flex-direction: column; height: 100%; border-radius: var(--radius-xl); overflow: hidden; border: 1px solid transparent; }
+.lb a { background: var(--color-bg-subtle); }
+.lb .th { height: 104px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: var(--color-bg-raised); color: var(--color-text-muted); font-weight: 500; }
+.lb .th svg.shot { width: 100%; height: auto; align-self: flex-start; } .lb .gone .th { background: transparent; border-bottom: 1px dashed var(--color-border-subtle); }
+.lb .tx { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; } .lb .meta { flex-direction: column; }
+
+/* —— 新加：查看页 —— */
+.vh { align-items: flex-start; } .vh .btn { margin-top: 1px; }
+.vh .tt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.vh h2 { font-size: var(--text-agent); font-weight: 600; line-height: var(--leading-compact); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+@media (max-width: 1023px) { .vh .btn, .big { min-height: 44px; } }
+/* 看图 */
+.pages { flex: 1; min-height: 0; display: flex; overflow: auto hidden; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.pages::-webkit-scrollbar { display: none; }
+.page { flex: 0 0 100%; min-width: 0; overflow: hidden auto; scroll-snap-align: start; scroll-snap-stop: always; overscroll-behavior-y: contain; }
+.page button { display: block; width: 100%; max-width: 100%; margin: 0 auto; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.page svg { display: block; width: 100%; height: auto; }
+.full .pages { overflow: hidden; } .full .page { overflow: auto; overscroll-behavior: contain; } .full .page button { width: max-content; max-width: none; cursor: zoom-out; } .full .page svg { width: var(--nat); }
+.foot { flex: none; display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 44px; padding: 8px 12px calc(8px + var(--space-safe-bottom)); border-top: 1px solid var(--color-border-subtle); color: var(--color-text-muted); line-height: var(--leading-tight); text-align: center; }
+.foot b { font-size: var(--text-agent); font-weight: 600; color: var(--color-text-primary); white-space: nowrap; }
+.foot .btn:disabled { opacity: .5; cursor: not-allowed; } .foot .hint { flex-basis: auto; }
+@media (max-width: 1023px) { .foot { flex-direction: column; gap: 4px; } }
+/* 看网页 */
+.warn { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; line-height: var(--leading-compact); color: var(--color-text-primary); }
+.warn b { flex: none; padding: 4px 8px; border-radius: var(--radius-md); background: var(--color-accent-bg); border: 1px solid var(--color-accent-border); color: var(--color-accent); font-weight: 600; line-height: var(--leading-tight); }
+.frame { flex: 1; min-height: 0; margin-bottom: max(12px, var(--space-safe-bottom)); border: 2px solid var(--color-accent-strong); border-radius: var(--radius-lg); overflow: hidden; }
+.frame iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--color-qr-bg); }
+/* 看不了的几种 */
+.msg { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px 24px calc(24px + var(--space-safe-bottom)); text-align: center; }
+.msg h3 { font-size: var(--text-project); line-height: var(--leading-compact); font-weight: 700; } .msg p { max-width: 400px; text-wrap: balance; font-size: var(--text-agent); line-height: var(--leading-body); color: var(--color-text-muted); }
+.err { align-self: stretch; margin: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; border: 1px solid var(--color-danger-border); background: var(--color-danger-bg); border-radius: var(--radius-xl); padding: 12px 16px; font-size: var(--text-agent); line-height: var(--leading-body); color: var(--color-danger-fg); } .err .btn { color: var(--color-text-primary); font-size: var(--text-caption); }
+.two { flex: 1; min-height: 0; display: grid; gap: 24px; grid-template-columns: 1fr 1fr; } @media (max-width: 1023px) { .two { grid-template: 1fr 1fr / 1fr; } .two .msg { padding-bottom: 24px; } }
+.half { display: flex; flex-direction: column; min-height: 0; } .cap { color: var(--color-text-muted); font-size: var(--text-compact); padding: 0 12px 8px; }
+
+/* —— 配对页：照 PairingPage.tsx / PairingStateCard.tsx —— */
+.pair { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: 16px; } .pair > * { width: 100%; max-width: var(--size-note-max-width); margin: 0 auto; flex: none; }
+.brand { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; font-size: var(--text-body); font-weight: 700; line-height: var(--leading-tight); } .brand span { display: inline-flex; align-items: center; gap: 8px; }
+.brand i { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg); background: var(--color-bg-surface); } .brand svg { width: 16px; height: 16px; }
+.brand button { border: 0; border-radius: var(--radius-lg); background: var(--color-bg-raised); padding: 6px 12px; font: 500 var(--text-caption)/var(--leading-tight) var(--font-sans); color: var(--color-text-secondary); }
+.ps { display: flex; flex-direction: column; gap: 16px; } .ps > div:first-child { display: flex; flex-direction: column; gap: 6px; }
+.ps h2 { font-size: var(--text-project); line-height: var(--leading-tight); font-weight: 700; } .ps p { text-wrap: pretty; line-height: var(--leading-body); color: var(--color-text-muted); } .ps p.add { color: var(--color-text-primary); }
+.form { display: flex; flex-direction: column; gap: 12px; background: var(--color-bg-surface); border-radius: var(--radius-xl); padding: 16px; } .form label { display: flex; flex-direction: column; gap: 6px; }
+.form label span { display: flex; justify-content: space-between; font-weight: 600; line-height: var(--leading-tight); color: var(--color-text-secondary); } .form small { font-size: var(--text-caption); font-weight: 400; color: var(--color-text-muted); }
+.form input { width: 100%; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-xl); background: var(--color-bg-page); padding: 8px 12px; font: var(--text-body)/var(--leading-body) var(--font-sans); color: var(--color-text-primary); } .form input.mono { font-family: var(--font-mono); } .form input::placeholder { color: var(--color-text-muted); }
+.form button { margin-top: 4px; border: 0; border-radius: var(--radius-xl); background: var(--color-text-primary); color: var(--color-bg-page); padding: 8px 16px; font-size: var(--text-agent); line-height: var(--leading-body); font-weight: 600; }
+.tips { background: var(--color-bg-subtle); border-radius: var(--radius-xl); padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; } .tips b { font-weight: 600; line-height: var(--leading-tight); color: var(--color-text-secondary); }
+.steps { background: var(--color-bg-surface); border-radius: var(--radius-xl); padding: 4px 16px; } .steps li { display: flex; gap: 12px; padding: 12px 0; font-size: var(--text-agent); line-height: var(--leading-body); } .steps li + li { border-top: 1px solid var(--color-border-subtle); }
+.steps i { flex: none; width: 24px; height: 24px; margin-top: 2px; border-radius: var(--radius-full); display: inline-flex; align-items: center; justify-content: center; background: var(--color-accent-bg); color: var(--color-accent); font: 600 var(--text-caption)/var(--leading-tight) var(--font-sans); }
+/* 假的手机浏览器地址栏 */
+@media (max-width: 1023px) { .url { display: flex; flex: none; align-items: center; justify-content: center; height: 44px; margin: 8px 0 calc(8px + var(--space-safe-bottom)); border-radius: var(--radius-full); background: var(--color-bg-raised); color: var(--color-text-secondary); } }
+@media (min-width: 1024px) { .url { display: none; } }
+
+/* 假图里的样子（浅色，跟看板区分开） */
+.shot { background: var(--color-qr-bg); } .shot .g { fill: var(--color-text-primary); } .shot .g2 { fill: var(--color-text-secondary); } .shot .k { fill: var(--color-accent-strong); } .shot text { fill: var(--color-qr-fg); font-family: var(--font-sans); } .shot .w { fill: var(--color-qr-bg); }
+
+/* 目录页 */
+.toc { max-width: var(--size-reading-col); margin: 0 auto; padding: 24px 16px calc(24px + var(--space-safe-bottom)); display: flex; flex-direction: column; gap: 8px; } .toc h1 { font-size: var(--text-project); } .toc p { color: var(--color-text-muted); line-height: var(--leading-body); margin-bottom: 8px; }
+.toc a { display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 10px 12px; border-radius: var(--radius-xl); background: var(--color-bg-subtle); font-size: var(--text-agent); } .toc a b { flex: none; width: 28px; color: var(--color-accent); }
+</style>
+</head>
+<body>
+<script>
+const Q = new URLSearchParams(location.search), V = Q.get('v') || '', PC = matchMedia('(min-width: 1024px)').matches;
+const svg = (d, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const LEFT = svg('<path d="M15 18l-6-6 6-6"/>'), RIGHT = svg('<path d="M9 18l6-6-6-6"/>'), OUT = svg('<path d="M7 17L17 7M8 7h9v9"/>');
+const DOT = { working: '<path d="M6 1.75A4.25 4.25 0 1 1 1.75 6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>', reply: '<circle cx="6" cy="6" r="4.25" fill="currentColor"/>', done: '<circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.5"/>' };
+const dot = k => `<svg viewBox="0 0 12 12" style="color:var(--color-status-${k}-fg)" aria-hidden="true">${DOT[k]}</svg>`;
+
+/* 全是假数据 */
+const ITEMS = [
+  { t: '购物车改版样子图', k: '网页', by: '工作组 shop-101', at: '2026年12月23日 09:12', to: '3' },
+  { t: '结账页两种排法，手机和电脑各一套', k: '4 张图', by: '工作组 shop-101', at: '2026年12月22日 14:30', to: '2a' },
+  { t: '付款按钮颜色对比', k: '2 张图', by: '对接', at: '2026年12月20日 18:05', gone: '已删除' },
+  { t: '总价挪到最上面的截图', k: '1 张图', by: '本机命令', at: '2026年12月18日 11:40', to: '2a' },
+  { t: '旧版结账页截图', k: '6 张图', by: '工作组 shop-101', at: '2026年11月21日 16:22', gone: '已过期' },
+];
+
+/* 假截图：手机竖图 1170×2532，电脑横图 2560×1600 */
+const bar = (x, y, w, h, c = 'g', r = 6) => `<rect class="${c}" x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"/>`;
+const txt = (x, y, s, z = 'var(--text-body)', a = '', c = '') => `<text class="${c}" x="${x}" y="${y}" style="font-size:${z}" ${a}>${s}</text>`;
+const phoneShot = n => `<svg class="shot" style="--nat:1170px" viewBox="0 0 390 844" role="img" aria-label="结账页排法 ${n}">${txt(20, 64, '结账 · 排法 ' + n, 'var(--text-project)', 'font-weight="700"')}${txt(20, 88, '样子图，数据是假的', 'var(--text-caption)')}
+${(n === 'A' ? [120, 212, 304] : [250, 342, 434]).map((y, i) => bar(20, y, 72, 72, 'g', 8) + txt(106, y + 28, '示例商品 ' + (i + 1)) + bar(106, y + 44, 120, 12) + txt(370, y + 28, '¥ ' + (i + 1) * 10, 'var(--text-body)', 'text-anchor="end"')).join('')}
+${n === 'A' ? bar(20, 410, 350, 1, 'g2', 0) + txt(20, 450, '合计') + txt(370, 450, '¥ 60', 'var(--text-project)', 'text-anchor="end" font-weight="700"') + bar(20, 480, 350, 52, 'k', 12) + txt(195, 512, '去付款', 'var(--text-body)', 'text-anchor="middle" font-weight="600"') : bar(20, 112, 350, 112, 'g', 12) + txt(36, 146, '合计') + txt(354, 146, '¥ 60', 'var(--text-project)', 'text-anchor="end" font-weight="700"') + bar(36, 164, 318, 46, 'k', 10) + txt(195, 193, '去付款', 'var(--text-body)', 'text-anchor="middle" font-weight="600"')}
+${bar(20, 570, 350, 110, 'g', 12)}${txt(36, 604, '收货地址')}${bar(36, 622, 240, 12, 'g2')}${bar(36, 646, 160, 12, 'g2')}${bar(20, 700, 350, 110, 'g', 12)}${txt(36, 734, '优惠券')}${bar(36, 752, 200, 12, 'g2')}</svg>`;
+const pcShot = n => `<svg class="shot" style="--nat:2560px" viewBox="0 0 1280 800" role="img" aria-label="结账页排法 ${n}，电脑">${bar(0, 0, 1280, 72, 'g', 0)}${txt(48, 44, '示例商店', 'var(--text-project)', 'font-weight="700"')}${txt(48, 124, '结账 · 排法 ' + n, 'var(--text-project)', 'font-weight="700"')}${txt(48, 150, '样子图，数据是假的', 'var(--text-caption)')}
+${[190, 310, 430, 550].map((y, i) => bar(n === 'A' ? 48 : 480, y, 96, 96, 'g', 8) + txt(n === 'A' ? 168 : 600, y + 36, '示例商品 ' + (i + 1)) + bar(n === 'A' ? 168 : 600, y + 54, 260, 12) + txt(n === 'A' ? 800 : 1232, y + 36, '¥ ' + (i + 1) * 10, 'var(--text-body)', 'text-anchor="end"')).join('')}
+${(x => bar(x, 190, 376, 300, 'g', 12) + txt(x + 28, 236, '合计') + txt(x + 348, 236, '¥ 100', 'var(--text-project)', 'text-anchor="end" font-weight="700"') + bar(x + 28, 264, 220, 12, 'g2') + bar(x + 28, 290, 180, 12, 'g2') + bar(x + 28, 400, 320, 56, 'k', 12) + txt(x + 188, 434, '去付款', 'var(--text-body)', 'text-anchor="middle" font-weight="600"'))(n === 'A' ? 856 : 48)}</svg>`;
+const IMGS = [phoneShot('A'), phoneShot('B'), pcShot('A'), pcShot('B')];
+
+/* 假网页：装在真的 sandbox 框里。?dark=1 换成深色，用来看跟看板颜色接近时还分不分得清 */
+const fakePage = () => { const d = Q.get('dark'); return `<!doctype html><meta name="viewport" content="width=device-width"><style>${document.getElementById('tokens').textContent}
+*{box-sizing:border-box}body{margin:0;padding:24px;font:var(--text-body)/var(--leading-body) var(--font-sans);background:var(${d ? '--color-bg-page' : '--color-qr-bg'});color:var(${d ? '--color-text-primary' : '--color-qr-fg'})}
+h1{margin:0;font-size:var(--text-project)}p{margin:0 0 16px;font-size:var(--text-caption)}.b{background:var(${d ? '--color-bg-raised' : '--color-text-primary'});border-radius:var(--radius-xl)}
+nav{display:flex;gap:8px;margin-bottom:16px}button{min-height:44px;padding:0 16px;border:1px solid var(--color-text-secondary);border-radius:var(--radius-xl);background:none;color:inherit;font:inherit}button.on,.pay{background:var(--color-accent-strong);color:var(--color-qr-fg);border-color:transparent}
+.r{display:flex;gap:12px;align-items:center;margin-bottom:12px}.r .b{width:64px;height:64px}.r span{flex:1}.sum{padding:16px;display:flex;justify-content:space-between;align-items:center}main{display:flex;flex-direction:column}main.two .sum{order:-1;margin-bottom:16px}@media(min-width:700px){main{display:grid;grid-template-columns:1fr 280px;gap:24px;align-items:start}main.two .sum{margin:0}}</style>
+<h1>购物车改版 · 样子图</h1><p>两种排法，点一下切换。数据是假的。</p><nav><button class="on">排法一</button><button>排法二</button></nav><main><div>${[1, 2, 3, 4].map(i => `<div class="r"><div class="b"></div><span>示例商品 ${i}</span>¥ ${i * 10}</div>`).join('')}</div><div class="b sum"><span>合计 ¥ 100</span><button class="pay">去付款</button></div></main>
+<script>const b=[...document.querySelectorAll('nav button')];b.forEach((x,i)=>x.onclick=()=>{b.forEach(y=>y.className='');x.className='on';document.querySelector('main').className=i?'two':''})<\/script>`; };
+
+/* 各块 */
+const meta = i => `<span class="nw">${i.k} · ${i.by}</span><span class="nw num">${i.at}</span>`;
+const listA = () => `<ul class="la">${ITEMS.map(i => { const x = `<span class="tx"><span class="t">${i.t}</span><span class="meta">${meta(i)}</span></span>`; return `<li>${i.gone ? `<div class="gone">${x}<span class="chip">${i.gone}</span></div>` : `<a href="?v=${i.to}">${x}<span class="go">${RIGHT}</span></a>`}</li>`; }).join('')}</ul>`;
+const listB = () => `<ul class="lb">${ITEMS.map((i, n) => { const x = `<span class="tx"><span class="t">${i.t}</span><span class="meta">${meta(i)}</span></span>`; return `<li>${i.gone ? `<div class="gone"><span class="th">${i.gone}</span>${x}</div>` : `<a href="?v=${i.to}"><span class="th">${i.k === '网页' ? '网页' : IMGS[n === 1 ? 0 : 1]}</span>${x}</a>`}</li>`; }).join('')}</ul>`;
+const issue = l => `<header class="head"><a class="btn back" href="?">${LEFT}返回</a><span class="no mono">#101</span><span class="btn">在 GitHub 打开${OUT}</span></header>
+<div class="scroll"><div><div class="crumb"><span>示例商店</span><span>·</span><span class="mono">#101</span></div><h2 class="h-title">结账页改版：付款前看清总价</h2></div>
+<section class="sec"><h3>样图 · ${ITEMS.length}</h3>${l}</section>
+<div class="md body"><h2>要做什么</h2><ul><li>付款前一眼看到总价和优惠</li><li>手机和电脑各一套排法</li></ul><h2>怎么算成功</h2><ul><li>交办人看图点头</li></ul></div>
+<section class="sec"><h3>关联 PR</h3><div class="pr">PR #103<span class="chip">草稿</span></div></section>
+<section class="sec"><h3>工作组</h3><div class="grp"><b>shop-101</b><div class="mem">结账页改版<span class="badge" style="color:var(--color-status-working-fg)">${dot('working')}处理中</span></div><div class="mem">画样子图<span class="badge" style="color:var(--color-status-reply-fg)">${dot('reply')}待查看</span></div></div></section>
+<section class="sec"><h3>留言 · 1</h3><div class="cm"><span>示例账号</span><time>2026年12月21日 10:03</time></div><div class="md">先看排法，再定颜色。</div></section></div>`;
+const vhead = i => `<header class="head vh"><a class="btn back" href="?v=1a">${LEFT}返回</a>${i ? `<div class="tt"><h2>${i.t}</h2><div class="meta"><span class="nw">${i.by}</span><span class="nw num">${i.at}</span></div></div>` : ''}</header>`;
+const images = () => vhead(ITEMS[1]) + `<div class="pages" tabindex="-1">${IMGS.map(s => `<div class="page"><button aria-label="看原尺寸">${s}</button></div>`).join('')}</div>
+<footer class="foot"><button class="btn pc-only" data-go="-1">${LEFT}上一张</button><b class="num" aria-live="polite"></b><button class="btn pc-only" data-go="1">下一张${RIGHT}</button><span class="hint"></span></footer>`;
+const web = () => vhead(ITEMS[0]) + `<p class="warn"><b>AI 放的网页</b><span>里面的内容由 AI 编写，不要在里面填密码或配对码</span></p><div class="frame"><iframe title="AI 放的网页：${ITEMS[0].t}" sandbox="allow-scripts"></iframe></div>`;
+const gone = (i, h, p) => vhead(i) + `<div class="msg"><h3>${h}</h3><p>${p}</p></div>`;
+const brand = `<header class="brand"><span><i>${svg('<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 10l3.5 3L7 16M13 16h4"/>')}</i>orca-board</span><button>中/EN</button></header>`;
+const pair = () => `<div class="pair">${brand}<section class="ps"><div><h2>配对这台设备</h2><p>每台新设备只需配对一次，之后打开看板无需再次登录。设备丢失可在「设备」页随时撤掉。</p><p class="add">配对后打开这份样图</p></div>
+<div class="form"><label><span>8 位短码</span><input class="mono" placeholder="XXXX-XXXX"></label><label><span>设备名<small>显示在设备列表里</small></span><input value="${PC ? '电脑上的 Chrome' : '安卓手机（Chrome）'}"></label><button>配对</button></div>
+<div class="tips"><b>如何获取 8 位短码</b><p>在已配对的看板进入「设备 → 添加设备」扫码或查看短码，或在装有看板的电脑上运行 orca pair。</p></div></section></div><div class="url">看板地址</div>`;
+const safari = () => `<div class="pair">${brand}<section class="ps"><div><h2>打开主屏幕上的看板看样图</h2><p>iPhone 和 iPad 的主屏幕应用与 Safari 存储隔开，这里打不开样图。</p></div>
+<ol class="steps">${['打开主屏幕上的看板。', '点「工单」，进工单 #101。', '样图在最上面，点开就能看。'].map((s, i) => `<li><i>${i + 1}</i><span>${s}</span></li>`).join('')}</ol>
+<div class="tips"><b>主屏幕上还没有看板</b><p>点浏览器工具栏里的「分享」按钮，选「添加到主屏幕」并确认添加，再从主屏幕点开看板图标，输入 8 位短码完成配对。</p></div></section></div><div class="url">看板地址</div>`;
+const both = () => `<div class="two"><div class="half"><div class="cap">样子图标注：正在读取</div>${vhead()}<div class="msg"><p role="status">正在读取样图…</p></div></div><div class="half"><div class="cap">样子图标注：读取失败</div>${vhead()}<div class="err" role="alert"><span>连不上后台，请稍后重试。</span><button class="btn big">重试</button></div></div></div>`;
+const side = `<aside class="side"><div class="side-h">对话</div><div class="side-l"><div class="proj"><div class="proj-h"><i class="chev"></i>示例商店<small>2 个 AI</small></div>
+<div class="ag">${dot('working')}<div><b>结账页改版<time>刚刚</time></b><p>等工人交第 2 份</p></div></div><div class="ag">${dot('reply')}<div><b>画样子图<time>3 分钟</time></b><p>样图放好了</p></div></div></div>
+<div class="proj shut"><div class="proj-h"><i class="chev"></i>示例网站<small>1 个 AI</small></div></div></div><nav class="side-n"><span>设备</span><span class="on">工单</span><span>CI</span><span>额度</span><span>中/EN</span></nav></aside>`;
+
+const SCREENS = {
+  '1a': ['工单详情里的「样图」，排法 A：一条一行（推荐）', () => issue(listA())],
+  '1b': ['工单详情里的「样图」，排法 B：带小图的卡片', () => issue(listB())],
+  '2a': ['看图：按宽度铺满', images], '2b': ['看图：原尺寸', images],
+  '3': ['看网页', web],
+  '4': ['已过期', () => gone(ITEMS[4], '已过期，12 月 21 日清掉', '样图到期自动清掉。需要再看，可以让 AI 重新放一份。')],
+  '5': ['已删除', () => gone(ITEMS[2], '已删除', '内容不能恢复。需要再看，可以让 AI 重新放一份。')],
+  '6': ['文件不在了', () => gone(ITEMS[3], '文件不在了', '这份样图没到期，也没删除，但文件找不到了。需要再看，可以让 AI 重新放一份。')],
+  '7': ['没配对时打开样图地址', pair], '8': ['iPhone 上在 Safari 打开', safari], '9': ['正在读取、读取失败', both],
+};
+const chrome = `<div class="sysbar"><span>9:41</span><svg viewBox="0 0 24 13" aria-hidden="true"><rect x=".5" y=".5" width="20" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="2.5" y="2.5" width="16" height="8" rx="1.5" fill="currentColor"/><path d="M22.5 4.5v4" stroke="currentColor"/></svg></div><i class="home"></i>`;
+const cur = SCREENS[V];
+if (!cur) document.body.innerHTML = `<main class="toc"><h1>样图：查看页和工单详情的样子图</h1><p>点一屏看一屏，手机宽和电脑宽各有一套。数据全是假的。</p>${Object.entries(SCREENS).sort(([a], [b]) => a.localeCompare(b)).map(([k, s]) => `<a href="?v=${k}"><b>${k}</b><span>${s[0]}</span></a>`).join('')}</main>`;
+else document.body.innerHTML = chrome + `<div class="shell">${V === '7' || V === '8' ? cur[1]() : `<div class="work">${side}<div class="stage">${cur[1]()}</div></div>`}</div>`;
+
+const f = document.querySelector('iframe'); if (f) f.srcdoc = fakePage();
+const box = document.querySelector('.pages');
+if (box) {
+  const stage = document.querySelector('.stage'), pages = [...box.children], N = pages.length; let n = Number(Q.get('n')) || (PC ? 3 : 2);
+  /* 小图不放大到超过原尺寸 */
+  pages.forEach(p => { p.firstChild.style.maxWidth = p.querySelector('svg').style.getPropertyValue('--nat'); });
+  const paint = () => { const full = stage.classList.contains('full'); document.querySelector('.foot b').textContent = `第 ${n} 张 / 共 ${N} 张`;
+    document.querySelectorAll('[data-go]').forEach(b => { b.disabled = n + Number(b.dataset.go) < 1 || n + Number(b.dataset.go) > N; });
+    document.querySelector('.hint').textContent = full ? '再点一下按宽度铺满' : PC ? '点图看原尺寸，按 ← → 翻页' : '左右滑动翻页，点图看原尺寸'; };
+  const go = k => { n = Math.min(N, Math.max(1, k)); box.scrollLeft = (n - 1) * box.clientWidth; paint(); };
+  const zoom = on => { stage.classList.toggle('full', on); pages.forEach(p => { p.firstChild.style.maxWidth = on ? 'none' : p.querySelector('svg').style.getPropertyValue('--nat'); p.firstChild.setAttribute('aria-label', on ? '按宽度铺满' : '看原尺寸'); p.scrollTo(0, 0); }); go(n); };
+  box.addEventListener('scroll', () => { if (stage.classList.contains('full')) return; const k = Math.round(box.scrollLeft / box.clientWidth) + 1; if (k !== n) { n = k; paint(); } });
+  pages.forEach(p => { p.firstChild.onclick = () => zoom(!stage.classList.contains('full')); });
+  document.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => go(n + Number(b.dataset.go)); });
+  addEventListener('keydown', e => { if (e.key === 'ArrowLeft') { e.preventDefault(); go(n - 1); } if (e.key === 'ArrowRight') { e.preventDefault(); go(n + 1); } });
+  zoom(V === '2b');
+}
+if (/^[2-6]/.test(V)) addEventListener('keydown', e => { if (e.key === 'Escape') location.search = '?v=1a'; });
+</script>
+</body>
+</html>
