@@ -149,18 +149,25 @@ export function shown(scene: LagScene, id: string): Shown {
   return { lastActivityAt: agent?.lastActivityAt, anomaly: agent?.anomaly ?? null };
 }
 
-/** Every last activity time pushed to the page for this agent, without repeats, in order. */
-export function pushedTimes(scene: LagScene, id: string): readonly string[] {
+/** What each event pushed to the page said about this agent, in order; an event without a time is left out. */
+function pushedStates(scene: LagScene, id: string): readonly Shown[] {
   const agentId = AgentIdSchema.parse(id);
-  const times = scene.events.flatMap((event): (string | undefined)[] => {
-    if (event.kind === "snapshot") {
-      return event.projects.flatMap((p) => p.agents).filter((a) => a.id === agentId).map((a) => a.lastActivityAt);
-    }
-    if (event.kind === "agent_upserted" && event.agent.id === agentId) return [event.agent.lastActivityAt];
-    return event.kind === "agent_activity" && event.agentId === agentId ? [event.lastActivityAt] : [];
+  const states = scene.events.flatMap((event): Shown[] => {
+    if (event.kind === "snapshot") return event.projects.flatMap((p) => p.agents).filter((a) => a.id === agentId);
+    if (event.kind === "agent_upserted" && event.agent.id === agentId) return [event.agent];
+    return event.kind === "agent_activity" && event.agentId === agentId ? [event] : [];
   });
-  return [...new Set(times.filter((at) => at !== undefined))];
+  return states.filter((state) => state.lastActivityAt !== undefined)
+    .map(({ lastActivityAt, anomaly }) => ({ lastActivityAt, anomaly: anomaly ?? null }));
 }
+
+/** Every last activity time pushed to the page for this agent, without repeats, in order. */
+export function pushedTimes(scene: LagScene, id: string): readonly (string | undefined)[] {
+  return [...new Set(pushedStates(scene, id).map((state) => state.lastActivityAt))];
+}
+
+/** What the page was last told about this agent. */
+export const lastPushed = (scene: LagScene, id: string): Shown | undefined => pushedStates(scene, id).at(-1);
 
 /** How an agent looks that works but has been silent since `atMs`. */
 export const stalledSince = (atMs: number): Shown => ({ lastActivityAt: iso(atMs), anomaly: { kind: "stalled", since: iso(atMs) } });
