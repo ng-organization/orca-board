@@ -23,6 +23,7 @@ import {
 } from "./work-group-worktree-helpers.ts";
 
 import type { HerdrExecResult } from "../adapters/herdr-types.ts";
+import { runInRepoQueue } from "./work-group-repo-queue.ts";
 
 export type {
   CleanupWorkGroupWorktreeInput,
@@ -250,6 +251,13 @@ export async function cleanupWorkGroupWorktree(
       "machine, repoPath, and worktreePath must be non-empty without NUL bytes",
     );
   }
+  return runInRepoQueue(input, () => cleanupWorktreeNow(deps, input));
+}
+
+async function cleanupWorktreeNow(
+  deps: WorktreeDeps,
+  input: CleanupWorkGroupWorktreeInput,
+): Promise<CleanupWorkGroupWorktreeResult> {
   const existsRes = await deps.client.execOnMachine(
     buildExecParams(
       input.machine,

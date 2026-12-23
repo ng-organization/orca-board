@@ -1,34 +1,50 @@
 import { LOCAL_MACHINE_CODE, parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import type { HerdrClientPort, HerdrExecResult, HerdrTerminal } from "../adapters/herdr-types.ts";
-import { isSafeCleanupDirPath } from "./work-group-cleanup-exec.ts";
+import { isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
+import { runInRepoQueue } from "./work-group-repo-queue.ts";
 import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams, formatExecFailure, hasUnsafeText } from "./work-group-worktree-helpers.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 const DEFAULT_REAP_BASE_REF = "refs/remotes/origin/main";
+/** 轮到时取不到终端名单，或目标机器已不在线：没做过任何判定。 */
+export const LIVE_VIEW_UNAVAILABLE = "live_view_unavailable";
 
 export interface GcRulesDeps { readonly client: Pick<HerdrClientPort, "execOnMachine">; }
-export interface LiveTerminalCheckInput {
+export interface LiveView { readonly terminals: readonly HerdrTerminal[]; readonly machineCtx: MachineLookupContext; }
+/** 现取一份终端名单和机器状态；取不到就抛错。 */
+type LiveViewReader = () => Promise<LiveView>;
+interface LiveTerminalCheckInput extends LiveView {
   readonly machine: string; readonly machineCode: string; readonly targetPath: string;
-  readonly terminals: readonly HerdrTerminal[]; readonly machineCtx: MachineLookupContext;
+}
+export interface FreshLiveTerminalCheckInput {
+  readonly machine: string; readonly machineCode: string; readonly targetPath: string; readonly readLiveView: LiveViewReader;
 }
 export type LiveTerminalCheckResult =
   | { readonly state: "clear" }
   | { readonly state: "busy"; readonly terminalId: string }
   | { readonly state: "unknown"; readonly detail: string };
 
-export interface EvaluateWorktreeInput {
+export interface EvaluateWorktreeInput extends LiveView {
   readonly machine: string; readonly machineCode: string; readonly repoPath: string; readonly worktreePath: string;
   readonly branch: string; readonly baseRef?: string; readonly mergedPrHeads?: readonly string[];
-  readonly terminals: readonly HerdrTerminal[]; readonly machineCtx: MachineLookupContext;
 }
+export interface ReapMergedWorktreeInput extends Omit<EvaluateWorktreeInput, keyof LiveView> { readonly readLiveView: LiveViewReader; }
 type WorktreeReapEvidence = "pr_head" | "git_cherry";
 type WorktreeReapEligibility =
   | { readonly eligible: true; readonly evidence: WorktreeReapEvidence; readonly worktreeExists: boolean; readonly localHead: string }
   | { readonly eligible: false; readonly reason: string; readonly detail?: string };
 
-export interface DropScratchWorktreesInput { readonly machine: string; readonly repoPath: string; readonly scratchDir: string; }
-export interface DropScratchWorktreesResult { readonly ok: boolean; readonly removedPaths: readonly string[]; readonly error?: string; }
+export interface DropScratchWorktreesInput {
+  readonly machine: string; readonly repoPath: string; readonly scratchDir: string;
+  /** 给了就在轮到之后现查活终端，不是 clear 就不删；解散时成员终端已全部停掉，不用给。 */
+  readonly liveCheck?: Pick<FreshLiveTerminalCheckInput, "machineCode" | "readLiveView">;
+}
+export interface DropScratchWorktreesResult {
+  readonly ok: boolean; readonly removedPaths: readonly string[]; readonly error?: string;
+  /** 因活终端检查没通过而没动手。 */
+  readonly blockedBy?: Exclude<LiveTerminalCheckResult, { readonly state: "clear" }>;
+}
 export type ReapMergedWorktreeResult =
   | { readonly status: "reaped"; readonly evidence: WorktreeReapEvidence; readonly worktreePath: string; readonly branch: string }
   | { readonly status: "skipped"; readonly reason: string; readonly detail?: string; readonly worktreePath: string; readonly branch: string };
@@ -98,7 +114,7 @@ async function pathMatchesRoots(
   return { match: real.length > 0 && roots.some((root) => isPathInside(real, root)) };
 }
 
-export async function checkLiveTerminalsInside(
+async function checkLiveTerminalsInside(
   deps: GcRulesDeps, input: LiveTerminalCheckInput,
 ): Promise<LiveTerminalCheckResult> {
   if (hasUnsafeText(input.targetPath)) return { state: "unknown", detail: "invalid targetPath" };
@@ -114,6 +130,26 @@ export async function checkLiveTerminalsInside(
     }
   }
   return { state: "clear" };
+}
+
+async function readOnlineLiveView(
+  input: Pick<FreshLiveTerminalCheckInput, "machine" | "machineCode" | "readLiveView">,
+): Promise<{ readonly ok: true; readonly view: LiveView } | { readonly ok: false; readonly detail: string }> {
+  try {
+    const view = await input.readLiveView();
+    return resolveOnlineMachine(input.machineCode, view.machineCtx)?.hcMachineName === input.machine
+      ? { ok: true, view }
+      : { ok: false, detail: `machine "${input.machine}" is no longer online` };
+  } catch (err: unknown) {
+    return { ok: false, detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** 用现取的终端名单查目录里有没有活终端；名单取不到或机器已不在线算 unknown。 */
+export async function checkFreshLiveTerminalsInside(deps: GcRulesDeps, input: FreshLiveTerminalCheckInput): Promise<LiveTerminalCheckResult> {
+  const live = await readOnlineLiveView(input);
+  if (!live.ok) return { state: "unknown", detail: live.detail };
+  return checkLiveTerminalsInside(deps, { machine: input.machine, machineCode: input.machineCode, targetPath: input.targetPath, ...live.view });
 }
 
 async function fetchMergedPrHeads(
@@ -224,6 +260,14 @@ export async function dropScratchWorktrees(
   if (hasUnsafeText(input.machine) || hasUnsafeText(input.repoPath) || hasUnsafeText(input.scratchDir) || !isSafeCleanupDirPath(input.scratchDir)) {
     return { ok: false, removedPaths: [], error: "invalid scratch worktree input" };
   }
+  return runInRepoQueue(input, () => dropScratchWorktreesNow(deps, input));
+}
+
+async function dropScratchWorktreesNow(deps: GcRulesDeps, input: DropScratchWorktreesInput): Promise<DropScratchWorktreesResult> {
+  if (input.liveCheck !== undefined) {
+    const live = await checkFreshLiveTerminalsInside(deps, { machine: input.machine, targetPath: input.scratchDir, ...input.liveCheck });
+    if (live.state !== "clear") return { ok: false, removedPaths: [], blockedBy: live };
+  }
   const listExec = await execSafe(deps, input.machine, ["git", "-C", input.repoPath, "worktree", "list", "--porcelain"]);
   if (!listExec.ok) return { ok: false, removedPaths: [], error: listExec.detail };
   if (listExec.res.timed_out || listExec.res.code !== 0) {
@@ -245,10 +289,15 @@ export async function dropScratchWorktrees(
   return { ok: errors.length === 0, removedPaths, ...(errors.length > 0 ? { error: errors.join("; ") } : {}) };
 }
 
-export async function reapMergedWorktree(
-  deps: GcRulesDeps, input: EvaluateWorktreeInput,
-): Promise<ReapMergedWorktreeResult> {
-  const verdict = await evaluateWorktreeReapEligibility(deps, input);
+/** 判定和删除整段排队：轮到之后才现取终端名单、现判能不能收。 */
+export function reapMergedWorktree(deps: GcRulesDeps, input: ReapMergedWorktreeInput): Promise<ReapMergedWorktreeResult> {
+  return runInRepoQueue(input, () => reapMergedWorktreeNow(deps, input));
+}
+
+async function reapMergedWorktreeNow(deps: GcRulesDeps, input: ReapMergedWorktreeInput): Promise<ReapMergedWorktreeResult> {
+  const live = await readOnlineLiveView(input);
+  if (!live.ok) return { status: "skipped", reason: LIVE_VIEW_UNAVAILABLE, detail: live.detail, worktreePath: input.worktreePath, branch: input.branch };
+  const verdict = await evaluateWorktreeReapEligibility(deps, { ...input, ...live.view });
   if (!verdict.eligible) {
     return { status: "skipped", reason: verdict.reason, ...(verdict.detail !== undefined ? { detail: verdict.detail } : {}), worktreePath: input.worktreePath, branch: input.branch };
   }

@@ -12,8 +12,8 @@ import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import { execRmRf, execStopIsolatedSession, isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
-import { checkLiveTerminalsInside, dropScratchWorktrees, reapMergedWorktree } from "./work-group-gc-rules.ts";
-import { buildMachineLookupFromViews, resolveTerminalRef, sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+import { LIVE_VIEW_UNAVAILABLE, checkFreshLiveTerminalsInside, dropScratchWorktrees, reapMergedWorktree, type LiveView } from "./work-group-gc-rules.ts";
+import { buildMachineLookupFromViews, buildStrictMachineLookupFromViews, resolveTerminalRef, sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 export interface WorkGroupReapDeps {
   readonly herdrClient: HerdrClientPort;
@@ -84,6 +84,15 @@ function isAgentLiveOrOffline(agentId: string, terminals: readonly HerdrTerminal
   );
 }
 
+/** 排队轮到后用：现列终端，并用严格机器视图（不在这份名单里的机器一律当不在线）。 */
+async function readLiveView(deps: WorkGroupReapDeps): Promise<LiveView> {
+  const listed = await deps.herdrClient.listTerminals(true);
+  return {
+    terminals: listed.terminals,
+    machineCtx: buildStrictMachineLookupFromViews({ boardService: deps.boardService, store: deps.store, machines: listed.machines, nowIso: deps.nowIso }),
+  };
+}
+
 async function reapIssueWorktrees(state: ReapState): Promise<void> {
   for (const wt of state.roster.worktrees) {
     if (!worktreeInScope(state, wt.issueNumber) || wt.repoPath === undefined || wt.worktreePath === undefined) continue;
@@ -92,13 +101,14 @@ async function reapIssueWorktrees(state: ReapState): Promise<void> {
     if (online === null) continue;
     const result = await reapMergedWorktree(
       { client: state.deps.herdrClient },
-      { machine: online.hcMachineName, machineCode: wt.machineCode, repoPath: wt.repoPath, worktreePath: wt.worktreePath, branch: wt.branch, terminals: state.terminals, machineCtx: state.machineCtx },
+      { machine: online.hcMachineName, machineCode: wt.machineCode, repoPath: wt.repoPath, worktreePath: wt.worktreePath, branch: wt.branch, readLiveView: () => readLiveView(state.deps) },
     );
     if (result.status === "reaped") {
       state.removed.worktrees.add(wtKey(wt));
       continue;
     }
-    state.gate?.recordSkip(wtKey(wt));
+    // 名单没取到就没判过，不进冷却，下一轮巡检再试。
+    if (result.reason !== LIVE_VIEW_UNAVAILABLE) state.gate?.recordSkip(wtKey(wt));
     state.deps.logger.info("work_group_reap_worktree_skipped", {
       groupId: state.roster.groupId, issueNumber: state.issueNumber, branch: wt.branch, worktreePath: wt.worktreePath,
       reason: result.reason, ...(result.detail !== undefined ? { detail: result.detail } : {}),
@@ -107,13 +117,25 @@ async function reapIssueWorktrees(state: ReapState): Promise<void> {
 }
 
 async function dropAndRemoveScratch(state: ReapState, scratch: WorkGroupScratchDirRecord, machine: string): Promise<void> {
+  const client = state.deps.herdrClient;
   const logCtx = { groupId: state.roster.groupId, issueNumber: state.issueNumber, path: scratch.path };
   if (!isSafeCleanupDirPath(scratch.path)) {
     state.deps.logger.warn("work_group_reap_scratch_unsafe_path", logCtx);
     return;
   }
-  if (scratch.repoPath !== undefined) {
-    const dropped = await dropScratchWorktrees({ client: state.deps.herdrClient }, { machine, repoPath: scratch.repoPath, scratchDir: scratch.path });
+  const liveCheck = { machineCode: scratch.machineCode, readLiveView: () => readLiveView(state.deps) };
+  if (scratch.repoPath === undefined) {
+    const live = await checkFreshLiveTerminalsInside({ client }, { machine, targetPath: scratch.path, ...liveCheck });
+    if (live.state !== "clear") {
+      state.deps.logger.info("work_group_reap_scratch_skipped", { ...logCtx, reason: live.state });
+      return;
+    }
+  } else {
+    const dropped = await dropScratchWorktrees({ client }, { machine, repoPath: scratch.repoPath, scratchDir: scratch.path, liveCheck });
+    if (dropped.blockedBy !== undefined) {
+      state.deps.logger.info("work_group_reap_scratch_skipped", { ...logCtx, reason: dropped.blockedBy.state });
+      return;
+    }
     if (!dropped.ok) {
       state.deps.logger.warn("work_group_reap_scratch_worktree_drop_failed", { ...logCtx, error: dropped.error });
       return;
@@ -127,16 +149,7 @@ async function reapIssueScratchDirs(state: ReapState): Promise<void> {
   for (const scratch of state.roster.scratchDirs) {
     if (scratch.issueNumber !== state.issueNumber) continue;
     const online = resolveOnlineMachine(scratch.machineCode, state.machineCtx);
-    if (online === null) continue;
-    const termCheck = await checkLiveTerminalsInside(
-      { client: state.deps.herdrClient },
-      { machine: online.hcMachineName, machineCode: scratch.machineCode, targetPath: scratch.path, terminals: state.terminals, machineCtx: state.machineCtx },
-    );
-    if (termCheck.state !== "clear") {
-      state.deps.logger.info("work_group_reap_scratch_skipped", { groupId: state.roster.groupId, issueNumber: state.issueNumber, path: scratch.path, reason: termCheck.state });
-      continue;
-    }
-    await dropAndRemoveScratch(state, scratch, online.hcMachineName);
+    if (online !== null) await dropAndRemoveScratch(state, scratch, online.hcMachineName);
   }
 }
 
