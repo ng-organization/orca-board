@@ -35,6 +35,9 @@ const FULL_MEMBER = {
     skippedByReason: { quota_exhausted: 1 },
     skippedSample: [{ accountAlias: "acct-b", reason: "quota_exhausted", liveLoad: 1 }],
   },
+  modelTier: "medium",
+  rootRoleId: "worker",
+  fallbackSelection: { selected: "backup", skipped: [{ candidate: null, reason: "no_account_available" }] },
   agentId: "m1:t5",
   stagedDir: "/tmp/staged/worker-a",
 };
