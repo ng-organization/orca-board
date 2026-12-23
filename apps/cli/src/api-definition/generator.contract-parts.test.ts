@@ -32,6 +32,7 @@ declare module "../api-definition/contract-part.ts" {
 
 let root = "";
 let cli: unknown = null;
+let contractCopy: unknown = null;
 
 async function linkDependencies(packageDir: string, scope = ""): Promise<void> {
   const from = join(REPO_ROOT, packageDir, "node_modules", scope);
@@ -65,32 +66,39 @@ beforeAll(async () => {
   await mkdir(dirname(partFile), { recursive: true });
   await writeFile(partFile, PART, "utf8");
   cli = await import(join(root, "apps/cli/src/index.ts"));
+  contractCopy = await import(join(root, "packages/contract/src/index.ts"));
 });
 
 afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function callCli(name: string, args: readonly unknown[]): unknown {
-  const fn: unknown = typeof cli === "object" && cli !== null ? Reflect.get(cli, name) : null;
-  if (typeof fn !== "function") throw new Error(`命令工具没有导出函数 ${name}`);
+function readExport(module: unknown, name: string): unknown {
+  const value: unknown = typeof module === "object" && module !== null ? Reflect.get(module, name) : undefined;
+  if (value === undefined) throw new Error(`没有导出 ${name}`);
+  return value;
+}
+
+function callExport(module: unknown, name: string, args: readonly unknown[]): unknown {
+  const fn = readExport(module, name);
+  if (typeof fn !== "function") throw new Error(`${name} 不是函数`);
   return Reflect.apply(fn, undefined, args);
 }
 
-async function help(argv: readonly string[], lang: "zh" | "en"): Promise<string> {
+async function runOrca(argv: readonly string[], lang: "zh" | "en"): Promise<string> {
   const written: string[] = [];
   const write = (text: string): void => {
     written.push(text);
   };
   const home = join(root, "home");
-  const deps = callCli("createDefaultCliDeps", [{ env: { ORCA_LANG: lang }, homeDir: home, realHomeDir: home, writeStdout: write, writeStderr: write }]);
-  expect(await callCli("runOrcaCli", [argv, deps])).toBe(0);
+  const deps = callExport(cli, "createDefaultCliDeps", [{ env: { ORCA_LANG: lang }, homeDir: home, realHomeDir: home, writeStdout: write, writeStderr: write }]);
+  expect(await callExport(cli, "runOrcaCli", [argv, deps])).toBe(0);
   return written.join("");
 }
 
 it("第 7 条：orca --help 里有小文件登记的命令、两个别名和翻译过的说明，中英文都对，不露出没翻译的原文", async () => {
-  const zh = await help(["--help"], "zh");
-  const en = await help(["--help"], "en");
+  const zh = await runOrca(["--help"], "zh");
+  const en = await runOrca(["--help"], "en");
   const lineOf = (text: string): string => text.split("\n").find((line) => line.startsWith("  work-groups part-probe")) ?? "<没有这条命令>";
 
   expect(lineOf(zh)).toBe(`  work-groups part-probe （别名：work-group part-probe, probe-part）  ${zhCnMessages[SUMMARY_KEY]}`);
@@ -101,8 +109,15 @@ it("第 7 条：orca --help 里有小文件登记的命令、两个别名和翻�
 });
 
 it("第 7 条：用小文件登记的别名查帮助，说明也是翻译过的", async () => {
-  const text = await help(["probe-part", "--help"], "zh");
+  const text = await runOrca(["probe-part", "--help"], "zh");
   expect(text).toContain("orca work-groups part-probe (");
   expect(text).toContain(zhCnMessages[SUMMARY_KEY]);
   expect(text).toContain("GET /work-groups/part-probe");
+});
+
+it("第 1 条：orca --version 报的版本号连小文件里的接口一起算，跟只算旧的大文件不同", async () => {
+  const versionOf = (name: string): unknown => callExport(contractCopy, "computeContractVersion", [readExport(contractCopy, name)]);
+  const text = await runOrca(["--version"], "zh");
+  expect(text).toContain(`"${String(versionOf("contract"))}"`);
+  expect(text).not.toContain(String(versionOf("baseContract")));
 });
