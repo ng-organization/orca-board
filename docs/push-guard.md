@@ -21,7 +21,12 @@
 - **只在 `push` 时查提交**：
   - 核对写死的 `gitleaks` 与本机私人词配置可读且含 `[[rules]]` 规则；缺任何一样立刻拦下，别的 `git` 命令不受影响。
   - 推之前先查出当前仓库原本生效的 `pre-push` 钩子，再用 `-c core.hooksPath=...` 临时注入已安装快照里的 `git-push-hooks/pre-push` 调真 `git push`，让 Git 自己算出精确的 `(local_ref, local_sha, remote_ref, remote_sha)`。
-  - 查法同 `.githooks/pre-push`：删分支跳过；新分支查 `$local_sha --not --remotes`（只查远端还没有的提交）；更新分支查 `$remote_sha..$local_sha`（远端提交本地不存在时退回 `$local_sha --not --remotes`）。由共享扫描逻辑调真 `git` 提取提交说明和改动内容，交给 `gitleaks`（空工作目录隔离 `.gitleaksignore`，并附带标点规整副本）跑默认密钥规则和本机私人词规则各一遍，同时对照本机哈希原话库检查本次新带出去的提交说明、新增改动行、新增/重命名文件路径、分支名、标签名和附注标签说明是否夹带交办人原话；任意一项命中即以非 0 退出中止推送（报错只点出提交、文件和行号，不打印原话和对话文件路径）。
+  - 查法同 `.githooks/pre-push`：删分支跳过；其余一律只查远端还没有的提交，**哪些算远端已有，以远端当场的回答为准**，本地记的 `refs/remotes/<远端名>/…` 只用来问远端，不当依据（见下面「怎么问远端」）。由共享扫描逻辑调真 `git` 提取提交说明和改动内容，交给 `gitleaks`（空工作目录隔离 `.gitleaksignore`，并附带标点规整副本）跑默认密钥规则和本机私人词规则各一遍，同时对照本机哈希原话库检查本次新带出去的提交说明、新增改动行、新增/重命名文件路径、分支名、标签名和附注标签说明是否夹带交办人原话；任意一项命中即以非 0 退出中止推送（报错只点出提交、文件和行号，不打印原话和对话文件路径）。
+  - **怎么问远端**：
+    - 对 git 传给钩子的**推送网址**（不是远端名）跑一次 `git fetch --negotiate-only`，拿 `refs/remotes/<远端名>/` 下的提交去问，远端答「有」的才跳过不查。不下载、不写引用，也不写 `FETCH_HEAD`；同一次检查只问一次，密钥、私人词和原话共用这份回答。给远端换过网址、或本地造了跟踪引用，都骗不过去。
+    - 登录方式跟这次推送一样（仓库配置的 `credential.helper`、`core.sshCommand` 照常生效），但不弹任何输入框，最多等 15 秒。
+    - **问不到就查全部历史，会比平常慢**：断网、没权限、超时、git 版本太老（没有 `--negotiate-only`），或网址会被 `insteadOf` 再改写到别处时，当远端什么都没有，从第一个提交查起，并在标准错误里说明「问不到远端……查全部历史」。空仓、跟本地没有共同历史的仓库也查全部。提示里不带网址。历史很长的仓库会等得久，恢复网络或登录以后再推就回到平常的速度。
+    - 直接推网址，或推送网址跟 `remote.<远端名>.url` 对不上（比如单独配了 `pushurl`）时不问，只扣掉 git 报来的那个远端提交，其余都查。
   - **推往私有仓库与扫描范围**（照决定第 106 条）：
     - **私有仓库跳过私人词，密钥和原话照查**：本机 `git` 替身把经核对可信的 `ORCA_BOARD_REAL_GH` 传给注入的 `pre-push` 钩子（不回退使用 `PATH` 里的 `gh`，防止伪造 `gh` 绕过）。若本次推送目标 URL 是显式指向 `github.com` 的 HTTPS / SSH / SCP 远端，且 `gh repo view github.com/<owner>/<repo> --json visibility,nameWithOwner,url`（固定 `GH_HOST=github.com`、超时 6 秒）返回合法 JSON、`nameWithOwner` 与 `url` 主机均匹配目标且 `visibility` 为 `PRIVATE`，则跳过本机私人词规则，但**默认密钥规则和交办人原话检查照常执行**。
     - **判断不了就照旧拦（fail-closed）**：缺 `ORCA_BOARD_REAL_GH`、远端不是 `github.com`（如别家主机、本地裸仓库、`http://` 或裸 `owner/repo`）、`gh` 退出码非 0、超时、输出超长/非 JSON/缺少可见性或返回非 `PRIVATE`（含 `PUBLIC`、`INTERNAL` 及未知值）、或返回的仓库名/主机不匹配时，一律照旧跑本机私人词检查并拦下。推往公开仓库的 `git push` 与 `gh` 替身发文字均保持原样、照旧拦截私人词。
@@ -120,9 +125,9 @@ node tools/install-shims.ts
     node tools/guard/owner-quote/owner-quote.ts update
     ```
 - **扣掉推往仓库公开主干上已有的段落（`refs/remotes/<远端名>/main`）**：
-  - **扣哪份 `main`**：按本次 `git push` 推往的远端名，只认本地记录的该远端主干引用 `refs/remotes/<远端名>/main`（不拿其他远端或别的仓库的 `main` 来扣）；本地缓存文件（`${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/public-main.sqlite`）只存加盐哈希、布隆过滤器与整数位置，不存明文和路径。
+  - **扣哪份 `main`**：按本次 `git push` 推往的远端名，取本地记录的该远端主干引用 `refs/remotes/<远端名>/main`，并且要**推送网址当场确认它有这个提交**才扣（单独配了 `pushurl` 时问的是 `pushurl`；不拿其他远端或别的仓库的 `main` 来扣）；本地缓存文件（`${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/public-main.sqlite`）只存加盐哈希、布隆过滤器与整数位置，不存明文和路径。
   - **什么算原样有**：按原话检查同款切词（汉字逐字、英文数字成词，标点、空白、大小写、Markdown 记号不影响），外发文字里一段连续的词原样连续出现在 `refs/remotes/<远端名>/main` 某个**已跟踪**文本文件里，且该段不少于 `20` 个单位（`prose` 和 `raw` 两趟都照此扣），这一段就不算原话；不足 `20` 个单位的短公开词组**不扣**，避免拆碎放过新原话。
-  - **什么时候不扣**：直接推到网址（没有远端名）、找不到对应远端、没有 `refs/remotes/<远端名>/main` 引用、句子只在本地未推提交或远端非 `main` 分支里、以及不足 `20` 个单位的短公开词组，一律**不扣**，照原话规则判。手动预查也可执行 `node tools/guard/owner-quote/owner-quote.ts check --repo <仓库目录> [--remote <远端名>]`（默认 `origin`）。
+  - **什么时候不扣**：直接推到网址（没有远端名）、找不到对应远端、没有 `refs/remotes/<远端名>/main` 引用、问不到远端或远端说没有这个提交、句子只在本地未推提交或远端非 `main` 分支里、以及不足 `20` 个单位的短公开词组，一律**不扣**，照原话规则判。手动预查也可执行 `node tools/guard/owner-quote/owner-quote.ts check --repo <仓库目录> [--remote <远端名>]`（默认 `origin`）。
 - **放行码怎么用（误拦时）**：
   - 替身因疑似交办人原话拦下时，会打印命中位置（不含原话与对话文件路径）以及一个只认当前内容与显式参数的放行码（不含原话）：
     ```text

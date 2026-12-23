@@ -23,6 +23,19 @@ export {
   type ExtractFilesOutcome,
 };
 
+type FullHistoryReason = Parameters<
+  NonNullable<Parameters<typeof extractPrePushFiles>[0]["onFullHistory"]>
+>[0];
+
+/** 这次推送要从第一个提交查起时，给人看的一行说明；不带网址（可能有凭证）。 */
+export function formatFullHistoryNotice(reason: FullHistoryReason): string {
+  const cause =
+    reason === "unaskable"
+      ? "问不到远端已经有哪些提交（可能是断网、没权限、超时或 git 版本太老）"
+      : "远端跟本地没有共同的历史";
+  return `[推送检查] ${cause}，这次改查全部历史，会比平常慢。\n`;
+}
+
 const ZH_DIFF_FORMATTER: DiffLocationFormatter = {
   filePrefix: (prefix, filePath) => `${prefix}文件 ${filePath}`,
   fileLine: (prefix, filePath, lineNumber) =>

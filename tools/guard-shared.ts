@@ -37,6 +37,7 @@ export {
   extractGitCommitFiles,
   extractGitStagedFiles,
   extractPrePushFiles,
+  formatFullHistoryNotice,
   parseDiffAddedLines,
   parseDiffEntries,
   scanLinesWithGitleaks,

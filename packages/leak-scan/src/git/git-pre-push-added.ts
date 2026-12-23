@@ -13,6 +13,7 @@ import {
   buildPrePushUpdateRevArgs,
   peelAnnotatedTagChain,
   preparePrePushContext,
+  type PushedRemoteHistory,
 } from "./git-pre-push-range.ts";
 import { formatRefToken, isZeroSha, type PrePushUpdate } from "../shared/types.ts";
 
@@ -182,8 +183,7 @@ async function collectCommitsForRange(params: {
 async function processSingleAddedUpdate(params: {
   readonly ctx: GitExecContext;
   readonly update: PrePushUpdate;
-  readonly remoteName: string;
-  readonly isConfiguredRemote: boolean;
+  readonly remoteHistory: PushedRemoteHistory;
   readonly seenRanges: Set<string>;
   readonly seenCommits: Set<string>;
   readonly seenTags: Set<string>;
@@ -230,8 +230,7 @@ async function processSingleAddedUpdate(params: {
     ctx,
     update,
     targetSha: peeled.targetSha,
-    remoteName: params.remoteName,
-    isConfiguredRemote: params.isConfiguredRemote,
+    remoteHistory: params.remoteHistory,
   });
   const rangeKey = revArgs.join("\0");
   if (params.seenRanges.has(rangeKey)) return null;
@@ -254,6 +253,7 @@ export async function extractPrePushAddedTexts(params: {
 }): Promise<ExtractPrePushAddedOutcome> {
   const prepared = await preparePrePushContext({
     ctx: params,
+    updates: params.updates,
     ...(params.remoteName !== undefined ? { remoteName: params.remoteName } : {}),
     ...(params.remoteUrl !== undefined ? { remoteUrl: params.remoteUrl } : {}),
   });
@@ -273,8 +273,7 @@ export async function extractPrePushAddedTexts(params: {
     const err = await processSingleAddedUpdate({
       ctx: params,
       update,
-      remoteName: prepared.context.remoteName,
-      isConfiguredRemote: prepared.context.isConfiguredRemote,
+      remoteHistory: prepared.remoteHistory,
       seenRanges,
       seenCommits,
       seenTags,

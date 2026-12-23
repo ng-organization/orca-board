@@ -32,6 +32,7 @@ import {
   checkPrivateConfigReadable,
   extractPrePushFiles,
   findRealBinary,
+  formatFullHistoryNotice,
   formatUnknownError,
   MAX_WRAPPER_DEPTH,
   parsePrePushUpdates,
@@ -264,6 +265,7 @@ async function runPrePushHook(
     gitBin: realGitRes.path,
     cwd: ctx.cwd,
     env: cleanGitEnv,
+    onFullHistory: (reason) => { ctx.writeStderr(formatFullHistoryNotice(reason)); },
     ...(hookArgs[0] !== undefined ? { remoteName: hookArgs[0] } : {}),
     ...(hookArgs[1] !== undefined ? { remoteUrl: hookArgs[1] } : {}),
   });

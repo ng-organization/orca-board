@@ -28,7 +28,7 @@ function isNamedPushRemote(remoteName: string, remoteUrl: string): boolean {
 
 /**
  * 为 `git push` 解析并打开目标远端 `refs/remotes/<remoteName>/main` 的公开段缓存会话；
- * 未配置远端名、直接推网址或找不到该引用时返回 `undefined`。
+ * 未配置远端名、直接推网址、找不到该引用，或推送网址没有确认它有这个提交时返回 `undefined`。
  */
 export async function openPushPublicMainSessionIfNeeded(params: {
   readonly cacheDir: string;
@@ -43,6 +43,7 @@ export async function openPushPublicMainSessionIfNeeded(params: {
     gitBin: params.gitBin,
     repoDir: params.cwd,
     remoteName: params.remoteName.trim(),
+    pushUrl: params.remoteUrl,
     env: params.gitEnv,
   });
   if (tree.kind === "error") throw new OwnerQuoteCacheError("cache_io_error");

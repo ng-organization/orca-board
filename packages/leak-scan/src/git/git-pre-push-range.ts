@@ -1,45 +1,65 @@
 import { captureReadOnlyGitText, verifyGitBinary } from "./git-command.ts";
 import { runGitTextOrError, type GitExecContext } from "./git-extract.ts";
 import { parseTagTargetSha } from "./git-range-tags.ts";
+import { askRemoteHistory, findPublishedBoundary, type RemoteHistory } from "./git-remote-history.ts";
 import { isZeroSha, type PrePushUpdate } from "../shared/types.ts";
 
-export interface PreparedPrePushContext {
-  readonly remoteName: string;
-  readonly isConfiguredRemote: boolean;
+/** Why a push is scanned from the first commit instead of from what the remote has. */
+export type FullHistoryReason = "nothing_shared" | "unaskable";
+
+/**
+ * `null`: the push does not go to the URL configured for its remote name, so
+ * only the commit git itself reports for the updated ref is excluded.
+ */
+export type PushedRemoteHistory = RemoteHistory | null;
+
+async function isConfiguredPushTarget(
+  ctx: GitExecContext,
+  remoteName: string,
+  remoteUrl: string,
+): Promise<boolean> {
+  if (remoteName.length === 0) return false;
+  const cfgRes = await captureReadOnlyGitText(
+    ctx.gitBin,
+    ["config", "--get", `remote.${remoteName}.url`],
+    ctx.cwd,
+    ctx.env,
+  );
+  const configuredUrl = cfgRes.stdout.trim();
+  return (
+    cfgRes.exitCode === 0 &&
+    configuredUrl.length > 0 &&
+    (remoteUrl.length === 0 || remoteUrl === configuredUrl)
+  );
 }
 
 /**
- * Verifies the git binary and resolves whether `remoteName` matches a
- * configured remote in the current repository.
+ * Verifies the git binary and, when the push goes to the URL configured for
+ * `remoteName`, asks that URL which commits it already has.
  */
 export async function preparePrePushContext(params: {
   readonly ctx: GitExecContext;
+  readonly updates: readonly PrePushUpdate[];
   readonly remoteName?: string;
   readonly remoteUrl?: string;
+  readonly onFullHistory?: (reason: FullHistoryReason) => void;
 }): Promise<
-  | { readonly ok: true; readonly context: PreparedPrePushContext }
+  | { readonly ok: true; readonly remoteHistory: PushedRemoteHistory }
   | { readonly ok: false; readonly message: string }
 > {
-  const gitErr = await verifyGitBinary(params.ctx.gitBin, params.ctx.cwd, params.ctx.env);
+  const { ctx } = params;
+  const gitErr = await verifyGitBinary(ctx.gitBin, ctx.cwd, ctx.env);
   if (gitErr !== null) return { ok: false, message: gitErr };
 
   const remoteName = params.remoteName?.trim() ?? "";
-  const remoteUrl = params.remoteUrl?.trim();
-  let isConfiguredRemote = false;
-  if (remoteName.length > 0) {
-    const cfgRes = await captureReadOnlyGitText(
-      params.ctx.gitBin,
-      ["config", "--get", `remote.${remoteName}.url`],
-      params.ctx.cwd,
-      params.ctx.env,
-    );
-    const configuredUrl = cfgRes.stdout.trim();
-    isConfiguredRemote =
-      cfgRes.exitCode === 0 &&
-      configuredUrl.length > 0 &&
-      (remoteUrl === undefined || remoteUrl.length === 0 || remoteUrl === configuredUrl);
+  const remoteUrl = params.remoteUrl?.trim() ?? "";
+  const pushesContent = params.updates.some((update) => !isZeroSha(update.localSha));
+  if (!pushesContent || !(await isConfiguredPushTarget(ctx, remoteName, remoteUrl))) {
+    return { ok: true, remoteHistory: null };
   }
-  return { ok: true, context: { remoteName, isConfiguredRemote } };
+  const remoteHistory = await askRemoteHistory({ ctx, remoteName, pushUrl: remoteUrl });
+  if (remoteHistory.kind !== "known") params.onFullHistory?.(remoteHistory.kind);
+  return { ok: true, remoteHistory };
 }
 
 /**
@@ -78,16 +98,17 @@ export async function peelAnnotatedTagChain(params: {
 
 /**
  * Computes the `git rev-list` revision arguments covering commits newly
- * introduced by a single pre-push ref update.
+ * introduced by a single pre-push ref update. Whatever cannot be shown to be on
+ * the remote already is included.
  */
 export async function buildPrePushUpdateRevArgs(params: {
   readonly ctx: GitExecContext;
   readonly update: PrePushUpdate;
   readonly targetSha: string;
-  readonly remoteName: string;
-  readonly isConfiguredRemote: boolean;
+  readonly remoteHistory: PushedRemoteHistory;
 }): Promise<readonly string[]> {
-  const { ctx, update, targetSha, remoteName, isConfiguredRemote } = params;
+  const { ctx, update, targetSha, remoteHistory } = params;
+  if (remoteHistory !== null && remoteHistory.kind !== "known") return [targetSha];
   const hasRemoteCommit =
     !isZeroSha(update.remoteSha) &&
     (
@@ -98,12 +119,9 @@ export async function buildPrePushUpdateRevArgs(params: {
         ctx.env,
       )
     ).exitCode === 0;
-  if (isConfiguredRemote) {
-    return hasRemoteCommit
-      ? [targetSha, "--not", update.remoteSha, `--remotes=${remoteName}`]
-      : [targetSha, "--not", `--remotes=${remoteName}`];
-  }
-  return hasRemoteCommit ? [`${update.remoteSha}..${targetSha}`] : [targetSha];
+  const boundary = await findPublishedBoundary(ctx, targetSha, remoteHistory?.commits ?? []);
+  const published = [...(hasRemoteCommit ? [update.remoteSha] : []), ...(boundary ?? [])];
+  return published.length > 0 ? [targetSha, "--not", ...published] : [targetSha];
 }
 
 export interface TreeBlobEntry {

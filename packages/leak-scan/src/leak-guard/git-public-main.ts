@@ -7,6 +7,7 @@ import {
   formatGitFailure,
   verifyGitBinary,
 } from "../git/git-command.ts";
+import { askRemoteHistory, findPublishedBoundary } from "../git/git-remote-history.ts";
 
 export interface GitRemoteEntry {
   readonly name: string;
@@ -145,15 +146,33 @@ async function hasConfiguredRemoteUrl(
   return pushRes.exitCode === 0 && pushRes.stdout.trim().length > 0;
 }
 
+async function isPublishedAt(params: {
+  readonly gitBin: string;
+  readonly repoDir: string;
+  readonly remoteName: string;
+  readonly pushUrl: string;
+  readonly commitSha: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}): Promise<boolean> {
+  const ctx = { gitBin: params.gitBin, cwd: params.repoDir, env: params.env };
+  const history = await askRemoteHistory({ ctx, remoteName: params.remoteName, pushUrl: params.pushUrl });
+  if (history.kind !== "known") return false;
+  const boundary = await findPublishedBoundary(ctx, params.commitSha, history.commits);
+  return boundary?.includes(params.commitSha) ?? false;
+}
+
 /**
  * Resolves the root tree SHA of `refs/remotes/<remoteName>/main` in `repoDir`.
  * Returns `kind: "none"` when `repoDir` is not a git repo, `remoteName` is not
  * a configured remote, or `refs/remotes/<remoteName>/main` does not exist.
+ * With `pushUrl` (the URL git is pushing to) the local ref alone is not trusted:
+ * unless that URL confirms it has the commit, the result is `kind: "none"` too.
  */
 export async function resolveRemoteMainTree(params: {
   readonly gitBin: string;
   readonly repoDir: string;
   readonly remoteName: string;
+  readonly pushUrl?: string;
   readonly env: Readonly<Record<string, string | undefined>>;
 }): Promise<ResolveRemoteMainTreeResult> {
   if (!isValidRemoteName(params.remoteName)) return { kind: "none" };
@@ -175,6 +194,12 @@ export async function resolveRemoteMainTree(params: {
   );
   const commitSha = commitRes.stdout.trim();
   if (commitRes.exitCode !== 0 || !HEX_SHA_RE.test(commitSha)) {
+    return { kind: "none" };
+  }
+  if (
+    params.pushUrl !== undefined &&
+    !(await isPublishedAt({ ...params, env: gitEnv, pushUrl: params.pushUrl.trim(), commitSha }))
+  ) {
     return { kind: "none" };
   }
   const treeRes = await captureReadOnlyGitText(
