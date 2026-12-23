@@ -92,12 +92,33 @@ it("app-only Mac: a child never resolves to the app, whatever variables the test
   }
 });
 
-it("app-only Mac: starting the app directly is blocked; the product's own fallback to it counts as not installed", () => {
+it("app-only Mac: the product's own fallback to the app counts as not installed", () => {
   const ctx = contextFor({ PATH: "/nowhere" });
-  const start = (options?: object): unknown => guardCall("spawn", [MACOS_TAILSCALE_APP_BIN, ["status"], options], ctx);
-  expect(start()).toEqual({ blockedPath: MACOS_TAILSCALE_APP_BIN });
-  expect(start({ env: { PATH: "/nowhere" } })).toEqual({ blockedPath: MACOS_TAILSCALE_APP_BIN });
-  expect(start({ env: { PATH: "/nowhere", TAILSCALE_BE_CLI: "1" } })).toMatchObject({ args: [ctx.standIns.quietBin, ["status"], {}] });
+  const env = { PATH: "/nowhere", TAILSCALE_BE_CLI: "1" };
+  expect(guardCall("execFile", [MACOS_TAILSCALE_APP_BIN, ["status"], { env }], ctx)).toMatchObject({ args: [ctx.standIns.quietBin, ["status"], {}] });
+});
+
+// 上一条要三个条件都在才放成「没装」，缺任何一个都当成测试自己去起真的。
+it.each([
+  { missing: "the fixed app path", bin: "other", env: { TAILSCALE_BE_CLI: "1" } },
+  { missing: "the variable only the product adds", bin: "app", env: {} },
+  { missing: "an unset ORCA_TAILSCALE_APP_BIN", bin: "app", env: { TAILSCALE_BE_CLI: "1", ORCA_TAILSCALE_APP_BIN: "/somewhere/else" } },
+])("app-only Mac: starting a real one without $missing is blocked", ({ bin, env }) => {
+  const other = program("real", "tailscale");
+  const ctx = contextFor({ PATH: dirname(other) });
+  const file = bin === "app" ? MACOS_TAILSCALE_APP_BIN : other;
+  expect(guardCall("execFile", [file, ["status"], { env: { PATH: "/nowhere", ...env } }], ctx)).toEqual({ blockedPath: file });
+});
+
+it("the product always lands on the stand-in that reads as not installed, never on the not-found script behind it", () => {
+  const real = program("real", "tailscale");
+  const ctx = contextFor({ PATH: dirname(real) });
+  const processEnv: Record<string, string | undefined> = { PATH: dirname(real) };
+  applyGuardToProcessEnv(processEnv, ctx);
+  const quietOnly = { PATH: [ctx.standIns.quietDir, dirname(real)].join(delimiter) };
+  for (const env of [{}, processEnv, quietOnly]) {
+    expect(resolveTailscaleCommand({ env: guardChildEnv(env, ctx) }).bin).toBe(ctx.standIns.quietBin);
+  }
 });
 
 it("judges a bare tailscale by the first one its PATH reaches", () => {
