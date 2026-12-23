@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { addMember, deliveredSeq, entrySeqs, inboxEntries } from "./work-group-api-test-fixture.ts";
 import { closeMemoryWorkGroups, startGroup, startMemoryWorkGroups } from "./work-group-memory-service-test-fixture.ts";
-import { LEAD, call, createHarness, createIsolatedHome, okJson, runCleanups, startIsolatedServer } from "./work-group-server-test-fixture.ts";
+import { LEAD, SETTLE, call, createHarness, createIsolatedHome, okJson, runCleanups, startIsolatedServer } from "./work-group-server-test-fixture.ts";
 
 afterEach(async () => {
   await closeMemoryWorkGroups();
@@ -12,8 +12,6 @@ afterEach(async () => {
 });
 
 const MEMBER = "m2:t41";
-/** 三条来路各等一次，加起来仍在单条用例时限内，哪条断了都报得出来。 */
-const SETTLE = { timeout: 1_000, interval: 20 } as const;
 
 it("真后台在空数据目录上起来：停机、运行、断线期间贴的上报标签都补进收件箱，重启前的组和它的配置版本照样查得到", async () => {
   const h = await createHarness();
@@ -28,6 +26,7 @@ it("真后台在空数据目录上起来：停机、运行、断线期间贴的�
       .toEqual({ delivered: seq, entries: [1, 2, 3].slice(0, seq), wakeups: seq });
   }, SETTLE);
   await label(1);
+  // 三步的期望是累加的：前面哪条来路断了，后面的也会跟着红，看第一处失败是哪条就行。
 
   const { home } = createIsolatedHome(h, '[roles.worker]\nmodel = "gemini-helium-low"\n');
   // 测试不碰本机的 Tailscale：指到一个不存在的命令。

@@ -97,7 +97,7 @@ it("字段齐全、带 https 或 http 证据链接时照收，几个链接都原
   const accepted = [{ ...DONE, links }, { ...DONE, links: httpOnly }, DECIDE, STUCK];
   const statuses: number[] = [];
   for (const [i, payload] of accepted.entries()) statuses.push((await report(i + 1, payload)).status);
-  expect(statuses).toEqual([200, 200, 200, 200]);
+  expect.soft(statuses).toEqual([200, 200, 200, 200]);
   expect(core.readDoc(inbox).value).toMatchObject({
     entries: [{ seq: 1, kind: "done", links }, { seq: 2, kind: "done", links: httpOnly }, { seq: 3, kind: "decide" }, { seq: 4, kind: "stuck" }],
   });

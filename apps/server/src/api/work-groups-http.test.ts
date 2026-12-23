@@ -23,6 +23,10 @@ interface Step {
   readonly status: number;
 }
 
+function bodyOf(reply: { readonly text: string }): unknown {
+  return parseJson(reply.text, z.unknown());
+}
+
 /** 依次发请求并记下状态码；哪一步不对都不耽误后面的，最后拿 got 和 want 一次比完。 */
 function recorder() {
   const got: Step[] = [];
@@ -34,7 +38,7 @@ function recorder() {
   return { step, got, want };
 }
 
-it("起组、汇报、查、等、名额、解散都能从 HTTP 走通", async () => {
+it("起组、汇报、查、列、等、解散都能从 HTTP 走通", async () => {
   const core = await memoryCore();
   const wg = await startMemoryWorkGroups(core);
   const app = mountMemoryApp(wg);
@@ -43,28 +47,28 @@ it("起组、汇报、查、等、名额、解散都能从 HTTP 走通", async (
   const at = `/work-groups/${groupId}`;
 
   const reported = await app.send("POST", `${at}/report`, { from: MEMBER, seq: 1, report: doneReport("5") });
-  expect(reported.status, reported.text).toBe(200);
-  expect(parseJson(reported.text, z.unknown())).toEqual({ groupId, seq: 1, deliveredReportSeq: 1, deduplicated: false });
-  const detail = parseJson((await app.send("GET", at)).text, z.object({
-    workGroup: z.looseObject({ groupId: z.string(), configVersion: z.string() }), inbox: z.array(z.looseObject({ seq: z.number() })),
-  }));
-  expect(detail).toMatchObject({ workGroup: { groupId, configVersion: wg.orchestration.version }, inbox: [{ seq: 1, summary: "done 5" }] });
-  const listed = parseJson((await app.send("GET", "/work-groups")).text, z.object({ workGroups: z.array(z.looseObject({ groupId: z.string() })) }));
-  expect(listed.workGroups.map((g) => g.groupId)).toEqual([groupId]);
-  const waited = await app.send("POST", `${at}/wait`, { timeoutSeconds: 2 });
-  expect(parseJson(waited.text, z.unknown())).toMatchObject({ groupId, ended: true, unreadCount: 1 });
+  expect.soft(reported.status, reported.text).toBe(200);
+  expect.soft(bodyOf(reported)).toEqual({ groupId, seq: 1, deliveredReportSeq: 1, deduplicated: false });
+  expect.soft(bodyOf(await app.send("GET", at))).toMatchObject({
+    workGroup: { groupId, configVersion: wg.orchestration.version }, inbox: [{ seq: 1, summary: "done 5" }],
+  });
+  expect.soft(bodyOf(await app.send("GET", "/work-groups"))).toMatchObject({ workGroups: [{ groupId }] });
+  expect.soft(bodyOf(await app.send("POST", `${at}/wait`, { timeoutSeconds: 2 }))).toMatchObject({ groupId, ended: true, unreadCount: 1 });
+  expect.soft((await app.send("POST", `${at}/disband`, {})).status).toBe(200);
+  expect.soft(core.readDoc(`owg-${groupId}`).value).toBeNull();
+});
 
-  expect((await app.send("POST", "/slots/acquire", { scope: REMOTE_APP, holder: MEMBER })).status).toBe(200);
+it("占名额、列名额、放名额都能从 HTTP 走通：离线占着的标出来，不带 force 回 400，带 force 才放", async () => {
+  const core = await memoryCore(MEMBER);
+  const app = mountMemoryApp(await startMemoryWorkGroups(core));
+  const slot = { scope: REMOTE_APP, holder: MEMBER };
+  expect.soft((await app.send("POST", "/slots/acquire", slot)).status).toBe(200);
   await core.setRemoteState("needs_login");
-  const slots = await app.send("GET", "/slots");
-  expect(parseJson(slots.text, z.unknown())).toEqual({
+  expect.soft(bodyOf(await app.send("GET", "/slots"))).toEqual({
     slots: [{ scope: REMOTE_APP, limit: 1, holders: [{ holder: MEMBER, offlineOccupied: true }], queue: [] }],
   });
-  expect((await app.send("POST", "/slots/release", { scope: REMOTE_APP, holder: MEMBER })).status, "离线占着，不带 force 放不掉").toBe(400);
-  expect((await app.send("POST", "/slots/release", { scope: REMOTE_APP, holder: MEMBER, force: true })).status).toBe(200);
-
-  expect((await app.send("POST", `${at}/disband`, {})).status).toBe(200);
-  expect(core.readDoc(`owg-${groupId}`).value).toBeNull();
+  expect.soft((await app.send("POST", "/slots/release", slot)).status, "离线占着，不带 force 放不掉").toBe(400);
+  expect.soft((await app.send("POST", "/slots/release", { ...slot, force: true })).status).toBe(200);
 });
 
 it("文档一直写不进去时，汇报和占名额都回 503 BACKEND_UNAVAILABLE", async () => {
@@ -150,28 +154,33 @@ it("角色只能替本组终端占名额、放名额；强制放要能派角色�
   expect(got).toEqual(want);
 });
 
-it("改队列：交办人和本组负责人能改；重复单号、空队列回 400，本组 worker 回 403，被拒的什么都不动", async () => {
+it.each([{ who: "交办人", role: null }, { who: "本组负责人", role: "lead" }])("改队列（$who）：当前单和负责人标签换到队头", async ({ role }) => {
   const qh = await createQueueHarness(123456);
   const app = mountMemoryApp(await startMemoryWorkGroups(qh.core, { ports: qh.ports }));
   const groupId = await app.startGroup();
-  const setQueue = (issues: readonly number[], token?: string) => app.send("POST", `/work-groups/${groupId}/queue`, { issues }, token);
   const original = (await leadLabels(qh))["orca.name"];
+  const token = role === null ? undefined : app.roleToken(role, groupId);
 
-  expect((await setQueue([201, 202, 203])).status).toBe(200);
-  expect(queueState(qh, groupId)).toMatchObject({ issueNumber: 201, issueQueue: [201, 202, 203] });
+  const changed = await app.send("POST", `/work-groups/${groupId}/queue`, { issues: [201, 202, 203] }, token);
+  expect.soft(changed.status, changed.text).toBe(200);
+  expect.soft(queueState(qh, groupId)).toMatchObject({ issueNumber: 201, issueQueue: [201, 202, 203] });
   await expectLeadOn(qh, 201, original);
-  const renamed = (await leadLabels(qh))["orca.name"];
-  expect((await setQueue([202, 203], app.roleToken("lead", groupId))).status).toBe(200);
-  expect(queueState(qh, groupId)).toMatchObject({ issueNumber: 202, issueQueue: [202, 203] });
-  await expectLeadOn(qh, 202, renamed);
+});
 
+it("改队列：重复单号、空队列回 400，本组 worker 回 403，队列、收件箱、负责人标签都不动", async () => {
+  const qh = await createQueueHarness(201);
+  const app = mountMemoryApp(await startMemoryWorkGroups(qh.core, { ports: qh.ports }));
+  const started = await app.send("POST", "/work-groups", { projectId: PROJECT, issueNumber: 201, leadTerminalId: LEAD, issueQueue: [201, 202] });
+  const { groupId } = parseJson(started.text, z.looseObject({ groupId: z.string() }));
+  const setQueue = (issues: readonly number[], token?: string) => app.send("POST", `/work-groups/${groupId}/queue`, { issues }, token);
+  expect(queueState(qh, groupId)).toMatchObject({ issueNumber: 201, issueQueue: [201, 202] });
   const settled = await sideEffects(qh, groupId);
   const { step, got, want } = recorder();
   await step("重复单号", 400, setQueue([301, 302, 301]));
   await step("空队列", 400, setQueue([]));
   await step("本组 worker", 403, setQueue([303], app.roleToken("worker", groupId)));
-  expect(got).toEqual(want);
-  expect(await sideEffects(qh, groupId)).toEqual(settled);
+  expect.soft(got).toEqual(want);
+  expect.soft(await sideEffects(qh, groupId)).toEqual(settled);
 });
 
 it("起组时带队列；负责人报完成写错单号回 400 INVALID_INPUT，写明当前单号", async () => {
