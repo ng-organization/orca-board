@@ -85,7 +85,11 @@ it.each<{ readonly how: string; readonly answer: SessionLocateResult }>([
 ])("找文件一直$how、库里有会话、文件读得到：没轮到问的也照库里的路径读，不误标停住，不多发命令", async ({ answer }) => {
   const ids = [1, 2, 3, 4].map((i) => AgentIdSchema.parse(`m2:t${String(i)}`));
   const core = new LagCore([BOX], [1, 2, 3, 4].map((i) => worker(`box/t${String(i)}`, { status_ms: NOW - 180 * MIN })));
-  core.respond = () => fakeHcExecResult({ stdout: `${`OK 1:1 10 ${String(NOW - MIN)} -\n`.repeat(4)}END\n` });
+  // 一个文件占输入的两行，问几个就答几个：只有一部分 AI 被读到时，也是一次成功的读。
+  core.respond = ({ inputBase64 = "" }) => {
+    const asked = Buffer.from(inputBase64, "base64").toString("utf8").trimEnd().split("\n").length / 2;
+    return fakeHcExecResult({ stdout: `${`OK 1:1 10 ${String(NOW - MIN)} -\n`.repeat(asked)}END\n` });
+  };
   let lookups = 0;
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   for (const agentId of ids) {
@@ -105,13 +109,15 @@ it.each<{ readonly how: string; readonly answer: SessionLocateResult }>([
     activityThrottleMs: 0, crashedAgentRetentionHours: 24, machinePollIntervalMs: POLL_MS,
   });
   stops.push(async () => { await board.stop(); store.close(); });
+  const listAll = () => board.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
   await board.start();
   await settle();
-  for (let round = 0; round < 4; round += 1) {
+  for (let round = 1; round <= 4; round += 1) {
     await board.pollMachinesOnce();
     await settle();
+    expect(listAll().filter((a) => a.anomaly?.kind === "stalled").map((a) => a.id), `第 ${String(round)} 轮谁也不许闪过停住`).toEqual([]);
   }
-  const agents = board.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
+  const agents = listAll();
   expect(agents.map((a) => a.id).sort()).toEqual(ids);
   for (const agent of agents) expect(agent).toMatchObject({ status: "working", lastActivityAt: iso(NOW - MIN), anomaly: null });
   expect(lookups, "启动那轮加 4 轮，一轮只问一个").toBe(5);
