@@ -1,8 +1,10 @@
 // #258 C③：现有命令的帮助输出和子命令列表不变（快照）。
 // 快照在主干上生成，所以这条现在就是绿的；它防的是以后改坏现有命令的外观。
 // 清单版本号会随接口清单变，快照里统一替换成占位，免得加接口就误报。
+// 根帮助会列出全部接口，所以只用旧的大文件里的 baseContract 生成：写在小文件里的新接口不用来改这份快照。
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as contractExports from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { createDefaultCliDeps, runOrcaCli } from "../runner.ts";
 
@@ -46,7 +48,17 @@ function normalizeAdr0026RootHelp(helpText: string): string {
   return normalized.join("\n");
 }
 
-async function captureHelp(argv: readonly string[]): Promise<string> {
+function isRouter(value: unknown): value is contractExports.AnyContractRouter {
+  return typeof value === "object" && value !== null;
+}
+
+function readBaseContract(): contractExports.AnyContractRouter {
+  const router: unknown = Reflect.get(contractExports, "baseContract");
+  if (!isRouter(router)) throw new Error("契约包没有导出 baseContract");
+  return router;
+}
+
+async function captureHelp(argv: readonly string[], router?: contractExports.AnyContractRouter): Promise<string> {
   const out: string[] = [];
   const err: string[] = [];
   const fakeHome = join(tmpdir(), "orca-help-snapshot-home");
@@ -56,6 +68,7 @@ async function captureHelp(argv: readonly string[]): Promise<string> {
       env: {},
       homeDir: fakeHome,
       realHomeDir: fakeHome,
+      ...(router !== undefined ? { router } : {}),
       writeStdout: (t) => {
         out.push(t);
       },
@@ -70,7 +83,7 @@ async function captureHelp(argv: readonly string[]): Promise<string> {
 }
 
 it("#258 C③ 现有命令帮助不变：orca --help", async () => {
-  expect(normalizeAdr0026RootHelp(await captureHelp(["--help"]))).toMatchInlineSnapshot(`
+  expect(normalizeAdr0026RootHelp(await captureHelp(["--help"], readBaseContract()))).toMatchInlineSnapshot(`
     "orca (<contract-version>)
     用法: orca <command> [options]
 
