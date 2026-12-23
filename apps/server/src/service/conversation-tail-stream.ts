@@ -1,5 +1,6 @@
 import { DividerBlockSchema, type AgentId, type ConversationEvent, type ConversationSessionId } from "@orca-board/contract";
 import { makeBlockId } from "../adapters/block-sanitizer.ts";
+import type { ParsedStreamSegment } from "./conversation-queue-state.ts";
 
 export interface TailSubscriber {
   readonly buffer: ConversationEvent[];
@@ -81,6 +82,28 @@ export function drainTailSubscriber(params: {
 
 export async function* emptyConversationStream(): AsyncGenerator<ConversationEvent, void, void> {
   // intentionally yields nothing
+}
+
+/** Turns parsed transcript segments into stream events numbered from `firstSeq`, in the order the page has to apply them. */
+export function buildSegmentEvents(params: {
+  readonly firstSeq: number;
+  readonly nowIso: string;
+  readonly agentId: AgentId;
+  readonly sessionId: ConversationSessionId;
+  readonly segments: readonly ParsedStreamSegment[];
+}): readonly ConversationEvent[] {
+  const { firstSeq, nowIso: serverTime, agentId, sessionId, segments } = params;
+  const events: ConversationEvent[] = [];
+  const base = () => ({ seq: firstSeq + events.length, serverTime, agentId });
+  for (const seg of segments) {
+    if (seg.queueSnapshot !== null) events.push({ kind: "conversation_queue_updated", ...base(), sessionId, queuedMessages: [...seg.queueSnapshot] });
+    if (seg.appended.length > 0) events.push({ kind: "conversation_blocks_appended", ...base(), sessionId, blocks: [...seg.appended] });
+    for (const block of seg.updated) events.push({ kind: "conversation_block_updated", ...base(), sessionId, block });
+    for (const hit of seg.matchedDeliveries) {
+      events.push({ kind: "conversation_delivery_updated", ...base(), messageId: hit.messageId, deliveryState: "read", matchedBlockId: hit.matchedBlockId });
+    }
+  }
+  return events;
 }
 
 export function buildSessionSwitchedEvent(params: {
