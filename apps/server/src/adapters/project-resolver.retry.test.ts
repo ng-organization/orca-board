@@ -15,6 +15,10 @@ import {
   createFileProjectResolutionCacheStore,
 } from "./project-resolution-cache.ts";
 import { classifyLocalGitError } from "./project-resolver-diagnostics.ts";
+import {
+  BAD_CONFIG, FOLDER_GONE, NOT_A_REPO, REMOTE_REPO_PROJECT, RETRY_MS, TIMED_OUT,
+  disposeResolvers, healthy, always, repoExcept, setupUnresolved,
+} from "./project-resolver-unresolved-test-fixture.ts";
 import { createProjectResolver, type ProjectResolverPort } from "./project-resolver.ts";
 
 const activeResolvers: ProjectResolverPort[] = [];
@@ -48,6 +52,7 @@ function createWarnRecorder() {
 }
 
 afterEach(() => {
+  disposeResolvers();
   while (activeResolvers.length > 0) activeResolvers.pop()?.dispose?.();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
@@ -309,4 +314,24 @@ it("treats remote signal and exit code > 128 (e.g. 137 OOM) as transient and pre
 
   const afterRestart = createFileProjectResolutionCacheStore(cacheFile, logger);
   expect(afterRestart.listProjectResolutionCache().map((e) => e.project)).toEqual([expected]);
+});
+
+it("keeps the repository it found while origin is unanswered, then git times out, the folder goes away and the machine disconnects", async () => {
+  vi.useFakeTimers();
+  const t = setupUnresolved(repoExcept({ origin: BAD_CONFIG, outer: NOT_A_REPO }));
+  const found = await t.remote();
+  expect(found).toMatchObject({ kind: "local", name: "widgets" });
+
+  for (const [answer, reason] of [[TIMED_OUT, "remote_git_timeout"], [FOLDER_GONE, "remote_git_cwd_missing"]] as const) {
+    t.change(always(answer));
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(t.reason()).toBe(reason);
+    expect(await t.remote()).toEqual(found);
+  }
+  expect(await t.remote(false)).toEqual(found);
+  expect(t.saved()).toEqual([]);
+
+  t.change(healthy);
+  expect(await t.remote()).toMatchObject(REMOTE_REPO_PROJECT);
+  expect(t.reason()).toBeNull();
 });
