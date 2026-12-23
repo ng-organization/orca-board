@@ -102,6 +102,15 @@ it("阶段表 · rolling_back · 新的死了：正常，退完旧的照常当�
   expect(world.pushes).toEqual([{ type: "push", code: "replacement_failed", stage: "requesting_handoff", reason: "timed_out" }]);
 });
 
+it("阶段表 · starting_next · 旧的死了：新的起好就按事实拼，不请死了的写单，走到换成", async () => {
+  const world = await worldAt("starting_next");
+  world.die(FIRST);
+  world.runNext();
+  expect(world.pending).toEqual([{ type: "assemble_facts", replacementId: "r1" }]);
+  world.settle();
+  expect(world.registry).toMatchObject({ replacement: null, current: { terminalId: NEXT, term: 2 }, lastHandoff: { origin: "facts" } });
+});
+
 it("阶段表 · 做什么：六步照次序走，每步的动作都指着对的终端", async () => {
   const world = await createWorld();
   expect(world.feed(replaceRequest("r1"))).toMatchObject({ actions: [], refused: null });
