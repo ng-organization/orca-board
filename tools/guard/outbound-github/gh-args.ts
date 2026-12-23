@@ -87,10 +87,11 @@ function formatGhDenyReason(decision: Extract<GhCommandDecision, { readonly kind
 
 /**
  * 按 gh 参数数组判断是否属于「往 GitHub 发文字」，解析并核对 -R/--repo，提取待检查的内联文字、引用文件与标准输入标记。
+ * 不传 `stdinIsTTY` 就当不是终端：宁可多读一次来查，也不漏掉管道里的内容。
  */
 export function analyzeGhArgs(
   rawArgs: readonly string[],
-  stdinIsTTY = true,
+  stdinIsTTY = false,
   options?: Omit<AnalyzeGhOptions, "stdinIsTTY">,
 ): OutboundCommandPlan {
   const decision = analyzeGhCommand(rawArgs, { ...options, stdinIsTTY });

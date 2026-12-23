@@ -119,7 +119,7 @@ function evaluateGroupAction(params: {
   const { group, action, rest, leadingRepos, sawLeadingHelp, options } = params;
   const key = `${group}:${action}`;
   if (group === "gist" && (action === "create" || action === "new" || action === "edit")) {
-    return evaluateGistCommand(action, rest, leadingRepos, options);
+    return evaluateGistCommand(action, rest, leadingRepos, sawLeadingHelp, options);
   }
   const rule = STANDARD_GH_RULES[key];
   if (rule !== undefined) {
