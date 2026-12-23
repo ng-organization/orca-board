@@ -49,7 +49,7 @@ function startAlerts({ env, scanLines = () => Promise.resolve({ kind: "clean" })
     dataDir, ...(env !== undefined ? { env } : {}), store, authService, boardService: board.service, eventBus, logger,
     alerts: { pushFetch: push.fetch, privacy: { privateConfigPath: join(dataDir, "private.toml"), scanLines } },
   });
-  const stream = collectBoardAlerts(eventBus.subscribe(undefined, { getSnapshotProjects: () => [], getLiveActivities: () => new Map() }));
+  const stream = collectBoardAlerts(eventBus.subscribe(undefined, { getSnapshotProjects: () => [], getLiveAgents: () => [] }));
   onTestFinished(async () => {
     service.close();
     eventBus.closeAllSubscribers();
