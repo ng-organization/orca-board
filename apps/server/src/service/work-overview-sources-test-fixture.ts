@@ -9,17 +9,23 @@ import { createSqliteStore, type StoragePort } from "../adapters/sqlite-store.ts
 import { getWorkJournal, type JournalEntry, type JournalEntryDraft } from "../adapters/sqlite/sqlite-work-journal.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
 import { getJournalMemory } from "./work-journal-pending.ts";
-import { FakeGithub, REMOTE } from "./work-overview-github-test-fixture.ts";
+import { FakeGithub, REMOTE, type FakeIssue } from "./work-overview-github-test-fixture.ts";
 
 const SOURCES_MODULE = "./work-overview-sources.ts";
 export const PROJECT = "repo:0123456789abcdef";
 export const OTHER_PROJECT = "repo:fedcba9876543210";
 export const OTHER_REMOTE = "github.com/acme/gadgets";
+export const REVIEW_LABEL = "ready-for-human";
 export const HOUR_MS = 60 * 60 * 1_000;
 export const MINUTE_MS = 60 * 1_000;
 const START_MS = Date.parse("2026-12-20T18:00:00.000Z");
 /** 开头那一刻往前 `ms`。 */
 export const ago = (ms: number): string => new Date(START_MS - ms).toISOString();
+
+export const labeled = (at: string, label = REVIEW_LABEL): NonNullable<FakeIssue["timeline"]>[number] => ({ event: "labeled", label, at });
+/** 关了很久、列表里不会有的单。 */
+export const oldIssue = (number: number, fields: Partial<FakeIssue> = {}): FakeIssue =>
+  ({ number, title: `Closed long ago ${String(number)}`, state: "CLOSED", closedAt: ago(90 * 24 * HOUR_MS), ...fields });
 
 type Fields = Readonly<Record<string, unknown>>;
 const SourceSchema = z.looseObject({ ok: z.boolean(), value: z.unknown().optional(), gaps: z.array(z.unknown()) });
@@ -73,6 +79,7 @@ export interface FakeGroup {
   readonly issueNumber: number;
   readonly projectId?: string;
   readonly issueQueue?: readonly number[];
+  readonly completedIssues?: readonly number[];
   readonly lead?: string;
   readonly members?: readonly string[];
 }
@@ -95,8 +102,8 @@ export class OverviewWorld {
   agents: readonly FakeAgent[] = [];
   projects: readonly FakeProject[] = [{ id: PROJECT, name: "widgets" }];
   machines: readonly FakeMachine[] = [];
-  /** AI 的编号对上它问的那句话。 */
-  questions: Readonly<Record<string, string>> = {};
+  /** AI 的编号对上它问的话；有几条的从早到晚写。 */
+  questions: Readonly<Record<string, string | readonly string[]>> = {};
   /** 出错的那一处；写了就抛。 */
   boardError: Error | null = null;
   questionsError: Error | null = null;
@@ -110,9 +117,9 @@ export class OverviewWorld {
 
   setGroups(groups: readonly FakeGroup[]): void {
     this.core.writeDocDirect(WORK_GROUPS_INDEX_DOC_NAME, { groups: groups.map((group) => group.groupId) });
-    for (const { groupId, issueNumber, projectId = PROJECT, issueQueue = [], lead = "m1:t_nobody", members = [] } of groups) {
+    for (const { groupId, issueNumber, projectId = PROJECT, issueQueue = [], completedIssues = [], lead = "m1:t_nobody", members = [] } of groups) {
       this.core.writeDocDirect(workGroupRosterDocName(groupId), {
-        groupId, projectId, issueNumber, issueQueue, leadTerminalId: lead, configVersion: "a".repeat(64), createdAt: ago(5 * HOUR_MS),
+        groupId, projectId, issueNumber, issueQueue, completedIssues, leadTerminalId: lead, configVersion: "a".repeat(64), createdAt: ago(5 * HOUR_MS),
         members: members.map((terminalId) => ({ terminalId, address: terminalId, role: "worker", deliveredReportSeq: 0 })),
       });
     }
@@ -225,7 +232,8 @@ export class OverviewWorld {
       serverTime: new Date(this.nowMs).toISOString(), latestSeq: 1,
       projects: this.projects.map(({ id, name }) => {
         const agents = this.agents.filter((agent) => (agent.projectId ?? PROJECT) === id).map((agent) => this.summaryOf(agent));
-        return { kind: "remote_repo", id, machineCode: null, name, agents, ...(agents.length === 0 ? { terminals: [plain(id)] } : {}) };
+        const [kind, machineCode = null] = id.startsWith("local:") ? id.split(":") : ["remote_repo"];
+        return { kind, id, machineCode, name, agents, ...(agents.length === 0 ? { terminals: [plain(id)] } : {}) };
       }),
     });
   }
@@ -243,11 +251,20 @@ export class OverviewWorld {
 
   private listQuestions(): Promise<unknown> {
     if (this.questionsError !== null) return Promise.reject(this.questionsError);
-    const questions = Object.entries(this.questions).map(([agentId, question], index) => ({
+    const asked = Object.entries(this.questions).flatMap(([agentId, texts]) =>
+      [texts].flat().map((question, index) => ({ agentId, question, askedAt: ago(HOUR_MS - index * MINUTE_MS) })));
+    // 真的提问服务也是从早到晚给。
+    const questions = asked.toSorted((left, right) => left.askedAt.localeCompare(right.askedAt)).map(({ agentId, question, askedAt }, index) => ({
       id: `q:${String(index + 1).padStart(24, "0")}`, questionNumber: index + 1, source: "hook", answerableOnBoard: true, kind: "ask_user", agentId,
       agentName: null, provider: "claude_code", machineCode: agentId.split(":")[0], machineLabel: null, projectId: PROJECT, projectName: "widgets",
-      isWorkerRole: false, askedAt: ago(HOUR_MS), askUser: { items: [{ question, options: [] }] },
+      isWorkerRole: false, askedAt, askUser: { items: [{ question, options: [] }] },
     }));
     return Promise.resolve(ListQuestionsOutputSchema.parse({ serverTime: ago(0), totalCount: questions.length, questions, groups: [] }));
   }
+}
+
+export function worldWith(...issues: readonly FakeIssue[]): OverviewWorld {
+  const world = new OverviewWorld();
+  world.github.setIssues(issues);
+  return world;
 }
