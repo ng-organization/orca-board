@@ -24,6 +24,8 @@ class Bench {
   readonly writes: string[] = [];
   readonly warnings: string[] = [];
   readonly errors = createRecentErrorsService();
+  /** 产品发过凭证、还没吊销的终端。 */
+  readonly credentials = new Set<string>();
   answer: Answer = ok;
   listDown = false;
   processDir = "";
@@ -51,7 +53,10 @@ class Bench {
           return () => { this.listeners.delete(listener); };
         },
       },
-      store: { ensureMachineCode: ({ hcMachineId }) => MachineCodeSchema.parse(hcMachineId === REMOTE_ID ? "m2" : "m9") },
+      store: {
+        ensureMachineCode: ({ hcMachineId }) => MachineCodeSchema.parse(hcMachineId === REMOTE_ID ? "m2" : "m9"),
+        hasValidCredentialForAgent: (agentId) => this.credentials.has(agentId),
+      },
       logger: { warn, debug: warn },
       now: () => new Date(),
       recentErrorsService: this.errors,
@@ -82,6 +87,7 @@ class Bench {
   }
 
   lead(id = "t1", dir = LEAD_DIR): Promise<void> {
+    this.credentials.add(`m1:${id}`);
     return this.role(id, { group: GROUP, "orca.role": "lead", "orca.name": `lead-${id}` }, ["agy", "--add-dir", dir]);
   }
 
@@ -198,6 +204,7 @@ it("后台起来以后才起的角色不碰", async () => {
 
 it("启动参数里没有目录的负责人，从它的进程认出来再换", async () => {
   await bench.role("t1", { group: GROUP, "orca.role": "lead" }, ["codex"]);
+  bench.credentials.add("m1:t1");
   bench.processDir = LEAD_DIR;
   await bench.begin();
   expect(bench.writes).toEqual([`m1:${LEAD_DIR}`]);
@@ -206,6 +213,7 @@ it("启动参数里没有目录的负责人，从它的进程认出来再换", a
 
 it.each([["超时", { timedOut: true }], ["没有退出码", { code: null }]])("去进程里认目录时%s：当没应答留着再试，不定成认不出", async (kind, output) => {
   await bench.role("t1", { group: GROUP, "orca.role": "lead" }, ["codex"]);
+  bench.credentials.add("m1:t1");
   bench.processDir = LEAD_DIR;
   bench.processAnswer = () => Promise.resolve(fakeHcExecResult(output));
   await bench.begin();
@@ -235,7 +243,7 @@ it("一台设备第一次不应答，这一轮就不再问它别的角色；老�
   bench.answer = () => (bench.writes.at(-1)?.includes(LEAD_DIR) === true ? lost() : ok());
   await bench.begin();
   expect(bench.writes).toEqual([`m1:${LEAD_DIR}`]);
-  expect(bench.reports()).toHaveLength(3);
+  expect(bench.reports()).toEqual([expect.stringMatching(/^1x lead-t1 \(m1:t1\), lead-t2 \(m1:t2\), lead-t3 \(m1:t3\) may still have/u)]);
   await vi.advanceTimersByTimeAsync(5_000);
   expect(bench.writes.slice(1)).toEqual([`m1:${dirs[1]}`, `m1:${dirs[2]}`, `m1:${LEAD_DIR}`]);
 });
@@ -271,4 +279,71 @@ it("后台停了就不再试", async () => {
   const before = bench.writes.length;
   await bench.turn("connected", 9 * HOUR_MS);
   expect(bench.writes).toHaveLength(before);
+});
+
+/** 别的工具起的终端：标签照产品的写法贴，产品没给过它角色目录，也没记过它。 */
+async function strangers(): Promise<void> {
+  await bench.role("t1", { group: GROUP, "orca.role": "worker", "orca.name": "theirs-worker" }, ["codex"]);
+  await bench.role("t2", { "orca.managed": "1", "orca.role": "dispatcher", "orca.dispatch": "d1", "orca.name": "theirs-dispatcher" }, ["codex"]);
+  await bench.role(`${REMOTE}/t5`, { group: GROUP, "orca.role": "worker", "orca.name": "theirs-far" }, ["codex"]);
+}
+
+it.each([["认不出目录", null], ["设备不应答", lost]] as const)("不是产品起的终端%s：不进「最近出错」", async (_case, processAnswer) => {
+  await strangers();
+  const { terminals } = await bench.core.client.listTerminals(true);
+  for (const terminal of terminals) Object.assign(terminal, { pid: 4242 });
+  bench.processAnswer = processAnswer;
+  await bench.begin();
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  await bench.turn("unreachable");
+  await bench.turn("connected");
+  expect(bench.reports()).toEqual([]);
+  expect(bench.writes).toEqual([]);
+});
+
+it("产品起的、目录找不到：凭证或花名册里记着负责人，任一样都照旧报，几个合成一条", async () => {
+  // 调度只在凭证里记着；换过号的负责人只在花名册里记着。
+  await bench.role("t1", { "orca.role": "dispatcher", "orca.dispatch": "d1", "orca.name": "ours-dispatcher" }, ["codex"]);
+  bench.credentials.add("m1:t1");
+  await bench.role("t2", { group: GROUP, "orca.role": "lead", "orca.name": "ours-lead" }, ["codex"]);
+  bench.core.writeDocDirect(WORK_GROUPS_INDEX_DOC_NAME, { groups: [GROUP] });
+  bench.core.writeDocDirect(workGroupRosterDocName(GROUP), {
+    groupId: GROUP, projectId: "local:m1:0123456789abcdef", issueNumber: 7, leadTerminalId: "m1:t2", configVersion: "a".repeat(64), createdAt: START.toISOString(), members: [],
+  });
+  await bench.role("t3", { group: GROUP, "orca.role": "worker", "orca.name": "theirs-worker" }, ["codex"]);
+  await bench.begin();
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  expect(bench.reports()).toEqual([expect.stringMatching(/^1x ours-dispatcher \(m1:t1\), ours-lead \(m1:t2\) may still have .*could not be identified/u)]);
+});
+
+it("花名册读不到、分不清是不是产品起的：先报记录读不到；读到了确认不是，不再报别的", async () => {
+  await bench.role("t1", { group: GROUP, "orca.role": "worker", "orca.name": "unsure" }, ["codex"]);
+  bench.core.writeDocDirect(WORK_GROUPS_INDEX_DOC_NAME, { groups: [GROUP] });
+  bench.core.writeDocDirect(workGroupRosterDocName(GROUP), { broken: true });
+  await bench.begin();
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  expect(bench.reports()).toEqual([expect.stringMatching(/^1x unsure \(m1:t1\) .*records could not be read/u)]);
+  bench.core.writeDocDirect(WORK_GROUPS_INDEX_DOC_NAME, { groups: [] });
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  expect(bench.reports()).toHaveLength(1);
+});
+
+it.each([
+  ["名字放不下就只列编号", 6, /m1:t101, m1:t102, m1:t103, m1:t104, m1:t105, m1:t106 may still have/u],
+  ["编号也放不下就写还有几个，全部记进日志", 30, /^1x m1:t101, m1:t102, .*, \+\d+ may still have/u],
+])("一次好几个没换成、超过 200 个字符：%s", async (_case, count, expected) => {
+  const ids = Array.from({ length: count }, (_, i) => `t${String(101 + i)}`);
+  for (const id of ids) {
+    bench.credentials.add(`m1:${id}`);
+    await bench.role(id, { group: GROUP, "orca.role": "worker", "orca.name": `a-rather-long-role-name-${id}` }, ["codex"]);
+  }
+  await bench.begin();
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  const [line = "", ...others] = bench.reports();
+  expect(others).toEqual([]);
+  expect(line).toMatch(expected);
+  expect(line, "怎么办没被截掉").toMatch(/Restart this role\.$/u);
+  const listed = line.match(/m1:t\d+/gu) ?? [];
+  expect(listed.length + Number(/\+(\d+) may/u.exec(line)?.[1] ?? 0)).toBe(count);
+  for (const id of ids) expect(bench.warnings.join("\n")).toContain(`m1:${id}`);
 });
