@@ -1,5 +1,5 @@
 /** 给 AI 的接口出口：哪些请求要洗、用哪张清洗表（ADR 0032 第 3.7 节第 4 条）。 */
-import { ProcedureCliSchema, type Identity } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, ProcedureCliSchema, type Identity } from "@orca-board/contract";
 import { ORPCError } from "@orpc/server";
 import { sanitizeAiOutput, sanitizeAiOutputError } from "../adapters/ai-output-sanitizer.ts";
 import { createDefaultSanitizerContext, type SanitizerContext } from "../adapters/log-sanitizer.ts";
@@ -54,4 +54,26 @@ function isOrpcError(error: unknown): error is ORPCError<string, unknown> {
 /** 传进来的是归一化以后的报错，都是 ORPCError；别的类型发出去只剩通用的话，原样返回。 */
 export function sanitizeAiExitError(error: Error, logger: AiExitLogger): Error {
   return isOrpcError(error) ? sanitizeAiOutputError(error, readContext(logger)) : error;
+}
+
+/** 调用方传终端地址的入参。 */
+const ADDRESS_INPUT_FIELDS = ["from", "holder", "leadTerminalId", "baseTerminalId"] as const;
+
+/**
+ * 回来的地址可能是照返回里的代号写的（`m2/t5`）。前半截要是一台设备的名字、又是另一台设备的代号，
+ * 就不知道说的是哪台，拒掉。只查调用方传进来的入参；内部按地址配对的流程照旧认名字，不经过这里。
+ */
+export function refuseAmbiguousAddress(input: unknown, logger: AiExitLogger): void {
+  if (typeof input !== "object" || input === null) return;
+  const remotes = logger.getSanitizerContext?.().remoteMachines ?? [];
+  const codes = new Set<string>([LOCAL_MACHINE_CODE, ...remotes.map((remote) => remote.machineCode)]);
+  for (const field of ADDRESS_INPUT_FIELDS) {
+    const value: unknown = Reflect.get(input, field);
+    if (typeof value !== "string" || !value.includes("/")) continue;
+    const prefix = value.slice(0, value.indexOf("/"));
+    const named = remotes.find((remote) => remote.name === prefix);
+    if (named === undefined || named.machineCode === prefix || !codes.has(prefix)) continue;
+    const message = `Address prefix "${prefix}" is ambiguous: it is the name of device ${named.machineCode} and also the machine code of another device. Use the terminal id instead: ${named.machineCode}:<terminal> for the device named "${prefix}", or ${prefix}:<terminal> for the device with that code.`;
+    throw new ORPCError("INVALID_INPUT", { status: 400, message, data: { params: { field }, retryable: false, aiHint: "fix_input" } });
+  }
 }

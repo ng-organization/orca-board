@@ -137,13 +137,19 @@ function resolveSlashAddressRef(
 ): ResolvedTerminalRef {
   const hcName = rawRef.slice(0, slashIdx);
   const localId = rawRef.slice(slashIdx + 1);
-  const info = ctx.byName.get(hcName);
+  // Responses to AI callers carry machine codes in place of names, so an address may come back as
+  // `m2/t5`. The name is looked up first: a device really called `m2` must not be read as a code.
+  const named = ctx.byName.get(hcName);
+  if (named === undefined && hcName === LOCAL_MACHINE_CODE) {
+    return resolveTerminalRef(`${LOCAL_MACHINE_CODE}:${localId}`, ctx);
+  }
+  const info = named ?? ctx.byCode.get(hcName);
   if (info === undefined) {
     return { terminalId: rawRef, address: rawRef, machineState: "unreachable", isOffline: true };
   }
   return {
     terminalId: `${info.machineCode}:${localId}`,
-    address: rawRef,
+    address: `${info.hcMachineName}/${localId}`,
     machineState: info.state,
     isOffline: info.state !== "connected",
   };

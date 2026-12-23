@@ -35,9 +35,9 @@ it("设备、模型、流程节点、绕过开关：哪一样不过都拒派，�
   const profile = h.wiring.spawn.devices.profile(REMOTE);
   profile.hcVersion = "hc 0.1.20";
   const checked = await call(server, "POST", `/work-groups/devices/${REMOTE}/check`, {});
-  expect.soft([checked.status, checked.text]).toEqual([200, expect.stringMatching(/"ok":false.*hc machine update box2/u)]);
+  expect.soft([checked.status, checked.text]).toEqual([200, expect.stringMatching(/"ok":false.*hc machine update m2/u)]);
   const oldHc = await spawn(server, groupId, workerBody());
-  expect.soft([oldHc.status, oldHc.text]).toEqual([400, expect.stringMatching(/hc_version.*hc machine update box2/u)]);
+  expect.soft([oldHc.status, oldHc.text]).toEqual([400, expect.stringMatching(/hc_version.*hc machine update m2/u)]);
   expect.soft((await spawn(server, groupId, workerBody({ force: true }))).status).toBe(400);
   profile.hcVersion = "hc 0.1.23";
   const noModel = await spawn(server, groupId, { role: "lead", name: "ld", workflowNode: "dispatch" });

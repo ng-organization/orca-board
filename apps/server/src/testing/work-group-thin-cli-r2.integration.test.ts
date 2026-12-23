@@ -61,7 +61,7 @@ it("#855 R2 Fix 6: thin orca forwards work-group list/get/device check and slots
 
   const checkRes = await runScript(script, ["work-group", "device", "check", REMOTE], env);
   expect(checkRes.code, checkRes.stderr).toBe(0);
-  expect(checkRes.stdout).toContain(REMOTE);
+  expect(checkRes.stdout).toContain('"machine":"m2"');
 
   const slotsRes = await runScript(script, ["slots", "list"], env);
   expect(slotsRes.code, slotsRes.stderr).toBe(0);
