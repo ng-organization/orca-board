@@ -50,7 +50,7 @@ it("起组、汇报、查、列、等、解散都能从 HTTP 走通", async () =
 
   const reported = await app.send("POST", `${at}/report`, { from: MEMBER, seq: 1, report: doneReport("5") });
   expect.soft(reported.status, reported.text).toBe(200);
-  expect.soft(bodyOf(reported)).toEqual({ groupId, seq: 1, deliveredReportSeq: 1, deduplicated: false });
+  expect.soft(bodyOf(reported)).toEqual({ groupId, seq: 1, deliveredReportSeq: 1, deduplicated: false, entryId: "box2/t5#1" });
   expect.soft(bodyOf(await app.send("GET", at))).toMatchObject({
     workGroup: { groupId, configVersion: wg.orchestration.version }, inbox: [{ seq: 1, summary: "done 5" }],
   });

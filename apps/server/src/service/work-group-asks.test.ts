@@ -84,7 +84,7 @@ it("拦住解散的：负责人报的，还在等人的和没记答复的；组�
   ];
   const passing = [
     item(5, { ask: { ...ASK, fromLead: false }, role: "worker" }),
-    withoutAsk(6, { recoveredFromLabel: true, role: "worker" }),
+    withoutAsk(6, { recoveredFromLabel: true, role: "worker", from: "t5" }),
     item(7, { answer: ANSWER }),
     item(8, { supersededBy: "t1#9" }),
     withoutAsk(9),

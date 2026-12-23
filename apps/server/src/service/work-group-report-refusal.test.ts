@@ -39,7 +39,7 @@ it.each([{ when: "等叫醒的时候", woken: false }, { when: "已经按占位�
   expect(await formal(rig, 1, 101)).toMatchObject({ ok: true, deduplicated: false, queueAdvanced: { completedIssue: 101, nextIssue: 102 } });
   await vi.advanceTimersByTimeAsync(WAKE_DELAY_MS);
   await seen;
-  expect(await formal(rig, 1, 101)).toEqual({ ok: true, deduplicated: true, deliveredReportSeq: 1 });
+  expect(await formal(rig, 1, 101)).toEqual({ ok: true, deduplicated: true, deliveredReportSeq: 1, entryId: "t1#1" });
   expect(inbox(rig)).toMatchObject([{ summary: "Finished #101", recoveredFromLabel: false }]);
   expect(roster(rig)).toMatchObject({ issueQueue: [102], completedIssues: [101] });
   expect(wakes(rig)).toHaveLength(woken ? 2 : 1);

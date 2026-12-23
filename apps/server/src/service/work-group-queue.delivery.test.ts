@@ -119,7 +119,7 @@ it("resumes pendingQueueAdvance when setTerminalLabels fails first, then complet
   expect(core.sendsTo(LEAD)).toHaveLength(1);
 
   const replay = await deliverWorkGroupReport(baseParams);
-  expect(replay).toEqual({ ok: true, deduplicated: true, deliveredReportSeq: 1 });
+  expect(replay).toEqual({ ok: true, deduplicated: true, deliveredReportSeq: 1, entryId: "t1#1" });
   expect(readRoster(core).issueQueue).toEqual([102, 103]);
   expect(core.sendsTo(LEAD)).toHaveLength(1);
 });
