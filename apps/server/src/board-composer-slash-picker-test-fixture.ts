@@ -30,7 +30,7 @@ import {
 // #450 验收夹具：发话框打「/」弹出的命令列表。
 // - 后台是真的（startServer），herdr-core 是假的、用单独的会话（HC_SESSION 和 XDG 路径都在临时目录），ORCA_HOME 也在临时目录；
 //   两个 AI：Claude 的 `slash-claude`（终端 m1:t1，有一段对话）和 agy 的 `slash-agy`（终端 m1:t2）。不起真 Claude。
-// - 清单接口 `GET /api/agents/<id>/slash-commands` 在浏览器里截住（照 board-composer.send-error.e2e.test.ts 的造法），
+// - 清单接口 `GET /api/agents/<id>/slash-commands` 在浏览器里截住（照 board-composer.e2e.test.ts 的造法），
 //   每一次请求都记下 AI 和有没有带 refresh=true，再按测试给的 `answer` 回：造好的清单、SLASH_COMMANDS_UNAVAILABLE，
 //   或者先压着不回（answer 返回一个还没兑现的 Promise）。
 // - 发话接口 `POST /api/agents/<id>/messages` 照常发到后台，浏览器里记下每次请求带的文字。

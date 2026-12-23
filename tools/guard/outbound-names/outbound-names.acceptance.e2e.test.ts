@@ -1,5 +1,5 @@
 // 验收测试：真起一次 gh 替身进程，核对标签名、文件名有问题时没调用真 gh，平常用法参数原样传过去。
-// 真 gh 换成只记参数的假脚本，不联网、不真发。各种写法的细查在 outbound-github.names.acceptance.test.ts。
+// 真 gh 换成只记参数的假脚本，不联网、不真发。各种写法的细查在 outbound-names.acceptance.integration.test.ts。
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
