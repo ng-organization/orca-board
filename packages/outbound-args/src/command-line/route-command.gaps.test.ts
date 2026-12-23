@@ -1,0 +1,73 @@
+import { expect, it } from "vitest";
+import { isSingleOrca, wrongRoutes, type CommandRow } from "./route-command-test-fixture.ts";
+
+// 预写测试以外、写代码时另外试出来的绕法。
+
+const NOT_OUTSIDE: readonly CommandRow[] = [
+  ["gh auth status --json hosts", "登录状态带任何参数都不收"],
+  ["gh api repos/acme/widget/issues -ftitle=x", "字段粘着写，也是写"],
+  ["gh api repos/acme/widget/issues --raw-field=title=x", "字段用等号写，也是写"],
+  ["gh api -XGET -X POST repos/acme/widget/issues -f title=x", "后一个请求方式盖过前一个"],
+  ["gh pr view 12 --repo", "参数缺了值"],
+  ["gh pr view -- 12", "-- 不在名单上"],
+];
+
+const IN_SANDBOX: readonly CommandRow[] = [
+  ["gh pr view 12 | grep x -f a.txt", "写在要找的字后面的参数"],
+  ["gh pr view 12 | grep -ie x a.txt", "合写里的 -e 也算给了要找的字"],
+  ["gh pr view 12 | sort -t", "参数缺了值"],
+  ["gh pr view 12 | tr a b c", "多出来的词"],
+  ["cd /work/repo/ && gh pr view 12", "多一个斜杠就不是同一条路径"],
+];
+
+const PUSHES: readonly CommandRow[] = [
+  ["git -C /work/repo push origin main", "前面带目录"],
+  ["git -c a.b=c push origin main", "前面带配置"],
+  ["git --git-dir /work/repo/.git --no-pager push origin main", "前面带几个参数"],
+];
+
+const KEYCHAIN: readonly CommandRow[] = [
+  ["security find-generic-password -s x -w", "单独一条"],
+  ["/usr/bin/security find-generic-password -s x", "带路径写"],
+  ["'secu'rity list-keychains", "换引号"],
+  ["Security list-keychains", "macOS 不分大小写"],
+  ["cat README.md; security dump-keychain | head -5", "夹在别的命令中间"],
+  ["gh pr view 12 && security list-keychains", "旁边是能出沙箱的查询"],
+];
+
+it("第 2 路：读苹果钥匙串的 security 一律弹；看不懂的命令里的照旧关进沙箱", () => {
+  expect(wrongRoutes("ask", KEYCHAIN)).toEqual([]);
+  expect(wrongRoutes("ask", KEYCHAIN, { cwd: "/tmp/role-a" })).toEqual([]);
+  expect(wrongRoutes("sandbox", [
+    ["x=$(security find-generic-password -s x -w)", "在命令替换里"],
+    ["for a in b; do security list-keychains; done", "在循环里"],
+    ["echo security", "只是一个字"],
+    ["npm-security list", "名字只是结尾像"],
+  ])).toEqual([]);
+});
+
+it("标准 2：gh 的参数换个写法，也不会漏到沙箱外", () => {
+  expect(wrongRoutes("ask", NOT_OUTSIDE)).toEqual([]);
+});
+
+it("标准 1：过滤和 cd 换个写法，照样关进沙箱", () => {
+  expect(wrongRoutes("sandbox", IN_SANDBOX)).toEqual([]);
+});
+
+it("标准 4：push 前面带选项，也整条交给推送判断", () => {
+  const asked: (readonly string[])[] = [];
+  const judgePush = (argv: readonly string[]): "deny" => {
+    asked.push(argv);
+    return "deny";
+  };
+  expect(wrongRoutes("deny", PUSHES, { judgePush })).toEqual([]);
+  expect(asked[0]).toEqual(["git", "-C", "/work/repo", "push", "origin", "main"]);
+  asked.length = 0;
+  expect(wrongRoutes("sandbox", [["git -C push status", "push 只是目录名"], ["git stash push", "本地的 push"]], { judgePush })).toEqual([]);
+  expect(asked).toEqual([]);
+});
+
+it("单独一条 orca：注释里的引号会把下一行藏起来，引号外不许 #", () => {
+  expect(isSingleOrca("orca list # '\nx #'")).toBe(false);
+  expect(isSingleOrca("orca report '# 标题'")).toBe(true);
+});
