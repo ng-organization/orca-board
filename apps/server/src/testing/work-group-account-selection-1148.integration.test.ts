@@ -21,14 +21,11 @@ import { z } from "zod";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrClientPort, HerdrListResult, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
-import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { createHttpApp } from "../api/http-app.ts";
-import { createAuthService } from "../service/auth-service.ts";
-import { createBoardService } from "../service/board-service.ts";
-import { createBoardEventBus } from "../service/event-bus.ts";
 import { createQuestionService } from "../service/question-service.ts";
 import type { QuotaService } from "../service/quota-service.ts";
 import { createWorkGroupService } from "../service/work-group-service.ts";
+import { createMemoryBoard } from "./work-group-memory-board-test-fixture.ts";
 import { FakeWorkGroupCore } from "./work-groups-805-core-test-fixture.ts";
 import { WiringCore } from "./work-groups-910-core-test-fixture.ts";
 
@@ -118,15 +115,7 @@ async function setupEnv(opts: EnvOptions) {
   await core.addTerminal("m1:t1");
   const wiring = new WiringCore(core);
   const { herdrClient, herdrDispatch } = buildWrappedPorts(wiring, opts);
-  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
-  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
-  authService.ensureOwnerToken();
-  const eventBus = createBoardEventBus({ store, retentionMaxEvents: 200, retentionMaxHours: 1 });
-  const boardService = createBoardService({
-    herdrClient,
-    projectResolver: { resolveProject: () => Promise.resolve({ kind: "other", id: "other", machineCode: null, name: "Other" }), lookupRemoteRepo: () => Promise.resolve(null), clearCache: () => undefined },
-    store, eventBus, logger, activityThrottleMs: 10, crashedAgentRetentionHours: 1, machinePollIntervalMs: 60_000,
-  });
+  const { store, authService, boardService, close } = createMemoryBoard(herdrClient, logger);
   const orchestration = await loadOrchestrationConfig({ localOverrideToml: `[ai_programs.agy]\nmodel_check_command = ["agy", "models", "--plain"]\n${opts.toml}\n` });
   const workGroupService = createWorkGroupService({
     herdrClient, herdrDispatch, boardService, store, configVersion: orchestration.version,
@@ -138,7 +127,7 @@ async function setupEnv(opts: EnvOptions) {
   const questionService = createQuestionService({ boardService, herdrDispatch, store, logger, roles: orchestration.roles });
   await boardService.start();
   const app = createHttpApp({ authService, boardService, questionService, workGroupService, logger, sseHeartbeatSeconds: 30 });
-  cleanups.push(async () => { workGroupService.close(); questionService.close(); await boardService.stop(); core.detach(); store.close(); });
+  cleanups.push(async () => { workGroupService.close(); questionService.close(); core.detach(); await close(); });
   const startGroup = async (issueNumber: number, leadTid = LEAD_TID) => {
     const res = await workGroupService.startWorkGroup(OWNER, { projectId: PROJECT_ID, issueNumber, leadTerminalId: leadTid });
     if (!res.ok) throw new Error(`startWorkGroup failed: ${JSON.stringify(res)}`);

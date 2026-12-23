@@ -8,12 +8,9 @@
 //     stuck   --where、--tried、--needs 去空白后不能为空。
 // - 不过就非零退出并在输出里点名出问题的项（summary / evidence / link / option / where …），
 //   而且不贴本机标签（不调 hc label，免得对账把坏汇报从标签补进收件箱）、不发 HTTPS 上报、收件箱不动。
-import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
-import { z } from "zod";
+import { restoreStagedCli, runThinCli, type StagedCli } from "./work-group-thin-cli-test-fixture.ts";
 import { inboxEntries, runCleanups, startGroup } from "./work-groups-805-test-fixture.ts";
 import {
   bootSpawn, createSpawnHarness, spawn, spawnOk, stagedAssets, startedRun, workerBody, type SpawnHarness,
@@ -23,19 +20,9 @@ afterEach(runCleanups);
 
 const LINK = "https://example.com/org/repo/pull/782";
 
-interface LocalCli {
-  readonly script: string;
-  readonly hcLog: string;
-  readonly env: Readonly<Record<string, string>>;
-}
-
 interface CliRun {
   readonly code: number;
   readonly output: string;
-}
-
-function rebase(url: string, origin: string): string {
-  return `${origin}${new URL(url).pathname.replace(/\/$/u, "")}`;
 }
 
 /** 起一个远端工人，把投放给它的 orca 脚本与凭证（后台地址换成测试后台）还原到本机，配一个只记参数的假 hc。 */
@@ -44,43 +31,17 @@ async function stageRemoteWorkerCli(h: SpawnHarness) {
   const { groupId } = await startGroup(server);
   spawnOk(await spawn(server, groupId, workerBody({ name: "wk-782", ticket: 782 })), "spawn worker → box2");
   const run = startedRun(h);
-  const assets = stagedAssets(h, run);
-  const dir = join(h.root, "remote-role-782");
-  const fakeBin = join(dir, "fake-bin");
-  mkdirSync(fakeBin, { recursive: true });
-  const hcLog = join(dir, "hc-calls.log");
-  writeFileSync(join(fakeBin, "hc"), [
-    "#!/bin/sh",
-    `printf '%s ' "$@" >> '${hcLog}'`,
-    `printf '\\n' >> '${hcLog}'`,
-    'if [ "$1" = get ]; then printf \'{"labels":{}}\\n\'; fi',
-    "exit 0",
-    "",
-  ].join("\n"), { mode: 0o755 });
-  const script = join(dir, "orca");
-  writeFileSync(script, assets.script.data, { mode: 0o700 });
-  const credential = parseJson(assets.credential.data.toString("utf8"), z.looseObject({ backendUrl: z.string() }));
-  const credPath = join(dir, "credential.json");
-  writeFileSync(credPath, JSON.stringify({ ...credential, backendUrl: rebase(credential.backendUrl, server.baseUrl) }), { mode: 0o600 });
-  const env = {
-    ...(run.params.env ?? {}), PATH: `${fakeBin}:/usr/bin:/bin`, HOME: dir, HC_TERMINAL_ID: run.address.slice(run.address.indexOf("/") + 1),
-    ORCA_API_URL: rebase(assets.env.ORCA_API_URL, server.baseUrl), ORCA_TOKEN_FILE: credPath,
-  };
-  const cli: LocalCli = { script, hcLog, env };
+  const cli = restoreStagedCli(join(h.root, "remote-role-782"), stagedAssets(h, run), run.address, server.baseUrl);
   return { groupId, cli };
 }
 
-function runOrca(cli: LocalCli, args: readonly string[]): Promise<CliRun> {
-  return new Promise((resolveRun) => {
-    execFile(process.execPath, [cli.script, "work-group", "report", ...args], { env: cli.env, timeout: 4_000 }, (err, stdout, stderr) => {
-      resolveRun({ code: err === null ? 0 : typeof err.code === "number" ? err.code : 1, output: `${stdout}${stderr}` });
-    });
-  });
+async function runOrca(cli: StagedCli, args: readonly string[]): Promise<CliRun> {
+  const run = await runThinCli(cli, ["work-group", "report", ...args]);
+  return { code: run.code, output: `${run.stdout}${run.stderr}` };
 }
 
-function hcLabelCalls(cli: LocalCli): readonly string[] {
-  if (!existsSync(cli.hcLog)) return [];
-  return readFileSync(cli.hcLog, "utf8").split("\n").filter((line) => line.startsWith("label "));
+function hcLabelCalls(cli: StagedCli): readonly (readonly string[])[] {
+  return cli.hc.calls().filter((args) => args[0] === "label");
 }
 
 interface BadCli {
