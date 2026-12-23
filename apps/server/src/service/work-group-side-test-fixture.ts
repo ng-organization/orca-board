@@ -173,7 +173,8 @@ export function makeDeps(options: {
     execOnMachine: (params) => {
       execs.push([...params.argv]);
       order.push(params.argv[0] ?? "exec");
-      return Promise.resolve(options.exec?.(params.argv) ?? fakeHcExecResult({ stdout: modelsStdout }));
+      const made = params.argv[0] === "mktemp" ? `${(params.argv.at(-1) ?? "").replace(/X+$/u, "AbCdEf0123")}\n` : undefined;
+      return Promise.resolve(options.exec?.(params.argv) ?? fakeHcExecResult({ stdout: made ?? modelsStdout }));
     },
   };
   const deps: StartSideTaskDeps = {
