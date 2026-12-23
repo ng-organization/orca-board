@@ -19,7 +19,7 @@ const STAGE_SCOPE = ".board-detail-stage";
 const MOBILE_DRAWER_SCOPE = '[data-testid="mobile-drawer-content"]';
 const SAFE_TOP_PX = 59;
 const SAFE_BOTTOM_PX = 34;
-const OPEN_WAITS = { entryMs: 6_000, pageMs: 6_000 } as const;
+const OPEN_WAITS = { entryMs: 6_000, drawerEntryMs: 5_000, pageMs: 6_000 } as const;
 
 const EN_LOCALE_TOGGLE_RE = /^(?:中\/EN|EN\/ZH)$/u;
 

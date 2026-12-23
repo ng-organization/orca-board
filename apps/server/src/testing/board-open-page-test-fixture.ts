@@ -22,8 +22,10 @@ type WaitLimit = number | null;
 
 export interface EntryOptions {
   readonly press?: PressLocator;
-  /** 等入口出来（要拉抽屉的话，等三条杠和抽屉里的入口也各用它）。 */
+  /** 第一步：等入口或三条杠出来。 */
   readonly entryMs?: WaitLimit;
+  /** 第二步：抽屉拉开以后等里面的入口，不写就跟第一步一样。 */
+  readonly drawerEntryMs?: WaitLimit;
   /** 点三条杠那一下的上限，默认不写。 */
   readonly triggerPressMs?: WaitLimit;
 }
@@ -49,14 +51,15 @@ async function waitUntil(target: Locator, state: "visible" | "hidden", limit: Wa
 }
 
 async function pressEntry(page: Page, entryId: string, options: EntryOptions, limit: WaitLimit): Promise<void> {
-  const { press = clickEntry, triggerPressMs = null } = options;
-  const entry = shown(page, entryId);
+  const { press = clickEntry, drawerEntryMs = limit, triggerPressMs = null } = options;
+  // 不取 first()：冒出两个看得见的同名入口时，等和点都会当场报错。
+  const entry = page.getByTestId(entryId).filter({ visible: true });
   const trigger = shown(page, "mobile-drawer-trigger");
   await waitUntil(entry.or(trigger).first(), "visible", limit);
   if ((await entry.count()) === 0 && (await drawerOf(page).count()) === 0) {
     await (triggerPressMs === null ? press(trigger) : press(trigger, { timeout: triggerPressMs }));
   }
-  await waitUntil(entry, "visible", limit);
+  await waitUntil(entry, "visible", drawerEntryMs);
   await press(entry);
 }
 

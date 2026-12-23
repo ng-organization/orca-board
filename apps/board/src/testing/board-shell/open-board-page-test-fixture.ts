@@ -59,15 +59,20 @@ export async function openBoardPage(press: PressElement, page: BoardPage, root: 
   });
 }
 
-/** 收起正开着的那一页，回到对话列表（手机）或原来的主区（电脑）。眼下的做法是再点一次它的入口。 */
+/** 收起正开着的那一页，回到对话列表（手机）或原来的主区（电脑）。眼下的做法是再点一次它的入口。
+ * 从抽屉里点的要等抽屉收起；不经抽屉的点完页面就该没了，不等。 */
 export async function backToBoardList(press: PressElement): Promise<void> {
   const page = PAGE_NAMES.find((name) => openedView(name) !== null);
   if (page === undefined) throw new Error("no page is open");
-  await press(await reachEntry(press, PAGES[page].entry, document.body));
-  await waitFor(() => {
+  const entry = await reachEntry(press, PAGES[page].entry, document.body);
+  const inDrawer = entry.closest(`[data-testid="${DRAWER}"]`) !== null;
+  await press(entry);
+  const expectClosed = (): void => {
     expect(screen.queryByTestId(PAGES[page].view), `page "${page}" is closed`).toBeNull();
     expect(screen.queryByTestId(DRAWER), "drawer closes after leaving a page").toBeNull();
-  });
+  };
+  if (inDrawer) await waitFor(expectClosed);
+  else expectClosed();
 }
 
 /** 切换界面语言。抽屉开着的话，切完照旧开着。 */
