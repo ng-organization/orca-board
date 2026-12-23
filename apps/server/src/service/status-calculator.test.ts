@@ -62,6 +62,22 @@ it("extractPlainTerminalDisplayName keeps plain terminal names unchanged", () =>
   expect(extractPlainTerminalDisplayName(makeTerminal({ address: "box2/t9", name: "shell" }))).toBe("shell");
 });
 
+it("extractPlainTerminalDisplayName skips a where title that ends with a tab index", () => {
+  for (const where of ["orca-board / A / 4", "orca-board / A / B / 18"]) {
+    expect(extractPlainTerminalDisplayName(makeTerminal({ name: "dev-shell", labels: { where } }))).toBe("dev-shell");
+  }
+});
+
+it("extractPlainTerminalDisplayName turns control characters inside a label into a space", () => {
+  for (const labels of [
+    { [ORCA_NAME_LABEL]: "修复\u0007登录页" },
+    { title: "修复\u0007登录页" },
+    { where: "orca-board / 修复\u0007登录页" },
+  ]) {
+    expect(extractPlainTerminalDisplayName(makeTerminal({ name: "dev-shell", labels }))).toBe("修复 登录页");
+  }
+});
+
 it("stripProjectPrefixFromWhere strips only the owning project prefix and keeps non-empty values", () => {
   expect(stripProjectPrefixFromWhere("orca-board / 负责人：首页项目卡", "orca-board")).toBe("负责人：首页项目卡");
   expect(stripProjectPrefixFromWhere("orca-board / A / B", "orca-board")).toBe("A / B");
