@@ -124,14 +124,35 @@ function validateSummaryAgainstHead(summary: string, head: number): DoneIssueVal
     : { ok: false, message: `Done report references #${String(found.issueNumber)}, which does not match current queue head #${String(head)}.` };
 }
 
+/** 组员带的单号跟这一组有没有关系：组里在办、在排、已做完的，登记给成员的小单，或上报终端自己 `orca.ticket` 标签上的那张。 */
+function isIssueOfGroupMember(roster: WorkGroupRosterDoc, issueNumber: number, reporterTicket: string | undefined): boolean {
+  const memberRecords = [...roster.worktrees, ...roster.pendingCleanupDirs, ...roster.scratchDirs, ...roster.isolatedSessions];
+  return (
+    issueNumber === roster.issueNumber ||
+    roster.issueQueue.includes(issueNumber) ||
+    roster.completedIssues.includes(issueNumber) ||
+    memberRecords.some((record) => record.issueNumber === issueNumber) ||
+    reporterTicket === String(issueNumber)
+  );
+}
+
+/** 只有负责人报的「做完」会换单（`advanceFromIssue`）；组员带的单号只核对跟这一组有没有关系，从不换单。 */
 export function validateDoneIssueForRoster(
   roster: WorkGroupRosterDoc,
   isFromLead: boolean,
   summary: string,
   explicitIssueNumber?: number,
+  reporterTicket?: string,
 ): DoneIssueValidation {
   const head = roster.issueQueue[0];
-  if (head !== undefined && (isFromLead || explicitIssueNumber !== undefined)) {
+  if (!isFromLead) {
+    if (explicitIssueNumber === undefined || isIssueOfGroupMember(roster, explicitIssueNumber, reporterTicket)) return { ok: true };
+    return {
+      ok: false,
+      message: `Report issueNumber #${String(explicitIssueNumber)} is not related to this group (current group issue #${String(head ?? roster.issueNumber)}) and is not the reporter's own ticket.`,
+    };
+  }
+  if (head !== undefined) {
     if (explicitIssueNumber === undefined) return validateSummaryAgainstHead(summary, head);
     return explicitIssueNumber === head
       ? { ok: true, advanceFromIssue: head }
