@@ -32,6 +32,15 @@ ring_buffer_size = 200
 [agents]
 slash_commands_probe_timeout_seconds = 15
 
+[artifacts]
+max_image_bytes = 8388608
+max_html_bytes = 4194304
+max_image_pixels = 20000000
+max_images = 10
+max_request_bytes = 33554432
+max_total_bytes = 2147483648
+retention_days = 30
+
 [tailscale]
 bin = "tailscale"
 refresh_seconds = 30

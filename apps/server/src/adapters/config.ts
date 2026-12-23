@@ -106,6 +106,7 @@ export interface ServerConfig {
     readonly known_commands: NonNullable<NonNullable<RawConfig["agents"]>["known_commands"]>;
     readonly slash_commands_probe_timeout_seconds: number;
   };
+  readonly artifacts: RawConfig["artifacts"];
   readonly ownerTokenOverride: string | null;
 }
 
@@ -294,6 +295,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
       known_commands: validated.data.agents.known_commands ?? [],
       slash_commands_probe_timeout_seconds: validated.data.agents.slash_commands_probe_timeout_seconds,
     },
+    artifacts: validated.data.artifacts,
     ownerTokenOverride,
   };
 }
