@@ -9,8 +9,12 @@ export default defineConfig({
     globalSetup: [
       "tools/testing/test-concurrency/test-concurrency-global-setup.ts",
       "tools/testing/runner-isolation/test-runner-isolation-global-setup.ts",
+      "tools/testing/real-program-guard/real-program-guard-global-setup.ts",
     ],
-    setupFiles: ["tools/testing/runner-isolation/test-runner-isolation-setup.ts"],
+    setupFiles: [
+      "tools/testing/runner-isolation/test-runner-isolation-setup.ts",
+      "tools/testing/real-program-guard/real-program-guard-setup.ts",
+    ],
     retry: 0,
     allowOnly: false,
     slowTestThreshold: 300,
@@ -57,6 +61,7 @@ export default defineConfig({
           globalSetup: [
             "tools/testing/test-concurrency/test-concurrency-global-setup.ts",
             "tools/testing/runner-isolation/test-runner-isolation-global-setup.ts",
+            "tools/testing/real-program-guard/real-program-guard-global-setup.ts",
             "tools/testing/headless-browser/board-prebuilt-global-setup.ts",
           ],
         },
