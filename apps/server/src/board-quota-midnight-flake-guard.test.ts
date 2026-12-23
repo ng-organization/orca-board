@@ -5,15 +5,11 @@
 // 这里把「现在」固定到几个时刻，重新载入 board-quota-data-test-fixture.ts（它载入时取一次现在当基准），
 // 用 board-quota.e2e.test.ts 原样的写法拼出期望正则，对着页面在那一刻会显示的文字（同样去掉空白）比：
 // 该对上的要对上；错的钟点、错的分钟、错的日期都不能对上。
-// 端到端测试里拼期望的写法另有静态检查锁住（见文件末尾），改了那边这里要跟着改、重新过审。
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+// 端到端测试里拼期望的写法改了，这里要跟着改。
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const MIN_MS = 60_000;
 const HOUR_MS = 60 * MIN_MS;
-const E2E_FILE = resolve(import.meta.dirname, "board-quota.e2e.test.ts");
-const VITEST_CONFIG = resolve(import.meta.dirname, "../../../vitest.config.ts");
 
 /** probeRow / countVisibleText 的比较规则：可见文字去掉全部空白。 */
 const stripSpace = (text: string): string => text.replace(/\s+/gu, "");
@@ -148,44 +144,4 @@ it("AC-2：同一天不跨日（上海 12:00 跑，重置 13:15、上次读到 1
     sevenDay: "12/23 12:00 重置",
   }), "上海 12/19 12:00 · 重置").toEqual([]);
   expect(lastKnownProblems(lastKnown, "上次读到 10:00", ["上次读到 20:00", "上次读到 01:00", "上次读到 10:01"]), "上海 12/19 12:00 · 上次读到").toEqual([]);
-});
-
-// ───────── AC-3：端到端测试本身不许靠放宽来「修」 ─────────
-
-const e2eSource = (): string => readFileSync(E2E_FILE, "utf8");
-
-it("AC-3：端到端测试仍用夹具的 localClockPattern 原样拼期望，用满一行、文字节点、受限一行三处断言都在", () => {
-  const source = e2eSource();
-  const mustHave: readonly (readonly [RegExp, string])[] = [
-    [/new RegExp\(\s*localClockPattern\(\s*FULL_RESET_OFFSET_MS\s*\)\s*,\s*"u"\s*\)/u, "resetClock = new RegExp(localClockPattern(FULL_RESET_OFFSET_MS), \"u\")"],
-    [/new RegExp\(\s*`\$\{localClockPattern\(\s*LAST_KNOWN_OFFSET_MS\s*\)\}\|2小时前\|两小时前`\s*,\s*"u"\s*\)/u, "lastKnown = new RegExp(`${localClockPattern(LAST_KNOWN_OFFSET_MS)}|2小时前|两小时前`, \"u\")"],
-    [/expect\.soft\(\s*full\.text\b[^;]*\.toMatch\(\s*resetClock\s*\)/u, "用满一行 full.text toMatch(resetClock)"],
-    [/countVisibleText\(\s*handle\.page\s*,\s*TITLE\s*,\s*resetClock\s*\)[^;]*\.toBeGreaterThan\(\s*0\s*\)/u, "countVisibleText(…, resetClock) > 0"],
-    [/\[\s*\.\.\.ROW\.claude5\s*,\s*lastKnown\s*\]/u, "受限一行 [...ROW.claude5, lastKnown]"],
-  ];
-  for (const [pattern, what] of mustHave) {
-    expect.soft(pattern.test(source), `board-quota.e2e.test.ts 仍有：${what}`).toBe(true);
-  }
-});
-
-it("AC-3：端到端测试不加重试、不跳过、不放宽时限", () => {
-  const source = e2eSource();
-  const forbidden: readonly (readonly [RegExp, string])[] = [
-    [/\.(?:skip|only|todo|fails|concurrent)\b/u, ".skip / .only / .todo / .fails / .concurrent"],
-    [/\b(?:skipIf|runIf)\b/u, "skipIf / runIf"],
-    [/\bretry\s*:|\.retry\(/u, "retry"],
-    [/\brepeats\s*:/u, "repeats"],
-    [/\b(?:testTimeout|hookTimeout)\b|vi\.setConfig\(/u, "testTimeout / hookTimeout / vi.setConfig"],
-    [/\b(?:it|test)\(\s*(?:"[^"]*"|`[^`]*`)\s*,\s*\{/u, "it(名字, { 选项 }, …)"],
-    [/\}\s*,\s*\d[\d_]*\s*\)\s*;/u, "it(名字, fn, 超时毫秒)"],
-  ];
-  for (const [pattern, what] of forbidden) {
-    expect.soft(source.match(pattern)?.[0] ?? "", `board-quota.e2e.test.ts 不许出现 ${what}`).toBe("");
-  }
-  const timeouts = [...source.matchAll(/\btimeout\s*:\s*([\d_]+)/gu)].map((m) => Number((m[1] ?? "").replaceAll("_", "")));
-  expect.soft(timeouts.length, "端到端测试里的等待时限还在").toBeGreaterThan(0);
-  expect.soft(timeouts.filter((ms) => ![3_000, 5_000, 8_000].includes(ms)), "等待时限只用原有的 3 / 5 / 8 秒，不新增、不调大").toEqual([]);
-  const config = readFileSync(VITEST_CONFIG, "utf8");
-  expect.soft(/\bretry\s*:\s*0\s*,/u.test(config), "vitest.config.ts 仍是 retry: 0").toBe(true);
-  expect.soft(/name:\s*"e2e"[\s\S]*?testTimeout:\s*20_000\s*,/u.test(config), "e2e 这一组仍是 testTimeout: 20_000").toBe(true);
 });

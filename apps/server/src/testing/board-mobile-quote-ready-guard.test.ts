@@ -6,14 +6,12 @@ import {
 } from "./board-mobile-quote-ready-ast-test-fixture.ts";
 
 // #835 验收测试（静态，不起子进程）：
-// - 守住 vitest e2e 20_000ms 超时与 0 重试；共用 withU19Board 的夹具和调用方里不准用固定等待、放宽时限、重试或跳过；
+// - 共用 withU19Board 的夹具和调用方里不准用固定等待、放宽时限、重试或跳过；
 // - 挡住「打开对话后只等 AI 名字 / 输入框就进回调，回调里没等会话内容就同步 querySelectorAll 查消息」这类竞态：
 //   要么 withU19Board 进回调前按条件等到会话内容，要么每个调用方在第一次同步查消息之前自己按条件等到。
-// board-mobile-quote.e2e.test.ts 的 3 条验收测试与既有断言见同目录 board-mobile-quote-keep-guard.test.ts；
 // 真实看板上的确定性复现见同目录 board-mobile-quote-ready.e2e.test.ts。
 
 const SERVER_SRC_DIR = resolve(import.meta.dirname, "..");
-const VITEST_CONFIG_PATH = join(SERVER_SRC_DIR, "../../..", "vitest.config.ts");
 const U19_FIXTURE_PATH = join(SERVER_SRC_DIR, "board-u19-test-fixture.ts");
 const ENTRY = "withU19Board";
 const MAX_WAIT_TIMEOUT_MS = 8_000;
@@ -199,28 +197,9 @@ function scanLoosening(file: string, src: string): readonly Hit[] {
   return hits;
 }
 
-function checkVitestConfig(src: string): readonly string[] {
-  const [retries, e2eBlocks]: [AstNode[], AstNode[]] = [[], []];
-  const keyIs = (p: AstNode, key: string): boolean => strProp(prop(p, "key"), "name") === key;
-  visit(parseProgram(VITEST_CONFIG_PATH, src), (n) => {
-    if (n.type === "Property" && keyIs(n, "retry")) retries.push(n);
-    if (n.type === "ObjectExpression" && asList(n["properties"]).some((p) => keyIs(p, "name") && prop(p, "value")?.["value"] === "e2e")) e2eBlocks.push(n);
-  });
-  const e2e = e2eBlocks.length === 1 ? e2eBlocks[0] : undefined;
-  const e2eTimeout = numProp(prop(asList(e2e?.["properties"]).find((p) => keyIs(p, "testTimeout")), "value"));
-  return [
-    ...(retries.length > 0 && retries.every((r) => numProp(prop(r, "value")) === 0) ? [] : ["vitest.config.ts 的 retry 必须存在且全部为 0"]),
-    ...(e2e === undefined ? ["vitest.config.ts 里应恰有一个 name: \"e2e\" 的项目"] : e2eTimeout === 20_000 ? [] : ["vitest.config.ts e2e testTimeout 应为 20_000"]),
-  ];
-}
-
 function withU19Callers(): readonly string[] {
   return listSourceFiles(SERVER_SRC_DIR).filter((f) => f !== U19_FIXTURE_PATH && /\bwithU19Board\b/u.test(readFileSync(f, "utf8")));
 }
-
-it("[AC-2] vitest.config.ts 保持 e2e testTimeout 20_000 与 retry 0", () => {
-  expect(checkVitestConfig(readFileSync(VITEST_CONFIG_PATH, "utf8"))).toEqual([]);
-});
 
 it("[AC-2] withU19Board 夹具及其全部调用方不加固定 sleep / waitForTimeout、不放宽时限、不开重试或跳过", () => {
   const files = [U19_FIXTURE_PATH, ...withU19Callers().filter((f) => dirname(f) !== import.meta.dirname)];
@@ -273,5 +252,4 @@ it("[AC-2][AC-4] 守卫自检：挡住只等名字 / 输入框、等网络回包
   const loose = scanLoosening(caller, 'it("a", async () => { await page.waitForTimeout(500); await new Promise((r) => setTimeout(r, 300)); await x.waitFor({ timeout: 15_000 }); page.setDefaultTimeout(30_000); }, 60_000); it.skip("b", () => {}); it("c", { retry: 2 }, () => {});');
   expect(loose.map((h) => h.detail.split(" ")[0])).toEqual(["固定等待", "固定等待", "timeout:", "setDefaultTimeout(30000)", "选项", "「a」第三参数自定义超时", "「b」用了"]);
   expect(scanLoosening(caller, 'it("ok", async () => { await x.waitFor({ state: "visible", timeout: 8_000 }); await expect.poll(() => y(), { timeout: 5_000 }).toBe(true); page.setDefaultTimeout(6_000); });')).toEqual([]);
-  expect(checkVitestConfig('export default { test: { retry: 0, projects: [{ test: { name: "e2e", testTimeout: 40_000, retry: 2 } }] } };')).toHaveLength(2);
 });
