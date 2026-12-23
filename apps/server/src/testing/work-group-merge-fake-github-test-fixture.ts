@@ -3,7 +3,7 @@
 //   两张表都是最后一条一直重复。回包形状用 graphqlReply（GitHub GraphQL 原字段名）。
 // - `gh pr merge`：按 merge 回（默认退出 0）；退出 0 就记为「已合过」。
 // - 其他调用一律退出 1。
-// 测试中途可以 replan() 换剧本（「已合过」保留，两张表都从头读），用来模拟 GitHub 上 PR 状态变化。
+// 测试中途可以 replan() 换剧本（「已合过」默认保留，两张表都从头读），用来模拟 GitHub 上 PR 状态变化。
 import { mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,8 @@ export interface GhScript {
   readonly beforeMerge: readonly ScriptedReply[];
   readonly afterMerge?: readonly ScriptedReply[];
   readonly merge?: ScriptedReply;
+  /** replan() 时传 true：连「已合过」也忘掉，前一段误合不会带偏后一段。 */
+  readonly forgetMerge?: boolean;
 }
 
 export interface FakeGithub {
@@ -52,7 +54,7 @@ fs.appendFileSync(path.join(DIR, "argv.jsonl"), JSON.stringify(args) + "\n");
 const script = JSON.parse(fs.readFileSync(path.join(DIR, "script.json"), "utf8"));
 const progressPath = path.join(DIR, "progress.json");
 const saved = fs.existsSync(progressPath) ? JSON.parse(fs.readFileSync(progressPath, "utf8")) : { merged: false, epoch: -1, reads: 0 };
-const progress = saved.epoch === script.epoch ? saved : { merged: saved.merged, epoch: script.epoch, reads: 0 };
+const progress = saved.epoch === script.epoch ? saved : { merged: saved.merged && !script.forgetMerge, epoch: script.epoch, reads: 0 };
 function pick(list) { return list[Math.min(progress.reads, list.length - 1)]; }
 let reply = { exitCode: 1, stderr: "fake gh: unexpected call: " + args.join(" ") + "\n" };
 if (args[0] === "api" && args.includes("graphql")) {

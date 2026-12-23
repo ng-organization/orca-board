@@ -51,19 +51,24 @@ it("轻量命令入队并等到合入：打印 merged、退出 0，oin- 写 done
   await expectDoneEntry(h, groupId);
 });
 
+// 两种情形共用一个后台，各包一层软断言：前一种不对或抛错，后一种照跑、各自报。
 it("轻量命令没合成时退出非 0：头提交对不上被后台拒合（不调 gh pr merge）；头提交对得上但被踢出（输出带 ejected，oin- 写 stuck）", async () => {
   const { h, github, server, groupId } = await bootMergeGroup({ beforeMerge: [PR.queueGreen], afterMerge: [PR.inQueue, PR.ejected] });
   const run = thinOrca(server, groupId);
   const mergeHead = (head: string): readonly string[] => ["work-group", "merge", "--group-id", groupId, ...PR_FLAG, "--head-commit", head];
 
-  const staleArgs = mergeHead(STALE_SHA);
-  const refused = await run(staleArgs);
-  expect(refused.code, refused.output).not.toBe(0);
-  expect(refused.output.replaceAll(staleArgs.join(" "), ""), "应是后台因头提交对不上拒合并（不算回显的原参数）").toMatch(/head/iu);
-  expect(github.mergeCalls()).toEqual([]);
+  await expect.soft((async () => {
+    const staleArgs = mergeHead(STALE_SHA);
+    const refused = await run(staleArgs);
+    expect.soft(refused.code, refused.output).not.toBe(0);
+    expect.soft(refused.output.replaceAll(staleArgs.join(" "), ""), "应是后台因头提交对不上拒合并（不算回显的原参数）").toMatch(/head/iu);
+    expect.soft(github.mergeCalls()).toEqual([]);
+  })(), "头提交对不上").resolves.toBeUndefined();
 
-  const ejected = await run(mergeHead(HEAD_SHA));
-  expect(ejected.code, ejected.output).not.toBe(0);
-  expect(ejected.output).toContain("ejected");
-  await expectStuckEntry(h, groupId);
+  await expect.soft((async () => {
+    const ejected = await run(mergeHead(HEAD_SHA));
+    expect.soft(ejected.code, ejected.output).not.toBe(0);
+    expect.soft(ejected.output).toContain("ejected");
+    await expectStuckEntry(h, groupId);
+  })(), "被踢出").resolves.toBeUndefined();
 });
