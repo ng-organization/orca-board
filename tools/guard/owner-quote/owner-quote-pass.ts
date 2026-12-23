@@ -195,7 +195,7 @@ export function formatOwnerQuoteGuardFailure(params: {
     lines.push(`提示：环境变量 ${OWNER_QUOTE_PASS_ENV} 中的放行码与本次命令参数、内容或显式目标不匹配，已忽略。`);
   }
   lines.push(
-    `如确认属误拦、本次确不含交办人原话，请保持原命令参数与待发内容不变，带上此放行码重试：`,
+    `如确认属误拦、本次确不含交办人原话，请交办人看过，由交办人保持原命令参数与待发内容不变、带着下面的放行码再${actionVerb}，AI 不要自己带：`,
     `  ${OWNER_QUOTE_PASS_ENV}=${outcome.passCode}`,
   );
   return lines.join("\n");
