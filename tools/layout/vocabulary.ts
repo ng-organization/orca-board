@@ -28,6 +28,7 @@ export const FEATURE_VOCABULARY: readonly FeatureTerm[] = [
   { name: "alerts", glossaryTerm: "提醒", description: "提醒规则、网页推送订阅、VAPID 密钥与设备推送状态" },
   { name: "api-definition", glossaryTerm: null, description: "跨端接口清单、契约定义与错误码；命令工具里：按接口定义生成命令行参数" },
   { name: "claude-statusline", glossaryTerm: null, description: "Claude Code 状态栏透明包装层、桥接转存与生命周期管理" },
+  { name: "command-line", glossaryTerm: null, description: "整条 shell 命令的拆分与分路判定" },
   { name: "config", glossaryTerm: null, description: "共享配置文件合并与端口解析" },
   { name: "conversation", glossaryTerm: "对话", description: "交办人与 AI 之间的对话流与展示" },
   { name: "credentials", glossaryTerm: null, description: "本机凭证文件格式与读写校验" },

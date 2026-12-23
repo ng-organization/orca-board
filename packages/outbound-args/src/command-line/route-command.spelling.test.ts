@@ -77,10 +77,10 @@ const judge = (command: string): string => {
 };
 
 it.each([
-  ["换引号", quoted],
-  ["换空白", spaced],
-  ["换行续写", continued],
-])("标准 1：%s，路和提示都不变", (_name, respell) => {
+  { name: "换引号", respell: quoted },
+  { name: "换空白", respell: spaced },
+  { name: "换行续写", respell: continued },
+])("标准 1：$name，路和提示都不变", ({ respell }) => {
   const changed = COMMANDS.flatMap((command) =>
     respell(command).flatMap((spelling) =>
       judge(spelling) === judge(command) ? [] : [`${judge(command)} → ${judge(spelling)}｜${JSON.stringify(spelling)}`],
