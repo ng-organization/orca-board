@@ -130,7 +130,7 @@ afterAll(cleanupTelemetry);
 async function telemetryOf(address: string): Promise<ConversationTelemetry | undefined> {
   const reply = await apiGet(started().server, `/agents/${encodeURIComponent(`m1:${address}`)}/conversation`);
   expect(reply.status, reply.text.slice(0, 400)).toBe(200);
-  expect(reply.text, "接口里不许出现假屏幕上的 174k / 87%").not.toMatch(/174k|87%/u);
+  expect(reply.text, "接口里不许出现假屏幕上的 174k / 87%").not.toMatch(/174000|174k|87%/u);
   return GetConversationOutputSchema.parse(reply.body).telemetry;
 }
 

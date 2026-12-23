@@ -246,6 +246,13 @@ export function spawnProcessTree(): Promise<LiveProcessTree> {
   const root = spawn(process.execPath, ["-e", TREE_SCRIPT, String(TREE_LEVELS)], {
     stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TREE_SCRIPT },
   });
+  const killAtCleanup = (pid: number): void => {
+    cleanups.push(() => {
+      killIfAlive(pid);
+    });
+  };
+  // 根进程起完就登记，不等它打印 pid：beforeAll 等到超时也不会漏杀。
+  if (root.pid !== undefined) killAtCleanup(root.pid);
   const pids: number[] = [];
   let pending = "";
   return new Promise((resolveTree, reject) => {
@@ -254,9 +261,7 @@ export function spawnProcessTree(): Promise<LiveProcessTree> {
       pending = lines.pop() ?? "";
       for (const pid of lines.map(Number)) {
         pids.push(pid);
-        cleanups.push(() => {
-          killIfAlive(pid);
-        });
+        if (pid !== root.pid) killAtCleanup(pid);
       }
       const [rootPid, , leafPid] = pids;
       if (rootPid !== undefined && leafPid !== undefined) resolveTree({ rootPid, leafPid });
