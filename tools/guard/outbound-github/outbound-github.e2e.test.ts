@@ -8,7 +8,9 @@ import { delimiter, dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   buildFakeGitHubToken,
+  commitTestFile,
   createIsolatedToolBin,
+  runRealGit,
   spawnCommand,
   writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
@@ -122,6 +124,15 @@ it("显式指定压过当前目录：人在绑定仓库，-R、GH_REPO 指别的
   expect(await gh(boundDir, RERUN, { GH_REPO: OTHER_REPO })).toEqual(blocked(["不一致", OTHER_REPO]));
 });
 
+it("配了曾用地址时，当前目录远端是它、-R 指向它都放行", async () => {
+  const formerRepo = "fake-old-org/fake-repo";
+  const env = { ORCA_BOARD_BOUND_REPO_ALIASES: formerRepo };
+  const formerDir = await fx.makeDir(remoteConfig("origin", httpsUrl(formerRepo)));
+  expect(await gh(formerDir, RERUN, env)).toEqual(passed(RERUN));
+  const withRepo = ["run", "rerun", "1", "-R", formerRepo];
+  expect(await gh(otherDir, withRepo, env)).toEqual(passed(withRepo));
+});
+
 it("多个远端里有别的仓库、insteadOf 把绑定仓库换成别的仓库时拦下", async () => {
   const boundOrigin = remoteConfig("origin", httpsUrl(BOUND_REPO));
   const multi = await fx.makeDir(boundOrigin + remoteConfig("upstream", httpsUrl(OTHER_REPO)));
@@ -162,19 +173,56 @@ it("正文带密钥或私人词时拦下且不回显，当前目录的 .gitleaks
   expect(privateRun).toEqual(blocked(["fake-private-host"], ["fake-host-alpha-88"]));
 });
 
-it("没设绑定仓库时不核对远端；标准输入查完原样转给真 gh，真 gh 退 0 就退 0", async () => {
-  const receivedPath = join(fx.tempDir, "received-stdin");
+it("引用文件（按当前目录找）、管道输入、--fill 指定分支的提交说明都真的查了", async () => {
+  const token = buildFakeGitHubToken();
+  const repo = await fx.makeDir(remoteConfig("origin", httpsUrl(BOUND_REPO)));
+  await writeFile(join(repo, "secret.md"), `token=${token}\n`, "utf8");
+  expect(await gh(repo, ["issue", "comment", "1", "--body-file", "secret.md"])).toEqual(
+    blocked(["github-pat", "secret.md 第 1 行"], [token]),
+  );
+  expect(await gh(repo, ["issue", "comment", "1", "--body-file", "-"], {}, `token=${token}`)).toEqual(
+    blocked(["github-pat", "标准输入 (-) 第 1 行"], [token]),
+  );
+
+  // 带密钥的提交在 main 和 feat 上，人在干净的 old 上：漏传 --base 或 --head 都会查不到它。
+  const commit = (fileName: string, message: string): Promise<string> =>
+    commitTestFile({ realGitPath: fx.realGitPath, repoDir: repo, env: fx.env, fileName, content: "ok\n", message });
+  await commit("a.txt", "clean init");
+  await runRealGit(fx.realGitPath, repo, ["branch", "old"], fx.env);
+  await commit("b.txt", `feat: ${token}`);
+  await runRealGit(fx.realGitPath, repo, ["branch", "feat"], fx.env);
+  await runRealGit(fx.realGitPath, repo, ["checkout", "-q", "old"], fx.env);
+  expect(await gh(repo, ["pr", "create", "--fill", "--base", "old", "--head", "feat"])).toEqual(
+    blocked(["github-pat", "--fill 提交说明"], [token]),
+  );
+});
+
+it("没设绑定仓库时不核对远端；标准输入、当前目录和环境变量原样交给真 gh，真 gh 退 0 就退 0", async () => {
+  const receivedPath = join(fx.tempDir, "received");
   const stdinGh = join(fx.tempDir, "stdin-gh");
-  await writeExecutableScript(stdinGh, `#!/usr/bin/env bash\ncat > "${receivedPath}"\n`);
+  await writeExecutableScript(
+    stdinGh,
+    `#!/usr/bin/env bash\n{ printf '%s\\n%s\\n' "$PWD" "$GH_CONFIG_DIR"; cat; } > "${receivedPath}"\n`,
+  );
   const body = "干净的管道正文\n\n  末尾没有换行";
   const run = await gh(
     otherDir,
     ["pr", "comment", "9", "--body-file", "-"],
-    { ORCA_BOARD_BOUND_REPO: undefined, ORCA_BOARD_REAL_GH: stdinGh },
+    { ORCA_BOARD_BOUND_REPO: undefined, ORCA_BOARD_REAL_GH: stdinGh, GH_CONFIG_DIR: "/fake/gh-config" },
     body,
   );
   expect(run.code, run.stderr).toBe(0);
-  expect(await readFile(receivedPath, "utf8")).toBe(body);
+  expect(await readFile(receivedPath, "utf8")).toBe(`${otherDir}\n/fake/gh-config\n${body}`);
+});
+
+it("替身套替身超过上限、真 gh 不可用时不调真 gh；真 gh 被信号杀掉时退 128", async () => {
+  const tooDeep = await gh(boundDir, RERUN, { ORCA_BOARD_GH_DEPTH: "4" });
+  expect(tooDeep).toEqual({ code: 1, stdout: "", stderr: textWith(["递归"]), calls: [] });
+  const missingGh = await gh(boundDir, RERUN, { ORCA_BOARD_REAL_GH: join(plainDir, "no-such-gh") });
+  expect(missingGh).toEqual({ code: 127, stdout: "", stderr: textWith(["ORCA_BOARD_REAL_GH"]), calls: [] });
+  const killedGh = join(fx.tempDir, "killed-gh");
+  await writeExecutableScript(killedGh, "#!/usr/bin/env bash\nkill -KILL $$\n");
+  expect((await gh(boundDir, RERUN, { ORCA_BOARD_REAL_GH: killedGh })).code).toBe(128);
 });
 
 it("没绑定、没指定真 git、PATH 里也没有 git 时：照样查文字，不发文字的照常交给真 gh", async () => {
