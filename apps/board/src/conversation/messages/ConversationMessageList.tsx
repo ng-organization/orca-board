@@ -1,8 +1,8 @@
 import type {
   AgentId,
   AgentSummary,
-  ConversationEmptyReason,
   ConversationSessionId,
+  ConversationUnknownReason,
   OutboundMessageId,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
@@ -20,6 +20,7 @@ import { anchorPendingOutboundItems, type AnchoredOutboundBuckets } from "../del
 import { useConversationScroll } from "../scroll/use-conversation-scroll.ts";
 import { selectQueuedTrayItems, type QueuedTrayItem } from "../session/conversation-queue-view.ts";
 import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
+import { formatUnknownReason } from "../session/unknown-reason-labels.ts";
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
 import { ConversationBlockItem } from "./ConversationBlocks.tsx";
 import { QueuedOwnerMessageView } from "./ConversationMessageBubbles.tsx";
@@ -48,9 +49,10 @@ const EMPTY_DECISION_RECORDS: readonly ApprovalDecisionRecord[] = [];
 
 function ConversationEmptyState(props: {
   readonly locale: Locale;
-  readonly emptyReason: ConversationEmptyReason | null;
+  /** `null` when the agent really has not spoken yet. */
+  readonly unknownReason: ConversationUnknownReason | null;
 }): ReactElement {
-  const isNotFound = props.emptyReason === "session_not_found";
+  const { locale, unknownReason } = props;
   return (
     <div
       data-testid="conversation-empty"
@@ -65,10 +67,10 @@ function ConversationEmptyState(props: {
         </svg>
       </span>
       <h3 className="m-0 text-project leading-tight font-semibold text-text-primary">
-        {t(props.locale, isNotFound ? "conversation.empty_not_found_title" : "conversation.empty_title")}
+        {t(locale, unknownReason !== null ? "conversation.empty_not_found_title" : "conversation.empty_title")}
       </h3>
       <p className="m-0 text-caption leading-body text-text-muted">
-        {t(props.locale, isNotFound ? "conversation.empty_not_found_body" : "conversation.empty_body")}
+        {unknownReason !== null ? formatUnknownReason(locale, unknownReason) : t(locale, "conversation.empty_body")}
       </p>
     </div>
   );
@@ -182,7 +184,7 @@ function ConversationMessageContent(
     );
   }
   if (snapshot.mode === "empty" && queuedItems.length === 0 && decisionRecords.length === 0) {
-    return <ConversationEmptyState locale={locale} emptyReason={snapshot.emptyReason} />;
+    return <ConversationEmptyState locale={locale} unknownReason={snapshot.unknownReason} />;
   }
   return (
     <div data-testid="conversation-blocks" className="mx-auto flex w-full max-w-(--size-desktop-content-max) flex-col gap-3">

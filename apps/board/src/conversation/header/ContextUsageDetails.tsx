@@ -4,14 +4,16 @@ import type {
   ConversationTelemetry,
   GetAgentQuotaOutput,
 } from "@orca-board/contract";
-import { t, type Locale } from "@orca-board/i18n";
+import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import { formatUnknownReason } from "../session/unknown-reason-labels.ts";
 import { DetailQuotaSection } from "./ContextQuotaSection.tsx";
 import {
   formatContextUnreportedHint,
   formatReasoningEffortLabel,
   resolveContextUsageDisplay,
+  type ResolvedContextUsageDisplay,
 } from "./context-usage-format.ts";
 
 export interface ContextUsageDetailsProps {
@@ -22,7 +24,7 @@ export interface ContextUsageDetailsProps {
   readonly referenceNowMs: number;
 }
 
-const SECTION_CLASS = "flex flex-col gap-1.5 border-t border-border-subtle pt-3";
+const SECTION_CLASS = "flex flex-col gap-1.5 border-t border-border-subtle pt-3 first:border-t-0 first:pt-0";
 const ROW_BETWEEN_CLASS = "flex min-w-0 items-baseline justify-between gap-2";
 
 function resolveContextPctTextClass(level: ContextUsageLevel): string {
@@ -41,21 +43,51 @@ function resolveContextBarFillClass(level: ContextUsageLevel): string {
   }
 }
 
+function DetailMissingRow(props: {
+  readonly label: LocalizedText;
+  readonly value: LocalizedText;
+  readonly hint: LocalizedText | null;
+}): ReactElement {
+  return (
+    <>
+      <div className={ROW_BETWEEN_CLASS}>
+        <span className="shrink-0 text-compact text-text-muted">{props.label}</span>
+        <span className="text-caption font-medium text-text-muted">{props.value}</span>
+      </div>
+      {props.hint !== null ? <p className="m-0 text-compact leading-compact text-text-muted">{props.hint}</p> : null}
+    </>
+  );
+}
+
+function describeMissingUsage(
+  locale: Locale,
+  provider: AgentProvider | null,
+  display: Exclude<ResolvedContextUsageDisplay, { readonly kind: "reported" }>,
+): { readonly value: LocalizedText; readonly hint: LocalizedText | null } {
+  switch (display.kind) {
+    case "unknown": return { value: t(locale, "quota.account_unavailable"), hint: formatUnknownReason(locale, display.reason) };
+    case "no_reply_yet": return { value: t(locale, "conversation.detail_context_no_reply_yet"), hint: null };
+    case "unreported": return { value: t(locale, "quota.window_not_reported"), hint: formatContextUnreportedHint(locale, provider) };
+  }
+}
+
 function DetailModelSection(props: {
   readonly locale: Locale;
   readonly telemetry: ConversationTelemetry | null;
-}): ReactElement {
+}): ReactElement | null {
   const { locale, telemetry } = props;
   const modelName = telemetry?.modelFullName ?? telemetry?.modelShortName ?? null;
   const modelId = telemetry?.modelId ?? null;
   const effort = modelName !== null ? (telemetry?.effort ?? null) : null;
   if (modelName === null) {
+    const reason = telemetry?.modelUnknownReason;
+    if (reason === undefined) return null;
     return (
       <div className="flex flex-col gap-1.5">
-        <div className={ROW_BETWEEN_CLASS}>
-          <span className="shrink-0 text-compact text-text-muted">{t(locale, "conversation.detail_model")}</span>
-          <span className="text-caption font-medium text-text-muted">{t(locale, "quota.window_not_reported")}</span>
-        </div>
+        <DetailMissingRow
+          label={t(locale, "conversation.detail_model")} value={t(locale, "quota.account_unavailable")}
+          hint={formatUnknownReason(locale, reason)}
+        />
       </div>
     );
   }
@@ -91,15 +123,11 @@ function DetailContextSection(props: {
   readonly telemetry: ConversationTelemetry | null;
 }): ReactElement {
   const { locale, provider, telemetry } = props;
-  const display = resolveContextUsageDisplay(telemetry?.contextUsage);
-  if (display.kind === "unreported") {
+  const display = resolveContextUsageDisplay(telemetry?.contextUsage, telemetry?.contextUsageMissing);
+  if (display.kind !== "reported") {
     return (
       <div className={SECTION_CLASS}>
-        <div className={ROW_BETWEEN_CLASS}>
-          <span className="shrink-0 text-compact text-text-muted">{t(locale, "conversation.detail_context")}</span>
-          <span className="text-caption font-medium text-text-muted">{t(locale, "quota.window_not_reported")}</span>
-        </div>
-        <p className="m-0 text-compact leading-compact text-text-muted">{formatContextUnreportedHint(locale, provider)}</p>
+        <DetailMissingRow label={t(locale, "conversation.detail_context")} {...describeMissingUsage(locale, provider, display)} />
       </div>
     );
   }

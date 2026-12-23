@@ -10,8 +10,21 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.empty_body":
     "This AI just started and has not spoken yet. Messages will appear here live.",
   "conversation.empty_not_found_title": "Could not find conversation record",
-  "conversation.empty_not_found_body":
-    "This AI is running, but its session registration file could not be found.",
+  "conversation.possibly_outdated_notice": "May not be up to date: {reason}",
+  "conversation.unknown_reason_registration_in_other_dir": "This AI uses another config directory that has no session registration",
+  "conversation.unknown_reason_registration_corrupt": "The session registration file is damaged",
+  "conversation.unknown_reason_proc_start_mismatch": "The session registration belongs to another process",
+  "conversation.unknown_reason_missing_pid": "No process of this AI was found in the terminal",
+  "conversation.unknown_reason_remote_script_failed": "The lookup program failed on the target machine",
+  "conversation.unknown_reason_remote_exec_timeout": "The lookup timed out on the target machine",
+  "conversation.unknown_reason_remote_lsof_failed": "The files this AI has open on the target machine could not be read",
+  "conversation.unknown_reason_transcript_missing": "The conversation file no longer exists",
+  "conversation.unknown_reason_registration_not_found": "No session registration was found for this AI",
+  "conversation.unknown_reason_session_lock_not_found": "No session lock file was found for this AI",
+  "conversation.unknown_reason_agent_exited": "This AI has exited and no conversation was saved",
+  "conversation.unknown_reason_local_probe_failed": "Process information on this device could not be read",
+  "conversation.unknown_reason_context_limit_unknown": "The context limit of this model is not known",
+  "conversation.unknown_reason_usage_record_not_found": "No usage was found in the conversation record",
   "conversation.agent_exited_notice": "This AI has exited",
   "conversation.load_older": "Load earlier messages",
   "conversation.loading_older": "Loading earlier messages…",
@@ -42,6 +55,7 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.detail_context_unreported_by_provider":
     "{provider} does not report context usage",
   "conversation.detail_context_unreported": "Context usage not reported",
+  "conversation.detail_context_no_reply_yet": "No reply yet",
   "conversation.detail_account_quota": "Account quota",
   "conversation.context_trigger_label":
     "Context usage {percent}%, view model and account quota",
@@ -51,6 +65,14 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
     "Context usage not reported, view model and account quota",
   "conversation.context_trigger_unreported_alert_label":
     "Context usage not reported, account {window} quota {quotaPct}% used",
+  "conversation.context_trigger_unknown_label":
+    "Context usage could not be found out, view model and account quota",
+  "conversation.context_trigger_unknown_alert_label":
+    "Context usage could not be found out, account {window} quota {quotaPct}% used",
+  "conversation.context_trigger_no_reply_label":
+    "No context usage yet, view model and account quota",
+  "conversation.context_trigger_no_reply_alert_label":
+    "No context usage yet, account {window} quota {quotaPct}% used",
   "conversation.more_actions_aria": "More actions",
   "conversation.rename_title": "Rename",
   "conversation.rename_clear_aria": "Clear name",

@@ -1,8 +1,8 @@
 import {
   normalizeConversationCompareText, stripEdgeImagePlaceholders, stripTrailingPathLines,
   type ConversationBlock, type ConversationBlockId, type ConversationCursor, type ConversationDeliveryUpdatedEvent,
-  type ConversationEmptyReason, type ConversationFallbackReason, type ConversationSessionId,
-  type ConversationTelemetry, type GetConversationOutput, type MessageDeliveryState, type MessageDeliveryTracking,
+  type ConversationEmptyReason, type ConversationFallbackReason, type ConversationPossiblyOutdated, type ConversationSessionId,
+  type ConversationTelemetry, type ConversationUnknownReason, type GetConversationOutput, type MessageDeliveryState, type MessageDeliveryTracking,
   type MessageDeliveryUnverifiedReason, type OutboundMessageId, type OwnerMessageBlock,
   type QueuedConversationMessage, type TerminalId,
 } from "@orca-board/contract";
@@ -41,6 +41,10 @@ export type ConversationViewMode = "loading" | "empty" | "conversation" | "termi
 export interface ConversationStoreSnapshot {
   readonly mode: ConversationViewMode;
   readonly emptyReason: ConversationEmptyReason | null;
+  /** Why the conversation could not be found; only set together with `session_not_found`. */
+  readonly unknownReason: ConversationUnknownReason | null;
+  /** Set while the shown conversation stands in for a latest one that could not be looked up. */
+  readonly possiblyOutdated: ConversationPossiblyOutdated | null;
   readonly sessionId: ConversationSessionId | null;
   readonly isCurrentSession: boolean;
   readonly hasPreviousSessions: boolean;
@@ -63,6 +67,17 @@ export interface ConversationStoreSnapshot {
   readonly liveContentVersion: number;
   readonly prependVersion: number;
   readonly telemetryVersion: number;
+}
+
+/** The model stays on screen; usage and "could not find out" belong to the previous session and must not carry over. */
+export function resetTelemetryForNewSession(telemetry: ConversationTelemetry | null): ConversationTelemetry | null {
+  if (telemetry === null) return null;
+  const { modelId, modelShortName, modelFullName, effort } = telemetry;
+  const neverReports = telemetry.contextUsageMissing?.status === "not_reported";
+  return {
+    modelId, modelShortName, modelFullName, effort, contextUsage: null,
+    contextUsageMissing: { status: neverReports ? "not_reported" : "no_reply_yet" },
+  };
 }
 
 const CLOCK_SKEW_TOLERANCE_MS = 15_000;

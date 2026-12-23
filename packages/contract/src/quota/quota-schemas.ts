@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AgentIdSchema, IsoTimestampSchema } from "../shared/identifiers.ts";
 import { hasUnscrubbedHomePath } from "../shared/opaque-id-and-home-path.ts";
+import { QUOTA_UNAVAILABLE_REASONS } from "../shared/unknown-reasons.ts";
 import { AgentProviderSchema } from "../shared/vocabulary.ts";
 import { containsEmailLikeText } from "./quota-email-scrub.ts";
 import { QuotaRecommendedToolSchema } from "./quota-tool-schemas.ts";
@@ -19,18 +20,6 @@ export const QUOTA_PROVIDERS = ["claude_code", "agy", "codex"] as const;
 export const QuotaProviderSchema = z.enum(QUOTA_PROVIDERS);
 export type QuotaProvider = z.infer<typeof QuotaProviderSchema>;
 
-export const QUOTA_UNAVAILABLE_REASONS = [
-  "not_configured",
-  "command_not_found",
-  "not_logged_in",
-  "login_expired",
-  "rate_limited",
-  "free_plan",
-  "timeout",
-  "parse_error",
-  "command_failed",
-  "no_data",
-] as const;
 export const QuotaUnavailableReasonSchema = z.enum(QUOTA_UNAVAILABLE_REASONS);
 export type QuotaUnavailableReason = z.infer<typeof QuotaUnavailableReasonSchema>;
 

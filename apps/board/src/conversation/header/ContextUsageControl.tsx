@@ -127,7 +127,7 @@ function ContextRingGlyph(props: {
   readonly locale: Locale;
   readonly display: ResolvedContextUsageDisplay;
 }): ReactElement {
-  if (props.display.kind === "unreported") {
+  if (props.display.kind !== "reported") {
     return <UnreportedRingGlyph locale={props.locale} />;
   }
   return (
@@ -275,7 +275,7 @@ export function ContextUsageControl(props: ContextUsageControlProps): ReactEleme
   const open = openAgentKey === agentKey;
   const isDesktop = useSyncExternalStore(subscribeDesktopViewport, readDesktopViewport, () => false);
   const effectiveNowMs = useQuotaBoundaryNowMs(referenceNowMs, quota);
-  const display = resolveContextUsageDisplay(telemetry?.contextUsage);
+  const display = resolveContextUsageDisplay(telemetry?.contextUsage, telemetry?.contextUsageMissing);
   const hasHighQuota = computeEffectiveHasHighUsage(quota, effectiveNowMs);
   const overlayProps: OverlayCommonProps = {
     open,

@@ -139,6 +139,10 @@ function describeLocateFailure(stage: string, err: unknown): string {
   return `${stage}_failed`;
 }
 
+function buildAgyLockNotFound(foregroundAlive: boolean): SessionLocateWithMetaResult {
+  return { result: { kind: "empty", ...(foregroundAlive ? { foregroundAlive } : {}) }, meta: null };
+}
+
 /**
  * Locates an agy session by scanning the BFS-ordered process tree (shallowest
  * first) for an open `<dataDir>/presence/<sessionId>.lock` file descriptor and
@@ -196,7 +200,7 @@ async function locateAgyLocalWithMeta(
       meta: null,
     };
   }
-  return { result: { kind: "empty" }, meta: null };
+  return buildAgyLockNotFound(await hasRunningNonShellDescendant(probe, descendants));
 }
 
 function hasValidSeedPid(target: SessionLocateTarget): boolean {

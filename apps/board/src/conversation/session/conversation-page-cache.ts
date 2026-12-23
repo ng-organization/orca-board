@@ -70,6 +70,7 @@ function projectSnapshotToCachedPage(
     isCurrentSession: true,
     blocks,
     ...(snapshot.queuedMessages.length > 0 ? { queuedMessages: [...snapshot.queuedMessages] } : {}),
+    ...(snapshot.possiblyOutdated !== null ? { possiblyOutdated: snapshot.possiblyOutdated } : {}),
     olderCursor: hasMoreOlder ? snapshot.olderCursor : null,
     hasMoreOlder,
   };

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONTEXT_USAGE_UNKNOWN_REASONS, CONVERSATION_UNKNOWN_REASONS } from "../shared/unknown-reasons.ts";
 
 export const REASONING_EFFORTS = [
   "low",
@@ -29,13 +30,46 @@ export type ConversationContextUsage = z.infer<
   typeof ConversationContextUsageSchema
 >;
 
-export const ConversationTelemetrySchema = z.strictObject({
-  modelId: z.string().min(1).max(160).nullable(),
-  modelShortName: z.string().min(1).max(80).nullable(),
-  modelFullName: z.string().min(1).max(160).nullable(),
-  effort: ReasoningEffortSchema.nullable(),
-  contextUsage: ConversationContextUsageSchema.nullable(),
-});
+export const ConversationUnknownReasonSchema = z.enum(CONVERSATION_UNKNOWN_REASONS);
+export type ConversationUnknownReason = z.infer<typeof ConversationUnknownReasonSchema>;
+
+export const ContextUsageUnknownReasonSchema = z.enum(CONTEXT_USAGE_UNKNOWN_REASONS);
+export type ContextUsageUnknownReason = z.infer<typeof ContextUsageUnknownReasonSchema>;
+
+/** Why there is no context usage: never reported, no reply yet, or could not be found out. */
+export const ContextUsageMissingSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("not_reported") }),
+  z.strictObject({ status: z.literal("no_reply_yet") }),
+  z.strictObject({ status: z.literal("unknown"), reason: ContextUsageUnknownReasonSchema }),
+]);
+export type ContextUsageMissing = z.infer<typeof ContextUsageMissingSchema>;
+
+export const ConversationTelemetrySchema = z
+  .strictObject({
+    modelId: z.string().min(1).max(160).nullable(),
+    modelShortName: z.string().min(1).max(80).nullable(),
+    modelFullName: z.string().min(1).max(160).nullable(),
+    effort: ReasoningEffortSchema.nullable(),
+    contextUsage: ConversationContextUsageSchema.nullable(),
+    contextUsageMissing: ContextUsageMissingSchema.optional(),
+    modelUnknownReason: ConversationUnknownReasonSchema.optional(),
+  })
+  .superRefine((telemetry, ctx) => {
+    if (telemetry.contextUsage !== null && telemetry.contextUsageMissing !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["contextUsageMissing"],
+        message: "contextUsageMissing is only allowed when contextUsage is null",
+      });
+    }
+    if (telemetry.modelId !== null && telemetry.modelUnknownReason !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["modelUnknownReason"],
+        message: "modelUnknownReason is only allowed when modelId is null",
+      });
+    }
+  });
 export type ConversationTelemetry = z.infer<typeof ConversationTelemetrySchema>;
 
 export interface ParsedModelMetadata {
