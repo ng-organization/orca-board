@@ -1,10 +1,11 @@
-import type {
-  AgentSummary,
-  AlertSeverity,
-  AlertTriggeredEvent,
-  AlertTriggeredItem,
-  AlertUnreadCounts,
-  WaitingKind,
+import {
+  buildAlertNavigationUrl,
+  type AgentSummary,
+  type AlertSeverity,
+  type AlertTriggeredEvent,
+  type AlertTriggeredItem,
+  type AlertUnreadCounts,
+  type WaitingKind,
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 
@@ -100,11 +101,11 @@ function buildAlertUrl(
   if (event.merged || singleItem === undefined) {
     return "/";
   }
-  const params = new URLSearchParams({ agentId: singleItem.agentId });
-  if (singleItem.status === "waiting") {
-    params.set("focus", singleItem.questionId ?? singleItem.waitingKind ?? "waiting");
-  }
-  return `/?${params.toString()}`;
+  return buildAlertNavigationUrl({
+    agentId: singleItem.agentId,
+    focus: event.severity,
+    questionId: singleItem.questionId,
+  });
 }
 
 function formatMergedProjects(

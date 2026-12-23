@@ -3,15 +3,13 @@ import {
   AlertSeveritySchema,
   AlertUnreadCountsSchema,
   QuestionIdSchema,
+  buildAlertNavigationUrl,
+  parseAlertNavigationUrl,
   parseJson,
+  type AlertNavigationTarget,
 } from "@orca-board/contract";
 import { enShellRecovery, zhCnShellRecovery } from "@orca-board/i18n";
 import { z } from "zod";
-import {
-  buildAlertNavigationUrl,
-  parseAlertNavigationUrl,
-  type AlertNavigationTarget,
-} from "./alert-navigation.ts";
 import { syncBoardUnreadBadge, type BadgeHostLike } from "./push-badge.ts";
 
 export interface AlertWindowClientLike {
