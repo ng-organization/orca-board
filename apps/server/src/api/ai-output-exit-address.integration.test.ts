@@ -4,8 +4,12 @@ import { contract, listContractProcedures } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { refuseAmbiguousAddress } from "../service/ai-output-exit.ts";
 import { closeExitHarnesses, startExitHarness } from "../testing/ai-output-exit-test-fixture.ts";
+import { startGroup } from "../testing/work-group-api-test-fixture.ts";
+import { call, runCleanups } from "../testing/work-group-server-test-fixture.ts";
+import { bootSpawn, createSpawnHarness, spawn, workerBody } from "../testing/work-group-spawn-test-fixture.ts";
 
 afterEach(closeExitHarnesses);
+afterEach(runCleanups);
 
 const SCOPE = "resource:box2-core-id:gemini_app";
 
@@ -52,4 +56,31 @@ it("撞名的话经出口清洗后一字不改", async () => {
   }
   expect(thrown).toContain("ambiguous");
   expect((await h.call(release, "role", input)).body).toMatchObject({ code: "INVALID_INPUT", message: thrown });
+});
+
+const AMBIGUOUS_MACHINE =
+  "This machine value is ambiguous: it is the name of one device and also the machine code of another device. Nothing was done. Ask the owner which device is meant; it can only be targeted after the owner renames the device so the two no longer collide.";
+
+it.each(["前", "后"])("machine 认出两台设备、撞名那台排在列表%s面：起人和设备检查都在动任何东西之前回 400", async (order) => {
+  const h = await createSpawnHarness();
+  const { server } = await bootSpawn(h);
+  const { groupId } = await startGroup(server);
+  // box2 启动时已经编成 m2；之后再冒出一台设备名叫 m2 的。
+  const list = await h.core.client.listMachines();
+  const [box2] = list;
+  if (box2 === undefined) throw new Error("假 herdr-core 没有远端设备");
+  const extra = { ...box2, name: "m2", id: "extra-core-id", host: "extra.invalid" };
+  Reflect.set(h.core, "machines", () => (order === "前" ? [extra, box2] : [box2, extra]));
+  await h.core.snapshot("reconnect");
+  const before = { execs: h.spawn.devices.execs.length, runs: h.spawn.runs.length };
+  const refusal = [400, expect.objectContaining({
+    code: "INVALID_INPUT", message: AMBIGUOUS_MACHINE, data: expect.objectContaining({ params: { field: "machine" } }),
+  })];
+  const spawned = await spawn(server, groupId, workerBody({ machine: "m2" }));
+  expect([spawned.status, JSON.parse(spawned.text)]).toEqual(refusal);
+  const checked = await call(server, "POST", "/work-groups/devices/m2/check", {});
+  expect([checked.status, JSON.parse(checked.text)]).toEqual(refusal);
+  expect({ execs: h.spawn.devices.execs.length, runs: h.spawn.runs.length }).toEqual(before);
+  // 不撞名的写法照常。
+  expect((await spawn(server, groupId, workerBody({ machine: "box2" }))).status).toBe(200);
 });

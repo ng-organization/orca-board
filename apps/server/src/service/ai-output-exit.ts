@@ -64,6 +64,9 @@ const ADDRESS_INPUT_FIELDS = ["from", "holder", "leadTerminalId", "baseTerminalI
 /** 固定的一句，不带设备名和代号：出口清洗会把设备名换成代号，两种认法就分不出了。 */
 const AMBIGUOUS_ADDRESS_MESSAGE =
   'This address is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. Use the terminalId from an earlier response instead, in the form <machine code>:<terminal>.';
+/** 别的写法（设备编号、另一个代号）有的起人分支会再按设备名认一遍，认不准，不叫调用方去试。 */
+const AMBIGUOUS_MACHINE_MESSAGE =
+  "This machine value is ambiguous: it is the name of one device and also the machine code of another device. Nothing was done. Ask the owner which device is meant; it can only be targeted after the owner renames the device so the two no longer collide.";
 /** 编号只有这一种写法，没有别的可换。 */
 const AMBIGUOUS_ENTRY_MESSAGE =
   'This entry id is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. An AI cannot refer to this entry; only the owner can answer it on the board.';
@@ -152,20 +155,30 @@ export function refuseUnexpandableHomePath(input: unknown, logger: AiExitLogger)
   }
 }
 
+/** 写着设备的那一段：`machine` 整个值就是，地址和编号是 `/` 前半截。 */
+function deviceRefOf(field: string, value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  if (field === "machine") return value;
+  return value.includes("/") ? value.slice(0, value.indexOf("/")) : undefined;
+}
+
+function ambiguousMessage(field: string): string {
+  if (field === "machine") return AMBIGUOUS_MACHINE_MESSAGE;
+  return ENTRY_ID_INPUT_PATHS.some((path) => path === field) ? AMBIGUOUS_ENTRY_MESSAGE : AMBIGUOUS_ADDRESS_MESSAGE;
+}
+
 /**
- * 回来的地址可能是照返回里的代号写的（`m2/t5`）。前半截要是一台设备的名字、又是另一台设备的代号，
+ * 回来的地址或 `machine` 可能是照返回里的代号写的（`m2/t5`、`m2`）。它要是一台设备的名字、又是另一台设备的代号，
  * 就不知道说的是哪台，拒掉。只查调用方传进来的入参；内部按地址配对的流程照旧认名字，不经过这里。
  */
 export function refuseAmbiguousAddress(input: unknown, logger: AiExitLogger): void {
   if (typeof input !== "object" || input === null) return;
   const remotes = readRemotes(logger);
   const codes = new Set<string>([LOCAL_MACHINE_CODE, ...remotes.map((remote) => remote.machineCode)]);
-  for (const field of [...ADDRESS_INPUT_FIELDS, ...ENTRY_ID_INPUT_PATHS]) {
-    const value = readPath(input, field);
-    if (typeof value !== "string" || !value.includes("/")) continue;
-    const prefix = value.slice(0, value.indexOf("/"));
-    const named = remotes.find((remote) => remote.name === prefix);
-    if (named === undefined || named.machineCode === prefix || !codes.has(prefix)) continue;
-    throw new ORPCError("INVALID_INPUT", { status: 400, message: ENTRY_ID_INPUT_PATHS.some((path) => path === field) ? AMBIGUOUS_ENTRY_MESSAGE : AMBIGUOUS_ADDRESS_MESSAGE, data: { params: { field }, retryable: false, aiHint: "fix_input" } });
+  for (const field of ["machine", ...ADDRESS_INPUT_FIELDS, ...ENTRY_ID_INPUT_PATHS]) {
+    const ref = deviceRefOf(field, readPath(input, field));
+    const named = remotes.find((remote) => remote.name === ref);
+    if (ref === undefined || named === undefined || named.machineCode === ref || !codes.has(ref)) continue;
+    throw new ORPCError("INVALID_INPUT", { status: 400, message: ambiguousMessage(field), data: { params: { field }, retryable: false, aiHint: "fix_input" } });
   }
 }
