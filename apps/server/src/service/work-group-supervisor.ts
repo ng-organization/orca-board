@@ -2,6 +2,7 @@ import {
   DEFAULT_ORCHESTRATION_LIMITS,
   type AccountBindingEntry,
   type AiProgramEntry,
+  type GetWatchdogStatusOutput,
   type MainAheadWatchEntry,
   type OrchestrationLimits,
   type RoleEntry,
@@ -20,6 +21,7 @@ import type { BoardService } from "./board-service.ts";
 import { createWorktreeReapGate } from "./work-group-gc-sweep.ts";
 import type { QuotaService } from "./quota-service.ts";
 import type { AccountSelectionRuntime } from "./work-group-account-runtime.ts";
+import { findLeadTerminal } from "./work-group-supervisor-quota.ts";
 import { QuotaRelaunchThrottle } from "./work-group-supervisor-relaunch.ts";
 import {
   pushNoticesToLiveLiaisons,
@@ -107,6 +109,7 @@ export class WorkGroupSupervisor {
   private queuedIncludeMainAhead = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
+  private lastScan: { readonly at: string; readonly examinedCount: number } | null = null;
 
   constructor(options: WorkGroupSupervisorOptions) {
     const limits = options.limits ?? DEFAULT_ORCHESTRATION_LIMITS;
@@ -194,10 +197,13 @@ export class WorkGroupSupervisor {
 
   private async executeSingleScan(includeMainAhead: boolean): Promise<void> {
     if (this.isClosed()) return;
+    const at = this.scanDeps.now().toISOString();
     try {
       const outcome = await runSupervisorScan(this.scanDeps, { includeMainAhead });
       if (this.isClosed()) return;
       this.lastRosters = outcome.rosters;
+      const examined = outcome.rosters.map((roster) => findLeadTerminal(outcome.terminals, roster.leadTerminalId)?.address);
+      this.lastScan = { at, examinedCount: new Set(examined.filter((address) => address !== undefined)).size };
       const fresh = this.ingestNotices(outcome.notices);
       await pushNoticesToLiveLiaisons({
         notices: fresh,
@@ -235,6 +241,16 @@ export class WorkGroupSupervisor {
       return this.patrol({ includeMainAhead: includeMain });
     });
     return this.queuedScan;
+  }
+
+  /** A scan examines each group's lead terminal, so the count covers leads found in the last completed scan. */
+  readStatus(): GetWatchdogStatusOutput {
+    return {
+      running: this.timer !== null,
+      lastScanAt: this.lastScan?.at ?? null,
+      monitoredTerminalCount: this.lastScan?.examinedCount ?? 0,
+      stallMinutes: this.scanDeps.limits.stallMinutes,
+    };
   }
 
   triggerEventPatrol(): void {

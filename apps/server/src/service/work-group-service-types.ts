@@ -18,6 +18,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import type { QuotaService } from "./quota-service.ts";
+import type { WatchdogService } from "./watchdog-service.ts";
 import type { WorkGroupResult } from "./work-group-access.ts";
 import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
@@ -38,6 +39,7 @@ export interface WorkGroupServiceOptions {
 }
 
 export interface WorkGroupService {
+  readonly watchdog: WatchdogService;
   startWorkGroup(identity: Identity, input: StartWorkGroupInput): Promise<WorkGroupResult<StartWorkGroupOutput>>;
   listWorkGroups(identity: Identity): Promise<WorkGroupResult<ListWorkGroupsOutput>>;
   getWorkGroup(identity: Identity, input: GetWorkGroupInput): Promise<WorkGroupResult<GetWorkGroupOutput>>;

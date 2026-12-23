@@ -278,6 +278,7 @@ export * from "./work-groups/work-group-merge-schemas.ts";
 export * from "./work-groups/work-group-schemas.ts";
 export * from "./work-groups/work-group-spawn-schemas.ts";
 export * from "./work-groups/work-group-supervisor-schemas.ts";
+export * from "./work-groups/watchdog.ts";
 export {
   acquireSlotProcedure,
   checkWorkGroupDeviceProcedure,

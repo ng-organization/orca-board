@@ -72,7 +72,7 @@ const V14_KEPT_TABLES = [
   "one_time_codes",
   "staged_hook_assets",
 ];
-// 最新迁移跑完后的全部用户表（含 #575 v17 新增的 devices 表与 #988 v18 新增的 push_subscriptions 表）。
+// 最新迁移跑完后的全部用户表（含 #575 v17 新增的 devices 表与 #988 v18 新增的 push_subscriptions 表、#1196 v19 新增的 watchdog_feedback 表）。
 const LATEST_TABLES = [
   "agent_records",
   "board_events",
@@ -83,6 +83,7 @@ const LATEST_TABLES = [
   "one_time_codes",
   "push_subscriptions",
   "staged_hook_assets",
+  "watchdog_feedback",
 ];
 // 每件活记账的表（也是 hub_ 开头，单独点名）。
 const TASK_ACCOUNTING_TABLES = ["hub_task_accounting", "hub_task_token_cursors"];

@@ -28,6 +28,11 @@ import {
   type SqliteMigration,
 } from "./sqlite-migrations.ts";
 import {
+  SqliteWatchdogFeedbackRepo,
+  type StoredWatchdogFeedback,
+  type WatchdogFeedbackListing,
+} from "./sqlite/sqlite-watchdog-feedback.ts";
+import {
   AgentRecordRowSchema,
   MachineRowSchema,
   mapAgentRow,
@@ -128,6 +133,7 @@ export class SqliteStorage implements StoragePort {
   private readonly devices: SqliteDeviceRepo;
   private readonly pushSubscriptions: SqlitePushSubscriptionRepo;
   private readonly sessions: SqliteConversationSessionRepo;
+  private readonly watchdogFeedback: SqliteWatchdogFeedbackRepo;
   private readonly migrationResult: MigrationRunResult;
 
   constructor(params: OpenedSqliteDb) {
@@ -138,6 +144,7 @@ export class SqliteStorage implements StoragePort {
     this.devices = new SqliteDeviceRepo(params.db);
     this.pushSubscriptions = new SqlitePushSubscriptionRepo(params.db);
     this.sessions = new SqliteConversationSessionRepo(params.db);
+    this.watchdogFeedback = new SqliteWatchdogFeedbackRepo(params.db);
   }
 
   getMigrationResult(): MigrationRunResult {
@@ -248,6 +255,8 @@ export class SqliteStorage implements StoragePort {
   listStagedHookAssets(): readonly StoredStagedHookAssets[] { return this.authEvents.listStagedHookAssets(); }
   deleteStagedHookAssets(agentId: AgentId): void { this.authEvents.deleteStagedHookAssets(agentId); }
 
+  appendWatchdogFeedback(record: StoredWatchdogFeedback): void { this.watchdogFeedback.append(record); }
+  listWatchdogFeedback(): WatchdogFeedbackListing { return this.watchdogFeedback.list(); }
   appendBoardEvent(draft: DurableBoardEventDraft): DurableBoardEvent { return this.authEvents.appendBoardEvent(draft); }
   getEventRetentionBounds(): EventRetentionBounds { return this.authEvents.getEventRetentionBounds(); }
   listBoardEventsAfter(afterSeq: number, upToSeq?: number): readonly DurableBoardEvent[] { return this.authEvents.listBoardEventsAfter(afterSeq, upToSeq); }

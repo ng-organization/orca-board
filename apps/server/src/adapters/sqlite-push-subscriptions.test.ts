@@ -162,24 +162,24 @@ function describeSchema(dbFile: string): Record<string, unknown> {
 }
 
 const EXPECTED_SCHEMA = {
-  userVersion: 18,
+  userVersion: 19,
   strict: [true],
   missingColumns: [],
   primaryKey: ["device_id"],
   foreignKeys: ["device_id->devices"],
 };
 
-it("标准3：空库直接迁到 v18（create_push_subscriptions），SUPPORTED_SQLITE_SCHEMA_VERSION 为 18，表为 STRICT 且主键 device_id 关联 devices", () => {
-  expect(SUPPORTED_SQLITE_SCHEMA_VERSION).toBe(18);
-  expect(SQLITE_MIGRATIONS.at(-1)).toMatchObject({ version: 18, name: "create_push_subscriptions" });
+it("标准3：空库迁到最新，含 v18（create_push_subscriptions），SUPPORTED_SQLITE_SCHEMA_VERSION 与最新迁移一致，表为 STRICT 且主键 device_id 关联 devices", () => {
+  expect(SUPPORTED_SQLITE_SCHEMA_VERSION).toBe(SQLITE_MIGRATIONS.at(-1)?.version);
+  expect(SQLITE_MIGRATIONS.find((m) => m.version === 18)).toMatchObject({ version: 18, name: "create_push_subscriptions" });
   const { dbFile, backupsDir } = scratchDb();
   const store = createSqliteStore({ dbFile, backupsDir });
-  expect(store.getMigrationResult()).toMatchObject({ fromVersion: 0, toVersion: 18 });
+  expect(store.getMigrationResult()).toMatchObject({ fromVersion: 0, toVersion: 19 });
   store.close();
   expect(describeSchema(dbFile)).toEqual(EXPECTED_SCHEMA);
 });
 
-it("标准3：v17 旧库升级到 v18：只补跑 v18，已配对设备保留，新表能直接写读", () => {
+it("标准3：v17 旧库升级到最新：只补跑 v18 起的迁移，已配对设备保留，新表能直接写读", () => {
   const { dbFile, backupsDir } = scratchDb();
   const v17 = createSqliteStore({ dbFile, backupsDir, migrations: SQLITE_MIGRATIONS.filter((m) => m.version <= 17) });
   expect(v17.getMigrationResult().toVersion).toBe(17);
@@ -187,7 +187,7 @@ it("标准3：v17 旧库升级到 v18：只补跑 v18，已配对设备保留，
   v17.close();
 
   const store = createSqliteStore({ dbFile, backupsDir });
-  expect(store.getMigrationResult()).toMatchObject({ fromVersion: 17, toVersion: 18, appliedVersions: [18] });
+  expect(store.getMigrationResult()).toMatchObject({ fromVersion: 17, toVersion: 19, appliedVersions: [18, 19] });
   expect(store.listActiveDevices().map((d) => d.deviceId)).toEqual([DEV_PHONE]);
   subscribe(store, DEV_PHONE, APPLE, "2026-12-20T09:01:00.000Z");
   expect(getView(store, DEV_PHONE)).toMatchObject({ deviceId: DEV_PHONE, endpoint: APPLE, sendable: true });
