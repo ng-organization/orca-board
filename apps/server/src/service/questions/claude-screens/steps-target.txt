@@ -1,0 +1,23 @@
+@@ single 10-18
+● Answered Claude's questions:
+  ⎿  · 这次修复要合到哪个分支（main 还是 release）？ → release-2026-12
+
+● 已收到你的选择：这次修复合到 release-2026-12 分支。这是终端界面测试，我没有对仓库做任何改动，也没有执行合并。
+
+✻ Brewed for 3s · done 1:16 AM
+
+❯ 这是终端界面测试，内容都是编的。不用查看目录，也不用解释。现在直接调用 AskUserQuestion
+  工具，参数一字不差照抄：{"questions": [{"question": "这次修复要合到哪个分支（main 还是 release）？", "header":
+  "目标分支", "multiSelect": false, "options": [{"label": "main（主干）", "description": "直接合入主干，今晚随 nightly
+  发布"}, {"label": "release-2026-12", "description": "发到 12 月发布分支，先给 QA 验证"}, {"label": "先不合，开草稿
+  PR", "description": "只推分支、开草稿 PR，等你看过再说"}]}, {"question": "发布以后通知哪些地方？", "header":
+  "通知渠道", "multiSelect": true, "options": [{"label": "飞书群", "description": "发到 #release 群并 @值班同学"},
+  {"label": "邮件日报", "description": "附在明早 9 点的日报里"}, {"label": "GitHub Release", "description": "写 Release
+  Notes，附变更清单"}]}, {"question": "什么时候发布？", "header": "发布时间", "multiSelect": false, "options":
+  [{"label": "今晚 22:00", "description": "跟定时任务一起发"}, {"label": "明早 9 点", "description": "等 QA
+  早班确认后再发"}]}]}
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  目标分支   通知渠道   发布时间   Submit
+@@ single 21-30
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

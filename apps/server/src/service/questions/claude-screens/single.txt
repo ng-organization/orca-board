@@ -1,0 +1,31 @@
+ ▐▛███▛█   Claude Code v2.1.356
+▝▜██████▀  Haiku 5.5 with medium effort
+ ▝▝   ▝▝   ~/demo-repo
+
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ 这是终端界面测试，内容都是编的。先原样回这四行：这一版改了：\n1. 缓存目录\n2. nightly 时间\n3. README\n现在直接调用
+  AskUserQuestion 工具，参数一字不差照抄：{"questions": [{"question": "这次修复要合到哪个分支（main 还是 release）？",
+  "header": "目标分支", "multiSelect": false, "options": [{"label": "main（主干）", "description":
+  "直接合入主干，今晚随 nightly 发布"}, {"label": "release-2026-12", "description": "发到 12 月发布分支，先给 QA
+  验证"}, {"label": "先不合，开草稿 PR", "description": "只推分支、开草稿 PR，等你看过再说"}]}]}
+
+● 这一版改了：
+  1. 缓存目录
+  2. nightly 时间
+  3. README
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · 目标分支
+
+  这次修复要合到哪个分支（main 还是 release）？
+  ❯ 1. main（主干）
+       直接合入主干，今晚随 nightly 发布
+    2. release-2026-12
+       发到 12 月发布分支，先给 QA 验证
+    3. 先不合，开草稿 PR
+       只推分支、开草稿 PR，等你看过再说
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

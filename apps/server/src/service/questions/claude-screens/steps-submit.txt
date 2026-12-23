@@ -1,0 +1,11 @@
+@@ steps-target 2-28
+  Ask  目标分支 ✔   通知渠道 ✔   发布时间 ✔   Submit
+
+  目标分支:  release-2026-12
+  通知渠道:  飞书群, GitHub Release
+  发布时间:  今晚 22:00
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

@@ -1,0 +1,11 @@
+@@ steps-target 2-28
+  Ask  目标分支 ✔   通知渠道 ✔   发布时间   Submit
+
+  什么时候发布？
+  ❯ 1. 今晚 22:00
+       跟定时任务一起发
+    2. 明早 9 点
+       等 QA 早班确认后再发
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

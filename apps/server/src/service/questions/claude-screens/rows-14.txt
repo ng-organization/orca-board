@@ -1,0 +1,6 @@
+  PR", "description": "只推分支、开草稿 PR，等你看过再说"}]}]}
+@@ single 18-26
+  ↓ 3. 先不合，开草稿 PR
+       只推分支、开草稿 PR，等你看过再说
+  +1 more option
+  ↑/↓ to navigate · enter to select · esc to cancel

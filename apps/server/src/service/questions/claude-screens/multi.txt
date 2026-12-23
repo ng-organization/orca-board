@@ -1,0 +1,16 @@
+@@ single 6-18
+@@ model-menu 5-17
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · 通知渠道
+
+  发布以后通知哪些地方？
+  ❯ 1. [ ] 飞书群
+           发到 #release 群并 @值班同学
+    2. [ ] 邮件日报
+           附在明早 9 点的日报里
+    3. [ ] GitHub Release
+           写 Release Notes，附变更清单
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

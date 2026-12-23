@@ -1,0 +1,40 @@
+  /letter to open
+
+❯ 这是终端界面测试，内容都是编的。不用查看目
+  录，也不用解释。现在直接调用
+  AskUserQuestion
+  工具，参数一字不差照抄：{"questions":
+  [{"question": "夜间构建 nightly
+  已经修好，接下来这批改动要先合到哪个分支，
+  才不会影响今晚 22:00 的定时发布和 QA
+  的回归测试？", "header": "目标分支",
+  "multiSelect": false, "options": [{"label":
+  "合到 main（主干），今晚随 nightly build
+  一起发布，影响面最大但最快", "description":
+  "直接合入主干，不等 QA；出问题就回滚
+  revert"}, {"label": "release-2026-12",
+  "description": "发到 12 月发布分支，先给 QA
+  验证，等他们回归测试全部通过以后再合回主干
+  "}, {"label": "Keep it as a draft pull
+  request until somebody has reviewed every
+  file", "description": "只推分支"}]}]}
+
+──────────────────────────────────────────────
+  Ask · 目标分支
+
+  │ 夜间构建 nightly 已经修好，接下来这批改
+  │ 动要先合到哪个分支，才不会影响今晚 22:00
+  │ 的定时发布和 QA 的回归测试？
+  ❯ 1. 合到 main（主干），今晚随 nightly
+       build 一起发布，影响面最大但最快
+       直接合入主干，不等 QA；出问题就回滚
+       revert
+    2. release-2026-12
+       发到 12 月发布分支，先给 QA 验证，等
+       他们回归测试全部通过以后再合回主干
+    3. Keep it as a draft pull request until
+       somebody has reviewed every file
+       只推分支
+    4. Type something else
+
+  enter to select · esc to cancel
