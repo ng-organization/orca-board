@@ -1,7 +1,5 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { compile } from "tailwindcss";
+import { readTextFile } from "../style-checks/board-files-test-fixture.ts";
 import {
   composite,
   contrastRatio,
@@ -9,10 +7,25 @@ import {
   type Rgba,
 } from "../style-checks/color-contrast-test-fixture.ts";
 
-const HERE_DIR = dirname(fileURLToPath(import.meta.url));
-const BOARD_SRC_DIR = resolve(HERE_DIR, "../..");
-const STYLES_ENTRY_PATH = resolve(BOARD_SRC_DIR, "styles.css");
-const TAILWIND_INDEX_PATH = resolve(BOARD_SRC_DIR, "../node_modules/tailwindcss/index.css");
+function joinPosixPath(baseDir: string, relativePath: string): string {
+  if (relativePath.startsWith("/")) return relativePath;
+  const segments = baseDir.split("/");
+  for (const seg of relativePath.split("/")) {
+    if (seg === "..") segments.pop();
+    else if (seg !== "." && seg.length > 0) segments.push(seg);
+  }
+  return segments.join("/");
+}
+
+function readUtf8ByPosixPath(posixPath: string): string {
+  return readTextFile(new URL(`file://${encodeURI(posixPath)}`));
+}
+
+const CURRENT_FILE_PATH = decodeURIComponent(new URL(import.meta.url).pathname);
+const HERE_DIR = CURRENT_FILE_PATH.slice(0, CURRENT_FILE_PATH.lastIndexOf("/"));
+const BOARD_SRC_DIR = joinPosixPath(HERE_DIR, "../..");
+const STYLES_ENTRY_PATH = `${BOARD_SRC_DIR}/styles.css`;
+const TAILWIND_INDEX_PATH = joinPosixPath(BOARD_SRC_DIR, "../node_modules/tailwindcss/index.css");
 const COMPILED_STYLE_ATTR = "data-test-compiled-board-css";
 
 const DARK_CANVAS: Rgba = { r: 0, g: 0, b: 0, a: 1 };
@@ -20,15 +33,15 @@ const DARK_CANVAS: Rgba = { r: 0, g: 0, b: 0, a: 1 };
 let cachedCompilerPromise: ReturnType<typeof compile> | null = null;
 
 function getTailwindCompiler(): ReturnType<typeof compile> {
-  cachedCompilerPromise ??= compile(readFileSync(STYLES_ENTRY_PATH, "utf8"), {
+  cachedCompilerPromise ??= compile(readUtf8ByPosixPath(STYLES_ENTRY_PATH), {
     base: BOARD_SRC_DIR,
     from: STYLES_ENTRY_PATH,
     loadStylesheet: (id, base) => {
-      const targetPath = id === "tailwindcss" ? TAILWIND_INDEX_PATH : resolve(base, id);
+      const targetPath = id === "tailwindcss" ? TAILWIND_INDEX_PATH : joinPosixPath(base, id);
       return Promise.resolve({
         path: targetPath,
-        base: dirname(targetPath),
-        content: readFileSync(targetPath, "utf8"),
+        base: targetPath.slice(0, targetPath.lastIndexOf("/")),
+        content: readUtf8ByPosixPath(targetPath),
       });
     },
   });
@@ -136,7 +149,7 @@ export function readElementOwnBackgroundRgba(el: Element): Rgba {
   return parseCssColor(raw);
 }
 
-export function readCompositedBackgroundRgba(el: Element): Rgba {
+function readCompositedBackgroundRgba(el: Element): Rgba {
   const chain: Element[] = [];
   for (let cur: Element | null = el; cur !== null; cur = cur.parentElement) {
     chain.unshift(cur);
@@ -170,31 +183,29 @@ function isZeroBoxShadow(raw: string): boolean {
   });
 }
 
-export function hasVisibleBorderOrRing(el: Element): boolean {
-  const cs = getComputedStyle(el);
+function readVisibleBorderColors(cs: CSSStyleDeclaration): Rgba[] {
+  const colors: Rgba[] = [];
   for (const side of ["top", "right", "bottom", "left"] as const) {
-    const width = Number.parseFloat(cs.getPropertyValue(`border-${side}-width`) || "0");
+    const widthRaw = cs.getPropertyValue(`border-${side}-width`).trim();
+    const width = widthRaw.length > 0 ? Number.parseFloat(widthRaw) : 0;
     const style = cs.getPropertyValue(`border-${side}-style`).trim();
-    const colorRaw = cs.getPropertyValue(`border-${side}-color`).trim();
     if (width > 0 && style !== "" && style !== "none") {
-      const alpha = colorRaw.length > 0 ? parseCssColor(colorRaw).a : 1;
-      if (alpha > 0) return true;
+      const colorRaw = cs.getPropertyValue(`border-${side}-color`).trim();
+      const parsed = colorRaw.length > 0 ? parseCssColor(colorRaw) : { r: 0, g: 0, b: 0, a: 1 };
+      if (parsed.a > 0) colors.push(parsed);
     }
   }
-  return !isZeroBoxShadow(cs.boxShadow);
+  return colors;
+}
+
+export function hasVisibleBorderOrRing(el: Element): boolean {
+  const cs = getComputedStyle(el);
+  return readVisibleBorderColors(cs).length > 0 || !isZeroBoxShadow(cs.boxShadow);
 }
 
 export function hasNonNeutralBorderOrRing(el: Element): boolean {
   const cs = getComputedStyle(el);
-  for (const side of ["top", "right", "bottom", "left"] as const) {
-    const width = Number.parseFloat(cs.getPropertyValue(`border-${side}-width`) || "0");
-    const style = cs.getPropertyValue(`border-${side}-style`).trim();
-    const colorRaw = cs.getPropertyValue(`border-${side}-color`).trim();
-    if (width > 0 && style !== "" && style !== "none" && colorRaw.length > 0) {
-      const parsed = parseCssColor(colorRaw);
-      if (parsed.a > 0 && !isNeutralGreyColor(parsed)) return true;
-    }
-  }
+  if (readVisibleBorderColors(cs).some((c) => !isNeutralGreyColor(c))) return true;
   const shadow = cs.boxShadow.trim();
   if (isZeroBoxShadow(shadow)) return false;
   const colorMatches = shadow.match(/#[0-9a-f]{3,8}|rgba?\([^)]+\)/giu) ?? [];

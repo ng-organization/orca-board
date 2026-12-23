@@ -15,12 +15,12 @@ import type { TerminalScreenStreamAdapter } from "../../terminals/screen/termina
 import { setViewport } from "../board-alerts/board-alerts-render-test-fixture.tsx";
 import { QueueStream, createMemoryStorage } from "../conversation/board-conversation-test-fixture.ts";
 import { ReconnectableBoardStream, createFakeSeg5Fetch, type FakeSeg5ServerState } from "../conversation/board-questions-test-fixture.ts";
+import {
+  SIDEBAR_DESKTOP_WIDTH, SIDEBAR_PHONE_WIDTH, SIDEBAR_TEST_PROJECT_ID, visibleTextOf,
+} from "./agent-row-render-test-fixture.tsx";
 
-const PROJECT_ID = "local:m1:aaaaaaaaaaaaaaaa";
 const SERVER_TIME = "2026-12-23T12:00:00.000Z";
 const ASKED_AT = "2026-12-23T11:58:00.000Z";
-const DESKTOP_WIDTH = 1280;
-const PHONE_WIDTH = 390;
 
 interface AgentSeed {
   readonly id: string; readonly name: string; readonly status: "waiting" | "working" | "error";
@@ -43,7 +43,7 @@ function makeHookApprovalQuestion(
     questions: [{
       id, questionNumber: 1, source: "hook", answerableOnBoard: true, kind: "approval",
       agentId, agentName, provider: "claude_code", machineCode: "m1", machineLabel: null,
-      projectId: PROJECT_ID, projectName: "alpha-repo", isWorkerRole: true, askedAt: ASKED_AT,
+      projectId: SIDEBAR_TEST_PROJECT_ID, projectName: "alpha-repo", isWorkerRole: true, askedAt: ASKED_AT,
       approval: { toolName, summary, command, inputPreview: previewRaw.length > 0 ? previewRaw : null, suggestions: [] },
     }],
   });
@@ -60,7 +60,7 @@ function makeUnrecognizedObservedApproval(agentId: string, agentName: string, te
     questions: [{
       id: `q:obs_${cleaned}`, questionNumber: 10_002, source: "observed", answerableOnBoard: false, kind: "approval",
       agentId, agentName, provider: "claude_code", machineCode: "m1", machineLabel: null,
-      projectId: PROJECT_ID, projectName: "alpha-repo", isWorkerRole: false, askedAt: ASKED_AT,
+      projectId: SIDEBAR_TEST_PROJECT_ID, projectName: "alpha-repo", isWorkerRole: false, askedAt: ASKED_AT,
       observedFallbackScreen: terminalActivity,
       approval: { toolName: "permission", summary: terminalActivity, command: null, inputPreview: null, suggestions: [] },
     }],
@@ -74,9 +74,9 @@ function makeSnapshot(agents: readonly AgentSeed[], seq = 1): Segment5BoardEvent
   return Segment5BoardEventSchema.parse({
     kind: "snapshot", seq, serverTime: SERVER_TIME, reason: seq === 1 ? "initial" : "resync",
     projects: [{
-      kind: "local", id: PROJECT_ID, machineCode: "m1", name: "alpha-repo", terminals: [],
+      kind: "local", id: SIDEBAR_TEST_PROJECT_ID, machineCode: "m1", name: "alpha-repo", terminals: [],
       agents: agents.map((a) => ({
-        id: a.id, terminalId: a.id, machineCode: "m1", machineLabel: null, projectId: PROJECT_ID,
+        id: a.id, terminalId: a.id, machineCode: "m1", machineLabel: null, projectId: SIDEBAR_TEST_PROJECT_ID,
         name: a.name, provider: "claude_code", status: a.status,
         waitingKind: a.status === "waiting" ? (a.waitingKind ?? "approval") : null,
         statusSince: ASKED_AT, lastActivityAt: ASKED_AT, activity: a.activity,
@@ -86,15 +86,11 @@ function makeSnapshot(agents: readonly AgentSeed[], seq = 1): Segment5BoardEvent
   });
 }
 
-function visibleTextOf(root: Element): string {
-  const clone = root.cloneNode(true);
-  if (!(clone instanceof Element)) return "";
-  for (const hidden of clone.querySelectorAll('.sr-only, [hidden], [aria-hidden="true"]')) hidden.remove();
-  return clone.textContent.replace(/\s+/gu, " ").trim();
-}
-
 function allTitlesIn(root: Element): string {
-  return [root, ...root.querySelectorAll("[title]")].map((el) => el.getAttribute("title") ?? "").filter(Boolean).join("\n");
+  return [root, ...root.querySelectorAll("[title]")]
+    .map((el) => el.getAttribute("title") ?? "")
+    .filter((text) => text.length > 0)
+    .join("\n");
 }
 
 async function mountBoardWithQuestions(params: {
@@ -125,7 +121,7 @@ async function mountBoardWithQuestions(params: {
   const listTestId = params.width >= 1024 ? "sidebar-project-list" : "project-list";
   const list = await screen.findByTestId(listTestId);
   const user = userEvent.setup();
-  await waitFor(() => { expect(within(list).getByTestId(`project-row-${PROJECT_ID}`)).toBeTruthy(); });
+  await waitFor(() => { expect(within(list).getByTestId(`project-row-${SIDEBAR_TEST_PROJECT_ID}`)).toBeTruthy(); });
   for (const toggle of list.querySelectorAll('[data-testid^="project-row-"] [aria-expanded="false"]')) {
     if (toggle instanceof HTMLElement) await user.click(toggle);
   }
@@ -142,10 +138,10 @@ async function mountBoardWithQuestions(params: {
 
 afterEach(() => { cleanup(); globalThis.localStorage.clear(); });
 
-describe("验收标准第 4 条（连同第 6 条埋错）：看板左栏「要批准」说明行由待批内容拼出", () => {
+describe("验收标准第 4 条（连同第 6 条埋错）：填了说明的待批条目在电脑与手机左栏的展示", () => {
   it.each([
-    { viewName: "电脑左栏 1280px", width: DESKTOP_WIDTH },
-    { viewName: "手机左栏 390px", width: PHONE_WIDTH },
+    { viewName: "电脑左栏 1280px", width: SIDEBAR_DESKTOP_WIDTH },
+    { viewName: "手机左栏 390px", width: SIDEBAR_PHONE_WIDTH },
   ])("验收标准第 4、6 条（$viewName · 填了中文说明）：显示中文说明，不露命令原文与终端英文原话，悬停提示保留命令原文", async ({ width }) => {
     const rawCommand = "pnpm --filter @orca-board/server test -- src/service/status-calculator.test.ts";
     const description = "运行后台状态计算单元测试，核对改动没有破坏既有逻辑";
@@ -162,13 +158,15 @@ describe("验收标准第 4 条（连同第 6 条埋错）：看板左栏「要�
     expect(visible).not.toContain("Claude needs your permission");
     expect(allTitlesIn(row)).toContain(rawCommand);
   });
+});
 
+describe("验收标准第 4 条（连同第 6 条埋错）：没填说明的三类待批操作在中文界面的展示", () => {
   it("验收标准第 4、6 条（没填说明的三类 · 中文界面）：分别写「跑命令」「写文件 + 文件名（不带路径）」「打开网址 + 网址」，可见字不露命令原文，有命令的悬停提示带命令原文", async () => {
     const bashCmd = "git worktree list --porcelain && pnpm --filter @orca-board/board build";
     const writePath = "/work/alpha/apps/board/src/agents/tree/AgentRow.tsx";
     const targetUrl = "https://docs.example.test/guide/webhooks";
     const board = await mountBoardWithQuestions({
-      width: DESKTOP_WIDTH, locale: "zh-CN",
+      width: SIDEBAR_DESKTOP_WIDTH, locale: "zh-CN",
       agents: [
         { id: "m1:t1", name: "工人：甲", status: "waiting", waitingKind: "approval", activity: `Allow Bash(${bashCmd})?` },
         { id: "m1:t2", name: "工人：乙", status: "waiting", waitingKind: "approval", activity: `Allow Write(${writePath})?` },
@@ -203,13 +201,15 @@ describe("验收标准第 4 条（连同第 6 条埋错）：看板左栏「要�
     expect(webVisible).not.toContain("读取回调超时与重试上限章节");
     expect(webVisible).not.toContain("Allow WebFetch");
   });
+});
 
+describe("验收标准第 4 条（连同第 6 条埋错）：没填说明的三类待批操作在英文界面的展示", () => {
   it("验收标准第 4、6 条（没填说明的三类 · 英文界面）：出英文类别词并带文件名或网址，不含中文、整条路径、命令原文或终端原话", async () => {
     const bashCmd = "git worktree list --porcelain && pnpm --filter @orca-board/board build";
     const writePath = "/work/alpha/apps/board/src/agents/tree/AgentRow.tsx";
     const targetUrl = "https://docs.example.test/guide/webhooks";
     const board = await mountBoardWithQuestions({
-      width: DESKTOP_WIDTH, locale: "en",
+      width: SIDEBAR_DESKTOP_WIDTH, locale: "en",
       agents: [
         { id: "m1:t1", name: "Worker：alpha", status: "waiting", waitingKind: "approval", activity: `Claude needs your permission to use Bash: ${bashCmd}` },
         { id: "m1:t2", name: "Worker：beta", status: "waiting", waitingKind: "approval", activity: `Claude needs your permission to use Write: ${writePath}` },
@@ -241,7 +241,9 @@ describe("验收标准第 4 条（连同第 6 条埋错）：看板左栏「要�
     expect(webVisible).not.toMatch(/[\p{Script=Han}]/u);
     expect(webVisible).not.toContain("Claude needs your permission");
   });
+});
 
+describe("验收标准第 4 条（连同第 6 条埋错）：批准掉后即时更新、无记录兜底与其他状态隔离", () => {
   it("验收标准第 4、6 条（批准掉后马上换掉 + 无待批或仅带 observed 兜底时不照搬终端原话 + 其他 AI 与出错 AI 不受影响）", async () => {
     const rawCmd = "pnpm --filter @orca-board/board build";
     const description = "准备打包看板静态资源并核对产物清单";
@@ -252,7 +254,7 @@ describe("验收标准第 4 条（连同第 6 条埋错）：看板左栏「要�
     const answerRaw = "确认是否保留旧字段兼容开关？";
 
     const board = await mountBoardWithQuestions({
-      width: DESKTOP_WIDTH,
+      width: SIDEBAR_DESKTOP_WIDTH,
       agents: [
         { id: "m1:t1", name: "工人：打包核对", status: "waiting", waitingKind: "approval", activity: `Claude needs your permission to use Bash: ${rawCmd}` },
         { id: "m1:t2", name: "工人：列表无条目", status: "waiting", waitingKind: "approval", activity: unhookedRaw },
