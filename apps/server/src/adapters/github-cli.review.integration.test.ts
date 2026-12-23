@@ -29,8 +29,9 @@ function writeCustomFakeGh(scriptBody: string): {
   const pidFile = join(root, "gh.pid");
   const source = [
     `#!${process.execPath}`,
-    `const { writeFileSync } = require("node:fs");`,
-    `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), "utf8");`,
+    `const { renameSync, writeFileSync } = require("node:fs");`,
+    `writeFileSync(${JSON.stringify(`${pidFile}.tmp`)}, String(process.pid), "utf8");`,
+    `renameSync(${JSON.stringify(`${pidFile}.tmp`)}, ${JSON.stringify(pidFile)});`,
     scriptBody,
   ].join("\n");
   writeFileSync(command, source, { encoding: "utf8", mode: 0o755 });

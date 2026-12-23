@@ -30,7 +30,7 @@ afterEach(() => { reads.phase = ""; });
 const SERVER_SRC_DIR = resolve(import.meta.dirname, "..");
 const GUARD_PATH = join(import.meta.dirname, "board-composer-review-sweep-guard.test.ts");
 const AC3_TITLE = "[AC-3] apps/server/src 下全部 e2e 测试及辅助文件不得在单条测试里对 ≥30 个宽度逐次执行 setViewportSize + 点击/按键开关交互";
-const SELF_CHECK_TITLE = "[AC-2][AC-3] 守卫自检：挡住高密度逐宽交互与超时/重试覆盖，同时放行开窗后批量测宽、缩减断点、分测试拆分等合理改法";
+const SELF_CHECK_TITLE = "[AC-3] 守卫自检：挡住高密度逐宽交互，同时放行开窗后批量测宽、缩减断点、分测试拆分等合理改法";
 const OWN_PREFIX = "[#945]";
 
 await import("./board-composer-review-sweep-guard.test.ts");

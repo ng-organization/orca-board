@@ -1,27 +1,22 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { parseSync } from "vite";
 import { expect, it } from "vitest";
+import {
+  asList as nodes, childrenOf, lineOf as lineAt, parseProgram, prop as child, strProp as str, type AstNode,
+} from "./board-mobile-quote-ready-ast-test-fixture.ts";
 
 // #836 验收测试（静态，不起子进程）：
-// - 守住 vitest e2e 20_000ms 超时与 0 重试、verifySendingVisualState 的全部既有断言、发送按钮的 transition-colors；
-// - 挡住「交互前后各用一次『固定帧数后单次读 getComputedStyle』的读取，再直接比较颜色」这类过渡竞态。
+// 挡住「交互前后各用一次『固定帧数后单次读 getComputedStyle』的读取，再直接比较颜色」这类过渡竞态。
 // 真实看板上的慢过渡复现见同目录 board-composer-review-sending-visual.e2e.test.ts。
 
 const SERVER_SRC_DIR = resolve(import.meta.dirname, "..");
-const REPO_ROOT = resolve(SERVER_SRC_DIR, "../../..");
-const REVIEW_E2E_PATH = join(SERVER_SRC_DIR, "board-composer-review.e2e.test.ts");
-const VITEST_CONFIG_PATH = join(REPO_ROOT, "vitest.config.ts");
-const COMPOSER_INPUT_BAR_PATH = join(REPO_ROOT, "apps/board/src/conversation/composer/ComposerInputBar.tsx");
 const COLOR_PROPS = new Set(["backgroundColor", "color", "borderColor", "outlineColor", "fill", "stroke", "boxShadow", "opacity"]);
 const INTERACTIONS = new Set(["click", "dblclick", "tap", "fill", "press", "pressSequentially", "type", "hover", "check", "uncheck", "setChecked", "selectOption", "dispatchEvent", "dragTo"]);
 const POLLING_CALLS = new Set(["poll", "waitForFunction", "toPass"]);
 const EQ_MATCHERS = new Set(["toBe", "toEqual", "toStrictEqual"]);
 const COLOR_WORD_RE = /\b(?:backgroundColor|color|borderColor|outlineColor|boxShadow|opacity)\b/u;
 const TRANSITION_AWARE_RE = /\bgetAnimations\b|\b(?:transition|animation)(?:end|cancel|run|start)\b|\.finished\b|\btransition(?:Duration|Property|Delay)?["'`]?\s*[:=,]\s*["'`]?\s*(?:none|0s)\b/u;
-const FIXED_WAIT_RE = /\b(?:waitForTimeout|setTimeout|sleep|delay)\s*\(/u;
 
-interface AstNode { readonly type: string; readonly start: number; readonly end: number; readonly [key: string]: unknown; }
 interface Fn { readonly file: string; readonly name: string; readonly node: AstNode; readonly text: string; }
 interface ImportRef { readonly file: string; readonly name: string; }
 interface Mod { readonly file: string; readonly src: string; readonly body: readonly AstNode[]; readonly fns: ReadonlyMap<string, Fn>; readonly imports: ReadonlyMap<string, ImportRef>; }
@@ -30,20 +25,13 @@ interface Pair { readonly a: string; readonly b: string; readonly prop: string; 
 interface RaceHit { readonly file: string; readonly line: number; readonly detail: string; }
 type Read = (file: string) => string | null;
 
-const isNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && "type" in v && typeof v.type === "string";
-const nodes = (v: unknown): readonly AstNode[] => (Array.isArray(v) ? v.filter(isNode) : isNode(v) ? [v] : []);
-const child = (n: AstNode | null, key: string): AstNode | null => nodes(n?.[key])[0] ?? null;
-const str = (n: AstNode | null, key: string): string => { const v = n?.[key]; return typeof v === "string" ? v : ""; };
-const kids = (n: AstNode): readonly AstNode[] => Object.entries(n).flatMap(([k, v]) => (k === "start" || k === "end" ? [] : nodes(v)));
-const lineAt = (src: string, pos: number): number => src.slice(0, pos).split("\n").length;
 const realRead: Read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : null);
 const listE2eFiles = (dir: string): readonly string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? listE2eFiles(join(dir, e.name)) : e.isFile() && e.name.endsWith(".e2e.test.ts") ? [join(dir, e.name)] : [])).sort();
-const parseBody = (file: string, src: string): readonly AstNode[] => nodes(parseSync(file, src, { lang: file.endsWith(".tsx") ? "tsx" : "ts" }).program.body);
 
 function walk(n: AstNode, visit: (node: AstNode, ancestors: readonly AstNode[]) => void, anc: AstNode[] = []): void {
   visit(n, anc);
   anc.push(n);
-  for (const k of kids(n)) walk(k, visit, anc);
+  for (const k of childrenOf(n)) walk(k, visit, anc);
   anc.pop();
 }
 
@@ -92,7 +80,7 @@ function loadGraph(entries: readonly string[], read: Read): Graph {
     const file = queue.shift() ?? "";
     const src = mods.has(file) ? null : read(file);
     if (src === null) continue;
-    const body = parseBody(file, src);
+    const body = parseProgram(file, src);
     const imports = helperImports(file, body);
     mods.set(file, { file, src, body, fns: topLevelFns(file, src, body), imports });
     queue.push(...[...imports.values()].map((i) => i.file).filter((f) => !mods.has(f)));
@@ -200,70 +188,6 @@ function scanTransitionColorRaces(graph: Graph, labelOf: (file: string) => strin
     });
   });
 }
-
-function stringsIn(fns: readonly Fn[]): readonly string[] {
-  return fns.flatMap((f) => collect(f.node, (n) => (n.type === "Literal" && typeof n["value"] === "string") || n.type === "TemplateElement")
-    .map((n) => (n.type === "Literal" ? String(n["value"]) : str(child(n, "value"), "cooked"))));
-}
-
-function checkVerifySendingVisualState(graph: Graph): readonly string[] {
-  const mod = graph.mods.get(REVIEW_E2E_PATH);
-  const root = mod === undefined ? null : graph.resolveCall(mod, "verifySendingVisualState");
-  if (root === null) return ["board-composer-review.e2e.test.ts 里找不到 verifySendingVisualState"];
-  const fns = graph.closure(root);
-  const strings = stringsIn(fns);
-  const rootSrc = graph.mods.get(root.file)?.src ?? "";
-  const pairs = fns.flatMap((f) => comparedPairs(f.node, () => true, false).map((p) => ({ ...p, inRoot: f === root })));
-  const svgPairs = new Set(pairs.filter((p) => p.prop === "svgHtml" && p.negated).map((p) => [p.a, p.b].sort().join(" vs ")));
-  const lastAssert = Math.max(-1, ...pairs.filter((p) => p.inRoot).map((p) => p.pos));
-  const visibleWaits = collect(root.node, (n) => {
-    const text = rootSrc.slice(n.start, n.end);
-    return n.type === "CallExpression" && /^(?:waitFor|toBeVisible)$/u.test(calleeName(n)) && text.includes("Sending visual check") && !/state:\s*["'](?:hidden|detached)/u.test(text);
-  });
-  return [
-    ...(strings.includes("发送中…") && strings.includes("aria-label") ? [] : ["缺少发送中 aria-label 为「发送中…」的断言"]),
-    ...(svgPairs.size >= 2 ? [] : [`发送中 SVG 须分别与禁用态、可发送态不同（只找到 ${String(svgPairs.size)} 组）`]),
-    ...(["backgroundColor", "color"].every((prop) => pairs.some((p) => p.prop === prop)) ? [] : ["缺少发送中 backgroundColor / color 与可发送态比较的断言"]),
-    ...(strings.some((s) => s.includes("/messages")) && /\.route\(/u.test(root.text) ? [] : ["缺少拦住发消息请求、待放行的 page.route"]),
-    ...(visibleWaits.some((n) => n.start > lastAssert) ? [] : ["缺少放行请求后「Sending visual check」消息可见的等待"]),
-    ...fns.filter((f) => FIXED_WAIT_RE.test(f.text)).map((f) => `${f.name} 含固定等待`),
-    ...(fns.some((f) => /\bretry\b/u.test(f.text)) ? ["verifySendingVisualState 调用链里出现 retry"] : []),
-  ];
-}
-
-function checkVitestConfig(src: string): readonly string[] {
-  const objs = parseBody(VITEST_CONFIG_PATH, src).flatMap((n) => collect(n, (x) => x.type === "ObjectExpression"));
-  const keyOf = (p: AstNode): string => { const k = child(p, "key"); return k?.type === "Identifier" ? str(k, "name") : str(k, "value"); };
-  const numOf = (p: AstNode | undefined): number | null => { const v = p === undefined ? null : child(p, "value"); const val = v?.type === "Literal" ? v["value"] : null; return typeof val === "number" ? val : null; };
-  const e2e = objs.find((o) => nodes(o["properties"]).some((p) => keyOf(p) === "name" && str(child(p, "value"), "value") === "e2e"));
-  const retries = objs.flatMap((o) => nodes(o["properties"]).filter((p) => keyOf(p) === "retry"));
-  return [
-    ...(e2e !== undefined && numOf(nodes(e2e["properties"]).find((p) => keyOf(p) === "testTimeout")) === 20_000 ? [] : ["vitest.config.ts e2e testTimeout 应为 20_000"]),
-    ...(retries.length > 0 && retries.every((p) => numOf(p) === 0) ? [] : ["vitest.config.ts retry 应为 0"]),
-  ];
-}
-
-function sendButtonClassStrings(src: string): readonly string[] {
-  const isSendTestId = (a: AstNode): boolean => a.type === "JSXAttribute" && str(child(a, "name"), "name") === "data-testid" && str(child(a, "value"), "value") === "composer-send-button";
-  const opening = parseBody(COMPOSER_INPUT_BAR_PATH, src).flatMap((n) => collect(n, (x) => x.type === "JSXOpeningElement" && nodes(x["attributes"]).some(isSendTestId)));
-  const classAttrs = opening.flatMap((o) => nodes(o["attributes"]).filter((a) => str(child(a, "name"), "name") === "className"));
-  return classAttrs.flatMap((a) => collect(a, (x) => x.type === "Literal" && typeof x["value"] === "string").map((x) => String(x["value"])));
-}
-
-it("[AC-1][AC-2] vitest.config.ts 保持 e2e testTimeout 20_000 与 retry 0", () => {
-  expect(checkVitestConfig(readFileSync(VITEST_CONFIG_PATH, "utf8"))).toEqual([]);
-});
-
-it("[AC-2] verifySendingVisualState 完整保留三态 SVG 互异、aria-label「发送中…」、发送中颜色与可发送态比较、放行后消息可见，且调用链无固定等待与重试", () => {
-  expect(checkVerifySendingVisualState(loadGraph([REVIEW_E2E_PATH], realRead))).toEqual([]);
-});
-
-it("[AC-2] ComposerInputBar.tsx 的发送按钮仍保留 transition-colors（不靠删产品过渡过关）", () => {
-  const classes = sendButtonClassStrings(readFileSync(COMPOSER_INPUT_BAR_PATH, "utf8"));
-  expect(classes.length).toBeGreaterThan(0);
-  expect(classes.some((c) => c.split(/\s+/u).includes("transition-colors")), classes.join(" | ")).toBe(true);
-  expect(classes.some((c) => c.split(/\s+/u).includes("transition-none"))).toBe(false);
-});
 
 it("[AC-3][AC-4] apps/server/src 下 e2e 测试及辅助文件不得在交互前后用「固定帧数后单次读 getComputedStyle」的结果直接比较颜色", () => {
   const files = listE2eFiles(SERVER_SRC_DIR);

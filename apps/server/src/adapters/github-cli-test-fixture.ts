@@ -37,8 +37,9 @@ export function writeFakeGh(behavior: FakeGhBehavior): FakeGh {
   const pidFile = join(root, "gh.pid");
   const source = [
     `#!${process.execPath}`,
-    `const { appendFileSync, writeFileSync } = require("node:fs");`,
-    `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), "utf8");`,
+    `const { appendFileSync, renameSync, writeFileSync } = require("node:fs");`,
+    `writeFileSync(${JSON.stringify(`${pidFile}.tmp`)}, String(process.pid), "utf8");`,
+    `renameSync(${JSON.stringify(`${pidFile}.tmp`)}, ${JSON.stringify(pidFile)});`,
     `appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ argv: process.argv.slice(2), ghRepoEnv: process.env.GH_REPO ?? null }) + "\\n", "utf8");`,
     `const behavior = ${JSON.stringify(behavior)};`,
     `const finish = () => {`,

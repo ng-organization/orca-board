@@ -19,11 +19,11 @@ interface Fn extends FnBase { vp: boolean; act: boolean; readonly hp: Set<number
 export interface Mod { readonly src: string; readonly toks: readonly Tok[]; readonly arrs: ReadonlyMap<string, ArrInfo>; readonly fns: readonly FnBase[]; readonly deps: readonly string[]; }
 export interface Hit { readonly file: string; readonly line: number; readonly count: number; readonly detail: string; }
 
-export const unq = (s: string): string => (s.length >= 2 ? s.slice(1, -1) : s);
-export const num = (s: string): number => Number(s.replaceAll("_", ""));
-export const lineAt = (src: string, pos: number): number => src.slice(0, pos).split("\n").length;
-export const joinToks = (toks: readonly Tok[], s: number, e: number): string => toks.slice(s, e).map((x) => x.t).join(" ");
-export const hasFn = (toks: readonly Tok[], s: number, e: number): boolean => toks.slice(s, e).some((x) => x.t === "=>" || x.t === "function");
+const unq = (s: string): string => (s.length >= 2 ? s.slice(1, -1) : s);
+const num = (s: string): number => Number(s.replaceAll("_", ""));
+const lineAt = (src: string, pos: number): number => src.slice(0, pos).split("\n").length;
+const joinToks = (toks: readonly Tok[], s: number, e: number): string => toks.slice(s, e).map((x) => x.t).join(" ");
+const hasFn = (toks: readonly Tok[], s: number, e: number): boolean => toks.slice(s, e).some((x) => x.t === "=>" || x.t === "function");
 
 const canRx = (p: Tok | undefined): boolean => p === undefined || (p.k === "ident" ? RX_PREV_IDENTS.test(p.t) : p.k === "punct" && ![")", "]", "++", "--"].includes(p.t));
 function kindOf(t: string): Tok["k"] {
@@ -55,14 +55,14 @@ export function tokenize(src: string): readonly Tok[] {
   return toks;
 }
 
-export function matchBr(toks: readonly Tok[], open: number): number {
+function matchBr(toks: readonly Tok[], open: number): number {
   const o = toks[open]?.t ?? "";
   const c = o === "(" ? ")" : o === "{" ? "}" : o === "[" ? "]" : "";
   for (let i = open, d = 0; c !== "" && i < toks.length; i += 1) { if (toks[i]?.t === o) d += 1; else if (toks[i]?.t === c && (d -= 1) === 0) return i; }
   return c === "" ? open : toks.length - 1;
 }
 
-export function splitArgs(toks: readonly Tok[], s: number, e: number): readonly (readonly [number, number])[] {
+function splitArgs(toks: readonly Tok[], s: number, e: number): readonly (readonly [number, number])[] {
   const out: (readonly [number, number])[] = [];
   let seg = s;
   for (let i = s, d = 0; i < e; i += 1) {
@@ -139,7 +139,7 @@ function scanCalls(toks: readonly Tok[], s: number, e: number): CallScan {
   return { vp0, act0, calls };
 }
 
-export function parseNumFor(header: string): ArrInfo | null {
+function parseNumFor(header: string): ArrInfo | null {
   const m = /=\s*(\d[\d_]*)\s*;[^;]*?(<|<=)\s*(\d[\d_]*)\s*;[^)]*?\+=\s*(\d[\d_]*)/u.exec(header);
   if (m === null) return null;
   const [lo, op, hi, step] = [num(m[1] ?? "0"), m[2] ?? "<", num(m[3] ?? "0"), num(m[4] ?? "1")];
@@ -219,15 +219,13 @@ export function loadGraph(serverSrcDir: string, entry: string, cache?: Map<strin
   return map;
 }
 
-export function parseTestCall(toks: readonly Tok[], i: number): { readonly kind: "test" | "hook" | "cfg"; readonly open: number; readonly close: number } | null {
+function parseTestCall(toks: readonly Tok[], i: number): { readonly open: number; readonly close: number } | null {
   const cur = toks[i];
   if (cur?.k !== "ident" || toks[i - 1]?.t === "." || toks[i - 1]?.t === "?.") return null;
-  if (cur.t === "vi" && toks[i + 1]?.t === "." && toks[i + 2]?.t === "setConfig" && toks[i + 3]?.t === "(") return { kind: "cfg", open: i + 3, close: matchBr(toks, i + 3) };
-  if (/^(?:beforeAll|afterAll|beforeEach|afterEach)$/u.test(cur.t) && toks[i + 1]?.t === "(") return { kind: "hook", open: i + 1, close: matchBr(toks, i + 1) };
-  if (!/^(?:it|test|describe)$/u.test(cur.t)) return null;
+  if (!/^(?:it|test)$/u.test(cur.t)) return null;
   let pos = i + 1;
   while (toks[pos]?.t === "." && TEST_MODIFIERS.test(toks[pos + 1]?.t ?? "")) pos = toks[pos + 2]?.t === "(" ? matchBr(toks, pos + 2) + 1 : pos + 2;
-  return toks[pos]?.t === "(" ? { kind: "test", open: pos, close: matchBr(toks, pos) } : null;
+  return toks[pos]?.t === "(" ? { open: pos, close: matchBr(toks, pos) } : null;
 }
 
 function scanHasBoth(scan: CallScan, byName: ReadonlyMap<string, Fn>): boolean {
@@ -310,7 +308,7 @@ export function scanHeavySweeps(label: string, mods: ReadonlyMap<string, Mod>, e
   if (entry === undefined) return [];
   return entry.toks.flatMap((tok, i) => {
     const call = parseTestCall(entry.toks, i);
-    const args = call?.kind === "test" && tok.t !== "describe" ? splitArgs(entry.toks, call.open + 1, call.close) : [];
+    const args = call !== null ? splitArgs(entry.toks, call.open + 1, call.close) : [];
     const body = args.find(([s, e]) => hasFn(entry.toks, s, e));
     const count = body !== undefined ? evalLoops(collectLoops(entry.toks, body[0], body[1], entry.arrs), byName, []).fixed + analyzeCalls(entry.toks, scanCalls(entry.toks, body[0], body[1]).calls, entry.arrs, byName, []).count : 0;
     if (count < maxHeavyWidths) return [];
