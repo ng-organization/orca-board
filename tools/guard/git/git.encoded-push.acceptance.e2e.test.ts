@@ -2,17 +2,12 @@
 //
 // 看得到的结果：退出码、远端有没有多出这次推的东西、提示点没点到是哪个对象、有没有带出内容。
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 import { createGitPushFixture, type GitPushFixture } from "../git-push/git-push-test-fixture.ts";
 import { plantOwnerQuoteHome } from "../owner-quote/owner-quote-shim-test-fixture.ts";
-import {
-  SECRETS_WORKFLOW,
-  createHooksTestFixture,
-  extractSecretsScanRunCommand,
-  type HooksTestFixture,
-} from "../scan/hooks-test-fixture.ts";
+import { createHooksTestFixture, prepareWorkflowScan, type HooksTestFixture } from "../scan/hooks-test-fixture.ts";
 import {
   CLEAN_PERSON,
   CLEAN_TEXT,
@@ -31,6 +26,8 @@ import {
   type ObjectRepo,
   type TagSpec,
 } from "./git-encoded-test-fixture.ts";
+
+const SECRETS_WORKFLOW = resolve(import.meta.dirname, "../../../.github/workflows/secrets.yml");
 
 interface EntryOutcome {
   readonly exitedZero: boolean;
@@ -158,7 +155,7 @@ it.each([SECRET_UTF16, PRIVATE_GBK, UNKNOWN_MARKER])("标准 1–3：仓库自�
   applyLogOutput(hooksRepo, logOutput);
   const oldSha = gitIn(hooksRepo, ["rev-parse", "HEAD"]);
   const newSha = writeCommit(hooksRepo, spec);
-  const res = await hooks.runPrePush({ newSha, oldSha });
+  const res = await hooks.runPrePush({ url: await hooks.pushUrlOf("origin"), newSha, oldSha });
   expect(outcome(res, newSha, content), res.stderr).toEqual(BLOCKED);
 });
 
@@ -166,11 +163,10 @@ it.each([SECRET_UTF16, UNKNOWN_MARKER])("标准 6：CI 的扫描命令，$label�
   applyLogOutput(hooksRepo, logOutput);
   const sha = writeCommit(hooksRepo, spec);
   gitIn(hooksRepo, ["update-ref", "refs/heads/main", sha]);
-  const res = await spawnCommand({
-    bin: join(hooks.toolBinDir, "bash"),
-    args: ["-euo", "pipefail", "-c", extractSecretsScanRunCommand(await readFile(SECRETS_WORKFLOW, "utf8"))],
-    cwd: hooks.repoDir,
-    env: hooks.baseEnv,
-  });
+  const workflow = await readFile(SECRETS_WORKFLOW, "utf8");
+  const command = /-\s*name:\s*Scan all commits[\s\S]*?^\s*run:\s*'(.+)'$/mu.exec(workflow)?.[1];
+  if (command === undefined) throw new Error("secrets.yml 里找不到 Scan all commits 的 run 命令");
+  const runScan = await prepareWorkflowScan(hooks, command);
+  const res = await runScan();
   expect(outcome(res, sha, content), res.stderr).toEqual(BLOCKED);
 });
