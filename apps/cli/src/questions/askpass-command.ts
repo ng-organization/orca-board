@@ -1,9 +1,9 @@
 import { formatBuiltinCommandHelp } from "../api-definition/arg-router.ts";
 import { defaultCliTranslator, type CliTranslator } from "../shared/messages.ts";
+import { assertUnlockOnlyUsage } from "./askpass-args.ts";
 import { ASKPASS_I18N_KEYS } from "./askpass-i18n-keys.ts";
 import { AskpassError, type AskpassCommandResult } from "./askpass-failure.ts";
 import { runWithAskpass, type AskpassRunOptions } from "./askpass-run.ts";
-import { assertUnlockOnlyUsage } from "./askpass-usage.ts";
 
 interface ExecuteAskpassCommandOptions extends AskpassRunOptions {
   /** Code-level seams only: never read from the environment, options or PATH. */
