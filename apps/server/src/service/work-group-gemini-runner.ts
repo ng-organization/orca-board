@@ -8,19 +8,37 @@ import {
 
 export const GEMINI_APP_RUNNER_FILENAME = "orca-gemini-app-runner.mjs";
 
+/** herdr-core 只认这几种卡住的原因，别的不带。 */
+const STATUS_KINDS = ["permission", "question", "auth"];
+const STATUS_MSG_MAX_BYTES = 2048;
+
+/**
+ * 终端状态的写法照 herdr-core 0.1.23 实测：字段用冒号分隔，话只认标准 base64，这样话里的冒号、分号不会被当成字段。
+ * 话里有控制字符或超过 2048 字节，整条状态都会作废，所以先把连续的控制字符换成一个空格，再按字节截。
+ * 半个表情（前面按字符数截剩下的）编码后会变成乱码，直接去掉。
+ */
 const RUNNER_HELPERS_SECTION = [
   "const clip = (value, maxLen) => {",
   '  const text = String(value ?? "");',
   '  return text.length <= maxLen ? text : `${text.slice(0, maxLen - 1)}…`;',
   "};",
+  "const toStatusMsg = (value) => {",
+  '  const text = String(value ?? "").replace(/\\p{Cs}/gu, "").replace(/\\p{Cc}+/gu, " ");',
+  "  if (Buffer.byteLength(text) <= STATUS_MSG_MAX_BYTES) return text;",
+  '  let kept = "";',
+  '  let bytes = Buffer.byteLength("…");',
+  "  for (const char of text) {",
+  "    bytes += Buffer.byteLength(char);",
+  "    if (bytes > STATUS_MSG_MAX_BYTES) break;",
+  "    kept += char;",
+  "  }",
+  "  return `${kept}…`;",
+  "};",
   "const emitOsc = (state, msg, kind) => {",
-  "  const payload = {",
-  "    state,",
-  "    app: APP_NAME,",
-  "    ...(kind ? { kind } : {}),",
-  '    ...(msg ? { msg: clip(msg, LIMITS.tried) } : {}),',
-  "  };",
-  "  process.stdout.write(`${OSC_PREFIX}${JSON.stringify(payload)}${OSC_TERM}`);",
+  "  const fields = [`state=${state}`, `app=${APP_NAME}`];",
+  '  if (state === "blocked" && STATUS_KINDS.includes(kind)) fields.push(`kind=${kind}`);',
+  '  if (msg) fields.push(`msg=${Buffer.from(toStatusMsg(msg)).toString("base64")}`);',
+  '  process.stdout.write(`${OSC_PREFIX}${fields.join(":")}${OSC_TERM}`);',
   "};",
   "const getFlag = (name) => {",
   "  const args = process.argv.slice(2);",
@@ -193,8 +211,8 @@ const RUNNER_MAIN_SECTION = [
 
 /**
  * Generates the self-contained `orca-gemini-app-runner.mjs` wrapper that drives
- * `gemini_ctl.py` (`new-task` -> `send --new-session` -> `wait-report`) using
- * the same OSC 7501 and stuck-report contracts as `work-group-gemini-adapter.ts`.
+ * `gemini_ctl.py` (`new-task` -> `send --new-session` -> `wait-report`), emits
+ * OSC 7501 statuses, and reports `stuck` to the lead without retrying.
  */
 export function buildGeminiAppRunnerScript(): string {
   const header = [
@@ -206,6 +224,8 @@ export function buildGeminiAppRunnerScript(): string {
     `const OSC_PREFIX = ${JSON.stringify(OSC_7501_PREFIX)};`,
     `const OSC_TERM = ${JSON.stringify(OSC_BEL)};`,
     `const APP_NAME = ${JSON.stringify(GEMINI_APP_NAME)};`,
+    `const STATUS_KINDS = ${JSON.stringify(STATUS_KINDS)};`,
+    `const STATUS_MSG_MAX_BYTES = ${String(STATUS_MSG_MAX_BYTES)};`,
     `const LIMITS = ${JSON.stringify(STUCK_REPORT_LIMITS)};`,
     `const STUCK_REMEDIATION = ${JSON.stringify(STUCK_REMEDIATION)};`,
   ].join("\n");
