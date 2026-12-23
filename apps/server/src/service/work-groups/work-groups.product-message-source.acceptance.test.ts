@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { productEnvelope } from "../../adapters/herdr/herdr-wire-test-fixture.ts";
 import { RECORD_SHAPES, buildQuoteCorpus, removeQuoteCorpora } from "../../adapters/herdr/owner-quote-transcript-test-fixture.ts";
 import { createNoopLogger } from "../../adapters/logger.ts";
+import { relaunchHostInput } from "../../testing/work-group-relaunch-host-test-fixture.ts";
 import { FakeWorkGroupCore } from "../../testing/work-groups-805-core-test-fixture.ts";
 import { QuotaRelaunchThrottle, relaunchQuotaExhaustedLead } from "../work-group-supervisor-relaunch.ts";
 import { pushNoticesToLiveLiaisons } from "../work-group-supervisor-scan.ts";
@@ -113,7 +114,7 @@ describe("第 3 条：七处产品发的都带外壳（守望那一侧）", () =
     const res = await relaunchQuotaExhaustedLead({
       roster, inbox: [], leadTerminal, leadRole: RELAUNCH_LEAD_ROLE, aiProgram, machineId: "m1", terminals,
       accountBindings: ["acct-alpha", "acct-bravo"].map((accountAlias) => ({ machineId: "m1", accountAlias, adapter: "custom", command: "acct-run" })),
-      throttle: new QuotaRelaunchThrottle({ gapMinutes: 30 }), herdrClient: core.client, herdrDispatch: wire.dispatch, reason: "plan limit reached",
+      throttle: new QuotaRelaunchThrottle({ gapMinutes: 30 }), ...relaunchHostInput(core, wire), reason: "plan limit reached",
     });
     if (!res.ok) throw new Error(JSON.stringify(res));
     expect(res.takeoverPrompt).toContain("# Lead Takeover Context");
