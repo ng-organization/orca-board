@@ -1,4 +1,4 @@
-// #193 验收预写：第 5 条。照 check-deps.integration.test.ts 的做法，在临时目录造违规文件跑依赖检查。
+// #193 验收预写：第 5 条。照 tools/quality/deps/deps.integration.test.ts 的做法，在临时目录造违规文件跑依赖检查。
 // 不认规则叫什么名字，只看：违规文件被报出来、被违反的那条规则的报错写明该挪到哪个包、报错真的打印出来。
 import { join } from "node:path";
 import extractDepcruiseOptions from "dependency-cruiser/config-utl/extract-depcruise-options";

@@ -189,7 +189,7 @@ it("git 能报版本、取改动时才失败，提取照样报错", async () => 
 
 it.each([
   { label: "到点还没扫完（只慢 密钥那遍）", when: "*default.toml*", act: "exec /bin/sleep 30", timeoutMs: 500, failed: "默认密钥规则扫描失败.*timed out" },
-  { label: "到点还没扫完（只慢 私人词那遍）", when: "*fake-private.toml*", act: "exec /bin/sleep 30", timeoutMs: 500, failed: "本机私人词规则扫描失败.*timed out" },
+  { label: "到点还没扫完（只慢 私人词那遍）", when: "*fake-private.toml*", act: "exec /bin/sleep 30", timeoutMs: 3_000, failed: "本机私人词规则扫描失败.*timed out" },
   { label: "退出码非 0（只坏 密钥那遍）", when: "*default.toml*", act: 'echo "[]"; exit 3', timeoutMs: 10_000, failed: "默认密钥规则扫描失败.*exit code 3" },
   { label: "退出码非 0（只坏 私人词那遍）", when: "*fake-private.toml*", act: 'echo "[]"; exit 3', timeoutMs: 10_000, failed: "本机私人词规则扫描失败.*exit code 3" },
 ])("gitleaks $label：算出错，不算干净", async ({ when, act, timeoutMs, failed }) => {
