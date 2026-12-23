@@ -9,6 +9,7 @@ export const ASKPASS_I18N_KEYS = {
   ASKPASS_MISSING_COMMAND: "errors.askpass.missing_command",
   ASKPASS_UNKNOWN_OPTION: "errors.askpass.unknown_option",
   ASKPASS_UNSUPPORTED_PROGRAM: "errors.askpass.unsupported_program",
+  ASKPASS_UNSUPPORTED_USAGE: "errors.askpass.unsupported_usage",
   ASKPASS_COMMAND_TOO_LONG: "errors.askpass.command_too_long",
   ASKPASS_REJECTED: "errors.askpass.rejected",
   ASKPASS_EXPIRED: "errors.askpass.expired",

@@ -3,6 +3,7 @@ import { defaultCliTranslator, type CliTranslator } from "../shared/messages.ts"
 import { ASKPASS_I18N_KEYS } from "./askpass-i18n-keys.ts";
 import { AskpassError, type AskpassCommandResult } from "./askpass-failure.ts";
 import { runWithAskpass, type AskpassRunOptions } from "./askpass-run.ts";
+import { assertUnlockOnlyUsage } from "./askpass-usage.ts";
 
 interface ExecuteAskpassCommandOptions extends AskpassRunOptions {
   /** Code-level seams only: never read from the environment, options or PATH. */
@@ -20,6 +21,7 @@ export function executeAskpassCommand(options: ExecuteAskpassCommandOptions): Pr
     if (program !== "ssh-add" && program !== "ssh-keygen") {
       throw new AskpassError("unsupported_program", { program });
     }
+    assertUnlockOnlyUsage(program, args);
     // The tool sets SSH_ASKPASS_PROMPT itself; an inherited value would turn every prompt into a confirmation.
     const toolEnv = { ...env, SSH_ASKPASS_PROMPT: undefined };
     return {

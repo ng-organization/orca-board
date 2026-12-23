@@ -69,6 +69,7 @@ export const enErrors = defineTranslation<typeof zhCnErrors>()({
   "errors.askpass.missing_command": "Command is missing. Put the command to run after --.",
   "errors.askpass.unknown_option": "Unknown option {option}. Put the command to run after --.",
   "errors.askpass.unsupported_program": "orca askpass only runs ssh-add or ssh-keygen; {program} is not supported.",
+  "errors.askpass.unsupported_usage": "orca askpass only supports these usages that unlock a private key: ssh-keygen -Y sign -f <key> -n <namespace> [-O <option>] <file>; ssh-keygen -y -f <key>; ssh-add [-t <lifetime>] [-c] [-q] [-v] [key files…]. Write each option separately. Change passphrases or generate keys directly in a terminal.",
   "errors.askpass.command_too_long": "The command and its arguments are too long to register on the board. Shorten them and retry.",
   "errors.askpass.rejected": "The password request was rejected on the board. The command did not run.",
   "errors.askpass.expired": "Nobody approved the password request within 60 seconds. The command did not run.",

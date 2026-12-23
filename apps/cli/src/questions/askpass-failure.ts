@@ -25,6 +25,7 @@ const FAILURE_SHAPES = {
   missing_command: { ...USAGE, text: TEXTS.ASKPASS_MISSING_COMMAND },
   unknown_option: { ...USAGE, text: TEXTS.ASKPASS_UNKNOWN_OPTION },
   unsupported_program: { ...USAGE, text: TEXTS.ASKPASS_UNSUPPORTED_PROGRAM },
+  unsupported_usage: { ...USAGE, text: TEXTS.ASKPASS_UNSUPPORTED_USAGE },
   command_too_long: { ...USAGE, text: TEXTS.ASKPASS_COMMAND_TOO_LONG },
   rejected: { ...NOT_APPROVED, retryable: false, text: TEXTS.ASKPASS_REJECTED },
   expired: { ...NOT_APPROVED, text: TEXTS.ASKPASS_EXPIRED },
