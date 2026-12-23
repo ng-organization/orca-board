@@ -1,250 +1,130 @@
-// #321（307-4）验收预写：gh 替身发文字前加查交办人原话，误拦给一次性放行码。
-//
-// 做法照 outbound-github.no-text-writes.acceptance.e2e.test.ts：起替身启动脚本（tools/check-outbound-github.ts），
-// 真 gh 换成假脚本，假脚本把收到的参数逐个记进文件。只测外面看得到的：退出码、假的真 gh 有没有被调、收到的参数、放行码。
-// 替身照 #320 的默认规则自己找对话：测试把 HOME、XDG_DATA_HOME、XDG_CACHE_HOME 都指到临时目录，
-// 夹具对话摆在这些默认位置下（摆法见 tools/guard/owner-quote/owner-quote-shim-test-fixture.ts），不传任何额外参数。
-//
-// 工人要照着提供的：
-//   - 因原话拦下时，输出里打印一处 `ORCA_BOARD_OWNER_QUOTE_PASS=<放行码>`（等号后可加引号；码只含字母、数字、`-`、`_`），
-//     同时查到密钥或私人词时也照样打印；
-//   - 带着放行码再发 = 同一条 gh 命令、同样的文字，环境变量 ORCA_BOARD_OWNER_QUOTE_PASS 设成那个码。
-//
-// 第 7 条（真实耗时）由负责人量，第 8 条（文档）、第 9 条（check 和 CI）判单时看，不写成测试；
-// 第 6 条另需现有替身测试照过（判单时跑），这里补测「开着原话检查时密钥、私人词照拦」。
-// 夹具里的原话、假密钥、私人词都是编的，不读本机真实对话和缓存。
+// 经真替身发 gh，只看进程边界：退出码、真 gh 收到的调用、输出、放行码从输出取再从环境变量带回。
+// 参数写法、编码、放行码每一项绑定、对话读不了等枚举在 outbound-github.owner-quote.integration.test.ts 里，
+// 公开主干怎么挑远端在 outbound-github.public-main.integration.test.ts 里。
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { buildFakeGitHubToken, spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
-import {
-  CLEAN_TEXTS,
-  DECOY_QUOTE,
-  EXPECTED_SELF_CHECK,
-  PASS_ENV,
-  QUOTE,
-  plantOwnerQuoteHome,
-  readPassCode,
-  selfCheckFixture,
-  type OwnerQuoteHome,
-} from "../owner-quote/owner-quote-shim-test-fixture.ts";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { buildFakeGitHubToken } from "../../testing/fixtures/guard-runner.ts";
+import { cleanupGuardTempDirs } from "../../testing/fixtures/guard-workspace.ts";
+import { GH_REPOS, N, Q, commitFiles, ghSlug, git, httpsUrl, makeGhRepo } from "../owner-quote/owner-quote-public-main-test-fixture.ts";
+import { writeExcludeList } from "../owner-quote/owner-quote-role-test-fixture.ts";
+import { CLEAN_TEXTS, PASS_ENV, QUOTE, readPassCode } from "../owner-quote/owner-quote-shim-test-fixture.ts";
 import { listCacheFiles } from "../owner-quote/owner-quote-test-fixture.ts";
-import { OUTBOUND_GH_SCRIPT, createOutboundGhFixture, type OutboundGhFixture } from "./outbound-gh-test-fixture.ts";
+import {
+  PRIVATE_WORD,
+  openPublicMainGuard,
+  openQuoteGuard,
+  shimBlocked,
+  shimPassed,
+  utf16be,
+  utf16le,
+} from "./outbound-quote-test-fixture.ts";
 
-// 假的真 gh 按行记参数，所以命令行参数里不放换行。
-const ARG_SEP = "\u001f";
+afterEach(cleanupGuardTempDirs);
 
-let fx: OutboundGhFixture;
-let home: OwnerQuoteHome;
-let shimBin: string;
-let realGhPath: string;
-let recordFile: string;
-
-beforeEach(async () => {
-  fx = await createOutboundGhFixture();
-  home = plantOwnerQuoteHome({ tempDir: fx.tempDir, homeDir: fx.fakeHomeDir });
-  const shimDir = join(fx.tempDir, "shim-bin");
-  const realDir = join(fx.tempDir, "real-bin");
-  recordFile = join(fx.tempDir, "real-gh-calls.log");
-  await mkdir(shimDir);
-  await mkdir(realDir);
-  await writeFile(recordFile, "", "utf8");
-  shimBin = join(shimDir, "gh");
-  await writeExecutableScript(
-    shimBin,
-    `#!/usr/bin/env bash\nexec env ORCA_BOARD_GH_SHIM="$0" "${process.execPath}" "${OUTBOUND_GH_SCRIPT}" "$@"\n`,
-  );
-  realGhPath = join(realDir, "gh");
-  await writeExecutableScript(
-    realGhPath,
-    [
-      "#!/usr/bin/env bash",
-      `{ first=1; for a in "$@"; do if [ "$first" = 1 ]; then first=0; else printf '\\037'; fi; printf '%s' "$a"; done; printf '\\n'; } >> "${recordFile}"`,
-      "exit 0",
-      "",
-    ].join("\n"),
-  );
+it("正文带原话被拦并给出放行码；同一条命令带码放行、参数原样；换了 GH_REPO 再用这个码照拦", async () => {
+  const guard = await openQuoteGuard();
+  const args = ["pr", "create", "--title", "调整评论排序", "--body", ` 按要求：${QUOTE.ghBody}。\n\n第二段 `];
+  const env = { GH_REPO: "org-a/repo-1" };
+  const first = await guard.run(args, { env });
+  expect(first.outcome, first.output).toEqual(shimBlocked("原话"));
+  const pass = { [PASS_ENV]: readPassCode(first.output) };
+  const again = await guard.run(args, { env: { ...env, ...pass } });
+  expect(again.outcome, again.output).toEqual(shimPassed(args));
+  const otherRepo = await guard.run(args, { env: { GH_REPO: "org-b/repo-2", ...pass } });
+  expect(otherRepo.outcome, otherRepo.output).toEqual(shimBlocked("原话"));
 });
 
-afterEach(async () => {
-  await fx.cleanup();
-});
-
-type GhResult = Awaited<ReturnType<typeof spawnCommand>>;
-
-function runShim(args: readonly string[], passCode?: string): Promise<GhResult> {
-  const env: Record<string, string | undefined> = {
-    PATH: [join(fx.tempDir, "shim-bin"), join(fx.tempDir, "real-bin"), fx.toolBinDir].join(delimiter),
-    ...home.env,
-    ORCA_BOARD_REAL_GH: realGhPath,
-    ORCA_BOARD_GITLEAKS_BIN: fx.gitleaksPath,
-    ORCA_BOARD_PRIVATE_GITLEAKS: fx.fakePrivateConfigPath,
-    ...(passCode === undefined ? {} : { [PASS_ENV]: passCode }),
-  };
-  return spawnCommand({ bin: shimBin, args, cwd: fx.tempDir, env });
-}
-
-function output(res: GhResult): string {
-  return `${res.stderr}\n${res.stdout}`;
-}
-
-async function realGhCalls(): Promise<readonly (readonly string[])[]> {
-  const text = await readFile(recordFile, "utf8");
-  return text
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => line.split(ARG_SEP));
-}
-
-interface Outcome {
-  readonly exitCode: number | null;
-  readonly realGhCalls: readonly (readonly string[])[];
-}
-
-/** 一次调用外面看得到的结果：替身退出码、到目前为止假的真 gh 收到过的全部调用。 */
-async function outcome(res: GhResult): Promise<Outcome> {
-  return { exitCode: res.code, realGhCalls: await realGhCalls() };
-}
-
-/** 拦下：退出码 1，真 gh 一次都没被调。 */
-const BLOCKED: Outcome = { exitCode: 1, realGhCalls: [] };
-
-/** 照常交给真 gh：退出码跟假的真 gh 一样是 0，真 gh 只被调一次、参数原样。 */
-function passedThrough(args: readonly string[]): Outcome {
-  return { exitCode: 0, realGhCalls: [[...args]] };
-}
-
-/** 先不带码跑一次，返回这次的结果和输出（放行码由测试从输出里取）。 */
-async function firstTry(args: readonly string[]): Promise<{ readonly outcome: Outcome; readonly output: string }> {
-  const res = await runShim(args);
-  return { outcome: await outcome(res), output: output(res) };
-}
-
-async function bodyFile(name: string, text: string): Promise<string> {
-  const filePath = join(fx.tempDir, name);
-  await writeFile(filePath, text, "utf8");
-  return filePath;
-}
-
-it("第 2 条：夹具自检——默认位置下的对话挑出 4 句原话、诱饵对话 2 句，参考比对判得对", () => {
-  expect(selfCheckFixture(home)).toEqual(EXPECTED_SELF_CHECK);
-});
-
-it("第 2 条：gh pr create --body 夹带原话，拦下、不交给真 gh", async () => {
-  const args = ["pr", "create", "--title", "调整评论排序", "--body", `按要求：${QUOTE.ghBody}。`];
-  const res = await runShim(args);
-  expect(await outcome(res), output(res)).toEqual(BLOCKED);
-});
-
-it("第 2 条：gh pr comment --body-file <文件> 夹带原话，拦下、不交给真 gh", async () => {
-  const file = await bodyFile("comment.md", `进展说明\n\n> ${QUOTE.ghFile}\n`);
+it("--body-file 带原话被拦；文件内容改了、发到另一个 PR，旧放行码都不认；内容改回去才认", async () => {
+  const guard = await openQuoteGuard();
+  const original = `进展说明\n\n> ${QUOTE.ghFile}\n`;
+  const file = await guard.writeText("comment.md", original);
   const args = ["pr", "comment", "5", "--body-file", file];
-  const res = await runShim(args);
-  expect(await outcome(res), output(res)).toEqual(BLOCKED);
+  const first = await guard.run(args);
+  expect(first.outcome, first.output).toEqual(shimBlocked("原话"));
+  const env = { [PASS_ENV]: readPassCode(first.output) };
+  const otherPr = await guard.run(["pr", "comment", "6", "--body-file", file], { env });
+  expect(otherPr.outcome, otherPr.output).toEqual(shimBlocked("原话"));
+  await guard.writeText("comment.md", `${original}补一句\n`);
+  const changed = await guard.run(args, { env });
+  expect(changed.outcome, changed.output).toEqual(shimBlocked("原话"));
+  await guard.writeText("comment.md", original);
+  const restored = await guard.run(args, { env });
+  expect(restored.outcome, restored.output).toEqual(shimPassed(args));
 });
 
-it("第 2 条：gh issue comment --body 夹带原话，拦下、不交给真 gh", async () => {
+it.each([
+  { rule: "密钥", text: `token=${buildFakeGitHubToken()}` },
+  { rule: "私人词", text: `部署在 ${PRIVATE_WORD} 上` },
+] as const)("放行码不放行 $rule ：同时带着原话时照样给码，带码再发仍因 $rule 被拦", async ({ rule, text }) => {
+  const guard = await openQuoteGuard();
+  const args = ["issue", "comment", "7", "--body", `${QUOTE.ghBody} ${text}`];
+  const first = await guard.run(args);
+  expect(first.outcome, first.output).toEqual(shimBlocked("原话", rule));
+  const again = await guard.run(args, { env: { [PASS_ENV]: readPassCode(first.output) } });
+  expect(again.outcome, again.output).toEqual(shimBlocked(rule));
+});
+
+it("标准输入、恢复文件里的 UTF-16 原话被拦，恢复文件读不了也拦；干净的 UTF-16 恢复文件放行", async () => {
+  const guard = await openQuoteGuard();
+  const recoverJson = (body: string): Buffer => utf16le(JSON.stringify({ Title: "Weekly sync notes", Body: body }));
+  const stdin = await guard.run(["pr", "comment", "9", "--body-file", "-"], { stdin: utf16be(`Note: ${QUOTE.ghFile}\n`) });
+  expect(stdin.outcome, stdin.output).toEqual(shimBlocked("原话"));
+  const recover = ["pr", "create", "--recover", await guard.writeText("recover.json", recoverJson(QUOTE.ghFile))];
+  const dirty = await guard.run(recover);
+  expect(dirty.outcome, dirty.output).toEqual(shimBlocked("原话"));
+  const missing = await guard.run(["pr", "create", "--recover", join(guard.tempDir, "no-such.json")]);
+  expect(missing.outcome, missing.output).toEqual(shimBlocked("查不了"));
+  await guard.writeText("recover.json", recoverJson(CLEAN_TEXTS[0]));
+  const clean = await guard.run(recover);
+  expect(clean.outcome, clean.output).toEqual(shimPassed(recover));
+});
+
+it("--fill 从提交说明正文（不在首行）带出原话被拦；只有干净提交时放行", async () => {
+  const guard = await openQuoteGuard();
+  const cwd = join(guard.tempDir, "fill-repo");
+  await mkdir(cwd);
+  await git(guard.git, cwd, ["init", "-q", "-b", "main"]);
+  await commitFiles(guard.git, cwd, { "base.txt": "base\n" }, "base");
+  await git(guard.git, cwd, ["checkout", "-q", "-b", "feat"]);
+  const args = ["pr", "create", "--fill"];
+  await commitFiles(guard.git, cwd, { "clean.txt": "clean\n" }, `功能改动\n\n${CLEAN_TEXTS[0]}`);
+  const clean = await guard.run(args, { cwd });
+  expect(clean.outcome, clean.output).toEqual(shimPassed(args));
+  await commitFiles(guard.git, cwd, { "feat.txt": "feat\n" }, `功能改动\n\n${QUOTE.commitMsg}`);
+  const dirty = await guard.run(args, { cwd });
+  expect(dirty.outcome, dirty.output).toEqual(shimBlocked("原话"));
+});
+
+it("公开主干上已有的原话放行；没有的照拦；发到主干没有这句的另一个仓库照拦", async () => {
+  const guard = await openPublicMainGuard();
+  const cwd = join(guard.tempDir, "repo");
+  await makeGhRepo(guard.git, cwd, { remotes: [{ name: "origin", url: httpsUrl(GH_REPOS.httpsQ), mainHasQ: true }] });
+  const args = ["issue", "create", "--title", "发版记录", "--body", `按要求：${Q}。`];
+  const published = await guard.run(args, { cwd });
+  expect(published.outcome, published.output).toEqual(shimPassed(args));
+  const unpublished = await guard.run(["issue", "comment", "7", "--body", `${Q}；${N}`], { cwd });
+  expect(unpublished.outcome, unpublished.output).toEqual(shimBlocked("原话"));
+  await git(guard.git, cwd, ["remote", "add", "upstream", httpsUrl(GH_REPOS.otherClean)]);
+  await git(guard.git, cwd, ["update-ref", "refs/remotes/upstream/main", "main"]);
+  const elsewhere = await guard.run([...args, "-R", ghSlug(GH_REPOS.otherClean)], { cwd });
+  expect(elsewhere.outcome, elsewhere.output).toEqual(shimBlocked("原话"));
+});
+
+it("替身读默认位置的排除清单：清单里的对话跳过、别的照查，清单写错时干净文字也拦；缓存建在 XDG_CACHE_HOME 下", async () => {
+  const guard = await openQuoteGuard();
+  const [claudeSession = ""] = guard.home.sessionIds;
+  writeExcludeList(guard.excludeFile, [`session ${claudeSession}`]);
   const args = ["issue", "comment", "7", "--body", `复述一下：${QUOTE.commitMsg}`];
-  const res = await runShim(args);
-  expect(await outcome(res), output(res)).toEqual(BLOCKED);
-});
-
-it("第 2 条：不含原话的 gh pr create --body 照常交给真 gh", async () => {
-  const args = ["pr", "create", "--title", "调整发布脚本", "--body", CLEAN_TEXTS[0]];
-  const res = await runShim(args);
-  expect(await outcome(res), output(res)).toEqual(passedThrough(args));
-});
-
-it("第 2 条：不含原话的 gh pr comment --body-file <文件> 照常交给真 gh", async () => {
-  const file = await bodyFile("clean.md", `${CLEAN_TEXTS[1]}\n${CLEAN_TEXTS[2]}\n`);
-  const args = ["pr", "comment", "5", "--body-file", file];
-  const res = await runShim(args);
-  expect(await outcome(res), output(res)).toEqual(passedThrough(args));
-});
-
-it("第 2 条：不含原话的 gh issue comment --body 照常交给真 gh", async () => {
-  const args = ["issue", "comment", "7", "--body", CLEAN_TEXTS[2]];
-  const res = await runShim(args);
-  expect(await outcome(res), output(res)).toEqual(passedThrough(args));
-});
-
-it("第 3 条：被拦时打印放行码；同样的命令、同样的文字带着放行码再发一次能过", async () => {
-  const args = ["pr", "create", "--title", "调整评论排序", "--body", `按要求：${QUOTE.ghBody}。`];
-  const first = await firstTry(args);
-  expect(first.outcome, first.output).toEqual(BLOCKED);
-  const code = readPassCode(first.output);
-  const res = await runShim(args, code);
-  expect(await outcome(res), output(res)).toEqual(passedThrough(args));
-});
-
-it("第 3 条：改了 PR 说明的文字，再用这个码照样拦", async () => {
-  const args = ["pr", "create", "--title", "调整评论排序", "--body", `按要求：${QUOTE.ghBody}。`];
-  const first = await firstTry(args);
-  expect(first.outcome, first.output).toEqual(BLOCKED);
-  const code = readPassCode(first.output);
-  const changed = ["pr", "create", "--title", "调整评论排序", "--body", `按要求：${QUOTE.ghBody}。另外补一句。`];
-  const res = await runShim(changed, code);
-  expect(await outcome(res), output(res)).toEqual(BLOCKED);
-});
-
-it("第 3 条：--body-file 引用的文件内容改了，再用这个码照样拦", async () => {
-  const file = await bodyFile("comment.md", `进展说明\n\n> ${QUOTE.ghFile}\n`);
-  const args = ["pr", "comment", "5", "--body-file", file];
-  const first = await firstTry(args);
-  expect(first.outcome, first.output).toEqual(BLOCKED);
-  const code = readPassCode(first.output);
-  await writeFile(file, `进展说明（改过）\n\n> ${QUOTE.ghFile}\n`, "utf8");
-  const res = await runShim(args, code);
-  expect(await outcome(res), output(res)).toEqual(BLOCKED);
-});
-
-it("第 3 条：换一个命令（同样的文字评论到另一个 PR），再用这个码照样拦", async () => {
-  const file = await bodyFile("comment.md", `进展说明\n\n> ${QUOTE.ghFile}\n`);
-  const first = await firstTry(["pr", "comment", "5", "--body-file", file]);
-  expect(first.outcome, first.output).toEqual(BLOCKED);
-  const code = readPassCode(first.output);
-  const other = ["pr", "comment", "6", "--body-file", file];
-  const res = await runShim(other, code);
-  expect(await outcome(res), output(res)).toEqual(BLOCKED);
-});
-
-it("第 4 条：同时夹带原话和假密钥，带着放行码照样被拦，报出密钥规则", async () => {
-  const args = ["issue", "comment", "7", "--body", `${QUOTE.ghBody} token=${buildFakeGitHubToken()}`];
-  const first = await firstTry(args);
-  expect(first.outcome, first.output).toEqual(BLOCKED);
-  const code = readPassCode(first.output);
-  const again = await runShim(args, code);
-  expect(await outcome(again), output(again)).toEqual(BLOCKED);
-  expect(output(again)).toContain("github-pat");
-});
-
-it("第 4 条：同时夹带原话和私人词，带着放行码照样被拦，报出私人词规则", async () => {
-  const args = ["pr", "comment", "3", "--body", `${QUOTE.ghBody}，部署在 fake-host-alpha-88 上`];
-  const first = await firstTry(args);
-  expect(first.outcome, first.output).toEqual(BLOCKED);
-  const code = readPassCode(first.output);
-  const again = await runShim(args, code);
-  expect(await outcome(again), output(again)).toEqual(BLOCKED);
-  expect(output(again)).toContain("fake-private-host");
-});
-
-it("第 5 条：替身只读测试指定的临时目录——默认位置以外诱饵对话里的原话照常交给真 gh，原话库缓存落在测试的 XDG_CACHE_HOME 下", async () => {
-  const args = ["issue", "comment", "9", "--body", `${DECOY_QUOTE.outsideTree}；${DECOY_QUOTE.ignoredXdgData}`];
-  const res = await runShim(args);
-  expect(await outcome(res), output(res)).toEqual(passedThrough(args));
-  expect(listCacheFiles(home.xdgCacheHome).length, "原话库缓存应建在测试的 XDG_CACHE_HOME 下").toBeGreaterThan(0);
-  expect(existsSync(join(home.homeDir, ".cache", "orca-board")), "设了 XDG_CACHE_HOME 就不该往 $HOME/.cache 写").toBe(false);
-});
-
-it("第 6 条：开着原话检查（有夹具对话）时，不含原话的假密钥、私人词照拦", async () => {
-  const secretArgs = ["pr", "comment", "2", "--body", `token=${buildFakeGitHubToken()}`];
-  const secret = await runShim(secretArgs);
-  expect(await outcome(secret), output(secret)).toEqual(BLOCKED);
-  expect(output(secret)).toContain("github-pat");
-
-  const privArgs = ["issue", "comment", "2", "--body", "部署在 fake-host-alpha-88 上"];
-  const priv = await runShim(privArgs);
-  expect(await outcome(priv), output(priv)).toEqual(BLOCKED);
-  expect(output(priv)).toContain("fake-private-host");
+  const skipped = await guard.run(args);
+  expect(skipped.outcome, skipped.output).toEqual(shimPassed(args));
+  const kept = await guard.run(["issue", "comment", "7", "--body", `复述一下：${QUOTE.fileLine}`]);
+  expect(kept.outcome, kept.output).toEqual(shimBlocked("原话"));
+  writeExcludeList(guard.excludeFile, ["workdir /tmp/old-role-worktrees"]);
+  const broken = await guard.run(["issue", "comment", "8", "--body", CLEAN_TEXTS[0]]);
+  expect(broken.outcome, broken.output).toEqual(shimBlocked("查不了"));
+  expect(broken.output).not.toContain("old-role-worktrees");
+  expect(listCacheFiles(guard.home.xdgCacheHome)).not.toEqual([]);
+  expect(existsSync(join(guard.home.homeDir, ".cache", "orca-board"))).toBe(false);
 });

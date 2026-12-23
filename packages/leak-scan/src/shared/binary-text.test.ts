@@ -21,6 +21,10 @@ const SAMPLES = [
     }),
   },
   {
+    label: "mostly English Markdown with one Chinese line",
+    text: "## Weekly sync notes (v2.3)\n\n- Status: unit tests are green.\n- Note: 重复的手机号先列出来让人逐条确认\n- Next: run the full regression suite on Monday.\n",
+  },
+  {
     label: "surrogate pairs and symbols",
     text: "Release check 🚀 — 状态：已完成验证，准备推送！\n",
   },
