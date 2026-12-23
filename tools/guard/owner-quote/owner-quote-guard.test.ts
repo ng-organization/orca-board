@@ -168,6 +168,10 @@ it("缓存锁超时时按 fail-closed 报错，写清本工具链占锁者或外
   expect(repairHolderMsg).toContain("修复原话库索引");
   expect(repairHolderMsg).not.toContain("布隆过滤器");
 
+  const candidates = [{ pid: 61616, operation: "update" }, { pid: 71717, operation: "init" }] as const;
+  const unconfirmed = new OwnerQuoteCacheError("cache_io_error", "SQLITE_BUSY", { kind: "unconfirmed", candidates });
+  expect(formatSafeOwnerQuoteError(unconfirmed, "发")).toMatch(/SQLITE_BUSY.*pid=61616，操作：同步更新原话库；pid=71717，操作：初始化原话库.*未登记的外部或未知进程.*不能查就不发/u);
+
   const unregisteredHolderMsg = formatSafeOwnerQuoteError(
     new OwnerQuoteCacheError("cache_io_error", "SQLITE_LOCKED", { kind: "unregistered" }),
     "发",

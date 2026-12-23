@@ -75,7 +75,7 @@ function captureCacheError(fn: () => void): {
 }
 
 it(
-  "finding 1: SQLITE_BUSY preserves live DB, allows WAL readers, and attributes lock holders",
+  "finding 1: SQLITE_BUSY preserves live DB, allows WAL readers, and never names the querying process as holder",
   () => {
     const dir = makeTempDir("oq-rev1-");
     const claudeRoot = join(dir, "claude");
@@ -98,7 +98,7 @@ it(
         expect(writeErr).toEqual({
           code: "cache_io_error",
           fsCode: "SQLITE_BUSY",
-          lockHolder: { kind: "toolchain", pid: process.pid, operation: "update" },
+          lockHolder: { kind: "unregistered" },
         });
       } finally {
         concurrentReader.close();

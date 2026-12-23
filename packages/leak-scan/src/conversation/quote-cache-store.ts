@@ -12,6 +12,7 @@ import {
 import {
   OwnerQuoteCacheError, acquireWriteLockWithHolder, ensureCacheDirWritable, tightenDbFilePermissions,
   toCacheIoError, type OwnerQuoteCacheErrorCode, type OwnerQuoteLockHolder, type OwnerQuoteLockOperation,
+  type OwnerQuoteLockProcess,
 } from "../shared/sqlite-cache-error.ts";
 import { readCacheMetaState, type StoredFileRow, type UpsertFileInput } from "./quote-cache-schema.ts";
 
@@ -22,6 +23,7 @@ export {
   type OwnerQuoteCacheErrorCode,
   type OwnerQuoteLockHolder,
   type OwnerQuoteLockOperation,
+  type OwnerQuoteLockProcess,
   type PostingInsertRow,
   type StoredFileRow,
 };
