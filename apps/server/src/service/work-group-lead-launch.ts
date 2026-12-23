@@ -142,11 +142,11 @@ async function allocateUniqueGroupId(herdrClient: HerdrClientPort, issueNumber: 
   throw new Error("failed to allocate unique work group id");
 }
 
-function buildLeadLabels(groupId: WorkGroupDocGroupId, displayName: string, issueNumber: number, role: RoleEntry, program: AiProgramEntry): Record<string, string> {
+function buildLeadLabels(groupId: WorkGroupDocGroupId, displayName: string, input: StartWorkGroupInput, role: RoleEntry, program: AiProgramEntry): Record<string, string> {
   const effort = role.effort ?? parseModelMetadata(role.model).effort;
   const primaryAccountAlias = normalizeRoleAccountAliases(role.accountAlias)[0];
   return {
-    group: groupId, "orca.managed": "1", "orca.role": role.id, "orca.ticket": String(issueNumber),
+    group: groupId, "orca.managed": "1", "orca.project": input.projectId, "orca.role": role.id, "orca.ticket": String(input.issueNumber),
     "orca.model": role.model, "orca.provider": program.id, "orca.name": displayName,
     ...(effort !== null ? { "orca.effort": effort } : {}),
     ...(primaryAccountAlias !== undefined ? { "orca.account": primaryAccountAlias } : {}),
@@ -243,7 +243,7 @@ async function stageAndRunLeadTerminal(params: {
   state.staged = staged;
   const terminal = await deps.herdrDispatch.runTerminal({
     parent: baseAddress, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), name: displayName, argv: staged.command,
-    labels: buildLeadLabels(groupId, displayName, input.issueNumber, role, program),
+    labels: buildLeadLabels(groupId, displayName, input, role, program),
     env: {
       ...staged.providerEnv, PATH: `${staged.dirPath}:${staged.devicePath}`, ORCA_API_URL: backendUrl,
       ORCA_TOKEN_FILE: staged.credentialFilePath, ORCA_WORK_GROUP_ID: groupId, ORCA_ROLE: role.id, ORCA_MACHINE: LOCAL_MACHINE_CODE,
