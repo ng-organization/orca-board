@@ -1,0 +1,203 @@
+import * as fs from "node:fs";
+import { mkdir as mkdirNamed } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ledgerEnvChanges, literalPathsIn } from "./temp-ledger-hooks-process.ts";
+import { TEMP_LEDGER_ENV, decodeRuns, encodeRuns, ledgerFileOf } from "./temp-ledger-recorder.ts";
+import { closeTempLedger, leaveTempLedger, openTempLedger } from "./temp-ledger.ts";
+
+interface LedgerSandbox {
+  readonly root: string;
+  readonly runRoot: string;
+  readonly shared: string;
+  /** 指向 shared 的符号链接，像 macOS 的 /tmp。 */
+  readonly alias: string;
+}
+
+let box: LedgerSandbox;
+
+beforeEach(() => {
+  const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "temp-ledger-unit-")));
+  box = { root, runRoot: join(root, "run"), shared: join(root, "shared"), alias: join(root, "alias") };
+  fs.mkdirSync(box.runRoot);
+  fs.mkdirSync(box.shared);
+  fs.symlinkSync(box.shared, box.alias);
+  fs.writeFileSync(join(root, "source"), "x");
+  openTempLedger({ runRoot: box.runRoot, baseDirs: [box.shared] });
+});
+
+afterEach(() => {
+  leaveTempLedger(box.runRoot);
+  fs.rmSync(box.root, { recursive: true, force: true });
+});
+
+const at = (name: string): string => join(box.shared, name);
+const source = (): string => join(box.root, "source");
+const recorded = (): string[] => [...closeTempLedger(box.runRoot)].map((path) => basename(path)).sort();
+const present = (): string[] => fs.readdirSync(box.shared).filter((name) => name.startsWith("orca-")).sort();
+
+describe("temp ledger records every way an orca-* entry can appear", () => {
+  it("sync calls", () => {
+    fs.mkdirSync(join(box.shared, "orca-mkdir", "a", "b"), { recursive: true });
+    fs.mkdtempSync(at("orca-mkdtemp-"));
+    fs.mkdtempDisposableSync(at("orca-disposable-"));
+    fs.writeFileSync(at("orca-write"), "x");
+    fs.appendFileSync(at("orca-append"), "x");
+    fs.closeSync(fs.openSync(Buffer.from(at("orca-open")), "w"));
+    fs.closeSync(fs.openSync(at("orca-open-numeric"), fs.constants.O_CREAT | fs.constants.O_WRONLY));
+    fs.copyFileSync(source(), at("orca-copy"));
+    fs.cpSync(source(), at("orca-cp"));
+    fs.linkSync(source(), at("orca-link"));
+    fs.symlinkSync(source(), at("orca-symlink"));
+    fs.renameSync(source(), at("orca-rename"));
+    new DatabaseSync(at("orca-sqlite")).close();
+    expect(present()).toHaveLength(13);
+    expect(recorded()).toEqual(present());
+  });
+
+  it("promise calls, including named imports", async () => {
+    const calls = fs.promises;
+    await mkdirNamed(at("orca-mkdir"));
+    await calls.mkdtemp(at("orca-mkdtemp-"));
+    await calls.mkdtempDisposable(at("orca-disposable-"));
+    await calls.writeFile(at("orca-write"), "x");
+    await calls.appendFile(at("orca-append"), "x");
+    await (await calls.open(at("orca-open"), "a")).close();
+    await calls.copyFile(source(), at("orca-copy"));
+    await calls.cp(source(), at("orca-cp"));
+    await calls.link(source(), at("orca-link"));
+    await calls.symlink(source(), at("orca-symlink"));
+    await calls.rename(source(), at("orca-rename"));
+    expect(present()).toHaveLength(11);
+    expect(recorded()).toEqual(present());
+  });
+
+});
+
+describe("temp ledger records callback-style creators and sockets", () => {
+  it("callback calls and write streams", async () => {
+    await promisify(fs.mkdir)(at("orca-mkdir"));
+    await promisify(fs.mkdtemp)(at("orca-mkdtemp-"));
+    await promisify(fs.writeFile)(at("orca-write"), "x");
+    await promisify(fs.appendFile)(at("orca-append"), "x");
+    fs.closeSync(await promisify(fs.open)(at("orca-open"), "wx"));
+    await promisify(fs.copyFile)(source(), at("orca-copy"));
+    await promisify(fs.cp)(source(), at("orca-cp"));
+    await promisify(fs.link)(source(), at("orca-link"));
+    await promisify(fs.symlink)(source(), at("orca-symlink"));
+    await promisify(fs.rename)(source(), at("orca-rename"));
+    const stream = fs.createWriteStream(at("orca-stream"));
+    await new Promise((done) => { stream.end(done); });
+    expect(present()).toHaveLength(11);
+    expect(recorded()).toEqual(present());
+  });
+
+  it("unix sockets", async () => {
+    const base = fs.mkdtempSync(join(process.env["ORCA_SHORT_SOCKET_DIR"] ?? tmpdir(), "led-"));
+    const run = join(box.root, "socket-run");
+    fs.mkdirSync(run);
+    openTempLedger({ runRoot: run, baseDirs: [fs.realpathSync(base)] });
+    const servers = [createServer(), createServer()];
+    try {
+      await new Promise<void>((done) => { servers[0]?.listen(join(base, "orca-1"), done); });
+      await new Promise<void>((done) => { servers[1]?.listen({ path: join(base, "orca-2") }, done); });
+      expect([...closeTempLedger(run)].map((path) => basename(path)).sort()).toEqual(["orca-1", "orca-2"]);
+    } finally {
+      leaveTempLedger(run);
+      for (const server of servers) await new Promise((done) => { server.close(done); });
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("temp ledger records only what this run made", () => {
+  it("resolves symlinked bases to the real path", () => {
+    fs.writeFileSync(join(box.alias, "orca-alias"), "x");
+    expect([...closeTempLedger(box.runRoot)]).toEqual([at("orca-alias")]);
+  });
+
+  it("skips entries that already existed, deeper or unrelated paths, reads, and failed calls", async () => {
+    leaveTempLedger(box.runRoot);
+    fs.mkdirSync(at("orca-others"));
+    fs.rmSync(ledgerFileOf(box.runRoot));
+    openTempLedger({ runRoot: box.runRoot, baseDirs: [box.shared] });
+
+    fs.mkdirSync(at("orca-others"), { recursive: true });
+    fs.writeFileSync(join(at("orca-others"), "orca-inner"), "x");
+    fs.writeFileSync(at("plain"), "x");
+    expect(() => fs.openSync(at("orca-missing"), "r")).toThrow(/ENOENT/u);
+    expect(() => { fs.copyFileSync(join(box.root, "nope"), at("orca-failed-sync")); }).toThrow(/ENOENT/u);
+    await expect(fs.promises.mkdir(join(at("orca-failed-promise"), "deep"))).rejects.toThrow(/ENOENT/u);
+    await expect(promisify(fs.writeFile)(join(at("orca-failed-callback"), "deep"), "x")).rejects.toThrow(/ENOENT/u);
+    expect(recorded()).toEqual([]);
+  });
+
+  it("keeps names, arity and results of the wrapped calls", () => {
+    expect([fs.mkdirSync.name, fs.mkdir.length, fs.promises.mkdir.name]).toEqual(["mkdirSync", 3, "mkdir"]);
+    expect(fs.mkdirSync(join(at("orca-result"), "a"), { recursive: true })).toBe(at("orca-result"));
+  });
+});
+
+describe("temp ledger never treats a broken ledger as no leaks", () => {
+  const breakWrites = (): void => {
+    fs.rmSync(ledgerFileOf(box.runRoot));
+    fs.mkdirSync(ledgerFileOf(box.runRoot));
+  };
+
+  it("refuses to create the entry when the ledger is not writable, in all three styles", async () => {
+    breakWrites();
+    const problem = /ledger is not writable/u;
+    expect(() => { fs.mkdirSync(at("orca-sync")); }).toThrow(problem);
+    await expect(fs.promises.mkdir(at("orca-promise"))).rejects.toThrow(problem);
+    expect(() => { fs.mkdir(at("orca-callback"), () => undefined); }).toThrow(problem);
+    await expect(promisify(fs.mkdtemp)(at("orca-mkdtemp-"))).rejects.toThrow(problem);
+    expect(fs.readdirSync(box.shared).filter((name) => !name.startsWith("orca-mkdtemp-"))).toEqual([]);
+  });
+
+  it("reports an unwritable, missing or corrupt ledger when the run ends", () => {
+    fs.appendFileSync(ledgerFileOf(box.runRoot), "add half-a-line\n");
+    expect(() => closeTempLedger(box.runRoot)).toThrow(/ledger is corrupt .*line 1/u);
+    fs.rmSync(ledgerFileOf(box.runRoot));
+    expect(() => closeTempLedger(box.runRoot)).toThrow(/ledger is not writable/u);
+    fs.mkdirSync(ledgerFileOf(box.runRoot));
+    expect(() => closeTempLedger(box.runRoot)).toThrow(/ledger is not writable/u);
+  });
+
+  it("does not fail a process that outlives a run whose directory is already gone", () => {
+    fs.rmSync(box.runRoot, { recursive: true });
+    fs.mkdirSync(at("orca-late"));
+    expect(fs.existsSync(at("orca-late"))).toBe(true);
+  });
+});
+
+describe("temp ledger hand-over to child processes", () => {
+  it("appends the preload to existing NODE_OPTIONS once and passes on every active run", () => {
+    const first = ledgerEnvChanges((key) => (key === "NODE_OPTIONS" ? "--import=/x/probe.mjs" : undefined));
+    expect(first["NODE_OPTIONS"]).toMatch(/^--import=\/x\/probe\.mjs "?--require=.*temp-ledger\.ts"?$/u);
+    expect(decodeRuns(first[TEMP_LEDGER_ENV] ?? "").at(-1)).toEqual({ runRoot: box.runRoot, baseDirs: [box.shared] });
+    expect(ledgerEnvChanges((key) => first[key])).toEqual({});
+  });
+
+  it("round-trips paths with separators and rejects a malformed value", () => {
+    const runs = [{ runRoot: "/a;b/c,d %", baseDirs: ["/x y", "/z"] }];
+    expect(decodeRuns(encodeRuns(runs))).toEqual(runs);
+    expect(() => decodeRuns("/only-root")).toThrow(new RegExp(TEMP_LEDGER_ENV, "u"));
+  });
+
+  it.each([
+    ["mkdir '/s/orca-a' && touch /s/orca-b;", ["/s/orca-a", "/s/orca-b"]],
+    ["--dir=/s/orca-c", ["/s/orca-c"]],
+    ["mkdir \"/s p/orca-d\"", ["/s p/orca-d"]],
+    ["/s/orca-e", ["/s/orca-e"]],
+  ])("finds the literal absolute paths in %s", (argument, paths) => {
+    expect(literalPathsIn(argument)).toEqual(expect.arrayContaining(paths));
+  });
+
+  it("ignores variables, globs and relative paths in command text", () => {
+    expect(literalPathsIn("mkdir /s/orca-$X /s/orca-* rel/s/orca-f")).toEqual([]);
+  });
+});

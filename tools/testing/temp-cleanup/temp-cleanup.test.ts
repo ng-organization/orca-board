@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,12 +19,8 @@ import {
   isPidAlive,
   pruneCompileCacheDir,
 } from "./temp-cleanup-fs.ts";
-import {
-  RUN_META_FILE_NAME,
-  checkNoNewOrcaEntries,
-  formatRunMeta,
-  takeOrcaEntriesSnapshot,
-} from "./temp-cleanup-run.ts";
+import { checkNoNewOrcaEntries, takeOrcaEntriesSnapshot } from "./temp-cleanup-leak-check.ts";
+import { RUN_META_FILE_NAME, formatRunMeta } from "./temp-cleanup-run.ts";
 
 const WORK_DIRS: string[] = [];
 
@@ -159,126 +155,128 @@ describe("temp-cleanup-fs", () => {
   });
 });
 
-describe("temp-cleanup-run snapshot", () => {
-  it("detects only newly added orca-* entries in snapshot comparison", async () => {
-    const work = await makeTempWork();
-    const sys = join(work, "sys");
-    const shortBase = join(work, "short");
-    await mkdir(join(sys, "orca-existing"), { recursive: true });
-    await mkdir(shortBase, { recursive: true });
+interface LeakSandbox {
+  readonly sys: string;
+  readonly shortBase: string;
+}
 
+const LIVE_OTHER_PID = 2222;
+const DEAD_PID = 3333;
+const CURRENT_PID = 1111;
+const judgedAs = (...ownPaths: readonly string[]): Parameters<typeof checkNoNewOrcaEntries>[1] => ({
+  ownPaths: new Set(ownPaths),
+  currentPid: CURRENT_PID,
+  checkPidAlive: (pid) => pid === LIVE_OTHER_PID || pid === CURRENT_PID,
+});
+const CLEAN = { leakMessage: null, hints: [] };
+
+/** 路径先解开符号链接：账上和名单上的路径都按真实路径比。 */
+async function makeLeakSandbox(): Promise<LeakSandbox> {
+  const work = await realpath(await makeTempWork());
+  const dirs = { sys: join(work, "sys"), shortBase: join(work, "short") };
+  await Promise.all([mkdir(dirs.sys), mkdir(dirs.shortBase)]);
+  return dirs;
+}
+
+async function writeOwnerMeta(dir: string, pid: number): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, RUN_META_FILE_NAME), formatRunMeta({ pid, uid: null, shortSocketDir: null }), "utf8");
+}
+
+describe("temp-cleanup leak check", () => {
+  it("fails only for newly added entries in this run's ledger and hints about the rest", async () => {
+    const { sys, shortBase } = await makeLeakSandbox();
+    await mkdir(join(sys, "orca-existing"));
     const snap = await takeOrcaEntriesSnapshot(sys, shortBase);
-    expect(await checkNoNewOrcaEntries(snap)).toBeNull();
+    expect(await checkNoNewOrcaEntries(snap, judgedAs(join(sys, "orca-existing")))).toEqual(CLEAN);
 
     await rm(join(sys, "orca-existing"), { recursive: true, force: true });
-    expect(await checkNoNewOrcaEntries(snap)).toBeNull();
+    expect(await checkNoNewOrcaEntries(snap, judgedAs())).toEqual(CLEAN);
 
-    await mkdir(join(sys, "orca-leaked-1"), { recursive: true });
-    await mkdir(join(shortBase, "orca-s-leaked-2"), { recursive: true });
-    const msg = await checkNoNewOrcaEntries(snap);
-    expect(msg).not.toBeNull();
-    expect(msg).toContain("orca-leaked-1");
-    expect(msg).toContain("orca-s-leaked-2");
+    await Promise.all([mkdir(join(sys, "orca-own-1")), mkdir(join(shortBase, "orca-s-own-2")), writeFile(join(sys, "orca-other.lock"), "x")]);
+    const { leakMessage, hints } = await checkNoNewOrcaEntries(snap, judgedAs(join(sys, "orca-own-1"), join(shortBase, "orca-s-own-2")));
+    expect(leakMessage).toContain("orca-own-1");
+    expect(leakMessage).toContain("orca-s-own-2");
+    expect(leakMessage).not.toContain("orca-other.lock");
+    expect(hints).toEqual([expect.stringMatching(/orca-other\.lock .*neither its name nor its metadata/u)]);
   });
 
-  it("ignores concurrent live vitest runs while flagging own or dead-process leftovers", async () => {
-    const work = await makeTempWork();
-    const sys = join(work, "sys");
-    const shortBase = join(work, "short");
-    await Promise.all([mkdir(sys, { recursive: true }), mkdir(shortBase, { recursive: true })]);
+  it("judges by metadata owner: live other run is silent, dead other run is a hint, current pid is a leak", async () => {
+    const { sys, shortBase } = await makeLeakSandbox();
     const snap = await takeOrcaEntriesSnapshot(sys, shortBase);
+    await writeOwnerMeta(join(shortBase, "orca-s-other-live"), LIVE_OTHER_PID);
+    expect(await checkNoNewOrcaEntries(snap, judgedAs())).toEqual(CLEAN);
 
-    const writeMeta = async (name: string, pid: number): Promise<void> => {
-      const dir = join(shortBase, name);
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, RUN_META_FILE_NAME), formatRunMeta({ pid, uid: null, shortSocketDir: null }), "utf8");
-    };
-    await writeMeta("orca-s-other-live", 2222);
-    expect(await checkNoNewOrcaEntries(snap, { currentPid: 1111, checkPidAlive: (pid) => pid === 2222 })).toBeNull();
-
-    await writeMeta("orca-s-own", 1111);
-    await writeMeta("orca-s-dead", 3333);
-    const msg = await checkNoNewOrcaEntries(snap, { currentPid: 1111, checkPidAlive: (pid) => pid === 2222 || pid === 1111 });
-    expect(msg).not.toBeNull();
-    expect(msg).not.toContain("orca-s-other-live");
-    expect(msg).toContain("orca-s-own");
-    expect(msg).toContain("orca-s-dead");
+    await writeOwnerMeta(join(shortBase, "orca-s-own"), CURRENT_PID);
+    await writeOwnerMeta(join(shortBase, "orca-s-dead"), DEAD_PID);
+    const { leakMessage, hints } = await checkNoNewOrcaEntries(snap, judgedAs());
+    expect(leakMessage).toContain("orca-s-own");
+    expect(leakMessage).not.toMatch(/orca-s-other-live|orca-s-dead/u);
+    expect(hints).toEqual([expect.stringMatching(/orca-s-dead .*3333 has exited/u)]);
   });
 
-  it("ignores concurrent live pid dirs without meta yet while flagging ownerless orca-leaked-*", async () => {
-    const work = await makeTempWork();
-    const sys = join(work, "sys");
-    const shortBase = join(work, "short");
-    await Promise.all([mkdir(sys, { recursive: true }), mkdir(shortBase, { recursive: true })]);
+  it("judges by the pid in the name when there is no metadata yet, and lets the ledger override a live or dead owner", async () => {
+    const { sys, shortBase } = await makeLeakSandbox();
     const snap = await takeOrcaEntriesSnapshot(sys, shortBase);
+    await Promise.all([mkdir(join(sys, "orca-test-run-2222-creating")), mkdir(join(shortBase, "orca-s-2222-creating"))]);
+    expect(await checkNoNewOrcaEntries(snap, judgedAs())).toEqual(CLEAN);
 
-    await mkdir(join(sys, "orca-test-run-2222-creating"), { recursive: true });
-    await mkdir(join(shortBase, "orca-s-2222-creating"), { recursive: true });
-    expect(await checkNoNewOrcaEntries(snap, { currentPid: 1111, checkPidAlive: (pid) => pid === 2222 })).toBeNull();
+    await Promise.all([mkdir(join(sys, "orca-test-run-1111-own")), mkdir(join(shortBase, "orca-s-3333-dead"))]);
+    const byName = await checkNoNewOrcaEntries(snap, judgedAs());
+    expect(byName.leakMessage).toContain("orca-test-run-1111-own");
+    expect(byName.leakMessage).not.toMatch(/2222|3333/u);
+    expect(byName.hints).toEqual([expect.stringContaining("orca-s-3333-dead")]);
 
-    await mkdir(join(sys, "orca-leaked-noowner"), { recursive: true });
-    await mkdir(join(sys, "orca-test-run-1111-own"), { recursive: true });
-    await mkdir(join(shortBase, "orca-s-3333-dead"), { recursive: true });
-    const msg = await checkNoNewOrcaEntries(snap, { currentPid: 1111, checkPidAlive: (pid) => pid === 2222 || pid === 1111 });
-    expect(msg).not.toBeNull();
-    expect(msg).not.toContain("orca-test-run-2222-creating");
-    expect(msg).not.toContain("orca-s-2222-creating");
-    expect(msg).toContain("orca-leaked-noowner");
-    expect(msg).toContain("orca-test-run-1111-own");
-    expect(msg).toContain("orca-s-3333-dead");
+    const byLedger = await checkNoNewOrcaEntries(snap, judgedAs(join(sys, "orca-test-run-2222-creating"), join(shortBase, "orca-s-3333-dead")));
+    expect(byLedger.leakMessage).toContain("orca-test-run-2222-creating");
+    expect(byLedger.leakMessage).toContain("orca-s-3333-dead");
+    expect(byLedger.hints).toEqual([]);
+  });
+
+  it("only hints when another owner's metadata cannot be read", async () => {
+    const { sys, shortBase } = await makeLeakSandbox();
+    const snap = await takeOrcaEntriesSnapshot(sys, shortBase);
+    await mkdir(join(sys, "orca-odd", RUN_META_FILE_NAME), { recursive: true });
+    const { leakMessage, hints } = await checkNoNewOrcaEntries(snap, judgedAs());
+    expect(leakMessage).toBeNull();
+    expect(hints).toEqual([expect.stringMatching(/orca-odd .*metadata cannot be read/u)]);
   });
 });
 
-describe("temp-cleanup-run live parent tmpdir guard", () => {
-  it("skips systemTmpDir scan inside a live parent run root while still checking shortSocketBaseDir", async () => {
-    const work = await makeTempWork();
+describe("temp-cleanup leak check inside another run's tmp", () => {
+  it("stays quiet about siblings of a live parent run but still fails for its own entries", async () => {
+    const { sys: work, shortBase } = await makeLeakSandbox();
     const parentRun = join(work, "orca-test-run-2222-parent");
     const parentTmp = join(parentRun, "tmp");
-    const shortBase = join(work, "short");
-    await Promise.all([mkdir(parentTmp, { recursive: true }), mkdir(shortBase, { recursive: true })]);
-    await writeFile(join(parentRun, RUN_META_FILE_NAME), formatRunMeta({ pid: 2222, uid: null, shortSocketDir: null }), "utf8");
-
+    await writeOwnerMeta(parentRun, LIVE_OTHER_PID);
+    await mkdir(parentTmp);
     const snap = await takeOrcaEntriesSnapshot(parentTmp, shortBase);
-    await mkdir(join(parentTmp, "orca-fake-herdr-sibling"), { recursive: true });
-    await mkdir(join(parentTmp, "orca-u5-642-sibling"), { recursive: true });
+    await mkdir(join(parentTmp, "orca-fake-herdr-sibling"));
+    expect(await checkNoNewOrcaEntries(snap, judgedAs())).toEqual(CLEAN);
 
-    const opts = { currentPid: 1111, checkPidAlive: (pid: number) => pid === 2222 || pid === 1111 };
-    expect(await checkNoNewOrcaEntries(snap, opts)).toBeNull();
-
-    await mkdir(join(shortBase, "orca-s-leaked-short"), { recursive: true });
-    const msg = await checkNoNewOrcaEntries(snap, opts);
-    expect(msg).not.toBeNull();
-    expect(msg).not.toContain("orca-fake-herdr-sibling");
-    expect(msg).not.toContain("orca-u5-642-sibling");
-    expect(msg).toContain("orca-s-leaked-short");
+    await Promise.all([mkdir(join(parentTmp, "orca-own-nested")), mkdir(join(shortBase, "orca-s-unowned"))]);
+    const { leakMessage, hints } = await checkNoNewOrcaEntries(snap, judgedAs(join(parentTmp, "orca-own-nested")));
+    expect(leakMessage).toContain("orca-own-nested");
+    expect(leakMessage).not.toContain("orca-fake-herdr-sibling");
+    expect(hints).toEqual([expect.stringContaining("orca-s-unowned")]);
   });
 
-  it("strictly flags leaks for dead parent run, own run, and ordinary sandbox dirs", async () => {
-    const work = await makeTempWork();
-    const shortBase = join(work, "short");
-    await mkdir(shortBase, { recursive: true });
-    const opts = { currentPid: 1111, checkPidAlive: (pid: number) => pid === 2222 || pid === 1111 };
-
+  it("names every unproven entry for a dead parent run, own run, and ordinary sandbox dirs", async () => {
+    const { sys: work, shortBase } = await makeLeakSandbox();
     const cases = [
-      { dir: join(work, "orca-test-run-3333-dead", "tmp"), metaPid: 3333 },
-      { dir: join(work, "orca-test-run-1111-own", "tmp"), metaPid: 1111 },
+      { dir: join(work, "orca-test-run-3333-dead", "tmp"), metaPid: DEAD_PID },
+      { dir: join(work, "orca-test-run-1111-own", "tmp"), metaPid: CURRENT_PID },
       { dir: join(work, "orca-1101-work-abc", "sys"), metaPid: null },
-      { dir: join(work, "orca-889-prebuilt-abc", "tmp"), metaPid: null },
     ];
     for (const item of cases) {
       await mkdir(item.dir, { recursive: true });
-      if (item.metaPid !== null) {
-        await writeFile(
-          join(item.dir, "..", RUN_META_FILE_NAME),
-          formatRunMeta({ pid: item.metaPid, uid: null, shortSocketDir: null }),
-          "utf8",
-        );
-      }
+      if (item.metaPid !== null) await writeOwnerMeta(join(item.dir, ".."), item.metaPid);
       const snap = await takeOrcaEntriesSnapshot(item.dir, shortBase);
-      await mkdir(join(item.dir, "orca-leaked-entry"), { recursive: true });
-      const msg = await checkNoNewOrcaEntries(snap, opts);
-      expect(msg, `expected leak error for ${item.dir}`).not.toBeNull();
-      expect(msg).toContain("orca-leaked-entry");
+      const entry = join(item.dir, "orca-entry");
+      await mkdir(entry);
+      const unproven = await checkNoNewOrcaEntries(snap, judgedAs());
+      expect(unproven, item.dir).toEqual({ leakMessage: null, hints: [expect.stringContaining(entry)] });
+      expect((await checkNoNewOrcaEntries(snap, judgedAs(entry))).leakMessage, item.dir).toContain("orca-entry");
     }
   });
 });

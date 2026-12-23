@@ -19,14 +19,18 @@ import { pruneCompileCacheDir } from "../temp-cleanup/temp-cleanup-fs.ts";
 import { stopHerdrCoreSessionsInRootSync } from "../temp-cleanup/temp-cleanup-herdr.ts";
 import {
   checkNoNewOrcaEntries,
+  takeOrcaEntriesSnapshot,
+  type OrcaEntriesSnapshot,
+} from "../temp-cleanup/temp-cleanup-leak-check.ts";
+import {
   cleanupRunRootDir,
   cleanupShortSocketDir,
   createRunRootDir,
   createShortSocketDir,
-  takeOrcaEntriesSnapshot,
   writeRunMeta,
 } from "../temp-cleanup/temp-cleanup-run.ts";
 import { sweepStaleTestRuns } from "../temp-cleanup/temp-cleanup-sweep.ts";
+import { closeTempLedger, leaveTempLedger, openTempLedger } from "../temp-cleanup/temp-ledger.ts";
 import { pinTestRunnerCaches } from "./test-runner-isolation-cache.ts";
 import {
   UNIT_PORT_VIOLATIONS_DIR_NAME,
@@ -94,6 +98,10 @@ function assertServiceManagerUnreachable(): void {
 async function stopSessionsThenCleanup(runRoot: string, shortSocketDir: string | null): Promise<void> {
   stopSessionsBestEffort(shortSocketDir);
   stopSessionsBestEffort(runRoot);
+  await removeRunDirs(runRoot, shortSocketDir);
+}
+
+async function removeRunDirs(runRoot: string, shortSocketDir: string | null): Promise<void> {
   try {
     await cleanupShortSocketDir(shortSocketDir);
   } finally {
@@ -115,35 +123,63 @@ function stopSessionsBestEffort(root: string | null): void {
   }
 }
 
+function toError(err: unknown, message: string): Error {
+  return err instanceof Error ? err : new Error(message, { cause: err });
+}
+
+/** 账读得出才对名单；读不出就报这个错，不当成没有漏。 */
+async function findLeakError(
+  snapshot: OrcaEntriesSnapshot,
+  ledger: ReadonlySet<string> | Error,
+): Promise<Error | null> {
+  if (ledger instanceof Error) return ledger;
+  const { leakMessage, hints } = await checkNoNewOrcaEntries(snapshot, { ownPaths: ledger });
+  for (const hint of hints) {
+    process.stderr.write(`${hint}\n`);
+  }
+  return leakMessage === null ? null : new Error(leakMessage);
+}
+
+function readLedgerOrError(runRoot: string): ReadonlySet<string> | Error {
+  try {
+    return closeTempLedger(runRoot);
+  } catch (err: unknown) {
+    return toError(err, "Test temp ledger check failed.");
+  }
+}
+
 function createIsolationCloseHandler(
   runRoot: string,
   shortSocketDir: string | null,
-  snapshot: Awaited<ReturnType<typeof takeOrcaEntriesSnapshot>>,
+  snapshot: OrcaEntriesSnapshot,
   isOwner: () => boolean,
 ): () => Promise<void> {
   return async () => {
     let deferredError: Error | null = null;
+    let ledger: ReadonlySet<string> | Error;
     try {
       assertNoPersistedUnitPortViolations(runRoot);
     } catch (err: unknown) {
-      deferredError = err instanceof Error
-        ? err
-        : new Error("Unit port guard check failed.", { cause: err });
+      deferredError = toError(err, "Unit port guard check failed.");
     } finally {
       if (isOwner()) {
         Reflect.deleteProperty(globalThis, ACTIVE_ISOLATION_KEY);
       }
-      await stopSessionsThenCleanup(runRoot, shortSocketDir);
+      // 账在运行目录里：先停掉还在跑的会话，再读账，最后才删目录。
+      stopSessionsBestEffort(shortSocketDir);
+      stopSessionsBestEffort(runRoot);
+      ledger = readLedgerOrError(runRoot);
+      await removeRunDirs(runRoot, shortSocketDir);
     }
-    const leakMessage = await checkNoNewOrcaEntries(snapshot);
+    const leakError = await findLeakError(snapshot, ledger);
     if (deferredError !== null) {
-      if (leakMessage !== null) {
-        process.stderr.write(`${leakMessage}\n`);
+      if (leakError !== null) {
+        process.stderr.write(`${leakError.message}\n`);
       }
       throw deferredError;
     }
-    if (leakMessage !== null) {
-      throw new Error(leakMessage);
+    if (leakError !== null) {
+      throw leakError;
     }
   };
 }
@@ -171,6 +207,10 @@ async function initializeTestRunnerIsolation(
   try {
     shortSocketDir = await createShortSocketDir(cleanupConfig.shortSocketBaseDir, process.pid);
     await writeRunMeta(runRoot, shortSocketDir, process.pid);
+    openTempLedger({
+      runRoot,
+      baseDirs: [snapshot.systemTmpDir, snapshot.shortSocketBaseDir],
+    });
     process.env[ORCA_SHORT_SOCKET_DIR_ENV] = shortSocketDir;
     process.env[NODE_COMPILE_CACHE_ENV] = cleanupConfig.compileCacheDir;
     const { dirs } = applyIsolatedTestEnvToProcess(runRoot, process.env);
@@ -179,6 +219,7 @@ async function initializeTestRunnerIsolation(
     assertDefaultDirsNotOwnerCopy();
     assertServiceManagerUnreachable();
   } catch (err: unknown) {
+    leaveTempLedger(runRoot);
     await stopSessionsThenCleanup(runRoot, shortSocketDir);
     throw err;
   }

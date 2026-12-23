@@ -13,6 +13,7 @@ import {
 } from "../temp-cleanup/temp-cleanup-config.ts";
 import { forceRemoveDirSync } from "../temp-cleanup/temp-cleanup-fs.ts";
 import { stopHerdrCoreSessionsInRootSync } from "../temp-cleanup/temp-cleanup-herdr.ts";
+import { assertTempLedgerJoined } from "../temp-cleanup/temp-ledger.ts";
 import { pinTestRunnerCaches } from "./test-runner-isolation-cache.ts";
 import {
   UNIT_PORT_VIOLATIONS_DIR_NAME,
@@ -139,6 +140,7 @@ function setupFileIsolation(): void {
     basename(baseDir) === "files" && basename(runParent).startsWith(RUN_ROOT_PREFIX);
   const effectiveTmpDir = isInRunRoot ? join(runParent, "tmp") : dirs.tmpDir;
   if (isInRunRoot) {
+    assertTempLedgerJoined(runParent);
     mkdirSync(effectiveTmpDir, { recursive: true, mode: 0o700 });
     process.env[TMPDIR_ENV] = effectiveTmpDir;
     process.env[TMP_ENV] = effectiveTmpDir;
