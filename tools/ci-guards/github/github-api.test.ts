@@ -9,6 +9,7 @@ import {
   type GitHubApiClientOptions,
 } from "./github-api.ts";
 
+const LABEL_CHANGE = { issueNumber: 48, labelChangedAt: "2026-12-23T00:00:00Z" } as const;
 const REPO = { owner: "ng-technology-llc", repo: "orca-board" } as const;
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -106,6 +107,23 @@ it("fetchIssueDetails 准确区分正常工单、不存在工单与 Pull Request
   expect((await fetchIssueDetails(client, 88)).kind).toBe("pull_request");
 });
 
+/** 复查 PR 与运行、强制取消、留言这几种后续请求。 */
+function labelSyncFollowUpResponse(url: string, method: string): Response {
+  if (method === "GET" && url.endsWith("/pulls/91")) {
+    return jsonResponse({ number: 91, body: "Closes #48", base: { sha: "1111111", ref: "main" }, head: { sha: "aaaaaaa", ref: "feat/48" } });
+  }
+  if (method === "GET" && url.endsWith("/actions/runs/1005")) {
+    return jsonResponse({ id: 1005, name: "ci", path: ".github/workflows/ci.yml", event: "pull_request", status: "completed", head_sha: "aaaaaaa" });
+  }
+  if (method === "POST" && url.endsWith("/actions/runs/1006/force-cancel")) {
+    return new Response("", { status: 202 });
+  }
+  if (method === "POST" && url.endsWith("/issues/91/comments")) {
+    return jsonResponse({ id: 1 }, 201);
+  }
+  return jsonResponse({ message: "Unexpected" }, 500);
+}
+
 function createLabelSyncMockClient(params: {
   readonly cancelCalls: string[];
   readonly rerunCalls: string[];
@@ -155,7 +173,7 @@ function createLabelSyncMockClient(params: {
         params.rerunCalls.push(url);
         return Promise.resolve(new Response("", { status: 201 }));
       }
-      return Promise.resolve(jsonResponse({ message: "Unexpected" }, 500));
+      return Promise.resolve(labelSyncFollowUpResponse(url, init?.method ?? "GET"));
     },
   };
 }
@@ -181,7 +199,7 @@ it("syncIssueLabelChangeToOpenPrs 取消并等待在途工作流完成后重跑�
 
   const ignored = await syncIssueLabelChangeToOpenPrs({
     client,
-    issueNumber: 48,
+    ...LABEL_CHANGE,
     labelName: "documentation",
     waitOptions,
   });
@@ -190,7 +208,7 @@ it("syncIssueLabelChangeToOpenPrs 取消并等待在途工作流完成后重跑�
 
   const synced = await syncIssueLabelChangeToOpenPrs({
     client,
-    issueNumber: 48,
+    ...LABEL_CHANGE,
     labelName: "bug",
     waitOptions,
   });
@@ -221,7 +239,7 @@ it("syncIssueLabelChangeToOpenPrs 在重跑失败或在途等待超时时返回 
 
   const failed = await syncIssueLabelChangeToOpenPrs({
     client,
-    issueNumber: 48,
+    ...LABEL_CHANGE,
     labelName: "check-adjustment",
     waitOptions,
   });
