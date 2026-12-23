@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { StartSideTaskInputSchema } from "./side-schemas.ts";
+import { StartSideTaskInputSchema } from "./side-contract.ts";
 
 const BASE = { role: "researcher", purpose: "p", prompt: "x" };
 
