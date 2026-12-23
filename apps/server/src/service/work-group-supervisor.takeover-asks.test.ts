@@ -26,7 +26,7 @@ const TERMINALS = ["t1", "t5", "t6", "t2", "t7", "t8", "t9", NEW_LEAD];
 const linesWith = (prompt: string, id: string): readonly string[] =>
   prompt.split(/\n(?=- |#)/u).filter((line) => line.split(/[^\w#:]+/u).includes(id));
 
-const seqs = (count: number): readonly string[] => Array.from({ length: count }, (_, index) => String(index + 1));
+const seqs = (count: number): readonly string[] => [...Array(count).keys()].map((index) => String(index + 1));
 
 it("换号的接手提示：没答的一条不少，不受最近几条的限制；答过的带答复原文，没记的写明没记，顶掉的不列", async () => {
   const numbers = seqs(40);
@@ -241,7 +241,8 @@ it("送出去的一直记不上：等到比发话的时限略长就不等了，�
   expect(linesWith(inbox, "t1#1")).toEqual([expect.stringContaining("no answer yet")]);
   const [log, ...more] = rig.logs.filter((item) => JSON.stringify(item).includes(STILL_SENDING));
   expect(more).toEqual([]);
-  expect(log).toEqual([STILL_SENDING, { groupId: GROUP_A, waitedMs: expect.any(Number) as unknown }]);
+  const anyNumber: unknown = expect.any(Number);
+  expect(log).toEqual([STILL_SENDING, { groupId: GROUP_A, waitedMs: anyNumber }]);
   const waitedMs = z.tuple([z.string(), z.object({ waitedMs: z.number() })]).parse(log)[1].waitedMs;
   expect(waitedMs).toBeGreaterThan(sendTimeoutMs);
   for (const text of [QUESTION, SECRET]) expect(JSON.stringify(rig.logs)).not.toContain(text);
@@ -279,6 +280,7 @@ it.each(["起终端", "发提示"])("%s报错、报错里带着整段接手提�
   const refuse = (text: string): never => { throw new Error(`refused by core: ${text}`); };
   const { notices } = await relaunchLead(rig, step === "起终端" ? { launching: () => Promise.reject(new Error(`refused by core: ${prompt}`)) } : { sending: refuse });
 
-  expect(notices).toEqual([expect.objectContaining({ kind: "quota_relaunch_failed", summary: expect.stringContaining("refused by core") as unknown })]);
+  const refused: unknown = expect.stringContaining("refused by core");
+  expect(notices).toEqual([expect.objectContaining({ kind: "quota_relaunch_failed", summary: refused })]);
   for (const seen of [notices, rig.textsTo("t8"), rig.logs]) expect(JSON.stringify(seen)).not.toContain(SECRET);
 });
