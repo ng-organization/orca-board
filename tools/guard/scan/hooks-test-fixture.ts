@@ -1,4 +1,4 @@
-import { copyFile, mkdir, symlink, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   buildFakePrivateConfigToml,
@@ -15,8 +15,15 @@ import {
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const HOOKS_DIR = join(REPO_ROOT, ".githooks");
-const PRE_PUSH_ARGS = ["origin", "https://example.invalid/repo.git"];
+const PRE_PUSH_URL = "https://example.invalid/repo.git";
 export const ZERO_SHA = "0".repeat(40);
+/** 只写在夹具仓库的 .gitleaks.toml 里，内置规则认不出：命中它才说明扫描用上了仓库自己的配置。规则里拆成 [w]，免得配置文件自己命中。 */
+export const REPO_RULE_WORD = "fixture-repo-only-word";
+const REPO_RULE = `
+[[rules]]
+id = "fixture-repo-rule"
+regex = '''fixture-repo-only-[w]ord'''
+`;
 
 type Env = Readonly<Record<string, string | undefined>>;
 type RunResult = Awaited<ReturnType<typeof spawnCommand>>;
@@ -33,8 +40,10 @@ export interface HooksTestFixture {
   readonly stage: (files: Readonly<Record<string, string | Buffer>>) => Promise<void>;
   readonly commitFile: (fileName: string, content: string, message: string, authorName?: string) => Promise<string>;
   readonly runPreCommit: (env?: Env) => Promise<RunResult>;
-  /** 远端固定是 origin；stdin 是 git 交给钩子的引用清单。 */
-  readonly runPrePush: (stdin: string, env?: Env) => Promise<RunResult>;
+  /** 建附注标签，返回标签对象的 sha。 */
+  readonly annotatedTag: (name: string, target: string, message: string) => Promise<string>;
+  /** stdin 是 git 交给钩子的引用清单。 */
+  readonly runPrePush: (stdin: string, env?: Env, remoteName?: string) => Promise<RunResult>;
   readonly cleanup: () => Promise<void>;
 }
 
@@ -43,6 +52,17 @@ async function writeFiles(dir: string, files: Readonly<Record<string, string | B
     await mkdir(dirname(join(dir, relPath)), { recursive: true });
     await writeFile(join(dir, relPath), content);
   }
+}
+
+async function writeRepoConfig(repoDir: string): Promise<void> {
+  const target = join(repoDir, ".gitleaks.toml");
+  await copyFile(join(REPO_ROOT, ".gitleaks.toml"), target);
+  await appendFile(target, REPO_RULE);
+}
+
+async function annotatedTag(git: HooksTestFixture["git"], name: string, target: string, message: string): Promise<string> {
+  await git(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "tag", "-a", name, target, "-m", message]);
+  return git(["rev-parse", `refs/tags/${name}`]);
 }
 
 /** 本地仓库已提交 .gitleaks.toml，origin 是临时目录里的裸仓库；钩子和扫描都用真 git、真 gitleaks。 */
@@ -79,7 +99,7 @@ export async function createHooksTestFixture(): Promise<HooksTestFixture> {
       message,
       ...(authorName !== undefined ? { authorName } : {}),
     });
-  await copyFile(join(REPO_ROOT, ".gitleaks.toml"), join(repoDir, ".gitleaks.toml"));
+  await writeRepoConfig(repoDir);
   await git(["add", ".gitleaks.toml"]);
   const baseSha = await commitFile("base.txt", "干净的起点\n", "base");
   await git(["push", "-q", "origin", "main"]);
@@ -98,10 +118,11 @@ export async function createHooksTestFixture(): Promise<HooksTestFixture> {
       await git(["add", "--", ...Object.keys(files)]);
     },
     commitFile,
+    annotatedTag: (name, target, message) => annotatedTag(git, name, target, message),
     runPreCommit: (env = baseEnv) =>
       spawnCommand({ bin: join(HOOKS_DIR, "pre-commit"), args: [], cwd: repoDir, env }),
-    runPrePush: (stdin, env = baseEnv) =>
-      spawnCommand({ bin: join(HOOKS_DIR, "pre-push"), args: PRE_PUSH_ARGS, cwd: repoDir, env, stdin }),
+    runPrePush: (stdin, env = baseEnv, remoteName = "origin") =>
+      spawnCommand({ bin: join(HOOKS_DIR, "pre-push"), args: [remoteName, PRE_PUSH_URL], cwd: repoDir, env, stdin }),
     cleanup: () => removeGuardTempDir(tempDir),
   };
 }
