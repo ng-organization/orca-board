@@ -112,6 +112,10 @@ const BROWSER_BAD: Samples = {
   带类型的变量存共享浏览器: [`import { getSharedBoardBrowser } ${FROM_FIXTURE}`, "const b: Browser = (await getSharedBoardBrowser());", "await b?.close();"],
   方括号关掉: ['export async function stop(browser: Browser) { await browser["close"](); }'],
   动态导入时改名取共享浏览器再关: ['const { getSharedBoardBrowser: grab } = await import("./board-browser-test-fixture.ts");', "const b = await grab();", "await b.close();"],
+  链式取出存变量再关: ["const b = page.context().browser();", "await b.close();"],
+  链式取出分行写: ["const b = page", "  .context()", "  .browser();", "await b?.close();"],
+  从列表里取出再关: ["const b = await list[0].launchBrowser();", "await b.close();"],
+  从函数返回的夹具里取出再关: ["let b: Browser | null = null;", "b = await fixtures().sharedBrowser();", "await b.close();"],
 };
 const BROWSER_OK: Samples = {
   用共享夹具只关自己开的上下文: [
@@ -157,6 +161,12 @@ const HC_BAD: Samples = {
   加号后面接逐行数组: [`const script = "${NODE}\\n" + [`, ...RPC_LINES, '].join("\\n");', writeHc()],
   常量跟别处同名: ['const other = (): string => { const BODY = "console.log(1)"; return BODY; };', "const BODY = `", ...RELAY_BODY, "`;", 'const third = (): string => { const BODY = "console.log(3)"; return BODY; };', `const script = "${NODE}\\n" + BODY;`, writeHc("hc-relay")],
   方法名紧跟在转义换行后面: [`const script = "${NODE}\\nterminal.list\\n";`, writeHc()],
+  插值拼上函数返回的正文: ['const body = (): string => ["a", "b"].map(lineFor).join("\\n");', `const script = \`${NODE}\n\${body()}\n\`;`, writeHc()],
+  插值拼上别的文件引入的正文: ['import { BODY } from "./hc-body.ts";', `const script = \`${NODE}\n\${BODY}\`;`, writeHc()],
+  插值拼上对象成员: ['import * as parts from "./hc-body.ts";', `const script = \`${NODE}\n\${parts.body}\n\`;`, writeHc()],
+  正文从参数传入: ["const writeFake = (body: string): void => {", `  const script = ["${NODE}", 'const fs = require("node:fs");', body].join("\\n");`, `  ${writeHc()}`, "};"],
+  加号拼上函数返回的正文: [`const script = "${NODE}\\n" + bodyFor("hc");`, writeHc()],
+  关键字拆开拼: [`const script = "${NODE}\\nprocess.stdout.write(JSON.stringify({ json" + "rpc: '2.0', id: 1 }));";`, writeHc()],
 };
 const HC_OK: Samples = {
   "假 tailscale 脚本，同一文件用共享假内核": [
@@ -167,6 +177,7 @@ const HC_OK: Samples = {
   ],
   "假 gh 脚本": ["const gh = [", "  `#!${process.execPath}`,", '  "process.stdout.write(JSON.stringify({ total_count: 0, workflow_runs: [] }));",', '].join("\\n");', 'writeFileSync(join(dir, "gh"), gh, { mode: 0o755 });'],
   "假 gh 脚本，插值拼上正文常量": ["const BODY = 'process.stdout.write(JSON.stringify({ total_count: 0 }));';", `const gh = \`${NODE}\n\${BODY}\`;`, 'writeFileSync(join(dir, "gh"), gh, { mode: 0o755 });'],
+  "假 gh 脚本，插值只填一行里的值": [`const gh = \`${NODE}`, "const reply = ${JSON.stringify(reply)};", "process.exit(${String(code)});", "`;", 'writeFileSync(join(dir, "gh"), gh, { mode: 0o755 });'],
   共享夹具写的中继: ['import { writeFakeHcRelay } from "./testing/fake-herdr-server.ts";', 'const relay = writeFakeHcRelay(port, dir, "hc-relay");', "use(relay.bin);"],
   注释里提到: [`// 以前这里内联 ${NODE} 的假 hc，应答 "terminal.list"，jsonrpc: "2.0"`, "export const x = 1;"],
   只断言脚本开头: [`expect(source.startsWith("${NODE}\\n")).toBe(true);`],
