@@ -39,6 +39,10 @@ function visibilityJson(repo: string, visibility: string): string {
   return JSON.stringify({ visibility, nameWithOwner: repo, url: `https://github.com/${repo}` });
 }
 
+/**
+ * 要按仓库分别作答，共用的 writeRecordingGh 只有一种回答，所以自己写脚本。
+ * 日志由共用的 readGhCalls 读：记日志那行和 `--version` 那行跟 writeRecordingGh 一样，改格式要两处一起改。
+ */
 async function writeFakeGh(path: string, logPath: string, broken: boolean): Promise<void> {
   await writeExecutableScript(
     path,
