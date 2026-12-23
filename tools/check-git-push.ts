@@ -265,7 +265,7 @@ async function runPrePushHook(
     gitBin: realGitRes.path,
     cwd: ctx.cwd,
     env: cleanGitEnv,
-    onFullHistory: (reason) => { ctx.writeStderr(formatFullHistoryNotice(reason)); },
+    onFullHistory: (reason, cause) => { ctx.writeStderr(formatFullHistoryNotice(reason, cause)); },
     ...(hookArgs[0] !== undefined ? { remoteName: hookArgs[0] } : {}),
     ...(hookArgs[1] !== undefined ? { remoteUrl: hookArgs[1] } : {}),
   });

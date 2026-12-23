@@ -25,20 +25,28 @@ const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 export type RemoteQuery =
   | { readonly kind: "resolve-url"; readonly url: string }
-  | { readonly kind: "negotiate"; readonly url: string; readonly tipGlob: string };
+  /** Asks which commits reachable from the refs matching `tips` the remote has. */
+  | { readonly kind: "negotiate"; readonly url: string; readonly tips: string }
+  | { readonly kind: "list-refs"; readonly url: string };
 
 export interface RemoteQueryResult {
   /** `null` when git could not be started, was killed, or ran out of time. */
   readonly exitCode: number | null;
+  readonly timedOut: boolean;
   readonly stdout: string;
-  /** May quote the remote URL (and credentials in it): never print it. */
+  /** May quote the remote URL (and credentials in it): print only {@link washGitMessage} of it. */
   readonly stderr: string;
 }
 
 function buildQueryArgs(query: RemoteQuery): readonly string[] {
-  return query.kind === "resolve-url"
-    ? ["ls-remote", "--get-url", "--", query.url]
-    : ["fetch", "--negotiate-only", `--negotiation-tip=${query.tipGlob}`, "--", query.url];
+  switch (query.kind) {
+    case "resolve-url":
+      return ["ls-remote", "--get-url", "--", query.url];
+    case "negotiate":
+      return ["fetch", "--negotiate-only", `--negotiation-tip=${query.tips}`, "--", query.url];
+    case "list-refs":
+      return ["ls-remote", "--", query.url];
+  }
 }
 
 /** Closes every way git, ssh or a credential helper could stop and ask a human. */
@@ -86,7 +94,7 @@ function killGroupOnSignal(child: ChildProcess): () => void {
 }
 
 /**
- * Runs one of the two fixed git commands that ask about the push URL. The child
+ * Runs one of the fixed git commands that ask about the push URL. The child
  * gets its own session (no controlling terminal, so ssh cannot prompt either)
  * and its whole process group is killed once `deadline` aborts.
  */
@@ -106,24 +114,97 @@ export function runRemoteQuery(params: {
     const stopForwarding = killGroupOnSignal(child);
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
-    const finish = (exitCode: number | null): void => {
+    const finish = (exitCode: number | null, timedOut = false): void => {
       params.deadline.removeEventListener("abort", onDeadline);
       stopForwarding();
       resolvePromise({
         exitCode,
+        timedOut,
         stdout: Buffer.concat(stdout).toString("utf8"),
         stderr: Buffer.concat(stderr).toString("utf8"),
       });
     };
     const onDeadline = (): void => {
       killProcessGroup(child);
-      finish(null);
+      finish(null, true);
     };
     params.deadline.addEventListener("abort", onDeadline);
     if (params.deadline.aborted) onDeadline();
     child.stdout.on("data", (c: Buffer) => stdout.push(c));
     child.stderr.on("data", (c: Buffer) => stderr.push(c));
     child.on("error", () => { finish(null); });
-    child.on("close", finish);
+    child.on("close", (exitCode) => { finish(exitCode); });
   });
+}
+
+const MASK = "***";
+const MAX_MESSAGE_LENGTH = 200;
+/** git's own lines are far shorter; only a remote sends more, and matching patterns on it could take long. */
+const MAX_LINE_LENGTH = 2_000;
+/** Terminal colour and cursor codes, then every other invisible character. */
+const TERMINAL_CODE_RE = /\p{Cc}\[[0-9:;<=>?]*[ -/]*[@-~]/gu;
+const INVISIBLE_RE = /\p{C}/gu;
+/**
+ * Anything written like a URL, a login or percent-encoding, whoever it belongs
+ * to: git also quotes proxies and redirect targets. A quoted URL may hold spaces.
+ */
+const URL_LIKE_RE = /'[^']*:\/\/[^']*'|"[^"]*:\/\/[^"]*"|\S*(?::\/\/|@|%[0-9a-f]{2})\S*/giu;
+
+function decodePercent(text: string): string {
+  return text.replace(/(?:%[0-9a-f]{2})+/giu, (run) => Buffer.from(run.replaceAll("%", ""), "hex").toString("utf8"));
+}
+
+/** The login, password and query values of `url`, as written and decoded, cut at blanks and control characters. */
+function listUrlSecrets(url: string): readonly string[] {
+  const login = /^(?:[^:/]*:\/\/)?(.*)@/su.exec(url)?.[1] ?? "";
+  const colon = login.indexOf(":");
+  const logins = colon === -1 ? [login] : [login.slice(0, colon), login.slice(colon + 1)];
+  const queryStart = url.indexOf("?");
+  const params = queryStart === -1 ? [] : url.slice(queryStart + 1).split(/[&#]/u);
+  const values = params.map((param) => param.slice(param.indexOf("=") + 1));
+  return [...logins, ...values]
+    .flatMap((value) => [value, decodePercent(value)])
+    .flatMap((value) => value.split(/[\p{C}\s]+/u))
+    // `git@host` is the public account every forge uses, and the word is in most messages.
+    .filter((piece) => piece.length > 0 && piece !== "git")
+    .toSorted((a, b) => b.length - a.length);
+}
+
+/** The host `url` names (`scheme://host`, `host:path`), or nothing for a local path. */
+function getUrlHost(url: string): string {
+  const rest = url.replace(/^([^:/]*:\/\/)?(?:.*@)?/su, "$1");
+  const host = /^(?:[^:/]*:\/\/(\[[^\]]*\]|[^:/?#]*)|(\[[^\]]*\]|[^:/]+):)/u.exec(rest);
+  return host?.[1] ?? host?.[2] ?? "";
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&");
+}
+
+/** Matches everything in {@link listUrlSecrets} anywhere, and the host only as a whole word so a short one spares the message. */
+function buildUrlPartsRe(url: string): RegExp {
+  const parts = listUrlSecrets(url).map(escapeRegExp);
+  const host = getUrlHost(url).replace(/^\[|\]$/gu, "");
+  if (host.length > 0) parts.push(`(?<![\\p{L}\\p{N}])${escapeRegExp(host)}(?![\\p{L}\\p{N}])`);
+  return new RegExp(parts.length > 0 ? parts.join("|") : "(?!)", "giu");
+}
+
+/**
+ * A short, single-line version of what git said that is safe to show: no URL,
+ * and no login, password, query value or host of `url`, no control characters.
+ * Lines the remote wrote are left out; git's own last word comes first.
+ */
+export function washGitMessage(stderr: string, url: string): string {
+  const visible = stderr
+    .replace(TERMINAL_CODE_RE, "")
+    .split(/[\r\n]+/u)
+    .map((line) => line.replace(/\s/gu, " ").replace(INVISIBLE_RE, "").trim())
+    .filter((line) => line.length > 0 && line.length <= MAX_LINE_LENGTH && !line.startsWith("remote:"));
+  const isFatal = (line: string): boolean => line.startsWith("fatal:");
+  const urlParts = buildUrlPartsRe(url);
+  const washed = [...visible.filter(isFatal), ...visible.filter((line) => !isFatal(line))]
+    .map((line) => (url.length > 0 ? line.replaceAll(url, MASK) : line).replace(urlParts, MASK).replace(URL_LIKE_RE, MASK))
+    .join("; ");
+  // Cutting may leave half of a surrogate pair behind.
+  return washed.length > MAX_MESSAGE_LENGTH ? `${washed.slice(0, MAX_MESSAGE_LENGTH).replace(/\p{Cs}$/u, "")}…` : washed;
 }
