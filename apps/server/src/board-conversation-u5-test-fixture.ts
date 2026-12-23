@@ -171,8 +171,8 @@ export async function withU5Board(
   }
 }
 
-// 只认列表里的：底栏的「更多」也带 aria-expanded，点了会盖住列表。
-const COLLAPSED_SELECTOR = ':is([data-testid="sidebar-project-list"], [data-testid="project-list"]) :is(button, [role="button"], [role="treeitem"])[aria-expanded="false"]';
+// 只认项目行和树上的行：底栏的「更多」也带 aria-expanded，点了会盖住列表。
+const COLLAPSED_SELECTOR = '[data-testid^="project-row-"] [aria-expanded="false"], [role="treeitem"][aria-expanded="false"]';
 
 export async function expandAllIn(scope: Locator): Promise<void> {
   for (let i = 0; i < 20; i += 1) {
