@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildFakeGitHubToken } from "../../testing/fixtures/guard-runner.ts";
 import { cleanupGuardTempDirs } from "../../testing/fixtures/guard-workspace.ts";
-import { GIT_ISOLATION_ENV, commitFiles, git } from "../owner-quote/owner-quote-public-main-test-fixture.ts";
+import { GH_REPOS, GIT_ISOLATION_ENV, commitFiles, git, httpsUrl } from "../owner-quote/owner-quote-public-main-test-fixture.ts";
 import { defaultExcludeFileIn, writeExcludeList } from "../owner-quote/owner-quote-role-test-fixture.ts";
 import {
   CLEAN_TEXTS,
@@ -65,6 +65,43 @@ it.each([
   expect(switched.outcome, switched.stderr).toEqual(blocked("原话"));
   await git(guard.git, cwd, ["checkout", "-q", "feat-one"]);
   expect((await guard.check(args, { cwd, env })).outcome).toEqual(passed(args));
+});
+
+it("没写目标仓库时，放行码认远端网址、分支对应的 PR 和 GH_HOST：换了哪样旧码都照拦，换回来才认", async () => {
+  guard = await openQuoteGuard();
+  const cwd = join(guard.tempDir, "target-repo");
+  await mkdir(cwd);
+  await git(guard.git, cwd, ["init", "-q", "-b", "feat"]);
+  await commitFiles(guard.git, cwd, { "a.txt": "a\n" }, "init");
+  const settings = [
+    { key: "remote.origin.url", before: httpsUrl(GH_REPOS.httpsQ), after: httpsUrl(GH_REPOS.otherClean) },
+    { key: "branch.feat.merge", before: "refs/pull/5/head", after: "refs/pull/6/head" },
+    { key: "branch.feat.github-pr-owner-number", before: "org-a#repo-1#5", after: "org-a#repo-1#6" },
+  ];
+  const set = (key: string, value: string) => git(guard.git, cwd, ["config", key, value]);
+  for (const { key, before } of settings) await set(key, before);
+  const args = ["pr", "comment", "--body", `同步：${QUOTE.ghBody}`];
+  const pass = { [PASS_ENV]: readPassCode((await guard.check(args, { cwd })).stderr) };
+  for (const { key, before, after } of settings) {
+    await set(key, after);
+    const changed = await guard.check(args, { cwd, env: pass });
+    expect(changed.outcome, `${key}：${changed.stderr}`).toEqual(blocked("原话"));
+    await set(key, before);
+  }
+  const otherHost = await guard.check(args, { cwd, env: { ...pass, GH_HOST: "ghe.example.invalid" } });
+  expect(otherHost.outcome, otherHost.stderr).toEqual(blocked("原话"));
+  expect((await guard.check(args, { cwd, env: pass })).outcome).toEqual(passed(args));
+});
+
+it("没有真 git 的机器上，放行码认所在目录：换到另一个目录旧码照拦", async () => {
+  guard = await openQuoteGuard(NO_GIT_ENV);
+  const args = ["pr", "comment", "5", "--body", `同步：${QUOTE.ghBody}`];
+  const pass = { [PASS_ENV]: readPassCode((await guard.check(args)).stderr) };
+  const cwd = join(guard.tempDir, "other-dir");
+  await mkdir(cwd);
+  const moved = await guard.check(args, { cwd, env: pass });
+  expect(moved.outcome, moved.stderr).toEqual(blocked("原话"));
+  expect((await guard.check(args, { env: pass })).outcome).toEqual(passed(args));
 });
 
 /** 平常机器有真 git、不隔离 git 配置；没装或没配真 git 的机器也要照样查。组里每条测试两种机器各跑一遍。 */
@@ -172,6 +209,11 @@ onEachMachine("放行码", () => {
     { label: "-R", args: ["-R", "org-b/repo-2", ...comment(`按要求：${QUOTE.ghBody}`)], env: {} },
     { label: "GH_REPO", args: comment(`按要求：${QUOTE.ghBody}`), env: { GH_REPO: "org-b/repo-2" } },
     { label: "GH_HOST", args: comment(`按要求：${QUOTE.ghBody}`), env: { GH_HOST: "ghe.example.invalid" } },
+    {
+      label: "绑定仓库（原来的仓库成了别名）",
+      args: comment(`按要求：${QUOTE.ghBody}`),
+      env: { ORCA_BOARD_BOUND_REPO: "org-b/repo-2", ORCA_BOARD_BOUND_REPO_ALIASES: "org-a/repo-1" },
+    },
   ])("放行码只认原来那条命令：换了$label，旧码照拦", async ({ args, env }) => {
     const original = comment(`按要求：${QUOTE.ghBody}`);
     const baseEnv = { GH_REPO: "org-a/repo-1" };
