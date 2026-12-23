@@ -69,6 +69,7 @@ it("角色对话、hc 外壳、过期消息、清单排除的对话都有时，�
     ws.claudeRoot,
     ws.agyRoot,
     ws.cacheDir,
+    ws.dir,
   ];
   expect(cacheLeaks(ws.cacheDir, quotes, places)).toEqual([]);
   expect(outputLeaks(runs, quotes, places)).toEqual([]);

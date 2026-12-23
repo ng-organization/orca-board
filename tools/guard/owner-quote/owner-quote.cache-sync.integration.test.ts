@@ -1,6 +1,6 @@
 // 原话库缓存怎么跟上对话文件：时间窗、增量读取、坏了重建。
 import { chmodSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { cleanupGuardTempDirs } from "../../testing/fixtures/guard-workspace.ts";
 import {
@@ -13,8 +13,10 @@ import {
   foundAmong,
   listCacheFiles,
   probeOf,
+  runInProcess,
   runSub,
   update,
+  type CliRun,
   type Verdict,
   type Workspace,
 } from "./owner-quote-test-fixture.ts";
@@ -145,13 +147,23 @@ it.each(CORRUPTIONS)("缓存文件$label：先 update 或直接 check 都不崩�
   }
 });
 
-it("对话文件、所在目录、整个根目录读不了：update、check 都退出 2，不当成没查到，也不漏路径", async () => {
+it("对话文件、会话目录、上层目录、agy-swap 槽位哪一处没权限读：update、check 都退出 2，不当成没查到，也不漏路径", async () => {
+  const slotsDir = join(ws.dir, "xdg-data", "agy-swap", "sessions");
+  const slot = join(slotsDir, "7", "antigravity-cli");
+  writeAgyConversation(slot, { sessionId: "agy-in-slot", turns: [{ text: fakeQuote("槽位里的") }] });
+  const text = probeOf(fakeQuote("槽位里的"));
+  expect((await runInProcess(ws, ["check"], text)).exitCode, "不带 --roots 时读得到槽位").toBe(1);
+
+  const brain = join(ws.agyRoot, "brain");
+  const explicit = [ws.claudeFile, dirname(ws.claudeFile), ws.claudeRoot, ws.agyFile, join(brain, basename(dirname(dirname(dirname(ws.agyFile))))), brain, ws.agyRoot];
+  const byDefault = [join(slot, "brain", "agy-in-slot"), join(slot, "brain"), dirname(slot), slotsDir];
   const failed = { exitCode: 2, stdout: "", stderr: "owner-quote: transcript_unreadable (EACCES)\n" };
-  for (const target of [ws.claudeFile, dirname(ws.claudeFile), ws.claudeRoot]) {
+  for (const target of [...explicit, ...byDefault]) {
+    const run = (sub: string): Promise<CliRun> => (byDefault.includes(target) ? runInProcess(ws, [sub], text) : runSub(ws, sub, text));
     const { mode } = statSync(target);
     chmodSync(target, 0);
     try {
-      expect([await runSub(ws, "check", probeOf(OWNER.zhCard)), await runSub(ws, "update", "")]).toEqual([failed, failed]);
+      expect([await run("check"), await run("update")], relative(ws.dir, target)).toEqual([failed, failed]);
     } finally {
       chmodSync(target, mode);
     }
