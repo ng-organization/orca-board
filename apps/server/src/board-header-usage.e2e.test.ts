@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { resolveLocalMachineDisplayName } from "./adapters/config.ts";
 import { agyRounds } from "./agy-transcript-test-fixture.ts";
 import {
@@ -6,8 +6,8 @@ import {
   readTypableFonts, tierOf, type HeaderLayout, type SheetLayout,
 } from "./board-header-measure-test-fixture.ts";
 import {
-  DESKTOP, IPHONE_375, PHONE, agyAccountQuota, claudeReply, startHeaderBoard, type HeaderBoard, type HeaderLocale, type HeaderTerminal,
-  type HeaderViewport, type HeaderWindow, type WindowOptions,
+  DESKTOP, IPHONE_375, PHONE, agyAccountQuota, claudeReply, useHeaderBoard, type HeaderLocale, type HeaderTerminal, type HeaderViewport,
+  type HeaderWindow, type WindowOptions,
 } from "./board-header-page-test-fixture.ts";
 import { dispatchVisibility, readAlarmBars, scanPrivateText, setSafeAreaInsets, watchAlarmBars } from "./board-quota-measure-test-fixture.ts";
 import { compactLine, ownerLine } from "./conversation-header-test-fixture.ts";
@@ -41,7 +41,8 @@ const talk = (model: string, usedTokens: number, effort: string) =>
 const TERMINALS: readonly HeaderTerminal[] = [
   { address: "main", name: "release-coordinator", app: "claude-code", labels: { role: LONG_ROLE }, records: talk("claude-sonnet-5-5", 237_000, "max") },
   { address: "warn", name: "release-lead", app: "claude-code", labels: { role: "lead" }, records: talk(OPUS, 780_000, "xhigh") },
-  { address: "crit", name: "compact-reviewer", app: "claude-code", labels: { role: "reviewer" }, records: talk(OPUS, 930_000, "high") },
+  { address: "crit", name: "release-reviewer", app: "claude-code", labels: { role: "reviewer" }, records: talk(OPUS, 930_000, "high") },
+  { address: "compact", name: "compact-reviewer", app: "claude-code", labels: { role: "reviewer" }, records: talk(OPUS, 930_000, "high") },
   { address: "gray", name: "agy-plain", app: "agy", labels: { role: "worker" }, records: [
     { step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>跑一遍布局检查</USER_REQUEST>" },
     { step_index: 1, type: "PLANNER_RESPONSE", content: MIXED_REPLY },
@@ -56,20 +57,7 @@ const reported = (ageMinutes: number, fiveHourPct: number, sevenDayPct: number):
 /** 5 分 10 秒前收到，7 天 85%：没过期，亮小红点。 */
 const FRESH_HIGH = reported(5 + 10 / 60, 37, 85);
 
-let board: HeaderBoard | null = null;
-
-beforeAll(async () => {
-  board = await startHeaderBoard(TERMINALS);
-});
-
-afterAll(async () => {
-  await board?.close();
-});
-
-function liveBoard(): HeaderBoard {
-  if (board === null) throw new Error("header board was not started");
-  return board;
-}
+const liveBoard = useHeaderBoard(TERMINALS);
 
 async function withWindow(vp: HeaderViewport, locale: HeaderLocale, options: WindowOptions, body: (win: HeaderWindow) => Promise<void>): Promise<void> {
   const win = await liveBoard().open(vp, locale, options);
@@ -101,6 +89,28 @@ async function redsOf(win: HeaderWindow): Promise<readonly string[]> {
 async function waitDots(win: HeaderWindow, count: number): Promise<void> {
   const reds = await redsOf(win);
   await expect.poll(() => countRedDots(win.triggerBehindSheet, reds), { message: `圆圈旁的小红点应有 ${String(count)} 个`, timeout: 4_000 }).toBe(count);
+}
+
+/** 等这个窗口不再问额度，返回到目前为止问了几次。看板重拉前去抖 250 毫秒，隔 400 毫秒读两次一样才算停。 */
+async function settledAsks(win: HeaderWindow, address: string): Promise<number> {
+  let last = -1;
+  await expect.poll(() => {
+    const previous = last;
+    last = win.quotaAsks(address);
+    return last === previous;
+  }, { message: `${address} 的额度请求停下来`, interval: 400, timeout: 8_000 }).toBe(true);
+  return last;
+}
+
+async function waitMoreAsks(win: HeaderWindow, address: string, asked: number, why: string): Promise<void> {
+  await expect.poll(() => win.quotaAsks(address), { message: why, timeout: 4_000 }).toBeGreaterThan(asked);
+}
+
+/** 量页面上能打字的控件：先得量到，再看字号（小于 16px 时 iOS 一点就整页放大）。 */
+async function expectTypableFonts(win: HeaderWindow, when: string): Promise<void> {
+  const fonts = await readTypableFonts(win.page);
+  expect.soft(fonts.length, `${when}：至少量到一个输入控件`).toBeGreaterThan(0);
+  expect.soft(fonts.filter((c) => c.fontSize < 16), `${when}：没有字号 < 16px 的输入控件`).toEqual([]);
 }
 
 // ───────── 电脑 ─────────
@@ -160,25 +170,28 @@ it("电脑：圆圈颜色对照样式令牌，24% 普通色、78% 黄色、93% �
   });
 });
 
-it("电脑：对话有新回复时重拉额度，自动压缩后圆圈从红色退回普通色，都不刷新页面", async () => {
+it("电脑：打开详情、对话有新回复都会重拉额度；用满时 100% 不溢出圆圈，自动压缩后退回普通色，都不刷新页面", async () => {
   await withWindow(DESKTOP, "zh-CN", {}, async (win) => {
-    await liveBoard().report("crit", reported(0.2, 30, 52));
-    await win.openAgent("crit");
+    await liveBoard().report("compact", reported(0.2, 30, 52));
+    await win.openAgent("compact");
     await waitRing(win, "93%");
-    await openSheet(win);
-    await waitSheet(win, /5\s*小时\s*30%/u);
-    await win.page.waitForTimeout(1_500); // 等打开详情引起的那次重拉过去，后面多出来的只能是新回复引起的
     await win.page.evaluate("window.__headerNoReload = true");
-    await liveBoard().report("crit", reported(0.2, 60, 52));
-    const asked = win.quotaAsks("crit");
-    liveBoard().append("crit", claudeReply(3, OPUS, 960_000, "额度又查了一遍。", "high"));
-    await waitRing(win, "96%");
+    const beforeOpen = await settledAsks(win, "compact");
+    await openSheet(win);
+    await waitMoreAsks(win, "compact", beforeOpen, "打开详情后又问了一次额度");
+    await waitSheet(win, /5\s*小时\s*30%/u);
+
+    const beforeReply = await settledAsks(win, "compact");
+    await liveBoard().report("compact", reported(0.2, 60, 52));
+    liveBoard().append("compact", claudeReply(3, OPUS, 1_000_000, "额度又查了一遍。", "high"));
+    await waitRing(win, "100%");
+    expect.soft((await readTriggerPaint(win.trigger)).textInside, "三位数的 100% 在圆圈内").toBe(true);
+    await waitMoreAsks(win, "compact", beforeReply, "新回复之后又问了一次额度");
     await waitSheet(win, /5\s*小时\s*60%/u);
-    expect.soft(win.quotaAsks("crit"), "新回复之后又问了一次额度").toBeGreaterThan(asked);
     await win.page.keyboard.press("Escape");
     await win.sheet.waitFor({ state: "hidden" });
 
-    liveBoard().append("crit", compactLine(41, 960_000, 280_000));
+    liveBoard().append("compact", compactLine(41, 1_000_000, 280_000));
     await waitRing(win, "28%");
     expect.soft(tierOf(await readTriggerPaint(win.trigger), await readTierTokens(win.page)), "退回 28% 后是普通色").toBe("normal");
     expect(await win.page.evaluate("window.__headerNoReload === true"), "没有刷新页面").toBe(true);
@@ -214,7 +227,7 @@ async function expectSheetOpensAndCloses(win: HeaderWindow): Promise<void> {
   await waitSheet(win, /对话自报/u);
   const plain = await readSheetLayout(win.sheet);
   expectBottomSheet(plain, "没有安全区");
-  expect.soft((await readTypableFonts(win.page)).filter((c) => c.fontSize < 16), "抽屉开着时没有字号 < 16px 的输入控件").toEqual([]);
+  await expectTypableFonts(win, "抽屉开着");
   await win.press(win.sheet.getByRole("button", { name: "关闭" }));
   await win.sheet.waitFor({ state: "hidden" });
 
@@ -257,7 +270,7 @@ it("手机 390×844 手指 tap：页头不挤不溢出，圆圈够大好点，�
     await waitDots(win, 1);
     const target = await win.trigger.boundingBox();
     expect.soft(Math.min(target?.width ?? 0, target?.height ?? 0), "圆圈触控区 ≥ 36×36px").toBeGreaterThanOrEqual(36);
-    expect.soft((await readTypableFonts(win.page)).filter((c) => c.fontSize < 16), "没有字号 < 16px 的输入控件").toEqual([]);
+    await expectTypableFonts(win, "抽屉没开");
     await expectSheetOpensAndCloses(win);
     await expectQuietOfflineReturn(win);
   });

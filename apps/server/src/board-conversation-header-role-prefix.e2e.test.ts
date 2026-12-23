@@ -1,10 +1,10 @@
 import type { Locator } from "playwright-core";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 import { resolveLocalMachineDisplayName } from "./adapters/config.ts";
 import { readSubtitle } from "./board-header-measure-test-fixture.ts";
 import {
-  PHONE, claudeReply, startHeaderBoard, type HeaderBoard, type HeaderTerminal, type HeaderWindow,
+  PHONE, claudeReply, useHeaderBoard, type HeaderTerminal, type HeaderWindow,
 } from "./board-header-page-test-fixture.ts";
 import { ownerLine } from "./conversation-header-test-fixture.ts";
 
@@ -24,19 +24,10 @@ const TERMINALS: readonly HeaderTerminal[] = [
 ];
 const COLLAPSED = '[data-testid^="project-row-"] [aria-expanded="false"], [role="treeitem"][aria-expanded="false"]';
 
-let board: HeaderBoard | null = null;
-
-beforeAll(async () => {
-  board = await startHeaderBoard(TERMINALS);
-});
-
-afterAll(async () => {
-  await board?.close();
-});
+const liveBoard = useHeaderBoard(TERMINALS);
 
 async function withPhone(body: (win: HeaderWindow) => Promise<void>): Promise<void> {
-  if (board === null) throw new Error("#981 header board was not started");
-  const win = await board.open(PHONE, "zh-CN");
+  const win = await liveBoard().open(PHONE, "zh-CN");
   try {
     await body(win);
   } finally {

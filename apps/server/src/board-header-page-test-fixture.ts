@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { API_PREFIX, ConversationSessionIdSchema, GetAgentQuotaOutputSchema, type GetAgentQuotaOutput, type QuotaWindow } from "@orca-board/contract";
 import { t } from "@orca-board/i18n";
 import type { BrowserContext, Locator, Page } from "playwright-core";
+import { afterAll, beforeAll } from "vitest";
 import { z } from "zod";
 import type { SessionLocatorPort } from "./adapters/conversation-types.ts";
 import { fakeHcExecResult } from "./adapters/herdr-exec-test-fixture.ts";
@@ -274,8 +275,8 @@ function isolatedConfig(root: string): { readonly env: Readonly<Record<string, s
   return { env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", ORCA_TAILSCALE_BIN: tailscaleBin }, homeDir };
 }
 
-/** 起一次后台（每个终端一份对话记录）和共享浏览器，整份测试共用；测试用 open 开窗口。 */
-export async function startHeaderBoard(terminals: readonly HeaderTerminal[]): Promise<HeaderBoard> {
+/** 起一次后台（每个终端一份对话记录）和共享浏览器；起到一半失败就自己收干净。 */
+async function startHeaderBoard(terminals: readonly HeaderTerminal[]): Promise<HeaderBoard> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-header-page-")));
   let server: RunningServer | null = null;
   let skewMs = 0;
@@ -303,4 +304,25 @@ export async function startHeaderBoard(terminals: readonly HeaderTerminal[]): Pr
     await teardown();
     throw err;
   }
+}
+
+/** 登记本文件的起后台与收尾：整份测试共用一个后台，用返回的函数取它，再用 open 开窗口。 */
+export function useHeaderBoard(terminals: readonly HeaderTerminal[]): () => HeaderBoard {
+  let starting: Promise<HeaderBoard> | null = null;
+  let board: HeaderBoard | null = null;
+  beforeAll(async () => {
+    starting = startHeaderBoard(terminals);
+    board = await starting;
+  });
+  afterAll(async () => {
+    // beforeAll 超时的时候后台还在起：先杀已经登记的进程树，等它落定，再把后来起的收掉。
+    await cleanupTelemetry();
+    const [started] = await Promise.allSettled(starting === null ? [] : [starting]);
+    if (started?.status === "fulfilled") await started.value.close();
+    await cleanupTelemetry();
+  });
+  return () => {
+    if (board === null) throw new Error("header board was not started");
+    return board;
+  };
 }
