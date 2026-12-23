@@ -34,7 +34,7 @@ it("查状态偶尔失败不算程序出错，下一次查到空闲照常送到"
 it("一直查不到状态：到 60 秒算没送到，不发，报错带上查不到的原因", async () => {
   const { outcome, sent } = await deliver(Number.POSITIVE_INFINITY);
   expect(sent).toEqual([]);
-  expect(outcome).toMatch(/not delivered.*link hiccup/su);
+  expect(outcome).toMatch(/not delivered.*call_failed/su);
 });
 
 /** 一直在干、等不到空闲的终端，等到第 5 秒时出 `change` 这件事；返回第几秒判的失败。 */

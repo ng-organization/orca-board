@@ -142,9 +142,8 @@ function expectDeliveryError(res: ApiResult, says: RegExp): void {
   expect(res.text, "写明任务没送到，或无法确认").toMatch(/not (?:be |been |yet )?(?:deliver|sent|receiv)|n't (?:be )?(?:deliver|sent|send)|undelivered|(?:cannot|can't|could not|unable to|not) (?:be )?(?:confirm|deliver|send)|unconfirmed|fail\w* to (?:deliver|send|confirm)/iu);
   expect(res.text, "写明当时的状态").toMatch(says);
   expect(res.text, "写明下一步怎么办").toMatch(/retry|try again|again|re-?run|re-?spawn/iu);
-  expect(res.text, "带屏幕最后几行").toContain("SCREEN-END-MARK");
-  expect(res.text, "屏幕只带最后几行").not.toContain(SCREEN_TOP);
-  expect(res.text.length, "屏幕内容要限长").toBeLessThan(8_000);
+  expect(res.text, "不带屏幕上的字").not.toContain("SCREEN-END-MARK");
+  expect(res.text, "不带屏幕上的字").not.toContain(SCREEN_TOP);
 }
 
 for (const c of FAILED) it(`${c.name}；口径三.6：整个撤掉并报错`, async () => {

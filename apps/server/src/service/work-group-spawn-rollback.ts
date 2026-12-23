@@ -10,6 +10,7 @@ import {
   type SpawnWorkGroupWorktreeInput,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
+import { DescribedError, exitDetail, failureReason } from "../adapters/failure-code.ts";
 import type { WorkGroupServiceError } from "./work-group-access.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import { rebindSlotHolderInDoc, releaseGroupHoldersInDoc } from "./work-group-slots.ts";
@@ -19,6 +20,7 @@ import { removeSpawnedMemberFromRoster } from "./work-group-spawn-unregister.ts"
 import { removeStagedRoleDir, type StagedRoleAssets } from "./work-group-staging.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams } from "./work-group-worktree-helpers.ts";
+import { shownPath } from "./work-group-worktree-helpers.ts";
 import { cleanupWorkGroupWorktree } from "./work-group-worktree.ts";
 
 export interface SpawnRollbackState {
@@ -33,6 +35,11 @@ export interface SpawnRollbackState {
   /** A roster write was at least attempted, so the member may be recorded there. */
   rosterTouched: boolean;
   worktreeCreated: boolean;
+  /** What the spawn was doing, to name the step when something not of our own wording is thrown. */
+  step: string;
+  /** Set by the rollback, for the advice given afterwards. */
+  terminalStopped: boolean;
+  worktreeRemoved: boolean;
 }
 
 export function emptyRollbackState(worktreeCreated: boolean): SpawnRollbackState {
@@ -46,6 +53,9 @@ export function emptyRollbackState(worktreeCreated: boolean): SpawnRollbackState
     accountBound: false,
     rosterTouched: false,
     worktreeCreated,
+    step: "starting the role",
+    terminalStopped: false,
+    worktreeRemoved: false,
   };
 }
 
@@ -141,10 +151,10 @@ type RollbackDeps = Pick<
 >;
 
 function logRollbackWarn(deps: Pick<RollbackDeps, "logger">, event: string, err: unknown): void {
-  deps.logger.warn(event, { error: err instanceof Error ? err.message : String(err) });
+  deps.logger.warn(event, { reason: failureReason(err) });
 }
 
-type RollbackStepResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+type RollbackStepResult = { readonly ok: boolean };
 
 /** Runs one undo step; a failure is logged and noted in `leftovers`, and the remaining steps still run. */
 async function runRollbackStep(
@@ -158,7 +168,7 @@ async function runRollbackStep(
   } catch (err: unknown) {
     logRollbackWarn(deps, step.event, err);
     leftovers.push(step.what);
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false };
   }
 }
 
@@ -183,9 +193,14 @@ async function deleteUnusedNewBranch(params: RollbackParams, wt: SpawnWorkGroupW
     buildExecParams(params.validated.target.hcMachineName, ["git", "-C", wt.repoPath, ...args], SHORT_GIT_TIMEOUT_SECONDS),
   );
   const unused = await git("merge-base", "--is-ancestor", `refs/heads/${wt.branch}`, baseRef);
-  if (unused.timed_out || unused.code !== 0) throw new Error(`branch "${wt.branch}" has commits of its own or could not be checked; kept`);
+  if (unused.timed_out || unused.code !== 0) {
+    const how = unused.timed_out ? "timed out" : exitDetail(unused);
+    throw new DescribedError(`branch "${wt.branch}" has commits of its own or could not be checked (git merge-base: ${how}); kept`);
+  }
   const removed = await git("branch", "-D", "--", wt.branch);
-  if (removed.timed_out || removed.code !== 0) throw new Error(`git branch -D ${wt.branch} failed: ${removed.stderr.toString("utf8").trim()}`);
+  if (removed.timed_out || removed.code !== 0) {
+    throw new DescribedError(`git branch -D ${wt.branch} failed: ${removed.timed_out ? "timed out" : exitDetail(removed)}`);
+  }
 }
 
 /**
@@ -199,13 +214,13 @@ async function removeCreatedWorktree(params: RollbackParams, terminalStopped: bo
   // Without a base ref the branch came from the remote and can simply be checked out again.
   const newBranch = baseRef !== undefined ? [`branch ${wt.branch}`] : [];
   if (!terminalStopped) {
-    leftovers.push(`worktree ${wt.worktreePath}`, ...newBranch);
+    leftovers.push(`worktree ${shownPath(wt.worktreePath)}`, ...newBranch);
     return false;
   }
   // Created moments ago by this very spawn, so whatever the stopped program left in it goes too.
   const removed = await runRollbackStep(deps, leftovers, {
     event: "work_group_spawn_rollback_worktree_failed",
-    what: `worktree ${wt.worktreePath}`,
+    what: `worktree ${shownPath(wt.worktreePath)}`,
     run: async () => {
       await cleanupWorkGroupWorktree(
         { client: deps.herdrClient, dispatch: deps.herdrDispatch },
@@ -222,6 +237,7 @@ async function removeCreatedWorktree(params: RollbackParams, terminalStopped: bo
       run: () => deleteUnusedNewBranch(params, wt, baseRef),
     });
   }
+  params.state.worktreeRemoved = removed.ok;
   return removed.ok;
 }
 
@@ -316,6 +332,7 @@ export async function rollbackFailedSpawn(params: RollbackParams): Promise<strin
   const { deps, state } = params;
   const leftovers: string[] = [];
   const terminal = await stopSpawnedTerminal(params, leftovers);
+  state.terminalStopped = terminal;
   const stagedDir = await removeSpawnedRoleDir(params, leftovers);
   await settleSpawnedSlots(params, terminal, leftovers);
   const worktree = await removeCreatedWorktree(params, terminal, leftovers);

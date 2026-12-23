@@ -70,7 +70,7 @@ export class WorkGroupCleanupTracker {
       this.deps.logger.warn("work_group_role_dir_cleanup_failed", {
         agentId: entry.agentId,
         machine: entry.hcMachineName,
-        error: err instanceof Error ? err.message : String(err),
+        reason: failureCode(err),
       });
     }
   }

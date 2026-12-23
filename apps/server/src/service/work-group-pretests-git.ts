@@ -1,7 +1,9 @@
 import { isUtf8 } from "node:buffer";
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
+import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { checkFixtureCompat } from "./pretests-fixture-compat.ts";
+import { shownPath } from "./work-group-worktree-helpers.ts";
 
 const GIT_PRETESTS_TIMEOUT_SECONDS = 30;
 const LS_TREE_PATH_CHUNK_SIZE = 200;
@@ -70,10 +72,8 @@ function buildGitExecParams(machine: string, repoPath: string, gitArgs: readonly
   };
 }
 
-function gitCommandFailed(machine: string, code: number | null, stderr: string): PretestsFailureResult {
-  const trimmed = stderr.trim();
-  const detail = trimmed.length > 0 ? trimmed : `git exited with code ${String(code ?? "null")}`;
-  return fail("git_command_failed", `git command failed on "${machine}": ${detail}`);
+function gitCommandFailed(machine: string, command: string, code: number | null): PretestsFailureResult {
+  return fail("git_command_failed", `git command failed on "${machine}": git ${command} exited with code ${String(code ?? "null")}; run it by hand in that repository to see why`);
 }
 
 async function execGitOnMachine(
@@ -83,16 +83,17 @@ async function execGitOnMachine(
   gitArgs: readonly string[],
   topLevelFlags: readonly string[] = [],
 ): Promise<{ readonly ok: true; readonly stdout: string; readonly bytes: Uint8Array } | PretestsFailureResult> {
+  const command = gitArgs[0] ?? "";
   let res;
   try {
     res = await deps.client.execOnMachine(buildGitExecParams(machine, repoPath, gitArgs, topLevelFlags));
   } catch (err: unknown) {
-    return fail("git_exec_error", `failed executing git on "${machine}": ${err instanceof Error ? err.message : String(err)}`);
+    return fail("git_exec_error", `failed executing git ${command} on "${machine}": ${failureCode(err)}`);
   }
-  if (res.timed_out) return fail("git_timeout", `timed out executing git on "${machine}".`);
+  if (res.timed_out) return fail("git_timeout", `timed out executing git ${command} on "${machine}".`);
   if (res.truncated) return fail("git_output_truncated", `failed: git output was truncated on "${machine}".`);
   const code = res.code ?? null;
-  return code === 0 ? { ok: true, stdout: res.stdout.toString("utf8"), bytes: res.stdout } : gitCommandFailed(machine, code, res.stderr.toString("utf8"));
+  return code === 0 ? { ok: true, stdout: res.stdout.toString("utf8"), bytes: res.stdout } : gitCommandFailed(machine, command, code);
 }
 
 async function resolveCommitSha(
@@ -104,11 +105,11 @@ async function resolveCommitSha(
   const out = await execGitOnMachine(deps, args.machine, args.repoPath, ["rev-parse", "--verify", "--quiet", `${refValue}^{commit}`]);
   if (!out.ok) {
     if (out.reason === "git_timeout" || out.reason === "git_exec_error" || out.reason === "git_output_truncated") return out;
-    return fail("commit_not_found", `failed: ${refLabel} "${refValue}" could not be verified in "${args.repoPath}" on "${args.machine}".`);
+    return fail("commit_not_found", `failed: ${refLabel} "${refValue}" could not be verified in "${shownPath(args.repoPath)}" on "${args.machine}".`);
   }
   const sha = out.stdout.trim();
   if (!HEX_OBJECT_SHA_PATTERN.test(sha)) {
-    return fail("commit_not_found", `failed: ${refLabel} "${refValue}" resolved to unexpected object id "${sha}".`);
+    return fail("commit_not_found", `failed: ${refLabel} "${refValue}" resolved to something that is not an object id.`);
   }
   return { ok: true, sha };
 }
@@ -127,7 +128,7 @@ function parseFirstParentFromCommitObject(
     if (line.startsWith(PARENT_HEADER_PREFIX)) {
       const parentSha = line.slice(PARENT_HEADER_PREFIX.length);
       if (!HEX_OBJECT_SHA_PATTERN.test(parentSha)) {
-        return fail("commit_not_found", `failed: first parent of "${commitSha}" had unexpected object id "${parentSha}".`);
+        return fail("commit_not_found", `failed: first parent of "${commitSha}" is not an object id.`);
       }
       return { ok: true, parentSha };
     }

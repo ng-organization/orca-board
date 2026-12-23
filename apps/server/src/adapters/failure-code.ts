@@ -21,3 +21,24 @@ export function failureCode(err: unknown): string {
 export function exitDetail(result: Pick<HerdrExecResult, "code">): string {
   return `exit code ${String(result.code ?? "null")}`;
 }
+
+/** An error whose message this server wrote from step names, codes and how to fix it: safe to answer and to log. */
+export class DescribedError extends Error {}
+
+/** What may be logged about a failure: our own wording, else only its code. */
+export function failureReason(err: unknown): string {
+  return err instanceof DescribedError ? err.message : failureCode(err);
+}
+
+/** Runs one step; anything it throws that is not our own wording is replaced by the step and its code. */
+export async function atStep<T>(step: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err: unknown) {
+    throw describeFailure(step, err);
+  }
+}
+
+export function describeFailure(step: string, err: unknown): DescribedError {
+  return err instanceof DescribedError ? err : new DescribedError(`${step} failed: ${failureCode(err)}`, { cause: err });
+}

@@ -6,6 +6,7 @@ import {
   type AiProgramEntry,
   type RoleEntry,
 } from "@orca-board/contract";
+import { DescribedError, atStep, describeFailure, exitDetail } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -57,11 +58,11 @@ async function execChecked(
   isLocal: boolean,
   argv: readonly string[],
 ): Promise<string> {
-  const res = await client.execOnMachine(buildExec(hcMachineName, isLocal, argv));
+  const step = `staging command ${argv[0] ?? ""} on "${hcMachineName}"`;
+  const res = await atStep(step, () => client.execOnMachine(buildExec(hcMachineName, isLocal, argv)));
   if (res.timed_out || res.code !== 0) {
-    const stderr = res.stderr.toString("utf8").trim();
-    const detail = stderr.length > 0 ? stderr : String(res.code ?? "timeout");
-    throw new Error(`staging command ${argv[0] ?? ""} failed on "${hcMachineName}": ${detail}`);
+    const detail = res.timed_out ? "timed out" : exitDetail(res);
+    throw new DescribedError(`${step} failed: ${detail}; run it by hand on that machine to see why`);
   }
   return res.stdout.toString("utf8");
 }
@@ -71,13 +72,13 @@ async function readTargetDevicePath(
   hcMachineName: string,
   isLocal: boolean,
 ): Promise<string> {
-  const res = await client.execOnMachine(buildExec(hcMachineName, isLocal, ["printenv", "PATH"]));
+  const res = await atStep(
+    `reading PATH on "${hcMachineName}" via printenv PATH`,
+    () => client.execOnMachine(buildExec(hcMachineName, isLocal, ["printenv", "PATH"])),
+  );
   if (res.timed_out || res.code !== 0) {
-    const stderr = res.stderr.toString("utf8").trim();
-    const detail = res.timed_out
-      ? "timeout"
-      : (stderr.length > 0 ? stderr : `exit code ${String(res.code ?? "null")}`);
-    throw new Error(
+    const detail = res.timed_out ? "timed out" : exitDetail(res);
+    throw new DescribedError(
       `failed to read PATH on "${hcMachineName}" via printenv PATH (${detail}); refusing to stage role with a fallback PATH`,
     );
   }
@@ -88,7 +89,7 @@ async function readTargetDevicePath(
     .map((s) => s.trim())
     .filter((s) => s.length > 0 && !s.includes("$"));
   if (segments.length === 0) {
-    throw new Error(
+    throw new DescribedError(
       `printenv PATH returned no usable entries on "${hcMachineName}"; refusing to stage role with a fallback PATH`,
     );
   }
@@ -104,14 +105,16 @@ async function writeTargetFileWithMode(params: {
   readonly content: string;
   readonly modeOctal: string;
 }): Promise<void> {
-  if (params.dispatch.writeFile === undefined) {
-    throw new Error("herdrDispatch.writeFile is unavailable");
+  const { dispatch } = params;
+  if (dispatch.writeFile === undefined) {
+    throw new DescribedError("herdrDispatch.writeFile is unavailable");
   }
-  await params.dispatch.writeFile({
+  const writeFile = dispatch.writeFile.bind(dispatch);
+  await atStep(`writing role file "${posix.basename(params.path)}" on "${params.hcMachineName}"`, () => writeFile({
     ...(params.isLocal ? {} : { on: params.hcMachineName }),
     path: params.path,
     dataBase64: Buffer.from(params.content, "utf8").toString("base64"),
-  });
+  }));
   await execChecked(params.client, params.hcMachineName, params.isLocal, ["chmod", params.modeOctal, params.path]);
 }
 
@@ -169,9 +172,20 @@ async function resolveStagedLaunchCommand(
     ];
   }
   if (renderedCommand.length === 0) {
-    throw new Error(`Role "${input.role.id}" AI program "${input.program.id}" has no CLI command`);
+    throw new DescribedError(`Role "${input.role.id}" AI program "${input.program.id}" has no CLI command`);
   }
   return input.wrapCliCommand !== undefined ? input.wrapCliCommand(renderedCommand) : renderedCommand;
+}
+
+/** The renderer is this repository's own and only speaks of the program and role settings. */
+function renderRoleFiles(input: StageRoleAssetsInput, roleDirPath: string, settingsFilePath: string) {
+  try {
+    return renderRoleLaunchAssets({
+      role: input.role, program: input.program, roleDirPath, settingsFilePath, cwd: input.cwd ?? "/tmp",
+    });
+  } catch (err: unknown) {
+    throw new DescribedError(err instanceof Error ? err.message : "rendering the role files failed", { cause: err });
+  }
 }
 
 async function populateRoleDirectory(
@@ -183,9 +197,7 @@ async function populateRoleDirectory(
   const settingsFilePath = posix.join(dirPath, "role-settings.json");
   const credentialFilePath = posix.join(dirPath, "role-credential.json");
   const orcaScriptPath = posix.join(dirPath, "orca");
-  const rendered = renderRoleLaunchAssets({
-    role: input.role, program: input.program, roleDirPath: dirPath, settingsFilePath, cwd: input.cwd ?? "/tmp",
-  });
+  const rendered = renderRoleFiles(input, dirPath, settingsFilePath);
   const launchCommand = await resolveStagedLaunchCommand(input, dirPath, rendered.command);
   const credentialJson = `${JSON.stringify({
     token: input.token, backendUrl: input.backendUrl, contractVersion: CONTRACT_VERSION,
@@ -235,7 +247,7 @@ export async function stageWorkGroupRoleAssets(
   ]);
   const dirPath = rawDir.trim();
   if (!dirPath.startsWith("/")) {
-    throw new Error(`mktemp returned invalid directory path "${dirPath}"`);
+    throw new DescribedError(`mktemp returned something that is not a directory path on "${input.hcMachineName}"`);
   }
   await writeSpotlightMarkerOnMac(
     { client: input.herdrClient, ...(input.logger !== undefined ? { logger: input.logger } : {}) },
@@ -245,11 +257,12 @@ export async function stageWorkGroupRoleAssets(
   try {
     return await populateRoleDirectory(input, dirPath, devicePath);
   } catch (err: unknown) {
+    const failure = describeFailure(`staging the role files on "${input.hcMachineName}"`, err);
     try {
       await removeStagedRoleDir(input.herdrClient, input.hcMachineName, input.isLocal, dirPath);
     } catch (cleanupErr: unknown) {
-      throw new AggregateError([err, cleanupErr], err instanceof Error ? err.message : String(err), { cause: cleanupErr });
+      throw new DescribedError(failure.message, { cause: cleanupErr });
     }
-    throw err;
+    throw failure;
   }
 }
