@@ -64,6 +64,13 @@ const SCRIPT_BAD: Bad = {
     lines: [...HEAD, ATOMIC_HELPER, '  "writeFileAtomic(pidFile, String(process.pid));",', '  `writeFileSync(${JSON.stringify(sessionDumpFile)}, "x");`,', ...TAIL],
   },
   叫原子写的函数其实直接写: { target: "target", lines: [...HEAD, "  \"const writeFileAtomic = (target, text) => { writeFileSync(target, text, 'utf8'); };\",", "  `writeFileAtomic(${JSON.stringify(sessionDumpFile)}, \"x\");`,", ...TAIL] },
+  前面正则里单独有一个反引号: {
+    target: "pidFile",
+    lines: ["const TICK_RE = /`/u;", "const script = `#!/usr/bin/env node", 'const fs = require("node:fs");', "fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));", "`;", TAIL[1] ?? ""],
+  },
+  前面注释里单独有一个反引号: { target: "pidFile", lines: ["// 单独一个 ` 号", "const script = `", "writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));", "`;", TAIL[1] ?? ""] },
+  除号后面的模板: { target: "pidFile", lines: ["const half = total / 2; const label = `${half / 2}`;", "const script = `", "writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));", "`;", TAIL[1] ?? ""] },
+  插值里再套一层模板: { target: "pidFile", lines: ["const script = `${lines.map((l) => `", "writeFileSync(${JSON.stringify(pidFile)}, ${l});", "`)}`;", TAIL[1] ?? ""] },
 };
 const SCRIPT_OK: Readonly<Record<string, Lines>> = {
   经原子写函数: [...HEAD, ATOMIC_HELPER, '  `writeFileAtomic(${JSON.stringify(sessionDumpFile)}, "x");`,', '  "writeFileAtomic(pidFile, String(process.pid));",', ...TAIL],
@@ -91,6 +98,8 @@ const POLLED_BAD: Bad = {
   临时文件拷过去: polled("const tmp = `${modeFile}.tmp`;", "writeFileSync(tmp, JSON.stringify(mode));", "copyFileSync(tmp, modeFile);"),
   改名换进去的不是刚写的那份: polled("const tmp = `${modeFile}.tmp`;", "writeFileSync(tmp, JSON.stringify(mode));", "renameSync(stale, modeFile);"),
   先改名后写临时文件: polled("const tmp = `${modeFile}.tmp`;", "renameSync(tmp, modeFile);", "writeFileSync(tmp, JSON.stringify(mode));"),
+  目标前面的参数里带分号: { target: "portFile", lines: ["const script = `const port = Number(readFileSync(${JSON.stringify(portFile)}, \"utf8\"));`;", "writeFileSync(tsBin, script);", "copyFileSync(pick(() => { reset(); return stale; }), portFile);"] },
+  函数名和括号之间换行: { target: "portFile", lines: ["const script = `const port = Number(readFileSync(${JSON.stringify(portFile)}, \"utf8\"));`;", "writeFileSync(tsBin, script);", "writeFileSync", "  (portFile, String(server.port));"] },
   "不在 setMode 里也算": { target: "portFile", lines: ["const script = `const port = Number(readFileSync(${JSON.stringify(portFile)}, \"utf8\"));`;", "writeFileSync(tsBin, script);", "writeFileSync(portFile, String(server.port));"] },
 };
 const POLLED_OK: Readonly<Record<string, Lines>> = {
