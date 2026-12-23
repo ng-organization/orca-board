@@ -28,7 +28,7 @@ type EvaluateVendorDifferenceResult =
     }
   | { readonly ok: false; readonly reason: string; readonly message: string };
 
-function normalizeVendorName(raw: string): string {
+export function normalizeVendorName(raw: string): string {
   return raw.trim().toLowerCase();
 }
 

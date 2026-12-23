@@ -83,10 +83,7 @@ const RoleAccountAliasArraySchema = z
     });
   });
 
-export const RoleAccountAliasSchema = z.union([
-  AccountAliasSchema,
-  RoleAccountAliasArraySchema,
-]);
+export const RoleAccountAliasSchema = z.union([AccountAliasSchema, RoleAccountAliasArraySchema]);
 export type RoleAccountAlias = z.infer<typeof RoleAccountAliasSchema>;
 
 /**
@@ -96,9 +93,7 @@ export type RoleAccountAlias = z.infer<typeof RoleAccountAliasSchema>;
 export function normalizeRoleAccountAliases(
   accountAlias: RoleAccountAlias | undefined,
 ): readonly string[] {
-  if (accountAlias === undefined) {
-    return [];
-  }
+  if (accountAlias === undefined) return [];
   return Array.isArray(accountAlias) ? accountAlias : [accountAlias];
 }
 
@@ -130,6 +125,8 @@ export const RoleFallbackSchema = RoleFallbackOverridesSchema.extend({
   id: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/u, "fallback id must match ^[a-z][a-z0-9_-]{0,31}$"),
   order: z.number().int("order must be a positive integer").min(1, "order must be a positive integer"),
   when: z.strictObject({ peerVendorIs: z.strictObject({ role: RoleIdSchema, vendor: z.string().min(1).max(64) }) }).optional(),
+  /** Tier of the model this fallback runs; computed by the loader, never written in TOML. */
+  modelTier: ModelTierSchema.optional(),
 });
 export type RoleFallback = z.infer<typeof RoleFallbackSchema>;
 
@@ -168,6 +165,8 @@ const RoleEntryObjectSchema = z.strictObject({
   invocation: AiProgramModeSchema,
   aiProgram: AiProgramIdSchema,
   model: FixedModelIdSchema,
+  /** Tier of `model`, absent when no `[model_tiers]` prefix matches; computed by the loader, never written in TOML. */
+  modelTier: ModelTierSchema.optional(),
   minModelTier: ModelTierSchema.optional(),
   effort: ReasoningEffortSchema.optional(),
   accountAlias: RoleAccountAliasSchema.optional(),
@@ -194,6 +193,7 @@ function pickFallbackSettings({ ...settings }: Partial<RoleFallback>): RoleFallb
   delete settings.id;
   delete settings.order;
   delete settings.when;
+  delete settings.modelTier;
   return settings;
 }
 
@@ -209,17 +209,18 @@ export function sortRoleFallbacks(fallbacks: readonly RoleFallback[]): RoleFallb
  */
 export function resolveRoleCandidates(role: RoleEntry): readonly RoleCandidate[] {
   const { fallbacks = [], ...main } = role;
-  const { accountAlias, ...mainWithoutAccount } = main;
   return [
     { fallback: null, role: main },
     ...sortRoleFallbacks(fallbacks).map((fallback): RoleCandidate => {
       const overrides = pickFallbackSettings(fallback);
-      const switchesProgram = overrides.aiProgram !== undefined && overrides.aiProgram !== main.aiProgram;
-      const base = switchesProgram || accountAlias === undefined ? mainWithoutAccount : main;
+      const base = { ...main };
+      if (overrides.aiProgram !== undefined && overrides.aiProgram !== main.aiProgram) delete base.accountAlias;
+      if (overrides.model !== undefined) delete base.modelTier;
       return {
         fallback,
         role: {
           ...base, ...overrides,
+          ...(overrides.model !== undefined && fallback.modelTier !== undefined ? { modelTier: fallback.modelTier } : {}),
           invocation: overrides.invocation ?? main.invocation,
           aiProgram: overrides.aiProgram ?? main.aiProgram, model: overrides.model ?? main.model,
         },

@@ -1,40 +1,19 @@
 import { z } from "zod";
 import {
-  AiProgramIdSchema,
-  FixedModelIdSchema,
-  PinnedAiProgramEntrySchema,
-  TargetMachineSchema,
-  type PinnedAiProgramEntry,
+  AiProgramIdSchema, FixedModelIdSchema, ModelTierSchema, PinnedAiProgramEntrySchema, TargetMachineSchema, type PinnedAiProgramEntry,
 } from "../config/ai-programs.ts";
-import { RoleEntrySchema } from "../config/roles.ts";
+import { MAX_ROLE_FALLBACKS, RoleEntrySchema, RoleFallbackSchema } from "../config/roles.ts";
 import {
-  ACCOUNT_SELECTION_FAILURES_MAX,
-  AccountSelectionFailureRecordSchema,
-  AccountSelectionRecordReadSchema,
+  ACCOUNT_SELECTION_FAILURES_MAX, AccountSelectionFailureRecordSchema, AccountSelectionRecordReadSchema,
 } from "../quota/account-selection-record-read.ts";
+import { ReportKindSchema, ReportPayloadSchema, WorkflowNodeSchema } from "../config/workflow.ts";
+import { IssueNumberSchema, Sha256HexSchema } from "../shared/collaboration-identifiers.ts";
 import {
-  ReportKindSchema,
-  ReportPayloadSchema,
-  WorkflowNodeSchema,
-} from "../config/workflow.ts";
-import {
-  IssueNumberSchema,
-  Sha256HexSchema,
-} from "../shared/collaboration-identifiers.ts";
-import {
-  AgentIdSchema,
-  IsoTimestampSchema,
-  MAX_AGENT_NAME_LENGTH,
-  MachineCodeSchema,
-  OrcaWorkGroupLabelSchema,
-  ProjectIdSchema,
+  AgentIdSchema, IsoTimestampSchema, MAX_AGENT_NAME_LENGTH, MachineCodeSchema, OrcaWorkGroupLabelSchema, ProjectIdSchema,
 } from "../shared/identifiers.ts";
 import { RoleIdSchema } from "../shared/vocabulary.ts";
 import {
-  HERDR_DOC_NAME_MAX_LENGTH,
-  HerdrDocNameSchema,
-  SlotHolderRefSchema,
-  type HerdrDocName,
+  HERDR_DOC_NAME_MAX_LENGTH, HerdrDocNameSchema, SlotHolderRefSchema, type HerdrDocName,
 } from "./slot-schemas.ts";
 
 export const WORK_GROUP_DOC_PREFIX_ROSTER = "owg-" as const;
@@ -69,6 +48,26 @@ export function workGroupInboxDocName(groupId: string): HerdrDocName {
 export const WorkGroupTerminalRefSchema = SlotHolderRefSchema;
 export type WorkGroupTerminalRef = z.infer<typeof WorkGroupTerminalRefSchema>;
 
+/** Why a launch candidate of a role was passed over (ADR 0032 section 4.2). */
+export const RoleCandidateSkipReasonSchema = z.enum([
+  "when_not_matched", "same_vendor_conflict", "same_model_conflict", "below_min_model_tier",
+  "no_account_available", "command_not_installed", "model_not_available",
+]);
+export type RoleCandidateSkipReason = z.infer<typeof RoleCandidateSkipReasonSchema>;
+
+function fallbackSelectionSchema<Reason extends z.ZodType<string>>(reason: Reason) {
+  const candidate = RoleFallbackSchema.shape.id.nullable();
+  return z.strictObject({
+    selected: candidate,
+    skipped: z.array(z.strictObject({ candidate, reason })).max(MAX_ROLE_FALLBACKS + 1),
+  });
+}
+
+/** The candidate a role was started with (`null` = main config) and the ones tried before it: ids and reason codes only. */
+export const FallbackSelectionSchema = fallbackSelectionSchema(RoleCandidateSkipReasonSchema);
+export type FallbackSelection = z.infer<typeof FallbackSelectionSchema>;
+
+/** `modelTier`, `rootRoleId` and `fallbackSelection` are absent in older rosters; unknown skip reasons still load. */
 export const WorkGroupMemberRecordSchema = z.strictObject({
   terminalId: WorkGroupTerminalRefSchema,
   address: WorkGroupTerminalRefSchema,
@@ -76,6 +75,9 @@ export const WorkGroupMemberRecordSchema = z.strictObject({
   deliveredReportSeq: z.number().int().nonnegative(),
   aiProgram: AiProgramIdSchema.optional(),
   model: FixedModelIdSchema.optional(),
+  modelTier: ModelTierSchema.optional(),
+  rootRoleId: RoleIdSchema.optional(),
+  fallbackSelection: fallbackSelectionSchema(z.string().min(1).max(80)).optional(),
   degradedToSameVendor: z.boolean().optional(),
   accountSelection: AccountSelectionRecordReadSchema.optional(),
   agentId: AgentIdSchema.optional(),

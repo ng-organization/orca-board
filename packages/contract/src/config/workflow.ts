@@ -197,6 +197,18 @@ function checkCandidateProgram(
   }
 }
 
+/** Records each model's tier in the role table, so a table pinned by a work group keeps the tiers it was checked with. */
+function withModelTiers(role: RoleEntry, modelTiers: ModelTiers): RoleEntry {
+  const record = <T extends Pick<RoleEntry, "modelTier">>(entry: T, model: string): T => {
+    const modelTier = resolveModelTier(model, modelTiers);
+    const recorded = { ...entry };
+    delete recorded.modelTier;
+    return modelTier === null ? recorded : { ...recorded, modelTier };
+  };
+  const fallbacks = role.fallbacks?.map((fallback) => record(fallback, fallback.model ?? role.model));
+  return { ...record(role, role.model), ...(fallbacks !== undefined ? { fallbacks } : {}) };
+}
+
 function describeTierViolation(candidate: RoleCandidate, modelTiers: ModelTiers): { readonly message: string; readonly hint: string } | null {
   const { model, minModelTier } = candidate.role;
   if (minModelTier === undefined) return null;
@@ -294,19 +306,14 @@ export const OrchestrationTablesSchema = z
     limits: OrchestrationLimitsSchema.default(() => ({ ...DEFAULT_ORCHESTRATION_LIMITS })),
     mainAhead: MainAheadWatchTableSchema.default([]),
     worktree: OrchestrationWorktreeConfigSchema.default(() => ({ parentDirs: [] })),
-    reportKinds: z.tuple([
-      z.literal("done"),
-      z.literal("decide"),
-      z.literal("stuck"),
-    ]),
+    reportKinds: z.tuple([z.literal("done"), z.literal("decide"), z.literal("stuck")]),
   })
   .superRefine((tables, ctx) => {
-    const programsById = new Map(
-      tables.aiPrograms.map((program) => [program.id, program]),
-    );
+    const programsById = new Map(tables.aiPrograms.map((program) => [program.id, program]));
     const roleTables: RoleTables = { roles: tables.roles, programsById, modelTiers: tables.modelTiers };
     validateRoleCandidates(roleTables, ctx);
     validatePeerVendorConditions(roleTables, ctx);
     validateWorkflowRefs(tables.workflow, new Map(tables.roles.map((role) => [role.id, role])), ctx);
-  });
+  })
+  .transform((tables) => ({ ...tables, roles: tables.roles.map((role) => withModelTiers(role, tables.modelTiers)) }));
 export type OrchestrationTables = z.infer<typeof OrchestrationTablesSchema>;

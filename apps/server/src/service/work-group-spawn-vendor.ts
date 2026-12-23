@@ -1,7 +1,9 @@
 import {
   resolveModelVendor,
   type AiProgramEntry,
+  type RoleCandidateSkipReason,
   type RoleEntry,
+  type RoleFallback,
   type WorkGroupRosterDoc,
   type WorkflowNode,
 } from "@orca-board/contract";
@@ -13,20 +15,35 @@ import {
   type TargetModelCheckResult,
   type VendorCheckPeer,
 } from "./work-group-model-check.ts";
+import { normalizeVendorName } from "./work-group-vendor-check.ts";
 import { isSideTaskRole } from "./work-group-side-role.ts";
 import { sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+
+/** A refusal that only rules out this launch candidate carries `skipReason`; without it the whole spawn stops. */
+export type SpawnCheckRefusal = WorkGroupServiceError & { readonly skipReason?: RoleCandidateSkipReason };
 
 function invalidInput(field: string, message: string): WorkGroupServiceError {
   return { ok: false, code: "INVALID_INPUT", field, message };
 }
 
-function collectGroupPeers(
-  mergedRoster: WorkGroupRosterDoc,
-  terminals: readonly HerdrTerminal[],
-  roles: readonly RoleEntry[],
-  machineCtx: MachineLookupContext,
-): VendorCheckPeer[] {
-  const peers: VendorCheckPeer[] = [];
+interface GroupPeer extends VendorCheckPeer {
+  readonly rootRoleId: string;
+}
+
+interface GroupPeerParams {
+  /** Every member of the group, finished ones included. */
+  readonly mergedRoster: WorkGroupRosterDoc;
+  readonly terminals: readonly HerdrTerminal[];
+  readonly roles: readonly RoleEntry[];
+  readonly machineCtx: MachineLookupContext;
+}
+
+function rootRoleIdOf(roleId: string, roles: readonly RoleEntry[]): string {
+  return roles.find((entry) => entry.id === roleId)?.rootRoleId ?? roleId;
+}
+
+function collectGroupPeers({ mergedRoster, terminals, roles, machineCtx }: GroupPeerParams): GroupPeer[] {
+  const peers: GroupPeer[] = [];
   for (const member of mergedRoster.members) {
     const live = terminals.find(
       (t) => sameTerminalRef(t.address, member.address, machineCtx) || sameTerminalRef(t.address, member.terminalId, machineCtx),
@@ -35,10 +52,33 @@ function collectGroupPeers(
     const aiProgram = member.aiProgram ?? live?.labels["orca.provider"] ?? defaults?.aiProgram;
     const model = member.model ?? live?.labels["orca.model"] ?? defaults?.model;
     if (aiProgram !== undefined && model !== undefined) {
-      peers.push({ roleId: member.role, aiProgram, model });
+      peers.push({ roleId: member.role, rootRoleId: member.rootRoleId ?? rootRoleIdOf(member.role, roles), aiProgram, model });
     }
   }
   return peers;
+}
+
+/** Whether a member of that root role, running or finished, actually uses a model of that vendor. */
+export function peerVendorMatches(
+  params: GroupPeerParams & { readonly when: NonNullable<RoleFallback["when"]>; readonly aiPrograms: readonly AiProgramEntry[] },
+): boolean {
+  const { role, vendor } = params.when.peerVendorIs;
+  const root = rootRoleIdOf(role, params.roles);
+  return collectGroupPeers(params).some((peer) => {
+    const program = params.aiPrograms.find((entry) => entry.id === peer.aiProgram);
+    const actual = program === undefined ? null : resolveModelVendor(peer.model, program);
+    return peer.rootRoleId === root && actual !== null && normalizeVendorName(actual) === normalizeVendorName(vendor);
+  });
+}
+
+/** Peers whose root role the role must differ from, or whose own rule names the role's root. */
+function peersRequiredToDiffer(role: RoleEntry, peers: readonly GroupPeer[], roles: readonly RoleEntry[]): GroupPeer[] {
+  const ownRoot = role.rootRoleId ?? role.id;
+  const mustDifferFrom = new Set(role.mustDifferVendorFrom.map((id) => rootRoleIdOf(id, roles)));
+  return peers.filter((peer) => {
+    const peerRules = roles.find((entry) => entry.id === peer.roleId)?.mustDifferVendorFrom ?? [];
+    return mustDifferFrom.has(peer.rootRoleId) || peerRules.some((id) => rootRoleIdOf(id, roles) === ownRoot);
+  });
 }
 
 function addVendorsFromModels(vendors: Set<string>, models: Iterable<string>, program: AiProgramEntry): void {
@@ -110,39 +150,67 @@ export async function collectAvailableVendors(params: {
   return { ok: true, vendors: [...vendors] };
 }
 
-export interface EvaluateSpawnVendorParams {
-  readonly herdrClient: HerdrClientPort;
-  readonly hcMachineName: string;
+export interface SpawnVendorRuleParams extends GroupPeerParams {
   readonly role: RoleEntry;
-  readonly primaryProgram: AiProgramEntry;
-  readonly primaryModelCheck: TargetModelCheckResult;
-  readonly mergedRoster: WorkGroupRosterDoc;
-  readonly terminals: readonly HerdrTerminal[];
-  readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
-  readonly machineCtx: MachineLookupContext;
   readonly workflowNode?: WorkflowNode;
 }
 
-export async function evaluateSpawnVendorRules(
-  params: EvaluateSpawnVendorParams,
-): Promise<{ readonly ok: true; readonly degradedToSameVendor: boolean; readonly warning?: string } | WorkGroupServiceError> {
-  const vendorNode =
-    params.workflowNode !== undefined && params.workflowNode.checks.includes("vendor_differs_from_worker")
-      ? params.workflowNode
-      : undefined;
-  const workerRoleIds =
-    vendorNode !== undefined
-      ? params.roles.filter((r) => r.toolPolicy === "worker").map((r) => r.id)
-      : [];
-  const mustDifferIds =
-    vendorNode !== undefined
-      ? [...new Set([...workerRoleIds, ...params.role.mustDifferVendorFrom])]
-      : params.role.mustDifferVendorFrom;
-  if (mustDifferIds.length === 0) {
-    return { ok: true, degradedToSameVendor: false };
+type SpawnVendorResult =
+  | { readonly ok: true; readonly degradedToSameVendor: boolean; readonly warning?: string }
+  | SpawnCheckRefusal;
+
+function compareWithPeers(params: SpawnVendorRuleParams, peers: readonly GroupPeer[], availableVendors: readonly string[]) {
+  return evaluateVendorDifference({
+    role: { ...params.role, mustDifferVendorFrom: peers.map((peer) => peer.roleId) },
+    peers, programs: params.aiPrograms, availableVendors,
+  });
+}
+
+function vendorRefusal(field: string, message: string, reason: string): SpawnCheckRefusal {
+  const skippable = reason === "same_vendor_conflict" || reason === "same_model_conflict";
+  return { ...invalidInput(field, message), ...(skippable ? { skipReason: reason } : {}) };
+}
+
+/**
+ * Compares the role with the group's members, touching no device. The same vendor is only let through when it is
+ * the single entry of `availableVendors`; pass an empty list to refuse it outright.
+ */
+export function checkSpawnVendorRules(params: SpawnVendorRuleParams, availableVendors: readonly string[]): SpawnVendorResult {
+  const peers = collectGroupPeers(params);
+  const node = params.workflowNode?.checks.includes("vendor_differs_from_worker") === true ? params.workflowNode : undefined;
+  const nodePeers = node === undefined
+    ? []
+    : peers.filter((peer) => params.roles.some((entry) => entry.id === peer.roleId && entry.toolPolicy === "worker"));
+  if (node !== undefined) {
+    const nodeRes = compareWithPeers(params, nodePeers, availableVendors);
+    if (!nodeRes.ok) {
+      const message = `Workflow node "${node.id}" check "vendor_differs_from_worker" failed: ${nodeRes.message}`;
+      return vendorRefusal("workflowNode", message, nodeRes.reason);
+    }
   }
-  const peers = collectGroupPeers(params.mergedRoster, params.terminals, params.roles, params.machineCtx);
+  const required = new Set([...nodePeers, ...peersRequiredToDiffer(params.role, peers, params.roles)]);
+  const res = compareWithPeers(params, [...required], availableVendors);
+  if (!res.ok) return vendorRefusal("role", res.message, res.reason);
+  return {
+    ok: true,
+    degradedToSameVendor: res.degradedToSameVendor,
+    ...(res.warning !== undefined ? { warning: res.warning } : {}),
+  };
+}
+
+export interface EvaluateSpawnVendorParams extends SpawnVendorRuleParams {
+  readonly herdrClient: HerdrClientPort;
+  readonly hcMachineName: string;
+  readonly primaryProgram: AiProgramEntry;
+  readonly primaryModelCheck: TargetModelCheckResult;
+  /** Vendors already known to be usable; left out, the device is asked when the same vendor turns up. */
+  readonly availableVendors?: readonly string[];
+}
+
+export async function evaluateSpawnVendorRules(params: EvaluateSpawnVendorParams): Promise<SpawnVendorResult> {
+  const known = checkSpawnVendorRules(params, params.availableVendors ?? []);
+  if (known.ok || known.skipReason !== "same_vendor_conflict" || params.availableVendors !== undefined) return known;
   const availableRes = await collectAvailableVendors({
     herdrClient: params.herdrClient,
     hcMachineName: params.hcMachineName,
@@ -151,31 +219,5 @@ export async function evaluateSpawnVendorRules(
     aiPrograms: params.aiPrograms,
     roles: params.roles.filter((r) => !isSideTaskRole(r)),
   });
-  if (!availableRes.ok) return availableRes;
-  if (vendorNode !== undefined && workerRoleIds.length > 0) {
-    const workerRes = evaluateVendorDifference({
-      role: { ...params.role, mustDifferVendorFrom: workerRoleIds },
-      peers,
-      programs: params.aiPrograms,
-      availableVendors: availableRes.vendors,
-    });
-    if (!workerRes.ok) {
-      return invalidInput(
-        "workflowNode",
-        `Workflow node "${vendorNode.id}" check "vendor_differs_from_worker" failed: ${workerRes.message}`,
-      );
-    }
-  }
-  const vendorRes = evaluateVendorDifference({
-    role: { ...params.role, mustDifferVendorFrom: [...mustDifferIds] },
-    peers,
-    programs: params.aiPrograms,
-    availableVendors: availableRes.vendors,
-  });
-  if (!vendorRes.ok) return invalidInput("role", vendorRes.message);
-  return {
-    ok: true,
-    degradedToSameVendor: vendorRes.degradedToSameVendor,
-    ...(vendorRes.warning !== undefined ? { warning: vendorRes.warning } : {}),
-  };
+  return availableRes.ok ? checkSpawnVendorRules(params, availableRes.vendors) : availableRes;
 }

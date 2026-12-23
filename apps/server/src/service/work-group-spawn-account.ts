@@ -1,7 +1,7 @@
 import {
   ACCOUNT_SELECTION_FAILURES_MAX, AccountSelectionFailureRecordSchema, WorkGroupRosterDocSchema, workGroupRosterDocName,
   wrapCommandWithAccountBinding,
-  type AccountBindingEntry, type AccountSelectionRecord, type AiProgramEntry, type RoleEntry, type SpawnWorkGroupInput,
+  type AccountBindingEntry, type AccountSelectionRecord, type AiProgramEntry, type RoleCandidateSkipReason, type RoleEntry,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import type { HerdrListResult } from "../adapters/herdr-types.ts";
@@ -24,6 +24,20 @@ export interface SpawnAccountPick {
   readonly selection: AccountSelectionRecord | null;
   readonly reservation: AccountReservation | null;
   readonly accountModelVerified: boolean;
+}
+
+/** What the roster keeps about a failed pick; never holds percentages, paths, e-mails or raw stderr. */
+export interface SelectionFailure {
+  readonly code: string;
+  readonly message: string;
+  readonly selection: AccountSelectionRecord | null;
+}
+
+export interface SpawnAccountFailure {
+  readonly ok: false;
+  readonly skipReason: RoleCandidateSkipReason;
+  readonly error: WorkGroupServiceError;
+  readonly failure: SelectionFailure;
 }
 
 interface VerifierContext {
@@ -78,9 +92,9 @@ async function loadOfflineMembers(
   return collectOfflineMemberLoads(rosters, machineCtx, { capturedAtMs: snapshot.capturedAtMs, terminals: listed.terminals }, deps.aiPrograms);
 }
 
-async function recordSelectionFailure(
+export async function recordSelectionFailure(
   deps: Pick<SpawnWorkGroupDeps, "herdrClient" | "herdrDispatch" | "nowIso" | "logger">,
-  groupId: string, role: string, code: string, message: string, selection: AccountSelectionRecord | null,
+  groupId: string, role: string, { code, message, selection }: SelectionFailure,
 ): Promise<void> {
   const entry = AccountSelectionFailureRecordSchema.parse({
     role, at: deps.nowIso, code, message: message.slice(0, 500), ...(selection !== null ? { accountSelection: selection } : {}),
@@ -115,7 +129,6 @@ function bindingOnlyFailure(params: PickSpawnAccountParams, record: AccountSelec
 
 export interface PickSpawnAccountParams {
   readonly deps: SpawnWorkGroupDeps;
-  readonly input: SpawnWorkGroupInput;
   readonly validated: ValidatedRoleAndTarget;
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
@@ -124,11 +137,20 @@ export interface PickSpawnAccountParams {
   readonly machineCtx: MachineLookupContext;
 }
 
+/** The failure in the terms of the candidate chain, from what the checks of the individual accounts answered. */
+function skipReasonOf(code: "NO_ACCOUNT_AVAILABLE" | "DEVICE_UNAVAILABLE", rejections: ReadonlySet<string>, record: AccountSelectionRecord | null): RoleCandidateSkipReason {
+  if (code === "DEVICE_UNAVAILABLE" && rejections.has("command_not_installed")) return "command_not_installed";
+  const everyAccountAsked = Object.keys(record?.skippedByReason ?? {}).length === 0;
+  const onlyModelMissing = rejections.size === 1 && rejections.has("model_not_available");
+  return everyAccountAsked && onlyModelMissing ? "model_not_available" : "no_account_available";
+}
+
 /**
  * Picks the concrete account of a role's account pool before the terminal is launched. Roles without an
  * account pool, `gemini_app` roles (single account) and spawns without a selection runtime keep their role as is.
+ * The caller releases the returned reservation; a failed pick holds none and writes nothing to the roster.
  */
-export async function pickSpawnAccount(params: PickSpawnAccountParams): Promise<SpawnAccountPick | WorkGroupServiceError> {
+export async function pickSpawnAccount(params: PickSpawnAccountParams): Promise<SpawnAccountPick | SpawnAccountFailure> {
   const { deps, validated } = params;
   const { role, program, target } = validated;
   const runtime = deps.accountRuntime;
@@ -142,17 +164,26 @@ export async function pickSpawnAccount(params: PickSpawnAccountParams): Promise<
     runtime, program, model: role.model, machine: target.hcMachineName, machineId,
     localCoreId: deps.localCoreId, bindings: deps.accountBindings,
   });
+  const rejections = new Set<string>();
+  const verifyAndNote = verifyCandidate === undefined ? undefined : async (candidate: Parameters<typeof verifyCandidate>[0]) => {
+    const verdict = await verifyCandidate(candidate);
+    if (!verdict.ok) rejections.add(verdict.reason);
+    return verdict;
+  };
   const result = await selectAccountForRole({
     runtime, role, aiProgram: program, model: role.model, targetMachineId: machineId,
     targetMachineKey: target.hcMachineName, localCoreId: deps.localCoreId, bindings: deps.accountBindings,
     aiPrograms: params.aiPrograms, allRoles: params.roles, snapshot,
     offlineMembers: await loadOfflineMembers(deps, params.listed, snapshot, params.machineCtx),
-    ...(verifyCandidate !== undefined ? { verifyCandidate } : {}),
+    ...(verifyAndNote !== undefined ? { verifyCandidate: verifyAndNote } : {}),
   });
   if (!result.ok) {
-    await recordSelectionFailure(deps, params.input.groupId, role.id, result.code, result.message, result.record);
-    const bindingError = bindingOnlyFailure(params, result.record);
-    return bindingError ?? { ok: false, code: "INVALID_INPUT", field: "role", message: result.message };
+    return {
+      ok: false,
+      skipReason: skipReasonOf(result.code, rejections, result.record),
+      error: bindingOnlyFailure(params, result.record) ?? { ok: false, code: "INVALID_INPUT", field: "role", message: result.message },
+      failure: { code: result.code, message: result.message, selection: result.record },
+    };
   }
   return {
     validated: { role: { ...role, accountAlias: result.accountAlias }, program, target },

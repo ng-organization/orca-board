@@ -30,7 +30,7 @@ import {
   formatPreflightRefusalMessage,
   runControllerDevicePreflight,
 } from "./work-group-preflight-expected.ts";
-import { evaluateSpawnVendorRules } from "./work-group-spawn-vendor.ts";
+import { evaluateSpawnVendorRules, type SpawnCheckRefusal } from "./work-group-spawn-vendor.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
 export interface ResolvedSpawnTargetMachine {
@@ -172,7 +172,7 @@ async function checkDeviceNow(
 
 export function validateSpawnRoleAndTarget(params: {
   readonly input: SpawnWorkGroupInput;
-  readonly roles: readonly RoleEntry[];
+  readonly role: RoleEntry;
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly machines: readonly HerdrMachineView[];
   readonly boardService: BoardService;
@@ -180,8 +180,7 @@ export function validateSpawnRoleAndTarget(params: {
   readonly nowIso: string;
   readonly localCoreId?: string | null;
 }): { readonly ok: true; readonly value: ValidatedRoleAndTarget } | WorkGroupServiceError {
-  const role = params.roles.find((r) => r.id === params.input.role);
-  if (role === undefined) return invalidInput("role", `Unknown role "${params.input.role}" in orchestration role table.`);
+  const { role } = params;
   const program = params.aiPrograms.find((p) => p.id === role.aiProgram);
   if (program === undefined) return invalidInput("role", `Role "${role.id}" references unknown AI program "${role.aiProgram}".`);
   if (role.invocation !== program.mode) {
@@ -224,6 +223,8 @@ export interface RunSpawnPreChecksParams {
   readonly projectMergeMethodOrigins?: Readonly<Record<string, MergeMethodOverrideOrigin>>;
   /** True when the picked account already passed its own wrapped model check, replacing the default-account check. */
   readonly accountModelVerified?: boolean;
+  /** Vendors a same-vendor launch may be judged against; left out, the target device is asked. */
+  readonly availableVendors?: readonly string[];
   readonly logger?: ServerLogger;
 }
 
@@ -252,7 +253,7 @@ function runMergeMethodWorkflowGate(params: RunSpawnPreChecksParams): WorkGroupS
 
 async function runModelAvailabilityCheck(
   params: RunSpawnPreChecksParams,
-): Promise<{ readonly ok: true; readonly check: Extract<TargetModelCheckResult, { readonly ok: true }> } | WorkGroupServiceError> {
+): Promise<{ readonly ok: true; readonly check: Extract<TargetModelCheckResult, { readonly ok: true }> } | SpawnCheckRefusal> {
   const { role, program, target } = params.validated;
   const modelNode =
     params.workflowNode !== undefined && params.workflowNode.checks.includes("model_id_available")
@@ -267,14 +268,15 @@ async function runModelAvailabilityCheck(
       requireVerified: modelNode !== undefined,
     });
   if (modelCheck.ok) return { ok: true, check: modelCheck };
-  return modelNode !== undefined
+  const refusal = modelNode !== undefined
     ? invalidInput("workflowNode", `Workflow node "${modelNode.id}" check "model_id_available" failed: ${modelCheck.message}`)
     : invalidInput("role", modelCheck.message);
+  return { ...refusal, skipReason: modelCheck.reason === "command_not_installed" ? "command_not_installed" : "model_not_available" };
 }
 
 export async function runSpawnPreChecks(
   params: RunSpawnPreChecksParams,
-): Promise<{ readonly ok: true; readonly value: SpawnPreCheckOutcome } | WorkGroupServiceError> {
+): Promise<{ readonly ok: true; readonly value: SpawnPreCheckOutcome } | SpawnCheckRefusal> {
   const { role, program, target } = params.validated;
   const preflight = await runControllerDevicePreflight(params.herdrClient, target.hcMachineName);
   if (!preflight.ok) return invalidInput("machine", formatPreflightRefusalMessage(preflight));
@@ -311,6 +313,7 @@ export async function runSpawnPreChecks(
     roles: params.roles,
     aiPrograms: params.aiPrograms,
     machineCtx: params.machineCtx,
+    ...(params.availableVendors !== undefined ? { availableVendors: params.availableVendors } : {}),
     ...(params.workflowNode !== undefined ? { workflowNode: params.workflowNode } : {}),
   });
   if (!vendorRes.ok) return vendorRes;

@@ -53,6 +53,13 @@ export function mergeRoleRow(base: Row, patch: Row): Row {
   return { ...merged, fallbacks: settled };
 }
 
+function checkComputedTier(row: Readonly<Row>, path: readonly string[], label: string): RoleExpansionIssue[] {
+  return ["model_tier", "modelTier"].filter((name) => Object.hasOwn(row, name)).map((key) => ({
+    path: [...path, key], message: `${label} must not declare ${key}`,
+    hint: "The tier is computed from model and [model_tiers]; remove this key.",
+  }));
+}
+
 function checkRoleRow(id: string, row: Readonly<Row>): RoleExpansionIssue[] {
   const issues: RoleExpansionIssue[] = [];
   for (const key of ["root_role_id", "rootRoleId"].filter((name) => Object.hasOwn(row, name))) {
@@ -61,6 +68,7 @@ function checkRoleRow(id: string, row: Readonly<Row>): RoleExpansionIssue[] {
       hint: "The root role is computed from extends; remove this key.",
     });
   }
+  issues.push(...checkComputedTier(row, ["roles", id], `role "${id}"`));
   const fallbacks = row["fallbacks"];
   if (fallbacks === undefined) return issues;
   if (!isPlainObject(fallbacks)) {
@@ -72,6 +80,8 @@ function checkRoleRow(id: string, row: Readonly<Row>): RoleExpansionIssue[] {
       issues.push({ path, message: `role "${id}" fallback "${fallbackId}" must be a table`, hint: FALLBACKS_HINT });
     } else if (Object.hasOwn(fallback, "id")) {
       issues.push({ path: [...path, "id"], message: `role "${id}" fallback "${fallbackId}" must not set id`, hint: "The table name is the fallback id; remove this key." });
+    } else {
+      issues.push(...checkComputedTier(fallback, path, `role "${id}" fallback "${fallbackId}"`));
     }
   }
   return issues;
@@ -105,7 +115,13 @@ function checkExtendsChains(rows: Readonly<Record<string, Row>>): RoleExpansionI
   return issues;
 }
 
-function inheritFallbacks(inherited: unknown, own: unknown): Row {
+/** An alias is bound to one account tool per device, so whoever switches the AI program drops the accounts it would inherit. */
+function inheritedKeysToDrop(parentProgram: unknown, own: Readonly<Row>): readonly string[] {
+  return own["ai_program"] !== undefined && own["ai_program"] !== parentProgram ? ["account_alias"] : [];
+}
+
+function inheritFallbacks(parent: Readonly<Row> | null, own: unknown): Row {
+  const inherited = parent?.["fallbacks"];
   const result: Row = isPlainObject(inherited) ? { ...inherited } : {};
   for (const [id, fallback] of Object.entries(isPlainObject(own) ? own : {})) {
     if (isRemoval(fallback)) {
@@ -115,7 +131,10 @@ function inheritFallbacks(inherited: unknown, own: unknown): Row {
     const base = result[id];
     const row = isPlainObject(fallback) ? fallback : {};
     const kept = row["remove"] === false ? omitKeys(row, ["remove"]) : row;
-    result[id] = isPlainObject(base) ? mergeConfigRecords(base, kept) : kept;
+    // A fallback that names no program runs the main config's one.
+    result[id] = isPlainObject(base)
+      ? mergeConfigRecords(omitKeys(base, inheritedKeysToDrop(base["ai_program"] ?? parent?.["ai_program"], kept)), kept)
+      : kept;
   }
   return result;
 }
@@ -130,12 +149,6 @@ function dropRemovedOrigins(origins: Map<string, MergedFieldOrigin>, id: string,
       if (key === removed || key.startsWith(`${removed}\0`)) origins.delete(key);
     }
   }
-}
-
-/** An alias is bound to one account tool per device, so a child that switches the AI program drops the parent's accounts. */
-function inheritedKeysToDrop(parent: Readonly<Row>, own: Readonly<Row>): readonly string[] {
-  const switchesProgram = own["ai_program"] !== undefined && own["ai_program"] !== parent["ai_program"];
-  return switchesProgram ? ["id", "account_alias"] : ["id"];
 }
 
 /** Copies the parent's field origins to the child for every field the child does not write, naming the role that does. */
@@ -172,9 +185,9 @@ export function expandRoleInheritance(merged: MergedSectionResult): ExpandedRole
     const parentId = own["extends"];
     const parent = typeof parentId === "string" ? expand(parentId) : null;
     const row: Row = {
-      ...(parent !== null ? omitKeys(parent, inheritedKeysToDrop(parent, own)) : {}),
+      ...(parent !== null ? omitKeys(parent, ["id", ...inheritedKeysToDrop(parent["ai_program"], own)]) : {}),
       ...omitKeys(own, ["extends"]),
-      fallbacks: inheritFallbacks(parent?.["fallbacks"], own["fallbacks"]),
+      fallbacks: inheritFallbacks(parent, own["fallbacks"]),
       root_role_id: parent?.["root_role_id"] ?? id,
     };
     row["kind"] ??= "work_group";
