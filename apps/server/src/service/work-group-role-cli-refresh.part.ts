@@ -1,11 +1,14 @@
-import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
+import { AgentIdSchema, LOCAL_MACHINE_CODE, RECENT_ERROR_SUMMARY_MAX_LENGTH } from "@orca-board/contract";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { RecentErrorsService } from "./recent-errors-service.ts";
 import { defineServicePart } from "./service-parts.ts";
+import { readAllWorkGroupRosters } from "./work-group-orphan-cleanup.ts";
 import { replaceRoleCli, roleDirFromProcess, type ReplaceOutcome } from "./work-group-role-cli-device.ts";
 import { listRoleCliHolders, type RoleCliHolder, type RoleCliHolderDeps, type RoleCliHolders } from "./work-group-role-cli-holders.ts";
+import { buildStrictMachineLookupFromViews, resolveTerminalRef } from "./work-group-terminal-address.ts";
 import { buildThinOrcaCliScript } from "./work-group-thin-cli.ts";
 
 declare module "./service-parts.ts" {
@@ -24,7 +27,7 @@ const UNSEEN: ReadonlySet<Problem> = new Set(["unreachable", "unknown_dir", "rec
 /** 什么时候自己再看：`soon` 从 5 秒起越隔越久；`later` 只剩不在线的，按最长间隔看一眼，免得漏了重连快照。 */
 type NextLook = "soon" | "later" | "none";
 
-/** 为什么没换成、怎么办。看板这一栏总共 200 个字符，写短些。 */
+/** 为什么没换成、怎么办。看板这一栏总共 200 个字符，还要列出是哪几个，写短些。 */
 const PROBLEM_TEXT: Readonly<Record<Problem, string>> = {
   unreachable: "its device is offline or not answering. It is replaced automatically when the device reconnects.",
   records_unreadable: "work group records could not be read. It is retried automatically.",
@@ -43,7 +46,33 @@ interface Tracked {
   readonly reported: Set<Problem>;
 }
 
+interface Failed {
+  readonly holder: RoleCliHolder;
+  readonly problem: Problem;
+}
+
+interface Looked {
+  readonly next: NextLook;
+  readonly failed: readonly Failed[];
+}
+
+/** 看板这一栏里的一句。名字放不下就只列编号，编号也放不下就在末尾写还有几个。 */
+function reportLine(problem: Problem, holders: readonly RoleCliHolder[]): string {
+  const tail = ` ${UNSEEN.has(problem) ? "may still have" : "still has"} the old orca command: ${PROBLEM_TEXT[problem]}`;
+  const room = RECENT_ERROR_SUMMARY_MAX_LENGTH - tail.length;
+  const named = holders.map((holder) => `${holder.name.slice(0, NAME_MAX_LENGTH)} (${holder.id})`).join(", ");
+  if (holders.length === 1 || named.length <= room) return `${named}${tail}`;
+  const ids = (shown: number): string => {
+    const rest = holders.length - shown;
+    return [...holders.slice(0, shown).map((holder) => holder.id), ...(rest > 0 ? [`+${String(rest)}`] : [])].join(", ");
+  };
+  let shown = holders.length;
+  while (shown > 1 && ids(shown).length > room) shown -= 1;
+  return `${ids(shown)}${tail}`;
+}
+
 interface RefreshDeps extends RoleCliHolderDeps {
+  readonly store: Pick<StoragePort, "ensureMachineCode" | "hasValidCredentialForAgent">;
   readonly boardService: Pick<BoardService, "listMachineStates" | "onAgentLifecycleChange">;
   readonly logger: Pick<ServerLogger, "debug" | "warn">;
   readonly recentErrorsService: Pick<RecentErrorsService, "recordUnexpectedError">;
@@ -54,6 +83,7 @@ interface RefreshDeps extends RoleCliHolderDeps {
  *
  * 只管后台起来那一刻已经在跑的角色：每台设备第一次连上时点一次名，之后新起的本来就是这一版。
  * 换好的、定了换不成的不再碰；连不上的等设备连上再换：看板推重连快照时换，没推的按最长间隔自己看一眼。同一个角色同一个原因只报一次。
+ * 一轮里原因相同的合成一条。别的工具照产品的写法贴了角色标签的终端不报，见 `dropStrangers`。
  */
 export class RoleCliRefresh {
   private readonly deps: RefreshDeps;
@@ -125,7 +155,9 @@ export class RoleCliRefresh {
     const rostersComplete = found.rosterFailures.length === 0;
     const pending = this.takeRollCall(found);
     const byMachine = Map.groupBy(pending, (holder) => holder.machineCode);
-    const looks = await Promise.all([...byMachine.values()].map((holders) => this.refreshMachine(holders, rostersComplete)));
+    const looked = await Promise.all([...byMachine.values()].map((holders) => this.refreshMachine(holders, rostersComplete)));
+    await this.report(looked.flatMap((machine) => machine.failed), rostersComplete);
+    const looks = looked.map((machine) => machine.next);
     if (!rostersComplete || looks.includes("soon")) return "soon";
     return looks.includes("later") ? "later" : "none";
   }
@@ -144,18 +176,19 @@ export class RoleCliRefresh {
   }
 
   /** 一台设备有一次不应答，这一轮就不再问它剩下的角色，免得一个个等到超时。 */
-  private async refreshMachine(holders: readonly RoleCliHolder[], rostersComplete: boolean): Promise<NextLook> {
+  private async refreshMachine(holders: readonly RoleCliHolder[], rostersComplete: boolean): Promise<Looked> {
     let next: NextLook = "none";
     let silent = false;
+    const failed: Failed[] = [];
     for (const holder of holders) {
       const outcome: Problem | "current" = holder.online && !silent ? await this.refreshOne(holder, rostersComplete) : "unreachable";
-      if (this.isClosed()) return "none";
+      if (this.isClosed()) return { next: "none", failed: [] };
       if (outcome === "unreachable" || outcome === "records_unreadable") next = holder.online ? "soon" : "later";
       else this.settle(holder);
       silent ||= outcome === "unreachable";
-      await this.report(holder, outcome);
+      if (outcome !== "current") failed.push({ holder, problem: outcome });
     }
-    return next;
+    return { next, failed };
   }
 
   private async refreshOne(holder: RoleCliHolder, rostersComplete: boolean): Promise<Problem | "current"> {
@@ -178,25 +211,68 @@ export class RoleCliRefresh {
     if (entry !== undefined) entry.settled = true;
   }
 
-  private async report(holder: RoleCliHolder, problem: Problem | "current"): Promise<void> {
-    if (problem === "current") return;
-    const reported = this.tracked.get(holder.id)?.reported;
-    const nothingToReplace = holder.side && (problem === "missing" || problem === "unknown_dir");
-    if (reported === undefined || reported.has(problem) || nothingToReplace) return;
-    if (holder.online && problem !== "unreachable" && await this.justFinished(holder)) return;
-    if (this.closed) return;
-    reported.add(problem);
-    this.deps.recentErrorsService.recordUnexpectedError({
-      step: "workGroups.refreshRoleCli",
-      event: "role_cli_not_refreshed",
-      error: `${holder.name.slice(0, NAME_MAX_LENGTH)} (${holder.id}) ${UNSEEN.has(problem) ? "may still have" : "still has"} the old orca command: ${PROBLEM_TEXT[problem]}`,
+  private async report(failed: readonly Failed[], rostersComplete: boolean): Promise<void> {
+    const fresh = failed.filter(({ holder, problem }) => {
+      const reported = this.tracked.get(holder.id)?.reported;
+      const nothingToReplace = holder.side && (problem === "missing" || problem === "unknown_dir");
+      return reported !== undefined && !reported.has(problem) && !nothingToReplace;
+    });
+    if (fresh.length === 0) return;
+    const due = await this.dropFinished(await this.dropStrangers(fresh, rostersComplete));
+    if (this.isClosed()) return;
+    for (const [problem, same] of Map.groupBy(due, (item) => item.problem)) {
+      const holders = same.map((item) => item.holder);
+      for (const holder of holders) this.markReported(holder, problem);
+      // 看板那一句放不下时，是哪几个以这条日志为准。
+      this.deps.logger.warn("role_cli_not_refreshed", { problem, terminals: holders.map((holder) => holder.id).join(" ") });
+      this.deps.recentErrorsService.recordUnexpectedError({ step: "workGroups.refreshRoleCli", event: "role_cli_not_refreshed", error: reportLine(problem, holders) });
+    }
+  }
+
+  private markReported(holder: RoleCliHolder, problem: Problem): void {
+    this.tracked.get(holder.id)?.reported.add(problem);
+  }
+
+  /**
+   * 去掉不是产品起的：它手里本来就没有产品给的 `orca`，没什么可换。
+   * 产品起过的会留下记录：角色目录、还有效的凭证、花名册里的负责人（换号重起的只记在这里）。认得出目录或有任一样就照报。
+   * 花名册读不全时分不清，照报：多报看得见、能去查，漏掉产品的角色就一直拿着旧命令没人知道。
+   */
+  private async dropStrangers(failed: readonly Failed[], rostersComplete: boolean): Promise<readonly Failed[]> {
+    const noDir = ({ holder, problem }: Failed): boolean => holder.dir === null && (problem === "unknown_dir" || problem === "unreachable");
+    if (!rostersComplete || !failed.some(noDir)) return failed;
+    const [leads] = await Promise.allSettled([this.listLeadIds()]);
+    if (leads.status === "rejected") {
+      this.log("warn", "role_cli_refresh_roster_unreadable", leads.reason);
+      return failed;
+    }
+    const nowIso = this.deps.now().toISOString();
+    return failed.filter((item) => {
+      const agentId = AgentIdSchema.safeParse(item.holder.id);
+      const known = !noDir(item) || leads.value.has(item.holder.id) || (agentId.success && this.deps.store.hasValidCredentialForAgent(agentId.data, nowIso));
+      if (!known) {
+        this.markReported(item.holder, item.problem);
+        this.deps.logger.debug("role_cli_refresh_not_ours", { terminal: item.holder.id });
+      }
+      return known;
     });
   }
 
+  private async listLeadIds(): Promise<ReadonlySet<string>> {
+    const { herdrClient, boardService, store, now } = this.deps;
+    const [rosters, listed] = await Promise.all([readAllWorkGroupRosters(herdrClient), herdrClient.listTerminals(true)]);
+    const ctx = buildStrictMachineLookupFromViews({ boardService, store, machines: listed.machines, nowIso: now().toISOString() });
+    return new Set(rosters.map((roster) => resolveTerminalRef(roster.leadTerminalId, ctx).terminalId));
+  }
+
   /** 换的当口角色正好收掉，目录跟着没了，这不算没换成。 */
-  private async justFinished(holder: RoleCliHolder): Promise<boolean> {
+  private async dropFinished(failed: readonly Failed[]): Promise<readonly Failed[]> {
+    const mayHaveFinished = ({ holder, problem }: Failed): boolean => holder.online && problem !== "unreachable";
+    if (!failed.some(mayHaveFinished)) return failed;
     const [listed] = await Promise.allSettled([listRoleCliHolders(this.deps)]);
-    return listed.status === "fulfilled" && !listed.value.holders.some((other) => other.id === holder.id);
+    if (listed.status === "rejected") return failed;
+    const running = new Set(listed.value.holders.map((holder) => holder.id));
+    return failed.filter((item) => !mayHaveFinished(item) || running.has(item.holder.id));
   }
 
   /** 收尾是在等应答的空当里来的，等完要重新看。 */
