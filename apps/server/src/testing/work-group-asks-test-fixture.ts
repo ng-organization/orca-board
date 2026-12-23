@@ -1,7 +1,8 @@
 // #1342 验收夹具：「要你定」的答复。文档、终端用 #805 的假 herdr-core，存储、事件总线、看板服务都是真的（内存 SQLite），不起后台。
 // 答复服务从 work-group-answer-service.ts 运行时读取：没写时跑不过，但能过类型检查与 lint。
 // 终端：t1 甲组负责人，t5、t6 甲组组员，t2 乙组负责人，t7 乙组组员，t8 本项目的对接，t9 本项目的调度；都在主控机上。
-import { AgentIdSchema, ProjectIdSchema, ReportPayloadSchema, type Identity, type Segment5BoardEvent } from "@orca-board/contract";
+import { AgentIdSchema, ProjectIdSchema, ReportPayloadSchema } from "@orca-board/contract";
+import type { AccountBindingEntry, AiProgramEntry, Identity, RoleEntry, Segment5BoardEvent, SupervisorNotice } from "@orca-board/contract";
 import { vi } from "vitest";
 import { z } from "zod";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
@@ -12,6 +13,7 @@ import { createBoardEventBus, type BoardEventBus } from "../service/event-bus.ts
 import type { ServicePartDeps } from "../service/service-parts.ts";
 import { createWorkGroupService, type WorkGroupService } from "../service/work-group-service.ts";
 import { FakeWorkGroupCore, toAddress } from "./work-groups-805-core-test-fixture.ts";
+import { SupervisorCore } from "./work-groups-supervisor-core-test-fixture.ts";
 
 export type Fields = Readonly<Record<string, unknown>>;
 
@@ -133,6 +135,8 @@ function recordEvents(eventBus: BoardEventBus): () => Promise<readonly Fields[]>
 
 export class AsksRig {
   readonly core = new FakeWorkGroupCore("/srv/work");
+  /** 各个服务用同一个客户端对象，跟正式代码一样：答复的队按它分。 */
+  client: FakeWorkGroupCore["client"] = this.core.client;
   readonly logs: unknown[] = [];
   readonly store: StoragePort;
   readonly dispatch: HerdrDispatchPort;
@@ -141,8 +145,8 @@ export class AsksRig {
   nowIso = START;
   /** 每次真要往终端发话之前调一下；抛错就当没送到，返回 Promise 就停在送到一半，等它好了再送。 */
   beforeSend: (terminalId: string) => unknown = () => undefined;
-  /** 每次写文档之前调一下；抛错就当没写成。 */
-  beforeWrite: (docName: string) => void = () => undefined;
+  /** 每次写文档之前调一下；抛错就当没写成，返回 Promise 就停在写到一半，等它好了再写。 */
+  beforeWrite: (docName: string) => unknown = () => undefined;
   private readonly eventBus: BoardEventBus;
   private readonly board: ReturnType<typeof createBoardService>;
   private groups: WorkGroupService | null = null;
@@ -170,13 +174,11 @@ export class AsksRig {
   readonly now = (): Date => new Date(this.nowIso);
 
   async start(): Promise<this> {
-    const a = { group: GROUP_A };
-    const b = { group: GROUP_B };
-    await this.core.addTerminal("t1", { ...a, "orca.role": "lead" });
-    await this.core.addTerminal("t5", { ...a, "orca.role": "worker" });
-    await this.core.addTerminal("t6", { ...a, "orca.role": "worker" });
-    await this.core.addTerminal("t2", { ...b, "orca.role": "lead" });
-    await this.core.addTerminal("t7", { ...b, "orca.role": "worker" });
+    await this.core.addTerminal("t1", { group: GROUP_A, "orca.role": "lead" });
+    await this.core.addTerminal("t5", { group: GROUP_A, "orca.role": "worker" });
+    await this.core.addTerminal("t6", { group: GROUP_A, "orca.role": "worker" });
+    await this.core.addTerminal("t2", { group: GROUP_B, "orca.role": "lead" });
+    await this.core.addTerminal("t7", { group: GROUP_B, "orca.role": "worker" });
     await this.core.addTerminal("t8", { "orca.role": "liaison", "orca.project": PROJECT });
     await this.core.addTerminal("t9", { "orca.role": "dispatcher", "orca.dispatch": "dispatch-1", "orca.project": PROJECT });
     this.core.writeDocDirect("owg-index", { groups: [GROUP_A, GROUP_B] });
@@ -193,7 +195,7 @@ export class AsksRig {
       ...inner,
       sendToTerminal: async (params) => { await this.beforeSend(toAddress(params.terminal)); return inner.sendToTerminal(params); },
       setDoc: async (params) => {
-        this.beforeWrite(params.name);
+        await this.beforeWrite(params.name);
         if (inner.setDoc === undefined) throw new Error("fake herdr-core has no setDoc");
         return inner.setDoc(params);
       },
@@ -244,7 +246,7 @@ export class AsksRig {
   /** 口径定的那几样依赖：答复服务和一次读全部收件箱都从这里拿。 */
   serviceDeps(): ServiceDeps {
     return {
-      herdrClient: this.core.client, herdrDispatch: this.dispatch, boardService: this.board, store: this.store,
+      herdrClient: this.client, herdrDispatch: this.dispatch, boardService: this.board, store: this.store,
       eventBus: this.eventBus, logger: this.logger, now: this.now,
     };
   }
@@ -274,3 +276,83 @@ export class AsksRig {
 }
 
 export function startAsksRig(): Promise<AsksRig> { return new AsksRig().start(); }
+
+const PROGRAM: AiProgramEntry =
+  { id: "agy", mode: "cli", defaultMachine: "m1", adapter: "builtin:agy", command: ["agy"], modelVendorRules: { gemini: "google" }, statusReporting: "osc7501" };
+const LEAD_ROLE: RoleEntry =
+  { id: "lead", layer: 2, displayName: "Lead", summary: "Lead", invocation: "cli", aiProgram: "agy", model: "gemini-4-neon-high", accountAlias: "acct-a",
+    canSpawnChildren: true, mustDifferVendorFrom: [], escalateQuestionsToParent: false, toolPolicy: "read_only" };
+const BINDINGS: readonly AccountBindingEntry[] = ["acct-a", "acct-b"].map((accountAlias) =>
+  ({ machineId: "m1", accountAlias, adapter: "custom", command: "acct-run", extraArgs: ["--account", accountAlias] }));
+/** 换上来的新负责人的终端。 */
+export const NEW_LEAD = "t51";
+
+/** 换负责人途中插一手的地方，按先后；都只插一次。`sending` 拿到整段提示，抛错就是没发成；`inboxRead` 顶替换人途中的重读。 */
+export interface RelaunchHooks extends Readonly<Partial<Record<"stalled" | "quota" | "launching" | "swapping" | "rereading", () => Promise<unknown>>>> {
+  readonly inboxRead?: () => { readonly value: null; readonly version: number };
+  readonly sending?: (prompt: string) => unknown;
+}
+interface Relaunched {
+  /** 这一轮里关于换号的提醒。 */
+  readonly notices: readonly SupervisorNotice[];
+  /** 起过几个新终端。 */
+  readonly runs: () => number;
+  /** 再巡检一轮，返回关于负责人的提醒。 */
+  readonly patrolAgain: () => Promise<readonly SupervisorNotice[]>;
+}
+
+function hookRelaunch(core: SupervisorCore, hooks: RelaunchHooks): Pick<ServiceDeps, "herdrClient" | "herdrDispatch"> {
+  const { getDoc } = core.client;
+  const { setDoc } = core.dispatch;
+  if (getDoc === undefined || setDoc === undefined) throw new Error("fake herdr-core has no shared documents");
+  let step: "before" | "launched" | "swapped" | "reread" = "before";
+  return {
+    herdrClient: {
+      ...core.client,
+      getDoc: async (params) => {
+        if (params.name !== `oin-${GROUP_A}` || step !== "swapped") return getDoc(params);
+        step = "reread"; await hooks.rereading?.();
+        return hooks.inboxRead === undefined ? getDoc(params) : hooks.inboxRead();
+      },
+    },
+    herdrDispatch: {
+      ...core.dispatch,
+      runTerminal: async (params) => { await hooks.launching?.(); step = "launched"; return core.dispatch.runTerminal(params); },
+      setDoc: async (params) => {
+        if (params.name === `owg-${GROUP_A}` && step === "launched") { await hooks.swapping?.(); step = "swapped"; }
+        return setDoc(params);
+      },
+      sendToTerminal: async (params) => {
+        if (params.terminal === NEW_LEAD) await hooks.sending?.(params.text);
+        return core.dispatch.sendToTerminal(params);
+      },
+    },
+  };
+}
+
+/** t1 额度用完停住，巡检一轮把它换成 NEW_LEAD；从「等全部组」的正式入口走。 */
+export async function relaunchLead(rig: AsksRig, hooks: RelaunchHooks): Promise<Relaunched> {
+  const core = new SupervisorCore(rig.core, { now: rig.now, nowMs: () => rig.now().getTime(), advanceMinutes: () => undefined });
+  const ports = hookRelaunch(core, hooks);
+  rig.client = ports.herdrClient;
+  core.setScreen("t1", "Wait until quota resets (in 2h).");
+  await core.setStatus("t1", "blocked");
+  await hooks.stalled?.();
+  let quotaReads = 0;
+  const listQuota = async (): Promise<never> => {
+    quotaReads += 1;
+    if (quotaReads === 1) await hooks.quota?.();
+    throw new Error("quota is offline");
+  };
+  const groups = createWorkGroupService({
+    ...rig.serviceDeps(), ...ports, configVersion: "a".repeat(64), roles: [LEAD_ROLE], aiPrograms: [PROGRAM], accountBindings: BINDINGS,
+    quotaService: { listQuota, resolveAgentQuotaAccount: () => null, dispose: () => undefined },
+  });
+  cleanups.push(() => { groups.close(); });
+  const patrol = async (prefix: string): Promise<readonly SupervisorNotice[]> => {
+    const result = await groups.waitAllWorkGroups(OWNER.identity, { timeoutSeconds: 0.05, includeMainAhead: false });
+    if (!result.ok) throw new Error(`patrol failed: ${JSON.stringify(result)}`);
+    return result.output.notices.filter((notice) => notice.groupId === GROUP_A && notice.kind.startsWith(prefix));
+  };
+  return { notices: await patrol("quota_"), runs: () => core.runs.length, patrolAgain: () => patrol("lead_") };
+}
