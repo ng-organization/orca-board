@@ -1,5 +1,6 @@
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER } from "@orca-board/contract";
 import { CLI_FORWARD_SECTION, CLI_PASSTHROUGH_SECTION } from "./work-group-thin-cli-forward.ts";
+import { CLI_JOURNAL_SECTION } from "./work-group-thin-cli-journal.ts";
 import { CLI_HELP_SECTION } from "./work-group-thin-cli-help.ts";
 
 const CLI_FLAG_PARSER_SECTION = [
@@ -234,6 +235,7 @@ const CLI_MAIN_SECTION = [
   '  if (ns === "work-group" && cmd === "report") { await handleReport(rest[0], rest.slice(1)); return; }',
   '  if (ns === "work-group" && await handleWorkGroupForward(cmd, rest)) return;',
   '  if (ns === "slots" && await handleSlotsForward(cmd, rest)) return;',
+  '  if (ns === "journal" && await handleJournalForward(cmd, rest)) return;',
   "  passthroughOrFail(argv);",
   "}",
   "main().catch((err) => { fail(err instanceof Error ? err.message : String(err)); });",
@@ -263,6 +265,7 @@ export function buildThinOrcaCliScript(
     CLI_FORWARD_SECTION,
     CLI_PAYLOAD_BUILDER_SECTION,
     CLI_SEQ_AND_LABEL_SECTION,
+    CLI_JOURNAL_SECTION,
     CLI_PASSTHROUGH_SECTION,
     CLI_HELP_SECTION,
     CLI_MAIN_SECTION,
