@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatRoleRefusal, readPushRole, refuseRoleCommand, refuseRoleUpdates, roleEnv } from "./role-push.ts";
+import { formatRoleRefusal, readPushRole, refuseRoleCommand, refuseRoleUpdates, roleEnv, type PushRole } from "./role-push.ts";
 
 const OWN = { ownBranch: "feat/own" };
 const [OLD_SHA, NEW_SHA, NO_SHA] = ["a".repeat(40), "b".repeat(40), "0".repeat(40)];
@@ -108,7 +108,7 @@ describe("钩子这一道", () => {
   const update = (remoteRef: string, localSha: string, remoteSha: string) => [
     { localRef: "refs/heads/feat/own", localSha, remoteRef, remoteSha },
   ];
-  const hook = (updates: ReturnType<typeof update>, repo: FakeRepo = {}, role: { readonly ownBranch: string | null } = OWN) =>
+  const hook = (updates: ReturnType<typeof update>, repo: FakeRepo = {}, role: PushRole = OWN) =>
     refuseRoleUpdates(updates, "origin", role, fakeGit(repo));
 
   it.each([
