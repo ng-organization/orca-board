@@ -161,6 +161,10 @@ export async function listCommits(
   return { ok: true, commits };
 }
 
+/**
+ * Being part of a longer body is not enough: `git log` stops at a NUL byte, and what follows
+ * can change how the part before it is judged (it may close a code block, for one).
+ */
 function isAlreadyCovered(logged: GitObjectView, view: GitObjectView): boolean {
   const samePeople =
     logged.header.length === 0 ||
@@ -168,7 +172,7 @@ function isAlreadyCovered(logged: GitObjectView, view: GitObjectView): boolean {
       const [a, b] = [readGitIdentity(logged.header, role), readGitIdentity(view.header, role)];
       return a.name === b.name && a.email === b.email;
     });
-  return samePeople && view.body.includes(logged.body.trim());
+  return samePeople && view.body.trim() === logged.body.trim();
 }
 
 /**
