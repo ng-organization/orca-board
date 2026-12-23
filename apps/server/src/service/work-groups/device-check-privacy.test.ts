@@ -15,7 +15,6 @@ import { fakeHcExecResult, type FakeHcExecOutput } from "../../adapters/herdr-ex
 import type { HerdrClientPort, RemoteExecParams } from "../../adapters/herdr-types.ts";
 import { FakeDevices } from "../../testing/work-groups-855-device-test-fixture.ts";
 import { FakeFleet } from "../../testing/work-groups-874-fleet-test-fixture.ts";
-import { MiB, makeSnap } from "../../testing/work-groups-874-test-fixture.ts";
 import { removeMachineQuoteSnapshotWithLog } from "../work-group-cleanup.ts";
 import type { DeviceCheckItem, DevicePreflightResult } from "../work-group-device-check.ts";
 import { formatPreflightRefusalMessage, runControllerDevicePreflight } from "../work-group-preflight-expected.ts";
@@ -273,7 +272,7 @@ interface SyncCase {
 const SYNC_CASES: readonly SyncCase[] = [
   { name: "首次同步", steps: [...TO_DIR, FIND_META, WRITE, ...PUT_SNAPSHOT, ...PUT_META] },
   {
-    name: "快照大于一片", bytes: 9 * MiB, only: [7, 8, 9],
+    name: "快照大于一片", bytes: 9 * 1024 * 1024, only: [7, 8, 9],
     steps: [...TO_DIR, FIND_META, WRITE, WRITE, ["sh", /assemble|\bsh\b/u, [GARBAGE]], ["rm", /\brm\b/u, WAYS], ...PUT_SNAPSHOT, ...PUT_META],
   },
   {
@@ -291,10 +290,9 @@ const SYNC_CASES: readonly SyncCase[] = [
 
 async function runSync(syncCase: SyncCase, at: number, way: Way, patch: Partial<WorkGroupQuoteSyncDeps> = {}) {
   const fleet = new FakeFleet({ [TARGET]: { os: "Linux" } });
-  const snap = makeSnap(1, syncCase.bytes);
   const { ops, ...ports } = syncPorts(fleet, at, way);
   const deps: WorkGroupQuoteSyncDeps = {
-    ...ports, exportSnapshot: () => Promise.resolve({ snapshotSha256: snap.sha, data: snap.data }),
+    ...ports, exportSnapshot: () => Promise.resolve({ snapshotSha256: "5a".repeat(32), data: Buffer.alloc(syncCase.bytes ?? 1024, "snapshot") }),
     listActiveMemberMachines: () => Promise.resolve([TARGET]), now: () => 1_766_000_000_000, ...patch,
   };
   if (syncCase.synced) await createWorkGroupQuoteSync({ ...deps, client: fleet.client, dispatch: fleet.dispatch }).ensureMachineQuoteSnapshot(TARGET);
