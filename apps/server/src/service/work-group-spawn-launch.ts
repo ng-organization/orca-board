@@ -3,11 +3,13 @@ import {
   LOCAL_MACHINE_CODE,
   type AccountSelectionRecord, type AgentId, type FallbackSelection, type RoleIdentity, type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
+import { DescribedError, describeFailure } from "../adapters/failure-code.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { AccountReservation } from "./work-group-account-reservations.ts";
 import type { WorkGroupResult } from "./work-group-access.ts";
+import { DocBackendUnavailableError } from "./work-group-doc-cas.ts";
 import { registerSpawnedMemberInRoster } from "./work-group-roster-ops.ts";
-import { deliverSpawnPrompt } from "./work-group-spawn-delivery.ts";
+import { SpawnDeliveryError, deliverSpawnPrompt, deliveryNextStep } from "./work-group-spawn-delivery.ts";
 import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-group-gemini-runner.ts";
 import { rebindSlotHolderInDoc, type SlotDeps } from "./work-group-slots.ts";
 import type { SpawnPreCheckOutcome, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
@@ -19,6 +21,7 @@ import { emptyRollbackState, rollbackFailedSpawn, type SpawnRollbackState } from
 import { applyAccountBindingToCommand, buildEffectiveSlotReservations, resolveSelectionMachineId } from "./work-group-spawn-wiring.ts";
 import { stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+import { shownPath } from "./work-group-worktree-helpers.ts";
 
 interface CommitContext {
   readonly deps: SpawnWorkGroupDeps;
@@ -64,6 +67,7 @@ function registerAndTrackRole(params: CommitContext, agentId: AgentId, terminalI
 async function persistCommittedMember(params: CommitContext, agentId: AgentId, terminalId: string): Promise<void> {
   const { role, program, target } = params.validated;
   if (params.hasSlots) {
+    params.rollbackState.step = "moving the concurrency slots to the role terminal";
     await rebindSlotHolderInDoc(
       { herdrClient: params.deps.herdrClient, herdrDispatch: params.deps.herdrDispatch },
       params.pendingHolder,
@@ -74,6 +78,7 @@ async function persistCommittedMember(params: CommitContext, agentId: AgentId, t
   const wt = params.input.worktree;
   const issueNumber = params.input.ticket ?? params.roster.issueNumber;
   params.rollbackState.rosterTouched = true;
+  params.rollbackState.step = "registering the member in the roster";
   await registerSpawnedMemberInRoster({
     herdrClient: params.deps.herdrClient,
     herdrDispatch: params.deps.herdrDispatch,
@@ -107,6 +112,7 @@ async function commitSpawnedRole(params: CommitContext): Promise<SpawnWorkGroupO
   params.deps.activeSpawningAgentIds.add(agentId);
   registerAndTrackRole(params, agentId, terminalId);
   await persistCommittedMember(params, agentId, terminalId);
+  params.rollbackState.step = "delivering the task";
   const deliveryWarning = params.input.prompt !== undefined && program.mode !== "gemini_app"
     ? await deliverSpawnPrompt({
         herdrClient: params.deps.herdrClient,
@@ -178,6 +184,7 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
     ...(params.input.prompt !== undefined ? { prompt: params.input.prompt } : {}),
   });
   rollbackState.staged = staged;
+  rollbackState.step = "starting the role terminal";
   const terminal = await params.deps.herdrDispatch.runTerminal({
     ...(target.isLocal ? {} : { on: target.hcMachineName }),
     caller: resolveTerminalRef(params.roster.leadTerminalId, params.machineCtx).address,
@@ -191,6 +198,26 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
   params.reservation?.bind(terminal.address);
   rollbackState.accountBound = params.reservation !== null;
   return { staged, terminal };
+}
+
+/** Why the spawn failed, in our own wording only; a failed delivery also says how to look into it. */
+function spawnFailureReason(params: LaunchParams, state: SpawnRollbackState, err: unknown): string {
+  // What the shared documents say about themselves is our own wording too.
+  const failure = describeFailure(
+    state.step,
+    err instanceof DocBackendUnavailableError ? new DescribedError(`${state.step} failed: ${err.message}`, { cause: err }) : err,
+  );
+  if (!(failure instanceof SpawnDeliveryError)) return failure.message;
+  const { program, target } = params.validated;
+  const worktreePath = params.input.worktree?.worktreePath;
+  const nextStep = deliveryNextStep({
+    terminalStopped: state.terminalStopped,
+    programId: program.id,
+    machine: target.isLocal ? LOCAL_MACHINE_CODE : target.hcMachineName,
+    ...(worktreePath !== undefined ? { directory: shownPath(worktreePath) } : {}),
+    directoryRemoved: state.worktreeRemoved,
+  });
+  return `${failure.message} ${nextStep}`;
 }
 
 export async function launchAndCommitRole(params: LaunchParams): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
@@ -208,9 +235,11 @@ export async function launchAndCommitRole(params: LaunchParams): Promise<WorkGro
   params.deps.activePendingSlotHolders.add(pendingHolder);
   try {
     if (slotSpecs.length > 0) {
+      rollbackState.step = "reserving concurrency slots";
       const reserved = await reserveSlotsForPendingSpawn(slotDeps, slotSpecs, pendingHolder, params.machineCtx);
       if (!reserved.ok) return reserved;
     }
+    rollbackState.step = "creating the worktree";
     const wtRes = await provisionOptionalWorktree(params.deps, params.validated.target.hcMachineName, params.input.worktree);
     if (!wtRes.ok) {
       await rollback();
@@ -226,7 +255,7 @@ export async function launchAndCommitRole(params: LaunchParams): Promise<WorkGro
     return { ok: true, output };
   } catch (err: unknown) {
     const leftovers = await rollback();
-    const reason = err instanceof Error ? err.message : String(err);
+    const reason = spawnFailureReason(params, rollbackState, err);
     return { ok: false, code: "BACKEND_UNAVAILABLE", message: leftovers.length > 0 ? `${leftovers} ${reason}` : reason };
   } finally {
     params.deps.activePendingSlotHolders.delete(pendingHolder);

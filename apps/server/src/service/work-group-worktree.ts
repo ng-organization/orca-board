@@ -23,6 +23,7 @@ import {
   type WorktreeDeps,
 } from "./work-group-worktree-helpers.ts";
 
+import { DescribedError } from "../adapters/failure-code.ts";
 import type { HerdrExecResult } from "../adapters/herdr-types.ts";
 import { runInRepoQueue } from "./work-group-repo-queue.ts";
 
@@ -267,13 +268,13 @@ async function cleanupWorktreeNow(
     ),
   );
   if (existsRes.timed_out) {
-    throw new Error(formatExecFailure("test -e", input.machine, existsRes));
+    throw new DescribedError(formatExecFailure("test -e", input.machine, existsRes));
   }
   if (existsRes.code === 1) {
     return { status: "already_absent", worktreePath: input.worktreePath };
   }
   if (existsRes.code !== 0) {
-    throw new Error(formatExecFailure("test -e", input.machine, existsRes));
+    throw new DescribedError(formatExecFailure("test -e", input.machine, existsRes));
   }
   if (input.force !== true) {
     const statusRes = await deps.client.execOnMachine(
@@ -284,7 +285,7 @@ async function cleanupWorktreeNow(
       ),
     );
     if (statusRes.timed_out || statusRes.code !== 0) {
-      throw new Error(
+      throw new DescribedError(
         formatExecFailure("git status --porcelain", input.machine, statusRes),
       );
     }
@@ -300,7 +301,7 @@ async function cleanupWorktreeNow(
     buildExecParams(input.machine, removeArgv, SHORT_GIT_TIMEOUT_SECONDS),
   );
   if (removeRes.timed_out || removeRes.code !== 0) {
-    throw new Error(
+    throw new DescribedError(
       formatExecFailure("git worktree remove", input.machine, removeRes),
     );
   }

@@ -2,7 +2,7 @@ import {
   LOCAL_MACHINE_CODE,
   type AiProgramEntry,
 } from "@orca-board/contract";
-import { exitDetail } from "../adapters/failure-code.ts";
+import { exitDetail, failureCode } from "../adapters/failure-code.ts";
 import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
 import {
   evaluateVendorDifference,
@@ -36,7 +36,7 @@ interface TargetModelCheckInput {
 interface ModelCheckFailure {
   readonly ok: false;
   readonly reason: string;
-  /** May quote what the command printed; use `describeModelCheckFailure` for anything that leaves the server. */
+  /** Names the device, program and model; never what the command printed or what was thrown. */
   readonly message: string;
   /** Set when the command ran and ended with an error. */
   readonly exitCode?: number | null | undefined;
@@ -51,9 +51,18 @@ export type TargetModelCheckResult =
     }
   | ModelCheckFailure;
 
+/**
+ * Why the command of a role's own model check could not be run. Kept beside the result, whose shape callers compare;
+ * the vendor count describes its failures by reason alone.
+ */
+const couldNotRunCodes = new WeakMap<ModelCheckFailure, string>();
+
 /** Why a model check failed, without anything the command printed. */
-export function describeModelCheckFailure({ reason, exitCode }: ModelCheckFailure): string {
-  return exitCode === undefined ? reason : `${reason}, ${exitDetail({ code: exitCode })}`;
+export function describeModelCheckFailure(failure: ModelCheckFailure): string {
+  const { reason, exitCode } = failure;
+  if (exitCode !== undefined) return `${reason}, ${exitDetail({ code: exitCode })}`;
+  const code = couldNotRunCodes.get(failure);
+  return code === undefined ? reason : `${reason}, ${code}`;
 }
 
 export interface TargetModelChecker {
@@ -137,7 +146,7 @@ async function listWrappedAccountModels(
   } catch (err: unknown) {
     return isErrorCommandNotInstalled(err, errorMessage(err))
       ? fail("command_not_installed", "account switcher is not installed")
-      : fail("model_check_exec_failed", "command could not be started");
+      : fail("model_check_exec_failed", `command could not be started (${failureCode(err)})`);
   }
   if (res.timed_out) return fail("model_check_timeout", "command timed out");
   if (res.code !== 0) {
@@ -176,6 +185,7 @@ export async function listTargetDeviceModels(
   machine: string,
   program: AiProgramEntry,
   modelForError = "*",
+  nameThrownCode = false,
 ): Promise<
   | { readonly ok: true; readonly models: ReadonlySet<string> }
   | ModelCheckFailure
@@ -192,14 +202,15 @@ export async function listTargetDeviceModels(
   try {
     res = await client.execOnMachine(buildExecParams(machine, command));
   } catch (err: unknown) {
-    const detail = errorMessage(err);
-    return {
+    const failure: ModelCheckFailure = {
       ok: false,
-      reason: isErrorCommandNotInstalled(err, detail)
+      reason: isErrorCommandNotInstalled(err, errorMessage(err))
         ? "command_not_installed"
         : "model_check_exec_failed",
-      message: formatCheckFailure(machine, program.id, modelForError, detail),
+      message: formatCheckFailure(machine, program.id, modelForError, `command could not be started (${failureCode(err)})`),
     };
+    if (nameThrownCode) couldNotRunCodes.set(failure, failureCode(err));
+    return failure;
   }
   if (res.timed_out) {
     return {
@@ -209,15 +220,13 @@ export async function listTargetDeviceModels(
     };
   }
   if (res.code !== 0) {
-    const stderr = res.stderr.toString("utf8").trim();
-    const detail =
-      stderr.length > 0 ? stderr : `command exited with code ${String(res.code ?? "null")}`;
+    const stderr = res.stderr.toString("utf8");
     return {
       ok: false,
       reason: isResultCommandNotInstalled(res.code, stderr)
         ? "command_not_installed"
         : "model_check_failed",
-      message: formatCheckFailure(machine, program.id, modelForError, detail),
+      message: formatCheckFailure(machine, program.id, modelForError, `command exited with code ${String(res.code ?? "null")}`),
       exitCode: res.code,
     };
   }
@@ -295,7 +304,7 @@ export async function verifyTargetDeviceModelUncached(
     }
     return { ok: true, verified: false, reason: "no_model_check_command" };
   }
-  const fetched = await listTargetDeviceModels(client, input.machine, input.program, input.model);
+  const fetched = await listTargetDeviceModels(client, input.machine, input.program, input.model, true);
   if (!fetched.ok) return fetched;
   if (!fetched.models.has(input.model)) {
     return {

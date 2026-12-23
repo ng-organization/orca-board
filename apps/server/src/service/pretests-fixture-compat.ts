@@ -215,8 +215,8 @@ function comparePrograms(before: ParsedFixture, after: ParsedFixture): Problem {
 function parseSide(side: string, path: string, source: string): { readonly parsed: ParsedFixture } | { readonly reason: string } {
   try {
     return { parsed: parseFixture(path, source) };
-  } catch (error: unknown) {
-    return { reason: `${side} content cannot be parsed: ${error instanceof Error ? error.message : String(error)}` };
+  } catch {
+    return { reason: `${side} content cannot be parsed` };
   }
 }
 
@@ -224,8 +224,8 @@ function parseSide(side: string, path: string, source: string): { readonly parse
 function compareSafely(before: ParsedFixture, after: ParsedFixture): Problem {
   try {
     return comparePrograms(before, after);
-  } catch (error: unknown) {
-    return `content cannot be compared: ${error instanceof Error ? error.message : String(error)}`;
+  } catch {
+    return "content cannot be compared";
   }
 }
 

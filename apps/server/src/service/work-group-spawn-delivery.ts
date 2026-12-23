@@ -1,4 +1,5 @@
 import type { AiProgramEntry } from "@orca-board/contract";
+import { DescribedError, failureCode } from "../adapters/failure-code.ts";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrListResult, HerdrSendResult } from "../adapters/herdr-types.ts";
@@ -7,10 +8,6 @@ import type { HerdrClientPort, HerdrListResult, HerdrSendResult } from "../adapt
 const READY_TIMEOUT_MS = 60_000;
 const START_TIMEOUT_MS = 15_000;
 const POLL_INTERVAL_MS = 500;
-const SCREEN_LINES = 15;
-const SCREEN_MAX_CHARS = 1_500;
-const RETRY_HINT =
-  "If the screen shows a dialog, answer it once by hand on that machine, then retry the spawn.";
 
 export interface SpawnDeliveryParams {
   readonly herdrClient: HerdrClientPort;
@@ -34,10 +31,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, ms); });
 }
 
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 function isMachineConnected(listed: HerdrListResult, address: string): boolean {
   const slash = address.indexOf("/");
   if (slash < 0) return true;
@@ -53,7 +46,7 @@ async function lookOnce(params: SpawnDeliveryParams): Promise<Observed> {
   try {
     listed = await params.herdrClient.listTerminals(true);
   } catch (err: unknown) {
-    return { state: `unknown (${errorText(err)})`, turn: 0 };
+    return { state: `unknown (${failureCode(err)})`, turn: 0 };
   }
   const terminal = listed.terminals.find((item) => item.address === params.address);
   if (terminal === undefined) {
@@ -79,24 +72,36 @@ function createObserver(params: SpawnDeliveryParams): Observer {
   };
 }
 
-async function readScreenTail(params: SpawnDeliveryParams): Promise<string> {
-  if (params.herdrClient.readTerminalScreen === undefined) return "(screen unavailable)";
-  try {
-    const { text } = await params.herdrClient.readTerminalScreen({ terminal: params.address, lines: SCREEN_LINES });
-    return text.trimEnd().split("\n").slice(-SCREEN_LINES).join("\n").slice(-SCREEN_MAX_CHARS);
-  } catch (err: unknown) {
-    return `(screen unavailable: ${errorText(err)})`;
-  }
+/** The task did not get through. What to do next depends on what the rollback leaves; see `deliveryNextStep`. */
+export class SpawnDeliveryError extends DescribedError {}
+
+export interface DeliveryAftermath {
+  readonly terminalStopped: boolean;
+  readonly programId: string;
+  readonly machine: string;
+  /** The directory the program ran in, as it may be shown. */
+  readonly directory?: string;
+  /** That directory was created by this spawn and has been removed again. */
+  readonly directoryRemoved: boolean;
 }
 
-async function deliveryError(params: SpawnDeliveryParams, headline: string, state: string): Promise<Error> {
-  const screen = await readScreenTail(params);
-  return new Error(`${headline} Terminal ${params.address} state: ${state}. ${RETRY_HINT} Last screen lines:\n${screen}`);
+/** How to find out what the program stopped at. The screen itself is never repeated: it may show accounts and paths. */
+export function deliveryNextStep(after: DeliveryAftermath): string {
+  if (!after.terminalStopped) {
+    return "Before stopping it, look at that terminal on that machine to find where the program stopped, answer it, then retry the spawn.";
+  }
+  const where = after.directory === undefined ? "" : ` in ${after.directory}`;
+  const recreate = after.directoryRemoved ? " That directory has been deleted again, so create it first." : "";
+  return `The terminal has been removed. On machine "${after.machine}", start AI program "${after.programId}" by hand${where} to find where it stops.${recreate} Answer it, then retry the spawn.`;
+}
+
+function deliveryError(params: SpawnDeliveryParams, headline: string, state: string): SpawnDeliveryError {
+  return new SpawnDeliveryError(`${headline} Terminal ${params.address} state: ${state}.`);
 }
 
 /** herdr-core refused because the output has not settled yet: nothing was typed, so sending again is safe. */
 function isStillStarting(err: unknown): boolean {
-  return extractHerdrRpcErrorKind(err) === "unavailable" && errorText(err).includes("still starting");
+  return extractHerdrRpcErrorKind(err) === "unavailable" && err instanceof Error && err.message.includes("still starting");
 }
 
 /** Sends once; `null` means nothing was typed yet and the caller may try again. */
@@ -105,7 +110,7 @@ async function trySend(params: SpawnDeliveryParams, state: string): Promise<Herd
     return await params.herdrDispatch.sendToTerminal({ terminal: params.address, text: params.prompt });
   } catch (err: unknown) {
     if (isStillStarting(err)) return null;
-    throw await deliveryError(params, `Could not confirm that the task was delivered: ${errorText(err)}.`, state);
+    throw deliveryError(params, `Could not confirm that the task was delivered: sending it failed (${failureCode(err)}).`, state);
   }
 }
 
@@ -117,7 +122,7 @@ async function sendWhenReady(params: SpawnDeliveryParams, observe: Observer): Pr
   for (;;) {
     const { state } = await observe();
     if (state === "exited" || (reportsStatus && (state === "blocked" || state === "error"))) {
-      throw await deliveryError(params, "The task was not delivered: the program cannot take input.", state);
+      throw deliveryError(params, "The task was not delivered: the program cannot take input.", state);
     }
     if (!reportsStatus || state === "idle" || state === "done") {
       const sent = await trySend(params, state);
@@ -126,7 +131,7 @@ async function sendWhenReady(params: SpawnDeliveryParams, observe: Observer): Pr
     }
     if (Date.now() + POLL_INTERVAL_MS > deadline) {
       const why = stillStarting ? "it was still starting (output not settled)" : "it was not ready for input";
-      throw await deliveryError(params, `The task was not delivered: after ${String(READY_TIMEOUT_MS / 1_000)}s ${why}.`, state);
+      throw deliveryError(params, `The task was not delivered: after ${String(READY_TIMEOUT_MS / 1_000)}s ${why}.`, state);
     }
     await sleep(POLL_INTERVAL_MS);
   }
@@ -138,7 +143,7 @@ async function confirmStarted(params: SpawnDeliveryParams, observe: Observer, se
     const { state, turn } = await observe();
     if (state === "working" || turn > sentTurn) return;
     if (state === "exited" || Date.now() >= deadline) {
-      throw await deliveryError(params, "Could not confirm that the task was delivered: it was typed in, but the program did not start working.", state);
+      throw deliveryError(params, "Could not confirm that the task was delivered: it was typed in, but the program did not start working.", state);
     }
     await sleep(POLL_INTERVAL_MS);
   }
