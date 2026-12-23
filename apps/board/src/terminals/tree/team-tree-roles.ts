@@ -212,9 +212,9 @@ export function collectNonBaseTerminals(
 }
 
 interface ProjectAnchors {
-  readonly primaryLiaisonKey: string | null;
-  readonly primaryDispatcherKey: string | null;
-  readonly primaryLeadByGroup: ReadonlyMap<string, string>;
+  readonly liaisonKey: string | null;
+  readonly dispatcherKey: string | null;
+  readonly leadKeyByGroup: ReadonlyMap<string, string>;
   readonly groupNames: ReadonlySet<string>;
 }
 
@@ -226,6 +226,15 @@ function addToBucket(
   const list = buckets.get(key);
   if (list === undefined) buckets.set(key, [entry]);
   else list.push(entry);
+}
+
+/**
+ * 同一个角色的终端里谁是挂靠点：正好一个才认，不止一个不猜（ADR 0034 第 1 节）。
+ * 对接、调度、每组负责人都只从这里认。
+ */
+function findAnchorKey(holders: readonly TerminalEntry[]): string | null {
+  const [only, ...others] = holders;
+  return only !== undefined && others.length === 0 ? termNodeKey(only.terminalId) : null;
 }
 
 function buildProjectAnchors(entries: readonly TerminalEntry[]): ProjectAnchors {
@@ -245,20 +254,16 @@ function buildProjectAnchors(entries: readonly TerminalEntry[]): ProjectAnchors 
     }
   }
 
-  liaisons.sort(compareTerminalEntries);
-  dispatchers.sort(compareTerminalEntries);
-  const primaryLeadByGroup = new Map<string, string>();
+  const leadKeyByGroup = new Map<string, string>();
   for (const [groupName, leads] of leadsByGroup) {
-    leads.sort(compareTerminalEntries);
-    const first = leads[0];
-    if (first !== undefined) primaryLeadByGroup.set(groupName, termNodeKey(first.terminalId));
+    const leadKey = findAnchorKey(leads);
+    if (leadKey !== null) leadKeyByGroup.set(groupName, leadKey);
   }
 
   return {
-    primaryLiaisonKey: liaisons[0] !== undefined ? termNodeKey(liaisons[0].terminalId) : null,
-    primaryDispatcherKey:
-      dispatchers[0] !== undefined ? termNodeKey(dispatchers[0].terminalId) : null,
-    primaryLeadByGroup,
+    liaisonKey: findAnchorKey(liaisons),
+    dispatcherKey: findAnchorKey(dispatchers),
+    leadKeyByGroup,
     groupNames,
   };
 }
@@ -273,12 +278,12 @@ function resolveTeamParentKey(
       return null;
     case "dispatcher":
     case "side":
-      return anchors.primaryLiaisonKey;
+      return anchors.liaisonKey;
     case "lead":
       return groupNodeKey(entry.projectId, role.group);
     case "member":
       return (
-        anchors.primaryLeadByGroup.get(role.group) ??
+        anchors.leadKeyByGroup.get(role.group) ??
         groupNodeKey(entry.projectId, role.group)
       );
   }
@@ -308,7 +313,7 @@ export function buildTreeEntriesAndRawParents(
 
   for (const [projectId, projectEntries] of byProject) {
     const anchors = buildProjectAnchors(projectEntries);
-    const groupParent = anchors.primaryDispatcherKey ?? anchors.primaryLiaisonKey;
+    const groupParent = anchors.dispatcherKey ?? anchors.liaisonKey;
 
     for (const groupName of anchors.groupNames) {
       const key = groupNodeKey(projectId, groupName);
