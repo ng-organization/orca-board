@@ -32,6 +32,8 @@ export interface ParsedScreenOption {
 }
 
 export interface ParsedActivePrompt {
+  /** The whole screen without control codes; `lineIndex` of an option points into it. */
+  readonly lines: readonly string[];
   readonly aboveLines: readonly string[];
   readonly options: readonly ParsedScreenOption[];
 }
@@ -270,6 +272,7 @@ export function parseActivePromptFromScreen(
   const trailing = collectTrailingPromptOptions(lines, lastOpt.lineIndex, lastOpt.optionNumber);
   if (trailing === null) return null;
   return {
+    lines: lines.map((line) => line.plain),
     aboveLines: collectPromptAboveLines(lines, firstOpt.lineIndex),
     options: [...lastGroup, ...trailing].map((item, index) => ({ ...item, index })),
   };
