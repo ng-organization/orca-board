@@ -4,7 +4,7 @@ import {
   contract,
 } from "@orca-board/contract";
 import { executeRunCommand, formatRunHelp, parseRunCommandArgs } from "./agents/run-command.ts";
-import { parseGeneratedCommandArgs } from "./api-definition/arg-input.ts";
+import { parseGeneratedCommandArgs, type GeneratedOptionValue } from "./api-definition/arg-input.ts";
 import {
   routeCliArgv,
   type BuiltinCommandName,
@@ -121,6 +121,13 @@ function dispatchBuiltinCommand(
   }
 }
 
+/** The backend may have stored it before the call failed; only the same value can be sent again without a second copy. */
+function emitResendHints(deps: CliRuntimeDeps, generated: readonly GeneratedOptionValue[]): void {
+  for (const { flagName, value } of generated) {
+    deps.writeStderr(`${deps.translator("cli.generated_option.resend_hint", { flag: flagName, value })}\n`);
+  }
+}
+
 async function handleGeneratedCommand(
   command: GeneratedCommandSpec,
   args: readonly string[],
@@ -150,9 +157,11 @@ async function handleGeneratedCommand(
       input: parsed.input,
     });
   }
-  return runAuthenticatedCliAction(deps, globals, parsed, contractVersion, (opts) =>
-    callContractProcedure(opts, command.pathSegments, parsed.input),
-  );
+  return runAuthenticatedCliAction(deps, globals, parsed, contractVersion, async (opts) => {
+    const result = await callContractProcedure(opts, command.pathSegments, parsed.input);
+    if (!result.ok) emitResendHints(deps, parsed.generated ?? []);
+    return result;
+  });
 }
 
 async function dispatchCli(argv: readonly string[], deps: CliRuntimeDeps): Promise<CliExitCode> {

@@ -8,6 +8,12 @@ export type CliOptionKind =
   | "array"
   | "json";
 
+/**
+ * Mark on an input field (`.meta({ "x-orca-cli-generate": "uuid" })`) that the command fills in when it is not given.
+ * The backend still requires the field.
+ */
+const CLI_GENERATE_MARK = "x-orca-cli-generate";
+
 export interface CliOptionSpec {
   readonly propName: string;
   readonly flagName: string;
@@ -15,6 +21,7 @@ export interface CliOptionSpec {
   readonly required: boolean;
   readonly description?: string;
   readonly enumValues?: readonly string[];
+  readonly generate?: "uuid";
 }
 
 export function camelToKebab(value: string): string {
@@ -103,15 +110,18 @@ export function extractOptionsFromInputSchema(
       typeof descriptionRaw === "string" && descriptionRaw.length > 0
         ? descriptionRaw
         : undefined;
+    const generate: CliOptionSpec["generate"] =
+      readRecordField(propSchema, CLI_GENERATE_MARK) === "uuid" ? "uuid" : undefined;
     options.push({
       propName,
       flagName: camelToKebab(propName),
       kind: inferred.kind,
-      required: requiredSet.has(propName),
+      required: requiredSet.has(propName) && generate === undefined,
       ...(description !== undefined ? { description } : {}),
       ...(inferred.enumValues !== undefined
         ? { enumValues: inferred.enumValues }
         : {}),
+      ...(generate !== undefined ? { generate } : {}),
     });
   }
   return options;
