@@ -88,6 +88,7 @@ export interface ServerConfig {
   readonly server: RawConfig["server"];
   readonly herdr: RawConfig["herdr"];
   readonly tailscale: RawConfig["tailscale"];
+  readonly workOverview: RawConfig["work_overview"];
   readonly logging: RawConfig["logging"];
   readonly board: {
     readonly defaultLocale: BoardLocale | null;
@@ -282,6 +283,7 @@ export function loadServerConfig(options?: LoadConfigOptions): ServerConfig {
   const boardMachineName = validated.data.board?.machine_name ?? null;
   return {
     paths, server: validated.data.server, herdr: validated.data.herdr, tailscale: validated.data.tailscale, logging: validated.data.logging,
+    workOverview: validated.data.work_overview,
     board: {
       defaultLocale: validated.data.board?.default_locale ?? null,
       machineName: boardMachineName,

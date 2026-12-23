@@ -53,6 +53,11 @@ export const TailscaleSectionSchema = z.strictObject({
   refresh_seconds: z.number().int().min(1).max(3600),
 });
 
+export const WorkOverviewSectionSchema = z.strictObject({
+  github_refresh_seconds: z.number().int().min(10).max(3600),
+  merged_hours: z.number().int().min(1).max(168),
+});
+
 export const LoggingSectionSchema = z.strictObject({
   max_diagnostic_file_bytes: z.number().int().min(4096).max(104857600),
   max_diagnostic_files: z.number().int().min(1).max(50),
@@ -186,6 +191,7 @@ export const SharedMergedConfigSchema = z
     herdr: HerdrSectionSchema,
     tailscale: TailscaleSectionSchema,
     logging: LoggingSectionSchema,
+    work_overview: WorkOverviewSectionSchema,
     board: BoardSectionSchema.optional(),
     projects: ProjectsSectionSchema.optional(),
     models: z.array(ModelAssignmentSchema).optional(),
@@ -202,6 +208,7 @@ export const SharedOverrideConfigSchema = z.looseObject({
   herdr: HerdrSectionSchema.partial().optional(),
   tailscale: TailscaleSectionSchema.partial().optional(),
   logging: LoggingSectionSchema.partial().optional(),
+  work_overview: WorkOverviewSectionSchema.partial().optional(),
   board: BoardSectionSchema.optional(),
   projects: ProjectsSectionSchema.optional(),
   models: z.array(ModelAssignmentSchema).optional(),

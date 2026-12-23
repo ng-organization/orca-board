@@ -79,7 +79,7 @@ export interface WorkOverviewInput {
   /** `merged` entries only, already limited to the period to show. */
   readonly mergedEntries: OverviewSource<ContractOutputs["journal"]["listByTime"]>;
   readonly groupQueues: OverviewSource<readonly GroupQueue[]>;
-  /** An issue that another one names but that is missing here needs a gap. */
+  /** Needs a gap whenever an issue is missing that is in progress, lined up, or named by another issue. */
   readonly issueInfo: OverviewSource<readonly IssueInfo[]>;
   readonly projects: OverviewSource<readonly OverviewProject[]>;
 }

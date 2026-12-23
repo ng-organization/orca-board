@@ -36,6 +36,10 @@ slash_commands_probe_timeout_seconds = 15
 bin = "tailscale"
 refresh_seconds = 30
 
+[work_overview]
+github_refresh_seconds = 60
+merged_hours = 24
+
 [projects.remote_aliases]
 "https://github.com/ng-technology-llc/orca-board" = "https://github.com/ng-organization/orca-board"
 
