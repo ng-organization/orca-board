@@ -54,7 +54,7 @@ const KNOWN: readonly KnownTests[] = [
       "apps/board/src/conversation/header/ConversationHeaderBar.role-prefix.test.tsx",
       "tools/docs/decisions/decisions-format.acceptance.test.ts",
       // 经夹具读：board-alerts-copy-test-fixture.ts 现读 GLOSSARY.md，测试在同目录和在别的目录各一个。
-      "apps/board/src/testing/board-alerts/BoardApp.page-alerts.test.tsx",
+      "apps/board/src/testing/board-alerts/BoardApp.page-alert-summary.test.tsx",
       "apps/board/src/pairing/devices/DevicesView.push-status.test.tsx",
     ],
     neverReads: "tools/testing/runner-isolation/test-runner-isolation-cache.test.ts",
