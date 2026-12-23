@@ -81,7 +81,7 @@ type LabelWakeOptions = Pick<Parameters<typeof reconcileSingleTerminalReport>[0]
 /** 等一小会儿再叫醒负责人；在后台跑，失败自己记一条，不往外抛。 */
 async function wakeAfterDelay(report: DeliverReportParams, options: LabelWakeOptions, claim: LabelWakeClaim): Promise<void> {
   try {
-    if (await waitForReportWake(options.reportLabelWakeDelayMs, options.closeSignal)) {
+    if (await waitForReportWake(claim, options.reportLabelWakeDelayMs, options.closeSignal)) {
       const outcome = await deliverWorkGroupReport(report);
       // 叫醒时的那次通知早于换单收尾；收尾写完再通知一次，看板才看得到。
       if (outcome.ok && outcome.queueAdvanced !== undefined) report.onReportAdvanced?.(report.groupId);
