@@ -12,7 +12,7 @@ import { selectAccountForRole, type CandidateVerdict } from "./work-group-accoun
 import type { WorkGroupServiceError } from "./work-group-access.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
 import type { SpawnWorkGroupDeps } from "./work-group-spawn-helpers.ts";
-import type { ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
+import { atEntryStep, type ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
 import { resolveSelectionMachineId, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
@@ -90,8 +90,9 @@ export function buildCandidateVerifier(ctx: VerifierContext): ((c: { accountAlia
 async function loadOfflineMembers(
   deps: SpawnWorkGroupDeps, listed: HerdrListResult, snapshot: { capturedAtMs: number }, machineCtx: MachineLookupContext,
 ): Promise<readonly OfflineMemberLoad[]> {
-  if (deps.listRosters === undefined || listed.machines.every((machine) => machine.state === "connected")) return [];
-  const rosters = await deps.listRosters();
+  const { listRosters } = deps;
+  if (listRosters === undefined || listed.machines.every((machine) => machine.state === "connected")) return [];
+  const rosters = await atEntryStep("Reading the rosters of all groups", listRosters);
   return collectOfflineMemberLoads(rosters, machineCtx, { capturedAtMs: snapshot.capturedAtMs, terminals: listed.terminals }, deps.aiPrograms);
 }
 

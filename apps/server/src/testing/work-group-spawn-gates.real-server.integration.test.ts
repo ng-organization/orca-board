@@ -12,7 +12,7 @@ import type { RunningServer } from "../index.ts";
 // 负责人、工人都写了并发上限，起成了才会占名额；不写的话「没占名额」永远成立。工人在三条用例里一共起 4 个
 const BASE = [
   // 去掉默认备选：这里看的是主配置不行就拒派，留着会自动换到下一条
-  '[roles.reviewer.fallbacks.sonnet_claude_code]\nremove = true\n[roles.reviewer.fallbacks.carbon_gemini_app]\nremove = true\n[roles.reviewer.fallbacks.neon_agy]\nremove = true\n',
+  '[roles.reviewer.fallbacks.carbon_gemini_app]\nremove = true\n[roles.reviewer.fallbacks.neon_agy]\nremove = true\n',
   AGY_MODELS, '[roles.lead]\nmodel = "gemini-4-neon-ultra"\nmax_concurrent_per_project = 1', binding(REMOTE_ID, "agy-helium", "agy_swap", "5"), binding(LOCAL_CORE_ID, "agy-helium", "agy_swap", "8"),
   '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\nmust_differ_vendor_from = []',
 ];
