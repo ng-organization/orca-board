@@ -106,3 +106,18 @@ it("识别出错：看板还在等就把错给它；已经不等了就记日志�
   expect(logger.warn).toHaveBeenCalledExactlyOnceWith("board_project_lookup_failed", { machineCode: M2, reason: "TypeError" });
   expect(folders()).toEqual(["/b", "/c"]);
 });
+
+it("git 没问出结果时给的「其他」先照样列，但不当成「不是 git 仓库」存盘", async () => {
+  const stateDir = makeTempDir();
+  const unsure: ProjectResolverPort = {
+    resolveProject: () => Promise.resolve(OTHER_PROJECT_SUMMARY),
+    lookupUnresolvedReason: () => "remote_git_cwd_missing",
+    lookupRemoteRepo: () => Promise.resolve(null),
+    clearCache: () => undefined,
+  };
+  const first = createBoardProjectResolver(unsure, { stateDir, logger: createNoopLogger() });
+  expect(await first.resolveProject(inputFor(M2, "/broken"))).toEqual(OTHER_PROJECT_SUMMARY);
+  expect(first.lookupUnresolvedReason?.(M2, "/broken")).toBe("remote_git_cwd_missing");
+  const { resolver } = setup(stateDir);
+  expect(await resolver.resolveProject(inputFor(M2, "/broken"))).toEqual(RESOLVING_PROJECT_SUMMARY);
+});
