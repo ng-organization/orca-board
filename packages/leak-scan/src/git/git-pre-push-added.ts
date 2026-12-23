@@ -1,5 +1,5 @@
 import { runGitTextOrError, type GitExecContext } from "./git-extract.ts";
-import { listCommits, readCommitViews } from "./git-range-extract.ts";
+import { listCommits, readCommits, type ReadCommit } from "./git-range-extract.ts";
 import { readGitIdentity, type GitObjectViews } from "./git-range-tags.ts";
 import {
   appendBinaryFallbackFiles,
@@ -129,8 +129,7 @@ function peelUpdateTags(params: {
 
 async function extractCommitAddedContent(
   ctx: GitExecContext,
-  sha: string,
-  views: GitObjectViews,
+  { sha, views, logged }: ReadCommit,
 ): Promise<{ readonly ok: true; readonly commit: PrePushAddedCommit } | { readonly ok: false; readonly message: string }> {
   const diffRes = await runGitTextOrError(
     ctx,
@@ -165,12 +164,14 @@ async function extractCommitAddedContent(
   });
   if (binaryErr !== null) return { ok: false, message: binaryErr };
 
+  const texts = collectObjectTexts(views, ["author", "committer"]);
   return {
     ok: true,
     commit: {
       sha,
       shortSha: sha.slice(0, 8),
-      ...collectObjectTexts(views, ["author", "committer"]),
+      ...texts,
+      otherMessages: [...texts.otherMessages, ...(logged !== null ? [logged] : [])],
       files,
       addedPaths,
     },
@@ -188,12 +189,11 @@ async function collectCommitsForRange(params: {
   if (!listed.ok) return listed.message;
 
   const newCommits = listed.commits.filter(({ sha }) => !seenCommits.has(sha));
-  const read = await readCommitViews(ctx, newCommits);
+  const read = await readCommits(ctx, newCommits, "message");
   if (!read.ok) return read.message;
-  for (const [idx, views] of read.objects.entries()) {
-    const sha = newCommits[idx]?.sha ?? "";
-    seenCommits.add(sha);
-    const extracted = await extractCommitAddedContent(ctx, sha, views);
+  for (const commit of read.commits) {
+    seenCommits.add(commit.sha);
+    const extracted = await extractCommitAddedContent(ctx, commit);
     if (!extracted.ok) return extracted.message;
     commits.push(extracted.commit);
   }
