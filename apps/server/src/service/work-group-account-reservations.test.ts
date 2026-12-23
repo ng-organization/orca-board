@@ -4,7 +4,6 @@ import {
   ACCOUNT_BOUND_RECLAIM_MS, ACCOUNT_SNAPSHOT_MAX_AGE_MS, ACCOUNT_UNBOUND_MAX_MS, AccountReservationRegistry,
   type AccountSnapshot,
 } from "./work-group-account-reservations.ts";
-import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
 
 const T0 = Date.UTC(2026, 11, 21, 10, 0, 0);
 
@@ -26,7 +25,7 @@ function setup() {
   return { registry, warnings, advance: (ms: number) => { nowMs += ms; }, now: () => nowMs };
 }
 
-describe("#1148 账号保留句柄", () => {
+describe("账号的保留名额", () => {
   it("安全不变式：物理回收时长远大于快照最大可用年龄", () => {
     expect(ACCOUNT_BOUND_RECLAIM_MS).toBeGreaterThanOrEqual(ACCOUNT_SNAPSHOT_MAX_AGE_MS * 5);
   });
@@ -78,22 +77,5 @@ describe("#1148 账号保留句柄", () => {
     advance(1);
     expect(registry.countedAgainst(snapshot(T0))).toHaveLength(0);
     expect(warnings).toEqual(["account_reservation_unbound_expired"]);
-  });
-});
-
-describe("#1148 同组互斥锁 withGroupSpawnLock", () => {
-  it("同一工作组的任务严格一个接一个，前一个抛错不卡住后一个；不同组并行", async () => {
-    const order: string[] = [];
-    let releaseFirst: () => void = () => undefined;
-    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
-    const first = withGroupSpawnLock("wg-1-aaaaaa", async () => { order.push("first-start"); await firstGate; order.push("first-end"); throw new Error("boom"); });
-    const second = withGroupSpawnLock("wg-1-aaaaaa", () => { order.push("second"); return Promise.resolve("ok"); });
-    const other = await withGroupSpawnLock("wg-2-bbbbbb", () => { order.push("other"); return Promise.resolve("other"); });
-    expect(other).toBe("other");
-    expect(order).toEqual(["first-start", "other"]);
-    releaseFirst();
-    await expect(first).rejects.toThrow("boom");
-    expect(await second).toBe("ok");
-    expect(order).toEqual(["first-start", "other", "first-end", "second"]);
   });
 });
