@@ -28,3 +28,5 @@ regex = '''(?i)\b[A-Za-z0-9._%+-]+@(gmail|outlook|hotmail|qq|163|icloud)\.com\b'
 改了这份文件以后，用 `gitleaks dir --no-banner --config <账号配置目录>/gitleaks-private.toml .`（默认例如 `~/.config/orca-board/gitleaks-private.toml`，设了绝对路径的 `XDG_CONFIG_HOME` 时为 `$XDG_CONFIG_HOME/orca-board/gitleaks-private.toml`）扫一遍整个仓库，确认现有内容没有命中。
 
 CI 上不跑私人词（单子不能放进公开仓库），所以本机这两道钩子必须开着：`git config core.hooksPath .githooks`。
+
+同一个推送前钩子还会每周盘点一次本机脚本，只提示、不拦推送，配置和用法见 [external-scripts.md](external-scripts.md)。
