@@ -128,7 +128,7 @@ it("falls back to terminal argv/foreground.argv before the first reply and prefe
     foreground: { pid: 123, name: "claude", argv: ["claude", "--model=claude-opus-5-5", "--effort", "high"], cwd: "/tmp" },
   });
   expect(buildConversationTelemetry(terminal, "claude_code", createRawConversationTelemetry())).toEqual({
-    modelId: "claude-opus-5-5", modelShortName: "Opus 5.5", modelFullName: "Claude Opus 5.5", effort: "high", contextUsage: null,
+    modelId: "claude-opus-5-5", modelShortName: "Opus 5.5", modelFullName: "Claude Opus 5.5", effort: "high", contextUsage: null, contextUsageMissing: { status: "no_reply_yet" },
   });
   expect(buildConversationTelemetry(terminal, "claude_code", { modelId: "claude-haiku-5-5", effort: null, usedTokens: 50_000 })).toEqual({
     modelId: "claude-haiku-5-5", modelShortName: "Haiku 5.5", modelFullName: "Claude Haiku 5.5", effort: null,
