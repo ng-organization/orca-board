@@ -134,8 +134,8 @@ export class FakeMacFleet {
     return reply ?? {};
   }
 
-  installedOn(terminal: string): boolean {
-    return this.#device(this.#terminals.get(terminal) ?? "").agentDesktop;
+  installedOn(terminal: string | undefined): boolean {
+    return this.#device(this.#terminals.get(terminal ?? "") ?? "").agentDesktop;
   }
 
   screenOf(terminal: string): string {
