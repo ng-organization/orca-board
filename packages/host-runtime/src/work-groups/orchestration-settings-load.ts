@@ -14,7 +14,7 @@ export type SettingsLoad =
   | ({ readonly ok: true } & Awaited<ReturnType<typeof loadOrchestrationConfigWithOrigins>>)
   | { readonly ok: false; readonly issues: readonly OrchestrationConfigIssue[] };
 
-export function overrideFilePath({ configDir }: Pick<OrchestrationSettingsOptions, "configDir">): string {
+function overrideFilePath({ configDir }: Pick<OrchestrationSettingsOptions, "configDir">): string {
   return join(configDir, ORCHESTRATION_OVERRIDE_FILE_NAME);
 }
 

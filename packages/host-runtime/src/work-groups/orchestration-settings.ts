@@ -3,9 +3,10 @@
  * two functions, and they work without a running server. Every check is the startup loader's own.
  */
 import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { OrchestrationConfigError } from "../config/orchestration-config.ts";
 import { assertNotOwnerCopyInIsolatedRun } from "../paths/owner-copy.ts";
-import { overrideFileInvalid, overrideFilePath, readOverrideForEdit } from "./orchestration-settings-load.ts";
+import { overrideFileInvalid, readOverrideForEdit, realOverrideFilePath } from "./orchestration-settings-load.ts";
 import { acquireSettingsLock } from "./orchestration-settings-lock.ts";
 import { planSettingsEdit } from "./orchestration-settings-plan.ts";
 import { attempt, runWriteStep, writeFailureOf, writeSettingsEdit } from "./orchestration-settings-write.ts";
@@ -32,8 +33,9 @@ async function editWhileLocked(options: EditOrchestrationSettingsOptions): Promi
 
 export async function editOrchestrationSettings(options: EditOrchestrationSettingsOptions): Promise<OrchestrationSettingsEditResult> {
   const { configDir, stateDir, waitForLock } = options;
-  assertNotOwnerCopyInIsolatedRun({ dirs: [configDir, stateDir], files: [overrideFilePath(options)] });
   try {
+    const realFile = realOverrideFilePath(options);
+    assertNotOwnerCopyInIsolatedRun({ dirs: [configDir, stateDir, dirname(realFile)], files: [realFile] });
     const release = await runWriteStep("write", () => {
       mkdirSync(configDir, { recursive: true, mode: 0o700 });
       return acquireSettingsLock(configDir, waitForLock);

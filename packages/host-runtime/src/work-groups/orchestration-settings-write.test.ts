@@ -1,8 +1,9 @@
 // 撤回也会出错、释放锁也会出错、文件不是 UTF-8、覆盖文件是软链接。验收测试只管「某一步失败、撤回顺利」。
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
+import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeSettingsDirs, readOverrideDoc, removeSettingsDirs, snapshotFiles, type SettingsDirs } from "./orchestration-settings-test-fixture.ts";
 import { editOrchestrationSettings, readOrchestrationSettings, type EditOrchestrationSettingsOptions, type OrchestrationSettingsEditResult } from "./orchestration-settings.ts";
 
@@ -11,6 +12,7 @@ const HISTORY_FILE = "orchestration-history.jsonl";
 const locked: string[] = [];
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const path of locked.splice(0)) chmodSync(path, 0o700);
   removeSettingsDirs();
 });
@@ -134,5 +136,15 @@ describe("覆盖文件本身特别", () => {
     expect(lstatSync(real).isFile()).toBe(true);
     expect(readOverrideDoc(dirs)).toEqual({ limits: { stall_minutes: minutes } });
     expect(readdirSync(dirname(real))).toEqual(["settings.toml"]);
+  });
+
+  it("隔离运行时，软链接指进交办人那份的目录就拒绝，不顺着链接写过去", async () => {
+    vi.stubEnv("ORCA_ISOLATED_RUN", "1");
+    const dirs = makeSettingsDirs("");
+    rmSync(dirs.overrideFile);
+    // 指向一个不存在的子目录：就算没拦住，也写不出任何东西。
+    symlinkSync(join(userInfo().homedir, ".config", "orca-board", "missing-1365", "settings.toml"), dirs.overrideFile);
+    await expect(setStall(dirs, 30)).rejects.toThrow("Refused in isolated run");
+    expect(readdirSync(dirs.configDir)).toEqual(["orchestration.toml"]);
   });
 });

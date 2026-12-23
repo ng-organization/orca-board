@@ -104,6 +104,18 @@ describe("驼峰写法遇上继承：worker_complex 继承 worker", () => {
     });
   });
 
+  it("看：隔一代继承，来源是真正写着驼峰那行的角色", async () => {
+    const grandchild = '\n[roles.night_worker]\nextends = "worker_complex"\n';
+    expect(await originsOf(makeSettingsDirs(CAMEL_PARENT + grandchild), "tool_policy")).toMatchObject({
+      worker_complex: { value: "read_only", layer: "override", inheritedFrom: "worker" },
+      night_worker: { value: "read_only", layer: "override", inheritedFrom: "worker" },
+    });
+    expect(await originsOf(makeSettingsDirs(CAMEL_CHILD + grandchild), "tool_policy")).toMatchObject({
+      worker: { layer: "defaults", inheritedFrom: null },
+      night_worker: { value: "read_only", layer: "override", inheritedFrom: "worker_complex" },
+    });
+  });
+
   it("看：父角色写成驼峰时加载函数用父角色的，子角色自己那行不生效，来源照实说", async () => {
     const dirs = makeSettingsDirs(`${CAMEL_PARENT}\n[roles.worker_complex]\ntool_policy = "verifier"\n`);
     const { worker_complex: shown } = await originsOf(dirs, "tool_policy");
