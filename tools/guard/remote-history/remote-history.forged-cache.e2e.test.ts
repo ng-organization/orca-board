@@ -35,6 +35,11 @@ let hooks: HooksTestFixture;
 
 beforeEach(async () => {
   [shim, hooks] = await Promise.all([createGitPushFixture(), createHooksTestFixture()]);
+  // 后台自动维护可能重写对象库和缓存，把造好的假缓存换掉。
+  for (const git of [shim.gitLocal, hooks.git]) {
+    await git(["config", "maintenance.auto", "false"]);
+    await git(["config", "gc.auto", "0"]);
+  }
 });
 
 afterEach(async () => {
