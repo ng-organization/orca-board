@@ -2,7 +2,7 @@
  * How a failed launch is worded, for the reply and for the log. Only fixed sentences, an error kind, the terminal
  * address and its state: never screen text, raw error text or local paths (ADR 0032 §3.7).
  */
-import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
+import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 
@@ -34,11 +34,6 @@ const LAUNCH_STEPS = {
   record: "record the launched role",
 } as const;
 type LaunchStep = keyof typeof LAUNCH_STEPS;
-
-/** Why a call failed, without its own text. */
-export function launchErrorKind(err: unknown): string {
-  return extractHerdrRpcErrorKind(err) ?? "call_failed";
-}
 
 /** What reaching the first message can fail at once no dialog is in the way. */
 const DELIVERY_FAILURES = {
@@ -77,7 +72,7 @@ export async function runLaunchStep<T>(step: LaunchStep, run: () => Promise<T>):
     return await run();
   } catch (err: unknown) {
     if (err instanceof LaunchStoppedError) throw err;
-    throw new LaunchStoppedError(`The launch failed: could not ${LAUNCH_STEPS[step]} (${launchErrorKind(err)}). Check herdr-core on that machine, then retry.`, "nothing");
+    throw new LaunchStoppedError(`The launch failed: could not ${LAUNCH_STEPS[step]} (${failureCode(err)}). Check herdr-core on that machine, then retry.`, "nothing");
   }
 }
 
@@ -117,7 +112,7 @@ export async function reportLaunchFailure(params: {
   readonly leftovers: readonly string[];
 }): Promise<string> {
   const { err, address, leftovers } = params;
-  const stopped = err instanceof LaunchStoppedError ? err : new LaunchStoppedError(`The launch failed (${launchErrorKind(err)}).`, "nothing");
+  const stopped = err instanceof LaunchStoppedError ? err : new LaunchStoppedError(`The launch failed (${failureCode(err)}).`, "nothing");
   const text = [
     stopped.message,
     ...(address !== null ? [nextStep(address, await isStillRunning(params.herdrClient, address), stopped.worthSeeing)] : []),

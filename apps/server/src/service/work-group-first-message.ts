@@ -1,4 +1,5 @@
 import type { AiProgramEntry, TrustConfirmed } from "@orca-board/contract";
+import { failureCode } from "../adapters/failure-code.ts";
 import { extractHerdrRpcErrorKind } from "../adapters/herdr-actions.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import { deliveryError, type DeliveryFailure } from "./work-group-launch-failure.ts";
@@ -62,7 +63,7 @@ export async function deliverFirstMessage(params: FirstMessageParams): Promise<F
   } catch (err: unknown) {
     const state = await readLaunchedState(params);
     const failure = nameFailure(sending.reached(), state);
-    params.logger.warn("work_group_first_message_failed", { terminal: address, step: failure, reason: extractHerdrRpcErrorKind(err) ?? "call_failed" });
+    params.logger.warn("work_group_first_message_failed", { terminal: address, step: failure, reason: failureCode(err) });
     throw deliveryError(failure, address, state);
   }
   if (warning !== undefined) params.logger.warn("work_group_first_message_unconfirmed", { terminal: address, reason: warning });

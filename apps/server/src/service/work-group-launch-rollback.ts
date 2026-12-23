@@ -1,10 +1,10 @@
 import { LOCAL_MACHINE_CODE, type AgentId } from "@orca-board/contract";
+import { exitDetail, failureCode } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
-import { launchErrorKind } from "./work-group-launch-failure.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import type { StagedRoleAssets } from "./work-group-staging.ts";
 import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams } from "./work-group-worktree-helpers.ts";
@@ -33,14 +33,14 @@ export async function runSafeRollback(logger: ServerLogger, event: string, what:
     await fn();
     return [];
   } catch (err: unknown) {
-    logger.warn(event, { reason: launchErrorKind(err) });
+    logger.warn(event, { reason: failureCode(err) });
     return [what];
   }
 }
 
 async function removeRoleDir(client: HerdrClientPort, dirPath: string): Promise<void> {
   const res = await client.execOnMachine(buildExecParams(LOCAL_MACHINE_CODE, ["rm", "-rf", "--", dirPath], SHORT_GIT_TIMEOUT_SECONDS));
-  if (res.timed_out || res.code !== 0) throw new Error("rm did not succeed");
+  if (res.timed_out || res.code !== 0) throw new Error(`rm ended with ${exitDetail(res)}`);
 }
 
 /** Returns what is left behind, in fixed words. The terminal is not named: whoever reports the failure looks for itself. */
