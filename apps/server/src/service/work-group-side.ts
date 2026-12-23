@@ -12,6 +12,7 @@ import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
+import { refuseUnlessFresh, sideNeedsFreshWorktree } from "./work-group-freshness.ts";
 import {
   checkStartSideTaskAccess,
   evaluateSideVendorPolicy,
@@ -256,6 +257,10 @@ export async function startSideTaskOp(
     target: targetRes.target,
   });
   if (!vendorRes.ok) return vendorRes;
+  if (input.cwd !== undefined && sideNeedsFreshWorktree(input)) {
+    const refusal = await refuseUnlessFresh({ client: deps.herdrClient }, targetRes.target.hcMachineName, { kind: "existing_dir", dir: input.cwd });
+    if (refusal !== null) return refusal;
+  }
   return {
     ok: true,
     output: await launchSideTerminal({
