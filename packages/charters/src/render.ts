@@ -4,6 +4,7 @@ import { resolveRoleCharterBundle } from "./defaults.ts";
 import { getToolPolicyPreset } from "./policies.ts";
 import type {
   RenderRoleAssetsInput,
+  RenderedRoleFile,
   RenderedRoleLaunchAssets,
   RoleCharterBundle,
   ToolPolicyPreset,
@@ -83,8 +84,12 @@ function baseResult(
   };
 }
 
-/** 角色目录里放通用规矩和章程的文件，由 `--append-system-prompt-file` 指过去。 */
-const CLAUDE_CHARTER_FILE = "role-charter.md";
+/** 角色目录里放通用规矩和章程的文件：启动命令同机别的账号看进程列表就能读到，章程只经这个文件给（ADR 0018）。 */
+const ROLE_CHARTER_FILE = "role-charter.md";
+
+function buildCharterFile(bundle: RoleCharterBundle): RenderedRoleFile {
+  return { relativePath: ROLE_CHARTER_FILE, content: `${bundle.commonRules}\n\n${bundle.roleCharter}\n`, mode: 0o600 };
+}
 
 /** `--agents` 进启动命令，同机别的账号看进程列表就能读到，所以说明写死，不放使用者写的章程、简介（ADR 0018）。 */
 const CLAUDE_AGENT_NOTE = "Act in the role defined by the charter in this system prompt.";
@@ -122,7 +127,7 @@ function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
     "--agent",
     agentName,
     "--append-system-prompt-file",
-    posix.join(input.roleDirPath, CLAUDE_CHARTER_FILE),
+    posix.join(input.roleDirPath, ROLE_CHARTER_FILE),
     "--model",
     input.role.model,
     ...(input.effort !== undefined ? ["--effort", input.effort] : []),
@@ -134,13 +139,7 @@ function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   return {
     ...baseResult(ctx),
     command: ["claude", ...cliArgs],
-    files: [
-      {
-        relativePath: CLAUDE_CHARTER_FILE,
-        content: `${bundle.commonRules}\n\n${bundle.roleCharter}\n`,
-        mode: 0o600,
-      },
-    ],
+    files: [buildCharterFile(bundle)],
     settingsJson: `${JSON.stringify(settingsObj, null, 2)}\n`,
     cliArgs,
     providerEnv: CLAUDE_NO_TELEMETRY_ENV,
@@ -199,14 +198,29 @@ function renderAgyAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   };
 }
 
+/**
+ * codex 没有「从文件读开发者说明」的配置项，章程由启动钩子读出来交给它（#1409）。
+ * 续接和分叉的对话里已经有一份，所以只在新开、清空、压缩时给；`additionalContextLimit=0` 是不截断。
+ * 使用者在自己的 codex 配置里关了钩子功能时，章程不会到，也没有任何提示（#1420）。
+ */
+const CODEX_CHARTER_HOOK =
+  'hooks.SessionStart=[{matcher="startup|clear|compact",hooks=[{type="command",command="cat \\"$ORCA_CHARTER_FILE\\"",additionalContextLimit=0}]}]';
+
+/**
+ * 只信任上面这一条钩子，不用 `--dangerously-bypass-hook-trust`（会把仓库自带、没信任过的钩子一起放行）。
+ * 哈希算法官方没写：改钩子的任何一处都要换这个值，测试按实测出来的算法核对。
+ */
+const CODEX_CHARTER_HOOK_TRUST =
+  'hooks.state={"/<session-flags>/config.toml:session_start:0:0"={trusted_hash="sha256:7c7260c7860d89a9ede477c61411de462fad9ba0815e151963e9346e53570880"}}';
+
 function renderCodexAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
-  const { input, agentName, preset, bundle } = ctx;
-  const instructions = `${bundle.commonRules}\n\n${bundle.roleCharter}`;
+  const { input, preset, bundle } = ctx;
   const cliArgs: string[] = [
     "--model", input.role.model, "--cd", input.cwd,
     "--sandbox", preset.codex.sandbox,
     "--ask-for-approval", preset.codex.askForApproval,
-    "--config", `developer_instructions=${JSON.stringify(instructions)}`,
+    "--config", CODEX_CHARTER_HOOK,
+    "--config", CODEX_CHARTER_HOOK_TRUST,
   ];
   const settingsObj: Record<string, unknown> = {
     role: input.role.id, toolPolicy: preset.toolPolicy, model: input.role.model,
@@ -216,10 +230,10 @@ function renderCodexAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   return {
     ...baseResult(ctx),
     command: ["codex", ...cliArgs],
-    files: [{ relativePath: `.codex/agents/${agentName}.md`, content: buildPlainRoleMarkdown(agentName, input.role.summary, bundle), mode: 0o600 }],
+    files: [buildCharterFile(bundle)],
     settingsJson: `${JSON.stringify(settingsObj, null, 2)}\n`,
     cliArgs,
-    providerEnv: {},
+    providerEnv: { ORCA_CHARTER_FILE: posix.join(input.roleDirPath, ROLE_CHARTER_FILE) },
   };
 }
 
