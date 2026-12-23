@@ -66,8 +66,9 @@ if (args[0] === "api" && args.includes("graphql")) {
   reply = script.merge || { exitCode: 0 };
   if ((reply.exitCode || 0) === 0) { progress.merged = true; progress.reads = 0; }
 }
-fs.writeFileSync(progressPath + ".tmp", JSON.stringify(progress));
-fs.renameSync(progressPath + ".tmp", progressPath);
+const progressTemp = progressPath + "." + process.pid + ".tmp";
+fs.writeFileSync(progressTemp, JSON.stringify(progress));
+fs.renameSync(progressTemp, progressPath);
 if (reply.stdout) process.stdout.write(reply.stdout);
 if (reply.stderr) process.stderr.write(reply.stderr);
 process.exitCode = reply.exitCode || 0;
