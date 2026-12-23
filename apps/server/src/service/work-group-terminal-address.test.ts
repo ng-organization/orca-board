@@ -51,10 +51,9 @@ it("代号写法只出现在本来就洗的文字和地址里，terminalId、mac
 
 it.each(["from", "holder", "leadTerminalId", "baseTerminalId"])("入参 %s 的地址按名字和按代号认出两台设备时拒绝，说清撞了哪两种认法", (field) => {
   for (const [logger, prefix] of [[loggerWith(["m2", "box2"], ["m3", "m2"]), "m2"], [loggerWith(["m4", "m1"]), "m1"]] as const) {
-    const named = prefix === "m2" ? "m3" : "m4";
     expect(() => { refuseAmbiguousAddress({ [field]: `${prefix}/t5` }, logger); }).toThrow(expect.objectContaining({
       code: "INVALID_INPUT", status: 400,
-      message: `Address prefix "${prefix}" is ambiguous: it is the name of device ${named} and also the machine code of another device. Use the terminal id instead: ${named}:<terminal> for the device named "${prefix}", or ${prefix}:<terminal> for the device with that code.`,
+      message: 'This address is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. Use the terminalId from an earlier response instead, in the form <machine code>:<terminal>.',
       data: { params: { field }, retryable: false, aiHint: "fix_input" },
     }));
   }
