@@ -154,7 +154,9 @@ it("#1125 shows single-line truncated waiting/anomaly text in ConversationHeader
   const meta = screen.getByTestId("conversation-header-waiting-or-anomaly");
   expect(meta.textContent).toBe("停住 30 分钟");
   expect(meta.classList.contains("truncate")).toBe(true);
-  expect(meta.classList.contains("text-status-waiting-fg")).toBe(true);
+  expect(meta.classList.contains("text-text-muted") || meta.classList.contains("text-text-secondary")).toBe(true);
+  expect(meta.classList.contains("text-status-waiting-fg")).toBe(false);
+  expect(meta.classList.contains("bg-warning-badge-bg")).toBe(false);
 
   rerender(
     <QueryClientProvider client={queryClient}>

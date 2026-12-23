@@ -122,7 +122,7 @@ describe("手机：一屏的个数和每行的高度", () => {
 interface Place { readonly name: string; readonly id?: RegExp; readonly first: string; readonly second: readonly string[]; readonly absent?: readonly string[]; readonly known?: string }
 // second 按从左到右排：角色、机器、标记、在等什么或在干什么、最近一次动静。known = 挤得看不见也要能从悬停或读屏拿到的字。
 const PLACES: readonly Place[] = [
-  { name: "对接", first: "对接", second: ["对接", "等手下（1 个：原型：把挑好的样子图放成一页）", "3 分钟前"] },
+  { name: "对接", first: "对接", second: ["等手下（1 个：原型：把挑好的样子图放成一页）", "3 分钟前"] },
   { name: "原型：把挑好的样子图放成一页", first: "把挑好的样子图放成一页", second: ["原型", "正在排样子图", "刚刚"] },
   { name: "调研：读屏软件怎么念截断的字", first: "读屏软件怎么念截断的字", second: ["调研", "正在比三家的做法", "12 分钟前"] },
   { name: "负责人：登录页瘦身", first: "登录页瘦身", second: ["负责人", `等手下（1 个：工人：${LONG_NAME}`, "2 分钟前"], absent: ["正在看工人的汇报"] },
@@ -130,7 +130,7 @@ const PLACES: readonly Place[] = [
   { name: "工人：挡住真网络", first: "挡住真网络", second: ["工人", "build-box-01", "正在补断网的测试", "1 分钟前"] },
   { name: `工人：${LONG_NAME}`, id: /^m[2-9]:/u, first: LONG_NAME, second: ["工人", FARM, "额度已满", "4 分钟前"], known: "等手下（1 个：帮手：最里层的小活" },
   { name: "工人：刚起的", first: "刚起的", second: ["工人", "启动时错过上报", "7 分钟前"] },
-  { name: "工人：半天没动静", first: "半天没动静", second: ["工人", "停住 45 分钟", "正在跑全套", "45 分钟前"] },
+  { name: "工人：半天没动静", first: "半天没动静", second: ["工人", "停住 45 分钟", "正在跑全套"], absent: ["45 分钟前"] },
   { name: "审查：断网的那台", first: "断网的那台", second: ["审查", "attic-box", "对应电脑连不上", "9 分钟前"] },
   { name: "随手起的小活", first: "随手起的小活", second: ["50 分钟前"], absent: ["local-host", "本机"] },
 ];
@@ -142,6 +142,7 @@ function placeProblems(rows: readonly TreeRow[], place: Place): readonly string[
   const firstLine = onLine(1).map((t) => t.text).join(" ");
   if (firstLine !== place.first) out.push(`第一行该只有「${place.first}」，现在是「${firstLine}」`);
   const second = onLine(2);
+  if (place.first === place.name && second.some((t) => t.text === place.name)) out.push(`第二行不该再重复写「${place.name}」`);
   let from = -1;
   for (const want of place.second) {
     const at = second.findIndex((t, i) => i > from && t.text.includes(want));
@@ -182,7 +183,7 @@ it.each([["随手起的小活", "最上边", 4], ["工人：挡住真网络", "�
 
 // 改之前（主干 0843dd3c）量下来的：第几层、行高、写了什么、有没有图钉按钮；先后照看板的排法。
 const DESKTOP_ROWS: readonly string[] = [
-  "1 折行 对接 · 对接 · 3 分钟前 · 等手下（1 个：原型：把挑好的样子图放成一页） +图钉",
+  "1 折行 对接 · 3 分钟前 · 等手下（1 个：原型：把挑好的样子图放成一页） +图钉",
   "2 44 原型：把挑好的样子图放成一页 · 刚刚 · 正在排样子图 +图钉",
   "2 44 独立审查：Checking 中英混排 names（第二轮） · 刚刚 · 正在逐条核对 +图钉",
   "2 44 调度：第一批 · 刚刚 · 正在派第二批 +图钉",
@@ -191,14 +192,14 @@ const DESKTOP_ROWS: readonly string[] = [
   "5 44 工人：统一卡住判定、提示框规则表 · build-box-01 · 41 分钟前 · 写好交接说明 +图钉",
   "3 34 wg-model",
   "4 折行 负责人：模型三档备选 · 1 分钟前 · 等手下（2 个：审查：断网的那台、工人：半天没动静） +图钉",
-  "5 44 工人：半天没动静 · 45 分钟前 · 停住 45 分钟 · 正在跑全套 +图钉",
+  "5 44 工人：半天没动静 · 停住 45 分钟 · 正在跑全套 +图钉",
   `5 折行 工人：${LONG_NAME} · ${FARM} · 4 分钟前 · 额度已满 · 等手下（1 个：帮手：最里层的小活，名字也很长很长，长到一行肯定放不下） · Claude usage limit reached. Your limit will reset at 5pm. +图钉`,
   `6 44 帮手：最里层的小活，名字也很长很长，长到一行肯定放不下 · ${FARM} · 3 分钟前 · 正在跑一段很长很长的核对，写到这里一行也放不下 +图钉`,
   "5 44 审查：断网的那台 · attic-box · 对应电脑连不上 · 9 分钟前 · 正在读改动 +图钉",
   "5 44 工人：刚起的 · 7 分钟前 · 启动时错过上报，重开这个 AI 即可恢复报状态 +图钉",
   "3 34 wg-login",
   `4 折行 负责人：登录页瘦身 · 2 分钟前 · 等手下（1 个：工人：${LONG_NAME}） · 正在看工人的汇报 +图钉`,
-  `5 44 工人：${LONG_NAME} · 6 分钟前 · 卡在批准 · Allow Bash(pnpm release)? +图钉`,
+  `5 40 工人：${LONG_NAME} · 6 分钟前 · 卡在批准 +图钉`,
   "3 34 wg-probe",
   "4 折行 负责人：测试碰到真网络 · build-box-01 · 1 分钟前 · 等手下（2 个：工人：挡住真网络、验收：挡住真网络） +图钉",
   "5 34 工人：Mac 后台少调命令 · build-box-01 · 18 分钟前 +图钉",
