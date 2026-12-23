@@ -1,6 +1,9 @@
 // 核对有没有漏认会读真实文档的测试（#1265）：一个测试文件读了真实文档，又没被 doc-reading-tests.ts 认出来，这个文件就红。
-// 同一个文件两种用法：测试进程里由统一隔离的 setup 装上；Node 子进程里由 NODE_OPTIONS 的 --import 预加载，读到的记进汇报目录。
-// 汇报目录写在 --import 的网址参数里，不另加环境变量：产品代码给子进程筛环境变量时只留 NODE_OPTIONS。
+// 同一个文件两种用法：测试进程里由统一隔离的 setup 装上；Node 子进程里由 NODE_OPTIONS 的 --require 预加载，读到的记进汇报目录。
+// 不用 --import：有它在，Node 会改用 ESM 加载器加载 CJS 入口，怪后缀的入口起不来，抛错的来源和微任务的先后也会变。
+// 汇报目录也写在 NODE_OPTIONS 里，不另加环境变量：产品代码给子进程筛环境变量时只留 NODE_OPTIONS。
+// 借的是 --disable-warning=<code 或类型>：Node 拿它跟警告的 code、类型整串比，没有警告叫 orca-doc-reads:…，所以不关掉任何警告；
+// 它可以重复写，套着的子 vitest 里外两层目录都留得住。
 //
 // 管得到：
 //   - 测试进程、它起的 Node 子进程用 node:fs 读内容（读、打开、复制），包括经软链接读的。
@@ -13,14 +16,15 @@
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
-import { URL as NodeUrl, fileURLToPath, pathToFileURL } from "node:url";
+import { URL as NodeUrl, fileURLToPath } from "node:url";
 import { isRealDocPath } from "./real-docs-paths.ts";
 
 export const DOC_READS_DIR_NAME = "doc-reads";
 
 const STATE_KEY = Symbol.for("orca-board.test-runner-isolation.docs-guard-state");
 const VITEST_WORKER_KEY = "__vitest_worker__";
-const REPORT_DIR_PARAM = "doc-reads";
+const REPORT_DIR_OPTION = "--disable-warning=orca-doc-reads:";
+const REPORT_DIRS_IN_OPTIONS = /--disable-warning=orca-doc-reads:([^\s"]+)/gu;
 const TEST_FILE_NOTE = "test-file";
 const REPORT_EXTENSION = ".txt";
 const NODE_OPTIONS_ENV = "NODE_OPTIONS";
@@ -80,16 +84,33 @@ function anyDocInDir(target: unknown): string | null {
   return docs.sort()[0] ?? null;
 }
 
-function record(state: DocsGuardState, find: (target: unknown) => string | null, target: unknown): void {
+type ReportResult = { readonly ok: true } | { readonly ok: false; readonly runIsOver: boolean; readonly reason: string };
+
+function reportTo(dir: string, doc: string): ReportResult {
   try {
-    const doc = find(target);
-    if (doc === null || state.reads.has(doc)) return;
-    state.reads.add(doc);
-    for (const dir of state.reportDirs) appendFileSync(join(dir, `${String(process.pid)}${REPORT_EXTENSION}`), `${doc}\n`);
+    appendFileSync(join(dir, `${String(process.pid)}${REPORT_EXTENSION}`), `${doc}\n`);
+    return { ok: true };
   } catch (err: unknown) {
-    // 路径不存在、网址不合法、汇报目录已经收走：Node 报的错都带 code，不能变成被测代码看得见的错误，原来那次读该成就成、该错就错。
+    const runIsOver = err instanceof Error && "code" in err && err.code === "ENOENT";
+    return { ok: false, runIsOver, reason: String(err) };
+  }
+}
+
+function record(state: DocsGuardState, find: (target: unknown) => string | null, target: unknown): void {
+  let doc: string | null;
+  try {
+    doc = find(target);
+  } catch (err: unknown) {
+    // 路径不存在、网址不合法之类，Node 报的错都带 code：当作没读到文档，原来那次读该成就成、该错就错。
     if (err instanceof Error && "code" in err) return;
     throw err;
+  }
+  if (doc === null || state.reads.has(doc)) return;
+  state.reads.add(doc);
+  for (const dir of state.reportDirs) {
+    const report = reportTo(dir, doc);
+    // 汇报目录已经收走，说明那次运行结束了，没人等这条；别的写不进是漏记，说出来，但不让被测代码那次读失败。
+    if (!report.ok && !report.runIsOver) process.stderr.write(`Docs guard could not report that ${doc} was read: ${report.reason}\n`);
   }
 }
 
@@ -117,10 +138,11 @@ function watchCopiedTree(state: DocsGuardState, args: unknown[]): unknown[] {
     record(state, anyDocInDir, source);
     return args;
   }
-  const watchedFilter: AnyFn = (...filterArgs) => {
-    const verdict: unknown = Reflect.apply(filter, undefined, filterArgs);
+  const watchedFilter = function watchedFilter(this: unknown, ...filterArgs: unknown[]): unknown {
+    const verdict: unknown = Reflect.apply(filter, this, filterArgs);
     const settle = (keep: unknown): void => {
-      if (keep !== undefined && keep !== null && keep !== false) record(state, toRealDoc, filterArgs[0]);
+      const copied = Boolean(keep);
+      if (copied) record(state, toRealDoc, filterArgs[0]);
     };
     if (!(verdict instanceof Promise)) {
       settle(verdict);
@@ -175,7 +197,13 @@ export function installDocsGuard(reportsBase: string): void {
   state.childReportDir = null;
 }
 
-/** 给子进程的环境变量接上预加载，原有的 NODE_OPTIONS 原样留在前面。 */
+/** NODE_OPTIONS 里带空格的路径要用双引号包起来。 */
+function preloadOption(): string {
+  const option = `--require=${import.meta.filename}`;
+  return /[\s"\\]/u.test(option) ? `"${option.replaceAll(/["\\]/gu, "\\$&")}"` : option;
+}
+
+/** 给子进程的环境变量接上预加载和汇报目录，原有的 NODE_OPTIONS 原样留在前面，已经有的不重复加。 */
 export function withDocsGuardPreload(
   env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string | undefined> {
@@ -187,12 +215,10 @@ export function withDocsGuardPreload(
     state.childReportDir = mkdtempSync(join(state.childReportsBase, "file-"));
     writeFileSync(join(state.childReportDir, TEST_FILE_NOTE), testFile, "utf8");
   }
-  const preload = pathToFileURL(import.meta.filename);
-  preload.searchParams.set(REPORT_DIR_PARAM, state.childReportDir);
   const existing = env[NODE_OPTIONS_ENV]?.trim() ?? "";
-  const option = `--import=${preload.href}`;
-  if (existing.split(/\s+/u).includes(option)) return { ...env };
-  return { ...env, [NODE_OPTIONS_ENV]: existing === "" ? option : `${existing} ${option}` };
+  const added = [preloadOption(), `${REPORT_DIR_OPTION}${encodeURIComponent(state.childReportDir)}`]
+    .filter((option) => !existing.includes(option));
+  return { ...env, [NODE_OPTIONS_ENV]: [existing, ...added].filter((part) => part !== "").join(" ") };
 }
 
 /** 取走一个汇报目录里子进程记下的文档；取过的删掉，之后再出现的就是测试文件结束以后才读的。 */
@@ -248,7 +274,8 @@ export function assertNoLateDocReads(reportsBase: string, isRecognized: (testFil
   if (messages.length > 0) throw new Error(messages.join("\n"));
 }
 
-// ---- 子进程这一侧：被 --import 预加载时，网址里带着汇报目录 ----
+// ---- 子进程这一侧：预加载时 NODE_OPTIONS 里写着汇报目录，套了几层就有几个 ----
 
-const inheritedReportDir = new NodeUrl(import.meta.url).searchParams.get(REPORT_DIR_PARAM);
-if (inheritedReportDir !== null) getInstalledState().reportDirs.add(inheritedReportDir);
+for (const [, encoded = ""] of (process.env[NODE_OPTIONS_ENV] ?? "").matchAll(REPORT_DIRS_IN_OPTIONS)) {
+  getInstalledState().reportDirs.add(decodeURIComponent(encoded));
+}

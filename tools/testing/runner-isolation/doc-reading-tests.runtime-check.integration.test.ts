@@ -8,8 +8,11 @@
 //   小测试在仓库外的临时目录里，所以核对时要拿正在跑的那个测试文件自己去认，不能只查一份仓库里的名单。
 //   文档路径在小测试里是 base64，静态看不出来，免得没写标记也被认出来、该红的没红。
 //   子进程那种，起的是 .mjs、按名字引 readFileSync、环境变量从零给，跟仓库里起命令行的测试一样。
+//   另两种子进程（审查第 1 轮补）：名字带怪后缀的假命令；中间隔一层、只把 NODE_OPTIONS 传下去的孙进程。
+//   预加载不改子进程行为、套着的两层汇报目录都记到，不经子 vitest，直接起子进程判。
 // git、bash 这类不是 Node 的子进程能管到哪一步，工单要求照实写明，不在这里判。
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -29,12 +32,14 @@ const CHILD_TIMEOUT_MS = 9_000;
 
 // ---- 小测试 ----
 
-/** 四种读法：文件一加载就读、测试里异步读、经夹具读、经 Node 子进程读。值是「读到几个字节」的写法。 */
+/** 六种读法：文件一加载就读、测试里异步读、经夹具读、经 Node 子进程读、经怪后缀的假命令读、经只留 NODE_OPTIONS 的孙进程读。值是「读到几个字节」的写法。 */
 const VIAS = {
   load: "loaded.length",
   promises: "(await readFile(target)).length",
   fixture: "readThroughFixture(target)",
   child: 'Number(execFileSync(process.execPath, [childReader, target], { encoding: "utf8", env: { PATH: process.env.PATH } }))',
+  dotted: 'Number(execFileSync(dottedReader, [target], { encoding: "utf8", env: { PATH: process.env.PATH } }))',
+  grandchild: 'Number(execFileSync(process.execPath, [relay, target], { encoding: "utf8", env: { PATH: process.env.PATH } }))',
 } as const;
 
 interface Probe {
@@ -55,6 +60,10 @@ const PROBES = {
   "promises-marked": { via: "promises", tail: ".e2e.test.ts", doc: "README.zh-CN.md", marked: true },
   "fixture-marked": { via: "fixture", tail: ".integration.test.ts", doc: "GLOSSARY.md", marked: true },
   "child-marked": { via: "child", tail: ".integration.test.ts", doc: "docs/ui-copy.md", marked: true },
+  "dotted": { via: "dotted", tail: ".integration.test.ts", doc: "docs/push-guard.md" },
+  "dotted-marked": { via: "dotted", tail: ".integration.test.ts", doc: "docs/push-guard.md", marked: true },
+  "grandchild": { via: "grandchild", tail: ".integration.test.ts", doc: "docs/privacy-words.md" },
+  "grandchild-marked": { via: "grandchild", tail: ".integration.test.ts", doc: "docs/privacy-words.md", marked: true },
   "load-fake": { via: "load", tail: ".test.ts", doc: "docs/decisions.md", fake: true },
   "child-fake": { via: "child", tail: ".integration.test.ts", doc: "docs/decisions.md", fake: true },
   "load-openapi": { via: "load", tail: ".test.ts", doc: "docs/reference/openapi.json" },
@@ -76,6 +85,8 @@ function probeSource(ws: IsolatedVitestWorkspace, id: string, probe: Probe): str
     'import { it } from "vitest";',
     'import { readThroughFixture } from "./byte-count-test-fixture.ts";',
     `const childReader = ${JSON.stringify(join(ws.root, "child-reader.mjs"))};`,
+    `const dottedReader = ${JSON.stringify(join(ws.root, "gh.real"))};`,
+    `const relay = ${JSON.stringify(join(ws.root, "relay.cjs"))};`,
     `const target = Buffer.from(${JSON.stringify(encoded)}, "base64").toString("utf8");`,
     ...(probe.via === "load" ? ["const loaded = readFileSync(target);"] : []),
     `it("reads one file", async () => {`,
@@ -88,6 +99,17 @@ function probeSource(ws: IsolatedVitestWorkspace, id: string, probe: Probe): str
 
 const FIXTURE_SOURCE = 'import { readFileSync } from "node:fs";\n\nexport function readThroughFixture(path) { return readFileSync(path).length; }\n';
 const CHILD_READER_SOURCE = 'import { readFileSync } from "node:fs";\n\nprocess.stdout.write(String(readFileSync(process.argv[2]).length));\n';
+
+/** 没有认得的后缀、靠 #! 起的 CJS 命令，测试里的假 gh、假 claude 就是这种。 */
+const DOTTED_READER_SOURCE = '#!/usr/bin/env node\nconst { readFileSync } = require("node:fs");\nprocess.stdout.write(String(readFileSync(process.argv[2]).length));\n';
+/** 产品代码会给子进程筛环境变量，只留 NODE_OPTIONS 这类；照样筛一遍再起下一层。 */
+const RELAY_SOURCE = [
+  'const { execFileSync } = require("node:child_process");',
+  'const { join } = require("node:path");',
+  "const env = { NODE_OPTIONS: process.env.NODE_OPTIONS };",
+  'process.stdout.write(execFileSync(process.execPath, [join(__dirname, "child-reader.mjs"), process.argv[2]], { env }));',
+  "",
+].join("\n");
 
 // ---- 逐个文件的结果 ----
 
@@ -121,6 +143,7 @@ beforeAll(async () => {
   const files: Record<string, string> = {
     "docs/decisions.md": "# 假的决定记录\n",
     "child-reader.mjs": CHILD_READER_SOURCE,
+    "relay.cjs": RELAY_SOURCE,
     "outcome-reporter.mjs": reporterSource(at("outcomes.json")),
     "tools/byte-count-test-fixture.ts": FIXTURE_SOURCE,
   };
@@ -129,6 +152,7 @@ beforeAll(async () => {
     await mkdir(dirname(at(path)), { recursive: true });
     await writeFile(at(path), content, "utf8");
   }
+  await writeFile(at("gh.real"), DOTTED_READER_SOURCE, { mode: 0o755 });
   const args = ["--reporter=default", `--reporter=${at("outcome-reporter.mjs")}`, PROBE_PREFIX];
   run = await runIsolatedVitest(ws, args, AbortSignal.timeout(CHILD_TIMEOUT_MS));
   outcomes = parseJson(await readFile(at("outcomes.json"), "utf8"), FileOutcomesSchema);
@@ -153,6 +177,8 @@ it.for([
   { how: "直接读（测试里异步读，e2e）", bare: "promises", marked: "promises-marked" },
   { how: "经夹具读（integration）", bare: "fixture", marked: "fixture-marked" },
   { how: "经 Node 子进程读（integration）", bare: "child", marked: "child-marked" },
+  { how: "经怪后缀的 CJS 假命令读（integration）", bare: "dotted", marked: "dotted-marked" },
+  { how: "经只留 NODE_OPTIONS 的孙进程读（integration）", bare: "grandchild", marked: "grandchild-marked" },
 ] as const)("#1265 第 3 条：$how：没标记时这个文件红，报错有文档路径和要加的那一行；有标记就绿；两种都照常读到完整内容", ({ bare, marked }) => {
   expect({ bare: outcomeOf(bare), marked: outcomeOf(marked), exitedNonZero: run.code !== null && run.code !== 0 }, run.output)
     .toEqual({ bare: RED, marked: GREEN, exitedNonZero: true });
@@ -161,4 +187,39 @@ it.for([
 it("#1265 怎么算成功第 3 条：同一次运行里读真实的 docs/decisions.md 红，读临时目录里同名的、读 openapi.json 都不红（自己读、经子进程读都是）", () => {
   const ids = ["load", "load-fake", "child-fake", "load-openapi", "child-openapi"] as const;
   expect(ids.map((id) => [id, outcomeOf(id)]), run.output).toEqual(ids.map((id) => [id, id === "load" ? RED : GREEN]));
+});
+
+// ---- 直接起子进程：这个测试进程自己就装着守卫 ----
+
+function workspaceRoot(): string {
+  if (workspace === undefined) throw new Error("workspace was not created");
+  return workspace.root;
+}
+
+it("#1265 预加载不改 CJS 子进程的行为：同步抛错的来源仍是 uncaughtException，nextTick 仍先于 Promise，module.parent 仍是 null", async () => {
+  const script = join(workspaceRoot(), "behaviour.cjs");
+  await writeFile(script, [
+    "const seen = [process.env.NODE_OPTIONS.includes('docs-guard'), module.parent === null];",
+    "process.on('uncaughtException', (err, origin) => { seen.push(origin); });",
+    "process.on('exit', () => { process.stdout.write(seen.join(' ')); });",
+    "process.nextTick(() => { seen.push('tick'); });",
+    "Promise.resolve().then(() => { seen.push('micro'); });",
+    "throw new Error('boom');",
+    "",
+  ].join("\n"), "utf8");
+  const child = spawnSync(process.execPath, [script], { encoding: "utf8" });
+  expect({ code: child.status, stdout: child.stdout }, child.stderr).toEqual({ code: 0, stdout: "true true uncaughtException tick micro" });
+});
+
+it("#1265 套着的两层汇报目录都记到，目录名带空格也行", async () => {
+  const dirs = [join(workspaceRoot(), "outer reads"), join(workspaceRoot(), "inner reads")];
+  for (const dir of dirs) await mkdir(dir);
+  const NODE_OPTIONS = dirs.map((dir) => `--disable-warning=orca-doc-reads:${encodeURIComponent(dir)}`).join(" ");
+  const args = [join(workspaceRoot(), "child-reader.mjs"), join(REPO, "GLOSSARY.md")];
+  const child = spawnSync(process.execPath, args, { encoding: "utf8", env: { PATH: process.env["PATH"], NODE_OPTIONS } });
+  const reported = await Promise.all(dirs.map(async (dir) => {
+    const names = await readdir(dir);
+    return Promise.all(names.map((name) => readFile(join(dir, name), "utf8")));
+  }));
+  expect({ code: child.status, reported }, child.stderr).toEqual({ code: 0, reported: [["GLOSSARY.md\n"], ["GLOSSARY.md\n"]] });
 });
