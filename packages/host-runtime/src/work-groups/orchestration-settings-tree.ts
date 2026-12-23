@@ -86,17 +86,26 @@ function isFieldAt(path: SettingPath, index: number, value: unknown): boolean {
   return index === 2 || (index === 1 && !isPlainObject(value)) || (inFallback && (index === 4 || index === 5));
 }
 
-/**
- * The loader also accepts fields in camelCase, and that spelling usually wins over the other one. Respells what is written on the
- * way to `path`, so that an edit replaces it instead of standing beside it without effect.
- */
-export function withPathSpelling(doc: TomlTable, path: SettingPath): TomlTable {
+function respellPath(doc: TomlTable, path: SettingPath): TomlTable {
   return path.reduce((current, key, index) => {
     const parent = path.slice(0, index);
     const others = Object.entries(asTable(valueAt(current, parent)))
       .filter(([name, value]) => name !== key && isFieldAt(path, index, value) && toTomlKey(name, false) === toTomlKey(key, false));
     return others.reduce((next, [name, value]) => asTable(withoutValueAt(withValueAt(next, [...parent, key], value), [...parent, name])), current);
   }, doc);
+}
+
+/**
+ * The loader also accepts fields in camelCase, and that spelling usually wins over the other one, even over a child role's own
+ * value when only the parent uses it. Respells the field in every role (elsewhere just on the way to `path`), values unchanged, so
+ * that an edit takes effect instead of standing beside the other spelling.
+ */
+export function withPathSpelling(doc: TomlTable, path: SettingPath): TomlTable {
+  const [section, , ...field] = path;
+  if (section !== "roles" || field.length === 0) return respellPath(doc, path);
+  const roles = doc[section];
+  const ids = Array.isArray(roles) ? roles.flatMap((row) => rowId(row) ?? []) : Object.keys(asTable(roles));
+  return ids.reduce((current, id) => respellPath(current, [section, id, ...field]), doc);
 }
 
 export function isSameValue(a: unknown, b: unknown): boolean {

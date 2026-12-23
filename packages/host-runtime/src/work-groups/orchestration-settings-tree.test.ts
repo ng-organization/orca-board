@@ -90,3 +90,55 @@ describe("文件里写成驼峰的项", () => {
     expect(readOverrideDoc(dirs)).toEqual({ projects: { "octo/myDemo": { merge_method: "squash" }, "octo/my_demo": { merge_method: "merge" } } });
   });
 });
+
+describe("驼峰写法遇上继承：worker_complex 继承 worker", () => {
+  const CHILD_POLICY = ["roles", "worker_complex", "tool_policy"];
+  const CAMEL_CHILD = '[roles.worker_complex]\ntoolPolicy = "read_only"\n';
+  const CAMEL_PARENT = '[roles.worker]\ntoolPolicy = "read_only"\n';
+  const policyOf = async (dirs: SettingsDirs, id: string): Promise<string> => findRole(await loadAsStartup(dirs), id).toolPolicy;
+
+  it("看：子角色自己写的驼峰，来源是本机覆盖文件的这个角色，不是父角色", async () => {
+    expect(await originsOf(makeSettingsDirs(CAMEL_CHILD), "tool_policy")).toMatchObject({
+      worker: { layer: "defaults", inheritedFrom: null },
+      worker_complex: { value: "read_only", layer: "override", inheritedFrom: null },
+    });
+  });
+
+  it("看：父角色写成驼峰时加载函数用父角色的，子角色自己那行不生效，来源照实说", async () => {
+    const dirs = makeSettingsDirs(`${CAMEL_PARENT}\n[roles.worker_complex]\ntool_policy = "verifier"\n`);
+    const { worker_complex: shown } = await originsOf(dirs, "tool_policy");
+    expect(shown).toEqual({ value: await policyOf(dirs, "worker_complex"), layer: "override", inheritedFrom: "worker" });
+  });
+
+  it("设置：子角色的驼峰那行换掉，新值生效", async () => {
+    const dirs = makeSettingsDirs(CAMEL_CHILD);
+    expect(await edit(dirs, { path: CHILD_POLICY, action: "set", value: "verifier" })).toMatchObject({ ok: true, changes: [{ from: "read_only", to: "verifier" }] });
+    expect(readOverrideDoc(dirs)).toEqual({ roles: { worker_complex: { tool_policy: "verifier" } } });
+    expect(await policyOf(dirs, "worker_complex")).toBe("verifier");
+  });
+
+  it("恢复默认：子角色的驼峰那行删掉，回到继承来的值", async () => {
+    const dirs = makeSettingsDirs(CAMEL_CHILD);
+    const inherited = await policyOf(dirs, "worker");
+    expect(await edit(dirs, { path: CHILD_POLICY, action: "reset" })).toMatchObject({ ok: true, changes: [{ from: "read_only", to: inherited }] });
+    expect(readOverrideDoc(dirs)).toEqual({});
+  });
+
+  it.each([
+    { name: "子角色没写过", child: "", from: "read_only" },
+    { name: "子角色写着没生效的同一个值", child: '\n[roles.worker_complex]\ntool_policy = "verifier"\n', from: "read_only" },
+  ])("设置：父角色写成驼峰，$name，子角色的新值也真的生效，父角色的值不变", async ({ child, from }) => {
+    const dirs = makeSettingsDirs(`${CAMEL_PARENT}${child}`);
+    expect(await edit(dirs, { path: CHILD_POLICY, action: "set", value: "verifier" })).toMatchObject({ ok: true, changes: [{ from, to: "verifier" }] });
+    expect([await policyOf(dirs, "worker"), await policyOf(dirs, "worker_complex")]).toEqual(["read_only", "verifier"]);
+  });
+
+  it("备选里的项也一样：父角色备选写成驼峰，子角色设的值照样生效", async () => {
+    const dirs = makeSettingsDirs('[roles.worker.fallbacks.spare]\norder = 9\nmodel = "claude-opus-5-5"\naiProgram = "claude_code"\n');
+    const path = ["roles", "worker_complex", "fallbacks", "spare", "ai_program"];
+    expect(await edit(dirs, { path, action: "set", value: "agy" })).toMatchObject({ ok: true, changes: [{ from: "claude_code", to: "agy" }] });
+    const spareOf = async (id: string): Promise<string | undefined> =>
+      findRole(await loadAsStartup(dirs), id).fallbacks?.find((fallback) => fallback.id === "spare")?.aiProgram;
+    expect([await spareOf("worker"), await spareOf("worker_complex")]).toEqual(["claude_code", "agy"]);
+  });
+});
