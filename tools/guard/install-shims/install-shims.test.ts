@@ -1,5 +1,5 @@
-import { mkdir } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
 import { expect, it } from "vitest";
 import { resolveNonShimGitBinary } from "@orca-board/leak-scan";
 import { findRealGitBinary } from "../../check-git-push.ts";
@@ -16,7 +16,7 @@ import {
   rewriteScriptShebang,
   shellSingleQuote,
 } from "./shim-installer-render.ts";
-import { verifyRuntimeSnapshotIntegrity } from "./shim-integrity.ts";
+import { computeSnapshotDigest, verifyRuntimeSnapshotIntegrity } from "./shim-integrity.ts";
 import { evaluateStatTrust, isExclusiveUpgFromEtc } from "./shim-probes.ts";
 
 it("parseInstallShimsArgs 把每个参数对到自己的字段，拒绝不认识的、缺值的和空白的；帮助里写新位置", () => {
@@ -129,6 +129,32 @@ it("仓库里的 .ts 检查脚本不查快照摘要；快照里的 .mjs 缺摘�
   expect(await verify("/repo/tools/check-git-push.ts")).toBeNull();
   for (const bad of [undefined, "", "a".repeat(63), DIGEST.toUpperCase(), DIGEST]) {
     expect(await verify("/no-such-dir/releases/v1/check-git-push.mjs", bad)).toContain("完整性校验失败");
+  }
+});
+
+it("快照里任何一个文件被改、多出一个文件都不放行：检查的主体在 chunks/ 里，不能只看两个入口", async () => {
+  const root = await createGuardTempDir("orca-snapshot-digest-");
+  try {
+    const files = ["check-git-push.mjs", "check-outbound-github.mjs", "git-push-hooks/pre-push", "manifest.json", "chunks/scan.mjs"];
+    for (const rel of files) {
+      await mkdir(dirname(join(root, rel)), { recursive: true });
+      await writeFile(join(root, rel), `// ${rel}\n`, "utf8");
+    }
+    const original = await computeSnapshotDigest(root);
+    if (!original.ok) throw new Error(original.reason);
+    const verify = (): Promise<string | null> =>
+      verifyRuntimeSnapshotIntegrity({ scriptPath: join(root, "check-git-push.mjs"), env: { ORCA_BOARD_SHIM_DIGEST: original.digest } });
+    expect(await verify()).toBeNull();
+    for (const rel of files) {
+      await writeFile(join(root, rel), "// 被改过\n", "utf8");
+      expect(await verify(), rel).toContain("完整性校验失败");
+      await writeFile(join(root, rel), `// ${rel}\n`, "utf8");
+    }
+    expect(await verify()).toBeNull();
+    await writeFile(join(root, "chunks", "extra.mjs"), "// 多出来的\n", "utf8");
+    expect(await verify()).toContain("完整性校验失败");
+  } finally {
+    await removeGuardTempDir(root);
   }
 });
 
