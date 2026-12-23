@@ -54,7 +54,8 @@ export const TailscaleSectionSchema = z.strictObject({
 });
 
 export const WorkOverviewSectionSchema = z.strictObject({
-  github_refresh_seconds: z.number().int().min(10).max(3600),
+  // Answers from GitHub are cached for 30 seconds; asking sooner would pair new issues with old label times.
+  github_refresh_seconds: z.number().int().min(60).max(3600),
   merged_hours: z.number().int().min(1).max(168),
 });
 

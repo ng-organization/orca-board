@@ -100,6 +100,8 @@ const InProgressItemSchema = z.strictObject({
    * Every lowest-level sub-issue, finished ones included. Not to be compared with `children`: a parent
    * with work of its own is listed there without being counted here, and a sub-issue that nothing is
    * known about is counted here without being listed. The difference is not the number of finished ones.
+   * May be lower than the real number: once a sub-issue in between is closed, those below it that were
+   * closed earlier are not counted.
    */
   childrenTotal: z.number().int().nonnegative(),
 });
