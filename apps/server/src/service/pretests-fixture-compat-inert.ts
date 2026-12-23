@@ -60,7 +60,7 @@ function memberProblem(node: AstNode): Problem {
 }
 
 /** A property written inside an object literal that runs unconditionally. */
-export function newPropertyProblem(property: AstNode): Problem {
+function newPropertyProblem(property: AstNode): Problem {
   if (property.type === "SpreadElement") return inertProblem(childNode(property, "argument"));
   if (property.type === "ObjectMethod" && property["kind"] !== "method") return "defines an accessor";
   const problem = keyProblem(staticKey(property));
@@ -123,16 +123,10 @@ export function newPatternProblem(pattern: AstNode | undefined): Problem {
   }
 }
 
-function destructuredSourceProblem(declarator: AstNode): Problem {
-  const source = childNode(declarator, "init");
-  const isSafe = childNode(declarator, "id")?.type === "Identifier" || (source !== undefined && SAFE_MEMBER_OBJECTS.has(source.type) && identifierName(source) !== "undefined");
-  return isSafe ? undefined : "destructures a value that may be missing";
-}
-
 export function newConstProblem(declaration: AstNode): Problem {
   if (declaration["kind"] !== "const") return `declares "${String(declaration["kind"])}" instead of "const"`;
   return firstProblem(childNodes(declaration, "declarations"), (declarator) =>
-    newPatternProblem(childNode(declarator, "id")) ?? destructuredSourceProblem(declarator) ?? inertProblem(childNode(declarator, "init")));
+    newPatternProblem(childNode(declarator, "id")) ?? inertProblem(childNode(declarator, "init")));
 }
 
 function classMemberProblem(member: AstNode): Problem {
