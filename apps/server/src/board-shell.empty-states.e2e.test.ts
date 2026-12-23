@@ -7,7 +7,7 @@ import { readTokenColor, withShellBoard, type ShellTerminal } from "./board-shel
 // #398 验收第 5 条：空状态，窗口 1920×1080。按已有的 data-testid 找：认证说明卡 auth-required、
 // 「加载中」board-loading、「没有运行中的 AI」board-empty、对话区空状态 conversation-empty。
 const VIEWPORT = { width: 1920, height: 1080 } as const;
-const TERMINALS: readonly ShellTerminal[] = [{ address: "t1", name: "alpha-idle", project: "alpha-repo", status: "idle" }];
+const TERMINALS: readonly ShellTerminal[] = [{ address: "t1", name: "alpha-idle", project: "alpha-repo", status: "unreported" }];
 
 const CenteringSchema = z.object({ width: z.number(), leftGap: z.number(), rightGap: z.number() });
 

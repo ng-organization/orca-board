@@ -241,7 +241,7 @@ it("validates optional emptyReason values and shared 6-category SessionLocateMis
     GetConversationOutputSchema.safeParse({
       mode: "empty", agentId: "m1:t1", serverTime: TS1, conversationSeq: 0,
       sessionId: null, isCurrentSession: true, hasPreviousSessions: false,
-      blocks: [], olderCursor: null, hasMoreOlder: false, emptyReason: "session_not_found",
+      blocks: [], olderCursor: null, hasMoreOlder: false, emptyReason: "session_not_found", unknownReason: "transcript_missing",
     }).success,
   ).toBe(true);
   expect(
