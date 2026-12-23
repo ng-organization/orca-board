@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { failureCode } from "./failure-code.ts";
 import {
   createTrackedHerdrConnection,
   trackSpawnedChild,
@@ -14,7 +15,7 @@ interface HerdrRawTransport {
 
 interface HerdrRawTransportCallbacks {
   readonly onStdout: (chunk: Buffer) => void;
-  readonly onStderr: (text: string) => void;
+  readonly onStderr: (bytes: number) => void;
   readonly onDisconnect: (reason: string) => void;
 }
 
@@ -53,14 +54,13 @@ function openRawTransportInternal(
     callbacks.onStdout(chunk);
   });
   child.stderr.on("data", (chunk: Buffer) => {
-    const text = chunk.toString("utf8").trim();
-    if (text.length > 0) callbacks.onStderr(text);
+    callbacks.onStderr(chunk.byteLength);
   });
   child.stdin.on("error", (err) => {
-    callbacks.onDisconnect(`stdin:${err.message}`);
+    callbacks.onDisconnect(`stdin:${failureCode(err)}`);
   });
   child.on("error", (err) => {
-    callbacks.onDisconnect(`spawn:${err.message}`);
+    callbacks.onDisconnect(`spawn:${failureCode(err)}`);
   });
   child.on("close", (code, signal) => {
     callbacks.onDisconnect(`code=${String(code)} signal=${String(signal)}`);
