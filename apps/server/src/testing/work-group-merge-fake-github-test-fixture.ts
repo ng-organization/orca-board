@@ -31,6 +31,8 @@ export interface FakeGithub {
   replan(script: GhScript): void;
   mergeCalls(): readonly (readonly string[])[];
   graphqlCallCount(): number;
+  /** 记下一次会起假 gh 的调用，原样交回结果；收尾等记下的都结束了才删目录。 */
+  track<T>(call: Promise<T>): Promise<T>;
 }
 
 const ArgvLineSchema = z.array(z.string());
@@ -41,7 +43,7 @@ export function onMergeCleanup(cleanup: () => void | Promise<void>): void {
   cleanups.push(cleanup);
 }
 
-/** 放进 afterEach（在删 herdr-core 目录的 runCleanups 之前）：停后台、删假 gh 目录。 */
+/** 放进 afterEach（在删 herdr-core 目录的 runCleanups 之前）：停后台、等假 gh 结束、删假 gh 目录。 */
 export async function runMergeCleanups(): Promise<void> {
   while (cleanups.length > 0) await cleanups.pop()?.();
 }
@@ -72,7 +74,13 @@ process.exitCode = reply.exitCode || 0;
 
 export function createFakeGithub(script: GhScript): FakeGithub {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "orca-merge-gh-")));
-  cleanups.push(() => { rmSync(dir, { recursive: true, force: true }); });
+  const inFlight = new Set<Promise<unknown>>();
+  // 后台停下时不等它起的 gh，gh 还会往这个目录里写，所以先等再删。后台比这里晚登记、先停，停的途中新起的也等得到；
+  // 等的时候还可能接着起下一个，所以等到一个不剩。之后同步删除，中间插不进新的调用。
+  cleanups.push(async () => {
+    while (inFlight.size > 0) await Promise.allSettled(inFlight);
+    rmSync(dir, { recursive: true, force: true });
+  });
   let epoch = 0;
   const writeScript = (next: GhScript): void => {
     const temp = join(dir, "script.json.tmp");
@@ -99,12 +107,24 @@ export function createFakeGithub(script: GhScript): FakeGithub {
     },
     mergeCalls: () => calls().filter((argv) => argv[0] === "pr" && argv[1] === "merge"),
     graphqlCallCount: () => calls().filter((argv) => argv[0] === "api" && argv.includes("graphql")).length,
+    track: async (call) => {
+      inFlight.add(call);
+      try {
+        return await call;
+      } finally {
+        inFlight.delete(call);
+      }
+    },
   };
 }
 
-/** 真适配器：gh 指向假 GitHub，退避 sleep 立即返回。 */
+/** 真适配器：gh 指向假 GitHub，退避 sleep 立即返回；适配器的调用要等 gh 进程退出才有结果，每次都记给假 GitHub。 */
 export function adapterFor(github: FakeGithub): GithubMergeAdapter {
-  return createGithubMergeAdapter({ ghCommand: github.command, timeoutMs: 4_000, sleep: () => Promise.resolve() });
+  const adapter = createGithubMergeAdapter({ ghCommand: github.command, timeoutMs: 4_000, sleep: () => Promise.resolve() });
+  return {
+    inspectPullRequestMergeState: (params) => github.track(adapter.inspectPullRequestMergeState(params)),
+    executePullRequestMerge: (params) => github.track(adapter.executePullRequestMerge(params)),
+  };
 }
 
 /** 一条 GitHub GraphQL 回包；allowed 只列仓库允许的合入方式时，其余方式改成不允许。 */
