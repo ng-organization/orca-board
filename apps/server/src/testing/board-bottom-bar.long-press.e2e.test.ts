@@ -42,6 +42,7 @@ it.each([390, 800])("%s 宽：鼠标按住「更多」400 毫秒再松手，弹�
   await popupOf(page).getByTestId("ci-open-button").click();
   await popupOf(page).waitFor({ state: "detached" });
   await page.getByTestId("sidebar-ci-page").waitFor({ state: "visible" });
+  expect(await popupOf(page).count(), "选中以后弹层收起").toBe(0);
 });
 
 it("抽屉里：鼠标按住「更多」400 毫秒再松手，弹层和抽屉都留着", async () => {
