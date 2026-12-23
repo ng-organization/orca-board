@@ -9,6 +9,8 @@ import {
   type GitCommandPlan,
 } from "./guard/git-push/git-push-args.ts";
 import {
+  blockRoleCommand,
+  blockRoleUpdates,
   buildCheckedPushEnv,
   captureStdout,
   chainRepoPrePushHook,
@@ -28,6 +30,7 @@ import {
   type AbsolutePathResult,
 } from "./guard/git-push/shim-config.ts";
 import { verifyRuntimeSnapshotIntegrity } from "./guard/install-shims/shim-integrity.ts";
+import { readPushRole, roleEnv } from "./guard/role-push/role-push.ts";
 import {
   checkPrivateConfigReadable,
   extractPrePushFiles,
@@ -212,13 +215,16 @@ export async function runGitWrapper(
   }
   const plan = await analyzeGitArgsAsync(args, {
     env: ctx.env,
+    keepPushArgs: readPushRole(ctx.env) !== undefined,
     lookupConfigAlias: createGitAliasConfigLookup(realGit, ctx.cwd, ctx.env),
     ...(trustedGhRes.paths.length > 0 ? { trustedGhPaths: trustedGhRes.paths } : {}),
   });
+  if (await blockRoleCommand(plan, realGit, ctx)) return 1;
   if (plan.kind === "deny") { ctx.writeStderr(`${plan.reason}\n`); return 1; }
   if (plan.kind === "passthrough") {
     return spawnInherited(realGit, args, ctx.cwd, {
       ...sanitizeGitEnv(ctx.env, "guard"),
+      ...roleEnv(ctx.env),
       ORCA_BOARD_GIT_DEPTH: depthCheck.nextDepth,
     });
   }
@@ -258,6 +264,8 @@ async function runPrePushHook(
   const parsed = tryParsePrePushUpdates(stdinBytes);
   if (!parsed.ok) { ctx.writeStderr(parsed.reason); return 1; }
   const { updates } = parsed;
+
+  if (await blockRoleUpdates(updates, hookArgs[0] ?? "", realGitRes.path, ctx)) return 1;
 
   const cleanGitEnv = sanitizeGitEnv(ctx.env, "guard");
   const extracted = await extractPrePushFiles({
