@@ -16,14 +16,25 @@ export interface ConversationExcludeSubject {
   readonly cwd?: string | null;
 }
 
+/**
+ * Names the current meaning of `cwd` rules inside the digest. Bump it whenever that meaning
+ * changes: caches judged under the old one then see a different digest and judge again.
+ */
+const CWD_RULE_VERSION = "cwd-boundary-1";
+
 const EMPTY_LIST_DIGEST_HEX = computeExcludeDigest([], []);
 
 function computeExcludeDigest(
   sessions: readonly string[],
   cwdPrefixes: readonly string[],
 ): string {
+  // Lists without `cwd` rules exclude the same conversations as ever: their digest stays put.
+  const parts =
+    cwdPrefixes.length === 0
+      ? [sessions, cwdPrefixes]
+      : [sessions, cwdPrefixes, CWD_RULE_VERSION];
   return createHash("sha256")
-    .update(JSON.stringify([sessions, cwdPrefixes]), "utf8")
+    .update(JSON.stringify(parts), "utf8")
     .digest("hex");
 }
 
@@ -66,7 +77,7 @@ function parseExcludeLine(
 }
 
 /**
- * Parses UTF-8 exclude-list text (`session <id>` / `cwd <prefix>`), ignoring
+ * Parses UTF-8 exclude-list text (`session <id>` / `cwd <directory>`), ignoring
  * blank lines and `#` comments and failing closed on any unknown directive or
  * missing value without embedding paths or entry values in errors.
  */
@@ -115,6 +126,15 @@ export function loadOwnerQuoteExcludeList(
 }
 
 /**
+ * Whether `cwd` is the rule's directory or lies below it; one trailing slash on the rule makes
+ * no difference. `/` covers every absolute path.
+ */
+function isRuleDirectoryOrBelow(rule: string, cwd: string): boolean {
+  const below = rule.endsWith("/") ? rule : `${rule}/`;
+  return cwd === below.slice(0, -1) || cwd.startsWith(below);
+}
+
+/**
  * Reports whether a conversation matches any `session` or `cwd` rule in `list`.
  */
 export function matchesExcludeList(
@@ -137,7 +157,7 @@ export function matchesExcludeList(
   }
   const cwd = subject.cwd;
   if (cwd !== undefined && cwd !== null && cwd.length > 0) {
-    return list.cwdPrefixes.some((prefix) => cwd.startsWith(prefix));
+    return list.cwdPrefixes.some((rule) => isRuleDirectoryOrBelow(rule, cwd));
   }
   return false;
 }
