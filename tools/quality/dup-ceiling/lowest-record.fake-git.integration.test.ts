@@ -1,10 +1,15 @@
-// 真 git 不好造的三种情形（#1320），把 git 换成假命令来测：
+// 真 git 不好造的几种情形（#1320），把 git 换成假命令来测：
 // - 令牌不进命令行和报错（本机的 git 替身不放行 GIT_CONFIG_*，所以不能用真 git）；
 // - 总被别人抢先时有次数上限，用完抛错；
-// - git 起了子进程再卡住，到时限连子进程一起收掉（真 git 直连 git:// 时没有子进程，只杀外层也看不出来）。
+// - git 起了子进程再卡住，到时限连子进程一起收掉（真 git 直连 git:// 时没有子进程，只杀外层也看不出来）；
+//   按 Ctrl-C 时也一样；git 刚好在到点那一刻退出，不许因此崩掉；
+// - git 的报错里带着网址，网址里的令牌要抹掉。
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { writeExecutableScript } from "../../testing/fixtures/executable-script.ts";
 import { readLowestRecord, writeLowestRecord } from "./lowest-record.ts";
@@ -27,7 +32,44 @@ async function useFakeGit(listing: string): Promise<void> {
     "esac",
     "",
   ].join("\n"));
+  putFakeGitFirst();
+}
+
+function putFakeGitFirst(): void {
   vi.stubEnv("PATH", [dir, process.env["PATH"] ?? ""].join(delimiter));
+}
+
+/** 原地堵住事件循环等，等的时候本进程的定时器和子进程退出都不会被处理。 */
+function blockUntil(what: string, isDone: () => boolean): void {
+  const giveUpAt = performance.now() + 4_000;
+  while (!isDone()) {
+    if (performance.now() > giveUpAt) throw new Error(`一直没等到：${what}`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+}
+
+/** 等假 git 把进程号写进 name（写完会换行），返回它。 */
+function waitForPid(name: string): number {
+  const file = join(dir, name);
+  blockUntil(name, () => existsSync(file) && readFileSync(file, "utf8").endsWith("\n"));
+  return Number(readFileSync(file, "utf8"));
+}
+
+/** 假 git 起一个睡着的子进程，把它的进程号写进 child-pid，然后一起卡住。 */
+async function useStuckGit(): Promise<void> {
+  await writeExecutableScript(join(dir, "git"), `#!/bin/sh\nsleep 30 &\necho $! > '${dir}/child-pid'\nwait\n`);
+  putFakeGitFirst();
+}
+
+async function expectGone(pid: number): Promise<void> {
+  await expect.poll(() => {
+    try {
+      return process.kill(pid, 0);
+    } catch (err: unknown) {
+      if (err instanceof Error && "code" in err && err.code === "ESRCH") return false;
+      throw err;
+    }
+  }).toBe(false);
 }
 
 const linesOf = async (name: string): Promise<readonly string[]> =>
@@ -38,6 +80,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   await rm(dir, { recursive: true, force: true });
 });
@@ -67,18 +110,48 @@ it("每次推之前都被别人换掉：试满 5 次就抛错，不会一直转"
 });
 
 it("读超时：git 自己起的子进程也收掉，不只杀外层", async () => {
-  const pidFile = join(dir, "child-pid");
-  await writeExecutableScript(join(dir, "git"), `#!/bin/sh\nsleep 30 &\necho $! > '${pidFile}'\nwait\n`);
-  vi.stubEnv("PATH", [dir, process.env["PATH"] ?? ""].join(delimiter));
-  expect(await readLowestRecord({ cwd: dir, timeoutMs: 1_000 })).toMatchObject({ ok: false, kind: "timeout" });
-  const childPid = Number(await readFile(pidFile, "utf8"));
-  expect(childPid).toBeGreaterThan(0);
-  await expect.poll(() => {
-    try {
-      return process.kill(childPid, 0);
-    } catch (err: unknown) {
-      if (err instanceof Error && "code" in err && err.code === "ESRCH") return false;
-      throw err;
-    }
-  }).toBe(false);
+  await useStuckGit();
+  // 时钟是假的：等子进程真起来了才拨到时限，不靠机器快慢。
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const reading = readLowestRecord({ cwd: dir, timeoutMs: 60_000 });
+  const childPid = waitForPid("child-pid");
+  vi.advanceTimersByTime(60_000);
+  vi.useRealTimers();
+  expect(await reading).toMatchObject({ ok: false, kind: "timeout" });
+  await expectGone(childPid);
+});
+
+// 只有 macOS 上挡得住：一组进程都退了、还没收尸时，那边给整组发信号报 EPERM；Linux 不报错，这条在那边总是绿的。
+it("到点那一刻 git 刚好自己退了：照样当超时返回，不抛错", async () => {
+  await writeExecutableScript(join(dir, "git"), `#!/bin/sh\necho $$ > '${dir}/git-pid'\n`);
+  putFakeGitFirst();
+  const reading = readLowestRecord({ cwd: dir, timeoutMs: 1 });
+  const gitPid = String(waitForPid("git-pid"));
+  blockUntil("git 退出", () => execFileSync("ps", ["-o", "stat=", "-p", gitPid], { encoding: "utf8" }).trim().startsWith("Z"));
+  expect(await reading).toMatchObject({ ok: false, kind: "timeout" });
+});
+
+it("按 Ctrl-C：命令照样被中断，git 那一组也一起收掉", async () => {
+  await useStuckGit();
+  const moduleUrl = pathToFileURL(join(import.meta.dirname, "lowest-record.ts")).href;
+  const code = `import(${JSON.stringify(moduleUrl)}).then((m) => m.readLowestRecord({ cwd: ".", timeoutMs: 60000 }))`;
+  const command = spawn(process.execPath, ["-e", code], { cwd: dir, stdio: "ignore" });
+  const exited = new Promise<NodeJS.Signals | null>((resolveExit) => {
+    command.on("exit", (...[, signal]) => { resolveExit(signal); });
+  });
+  const childPid = waitForPid("child-pid");
+  command.kill("SIGINT");
+  expect(await exited).toBe("SIGINT");
+  await expectGone(childPid);
+});
+
+it("git 报错里的网址：@ 前那段抹掉，令牌不印出来，读和写都一样", async () => {
+  const urls = `http://${TOKEN}@git.invalid/x.git https://me:${TOKEN}@git.invalid/x.git`;
+  await useFakeGit(`echo "fatal: could not read Password for '${urls}'" >&2; exit 128`);
+  const reading = await readLowestRecord({ cwd: dir });
+  const failure: unknown = await writeLowestRecord({ cwd: dir, percentage: 3 }).catch((err: unknown) => err);
+  for (const text of [JSON.stringify(reading), String(failure)]) {
+    expect(text).toContain("could not read Password for 'http://git.invalid/x.git https://git.invalid/x.git'");
+    expect(text).not.toContain(TOKEN);
+  }
 });

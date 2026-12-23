@@ -7,7 +7,7 @@ import { runJscpd } from "jscpd";
 import { z } from "zod";
 import { runCliIfMain } from "./check-shared.ts";
 import {
-  explainDupCeiling, resolveDupCeiling, type DupCeilingInputs, type DupMeasurement,
+  explainDupCeiling, refuseMeasurement, resolveDupCeiling, type DupCeilingInputs, type DupMeasurement,
 } from "./dup-ceiling/dup-ceiling.ts";
 import { readLowestRecord } from "./dup-ceiling/lowest-record.ts";
 
@@ -62,7 +62,8 @@ export const DUP_GATES: readonly DupGate[] = [
 const gateArgs = (configPath: string): readonly string[] => ["--config", configPath, ...SCAN_TARGETS];
 
 function runPlainJscpd(args: readonly string[], cwd: string): DupRunnerResult {
-  const result = runJscpd(args, { cwd, stdio: "inherit" });
+  // 主干工作流里的令牌能写仓库，量重复用不着，不带给第三方程序。
+  const result = runJscpd(args, { cwd, stdio: "inherit", env: { ...process.env, GITHUB_TOKEN: undefined } });
   return { status: result.status, error: result.error };
 }
 
@@ -135,8 +136,9 @@ async function runDupGate(gate: DupGate, context: DupGateContext): Promise<boole
     io.writeStderr(`[check:dup] ${gateName}未通过（退出码 ${String(status)}）。${overCeiling ?? ""}\n`);
     return false;
   }
-  if (hasCeiling && result.measurement === undefined) {
-    io.writeStderr(`[check:dup] ${gateName}未通过：jscpd 没给出重复率，不能当成通过。\n`);
+  const unusable = result.measurement === undefined ? "jscpd 没给出重复率" : refuseMeasurement(result.measurement);
+  if (hasCeiling && unusable !== null) {
+    io.writeStderr(`[check:dup] ${gateName}未通过：${unusable}，不能当成通过。\n`);
     return false;
   }
   if (overCeiling !== null) {

@@ -3,7 +3,13 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { formatUnknownError } from "../check-shared.ts";
 import { formatLowestRecord, parseLowestRecord, type LowestDupReading } from "./dup-ceiling.ts";
 
-/** 不在 refs/heads、refs/tags 下，推它不触发任何检查。 */
+/**
+ * 不在 refs/heads、refs/tags 下，推它不触发任何检查。
+ *
+ * 以后有意改 jscpd-tests.json 的口径（比如多扫一类文件）、实测因此跳高时，旧记录会一直卡红，要重置：
+ * 有权限的人跑 `git push origin :refs/orca-board/lowest-test-dup`，再重跑那张 PR 的检查，尽快合入。
+ * 删掉以后、合入以前，别的合入会按旧口径把记录写回来；合入后看一眼，被写回来了就再删一次，下次合入重新记。
+ */
 export const LOWEST_DUP_REF = "refs/orca-board/lowest-test-dup";
 export const LOWEST_READ_TIMEOUT_MS = 10_000;
 
@@ -11,6 +17,7 @@ const RECORD_FILE = "lowest-test-dup.json";
 const REMOTE = "origin";
 const WRITE_STEP_TIMEOUT_MS = 60_000;
 const MAX_WRITE_ATTEMPTS = 5;
+const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** 不许停下来问密码：终端、图形弹窗、ssh 各关一处；另起会话（detached）后 ssh 也够不着终端。 */
 const NO_PROMPT_ENV = {
@@ -55,9 +62,29 @@ function killGitGroup(child: ChildProcess): void {
   try {
     process.kill(-child.pid, "SIGKILL");
   } catch (err: unknown) {
-    // 刚好在这一刻自己退完了。
-    if (!(err instanceof Error && "code" in err && err.code === "ESRCH")) throw err;
+    // 刚好在这一刻自己退完了；macOS 上退了还没收尸时报的是 EPERM。
+    const code = err instanceof Error && "code" in err ? err.code : undefined;
+    if (code !== "ESRCH" && code !== "EPERM") throw err;
   }
+}
+
+/** git 单独成组，终端的 Ctrl-C 传不到它，得自己转：先收掉它，再让本进程照常被中断。返回的函数撤掉转发。 */
+function killGitGroupOnSignal(child: ChildProcess): () => void {
+  const stop = (): void => {
+    for (const signal of FORWARDED_SIGNALS) process.removeListener(signal, onSignal);
+  };
+  const onSignal = (signal: NodeJS.Signals): void => {
+    killGitGroup(child);
+    stop();
+    process.kill(process.pid, signal);
+  };
+  for (const signal of FORWARDED_SIGNALS) process.once(signal, onSignal);
+  return stop;
+}
+
+/** git 的报错会带上远端网址，有人把令牌写在网址里：@ 前那段一律抹掉。 */
+function dropUrlCredentials(text: string): string {
+  return text.replace(/(:\/\/)[^/\s]*@/gu, "$1");
 }
 
 function runGit(args: readonly string[], call: GitCall): Promise<GitOutcome> {
@@ -68,15 +95,17 @@ function runGit(args: readonly string[], call: GitCall): Promise<GitOutcome> {
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
+    const stopForwarding = killGitGroupOnSignal(child);
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let timedOut = false;
     const settle = (code: number | null): void => {
       clearTimeout(timer);
+      stopForwarding();
       resolvePromise({
         code,
         stdout: Buffer.concat(stdout).toString("utf8"),
-        stderr: Buffer.concat(stderr).toString("utf8").trim(),
+        stderr: dropUrlCredentials(Buffer.concat(stderr).toString("utf8").trim()),
         timedOut,
       });
     };
@@ -91,6 +120,7 @@ function runGit(args: readonly string[], call: GitCall): Promise<GitOutcome> {
     child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
     child.on("error", (err) => {
       clearTimeout(timer);
+      stopForwarding();
       rejectPromise(err);
     });
     child.on("close", (code) => {
