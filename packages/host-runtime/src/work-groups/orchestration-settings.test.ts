@@ -243,25 +243,6 @@ describe("标准 1：每一项来自哪一层", () => {
     });
   });
 
-  // 驼峰写法启动时也认、值真的生效，所以来源不能说成默认表。
-  it.each([
-    ["下划线", "display_name", "min_model_tier"],
-    ["驼峰", "displayName", "minModelTier"],
-  ])("标准 1：覆盖文件里用%s写法的项，来源说是本机覆盖文件", async (_, displayName, minModelTier) => {
-    const view = await readOk(makeSettingsDirs(`[roles.lead]\n${displayName} = "本机改的"\n\n[roles.worker]\n${minModelTier} = "light"\n`));
-    const origin = { layer: "override", inheritedFrom: null };
-    expect(settingOf(view, "roles", "lead", "display_name")).toMatchObject({ value: "本机改的", origin });
-    expect(settingOf(view, "roles", "worker", "min_model_tier")).toMatchObject({ value: "light", origin });
-  });
-
-  it("标准 1：父角色用驼峰写法、子角色跟着变了的项，来源写明是从父角色来的", async () => {
-    const dirs = makeSettingsDirs(`[roles.worker]\nminModelTier = "light"\n`);
-    const [view, started] = [await readOk(dirs), await loadAsStartup(dirs)];
-    expect(started.roles.find((role) => role.id === "worker_complex")?.minModelTier).toBe("light");
-    expect(settingOf(view, "roles", "worker_complex", "min_model_tier"))
-      .toMatchObject({ value: "light", defaultValue: "medium", origin: { layer: "override", inheritedFrom: "worker" } });
-  });
-
   it("标准 1：起角色时认的环境变量也照实显示，不说成是默认表的", async () => {
     const env = { ORCA_ROLE_LEAD_MODEL: "claude-opus-5-5" };
     const view = await readOk(makeSettingsDirs(), { env });
@@ -276,6 +257,27 @@ describe("标准 1：每一项来自哪一层", () => {
       path: ["roles", "night_worker", "display_name"], value: "Night worker", defaultValue: "Night worker",
       origin: { layer: "defaults", inheritedFrom: null },
     });
+  });
+});
+
+describe("标准 1：驼峰写法的来源", () => {
+  // 驼峰写法启动时也认、值真的生效，所以来源不能说成默认表。
+  it.each([
+    ["display_name", "min_model_tier"],
+    ["displayName", "minModelTier"],
+  ])("标准 1：覆盖文件里写成 %s、%s 的项，来源说是本机覆盖文件", async (displayName, minModelTier) => {
+    const view = await readOk(makeSettingsDirs(`[roles.lead]\n${displayName} = "本机改的"\n\n[roles.worker]\n${minModelTier} = "light"\n`));
+    const origin = { layer: "override", inheritedFrom: null };
+    expect(settingOf(view, "roles", "lead", "display_name")).toMatchObject({ value: "本机改的", origin });
+    expect(settingOf(view, "roles", "worker", "min_model_tier")).toMatchObject({ value: "light", origin });
+  });
+
+  it("标准 1：父角色用驼峰写法、子角色跟着变了的项，来源写明是从父角色来的", async () => {
+    const dirs = makeSettingsDirs(`[roles.worker]\nminModelTier = "light"\n`);
+    const [view, started] = [await readOk(dirs), await loadAsStartup(dirs)];
+    expect(started.roles.find((role) => role.id === "worker_complex")?.minModelTier).toBe("light");
+    expect(settingOf(view, "roles", "worker_complex", "min_model_tier"))
+      .toMatchObject({ value: "light", defaultValue: "medium", origin: { layer: "override", inheritedFrom: "worker" } });
   });
 });
 
