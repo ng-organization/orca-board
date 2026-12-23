@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import type { RoleId } from "@orca-board/contract";
 import { resolveRoleCharterBundle } from "./defaults.ts";
 import { getToolPolicyPreset } from "./policies.ts";
@@ -82,14 +83,21 @@ function baseResult(
   };
 }
 
-/** 角色定义随 `--agents` 给，不写成文件：Claude 要带 `--add-dir` 才认得角色目录里的定义，带了就停在确认框上。 */
-function buildClaudeAgentsJson(ctx: RenderContext): string {
-  const { input, agentName, preset, bundle } = ctx;
-  const { tools, disallowedTools } = preset.claude;
+/** 角色目录里放通用规矩和章程的文件，由 `--append-system-prompt-file` 指过去。 */
+const CLAUDE_CHARTER_FILE = "role-charter.md";
+
+/** `--agents` 进启动命令，同机别的账号看进程列表就能读到，所以说明写死，不放使用者写的章程、简介（ADR 0018）。 */
+const CLAUDE_AGENT_NOTE = "Act in the role defined by the charter in this system prompt.";
+
+/** 工具清单随 `--agents` 给，不写成角色定义文件：Claude 带 `--add-dir` 才认得那种文件，带了就停在确认框上。 */
+function buildClaudeAgentsJson(
+  agentName: string,
+  { tools, disallowedTools }: ToolPolicyPreset["claude"],
+): string {
   return JSON.stringify({
     [agentName]: {
-      description: input.role.summary,
-      prompt: `${bundle.commonRules}\n\n${bundle.roleCharter}`,
+      description: CLAUDE_AGENT_NOTE,
+      prompt: CLAUDE_AGENT_NOTE,
       tools,
       ...(disallowedTools.length > 0 ? { disallowedTools } : {}),
     },
@@ -97,7 +105,7 @@ function buildClaudeAgentsJson(ctx: RenderContext): string {
 }
 
 function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
-  const { input, agentName, preset } = ctx;
+  const { input, agentName, preset, bundle } = ctx;
   const settingsObj: Record<string, unknown> = {
     permissions: {
       allow: [...preset.claude.allow],
@@ -108,9 +116,11 @@ function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   };
   const cliArgs: string[] = [
     "--agents",
-    buildClaudeAgentsJson(ctx),
+    buildClaudeAgentsJson(agentName, preset.claude),
     "--agent",
     agentName,
+    "--append-system-prompt-file",
+    posix.join(input.roleDirPath, CLAUDE_CHARTER_FILE),
     "--model",
     input.role.model,
     ...(input.effort !== undefined ? ["--effort", input.effort] : []),
@@ -122,7 +132,13 @@ function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   return {
     ...baseResult(ctx),
     command: ["claude", ...cliArgs],
-    files: [],
+    files: [
+      {
+        relativePath: CLAUDE_CHARTER_FILE,
+        content: `${bundle.commonRules}\n\n${bundle.roleCharter}\n`,
+        mode: 0o600,
+      },
+    ],
     settingsJson: `${JSON.stringify(settingsObj, null, 2)}\n`,
     cliArgs,
     providerEnv: CLAUDE_NO_TELEMETRY_ENV,
