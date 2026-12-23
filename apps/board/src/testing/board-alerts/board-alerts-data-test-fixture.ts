@@ -1,10 +1,10 @@
-// #1084 验收测试共用：看板事件与 VAPID 公钥的造数据。只给通用的造法，具体的项目名、AI 名放在各测试文件里（真实中文内容）。
+// 提醒测试共用：看板事件与 VAPID 公钥的造数据。只给通用的造法，具体的项目名、AI 名放在各测试文件里（真实中文内容）。
 import { Segment5BoardEventSchema, type Segment5BoardEvent, type WaitingKind } from "@orca-board/contract";
 
 export const SERVER_TIME = "2026-12-20T09:30:00.000Z";
 export const SERVER_MS = Date.parse(SERVER_TIME);
 
-export type AgentStatus = "waiting" | "working" | "new_reply" | "error" | "idle";
+type AgentStatus = "waiting" | "working" | "new_reply" | "error" | "idle";
 
 export interface ProjectSpec {
   readonly id: string;
@@ -20,7 +20,7 @@ export interface AgentSpec {
   readonly pinnedAt?: string;
 }
 
-export interface AgentJson {
+interface AgentJson {
   readonly id: string;
   readonly terminalId: string;
   readonly machineCode: string;
@@ -84,7 +84,7 @@ export function agentRemovedEvent(spec: AgentSpec): Segment5BoardEvent {
   return Segment5BoardEventSchema.parse({ kind: "agent_removed", seq: durableSeq, serverTime: SERVER_TIME, agentId: spec.id, projectId: spec.project.id });
 }
 
-export type AlertSeverity = "waiting" | "error" | "new_reply";
+type AlertSeverity = "waiting" | "error" | "new_reply";
 
 export function alertTriggeredEvent(params: {
   readonly agents: readonly AgentSpec[];

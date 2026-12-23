@@ -1,4 +1,4 @@
-// #1084 验收测试共用：假后台。按 /api/... 路由回包（回包照 @orca-board/contract 的结构），并按先后记下每个请求的方法、路径和 JSON 请求体；
+// 提醒测试共用：假后台。按 /api/... 路由回包（回包照 @orca-board/contract 的结构），并按先后记下每个请求的方法、路径、JSON 请求体和带没带 keepalive；
 // 可以让某个路由的下一次请求先挂着，等测试放行再回包。
 import { AgentIdSchema, parseJson } from "@orca-board/contract";
 import { z } from "zod";
@@ -8,10 +8,11 @@ export const API_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
 export const CURRENT_DEVICE_ID = "dev:0194c0a1b2c30001";
 
 interface RecordedRequest {
-  readonly order: number;
   readonly method: string;
   readonly path: string;
   readonly body: unknown;
+  /** 页面被冻住、关掉以后浏览器还会把这个请求发完。 */
+  readonly keepalive: boolean;
 }
 
 interface Deferred {
@@ -51,13 +52,11 @@ export interface AlertsFakeServer {
   readonly fetch: typeof globalThis.fetch;
   requestsTo(method: string, path: string): readonly RecordedRequest[];
   holdNext(method: string, path: string): Deferred;
-  setVapidKey(key: string): void;
   setDevices(devices: readonly DeviceSeed[]): void;
   setTestPushReply(deviceId: string, reply: TestPushReply): void;
 }
 
 interface ServerState {
-  vapidKey: string;
   devices: readonly DeviceSeed[];
   readonly testReplies: Map<string, TestPushReply>;
 }
@@ -72,7 +71,6 @@ type RouteHandler = (ctx: RouteContext) => Response;
 
 const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 86_400_000;
-let requestOrder = 0;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -113,15 +111,16 @@ function emptyConversation(rawAgentId: string | undefined): Response {
   });
 }
 
+// 公钥接口一直回旧的那把：换钥测试靠它分出用的是换钥事件里的新公钥，还是又去问了接口。
 const ROUTES: readonly { readonly method: string; readonly path: RegExp; readonly handle: RouteHandler }[] = [
   { method: "GET", path: /^\/api\/questions$/u, handle: () => json({ serverTime: SERVER_TIME, totalCount: 0, questions: [], groups: [] }) },
   {
     method: "GET", path: /^\/api\/alerts\/push\/config$/u,
-    handle: ({ state }) => json({ vapidPublicKey: state.vapidKey, subject: "https://github.com/ng-technology-llc/orca-board", allowedEndpointHosts: ["web.push.apple.com"] }),
+    handle: () => json({ vapidPublicKey: VAPID_KEY_OLD, subject: "https://github.com/ng-technology-llc/orca-board", allowedEndpointHosts: ["web.push.apple.com"] }),
   },
   {
     method: "POST", path: /^\/api\/alerts\/push\/subscribe$/u,
-    handle: ({ state }) => json({ deviceId: CURRENT_DEVICE_ID, subscribedAt: SERVER_TIME, vapidPublicKey: state.vapidKey }),
+    handle: () => json({ deviceId: CURRENT_DEVICE_ID, subscribedAt: SERVER_TIME, vapidPublicKey: VAPID_KEY_OLD }),
   },
   { method: "POST", path: /^\/api\/alerts\/presence$/u, handle: () => json({ serverTime: SERVER_TIME, pushSuppressed: true, suppressUntil: null }) },
   { method: "POST", path: /^\/api\/alerts\/push\/test$/u, handle: ({ state, body }) => replyTestPush(state, body) },
@@ -149,14 +148,13 @@ function routeKey(method: string, path: string): string {
 export function createAlertsFakeServer(): AlertsFakeServer {
   const requests: RecordedRequest[] = [];
   const holds = new Map<string, Deferred[]>();
-  const state: ServerState = { vapidKey: VAPID_KEY_OLD, devices: [], testReplies: new Map() };
+  const state: ServerState = { devices: [], testReplies: new Map() };
 
   const fetchImpl: typeof globalThis.fetch = async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
     const path = decodeURIComponent(new URL(req.url).pathname);
     const body = await readJsonBody(req);
-    requestOrder += 1;
-    requests.push({ order: requestOrder, method: req.method, path, body });
+    requests.push({ method: req.method, path, body, keepalive: init?.keepalive === true });
     await holds.get(routeKey(req.method, path))?.shift()?.promise;
     for (const route of ROUTES) {
       const match = route.method === req.method ? route.path.exec(path) : null;
@@ -174,7 +172,6 @@ export function createAlertsFakeServer(): AlertsFakeServer {
       holds.set(key, [...(holds.get(key) ?? []), deferred]);
       return deferred;
     },
-    setVapidKey: (key) => { state.vapidKey = key; },
     setDevices: (next) => { state.devices = next; },
     setTestPushReply: (deviceId, reply) => { state.testReplies.set(deviceId, reply); },
   };

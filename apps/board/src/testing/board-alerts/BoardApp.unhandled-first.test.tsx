@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// #1084 验收标准 1：首页「没处理的放最上面」（ADR 0016「看板里的提醒」）。
+// 首页「没处理的放最上面」（ADR 0016「看板里的提醒」）。
 // 没处理 = 等你（waiting）、出错（error）、待查看（new_reply）；它们排在处理中（working）、完成（idle）前面，
 // 项目内的行和项目之间的顺序都这样排；处理掉（标已读、切回处理中 / 完成）以后不刷新页面马上掉回去。
 // 跟既有排序约束兼容（terminal-tree.test.ts、BoardApp.pin-sidebar.test.tsx、@orca-board/contract 的 board-ordering）：
@@ -8,16 +8,16 @@
 // - 处理中、完成之间不因状态变化跳动：仍按名字、再按 id 的稳定顺序（项目之间同理）。
 // 「出错」与「待查看」两者之间谁先，本测试不规定。
 import { AgentSummarySchema, type ProjectGroup } from "@orca-board/contract";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { flattenProjectTreeRows } from "../../agents/tree/terminal-tree-rows.ts";
 import { buildTerminalTree } from "../../agents/tree/terminal-tree.ts";
-import { installFakePushEnvironment, type FakePushEnvironment } from "./board-alerts-browser-test-fixture.ts";
+import { installFakePushEnvironment, type DeviceKind } from "./board-alerts-browser-test-fixture.ts";
 import {
-  agentJson, agentStatusEvent, boardSnapshot, resetEventSeq, type AgentSpec, type ProjectSpec,
+  agentJson, agentStatusEvent, boardSnapshot, type AgentSpec, type ProjectSpec,
 } from "./board-alerts-data-test-fixture.ts";
-import { renderAlertsBoard, setViewport } from "./board-alerts-render-test-fixture.tsx";
+import { renderAlertsBoard, resetBoardBetweenTests, tap } from "./board-alerts-render-test-fixture.tsx";
 import { createAlertsFakeServer } from "./board-alerts-server-test-fixture.ts";
 
 const FACTORY: ProjectSpec = { id: "local:m1:aaaaaaaaaaaaaaaa", name: "社交内容工厂" };
@@ -74,21 +74,9 @@ function unhandledOnTop(agents: readonly AgentSpec[], rows: readonly string[]): 
   return firstHandled === -1 || flags.lastIndexOf(true) < firstHandled;
 }
 
-let pushEnv: FakePushEnvironment | null = null;
+resetBoardBetweenTests();
 
-beforeEach(() => {
-  resetEventSeq();
-  globalThis.localStorage.removeItem("orca-board.expanded-projects");
-});
-
-afterEach(() => {
-  cleanup();
-  pushEnv?.restore();
-  pushEnv = null;
-  setViewport(1024, 768);
-});
-
-it("标准 1 排序规则：多个真实中文项目里，等你 / 出错 / 待查看排在处理中、完成前面，项目之间也一样；等你仍排第一", () => {
+it("排序规则：多个真实中文项目里，等你 / 出错 / 待查看排在处理中、完成前面，项目之间也一样；等你仍排第一", () => {
   const order = treeOrder(AGENTS);
 
   expect(order.map((s) => s.project), "项目顺序：有等你的社交内容工厂 > 有出错的看板重构 > 只有处理中和完成的家庭任务平台").toEqual([
@@ -100,7 +88,7 @@ it("标准 1 排序规则：多个真实中文项目里，等你 / 出错 / 待�
   expect(order[2]?.rows, "没有没处理的项目，行仍按名字的稳定顺序").toEqual(["家务分派工人", "日程同步工人"]);
 });
 
-it("标准 1 置顶仍最先：置顶的（重点）项目和行排在没处理的前面，没处理的紧跟在置顶后面", () => {
+it("置顶仍最先：置顶的（重点）项目和行排在没处理的前面，没处理的紧跟在置顶后面", () => {
   const order = treeOrder(withChanges(AGENTS, {
     "m1:t8": { pinnedAt: "2026-12-19T08:00:00.000Z" },
     "m1:t4": { pinnedAt: "2026-12-19T09:00:00.000Z" },
@@ -115,7 +103,7 @@ it("标准 1 置顶仍最先：置顶的（重点）项目和行排在没处理�
   ]);
 });
 
-it("标准 1 处理掉就掉回去：待查看标已读、出错切回处理中、等你答完以后，按处理中 / 完成的稳定名字顺序回到原位", () => {
+it("处理掉就掉回去：待查看标已读、出错切回处理中、等你答完以后，按处理中 / 完成的稳定名字顺序回到原位", () => {
   const afterRead = withChanges(AGENTS, { "m1:t3": { status: "idle" }, "m1:t5": { status: "working" } });
   const order = treeOrder(afterRead);
   expect(order.map((s) => s.project), "看板重构没有没处理的了，跟家庭任务平台按名字排").toEqual(["社交内容工厂", "家庭任务平台", "看板重构"]);
@@ -126,12 +114,13 @@ it("标准 1 处理掉就掉回去：待查看标已读、出错切回处理中�
   expect(treeOrder(allHandled).map((s) => s.project), "全处理完以后项目按名字排").toEqual(["家庭任务平台", "看板重构", "社交内容工厂"]);
 });
 
-async function openList(listTestId: string): Promise<HTMLElement> {
+/** 等列表出来，把收起的项目都展开：电脑用鼠标点，iPhone 用手指轻触。 */
+async function openList(device: DeviceKind, listTestId: string): Promise<HTMLElement> {
   const list = await screen.findByTestId(listTestId);
   await waitFor(() => { expect(within(list).getByTestId(`project-section-${FAMILY.id}`)).toBeTruthy(); });
   const user = userEvent.setup();
   for (const toggle of list.querySelectorAll('[data-testid^="project-row-"] [aria-expanded="false"]')) {
-    if (toggle instanceof HTMLElement) await user.click(toggle);
+    if (toggle instanceof HTMLElement) await (device === "desktop" ? user.click(toggle) : tap(user, toggle));
   }
   await waitFor(() => { expect(within(list).getByTestId("agent-row-m1:t9")).toBeTruthy(); });
   return list;
@@ -148,10 +137,10 @@ function renderedOrder(list: HTMLElement) {
 it.each([
   { name: "电脑 1280 左栏", device: "desktop", listTestId: "sidebar-project-list" },
   { name: "iPhone 390×844 列表", device: "iphone_standalone", listTestId: "project-list" },
-] as const)("标准 1 界面（$name）：首页列表里没处理的排最上；处理掉以后不刷新页面即时掉回去", async ({ device, listTestId }) => {
-  pushEnv = installFakePushEnvironment({ device, permission: "granted" });
+] as const)("界面（$name）：首页列表里没处理的排最上；处理掉以后不刷新页面即时掉回去", async ({ device, listTestId }) => {
+  installFakePushEnvironment({ device, permission: "granted" });
   const { feed } = renderAlertsBoard({ server: createAlertsFakeServer(), device, snapshot: boardSnapshot(AGENTS) });
-  const list = await openList(listTestId);
+  const list = await openList(device, listTestId);
 
   await waitFor(() => {
     expect(renderedOrder(list).map((s) => s.project), "项目顺序").toEqual(["社交内容工厂", "看板重构", "家庭任务平台"]);
@@ -177,11 +166,11 @@ it.each([
   expect(screen.getByTestId(listTestId), "还是同一个列表，没有整页刷新").toBe(list);
 });
 
-it("标准 1 电脑鼠标：点开待查看的 AI 会标已读，后台回推完成以后它即时掉回原位", async () => {
-  pushEnv = installFakePushEnvironment({ device: "desktop", permission: "granted" });
+it("电脑鼠标：点开待查看的 AI 会标已读，后台回推完成以后它即时掉回原位", async () => {
+  installFakePushEnvironment({ device: "desktop", permission: "granted" });
   const server = createAlertsFakeServer();
   const { feed } = renderAlertsBoard({ server, device: "desktop", snapshot: boardSnapshot(AGENTS) });
-  const list = await openList("sidebar-project-list");
+  const list = await openList("desktop", "sidebar-project-list");
   await waitFor(() => { expect(renderedOrder(list)[0]?.rows[1]).toBe("封面出图工人"); });
 
   await userEvent.setup().click(within(list).getByTestId("agent-open-m1:t3"));

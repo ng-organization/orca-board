@@ -1,12 +1,10 @@
-// #1084 验收测试共用：假浏览器推送环境。只模拟浏览器原生接口，不依赖工人内部写法：
-// - 全局 Notification（Notification.permission / Notification.requestPermission）与 PushManager；
-// - navigator.serviceWorker：ready / getRegistration 拿到 registration.pushManager；SW 发来的 postMessage 在它身上派发 message 事件；
-// - navigator.setAppBadge / clearAppBadge；
-// - iPhone 主屏幕独立窗口：BoardApp 现有的 deviceEnvironment 照传，另把 navigator.userAgent / platform / maxTouchPoints / standalone
-//   与 matchMedia("(display-mode: standalone)") 对齐，读哪个都一样。
-import { vi } from "vitest";
+// 提醒测试共用：假浏览器推送环境，整个看板只有这一份。照浏览器的规矩存真状态，测试查状态和先后，不数替身被调了几次：
+// - 推送订阅：记着当前订阅；公钥不同又没先退订时 subscribe 会拒绝，不带公钥、不肯每条都弹（userVisibleOnly）也拒绝；
+// - Notification 权限、navigator.serviceWorker（拿 registration、收 Service Worker 发来的消息）、主屏幕角标；
+// - iPhone 主屏幕独立窗口：navigator 和 display-mode 都对齐，跟传给 BoardApp 的 deviceEnvironment 说法一致。
+import { onTestFinished, vi } from "vitest";
 import type { PairingEnvironmentInput } from "../../pairing/exchange/device-environment.ts";
-import { bytesOf, encodeBase64Url, toKeyBytes } from "./board-alerts-data-test-fixture.ts";
+import { bytesOf, encodeBase64Url, toKeyBytes, vapidKeyBytes } from "./board-alerts-data-test-fixture.ts";
 
 export type DeviceKind = "iphone_standalone" | "iphone_safari" | "desktop";
 
@@ -23,169 +21,178 @@ export function deviceEnvironmentFor(kind: DeviceKind): PairingEnvironmentInput 
   return { userAgent: IPHONE_UA, platform: "iPhone", maxTouchPoints: 5, navigatorStandalone: standalone, displayModeStandalone: standalone };
 }
 
-interface FakePushSubscription {
-  readonly endpoint: string;
-  readonly expirationTime: null;
-  readonly options: { readonly userVisibleOnly: boolean; readonly applicationServerKey: ArrayBuffer };
-  readonly keyBytes: readonly number[];
-  getKey(name: string): ArrayBuffer | null;
-  toJSON(): { endpoint: string; expirationTime: null; keys: { p256dh: string; auth: string } };
-  unsubscribe(): Promise<boolean>;
+// ---------- 推送订阅 ----------
+
+export interface FakePushManager {
+  readonly pushManager: PushManager;
+  /** 每次 subscribe 收到的参数，成功失败都记。 */
+  readonly subscribeOptions: readonly PushSubscriptionOptionsInit[];
+  currentSubscription(): PushSubscription | null;
+  failNextSubscribe(error: DOMException): void;
 }
 
-export interface FakePushEnvironment {
-  readonly log: string[];
-  readonly requestPermission: ReturnType<typeof vi.fn<() => Promise<NotificationPermission>>>;
-  readonly getSubscription: ReturnType<typeof vi.fn<() => Promise<FakePushSubscription | null>>>;
-  readonly subscribe: ReturnType<typeof vi.fn<(options: unknown) => Promise<FakePushSubscription>>>;
-  readonly setAppBadge: ReturnType<typeof vi.fn<(count?: number) => Promise<void>>>;
-  readonly clearAppBadge: ReturnType<typeof vi.fn<() => Promise<void>>>;
-  currentSubscription(): FakePushSubscription | null;
-  postFromServiceWorker(data: unknown): void;
-  restore(): void;
+function sameBytes(left: readonly number[] | null, right: readonly number[]): boolean {
+  return left?.length === right.length && right.every((byte, index) => left[index] === byte);
 }
 
-interface PushState {
-  permission: NotificationPermission;
-  current: FakePushSubscription | null;
-  created: number;
-  readonly log: string[];
-}
+/** `log` 按先后记下 getSubscription、subscribe、unsubscribe:<endpoint>；`existingKey` 是打开前就订好的那份用的公钥。 */
+export function createFakePushManager(log: string[], existingKey: string | null = null): FakePushManager {
+  const subscribeOptions: PushSubscriptionOptionsInit[] = [];
+  let current: PushSubscription | null = null;
+  let created = 0;
+  let nextFailure: DOMException | null = null;
 
-function makeSubscription(state: PushState, keyBytes: readonly number[]): FakePushSubscription {
-  state.created += 1;
-  const serial = state.created;
-  const endpoint = `https://web.push.apple.com/QOrcaBoardFakeEndpoint${String(serial)}`;
-  const p256dh = bytesOf(65, (i) => (i === 0 ? 4 : i * 3 + serial));
-  const auth = bytesOf(16, (i) => i * 5 + serial);
-  const sub: FakePushSubscription = {
-    endpoint, expirationTime: null, keyBytes,
-    options: { userVisibleOnly: true, applicationServerKey: Uint8Array.from(keyBytes).buffer },
-    getKey: (name) => (name === "p256dh" ? p256dh.slice().buffer : name === "auth" ? auth.slice().buffer : null),
-    toJSON: () => ({ endpoint, expirationTime: null, keys: { p256dh: encodeBase64Url(p256dh), auth: encodeBase64Url(auth) } }),
-    unsubscribe: () => {
-      state.log.push("pushManager.unsubscribe");
-      if (state.current === sub) state.current = null;
-      return Promise.resolve(true);
+  const createSubscription = (keyBytes: readonly number[]): PushSubscription => {
+    created += 1;
+    const serial = created;
+    const endpoint = `https://web.push.apple.com/QOrcaBoardFakeEndpoint${String(serial)}`;
+    const keys = { p256dh: bytesOf(65, (i) => (i === 0 ? 4 : i * 3 + serial)), auth: bytesOf(16, (i) => i * 5 + serial) };
+    const subscription: PushSubscription = {
+      endpoint, expirationTime: null,
+      options: { userVisibleOnly: true, applicationServerKey: Uint8Array.from(keyBytes).buffer },
+      getKey: (name) => Uint8Array.from(keys[name]).buffer,
+      toJSON: () => ({ endpoint, expirationTime: null, keys: { p256dh: encodeBase64Url(keys.p256dh), auth: encodeBase64Url(keys.auth) } }),
+      unsubscribe: () => {
+        log.push(`unsubscribe:${endpoint}`);
+        if (current === subscription) current = null;
+        return Promise.resolve(true);
+      },
+    };
+    return subscription;
+  };
+
+  const subscribe = (options: PushSubscriptionOptionsInit = {}): Promise<PushSubscription> => {
+    log.push("subscribe");
+    subscribeOptions.push(options);
+    const failure = nextFailure;
+    nextFailure = null;
+    if (failure !== null) return Promise.reject(failure);
+    const requested = toKeyBytes(options.applicationServerKey);
+    if (requested === null) return Promise.reject(new DOMException("applicationServerKey required", "InvalidAccessError"));
+    if (options.userVisibleOnly !== true) return Promise.reject(new DOMException("userVisibleOnly required", "NotAllowedError"));
+    if (current !== null && !sameBytes(toKeyBytes(current.options.applicationServerKey), requested)) {
+      return Promise.reject(new DOMException("subscribed with another key", "InvalidStateError"));
+    }
+    current ??= createSubscription(requested);
+    return Promise.resolve(current);
+  };
+
+  if (existingKey !== null) current = createSubscription(vapidKeyBytes(existingKey));
+  return {
+    pushManager: {
+      getSubscription: () => { log.push("getSubscription"); return Promise.resolve(current); },
+      permissionState: () => Promise.resolve("granted"),
+      subscribe,
     },
+    subscribeOptions,
+    currentSubscription: () => current,
+    failNextSubscribe: (error) => { nextFailure = error; },
   };
-  return sub;
 }
 
-function createPushManager(state: PushState) {
-  const getSubscription = vi.fn<() => Promise<FakePushSubscription | null>>(() => {
-    state.log.push("pushManager.getSubscription");
-    return Promise.resolve(state.current);
-  });
-  const subscribe = vi.fn<(options: unknown) => Promise<FakePushSubscription>>((options) => {
-    state.log.push("pushManager.subscribe");
-    const raw: unknown = typeof options === "object" && options !== null ? Reflect.get(options, "applicationServerKey") : undefined;
-    const sub = makeSubscription(state, toKeyBytes(raw) ?? []);
-    state.current = sub;
-    return Promise.resolve(sub);
-  });
-  const permissionState = (): Promise<string> => Promise.resolve(state.permission === "default" ? "prompt" : state.permission);
-  return { getSubscription, subscribe, permissionState };
+/** 最后一次 subscribe 用的公钥字节。 */
+export function lastSubscribeKey(fake: Pick<FakePushManager, "subscribeOptions">): readonly number[] | null {
+  return toKeyBytes(fake.subscribeOptions.at(-1)?.applicationServerKey);
 }
 
-function createServiceWorkerContainer(pushManager: ReturnType<typeof createPushManager>): EventTarget {
-  const registration = {
-    scope: "/", active: { state: "activated" }, installing: null, waiting: null, pushManager,
-    update: () => Promise.resolve(), showNotification: () => Promise.resolve(),
-  };
-  return Object.assign(new EventTarget(), {
-    controller: { state: "activated", postMessage: () => undefined },
-    ready: Promise.resolve(registration),
-    register: () => Promise.resolve(registration),
-    getRegistration: () => Promise.resolve(registration),
-    getRegistrations: () => Promise.resolve([registration]),
-    startMessages: () => undefined,
-  });
+// ---------- 整个页面 ----------
+
+export interface FakePushEnvironment extends FakePushManager {
+  /** 按先后记下 requestPermission 和推送订阅的每一步。 */
+  readonly log: readonly string[];
+  /** 主屏幕图标上现在的数字，没有角标是 0。 */
+  badge(): number;
+  postFromServiceWorker(data: unknown): void;
 }
 
-function defineOwn(target: object, key: string, value: unknown): () => void {
+function defineOwn(target: object, key: string, value: unknown): void {
   const previous = Object.getOwnPropertyDescriptor(target, key);
   Object.defineProperty(target, key, { configurable: true, writable: true, value });
-  return () => {
+  onTestFinished(() => {
     if (previous !== undefined) Object.defineProperty(target, key, previous);
     else Reflect.deleteProperty(target, key);
-  };
-}
-
-function standaloneAwareMatchMedia(standalone: boolean): (query: string) => unknown {
-  const original = window.matchMedia.bind(window);
-  return (query: string) => {
-    if (!query.includes("display-mode")) return original(query);
-    return Object.assign(new EventTarget(), {
-      matches: standalone && query.includes("standalone"), media: query, onchange: null,
-      addListener: () => undefined, removeListener: () => undefined,
-    });
-  };
-}
-
-/** 按对象字面量的键名挂全局替身（全局名写成键名，跟产品代码里一样是标识符）。 */
-function stubGlobals(stubs: Readonly<Record<string, unknown>>): void {
-  for (const [name, value] of Object.entries(stubs)) vi.stubGlobal(name, value);
-}
-
-function stubNotificationGlobals(state: PushState, requestPermission: () => Promise<NotificationPermission>): void {
-  const notificationStub = Object.defineProperties(function NotificationStub(): void {
-    state.log.push("NotificationStub.construct");
-  }, {
-    permission: { configurable: true, get: () => state.permission },
-    requestPermission: { configurable: true, value: requestPermission },
   });
-  const pushManagerStub = function PushManagerStub(): void {
-    state.log.push("PushManagerStub.construct");
-  };
-  stubGlobals({ Notification: notificationStub, PushManager: pushManagerStub });
 }
 
+function matchMediaFor(standalone: boolean): (query: string) => unknown {
+  const original = window.matchMedia.bind(window);
+  return (query) => query.includes("display-mode")
+    ? Object.assign(new EventTarget(), { matches: standalone && query.includes("standalone"), media: query })
+    : original(query);
+}
+
+/** 只在这条测试里换上假环境，测试结束自动还原。 */
 export function installFakePushEnvironment(options: {
   readonly device: DeviceKind;
   readonly permission: NotificationPermission;
 }): FakePushEnvironment {
-  const state: PushState = { permission: options.permission, current: null, created: 0, log: [] };
-  const requestPermission = vi.fn<() => Promise<NotificationPermission>>(() => {
-    state.log.push("Notification.requestPermission");
-    state.permission = "granted";
-    return Promise.resolve(state.permission);
-  });
-  stubNotificationGlobals(state, requestPermission);
-  const pushManager = createPushManager(state);
-  const serviceWorker = createServiceWorkerContainer(pushManager);
-  const setAppBadge = vi.fn<(count?: number) => Promise<void>>(() => Promise.resolve());
-  const clearAppBadge = vi.fn<() => Promise<void>>(() => Promise.resolve());
-  const env = deviceEnvironmentFor(options.device);
-  const standalone = options.device === "iphone_standalone";
-  const restorers = [
-    defineOwn(navigator, "serviceWorker", serviceWorker),
-    defineOwn(navigator, "setAppBadge", setAppBadge),
-    defineOwn(navigator, "clearAppBadge", clearAppBadge),
-    defineOwn(navigator, "userAgent", env.userAgent),
-    defineOwn(navigator, "platform", env.platform),
-    defineOwn(navigator, "maxTouchPoints", env.maxTouchPoints),
-    defineOwn(navigator, "standalone", standalone),
-    defineOwn(window, "matchMedia", standaloneAwareMatchMedia(standalone)),
-  ];
-  return {
-    log: state.log, requestPermission, getSubscription: pushManager.getSubscription, subscribe: pushManager.subscribe,
-    setAppBadge, clearAppBadge,
-    currentSubscription: () => state.current,
-    postFromServiceWorker: (data) => { serviceWorker.dispatchEvent(new MessageEvent("message", { data })); },
-    restore: () => {
-      for (const undo of restorers.reverse()) undo();
-      vi.unstubAllGlobals();
+  const log: string[] = [];
+  const push = createFakePushManager(log);
+  let permission = options.permission;
+  let badge = 0;
+  // 全局名写成键名，跟产品代码里一样是标识符，不是给人看的文字。
+  const globals = {
+    Notification: {
+      get permission() { return permission; },
+      requestPermission: () => { log.push("requestPermission"); permission = "granted"; return Promise.resolve(permission); },
     },
+  };
+  for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const registration = { pushManager: push.pushManager };
+  const serviceWorker = Object.assign(new EventTarget(), {
+    ready: Promise.resolve(registration), getRegistration: () => Promise.resolve(registration),
+  });
+  const env = deviceEnvironmentFor(options.device);
+  const navigatorFields = {
+    serviceWorker,
+    setAppBadge: (count: number) => { badge = count; return Promise.resolve(); },
+    clearAppBadge: () => { badge = 0; return Promise.resolve(); },
+    userAgent: env.userAgent, platform: env.platform, maxTouchPoints: env.maxTouchPoints, standalone: env.navigatorStandalone,
+  };
+  for (const [key, value] of Object.entries(navigatorFields)) defineOwn(navigator, key, value);
+  defineOwn(window, "matchMedia", matchMediaFor(env.displayModeStandalone === true));
+  return {
+    ...push, log, badge: () => badge,
+    postFromServiceWorker: (data) => { serviceWorker.dispatchEvent(new MessageEvent("message", { data })); },
   };
 }
 
-/** pushManager.subscribe 最后一次收到的公钥字节。 */
-export function lastKeyPassedToSubscribe(env: FakePushEnvironment): readonly number[] | null {
-  const lastCall = env.subscribe.mock.calls.at(-1);
-  if (lastCall === undefined) return null;
-  const [options] = lastCall;
-  const raw: unknown = typeof options === "object" && options !== null ? Reflect.get(options, "applicationServerKey") : undefined;
-  return toKeyBytes(raw);
+/** 切后台 / 切回来。`notify: false` 只摆好状态、不发 visibilitychange。 */
+export function setDocumentVisibility(state: DocumentVisibilityState, notify = true): void {
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+  Object.defineProperty(document, "hidden", { configurable: true, value: state === "hidden" });
+  if (notify) document.dispatchEvent(new Event("visibilitychange"));
 }
 
+// ---------- 漏接的拒绝 ----------
+
+interface NodeProcessLike {
+  on(event: "unhandledRejection", listener: (reason: unknown) => void): unknown;
+  off(event: "unhandledRejection", listener: (reason: unknown) => void): unknown;
+}
+
+function isNodeProcessLike(value: unknown): value is NodeProcessLike {
+  return typeof value === "object" && value !== null && "on" in value && typeof value.on === "function" &&
+    "off" in value && typeof value.off === "function";
+}
+
+/** 从现在起收集没人接的 Promise 拒绝；返回的函数让出一个真正的宏任务（Node 这时才派发），再给出收到的全部原因。 */
+export function watchUnhandledRejections(): () => Promise<readonly unknown[]> {
+  const nodeProcess: unknown = Reflect.get(globalThis, "process");
+  if (!isNodeProcessLike(nodeProcess)) throw new Error("test runner must expose process.on/off");
+  const reasons: unknown[] = [];
+  const listener = (reason: unknown): void => { reasons.push(reason); };
+  nodeProcess.on("unhandledRejection", listener);
+  onTestFinished(() => { nodeProcess.off("unhandledRejection", listener); });
+  return async () => {
+    const { port1, port2 } = new MessageChannel();
+    await new Promise<void>((resolve) => {
+      port1.addEventListener("message", () => { resolve(); }, { once: true });
+      port1.start();
+      port2.postMessage(0);
+    });
+    port1.close();
+    return reasons;
+  };
+}

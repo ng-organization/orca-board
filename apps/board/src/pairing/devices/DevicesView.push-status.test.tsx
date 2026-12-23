@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// #1084 验收标准 4：设备列表上的推送状态、30 天没收到推送的提示与「发一条测试提醒」（ADR 0016「推送断了要能发现」）；
-// 验收标准 5：新文案中英词典一一对应、不出现禁用词。
+// 设备列表上的推送状态、30 天没收到推送的提示与「发一条测试提醒」（ADR 0016「推送断了要能发现」）；
+// 提醒相关的文案中英词典一一对应、不出现禁用词。
 // 对外约定（data-testid，文字走 @orca-board/i18n）：每台设备行（现有 `device-row-<id>`）里
 // - 推送状态：`device-push-status-<id>`，按 device.push 显示「已开启提醒」「未开启提醒」「需重新开启提醒」之一；
 //   staleReminderSuggested 为真时行里另有温和提示「建议发一条测试提醒确认」；
@@ -13,7 +13,7 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { MobileDrawerContext } from "../../agents/shell/MobileDrawerContext.tsx";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
-import { HAN_RE, forbiddenWordFinder, stripNames, visibleCopyOf } from "../../testing/board-alerts/board-alerts-copy-test-fixture.ts";
+import { HAN_RE, findForbiddenWords, stripNames, visibleCopyOf } from "../../testing/board-alerts/board-alerts-copy-test-fixture.ts";
 import { SERVER_MS } from "../../testing/board-alerts/board-alerts-data-test-fixture.ts";
 import { DESKTOP_VIEWPORT, IPHONE_VIEWPORT, setViewport, tap } from "../../testing/board-alerts/board-alerts-render-test-fixture.tsx";
 import {
@@ -45,7 +45,6 @@ const DEVICES: readonly DeviceSeed[] = [
   },
 ];
 const DEVICE_NAMES = DEVICES.map((d) => d.name);
-const findForbiddenWords = forbiddenWordFinder([["前", "台"], ["有新", "回复"], ["在干", "活"], ["空", "着"], ["不报", "状态"]].map((parts) => parts.join("")));
 
 const PHRASES = {
   enableButton: "开启提醒",
@@ -84,7 +83,7 @@ function enStaticChunk(phrase: string): string {
 
 function renderDevices(server: AlertsFakeServer, locale: Locale, viewport: { readonly width: number; readonly height: number }) {
   setViewport(viewport.width, viewport.height);
-  const apiBundle = createBoardApiClient({ baseUrl: API_ORIGIN, getToken: () => "tok-owner-1084", fetch: server.fetch });
+  const apiBundle = createBoardApiClient({ baseUrl: API_ORIGIN, getToken: () => "tok-owner", fetch: server.fetch });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false, networkMode: "always" } } });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -118,7 +117,7 @@ const LAYOUTS = [
   { name: "iPhone 390×844", viewport: IPHONE_VIEWPORT },
 ] as const;
 
-it.each(LAYOUTS)("标准 4 推送状态（中文，$name）：已开启 / 未开启 / 需重新开启各自写清，30 天没收到推送的那台提示发一条测试提醒确认", async ({ viewport }) => {
+it.each(LAYOUTS)("推送状态（中文，$name）：已开启 / 未开启 / 需重新开启各自写清，30 天没收到推送的那台提示发一条测试提醒确认", async ({ viewport }) => {
   const server = createAlertsFakeServer();
   server.setDevices(DEVICES);
   renderDevices(server, "zh-CN", viewport);
@@ -145,7 +144,7 @@ it.each(LAYOUTS)("标准 4 推送状态（中文，$name）：已开启 / 未开
   }
 });
 
-it.each(LAYOUTS)("标准 4 推送状态（英文，$name）：状态和提示走英文词典，三种状态说法各不相同，界面除设备名外没有中文", async ({ viewport }) => {
+it.each(LAYOUTS)("推送状态（英文，$name）：状态和提示走英文词典，三种状态说法各不相同，界面除设备名外没有中文", async ({ viewport }) => {
   const server = createAlertsFakeServer();
   server.setDevices(DEVICES);
   renderDevices(server, "en", viewport);
@@ -167,7 +166,7 @@ it.each(LAYOUTS)("标准 4 推送状态（英文，$name）：状态和提示走
   }
 });
 
-it("标准 4 发一条测试提醒（电脑鼠标点击，中文）：调 alerts.sendTestPush({ deviceId })，先显示发送中…，发出后显示已发出", async () => {
+it("发一条测试提醒（电脑鼠标点击，中文）：调 alerts.sendTestPush({ deviceId })，先显示发送中…，发出后显示已发出", async () => {
   const server = createAlertsFakeServer();
   server.setDevices(DEVICES);
   const held = server.holdNext("POST", "/api/alerts/push/test");
@@ -182,7 +181,7 @@ it("标准 4 发一条测试提醒（电脑鼠标点击，中文）：调 alerts
   expect(findForbiddenWords(visibleCopyOf(row))).toEqual([]);
 });
 
-it("标准 4 发一条测试提醒（iPhone 390×844 手指 tap，中文）：推送服务回失败时行里显示失败反馈", async () => {
+it("发一条测试提醒（iPhone 390×844 手指 tap，中文）：推送服务回失败时行里显示失败反馈", async () => {
   const server = createAlertsFakeServer();
   server.setDevices(DEVICES);
   server.setTestPushReply(OWNER_IPHONE, { kind: "result", status: "failed", httpStatus: 503 });
@@ -198,7 +197,7 @@ it("标准 4 发一条测试提醒（iPhone 390×844 手指 tap，中文）：�
 it.each([
   { name: "发出", reply: { kind: "result", status: "ok", httpStatus: 201 }, feedback: /\bsent\b/iu },
   { name: "后台报订阅不存在", reply: { kind: "http_error", httpStatus: 404, code: "PUSH_SUBSCRIPTION_NOT_FOUND" }, feedback: /fail|could ?n[o']?t|unable/iu },
-] as const)("标准 4 发一条测试提醒（英文，$name）：反馈走英文词典", async ({ reply, feedback }) => {
+] as const)("发一条测试提醒（英文，$name）：反馈走英文词典", async ({ reply, feedback }) => {
   const server = createAlertsFakeServer();
   server.setDevices(DEVICES);
   server.setTestPushReply(OWNER_IPHONE, reply);
@@ -210,7 +209,7 @@ it.each([
   expect(HAN_RE.test(stripNames(visibleCopyOf(row), DEVICE_NAMES)), "英文反馈没有写死的中文").toBe(false);
 });
 
-it("标准 5 双语词典：按钮、状态、提示的中文都在词典里，同一词条有英文且英文不带中文、说的是 alert", () => {
+it("双语词典：按钮、状态、提示的中文都在词典里，同一词条有英文且英文不带中文、说的是 alert", () => {
   for (const phrase of Object.values(PHRASES)) {
     const key = zhKeyFor(phrase);
     expect(key, `中文词典里有「${phrase}」`).not.toBeNull();
@@ -225,7 +224,7 @@ it("标准 5 双语词典：按钮、状态、提示的中文都在词典里，�
   }
 });
 
-it("标准 5 无禁用词：词典里所有讲提醒、推送的词条（中英两份）都不出现禁用词，且两份词典词条一一对应", () => {
+it("无禁用词：词典里所有讲提醒、推送的词条（中英两份）都不出现禁用词，且两份词典词条一一对应", () => {
   const related = Object.keys(ZH).filter((key) =>
     /alert|push|presence|badge/iu.test(key) || textsOf(ZH[key]).some((text) => /提醒|推送|角标/u.test(text)));
   expect(related.length, "词典里有提醒相关的词条").toBeGreaterThan(5);
