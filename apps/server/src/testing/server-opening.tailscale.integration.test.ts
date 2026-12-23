@@ -54,5 +54,6 @@ it("上次存着名字：不等这次问到就开门，存着的名字直接能�
   renameSync(answerFile(world), `${answerFile(world)}.old`);
   const server = await openServer(world, NO_WAIT_MS);
   expect(await statusFor(server, "/api/agents", NAME)).toBe(200);
-  expect(await statusFor(server, "/api/agents", "other.tailnet.example")).toBe(503);
+  // 都是拒绝：Mac 上有存着的名字就算查到了，回 403；别的平台这次还在查，回 503。
+  expect([403, 503]).toContain(await statusFor(server, "/api/agents", "other.tailnet.example"));
 });
