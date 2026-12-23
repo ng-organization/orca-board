@@ -2,6 +2,7 @@
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { ORCA_TAILSCALE_APP_BIN_ENV } from "@orca-board/host-runtime";
+import type { ProvidedContext } from "vitest";
 import { resolveDefaultCompileCacheDir } from "../temp-cleanup/temp-cleanup-config.ts";
 import { collectRealPrograms, type RealProgramList } from "./real-program-list.ts";
 import { assertNoRealProgramTouches, createStandIns, type StandIns } from "./real-program-stand-ins.ts";
@@ -21,7 +22,7 @@ declare module "vitest" {
 
 export interface RealProgramGuardProjectLike {
   readonly vitest: { readonly onClose: (fn: () => Promise<void>) => void };
-  readonly provide: (key: "realProgramGuard", value: ProvidedRealProgramGuard) => void;
+  readonly provide: (key: "realProgramGuard", value: ProvidedContext["realProgramGuard"]) => void;
 }
 
 /**
