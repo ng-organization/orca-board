@@ -12,10 +12,12 @@ interface Cursor {
 /** Longer than this is never ordinary work. */
 export const MAX_SOURCE_LENGTH = 100_000;
 const CONTROL_CHARACTER = /(?![\t\n])\p{Cc}/u;
-const BLANKS = /(?:[ \t]|\\\n)+/uy;
+/** Single quotes and comments, where a backslash at the end of a line stays; double quotes; any escaped character. */
+const KEPT_OR_ESCAPED = /('[^']*'|(?<![^ \t\n;|&])#[^\n]*)|("[^"\\]*(?:\\[^][^"\\]*)*")|\\[^]/gu;
+const BLANKS = /[ \t]+/uy;
 /** Only used where a new word may start: in the middle of a word `#` is no comment. */
-const BLANKS_AND_COMMENT = /(?:[ \t]|\\\n)*(?:#[^\n]*)?/uy;
-const LINES = /(?:[ \t\n]|\\\n|#[^\n]*)+/uy;
+const BLANKS_AND_COMMENT = /[ \t]*(?:#[^\n]*)?/uy;
+const LINES = /(?:[ \t\n]|#[^\n]*)+/uy;
 /** What a word may hold outside quotes; every mark that some shell option turns into a pattern is left out. */
 const PLAIN_RUN = /(?:[\w%+,./:=@-]|(?=[\u{a1}-\u{10ffff}])[\p{L}\p{M}\p{N}\p{P}\p{S}])+/uy;
 const SINGLE_QUOTED = /'[^']*'/uy;
@@ -33,6 +35,15 @@ const RESERVED_WORDS: ReadonlySet<string> = new Set(
   "if then elif else fi for foreach select while until repeat do done case esac function coproc end".split(" "),
 );
 
+/** Removes each backslash at the end of a line together with the newline, as the shell does before it reads words. */
+export function joinContinuedLines(source: string): string {
+  const join = (escaped: string): string => (escaped === "\\\n" ? "" : escaped);
+  return source.replaceAll(KEPT_OR_ESCAPED, (whole, kept?: string, quoted?: string) => {
+    if (kept !== undefined) return kept;
+    return quoted === undefined ? join(whole) : quoted.replaceAll(/\\[^]/gu, join);
+  });
+}
+
 /** Moves past the match and returns it, or returns null. */
 function take(cursor: Cursor, pattern: RegExp): string | null {
   pattern.lastIndex = cursor.position;
@@ -42,10 +53,7 @@ function take(cursor: Cursor, pattern: RegExp): string | null {
 }
 
 function unescapeDoubleQuoted(quoted: string): string {
-  return quoted.slice(1, -1).replaceAll(/\\([^])/gu, (whole, next: string) => {
-    if (next === "\n") return "";
-    return '\\$`"'.includes(next) ? next : whole;
-  });
+  return quoted.slice(1, -1).replaceAll(/\\([^])/gu, (whole, next: string) => ('\\$`"'.includes(next) ? next : whole));
 }
 
 /** The text of the next piece of a word, or null where no piece starts. */
@@ -56,8 +64,7 @@ function readPiece(cursor: Cursor): string | null {
   if (single !== null) return single.slice(1, -1);
   const double = take(cursor, DOUBLE_QUOTED);
   if (double !== null) return unescapeDoubleQuoted(double);
-  const escaped = take(cursor, ESCAPED);
-  return escaped === "\\\n" ? "" : escaped?.slice(1) ?? null;
+  return take(cursor, ESCAPED)?.slice(1) ?? null;
 }
 
 function readWord(cursor: Cursor): string {
@@ -112,16 +119,16 @@ function readPipeline(cursor: Cursor): Pipeline {
 export function splitCommand(source: string): readonly Pipeline[] {
   if (source.length > MAX_SOURCE_LENGTH) throw new UnsupportedSyntax("the command is too long");
   if (CONTROL_CHARACTER.test(source)) throw new UnsupportedSyntax("the command has a control character");
-  const cursor: Cursor = { source, position: 0 };
+  const cursor: Cursor = { source: joinContinuedLines(source), position: 0 };
   const pipelines: Pipeline[] = [];
   take(cursor, LINES);
-  let expectsMore = cursor.position < source.length;
+  let expectsMore = cursor.position < cursor.source.length;
   while (expectsMore) {
     pipelines.push(readPipeline(cursor));
     const isJoined = take(cursor, /&&|\|\|/uy) !== null;
     if (!isJoined && take(cursor, /[\n;]|$/uy) === null) throw new UnsupportedSyntax("a program runs in the background");
     take(cursor, LINES);
-    expectsMore = isJoined || cursor.position < source.length;
+    expectsMore = isJoined || cursor.position < cursor.source.length;
   }
   return pipelines;
 }
