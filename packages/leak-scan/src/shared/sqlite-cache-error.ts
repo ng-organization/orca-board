@@ -6,13 +6,15 @@ import {
   cleanupStaleHolderFiles,
   closeFdQuietly,
   inspectActiveLockHolder,
-  openHolderFileForWriteLock,
-  recordAndCloseAcquiredHolder,
+  markLockHeld,
+  registerLockWaiter,
   removeFileQuietly,
   waitForResetLockFd,
   yieldToPendingWriteWaiters,
+  type LockRegistration,
   type OwnerQuoteLockHolder,
   type OwnerQuoteLockOperation,
+  type OwnerQuoteLockProcess,
 } from "./sqlite-lock-holder.ts";
 import { getErrorCode } from "./types.ts";
 
@@ -21,6 +23,7 @@ export {
   yieldToPendingWriteWaiters,
   type OwnerQuoteLockHolder,
   type OwnerQuoteLockOperation,
+  type OwnerQuoteLockProcess,
 };
 
 export const DEFAULT_CACHE_BUSY_TIMEOUT_MS = 60_000;
@@ -130,29 +133,31 @@ export function toCacheIoError(
   return new OwnerQuoteCacheError("cache_io_error", safeCode, holder);
 }
 
+/**
+ * Registers as waiting before `acquire` and as holding right after it, so a process stopped
+ * between taking the SQLite lock and recording that fact can still be named by others.
+ */
 export function acquireWriteLockWithHolder(
   dbPath: string,
   operation: OwnerQuoteLockOperation,
   acquire: () => void,
 ): () => void {
-  let opened: { readonly fd: number; readonly holderPath: string };
+  let registration: LockRegistration;
   try {
-    opened = openHolderFileForWriteLock(dbPath);
+    registration = registerLockWaiter(dbPath, operation);
   } catch (err: unknown) {
     throw toCacheIoError(err, dbPath);
   }
-  let fdOpen = true;
+  const { holderPath } = registration;
   try {
     acquire();
-    recordAndCloseAcquiredHolder(opened.fd, operation);
-    fdOpen = false;
+    markLockHeld(registration);
   } catch (err: unknown) {
-    if (fdOpen) closeFdQuietly(opened.fd);
-    removeFileQuietly(opened.holderPath);
+    removeFileQuietly(holderPath);
     throw toCacheIoError(err, dbPath);
   }
   return () => {
-    removeFileQuietly(opened.holderPath);
+    removeFileQuietly(holderPath);
   };
 }
 

@@ -15,6 +15,7 @@ import {
   getErrorCode,
   type OwnerQuoteLockHolder,
   type OwnerQuoteLockOperation,
+  type OwnerQuoteLockProcess,
   type PrePushUpdate,
 } from "@orca-board/leak-scan";
 
@@ -206,18 +207,29 @@ export function sanitizeOwnerQuoteCodeToken(raw: string | undefined): string | n
   return cleaned.length > 0 ? cleaned.slice(0, 40) : null;
 }
 
+function isReportablePid(pid: number): boolean {
+  return Number.isSafeInteger(pid) && pid > 0;
+}
+
+function describeLockProcess(lockProcess: OwnerQuoteLockProcess): string {
+  return `pid=${String(lockProcess.pid)}，操作：${LOCK_OPERATION_LABELS[lockProcess.operation]}`;
+}
+
 function formatSqliteLockTimeout(
   detail: string,
   lockHolder: OwnerQuoteLockHolder | null,
   actionVerb: "推" | "发",
 ): string {
-  if (
-    lockHolder?.kind === "toolchain" &&
-    Number.isSafeInteger(lockHolder.pid) &&
-    lockHolder.pid > 0
-  ) {
-    const opLabel = LOCK_OPERATION_LABELS[lockHolder.operation];
-    return `原话库正被本工具链进程占用（pid=${String(lockHolder.pid)}，操作：${opLabel}）、等待锁超时（${detail}），不能查就不${actionVerb}，请稍后重试。`;
+  if (lockHolder?.kind === "toolchain" && isReportablePid(lockHolder.pid)) {
+    return `原话库正被本工具链进程占用（${describeLockProcess(lockHolder)}）、等待锁超时（${detail}），不能查就不${actionVerb}，请稍后重试。`;
+  }
+  const candidates =
+    lockHolder?.kind === "unconfirmed"
+      ? lockHolder.candidates.filter((candidate) => isReportablePid(candidate.pid))
+      : [];
+  if (candidates.length > 0) {
+    const listed = candidates.map(describeLockProcess).join("；");
+    return `原话库正被占用、等待锁超时（${detail}），占用者未确认：可能是刚拿到锁的本工具链进程（${listed}），也可能是未登记的外部或未知进程。不能查就不${actionVerb}，请稍后重试或检查占用原话库的进程。`;
   }
   return `原话库正被未登记的外部或未知进程占用、等待锁超时（${detail}），不能查就不${actionVerb}，请稍后重试或检查占用原话库的进程。`;
 }

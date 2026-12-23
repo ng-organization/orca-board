@@ -5,6 +5,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeSync,
@@ -19,8 +20,13 @@ const STALE_RESET_LOCK_MS = 120_000;
 const DEAD_PID_GRACE_MS = 100;
 const LOCK_SPIN_SLEEP_MS = 10;
 const YIELD_MAX_STEPS = 12;
-const MAX_HOLDER_OPEN_ATTEMPTS = 8;
-const HOLDER_RECORD_RE = /^([1-9][0-9]{0,11}):(update|init|repair|reset):([0-9]{1,16})$/u;
+/**
+ * A held record is `<pid>:<operation>:<ms>`; a queued one carries the `waiting:` prefix.
+ * Releases that predate the prefix accept only the held form, so they read a queued record
+ * exactly like the empty file they used to write while waiting: a waiter, never a holder.
+ */
+const WAITING_PREFIX = "waiting:";
+const HOLDER_RECORD_RE = /^(waiting:)?([1-9][0-9]{0,11}):(update|init|repair|reset):([0-9]{1,16})$/u;
 const POSITIVE_PID_RE = /^[1-9][0-9]{0,11}$/u;
 const SLEEP_WAIT_ARRAY = new Int32Array(new SharedArrayBuffer(4));
 
@@ -28,9 +34,27 @@ let nextHolderSeq = 0;
 
 export type OwnerQuoteLockOperation = "update" | "init" | "repair" | "reset";
 
+export interface OwnerQuoteLockProcess {
+  readonly pid: number;
+  readonly operation: OwnerQuoteLockOperation;
+}
+
+/**
+ * `unconfirmed`: nobody has a held record, but these live toolchain processes registered as
+ * waiting. One of them may have just taken the lock, or an unregistered process may hold it.
+ */
 export type OwnerQuoteLockHolder =
-  | { readonly kind: "toolchain"; readonly pid: number; readonly operation: OwnerQuoteLockOperation }
+  | ({ readonly kind: "toolchain" } & OwnerQuoteLockProcess)
+  | { readonly kind: "unconfirmed"; readonly candidates: readonly OwnerQuoteLockProcess[] }
   | { readonly kind: "unregistered" };
+
+interface HolderRecord extends OwnerQuoteLockProcess {
+  readonly state: "held" | "waiting";
+}
+
+export interface LockRegistration extends OwnerQuoteLockProcess {
+  readonly holderPath: string;
+}
 
 interface ParsedHolderFileName {
   readonly pid: number;
@@ -52,15 +76,14 @@ function parseOperationToken(raw: string | undefined): OwnerQuoteLockOperation |
   return null;
 }
 
-function parseHolderRecord(
-  raw: string,
-): { readonly pid: number; readonly operation: OwnerQuoteLockOperation } | null {
+function parseHolderRecord(raw: string): HolderRecord | null {
   const match = HOLDER_RECORD_RE.exec(raw.trim());
-  const pidText = match?.[1];
-  const operation = parseOperationToken(match?.[2]);
+  const pidText = match?.[2];
+  const operation = parseOperationToken(match?.[3]);
   if (pidText === undefined || operation === null) return null;
   const pid = Number.parseInt(pidText, 10);
-  return Number.isSafeInteger(pid) && pid > 0 ? { pid, operation } : null;
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  return { state: match?.[1] === undefined ? "held" : "waiting", pid, operation };
 }
 
 function holderFilePrefix(dbPath: string): string {
@@ -99,9 +122,7 @@ export function closeFdQuietly(fd: number): void {
   }
 }
 
-function readHolderFileQuietly(
-  filePath: string,
-): { readonly pid: number; readonly operation: OwnerQuoteLockOperation } | null {
+function readHolderFileQuietly(filePath: string): HolderRecord | null {
   try {
     return parseHolderRecord(readFileSync(filePath, "utf8"));
   } catch (err: unknown) {
@@ -143,7 +164,7 @@ function hasWaitingUnacquiredProcess(dbPath: string): boolean {
       removeFileQuietly(fullPath);
       continue;
     }
-    if (readHolderFileQuietly(fullPath) !== null) return false;
+    if (readHolderFileQuietly(fullPath)?.state === "held") return false;
     hasWaiter = true;
   }
   return hasWaiter;
@@ -159,16 +180,11 @@ export function yieldToPendingWriteWaiters(dbPath: string): number {
   return yieldedSteps;
 }
 
-export function inspectActiveLockHolder(
-  dbPath: string,
-  resetLockFileName: string = RESET_LOCK_FILENAME,
-): OwnerQuoteLockHolder {
+/** Records of other live processes; the inspecting process is never its own suspect. */
+function listOtherLiveRecords(dbPath: string): readonly HolderRecord[] {
   const dir = dirname(dbPath);
-  const resetHolder = readHolderFileQuietly(join(dir, resetLockFileName));
-  if (resetHolder !== null && isPidAlive(resetHolder.pid)) {
-    return { kind: "toolchain", pid: resetHolder.pid, operation: resetHolder.operation };
-  }
   const prefix = holderFilePrefix(dbPath);
+  const records: HolderRecord[] = [];
   for (const name of listDirEntriesQuietly(dir)) {
     const entry = parseHolderFileName(name, prefix);
     if (entry === null) continue;
@@ -178,48 +194,85 @@ export function inspectActiveLockHolder(
       continue;
     }
     const record = readHolderFileQuietly(fullPath);
-    if (record === null) continue;
-    if (isPidAlive(record.pid)) {
-      return { kind: "toolchain", pid: record.pid, operation: record.operation };
-    }
-    removeFileQuietly(fullPath);
+    if (record === null || record.pid === process.pid) continue;
+    if (isPidAlive(record.pid)) records.push(record);
+    else removeFileQuietly(fullPath);
   }
+  return records;
+}
+
+function readOtherLiveResetHolder(lockPath: string): OwnerQuoteLockProcess | null {
+  const record = readHolderFileQuietly(lockPath);
+  if (record === null || record.pid === process.pid || !isPidAlive(record.pid)) return null;
+  return { pid: record.pid, operation: record.operation };
+}
+
+export function inspectActiveLockHolder(
+  dbPath: string,
+  resetLockFileName: string = RESET_LOCK_FILENAME,
+): OwnerQuoteLockHolder {
+  const resetHolder = readOtherLiveResetHolder(join(dirname(dbPath), resetLockFileName));
+  const records = listOtherLiveRecords(dbPath);
+  const waiting = new Map<number, OwnerQuoteLockProcess>();
+  for (const { state, pid, operation } of records) {
+    if (state === "waiting") waiting.set(pid, { pid, operation });
+  }
+  // A process resetting the database can itself be queued for the SQLite write lock.
+  if (resetHolder !== null && !waiting.has(resetHolder.pid)) {
+    return { kind: "toolchain", ...resetHolder };
+  }
+  const held = records.find((record) => record.state === "held");
+  if (held !== undefined) return { kind: "toolchain", pid: held.pid, operation: held.operation };
+  if (waiting.size > 0) return { kind: "unconfirmed", candidates: [...waiting.values()] };
   return { kind: "unregistered" };
 }
 
-export function openHolderFileForWriteLock(
-  dbPath: string,
-): { readonly fd: number; readonly holderPath: string } {
-  const dir = dirname(dbPath);
-  const prefix = holderFilePrefix(dbPath);
-  let lastError: unknown;
-  for (let attempt = 0; attempt < MAX_HOLDER_OPEN_ATTEMPTS; attempt += 1) {
-    nextHolderSeq += 1;
-    const fileName = `${prefix}${String(process.pid)}.${PROCESS_HOLDER_TAG}.${String(nextHolderSeq)}`;
-    const holderPath = join(dir, fileName);
+/**
+ * Publishes `line` at `holderPath` by renaming a finished file over it, so a process stopped at
+ * any point leaves either the previous record or the new one, never a partial one. The temporary
+ * name still parses as a holder file, which lets every release clean it up once its owner dies.
+ */
+function publishHolderRecord(holderPath: string, line: string): void {
+  const tempPath = `${holderPath}.next`;
+  removeFileQuietly(tempPath);
+  try {
+    const fd = openSync(tempPath, "wx", 0o600);
     try {
-      const fd = openSync(holderPath, "wx", 0o600);
       fchmodSync(fd, 0o600);
-      return { fd, holderPath };
-    } catch (err: unknown) {
-      lastError = err;
-      if (getErrorCode(err) === "EEXIST") {
-        removeFileQuietly(holderPath);
-        continue;
-      }
-      throw err;
+      writeSync(fd, line, 0, "utf8");
+    } finally {
+      closeSync(fd);
     }
+    renameSync(tempPath, holderPath);
+  } catch (err: unknown) {
+    removeFileQuietly(tempPath);
+    throw err;
   }
-  throw lastError instanceof Error ? lastError : new Error("Unable to allocate lock holder file");
 }
 
-export function recordAndCloseAcquiredHolder(
-  fd: number,
+function formatHeldRecord(pid: number, operation: OwnerQuoteLockOperation): string {
+  return `${String(pid)}:${operation}:${String(Date.now())}\n`;
+}
+
+/** Call before trying to take the write lock: from here on others can name this process. */
+export function registerLockWaiter(
+  dbPath: string,
   operation: OwnerQuoteLockOperation,
-): void {
-  const line = `${String(process.pid)}:${operation}:${String(Date.now())}\n`;
-  writeSync(fd, line, 0, "utf8");
-  closeSync(fd);
+): LockRegistration {
+  const { pid } = process;
+  nextHolderSeq += 1;
+  const fileName = `${holderFilePrefix(dbPath)}${String(pid)}.${PROCESS_HOLDER_TAG}.${String(nextHolderSeq)}`;
+  const holderPath = join(dirname(dbPath), fileName);
+  publishHolderRecord(holderPath, `${WAITING_PREFIX}${formatHeldRecord(pid, operation)}`);
+  return { holderPath, pid, operation };
+}
+
+/** Call once the write lock is actually held. */
+export function markLockHeld(registration: LockRegistration): void {
+  publishHolderRecord(
+    registration.holderPath,
+    formatHeldRecord(registration.pid, registration.operation),
+  );
 }
 
 function tryClearStaleResetLock(lockPath: string): void {
@@ -244,7 +297,7 @@ function tryOpenResetLockFd(lockPath: string): number | null {
   try {
     fd = openSync(lockPath, "wx", 0o600);
     fchmodSync(fd, 0o600);
-    writeSync(fd, `${String(process.pid)}:reset:${String(Date.now())}\n`, 0, "utf8");
+    writeSync(fd, formatHeldRecord(process.pid, "reset"), 0, "utf8");
     return fd;
   } catch (err: unknown) {
     if (fd !== null) closeFdQuietly(fd);
@@ -266,7 +319,12 @@ export function waitForResetLockFd(
   while (lockFd === null) {
     tryClearStaleResetLock(lockPath);
     if (Date.now() >= deadline) {
-      return { kind: "timeout", holder: inspectActiveLockHolder(dbPath, lockFileName) };
+      const resetHolder = readOtherLiveResetHolder(lockPath);
+      const holder: OwnerQuoteLockHolder =
+        resetHolder !== null
+          ? { kind: "toolchain", ...resetHolder }
+          : inspectActiveLockHolder(dbPath, lockFileName);
+      return { kind: "timeout", holder };
     }
     Atomics.wait(SLEEP_WAIT_ARRAY, 0, 0, LOCK_SPIN_SLEEP_MS);
     lockFd = tryOpenResetLockFd(lockPath);
