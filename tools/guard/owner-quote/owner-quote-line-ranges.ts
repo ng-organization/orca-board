@@ -101,7 +101,7 @@ function formatSafeFileLabel(
 type CheckText = (text: string) => OwnerQuoteCheckResult;
 
 function hasMessageHit(subject: PrePushAddedCommit | PrePushAddedTag, checkText: CheckText): boolean {
-  return [subject.message, subject.messageAsUtf8 ?? ""].some((text) => text.trim().length > 0 && checkText(text).matched);
+  return [subject.message, ...(subject.otherMessages ?? [])].some((text) => text.trim().length > 0 && checkText(text).matched);
 }
 
 function hasPersonHit(subject: PrePushAddedCommit | PrePushAddedTag, checkText: CheckText): boolean {

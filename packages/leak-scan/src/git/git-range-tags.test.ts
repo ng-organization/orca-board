@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decodeGitObjectText, readGitIdentity } from "./git-range-tags.ts";
+import { decodeGitObjectText, readGitIdentity, splitBatchObjects } from "./git-range-tags.ts";
 
 const AUTHOR_LINE = "author Test <test@example.invalid> 1700000000 +0000";
 const GBK_ZHONGWEN = Buffer.from([0xd6, 0xd0, 0xce, 0xc4]);
@@ -37,11 +37,39 @@ it.each([
   { label: "编码名是空的", bytes: objectBytes("", "clean"), reason: /unknown encoding/u },
   { label: "UTF-16 读不了提交头", bytes: objectBytes("UTF-16LE", "clean"), reason: /cannot be in/u },
   { label: "字节跟标记对不上", bytes: objectBytes("GBK", Buffer.from([0xff, 0xff])), reason: /do not match/u },
+  ...["US-ASCII", "ascii", "ANSI_X3.4-1968"].flatMap((marker) => [
+    { label: `标记 ${marker}，字节是 GBK`, bytes: objectBytes(marker, GBK_ZHONGWEN), reason: /do not match/u },
+    { label: `标记 ${marker}，字节是 UTF-8`, bytes: objectBytes(marker, "中文"), reason: /do not match/u },
+  ]),
   { label: "没标记又不是 UTF-8", bytes: objectBytes(undefined, GBK_ZHONGWEN), reason: /not valid UTF-8/u },
 ])("解不出来就说为什么，不带内容：$label", ({ bytes, reason }) => {
   const res = decodeGitObjectText(bytes);
   expect(res.ok ? "" : res.reason).toMatch(reason);
   expect(res.ok ? "" : res.reason).not.toMatch(/x-no-such-charset|clean|\ufffd/u);
+});
+
+it("标记 US-ASCII、内容也是纯英文：照常读", () => {
+  expect(readBodies(objectBytes("US-ASCII", "plain subject"))).toEqual(["plain subject"]);
+});
+
+it.each(["ISO-8859-1", "windows-1252"])("标记 %s、字节其实是 GBK：多给一份按 GB18030 读的", (marker) => {
+  expect(readBodies(objectBytes(marker, GBK_ZHONGWEN))).toContain("中文");
+});
+
+it("标记 ISO-8859-1、字节真是西文：不拿 GB18030 乱读", () => {
+  const bytes = Buffer.from("Mise à jour du café", "latin1");
+  expect(readBodies(objectBytes("ISO-8859-1", bytes))).toEqual(["Mise à jour du café", bytes.toString("utf8")]);
+});
+
+it.each([
+  { label: "类型不对", output: "a1 tag 3\nabc\n" },
+  { label: "对象不在", output: "a1 missing\n" },
+  { label: "内容少了几个字节", output: "a1 commit 3\nab" },
+  { label: "只差结尾的换行", output: "a1 commit 3\nabc" },
+  { label: "什么都没吐", output: "" },
+])("批量取对象，$label：当成没取到，不当成取完了", ({ output }) => {
+  expect(splitBatchObjects(Buffer.from("a1 commit 3\nabc\n"), "commit", ["a1"])).toEqual({ ok: true, objects: [Buffer.from("abc")] });
+  expect(splitBatchObjects(Buffer.from(output), "commit", ["a1"]).ok).toBe(false);
 });
 
 it("只认提交头里的编码标记：正文和续行里的不算", () => {
@@ -50,10 +78,11 @@ it("只认提交头里的编码标记：正文和续行里的不算", () => {
   expect(readBodies(signed)).toEqual(["正文"]);
 });
 
-it("名字和邮箱：写坏的行也不丢字", () => {
+it("名字和邮箱：写坏的行也读得全，只不读最后一个 > 后面的", () => {
   const read = (line: string): unknown => readGitIdentity(`tree 0\n${line}\nother x`, "author");
   expect(read(AUTHOR_LINE)).toEqual({ name: "Test", email: "test@example.invalid" });
   expect(read("author A <b> C <d> 1 +0000")).toEqual({ name: "A", email: "b> C <d" });
+  expect(read("author A <b> 这里不查 1 +0000")).toEqual({ name: "A", email: "b" });
   expect(read("author 没有邮箱")).toEqual({ name: "没有邮箱", email: "" });
   expect(read("author A> <b 1")).toEqual({ name: "A> <b 1", email: "" });
   expect(read("committer A <b> 1 +0000")).toEqual({ name: "", email: "" });

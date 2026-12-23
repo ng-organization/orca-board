@@ -1,3 +1,4 @@
+import { decodeLabeledText } from "../shared/binary-text.ts";
 import { captureReadOnlyGitBuffer, captureReadOnlyGitText, formatGitFailure } from "./git-command.ts";
 import type {
   ExtractedGitTag,
@@ -20,14 +21,8 @@ export interface GitObjectView {
   readonly body: string;
 }
 
-/**
- * `views[0]` is the text as the object's own encoding header says. That header may be
- * wrong without any decoding error, so whenever reading the same bytes as UTF-8 gives
- * something else, that reading follows as `views[1]` and has to be checked as well.
- */
-type GitObjectText =
-  | { readonly ok: true; readonly views: readonly [GitObjectView, ...GitObjectView[]] }
-  | { readonly ok: false; readonly reason: string };
+/** Every reading of one object that has to be checked; the first follows its own encoding header. */
+export type GitObjectViews = readonly [GitObjectView, ...GitObjectView[]];
 
 const HEADER_END = "\n\n";
 const ENCODING_PREFIX = "encoding ";
@@ -39,24 +34,6 @@ function toView(text: string): GitObjectView {
     : { text, header: text.slice(0, end), body: text.slice(end + HEADER_END.length) };
 }
 
-function createStrictDecoder(label: string): TextDecoder | null {
-  try {
-    return new TextDecoder(label, { fatal: true });
-  } catch (err: unknown) {
-    if (err instanceof RangeError) return null;
-    throw err;
-  }
-}
-
-function decodeStrictly(decoder: TextDecoder, bytes: Uint8Array): string | null {
-  try {
-    return decoder.decode(bytes);
-  } catch (err: unknown) {
-    if (err instanceof TypeError) return null;
-    throw err;
-  }
-}
-
 function readEncodingHeader(bytes: Buffer): string | undefined {
   return toView(bytes.toString("latin1"))
     .header.split("\n")
@@ -65,31 +42,33 @@ function readEncodingHeader(bytes: Buffer): string | undefined {
     .trim();
 }
 
+const UNREADABLE_MARKED = {
+  unknown_encoding: "its encoding header names an unknown encoding",
+  not_ascii_compatible: "its encoding header names an encoding that git objects cannot be in",
+  mismatch: "its bytes do not match its encoding header",
+} as const;
+
 /**
  * Decodes the raw bytes of a commit or tag object. Anything that cannot be decoded is
  * reported, never replaced by a lossy text: a check that cannot read must not say clean.
  * Reasons never quote the object, not even the encoding name it claims.
  */
-export function decodeGitObjectText(bytes: Buffer): GitObjectText {
+export function decodeGitObjectText(
+  bytes: Buffer,
+): { readonly ok: true; readonly views: GitObjectViews } | { readonly ok: false; readonly reason: string } {
   const marker = readEncodingHeader(bytes);
-  const decoder = createStrictDecoder(marker ?? "utf-8");
-  if (decoder === null) return { ok: false, reason: "its encoding header names an unknown encoding" };
-  // Git keeps the header lines in ASCII, so an encoding that reads ASCII differently (UTF-16) cannot be right.
-  if (marker !== undefined && decodeStrictly(decoder, Buffer.from(marker, "latin1")) !== marker) {
-    return { ok: false, reason: "its encoding header names an encoding that git objects cannot be in" };
-  }
-  const text = decodeStrictly(decoder, bytes);
-  if (text === null) {
+  const decoded = decodeLabeledText(bytes, marker);
+  if (!decoded.ok) {
     return {
       ok: false,
       reason:
         marker === undefined
           ? "it has no encoding header and is not valid UTF-8"
-          : "its bytes do not match its encoding header",
+          : UNREADABLE_MARKED[decoded.reason],
     };
   }
-  const asUtf8 = bytes.toString("utf8");
-  return { ok: true, views: asUtf8 === text ? [toView(text)] : [toView(text), toView(asUtf8)] };
+  const [main, ...others] = decoded.readings;
+  return { ok: true, views: [toView(main), ...others.map(toView)] };
 }
 
 export interface GitIdentity {
@@ -98,8 +77,9 @@ export interface GitIdentity {
 }
 
 /**
- * Reads who a header names in `role`. A malformed line is never cut short: what precedes
- * the first `<` is the name, everything from there to the last `>` is the email.
+ * Reads who a header names in `role`. What precedes the first `<` is the name, everything
+ * from there to the last `>` is the email, even when a malformed line has more brackets.
+ * What follows the last `>`, normally the date, is left out.
  */
 export function readGitIdentity(header: string, role: "author" | "committer" | "tagger"): GitIdentity {
   const prefix = `${role} `;
@@ -115,9 +95,11 @@ export function readGitIdentity(header: string, role: "author" | "committer" | "
     : { name: value.slice(0, open).trim(), email: value.slice(open + 1, close) };
 }
 
-export type GitObjectViews = Extract<GitObjectText, { readonly ok: true }>["views"];
-
-function splitBatchObjects(
+/**
+ * Splits `git cat-file --batch` output. The type and the length of every object are checked:
+ * output that is cut short or out of step must never pass for fewer objects to look at.
+ */
+export function splitBatchObjects(
   output: Buffer,
   type: "commit" | "tag",
   shas: readonly string[],
@@ -250,14 +232,16 @@ async function peelSingleTagChain(params: {
       tags.push({ refName: input.refName, sha: currentSha, content: tag.text });
       const shortSha = currentSha.slice(0, 8);
       const prefix = `tag (${shortSha}, ${refToken})`;
-      virtualFiles.push({
-        locationPrefix: prefix,
-        safeLocationPrefix: prefix,
-        lines: tag.text.split("\n").map((text, idx) => ({
-          location: `${prefix} line ${String(idx + 1)}`,
-          text,
-        })),
-      });
+      for (const view of tag.views) {
+        virtualFiles.push({
+          locationPrefix: prefix,
+          safeLocationPrefix: prefix,
+          lines: view.text.split("\n").map((text, idx) => ({
+            location: `${prefix} line ${String(idx + 1)}`,
+            text,
+          })),
+        });
+      }
     }
     if (tag.targetSha === null || tag.targetSha === currentSha) break;
     currentSha = tag.targetSha;
