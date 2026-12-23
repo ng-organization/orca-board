@@ -40,6 +40,18 @@ export interface WorkGroupReconcileDeps {
   readonly logger: ServerLogger;
   readonly now: () => Date;
   readonly onReportAdvanced: (groupId: WorkGroupDocGroupId) => void;
+  /** 只有标签时，占位进收件箱后等多久才叫醒负责人（毫秒）。 */
+  readonly reportLabelWakeDelayMs?: number;
+  /** 后台关闭时停掉还在等的叫醒。 */
+  readonly closeSignal?: AbortSignal;
+}
+
+function labelWakeOptions(deps: WorkGroupReconcileDeps) {
+  return {
+    logger: deps.logger,
+    ...(deps.reportLabelWakeDelayMs !== undefined ? { reportLabelWakeDelayMs: deps.reportLabelWakeDelayMs } : {}),
+    ...(deps.closeSignal !== undefined ? { closeSignal: deps.closeSignal } : {}),
+  };
 }
 
 async function readInboxesByGroupId(
@@ -178,6 +190,7 @@ export async function reconcileWorkGroupSnapshot(
           machineCtx,
           nowIso,
           onReportAdvanced: deps.onReportAdvanced,
+          ...labelWakeOptions(deps),
         });
       } catch (err: unknown) {
         deps.logger.warn("work_group_snapshot_terminal_reconcile_failed", {
@@ -212,7 +225,7 @@ export async function reconcileWorkGroupFactEvent(
       store: deps.store,
       nowIso,
     };
-    await reconcileSingleTerminalReport({
+    const { wakeSettled } = await reconcileSingleTerminalReport({
       herdrClient: deps.herdrClient,
       herdrDispatch: deps.herdrDispatch,
       address: event.terminal,
@@ -220,7 +233,9 @@ export async function reconcileWorkGroupFactEvent(
       machineCtx: await loadFreshMachineLookup(ctx),
       nowIso,
       onReportAdvanced: deps.onReportAdvanced,
+      ...labelWakeOptions(deps),
     });
+    await wakeSettled;
   } catch (err: unknown) {
     deps.logger.warn("work_group_event_reconcile_failed", {
       eventType: event.type,
