@@ -1,6 +1,7 @@
 // GET /quota/agents/{agentId} 的账号池归属：先认 orca.account 标签，再按终端的进程树对 agy-swap 报的 runningInstances，都认不出就不猜。
 // 只看外面看得到的：真后台 + 假 herdr-core（conversation-header-test-fixture.ts），只经 HTTP。整份共用一个后台与两棵真进程树：
 // - inUse：最里层进程在 agy-swap 的 runningInstances 里，归 7 号；stray：不在任何账号名下。
+// - agy 终端的前台进程是最里层的 agy，跟终端根进程不是同一个：收集进程树时漏传根 PID，就连不到终端、认不出账号。
 // - PATH 最前面放一个什么都不吐的假 pgrep，macOS 上只能靠 ps 父子表往下认（本机 pgrep 收不到 agy-swap 下的子进程时就是这样）；
 //   Linux 上后台按 /proc 收进程树、不调 pgrep。
 // - 查额度命令故意慢 400 毫秒，beforeAll 里几个请求同时来，看冷启动时是不是只执行一次；之后整份测试都在 3 分钟缓存内。
@@ -66,9 +67,9 @@ async function startFleet(): Promise<Fleet> {
     terminals: [
       { address: "claude-labeled", app: "claude-code", argv: ["claude"], labels: { "orca.account": "claude-hot" } },
       { address: "claude-stray", app: "claude-code", argv: ["claude"], pid: stray.rootPid },
-      { address: "agy-on-claude", app: "agy", argv: ["agy", "--model", "claude-opus-5-5-high"], pid: inUse.rootPid },
-      { address: "agy-on-gemini", app: "agy", argv: ["agy", "--model", "gemini-4-neon-high"], pid: inUse.rootPid },
-      { address: "agy-stray", app: "agy", argv: ["agy", "--model", "gemini-4-neon-high"], pid: stray.rootPid },
+      { address: "agy-on-claude", app: "agy", argv: ["agy", "--model", "claude-opus-5-5-high"], pid: inUse.rootPid, foregroundPid: inUse.leafPid },
+      { address: "agy-on-gemini", app: "agy", argv: ["agy", "--model", "gemini-4-neon-high"], pid: inUse.rootPid, foregroundPid: inUse.leafPid },
+      { address: "agy-stray", app: "agy", argv: ["agy", "--model", "gemini-4-neon-high"], pid: stray.rootPid, foregroundPid: stray.leafPid },
       { address: "codex", app: "codex", argv: ["codex"], labels: { "orca.account": "codex-solo" } },
     ],
   });
