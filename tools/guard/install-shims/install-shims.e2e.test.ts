@@ -1,8 +1,7 @@
 // 真装好的替身拦什么、放什么。整个文件共用一次安装：用安装命令从一份假的主检出装到临时账号的默认位置，
 // 装完把主检出弄坏、把 orca-board/ 数据目录整个删掉。下面每条都在这个状态下跑，所以同时证明替身不依赖这两处。
 import { existsSync, statSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
@@ -30,6 +29,7 @@ import {
   createPushRepo,
   createShimAccount,
   dumpShimEnvLine,
+  findUsableStrace,
   installObservedGh,
   linesReferencing,
   pushMain,
@@ -49,6 +49,7 @@ let observedGh: Awaited<ReturnType<typeof installObservedGh>>;
 let install: Awaited<ReturnType<typeof runInstallerCli>>;
 let reinstall: Awaited<ReturnType<typeof runInstallerCli>>;
 let oldRoot: string;
+let checkout: string;
 let gitShim: string;
 let ghShim: string;
 let newRoot: string;
@@ -70,10 +71,16 @@ beforeAll(async () => {
   newRoot = join(account.xdgData, "orca-board-shims");
   orcaDataBefore = await snapshotTree(account.orcaDataDir);
   await writePrivateConfig(join(account.xdgConfig, "orca-board", "gitleaks-private.toml"));
-  const checkout = join(fx.tempDir, "fake-main-checkout");
+  checkout = join(fx.tempDir, "fake-main-checkout");
   await createFakeMainCheckout(checkout);
+});
 
+// 两次安装各占一个钩子，时限分开算
+beforeAll(async () => {
   install = await runInstallerCli(fx, account, ["--source-root", checkout]);
+});
+
+beforeAll(async () => {
   reinstall = await runInstallerCli(fx, account, ["--source-root", checkout]);
   orcaDataAfter = await snapshotTree(account.orcaDataDir);
   await removeReadOnlyTree(account.orcaDataDir, "orca-board");
@@ -115,7 +122,12 @@ it("不传目录参数时装到账号级默认位置，启动文件写死新快�
   const digest = /ORCA_BOARD_SHIM_DIGEST='([0-9a-f]{64})'/u.exec(git)?.[1];
   expect(await computeSnapshotDigest(releaseDir)).toMatchObject({ ok: true, digest });
   expect(await verifySnapshotReadonlyPermissions(releaseDir)).toBe(true);
-  expect(statSync(join(releaseDir, "check-git-push.mjs")).mode & 0o222).toBe(0);
+  // 同机别的账号能改写启动文件或快照，就绕过了全部检查
+  const modeOf = (path: string): string => (statSync(path).mode & 0o7777).toString(8);
+  expect([gitShim, ghShim, newRoot, join(newRoot, "releases")].map(modeOf)).toEqual(["755", "755", "755", "755"]);
+  const snapshot = [releaseDir, ...(await readdir(releaseDir, { recursive: true })).map((rel) => join(releaseDir, rel))];
+  expect(snapshot).toContain(join(releaseDir, "check-git-push.mjs"));
+  for (const path of snapshot) expect(["444", "555"], path).toContain(modeOf(path));
   for (const [text, entry] of [[git, "check-git-push.mjs"], [gh, "check-outbound-github.mjs"]] as const) {
     expect(text.startsWith(`#!${fx.bashPath}\n`)).toBe(true);
     expect(text).toContain(`ORCA_BOARD_SHIM_DIGEST='${String(digest)}'`);
@@ -146,7 +158,7 @@ it("git 推送：干净提交推得上去；密钥、私人词，以及 --attr-s
   const secret = await pushMain(gitShim, repo, runEnv);
   expect(secret.code).not.toBe(0);
   expect(secret.stderr).toContain("github-pat");
-  expect(secret.stderr).not.toContain(token);
+  expect(secret.stdout + secret.stderr).not.toContain(token);
   expect(await repo.remoteMain()).toBe(cleanSha);
 
   await repo.commitOnRemoteMain("主机 fake-host-alpha-88\n");
@@ -172,7 +184,7 @@ it("gh：只读命令和干净评论原样交给真 gh；正文带密钥或私�
     const blocked = await runGhShim(["issue", "comment", "61", "--body", body]);
     expect(blocked.code).toBe(1);
     expect(blocked.stderr).toContain(rule);
-    expect(blocked.stderr).not.toContain(token);
+    expect(blocked.stdout + blocked.stderr).not.toContain(token);
   }
   expect((await observedGh.calls()).slice(before)).toEqual([view, comment]);
 });
@@ -292,17 +304,8 @@ it("gh 正文带原话被拦，真 gh 零调用；带上放行码才发得出去
   expect((await observedGh.calls()).slice(before)).toEqual([args]);
 });
 
-/** 有 strace 且能跟踪子进程才用。 */
-async function findUsableStrace(): Promise<string | null> {
-  const dir = (process.env["PATH"] ?? "").split(delimiter).find((d) => d !== "" && existsSync(join(d, "strace")));
-  if (dir === undefined) return null;
-  const strace = join(dir, "strace");
-  const probe = await spawnCommand({ bin: strace, args: ["-f", "-qq", "-o", "/dev/null", process.execPath, "-e", "0"], cwd: tmpdir(), env: runEnv });
-  return probe.code === 0 ? strace : null;
-}
-
 it("跟踪替身推送的全部子进程：没有任何系统调用碰到 orca-board/ 数据目录", async () => {
-  const strace = await findUsableStrace();
+  const strace = await findUsableStrace(runEnv);
   if (strace === null) {
     // 本机没有 strace 或不让跟踪时测不了；CI 上必须真跑到，不然这条等于没测。
     if (process.env["CI"] !== undefined) throw new Error("CI 上缺能用的 strace");
@@ -313,15 +316,17 @@ it("跟踪替身推送的全部子进程：没有任何系统调用碰到 orca-b
   await writeFile(join(account.orcaDataDir, "orca-board.sqlite"), "fake orca db\n", "utf8");
   const traceFile = join(fx.tempDir, "push-trace");
   const env = { ...account.env, PATH: [dirname(gitShim), fx.toolBinDir].join(delimiter) };
-  const tracedPush = async (): Promise<number | null> => {
+  const tracedPush = (): ReturnType<typeof spawnCommand> => {
     const args = ["-f", "-qq", "-y", "-s", "4096", "-A", "-e", "trace=%file,fchdir", "-o", traceFile, "--", gitShim, "push", "origin", "main"];
-    return (await spawnCommand({ bin: strace, args, cwd: repo.localRepo, env })).code;
+    return spawnCommand({ bin: strace, args, cwd: repo.localRepo, env });
   };
   const sha = await repo.commitOnRemoteMain("nothing private here\n");
-  expect(await tracedPush()).toBe(0);
+  expect((await tracedPush()).code).toBe(0);
   expect(await repo.remoteMain()).toBe(sha);
   await repo.commitOnRemoteMain(`token=${buildFakeGitHubToken()}\n`);
-  expect(await tracedPush()).not.toBe(0);
+  const blocked = await tracedPush();
+  expect(blocked.code).not.toBe(0);
+  expect(blocked.stderr).toContain("github-pat");
   expect(await repo.remoteMain()).toBe(sha);
 
   const trace = await readFile(traceFile, "utf8");

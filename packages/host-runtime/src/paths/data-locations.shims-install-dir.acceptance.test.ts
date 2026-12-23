@@ -1,6 +1,6 @@
 // #279 验收预写：第 1 条的算法一半。防泄露替身的账号级默认安装位置由 host-runtime 算、从包入口导出，
 // 跟私人词文件同一类：只看 HOME 和 XDG_DATA_HOME（不是绝对路径时按没设算），不跟 ORCA_HOME 走。
-// 安装程序真装到这里的那一半在 tools/guard/install-shims/install-shims.account-location.acceptance.e2e.test.ts。
+// 安装程序真装到这里的那一半在 tools/guard/install-shims/install-shims.e2e.test.ts。
 // 测试假定的导出名：resolveShimsInstallDir(options?: { env?, homeDir? })，跟 resolvePrivateGitleaksConfigFile 同一个入参。
 import { expect, it } from "vitest";
 import { resolveShimsInstallDir } from "../index.ts";

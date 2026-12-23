@@ -1,9 +1,10 @@
 // 安装时选哪份工具、认哪份私人词配置。只解析路径，不打包、不写文件。
-// 只替换 node:fs/promises 的 stat 两处：系统目录里的 git、gh、gitleaks 当作不存在（不然总是先找到系统自带的，
-// 轮不到测试摆的假工具，拦没拦都看不出来）；临时目录的上级当作 root 独占（/tmp 人人可写，不然摆什么都不可信）。
+// 只替换 node:fs/promises 的 stat 三处：系统目录里的 git、gh、gitleaks 当作不存在（不然总是先找到系统自带的，
+// 轮不到测试摆的假工具，拦没拦都看不出来）；临时目录的上级当作 root 独占（/tmp 人人可写，不然摆什么都不可信）；
+// 指定的一个文件可以当作是别的账号的（测试进程改不了属主）。
 import type * as FsPromises from "node:fs/promises";
 import type { PathLike } from "node:fs";
-import { chmod, mkdir, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import { delimiter, dirname, join, relative } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { createIsolatedToolBin, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
@@ -11,7 +12,7 @@ import { createGuardTempDir, removeGuardTempDir } from "../../testing/fixtures/g
 import { writePrivateConfig } from "./installed-shims-test-fixture.ts";
 import { resolveAllInstallPaths, type InstallShimsParams, type ResolvedInstallPaths } from "./shim-installer-paths.ts";
 
-const fakeFs = vi.hoisted(() => ({ trustedRoot: "" }));
+const fakeFs = vi.hoisted(() => ({ trustedRoot: "", foreignFile: "" }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>();
@@ -21,6 +22,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       throw Object.assign(new Error(`ENOENT: ${text}`), { code: "ENOENT" });
     }
     const info = await actual.stat(path);
+    if (text === fakeFs.foreignFile) return Object.assign(info, { uid: info.uid + 1 + (process.getuid?.() ?? 0) });
     const isAncestor = fakeFs.trustedRoot.startsWith(text === "/" ? text : `${text}/`);
     return isAncestor ? Object.assign(info, { uid: 0, gid: 0, mode: 0o40755 }) : info;
   };
@@ -95,6 +97,17 @@ it("不跟着调用方的 ORCA_BOARD_REAL_GIT、ORCA_BOARD_REAL_GH、ORCA_BOARD_
   expect(paths).toMatchObject({ ...toolsIn(trustedDir), nodeBin: process.execPath });
 });
 
+it("没指定 bash 时自己找到一份系统里能用的，不用 PATH 里排在前面、人人可写目录里的", async () => {
+  const dir = join(root, "caller-bash-bin");
+  await mkdir(dir);
+  await writeExecutableScript(join(dir, "bash"), `#!${bashPath}\necho 'GNU bash, version 5.2.0'\n`);
+  await chmod(dir, 0o777);
+  const env = { PATH: [dir, trustedDir].join(delimiter), HOME: join(root, "home") };
+  const paths = await resolveAllInstallPaths({ privateConfig, cwd: root, env });
+  expect(paths.bashBin).toMatch(/^\/.*\/bash$/u);
+  expect(paths.bashBin).not.toBe(join(dir, "bash"));
+});
+
 it("自动发现时跳过排在前面的、人人可写目录和相对路径目录里的工具；只剩它们时报错点名原因", async () => {
   const untrustedDir = await writeAllTools("untrusted-bin");
   await chmod(untrustedDir, 0o777);
@@ -150,6 +163,17 @@ it("显式指定的工具人人可写、不存在时都拒绝", async () => {
     await expect(resolvePaths({ [key]: tool })).rejects.toThrow(/other 写权限/u);
     await expect(resolvePaths({ [key]: `${tool}-missing` })).rejects.toThrow(/不存在或不可执行/u);
   }
+});
+
+it("用当前的 node 时，它的属主不是 root 也不是自己就拒绝；没指定和指定成当前这份都一样", async () => {
+  fakeFs.foreignFile = await realpath(process.execPath);
+  try {
+    await expect(resolvePaths({})).rejects.toThrow(/当前 node 属主不可信.*uid=/u);
+    await expect(resolvePaths({ nodeBin: process.execPath })).rejects.toThrow(/当前 node 属主不可信.*uid=/u);
+  } finally {
+    fakeFs.foreignFile = "";
+  }
+  expect((await resolvePaths({})).nodeBin).toBe(process.execPath);
 });
 
 const PRIVATE_FILE = "orca-board/gitleaks-private.toml";
