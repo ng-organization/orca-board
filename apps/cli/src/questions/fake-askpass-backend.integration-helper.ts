@@ -28,7 +28,7 @@ const ClaimSchema = z.strictObject({
 });
 const ClientMessageSchema = z.discriminatedUnion("type", [OpenSchema, ClaimSchema]);
 
-export type DeniedReason = "rejected" | "expired" | "cancelled";
+type DeniedReason = "rejected" | "expired" | "cancelled";
 export type ClaimDecision =
   | { readonly kind: "approve"; readonly password: string }
   | { readonly kind: "deny"; readonly reason: DeniedReason }
