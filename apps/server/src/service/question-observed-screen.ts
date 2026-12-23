@@ -9,6 +9,7 @@ import {
   matchesApprovalPromptHeader,
   matchesQuestionText,
   parseActivePromptFromScreen,
+  type ParsedActivePrompt,
   type ParsedScreenOption,
 } from "./question-observed-screen-parse.ts";
 
@@ -17,7 +18,7 @@ const DENY_LABEL_RE = /^(?:no\b|deny\b)/iu;
 // Matches English and CJK ("提交", "确认", "下一步") submit rows using escapes for lint rule compliance.
 const SUBMIT_ROW_EXACT_RE =
   /^(?:submit|confirm|done|next|\u63d0\u4ea4|\u786e\u8ba4|\u4e0b\u4e00\u6b65)$/iu;
-const UNEDITED_FREE_TEXT_PLACEHOLDER_RE = /^type something\.?$/iu;
+const UNEDITED_FREE_TEXT_PLACEHOLDER_RE = /^type something(?: else)?\.?$/iu;
 
 export type ScreenKeyPlanResult =
   | { readonly ok: true; readonly keys: readonly string[] }
@@ -94,6 +95,14 @@ export function planAskUserKeysForScreen(
 ): ScreenKeyPlanResult {
   const parsed = parseActivePromptFromScreen(rawScreen);
   if (parsed === null) return { ok: false, reason: "prompt_not_on_screen" };
+  return planAskUserKeysForPrompt(parsed, item, entry);
+}
+
+export function planAskUserKeysForPrompt(
+  parsed: ParsedActivePrompt,
+  item: AskUserQuestionItem,
+  entry: AskUserAnswerEntry,
+): ScreenKeyPlanResult {
   if (!matchesQuestionText(parsed.aboveLines, item.question)) {
     return { ok: false, reason: "question_mismatch" };
   }

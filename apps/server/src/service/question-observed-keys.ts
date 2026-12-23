@@ -9,6 +9,8 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import type { BoardService } from "./board-service.ts";
 import type { AnswerQuestionResult, QuestionServiceError } from "./question-caller-meta.ts";
 import type { CollectedObservedQuestions, ObservedReadOnlyReason } from "./question-observed-builder.ts";
+import { makeObservedQuestionId } from "./question-helpers.ts";
+import type { ScreenAskCardSource } from "./questions/ask-card-answer.ts";
 import {
   POST_KEY_MISMATCH_REASONS,
   executeObservedQuestionAnswer,
@@ -53,6 +55,12 @@ function logObservedAnswerFailure(
   });
 }
 
+/** The id a card of this agent has when it comes from the conversation; a card read from the screen has its own. */
+function recordCardIdOf(item: PendingQuestion): QuestionId {
+  return item.agentId === null ? item.id : makeObservedQuestionId("obs", item.agentId);
+}
+
+/** While the conversation cannot be read, a card it gave earlier stays, also over the same card read from the screen. */
 function canReuseCachedAnswerable(
   item: PendingQuestion,
   cached: PendingQuestion | undefined,
@@ -60,9 +68,9 @@ function canReuseCachedAnswerable(
 ): cached is PendingQuestion {
   return (
     cached !== undefined &&
-    !item.answerableOnBoard &&
+    (!item.answerableOnBoard || observed.screenCards?.has(item.id) === true) &&
     item.kind !== "login" &&
-    observed.extractionUnavailableIds?.has(item.id) === true &&
+    observed.extractionUnavailableIds?.has(cached.id) === true &&
     cached.agentId !== null &&
     cached.agentId === item.agentId &&
     cached.askedAt === item.askedAt
@@ -71,6 +79,7 @@ function canReuseCachedAnswerable(
 
 export class ObservedQuestionTracker {
   private readonly readOnlyIds = new Map<QuestionId, ObservedReadOnlyReason>();
+  private readonly screenCards = new Map<QuestionId, ScreenAskCardSource>();
   private readonly answerableById = new Map<QuestionId, PendingQuestion>();
   private readonly agentIdByQuestionId = new Map<QuestionId, AgentId>();
   private readonly answeredFingerprintByAgent = new Map<AgentId, string>();
@@ -100,6 +109,8 @@ export class ObservedQuestionTracker {
   ): void {
     if (effective.answerableOnBoard) {
       this.answerableById.set(effective.id, effective);
+      const screenCard = observed.screenCards?.get(effective.id);
+      if (screenCard !== undefined) this.screenCards.set(effective.id, screenCard);
       return;
     }
     const readOnlyReason = observed.readOnlyIds.get(item.id);
@@ -112,11 +123,12 @@ export class ObservedQuestionTracker {
     const previousAnswerable = new Map(this.answerableById);
     this.readOnlyIds.clear();
     this.answerableById.clear();
+    this.screenCards.clear();
     this.agentIdByQuestionId.clear();
     const visible: PendingQuestion[] = [];
     for (const item of observed.items) {
       if (item.agentId !== null) this.agentIdByQuestionId.set(item.id, item.agentId);
-      const cached = previousAnswerable.get(item.id);
+      const cached = previousAnswerable.get(recordCardIdOf(item));
       const effective = canReuseCachedAnswerable(item, cached, observed) ? cached : item;
       const extractionUnavailable = observed.extractionUnavailableIds?.has(item.id) === true;
       if (this.isAlreadyAnsweredItem(effective, extractionUnavailable)) continue;
@@ -175,6 +187,7 @@ export class ObservedQuestionTracker {
     const agentId = question?.agentId ?? null;
     if (question === undefined || agentId === null) return { ok: false, code: "QUESTION_NOT_FOUND", questionId };
     const fingerprint = buildObservedFingerprint(question);
+    const screenCard = this.screenCards.get(questionId);
     return this.enqueueForAgent(agentId, async () => {
       if (this.answeredFingerprintByAgent.get(agentId) === fingerprint) {
         return { ok: false, code: "QUESTION_ALREADY_RESOLVED", questionId, status: "answered" };
@@ -186,11 +199,13 @@ export class ObservedQuestionTracker {
       const res = await executeObservedQuestionAnswer({
         question, payload: params.payload, boardService: params.boardService,
         herdrDispatch: params.herdrDispatch, answeredAt: params.now().toISOString(),
+        ...(screenCard !== undefined ? { screenCard } : {}),
         ...(params.sleep !== undefined ? { sleep: params.sleep } : {}),
       });
       if (res.ok) {
         this.answeredFingerprintByAgent.set(agentId, fingerprint);
-        this.answeredAskedAtByAgent.set(agentId, question.askedAt);
+        // A call with several questions keeps one waiting period, so answering one of them says nothing about the next.
+        if (screenCard === undefined) this.answeredAskedAtByAgent.set(agentId, question.askedAt);
         this.answerableById.delete(questionId);
         params.boardService.notifyQuestionsChanged?.("answered", questionId, params.countPendingInMemory());
         params.logger.operation("observed_question_answered", { questionId, kind: question.kind, agentId });
@@ -202,6 +217,7 @@ export class ObservedQuestionTracker {
   clearAll(): void {
     this.readOnlyIds.clear();
     this.answerableById.clear();
+    this.screenCards.clear();
     this.agentIdByQuestionId.clear();
     this.answeredFingerprintByAgent.clear();
     this.answeredAskedAtByAgent.clear();

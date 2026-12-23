@@ -22,6 +22,7 @@ import type { BoardService } from "./board-service.ts";
 import type { ConversationService } from "./conversation-service.ts";
 import { questionAgentNameFields, questionAgentNameProps } from "./question-agent-name.ts";
 import { makeObservedQuestionId } from "./question-helpers.ts";
+import { findOfferableCard, makeScreenCardId, type ScreenAskCardSource } from "./questions/ask-card-answer.ts";
 
 export type ObservedReadOnlyReason =
   | "observed_terminal_only"
@@ -42,6 +43,8 @@ export interface CollectedObservedQuestions {
   readonly readOnlyIds: ReadonlyMap<QuestionId, ObservedReadOnlyReason>;
   readonly answerableById: ReadonlyMap<QuestionId, PendingQuestion>;
   readonly extractionUnavailableIds?: ReadonlySet<QuestionId>;
+  /** Cards read from the terminal screen because the conversation does not hold them. */
+  readonly screenCards?: ReadonlyMap<QuestionId, ScreenAskCardSource>;
 }
 
 const URL_OR_TOKEN_PATTERN = /\b[a-z][a-z0-9+.-]{1,15}:\/\/|\b(?:token|code|secret|state|nonce)=[^\s&]+/iu;
@@ -234,6 +237,25 @@ interface BuildObservedContext {
   readonly readOnlyIds: Map<QuestionId, ObservedReadOnlyReason>;
   readonly answerableById: Map<QuestionId, PendingQuestion>;
   readonly extractionUnavailableIds: Set<QuestionId>;
+  readonly screenCards: Map<QuestionId, ScreenAskCardSource>;
+}
+
+/** A plain read: asking for history as well makes herdr-core report the read as cut short. */
+async function tryReadCardFromScreen(
+  agent: AgentSummary,
+  { boardService, homeDir, logger }: CollectObservedQuestionsParams,
+): Promise<AskUserQuestionDetail | null> {
+  if (agent.provider !== "claude_code" || agent.waitingKind !== "answer") return null;
+  if (!isObservedAgentReachableForKeys(agent, boardService)) return null;
+  try {
+    const screen = await boardService.readTerminalScreen(agent.terminalId);
+    if (!screen.ok || screen.output.incomplete) return null;
+    const card = findOfferableCard(screen.output.content, agent.activity, homeDir);
+    return card === null ? null : { items: [card.item] };
+  } catch (err: unknown) {
+    logExtractFailure(logger, agent.id, "screen", err, homeDir);
+    return null;
+  }
 }
 
 async function buildObservedAgentQuestion(
@@ -246,17 +268,22 @@ async function buildObservedAgentQuestion(
   if (agent.waitingKind === "login") {
     return buildObservedLoginQuestion(agent, projectName, questionNumber, homeDir, ctx.readOnlyIds);
   }
-  const id = makeObservedQuestionId("obs", agent.id);
+  const recordId = makeObservedQuestionId("obs", agent.id);
   const extraction = await tryExtractFromConversation(
     conversationService, agent.id, logger, homeDir,
   );
-  const extracted = extraction.ok ? extraction.extracted : null;
+  const recorded = extraction.ok ? extraction.extracted : null;
+  const screenCard = recorded === null ? await tryReadCardFromScreen(agent, ctx.collect) : null;
+  const extracted: ExtractedObservedQuestion | null = screenCard === null ? recorded : { kind: "ask_user", askUser: screenCard };
+  const cardItem = screenCard?.items[0];
+  const id = cardItem === undefined ? recordId : makeScreenCardId(agent, cardItem);
+  if (cardItem !== undefined) ctx.screenCards.set(id, { statusText: agent.activity });
   const sessionUnavailable = !extraction.ok || !extraction.sessionAvailable;
   let fallbackScreen: string | null = null;
+  if (recorded === null && sessionUnavailable && isObservedAgentReachableForKeys(agent, boardService)) {
+    ctx.extractionUnavailableIds.add(recordId);
+  }
   if (extracted === null) {
-    if (sessionUnavailable && isObservedAgentReachableForKeys(agent, boardService)) {
-      ctx.extractionUnavailableIds.add(id);
-    }
     const screen = await tryReadFallbackScreen(boardService, agent.id, agent.terminalId, logger, homeDir);
     fallbackScreen = screen.ok ? screen.content : null;
   }
@@ -290,7 +317,8 @@ export async function collectObservedQuestions(
   const readOnlyIds = new Map<QuestionId, ObservedReadOnlyReason>();
   const answerableById = new Map<QuestionId, PendingQuestion>();
   const extractionUnavailableIds = new Set<QuestionId>();
-  const ctx: BuildObservedContext = { collect: params, readOnlyIds, answerableById, extractionUnavailableIds };
+  const screenCards = new Map<QuestionId, ScreenAskCardSource>();
+  const ctx: BuildObservedContext = { collect: params, readOnlyIds, answerableById, extractionUnavailableIds, screenCards };
   let nextSeq = params.startingQuestionNumber;
 
   for (const project of params.boardService.listAgents({ kind: "owner" }).projects) {
@@ -314,5 +342,5 @@ export async function collectObservedQuestions(
     nextSeq += 1;
   }
 
-  return { items, readOnlyIds, answerableById, extractionUnavailableIds };
+  return { items, readOnlyIds, answerableById, extractionUnavailableIds, screenCards };
 }

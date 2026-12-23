@@ -281,8 +281,9 @@ export function groupQuestionsByProject(
 export function makeObservedQuestionId(
   prefix: "obs" | "login",
   seed: string,
+  cardDigest?: string,
 ): QuestionId {
-  const cleaned = seed.replace(/[^A-Za-z0-9_-]/gu, "_").slice(0, 48);
+  const cleaned = seed.replace(/[^A-Za-z0-9_-]/gu, "_").slice(0, cardDigest === undefined ? 48 : 32);
   const padded = cleaned.length >= 4 ? cleaned : `${cleaned}_item`;
-  return `q:${prefix}_${padded}`;
+  return `q:${prefix}_${padded}${cardDigest === undefined ? "" : `_${cardDigest}`}`;
 }

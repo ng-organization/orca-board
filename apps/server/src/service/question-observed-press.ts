@@ -1,5 +1,6 @@
 import {
   isAgentMachineReachable,
+  type AgentSummary,
   type ApprovalAnswerPayload,
   type AskUserAnswerEntry,
   type AskUserAnswerPayload,
@@ -14,6 +15,11 @@ import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { BoardService } from "./board-service.ts";
 import type { AnswerQuestionResult } from "./question-caller-meta.ts";
 import { validateAndBuildQuestionAnswer } from "./question-helpers.ts";
+import {
+  isScreenCardStillShown,
+  planScreenCardKeys,
+  type ScreenAskCardSource,
+} from "./questions/ask-card-answer.ts";
 import {
   isSameApprovalStillOnScreen,
   isSameAskItemStillOnScreen,
@@ -36,6 +42,8 @@ interface AnswerObservedQuestionParams {
   readonly boardService: BoardService;
   readonly herdrDispatch: HerdrDispatchPort | undefined;
   readonly answeredAt: string;
+  /** Set when the card was read from the terminal screen, not from the conversation. */
+  readonly screenCard?: ScreenAskCardSource;
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
@@ -130,6 +138,7 @@ async function verifyAndPressApproval(params: {
 async function verifyAndPressAskBatch(params: {
   readonly question: PendingQuestion;
   readonly payload: AskUserAnswerPayload;
+  readonly screenCard: ScreenAskCardSource | undefined;
   readonly boardService: BoardService;
   readonly sendKeys: NonNullable<HerdrDispatchPort["sendTerminalKeys"]>;
   readonly terminalId: TerminalId;
@@ -137,6 +146,7 @@ async function verifyAndPressAskBatch(params: {
   readonly sleep: (ms: number) => Promise<void>;
 }): Promise<ObservedScreenMismatchReason | null> {
   const detail = params.question.askUser;
+  const { screenCard } = params;
   if (detail === undefined) return "prompt_not_on_screen";
   const byQuestion = new Map<string, AskUserAnswerEntry>(
     params.payload.answers.map((entry) => [entry.question, entry]),
@@ -146,18 +156,27 @@ async function verifyAndPressAskBatch(params: {
     if (entry === undefined) return "option_missing";
     const beforeScreen = await readScreenText(params.boardService, params.terminalId);
     if (beforeScreen === null) return "screen_read_failed";
-    const plan = planAskUserKeysForScreen(beforeScreen, item, entry);
+    const plan = screenCard === undefined
+      ? planAskUserKeysForScreen(beforeScreen, item, entry)
+      : planScreenCardKeys(beforeScreen, item, entry, screenCard);
     if (!plan.ok) return plan.reason;
     if (!(await sendKeysSafely(params.sendKeys, params.hcAddress, plan.keys))) return "post_key_send_failed";
     const postErr = await confirmPromptClearedAfterKeys({
       boardService: params.boardService,
       terminalId: params.terminalId,
-      isStillSamePrompt: (after) => isSameAskItemStillOnScreen(after, item),
+      isStillSamePrompt: (after) => screenCard === undefined
+        ? isSameAskItemStillOnScreen(after, item)
+        : isScreenCardStillShown(after, item, screenCard),
       sleep: params.sleep,
     });
     if (postErr !== null) return postErr;
   }
   return null;
+}
+
+/** The AI stopped to ask again after this card was read: the same words on the screen are another card. */
+function isStillWaitingOnSameCard(summary: AgentSummary, question: PendingQuestion): boolean {
+  return summary.status === "waiting" && summary.waitingKind === "answer" && summary.statusSince === question.askedAt;
 }
 
 function mismatchError(questionId: QuestionId, reason: ObservedScreenMismatchReason): AnswerQuestionResult {
@@ -192,6 +211,9 @@ export async function executeObservedQuestionAnswer(
   ) {
     return mismatchError(question.id, "screen_read_failed");
   }
+  if (params.screenCard !== undefined && !isStillWaitingOnSameCard(runtime.summary, question)) {
+    return mismatchError(question.id, "prompt_not_on_screen");
+  }
   const sendKeys = herdrDispatch.sendTerminalKeys.bind(herdrDispatch);
   const sleep = params.sleep ?? defaultSleep;
   const mismatch = payload.kind === "approval"
@@ -200,7 +222,7 @@ export async function executeObservedQuestionAnswer(
         terminalId: runtime.summary.terminalId, hcAddress: runtime.hcAddress, sleep,
       })
     : await verifyAndPressAskBatch({
-        question, payload, boardService, sendKeys,
+        question, payload, boardService, sendKeys, screenCard: params.screenCard,
         terminalId: runtime.summary.terminalId, hcAddress: runtime.hcAddress, sleep,
       });
   if (mismatch !== null) return mismatchError(question.id, mismatch);
