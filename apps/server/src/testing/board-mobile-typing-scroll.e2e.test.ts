@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CDPSession, Page } from "playwright-core";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { expandCollapsedProjects, withBoardBrowserContext } from "../board-browser-test-fixture.ts";
 import { CLAUDE_AGENT_ID, PICKER_COMMANDS, fakeHcSource, freshLoginUrl, startBoardServer } from "../board-composer-slash-picker-test-fixture.ts";
@@ -20,10 +20,9 @@ import type { RunningServer } from "../index.ts";
 //
 // 真机核对项（这里测不了，iPhone Safari 和主屏幕应用各核一遍）：点输入框、用拼音打三行字、删掉、发送，背后内容全程不跳；
 // 键盘开着时往上翻一小段再打字，看的那一行不动；候选词栏展开收起、切换中英文键盘时不跳。
-const MOBILE = { width: 390, height: 844 } as const;
-const DESKTOP = { width: 1280, height: 800 } as const;
-const KEYBOARD_VISIBLE_PX = 520, CANDIDATE_BAR_PX = 27, SCROLL_UP_PX = 200, FAR_UP_PX = 1_500;
-const HUGGING_MAX_PX = 40, MULTILINE_GROWTH_PX = 40, TOLERANCE_PX = 1;
+const MOBILE = { width: 390, height: 844 } as const, DESKTOP = { width: 1280, height: 800 } as const;
+const KEYBOARD_VISIBLE_PX = 520, CANDIDATE_BAR_PX = 27, HUGGING_MAX_PX = 40, MULTILINE_GROWTH_PX = 40, TOLERANCE_PX = 1;
+const SCROLL_UP_PX = 200, FAR_UP_PX = 1_500, DESKTOP_UP_PX = 800, BACK_TO_BOTTOM_PX = 1_000, STROKE_MAX_PX = 280;
 const SESSION_ID = "sess-typing-scroll";
 const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const PASTE_TEXT = "**结论。**后文不加空格，第一行。\n第二行：全角标点「引号」、（括号）。\n第三行中英混排 iPhone Safari。\n第四行收尾。";
@@ -36,7 +35,6 @@ const PHRASES: readonly { readonly drafts: readonly string[]; readonly commit: s
   { drafts: ["b", "bu xu", "bu xu tiao"], commit: "不许往下跳，也不许往上窜。" },
 ];
 
-type KeyboardOrder = "push-with-resize" | "push-after-resize";
 interface PhoneOptions { readonly standalone?: boolean; readonly innerHeightTracksVisible?: boolean }
 interface TypingBoard { readonly page: Page; readonly cdp: CDPSession }
 
@@ -46,30 +44,30 @@ type Position = z.infer<typeof PositionSchema>;
 let rootDir = "", server: RunningServer | null = null;
 
 function conversationJsonl(): string {
-  const second = "第二段写长一点，包含「引号」、顿号、English 混排与 `scrollTop` 代码片段：当人在手机上连续输入多行中文，背后的对话都应待在原处。";
-  const reply = (n: number): string => `**结论。**后文紧跟着写不加空格（第 ${String(n)} 条）：键盘弹起以后，对话内容整体上移，最新一条仍然贴着输入框上沿。\n\n${second}`;
-  return [...Array(14).keys()].flatMap((i) => {
-    const minute = `2026-12-21T09:${String(i).padStart(2, "0")}`;
-    return [
-      { type: "user", timestamp: `${minute}:01.000Z`, message: { content: `第 ${String(i + 1)} 问：打字的时候背后会不会跳？` } },
-      { type: "assistant", timestamp: `${minute}:02.000Z`, message: { content: [{ type: "text", text: reply(i + 1) }] } },
-    ];
-  }).map((line) => `${JSON.stringify(line)}\n`).join("");
+  const tail = "第二段写长一点，包含「引号」、顿号、English 混排与 `scrollTop` 代码片段：当人在手机上连续输入多行中文，背后的对话都应待在原处。";
+  const reply = (n: number): string => `**结论。**后文紧跟着写不加空格（第 ${String(n)} 条）：键盘弹起以后，对话内容整体上移，最新一条仍然贴着输入框上沿。\n\n${tail}`;
+  const line = (type: string, i: number, second: string, content: unknown): string =>
+    `${JSON.stringify({ type, timestamp: `2026-12-21T09:${String(i).padStart(2, "0")}:${second}.000Z`, message: { content } })}\n`;
+  return [...Array(14).keys()].map((i) => line("user", i, "01", `第 ${String(i + 1)} 问：打字的时候背后会不会跳？`) + line("assistant", i, "02", [{ type: "text", text: reply(i + 1) }])).join("");
 }
 
 beforeAll(async () => {
   rootDir = realpathSync(mkdtempSync(join(tmpdir(), "orca-board-typing-scroll-")));
-  const workDir = join(rootDir, "demo-repo");
-  mkdirSync(workDir, { recursive: true });
+  const workDir = join(rootDir, "demo-repo"), configDir = join(rootDir, "orca-home", "config");
+  for (const dir of [workDir, configDir]) mkdirSync(dir, { recursive: true });
   const bornMs = Date.parse("2026-12-21T08:59:00.000Z");
-  const hcBin = join(rootDir, "fake-hc-typing-scroll"), convFile = join(rootDir, `${SESSION_ID}.jsonl`);
+  const hcBin = join(rootDir, "fake-hc-typing-scroll"), convFile = join(rootDir, `${SESSION_ID}.jsonl`), tailscaleBin = join(rootDir, "fake-tailscale"), tailscaleCalls = `${tailscaleBin}-calls.log`;
   writeFileSync(hcBin, fakeHcSource([{
     address: "t1", name: "typing-claude", labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
     created_ms: bornMs, status_ms: bornMs + 1_000, title: "", turn: 1, reported: true, pid: process.pid, status: { state: "done", app: "claude-code" },
     foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
   }]), "utf8");
   writeFileSync(convFile, conversationJsonl(), "utf8");
+  // 后台启动就会去问 tailscale；给它一个只答「没在运行」、并记下每次调用的假命令，别碰这台机器上真的那份。
+  writeFileSync(tailscaleBin, `#!/bin/sh\necho "$*" >> '${tailscaleCalls}'\necho '{"BackendState":"Stopped"}'\n`, { encoding: "utf8", mode: 0o755 });
+  writeFileSync(join(configDir, "config.toml"), `[tailscale]\nbin = ${JSON.stringify(tailscaleBin)}\n`, "utf8");
   server = await startBoardServer(rootDir, { hcBin, convFile, sessionId: SESSION_ID, hcSession: "isolated-typing-scroll-e2e" });
+  await vi.waitFor(() => { expect(readFileSync(tailscaleCalls, "utf8"), "后台问的是假 tailscale").toContain("status --json"); }, { timeout: 10_000 });
 });
 
 afterAll(async () => {
@@ -133,7 +131,7 @@ async function settle(page: Page): Promise<void> {
   await settleFrames(page);
 }
 
-async function openKeyboard(page: Page, order: KeyboardOrder = "push-with-resize"): Promise<void> {
+async function openKeyboard(page: Page, order: "push-with-resize" | "push-after-resize" = "push-with-resize"): Promise<void> {
   await page.getByTestId("composer-textarea").tap();
   await page.evaluate(`window.__phone.open(${String(KEYBOARD_VISIBLE_PX)}, ${JSON.stringify(order)})`);
   await settle(page);
@@ -144,10 +142,17 @@ async function resizeVisible(page: Page, visiblePx: number): Promise<void> {
   await settle(page);
 }
 
-/** 手指滑动对话；正数往上翻（看旧的），负数往下。 */
-async function swipe(board: TypingBoard, distancePx: number): Promise<void> {
-  await board.cdp.send("Input.synthesizeScrollGesture", { x: 190, y: 250, yDistance: distancePx, speed: 40_000, gestureSourceType: "touch", preventFling: true });
-  await settle(board.page);
+/** 手指滑动对话；正数往上翻（看旧的），负数往下。远的分几下滑；松手前停一停，不带惯性。GitHub 的机器上 synthesizeScrollGesture 滑不动，所以逐点派触摸事件。 */
+async function swipe({ page, cdp }: TypingBoard, distancePx: number): Promise<void> {
+  const strokes = Math.ceil(Math.abs(distancePx) / STROKE_MAX_PX), fromY = distancePx > 0 ? 120 : 400;
+  for (let stroke = 0; stroke < strokes; stroke += 1) {
+    for (let step = 0; step <= 4; step += 1) {
+      await cdp.send("Input.dispatchTouchEvent", { type: step === 0 ? "touchStart" : "touchMove", touchPoints: [{ x: 190, y: Math.round(fromY + (distancePx / strokes) * (step / 4)), id: 1 }] });
+    }
+    await settle(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  await settle(page);
 }
 
 /** 收起键盘、翻上去再回到底（免得受上一个动作的结果牵连），重新弹出键盘；停在底部或往上翻 upPx，返回这时的位置当基准。 */
@@ -155,7 +160,7 @@ async function rearm(board: TypingBoard, upPx: number): Promise<Position> {
   const { page } = board;
   await page.getByTestId("composer-textarea").blur();
   await resizeVisible(page, MOBILE.height);
-  for (const distancePx of [SCROLL_UP_PX, -9_000]) await swipe(board, distancePx);
+  for (const distancePx of [SCROLL_UP_PX, -BACK_TO_BOTTOM_PX]) await swipe(board, distancePx);
   await openKeyboard(page);
   return startPosition(board, upPx);
 }
@@ -171,7 +176,7 @@ async function startPosition(board: TypingBoard, upPx: number): Promise<Position
   if (upPx === 0) return hugging;
   await swipe(board, upPx);
   const scrolled = await readPosition(board.page, true);
-  expect(hugging.latestGap - scrolled.latestGap, `前提：真的往上翻了约 ${String(upPx)}px`).toBeGreaterThan(upPx / 2);
+  expect(Math.abs(hugging.latestGap - scrolled.latestGap - upPx), `前提：真的往上翻了约 ${String(upPx)}px`).toBeLessThan(upPx / 2);
   return scrolled;
 }
 
@@ -230,16 +235,14 @@ async function typeChinese(board: TypingBoard, base: Position, upPx: number, phr
 
 const composerGrowth = async (page: Page, base: Position): Promise<number> => base.composerTop - (await readPosition(page)).composerTop;
 
-for (const order of ["push-with-resize", "push-after-resize"] as const) {
-  it(`贴着底部，键盘弹出停稳后连续输入多行中文（含组字）：对话不往下跳，最新一条仍贴着输入框（${order}）`, async () => {
-    await withTypingBoard(MOBILE, {}, async (board) => {
-      await openKeyboard(board.page, order);
-      const base = await startPosition(board, 0);
-      await typeChinese(board, base, 0, PHRASES, "贴底打字");
-      expect(await composerGrowth(board.page, base), "前提：输入框真的长高了好几行").toBeGreaterThan(MULTILINE_GROWTH_PX);
-    });
+it.each(["push-with-resize", "push-after-resize"] as const)("贴着底部，键盘弹出停稳后连续输入多行中文（含组字）：对话不往下跳，最新一条仍贴着输入框（%s）", async (order) => {
+  await withTypingBoard(MOBILE, {}, async (board) => {
+    await openKeyboard(board.page, order);
+    const base = await startPosition(board, 0);
+    await typeChinese(board, base, 0, PHRASES, "贴底打字");
+    expect(await composerGrowth(board.page, base), "前提：输入框真的长高了好几行").toBeGreaterThan(MULTILINE_GROWTH_PX);
   });
-}
+});
 
 it("翻上去看旧内容（只翻一小段、翻到中间）时连续输入多行中文：正在看的那条消息原地不动", async () => {
   await withTypingBoard(MOBILE, {}, async (board) => {
@@ -266,44 +269,42 @@ it("键盘开着时候选词栏出现又收起，之后接着打字：贴底的�
   });
 });
 
-for (const upPx of [0, SCROLL_UP_PX]) {
-  const where = upPx === 0 ? "贴底" : "翻上去";
-  it(`${where}时粘贴多行、删字、技能面板开合、附件条出现和去掉：${upPx === 0 ? "最新一条仍贴着输入框" : "正在看的那条消息原地不动"}`, async () => {
-    await withTypingBoard(MOBILE, {}, async (board) => {
-      const { page } = board;
-      const textarea = page.getByTestId("composer-textarea"), panel = page.getByRole("listbox"), strip = page.getByTestId("composer-image-strip");
-      await page.evaluate(`Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: () => Promise.resolve(${JSON.stringify(PASTE_TEXT)}) } })`);
-      let base = await rearm(board, upPx);
-      const steady = (what: string): Promise<void> => expectSteady(page, base, upPx, `${where}，${what}`);
-      await page.getByRole("button", { name: "粘贴剪贴板内容" }).tap();
-      await expect.poll(() => textarea.inputValue()).toBe(PASTE_TEXT);
-      await steady("粘贴多行");
-      expect(await composerGrowth(page, base), "前提：输入框真的长高了好几行").toBeGreaterThan(MULTILINE_GROWTH_PX);
+it.each([
+  { upPx: 0, where: "贴底", expected: "最新一条仍贴着输入框" }, { upPx: SCROLL_UP_PX, where: "翻上去", expected: "正在看的那条消息原地不动" },
+])("$where：粘贴多行、删字、技能面板开合、附件条出现和去掉，$expected", async ({ upPx, where }) => {
+  await withTypingBoard(MOBILE, {}, async (board) => {
+    const { page } = board, textarea = page.getByTestId("composer-textarea"), panel = page.getByRole("listbox"), strip = page.getByTestId("composer-image-strip");
+    await page.evaluate(`Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: () => Promise.resolve(${JSON.stringify(PASTE_TEXT)}) } })`);
+    let base = await rearm(board, upPx);
+    const steady = (what: string): Promise<void> => expectSteady(page, base, upPx, `${where}，${what}`);
+    await page.getByRole("button", { name: "粘贴剪贴板内容" }).tap();
+    await expect.poll(() => textarea.inputValue()).toBe(PASTE_TEXT);
+    await steady("粘贴多行");
+    expect(await composerGrowth(page, base), "前提：输入框真的长高了好几行").toBeGreaterThan(MULTILINE_GROWTH_PX);
 
-      base = await rearm(board, upPx);
-      await page.evaluate("document.activeElement.setSelectionRange(9999, 9999)");
-      for (let i = 0; i < PASTE_TEXT.length; i += 1) await page.keyboard.press("Backspace");
-      expect(await textarea.inputValue(), "前提：字真的删光了").toBe("");
-      await steady("删字");
+    base = await rearm(board, upPx);
+    await page.evaluate("document.activeElement.setSelectionRange(9999, 9999)");
+    for (let i = 0; i < PASTE_TEXT.length; i += 1) await page.keyboard.press("Backspace");
+    expect(await textarea.inputValue(), "前提：字真的删光了").toBe("");
+    await steady("删字");
 
-      base = await rearm(board, upPx);
-      await page.keyboard.insertText("/");
-      await panel.waitFor({ state: "visible" });
-      await steady("技能面板打开");
-      await page.keyboard.press("Backspace");
-      await panel.waitFor({ state: "hidden" });
-      await steady("技能面板关上");
+    base = await rearm(board, upPx);
+    await page.keyboard.insertText("/");
+    await panel.waitFor({ state: "visible" });
+    await steady("技能面板打开");
+    await page.keyboard.press("Backspace");
+    await panel.waitFor({ state: "hidden" });
+    await steady("技能面板关上");
 
-      base = await rearm(board, upPx);
-      await page.getByTestId("composer-image-input").setInputFiles({ name: "截图.png", mimeType: "image/png", buffer: TINY_PNG });
-      await strip.waitFor({ state: "visible" });
-      await steady("附件条出现");
-      await strip.getByRole("button").last().tap();
-      await strip.waitFor({ state: "hidden" });
-      await steady("附件条去掉");
-    });
+    base = await rearm(board, upPx);
+    await page.getByTestId("composer-image-input").setInputFiles({ name: "截图.png", mimeType: "image/png", buffer: TINY_PNG });
+    await strip.waitFor({ state: "visible" });
+    await steady("附件条出现");
+    await strip.getByRole("button").last().tap();
+    await strip.waitFor({ state: "hidden" });
+    await steady("附件条去掉");
   });
-}
+});
 
 it("打完字发送：输入框清空后，滚到最新一条并贴着输入框上沿", async () => {
   await withTypingBoard(MOBILE, {}, async (board) => {
@@ -315,23 +316,23 @@ it("打完字发送：输入框清空后，滚到最新一条并贴着输入框�
   });
 });
 
-for (const innerHeightTracksVisible of [false, true]) {
-  it(`主屏幕独立窗口（innerHeight ${innerHeightTracksVisible ? "一直等于可见高度" : "键盘停稳后悄悄变回原值"}）贴着底部输入多行中文：对话不往下跳，最新一条仍贴着输入框`, async () => {
-    await withTypingBoard(MOBILE, { standalone: true, innerHeightTracksVisible }, async (board) => {
-      expect(await board.page.evaluate(`[...document.styleSheets].some((s) => [...s.cssRules].some((r) => r.media?.mediaText.startsWith("(min-width: 0px)")))`), "前提：独立窗口样式已生效").toBe(true);
-      await openKeyboard(board.page);
-      const base = await startPosition(board, 0);
-      await typeChinese(board, base, 0, PHRASES.slice(0, 2), "独立窗口贴底打字");
-      await expectSteadyAcrossResize(board.page, KEYBOARD_VISIBLE_PX - CANDIDATE_BAR_PX, 0, "独立窗口候选词栏出现");
-      await typeChinese(board, await readPosition(board.page, true), 0, PHRASES.slice(2), "独立窗口候选词栏出现后打字");
-    });
+it.each([
+  { innerHeightTracksVisible: false, how: "键盘停稳后悄悄变回原值" }, { innerHeightTracksVisible: true, how: "一直等于可见高度" },
+])("主屏幕独立窗口（innerHeight $how）贴着底部输入多行中文：对话不往下跳，最新一条仍贴着输入框", async ({ innerHeightTracksVisible }) => {
+  await withTypingBoard(MOBILE, { standalone: true, innerHeightTracksVisible }, async (board) => {
+    expect(await board.page.evaluate(`[...document.styleSheets].some((s) => [...s.cssRules].some((r) => r.media?.mediaText.startsWith("(min-width: 0px)")))`), "前提：独立窗口样式已生效").toBe(true);
+    await openKeyboard(board.page);
+    const base = await startPosition(board, 0);
+    await typeChinese(board, base, 0, PHRASES.slice(0, 2), "独立窗口贴底打字");
+    await expectSteadyAcrossResize(board.page, KEYBOARD_VISIBLE_PX - CANDIDATE_BAR_PX, 0, "独立窗口候选词栏出现");
+    await typeChinese(board, await readPosition(board.page, true), 0, PHRASES.slice(2), "独立窗口候选词栏出现后打字");
   });
-}
+});
 
 it("电脑宽度用键盘输入多行：贴底的仍贴底，翻上去的不动（防退化）", async () => {
   await withTypingBoard(DESKTOP, null, async (board) => {
     const { page } = board;
-    for (const upPx of [0, FAR_UP_PX]) {
+    for (const upPx of [0, DESKTOP_UP_PX]) {
       await page.getByTestId("composer-textarea").click();
       const start = await readPosition(page, true);
       await page.getByTestId("conversation-scroll").hover();
