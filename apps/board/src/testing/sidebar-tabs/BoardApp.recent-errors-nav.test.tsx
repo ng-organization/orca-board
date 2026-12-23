@@ -20,6 +20,7 @@ import {
   createMemoryStorage,
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
+import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
 
 const BASE_ORIGIN = `${["http", "://"].join("")}127.0.0.1:47130`;
 const NOW_ISO = "2026-12-20T10:10:00.000Z";
@@ -126,7 +127,7 @@ it("clears selected issue and preserves mobile drawer trigger when jumping from 
     return baseFetch(input, init);
   });
 
-  fireEvent.click(await screen.findByTestId("issues-open-button"));
+  await openBoardPage((el) => fireEvent.click(el), "issues");
   const projectCard = await screen.findByTestId(`issues-project-${PROJECT_ID}`);
   const expandBtn = projectCard.querySelector('[aria-expanded="false"]');
   if (expandBtn instanceof HTMLElement) fireEvent.click(expandBtn);

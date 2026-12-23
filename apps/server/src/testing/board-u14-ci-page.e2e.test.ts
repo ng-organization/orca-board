@@ -20,6 +20,7 @@ import {
   withU14CiBoard,
   type U14ProjectIds,
 } from "./board-u14-ci-page-test-fixture.ts";
+import { switchBoardLocale } from "./board-open-page-test-fixture.ts";
 
 // #651（界面重做 U14：CI 页）开工前验收测试。
 // 基于真实后端 + 真实构建前端 + Playwright 浏览器，按外显行为与 DOM 语义覆盖 #651 全部验收要求。
@@ -159,9 +160,9 @@ it("#651 验收 1（按项目分块、每块三组固定顺序、筛选与刷新
       const betaZh = await readCiProjectGroupOrder(page, projectIds.beta, ZH_GROUPS, [runUrl("beta-remote", 2_001), runUrl("beta-remote", 2_002), runUrl("beta-remote", 2_004)]);
       expect(betaZh.groupLabels, "beta 中文三组顺序一致").toEqual([...ZH_GROUPS]);
 
-      await page.locator('aside.board-sidebar [data-testid="locale-toggle"]').click();
+      await switchBoardLocale(page);
       await expect.poll(async () => (await readCiProjectGroupOrder(page, projectIds.alpha, EN_GROUPS, [])).groupLabels, { timeout: 5_000 }).toEqual([...EN_GROUPS]);
-      await page.locator('aside.board-sidebar [data-testid="locale-toggle"]').click();
+      await switchBoardLocale(page);
       await expect.poll(async () => (await readCiProjectGroupOrder(page, projectIds.alpha, ZH_GROUPS, [])).groupLabels, { timeout: 5_000 }).toEqual([...ZH_GROUPS]);
 
       const filter = ciPage.getByRole("combobox", { name: /按项目筛选/u }).first();
@@ -197,12 +198,12 @@ it("#651 验收 2（页头小字「N 个项目 · M 台自托管机器」与中�
       expect(zhAllHeader.found, "应存在可见的 CI 页头").toBe(true);
       expect(zhAllHeader.text, `全部项目页头应含「2 个项目 · 3 台自托管机器」，实际：${zhAllHeader.text}`).toMatch(/2\s*个项目\s*·\s*3\s*台自托管机器/u);
 
-      await page.locator('aside.board-sidebar [data-testid="locale-toggle"]').click();
+      await switchBoardLocale(page);
       await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).toMatch(/\b2\s+projects?\s*·\s*3\s+(?:self-hosted\s+)?runners?\b/iu);
       const enAllHeader = await readCiHeaderInfo(page);
       expect(enAllHeader.text, `英文 CI 页头不应残留中文，实际：${enAllHeader.text}`).not.toMatch(/[\u4e00-\u9fff]/u);
 
-      await page.locator('aside.board-sidebar [data-testid="locale-toggle"]').click();
+      await switchBoardLocale(page);
       await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).toMatch(/2\s*个项目\s*·\s*3\s*台自托管机器/u);
 
       const filter = page.getByTestId("sidebar-ci-page").getByRole("combobox", { name: /按项目筛选/u }).first();
@@ -245,7 +246,7 @@ it("#651 验收 3（最下面汇总列自托管机器，无机器时不显示该
       expect(await page.getByRole("heading", { name: /自托管机器|Self-hosted runners/iu }).count(), "无机器时无对应 heading").toBe(0);
       expect(await page.getByText(/^\s*(?:自托管机器|Self-hosted runners)\s*$/iu).count(), "无机器时无独立区块标题").toBe(0);
 
-      await page.locator('aside.board-sidebar [data-testid="locale-toggle"]').click();
+      await switchBoardLocale(page);
       await expect.poll(async () => (await readCiHeaderInfo(page)).text, { timeout: 5_000 }).toMatch(/\b2\s+projects?\s*·\s*0\s+(?:self-hosted\s+)?runners?\b/iu);
       expect(await page.getByRole("heading", { name: /Self-hosted runners/iu }).count(), "英文无机器时同样无自托管机器区块").toBe(0);
     },

@@ -9,19 +9,18 @@ import {
   withU10Board,
   type U10TerminalSpec,
 } from "./board-u10-project-cards-test-fixture.ts";
+import { openBoardPage, switchBoardLocale } from "./board-open-page-test-fixture.ts";
 
 // #648（界面重做 U11，按 #771 更新）验收测试：列表底部 5 入口行代替页签、电脑与手机主区打开工单/CI、
 // 以及 #613 390×844 安全区视口与 1280×800 不回归。
 
 const SIDEBAR_SCOPE = "aside.board-sidebar";
 const STAGE_SCOPE = ".board-detail-stage";
-const MOBILE_HOME_SCOPE = ".board-narrow-home";
 const MOBILE_DRAWER_SCOPE = '[data-testid="mobile-drawer-content"]';
 const SAFE_TOP_PX = 59;
 const SAFE_BOTTOM_PX = 34;
+const OPEN_WAITS = { entryMs: 6_000, pageMs: 6_000 } as const;
 
-const ISSUES_BTN_RE = /工单|Issues/iu;
-const CI_BTN_RE = /\bCI\b/iu;
 const EN_LOCALE_TOGGLE_RE = /^(?:中\/EN|EN\/ZH)$/u;
 
 const PINNED_SPECS: readonly U10TerminalSpec[] = [
@@ -65,14 +64,6 @@ async function countTabRoleElements(page: Page): Promise<{ readonly tablists: nu
   };
 }
 
-async function clickBottomEntry(page: Page, scope: string, namePattern: RegExp): Promise<void> {
-  const nav = page.locator(`${scope} [data-testid="sidebar-bottom-entries"]`).filter({ visible: true }).first();
-  await nav.waitFor({ state: "visible", timeout: 6_000 });
-  const button = nav.getByRole("button", { name: namePattern }).first();
-  await button.waitFor({ state: "visible", timeout: 5_000 });
-  await button.click();
-}
-
 async function openMobileDrawer(page: Page): Promise<void> {
   const trigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
   await trigger.waitFor({ state: "visible", timeout: 6_000 });
@@ -97,8 +88,7 @@ it("#648 验收 1（底部 5 入口词典文字、无 tablist/tab 页签）：�
       "中/EN",
     ]);
     await desktop.locator(`${SIDEBAR_SCOPE} [data-testid="sidebar-bottom-entries"] [data-testid="devices-open-button"]`).waitFor({ state: "visible", timeout: 5_000 });
-    const desktopLocaleBtn = desktop.locator(`${SIDEBAR_SCOPE} [data-testid="sidebar-bottom-entries"] [data-testid="locale-toggle"]`);
-    await desktopLocaleBtn.click();
+    await switchBoardLocale(desktop);
 
     await expect
       .poll(() => readBottomEntryLabels(desktop, SIDEBAR_SCOPE), { message: "桌面切英文后底部 5 个入口应从英文词典取值", timeout: 5_000 })
@@ -116,7 +106,7 @@ it("#648 验收 1（底部 5 入口词典文字、无 tablist/tab 页签）：�
       "额度",
       "中/EN",
     ]);
-    await mobile.locator(`${MOBILE_DRAWER_SCOPE} [data-testid="locale-toggle"]`).click();
+    await switchBoardLocale(mobile);
     await expect
       .poll(() => readBottomEntryLabels(mobile, MOBILE_DRAWER_SCOPE), { message: "手机抽屉切英文后底部入口应切为英文词典", timeout: 5_000 })
       .toEqual(["Devices", "Issues", "CI", "Quota", expect.stringMatching(EN_LOCALE_TOGGLE_RE)]);
@@ -129,13 +119,13 @@ it("#648 验收 2（电脑 1280×800 主区打开工单/CI）：左栏始终保�
     await waitForBoardReady(page);
     await waitOpenDetail(page, "agent", "pinned-lead");
 
-    await clickBottomEntry(page, SIDEBAR_SCOPE, ISSUES_BTN_RE);
+    await openBoardPage(page, "issues", OPEN_WAITS);
     await page.locator(`${STAGE_SCOPE} [data-testid="sidebar-issues-page"]`).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     expect(await page.locator(`${SIDEBAR_SCOPE} [data-testid="sidebar-project-list"]`).filter({ visible: true }).count(), "打开工单页时左栏必须保留对话列表").toBeGreaterThan(0);
     expect(await page.locator(`${SIDEBAR_SCOPE} [data-testid="sidebar-issues-page"]`).count(), "工单页不应塞进左栏").toBe(0);
     expect(await page.locator(`${STAGE_SCOPE} [data-testid="conversation-view"]`).filter({ visible: true }).count(), "主区切到工单页后不再显示对话页").toBe(0);
 
-    await clickBottomEntry(page, SIDEBAR_SCOPE, CI_BTN_RE);
+    await openBoardPage(page, "ci", OPEN_WAITS);
     await page.locator(`${STAGE_SCOPE} [data-testid="sidebar-ci-page"]`).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     expect(await page.locator(`${SIDEBAR_SCOPE} [data-testid="sidebar-project-list"]`).filter({ visible: true }).count(), "打开 CI 页时左栏必须保留对话列表").toBeGreaterThan(0);
     expect(await page.locator(`${SIDEBAR_SCOPE} [data-testid="sidebar-ci-page"]`).count(), "CI 页不应塞进左栏").toBe(0);
@@ -154,7 +144,7 @@ it("#648 验收 3（手机 390×844 抽屉打开工单/CI）：抽屉点工单�
     await waitOpenDetail(page, "agent", "pinned-lead");
 
     await openMobileDrawer(page);
-    await clickBottomEntry(page, MOBILE_DRAWER_SCOPE, ISSUES_BTN_RE);
+    await openBoardPage(page, "issues", OPEN_WAITS);
     await page.getByTestId("sidebar-issues-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     await expect
       .poll(() => page.locator(MOBILE_DRAWER_SCOPE).filter({ visible: true }).count(), { message: "手机抽屉点工单后抽屉必须关闭", timeout: 5_000 })
@@ -162,7 +152,7 @@ it("#648 验收 3（手机 390×844 抽屉打开工单/CI）：抽屉点工单�
     expect(await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).count(), "手机工单页必须带左上角三条杠").toBeGreaterThan(0);
 
     await openMobileDrawer(page);
-    await clickBottomEntry(page, MOBILE_DRAWER_SCOPE, CI_BTN_RE);
+    await openBoardPage(page, "ci", OPEN_WAITS);
     await page.getByTestId("sidebar-ci-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     await expect
       .poll(() => page.locator(MOBILE_DRAWER_SCOPE).filter({ visible: true }).count(), { message: "手机抽屉点 CI 后抽屉必须关闭", timeout: 5_000 })
@@ -182,13 +172,13 @@ it("#648 验收 4（手机 390×844 满屏无选中列表打开工单/CI）：�
     const issuesFlow = await openMobile("zh-CN");
     await waitForBoardReady(issuesFlow);
     expect(await countTabRoleElements(issuesFlow), "手机满屏列表不应存在 tablist/tab").toEqual({ tablists: 0, tabs: 0 });
-    await clickBottomEntry(issuesFlow, MOBILE_HOME_SCOPE, ISSUES_BTN_RE);
+    await openBoardPage(issuesFlow, "issues", OPEN_WAITS);
     await issuesFlow.getByTestId("sidebar-issues-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     expect(await issuesFlow.getByTestId("mobile-drawer-trigger").filter({ visible: true }).count(), "从满屏列表进工单页后必须带三条杠").toBeGreaterThan(0);
 
     const ciFlow = await openMobile("zh-CN");
     await waitForBoardReady(ciFlow);
-    await clickBottomEntry(ciFlow, MOBILE_HOME_SCOPE, CI_BTN_RE);
+    await openBoardPage(ciFlow, "ci", OPEN_WAITS);
     await ciFlow.getByTestId("sidebar-ci-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     expect(await ciFlow.getByTestId("mobile-drawer-trigger").filter({ visible: true }).count(), "从满屏列表进 CI 页后必须带三条杠").toBeGreaterThan(0);
   });
@@ -204,26 +194,26 @@ it("#648 验收 5（#613 手机视口安全区与桌面不回归）：390×844 �
     const drawerMetrics = await readViewportMetrics(mobile);
     expect(drawerMetrics.scrollWidth, "390×844 安全区下抽屉展开无横向溢出").toBeLessThanOrEqual(drawerMetrics.clientWidth + 1);
 
-    await clickBottomEntry(mobile, MOBILE_DRAWER_SCOPE, ISSUES_BTN_RE);
+    await openBoardPage(mobile, "issues", OPEN_WAITS);
     await mobile.getByTestId("sidebar-issues-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     const mobileIssuesMetrics = await readViewportMetrics(mobile);
     expect(mobileIssuesMetrics.scrollWidth, "390×844 安全区下手机工单页无横向溢出").toBeLessThanOrEqual(mobileIssuesMetrics.clientWidth + 1);
 
     await openMobileDrawer(mobile);
-    await clickBottomEntry(mobile, MOBILE_DRAWER_SCOPE, CI_BTN_RE);
+    await openBoardPage(mobile, "ci", OPEN_WAITS);
     await mobile.getByTestId("sidebar-ci-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     const mobileCiMetrics = await readViewportMetrics(mobile);
     expect(mobileCiMetrics.scrollWidth, "390×844 安全区下手机 CI 页无横向溢出").toBeLessThanOrEqual(mobileCiMetrics.clientWidth + 1);
 
     const desktop = await openDesktop("zh-CN");
     await waitForBoardReady(desktop);
-    await clickBottomEntry(desktop, SIDEBAR_SCOPE, ISSUES_BTN_RE);
+    await openBoardPage(desktop, "issues", OPEN_WAITS);
     await desktop.locator(`${STAGE_SCOPE} [data-testid="sidebar-issues-page"]`).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     const desktopIssuesMetrics = await readViewportMetrics(desktop);
     expect(desktopIssuesMetrics.scrollWidth, "1280×800 工单页无横向溢出").toBeLessThanOrEqual(desktopIssuesMetrics.clientWidth + 1);
     expect(desktopIssuesMetrics.scrollHeight, "1280×800 工单页保持视口锁定").toBeLessThanOrEqual(desktopIssuesMetrics.innerHeight + 1);
 
-    await clickBottomEntry(desktop, SIDEBAR_SCOPE, CI_BTN_RE);
+    await openBoardPage(desktop, "ci", OPEN_WAITS);
     await desktop.locator(`${STAGE_SCOPE} [data-testid="sidebar-ci-page"]`).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 6_000 });
     const desktopCiMetrics = await readViewportMetrics(desktop);
     expect(desktopCiMetrics.scrollWidth, "1280×800 CI 页无横向溢出").toBeLessThanOrEqual(desktopCiMetrics.clientWidth + 1);

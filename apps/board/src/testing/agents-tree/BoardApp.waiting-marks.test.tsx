@@ -14,6 +14,7 @@ import type { ConversationStreamAdapter } from "../../conversation/session/conve
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { QueueStream, createFakeSeg3Fetch, createMemoryStorage } from "../conversation/board-conversation-test-fixture.ts";
+import { switchBoardLocale } from "../board-shell/open-board-page-test-fixture.ts";
 
 // #431 验收测试：等你回答的醒目标记（左栏行、项目行、标签页标题）。
 // 对外约定（工人照这两个名字挂 data-testid）：
@@ -208,7 +209,7 @@ it("标准3 标签页标题：N 个 AI 等你时 document.title 是「(N) 」加
   board.push(statusEvent("m1:t1", "working"));
   await waitFor(() => { expect(document.title, "N 从 3 变 2").toBe(titleWith("zh-CN", 2)); });
 
-  await user.click(screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => user.click(el));
   await waitFor(() => { expect(document.title, "切到英文").toBe(titleWith("en", 2)); });
 
   board.push(statusEvent("m1:t2", "idle"));
@@ -218,7 +219,7 @@ it("标准3 标签页标题：N 个 AI 等你时 document.title 是「(N) 」加
   board.push(statusEvent("m1:t1", "waiting"));
   await waitFor(() => { expect(document.title, "又有 1 个等你").toBe(titleWith("en", 1)); });
 
-  await user.click(screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => user.click(el));
   await waitFor(() => { expect(document.title, "切回中文").toBe(titleWith("zh-CN", 1)); });
 
   board.push(statusEvent("m1:t1", "idle"));

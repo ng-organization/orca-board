@@ -21,6 +21,7 @@ import {
   createMemoryStorage,
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
+import { switchBoardLocale } from "./open-board-page-test-fixture.ts";
 
 const ZH_HINT = "先看手机上的 Tailscale 是否已连接";
 const EN_HINT = "Check whether Tailscale is connected on your phone";
@@ -210,9 +211,9 @@ it("标准1前半/标准3：英文断线提示带 Tailscale 句且不含汉字�
   expect(HAN_RE.test(enText)).toBe(false);
   expect(screen.queryByTestId("error-banner")).toBeNull();
 
-  fireEvent.click(screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => fireEvent.click(el));
   expect(offlineNoticeText()).toContain(ZH_HINT);
-  fireEvent.click(screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => fireEvent.click(el));
   const backToEn = offlineNoticeText();
   expect(backToEn).toContain(EN_HINT);
   expect(HAN_RE.test(backToEn)).toBe(false);
@@ -268,7 +269,7 @@ it.each([
   const zhAlerts = visibleAlertsText();
   expect(zhAlerts.trim().length).toBeGreaterThan(0);
   expect(TAILSCALE_RE.test(zhAlerts)).toBe(false);
-  fireEvent.click(screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => fireEvent.click(el));
   expect(TAILSCALE_RE.test(visibleAlertsText())).toBe(false);
 });
 
@@ -289,7 +290,7 @@ it.each([200, 500, 503])("标准1后半：推送抛网络层错但 /health 有 H
   act(() => { net.health = health; feed.failWith(networkError()); });
   await advance(SETTLE_MS);
   expect(TAILSCALE_RE.test(offlineNoticeText())).toBe(false);
-  fireEvent.click(screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => fireEvent.click(el));
   expect(TAILSCALE_RE.test(offlineNoticeText())).toBe(false);
 });
 

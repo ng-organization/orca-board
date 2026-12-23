@@ -22,6 +22,7 @@ import {
   buildIsolatedHcEnv,
   resolveRealHcBin,
 } from "./real-herdr-desktop-viewer-test-fixture.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 const TERMINAL_NAME = "vt625-real";
 const DESKTOP_SIZE = { cols: 148, rows: 40 } as const;
@@ -65,12 +66,7 @@ async function verifyMobileResizeOnRealCore(
     throw new Error(`Horizontal overflow at 390x844: doc=${String(overflow.doc)} body=${String(overflow.body)} inner=${String(overflow.inner)}`);
   }
 
-  const trigger = page.getByTestId("mobile-drawer-trigger");
-  await trigger.waitFor({ state: "visible" });
-  await trigger.click();
-  const drawer = page.getByTestId("mobile-drawer-content");
-  await drawer.waitFor({ state: "visible" });
-  await drawer.getByTestId("devices-open-button").click();
+  await openBoardPage(page, "devices", { entryMs: null, pageMs: null });
   await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
   const restored = await eventually(
     () => viewer.getFatalError() !== null || (viewer.latestSize?.cols === DESKTOP_SIZE.cols && viewer.latestSize.rows === DESKTOP_SIZE.rows),

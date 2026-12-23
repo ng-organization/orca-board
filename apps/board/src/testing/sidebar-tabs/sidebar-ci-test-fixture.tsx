@@ -4,7 +4,6 @@ import { API_PREFIX, OTHER_PROJECT_ID, Segment3BoardEventSchema, type Segment3Bo
 import { enMessages, zhCnMessages, type Locale } from "@orca-board/i18n";
 import { waitFor } from "@testing-library/react";
 import type { UserEvent } from "@testing-library/user-event";
-import { expect } from "vitest";
 import { NOW_ISO, STARTED_MINUTES, type FakeCiApi } from "./sidebar-ci-test-data.ts";
 import {
   ALPHA,
@@ -16,13 +15,13 @@ import {
   OPEN_AGENT,
   OTHER_NAME,
   agent,
-  bottomEntryByTestId,
   ciPage,
   detailStage,
   openBoardWithConversation,
   textOf,
   type OpenBoard,
 } from "./sidebar-issues-test-fixture.tsx";
+import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
 
 export const CI_TAB_LABEL = "CI";
 
@@ -57,10 +56,8 @@ export async function openBoardWithCi(locale: Locale, ci: FakeCiApi, options: { 
 
 /** 点左栏底部「CI」入口，等它 aria-pressed=true 且主区 CI 页显示出来。 */
 export async function openCiPage(user: UserEvent, sidebar: HTMLElement): Promise<HTMLElement> {
-  const button = bottomEntryByTestId(sidebar, "ci-open-button");
-  await user.click(button);
+  await openBoardPage((el) => user.click(el), "ci", sidebar);
   return waitFor(() => {
-    expect(button.getAttribute("aria-pressed"), "clicked CI entry is pressed").toBe("true");
     const stage = detailStage();
     const page = stage === null ? null : ciPage(stage);
     if (page === null) throw new Error("no visible CI page in main stage (.board-detail-stage [data-testid=sidebar-ci-page])");

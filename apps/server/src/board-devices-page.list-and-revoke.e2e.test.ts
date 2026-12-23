@@ -11,6 +11,7 @@ import {
 import { settleRendering } from "./board-offline-notice-test-fixture.ts";
 import { withPairingBoard, type DeviceProfileId } from "./board-pairing-page-test-fixture.ts";
 import { deviceApi } from "./device-revoke-test-fixture.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #573 验收标准第 1、2、3 条及 #652（U15）本机行更新：
 // - 第 1 条：设备页列出后台返回的每台设备，显示名字、配对时间、最后使用时间（相对时间），本机标出来（电脑与手机宽度均能找到入口）。
@@ -19,7 +20,6 @@ import { deviceApi } from "./device-revoke-test-fixture.ts";
 // - 第 4 条（#652 更新）：本机行显示「本机」小标且没有撤掉按钮；他机撤掉仍正常且凭证作废，本机保持已登录。
 
 const HAN_RE = /\p{Script=Han}/u;
-const DEVICES_ENTRY_NAME = /设备|devices/iu;
 const REVOKE_BUTTON_NAME = /撤|移除|revoke|remove/iu;
 const CANCEL_BUTTON_NAME = /取消|保留|cancel|keep/iu;
 const CONFIRM_BUTTON_NAME = /确认|确定|撤|移除|confirm|revoke|remove/iu;
@@ -46,22 +46,12 @@ const RECENT_RELATIVE_TIME = {
 
 const PAIRED_DATE_RE = /(?:202\d|1[0-2][/\-月]\s*\d{1,2}|\d{1,2}\s*月\s*\d{1,2}\s*日|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec))/iu;
 
-async function openDevicesPage(page: Page): Promise<void> {
-  const entry = page
-    .getByRole("button", { name: DEVICES_ENTRY_NAME })
-    .or(page.getByRole("link", { name: DEVICES_ENTRY_NAME }))
-    .or(page.getByRole("tab", { name: DEVICES_ENTRY_NAME }))
-    .first();
-  await entry.waitFor({ state: "visible", timeout: 5_000 });
-  await entry.click();
-}
-
 async function verifyDeviceListForProfile(
   page: Page,
   locale: "zh-CN" | "en",
   selfName: string,
 ): Promise<void> {
-  await openDevicesPage(page);
+  await openBoardPage(page, "devices");
   await expect.poll(async () => (await page.locator("body").innerText()).includes("Work Phone"), {
     message: `${locale}：设备列表加载出 Work Phone`,
     timeout: 5_000,
@@ -124,7 +114,7 @@ it("第 2 条：最后使用超过 30 天的设备标出很久没用并提示要
     for (const locale of ["zh-CN", "en"] as const) {
       const target = await openSignedInBoard(env, { profile: "desktop_chrome", locale });
       try {
-        await openDevicesPage(target.page);
+        await openBoardPage(target.page, "devices");
         await expect.poll(async () => (await target.page.locator("body").innerText()).includes("Old Backup Phone"), {
           message: `${locale}：设备列表渲染完成`,
           timeout: 5_000,
@@ -157,7 +147,7 @@ it("第 3 条：撤别的设备先二次确认，取消时不调撤接口且保�
     const spare = await seedNamedDevice(env, { name: "Spare Android", pairedAgoDays: 4, lastUsedAgoDays: 1 });
     const target = await openSignedInBoard(env, { profile: "desktop_chrome", locale: "zh-CN" });
     try {
-      await openDevicesPage(target.page);
+      await openBoardPage(target.page, "devices");
       await expect.poll(async () => (await target.page.locator("body").innerText()).includes(spare.name), {
         message: "设备列表显示 Spare Android",
         timeout: 5_000,
@@ -206,7 +196,7 @@ it("第 4 条（#652 更新）：本机行显示本机小标且不渲染撤掉�
       const selfDevice = before.devices.find((d) => d.id !== keep.deviceId);
       if (selfDevice === undefined) throw new Error("expected self device in backend list");
 
-      await openDevicesPage(target.page);
+      await openBoardPage(target.page, "devices");
       await expect.poll(async () => (await target.page.locator("body").innerText()).includes(selfDevice.name), {
         message: "设备页列出本机与他机",
         timeout: 5_000,

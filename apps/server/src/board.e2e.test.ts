@@ -16,6 +16,7 @@ import {
   fakeHcHelloWireResult,
 } from "./adapters/herdr-hello-test-fixture.ts";
 import { startServer } from "./index.ts";
+import { switchBoardLocale } from "./testing/board-open-page-test-fixture.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
@@ -226,7 +227,7 @@ async function verifyBoardInteractions(page: Page, baseUrl: string, code: string
   await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t1"]').getAttribute("aria-label")).toContain("完成");
   timer.mark("mark_read");
 
-  await page.getByTestId("locale-toggle").click();
+  await switchBoardLocale(page);
   await expandProjectsInScope(page, "sidebar-project-list");
   await page.locator('aside.board-sidebar [data-terminal-id="m1:t2"] [data-status-dot="waiting"]').waitFor({ state: "visible" });
   await expect.poll(() => page.locator('aside.board-sidebar [data-terminal-id="m1:t2"]').getAttribute("aria-label")).toContain("Waiting · Approval");

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { settleFrames } from "./board-composer-test-fixture.ts";
 import { NARROW, withConversationBoard } from "./board-conversation-style-test-fixture.ts";
 import { boxOf, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
+import { switchBoardLocale } from "./testing/board-open-page-test-fixture.ts";
 
 // #641 验收标准（手机 390×844）：满屏列表、三条杠抽屉交互、滚动不穿透、琥珀点，以及 #613 安全区与视口锁定。
 
@@ -216,7 +217,7 @@ it("#641 验收 2（手机 390×844 三条杠抽屉）：词典 aria-label、rol
     expect.soft(scrollCheck.scrolledTop, "抽屉内部可实际滚动").toBeGreaterThan(0);
     expect.soft(scrollCheck.pageScrollY, "滚抽屉时底下页面 scrollY 不变").toBeLessThanOrEqual(1);
 
-    await dialog.getByTestId("locale-toggle").click();
+    await switchBoardLocale(page);
     await expect.poll(() => page.evaluate("document.documentElement.lang"), { timeout: 3_000 }).toBe("en");
     await page.keyboard.press("Escape");
     await waitForDialogClosed(page);

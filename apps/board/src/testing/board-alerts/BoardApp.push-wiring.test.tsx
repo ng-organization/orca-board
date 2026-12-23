@@ -22,6 +22,7 @@ import {
 } from "./board-alerts-data-test-fixture.ts";
 import { renderAlertsBoard, resetBoardBetweenTests, tap } from "./board-alerts-render-test-fixture.tsx";
 import { CURRENT_DEVICE_ID, createAlertsFakeServer, type AlertsFakeServer } from "./board-alerts-server-test-fixture.ts";
+import { switchBoardLocale } from "../board-shell/open-board-page-test-fixture.ts";
 
 const FACTORY: ProjectSpec = { id: "local:m1:aaaaaaaaaaaaaaaa", name: "社交内容工厂" };
 const REBUILD: ProjectSpec = { id: "local:m1:bbbbbbbbbbbbbbbb", name: "看板重构" };
@@ -171,7 +172,8 @@ it("角标跟着未处理总数变，页面标题一直是看板的双语标题"
   feed.push(agentStatusEvent(STYLIST, "working"));
   await expectBadgeAndTitle(0, zhTitle(0), "全处理完清掉角标");
 
-  await tap(userEvent.setup(), screen.getByTestId("locale-toggle"));
+  const user = userEvent.setup();
+  await switchBoardLocale((el) => tap(user, el));
   await waitFor(() => { expect(document.title, "切到英文后标题走英文词典").toBe(t("en", "board.page_title")); });
   feed.push(agentStatusEvent(API_WORKER, "error"));
   await expectBadgeAndTitle(1, t("en", "board.page_title"), "出错不算进标题里的等你数，标题仍是英文原标题");

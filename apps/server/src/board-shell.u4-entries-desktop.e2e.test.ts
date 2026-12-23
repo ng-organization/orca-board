@@ -10,6 +10,7 @@ import {
   type Box,
   type ShellTerminal,
 } from "./board-shell-test-fixture.ts";
+import { backToBoardList, openBoardPage, switchBoardLocale } from "./testing/board-open-page-test-fixture.ts";
 
 // #641 验收标准第 4、5 条：五种情况下入口不断与全局顶栏退场，以及电脑 1280×800 左栏常开、空提示与内容宽度 ≤ 1280px 居中（#1122）。
 
@@ -104,28 +105,12 @@ async function assertNoGlobalHeader(page: Page, contextLabel: string): Promise<v
   expect.soft(await page.getByTestId("connection-status").count(), `${contextLabel}：无连接状态小标`).toBe(0);
 }
 
-async function closeDevicesPage(page: Page): Promise<void> {
-  const drawerTrigger = page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first();
-  if (await drawerTrigger.isVisible()) {
-    await drawerTrigger.click();
-    await page.locator('[role="dialog"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 5_000 });
-  }
-  const devicesBtn = page.getByTestId("devices-open-button").filter({ visible: true }).first();
-  await devicesBtn.waitFor({ state: "visible", timeout: 5_000 });
-  await devicesBtn.click();
-}
-
 async function assertDevicesAndLocalePersist(page: Page, contextLabel: string, waitAfterReload: () => Promise<void>): Promise<void> {
-  const devicesBtn = page.getByTestId("devices-open-button").filter({ visible: true }).first();
-  await devicesBtn.waitFor({ state: "visible", timeout: 5_000 });
-  await devicesBtn.click();
-  await page.getByTestId("devices-view").waitFor({ state: "visible", timeout: 5_000 });
-  await closeDevicesPage(page);
+  await openBoardPage(page, "devices");
+  await backToBoardList(page);
   await waitAfterReload();
 
-  const localeBtn = page.getByTestId("locale-toggle").filter({ visible: true }).first();
-  await localeBtn.waitFor({ state: "visible", timeout: 5_000 });
-  await localeBtn.click();
+  await switchBoardLocale(page, { entryMs: 5_000 });
   await expect.poll(() => page.evaluate("document.documentElement.lang"), {
     message: `${contextLabel}：点击中/EN 后立即切英文`,
     timeout: 3_000,
@@ -217,16 +202,11 @@ it("#641 验收 4（入口不断：加载中）：快照未到达时无全局顶
       await page.getByTestId("board-loading").waitFor({ state: "visible", timeout: 5_000 });
       await assertNoGlobalHeader(page, "加载中");
 
-      const devicesBtn = page.getByTestId("devices-open-button").filter({ visible: true }).first();
-      await devicesBtn.waitFor({ state: "visible", timeout: 5_000 });
-      await devicesBtn.click();
-      await page.getByTestId("devices-view").waitFor({ state: "visible", timeout: 5_000 });
-      await closeDevicesPage(page);
+      await openBoardPage(page, "devices");
+      await backToBoardList(page);
       await page.getByTestId("board-loading").waitFor({ state: "visible", timeout: 5_000 });
 
-      const localeBtn = page.getByTestId("locale-toggle").filter({ visible: true }).first();
-      await localeBtn.waitFor({ state: "visible", timeout: 5_000 });
-      await localeBtn.click();
+      await switchBoardLocale(page, { entryMs: 5_000 });
       await expect.poll(() => page.evaluate("document.documentElement.lang"), { timeout: 3_000 }).toBe("en");
 
       secondGate = proxy.dropActiveSseAndGateNextReconnect();

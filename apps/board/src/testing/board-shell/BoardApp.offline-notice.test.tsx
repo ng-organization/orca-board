@@ -18,6 +18,7 @@ import {
   createMemoryStorage,
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
+import { switchBoardLocale } from "./open-board-page-test-fixture.ts";
 
 const HAN_RE = /\p{Script=Han}/u;
 
@@ -237,7 +238,7 @@ it("renders slim offline banner below header, disables composer without lock ban
   await act(async () => { await vi.advanceTimersByTimeAsync(7 * 60_000 + 2_000); });
   assertDisconnectedConversationState(convView, textarea, attachBtn);
 
-  fireEvent.click(screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => fireEvent.click(el));
   const enText = screen.getByTestId("offline-notice").textContent;
   expect(enText).toBe("Connection lost, reconnecting…");
   expect(HAN_RE.test(enText)).toBe(false);

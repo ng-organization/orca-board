@@ -14,6 +14,7 @@ import type { FakeGhMode, FakeIssue, FakePr } from "./issues-api-gh-test-fixture
 import { withBoardTools } from "./project-other-group-board-test-fixture.ts";
 import type { CoreTerminalSpec } from "./project-other-group-core-test-fixture.ts";
 import { makeRepo, readAgents, withOtherGroupEnv } from "./project-other-group-test-fixture.ts";
+import { openBoardPage } from "./board-open-page-test-fixture.ts";
 
 // Browser e2e fixture for #650 (U13 Issues page & Issue detail):
 // multi-repo fake `gh` CLI (routing by `--repo`) + real backend + built board + Playwright.
@@ -198,12 +199,7 @@ export async function withU13IssuesBoard(
 
 export async function openIssuesPage(page: Page): Promise<void> {
   await waitForBoardReady(page);
-  const entry = page.getByTestId("issues-open-button").filter({ visible: true }).first();
-  if ((await entry.count()) === 0) {
-    await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().click();
-  }
-  await page.getByTestId("issues-open-button").filter({ visible: true }).first().click();
-  await page.getByTestId("sidebar-issues-page").filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+  await openBoardPage(page, "issues", { entryMs: null, pageMs: 8_000 });
 }
 
 const GroupSummarySchema = z.object({ label: z.string(), count: z.number().nullable() });

@@ -15,6 +15,7 @@ import type { ConversationStreamAdapter } from "../../conversation/session/conve
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { QueueStream, createFakeSeg3Fetch, createMemoryStorage } from "../conversation/board-conversation-test-fixture.ts";
+import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
 
 export const ALPHA_ID = "repo:aaaaaaaaaaaaaaaa";
 export const BETA_ID = "repo:bbbbbbbbbbbbbbbb";
@@ -249,10 +250,8 @@ export function keysWithValue(locale: Locale, text: string): string[] {
 
 /** 点左栏底部「工单」入口，等右侧主区工单页出来。 */
 export async function openIssuesPage(user: UserEvent, sidebar: HTMLElement): Promise<HTMLElement> {
-  const button = bottomEntryByTestId(sidebar, "issues-open-button");
-  await user.click(button);
+  await openBoardPage((el) => user.click(el), "issues", sidebar);
   return waitFor(() => {
-    expect(button.getAttribute("aria-pressed"), "clicked Issues entry is pressed").toBe("true");
     const stage = detailStage();
     const found = stage === null ? null : issuesPage(stage);
     if (found === null) throw new Error("no issues page in main stage (.board-detail-stage [data-testid=sidebar-issues-page])");

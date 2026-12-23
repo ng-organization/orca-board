@@ -6,6 +6,7 @@ import {
 import {
   ROWS, openDesktopSidebar, openPhoneDrawer, withActivityBoard, type BoardLocale, type SceneNames,
 } from "./board-activity-waiting-1125-test-fixture.ts";
+import { switchBoardLocale } from "./board-open-page-test-fixture.ts";
 
 // #1125 验收测试：看板左栏每行显示「最近一次动静是多久前」、负责人在等什么，停住 / 做完待接手 / 额度已满的 AI 标出并排在前面。
 // 真后台 + 预打包看板 + #1124 内存假核心与假 GitHub（场景见 board-activity-waiting-1125-test-fixture.ts，#1124 的前置数据先经接口核对）。
@@ -88,12 +89,12 @@ it("#1125 AC-4 桌面（埋错守卫）：处理中 3 小时、3 分钟前有动
 it("#1125 AC-5 桌面：中文打开后点左栏底部「中/EN」切到英文，最近动静、等合并、等手下、异常标注都换成英文且去掉名字后不留中文；再点一次切回中文", async () => {
   await withActivityBoard(NAMES, async (board) => {
     const page = await board.open("desktop", "zh-CN");
-    const sidebar = await openDesktopSidebar(page);
+    await openDesktopSidebar(page);
     await expect.poll(failedRowChecks(page, "sidebar", allFacts("zh-CN")), { message: "切换前（中文）", ...WAIT }).toEqual([]);
-    await sidebar.getByTestId("locale-toggle").click();
+    await switchBoardLocale(page);
     await page.mouse.move(1_279, 799);
     await expect.poll(failedRowChecks(page, "sidebar", (rows) => ({ ...allFacts("en")(rows), ...englishOnlyFacts(rows, NAMES) })), { message: "切到英文后", ...WAIT }).toEqual([]);
-    await sidebar.getByTestId("locale-toggle").click();
+    await switchBoardLocale(page);
     await page.mouse.move(1_279, 799);
     await expect.poll(failedRowChecks(page, "sidebar", allFacts("zh-CN")), { message: "切回中文后", ...WAIT }).toEqual([]);
   });

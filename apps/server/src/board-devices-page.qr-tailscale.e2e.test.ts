@@ -15,13 +15,13 @@ import { waitForSignedIn } from "./board-pwa-shell-test-fixture.ts";
 import { createSeg3E2eFixture } from "./board-seg3-test-fixture.ts";
 import { api, createStubHerdrClient } from "./device-pairing-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #640 验收测试：加新设备二维码改用后台认出的 ts.net HTTPS 地址，未认出时不出码并说明。
 const CLI_BIN = resolve(import.meta.dirname, "../../cli/src/bin.ts");
 const TEST_DNS_HOST = "m1.tailnet.example";
 const TEST_DNS_NAME = `${TEST_DNS_HOST}.`;
 const CLOCK_START_MS = Date.parse("2026-12-16T08:00:00.000Z");
-const DEVICES_ENTRY_NAME = /设备|devices/iu;
 const ADD_DEVICE_BUTTON_NAME = /加新设备|添加设备|配对新设备|新增设备|add device|pair.*device|new device/iu;
 const HAN_RE = /\p{Script=Han}/u;
 const ACTION_HINT_RE = /tailscale|orca\s+(?:tailscale|pair)/iu;
@@ -232,10 +232,7 @@ async function openAddDeviceFromLoopback(server: RunningServer, locale: "zh-CN" 
   const code = await mintBoardPairingCode(server);
   await handle.page.goto(`${server.baseUrl}/#code=${encodeURIComponent(code)}`);
   await waitForSignedIn(handle.page);
-  const entry = handle.page.getByRole("button", { name: DEVICES_ENTRY_NAME })
-    .or(handle.page.getByRole("link", { name: DEVICES_ENTRY_NAME }))
-    .or(handle.page.getByRole("tab", { name: DEVICES_ENTRY_NAME })).first();
-  await entry.click();
+  await openBoardPage(handle.page, "devices", { entryMs: null, pageMs: null });
   await handle.page.getByRole("button", { name: ADD_DEVICE_BUTTON_NAME }).first().click();
   await expect.poll(async () => { await Promise.all(pendingReads); return pairings.length; }, { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
   const created = pairings[0];

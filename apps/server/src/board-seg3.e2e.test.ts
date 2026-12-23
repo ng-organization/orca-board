@@ -11,6 +11,7 @@ import {
 import { createSeg3E2eFixture, type Seg3FixturePaths } from "./board-seg3-test-fixture.ts";
 import { createPhaseTimer, type PhaseTimer } from "./board-seg5-timing-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import { switchBoardLocale } from "./testing/board-open-page-test-fixture.ts";
 
 const tempDirs: string[] = [];
 let prebuiltDist: ResolvedBoardDist | null = null;
@@ -230,7 +231,7 @@ async function verifyLocksAndMobileFlows(page: Page): Promise<void> {
   expect(await page.getByTestId("composer-lock-banner").textContent()).toContain("未知");
 
   drawer = await openSeg3MobileDrawer(page);
-  await drawer.getByTestId("locale-toggle").click();
+  await switchBoardLocale(page);
   await drawer.getByTestId("waiting-count").filter({ hasText: "1 waiting" }).waitFor({ state: "visible" });
   await drawer.locator('[aria-label*="Waiting · Approval"]').first().waitFor({ state: "attached" });
 }

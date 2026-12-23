@@ -21,6 +21,7 @@ import {
   type LiveBoard,
 } from "./board-live-terminal-test-fixture.ts";
 import { FakeHerdrCore } from "./terminal-screen-stream-core-test-fixture.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 const OPEN_SHELL = `查看终端 ${SHELL.name} 的画面`;
 
@@ -110,7 +111,7 @@ it("第 3 条：打开画面后终端按浏览器视口自动改尺寸并按新�
     const wide = core.size(SHELL.address);
     expect(await screenHasGeometry(board, SHELL.address, wide.cols, wide.rows, 3000)).toBe("ok");
 
-    await page.getByTestId("devices-open-button").click();
+    await openBoardPage(page, "devices", { entryMs: null, pageMs: null });
     await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
     expect(await eventually(() => attachesClosed(board, SHELL.address), 1500)).toBe(true);
     expect(core.size(SHELL.address)).toEqual({ cols: 200, rows: 120 });
@@ -142,7 +143,7 @@ it("第 4 条（随 #765 同步）：在画面里点一下再打字、回车、C
     await page.evaluate(PASTE_SCRIPT);
     expect(await eventually(() => tap.inputSince(mark).some((e) => e.startsWith("frame kind=0 ")), 2000)).toBe(true);
     expect(await holdsFor(() => tap.inputSince(mark).every((e) => e.startsWith("frame kind=0 ")), 400)).toBe(true);
-    await page.getByTestId("devices-open-button").click();
+    await openBoardPage(page, "devices", { entryMs: null, pageMs: null });
     await page.getByTestId("terminal-screen-view").waitFor({ state: "hidden" });
     await eventually(() => attachesClosed(board, SHELL.address), 1500);
     expect(tap.inputSince(mark).filter((e) => !e.startsWith("frame kind=0 "))).toEqual([]);

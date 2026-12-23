@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Locator, type Page } from "playwright-core";
+import { type Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
@@ -19,6 +19,7 @@ import {
   type FakeHerdrServerHandle,
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #546 验收标准第 13 条（真浏览器 + 假 herdr-core，手机宽 360×800）：左栏 CI 页整页没有横向滚动，运行行能点（点了在新标签页
 // 打开那次运行）。看板：两个带 GitHub origin 的仓库（remote_repo），各有一个 AI。`ci.list`（GET /api/ci）在浏览器里拦下来，
@@ -113,28 +114,10 @@ function ciProject(projectId: string, repo: string, base: number): Record<string
   };
 }
 
-async function visibleCiEntry(page: Page): Promise<Locator | null> {
-  const buttons = page.getByTestId("ci-open-button");
-  const count = await buttons.count();
-  for (let i = 0; i < count; i += 1) {
-    const button = buttons.nth(i);
-    if (await button.isVisible()) return button;
-  }
-  return null;
-}
-
 async function openMobileCiEntry(page: Page): Promise<void> {
   await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
   await page.waitForTimeout(300);
-  const direct = await visibleCiEntry(page);
-  if (direct !== null) {
-    await direct.click();
-    return;
-  }
-  await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().click({ timeout: 5_000 });
-  const inDrawer = page.getByTestId("mobile-drawer-content").getByTestId("ci-open-button").first();
-  await inDrawer.waitFor({ state: "visible", timeout: 5_000 });
-  await inDrawer.click();
+  await openBoardPage(page, "ci", { triggerPressMs: 5_000 });
 }
 
 const MeasuredSchema = z.object({

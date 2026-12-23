@@ -5,9 +5,10 @@ import {
   setSafeAreaInsets, watchAlarmBars, type NavMetrics,
 } from "./board-quota-measure-test-fixture.ts";
 import {
-  QUOTA_MOBILE, drawerBottomNav, entryButton, quotaHeading, quotaRefreshButton, quotaRoot, startQuotaBoard,
-  visibleBottomNav, visibleButton, type QuotaBoard, type QuotaPageHandle, type QuotaResponder,
+  QUOTA_MOBILE, drawerBottomNav, quotaHeading, quotaRefreshButton, quotaRoot, startQuotaBoard,
+  visibleButton, type QuotaBoard, type QuotaPageHandle, type QuotaResponder,
 } from "./board-quota-test-fixture.ts";
+import { openBoardPage, tapEntry } from "./testing/board-open-page-test-fixture.ts";
 
 // #771 验收测试（#738 额度页 5/5），iPhone 390×844、开 hasTouch、一律用 .tap()：
 // 验收 1（抽屉底行 5 入口单行不溢出、点「额度」进页并高亮）、验收 3（刷新中禁用、冷却禁用、不混写）、
@@ -50,7 +51,7 @@ function payload(nowMs: number, nextManualRefreshAt: string | null): ReturnType<
 const plainResponder: QuotaResponder = () => Promise.resolve(payload(Date.now(), null));
 
 async function tapIntoQuota(handle: QuotaPageHandle): Promise<void> {
-  await entryButton(visibleBottomNav(handle.page, NAV), TITLE).tap();
+  await openBoardPage(handle.page, "quota", { press: tapEntry, entryMs: null });
   await quotaHeading(handle.page, TITLE).waitFor({ state: "visible", timeout: 5_000 });
   await expect.poll(async () => (await probeRow(handle.page, TITLE, FIRST_ROW)).found, {
     message: "额度页列出拦下的数据（Claude Code「#1 · 主力」24% / 13%）", timeout: 5_000,
@@ -82,14 +83,14 @@ it("#771 验收 1（iPhone 390×844 触屏 .tap()）：点开抽屉后底行「�
   const handle = await liveBoard().openPage({ viewport: QUOTA_MOBILE, touch: true });
   const { page } = handle;
   try {
-    await entryButton(visibleBottomNav(page, NAV), "CI").tap();
+    await openBoardPage(page, "ci", { press: tapEntry, entryMs: null });
     await visibleButton(page, DRAWER_OPEN).tap();
     const drawerNav = drawerBottomNav(page, NAV);
     await drawerNav.waitFor({ state: "visible", timeout: 5_000 });
     await expect.poll(async () => (await measureBottomNav(page, NAV)).buttons.length, { message: "抽屉底行有 5 个入口", timeout: 3_000 }).toBe(5);
     expectSingleRow(await measureBottomNav(page, NAV), "手机抽屉");
 
-    await entryButton(drawerNav, TITLE).tap();
+    await openBoardPage(page, "quota", { press: tapEntry, entryMs: null });
     await quotaHeading(page, TITLE).waitFor({ state: "visible", timeout: 5_000 });
     await expect.poll(() => drawerNav.isVisible(), { message: "点了入口抽屉收起", timeout: 5_000 }).toBe(false);
     await visibleButton(page, DRAWER_OPEN).tap();

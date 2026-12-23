@@ -12,6 +12,7 @@ import { decodeRenderedQr, findVisibleQrCandidates } from "./board-devices-qr-de
 import { settleRendering } from "./board-offline-notice-test-fixture.ts";
 import { openDevicePage, withPairingBoard, type PairingBoardEnv } from "./board-pairing-page-test-fixture.ts";
 import { waitForSignedIn } from "./board-pwa-shell-test-fixture.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #573 / #640 加新设备流程验收：
 // - 后台认出 Tailscale Serve HTTPS 地址时显示二维码（指向 <boardUrl>/#code=<一次性码>）、分组 8 位短码与倒计时；
@@ -22,7 +23,6 @@ import { waitForSignedIn } from "./board-pwa-shell-test-fixture.ts";
 const FAKE_TS_DNS_HOST = "m1.tailnet.example";
 const FAKE_TS_DNS_NAME = `${FAKE_TS_DNS_HOST}.`;
 const EXPECTED_TS_BOARD_URL = `${["https", "://"].join("")}${FAKE_TS_DNS_HOST}`;
-const DEVICES_ENTRY_NAME = /设备|devices/iu;
 const ADD_DEVICE_BUTTON_NAME = /加新设备|添加设备|配对新设备|新增设备|add device|pair.*device|new device/iu;
 const REGENERATE_BUTTON_NAME = /再来一个|重新生成|刷新|重试|换一个|generate|new code|try again|refresh|again/iu;
 const CLOSE_PAIRING_BUTTON_NAME = /关闭|完成|收起|取消|返回|close|done|dismiss|cancel|back/iu;
@@ -47,13 +47,7 @@ function extractCountdownSeconds(text: string): number | null {
 }
 
 async function openAddDevicePanel(page: Page): Promise<void> {
-  const entry = page
-    .getByRole("button", { name: DEVICES_ENTRY_NAME })
-    .or(page.getByRole("link", { name: DEVICES_ENTRY_NAME }))
-    .or(page.getByRole("tab", { name: DEVICES_ENTRY_NAME }))
-    .first();
-  await entry.waitFor({ state: "visible", timeout: 5_000 });
-  await entry.click();
+  await openBoardPage(page, "devices");
   const addBtn = page.getByRole("button", { name: ADD_DEVICE_BUTTON_NAME }).first();
   await addBtn.waitFor({ state: "visible", timeout: 5_000 });
   await addBtn.click();

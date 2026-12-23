@@ -12,6 +12,7 @@ import { buildU6LiveBashRecords } from "./board-conversation-u6-records-test-fix
 import { U6_DESKTOP, openU6Conversation, withU6Board } from "./board-conversation-u6-test-fixture.ts";
 import { readTokenColor } from "./board-shell-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #698 验收测试（决定第 85 条）：六种状态上色、完成态新绿色不污染工单/CI 页的 --color-status-idle-fg、
 // 处理中圆环在列表/页头/底部活动行均无限旋转，prefers-reduced-motion: reduce 下静止仍可见。
@@ -258,13 +259,13 @@ it("#698 决定第 85 条：--color-status-idle-fg 保持原灰 #bcc0ca，CI 页
       expect(await readTokenColor(page, "--color-status-idle-fg")).toBe(IDLE_FG_RGB);
       const neutralGreys = [IDLE_FG_RGB, await readTokenColor(page, "--color-text-muted")];
 
-      await page.getByTestId("ci-open-button").filter({ visible: true }).first().click();
+      await openBoardPage(page, "ci", { entryMs: null });
       const ciPage = page.getByTestId("sidebar-ci-page");
       await ciPage.waitFor({ state: "visible", timeout: 5_000 });
       expectNeutralGrey(await readVisibleBadgeColor(ciPage, "闲"), neutralGreys, "CI 空闲 runner 徽章");
       expectNeutralGrey(await readVisibleBadgeColor(ciPage, "已取消"), neutralGreys, "CI 已取消运行徽章");
 
-      await page.getByTestId("issues-open-button").filter({ visible: true }).first().click();
+      await openBoardPage(page, "issues", { entryMs: null });
       const issuesPage = page.getByTestId("sidebar-issues-page");
       await issuesPage.waitFor({ state: "visible", timeout: 5_000 });
       const projectToggle = issuesPage.locator("h3 button[aria-expanded]").first();

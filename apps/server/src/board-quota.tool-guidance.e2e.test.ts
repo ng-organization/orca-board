@@ -21,15 +21,15 @@ import {
   countVisibleText, measureBottomNav, probeRow, quotaPageLines, readPageOverflow, scanPrivateText, type RowProbe, type TextMarker,
 } from "./board-quota-measure-test-fixture.ts";
 import {
-  QUOTA_DESKTOP, QUOTA_MOBILE, entryButton, quotaHeading, visibleBottomNav, visibleButton, type QuotaViewport,
+  QUOTA_DESKTOP, QUOTA_MOBILE, quotaHeading, type QuotaViewport,
 } from "./board-quota-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import { cleanupQuotaApi, writeFakeQuotaCommand } from "./quota-api-test-fixture.ts";
 import { LEAK, PRIVATE_TOKENS } from "./quota-tool-output-test-fixture.ts";
+import { openBoardPage, switchBoardLocale, tapEntry } from "./testing/board-open-page-test-fixture.ts";
 
 const TITLE = "额度";
 const NAV = /^(看板底部入口|Board navigation)$/u;
-const LOCALE_TOGGLE = /^(切换界面语言|Switch display language)$/u;
 const NO_TOOL_ZH = "暂时没有公开的查询工具";
 const NO_TOOL_EN = /Nopublicquerytoolavailableyet/iu;
 const HAN_OR_FULLWIDTH = /[\p{Script=Han}\u3000-\u303f\uff00-\uffef]/u;
@@ -133,8 +133,7 @@ async function startGuidanceBoard(setup: GuidanceSetup): Promise<GuidanceBoard> 
 // ───────── 在页面上看 ─────────
 /** 手机用手指 .tap()、电脑用鼠标 .click() 点底行「额度」，等三张程序卡片都出来。 */
 async function openQuotaTab(page: Page, touch: boolean): Promise<void> {
-  const entry = entryButton(visibleBottomNav(page, NAV), TITLE);
-  await (touch ? entry.tap() : entry.click());
+  await openBoardPage(page, "quota", touch ? { press: tapEntry, entryMs: null } : { entryMs: null });
   await quotaHeading(page, TITLE).waitFor({ state: "visible", timeout: 5_000 });
   await expect.poll(() => countVisibleText(page, TITLE, /^Codex/u), { message: "额度页列出三家程序的卡片（等到 Codex 出现）", timeout: 8_000 })
     .toBeGreaterThan(0);
@@ -202,7 +201,7 @@ async function pageText(page: Page, title: string): Promise<string> {
 /** 点中/EN 切到英文，等底行入口换成英文，返回英文的额度页标题（底行同一位置的入口名）。 */
 async function switchToEnglish(page: Page): Promise<string> {
   const index = (await measureBottomNav(page, NAV)).buttons.findIndex((button) => button.text === TITLE);
-  await visibleButton(page, LOCALE_TOGGLE).click();
+  await switchBoardLocale(page);
   await expect.poll(async () => (await measureBottomNav(page, NAV)).buttons[0]?.text, { message: "切英文后底行第一个入口变成 Devices", timeout: 5_000 })
     .toBe("Devices");
   const title = (await measureBottomNav(page, NAV)).buttons[index]?.text ?? "";

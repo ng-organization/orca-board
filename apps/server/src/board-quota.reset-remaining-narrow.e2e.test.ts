@@ -8,10 +8,10 @@ import { z } from "zod";
 import { openAgentConversation } from "./board-conversation-u5-test-fixture.ts";
 import { routeQuotaPayload } from "./board-quota-data-test-fixture.ts";
 import { readPageOverflow } from "./board-quota-measure-test-fixture.ts";
-import { entryButton, quotaHeading, quotaRoot, startQuotaBoard, visibleBottomNav, type QuotaBoard } from "./board-quota-test-fixture.ts";
+import { quotaHeading, quotaRoot, startQuotaBoard, type QuotaBoard } from "./board-quota-test-fixture.ts";
+import { openBoardPage, tapEntry } from "./testing/board-open-page-test-fixture.ts";
 
 const TITLE = "额度";
-const NAV = /^(看板底部入口|Board navigation)$/u;
 /** 2 天 23 小时 30 分：跟现在一定不是同一天，测试跑多慢都还是「2 天 23 小时」。 */
 const LONGEST_MS = (2 * 24 * 60 + 23 * 60 + 30) * 60_000;
 
@@ -119,7 +119,7 @@ it.each([390, 320])("手机触屏 %i 宽：额度页和对话面板都放得下�
   const { page } = handle;
   try {
     await answerAgentQuota(page);
-    await entryButton(visibleBottomNav(page, NAV), TITLE).tap();
+    await openBoardPage(page, "quota", { press: tapEntry, entryMs: null });
     await quotaHeading(page, TITLE).waitFor({ state: "visible", timeout: 5_000 });
     expect(await overflowOnceReadable(page, quotaRoot(page, TITLE), "page", `额度页 ${String(width)}`), "整页没有横向溢出").toBeLessThanOrEqual(0);
 

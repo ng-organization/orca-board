@@ -12,6 +12,7 @@ import { BoardApp } from "../../BoardApp.tsx";
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { QueueStream, createFakeSeg3Fetch, createMemoryStorage, makeSeg3BoardSnapshot } from "../conversation/board-conversation-test-fixture.ts";
+import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
 
 const SERVER_NOW_MS = Date.parse("2026-12-07T10:10:00.000Z"); // makeSeg3BoardSnapshot 的 serverTime
 const DEVICE_LAG_MS = 90 * 60_000;
@@ -109,7 +110,7 @@ async function watchCountdown(board: MountedBoard, root: () => Element): Promise
 it("额度页：过一分钟数字自己变，走过重置点自己换成「已重置 · 待刷新」", async () => {
   const board = mountBoard();
   await screen.findByTestId("sidebar-project-list");
-  await board.user.click(await screen.findByRole("button", { name: "额度" }));
+  await openBoardPage((el) => board.user.click(el), "quota");
   expect(await watchCountdown(board, () => screen.getByTestId("quota-page")), "中间没有重新取额度").toBe(0);
 });
 

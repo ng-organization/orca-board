@@ -11,6 +11,7 @@ import { folderIn } from "./board-rename-test-fixture.ts";
 import { DESKTOP_VIEWPORT, waitForBoardReady } from "./board-u10-project-cards-test-fixture.ts";
 import { withBoardTools } from "./project-other-group-board-test-fixture.ts";
 import { makeRepo } from "./project-other-group-test-fixture.ts";
+import { switchBoardLocale } from "./board-open-page-test-fixture.ts";
 
 // #648（界面重做 U11）默认语言验收测试：
 // 验证 config.toml [board].default_locale、环境变量 ORCA_DEFAULT_LOCALE、浏览器回退及手动切换后刷新持久化。
@@ -154,7 +155,7 @@ it("#648 验收（默认语言 3a · 手动切换覆盖安装默认）：安装�
       .poll(() => readLocaleCheck(page, "zh-CN"), { message: "首次打开应先采用安装默认语言中文", timeout: 6_000 })
       .toEqual(EXPECTED_ZH);
 
-    await page.locator(`${SIDEBAR_SCOPE} [data-testid="locale-toggle"]`).click();
+    await switchBoardLocale(page);
     await expect
       .poll(() => readLocaleCheck(page, "en"), { message: "点击中/EN 后应切为英文", timeout: 5_000 })
       .toEqual(EXPECTED_EN);
@@ -175,7 +176,7 @@ it("#648 验收（默认语言 3b · 手动切换覆盖浏览器语言）：安�
       .poll(() => readLocaleCheck(page, "en"), { message: "首次打开应先按浏览器 en-US 显示英文", timeout: 6_000 })
       .toEqual(EXPECTED_EN);
 
-    await page.locator(`${SIDEBAR_SCOPE} [data-testid="locale-toggle"]`).click();
+    await switchBoardLocale(page);
     await expect
       .poll(() => readLocaleCheck(page, "zh-CN"), { message: "点击中/EN 后应切为中文", timeout: 5_000 })
       .toEqual(EXPECTED_ZH);

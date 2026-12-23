@@ -15,6 +15,7 @@ import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
 import { createMemoryStorage, QueueStream } from "../conversation/board-conversation-test-fixture.ts";
+import { switchBoardLocale } from "./open-board-page-test-fixture.ts";
 
 const IDLE_CONV_ADAPTER: ConversationStreamAdapter = {
   subscribeConversation: (...args) => Promise.resolve(new QueueStream<ConversationEvent>().toIterable(args[1].signal)),
@@ -249,7 +250,7 @@ it("exchanges hash one-time code, clears URL, renders grouped agents, marks read
   setViewportWidth(1280);
   await waitFor(() => { assertSidebarRowStatus("agent-row-m1:t1", "seen", "完成"); });
 
-  await user.click(screen.getByTestId("locale-toggle"));
+  await switchBoardLocale((el) => user.click(el));
   assertSidebarRowStatus("agent-row-m1:t2", "waiting", "Waiting · Approval");
   assertSidebarRowStatus("agent-row-m1:t1", "seen", "Done");
   expect(seenHeaders.every((v) => v === CONTRACT_VERSION)).toBe(true);

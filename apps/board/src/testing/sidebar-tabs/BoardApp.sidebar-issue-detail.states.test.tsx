@@ -46,12 +46,12 @@ import { clickableOf, titleElement, waitForIssue } from "./sidebar-issues-list-t
 import {
   ALPHA_ID,
   BETA_ID,
-  bottomEntryByTestId,
   conversationListShown,
   issuesPage,
   setViewportWidth,
   textOf,
 } from "./sidebar-issues-test-fixture.tsx";
+import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
 
 // #555 验收标准 4–6（按 #648 U11 更新，组件测试）：
 // 4. 读详情时显示「读取中」；读失败（GITHUB_UNAVAILABLE 各原因，以及 ISSUE_NOT_FOUND 专门的「工单不存在」文案）显示对应文案与「重试」。
@@ -206,8 +206,7 @@ async function openNarrowIssues(locale: Locale, detailApi: FakeIssueDetailApi = 
   );
   boardStream.push(makeDetailBoardSnapshot());
   await screen.findByTestId("project-list");
-  const narrowRoot = document.querySelector<HTMLElement>(".board-narrow-home") ?? document.body;
-  await user.click(bottomEntryByTestId(narrowRoot, "issues-open-button"));
+  await openBoardPage((el) => user.click(el), "issues");
   const page = await waitFor(() => {
     expect(screen.queryByTestId("mobile-drawer-trigger"), "390px 工单主区顶部带左上汉堡按钮").not.toBeNull();
     const found = issuesPage(document.body);

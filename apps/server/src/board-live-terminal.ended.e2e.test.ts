@@ -4,6 +4,7 @@
 // 「界面文字在词典里」：英文界面下整页（终端画面里只有英文）没有中文；切到中文界面，已结束标记跟着换成中文。
 import { expect, it } from "vitest";
 import { SHELL, eventually, openPlainTerminal, waitScreenShows, withLiveBoard, type BoardLocale, type LiveBoard } from "./board-live-terminal-test-fixture.ts";
+import { switchBoardLocale } from "./testing/board-open-page-test-fixture.ts";
 
 const CJK = /[\p{Script=Han}\u3001-\u303f\uff01-\uff5e]+/gu;
 
@@ -38,7 +39,7 @@ it("第 7 条：界面文字在词典里：英文界面下打开终端画面、�
     await mark.waitFor({ state: "visible", timeout: 2000 });
     expect((await page.locator("body").innerText()).match(CJK) ?? []).toEqual([]);
     const english = await mark.innerText();
-    await page.getByTestId("locale-toggle").click();
+    await switchBoardLocale(page);
     expect(await eventually(async () => (await mark.innerText()).match(CJK) !== null, 2000)).toBe(true);
     expect(await mark.innerText()).not.toBe(english);
   });

@@ -10,6 +10,7 @@ import { settleFrames } from "./board-composer-test-fixture.ts";
 import { U6_DESKTOP, U6_MOBILE, openU6Conversation } from "./board-conversation-u6-test-fixture.ts";
 import { readTokenColor } from "./board-shell-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
+import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 
 // #703 验收测试（决定第 87 条）：390×844 与 1280×800 下，AI 回复和工单正文均满足
 // 16px 字号、1.7 倍行高、14px 段距与首末清零、列表符号与 24px 缩进及 8px 项距、
@@ -135,15 +136,7 @@ async function installIssueRoutes(context: BrowserContext, projectId: string): P
 }
 
 async function openIssueDetail(page: Page): Promise<void> {
-  const direct = page.getByTestId("issues-open-button").filter({ visible: true });
-  if ((await direct.count()) > 0) {
-    await direct.first().click();
-  } else {
-    await page.getByTestId("mobile-drawer-trigger").filter({ visible: true }).first().click({ timeout: 5_000 });
-    const inDrawer = page.getByTestId("mobile-drawer-content").getByTestId("issues-open-button").first();
-    await inDrawer.waitFor({ state: "visible", timeout: 5_000 });
-    await inDrawer.click();
-  }
+  await openBoardPage(page, "issues", { triggerPressMs: 5_000 });
   const issuesPage = page.getByTestId("sidebar-issues-page");
   await issuesPage.waitFor({ state: "visible", timeout: 5_000 });
   const projectToggle = issuesPage.locator("h3 button[aria-expanded]").first();
