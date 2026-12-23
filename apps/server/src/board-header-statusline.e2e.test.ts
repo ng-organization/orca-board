@@ -19,7 +19,8 @@ import { placePidIndex } from "./session-self-reported-quota-test-fixture.ts";
 // 其余几条不涉及。真机核对项也列在那份的文件头，其中第 3 项「对话自报」徽标与「截至 …」一行不折行，就是看本份喂出来的这种内容。
 
 const SID = {
-  desk: "0195c8b4-0001-7000-8000-0000000000d1", deskCleared: "0195c8b4-0001-7000-8000-0000000000d2", phone: "0195c8b4-0001-7000-8000-0000000000a1",
+  desk: "0195c8b4-0001-7000-8000-0000000000d1", deskCleared: "0195c8b4-0001-7000-8000-0000000000d2",
+  deskPrivate: "0195c8b4-0001-7000-8000-0000000000d3", phone: "0195c8b4-0001-7000-8000-0000000000a1",
   pool: "0195c8b4-0001-7000-8000-0000000000b1", mapped: "0195c8b4-0001-7000-8000-0000000000e1", other: "0195c8b4-0001-7000-8000-0000000000e2",
   repeat: "0195c8b4-0001-7000-8000-0000000000f1", missing: "0195c8b4-0001-7000-8000-00000000dead",
 } as const;
@@ -75,7 +76,7 @@ it("电脑：配置目录不在 ~/.claude 的 Claude 喂一次状态栏，页头
   const board = liveBoard();
   const first = ratesOf(17, 29);
   expect(await board.feed("desk", SID.desk, first), "使用者原来的状态栏照样输出").toEqual(OWNER_STATUS);
-  expect.soft(readdirSync(board.ownerClaudeDir), "~/.claude 替身里什么都没写").toEqual([]);
+  expect.soft(readdirSync(board.dirs.ownerClaudeDir), "~/.claude 替身里什么都没写").toEqual([]);
   await withWindow(DESKTOP, {}, async (win) => {
     await win.openAgent("desk");
     const text = await sheetUntil(win, windows(17, 29), "喂进来的 5 小时 17%、7 天 29%");
@@ -106,9 +107,30 @@ it("手机 375×812 手指 tap：同一条链喂进来的额度在底部抽屉�
   });
 });
 
-it("模拟邮箱从状态栏和额度命令两头进来，都到不了页面、接口和落盘文件", async () => {
+/** 这段文字里不该有的东西：邮箱、模拟与临时的家目录和账号目录路径，以及状态栏 stdin 里别的字段。 */
+function leaksIn(text: string): readonly string[] {
+  const { root, dirs } = liveBoard();
+  const tokens = [SIM_EMAIL, "sim-owner", "Sim Org", root, "transcript", "Opus 5.5", "total_cost_usd"];
+  const kinds = findQuotaLeakViolations(text, [dirs.homeDir, dirs.accountDir, SIM_HOME_PATH]).map((violation) => violation.kind);
+  return [...kinds, ...tokens.filter((token) => text.includes(token))];
+}
+
+/** 换一个没写过的会话再喂，转存和索引只能是这次写的；喂完马上扫，不等页面。 */
+async function expectCleanDumps(): Promise<void> {
   const board = liveBoard();
-  await board.feed("desk", SID.deskCleared, ratesOf(58, 71));
+  const { pid, useSession } = board.claude("desk");
+  const rates = ratesOf(58, 71);
+  await useSession(SID.deskPrivate);
+  await board.feed("desk", SID.deskPrivate, rates);
+  const dumps = board.dumps();
+  for (const [name, text] of dumps) expect.soft(leaksIn(text), `落盘文件 ${name}`).toEqual([]);
+  expect([...dumps.keys()], "这次喂入真写下了转存和 by-pid 索引").toEqual(expect.arrayContaining([`${SID.deskPrivate}.json`, `by-pid/${String(pid)}.json`]));
+  expect.soft(board.record(SID.deskPrivate), "转存是这次的 58% / 71%").toMatchObject({ fiveHour: { usedPct: rates.fivePct }, sevenDay: { usedPct: rates.sevenPct } });
+  expect.soft(dumps.get(`by-pid/${String(pid)}.json`), "索引指向这次的会话").toContain(SID.deskPrivate);
+}
+
+it("模拟邮箱从状态栏和额度命令两头进来，都到不了落盘文件、页面和接口", async () => {
+  await expectCleanDumps();
   await withWindow(DESKTOP, {}, async (win) => {
     const { shortName, fiveHourPct, sevenDayPct } = POOL_ACCOUNT;
     for (const [address, five, seven, tag] of [["pool", fiveHourPct, sevenDayPct, shortName], ["desk", 58, 71, "对话自报"]] as const) {
@@ -120,12 +142,10 @@ it("模拟邮箱从状态栏和额度命令两头进来，都到不了页面、�
       await win.sheet.waitFor({ state: "hidden" });
     }
   });
-  const dumps = board.dumps();
-  expect(dumps.has(`${SID.deskCleared}.json`), "这次喂入真写下了转存").toBe(true);
-  const texts = [...dumps, ...await Promise.all(AGENTS.map(async ({ address }) => [address, (await board.quota(address)).text] as const))];
-  for (const [name, text] of texts) {
-    expect.soft(findQuotaLeakViolations(text, [SIM_HOME_PATH]), name).toEqual([]);
-    expect.soft(["sim-owner", "Sim Org", "Opus 5.5", "total_cost_usd"].filter((token) => text.includes(token)), name).toEqual([]);
+  for (const { address } of AGENTS) {
+    const reply = await liveBoard().quota(address);
+    expect.soft(reply.status, `接口 ${address}`).toBe(200);
+    expect.soft(leaksIn(reply.text), `接口 ${address}`).toEqual([]);
   }
 });
 
