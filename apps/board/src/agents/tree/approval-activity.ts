@@ -77,17 +77,14 @@ function cleanOptional(raw: string | null | undefined): string | null {
 }
 
 function stripPairedOuterQuotes(value: string): string {
-  if (value.length >= 2) {
-    const first = value[0];
-    const last = value[value.length - 1];
-    if ((first === '"' && last === '"') || (first === "'" && last === "'")) return value.slice(1, -1);
-  }
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) return value.slice(1, -1);
   return value;
 }
 
-function cleanUnquotedField(raw: string | null | undefined): string | null {
+function cleanUnquotedField(raw: string | null | undefined, stripOuterQuotes: boolean): string | null {
   const cleaned = cleanOptional(raw);
-  return cleaned !== null ? cleanOptional(stripPairedOuterQuotes(cleaned)) : null;
+  if (cleaned === null || !stripOuterQuotes) return cleaned;
+  return cleanOptional(stripPairedOuterQuotes(cleaned));
 }
 
 function classifyApprovalToolKind(toolName: string): ApprovalToolKind {
@@ -208,9 +205,10 @@ function extractFromTruncatedApproval(
   question: PendingQuestion,
   approval: ApprovalQuestionDetail,
   toolKind: ApprovalToolKind,
+  stripOuterQuotes: boolean,
 ): ExtractedApprovalFields {
   const topLevel = extractTopLevelJsonStrings(approval.inputPreview);
-  const prefixDesc = cleanUnquotedField(pickFromMap(topLevel, DESCRIPTION_KEYS));
+  const prefixDesc = cleanUnquotedField(pickFromMap(topLevel, DESCRIPTION_KEYS), stripOuterQuotes);
   const command =
     toolKind === "command"
       ? (cleanOptional(approval.command) ?? pickFromMap(topLevel, COMMAND_INPUT_KEYS))
@@ -222,13 +220,13 @@ function extractFromTruncatedApproval(
     summary !== null &&
     command !== null &&
     !isCommandSummaryFallback(approval.summary, summary, approval.command, command)
-      ? cleanUnquotedField(summary)
+      ? cleanUnquotedField(summary, stripOuterQuotes)
       : null;
   return {
     toolKind,
     description: prefixDesc ?? hookCommandDesc,
-    filePath: cleanUnquotedField(pickFromMap(topLevel, FILE_PATH_KEYS)),
-    url: cleanUnquotedField(pickFromMap(topLevel, URL_KEYS)),
+    filePath: cleanUnquotedField(pickFromMap(topLevel, FILE_PATH_KEYS), stripOuterQuotes),
+    url: cleanUnquotedField(pickFromMap(topLevel, URL_KEYS), stripOuterQuotes),
     command,
   };
 }
@@ -236,6 +234,7 @@ function extractFromTruncatedApproval(
 function extractApprovalFields(
   question: PendingQuestion,
   approval: ApprovalQuestionDetail,
+  stripOuterQuotes: boolean,
 ): ExtractedApprovalFields | null {
   const normalizedTool = approval.toolName.trim().toLowerCase();
   if (question.source === "observed" && (normalizedTool === "permission" || normalizedTool === "question")) {
@@ -243,12 +242,12 @@ function extractApprovalFields(
   }
   const toolKind = classifyApprovalToolKind(approval.toolName);
   const fullInput = parseToolInputObject(approval.inputPreview);
-  if (fullInput === null) return extractFromTruncatedApproval(question, approval, toolKind);
+  if (fullInput === null) return extractFromTruncatedApproval(question, approval, toolKind, stripOuterQuotes);
   return {
     toolKind,
-    description: cleanUnquotedField(pickCleanString(fullInput, DESCRIPTION_KEYS)),
-    filePath: cleanUnquotedField(pickCleanString(fullInput, FILE_PATH_KEYS)),
-    url: cleanUnquotedField(pickCleanString(fullInput, URL_KEYS)),
+    description: cleanUnquotedField(pickCleanString(fullInput, DESCRIPTION_KEYS), stripOuterQuotes),
+    filePath: cleanUnquotedField(pickCleanString(fullInput, FILE_PATH_KEYS), stripOuterQuotes),
+    url: cleanUnquotedField(pickCleanString(fullInput, URL_KEYS), stripOuterQuotes),
     command:
       toolKind === "command"
         ? (cleanOptional(approval.command) ?? pickCleanString(fullInput, COMMAND_INPUT_KEYS))
@@ -280,11 +279,15 @@ function formatCategoryFallbackText(locale: Locale, fields: ExtractedApprovalFie
   }
 }
 
-function resolveApprovalRowActivity(locale: Locale, question: PendingQuestion | null): ResolvedRowActivity {
+function resolveApprovalRowActivity(
+  locale: Locale,
+  provider: AgentSummary["provider"],
+  question: PendingQuestion | null,
+): ResolvedRowActivity {
   if (question === null || question.kind !== "approval" || question.approval === undefined) {
     return { text: null, title: null };
   }
-  const fields = extractApprovalFields(question, question.approval);
+  const fields = extractApprovalFields(question, question.approval, provider === "agy");
   if (fields === null) return { text: null, title: null };
   const text =
     fields.description !== null
@@ -304,7 +307,7 @@ export function resolveRowActivity(
   pendingApproval: PendingQuestion | null,
 ): ResolvedRowActivity {
   if (agent.status === "waiting" && agent.waitingKind === "approval") {
-    return resolveApprovalRowActivity(locale, pendingApproval);
+    return resolveApprovalRowActivity(locale, agent.provider, pendingApproval);
   }
   if (agent.activity === null || agent.activity.length === 0) return { text: null, title: null };
   const text = t(locale, "board.agent_activity", { activity: agent.activity });
