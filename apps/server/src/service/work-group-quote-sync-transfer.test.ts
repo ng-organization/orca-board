@@ -48,17 +48,32 @@ describe("换新版快照", () => {
 
 describe("8 MiB 分片", () => {
   it.each([
-    { label: "正好 8 MiB：一次写完，不拆片", machine: "dev-linux", extra: 0, sizes: [CHUNK_LIMIT], parts: false },
-    { label: "多 1 字节：拆成两片，远端拼好再换上", machine: "dev-mac", extra: 1, sizes: [CHUNK_LIMIT, 1], parts: true },
-  ])("$label", async ({ machine, extra, sizes, parts }) => {
+    { label: "正好 8 MiB：一次写完，不拆片", machine: "dev-linux", extra: 0, sizes: [CHUNK_LIMIT], parts: false, assembled: [] },
+    { label: "多 1 字节：拆成两片，远端拼好（一落地就是 0600）再换上", machine: "dev-mac", extra: 1, sizes: [CHUNK_LIMIT, 1], parts: true, assembled: [0o600] },
+  ])("$label", async ({ machine, extra, sizes, parts, assembled }) => {
     const fleet = new FakeFleet(DEVICES);
-    const h = makeQuoteSync(fleet, { snap: makeSnap(30, CHUNK_LIMIT + extra) });
     const dev = fleet.device(machine);
+    const modes: (number | undefined)[] = [];
+    const h = makeQuoteSync(fleet, {
+      snap: makeSnap(30, CHUNK_LIMIT + extra),
+      deps: {
+        client: {
+          listMachines: () => fleet.client.listMachines(),
+          readFile: (params) => fleet.client.readFile(params),
+          execOnMachine: async (params) => {
+            const result = await fleet.client.execOnMachine(params);
+            if (params.argv[0] === "sh") modes.push(dev.fs.get(params.argv[3] ?? "")?.mode);
+            return result;
+          },
+        },
+      },
+    });
     await ensureOk(h, machine);
 
     const chunks = dev.writes.filter((w) => w.chunk);
     expect(chunks.map((w) => w.size)).toEqual(sizes);
     expect(chunks.map((w) => w.path.includes(".part-"))).toEqual(sizes.map(() => parts));
+    expect(modes, "拼好的临时文件不等后面的 chmod，一建出来就只有自己能读").toEqual(assembled);
     expectSafeTransfers(dev, expectSynced(dev, h.snap, h.clock.now));
   });
 

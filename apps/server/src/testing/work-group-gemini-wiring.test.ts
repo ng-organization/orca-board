@@ -55,11 +55,11 @@ it("目标与候选 macOS 都没过 4 项预检（缺 agent-desktop / gemini-tas
   h.wiring.prepareMac("m1", { agentDesktop: false, locked: true });
   const { server, groupId } = await bootGemini(h);
   const pinned = await spawn(server, groupId, workerBody({ name: "wk-gem" }));
-  expectRejected(pinned, "gemini_app → box2 failing preflight", /agent-desktop/u, /gemini-task-worker|install|consent/iu);
   const unpinned = await spawn(server, groupId, workerBody({ name: "wk-gem", machine: undefined }));
+  expect.soft(await leftovers(h, server), "gemini_app refused").toEqual(NOTHING_LEFT);
+  expect.soft(cliRuns(h), "never silently fall back to a CLI AI program").toEqual([]);
+  expectRejected(pinned, "gemini_app → box2 failing preflight", /agent-desktop/u, /gemini-task-worker|install|consent/iu);
   expectRejected(unpinned, "gemini_app with no target, every macOS failing preflight", /agent-desktop/u);
-  expect(await leftovers(h, server), "gemini_app refused").toEqual(NOTHING_LEFT);
-  expect(cliRuns(h), "never silently fall back to a CLI AI program").toEqual([]);
 });
 
 it("box2 过 4 项预检 → 派单成功，在 box2 起 Gemini App 角色终端并同时占两层名额；第二个派单因设备名额已满被拒，不留半占的项目名额", async () => {
@@ -67,17 +67,17 @@ it("box2 过 4 项预检 → 派单成功，在 box2 起 Gemini App 角色终端
   h.wiring.prepareMac(REMOTE);
   const { server, groupId } = await bootGemini(h);
   spawnOk(await spawn(server, groupId, workerBody({ name: "wk-gem-1" })), "first gemini_app → box2");
-  expect(h.wiring.roleRuns().map((run) => run.params.on)).toEqual([REMOTE]);
-  expect(cliRuns(h), "gemini_app role is not launched as a CLI AI program").toEqual([]);
+  expect.soft(h.wiring.roleRuns().map((run) => run.params.on)).toEqual([REMOTE]);
+  expect.soft(cliRuns(h), "gemini_app role is not launched as a CLI AI program").toEqual([]);
   const held = await slots(server);
-  expect({ resource: held.resource.holders.length, project: held.project.holders.length }).toEqual({ resource: 1, project: 1 });
-  expect([...held.resource.queue, ...held.project.queue]).toEqual([]);
-  expect(held.resource.holders, "both layers are held by the same spawned role").toEqual(held.project.holders);
+  expect.soft({ resource: held.resource.holders.length, project: held.project.holders.length }).toEqual({ resource: 1, project: 1 });
+  expect.soft([...held.resource.queue, ...held.project.queue]).toEqual([]);
+  expect.soft(held.resource.holders, "both layers are held by the same spawned role").toEqual(held.project.holders);
 
   const second = await spawn(server, groupId, workerBody({ name: "wk-gem-2" }));
+  expect.soft(await slots(server), "second spawn leaves no project: / resource: holder or queue entry").toEqual(held);
+  expect.soft(h.wiring.roleRuns(), "only the first role terminal was started").toHaveLength(1);
   expectRejected(second, "second gemini_app on the same macOS", /gemini/iu);
-  expect(await slots(server), "second spawn leaves no project: / resource: holder or queue entry").toEqual(held);
-  expect(h.wiring.roleRuns(), "only the first role terminal was started").toHaveLength(1);
 });
 
 it("角色带 accountAlias 时 resource 名额作用域带 :<accountAlias>", async () => {
@@ -85,7 +85,7 @@ it("角色带 accountAlias 时 resource 名额作用域带 :<accountAlias>", asy
   h.wiring.prepareMac(REMOTE);
   const { server, groupId } = await bootGemini(h, [geminiWorker("gemini-main"), binding(REMOTE_ID, "gemini-main", "default")]);
   spawnOk(await spawn(server, groupId, workerBody({ name: "wk-gem" })), "spawn gemini_app with accountAlias → box2");
-  expect((await slotView(server, `${RESOURCE}:gemini-main`)).holders).toHaveLength(1);
-  expect((await slotView(server, RESOURCE)).holders, "the alias-less scope stays untouched").toEqual([]);
-  expect((await slotView(server, PROJECT)).holders).toHaveLength(1);
+  expect.soft((await slotView(server, `${RESOURCE}:gemini-main`)).holders).toHaveLength(1);
+  expect.soft((await slotView(server, RESOURCE)).holders, "the alias-less scope stays untouched").toEqual([]);
+  expect.soft((await slotView(server, PROJECT)).holders).toHaveLength(1);
 });

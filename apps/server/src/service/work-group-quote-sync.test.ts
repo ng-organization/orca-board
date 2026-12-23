@@ -105,12 +105,12 @@ describe("目标或设备环境不对就拒派", () => {
   });
 
   it.each([
-    ["HOME 为空", "", "Linux"],
-    ["HOME 是相对路径", "relative/home", "Linux"],
-    ["HOME 带 ~", "~/orca", "Darwin"],
-    ["HOME 是根目录", "/", "Linux"],
-    ["不支持的系统", "/home/orca-dev", "FreeBSD"],
-  ])("%s：一个字节都没写就拒派", async (label, home, os) => {
+    ["HOME 为空", "", "Linux", "Invalid remote HOME path"],
+    ["HOME 是相对路径", "relative/home", "Linux", "Invalid remote HOME path"],
+    ["HOME 带 ~", "~/orca", "Darwin", "Invalid remote HOME path"],
+    ["HOME 是根目录", "/", "Linux", 'Refusing root "/" as remote HOME'],
+    ["不支持的系统", "/home/orca-dev", "FreeBSD", 'Unsupported remote OS "FreeBSD"'],
+  ])("%s：一个字节都没写就拒派，写明是哪里不对", async (label, home, os, why) => {
     const fleet = new FakeFleet(DEVICES);
     const h = makeQuoteSync(fleet, {
       deps: {
@@ -123,7 +123,8 @@ describe("目标或设备环境不对就拒派", () => {
         },
       },
     });
-    expect(await h.svc.ensureMachineQuoteSnapshot("dev-linux"), label).toEqual(REFUSED);
+    const reason: unknown = expect.stringContaining(why);
+    expect(await h.svc.ensureMachineQuoteSnapshot("dev-linux"), label).toEqual({ ok: false, reason });
     expect(fleet.device("dev-linux").writes).toEqual([]);
   });
 

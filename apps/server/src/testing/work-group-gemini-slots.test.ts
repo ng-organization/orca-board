@@ -29,21 +29,23 @@ it("真后台的 orca-slots：同设备同账号只放一件，其余先来先�
   const holders = ["m1:t71", "m1:t72", "m1:t73", "m1:t81", "m1:t82", "m1:t83"] as const;
   for (const id of holders) await h.core.addTerminal(id);
   const [first, second, third, pro, proNext, alt] = holders;
+  const settles = (scope: string, held: readonly string[], queue: readonly string[]): Promise<void> =>
+    expect.soft(expectSlot(server, scope, held, queue), scope).resolves.toBeUndefined();
   const take = async (holder: string, accountAlias?: string): Promise<string> =>
     (await acquireGeminiAppSlots(port, job(holder, accountAlias))).status;
 
-  expect([await take(first), await take(second), await take(third)]).toEqual(["acquired", "queued", "queued"]);
-  await expectSlot(server, "resource:m1:gemini_app", [first], [second, third]);
+  expect.soft([await take(first), await take(second), await take(third)]).toEqual(["acquired", "queued", "queued"]);
+  await settles("resource:m1:gemini_app", [first], [second, third]);
   const stored = SlotDocSchema.parse(h.core.readDoc("orca-slots").value).scopes;
-  expect(stored.find((entry) => entry.scope === "resource:m1:gemini_app")?.limit, "设备层默认上限 1").toBe(1);
-  expect([await take(pro, "gemini-pro"), await take(proNext, "gemini-pro"), await take(alt, "gemini-alt")]).toEqual(["acquired", "queued", "acquired"]);
-  await expectSlot(server, "resource:m1:gemini_app:gemini-pro", [pro], [proNext]);
-  await expectSlot(server, "resource:m1:gemini_app:gemini-alt", [alt], []);
-  await expectSlot(server, PROJECT_SCOPE, holders, []);
+  expect.soft(stored.find((entry) => entry.scope === "resource:m1:gemini_app")?.limit, "设备层默认上限 1").toBe(1);
+  expect.soft([await take(pro, "gemini-pro"), await take(proNext, "gemini-pro"), await take(alt, "gemini-alt")]).toEqual(["acquired", "queued", "acquired"]);
+  await settles("resource:m1:gemini_app:gemini-pro", [pro], [proNext]);
+  await settles("resource:m1:gemini_app:gemini-alt", [alt], []);
+  await settles(PROJECT_SCOPE, holders, []);
 
   await releaseGeminiAppSlots(port, job(first));
-  await expectSlot(server, "resource:m1:gemini_app", [second], [third]);
-  await expectSlot(server, PROJECT_SCOPE, holders.slice(1), []);
+  await settles("resource:m1:gemini_app", [second], [third]);
+  await settles(PROJECT_SCOPE, holders.slice(1), []);
   await releaseGeminiAppSlots(port, job(second));
-  await expectSlot(server, "resource:m1:gemini_app", [third], []);
+  await settles("resource:m1:gemini_app", [third], []);
 });

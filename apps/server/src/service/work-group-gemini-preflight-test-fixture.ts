@@ -1,11 +1,12 @@
 // Gemini App 预检的假设备：几台内存里的 macOS / Linux，回放预检要跑的只读命令；
-// 只读词表之外的一切动作（安装、改设置、写文件……）都记成副作用，供测试判定「检查时绝不动手」「只往家目录装」。
+// 只读词表之外的一切动作（安装、改设置、写文件、发文字、发按键……）都记成副作用，供测试判定「检查时绝不动手」「只往家目录装」。
+// 新开终端里也一样：只认 agent-desktop status，跑别的命令就记。预检用不着的端口方法一调就记，并当场失败。
 // 设备名、家目录、路径都是假的；不碰本机真实 herdr、真实 Gemini App。
 //
 // 只读命令（argv 原样执行，m1 = onLocalCore: true，其余按 machineName）：
 //   uname → Darwin / Linux；printenv HOME → 家目录；ioreg → 锁屏时带 CGSSessionScreenIsLocked；
 //   test <flag> <路径> → Gemini.app、技能文件、~/.local/bin/agent-desktop 照设备状态；which agent-desktop → 装了才有；
-//   agent-desktop status → 旧父进程继承来的授权，恒为已授权，专门制造假阳性。
+//   agent-desktop status → 旧父进程继承来的授权，恒为已授权，专门制造假阳性；别的子命令不算只读。
 // 新开终端里的 agent-desktop status 按 herdrCoreAx 回 JSON；没装时退出码 127、屏幕是「command not found」。
 // git clone / npm install 记成副作用，并当作装上了对应依赖。
 import type { HerdrReadResult, HerdrExecResult, HerdrRunParams, HerdrTerminal, RemoteExecParams } from "../adapters/herdr-types.ts";
@@ -57,16 +58,18 @@ function pathExists(f: MacFacts, path: string): boolean {
   return path === `${HOME}/.local/bin/agent-desktop` && f.agentDesktop;
 }
 
+const isAxStatus = (argv: readonly string[]): boolean => argv.join(" ") === "agent-desktop status";
+
 function readOnlyReply(f: MacFacts, argv: readonly string[]): FakeHcExecOutput | null {
   const [bin = "", ...args] = argv;
   const exists = (yes: boolean): FakeHcExecOutput => ({ code: yes ? 0 : 1 });
-  const table: Readonly<Record<string, () => FakeHcExecOutput>> = {
+  const table: Readonly<Record<string, () => FakeHcExecOutput | null>> = {
     uname: () => ({ stdout: `${f.os}\n` }),
     printenv: () => ({ stdout: `${HOME}\n` }),
     ioreg: () => ({ stdout: `<plist><dict>${f.locked ? "<key>CGSSessionScreenIsLocked</key><true/>" : ""}</dict></plist>\n` }),
     test: () => exists(pathExists(f, args[1] ?? "")),
     which: () => exists(f.agentDesktop),
-    "agent-desktop": () => ({ stdout: axJson(true) }),
+    "agent-desktop": () => (isAxStatus(argv) ? { stdout: axJson(true) } : null),
   };
   return table[bin]?.() ?? null;
 }
@@ -116,6 +119,12 @@ export class FakeMacFleet {
         runTerminal: (params) => Promise.resolve(this.#open(params)),
         killTerminal: ({ terminal }) => this.#clean("kill", this.killed, terminal, { ...terminalOf(terminal, { argv: [] }), state: "finished" }),
         removeTerminal: ({ terminal }) => this.#clean("remove", this.removed, terminal, { removed: terminal }),
+        writeFile: ({ path, on }) => this.#forbid(on, `writeFile ${path}`),
+        sendToTerminal: ({ terminal, text }) => this.#forbid(this.#terminals.get(terminal), `sendToTerminal ${text}`),
+        sendTerminalKeys: ({ terminal, keys }) => this.#forbid(this.#terminals.get(terminal), `sendTerminalKeys ${keys.join(" ")}`),
+        typeSlashCommand: ({ terminal, command }) => this.#forbid(this.#terminals.get(terminal), `typeSlashCommand ${command}`),
+        clearTypedSlashCommand: ({ terminal }) => this.#forbid(this.#terminals.get(terminal), "clearTypedSlashCommand"),
+        setDoc: ({ name, on }) => this.#forbid(on, `setDoc ${name}`),
       },
       isGeminiLoggedIn: ({ machine }) => Promise.resolve(this.#device(machine).geminiInstalled && this.#device(machine).geminiLoggedIn),
       ...options.deps,
@@ -134,8 +143,10 @@ export class FakeMacFleet {
     return reply ?? {};
   }
 
+  /** 不认识的终端（含没给地址）按没装算。 */
   installedOn(terminal: string | undefined): boolean {
-    return this.#device(this.#terminals.get(terminal ?? "") ?? "").agentDesktop;
+    const machine = this.#terminals.get(terminal ?? "");
+    return machine !== undefined && this.#device(machine).agentDesktop;
   }
 
   screenOf(terminal: string): string {
@@ -152,9 +163,15 @@ export class FakeMacFleet {
   #open(params: HerdrRunParams): HerdrTerminal {
     this.runs.push(params);
     const machine = params.on ?? LOCAL;
+    if (!isAxStatus(params.argv)) this.sideEffects.push(`${machine}: terminal ${params.argv.join(" ")}`);
     const address = `${machine === LOCAL ? "" : `${machine}/`}t${String(this.runs.length + 100)}`;
     this.#terminals.set(address, machine);
     return terminalOf(address, params);
+  }
+
+  #forbid(machine: string | undefined, action: string): Promise<never> {
+    this.sideEffects.push(`${machine ?? LOCAL}: ${action}`);
+    return Promise.reject(new Error(`${action} is not part of the Gemini App preflight`));
   }
 
   #clean<T>(what: string, log: string[], terminal: string, done: T): Promise<T> {
