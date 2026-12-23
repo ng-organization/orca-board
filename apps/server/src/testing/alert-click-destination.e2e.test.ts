@@ -68,7 +68,7 @@ it.each<AlertCase>([
   expect(open.messages, "看板开着：页面收到一条站内跳转消息，写明 AI、焦点、问题号").toEqual([
     expect.objectContaining({ agentId: ITEM.agentId, focus: alert.severity, questionId: alert.questionId }),
   ]);
-  expect(open, "看板开着：弹一条提醒，点了拉到前台，不另开网页").toMatchObject({ shown: 1, focused: 1, opened: [] });
+  expect(open, "看板开着：弹一条提醒，点了拉到最前面，不另开网页").toMatchObject({ shown: 1, focused: 1, opened: [] });
 
   const closed = await tapAlert(draft, false);
   expect(closed.opened, "看板没开：打开的就是同一个 AI 的链接").toEqual([open.messages[0]?.url]);
@@ -79,7 +79,7 @@ it("标准 2：几个 AI 合成一条的提醒照旧打开首页，不进任何�
   const draft = draftOf({ label: "等你", severity: "waiting", waitingKind: null, questionId: null }, ["m1:t2", "m1:t3"]);
 
   expect(await tapAlert(draft, false), "看板没开：打开首页").toEqual({ shown: 1, opened: ["/"], focused: 0, messages: [] });
-  expect(await tapAlert(draft, true), "看板开着：只拉到前台").toEqual({ shown: 1, opened: [], focused: 1, messages: [] });
+  expect(await tapAlert(draft, true), "看板开着：只拉到最前面").toEqual({ shown: 1, opened: [], focused: 1, messages: [] });
 });
 
 const COPYWRITER: PhoneAi = {

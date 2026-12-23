@@ -27,7 +27,7 @@ import { IPHONE, type ClaudeRecord } from "./board-wide-layout-scrollbar-test-fi
 
 const NavigateMessageSchema = z.looseObject({ agentId: z.string(), focus: z.string(), questionId: z.string().nullable(), url: z.string() });
 
-/** 点了提醒以后：弹过几条、让系统打开的网址、把开着的看板拉到前台几次、发给开着的看板的站内跳转消息。 */
+/** 点了提醒以后：弹过几条、让系统打开的网址、把开着的看板拉到最前面几次、发给开着的看板的站内跳转消息。 */
 interface TapOutcome {
   readonly shown: number;
   readonly opened: readonly string[];
