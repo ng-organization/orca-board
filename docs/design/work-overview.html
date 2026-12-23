@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>进度总览 · 样子图</title>
+<style>
+/* 颜色、圆角、字号照抄 apps/board/src/shared/tokens.css，没有另起的值 */
+:root{
+  color-scheme:dark;
+  --bg-page:#101114;--bg-surface:#17191d;--bg-subtle:#1d2026;--bg-raised:#232730;--bg-raised-hover:#323846;--bg-hover:#232730;--bg-selected:#1a3868;
+  --border-subtle:#2a2e37;--border-strong:#3a404d;
+  --text-primary:#eeeeef;--text-secondary:#bcc0ca;--text-muted:#9da3b0;
+  --accent:#76a8ff;--danger-fg:#f6897e;--danger-bg:#331919;--danger-border:#6b2b2b;
+  --warning-border:#6e4f1d;
+  --waiting-fg:#f3bd63;--waiting-bg:#2f2310;--working-fg:#82b4ff;--working-bg:#15253d;--done-fg:#74d680;
+  --font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+  --font-mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:#090a0d;color:var(--text-primary);font-family:var(--font-sans);font-size:13px;line-height:1.4;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+[hidden]{display:none!important}
+
+/* ===== 样子图外面的开关条：不是产品的一部分 ===== */
+.kit{flex:none;border-bottom:1px solid var(--border-strong);padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;background:#090a0d}
+.seg{display:flex;align-items:center;gap:6px;min-width:0}
+.seg>span{color:var(--text-muted);white-space:nowrap}
+.seg>div{display:flex;border:1px solid var(--border-strong);border-radius:8px;overflow:hidden;min-width:0}
+.seg button{border:0;background:transparent;padding:0 12px;min-height:36px;color:var(--text-secondary);white-space:nowrap}
+.seg button+button{border-left:1px solid var(--border-strong)}
+.seg button[aria-pressed=true]{background:var(--text-primary);color:#0e1014;font-weight:600}
+.kit .demo{border:1px solid var(--border-strong);background:transparent;border-radius:8px;min-height:36px;padding:0 12px;color:var(--text-secondary)}
+.kit .demo:disabled{opacity:.45;cursor:not-allowed}
+
+/* ===== 框 ===== */
+.stage{flex:1;min-height:0;display:flex;justify-content:center}
+.frame{width:100%;max-width:1280px;height:100%;background:var(--bg-page);container:app/inline-size;position:relative;overflow:hidden}
+.frame.phone{max-width:390px;border-inline:1px solid var(--border-strong)}
+.app{height:100%;display:flex;gap:12px;padding:12px 12px 0}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+
+/* 左栏 */
+.side{width:320px;flex:none;display:flex;flex-direction:column;min-height:0;padding-bottom:12px}
+.side-h{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;font-size:17px;font-weight:600}
+.pill-wait{display:inline-flex;align-items:center;gap:6px;border-radius:999px;background:var(--waiting-bg);color:var(--waiting-fg);padding:2px 8px;font-size:13px;font-weight:500}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
+.dot.wait{background:var(--waiting-fg)}.dot.doing{background:var(--working-fg)}.dot.queue{background:var(--border-strong)}.dot.done{background:var(--done-fg)}
+.side-list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.proj{background:var(--bg-subtle);border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:8px;font-size:17px;font-weight:700}
+.proj small{margin-left:auto;font-size:13px;font-weight:400;color:var(--text-muted)}
+.proj small i{font-style:normal;color:var(--waiting-fg)}
+.nav{display:flex;justify-content:space-between;gap:2px;border-top:1px solid var(--border-subtle);padding:8px 6px 0}
+.nav span{display:inline-flex;align-items:center;gap:3px;padding:6px 4px;border:1px solid transparent;border-radius:6px;color:var(--text-secondary);font-weight:500;white-space:nowrap}
+.nav .on{border-color:var(--accent);background:var(--bg-selected);color:var(--accent)}
+.chev{width:7px;height:7px;border-right:1.75px solid currentColor;border-bottom:1.75px solid currentColor;transform:rotate(-45deg);flex:none;display:inline-block;color:var(--text-muted);transition:transform .12s}
+[aria-expanded=true] .chev{transform:rotate(45deg)}
+
+/* 页头 */
+.head{flex:none;display:flex;align-items:center;gap:6px;padding:6px 12px;min-height:49px;border-bottom:1px solid var(--border-subtle)}
+.head h1{margin:0;font-size:15px;font-weight:650}
+.burger{display:none;width:44px;height:44px;border:0;background:transparent;align-items:center;justify-content:center;margin:-6px 0 -6px -8px}
+.scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;padding:12px 12px 24px}
+.cols{display:flex;flex-direction:column;gap:12px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+
+/* 块 */
+.block{background:var(--bg-surface);border-radius:12px;padding:8px 6px;min-width:0;scroll-margin-top:60px}
+.block>header{display:flex;align-items:center;gap:8px;padding:4px 10px 8px}
+.block h2{margin:0;font-size:15px;font-weight:600}
+.block.wait h2,.block.wait .n{color:var(--waiting-fg)}
+.n{font-family:var(--font-mono);color:var(--text-muted);font-variant-numeric:tabular-nums}
+.block.none h2{color:var(--text-primary)}.block.none .n{color:var(--text-muted)}.block.none .dot{background:var(--border-strong)}
+.n.cjk{font-family:var(--font-sans)}
+.block>header .link{margin-left:auto}
+.link{border:0;background:transparent;color:var(--accent);min-height:44px;margin-block:-12px;padding:0 6px;border-radius:8px}
+ul{list-style:none;margin:0;padding:0}
+li+li{border-top:1px solid var(--border-subtle)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;align-items:center;width:100%;min-height:52px;text-align:left;border:0;background:transparent;border-radius:8px;padding:8px 10px}
+.row:hover,.big:hover{background:var(--bg-hover)}
+.t{font-size:15px;line-height:1.4;font-weight:500;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.no{font-family:var(--font-mono);font-size:13px;font-weight:400;color:var(--text-muted);margin-right:6px}
+.m{font-size:13px;color:var(--text-muted);overflow-wrap:anywhere;margin-top:2px}
+.one{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pj{display:none;font-style:normal}
+.r{text-align:right;white-space:nowrap;font-size:13px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.r b{display:block;font-weight:500;font-size:14px;color:var(--text-secondary)}
+.wait .r b{color:var(--waiting-fg)}
+.big{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;border-radius:8px}
+.big>.row:hover{background:transparent}
+.tog{width:44px;height:44px;border:0;background:transparent;display:grid;place-items:center;border-radius:8px}
+.kids{margin:0 0 6px 10px;border-left:1px solid var(--border-strong);padding-left:6px}
+.kids .t{font-size:14px}
+.kids li+li{border-top-color:transparent}
+.more{width:100%;min-height:44px;border:0;border-top:1px solid var(--border-subtle);background:transparent;color:var(--text-secondary);border-radius:0 0 8px 8px}
+.more:hover{background:var(--bg-hover)}
+.empty{margin:0;padding:6px 10px 10px;font-size:15px;color:var(--text-muted)}
+.lost{margin:0 4px 4px;padding:8px 8px 8px 12px;border:1px solid var(--danger-border);background:var(--danger-bg);border-radius:8px;color:var(--danger-fg);display:flex;align-items:center;gap:12px;font-size:14px}
+.lost.part{border-color:var(--warning-border);background:var(--waiting-bg);color:var(--waiting-fg)}
+.lost p{margin:0;flex:1;min-width:0}
+.lost button{border:1px solid currentColor;background:transparent;border-radius:8px;min-height:44px;padding:0 12px;white-space:nowrap}
+
+.jump{display:none}
+
+
+.toast{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);background:var(--bg-raised);border:1px solid var(--border-strong);border-radius:8px;padding:10px 14px;font-size:14px;box-shadow:0 4px 12px rgba(0,0,0,.45);max-width:calc(100% - 24px);width:max-content}
+
+/* 两栏：只在内容够宽时 */
+@container app (min-width:1024px){
+  .cols.two{flex-direction:row;align-items:flex-start}
+  .cols.two>.col:first-child{flex:3}
+  .cols.two>.col:last-child{flex:2}
+}
+@container app (max-width:1023px){
+  .side{display:none}
+  .app{padding:0}
+  .burger{display:inline-flex}
+}
+@container app (max-width:767px){
+  .scroll{padding:8px 8px calc(24px + env(safe-area-inset-bottom))}
+  .col,.cols{gap:8px}
+  .jump{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));position:sticky;top:-8px;z-index:2;background:var(--bg-page);margin:-8px -8px 8px;padding:4px;border-bottom:1px solid var(--border-subtle)}
+  .jump button{border:0;background:transparent;min-height:48px;border-radius:8px;font-size:13px;color:var(--text-secondary);line-height:1.25;padding:0 2px}
+  .jump b{display:block;font-size:17px;font-weight:600;color:var(--text-primary);font-variant-numeric:tabular-nums}
+  .jump b.txt{font-size:13px;line-height:21px}
+  .jump .wait,.jump .wait b{color:var(--waiting-fg)}
+  .doing .row:not(.sum),.finish .row,.wait .row{grid-template-columns:minmax(0,1fr)}
+  .doing .row:not(.sum) .r,.finish .r,.wait .r{text-align:left}
+  .pm{display:none}.pj{display:inline}
+  .r{white-space:normal}
+  .r b{display:inline;font-size:13px}
+  .r b::after{content:" · ";font-weight:400;color:var(--text-muted)}
+
+}
+@media (max-width:767px){
+  .kit{padding:6px 8px;gap:6px}
+  .seg{flex:1 1 100%}.seg.w,.kit .demo{display:none}
+  .seg>div{flex:1}.seg button{flex:1;min-height:44px;padding:0 4px}
+  .frame.phone{border:0;max-width:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="kit" id="kit">
+    <div class="seg"><span>情况</span><div data-k="state"><button data-v="many">很多</button><button data-v="one">各一条</button><button data-v="empty">空的</button><button data-v="lost">查不到</button></div></div>
+  <div class="seg w"><span>宽度</span><div data-k="w"><button data-v="pc">电脑 1280</button><button data-v="phone">手机 390</button></div></div>
+  <button class="demo" id="demo">演示：合入一张</button>
+</div>
+<div class="stage"><div class="frame" id="frame"></div></div>
+
+<script>
+"use strict";
+/* 单名都是真单名；停了多久、在等什么，照 12-23 00:31 的大致情况摆，不是实时数据 */
+const STEPS=["拆单","写测试","写代码","审查","验收","合入"];
+const T={
+ 1176:"测试瘦身(1/5)：合并对话页头模型与额度重复测试及 10 套平行夹具",
+ 1213:"测试瘦身(1/5) 第 1 份：页头用量与额度的纯计算、纯显示分支在单测里一次测全",
+ 1214:"测试瘦身(1/5) 第 2 份：页头用量与额度的接口测试收拢，共用一批真进程树",
+ 1215:"测试瘦身(1/5) 第 3 份：页头用量与额度的页面测试只留真实交互，平行夹具收成一套",
+ 1189:"askpass,board: 本机受控命令一次性密码审批卡（Agent 零接触密码明文）",
+ 1217:"密码审批（1189-1）：后台密码请求、纯内存 60 秒过期与本机私有 socket",
+ 1218:"密码审批（1189-2）：orca sudo 和 askpass 命令",
+ 1219:"密码审批（1189-3）：审批卡组件，电脑和手机",
+ 1220:"密码审批（1189-4）：接线与端到端，接口登记和看板挂卡",
+ 1221:"密码审批（1189-5）：左栏等你状态，密码请求挂着时",
+ 1168:"巡检全机 AI（1166-1）：统一卡住判定引擎、提示框规则表、误报台账与查询/反馈命令 (#1166)",
+ 1196:"巡检全机 AI（1166-1a）：误报台账与 watchdog.status / feedback / stats 接口和命令 (#1168)",
+ 1190:"board,server: 普通终端展示名优先读取 orca.name 与 where 标签中文标题",
+ 1160:"编排（1009-1）：模型能力三档、只升不降、键表备选、extends 环检测与旁活角色配置",
+ 1088:"偶发失败：signing.terminal-env.e2e.test.ts",
+ 1131:"偶发失败台账：跳过 static、pr-guard 等非测试任务，避免 lint/类型真错被误开偶发单",
+ 1195:"看板左栏：刚起的 AI 先掉进「其他」，过几分钟才归到项目",
+ 1193:"看板对话页：换账号起的 Claude（CLAUDE_CONFIG_DIR 不在默认目录）对话一直空白",
+ 1237:"偶发失败：board-composer-redesign.e2e.test.ts",
+ 1191:"quality: 自动检查拦截带单号碎片测试与读源码假守卫、允许公共测试夹具向后兼容扩展",
+ 1138:"编排：写代码队列、按项目选干法和工人 AI 程序、配置只认一份",
+ 1234:"测试收尾查残留会误报：把同时在跑的别的测试建的临时目录算成自己漏的",
+ 1224:"把几乎每张单都要改的公共文件拆开，让单子能同时做",
+ 1206:"看板：进度总览，等你定的、在做的、排队的、刚做完的一页看完",
+ 1192:"对接热替换：服务端状态机、orca liaison CLI 与看板网页一键无断档换新对接",
+ 972:"对话页头：手工起的 Claude 对话也显示账号额度（用 Claude Code 自己报给状态栏的额度）",
+ 704:"看板切回前台时自动换成新版本（第 88 条）",
+ 1089:"偶发失败：serve-command.owner-copy-guard.e2e.test.ts",
+ 1086:"偶发失败：outbound-github.owner-quote-lock.acceptance.e2e.test.ts",
+ 1194:"手机看板：键盘弹出后一打字，背后的对话内容会往下跳",
+ 1066:"编排：开发的活默认都起在开发设备上，主控机只留对接",
+ 1172:"编排设置页：看板网页读取与修改各角色模型配置并提交生效",
+ 1170:"巡检全机 AI（1166-3）：看板「停住」接入统一卡住判定引擎并与 #1153 对齐 (#1166)",
+ 1169:"巡检全机 AI（1166-2）：后台开机全机巡检、固定流程自动处置、父链叫醒与手机推送 (#1166)",
+ 1187:"work-group: 周期巡检补收长寿组已完结子单暂存目录、孤儿工作树与 macOS Spotlight 防索引标记",
+ 1199:"编排：开工前工作目录必须在最新主干上，落后就不放行",
+ 1200:"编排：同一个文件同一时间只许一个 AI 改，撞了由程序排队",
+ 1161:"编排（1009-2）：备选两轮求值、同口径预试算锁定工人厂商、正反向不同家与旁活准入",
+ 1204:"编排：起组前先查单子能不能开工（开着、标了可以做、子单都做完）",
+ 1158:"看板对话页：带图片的消息显示两遍（记录里多了 [Image #N] 前缀，本地「已送达」气泡没合并掉）",
+ 1157:"看板顶部提醒条：样式跟主题不一致、盖住对话、对正在看的对话也弹，重做",
+ 1173:"聊天框选技能：接入 agy 技能与对话型内置命令，并升级真模糊搜索",
+ 1174:"手机看板：修复 iOS 原生选字吞掉松手事件导致底部引用条锁死不出与段末选区误判",
+ 1171:"对话页头：读取 agy 对话记录上下文用量，并修复 POSIX 子进程归属漏认账号额度",
+ 1155:"编排账号池(3/3)：工单详情页工作组区展示成员选号依据与最近挑号失败摘要 (#1008)",
+ 1153:"看板左栏：一直在干活的负责人被误标「停住 18 小时」、窄屏时间挤掉名字、旁活只显示数字",
+ x58:"练习项目：导入 2 万行表格时进度条停在 99%，导完也不消失"
+};
+const OB="orca-board",AS="practice-app";
+/* 等你定：q 要你定的话；kind；min 等了多久；go 点开去哪 */
+const WAIT=[ /* 卡着 AI 干活的在前，只等核对的在后；同类里等得久的在前 */
+ {no:1192,q:"换新对接的命令叫什么：orca liaison replace，还是 orca liaison handover",kind:"要回答",min:35,go:"对接的对话"},
+ {no:1089,q:"允许运行 pnpm install",kind:"要批准",min:6,go:"工人的对话，批准按钮在底部"},
+ {no:1206,q:"总览里「刚做完」留多久：24 小时，还是 7 天",kind:"要回答",min:4,go:"对接的对话"},
+ {no:704,kind:"要核对",min:3015,go:"#704 的工单详情"},
+ {no:972,kind:"要核对",min:3015,go:"#972 的工单详情"}
+];
+/* 在做：step 是 STEPS 的下标；kids 是拆出来的小单 */
+const DOING=[
+ {no:1193,step:2,min:56},{no:1168,step:2,min:41},
+ {no:1189,min:24,kids:[{no:1217,step:1,min:24},{no:1218,step:1,min:24},{no:1219,step:1,min:22},{no:1220,wait:"等 #1217、#1218、#1219 合入"},{no:1221,wait:"等 #1217 合入"}]},
+ {no:1191,step:1,min:21},
+ {no:1176,min:18,kids:[{no:1213,step:2,min:18},{no:1214,step:2,min:18},{no:1215,step:1,min:12}]},
+ {no:1190,step:3,lab:"等审查",min:17},{no:1088,step:3,min:12},{no:1160,step:3,min:11},{no:1131,step:3,min:10},
+ {no:1195,step:5,min:9},{no:1234,step:1,min:8},{no:1224,step:0,min:8},{no:"x58",step:2,min:7,p:AS},
+ {no:1138,step:3,min:6},{no:1237,step:2,min:5},{no:1196,step:4,lab:"等验收",min:3}
+];
+const QUEUE=[
+ {no:1200,why:"等同组的 #1224 做完"},{no:1194,why:"等 #1193 合入，都改 ConversationMessageList.tsx"},
+ {no:1086,why:"等 #1150 合入，都改原话检查那两个文件"},{no:1170,why:"等 #1168 合入"},{no:1161,why:"等 #1160 合入"},
+ {no:1066,why:"等 #1219 合入，都改 BoardMainView.tsx"},{no:1172,why:"等 #1066 合入，都改 BoardMainView.tsx"},
+ {no:1187,why:"等 #1186、#1188 合入"},{no:1169,why:"等 #1187 合入"},{no:1199,why:"等 #1254 合入，都改 work-group-spawn-launch.ts"},
+ {no:1204,why:"对应电脑内存不够，等空出来"}
+];
+const DONE=[
+ {no:1158,pr:1185,min:21},{no:1157,pr:1181,min:34},{no:1173,pr:1184,min:62},{no:1174,pr:1183,min:111},
+ {no:1171,pr:1182,min:134},{no:1155,pr:1175,min:166},{no:1153,pr:1159,min:450}
+];
+const S={state:"many",w:innerWidth<768?"phone":"pc",open:new Set(),all:new Set(),extra:[],gone:new Set()};
+for(const [k,v] of new URLSearchParams(location.hash.slice(1))) if(k in S&&typeof S[k]!=="object") S[k]=v;
+
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function dur(m){ if(m<1)return"不到 1 分钟"; if(m<60)return m+" 分钟"; if(m<1440){const h=Math.floor(m/60),r=m%60;return r?`${h} 小时 ${r} 分钟`:`${h} 小时`} const d=Math.floor(m/1440),h=Math.floor(m%1440/60);return h?`${d} 天 ${h} 小时`:`${d} 天`}
+function ago(m){ return m<1?"刚刚":m<60?m+" 分钟前":m<1440?Math.floor(m/60)+" 小时前":Math.floor(m/1440)+" 天前" }
+const num=n=>String(n).replace("x","");
+const title=(o,q)=>`<span class="t" title="${esc(q||T[o.no])}">${q?esc(q):`<span class="no">#${num(o.no)}</span>${esc(T[o.no])}`}</span>`;
+const proj=o=>o.p||OB;
+
+function data(){
+  const s=S.state;
+  if(s==="empty")return{wait:[],doing:[],queue:[],done:S.extra.slice()};
+  let d=s==="one"?{wait:[WAIT[0]],doing:[{no:1195,step:5,min:9}],queue:[QUEUE[1]],done:[DONE[0]]}
+    :{wait:WAIT,doing:DOING,queue:QUEUE,done:DONE};
+  d={...d,doing:d.doing.filter(o=>!S.gone.has(o.no)),done:[...S.extra,...d.done]};
+  if(s==="lost"){d.wait=WAIT.filter(o=>o.kind!=="要核对");d.queue=null;d.done=null;
+    d.doing=d.doing.map(o=>o.no===1191?{...o,min:null}:o.no===1168?{...o,least:true}:o)}
+  return d;
+}
+/* 块里放几条，超过的收进「再显示 N 张」 */
+const CAP={wait:99,doing:8,queue:4,done:6};
+const NAME={wait:"等你定",doing:"在做",queue:"排队",done:"刚做完"};
+const NONE={wait:"没有等你定的事",doing:"没有在做的单",queue:"没有排队的单",done:"最近 24 小时没有合入的单"};
+const LOST={queue:"查不到 · 写代码队列没有回应",done:"查不到 · GitHub 连不上"};
+function count(k,d){ if(d[k]===null)return"查不到"; if(k==="wait"&&S.state==="lost")return"至少 "+d.wait.length; return String(d[k].length) }
+const cnt=(k,d,tag,cls="")=>{const c=count(k,d);const t=/[^\d]/.test(c);return`<${tag} class="${cls} ${t?"txt cjk":""}">${c}</${tag}>`};
+
+function rowWait(o){return`<li><button class="row" data-go="${esc(o.go)}"><span>${title(o,o.q)}<span class="m one">${o.q?`#${num(o.no)} ${esc(T[o.no])}`:"做完了，等你看过再关"}</span></span><span class="r"><b>${o.kind}</b>等了 ${dur(o.min)}</span></button></li>`}
+function stepR(o,kid){return o.wait?`<span class="r"><b>排队</b>${esc(o.wait)}</span>`:`<span class="r"><b>${o.lab||STEPS[o.step]}</b>${span(o)}${kid?"":`<i class="pj"> · ${proj(o)}</i>`}</span>`}
+const span=o=>o.min===null?"时长查不到":(o.least?"至少 ":"")+dur(o.min);
+function rowDoing(o){
+  if(!o.kids)return`<li><button class="row" data-go="#${num(o.no)} 的工单详情"><span>${title(o)}<span class="m pm">${proj(o)}</span></span>${stepR(o)}</button></li>`;
+  const op=S.open.has(o.no),act=o.kids.filter(k=>!k.wait).length;
+  return`<li><div class="big"><button class="row sum" data-go="#${o.no} 的工单详情"><span>${title(o)}<span class="m">${proj(o)} · 拆成 ${o.kids.length} 张，在做 ${act} 张</span></span></button><button class="tog" data-open="${o.no}" aria-expanded="${op}" aria-label="${op?"收起":"展开"} #${o.no} 的小单"><span class="chev"></span></button></div>${op?`<ul class="kids">${o.kids.map(k=>k.wait?`<li><button class="row" data-go="#${k.no} 的工单详情"><span>${title(k)}<span class="m">排队 · ${esc(k.wait)}</span></span></button></li>`:`<li><button class="row" data-go="#${k.no} 的工单详情">${title(k)}${stepR(k,true)}</button></li>`).join("")}</ul>`:""}</li>`;
+}
+function rowQueue(o){return`<li><button class="row" style="grid-template-columns:minmax(0,1fr)" data-go="#${num(o.no)} 的工单详情"><span>${title(o)}<span class="m">${esc(o.why)}</span></span></button></li>`}
+function rowDone(o){return`<li><button class="row" data-go="#${num(o.no)} 的工单详情"><span>${title(o)}</span><span class="r">${ago(o.min)}</span></button></li>`}
+
+
+function block(k,d){
+  const list=d[k],cls={wait:list&&!list.length&&S.state!=="lost"?"wait none":"wait",doing:"doing",queue:"queue",done:"finish"}[k];
+  let body="";
+  if(list===null)body=`<div class="lost" role="alert"><p>${LOST[k]}</p><button data-go="重新查一次">重试</button></div>`;
+  else{
+    if(k==="wait"&&S.state==="lost")body+=`<div class="lost part" role="status"><p>GitHub 连不上，等你核对的单查不到，这里可能不全</p><button data-go="重新查一次">重试</button></div>`;
+    if(!list.length)body+=`<p class="empty">${NONE[k]}</p>`;
+    else{
+      const cap=S.all.has(k)?1e9:CAP[k],show=list.length-cap<=1?list:list.slice(0,cap),f={wait:rowWait,doing:rowDoing,queue:rowQueue,done:rowDone}[k];
+      body+=`<ul>${show.map(o=>f(o)).join("")}</ul>`;
+      if(show.length<list.length)body+=`<button class="more" data-all="${k}">再显示 ${list.length-show.length} 张</button>`;
+    }
+  }
+  const link=k==="queue"&&list&&list.length?`<button class="link" data-go="写代码队列（#1138 做的那块）">写代码队列</button>`:"";
+  return`<section class="block ${cls}" id="b-${k}" aria-label="${NAME[k]}"><header><span class="dot ${k}"></span><h2>${NAME[k]}</h2>${cnt(k,d,"span","n")}${link}</header>${body}</section>`;
+}
+const KEYS=["wait","doing","queue","done"];
+const alertOn=(k,d)=>k==="wait"&&d.wait.length?"wait":"";
+function content(d){
+  return`<nav class="jump" aria-label="跳到">${KEYS.map(k=>`<button class="${alertOn(k,d)}" data-jump="${k}">${cnt(k,d,"b")}${NAME[k]}</button>`).join("")}</nav><div class="cols two"><div class="col">${block("wait",d)}${block("doing",d)}</div><div class="col">${block("queue",d)}${block("done",d)}</div></div>`;
+}
+const SIDE=`<aside class="side"><div class="side-h">对话<span class="pill-wait"><i class="dot wait"></i>2 个等你</span></div><div class="side-list"><div class="proj"><i class="chev"></i>orca-board<small><i>2 个等你</i> · 58 个 AI</small></div><div class="proj"><i class="chev"></i>practice-app<small>2 个 AI</small></div><div class="proj"><i class="chev"></i>demo-site<small>1 个 AI</small></div></div><div class="nav"><span class="on">总览</span><span>设备</span><span>工单</span><span>CI</span><span>额度</span><span>编排</span><span>中</span></div></aside>`;
+const frame=document.getElementById("frame"),$=s=>document.querySelector(s);
+function render(keep){
+  const old=frame.querySelector(".scroll"),y=keep&&old?old.scrollTop:0,d=data();
+  frame.className="frame "+(S.w==="phone"?"phone":"");
+  frame.innerHTML=`<div class="app">${SIDE}<main class="main"><div class="head"><button class="burger" data-go="左边的对话列表" aria-label="打开对话列表"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><h1>进度总览</h1></div><div class="scroll">${content(d)}</div></main></div>`;
+  frame.querySelector(".scroll").scrollTop=y;
+  document.querySelectorAll("[data-k] button").forEach(b=>b.setAttribute("aria-pressed",String(S[b.parentElement.dataset.k]===b.dataset.v)));
+  $("#demo").disabled=S.state==="lost"||!d.doing.some(o=>o.step===5);
+}
+let timer;
+function toast(t){frame.querySelector(".toast")?.remove();const e=document.createElement("div");e.className="toast";e.setAttribute("role","status");e.textContent=t;frame.append(e);clearTimeout(timer);timer=setTimeout(()=>e.remove(),2200)}
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button");if(!b)return;const p=b.parentElement.dataset.k,x=b.dataset;
+  if(p){S[p]=x.v;if(p==="state"){S.extra=[];S.gone.clear();S.all.clear();S.open.clear()}render()}
+  else if(b.id==="demo"){const o=data().doing.find(o=>o.step===5);S.gone.add(o.no);S.extra.unshift({no:o.no,min:0});render(true)}
+  else if(x.open){const k=+x.open;S.open.has(k)?S.open.delete(k):S.open.add(k);render(true);frame.querySelector(`[data-open="${k}"]`)?.focus()}
+  else if(x.all){S.all.add(x.all);render(true)}
+  else if(x.jump)frame.querySelector("#b-"+x.jump).scrollIntoView({block:"start"});
+  else if(x.go)toast(x.go==="重新查一次"?"真页面会重新查一次":"真页面会打开："+x.go);
+});
+render();
+</script>
+</body>
+</html>
