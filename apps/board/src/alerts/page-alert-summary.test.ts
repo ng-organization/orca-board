@@ -5,6 +5,7 @@ import {
   buildPageAlertSummary,
   collectOtherAttentionItems,
   createDismissedSnapshot,
+  isNarrowOverviewPage,
   reconcileDismissedSnapshot,
   resolveCurrentVisibleAgentId,
 } from "./page-alert-summary.ts";
@@ -78,4 +79,14 @@ it("resolves current visible agent only when on conversation page with no active
   expect(resolveCurrentVisibleAgentId({ activeMainPage: "devices", selection: { kind: "agent", agentId } })).toBeNull();
   expect(resolveCurrentVisibleAgentId({ activeMainPage: null, hasDevicesView: true, selection: { kind: "agent", agentId } })).toBeNull();
   expect(resolveCurrentVisibleAgentId({ activeMainPage: "issues", selection: { kind: "agent", agentId } })).toBeNull();
+});
+
+it("identifies narrow full-screen overview list without suppressing desktop empty view or narrow detail/subpages", () => {
+  const agentId = makeAgent("m1:t1", "working").id;
+  expect(isNarrowOverviewPage({ isWideViewport: false, activeMainPage: null, selection: null })).toBe(true);
+  expect(isNarrowOverviewPage({ isWideViewport: true, activeMainPage: null, selection: null })).toBe(false);
+  expect(isNarrowOverviewPage({ isWideViewport: false, activeMainPage: null, selection: { kind: "agent", agentId } })).toBe(false);
+  expect(isNarrowOverviewPage({ isWideViewport: false, activeMainPage: "devices", selection: null })).toBe(false);
+  expect(isNarrowOverviewPage({ isWideViewport: false, activeMainPage: "issues", selection: null })).toBe(false);
+  expect(isNarrowOverviewPage({ isWideViewport: false, activeMainPage: null, hasDevicesView: true, selection: null })).toBe(false);
 });

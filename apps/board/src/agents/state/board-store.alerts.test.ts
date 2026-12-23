@@ -3,12 +3,11 @@ import {
   AgentSummarySchema, BoardEventSchema, DeviceIdSchema, DeviceNameSchema,
   ProjectGroupSchema, Segment5BoardEventSchema,
 } from "@orca-board/contract";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createBoardStore } from "./board-store.ts";
 
-it("applies ephemeral alert_triggered, vapid_rotated, and push_delivery_alert events without advancing durable seq", () => {
-  const store = createBoardStore();
-  const snapshot = BoardEventSchema.parse({
+function makeInitialSnapshot() {
+  return BoardEventSchema.parse({
     kind: "snapshot",
     seq: 5,
     serverTime: "2026-12-06T10:10:00.000Z",
@@ -25,11 +24,11 @@ it("applies ephemeral alert_triggered, vapid_rotated, and push_delivery_alert ev
       }),
     ],
   });
-  store.applyEvent(snapshot, Date.parse("2026-12-06T10:10:00.000Z"));
-  const before = store.getSnapshot();
+}
 
-  const alertEvent = Segment5BoardEventSchema.parse({
-    kind: "alert_triggered", seq: 5, serverTime: "2026-12-06T10:10:03.000Z",
+function makeAlertTriggeredEvent(serverTime: string) {
+  return Segment5BoardEventSchema.parse({
+    kind: "alert_triggered", seq: 5, serverTime,
     tag: "waiting-approval", severity: "waiting", waitingKind: "approval",
     merged: false, agentCount: 1,
     items: [{
@@ -39,7 +38,14 @@ it("applies ephemeral alert_triggered, vapid_rotated, and push_delivery_alert ev
     }],
     unreadCounts: { total: 1, waiting: 1, error: 0, newReply: 0 },
   });
-  expect(store.applyEvent(alertEvent, Date.parse("2026-12-06T10:10:01.000Z"))).toBe("applied");
+}
+
+it("applies ephemeral alert_triggered, vapid_rotated, and push_delivery_alert events without advancing durable seq", () => {
+  const store = createBoardStore();
+  store.applyEvent(makeInitialSnapshot(), Date.parse("2026-12-06T10:10:00.000Z"));
+  const before = store.getSnapshot();
+
+  expect(store.applyEvent(makeAlertTriggeredEvent("2026-12-06T10:10:03.000Z"), Date.parse("2026-12-06T10:10:01.000Z"))).toBe("applied");
   expect(store.getSnapshot()).toMatchObject({ lastAppliedDurableSeq: 5, serverTimeOffsetMs: 2000 });
   expect(store.getSnapshot().projects).toBe(before.projects);
 
@@ -48,7 +54,9 @@ it("applies ephemeral alert_triggered, vapid_rotated, and push_delivery_alert ev
     vapidPublicKey: `BA${"vapid988".repeat(10)}orcaA`,
   });
   expect(store.applyEvent(vapidEvent, Date.parse("2026-12-06T10:10:02.000Z"))).toBe("applied");
-  expect(store.getSnapshot()).toMatchObject({ lastAppliedDurableSeq: 5, serverTimeOffsetMs: 3000 });
+  expect(store.getSnapshot()).toMatchObject({
+    lastAppliedDurableSeq: 5, serverTimeOffsetMs: 3000, latestVapidRotation: { rotationId: 1 },
+  });
 
   const deliveryAlertEvent = Segment5BoardEventSchema.parse({
     kind: "push_delivery_alert", seq: 5, serverTime: "2026-12-06T10:10:06.000Z",
@@ -57,4 +65,23 @@ it("applies ephemeral alert_triggered, vapid_rotated, and push_delivery_alert ev
   });
   expect(store.applyEvent(deliveryAlertEvent, Date.parse("2026-12-06T10:10:02.000Z"))).toBe("applied");
   expect(store.getSnapshot()).toMatchObject({ lastAppliedDurableSeq: 5, serverTimeOffsetMs: 4000, errorCode: null });
+});
+
+it("skips redundant snapshot cloning and listener notification on no-op alert_triggered while clearing active store error", () => {
+  const store = createBoardStore();
+  store.applyEvent(makeInitialSnapshot(), Date.parse("2026-12-06T10:10:00.000Z"));
+  const alertEvent = makeAlertTriggeredEvent("2026-12-06T10:10:03.000Z");
+  store.applyEvent(alertEvent, Date.parse("2026-12-06T10:10:01.000Z"));
+
+  const settled = store.getSnapshot();
+  const listener = vi.fn();
+  const unsub = store.subscribe(listener);
+  expect(store.applyEvent(alertEvent, Date.parse("2026-12-06T10:10:01.000Z"))).toBe("applied");
+  expect(store.getSnapshot()).toBe(settled);
+  expect(listener).not.toHaveBeenCalled();
+
+  store.setError("INTERNAL_ERROR");
+  expect(store.applyEvent(alertEvent, Date.parse("2026-12-06T10:10:01.000Z"))).toBe("applied");
+  expect(store.getSnapshot().errorCode).toBeNull();
+  unsub();
 });
