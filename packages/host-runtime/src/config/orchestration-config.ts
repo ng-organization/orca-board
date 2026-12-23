@@ -188,6 +188,14 @@ function readBindingsOrThrow(raw: unknown, source: string, text: string): readon
 }
 
 export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigOptions): Promise<LoadedOrchestrationConfig> {
+  return (await loadOrchestrationConfigWithOrigins(options)).config;
+}
+
+/** Same load, plus the layer and role each field was taken from (kept out of the config so its version does not depend on them). */
+export async function loadOrchestrationConfigWithOrigins(options?: LoadOrchestrationConfigOptions): Promise<{
+  readonly config: LoadedOrchestrationConfig;
+  readonly origins: Pick<OrchestrationPathLookup, "fieldOrigins" | "envOverrides">;
+}> {
   const { OrchestrationLimitsSchema, OrchestrationTablesSchema, REPORT_KINDS, isLocalMachineBindingKey, sha256Hex, sortRoleFallbacks } = await import("@orca-board/contract");
   const { defaultsText, defaultsSource, defaultsDoc } = readDefaultsOrThrow(options, Object.keys(OrchestrationLimitsSchema.shape));
   const override = resolveOverrideInput(options);
@@ -236,5 +244,5 @@ export async function loadOrchestrationConfig(options?: LoadOrchestrationConfigO
   if (liaisonIssues.length > 0) throw new OrchestrationConfigError(liaisonIssues);
   const tables = { ...parsed.data, roles };
   const projectMergeMethodOrigins = buildProjectMergeMethodOrigins(tables.projectOverrides, lookup);
-  return { version: sha256Hex(canonicalJson(tables)), ...tables, projectMergeMethodOrigins };
+  return { config: { version: sha256Hex(canonicalJson(tables)), ...tables, projectMergeMethodOrigins }, origins: lookup };
 }
