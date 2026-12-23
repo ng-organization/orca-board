@@ -4,7 +4,7 @@ import { z } from "zod";
 /*
  * Contract of the two modules under test. Everything is pure and synchronous.
  *
- * ./liaison-registry.ts      LiaisonRegistrySchema (strict Zod schema of LiaisonRegistry below), liaisonStanding
+ * ./coordinator-registry.ts      CoordinatorRegistrySchema (strict Zod schema of CoordinatorRegistry below), coordinatorStanding
  * ./replacement-machine.ts   advanceReplacement(registry, event, now) => { registry, actions, refused }
  *
  * Caller's side of the deal:
@@ -27,7 +27,7 @@ import { z } from "zod";
 type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
 export type Stage =
   | "waiting_idle" | "starting_next" | "requesting_handoff" | "verifying_takeover" | "swapping" | "rolling_back";
-/** What the current liaison is doing. Death is not a condition, it is the event terminal_gone. */
+/** What the current coordinator is doing. Death is not a condition, it is the event terminal_gone. */
 export type CurrentCondition =
   | "idle" | "answering" | "waiting_for_answer" | "quota_exhausted" | "login_expired" | "unreadable";
 export type FailureCode =
@@ -45,15 +45,15 @@ interface Limits {
   readonly retryAfterMs: number;
 }
 interface Requested { readonly replacementId: string; readonly launch: Launch; readonly limits: Limits }
-interface LiaisonTerminal { readonly terminalId: string; readonly accountId: string; readonly term: number }
-/** Opaque here: written by the current liaison, or assembled from facts by the backend. */
+interface CoordinatorTerminal { readonly terminalId: string; readonly accountId: string; readonly term: number }
+/** Opaque here: written by the current coordinator, or assembled from facts by the backend. */
 interface Handoff { readonly origin: "current" | "facts"; readonly body: Json }
 
 interface Replacement {
   readonly id: string;
   readonly kind: "replace" | "start";
-  /** "no_liaison" is the reason of every start. */
-  readonly reason: ReplaceReason | "no_liaison";
+  /** "no_coordinator" is the reason of every start. */
+  readonly reason: ReplaceReason | "no_coordinator";
   readonly stage: Stage;
   /** Null in swapping and rolling_back, which are retried until done. A deadline is due when now >= deadlineAt. */
   readonly deadlineAt: number | null;
@@ -62,18 +62,18 @@ interface Replacement {
   readonly launch: Launch;
   readonly limits: Limits;
   /**
-   * Set by candidate_started. If the current liaison is busy again by then, the stage goes back to waiting_idle with
-   * the candidate kept: messages still go to the current liaison, and a restart goes on waiting. From there, idle
+   * Set by candidate_started. If the current coordinator is busy again by then, the stage goes back to waiting_idle with
+   * the candidate kept: messages still go to the current coordinator, and a restart goes on waiting. From there, idle
    * leads to requesting_handoff; whatever sets onFacts leads there too, with assemble_facts and no second candidate.
    * When idleDeadlineAt comes, the candidate is closed through rolling_back, recorded as lastDeferral, not as a failure.
    */
   readonly candidate: { readonly terminalId: string; readonly accountId: string } | null;
   /**
-   * The current liaison will not write the note any more: chosen by the owner, dead, out of quota or logged out.
+   * The current coordinator will not write the note any more: chosen by the owner, dead, out of quota or logged out.
    * While waiting_idle, and at candidate_started, quota_exhausted and login_expired set it at once, not at the deadline.
    */
   readonly onFacts: boolean;
-  /** ask_handoff was issued, so a rollback owes the current liaison the instruction "not_replaced". */
+  /** ask_handoff was issued, so a rollback owes the current coordinator the instruction "not_replaced". */
   readonly currentAsked: boolean;
   /** Only an accepted note is kept. */
   readonly handoff: Handoff | null;
@@ -88,25 +88,25 @@ interface Replacement {
 /** `sendingTo`: handed to that terminal, answer not in yet. At most one entry of both queues has it set. */
 interface Instruction {
   readonly id: string;
-  readonly code: "you_are_liaison" | "not_replaced";
-  /** Dropped as soon as the current liaison has another term. */
+  readonly code: "you_are_coordinator" | "not_replaced";
+  /** Dropped as soon as the current coordinator has another term. */
   readonly term: number;
   readonly sendingTo: string | null;
 }
 interface StoredMessage { readonly id: string; readonly text: string; readonly sendingTo: string | null }
 
-export interface LiaisonRegistry {
+export interface CoordinatorRegistry {
   readonly projectId: string;
-  /** Null only before the first liaison ever. A dead one stays here with gone: true until the next one takes over. */
-  readonly current: (LiaisonTerminal & { readonly gone: boolean }) | null;
+  /** Null only before the first coordinator ever. A dead one stays here with gone: true until the next one takes over. */
+  readonly current: (CoordinatorTerminal & { readonly gone: boolean }) | null;
   /** Oldest first. Independent of `replacement`. */
-  readonly pendingClose: readonly (LiaisonTerminal & { readonly credentialRevoked: boolean })[];
+  readonly pendingClose: readonly (CoordinatorTerminal & { readonly credentialRevoked: boolean })[];
   /** Terminals of the last 20 terms, the current one included, newest last. */
   readonly recentTerminalIds: readonly string[];
   readonly replacement: Replacement | null;
   /** The note of the last successful replacement. */
   readonly lastHandoff: Handoff | null;
-  /** Both queues belong to the current liaison. Instructions go before messages; each is in sending order. */
+  /** Both queues belong to the current coordinator. Instructions go before messages; each is in sending order. */
   readonly instructions: readonly Instruction[];
   readonly messages: readonly StoredMessage[];
   /** Backend notices not handled yet; batchId is null until fetched. Carried along untouched here. */
@@ -115,7 +115,7 @@ export interface LiaisonRegistry {
   readonly processedIds: { readonly reports: readonly string[]; readonly others: readonly string[] };
   /** Kept until a replacement or start succeeds. */
   readonly lastFailure: { readonly stage: Stage; readonly code: FailureCode; readonly at: number } | null;
-  /** The last time waiting_idle ran out, and what the current liaison was doing. Not a failure. */
+  /** The last time waiting_idle ran out, and what the current coordinator was doing. Not a failure. */
   readonly lastDeferral: { readonly current: CurrentCondition; readonly at: number } | null;
   readonly retryNotBefore: number | null;
   /** For automatic replacement. tokens: null means the usage could not be read, which is not 0. */
@@ -125,17 +125,17 @@ export interface LiaisonRegistry {
 
 export type ReplacementEvent =
   /** While waiting_idle a second request joins the first; with onFacts it moves on at once.
-   *  With a dead current liaison it is a start in every respect, kind and reason included. */
+   *  With a dead current coordinator it is a start in every respect, kind and reason included. */
   | (Requested & { readonly type: "replace_requested"; readonly reason: ReplaceReason; readonly onFacts: boolean; readonly probeCode: string })
   | (Requested & { readonly type: "start_requested"; readonly currentAlive: boolean })
   /**
-   * "idle" is the only way to learn that the turn has ended. A note written by the current liaison is promoted only
-   * after an idle tick that came later than the note; with onFacts, or a dead current liaison, no tick is needed.
+   * "idle" is the only way to learn that the turn has ended. A note written by the current coordinator is promoted only
+   * after an idle tick that came later than the note; with onFacts, or a dead current coordinator, no tick is needed.
    */
   | { readonly type: "tick"; readonly current: CurrentCondition }
   /**
    * `actual` is what really came up; anything unlike `launch` is a candidate_mismatch. `current` is what the current
-   * liaison is doing at that moment: idle is asked for the note at once, the rest see `candidate` and `onFacts`.
+   * coordinator is doing at that moment: idle is asked for the note at once, the rest see `candidate` and `onFacts`.
    */
   | { readonly type: "candidate_started"; readonly replacementId: string; readonly terminalId: string; readonly actual: Launch; readonly current: CurrentCondition }
   /** Also when it died before candidate_started. */
@@ -150,7 +150,7 @@ export type ReplacementEvent =
   | { readonly type: "probe_answered"; readonly replacementId: string; readonly code: string }
   /** The write that makes the candidate current reported an error. `reread` is null while it cannot be read back.
    *  If `reread` shows the candidate as current, go on as after backend_restarted; if not, roll back. */
-  | { readonly type: "promotion_unsettled"; readonly reread: LiaisonRegistry | null }
+  | { readonly type: "promotion_unsettled"; readonly reread: CoordinatorRegistry | null }
   | { readonly type: "credential_revoked" | "wait_disconnected" | "previous_closed"; readonly terminalId: string }
   | { readonly type: "labels_switched" | "candidate_closed"; readonly replacementId: string }
   /** An id that is queued or processed already is not stored again. */
@@ -172,35 +172,35 @@ export type ReplacementAction =
   /** After a restart, for the entry that was being sent: look whether it arrived. */
   | { readonly type: "check_delivery"; readonly to: string; readonly id: string }
   | { readonly type: "push"; readonly code: "replacement_failed"; readonly stage: Stage; readonly reason: FailureCode }
-  | { readonly type: "push"; readonly code: "no_liaison" }
+  | { readonly type: "push"; readonly code: "no_coordinator" }
   | { readonly type: "reread_registry" };
 
 export interface AdvanceResult {
-  readonly registry: LiaisonRegistry;
+  readonly registry: CoordinatorRegistry;
   readonly actions: readonly ReplacementAction[];
   readonly refused: "in_progress" | "current_alive" | null;
 }
-type LiaisonStanding = "current" | "candidate" | "pending_close" | "former" | "none";
-interface LiaisonModules {
-  readonly LiaisonRegistrySchema: { readonly parse: (raw: unknown) => LiaisonRegistry };
-  readonly liaisonStanding: (registry: LiaisonRegistry, terminalId: string) => LiaisonStanding;
-  readonly advanceReplacement: (registry: LiaisonRegistry, event: ReplacementEvent, now: number) => AdvanceResult;
+type CoordinatorStanding = "current" | "candidate" | "pending_close" | "former" | "none";
+interface CoordinatorModules {
+  readonly CoordinatorRegistrySchema: { readonly parse: (raw: unknown) => CoordinatorRegistry };
+  readonly coordinatorStanding: (registry: CoordinatorRegistry, terminalId: string) => CoordinatorStanding;
+  readonly advanceReplacement: (registry: CoordinatorRegistry, event: ReplacementEvent, now: number) => AdvanceResult;
 }
 
-function isLiaisonModules(loaded: object): loaded is LiaisonModules {
-  return typeof Reflect.get(loaded, "LiaisonRegistrySchema") === "object"
-    && typeof Reflect.get(loaded, "liaisonStanding") === "function"
+function isCoordinatorModules(loaded: object): loaded is CoordinatorModules {
+  return typeof Reflect.get(loaded, "CoordinatorRegistrySchema") === "object"
+    && typeof Reflect.get(loaded, "coordinatorStanding") === "function"
     && typeof Reflect.get(loaded, "advanceReplacement") === "function";
 }
-export async function loadLiaisonModules(): Promise<LiaisonModules> {
-  const registryModule: unknown = await import("./liaison-registry.ts");
+export async function loadCoordinatorModules(): Promise<CoordinatorModules> {
+  const registryModule: unknown = await import("./coordinator-registry.ts");
   const machineModule: unknown = await import("./replacement-machine.ts");
   const loaded: object = Object.assign({}, registryModule, machineModule);
-  if (!isLiaisonModules(loaded)) throw new Error("expected LiaisonRegistrySchema, liaisonStanding and advanceReplacement to be exported");
+  if (!isCoordinatorModules(loaded)) throw new Error("expected CoordinatorRegistrySchema, coordinatorStanding and advanceReplacement to be exported");
   return loaded;
 }
 
-export const FIRST = "m1:first-liaison";
+export const FIRST = "m1:first-coordinator";
 export const LIMITS: Limits = { idleWaitMs: 1_800_000, stepMs: 180_000, retryAfterMs: 1_800_000 };
 export const LAUNCH: Launch = { accountId: "account-b", model: "claude-opus-5-6", effort: "high" };
 /** The fake terminal a replacement starts. */
@@ -211,14 +211,14 @@ export function probeCodeOf(replacementId: string): string {
   return `probe-${replacementId}`;
 }
 
-export function emptyRegistry(): LiaisonRegistry {
+export function emptyRegistry(): CoordinatorRegistry {
   return {
     projectId: "repo:0123456789abcdef", current: null, pendingClose: [], recentTerminalIds: [], replacement: null,
     lastHandoff: null, instructions: [], messages: [], notices: [], processedIds: { reports: [], others: [] },
     lastFailure: null, lastDeferral: null, retryNotBefore: null, usage: null, thresholdTooHigh: null,
   };
 }
-export function registryWithCurrent(): LiaisonRegistry {
+export function registryWithCurrent(): CoordinatorRegistry {
   return { ...emptyRegistry(), current: { terminalId: FIRST, accountId: "account-a", term: 1, gone: false }, recentTerminalIds: [FIRST] };
 }
 
@@ -233,10 +233,10 @@ const HELD_STAGES: readonly (Stage | undefined)[] = ["requesting_handoff", "veri
 const MAX_STEPS = 400;
 
 /** Fake terminals and backend around the machine: stores the registry as JSON, runs the actions, feeds the answers back. */
-export class LiaisonWorld {
-  registry: LiaisonRegistry;
+export class CoordinatorWorld {
+  registry: CoordinatorRegistry;
   now = 1_766_000_000_000;
-  /** What the current liaison is doing, as of the last tick. */
+  /** What the current coordinator is doing, as of the last tick. */
   condition: CurrentCondition = "idle";
   pending: ReplacementAction[] = [];
   /** Action types that run into the void: nothing happens and no answer comes. */
@@ -250,9 +250,9 @@ export class LiaisonWorld {
   /** Rules that hold in every scenario, broken ones listed here. */
   readonly violations: string[] = [];
   readonly deliveries: { readonly to: string; readonly id: string; readonly content: string }[] = [];
-  private readonly modules: LiaisonModules;
+  private readonly modules: CoordinatorModules;
 
-  constructor(modules: LiaisonModules, registry: LiaisonRegistry) {
+  constructor(modules: CoordinatorModules, registry: CoordinatorRegistry) {
     this.modules = modules;
     this.registry = registry;
     this.alive = new Set(registry.current === null ? [] : [registry.current.terminalId]);
@@ -269,7 +269,7 @@ export class LiaisonWorld {
 
   feed(event: ReplacementEvent): AdvanceResult {
     const result = this.preview(event);
-    this.registry = this.modules.LiaisonRegistrySchema.parse(parseJson(JSON.stringify(result.registry), z.unknown()));
+    this.registry = this.modules.CoordinatorRegistrySchema.parse(parseJson(JSON.stringify(result.registry), z.unknown()));
     if (event.type === "backend_restarted" || event.type === "promotion_unsettled") this.pending = [];
     for (const action of result.actions) this.enqueue(action);
     return result;
@@ -323,7 +323,7 @@ export class LiaisonWorld {
     }
   }
 
-  /** Runs actions, and ticks with an idle liaison, up to the moment `stage` is entered. */
+  /** Runs actions, and ticks with an idle coordinator, up to the moment `stage` is entered. */
   reach(stage: Stage): void {
     for (let step = 0; this.stage !== stage; step += 1) {
       if (step > MAX_STEPS) throw new Error(`never reached ${stage}, stuck in ${String(this.stage)}`);
@@ -346,7 +346,7 @@ export class LiaisonWorld {
       this.violations.push(`message ${action.id} sent while messages are held`);
     }
     if ((action.type === "send_message" || action.type === "send_instruction") && action.to !== this.registry.current?.terminalId) {
-      this.violations.push(`${action.id} sent to ${action.to}, which is not the current liaison`);
+      this.violations.push(`${action.id} sent to ${action.to}, which is not the current coordinator`);
     }
     const once = action.type === "send_message" || action.type === "send_instruction" || action.type === "push";
     const same = JSON.stringify(action);
@@ -393,7 +393,7 @@ export class LiaisonWorld {
   }
 
   private close(terminalId: string): void {
-    if (terminalId === this.registry.current?.terminalId) this.violations.push(`closed the current liaison ${terminalId}`);
+    if (terminalId === this.registry.current?.terminalId) this.violations.push(`closed the current coordinator ${terminalId}`);
     if (this.alive.delete(terminalId)) this.trace.push(`close ${terminalId}`);
   }
 
@@ -404,20 +404,20 @@ export class LiaisonWorld {
   }
 }
 
-export async function createWorld(registry: LiaisonRegistry = registryWithCurrent()): Promise<LiaisonWorld> {
-  return new LiaisonWorld(await loadLiaisonModules(), registry);
+export async function createWorld(registry: CoordinatorRegistry = registryWithCurrent()): Promise<CoordinatorWorld> {
+  return new CoordinatorWorld(await loadCoordinatorModules(), registry);
 }
 
-/** Replacement "r1" of the first liaison, just arrived in `stage`; the actions of that stage are still pending. */
-export async function worldAt(stage: Exclude<Stage, "rolling_back">): Promise<LiaisonWorld> {
+/** Replacement "r1" of the first coordinator, just arrived in `stage`; the actions of that stage are still pending. */
+export async function worldAt(stage: Exclude<Stage, "rolling_back">): Promise<CoordinatorWorld> {
   const world = await createWorld();
   world.feed(replaceRequest("r1"));
   world.reach(stage);
   return world;
 }
 
-/** Replacement "r1" back in waiting_idle: candidate is up, but the first liaison has started another turn. */
-export async function worldWaitingAgain(): Promise<LiaisonWorld> {
+/** Replacement "r1" back in waiting_idle: candidate is up, but the first coordinator has started another turn. */
+export async function worldWaitingAgain(): Promise<CoordinatorWorld> {
   const world = await worldAt("starting_next");
   world.tick("answering");
   world.runNext();

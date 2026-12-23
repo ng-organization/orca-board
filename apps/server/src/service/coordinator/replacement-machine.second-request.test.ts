@@ -1,13 +1,13 @@
 // 等的时候改了设置再点一次、换成后不留旧对接的数、start 时才发现现任死了、现任必须是最近一任。
 import { expect, it } from "vitest";
 import {
-  candidateOf, createWorld, FIRST, LAUNCH, LIMITS, loadLiaisonModules, probeCodeOf, registryWithCurrent, startRequest, worldAt, worldWaitingAgain,
-  type LiaisonWorld, type ReplacementEvent,
+  candidateOf, createWorld, FIRST, LAUNCH, LIMITS, loadCoordinatorModules, probeCodeOf, registryWithCurrent, startRequest, worldAt, worldWaitingAgain,
+  type CoordinatorWorld, type ReplacementEvent,
 } from "./replacement-machine-test-fixture.ts";
 
 const NEXT = candidateOf("r1");
 const NEW_LAUNCH = { ...LAUNCH, model: "claude-sonnet-5-6" };
-const NO_LIAISON = { type: "push", code: "no_liaison" };
+const NO_COORDINATOR = { type: "push", code: "no_coordinator" };
 
 function changedRequest(launch: typeof LAUNCH, onFacts = false): ReplacementEvent {
   return {
@@ -53,7 +53,7 @@ it("新的已经起好，设置不一样的回「正在换」，登记不变，�
   expect(same.feed(changedRequest({ ...LAUNCH }, true)).actions).toEqual([{ type: "assemble_facts", replacementId: "r1" }]);
 });
 
-function withOldNumbers(world: LiaisonWorld): void {
+function withOldNumbers(world: CoordinatorWorld): void {
   world.registry = { ...world.registry, usage: { tokens: 310_000, at: world.now }, lastDeferral: { current: "answering", at: world.now } };
 }
 
@@ -96,16 +96,16 @@ it("点 start 才发现现任死了：当场推一次「没有对接」，后面
     { type: "terminal_gone", terminalId: FIRST },
   ];
   // 直接数每一步发出的动作：重启会丢掉还没做的，从做完的里面数会漏。
-  const told = events.map((event) => world.feed(event).actions.filter((action) => JSON.stringify(action) === JSON.stringify(NO_LIAISON)).length);
+  const told = events.map((event) => world.feed(event).actions.filter((action) => JSON.stringify(action) === JSON.stringify(NO_COORDINATOR)).length);
   expect(told).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   expect(world.registry).toMatchObject({ replacement: null, current: { terminalId: FIRST, gone: true } });
 });
 
 it("登记的格式：现任不是最近一任的，读不进来", async () => {
-  const { LiaisonRegistrySchema } = await loadLiaisonModules();
+  const { CoordinatorRegistrySchema } = await loadCoordinatorModules();
   const registry = registryWithCurrent();
   for (const recentTerminalIds of [[], ["m1:stranger"], [FIRST, "m1:stranger"]]) {
-    expect(() => LiaisonRegistrySchema.parse({ ...registry, recentTerminalIds })).toThrow();
+    expect(() => CoordinatorRegistrySchema.parse({ ...registry, recentTerminalIds })).toThrow();
   }
-  expect(LiaisonRegistrySchema.parse({ ...registry, recentTerminalIds: ["m1:stranger", FIRST] }).current?.terminalId).toBe(FIRST);
+  expect(CoordinatorRegistrySchema.parse({ ...registry, recentTerminalIds: ["m1:stranger", FIRST] }).current?.terminalId).toBe(FIRST);
 });

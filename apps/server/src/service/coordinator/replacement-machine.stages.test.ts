@@ -2,7 +2,7 @@
 import { expect, it } from "vitest";
 import {
   candidateOf, createWorld, FIRST, LAUNCH, LIMITS, probeCodeOf, replaceRequest, worldAt, worldWaitingAgain,
-  type AdvanceResult, type CurrentCondition, type LiaisonWorld, type ReplacementAction, type Stage,
+  type AdvanceResult, type CurrentCondition, type CoordinatorWorld, type ReplacementAction, type Stage,
 } from "./replacement-machine-test-fixture.ts";
 
 const NEXT = candidateOf("r1");
@@ -10,31 +10,31 @@ const DAY = 86_400_000;
 type ActionType = ReplacementAction["type"];
 
 /** 三样核对都过了，只差旧的把这一轮说完。 */
-async function onlyTurnMissing(): Promise<LiaisonWorld> {
+async function onlyTurnMissing(): Promise<CoordinatorWorld> {
   const world = await worldAt("verifying_takeover");
   world.runPending();
   return world;
 }
 /** 要接手单时到了期限，正在退回，候选还没收掉。 */
-async function rollingBack(): Promise<LiaisonWorld> {
+async function rollingBack(): Promise<CoordinatorWorld> {
   const world = await worldAt("requesting_handoff");
   world.pending = [];
   world.tickAtDeadline("answering");
   return world;
 }
-const at = (stage: Exclude<Stage, "rolling_back">) => (): Promise<LiaisonWorld> => worldAt(stage);
-const restart = (world: LiaisonWorld): AdvanceResult => world.restart();
-const deadline = (current: CurrentCondition) => (world: LiaisonWorld): AdvanceResult => world.tickAtDeadline(current);
-const seen = (current: CurrentCondition) => (world: LiaisonWorld): AdvanceResult => world.tick(current);
-const aDayLater = (world: LiaisonWorld): AdvanceResult => world.tick("idle", DAY);
-const oldDies = (world: LiaisonWorld): AdvanceResult => world.die(FIRST);
-const nextDies = (world: LiaisonWorld): AdvanceResult => world.die(NEXT);
-const nextNeverComesUp = (world: LiaisonWorld): AdvanceResult => world.feed({ type: "candidate_start_failed", replacementId: "r1" });
+const at = (stage: Exclude<Stage, "rolling_back">) => (): Promise<CoordinatorWorld> => worldAt(stage);
+const restart = (world: CoordinatorWorld): AdvanceResult => world.restart();
+const deadline = (current: CurrentCondition) => (world: CoordinatorWorld): AdvanceResult => world.tickAtDeadline(current);
+const seen = (current: CurrentCondition) => (world: CoordinatorWorld): AdvanceResult => world.tick(current);
+const aDayLater = (world: CoordinatorWorld): AdvanceResult => world.tick("idle", DAY);
+const oldDies = (world: CoordinatorWorld): AdvanceResult => world.die(FIRST);
+const nextDies = (world: CoordinatorWorld): AdvanceResult => world.die(NEXT);
+const nextNeverComesUp = (world: CoordinatorWorld): AdvanceResult => world.feed({ type: "candidate_start_failed", replacementId: "r1" });
 
 interface Cell {
   readonly cell: string;
-  readonly from: () => Promise<LiaisonWorld>;
-  readonly act: (world: LiaisonWorld) => AdvanceResult;
+  readonly from: () => Promise<CoordinatorWorld>;
+  readonly act: (world: CoordinatorWorld) => AdvanceResult;
   /** null：位子空出来了。 */
   readonly stage: Stage | null;
   /** 这一下必须发出的动作。 */

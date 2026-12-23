@@ -1,7 +1,7 @@
 // 存着的消息，和后台给对接的交代。
 import { expect, it } from "vitest";
 import {
-  candidateOf, createWorld, FIRST, replaceRequest, worldAt, type LiaisonWorld,
+  candidateOf, createWorld, FIRST, replaceRequest, worldAt, type CoordinatorWorld,
 } from "./replacement-machine-test-fixture.ts";
 
 const NEXT = candidateOf("r1");
@@ -11,7 +11,7 @@ const NAME = "「换新对接」这个按钮，改叫“换一个对接”会不
 const LATE = "刚才那三条看到了吗？没看到就回我一声。";
 
 /** 交单时到了期限，退回。 */
-function failByDeadline(world: LiaisonWorld): void {
+function failByDeadline(world: CoordinatorWorld): void {
   world.pending = [];
   world.tickAtDeadline("answering");
 }
@@ -28,7 +28,7 @@ it("请旧的写单以前照常给旧的；从请它写单起先存着，换成�
   expect(world.received(FIRST)).toEqual([STOP]);
   world.settle();
   expect(world.received(FIRST)).toEqual([STOP]);
-  expect(world.received(NEXT)).toEqual(["you_are_liaison", QUOTA, NAME]);
+  expect(world.received(NEXT)).toEqual(["you_are_coordinator", QUOTA, NAME]);
   expect(world.registry.messages).toEqual([]);
   expect(world.violations).toEqual([]);
 });
@@ -50,7 +50,7 @@ it("同一个编号来两次只存一次；送到以后再来，也不再送", a
   world.settle();
   world.receive(STOP);
   world.settle();
-  expect(world.received(NEXT)).toEqual(["you_are_liaison", STOP]);
+  expect(world.received(NEXT)).toEqual(["you_are_coordinator", STOP]);
 });
 
 it("存着三条，发完一条时重启：剩两条接着发，中间新来的排在后面", async () => {
@@ -60,11 +60,11 @@ it("存着三条，发完一条时重启：剩两条接着发，中间新来的�
     if (world.pending.length > 0) world.runNext();
     else world.tick();
   }
-  expect(world.received(NEXT)).toEqual(["you_are_liaison", STOP]);
+  expect(world.received(NEXT)).toEqual(["you_are_coordinator", STOP]);
   world.restart();
   world.receive(LATE);
   world.settle();
-  expect(world.received(NEXT)).toEqual(["you_are_liaison", STOP, QUOTA, NAME, LATE]);
+  expect(world.received(NEXT)).toEqual(["you_are_coordinator", STOP, QUOTA, NAME, LATE]);
 });
 
 it("送到了、还没来得及记下就重启：查过再说，不重发", async () => {
@@ -88,7 +88,7 @@ it("新的停在框上，一条都发不进去：转正照样结束，马上能�
   expect(world.feed(replaceRequest("r2", true)).refused).toBeNull();
   world.settle();
   expect(world.registry.current).toMatchObject({ terminalId: candidateOf("r2"), term: 3 });
-  expect(world.received(candidateOf("r2"))).toEqual(["you_are_liaison", STOP, QUOTA, NAME]);
+  expect(world.received(candidateOf("r2"))).toEqual(["you_are_coordinator", STOP, QUOTA, NAME]);
   expect(world.received(NEXT)).toEqual([]);
 });
 
@@ -103,14 +103,14 @@ it("旧的停在框上，一条都发不进去：退回照样结束，马上能�
   world.receive(NAME);
   expect(world.feed(replaceRequest("r2", true)).refused).toBeNull();
   world.settle();
-  expect(world.received(candidateOf("r2"))).toEqual(["you_are_liaison", STOP, QUOTA, NAME]);
+  expect(world.received(candidateOf("r2"))).toEqual(["you_are_coordinator", STOP, QUOTA, NAME]);
 });
 
 it("转正写成以后马上重启：新的仍然收到「你现在是对接」，只收一次", async () => {
   const world = await worldAt("swapping");
   world.restart();
   world.settle();
-  expect(world.received(NEXT)).toEqual(["you_are_liaison"]);
+  expect(world.received(NEXT)).toEqual(["you_are_coordinator"]);
 });
 
 it("请旧的写过单再退回：队最前面是「这次没换成，你照常当对接」；没请过就没有", async () => {
@@ -146,7 +146,7 @@ it("「这次没换成」还没发出去，下一次又换成了：新的收不�
   world.feed(replaceRequest("r2", true));
   world.settle();
   expect(world.registry.instructions).toEqual([]);
-  expect(world.received(candidateOf("r2"))).toEqual(["you_are_liaison"]);
+  expect(world.received(candidateOf("r2"))).toEqual(["you_are_coordinator"]);
   expect(world.received(FIRST)).toEqual([]);
 });
 
