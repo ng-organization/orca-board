@@ -1,7 +1,7 @@
 import {
   decideSseResumeAction,
   type AgentActivityEvent, type AgentAnomaly, type AgentId, type AgentSummary, type AgentWaitingOn, type AlertTriggeredEvent,
-  type ConversationUpdatedEvent, type DeviceId, type ProjectGroup,
+  type ConversationUpdatedEvent, type DeviceId, type InboxChangedEvent, type ProjectGroup,
   type PushDeliveryAlertEvent, type QuestionId, type QuestionsChangedEvent,
   type Segment5BoardEvent, type SnapshotEvent, type VapidRotatedEvent,
 } from "@orca-board/contract";
@@ -52,6 +52,7 @@ export interface BoardEventBus {
   publishActivity(agentId: AgentId, activity: string | null, extras?: AgentActivityExtras): AgentActivityEvent;
   publishConversationUpdated(agentId: AgentId, conversationSeq: number): ConversationUpdatedEvent;
   publishQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): QuestionsChangedEvent;
+  publishInboxChanged(projectId: InboxChangedEvent["projectId"], groupId: string): InboxChangedEvent;
   publishAlertEvent(draft: AlertEphemeralEventDraft): AlertEphemeralEvent;
   getLatestSeq(): number;
   subscribe(afterSeq: number | undefined, source: SnapshotSource, signal?: AbortSignal, deviceId?: DeviceId | null): AsyncGenerator<Segment5BoardEvent, void, void>;
@@ -83,6 +84,7 @@ function shouldEmitQueuedEvent(event: Segment5BoardEvent, watermarkSeq: number):
     event.kind === "agent_activity" ||
     event.kind === "conversation_updated" ||
     event.kind === "questions_changed" ||
+    event.kind === "inbox_changed" ||
     event.kind === "alert_triggered" ||
     event.kind === "vapid_rotated" ||
     event.kind === "push_delivery_alert"
@@ -173,6 +175,18 @@ class BoardEventBusImpl implements BoardEventBus {
       pendingCount,
       changeKind,
       questionId,
+    };
+    this.pushToAll(event);
+    return event;
+  }
+
+  publishInboxChanged(projectId: InboxChangedEvent["projectId"], groupId: string): InboxChangedEvent {
+    const event: InboxChangedEvent = {
+      kind: "inbox_changed",
+      seq: this.options.store.getEventRetentionBounds().latestSeq,
+      serverTime: this.now().toISOString(),
+      projectId,
+      groupId,
     };
     this.pushToAll(event);
     return event;
