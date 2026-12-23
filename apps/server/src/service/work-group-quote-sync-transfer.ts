@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
-import { failureCode } from "./work-group-device-check-shims.ts";
+import { failureCode } from "../adapters/failure-code.ts";
 import {
   ensurePrivateDir0700,
   inspectExistingSnapshot,

@@ -10,7 +10,7 @@ import { mergeLiveGroupMembers } from "./work-group-roster-ops.ts";
 import { launchAndCommitRole } from "./work-group-spawn-launch.ts";
 import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
 import { pickSpawnAccount, type SpawnAccountPick } from "./work-group-spawn-account.ts";
-import { runSpawnPreChecks, validateSpawnRoleAndTarget, type ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
+import { atEntryStep, entryFailure, runSpawnPreChecks, validateSpawnRoleAndTarget, type ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
 import { ensureRemoteQuoteSnapshotSynced, type SpawnWorkGroupDeps } from "./work-group-spawn-helpers.ts";
 import { buildAndValidateSpawnIdentity, resolveSpawnBackendUrl } from "./work-group-spawn-rollback.ts";
 import { selectAndValidateGeminiTarget, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
@@ -51,7 +51,13 @@ export function spawnWorkGroupRole(
   deps: SpawnWorkGroupDeps,
   input: SpawnWorkGroupInput,
 ): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
-  return withGroupSpawnLock(input.groupId, () => spawnWorkGroupRoleLocked(deps, input));
+  return withGroupSpawnLock(input.groupId, async () => {
+    try {
+      return await spawnWorkGroupRoleLocked(deps, input);
+    } catch (err: unknown) {
+      return entryFailure(deps.logger, "Starting the role", err);
+    }
+  });
 }
 
 async function spawnWorkGroupRoleLocked(
@@ -63,8 +69,9 @@ async function spawnWorkGroupRoleLocked(
   }
   const snapshotCapturedAtMs = deps.accountRuntime?.now() ?? Date.now();
   const [rosterDoc, listed] = await Promise.all([
-    readDocOrNull(deps.herdrClient, workGroupRosterDocName(input.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw)),
-    deps.herdrClient.listTerminals(true),
+    atEntryStep("Reading the group's roster", () =>
+      readDocOrNull(deps.herdrClient, workGroupRosterDocName(input.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw))),
+    atEntryStep("Listing terminals", () => deps.herdrClient.listTerminals(true)),
   ]);
   const pinned = rosterDoc.value?.pinnedTables;
   const roles = pinned?.roles ?? deps.roles;

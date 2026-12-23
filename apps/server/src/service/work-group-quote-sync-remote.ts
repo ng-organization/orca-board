@@ -2,9 +2,10 @@ import { posix } from "node:path";
 import { LOCAL_MACHINE_CODE, parseJson } from "@orca-board/contract";
 import { HOME_ENV, formatRemoteDefaultPath } from "@orca-board/host-runtime";
 import { z } from "zod";
+import { exitDetail, failureCode } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrExecResult, HerdrMachineView } from "../adapters/herdr-types.ts";
-import { exitDetail, failureCode, knownOsName } from "./work-group-device-check-shims.ts";
+import { knownOsName } from "./work-group-device-check-shims.ts";
 
 const REMOTE_EXEC_TIMEOUT_SECONDS = 30;
 const SNAPSHOT_SUBDIR = "hub-quote-snapshot";

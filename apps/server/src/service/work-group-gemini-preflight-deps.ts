@@ -1,6 +1,7 @@
+import { exitDetail } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
-import { exitDetail, runDeviceExec } from "./work-group-device-check-shims.ts";
+import { runDeviceExec } from "./work-group-device-check-shims.ts";
 
 const SKILL_NAME = "gemini-task-worker";
 export const AGENT_DESKTOP_BIN = "agent-desktop";

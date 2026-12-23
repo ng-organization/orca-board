@@ -13,6 +13,7 @@ import {
   formatExecFailure,
   hasUnsafeText,
   runExec,
+  shownPath,
   validateProvisionInput,
   type CleanupWorkGroupWorktreeInput,
   type CleanupWorkGroupWorktreeResult,
@@ -43,7 +44,7 @@ async function verifyAndFetchExistingRepo(
   if (normalizeGitRemoteUrl(existingRaw) !== normalizedOrigin) {
     return fail(
       "origin_mismatch",
-      `Repository at "${input.repoPath}" on machine "${input.machine}" points to "${existingRaw}", expected "${input.originUrl}"`,
+      `The "${ORIGIN_REMOTE_NAME}" address of the repository at "${shownPath(input.repoPath)}" on machine "${input.machine}" differs from the one registered for the project`,
     );
   }
   const fetchExec = await runExec(
@@ -84,7 +85,7 @@ async function ensureMissingRepoCloned(
     const detail = formatExecFailure("git remote get-url", input.machine, originRes);
     return fail(
       "existing_repo_invalid",
-      `Path "${input.repoPath}" already exists on machine "${input.machine}" but remote "${ORIGIN_REMOTE_NAME}" could not be read (${detail})`,
+      `Path "${shownPath(input.repoPath)}" already exists on machine "${input.machine}" but remote "${ORIGIN_REMOTE_NAME}" could not be read (${detail})`,
     );
   }
   if (existsExec.res.code !== 1) {

@@ -2,6 +2,7 @@ import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { createInterface, type Interface as ReadlineInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import type { z } from "zod";
+import { failureCode } from "./failure-code.ts";
 import {
   HerdrDispatchDeniedError,
   HerdrRpcError,
@@ -110,27 +111,17 @@ class HerdrConnectionImpl implements HerdrConnection {
       this.handleStdoutLine(line);
     });
     this.child.stderr.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8").trim();
-      if (text.length > 0) {
-        this.options.logger.debug("herdr_connect_stderr", {
-          label: this.options.label,
-          text,
-        });
-      }
+      this.options.logger.debug("herdr_connect_stderr", { label: this.options.label, bytes: chunk.byteLength });
     });
     this.child.stdin.on("error", (err) => {
-      this.options.logger.debug("herdr_connect_stdin_error", {
-        label: this.options.label,
-        error: err,
-      });
-      this.markClosed(err.message);
+      const reason = failureCode(err);
+      this.options.logger.debug("herdr_connect_stdin_error", { label: this.options.label, reason });
+      this.markClosed(`stdin error (${reason})`);
     });
     this.child.on("error", (err) => {
-      this.options.logger.warn("herdr_connect_spawn_error", {
-        label: this.options.label,
-        error: err,
-      });
-      this.markClosed(err.message);
+      const reason = failureCode(err);
+      this.options.logger.warn("herdr_connect_spawn_error", { label: this.options.label, reason });
+      this.markClosed(`spawn error (${reason})`);
     });
     this.child.on("close", (code, signal) => {
       this.markClosed(`code=${String(code)} signal=${String(signal)}`);
@@ -141,10 +132,7 @@ class HerdrConnectionImpl implements HerdrConnection {
     if (line.trim().length === 0) return;
     const parsed = parseIncomingLine(line);
     if (!parsed.ok) {
-      this.options.logger.warn("herdr_rpc_malformed_line", {
-        label: this.options.label,
-        reason: parsed.reason,
-      });
+      this.options.logger.warn("herdr_rpc_malformed_line", { label: this.options.label, bytes: Buffer.byteLength(line) });
       return;
     }
     const msg = parsed.message;
@@ -269,11 +257,7 @@ class HerdrConnectionImpl implements HerdrConnection {
     this.queueTail = nextPromise.then(
       () => undefined,
       (err: unknown) => {
-        this.options.logger.debug("herdr_rpc_call_failed", {
-          label: this.options.label,
-          method,
-          error: err,
-        });
+        this.options.logger.debug("herdr_rpc_call_failed", { label: this.options.label, method, reason: failureCode(err) });
       },
     );
     return nextPromise;

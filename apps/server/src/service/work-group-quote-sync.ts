@@ -1,7 +1,7 @@
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
+import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrMachineView } from "../adapters/herdr-types.ts";
 import { PerMachineSerialQueue } from "../adapters/remote-file-slice-reader.ts";
-import { failureCode } from "./work-group-device-check-shims.ts";
 import {
   deleteRemoteQuoteSnapshotDir,
   findListedRemoteMachine,

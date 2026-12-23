@@ -2,8 +2,8 @@ import {
   MIN_HC_VERSION_TEXT,
   evaluateHcVersionOutput,
 } from "@orca-board/host-runtime";
+import { exitDetail } from "../adapters/failure-code.ts";
 import {
-  exitDetail,
   failCheck,
   knownOsName,
   passCheck,
