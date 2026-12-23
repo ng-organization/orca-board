@@ -38,6 +38,19 @@ export function inboxEntry(words: SensitiveWords, seq: number): object {
   };
 }
 
+/** 请示连同它的答复：问的话、选项、答的话都是自由文字；答的人的 `terminalId` 只会是编号。 */
+function answeredAsk(words: SensitiveWords): object {
+  const line = leakyLine(words);
+  return {
+    ...inboxEntry(words, 2), kind: "decide",
+    ask: {
+      question: line, options: [line, "wait"], recommendation: line, reason: line, ifUndecided: line,
+      version: 1, since: TIME, fromLead: false, issueNumber: 123456, projectId: PROJECT,
+    },
+    answer: { at: TIME, by: { kind: "lead", terminalId: "m1:t1" }, text: line, via: "sent", deliveredTo: `${words.machine}/t5` },
+  };
+}
+
 function roster(words: SensitiveWords) {
   return {
     groupId: GROUP, projectId: PROJECT, issueNumber: 123456, issueQueue: [123456], completedIssues: [],
@@ -151,6 +164,10 @@ export const WASHED_SAMPLES: Readonly<Record<string, ExitSample>> = {
   "workGroups.reportDispatch": {
     input: REPORT,
     output: (words) => ({ inboxDocName: "oin-dispatch", entry: inboxEntry(words, 1), duplicate: false }),
+  },
+  "workGroups.answer": {
+    input: { entryId: "report-2", text: "go ahead" },
+    output: (words) => ({ status: "answered", entry: answeredAsk(words) }),
   },
   "slots.acquire": {
     input: { scope: SCOPE, holder: "m2:t5" },
