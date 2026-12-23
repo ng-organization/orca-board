@@ -11,7 +11,7 @@ import {
 } from "@orca-board/contract";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
-import type { StoredWatchdogFeedback } from "../adapters/sqlite/sqlite-watchdog-feedback.ts";
+import type { WatchdogFeedbackVerdictRecord } from "../adapters/sqlite/sqlite-watchdog-feedback.ts";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1_000;
 
@@ -28,7 +28,7 @@ export interface WatchdogService {
   getStats(input: GetWatchdogStatsInput): GetWatchdogStatsOutput;
 }
 
-function countVerdicts(records: readonly StoredWatchdogFeedback[]): WatchdogFeedbackCounts {
+function countVerdicts(records: readonly WatchdogFeedbackVerdictRecord[]): WatchdogFeedbackCounts {
   const falsePositiveCount = records.filter((record) => record.verdict === "false_positive").length;
   return { totalCount: records.length, trueStuckCount: records.length - falsePositiveCount, falsePositiveCount };
 }
@@ -37,7 +37,7 @@ export function createWatchdogService(options: WatchdogServiceOptions): Watchdog
   const reportedInvalidRows = new Set<number>();
 
   /** Damaged rows are left out of the counts and logged once each, not on every query. */
-  const readValidRecords = (): readonly StoredWatchdogFeedback[] => {
+  const readValidRecords = (): readonly WatchdogFeedbackVerdictRecord[] => {
     const { records, invalidRows } = options.store.listWatchdogFeedback();
     for (const row of invalidRows) {
       if (reportedInvalidRows.has(row.rowNumber)) continue;
