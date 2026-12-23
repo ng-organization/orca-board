@@ -1,4 +1,5 @@
 import type { AgentId, AgentSummary, ProjectId, TerminalId } from "@orca-board/contract";
+import { parseKnownTeamRole } from "../../terminals/tree/role-labels.ts";
 import type { TreeGuide } from "../../terminals/tree/TerminalTreeParts.tsx";
 import type {
   AnyTreeNode,
@@ -63,6 +64,33 @@ function rowKeyForNode(node: AnyTreeNode): string {
     : `terminal-${node.item.terminalId}`;
 }
 
+interface FlattenContext {
+  readonly expandedToggleIds: ReadonlySet<string>;
+  /** Phones leave out a work group's own row when its one lead can stand for it. */
+  readonly foldSingleLeadGroups: boolean;
+  readonly out: FlatTreeRow[];
+}
+
+interface DrawnNode {
+  readonly node: AnyTreeNode;
+  /** The group whose row was left out in favour of `node`. */
+  readonly foldedGroup: string | null;
+}
+
+/** The node that gets the row: the group itself, or its lead when that lead is all the group row holds. */
+function resolveDrawnNode(node: AnyTreeNode, context: FlattenContext): DrawnNode {
+  if (!context.foldSingleLeadGroups || node.item.kind !== "group") return { node, foldedGroup: null };
+  const [lead, ...others] = [...node.visibleChildren, ...node.collapsedPlainChildren];
+  if (lead === undefined || others.length > 0 || lead.item.kind === "group") return { node, foldedGroup: null };
+  return parseKnownTeamRole(lead.item.roleLabel) === "lead"
+    ? { node: lead, foldedGroup: node.item.groupName }
+    : { node, foldedGroup: null };
+}
+
+function groupForChildren(drawn: DrawnNode, enclosingGroup: string | null): string | null {
+  return drawn.node.item.kind === "group" ? drawn.node.item.groupName : (drawn.foldedGroup ?? enclosingGroup);
+}
+
 function pushNodeRow(
   node: AnyTreeNode,
   guides: readonly TreeGuide[],
@@ -78,7 +106,7 @@ function pushNodeRow(
       key,
       groupName: node.item.groupName,
       projectId: node.item.projectId,
-      depth: node.depth,
+      depth: guides.length,
       guides,
       parentRowKey,
       inCollapsedRootGroup,
@@ -89,7 +117,7 @@ function pushNodeRow(
       kind: "terminal",
       key,
       node: termNode,
-      depth: termNode.depth,
+      depth: guides.length,
       guides,
       parentRowKey,
       inCollapsedRootGroup,
@@ -100,18 +128,20 @@ function pushNodeRow(
 }
 
 function appendPlainSubtree(
-  node: AnyTreeNode,
+  treeNode: AnyTreeNode,
   guides: readonly TreeGuide[],
   ancestors: readonly TreeGuide[],
   parentRowKey: string | null,
   inCollapsedRootGroup: boolean,
   enclosingGroup: string | null,
-  out: FlatTreeRow[],
+  context: FlattenContext,
 ): void {
+  const drawn = resolveDrawnNode(treeNode, context);
+  const { node } = drawn;
   const key = pushNodeRow(
-    node, guides, parentRowKey, inCollapsedRootGroup, enclosingGroup, out,
+    node, guides, parentRowKey, inCollapsedRootGroup, enclosingGroup, context.out,
   );
-  const nextGroup = node.item.kind === "group" ? node.item.groupName : enclosingGroup;
+  const nextGroup = groupForChildren(drawn, enclosingGroup);
   const kids = node.collapsedPlainChildren;
   for (let i = 0; i < kids.length; i += 1) {
     const child = kids[i];
@@ -119,25 +149,26 @@ function appendPlainSubtree(
     const isLast = i === kids.length - 1;
     appendPlainSubtree(
       child, childGuide(ancestors, isLast), nextAncestors(ancestors, isLast),
-      key, inCollapsedRootGroup, nextGroup, out,
+      key, inCollapsedRootGroup, nextGroup, context,
     );
   }
 }
 
 function appendVisibleNode(
-  node: AnyTreeNode,
+  treeNode: AnyTreeNode,
   guides: readonly TreeGuide[],
   ancestors: readonly TreeGuide[],
   parentRowKey: string | null,
   enclosingGroup: string | null,
-  expandedToggleIds: ReadonlySet<string>,
-  out: FlatTreeRow[],
+  context: FlattenContext,
 ): void {
-  const key = pushNodeRow(node, guides, parentRowKey, false, enclosingGroup, out);
-  const nextGroup = node.item.kind === "group" ? node.item.groupName : enclosingGroup;
+  const drawn = resolveDrawnNode(treeNode, context);
+  const { node } = drawn;
+  const key = pushNodeRow(node, guides, parentRowKey, false, enclosingGroup, context.out);
+  const nextGroup = groupForChildren(drawn, enclosingGroup);
   const toggleId = node.item.kind === "group" ? node.item.groupKey : node.item.terminalId;
   const hasToggle = node.collapsedPlainChildren.length > 0;
-  const expanded = hasToggle && expandedToggleIds.has(toggleId);
+  const expanded = hasToggle && context.expandedToggleIds.has(toggleId);
   const expandedPlains = expanded ? node.collapsedPlainChildren : [];
   const totalSlots = node.visibleChildren.length + (hasToggle ? 1 : 0) + expandedPlains.length;
   let slot = 0;
@@ -147,16 +178,16 @@ function appendVisibleNode(
     slot += 1;
     appendVisibleNode(
       child, childGuide(ancestors, isLast), nextAncestors(ancestors, isLast),
-      key, nextGroup, expandedToggleIds, out,
+      key, nextGroup, context,
     );
   }
   if (hasToggle) {
     const isLast = slot === totalSlots - 1;
     slot += 1;
-    out.push({
+    context.out.push({
       kind: "plain_toggle", key: `plain-toggle-${toggleId}`, toggleId,
       isProjectRoot: false, count: node.collapsedPlainCount, expanded,
-      depth: node.depth + 1, guides: childGuide(ancestors, isLast), parentRowKey: key,
+      depth: ancestors.length + 1, guides: childGuide(ancestors, isLast), parentRowKey: key,
     });
   }
   for (const child of expandedPlains) {
@@ -164,7 +195,7 @@ function appendVisibleNode(
     slot += 1;
     appendPlainSubtree(
       child, childGuide(ancestors, isLast), nextAncestors(ancestors, isLast),
-      key, false, nextGroup, out,
+      key, false, nextGroup, context,
     );
   }
 }
@@ -172,15 +203,18 @@ function appendVisibleNode(
 /**
  * Flattens an entire project tree (visible roots, team group rows, per-parent
  * plain toggles, and the project-level collapsed plain roots toggle) into a
- * single ordered list of WAI-ARIA `treeitem` rows.
+ * single ordered list of WAI-ARIA `treeitem` rows. Levels and parent rows follow
+ * what is drawn, so keyboard and screen readers agree with the screen.
  */
 export function flattenProjectTreeRows(
   section: ProjectTreeSection,
   expandedToggleIds: ReadonlySet<string>,
+  options?: { readonly foldSingleLeadGroups?: boolean },
 ): readonly FlatTreeRow[] {
   const rows: FlatTreeRow[] = [];
+  const context: FlattenContext = { expandedToggleIds, foldSingleLeadGroups: options?.foldSingleLeadGroups === true, out: rows };
   for (const root of section.visibleRoots) {
-    appendVisibleNode(root, [], [], null, null, expandedToggleIds, rows);
+    appendVisibleNode(root, [], [], null, null, context);
   }
   if (section.collapsedPlainRoots.length > 0) {
     const toggleId = section.project.id;
@@ -193,7 +227,7 @@ export function flattenProjectTreeRows(
     });
     if (expanded) {
       for (const root of section.collapsedPlainRoots) {
-        appendPlainSubtree(root, [], [], toggleKey, true, null, rows);
+        appendPlainSubtree(root, [], [], toggleKey, true, null, context);
       }
     }
   }

@@ -1,6 +1,7 @@
 import { LOCAL_MACHINE_CODE, type PlainTerminalSummary } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { memo, type KeyboardEvent, type ReactElement } from "react";
+import { useIsPhoneViewport } from "../../agents/sidebar/board-viewport.ts";
 import { PinToggleButton } from "../../conversation/pin/PinToggleButton.tsx";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { resolveTreeRowLabels } from "./role-labels.ts";
@@ -113,6 +114,7 @@ function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
   } = props;
   const display = resolvePlainTerminalRowDisplay(locale, terminal, isSidebar, suppressGroupLabel);
   const isPinned = terminal.pinnedAt !== undefined;
+  const isPhone = useIsPhoneViewport();
   const rowClassName = mergeClassNames(
     "group relative min-w-0 list-none rounded-lg transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
     selected ? "bg-bg-selected" : "bg-transparent hover:bg-bg-hover",
@@ -127,7 +129,7 @@ function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
         className={mergeClassNames("agent-row-container relative flex min-h-(--size-sidebar-row-height) min-w-0 items-stretch", isPinned && "agent-row-container--pinned")}
         title={display.rowTitle}
       >
-        {onTogglePin !== undefined ? (
+        {onTogglePin !== undefined && !isPhone ? (
           <span className="row-hover-actions order-last z-10 flex shrink-0 items-center gap-1">
             <PinToggleButton locale={locale} terminalId={terminal.id} displayName={terminal.name} isPinned={isPinned} onTogglePin={onTogglePin} />
           </span>

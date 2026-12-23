@@ -7,7 +7,7 @@
 // 别的 treeitem 一律当组行，行名 `group:<行上文字>`（多出 side 工作组占位行就会读成 `group:side`）。
 // 两种视图：
 // - 电脑：happy-dom 默认满足 (min-width: 1024px)，看左栏 `sidebar-project-list`，鼠标点（userEvent.click）；
-// - iPhone：(min-width: 1024px) 设成不满足、(pointer: coarse) 和 (hover: none) 设成满足，看首页列表 `project-list`，
+// - iPhone：宽 390px，(max-width: 767px) 满足、(min-width: 1024px) 不满足、(pointer: coarse) 和 (hover: none) 设成满足，看首页列表 `project-list`，
 //   进了对话后点左上角开抽屉再看列表；手指点用 tapWithFinger（pointer(touch) + touchstart/touchend 再补兼容 click，
 //   没有悬停、没有鼠标移动），不拿鼠标 click 冒充手指。真 `.tap()` 不在单元测试里起浏览器，列进判单结果的真机核对项。
 import type { ConversationEvent } from "@orca-board/contract";
@@ -18,14 +18,17 @@ import { afterEach, expect, it } from "vitest";
 import { BoardApp } from "../../BoardApp.tsx";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { PROJECT_A, spec, teamBoardProps, waitForSidebar, type TermSpec } from "../../testing/agents-tree/team-tree-test-fixture.ts";
+import { setViewport } from "../../testing/board-alerts/board-alerts-render-test-fixture.tsx";
 import { tapWithFinger } from "../../testing/board-shell/foreground-version-update-test-fixture.tsx";
 import { QueueStream, createFakeSeg3Fetch } from "../../testing/conversation/board-conversation-test-fixture.ts";
 
 const originalMatchMedia: unknown = Reflect.get(window, "matchMedia");
+const originalViewport = { width: window.innerWidth, height: window.innerHeight };
 
 afterEach(() => {
   cleanup();
   Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
+  setViewport(originalViewport.width, originalViewport.height);
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
@@ -74,7 +77,8 @@ function teamSpecs(opts: {
 }
 
 function enterIphoneViewport(): void {
-  const iphoneMatches = new Set(["(pointer: coarse)", "(hover: none)"]);
+  setViewport(390, 844);
+  const iphoneMatches = new Set(["(pointer: coarse)", "(hover: none)", "(max-width: 767px)"]);
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
     value: (query: string) => ({
@@ -186,25 +190,27 @@ function pick(layout: Layout, labels: readonly string[]): Layout {
 
 const CORE_ROWS = [NAME.Q, NAME.S, GROUP_ROW, NAME.L, NAME.W] as const;
 
-/** 期望层次：有对接时旁活在对接下一层；没对接时旁活和调度一样在第 1 层。调度、组行、负责人、工人照 #461 的排法。 */
-function expectedLayout(liaison: boolean): Layout {
+/** iPhone 上组里正好一个负责人就不画组行（#1340），负责人和工人各上移一层。期望层次：有对接时旁活在对接下一层；没对接时旁活和调度一样在第 1 层。调度、组行、负责人、工人照 #461 的排法。 */
+function expectedLayout(liaison: boolean, view: View): Layout {
   const top = liaison ? NAME.Q : null;
   const d = liaison ? 1 : 0;
+  const isPhone = view === "iPhone";
+  const g = isPhone ? 0 : 1;
   return {
     ...(liaison ? { [NAME.Q]: [1, null] as const } : {}),
     [NAME.S]: [1 + d, top],
-    [GROUP_ROW]: [2 + d, NAME.S],
-    [NAME.L]: [3 + d, GROUP_ROW],
-    [NAME.W]: [4 + d, NAME.L],
+    ...(isPhone ? {} : { [GROUP_ROW]: [2 + d, NAME.S] as const }),
+    [NAME.L]: [2 + d + g, isPhone ? NAME.S : GROUP_ROW],
+    [NAME.W]: [3 + d + g, NAME.L],
     [NAME.RS]: [1 + d, top],
     [NAME.SR]: [1 + d, top],
     [NAME.PT]: [1 + d, top],
   };
 }
 
-function expectNoSideGroupRow(rows: readonly OutlineRow[]): void {
+function expectNoSideGroupRow(rows: readonly OutlineRow[], view: View): void {
   const groupRows = rows.filter((r) => r.label.startsWith("group:")).map((r) => r.label);
-  expect(groupRows, "左栏只有工作组 wg-1046 的组行，没有 group:side").toEqual([GROUP_ROW]);
+  expect(groupRows, "电脑左栏只有工作组 wg-1046 的组行、手机一个组行都没有，都没有 group:side").toEqual(view === "iPhone" ? [] : [GROUP_ROW]);
   const sideAria = t("zh-CN", "board.team_group_row_aria", { group: "side" });
   expect(rows.filter((r) => r.element.getAttribute("aria-label") === sideAria), "没有读屏名为「工作组：side」的行").toEqual([]);
 }
@@ -223,16 +229,16 @@ it.each(VIEW_AND_GROUP)("#1046 标准1 左栏层次（%s，旁活 groupLabel=%s�
   await openBoard(view, specs);
   const rows = outlineOf(listOf(view), specs);
   const [layout, listing] = layoutOf(rows);
-  expect(layout, listing).toEqual(expectedLayout(true));
+  expect(layout, listing).toEqual(expectedLayout(true, view));
   const liaisonLevel = rows.find((r) => r.label === NAME.Q)?.level ?? Number.NaN;
   for (const s of SIDES) {
     const row = rows.find((r) => r.label === NAME[s.key]);
     expect(row?.level, `${s.role} 的 aria-level 是对接的下一层\n${listing}`).toBe(liaisonLevel + 1);
     expect(row?.parent, `${s.role} 的上级行是对接\n${listing}`).toBe(NAME.Q);
   }
-  expectNoSideGroupRow(rows);
+  expectNoSideGroupRow(rows, view);
   expect(pick(layout, CORE_ROWS), `对接、调度、组行、负责人、工人跟没有旁活时一样\n${listing}`).toEqual(before);
-  expect(before, "没有旁活时调度和工作组照 #461 的排法").toEqual(pick(expectedLayout(true), CORE_ROWS));
+  expect(before, "没有旁活时调度和工作组照 #461 的排法").toEqual(pick(expectedLayout(true, view), CORE_ROWS));
 });
 
 it.each(VIEW_AND_GROUP)("#1046 标准2 无对接回退（%s，旁活 groupLabel=%s）：项目里没有对接时，3 个旁活（parent 分别是没有、调度、不存在的对接）都在项目第 1 层，没有 group:side 行", async (view, sideGroup) => {
@@ -240,11 +246,11 @@ it.each(VIEW_AND_GROUP)("#1046 标准2 无对接回退（%s，旁活 groupLabel=
   await openBoard(view, specs);
   const rows = outlineOf(listOf(view), specs);
   const [layout, listing] = layoutOf(rows);
-  expect(layout, listing).toEqual(expectedLayout(false));
+  expect(layout, listing).toEqual(expectedLayout(false, view));
   for (const s of SIDES) {
     expect(layout[NAME[s.key]], `${s.role} 在第 1 层、没有上级\n${listing}`).toEqual([1, null]);
   }
-  expectNoSideGroupRow(rows);
+  expectNoSideGroupRow(rows, view);
 });
 
 function expectSideRowSelected(list: HTMLElement, specs: readonly TermSpec[], side: (typeof SIDES)[number]): void {

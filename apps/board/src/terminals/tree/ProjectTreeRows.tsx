@@ -6,6 +6,7 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { KeyboardEvent, ReactElement } from "react";
+import { useIsPhoneViewport } from "../../agents/sidebar/board-viewport.ts";
 import { AgentRow } from "../../agents/tree/AgentRow.tsx";
 import type { FlatTreeRow } from "../../agents/tree/terminal-tree-rows.ts";
 import {
@@ -84,6 +85,7 @@ function TeamGroupRow(props: {
   readonly onFocusRow: () => void;
   readonly onKeyDownRow: (event: KeyboardEvent<HTMLLIElement>) => void;
 }): ReactElement {
+  const isPhone = useIsPhoneViewport();
   return (
     <li
       className="min-w-0 list-none rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
@@ -102,8 +104,14 @@ function TeamGroupRow(props: {
         }}
       >
         <TreeGuides guides={props.guides} />
-        <span className="mr-1 inline-block size-4 shrink-0 self-center" aria-hidden="true" />
-        <span className="mr-1.5 inline-block size-4 shrink-0 self-center" aria-hidden="true" />
+        {isPhone ? (
+          <span className="mr-1.5 inline-block w-5 shrink-0" aria-hidden="true" />
+        ) : (
+          <>
+            <span className="mr-1 inline-block size-4 shrink-0 self-center" aria-hidden="true" />
+            <span className="mr-1.5 inline-block size-4 shrink-0 self-center" aria-hidden="true" />
+          </>
+        )}
         <span className="flex min-w-0 items-center py-1.5">
           <span className="truncate text-agent leading-tight font-semibold text-text-secondary">
             {t(props.locale, "board.team_group_name", { group: props.groupName })}
