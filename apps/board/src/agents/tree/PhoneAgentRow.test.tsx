@@ -11,7 +11,7 @@ const LONG_ACTIVITY = "正在补断网的测试，顺带把三份旧夹具里重
 
 afterEach(cleanup);
 
-function agentNamed(name: string, roleLabel: string): AgentSummary {
+function agentNamed(name: string, roleLabel: string | null): AgentSummary {
   return AgentSummarySchema.parse({
     id: "m1:t9", terminalId: "m1:t9", machineCode: "m1", machineLabel: null, projectId: "local:m1:aaaaaaaaaaaaaaaa",
     name, provider: "claude_code", status: "working", waitingKind: null, statusSince: "2026-12-21T11:57:00.000Z",
@@ -38,6 +38,19 @@ it("读屏：整行和打开按钮都用第二行当说明，在干什么是全�
     const described = document.getElementById(el.getAttribute("aria-describedby") ?? "");
     expect(described?.textContent).toContain(LONG_ACTIVITY);
   }
+});
+
+it.each([
+  { kind: "名字里带角色", name: "工人：挡住真网络", role: "worker.simple" },
+  { kind: "名字里不带角色", name: "挡住真网络", role: "worker.simple" },
+  { kind: "没有角色", name: "挡住真网络", role: null },
+])("读屏：说明里不重复角色，行的名字里已经有了（$kind）", ({ name, role }) => {
+  setViewport(390, 844);
+  const row = renderRow(agentNamed(name, role));
+  const described = document.getElementById(row.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+  expect(described).toBe(`${LONG_ACTIVITY}3 分钟前`);
+  expect((row.getAttribute("aria-label") ?? "").includes("角色：工人")).toBe(role !== null);
+  expect(row.textContent.split("工人").length - 1, "屏幕上角色写几次").toBe(role === null ? 0 : 1);
 });
 
 it("转屏、拉宽窗口时两种摆法跟着换", () => {

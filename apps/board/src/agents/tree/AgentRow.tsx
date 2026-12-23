@@ -17,7 +17,7 @@ import {
 } from "../state/activity-waiting.ts";
 import { useIsPhoneViewport } from "../sidebar/board-viewport.ts";
 import { resolveAgentRowText } from "../state/labels.ts";
-import { AnomalyBadge, getRowActivityText } from "./agent-row-parts.tsx";
+import { AnomalyBadge, getRowActivityText } from "./AgentRowParts.tsx";
 import { PhoneAgentRow } from "./PhoneAgentRow.tsx";
 
 export interface AgentRowProps {
@@ -170,6 +170,7 @@ function AgentRowView(props: AgentRowProps): ReactElement {
   const rename = useAgentRowRename({
     agent, isSidebar,
     restoreFocus: () => { if (rowRef.current?.contains(document.activeElement) === true) rowRef.current.focus(); },
+    // The phone row has no inline name editor, so F2 on an external keyboard must not start one nobody can see.
     ...(onRenameAgent !== undefined && !isPhone ? { onRenameAgent } : {}),
   });
   return (
