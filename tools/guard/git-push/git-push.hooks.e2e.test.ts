@@ -66,6 +66,10 @@ it("自定义 core.hooksPath 从子目录推也照跑，钩子退出码非 0 推
   const rejected = await runGitCommand(fx, ["push", "origin", "main"]);
   expect(refusalProblems(rejected, ["REPO_HOOK_REJECTED"])).toEqual([]);
 
+  await writeExecutableScript(hookPath, "#!/usr/bin/env bash\nkill -KILL $$\n");
+  const killed = await runGitCommand(fx, ["push", "origin", "main"]);
+  expect(refusalProblems(killed, []), "钩子被信号杀掉也算没通过").toEqual([]);
+
   const skipped = await runGitCommand(fx, ["push", "--no-verify", "origin", "main"]);
   expect(skipped.code, skipped.stderr).toBe(0);
   expect(skipped.stderr).not.toContain("REPO_HOOK_REJECTED");
