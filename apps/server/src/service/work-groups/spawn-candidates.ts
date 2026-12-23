@@ -60,8 +60,6 @@ interface Skip {
   readonly reason: RoleCandidateSkipReason;
   readonly error: WorkGroupServiceError;
   readonly failure: SelectionFailure | null;
-  /** Stands in for `error` in the summary of a whole chain when that message may quote what a command printed. */
-  readonly summary?: string;
 }
 
 interface Stop {
@@ -148,9 +146,7 @@ async function settleTarget(
     // Only the account setup is reported against the role; everything else means the app cannot be used there.
     if (res.code === "INVALID_INPUT" && res.field === "role") return { kind: "stop", error: accountSetupError(candidate, res) };
     // Whoever writes code never moves from the app to another program on its own (ADR 0033 section 4).
-    return validated.role.toolPolicy === "worker" ? { kind: "stop", error: res } : {
-      ...skipFor("command_not_installed", res), summary: "the Gemini app did not pass its checks on the target device",
-    };
+    return validated.role.toolPolicy === "worker" ? { kind: "stop", error: res } : skipFor("command_not_installed", res);
   }
   const { role, program, target } = validated;
   const binding = validateRoleAccountBinding({
@@ -224,8 +220,8 @@ function exhausted(roleId: string, skipped: readonly SkippedCandidate[]): SpawnC
   if (first !== undefined && others.length === 0) return { ok: false, error: first.skip.error, failure: first.skip.failure };
   const nameOf = ({ candidate }: SkippedCandidate): string => candidate.fallback?.id ?? "main config";
   const details = skipped.map((entry) => {
-    const { reason, error, summary } = entry.skip;
-    return `${nameOf(entry)}: ${reason} (${summary ?? ("message" in error ? (error.message ?? error.code) : error.code)})`;
+    const { reason, error } = entry.skip;
+    return `${nameOf(entry)}: ${reason} (${"message" in error ? (error.message ?? error.code) : error.code})`;
   });
   return {
     ok: false,

@@ -204,9 +204,7 @@ async function evaluateLocally(
     getApiBaseUrl: () => "http://127.0.0.1:1",
     accountRuntime: createAccountSelectionRuntime({ herdrClient, logger, now }),
     geminiPreflight: {
-      check: ({ machine }) => Promise.resolve({
-        ok: false, machine, checks: [], missingDependencies: [], needsInstallConsent: false, message: `probe failed: ${PRINTED.join(" at ")}`,
-      }),
+      check: () => Promise.reject(new Error("no Gemini app candidate expected")),
       answerInstallConsent: () => Promise.reject(new Error("must not install anything")),
     },
   };
@@ -260,16 +258,5 @@ describe("a chain where no candidate can start", () => {
     expect(result).toMatchObject({ ok: false, failure: { code: "NO_CANDIDATE_AVAILABLE" } });
     expect((now - START_MS) / 1000).toBe(90);
     expect(calls).toHaveLength(3);
-  });
-
-  it("does not pass on what the checks of the Gemini app printed either", async () => {
-    const app = '[roles.reviewer.fallbacks.app]\norder = 8\ninvocation = "gemini_app"\nai_program = "gemini_app"\nmodel = "gemini-app-carbon"';
-    const { result } = await evaluateLocally("reviewer", app, (argv) => {
-      if (argv[0] === "agy") return fakeHcExecResult({ code: 3 });
-      return argv.includes("claude") ? fakeHcExecResult({ code: 127 }) : undefined;
-    });
-    expect(result).toMatchObject({ ok: false, failure: { code: "NO_CANDIDATE_AVAILABLE" } });
-    expect(JSON.stringify(result)).toContain("app: command_not_installed (");
-    for (const part of PRINTED) expect(JSON.stringify(result)).not.toContain(part);
   });
 });
