@@ -214,7 +214,8 @@ describe("核对模型没成", () => {
   });
 
   it.each([{ code: 1, stderr: `${RAW}: command not found` }, enoent])("审查数设备上有几家模型时，别的程序没装：照旧跳过它、起得来（第 %# 种）", async (reply) => {
-    expect(await runsAfter(/^agy models/u, reply, 200, [], REVIEWER)).toBe(1);
+    // 只剩一家时才许同家，所以返回里标着降级，就说明真的数过、而且没把它算进去。
+    expect(await runsAfter(/^agy models/u, reply, 200, [/"role":"reviewer"/u, /"degradedToSameVendor":true/u], REVIEWER, "claude-sonnet-5-5-high"), "先起的工人、审查，中间可能有探测用的").toBeGreaterThan(1);
   });
 });
 
