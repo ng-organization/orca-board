@@ -11,6 +11,7 @@ export const GLOSSARY_TERMS = {
   conversation: "conversation",
   question: "question",
   alert: "alert",
+  artifact: "artifact",
   charter: "charter",
   leakGuard: "leak_guard",
   orchestration: "orchestration",
