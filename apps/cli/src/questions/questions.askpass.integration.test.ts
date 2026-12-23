@@ -52,29 +52,33 @@ it("#1218 做什么 2、验收 8：orca askpass 拒绝别的程序，缺用途�
   expect({ connections: sandbox.backend.connectionCount(), events: sandbox.events() }).toEqual({ connections: 0, events: [] });
 });
 
-it("#1218 补定 1：orca askpass 只放行解锁私钥的用法，会换口令、生成钥匙、锁代理的一律报错，不登记不启动", async () => {
+it.each([
+  ["换口令", ["ssh-keygen", "-p", "-f", KEY]],
+  ["先换口令、后打印公钥", ["ssh-keygen", "-y", "-p", "-f", KEY]],
+  ["连写的换口令", ["ssh-keygen", "-yp", "-f", KEY]],
+  ["签名后面跟换口令", ["ssh-keygen", "-Y", "sign", "-f", KEY, "-n", "git", "/虚拟 目录/待签.txt", "-p"]],
+  ["生成新钥匙", ["ssh-keygen", "-t", "ed25519", "-f", KEY]],
+  ["不带参数的 ssh-keygen", ["ssh-keygen"]],
+  ["锁住代理", ["ssh-add", "-x"]],
+  ["钥匙后面跟锁住代理", ["ssh-add", KEY, "-x"]],
+])("#1218 补定 1：orca askpass 只放行解锁私钥的用法，拒绝「%s」，不登记不启动", async (...[, argv]) => {
   const sandbox = await createAskpassSandbox({
     password: PASSPHRASE, prompt: PROMPT, decide: () => ({ kind: "approve", password: PASSPHRASE }),
   });
-  const forbidden = [
-    ["ssh-keygen", "-p", "-f", KEY],
-    ["ssh-keygen", "-y", "-p", "-f", KEY],
-    ["ssh-keygen", "-yp", "-f", KEY],
-    ["ssh-keygen", "-Y", "sign", "-f", KEY, "-n", "git", "/虚拟 目录/待签.txt", "-p"],
-    ["ssh-keygen", "-t", "ed25519", "-f", KEY],
-    ["ssh-keygen"],
-    ["ssh-add", "-x"],
-    ["ssh-add", KEY, "-x"],
-  ];
-  const refused = await (await sandbox.start("askpass", forbidden.map((argv) => ["--reason", REASON, "--", ...argv]))).done;
-  expect(refused.outcomes.map((outcome, index) => ({ argv: forbidden[index], ok: outcome.ok })))
-    .toEqual(forbidden.map((argv) => ({ argv, ok: false })));
+  const refused = await sandbox.run("askpass", ["--reason", REASON, "--", ...argv]);
+  // The reason names the usage itself: a backend or stand-in that cannot run would be reported as something else.
+  expect(refused.outcomes.map((outcome) => (outcome.ok ? "ran" : outcome.failure.envelope.error.params["reason"])))
+    .toEqual(["unsupported_usage"]);
   expect({ connections: sandbox.backend.connectionCount(), events: sandbox.events() }).toEqual({ connections: 0, events: [] });
+});
 
-  // Same sandbox, allowed usage: the refusals above are not caused by stand-ins or a backend that cannot run.
-  const allowed = [["ssh-keygen", ...UNLOCK_ARGS["ssh-keygen"]], ["ssh-add", ...UNLOCK_ARGS["ssh-add"]]];
-  const accepted = await (await sandbox.start("askpass", allowed.map((argv) => ["--reason", REASON, "--", ...argv]))).done;
-  expect(accepted.outcomes).toEqual(allowed.map(() => ({ ok: true, exitCode: 0 })));
+it.each(["ssh-keygen", "ssh-add"] as const)("#1218 补定 1 的对照：同样的替身和后台，%s 解锁私钥的用法照常放行", async (tool) => {
+  const sandbox = await createAskpassSandbox({
+    password: PASSPHRASE, prompt: PROMPT, decide: () => ({ kind: "approve", password: PASSPHRASE }),
+  });
+  const accepted = await sandbox.run("askpass", ["--reason", REASON, "--", tool, ...UNLOCK_ARGS[tool]]);
+  expect(accepted.outcomes).toEqual([{ ok: true, exitCode: 0 }]);
+  expect({ connections: sandbox.backend.connectionCount(), starts: sandbox.starts(tool).length }).toEqual({ connections: 2, starts: 1 });
 });
 
 it("#1218 验收 9：确认类提示和标准输出是终端时，辅助程序不要密码、不输出一个字节、退出码非 0", async () => {
