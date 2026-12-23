@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
@@ -5,12 +6,20 @@ import { invalidOptionFailure } from "./arg-router.ts";
 import type { CliOptionSpec, GeneratedCommandSpec } from "./generator.ts";
 import type { CliFailure, CliTranslator } from "../shared/messages.ts";
 
+/** A value the command made up itself, to be shown when sending fails so that the same one can be sent again. */
+export interface GeneratedOptionValue {
+  readonly flagName: string;
+  readonly value: string;
+}
+
 export type ParseProcedureInputResult =
   | { readonly ok: true; readonly help: true }
   | {
       readonly ok: true;
       readonly help: false;
       readonly input: unknown;
+      /** Only set when the command made up at least one value. */
+      readonly generated?: readonly GeneratedOptionValue[];
       readonly urlOverride?: string;
       readonly orcaHomeOverride?: string;
     }
@@ -129,6 +138,26 @@ function buildRawPayload(
   return { ok: true, payload };
 }
 
+function fillGeneratedOptions(
+  command: GeneratedCommandSpec,
+  payload: Readonly<Record<string, unknown>>,
+): {
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly made: { readonly generated?: readonly GeneratedOptionValue[] };
+} {
+  const filled: Record<string, unknown> = { ...payload };
+  const generated: GeneratedOptionValue[] = [];
+  for (const opt of command.options) {
+    if (opt.generate === undefined || Object.hasOwn(payload, opt.propName)) {
+      continue;
+    }
+    const value = randomUUID();
+    filled[opt.propName] = value;
+    generated.push({ flagName: opt.flagName, value });
+  }
+  return { payload: filled, made: generated.length > 0 ? { generated } : {} };
+}
+
 export function validateProcedureInput<T>(
   schema: z.ZodType<T>,
   payload: unknown,
@@ -197,9 +226,10 @@ export function parseGeneratedCommandArgs(
   if (!assembled.ok) {
     return assembled;
   }
+  const { payload, made } = fillGeneratedOptions(command, assembled.payload);
   const validated = validateProcedureInput(
     command.inputSchema,
-    assembled.payload,
+    payload,
     translator,
   );
   if (!validated.ok) {
@@ -209,6 +239,7 @@ export function parseGeneratedCommandArgs(
     ok: true,
     help: false,
     input: validated.data,
+    ...made,
     ...(urlOverride !== undefined ? { urlOverride } : {}),
     ...(orcaHomeOverride !== undefined ? { orcaHomeOverride } : {}),
   };
