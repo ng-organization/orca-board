@@ -171,6 +171,18 @@ it("读屏没读全：不按，读全了才按", async () => {
   expect(never.outcome).toMatch(/screen could not be read/u);
 });
 
+const neverSettles: readonly (readonly [string, Setup])[] = [
+  ["光标一直在变", { onRead: (screen, reads) => { screen.cursor = reads % 2; } }],
+  ["核完目录再看那一眼总没读全", { onRead: (screen, reads) => { screen.complete = reads % 2 === 1; } }],
+  ["看清过一眼，后来再也没读全", { onRead: (screen, reads) => { screen.complete = reads === 1; } }],
+];
+for (const [name, setup] of neverSettles) it(`信任框一直在，${name}：到点写停在信任框上，不写没响应，一个键都不按`, async () => {
+  const { outcome, keys, sent } = await run(setup);
+  expect(outcome).toMatch(/stopped at a trust dialog that kept changing or could not be read in full/u);
+  expect(outcome).not.toMatch(/did not respond/u);
+  expect([keys, sent]).toEqual([[], []]);
+});
+
 it("框只画了一半认不出，下一眼就好了：不算停住，照样确认", async () => {
   const { outcome, keys } = await run({ onRead: (screen, reads) => { screen.dialog = reads === 1 ? other : null; } });
   expect(keys).toEqual(["down", "enter"]);
