@@ -35,15 +35,15 @@ const slowGithubs: SlowGithub[] = [];
 function slowDown(command: string, signals: string): void {
   const [shebang = "", ...body] = readFileSync(command, "utf8").split("\n");
   const slowPart = String.raw`{
-  const { existsSync, writeFileSync } = require("node:fs");
+  const { appendFileSync, existsSync } = require("node:fs");
   const { join } = require("node:path");
   const signals = ${JSON.stringify(signals)};
   const write = (n) => {
-    try { writeFileSync(join(__dirname, "slow-" + String(n % 200)), "x"); }
+    try { appendFileSync(join(__dirname, "slow-" + String(n % 200)), "x"); }
     catch (err) { if (err.code !== "ENOENT") throw err; } // 目录被删了也接着跑，跟真的写到一半一样
   };
   write(0);
-  writeFileSync(join(signals, "started"), "");
+  appendFileSync(join(signals, "started"), "");
   let stopAt = Date.now() + ${String(GIVE_UP_MS)};
   let released = false;
   for (let n = 1; Date.now() < stopAt; n += 1) {
