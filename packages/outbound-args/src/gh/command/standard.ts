@@ -2,6 +2,7 @@ import {
   extractShortClusterTail,
   matchBooleanLongFlag,
   matchValueFlag,
+  mayTurnHelpOff,
   partitionPositionalUrlRepos,
   scanArgsWithDoubleDash,
 } from "../rules/flags.ts";
@@ -223,8 +224,6 @@ function stepStandardArg(
   state: StandardScanState,
 ): number {
   if (arg === "--help" || arg === "-h") { state.sawStandaloneHelp = true; return index + 1; }
-  // gh 认最后一次：`--help --help=false` 是真的要发。
-  if (arg === "--help=false") { state.sawStandaloneHelp = false; return index + 1; }
   if (rule.supportsFill === true) {
     const fillNext = stepFillSpecificArg(args, index, arg, state);
     if (fillNext !== null) return fillNext;
@@ -275,7 +274,7 @@ export function scanStandardGhRule(
   recordTagAndAssetPositionals(rule, state);
   const hasPayload =
     state.inlineTexts.length > 0 || state.fileRefs.length > 0 || state.readsStdin || state.fillsFromGit;
-  const isHelpOnly = state.sawStandaloneHelp && !hasPayload;
+  const isHelpOnly = state.sawStandaloneHelp && !hasPayload && !mayTurnHelpOff(rest);
   const isOutbound = !isHelpOnly && (!rule.requireFlagMatch || state.matchedAny);
   return {
     inlineTexts: state.inlineTexts,

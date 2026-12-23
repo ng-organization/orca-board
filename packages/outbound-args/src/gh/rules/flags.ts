@@ -32,6 +32,17 @@ export const GH_SAFE_ROOT_SUBCOMMANDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * gh 自带的命令组，别名和扩展盖不掉，`gh <组> --help` 一定只看说明。
+ * 不在这里的名字可能是别名：`gh <别名> --help` 会真的执行它，连标准输入一起读走。
+ * 新加的命令组没列进来也只是拒绝，说明可以用 `gh help <组>` 看。
+ */
+export const GH_BUILTIN_GROUPS: ReadonlySet<string> = new Set([
+  "alias", "api", "attestation", "auth", "browse", "cache", "codespace", "completion", "config",
+  "extension", "gist", "gpg-key", "issue", "label", "org", "pr", "project", "release", "repo",
+  "ruleset", "run", "search", "secret", "ssh-key", "status", "variable", "workflow",
+]);
+
+/**
  * Top-level `gh` command groups that never depend on the current directory's
  * git remote.
  */
@@ -118,17 +129,23 @@ export function extractShortClusterTail(
   return { value: args[index + 1] ?? "", nextIdx: index + 2 };
 }
 
+const HELP_WITH_VALUE_RE = /^(?:--help=|-[^-=]*h=)/u;
+
 /**
- * 后面写了 `--help=false`，前面的 `--help` 就可能不算数（gh 认最后一次），不能当成只看说明。
- * 只看有没有写、不管是不是别的参数的值：认错了也只是多查。
+ * 写了带值的 help 开关（`--help=0`、`-h=0`、`-eh=false`），前面的 `--help` 就可能不算数，不能当成只看说明。
+ * 不管值是什么、也不管是不是别的参数的值：认错了也只是多查。
  */
 export function mayTurnHelpOff(args: readonly string[]): boolean {
-  return args.includes("--help=false");
+  return args.some((arg) => HELP_WITH_VALUE_RE.test(arg));
 }
 
+/**
+ * `gh help …` 从不执行后面的命令。`--help`、`-h`、`--version` 只有单独写才算：
+ * 后面跟着别名时，gh 会真的执行那个别名。
+ */
 export function isRootHelpOrVersion(args: readonly string[]): boolean {
-  if (args[0] === "help" || args[0] === "--version") return true;
-  return (args[0] === "--help" || args[0] === "-h") && !mayTurnHelpOff(args);
+  if (args[0] === "help") return true;
+  return args.length === 1 && (args[0] === "--help" || args[0] === "-h" || args[0] === "--version");
 }
 
 export function scanArgsWithDoubleDash(

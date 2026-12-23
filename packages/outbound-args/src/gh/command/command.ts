@@ -11,6 +11,7 @@ import {
 } from "./command-special.ts";
 import { hasNonEmptyGhRepoEnv, resolveUsesCwdRepoPart } from "../repo/cwd-remote.ts";
 import {
+  GH_BUILTIN_GROUPS,
   GH_NO_TEXT_WRITE_SUBCOMMANDS,
   GH_SAFE_READ_SUBCOMMANDS,
   GH_SAFE_ROOT_SUBCOMMANDS,
@@ -144,7 +145,8 @@ function resolveMissingAction(params: {
   readonly leadingRepos: readonly string[];
   readonly options: AnalyzeGhOptions | undefined;
 }): GhCommandDecision {
-  if (params.sawHelp || GH_SAFE_ROOT_SUBCOMMANDS.has(params.group)) {
+  const showsGroupHelp = params.sawHelp && GH_BUILTIN_GROUPS.has(params.group);
+  if (showsGroupHelp || GH_SAFE_ROOT_SUBCOMMANDS.has(params.group)) {
     const repoCheck = checkRepoOrDeny({ rawRepos: params.leadingRepos, options: params.options });
     return repoCheck.ok ? { kind: "passthrough", group: params.group } : repoCheck.decision;
   }
@@ -178,7 +180,7 @@ export function analyzeGhCommand(
   if (!actionScan.ok) return { kind: "deny", code: "unrecognized_global_flag", detail: actionScan.badFlag };
   const action = args[actionScan.index];
   if (action === undefined) {
-    return resolveMissingAction({ group, sawHelp: actionScan.sawHelp, leadingRepos, options });
+    return resolveMissingAction({ group, sawHelp: groupScan.sawHelp || actionScan.sawHelp, leadingRepos, options });
   }
   return evaluateGroupAction({
     group,
