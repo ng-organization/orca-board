@@ -12,7 +12,7 @@
 // - 加载结果：config.modelTiers = { strong, medium, light }（字符串数组）；角色条目带 minModelTier 与 fallbacks。
 //   fallbacks 按生效顺序（order 升序）给出：数组（每项带 id 或 fid）或以 <fid> 为键、插入顺序即生效顺序的记录都行；
 //   每项字段 camelCase 或 snake_case 都认；没覆盖的字段（如 ai_program）沿用角色主配置。
-// - resolveModelTier(model, modelTiers) 从 @orca-board/contract 或 @orca-board/host-runtime 导出其一即可，
+// - resolveModelTier(model, modelTiers) 从 @orca-board/contract 导出，
 //   modelTiers 就是 config.modelTiers 的形状，返回 "light" | "medium" | "strong" | null。
 import { readFileSync } from "node:fs";
 import * as contract from "@orca-board/contract";
@@ -118,8 +118,8 @@ describe("#1160 [model_tiers] 三档：基线、最长前缀、缺键/空模式/
   });
 
   it("resolveModelTier 按最长前缀归档，认不出返回 null", async () => {
-    const fn: unknown = Reflect.get(contract, "resolveModelTier") ?? Reflect.get(hostRuntime, "resolveModelTier");
-    if (typeof fn !== "function") throw new Error("@orca-board/contract 与 @orca-board/host-runtime 都没有导出 resolveModelTier");
+    const fn: unknown = Reflect.get(contract, "resolveModelTier");
+    if (typeof fn !== "function") throw new Error("@orca-board/contract 没有导出 resolveModelTier");
     const tierOf = (model: string, tiers: unknown): unknown => Reflect.apply(fn, undefined, [model, tiers]);
     const tiers: unknown = Reflect.get(await load(""), "modelTiers");
     expect(["claude-opus-5-5", "claude-sonnet-5-5-high", "gemini-helium-high", "gemini-app-carbon", "gemini-4-neon-high", "gpt-5-codex"]
