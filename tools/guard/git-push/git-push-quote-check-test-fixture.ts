@@ -8,6 +8,13 @@ import { sanitizeGitEnv } from "@orca-board/outbound-args";
 import { vi } from "vitest";
 import { extractPrePushFiles } from "../../guard-shared.ts";
 import { runRealGit, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
+import {
+  PUBLIC_FILE,
+  commitFiles,
+  plantConversations,
+  publicFileText,
+  type PlantedConversations,
+} from "../owner-quote/owner-quote-public-main-test-fixture.ts";
 import { quoteWindows } from "../owner-quote/owner-quote-test-fixture.ts";
 import { runPrePushLeakAndQuoteChecks } from "./git-push-exec.ts";
 import { createGitPushFixture, type GitPushFixture } from "./git-push-test-fixture.ts";
@@ -174,5 +181,26 @@ export async function createQuotePushFixture<Home extends { readonly env: Env }>
       return { exitedZero: res.code === 0, output: `${res.stderr}\n${res.stdout}`, remoteRefs: await remoteRefs() };
     },
     checkInProcess: async (refspecs, options = {}) => checkUpdates(fx, env, await updatesFor(fx, refspecs, await remoteRefs()), options),
+  };
+}
+
+export interface PublicMainPushFixture extends QuotePushFixture<PlantedConversations> {
+  readonly commit: (files: Readonly<Record<string, string>>, message: string) => Promise<string>;
+  /** 把带 Q 的公开文件推到远端 main（本地记下的 origin/main 跟着更新），返回提交号。 */
+  readonly publishQ: () => Promise<string>;
+}
+
+export async function createPublicMainPushFixture(): Promise<PublicMainPushFixture> {
+  const fx = await createQuotePushFixture(plantConversations);
+  const commit: PublicMainPushFixture["commit"] = (files, message) =>
+    commitFiles({ realGitPath: fx.realGitPath, env: fx.baseEnv }, fx.localRepo, files, message);
+  return {
+    ...fx,
+    commit,
+    publishQ: async () => {
+      const sha = await commit({ [PUBLIC_FILE]: publicFileText() }, "公开笔记");
+      await fx.pushDirectly(["main"]);
+      return sha;
+    },
   };
 }
