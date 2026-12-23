@@ -1,220 +1,187 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { checkGhInvocation } from "../../check-outbound-github.ts";
+/**
+ * 经替身启动脚本起进程，只测进程边界：检查真的接上了、环境变量带到了、
+ * 拦下时退出码是 1 且真 gh 零调用、放行时参数、标准输入、输出和退出码跟真 gh 一致。
+ * 各种写法的枚举在 outbound-github.test.ts 和 packages/outbound-args 的单测里。
+ */
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   buildFakeGitHubToken,
+  createIsolatedToolBin,
   spawnCommand,
   writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
+import { readGhCalls, writeRecordingGh } from "../../testing/fixtures/guard-workspace.ts";
+import { textWith } from "./outbound-gh-decision-test-fixture.ts";
 import {
-  OUTBOUND_GH_SCRIPT,
-  createOutboundGhFixture,
-  requireDeniedReason,
-  type OutboundGhFixture,
-} from "./outbound-gh-test-fixture.ts";
+  BOUND_REPO,
+  OTHER_REPO,
+  createOutboundGhTargetFixture,
+  httpsUrl,
+  remoteConfig,
+  rewriteConfig,
+  type EnvOverrides,
+  type OutboundGhTargetFixture,
+} from "./outbound-gh-target-test-fixture.ts";
+import { OUTBOUND_GH_SCRIPT } from "./outbound-gh-test-fixture.ts";
 
-let fx: OutboundGhFixture;
+const REAL_GH_EXIT = 37;
+const REAL_GH_STDOUT = "REAL_GH_OK";
+const RERUN = ["run", "rerun", "123", "--failed"] as const;
 
-beforeEach(async () => {
-  fx = await createOutboundGhFixture();
+let fx: OutboundGhTargetFixture;
+let shimBin: string;
+let realGh: string;
+let logPath: string;
+let boundDir: string;
+let otherDir: string;
+let plainDir: string;
+
+beforeAll(async () => {
+  fx = await createOutboundGhTargetFixture();
+  shimBin = join(fx.tempDir, "shim-bin", "gh");
+  realGh = join(fx.tempDir, "real-bin", "gh");
+  logPath = join(fx.tempDir, "real-gh-calls.log");
+  await mkdir(dirname(shimBin));
+  await mkdir(dirname(realGh));
+  await writeExecutableScript(
+    shimBin,
+    `#!/usr/bin/env bash\nexec env ORCA_BOARD_GH_SHIM="$0" "${process.execPath}" "${OUTBOUND_GH_SCRIPT}" "$@"\n`,
+  );
+  await writeRecordingGh({ path: realGh, logPath, exitCode: REAL_GH_EXIT, stdout: REAL_GH_STDOUT });
+  boundDir = await fx.makeDir(remoteConfig("origin", httpsUrl(BOUND_REPO)));
+  otherDir = await fx.makeDir(remoteConfig("origin", httpsUrl(OTHER_REPO)));
+  plainDir = await fx.makeDir(null);
 });
 
-afterEach(async () => {
+afterAll(async () => {
   await fx.cleanup();
 });
 
-it(
-  "干净正文（内联、引用文件、gh api、标准输入 -）全部放行，非发文字命令直接放行",
-  async () => {
-    const cleanFile = join(fx.tempDir, "clean.md");
-    await writeFile(cleanFile, "这是一段干净的正文说明。\n", "utf8");
-    const deps = fx.createTestDeps({ stdinText: "来自标准输入的干净正文\n" });
+interface GhRun {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly calls: readonly (readonly string[])[];
+}
 
-    const cases: ReadonlyArray<readonly string[]> = [
-      ["issue", "view", "23"],
-      ["issue", "create", "--title", "功能说明", "--body", "干净正文"],
-      ["issue", "comment", "23", "--body-file", cleanFile],
-      ["api", "repos/org/repo/issues/1/comments", "-F", `body=@${cleanFile}`],
-      ["pr", "comment", "1", "--body-file", "-"],
-    ];
+async function gh(cwd: string, args: readonly string[], env: EnvOverrides = {}, stdin?: string): Promise<GhRun> {
+  await rm(logPath, { force: true });
+  const res = await spawnCommand({
+    bin: shimBin,
+    args,
+    cwd,
+    env: {
+      ...fx.env,
+      PATH: [dirname(shimBin), dirname(realGh), fx.env["PATH"]].join(delimiter),
+      ORCA_BOARD_REAL_GH: realGh,
+      ...env,
+    },
+    ...(stdin !== undefined ? { stdin } : {}),
+  });
+  return { ...res, calls: await readGhCalls(logPath) };
+}
 
-    for (const args of cases) {
-      const result = await checkGhInvocation(args, deps);
-      expect(result.action, `应放行：gh ${args.join(" ")}`).toBe("allow");
-    }
+/** 退出码 1、没有输出、真 gh 零调用；stderr 含 needles 每一项，不含 forbidden。 */
+const blocked = (needles: readonly string[], forbidden: readonly string[] = []): unknown => ({
+  code: 1,
+  stdout: "",
+  stderr: textWith(["已拦下", ...needles], forbidden),
+  calls: [],
+});
 
-    const stdinRes = await checkGhInvocation(["pr", "comment", "1", "--body-file", "-"], deps);
-    expect(stdinRes).toEqual({
-      action: "allow",
-      stdinBytes: Buffer.from("来自标准输入的干净正文\n", "utf8"),
-    });
-  },
-);
+/** 真 gh 只调一次、参数原样，输出和退出码都是真 gh 的，替身自己不出声。 */
+const passed = (args: readonly string[]): unknown => ({
+  code: REAL_GH_EXIT,
+  stdout: REAL_GH_STDOUT,
+  stderr: "",
+  calls: [[...args]],
+});
 
-it(
-  "正文带假密钥或假私人词时被拦，报告规则并打码，不回显原值",
-  async () => {
-    const deps = fx.createTestDeps();
-    const fakeToken = buildFakeGitHubToken();
+it("当前目录远端是别的仓库时拦下，不调真 gh", async () => {
+  expect(await gh(otherDir, RERUN)).toEqual(blocked(["不一致", "绑定", OTHER_REPO]));
+});
 
-    const secretReason = requireDeniedReason(
-      await checkGhInvocation(["issue", "create", "--title", "bug", "--body", `token=${fakeToken}`], deps),
-    );
-    expect(secretReason).toContain("github-pat");
-    expect(secretReason).toContain("默认密钥规则");
-    expect(secretReason).toContain("已打码");
-    expect(secretReason).not.toContain(fakeToken);
+it("当前目录远端是绑定仓库时放行：参数（含空格、空串、引号、换行）、输出和退出码跟真 gh 一致", async () => {
+  expect(await gh(boundDir, RERUN)).toEqual(passed(RERUN));
+  const search = ["pr", "list", "--search", "is:open  两个空格 \"引号\" $HOME *", "--label", ""];
+  expect(await gh(boundDir, search)).toEqual(passed(search));
+  const comment = ["issue", "comment", "1", "--body", "第一行 干净\n\n第三行 '单引号'\n"];
+  expect(await gh(boundDir, comment)).toEqual(passed(comment));
+});
 
-    const privReason = requireDeniedReason(
-      await checkGhInvocation(
-        ["pr", "create", "--title", "feat", "--body", "部署在 fake-host-alpha-88 上测试通过"],
-        deps,
-      ),
-    );
-    expect(privReason).toContain("fake-private-host");
-    expect(privReason).toContain("本机私人词规则");
-    expect(privReason).not.toContain("fake-host-alpha-88");
-  },
-);
+it("显式指定压过当前目录：人在别的仓库，-R、GH_REPO 指绑定仓库放行", async () => {
+  const withRepo = ["run", "rerun", "1", "-R", BOUND_REPO];
+  expect(await gh(otherDir, withRepo)).toEqual(passed(withRepo));
+  expect(await gh(otherDir, RERUN, { GH_REPO: BOUND_REPO })).toEqual(passed(RERUN));
+});
 
-it(
-  "--body-file、-F、--input、@文件、标准输入 - 里带假密钥或假私人词以及文件缺失时均被拦",
-  async () => {
-    const fakeToken = buildFakeGitHubToken();
-    await writeFile(join(fx.tempDir, "secret.md"), `第一行正常\n第二行：${fakeToken}\n`, "utf8");
-    await writeFile(join(fx.tempDir, "private.md"), "这里包含 fake-private-codename-xyz99 词条\n", "utf8");
-    const deps = fx.createTestDeps();
+it("显式指定压过当前目录：人在绑定仓库，-R、GH_REPO 指别的仓库拦下", async () => {
+  expect(await gh(boundDir, ["run", "rerun", "1", "-R", OTHER_REPO])).toEqual(blocked(["不一致", OTHER_REPO]));
+  expect(await gh(boundDir, RERUN, { GH_REPO: OTHER_REPO })).toEqual(blocked(["不一致", OTHER_REPO]));
+});
 
-    const r1 = requireDeniedReason(
-      await checkGhInvocation(["issue", "create", "--title", "t", "--body-file", "secret.md"], deps),
-    );
-    expect(r1).toContain("github-pat");
-    expect(r1).toContain("secret.md");
-    expect(r1).toContain("第 2 行");
-    expect(r1).not.toContain(fakeToken);
+it("多个远端里有别的仓库、insteadOf 把绑定仓库换成别的仓库时拦下", async () => {
+  const boundOrigin = remoteConfig("origin", httpsUrl(BOUND_REPO));
+  const multi = await fx.makeDir(boundOrigin + remoteConfig("upstream", httpsUrl(OTHER_REPO)));
+  expect(await gh(multi, RERUN)).toEqual(blocked(["不一致", OTHER_REPO]));
+  const rewritten = await fx.makeDir(boundOrigin + rewriteConfig("insteadOf", BOUND_REPO, OTHER_REPO));
+  expect(await gh(rewritten, RERUN)).toEqual(blocked(["不一致", OTHER_REPO]));
+});
 
-    const r2 = requireDeniedReason(
-      await checkGhInvocation(["pr", "comment", "10", "-F", "private.md"], deps),
-    );
-    expect(r2).toContain("fake-private-codename");
-    expect(r2).toContain("private.md");
-    expect(r2).not.toContain("fake-private-codename-xyz99");
+it("GIT_DIR 指到别的仓库时拦下：人在非 git 目录、人在绑定仓库里都一样", async () => {
+  const env = { GIT_DIR: join(otherDir, ".git") };
+  expect(await gh(plainDir, RERUN, env)).toEqual(blocked(["不一致", OTHER_REPO]));
+  expect(await gh(boundDir, RERUN, env)).toEqual(blocked(["不一致", OTHER_REPO]));
+});
 
-    expect(
-      requireDeniedReason(
-        await checkGhInvocation(["api", "repos/o/r/issues/1/comments", "--input", "private.md"], deps),
-      ),
-    ).toContain("fake-private-codename");
+it("绑定配置写坏、真 git 不可用时不放行", async () => {
+  expect(await gh(boundDir, RERUN, { ORCA_BOARD_BOUND_REPO_ALIASES: "fake-old-org/fake-repo,not-a-repo" })).toEqual(blocked(["ORCA_BOARD_BOUND_REPO_ALIASES", "not-a-repo"]));
+  expect(await gh(boundDir, RERUN, { ORCA_BOARD_BOUND_REPO: "not-a-repo" })).toEqual(blocked(["not-a-repo"]));
+  expect(await gh(boundDir, RERUN, { ORCA_BOARD_REAL_GIT: join(plainDir, "no-such-git") })).toEqual(blocked(["ORCA_BOARD_REAL_GIT", "拒绝放行"]));
+});
 
-    expect(
-      requireDeniedReason(
-        await checkGhInvocation(["api", "repos/o/r/issues/1/comments", "-F", "body=@secret.md"], deps),
-      ),
-    ).toContain("github-pat");
+it("不认识的子命令、不认识的参数拦下，理由点出是哪个", async () => {
+  expect(await gh(boundDir, ["foo", "bar"])).toEqual(blocked(["未识别的 gh 子命令", "foo"]));
+  expect(await gh(boundDir, ["run", "rerun", "123", "--bogus"])).toEqual(blocked(["未识别的子命令参数", "--bogus"]));
+});
 
-    const r5 = requireDeniedReason(
-      await checkGhInvocation(
-        ["issue", "comment", "23", "--body-file", "-"],
-        fx.createTestDeps({ stdinText: `标准输入里的 ${fakeToken}\n` }),
-      ),
-    );
-    expect(r5).toContain("github-pat");
-    expect(r5).toContain("标准输入 (-)");
+it("正文带密钥或私人词时拦下且不回显，当前目录的 .gitleaksignore 盖住所有行也没用", async () => {
+  const token = buildFakeGitHubToken();
+  const ignoreLines = [...Array(50).keys()].flatMap((line) => [
+    `:github-pat:${String(line + 1)}`,
+    `:fake-private-host:${String(line + 1)}`,
+  ]);
+  const ignoringDir = await fx.makeDir(remoteConfig("origin", httpsUrl(BOUND_REPO)));
+  await writeFile(join(ignoringDir, ".gitleaksignore"), ignoreLines.join("\n"), "utf8");
 
-    expect(
-      requireDeniedReason(
-        await checkGhInvocation(["issue", "create", "--title", "t", "--body-file", "missing.md"], deps),
-      ),
-    ).toContain("无法读取引用文件");
-  },
-);
+  const tokenRun = await gh(ignoringDir, ["pr", "comment", "1", "--body", `token=${token}`]);
+  expect(tokenRun).toEqual(blocked(["github-pat"], [token]));
+  const privateRun = await gh(ignoringDir, ["issue", "create", "--title", "t", "--body", "部署在 fake-host-alpha-88 上"]);
+  expect(privateRun).toEqual(blocked(["fake-private-host"], ["fake-host-alpha-88"]));
+});
 
-it(
-  "缺 gitleaks 或缺私人词配置时：发文字命令被拦，别的命令放行",
-  async () => {
-    const noGitleaksDeps = fx.createTestDeps({ gitleaksBin: join(fx.tempDir, "no-such-gitleaks") });
-    expect(await checkGhInvocation(["issue", "view", "23"], noGitleaksDeps)).toEqual({
-      action: "allow",
-      stdinBytes: null,
-    });
-    expect(
-      requireDeniedReason(
-        await checkGhInvocation(["issue", "comment", "23", "--body", "干净正文"], noGitleaksDeps),
-      ),
-    ).toContain("未找到 gitleaks");
+it("没设绑定仓库时不核对远端；标准输入查完原样转给真 gh，真 gh 退 0 就退 0", async () => {
+  const receivedPath = join(fx.tempDir, "received-stdin");
+  const stdinGh = join(fx.tempDir, "stdin-gh");
+  await writeExecutableScript(stdinGh, `#!/usr/bin/env bash\ncat > "${receivedPath}"\n`);
+  const body = "干净的管道正文\n\n  末尾没有换行";
+  const run = await gh(
+    otherDir,
+    ["pr", "comment", "9", "--body-file", "-"],
+    { ORCA_BOARD_BOUND_REPO: undefined, ORCA_BOARD_REAL_GH: stdinGh },
+    body,
+  );
+  expect(run.code, run.stderr).toBe(0);
+  expect(await readFile(receivedPath, "utf8")).toBe(body);
+});
 
-    const noPrivDeps = fx.createTestDeps({ privateConfigPath: null });
-    expect(await checkGhInvocation(["pr", "list"], noPrivDeps)).toEqual({
-      action: "allow",
-      stdinBytes: null,
-    });
-    expect(
-      requireDeniedReason(
-        await checkGhInvocation(["pr", "create", "--title", "t", "--body", "干净正文"], noPrivDeps),
-      ),
-    ).toContain("缺本机私人词配置");
-  },
-);
-
-it(
-  "通过替身启动脚本端到端运行：真 gh 透传输出/退出码/标准输入，命中时拦下且不调真 gh",
-  async () => {
-    const shimDir = join(fx.tempDir, "shim-bin");
-    const realDir = join(fx.tempDir, "real-bin");
-    const recordFile = join(fx.tempDir, "real-gh-calls.log");
-    await mkdir(shimDir);
-    await mkdir(realDir);
-
-    const shimBin = join(shimDir, "gh");
-    await writeExecutableScript(
-      shimBin,
-      `#!/usr/bin/env bash\nexec env ORCA_BOARD_GH_SHIM="$0" "${process.execPath}" "${OUTBOUND_GH_SCRIPT}" "$@"\n`,
-    );
-    await writeExecutableScript(
-      join(realDir, "gh"),
-      [
-        "#!/usr/bin/env bash",
-        `printf 'ARGS:%s\\n' "$*" >> "${recordFile}"`,
-        'if [ "$1" = "issue" ] && [ "$2" = "view" ]; then echo "VIEW_OK"; exit 7; fi',
-        'if [ "$1" = "pr" ] && [ "$2" = "comment" ]; then body=$(cat); printf "STDIN:%s\\n" "$body"; exit 0; fi',
-        "exit 0",
-        "",
-      ].join("\n"),
-    );
-
-    const env: Record<string, string | undefined> = {
-      PATH: [shimDir, realDir, fx.toolBinDir].join(delimiter),
-      HOME: fx.fakeHomeDir,
-      ORCA_BOARD_REAL_GH: join(realDir, "gh"),
-      ORCA_BOARD_GITLEAKS_BIN: fx.gitleaksPath,
-      ORCA_BOARD_PRIVATE_GITLEAKS: fx.fakePrivateConfigPath,
-    };
-
-    const viewRes = await spawnCommand({ bin: shimBin, args: ["issue", "view", "23"], cwd: fx.tempDir, env });
-    expect(viewRes.code).toBe(7);
-    expect(viewRes.stdout.trim()).toBe("VIEW_OK");
-
-    const cleanPipe = await spawnCommand({
-      bin: shimBin,
-      args: ["pr", "comment", "9", "--body-file", "-"],
-      cwd: fx.tempDir,
-      env,
-      stdin: "干净的管道正文",
-    });
-    expect(cleanPipe.code).toBe(0);
-    expect(cleanPipe.stdout.trim()).toBe("STDIN:干净的管道正文");
-
-    const callsBeforeBlock = (await readFile(recordFile, "utf8")).trim().split("\n").length;
-    const blocked = await spawnCommand({
-      bin: shimBin,
-      args: ["issue", "comment", "23", "--body", "含 fake-private-codename-xyz99"],
-      cwd: fx.tempDir,
-      env,
-    });
-    expect(blocked.code).toBe(1);
-    expect(blocked.stderr).toContain("fake-private-codename");
-    expect(blocked.stderr).not.toContain("fake-private-codename-xyz99");
-    expect((await readFile(recordFile, "utf8")).trim().split("\n").length).toBe(callsBeforeBlock);
-  },
-);
+it("本机 PATH 里已有 gh 替身时，隔离工具目录不会把它带进来", async () => {
+  const isolated = await createIsolatedToolBin({
+    dir: join(fx.tempDir, "isolated-from-polluted-host"),
+    hostEnv: { PATH: [dirname(shimBin), process.env["PATH"]].join(delimiter) },
+    includeGitleaks: true,
+  });
+  expect(await readdir(isolated.binDir)).not.toContain("gh");
+});
