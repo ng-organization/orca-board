@@ -3,13 +3,13 @@ import type { Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import {
   contrastRatio, hueAndSaturation, overlaps, readLayout, readRegionCopy, readSummaryCard, within, type ConversationLayout, type SummaryCard,
-} from "./board-page-alert-summary-1157-page-test-fixture.ts";
+} from "./board-page-alert-summary-page-test-fixture.ts";
 import {
   DESKTOP, IPHONE, withSummaryBoard, type ColorScheme, type SceneNames, type SummaryBoard, type SummaryDevice,
-} from "./board-page-alert-summary-1157-test-fixture.ts";
+} from "./board-page-alert-summary-test-fixture.ts";
 import { aiSays, ownerSays, type ClaudeRecord } from "./board-wide-layout-scrollbar-test-fixture.ts";
 
-// #1157 验收测试（方案 A，真后台 + 预打包看板 + 真浏览器）：页头下一行摘要的排版和点按。
+// 真后台 + 预打包看板 + 真浏览器：页头下一行摘要的排版和点按。
 // 场景：交办人开着「对接」的对话（最后一条回复首尾各有标记），后台照真实规则把 AI 状态推给看板；
 // 桌面 1280×800 鼠标、iPhone 竖屏 390×844 hasTouch 手指 .tap()，系统配色深 / 浅各跑一遍；每种组合测 1 个、4 个要你动手的 AI。
 // 1 个：对接自己先进入等你（正在看它，顶部不出），随后另一个 AI 等你，顶部一行写它的名字；点这一行直接进它的对话，进去后顶部不再提它。
@@ -20,7 +20,7 @@ import { aiSays, ownerSays, type ClaudeRecord } from "./board-wide-layout-scroll
 // - 跟看板同一套样式（量 `page-alert-summary` 本身）：四角圆角至少 4px、四边有边框且边框浅（边框色跟卡片底色对比度不超过 3）；底色不是蓝色块，
 //   跟所在页面是同一套配色（两者对比度不超过 1.6）；文字对比度至少 4.5；
 // - 状态词（等你、出错，取自双语词典）：每处都在一行里、本身设成不许折行（white-space: nowrap），且没被截掉。
-// 对外约定见 apps/board/src/testing/board-alerts/BoardApp.page-alert-summary-1157.test.tsx 文件头
+// 对外约定见 apps/board/src/testing/board-alerts/ 里页面提醒摘要那组测试的文件头
 // （`page-alert-summary` / `page-alert-summary-open` / `page-alert-summary-dismiss`）。
 // 测不了、留给真机核对的项：主屏幕独立窗口里摘要行与状态栏 / 安全区的间距；深浅截图由工人另交对接。
 
@@ -195,14 +195,14 @@ async function inScene(device: SummaryDevice, scheme: ColorScheme, run: (board: 
   });
 }
 
-describe.each(DEVICES)("#1157 $label", ({ label, device }) => {
+describe.each(DEVICES)("$label", ({ label, device }) => {
   describe.each(["dark", "light"] as const)("系统配色 %s", (scheme) => {
-    it(`#1157 1 个（${label}，${scheme}）：正在看的对接不出；另一个 AI 等你时顶部一行写它的名字，圆角浅边框、跟看板同配色、状态词不折行、不挡对话最后一行；${device.touch ? "轻触" : "点"}这一行直接进它的对话`, async () => {
+    it(`1 个（${label}，${scheme}）：正在看的对接不出；另一个 AI 等你时顶部一行写它的名字，圆角浅边框、跟看板同配色、状态词不折行、不挡对话最后一行；${device.touch ? "轻触" : "点"}这一行直接进它的对话`, async () => {
       expect.hasAssertions();
       await inScene(device, scheme, oneCase);
     });
 
-    it(`#1157 4 个（${label}，${scheme}）：3 个等你、1 个出错只占一行写个数、不挡对话最后一行；${device.touch ? "轻触这一行拉出左栏" : "点这一行不跳进任何对话"}`, async () => {
+    it(`4 个（${label}，${scheme}）：3 个等你、1 个出错只占一行写个数、不挡对话最后一行；${device.touch ? "轻触这一行拉出左栏" : "点这一行不跳进任何对话"}`, async () => {
       expect.hasAssertions();
       await inScene(device, scheme, manyCase);
     });
