@@ -2,7 +2,7 @@
 import { AgentIdSchema } from "@orca-board/contract";
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { questionFocus } from "../../questions/question-focus.ts";
+import { questionFocus } from "../../alerts/question-focus.ts";
 import { useLandAtLatestOnAlert } from "./use-land-at-latest-on-alert.ts";
 
 const LATEST = 900;

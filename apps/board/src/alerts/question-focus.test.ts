@@ -4,8 +4,8 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createBoardApiClient } from "../shared/api/api-client.ts";
 import { questionFocus, useQuestionFocusEndsOnLeave } from "./question-focus.ts";
-import { createQuestionStore, selectEarliestPendingDockQuestion } from "./question-store.ts";
-import { useQuestionsController } from "./use-questions.ts";
+import { createQuestionStore, selectEarliestPendingDockQuestion } from "../questions/question-store.ts";
+import { useQuestionsController } from "../questions/use-questions.ts";
 
 const PUBLISHER = AgentIdSchema.parse("m1:t1");
 const COPYWRITER = AgentIdSchema.parse("m1:t2");

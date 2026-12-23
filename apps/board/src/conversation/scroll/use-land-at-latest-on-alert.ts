@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { questionFocus } from "../../questions/question-focus.ts";
+import { questionFocus } from "../../alerts/question-focus.ts";
 
 const LANDING_QUIET_FRAMES = 3;
 const LANDING_MAX_FRAMES = 30;
