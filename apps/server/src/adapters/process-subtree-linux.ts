@@ -39,23 +39,30 @@ export function isExpectedFsAccessError(err: unknown): boolean {
   );
 }
 
-export async function listLinuxProcProcesses(
+/** Reads every `/proc/<pid>/stat` once; processes that vanish or cannot be read are left out. */
+export async function scanLinuxProcStats<T>(
+  parse: (raw: string) => T | null,
   fs: LinuxProcFsDeps = DEFAULT_LINUX_FS,
-): Promise<readonly ProcessNodeInfo[]> {
+): Promise<readonly T[]> {
   const entries = await fs.readDir("/proc");
   const numericPids = entries.filter((name) => /^\d+$/u.test(name));
   const results = await Promise.all(
-    numericPids.map(async (pidStr): Promise<ProcessNodeInfo | null> => {
+    numericPids.map(async (pidStr): Promise<T | null> => {
       try {
-        const text = await fs.readText(join("/proc", pidStr, "stat"));
-        return parseLinuxProcStat(text);
+        return parse(await fs.readText(join("/proc", pidStr, "stat")));
       } catch (err: unknown) {
         if (isExpectedFsAccessError(err)) return null;
         throw err;
       }
     }),
   );
-  return results.filter((item): item is ProcessNodeInfo => item !== null);
+  return results.filter((item) => item !== null);
+}
+
+export function listLinuxProcProcesses(
+  fs: LinuxProcFsDeps = DEFAULT_LINUX_FS,
+): Promise<readonly ProcessNodeInfo[]> {
+  return scanLinuxProcStats(parseLinuxProcStat, fs);
 }
 
 function addChildPidsFromText(raw: string, seen: Set<number>): void {
@@ -149,7 +156,7 @@ export async function listLinuxSubtreeProcesses(
   return ordered;
 }
 
-async function readLinuxCmdline(pid: number): Promise<readonly string[]> {
+export async function readLinuxCmdline(pid: number): Promise<readonly string[]> {
   try {
     const raw = await readFile(join("/proc", String(pid), "cmdline"), "utf8");
     return raw.split("\0").filter((part) => part.length > 0);
