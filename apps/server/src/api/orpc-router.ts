@@ -138,8 +138,7 @@ function buildCiAndIssuesHandlers(guarded: GuardedImplementer, options: CreateOr
   return {
     ci: {
       list: guarded.ci.list.handler(async ({ input }) => {
-        if (options.ciService === undefined) throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
-        try { return await options.ciService.list(input); } catch (err: unknown) {
+        try { return await requireService(options.ciService).list(input); } catch (err: unknown) {
           if (err instanceof CiProjectNotFoundError) throw buildOrpcError("INVALID_INPUT", 400, { field: "projectId" }, false, "fix_input");
           throw err;
         }
@@ -147,14 +146,12 @@ function buildCiAndIssuesHandlers(guarded: GuardedImplementer, options: CreateOr
     },
     issues: {
       list: guarded.issues.list.handler(async ({ input }) => {
-        if (options.issuesService === undefined) throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
-        const res = await options.issuesService.listIssues(input);
+        const res = await requireService(options.issuesService).listIssues(input);
         if (!res.ok) throwIssuesServiceError(res);
         return res.output;
       }),
       get: guarded.issues.get.handler(async ({ input }) => {
-        if (options.issuesService === undefined) throw buildOrpcError("BACKEND_UNAVAILABLE", 503, {}, true, "retry_with_backoff");
-        const res = await options.issuesService.getIssue(input);
+        const res = await requireService(options.issuesService).getIssue(input);
         if (!res.ok) throwIssuesServiceError(res);
         return res.output;
       }),
@@ -278,6 +275,11 @@ function buildRouter(rawOptions: CreateOrpcRouterOptions) {
     alerts: buildAlertsHandlers(guarded, options),
     ...buildCiAndIssuesHandlers(guarded, options),
     ...buildWorkGroupAndSlotHandlers(guarded, options),
+    watchdog: {
+      status: guarded.watchdog.status.handler(() => requireWorkGroupService(options.workGroupService).watchdog.getStatus()),
+      feedback: guarded.watchdog.feedback.handler(({ input }) => requireWorkGroupService(options.workGroupService).watchdog.submitFeedback(input)),
+      stats: guarded.watchdog.stats.handler(({ input }) => requireWorkGroupService(options.workGroupService).watchdog.getStats(input)),
+    },
     quota: {
       list: guarded.quota.list.handler(({ input }) => requireService(options.quotaService).listQuota(input)),
       forAgent: guarded.quota.forAgent.handler(async ({ input, errors }) => {

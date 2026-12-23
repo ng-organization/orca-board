@@ -87,6 +87,11 @@ import {
   TerminalUpsertedEventSchema,
 } from "../terminals/terminal-events.ts";
 import {
+  getWatchdogStatsProcedure,
+  getWatchdogStatusProcedure,
+  submitWatchdogFeedbackProcedure,
+} from "../work-groups/watchdog.ts";
+import {
   WORK_GROUPS_COMMON_SCHEMAS,
   acquireSlotProcedure,
   checkWorkGroupDeviceProcedure,
@@ -193,6 +198,11 @@ export const contract = {
   },
   side: {
     start: startSideTaskProcedure,
+  },
+  watchdog: {
+    status: getWatchdogStatusProcedure,
+    feedback: submitWatchdogFeedbackProcedure,
+    stats: getWatchdogStatsProcedure,
   },
   events: {
     subscribe: subscribeEventsProcedure,

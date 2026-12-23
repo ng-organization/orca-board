@@ -11,6 +11,7 @@ import {
 } from "@orca-board/contract";
 import { createGithubMergeAdapter, type GithubMergeAdapter } from "../adapters/github-merge.ts";
 import type { HerdrFactEvent, HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
+import { createWatchdogService, type WatchdogService } from "./watchdog-service.ts";
 import {
   checkDeviceWorkGroupAccess, checkDisbandWorkGroupAccess, checkForceReleaseAccess, checkGroupAccess, checkMergeWorkGroupAccess,
   checkSetWorkGroupQueueAccess, checkStartWorkGroupAccess, checkWaitAllWorkGroupsAccess, extractCallerDocGroupId,
@@ -50,7 +51,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   private readonly githubMergeAdapter: GithubMergeAdapter; private readonly cleanupTracker: WorkGroupCleanupTracker;
   private readonly accountRuntime: AccountSelectionRuntime;
   private readonly geminiPreflight: GeminiAppPreflightChecker; private readonly mergeWatcherDeps: WorkGroupMergeWatcherDeps;
-  private readonly mergeWatcher: WorkGroupMergeWatcher; private readonly supervisor: WorkGroupSupervisor;
+  private readonly mergeWatcher: WorkGroupMergeWatcher; private readonly supervisor: WorkGroupSupervisor; readonly watchdog: WatchdogService;
   private readonly now: () => Date; private readonly waitListeners = new Map<WorkGroupDocGroupId, Set<() => void>>();
   private readonly activePendingSlotHolders = new Set<string>(); private readonly activeSpawningAgentIds = new Set<AgentId>();
   private readonly inFlightMergeEnqueues = new Map<string, Promise<WorkGroupResult<WorkGroupMergeTaskRecord | MergeWorkGroupOutput>>>();
@@ -69,7 +70,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     this.geminiPreflight = createGeminiAppPreflightChecker({ client: options.herdrClient, dispatch: options.herdrDispatch, isGeminiLoggedIn: ({ machine }) => probeGeminiAppLoggedIn(options.herdrClient, machine) });
     const pollOpt = options.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {};
     this.mergeWatcherDeps = { herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, githubMergeAdapter: this.githubMergeAdapter, mergeConfig: this.mergeConfig, ...pollOpt, logger: options.logger, now: this.now, onReportAdvanced: (gid) => { this.notifyWaiters(gid); }, onActiveMergesChanged: (tasks) => { options.boardService.updateActiveMergeTasks?.(tasks); }, onMergedIssue: (gid) => this.reapIssueSafe(gid) };
-    this.mergeWatcher = new WorkGroupMergeWatcher(this.mergeWatcherDeps);
+    this.mergeWatcher = new WorkGroupMergeWatcher(this.mergeWatcherDeps); this.watchdog = createWatchdogService({ store: options.store, readPatrolStatus: () => this.supervisor.readStatus(), logger: options.logger, now: this.now });
     this.supervisor = new WorkGroupSupervisor({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}), ...(options.authService !== undefined ? { authService: options.authService } : {}), ...(options.supervisorLimits !== undefined ? { limits: options.supervisorLimits } : {}), ...(options.mainAheadWatches !== undefined ? { mainAheadWatches: options.mainAheadWatches } : {}), getLocalCoreId: () => this.effectiveLocalCoreId(), accountRuntime: this.accountRuntime, logger: options.logger, now: this.now });
   }
 

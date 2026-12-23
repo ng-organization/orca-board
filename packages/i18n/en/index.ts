@@ -7,6 +7,7 @@ import { enCliQuota } from "./cli_quota.ts";
 import { enCliService } from "./cli_service.ts";
 import { enCliSide } from "./cli_side.ts";
 import { enCliStatusline } from "./cli_statusline.ts";
+import { enCliWatchdog } from "./cli_watchdog.ts";
 import { enCommon } from "./common.ts";
 import { enConversation } from "./conversation.ts";
 import { enErrors } from "./errors.ts";
@@ -22,6 +23,7 @@ export const enMessages = defineTranslation<typeof zhCnMessages>()({
   ...enCliService,
   ...enCliSide,
   ...enCliStatusline,
+  ...enCliWatchdog,
   ...enCommon,
   ...enConversation,
   ...enErrors,

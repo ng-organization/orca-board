@@ -5,7 +5,7 @@ export const MIN_HC_VERSION_TEXT = "0.1.23";
 export const PINNED_GITLEAKS_VERSION = "8.30.1";
 export const SHIM_DIGEST_PATTERN = /^[0-9a-f]{64}$/iu;
 export const SHIM_BINS: readonly string[] = ["git", "gh"];
-export const SUPPORTED_SQLITE_SCHEMA_VERSION = 18;
+export const SUPPORTED_SQLITE_SCHEMA_VERSION = 19;
 
 export function parseSemverTuple(raw: string): readonly [number, number, number] | null {
   const match = /(\d+)\.(\d+)\.(\d+)/u.exec(raw);

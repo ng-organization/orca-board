@@ -15,6 +15,7 @@ import type {
   StoredPushSubscription,
   UpsertPushSubscriptionInput,
 } from "./sqlite-push-subscriptions.ts";
+import type { StoredWatchdogFeedback, WatchdogFeedbackListing } from "./sqlite/sqlite-watchdog-feedback.ts";
 
 const CREDENTIAL_ORIGINS = [
   "owner_cli_file",
@@ -196,6 +197,8 @@ export interface StoragePort {
   getStagedHookAssets(agentId: AgentId): StoredStagedHookAssets | null;
   listStagedHookAssets(): readonly StoredStagedHookAssets[];
   deleteStagedHookAssets(agentId: AgentId): void;
+  appendWatchdogFeedback(record: StoredWatchdogFeedback): void;
+  listWatchdogFeedback(): WatchdogFeedbackListing;
   appendBoardEvent(draft: DurableBoardEventDraft): DurableBoardEvent;
   getEventRetentionBounds(): EventRetentionBounds;
   listBoardEventsAfter(afterSeq: number, upToSeq?: number): readonly DurableBoardEvent[];
