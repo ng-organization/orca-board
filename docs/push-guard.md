@@ -5,7 +5,7 @@
 ## 工作方式与范围
 
 - **统一清洗环境与逐参数校验**：
-  - 调用真 `git` 前（含查别名、查 `remote.<name>.url`、`pre-push` 抽提交、`push` 执行与直通）统一按 `@orca-board/outbound-args` 的唯一环境变量白名单清洗，只传跑 `git` 必需的变量（`HOME`、`PATH`、终端与语言、`SSH_AUTH_SOCK` 等 SSH 代理、GPG/SSH 签名、严格正例白名单校验后的 `EDITOR`/`VISUAL`/`GIT_EDITOR`/`GIT_SEQUENCE_EDITOR`、作者/提交者身份、`GIT_TERMINAL_PROMPT=0|1`、代理/CA）；会改写行为的受禁变量（`GIT_CONFIG`、`GIT_CONFIG_COUNT`/`PARAMETERS`/`KEY_*`/`VALUE_*`、`GIT_DIR`、`GIT_COMMON_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_SSH*`、`GIT_PAGER`、`GIT_EXTERNAL_DIFF`、`GIT_ASKPASS` 及白名单外的编辑器变量取值等）在 guard 模式（交办人替身）下均**明确拒绝并提示**（不悄悄丢弃）。
+  - 调用真 `git` 前（含查别名、查 `remote.<name>.url`、`pre-push` 抽提交、`push` 执行与直通）统一按 `@orca-board/outbound-args` 的唯一环境变量白名单清洗，只传跑 `git` 必需的变量（`HOME`、`PATH`、终端与语言、`SSH_AUTH_SOCK` 等 SSH 代理、GPG/SSH 签名、严格正例白名单校验后的 `EDITOR`/`VISUAL`/`GIT_EDITOR`/`GIT_SEQUENCE_EDITOR`、作者/提交者身份、`GIT_TERMINAL_PROMPT=0|1`、代理/CA）；会改写行为的受禁变量（`GIT_CONFIG`、`GIT_CONFIG_COUNT`/`PARAMETERS`/`KEY_*`/`VALUE_*`、`GIT_DIR`、`GIT_COMMON_DIR`、`GIT_WORK_TREE`、`GIT_INDEX_FILE`、`GIT_SSH*`、`GIT_PAGER`、`GIT_EXTERNAL_DIFF`、`GIT_ASKPASS` 及白名单外的编辑器变量取值等）在 guard 模式（交办人替身）下均**明确拒绝并提示**（不悄悄丢弃）。例外：`GIT_CONFIG_PARAMETERS` 整个等于 `'safe.bareRepository=explicit'` 时放行并原样传给真 `git`，别的值照旧拦（照决定第 136 条）；Claude Code 会给只读命令加上它，它只会让 `git` 更严。
   - 命令行上的 `--config-env`、`--exec-path`、`--git-dir`、`--work-tree`、`--bare` 一律拒绝；`-c` 仅精确比对窄 `(key, value)` 白名单（`gh` 调 `git` 所需的 `credential.helper` / `credential.https://<host>.helper` 等于空值、`!gh auth git-credential` 或安装时写死的受信任 `gh` 绝对路径，绝不放行 `/tmp` 或含 `.`/`..` 的任意路径；以及关闭外部执行的精确对 `core.hooksPath=/dev/null`、`core.fsmonitor=false`、`core.pager=cat`、`core.sshCommand=false`、`core.quotepath=false`、`diff.noprefix=false`），其余 `-c` 一律拒绝；带白名单 `-c` 的 `push` 仍照常走防泄露扫描。
   - 不再保留按子命令名整条原样放行的快速通道：bash 层仅对无子命令退出项（`--version`/`--help` 等）与逐 token 命中安全白名单的 `rev-parse` 免启 Node（执行前同样先核对无受禁环境变量并按白名单清洗环境），其余全部子命令与参数一律进入 TypeScript 对照从 `git` 帮助机械生成的选项表做 fail-closed 校验。
 - **不依赖运行时的 `HOME` 与 `PATH`**：
@@ -40,6 +40,7 @@
   - 非 `push` 命令完全不碰 `core.hooksPath`，仓库的 `pre-commit`、`commit-msg` 等钩子照常原生运行。
   - `push` 过完防泄露检查后，恢复 `GIT_CONFIG_PARAMETERS` 并把原参数与标准输入原样转交给仓库自己的 `pre-push` 钩子（无论是局部 `core.hooksPath` 如 `.githooks`/husky，还是默认 `.git/hooks/pre-push`）。
   - 即使传了 `git push --no-verify`，防泄露检查仍会执行（只跳过仓库自己的 `pre-push` 钩子）。
+  - 别在仓库自己的 `pre-push` 里再推一次，那一次不过检查。
 - **防递归保护**：安装时会自动跳过已有替身发现真 `git`；运行时超过递归上限会直接中止。
 
 ## 前置准备
@@ -130,11 +131,12 @@ node tools/install-shims.ts
   - **什么算原样有**：按原话检查同款切词（汉字逐字、英文数字成词，标点、空白、大小写、Markdown 记号不影响），外发文字里一段连续的词原样连续出现在 `refs/remotes/<远端名>/main` 某个**已跟踪**文本文件里，且该段不少于 `20` 个单位（`prose` 和 `raw` 两趟都照此扣），这一段就不算原话；不足 `20` 个单位的短公开词组**不扣**，避免拆碎放过新原话。
   - **什么时候不扣**：直接推到网址（没有远端名）、找不到对应远端、没有 `refs/remotes/<远端名>/main` 引用、问不到远端或远端说没有这个提交、句子只在本地未推提交或远端非 `main` 分支里、以及不足 `20` 个单位的短公开词组，一律**不扣**，照原话规则判。手动预查也可执行 `node tools/guard/owner-quote/owner-quote.ts check --repo <仓库目录> [--remote <远端名>]`（默认 `origin`）。
 - **放行码怎么用（误拦时）**：
+  - 谁能用：确认是误拦后，由交办人带着放行码再推，AI 不自己用（[ADR 0024](adr/0024-thin-layer-and-team-on-herdr-core.md)）。
   - 替身因疑似交办人原话拦下时，会打印命中位置（不含原话与对话文件路径）以及一个只认当前内容与显式参数的放行码（不含原话）：
     ```text
     ORCA_BOARD_OWNER_QUOTE_PASS=<放行码>
     ```
-  - 确认属误拦后，保持原命令和待发内容不变，把放行码放进同名环境变量重试即可：
+  - 确认属误拦后，由交办人保持原命令和待发内容不变，把放行码放进同名环境变量重试：
     ```bash
     ORCA_BOARD_OWNER_QUOTE_PASS=<放行码> git push origin main
     ORCA_BOARD_OWNER_QUOTE_PASS=<放行码> gh pr comment 5 --body-file comment.md
