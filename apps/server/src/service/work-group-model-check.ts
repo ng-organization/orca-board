@@ -216,6 +216,36 @@ export async function listTargetDeviceModels(
   return { ok: true, models };
 }
 
+const BUILTIN_EXECUTABLES: Readonly<Partial<Record<AiProgramEntry["adapter"], string>>> = {
+  "builtin:claude_code": "claude", "builtin:agy": "agy", "builtin:codex": "codex",
+};
+
+/** Answers whether a CLI program is certainly absent from a device. */
+export type ProgramMissingProbe = (machine: string, program: AiProgramEntry) => Promise<boolean>;
+
+async function probeProgramMissing(client: Pick<HerdrClientPort, "execOnMachine">, machine: string, program: AiProgramEntry): Promise<boolean> {
+  const executable = program.adapter === "custom" ? program.command?.[0] : BUILTIN_EXECUTABLES[program.adapter];
+  // A template or a path relative to the role's directory cannot be looked up from here.
+  if (executable === undefined || /[{}]|^[^/].*\//u.test(executable)) return false;
+  try {
+    const res = await client.execOnMachine(buildExecParams(machine, ["sh", "-c", 'command -v "$1" >/dev/null 2>&1 || exit 127', "sh", executable]));
+    return !res.timed_out && isResultCommandNotInstalled(res.code, res.stderr.toString("utf8"));
+  } catch (err: unknown) {
+    return isErrorCommandNotInstalled(err, errorMessage(err));
+  }
+}
+
+/** Only looks the executable up, never runs it; any unclear answer counts as installed. Asks once per device and program. */
+export function createProgramMissingProbe(client: Pick<HerdrClientPort, "execOnMachine">): ProgramMissingProbe {
+  const answers = new Map<string, Promise<boolean>>();
+  return (machine, program) => {
+    const key = JSON.stringify([machine, program.id]);
+    const answer = answers.get(key) ?? probeProgramMissing(client, machine, program);
+    answers.set(key, answer);
+    return answer;
+  };
+}
+
 async function verifyWrappedAccountModel(
   client: Pick<HerdrClientPort, "execOnMachine">,
   input: TargetModelCheckInput,

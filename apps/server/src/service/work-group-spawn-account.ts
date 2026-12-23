@@ -35,7 +35,8 @@ export interface SelectionFailure {
 
 export interface SpawnAccountFailure {
   readonly ok: false;
-  readonly skipReason: RoleCandidateSkipReason;
+  /** `null` when no account of the pool is set up for the target device: a config mistake, not a shortage. */
+  readonly skipReason: RoleCandidateSkipReason | null;
   readonly error: WorkGroupServiceError;
   readonly failure: SelectionFailure;
 }
@@ -178,10 +179,11 @@ export async function pickSpawnAccount(params: PickSpawnAccountParams): Promise<
     ...(verifyAndNote !== undefined ? { verifyCandidate: verifyAndNote } : {}),
   });
   if (!result.ok) {
+    const bindingError = bindingOnlyFailure(params, result.record);
     return {
       ok: false,
-      skipReason: skipReasonOf(result.code, rejections, result.record),
-      error: bindingOnlyFailure(params, result.record) ?? { ok: false, code: "INVALID_INPUT", field: "role", message: result.message },
+      skipReason: bindingError !== null ? null : skipReasonOf(result.code, rejections, result.record),
+      error: bindingError ?? { ok: false, code: "INVALID_INPUT", field: "role", message: result.message },
       failure: { code: result.code, message: result.message, selection: result.record },
     };
   }

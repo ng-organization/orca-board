@@ -1,5 +1,6 @@
 import { resolveRoleCandidates, type AiProgramEntry, type RoleEntry } from "@orca-board/contract";
 import type { WorkGroupServiceError } from "../work-group-access.ts";
+import type { ProgramMissingProbe } from "../work-group-model-check.ts";
 import { isSideTaskRole } from "../work-group-side-role.ts";
 import type { SpawnWorkGroupDeps } from "../work-group-spawn-helpers.ts";
 import { collectAvailableVendors } from "../work-group-spawn-vendor.ts";
@@ -10,9 +11,20 @@ export interface UsableVendorsParams {
   readonly machineNames: readonly string[];
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
+  readonly isProgramMissing: ProgramMissingProbe;
 }
 
 type UsableVendors = { readonly ok: true; readonly vendors: readonly string[] } | WorkGroupServiceError;
+
+/** Leaves out programs that have no model list to go by and are found to be absent. */
+async function presentCliPrograms(params: UsableVendorsParams, machineName: string, roles: readonly RoleEntry[]): Promise<AiProgramEntry[]> {
+  const present: AiProgramEntry[] = [];
+  for (const program of params.aiPrograms.filter((entry) => entry.mode === "cli")) {
+    const assumed = program.modelCheckCommand === undefined && roles.some((role) => role.aiProgram === program.id);
+    if (!assumed || !(await params.isProgramMissing(machineName, program))) present.push(program);
+  }
+  return present;
+}
 
 /**
  * Vendors whose AI programs are installed and usable on any of the devices. Quota plays no part: a vendor that
@@ -27,9 +39,8 @@ export async function collectUsableVendors(params: UsableVendorsParams): Promise
     collectAvailableVendors({ herdrClient: params.deps.herdrClient, hcMachineName: machineName, aiPrograms, roles });
   const vendors = new Set<string>();
 
-  const cliPrograms = params.aiPrograms.filter((program) => program.mode === "cli");
   for (const machineName of params.machineNames) {
-    const found = await vendorsOn(machineName, cliPrograms);
+    const found = await vendorsOn(machineName, await presentCliPrograms(params, machineName, roles));
     if (!found.ok) return found;
     for (const vendor of found.vendors) vendors.add(vendor);
   }
