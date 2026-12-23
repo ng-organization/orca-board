@@ -9,7 +9,7 @@ import { createBrowserCredentialStore, type StorageLike } from "../../pairing/sh
 import { writeTokenToIndexedDb, type IndexedDbFactoryLike } from "../../pairing/shell/indexed-db-credentials.ts";
 import { createBoardApiClient, type BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { QueueStream, createFakeSeg3Fetch, makeSeg3BoardSnapshot } from "../conversation/board-conversation-test-fixture.ts";
-import { openBoardPage } from "./open-board-page-test-fixture.ts";
+import { openBoardPage } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();

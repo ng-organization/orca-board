@@ -16,7 +16,7 @@ import {
   type FastOpenAgent,
   type FastOpenHarness,
 } from "./conversation-fast-open-test-fixture.tsx";
-import { switchBoardLocale } from "../../testing/board-shell/open-board-page-test-fixture.ts";
+import { switchBoardLocale } from "../../testing/sidebar-tabs/open-board-page-test-fixture.ts";
 
 type User = ReturnType<typeof userEvent.setup>;
 

@@ -21,7 +21,7 @@ import {
   textOf,
   type OpenBoard,
 } from "./sidebar-issues-test-fixture.tsx";
-import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
+import { openBoardPage } from "./open-board-page-test-fixture.ts";
 
 export const CI_TAB_LABEL = "CI";
 

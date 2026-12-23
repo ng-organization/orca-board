@@ -10,11 +10,11 @@ import {
   DESKTOP_VIEWPORT,
   waitForBoardReady,
 } from "./board-u10-project-cards-test-fixture.ts";
+import { openBoardPage } from "./board-open-page-test-fixture.ts";
 import type { FakeGhMode, FakeIssue, FakePr } from "./issues-api-gh-test-fixture.ts";
 import { withBoardTools } from "./project-other-group-board-test-fixture.ts";
 import type { CoreTerminalSpec } from "./project-other-group-core-test-fixture.ts";
 import { makeRepo, readAgents, withOtherGroupEnv } from "./project-other-group-test-fixture.ts";
-import { openBoardPage } from "./board-open-page-test-fixture.ts";
 
 // Browser e2e fixture for #650 (U13 Issues page & Issue detail):
 // multi-repo fake `gh` CLI (routing by `--repo`) + real backend + built board + Playwright.

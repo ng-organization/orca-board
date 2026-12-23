@@ -18,7 +18,7 @@ import type { ConversationStreamAdapter } from "../../conversation/session/conve
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { createMemoryStorage, QueueStream } from "../conversation/board-conversation-test-fixture.ts";
-import { openBoardPage } from "./open-board-page-test-fixture.ts";
+import { openBoardPage } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 const ALPHA_ID = "repo:1111111111111111";
 const BETA_ID = "repo:2222222222222222";

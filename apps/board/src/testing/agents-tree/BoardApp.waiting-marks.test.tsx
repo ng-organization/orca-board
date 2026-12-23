@@ -14,7 +14,7 @@ import type { ConversationStreamAdapter } from "../../conversation/session/conve
 import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { QueueStream, createFakeSeg3Fetch, createMemoryStorage } from "../conversation/board-conversation-test-fixture.ts";
-import { switchBoardLocale } from "../board-shell/open-board-page-test-fixture.ts";
+import { switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 // #431 验收测试：等你回答的醒目标记（左栏行、项目行、标签页标题）。
 // 对外约定（工人照这两个名字挂 data-testid）：

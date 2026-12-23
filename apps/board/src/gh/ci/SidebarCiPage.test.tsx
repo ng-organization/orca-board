@@ -27,7 +27,7 @@ import {
   setViewportWidth,
   textOf,
 } from "../../testing/sidebar-tabs/sidebar-issues-test-fixture.tsx";
-import { switchBoardLocale } from "../../testing/board-shell/open-board-page-test-fixture.ts";
+import { switchBoardLocale } from "../../testing/sidebar-tabs/open-board-page-test-fixture.ts";
 
 afterEach(() => {
   cleanup();

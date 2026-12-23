@@ -30,7 +30,7 @@ import {
   setViewportWidth,
   textOf,
 } from "./sidebar-issues-test-fixture.tsx";
-import { openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
+import { openBoardPage } from "./open-board-page-test-fixture.ts";
 
 // #554 验收标准 3–5（按 #648 U11 更新，组件测试，宽屏 1280px）：主区工单页的读取中、出错重试、切走再切回重读、刷新、只列了一部分。
 

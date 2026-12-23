@@ -15,7 +15,7 @@ import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import type { ConversationStreamAdapter } from "../../conversation/session/conversation-stream.ts";
 import { BoardApp } from "../../BoardApp.tsx";
 import { createMemoryStorage, QueueStream } from "../conversation/board-conversation-test-fixture.ts";
-import { switchBoardLocale } from "./open-board-page-test-fixture.ts";
+import { switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 const IDLE_CONV_ADAPTER: ConversationStreamAdapter = {
   subscribeConversation: (...args) => Promise.resolve(new QueueStream<ConversationEvent>().toIterable(args[1].signal)),

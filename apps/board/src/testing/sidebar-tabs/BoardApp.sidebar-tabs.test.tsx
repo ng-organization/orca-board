@@ -15,7 +15,7 @@ import {
   createMemoryStorage,
   makeSeg3BoardSnapshot,
 } from "../conversation/board-conversation-test-fixture.ts";
-import { backToBoardList, openBoardPage } from "../board-shell/open-board-page-test-fixture.ts";
+import { backToBoardList, openBoardPage } from "./open-board-page-test-fixture.ts";
 
 // #457 标准 7（按 #648 U11 / #771 更新，组件测试，宽屏 1280px）：左栏顶部不再有 role=tablist / role=tab，顶部标题为「对话」/「Conversations」，
 // 底部单行五个入口为「设备」「工单」「CI」「额度」「中/EN」（英文为「Devices」「Issues」「CI」「Quota」「EN/ZH」），排在项目列表后面，文字均来自共享词典键。
