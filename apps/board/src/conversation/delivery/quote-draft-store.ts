@@ -13,6 +13,10 @@ export class QuoteDraftStore extends ObservableState<ReadonlyMap<string, readonl
 
   constructor() { super(new Map()); }
 
+  hasQuotes(agentId: string): boolean {
+    return (this.snapshot.get(agentId)?.length ?? 0) > 0;
+  }
+
   add(agentId: string, quote: ComposerQuote): void {
     this.touchedKeys.add(agentId);
     this.mutationSeq += 1;

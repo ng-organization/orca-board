@@ -8,15 +8,16 @@ import {
   type BoardApiErrorCode,
   type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
+import { useImageUploadQueue } from "../attachments/use-image-upload-queue.ts";
+import { ComposerDraftStore, withComposerError } from "../delivery/composer-draft-store.ts";
 import {
-  generateOutboundMessageId,
   isRetryableSendError,
   type PendingRetryMessageInput,
 } from "../delivery/outbound-send-retry.ts";
-import { ComposerDraftStore, withComposerError } from "../delivery/composer-draft-store.ts";
+import { resolveOutboundSendTicket } from "../delivery/pending-send-dedupe.ts";
+import type { HandoffPendingSend } from "../delivery/sw-draft-handoff.ts";
 import { formatQuotedMessage, type ComposerQuote } from "./composer-quote-format.ts";
 import type { ComposerImageItem } from "./image-attachments.ts";
-import { useImageUploadQueue } from "../attachments/use-image-upload-queue.ts";
 
 export interface ComposerDraft {
   readonly text: string;
@@ -26,7 +27,8 @@ export interface ComposerDraft {
   readonly errorDetail: InternalErrorDetail | null;
   readonly setError: (code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null) => void;
   readonly submitting: boolean;
-  readonly setSubmitting: (next: boolean) => void;
+  readonly pendingSend: HandoffPendingSend | null;
+  readonly setSubmitting: (next: boolean, pendingSend?: HandoffPendingSend | null) => void;
   readonly uploadQueue: ReturnType<typeof useImageUploadQueue>;
   /** Aborted when the agent leaves or on sign-out, not when the page unmounts: a send outlives the page it started on. */
   readonly getSignal: () => AbortSignal;
@@ -68,6 +70,7 @@ function clearSubmittedDraft(
   sentQuotes: readonly ComposerQuote[],
   onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void,
 ): void {
+  draft.setSubmitting(false, null);
   draft.setText("");
   draft.uploadQueue.clearImages();
   draft.setError(null);
@@ -135,7 +138,7 @@ function useSendMessageMutation(params: {
           } else params.draft.setError(res.code, res.detail);
         }
       } finally {
-        if (!signal.aborted) params.draft.setSubmitting(false);
+        if (!signal.aborted) params.draft.setSubmitting(false, null);
       }
     },
   });
@@ -185,7 +188,7 @@ export function useComposerDraft(params: {
   const { apiBundle, draftKey = LOCAL_DRAFT_KEY, onUnauthorized, onVersionMismatch, onComposerDraftChange } = params;
   const [localStore] = useState<ComposerDraftStore>(() => new ComposerDraftStore());
   const store = params.store ?? localStore;
-  const { text, images, droppedImageCount, errorCode, errorDetail, submitting } = useSyncExternalStore(
+  const { text, images, droppedImageCount, errorCode, errorDetail, submitting, pendingSend } = useSyncExternalStore(
     (l) => store.subscribe(l),
     () => store.read(draftKey),
   );
@@ -194,7 +197,7 @@ export function useComposerDraft(params: {
   useEffect(() => { onComposerDraftChange?.(hasAnyDraft); }, [hasAnyDraft, onComposerDraftChange]);
   useEffect(() => () => { onComposerDraftChange?.(false); }, [onComposerDraftChange]);
   return {
-    text, droppedImageCount, errorCode, errorDetail, submitting, uploadQueue,
+    text, droppedImageCount, errorCode, errorDetail, submitting, pendingSend, uploadQueue,
     setText: (next) => {
       store.update(draftKey, (prev) => ({
         ...prev,
@@ -203,7 +206,13 @@ export function useComposerDraft(params: {
       }));
     },
     setError: (code, detail = null) => { store.update(draftKey, (prev) => withComposerError(prev, code, detail)); },
-    setSubmitting: (next) => { store.update(draftKey, (prev) => ({ ...prev, submitting: next })); },
+    setSubmitting: (next, nextPendingSend) => {
+      store.update(draftKey, (prev) => ({
+        ...prev,
+        submitting: next,
+        ...(nextPendingSend !== undefined ? { pendingSend: nextPendingSend } : {}),
+      }));
+    },
     getSignal: () => store.signalOf(draftKey),
   };
 }
@@ -212,7 +221,7 @@ export function useComposerController(params: UseComposerControllerParams): Comp
   const { apiBundle, agent, isLocked, quotes, onQuotesSent, onUnauthorized, onVersionMismatch } = params;
   const internalDraft = useComposerDraft({ apiBundle, onUnauthorized, onVersionMismatch });
   const draft = params.draft ?? internalDraft;
-  const { text, setText, droppedImageCount, errorCode, errorDetail, setError, submitting, setSubmitting, uploadQueue } = draft;
+  const { text, setText, droppedImageCount, errorCode, errorDetail, setError, submitting, pendingSend, setSubmitting, uploadQueue } = draft;
   const sendMutation = useSendMessageMutation({
     apiBundle, draft,
     onQuotesSent, onMessageSent: params.onMessageSent,
@@ -232,10 +241,15 @@ export function useComposerController(params: UseComposerControllerParams): Comp
     send: () => {
       if (!canSubmit || agent === null || sendableStatus === null) return;
       const sentQuotes = [...quotes];
+      const ticket = resolveOutboundSendTicket(pendingSend, {
+        text,
+        quotes: sentQuotes,
+        imageIds: readyImageIds,
+      });
       setError(null);
-      setSubmitting(true);
+      setSubmitting(true, ticket);
       sendMutation.mutate({
-        messageId: generateOutboundMessageId(),
+        messageId: ticket.messageId,
         agentId: agent.id, expectedStatus: sendableStatus,
         text: formatQuotedMessage(sentQuotes, text), imageIds: readyImageIds, sentQuotes,
       });

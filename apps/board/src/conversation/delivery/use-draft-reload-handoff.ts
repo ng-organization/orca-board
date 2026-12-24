@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
-import {
-  postToBoardServiceWorker, subscribeServiceWorkerControllerChange, subscribeServiceWorkerMessages, warmBoardServiceWorkerTarget,
-} from "../../alerts/service-worker-bridge.ts";
+import { postToBoardServiceWorker, warmBoardServiceWorkerTarget } from "../../alerts/service-worker-bridge.ts";
 import type { PairingDeviceEnvironment } from "../../pairing/exchange/device-environment.ts";
 import type { PairingTokenHolder } from "../../pairing/exchange/use-pairing-exchange.ts";
 import type { CredentialStore } from "../../pairing/shell/auth.ts";
@@ -9,11 +7,11 @@ import type { AskDraftStore } from "../../questions/ask-user-draft.ts";
 import type { QuestionStore } from "../../questions/question-store.ts";
 import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
 import type { ComposerDraftStore } from "./composer-draft-store.ts";
+import { runSwTakeQuery } from "./draft-reload-take-query.ts";
 import { EMPTY_QUOTES, QuoteDraftStore } from "./quote-draft-store.ts";
-import { SwDraftReplyMessageSchema, isDraftHandoffSnapshotEmpty, type DraftHandoffSnapshot } from "./sw-draft-handoff.ts";
+import { isDraftHandoffSnapshotEmpty, type DraftHandoffSnapshot } from "./sw-draft-handoff.ts";
 import type { UnsentDrafts } from "./unsent-drafts.ts";
 
-const SW_DRAFT_RESTORE_TIMEOUT_MS = 400;
 let globalDraftMutationSeq = 0;
 
 interface DraftHandoffStores {
@@ -68,68 +66,11 @@ function postOrderedDraftMutation(
 }
 
 function applyRestoredSnapshot(stores: DraftHandoffStores, questionStore: QuestionStore, snapshot: DraftHandoffSnapshot): void {
-  stores.composer.restoreFromHandoff(snapshot.composers);
   stores.quotes.restoreFromHandoff(snapshot.quotes);
+  stores.composer.restoreFromHandoff(snapshot.composers);
   stores.ask.restoreFromHandoff(snapshot.asks);
   const qSnap = questionStore.getSnapshot();
   if (qSnap.hasLoaded === true) stores.ask.keepOnlyPending(qSnap.questions);
-}
-
-function openReplyChannel(onData: (raw: unknown) => void): MessageChannel | null {
-  if (typeof MessageChannel !== "function") return null;
-  const channel = new MessageChannel();
-  channel.port1.addEventListener("message", (ev: MessageEvent<unknown>) => { onData(ev.data); });
-  channel.port1.start();
-  return channel;
-}
-
-function closeChannel(channel: MessageChannel | null): void {
-  if (channel === null) return;
-  channel.port1.close();
-  channel.port2.close();
-}
-
-function runSwTakeQuery(params: {
-  readonly onReply: (handoffId: string | null, snapshot: DraftHandoffSnapshot | null) => void;
-  readonly onTimeout: () => void;
-}): () => void {
-  let settled = false;
-  let disposed = false;
-  let attemptId = 0;
-  let timerId: ReturnType<typeof globalThis.setTimeout> | null = null;
-  let channel: MessageChannel | null = null;
-
-  const stopTimer = (): void => { if (timerId !== null) { globalThis.clearTimeout(timerId); timerId = null; } };
-  const handleRawReply = (raw: unknown): void => {
-    if (settled || disposed) return;
-    const parsed = SwDraftReplyMessageSchema.safeParse(raw);
-    if (!parsed.success) return;
-    settled = true; cleanup();
-    params.onReply(parsed.data.handoffId, parsed.data.snapshot);
-  };
-  const sendTake = (): void => {
-    if (settled || disposed) return;
-    attemptId += 1;
-    const currentAttempt = attemptId;
-    stopTimer(); closeChannel(channel);
-    channel = openReplyChannel((data) => { if (currentAttempt === attemptId) handleRawReply(data); });
-    timerId = globalThis.setTimeout(() => {
-      if (currentAttempt !== attemptId || settled || disposed) return;
-      settled = true; cleanup(); params.onTimeout();
-    }, SW_DRAFT_RESTORE_TIMEOUT_MS);
-    postToBoardServiceWorker(
-      { type: "orca:take-unsent-drafts" },
-      channel !== null ? [channel.port2] : undefined,
-      () => settled || disposed || currentAttempt !== attemptId,
-    );
-  };
-
-  const unsubMessages = subscribeServiceWorkerMessages(handleRawReply);
-  const unsubController = subscribeServiceWorkerControllerChange(sendTake);
-  const cleanup = (): void => { stopTimer(); closeChannel(channel); channel = null; unsubMessages(); unsubController(); };
-
-  sendTake();
-  return () => { disposed = true; cleanup(); };
 }
 
 interface DraftHandoffControllerState {
@@ -160,6 +101,25 @@ function flushHandoffOnLeave(
   state.handedOffNonEmpty = !isEmpty;
   state.lastSyncedOwnerSeq = ownerSeq;
   if (isEmpty) state.lastFlushedEmptyOwnerSeq = ownerSeq;
+}
+
+function syncDraftMutation(state: DraftHandoffControllerState, stores: DraftHandoffStores): void {
+  if (state.disposed || state.pageLeft) return;
+  const ownerSeq = totalOwnerMutationSeq(stores);
+  if (ownerSeq === state.lastSyncedOwnerSeq) return;
+  state.lastSyncedOwnerSeq = ownerSeq;
+  if (ownerSeq > 0) state.invalidatedByAuth = false;
+  if (!state.handedOffNonEmpty) return;
+  const snapshot = buildHandoffSnapshot(stores);
+  if (isDraftHandoffSnapshotEmpty(snapshot)) {
+    state.handedOffNonEmpty = false;
+    state.lastFlushedEmptyOwnerSeq = ownerSeq;
+    postOrderedDraftMutation({ type: "orca:clear-unsent-drafts" });
+    return;
+  }
+  if (!isForegroundDocument()) {
+    postOrderedDraftMutation({ type: "orca:handoff-unsent-drafts", snapshot });
+  }
 }
 
 function createDraftReloadHandoffController(stores: DraftHandoffStores): DraftReloadHandoffController {
@@ -193,16 +153,7 @@ function createDraftReloadHandoffController(stores: DraftHandoffStores): DraftRe
     markMounted() { state.disposed = false; },
     markDisposed() { state.disposed = true; },
     syncEmptyTransition() {
-      if (state.disposed || state.pageLeft || !isForegroundDocument()) return;
-      const ownerSeq = totalOwnerMutationSeq(stores);
-      if (ownerSeq === state.lastSyncedOwnerSeq) return;
-      state.lastSyncedOwnerSeq = ownerSeq;
-      if (ownerSeq > 0) state.invalidatedByAuth = false;
-      if (state.handedOffNonEmpty && isDraftHandoffSnapshotEmpty(buildHandoffSnapshot(stores))) {
-        state.handedOffNonEmpty = false;
-        state.lastFlushedEmptyOwnerSeq = ownerSeq;
-        postOrderedDraftMutation({ type: "orca:clear-unsent-drafts" });
-      }
+      syncDraftMutation(state, stores);
     },
     startInitialRestore(questionStore, discardImmediately) {
       warmBoardServiceWorkerTarget();
@@ -288,6 +239,10 @@ export function useQuoteDraftsWithReloadHandoff(
     const stores = { composer: unsent.composer, quotes, ask: unsent.ask };
     return { quotes, stores, handoff: createDraftReloadHandoffController(stores) };
   });
+  useLayoutEffect(
+    () => unsent.composer.bindHasQuotesLookup((key) => bundle.quotes.hasQuotes(key)),
+    [bundle, unsent],
+  );
   useDraftReloadHandoff(bundle.handoff, bundle.stores, session);
   useEffect(() => {
     const unsubs = [
@@ -299,8 +254,14 @@ export function useQuoteDraftsWithReloadHandoff(
   }, [bundle, onQuoteChange, unsent]);
   const byAgent = useSyncExternalStore((l) => bundle.quotes.subscribe(l), () => bundle.quotes.getSnapshot());
   const addQuote = useCallback((id: string, q: ComposerQuote): void => { bundle.quotes.add(id, q); }, [bundle]);
-  const removeQuote = useCallback((id: string, idx: number): void => { bundle.quotes.removeAt(id, idx); }, [bundle]);
-  const markQuotesSent = useCallback((id: string, sent: readonly ComposerQuote[]): void => { bundle.quotes.markSent(id, sent); }, [bundle]);
+  const removeQuote = useCallback((id: string, idx: number): void => {
+    bundle.quotes.removeAt(id, idx);
+    unsent.composer.dropPendingSendIfEmpty(id);
+  }, [bundle, unsent]);
+  const markQuotesSent = useCallback((id: string, sent: readonly ComposerQuote[]): void => {
+    bundle.quotes.markSent(id, sent);
+    unsent.composer.dropPendingSendIfEmpty(id);
+  }, [bundle, unsent]);
   const clearAll = useCallback((): void => {
     bundle.quotes.clearAll(); unsent.clearAll(); bundle.handoff.discardRemoteHandoff();
   }, [bundle, unsent]);

@@ -1,7 +1,7 @@
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
 import type { ComposerImageItem } from "../composer/image-attachments.ts";
-import type { HandoffComposerEntry, HandoffReadyImage } from "./sw-draft-handoff.ts";
+import type { HandoffComposerEntry, HandoffPendingSend, HandoffReadyImage } from "./sw-draft-handoff.ts";
 
 export interface ComposerDraftState {
   readonly text: string;
@@ -10,6 +10,7 @@ export interface ComposerDraftState {
   readonly errorCode: BoardApiErrorCode | null;
   readonly errorDetail: InternalErrorDetail | null;
   readonly submitting: boolean;
+  readonly pendingSend: HandoffPendingSend | null;
 }
 
 const EMPTY_COMPOSER_DRAFT: ComposerDraftState = {
@@ -19,12 +20,23 @@ const EMPTY_COMPOSER_DRAFT: ComposerDraftState = {
   errorCode: null,
   errorDetail: null,
   submitting: false,
+  pendingSend: null,
 };
 
 export function withComposerError(
   draft: ComposerDraftState, code: BoardApiErrorCode | null, detail: InternalErrorDetail | null = null,
 ): ComposerDraftState {
   return { ...draft, errorCode: code, errorDetail: code === "INTERNAL_ERROR" ? detail : null };
+}
+
+function shouldDropClearedPendingSend(draft: ComposerDraftState, hasQuotes: boolean): boolean {
+  return (
+    !draft.submitting &&
+    draft.pendingSend !== null &&
+    draft.text.length === 0 &&
+    draft.images.length === 0 &&
+    !hasQuotes
+  );
 }
 
 function toHandoffComposerEntry(draft: ComposerDraftState): HandoffComposerEntry | null {
@@ -44,10 +56,20 @@ function toHandoffComposerEntry(draft: ComposerDraftState): HandoffComposerEntry
     }
   }
   const droppedImageCount = draft.droppedImageCount + unuploadedCount;
-  if (draft.text.length === 0 && readyImages.length === 0 && droppedImageCount === 0) {
+  if (
+    draft.text.length === 0 &&
+    readyImages.length === 0 &&
+    droppedImageCount === 0 &&
+    draft.pendingSend === null
+  ) {
     return null;
   }
-  return { text: draft.text, readyImages, droppedImageCount };
+  return {
+    text: draft.text,
+    readyImages,
+    droppedImageCount,
+    ...(draft.pendingSend !== null ? { pendingSend: draft.pendingSend } : {}),
+  };
 }
 
 function restoreReadyImageItem(localId: string, item: HandoffReadyImage): ComposerImageItem {
@@ -64,6 +86,43 @@ function restoreReadyImageItem(localId: string, item: HandoffReadyImage): Compos
   };
 }
 
+function mergeRestoredComposerDraft(params: {
+  readonly prev: ComposerDraftState;
+  readonly entry: HandoffComposerEntry;
+  readonly textTouched: boolean;
+  readonly imagesTouched: boolean;
+  readonly hasQuotes: boolean;
+  readonly nextLocalId: () => string;
+}): ComposerDraftState | null {
+  const { prev, entry, textTouched, imagesTouched, hasQuotes, nextLocalId } = params;
+  if (prev.submitting) return null;
+  const canRestoreText = !textTouched && prev.text.length === 0 && entry.text.length > 0;
+  const canRestoreImages =
+    !imagesTouched &&
+    prev.images.length === 0 &&
+    prev.droppedImageCount === 0 &&
+    (entry.readyImages.length > 0 || entry.droppedImageCount > 0);
+  const nextText = canRestoreText ? entry.text : prev.text;
+  const nextImages = canRestoreImages
+    ? entry.readyImages.map((img) => restoreReadyImageItem(nextLocalId(), img))
+    : prev.images;
+  const canRestorePendingSend =
+    entry.pendingSend !== undefined &&
+    prev.pendingSend === null &&
+    !textTouched &&
+    !imagesTouched &&
+    (nextText.length > 0 || nextImages.length > 0 || hasQuotes);
+  if (!canRestoreText && !canRestoreImages && !canRestorePendingSend) return null;
+  return {
+    ...prev,
+    text: nextText,
+    images: nextImages,
+    droppedImageCount: canRestoreImages ? entry.droppedImageCount : prev.droppedImageCount,
+    pendingSend: canRestorePendingSend ? (entry.pendingSend ?? null) : prev.pendingSend,
+    submitting: false,
+  };
+}
+
 /**
  * Composer drafts keyed by agent. Lives above the conversation page, so switching agents
  * (which remounts the page) neither drops a draft nor orphans an upload or send in flight.
@@ -73,11 +132,21 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
   private readonly lifetimes = new Map<string, AbortController>();
   private readonly touchedTextKeys = new Set<string>();
   private readonly touchedImageKeys = new Set<string>();
+  private hasQuotesLookup: (key: string) => boolean = () => false;
   private mutationSeq = 0;
   private lastImageSeq = 0;
 
   constructor() {
     super(new Map());
+  }
+
+  bindHasQuotesLookup(lookup: (key: string) => boolean): () => void {
+    this.hasQuotesLookup = lookup;
+    return () => {
+      if (this.hasQuotesLookup === lookup) {
+        this.hasQuotesLookup = () => false;
+      }
+    };
   }
 
   /**
@@ -98,7 +167,10 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
 
   update(key: string, change: (prev: ComposerDraftState) => ComposerDraftState): void {
     const prev = this.read(key);
-    const next = change(prev);
+    const rawNext = change(prev);
+    const next = shouldDropClearedPendingSend(rawNext, this.hasQuotesLookup(key))
+      ? { ...rawNext, pendingSend: null }
+      : rawNext;
     let mutated = false;
     if (next.text !== prev.text) {
       this.touchedTextKeys.add(key);
@@ -108,8 +180,18 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
       this.touchedImageKeys.add(key);
       mutated = true;
     }
+    if (next.pendingSend !== prev.pendingSend) {
+      mutated = true;
+    }
     if (mutated) this.mutationSeq += 1;
     this.setSnapshot(new Map(this.snapshot).set(key, next));
+  }
+
+  dropPendingSendIfEmpty(key: string): void {
+    const prev = this.snapshot.get(key);
+    if (prev === undefined || !shouldDropClearedPendingSend(prev, this.hasQuotesLookup(key))) return;
+    this.mutationSeq += 1;
+    this.setSnapshot(new Map(this.snapshot).set(key, { ...prev, pendingSend: null }));
   }
 
   ownerMutationSeq(): number {
@@ -140,24 +222,16 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
     const nextMap = new Map(this.snapshot);
     let changed = false;
     for (const [key, entry] of Object.entries(entries)) {
-      const prev = this.read(key);
-      if (prev.submitting) continue;
-      const canRestoreText = !this.touchedTextKeys.has(key) && prev.text.length === 0 && entry.text.length > 0;
-      const canRestoreImages =
-        !this.touchedImageKeys.has(key) &&
-        prev.images.length === 0 &&
-        prev.droppedImageCount === 0 &&
-        (entry.readyImages.length > 0 || entry.droppedImageCount > 0);
-      if (!canRestoreText && !canRestoreImages) continue;
-      nextMap.set(key, {
-        ...prev,
-        text: canRestoreText ? entry.text : prev.text,
-        images: canRestoreImages
-          ? entry.readyImages.map((img) => restoreReadyImageItem(this.nextImageLocalId(), img))
-          : prev.images,
-        droppedImageCount: canRestoreImages ? entry.droppedImageCount : prev.droppedImageCount,
-        submitting: false,
+      const merged = mergeRestoredComposerDraft({
+        prev: this.read(key),
+        entry,
+        textTouched: this.touchedTextKeys.has(key),
+        imagesTouched: this.touchedImageKeys.has(key),
+        hasQuotes: this.hasQuotesLookup(key),
+        nextLocalId: () => this.nextImageLocalId(),
       });
+      if (merged === null) continue;
+      nextMap.set(key, merged);
       changed = true;
     }
     if (changed) this.setSnapshot(nextMap);
@@ -169,6 +243,9 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
     this.lifetimes.delete(key);
     const prev = this.snapshot.get(key);
     if (prev === undefined) return;
+    if (prev.images.length > 0 || prev.droppedImageCount > 0 || prev.pendingSend !== null) {
+      this.mutationSeq += 1;
+    }
     this.setSnapshot(new Map(this.snapshot).set(key, { ...EMPTY_COMPOSER_DRAFT, text: prev.text }));
   }
 

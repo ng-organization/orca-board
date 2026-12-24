@@ -1,4 +1,4 @@
-import { ImageAttachmentIdSchema } from "@orca-board/contract";
+import { ImageAttachmentIdSchema, OutboundMessageIdSchema } from "@orca-board/contract";
 import { z } from "zod";
 
 const DRAFT_HANDOFF_TTL_MS = 120_000;
@@ -13,18 +13,28 @@ const HandoffReadyImageSchema = z.object({
 
 export type HandoffReadyImage = z.infer<typeof HandoffReadyImageSchema>;
 
-const HandoffComposerEntrySchema = z.object({
-  text: z.string(),
-  readyImages: z.array(HandoffReadyImageSchema),
-  droppedImageCount: z.number().int().nonnegative(),
-});
-
-export type HandoffComposerEntry = z.infer<typeof HandoffComposerEntrySchema>;
-
 const HandoffQuoteSchema = z.object({
   text: z.string(),
   fromCode: z.boolean(),
 });
+
+const HandoffPendingSendSchema = z.object({
+  messageId: OutboundMessageIdSchema,
+  text: z.string(),
+  quotes: z.array(HandoffQuoteSchema),
+  imageIds: z.array(ImageAttachmentIdSchema),
+});
+
+export type HandoffPendingSend = z.infer<typeof HandoffPendingSendSchema>;
+
+const HandoffComposerEntrySchema = z.object({
+  text: z.string(),
+  readyImages: z.array(HandoffReadyImageSchema),
+  droppedImageCount: z.number().int().nonnegative(),
+  pendingSend: HandoffPendingSendSchema.optional(),
+});
+
+export type HandoffComposerEntry = z.infer<typeof HandoffComposerEntrySchema>;
 
 const HandoffAskItemSchema = z.object({
   selectedLabels: z.array(z.string()),
