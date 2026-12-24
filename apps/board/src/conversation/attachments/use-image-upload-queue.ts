@@ -142,7 +142,8 @@ export function useImageUploadQueue(params: ImageUploadQueueParams): ImageUpload
     },
     removeImage: (localId) => {
       store.update(draftKey, (prev) => {
-        const next = { ...prev, images: prev.images.filter((item) => item.localId !== localId) };
+        const nextImages = prev.images.filter((item) => item.localId !== localId);
+        const next = { ...prev, images: nextImages, ...(nextImages.length === 0 ? { droppedImageCount: 0 } : {}) };
         return hasFailedImage(prev.images) && !hasFailedImage(next.images) ? withComposerError(next, null) : next;
       });
     },

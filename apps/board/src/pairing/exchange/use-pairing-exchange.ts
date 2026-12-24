@@ -3,11 +3,12 @@ import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BoardStore } from "../../agents/state/board-store.ts";
 import {
-  classifyApiError, extractInternalErrorDetail, extractRateLimitRetrySeconds,
+  classifyApiError,
   type BoardApiClientBundle, type BoardApiErrorCode, type InternalErrorDetail,
 } from "../../shared/api/api-client.ts";
 import type { CredentialStore } from "../shell/auth.ts";
 import { waitForServiceWorkerTakeover, type ServiceWorkerContainerLike } from "../shell/register-service-worker.ts";
+import { handleExchangeError } from "./pairing-credential-fallback.ts";
 
 const DEFAULT_PAIRING_SUCCESS_DELAY_MS = 1_200;
 
@@ -29,6 +30,8 @@ export interface UsePairingExchangeParams {
   readonly serviceWorkerContainer: ServiceWorkerContainerLike | null | undefined;
   readonly pairingSuccessDelayMs?: number | undefined;
   readonly onPairingStarted?: () => void;
+  readonly onPairingSucceeded?: () => void;
+  readonly onUnauthenticatedFallback?: () => void;
   readonly onTokenIssued: (token: string) => void;
   readonly onCodeSettled: () => void;
   readonly onVersionMismatch: () => void;
@@ -51,40 +54,6 @@ export interface ExchangePairingController {
 interface PendingSuccessEntry {
   readonly token: string;
   readonly isCurrent: () => boolean;
-}
-
-function restoreStoredCredentialAfterFailedExchange(
-  params: UsePairingExchangeParams,
-  isCurrent: () => boolean,
-): void {
-  const restoreExisting = (existingToken: string | null): void => {
-    if (!isCurrent() || existingToken === null || params.tokenHolder.get() !== null) return;
-    params.tokenHolder.set(existingToken);
-    params.onTokenIssued(existingToken);
-  };
-  const existingToken = params.credentialStore.read();
-  if (existingToken !== null) {
-    restoreExisting(existingToken);
-  } else if (params.credentialStore.hydrate !== undefined) {
-    params.credentialStore
-      .hydrate()
-      .then(restoreExisting)
-      .catch((hydrateErr: unknown) => {
-        if (isCurrent()) params.boardStore.setError(classifyApiError(hydrateErr));
-      });
-  }
-}
-
-function handleExchangeError(params: UsePairingExchangeParams, err: unknown, isCurrent: () => boolean): void {
-  const code = classifyApiError(err);
-  const retrySeconds = extractRateLimitRetrySeconds(err);
-  params.onCodeSettled();
-  if (code === "CONTRACT_VERSION_MISMATCH") {
-    params.onVersionMismatch();
-    return;
-  }
-  restoreStoredCredentialAfterFailedExchange(params, isCurrent);
-  params.onError(code, retrySeconds, extractInternalErrorDetail(err));
 }
 
 function activateIssuedToken(
@@ -222,6 +191,7 @@ function useTakeoverCompletionHandler(params: {
     (data: ExchangePairingOutput, formattedShortCode: string | null, isCurrent: () => boolean): void => {
       if (!isCurrent()) return;
       callbacksRef.current.credentialStore.write(data.token);
+      callbacksRef.current.onPairingSucceeded?.();
       setIsSubmittingShortCode(false);
       setIsAwaitingTakeover(true);
       setTransition({ phase: "exchanging", deviceName: data.device.name, formattedShortCode });

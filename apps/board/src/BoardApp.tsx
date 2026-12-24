@@ -92,12 +92,9 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   const [selectionState, setSelectionState] = useState<{ readonly value: BoardSelection | null; readonly isAuto: boolean }>({ value: null, isAuto: false });
   const [activeMainPage, setActiveMainPage] = useState<MainStagePage | null>(null);
   const skipAutoSignInRef = useRef<boolean>(props.session.initialToken !== null || props.session.initialAttempt !== null);
+  const markPairingStarted = (): void => { skipAutoSignInRef.current = true; };
   const alerts = useAlertErrorState();
   const quotesController = useQuoteDrafts(props.session);
-  const markPairingStarted = (): void => {
-    skipAutoSignInRef.current = true;
-    quotesController.clearAll();
-  };
   const snapshot = useSyncExternalStore((l) => props.session.boardStore.subscribe(l), () => props.session.boardStore.getSnapshot());
   const authHandlers = useSessionAuthHandlers({
     session: props.session, clearQuotes: quotesController.clearAll,
@@ -113,6 +110,7 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     boardStore: props.session.boardStore, tokenHolder: props.session.tokenHolder,
     serviceWorkerContainer: props.session.serviceWorkerContainer,
     pairingSuccessDelayMs: props.pairingSuccessDelayMs, onPairingStarted: markPairingStarted,
+    onPairingSucceeded: quotesController.clearAll, onUnauthenticatedFallback: quotesController.clearAll,
     onTokenIssued: setToken, onCodeSettled: actionParams.onCodeSettled,
     onVersionMismatch: authHandlers.handleVersionMismatch, onError: alerts.setErrorState,
   });
