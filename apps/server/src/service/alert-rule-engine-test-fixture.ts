@@ -4,6 +4,7 @@ import {
   AlertTriggeredEventSchema,
   ProjectGroupSchema,
   ProjectSummarySchema,
+  type AgentProvider,
   type AgentSummary,
   type ProjectGroup,
   type ProjectSummary,
@@ -55,6 +56,7 @@ interface AgentEntry {
 interface AgentOptions {
   readonly project?: ProjectSummary;
   readonly name?: string;
+  readonly provider?: AgentProvider;
   readonly turnSeq?: number;
   readonly activity?: string;
   /** Remote machine currently unreachable (agent id must not be on m1). */
@@ -75,7 +77,7 @@ export function agentEntry(agentId: string, state: AgentState, options: AgentOpt
     parentTerminalId: null,
     roleLabel: null,
     groupLabel: null,
-    provider: "claude_code",
+    provider: options.provider ?? "claude_code",
     statusSince: new Date().toISOString(),
     activity: options.activity ?? null,
     turnSeq: options.turnSeq ?? 1,

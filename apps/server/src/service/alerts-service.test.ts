@@ -36,11 +36,15 @@ function makeDataDir(): string {
   return dir;
 }
 
+interface RecordedLogEntry { readonly event: string; readonly fields: Readonly<Record<string, unknown>> }
+
 function startAlerts({ env, scanLines = () => Promise.resolve({ kind: "clean" }) }: StartOptions = {}) {
   const dataDir = makeDataDir();
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const warnings: string[] = [];
-  const logger = { ...createNoopLogger(), warn: (event: string) => { warnings.push(event); } };
+  const logs: RecordedLogEntry[] = [];
+  const record = (event: string, fields: Readonly<Record<string, unknown>> = {}): void => { logs.push({ event, fields }); };
+  const logger = { ...createNoopLogger(), operation: record, info: record, warn: (e: string, f: Readonly<Record<string, unknown>> = {}) => { warnings.push(e); record(e, f); } };
   const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
   const eventBus = createBoardEventBus({ store, retentionMaxEvents: 50, retentionMaxHours: 24 });
   const board = createMemoryBoard();
@@ -50,14 +54,9 @@ function startAlerts({ env, scanLines = () => Promise.resolve({ kind: "clean" })
     alerts: { pushFetch: push.fetch, privacy: { privateConfigPath: join(dataDir, "private.toml"), scanLines } },
   });
   const stream = collectBoardAlerts(eventBus.subscribe(undefined, { getSnapshotProjects: () => [], getLiveAgents: () => [] }));
-  onTestFinished(async () => {
-    service.close();
-    eventBus.closeAllSubscribers();
-    await stream.ended;
-    store.close();
-  });
+  onTestFinished(async () => { service.close(); eventBus.closeAllSubscribers(); await stream.ended; store.close(); });
   return {
-    service, store, authService, board, push, warnings, alerted: stream.alerted, deliveryAlerts: stream.deliveryAlerts,
+    service, store, authService, board, push, warnings, logs, alerted: stream.alerted, deliveryAlerts: stream.deliveryAlerts,
     /** 配对一台设备并登记订阅，返回推送地址。 */
     subscribe: (deviceId: DeviceId, clientKind: "mobile" | "desktop" = "mobile", label = "first"): string => {
       if (store.getDevice(deviceId) === null) pairPushDevice(store, deviceId);
@@ -195,20 +194,15 @@ it("AI 提醒推手机失败要记账：前两次只计数，满 3 次要求重�
   const failNext = async (agentId: string, failures: number): Promise<void> => {
     board.upsert(agentEntry(agentId, "error"));
     await vi.advanceTimersByTimeAsync(SETTLED_MS);
-    await vi.waitFor(() => {
-      expect(store.getPushSubscription(PHONE)).toMatchObject({ subscribed: true, lastPushStatus: "failed", lastHttpStatus: 403, consecutiveFailures: failures });
-    });
+    await vi.waitFor(() => { expect(store.getPushSubscription(PHONE)).toMatchObject({ subscribed: true, lastPushStatus: "failed", lastHttpStatus: 403, consecutiveFailures: failures }); });
   };
   await failNext("m1:t1", 1);
   await failNext("m1:t2", 2);
   expect(service.getDevicePushStatus(PHONE).needsReenableAlert).toBe(false);
   expect(deliveryAlerts).toEqual([]);
-
   await failNext("m1:t3", 3);
   expect(service.getDevicePushStatus(PHONE).needsReenableAlert).toBe(true);
-  await vi.waitFor(() => {
-    expect(deliveryAlerts).toEqual([expect.objectContaining({ deviceId: PHONE, reason: "consecutive_failures", consecutiveFailures: 3 })]);
-  });
+  await vi.waitFor(() => { expect(deliveryAlerts).toEqual([expect.objectContaining({ deviceId: PHONE, reason: "consecutive_failures", consecutiveFailures: 3 })]); });
 });
 
 it("有人在用看板时提醒照上看板、不推手机，测试提醒不受影响；报不可见、3 分钟没动过都算没在用；宿主看板也算；从不推电脑", async () => {
@@ -249,14 +243,11 @@ it("30 天没有成功推送才提示重开；推成功一次从那时重新算"
   const suggested = (): boolean => service.getDevicePushStatus(PHONE).staleReminderSuggested;
   const later = (days: number): void => { vi.setSystemTime(Date.now() + days * DAY_MS); };
   expect(suggested()).toBe(false);
-  later(31);
-  expect(suggested()).toBe(true);
+  later(31); expect(suggested()).toBe(true);
   await service.sendTestPush({ deviceId: PHONE });
   expect(suggested()).toBe(false);
-  later(29);
-  expect(suggested()).toBe(false);
-  later(2);
-  expect(suggested()).toBe(true);
+  later(29); expect(suggested()).toBe(false);
+  later(2); expect(suggested()).toBe(true);
 });
 
 it("撤设备后库里不再有它的订阅，别的设备的还在", () => {
@@ -314,4 +305,39 @@ it("往看板发提醒时出错不崩，记 alerts_sse_emit_failed 警告", asyn
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
   expect(warnings).toContain("alerts_sse_emit_failed");
   expect(alerted).toEqual([]);
+});
+
+const PHONE_TWO = DeviceIdSchema.parse("dev:test-phone-two");
+
+it("发提醒记 alerts_web_push_sent：覆盖三种 AI 单条与多 AI 合成（agentId 为 null）、种类和发到几台，标题正文与名字一个字都不记", async () => {
+  const { board, push, logs, subscribe } = startAlerts();
+  const p1 = subscribe(PHONE, "mobile", "p1");
+  const p2 = subscribe(PHONE_TWO, "mobile", "p2");
+  subscribe(LAPTOP, "desktop", "desk");
+  board.reconcile([]);
+
+  board.upsert(agentEntry("m1:claude1", "waiting:answer", { provider: "claude_code", name: "秘密总控名不入日志" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  board.upsert(agentEntry("m1:codex2", "waiting:approval", { provider: "codex", name: "秘密迁移名不入日志", activity: "exec_command: pnpm db:migrate" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  board.upsert(agentEntry("m1:agy3", "new_reply", { provider: "agy", name: "秘密配色名不入日志", activity: "PLANNER_RESPONSE" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  board.upsert(agentEntry("m1:claude4", "error", { provider: "claude_code", name: "秘密甲名不入日志" }));
+  board.upsert(agentEntry("m1:codex5", "error", { provider: "codex", name: "秘密乙名不入日志" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+
+  await expectPushes(push, [[p1, "high"], [p2, "high"], [p1, "high"], [p2, "high"], [p1, "normal"], [p2, "normal"], [p1, "high"], [p2, "high"]]);
+  const sentLogs = logs.filter((entry) => entry.event === "alerts_web_push_sent");
+  expect(sentLogs, "四次推送各记一行 alerts_web_push_sent").toHaveLength(4);
+  expect(sentLogs.map((e) => ({ severity: e.fields["severity"], merged: e.fields["merged"], agentId: e.fields["agentId"] }))).toEqual([
+    { severity: "waiting", merged: false, agentId: "m1:claude1" }, { severity: "waiting", merged: false, agentId: "m1:codex2" },
+    { severity: "new_reply", merged: false, agentId: "m1:agy3" }, { severity: "error", merged: true, agentId: null },
+  ]);
+  for (const entry of sentLogs) {
+    expect(Object.values(entry.fields), "记录发到几台手机（2 台）").toContain(2);
+    const raw = JSON.stringify(entry.fields);
+    for (const forbidden of ["title", "body", "orca-board", "秘密", "exec_command", "PLANNER_RESPONSE", "等你", "出错", "回复"]) {
+      expect(raw, `日志不得含标题正文或名字片段: ${forbidden}`).not.toContain(forbidden);
+    }
+  }
 });

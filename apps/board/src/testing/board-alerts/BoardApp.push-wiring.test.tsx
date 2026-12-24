@@ -1,27 +1,22 @@
 // @vitest-environment happy-dom
 // 推送接进看板以后，整页才看得到的行为（ADR 0016「怎么推」「推送断了要能发现」）。订阅、上报、角标各自的规则由 alerts/ 下的单模块测试管。
-// - iPhone 主屏幕独立窗口里还没给过提醒权限时，看板给「开启提醒」按钮；手指点按时 Notification.requestPermission 必须在
-//   这一下点按的同步调用栈里发起（不能先 await 网络请求）；不在主屏幕里的 Safari 只给添加到主屏幕的引导；
-// - 打开看板核对订阅、收到换钥重订，两件事串行互斥，出错接住；
-// - 未处理总数同步到主屏幕角标，页面标题仍归看板的双语标题管；
-// - 切后台、切回来立即上报并马上重连，不出黄条红条；切后台那次上报带 keepalive，iOS 冻住网页也发得出去；
-// - 收到推送失效时出提示，只有本机失效才给「重新开启提醒」。
-// 对外约定（data-testid）：推送失效提示 `push-delivery-alert`；黄条 `offline-notice`、红条 `error-banner`。
 import { ReportPresenceInputSchema, SubscribePushInputSchema } from "@orca-board/contract";
 import { t } from "@orca-board/i18n";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { beforeEach, expect, it, onTestFinished } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { z } from "zod";
 import {
   installFakePushEnvironment, lastSubscribeKey, setDocumentVisibility, type DeviceKind, type FakePushEnvironment,
 } from "./board-alerts-browser-test-fixture.ts";
 import { HAN_RE, findForbiddenWords, stripNames, visibleCopyOf } from "./board-alerts-copy-test-fixture.ts";
 import {
-  VAPID_KEY_NEW, VAPID_KEY_OLD, agentStatusEvent, boardSnapshot, pushDeliveryAlertEvent,
+  SERVER_MS, VAPID_KEY_NEW, VAPID_KEY_OLD, agentStatusEvent, boardSnapshot, pushDeliveryAlertEvent,
   vapidKeyBytes, vapidRotatedEvent, type AgentSpec, type ProjectSpec,
 } from "./board-alerts-data-test-fixture.ts";
-import { renderAlertsBoard, resetBoardBetweenTests, tap } from "./board-alerts-render-test-fixture.tsx";
-import { CURRENT_DEVICE_ID, createAlertsFakeServer, type AlertsFakeServer } from "./board-alerts-server-test-fixture.ts";
+import { mountConnectedAlertScene, renderAlertsBoard, resetBoardBetweenTests, tap, type ConnectedBoardScene } from "./board-alerts-render-test-fixture.tsx";
+import { CURRENT_DEVICE_ID, createAlertsFakeServer, readLatestPresenceSwVersion, type AlertsFakeServer } from "./board-alerts-server-test-fixture.ts";
+import { dumpCacheEntries, shownNavigateUrl } from "./board-alerts-service-worker-test-fixture.ts";
 import { switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
 
 const FACTORY: ProjectSpec = { id: "local:m1:aaaaaaaaaaaaaaaa", name: "社交内容工厂" };
@@ -41,7 +36,6 @@ const SUBSCRIBE_PATH = "/api/alerts/push/subscribe";
 resetBoardBetweenTests();
 beforeEach(() => { document.title = ""; });
 
-/** 起看板，等三个项目都出来（没加到主屏幕的 iPhone 停在引导页，不等）。 */
 async function openBoard(device: DeviceKind, permission: NotificationPermission, options: {
   readonly locale?: "zh-CN" | "en";
   readonly server?: AlertsFakeServer;
@@ -59,19 +53,16 @@ async function expectBoardShown(): Promise<void> {
   await waitFor(() => { expect(screen.getAllByTestId(/^project-section-/u).length).toBe(3); });
 }
 
-/** 让已排队的 Promise 回调跑完（不按毫秒等）。 */
 async function flushMicrotasks(): Promise<void> {
   await act(async () => {
     for (let round = 0; round < 10; round += 1) await Promise.resolve();
   });
 }
 
-/** 事件按顺序处理：等后推的一条状态变化画到界面上，前面那条事件的处理就已经开始了。 */
 async function waitForRowStatus(spec: AgentSpec, status: string): Promise<void> {
   await waitFor(() => { expect(screen.getByTestId(`agent-row-${spec.id}`).getAttribute("data-agent-status")).toBe(status); });
 }
 
-/** 登记到后台的订阅，按先后。 */
 function registeredEndpoints(server: AlertsFakeServer): readonly string[] {
   return server.requestsTo("POST", SUBSCRIBE_PATH).map((r) => SubscribePushInputSchema.parse(r.body).endpoint);
 }
@@ -80,7 +71,6 @@ function permissionAsks(env: FakePushEnvironment): number {
   return env.log.filter((step) => step === "requestPermission").length;
 }
 
-/** 手指点按，并断言 requestPermission 在这一下点按的同步派发里就被调了（React 处理完 click 之后，window 上的监听才跑）。 */
 async function tapAsksPermissionSynchronously(env: FakePushEnvironment, button: HTMLElement): Promise<void> {
   const before = permissionAsks(env);
   let askedInsideTap = 0;
@@ -225,7 +215,6 @@ it("本机推送失效（iPhone）：出提示和「重新开启提醒」，手�
   await waitFor(() => { expect(registeredEndpoints(server), "重新开启后再登记一次订阅").toHaveLength(2); });
 });
 
-/** 看板收到「客厅 iPad 连续失败 3 次」，返回这条提示。 */
 async function showOtherDeviceAlert(device: DeviceKind, locale: "zh-CN" | "en"): Promise<HTMLElement> {
   const { feed } = await openBoard(device, "default", { locale });
   feed.push(pushDeliveryAlertEvent({ deviceId: "dev:0194c0a1b2c30009", deviceName: LIVING_IPAD, reason: "consecutive_failures", consecutiveFailures: 3 }));
@@ -249,4 +238,87 @@ it("别的设备推送失效（没开提醒的 iPhone）：提示照出，但不
   const banner = await showOtherDeviceAlert("iphone_standalone", "zh-CN");
   expect(screen.getByRole("region", { name: t("zh-CN", "board.page_alert_region_aria") }).contains(banner), "提示在页面内提醒区里").toBe(true);
   expect(within(banner).queryByRole("button", { name: "重新开启提醒" })).toBeNull();
+});
+
+it("从没点过提醒时，在线上报 alerts.reportPresence 也带上这台手机的 Service Worker 版本，且跟不回新消息的旧版 Service Worker 区分得开", async () => {
+  const currentServer = createAlertsFakeServer();
+  await mountConnectedAlertScene({ device: "iphone_standalone", server: currentServer, snapshot: boardSnapshot(SNAPSHOT_AGENTS) });
+  await expectBoardShown();
+  await waitFor(() => {
+    expect(readLatestPresenceSwVersion(currentServer), "跑着当前版 SW 时，没开过提醒也能在 presence 里看到非空版本号").not.toBeNull();
+  });
+  const currentVersion = readLatestPresenceSwVersion(currentServer);
+  expect(currentServer.requestsTo("POST", "/api/alerts/opened")).toEqual([]);
+  cleanup();
+
+  const legacyServer = createAlertsFakeServer();
+  await openBoard("iphone_standalone", "granted", { server: legacyServer });
+  await flushMicrotasks();
+  expect(readLatestPresenceSwVersion(legacyServer), "手机还跑着不会回答新握手的旧版 SW 时，报出的值不能冒充当前新版").not.toBe(currentVersion);
+});
+
+const FIRST_DRAFT = "**结论。**后文接着核对接口，全角标点：逗号，顿号、问号？叹号！还有 mixed 中英 text（括号）……";
+const SECOND_DRAFT = "另一段完全不同的未发草稿，带特殊标记 alpha-7391 与更长的补充说明用来核对长度和字面都不外泄。";
+const DRAFT_FRAGMENTS = ["结论。", "核对接口", "全角标点", "mixed 中英", "alpha-7391", "特殊标记"] as const;
+
+async function dumpFourStorages(scene: ConnectedBoardScene): Promise<string> {
+  const readS = (s: Storage): readonly string[] => {
+    const items: string[] = [];
+    for (let i = 0; i < s.length; i += 1) { const k = s.key(i) ?? ""; items.push(`${k}=${s.getItem(k) ?? ""}`); }
+    return items;
+  };
+  return JSON.stringify({ local: readS(globalThis.localStorage), session: readS(globalThis.sessionStorage), idb: scene.indexedDb.dump(), cache: await dumpCacheEntries(scene.caches) });
+}
+
+it("草稿零落盘与最小通信：有一段没发出去的字时，① 提醒不带 navigate，② 四种浏览器存储都搜不到这段字，③ 页面告诉 SW 的和 SW 记下的都只有「有没有」", async () => {
+  const nowSpy = vi.spyOn(Date, "now").mockReturnValue(SERVER_MS);
+  onTestFinished(() => { nowSpy.mockRestore(); });
+  const scene = await mountConnectedAlertScene({ device: "iphone_standalone", server: createAlertsFakeServer(), snapshot: boardSnapshot(SNAPSHOT_AGENTS) });
+  const user = userEvent.setup();
+  const toggle = (await screen.findByTestId(`project-row-${REBUILD.id}`)).querySelector('[aria-expanded="false"]');
+  if (toggle instanceof HTMLElement) await tap(user, toggle);
+  await tap(user, await screen.findByTestId(`agent-open-${API_WORKER.id}`));
+  const textarea = await screen.findByTestId("composer-textarea");
+
+  scene.clearPageToSwMessages();
+  fireEvent.change(textarea, { target: { value: FIRST_DRAFT } });
+  await flushMicrotasks();
+  const msgsOnFirst = [...scene.pageToSwMessages];
+  const swStoredOnFirst = JSON.stringify([await dumpCacheEntries(scene.caches), scene.indexedDb.dump()]);
+  const dumpAfterFirst = await dumpFourStorages(scene);
+
+  scene.clearPageToSwMessages();
+  fireEvent.change(textarea, { target: { value: "" } });
+  await flushMicrotasks();
+  const msgsOnClear = [...scene.pageToSwMessages];
+
+  scene.clearPageToSwMessages();
+  fireEvent.change(textarea, { target: { value: SECOND_DRAFT } });
+  await flushMicrotasks();
+  const msgsOnSecond = [...scene.pageToSwMessages];
+  const swStoredOnSecond = JSON.stringify([await dumpCacheEntries(scene.caches), scene.indexedDb.dump()]);
+  const dumpAfterSecond = await dumpFourStorages(scene);
+
+  await scene.sw().deliverPush({
+    title: `${COVER_ARTIST.name} · ${COVER_ARTIST.project.name}`, body: "待查看", tag: `agent:${COVER_ARTIST.id}`,
+    url: `/?agent=${encodeURIComponent(COVER_ARTIST.id)}&focus=new_reply`, kind: "new_reply",
+    merged: false, agentId: COVER_ARTIST.id, questionId: null, unreadCounts: { total: 1, waiting: 0, error: 0, newReply: 1 },
+  });
+  expect(shownNavigateUrl(scene.sw().alerts[0]), "① 有草稿时提醒不带 navigate").toBeUndefined();
+  for (const fragment of DRAFT_FRAGMENTS) {
+    expect(dumpAfterFirst, `② 四种存储均不含草稿片段 ${fragment}`).not.toContain(fragment);
+    expect(dumpAfterSecond, `② 四种存储均不含第二段草稿片段 ${fragment}`).not.toContain(fragment);
+  }
+  expect(msgsOnFirst.length, "③ 状态变有草稿时立即告诉 SW").toBeGreaterThan(0);
+  expect(msgsOnClear.length, "③ 状态清空时立即告诉 SW").toBeGreaterThan(0);
+  expect(msgsOnSecond, "③ 两段字面与长度都不同的草稿发给 SW 的消息完全一致").toEqual(msgsOnFirst);
+  expect(swStoredOnSecond, "③ SW 为两段不同草稿记下的持久内容完全一致").toEqual(swStoredOnFirst);
+
+  const PureFlagMsgSchema = z.record(z.string(), z.union([z.string(), z.boolean()]));
+  const onMsg = PureFlagMsgSchema.parse(msgsOnFirst.at(-1));
+  const offMsg = PureFlagMsgSchema.parse(msgsOnClear.at(-1));
+  const stringEntries = (m: Record<string, string | boolean>) => Object.entries(m).filter(([, v]) => typeof v === "string");
+  expect(stringEntries(onMsg), "消息里的字符串字段只能是固定协议标识").toEqual(stringEntries(offMsg));
+  expect(Object.values(onMsg)).toContain(true);
+  expect(Object.values(offMsg)).toContain(false);
 });

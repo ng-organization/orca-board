@@ -1,6 +1,6 @@
 // 提醒测试共用：假后台。按 /api/... 路由回包（回包照 @orca-board/contract 的结构），并按先后记下每个请求的方法、路径、JSON 请求体和带没带 keepalive；
 // 可以让某个路由的下一次请求先挂着，等测试放行再回包。
-import { AgentIdSchema, parseJson } from "@orca-board/contract";
+import { AgentIdSchema, type PendingQuestion, parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { SERVER_MS, SERVER_TIME, VAPID_KEY_OLD } from "./board-alerts-data-test-fixture.ts";
 
@@ -53,11 +53,15 @@ export interface AlertsFakeServer {
   requestsTo(method: string, path: string): readonly RecordedRequest[];
   holdNext(method: string, path: string): Deferred;
   setDevices(devices: readonly DeviceSeed[]): void;
+  setQuestions(questions: readonly PendingQuestion[]): void;
+  setConversationReply(agentId: string, text: string): void;
   setTestPushReply(deviceId: string, reply: TestPushReply): void;
 }
 
 interface ServerState {
   devices: readonly DeviceSeed[];
+  questions: readonly PendingQuestion[];
+  readonly repliesByAgent: Map<string, string>;
   readonly testReplies: Map<string, TestPushReply>;
 }
 
@@ -104,16 +108,46 @@ function replyTestPush(state: ServerState, body: unknown): Response {
   return json({ deviceId, status: reply.status, httpStatus: reply.httpStatus, attemptedAt: SERVER_TIME, reason });
 }
 
-function emptyConversation(rawAgentId: string | undefined): Response {
+function replyConversation(state: ServerState, rawAgentId: string | undefined): Response {
+  const agentId = AgentIdSchema.parse(rawAgentId);
+  const replyText = state.repliesByAgent.get(agentId);
+  if (replyText === undefined) {
+    return json({
+      agentId, serverTime: SERVER_TIME, conversationSeq: 0, hasPreviousSessions: false,
+      mode: "empty", sessionId: null, isCurrentSession: true, blocks: [], olderCursor: null, hasMoreOlder: false,
+    });
+  }
   return json({
-    agentId: AgentIdSchema.parse(rawAgentId), serverTime: SERVER_TIME, conversationSeq: 0, hasPreviousSessions: false,
-    mode: "empty", sessionId: null, isCurrentSession: true, blocks: [], olderCursor: null, hasMoreOlder: false,
+    agentId, serverTime: SERVER_TIME, conversationSeq: 1, hasPreviousSessions: false,
+    mode: "conversation", sessionId: "sess-cur", isCurrentSession: true,
+    blocks: [{
+      id: "b-reply", sessionId: "sess-cur", timestamp: SERVER_TIME,
+      kind: "assistant_reply", text: replyText, isError: false, truncated: false, outputId: null,
+    }],
+    olderCursor: null, hasMoreOlder: false,
+  });
+}
+
+function replyQuestions(state: ServerState): Response {
+  return json({
+    serverTime: SERVER_TIME,
+    totalCount: state.questions.length,
+    questions: state.questions,
+    groups: [],
   });
 }
 
 // 公钥接口一直回旧的那把：换钥测试靠它分出用的是换钥事件里的新公钥，还是又去问了接口。
 const ROUTES: readonly { readonly method: string; readonly path: RegExp; readonly handle: RouteHandler }[] = [
-  { method: "GET", path: /^\/api\/questions$/u, handle: () => json({ serverTime: SERVER_TIME, totalCount: 0, questions: [], groups: [] }) },
+  { method: "GET", path: /^\/api\/questions$/u, handle: ({ state }) => replyQuestions(state) },
+  {
+    method: "POST", path: /^\/api\/questions\/([^/]+)\/answer$/u,
+    handle: ({ state, match }) => {
+      const questionId = match[1] ?? "";
+      state.questions = state.questions.filter((q) => q.id !== questionId);
+      return json({ questionId, serverTime: SERVER_TIME, answer: { kind: "ask_user", answers: [], answeredAt: SERVER_TIME } });
+    },
+  },
   {
     method: "GET", path: /^\/api\/alerts\/push\/config$/u,
     handle: () => json({ vapidPublicKey: VAPID_KEY_OLD, subject: "https://github.com/ng-technology-llc/orca-board", allowedEndpointHosts: ["web.push.apple.com"] }),
@@ -123,20 +157,31 @@ const ROUTES: readonly { readonly method: string; readonly path: RegExp; readonl
     handle: () => json({ deviceId: CURRENT_DEVICE_ID, subscribedAt: SERVER_TIME, vapidPublicKey: VAPID_KEY_OLD }),
   },
   { method: "POST", path: /^\/api\/alerts\/presence$/u, handle: () => json({ serverTime: SERVER_TIME, pushSuppressed: true, suppressUntil: null }) },
+  { method: "POST", path: /^\/api\/alerts\/opened$/u, handle: () => json({ ok: true, recorded: true, serverTime: SERVER_TIME }) },
   { method: "POST", path: /^\/api\/alerts\/push\/test$/u, handle: ({ state, body }) => replyTestPush(state, body) },
   {
     method: "GET", path: /^\/api\/devices$/u,
     handle: ({ state }) => json({ serverTime: SERVER_TIME, currentDeviceId: CURRENT_DEVICE_ID, devices: state.devices.map(deviceJson) }),
   },
-  { method: "GET", path: /^\/api\/agents\/([^/]+)\/conversation$/u, handle: ({ match }) => emptyConversation(match[1]) },
+  { method: "GET", path: /^\/api\/agents\/([^/]+)\/conversation$/u, handle: ({ state, match }) => replyConversation(state, match[1]) },
   {
     method: "POST", path: /^\/api\/agents\/([^/]+)\/read$/u,
     handle: ({ match }) => json({ agentId: AgentIdSchema.parse(match[1]), readUpToTurn: 2, status: "idle", changed: true }),
+  },
+  {
+    method: "POST", path: /^\/api\/agents\/([^/]+)\/images$/u,
+    handle: ({ match }) => json({ imageId: "img:1122334455667788", agentId: AgentIdSchema.parse(match[1]), mimeType: "image/png", sizeBytes: 4, expiresAt: SERVER_TIME }),
+  },
+  {
+    method: "POST", path: /^\/api\/agents\/([^/]+)\/messages$/u,
+    handle: ({ match }) => json({ messageId: "msg:001122334455", agentId: AgentIdSchema.parse(match[1]), deliveryState: "delivered", sentAt: SERVER_TIME, imageCount: 0 }),
   },
 ];
 
 async function readJsonBody(req: Request): Promise<unknown> {
   if (req.method === "GET" || req.method === "HEAD") return null;
+  const contentType = (req.headers.get("content-type") ?? "").toLowerCase();
+  if (contentType.length > 0 && !contentType.includes("application/json")) return null;
   const text = await req.clone().text();
   return text.length === 0 ? null : parseJson(text, z.unknown());
 }
@@ -148,7 +193,7 @@ function routeKey(method: string, path: string): string {
 export function createAlertsFakeServer(): AlertsFakeServer {
   const requests: RecordedRequest[] = [];
   const holds = new Map<string, Deferred[]>();
-  const state: ServerState = { devices: [], testReplies: new Map() };
+  const state: ServerState = { devices: [], questions: [], repliesByAgent: new Map(), testReplies: new Map() };
 
   const fetchImpl: typeof globalThis.fetch = async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
@@ -173,6 +218,50 @@ export function createAlertsFakeServer(): AlertsFakeServer {
       return deferred;
     },
     setDevices: (next) => { state.devices = next; },
+    setQuestions: (next) => { state.questions = next; },
+    setConversationReply: (agentId, text) => { state.repliesByAgent.set(agentId, text); },
     setTestPushReply: (deviceId, reply) => { state.testReplies.set(deviceId, reply); },
   };
+}
+
+const ALERT_OPEN_ROUTES = new Set(["url", "message", "pickup"]);
+
+export interface ParsedOpenedReport {
+  readonly agentId: string | null;
+  readonly route: string | null;
+  readonly hasNonEmptySwVersion: boolean;
+  readonly hasTitleOrBody: boolean;
+  readonly rawText: string;
+}
+
+export function readOpenedAlertReports(server: AlertsFakeServer): readonly ParsedOpenedReport[] {
+  return server.requestsTo("POST", "/api/alerts/opened").map((req) => {
+    const obj = z.record(z.string(), z.unknown()).parse(req.body);
+    const agentId = typeof obj["agentId"] === "string" ? obj["agentId"] : null;
+    let route: string | null = null;
+    let swVersion: unknown = undefined;
+    for (const [key, val] of Object.entries(obj)) {
+      if (key === "agentId") continue;
+      if (typeof val === "string" && ALERT_OPEN_ROUTES.has(val)) route = val;
+      else if (key !== "title" && key !== "body") swVersion = val;
+    }
+    return {
+      agentId,
+      route,
+      hasNonEmptySwVersion: typeof swVersion === "string" && swVersion.trim().length > 0,
+      hasTitleOrBody: Object.hasOwn(obj, "title") || Object.hasOwn(obj, "body"),
+      rawText: JSON.stringify(obj),
+    };
+  });
+}
+
+export function readLatestPresenceSwVersion(server: AlertsFakeServer): string | null {
+  for (const req of [...server.requestsTo("POST", "/api/alerts/presence")].reverse()) {
+    const obj = z.record(z.string(), z.unknown()).parse(req.body);
+    for (const [key, val] of Object.entries(obj)) {
+      if (key === "visible" || key === "interactedAt") continue;
+      if (typeof val === "string" && val.trim().length > 0) return val.trim();
+    }
+  }
+  return null;
 }
