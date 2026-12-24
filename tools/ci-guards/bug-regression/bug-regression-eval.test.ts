@@ -4,9 +4,10 @@ import {
   findChangedTestFiles,
   findChangedTestHelperFiles,
   formatBugRegressionReport,
-  parseVitestJsonReport,
+  parseReplayReport,
+  type ReplayReport,
 } from "./bug-regression-eval.ts";
-import { selectFixtureFiles, findFixtureCandidates } from "./replay-files.ts";
+import { selectFixtureFiles, findFixtureCandidates, isTestCode } from "./replay-files.ts";
 import { findUncountedReasons, type ReplayContext } from "./replay-failures.ts";
 
 const ROOT = "/tmp/old";
@@ -14,8 +15,13 @@ const CONTEXT: ReplayContext = {
   roots: [ROOT],
   isMissingRepoPath: (path) => ["packages/a/cases.json", "packages/a/new.ts", "packages/a/names.json"].includes(path),
   isNewProductModule: (path) => path === "packages/a/new.ts",
-  workspacePackages: new Set(["@orca-board/fresh"]),
+  newPackages: new Set(["@orca-board/fresh"]),
+  isProductExport: (nameOrDir, subpath) =>
+    (nameOrDir === "@orca-board/fresh" && subpath === ".") || (nameOrDir === "packages/a" && subpath === "./sub"),
 };
+
+const reportOf = (parts: Partial<ReplayReport>) =>
+  parseReplayReport(JSON.stringify({ moduleCount: 1, failedTests: [], hookFailures: [], unhandled: [], ...parts }));
 
 it("findChangedTestFiles 只收集新增和修改的 *.test.{ts,tsx}，排除已删除测试与非测试文件", () => {
   expect(
@@ -78,30 +84,11 @@ it("evaluateOldCodeTestRun 拦下缺测试、旧代码全过与未执行任何�
 });
 
 it("evaluateOldCodeTestRun 识别旧代码上的断言失败并生成验收明细报告", () => {
-  const assertionReport = parseVitestJsonReport(
-    JSON.stringify({
-      numTotalTestSuites: 1,
-      numFailedTestSuites: 1,
-      numTotalTests: 1,
-      numFailedTests: 1,
-      success: false,
-      testResults: [
-        {
-          name: "packages/contract/src/demo.test.ts",
-          status: "failed",
-          message: "",
-          assertionResults: [
-            {
-              fullName: "复现 #99：空字符串应返回错误",
-              status: "failed",
-              failureMessages: ["AssertionError: expected true to be false"],
-            },
-          ],
-        },
-      ],
-    }),
-  );
-
+  const assertionReport = reportOf({
+    failedTests: [
+      { file: "packages/contract/src/demo.test.ts", testName: "复现 #99：空字符串应返回错误", messages: ["AssertionError: expected true to be false"] },
+    ],
+  });
   const assertionEval = evaluateOldCodeTestRun({
     testedFiles: ["packages/contract/src/demo.test.ts"],
     exitCode: 1,
@@ -119,6 +106,7 @@ it("evaluateOldCodeTestRun 识别旧代码上的断言失败并生成验收明�
     headSha: "bbbb222",
     testedFiles: ["packages/contract/src/demo.test.ts"],
     carriedFiles: ["packages/contract/src/demo.json"],
+    leftBehindFiles: [],
     evaluation: assertionEval,
     rawStdout: "",
     rawStderr: "",
@@ -128,23 +116,9 @@ it("evaluateOldCodeTestRun 识别旧代码上的断言失败并生成验收明�
 });
 
 it("evaluateOldCodeTestRun 识别旧代码上的套件加载/导入失败并提醒验收重点核对", () => {
-  const loadFailureReport = parseVitestJsonReport(
-    JSON.stringify({
-      numTotalTestSuites: 1,
-      numFailedTestSuites: 1,
-      numTotalTests: 0,
-      numFailedTests: 0,
-      success: false,
-      testResults: [
-        {
-          name: "packages/contract/src/new-export.test.ts",
-          status: "failed",
-          message: "SyntaxError: missing export 'parseDevice'",
-          assertionResults: [],
-        },
-      ],
-    }),
-  );
+  const loadFailureReport = reportOf({
+    hookFailures: [{ file: "packages/contract/src/new-export.test.ts", scope: "", messages: ["SyntaxError: missing export 'parseDevice'"] }],
+  });
   const loadEval = evaluateOldCodeTestRun({
     testedFiles: ["packages/contract/src/new-export.test.ts"],
     exitCode: 1,
@@ -210,9 +184,7 @@ it("新增的产品模块和新工作区包、临时目录缺文件、运行时�
 });
 
 it("报告没列出失败时按进程错误输出判；一条算数的都没有就变红", () => {
-  const report = parseVitestJsonReport(
-    JSON.stringify({ numTotalTestSuites: 1, numFailedTestSuites: 0, numTotalTests: 1, numFailedTests: 0, success: false }),
-  );
+  const report = reportOf({});
   const run = (stderr: string) =>
     evaluateOldCodeTestRun({ testedFiles: ["a.test.ts"], exitCode: 1, stdout: "", stderr, report, context: CONTEXT });
   expect(run(`ENOENT: no such file or directory, open '${ROOT}/packages/a/cases.json'`).failureKind).toBe("not_reproduced");
@@ -250,5 +222,55 @@ it("夹具按位置和谁在读来认，产品在读的和配置不带", () => {
       },
     ],
   });
-  expect(selected).toEqual(["packages/a/src/cases.json", "packages/a/src/screens/idle.txt", "packages/a/src/testing/raw.sql"]);
+  expect(selected.carried).toEqual(["packages/a/src/cases.json", "packages/a/src/screens/idle.txt", "packages/a/src/testing/raw.sql"]);
+});
+
+it("一处失败只看第一条错误，里层缺东西后的收尾报错也不算；别处有算数的照旧通过", () => {
+  const gone = `Error: ENOENT: no such file or directory, open '${ROOT}/packages/a/cases.json'`;
+  const later = "TypeError: Cannot read properties of undefined";
+  const verdict = (parts: Partial<ReplayReport>) =>
+    evaluateOldCodeTestRun({ testedFiles: ["a.test.ts"], exitCode: 1, stdout: "", stderr: "", report: reportOf(parts), context: CONTEXT }).ok;
+  const test = (messages: string[]) => ({ file: "a", testName: "d > t", messages });
+  const hook = (scope: string, messages: string[]) => ({ file: "a", scope, messages });
+
+  expect(verdict({ failedTests: [test([gone, later])] })).toBe(false);
+  expect(verdict({ hookFailures: [hook("d", [gone, later])] })).toBe(false);
+  expect(verdict({ failedTests: [test([gone])], hookFailures: [hook("", [later])] })).toBe(false);
+  expect(verdict({ hookFailures: [hook("d", [gone]), hook("", [later])] })).toBe(false);
+  expect(verdict({ hookFailures: [hook("d", [""])] })).toBe(false);
+  expect(verdict({ hookFailures: [hook("d", [`读配置失败\nCaused by: ${gone}`])] })).toBe(false);
+  expect(verdict({ failedTests: [test([later, gone])] })).toBe(true);
+  expect(verdict({ failedTests: [test([gone])], hookFailures: [hook("e", [later])] })).toBe(true);
+});
+
+it("夹具位置的文件只认完整路径；页面文件要在不含代码的目录里；没带的写进清单", () => {
+  const candidates = ["a/b/fixtures/settings.json", "a/b/pages/card.html", "a/b/index.html", "a/b/table.toml"];
+  const selected = selectFixtureFiles({
+    candidates,
+    manifests: [],
+    codeDirs: new Set(["a", "a/b"]),
+    sources: [
+      { path: "a/b/cfg.ts", text: 'load("settings.json"); load("table.toml");' },
+      { path: "a/b/x.test.ts", text: 'read("fixtures/settings.json", "pages/card.html", "index.html", "table.toml");' },
+    ],
+  });
+  expect(selected).toEqual({
+    carried: ["a/b/fixtures/settings.json", "a/b/pages/card.html"],
+    leftBehind: ["a/b/index.html", "a/b/table.toml"],
+  });
+});
+
+it("新开的包出口指向产品代码才算，早就有的仓内包没连上不算", () => {
+  const from = `imported from ${ROOT}/packages/a/x.test.ts`;
+  expect(reasons(`Cannot find package '@orca-board/charters' ${from}`)).toEqual(["missing_module:@orca-board/charters"]);
+  expect(reasons(`"./helpers" is not exported under the conditions ["node"] from package ${ROOT}/packages/a`)).toEqual([
+    "missing_module:packages/a 的 ./helpers",
+  ]);
+});
+
+it("eslint.config.ts 认作测试代码的文件名，这里也认", () => {
+  for (const name of ["test-fixture", "x-test-helper", "x-test-helpers", "test-helper", "x-test-utils", "test-utils", "x.e2e-helper"]) {
+    expect(isTestCode(`packages/a/src/${name}.ts`), name).toBe(true);
+  }
+  expect(isTestCode("packages/a/src/latest-utils.ts")).toBe(false);
 });

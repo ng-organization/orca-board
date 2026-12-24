@@ -14,10 +14,11 @@ import {
   findChangedTestFiles,
   findChangedTestHelperFiles,
   formatBugRegressionReport,
-  parseVitestJsonReport,
+  parseReplayReport,
   type BugRegressionRunResult,
-  type VitestJsonReport,
+  type ReplayReport,
 } from "./bug-regression-eval.ts";
+import { REPLAY_REPORT_ENV, REPLAY_REPORTER_PATH } from "./replay-reporter.ts";
 import {
   checkoutHeadFiles,
   findChangedFixtureFiles,
@@ -125,14 +126,14 @@ async function runWorktreeVitest(params: {
   const vitestArgs = [
     "run",
     "--reporter=verbose",
-    "--reporter=json",
-    `--outputFile=${params.reportPath}`,
+    `--reporter=${REPLAY_REPORTER_PATH}`,
     ...params.testedFiles,
   ];
   const localBinDir = join(params.worktreeDir, "node_modules", ".bin");
   const existingPath = params.ciEnv["PATH"] ?? "";
   const envWithLocalBin: Record<string, string | undefined> = {
     ...params.ciEnv,
+    [REPLAY_REPORT_ENV]: params.reportPath,
     PATH: existingPath.length > 0 ? `${localBinDir}${delimiter}${existingPath}` : localBinDir,
   };
   const vitestEntry = join(params.worktreeDir, "node_modules", "vitest", "vitest.mjs");
@@ -152,14 +153,12 @@ async function runWorktreeVitest(params: {
   });
 }
 
-async function readOptionalVitestReport(
-  reportPath: string,
-): Promise<VitestJsonReport | null> {
+async function readOptionalReport(reportPath: string): Promise<ReplayReport | null> {
   try {
-    return parseVitestJsonReport(await readFile(reportPath, "utf8"));
+    return parseReplayReport(await readFile(reportPath, "utf8"));
   } catch (err: unknown) {
     if (isEnoentError(err)) return null;
-    throw new Error(`解析旧代码 Vitest JSON 报告失败：${formatUnknownError(err)}`, {
+    throw new Error(`解析旧代码测试报告失败：${formatUnknownError(err)}`, {
       cause: err,
     });
   }
@@ -209,15 +208,13 @@ async function executeOldWorktreeVitest(params: {
     ciEnv,
   );
   const tree = await readHeadTree(params.cwd, params.headSha);
-  const carriedFiles = [
-    ...params.helperFiles,
-    ...(await findChangedFixtureFiles({
-      cwd: params.cwd,
-      headSha: params.headSha,
-      tree,
-      changedFiles: params.changedFiles,
-    })),
-  ];
+  const fixtures = await findChangedFixtureFiles({
+    cwd: params.cwd,
+    headSha: params.headSha,
+    tree,
+    changedFiles: params.changedFiles,
+  });
+  const carriedFiles = [...params.helperFiles, ...fixtures.carried];
   await checkoutHeadFiles(params.worktreeDir, params.headSha, [...params.testedFiles, ...carriedFiles]);
   const runResult = await runWorktreeVitest({
     worktreeDir: params.worktreeDir,
@@ -225,7 +222,7 @@ async function executeOldWorktreeVitest(params: {
     testedFiles: params.testedFiles,
     ciEnv,
   });
-  const report = await readOptionalVitestReport(params.reportPath);
+  const report = await readOptionalReport(params.reportPath);
   const evaluation = evaluateOldCodeTestRun({
     testedFiles: params.testedFiles,
     exitCode: runResult.code,
@@ -240,10 +237,24 @@ async function executeOldWorktreeVitest(params: {
     headSha: params.headSha,
     testedFiles: params.testedFiles,
     carriedFiles,
+    leftBehindFiles: fixtures.leftBehind,
     evaluation,
     rawStdout: runResult.stdout,
     rawStderr: runResult.stderr,
   };
+}
+
+const NOTHING_MISSING = {
+  roots: [],
+  isMissingRepoPath: () => false,
+  isNewProductModule: () => false,
+  newPackages: new Set<string>(),
+  isProductExport: () => false,
+};
+
+async function resolveCommit(cwd: string, ref: string): Promise<string> {
+  const out = await runCommandBuffer("git", ["rev-parse", "--verify", `${ref}^{commit}`], cwd);
+  return out.toString("utf8").trim();
 }
 
 /**
@@ -254,7 +265,9 @@ export async function runBugRegressionCheck(params: {
   readonly mergeBaseSha: string;
   readonly headSha: string;
 }): Promise<BugRegressionRunResult> {
-  const changedFiles = await listGitDiffChangedFiles(params.cwd, params.mergeBaseSha, params.headSha);
+  // `HEAD` 这类写法在旧代码工作树里指向合并基准，先在这里定成提交号。
+  const headSha = await resolveCommit(params.cwd, params.headSha);
+  const changedFiles = await listGitDiffChangedFiles(params.cwd, params.mergeBaseSha, headSha);
   const testedFiles = findChangedTestFiles(changedFiles);
   const helperFiles = findChangedTestHelperFiles(changedFiles);
   if (testedFiles.length === 0) {
@@ -264,14 +277,15 @@ export async function runBugRegressionCheck(params: {
       stdout: "",
       stderr: "",
       report: null,
-      context: { roots: [], isMissingRepoPath: () => false, isNewProductModule: () => false, workspacePackages: new Set() },
+      context: NOTHING_MISSING,
     });
     return {
       ok: false,
       mergeBaseSha: params.mergeBaseSha,
-      headSha: params.headSha,
+      headSha,
       testedFiles,
       carriedFiles: [],
+      leftBehindFiles: [],
       evaluation,
       rawStdout: "",
       rawStderr: "",
@@ -280,14 +294,14 @@ export async function runBugRegressionCheck(params: {
 
   const tempRoot = await mkdtemp(join(tmpdir(), "orca-bug-regression-"));
   const worktreeDir = join(tempRoot, "old-worktree");
-  const reportPath = join(tempRoot, "vitest-report.json");
+  const reportPath = join(tempRoot, "replay-report.json");
   const state = { reusedSkeleton: false };
 
   try {
     return await executeOldWorktreeVitest({
       cwd: params.cwd,
       mergeBaseSha: params.mergeBaseSha,
-      headSha: params.headSha,
+      headSha,
       worktreeDir,
       reportPath,
       testedFiles,

@@ -9,9 +9,8 @@ import { RepoRelativePathSchema, runCommandBuffer } from "../../quality/check-sh
 import { readGitBlobText } from "../pr-policy/base-config-sync.ts";
 import type { ChangedFileEntry } from "../pr-policy/policy.ts";
 import type { ReplayContext } from "./replay-failures.ts";
-import { findFixtureCandidates, isCodeFile, isTestCode, selectFixtureFiles, type SourceText } from "./replay-files.ts";
+import { findFixtureCandidates, isCodeFile, isTestCode, selectFixtureFiles, type FixtureSelection, type SourceText } from "./replay-files.ts";
 
-const PackageNameSchema = z.object({ name: z.string().optional() });
 /** 几乎每个文件都提到的目录名，拿来筛代码等于没筛。 */
 const TOO_COMMON = new Set(["apps", "packages", "tools", "src"]);
 
@@ -85,9 +84,9 @@ export async function findChangedFixtureFiles(params: {
   readonly headSha: string;
   readonly tree: HeadTree;
   readonly changedFiles: readonly ChangedFileEntry[];
-}): Promise<readonly string[]> {
+}): Promise<FixtureSelection> {
   const candidates = findFixtureCandidates(params.changedFiles);
-  if (candidates.length === 0) return [];
+  if (candidates.length === 0) return { carried: [], leftBehind: [] };
   const sourcePaths = await findMentioningSources(params.cwd, params.headSha, candidates);
   const manifestPaths = [...params.tree.files].filter(
     (path) => posix.basename(path) === "package.json" || path.startsWith(".github/"),
@@ -104,15 +103,26 @@ export async function findChangedFixtureFiles(params: {
   });
 }
 
-async function readWorkspacePackageNames(cwd: string, headSha: string, tree: HeadTree): Promise<ReadonlySet<string>> {
-  const manifests = [...tree.files].filter((path) => posix.basename(path) === "package.json");
-  const names = await Promise.all(
+const ManifestSchema = z.object({ name: z.string().optional(), exports: z.unknown().optional() });
+
+interface WorkspacePackage {
+  readonly name: string;
+  readonly dir: string;
+  readonly exports: unknown;
+}
+
+async function readWorkspacePackages(cwd: string, sha: string): Promise<readonly WorkspacePackage[]> {
+  const listed = nulList(await runCommandBuffer("git", ["ls-tree", "-r", "-z", "--name-only", sha], cwd));
+  const manifests = listed.filter((path) => posix.basename(path) === "package.json");
+  const packages = await Promise.all(
     manifests.map(async (path) => {
-      const text = await readGitBlobText(cwd, headSha, path);
-      return text === null ? undefined : parseJson(text, PackageNameSchema).name;
+      const text = await readGitBlobText(cwd, sha, path);
+      if (text === null) return null;
+      const { name, exports } = parseJson(text, ManifestSchema);
+      return name === undefined ? null : { name, exports, dir: posix.dirname(path) };
     }),
   );
-  return new Set(names.filter((name) => name !== undefined));
+  return packages.filter((item) => item !== null);
 }
 
 /** 用 git 检出：字节、可执行位、符号链接都和 PR 版本一样。 */
@@ -121,20 +131,51 @@ export async function checkoutHeadFiles(worktreeDir: string, headSha: string, pa
   await runCommandBuffer("git", ["checkout", headSha, "--", ...validated], worktreeDir);
 }
 
+/** `exports` 里这个子路径指向的文件（条件导出的各个分支都算上）。 */
+export function exportTargets(exports: unknown, subpath: string): readonly string[] {
+  const leaves = (value: unknown, star: string): readonly string[] => {
+    if (typeof value === "string") return [value.replaceAll("*", star)];
+    if (typeof value !== "object" || value === null) return [];
+    return Object.values(value).flatMap((item) => leaves(item, star));
+  };
+  const keyed = typeof exports === "object" && exports !== null && Object.keys(exports).some((key) => key.startsWith("."));
+  const entries: readonly (readonly [string, unknown])[] = keyed ? Object.entries(exports as object) : [[".", exports]];
+  for (const [key, value] of entries) {
+    const [before = "", after] = key.split("*");
+    if (after === undefined) {
+      if (key === subpath) return leaves(value, "");
+    } else if (subpath.startsWith(before) && subpath.endsWith(after)) {
+      return leaves(value, subpath.slice(before.length, subpath.length - after.length));
+    }
+  }
+  return [];
+}
+
 /** 判失败算不算数时要问的几件事。 */
 export async function buildReplayContext(params: {
   readonly cwd: string;
+  readonly mergeBaseSha: string;
   readonly headSha: string;
   readonly worktreeDir: string;
   readonly tree: HeadTree;
 }): Promise<ReplayContext> {
   const isMissingRepoPath = (path: string): boolean =>
     params.tree.paths.has(path) && !existsSync(join(params.worktreeDir, path));
+  const isProductCode = (path: string): boolean => params.tree.files.has(path) && isCodeFile(path) && !isTestCode(path);
+  const [headPackages, basePackages] = await Promise.all([
+    readWorkspacePackages(params.cwd, params.headSha),
+    readWorkspacePackages(params.cwd, params.mergeBaseSha),
+  ]);
+  const baseNames = new Set(basePackages.map((item) => item.name));
   return {
     roots: [...new Set([params.worktreeDir, await realpath(params.worktreeDir)])],
     isMissingRepoPath,
-    isNewProductModule: (path) =>
-      params.tree.files.has(path) && isCodeFile(path) && !isTestCode(path) && isMissingRepoPath(path),
-    workspacePackages: await readWorkspacePackageNames(params.cwd, params.headSha, params.tree),
+    isNewProductModule: (path) => isProductCode(path) && isMissingRepoPath(path),
+    newPackages: new Set(headPackages.map((item) => item.name).filter((name) => !baseNames.has(name))),
+    isProductExport: (nameOrDir, subpath) => {
+      const found = headPackages.find((item) => item.name === nameOrDir || item.dir === nameOrDir);
+      if (found === undefined) return false;
+      return exportTargets(found.exports, subpath).some((target) => isProductCode(posix.join(found.dir, target)));
+    },
   };
 }
