@@ -340,7 +340,7 @@ export const OpenJournalIssueSchema = z.strictObject({
   projectId: ProjectIdSchema,
   repo: JournalRepoSchema.nullable(),
   issue: IssueNumberSchema,
-  /** The group that recorded the latest entry of the issue. */
+  /** The group asked about; without one, the group that worked on the issue last and is still there, else the last that did. */
   groupId: WorkGroupDocGroupIdSchema,
   progress: JournalProgressSchema,
 });
