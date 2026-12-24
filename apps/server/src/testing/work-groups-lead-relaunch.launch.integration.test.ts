@@ -122,12 +122,12 @@ it("标准 2：登记进来的负责人原来没有的 orca.* 标签，重起后
 });
 
 describe("标准 3：新终端有终端名，挂在旧负责人原来的上级下面", () => {
-  it("后台起的负责人：终端名和上级都跟第一次起的一样", async () => {
+  it("后台起的负责人：上级跟第一次起的一样，终端名是旧名加 -r2（旧的还活着，占着原名）", async () => {
     const rig = await bootRelaunch();
     const { lead } = await startPlacedLead(rig);
     expect([typeof lead.params.name, typeof lead.params.parent], "第一次起时就有终端名和上级").toEqual(["string", "string"]);
     const next = await relaunchLead(rig, lead.address);
-    expect({ name: next.params.name, parent: next.params.parent }).toEqual({ name: lead.params.name, parent: lead.params.parent });
+    expect({ name: next.params.name, parent: next.params.parent }).toEqual({ name: `${String(lead.params.name)}-r2`, parent: lead.params.parent });
   });
 
   it("登记进来的负责人：挂回它自己原来的上级，不是后台的底座", async () => {

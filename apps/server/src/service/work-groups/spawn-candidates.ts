@@ -213,7 +213,7 @@ async function tryCandidate(ctx: ProbingContext, candidate: RoleCandidate, avail
   const located = locateCandidate(ctx, candidate.role);
   if (!located.ok) return { kind: "stop", error: located };
   const pick = await pickSpawnAccount({
-    deps: ctx.deps, validated: located.value, roles: ctx.roles, aiPrograms: ctx.aiPrograms, listed: ctx.listed,
+    deps: ctx.deps, validated: located.value, aiPrograms: ctx.aiPrograms, listed: ctx.listed,
     snapshotCapturedAtMs: ctx.snapshotCapturedAtMs, machineCtx: ctx.machineCtx,
     ...(ctx.checksStartedAtMs !== undefined ? { checksStartedAtMs: ctx.checksStartedAtMs } : {}),
   });
