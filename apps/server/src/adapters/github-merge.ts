@@ -168,7 +168,7 @@ async function refuseMergeCommits(
   const rebases = plan.usedMergeQueue ? inspected.queueMergeMethod === "REBASE" : plan.mergeMethod === "rebase";
   if (!rebases || inspected.hasMergeCommit === false) return null;
   const { headRefOid, prNumber, baseRefName } = inspected;
-  let found = inspected.hasMergeCommit;
+  let found: boolean | null = inspected.hasMergeCommit;
   const target = parseGithubRemote(params.remote);
   if (found === null && target !== null) {
     const raw = await runGh(ctx, buildCompareArgv(target, baseRefName, headRefOid));
