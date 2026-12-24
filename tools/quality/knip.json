@@ -9,6 +9,7 @@
         "tools/ci-guards/flaky-ledger/record-merge-queue-flaky.ts",
         "tools/guard/owner-quote/owner-quote.ts",
         "tools/quality/audit-scripts.ts",
+        "tools/quality/legacy-tests/baseline-legacy-tests.ts",
         "tools/quality/lint/run-lint.ts",
         "tools/release/release-*.ts",
         "tools/testing/ios-sim-check/ios-sim-check.ts"
