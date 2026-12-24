@@ -1,15 +1,15 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import {
-  RepoRelativePathSchema,
   formatUnknownError,
   isEnoentError,
   runCommandBuffer,
 } from "../../quality/check-shared.ts";
 import { buildCiCheckEnv } from "../ci-env/ci-env.ts";
-import { listGitDiffChangedFiles, readGitBlobText } from "../pr-policy/base-config-sync.ts";
+import { listGitDiffChangedFiles } from "../pr-policy/base-config-sync.ts";
 import {
   evaluateOldCodeTestRun,
   findChangedTestFiles,
@@ -19,6 +19,15 @@ import {
   type BugRegressionRunResult,
   type VitestJsonReport,
 } from "./bug-regression-eval.ts";
+import { isCodeFile, isTestCode } from "./replay-files.ts";
+import type { ReplayContext } from "./replay-failures.ts";
+import {
+  checkoutHeadFiles,
+  findChangedFixtureFiles,
+  readHeadTree,
+  readWorkspacePackageNames,
+  type HeadTree,
+} from "./replay-git.ts";
 import {
   tryPrepareReusableWorktreeDeps,
   unlinkReusableWorktreeNodeModules,
@@ -147,24 +156,6 @@ async function runWorktreeVitest(params: {
   });
 }
 
-async function copyHeadTestFilesToWorktree(params: {
-  readonly cwd: string;
-  readonly headSha: string;
-  readonly worktreeDir: string;
-  readonly testedFiles: readonly string[];
-}): Promise<void> {
-  for (const testFile of params.testedFiles) {
-    const validated = RepoRelativePathSchema.parse(testFile);
-    const content = await readGitBlobText(params.cwd, params.headSha, validated);
-    if (content === null) {
-      throw new Error(`无法从 ${params.headSha} 读取测试文件 ${validated}`);
-    }
-    const targetPath = join(params.worktreeDir, validated);
-    await mkdir(dirname(targetPath), { recursive: true });
-    await writeFile(targetPath, content, "utf8");
-  }
-}
-
 async function readOptionalVitestReport(
   reportPath: string,
 ): Promise<VitestJsonReport | null> {
@@ -199,6 +190,23 @@ async function cleanupWorktree(params: {
   await rm(params.tempRoot, { recursive: true, force: true });
 }
 
+async function buildReplayContext(params: {
+  readonly cwd: string;
+  readonly headSha: string;
+  readonly worktreeDir: string;
+  readonly tree: HeadTree;
+}): Promise<ReplayContext> {
+  const isMissingRepoPath = (path: string): boolean =>
+    params.tree.paths.has(path) && !existsSync(join(params.worktreeDir, path));
+  return {
+    roots: [...new Set([params.worktreeDir, await realpath(params.worktreeDir)])],
+    isMissingRepoPath,
+    isNewProductModule: (path) =>
+      params.tree.files.has(path) && isCodeFile(path) && !isTestCode(path) && isMissingRepoPath(path),
+    workspacePackages: await readWorkspacePackageNames(params.cwd, params.headSha, params.tree),
+  };
+}
+
 async function executeOldWorktreeVitest(params: {
   readonly cwd: string;
   readonly mergeBaseSha: string;
@@ -207,6 +215,7 @@ async function executeOldWorktreeVitest(params: {
   readonly reportPath: string;
   readonly testedFiles: readonly string[];
   readonly helperFiles: readonly string[];
+  readonly changedFiles: Awaited<ReturnType<typeof listGitDiffChangedFiles>>;
   readonly state: { reusedSkeleton: boolean };
 }): Promise<BugRegressionRunResult> {
   const ciEnv = buildCiCheckEnv(process.env);
@@ -220,12 +229,17 @@ async function executeOldWorktreeVitest(params: {
     params.worktreeDir,
     ciEnv,
   );
-  await copyHeadTestFilesToWorktree({
-    cwd: params.cwd,
-    headSha: params.headSha,
-    worktreeDir: params.worktreeDir,
-    testedFiles: [...params.testedFiles, ...params.helperFiles],
-  });
+  const tree = await readHeadTree(params.cwd, params.headSha);
+  const carriedFiles = [
+    ...params.helperFiles,
+    ...(await findChangedFixtureFiles({
+      cwd: params.cwd,
+      headSha: params.headSha,
+      tree,
+      changedFiles: params.changedFiles,
+    })),
+  ];
+  await checkoutHeadFiles(params.worktreeDir, params.headSha, [...params.testedFiles, ...carriedFiles]);
   const runResult = await runWorktreeVitest({
     worktreeDir: params.worktreeDir,
     reportPath: params.reportPath,
@@ -239,12 +253,14 @@ async function executeOldWorktreeVitest(params: {
     stdout: runResult.stdout,
     stderr: runResult.stderr,
     report,
+    context: await buildReplayContext({ ...params, tree }),
   });
   return {
     ok: evaluation.ok,
     mergeBaseSha: params.mergeBaseSha,
     headSha: params.headSha,
     testedFiles: params.testedFiles,
+    carriedFiles,
     evaluation,
     rawStdout: runResult.stdout,
     rawStderr: runResult.stderr,
@@ -269,12 +285,14 @@ export async function runBugRegressionCheck(params: {
       stdout: "",
       stderr: "",
       report: null,
+      context: { roots: [], isMissingRepoPath: () => false, isNewProductModule: () => false, workspacePackages: new Set() },
     });
     return {
       ok: false,
       mergeBaseSha: params.mergeBaseSha,
       headSha: params.headSha,
       testedFiles,
+      carriedFiles: [],
       evaluation,
       rawStdout: "",
       rawStderr: "",
@@ -295,6 +313,7 @@ export async function runBugRegressionCheck(params: {
       reportPath,
       testedFiles,
       helperFiles,
+      changedFiles,
       state,
     });
   } finally {
