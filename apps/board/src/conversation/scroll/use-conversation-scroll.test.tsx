@@ -96,7 +96,7 @@ function mountScrollHarness(store: ConversationStore) {
     fetch: () => Promise.resolve(new Response("Not Found", { status: 404 })),
   });
   const noop = (): void => undefined;
-  const agent = createWorkingAgent();
+  let agent = createWorkingAgent();
   const view = () => (
     <QueryClientProvider client={queryClient}>
       <ConversationMessageList
@@ -125,6 +125,10 @@ function mountScrollHarness(store: ConversationStore) {
     setClientHeight: (next: number) => { metrics.clientHeight = next; },
     setScrollHeight: (next: number) => { metrics.scrollHeight = next; },
     sync: () => { rerender(view()); },
+    finishTurn: () => {
+      agent = { ...agent, status: "idle" };
+      rerender(view());
+    },
   };
 }
 
@@ -175,6 +179,101 @@ it("keeps scroll pinned to bottom on conversation_block_updated when at bottom a
   );
   sync();
   expect(scroller.scrollTop).toBe(40);
+});
+
+function captureResizeObservers(): { readonly fire: () => void; readonly restore: () => void } {
+  const callbacks: (() => void)[] = [];
+  const original = globalThis.ResizeObserver;
+  class StubResizeObserver {
+    constructor(cb: ResizeObserverCallback) {
+      callbacks.push(() => { cb([], this); });
+    }
+    observe(): void { /* registered */ }
+    unobserve(): void { /* noop */ }
+    disconnect(): void { /* noop */ }
+  }
+  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: StubResizeObserver });
+  return {
+    fire: () => { for (const cb of callbacks) cb(); },
+    restore: () => {
+      Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: original });
+    },
+  };
+}
+
+function appendRunningTool(store: ConversationStore, seq: number, id: string): void {
+  store.applyEvent(
+    ConversationEventSchema.parse({
+      kind: "conversation_blocks_appended",
+      seq,
+      serverTime: "2026-12-16T08:00:09.000Z",
+      agentId: "m1:t1",
+      sessionId: "sess-scroll",
+      blocks: [makeRunningToolPayload(id, "running")],
+    }),
+  );
+}
+
+// #1728: the browser reports a scroll on the next frame, so new content can render before the scroll event arrives.
+it("does not pull the page back when content arrives before the upward scroll is reported", () => {
+  const store = createSeededScrollStore();
+  const { scroller, setScrollHeight, sync } = mountScrollHarness(store);
+  scroller.scrollTop = 200;
+  fireEvent.scroll(scroller);
+
+  scroller.scrollTop = 0;
+  setScrollHeight(700);
+  appendRunningTool(store, 2, "t-late");
+  sync();
+  expect(scroller.scrollTop).toBe(0);
+  expect(screen.queryByRole("button", { name: "有新消息" })).not.toBeNull();
+});
+
+it("does not pull the page back when the turn ends before the upward scroll is reported", () => {
+  const store = createSeededScrollStore();
+  const { scroller, finishTurn } = mountScrollHarness(store);
+  scroller.scrollTop = 200;
+  fireEvent.scroll(scroller);
+
+  scroller.scrollTop = 0;
+  finishTurn();
+  expect(scroller.scrollTop).toBe(0);
+});
+
+it("does not pull the page back when the container resizes before the upward scroll is reported", () => {
+  const observers = captureResizeObservers();
+  try {
+    const store = createSeededScrollStore();
+    const { scroller, setClientHeight, sync } = mountScrollHarness(store);
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
+
+    scroller.scrollTop = 0;
+    setClientHeight(240);
+    observers.fire();
+    expect(scroller.scrollTop).toBe(0);
+
+    appendRunningTool(store, 2, "t-late");
+    sync();
+    expect(scroller.scrollTop).toBe(0);
+    expect(screen.queryByRole("button", { name: "有新消息" })).not.toBeNull();
+  } finally {
+    observers.restore();
+  }
+});
+
+it("keeps following when shorter content moved the position up but the page is still at the bottom", () => {
+  const store = createSeededScrollStore();
+  const { scroller, setScrollHeight, sync } = mountScrollHarness(store);
+  scroller.scrollTop = 200;
+  fireEvent.scroll(scroller);
+
+  // What the browser does on its own when content gets shorter: the position is clamped to the new bottom.
+  setScrollHeight(450);
+  scroller.scrollTop = 50;
+  appendRunningTool(store, 2, "t-late");
+  sync();
+  expect(scroller.scrollTop).toBe(450);
 });
 
 it("keeps scroll pinned to bottom on queue updates and when container height shrinks on mobile keyboard open", () => {
