@@ -88,18 +88,39 @@ function writeFakeTailscale(root: string): string {
 }
 
 // Recorded on every page, printed only when something failed. Times are ms since navigation start.
-// taps = what each touch / click landed on; marks = how far opening the home list got.
+// taps = what each touch / click landed on (and menus coming and going); marks = how far opening the home list got.
 const PAGE_WATCH = `(() => {
   const scene = window.__scene = { marks: {}, taps: [] };
   const now = () => Math.round(performance.now());
   const mark = (name) => { scene.marks[name] ??= now(); };
-  for (const type of ["touchend", "click"]) {
+  // The number tells nodes apart: a new number for the same test id means the element was replaced.
+  const serials = new WeakMap();
+  let lastSerial = 0;
+  const nameOf = (el) => {
+    const node = el?.closest?.("[data-testid]");
+    if (!node) return el?.tagName ?? "nothing";
+    if (!serials.has(node)) serials.set(node, ++lastSerial);
+    return node.getAttribute("data-testid") + "#" + serials.get(node);
+  };
+  for (const type of ["touchstart", "touchend", "click"]) {
     document.addEventListener(type, (e) => {
-      const at = e.changedTouches?.[0] ?? e;
-      const on = e.target.closest("[data-testid]")?.getAttribute("data-testid") ?? e.target.tagName;
-      scene.taps.push(now() + " " + type + " " + on + " at " + Math.round(at.clientX) + "," + Math.round(at.clientY));
+      const at = e.touches?.[0] ?? e.changedTouches?.[0] ?? e;
+      const hit = nameOf(document.elementFromPoint(at.clientX, at.clientY));
+      scene.taps.push(now() + " " + type + " " + nameOf(e.target) + " at " + Math.round(at.clientX) + "," + Math.round(at.clientY) + " connected=" + e.target.isConnected + " hit=" + hit);
     }, true);
   }
+  // Menus and their items coming and going, so a menu redrawn under a tap shows.
+  new MutationObserver((records) => {
+    for (const record of records) {
+      for (const [verb, nodes] of [["added", record.addedNodes], ["removed", record.removedNodes]]) {
+        for (const node of nodes) {
+          if (!(node instanceof Element)) continue;
+          const menus = [node, ...node.querySelectorAll('[role^="menu"]')].filter((el) => el.matches('[role^="menu"]'));
+          for (const el of menus) scene.taps.push(now() + " " + verb + " " + nameOf(el));
+        }
+      }
+    }
+  }).observe(document, { subtree: true, childList: true });
   document.addEventListener("DOMContentLoaded", () => mark("domReady"));
   window.addEventListener("load", () => mark("loaded"));
   const rows = new MutationObserver(() => {
