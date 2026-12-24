@@ -129,10 +129,14 @@ async function injectBackdoorIntoArchive(params: {
   );
 }
 
-it("packages 4 reproducible archives from clean git commit and verifies 1-to-1 rebuild before signing", async () => {
+// Packing and the pre-signing rebuild are separate tests so each stays well inside the e2e timeout.
+it("packages 4 reproducible archives from clean git commit", async () => {
   const fx = await getSharedPackedFixture();
   expect(fx.packed.archivePaths).toHaveLength(RELEASE_TARGETS.length);
+});
 
+it("verifies the packed archives 1-to-1 against a clean rebuild before signing them", async () => {
+  const fx = await getSharedPackedFixture();
   const workDir = await mkdtemp(join(tmpdir(), "orca-release-e2e-ok-"));
   perTestDirs.push(workDir);
   const outDir = await clonePackedReleaseDir(fx, join(workDir, "dist-release"));

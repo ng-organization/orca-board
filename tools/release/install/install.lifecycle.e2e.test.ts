@@ -24,6 +24,7 @@ let sb: Sandbox;
 let server: ReleaseServer;
 let v1: WrittenRelease;
 let v2: WrittenRelease;
+let hostPack: { readonly archivePath: string; readonly commitSha: string };
 let guardedBefore: ReadonlyMap<string, string>;
 
 const freePort = (): Promise<number> => new Promise((done, fail) => {
@@ -84,7 +85,7 @@ async function expectShimRuntimeAlive(): Promise<void> {
   for (const shim of ["git", "gh"]) expect(readFileSync(join(sb.binDir, shim), "utf8")).toContain(runtimeNode());
 }
 
-it("AC3 chain 0/6: release-package.ts --target packs the host v0.1.0 bundle; a signed v0.2.0 is derived from it", async () => {
+it("AC3 chain 0/6: release-package.ts --target packs the host v0.1.0 bundle, which is then signed", async () => {
   const work = join(sb.root, "pack");
   await mkdir(work, { recursive: true });
   await writeFile(join(work, "release-signing.pub.pem"), pemOf(KEY));
@@ -92,12 +93,18 @@ it("AC3 chain 0/6: release-package.ts --target packs the host v0.1.0 bundle; a s
   expect(packed.code, `${packed.stdout}\n${packed.stderr}`).toBe(0);
   const archive1 = join(work, "out", formatReleaseArchiveFilename("0.1.0", HOST_TARGET));
   v1 = await writeRelease(join(sb.root, "rel", "0.1.0"), { version: "0.1.0", seq: 1, bundledKey: KEY, archive: await readFile(archive1), commitSha: packed.commitSha });
+  hostPack = { archivePath: archive1, commitSha: packed.commitSha };
+});
+
+// Deriving v0.2.0 is its own step so that packing alone stays well inside the e2e timeout.
+it("AC3 chain 0/6: a signed v0.2.0 is derived from the packed v0.1.0 bundle", async () => {
+  const work = join(sb.root, "pack");
   const tree = join(work, "v2-tree");
-  await extractStrictTarGz(archive1, tree);
+  await extractStrictTarGz(hostPack.archivePath, tree);
   const meta = parseJson(await readFile(join(tree, RELEASE_METADATA_FILENAME), "utf8"), InstalledReleaseMetadataSchema);
   await writeFile(join(tree, RELEASE_METADATA_FILENAME), `${JSON.stringify({ ...meta, version: "0.2.0", releaseSeq: 2, tag: "v0.2.0" }, null, 2)}\n`, { mode: 0o644 });
   await packDirectoryToStrictTarGz(tree, join(work, "v2.tar.gz"));
-  v2 = await writeRelease(join(sb.root, "rel", "0.2.0"), { version: "0.2.0", seq: 2, bundledKey: KEY, archive: await readFile(join(work, "v2.tar.gz")), commitSha: packed.commitSha });
+  v2 = await writeRelease(join(sb.root, "rel", "0.2.0"), { version: "0.2.0", seq: 2, bundledKey: KEY, archive: await readFile(join(work, "v2.tar.gz")), commitSha: hostPack.commitSha });
 });
 
 it("AC3 chain 1/6: install.sh does a fresh install of v0.1.0 from the loopback release (fingerprint, wrapper launcher, receipt)", async () => {
