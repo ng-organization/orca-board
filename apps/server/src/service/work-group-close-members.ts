@@ -74,7 +74,7 @@ function labelIssues(terminal: HerdrTerminal): readonly number[] | null {
   return /^[1-9]\d*$/u.test(label) ? [Number(label)] : null;
 }
 
-export function judgeStanding(roster: ClosableRoster, member: ClosableMember, issueNumber: number, view: LiveView): Standing {
+function judgeStanding(roster: ClosableRoster, member: ClosableMember, issueNumber: number, view: LiveView): Standing {
   const { terminals, machineCtx } = view;
   const refs = [member.terminalId, member.address, ...(member.agentId !== undefined ? [member.agentId] : [])];
   if (refs.some((ref) => sameTerminalRef(ref, roster.leadTerminalId, machineCtx))) return { kind: "lead" };
