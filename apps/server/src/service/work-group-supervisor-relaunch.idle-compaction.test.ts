@@ -1,6 +1,7 @@
 // 验收打回用例：#1414「做什么」第 2 条。换号重起的负责人也是产品起的 Claude 角色，起它时给的 --settings 里要有 idleCompaction: false。
-import { workGroupRosterDocName, type WorkGroupRosterDoc } from "@orca-board/contract";
+import { parseJson, workGroupRosterDocName, type WorkGroupRosterDoc } from "@orca-board/contract";
 import { expect, it, onTestFinished } from "vitest";
+import { z } from "zod";
 import type { HerdrFileWriteParams } from "../adapters/herdr-cross-machine-types.ts";
 import type { HerdrRunParams } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
@@ -57,5 +58,5 @@ it("额度用完换号重起的 Claude 负责人：启动命令带 --settings，
   const argv = runs[0]?.argv ?? [];
   expect(argv, "新负责人的启动命令要带 --settings").toContain("--settings");
   const settings = written.get(argv[argv.indexOf("--settings") + 1] ?? "") ?? "{}";
-  expect(JSON.parse(settings)).toHaveProperty("idleCompaction", false);
+  expect(parseJson(settings, z.unknown())).toHaveProperty("idleCompaction", false);
 });

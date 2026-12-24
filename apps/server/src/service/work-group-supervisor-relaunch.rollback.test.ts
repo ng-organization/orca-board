@@ -290,7 +290,8 @@ it("updates roster CAS before sendToTerminal and cleans up new terminal if CAS c
     },
     reason: "quota", nowMs: NOW,
   }));
-  expect(sendFailOut).toMatchObject({ ok: false, code: "launch_failed", reason: expect.stringContaining("Sending the first message failed") as unknown });
+  const why: unknown = expect.stringContaining("Sending the first message failed");
+  expect(sendFailOut).toMatchObject({ ok: false, code: "launch_failed", reason: why });
   expect(JSON.stringify(sendFailOut)).not.toContain("send failed");
   expect([...sendFailHarness.core.kills, ...sendFailHarness.core.removes]).toContain("t-new1");
   expect(WorkGroupRosterDocSchema.parse(sendFailHarness.core.readDoc(workGroupRosterDocName(GROUP)).value).leadTerminalId).toBe(OLD_LEAD);
