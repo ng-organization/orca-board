@@ -12,29 +12,17 @@ import {
 
 const TEST_FILE_PATTERN = /\.test\.tsx?$/u;
 
-const VitestAssertionResultSchema = z.object({
-  fullName: z.string(),
-  status: z.string(),
-  failureMessages: z.array(z.string()).default([]),
+const MessagesSchema = z.array(z.string());
+
+/** replay-reporter.ts 写出的报告。 */
+const ReplayReportSchema = z.object({
+  moduleCount: z.number().int().nonnegative(),
+  failedTests: z.array(z.object({ file: z.string(), testName: z.string(), messages: MessagesSchema })),
+  hookFailures: z.array(z.object({ file: z.string(), scope: z.string(), messages: MessagesSchema })),
+  unhandled: MessagesSchema,
 });
 
-const VitestSuiteResultSchema = z.object({
-  name: z.string(),
-  status: z.string(),
-  message: z.string().default(""),
-  assertionResults: z.array(VitestAssertionResultSchema).default([]),
-});
-
-const VitestJsonReportSchema = z.object({
-  numTotalTestSuites: z.number().int().nonnegative(),
-  numFailedTestSuites: z.number().int().nonnegative(),
-  numTotalTests: z.number().int().nonnegative(),
-  numFailedTests: z.number().int().nonnegative(),
-  success: z.boolean(),
-  testResults: z.array(VitestSuiteResultSchema).default([]),
-});
-
-export type VitestJsonReport = z.infer<typeof VitestJsonReportSchema>;
+export type ReplayReport = z.infer<typeof ReplayReportSchema>;
 
 interface FailedTestDetail {
   readonly file: string;
@@ -70,6 +58,8 @@ export interface BugRegressionRunResult {
   readonly testedFiles: readonly string[];
   /** 测试之外一起带到旧代码上的助手与夹具。 */
   readonly carriedFiles: readonly string[];
+  /** 测试写到了、但按产品代码处理没带过去的改动文件。 */
+  readonly leftBehindFiles: readonly string[];
   readonly evaluation: BugRegressionEvaluation;
   readonly rawStdout: string;
   readonly rawStderr: string;
@@ -99,47 +89,39 @@ export function findChangedTestHelperFiles(
     .sort(compareCodeUnitOrder);
 }
 
-export function parseVitestJsonReport(rawJson: string): VitestJsonReport {
-  return parseJson(rawJson, VitestJsonReportSchema);
+export function parseReplayReport(rawJson: string): ReplayReport {
+  return parseJson(rawJson, ReplayReportSchema);
 }
 
-function collectReportFailures(report: VitestJsonReport): {
-  readonly failedTests: readonly FailedTestDetail[];
-  readonly suiteLoadFailures: readonly SuiteLoadFailureDetail[];
-} {
-  const failedTests: FailedTestDetail[] = [];
-  const suiteLoadFailures: SuiteLoadFailureDetail[] = [];
+type HookFailure = ReplayReport["hookFailures"][number];
 
-  for (const suite of report.testResults) {
-    for (const assertion of suite.assertionResults) {
-      if (assertion.status === "failed") {
-        failedTests.push({
-          file: suite.name,
-          testName: assertion.fullName,
-          messages: assertion.failureMessages,
-        });
-      }
-    }
-    if (
-      suite.status === "failed" &&
-      suite.assertionResults.every((a) => a.status !== "failed")
-    ) {
-      suiteLoadFailures.push({ file: suite.name, message: suite.message.trim() });
-    }
-  }
-  return { failedTests, suiteLoadFailures };
+/**
+ * 一处失败算不算数看它的第一条错误：后面的多半是它带出来的（读夹具失败，清理时接着报 undefined）。
+ * 返回 null 表示算数。
+ */
+function uncountedOf(context: ReplayContext, messages: readonly string[]): readonly UncountedFailure[] | null {
+  const reasons = findUncountedReasons(context, messages[0] ?? "");
+  return reasons.length === 0 ? null : reasons;
 }
 
-/** 一条算复现的失败都没有时，返回各条不算的原因；有算数的返回 null。 */
-function collectUncounted(
-  context: ReplayContext,
-  messageGroups: readonly (readonly string[])[],
-): readonly UncountedFailure[] | null {
+/** 所有失败都不算数时返回各条原因，有一条算数就返回 null。 */
+function collectUncounted(context: ReplayContext, report: ReplayReport): readonly UncountedFailure[] | null {
   const uncounted: UncountedFailure[] = [];
-  for (const messages of messageGroups) {
-    const reasons = messages.map((message) => findUncountedReasons(context, message));
-    if (reasons.length === 0 || reasons.some((found) => found.length === 0)) return null;
-    uncounted.push(...reasons.flat());
+  const spoiled: { readonly file: string; readonly name: string }[] = [];
+  for (const test of report.failedTests) {
+    const reasons = uncountedOf(context, test.messages);
+    if (reasons === null) return null;
+    uncounted.push(...reasons);
+    spoiled.push({ file: test.file, name: test.testName });
+  }
+  const within = (hook: HookFailure, name: string): boolean => hook.scope === "" || name.startsWith(`${hook.scope} > `);
+  // 从里往外看：里层缺东西以后，外层收尾钩子的报错是连带的。
+  for (const hook of [...report.hookFailures].sort((a, b) => b.scope.length - a.scope.length)) {
+    const cascaded = spoiled.some((item) => item.file === hook.file && within(hook, item.name));
+    const reasons = uncountedOf(context, hook.messages);
+    if (reasons === null && !cascaded) return null;
+    uncounted.push(...(reasons ?? []));
+    spoiled.push({ file: hook.file, name: hook.scope });
   }
   return uncounted;
 }
@@ -147,38 +129,46 @@ function collectUncounted(
 function evaluateNonZeroReport(params: {
   readonly exitCode: number;
   readonly stderr: string;
-  readonly report: VitestJsonReport | null;
+  readonly report: ReplayReport | null;
   readonly context: ReplayContext;
 }): BugRegressionEvaluation {
-  if (params.report === null) {
+  const { report, context } = params;
+  if (report === null) {
     return {
       ok: false,
       failureKind: "missing_report",
-      reason: `旧代码上测试进程以退出码 ${String(params.exitCode)} 异常退出，且未产出 Vitest JSON 报告（多为配置/运行环境崩溃而非受控测试失败）。已按安全默认拦截，请排查报错日志后重试。`,
+      reason: `旧代码上测试进程以退出码 ${String(params.exitCode)} 异常退出，且未产出 Vitest 报告（多为配置/运行环境崩溃而非受控测试失败）。已按安全默认拦截，请排查报错日志后重试。`,
       failedTests: [],
       suiteLoadFailures: [],
     };
   }
-  const details = collectReportFailures(params.report);
-  const groups = [
-    ...details.failedTests.map((item) => item.messages),
-    ...details.suiteLoadFailures.map((item) => [item.message]),
-  ];
-  // 报告里一条失败都没列（未捕获的错误）时，只能看进程的错误输出。
-  const uncounted = collectUncounted(params.context, groups.length > 0 ? groups : [[params.stderr]]);
+  const listed = report.failedTests.length + report.hookFailures.length;
+  // 一条失败都没列时（只有未捕获的错误），看那些错误，再不行看进程的错误输出。
+  const loose = report.unhandled.length > 0 ? report.unhandled : [params.stderr];
+  const uncounted = collectUncounted(
+    context,
+    listed > 0 ? report : { ...report, failedTests: loose.map((text) => ({ file: "", testName: "", messages: [text] })) },
+  );
+  const details = {
+    failedTests: report.failedTests,
+    suiteLoadFailures: report.hookFailures.map((hook) => ({
+      file: hook.scope === "" ? hook.file : `${hook.file} > ${hook.scope}`,
+      message: hook.messages.join("\n").trim(),
+    })),
+  };
   if (uncounted !== null) {
     return {
       ok: false,
       failureKind: "not_reproduced",
-      reason: `旧代码上的失败都不算复现，测试没跑到 bug 上——${describeUncounted(uncounted)}。测试要读的夹具得让程序认得出（放进 testing/ 或 fixtures/，或在测试代码里写出文件名、目录名）；失败应来自本 bug 本身。`,
+      reason: `旧代码上的失败都不算复现，测试没跑到 bug 上——${describeUncounted(uncounted)}。测试要读的夹具放进 testing/ 或 fixtures/ 就会带过去；失败应来自本 bug 本身。`,
       ...details,
     };
   }
-  if (details.failedTests.length > 0) {
+  if (report.failedTests.length > 0) {
     return {
       ok: true,
       failureKind: "assertion_failure",
-      reason: `已在旧代码上复现失败：共 ${String(details.failedTests.length)} 条测试断言/运行失败（请验收核对下方失败原因是否对应本 bug）。`,
+      reason: `已在旧代码上复现失败：共 ${String(report.failedTests.length)} 条测试断言/运行失败（请验收核对下方失败原因是否对应本 bug）。`,
       ...details,
     };
   }
@@ -199,7 +189,7 @@ export function evaluateOldCodeTestRun(params: {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
-  readonly report: VitestJsonReport | null;
+  readonly report: ReplayReport | null;
   readonly context: ReplayContext;
 }): BugRegressionEvaluation {
   if (params.testedFiles.length === 0) {
@@ -226,7 +216,7 @@ export function evaluateOldCodeTestRun(params: {
   );
   if (
     noTestsMatched ||
-    (params.report !== null && params.report.numTotalTestSuites === 0)
+    (params.report !== null && params.report.moduleCount === 0)
   ) {
     return {
       ok: false,
@@ -282,6 +272,11 @@ export function formatBugRegressionReport(
     `- 一起带过去的助手与夹具（${String(result.carriedFiles.length)} 个）：${carriedList}`,
     `- 判定结论：${result.evaluation.reason}`,
   ];
+  if (result.leftBehindFiles.length > 0) {
+    lines.push(
+      `- ⚠ 测试写到了、但没带到旧代码上的改动文件（按产品代码处理；若其实是夹具，请验收判为没复现）：${result.leftBehindFiles.join("、")}`,
+    );
+  }
   appendFailedTestLines(lines, result.evaluation.failedTests);
   appendSuiteFailureLines(lines, result.evaluation.suiteLoadFailures);
 
