@@ -82,39 +82,63 @@ it("推往确认是私有的仓库：密钥和交办人原话照拦", async () =
   await expectBlocked(quotePush, { bare: p.privateBare, head, reason: "交办人原话", raw: QUOTE.fileLine });
 });
 
-it("推往公开仓库照拦私人词，判的是这次推的远端、不是 origin，origin 用 pushurl 换到公开仓库也照拦；干净提交推得上去", async () => {
+/** 在远端现在的头上再提交一行私人词，返回「应当拦下」时要对上的几样。 */
+async function commitPrivateLine(bare: string): Promise<Parameters<typeof expectBlocked>[1]> {
+  const head = await p.headOf(bare);
+  await p.fx.commitFile("ops.md", PRIVATE_LINE, "记巡检机器");
+  return { bare, head, reason: PRIVATE_RULE, raw: PRIVATE_WORD };
+}
+
+// 下面几条拆开写，一条里串太多次真推送在慢机器上贴着时限跑（#1700）。
+it("推往公开仓库照拦私人词，判的是这次推的远端、不是 origin；干净提交推得上去", async () => {
   const head = await p.fx.commitFile("ops.md", "例行记录\n", "例行记录");
   await expectPushed(await p.push(["push", "pub", "main"]), p.publicBare, head);
 
-  await p.fx.commitFile("ops.md", PRIVATE_LINE, "记巡检机器");
-  for (const target of ["pub", PUBLIC_URL]) {
-    const res = await p.push(["push", target, "main"]);
-    await expectBlocked(res, { bare: p.publicBare, head, reason: PRIVATE_RULE, raw: PRIVATE_WORD });
-    expect(res.stderr).toContain("仓库可见性为 PUBLIC");
-  }
-  // 拉取网址还是私有仓库，真正推去的是公开仓库
-  await p.fx.gitLocal(["config", "remote.origin.pushurl", PUBLIC_URL]);
-  const viaPushUrl = await p.push(PUSH_ORIGIN);
-  await expectBlocked(viaPushUrl, { bare: p.publicBare, head, reason: PRIVATE_RULE, raw: PRIVATE_WORD });
-  expect(await p.ghCalls()).toEqual(Array(4).fill(visibilityQuery(PUBLIC_REPO)));
+  const blocked = await commitPrivateLine(p.publicBare);
+  const res = await p.push(["push", "pub", "main"]);
+  await expectBlocked(res, blocked);
+  expect(res.stderr).toContain("仓库可见性为 PUBLIC");
+  expect(await p.ghCalls()).toEqual(Array(2).fill(visibilityQuery(PUBLIC_REPO)));
 });
 
-it("查不清是不是私有（没有 gh、gh 失败、远端不是 GitHub）时照拦私人词；干净提交推得上去", async () => {
+it("直接写公开仓库网址推也照拦私人词", async () => {
+  const blocked = await commitPrivateLine(p.publicBare);
+  const res = await p.push(["push", PUBLIC_URL, "main"]);
+  await expectBlocked(res, blocked);
+  expect(res.stderr).toContain("仓库可见性为 PUBLIC");
+  expect(await p.ghCalls()).toEqual([visibilityQuery(PUBLIC_REPO)]);
+});
+
+it("origin 用 pushurl 换到公开仓库也照拦私人词", async () => {
+  const blocked = await commitPrivateLine(p.publicBare);
+  // 拉取网址还是私有仓库，真正推去的是公开仓库
+  await p.fx.gitLocal(["config", "remote.origin.pushurl", PUBLIC_URL]);
+  await expectBlocked(await p.push(PUSH_ORIGIN), blocked);
+  expect(await p.ghCalls()).toEqual([visibilityQuery(PUBLIC_REPO)]);
+});
+
+it("查不清是不是私有（没有 gh）时照拦私人词；干净提交推得上去", async () => {
   const noGhEnv = { ...p.env, PATH: [p.fx.shimDir, p.fx.toolBinDir].join(delimiter), ORCA_BOARD_REAL_GH: undefined };
   const head = await p.fx.commitFile("ops.md", "例行记录\n", "例行记录");
   await expectPushed(await p.push(PUSH_ORIGIN, noGhEnv), p.privateBare, head);
 
-  await p.fx.commitFile("ops.md", PRIVATE_LINE, "记巡检机器");
-  const blocked = { bare: p.privateBare, head, reason: PRIVATE_RULE, raw: PRIVATE_WORD };
+  const blocked = await commitPrivateLine(p.privateBare);
   const noGh = await p.push(PUSH_ORIGIN, noGhEnv);
   await expectBlocked(noGh, blocked);
   expect(noGh.stderr).toContain("未设置可信的 ORCA_BOARD_REAL_GH");
+});
 
+it("查不清是不是私有（gh 失败）时照拦私人词", async () => {
   await p.breakGh();
+  const blocked = await commitPrivateLine(p.privateBare);
   const ghFailed = await p.push(PUSH_ORIGIN);
   await expectBlocked(ghFailed, blocked);
   expect(ghFailed.stderr).toContain("gh 退出码 1");
+});
 
+it("查不清是不是私有（远端不是 GitHub）时照拦私人词", async () => {
+  await p.breakGh();
+  const blocked = await commitPrivateLine(p.privateBare);
   await p.fx.gitLocal(["remote", "set-url", "origin", p.privateBare]);
   const notGitHub = await p.push(PUSH_ORIGIN);
   await expectBlocked(notGitHub, blocked);

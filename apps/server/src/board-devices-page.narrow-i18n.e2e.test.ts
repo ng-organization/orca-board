@@ -108,19 +108,20 @@ async function checkNarrowAddDevice(
   }
 }
 
+// 宽度×语言各一条，每条只起一次看板（#1700）。
 it.each([
-  { width: 390, height: 844 },
-  { width: 360, height: 740 },
-])("第 7 条：$width px 宽度下中英文设备页（列表、很久没用、二次确认）和加新设备（二维码、短码）可用且无横向滚动", async (viewport) => {
-  for (const locale of ["zh-CN", "en"] as const) {
-    await withPairingBoard(
-      async (env) => {
-        await seedNamedDevice(env, { name: "Old Phone", pairedAgoDays: 50, lastUsedAgoDays: 35 });
-        await seedNamedDevice(env, { name: "Desk Pad", pairedAgoDays: 8, lastUsedAgoDays: 2 });
-        const overflow = await checkNarrowAddDevice(env, viewport, locale);
-        expect(overflow, `${String(viewport.width)}px ${locale} 加新设备界面无横向滚动`).toBeLessThanOrEqual(1);
-      },
-      { tailscaleDnsName: FAKE_TS_DNS_NAME, tailscaleServeHttpsPort: 443, useLoopbackOrigin: true },
-    );
-  }
+  { width: 390, height: 844, locale: "zh-CN" },
+  { width: 390, height: 844, locale: "en" },
+  { width: 360, height: 740, locale: "zh-CN" },
+  { width: 360, height: 740, locale: "en" },
+] as const)("第 7 条：$width px 宽度下 $locale 设备页（列表、很久没用、二次确认）和加新设备（二维码、短码）可用且无横向滚动", async ({ width, height, locale }) => {
+  await withPairingBoard(
+    async (env) => {
+      await seedNamedDevice(env, { name: "Old Phone", pairedAgoDays: 50, lastUsedAgoDays: 35 });
+      await seedNamedDevice(env, { name: "Desk Pad", pairedAgoDays: 8, lastUsedAgoDays: 2 });
+      const overflow = await checkNarrowAddDevice(env, { width, height }, locale);
+      expect(overflow, `${String(width)}px ${locale} 加新设备界面无横向滚动`).toBeLessThanOrEqual(1);
+    },
+    { tailscaleDnsName: FAKE_TS_DNS_NAME, tailscaleServeHttpsPort: 443, useLoopbackOrigin: true },
+  );
 });

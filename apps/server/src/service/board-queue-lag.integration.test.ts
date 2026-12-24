@@ -10,8 +10,8 @@ import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrExecResult, HerdrMachineView, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { MIN, NOW, iso } from "./board-activity-1124-test-fixture.ts";
 import {
-  BOX, BOX_B, LagCore, POLL_MS, PROMPT_MS, createLagScene, cwdOf, lagUntil, listed, makeTempDir, runFor, startScene,
-  stopScenes, useFakeClock, worker, writeRecord, type LagScene, type RemoteReadRecord,
+  BOX, BOX_B, DONE, LagCore, POLL_MS, PROMPT_MS, createLagScene, cwdOf, lagUntil, listed, makeTempDir, runFor, startScene,
+  stopScenes, twoMachines, useFakeClock, worker, writeRecord, type LagScene, type RemoteReadRecord,
 } from "./board-queue-lag-test-fixture.ts";
 
 const ONE_ROUND_MS = POLL_MS + PROMPT_MS;
@@ -63,6 +63,22 @@ const bytesOf = (reads: readonly RemoteReadRecord[]): number => reads.reduce((su
 const movedAt = (scene: LagScene, id: string): string | undefined => listed(scene, id)?.lastActivityAt;
 const allMovedAt = (scene: LagScene, count: number): (string | undefined)[] =>
   [...Array(count).keys()].map((i) => movedAt(scene, `m2:t${String(i + 1)}`));
+
+// 假时钟要走几千步、带 120 个 AI 读真文件，单测的时限装不下，放这里（#1700）。
+it.each([1, 10])("跑满 %i 分钟后，本机和另一台机器各一条状态变化，都在 1 秒内写进列表和事件流", async (minutes) => {
+  const { terminals, files } = twoMachines(60);
+  const core = new LagCore([BOX], terminals);
+  core.readDelayMs.set(BOX.name, 100);
+  const scene = createLagScene({ core, files });
+  startScene(scene);
+  await runFor(scene, minutes * MIN);
+  scene.core.setStatus("t1", DONE);
+  scene.core.setStatus("box/t2", DONE);
+  const replied = (id: string): boolean => listed(scene, id)?.status === "new_reply" &&
+    scene.events.some((e) => e.kind === "agent_upserted" && e.agent.id === id && e.agent.status === "new_reply");
+  const lagMs = await lagUntil(scene, () => replied("m1:t1") && replied("m2:t2"));
+  expect(lagMs, `跑满 ${String(minutes)} 分钟后，状态晚了多少毫秒`).toBeLessThanOrEqual(PROMPT_MS);
+});
 
 it("8 个 AI 的文件都没变：一轮最多一次远程命令，不把没变的内容带回来，动静时间还是原来的", async () => {
   const { scene } = await remoteScene(manyFiles(8));

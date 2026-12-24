@@ -123,21 +123,34 @@ it("pre-push 把远端名和整张引用清单交给扫描：换底强推不重�
   expect(blockedBy([/github-pat.*位置：tag /u], await fx.runPrePush(withTag)), "附注标签的说明").toEqual(BLOCKED);
 });
 
-it("secrets.yml 的扫描命令扫全部历史：后来删掉的密钥照拦，放行注释和 .gitleaksignore 不管用；git 吐警告照扫；干净历史放行", async () => {
+async function prepareSecretsScan(): Promise<Awaited<ReturnType<typeof prepareWorkflowScan>>> {
   const workflow = await readFile(SECRETS_WORKFLOW, "utf8");
   const command = /-\s*name:\s*Scan all commits[\s\S]*?^\s*run:\s*'(.+)'$/mu.exec(workflow)?.[1];
   if (command === undefined) throw new Error("secrets.yml 里找不到 Scan all commits 的 run 命令");
-  const runScan = await prepareWorkflowScan(fx, command);
-  expect(await runScan()).toMatchObject(PASSED);
+  return prepareWorkflowScan(fx, command);
+}
 
-  // 密钥只在另一条分支的历史里，当前分支上没有。
+/** 密钥只在另一条分支的历史里，当前分支上没有；还摆一份想放行它的 .gitleaksignore。 */
+async function plantSecretHistory(): Promise<void> {
   await fx.git(["checkout", "-q", "-b", "side"]);
   const secretSha = await fx.commitFile("ci.txt", `${ALLOWED_TOKEN_LINE}${REPO_RULE_WORD}\n`, "secret");
   await fx.commitFile("ci.txt", "删掉了\n", `删掉 ${TOKEN}`);
   await fx.git(["checkout", "-q", "main"]);
   await writeIgnoreFile("ci.txt:github-pat:1", `${secretSha}:ci.txt:github-pat:1`);
-  expect(blockedBy([/github-pat.*file #/u, /github-pat.*message line/u, "fixture-repo-rule"], await runScan())).toEqual(BLOCKED);
+}
 
+it("secrets.yml 的扫描命令扫全部历史：后来删掉的密钥照拦，放行注释和 .gitleaksignore 不管用；干净历史放行", async () => {
+  const runScan = await prepareSecretsScan();
+  expect(await runScan()).toMatchObject(PASSED);
+
+  await plantSecretHistory();
+  expect(blockedBy([/github-pat.*file #/u, /github-pat.*message line/u, "fixture-repo-rule"], await runScan())).toEqual(BLOCKED);
+});
+
+// 单独一条：三遍全历史扫描串在一起，慢机器上贴着时限跑（#1700）。
+it("secrets.yml 的扫描命令：git 吐警告照扫", async () => {
+  const runScan = await prepareSecretsScan();
+  await plantSecretHistory();
   const warnDir = join(fx.tempDir, "warn-bin");
   await createWarningGitDir(warnDir, fx.realGitPath);
   const warned = await runScan({ PATH: [warnDir, fx.toolBinDir].join(delimiter) });

@@ -58,6 +58,8 @@ interface MemoryOptions {
   readonly ports?: { readonly client: HerdrClientPort; readonly dispatch: HerdrDispatchPort };
   /** 工作组服务不接凭证服务。 */
   readonly withoutAuth?: true;
+  /** 只有标签、没等到正式上报时，隔多久叫醒负责人；不给就用服务的默认值。 */
+  readonly reportLabelWakeDelayMs?: number;
 }
 
 export async function startMemoryWorkGroups(core: FakeWorkGroupCore, options: MemoryOptions = {}): Promise<MemoryWorkGroups> {
@@ -71,6 +73,7 @@ export async function startMemoryWorkGroups(core: FakeWorkGroupCore, options: Me
   const service = createWorkGroupService({
     herdrClient: client, herdrDispatch: dispatch, boardService, store, ...(options.withoutAuth === true ? {} : { authService }),
     configVersion: orchestration.version, roles: orchestration.roles, logger,
+    ...(options.reportLabelWakeDelayMs !== undefined ? { reportLabelWakeDelayMs: options.reportLabelWakeDelayMs } : {}),
   });
   observer = { onSnapshot: (s) => service.handleHerdrSnapshot(s), onEvent: (e) => service.handleHerdrFactEvent(e) };
   let closed = false;
