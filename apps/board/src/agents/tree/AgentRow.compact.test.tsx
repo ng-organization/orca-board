@@ -77,7 +77,8 @@ const PHONE_CASES = [
   ["在等手下就不写在干什么", { ...REMOTE, ...WAITING }, ["工人", "build-box-01", "等手下（2 个：甲、乙）", "3 分钟前"], ["正在核对"]],
   ["没在等就写在干什么，本机不写机器", {}, ["工人", "正在核对第 2 份", "3 分钟前"], ["本机"]],
   ["又有异常标记又在等，标记在前", { ...REMOTE, ...WAITING, status: "idle", anomaly: { kind: "quota_exhausted", since: minutesAgo(5) } }, ["工人", "build-box-01", "额度已满", "等手下（2 个：甲、乙）", "3 分钟前"], ["正在核对"]],
-  ["停住的写标记和在干什么", { lastActivityAt: minutesAgo(45) }, ["工人", "停住 45 分钟", "正在核对第 2 份"], ["等手下", "45 分钟前"]],
+  ["停住的写标记和在干什么", { lastActivityAt: minutesAgo(45), anomaly: { kind: "stalled", since: minutesAgo(45) } }, ["工人", "停住 45 分钟", "正在核对第 2 份"], ["等手下", "45 分钟前"]],
+  ["静默很久、后台没标停住的，页面自己不标", { lastActivityAt: minutesAgo(45) }, ["工人", "正在核对第 2 份", "45 分钟前"], ["停住"]],
   ["还没报过状态", { status: "unreported", activity: null }, ["工人", "启动时错过上报", "3 分钟前"], ["正在核对"]],
   ["机器连不上", { ...REMOTE, machineReachable: false }, ["工人", "build-box-01", "对应电脑连不上", "3 分钟前"], ["等手下"]],
 ] as const;

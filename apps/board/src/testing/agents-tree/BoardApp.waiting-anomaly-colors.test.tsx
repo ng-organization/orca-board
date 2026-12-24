@@ -220,7 +220,7 @@ describe("验收标准第 1 条（连同第 6 条埋错）：三类情形在电�
 describe("验收标准第 2 条：深色主题下停住灰字的对比度与辨识度", () => {
   it("验收标准第 2 条：电脑左栏、手机左栏与对话页头的停住灰字对比度不低于 4.5:1，且跟平常干活的行分得出来", async () => {
     const stalledAgent = makeAgent("t21", "工人：核对索引迁移脚本", {
-      status: "working", lastActivityAt: isoMinutesBeforeNow(35), anomaly: null, activity: "正在比对三张历史表的字段约束",
+      status: "working", lastActivityAt: isoMinutesBeforeNow(35), anomaly: { kind: "stalled", since: isoMinutesBeforeNow(35) }, activity: "正在比对三张历史表的字段约束",
     });
     const normalAgent = makeAgent("t22", "工人：核对索引迁移脚本", {
       status: "working", lastActivityAt: isoMinutesBeforeNow(3), anomaly: null, activity: "正在比对三张历史表的字段约束",

@@ -77,7 +77,6 @@ export function renderSidebarRowElement(options: {
   readonly agent: AgentSummary;
   readonly locale?: Locale;
   readonly isSelected?: boolean;
-  readonly stallMinutes?: number;
 }): HTMLElement {
   cleanup();
   setViewport(options.width, 844);
@@ -89,7 +88,6 @@ export function renderSidebarRowElement(options: {
           agent={options.agent}
           isSidebar
           referenceNowMs={SIDEBAR_TEST_NOW_MS}
-          stallMinutes={options.stallMinutes ?? 20}
           isSelected={options.isSelected ?? false}
           tabIndex={0}
           onSelectAgent={() => undefined}
@@ -104,7 +102,6 @@ export function renderSidebarRowElement(options: {
 export function renderConversationHeaderElement(
   agent: AgentSummary,
   locale: Locale = "zh-CN",
-  stallMinutes = 20,
 ): HTMLElement {
   cleanup();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -115,7 +112,6 @@ export function renderConversationHeaderElement(
           locale={locale}
           agent={agent}
           referenceNowMs={SIDEBAR_TEST_NOW_MS}
-          stallMinutes={stallMinutes}
           manualTerminalMode={false}
           onToggleSessions={() => undefined}
           onToggleTerminalMode={() => undefined}

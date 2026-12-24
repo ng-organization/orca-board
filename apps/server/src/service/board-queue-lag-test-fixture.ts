@@ -7,6 +7,7 @@ import { basename, dirname, join } from "node:path";
 import {
   AgentIdSchema, ConversationSessionIdSchema, deriveLocalProjectId, type AgentSummary, type Segment5BoardEvent,
 } from "@orca-board/contract";
+import { loadOrchestrationConfig } from "@orca-board/host-runtime";
 import { vi } from "vitest";
 import type { SessionLocateResult, SessionLocatorPort } from "../adapters/conversation-types.ts";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
@@ -14,8 +15,8 @@ import type {
   HerdrExecResult, HerdrMachineView, HerdrSetTerminalLabelsParams, HerdrStatus, HerdrTerminal, RemoteExecParams,
 } from "../adapters/herdr-types.ts";
 import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
-import { createSqliteStore } from "../adapters/sqlite-store.ts";
-import { MIN, NOW, iso, terminal } from "./board-activity-1124-test-fixture.ts";
+import { createSqliteStore, type StoragePort } from "../adapters/sqlite-store.ts";
+import { MIN, NOW, driveStallRounds, iso, terminal, type StallRounds } from "./board-activity-1124-test-fixture.ts";
 import { FakeHerdrClient, boxMachine } from "./board-service-agent-writes-test-fixture.ts";
 import { createBoardService, type BoardService } from "./board-service.ts";
 import { createBoardEventBus } from "./event-bus.ts";
@@ -192,6 +193,8 @@ export async function settle(): Promise<void> {
 export interface LagScene {
   readonly core: LagCore;
   readonly board: BoardService;
+  /** 这个看板用的库，判定要从里面认 AI。 */
+  readonly store: StoragePort;
   /** 看板推给页面的事件，按先后。 */
   readonly events: Segment5BoardEvent[];
   /** 按工作目录卡住「认项目」（跑 git）：状态更新那条队会停在这一步。 */
@@ -239,7 +242,7 @@ export function createLagScene(options: LagSceneOptions): LagScene {
     sessionLocator: createLocator(options.files ?? new Map(), locateGate),
     activityThrottleMs: 0, crashedAgentRetentionHours: 24, machinePollIntervalMs: POLL_MS,
   });
-  const scene: LagScene = { core, board, events: [], projectGate, locateGate };
+  const scene: LagScene = { core, board, store, events: [], projectGate, locateGate };
   cleanups.push(async () => {
     core.readDelayMs.clear();
     core.finishDueReads();
@@ -251,9 +254,19 @@ export function createLagScene(options: LagSceneOptions): LagScene {
   return scene;
 }
 
-/** 启动看板并开始收事件；不等启动做完，由测试推时钟。 */
+/** 启动看板、接上定时判定并开始收事件；不等启动做完，由测试推时钟。 */
 export function startScene(scene: LagScene): void {
-  const started = scene.board.start();
+  const orchestration = loadOrchestrationConfig({ localOverrideToml: "\n" });
+  let rounds: StallRounds | null = null;
+  cleanups.push(async () => { await rounds?.stop(); });
+  // 和服务器里一样：看板启动完，判定插件才起，它的定时器排在看板自己的后面。
+  const started = scene.board.start().then(async () => {
+    rounds = driveStallRounds({
+      herdrClient: scene.core, boardService: scene.board, store: scene.store,
+      getOrchestration: () => orchestration, now: () => new Date(),
+    }, POLL_MS);
+    await rounds.runRound();
+  });
   const collecting = (async () => {
     for await (const event of scene.board.subscribeEvents(undefined)) scene.events.push(event);
   })();

@@ -10,11 +10,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { ConversationHeaderBar } from "../../conversation/header/ConversationHeaderBar.tsx";
 import { formatRelativeActivity } from "../../shared/store/duration.ts";
+import { AgentRow } from "../tree/AgentRow.tsx";
 import { buildTerminalTree } from "../tree/terminal-tree.ts";
-import {
-  DEFAULT_STALL_MINUTES,
-  resolveEffectiveAnomaly,
-} from "./activity-waiting.ts";
 import { createBoardStore } from "./board-store.ts";
 
 const NOW_MS = Date.parse("2026-12-21T12:00:00.000Z");
@@ -52,23 +49,35 @@ function makeGroup(id: `repo:${string}`, name: string, agents: AgentSummary[]) {
 
 afterEach(cleanup);
 
-it("#1125 stores stallMinutes from snapshot and defaults to 20 when omitted", () => {
+function rowText(agent: AgentSummary): string {
+  const { container, unmount } = render(
+    <ul role="tree">
+      <AgentRow
+        locale="zh-CN" agent={agent} isSidebar referenceNowMs={NOW_MS} isSelected={false} tabIndex={0}
+        onSelectAgent={() => undefined} onMarkReadAgent={() => undefined}
+      />
+    </ul>,
+  );
+  const text = container.textContent;
+  unmount();
+  return text;
+}
+
+it("#1125 does not judge silent agents itself, whatever stallMinutes the snapshot carries", () => {
   const store = createBoardStore();
-  expect(store.getSnapshot().stallMinutes).toBe(DEFAULT_STALL_MINUTES);
-  store.applyEvent(
-    BoardEventSchema.parse({
-      kind: "snapshot", seq: 1, serverTime: new Date(NOW_MS).toISOString(),
-      reason: "initial", stallMinutes: 15, projects: [],
-    }),
-  );
-  expect(store.getSnapshot().stallMinutes).toBe(15);
-  store.applyEvent(
-    BoardEventSchema.parse({
-      kind: "snapshot", seq: 2, serverTime: new Date(NOW_MS).toISOString(),
-      reason: "resync", projects: [],
-    }),
-  );
-  expect(store.getSnapshot().stallMinutes).toBe(DEFAULT_STALL_MINUTES);
+  const silent = makeAgent({ lastActivityAt: new Date(NOW_MS - 30 * MIN).toISOString() });
+  for (const [seq, threshold] of [[1, {}], [2, { stallMinutes: 15 }], [3, {}]] as const) {
+    store.applyEvent(
+      BoardEventSchema.parse({
+        kind: "snapshot", seq, serverTime: new Date(NOW_MS).toISOString(),
+        reason: seq === 1 ? "initial" : "resync", ...threshold, projects: [makeGroup(P_ALPHA, "alpha", [silent])],
+      }),
+    );
+    const shown = store.getSnapshot().projects[0]?.agents[0];
+    expect(shown?.anomaly).toBeNull();
+    expect(shown === undefined ? "" : rowText(shown)).toContain("30 分钟前");
+    expect(shown === undefined ? "停住" : rowText(shown)).not.toContain("停住");
+  }
 });
 
 it("#1125 applies agent_activity lastActivityAt/waitingOn/anomaly updates and re-sorts when anomaly changes", () => {
@@ -101,7 +110,7 @@ it("#1125 applies agent_activity lastActivityAt/waitingOn/anomaly updates and re
   expect(after.projects[0]?.agents[0]?.anomaly).toEqual({ kind: "stalled", since: stalledSince });
 });
 
-it("#1125 detects client-side stalled agents excluding merge_queue/children and bubbles their project first", () => {
+it("#1125 marks only the agents the server says are stalled and bubbles their project first", () => {
   const stalledIso = new Date(NOW_MS - 25 * MIN).toISOString();
   const mergeWaiting = makeAgent({
     id: "m1:t1", terminalId: "m1:t1", projectId: P_ALPHA, name: "alpha-merge", lastActivityAt: stalledIso,
@@ -111,19 +120,20 @@ it("#1125 detects client-side stalled agents excluding merge_queue/children and 
     id: "m1:t2", terminalId: "m1:t2", projectId: P_ALPHA, name: "alpha-children", lastActivityAt: stalledIso,
     waitingOn: { kind: "children", count: 1, names: ["w1"], since: stalledIso },
   });
-  const stalledWorker = makeAgent({
+  const silentWorker = makeAgent({
     id: "m1:t3", terminalId: "m1:t3", projectId: P_ZETA, name: "zeta-stalled", lastActivityAt: stalledIso,
   });
+  const stalledWorker: AgentSummary = { ...silentWorker, anomaly: { kind: "stalled", since: stalledIso } };
+  const order = (worker: AgentSummary): string[] =>
+    buildTerminalTree([makeGroup(P_ALPHA, "alpha", [mergeWaiting, childrenWaiting]), makeGroup(P_ZETA, "zeta", [worker])])
+      .map((s) => s.project.name);
 
-  expect(resolveEffectiveAnomaly(mergeWaiting, NOW_MS, 20)).toBeNull();
-  expect(resolveEffectiveAnomaly(childrenWaiting, NOW_MS, 20)).toBeNull();
-  expect(resolveEffectiveAnomaly(stalledWorker, NOW_MS, 20)).toEqual({ kind: "stalled", since: stalledIso });
-
-  const sections = buildTerminalTree(
-    [makeGroup(P_ALPHA, "alpha", [mergeWaiting, childrenWaiting]), makeGroup(P_ZETA, "zeta", [stalledWorker])],
-    { referenceNowMs: NOW_MS, stallMinutes: 20 },
-  );
-  expect(sections.map((s) => s.project.name)).toEqual(["zeta", "alpha"]);
+  expect(rowText(mergeWaiting)).not.toContain("停住");
+  expect(rowText(childrenWaiting)).not.toContain("停住");
+  expect(rowText(silentWorker)).not.toContain("停住");
+  expect(rowText(stalledWorker)).toContain("停住 25 分钟");
+  expect(order(silentWorker)).toEqual(["alpha", "zeta"]);
+  expect(order(stalledWorker)).toEqual(["zeta", "alpha"]);
 });
 
 it("#1125/#1153 formats relative activity with short single-unit copy across minutes, hours, and days", () => {
@@ -146,7 +156,7 @@ it("#1125 shows single-line truncated waiting/anomaly text in ConversationHeader
   const { rerender } = render(
     <QueryClientProvider client={queryClient}>
       <ConversationHeaderBar
-        locale="zh-CN" agent={stalledAgent} referenceNowMs={NOW_MS} stallMinutes={20}
+        locale="zh-CN" agent={stalledAgent} referenceNowMs={NOW_MS}
         manualTerminalMode={false} onToggleSessions={() => undefined} onToggleTerminalMode={() => undefined}
       />
     </QueryClientProvider>,
@@ -165,7 +175,7 @@ it("#1125 shows single-line truncated waiting/anomaly text in ConversationHeader
         agent={makeAgent({
           waitingOn: { kind: "merge_queue", prNumber: 42, position: 2, since: new Date(NOW_MS - 180 * MIN).toISOString() },
         })}
-        referenceNowMs={NOW_MS} stallMinutes={20} isDisconnected
+        referenceNowMs={NOW_MS} isDisconnected
         manualTerminalMode={false} onToggleSessions={() => undefined} onToggleTerminalMode={() => undefined}
       />
     </QueryClientProvider>,
