@@ -8,7 +8,7 @@ import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
-import { pruneInboxEntries } from "./work-group-inbox.ts";
+import { pruneInboxDoc } from "./work-group-inbox-read.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 const REAP_INBOX_FROM = "orca:reap";
@@ -45,7 +45,7 @@ function insertNotice(deps: ReapNoticeDeps, groupId: WorkGroupDocGroupId, id: st
       const entry: WorkGroupInboxEntry = {
         id, seq: lastSeq + 1, time: deps.nowIso, from: REAP_INBOX_FROM, role: REAP_INBOX_ROLE, kind: "stuck", summary, links: [], read: false,
       };
-      return { nextDoc: { ...current, entries: pruneInboxEntries([...current.entries, entry]) }, shouldWrite: true, result: true };
+      return { nextDoc: pruneInboxDoc({ ...current, entries: [...current.entries, entry] }, null), shouldWrite: true, result: true };
     },
   });
 }
