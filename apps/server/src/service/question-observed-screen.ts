@@ -12,6 +12,7 @@ import {
   type ParsedActivePrompt,
   type ParsedScreenOption,
 } from "./question-observed-screen-parse.ts";
+import type { FileChangeEvidence } from "./question-observed-command-match.ts";
 
 const ALLOW_ONCE_LABEL_RE = /^(?:yes|allow|allow once|yes,\s*allow once)$/iu;
 const DENY_LABEL_RE = /^(?:no\b|deny\b)/iu;
