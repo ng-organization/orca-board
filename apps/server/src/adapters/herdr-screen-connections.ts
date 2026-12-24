@@ -7,8 +7,7 @@ import { HerdrRpcError } from "./herdr-rpc-protocol.ts";
 import type { HerdrConnection } from "./herdr-rpc-protocol.ts";
 import type { HerdrReadParams, HerdrReadResult } from "./herdr-types.ts";
 
-/** A connection is reused once its read is answered; there are as many as reads that overlap. */
-export class HerdrScreenConnections {
+class HerdrScreenConnections {
   private readonly open: () => HerdrConnection;
   private readonly idle: HerdrConnection[] = [];
 
@@ -35,4 +34,10 @@ export class HerdrScreenConnections {
       throw err;
     }
   }
+}
+
+/** A connection is reused once its read is answered; there are as many as reads that overlap. */
+export function createHerdrScreenReader(open: () => HerdrConnection): (params: HerdrReadParams) => Promise<HerdrReadResult> {
+  const connections = new HerdrScreenConnections(open);
+  return (params) => connections.read(params);
 }

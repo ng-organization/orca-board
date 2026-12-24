@@ -22,10 +22,10 @@ import {
   type HerdrClientHandlers, type HerdrClientPort, type HerdrExecResult,
   type HerdrFramedTerminalSyncResult, type HerdrInterruptParams, type HerdrInterruptResult,
   type HerdrListResult, type HerdrMachineView, type HerdrPutParams, type HerdrPutResult,
-  type HerdrReadParams, type HerdrReadResult, type HerdrSetTerminalLabelsParams,
+  type HerdrSetTerminalLabelsParams,
   type HerdrTerminal, type RemoteExecParams,
 } from "./herdr-types.ts";
-import { HerdrScreenConnections } from "./herdr-screen-connections.ts";
+import { createHerdrScreenReader } from "./herdr-screen-connections.ts";
 import type { ServerLogger } from "./logger.ts";
 
 export interface HerdrClientOptions {
@@ -50,7 +50,7 @@ class HerdrClientImpl implements HerdrClientPort {
   private readonly dispatcher: HerdrEventDispatcher;
   private readonly watchdog: HerdrReconnectWatchdog;
   private readonly remoteExecPool: HerdrRemoteExecPool;
-  private readonly screenReads = new HerdrScreenConnections(() => this.openLabeledConnection("screen", {}));
+  readonly readTerminalScreen = createHerdrScreenReader(() => this.openLabeledConnection("screen", {}));
   private readonly framedClientBySession = new WeakMap<HerdrAttachSession, HerdrFramedClient>();
   private handlers: HerdrClientHandlers | null = null;
   private eventsConn: HerdrConnection | null = null;
@@ -248,10 +248,6 @@ class HerdrClientImpl implements HerdrClientPort {
 
   execOnMachine(params: RemoteExecParams): Promise<HerdrExecResult> {
     return this.remoteExecPool.exec(params);
-  }
-
-  readTerminalScreen(params: HerdrReadParams): Promise<HerdrReadResult> {
-    return this.screenReads.read(params);
   }
 
   putTerminalFile(params: HerdrPutParams): Promise<HerdrPutResult> {
