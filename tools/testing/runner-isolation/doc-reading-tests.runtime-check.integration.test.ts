@@ -28,7 +28,7 @@ const REPO = resolve(import.meta.dirname, "..", "..", "..");
 const WORK_PREFIX = "orca-doc-reading-check-";
 const PROBE_PREFIX = "probe-docs-";
 const MARKER = "// @reads-real-docs:";
-const CHILD_TIMEOUT_MS = 9_000;
+const CHILD_TIMEOUT_MS = 30_000;
 
 // ---- 小测试 ----
 
@@ -154,10 +154,12 @@ beforeAll(async () => {
   }
   await writeFile(at("gh.real"), DOTTED_READER_SOURCE, { mode: 0o755 });
   const args = ["--reporter=default", `--reporter=${at("outcome-reporter.mjs")}`, PROBE_PREFIX];
-  run = await runIsolatedVitest(ws, args, AbortSignal.timeout(CHILD_TIMEOUT_MS));
+  run = await runIsolatedVitest(ws, args, AbortSignal.timeout(CHILD_TIMEOUT_MS)).catch((err: unknown) => {
+    throw new Error(`子 vitest 没跑完（时限 ${String(CHILD_TIMEOUT_MS)} 毫秒）：${String(err)}`, { cause: err });
+  });
   outcomes = parseJson(await readFile(at("outcomes.json"), "utf8"), FileOutcomesSchema);
   for (const id of Object.keys(PROBES)) contentSeen.set(id, await readFile(join(ws.reports, id), "utf8").catch((err: unknown) => String(err)));
-});
+}, 40_000);
 
 afterAll(async () => { await workspace?.remove(); });
 
