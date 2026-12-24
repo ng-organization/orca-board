@@ -129,8 +129,8 @@ async function injectBackdoorIntoArchive(params: {
   );
 }
 
-// Packing and the pre-signing rebuild are separate tests so each stays well inside the e2e timeout.
-it("packages 4 reproducible archives from clean git commit", async () => {
+// Packing and the pre-signing rebuild are separate tests so each stays inside the e2e timeout.
+it("packages one archive per release target from clean git commit", async () => {
   const fx = await getSharedPackedFixture();
   expect(fx.packed.archivePaths).toHaveLength(RELEASE_TARGETS.length);
 });
