@@ -89,39 +89,58 @@ function resolveTranscriptCallPath(
   const cleanHome = homeDir?.trim().replace(/[\\/]+$/u, "");
   if (cleanHome !== undefined && cleanHome.length > 1) {
     if (trimmed === "~") return resolveAgainstCwd(cwd, cleanHome);
-    if (trimmed.startsWith("~/")) return resolveAgainstCwd(cwd, `${cleanHome}${trimmed.slice(1)}`);
+    if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+      return resolveAgainstCwd(cwd, `${cleanHome}${trimmed.slice(1)}`);
+    }
   }
   return resolveAgainstCwd(cwd, trimmed);
 }
 
-function buildCallArgCandidates(parts: readonly string[]): readonly string[] {
-  const tight = parts.join("");
-  const spaced = parts.join(" ");
-  return tight === spaced ? [tight] : [tight, spaced];
-}
-
-function readWrappedCallTail(
+function collectContinuationRows(
   transcriptLines: readonly string[],
   startAt: number,
-  firstPart: string,
-): TranscriptFileCall | null {
-  const parts = firstPart.length > 0 ? [firstPart] : [];
+): { readonly rows: readonly string[]; readonly endAt: number } {
+  const rows: string[] = [];
+  let endAt = startAt;
   for (let idx = startAt + 1; idx < transcriptLines.length; idx += 1) {
     const row = transcriptLines[idx] ?? "";
     const isContinuation =
       INDENTED_CONTINUATION_RE.test(row) &&
       !NEXT_TRANSCRIPT_ITEM_RE.test(row) &&
       !TOOL_RESULT_ROW_RE.test(row);
-    if (!isContinuation) return null;
-    const trimmed = row.trim();
-    if (trimmed.endsWith(")")) {
-      const last = trimmed.slice(0, -1).trimEnd();
-      if (last.length > 0) parts.push(last);
-      return parts.length > 0 ? { candidates: buildCallArgCandidates(parts), endAt: idx } : null;
-    }
-    parts.push(trimmed);
+    if (!isContinuation) break;
+    rows.push(row.trim());
+    endAt = idx;
   }
-  return null;
+  return { rows, endAt };
+}
+
+function joinCallParts(parts: readonly string[]): readonly string[] {
+  if (parts.length === 0) return [];
+  if (parts.length > 5) {
+    const tight = parts.join("");
+    const spaced = parts.join(" ");
+    return tight === spaced ? [tight] : [tight, spaced];
+  }
+  let acc = [parts[0] ?? ""];
+  for (let idx = 1; idx < parts.length; idx += 1) {
+    const next = parts[idx] ?? "";
+    acc = acc.flatMap((prev) => [`${prev}${next}`, `${prev} ${next}`]);
+  }
+  return [...new Set(acc)];
+}
+
+function collectClosingCandidates(rawParts: readonly string[]): readonly string[] {
+  const candidates: string[] = [];
+  for (const [idx, part] of rawParts.entries()) {
+    if (!part.endsWith(")")) continue;
+    const closing = part.slice(0, -1).trimEnd();
+    const prefixParts = [...rawParts.slice(0, idx), closing].filter(
+      (piece) => piece.length > 0,
+    );
+    candidates.push(...joinCallParts(prefixParts));
+  }
+  return [...new Set(candidates)];
 }
 
 function readTranscriptFileCall(
@@ -130,12 +149,10 @@ function readTranscriptFileCall(
 ): TranscriptFileCall | null {
   const match = FILE_CALL_START_RE.exec(transcriptLines[startAt] ?? "");
   if (match === null) return null;
-  const rest = (match[1] ?? "").trim();
-  if (rest.endsWith(")")) {
-    const single = rest.slice(0, -1).trim();
-    return single.length > 0 ? { candidates: [single], endAt: startAt } : null;
-  }
-  return readWrappedCallTail(transcriptLines, startAt, rest);
+  const first = (match[1] ?? "").trim();
+  const { rows, endAt } = collectContinuationRows(transcriptLines, startAt);
+  const candidates = collectClosingCandidates([first, ...rows]);
+  return candidates.length > 0 ? { candidates, endAt } : null;
 }
 
 function isFileCallUnfinished(transcriptLines: readonly string[], callEndAt: number): boolean {
