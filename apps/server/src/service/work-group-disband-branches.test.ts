@@ -95,14 +95,14 @@ describe("待在登记目录以外时核那里 (#1380)", () => {
   });
 
   it.each([
-    { when: "目录已经没了", repo: { treeExists: false, dirty: true }, text: null },
-    { when: "干净、都推了", repo: {}, text: null },
-    { when: "有改动", repo: { dirty: true }, text: "uncommitted" },
-    { when: "有没推的提交", repo: { unpushed: true }, text: "never pushed" },
-    { when: "看不了状态", repo: { statusFails: true }, text: "could not verify" },
-  ])("$when", async ({ repo, text }) => {
+    { when: "目录已经没了", repo: { treeExists: false, dirty: true }, answer: null },
+    { when: "干净、都推了", repo: {}, answer: null },
+    { when: "有改动", repo: { dirty: true }, answer: expect.stringContaining("uncommitted") },
+    { when: "有没推的提交", repo: { unpushed: true }, answer: expect.stringContaining("never pushed") },
+    { when: "看不了状态", repo: { statusFails: true }, answer: expect.stringContaining("could not verify") },
+  ])("$when", async ({ repo, answer }) => {
     const fake = fakeRepo(repo);
     const found = await checkDirBeforeClosing(fake.deps, "m1", "/srv/wt/elsewhere");
-    expect(found).toEqual(text === null ? null : expect.stringContaining(text));
+    expect(found).toEqual(answer);
   });
 });
