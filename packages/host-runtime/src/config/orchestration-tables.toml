@@ -303,3 +303,6 @@ borrow_min_remaining_pct = 10
 quota_max_stale_seconds = 1800
 # Folders in one ticket's file claim may cover at most this many existing files; files listed one by one are not counted.
 claim_max_files = 60
+# A computer counts as busy above this load per CPU core, or below this percentage of available memory.
+machine_max_load_per_core = 1.5
+machine_min_available_mem_pct = 15

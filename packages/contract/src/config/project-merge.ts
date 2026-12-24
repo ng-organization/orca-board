@@ -178,6 +178,7 @@ export const DEFAULT_ORCHESTRATION_LIMITS = {
   gcSweepGapSeconds: 300,
   accountQuotaCapPct: 100, fiveHourQuotaCapPct: 90, burnBeforeResetHours: 12, borrowMinRemainingPct: 10, quotaMaxStaleSeconds: 1800,
   claimMaxFiles: 60,
+  machineMaxLoadPerCore: 1.5, machineMinAvailableMemPct: 15,
 } as const;
 
 export const OrchestrationLimitsSchema = z.strictObject({
@@ -195,6 +196,9 @@ export const OrchestrationLimitsSchema = z.strictObject({
   quotaMaxStaleSeconds: z.number().int().min(60).max(86400).default(DEFAULT_ORCHESTRATION_LIMITS.quotaMaxStaleSeconds),
   /** How many existing files the folders in one ticket's file claim may cover together. */
   claimMaxFiles: z.number().int().min(1).default(DEFAULT_ORCHESTRATION_LIMITS.claimMaxFiles),
+  /** A computer counts as busy above this load per core, or below this share of available memory. */
+  machineMaxLoadPerCore: z.number().min(0.1).max(10).default(DEFAULT_ORCHESTRATION_LIMITS.machineMaxLoadPerCore),
+  machineMinAvailableMemPct: z.number().int().min(1).max(90).default(DEFAULT_ORCHESTRATION_LIMITS.machineMinAvailableMemPct),
 });
 export type OrchestrationLimits = z.infer<typeof OrchestrationLimitsSchema>;
 
