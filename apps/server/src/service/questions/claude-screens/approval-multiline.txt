@@ -1,0 +1,28 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Write sample.md with the pasted test content
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ cat > sample.md <<'EOF'
+ │ wide row: tile1-of-the-quilt tile2-of-the-quilt tile3-of-the-quilt tile4-of-the-quilt tile5-of-the-quilt tile6-of-the-quilt tile7-of-the-quilt tile8-of-the-quilt tile9-of-the-quilt
+ │  tile10-of-the-quilt tile11-of-the-quilt tile12-of-the-quilt tile13-of-the-quilt tile14-of-the-quilt tile15-of-the-quilt tile16-of-the-quilt tile17-of-the-quilt tile18-of-the-quilt
+ │  tile19-of-the-quilt tile20-of-the-quilt tile21-of-the-quilt tile22-of-the-quilt tile23-of-the-quilt tile24-of-the-quilt tile25-of-the-quilt tile26-of-the-quilt tile27-of-the-quilt
+ │  tile28-of-the-quilt tile29-of-the-quilt tile30-of-the-quilt
+ │ https://files.example.org/part1-part2-part3-part4-part5-part6-part7-part8-part9-part10-part11-part12-part13-part14-part15-part16-part17-part18-part19-part20-part21-part22-part23-part24-part25-part
+ │ 26-part27-part28-part29-part30-
+ │ 蓝色积木按大小排好再放回木盒里蓝色积木按大小排好再放回木盒里蓝色积木按大小排好再放回木盒里蓝色积木按大小排好再放回木盒里蓝色积木按大小排好再放回木盒里蓝色积木按大小排好再放回木盒里蓝色积木按大小排
+ │ 好再放回木盒里蓝色积木按大小排好再放回木盒里蓝色积木按大小排好再放回木盒里
+ │ | second column
+ │ ╌╌╌╌╌╌╌╌
+ │
+ │     nested row
+ │ EOF
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to ~/demo-repo from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

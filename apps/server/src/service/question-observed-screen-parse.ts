@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import {
+  DASHED_LINE_RE,
   matchesApprovalPromptHeader,
   stripBoxSideBorders,
 } from "./question-observed-command-match.ts";
@@ -233,7 +234,9 @@ function collectPromptAboveLines(
   firstOptionLine: number,
 ): readonly string[] {
   const collected: string[] = [];
-  const floor = Math.max(0, firstOptionLine - 40);
+  // A box with dashed lines holds its command however long it is; its top rule ends the walk.
+  const isFramed = lines.slice(0, firstOptionLine).some((line) => DASHED_LINE_RE.test(line.plain));
+  const floor = isFramed ? 0 : Math.max(0, firstOptionLine - 40);
   for (let idx = firstOptionLine - 1; idx >= floor; idx -= 1) {
     const plain = lines[idx]?.plain ?? "";
     if (RULE_LINE_RE.test(plain) || TRANSCRIPT_MARKER_RE.test(plain)) break;

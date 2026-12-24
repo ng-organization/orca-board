@@ -4,6 +4,19 @@ import { z } from "zod";
 const APPROVAL_CONFIRM_LINE_RE =
   /^(?:do you want to proceed|would you like to proceed|do you want to (?:run|execute|allow) this(?: command)?|run this command|proceed)\??$/iu;
 const GENERIC_COMMAND_HEADER_RE = /^(?:bash|shell|run|terminal)?\s*command\s*:?$/iu;
+/** The two lines Claude Code draws around the command inside its approval box. */
+export const DASHED_LINE_RE = /^\s*╌{4,}\s*$/u;
+/** Claude Code puts this left of every row once the command takes more than one row. */
+const ROW_GUTTER_RE = /^ │(?: |$)/u;
+/** East Asian wide characters and emoji take two terminal columns; combining marks take none. */
+const WIDE_CHAR_RE =
+  /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}\p{Emoji_Presentation}]/u;
+const ZERO_WIDTH_CHAR_RE = /\p{Mn}|\u200b|\u200c|\u200d/u;
+/**
+ * Dialogs that change a file name only the file, so two edits of one file look the same, and the
+ * relative path they draw can contain the whole path on the card. The board never presses them.
+ */
+const FILE_CHANGE_TOOL_RE = /^(?:edit|multiedit|write|notebookedit|update)$/iu;
 
 const RawPreviewTargetsSchema = z.object({
   file_path: z.string().min(1).optional(),
@@ -21,17 +34,25 @@ export function stripBoxSideBorders(line: string): string {
   return line.replace(/^\s*[│|]\s*/u, "").replace(/\s*[│|]\s*$/u, "").trim();
 }
 
+/** The target must stand on its own in the box, not be a piece of a longer path or word. */
 function matchesApprovalTargetText(
   aboveLines: readonly string[],
   expectedTarget: string,
 ): boolean {
-  const aboveCollapsed = aboveLines.join(" ").replace(/\s+/gu, " ").trim();
-  const expectedCollapsed = expectedTarget.replace(/\s+/gu, " ").trim();
-  if (expectedCollapsed.length === 0) return false;
-  if (aboveCollapsed.includes(expectedCollapsed)) return true;
-  const aboveCompact = aboveLines.join("").replace(/\s+/gu, "");
-  const expectedCompact = expectedTarget.replace(/\s+/gu, "");
-  return expectedCompact.length >= 4 && aboveCompact.includes(expectedCompact);
+  const words = expectedTarget.split(/\s+/u).filter((w) => w.length > 0);
+  if (words.length === 0) return false;
+  const pattern = new RegExp(
+    `(?<![^\\s("'│:])${words.map(escapeRegExp).join("\\s*")}(?![^\\s)"',│:])`,
+    "u",
+  );
+  // Rows of one paragraph are glued so that a wrapped path reads as one piece again.
+  const paragraphs = aboveLines
+    .map((line) => (DASHED_LINE_RE.test(line) ? "" : stripBoxSideBorders(line)))
+    .reduce<string[]>(
+      (out, line) => (line.length === 0 ? [...out, ""] : [...out.slice(0, -1), `${out.at(-1) ?? ""}${line}`]),
+      [""],
+    );
+  return pattern.test(paragraphs.join("\n"));
 }
 
 function isApprovalHeaderLine(line: string, toolName: string): boolean {
@@ -122,6 +143,86 @@ function matchesExactCommandLines(
   return matchesEntireCommandBlock(stripOneTrailingDescription(block, descCandidates), expectedLines);
 }
 
+function displayWidth(text: string): number {
+  let width = 0;
+  for (const char of text) {
+    if (!ZERO_WIDTH_CHAR_RE.test(char)) width += WIDE_CHAR_RE.test(char) ? 2 : 1;
+  }
+  return width;
+}
+
+/** Whether `next` can only be what a box `width` columns wide wrapped off `row`, `rest` being what the card still holds. */
+function continuesWrappedRow(row: string, rest: string, next: string, width: number): string | null {
+  const gap = rest.length - rest.trimStart().length;
+  const kept = next.length - next.trimStart().length;
+  const body = rest.slice(gap);
+  const piece = next.slice(kept);
+  if (piece.length === 0 || kept > gap || gap - kept > 1 || !body.startsWith(piece)) return null;
+  const rowIsFull = displayWidth(row) + displayWidth(String.fromCodePoint(body.codePointAt(0) ?? 0)) > width;
+  // Claude Code draws the space of a wrap at the start of the next row. A row filled to the edge
+  // without it may as well be broken inside a word.
+  if (rowIsFull) return kept === gap ? body.slice(piece.length) : null;
+  // A row with room left wraps only at a space, and only when the next word did not fit.
+  if (gap === 0 || displayWidth(row) + gap + displayWidth(body.split(/\s/u)[0] ?? "") <= width) return null;
+  return body.slice(piece.length);
+}
+
+function matchesWrappedRows(rows: readonly string[], command: readonly string[], width: number): boolean {
+  let at = 0;
+  for (const line of command) {
+    const first = rows[at];
+    if (first === undefined || !line.startsWith(first) || (first.length === 0 && line.length > 0)) return false;
+    let row = first;
+    let rest = line.slice(row.length);
+    at += 1;
+    while (rest.length > 0) {
+      const next = rows[at];
+      if (next === undefined) return false;
+      const left = continuesWrappedRow(row, rest, next, width);
+      if (left === null) return false;
+      rest = left;
+      row = next;
+      at += 1;
+    }
+  }
+  return at === rows.length;
+}
+
+/** The rows between the dashed lines without the box's own indent, or `null` when one is not inside the box. */
+function unindentRows(rows: readonly string[]): { readonly rows: readonly string[]; readonly indent: number } | null {
+  if (rows.every((row) => ROW_GUTTER_RE.test(row))) {
+    return { rows: rows.map((row) => row.replace(ROW_GUTTER_RE, "")), indent: 3 };
+  }
+  if (!rows.every((row) => row.length === 0 || row.startsWith(" "))) return null;
+  return { rows: rows.map((row) => row.slice(1)), indent: 1 };
+}
+
+/**
+ * The box of current Claude Code: title, description, a dashed line, the command, a dashed line,
+ * with the description above or below the command. The first and last dashed lines are the frame,
+ * so dashed lines of the command itself stay part of it.
+ */
+function matchesFramedCommand(
+  aboveLines: readonly string[],
+  detail: ApprovalQuestionDetail,
+  command: string,
+): boolean {
+  const box = aboveLines.map((line) => line.trimEnd()).slice(aboveLines.findIndex((l) => l.trim().length > 0));
+  // Without its title the box is cut off at the top, and the rest of the command cannot be seen.
+  if (!isApprovalHeaderLine(box[0]?.trim() ?? "", detail.toolName)) return false;
+  const top = box.findIndex((line) => DASHED_LINE_RE.test(line));
+  const bottom = box.findLastIndex((line) => DASHED_LINE_RE.test(line));
+  if (top < 2 || bottom <= top + 1 || box[top - 1] !== "") return false;
+  const aboveFrame = box.slice(1, top).join("").replace(/\s+/gu, "");
+  const descriptions = extractCommandDescriptionCandidates(detail, command);
+  if (aboveFrame.length > 0 && !descriptions.some((d) => d.replace(/\s+/gu, "") === aboveFrame)) return false;
+  const inner = unindentRows(box.slice(top + 1, bottom));
+  if (inner === null) return false;
+  const width = displayWidth(box[top]?.trim() ?? "") - 1 - inner.indent;
+  const expected = command.replace(/^(?:\s*\n)+|\s+$/gu, "").split(/\r?\n/u).map((l) => l.trimEnd());
+  return matchesWrappedRows(inner.rows, expected, width);
+}
+
 function extractNonCommandApprovalTarget(detail: ApprovalQuestionDetail): string | null {
   if (detail.summary !== null && detail.summary.trim().length > 0) {
     return detail.summary.trim();
@@ -143,8 +244,11 @@ export function matchesApprovalPromptHeader(
   detail: ApprovalQuestionDetail,
 ): boolean {
   if (detail.command !== null && detail.command.trim().length > 0) {
-    return matchesExactCommandLines(aboveLines, detail, detail.command);
+    return aboveLines.some((line) => DASHED_LINE_RE.test(line))
+      ? matchesFramedCommand(aboveLines, detail, detail.command)
+      : matchesExactCommandLines(aboveLines, detail, detail.command);
   }
+  if (FILE_CHANGE_TOOL_RE.test(detail.toolName.trim())) return false;
   const target = extractNonCommandApprovalTarget(detail);
   if (target === null) return false;
   const joined = aboveLines.join(" ").toLowerCase();
