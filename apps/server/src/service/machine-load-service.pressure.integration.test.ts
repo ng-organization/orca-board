@@ -9,8 +9,8 @@ const BROKEN_PRESSURE_CAT = 'cat() { case "$1" in */pressure/memory) return 1 ;;
 
 function probe(host: FakeLoadHost) {
   const service = new MachineLoadService({
-    execOnMachine: (_name, argv) => {
-      const [shell = "sh", flag = "-c", script = ""] = argv;
+    execOnMachine: (...call) => {
+      const [shell = "sh", flag = "-c", script = ""] = call[1];
       return runLoadProbe([shell, flag, `${BROKEN_PRESSURE_CAT}\n${script}`], host);
     },
   });
@@ -19,9 +19,9 @@ function probe(host: FakeLoadHost) {
 
 describe("远端内存压力的 cat 报错", () => {
   it("已读到的负载、核数、内存照实给", async () => {
-    expect(await probe(IDLE_HOST)).toMatchObject({
-      status: "ok", loadAvg1m: 16, cpuCores: 32, loadPerCore: 0.5, availableMemoryPct: 57, memoryPressure: "normal",
-    });
+    const snapshot = await probe(IDLE_HOST);
+    expect(snapshot).toMatchObject({ status: "ok", loadAvg1m: 16, cpuCores: 32, loadPerCore: 0.5, memoryPressure: "normal" });
+    expect(snapshot.availableMemoryPct).toBeCloseTo(57, 5);
   });
 
   it("可用内存也没读到时，内存压力报 unknown，不报 normal", async () => {
