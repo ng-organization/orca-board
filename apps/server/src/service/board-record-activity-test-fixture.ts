@@ -127,7 +127,7 @@ export async function startRecordScene(options: RecordSceneOptions): Promise<Lag
     },
     activityThrottleMs: 0, crashedAgentRetentionHours: 24, machinePollIntervalMs: POLL_MS,
   });
-  const scene: LagScene = { ...createLagScene({ core }), board };
+  const scene: LagScene = { ...createLagScene({ core }), board, store };
   stops.push(async () => { await board.stop(); store.close(); });
   startScene(scene);
   await runFor(scene, ONE_ROUND_MS);

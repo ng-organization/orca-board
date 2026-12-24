@@ -4,13 +4,14 @@ import { dirname, join } from "node:path";
 import {
   AgentIdSchema, ConversationSessionIdSchema, LOCAL_MACHINE_CODE, deriveLocalProjectId, type Segment5BoardEvent,
 } from "@orca-board/contract";
+import { loadOrchestrationConfig } from "@orca-board/host-runtime";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
-import { MIN, NOW, SceneCore, field, iso, terminal } from "./board-activity-1124-test-fixture.ts";
+import { MIN, NOW, SceneCore, driveStallRounds, field, iso, terminal } from "./board-activity-1124-test-fixture.ts";
 import { BoardConversationActivityProbe, extractLastRecordTimestampFromTail } from "./board-conversation-activity.ts";
 import { createBoardService, type BoardService } from "./board-service.ts";
 import { createBoardEventBus } from "./event-bus.ts";
@@ -69,11 +70,13 @@ function makeSingleCwdLocator(cwd: string, sessionId: string, filePath: string):
 /** #1356: agents are listed before their conversation is read; wait for the first round to land. */
 const FIRST_ROUND = { timeout: 3_000, interval: 10 } as const;
 
-function createTestBoard(params: {
+/** 看板起来后接上定时判定；返回的看板已经启动、判过一轮。 */
+async function startTestBoard(params: {
   readonly core: SceneCore;
   readonly sessionLocator?: SessionLocatorPort;
-}): { readonly board: BoardService; readonly store: ReturnType<typeof createSqliteStore> } {
-  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  readonly store?: ReturnType<typeof createSqliteStore>;
+}): Promise<{ readonly board: BoardService }> {
+  const store = params.store ?? createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const now = () => new Date(params.core.clock.nowMs);
   const eventBus = createBoardEventBus({ store, retentionMaxEvents: 500, retentionMaxHours: 24, now });
   const board = createBoardService({
@@ -92,7 +95,15 @@ function createTestBoard(params: {
     now,
   });
   cleanups.push(async () => { await board.stop(); store.close(); });
-  return { board, store };
+  await board.start();
+  const orchestration = await loadOrchestrationConfig({ localOverrideToml: "\n" });
+  const rounds = driveStallRounds({
+    herdrClient: params.core.client, boardService: board, store,
+    getOrchestration: () => Promise.resolve(orchestration), now,
+  }, 25);
+  cleanups.push(rounds.stop);
+  await rounds.runRound();
+  return { board };
 }
 
 it("#1153 unit: agy working 18h with continuously updated conversation record is never marked stalled, even via pollMachinesOnce alone", async () => {
@@ -104,8 +115,7 @@ it("#1153 unit: agy working 18h with continuously updated conversation record is
 
   const core = new SceneCore([makeAgyWorkingTerminal("t1", cwd)]);
   core.clock.nowMs = NOW - 24 * MIN;
-  const { board } = createTestBoard({ core, sessionLocator: makeSingleCwdLocator(cwd, "sess-t1", transcriptFile) });
-  await board.start();
+  const { board } = await startTestBoard({ core, sessionLocator: makeSingleCwdLocator(cwd, "sess-t1", transcriptFile) });
 
   const agentNow = () => board.listAgents({ kind: "owner" }).projects[0]?.agents[0];
   expect([agentNow()?.status, agentNow()?.anomaly ?? null]).toEqual(["working", null]);
@@ -154,13 +164,13 @@ it("#1153 unit: negative protection marks agy working 18h as stalled when conver
     makeAgyWorkingTerminal("t3", "/work/orca-board/t3"),
   ]);
   core.clock.nowMs = NOW;
-  const { board, store } = createTestBoard({ core, sessionLocator: makeSingleCwdLocator(staleCwd, "sess-t2", staleFile) });
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   store.upsertConversationSession({
     agentId: AgentIdSchema.parse("m1:t2"), sessionId: ConversationSessionIdSchema.parse("sess-t2"),
     provider: "agy", filePath: staleFile, fullFilePath: null,
     nowIso: iso(NOW - 40 * MIN), markCurrent: true, recordActivity: true,
   });
-  await board.start();
+  const { board } = await startTestBoard({ core, store, sessionLocator: makeSingleCwdLocator(staleCwd, "sess-t2", staleFile) });
 
   await vi.waitFor(() => {
     const agents = board.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
@@ -198,14 +208,14 @@ it("#1153 unit: future timestamps beyond 5s skew in tail JSONL created_at and SQ
 
   const core = new SceneCore([makeAgyWorkingTerminal("tfut", cwd)]);
   core.clock.nowMs = NOW;
-  const { board, store } = createTestBoard({ core, sessionLocator: makeSingleCwdLocator(cwd, "sess-fut", transcriptFile) });
+  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const futAgentId = AgentIdSchema.parse("m1:tfut");
   store.upsertConversationSession({
     agentId: futAgentId, sessionId: ConversationSessionIdSchema.parse("sess-fut"),
     provider: "agy", filePath: transcriptFile, fullFilePath: null,
     nowIso: FUTURE_ISO, markCurrent: true, recordActivity: true,
   });
-  await board.start();
+  const { board } = await startTestBoard({ core, store, sessionLocator: makeSingleCwdLocator(cwd, "sess-fut", transcriptFile) });
 
   await vi.waitFor(() => {
     const agent = board.listAgents({ kind: "owner" }).projects[0]?.agents[0];
@@ -308,8 +318,7 @@ it("#1153 unit: side terminals with numeric tab index in where label display mea
     }),
   ]);
   core.clock.nowMs = NOW;
-  const { board } = createTestBoard({ core });
-  await board.start();
+  const { board } = await startTestBoard({ core });
 
   const agents = board.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents);
   const byId = (tid: string) => agents.find((a) => a.terminalId === tid);

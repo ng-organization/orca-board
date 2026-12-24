@@ -20,6 +20,7 @@ import { createCoreBoardAndWorkGroups } from "../server-bootstrap.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
 import { createAuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
+import { createBoardStallJudge, type BoardStallJudgeOptions } from "./board-stall-judgement.part.ts";
 
 export const NOW = Date.UTC(2026, 11, 21, 12, 0, 0);
 export const MIN = 60_000;
@@ -141,6 +142,44 @@ export class SceneCore {
   }
 }
 
+export type StallRoundsOptions = Omit<BoardStallJudgeOptions, "knownCommands" | "logger"> &
+  Pick<Parameters<typeof createBoardStallJudge>[0], "boardService">;
+
+export interface StallRounds {
+  /** 等手上那一轮做完，再判一轮。 */
+  readonly runRound: () => Promise<void>;
+  /** 停掉定时判定；哪一轮出过错就在这里抛出来。 */
+  readonly stop: () => Promise<void>;
+}
+
+/**
+ * 「停住」和提示框的结论由判定插件每轮交给看板。只起看板服务的测试在这里照插件的做法接上：定时判一轮，
+ * 上一轮没完就跳过（假时钟一次拨一小时时不会堆起几千轮）。出错要抛出来，不然「没标停住」的断言会因为根本没判而通过。
+ */
+export function driveStallRounds(options: StallRoundsOptions, everyMs: number): StallRounds {
+  const judge = createBoardStallJudge({ ...options, knownCommands: [], logger: createNoopLogger() });
+  let inFlight: Promise<void> | null = null;
+  const failures: unknown[] = [];
+  const begin = (): Promise<void> => {
+    inFlight = judge.runRound()
+      .catch((err: unknown) => { failures.push(err); })
+      .finally(() => { inFlight = null; });
+    return inFlight;
+  };
+  const timer = setInterval(() => { if (inFlight === null) void begin(); }, everyMs);
+  return {
+    async runRound() {
+      await inFlight;
+      await begin();
+    },
+    async stop() {
+      clearInterval(timer);
+      await inFlight;
+      if (failures.length > 0) throw new AggregateError(failures, "stall judgement round failed");
+    },
+  };
+}
+
 export interface SceneOptions {
   /** 本机编排覆写（如 `[limits]\nstall_minutes = 45`）。 */
   readonly toml?: string;
@@ -183,6 +222,12 @@ export async function bootSceneServices(
   });
   cleanups.push(async () => { workGroupService.close(); await boardService.stop(); store.close(); });
   await boardService.start();
+  const rounds = driveStallRounds({
+    herdrClient: core.client, boardService, store,
+    getOrchestration: () => Promise.resolve(orchestration), now: () => new Date(core.clock.nowMs),
+  }, 25);
+  cleanups.push(rounds.stop);
+  await rounds.runRound();
   return { boardService, workGroupService };
 }
 

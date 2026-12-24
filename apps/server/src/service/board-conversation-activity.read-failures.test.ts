@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrExecResult } from "../adapters/herdr-types.ts";
 import { MIN, NOW, iso } from "./board-activity-1124-test-fixture.ts";
-import { BOX, runFor, useFakeClock, type LagCore } from "./board-queue-lag-test-fixture.ts";
+import { BOX, POLL_MS, runFor, useFakeClock, type LagCore } from "./board-queue-lag-test-fixture.ts";
 import {
   ONE_ROUND_MS, PLACES, append, newFile, pushedTimes, shown, stalledSince, startRecordScene, stopRecordScenes, timed,
 } from "./board-record-activity-test-fixture.ts";
@@ -98,6 +98,9 @@ it("看板刚起来，本机文件头两轮读的时候出错：先不显示时�
   rmSync(filePath, { recursive: true });
   append(filePath, timed(RECORD_MS), RECORD_MS);
   await runFor(scene, ONE_ROUND_MS);
+  expect(shown(scene, "m1:t1").lastActivityAt).toBe(iso(RECORD_MS));
+  // 「停住」是下一轮判定才标上的。
+  await runFor(scene, POLL_MS);
   expect(shown(scene, "m1:t1")).toEqual(stalledSince(RECORD_MS));
   expect(pushedTimes(scene, "m1:t1")).toEqual([iso(RECORD_MS)]);
 });

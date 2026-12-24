@@ -91,26 +91,29 @@ afterEach(cleanup);
 
 describe("验收标准第 3 条（连同第 6 条埋错）：停住的那一行在中英文电脑与手机左栏只出现一个时间", () => {
   it.each(VIEWPORT_CASES)(
-    "验收标准第 3、6 条（$viewName · 中文）：后台已标停住或看板按门槛算出停住时，只写「停住 59 分钟」，不再重复写「59 分钟前」",
+    "验收标准第 3、6 条（$viewName · 中文）：后台标了停住时只写「停住 59 分钟」，不再重复写「59 分钟前」；后台没标的页面自己不算，照旧写「59 分钟前」",
     ({ width }) => {
       const serverStalled = makeAgent("t31", {
         status: "working",
         lastActivityAt: isoMinutesBeforeNow(59),
         anomaly: { kind: "stalled", since: isoMinutesBeforeNow(59) },
       });
-      const clientStalled = makeAgent("t32", {
+      const unmarked = makeAgent("t32", {
         status: "working",
         lastActivityAt: isoMinutesBeforeNow(59),
         anomaly: null,
       });
 
-      for (const agent of [serverStalled, clientStalled]) {
-        const text = renderRowAtWidth(width, "zh-CN", agent);
-        expect(text).toContain("停住 59 分钟");
-        expect(text).not.toContain("59 分钟前");
-        expect(text).not.toMatch(/\d+\s*(?:分钟|小时|天)前/u);
-        expect(countTextOccurrences(text, "59 分钟")).toBe(1);
-      }
+      const text = renderRowAtWidth(width, "zh-CN", serverStalled);
+      expect(text).toContain("停住 59 分钟");
+      expect(text).not.toContain("59 分钟前");
+      expect(text).not.toMatch(/\d+\s*(?:分钟|小时|天)前/u);
+      expect(countTextOccurrences(text, "59 分钟")).toBe(1);
+
+      const unmarkedText = renderRowAtWidth(width, "zh-CN", unmarked);
+      expect(unmarkedText).not.toContain("停住");
+      expect(unmarkedText).toContain("59 分钟前");
+      expect(countTextOccurrences(unmarkedText, "59 分钟")).toBe(1);
     },
   );
 
