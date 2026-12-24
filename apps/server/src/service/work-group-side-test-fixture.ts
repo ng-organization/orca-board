@@ -149,7 +149,7 @@ function fakeDispatch(terminals: Map<string, HerdrTerminal>, record: DispatchRec
       if (sent === undefined) return Promise.reject(new Error(`no terminal ${terminal}`));
       const status = { state: "working", app: "fake" } as const;
       terminals.set(terminal, { ...sent, status, turn: sent.turn + 1 });
-      return Promise.resolve({ started: true, status, turn: sent.turn + 1 });
+      return Promise.resolve({ started: true, status: status.state, turn: sent.turn + 1 });
     },
     killTerminal: ({ terminal }) => {
       const killed = terminals.get(terminal);
