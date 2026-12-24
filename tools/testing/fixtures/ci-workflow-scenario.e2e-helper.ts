@@ -143,13 +143,15 @@ export interface Scope {
   readonly steps: Readonly<Record<string, unknown>>;
   readonly env: Readonly<Record<string, string>>;
   readonly status: StatusFlags;
+  /** runner.temp 取值；整个任务共用一个真目录时给。 */
+  readonly runnerTemp?: string;
 }
 
 export function evaluateIn(expr: string, scope: Scope): unknown {
   const ctx = {
     github: githubContext(scope.scenario),
     secrets: { GITHUB_TOKEN: FAKE_TOKEN },
-    runner: { os: "Linux", arch: "X64", temp: "/tmp/runner-temp" },
+    runner: { os: "Linux", arch: "X64", temp: scope.runnerTemp ?? "/tmp/runner-temp" },
     vars: {},
     inputs: {},
     job: {},
@@ -232,7 +234,7 @@ export interface BashRun {
   readonly outputs: Readonly<Record<string, string>>;
 }
 
-function parseGithubOutput(text: string): Readonly<Record<string, string>> {
+export function parseGithubOutput(text: string): Readonly<Record<string, string>> {
   const outputs: Record<string, string> = {};
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i += 1) {
@@ -287,7 +289,13 @@ function collect(dir: string): BashRun {
  */
 export function runBashSteps(
   steps: readonly BashStep[],
-  opts: { readonly scenario: ScenarioName; readonly realNode: boolean; readonly replies?: readonly StubReply[] },
+  opts: {
+    readonly scenario: ScenarioName;
+    readonly realNode: boolean;
+    readonly replies?: readonly StubReply[];
+    /** 给了就把 RUNNER_TEMP、GITHUB_ENV 等放这里，几次调用之间保留；由调用方清理。 */
+    readonly jobDir?: string;
+  },
 ): readonly BashRun[] {
   if (steps.length === 0) return [];
   const work = mkdtempSync(join(tmpdir(), "orca-acceptance-617-"));
@@ -317,10 +325,10 @@ export function runBashSteps(
         GITHUB_ACTIONS: "true",
         GITHUB_EVENT_NAME: SCENARIO_FACTS[opts.scenario].event,
         GITHUB_REPOSITORY: FAKE_REPOSITORY,
-        GITHUB_ENV: join(work, "github-env"),
-        GITHUB_PATH: join(work, "github-path"),
-        GITHUB_STEP_SUMMARY: join(work, "step-summary"),
-        RUNNER_TEMP: work,
+        GITHUB_ENV: join(opts.jobDir ?? work, "github-env"),
+        GITHUB_PATH: join(opts.jobDir ?? work, "github-path"),
+        GITHUB_STEP_SUMMARY: join(opts.jobDir ?? work, "step-summary"),
+        RUNNER_TEMP: opts.jobDir ?? work,
       },
     });
     return dirs.map(collect);
