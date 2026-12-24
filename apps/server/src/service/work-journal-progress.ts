@@ -1,13 +1,11 @@
-import { contractParts, type ContractOutputs } from "@orca-board/contract";
-import type { JournalEntry } from "../adapters/sqlite/sqlite-work-journal.ts";
-
-const { JOURNAL_NO_COMMIT, isJournalVerdictKind, journalVerdictStep } = contractParts["work-groups/journal"].values;
+import type { ContractOutputs } from "@orca-board/contract";
+import { journalValues, type JournalEntry } from "../adapters/sqlite/sqlite-work-journal.ts";
 
 export type JournalProgress = ContractOutputs["journal"]["listByIssue"]["progress"];
 type JournalProgressStep = JournalProgress["steps"][number];
 type JournalStage = JournalProgressStep["stage"];
 type JournalPrecision = JournalEntry["precision"];
-type JournalVerdictKind = Parameters<typeof journalVerdictStep>[0];
+type JournalVerdictKind = Parameters<ReturnType<typeof journalValues>["journalVerdictStep"]>[0];
 
 /** A review or judge role. It counts for the round it was started in, whenever its verdict arrives. */
 interface Check {
@@ -107,7 +105,7 @@ class StageTracker {
 
   apply(entry: JournalEntry): void {
     this.groups.note(entry);
-    if (isJournalVerdictKind(entry.kind)) {
+    if (journalValues().isJournalVerdictKind(entry.kind)) {
       this.applyVerdict(entry, entry.kind);
       return;
     }
@@ -234,9 +232,9 @@ class StageTracker {
   }
 
   private applyVerdict(entry: JournalEntry, kind: JournalVerdictKind): void {
-    const step = journalVerdictStep(kind);
+    const step = journalValues().journalVerdictStep(kind);
     const rejected = kind === "review_rejected" || kind === "judge_rejected";
-    const commit = entry.commit === JOURNAL_NO_COMMIT ? null : entry.commit;
+    const commit = entry.commit === journalValues().JOURNAL_NO_COMMIT ? null : entry.commit;
     if (rejected && commit !== null) this.rejectedCommits.add(`${step} ${commit}`);
     if (this.done) return;
     const check = entry.terminalId === null
@@ -268,12 +266,12 @@ class StageTracker {
 function countRejections(entries: readonly JournalEntry[], kind: "review_rejected" | "judge_rejected"): number {
   return new Set(entries
     .filter((entry) => entry.kind === kind)
-    .map((entry) => (entry.commit === null || entry.commit === JOURNAL_NO_COMMIT ? `id:${entry.id}` : entry.commit))).size;
+    .map((entry) => (entry.commit === null || entry.commit === journalValues().JOURNAL_NO_COMMIT ? `id:${entry.id}` : entry.commit))).size;
 }
 
 function hasCheckWithoutVerdict(entries: readonly JournalEntry[]): boolean {
   const gaveVerdict = new Set(entries.flatMap((entry) =>
-    isJournalVerdictKind(entry.kind) ? [`${journalVerdictStep(entry.kind)} ${String(entry.terminalId)}`] : []));
+    journalValues().isJournalVerdictKind(entry.kind) ? [`${journalValues().journalVerdictStep(entry.kind)} ${String(entry.terminalId)}`] : []));
   return entries.some((entry) => entry.kind === "role_ended"
     && (entry.step === "review" || entry.step === "judge")
     && !gaveVerdict.has(`${entry.step} ${String(entry.terminalId)}`));

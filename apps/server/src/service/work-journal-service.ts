@@ -1,6 +1,5 @@
 import {
   WorkGroupRosterDocSchema,
-  contractParts,
   workGroupRosterDocName,
   type AgentId,
   type Identity,
@@ -13,7 +12,7 @@ import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
-import { getWorkJournal, type JournalEntry, type JournalEntryDraft } from "../adapters/sqlite/sqlite-work-journal.ts";
+import { getWorkJournal, journalValues, type JournalEntry, type JournalEntryDraft } from "../adapters/sqlite/sqlite-work-journal.ts";
 import type { BoardService } from "./board-service.ts";
 import {
   checkGroupAccess,
@@ -25,16 +24,6 @@ import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { buildMachineLookupFromViews, resolveTerminalRef } from "./work-group-terminal-address.ts";
 import { listByIssue, listByTime, listOpen, type JournalInputs, type JournalOutputs } from "./work-journal-read.ts";
 import { createTerminalScoper, tryRecordEntry } from "./work-journal-write.ts";
-
-const {
-  JOURNAL_NO_COMMIT,
-  isJournalVerdictKind,
-  journalVerdictStep,
-  mistakeJournalId,
-  parseRoleStartedJournalId,
-  reworkReasonJournalId,
-  verdictJournalId,
-} = contractParts["work-groups/journal"].values;
 
 export interface WorkJournalServiceDeps {
   readonly store: StoragePort;
@@ -133,7 +122,7 @@ async function describeCaller(deps: WorkJournalServiceDeps, call: NoteCall): Pro
   const started = terminalId === null ? undefined : findRoleStarted(deps.store, groupId, terminalId);
   const lead = terminalId === null ? undefined : (await readRoster(deps, groupId))?.leadTerminalId;
   return {
-    id: input.kind === "rework_reason" ? reworkReasonJournalId(input.requestId) : mistakeJournalId(input.requestId),
+    id: input.kind === "rework_reason" ? journalValues().reworkReasonJournalId(input.requestId) : journalValues().mistakeJournalId(input.requestId),
     role: identity.kind === "role" ? identity.role : null,
     // The lead always runs on this machine, so its reference resolves without a machine list.
     isLead: lead === undefined ? null : resolveTerminalRef(lead, { byCode: new Map(), byName: new Map() }).terminalId === terminalId,
@@ -147,25 +136,25 @@ async function describeCaller(deps: WorkJournalServiceDeps, call: NoteCall): Pro
 
 /** A verdict is about the role that reviewed, not about whoever records it. */
 async function describeReviewer(
-  deps: WorkJournalServiceDeps, call: NoteCall, kind: Parameters<typeof journalVerdictStep>[0], commit: string,
+  deps: WorkJournalServiceDeps, call: NoteCall, kind: Parameters<ReturnType<typeof journalValues>["journalVerdictStep"]>[0], commit: string,
 ): Promise<EntrySubject> {
   const asked = call.input.reviewTerminalId;
   const terminalId = asked === undefined ? null : createTerminalScoper(deps.store)(asked);
   // A verdict this group already has on the same terminal and commit keeps its id: the terminal may be
   // gone by the time the same request is sent again, and its creation time with it.
-  const recorded = terminalId === null || commit === JOURNAL_NO_COMMIT ? undefined : getWorkJournal(deps.store)
+  const recorded = terminalId === null || commit === journalValues().JOURNAL_NO_COMMIT ? undefined : getWorkJournal(deps.store)
     .list({ groupIds: [call.groupId], kinds: [kind] })
     .find((entry) => entry.terminalId === terminalId && entry.commit === commit);
   const started = terminalId === null ? undefined : findRoleStarted(deps.store, call.groupId, terminalId);
-  const known = started === undefined ? null : parseRoleStartedJournalId(started.id);
+  const known = started === undefined ? null : journalValues().parseRoleStartedJournalId(started.id);
   const terminal = terminalId === null || recorded !== undefined
     ? null
     : known ?? { terminalId, createdMs: await readLiveCreatedMs(deps, terminalId) };
   return {
-    id: recorded?.id ?? verdictJournalId({ kind, groupId: call.groupId, terminal, commit, fallbackId: call.input.requestId }),
+    id: recorded?.id ?? journalValues().verdictJournalId({ kind, groupId: call.groupId, terminal, commit, fallbackId: call.input.requestId }),
     role: started?.role ?? null,
     isLead: started?.isLead ?? null,
-    step: journalVerdictStep(kind),
+    step: journalValues().journalVerdictStep(kind),
     terminalId,
     agent: started?.agent ?? null,
     model: started?.model ?? null,
@@ -175,7 +164,7 @@ async function describeReviewer(
 
 function describeSubject(deps: WorkJournalServiceDeps, call: NoteCall): Promise<EntrySubject> {
   const { kind, commit } = call.input;
-  return isJournalVerdictKind(kind) && commit !== undefined ? describeReviewer(deps, call, kind, commit) : describeCaller(deps, call);
+  return journalValues().isJournalVerdictKind(kind) && commit !== undefined ? describeReviewer(deps, call, kind, commit) : describeCaller(deps, call);
 }
 
 async function recordNote(
