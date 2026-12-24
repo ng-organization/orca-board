@@ -25,9 +25,15 @@ export interface MachineOverviewTarget extends MachineLoadProbeTarget {
 interface MachineOverviewServiceDeps {
   readonly listTargets: () => readonly MachineOverviewTarget[];
   readonly loadService: Pick<MachineLoadService, "probeMachine">;
-  readonly limits: () => MachineLoadLimits;
+  /** Read on every listing, so that a changed limit applies without a restart. */
+  readonly limits: () => MachineLoadLimits | Promise<MachineLoadLimits>;
   readonly nowMs?: () => number;
   readonly logger?: ServerLogger;
+}
+
+/** The local machine first, the others by machine code with its number read as a number. */
+function compareTargets(a: MachineOverviewTarget, b: MachineOverviewTarget): number {
+  return Number(b.isLocal) - Number(a.isLocal) || a.machineCode.localeCompare(b.machineCode, "en", { numeric: true });
 }
 
 /** Lists the local machine and every registered one with its load and busy / idle / unknown verdict. */
@@ -41,8 +47,8 @@ export class MachineOverviewService {
   }
 
   async list(): Promise<readonly MachineOverviewEntry[]> {
-    const limits = this.deps.limits();
-    const targets = [...this.deps.listTargets()].sort((a, b) => Number(b.isLocal) - Number(a.isLocal));
+    const limits = await this.deps.limits();
+    const targets = [...this.deps.listTargets()].sort(compareTargets);
     return Promise.all(
       targets.map(async (target) => {
         const load = await this.probeWithinDeadline(target);
@@ -65,6 +71,7 @@ export class MachineOverviewService {
     let timer: NodeJS.Timeout | undefined;
     const deadline = new Promise<MachineLoadSnapshot>((resolve) => {
       timer = setTimeout(() => {
+        this.deps.logger?.warn("machine_overview_probe_deadline", { machineCode: target.machineCode });
         resolve({ ...noData, status: "probe_timeout" });
       }, OVERVIEW_PROBE_DEADLINE_MS);
     });
