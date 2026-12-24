@@ -80,7 +80,7 @@ it.each([
   { what: "a high 7d window is enough", quota: selfReported({ sevenDay: measured(85) }), high: true },
   { what: "a reset window no longer counts", quota: selfReported({ fiveHour: measured(96, isoBefore(0)) }), high: false },
   { what: "expired quota never counts", quota: selfReported({ sevenDay: measured(85), staleAt: isoBefore(1) }), high: false },
-  { what: "an unmatched account never counts", quota: selfReported({ status: "unidentified", hasHighUsage: true }), high: false },
+  { what: "an unmatched account never counts", quota: selfReported({ status: "unavailable", unavailableReason: "account_not_identified", hasHighUsage: true }), high: false },
   { what: "account pool quota follows the server", quota: selfReported({ source: "account_pool", hasHighUsage: true }), high: true },
 ])("judges high quota usage: $what", ({ quota, high }) => {
   expect(computeEffectiveHasHighUsage(quota, NOW_MS)).toBe(high);

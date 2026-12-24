@@ -1,7 +1,7 @@
 // 本机 Claude 的额度命令失败时，quota.forAgent（resolveAgentQuota）要不要带上失败原因。
 // 必红：没带 orca.account 标签、又没有对话自报的，回 unavailable 加那个原因，source 照旧是 null
 //（页面靠 source 决定打开详情时要不要重新取，改成 account_pool 以后报上来的用量就不会自己出现）。
-// 照旧：有自报的用自报；没配额度命令（not_configured）的、命令正常只是认不出账号的，回 unidentified；带标签的回 unavailable 加 account_pool。
+// 照旧：有自报的用自报；没配额度命令的回 unavailable 加 not_configured；命令正常只是认不出账号的，回 unavailable 加 session_quota_missing；带标签的回 unavailable 加 account_pool。
 import {
   AgentIdSchema, GetAgentQuotaOutputSchema, LOCAL_MACHINE_CODE, QUOTA_UNAVAILABLE_REASONS, findQuotaLeakViolations,
   type GetAgentQuotaOutput, type ListQuotaOutput, type QuotaProviderGroup, type QuotaUnavailableReason,
@@ -112,15 +112,15 @@ describe("照旧不变的几条路", () => {
     });
   });
 
-  it("照旧：没配额度命令（not_configured）、没有自报 → unidentified，不带原因", async () => {
+  it("照旧：没配额度命令（not_configured）、没有自报 → unavailable 加 not_configured", async () => {
     expect(await quotaFor({ claude: failedGroup("not_configured") })).toMatchObject({
-      ...NO_ACCOUNT, status: "unidentified", unavailableReason: null, source: null,
+      ...NO_ACCOUNT, status: "unavailable", unavailableReason: "not_configured", source: null,
     });
   });
 
-  it("照旧：额度命令正常、只是认不出账号 → unidentified，不拿 active 账号猜", async () => {
+  it("照旧：额度命令正常、只是认不出账号 → unavailable 加 session_quota_missing，不拿 active 账号猜", async () => {
     expect(await quotaFor({ claude: healthyGroup })).toMatchObject({
-      ...NO_ACCOUNT, status: "unidentified", unavailableReason: null, source: null,
+      ...NO_ACCOUNT, status: "unavailable", unavailableReason: "session_quota_missing", source: null,
     });
   });
 

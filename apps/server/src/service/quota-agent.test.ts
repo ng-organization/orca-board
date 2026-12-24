@@ -5,7 +5,7 @@ import { FETCHED_AT, stubBoard, stubQuotaService } from "./quota-agent-test-fixt
 import { resolveAgentQuota } from "./quota-agent.ts";
 import type { QuotaService } from "./quota-service.ts";
 
-it("returns unidentified for remote agents and unsupported providers without calling listQuota", async () => {
+it("says why remote agents have no quota and that unsupported providers report none, without calling listQuota", async () => {
   let called = 0;
   const quotaService: QuotaService = {
     listQuota: () => { called += 1; throw new Error("should not call listQuota"); },
@@ -19,7 +19,8 @@ it("returns unidentified for remote agents and unsupported providers without cal
     input: { agentId: AgentIdSchema.parse("m2:t1") },
   });
   expect(remoteRes.ok && remoteRes.output).toMatchObject({
-    status: "unidentified",
+    status: "unavailable",
+    unavailableReason: "remote_quota_not_queried",
     accountId: null,
     hasHighUsage: false,
     source: null,
@@ -33,7 +34,8 @@ it("returns unidentified for remote agents and unsupported providers without cal
     input: { agentId: AgentIdSchema.parse("m1:t2") },
   });
   expect(otherRes.ok && otherRes.output).toMatchObject({
-    status: "unidentified",
+    status: "not_reported",
+    unavailableReason: null,
     provider: "other",
     hasHighUsage: false,
     source: null,
