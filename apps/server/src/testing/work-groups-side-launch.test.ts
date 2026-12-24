@@ -244,7 +244,7 @@ describe("停在框上，对不上或不认识：一个键都不按，不回成�
     const run = await attempt({
       dialogFor: (cwd) => trustAt(`${cwd}-2`),
       before: ({ spawn: { client } }) => {
-        const exec = client.execOnMachine;
+        const exec = client.execOnMachine.bind(client);
         client.execOnMachine = (params) => params.argv.includes("rm") ? Promise.resolve(fakeHcExecResult({ code: 1, stderr: `${RAW_MARK} ${params.argv.join(" ")}` })) : exec(params);
       },
     });
