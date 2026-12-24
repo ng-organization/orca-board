@@ -154,10 +154,14 @@ async function verifyAndPressApproval(params: PressContext & {
   const detail = params.question.approval;
   if (detail === undefined) return "prompt_not_on_screen";
   // Read the records first, so that the screen the keys are planned on is the freshest thing.
-  const fileChange = isFileChangeTool(detail.toolName) ? ((await params.readFileChange()) ?? undefined) : undefined;
+  const changesFile = isFileChangeTool(detail.toolName);
+  const readFileChange = async () => (changesFile ? ((await params.readFileChange()) ?? undefined) : undefined);
+  const fileChange = await readFileChange();
   const beforeScreen = await readScreenText(params.boardService, params.terminalId);
   if (beforeScreen === null) return "screen_read_failed";
   const plan = planApprovalKeysForScreen(beforeScreen, detail, params.payload, fileChange);
+  // The call may have been answered in the terminal and another one come while the screen was read.
+  if (plan.ok && changesFile && JSON.stringify(await readFileChange()) !== JSON.stringify(fileChange)) return "command_mismatch";
   return pressPlannedKeys(params, plan, (after) => isSameApprovalStillOnScreen(after, detail, fileChange));
 }
 

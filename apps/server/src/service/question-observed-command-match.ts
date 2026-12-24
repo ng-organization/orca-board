@@ -40,6 +40,24 @@ export function isFileChangeTool(toolName: string): boolean {
   return FILE_CHANGE_TITLES.has(toolName.trim().toLowerCase());
 }
 
+/** The tools whose box holds a shell command. */
+const COMMAND_TOOLS: ReadonlySet<string> = new Set(["bash", "powershell", "monitor", "shell", "run_command"]);
+const COMMAND_INPUT_RE = /"(?:command|CommandLine)"\s*:/u;
+
+export function isCommandTool(toolName: string): boolean {
+  return COMMAND_TOOLS.has(toolName.trim().toLowerCase());
+}
+
+/**
+ * A box for a command or for a file change: no card of another tool can be its own. One with dashed lines whose title
+ * does not name the card's tool counts too, its own title may have scrolled off.
+ */
+function isCommandOrFileBox(aboveLines: readonly string[], toolName: string): boolean {
+  const title = stripBoxSideBorders(aboveLines.find((line) => line.trim().length > 0) ?? "");
+  if (GENERIC_COMMAND_HEADER_RE.test(title) || [...FILE_CHANGE_TITLES.values()].some((titles) => titles.includes(title))) return true;
+  return aboveLines.some((line) => DASHED_LINE_RE.test(line)) && !title.toLowerCase().startsWith(toolName.trim().toLowerCase());
+}
+
 const RawPreviewTargetsSchema = z.object({
   file_path: z.string().min(1).optional(),
   Path: z.string().min(1).optional(),
@@ -286,8 +304,10 @@ export function matchesApprovalPromptHeader(
   if (isFileChangeTool(detail.toolName)) {
     return fileChange !== undefined && matchesFileChangeBox(aboveLines, detail.toolName, fileChange);
   }
+  // A command the card does not hold whole cannot be compared, and a loose match would take another one like it.
+  if (isCommandTool(detail.toolName) || COMMAND_INPUT_RE.test(detail.inputPreview ?? "")) return false;
   const target = extractNonCommandApprovalTarget(detail);
-  if (target === null) return false;
+  if (target === null || isCommandOrFileBox(aboveLines, detail.toolName)) return false;
   const joined = aboveLines.join(" ").toLowerCase();
   return joined.includes(detail.toolName.toLowerCase()) && matchesApprovalTargetText(aboveLines, target);
 }
