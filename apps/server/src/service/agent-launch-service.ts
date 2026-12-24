@@ -21,6 +21,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { AgentLifecycleEvent, BoardService } from "./board-service.ts";
+import { identifyDevice } from "./work-group-terminal-address.ts";
 
 export interface AgentLaunchServiceOptions {
   readonly authService: AuthService;
@@ -41,6 +42,7 @@ export interface AgentLaunchServiceOptions {
 export type AgentLaunchError =
   | { readonly ok: false; readonly code: "LAUNCH_PROVIDER_UNSUPPORTED"; readonly provider: string }
   | { readonly ok: false; readonly code: "MACHINE_NOT_FOUND"; readonly machine: string }
+  | { readonly ok: false; readonly code: "MACHINE_REFUSED"; readonly message: string }
   | { readonly ok: false; readonly code: "MACHINE_UNREACHABLE"; readonly machineCode: MachineCode }
   | { readonly ok: false; readonly code: "AGENT_LAUNCH_FAILED"; readonly reason: string };
 
@@ -138,10 +140,10 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
     if (input.machine === undefined || input.machine === LOCAL_MACHINE_CODE) {
       return { ok: true, target: { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, canReachLocalBackend: true } };
     }
-    const found = this.options.boardService
-      .listMachineStates()
-      .find((m) => m.machineCode === input.machine || m.hcMachineName === input.machine);
-    if (found === undefined) return { ok: false, code: "MACHINE_NOT_FOUND", machine: input.machine };
+    const match = identifyDevice(input.machine, this.options.boardService.listMachineStates());
+    if (match.kind === "refused") return { ok: false, code: "MACHINE_REFUSED", message: match.message };
+    if (match.kind !== "device") return { ok: false, code: "MACHINE_NOT_FOUND", machine: input.machine };
+    const found = match.device;
     if (found.state !== "connected") return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: found.machineCode };
     return { ok: true, target: { machineCode: found.machineCode, hcMachineName: found.hcMachineName, canReachLocalBackend: false } };
   }

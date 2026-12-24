@@ -59,6 +59,13 @@ it.each(["from", "holder", "leadTerminalId", "baseTerminalId"])("入参 %s 的�
   }
 });
 
+it("撞上的设备名三个字以上时只写代号，不写名字也不给整条命令（出口清洗会换掉名字）", () => {
+  const logger = loggerWith(["m3", "m10"], ["m10", "spare"]);
+  expect(() => { refuseAmbiguousAddress({ machine: "m10" }, logger); }).toThrow(expect.objectContaining({
+    message: "It is unclear which device is meant: the name of the device with machine code m3 is also the machine code of another device. Nothing was done. Rename that device on the controller with the rename subcommand of hc machine.",
+  }));
+});
+
 it("只有一种认法、或两种认到同一台时放行", () => {
   const logger = loggerWith(["m2", "box2"], ["m3", "m3"], ["m4", "m9"]);
   for (const from of ["box2/t5", "m2/t5", "m3/t5", "m9/t5", "m1/t5", "ghost/t5", "m2:t5", "t5"]) {

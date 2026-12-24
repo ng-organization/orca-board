@@ -29,22 +29,27 @@ const NOT_RELEASED: WorkGroupServiceError = {
   message: "Nothing was released: this holder neither holds nor waits for a slot with this scope. List the slots to see who holds what.",
 };
 
+/** 只有 `resource:<设备>:…` 的第二段写设备；`project:` 编号里的 `m1` 按格式只能是代号，不查撞名。 */
+function devicePart(scope: string): string | null {
+  const [kind, device] = scope.split(":");
+  return kind === "resource" ? (device ?? null) : null;
+}
+
 /** 名额编号里可以手写设备名、代号、设备编号，列表返回给 AI 时设备名又换成代号：按认出的设备比。 */
 function scopeKey(scope: string, machineCtx: MachineLookupContext): string {
-  const devices = [...machineCtx.byCode.values()];
-  return scope.split(":").map((part) => {
-    const found = identifyDevice(part, devices);
-    return found.kind === "device" ? found.device.hcMachineId : part;
-  }).join(":");
+  const device = devicePart(scope);
+  if (device === null) return scope;
+  const found = identifyDevice(device, [...machineCtx.byCode.values()]);
+  if (found.kind !== "device") return scope;
+  return scope.split(":").map((part, index) => (index === 1 ? found.device.hcMachineId : part)).join(":");
 }
 
 function refuseClashingScope(scope: string, machineCtx: MachineLookupContext): WorkGroupServiceError | null {
-  const devices = [...machineCtx.byCode.values()];
-  for (const part of scope.split(":")) {
-    const named = findNameCodeClash(part, devices);
-    if (named !== null) return { ok: false, code: "INVALID_INPUT", field: "scope", message: nameClashMessage(part, named.machineCode) };
-  }
-  return null;
+  const device = devicePart(scope);
+  if (device === null) return null;
+  const named = findNameCodeClash(device, [...machineCtx.byCode.values()]);
+  if (named === null) return null;
+  return { ok: false, code: "INVALID_INPUT", field: "scope", message: nameClashMessage(device, named.machineCode) };
 }
 
 /** 这个占用者占着或排着的那一条；编号原样对得上的优先。 */
