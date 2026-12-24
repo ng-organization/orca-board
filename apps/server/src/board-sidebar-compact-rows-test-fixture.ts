@@ -92,11 +92,12 @@ function writeFakeTailscale(root: string): string {
 
 // Recorded on every page, printed only when something failed. Times are ms since navigation start.
 // taps = what each touch / click landed on (and menus coming and going); marks = how far opening the home list got.
+// In a target name like id#2 the number tells nodes apart: a new number for the same test id means the element was replaced.
+// Menus are noted so one redrawn under a tap shows. The event stream is read from a copy, only until the first list arrives.
 const PAGE_WATCH = `(() => {
   const scene = window.__scene = { marks: {}, taps: [] };
   const now = () => Math.round(performance.now());
   const mark = (name) => { scene.marks[name] ??= now(); };
-  // The number tells nodes apart: a new number for the same test id means the element was replaced.
   const serials = new WeakMap();
   let lastSerial = 0;
   const nameOf = (el) => {
@@ -112,7 +113,6 @@ const PAGE_WATCH = `(() => {
       scene.taps.push(now() + " " + type + " " + nameOf(e.target) + " at " + Math.round(at.clientX) + "," + Math.round(at.clientY) + " connected=" + e.target.isConnected + " hit=" + hit);
     }, true);
   }
-  // Menus and their items coming and going, so a menu redrawn under a tap shows.
   new MutationObserver((records) => {
     for (const record of records) {
       for (const [verb, nodes] of [["added", record.addedNodes], ["removed", record.removedNodes]]) {
@@ -132,7 +132,6 @@ const PAGE_WATCH = `(() => {
     rows.disconnect();
   });
   rows.observe(document, { subtree: true, childList: true, attributes: true });
-  // Reads a copy of the event stream only until the first list arrives.
   const readUntilList = async (body) => {
     const reader = body.pipeThrough(new TextDecoderStream()).getReader();
     let seen = "";
