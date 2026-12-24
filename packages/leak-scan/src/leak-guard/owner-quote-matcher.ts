@@ -1,21 +1,7 @@
-import {
-  buildShingleKey,
-  stripCodeForProse,
-  sumRangeUnits,
-  tokenizeMixedUnits,
-  type QuoteToken,
-} from "../shared/owner-quote-tokens.ts";
-import {
-  scoreBeyondPublicMain,
-  type PublicMainPostingLookup,
-} from "./public-main-mask.ts";
+import { buildShingleKey, stripCodeForProse, sumRangeUnits, tokenizeMixedUnits, type QuoteToken } from "../shared/owner-quote-tokens.ts";
+import { holdReleaseToOriginals, scoreBeyondPublicMain, type PublicMainPostingLookup } from "./public-main-mask.ts";
 
-export {
-  buildShingleKey,
-  stripCodeForProse,
-  tokenizeMixedUnits,
-  type QuoteToken,
-};
+export { buildShingleKey, stripCodeForProse, tokenizeMixedUnits, type QuoteToken };
 
 export const DEFAULT_OWNER_QUOTE_PROSE_THRESHOLD_UNITS = 20;
 export const DEFAULT_OWNER_QUOTE_UNSTRIPPED_THRESHOLD_UNITS = 36;
@@ -160,6 +146,7 @@ function measureTokens(
 
 function scorePassWithOptionalPublicMain(params: {
   readonly text: string;
+  readonly originalText: string;
   readonly tokens: readonly QuoteToken[];
   readonly pass: OwnerQuotePass;
   readonly passThreshold: number;
@@ -177,7 +164,7 @@ function scorePassWithOptionalPublicMain(params: {
     return unmaskedScore;
   }
   return scoreBeyondPublicMain({
-    text: params.text, tokens: params.tokens, pass, lookupPublicMainPostings, shingleK,
+    text: params.text, originalText: params.originalText, tokens: params.tokens, pass, lookupPublicMainPostings, shingleK,
     bridge: widestGap(maxGapTokens), passThreshold, publicMainThreshold: params.publicMainThreshold,
     unmaskedScore, measure,
   });
@@ -188,7 +175,7 @@ function scorePassWithOptionalPublicMain(params: {
  * inspection against any posting-list backend (in-memory map or hash cache),
  * subtracting verbatim spans (>= publicMainThresholdUnits) from public main.
  */
-export function inspectTextWithPostingLookup(params: InspectOwnerQuoteParams): OwnerQuoteCheckResult {
+function judgeBothPasses(params: InspectOwnerQuoteParams): OwnerQuoteCheckResult {
   const proseThreshold = params.proseThresholdUnits ?? DEFAULT_OWNER_QUOTE_PROSE_THRESHOLD_UNITS;
   const unstrippedThreshold = params.unstrippedThresholdUnits ?? DEFAULT_OWNER_QUOTE_UNSTRIPPED_THRESHOLD_UNITS;
   const publicMainThreshold = params.publicMainThresholdUnits ?? proseThreshold;
@@ -198,6 +185,7 @@ export function inspectTextWithPostingLookup(params: InspectOwnerQuoteParams): O
   const proseText = stripCodeForProse(params.text);
   const proseScoreUnits = scorePassWithOptionalPublicMain({
     text: proseText,
+    originalText: params.text,
     tokens: tokenizeMixedUnits(proseText),
     pass: "prose",
     passThreshold: proseThreshold,
@@ -213,6 +201,7 @@ export function inspectTextWithPostingLookup(params: InspectOwnerQuoteParams): O
   const rawTokens = tokenizeMixedUnits(params.text);
   const unstrippedScoreUnits = scorePassWithOptionalPublicMain({
     text: params.text,
+    originalText: params.text,
     tokens: rawTokens,
     pass: "raw",
     passThreshold: unstrippedThreshold,
@@ -226,6 +215,16 @@ export function inspectTextWithPostingLookup(params: InspectOwnerQuoteParams): O
     return { matched: true, mode: "unstripped", proseScoreUnits, unstrippedScoreUnits };
   }
   return { matched: false, mode: null, proseScoreUnits, unstrippedScoreUnits };
+}
+
+export function inspectTextWithPostingLookup(params: InspectOwnerQuoteParams): OwnerQuoteCheckResult {
+  const shingleK = params.shingleK ?? DEFAULT_OWNER_QUOTE_SHINGLE_K;
+  const maxGapTokens = params.maxGapTokens ?? DEFAULT_OWNER_QUOTE_MAX_GAP_TOKENS;
+  return holdReleaseToOriginals({
+    check: params, judge: judgeBothPasses, shingleK, bridge: widestGap(maxGapTokens),
+    hitsAsSaid: (tokens) => measureTokens(tokens, "raw", params.lookupPostings, shingleK, maxGapTokens).hitsByDoc.values(),
+    line: params.proseThresholdUnits ?? DEFAULT_OWNER_QUOTE_PROSE_THRESHOLD_UNITS,
+  });
 }
 
 function indexMessageTokens(
