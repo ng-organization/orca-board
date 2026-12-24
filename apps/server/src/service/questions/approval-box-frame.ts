@@ -1,4 +1,4 @@
-import type { ScreenViewport } from "./approval-box-panel.ts";
+import { lineTerminalColumns, type ScreenViewport } from "./approval-box-panel.ts";
 
 type BoxKind = "bash" | "edit" | "create" | "overwrite";
 
@@ -260,13 +260,22 @@ function isFooterValid(lines: readonly string[], startAt: number): boolean {
   return segments.every(isRecognizedFooterSegment);
 }
 
+function matchesViewportColumns(
+  lines: readonly string[],
+  columns: number,
+  panelColumns: number | null,
+): boolean {
+  if (panelColumns !== null) return columns === panelColumns;
+  return lines.every((row) => lineTerminalColumns(row) <= columns);
+}
+
 function hasCleanBoxSurface(
   lines: readonly string[],
   topRuleAt: number,
   columns: number,
   panelColumns: number | null,
 ): boolean {
-  if (panelColumns !== null && columns !== panelColumns) return false;
+  if (!matchesViewportColumns(lines, columns, panelColumns)) return false;
   return !lines
     .slice(topRuleAt + 1)
     .some(
