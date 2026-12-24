@@ -265,7 +265,6 @@ export const SHARED_FIXTURE_EXEMPTIONS: readonly SharedFixtureExemption[] = [
   { file: "adapters/github-cli.review.integration.test.ts", rule: "fake-hc-script", reason: "a fake gh, not hc: each test passes its body in as a parameter" },
   { file: "adapters/herdr-hello-test-fixture.test.ts", rule: "fake-hc-script", reason: "unit test of the static fake hc builder itself" },
   { file: "adapters/herdr-hello-test-fixture.ts", rule: "fake-hc-script", reason: "the static fake hc builder itself" },
-  { file: "adapters/sqlite/sqlite-migration-list.hub-removal-startup.acceptance.e2e.test.ts", rule: "fake-hc-script", reason: "protected acceptance test: boots a separate backend process on a minimal hc of its own" },
   { file: "agent-slash-commands-fakes-test-fixture.ts", rule: "fake-hc-script", reason: "its machine.exec really runs the program with the given folder, stdin and timeout" },
   { file: "board.e2e.test.ts", rule: "fake-hc-script", reason: "its fake hc dumps HC_SESSION and its pid so the test can check isolation and kill it" },
   { file: "hc-dbus-isolation.acceptance.e2e.test.ts", rule: "fake-hc-script", reason: "protected acceptance test: its fake hc reports the environment it was started with" },
