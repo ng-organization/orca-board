@@ -49,7 +49,7 @@ export async function checkDirBeforeClosing(deps: GcRulesDeps, machine: string, 
   const found = await checkPathExists(deps, machine, dir);
   if (!found.ok) return unknown(found.detail);
   if (!found.exists) return null;
-  const probe = await execSafe(deps, machine, ["git", "-C", dir, "rev-parse", "--show-toplevel"]);
+  const probe = await execSafe(deps, machine, ["env", "LC_ALL=C", "git", "-C", dir, "rev-parse", "--show-toplevel"]);
   if (!probe.ok) return unknown(probe.detail);
   if (probe.res.timed_out || probe.res.code !== 0) {
     return NOT_A_REPOSITORY.test(probe.res.stderr.toString("utf8")) ? null : unknown(formatExecFailure("git rev-parse", machine, probe.res));

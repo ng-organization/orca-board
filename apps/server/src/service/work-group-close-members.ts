@@ -5,6 +5,7 @@ import type { TreeProblem } from "./work-group-close-tree-check.ts";
 import { buildClosedRecord, type ClosedMemberRecord } from "./work-group-closed-record.ts";
 import { isPathInside } from "./work-group-gc-exec.ts";
 import type { LiveView } from "./work-group-gc-rules.ts";
+import { findChildHold } from "./work-group-disband-terminals.ts";
 import { findMemberActivity, type MemberBusy } from "./work-group-member-activity.ts";
 import { resolveTerminalRef, sameTerminalRef } from "./work-group-terminal-address.ts";
 
@@ -181,17 +182,30 @@ class IssueCloser {
 
   /** 现查这个人：能关就返回他的终端，不能关返回 null（该说的已经说了）。 */
   private async readTarget(member: ClosableMember, recorded: boolean): Promise<HerdrTerminal | "gone" | null> {
-    const read = await this.readView();
-    if (!read.ok) return null;
-    const { roster, issueNumber } = this.input;
-    const standing = judgeStanding(roster, member, issueNumber, read.view);
+    let look = await this.lookAt(member);
+    if (look !== null && look.standing.kind === "mine" && look.busy === null) {
+      // 别的东西核起来慢，核完再现看一次人：动手前最后一步看的必须是他本人。
+      const held = await this.ports.findHold(member, look.standing.terminal, look.view);
+      look = held === null ? await this.lookAt(member) : { ...look, busy: held };
+    }
+    if (look === null) return null;
+    const { standing, busy } = look;
     if (standing.kind === "gone") return "gone";
-    const busy = standing.kind === "mine" ? findMemberActivity(standing.terminal) ?? await this.ports.findHold(member, standing.terminal, read.view) : null;
     if (standing.kind === "mine" && busy === null) return standing.terminal;
     if (recorded) await this.ports.dropRecord(member);
     if (busy === null) this.log("work_group_close_member_changed", member, { standing: standing.kind });
-    else await this.ports.tellMember({ member, issueNumber, ...busy });
+    else await this.ports.tellMember({ member, issueNumber: this.input.issueNumber, ...busy });
     return null;
+  }
+
+  /** 现取名单认他是谁、在不在忙、有没有子终端；名单取不到返回 null。 */
+  private async lookAt(member: ClosableMember): Promise<{ readonly view: LiveView; readonly standing: Standing; readonly busy: MemberBusy | null } | null> {
+    const read = await this.readView();
+    if (!read.ok) return null;
+    const { view } = read;
+    const standing = judgeStanding(this.input.roster, member, this.input.issueNumber, view);
+    const busy = standing.kind === "mine" ? findMemberActivity(standing.terminal) ?? findChildHold(standing.terminal, view.terminals, view.machineCtx) : null;
+    return { view, standing, busy };
   }
 
   private async buildRecord(member: ClosableMember, terminal: HerdrTerminal): Promise<ClosedMemberRecord> {
