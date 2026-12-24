@@ -14,7 +14,9 @@ import {
 import type { SpawnWorkGroupDeps } from "../work-group-spawn-helpers.ts";
 import { buildAndValidateSpawnIdentity, resolveSpawnBackendUrl } from "../work-group-spawn-rollback.ts";
 import { checkSpawnVendorRules, peerVendorMatches, type SpawnCheckRefusal } from "../work-group-spawn-vendor.ts";
-import { selectAndValidateGeminiTarget, validateRoleAccountBinding } from "../work-group-spawn-wiring.ts";
+import {
+  checkRoleAccountCommands, resolveSelectionMachineId, selectAndValidateGeminiTarget, validateRoleAccountBinding,
+} from "../work-group-spawn-wiring.ts";
 import type { MachineLookupContext } from "../work-group-terminal-address.ts";
 import { collectUsableVendors } from "./spawn-candidate-vendors.ts";
 
@@ -106,10 +108,37 @@ function vendorRuleParams(ctx: SpawnCandidatesContext, role: RoleEntry) {
   };
 }
 
+function locateCandidate(ctx: SpawnCandidatesContext, role: RoleEntry): ReturnType<typeof validateSpawnRoleAndTarget> {
+  const { boardService, store, nowIso, localCoreId } = ctx.deps;
+  return validateSpawnRoleAndTarget({
+    input: ctx.input, role, aiPrograms: ctx.aiPrograms, machines: ctx.listed.machines, boardService, store, nowIso, localCoreId,
+  });
+}
+
+/**
+ * A command a swap tool would cut short stops the spawn before anything of the candidate can run. It is looked at
+ * ahead of the vendor rules: a candidate set aside for its vendor comes back only after the model lists were read.
+ */
+function checkAccountCommands(ctx: SpawnCandidatesContext, candidate: RoleCandidate): Stop | null {
+  const located = locateCandidate(ctx, candidate.role);
+  // A target that cannot be settled is reported where it always was.
+  if (!located.ok) return null;
+  const { program, target } = located.value;
+  const refused = checkRoleAccountCommands({
+    role: candidate.role, program, machineId: resolveSelectionMachineId(target),
+    accountBindings: ctx.deps.accountBindings, localCoreId: ctx.deps.localCoreId,
+  });
+  if (refused === null) return null;
+  // Not an account setup error: the command is what has to change, so no advice about account_alias.
+  const message = `Cannot start ${describeRoleCandidate(candidate)}: ${refused.message}`;
+  return { kind: "stop", error: invalidRole(message), failure: { code: refused.code, message, selection: null } };
+}
+
 /** Rules that need no device: the fallback's `when`, the lowest allowed tier, and the vendors already in the group. */
 function checkRules(
-  ctx: SpawnCandidatesContext, { fallback, role }: RoleCandidate, availableVendors: readonly string[],
+  ctx: SpawnCandidatesContext, candidate: RoleCandidate, availableVendors: readonly string[],
 ): Attempt | null {
+  const { fallback, role } = candidate;
   const rules = vendorRuleParams(ctx, role);
   if (fallback?.when !== undefined && !peerVendorMatches({ ...rules, when: fallback.when })) {
     const { role: peerRole, vendor } = fallback.when.peerVendorIs;
@@ -122,15 +151,10 @@ function checkRules(
       `Model "${role.model}" (tier ${modelTier}) is below min_model_tier "${minModelTier}" of role "${role.id}".`,
     ));
   }
+  const dropped = checkAccountCommands(ctx, candidate);
+  if (dropped !== null) return dropped;
   const vendorRes = checkSpawnVendorRules(rules, availableVendors);
   return vendorRes.ok ? null : fromRefusal(vendorRes);
-}
-
-function locateCandidate(ctx: SpawnCandidatesContext, role: RoleEntry): ReturnType<typeof validateSpawnRoleAndTarget> {
-  const { boardService, store, nowIso, localCoreId } = ctx.deps;
-  return validateSpawnRoleAndTarget({
-    input: ctx.input, role, aiPrograms: ctx.aiPrograms, machines: ctx.listed.machines, boardService, store, nowIso, localCoreId,
-  });
 }
 
 async function settleTarget(

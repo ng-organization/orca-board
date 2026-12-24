@@ -51,6 +51,7 @@ it("借得到的号对不上：清单命令和换号工具都不跑，不换号�
   expect.soft(res.text).toContain("model_check_command");
   expect.soft(res.text).toContain("acct-lent");
   expect.soft(res.text).toContain("my-tool");
+  expect.soft(res.text, "该改的是命令，不叫人去改账号").not.toContain("Fix account_alias");
   expect.soft(execs.filter((line) => SWAP_TOOL_CALL.test(line)), "换号工具一次没叫").toEqual([]);
   expect.soft(execs.filter((line) => MODEL_LIST_CALL.test(line)), "模型清单命令一次没跑").toEqual([]);
   expect.soft(env.wiring.roleRuns(), "不建角色终端").toEqual([]);
