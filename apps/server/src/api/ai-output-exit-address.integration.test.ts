@@ -63,7 +63,7 @@ it("撞名的话经出口清洗后一字不改", async () => {
 const objectWith = (shape: object): unknown => expect.objectContaining(shape);
 
 const AMBIGUOUS_MACHINE =
-  "This machine value is ambiguous: it is the name of one device and also the machine code of another device. Nothing was done. Ask the owner which device is meant; it can only be targeted after the owner renames the device so the two no longer collide.";
+  'It is unclear which device is meant: "m2" is the name of one device (machine code m3) and also the machine code of another device. Nothing was done. Rename that device on the controller: `hc machine rename m2 m2-device`.';
 
 it.each(["前", "后"])("machine 认出两台设备、撞名那台排在列表%s面：起人和设备检查都在动任何东西之前回 400", async (order) => {
   const h = await createSpawnHarness();

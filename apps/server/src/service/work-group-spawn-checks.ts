@@ -24,7 +24,7 @@ import { describeModelCheckFailure, verifyTargetDeviceModelUncached, type Progra
 import { checkMergeMethodAllowed, runPretestsWorkflowGate, type MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 import { formatPreflightRefusalMessage, runControllerDevicePreflight } from "./work-group-preflight-expected.ts";
 import { evaluateSpawnVendorRules, type SpawnCheckRefusal } from "./work-group-spawn-vendor.ts";
-import type { MachineLookupContext } from "./work-group-terminal-address.ts";
+import { buildMachineLookupFromViews, identifyDevice, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 export interface ResolvedSpawnTargetMachine {
   readonly isLocal: boolean;
@@ -68,30 +68,14 @@ export function resolveTargetMachineFromViews(params: {
       },
     };
   }
-  for (const view of params.machines) {
-    const code = params.store.ensureMachineCode({
-      hcMachineId: view.id, hcSession: view.session ?? "", hcName: view.name, nowIso: params.nowIso,
-    });
-    if (view.name === params.rawMachine || view.id === params.rawMachine || code === params.rawMachine) {
-      if (view.state !== "connected") {
-        return invalidInput("machine", `Target machine "${view.name}" is not connected (state: ${view.state}).`);
-      }
-      return { ok: true, target: { isLocal: false, machineCode: code, hcMachineName: view.name, hcMachineId: view.id } };
-    }
+  const found = identifyDevice(params.rawMachine, [...buildMachineLookupFromViews(params).byCode.values()]);
+  if (found.kind === "refused") return invalidInput("machine", found.message);
+  if (found.kind !== "device") return invalidInput("machine", `Unknown target machine "${params.rawMachine}".`);
+  const { hcMachineName, hcMachineId, machineCode, state } = found.device;
+  if (state !== "connected") {
+    return invalidInput("machine", `Target machine "${hcMachineName}" is not connected (state: ${state}).`);
   }
-  const cached = params.boardService.listMachineStates().find(
-    (m) => m.hcMachineName === params.rawMachine || m.hcMachineId === params.rawMachine || m.machineCode === params.rawMachine,
-  );
-  if (cached !== undefined) {
-    if (cached.state !== "connected") {
-      return invalidInput("machine", `Target machine "${cached.hcMachineName}" is not connected (state: ${cached.state}).`);
-    }
-    return {
-      ok: true,
-      target: { isLocal: false, machineCode: cached.machineCode, hcMachineName: cached.hcMachineName, hcMachineId: cached.hcMachineId },
-    };
-  }
-  return invalidInput("machine", `Unknown target machine "${params.rawMachine}".`);
+  return { ok: true, target: { isLocal: false, machineCode, hcMachineName, hcMachineId } };
 }
 
 class EntryStepError extends Error {
@@ -146,10 +130,10 @@ async function checkDeviceNow(
   let hcMachineName = input.machine;
   if (input.machine !== LOCAL_MACHINE_CODE) {
     const machines = await atEntryStep("Listing machines", () => deps.herdrClient.listMachines());
-    const resolved = resolveTargetMachineFromViews({
-      rawMachine: input.machine, machines, boardService: deps.boardService, store: deps.store, nowIso: deps.nowIso,
-    });
-    if (resolved.ok) hcMachineName = resolved.target.hcMachineName;
+    const known = buildMachineLookupFromViews({ boardService: deps.boardService, store: deps.store, machines, nowIso: deps.nowIso });
+    const found = identifyDevice(input.machine, [...known.byCode.values()]);
+    if (found.kind === "refused") return invalidInput("machine", found.message);
+    if (found.kind === "device") hcMachineName = found.device.hcMachineName;
   }
   const result = await runControllerDevicePreflight(deps.herdrClient, hcMachineName);
   return {

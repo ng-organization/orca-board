@@ -171,21 +171,15 @@ function targetOfView(params: GeminiSelectionParams, view: HerdrMachineView): Re
   return resolved.ok ? resolved.target : null;
 }
 
-/**
- * 候选是认定好的设备，后面不再拿设备名重认：设备名可能正好是另一台的代号。
- * 角色表或 AI 程序配置里写的是设备名时，名字匹配优先于代号匹配。
- */
+/** 候选是认定好的设备，后面不再拿设备名重认：设备名可能正好是另一台的代号。 */
 function buildGeminiCandidates(params: GeminiSelectionParams): readonly ResolvedSpawnTargetMachine[] {
-  const { role, program, target } = params.validated;
+  const { role, target } = params.validated;
   const pinned = isMasterPinnedRole(role);
-  const configured = pinned || params.input.machine !== undefined ? undefined : (role.machine ?? program.defaultMachine);
-  const named = configured === LOCAL_MACHINE_CODE ? undefined : params.machines.find((m) => m.name === configured);
-  const preferred = named === undefined ? target : targetOfView(params, named);
   const fixed = params.input.machine !== undefined || role.machine !== undefined || pinned;
   const local = fixed ? null : resolveTargetMachineFromViews({ ...params, rawMachine: LOCAL_MACHINE_CODE });
   const others = fixed ? [] : params.machines.filter((m) => m.state === "connected").map((m) => targetOfView(params, m));
   const byName = new Map<string, ResolvedSpawnTargetMachine>();
-  for (const candidate of [preferred, local?.ok === true ? local.target : null, ...others]) {
+  for (const candidate of [target, local?.ok === true ? local.target : null, ...others]) {
     if (candidate !== null && !byName.has(candidate.hcMachineName)) byName.set(candidate.hcMachineName, candidate);
   }
   return [...byName.values()];

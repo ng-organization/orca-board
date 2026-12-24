@@ -5,8 +5,6 @@ import {
   type AcquireSlotOutput,
   type ListSlotsOutput,
   type OrcaSlotsDoc,
-  type ReleaseSlotInput,
-  type ReleaseSlotOutput,
   type SlotQueueItem,
   type SlotScopeRecord,
 } from "@orca-board/contract";
@@ -24,14 +22,10 @@ export interface SlotDeps {
   readonly herdrDispatch: HerdrDispatchPort;
 }
 
-export type ReleaseSlotOutcome =
-  | { readonly ok: true; readonly output: ReleaseSlotOutput }
-  | { readonly ok: false; readonly code: "OFFLINE_FORCE_REQUIRED" };
+export const parseSlotsDoc = (raw: unknown): OrcaSlotsDoc => OrcaSlotsDocSchema.parse(raw);
+export const emptySlotsDoc = (): OrcaSlotsDoc => ({ scopes: [] });
 
-const parseSlotsDoc = (raw: unknown): OrcaSlotsDoc => OrcaSlotsDocSchema.parse(raw);
-const emptySlotsDoc = (): OrcaSlotsDoc => ({ scopes: [] });
-
-function promoteQueue(
+export function promoteQueue(
   limit: number,
   holders: readonly SlotQueueItem[],
   queue: readonly SlotQueueItem[],
@@ -48,7 +42,7 @@ function promoteQueue(
   return { holders: nextHolders, queue: nextQueue, promoted };
 }
 
-function replaceScope(doc: OrcaSlotsDoc, updated: SlotScopeRecord): OrcaSlotsDoc {
+export function replaceScope(doc: OrcaSlotsDoc, updated: SlotScopeRecord): OrcaSlotsDoc {
   const found = doc.scopes.some((item) => item.scope === updated.scope);
   const scopes = found
     ? doc.scopes.map((item) => (item.scope === updated.scope ? updated : item))
@@ -112,41 +106,6 @@ export function acquireSlotInDoc(
     docName: ORCA_SLOTS_DOC_NAME,
     parseDoc: parseSlotsDoc,
     mutate: (current) => mutateAcquireSlot(current, input, machineCtx),
-  });
-}
-
-export function releaseSlotInDoc(
-  deps: SlotDeps,
-  input: ReleaseSlotInput,
-  machineCtx: MachineLookupContext,
-): Promise<ReleaseSlotOutcome> {
-  const targetInfo = resolveTerminalRef(input.holder, machineCtx);
-  return casUpdateDoc<OrcaSlotsDoc, ReleaseSlotOutcome>({
-    ...deps,
-    docName: ORCA_SLOTS_DOC_NAME,
-    parseDoc: parseSlotsDoc,
-    mutate: (current) => {
-      const doc = current ?? emptySlotsDoc();
-      const existing = doc.scopes.find((s) => s.scope === input.scope);
-      if (existing === undefined) {
-        return { nextDoc: doc, shouldWrite: false, result: { ok: true as const, output: { scope: input.scope, holder: input.holder, released: false, promotedHolders: [] } } };
-      }
-      const isHolder = existing.holders.some((h) => sameTerminalRef(h.holder, input.holder, machineCtx));
-      if (isHolder && targetInfo.isOffline && input.force !== true) {
-        return { nextDoc: doc, shouldWrite: false, result: { ok: false as const, code: "OFFLINE_FORCE_REQUIRED" as const } };
-      }
-      const keptHolders = existing.holders.filter((h) => !sameTerminalRef(h.holder, input.holder, machineCtx));
-      const keptQueue = existing.queue.filter((q) => !sameTerminalRef(q.holder, input.holder, machineCtx));
-      if (keptHolders.length === existing.holders.length && keptQueue.length === existing.queue.length) {
-        return { nextDoc: doc, shouldWrite: false, result: { ok: true as const, output: { scope: input.scope, holder: input.holder, released: false, promotedHolders: [] } } };
-      }
-      const promoted = promoteQueue(existing.limit, keptHolders, keptQueue);
-      return {
-        nextDoc: replaceScope(doc, { scope: input.scope, limit: existing.limit, holders: promoted.holders, queue: promoted.queue }),
-        shouldWrite: true,
-        result: { ok: true as const, output: { scope: input.scope, holder: input.holder, released: true, promotedHolders: promoted.promoted } },
-      };
-    },
   });
 }
 
