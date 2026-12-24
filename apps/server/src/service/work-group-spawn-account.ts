@@ -1,7 +1,7 @@
 import {
   ACCOUNT_SELECTION_FAILURES_MAX, AccountSelectionFailureRecordSchema, WorkGroupRosterDocSchema, workGroupRosterDocName,
   wrapCommandWithAccountBinding,
-  type AccountBindingEntry, type AccountSelectionRecord, type AiProgramEntry, type RoleCandidateSkipReason, type RoleEntry,
+  type AccountBindingEntry, type AccountSelectionRecord, type AiProgramEntry, type RoleCandidateSkipReason,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import type { HerdrListResult } from "../adapters/herdr-types.ts";
@@ -134,7 +134,6 @@ function bindingOnlyFailure(params: PickSpawnAccountParams, record: AccountSelec
 export interface PickSpawnAccountParams {
   readonly deps: SpawnWorkGroupDeps;
   readonly validated: ValidatedRoleAndTarget;
-  readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly listed: HerdrListResult;
   readonly snapshotCapturedAtMs: number;
