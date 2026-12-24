@@ -27,6 +27,15 @@ function resolveWorkspaceFallbackAliases(
   return aliases;
 }
 
+/**
+ * 工作区包按「没人用就不带」处理。不这样做，从包入口取一个小函数会把整个包带进来，
+ * git 替身每条命令都得装载原话库那一大块（#1360）。这几个包装载时不做任何事，摇掉没用到的模块不改行为。
+ */
+const WORKSPACE_SOURCE_RE = new RegExp(
+  `[\\\\/]packages[\\\\/](?:${WORKSPACE_PACKAGE_NAMES.join("|")})[\\\\/]src[\\\\/]`,
+  "u",
+);
+
 async function bundleGuardEntries(
   sourceRoot: string,
   stagingDir: string,
@@ -49,6 +58,7 @@ async function bundleGuardEntries(
       minify: true,
       rolldownOptions: {
         cwd: sourceRoot,
+        treeshake: { moduleSideEffects: (id: string) => !WORKSPACE_SOURCE_RE.test(id) },
         input: {
           "check-git-push": join(sourceRoot, "tools", "check-git-push.ts"),
           "check-outbound-github": join(sourceRoot, "tools", "check-outbound-github.ts"),
