@@ -1,9 +1,10 @@
-// #1426 「有没有带时间的记录」按整个对话算：最后一条很长、一个对话两份文件、远端一轮装不下，都不许拿改动时间顶上。
+// #1426 「有没有带时间的记录」按整个对话算：最后一条很长、一个对话两份文件、远端 AI 多且都有新记录，都不许拿改动时间顶上。
+// 远端 150 份一轮装不下的那条在同名的 integration 测试里。
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { MIN, NOW, iso } from "./board-activity-1124-test-fixture.ts";
-import { POLL_MS, listed, runFor, useFakeClock, type LagScene } from "./board-queue-lag-test-fixture.ts";
+import { listed, runFor, useFakeClock } from "./board-queue-lag-test-fixture.ts";
 import {
-  HOUR, ONE_ROUND_MS, PLACES, agyStep, append, jump, newFile, pushedTimes, shown, stalledSince, startRecordScene,
+  ONE_ROUND_MS, PLACES, agyStep, append, newFile, pushedTimes, remoteFiles, rounds, shown, stalledSince, startRecordScene,
   stopRecordScenes, timed, touch, untimed, type Conversation,
 } from "./board-record-activity-test-fixture.ts";
 
@@ -65,35 +66,6 @@ it.each(PLACES.flatMap((place) => TWO_FILES.map((two) => ({ ...place, ...two }))
     expect(pushedTimes(scene, id)).toEqual([iso(RECORD_MS)]);
   },
 );
-
-/** 远端这几个 AI 的对话文件：终端名 → 文件。 */
-function remoteFiles(count: number, content: string, modifiedMs: number, stored: Pick<Conversation, "storedAtMs"> = {}) {
-  const names = [...Array(count).keys()].map((i) => `t${String(i + 1)}`);
-  const files = new Map(names.map((name) => [name, newFile(content, modifiedMs)]));
-  const conversations = Object.fromEntries([...files].map(([name, filePath]) => [`box/${name}`, { filePath, ...stored }]));
-  return { ids: names.map((name) => `m2:${name}`), files: [...files.values()], conversations };
-}
-
-/** 跑 `count` 轮，每轮最多一条远程命令。 */
-async function rounds(scene: LagScene, count: number): Promise<void> {
-  for (let round = 1; round <= count; round += 1) {
-    const before = scene.core.reads.length;
-    await runFor(scene, POLL_MS);
-    expect(scene.core.reads.length - before, "一轮发了几条远程命令").toBeLessThanOrEqual(1);
-  }
-}
-
-it("远端 150 份文件一轮装不下：没带回来的算还没读到，不拿改动时间、也不拿数据库里的时间顶上，后面几轮补上；全被碰过一遍也一样", async () => {
-  const { ids, files, conversations } = remoteFiles(150, untimed(20_000) + timed(RECORD_MS), TOUCHED_MS, { storedAtMs: TOUCHED_MS });
-  const scene = await startRecordScene({ conversations });
-  await rounds(scene, 6);
-  expect(ids.map((id) => shown(scene, id))).toEqual(ids.map(() => stalledSince(RECORD_MS)));
-  await jump(scene, HOUR);
-  for (const filePath of files) touch(filePath, Date.now());
-  await rounds(scene, 6);
-  expect(ids.map((id) => shown(scene, id))).toEqual(ids.map(() => stalledSince(RECORD_MS)));
-  expect(ids.map((id) => pushedTimes(scene, id)), "从头到尾没推过别的时间").toEqual(ids.map(() => [iso(RECORD_MS)]));
-});
 
 it("远端 40 个 AI 每轮都有新记录，文件都比 64KB 大：每一轮个个都更新，排在后面的不落下", async () => {
   const { ids, files, conversations } = remoteFiles(40, untimed(80_000) + timed(RECORD_MS), RECORD_MS);
