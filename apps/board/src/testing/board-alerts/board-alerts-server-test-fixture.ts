@@ -61,6 +61,7 @@ export interface AlertsFakeServer {
 interface ServerState {
   devices: readonly DeviceSeed[];
   questions: readonly PendingQuestion[];
+  uploadedImages: number;
   readonly repliesByAgent: Map<string, string>;
   readonly testReplies: Map<string, TestPushReply>;
 }
@@ -179,7 +180,11 @@ const ROUTES: readonly { readonly method: string; readonly path: RegExp; readonl
   },
   {
     method: "POST", path: /^\/api\/agents\/([^/]+)\/images$/u,
-    handle: ({ match }) => json({ imageId: "img:1122334455667788", agentId: AgentIdSchema.parse(match[1]), mimeType: "image/png", sizeBytes: 4, expiresAt: SERVER_TIME }),
+    handle: ({ state, match }) => {
+      const imageId = `img:${(0x1122334455667788n + BigInt(state.uploadedImages)).toString(16).padStart(16, "0")}`;
+      state.uploadedImages += 1;
+      return json({ imageId, agentId: AgentIdSchema.parse(match[1]), mimeType: "image/png", sizeBytes: 4, expiresAt: SERVER_TIME });
+    },
   },
   {
     method: "POST", path: /^\/api\/agents\/([^/]+)\/messages$/u,
@@ -202,7 +207,7 @@ function routeKey(method: string, path: string): string {
 export function createAlertsFakeServer(): AlertsFakeServer {
   const requests: RecordedRequest[] = [];
   const holds = new Map<string, Deferred[]>();
-  const state: ServerState = { devices: [], questions: [], repliesByAgent: new Map(), testReplies: new Map() };
+  const state: ServerState = { devices: [], questions: [], uploadedImages: 0, repliesByAgent: new Map(), testReplies: new Map() };
 
   const fetchImpl: typeof globalThis.fetch = async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
