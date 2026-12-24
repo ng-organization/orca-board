@@ -125,10 +125,10 @@ function conversationHolding(blocks: readonly ConversationBlock[], onStep?: (ste
   };
 }
 
-function wrapConversationStep(inner: ConversationService, onStep?: (step: ObservedCheckStep) => void): ConversationService {
-  if (onStep === undefined) return inner;
+/** The same conversation service with only the reading of the conversation replaced. */
+export function withConversationRead(inner: ConversationService, getConversation: ConversationService["getConversation"]): ConversationService {
   return {
-    getConversation: (identity, input) => { onStep("record"); return inner.getConversation(identity, input); },
+    getConversation,
     listSessions: (identity, agentId) => inner.listSessions(identity, agentId),
     getOutput: (identity, input) => inner.getOutput(identity, input),
     ...(inner.getCurrentSessionId !== undefined
@@ -142,6 +142,11 @@ function wrapConversationStep(inner: ConversationService, onStep?: (step: Observ
     trackOutboundMessage: (params) => { inner.trackOutboundMessage(params); },
     close: () => { inner.close(); },
   };
+}
+
+function wrapConversationStep(inner: ConversationService, onStep?: (step: ObservedCheckStep) => void): ConversationService {
+  if (onStep === undefined) return inner;
+  return withConversationRead(inner, (identity, input) => { onStep("record"); return inner.getConversation(identity, input); });
 }
 
 interface TerminalState {
