@@ -15,6 +15,8 @@ import {
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { BoardService } from "./board-service.ts";
 import type { AnswerQuestionResult } from "./question-caller-meta.ts";
+import type { ConversationService } from "./conversation-service.ts";
+import { isFileChangeTool, type FileChangeEvidence } from "./question-observed-command-match.ts";
 import { validateAndBuildQuestionAnswer } from "./question-helpers.ts";
 import {
   isScreenCardStillShown,
@@ -22,6 +24,7 @@ import {
   showsSameDescriptions,
   type ScreenAskCardSource,
 } from "./questions/ask-card-answer.ts";
+import { readFileChangeEvidence } from "./questions/file-change-evidence.ts";
 import {
   isSameApprovalStillOnScreen,
   isSameAskItemStillOnScreen,
@@ -49,6 +52,7 @@ interface AnswerObservedQuestionParams {
   readonly screenCard?: ScreenAskCardSource;
   readonly homeDir?: string;
   readonly sleep?: (ms: number) => Promise<void>;
+  readonly conversationService?: ConversationService;
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -145,13 +149,16 @@ async function pressPlannedKeys(
 async function verifyAndPressApproval(params: PressContext & {
   readonly question: PendingQuestion;
   readonly payload: ApprovalAnswerPayload;
+  readonly readFileChange: () => Promise<FileChangeEvidence | null>;
 }): Promise<ObservedScreenMismatchReason | null> {
   const detail = params.question.approval;
   if (detail === undefined) return "prompt_not_on_screen";
+  // Read the records first, so that the screen the keys are planned on is the freshest thing.
+  const fileChange = isFileChangeTool(detail.toolName) ? ((await params.readFileChange()) ?? undefined) : undefined;
   const beforeScreen = await readScreenText(params.boardService, params.terminalId);
   if (beforeScreen === null) return "screen_read_failed";
-  const plan = planApprovalKeysForScreen(beforeScreen, detail, params.payload);
-  return pressPlannedKeys(params, plan, (after) => isSameApprovalStillOnScreen(after, detail));
+  const plan = planApprovalKeysForScreen(beforeScreen, detail, params.payload, fileChange);
+  return pressPlannedKeys(params, plan, (after) => isSameApprovalStillOnScreen(after, detail, fileChange));
 }
 
 function planRecordCardKeys(
@@ -246,7 +253,13 @@ export async function executeObservedQuestionAnswer(
     isSameStop: () => boardService.getAgentRuntime(agentId)?.summary.statusSince === statusSince,
   };
   const mismatch = payload.kind === "approval"
-    ? await verifyAndPressApproval({ ...press, question, payload })
+    ? await verifyAndPressApproval({
+      ...press, question, payload,
+      readFileChange: () => readFileChangeEvidence({
+        conversationService: params.conversationService, boardService, agentId,
+        questionId: question.id, homeDir: params.homeDir,
+      }),
+    })
     : await verifyAndPressAskBatch({ ...press, question, payload, screenCard: params.screenCard, homeDir: params.homeDir });
   if (mismatch !== null) return mismatchError(question.id, mismatch);
   return { ok: true, output: { questionId: question.id, serverTime: answeredAt, answer: built.resolved } };

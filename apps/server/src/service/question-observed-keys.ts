@@ -7,6 +7,7 @@ import type {
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { BoardService } from "./board-service.ts";
+import type { ConversationService } from "./conversation-service.ts";
 import type { AnswerQuestionResult, QuestionServiceError } from "./question-caller-meta.ts";
 import type { CollectedObservedQuestions, ObservedReadOnlyReason } from "./question-observed-builder.ts";
 import { makeObservedQuestionId } from "./question-helpers.ts";
@@ -38,6 +39,7 @@ interface TrackerAnswerParams {
   readonly rereadAgent: (agentId: AgentId) => Promise<CollectedObservedQuestions>;
   readonly homeDir?: string;
   readonly sleep?: (ms: number) => Promise<void>;
+  readonly conversationService?: ConversationService;
 }
 
 function logObservedAnswerFailure(
@@ -277,6 +279,7 @@ export class ObservedQuestionTracker {
       ...(screenCard !== undefined ? { screenCard } : {}),
       ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
       ...(params.sleep !== undefined ? { sleep: params.sleep } : {}),
+      ...(params.conversationService !== undefined ? { conversationService: params.conversationService } : {}),
     });
     if (res.ok) {
       this.answeredCards.set(agentId, card);

@@ -286,6 +286,7 @@ class QuestionServiceImpl implements QuestionService {
         ensureCollectedOnce: async () => { await this.collectCurrentObserved(this.now().toISOString()); },
         rereadAgent: (agentId) => this.readObserved(this.now().toISOString(), agentId),
         ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
+        ...(this.options.conversationService !== undefined ? { conversationService: this.options.conversationService } : {}),
       });
     }
     const record = this.records.get(input.questionId);

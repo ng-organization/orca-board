@@ -4,6 +4,7 @@ import {
   type GetConversationInput, type GetConversationOutput, type GetConversationOutputOutput, type Identity,
   type ListConversationSessionsOutput, type MachineCode, type OutputRefId, type QueuedConversationMessage,
 } from "@orca-board/contract";
+import { countUnreportedClaudeSubagents } from "../adapters/claude-reader-subagents.ts";
 import type { LocatedSession, ProviderConversationReader, UnrecognizedRecordSignal } from "../adapters/conversation-types.ts";
 import { readBackwardJsonlChunk, type JsonlLineSlice } from "../adapters/jsonl-cursor-reader.ts";
 import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
@@ -228,6 +229,7 @@ function formatBackwardPageResult(params: {
   readonly hasPreviousSessions: boolean;
   readonly nowIso: string;
   readonly rawTelemetry: RawConversationTelemetry;
+  readonly unreportedSubagents: number | null;
   readonly missingFileReason: ConversationUnknownReason | null;
   readonly outdatedReason: ConversationUnknownReason | null;
   readonly onTitle: (title: string) => void;
@@ -268,6 +270,7 @@ function formatBackwardPageResult(params: {
       sessionId: params.session.sessionId, isCurrentSession: params.isCurrent, blocks: [...page.blocks],
       ...(includeQueue ? { queuedMessages: [...page.queuedMessages] } : {}),
       olderCursor, hasMoreOlder: olderCursor !== null, telemetry,
+      ...(params.unreportedSubagents !== null ? { unreportedSubagents: params.unreportedSubagents } : {}),
       ...(params.outdatedReason !== null ? { possiblyOutdated: { reason: params.outdatedReason } } : {}),
     },
   };
@@ -301,7 +304,11 @@ export async function loadSessionConversationPage(params: {
       includeQueue, pageExists: page.exists, earliestOffset: page.earliestOffset, pageTelemetry: page.telemetry,
       terminal: params.runtime.terminal, session: params.session, fileReader: params.fileReader, providerReader: params.providerReader,
     });
-    return formatBackwardPageResult({ ...params, page, rawTelemetry });
+    const asksForCount = params.input.countUnreportedSubagents === true && params.input.beforeCursor === undefined;
+    const unreportedSubagents = asksForCount && params.session.provider === "claude_code"
+      ? await countUnreportedClaudeSubagents(params.fileReader, params.session.filePath)
+      : null;
+    return formatBackwardPageResult({ ...params, page, rawTelemetry, unreportedSubagents });
   } catch (err: unknown) {
     if (err instanceof RemoteMachineExecError) return toRemoteExecErrorResult(err);
     throw err;
