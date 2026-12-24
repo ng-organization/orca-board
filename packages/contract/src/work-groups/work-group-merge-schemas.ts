@@ -102,8 +102,8 @@ export const MergeWorkGroupOutputSchema = z.strictObject({
   enqueued: z.boolean(),
   inboxSeq: z.number().int().positive().nullable(),
   failedChecks: z.array(MergeFailedCheckSchema),
-  reasons: z.array(MergeReasonSchema),
-  conflictStatusUnavailable: z.boolean(),
+  reasons: z.array(MergeReasonSchema).optional(),
+  conflictStatusUnavailable: z.boolean().optional(),
   summary: z.string().min(1).max(2000),
 });
 export type MergeWorkGroupOutput = z.infer<typeof MergeWorkGroupOutputSchema>;
