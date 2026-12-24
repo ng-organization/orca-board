@@ -11,7 +11,7 @@ Claude Code 每次刷新自定义状态栏（`statusLine`）时，会将本对�
 核心约束：
 1. **绝不顶掉或弄空使用者原有状态栏**：Claude Code 仅允许配置一个 `statusLine` 命令；包装层必须保证原始 `stdin`、原命令的 `stdout`/`stderr`、退出码、环境变量（含 `COLUMNS`/`LINES`）以及 `settings.json` 中原有 `padding`/`refreshInterval`/`hideVimModeIndicator` 等字段一字不差地保留与透传；即使安装目录被删、版本回退、模块加载失败或状态文件丢失，包装脚本仍以内嵌原命令兜底，绝不让状态栏空白。
 2. **只留额度白名单字段，硬拦截隐私泄露**：转存文件仅保留 `schemaVersion`、`sessionId`、`receivedAt`、`fiveHour`、`sevenDay`（以及仅含 `schemaVersion`、`pid`、`sessionId`、`updatedAt`、`procStartTicks` 五个字段的进程号索引）；`stdin` 中的工作目录、文件路径、模型名、费用、邮箱等一切其他字段在内存解析时即丢弃，绝不落盘、不进日志、不进接口。转存落盘前与接口返回前均执行邮箱和本机家目录路径拦截检查。绝不读取使用者原有状态栏脚本的缓存文件。
-3. **如实标明来源、「截至」与过期**：未收到自报数据的手工对话照旧显示 `—`。仅在额度值真正变化时更新 `receivedAt`（防 `refreshInterval` 定时刷新制造假的「刚刚」）；记录年龄过期与单窗口跨过 `resets_at` 分开判断，看板按本地时钟实时更新，绝不把已重置的旧百分比当成当前用量，也不因一条窗口重置而漏报另一条窗口的高用量告警。
+3. **如实标明来源、「截至」与过期**：未收到自报数据的手工对话写「查不到」加原因，不显示 `—`。仅在额度值真正变化时更新 `receivedAt`（防 `refreshInterval` 定时刷新制造假的「刚刚」）；记录年龄过期与单窗口跨过 `resets_at` 分开判断，看板按本地时钟实时更新，绝不把已重置的旧百分比当成当前用量，也不因一条窗口重置而漏报另一条窗口的高用量告警。
 4. **生命周期与测试隔离对齐 ADR 0028**：安装、升级、卸载、诊断统一收口到 `orca setup` / `orca upgrade` / `orca uninstall` / `orca doctor`；卸载前安全恢复 `~/.claude/settings.json`；真实 `~/.claude/settings.json` 与 `~/.local/bin/orca-claude-statusline` 纳入 `owner-copy.ts` 隔离守卫，隔离测试绝不触碰本机真实 Claude Code 设置。
 
 ## 定了什么
@@ -166,8 +166,16 @@ Claude Code 每次刷新自定义状态栏（`statusLine`）时，会将本对�
      2. 回落查 `conversationService` 已定位并持久化的当前对话 `sessionId`（保证与看板正在展示的对话一致，也兼容终端已结束留看的情况）。
    - 读取 `<stateDir>/claude-session-quota/<sessionId>.json`，经白名单与防泄露校验：
      - **命中合法记录**：返回 `status: "matched"`、`source: "session_self_reported"`、`accountId: null`、`slotNumber: null`、`shortName: null`、`poolKey: null`、`fiveHour`、`sevenDay`、`dataUpdatedAt: record.receivedAt`、`stale`、`staleAt`、`hasHighUsage`；
-     - **未命中记录**：返回 `status: "unidentified"`、`source: null`、`staleAt: null`（看板照旧显示 `—`）；额度命令失败的，带原因：返回 `status: "unavailable"` 加失败原因，`source` 仍是 `null`（没配额度命令的 `not_configured` 不算失败，照旧）。
-- 其余 AI 程序（`agy`、`codex`）及远端机器逻辑保持原样，不破坏 `#940` 既有测试。
+     - **未命中记录**：返回 `status: "unavailable"`、`source: null`、`staleAt: null`，必须带原因。从上往下取第一个成立的：
+       1. 额度命令失败：用它的原因（没配额度命令的 `not_configured` 不算失败，排在第 3）；
+       2. 自报文件或进程号索引有、但是用不了：`session_quota_blocked`（被防泄露检查拦下）、`session_quota_invalid`（太大、内容坏了、跟会话或进程对不上）、`session_quota_unreadable`（没权限或不是普通文件），几份都有问题时按这个顺序取；
+       3. 没配额度命令：`not_configured`；
+       4. 认出了账号、结果里没有它：`account_not_listed`；
+       5. 其余：`session_quota_missing`。
+     - 索引时间早于这个终端、启动时刻对不上的，是别的进程留下的旧文件，跳过，算没有。
+     - 自报文件用不了时后台记一条警告，只写原因的词；同一段对话同一个原因只记一次。
+- 带标签的 Claude Code、`agy`、`codex` 查不到时同样返回 `unavailable` 加原因，先后是：额度命令失败的原因（含 `not_configured`）、`account_not_listed`、认不出账号（带了标签的 `account_label_unmapped`，没带的 `account_not_identified`）。带标签的查不到也不退回自报。
+- 远端电脑上的 AI 后台不去查，返回 `unavailable` 加 `remote_quota_not_queried`。`provider` 是 `other` 的本来就没有账号额度，不管在哪台电脑都返回 `not_reported`，不带原因。
 
 #### 3.3 记录级年龄过期 vs 窗口级重置过期
 - 在 `apps/server/src/adapters/config-schema.ts` 的 `QUOTA_CONFIG_DEFAULTS` 新增 `session_self_reported_stale_seconds: 900`（默认 15 分钟，允许范围 `60..86400`，不另开第二来源）。
@@ -182,7 +190,7 @@ Claude Code 每次刷新自定义状态栏（`statusLine`）时，会将本对�
 
 在 `apps/board/src/conversation/header/ContextUsageDetails.tsx`、`context-usage-format.ts` 与 `apps/board/src/conversation/session/use-agent-quota.ts`：
 - **本地时钟实时重算**：看板用 `referenceNowMs` 对 `quota.staleAt` 与各窗口的 `resetsAt` 本地重算 `isStale`、`isWindowReset` 与 `effectiveHasHighUsage`，页面停留超过 `staleAt` 后无需整页刷新即自动切换为「已过期」且消去红点。
-- **按需刷新**：当 `source === "session_self_reported"` 时，除现有切回前台刷新外，在**打开「模型与用量」详情**与**收到该对话新的遥测更新**时去抖重新拉取一次 `quota.forAgent`。
+- **按需刷新**：当 `source === "session_self_reported"`、`status === "unavailable"`（不管 `source` 是什么）或上次没取到时，除现有切回前台刷新外，在**打开「模型与用量」详情**与**收到该对话新的遥测更新**时去抖重新拉取一次 `quota.forAgent`。
 - **展示样式与双语词条**（遵守 `docs/ui-copy.md`：中英空格、只写事实、不用禁用词）：
   - `source === "account_pool"`（或缺省）：保持原有账号标签与双窗口展示不变；
   - `source === "session_self_reported"`：
@@ -191,7 +199,10 @@ Claude Code 每次刷新自定义状态栏（`statusLine`）时，会将本对�
       - 未过期：`截至刚刚` / `截至 {minutes} 分钟前` / `截至 {hours} 小时前` / `截至 {days} 天前`（英文：`As of just now` / `As of {minutes}m ago` / `As of {hours}h ago` / `As of {days}d ago`）；
       - 已过期：`已过期 · 截至 …` / `Expired · As of …`，警示次要样式；下方仍展示未重置窗口的旧百分比与重置时间，但传弱化参数给 `DetailQuotaWindowRow`（关闭高用量红色强调）；
     - 单个窗口已过 `resetsAt`（`isQuotaWindowReset` 为真）：不显示失效旧百分比和进度条，显示 `已重置 · 待刷新` / `Reset · awaiting refresh`；
-  - `status === "unidentified"`：照旧显示 `—`。
+  - `status === "unavailable"`：写「查不到 · 原因」，每个原因一句话，认出了账号的同时显示账号标签；
+  - `status === "not_reported"`：写「不报账号额度」；
+  - 页面自己的两种，不进契约：还没拿到结果写「正在读取额度…」；取失败、手上又没有旧结果，写「查不到」加原因（连不上看板后台、看板后台返回错误），有旧结果的照旧显示旧的；
+  - `—` 只留给查到了账号、工具没报的那个窗口。
 - **iPhone 触屏核对**（对照 `iphone-pitfalls.md`）：375px 视口用 `hasTouch` + `.tap()` 打开详情，核对「账号额度」「对话自报」「截至/已过期」与双窗口行不横向溢出、不互相遮挡；无输入框改动，不涉及 16px 放大与软键盘问题。
 
 ## 考虑过的做法
