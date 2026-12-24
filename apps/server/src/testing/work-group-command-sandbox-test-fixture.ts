@@ -21,7 +21,7 @@ import { execMachine, machineOf, type RunRecord } from "./work-group-spawn-core-
 import { createSpawnHarness, spawn, type SpawnHarness } from "./work-group-spawn-test-fixture.ts";
 
 /** 屏幕上和命令报错里的假身份：返回、花名册、日志里都不许出现。 */
-export const FAKE_EMAIL = "fake-person@example.com";
+const FAKE_EMAIL = "fake-person@example.com";
 export const FAKE_TRACE = "fake-person";
 /** 设备上的 Claude 只列得出这一个模型：派生审查写别的 Claude 模型，就得落到备选上。 */
 const CLAUDE_MODELS = "claude-opus-5-5\n";
@@ -29,7 +29,7 @@ const CLAUDE_MODELS = "claude-opus-5-5\n";
 export const EXIT_CODE = 7;
 
 /** 一台假 Mac 上跟沙箱有关的状况；每次起角色前可以改。 */
-export interface FakeMacState {
+interface FakeMacState {
   os: string;
   claudeVersion: FakeHcExecOutput;
   /** sandbox-exec 的退出码：1 是写不进（正常），71 是外面已经套了一层。 */
@@ -130,7 +130,7 @@ function answerSandboxCommand(h: SpawnHarness, mac: FakeMacState, machine: strin
 }
 
 /** 审查开着沙箱开关、再派生两个审查：一个换号（cswap 2 号），一个主配置用不了、落到 agy 备选。 */
-export function orchestration(commandSandbox: boolean): string {
+function orchestration(commandSandbox: boolean): string {
   return [
     AGY_MODELS,
     '[ai_programs.claude_code]\nmodel_check_command = ["claude", "models"]',
