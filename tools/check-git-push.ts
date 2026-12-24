@@ -8,41 +8,20 @@ import {
   stripInjectedHooksPathParam,
   type GitCommandPlan,
 } from "./guard/git-push/git-push-args.ts";
-import {
-  blockRoleCommand,
-  blockRoleUpdates,
-  buildCheckedPushEnv,
-  captureStdout,
-  chainRepoPrePushHook,
-  createGitAliasConfigLookup,
-  runPrePushLeakAndQuoteChecks,
-  spawnInherited,
-} from "./guard/git-push/git-push-exec.ts";
+// 静态引进来的东西每条 git 命令都要装载一遍；只有推送用得上的走下面的 loadCheckedPush（#1360）。
+import { blockRoleCommand, createGitAliasConfigLookup, spawnInherited } from "./guard/git-push/git-exec-base.ts";
+import type { PushContext, ShimSelfPaths } from "./guard/git-push/checked-push.ts";
 import {
   GIT_WRAPPER_MARKERS,
   REINSTALL_SHIMS_HINT,
   checkWrapperDepthLimit,
-  formatPathForDisplay,
-  requireAbsoluteEnvPath,
-  resolvePinnedGitleaksBin,
   resolvePinnedRealBinary,
   resolvePinnedTrustedGhPaths,
   type AbsolutePathResult,
 } from "./guard/git-push/shim-config.ts";
-import { verifyRuntimeSnapshotIntegrity } from "./guard/install-shims/shim-integrity.ts";
 import { readPushRole, roleEnv } from "./guard/role-push/role-push.ts";
-import {
-  checkPrivateConfigReadable,
-  extractPrePushFiles,
-  findRealBinary,
-  formatFullHistoryNotice,
-  formatUnknownError,
-  MAX_WRAPPER_DEPTH,
-  parsePrePushUpdates,
-  readStreamToBuffer,
-  verifyGitBinary,
-  type PrePushUpdate,
-} from "./guard-shared.ts";
+import { findRealBinary } from "./guard/scan/fs-binary.ts";
+import { MAX_WRAPPER_DEPTH, formatUnknownError, parsePrePushUpdates, type PrePushUpdate } from "./guard/scan/types.ts";
 
 export {
   analyzeGitArgs,
@@ -62,22 +41,19 @@ const SELF_GH_SCRIPT_PATHS: readonly string[] = [
 const HOOKS_DIR_PATH = join(SELF_SCRIPT_DIR, "git-push-hooks");
 const HOOK_SCRIPT_PATH = join(HOOKS_DIR_PATH, "pre-push");
 const INTERNAL_HOOK_FLAG = "--orca-pre-push-hook";
+const SELF_PATHS: ShimSelfPaths = {
+  scriptPath: SELF_SCRIPT_PATH,
+  ghScriptPaths: SELF_GH_SCRIPT_PATHS,
+  hooksDirPath: HOOKS_DIR_PATH,
+  hookScriptPath: HOOK_SCRIPT_PATH,
+};
 
 export interface RunOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly homeDir?: string;
   readonly cwd?: string;
   readonly gitleaksBin?: string;
-  readonly stdinBytes?: Buffer;
   readonly writeStderr?: (text: string) => void;
-}
-
-interface EnvContext {
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly homeDir?: string;
-  readonly cwd: string;
-  readonly gitleaksBinOverride?: string;
-  readonly writeStderr: (text: string) => void;
 }
 
 export async function findRealGitBinary(params: {
@@ -107,7 +83,7 @@ function resolvePinnedGit(
   });
 }
 
-function resolveEnvContext(options?: RunOptions): EnvContext {
+function resolveEnvContext(options?: RunOptions): PushContext {
   return {
     env: options?.env ?? process.env,
     ...(options?.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
@@ -117,79 +93,14 @@ function resolveEnvContext(options?: RunOptions): EnvContext {
   };
 }
 
-async function checkPrerequisites(ctx: EnvContext): Promise<
-  | { readonly ok: true; readonly gitleaksBin: string; readonly privateConfigPath: string }
-  | { readonly ok: false; readonly reason: string }
-> {
-  const integrityErr = await verifyRuntimeSnapshotIntegrity({ scriptPath: SELF_SCRIPT_PATH, env: ctx.env });
-  if (integrityErr !== null) return { ok: false, reason: `已拦下 git push：${integrityErr}` };
-
-  const gitleaksRes = await resolvePinnedGitleaksBin({
-    env: ctx.env,
-    ...(ctx.gitleaksBinOverride !== undefined ? { overrideBin: ctx.gitleaksBinOverride } : {}),
-  });
-  if (!gitleaksRes.ok) return { ok: false, reason: `已拦下 git push：${gitleaksRes.reason}` };
-
-  const privRes = requireAbsoluteEnvPath(ctx.env, "ORCA_BOARD_PRIVATE_GITLEAKS", "本机私人词配置");
-  if (!privRes.ok) return { ok: false, reason: `已拦下 git push：缺本机私人词配置（${privRes.reason}）。` };
-
-  const err = await checkPrivateConfigReadable(privRes.path);
-  if (err !== null) {
-    const shown = formatPathForDisplay(privRes.path, ctx.env, ctx.homeDir);
-    return {
-      ok: false,
-      reason: `已拦下 git push：缺本机私人词配置（${shown}：${err}），无法检查隐私。请按 docs/privacy-words.md 配置后${REINSTALL_SHIMS_HINT}`,
-    };
+/** 装不上就是查不了，查不了就不推：说清原因返回 null，调用方一律按拦下处理。 */
+async function loadCheckedPush(ctx: PushContext): Promise<typeof import("./guard/git-push/checked-push.ts") | null> {
+  try {
+    return await import("./guard/git-push/checked-push.ts");
+  } catch (err: unknown) {
+    ctx.writeStderr(`已拦下 git push：查密钥和原话的代码装载失败（${formatUnknownError(err)}），不能查就不推。${REINSTALL_SHIMS_HINT}\n`);
+    return null;
   }
-  return { ok: true, gitleaksBin: gitleaksRes.bin, privateConfigPath: privRes.path };
-}
-
-async function runCheckedGitPush(params: {
-  readonly realGit: string;
-  readonly trustedGhPath?: string;
-  readonly plan: Extract<GitCommandPlan, { readonly kind: "push" }>;
-  readonly nextDepth: string;
-  readonly ctx: EnvContext;
-}): Promise<number> {
-  const { realGit, trustedGhPath, plan, nextDepth, ctx } = params;
-  const prereq = await checkPrerequisites(ctx);
-  if (!prereq.ok) {
-    ctx.writeStderr(`${prereq.reason}\n`);
-    return 1;
-  }
-  const cleanGitEnv = sanitizeGitEnv(ctx.env, "guard");
-  const gitErr = await verifyGitBinary(realGit, ctx.cwd, cleanGitEnv);
-  if (gitErr !== null) {
-    ctx.writeStderr(`已拦下 git push：${gitErr}，不能查就不推。\n`);
-    return 1;
-  }
-  const hookLookup = await captureStdout(
-    realGit,
-    [...plan.globalArgs, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push"],
-    ctx.cwd,
-    cleanGitEnv,
-  );
-  const origHookPath = hookLookup.exitCode === 0 ? hookLookup.stdout.trim() : "";
-
-  return spawnInherited(
-    realGit,
-    [...plan.globalArgs, "-c", `core.hooksPath=${HOOKS_DIR_PATH}`, "push", ...plan.sanitizedPushArgs],
-    ctx.cwd,
-    buildCheckedPushEnv({
-      cleanGitEnv,
-      rawEnv: ctx.env,
-      nextDepth,
-      nodeBin: process.execPath,
-      realGit,
-      ...(trustedGhPath !== undefined ? { trustedGhPath } : {}),
-      gitleaksBin: prereq.gitleaksBin,
-      privateConfigPath: prereq.privateConfigPath,
-      hooksDirPath: HOOKS_DIR_PATH,
-      origHookPath,
-      skipRepoHook: plan.skipRepoHook,
-      pushArgs: plan.pushArgs,
-    }),
-  );
 }
 
 export async function runGitWrapper(
@@ -230,7 +141,10 @@ export async function runGitWrapper(
     });
   }
   const trustedGhPath = trustedGhRes.paths[0];
-  return runCheckedGitPush({
+  const checked = await loadCheckedPush(ctx);
+  if (checked === null) return 1;
+  return checked.runCheckedGitPush({
+    self: SELF_PATHS,
     realGit,
     ...(trustedGhPath !== undefined ? { trustedGhPath } : {}),
     plan,
@@ -239,76 +153,11 @@ export async function runGitWrapper(
   });
 }
 
-function tryParsePrePushUpdates(
-  stdinBytes: Buffer,
-):
-  | { readonly ok: true; readonly updates: readonly PrePushUpdate[] }
-  | { readonly ok: false; readonly reason: string } {
-  try {
-    return { ok: true, updates: parsePrePushUpdates(stdinBytes.toString("utf8")) };
-  } catch (err: unknown) {
-    return { ok: false, reason: `已拦下 git push：${formatUnknownError(err)}，不能查就不推。\n` };
-  }
-}
-
-async function runPrePushHook(
-  hookArgs: readonly string[],
-  options?: RunOptions,
-): Promise<number> {
-  const ctx = resolveEnvContext(options);
-  const prereq = await checkPrerequisites(ctx);
-  if (!prereq.ok) { ctx.writeStderr(`${prereq.reason}\n`); return 1; }
-  const realGitRes = await resolvePinnedGit(ctx.env);
-  if (!realGitRes.ok) { ctx.writeStderr(`已拦下 git push：${realGitRes.reason}\n`); return 1; }
-
-  const stdinBytes = options?.stdinBytes ?? (await readStreamToBuffer(process.stdin));
-  const parsed = tryParsePrePushUpdates(stdinBytes);
-  if (!parsed.ok) { ctx.writeStderr(parsed.reason); return 1; }
-  const { updates } = parsed;
-
-  if (await blockRoleUpdates(updates, hookArgs[0] ?? "", realGitRes.path, ctx)) return 1;
-
-  const cleanGitEnv = sanitizeGitEnv(ctx.env, "guard");
-  const extracted = await extractPrePushFiles({
-    updates,
-    gitBin: realGitRes.path,
-    cwd: ctx.cwd,
-    env: cleanGitEnv,
-    onFullHistory: (reason, cause) => { ctx.writeStderr(formatFullHistoryNotice(reason, cause)); },
-    ...(hookArgs[0] !== undefined ? { remoteName: hookArgs[0] } : {}),
-    ...(hookArgs[1] !== undefined ? { remoteUrl: hookArgs[1] } : {}),
-  });
-  if (!extracted.ok) {
-    ctx.writeStderr(`已拦下 git push：${extracted.message}，不能查就不推。\n`);
-    return 1;
-  }
-
-  const failureText = await runPrePushLeakAndQuoteChecks({
-    files: extracted.files,
-    updates,
-    remoteName: hookArgs[0] ?? "",
-    remoteUrl: hookArgs[1] ?? "",
-    realGitPath: realGitRes.path,
-    cwd: ctx.cwd,
-    gitEnv: cleanGitEnv,
-    guardEnv: ctx.env,
-    ...(ctx.homeDir !== undefined ? { homeDir: ctx.homeDir } : {}),
-    gitleaksBin: prereq.gitleaksBin,
-    privateConfigPath: prereq.privateConfigPath,
-    selfGhScriptPaths: SELF_GH_SCRIPT_PATHS,
-    writeNotice: ctx.writeStderr,
-  });
-  if (failureText !== null) {
-    ctx.writeStderr(failureText);
-    return 1;
-  }
-  return chainRepoPrePushHook({
-    hookArgs,
-    stdinBytes,
-    hookScriptPath: HOOK_SCRIPT_PATH,
-    env: ctx.env,
-    cwd: ctx.cwd,
-  });
+async function runPrePushHook(hookArgs: readonly string[]): Promise<number> {
+  const ctx = resolveEnvContext();
+  const checked = await loadCheckedPush(ctx);
+  if (checked === null) return 1;
+  return checked.runPrePushHook({ self: SELF_PATHS, hookArgs, resolvePinnedGit, ctx });
 }
 
 async function runCli(): Promise<void> {
