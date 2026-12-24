@@ -6,7 +6,7 @@ import type { ServerLogger } from "../adapters/logger.ts";
 import type { AuthService } from "./auth-service.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
-import { LaunchStoppedError, reportLaunchFailure, runLaunchStep } from "./work-group-launch-failure.ts";
+import { reportLaunchFailure, runLaunchStep } from "./work-group-launch-failure.ts";
 import { rollbackLaunchedRole, type LaunchedRoleRollbackState } from "./work-group-launch-rollback.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import type { LeadLaunchRequest, LeadLauncher } from "./work-group-lead-launch.ts";
@@ -81,9 +81,17 @@ export async function stopSafely(dispatch: HerdrDispatchPort, address: string): 
 const TERMINAL_NAME_PATTERN = /^[a-z0-9_-]{1,32}$/u;
 const TERMINAL_NAME_MAX = 32;
 
+/** The next free name after the previous lead's: `lead-1`, `lead-1-r2`, …; a later relaunch goes back to the first free one. */
+function freeName(stem: string, taken: ReadonlySet<string>): string {
+  const withSuffix = (suffix: string): string => `${stem.slice(0, TERMINAL_NAME_MAX - suffix.length)}${suffix}`;
+  let name = withSuffix("");
+  for (let n = 2; taken.has(name); n += 1) name = withSuffix(`-r${String(n)}`);
+  return name;
+}
+
 /**
- * Where the replacement goes: the name and parent of the previous lead, as far as herdr-core would still take them.
- * Settled before the previous lead is stopped, since a refused name would leave the group without any lead.
+ * Where the replacement goes: beside the previous lead, under a name of its own. The previous lead is still running when
+ * the replacement starts, and herdr-core refuses a name a live terminal holds and cannot rename one.
  * The `orca.name` label is no source for the name: people edit it on the board, in any language.
  */
 export function resolveReplacementPlacement(from: {
@@ -92,17 +100,14 @@ export function resolveReplacementPlacement(from: {
   const { previous } = from;
   const live = from.terminals.filter((t) => t.state === "live" && t.address !== previous.address);
   const parent = live.some((t) => t.address === previous.parent) ? previous.parent : null;
+  const taken = new Set([...live.map((t) => t.name), previous.name]);
   // An unnamed terminal is listed under its address, which is not a name to hand on.
   if (typeof previous.name === "string" && previous.name !== previous.address && TERMINAL_NAME_PATTERN.test(previous.name)) {
-    return { name: previous.name, parent };
+    return { name: freeName(previous.name.replace(/-r\d+$/u, ""), taken), parent };
   }
-  const base = from.roleId.toLowerCase().replace(/[^a-z0-9_-]/gu, "-");
-  const withSuffix = (suffix: string): string => `${base.slice(0, TERMINAL_NAME_MAX - suffix.length)}${suffix}`;
   const ticket = `-${String(from.issueNumber)}`;
-  const taken = new Set(live.map((t) => t.name));
-  let name = withSuffix(ticket);
-  for (let n = 2; taken.has(name); n += 1) name = withSuffix(`${ticket}-${String(n)}`);
-  return { name, parent };
+  const base = from.roleId.toLowerCase().replace(/[^a-z0-9_-]/gu, "-").slice(0, TERMINAL_NAME_MAX - ticket.length);
+  return { name: freeName(`${base}${ticket}`, taken), parent };
 }
 
 /** Takes back everything set up so far and words the failure, the same way as for a first launch. */
@@ -128,11 +133,11 @@ function registerLead(
 }
 
 /**
- * Stages the replacement lead, stops the previous one, then starts the replacement with its own credential.
- * The previous lead is stopped only once staging succeeded: a group whose staging failed still has a lead to retry from.
+ * Stages the replacement lead and starts it with its own credential, next to the previous one: whether and when the
+ * previous lead stops is the caller's to decide.
  */
 export async function launchReplacementLead(
-  deps: LeadRelaunchDeps, request: LeadLaunchRequest, stopPreviousLead: () => Promise<string | null>,
+  deps: LeadRelaunchDeps, request: LeadLaunchRequest,
 ): Promise<{ readonly ok: true; readonly lead: LaunchedReplacementLead } | Failure> {
   const identity = deps.launcher.buildIdentity(request);
   if (identity === null) return { ok: false, reason: "The replacement lead has no valid identity for this group" };
@@ -142,8 +147,6 @@ export async function launchReplacementLead(
     const token = deps.authService.generateSecretToken();
     const staged = await runLaunchStep("stage_files", () => deps.launcher.stage(request, { token, backendUrl: deps.backendUrl }));
     state.staged = staged;
-    const stopFailure = await stopPreviousLead();
-    if (stopFailure !== null) throw new LaunchStoppedError(stopFailure, "nothing");
     const { address } = await runLaunchStep("start_terminal", () => deps.launcher.run(request, staged, deps.backendUrl));
     state.terminalAddress = address;
     registerLead(deps, request, { address, dirPath: staged.dirPath, token, identity }, state);

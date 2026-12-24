@@ -65,9 +65,8 @@ async function newRig(faults: Faults = {}): Promise<Rig> {
     cleanupTracker: new WorkGroupCleanupTracker({ herdrClient: client, authService: board.authService, logger }),
   };
   const issued = () => spawn.writes.filter((write) => write.path.endsWith("role-credential.json")).flatMap((write) => /orca_[\w-]+/u.exec(write.data.toString("utf8")) ?? []);
-  const stopOld = async (): Promise<null> => { await dispatch.killTerminal?.({ terminal: OLD }); return null; };
   return {
-    core, spawn, deps, issued, launch: (request = REQUEST) => launchReplacementLead(deps, request, stopOld),
+    core, spawn, deps, issued, launch: (request = REQUEST) => launchReplacementLead(deps, request),
     usableTokens: () => issued().filter((token) => board.authService.authenticateBearerHeader(`Bearer ${token}`) !== null).length,
     leftDirs: () => spawn.leftovers(LOCAL_MACHINE_CODE, "/tmp").filter((path) => path.includes("orca-role")),
   };
@@ -118,12 +117,10 @@ describe.each([CLAUDE, AGY])("$id：投放不成就不起人", (program) => {
   });
 });
 
-it("旧终端停不掉：不起新的，凭证和目录收干净", async () => {
+it("起新负责人这一步不动旧的：停不停由交接决定", async () => {
   const rig = await newRig();
-  const outcome = await launchReplacementLead(rig.deps, REQUEST, () => Promise.resolve("still running"));
-  expect(outcome).toEqual({ ok: false, reason: "still running" });
-  expect(rig.spawn.runs).toEqual([]);
-  await expectNothingLeft(rig);
+  await launched(rig);
+  expect([rig.core.kills, rig.core.removes]).toEqual([[], []]);
 });
 
 it("新终端起不来：只报哪一步和原因码，凭证和目录收干净", async () => {
@@ -152,7 +149,7 @@ it("起来以后再收回：终端停掉，凭证作废，目录删掉", async (
 it("收回时终端停不掉：如实报出来，凭证照样作废", async () => {
   const rig = await newRig();
   const stuck: HerdrDispatchPort = { ...rig.deps.herdrDispatch, killTerminal: () => Promise.reject(new Error(SECRET_TEXT)) };
-  const outcome = await launchReplacementLead({ ...rig.deps, herdrDispatch: stuck }, REQUEST, () => Promise.resolve(null));
+  const outcome = await launchReplacementLead({ ...rig.deps, herdrDispatch: stuck }, REQUEST);
   expect(outcome.ok && await outcome.lead.abandon(new Error(SECRET_TEXT))).toContain("The terminal is still running");
   expect(rig.usableTokens()).toBe(0);
   expect(rig.leftDirs()).toEqual([]);
@@ -163,7 +160,7 @@ it("收回时凭证撤不掉、目录删不掉：日志只记原因码，不带�
   const warn = vi.fn();
   const herdrClient: HerdrClientPort = { ...deps.herdrClient, execOnMachine: () => Promise.reject(new Error(SECRET_TEXT)) };
   vi.spyOn(deps.authService, "revokeCredentialsForAgent").mockImplementation(() => { throw new Error(SECRET_TEXT); });
-  const outcome = await launchReplacementLead({ ...deps, herdrClient, logger: { ...deps.logger, warn } }, REQUEST, () => Promise.resolve(null));
+  const outcome = await launchReplacementLead({ ...deps, herdrClient, logger: { ...deps.logger, warn } }, REQUEST);
   expect(outcome.ok && await outcome.lead.abandon(new Error(SECRET_TEXT))).toContain("left behind: credential, role directory");
   expect(warn.mock.calls.filter(([event]) => event !== "work_group_launch_failed")).toEqual([
     ["work_group_lead_relaunch_rollback_cred_failed", { reason: "call_failed" }], ["work_group_lead_relaunch_rollback_dir_failed", { reason: "call_failed" }],
@@ -228,13 +225,14 @@ it("旧负责人原来没有的标签不多出来", async () => {
 });
 
 it.each<{ readonly what: string; readonly old: Partial<HerdrTerminal>; readonly role?: string; readonly others?: readonly HerdrTerminal[]; readonly name: string }>([
-  { what: "沿用旧终端的名字", old: { name: "lead-named" }, name: "lead-named" },
+  { what: "旧的还活着占着名字：接着它往下编", old: { name: "lead-named" }, name: "lead-named-r2" },
+  { what: "换过一次的再换：回到空出来的那个名字", old: { name: "lead-named-r2" }, name: "lead-named" },
   { what: "没起过名，orca.name 是 lead #2", old: { name: OLD, labels: { "orca.name": "lead #2" } }, name: "lead-1" },
   { what: "没起过名，orca.name 是中文", old: { name: OLD, labels: { "orca.name": "修登录页" } }, name: "lead-1" },
   { what: "没起过名，也没有 orca.name", old: { name: OLD, labels: {} }, name: "lead-1" },
   { what: "旧终端的名字核心不收", old: { name: "Lead One" }, name: "lead-1" },
   { what: "角色编号太长，单号不能截掉", old: { name: OLD }, role: "l".repeat(32), name: `${"l".repeat(30)}-1` },
-  { what: "这个名字正被别的活终端用着", old: { name: OLD }, others: [{ ...liveTerminal("t5"), name: "lead-1" }], name: "lead-1-2" },
+  { what: "这个名字正被别的活终端用着", old: { name: OLD }, others: [{ ...liveTerminal("t5"), name: "lead-1" }], name: "lead-1-r2" },
   { what: "用过这个名字的终端已经结束", old: { name: OLD }, others: [{ ...liveTerminal("t5"), name: "lead-1", state: "finished" }], name: "lead-1" },
 ])("终端名：$what", async ({ old, role = "lead", others = [], name }) => {
   const { run } = await relaunchFrom(await newRig(), old, true, { id: role }, others);

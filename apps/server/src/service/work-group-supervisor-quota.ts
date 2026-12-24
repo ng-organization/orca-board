@@ -20,13 +20,16 @@ export function findLeadTerminal(
   );
 }
 
+/** A live, working terminal under the lead, or of its group: members hired by a previous lead stay under that one. */
 export function hasWorkingChild(
   terminals: readonly HerdrTerminal[],
   leadAddress: string,
 ): boolean {
+  const group = terminals.find((terminal) => terminal.address === leadAddress)?.labels["group"];
   return terminals.some(
     (terminal) =>
-      terminal.parent === leadAddress &&
+      terminal.address !== leadAddress &&
+      (terminal.parent === leadAddress || (group !== undefined && terminal.labels["group"] === group)) &&
       terminal.state === "live" &&
       terminal.status?.state === "working",
   );

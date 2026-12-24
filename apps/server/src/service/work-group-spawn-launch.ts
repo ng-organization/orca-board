@@ -86,6 +86,8 @@ async function stageAndRunRole(
   const terminal = await params.deps.herdrDispatch.runTerminal({
     ...(target.isLocal ? {} : { on: target.hcMachineName }),
     caller: resolveTerminalRef(params.roster.leadTerminalId, params.machineCtx).address,
+    // A member stays when the lead's terminal ends or is replaced; disbanding and closing by issue stop it from the roster.
+    outliveParent: true,
     ...(params.input.worktree !== undefined ? { cwd: params.input.worktree.worktreePath } : {}),
     name: resolveSpawnDisplayName(params.input, params.roster, role),
     argv: staged.command,
