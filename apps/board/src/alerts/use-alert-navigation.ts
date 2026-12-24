@@ -5,10 +5,24 @@ import {
   QuestionIdSchema,
   parseAlertNavigationUrl,
   type AlertNavigationTarget,
+  type ContractInputs,
 } from "@orca-board/contract";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { z } from "zod";
 import type { LocationHistoryLike } from "../pairing/shell/auth.ts";
+import {
+  isDocumentHidden,
+  subscribeDocumentVisibility,
+  subscribeForegroundReturn,
+} from "../shared/api/foreground-wake.ts";
+import {
+  clearPendingAlertClick,
+  consumePendingAlertClick,
+} from "./service-worker-alert-cache.ts";
+
+export type AlertNavigationRoute = ContractInputs["alerts"]["reportOpened"]["route"];
+
+const PICKUP_RETRY_DELAYS_MS = [0, 50, 150, 350, 750, 1_200] as const;
 
 const NavigateAlertMessageSchema = z.object({
   type: z.literal("orca:navigate-alert"),
@@ -16,7 +30,12 @@ const NavigateAlertMessageSchema = z.object({
   agentId: AgentIdSchema,
   focus: AlertSeveritySchema,
   questionId: QuestionIdSchema.nullable().optional(),
+  clickId: z.string().min(1).optional(),
 });
+
+function formatNavigationReason(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 function resolveNavigationOrigin(fallbackBaseUrl: string): string {
   if (typeof window !== "undefined" && window.location.origin.startsWith("http")) {
@@ -69,50 +88,173 @@ function resolveServiceWorkerMessageTarget(): MessageEventTargetLike | null {
   return isMessageEventTarget(sw) ? sw : null;
 }
 
-export function useAlertNavigationEffects(params: {
-  readonly isAuthenticated: boolean;
-  readonly hasSnapshot: boolean;
-  readonly initialTarget: AlertNavigationTarget | null;
-  readonly locationTarget: LocationHistoryLike | undefined;
-  readonly onNavigateTarget: (target: AlertNavigationTarget) => void;
-}): void {
-  const consumedInitialRef = useRef<boolean>(false);
-  const navigateRef = useRef(params.onNavigateTarget);
+interface QueuedAlertDelivery {
+  readonly target: AlertNavigationTarget;
+  readonly route: AlertNavigationRoute;
+}
 
-  useEffect(() => {
-    navigateRef.current = params.onNavigateTarget;
+function attachForegroundPickupLoop(params: {
+  readonly origin: string;
+  readonly consumedClickIds: Set<string>;
+  readonly deliverTarget: (target: AlertNavigationTarget, route: AlertNavigationRoute) => void;
+}): () => void {
+  const controller = new AbortController();
+  let wakeToken = 0;
+  let timers: ReturnType<typeof globalThis.setTimeout>[] = [];
+
+  const clearRetryTimers = (): void => {
+    for (const timerId of timers) globalThis.clearTimeout(timerId);
+    timers = [];
+  };
+
+  const isAborted = (): boolean => controller.signal.aborted;
+
+  const runPickupAttempt = async (tokenAtStart: number): Promise<void> => {
+    if (isAborted() || tokenAtStart !== wakeToken || isDocumentHidden()) return;
+    const record = await consumePendingAlertClick(globalThis.caches, params.origin);
+    if (record === null) return;
+    clearRetryTimers();
+    if (params.consumedClickIds.has(record.clickId)) return;
+    params.consumedClickIds.add(record.clickId);
+    if (!isAborted()) params.deliverTarget(record.target, "pickup");
+  };
+
+  const startWakeRetries = (): void => {
+    wakeToken += 1;
+    clearRetryTimers();
+    const currentToken = wakeToken;
+    for (const delayMs of PICKUP_RETRY_DELAYS_MS) {
+      if (delayMs === 0) {
+        runPickupAttempt(currentToken).catch(formatNavigationReason);
+      } else {
+        timers.push(
+          globalThis.setTimeout(() => {
+            runPickupAttempt(currentToken).catch(formatNavigationReason);
+          }, delayMs),
+        );
+      }
+    }
+  };
+
+  const unsubForeground = subscribeForegroundReturn(startWakeRetries);
+  const unsubVisibility = subscribeDocumentVisibility((hidden) => {
+    if (hidden) {
+      wakeToken += 1;
+      clearRetryTimers();
+    }
   });
 
-  const { isAuthenticated, hasSnapshot, initialTarget, locationTarget } = params;
+  return () => {
+    controller.abort();
+    wakeToken += 1;
+    clearRetryTimers();
+    unsubForeground();
+    unsubVisibility();
+  };
+}
 
+function useForegroundAlertPickupEffect(params: {
+  readonly isAuthenticated: boolean;
+  readonly apiBaseUrl: string;
+  readonly consumedClickIdsRef: { readonly current: Set<string> };
+  readonly deliverTarget: (target: AlertNavigationTarget, route: AlertNavigationRoute) => void;
+}): void {
+  const { isAuthenticated, apiBaseUrl, consumedClickIdsRef, deliverTarget } = params;
   useEffect(() => {
-    if (!isAuthenticated || !hasSnapshot || initialTarget === null || consumedInitialRef.current) {
-      return;
-    }
-    consumedInitialRef.current = true;
-    navigateRef.current(initialTarget);
-    if (locationTarget !== undefined) {
-      stripAlertQueryParams(locationTarget);
-    }
-  }, [hasSnapshot, initialTarget, isAuthenticated, locationTarget]);
+    if (!isAuthenticated) return;
+    return attachForegroundPickupLoop({
+      origin: resolveNavigationOrigin(apiBaseUrl),
+      consumedClickIds: consumedClickIdsRef.current,
+      deliverTarget,
+    });
+  }, [apiBaseUrl, consumedClickIdsRef, deliverTarget, isAuthenticated]);
+}
 
+function useServiceWorkerAlertMessageEffect(params: {
+  readonly isAuthenticated: boolean;
+  readonly apiBaseUrl: string;
+  readonly consumedClickIdsRef: { readonly current: Set<string> };
+  readonly deliverTarget: (target: AlertNavigationTarget, route: AlertNavigationRoute) => void;
+}): void {
+  const { isAuthenticated, apiBaseUrl, consumedClickIdsRef, deliverTarget } = params;
   useEffect(() => {
     if (!isAuthenticated) return;
     const swTarget = resolveServiceWorkerMessageTarget();
     if (swTarget === null) return;
+    const origin = resolveNavigationOrigin(apiBaseUrl);
     const handleMessage = (event: Event): void => {
-      const data: unknown = Reflect.get(event, "data");
-      const parsed = NavigateAlertMessageSchema.safeParse(data);
+      const parsed = NavigateAlertMessageSchema.safeParse(Reflect.get(event, "data"));
       if (!parsed.success) return;
-      navigateRef.current({
-        agentId: parsed.data.agentId,
-        focus: parsed.data.focus,
-        questionId: parsed.data.questionId ?? null,
-      });
+      const { clickId } = parsed.data;
+      if (clickId !== undefined) {
+        if (consumedClickIdsRef.current.has(clickId)) return;
+        consumedClickIdsRef.current.add(clickId);
+      }
+      clearPendingAlertClick(globalThis.caches, origin).catch(formatNavigationReason);
+      deliverTarget(
+        {
+          agentId: parsed.data.agentId,
+          focus: parsed.data.focus,
+          questionId: parsed.data.questionId ?? null,
+        },
+        "message",
+      );
     };
     swTarget.addEventListener("message", handleMessage);
     return () => {
       swTarget.removeEventListener("message", handleMessage);
     };
-  }, [isAuthenticated]);
+  }, [apiBaseUrl, consumedClickIdsRef, deliverTarget, isAuthenticated]);
+}
+
+export function useAlertNavigationEffects(params: {
+  readonly isAuthenticated: boolean;
+  readonly hasSnapshot: boolean;
+  readonly initialTarget: AlertNavigationTarget | null;
+  readonly locationTarget: LocationHistoryLike | undefined;
+  readonly apiBaseUrl: string;
+  readonly onNavigateTarget: (target: AlertNavigationTarget, route: AlertNavigationRoute) => void;
+}): void {
+  const consumedInitialRef = useRef<boolean>(false);
+  const consumedClickIdsRef = useRef<Set<string>>(new Set());
+  const queuedRef = useRef<QueuedAlertDelivery[]>([]);
+  const navigateRef = useRef(params.onNavigateTarget);
+  const isReady = params.isAuthenticated && params.hasSnapshot;
+  const readyRef = useRef<boolean>(isReady);
+
+  useEffect(() => {
+    navigateRef.current = params.onNavigateTarget;
+    readyRef.current = isReady;
+  });
+
+  const deliverTarget = useCallback(
+    (target: AlertNavigationTarget, route: AlertNavigationRoute): void => {
+      if (readyRef.current) {
+        navigateRef.current(target, route);
+        return;
+      }
+      queuedRef.current.push({ target, route });
+    },
+    [],
+  );
+
+  const { isAuthenticated, hasSnapshot, initialTarget, locationTarget, apiBaseUrl } = params;
+
+  useEffect(() => {
+    if (!isAuthenticated || !hasSnapshot) return;
+    if (initialTarget !== null && !consumedInitialRef.current) {
+      consumedInitialRef.current = true;
+      clearPendingAlertClick(globalThis.caches, resolveNavigationOrigin(apiBaseUrl)).catch(
+        formatNavigationReason,
+      );
+      navigateRef.current(initialTarget, "url");
+      if (locationTarget !== undefined) stripAlertQueryParams(locationTarget);
+    }
+    for (const queued of queuedRef.current.splice(0)) {
+      navigateRef.current(queued.target, queued.route);
+    }
+  }, [apiBaseUrl, hasSnapshot, initialTarget, isAuthenticated, locationTarget]);
+
+  useServiceWorkerAlertMessageEffect({ isAuthenticated, apiBaseUrl, consumedClickIdsRef, deliverTarget });
+  useForegroundAlertPickupEffect({ isAuthenticated, apiBaseUrl, consumedClickIdsRef, deliverTarget });
 }

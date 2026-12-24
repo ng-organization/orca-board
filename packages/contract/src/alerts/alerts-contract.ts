@@ -70,9 +70,16 @@ export const RotateVapidOutputSchema = z.strictObject({
 });
 export type RotateVapidOutput = z.infer<typeof RotateVapidOutputSchema>;
 
+export const ServiceWorkerVersionSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/\S/u, "swVersion must not be blank");
+
 export const ReportPresenceInputSchema = z.strictObject({
   visible: z.boolean(),
   interactedAt: IsoTimestampSchema.optional(),
+  swVersion: ServiceWorkerVersionSchema.optional(),
 });
 export type ReportPresenceInput = z.infer<typeof ReportPresenceInputSchema>;
 

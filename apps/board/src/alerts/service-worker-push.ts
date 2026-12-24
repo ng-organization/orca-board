@@ -1,39 +1,25 @@
 import {
-  AgentIdSchema,
-  AlertSeveritySchema,
-  AlertUnreadCountsSchema,
-  QuestionIdSchema,
-  buildAlertNavigationUrl,
-  parseAlertNavigationUrl,
-  parseJson,
-  type AlertNavigationTarget,
+  AgentIdSchema, AlertSeveritySchema, AlertUnreadCountsSchema, QuestionIdSchema,
+  buildAlertNavigationUrl, parseAlertNavigationUrl, parseJson, type AlertNavigationTarget,
 } from "@orca-board/contract";
 import { enShellRecovery, zhCnShellRecovery } from "@orca-board/i18n";
 import { z } from "zod";
 import { syncBoardUnreadBadge, type BadgeHostLike } from "./push-badge.ts";
+import {
+  BOARD_SERVICE_WORKER_VERSION, SwClientControlMessageSchema, buildNavigateOption,
+  buildSwVersionReplyMessage, createAlertClickId, createSwStateWriteQueue, readSwAlertFlags,
+  writePendingAlertClick, writeSwStandaloneFlag, writeSwUnsentDraftFlag,
+  type SwClientControlMessage, type SwStateWriteQueue,
+} from "./service-worker-alert-cache.ts";
 
-export interface AlertWindowClientLike {
-  readonly url: string;
-  focus(): Promise<unknown>;
-  postMessage(message: unknown): void;
-}
-
-export interface AlertDisplayData {
-  readonly url: string;
-  readonly agentId: string | null;
-  readonly kind: string | null;
-  readonly questionId: string | null;
-}
-
-export interface AlertDisplayOptions {
-  readonly body?: string;
-  readonly tag?: string;
-  readonly renotify?: boolean;
-  readonly data?: AlertDisplayData;
-}
-
+export interface AlertWindowClientLike { readonly url: string; focus(): Promise<unknown>; postMessage(message: unknown): void }
+export interface AlertDisplayData { readonly url: string; readonly agentId: string | null; readonly kind: string | null; readonly questionId: string | null }
+export interface AlertDisplayOptions { readonly body?: string; readonly tag?: string; readonly renotify?: boolean; readonly navigate?: string; readonly data?: AlertDisplayData }
+export interface AlertClickInput { readonly data?: unknown; readonly close?: () => void }
+export interface ServiceWorkerPushHandlers { handlePush(payloadText: string | null): Promise<void>; handleNotificationClick(input: AlertClickInput): Promise<void> }
 export interface ServiceWorkerPushHost {
   readonly origin: string;
+  readonly caches?: CacheStorage;
   showNotification(title: string, options: AlertDisplayOptions): Promise<void>;
   matchWindowClients(): Promise<readonly AlertWindowClientLike[]>;
   openWindow(url: string): Promise<unknown>;
@@ -41,59 +27,32 @@ export interface ServiceWorkerPushHost {
   clearAppBadge?(): Promise<void>;
 }
 
-export interface AlertClickInput {
-  readonly data?: unknown;
-  readonly close?: () => void;
-}
-
-export interface ServiceWorkerPushHandlers {
-  handlePush(payloadText: string | null): Promise<void>;
-  handleNotificationClick(input: AlertClickInput): Promise<void>;
-}
-
 const FALLBACK_ALERT_TITLE = "orca-board";
 const FALLBACK_ALERT_TAG = "orca-board:fallback";
 const NAVIGATE_ALERT_MESSAGE_TYPE = "orca:navigate-alert";
 
 function formatBilingualFallbackBody(): string {
-  const zh = zhCnShellRecovery["shell_recovery.push_fallback_body"];
-  const en = enShellRecovery["shell_recovery.push_fallback_body"];
-  return `${zh} / ${en}`;
+  return `${zhCnShellRecovery["shell_recovery.push_fallback_body"]} / ${enShellRecovery["shell_recovery.push_fallback_body"]}`;
 }
 
 const PushPayloadSchema = z.object({
-  title: z.string().trim().min(1),
-  body: z.string().default(""),
-  tag: z.string().trim().min(1),
-  url: z.string().optional(),
-  kind: AlertSeveritySchema.optional(),
-  merged: z.boolean().optional(),
-  agentId: AgentIdSchema.nullable().optional(),
-  questionId: QuestionIdSchema.nullable().optional(),
+  title: z.string().trim().min(1), body: z.string().default(""), tag: z.string().trim().min(1),
+  url: z.string().optional(), kind: AlertSeveritySchema.optional(), merged: z.boolean().optional(),
+  agentId: AgentIdSchema.nullable().optional(), questionId: QuestionIdSchema.nullable().optional(),
   unreadCounts: AlertUnreadCountsSchema.optional(),
 });
 
 type ParsedPushPayload = z.infer<typeof PushPayloadSchema>;
-type PushPayloadParseOutcome =
-  | { readonly ok: true; readonly payload: ParsedPushPayload }
-  | { readonly ok: false; readonly reason: string };
+type PushPayloadParseOutcome = { readonly ok: true; readonly payload: ParsedPushPayload } | { readonly ok: false; readonly reason: string };
+type ClientActionOutcome = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
-function readProp(target: object, key: string): unknown {
-  return Reflect.get(target, key);
-}
-
-function isObjectRecord(value: unknown): value is object {
-  return typeof value === "object" && value !== null;
-}
-
-function hasFunctionProp(target: object, key: string): boolean {
-  return typeof readProp(target, key) === "function";
-}
+const readProp = (target: object, key: string): unknown => Reflect.get(target, key);
+const isObjectRecord = (value: unknown): value is object => typeof value === "object" && value !== null;
+const hasFunctionProp = (target: object, key: string): boolean => typeof readProp(target, key) === "function";
+const isCacheStorageLike = (value: unknown): value is CacheStorage => isObjectRecord(value) && hasFunctionProp(value, "open");
 
 function parsePushPayload(payloadText: string | null): PushPayloadParseOutcome {
-  if (payloadText === null || payloadText.trim().length === 0) {
-    return { ok: false, reason: "empty_payload" };
-  }
+  if (payloadText === null || payloadText.trim().length === 0) return { ok: false, reason: "empty_payload" };
   try {
     return { ok: true, payload: parseJson(payloadText, PushPayloadSchema) };
   } catch (err: unknown) {
@@ -123,33 +82,32 @@ function isSameOriginClientUrl(clientUrl: string, origin: string): boolean {
   }
 }
 
-function resolveClickNavigation(
-  data: unknown,
-  origin: string,
-): { readonly safeUrl: string; readonly target: AlertNavigationTarget | null } {
+function resolveClickNavigation(data: unknown, origin: string): { readonly safeUrl: string; readonly target: AlertNavigationTarget | null } {
   const rawUrl = isObjectRecord(data) ? readProp(data, "url") : null;
   if (typeof rawUrl !== "string") return { safeUrl: "/", target: null };
   const target = parseAlertNavigationUrl(rawUrl, origin);
-  if (target === null) return { safeUrl: "/", target: null };
-  return { safeUrl: buildAlertNavigationUrl(target), target };
+  return target === null ? { safeUrl: "/", target: null } : { safeUrl: buildAlertNavigationUrl(target), target };
 }
 
-async function handlePushEvent(host: ServiceWorkerPushHost, badgeHost: BadgeHostLike, payloadText: string | null): Promise<void> {
+async function handlePushEvent(
+  host: ServiceWorkerPushHost, badgeHost: BadgeHostLike, writeQueue: SwStateWriteQueue, payloadText: string | null,
+): Promise<void> {
+  await writeQueue.flush();
+  const flags = await readSwAlertFlags(host.caches, host.origin);
   const parsed = parsePushPayload(payloadText);
   if (!parsed.ok) {
     await host.showNotification(FALLBACK_ALERT_TITLE, {
       body: formatBilingualFallbackBody(), tag: FALLBACK_ALERT_TAG, renotify: true,
+      ...buildNavigateOption("/", host.origin, flags),
       data: { url: "/", agentId: null, kind: null, questionId: null },
     });
     return;
   }
   const { payload } = parsed;
+  const safeUrl = sanitizeAlertUrl(payload.url, host.origin);
   const displayTask = host.showNotification(payload.title, {
-    body: payload.body, tag: payload.tag, renotify: true,
-    data: {
-      url: sanitizeAlertUrl(payload.url, host.origin),
-      agentId: payload.agentId ?? null, kind: payload.kind ?? null, questionId: payload.questionId ?? null,
-    },
+    body: payload.body, tag: payload.tag, renotify: true, ...buildNavigateOption(safeUrl, host.origin, flags),
+    data: { url: safeUrl, agentId: payload.agentId ?? null, kind: payload.kind ?? null, questionId: payload.questionId ?? null },
   });
   if (payload.unreadCounts !== undefined) {
     await Promise.all([displayTask, syncBoardUnreadBadge(payload.unreadCounts.total, badgeHost)]);
@@ -158,13 +116,7 @@ async function handlePushEvent(host: ServiceWorkerPushHost, badgeHost: BadgeHost
   await displayTask;
 }
 
-type ClientActionOutcome =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly reason: string };
-
-async function tryFocusWindowClient(
-  client: AlertWindowClientLike,
-): Promise<ClientActionOutcome> {
+async function tryFocusWindowClient(client: AlertWindowClientLike): Promise<ClientActionOutcome> {
   try {
     await client.focus();
     return { ok: true };
@@ -174,17 +126,12 @@ async function tryFocusWindowClient(
 }
 
 function tryPostNavigationMessage(
-  client: AlertWindowClientLike,
-  safeUrl: string,
-  target: AlertNavigationTarget,
+  client: AlertWindowClientLike, safeUrl: string, target: AlertNavigationTarget, clickId: string,
 ): ClientActionOutcome {
   try {
     client.postMessage({
-      type: NAVIGATE_ALERT_MESSAGE_TYPE,
-      url: safeUrl,
-      agentId: target.agentId,
-      focus: target.focus,
-      questionId: target.questionId,
+      type: NAVIGATE_ALERT_MESSAGE_TYPE, url: safeUrl,
+      agentId: target.agentId, focus: target.focus, questionId: target.questionId, clickId,
     });
     return { ok: true };
   } catch (err: unknown) {
@@ -192,46 +139,43 @@ function tryPostNavigationMessage(
   }
 }
 
-async function handleClickEvent(
-  host: ServiceWorkerPushHost,
-  input: AlertClickInput,
-): Promise<void> {
+async function handleClickEvent(host: ServiceWorkerPushHost, input: AlertClickInput): Promise<void> {
   if (typeof input.close === "function") input.close();
   const { safeUrl, target } = resolveClickNavigation(input.data, host.origin);
+  const clickId = target !== null ? createAlertClickId() : null;
+  if (target !== null && clickId !== null) {
+    await writePendingAlertClick({ caches: host.caches, origin: host.origin, clickId, safeUrl, target, clickedAtMs: Date.now() });
+  }
   const windowClients = await host.matchWindowClients();
-  const sameOriginClient = windowClients.find((client) =>
-    isSameOriginClientUrl(client.url, host.origin),
-  );
+  const sameOriginClient = windowClients.find((client) => isSameOriginClientUrl(client.url, host.origin));
   if (sameOriginClient !== undefined) {
     const focusOutcome = await tryFocusWindowClient(sameOriginClient);
-    if (target !== null) {
-      tryPostNavigationMessage(sameOriginClient, safeUrl, target);
-    }
-    if (!focusOutcome.ok) {
-      await host.openWindow(safeUrl);
-    }
+    if (target !== null && clickId !== null) tryPostNavigationMessage(sameOriginClient, safeUrl, target, clickId);
+    if (!focusOutcome.ok) await host.openWindow(safeUrl);
     return;
   }
   await host.openWindow(safeUrl);
 }
 
-export function createServiceWorkerPushHandlers(
-  host: ServiceWorkerPushHost,
-): ServiceWorkerPushHandlers {
+function createPushHandlersWithQueue(host: ServiceWorkerPushHost, writeQueue: SwStateWriteQueue): ServiceWorkerPushHandlers {
   const badgeHost = buildBadgeHost(host);
   return {
-    handlePush: (payloadText) => handlePushEvent(host, badgeHost, payloadText),
+    handlePush: (payloadText) => handlePushEvent(host, badgeHost, writeQueue, payloadText),
     handleNotificationClick: (input) => handleClickEvent(host, input),
   };
 }
 
+export function createServiceWorkerPushHandlers(host: ServiceWorkerPushHost): ServiceWorkerPushHandlers {
+  return createPushHandlersWithQueue(host, createSwStateWriteQueue());
+}
+
 interface ExtendableEventLike { waitUntil(promise: Promise<unknown>): void }
 interface PushEventLike extends ExtendableEventLike { readonly data?: { text(): string } | null }
-interface AlertClickEventLike extends ExtendableEventLike {
-  readonly notification?: { readonly data?: unknown; close?(): void };
-}
+interface AlertClickEventLike extends ExtendableEventLike { readonly notification?: { readonly data?: unknown; close?(): void } }
+interface SwMessageEventLike { readonly data?: unknown; readonly ports?: readonly unknown[]; readonly source?: unknown; waitUntil?(promise: Promise<unknown>): void }
 interface PushScopeLike {
   readonly location: { readonly origin: string };
+  readonly caches?: unknown;
   readonly registration: { showNotification(title: string, options: AlertDisplayOptions): Promise<void> };
   readonly clients: {
     matchAll(options: { readonly type: "window"; readonly includeUncontrolled: boolean }): Promise<readonly AlertWindowClientLike[]>;
@@ -240,6 +184,7 @@ interface PushScopeLike {
   readonly navigator?: object;
   addEventListener(type: "push", listener: (event: PushEventLike) => void): void;
   addEventListener(type: "notificationclick", listener: (event: AlertClickEventLike) => void): void;
+  addEventListener(type: "message", listener: (event: SwMessageEventLike) => void): void;
 }
 
 function isPushScope(scope: object): scope is PushScopeLike {
@@ -264,15 +209,16 @@ function readPushPayloadText(event: PushEventLike): string | null {
 }
 
 function buildScopePushHost(scope: PushScopeLike): ServiceWorkerPushHost {
+  const rawCaches = readProp(scope, "caches");
   const baseHost: {
-    readonly origin: string;
+    readonly origin: string; readonly caches?: CacheStorage;
     showNotification: ServiceWorkerPushHost["showNotification"];
     matchWindowClients: ServiceWorkerPushHost["matchWindowClients"];
     openWindow: ServiceWorkerPushHost["openWindow"];
-    setAppBadge?: (count: number) => Promise<void>;
-    clearAppBadge?: () => Promise<void>;
+    setAppBadge?: (count: number) => Promise<void>; clearAppBadge?: () => Promise<void>;
   } = {
     origin: scope.location.origin,
+    ...(isCacheStorageLike(rawCaches) ? { caches: rawCaches } : {}),
     showNotification: (title, options) => scope.registration.showNotification(title, options),
     matchWindowClients: () => scope.clients.matchAll({ type: "window", includeUncontrolled: true }),
     openWindow: (url) => scope.clients.openWindow(url),
@@ -281,35 +227,64 @@ function buildScopePushHost(scope: PushScopeLike): ServiceWorkerPushHost {
   if (isObjectRecord(nav)) {
     const rawSet = readProp(nav, "setAppBadge");
     if (typeof rawSet === "function") {
-      baseHost.setAppBadge = (count: number) =>
-        Promise.resolve(Reflect.apply(rawSet, nav, [count])).then(() => undefined);
+      baseHost.setAppBadge = (count: number) => Promise.resolve(Reflect.apply(rawSet, nav, [count])).then(() => undefined);
     }
     const rawClear = readProp(nav, "clearAppBadge");
     if (typeof rawClear === "function") {
-      baseHost.clearAppBadge = () =>
-        Promise.resolve(Reflect.apply(rawClear, nav, [])).then(() => undefined);
+      baseHost.clearAppBadge = () => Promise.resolve(Reflect.apply(rawClear, nav, [])).then(() => undefined);
     }
   }
   return baseHost;
 }
 
+function replySwVersionToEvent(event: SwMessageEventLike): void {
+  const reply = buildSwVersionReplyMessage(BOARD_SERVICE_WORKER_VERSION);
+  const firstPort: unknown = event.ports !== undefined ? event.ports[0] : undefined;
+  if (isObjectRecord(firstPort) && hasFunctionProp(firstPort, "postMessage")) {
+    const postPort = readProp(firstPort, "postMessage");
+    if (typeof postPort === "function") {
+      Reflect.apply(postPort, firstPort, [reply]);
+      return;
+    }
+  }
+  const src = event.source;
+  if (isObjectRecord(src) && hasFunctionProp(src, "postMessage")) {
+    const postSrc = readProp(src, "postMessage");
+    if (typeof postSrc === "function") Reflect.apply(postSrc, src, [reply]);
+  }
+}
+
+function handleClientControlMessage(
+  host: ServiceWorkerPushHost, writeQueue: SwStateWriteQueue, event: SwMessageEventLike, msg: SwClientControlMessage,
+): void {
+  if (msg.type === "orca:get-sw-version") {
+    replySwVersionToEvent(event);
+    return;
+  }
+  const writeTask = msg.type === "orca:standalone-mode"
+    ? writeQueue.enqueue(() => writeSwStandaloneFlag(host.caches, host.origin, msg.standalone))
+    : writeQueue.enqueue(() => writeSwUnsentDraftFlag(host.caches, host.origin, msg.hasUnsentDraft));
+  if (typeof event.waitUntil === "function") event.waitUntil(writeTask);
+}
+
 export function attachServiceWorkerPushListeners(scope: object): void {
   if (!isPushScope(scope)) return;
-  const handlers = createServiceWorkerPushHandlers(buildScopePushHost(scope));
+  const host = buildScopePushHost(scope);
+  const writeQueue = createSwStateWriteQueue();
+  const handlers = createPushHandlersWithQueue(host, writeQueue);
   scope.addEventListener("push", (event) => {
-    if (typeof event.waitUntil !== "function") return;
-    event.waitUntil(handlers.handlePush(readPushPayloadText(event)));
+    if (typeof event.waitUntil === "function") event.waitUntil(handlers.handlePush(readPushPayloadText(event)));
   });
   scope.addEventListener("notificationclick", (event) => {
     if (typeof event.waitUntil !== "function") return;
     const item = event.notification;
-    const clickInput: AlertClickInput =
-      item === undefined
-        ? {}
-        : {
-            data: item.data,
-            ...(typeof item.close === "function" ? { close: () => { item.close?.(); } } : {}),
-          };
+    const clickInput: AlertClickInput = item === undefined
+      ? {}
+      : { data: item.data, ...(typeof item.close === "function" ? { close: () => { item.close?.(); } } : {}) };
     event.waitUntil(handlers.handleNotificationClick(clickInput));
+  });
+  scope.addEventListener("message", (event) => {
+    const parsed = SwClientControlMessageSchema.safeParse(event.data);
+    if (parsed.success) handleClientControlMessage(host, writeQueue, event, parsed.data);
   });
 }

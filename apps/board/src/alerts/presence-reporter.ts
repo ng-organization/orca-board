@@ -5,11 +5,13 @@ import {
 
 export interface PresenceReporterDeps {
   reportPresence(input: ReportPresenceInput): Promise<unknown>;
+  readonly initialSwVersion?: string | undefined;
 }
 
 export interface PresenceReporter {
   start(): void;
   stop(): void;
+  setSwVersion(swVersion: string): void;
   recordInteraction(): void;
   handleVisibilityChange(): void;
 }
@@ -21,6 +23,7 @@ type ReportOutcome =
 interface ReporterState {
   readonly deps: PresenceReporterDeps;
   active: boolean;
+  swVersion: string | undefined;
   lastVisibleSentAt: number | null;
   lastInteractionAt: number | null;
   heartbeatTimer: ReturnType<typeof setInterval> | null;
@@ -78,12 +81,12 @@ function clearAllTimers(state: ReporterState): void {
 }
 
 function buildVisiblePayload(state: ReporterState): ReportPresenceInput {
-  if (state.lastInteractionAt === null) {
-    return { visible: true };
-  }
   return {
     visible: true,
-    interactedAt: new Date(state.lastInteractionAt).toISOString(),
+    ...(state.lastInteractionAt !== null
+      ? { interactedAt: new Date(state.lastInteractionAt).toISOString() }
+      : {}),
+    ...(state.swVersion !== undefined ? { swVersion: state.swVersion } : {}),
   };
 }
 
@@ -109,7 +112,10 @@ function sendVisibleNow(state: ReporterState): void {
 
 function sendHiddenNow(state: ReporterState): void {
   clearAllTimers(state);
-  dispatchReport(state.deps, { visible: false });
+  dispatchReport(state.deps, {
+    visible: false,
+    ...(state.swVersion !== undefined ? { swVersion: state.swVersion } : {}),
+  });
 }
 
 function recordInteractionOnState(state: ReporterState): void {
@@ -140,35 +146,52 @@ function recordInteractionOnState(state: ReporterState): void {
   }
 }
 
+function bindPresenceDomListeners(
+  onVisibilityChange: () => void,
+  onPageHide: () => void,
+  onPageShow: (event: Event) => void,
+): () => void {
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+  }
+  return () => {
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+    }
+  };
+}
+
 export function createPresenceReporter(
   deps: PresenceReporterDeps,
 ): PresenceReporter {
+  const initialVersion =
+    deps.initialSwVersion !== undefined && deps.initialSwVersion.trim().length > 0
+      ? deps.initialSwVersion.trim()
+      : undefined;
   const state: ReporterState = {
-    deps,
-    active: false,
-    lastVisibleSentAt: null,
-    lastInteractionAt: null,
-    heartbeatTimer: null,
-    flushTimer: null,
+    deps, active: false, swVersion: initialVersion,
+    lastVisibleSentAt: null, lastInteractionAt: null, heartbeatTimer: null, flushTimer: null,
   };
+  let unbindDom: (() => void) | null = null;
 
   const handleVisibilityChange = (): void => {
     if (!state.active) return;
-    if (isDocumentVisible()) {
-      sendVisibleNow(state);
-      return;
-    }
-    sendHiddenNow(state);
+    if (isDocumentVisible()) sendVisibleNow(state);
+    else sendHiddenNow(state);
   };
-
   const onPageHide = (): void => {
-    if (!state.active) return;
-    sendHiddenNow(state);
+    if (state.active) sendHiddenNow(state);
   };
-
   const onPageShow = (event: Event): void => {
-    if (!state.active || Reflect.get(event, "persisted") !== true) return;
-    if (isDocumentVisible()) {
+    if (state.active && Reflect.get(event, "persisted") === true && isDocumentVisible()) {
       sendVisibleNow(state);
     }
   };
@@ -177,30 +200,23 @@ export function createPresenceReporter(
     start() {
       if (state.active) return;
       state.active = true;
-      if (typeof document !== "undefined") {
-        document.addEventListener("visibilitychange", handleVisibilityChange);
-      }
-      if (typeof window !== "undefined") {
-        window.addEventListener("pagehide", onPageHide);
-        window.addEventListener("pageshow", onPageShow);
-      }
+      unbindDom = bindPresenceDomListeners(handleVisibilityChange, onPageHide, onPageShow);
       if (isDocumentVisible()) sendVisibleNow(state);
     },
     stop() {
       if (!state.active) return;
       state.active = false;
       clearAllTimers(state);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
-      }
-      if (typeof window !== "undefined") {
-        window.removeEventListener("pagehide", onPageHide);
-        window.removeEventListener("pageshow", onPageShow);
-      }
+      unbindDom?.();
+      unbindDom = null;
     },
-    recordInteraction: () => {
-      recordInteractionOnState(state);
+    setSwVersion(nextVersion: string) {
+      const trimmed = nextVersion.trim();
+      if (trimmed.length === 0 || state.swVersion === trimmed) return;
+      state.swVersion = trimmed;
+      if (state.active && isDocumentVisible()) sendVisibleNow(state);
     },
+    recordInteraction: () => { recordInteractionOnState(state); },
     handleVisibilityChange,
   };
 }
