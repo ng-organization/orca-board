@@ -38,6 +38,19 @@ export const WORK_GROUP_MERGE_METHODS = [
 export const WorkGroupMergeMethodSchema = z.enum(WORK_GROUP_MERGE_METHODS);
 export type WorkGroupMergeMethod = z.infer<typeof WorkGroupMergeMethodSchema>;
 
+/** Why a merge is stuck or left the queue. */
+export const MergeReasonSchema = z.enum(["conflict", "checks_failed", "removed_from_queue", "not_queued"]);
+export type MergeReason = z.infer<typeof MergeReasonSchema>;
+
+/** Problems already reported for one head commit, so the same thing is reported only once. */
+export const PrAlertStateSchema = z.strictObject({
+  headCommit: z.string().min(1).max(128),
+  sequence: z.number().int().min(0),
+  conflict: z.boolean(),
+  redChecks: z.array(z.string().min(1).max(300)),
+});
+export type PrAlertState = z.infer<typeof PrAlertStateSchema>;
+
 export const WorkGroupMergeTaskRecordSchema = z.strictObject({
   id: z.string().min(1).max(180),
   groupId: WorkGroupDocGroupIdSchema,
@@ -53,6 +66,11 @@ export const WorkGroupMergeTaskRecordSchema = z.strictObject({
   status: WorkGroupMergeStatusSchema,
   failedChecks: z.array(MergeFailedCheckSchema),
   inboxSeq: z.number().int().positive().optional(),
+  reasons: z.array(MergeReasonSchema).optional(),
+  seenInQueue: z.boolean().optional(),
+  alerts: PrAlertStateSchema.optional(),
+  unreadRounds: z.number().int().min(0).optional(),
+  conflictStatusUnavailable: z.boolean().optional(),
   reportedAt: IsoTimestampSchema.optional(),
 });
 export type WorkGroupMergeTaskRecord = z.infer<
@@ -84,6 +102,8 @@ export const MergeWorkGroupOutputSchema = z.strictObject({
   enqueued: z.boolean(),
   inboxSeq: z.number().int().positive().nullable(),
   failedChecks: z.array(MergeFailedCheckSchema),
+  reasons: z.array(MergeReasonSchema),
+  conflictStatusUnavailable: z.boolean(),
   summary: z.string().min(1).max(2000),
 });
 export type MergeWorkGroupOutput = z.infer<typeof MergeWorkGroupOutputSchema>;

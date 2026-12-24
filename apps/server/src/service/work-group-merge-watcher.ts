@@ -1,7 +1,6 @@
 import {
   WorkGroupRosterDocSchema,
   workGroupRosterDocName,
-  type MergeFailedCheck,
   type WorkGroupDocGroupId,
   type WorkGroupMergeTaskRecord,
 } from "@orca-board/contract";
@@ -11,12 +10,18 @@ import { readDocOrNull } from "./work-group-doc-cas.ts";
 import {
   backfillMergeTaskDeliveryInDoc,
   claimMergeTaskTerminalInDoc,
+  deliverMergeStuckNotice,
   deliverMergeTerminalReport,
   readMergesDoc,
   removeGroupTasksFromMergesDoc,
+  saveWaitingTaskInDoc,
   type TerminalMergeStatus,
+  type TerminalMergeUpdate,
   type WorkGroupMergeWatcherDeps,
 } from "./work-group-merge-doc.ts";
+
+import { leftQueueReasons, observeMergeTask, type MergeObservation } from "./work-group-merge-stuck.ts";
+import type { InspectPullRequestMergeStateResult } from "../adapters/github-merge-rules.ts";
 
 export type { WorkGroupMergeWatcherDeps };
 
@@ -153,6 +158,8 @@ export class WorkGroupMergeWatcher {
       method: claimed.method,
       status,
       failedChecks: claimed.failedChecks,
+      reasons: claimed.reasons,
+      conflictStatusUnavailable: claimed.conflictStatusUnavailable,
       ...(claimed.inboxSeq !== undefined ? { existingInboxSeq: claimed.inboxSeq } : {}),
     });
     const persisted = await backfillMergeTaskDeliveryInDoc(this.deps, claimed.id, delivery.seq, reportedAt);
@@ -164,12 +171,7 @@ export class WorkGroupMergeWatcher {
 
   async finalizeTask(
     task: WorkGroupMergeTaskRecord,
-    update: {
-      readonly status: TerminalMergeStatus;
-      readonly prUrl: string;
-      readonly headCommit: string;
-      readonly failedChecks: readonly MergeFailedCheck[];
-    },
+    update: TerminalMergeUpdate,
   ): Promise<WorkGroupMergeTaskRecord | null> {
     this.clearTimer(task.id);
     const claim = await claimMergeTaskTerminalInDoc(this.deps, task.id, update);
@@ -237,7 +239,10 @@ export class WorkGroupMergeWatcher {
       return false;
     }
     if (poll.verdict === "ejected") {
-      await this.finalizeTask(task, { status: "ejected", prUrl: poll.url, headCommit: poll.headRefOid, failedChecks: poll.failedChecks });
+      await this.finalizeTask(task, {
+        status: "ejected", prUrl: poll.url, headCommit: poll.headRefOid, failedChecks: poll.failedChecks,
+        reasons: inspected.ok ? leftQueueReasons(task, inspected) : [],
+      });
       return false;
     }
     if (poll.verdict === "waiting") {
@@ -248,15 +253,38 @@ export class WorkGroupMergeWatcher {
     } else {
       this.deps.logger.warn("work_group_merge_poll_transient", { taskId: task.id, reason: poll.reason, message: poll.message });
     }
+    return this.keepWaiting(task, inspected);
+  }
+
+  private async report(observation: MergeObservation, inspected: InspectPullRequestMergeStateResult): Promise<void> {
+    const { task, fresh } = observation;
+    if (fresh !== null && inspected.ok) {
+      const roster = await readDocOrNull(this.deps.herdrClient, workGroupRosterDocName(task.groupId), (raw) =>
+        WorkGroupRosterDocSchema.parse(raw),
+      );
+      const stillWaiting = (await readMergesDoc(this.deps.herdrClient)).tasks.some((item) => item.id === task.id);
+      // Posted before saving: after a crash in between, the same entry id keeps it from being sent twice.
+      if (roster.value !== null && stillWaiting) await deliverMergeStuckNotice(this.deps, task, fresh, inspected);
+    }
+    if (observation.changed) await saveWaitingTaskInDoc(this.deps, task);
+  }
+
+  private async keepWaiting(previous: WorkGroupMergeTaskRecord, inspected: InspectPullRequestMergeStateResult): Promise<boolean> {
+    const observation = observeMergeTask(previous, inspected, this.deps.mergeConfig.githubRetryAttempts);
+    await this.report(observation, inspected);
+    const { task } = observation;
     if (this.deps.now().getTime() >= Date.parse(task.deadlineAt)) {
       await this.finalizeTask(task, {
         status: "timed_out",
         prUrl: inspected.ok ? inspected.url : task.prUrl,
         headCommit: inspected.ok ? inspected.headRefOid : task.headCommit,
         failedChecks: inspected.ok ? inspected.failedChecks : task.failedChecks,
+        reasons: task.reasons ?? [],
       });
       return false;
     }
+    // Callers waiting on the merge get the answer now; polling goes on.
+    if (observation.stuck) this.resolveTaskWaiters(task.id, task);
     return true;
   }
 

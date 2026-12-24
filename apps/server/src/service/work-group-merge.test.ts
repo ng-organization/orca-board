@@ -50,6 +50,11 @@ function snapshot(overrides: Partial<Extract<InspectPullRequestMergeStateResult,
     rollupState: "SUCCESS",
     rollupMissing: false,
     failedChecks: [],
+    mergeable: "MERGEABLE",
+    checkResults: [],
+    checksTruncated: false,
+    queueMergeMethod: null,
+    hasMergeCommit: false,
     ...overrides,
   };
 }

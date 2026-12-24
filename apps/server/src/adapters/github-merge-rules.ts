@@ -12,6 +12,8 @@ import {
   classifyInspectGhFailure,
   extractFailedChecks,
   isHtmlOrNonJsonError,
+  readCheckResults,
+  type CheckResult,
   type FailedCheck,
 } from "./github-merge-checks.ts";
 
@@ -47,6 +49,13 @@ export interface PullRequestMergeStateSnapshot {
   readonly rollupState: string | null;
   readonly rollupMissing: boolean;
   readonly failedChecks: readonly FailedCheck[];
+  readonly mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  readonly checkResults: readonly CheckResult[];
+  /** More checks than one page of the query holds. */
+  readonly checksTruncated: boolean;
+  readonly queueMergeMethod: "MERGE" | "REBASE" | "SQUASH" | null;
+  /** `null`: not every commit was read and none of the read ones is a merge commit. */
+  readonly hasMergeCommit: boolean | null;
 }
 type InspectErrorKind = "transient_unavailable" | "not_on_github" | "not_logged_in" | "no_access" | "not_found" | "failed";
 export type InspectPullRequestMergeStateResult =
@@ -61,7 +70,7 @@ export type MergePollStateResult =
   | { readonly verdict: Extract<MergePollVerdict, "unknown">; readonly reason: string; readonly message: string };
 type ExecutePullRequestMergeOutcome =
   | "merged" | "already_queued" | "auto_merge_enabled" | "queued" | "head_mismatch"
-  | "transient_unavailable" | "not_on_github" | "not_logged_in" | "no_access" | "not_found" | "method_not_allowed" | "failed";
+  | "merge_commits" | "transient_unavailable" | "not_on_github" | "not_logged_in" | "no_access" | "not_found" | "method_not_allowed" | "failed";
 export interface ExecutePullRequestMergeResult {
   readonly ok: boolean;
   readonly outcome: ExecutePullRequestMergeOutcome;
@@ -87,21 +96,34 @@ const PR_MERGE_STATE_QUERY = [
   "  repository(owner: $owner, name: $name) {",
   "    rebaseMergeAllowed squashMergeAllowed mergeCommitAllowed autoMergeAllowed",
   "    pullRequest(number: $number) {",
-  "      number url state headRefOid baseRefName",
+  "      number url state headRefOid baseRefName mergeable",
+  "      commits(first: 100) { pageInfo { hasNextPage } nodes { commit { oid parents(first: 2) { totalCount } } } }",
   "      baseRef { name }",
   "      isMergeQueueEnabled isInMergeQueue mergeQueueEntry { state position }",
   "      autoMergeRequest { enabledAt mergeMethod }",
-  "      mergeQueue { id url }",
-  "      statusCheckRollup { state contexts(first: 100) { nodes {",
-  "        __typename ... on CheckRun { name status conclusion detailsUrl }",
-  "        ... on StatusContext { context state targetUrl }",
+  "      mergeQueue { id url configuration { mergeMethod } }",
+  "      statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes {",
+  "        __typename ... on CheckRun { name status conclusion detailsUrl isRequired(pullRequestNumber: $number) }",
+  "        ... on StatusContext { context state targetUrl isRequired(pullRequestNumber: $number) }",
   "      } } }",
   "    }",
   "  }",
   "}",
 ].join("\n");
 
-const MergeQueueSchema = z.object({ id: z.string().nullish(), url: z.string().nullish() }).nullish();
+const MergeQueueSchema = z
+  .object({
+    id: z.string().nullish(),
+    url: z.string().nullish(),
+    configuration: z.object({ mergeMethod: z.enum(["MERGE", "REBASE", "SQUASH"]) }).nullish(),
+  })
+  .nullish();
+const CommitsSchema = z
+  .object({
+    pageInfo: z.object({ hasNextPage: z.boolean() }),
+    nodes: z.array(z.object({ commit: z.object({ parents: z.object({ totalCount: z.number().int() }) }) })),
+  })
+  .nullish();
 const PullRequestSchema = z.object({
   number: z.number().int().positive(),
   url: z.string(),
@@ -115,6 +137,8 @@ const PullRequestSchema = z.object({
   autoMergeRequest: z.object({ enabledAt: z.string(), mergeMethod: z.string().nullish() }).nullish(),
   mergeQueue: MergeQueueSchema,
   statusCheckRollup: RollupSchema.nullish(),
+  mergeable: z.enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"]).optional().default("UNKNOWN"),
+  commits: CommitsSchema,
 });
 const RepositorySchema = z.object({
   rebaseMergeAllowed: z.boolean(),
@@ -150,6 +174,10 @@ export function buildPrChecksArgv(target: GithubRepoTarget, prNumber: number): r
   return ["pr", "checks", String(prNumber), "-R", target.slug, "--json", "name,state,bucket,link"];
 }
 
+export function buildRequiredChecksArgv(target: GithubRepoTarget, prNumber: number): readonly string[] {
+  return [...buildPrChecksArgv(target, prNumber), "--required"];
+}
+
 export type ParseGraphqlMergeStateResult =
   | { readonly ok: true; readonly snapshot: PullRequestMergeStateSnapshot }
   | { readonly ok: false; readonly transient: boolean; readonly kind: InspectErrorKind; readonly message: string };
@@ -160,6 +188,12 @@ function missingGraphqlResult(errorMessages: readonly string[], fallbackMessage:
   }
   const classified = classifyInspectGhFailure({ exitCode: 0, stdout: "", stderr: errorMessages.join("\n"), timedOut: false });
   return { ok: false, transient: classified.transient, kind: classified.kind, message: classified.message };
+}
+
+function readHasMergeCommit(commits: z.infer<typeof CommitsSchema>): boolean | null {
+  if (commits === null || commits === undefined) return null;
+  if (commits.nodes.some((node) => node.commit.parents.totalCount > 1)) return true;
+  return commits.pageInfo.hasNextPage ? null : false;
 }
 
 function buildSnapshot(
@@ -194,6 +228,11 @@ function buildSnapshot(
     rollupState: rollup?.state ?? null,
     rollupMissing: rollup === null,
     failedChecks: rollup === null ? [] : extractFailedChecks(rollup),
+    mergeable: pullRequest.mergeable,
+    checkResults: readCheckResults(rollup?.contexts?.nodes ?? []),
+    checksTruncated: rollup?.contexts?.pageInfo?.hasNextPage === true,
+    queueMergeMethod: pullRequest.mergeQueue?.configuration?.mergeMethod ?? null,
+    hasMergeCommit: readHasMergeCommit(pullRequest.commits),
   };
 }
 

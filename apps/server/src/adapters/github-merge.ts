@@ -3,6 +3,7 @@ import { parseGithubRemote, resolveGithubCliTimeoutMs, type GithubRepoTarget } f
 import {
   buildPrChecksArgv,
   buildPrMergeStateGraphqlArgv,
+  buildRequiredChecksArgv,
   classifyInspectGhFailure,
   computeRetryBackoffMs,
   evaluateMergePollState,
@@ -15,8 +16,11 @@ import {
   type ExecutePullRequestMergeResult,
   type GithubMergeParams,
   type InspectPullRequestMergeStateResult,
+  type MergeCommandPlan,
   type PullRequestMergeStateSnapshot,
 } from "./github-merge-rules.ts";
+import { parseRequiredChecksJson } from "./github-merge-checks.ts";
+import { buildCompareArgv, mergeCommitRefusal, parseCompareHasMergeCommit } from "./github-merge-commits.ts";
 
 export { evaluateMergePollState };
 
@@ -74,6 +78,18 @@ async function fillMissingRollupChecks(
   return fallbackChecks === null ? snapshot : { ...snapshot, failedChecks: fallbackChecks };
 }
 
+async function fillTruncatedChecks(
+  ctx: AdapterCtx,
+  target: GithubRepoTarget,
+  snapshot: PullRequestMergeStateSnapshot,
+): Promise<PullRequestMergeStateSnapshot> {
+  if (!snapshot.checksTruncated || snapshot.state !== "OPEN") return snapshot;
+  const raw = await runGh(ctx, buildRequiredChecksArgv(target, snapshot.prNumber));
+  if (raw.timedOut || raw.spawnErrorCode !== undefined) return snapshot;
+  const required = parseRequiredChecksJson(raw.stdout);
+  return required === null ? snapshot : { ...snapshot, checkResults: required };
+}
+
 type InspectAttemptResult =
   | { readonly done: true; readonly result: InspectPullRequestMergeStateResult }
   | { readonly done: false; readonly message: string };
@@ -98,7 +114,8 @@ async function runInspectAttempt(
       ? { done: false, message: parsed.message }
       : { done: true, result: { ok: false, kind: parsed.kind, attempts: attempt, message: parsed.message } };
   }
-  const snapshot = await fillMissingRollupChecks(ctx, target, parsed.snapshot);
+  const filled = await fillMissingRollupChecks(ctx, target, parsed.snapshot);
+  const snapshot = await fillTruncatedChecks(ctx, target, filled);
   return { done: true, result: { ok: true, ...snapshot } };
 }
 
@@ -141,6 +158,31 @@ function precheckMerge(
   return null;
 }
 
+/** A branch with merge commits cannot be rebased onto the base, so it is not sent. */
+async function refuseMergeCommits(
+  ctx: AdapterCtx,
+  params: GithubMergeParams,
+  inspected: PullRequestMergeStateSnapshot,
+  plan: MergeCommandPlan,
+): Promise<ExecutePullRequestMergeResult | null> {
+  const rebases = plan.usedMergeQueue ? inspected.queueMergeMethod === "REBASE" : plan.mergeMethod === "rebase";
+  if (!rebases || inspected.hasMergeCommit === false) return null;
+  const { headRefOid, prNumber, baseRefName } = inspected;
+  let found = inspected.hasMergeCommit;
+  const target = parseGithubRemote(params.remote);
+  if (found === null && target !== null) {
+    const raw = await runGh(ctx, buildCompareArgv(target, baseRefName, headRefOid));
+    found = raw.exitCode === 0 && !raw.timedOut ? parseCompareHasMergeCommit(raw.stdout) : null;
+    if (found === null) {
+      const message = `cannot read the commits of pull request #${String(prNumber)}, so it was not sent: ${classifyRaw(raw).message}`;
+      return { ok: false, outcome: "transient_unavailable", headRefOid, message };
+    }
+  }
+  return found === true
+    ? { ok: false, outcome: "merge_commits", headRefOid, message: mergeCommitRefusal(prNumber, baseRefName) }
+    : null;
+}
+
 async function executeMerge(ctx: AdapterCtx, params: GithubMergeParams): Promise<ExecutePullRequestMergeResult> {
   const inspected = await inspectState(ctx, params);
   if (!inspected.ok) return { ok: false, outcome: inspected.kind, attempts: inspected.attempts, message: inspected.message };
@@ -148,6 +190,8 @@ async function executeMerge(ctx: AdapterCtx, params: GithubMergeParams): Promise
   if (early !== null) return early;
   const plan = planPrMergeCommand({ snapshot: inspected, ...(params.mergeMethod === undefined ? {} : { mergeMethod: params.mergeMethod }) });
   if (!plan.ok) return { ok: false, outcome: plan.outcome, headRefOid: inspected.headRefOid, message: plan.message };
+  const refused = await refuseMergeCommits(ctx, params, inspected, plan);
+  if (refused !== null) return refused;
   const raw = await runGh(ctx, plan.argv);
   if (raw.exitCode === 0 && !raw.timedOut && raw.spawnErrorCode === undefined) {
     return {

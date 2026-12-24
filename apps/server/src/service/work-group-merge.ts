@@ -163,7 +163,8 @@ function buildDirectTerminalOutput(
   return {
     groupId: ctx.roster.groupId, prNumber: ctx.inspected.prNumber, prUrl: ctx.inspected.url,
     repoSlug: ctx.repoSlug, headCommit, method: ctx.selectedMethod, status, enqueued: false,
-    inboxSeq: delivery.seq, failedChecks: [...failedChecks], summary: delivery.summary,
+    inboxSeq: delivery.seq, failedChecks: [...failedChecks], reasons: [], conflictStatusUnavailable: false,
+    summary: delivery.summary,
   };
 }
 
@@ -208,6 +209,7 @@ async function persistWaitingMergeTask(
   input: MergeWorkGroupInput,
   ctx: ResolvedMergeContext,
   headCommit: string,
+  seenInQueue: boolean,
 ): Promise<WorkGroupMergeTaskRecord> {
   const waitMinutes = input.waitMinutes ?? deps.mergeConfig.defaultWaitMinutes;
   const nowDate = deps.now();
@@ -225,6 +227,7 @@ async function persistWaitingMergeTask(
     deadlineAt: new Date(nowDate.getTime() + waitMinutes * 60_000).toISOString(),
     status: "waiting",
     failedChecks: [],
+    seenInQueue,
   };
   const persisted = await upsertWaitingTaskInDoc(deps.watcherDeps, task);
   deps.watcher.trackAndPoll(persisted.task);
@@ -272,7 +275,8 @@ async function enqueueOrReuseMergeTask(
   if (execRes.outcome === "merged") {
     return { ok: true, output: await deliverImmediateMerge(deps, ctx, headCommit) };
   }
-  return { ok: true, output: await persistWaitingMergeTask(deps, input, ctx, headCommit) };
+  const queued = execRes.outcome === "queued" || execRes.outcome === "already_queued";
+  return { ok: true, output: await persistWaitingMergeTask(deps, input, ctx, headCommit, queued) };
 }
 
 function isMergeTaskRecord(value: WorkGroupMergeTaskRecord | MergeWorkGroupOutput): value is WorkGroupMergeTaskRecord {
