@@ -1,8 +1,5 @@
 import {
-  SubscribePushOutputSchema,
-  type DeviceId,
-  type PushClientKind,
-  type SubscribePushInput,
+  SubscribePushOutputSchema, type DeviceId, type PushClientKind, type SubscribePushInput,
 } from "@orca-board/contract";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BoardStore } from "../agents/state/board-store.ts";
@@ -13,14 +10,9 @@ import { subscribeForegroundReturn } from "../shared/api/foreground-wake.ts";
 import { createPresenceReporter } from "./presence-reporter.ts";
 import { syncBoardUnreadBadge, type BadgeHostLike } from "./push-badge.ts";
 import {
-  reconcilePushSubscription,
-  requestPushPermissionAndSubscribe,
-  type PushPermissionState,
+  reconcilePushSubscription, requestPushPermissionAndSubscribe, type PushPermissionState,
 } from "./push-subscription.ts";
-import {
-  observeServiceWorkerVersion,
-  readInitialServiceWorkerVersion,
-} from "./service-worker-bridge.ts";
+import { observeServiceWorkerVersion } from "./service-worker-bridge.ts";
 
 export interface BoardPushController {
   readonly showEnablePushPrompt: boolean;
@@ -44,32 +36,21 @@ function isObjectRecord(value: unknown): value is object {
 }
 
 function resolvePushClientKind(env: PairingDeviceEnvironment): PushClientKind {
-  if (
-    env.deviceKind === "iphone" ||
-    env.deviceKind === "ipad" ||
-    env.deviceKind === "android"
-  ) {
-    return "mobile";
-  }
-  return "desktop";
+  return env.deviceKind === "iphone" || env.deviceKind === "ipad" || env.deviceKind === "android"
+    ? "mobile"
+    : "desktop";
 }
 
 function parsePermissionState(raw: unknown): PushPermissionState | null {
-  if (raw === "granted" || raw === "denied" || raw === "default") return raw;
-  return null;
+  return raw === "granted" || raw === "denied" || raw === "default" ? raw : null;
 }
 
 function readBrowserPermission(): PushPermissionState | null {
-  if (typeof Notification === "undefined") return null;
-  return parsePermissionState(Notification.permission);
+  return typeof Notification === "undefined" ? null : parsePermissionState(Notification.permission);
 }
 
-function invokeBrowserRequestPermissionSync(
-  onError: (reason: string) => void,
-): Promise<PushPermissionState> {
-  if (typeof Notification === "undefined") {
-    return Promise.resolve("denied");
-  }
+function invokeBrowserRequestPermissionSync(onError: (reason: string) => void): Promise<PushPermissionState> {
+  if (typeof Notification === "undefined") return Promise.resolve("denied");
   if (typeof Notification.requestPermission !== "function") {
     return Promise.resolve(readBrowserPermission() ?? "denied");
   }
@@ -83,10 +64,8 @@ function invokeBrowserRequestPermissionSync(
 }
 
 function hasBrowserPushApis(): boolean {
-  if (readBrowserPermission() === null) return false;
-  if (typeof navigator === "undefined") return false;
-  const sw: unknown = Reflect.get(navigator, "serviceWorker");
-  return isObjectRecord(sw);
+  if (readBrowserPermission() === null || typeof navigator === "undefined") return false;
+  return isObjectRecord(Reflect.get(navigator, "serviceWorker"));
 }
 
 function isPushManagerLike(value: unknown): value is PushManager {
@@ -107,12 +86,8 @@ function extractPushManager(registration: unknown): PushManager | null {
 
 async function waitForReadyWithTimeout(ready: unknown): Promise<unknown> {
   let resolveTimeout: ((value: null) => void) | undefined;
-  const timeoutPromise = new Promise<null>((resolve) => {
-    resolveTimeout = resolve;
-  });
-  const timer = globalThis.setTimeout(() => {
-    resolveTimeout?.(null);
-  }, SW_READY_TIMEOUT_MS);
+  const timeoutPromise = new Promise<null>((resolve) => { resolveTimeout = resolve; });
+  const timer = globalThis.setTimeout(() => { resolveTimeout?.(null); }, SW_READY_TIMEOUT_MS);
   try {
     return await Promise.race([Promise.resolve(ready), timeoutPromise]);
   } finally {
@@ -152,11 +127,7 @@ function buildBadgeOnlyHost(): BadgeHostLike {
   return host;
 }
 
-function useUnreadBadgeEffect(
-  isAuthenticated: boolean,
-  hasSnapshot: boolean,
-  unhandledAgentCount: number,
-): void {
+function useUnreadBadgeEffect(isAuthenticated: boolean, hasSnapshot: boolean, unhandledAgentCount: number): void {
   const lastErrorRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isAuthenticated || !hasSnapshot) return;
@@ -166,25 +137,26 @@ function useUnreadBadgeEffect(
   }, [hasSnapshot, isAuthenticated, unhandledAgentCount]);
 }
 
-function usePresenceReporterEffect(
-  token: string | null,
-  apiBundle: BoardApiClientBundle,
-): void {
+function usePresenceReporterEffect(token: string | null, apiBundle: BoardApiClientBundle): void {
   useEffect(() => {
     if (token === null) return;
+    let started = false;
+    let pendingInteraction = false;
     const reporter = createPresenceReporter({
-      initialSwVersion: readInitialServiceWorkerVersion(),
       reportPresence: (input) =>
-        apiBundle.client.alerts.reportPresence(input, {
-          context: { keepalive: !input.visible },
-        }),
+        apiBundle.client.alerts.reportPresence(input, { context: { keepalive: !input.visible } }),
     });
-    reporter.start();
     const stopObservingSw = observeServiceWorkerVersion((swVersion) => {
       reporter.setSwVersion(swVersion);
+      if (!started) {
+        started = true;
+        reporter.start();
+        if (pendingInteraction) { pendingInteraction = false; reporter.recordInteraction(); }
+      }
     });
     const onInteract = (): void => {
-      reporter.recordInteraction();
+      if (started) reporter.recordInteraction();
+      else pendingInteraction = true;
     };
     if (typeof window !== "undefined") {
       window.addEventListener("pointerdown", onInteract, { passive: true });
@@ -275,12 +247,9 @@ function usePushOperations(params: {
   return { permissionState, isSubscribed, currentDeviceId, runReconcile, requestPushPermission };
 }
 
-export function useBoardPushController(
-  params: UseBoardPushControllerParams,
-): BoardPushController {
+export function useBoardPushController(params: UseBoardPushControllerParams): BoardPushController {
   const {
-    token, hasSnapshot, unhandledAgentCount, latestVapidRotation,
-    deviceEnvironment, apiBundle, boardStore,
+    token, hasSnapshot, unhandledAgentCount, latestVapidRotation, deviceEnvironment, apiBundle, boardStore,
   } = params;
   const isAuthenticated = token !== null;
   const clientKind = resolvePushClientKind(deviceEnvironment);
