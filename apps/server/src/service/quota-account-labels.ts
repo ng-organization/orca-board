@@ -9,7 +9,7 @@ export interface LabelledQuotaGroup {
   readonly labelledWith: AccountBindings;
 }
 
-export interface QuotaAccountLabelContext {
+interface QuotaAccountLabelContext {
   readonly accounts: AccountsConfigMap;
   readonly accountBindings: AccountBindings;
   readonly localCoreId: string | null | undefined;

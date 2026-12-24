@@ -12,7 +12,7 @@ export interface OrchestrationConfigHolder {
   subscribe(listener: (next: LiveOrchestrationTables) => void): () => void;
 }
 
-export interface OrchestrationConfigHolderOptions {
+interface OrchestrationConfigHolderOptions {
   readonly initial: LoadedOrchestrationConfig;
   /** 读文件并校验，跟启动时用同一个函数。 */
   readonly load: () => Promise<LoadedOrchestrationConfig>;
