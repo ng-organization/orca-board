@@ -153,7 +153,7 @@ function readRollupNode(rawNode: unknown): CheckResult | null {
   if (!parsed.success) return null;
   const node = parsed.data;
   const run = node.__typename === "CheckRun";
-  const conclusion = (run ? (node.conclusion ?? node.status ?? "") : node.state).toUpperCase() || "PENDING";
+  const conclusion = nonEmpty((run ? (node.conclusion ?? node.status ?? "") : node.state).toUpperCase(), "PENDING");
   const failures = run ? STRONG_CHECK_RUN_FAILURES : STRONG_STATUS_CONTEXT_FAILURES;
   const outcome = failures.has(conclusion) ? "red" : PASSED_STATES.has(conclusion) ? "green" : "pending";
   const check = makeFailedCheck(run ? node.name : node.context, conclusion, run ? node.detailsUrl : node.targetUrl);

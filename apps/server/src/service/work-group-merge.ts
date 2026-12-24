@@ -28,10 +28,10 @@ import {
   readMergesDoc,
   removePrTaskFromMergesDoc,
   sameHeadCommit,
-  taskRecordToMergeOutput,
   upsertWaitingTaskInDoc,
   type WorkGroupMergeWatcherDeps,
 } from "./work-group-merge-doc.ts";
+import { taskRecordToMergeOutput } from "./work-group-merge-summary.ts";
 import type { WorkGroupMergeWatcher } from "./work-group-merge-watcher.ts";
 import { checkMergeMethodAllowed, type MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 
