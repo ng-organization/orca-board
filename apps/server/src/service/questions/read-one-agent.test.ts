@@ -28,7 +28,7 @@ const closers: Array<() => void> = [];
 afterEach(() => { for (const close of closers.splice(0)) close(); });
 
 function approvalScreen(command: string): string {
-  return claudeScreen("approval").replace("touch demo.txt && ls", () => command);
+  return claudeScreen("approval").replaceAll("touch demo.txt && ls", () => command);
 }
 
 function runningCommand(command: string): ConversationBlock {
