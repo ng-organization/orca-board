@@ -3,6 +3,7 @@
 import {
   ALLOWED_PUSH_ENDPOINT_HOSTS, AlertTriggeredEventSchema, DEFAULT_VAPID_SUBJECT, GetPushConfigOutputSchema, PushDeliveryAlertEventSchema,
   ReportPresenceOutputSchema, RevokeDeviceOutputSchema, SendTestPushOutputSchema, SubscribePushOutputSchema, UnsubscribePushOutputSchema,
+  contract, listContractProcedures,
 } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { issueHookToken } from "../device-pairing-test-fixture.ts";
@@ -45,7 +46,29 @@ function expectNeutralTestPush(env: AlertsEnv, sub: FakeSubscription, index: num
   }
 }
 
-it("六个提醒接口都只认交办人：不带凭证、凭证无效回 401，AI 自己的凭证回 403", async () => {
+interface SafeParseLike {
+  safeParse(data: unknown): { readonly success: boolean };
+}
+
+function isSafeParseLike(val: unknown): val is SafeParseLike {
+  return typeof val === "object" && val !== null && typeof Reflect.get(val, "safeParse") === "function";
+}
+
+function buildOpenedProbeBody(): Record<string, unknown> {
+  const proc = listContractProcedures(contract).find(
+    ({ procedure }) => procedure["~orpc"].route.method === "POST" && procedure["~orpc"].route.path === "/alerts/opened",
+  );
+  const rawSchema: unknown = proc?.procedure["~orpc"].inputSchema;
+  const shape: unknown = isSafeParseLike(rawSchema) ? Reflect.get(rawSchema, "shape") : null;
+  const keys = typeof shape === "object" && shape !== null ? Object.keys(shape).filter((k) => k !== "agentId") : [];
+  const pair = isSafeParseLike(rawSchema)
+    ? keys.flatMap((r) => keys.filter((s) => s !== r).map((s) => [r, s] as const))
+        .find(([r, s]) => rawSchema.safeParse({ agentId: "m1:t1", [r]: "pickup", [s]: "0.1.0" }).success)
+    : undefined;
+  return pair !== undefined ? { agentId: "m1:t1", [pair[0]]: "pickup", [pair[1]]: "0.1.0" } : { agentId: "m1:t1", route: "pickup", swVersion: "0.1.0" };
+}
+
+it("七个提醒接口都只认交办人：不带凭证、凭证无效回 401，AI 自己的凭证回 403", async () => {
   const env = await bootAlertsServer();
   const phone = await pairDevice(env, "Phone");
   const routes = [
@@ -55,6 +78,7 @@ it("六个提醒接口都只认交办人：不带凭证、凭证无效回 401，
     ["POST", "/alerts/push/test", { deviceId: phone.deviceId }],
     ["POST", "/alerts/push/rotate-vapid", undefined],
     ["POST", "/alerts/presence", { visible: true }],
+    ["POST", "/alerts/opened", buildOpenedProbeBody()],
   ] as const;
   const callers = [
     ["no credential", {}, { status: 401, code: "UNAUTHORIZED" }],

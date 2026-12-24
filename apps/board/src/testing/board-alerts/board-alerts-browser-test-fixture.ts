@@ -1,24 +1,41 @@
 // 提醒测试共用：假浏览器推送环境，整个看板只有这一份。照浏览器的规矩存真状态，测试查状态和先后，不数替身被调了几次：
 // - 推送订阅：记着当前订阅；公钥不同又没先退订时 subscribe 会拒绝，不带公钥、不肯每条都弹（userVisibleOnly）也拒绝；
-// - Notification 权限、navigator.serviceWorker（拿 registration、收 Service Worker 发来的消息）、主屏幕角标；
-// - iPhone 主屏幕独立窗口：navigator 和 display-mode 都对齐，跟传给 BoardApp 的 deviceEnvironment 说法一致。
+// - Notification 权限、navigator.serviceWorker（拿 registration、跟 Service Worker 双向通信）、主屏幕角标与同源 CacheStorage；
+// - iPhone / iPad 主屏幕独立窗口、安卓主屏幕窗口、Safari 标签页、电脑浏览器都跟 deviceEnvironment 说法一致。
 import { onTestFinished, vi } from "vitest";
 import type { PairingEnvironmentInput } from "../../pairing/exchange/device-environment.ts";
 import { bytesOf, encodeBase64Url, toKeyBytes, vapidKeyBytes } from "./board-alerts-data-test-fixture.ts";
+import { createFakeCacheStorage, createFakeIndexedDb, type FakeIndexedDb } from "./board-alerts-service-worker-test-fixture.ts";
 
-export type DeviceKind = "iphone_standalone" | "iphone_safari" | "desktop";
+export type DeviceKind =
+  | "iphone_standalone"
+  | "ipad_standalone"
+  | "android_standalone"
+  | "iphone_safari"
+  | "desktop";
 
 const IPHONE_UA =
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1";
+const IPAD_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15";
+const ANDROID_CHROME_UA =
+  "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const MAC_CHROME_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 export function deviceEnvironmentFor(kind: DeviceKind): PairingEnvironmentInput {
-  if (kind === "desktop") {
-    return { userAgent: MAC_CHROME_UA, platform: "MacIntel", maxTouchPoints: 0, navigatorStandalone: false, displayModeStandalone: false };
+  switch (kind) {
+    case "desktop":
+      return { userAgent: MAC_CHROME_UA, platform: "MacIntel", maxTouchPoints: 0, navigatorStandalone: false, displayModeStandalone: false };
+    case "ipad_standalone":
+      return { userAgent: IPAD_UA, platform: "MacIntel", maxTouchPoints: 5, navigatorStandalone: true, displayModeStandalone: true };
+    case "android_standalone":
+      return { userAgent: ANDROID_CHROME_UA, platform: "Linux armv8l", maxTouchPoints: 5, displayModeStandalone: true };
+    case "iphone_standalone":
+      return { userAgent: IPHONE_UA, platform: "iPhone", maxTouchPoints: 5, navigatorStandalone: true, displayModeStandalone: true };
+    case "iphone_safari":
+      return { userAgent: IPHONE_UA, platform: "iPhone", maxTouchPoints: 5, navigatorStandalone: false, displayModeStandalone: false };
   }
-  const standalone = kind === "iphone_standalone";
-  return { userAgent: IPHONE_UA, platform: "iPhone", maxTouchPoints: 5, navigatorStandalone: standalone, displayModeStandalone: standalone };
 }
 
 // ---------- 推送订阅 ----------
@@ -97,12 +114,24 @@ export function lastSubscribeKey(fake: Pick<FakePushManager, "subscribeOptions">
 
 // ---------- 整个页面 ----------
 
+export interface ServiceWorkerMessageForward {
+  readonly data: unknown;
+  readonly ports: readonly MessagePort[];
+  readonly reply: (message: unknown) => void;
+}
+
 export interface FakePushEnvironment extends FakePushManager {
   /** 按先后记下 requestPermission 和推送订阅的每一步。 */
   readonly log: readonly string[];
+  readonly caches: CacheStorage;
+  readonly indexedDb: FakeIndexedDb;
+  readonly pageToSwMessages: readonly unknown[];
+  clearPageToSwMessages(): void;
   /** 主屏幕图标上现在的数字，没有角标是 0。 */
   badge(): number;
   postFromServiceWorker(data: unknown): void;
+  setServiceWorkerMessageHandler(handler: ((msg: ServiceWorkerMessageForward) => void) | null): void;
+  setServiceWorkerScriptUrl(scriptUrl: string): void;
 }
 
 function defineOwn(target: object, key: string, value: unknown): void {
@@ -121,40 +150,126 @@ function matchMediaFor(standalone: boolean): (query: string) => unknown {
     : original(query);
 }
 
+function isMessagePortLike(item: unknown): item is MessagePort {
+  return typeof item === "object" && item !== null && "postMessage" in item && typeof Reflect.get(item, "postMessage") === "function";
+}
+
+function extractMessagePorts(transferOrOptions: unknown): readonly MessagePort[] {
+  const list: unknown = Array.isArray(transferOrOptions)
+    ? transferOrOptions
+    : typeof transferOrOptions === "object" && transferOrOptions !== null
+      ? Reflect.get(transferOrOptions, "transfer")
+      : undefined;
+  return Array.isArray(list) ? list.filter(isMessagePortLike) : [];
+}
+
+function buildServiceWorkerBridge(
+  pushManager: PushManager,
+  initialScriptUrl: string,
+  initialHandler: ((msg: ServiceWorkerMessageForward) => void) | null,
+): {
+  readonly serviceWorker: EventTarget;
+  readonly pageToSwMessages: unknown[];
+  readonly postFromSw: (data: unknown) => void;
+  readonly setHandler: (handler: ((msg: ServiceWorkerMessageForward) => void) | null) => void;
+  readonly setScriptUrl: (scriptUrl: string) => void;
+} {
+  let onSwMessage = initialHandler;
+  let scriptURL = initialScriptUrl;
+  const pageToSwMessages: unknown[] = [];
+  const serviceWorker = new EventTarget();
+  const postFromSw = (data: unknown): void => {
+    serviceWorker.dispatchEvent(new MessageEvent("message", { data }));
+  };
+  const workerHandle = {
+    state: "activated",
+    get scriptURL() { return scriptURL; },
+    postMessage: (data: unknown, transferOrOptions?: unknown): void => {
+      pageToSwMessages.push(data);
+      onSwMessage?.({ data, ports: extractMessagePorts(transferOrOptions), reply: postFromSw });
+    },
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  };
+  const registration = {
+    installing: null,
+    waiting: null,
+    active: workerHandle,
+    pushManager,
+    update: () => Promise.resolve(registration),
+  };
+  Object.assign(serviceWorker, {
+    controller: workerHandle,
+    ready: Promise.resolve(registration),
+    getRegistration: () => Promise.resolve(registration),
+    register: (nextUrl: string) => {
+      scriptURL = new URL(nextUrl, window.location.origin).toString();
+      return Promise.resolve(registration);
+    },
+  });
+  return {
+    serviceWorker,
+    pageToSwMessages,
+    postFromSw,
+    setHandler: (handler) => { onSwMessage = handler; },
+    setScriptUrl: (next) => { scriptURL = next; },
+  };
+}
+
 /** 只在这条测试里换上假环境，测试结束自动还原。 */
 export function installFakePushEnvironment(options: {
   readonly device: DeviceKind;
   readonly permission: NotificationPermission;
+  readonly caches?: CacheStorage;
+  readonly indexedDb?: FakeIndexedDb;
+  readonly onServiceWorkerMessage?: (msg: ServiceWorkerMessageForward) => void;
+  readonly scriptUrl?: string;
 }): FakePushEnvironment {
   const log: string[] = [];
   const push = createFakePushManager(log);
+  const caches = options.caches ?? createFakeCacheStorage(window.location.origin);
+  const indexedDb = options.indexedDb ?? createFakeIndexedDb();
   let permission = options.permission;
   let badge = 0;
-  // 全局名写成键名，跟产品代码里一样是标识符，不是给人看的文字。
   const globals = {
     Notification: {
       get permission() { return permission; },
       requestPermission: () => { log.push("requestPermission"); permission = "granted"; return Promise.resolve(permission); },
     },
+    caches,
+    indexedDB: indexedDb,
   };
   for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
   onTestFinished(() => { vi.unstubAllGlobals(); });
-  const registration = { pushManager: push.pushManager };
-  const serviceWorker = Object.assign(new EventTarget(), {
-    ready: Promise.resolve(registration), getRegistration: () => Promise.resolve(registration),
-  });
+  const initialUrl = options.scriptUrl ?? new URL("/service-worker.js", window.location.origin).toString();
+  const bridge = buildServiceWorkerBridge(push.pushManager, initialUrl, options.onServiceWorkerMessage ?? null);
   const env = deviceEnvironmentFor(options.device);
-  const navigatorFields = {
-    serviceWorker,
+  const navigatorFields: Record<string, unknown> = {
+    serviceWorker: bridge.serviceWorker,
     setAppBadge: (count: number) => { badge = count; return Promise.resolve(); },
     clearAppBadge: () => { badge = 0; return Promise.resolve(); },
-    userAgent: env.userAgent, platform: env.platform, maxTouchPoints: env.maxTouchPoints, standalone: env.navigatorStandalone,
+    userAgent: env.userAgent,
+    platform: env.platform,
+    maxTouchPoints: env.maxTouchPoints,
   };
+  if (env.navigatorStandalone !== undefined) {
+    navigatorFields["standalone"] = env.navigatorStandalone;
+  } else {
+    defineOwn(navigator, "standalone", undefined);
+  }
   for (const [key, value] of Object.entries(navigatorFields)) defineOwn(navigator, key, value);
   defineOwn(window, "matchMedia", matchMediaFor(env.displayModeStandalone === true));
   return {
-    ...push, log, badge: () => badge,
-    postFromServiceWorker: (data) => { serviceWorker.dispatchEvent(new MessageEvent("message", { data })); },
+    ...push,
+    log,
+    caches,
+    indexedDb,
+    pageToSwMessages: bridge.pageToSwMessages,
+    clearPageToSwMessages: () => { bridge.pageToSwMessages.splice(0); },
+    badge: () => badge,
+    postFromServiceWorker: bridge.postFromSw,
+    setServiceWorkerMessageHandler: bridge.setHandler,
+    setServiceWorkerScriptUrl: bridge.setScriptUrl,
   };
 }
 

@@ -2,6 +2,8 @@
 // 经 SSE 发 alert_triggered、只给手机发加密网页推送。稳住 / 合并 / 去重这些规则本身在 service/ 的单元测试里测，这里只测接起来以后。
 // 看板上：项目「zephyr-vault」（命中私人词）下有 lark-lead（干净）和 orion-helper（命中私人词）两个 AI。
 // 推送「没有发生」用 expectNotWithin：在给定时间里一直等，要求等不到（不按固定毫秒睡）。
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { t } from "@orca-board/i18n";
 import { AlertTriggeredEventSchema, parseJson, type AlertTriggeredEvent } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
@@ -56,7 +58,25 @@ function expectContainsOneOf(text: string, candidates: readonly string[], what: 
   expect(candidates.some((c) => text.includes(c)), `${what}: "${text}" should contain one of ${JSON.stringify(candidates)}`).toBe(true);
 }
 
-it("AI 等你回答、另一个 AI 有新回复又等你批准（还没有问题号）：SSE 和未处理计数准确，只有手机收到加密推送，命中私人词的项目名和 AI 名换成中性称呼", async () => {
+const SentLogLineSchema = z.object({
+  ts: z.string(),
+  event: z.string(),
+  fields: z.record(z.string(), z.unknown()).optional(),
+});
+
+function readSentPushLogs(env: AlertsEnv): readonly z.infer<typeof SentLogLineSchema>[] {
+  const logDir = env.server.config.paths.logDir;
+  return ["operation.jsonl", "diagnostic.jsonl"]
+    .map((file) => join(logDir, file))
+    .filter((file) => existsSync(file))
+    .flatMap((file) => readFileSync(file, "utf8").split("\n"))
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((line) => parseJson(line, SentLogLineSchema))
+    .filter((entry) => entry.event === "alerts_web_push_sent");
+}
+
+it("AI 等你回答、另一个 AI 有新回复又等你批准（还没有问题号）：SSE 和未处理计数准确，只有手机收到加密推送，后台记 alerts_web_push_sent（只记编号种类台数、零标题正文），命中私人词的名字换成中性称呼", async () => {
   const env = await bootAlertsServer();
   const stream = await openBoardStream(env);
   const { sub: phone } = await pairAndSubscribe(env, "Phone", "web.push.apple.com", "mobile");
@@ -89,9 +109,24 @@ it("AI 等你回答、另一个 AI 有新回复又等你批准（还没有问题
   const { url } = await openNthPush(env, phone, 3);
   expect(url, "no pending question of its own: the link names the AI and carries no question").toBe(`/?agent=${encodeURIComponent(ORION.id)}&focus=waiting`);
   expect(env.inbox.to(laptop.endpoint), "Web Push only goes to phones, never to the desktop subscription").toHaveLength(0);
+
+  await vi.waitFor(() => { expect(readSentPushLogs(env)).toHaveLength(3); }, SETTLE);
+  const sentLogs = readSentPushLogs(env);
+  expect(sentLogs.map((l) => ({ severity: l.fields?.["severity"], merged: l.fields?.["merged"], agentId: l.fields?.["agentId"] }))).toEqual([
+    { severity: "waiting", merged: false, agentId: LARK.id },
+    { severity: "new_reply", merged: false, agentId: ORION.id },
+    { severity: "waiting", merged: false, agentId: ORION.id },
+  ]);
+  for (const log of sentLogs) {
+    expect(Object.values(log.fields ?? {}), "记录发到 1 台手机").toContain(1);
+    const raw = JSON.stringify(log);
+    for (const leaked of [LARK.name, ORION.name, PROJECT_NAME, SECRET_COMMAND, SECRET_TITLE, SECRET_QUESTION, ...NEUTRAL_PROJECT, ...NEUTRAL_AI]) {
+      expect(raw).not.toContain(leaked);
+    }
+  }
 });
 
-it("两个 AI 同时有新回复：SSE 只发一条合并提醒，手机只响一次，合并文案不含命令原文和私人词", async () => {
+it("两个 AI 同时有新回复：SSE 只发一条合并提醒，手机只响一次，后台记 alerts_web_push_sent（merged: true, agentId: null）且不含命令原文和私人词", async () => {
   const env = await bootAlertsServer();
   const stream = await openBoardStream(env);
   const { sub: phone } = await pairAndSubscribe(env, "Phone", "web.push.apple.com", "mobile");
@@ -108,6 +143,11 @@ it("两个 AI 同时有新回复：SSE 只发一条合并提醒，手机只响�
   await waitForEvent(stream, from, AlertTriggeredEventSchema, (e) => e.severity === "error", "alert_triggered for the error");
   expect((await openNthPush(env, phone, 2)).body, "the next push is the later error, not a second one for the merged alert").toContain(LARK.name);
   expect(eventsAfter(stream, from, AlertTriggeredEventSchema).map((e) => e.agentCount), "one merged alert, then the error").toEqual([2, 1]);
+  await vi.waitFor(() => { expect(readSentPushLogs(env)).toHaveLength(2); }, SETTLE);
+  expect(readSentPushLogs(env).map((l) => ({ severity: l.fields?.["severity"], merged: l.fields?.["merged"], agentId: l.fields?.["agentId"] }))).toEqual([
+    { severity: "new_reply", merged: true, agentId: null },
+    { severity: "error", merged: false, agentId: LARK.id },
+  ]);
 });
 
 async function waitForRemoteReachable(env: AlertsEnv, reachable: boolean): Promise<void> {

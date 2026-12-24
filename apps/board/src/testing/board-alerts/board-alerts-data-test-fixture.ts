@@ -1,5 +1,5 @@
 // 提醒测试共用：看板事件与 VAPID 公钥的造数据。只给通用的造法，具体的项目名、AI 名放在各测试文件里（真实中文内容）。
-import { Segment5BoardEventSchema, type Segment5BoardEvent, type WaitingKind } from "@orca-board/contract";
+import { Segment5BoardEventSchema, type AgentProvider, type Segment5BoardEvent, type WaitingKind } from "@orca-board/contract";
 
 export const SERVER_TIME = "2026-12-20T09:30:00.000Z";
 export const SERVER_MS = Date.parse(SERVER_TIME);
@@ -16,6 +16,7 @@ export interface AgentSpec {
   readonly name: string;
   readonly project: ProjectSpec;
   readonly status: AgentStatus;
+  readonly provider?: AgentProvider;
   readonly statusSince?: string;
   readonly pinnedAt?: string;
 }
@@ -27,7 +28,7 @@ interface AgentJson {
   readonly machineLabel: null;
   readonly projectId: string;
   readonly name: string;
-  readonly provider: "claude_code";
+  readonly provider: AgentProvider;
   readonly status: AgentStatus;
   readonly waitingKind: WaitingKind | null;
   readonly statusSince: string;
@@ -43,7 +44,7 @@ interface AgentJson {
 export function agentJson(spec: AgentSpec, status: AgentStatus = spec.status, waitingKind: WaitingKind = "answer"): AgentJson {
   return {
     id: spec.id, terminalId: spec.id, machineCode: "m1", machineLabel: null, projectId: spec.project.id,
-    name: spec.name, provider: "claude_code", status, waitingKind: status === "waiting" ? waitingKind : null,
+    name: spec.name, provider: spec.provider ?? "claude_code", status, waitingKind: status === "waiting" ? waitingKind : null,
     statusSince: spec.statusSince ?? "2026-12-20T09:00:00.000Z", activity: null, turnSeq: 2, conversationSeq: 2,
     parentTerminalId: null, roleLabel: null, groupLabel: null,
     ...(spec.pinnedAt !== undefined ? { pinnedAt: spec.pinnedAt } : {}),
@@ -96,7 +97,7 @@ export function alertTriggeredEvent(params: {
   const unread = params.unread ?? { waiting: 1, error: 1, newReply: 1 };
   const waitingKind = params.severity === "waiting" ? (params.waitingKind ?? "answer") : null;
   const items = params.agents.map((spec) => ({
-    agentId: spec.id, agentName: spec.name, provider: "claude_code", projectId: spec.project.id,
+    agentId: spec.id, agentName: spec.name, provider: spec.provider ?? "claude_code", projectId: spec.project.id,
     projectName: spec.project.name, status: params.severity, waitingKind, questionId: params.questionId ?? null,
   }));
   const merged = items.length > 1;
@@ -154,4 +155,111 @@ export function toKeyBytes(raw: unknown): readonly number[] | null {
   if (raw instanceof ArrayBuffer) return [...new Uint8Array(raw)];
   if (ArrayBuffer.isView(raw)) return [...new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)];
   return null;
+}
+
+export interface IndexedDbDumpEntry {
+  readonly db: string;
+  readonly store: string;
+  readonly key: string;
+  readonly valueText: string;
+}
+
+export interface FakeIndexedDb {
+  open(name: string, version?: number): object;
+  databases(): Promise<readonly { readonly name: string; readonly version: number }[]>;
+  dump(): readonly IndexedDbDumpEntry[];
+}
+
+function idbKeyOf(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  if (typeof raw === "number") return String(raw);
+  return raw === undefined ? "default" : JSON.stringify(raw);
+}
+
+function makeIdbReq(compute: () => unknown, onDone?: () => void): object {
+  const listeners = new Map<string, Array<(ev: Event) => void>>();
+  const req: {
+    result: unknown; readonly error: null;
+    onsuccess: ((ev: Event) => void) | null; onerror: ((ev: Event) => void) | null;
+    addEventListener: (type: string, fn: (ev: Event) => void) => void;
+  } = {
+    result: undefined, error: null, onsuccess: null, onerror: null,
+    addEventListener: (type, fn) => { listeners.set(type, [...(listeners.get(type) ?? []), fn]); },
+  };
+  queueMicrotask(() => {
+    req.result = compute();
+    onDone?.();
+    const ev = new Event("success");
+    req.onsuccess?.(ev);
+    for (const fn of listeners.get("success") ?? []) fn(ev);
+  });
+  return req;
+}
+
+function makeIdbTx(dbStores: Map<string, Map<string, unknown>>): object {
+  const completeFns: Array<(ev: Event) => void> = [];
+  const tx: {
+    readonly error: null; oncomplete: ((ev: Event) => void) | null; onerror: null; onabort: null;
+    objectStore: (name: string) => object; addEventListener: (type: string, fn: (ev: Event) => void) => void;
+  } = {
+    error: null, oncomplete: null, onerror: null, onabort: null,
+    addEventListener: (type, fn) => { if (type === "complete") completeFns.push(fn); },
+    objectStore: (name) => {
+      const bucket = dbStores.get(name);
+      if (bucket === undefined) throw new Error(`NotFoundError: ${name}`);
+      const done = (): void => { queueMicrotask(() => { const ev = new Event("complete"); tx.oncomplete?.(ev); for (const fn of completeFns) fn(ev); }); };
+      return {
+        get: (key: unknown) => makeIdbReq(() => bucket.get(idbKeyOf(key)), done),
+        getAll: () => makeIdbReq(() => [...bucket.values()], done),
+        put: (val: unknown, key?: unknown) => makeIdbReq(() => { const k = idbKeyOf(key); bucket.set(k, val); return k; }, done),
+        add: (val: unknown, key?: unknown) => makeIdbReq(() => { const k = idbKeyOf(key); bucket.set(k, val); return k; }, done),
+        delete: (key: unknown) => makeIdbReq(() => { bucket.delete(idbKeyOf(key)); return undefined; }, done),
+        clear: () => makeIdbReq(() => { bucket.clear(); return undefined; }, done),
+      };
+    },
+  };
+  return tx;
+}
+
+export function createFakeIndexedDb(): FakeIndexedDb {
+  const dbs = new Map<string, { version: number; readonly stores: Map<string, Map<string, unknown>> }>();
+  return {
+    open(name: string, version = 1): object {
+      const cur = dbs.get(name);
+      const needsUpgrade = cur === undefined || version > cur.version;
+      const entry = cur ?? { version, stores: new Map<string, Map<string, unknown>>() };
+      if (needsUpgrade) entry.version = version;
+      dbs.set(name, entry);
+      const db = {
+        objectStoreNames: { contains: (s: string) => entry.stores.has(s) },
+        createObjectStore: (s: string) => { if (!entry.stores.has(s)) entry.stores.set(s, new Map()); return {}; },
+        transaction: () => makeIdbTx(entry.stores),
+        close: () => undefined,
+      };
+      const listeners = new Map<string, Array<(ev: Event) => void>>();
+      const req: {
+        readonly result: typeof db; readonly error: null;
+        onupgradeneeded: ((ev: Event) => void) | null; onsuccess: ((ev: Event) => void) | null; onerror: null;
+        addEventListener: (type: string, fn: (ev: Event) => void) => void;
+      } = {
+        result: db, error: null, onupgradeneeded: null, onsuccess: null, onerror: null,
+        addEventListener: (type, fn) => { listeners.set(type, [...(listeners.get(type) ?? []), fn]); },
+      };
+      queueMicrotask(() => {
+        if (needsUpgrade) {
+          const up = new Event("upgradeneeded");
+          req.onupgradeneeded?.(up);
+          for (const fn of listeners.get("upgradeneeded") ?? []) fn(up);
+        }
+        const ok = new Event("success");
+        req.onsuccess?.(ok);
+        for (const fn of listeners.get("success") ?? []) fn(ok);
+      });
+      return req;
+    },
+    databases: () => Promise.resolve([...dbs.entries()].map(([name, info]) => ({ name, version: info.version }))),
+    dump: () => [...dbs.entries()].flatMap(([dbName, info]) =>
+      [...info.stores.entries()].flatMap(([storeName, map]) =>
+        [...map.entries()].map(([key, val]) => ({ db: dbName, store: storeName, key, valueText: JSON.stringify(val) })))),
+  };
 }
