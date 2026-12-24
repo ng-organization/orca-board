@@ -46,7 +46,7 @@ function wrappedBashScreen(rows: readonly string[]): string {
   return `${base.slice(0, top + DASH_200.length)}\n${rows.join("\n")}\n${base.slice(bottom)}`;
 }
 
-it("第 5 条（改动）：框内含自己主目录且无 ~ 时能点，shown 换成 ~/… 且彻底不含 /home/dev，original 保留原文", () => {
+it("第 5 条（改动）：命令段含自己主目录且无 ~ 时能点并换成 ~/…（original 保留原文），改文件框正文含自己主目录判 home-path", () => {
   const noTildeInOptions = swapFragment(claudeScreen("approval"), "~/demo-repo", "/var/tmp/demo-repo");
   const screen = swapFragment(
     noTildeInOptions,
@@ -64,10 +64,10 @@ it("第 5 条（改动）：框内含自己主目录且无 ~ 时能点，shown �
     " 2 +count: 7",
     ` 2 +dir: ${OWN_HOME}/demo-repo`,
   );
-  const editBox = mustReadBox(editWithOwnHome, homeTerminal(`approve Update: ${REPO_CWD}/inventory.txt`));
-  expect(editBox.shown).toContain("2 +dir: ~/demo-repo");
-  expect(editBox.shown.replace(/\s+/gu, "")).not.toContain(OWN_HOME);
-  expect(editBox.original).toContain(`2 +dir: ${OWN_HOME}/demo-repo`);
+  expect(readApprovalBox(editWithOwnHome, homeTerminal(`approve Update: ${REPO_CWD}/inventory.txt`))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
 });
 
 it("第 5 条（改动）：命令含自己主目录、选项 2 自带 ~/… 时照样能点（选项文字不参与主目录与 ~ 冲突判断）", () => {
@@ -259,6 +259,38 @@ it.each([
   expect(readApprovalBox(bashBase, homeTerminal("approve Bash: touch demo.txt && ls")).ok).toBe(true);
   const mutated = swapFragment(bashBase, "\n touch demo.txt && ls\n", `\n ${command}\n`);
   expect(readApprovalBox(mutated, homeTerminal(`approve Bash: ${command}`))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
+
+it("第 5 条（改动）：Bash 框提示行单独带自己主目录判只读 home-path", () => {
+  const warningBase = claudeScreen("approval-warning");
+  const warningMsg = 'approve Bash: touch "$(date +%F).log" && rm -rf ./demo-data';
+  const promptLine = " The files touch may change or delete aren't known until it runs";
+  const safePrompt = swapFragment(warningBase, promptLine, " The files under /var/tmp/demo-repo aren't known");
+  expect(readApprovalBox(safePrompt, homeTerminal(warningMsg)).ok).toBe(true);
+
+  const ownPrompt = swapFragment(warningBase, promptLine, ` The files under ${OWN_HOME}/demo-repo aren't known`);
+  expect(readApprovalBox(ownPrompt, homeTerminal(warningMsg))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
+
+it("第 5 条（改动）：改文件框路径行写成自己主目录下的整条绝对路径判只读 home-path", () => {
+  const editBase = claudeScreen("approval-edit-single");
+  const withEditPath = (filePath: string): string =>
+    swapFragment(
+      swapFragment(editBase, "● Update(inventory.txt)", `● Update(${filePath})`),
+      "\n Edit file\n inventory.txt\n",
+      `\n Edit file\n ${filePath}\n`,
+    );
+  const safeAbsPath = "/var/tmp/demo-repo/inventory.txt";
+  expect(readApprovalBox(withEditPath(safeAbsPath), homeTerminal(`approve Update: ${safeAbsPath}`)).ok).toBe(true);
+
+  const ownAbsPath = `${REPO_CWD}/inventory.txt`;
+  expect(readApprovalBox(withEditPath(ownAbsPath), homeTerminal(`approve Update: ${ownAbsPath}`))).toEqual({
     ok: false,
     reason: "home-path",
   });
