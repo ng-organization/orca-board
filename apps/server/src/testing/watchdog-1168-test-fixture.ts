@@ -131,6 +131,8 @@ export interface WatchdogBootOptions {
   /** 本机编排覆写（写到 ORCA_HOME/config/orchestration.toml），如 "[limits]\nstall_minutes = 7"。 */
   readonly toml?: string;
   readonly root?: string;
+  /** 预打包看板目录；不给就不带页面。 */
+  readonly boardDistDir?: string;
   /** 起后台前调用（共享文档里放名册、合并任务等），返回要并进 startServer 的额外选项。 */
   readonly prepare?: (scene: WatchdogScene, configOptions: ConfigOptions) => Promise<Partial<StartServerOptions>>;
 }
@@ -152,7 +154,7 @@ export async function bootWatchdog(opts: WatchdogBootOptions): Promise<WatchdogR
   const scene = new WatchdogScene(opts.terminals, opts.screens ?? {});
   const extra = opts.prepare !== undefined ? await opts.prepare(scene, configOptions) : {};
   const server = await startServer({
-    ...extra, configOptions, boardDistDir: "", now: () => new Date(scene.core.clock.nowMs),
+    ...extra, configOptions, boardDistDir: opts.boardDistDir ?? "", now: () => new Date(scene.core.clock.nowMs),
     herdrClient: scene.client, herdrDispatch: scene.dispatch, projectResolver: WIDGETS, sessionLocator: NO_SESSIONS,
   });
   let stopped = false;
