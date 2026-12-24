@@ -3,7 +3,7 @@
  * 放过的样本里，不许有一段带着路径以外的原话、长到本来该拦。
  */
 import { describe, expect, it } from "vitest";
-import { buildShingleKey, inspectTextWithPostingLookup, stripCodeForProse, tokenizeMixedUnits, type ShinglePosting } from "../index.ts";
+import { buildShingleKey, inspectTextWithPostingLookup, stripCodeForProse, tokenizeMixedUnits, type ShinglePosting } from "../../index.ts";
 
 type Random = (below: number) => number;
 
