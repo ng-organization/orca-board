@@ -143,16 +143,20 @@ async function catchUp(
   });
 }
 
-/** `false`: the roster never pointed at the replacement. `failure` says it could not be told or put back. */
+/**
+ * `false`: the roster never pointed at the replacement. A write that errored may still have landed, so after one, a roster
+ * found already pointing elsewhere proves nothing. `failure` says it could not be told or put back.
+ */
 async function pointRosterBack(input: LeadHandover, replacement: string, previousLeadId: string) {
   let restored = await pointRosterAt(input, [replacement], previousLeadId);
+  let errored = false;
   for (let attempt = 1; !restored.ok && restored.kind === "write_failed" && attempt < ROSTER_RESTORE_ATTEMPTS; attempt += 1) {
+    errored = true;
     restored = await pointRosterAt(input, [replacement], previousLeadId);
   }
   if (restored.ok) return { pointedAtReplacement: true, failure: null };
-  return restored.kind === "write_failed"
-    ? { pointedAtReplacement: true, failure: restored.reason }
-    : { pointedAtReplacement: false, failure: null };
+  if (restored.kind === "write_failed") return { pointedAtReplacement: true, failure: restored.reason };
+  return { pointedAtReplacement: errored, failure: null };
 }
 
 /**
