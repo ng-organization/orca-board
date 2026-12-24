@@ -1,3 +1,5 @@
+import type {} from "../src/message-parts.ts";
+
 /** 看板「进度总览」页的界面文字。 */
 export const part = {
   "work_overview.title": "进度总览",
@@ -17,7 +19,6 @@ export const part = {
 
   "work_overview.count": "{count}",
   "work_overview.at_least": "至少 {value}",
-  "work_overview.count_unavailable": "查不到",
 
   "work_overview.issue_number": "#{number}",
   "work_overview.verbatim": "{text}",
