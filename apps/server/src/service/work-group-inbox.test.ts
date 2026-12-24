@@ -129,6 +129,21 @@ it("标签先补了占位条目：同一序号的正式汇报到了就换掉它�
   expect(core.sendsTo(LEAD)).toHaveLength(2);
 });
 
+it("上报写进收件箱时：文档里别的字段原样留着，现任负责人最近的那条「做完」不被清", async () => {
+  const rig = await groupWithMembers();
+  const { core, wg, groupId } = rig;
+  await reportMany(rig, range(1, 52));
+  const lead = { id: "t1#1", seq: 1, time: "2026-12-20T00:00:00.000Z", from: LEAD, role: "lead_small", kind: "done", summary: "all done", links: [], read: true };
+  const entries = inboxOf(core, groupId).map((item) => ({ ...item, read: true }));
+  core.writeDocDirect(`oin-${groupId}`, { groupId, entries: [lead, ...entries], clearedSeqs: { "box2/t9": 7 } });
+
+  output(await sendReport(wg, groupId, MEMBER, 53, doneReport("53")));
+
+  expect(core.readDoc(`oin-${groupId}`).value).toMatchObject({ clearedSeqs: { "box2/t9": 7, "box2/t5": 3 } });
+  expect(inboxOf(core, groupId).map((item) => item.id)).toContain("t1#1");
+  expect(inboxOf(core, groupId).filter((item) => item.read)).toHaveLength(50);
+});
+
 it("oin- 写入撞上冲突时重读再写，保住别人刚写进去的汇报", async () => {
   const { core, wg, groupId } = await groupWithMembers();
   const inbox = `oin-${groupId}`;

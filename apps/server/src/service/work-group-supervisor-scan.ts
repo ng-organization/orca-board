@@ -65,7 +65,7 @@ function buildReportNotice(groupId: WorkGroupRosterDoc["groupId"], entry: WorkGr
     groupId,
     terminal: entry.from,
     links: [...entry.links],
-    meta: { seq: entry.seq, role: entry.role, reportKind: entry.kind, ...(entry.kind === "decide" ? { entryId: entry.id } : {}) },
+    meta: { seq: entry.seq, role: entry.role, reportKind: entry.kind, entryId: entry.id },
   };
 }
 
@@ -257,7 +257,7 @@ async function pushSingleNoticeToLiaisons(params: {
 }): Promise<boolean> {
   const scope = params.notice.groupId !== undefined ? ` [${params.notice.groupId}]` : "";
   const entryId = params.notice.meta?.["entryId"];
-  const tag = typeof entryId === "string" ? tagEntryToAnswer({ id: entryId, kind: "decide" }) : "";
+  const tag = typeof entryId === "string" && params.notice.meta?.["reportKind"] === "decide" ? tagEntryToAnswer({ id: entryId, kind: "decide" }) : "";
   const text = `[orca:supervisor] ${params.notice.kind}${scope}: ${params.notice.summary}${tag}`;
   let delivered = false;
   for (const liaison of params.liveLiaisons) {

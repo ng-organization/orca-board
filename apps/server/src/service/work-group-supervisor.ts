@@ -22,6 +22,7 @@ import { createWorktreeReapGate } from "./work-group-gc-sweep.ts";
 import type { QuotaService } from "./quota-service.ts";
 import type { AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
+import { DeliveredReportMarks } from "./work-group-inbox-read.ts";
 import { findLeadTerminal } from "./work-group-supervisor-quota.ts";
 import { QuotaRelaunchThrottle } from "./work-group-supervisor-relaunch.ts";
 import {
@@ -102,6 +103,7 @@ function noticeMatchesFilter(notice: SupervisorNotice, filter: WaitAllNoticeFilt
 export class WorkGroupSupervisor {
   private readonly scanDeps: SupervisorScanDeps;
   private readonly logger: ServerLogger;
+  private readonly marks: DeliveredReportMarks;
   private readonly seenNoticeKeys = new Set<string>();
   private readonly liaisonPushedKeys = new Set<string>();
   private readonly pendingNotices = new Map<string, SupervisorNotice>();
@@ -144,6 +146,7 @@ export class WorkGroupSupervisor {
       logger: options.logger,
       now,
     };
+    this.marks = new DeliveredReportMarks(this.scanDeps);
     if (options.enablePeriodicPatrol !== false) {
       const intervalMs = Math.max(1, limits.supervisorIntervalSeconds) * MS_PER_SECOND;
       this.timer = setInterval(() => {
@@ -179,14 +182,7 @@ export class WorkGroupSupervisor {
   }
 
   private consumeMatching(filter: WaitAllNoticeFilter): SupervisorNotice[] {
-    const matched: SupervisorNotice[] = [];
-    for (const [key, notice] of this.pendingNotices.entries()) {
-      if (noticeMatchesFilter(notice, filter)) {
-        matched.push(notice);
-        this.pendingNotices.delete(key);
-      }
-    }
-    return matched;
+    return this.marks.take(this.pendingNotices, (notice) => noticeMatchesFilter(notice, filter));
   }
 
   private wakeMatchingWaiters(): void {
@@ -217,7 +213,9 @@ export class WorkGroupSupervisor {
         herdrDispatch: this.scanDeps.herdrDispatch,
         logger: this.logger,
       });
+      this.marks.delivered(fresh.filter((notice) => this.liaisonPushedKeys.has(notice.dedupeKey)));
       this.wakeMatchingWaiters();
+      await this.marks.flush();
     } catch (err: unknown) {
       this.logger.warn("supervisor_patrol_failed", {
         error: err instanceof Error ? err.message : String(err),

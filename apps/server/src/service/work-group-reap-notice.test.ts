@@ -55,6 +55,14 @@ describe("没收的目录告诉负责人", () => {
     expect(core.sendsTo(LEAD)).toHaveLength(1);
   });
 
+  it("写提醒顺手清旧条目：清掉的上报记下号，最近那条「做完」留着", async () => {
+    const read = (seq: number, role: string) => ({ id: `t5#${String(seq)}`, seq, time: "2026-12-23T00:00:00.000Z", from: "m1:t5", role, kind: "done", summary: "done", links: [], read: true });
+    const { core, report, entries } = await setup({ groupId: GROUP_ID, entries: [read(1, "lead"), ...[...Array.from({ length: 51 }).keys()].map((index) => read(index + 2, "worker"))] });
+    await report(KEPT);
+    expect(entries().map((entry) => entry.id)).toContain("t5#1");
+    expect(core.readDoc(`oin-${GROUP_ID}`).value).toMatchObject({ clearedSeqs: { t5: 3 } });
+  });
+
   it("组已解散、收件箱没了：不重新建，也不叫", async () => {
     const { core, report } = await setup(null);
     await report(KEPT);

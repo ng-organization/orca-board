@@ -194,6 +194,8 @@ export type WorkGroupInboxEntry = z.infer<typeof WorkGroupInboxEntrySchema>;
 export const WorkGroupInboxDocSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
   entries: z.array(WorkGroupInboxEntrySchema),
+  /** 按报的那个终端记「清到第几号」，每个只留最大的一号；没有的当没清过。 */
+  clearedSeqs: z.record(z.string(), z.number().int().min(1)).optional(),
 });
 export type WorkGroupInboxDoc = z.infer<typeof WorkGroupInboxDocSchema>;
 
