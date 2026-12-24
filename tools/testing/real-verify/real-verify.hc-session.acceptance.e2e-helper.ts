@@ -13,12 +13,15 @@
  * - a probe preloaded into every node process that records its HC_SESSION, HC_SOCKET and HC_TERMINAL_SOCKET,
  *   i.e. the environment the entry hands to every process it starts.
  */
-import { access, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseJson } from "@orca-board/contract";
+import { REAL_VERIFY_BOARD_DIST_SUBDIR } from "@orca-board/host-runtime";
 import { z } from "zod";
+import { makeTreeWritable } from "../fixtures/writable-tree-cleanup.ts";
+import { buildBoardUnlessFresh } from "./real-verify-board-build.ts";
 import { createSandbox, recordMark, recordsSince, type Sandbox } from "./real-verify.acceptance.e2e-helper.ts";
 import { seatbeltPreload } from "./real-verify.seatbelt.acceptance.e2e-helper.ts";
 
@@ -261,4 +264,24 @@ export async function contentsNow(dir: string, files: Readonly<Record<string, st
     }
   }
   return out;
+}
+
+/**
+ * Puts the e2e run's prebuilt board into the instance's dist dir with a matching fingerprint, so the entry skips its
+ * own front-end build. For cases that assert nothing about the build.
+ */
+export async function seedPrebuiltBoard(h: HcSandbox, instance: string): Promise<void> {
+  const prebuilt = process.env["ORCA_TEST_PREBUILT_BOARD_DIST"];
+  if (prebuilt === undefined) throw new Error("ORCA_TEST_PREBUILT_BOARD_DIST is not set (e2e global setup)");
+  const boardDistDir = join(h.sb.verifyRoot, instance, REAL_VERIFY_BOARD_DIST_SUBDIR);
+  const built = await buildBoardUnlessFresh({
+    repoRoot: resolve(import.meta.dirname, "../../.."),
+    boardDistDir,
+    build: async () => {
+      await cp(prebuilt, boardDistDir, { recursive: true });
+      // 预打包目录是只读的：补回写权限，入口才能写指纹、--clean 才删得掉。
+      await makeTreeWritable(boardDistDir);
+    },
+  });
+  if (!built) throw new Error(`${boardDistDir} already held a fresh board`);
 }

@@ -55,7 +55,7 @@ function reportWrongIssue(group: QueuedGroup): Promise<ApiResult> {
 }
 
 it("只有标签：等一小会儿后叫醒负责人，只叫一次，重连再看到标签也不再叫", async () => {
-  const group = await startGroup(WAKE_SOON_MS);
+  const group = await startGroup(200);
   await labelArrives(group, MEMBER, "done", 1);
   await expectWoken(group, MEMBER);
   await seeLabelsAgain(group);

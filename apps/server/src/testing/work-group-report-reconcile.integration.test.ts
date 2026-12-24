@@ -30,7 +30,7 @@ it("真后台在空数据目录上起来：停机、运行、断线期间贴的�
 
   const { home } = createIsolatedHome(h, '[roles.worker]\nmodel = "gemini-helium-low"\n');
   // 测试不碰本机的 Tailscale：指到一个不存在的命令。
-  const server = await startIsolatedServer(home, h.core, { ORCA_TAILSCALE_BIN: join(h.root, "no-tailscale") });
+  const server = await startIsolatedServer(home, h.core, { ORCA_TAILSCALE_BIN: join(h.root, "no-tailscale") }, { reportLabelWakeDelayMs: 20 });
   await expect.soft(expectDelivered(1), "初始快照").resolves.toBeUndefined();
   await label(2);
   await expect.soft(expectDelivered(2), "实时事件").resolves.toBeUndefined();

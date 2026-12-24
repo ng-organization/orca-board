@@ -1,5 +1,5 @@
 // 流水账的路由小文件：把凭证绑定的 AI 交给「记一笔」，查询带着调用的人，服务报的错转成接口的报错。
-// 记什么、谁能看，在 work-journal-service.test.ts 里测；命令走通一遍在 work-journal.integration.test.ts 里测。
+// 记什么、谁能看，在 work-journal-service.test.ts 里测；命令走通一遍在 work-journal.e2e.test.ts 里测。
 import { AgentIdSchema, CONTRACT_VERSION, ProjectIdSchema, contractParts } from "@orca-board/contract";
 import { call, isProcedure, type AnyProcedure } from "@orpc/server";
 import { expect, it, vi } from "vitest";

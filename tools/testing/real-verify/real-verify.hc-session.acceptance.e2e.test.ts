@@ -17,6 +17,7 @@ import {
   probeMark,
   processesAfterEntry,
   removeFakeHc,
+  seedPrebuiltBoard,
   SESSION_NAME_RE,
   untouched,
   writeFakeHc,
@@ -181,6 +182,7 @@ it("#223 3 5 6 外面不设 HC_SESSION、带着指向 default socket 的 HC_SOCK
     await plant(join(outerHerdr, "someone-else"), OUTER_SESSION_FILES);
     await plant(join(h.sb.verifyRoot, "keep-me"), { "keep.txt": "keep" });
 
+    await seedPrebuiltBoard(h, "hc-two");
     const serve = await serveUntilHcConnects(h, ["--instance", "hc-two"]);
     expect(printedSessions(serve.output), serve.output).toHaveLength(1);
     const session = printedSessions(serve.output)[0] ?? "";

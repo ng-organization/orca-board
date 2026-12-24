@@ -32,35 +32,34 @@ afterEach(async () => {
   await fx.cleanup();
 });
 
-it("审查 #1：默认路径豁免表中的后缀/目录与 gitleaks.toml/sub/.gitleaks.toml 均必须拦下默认密钥", async () => {
+const bypassPaths = [
+  "fixture.bin",
+  "assets/avatar.png",
+  "assets/photo.jpg",
+  "assets/icon.svg",
+  "docs/manual.pdf",
+  "dist/bundle.zip",
+  "gitleaks.toml",
+  "sub/.gitleaks.toml",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "go.sum",
+  "node_modules/pkg/index.js",
+];
+
+it.each(bypassPaths)("审查 #1：默认路径豁免表中的后缀/目录与 gitleaks.toml/sub/.gitleaks.toml 均必须拦下默认密钥：%s", async (relPath) => {
   const fakeToken = buildFakeGitHubToken();
-  const bypassPaths = [
-    "fixture.bin",
-    "assets/avatar.png",
-    "assets/photo.jpg",
-    "assets/icon.svg",
-    "docs/manual.pdf",
-    "dist/bundle.zip",
-    "gitleaks.toml",
-    "sub/.gitleaks.toml",
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "go.sum",
-    "node_modules/pkg/index.js",
-  ];
-  for (const relPath of bypassPaths) {
-    const bytes = relPath.endsWith(".bin")
-      ? Buffer.concat([Buffer.from([0x00, 0x01]), Buffer.from(`token=${fakeToken}\n`, "utf8")])
-      : Buffer.from(`token=${fakeToken}\n`, "utf8");
-    const res = await scanContentItems({
-      items: [{ locationPrefix: "file", relPath, bytes }],
-      env: { PATH: process.env["PATH"] },
-      gitleaksBin: "gitleaks",
-    });
-    expect(res.kind, relPath).toBe("leaks");
-    expect(findLeakedPlaintext(res, [fakeToken]), relPath).toBeNull();
-  }
+  const bytes = relPath.endsWith(".bin")
+    ? Buffer.concat([Buffer.from([0x00, 0x01]), Buffer.from(`token=${fakeToken}\n`, "utf8")])
+    : Buffer.from(`token=${fakeToken}\n`, "utf8");
+  const res = await scanContentItems({
+    items: [{ locationPrefix: "file", relPath, bytes }],
+    env: { PATH: process.env["PATH"] },
+    gitleaksBin: "gitleaks",
+  });
+  expect(res.kind, relPath).toBe("leaks");
+  expect(findLeakedPlaintext(res, [fakeToken]), relPath).toBeNull();
 });
 
 it("审查 #2：带后缀路径含 Stripe 密钥必拦，且任意场景下 location 均不回显原始路径或引用名", async () => {
