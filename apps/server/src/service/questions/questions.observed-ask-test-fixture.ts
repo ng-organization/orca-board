@@ -24,7 +24,7 @@ const BOARD_AUTH = { identity: { kind: "owner" as const }, origin: "board_device
 
 export type ObservedCheckStep = "record" | "status" | "screen" | "keys";
 
-export interface LiveTerminalStatusPatch {
+interface LiveTerminalStatusPatch {
   readonly state?: HerdrStatus["state"];
   readonly kind?: string | null;
   readonly statusText?: string | null;
