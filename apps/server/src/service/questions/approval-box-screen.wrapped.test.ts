@@ -6,6 +6,7 @@ import {
 } from "./approval-box-screen.ts";
 import { claudeScreen } from "./questions.claude-terminal-test-fixture.ts";
 
+const MARKER = "〈HOME〉";
 const DEV_HOME = "/home/dev";
 const REPO_DIR = `${DEV_HOME}/demo-repo`;
 const INVENTORY_MSG = `approve Update: ${REPO_DIR}/inventory.txt`;
@@ -204,20 +205,20 @@ it.each([
   });
 });
 
-it("第 5 条（改动）：短的多行命令某行以 /home/dev 结尾且远不到屏宽（cd /home/dev 换行 ls），照样能点并把主目录换成 ~", () => {
+it("第 5 条（改动）：短的多行命令某行以 /home/dev 结尾且远不到屏宽（cd /home/dev 换行 ls），照样能点并把主目录换成记号", () => {
   const plainShort = replaceFragment(
     claudeScreen("approval"),
     "\n touch demo.txt && ls\n",
     `\n cd ${DEV_HOME}\n ls\n`,
   );
   const plainBox = mustBeClickable(plainShort, wrapTerminal(`approve Bash: cd ${DEV_HOME}\nls`));
-  expect(plainBox.shown).toContain("\n cd ~\n ls\n");
+  expect(plainBox.shown).toContain(`\n cd ${MARKER}\n ls\n`);
   expect(plainBox.shown).not.toContain(DEV_HOME);
   expect(plainBox.original).toContain(`\n cd ${DEV_HOME}\n ls\n`);
 
   const gutterShort = replaceMultilineBashBody([` │ cd ${DEV_HOME}`, " │ ls"]);
   const gutterBox = mustBeClickable(gutterShort, wrapTerminal(`approve Bash: cd ${DEV_HOME}\nls`));
-  expect(gutterBox.shown).toContain(" │ cd ~\n │ ls");
+  expect(gutterBox.shown).toContain(` │ cd ${MARKER}\n │ ls`);
   expect(gutterBox.shown).not.toContain(DEV_HOME);
   expect(gutterBox.original).toContain(` │ cd ${DEV_HOME}\n │ ls`);
 });

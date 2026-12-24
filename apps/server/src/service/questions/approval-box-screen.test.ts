@@ -7,6 +7,7 @@ import {
 } from "./approval-box-screen.ts";
 import { claudeScreen } from "./questions.claude-terminal-test-fixture.ts";
 
+const MARKER = "〈HOME〉";
 const HOME = "/home/dev";
 const CWD = `${HOME}/demo-repo`;
 const DASH_200 = "╌".repeat(200);
@@ -230,16 +231,18 @@ it("认同一个框（改动）：同一个文件换了另一处（改动内容�
   expect(isSameApprovalBox(card, differentLines)).toBe(false);
 });
 
-it("认同一个框（改动）：只换显示不换比对，shown 相同但原文一个是自己主目录一个是 ~ 时不是同一个框", () => {
+it("认同一个框（改动）：只换显示不换比对，shown 相同但原文不同时不是同一个框", () => {
   const base = claudeScreen("approval");
   const withOwnHome = expectClickable(
     replaceOnce(base, "\n touch demo.txt && ls\n", "\n ls /home/dev/demo-repo\n"),
     terminalWith("approve Bash: ls /home/dev/demo-repo"),
   );
-  const withTilde = expectClickable(
-    replaceOnce(base, "\n touch demo.txt && ls\n", "\n ls ~/demo-repo\n"),
-    terminalWith("approve Bash: ls ~/demo-repo"),
-  );
-  expect(withOwnHome.shown).toBe(withTilde.shown);
-  expect(isSameApprovalBox(withOwnHome, withTilde)).toBe(false);
+  expect(withOwnHome.shown).toContain(`ls ${MARKER}/demo-repo`);
+  const differentOriginal: ApprovalBox = {
+    ...withOwnHome,
+    original: replaceOnce(withOwnHome.original, "/home/dev/demo-repo", `${MARKER}/demo-repo`),
+  };
+  expect(withOwnHome.shown).toBe(differentOriginal.shown);
+  expect(withOwnHome.original).not.toBe(differentOriginal.original);
+  expect(isSameApprovalBox(withOwnHome, differentOriginal)).toBe(false);
 });

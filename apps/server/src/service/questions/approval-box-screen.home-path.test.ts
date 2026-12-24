@@ -1,11 +1,8 @@
 import { expect, it } from "vitest";
-import {
-  readApprovalBox,
-  type ApprovalBox,
-  type ApprovalTerminal,
-} from "./approval-box-screen.ts";
+import { readApprovalBox, type ApprovalBox, type ApprovalTerminal } from "./approval-box-screen.ts";
 import { claudeScreen } from "./questions.claude-terminal-test-fixture.ts";
 
+const MARKER = "〈HOME〉";
 const OWN_HOME = "/home/dev";
 const OTHER_HOME = "/home/other";
 const REPO_CWD = `${OWN_HOME}/demo-repo`;
@@ -46,7 +43,7 @@ function wrappedBashScreen(rows: readonly string[]): string {
   return `${base.slice(0, top + DASH_200.length)}\n${rows.join("\n")}\n${base.slice(bottom)}`;
 }
 
-it("第 5 条（改动）：命令段含自己主目录且无 ~ 时能点并换成 ~/…（original 保留原文），改文件框正文含自己主目录判 home-path", () => {
+it("第 5 条（改动）：命令段含自己主目录且无 ~ 时能点并换成记号（original 保留原文），改文件框正文含自己主目录判 home-path", () => {
   const noTildeInOptions = swapFragment(claudeScreen("approval"), "~/demo-repo", "/var/tmp/demo-repo");
   const screen = swapFragment(
     noTildeInOptions,
@@ -54,7 +51,7 @@ it("第 5 条（改动）：命令段含自己主目录且无 ~ 时能点并换�
     `\n cat ${OWN_HOME}/demo-repo/notes.txt\n`,
   );
   const box = mustReadBox(screen, homeTerminal(`approve Bash: cat ${OWN_HOME}/demo-repo/notes.txt`));
-  expect(box.shown).toContain("cat ~/demo-repo/notes.txt");
+  expect(box.shown).toContain(`cat ${MARKER}/demo-repo/notes.txt`);
   expect(box.shown).not.toContain(OWN_HOME);
   expect(box.shown.replace(/\s+/gu, "")).not.toContain(OWN_HOME);
   expect(box.original).toContain(`cat ${OWN_HOME}/demo-repo/notes.txt`);
@@ -70,7 +67,7 @@ it("第 5 条（改动）：命令段含自己主目录且无 ~ 时能点并换�
   });
 });
 
-it("第 5 条（改动）：命令含自己主目录、选项 2 自带 ~/… 时照样能点（选项文字不参与主目录与 ~ 冲突判断）", () => {
+it("第 5 条（改动）：命令含自己主目录、选项 2 自带 ~/… 时照样能点并换成记号", () => {
   const base = claudeScreen("approval");
   expect(base).toContain("~/demo-repo from this project");
   const screen = swapFragment(
@@ -79,19 +76,19 @@ it("第 5 条（改动）：命令含自己主目录、选项 2 自带 ~/… 时
     `\n ls -la ${OWN_HOME}/demo-repo\n`,
   );
   const box = mustReadBox(screen, homeTerminal(`approve Bash: ls -la ${OWN_HOME}/demo-repo`));
-  expect(box.shown).toContain("ls -la ~/demo-repo");
+  expect(box.shown).toContain(`ls -la ${MARKER}/demo-repo`);
   expect(box.shown.replace(/\s+/gu, "")).not.toContain(OWN_HOME);
   expect(box.original).toContain(`ls -la ${OWN_HOME}/demo-repo`);
 });
 
-it("第 3、4、5 条（改动）：msg 是原文能点，同一张画面配换成 ~ 的 msg 判 mismatch（拿换过的字去比必红）", () => {
+it("第 3、4、5 条（改动）：msg 是原文能点，同一张画面配换成记号的 msg 判 mismatch（拿换过的字去比必红）", () => {
   const bashScreen = swapFragment(
     claudeScreen("approval"),
     "\n touch demo.txt && ls\n",
     `\n ls ${OWN_HOME}/demo-repo\n`,
   );
   expect(readApprovalBox(bashScreen, homeTerminal(`approve Bash: ls ${OWN_HOME}/demo-repo`)).ok).toBe(true);
-  expect(readApprovalBox(bashScreen, homeTerminal("approve Bash: ls ~/demo-repo"))).toEqual({
+  expect(readApprovalBox(bashScreen, homeTerminal(`approve Bash: ls ${MARKER}/demo-repo`))).toEqual({
     ok: false,
     reason: "mismatch",
   });
@@ -104,7 +101,7 @@ it("第 3、4、5 条（改动）：msg 是原文能点，同一张画面配换�
   });
 });
 
-it("第 5 条（改动）：说明段有 ~、命令段有自己主目录时能点；同一段内既有自己主目录又有字面 ~ 判 home-path", () => {
+it("第 5 条（改动）：说明段或命令段有 ~ 与命令段自己主目录同现均能点并换成记号；说明段含自己主目录判 home-path", () => {
   const base = claudeScreen("approval");
   const splitAcrossSegments = swapFragment(
     swapFragment(base, "\n Create demo.txt and list directory contents\n", "\n Copy notes into ~/archive\n"),
@@ -116,17 +113,19 @@ it("第 5 条（改动）：说明段有 ~、命令段有自己主目录时能�
     homeTerminal(`approve Bash: cp ${OWN_HOME}/notes.txt /tmp/notes.txt`),
   );
   expect(box.shown).toContain("Copy notes into ~/archive");
-  expect(box.shown).toContain("cp ~/notes.txt /tmp/notes.txt");
+  expect(box.shown).toContain(`cp ${MARKER}/notes.txt /tmp/notes.txt`);
 
   const mixedInCommand = swapFragment(
     base,
     "\n touch demo.txt && ls\n",
     `\n cp ${OWN_HOME}/notes.txt ~/archive/notes.txt\n`,
   );
-  expect(readApprovalBox(mixedInCommand, homeTerminal(`approve Bash: cp ${OWN_HOME}/notes.txt ~/archive/notes.txt`))).toEqual({
-    ok: false,
-    reason: "home-path",
-  });
+  const mixedBox = mustReadBox(
+    mixedInCommand,
+    homeTerminal(`approve Bash: cp ${OWN_HOME}/notes.txt ~/archive/notes.txt`),
+  );
+  expect(mixedBox.shown).toContain(`cp ${MARKER}/notes.txt ~/archive/notes.txt`);
+  expect(mixedBox.shown).not.toContain(OWN_HOME);
 
   const mixedInDescription = swapFragment(
     base,

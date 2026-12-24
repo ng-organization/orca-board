@@ -6,6 +6,7 @@ import {
 } from "./approval-box-screen.ts";
 import { claudeScreen } from "./questions.claude-terminal-test-fixture.ts";
 
+const MARKER = "〈HOME〉";
 const DEV_HOME = "/home/dev";
 const REPO_CWD = `${DEV_HOME}/demo-repo`;
 const DEFAULT_BASH_CMD = "touch demo.txt && ls";
@@ -43,8 +44,13 @@ function withBashDescriptionRows(rows: readonly string[]): string {
   return base.replace(BASE_DESC_ROW, () => `\n${rows.join("\n")}\n`);
 }
 
-function requireClickableBox(screen: string, command: string): ApprovalBox {
-  const reading = readApprovalBox(screen, bashApprovalTerminal(command));
+function requireClickableBox(
+  screen: string,
+  command: string,
+  homeDir = DEV_HOME,
+  cwd = REPO_CWD,
+): ApprovalBox {
+  const reading = readApprovalBox(screen, bashApprovalTerminal(command, homeDir, cwd));
   if (!reading.ok) {
     throw new Error(`预期命令框可点，实际只读：${reading.reason}`);
   }
@@ -67,9 +73,7 @@ it.each([
   { command: "cat /srv/./../Users/other/x" },
   { command: "cat a/b/./home/other/notes.txt" },
   { command: "cat ./dir/../root/config" },
-  { command: "cat /tmp/../home/dev/a.txt" },
-  { command: "cat /home/dev/../other/a.txt" },
-])("第 5 条（改动）：路径中间含 . 或 .. 段并指向主目录或 root（$command）判只读 home-path", ({ command }) => {
+])("第 5 条（改动）：路径中间含 . 或 .. 段并指向他人主目录或 root（$command）判只读 home-path", ({ command }) => {
   expect(readApprovalBox(claudeScreen("approval"), bashApprovalTerminal(DEFAULT_BASH_CMD)).ok).toBe(true);
   const mutated = withBashRows([` ${command}`]);
   expect(readApprovalBox(mutated, bashApprovalTerminal(command))).toEqual({
@@ -90,10 +94,10 @@ it.each([
   expect(box.shown).toBe(box.original);
 });
 
-it("第 5 条（改动）：cd /home/dev 换行 ls 的短多行命令照旧能点并换成 ~", () => {
+it("第 5 条（改动）：cd /home/dev 换行 ls 的短多行命令照旧能点并换成记号", () => {
   const screen = withBashRows([` cd ${DEV_HOME}`, " ls"]);
   const box = requireClickableBox(screen, `cd ${DEV_HOME}\nls`);
-  expect(box.shown).toContain("\n cd ~\n ls\n");
+  expect(box.shown).toContain(`\n cd ${MARKER}\n ls\n`);
   expect(box.shown).not.toContain(DEV_HOME);
 });
 
@@ -202,41 +206,13 @@ it.each([
     cwd: REPO_CWD,
   },
   {
-    label: "cat /home/dev/./../other/a.txt",
-    rows: [" cat /home/dev/./../other/a.txt"],
-    command: "cat /home/dev/./../other/a.txt",
-    homeDir: DEV_HOME,
-    cwd: REPO_CWD,
-  },
-  {
-    label: "cat /home/dev/demo-repo/../../other/a.txt",
-    rows: [" cat /home/dev/demo-repo/../../other/a.txt"],
-    command: "cat /home/dev/demo-repo/../../other/a.txt",
-    homeDir: DEV_HOME,
-    cwd: REPO_CWD,
-  },
-  {
-    label: 'cat "/home/dev/a b/../../../other/x"',
-    rows: [' cat "/home/dev/a b/../../../other/x"'],
-    command: 'cat "/home/dev/a b/../../../other/x"',
-    homeDir: DEV_HOME,
-    cwd: REPO_CWD,
-  },
-  {
-    label: "homeDir=C:\\Users\\dev 下 C:\\Users\\dev\\..\\other\\a.txt",
-    rows: [" cat C:\\Users\\dev\\..\\other\\a.txt"],
-    command: "cat C:\\Users\\dev\\..\\other\\a.txt",
-    homeDir: "C:\\Users\\dev",
-    cwd: "C:\\Users\\dev\\demo-repo",
-  },
-  {
     label: "cat ..\\..\\USERS\\other\\a.txt",
     rows: [" cat ..\\..\\USERS\\other\\a.txt"],
     command: "cat ..\\..\\USERS\\other\\a.txt",
     homeDir: DEV_HOME,
     cwd: REPO_CWD,
   },
-])("第 5 条（改动）：POSIX 主目录反斜杠、含 .. 段或大写 USERS（$label）判只读 home-path", ({
+])("第 5 条（改动）：POSIX 主目录后跟反斜杠或相对路径指向大写 USERS（$label）判只读 home-path", ({
   rows,
   command,
   homeDir,
@@ -251,17 +227,36 @@ it.each([
 });
 
 it.each([
+  { command: "cat /tmp/../home/dev/a.txt", expected: `cat /tmp/..${MARKER}/a.txt`, homeDir: DEV_HOME, cwd: REPO_CWD },
+  { command: "cat /home/dev/../other/a.txt", expected: `cat ${MARKER}/../other/a.txt`, homeDir: DEV_HOME, cwd: REPO_CWD },
+  { command: "cat /home/dev/./../other/a.txt", expected: `cat ${MARKER}/./../other/a.txt`, homeDir: DEV_HOME, cwd: REPO_CWD },
+  { command: "cat /home/dev/demo-repo/../../other/a.txt", expected: `cat ${MARKER}/demo-repo/../../other/a.txt`, homeDir: DEV_HOME, cwd: REPO_CWD },
+  { command: 'cat "/home/dev/a b/../../../other/x"', expected: `cat "${MARKER}/a b/../../../other/x"`, homeDir: DEV_HOME, cwd: REPO_CWD },
+  {
+    command: "cat C:\\Users\\dev\\..\\other\\a.txt",
+    expected: `cat ${MARKER}\\..\\other\\a.txt`,
+    homeDir: "C:\\Users\\dev",
+    cwd: "C:\\Users\\dev\\demo-repo",
+  },
+])("第 5 条（改动）：命令段自己主目录带 .. 段（$command）能点并换成记号", ({ command, expected, homeDir, cwd }) => {
+  const box = requireClickableBox(withBashRows([` ${command}`]), command, homeDir, cwd);
+  expect(box.shown).toContain(expected);
+  expect(box.shown).not.toContain(homeDir);
+  expect(box.original).toContain(command);
+});
+
+it.each([
   {
     label: "cd /home/dev/demo-repo && cat ../notes.txt",
     command: "cd /home/dev/demo-repo && cat ../notes.txt",
-    expectedShown: "cd ~/demo-repo && cat ../notes.txt",
+    expectedShown: `cd ${MARKER}/demo-repo && cat ../notes.txt`,
   },
   {
     label: 'cat "/home/dev/My Docs/a.txt"',
     command: 'cat "/home/dev/My Docs/a.txt"',
-    expectedShown: 'cat "~/My Docs/a.txt"',
+    expectedShown: `cat "${MARKER}/My Docs/a.txt"`,
   },
-])("第 5 条（改动）：防改过头——干净自己主目录路径（$label）照样能点并换成 ~", ({ command, expectedShown }) => {
+])("第 5 条（改动）：防改过头——干净自己主目录路径（$label）照样能点并换成记号", ({ command, expectedShown }) => {
   const screen = withBashRows([` ${command}`]);
   const box = requireClickableBox(screen, command);
   expect(box.shown).toContain(expectedShown);
