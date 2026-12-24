@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-19a78854f518b5a8",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-19a78854f518b5a8. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-de58a03f7efaa976",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-de58a03f7efaa976. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -1965,6 +1965,65 @@
               "serverTime",
               "projectId",
               "groupId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "journal_changed"
+              },
+              "seq": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "serverTime": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "projectId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 21,
+                    "maxLength": 69,
+                    "pattern": "^repo:[0-9a-f]{16,64}$"
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 25,
+                    "maxLength": 78,
+                    "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+                  },
+                  {
+                    "const": "other"
+                  },
+                  {
+                    "const": "resolving"
+                  }
+                ]
+              },
+              "issue": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "seq",
+              "serverTime",
+              "projectId",
+              "issue"
             ],
             "additionalProperties": false
           },
@@ -45489,6 +45548,65 @@
                                 "serverTime",
                                 "projectId",
                                 "groupId"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "const": "journal_changed"
+                                },
+                                "seq": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "serverTime": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "projectId": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "minLength": 21,
+                                      "maxLength": 69,
+                                      "pattern": "^repo:[0-9a-f]{16,64}$"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "minLength": 25,
+                                      "maxLength": 78,
+                                      "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
+                                    },
+                                    {
+                                      "const": "other"
+                                    },
+                                    {
+                                      "const": "resolving"
+                                    }
+                                  ]
+                                },
+                                "issue": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "seq",
+                                "serverTime",
+                                "projectId",
+                                "issue"
                               ],
                               "additionalProperties": false
                             },
