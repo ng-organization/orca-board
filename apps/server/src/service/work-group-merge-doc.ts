@@ -8,7 +8,6 @@ import {
   workGroupRosterDocName,
   type MergeFailedCheck,
   type MergeReason,
-  type MergeWorkGroupOutput,
   type OrchestrationMergeConfig,
   type WorkGroupDocGroupId,
   type WorkGroupInboxDoc,
@@ -19,6 +18,7 @@ import {
   type WorkGroupMergesDoc,
 } from "@orca-board/contract";
 import type { GithubMergeAdapter } from "../adapters/github-merge.ts";
+import type { InspectPullRequestMergeStateResult } from "../adapters/github-merge-rules.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -28,10 +28,10 @@ import type { ActiveMergeTaskSummary } from "./board-activity-state.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { MERGE_INBOX_FROM, pruneInboxDoc } from "./work-group-inbox-read.ts";
 import { loadFreshMachineLookup, resolveTerminalRef } from "./work-group-terminal-address.ts";
+import type { MergeObservation } from "./work-group-merge-stuck.ts";
+import { buildMergeInboxLinks, buildMergeSummary, buildStuckSummary } from "./work-group-merge-summary.ts";
 
 const MERGE_INBOX_ROLE = "merge";
-const MAX_SUMMARY_LENGTH = 2000;
-const MAX_LINK_LENGTH = 512;
 
 export type TerminalMergeStatus = Exclude<WorkGroupMergeStatus, "waiting">;
 
@@ -60,70 +60,6 @@ export function buildMergeTaskId(groupId: WorkGroupDocGroupId, prNumber: number)
 
 export function sameHeadCommit(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase();
-}
-
-function formatFailedChecksText(failedChecks: readonly MergeFailedCheck[]): string {
-  if (failedChecks.length === 0) return "";
-  return failedChecks
-    .map((check) => (check.url !== undefined ? `${check.name} (${check.conclusion}: ${check.url})` : `${check.name} (${check.conclusion})`))
-    .join("; ");
-}
-
-const UNAVAILABLE_SUFFIX = " conflict status unavailable.";
-
-function leftQueueText(method: WorkGroupMergeMethod, reasons: readonly MergeReason[]): string {
-  const conflict = reasons.includes("conflict") ? " with a merge conflict" : "";
-  if (!reasons.includes("not_queued")) return `ejected from merge queue${conflict}`;
-  return method === "merge_queue" ? `never entered the merge queue${conflict}` : `not merged, auto-merge is off${conflict}`;
-}
-
-function buildMergeSummary(params: {
-  readonly reasons?: readonly MergeReason[] | undefined; readonly conflictStatusUnavailable?: boolean | undefined;
-  readonly prNumber: number; readonly repoSlug: string; readonly prUrl: string;
-  readonly headCommit: string; readonly method: WorkGroupMergeMethod;
-  readonly status: WorkGroupMergeStatus; readonly failedChecks: readonly MergeFailedCheck[];
-}): string {
-  const prefix = `PR #${String(params.prNumber)} (${params.repoSlug})`;
-  const failedText = formatFailedChecksText(params.failedChecks);
-  const reasons = params.reasons ?? [];
-  const unavailable = params.conflictStatusUnavailable === true ? UNAVAILABLE_SUFFIX : "";
-  const failedSuffix = `${unavailable}${failedText.length > 0 ? ` Failed checks: ${failedText}` : ""}`;
-  const conflictSuffix = reasons.includes("conflict") ? " Merge conflict." : "";
-  let raw: string;
-  switch (params.status) {
-    case "merged": raw = `${prefix} merged (${params.method}, head ${params.headCommit}): ${params.prUrl}`; break;
-    case "waiting": raw = `${prefix} waiting for merge completion (${params.method}, head ${params.headCommit}): ${params.prUrl}${conflictSuffix}${failedSuffix}`; break;
-    case "ejected": raw = `${prefix} ${leftQueueText(params.method, reasons)} (${params.method}, head ${params.headCommit}).${failedSuffix}`; break;
-    case "closed": raw = `${prefix} closed without merging (head ${params.headCommit}).${failedSuffix}`; break;
-    case "timed_out": raw = `${prefix} merge wait timed out (head ${params.headCommit}).${conflictSuffix}${failedSuffix}`; break;
-  }
-  return raw.slice(0, MAX_SUMMARY_LENGTH);
-}
-
-function buildMergeInboxLinks(prUrl: string, failedChecks: readonly MergeFailedCheck[]): string[] {
-  const links: string[] = [];
-  const pushUnique = (raw: string | undefined): void => {
-    if (raw === undefined) return;
-    const trimmed = raw.trim();
-    if (trimmed.length === 0 || trimmed.length > MAX_LINK_LENGTH || links.includes(trimmed)) return;
-    links.push(trimmed);
-  };
-  pushUnique(prUrl);
-  for (const check of failedChecks) pushUnique(check.url);
-  return links;
-}
-
-export function taskRecordToMergeOutput(task: WorkGroupMergeTaskRecord, enqueued: boolean): MergeWorkGroupOutput {
-  return {
-    groupId: task.groupId, prNumber: task.prNumber, prUrl: task.prUrl, repoSlug: task.repoSlug,
-    headCommit: task.headCommit, method: task.method, status: task.status, enqueued,
-    inboxSeq: task.inboxSeq ?? null, failedChecks: [...task.failedChecks],
-    reasons: [...(task.reasons ?? [])], conflictStatusUnavailable: task.conflictStatusUnavailable === true,
-    summary: buildMergeSummary({
-      reasons: task.reasons, conflictStatusUnavailable: task.conflictStatusUnavailable, prNumber: task.prNumber, repoSlug: task.repoSlug, prUrl: task.prUrl, headCommit: task.headCommit,
-      method: task.method, status: task.status, failedChecks: task.failedChecks,
-    }),
-  };
 }
 
 export interface DeliverMergeReportParams {
@@ -204,25 +140,28 @@ export async function deliverMergeTerminalReport(
   return { seq, summary };
 }
 
-/** Reports newly found problems of a merge that is still being waited on. */
-export async function deliverMergeStuckNotice(
+/**
+ * Reports newly found problems of a merge that is still being waited on, then stores what was learned.
+ * Posted before saving: after a crash in between, the same entry id keeps it from being sent twice.
+ */
+export async function recordMergeObservation(
   deps: WorkGroupMergeWatcherDeps,
-  task: WorkGroupMergeTaskRecord,
-  problems: { readonly conflict: boolean; readonly checks: readonly MergeFailedCheck[] },
-  where: { readonly baseRefName: string; readonly isInMergeQueue: boolean },
+  observation: MergeObservation,
+  inspected: InspectPullRequestMergeStateResult,
 ): Promise<void> {
-  const found = [
-    ...(problems.conflict ? [`merge conflict with ${where.baseRefName}`] : []),
-    ...(problems.checks.length > 0 ? [`required checks failed: ${formatFailedChecksText(problems.checks)}`] : []),
-  ].join("; ");
-  const outside = task.method === "merge_queue" && !where.isInMergeQueue;
-  const queue = !outside ? "" : task.seenInQueue === true ? " Removed from the merge queue." : " Not in the merge queue yet.";
-  const summary = `PR #${String(task.prNumber)} (${task.repoSlug}) is stuck: ${found}.${queue} Still watching: ${task.prUrl}`;
-  await postMergeNotice(deps, {
-    entryId: `${task.id}:alert:${String(task.alerts?.sequence ?? 0)}`,
-    groupId: task.groupId, prNumber: task.prNumber, label: "stuck",
-    summary: summary.slice(0, MAX_SUMMARY_LENGTH), links: buildMergeInboxLinks(task.prUrl, problems.checks),
-  });
+  const { task, fresh } = observation;
+  if (fresh !== null && inspected.ok) {
+    const roster = await readDocOrNull(deps.herdrClient, workGroupRosterDocName(task.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw));
+    const stillWaiting = (await readMergesDoc(deps.herdrClient)).tasks.some((item) => item.id === task.id);
+    if (roster.value !== null && stillWaiting) {
+      await postMergeNotice(deps, {
+        entryId: `${task.id}:alert:${String(task.alerts?.sequence ?? 0)}`,
+        groupId: task.groupId, prNumber: task.prNumber, label: "stuck",
+        summary: buildStuckSummary(task, fresh, inspected), links: buildMergeInboxLinks(task.prUrl, fresh.checks),
+      });
+    }
+  }
+  if (observation.changed) await saveWaitingTaskInDoc(deps, task);
 }
 
 export async function readMergesDoc(herdrClient: HerdrClientPort): Promise<WorkGroupMergesDoc> {
