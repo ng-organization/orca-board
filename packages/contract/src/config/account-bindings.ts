@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { QuotaProvider } from "../quota/quota-schemas.ts";
 import { LOCAL_MACHINE_CODE } from "../shared/identifiers.ts";
 import { TargetMachineSchema, type AiProgramEntry } from "./ai-programs.ts";
-import { AccountAliasSchema } from "./roles.ts";
+import { AccountAliasSchema, normalizeRoleAccountAliases, type RoleEntry } from "./roles.ts";
 
 export const ACCOUNT_SWAP_ADAPTERS = [
   "cswap",
@@ -314,4 +314,41 @@ export function wrapCommandWithAccountBinding(
     argv: [command, "run", binding.accountRef, ...extraArgs, "--", ...input.innerArgs],
     usedDefaultAccount: false,
   };
+}
+
+/** These two tools take only the arguments after "--" and start their own program. */
+const SWAP_TOOL_PROGRAMS = { cswap: "claude", agy_swap: "agy" } as const;
+
+export interface AccountCommandProblem {
+  readonly key: "command" | "model_check_command";
+  readonly message: string;
+  readonly hint: string;
+}
+
+/**
+ * The AI program commands whose first word a swap tool of the role's accounts would drop. The one judgement for
+ * loading the config, checking models, starting roles and relaunching; the caller picks which bindings count.
+ */
+export function findAccountCommandProblems(
+  program: Pick<AiProgramEntry, "id" | "mode" | "adapter" | "command" | "modelCheckCommand">,
+  accountAlias: RoleEntry["accountAlias"],
+  bindings: readonly AccountBindingEntry[],
+): readonly AccountCommandProblem[] {
+  const aliases = normalizeRoleAccountAliases(accountAlias);
+  const swapped = bindings.filter((entry) => aliases.includes(entry.accountAlias) && isAccountBindingCompatibleWithProgram(entry, program));
+  const commands = [["model_check_command", program.modelCheckCommand], ["command", program.command]] as const;
+  return commands.flatMap(([key, command]) => {
+    const word = command?.[0]?.split("/").at(-1);
+    for (const { adapter, accountAlias: alias } of swapped) {
+      if (word === undefined || (adapter !== "cswap" && adapter !== "agy_swap") || word === SWAP_TOOL_PROGRAMS[adapter]) continue;
+      const setting = `[ai_programs.${program.id}] ${key}`;
+      const runs = SWAP_TOOL_PROGRAMS[adapter];
+      return [{
+        key,
+        message: `${setting} starts with "${word}", but account "${alias}" is switched by ${adapter}, which starts "${runs}" itself and drops that word.`,
+        hint: `Start ${setting} with "${runs}", or bind account "${alias}" with adapter = "custom".`,
+      }];
+    }
+    return [];
+  });
 }

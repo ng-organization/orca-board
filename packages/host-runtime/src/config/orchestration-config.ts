@@ -20,6 +20,7 @@ import {
   type AccountBindingSourceContext,
 } from "./account-bindings-config.ts";
 import {
+  checkAccountCommandGuards,
   checkLiaisonAccountGuards,
   findMissingDefaultLimitKeys,
   type OrchestrationConfigWarningSink,
@@ -197,7 +198,7 @@ export async function loadOrchestrationConfigWithOrigins(options?: LoadOrchestra
   readonly config: LoadedOrchestrationConfig;
   readonly origins: Pick<OrchestrationPathLookup, "fieldOrigins" | "envOverrides">;
 }> {
-  const { OrchestrationLimitsSchema, OrchestrationTablesSchema, REPORT_KINDS, isLocalMachineBindingKey, sha256Hex, sortRoleFallbacks } = await import("@orca-board/contract");
+  const { OrchestrationLimitsSchema, OrchestrationTablesSchema, REPORT_KINDS, isLocalMachineBindingKey, sha256Hex, sortRoleFallbacks, resolveRoleCandidates, findAccountCommandProblems } = await import("@orca-board/contract");
   const { defaultsText, defaultsSource, defaultsDoc } = readDefaultsOrThrow(options, Object.keys(OrchestrationLimitsSchema.shape));
   const override = resolveOverrideInput(options);
   const overrideSource = override.source ?? ORCHESTRATION_OVERRIDE_FILE_NAME;
@@ -246,6 +247,8 @@ export async function loadOrchestrationConfigWithOrigins(options?: LoadOrchestra
   const liaisonIssues = checkLiaisonAccountGuards(roles, parsed.data.accountBindings, bindingCtx, { ...options });
   if (liaisonIssues.length > 0) throw new OrchestrationConfigError(liaisonIssues);
   const tables = { ...parsed.data, roles, projectOverrides: generated.projects };
+  const commandIssues = checkAccountCommandGuards(tables, { resolveRoleCandidates, findAccountCommandProblems }, (path) => locateIssueSource(path, lookup));
+  if (commandIssues.length > 0) throw new OrchestrationConfigError(commandIssues);
   const projectMergeMethodOrigins = buildProjectMergeMethodOrigins(tables.projectOverrides, lookup);
   return { config: { version: sha256Hex(canonicalJson(tables)), ...tables, projectMergeMethodOrigins }, origins: lookup };
 }

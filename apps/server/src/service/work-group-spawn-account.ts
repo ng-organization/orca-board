@@ -13,7 +13,7 @@ import type { WorkGroupServiceError } from "./work-group-access.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
 import type { SpawnWorkGroupDeps } from "./work-group-spawn-helpers.ts";
 import { atEntryStep, type ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
-import { resolveSelectionMachineId, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
+import { checkRoleAccountCommands, resolveSelectionMachineId, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
 /** One execution (one spawn call, all its candidates together) may spend at most this long on per-account model checks. */
@@ -164,6 +164,11 @@ export async function pickSpawnAccount(params: PickSpawnAccountParams): Promise<
   const machineId = resolveSelectionMachineId(target);
   if (runtime === undefined || program.mode === "gemini_app" || role.accountAlias === undefined || machineId === null) {
     return unchanged;
+  }
+  // Before the pool is looked at: not even the program is probed for a command that cannot be run.
+  const refused = checkRoleAccountCommands({ role, program, machineId, accountBindings: deps.accountBindings, localCoreId: deps.localCoreId });
+  if (refused !== null) {
+    return { ok: false, skipReason: null, error: refused, failure: { code: refused.code, message: refused.message, selection: null } };
   }
   const snapshot = { capturedAtMs: params.snapshotCapturedAtMs, terminals: params.listed.terminals };
   const verifyCandidate = buildCandidateVerifier({
