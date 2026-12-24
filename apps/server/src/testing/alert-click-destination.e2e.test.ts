@@ -231,7 +231,7 @@ it("#1693 真浏览器（iPhone 主屏幕 390×844，Claude / Codex / Antigravit
     await dispatchVisibility(phone.page, "visible");
 
     const codexView = await expectConversationOpen(phone.page, CODEX_MIGRATOR);
-    await expectOnScreen(codexView.getByTestId(`approval-dock-${codex.questionId}`).getByText(CODEX_CMD), "Codex exec_command 批准卡");
+    await expectOnScreen(codexView.getByTestId(`approval-dock-${codex.questionId}`).getByText(CODEX_CMD, { exact: true }), "Codex exec_command 批准卡");
 
     await tapOpenConversation(phone.page, COPYWRITER);
     expect(await phone.page.getByTestId("composer-textarea").inputValue(), "页面没重开，内存里的未发草稿一字不差还在").toBe(UNSENT_DRAFT);
