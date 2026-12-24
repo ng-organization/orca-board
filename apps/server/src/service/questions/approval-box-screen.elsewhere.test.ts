@@ -33,6 +33,13 @@ it("验收打回：经 ssh 喂进去的多行脚本里的主目录不换成 ~，
   expect(readCommand(rows, rows.join(" "))).toEqual({ ok: false, reason: "home-path" });
 });
 
+it.each([
+  { command: "ls /srv/backup\\ /home/dev/x" },
+  { command: 'ls "/srv/backup /home/dev/x"' },
+])("验收打回：别处路径中间的一段（$command）不是自己主目录，不换成 ~，判只读", ({ command }) => {
+  expect(readCommand([command], command)).toEqual({ ok: false, reason: "home-path" });
+});
+
 it("防改过头：本机命令只是路径里带 ssh 字样，照样能点并换成 ~", () => {
   const command = "cat /home/dev/.ssh/config";
   const reading = readCommand([command], command);
