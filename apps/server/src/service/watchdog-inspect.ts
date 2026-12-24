@@ -167,8 +167,8 @@ async function readScreen(options: WatchdogInspectOptions, address: string, line
 }
 
 function toInspectedTerminal({ terminalId, name }: AiTerminal, judgement: WatchdogJudgement): InspectedTerminal {
-  const { address, role, aiProgram, verdict, reasonKind, actionKind, eventKey, evidence } = judgement;
-  return { terminalId, address, name, role, aiProgram, verdict, reasonKind, actionKind, eventKey, evidence };
+  const { address, role, aiProgram, verdict, reasonKind, actionKind, eventKey, confirmNextRound, evidence } = judgement;
+  return { terminalId, address, name, role, aiProgram, verdict, reasonKind, actionKind, eventKey, confirmNextRound, evidence };
 }
 
 export function createWatchdogInspectService(options: WatchdogInspectOptions): WatchdogInspectService {
