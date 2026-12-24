@@ -95,14 +95,15 @@ describe("待在登记目录以外时核那里 (#1380)", () => {
   });
 
   it.each([
-    { when: "目录已经没了", repo: { treeExists: false, dirty: true }, answer: null },
-    { when: "干净、都推了", repo: {}, answer: null },
-    { when: "有改动", repo: { dirty: true }, answer: expect.stringContaining("uncommitted") },
-    { when: "有没推的提交", repo: { unpushed: true }, answer: expect.stringContaining("never pushed") },
-    { when: "看不了状态", repo: { statusFails: true }, answer: expect.stringContaining("could not verify") },
-  ])("$when", async ({ repo, answer }) => {
+    { when: "目录已经没了", repo: { treeExists: false, dirty: true }, text: null },
+    { when: "干净、都推了", repo: {}, text: null },
+    { when: "有改动", repo: { dirty: true }, text: "uncommitted" },
+    { when: "有没推的提交", repo: { unpushed: true }, text: "never pushed" },
+    { when: "看不了状态", repo: { statusFails: true }, text: "could not verify" },
+  ])("$when", async ({ repo, text }) => {
     const fake = fakeRepo(repo);
     const found = await checkDirBeforeClosing(fake.deps, "m1", "/srv/wt/elsewhere");
-    expect(found).toEqual(answer);
+    // 报的话里有这几个字就算对上；对不上时拿整句话比，失败信息看得到它。
+    expect(text !== null && found?.includes(text) === true ? text : found).toBe(text);
   });
 });
