@@ -29,7 +29,7 @@ const TREE_NAME = "merged";
 /** 这一组认领的单号（起组夹具里定的），手下也派在这张单上。 */
 export const GROUP_ISSUE = 1127;
 
-export interface Faults {
+interface Faults {
   /** 之后起的负责人停在信任框上。 */
   stuckAtTrust: boolean;
   /** 之后起的负责人收不到话。 */
