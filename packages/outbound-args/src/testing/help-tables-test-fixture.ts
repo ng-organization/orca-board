@@ -48,7 +48,7 @@ export async function resolveRealBin(name: "git" | "gh"): Promise<string> {
     const candidate = join(dir, name);
     if (await isRealNonShimBinary(candidate, hints)) return candidate;
   }
-  throw new Error(`未找到真 ${name} 可执行文件（已跳过替身；也可通过 ${envVar} 指定）`);
+  throw new Error(`no real ${name} executable found (shims skipped; or point ${envVar} at one)`);
 }
 
 export function runHelpAsync(bin: string, args: readonly string[], requireSuccess = false): Promise<string> {
@@ -60,7 +60,7 @@ export function runHelpAsync(bin: string, args: readonly string[], requireSucces
       (err, stdout, stderr) => {
         const combined = `${stdout}\n${stderr}`;
         if (requireSuccess && err !== null) {
-          rejectPromise(new Error(`${bin} ${args.join(" ")} 失败：${err.message}\n${combined}`));
+          rejectPromise(new Error(`${bin} ${args.join(" ")} failed: ${err.message}\n${combined}`));
           return;
         }
         resolvePromise(combined);

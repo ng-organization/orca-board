@@ -172,8 +172,14 @@ export const lastPushed = (scene: LagScene, id: string): Shown | undefined => pu
 /** How an agent looks that works but has been silent since `atMs`. */
 export const stalledSince = (atMs: number): Shown => ({ lastActivityAt: iso(atMs), anomaly: { kind: "stalled", since: iso(atMs) } });
 
+export interface RemoteFiles {
+  readonly ids: readonly string[];
+  readonly files: readonly string[];
+  readonly conversations: Readonly<Record<string, Conversation>>;
+}
+
 /** 远端这几个 AI 的对话文件：终端名 → 文件。 */
-export function remoteFiles(count: number, content: string, modifiedMs: number, stored: Pick<Conversation, "storedAtMs"> = {}) {
+export function remoteFiles(count: number, content: string, modifiedMs: number, stored: Pick<Conversation, "storedAtMs"> = {}): RemoteFiles {
   const names = [...Array(count).keys()].map((i) => `t${String(i + 1)}`);
   const files = new Map(names.map((name) => [name, newFile(content, modifiedMs)]));
   const conversations = Object.fromEntries([...files].map(([name, filePath]) => [`box/${name}`, { filePath, ...stored }]));
@@ -185,6 +191,6 @@ export async function rounds(scene: LagScene, count: number): Promise<void> {
   for (let round = 1; round <= count; round += 1) {
     const before = scene.core.reads.length;
     await runFor(scene, POLL_MS);
-    expect(scene.core.reads.length - before, "一轮发了几条远程命令").toBeLessThanOrEqual(1);
+    expect(scene.core.reads.length - before, "remote commands sent in one round").toBeLessThanOrEqual(1);
   }
 }
