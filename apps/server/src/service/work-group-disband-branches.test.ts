@@ -12,31 +12,30 @@ interface Repo {
   readonly branchExists?: boolean; readonly treeExists?: boolean; readonly statusFails?: boolean; readonly deleteFails?: boolean;
 }
 
-/** 假 git：按命令里的动词应答，记下全部命令。 */
+const fail = (code: number) => fakeHcExecResult({ code });
+const ok = (stdout = "") => fakeHcExecResult({ stdout });
+
+/** 假 git 按动词应答；没列出的动词一律成功、无输出。 */
+const ANSWERS: Readonly<Record<string, (repo: Repo) => ReturnType<typeof fakeHcExecResult>>> = {
+  test: (repo) => (repo.treeExists === false ? fail(1) : ok()),
+  // 有没推的提交时，PR 头对不上本地头，只能靠 git cherry。
+  gh: (repo) => ok(repo.merged === true ? JSON.stringify([{ number: 1, state: "MERGED", headRefOid: repo.unpushed === true ? "b".repeat(40) : TIP }]) : "[]"),
+  "show-ref": (repo) => (repo.branchExists === false ? fail(1) : ok()),
+  "rev-parse": () => ok(`${TIP}\n`),
+  "symbolic-ref": () => ok("refs/heads/feat/one\n"),
+  cherry: () => ok(`- ${TIP}\n`),
+  "rev-list": (repo) => ok(repo.unpushed === true ? `${STRAY} ${TIP}\n` : ""),
+  "merge-base": (repo) => (repo.inTrunk === true ? ok() : fail(1)),
+  status: (repo) => (repo.statusFails === true ? fail(128) : ok(repo.dirty === true ? "?? draft.md\n" : "")),
+  branch: (repo) => (repo.deleteFails === true ? fail(1) : ok()),
+};
+
+/** 假 git：记下全部命令。 */
 function fakeRepo(repo: Repo) {
   repoCount += 1;
   const input = { machine: "m1", repoPath: `/srv/repo-close-${String(repoCount)}`, worktreePath: "/srv/wt/one", branch: "feat/one" };
   const calls: string[] = [];
-  const fail = (code: number) => fakeHcExecResult({ code });
-  const ok = (stdout = "") => fakeHcExecResult({ stdout });
-  const answer = (argv: readonly string[]) => {
-    const verb = argv[0] === "git" ? argv[3] : argv[0];
-    switch (verb) {
-      case "test": return repo.treeExists === false ? fail(1) : ok();
-      // 有没推的提交时，PR 头对不上本地头，只能靠 git cherry。
-      case "gh": return ok(repo.merged === true ? JSON.stringify([{ number: 1, state: "MERGED", headRefOid: repo.unpushed === true ? "b".repeat(40) : TIP }]) : "[]");
-      case "show-ref": return repo.branchExists === false ? fail(1) : ok();
-      case "rev-parse": return ok(`${TIP}\n`);
-      case "symbolic-ref": return ok("refs/heads/feat/one\n");
-      case "cherry": return ok(`- ${TIP}\n`);
-      case "rev-list": return ok(repo.unpushed === true ? `${STRAY} ${TIP}\n` : "");
-      case "merge-base": return repo.inTrunk === true ? ok() : fail(1);
-      case "status": return repo.statusFails === true ? fail(128) : ok(repo.dirty === true ? "?? draft.md\n" : "");
-      case "branch": return repo.deleteFails === true ? fail(1) : ok();
-      case undefined:
-      default: return ok();
-    }
-  };
+  const answer = (argv: readonly string[]) => ANSWERS[(argv[0] === "git" ? argv[3] : argv[0]) ?? ""]?.(repo) ?? ok();
   const client = { execOnMachine: ({ argv }: RemoteExecParams) => { calls.push(argv.join(" ")); return Promise.resolve(answer(argv)); } };
   return { deps: { client }, input, deletes: () => calls.filter((call) => call.includes(" branch -D ")).length, calls };
 }
@@ -104,7 +103,6 @@ describe("待在登记目录以外时核那里 (#1380)", () => {
   ])("$when", async ({ repo, text }) => {
     const fake = fakeRepo(repo);
     const found = await checkDirBeforeClosing(fake.deps, "m1", "/srv/wt/elsewhere");
-    if (text === null) expect(found).toBeNull();
-    else expect(found).toContain(text);
+    expect(found).toEqual(text === null ? null : expect.stringContaining(text));
   });
 });
