@@ -105,7 +105,7 @@ function OverviewContent(props: { readonly context: RowContext; readonly data: W
 export function WorkOverviewPage(props: WorkOverviewPageProps): ReactElement {
   const { locale, state, nowMs, onOpenAgent, onOpenIssue, onRetry } = props;
   return (
-    <div className="box-border flex w-full max-w-full min-w-0 flex-col gap-2 pb-4 md:p-3">
+    <section aria-label={t(locale, "work_overview.title")} className="box-border flex w-full max-w-full min-w-0 flex-col gap-2 pb-4 md:p-3">
       {state.status === "loading" ? (
         <p role="status" className="m-0 px-2 py-3 text-agent leading-compact text-text-muted">{t(locale, "work_overview.loading")}</p>
       ) : null}
@@ -117,6 +117,6 @@ export function WorkOverviewPage(props: WorkOverviewPageProps): ReactElement {
       {state.status === "ready" ? (
         <OverviewContent context={{ locale, nowMs, onOpenAgent, onOpenIssue }} data={state.data} retry={{ isRefreshing: state.isRefreshing, onRetry }} />
       ) : null}
-    </div>
+    </section>
   );
 }
