@@ -37,6 +37,8 @@ interface Notice {
   readonly id: string; readonly summary: string;
   /** false 时只记一笔：写成已读、不叫醒。 */
   readonly wake: boolean;
+  /** 说不成时日志里多记的字段。 */
+  readonly logFields?: Readonly<Record<string, string>>;
 }
 
 /** 写进收件箱；已经有同一条就不写。收件箱没了说明组已解散，也不写。返回写没写。 */
@@ -65,7 +67,7 @@ async function tell(deps: ReapNoticeDeps, groupId: WorkGroupDocGroupId, machineC
     const text = `[${groupId}] ${notice.summary.slice(0, MAX_SUMMARY_LENGTH)}`;
     await deps.herdrDispatch.sendToTerminal({ terminal: resolveTerminalRef(roster.value.leadTerminalId, machineCtx).address, text });
   } catch (err: unknown) {
-    deps.logger.warn("work_group_reap_notice_failed", { groupId, notice: notice.summary, error: err instanceof Error ? err.message : String(err) });
+    deps.logger.warn("work_group_reap_notice_failed", { groupId, ...notice.logFields, notice: notice.summary, error: err instanceof Error ? err.message : String(err) });
   }
 }
 
@@ -74,7 +76,8 @@ export function reportKeptDirectory(
   deps: ReapNoticeDeps, groupId: WorkGroupDocGroupId, machineCtx: MachineLookupContext, kept: KeptDirectory,
 ): Promise<void> {
   const id = noticeId(kept.machineCode, kept.path, kept.branch ?? "", kept.kind);
-  return tell(deps, groupId, machineCtx, { id, summary: `Kept ${kept.path} on ${kept.machineCode}: ${kept.text}`, wake: true });
+  const logFields = { path: kept.path, kind: kept.kind };
+  return tell(deps, groupId, machineCtx, { id, summary: `Kept ${kept.path} on ${kept.machineCode}: ${kept.text}`, wake: true, logFields });
 }
 
 /** 人没关成：同一个人、同一张单、同一个原因只说一次。 */
