@@ -230,8 +230,15 @@ class HerdrDispatchImpl implements HerdrDispatchPort {
     );
   }
 
-  getTerminal(): Promise<HerdrTerminal> {
-    throw new Error("not implemented");
+  getTerminal(params: { readonly terminal: string }): Promise<HerdrTerminal> {
+    return callOnDedicatedConnection(
+      (label) => this.openLabeledConnection(label),
+      "get",
+      "terminal.get",
+      { terminal: params.terminal },
+      HerdrTerminalSchema,
+      CONTROL_CALL_TIMEOUT_MS,
+    );
   }
 
   killTerminal(params: HerdrKillParams): Promise<HerdrTerminal> {
@@ -289,42 +296,22 @@ class HerdrDispatchImpl implements HerdrDispatchPort {
   }
 }
 
-export function createHerdrDispatch(
-  options: HerdrDispatchOptions,
-): HerdrDispatchPort {
+export function createHerdrDispatch(options: HerdrDispatchOptions): HerdrDispatchPort {
   return new HerdrDispatchImpl(options);
 }
 
-export function createDeniedHerdrDispatch(
-  reason = "herdr dispatch port is disabled",
-): HerdrDispatchPort {
+export function createDeniedHerdrDispatch(reason = "herdr dispatch port is disabled"): HerdrDispatchPort {
+  const deny = (method: string) => (): Promise<never> => Promise.reject(new HerdrDispatchDeniedError(method, reason));
   return {
-    sendToTerminal(): Promise<HerdrSendResult> {
-      return Promise.reject(new HerdrDispatchDeniedError("terminal.send", reason));
-    },
-    runTerminal(): Promise<HerdrTerminal> {
-      return Promise.reject(new HerdrDispatchDeniedError("terminal.run", reason));
-    },
-    killTerminal(): Promise<HerdrTerminal> {
-      return Promise.reject(new HerdrDispatchDeniedError("terminal.kill", reason));
-    },
-    removeTerminal(): Promise<HerdrRemoveResult> {
-      return Promise.reject(new HerdrDispatchDeniedError("terminal.rm", reason));
-    },
-    setDoc(): Promise<HerdrDocSetResult> {
-      return Promise.reject(new HerdrDispatchDeniedError("doc.set", reason));
-    },
-    writeFile(): Promise<HerdrFileWriteResult> {
-      return Promise.reject(new HerdrDispatchDeniedError("file.write", reason));
-    },
-    sendTerminalKeys(): Promise<HerdrKeysResult> {
-      return Promise.reject(new HerdrDispatchDeniedError("terminal.keys", reason));
-    },
-    typeSlashCommand(): Promise<HerdrKeysResult> {
-      return Promise.reject(new HerdrDispatchDeniedError("terminal.keys", reason));
-    },
-    clearTypedSlashCommand(): Promise<HerdrKeysResult> {
-      return Promise.reject(new HerdrDispatchDeniedError("terminal.keys", reason));
-    },
+    sendToTerminal: deny("terminal.send"),
+    runTerminal: deny("terminal.run"),
+    getTerminal: deny("terminal.get"),
+    killTerminal: deny("terminal.kill"),
+    removeTerminal: deny("terminal.rm"),
+    setDoc: deny("doc.set"),
+    writeFile: deny("file.write"),
+    sendTerminalKeys: deny("terminal.keys"),
+    typeSlashCommand: deny("terminal.keys"),
+    clearTypedSlashCommand: deny("terminal.keys"),
   };
 }

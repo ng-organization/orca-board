@@ -49,9 +49,13 @@ async function readCard({ agent, boardService, homeDir, canPressKeys }: Observed
   }
 }
 
-async function readFallback({ agent, boardService, homeDir }: ObservedScreenParams): Promise<ReadResult<string>> {
+export async function readObservedFallbackScreen(
+  boardService: BoardService,
+  terminalId: AgentSummary["terminalId"],
+  homeDir: string | undefined,
+): Promise<ReadResult<string>> {
   try {
-    const screen = await boardService.readTerminalScreen(agent.terminalId, 60);
+    const screen = await boardService.readTerminalScreen(terminalId, 60);
     if (!screen.ok || screen.output.content.trim().length === 0) return { ok: true, value: null };
     return { ok: true, value: scrubHomePaths(screen.output.content, homeDir).slice(0, MAX_OBSERVED_SCREEN_CHARS) };
   } catch (cause: unknown) {
@@ -62,7 +66,7 @@ async function readFallback({ agent, boardService, homeDir }: ObservedScreenPara
 export async function readObservedScreen(params: ObservedScreenParams): Promise<ObservedScreen> {
   const card = await readCard(params);
   if (card.ok && card.value !== null) return { card: card.value, fallback: null, failures: [] };
-  const fallback = await readFallback(params);
+  const fallback = await readObservedFallbackScreen(params.boardService, params.agent.terminalId, params.homeDir);
   return {
     card: null,
     fallback: fallback.ok ? fallback.value : null,

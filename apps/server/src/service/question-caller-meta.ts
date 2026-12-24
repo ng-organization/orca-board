@@ -26,7 +26,10 @@ import type { BoardService } from "./board-service.ts";
 import type { ConversationService } from "./conversation-service.ts";
 import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
 import { questionAgentNameOf, questionAgentNameOfRecord, type QuestionAgentNameFields } from "./question-agent-name.ts";
-import type { ObservedReadOnlyReason } from "./question-observed-builder.ts";
+
+export type ObservedReadOnlyReason =
+  | "observed_terminal_only"
+  | "login_on_machine";
 
 const NO_AGENT_NAME: QuestionAgentNameFields = { agentName: null, agentDefaultFolderName: null };
 

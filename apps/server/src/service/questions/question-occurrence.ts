@@ -15,10 +15,22 @@ import { isSameAskItem } from "./ask-card-answer.ts";
 
 const DIGEST_CHARS = 16;
 
+type ScreenApprovalToolKind = "Bash" | "Update" | "Write";
+
+function screenApprovalToolOf(toolName: string): ScreenApprovalToolKind | null {
+  const lower = toolName.trim().toLowerCase();
+  if (lower === "bash") return "Bash";
+  if (lower === "edit" || lower === "update") return "Update";
+  if (lower === "write") return "Write";
+  return null;
+}
+
 interface RecordedBlock {
   readonly id: string;
   /** Set for a finished call that asked the owner something; null inside when its input could not be read. */
   readonly finishedAsk?: { readonly items: readonly AskUserQuestionItem[] | null };
+  /** Set for a finished Bash / Edit / Write call, to tell silent back-to-back identical approvals apart. */
+  readonly finishedApprovalTool?: ScreenApprovalToolKind;
 }
 
 /** The end of a conversation file, as far as it says which call the AI waits on. */
@@ -27,7 +39,17 @@ export interface RecordedCalls {
   readonly waitingCall: string | null;
   /** The same, among the calls that ask the owner something: a command running beside them says nothing about a card. */
   readonly waitingAsk: string | null;
+  /** The same, among Bash / Edit / Write calls whose approval card is recognized from the screen. */
+  readonly waitingApproval: string | null;
   readonly blocks: readonly RecordedBlock[];
+}
+
+export interface ScreenCardOrigin {
+  readonly kind: "screen";
+  readonly recordSeen: boolean;
+  readonly lastBlockId: string | null;
+  readonly waitingAsk: string | null;
+  readonly waitingApproval?: string | null;
 }
 
 /**
@@ -36,12 +58,7 @@ export interface RecordedCalls {
  */
 type CardOrigin =
   | { readonly kind: "record"; readonly call: string }
-  | {
-      readonly kind: "screen";
-      readonly recordSeen: boolean;
-      readonly lastBlockId: string | null;
-      readonly waitingAsk: string | null;
-    };
+  | ScreenCardOrigin;
 
 export interface HeldCard {
   readonly question: PendingQuestion;
@@ -54,9 +71,13 @@ export interface AgentReading {
   readonly record: RecordedCalls | null;
 }
 
-function readFinishedAsk(block: Extract<ConversationBlock, { readonly kind: "tool_call" }>): RecordedBlock {
-  const extracted = extractObservedQuestionFromBlocks([{ ...block, status: "running" }]);
-  return { id: block.id, finishedAsk: { items: extracted?.kind === "ask_user" ? extracted.askUser.items : null } };
+function readFinishedBlock(block: Extract<ConversationBlock, { readonly kind: "tool_call" }>): RecordedBlock {
+  if (ASK_TOOL_NAMES.has(block.toolName)) {
+    const extracted = extractObservedQuestionFromBlocks([{ ...block, status: "running" }]);
+    return { id: block.id, finishedAsk: { items: extracted?.kind === "ask_user" ? extracted.askUser.items : null } };
+  }
+  const approvalTool = screenApprovalToolOf(block.toolName);
+  return approvalTool === null ? { id: block.id } : { id: block.id, finishedApprovalTool: approvalTool };
 }
 
 export function readRecordedCalls(sessionId: string | null, blocks: readonly ConversationBlock[]): RecordedCalls {
@@ -67,18 +88,22 @@ export function readRecordedCalls(sessionId: string | null, blocks: readonly Con
   return {
     waitingCall: nameOf(running.at(-1)),
     waitingAsk: nameOf(running.findLast((call) => ASK_TOOL_NAMES.has(call.toolName))),
+    waitingApproval: nameOf(running.findLast((call) => screenApprovalToolOf(call.toolName) !== null)),
     blocks: blocks.map((block) => (
-      block.kind === "tool_call" && block.status !== "running" && ASK_TOOL_NAMES.has(block.toolName)
-        ? readFinishedAsk(block)
+      block.kind === "tool_call" && block.status !== "running"
+        ? readFinishedBlock(block)
         : { id: block.id }
     )),
   };
 }
 
-export function screenOrigin(record: RecordedCalls | null): CardOrigin {
+export function screenOrigin(record: RecordedCalls | null): ScreenCardOrigin {
   return {
-    kind: "screen", recordSeen: record !== null,
-    lastBlockId: record?.blocks.at(-1)?.id ?? null, waitingAsk: record?.waitingAsk ?? null,
+    kind: "screen",
+    recordSeen: record !== null,
+    lastBlockId: record?.blocks.at(-1)?.id ?? null,
+    waitingAsk: record?.waitingAsk ?? null,
+    waitingApproval: record?.waitingApproval ?? null,
   };
 }
 
@@ -106,22 +131,48 @@ export function isCardIdOfAgent(questionId: QuestionId, agentId: AgentId): boole
 function showsAnotherQuestion(card: PendingQuestion, now: PendingQuestion): boolean {
   if (now.kind === "approval" && !now.answerableOnBoard) return false;
   if (now.kind !== card.kind) return true;
+  if (card.kind === "approval" && card.answerableOnBoard && now.answerableOnBoard) {
+    return (
+      card.approval?.toolName !== now.approval?.toolName ||
+      card.approval?.command !== now.approval?.command ||
+      card.approval?.inputPreview !== now.approval?.inputPreview
+    );
+  }
   const item = card.askUser?.items[0];
   return item !== undefined && now.askUser?.items.some((other) => isSameAskItem(item, other)) !== true;
 }
 
 /** What was recorded after the card was read; everything when that place is unknown, null when it cannot be found. */
-function blocksSince(origin: Extract<CardOrigin, { readonly kind: "screen" }>, record: RecordedCalls): readonly RecordedBlock[] | null {
+function blocksSince(origin: ScreenCardOrigin, record: RecordedCalls): readonly RecordedBlock[] | null {
   if (!origin.recordSeen || origin.lastBlockId === null) return record.blocks;
   const at = record.blocks.findIndex((block) => block.id === origin.lastBlockId);
   return at < 0 ? null : record.blocks.slice(at + 1);
 }
 
-function isFinishedAskOf(card: PendingQuestion, block: RecordedBlock): boolean {
+function isFinishedCallOf(card: PendingQuestion, block: RecordedBlock): boolean {
+  if (card.kind === "approval") {
+    const expectedTool = screenApprovalToolOf(card.approval?.toolName ?? "");
+    return expectedTool !== null && block.finishedApprovalTool === expectedTool;
+  }
   if (block.finishedAsk === undefined) return false;
   const item = card.askUser?.items[0];
   const { items } = block.finishedAsk;
   return item === undefined || items === null || items.some((other) => isSameAskItem(item, other));
+}
+
+export function isSameScreenRecordOccurrence(
+  card: PendingQuestion,
+  origin: ScreenCardOrigin,
+  record: RecordedCalls,
+): boolean {
+  if (card.kind === "approval") {
+    const seenApproval = origin.waitingApproval ?? null;
+    if (seenApproval !== null && record.waitingApproval !== seenApproval) return false;
+  } else if (origin.waitingAsk !== null && record.waitingAsk !== origin.waitingAsk) {
+    return false;
+  }
+  const since = blocksSince(origin, record);
+  return since !== null && !since.some((block) => isFinishedCallOf(card, block));
 }
 
 export function isSameOccurrence(held: HeldCard, now: AgentReading): boolean {
@@ -131,7 +182,5 @@ export function isSameOccurrence(held: HeldCard, now: AgentReading): boolean {
   if (card.askedAt !== now.question.askedAt || showsAnotherQuestion(card, now.question)) return false;
   if (record === null || origin.kind === "record") return true;
   // On top of the words, not instead of them: one call can hold several questions.
-  if (origin.waitingAsk !== null && record.waitingAsk !== origin.waitingAsk) return false;
-  const since = blocksSince(origin, record);
-  return since !== null && !since.some((block) => isFinishedAskOf(card, block));
+  return isSameScreenRecordOccurrence(card, origin, record);
 }
