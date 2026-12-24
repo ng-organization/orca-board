@@ -316,16 +316,6 @@ export async function runSmallChecksInProcess(
   return { failed, output };
 }
 
-export async function runRepoFullChecksInProcess(): Promise<LayoutCheckRun> {
-  await assertPackageCheckScriptsConfigured();
-  const [{ layout }, base] = await Promise.all([loadBaseModules(), getBaseDepcruiseOptions()]);
-  const result = await layout.checkLayout(layout.createDefaultSource(REPO_ROOT));
-  const deps = await runInProcessDepcruise(REPO_ROOT, base);
-  const layoutCode = result.ok ? 0 : 1;
-  const output = `\n[check:layout exit ${String(layoutCode)}]\n${layout.formatViolationReport(result.violations)}\n[check:deps exit ${String(deps.exitCode)}]\n${deps.output}`;
-  return { failed: layoutCode !== 0 || deps.exitCode !== 0, output };
-}
-
 export async function cleanupWorkDirs(workDirs: string[], prefix: string): Promise<void> {
   for (const dir of workDirs.splice(0)) {
     if (dir.startsWith(prefix)) await rm(dir, { recursive: true, force: true });

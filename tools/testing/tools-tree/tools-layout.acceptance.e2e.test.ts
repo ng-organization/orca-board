@@ -1,6 +1,6 @@
 // #221 验收预写：第 6 条。五条目录检查（check:layout、check:deps 里的目录与命名规则）对 tools/ 打开、零报错；
 // 在一个主题文件夹里放 x-helpers.ts、在 tools 根上放一个没登记的文件，各变红。
-// 全仓零报错在当前工作区进程内真扫全仓；反例探针在带仓库真实规则配置的小样本工作区里进程内执行。
+// 整仓零报错不在这里查（见下面留的说明）；反例探针在带仓库真实规则配置的小样本工作区里进程内执行。
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -11,7 +11,6 @@ import {
   createSmallLayoutRepo,
   findListAnchor,
   isListed,
-  runRepoFullChecksInProcess,
   runSmallChecksInProcess,
   writeFiles,
 } from "../fixtures/layout-acceptance.e2e-helper.ts";
@@ -44,10 +43,8 @@ it("第 6 条：tools 登记在 tools/layout/opened-blocks.ts 的已打开块清
   expect(isListed(anchor, "tools"), `${OPENED_BLOCKS_FILE} 里还没有 "tools" 这一行`).toBe(true);
 });
 
-it("第 6 条：tools 打开时，在真仓库上整仓 check:layout 和 check:deps 零报错", async () => {
-  const result = await runRepoFullChecksInProcess();
-  expect(result.failed, result.output).toBe(false);
-});
+// 第 6 条的「tools 打开时，在真仓库上整仓 check:layout 和 check:deps 零报错」删掉了（重复）：整仓零报错现在由
+// CI 的 static 任务盯着，每个 PR 和合并队列都跑这两条命令本身（.github/workflows/ci.yml）。
 
 it("第 6 条：故意违反——主题文件夹里放 tools/i18n/x-helpers.ts，检查变红并点名这个文件", async () => {
   const result = await checkWithExtraFile(THEME_VIOLATION_FILE);
