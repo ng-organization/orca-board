@@ -101,8 +101,8 @@ it.each<{ model: string; mode: PgrepMode; expected: Readonly<Record<string, unkn
   expect(await unlabelledAgyQuota(model, mode, TREE.root)).toMatchObject({ provider: "agy", status: "matched", accountId: "7", ...expected });
 });
 
-it("leaves an agy terminal outside every reported process tree unidentified instead of guessing the active account", async () => {
+it("leaves an agy terminal outside every reported process tree unavailable instead of guessing the active account", async () => {
   expect(await unlabelledAgyQuota("gemini-4-neon-high", "exit1", 5_100)).toMatchObject({
-    status: "unidentified", accountId: null, fiveHour: null, sevenDay: null, hasHighUsage: false,
+    status: "unavailable", unavailableReason: "account_not_identified", accountId: null, fiveHour: null, sevenDay: null, hasHighUsage: false,
   });
 });

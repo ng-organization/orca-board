@@ -157,11 +157,11 @@ it("没标签的 agy 按进程树（终端 → 包装 → agy）认到 7 号：�
 });
 
 it.each([
-  { address: "claude-stray", provider: "claude_code" },
-  { address: "agy-stray", provider: "agy" },
-])("没标签、进程树也对不上任何账号（$provider）：返回 unidentified，不拿全局 active 或别的树猜", async ({ address, provider }) => {
+  { address: "claude-stray", provider: "claude_code", reason: "session_quota_missing" },
+  { address: "agy-stray", provider: "agy", reason: "account_not_identified" },
+])("没标签、进程树也对不上任何账号（$provider）：返回 unavailable 加 $reason，不拿全局 active 或别的树猜", async ({ address, provider, reason }) => {
   expect(await quotaOf(address)).toMatchObject({
-    provider, status: "unidentified", accountId: null, fiveHour: null, sevenDay: null, hasHighUsage: false,
+    provider, status: "unavailable", unavailableReason: reason, accountId: null, fiveHour: null, sevenDay: null, hasHighUsage: false,
   });
 });
 

@@ -206,7 +206,7 @@ it("silently retains existing quota and never throws when foreground refresh fai
   expect(onVersionMismatch).not.toHaveBeenCalled();
 });
 
-it("debounces refetch on details open and telemetry update only for self-reported or unidentified quota", async () => {
+it("debounces refetch on details open and telemetry update only for self-reported or unavailable quota", async () => {
   vi.useFakeTimers();
   try {
     let calls = 0;
@@ -257,7 +257,7 @@ it("debounces refetch on details open and telemetry update only for self-reporte
 
 it.each([
   { was: "self-reported", first: { source: "session_self_reported", staleAt: "2026-12-19T08:15:00.000Z" } },
-  { was: "unidentified", first: { status: "unidentified", source: null, accountId: null, slotNumber: null, shortName: null, fiveHour: null, sevenDay: null } },
+  { was: "unavailable", first: { status: "unavailable", unavailableReason: "session_quota_missing", source: null, accountId: null, slotNumber: null, shortName: null, fiveHour: null, sevenDay: null } },
 ])("shows the refetched numbers after opening the details of $was quota", async ({ first }) => {
   vi.useFakeTimers();
   try {

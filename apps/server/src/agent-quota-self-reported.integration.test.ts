@@ -160,9 +160,9 @@ it.each([
 it.each([
   { address: "no-chat", what: "没有索引也没有对话" },
   { address: "no-report", what: "有当前对话但没有转存" },
-])("$what：返回 unidentified，source 与 staleAt 为 null", async ({ address }) => {
+])("$what：返回 unavailable 加 not_configured，source 与 staleAt 为 null", async ({ address }) => {
   expect(await quotaOf(started(unconfigured), address)).toMatchObject({
-    status: "unidentified", source: null, staleAt: null, accountId: null, fiveHour: null, sevenDay: null, hasHighUsage: false,
+    status: "unavailable", unavailableReason: "not_configured", source: null, staleAt: null, accountId: null, fiveHour: null, sevenDay: null, hasHighUsage: false,
   });
 });
 
@@ -171,7 +171,7 @@ it.each([
   { address: "home-in-window", what: "5 小时窗口里塞了家目录路径" },
   { address: "leaky-index", what: "by-pid 索引里塞了邮箱与家目录路径" },
 ])("转存被篡改（$what）：整份不采用，接口不外泄", async ({ address }) => {
-  expect(await quotaOf(started(unconfigured), address)).toMatchObject({ status: "unidentified", source: null, fiveHour: null, sevenDay: null });
+  expect(await quotaOf(started(unconfigured), address)).toMatchObject({ status: "unavailable", unavailableReason: "session_quota_blocked", source: null, fiveHour: null, sevenDay: null });
 });
 
 it("agy 终端即使进程树上有 by-pid 索引、当前对话也有转存，也不读对话自报", async () => {

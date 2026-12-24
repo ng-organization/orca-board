@@ -88,8 +88,8 @@ it.each([
   { what: "unconfigured quota command (zh-CN)", locale: "zh-CN", quota: { ...NO_ACCOUNT, status: "unavailable", unavailableReason: "not_configured" }, section: "账号额度查不到 · 未配置" },
   { what: "unconfigured quota command (en)", locale: "en", quota: { ...NO_ACCOUNT, status: "unavailable", unavailableReason: "not_configured" }, section: "Account quotaUnavailable · Not configured" },
   { what: "rate-limited account", locale: "zh-CN", quota: { status: "unavailable", unavailableReason: "rate_limited", fiveHour: null, sevenDay: null, hasHighUsage: false }, section: "账号额度#2 · claude-pro查不到 · 请求受限" },
-  { what: "unidentified account (zh-CN)", locale: "zh-CN", quota: { ...NO_ACCOUNT, status: "unidentified" }, section: "账号额度—" },
-  { what: "unidentified account (en)", locale: "en", quota: { ...NO_ACCOUNT, status: "unidentified" }, section: "Account quota—" },
+  { what: "unidentified account (zh-CN)", locale: "zh-CN", quota: { ...NO_ACCOUNT, status: "unavailable", unavailableReason: "account_not_identified" }, section: "账号额度查不到 · 认不出用的是哪个账号" },
+  { what: "unidentified account (en)", locale: "en", quota: { ...NO_ACCOUNT, status: "unavailable", unavailableReason: "account_not_identified" }, section: "Account quotaUnavailable · Cannot tell which account is in use" },
 ] as const)("ends the details with the quota state of an $what", ({ locale, quota, section }) => {
   renderBar({ locale, telemetry: makeTelemetry(), quota: makeQuota(quota) });
   expect(countQuotaAlertDots(getContextTrigger())).toBe(0);
