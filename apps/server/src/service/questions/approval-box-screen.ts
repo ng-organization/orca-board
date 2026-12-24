@@ -1,6 +1,10 @@
 import { posix, win32 } from "node:path";
 import { parseApprovalFrame, type ParsedApprovalFrame } from "./approval-box-frame.ts";
-import { isDisallowedResolvedTarget, renderShownApprovalBox } from "./approval-box-home.ts";
+import {
+  HOME_MARKER,
+  isDisallowedResolvedTarget,
+  renderShownApprovalBox,
+} from "./approval-box-home.ts";
 import { stripApprovalDiffPanel } from "./approval-box-panel.ts";
 
 export interface ApprovalTerminal {
@@ -229,6 +233,10 @@ export function readApprovalBox(screen: string, terminal: ApprovalTerminal): App
 
   const verified = verifyToolTarget(frame, status, terminal);
   if (!verified.ok) return verified;
+
+  if (frame.original.includes(HOME_MARKER) || status.target.includes(HOME_MARKER)) {
+    return { ok: false, reason: "home-path" };
+  }
 
   const shown = renderShownApprovalBox(frame, verified.bashTarget, terminal.homeDir);
   if (shown === null) return { ok: false, reason: "home-path" };

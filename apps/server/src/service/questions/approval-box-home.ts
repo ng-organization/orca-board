@@ -3,28 +3,21 @@ import { scrubHomePaths } from "../../adapters/path-scrubber.ts";
 import type { ParsedApprovalFrame } from "./approval-box-frame.ts";
 import { lineTerminalColumns } from "./approval-box-panel.ts";
 
+export const HOME_MARKER = "〈HOME〉";
+
 interface TextSpan {
   readonly start: number;
   readonly end: number;
 }
 
-interface QuoteScanContext {
-  readonly text: string;
-  readonly ownHome: string;
-  readonly isWin: boolean;
-  readonly activeQuote: string | null;
-}
-
+const MASKED_HOME_TOKEN = "/~";
 const MIN_WRAP_SLACK_COLS = 8;
 const WRAP_SLACK_RATIO = 0.15;
 const GUTTER_PREFIX_RE = /^[\s\d+\u2502-]*/u;
 const BASH_BAR_ROW_RE = /^ \u2502(?: |$)/u;
-const QUOTE_CHAR_RE = /["'`]/u;
 const WIN_HOME_START_RE = /^[A-Za-z]:[\\/]|^\\\\/u;
-const UNQUOTED_TAIL_SPLIT_RE = /[\\/|&;<>),:\]]/u;
-const OWN_HOME_PREFIX_CHARS = "=(:;,[{";
-const QUOTE_OPENER_CHARS = "=(:;,[{<>|&$";
-const AFTER_QUOTE_END_CHARS = ";|&<>),:]";
+const POSIX_OWN_HOME_FOLLOW = "[/\\s\"'`;|&<>()]";
+const WIN_OWN_HOME_FOLLOW = "[/\\\\\\s\"'`;|&<>()]";
 
 const START_GUARD = "(?<![A-Za-z0-9_./~\\\\])";
 const TOKEN_STOP = "\\s\"'`<>),;:|&}\\]";
@@ -59,108 +52,13 @@ function escapePattern(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-function isWhitespaceOrIn(ch: string, allowed: string): boolean {
-  return /\s/u.test(ch) || allowed.includes(ch);
-}
-
-function isEscapedByBackslash(text: string, idx: number): boolean {
-  let count = 0;
-  for (let pos = idx - 1; pos >= 0 && text[pos] === "\\"; pos -= 1) {
-    count += 1;
-  }
-  return count % 2 === 1;
-}
-
-function hasCleanSegments(tail: string, isWin: boolean, splitRe: RegExp): boolean {
-  if (!isWin && tail.includes("\\")) return false;
-  if (tail.length === 0) return true;
-  const first = tail[0] ?? "";
-  if (!(isWin ? first === "/" || first === "\\" : first === "/")) return false;
-  return !tail.split(splitRe).some((seg) => seg === "." || seg === "..");
-}
-
-function isCleanQuotedTail(
-  ctx: QuoteScanContext,
-  afterHome: number,
-  quote: string,
-): boolean {
-  const closeAt = ctx.text.indexOf(quote, afterHome);
-  if (closeAt < 0) return false;
-  const afterClose = ctx.text[closeAt + 1];
-  if (afterClose !== undefined && !isWhitespaceOrIn(afterClose, AFTER_QUOTE_END_CHARS)) {
-    return false;
-  }
-  const tail = ctx.text.slice(afterHome, closeAt);
-  return hasCleanSegments(tail, ctx.isWin, ctx.isWin ? /[\\/]/u : /\//u);
-}
-
-function findWhitespaceIndex(text: string, startAt: number): number {
-  for (let idx = startAt; idx < text.length; idx += 1) {
-    if (/\s/u.test(text[idx] ?? "")) return idx;
-  }
-  return text.length;
-}
-
-function isCleanUnquotedTail(ctx: QuoteScanContext, afterHome: number): boolean {
-  const tail = ctx.text.slice(afterHome, findWhitespaceIndex(ctx.text, afterHome));
-  if (QUOTE_CHAR_RE.test(tail)) return false;
-  return hasCleanSegments(tail, ctx.isWin, UNQUOTED_TAIL_SPLIT_RE);
-}
-
-function hasAllowedOwnHomePrefix(
-  text: string,
-  idx: number,
-  activeQuote: string | null,
-): boolean {
-  if (idx === 0) return true;
-  const prev = text[idx - 1] ?? "";
-  if (activeQuote !== null && prev === activeQuote) return true;
-  return isWhitespaceOrIn(prev, OWN_HOME_PREFIX_CHARS);
-}
-
-function isCleanOwnHomeAt(ctx: QuoteScanContext, idx: number): boolean {
-  if (!hasAllowedOwnHomePrefix(ctx.text, idx, ctx.activeQuote)) return false;
-  const afterHome = idx + ctx.ownHome.length;
-  return ctx.activeQuote !== null
-    ? isCleanQuotedTail(ctx, afterHome, ctx.activeQuote)
-    : isCleanUnquotedTail(ctx, afterHome);
-}
-
-function nextQuoteState(
-  text: string,
-  idx: number,
-  activeQuote: string | null,
-  isWin: boolean,
-): string | null {
-  const ch = text[idx] ?? "";
-  if (!QUOTE_CHAR_RE.test(ch)) return activeQuote;
-  if (activeQuote !== null) {
-    const escaped = !isWin && activeQuote !== "'" && isEscapedByBackslash(text, idx);
-    return ch === activeQuote && !escaped ? null : activeQuote;
-  }
-  if (!isWin && isEscapedByBackslash(text, idx)) return null;
-  const prev = idx === 0 ? "" : (text[idx - 1] ?? "");
-  return idx === 0 || isWhitespaceOrIn(prev, QUOTE_OPENER_CHARS) ? ch : null;
-}
-
-function replaceCleanOwnHome(text: string, ownHome: string | null): string {
+function replaceOwnHome(text: string, ownHome: string | null): string {
   if (ownHome === null || !text.includes(ownHome)) return text;
-  const isWin = WIN_HOME_START_RE.test(ownHome);
-  let activeQuote: string | null = null;
-  let out = "";
-  let idx = 0;
-  while (idx < text.length) {
-    const ctx: QuoteScanContext = { text, ownHome, isWin, activeQuote };
-    if (text.startsWith(ownHome, idx) && isCleanOwnHomeAt(ctx, idx)) {
-      out += "~";
-      idx += ownHome.length;
-      continue;
-    }
-    activeQuote = nextQuoteState(text, idx, activeQuote, isWin);
-    out += text[idx] ?? "";
-    idx += 1;
-  }
-  return out;
+  const follow = WIN_HOME_START_RE.test(ownHome)
+    ? WIN_OWN_HOME_FOLLOW
+    : POSIX_OWN_HOME_FOLLOW;
+  const pattern = new RegExp(`${escapePattern(ownHome)}(?=${follow}|$)`, "gu");
+  return text.replace(pattern, () => HOME_MARKER);
 }
 
 function ownHomeEntryPattern(ownHome: string): string {
@@ -183,13 +81,18 @@ function holdsOwnHome(text: string, ownHome: string): boolean {
   return relPattern.test(text);
 }
 
+function maskHomeMarker(text: string): string {
+  return text.replaceAll(HOME_MARKER, MASKED_HOME_TOKEN);
+}
+
 function holdsAnyHomePath(text: string, ownHome: string | null): boolean {
-  if (ownHome !== null && holdsOwnHome(text, ownHome)) return true;
-  if (POSIX_HOME_RE.test(text) || WIN_HOME_RE.test(text) || URI_HOME_RE.test(text)) {
+  const plain = maskHomeMarker(text);
+  if (ownHome !== null && holdsOwnHome(plain, ownHome)) return true;
+  if (POSIX_HOME_RE.test(plain) || WIN_HOME_RE.test(plain) || URI_HOME_RE.test(plain)) {
     return true;
   }
-  if (hasUnscrubbedHomePath(text)) return true;
-  return scrubHomePaths(text, ownHome ?? undefined) !== text;
+  if (hasUnscrubbedHomePath(plain)) return true;
+  return scrubHomePaths(plain, ownHome ?? undefined) !== plain;
 }
 
 function isInsideOwnHome(resolvedPath: string, ownHome: string | null): boolean {
@@ -279,7 +182,8 @@ function hasWrappedHomeInLines(
 function holdsDisallowedText(text: string, ownHome: string | null): boolean {
   if (holdsAnyHomePath(text, ownHome)) return true;
   if (ownHome === null) return false;
-  return text.replace(/\s+/gu, "").toLowerCase().includes(ownHome.toLowerCase());
+  const compact = maskHomeMarker(text).replace(/\s+/gu, "").toLowerCase();
+  return compact.includes(ownHome.toLowerCase());
 }
 
 function stripBashShownGutter(lines: readonly string[]): readonly string[] {
@@ -294,10 +198,8 @@ function scrubBashCommandBody(
   statusCommand: string,
   ownHome: string | null,
 ): string | null {
-  const rawBody = bodyLines.join("\n");
-  const shownBody = replaceCleanOwnHome(rawBody, ownHome);
-  if (shownBody !== rawBody && rawBody.includes("~")) return null;
-  const scrubbedStatus = replaceCleanOwnHome(statusCommand, ownHome);
+  const shownBody = replaceOwnHome(bodyLines.join("\n"), ownHome);
+  const scrubbedStatus = replaceOwnHome(statusCommand, ownHome);
   if (holdsAnyHomePath(scrubbedStatus, ownHome)) return null;
   const compactShown = stripBashShownGutter(shownBody.split("\n")).join("").replace(/\s+/gu, "");
   return compactShown === scrubbedStatus.replace(/\s+/gu, "") ? shownBody : null;
