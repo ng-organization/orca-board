@@ -187,6 +187,24 @@ it("规则 4：同一轮里甲打回、乙后过同一个提交，仍是写代�
   expect(await stepsOf([...rejected, start(38, "implement", "m1:w2")])).toEqual(["coding@30 m1:w2"]);
 });
 
+it.each([
+  { step: "review", next: "awaiting_judge" },
+  { step: "judge", next: "awaiting_merge" },
+])("规则 4：没有起角色记录的「过」，提交在 $step 这一步已经被打回过，就只照记，不改走到哪", async ({ step, next }) => {
+  const after = (commit: string, rejecter: string | null, passer: string | null): Promise<string[]> =>
+    stepsOf([...HANDED, verdict(30, `${step}_rejected`, rejecter, commit), verdict(35, `${step}_passed`, passer, commit)]);
+  expect(await after(C1, null, null)).toEqual(["coding@30 m1:w1"]);
+  expect(await after(C1, "m1:s1", "m1:s2")).toEqual(["coding@30 m1:w1"]);
+  expect(await after("none", null, null), "没有提交的不管").toEqual([`${next}@35`]);
+  expect(await stepsOf([...HANDED, verdict(30, `${step}_rejected`, null, C1), verdict(35, `${step}_passed`, null, C2)])).toEqual([`${next}@35`]);
+});
+
+it("开组只让「因为解散才算做完」的单回来：合入、负责人报做完的，开组以后仍是做完", async () => {
+  for (const finished of [[DONE_BY.合入], [DONE_BY.负责人报做完], [DONE_BY.合入, disband(55)]]) {
+    expect(await progressOf([...HANDED, ...finished, entry(60, "group_started")])).toMatchObject({ done: true, steps: [] });
+  }
+});
+
 it("规则 5：审查正在看，工人又报一次做完，仍是审查；几个没给结论就返回几条，审查和验收各写各的", async () => {
   expect(await stepsOf([...HANDED, start(25, "review", "m1:r1"), handOver(30)])).toEqual(["reviewing@25 m1:r1"]);
   expect((await progressOf(TWO_REVIEWS)).steps.map((step) => step.terminalId).sort()).toEqual(["m1:r1", "m1:r2"]);

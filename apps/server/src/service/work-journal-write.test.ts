@@ -186,6 +186,13 @@ it("机器在登记表里查不到：不抛错也进不了库，查询写明有 
   expect(await list(rig.store)).toMatchObject({ entries: [{ id: `${GROUP_A}/m2:t_9#1`, occurredAt: entry["occurredAt"] }], unrecordedCount: 0 });
 });
 
+it("本机终端不带机器名写成 t_9：按本机补成 m1:t_9 记下（编号里的也一样），不留成记不上的一笔", async () => {
+  const { store } = openRig();
+  const others = [{ kind: "role_started", id: "t_9@1798000000000", reportKind: null }, { kind: "lead_relaunched", id: "t_8->t_9", reportKind: null }];
+  for (const fields of [{}, ...others]) expect(await record(store, reported("t_9", fields))).toMatchObject({ status: "recorded", entry: { terminalId: "m1:t_9" } });
+  expect((await list(store)).entries.map((entry) => entry.id).sort()).toEqual(["m1:t_8->m1:t_9", "m1:t_9@1798000000000", `${GROUP_A}/m1:t_9#1`]);
+});
+
 it("任何类型的编号带「机器名/终端」都不收，终端那一栏是干净的也一样", async () => {
   const rig = openRig();
   const kinds = [

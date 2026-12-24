@@ -187,6 +187,45 @@ it("负责人报了做完的单不再列在没做完里，同组别的单还在"
   expect(await openIssues(store)).toEqual([`${PROJECT}#102`]);
 });
 
+const NEXT_GROUP = "wg-101-zzz999";
+/** `hours` 小时前，`groupId` 这个组的一笔。 */
+const happened = (hours: number, kind: string, groupId = "wg-101-abc123", fields: Readonly<Record<string, unknown>> = {}) =>
+  reported(1, { kind, id: groupId, groupId, occurredAt: hoursAgo(hours), reportKind: null, role: null, step: null, terminalId: null, ...fields });
+const workerStarted = (hours: number, groupId: string, terminalId: string) =>
+  happened(hours, "role_started", groupId, { id: terminalId, terminalId, role: "worker", step: "implement" });
+const disbanded = (hours: number, groupId?: string) => happened(hours, "group_disbanded", groupId, { issue: null });
+
+async function stateOf(store: StoragePort): Promise<unknown> {
+  const { progress } = z.looseObject({ progress: z.looseObject({ done: z.boolean(), steps: z.array(z.looseObject({ stage: z.string() })) }) })
+    .parse(await byIssue(store, 101));
+  return { done: progress.done, stages: progress.steps.map((step) => step.stage), open: await openIssues(store) };
+}
+const stillAt = (stage: string): unknown => ({ done: false, stages: [stage], open: [`${PROJECT}#101`] });
+const FINISHED = { done: true, stages: [], open: [] };
+
+it.each([
+  { label: "新组起了工人", next: workerStarted(6, NEXT_GROUP, "m1:t_2"), stage: "coding" },
+  { label: "新组刚开组、还没起工人", next: happened(6, "group_started", NEXT_GROUP), stage: "coding" },
+])("解散只结束解散的那个组：$label，之后解散旧组，仍没做完；新组也解散了才算完", async ({ next, stage }) => {
+  const store = openStore(tempDbFile());
+  for (const entry of [happened(9, "group_started"), workerStarted(8, "wg-101-abc123", "m1:t_1"), next, disbanded(4)]) await record(store, entry);
+  expect(await stateOf(store)).toEqual(stillAt(stage));
+
+  await record(store, disbanded(2, NEXT_GROUP));
+
+  expect(await stateOf(store)).toEqual(FINISHED);
+});
+
+it("因为解散才算做完的单，新组开组就回到「拆单」，又出现在没做完里", async () => {
+  const store = openStore(tempDbFile());
+  for (const entry of [happened(9, "group_started"), workerStarted(8, "wg-101-abc123", "m1:t_1"), disbanded(4)]) await record(store, entry);
+  expect(await stateOf(store)).toEqual(FINISHED);
+
+  await record(store, happened(2, "group_started", NEXT_GROUP));
+
+  expect(await stateOf(store)).toEqual(stillAt("breakdown"));
+});
+
 const NameRowSchema = z.object({ name: z.string() });
 const tablesOf = (db: DatabaseSync): string[] =>
   db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' ORDER BY name").all().map((row) => NameRowSchema.parse(row).name);
