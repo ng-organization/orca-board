@@ -11,6 +11,7 @@ import {
   type SubmitQuestionAnswerPayload,
 } from "@orca-board/contract";
 import { extractToolSummary } from "../../adapters/block-sanitizer.ts";
+import type { HerdrTerminal } from "../../adapters/herdr-types.ts";
 import { createNoopLogger } from "../../adapters/logger.ts";
 import { createSqliteStore } from "../../adapters/sqlite-store.ts";
 import type { AgentLifecycleListener, BoardService } from "../board-service.ts";
@@ -45,6 +46,11 @@ export interface ObservedAskSetup {
   readonly recordedInput?: Readonly<Record<string, unknown>>;
   /** Input of a Bash call the conversation holds as running: the command the owner is asked to approve. */
   readonly recordedCommand?: { readonly command: string; readonly description: string };
+  /** Replaces the conversation made from the two fields above, e.g. with the real reader over a record file. */
+  readonly conversation?: (board: BoardService) => ConversationService;
+  /** The terminal as herdr-core lists it, asked every time the board looks; none when left out. */
+  readonly terminalNow?: () => HerdrTerminal | null;
+  readonly homeDir?: string;
 }
 
 export interface ObservedAsk {
@@ -134,7 +140,7 @@ function boardOver(
     listMachineStates: () => [],
     pollMachinesOnce: () => Promise.resolve(),
     pruneExpiredCrashesOnce: () => undefined,
-    getAgentRuntime: () => ({ summary: summary(), project, terminal: null, hcAddress: "t1", machineInfo }),
+    getAgentRuntime: () => ({ summary: summary(), project, terminal: setup.terminalNow?.() ?? null, hcAddress: "t1", machineInfo }),
     getTerminalRuntime: () => null,
     notifyConversationUpdated: () => undefined,
     onAgentLifecycleChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -157,9 +163,12 @@ export function observeHandStartedClaude(setup: ObservedAskSetup): ObservedAsk {
   const state: TerminalState = { statusSince: FIRST_ASKED_AT, cutShort: false };
   const listeners = new Set<AgentLifecycleListener>();
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
+  const boardService = boardOver(setup, terminal, state, listeners);
+  const conversationService = setup.conversation?.(boardService) ?? conversationHolding(runningCall(setup));
   const service = createQuestionService({
-    boardService: boardOver(setup, terminal, state, listeners),
-    conversationService: conversationHolding(runningCall(setup)),
+    boardService,
+    conversationService,
+    ...(setup.homeDir !== undefined ? { homeDir: setup.homeDir } : {}),
     herdrDispatch: {
       sendToTerminal: () => Promise.reject(new Error("the board must not paste text into this terminal")),
       runTerminal: () => Promise.reject(new Error("the board must not start a terminal here")),
@@ -180,6 +189,6 @@ export function observeHandStartedClaude(setup: ObservedAskSetup): ObservedAsk {
     waitAgainUnnoticed: (askedAt) => { state.statusSince = askedAt; },
     list: async () => (await service.listQuestions()).questions.find((question) => question.agentId === AGENT_ID) ?? null,
     answer: (questionId, answer) => service.answerQuestion(BOARD_AUTH, { questionId, answer }),
-    close: () => { service.close(); store.close(); },
+    close: () => { service.close(); conversationService.close(); store.close(); },
   };
 }
