@@ -172,7 +172,7 @@ async function buildClaudeScreenApprovalQuestion(
   const outcome = await readClaudeScreenApprovalCard({
     agent, boardService, homeDir, canPressKeys,
     recordAvailable: extraction.recordAvailable,
-    blocks: extraction.blocks, fullInputs: extraction.fullInputs,
+    blocks: extraction.blocks, hasMoreOlder: extraction.hasMoreOlder, fullInputs: extraction.fullInputs,
   });
   if (!outcome.answerable) {
     logger?.warn("observed_approval_box_unrecognized", { agentId: agent.id, reason: outcome.reason });

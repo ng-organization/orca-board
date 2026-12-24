@@ -127,7 +127,11 @@ export function makeApprovalBoxCardId(
 
 function scrubScreenOrNull(rawContent: string, homeDir: string | undefined): string | null {
   if (rawContent.trim().length === 0) return null;
-  return scrubHomePaths(rawContent, homeDir).slice(0, MAX_OBSERVED_SCREEN_CHARS);
+  const scrubbed = scrubHomePaths(rawContent, homeDir);
+  const tail = scrubbed.slice(-MAX_OBSERVED_SCREEN_CHARS);
+  const firstCode = tail.charCodeAt(0);
+  const cleanTail = firstCode >= 0xdc00 && firstCode <= 0xdfff ? tail.slice(1) : tail;
+  return cleanTail.trim().length === 0 ? null : cleanTail;
 }
 
 function buildReadOnlyOutcome(
@@ -183,6 +187,7 @@ async function buildVerifiedScreenApprovalOutcome(params: {
   readonly homeDir: string | undefined;
   readonly recordAvailable: boolean;
   readonly blocks: readonly ConversationBlock[];
+  readonly hasMoreOlder: boolean;
   readonly fullInputs: ReadonlyMap<string, string>;
   readonly terminal: HerdrTerminal;
   readonly statusMs: number;
@@ -190,7 +195,7 @@ async function buildVerifiedScreenApprovalOutcome(params: {
   readonly box: ApprovalBox;
   readonly screenContent: string;
 }): Promise<ScreenApprovalBuildOutcome> {
-  const { agent, boardService, homeDir, blocks, fullInputs, terminal, statusMs, box, screenContent } = params;
+  const { agent, boardService, homeDir, blocks, hasMoreOlder, fullInputs, terminal, statusMs, box, screenContent } = params;
   const normalizedTool = box.tool === "Update" ? "Edit" : box.tool;
   const targetPath = box.tool === "Bash" ? null : params.targetFromStatus;
   if (targetPath !== null && !params.recordAvailable) {
@@ -201,6 +206,7 @@ async function buildVerifiedScreenApprovalOutcome(params: {
     targetPath !== null &&
     hasRecordedFileChangeHazard({
       blocks,
+      hasMoreOlder,
       fullInputs,
       targetPath,
       cwd: resolveAgentWorkingDir(terminal) ?? "",
@@ -226,9 +232,10 @@ export async function readClaudeScreenApprovalCard(params: {
   readonly canPressKeys: boolean;
   readonly recordAvailable: boolean;
   readonly blocks: readonly ConversationBlock[];
+  readonly hasMoreOlder: boolean;
   readonly fullInputs: ReadonlyMap<string, string>;
 }): Promise<ScreenApprovalBuildOutcome> {
-  const { agent, boardService, homeDir, canPressKeys, recordAvailable, blocks, fullInputs } = params;
+  const { agent, boardService, homeDir, canPressKeys, recordAvailable, blocks, hasMoreOlder, fullInputs } = params;
   const terminal = boardService.getAgentRuntime(agent.id)?.terminal ?? null;
   const parsedStatus = parseThreeToolStatus(terminal?.status?.msg ?? agent.activity);
   const toolLabel = parsedStatus === null
@@ -255,7 +262,8 @@ export async function readClaudeScreenApprovalCard(params: {
     return buildReadOnlyOutcome(toolLabel, reading.reason, fallback);
   }
   return buildVerifiedScreenApprovalOutcome({
-    agent, boardService, homeDir, recordAvailable, blocks, fullInputs, terminal, statusMs: terminal.status_ms,
-    targetFromStatus: parsedStatus?.target ?? null, box: reading.box, screenContent: screenRes.content,
+    agent, boardService, homeDir, recordAvailable, blocks, hasMoreOlder, fullInputs, terminal,
+    statusMs: terminal.status_ms, targetFromStatus: parsedStatus?.target ?? null, box: reading.box,
+    screenContent: screenRes.content,
   });
 }

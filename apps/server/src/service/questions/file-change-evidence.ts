@@ -2,28 +2,24 @@ import { posix, win32 } from "node:path";
 import { parseJson, type ConversationBlock } from "@orca-board/contract";
 import { z } from "zod";
 import { scrubHomePaths } from "../../adapters/path-scrubber.ts";
-import {
-  ASSIGNMENT,
-  parseShellCommand,
-  readArguments,
-  type ShellNode,
-  type ShellWord,
-} from "../coordinator/guards/shell-command.ts";
 
 export interface FileChangeVetoInput {
   readonly blocks: readonly ConversationBlock[];
+  readonly hasMoreOlder?: boolean;
   readonly fullInputs?: ReadonlyMap<string, string>;
   readonly targetPath: string;
   readonly cwd: string;
   readonly homeDir: string | undefined;
 }
 
+type ToolCall = Extract<ConversationBlock, { readonly kind: "tool_call" }>;
+
 const FILE_CHANGE_TOOL_RE = /^(?:edit|multiedit|update|write|notebookedit)$/iu;
 const COMMAND_TOOL_RE = /^(?:bash|powershell|monitor|shell|run_command)$/iu;
 const WINDOWS_DRIVE_RE = /^[A-Za-z]:[\\/]/u;
-const WRAPPER_PROGRAMS: ReadonlySet<string> = new Set(["command", "env", "nohup", "nice", "stdbuf"]);
-const FALLBACK_IN_PLACE_RE =
-  /(?:^|[\s;|&()`])(?:[^\s;|&()`]*[\\/])?(?:(?:g?sed|perl|ruby)\b[^\n;|&`]*?\s(?:--in-place\b|-[A-Za-z]*i)|g?awk\b[^\n;|&`]*?\s(?:--include=inplace\b|-i\s+inplace\b))/iu;
+/** `sed -i` and its like. Which file they change cannot be told from the words for sure, so any of them counts. */
+const IN_PLACE_EDITOR_RE = /(?<![\w-])(?:g?sed|perl|ruby|g?awk)(?![\w-])/u;
+const IN_PLACE_FLAG_RE = /(?:^|\s)["']?(?:--in-place|-[a-zA-Z0-9]*i)/u;
 
 const RawToolInputSchema = z.object({
   file_path: z.string().min(1).optional(),
@@ -31,8 +27,8 @@ const RawToolInputSchema = z.object({
   Path: z.string().min(1).optional(),
   TargetFile: z.string().min(1).optional(),
   path: z.string().min(1).optional(),
-  command: z.string().min(1).optional(),
-  CommandLine: z.string().min(1).optional(),
+  command: z.string().optional(),
+  CommandLine: z.string().optional(),
 });
 
 function resolveAgainstCwd(cwd: string, rawPath: string): string | null {
@@ -70,11 +66,11 @@ function matchesTargetFilePath(
 }
 
 function resolveRawToolInput(
-  block: Extract<ConversationBlock, { readonly kind: "tool_call" }>,
+  block: ToolCall,
   fullInputs: ReadonlyMap<string, string> | undefined,
 ): string | null {
-  if (block.inputTruncated && block.inputOutputId !== null) {
-    return fullInputs?.get(block.inputOutputId) ?? block.inputPreview;
+  if (block.inputTruncated) {
+    return block.inputOutputId === null ? null : (fullInputs?.get(block.inputOutputId) ?? null);
   }
   return block.inputPreview;
 }
@@ -89,102 +85,56 @@ function parseRawToolFields(rawInput: string | null): z.infer<typeof RawToolInpu
   }
 }
 
-function stripLeadingWrappers(words: readonly ShellWord[]): readonly ShellWord[] {
-  let idx = 0;
-  while (idx < words.length) {
-    const token = words[idx]?.text ?? "";
-    const base = posix.basename(token.replaceAll("\\", "/")).toLowerCase();
-    if (ASSIGNMENT.test(token)) {
-      idx += 1;
-      continue;
-    }
-    if (!WRAPPER_PROGRAMS.has(base)) break;
-    idx += 1;
-    while (idx < words.length && ((words[idx]?.text ?? "").startsWith("-") || ASSIGNMENT.test(words[idx]?.text ?? ""))) {
-      const flag = words[idx]?.text ?? "";
-      idx += flag === "-u" || flag === "-n" ? 2 : 1;
-    }
-  }
-  return words.slice(idx);
+/** The running calls of the latest page, or null when earlier or unreadable lines may hold another one. */
+function waitingCalls(blocks: readonly ConversationBlock[], hasMoreOlder: boolean): readonly ToolCall[] | null {
+  const calls = blocks.filter((block): block is ToolCall => block.kind === "tool_call");
+  const waiting = calls.filter((call) => call.status === "running");
+  const [first] = waiting;
+  if (first === undefined) return [];
+  if (hasMoreOlder && calls[0] === first) return null;
+  return blocks.slice(blocks.indexOf(first)).some((block) => block.kind === "unreadable") ? null : waiting;
 }
 
-function isSimpleCommandInPlaceEdit(words: readonly ShellWord[]): boolean {
-  const unwrapped = stripLeadingWrappers(words);
-  const first = unwrapped[0];
-  if (first === undefined) return false;
-  const program = posix.basename(first.text.replaceAll("\\", "/")).toLowerCase();
-  const args = unwrapped.slice(1);
-  if (program === "sed" || program === "gsed") {
-    const { options } = readArguments(args, "e f i= expression file");
-    return options.has("i") || options.has("in-place");
-  }
-  if (program === "perl") {
-    return readArguments(args, "e E i= I= M= m= F=").options.has("i");
-  }
-  if (program === "ruby") {
-    return readArguments(args, "e i= I= r=").options.has("i");
-  }
-  if (program === "awk" || program === "gawk") {
-    const { options } = readArguments(args, "f F v i include");
-    return options.get("i")?.text === "inplace" || options.get("include")?.text === "inplace";
-  }
-  return false;
-}
-
-function astHasInPlaceEdit(nodes: readonly ShellNode[]): boolean {
-  for (const node of nodes) {
-    if (node.kind === "subshell") {
-      if (astHasInPlaceEdit(node.nodes)) return true;
-      continue;
-    }
-    if (isSimpleCommandInPlaceEdit(node.words)) return true;
-  }
-  return false;
-}
-
-function isInPlaceFileEditCommand(command: string): boolean {
-  const ast = parseShellCommand(command);
-  if (ast === null) return FALLBACK_IN_PLACE_RE.test(command);
-  if (astHasInPlaceEdit(ast)) return true;
-  return (command.includes("$(") || command.includes("`")) && FALLBACK_IN_PLACE_RE.test(command);
+/** True unless the command is read whole and does not edit files in place. */
+function mayEditInPlace(parsed: z.infer<typeof RawToolInputSchema> | null): boolean {
+  const command = parsed?.command ?? parsed?.CommandLine;
+  return command === undefined || (IN_PLACE_EDITOR_RE.test(command) && IN_PLACE_FLAG_RE.test(command));
 }
 
 function extractRecordedFileChangePath(
-  block: Extract<ConversationBlock, { readonly kind: "tool_call" }>,
   parsed: z.infer<typeof RawToolInputSchema> | null,
 ): string | null {
   const fromJson =
     parsed?.file_path ?? parsed?.notebook_path ?? parsed?.Path ?? parsed?.TargetFile ?? parsed?.path ?? null;
-  if (fromJson !== null && fromJson.trim().length > 0) return fromJson;
-  return block.fileDiff?.path ?? null;
+  return fromJson !== null && fromJson.trim().length > 0 ? fromJson : null;
 }
 
 function inspectRunningToolCall(
-  block: Extract<ConversationBlock, { readonly kind: "tool_call" }>,
+  block: ToolCall,
   input: FileChangeVetoInput,
 ): "hazard" | "same-target" | "safe" {
   const rawInput = resolveRawToolInput(block, input.fullInputs);
   const parsed = parseRawToolFields(rawInput);
   const toolName = block.toolName.trim();
   if (FILE_CHANGE_TOOL_RE.test(toolName)) {
-    const candidatePath = extractRecordedFileChangePath(block, parsed);
+    const candidatePath = extractRecordedFileChangePath(parsed);
     if (candidatePath === null) return "hazard";
     return matchesTargetFilePath(candidatePath, input.targetPath, input.cwd, input.homeDir)
       ? "same-target"
       : "safe";
   }
   if (COMMAND_TOOL_RE.test(toolName)) {
-    const command = parsed?.command ?? parsed?.CommandLine ?? null;
-    return command === null || isInPlaceFileEditCommand(command) ? "hazard" : "safe";
+    return mayEditInPlace(parsed) ? "hazard" : "safe";
   }
   return "safe";
 }
 
 export function hasRecordedFileChangeHazard(input: FileChangeVetoInput): boolean {
+  const waiting = waitingCalls(input.blocks, input.hasMoreOlder === true);
+  if (waiting === null) return true;
   let pendingSamePath = 0;
-  for (const block of input.blocks) {
-    if (block.kind !== "tool_call" || block.status !== "running") continue;
-    const verdict = inspectRunningToolCall(block, input);
+  for (const call of waiting) {
+    const verdict = inspectRunningToolCall(call, input);
     if (verdict === "hazard") return true;
     if (verdict === "same-target") {
       pendingSamePath += 1;
