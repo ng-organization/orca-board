@@ -10,6 +10,7 @@ import type { BoardService } from "../board-service.ts";
 import { createConversationService, type ConversationService } from "../conversation-service.ts";
 import {
   observeHandStartedClaude,
+  withConversationRead,
   type ObservedAsk,
   type ObservedCheckStep,
 } from "./questions.observed-ask-test-fixture.ts";
@@ -79,29 +80,15 @@ const HERDR: HerdrClientPort = {
 };
 
 function wrapRecordFault(inner: ConversationService, getFault: () => RecordReadFault): ConversationService {
-  return {
-    getConversation: (identity, input) => {
-      const fault = getFault();
-      if (fault === "throw") return Promise.reject(new Error("record read threw"));
-      if (fault === "fail") {
-        return Promise.resolve({ ok: false, code: "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE", agentId: input.agentId });
-      }
-      if (fault === "hang") return new Promise(() => undefined);
-      return inner.getConversation(identity, input);
-    },
-    listSessions: (identity, agentId) => inner.listSessions(identity, agentId),
-    getOutput: (identity, input) => inner.getOutput(identity, input),
-    ...(inner.getCurrentSessionId !== undefined
-      ? { getCurrentSessionId: (agentId) => inner.getCurrentSessionId?.(agentId) ?? null }
-      : {}),
-    subscribeConversation: (agentId, afterSeq, signal) => inner.subscribeConversation(agentId, afterSeq, signal),
-    capturePreSendWatermark: (agentId) => inner.capturePreSendWatermark(agentId),
-    registerPendingOutboundMessage: (params) => { inner.registerPendingOutboundMessage(params); },
-    untrackOutboundMessage: (agentId, messageId) => { inner.untrackOutboundMessage(agentId, messageId); },
-    nudgeAfterSend: (agentId, preSendSessionId) => { inner.nudgeAfterSend(agentId, preSendSessionId); },
-    trackOutboundMessage: (params) => { inner.trackOutboundMessage(params); },
-    close: () => { inner.close(); },
-  };
+  return withConversationRead(inner, (identity, input) => {
+    const fault = getFault();
+    if (fault === "throw") return Promise.reject(new Error("record read threw"));
+    if (fault === "fail") {
+      return Promise.resolve({ ok: false, code: "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE", agentId: input.agentId });
+    }
+    if (fault === "hang") return new Promise(() => undefined);
+    return inner.getConversation(identity, input);
+  });
 }
 
 export function observeFileApproval(setup: FileAskSetup): FileAsk {
