@@ -50,7 +50,7 @@
 ### 1. `ci.yml`（本单代码改动）
 
 - `pr-guard` 加 job 级 `if: github.event_name == 'pull_request'`；`bug-regression` 加 job 级 `if: github.event_name == 'pull_request' && needs.pr-guard.outputs.is_bug == 'true'`。#1410 起，`bug-regression` 和 `test-e2e` 的条件末尾都再加 `&& !github.event.pull_request.draft`，草稿下跳过；`pull_request` 的触发类型在原有四种之外多了 `ready_for_review`（见「草稿 PR 不跑浏览器测试」）。
-- `test-unit`、`test-integration`、`test-e2e` 保留 `needs: [pr-guard]`，加 job 级 `if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')`（其中 `github.event_name != 'push'` 是 #1344 加的，`static` 也加了 `if: github.event_name != 'push'`）：PR 下仍必须等 `pr-guard` 成功（失败、取消、跳过都不放行）；`merge_group` 下 `pr-guard` 被跳过，测试任务与 `static` 同时从 +0 分钟启动；`push(main)` 下这三个任务和 `static` 都跳过，只跑 `warm-cache`（#1344 改，见「合进主干只留缓存」）。`always()` 只是为了让任务在上游被跳过时仍能运行，会连「运行已被取消」也放过，所以必须再加 `!cancelled()`：运行被人工或后续的僵尸清理取消后，不再起新的 8 个测试任务（6 个 `e2e` 分片加 `unit`、`integration`）。`check` 的 `if: always()` 不变，取消时它照跑并判红。
+- `test-unit`、`test-integration`、`test-e2e` 保留 `needs: [pr-guard]`，加 job 级 `if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')`（其中 `github.event_name != 'push'` 是 #1344 加的，`static` 也加了 `if: github.event_name != 'push'`）：PR 下仍必须等 `pr-guard` 成功（失败、取消、跳过都不放行）；`merge_group` 下 `pr-guard` 被跳过，测试任务与 `static` 同时从 +0 分钟启动；`push(main)` 下这三个任务和 `static` 都跳过，只跑 `warm-cache`（#1344 改，见「合进主干只留缓存」）。`always()` 只是为了让任务在上游被跳过时仍能运行，会连「运行已被取消」也放过，所以必须再加 `!cancelled()`：运行被人工或后续的僵尸清理取消后，不再起新的 10 个测试任务（6 个 `e2e` 分片加 `unit`、`integration` 各 2 片）。`check` 的 `if: always()` 不变，取消时它照跑并判红。
 - `check` 保持 `if: always()`、`needs` 直接列出其余全部任务，判定改成按事件严格 fail-closed：
 
   | 任务 | `pull_request` | `pull_request` 且 `is_bug` 为 `true` | `pull_request` 草稿（#1410 加，`check` 一律红） | `merge_group` | `push(main)`（#1344 改） |
@@ -63,6 +63,7 @@
 
   凡不等于上表要求的结果（含该跳过却成功、该成功却被跳过）一律判红；`needs` 里出现表外任务也判红。`pull_request` 下还要求 `pr-guard` 输出的 `is_bug` 必须恰好是 `true` 或 `false`，缺失、为空或别的值一律判红，堵住输出异常时 bug PR 被当成非 bug PR 而绕过 `bug-regression` 的缝隙。#1410 起，草稿与否也按同样的办法核：`github.event.pull_request.draft` 不是恰好 `true` 或 `false` 就判红，不当成正式 PR。
 - 顶层 `concurrency`：同一 PR 的 `pull_request` 按 PR 号分组、`cancel-in-progress` 为 `true`（新推送取消旧运行）；`merge_group` 与 `push` 的 `cancel-in-progress` 为 `false`，组名带事件名、`ref` 和提交号，按各自 ref 隔离。组名里带提交号是有意的：`cancel-in-progress: false` 时同组只允许 1 个运行加 1 个排队，新的排队运行会替换旧的排队运行（[官方文档](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs)），连推两次 `main` 会让前一次的主干验证悄悄消失；每个提交单独成组就不会被替换。主干那一遍后来改为只存缓存，分组规则不变（#1344 改）。
+- #1770 起 `test-unit` 和 `test-integration` 各拆成 2 片并行（`strategy.matrix` 加 vitest 的 `--shard`，写法同 `test-e2e`）：单机跑快顶到 10 分钟时限，时限不放宽。任务名仍是这两个，GitHub 上每片显示成 `test-unit (1)`、`test-unit (2)` 这样；`check` 要两片都过。`ci.yml` 在 `merge_group` 上从 10 个任务变成 12 个。
 - 所有第三方 action 仍钉 40 位提交号；超时上限不变（`check` ≤ 5 分钟，其余 ≤ 15 分钟）。
 
 ### 2. 守卫测试与模拟器同步（不放松）
@@ -139,7 +140,7 @@
 
 ## 纯文档走轻量检查（#1654）
 
-照决定第 135 条。改动全是真实文档时，静态检查照旧全跑（含核对仓库外脚本引用那一项），三类测试只跑会读真实文档的那组，`e2e` 只在第 1 片跑、其余片判完就结束。任务名、检查名、超时上限和 `check` 的判法都不变；在任务里跳过，不按路径跳过整个工作流。
+照决定第 135 条。改动全是真实文档时，静态检查照旧全跑（含核对仓库外脚本引用那一项），三类测试只跑会读真实文档的那组，都只在第 1 片跑、其余片判完就结束。任务名、检查名、超时上限和 `check` 的判法都不变；在任务里跳过，不按路径跳过整个工作流。
 
 **怎么判。** 三个测试任务各自在装依赖之前跑 `tools/testing/runner-isolation/decide-test-scope.ts`：PR 比合并基准到事件里的头提交（`pull_request.head.sha`，不用现查的），合并队列比 `merge_group.base_sha` 到 `head_sha`。什么算真实文档只认 `real-docs-paths.ts`，哪些测试读文档只认 `doc-reading-tests.ts`（#1265），不另写名单。改名、删除按新旧两个路径都算。下面任一种都跑全套：
 
@@ -150,9 +151,9 @@
 
 读文档的测试列不出来或一个都没有，任务判红。
 
-**每种情况跑什么。** 表里的「纯文档」指判范围的输出是 `docs`；上面任一种跑全套的情况，改的全是文档也按「改了代码」那一行算。纯文档时的 `test-e2e` 只有第 1 片真跑测试。
+**每种情况跑什么。** 表里的「纯文档」指判范围的输出是 `docs`；上面任一种跑全套的情况，改的全是文档也按「改了代码」那一行算。纯文档时三类测试都只有第 1 片真跑测试。
 
-| 情况 | `pr-guard` | `static` | `test-unit`、`test-integration` | `test-e2e`（6 片） | `bug-regression` | `warm-cache` | `check` |
+| 情况 | `pr-guard` | `static` | `test-unit`、`test-integration`（各 2 片） | `test-e2e`（6 片） | `bug-regression` | `warm-cache` | `check` |
 | :- | :- | :- | :- | :- | :- | :- | :- |
 | PR 草稿，改了代码 | 跑 | 跑 | 全跑 | 跳过 | 跳过 | 跳过 | **一律红** |
 | PR 草稿，纯文档 | 跑 | 跑 | 只跑读文档的 | 跳过 | 跳过 | 跳过 | **一律红** |
@@ -166,7 +167,7 @@
 
 **省的是检查机，不是等的时间。** 读文档的 `e2e` 都在第 1 片跑。以下是估计，不是实测：拿 2026-12-23 三遍全绿合并队列运行里各文件的耗时折算（文件并行约 2.7 倍，加装依赖等约半分钟），第 1 片约 6.5 分钟，跟改代码时最慢的一片（约 6 分钟）差不多，上限仍是 12 分钟。当时还没进那几遍运行的 4 个文件按本机耗时另加。名单变长时要留意。
 
-**已知的小缺口。** `e2e` 每一片各判各的。要是第 1 片的 git 恰好出错、退到跑全套，它只跑六分之一，其余几片判成纯文档、什么都不跑，`check` 仍是绿的，会漏跑一部分读文档的 `e2e`。不会放过代码改动（别的片已经判出全是文档），几率很低，加前置任务来堵又要多排一次队，所以不补。
+**已知的小缺口。** 分了片的任务每一片各判各的。要是第 1 片的 git 恰好出错、退到跑全套，它只跑自己那一份（`e2e` 六分之一，单元、集成一半），其余几片判成纯文档、什么都不跑，`check` 仍是绿的，会漏跑一部分读文档的测试。不会放过代码改动（别的片已经判出全是文档），几率很低，加前置任务来堵又要多排一次队，所以不补。
 
 **怎么退回。** `git revert` #1654 的实现和它的验收测试，走正常 PR 与合并队列合入，退回后纯文档恢复跑全套。要退 #1410 或 #1344，得先退本单：改了同几处，只退它们会冲突。#1654 还在时不能退 #1265，它要用那两份程序。
 
@@ -187,6 +188,8 @@
 | 预期吞吐 | 约 12–15 个 PR/小时 | 约 7–9 个 PR/小时 | 约 5–8 个 PR/小时 |
 | 并发占用 | 每组 12 个任务（`ci.yml` 10 个 + `gitleaks` + `guard`），2 组共 24 个，略超 20 台上限，超出的短暂排队 | 1 组 12 个任务，留约 8 台给 PR 的 CI | 同现状（每组 14 个），5 组共 70 个，仍会级联作废 4 组 |
 | 回退 | 一条 `gh api` 调回 5，或降到 1 | 同 | `git revert` |
+
+上表是 #1107 定方案时的数。#1770 把单元、集成各拆成 2 片后，每组是 14 个任务（`ci.yml` 12 个 + `gitleaks` + `guard`），2 组共 28 个，超出 20 台上限的部分排队。
 
 选 A 的理由：1 组构建的吞吐不到 A 的 60%，而二十多个 PR 排队的现状更怕吞吐不够；A 的 2 组（共 24 个任务）基本占满并发池又不至于堆叠 5 组造成级联作废；若合入后观测到并发抖动偏高，可一条命令降到 1 兜底。方案 C 把单任务拉长到 10 分钟以上再叠排队，目标达不到，且合并任务会让失败定位变差。
 
