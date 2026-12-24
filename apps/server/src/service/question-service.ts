@@ -1,21 +1,12 @@
 import { randomBytes } from "node:crypto";
-import {
-  QuestionIdSchema, type AgentId, type AnswerQuestionInput, type CancelQuestionInput,
-  type ClaudePermissionHookOutput, type ListQuestionsOutput, type PendingQuestion,
-  type QuestionCancelReason, type QuestionId, type RegisterQuestionInput,
-  type ResolvedQuestionAnswer, type WaitQuestionInput, type WaitQuestionOutput,
-} from "@orca-board/contract";
+import { QuestionIdSchema, type AgentId, type AnswerQuestionInput, type CancelQuestionInput, type ClaudePermissionHookOutput, type ListQuestionsOutput, type PendingQuestion, type QuestionCancelReason, type QuestionId, type RegisterQuestionInput, type ResolvedQuestionAnswer, type WaitQuestionInput, type WaitQuestionOutput } from "@orca-board/contract";
 import type { AuthenticatedCredential } from "./auth-service.ts";
 import { questionAgentNameProps } from "./question-agent-name.ts";
-import {
-  canAuthAccessOwnedQuestion, createRoleEscalationPredicate, normalizeQuestionCaller, resolveQuestionCallerMetadata,
-  shouldCancelHookOnNonWaiting, type AnswerQuestionResult, type CancelQuestionResult, type QuestionCaller,
-  type QuestionService, type QuestionServiceError, type QuestionServiceOptions, type RegisterQuestionResult,
-  type RoleEscalationPredicate, type WaitQuestionResult,
-} from "./question-caller-meta.ts";
+import { canAuthAccessOwnedQuestion, createRoleEscalationPredicate, normalizeQuestionCaller, resolveQuestionCallerMetadata, shouldCancelHookOnNonWaiting, type AnswerQuestionResult, type CancelQuestionResult, type QuestionCaller, type QuestionService, type QuestionServiceError, type QuestionServiceOptions, type RegisterQuestionResult, type RoleEscalationPredicate, type WaitQuestionResult } from "./question-caller-meta.ts";
 import { compareQuestionsOldestFirst, groupQuestionsByProject, normalizeApprovalDetailForRole, validateAndBuildQuestionAnswer } from "./question-helpers.ts";
 import { collectObservedQuestions, type CollectedObservedQuestions } from "./question-observed-builder.ts";
 import { ObservedQuestionTracker } from "./question-observed-keys.ts";
+import { readObservedAgentRecord } from "./questions/observed-record-read.ts";
 
 export type { QuestionService, QuestionServiceError, QuestionServiceOptions };
 
@@ -230,14 +221,15 @@ class QuestionServiceImpl implements QuestionService {
   }
 
   private readObserved(nowIso: string, onlyAgentId?: AgentId): Promise<CollectedObservedQuestions> {
+    const { boardService, conversationService, homeDir, logger } = this.options;
     return collectObservedQuestions({
-      boardService: this.options.boardService,
-      ...(this.options.conversationService !== undefined ? { conversationService: this.options.conversationService } : {}),
-      ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
-      logger: this.options.logger,
-      agentsWithActiveHook: this.activeHookAgents(), startingQuestionNumber: this.nextQuestionNumber + 10_000, nowIso,
-      ...(onlyAgentId !== undefined ? { onlyAgentId } : {}),
+      boardService, logger, agentsWithActiveHook: this.activeHookAgents(), startingQuestionNumber: this.nextQuestionNumber + 10_000, nowIso,
+      ...(conversationService !== undefined ? { conversationService } : {}), ...(homeDir !== undefined ? { homeDir } : {}), ...(onlyAgentId !== undefined ? { onlyAgentId } : {}),
     });
+  }
+
+  private readObservedRecord(agentId: AgentId) {
+    return readObservedAgentRecord({ conversationService: this.options.conversationService, agentId, logger: this.options.logger, homeDir: this.options.homeDir });
   }
 
   private async collectCurrentObserved(nowIso: string): Promise<readonly PendingQuestion[]> {
@@ -247,15 +239,8 @@ class QuestionServiceImpl implements QuestionService {
 
   findPendingQuestionIdForAgent(agentId: AgentId): QuestionId | null {
     this.sweepStaleQuestionsOnce();
-    const pending: PendingQuestion[] = [];
-    for (const rec of this.records.values()) {
-      if (rec.status === "pending" && rec.question.agentId === agentId) pending.push(rec.question);
-    }
-    if (pending.length > 0) {
-      pending.sort(compareQuestionsOldestFirst);
-      return pending[0]?.id ?? null;
-    }
-    return this.observedTracker.findQuestionIdForAgent(agentId);
+    const pending = [...this.records.values()].filter((rec) => rec.status === "pending" && rec.question.agentId === agentId).map((rec) => rec.question);
+    return pending.length > 0 ? (pending.sort(compareQuestionsOldestFirst)[0]?.id ?? null) : this.observedTracker.findQuestionIdForAgent(agentId);
   }
 
   /** Reads this AI alone, so that an unreadable conversation of another one cannot hold it up. */
@@ -285,6 +270,7 @@ class QuestionServiceImpl implements QuestionService {
         countPendingInMemory: () => this.countPendingInMemory(),
         ensureCollectedOnce: async () => { await this.collectCurrentObserved(this.now().toISOString()); },
         rereadAgent: (agentId) => this.readObserved(this.now().toISOString(), agentId),
+        rereadRecord: (agentId) => this.readObservedRecord(agentId),
         ...(this.options.homeDir !== undefined ? { homeDir: this.options.homeDir } : {}),
       });
     }

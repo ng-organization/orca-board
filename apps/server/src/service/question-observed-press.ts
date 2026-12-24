@@ -22,6 +22,8 @@ import {
   showsSameDescriptions,
   type ScreenAskCardSource,
 } from "./questions/ask-card-answer.ts";
+import type { ScreenApprovalCardSource } from "./questions/screen-approval-card.ts";
+import { verifyAndPressScreenApprovalBox } from "./questions/screen-approval-press.ts";
 import {
   isSameApprovalStillOnScreen,
   isSameAskItemStillOnScreen,
@@ -45,8 +47,10 @@ interface AnswerObservedQuestionParams {
   readonly boardService: BoardService;
   readonly herdrDispatch: HerdrDispatchPort | undefined;
   readonly answeredAt: string;
-  /** Set when the card was read from the terminal screen, not from the conversation. */
+  /** Set when an AskUserQuestion card was read from the terminal screen, not from the conversation. */
   readonly screenCard?: ScreenAskCardSource;
+  /** Set when a Claude Bash / Edit / Write approval card was recognized from the terminal screen. */
+  readonly approvalCard?: ScreenApprovalCardSource;
   readonly homeDir?: string;
   readonly sleep?: (ms: number) => Promise<void>;
 }
@@ -57,7 +61,7 @@ function defaultSleep(ms: number): Promise<void> {
   });
 }
 
-function checkObservedFreeTextGuard(
+export function checkObservedFreeTextGuard(
   question: PendingQuestion,
   payload: SubmitQuestionAnswerPayload,
 ): ObservedFreeTextReason | null {
@@ -193,11 +197,6 @@ async function verifyAndPressAskBatch(params: PressContext & {
   return null;
 }
 
-/**
- * For a card read from the screen: false once the board knows the AI stopped to ask again after it was read, since the
- * same words on the screen are then another card. The waiting time comes from the board's memory, so an identical new
- * card the board has not been told about yet is not caught here.
- */
 function isStillWaitingOnSameCard(summary: AgentSummary, question: PendingQuestion): boolean {
   return summary.status === "waiting" && summary.waitingKind === "answer" && summary.statusSince === question.askedAt;
 }
@@ -245,9 +244,19 @@ export async function executeObservedQuestionAnswer(
     boardService, sendKeys, sleep, terminalId, hcAddress: runtime.hcAddress,
     isSameStop: () => boardService.getAgentRuntime(agentId)?.summary.statusSince === statusSince,
   };
-  const mismatch = payload.kind === "approval"
-    ? await verifyAndPressApproval({ ...press, question, payload })
-    : await verifyAndPressAskBatch({ ...press, question, payload, screenCard: params.screenCard, homeDir: params.homeDir });
+  let mismatch: ObservedScreenMismatchReason | null;
+  if (payload.kind === "approval") {
+    mismatch = params.approvalCard !== undefined
+      ? await verifyAndPressScreenApprovalBox({
+          ...press, agentId, herdrDispatch, approvalCard: params.approvalCard,
+          payload, homeDir: params.homeDir, readScreenText, sendKeysSafely,
+        })
+      : await verifyAndPressApproval({ ...press, question, payload });
+  } else {
+    mismatch = await verifyAndPressAskBatch({
+      ...press, question, payload, screenCard: params.screenCard, homeDir: params.homeDir,
+    });
+  }
   if (mismatch !== null) return mismatchError(question.id, mismatch);
   return { ok: true, output: { questionId: question.id, serverTime: answeredAt, answer: built.resolved } };
 }
