@@ -276,19 +276,10 @@ function hasWrappedHomeInLines(
   return false;
 }
 
-function scrubLinesWithWrapCheck(
-  segLines: readonly string[],
-  hasBrokenWrap: boolean,
-  ownHome: string | null,
-): string | null {
-  if (hasBrokenWrap) return null;
-  const rawText = segLines.join("\n");
-  const shownText = replaceCleanOwnHome(rawText, ownHome);
-  if (shownText !== rawText && rawText.includes("~")) return null;
-  if (holdsAnyHomePath(shownText, ownHome)) return null;
-  const compactLower = shownText.replace(/\s+/gu, "").toLowerCase();
-  if (ownHome !== null && compactLower.includes(ownHome.toLowerCase())) return null;
-  return shownText;
+function holdsDisallowedText(text: string, ownHome: string | null): boolean {
+  if (holdsAnyHomePath(text, ownHome)) return true;
+  if (ownHome === null) return false;
+  return text.replace(/\s+/gu, "").toLowerCase().includes(ownHome.toLowerCase());
 }
 
 function stripBashShownGutter(lines: readonly string[]): readonly string[] {
@@ -298,15 +289,18 @@ function stripBashShownGutter(lines: readonly string[]): readonly string[] {
   return lines.map((row) => (row.startsWith(" ") ? row.slice(1) : row));
 }
 
-function bashShownMatchesStatus(
-  shownBody: string,
+function scrubBashCommandBody(
+  bodyLines: readonly string[],
   statusCommand: string,
   ownHome: string | null,
-): boolean {
+): string | null {
+  const rawBody = bodyLines.join("\n");
+  const shownBody = replaceCleanOwnHome(rawBody, ownHome);
+  if (shownBody !== rawBody && rawBody.includes("~")) return null;
   const scrubbedStatus = replaceCleanOwnHome(statusCommand, ownHome);
-  if (holdsAnyHomePath(scrubbedStatus, ownHome)) return false;
+  if (holdsAnyHomePath(scrubbedStatus, ownHome)) return null;
   const compactShown = stripBashShownGutter(shownBody.split("\n")).join("").replace(/\s+/gu, "");
-  return compactShown === scrubbedStatus.replace(/\s+/gu, "");
+  return compactShown === scrubbedStatus.replace(/\s+/gu, "") ? shownBody : null;
 }
 
 export function renderShownApprovalBox(
@@ -317,16 +311,18 @@ export function renderShownApprovalBox(
   const ownHome = normalizeOwnHome(homeDir);
   const minWidth = minSoftWrapColumns(frame.columns);
   const subtitleMinWidth = frame.tool === "Bash" ? minWidth : 0;
-  const headerWrapped = hasWrappedHomeInLines(frame.subtitleLines, subtitleMinWidth, ownHome);
-  const bodyWrapped = hasWrappedHomeInLines(frame.bodyLines, minWidth, ownHome);
-  const promptWrapped = hasWrappedHomeInLines(frame.promptLines, minWidth, ownHome);
-
-  const header = scrubLinesWithWrapCheck(frame.headerLines, headerWrapped, ownHome);
-  const body = scrubLinesWithWrapCheck(frame.bodyLines, bodyWrapped, ownHome);
-  const prompt = scrubLinesWithWrapCheck(frame.promptLines, promptWrapped, ownHome);
-  if (header === null || body === null || prompt === null) return null;
-  if (bashTarget !== null && !bashShownMatchesStatus(body, bashTarget, ownHome)) return null;
-
-  const shown = [header, frame.dashedLine, body, frame.dashedLine, prompt].join("\n");
-  return holdsAnyHomePath(shown, ownHome) ? null : shown;
+  const hasWrap =
+    hasWrappedHomeInLines(frame.subtitleLines, subtitleMinWidth, ownHome) ||
+    hasWrappedHomeInLines(frame.bodyLines, minWidth, ownHome) ||
+    hasWrappedHomeInLines(frame.promptLines, minWidth, ownHome);
+  if (hasWrap) return null;
+  let shown = frame.original;
+  if (bashTarget !== null) {
+    const body = scrubBashCommandBody(frame.bodyLines, bashTarget, ownHome);
+    if (body === null) return null;
+    const header = frame.headerLines.join("\n");
+    const prompt = frame.promptLines.join("\n");
+    shown = [header, frame.dashedLine, body, frame.dashedLine, prompt].join("\n");
+  }
+  return holdsDisallowedText(shown, ownHome) ? null : shown;
 }
