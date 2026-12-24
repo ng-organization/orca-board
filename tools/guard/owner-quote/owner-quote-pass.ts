@@ -11,6 +11,7 @@ import {
 import { join } from "node:path";
 import {
   OwnerQuoteCacheError,
+  OwnerQuoteTooRepetitiveError,
   compareCodeUnitOrder,
   getErrorCode,
   type OwnerQuoteLockHolder,
@@ -263,6 +264,9 @@ export function formatSafeOwnerQuoteError(err: unknown, actionVerb: "推" | "发
   if (err instanceof OwnerQuoteCacheError) {
     const detail = sanitizeOwnerQuoteCodeToken(err.fsCode ?? undefined);
     return formatCacheErrorDetail(err.code, detail, err.lockHolder, actionVerb);
+  }
+  if (err instanceof OwnerQuoteTooRepetitiveError) {
+    return `${err.where ?? "外发内容"}：内容重复太多查不了，不能查就不${actionVerb}；请拆小再${actionVerb}。`;
   }
   const fsCode = sanitizeOwnerQuoteCodeToken(getErrorCode(err));
   const detail = fsCode !== null ? `io_error:${fsCode}` : "internal_error";

@@ -13,6 +13,7 @@ import {
   scanWithOptionalPublicMainSession,
 } from "./owner-quote-public-main.ts";
 import {
+  checkNamed,
   collectGitPushQuoteFindings,
   findMatchedLineRanges,
   formatLineRangeLabel,
@@ -165,12 +166,18 @@ function hasAnyGhPartQuoteHit(
   checkText: (text: string) => OwnerQuoteCheckResult,
 ): boolean {
   for (const part of parts) {
-    if (checkText(part.text).matched) return true;
+    if (checkNamed(() => part.label, () => checkText(part.text).matched)) return true;
   }
-  if (parts.length > 1 && checkText(parts.map((p) => p.text).join("\n")).matched) {
-    return true;
-  }
-  return false;
+  return parts.length > 1 && isJoinedPartsHit(parts, checkText);
+}
+
+const JOINED_PARTS_LABEL = "合并后的外发内容";
+
+function isJoinedPartsHit(
+  parts: readonly OutboundPassTextPart[],
+  checkText: (text: string) => OwnerQuoteCheckResult,
+): boolean {
+  return checkNamed(() => JOINED_PARTS_LABEL, () => checkText(parts.map((p) => p.text).join("\n")).matched);
 }
 
 function scanGhPartsInSession(params: {
@@ -191,13 +198,14 @@ function scanGhPartsInSession(params: {
     collectFindings: (checkText) => {
       const findings: string[] = [];
       for (const part of params.parts) {
-        for (const range of findMatchedLineRanges(splitTextToNumberedLines(part.text), checkText)) {
+        const ranges = checkNamed(() => part.label, () => findMatchedLineRanges(splitTextToNumberedLines(part.text), checkText));
+        for (const range of ranges) {
           findings.push(`- ${part.label} ${formatLineRangeLabel(range)}`);
         }
       }
       if (findings.length === 0 && params.parts.length > 1) {
-        if (checkText(params.parts.map((p) => p.text).join("\n")).matched) {
-          findings.push("- 合并后的外发内容");
+        if (isJoinedPartsHit(params.parts, checkText)) {
+          findings.push(`- ${JOINED_PARTS_LABEL}`);
         }
       }
       return findings;
