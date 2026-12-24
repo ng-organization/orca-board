@@ -18,6 +18,7 @@ import {
   prGuardOutputs,
   runBashSteps,
   unwrap,
+  type BashRun,
   type BashStep,
   type CiJob,
   type CiStep,
@@ -276,23 +277,31 @@ function gateBaseScope(
   return { scenario, needs, matrix: {}, strategy: {}, steps: {}, env: {}, status };
 }
 
-interface GateStepResult {
+export interface StepResult {
   readonly failed: boolean;
   readonly steps: Readonly<Record<string, unknown>>;
   readonly line: string | null;
   readonly output: string;
 }
 
-function runGateStep(ci: CiWorkflow, job: CiJob, step: CiStep, index: number, pre: Scope): GateStepResult {
+/** 照 GitHub 的规则推进一步：判 if、跑 run、记 steps.<id> 和任务是否已经失败；脚本怎么跑由 exec 定。 */
+export function runStep(
+  ci: CiWorkflow,
+  job: CiJob,
+  step: CiStep,
+  index: number,
+  pre: Scope,
+  exec: (bash: BashStep) => BashRun,
+): StepResult {
   const failedBefore = pre.status.failure;
   const scope: Scope = { ...pre, env: layerEnv([ci.env, job.env, step.env], pre) };
-  if (!isActive(step.if, scope) || step.run === undefined) return { failed: failedBefore, steps: pre.steps, line: null, output: "" };
+  if (!isActive(step.if, scope) || step.run === undefined) {
+    const skipped = { outputs: {}, outcome: "skipped", conclusion: "skipped" };
+    const steps = step.id === undefined ? pre.steps : { ...pre.steps, [step.id]: skipped };
+    return { failed: failedBefore, steps, line: null, output: "" };
+  }
   const shell = step.shell === undefined ? {} : { shell: step.shell };
-  const [run] = runBashSteps([{ script: interpolateIn(step.run, scope), env: scope.env, ...shell }], {
-    scenario: pre.scenario,
-    realNode: true,
-  });
-  if (run === undefined) throw new Error("runBashSteps 没返回结果");
+  const run = exec({ script: interpolateIn(step.run, scope), env: scope.env, ...shell });
   const outcome = run.exitCode === 0 ? "success" : "failure";
   const tolerated = outcome === "failure" && isOn(step["continue-on-error"], scope);
   const steps =
@@ -301,6 +310,12 @@ function runGateStep(ci: CiWorkflow, job: CiJob, step: CiStep, index: number, pr
       : { ...pre.steps, [step.id]: { outputs: run.outputs, outcome, conclusion: tolerated ? "success" : outcome } };
   const line = `「${stepLabel(step, index)}」退出码 ${String(run.exitCode)}`;
   return { failed: failedBefore || (outcome === "failure" && !tolerated), steps, line, output: `${run.stdout}${run.stderr}` };
+}
+
+function runOne(bash: BashStep, scenario: ScenarioName): BashRun {
+  const [run] = runBashSteps([bash], { scenario, realNode: true });
+  if (run === undefined) throw new Error("runBashSteps 没返回结果");
+  return run;
 }
 
 /** 按给定的上游结果真跑汇总 job（node 用真的，pnpm 等仍是替身），逐步按 if / continue-on-error 推进。 */
@@ -316,12 +331,12 @@ export function runGate(
   const base = gateBaseScope(scenario, results, guardOutputsOverride, runCancelled);
   if (!isActive(job.if, base)) return { ran: false, red: false, trace: ["check 的 if 判假，整个 job 被跳过"], output: "" };
   // 整遍被取消后，写了 always() 的任务照样起、步骤照常跑，所以步骤这一级不受 runCancelled 影响。
-  let state: GateStepResult = { failed: false, steps: {}, line: null, output: "" };
+  let state: StepResult = { failed: false, steps: {}, line: null, output: "" };
   const trace: string[] = [];
   const output: string[] = [];
   for (const [index, step] of job.steps.entries()) {
     const status = { success: !state.failed, failure: state.failed, cancelled: false };
-    state = runGateStep(ci, job, step, index, { ...base, steps: state.steps, status });
+    state = runStep(ci, job, step, index, { ...base, steps: state.steps, status }, (bash) => runOne(bash, scenario));
     if (state.line !== null) trace.push(state.line);
     output.push(state.output);
   }

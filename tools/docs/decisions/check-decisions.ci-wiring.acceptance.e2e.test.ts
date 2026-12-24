@@ -11,6 +11,8 @@ import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { loadCi, type ScenarioName } from "../../testing/fixtures/ci-workflow-scenario.e2e-helper.ts";
+import { stepsRunWhenGreen } from "../../ci-guards/static-report/ci-workflow-run-job.e2e-helper.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const WORK_PREFIX = join(tmpdir(), "orca-acceptance-218-ci-");
@@ -214,6 +216,12 @@ function evaluateEnv(raw: RawEnv, context: Context): Record<string, string> {
 
 // ---- 四种事件下跑那一步 ----
 
+/** 步骤跑不跑照整个任务全绿走一遍认：static 的步骤条件要看前面步骤的结果，单看这一步判不出来。 */
+function scenarioOf(scenario: Scenario): ScenarioName {
+  if (scenario.event === "merge_group") return "merge-group";
+  return scenario.mode === "normal" ? "pr-normal" : "pr-check-adjustment";
+}
+
 interface Scenario {
   readonly name: string;
   readonly event: "pull_request" | "merge_group" | "push";
@@ -300,11 +308,12 @@ async function simulate(scenario: Scenario): Promise<(string | null)[]> {
   await chmod(join(work, "bin", "pnpm"), 0o755);
   const workflow = WorkflowSchema.parse(parseYaml(await readFile(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8")));
   const bases: (string | null)[] = [];
-  for (const job of Object.values(workflow.jobs)) {
+  for (const [jobId, job] of Object.entries(workflow.jobs)) {
     const jobEnv = { ...evaluateEnv(workflow.env, contextFor(scenario, {})), ...evaluateEnv(job.env, contextFor(scenario, {})) };
     const context = contextFor(scenario, jobEnv);
     const steps = evaluateIf(job.if, context) ? job.steps.filter((step) => step.run?.includes("check:decisions") === true) : [];
-    for (const step of steps.filter((candidate) => evaluateIf(candidate.if, context))) {
+    const ran = steps.length === 0 ? new Set<string>() : stepsRunWhenGreen(loadCi(), jobId, scenarioOf(scenario));
+    for (const step of steps.filter((candidate) => ran.has(candidate.run ?? ""))) {
       bases.push(...(await runStep(work, step, scenario, { ...jobEnv, ...evaluateEnv(step.env, context) })));
     }
   }

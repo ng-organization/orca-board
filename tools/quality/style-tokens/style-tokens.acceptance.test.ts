@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { checkStyleTokens } from "../check-style-tokens.ts";
+import { ignoresTrigger } from "../../ci-guards/static-report/step-condition.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const SCRIPT_NAME = "check:style-tokens";
@@ -98,7 +99,7 @@ function alwaysRuns(condition: z.infer<typeof IfSchema>): boolean {
   return condition === undefined || condition === true || (typeof condition === "string" && ALWAYS_RUNS_IF_RE.test(condition));
 }
 
-/** PR 和合并队列每次都跑：不带条件，或者只跳过合进主干那一遍。只用在 job 上，步骤仍然不许带条件。 */
+/** PR 和合并队列每次都跑：不带条件，或者只跳过合进主干那一遍。只用在 job 上，步骤用 ignoresTrigger。 */
 function jobAlwaysRunsBeforeMerge(condition: z.infer<typeof IfSchema>): boolean {
   return alwaysRuns(condition) || (typeof condition === "string" && condition.trim() === SKIPS_ONLY_MAIN_PUSH_IF);
 }
@@ -123,13 +124,13 @@ describe("#324 1 pnpm run check:style-tokens 存在，pnpm run check 和 CI 都�
     expect((scripts["check"] ?? "").split("&&").map((part) => part.trim())).toContain(`pnpm run ${SCRIPT_NAME}`);
   });
 
-  it("#324 1：CI 有一步跑 pnpm run check:style-tokens，PR 和合并队列每次都跑（步骤不带条件，所在的 job 最多只跳过合进主干那一遍，#1344）、失败就让 CI 红", async () => {
+  it("#324 1：CI 有一步跑 pnpm run check:style-tokens，PR 和合并队列每次都跑（步骤不按触发情形挑着跑，所在的 job 最多只跳过合进主干那一遍，#1344）、失败就让 CI 红", async () => {
     const workflow = WorkflowSchema.parse(parseYaml(await readFile(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8")));
     const steps = Object.values(workflow.jobs).flatMap((job) =>
       (job.steps ?? [])
         .filter((step) => RUN_LINE_RE.test(step.run ?? ""))
         .map((step) => ({
-          runsBeforeEveryMerge: jobAlwaysRunsBeforeMerge(job.if) && alwaysRuns(step.if),
+          runsBeforeEveryMerge: jobAlwaysRunsBeforeMerge(job.if) && ignoresTrigger(step.if),
           failsCi: failsTheJob(job["continue-on-error"]) && failsTheJob(step["continue-on-error"]),
         })),
     );

@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { ignoresTrigger } from "../../ci-guards/static-report/step-condition.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const CHECK_RUN = "pnpm run check:external-scripts";
@@ -23,7 +24,7 @@ const WorkflowSchema = z.object({
   jobs: z.looseObject({ static: z.object({ if: CondSchema, "continue-on-error": CondSchema, steps: z.array(StepSchema) }) }),
 });
 
-it("#1208 留言一.5：ci.yml 的 static 有一步跑它，紧跟在 check:stopgap 后面，带 GITHUB_TOKEN；这一步不带条件，所在的 job 只有「不是 push」这一个条件，失败就红", async () => {
+it("#1208 留言一.5：ci.yml 的 static 有一步跑它，紧跟在 check:stopgap 后面，带 GITHUB_TOKEN；这一步不按触发情形挑着跑，所在的 job 只有「不是 push」这一个条件，失败就红", async () => {
   const workflow = WorkflowSchema.parse(parseYaml(await readFile(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8")));
   const job = workflow.jobs.static;
   const runs = job.steps.map((step) => (step.run ?? "").trim());
@@ -32,5 +33,7 @@ it("#1208 留言一.5：ci.yml 的 static 有一步跑它，紧跟在 check:stop
   const step = job.steps[runs.indexOf(CHECK_RUN)];
   expect(step?.env?.["GITHUB_TOKEN"]).toMatch(TOKEN_RE);
   expect(job.if).toBe(JOB_IF);
-  expect([job["continue-on-error"], step?.if, step?.["continue-on-error"]]).toEqual([undefined, undefined, undefined]);
+  expect([job["continue-on-error"], step?.["continue-on-error"]]).toEqual([undefined, undefined]);
+  // 前面的检查红了这一步也要跑，只能靠步骤条件。
+  expect(ignoresTrigger(step?.if)).toBe(true);
 });

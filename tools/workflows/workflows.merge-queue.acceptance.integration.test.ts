@@ -24,6 +24,8 @@ import {
   type WorkflowStep,
 } from "./merge-queue.acceptance.integration-helper.ts";
 import { evaluateWorkflowFilePolicies, extractWorkflowTriggerEvents } from "./policy.ts";
+import { loadCi } from "../testing/fixtures/ci-workflow-scenario.e2e-helper.ts";
+import { stepsRunWhenGreen } from "../ci-guards/static-report/ci-workflow-run-job.e2e-helper.ts";
 
 const CI = ".github/workflows/ci.yml";
 const SECRETS = ".github/workflows/secrets.yml";
@@ -62,6 +64,11 @@ const PushFilterSchema = z
 const RawNeedsSchema = z.object({ needs: z.union([z.string(), z.array(z.string())]).optional() });
 const RawJobsSchema = z.object({ jobs: z.record(z.string(), RawNeedsSchema) });
 const TEST_PROJECTS = ["unit", "integration", "e2e"] as const;
+const STATIC_RUNS = stepsRunWhenGreen(loadCi(), "static", "merge-group");
+
+function stepRunsUnderMergeGroup(step: WorkflowStep): boolean {
+  return conditionUnderMergeGroup(step.if, true) || (step.run !== undefined && STATIC_RUNS.has(step.run));
+}
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -113,7 +120,7 @@ function activeStepProblems(
   if (job === undefined) return [];
   const steps = job.steps.filter(matches);
   if (steps.length === 0) return [`缺少${label}步骤`];
-  const active = steps.filter((s) => conditionUnderMergeGroup(s.if, true));
+  const active = steps.filter(stepRunsUnderMergeGroup);
   if (active.length === 0) return [`${label}步骤在 merge_group 下被 if 跳过`];
   if (active.every((s) => conditionUnderMergeGroup(s["continue-on-error"], false))) {
     return [`${label}步骤设了 continue-on-error，失败也算过`];
@@ -178,7 +185,7 @@ function basesUnderMergeGroup(script: string): { failures: string[]; bases: (str
   const failures: string[] = [...problems];
   const bases: (string | null)[] = [];
   for (const job of jobs) {
-    for (const step of job.steps.filter((s) => invokesScript(s.run, script) && conditionUnderMergeGroup(s.if, true))) {
+    for (const step of job.steps.filter((s) => invokesScript(s.run, script) && stepRunsUnderMergeGroup(s))) {
       const result = runStepUnderMergeGroup(ci, job, step);
       if (result.exitCode !== 0) failures.push(`步骤「${step.name ?? script}」在 merge_group 下退出码 ${String(result.exitCode)}：${result.stderr}`);
       bases.push(...result.calls.filter((c) => c.includes(script)).map((c) => baseArgOf(c, script)));
