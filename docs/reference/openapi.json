@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-e8b02831f6a8f2c7",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-e8b02831f6a8f2c7. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-760e7494fe086e63",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-760e7494fe086e63. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -565,6 +565,45 @@
                           "since"
                         ],
                         "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "own_background"
+                          },
+                          "since": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "names": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "count": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "since",
+                          "names",
+                          "count"
+                        ],
+                        "additionalProperties": false
                       }
                     ]
                   },
@@ -940,6 +979,45 @@
                         "required": [
                           "kind",
                           "since"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "own_background"
+                          },
+                          "since": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "names": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "count": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "exclusiveMinimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "since",
+                          "names",
+                          "count"
                         ],
                         "additionalProperties": false
                       }
@@ -1648,6 +1726,45 @@
                     "required": [
                       "kind",
                       "since"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "own_background"
+                      },
+                      "since": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "names": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "count": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "exclusiveMinimum": 0
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "since",
+                      "names",
+                      "count"
                     ],
                     "additionalProperties": false
                   }

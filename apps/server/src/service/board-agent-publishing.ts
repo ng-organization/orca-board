@@ -14,6 +14,7 @@ import {
   type ActiveMergeTaskSummary, type WorkGroupBoardContext,
 } from "./board-activity-state.ts";
 import { BoardConversationRounds } from "./board-conversation-rounds.ts";
+import { BoardStallJudgements } from "./board-stall-judgement.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
 import {
   buildScopedIds, durableSummaryEquals, parseHerdrAddress, projectSummaryEquals,
@@ -48,7 +49,7 @@ export interface BoardRuntimeState {
   readonly conversationSeqByAgentId: Map<AgentId, number>;
   readonly activityTracker: BoardActivityTracker;
   readonly conversationActivityProbe: BoardConversationRounds;
-  readonly stallMinutes: number;
+  readonly stallJudgements: BoardStallJudgements;
   activeMergeTasks: readonly ActiveMergeTaskSummary[];
   workGroupContext: WorkGroupBoardContext;
   readonly projectsById: Map<string, ProjectSummary>;
@@ -125,7 +126,7 @@ export function createBoardRuntimeState(
     conversationSeqByAgentId: new Map<AgentId, number>(),
     activityTracker,
     conversationActivityProbe: new BoardConversationRounds(options, activityTracker),
-    stallMinutes: options.limits?.stallMinutes ?? DEFAULT_STALL_MINUTES,
+    stallJudgements: new BoardStallJudgements(options.limits?.stallMinutes ?? DEFAULT_STALL_MINUTES),
     activeMergeTasks: [],
     workGroupContext: EMPTY_WORK_GROUP_BOARD_CONTEXT,
     lifecycleListeners: new Set<AgentLifecycleListener>(),

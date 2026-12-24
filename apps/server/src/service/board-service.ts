@@ -23,10 +23,11 @@ import {
 import { executeRenameAgent } from "./board-agent-rename.ts";
 import { executePinTerminal } from "./board-terminal-pin.ts";
 import {
-  applyActiveMergeTasksOnBoard, applyConversationUpdatedOnBoard,
+  applyActiveMergeTasksOnBoard, applyConversationUpdatedOnBoard, applyStallRoundOnBoard,
   applyWorkGroupContextOnBoard, buildOwnerProjectGroupsOnBoard,
 } from "./board-activity-events.ts";
 import type { ActiveMergeTaskSummary, WorkGroupBoardContext } from "./board-activity-state.ts";
+import type { StallRound } from "./board-stall-judgement.ts";
 import { executeWatchTerminalScreen, type WatchTerminalScreenResult } from "./terminal-screen-stream.ts";
 import { TerminalScreenStreamRegistry, executeResizeTerminalScreen, executeSendTerminalScreenInput } from "./terminal-screen-stream-registry.ts";
 
@@ -146,7 +147,7 @@ class BoardServiceImpl implements BoardService {
       serverTime: this.state.now().toISOString(),
       latestSeq: this.state.eventBus.getLatestSeq(),
       projects: filterProjectGroupsForIdentity(this.buildOwnerProjectGroups(), identity),
-      stallMinutes: this.state.stallMinutes,
+      stallMinutes: this.state.stallJudgements.stallMinutes,
     };
   }
 
@@ -174,7 +175,7 @@ class BoardServiceImpl implements BoardService {
       {
         getSnapshotProjects: () => this.buildOwnerProjectGroups(),
         getLiveAgents: () => this.buildOwnerProjectGroups().flatMap((project) => project.agents),
-        getStallMinutes: () => this.state.stallMinutes,
+        getStallMinutes: () => this.state.stallJudgements.stallMinutes,
       },
       signal, deviceId,
     );
@@ -253,6 +254,8 @@ class BoardServiceImpl implements BoardService {
 
   updateActiveMergeTasks(tasks: readonly ActiveMergeTaskSummary[]): void { applyActiveMergeTasksOnBoard(this.state, tasks); }
   updateWorkGroupContext(context: WorkGroupBoardContext): void { applyWorkGroupContextOnBoard(this.state, context); }
+
+  applyStallRound(round: StallRound): void { applyStallRoundOnBoard(this.state, round); }
 
   notifyQuestionsChanged(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void {
     this.state.eventBus.publishQuestionsChanged(changeKind, questionId, pendingCount);

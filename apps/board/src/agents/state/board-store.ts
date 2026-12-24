@@ -25,7 +25,7 @@ import {
   type DurableBoardEvent,
   type VapidRotationNotice,
 } from "./board-store-projection.ts";
-import { DEFAULT_STALL_MINUTES, patchAgentFromActivityEvent } from "./activity-waiting.ts";
+import { patchAgentFromActivityEvent } from "./activity-waiting.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
 
 export type BoardConnectionState =
@@ -71,7 +71,6 @@ export interface BoardStoreSnapshot {
   readonly questionsSyncTrigger: number;
   readonly latestVapidRotation: VapidRotationNotice | null;
   readonly pushDeliveryAlerts: readonly PushDeliveryAlertEvent[];
-  readonly stallMinutes: number;
 }
 
 export interface BoardStore {
@@ -149,15 +148,12 @@ class BoardStoreImpl extends ObservableState<BoardStoreSnapshot> implements Boar
     const affectsQuestions = durableEventAffectsQuestions(event, previousAgent);
     applyDurableBoardPayload(event, this.projectsById, this.agentsById, this.terminalsById);
     const grouped = summarizeProjectGroups(this.projectsById, this.agentsById, this.terminalsById);
-    const nextStallMinutes =
-      event.kind === "snapshot" ? (event.stallMinutes ?? DEFAULT_STALL_MINUTES) : this.snapshot.stallMinutes;
     this.setSnapshot({
       ...this.snapshot, ...grouped,
       hasSnapshot: this.snapshot.hasSnapshot || event.kind === "snapshot",
       lastAppliedDurableSeq: nextDurableSeq,
       serverTimeOffsetMs: computeServerOffset(event.serverTime, localNowMs, this.snapshot.serverTimeOffsetMs),
       questionsSyncTrigger: affectsQuestions ? this.snapshot.questionsSyncTrigger + 1 : this.snapshot.questionsSyncTrigger,
-      stallMinutes: nextStallMinutes,
       errorCode: null,
       errorDetail: null,
     });

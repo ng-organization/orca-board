@@ -5,12 +5,7 @@ import type {
   AgentWaitingOn,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import {
-  formatStatusDuration,
-  MS_PER_MINUTE,
-} from "../../shared/store/duration.ts";
-
-export const DEFAULT_STALL_MINUTES = 20;
+import { formatStatusDuration } from "../../shared/store/duration.ts";
 
 function isSameWaitingOn(
   a: AgentWaitingOn | null | undefined,
@@ -23,6 +18,9 @@ function isSameWaitingOn(
   if (a.kind !== b.kind || a.since !== b.since) return false;
   if (a.kind === "merge_queue" && b.kind === "merge_queue") {
     return a.prNumber === b.prNumber && a.position === b.position;
+  }
+  if (a.kind === "own_background" && b.kind === "own_background") {
+    return a.count === b.count && a.names.length === b.names.length && a.names.every((name, idx) => name === b.names[idx]);
   }
   if (a.kind === "children" && b.kind === "children") {
     if (a.count !== b.count || a.names.length !== b.names.length) return false;
@@ -40,40 +38,6 @@ function isSameAnomaly(
     return false;
   }
   return a.kind === b.kind && a.since === b.since;
-}
-
-export function resolveEffectiveAnomaly(
-  agent: AgentSummary,
-  referenceNowMs: number | undefined,
-  stallMinutes: number = DEFAULT_STALL_MINUTES,
-): AgentAnomaly | null {
-  if (agent.anomaly !== undefined && agent.anomaly !== null) {
-    return agent.anomaly;
-  }
-  if (
-    referenceNowMs === undefined ||
-    !Number.isFinite(referenceNowMs) ||
-    referenceNowMs <= 0
-  ) {
-    return null;
-  }
-  if (
-    agent.waitingOn?.kind === "merge_queue" ||
-    agent.waitingOn?.kind === "children"
-  ) {
-    return null;
-  }
-  if (agent.status !== "working") return null;
-  if (agent.lastActivityAt === undefined) return null;
-  const lastIso = agent.lastActivityAt;
-  const lastMs = Date.parse(lastIso);
-  if (!Number.isFinite(lastMs)) return null;
-  const thresholdMs =
-    (stallMinutes > 0 ? stallMinutes : DEFAULT_STALL_MINUTES) * MS_PER_MINUTE;
-  if (referenceNowMs - lastMs >= thresholdMs) {
-    return { kind: "stalled", since: lastIso };
-  }
-  return null;
 }
 
 export type AnomalyTone = "waiting" | "muted" | "danger";
@@ -101,12 +65,8 @@ export function resolveAnomalyBadgeColorClass(anomaly: AgentAnomaly): string {
   }
 }
 
-export function attentionSinceOfAgent(
-  agent: AgentSummary,
-  referenceNowMs?: number,
-  stallMinutes: number = DEFAULT_STALL_MINUTES,
-): string | null {
-  const anomaly = resolveEffectiveAnomaly(agent, referenceNowMs, stallMinutes);
+export function attentionSinceOfAgent(agent: AgentSummary): string | null {
+  const anomaly = agent.anomaly ?? null;
   if (anomaly !== null && agent.status === "waiting") {
     return anomaly.since <= agent.statusSince
       ? anomaly.since
@@ -120,12 +80,10 @@ export function attentionSinceOfAgent(
 export function compareAgentsByAttention(
   a: AgentSummary,
   b: AgentSummary,
-  referenceNowMs: number | undefined,
-  stallMinutes: number,
   compareTier: (a: AgentSummary, b: AgentSummary) => number,
 ): number {
-  const aSince = attentionSinceOfAgent(a, referenceNowMs, stallMinutes);
-  const bSince = attentionSinceOfAgent(b, referenceNowMs, stallMinutes);
+  const aSince = attentionSinceOfAgent(a);
+  const bSince = attentionSinceOfAgent(b);
   if ((aSince !== null) !== (bSince !== null)) return aSince !== null ? -1 : 1;
   if (aSince !== null && bSince !== null && aSince !== bSince) {
     return aSince < bSince ? -1 : 1;
@@ -134,6 +92,22 @@ export function compareAgentsByAttention(
   if (tierDiff !== 0) return tierDiff;
   if (a.name !== b.name) return a.name < b.name ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function formatOwnBackgroundLabel(
+  locale: Locale,
+  waitingOn: Extract<AgentWaitingOn, { kind: "own_background" }>,
+  referenceNowMs: number,
+): LocalizedText {
+  const duration = formatStatusDuration(locale, waitingOn.since, referenceNowMs);
+  if (waitingOn.names.length > 0) {
+    const what = waitingOn.names.join(t(locale, "board.waiting_children_sep"));
+    return t(locale, "board.waiting_background_named", { what, duration });
+  }
+  if (waitingOn.count !== null) {
+    return t(locale, "board.waiting_background_count", { count: waitingOn.count, duration });
+  }
+  return t(locale, "board.waiting_background_cpu", { duration });
 }
 
 function formatWaitingOnLabel(
@@ -172,6 +146,8 @@ function formatWaitingOnLabel(
     }
     case "owner":
       return t(locale, "board.waiting_owner");
+    case "own_background":
+      return formatOwnBackgroundLabel(locale, waitingOn, referenceNowMs);
   }
 }
 

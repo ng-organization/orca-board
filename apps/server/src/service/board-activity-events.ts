@@ -18,6 +18,7 @@ import {
   type BoardActivityTracker,
   type WorkGroupBoardContext,
 } from "./board-activity-state.ts";
+import type { BoardStallJudgements, StallRound } from "./board-stall-judgement.ts";
 import {
   loadActiveCrashEntries,
   type PublishedEntry,
@@ -77,7 +78,7 @@ export interface BoardActivityEventState {
   readonly addressByAgentId: ReadonlyMap<AgentId, string>;
   readonly terminalsByAddress: ReadonlyMap<string, HerdrTerminal>;
   readonly activityTracker: BoardActivityTracker;
-  readonly stallMinutes: number;
+  readonly stallJudgements: BoardStallJudgements;
   activeMergeTasks: readonly ActiveMergeTaskSummary[];
   workGroupContext: WorkGroupBoardContext;
 }
@@ -130,7 +131,7 @@ function buildActivityDecorateOptions(state: BoardActivityEventState) {
     terminalsByAddress: state.terminalsByAddress,
     activeMergeTasks: state.activeMergeTasks,
     workGroupContext: state.workGroupContext,
-    stallMinutes: state.stallMinutes,
+    stallJudgements: state.stallJudgements,
     nowMs: state.now().getTime(),
   };
 }
@@ -244,6 +245,12 @@ export function applyWorkGroupContextOnBoard(
 ): void {
   const prev = snapshotBoardLiveFields(state);
   state.workGroupContext = context;
+  emitLiveDiff(state, prev);
+}
+
+export function applyStallRoundOnBoard(state: BoardActivityEventState, round: StallRound): void {
+  const prev = snapshotBoardLiveFields(state);
+  state.stallJudgements.apply(round);
   emitLiveDiff(state, prev);
 }
 

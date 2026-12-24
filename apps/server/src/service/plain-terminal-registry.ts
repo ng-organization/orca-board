@@ -16,6 +16,7 @@ import {
 } from "./board-activity-state.ts";
 import { plainTerminalSummaryEquals, projectSummaryEquals, type TerminalParentLabels } from "./board-helpers.ts";
 import type { PublishedEntry } from "./board-machine-registry.ts";
+import type { BoardStallJudgements } from "./board-stall-judgement.ts";
 import {
   machineReachabilityField,
   projectLivePlainTerminal,
@@ -72,7 +73,7 @@ export function buildDecoratedOwnerProjects(params: {
   readonly terminalsByAddress?: ReadonlyMap<string, HerdrTerminal>;
   readonly activeMergeTasks?: readonly ActiveMergeTaskSummary[];
   readonly workGroupContext?: WorkGroupBoardContext;
-  readonly stallMinutes?: number;
+  readonly stallJudgements?: BoardStallJudgements;
   readonly nowMs?: number;
 }): ProjectGroup[] {
   const baseSummaries = [...params.publishedByAgentId.values()].map((e) => {
@@ -89,7 +90,7 @@ export function buildDecoratedOwnerProjects(params: {
     params.terminalsByAddress !== undefined &&
     params.activeMergeTasks !== undefined &&
     params.workGroupContext !== undefined &&
-    params.stallMinutes !== undefined &&
+    params.stallJudgements !== undefined &&
     params.nowMs !== undefined
       ? decorateAgentsWithActivityAndAnomaly({
           agents: baseSummaries,
@@ -98,7 +99,7 @@ export function buildDecoratedOwnerProjects(params: {
           terminalsByAddress: params.terminalsByAddress,
           activeMergeTasks: params.activeMergeTasks,
           workGroupContext: params.workGroupContext,
-          stallMinutes: params.stallMinutes,
+          stallJudgements: params.stallJudgements,
           nowMs: params.nowMs,
         })
       : baseSummaries;

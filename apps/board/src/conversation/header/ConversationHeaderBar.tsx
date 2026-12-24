@@ -9,8 +9,6 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useRef, useState, type ReactElement } from "react";
 import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
 import {
-  DEFAULT_STALL_MINUTES,
-  resolveEffectiveAnomaly,
 } from "../../agents/state/activity-waiting.ts";
 import {
   formatAgentDisplayName,
@@ -39,7 +37,6 @@ export interface ConversationHeaderBarProps {
   readonly quota?: GetAgentQuotaOutput | null | undefined;
   readonly quotaFetchFailure?: AgentQuotaFetchFailure | null | undefined;
   readonly referenceNowMs?: number | undefined;
-  readonly stallMinutes?: number | undefined;
   readonly isDisconnected?: boolean;
   readonly manualTerminalMode: boolean;
   readonly sessionsOpen?: boolean;
@@ -210,8 +207,7 @@ function resolveHeaderChrome(props: ConversationHeaderBarProps, displayName: str
       showMenu: false,
     };
   }
-  const stallMinutes = props.stallMinutes ?? DEFAULT_STALL_MINUTES;
-  const anomaly = agent !== null ? resolveEffectiveAnomaly(agent, props.referenceNowMs, stallMinutes) : null;
+  const anomaly = agent?.anomaly ?? null;
   return {
     surfaceClass: "bg-bg-page",
     leftControl: <MobileDrawerTrigger locale={locale} />,
