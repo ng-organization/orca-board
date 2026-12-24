@@ -6,7 +6,7 @@
 //     createWorkGroupService({ ..., getOrchestration?: () => LiveOrchestrationTables })
 //     createQuestionService({ ..., getOrchestration?: () => Pick<LiveOrchestrationTables, "roles"> })
 //     createQuotaService({ ..., getOrchestration?: () => Pick<LiveOrchestrationTables, "accountBindings"> })
-//     createCoreBoardAndWorkGroups({ ..., orchestration, getOrchestration? })：原样转给工作组服务。
+//     createCoreBoardAndWorkGroups({ ..., orchestration, getOrchestration })：必填，原样转给工作组服务。
 //   巡检由工作组服务自己创建，怎么把当前配置交给它由工人定，测试只经 waitAllWorkGroups 看结果。
 // - 传了 getOrchestration 就以它为准，原来的 configVersion / roles / aiPrograms / workflow / accountBindings 不再看；
 //   没传就照旧用那几项（现有测试都不传，行为不变）。这里两样都传，静态那几项永远是启动时的旧配置。
@@ -79,7 +79,7 @@ function launchView(run: RunRecord): LaunchView {
   };
 }
 
-export interface LiveConfig {
+interface LiveConfig {
   current: LoadedOrchestrationConfig;
   readonly initial: LoadedOrchestrationConfig;
   readonly next: LoadedOrchestrationConfig;
@@ -91,7 +91,7 @@ export async function loadLiveConfig(oldToml: string = OLD_TOML, newToml: string
   return { current: initial, initial, next };
 }
 
-export interface Gate {
+interface Gate {
   readonly promise: Promise<void>;
   readonly open: () => void;
 }
@@ -101,7 +101,7 @@ export function createGate(): Gate {
   return { promise: promise.then(() => undefined), open: () => { resolve(undefined); } };
 }
 
-export interface HeldCall {
+interface HeldCall {
   /** 后台已经发出这次调用、正停在里面。 */
   readonly entered: Promise<void>;
   readonly release: () => void;
@@ -153,7 +153,7 @@ export const OTHER_PROJECT_RESOLVER: ProjectResolverPort = {
   clearCache: () => undefined,
 };
 
-export interface LiveBoard {
+interface LiveBoard {
   readonly logger: ServerLogger;
   readonly store: StoragePort;
   readonly authService: AuthService;
@@ -196,7 +196,7 @@ export async function createLiveWorkGroupService(
   return service;
 }
 
-export interface LiveWorkGroups {
+interface LiveWorkGroups {
   readonly core: FakeWorkGroupCore;
   readonly wiring: WiringCore;
   readonly service: WorkGroupService;
