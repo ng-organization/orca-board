@@ -94,3 +94,80 @@ describe("验收 2：配置非法值报来源、行号与字段路径", () => {
     expect(["projects.example/repo.merge_method", "projects.\"example/repo\".merge_method"]).toContain(issue.path);
   });
 });
+
+// #1546：项目设置里的 generated_files（程序生成、几张单可以同时改的文件）。
+const loadProjects = (lines: readonly string[]): ReturnType<typeof loadOrchestrationConfig> =>
+  loadOrchestrationConfig({ localOverrideToml: `${lines.join("\n")}\n` });
+
+const HEAD = '[projects."example/repo"]';
+const OPENAPI = '{ path = "docs/reference/openapi.json", command = "pnpm run generate:openapi" }';
+
+const generated = (...entries: readonly string[]): readonly string[] => [HEAD, "generated_files = [", ...entries.map((entry) => `  ${entry},`), "]"];
+
+const entryFor = (path: string): string => `{ path = ${JSON.stringify(path)}, command = "make gen" }`;
+
+/** 第一条是好的，第二条是被测的那条；报错要指到第二条，行号落在 generated_files 这一块里。 */
+async function loadSecondEntry(entry: string): Promise<{ readonly issue: IssueLocation; readonly lineCount: number }> {
+  const lines = generated(OPENAPI, entry);
+  return { issue: await firstIssue(`${lines.join("\n")}\n`), lineCount: lines.length };
+}
+
+const secondEntryPath = (field: string): RegExp => new RegExp(`^projects\\.("?)example/repo\\1\\.generated_files\\.1${field}$`, "u");
+
+describe("程序生成的文件：projects.<项目>.generated_files（标准 8）", () => {
+  it("读出路径和重新生成的命令，路径统一过写法；主干上有没有不在这儿查", async () => {
+    const config = await loadProjects(generated(
+      OPENAPI,
+      '{ path = "./packages//没有这个 目录/", command = "make gen" }',
+      entryFor("app/[id].gen.ts"),
+    ));
+    expect(config.projectOverrides).toEqual([{
+      id: "example/repo",
+      generatedFiles: [
+        { path: "docs/reference/openapi.json", command: "pnpm run generate:openapi" },
+        { path: "packages/没有这个 目录", command: "make gen" },
+        { path: "app/[id].gen.ts", command: "make gen" },
+      ],
+    }]);
+  });
+
+  it("各项目各写各的；没写这一项的项目读出来跟原来一样", async () => {
+    const config = await loadProjects([
+      ...generated(OPENAPI),
+      '[projects."other/repo"]', `generated_files = [${entryFor("dist")}]`,
+      '[projects."plain/repo"]', 'merge_method = "squash"',
+    ]);
+    expect(config.projectOverrides).toEqual([
+      { id: "example/repo", generatedFiles: [{ path: "docs/reference/openapi.json", command: "pnpm run generate:openapi" }] },
+      { id: "other/repo", generatedFiles: [{ path: "dist", command: "make gen" }] },
+      { id: "plain/repo", mergeMethod: "squash" },
+    ]);
+  });
+
+  it.each(["", ".", "./", "/srv/out.json", "../out.json", "docs/../out.json", "docs/*.json", "docs/v?.json", "docs/{a,b}.json"])(
+    "路径写法不对，读设置时就报错：%j",
+    async (path) => {
+      const { issue, lineCount } = await loadSecondEntry(entryFor(path));
+      expect(issue.source).toBe("orchestration.toml");
+      expect(issue.path).toMatch(secondEntryPath("\\.path"));
+      expect(issue.line).toBeGreaterThanOrEqual(2);
+      expect(issue.line).toBeLessThanOrEqual(lineCount);
+    },
+  );
+
+  it.each([
+    { name: "没写重新生成的命令", entry: '{ path = "dist" }', field: "\\.command" },
+    { name: "命令是空的", entry: '{ path = "dist", command = "" }', field: "\\.command" },
+    { name: "命令只有空格", entry: '{ path = "dist", command = "   " }', field: "\\.command" },
+    { name: "命令写成数组", entry: '{ path = "dist", command = ["make", "gen"] }', field: "\\.command" },
+    { name: "没写路径", entry: '{ command = "make gen" }', field: "\\.path" },
+    { name: "多写了不认识的键", entry: '{ path = "dist", command = "make gen", cmd = "x" }', field: "\\.cmd" },
+    { name: "只写了一个路径字符串", entry: '"dist"', field: "" },
+  ])("$name：读设置时就报错", async ({ entry, field }) => {
+    const { issue, lineCount } = await loadSecondEntry(entry);
+    expect(issue.source).toBe("orchestration.toml");
+    expect(issue.path).toMatch(secondEntryPath(field));
+    expect(issue.line).toBeGreaterThanOrEqual(2);
+    expect(issue.line).toBeLessThanOrEqual(lineCount);
+  });
+});

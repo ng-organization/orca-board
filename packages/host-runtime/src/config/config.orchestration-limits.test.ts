@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  ORCHESTRATION_DEFAULTS_TOML_PATH,
   OrchestrationConfigError,
   loadOrchestrationConfig,
   type LoadedOrchestrationConfig,
@@ -188,5 +190,32 @@ describe("#1028 标准3：非法配置精确报行号", () => {
     expect(issue.line ?? 0).toBeGreaterThanOrEqual(low);
     expect(issue.line ?? 0).toBeLessThanOrEqual(high);
     expect(issue.path).toMatch(path);
+  });
+});
+
+const bundled = readFileSync(ORCHESTRATION_DEFAULTS_TOML_PATH, "utf8");
+
+describe("一张单最多占多少文件：limits.claim_max_files（标准 3）", () => {
+  it("自带的默认表写着 60，读出来就是 60", async () => {
+    expect(bundled).toMatch(/^claim_max_files = 60$/mu);
+    expect((await loadOrchestrationConfig()).limits).toMatchObject({ claimMaxFiles: 60 });
+  });
+
+  it("默认表里没配这一项：读配置时就报错", async () => {
+    const without = bundled.replace(/^claim_max_files = .*\n/mu, "");
+    expect(without).not.toBe(bundled);
+    const loading = loadOrchestrationConfig({ defaultsToml: without });
+    await expect(loading).rejects.toThrow(OrchestrationConfigError);
+    await expect(loading).rejects.toMatchObject({ issues: [{ source: "orchestration-tables.toml", path: "limits.claim_max_files" }] });
+  });
+
+  it.each([1, 200])("本机改成 %d 就读出 %d，版本号跟着变", async (value) => {
+    const changed = await loadWith(["[limits]", `claim_max_files = ${String(value)}`]);
+    expect(changed.limits).toMatchObject({ claimMaxFiles: value });
+    expect(changed.version).not.toBe((await loadOrchestrationConfig()).version);
+  });
+
+  it.each(["0", "-1", "1.5", '"60"'])("写成 %s：报错指到本机那一行", async (value) => {
+    expect(await firstIssue(["[limits]", `claim_max_files = ${value}`])).toMatchObject({ source: OVERRIDE_PATH, line: 2, path: "limits.claim_max_files" });
   });
 });
