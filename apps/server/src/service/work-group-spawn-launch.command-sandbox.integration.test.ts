@@ -23,7 +23,7 @@ beforeAll(async () => {
     if (how === null || params.argv[0] !== "rm" || !/orca-(?:role|out)\./u.test(path)) return real(params);
     stuck.push(path);
     if (how === "throw") return Promise.reject(new Error("link lost"));
-    return Promise.resolve(fakeHcExecResult(how === "fail" ? { code: 1 } : { code: null, timed_out: true }));
+    return Promise.resolve(fakeHcExecResult(how === "fail" ? { code: 1 } : { code: null, timedOut: true }));
   };
   restore = () => { client.execOnMachine = real; };
 });
