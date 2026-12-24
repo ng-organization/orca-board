@@ -16,7 +16,9 @@ afterEach(async () => {
 });
 
 it("#1168 标准6 第1点：这一轮做完只挂着后台命令（1 条 / 3 条且框里有字 / 12 条且用时带小时 / 活着的比屏幕多），working、25 分钟没新输出，都不判卡住", async () => {
-  const [one, three, twelve, extra] = await Promise.all([1, 3, 12, 3].map((n) => spawnTree(claude(...sleepers(n)))));
+  const [one, three, twelve, extra] = await Promise.all([
+    spawnTree(claude(...sleepers(1))), spawnTree(claude(...sleepers(3))), spawnTree(claude(...sleepers(12))), spawnTree(claude(...sleepers(3))),
+  ]);
   const { server } = await bootWatchdog({
     terminals: [silentClaude("t1", one.pid), silentClaude("t2", three.pid), silentClaude("t3", twelve.pid), silentClaude("t4", extra.pid)],
     screens: {
@@ -42,7 +44,7 @@ it("#1168 标准6 第1点：那一句和输入框之间夹一行靠右的灰字�
 });
 
 it("#1168 标准6 第1点：挂着等候满一小时没有新输出照旧算卡住（59 分钟不算、61 分钟算），同一件事事件编号不变，不带隔轮标记", async () => {
-  const [under, over] = await Promise.all([0, 1].map(() => spawnTree(claude(sleeper))));
+  const [under, over] = await Promise.all([spawnTree(claude(sleeper)), spawnTree(claude(sleeper))]);
   const { server, scene } = await bootWatchdog({
     terminals: [silentClaude("t1", under.pid, 59), silentClaude("t2", over.pid, 61)],
     screens: { t1: parkedScreen(1), t2: parkedScreen(1) },
@@ -58,7 +60,7 @@ it("#1168 标准6 第1点：挂着等候满一小时没有新输出照旧算卡�
 });
 
 it("#1168 标准6 第1点（决定第 141 条）：上限读配置 background_wait_minutes；对接自己的后台命令超时是叫醒它自己", async () => {
-  const [under, over, liaison] = await Promise.all([0, 1, 2].map(() => spawnTree(claude(sleeper))));
+  const [under, over, liaison] = await Promise.all([spawnTree(claude(sleeper)), spawnTree(claude(sleeper)), spawnTree(claude(sleeper))]);
   const { server } = await bootWatchdog({
     terminals: [
       silentClaude("t1", under.pid, 25),
