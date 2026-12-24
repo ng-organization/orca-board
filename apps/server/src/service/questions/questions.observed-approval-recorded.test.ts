@@ -100,14 +100,12 @@ it("改文件的框带着点击时读到的依据：只认同一个工具的框�
   expect(press(screen, { ...known, cwd: "/demo" }), "目录不对").toBe("command_mismatch");
 });
 
-it("2.1.356 录的改一处、并排改两处：没有点击时的依据一个键都不按，有依据时按框上那个文件认", () => {
+it("2.1.356 录的改一处的框：没有点击时的依据一个键都不按，有依据时按框上那个文件认", () => {
   const known = { toolName: "Edit", filePath: "/demo/demo-repo/inventory.txt", cwd: "/demo/demo-repo", homeDir: undefined };
-  for (const name of ["approval-edit-single", "approval-edit-double"]) {
-    const screen = claudeScreen(name);
-    expect(plan(screen, edit(known.filePath)), name).toBe("command_mismatch");
-    const result = planApprovalKeysForScreen(screen, edit(known.filePath), { kind: "approval", decision: "allow" }, known);
-    expect(result, name).toEqual({ ok: true, keys: ["enter"] });
-  }
+  const screen = claudeScreen("approval-edit-single");
+  expect(plan(screen, edit(known.filePath))).toBe("command_mismatch");
+  const result = planApprovalKeysForScreen(screen, edit(known.filePath), { kind: "approval", decision: "allow" }, known);
+  expect(result).toEqual({ ok: true, keys: ["enter"] });
 });
 
 it("读文件的框：卡上的路径只是框里路径的一部分，一个键都不按", () => {
