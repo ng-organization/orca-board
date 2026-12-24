@@ -1,9 +1,9 @@
 // 提醒测试共用：假 Service Worker 宿主、内存 CacheStorage 与真实 service-worker.ts 冷启动装载，只有这一份。
 import { onTestFinished, vi } from "vitest";
 import type { AlertDisplayOptions, AlertWindowClientLike, ServiceWorkerPushHost } from "../../alerts/service-worker-push.ts";
-import { createFakeIndexedDb, type FakeIndexedDb, type IndexedDbDumpEntry } from "./board-alerts-data-test-fixture.ts";
+import { createFakeIndexedDb, type FakeIndexedDb } from "./board-alerts-data-test-fixture.ts";
 
-export { createFakeIndexedDb, type FakeIndexedDb, type IndexedDbDumpEntry };
+export { createFakeIndexedDb, type FakeIndexedDb };
 export const BOARD_ORIGIN = "https://board.example";
 
 function cacheKeyOf(req: RequestInfo | URL, origin: string = BOARD_ORIGIN): string {

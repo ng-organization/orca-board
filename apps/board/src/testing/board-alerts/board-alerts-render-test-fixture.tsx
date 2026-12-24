@@ -41,7 +41,7 @@ export function setViewport(width: number, height: number): void {
   Reflect.apply(fn, api, [{ width, height }]);
 }
 
-export function setWindowOriginUrl(url: string): void {
+function setWindowOriginUrl(url: string): void {
   const api: unknown = Reflect.get(window, "happyDOM");
   const fn: unknown = typeof api === "object" && api !== null ? Reflect.get(api, "setURL") : undefined;
   if (typeof fn !== "function") throw new Error("happy-dom setURL API missing");

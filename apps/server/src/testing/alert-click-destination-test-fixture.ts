@@ -25,11 +25,11 @@ import { IPHONE } from "./board-wide-layout-scrollbar-test-fixture.ts";
 
 const NavigateMessageSchema = z.looseObject({ agentId: z.string(), focus: z.string(), questionId: z.string().nullable(), url: z.string() });
 interface TapOutcome { readonly shown: number; readonly opened: readonly string[]; readonly focused: number; readonly messages: readonly z.infer<typeof NavigateMessageSchema>[] }
-export interface ShownPackedNotification { readonly navigate: string | undefined; readonly data: unknown }
+interface ShownPackedNotification { readonly navigate: string | undefined; readonly data: unknown }
 export interface PackedCacheDumpEntry { readonly bucket: string; readonly url: string; readonly text: string; readonly headers: Readonly<Record<string, string>> }
 type VmCacheInput = string | URL | Request;
 
-export interface VmCacheLike {
+interface VmCacheLike {
   match(req: VmCacheInput): Promise<Response | undefined>; matchAll(req?: VmCacheInput): Promise<readonly Response[]>;
   add(req: VmCacheInput): Promise<void>; addAll(reqs: Iterable<VmCacheInput>): Promise<void>;
   put(req: VmCacheInput, res: Response): Promise<void>; delete(req: VmCacheInput): Promise<boolean>; keys(req?: VmCacheInput): Promise<readonly Request[]>;
@@ -62,7 +62,7 @@ function createVmCache(origin: string): VmCacheLike {
   };
 }
 
-export function createVmCacheStorage(origin: string): VmCacheStorageLike {
+function createVmCacheStorage(origin: string): VmCacheStorageLike {
   const buckets = new Map<string, VmCacheLike>();
   return {
     match: async (req, opts) => {
