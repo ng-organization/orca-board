@@ -13,7 +13,7 @@ interface PipeColumnSplit {
 const NONSPACING_MARK_RE = /^\p{Mn}$/u;
 const DEFAULT_EMOJI_RE = /^\p{Emoji_Presentation}$/u;
 const AMBIGUOUS_TERMINAL_WIDTH_RE =
-  /[\u0000-\u001f\u007f-\u009f\u1160-\u11ff\u{1f1e6}-\u{1f1ff}\p{Cf}\p{Emoji_Modifier}\p{Variation_Selector}\p{Me}\p{Mc}]/u;
+  /[\u1160-\u11ff\u{1f1e6}-\u{1f1ff}\p{Cc}\p{Cf}\p{Emoji_Modifier}\p{Variation_Selector}\p{Me}\p{Mc}]/u;
 const PANEL_FILES_CHANGED_RE = /^\s*\d+ files? changed(?:\s|$)/u;
 const MIN_MAIN_PANE_COLUMNS = 20;
 
