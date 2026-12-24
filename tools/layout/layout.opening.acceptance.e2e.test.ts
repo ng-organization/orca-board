@@ -1,5 +1,5 @@
-// #195 验收预写：第 1、5 条（按块打开）。第 1 条的「主干零报错」在当前真实仓库上进程内跑全仓 checkLayout 和 dependency-cruiser；
-// 其余在小的临时工作区里用仓库真实规则跑进程内检查（不再反复拷贝 tools/ 和起子进程）。
+// #195 验收预写：第 1、5 条（按块打开）。本文件三条都在临时小工作区里用仓库真实规则跑：
+// 前两条跑进程内检查（不反复拷贝 tools/），第三条起子进程跑真实的 check:layout。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
