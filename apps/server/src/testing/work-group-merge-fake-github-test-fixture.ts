@@ -2,6 +2,8 @@
 // - `gh api graphql`：还没有成功的 `gh pr merge` 之前按 beforeMerge 顺序回；成功合过一次之后改按 afterMerge 顺序回；
 //   两张表都是最后一条一直重复。回包形状用 graphqlReply（GitHub GraphQL 原字段名）。
 // - `gh pr merge`：按 merge 回（默认退出 0）；退出 0 就记为「已合过」。
+// - `gh pr checks`（可带 --required）和 REST 查分支提交（pulls/N/commits、compare/…）：照最近回过的那条 graphql 内容回，
+//   不占剧本。
 // - 其他调用一律退出 1。
 // 测试中途可以 replan() 换剧本（「已合过」默认保留，两张表都从头读），用来模拟 GitHub 上 PR 状态变化。
 import { mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -56,12 +58,31 @@ fs.appendFileSync(path.join(DIR, "argv.jsonl"), JSON.stringify(args) + "\n");
 const script = JSON.parse(fs.readFileSync(path.join(DIR, "script.json"), "utf8"));
 const progressPath = path.join(DIR, "progress.json");
 const saved = fs.existsSync(progressPath) ? JSON.parse(fs.readFileSync(progressPath, "utf8")) : { merged: false, epoch: -1, reads: 0 };
-const progress = saved.epoch === script.epoch ? saved : { merged: saved.merged && !script.forgetMerge, epoch: script.epoch, reads: 0 };
+const progress = saved.epoch === script.epoch ? saved : { merged: saved.merged && !script.forgetMerge, epoch: script.epoch, reads: 0, last: saved.last };
 function pick(list) { return list[Math.min(progress.reads, list.length - 1)]; }
 let reply = { exitCode: 1, stderr: "fake gh: unexpected call: " + args.join(" ") + "\n" };
+function currentPullRequest() {
+  const stdout = progress.last || pick(progress.merged && script.afterMerge ? script.afterMerge : script.beforeMerge).stdout;
+  try { return JSON.parse(stdout).data.repository.pullRequest; } catch { return null; }
+}
+function checkRow(node) {
+  const state = (node.__typename === "CheckRun" ? node.conclusion || node.status : node.state).toUpperCase();
+  const bucket = ["SUCCESS", "NEUTRAL"].includes(state) ? "pass" : state === "CANCELLED" ? "cancel"
+    : state === "SKIPPED" ? "skipping" : ["FAILURE", "ERROR", "TIMED_OUT"].includes(state) ? "fail" : "pending";
+  return { name: node.name || node.context, state, bucket, link: node.detailsUrl || node.targetUrl };
+}
+const restPath = args[0] === "api" && args.find((arg) => /repos\/[^/]+\/[^/]+\/(pulls\/\d+\/commits|compare\/)/.test(arg));
 if (args[0] === "api" && args.includes("graphql")) {
   reply = pick(progress.merged && script.afterMerge ? script.afterMerge : script.beforeMerge);
   progress.reads += 1;
+  if ((reply.exitCode || 0) === 0) progress.last = reply.stdout;
+} else if (args[0] === "pr" && args[1] === "checks" && currentPullRequest()?.statusCheckRollup) {
+  const nodes = currentPullRequest().statusCheckRollup.contexts.nodes;
+  reply = { stdout: JSON.stringify(nodes.filter((node) => !args.includes("--required") || node.isRequired).map(checkRow)) };
+} else if (restPath && currentPullRequest()) {
+  const rows = currentPullRequest().commits.nodes.map(({ commit }) => ({ sha: commit.oid, parents: commit.parents.nodes.map((p) => ({ sha: p.oid })) }));
+  const body = restPath.includes("/compare/") ? { total_commits: rows.length, commits: rows } : rows;
+  reply = { stdout: JSON.stringify(args.includes("--slurp") ? [body] : body) };
 } else if (args[0] === "pr" && args[1] === "merge") {
   reply = script.merge || { exitCode: 0 };
   if ((reply.exitCode || 0) === 0) { progress.merged = true; progress.reads = 0; }

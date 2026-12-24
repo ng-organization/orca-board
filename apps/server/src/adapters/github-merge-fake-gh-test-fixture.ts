@@ -92,12 +92,15 @@ export type RollupNode =
       readonly status: string;
       readonly conclusion: string | null;
       readonly detailsUrl: string | null;
+      /** 合进目标分支是不是必过；不写就是必过。 */
+      readonly isRequired?: boolean;
     }
   | {
       readonly __typename: "StatusContext";
       readonly context: string;
       readonly state: string;
       readonly targetUrl: string | null;
+      readonly isRequired?: boolean;
     };
 
 export function checkRun(name: string, conclusion: string | null): RollupNode {
@@ -124,19 +127,33 @@ export interface PrStateFixture {
   /** `statusCheckRollup.state`; `null` drops the rollup entirely. */
   readonly rollupState: string | null;
   readonly checks?: readonly RollupNode[];
+  /** 跟目标分支有没有冲突；GitHub 还没算出来是 UNKNOWN。 */
+  readonly mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  /** 分支上的提交（旧的在前）；两个父提交的就是合并提交。 */
+  readonly commits?: readonly { readonly oid: string; readonly parents: readonly string[] }[];
+  /** 合并队列用哪种方式合入。 */
+  readonly queueMergeMethod?: "MERGE" | "REBASE" | "SQUASH";
 }
+
+const MERGE_STATE_STATUS = { MERGEABLE: "CLEAN", CONFLICTING: "DIRTY", UNKNOWN: "UNKNOWN" } as const;
+export const BASE_SHA = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
 
 /** A successful `gh api graphql` reply using GitHub's own field names (no aliases). */
 export function graphqlReply(fixture: PrStateFixture): ScriptedReply {
   const headRefOid = fixture.headRefOid ?? HEAD_SHA;
   const queue =
     fixture.requiresMergeQueue === true
-      ? { id: "MQ_kwDOAcmeWidgets", url: `https://github.com/${MERGE_REPO_SLUG}/queue/main` }
+      ? {
+          id: "MQ_kwDOAcmeWidgets", url: `https://github.com/${MERGE_REPO_SLUG}/queue/main`,
+          configuration: { mergeMethod: fixture.queueMergeMethod ?? "SQUASH" },
+        }
       : null;
   const rollup =
     fixture.rollupState === null
       ? null
-      : { state: fixture.rollupState, contexts: { nodes: fixture.checks ?? [] } };
+      : { state: fixture.rollupState, contexts: { nodes: (fixture.checks ?? []).map((node) => ({ ...node, isRequired: node.isRequired ?? true })) } };
+  const mergeable = fixture.mergeable ?? "MERGEABLE";
+  const commits = fixture.commits ?? [{ oid: headRefOid, parents: [BASE_SHA] }];
   const inQueue = fixture.isInMergeQueue === true;
   const pullRequest = {
     number: MERGE_PR,
@@ -152,13 +169,22 @@ export function graphqlReply(fixture: PrStateFixture): ScriptedReply {
       fixture.autoMergeEnabled === true ? { enabledAt: "2026-12-20T08:00:00Z", mergeMethod: "SQUASH" } : null,
     mergeQueue: queue,
     statusCheckRollup: rollup,
-    commits: { nodes: [{ commit: { oid: headRefOid, statusCheckRollup: rollup } }] },
+    mergeable,
+    mergeStateStatus: MERGE_STATE_STATUS[mergeable],
+    commits: {
+      totalCount: commits.length,
+      pageInfo: { hasNextPage: false, hasPreviousPage: false, startCursor: null, endCursor: null },
+      nodes: commits.map(({ oid, parents }) => ({
+        commit: { oid, parents: { totalCount: parents.length, nodes: parents.map((parent) => ({ oid: parent })) }, statusCheckRollup: rollup },
+      })),
+    },
   };
   const repository = {
     rebaseMergeAllowed: true,
     squashMergeAllowed: true,
     mergeCommitAllowed: true,
     autoMergeAllowed: fixture.autoMergeAllowed ?? true,
+    mergeQueue: queue,
     pullRequest,
   };
   return { exitCode: 0, stdout: JSON.stringify({ data: { repository } }) };
