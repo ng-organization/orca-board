@@ -4,7 +4,7 @@ import {
   type WorkGroupDocGroupId,
   type WorkGroupMemberRecord,
 } from "@orca-board/contract";
-import { failureCode } from "../adapters/failure-code.ts";
+import { failureCode, failureReason } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -70,7 +70,7 @@ export class WorkGroupCleanupTracker {
       this.deps.logger.warn("work_group_role_dir_cleanup_failed", {
         agentId: entry.agentId,
         machine: entry.hcMachineName,
-        reason: failureCode(err),
+        reason: failureReason(err),
       });
     }
   }
