@@ -1,18 +1,15 @@
 import { createProcessTreeCpuProbe } from "../adapters/process-cpu-probe.ts";
 import { isKnownExternalWait } from "./agent-waiting-on.ts";
+import type { BoardService } from "./board-service.ts";
 import type { StallRound } from "./board-stall-judgement.ts";
 import { defineServicePart } from "./service-parts.ts";
-import { createWatchdogInspectService, type WatchdogInspectService } from "./watchdog-inspect.ts";
+import {
+  createWatchdogInspectService, type WatchdogInspectOptions, type WatchdogInspectService,
+} from "./watchdog-inspect.ts";
 import { findBackgroundTasks } from "./watchdog-wait-commands.ts";
 
-/** Judges every AI terminal over and over and hands the board what it found. */
-interface BoardStallJudgementService {
-  /** Starts a round unless one is still under way. */
-  runRound(): void;
-}
-
 declare module "./service-parts.ts" {
-  interface ServicePartRegistry { readonly boardStallJudgementService: BoardStallJudgementService }
+  interface ServicePartRegistry { readonly boardStallJudgementService: BoardStallJudge }
 }
 
 async function judgeRound(watchdog: WatchdogInspectService): Promise<StallRound> {
@@ -32,34 +29,54 @@ async function judgeRound(watchdog: WatchdogInspectService): Promise<StallRound>
   };
 }
 
+export interface BoardStallJudgeOptions extends Omit<WatchdogInspectOptions, "cpuProbe"> {
+  readonly cpuProbe?: WatchdogInspectOptions["cpuProbe"];
+}
+
+export interface BoardStallJudge {
+  /** Judges once and hands the board the result, unless `signal` was aborted meanwhile. */
+  runRound(signal?: AbortSignal): Promise<void>;
+}
+
+/** Also for callers that run a board service without the service parts and drive the rounds themselves. */
+export function createBoardStallJudge(
+  options: BoardStallJudgeOptions & { readonly boardService: Pick<BoardService, "applyStallRound"> },
+): BoardStallJudge {
+  const watchdog = createWatchdogInspectService({ ...options, cpuProbe: options.cpuProbe ?? createProcessTreeCpuProbe() });
+  return {
+    async runRound(signal) {
+      const round = await judgeRound(watchdog);
+      if (signal?.aborted !== true) options.boardService.applyStallRound?.(round);
+    },
+  };
+}
+
 export const part = defineServicePart({
   name: "boardStallJudgementService",
   create: (deps) => {
-    const watchdog = createWatchdogInspectService({
+    const judge = createBoardStallJudge({
       herdrClient: deps.herdrClient, boardService: deps.boardService, store: deps.store,
-      knownCommands: deps.config.agents.known_commands, cpuProbe: createProcessTreeCpuProbe(),
-      getOrchestration: deps.getOrchestration,
+      knownCommands: deps.config.agents.known_commands, getOrchestration: deps.getOrchestration,
       logger: deps.logger, now: deps.now,
     });
+    const closed = new AbortController();
     let timer: NodeJS.Timeout | null = null;
     let running = false;
-    let closed = false;
-    const runRound = (): void => {
-      if (running || closed) return;
+    const runUnlessBusy = (): void => {
+      if (running || closed.signal.aborted) return;
       running = true;
-      judgeRound(watchdog)
-        .then((round) => { if (!closed) deps.boardService.applyStallRound?.(round); })
+      judge.runRound(closed.signal)
         .catch((err: unknown) => { deps.logger.debug("board_stall_round_failed", { error: err }); })
         .finally(() => { running = false; });
     };
     return {
-      service: { runRound },
+      service: judge,
       start: () => {
-        runRound();
-        timer = setInterval(runRound, deps.config.herdr.machine_poll_interval_ms);
+        runUnlessBusy();
+        timer = setInterval(runUnlessBusy, deps.config.herdr.machine_poll_interval_ms);
       },
       close: () => {
-        closed = true;
+        closed.abort();
         if (timer !== null) clearInterval(timer);
       },
     };
