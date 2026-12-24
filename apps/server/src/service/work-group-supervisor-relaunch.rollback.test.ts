@@ -235,7 +235,7 @@ it("prefers known 30% account over accounts with unavailable or not_reported win
   expect(pick).toMatchObject({ ok: true, accountAlias: "claude-30" });
 });
 
-it("returns launch_failed when stopping old terminal throws a non-not_found error", async () => {
+it("a previous lead that cannot be stopped keeps the group: the replacement is stopped and the roster points back", async () => {
   const h = await setupHarness(OLD_LEAD);
   const out = await relaunchQuotaExhaustedLead(withLaunchWiring({
     roster: makeRoster(OLD_LEAD), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,
@@ -243,14 +243,16 @@ it("returns launch_failed when stopping old terminal throws a non-not_found erro
     throttle: new QuotaRelaunchThrottle({ gapMinutes: 10 }), herdrClient: h.core.client,
     herdrDispatch: {
       ...h.core.dispatch,
-      killTerminal: () => Promise.reject(new Error("permission denied")),
+      killTerminal: (params) => (params.terminal.endsWith(OLD_LEAD) ? Promise.reject(new Error("permission denied")) : h.core.dispatch.killTerminal?.(params) ?? Promise.reject(new Error("no kill"))),
       runTerminal: h.runTerminal,
     },
     reason: "quota", nowMs: NOW,
   }));
-  expect(out).toMatchObject({ ok: false, code: "launch_failed", reason: "Failed to stop the previous lead terminal (call_failed)" });
+  const stuck: unknown = expect.stringContaining("Failed to stop the previous lead terminal (call_failed)");
+  expect(out).toMatchObject({ ok: false, code: "launch_failed", reason: stuck });
   expect(JSON.stringify(out)).not.toContain("permission denied");
-  expect(h.steps).toEqual([]);
+  expect([...h.core.kills, ...h.core.removes]).toContain("t-new1");
+  expect(WorkGroupRosterDocSchema.parse(h.core.readDoc(workGroupRosterDocName(GROUP)).value).leadTerminalId).toBe(OLD_LEAD);
 });
 
 it("checks alternate account before consuming throttle cooldown", async () => {
@@ -265,7 +267,7 @@ it("checks alternate account before consuming throttle cooldown", async () => {
   expect(throttle.lastRelaunchAt(GROUP)).toBeNull();
 });
 
-it("updates roster CAS before sendToTerminal and cleans up new terminal if CAS conflicts or send fails", async () => {
+it("sends nothing to a replacement of a group that changed hands, and moves the roster only once the takeover is delivered", async () => {
   const conflictHarness = await setupHarness("t-other-lead");
   const conflictOut = await relaunchQuotaExhaustedLead(withLaunchWiring({
     roster: makeRoster(OLD_LEAD), inbox: [], leadTerminal: makeTerminal(OLD_LEAD, "claude-a"), leadRole: LEAD_ROLE,

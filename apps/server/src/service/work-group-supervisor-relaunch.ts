@@ -1,36 +1,24 @@
-import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
-  LOCAL_MACHINE_CODE, WorkGroupInboxDocSchema, WorkGroupRosterDocSchema, isAccountBindingCompatibleWithProgram, isLocalMachineBindingKey,
-  normalizeRoleAccountAliases, workGroupInboxDocName, workGroupRosterDocName, wrapCommandWithAccountBinding,
-  type AccountBindingEntry, type AiProgramEntry, type ListQuotaOutput, type RoleEntry,
-  type WorkGroupInboxEntry, type WorkGroupRosterDoc,
+  LOCAL_MACHINE_CODE, isAccountBindingCompatibleWithProgram, isLocalMachineBindingKey, normalizeRoleAccountAliases, wrapCommandWithAccountBinding,
+  type AccountBindingEntry, type AiProgramEntry, type ListQuotaOutput, type RoleEntry, type WorkGroupInboxEntry, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createAccountSelectionRuntime, type AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { buildProtectedLiaisonAliases, selectAccountForRole, type SelectAccountForRoleResult } from "./work-group-account-select.ts";
-import { ASK_LANES_WAIT_MS, waitForAskLanes } from "./work-group-ask-lane.ts";
-import { describeAsk, isAwaitingAnswer, tagEntryToAnswer, type AskState } from "./work-group-asks.ts";
-import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
-import { deliverFirstMessage } from "./work-group-first-message.ts";
-import { LaunchStoppedError } from "./work-group-launch-failure.ts";
+import { handOverLead, type LeadHandover } from "./work-group-lead-handover.ts";
 import type { LeadLaunchRequest } from "./work-group-lead-launch.ts";
 import {
-  buildReplacementLabels, launchReplacementLead, resolveLeadRelaunchDeps, resolveReplacementPlacement, stopSafely,
-  type LaunchedReplacementLead, type LeadRelaunchDeps, type LeadRelaunchWiring,
+  buildReplacementLabels, resolveLeadRelaunchDeps, resolveReplacementPlacement, type LeadRelaunchDeps, type LeadRelaunchWiring,
 } from "./work-group-lead-relaunch-launch.ts";
+import { buildLeadCharterText } from "./work-group-lead-takeover-prompt.ts";
 import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
 import { checkRoleAccountCommands } from "./work-group-spawn-wiring.ts";
-import { normalizeLeadRef } from "./work-group-supervisor-quota.ts";
 
-const TAKEOVER_HEADING = "# Lead Takeover Context";
-const ASK_STATE_TEXT: Readonly<Record<Exclude<AskState, "superseded">, string>> = {
-  answered: "answered", waiting: "no answer yet", unrecorded: "no answer was recorded",
-};
-const OUTDATED_INBOX_NOTE = "The latest inbox could not be read, or an answer was still being delivered: answers given while the lead was being replaced may be missing below. Check an entry marked \"no answer yet\" before asking again.";
+export { buildLeadTakeoverPrompt } from "./work-group-lead-takeover-prompt.ts";
+
 const MS_PER_MINUTE = 60_000;
-const INBOX_TAIL_LIMIT = 30;
 interface QuotaRelaunchThrottleOptions {
   readonly gapMinutes: number;
   readonly nowMs?: () => number;
@@ -59,66 +47,6 @@ export class QuotaRelaunchThrottle {
   }
 }
 
-interface BuildLeadTakeoverPromptInput {
-  readonly roster: WorkGroupRosterDoc;
-  readonly inbox: readonly WorkGroupInboxEntry[];
-  readonly newAccountAlias: string;
-  readonly reason: string;
-  readonly charterText?: string;
-  /** The inbox may lack the latest answers; the prompt says so. */
-  readonly inboxOutdated?: boolean;
-}
-
-/** The old lead may have been told an answer and closed right after, so the new one gets the state of each question and the answer itself. */
-function formatInboxLine(entry: WorkGroupInboxEntry, roster: WorkGroupRosterDoc): string | null {
-  const state = describeAsk(entry, roster);
-  if (state === "superseded") return null;
-  const links = entry.links.length > 0 ? ` [${entry.links.join(", ")}]` : "";
-  const line = `- #${String(entry.seq)} (${entry.kind}) from ${entry.from} (${entry.role}): ${entry.summary}${links}`;
-  if (state === null) return line;
-  const answer = entry.answer === undefined ? "" : `\n  Answer: ${entry.answer.text.replaceAll("\n", "\n  ")}`;
-  return `${line}${tagEntryToAnswer(entry)} (${ASK_STATE_TEXT[state]})${answer}`;
-}
-
-/**
- * The latest entries, every question nobody answered, and the latest answers. An answer is noted on its question, which may be
- * far up the inbox: going by position alone, a question would drop out of the prompt the moment it is answered.
- */
-function formatInboxLines(inbox: readonly WorkGroupInboxEntry[], roster: WorkGroupRosterDoc): string {
-  const latestAnswered = inbox.flatMap((entry) => (entry.answer === undefined ? [] : [{ entry, at: Date.parse(entry.answer.at) }]))
-    .sort((a, b) => a.at - b.at).slice(-INBOX_TAIL_LIMIT).map(({ entry }) => entry);
-  const recent = new Set([...inbox.slice(-INBOX_TAIL_LIMIT), ...latestAnswered]);
-  const lines = inbox.filter((entry) => recent.has(entry) || isAwaitingAnswer(entry)).flatMap((entry) => formatInboxLine(entry, roster) ?? []);
-  return lines.length === 0 ? "- (empty)" : lines.join("\n");
-}
-
-function buildLeadCharterText(role?: Pick<RoleEntry, "id" | "charter" | "rootRoleId">): string {
-  const bundle = resolveRoleCharterBundle(role?.id ?? "lead", role?.charter, undefined, role?.rootRoleId);
-  return `${bundle.commonRules}\n\n${bundle.roleCharter}`;
-}
-
-function resolveTakeoverCharter(charterText: string | undefined): string {
-  return charterText !== undefined && charterText.trim().length > 0 ? charterText.trim() : buildLeadCharterText();
-}
-
-export function buildLeadTakeoverPrompt(input: BuildLeadTakeoverPromptInput): string {
-  const { roster } = input;
-  const membersText = roster.members.length === 0
-    ? "- (none)"
-    : roster.members.map((m) => `- ${m.address} (role: ${m.role}, id: ${m.terminalId})`).join("\n");
-  const worktreesText = roster.worktrees.length === 0
-    ? "- (none)"
-    : roster.worktrees.map((wt) => `- ${wt.branch}: ${wt.worktreePath ?? wt.repoPath ?? "(unknown path)"}`).join("\n");
-  return [
-    TAKEOVER_HEADING,
-    `- Group: ${roster.groupId}`, `- Issue: #${String(roster.issueNumber)}`,
-    `- Previous Lead: ${roster.leadTerminalId}`, `- New Account: ${input.newAccountAlias}`,
-    `- Switch Reason: ${input.reason}`, "", "## Worktrees", worktreesText, "", "## Members", membersText, "",
-    `## Recent Inbox (last ${String(INBOX_TAIL_LIMIT)})`, ...(input.inboxOutdated === true ? [OUTDATED_INBOX_NOTE] : []), formatInboxLines(input.inbox, roster), "",
-    "## Charter", resolveTakeoverCharter(input.charterText),
-  ].join("\n");
-}
-
 interface RelaunchQuotaExhaustedLeadInput {
   readonly roster: WorkGroupRosterDoc;
   readonly inbox: readonly WorkGroupInboxEntry[];
@@ -145,57 +73,6 @@ interface RelaunchQuotaExhaustedLeadInput {
 type RelaunchQuotaExhaustedLeadResult =
   | { readonly ok: true; readonly newTerminalAddress: string; readonly newAccountAlias: string; readonly takeoverPrompt: string }
   | { readonly ok: false; readonly code: "throttled" | "no_alternate_account" | "launch_failed"; readonly reason: string };
-
-type CasLeadUpdateOutcome =
-  | { readonly ok: true; readonly previousLeadId: string }
-  | { readonly ok: false; readonly reason: string };
-
-function matchesExpectedLead(currentLeadId: string, expectedLeadId: string, terminalAddress?: string): boolean {
-  const currentNorm = normalizeLeadRef(currentLeadId);
-  return currentNorm === normalizeLeadRef(expectedLeadId) || (terminalAddress !== undefined && currentNorm === normalizeLeadRef(terminalAddress));
-}
-
-async function updateRosterLeadTerminal(params: {
-  readonly herdrClient: HerdrClientPort;
-  readonly herdrDispatch: HerdrDispatchPort;
-  readonly groupId: string;
-  readonly expectedLeadId: string;
-  readonly expectedTerminalAddress?: string;
-  readonly newLeadAddress: string;
-}): Promise<CasLeadUpdateOutcome> {
-  try {
-    return await casUpdateDoc<WorkGroupRosterDoc, CasLeadUpdateOutcome>({
-      herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch,
-      docName: workGroupRosterDocName(params.groupId),
-      parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
-      mutate: (current) => {
-        if (current === null) return { nextDoc: null, shouldWrite: false, result: { ok: false, reason: `Work group "${params.groupId}" roster no longer exists` } };
-        if (!matchesExpectedLead(current.leadTerminalId, params.expectedLeadId, params.expectedTerminalAddress)) {
-          return { nextDoc: null, shouldWrite: false, result: { ok: false, reason: `Lead terminal changed concurrently to "${current.leadTerminalId}"` } };
-        }
-        return { nextDoc: { ...current, leadTerminalId: params.newLeadAddress }, shouldWrite: true, result: { ok: true, previousLeadId: current.leadTerminalId } };
-      },
-    });
-  } catch (err: unknown) {
-    return { ok: false, reason: `Failed to update the lead in the group roster (${failureCode(err)})` };
-  }
-}
-
-async function failAndRollback(
-  input: RelaunchQuotaExhaustedLeadInput, lead: LaunchedReplacementLead, err: unknown, restoreLeadId?: string,
-): Promise<RelaunchQuotaExhaustedLeadResult> {
-  const notes: string[] = [];
-  input.accountRuntime?.registry.releaseAddress(lead.address);
-  if (restoreLeadId !== undefined) {
-    const restored = await updateRosterLeadTerminal({
-      herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch,
-      groupId: input.roster.groupId, expectedLeadId: lead.address, newLeadAddress: restoreLeadId,
-    });
-    if (!restored.ok) notes.push(`roster restore failed: ${restored.reason}`);
-  }
-  const reason = await lead.abandon(err);
-  return { ok: false, code: "launch_failed", reason: notes.length > 0 ? `${reason} (${notes.join("; ")})` : reason };
-}
 
 /** Puts the chosen account in front of a complete launch command, resolving the binding the way the account was picked. */
 export function resolveLaunchArgv(
@@ -270,71 +147,33 @@ export function relaunchQuotaExhaustedLead(input: RelaunchQuotaExhaustedLeadInpu
   });
 }
 
-/**
- * The patrol read `input.inbox` before the old lead was stopped, and whatever was answered since then went to the old lead or the liaison.
- * `null`: not readable. A missing document counts as that too, since every group gets its inbox when it starts.
- */
-async function readLatestInbox(input: RelaunchQuotaExhaustedLeadInput): Promise<readonly WorkGroupInboxEntry[] | null> {
-  const { groupId } = input.roster;
-  let error = "missing";
-  try {
-    const { value } = await readDocOrNull(input.herdrClient, workGroupInboxDocName(groupId), (raw) => WorkGroupInboxDocSchema.parse(raw));
-    if (value !== null) return value.entries;
-  } catch (err: unknown) {
-    error = err instanceof Error ? err.name : typeof err;
-  }
-  input.accountRuntime?.logger.warn("lead_takeover_inbox_read_failed", { groupId, error });
-  return null;
-}
-
-async function relaunchOnAccount(
+function relaunchOnAccount(
   input: RelaunchQuotaExhaustedLeadInput, accountAlias: string, bindReservation: (address: string) => void,
 ): Promise<RelaunchQuotaExhaustedLeadResult> {
   const resolved = resolveLeadRelaunchDeps(input.launchWiring ?? {}, { herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch });
-  if (!resolved.ok) return { ok: false, code: "launch_failed", reason: resolved.reason };
+  if (!resolved.ok) return Promise.resolve({ ok: false, code: "launch_failed", reason: resolved.reason });
   if (!input.throttle.tryAcquire(input.roster.groupId, input.nowMs)) {
-    return { ok: false, code: "throttled", reason: `Quota relaunch for group "${input.roster.groupId}" is within minimum cooldown interval` };
+    return Promise.resolve({ ok: false, code: "throttled", reason: `Quota relaunch for group "${input.roster.groupId}" is within minimum cooldown interval` });
   }
   let charterText: string;
   try {
     charterText = buildLeadCharterText(input.leadRole);
   } catch (err: unknown) {
-    return { ok: false, code: "launch_failed", reason: `The charter configured for role "${input.leadRole.id}" cannot be used (${failureCode(err)})` };
+    return Promise.resolve({ ok: false, code: "launch_failed", reason: `The charter configured for role "${input.leadRole.id}" cannot be used (${failureCode(err)})` });
   }
-  const promptInput = { roster: input.roster, inbox: input.inbox, newAccountAlias: accountAlias, reason: input.reason, charterText };
-  return startAndHandOver(input, resolved.deps, { promptInput, bindReservation });
+  return startAndHandOver(input, resolved.deps, { newAccountAlias: accountAlias, reason: input.reason, charterText }, bindReservation);
 }
 
 async function startAndHandOver(
-  input: RelaunchQuotaExhaustedLeadInput, deps: LeadRelaunchDeps,
-  next: { readonly promptInput: BuildLeadTakeoverPromptInput; readonly bindReservation: (address: string) => void },
+  input: RelaunchQuotaExhaustedLeadInput, deps: LeadRelaunchDeps, prompt: LeadHandover["prompt"], bindReservation: (address: string) => void,
 ): Promise<RelaunchQuotaExhaustedLeadResult> {
-  const { promptInput } = next;
-  const accountAlias = promptInput.newAccountAlias;
-  const launched = await launchReplacementLead(
-    deps, buildLaunchRequest(input, accountAlias, buildLeadTakeoverPrompt(promptInput)), () => stopSafely(input.herdrDispatch, input.leadTerminal.address),
-  );
-  if (!launched.ok) return { ok: false, code: "launch_failed", reason: launched.reason };
-  const { lead } = launched;
-  next.bindReservation(lead.address);
-  const casOutcome = await updateRosterLeadTerminal({
-    herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch, groupId: input.roster.groupId,
-    expectedLeadId: input.roster.leadTerminalId, expectedTerminalAddress: input.leadTerminal.address, newLeadAddress: lead.address,
+  const accountAlias = prompt.newAccountAlias;
+  const done = await handOverLead({
+    deps, roster: input.roster, inbox: input.inbox, terminals: input.terminals, previous: input.leadTerminal, program: input.aiProgram, prompt,
+    buildRequest: (text) => buildLaunchRequest(input, accountAlias, text),
+    account: { bind: bindReservation, release: (address) => { input.accountRuntime?.registry.releaseAddress(address); } },
+    warn: (event, fields) => { input.accountRuntime?.logger.warn(event, fields); },
   });
-  if (!casOutcome.ok) return failAndRollback(input, lead, new LaunchStoppedError(casOutcome.reason, "nothing"));
-  // Only now: from here on answers go straight to the new lead. One already on its way to the old lead is recorded after it was sent, so wait for that.
-  const settled = await waitForAskLanes(input.herdrClient, input.roster.groupId);
-  if (!settled) input.accountRuntime?.logger.warn("lead_takeover_answers_still_sending", { groupId: input.roster.groupId, waitedMs: ASK_LANES_WAIT_MS });
-  const latestInbox = await readLatestInbox(input);
-  const takeoverPrompt = buildLeadTakeoverPrompt({ ...promptInput, inbox: latestInbox ?? input.inbox, inboxOutdated: latestInbox === null || !settled });
-  // The same way a first lead gets its first message: past its opening dialogs, sent once it takes input, taken up.
-  try {
-    await deliverFirstMessage({
-      herdrClient: input.herdrClient, herdrDispatch: input.herdrDispatch, logger: deps.logger, address: lead.address, prompt: takeoverPrompt,
-      program: input.aiProgram, place: { cwd: input.leadTerminal.cwd, machine: LOCAL_MACHINE_CODE },
-    });
-  } catch (err: unknown) {
-    return failAndRollback(input, lead, err, casOutcome.previousLeadId);
-  }
-  return { ok: true, newTerminalAddress: lead.address, newAccountAlias: accountAlias, takeoverPrompt };
+  if (!done.ok) return { ok: false, code: "launch_failed", reason: done.reason };
+  return { ok: true, newTerminalAddress: done.address, newAccountAlias: accountAlias, takeoverPrompt: done.takeoverPrompt };
 }

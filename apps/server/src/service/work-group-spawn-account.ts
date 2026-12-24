@@ -180,7 +180,8 @@ export async function pickSpawnAccount(params: PickSpawnAccountParams): Promise<
   const result = await selectAccountForRole({
     runtime, role, aiProgram: program, model: role.model, targetMachineId: machineId,
     targetMachineKey: target.hcMachineName, localCoreId: deps.localCoreId, bindings: deps.accountBindings,
-    aiPrograms: params.aiPrograms, allRoles: params.roles, snapshot,
+    // The current tables, not the group's pinned ones: they tell which account is the liaison's, and the one liaison follows no group.
+    aiPrograms: deps.aiPrograms, allRoles: deps.roles, snapshot,
     offlineMembers: await loadOfflineMembers(deps, params.listed, snapshot, params.machineCtx),
     ...(verifyAndNote !== undefined ? { verifyCandidate: verifyAndNote } : {}),
   });
