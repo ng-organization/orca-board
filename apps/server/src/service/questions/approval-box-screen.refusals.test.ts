@@ -265,3 +265,30 @@ it("第 5 条（改动）：上卡内容超过 8000 字判只读 too-long", () =
     refused("too-long"),
   );
 });
+
+it.each([
+  {
+    label: "零宽连接符家庭表情 👨‍👩‍👧 后带框内 │",
+    diffRow: ` 1 +colour = "👨‍👩‍👧 ${"a".repeat(89)}│rm"│`,
+  },
+  {
+    label: "带肤色修饰手势 👍🏽 后带框内 │",
+    diffRow: ` 1 +colour = "👍🏽 ${"a".repeat(91)}│"│`,
+  },
+])("第 2 条（改动）：带改动栏画面框内含组合表情（$label）宽度认不准判只读 unreadable", ({ diffRow }) => {
+  const base = claudeScreen("approval-edit-panel");
+  const mutated = editScreen(base, `\n 1 +colour = blue${" ".repeat(93)}│\n`, `\n${diffRow}\n`);
+  expect(readBeforeAndAfter(base, term(EDIT_PANEL_MSG), mutated, term(EDIT_PANEL_MSG))).toEqual(
+    refused("unreadable"),
+  );
+});
+
+it("第 2 条（改动）：无改动栏时顶横线和两条虚线都只有 20 列、而屏上别的行更宽，判只读 unreadable", () => {
+  const base = claudeScreen("approval");
+  const narrowBox = editScreen(
+    editScreen(base, `\n${"─".repeat(120)}\n`, `\n${"─".repeat(20)}\n`),
+    `\n${"╌".repeat(120)}\n touch demo.txt && ls\n${"╌".repeat(120)}\n`,
+    `\n${"╌".repeat(20)}\n touch demo.txt && ls\n${"╌".repeat(20)}\n`,
+  );
+  expect(readBeforeAndAfter(base, term(BASH_MSG), narrowBox, term(BASH_MSG))).toEqual(refused("unreadable"));
+});
