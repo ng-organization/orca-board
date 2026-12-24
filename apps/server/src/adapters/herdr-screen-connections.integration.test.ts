@@ -46,11 +46,11 @@ async function read(client: HerdrClientPort, terminal: string): Promise<string> 
 it("一个终端读屏不回时，看板状态和别的终端读屏照常", async () => {
   const { client } = startClient();
   expect(await read(client, "a")).toBe("a");
-  const stuck = read(client, "stuck").then(() => "answered", () => "gave up");
+  const stuck = read(client, "stuck").then(() => "answered", (err: unknown) => String(err));
   await expect(client.listTerminals(true)).resolves.toMatchObject({ terminals: [] });
   await expect(read(client, "b")).resolves.toBe("b");
   await client.close();
-  await expect(stuck).resolves.toBe("gave up");
+  await expect(stuck).resolves.toMatch(/closed/u);
 });
 
 it("读完的连接接着用，不是每读一次起一条", async () => {
