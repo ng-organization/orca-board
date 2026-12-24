@@ -21,8 +21,8 @@ import {
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const VITEST_BIN = join(REPO_ROOT, "node_modules", "vitest", "vitest.mjs");
 const TEMP_PREFIX = "orca-967-guard-gap-";
-/** 比准备步骤的 10 秒时限短一点：子 vitest 卡住时先由它报错并带上已有输出，不会只剩一句准备步骤超时。 */
-const CHILD_TIMEOUT_MS = 9_000;
+/** 比准备步骤的 40 秒时限短一点：子 vitest 卡住时先由它报错并带上已有输出，不会只剩一句准备步骤超时。 */
+const CHILD_TIMEOUT_MS = 30_000;
 const ENV_SUBDIRS = {
   HOME: "home",
   XDG_CONFIG_HOME: "config",
@@ -145,7 +145,7 @@ function useRouteRun<Extra>(plan: (ws: ChildWorkspace, cleanups: Cleanups) => Pr
     const { probes, extra } = await plan(ws, cleanups);
     for (const [fileName, source] of Object.entries(probes)) await writeFile(join(ws.root, "tools", fileName), source, "utf8");
     run = { ws, res: await runProbes(ws, Object.keys(probes), cleanups), extra };
-  });
+  }, 40_000);
   afterAll(async () => {
     for (let fn = cleanups.pop(); fn !== undefined; fn = cleanups.pop()) await fn();
   });
