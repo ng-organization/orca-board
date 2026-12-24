@@ -278,6 +278,7 @@ it.each([
       return runtime === null ? null : { ...runtime, terminal: liveTerminal, summary: { ...runtime.summary, statusSince } };
     },
   };
+  const rereadRecord = vi.fn(() => new Promise<never>(() => undefined));
   vi.useFakeTimers();
   try {
     const reply = fx.tracker.answer({
@@ -286,11 +287,13 @@ it.each([
       herdrDispatch: { ...fx.herdrDispatch, getTerminal: () => Promise.resolve(liveTerminal) },
       now: () => new Date(STOPPED_AT), countPendingInMemory: () => 0, ensureCollectedOnce: () => Promise.resolve(),
       rereadAgent: () => new Promise(() => undefined),
+      rereadRecord,
     });
     await vi.runAllTimersAsync();
-    expect(await reply).toMatchObject(pressed === 1 ? { ok: true } : { ok: false });
+    expect(await reply).toMatchObject(pressed === 1 ? { ok: true } : { ok: false, code: "QUESTION_CHANGED" });
   } finally {
     vi.useRealTimers();
   }
+  expect(rereadRecord).toHaveBeenCalledTimes(1);
   expect(sendKeys).toHaveBeenCalledTimes(pressed);
 });

@@ -1,5 +1,5 @@
 import type { PendingQuestion } from "@orca-board/contract";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { claudeScreen } from "./questions.claude-terminal-test-fixture.ts";
 import {
   observeHandStartedClaude,
@@ -18,6 +18,7 @@ const RUNNING = "✻ Running… (esc to interrupt)";
 const BASH_STATUS = "approve Bash: touch demo.txt && ls";
 const INVENTORY = `${CWD}/inventory.txt`;
 const EDIT_STATUS = `approve Update: ${INVENTORY}`;
+const BASE_BASH_SCREEN = claudeScreen("approval");
 
 const opened: Array<ObservedAsk | FileAsk> = [];
 
@@ -30,6 +31,24 @@ function replaceOnce(source: string, target: string, replacement: string): strin
   return source.replace(target, () => replacement);
 }
 
+function scrollOutTitleRow(screen: string): string {
+  const marker = "\n Bash command\n";
+  const at = screen.indexOf(marker);
+  if (at < 0) throw new Error("画面夹具缺少 Bash 标题行");
+  return screen.slice(at + marker.length);
+}
+
+async function answerAllowWithFakeClock(ask: ObservedAsk, cardId: string) {
+  vi.useFakeTimers();
+  try {
+    const pending = ask.answer(cardId, { kind: "approval", decision: "allow" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    return await pending;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 function shownBlocksOn(card: PendingQuestion | null): readonly string[] {
   const detail = card?.approval;
   if (detail === undefined) return [];
@@ -40,7 +59,7 @@ function shownBlocksOn(card: PendingQuestion | null): readonly string[] {
 
 async function assertBashControlClickable(): Promise<void> {
   const control = observeHandStartedClaude({
-    screens: [claudeScreen("approval"), RUNNING],
+    screens: [BASE_BASH_SCREEN, RUNNING],
     waitingKind: "approval",
     statusText: BASH_STATUS,
   });
@@ -126,7 +145,7 @@ it.each([
   {
     label: "内容对不上：命令差一个字符且状态也跟着变了",
     mutate: (ask: ObservedAsk) => {
-      ask.terminal.show(replaceOnce(claudeScreen("approval"), "\n touch demo.txt && ls\n", "\n touch demo.tmp && ls\n"));
+      ask.terminal.show(replaceOnce(BASE_BASH_SCREEN, "\n touch demo.txt && ls\n", "\n touch demo.tmp && ls\n"));
       ask.setLiveStatus({ statusText: "approve Bash: touch demo.tmp && ls" });
     },
   },
@@ -135,7 +154,7 @@ it.each([
     mutate: (ask: ObservedAsk) => {
       ask.terminal.show(
         replaceOnce(
-          claudeScreen("approval"),
+          BASE_BASH_SCREEN,
           "\n Do you want to proceed?",
           "\n Warning: touches external directory\n\n Do you want to proceed?",
         ),
@@ -146,7 +165,7 @@ it.each([
     label: "认不全：框内出现 … [+120 chars] 省略记号",
     mutate: (ask: ObservedAsk) => {
       ask.terminal.show(
-        replaceOnce(claudeScreen("approval"), "\n touch demo.txt && ls\n", "\n touch demo… [+120 chars].txt && ls\n"),
+        replaceOnce(BASE_BASH_SCREEN, "\n touch demo.txt && ls\n", "\n touch demo… [+120 chars].txt && ls\n"),
       );
     },
   },
@@ -154,7 +173,7 @@ it.each([
     label: "认不全：框内出现 … +40 lines 折叠记号",
     mutate: (ask: ObservedAsk) => {
       ask.terminal.show(
-        replaceOnce(claudeScreen("approval"), "\n touch demo.txt && ls\n", "\n touch demo.txt\n … +40 lines\n ls\n"),
+        replaceOnce(BASE_BASH_SCREEN, "\n touch demo.txt && ls\n", "\n touch demo.txt\n … +40 lines\n ls\n"),
       );
     },
   },
@@ -182,7 +201,7 @@ it.each([
   for (const decision of ["allow", "deny"] as const) {
     const steps: ObservedCheckStep[] = [];
     const ask = observeHandStartedClaude({
-      screens: [claudeScreen("approval"), RUNNING],
+      screens: [BASE_BASH_SCREEN, RUNNING],
       waitingKind: "approval",
       statusText: BASH_STATUS,
       onStep: (step) => { steps.push(step); },
@@ -224,4 +243,38 @@ it("造卡时记录为空能点，点之前记录里写进同一文件第二处�
     expect(ask.terminal.keys()).toEqual([]);
     expect(ask.terminal.taken()).toEqual([]);
   }
+});
+
+it.each([
+  {
+    label: "终端窄一列（120 列重排成 119 列）",
+    reflowed: BASE_BASH_SCREEN.replaceAll("─".repeat(120), "─".repeat(119)).replaceAll("╌".repeat(120), "╌".repeat(119)),
+  },
+  {
+    label: "标题滚出一行（顶横线与标题滚出屏外）",
+    reflowed: scrollOutTitleRow(BASE_BASH_SCREEN),
+  },
+])("按键没送走框（$label）：status_ms 没变仍停在批准上，报 screen_unchanged_after_keys 且卡不销掉", async ({
+  reflowed,
+}) => {
+  const ask = observeHandStartedClaude({
+    screens: [BASE_BASH_SCREEN, reflowed],
+    waitingKind: "approval",
+    statusText: BASH_STATUS,
+  });
+  opened.push(ask);
+  const card = await ask.list();
+  expect(card?.answerableOnBoard).toBe(true);
+  const cardId = card?.id ?? "q:obs_missing";
+
+  expect(await answerAllowWithFakeClock(ask, cardId)).toMatchObject({
+    ok: false,
+    code: "OBSERVED_SCREEN_MISMATCH",
+    reason: "screen_unchanged_after_keys",
+  });
+  expect(await ask.listAll()).toHaveLength(1);
+
+  ask.terminal.show(BASE_BASH_SCREEN, RUNNING);
+  expect(await ask.list()).toMatchObject({ id: cardId, answerableOnBoard: true });
+  expect(await ask.answer(cardId, { kind: "approval", decision: "allow" })).toMatchObject({ ok: true });
 });

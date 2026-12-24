@@ -246,7 +246,7 @@ it.each([
   stopAt("pnpm run build", "2026-12-23T09:19:00.000Z");
   finish(gate);
 
-  expect(await reply).toMatchObject({ ok: false });
+  expect(await reply).toMatchObject({ ok: false, code: "QUESTION_CHANGED" });
   expect(keysSentTo).toEqual([]);
 });
 
