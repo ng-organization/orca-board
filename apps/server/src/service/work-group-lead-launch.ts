@@ -7,7 +7,7 @@ import {
   type StartWorkGroupInput, type StartWorkGroupOutput, type WorkGroupDocGroupId,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { AuthService } from "./auth-service.ts";
 import { ensureMasterBaseTerminal, holdBaseForLaunch, type BaseTerminalFlight } from "./work-group-base-terminal.ts";
