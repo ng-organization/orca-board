@@ -10,7 +10,6 @@ import {
   type Segment5BoardEvent,
 } from "@orca-board/contract";
 
-
 export interface VapidRotationNotice {
   readonly rotationId: number;
   readonly vapidPublicKey: string;

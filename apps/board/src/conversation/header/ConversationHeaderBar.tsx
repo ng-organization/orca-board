@@ -9,8 +9,6 @@ import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useRef, useState, type ReactElement } from "react";
 import { MobileDrawerTrigger } from "../../agents/shell/MobileDrawerTrigger.tsx";
 import {
-} from "../../agents/state/activity-waiting.ts";
-import {
   formatAgentDisplayName,
   formatProviderLabel,
 } from "../../agents/state/labels.ts";

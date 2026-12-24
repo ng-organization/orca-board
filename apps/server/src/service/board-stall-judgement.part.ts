@@ -6,7 +6,6 @@ import { defineServicePart } from "./service-parts.ts";
 import {
   createWatchdogInspectService, type WatchdogInspectOptions, type WatchdogInspectService,
 } from "./watchdog-inspect.ts";
-import { findBackgroundTasks } from "./watchdog-wait-commands.ts";
 
 declare module "./service-parts.ts" {
   interface ServicePartRegistry { readonly boardStallJudgementService: BoardStallJudge }
@@ -24,7 +23,7 @@ async function judgeRound(watchdog: WatchdogInspectService): Promise<StallRound>
       confirmNextRound: judgement.confirmNextRound,
       eventKey: judgement.eventKey,
       backgroundHold: judgement.backgroundHold,
-      hasBackgroundTasks: findBackgroundTasks(snapshot.terminal).length > 0,
+      hasOwnBackground: judgement.hasOwnBackground,
     })),
   };
 }
