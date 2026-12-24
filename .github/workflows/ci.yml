@@ -1,7 +1,7 @@
-# PR 和合并队列（merge_group）在 GitHub 自带测试机上并行跑静态检查、单元测试、集成测试与 6 分片 e2e 测试，并核对装依赖后钩子已自动启用。
+# PR 和合并队列（merge_group）在 GitHub 自带测试机上并行跑静态检查、2 分片单元测试、2 分片集成测试与 6 分片 e2e 测试，并核对装依赖后钩子已自动启用。
 # 合进主干（push）不再重跑合并队列里刚全绿的同一个提交，只跑 warm-cache，把装依赖和浏览器的缓存存在主干上：别的分支只取得到自己和主干的缓存（#1344）。
 # 汇总 job `check` 不跑检查和测试，只以 if: always() 按事件严格 fail-closed 核对全部上游 job 结果（见下方 #1107 说明），保持主干必过检查名仍为 check。
-# 提速依据（#617）：单 job 实测约 20–24 分钟，其中 Test 单项占约 89%（e2e 累计耗时占测试文件总耗时的 94.7%）。拆分并行与 6 分片后，远端 run 50436207458 实测执行时间：pr-guard 26s、static 2m33s、test-unit 2m09s、test-integration 1m31s、test-e2e（6 分片）3m21s–5m34s、check 4s，关键路径约 6 分钟（排队另计；该次运行含约 5 分钟排队总墙钟 10m57s）。各 job 的 timeout-minutes（pr-guard/check 5 分钟，static/unit/integration 10 分钟，e2e/bug-regression 12 分钟）仅计执行时间、不含排队等待；其中 bug-regression 的 timeout-minutes: 12 为估计值（近期运行暂无 bug 回归触发实测）。
+# 提速依据（#617）：单 job 实测约 20–24 分钟，其中 Test 单项占约 89%（e2e 累计耗时占测试文件总耗时的 94.7%）。拆分并行与 6 分片后，远端 run 50436207458 实测执行时间：pr-guard 26s、static 2m33s、test-unit 2m09s、test-integration 1m31s、test-e2e（6 分片）3m21s–5m34s、check 4s，关键路径约 6 分钟（排队另计；该次运行含约 5 分钟排队总墙钟 10m57s）。各 job 的 timeout-minutes（pr-guard/check 5 分钟，static/unit/integration 10 分钟，e2e/bug-regression 12 分钟）仅计执行时间、不含排队等待；其中 bug-regression 的 timeout-minutes: 12 为估计值（近期运行暂无 bug 回归触发实测）。#1770：单元、集成各自单机快顶到 10 分钟时限，各拆成 2 片，时限不变。
 # PR 额外按 ADR 0012 执行：防改松守卫（普通 PR 禁碰受保护文件与 package.json scripts，并用主干检查配置和 tools/ 审；check-adjustment 单用 PR 新配置审全仓）及 bug 单旧代码失败回归测试验证。
 # push 仅限 main 分支，避免每个 PR 分支推送重复跑两遍全仓检查；merge_group 使用 github.event.merge_group.base_sha 作为 check:decisions / check:glossary 比较基准。
 # 本地 pnpm run check 与本工作流调用同一批经 tools/run-with-ci-env.ts 注入 CI=true GITHUB_ACTIONS=true 的脚本，请勿为了本地方便去掉环境变量包装（见 Issue #60）。
@@ -11,7 +11,7 @@
 # check 事件感知严格核对：static / test-unit / test-integration / test-e2e 在正式 PR 和 merge_group 必须 success、push 必须 skipped，warm-cache 正好相反；pr-guard 在 PR 必须 success、非 PR 必须 skipped；
 # bug-regression 在正式的 bug PR 必须 success、非 bug PR 与非 PR 必须 skipped；其余结果一律判红。merge_group 的 PR 策略由 merge-group-guard.yml 在主干信任根上执行，不受本次改动影响。
 # 草稿 PR 不跑 test-e2e 和 bug-regression，check 一律判红；转成正式（ready_for_review）自动跑全套（#1410）。被跳过的必过检查 GitHub 当成通过，草稿留下绿的或跳过的，没跑过全套的提交就能进合并队列。
-# 改动全是真实文档时，三个测试任务只跑会读真实文档的那组（e2e 只在第 1 片跑）；由各任务装依赖之前的 scope 步骤判，PR 目标不是默认分支、pr-guard 查到的头已经不是事件里的头、或输出不是恰好 docs 就跑全套（#1654）。
+# 改动全是真实文档时，三个测试任务只跑会读真实文档的那组（都只在第 1 片跑）；由各任务装依赖之前的 scope 步骤判，PR 目标不是默认分支、pr-guard 查到的头已经不是事件里的头、或输出不是恰好 docs 就跑全套（#1654）。
 # concurrency：同一 PR 的新推送取消旧的 pull_request 运行；merge_group 与 push 按各自 ref 加提交号独立成组且绝不取消（组内带 sha，避免同组排队时旧的等待运行被替换）。
 name: ci
 
@@ -185,6 +185,10 @@ jobs:
     if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -208,36 +212,39 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ] && { [ "$TARGET_BRANCH" != "$DEFAULT_BRANCH" ] || [ "$GUARD_HEAD_SHA" != "$HEAD_SHA" ]; }; then BASE_SHA=""; fi
           node tools/testing/runner-isolation/decide-test-scope.ts --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: Install dependencies without lifecycle scripts for PR base sync
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Apply base branch check configs and tools for normal PR
-        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.mode == 'normal'
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.mode == 'normal' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         env:
           PR_BASE_SHA: ${{ needs.pr-guard.outputs.base_sha }}
         run: |
           node tools/run-with-ci-env.ts node tools/check-pr-guard.ts sync-base-config \
             --base "$PR_BASE_SHA"
       - name: Install dependencies (PR reinstall with lifecycle scripts)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         run: pnpm install --frozen-lockfile --force
       - name: Install dependencies
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         run: pnpm install --frozen-lockfile
       - name: Verify git hooks path enabled by install
+        if: steps.scope.outputs.scope != 'docs' || matrix.shard == 1
         run: test "$(git config --get core.hooksPath)" = ".githooks"
       - name: Install the pinned gitleaks
+        if: steps.scope.outputs.scope != 'docs' || matrix.shard == 1
         run: |
           tools/install-gitleaks.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Install the pinned actionlint
+        if: steps.scope.outputs.scope != 'docs' || matrix.shard == 1
         run: |
           tools/install-actionlint.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Test (unit)
+      - name: Test (unit shard ${{ matrix.shard }}/2)
         if: steps.scope.outputs.scope != 'docs'
-        run: pnpm run test --project unit
+        run: pnpm run test --project unit --shard=${{ matrix.shard }}/2
       - name: Test (unit, docs-only change)
-        if: steps.scope.outputs.scope == 'docs'
+        if: steps.scope.outputs.scope == 'docs' && matrix.shard == 1
         run: |
           files=$(node tools/testing/runner-isolation/doc-reading-tests.ts --project unit)
           [ -n "$files" ] || { echo "没有列出会读真实文档的 unit 测试" >&2; exit 1; }
@@ -248,6 +255,10 @@ jobs:
     if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -271,36 +282,39 @@ jobs:
           if [ "$EVENT_NAME" = "pull_request" ] && { [ "$TARGET_BRANCH" != "$DEFAULT_BRANCH" ] || [ "$GUARD_HEAD_SHA" != "$HEAD_SHA" ]; }; then BASE_SHA=""; fi
           node tools/testing/runner-isolation/decide-test-scope.ts --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: Install dependencies without lifecycle scripts for PR base sync
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Apply base branch check configs and tools for normal PR
-        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.mode == 'normal'
+        if: github.event_name == 'pull_request' && needs.pr-guard.outputs.mode == 'normal' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         env:
           PR_BASE_SHA: ${{ needs.pr-guard.outputs.base_sha }}
         run: |
           node tools/run-with-ci-env.ts node tools/check-pr-guard.ts sync-base-config \
             --base "$PR_BASE_SHA"
       - name: Install dependencies (PR reinstall with lifecycle scripts)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         run: pnpm install --frozen-lockfile --force
       - name: Install dependencies
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (steps.scope.outputs.scope != 'docs' || matrix.shard == 1)
         run: pnpm install --frozen-lockfile
       - name: Verify git hooks path enabled by install
+        if: steps.scope.outputs.scope != 'docs' || matrix.shard == 1
         run: test "$(git config --get core.hooksPath)" = ".githooks"
       - name: Install the pinned gitleaks
+        if: steps.scope.outputs.scope != 'docs' || matrix.shard == 1
         run: |
           tools/install-gitleaks.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Install the pinned actionlint
+        if: steps.scope.outputs.scope != 'docs' || matrix.shard == 1
         run: |
           tools/install-actionlint.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Test (integration)
+      - name: Test (integration shard ${{ matrix.shard }}/2)
         if: steps.scope.outputs.scope != 'docs'
-        run: pnpm run test --project integration
+        run: pnpm run test --project integration --shard=${{ matrix.shard }}/2
       - name: Test (integration, docs-only change)
-        if: steps.scope.outputs.scope == 'docs'
+        if: steps.scope.outputs.scope == 'docs' && matrix.shard == 1
         run: |
           files=$(node tools/testing/runner-isolation/doc-reading-tests.ts --project integration)
           [ -n "$files" ] || { echo "没有列出会读真实文档的 integration 测试" >&2; exit 1; }
