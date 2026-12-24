@@ -268,3 +268,14 @@ it.each([
   expect(box.shown).not.toContain(DEV_HOME);
   expect(box.original).toContain(command);
 });
+
+it("第 5 条（改动）：Bash 框说明段单独带自己主目录（没有 ~）判只读 home-path", () => {
+  const safeScreen = withBashDescriptionRows([" Read /var/tmp/demo-repo/notes.txt and list contents"]);
+  expect(readApprovalBox(safeScreen, bashApprovalTerminal(DEFAULT_BASH_CMD)).ok).toBe(true);
+
+  const ownHomeScreen = withBashDescriptionRows([` Read ${DEV_HOME}/demo-repo/notes.txt and list contents`]);
+  expect(readApprovalBox(ownHomeScreen, bashApprovalTerminal(DEFAULT_BASH_CMD))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});

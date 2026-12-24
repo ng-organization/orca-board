@@ -221,3 +221,14 @@ it("第 5 条（改动）：短的多行命令某行以 /home/dev 结尾且远�
   expect(gutterBox.shown).not.toContain(DEV_HOME);
   expect(gutterBox.original).toContain(` │ cd ${DEV_HOME}\n │ ls`);
 });
+
+it('第 5 条（改动）：改文件框满宽首行以 /var/cache/backup 结尾、纯空格续行以 /home/dev/index.html" 开头判只读 home-path', () => {
+  const safeScreen = buildWrappedEditScreen(" /var/cache/backup", '    /opt/dev/index.html"', FULL_EDIT_COLUMNS);
+  expect(readApprovalBox(safeScreen, wrapTerminal()).ok).toBe(true);
+
+  const brokenScreen = buildWrappedEditScreen(" /var/cache/backup", `    ${DEV_HOME}/index.html"`, FULL_EDIT_COLUMNS);
+  expect(readApprovalBox(brokenScreen, wrapTerminal())).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
