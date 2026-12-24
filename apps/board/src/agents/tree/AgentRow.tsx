@@ -11,9 +11,7 @@ import {
 } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { useIsPhoneViewport } from "../sidebar/board-viewport.ts";
 import {
-  DEFAULT_STALL_MINUTES,
   resolveAnomalyTone,
-  resolveEffectiveAnomaly,
   resolveRowWaitingText,
 } from "../state/activity-waiting.ts";
 import { resolveAgentRowText } from "../state/labels.ts";
@@ -33,7 +31,6 @@ export interface AgentRowProps {
   readonly guides?: readonly TreeGuide[];
   readonly suppressGroupLabel?: boolean;
   readonly referenceNowMs: number;
-  readonly stallMinutes?: number;
   readonly isSelected: boolean;
   readonly tabIndex?: number;
   readonly onFocusRow?: () => void;
@@ -159,7 +156,7 @@ function AgentRowSecondaryLine(props: {
 function AgentRowView(props: AgentRowProps): ReactElement {
   const {
     locale, agent, isSidebar, depth = 0, guides = [], suppressGroupLabel = false,
-    referenceNowMs, stallMinutes = DEFAULT_STALL_MINUTES, isSelected, tabIndex = -1, onFocusRow, onKeyDownRow,
+    referenceNowMs, isSelected, tabIndex = -1, onFocusRow, onKeyDownRow,
     onSelectAgent, onMarkReadAgent, onRenameAgent, onTogglePin,
   } = props;
   const isPhone = useIsPhoneViewport();
@@ -167,7 +164,7 @@ function AgentRowView(props: AgentRowProps): ReactElement {
   const pendingApproval = usePendingApprovalForAgent(agent.id);
   const text = resolveAgentRowText(locale, agent, isSidebar, suppressGroupLabel);
   const dotKind = resolveAgentDotKind(agent.status);
-  const anomaly = resolveEffectiveAnomaly(agent, referenceNowMs, stallMinutes);
+  const anomaly = agent.anomaly ?? null;
   const activity = resolveRowActivity(locale, agent, pendingApproval);
   const rowRef = useRef<HTMLLIElement | null>(null);
   const rename = useAgentRowRename({

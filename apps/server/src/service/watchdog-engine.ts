@@ -61,6 +61,14 @@ interface WatchdogEvidence {
   readonly backgroundShells: { readonly onScreen: number; readonly alive: number } | null;
 }
 
+/** Silence that would count as stuck, excused because the terminal's own background work is still within its limit. */
+export interface WatchdogBackgroundHold {
+  /** What is running; empty when only a number, or only CPU use, is known. */
+  readonly names: readonly string[];
+  /** How many background commands, when the screen says so and nothing is named. */
+  readonly count: number | null;
+}
+
 export interface WatchdogJudgement {
   readonly address: string;
   readonly role: string | null;
@@ -78,6 +86,7 @@ export interface WatchdogJudgement {
   readonly confirmNextRound: boolean;
   /** The prompt the terminal is stopped on, including where to press on a trust dialog. */
   readonly prompt: WatchdogPromptMatch | null;
+  readonly backgroundHold: WatchdogBackgroundHold | null;
   readonly evidence: WatchdogEvidence;
 }
 
@@ -148,6 +157,16 @@ function resolveWaitingOn({ terminal, waitingOn, cpu }: WatchdogObservation): Wa
   return command === null ? waitingOn : { kind: "command", command };
 }
 
+interface Held {
+  readonly hold: WatchdogBackgroundHold;
+}
+
+function describeHold(waitingOn: WatchdogWaitingOn | null, parked: ParkedWait | null): WatchdogBackgroundHold {
+  if (waitingOn?.kind === "command") return { names: [waitingOn.command], count: null };
+  if (waitingOn?.kind === "background") return { names: waitingOn.tasks, count: null };
+  return { names: [], count: parked?.onScreen ?? null };
+}
+
 /**
  * Fewer commands alive than the screen says means one ended without waking the terminal; that is
  * checked while working, done, idle or with no status reported. Otherwise silence only counts while
@@ -155,7 +174,7 @@ function resolveWaitingOn({ terminal, waitingOn, cpu }: WatchdogObservation): Wa
  * waiting on children, the merge queue or a Gemini slot explains silence for good; the terminal's own
  * background work (CPU use, a running command, a parked screen) only up to a limit.
  */
-function findSilentTimeout(observation: WatchdogObservation, limits: WatchdogLimits, parked: ParkedWait | null): Finding | null {
+function findSilentTimeout(observation: WatchdogObservation, limits: WatchdogLimits, parked: ParkedWait | null): Finding | Held | null {
   const state = observation.terminal.status?.state;
   const lost = parked !== null && parked.alive !== null && parked.alive < parked.onScreen &&
     (state === undefined || state === "working" || state === "done" || state === "idle");
@@ -167,15 +186,15 @@ function findSilentTimeout(observation: WatchdogObservation, limits: WatchdogLim
     return { reasonKind: "lost_background_wait", prompt: null, ownBackground: true };
   }
   if (isKnownExternalWait(observation.waitingOn)) return null;
-  const waitingKind = resolveWaitingOn(observation)?.kind;
-  if (parked === null && !observation.cpu.active && waitingKind !== "command" && waitingKind !== "background") {
+  const waitingOn = resolveWaitingOn(observation);
+  if (parked === null && !observation.cpu.active && waitingOn?.kind !== "command" && waitingOn?.kind !== "background") {
     return { reasonKind: "silent_timeout", prompt: null };
   }
-  if (silent < limits.backgroundWaitMinutes * MS_PER_MINUTE) return null;
+  if (silent < limits.backgroundWaitMinutes * MS_PER_MINUTE) return { hold: describeHold(waitingOn, parked) };
   return { reasonKind: "silent_timeout", prompt: null, ownBackground: true };
 }
 
-function findStuck(observation: WatchdogObservation, limits: WatchdogLimits, parked: ParkedWait | null): Finding | null {
+function findStuck(observation: WatchdogObservation, limits: WatchdogLimits, parked: ParkedWait | null): Finding | Held | null {
   if (observation.terminal.state === "finished") {
     return classifyTerminalExit(observation.terminal) === "crashed" ? { reasonKind: "unexpected_exit", prompt: null } : null;
   }
@@ -210,7 +229,8 @@ function tailLines(lines: readonly string[]): readonly string[] {
 function judgeTerminal(observation: WatchdogObservation, limits: WatchdogLimits): WatchdogJudgement {
   const { terminal, screen, cpu } = observation;
   const parked = readParkedWait({ aiProgram: observation.aiProgram, screenLines: screen.lines, processes: cpu.processes, rootPid: terminal.pid ?? null });
-  const finding = findStuck(observation, limits, parked);
+  const result = findStuck(observation, limits, parked);
+  const finding = result !== null && "reasonKind" in result ? result : null;
   const actionKind = finding === null ? "none" : chooseAction(finding, terminal, limits.nowMs);
   return {
     address: terminal.address,
@@ -222,6 +242,7 @@ function judgeTerminal(observation: WatchdogObservation, limits: WatchdogLimits)
     eventKey: finding === null ? null : eventKeyOf(finding.reasonKind, actionKind, observation),
     confirmNextRound: finding?.reasonKind === "lost_background_wait",
     prompt: finding?.prompt ?? null,
+    backgroundHold: result !== null && "hold" in result ? result.hold : null,
     evidence: {
       screenTailLines: tailLines(screen.lines),
       screenError: screen.error,

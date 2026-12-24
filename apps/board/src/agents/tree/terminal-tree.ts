@@ -1,5 +1,5 @@
 import type { AgentId, AgentSummary, ProjectGroup, ProjectId, TerminalId } from "@orca-board/contract";
-import { attentionSinceOfAgent, compareAgentsByAttention, DEFAULT_STALL_MINUTES } from "../state/activity-waiting.ts";
+import { attentionSinceOfAgent, compareAgentsByAttention } from "../state/activity-waiting.ts";
 import {
   agentUnhandledTier,
   buildTreeEntriesAndRawParents,
@@ -15,11 +15,6 @@ import {
   type TreeEntry,
   type UnhandledPriorityTier,
 } from "../../terminals/tree/team-tree-roles.ts";
-
-export interface BuildTerminalTreeOptions {
-  readonly referenceNowMs?: number | undefined;
-  readonly stallMinutes?: number | undefined;
-}
 
 interface BaseTreeNode<TItem> {
   readonly item: TItem;
@@ -90,8 +85,7 @@ function compareTreeNodes(a: AnyTreeNode, b: AnyTreeNode, compareAgents: AgentAt
 const compareByTier = (a: AgentSummary, b: AgentSummary): number =>
   agentUnhandledTier(a.status) - agentUnhandledTier(b.status);
 
-const makeAgentAttentionComparator = (options?: BuildTerminalTreeOptions): AgentAttentionComparator =>
-  (a, b) => compareAgentsByAttention(a, b, options?.referenceNowMs, options?.stallMinutes ?? DEFAULT_STALL_MINUTES, compareByTier);
+const compareAgentsInTree: AgentAttentionComparator = (a, b) => compareAgentsByAttention(a, b, compareByTier);
 
 function compareProjectTreeSections(a: ProjectTreeSection, b: ProjectTreeSection): number {
   const pinDiff = compareOptionalPinOrder(a.earliestPin, b.earliestPin);
@@ -179,13 +173,12 @@ function buildNode(
   depth: number,
   entriesByKey: ReadonlyMap<string, TreeEntry>,
   childrenByParent: ReadonlyMap<string, readonly string[]>,
-  options: BuildTerminalTreeOptions | undefined,
   compareAgents: AgentAttentionComparator,
 ): AnyTreeNode {
   const item = entriesByKey.get(key);
   if (item === undefined) throw new Error(`Missing terminal tree item: ${key}`);
   const children = (childrenByParent.get(key) ?? [])
-    .map((childKey) => buildNode(childKey, depth + 1, entriesByKey, childrenByParent, options, compareAgents))
+    .map((childKey) => buildNode(childKey, depth + 1, entriesByKey, childrenByParent, compareAgents))
     .sort((a, b) => compareTreeNodes(a, b, compareAgents));
   const s = partitionNodes(children);
   if (item.kind === "group") {
@@ -201,9 +194,7 @@ function buildNode(
   const subtreeAgentCount = s.agentCount + (item.kind === "agent" ? 1 : 0);
   const isWaiting = item.kind === "agent" && item.agent.status === "waiting";
   const selfAttentionSince =
-    item.kind === "agent"
-      ? attentionSinceOfAgent(item.agent, options?.referenceNowMs, options?.stallMinutes ?? DEFAULT_STALL_MINUTES)
-      : null;
+    item.kind === "agent" ? attentionSinceOfAgent(item.agent) : null;
   const selfUnhandledTier: UnhandledPriorityTier =
     item.kind === "agent" ? agentUnhandledTier(item.agent.status) : 3;
   const earliestPin = minPinOrderKey(s.earliestPin, pinOrderKeyOfEntry(item));
@@ -252,17 +243,15 @@ function indexTreeEdges(projects: readonly ProjectGroup[]): {
  */
 export function buildTerminalTree(
   projects: readonly ProjectGroup[],
-  options?: BuildTerminalTreeOptions,
 ): readonly ProjectTreeSection[] {
-  const compareAgents = makeAgentAttentionComparator(options);
   const { entriesByKey, childrenByParent, rootsByProject } = indexTreeEdges(projects);
   const sections: ProjectTreeSection[] = [];
   for (const project of projects) {
     const rootKeys = rootsByProject.get(project.id);
     if (rootKeys === undefined || rootKeys.length === 0) continue;
     const roots = rootKeys
-      .map((key) => buildNode(key, 0, entriesByKey, childrenByParent, options, compareAgents))
-      .sort((a, b) => compareTreeNodes(a, b, compareAgents));
+      .map((key) => buildNode(key, 0, entriesByKey, childrenByParent, compareAgentsInTree))
+      .sort((a, b) => compareTreeNodes(a, b, compareAgentsInTree));
     const s = partitionNodes(roots);
     sections.push({
       project, visibleRoots: s.visible, collapsedPlainRoots: s.collapsedPlain,

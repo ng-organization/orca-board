@@ -31,7 +31,17 @@ interface WatchdogInspection {
   readonly notInspected: readonly NotInspected[];
 }
 
+/** One round of judgements with what each was made from; the board shows its marks from this. */
+interface WatchdogRound {
+  readonly scannedAt: string;
+  readonly stallMinutes: number;
+  readonly terminals: readonly { readonly source: AiTerminal; readonly judgement: WatchdogJudgement }[];
+  readonly notInspected: readonly NotInspected[];
+}
+
 export interface WatchdogInspectService {
+  /** Same judgements as `inspect`, unformatted. */
+  judge(): Promise<WatchdogRound>;
   /** Judges every AI terminal herdr-core lists. Read-only; rejects with `WatchdogInspectUnavailableError` when the list cannot be read. */
   inspect(): Promise<WatchdogInspection>;
 }
@@ -154,7 +164,9 @@ async function collectAiTerminals(options: WatchdogInspectOptions): Promise<Coll
       snapshot: {
         terminal, aiProgram: describeProgram(provider, terminal), lastActivityAtMs: parseActivityMs(agent),
         activityUnread: agent !== undefined && agent.lastActivityAt === undefined,
-        waitingOn: agent?.waitingOn ?? null, onThisMachine: machineCode === LOCAL_MACHINE_CODE,
+        // The board's "waiting on own background" comes from these judgements and must not feed back into them.
+        waitingOn: agent?.waitingOn?.kind === "own_background" ? null : (agent?.waitingOn ?? null),
+        onThisMachine: machineCode === LOCAL_MACHINE_CODE,
       },
     }];
   });
@@ -172,28 +184,33 @@ function toInspectedTerminal({ terminalId, name }: AiTerminal, judgement: Watchd
 }
 
 export function createWatchdogInspectService(options: WatchdogInspectOptions): WatchdogInspectService {
+  const judge = async (): Promise<WatchdogRound> => {
+    const now = options.now();
+    const { stallMinutes, backgroundWaitMinutes } = (await options.getOrchestration()).limits;
+    const { aiTerminals, notInspected } = await collectAiTerminals(options);
+    const judgements = await inspectTerminals({
+      snapshots: aiTerminals.map(({ snapshot }) => snapshot),
+      probes: {
+        readScreen: (address, lines) => readScreen(options, address, lines), cpu: options.cpuProbe,
+        screenDeadline: AbortSignal.timeout(SCREEN_READ_BUDGET_MS),
+      },
+      stallMinutes, backgroundWaitMinutes, nowMs: now.getTime(),
+    });
+    return {
+      scannedAt: now.toISOString(),
+      stallMinutes,
+      terminals: judgements.flatMap((judgement, idx) => {
+        const source = aiTerminals[idx];
+        return source === undefined ? [] : [{ source, judgement }];
+      }),
+      notInspected,
+    };
+  };
   return {
+    judge,
     async inspect() {
-      const now = options.now();
-      const { stallMinutes, backgroundWaitMinutes } = (await options.getOrchestration()).limits;
-      const { aiTerminals, notInspected } = await collectAiTerminals(options);
-      const judgements = await inspectTerminals({
-        snapshots: aiTerminals.map(({ snapshot }) => snapshot),
-        probes: {
-          readScreen: (address, lines) => readScreen(options, address, lines), cpu: options.cpuProbe,
-          screenDeadline: AbortSignal.timeout(SCREEN_READ_BUDGET_MS),
-        },
-        stallMinutes, backgroundWaitMinutes, nowMs: now.getTime(),
-      });
-      return {
-        scannedAt: now.toISOString(),
-        stallMinutes,
-        terminals: judgements.flatMap((judgement, idx) => {
-          const source = aiTerminals[idx];
-          return source === undefined ? [] : [toInspectedTerminal(source, judgement)];
-        }),
-        notInspected,
-      };
+      const round = await judge();
+      return { ...round, terminals: round.terminals.map(({ source, judgement }) => toInspectedTerminal(source, judgement)) };
     },
   };
 }

@@ -1,3 +1,4 @@
+import type { StallRound } from "./board-stall-judgement.ts";
 import {
   AgentIdSchema, LOCAL_MACHINE_CODE,
   type AgentId, type AgentProvider, type AgentSummary, type DeviceId,
@@ -88,6 +89,8 @@ export interface BoardService {
   getMachineLabel?(machineCode: MachineCode): string | null;
   getLocalCoreId?(): string | null;
   pollMachinesOnce(): Promise<void>;
+  /** Takes the watchdog's latest judgements, from which the "stalled" and prompt marks come. */
+  applyStallRound?(round: StallRound): void;
   pruneExpiredCrashesOnce(): void;
   getAgentRuntime(agentId: AgentId): AgentRuntimeTarget | null;
   getTerminalRuntime(terminalId: TerminalId): TerminalRuntimeTarget | null;

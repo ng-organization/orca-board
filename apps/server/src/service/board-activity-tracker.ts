@@ -37,7 +37,6 @@ interface AgentActivityTrackerEntry {
   readonly activity: string | null;
   readonly turnSeq: number;
   readonly title: string;
-  readonly foregroundKey: string;
   readonly conversationSeq: number | undefined;
 }
 
@@ -67,11 +66,6 @@ export function maxIso(candidates: readonly (string | null | undefined)[]): stri
     }
   }
   return best;
-}
-
-function foregroundKeyOf(terminal: HerdrTerminal | undefined): string {
-  if (terminal?.foreground === null || terminal?.foreground === undefined) return "";
-  return `${terminal.foreground.name}\0${terminal.foreground.cwd}`;
 }
 
 export function extractGeminiSlotHolders(slotsDoc: OrcaSlotsDoc | null): ReadonlySet<string> {
@@ -144,13 +138,17 @@ export class BoardActivityTracker {
   }
 
   /**
-   * Until the first read settles, leaves out the last activity time, "stalled" and "done_idle". The
-   * page judges "stalled" from that time by itself, and an old status time is no proof of silence.
+   * Until the first read settles, leaves out everything that rests on silence: the last activity
+   * time, "stalled", "done_idle" and waiting on own background. An old status time is no proof of silence.
    */
   withholdUnread(agent: AgentSummary): AgentSummary {
     if (!this.isAwaitingFirstRead(agent.id)) return agent;
     const silence = agent.anomaly?.kind === "stalled" || agent.anomaly?.kind === "done_idle";
-    const shown = { ...agent, anomaly: silence ? null : agent.anomaly };
+    const shown = {
+      ...agent,
+      anomaly: silence ? null : agent.anomaly,
+      ...(agent.waitingOn?.kind === "own_background" ? { waitingOn: null } : {}),
+    };
     delete shown.lastActivityAt;
     return shown;
   }
@@ -169,7 +167,6 @@ export class BoardActivityTracker {
   }): string {
     const prev = this.entries.get(params.agentId);
     const title = params.terminal?.title ?? "";
-    const foregroundKey = foregroundKeyOf(params.terminal);
     const statusMsIso = toIsoIfValid(params.terminal?.status_ms);
     const createdMsIso = toIsoIfValid(params.terminal?.created_ms);
     const convActivityIso = params.conversationActivityAt ?? null;
@@ -188,7 +185,6 @@ export class BoardActivityTracker {
         params.activity !== prev.activity ||
         params.turnSeq !== prev.turnSeq ||
         title !== prev.title ||
-        foregroundKey !== prev.foregroundKey ||
         convAdvanced;
       lastActivityAt = changed
         ? (maxIso([
@@ -207,7 +203,6 @@ export class BoardActivityTracker {
       activity: params.activity,
       turnSeq: params.turnSeq,
       title,
-      foregroundKey,
       conversationSeq: params.conversationSeq ?? prev?.conversationSeq,
     });
     return this.getLastActivityAt(params.agentId) ?? lastActivityAt;

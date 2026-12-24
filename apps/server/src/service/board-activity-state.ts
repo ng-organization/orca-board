@@ -6,6 +6,7 @@ import type {
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createWaitingOnResolver, isKnownExternalWait } from "./agent-waiting-on.ts";
+import type { BoardStallJudgements, JudgedMarks } from "./board-stall-judgement.ts";
 import {
   BoardActivityTracker,
   DEFAULT_STALL_MINUTES,
@@ -32,17 +33,22 @@ export {
 
 const MS_PER_MINUTE = 60_000;
 
+/**
+ * "Stalled" and prompt marks come only from the watchdog's judgements. What stays here are the
+ * words the program itself reports, and "done_idle", which is not a kind of being stuck.
+ */
 function computeAgentAnomaly(params: {
   readonly agent: AgentSummary;
   readonly terminal: HerdrTerminal | undefined;
   readonly waitingOn: AgentWaitingOn | null;
   readonly lastActivityAt: string;
+  readonly judged: JudgedMarks;
   readonly stallMinutes: number;
   readonly nowMs: number;
   readonly isActiveGroupMember: boolean;
   readonly holdsGeminiSlot: boolean;
 }): AgentAnomaly | null {
-  const { agent, terminal, waitingOn } = params;
+  const { agent, terminal, waitingOn, judged } = params;
   if (agent.status === "error" || agent.status === "waiting" || agent.status === "idle") {
     const rawMsg = terminal?.status?.msg ?? agent.activity ?? "";
     if (rawMsg.length > 0 && !isStoppedByAccountSwitch(rawMsg) && matchQuotaErrorText(rawMsg) !== null) {
@@ -52,15 +58,12 @@ function computeAgentAnomaly(params: {
   if (agent.status === "waiting" && (agent.waitingKind === "approval" || agent.waitingKind === "login")) {
     return { kind: "approval_stuck", since: agent.statusSince };
   }
-  if (isKnownExternalWait(waitingOn)) return null;
-  const thresholdMs = params.stallMinutes * MS_PER_MINUTE;
+  if (judged.anomaly !== null) return judged.anomaly;
+  if (agent.status !== "idle" || !params.isActiveGroupMember || params.holdsGeminiSlot) return null;
+  if (isKnownExternalWait(waitingOn) || judged.ownBackground) return null;
   const lastMs = Date.parse(params.lastActivityAt);
-  if (!Number.isFinite(lastMs) || params.nowMs - lastMs < thresholdMs) return null;
-  if (agent.status === "working") return { kind: "stalled", since: params.lastActivityAt };
-  if (agent.status === "idle" && params.isActiveGroupMember && !params.holdsGeminiSlot) {
-    return { kind: "done_idle", since: params.lastActivityAt };
-  }
-  return null;
+  if (!Number.isFinite(lastMs) || params.nowMs - lastMs < params.stallMinutes * MS_PER_MINUTE) return null;
+  return { kind: "done_idle", since: params.lastActivityAt };
 }
 
 export function decorateAgentsWithActivityAndAnomaly(params: {
@@ -70,7 +73,7 @@ export function decorateAgentsWithActivityAndAnomaly(params: {
   readonly terminalsByAddress: ReadonlyMap<string, HerdrTerminal>;
   readonly activeMergeTasks: readonly ActiveMergeTaskSummary[];
   readonly workGroupContext: WorkGroupBoardContext;
-  readonly stallMinutes: number;
+  readonly stallJudgements: BoardStallJudgements;
   readonly nowMs: number;
 }): AgentSummary[] {
   const resolveWaitingOn = createWaitingOnResolver({
@@ -81,10 +84,13 @@ export function decorateAgentsWithActivityAndAnomaly(params: {
     const terminal = addr !== undefined ? params.terminalsByAddress.get(addr) : undefined;
     const lastActivityAt = params.activityTracker.getLastActivityAt(agent.id) ?? agent.statusSince;
     const { waitingOn, isActiveGroupMember, holdsGeminiSlot } = resolveWaitingOn(agent, terminal);
+    const judged = params.stallJudgements.marksFor(agent, lastActivityAt, waitingOn);
     const anomaly = computeAgentAnomaly({
-      agent, terminal, waitingOn, lastActivityAt,
-      stallMinutes: params.stallMinutes, nowMs: params.nowMs, isActiveGroupMember, holdsGeminiSlot,
+      agent, terminal, waitingOn, lastActivityAt, judged, stallMinutes: params.stallJudgements.stallMinutes,
+      nowMs: params.nowMs, isActiveGroupMember, holdsGeminiSlot,
     });
-    return params.activityTracker.withholdUnread({ ...agent, lastActivityAt, waitingOn, anomaly });
+    return params.activityTracker.withholdUnread({
+      ...agent, lastActivityAt, waitingOn: waitingOn ?? judged.waitingOn, anomaly,
+    });
   });
 }

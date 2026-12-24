@@ -10,7 +10,6 @@ import {
   type Segment5BoardEvent,
 } from "@orca-board/contract";
 
-import { DEFAULT_STALL_MINUTES } from "./activity-waiting.ts";
 
 export interface VapidRotationNotice {
   readonly rotationId: number;
@@ -39,7 +38,6 @@ export const EMPTY_BOARD_STORE_SNAPSHOT = {
   questionsSyncTrigger: 0,
   latestVapidRotation: null,
   pushDeliveryAlerts: [],
-  stallMinutes: DEFAULT_STALL_MINUTES,
 };
 
 function extractProjectSummary(group: ProjectGroup): ProjectSummary {

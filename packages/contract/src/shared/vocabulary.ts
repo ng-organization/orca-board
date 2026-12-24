@@ -192,10 +192,20 @@ export const WaitingOnOwnerSchema = z.strictObject({
 });
 export type WaitingOnOwner = z.infer<typeof WaitingOnOwnerSchema>;
 
+/** Silent because the AI's own background work is still running, within the time that may excuse it. */
+export const WaitingOnOwnBackgroundSchema = z.strictObject({
+  kind: z.literal("own_background"),
+  since: IsoTimestampSchema,
+  /** What is running; empty when only a number, or only CPU use, is known. */
+  names: z.array(z.string().min(1)),
+  count: z.number().int().positive().nullable(),
+});
+
 export const AgentWaitingOnSchema = z.discriminatedUnion("kind", [
   WaitingOnMergeQueueSchema,
   WaitingOnChildrenSchema,
   WaitingOnOwnerSchema,
+  WaitingOnOwnBackgroundSchema,
 ]);
 export type AgentWaitingOn = z.infer<typeof AgentWaitingOnSchema>;
 
