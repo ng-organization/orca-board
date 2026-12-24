@@ -3,10 +3,11 @@
 import { failureCode } from "../adapters/failure-code.ts";
 import { resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import {
-  ScanFailure, fetchTrunk, gitOut, isAbsentOid, isContained, machineShell, mergeBase, readCandidates, readDisk, repoReader,
-  type MachineShell, type PathVersions, type RawEntry, type RepoReader, type ScanFailureReason,
+  ScanFailure, fetchTrunk, gitOut, isAbsentOid, machineShell, mergeBase, readCandidates, readDisk, repoReader,
+  type MachineShell, type RawEntry, type RepoReader, type ScanFailureReason,
 } from "./work-group-changed-files-git.ts";
 import { withoutIgnored, type ChangedFile, type IgnoredChange } from "./work-group-changed-files-ignored.ts";
+import { ABSENT, fingerprintOf, isChanged, type Comparison } from "./work-group-changed-files-merged.ts";
 import { ownerOf, type OwnerContext, type RegisteredWorktree, type WorktreeOwner } from "./work-group-changed-files-owner.ts";
 import { listWorktrees, withRealPathCache, type GcRulesDeps, type ListedWorktree } from "./work-group-gc-exec.ts";
 import type { FreshLiveTerminalCheckInput, LiveView } from "./work-group-gc-rules.ts";
@@ -34,51 +35,12 @@ export type MachineChangedFiles =
 /** 一台机器上同时扫几个目录。 */
 const WORKTREES_AT_ONCE = 8;
 
-interface Version { readonly mode: string | null; readonly oid: string }
-
-const fingerprintOf = ({ mode, oid }: Version): string => (mode === null || isAbsentOid(oid) ? "deleted" : `${mode}:${oid}`);
-const ABSENT: Version = { mode: null, oid: "" };
-
-/** 一个目录里比较用得上的东西。 */
-interface Comparison {
-  readonly reader: RepoReader;
-  readonly worktreePath: string;
-  readonly base: string;
-  readonly tracked: ReadonlyMap<string, RawEntry>;
-  readonly trunkChanges: ReadonlyMap<string, RawEntry>;
-  /** 这个目录停着的提交比分叉点多出来的历史。 */
-  readonly committed: PathVersions;
-}
-
-async function isChanged(comparison: Comparison, path: string, disk: Version): Promise<boolean> {
-  const { reader, tracked, trunkChanges, committed } = comparison;
-  const entry = tracked.get(path);
-  const onTrunk = trunkChanges.get(path);
-  const before = entry ?? onTrunk;
-  const base: Version = before === undefined ? ABSENT : { mode: before.fromMode, oid: before.fromOid };
-  const trunk: Version = onTrunk === undefined ? base : { mode: onTrunk.toMode, oid: onTrunk.toOid };
-  const now = fingerprintOf(disk);
-  if (now === fingerprintOf(trunk)) return false;
-  // 主干没动过这个文件：目录里的跟分叉点不一样，就是它改的。
-  if (onTrunk === undefined) return true;
-  const landed = (await reader.history("--first-parent", comparison.base, reader.trunk)).get(path) ?? new Map<string, string>();
-  const onceOnTrunk = (version: Version): boolean =>
-    [...landed].some(([oid, mode]) => fingerprintOf({ mode, oid }) === fingerprintOf(version));
-  if (now === fingerprintOf(base)) {
-    // 通常是主干自己往前走了。例外：这个目录的改动合进去以后，又在目录里改回了原样。
-    return [...(committed.get(path) ?? [])].some(([oid, mode]) => fingerprintOf({ mode, oid }) !== now && onceOnTrunk({ mode, oid }));
-  }
-  if (onceOnTrunk(disk)) return false;
-  const versions = [...landed.keys()].filter((oid) => !isAbsentOid(oid));
-  const mergeable = (disk.mode === "100644" || disk.mode === "100755") && !isAbsentOid(base.oid) && base.mode !== null && versions.length > 0;
-  return !mergeable || !(await isContained(reader.shell, comparison.worktreePath, path, base.oid, versions));
-}
-
 async function changedFiles(reader: RepoReader, worktree: ListedWorktree, base: string): Promise<readonly ChangedFile[]> {
   const { shell, trunk } = reader;
-  const [candidates, trunkChanges, committed] = await Promise.all([
+  const [candidates, trunkChanges, landed, committed] = await Promise.all([
     readCandidates(shell, worktree.path, base),
     base === trunk ? new Map<string, RawEntry>() : reader.trunkChanges(base),
+    base === trunk ? new Map<string, never>() : reader.history("--first-parent", base, trunk),
     worktree.head === null || base === worktree.head || isAbsentOid(worktree.head) ? new Map<string, never>() : reader.history("--no-merges", base, worktree.head),
   ]);
   const tracked = new Map(candidates.tracked.map((entry) => [entry.path, entry]));
@@ -86,7 +48,7 @@ async function changedFiles(reader: RepoReader, worktree: ListedWorktree, base: 
   const reverted = [...committed.keys()].filter((path) => trunkChanges.has(path));
   const paths = [...new Set([...tracked.keys(), ...candidates.untracked, ...reverted])].toSorted();
   if (paths.length === 0) return [];
-  const comparison: Comparison = { reader, worktreePath: worktree.path, base, tracked, trunkChanges, committed };
+  const comparison: Comparison = { shell, worktreePath: worktree.path, tracked, trunkChanges, landed, committed };
   const disk = await readDisk(shell, worktree.path, paths);
   const files: ChangedFile[] = [];
   for (const path of paths) {

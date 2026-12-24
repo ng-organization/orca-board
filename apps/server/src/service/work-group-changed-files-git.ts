@@ -64,7 +64,7 @@ export function machineShell(deps: GcRulesDeps, machine: string): MachineShell {
 
 /** `dir` 里跑一条 git。不起 fsmonitor，路径一律按字面认。 */
 export async function gitOut(shell: MachineShell, dir: string, args: readonly string[]): Promise<string> {
-  const res = await shell.run(`git ${args[0] ?? ""}`, ["git", "-C", dir, "-c", "core.fsmonitor=false", "--literal-pathspecs", ...args]);
+  const res = await shell.run(`git ${args[0] ?? ""}`, ["git", "-C", dir, "--no-optional-locks", "-c", "core.fsmonitor=false", "--literal-pathspecs", ...args]);
   return res.stdout.toString("utf8");
 }
 
@@ -90,15 +90,18 @@ function parseRaw(text: string): readonly RawEntry[] {
 
 export const isAbsentOid = (oid: string): boolean => /^0+$/u.test(oid);
 
-/** 一条历史里每个路径出现过的内容（删掉记成全 0）。 */
-export type PathVersions = ReadonlyMap<string, ReadonlyMap<string, string>>;
+/** 一个文件的一版。删掉了对象号是全 0；磁盘上没有这个文件时 `mode` 为 null。 */
+export interface Version { readonly mode: string | null; readonly oid: string }
+
+/** 一条历史里每个路径出现过的版本，从旧到新。 */
+export type PathVersions = ReadonlyMap<string, readonly Version[]>;
 
 async function readHistory(shell: MachineShell, repoPath: string, walk: HistoryWalk, range: string): Promise<PathVersions> {
   const out = await gitOut(shell, repoPath, ["log", walk, "--no-renames", "--raw", "--no-abbrev", "-z", "--format=", range]);
-  const versions = new Map<string, Map<string, string>>();
-  for (const { path, toMode, toOid } of parseRaw(out)) {
-    const known = versions.get(path) ?? new Map<string, string>();
-    known.set(toOid, toMode);
+  const versions = new Map<string, Version[]>();
+  for (const { path, toMode, toOid } of parseRaw(out).toReversed()) {
+    const known = versions.get(path) ?? [];
+    known.push({ mode: toMode, oid: toOid });
     versions.set(path, known);
   }
   return versions;
@@ -138,18 +141,26 @@ export function repoReader(shell: MachineShell, repoPath: string, trunk: string)
   return { shell, repoPath, trunk, history: (walk, from, to) => walks[walk](`${from}..${to}`), trunkChanges };
 }
 
-/** 问 origin 默认分支是哪条，再取回来；返回主干现在的提交号。 */
+/** 问 origin 默认分支是哪条，只取那一条，不覆盖 FETCH_HEAD；返回主干现在的提交号。 */
 export async function fetchTrunk(shell: MachineShell, repoPath: string): Promise<string> {
   const remote = await gitOut(shell, repoPath, ["ls-remote", "--symref", "origin", "HEAD"]);
   const trunk = /^([0-9a-f]{40,64})\tHEAD$/mu.exec(remote)?.[1];
-  if (trunk === undefined) throw new ScanFailure("command_failed", "origin did not say which commit its default branch is at");
-  await shell.run("git fetch", ["git", "-C", repoPath, "fetch", "--quiet", "--no-tags", "--no-auto-maintenance", "--no-recurse-submodules", "origin"], { timeoutSeconds: FETCH_TIMEOUT_SECONDS });
+  const branch = /^ref: refs\/heads\/(.+)\tHEAD$/mu.exec(remote)?.[1];
+  if (trunk === undefined || branch === undefined) throw new ScanFailure("command_failed", "origin did not say where its default branch is");
+  const argv = [
+    "git", "-C", repoPath, "--no-optional-locks", "fetch", "--quiet", "--no-tags", "--no-auto-maintenance", "--no-recurse-submodules", "--no-write-fetch-head",
+    "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+  ];
+  const options = { timeoutSeconds: FETCH_TIMEOUT_SECONDS };
+  // 别处同时在取同一个仓库会抢同一个引用，输的那个直接失败；再取一次就好。超时的不再等一轮。
+  const first = await shell.run("git fetch", argv, { ...options, accept: [0, 1, 128] });
+  if (first.code !== 0) await shell.run("git fetch", argv, options);
   return trunk;
 }
 
 /** 两个提交的分叉点；没有共同历史就是 null。 */
 export async function mergeBase(shell: MachineShell, repoPath: string, a: string, b: string): Promise<string | null> {
-  const res = await shell.run("git merge-base", ["git", "-C", repoPath, "merge-base", a, b], { accept: [0, 1] });
+  const res = await shell.run("git merge-base", ["git", "-C", repoPath, "--no-optional-locks", "merge-base", a, b], { accept: [0, 1] });
   return res.code === 0 ? res.stdout.toString("utf8").trim() : null;
 }
 
@@ -162,15 +173,12 @@ export async function readCandidates(shell: MachineShell, worktreePath: string, 
   return { tracked: parseRaw(tracked), untracked: nulFields(untracked) };
 }
 
-/** 磁盘上现在是什么：`mode` 为 null 就是没有这个文件。 */
-interface DiskEntry { readonly mode: string | null; readonly oid: string }
-
 // 文件名只走参数，换行、空格都不怕。`KIND_SCRIPT` 按参数顺序每个路径答一个模式，目录里没有这个文件答 `-`。
 const LINK_AND_DIR_SCRIPT = `set -e
 cd "$1"; shift
 for p; do
   if [ -L "./$p" ]; then t=$(readlink "./$p"); printf %s "$t" | git hash-object --stdin
-  else git -C "./$p" rev-parse HEAD; fi
+  else git -C "./$p" rev-parse --verify -q HEAD || echo none; fi
 done
 `;
 
@@ -208,36 +216,17 @@ async function outputLines(shell: MachineShell, label: string, argv: readonly st
 }
 
 /** 磁盘上每个路径现在的模式和对象号（不写对象库）。一批文件只起一次 hash-object。 */
-export async function readDisk(shell: MachineShell, worktreePath: string, paths: readonly string[]): Promise<ReadonlyMap<string, DiskEntry>> {
-  const found = new Map<string, DiskEntry>();
+export async function readDisk(shell: MachineShell, worktreePath: string, paths: readonly string[]): Promise<ReadonlyMap<string, Version>> {
+  const found = new Map<string, Version>();
   for (const chunk of chunked(paths)) {
     const modes = await outputLines(shell, "file kind check", ["sh", "-c", KIND_SCRIPT, "sh", worktreePath, ...chunk], chunk.length);
     const entries = chunk.map((path, at) => ({ path, mode: modes[at] ?? "-" }));
     const files = entries.filter(({ mode }) => mode === "100644" || mode === "100755").map(({ path }) => path);
     const others = entries.filter(({ mode }) => mode === "120000" || mode === "160000").map(({ path }) => path);
-    const fileOids = files.length === 0 ? [] : await outputLines(shell, "git hash-object", ["git", "-C", worktreePath, "hash-object", "--", ...files], files.length);
+    const fileOids = files.length === 0 ? [] : await outputLines(shell, "git hash-object", ["git", "-C", worktreePath, "--no-optional-locks", "hash-object", "--", ...files], files.length);
     const otherOids = others.length === 0 ? [] : await outputLines(shell, "git hash-object", ["sh", "-c", LINK_AND_DIR_SCRIPT, "sh", worktreePath, ...others], others.length);
     const oids = new Map([...files.map((path, at) => [path, fileOids[at] ?? ""] as const), ...others.map((path, at) => [path, otherOids[at] ?? ""] as const)]);
     for (const { path, mode } of entries) found.set(path, { mode: mode === "-" ? null : mode, oid: oids.get(path) ?? "" });
   }
   return found;
-}
-
-// 依次拿主干上出现过的每个版本做三方合并：合出来跟那个版本一样，说明目录里的改动那时已经全在主干里了。
-// 合并的中间结果放在临时目录里，不碰仓库。
-const CONTAINED_SCRIPT = `set -e
-cd "$1"; file="./$2"; base=$3; shift 3
-tmp=$(mktemp -d)
-trap 'rm -f "$tmp/base" "$tmp/theirs" "$tmp/merged"; rmdir "$tmp"' EXIT
-git cat-file blob "$base" > "$tmp/base"
-for version; do
-  git cat-file blob "$version" > "$tmp/theirs"
-  if git merge-file -p -q "$tmp/theirs" "$tmp/base" "$file" > "$tmp/merged" 2>/dev/null && cmp -s "$tmp/theirs" "$tmp/merged"; then echo contained; exit 0; fi
-done
-echo new
-`;
-
-export async function isContained(shell: MachineShell, worktreePath: string, path: string, baseOid: string, versions: readonly string[]): Promise<boolean> {
-  const res = await shell.run("merged content check", ["sh", "-c", CONTAINED_SCRIPT, "sh", worktreePath, path, baseOid, ...versions]);
-  return res.stdout.toString("utf8").trim() === "contained";
 }
