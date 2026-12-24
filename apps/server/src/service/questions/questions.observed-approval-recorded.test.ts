@@ -95,3 +95,23 @@ it("读文件的框：卡上的路径只是框里路径的一部分，一个键�
   expect(plan(screen, read("/demo/outside/notes.txt")), "只是一部分").toBe("command_mismatch");
   expect(plan(screen, read("/outside/notes.txt.bak")), "只是后半段").toBe("command_mismatch");
 });
+
+// 旧画法：同一张实录画面去掉两条虚线和说明。
+const OLD_BOX = claudeScreen("approval").replace(" Create demo.txt and list directory contents\n", "").replace(/^╌+\n/gmu, "");
+const OLD_COMMAND = " touch demo.txt && ls\n";
+const gitStatus = bash("git status", "Show working tree status");
+
+it("旧画法带标题的框照常按", () => {
+  expect(plan(OLD_BOX, bash("touch demo.txt && ls", "Create demo.txt and list directory contents"))).toBe("enter");
+});
+
+it("旧画法：命令里有一行横线，被当成框的上边线，卡只是横线下面那条，一个键都不按", () => {
+  const screen = OLD_BOX.replace(OLD_COMMAND, " rm -rf ./demo\n -----\n git status\n");
+  expect(screen).not.toBe(OLD_BOX);
+  expect(plan(screen, gitStatus)).toBe("command_mismatch");
+});
+
+it("旧画法：标题滚出画面，露出来的正好是卡上那条，一个键都不按", () => {
+  const scrolled = OLD_BOX.slice(OLD_BOX.indexOf(OLD_COMMAND)).replace(OLD_COMMAND, " git status\n");
+  expect(plan(scrolled, gitStatus)).toBe("command_mismatch");
+});

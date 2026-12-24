@@ -131,10 +131,9 @@ function matchesExactCommandLines(
     .filter((l) => l.length > 0);
   if (expectedLines.length === 0) return false;
   let block = aboveLines.map(stripBoxSideBorders).filter((l) => l.length > 0);
-  const first = block[0];
-  if (first !== undefined && isApprovalHeaderLine(first, detail.toolName)) {
-    block = block.slice(1);
-  }
+  // Without its title the rows may be only the end of a command: scrolled off, or cut at a rule inside it.
+  if (!isApprovalHeaderLine(block[0] ?? "", detail.toolName)) return false;
+  block = block.slice(1);
   while (block.length > 0 && APPROVAL_CONFIRM_LINE_RE.test(block.at(-1) ?? "")) {
     block = block.slice(0, -1);
   }
