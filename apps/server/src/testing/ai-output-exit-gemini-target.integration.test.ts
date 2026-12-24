@@ -9,7 +9,7 @@ import { spawn, spawnOk, workerBody } from "./work-group-spawn-test-fixture.ts";
 
 afterEach(runCleanups);
 
-async function spawnedOn(order: string, roleLines: readonly string[], machine: string | undefined, box2Ready = true): Promise<readonly unknown[]> {
+async function spawnWith(order: string, roleLines: readonly string[], machine: string | undefined, box2Ready = true) {
   const h = await createWiringHarness();
   if (box2Ready) h.wiring.prepareMac("box2");
   h.wiring.prepareMac("m2");
@@ -23,19 +23,33 @@ async function spawnedOn(order: string, roleLines: readonly string[], machine: s
   const extra = { ...box2, name: "m2", id: "extra-core-id", host: "extra.invalid" };
   Reflect.set(h.core, "machines", () => (order === "前" ? [extra, box2] : [box2, extra]));
   await h.core.snapshot("reconnect");
-  spawnOk(await spawn(server, groupId, workerBody({ machine })), "spawn");
-  return h.wiring.roleRuns().map((run) => run.params.on);
+  const res = await spawn(server, groupId, workerBody({ machine }));
+  return { res, ran: h.wiring.roleRuns().map((run) => run.params.on) };
+}
+
+async function spawnedOn(...args: Parameters<typeof spawnWith>): Promise<readonly unknown[]> {
+  const { res, ran } = await spawnWith(...args);
+  spawnOk(res, "spawn");
+  return ran;
 }
 
 const CASES = ["前", "后"].flatMap((order) => [
   { order, how: "入参写它的代号", roleLines: [], machine: "m3" },
   { order, how: "入参写它的设备编号", roleLines: [], machine: "extra-core-id" },
-  { order, how: "角色配置写它的设备名", roleLines: ['machine = "m2"'], machine: undefined },
-  { order, how: "AI 程序默认设备写它的设备名", roleLines: ["[ai_programs.gemini_app]", 'default_machine = "m2"'], machine: undefined },
+]);
+
+const CLASH_CASES = ["前", "后"].flatMap((order) => [
+  { order, how: "角色配置写它的设备名", roleLines: ['machine = "m2"'] },
+  { order, how: "AI 程序默认设备写它的设备名", roleLines: ["[ai_programs.gemini_app]", 'default_machine = "m2"'] },
 ]);
 
 it.each(CASES)("名叫 m2 的设备排在列表 $order 面，$how：终端只起在它上面", async ({ order, roleLines, machine }) => {
   expect(await spawnedOn(order, roleLines, machine)).toEqual(["m2"]);
+});
+
+it.each(CLASH_CASES)("名叫 m2 的设备排在列表 $order 面，$how：说不清是哪台，拒绝且不起终端", async ({ order, roleLines }) => {
+  const { res, ran } = await spawnWith(order, roleLines, undefined);
+  expect({ status: res.status, saysRename: /hc machine rename m2 m2-device/u.test(res.text), ran }).toEqual({ status: 400, saysRename: true, ran: [] });
 });
 
 it.each(["前", "后"])("名叫 m2 的设备排在列表 %s 面，自动挑设备只有它合格：终端起在它上面，不起在代号是 m2 的那台", async (order) => {

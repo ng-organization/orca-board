@@ -52,7 +52,7 @@ async function checkHcVersion(
   const roleLabel = onLocalCore ? "controller" : `target "${machine}"`;
   const minText = MIN_HC_VERSION_TEXT;
   const fix = onLocalCore
-    ? `Upgrade local herdr-core to >= ${minText} (or run \`hc machine update\`).`
+    ? `Upgrade local herdr-core to >= ${minText} (or run \`hc update\`).`
     : `Run \`hc machine update ${machine}\` to upgrade herdr-core to >= ${minText}.`;
   const res = await runDeviceExec(deps.client, machine, ["hc", "--version"], onLocalCore);
   if (!res.ok) {

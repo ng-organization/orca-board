@@ -30,6 +30,60 @@ export interface ResolvedTerminalRef {
   readonly isOffline: boolean;
 }
 
+interface NamedDevice {
+  readonly hcMachineName: string;
+  readonly machineCode: string;
+  readonly hcMachineId?: string;
+}
+
+/** 名字是 `ref`、同时 `ref` 又是另一台设备（含主控机）代号的那一台；没撞上给 null。 */
+export function findNameCodeClash<T extends NamedDevice>(ref: string, devices: readonly T[]): T | null {
+  const named = devices.find((device) => device.hcMachineName === ref && device.machineCode !== ref);
+  if (named === undefined) return null;
+  return ref === LOCAL_MACHINE_CODE || devices.some((device) => device.machineCode === ref) ? named : null;
+}
+
+/** 短于三个字的名字出口清洗不换；再长的会被换成代号，话里就不写它，也不给整条命令。 */
+const survivesScrubbing = (name: string): boolean => name.length < 3;
+
+function renameHint(name: string): string {
+  return survivesScrubbing(name)
+    ? `Rename that device on the controller: \`hc machine rename ${name} ${name}-device\`.`
+    : "Rename that device on the controller with the rename subcommand of hc machine.";
+}
+
+export function nameClashMessage(name: string, namedCode: string): string {
+  const which = survivesScrubbing(name)
+    ? `"${name}" is the name of one device (machine code ${namedCode}) and also the machine code of another device`
+    : `the name of the device with machine code ${namedCode} is also the machine code of another device`;
+  return `It is unclear which device is meant: ${which}. Nothing was done. ${renameHint(name)}`;
+}
+
+export type DeviceMatch<T> =
+  | { readonly kind: "local" }
+  | { readonly kind: "device"; readonly device: T }
+  | { readonly kind: "refused"; readonly message: string }
+  | { readonly kind: "unknown" };
+
+/**
+ * 认设备只走这里：`ref` 可以是代号、设备编号或设备名。`m1` 是主控机的保留代号；
+ * 撞名的、远端设备名叫 `m1` 的（后面按名字发命令会发到主控机）都拒绝，不挑一台。
+ */
+export function identifyDevice<T extends NamedDevice>(ref: string, devices: readonly T[]): DeviceMatch<T> {
+  if (ref === LOCAL_MACHINE_CODE) return { kind: "local" };
+  const clash = findNameCodeClash(ref, devices);
+  if (clash !== null) return { kind: "refused", message: nameClashMessage(ref, clash.machineCode) };
+  const device = devices.find((one) => one.machineCode === ref)
+    ?? devices.find((one) => one.hcMachineId === ref)
+    ?? devices.find((one) => one.hcMachineName === ref);
+  if (device === undefined) return { kind: "unknown" };
+  if (device.hcMachineName !== LOCAL_MACHINE_CODE) return { kind: "device", device };
+  return {
+    kind: "refused",
+    message: `The device with machine code ${device.machineCode} is named "${LOCAL_MACHINE_CODE}", which is the machine code of the controller. Nothing was done. ${renameHint(LOCAL_MACHINE_CODE)}`,
+  };
+}
+
 const REMOTE_SCOPED_PREFIX_PATTERN = /^m[2-9][0-9]{0,5}:/u;
 
 function buildLookupInternal(

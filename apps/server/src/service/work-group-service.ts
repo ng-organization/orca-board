@@ -34,7 +34,8 @@ import { reconcileWorkGroupFactEvent, reconcileWorkGroupSnapshot, scheduleWorkGr
 import { runReportWorkGroupOp, runWaitWorkGroupOp, runWithdrawRefusedReportOp } from "./work-group-report-ops.ts";
 import { disbandWorkGroupInDocs, getWorkGroupFromDocs, listWorkGroupsFromDocs, startWorkGroupInDocs, type RosterOpContext } from "./work-group-roster-ops.ts";
 import { startSideTaskOp } from "./work-group-side.ts";
-import { acquireSlotInDoc, listSlotsFromDoc, releaseSlotInDoc } from "./work-group-slots.ts";
+import { releaseSlotInDoc } from "./work-group-slot-release.ts";
+import { acquireSlotInDoc, listSlotsFromDoc } from "./work-group-slots.ts";
 import { spawnWorkGroupRole } from "./work-group-spawn.ts";
 import { checkWorkGroupDeviceImpl } from "./work-group-spawn-checks.ts";
 import { probeGeminiAppLoggedIn } from "./work-group-spawn-wiring.ts";
@@ -284,8 +285,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     return wrapCall(this.opts.logger, async () => {
       const denied = await this.checkSlotHolder(identity, input.holder, "slots.release", tables);
       if (denied !== null) return denied;
-      const outcome = await releaseSlotInDoc(this.slotDeps(), input, await this.freshMachineLookup(tables));
-      return outcome.ok ? { ok: true, output: outcome.output } : { ok: false, code: "INVALID_INPUT", field: "force" };
+      return releaseSlotInDoc(this.slotDeps(), input, await this.freshMachineLookup(tables));
     });
   }
 

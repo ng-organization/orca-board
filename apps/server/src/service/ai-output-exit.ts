@@ -3,6 +3,7 @@ import { LOCAL_MACHINE_CODE, ProcedureCliSchema, type Identity } from "@orca-boa
 import { ORPCError } from "@orpc/server";
 import { sanitizeAiOutput, sanitizeAiOutputError } from "../adapters/ai-output-sanitizer.ts";
 import { createDefaultSanitizerContext, type SanitizerContext } from "../adapters/log-sanitizer.ts";
+import { findNameCodeClash, nameClashMessage } from "./work-group-terminal-address.ts";
 
 /** 问题接口里的命令和回答要原样传。 */
 const VERBATIM_PROCEDURES: ReadonlySet<string> = new Set([
@@ -60,16 +61,6 @@ export function sanitizeAiExitError(error: Error, logger: AiExitLogger): Error {
 
 /** 调用方传终端地址的入参。 */
 const ADDRESS_INPUT_FIELDS = ["from", "holder", "leadTerminalId", "baseTerminalId"] as const;
-
-/** 固定的一句，不带设备名和代号：出口清洗会把设备名换成代号，两种认法就分不出了。 */
-const AMBIGUOUS_ADDRESS_MESSAGE =
-  'This address is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. Use the terminalId from an earlier response instead, in the form <machine code>:<terminal>.';
-/** 别的写法（设备编号、另一个代号）有的起人分支会再按设备名认一遍，认不准，不叫调用方去试。 */
-const AMBIGUOUS_MACHINE_MESSAGE =
-  "This machine value is ambiguous: it is the name of one device and also the machine code of another device. Nothing was done. Ask the owner which device is meant; it can only be targeted after the owner renames the device so the two no longer collide.";
-/** 编号只有这一种写法，没有别的可换。 */
-const AMBIGUOUS_ENTRY_MESSAGE =
-  'This entry id is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. An AI cannot refer to this entry; only the owner can answer it on the board.';
 
 /** 收件箱编号是「地址#序号」，库里记的地址用设备名，查找时整串比对，进来时就得换回去。 */
 const ENTRY_ID_INPUT_PATHS = ["entryId", "report.replaces"] as const;
@@ -162,9 +153,16 @@ function deviceRefOf(field: string, value: unknown): string | undefined {
   return value.includes("/") ? value.slice(0, value.indexOf("/")) : undefined;
 }
 
-function ambiguousMessage(field: string): string {
-  if (field === "machine") return AMBIGUOUS_MACHINE_MESSAGE;
-  return ENTRY_ID_INPUT_PATHS.some((path) => path === field) ? AMBIGUOUS_ENTRY_MESSAGE : AMBIGUOUS_ADDRESS_MESSAGE;
+/** 编号只有这一种写法，没有别的可换。 */
+const AMBIGUOUS_ENTRY_MESSAGE =
+  'This entry id is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. An AI cannot refer to this entry; only the owner can answer it on the board.';
+
+/** 撞上的名字是代号的样子，短于三个字时出口清洗不换它（见 `nameClashMessage`）。 */
+function ambiguousMessage(field: string, name: string, namedCode: string): string {
+  const clash = nameClashMessage(name, namedCode);
+  if (field === "machine") return clash;
+  if (ENTRY_ID_INPUT_PATHS.some((path) => path === field)) return AMBIGUOUS_ENTRY_MESSAGE;
+  return `This address is ambiguous in the part before "/". ${clash} Or use the terminalId from an earlier response instead, in the form <machine code>:<terminal>.`;
 }
 
 /**
@@ -173,12 +171,11 @@ function ambiguousMessage(field: string): string {
  */
 export function refuseAmbiguousAddress(input: unknown, logger: AiExitLogger): void {
   if (typeof input !== "object" || input === null) return;
-  const remotes = readRemotes(logger);
-  const codes = new Set<string>([LOCAL_MACHINE_CODE, ...remotes.map((remote) => remote.machineCode)]);
+  const devices = readRemotes(logger).map((remote) => ({ hcMachineName: remote.name, machineCode: remote.machineCode }));
   for (const field of ["machine", ...ADDRESS_INPUT_FIELDS, ...ENTRY_ID_INPUT_PATHS]) {
     const ref = deviceRefOf(field, readPath(input, field));
-    const named = remotes.find((remote) => remote.name === ref);
-    if (ref === undefined || named === undefined || named.machineCode === ref || !codes.has(ref)) continue;
-    throw new ORPCError("INVALID_INPUT", { status: 400, message: ambiguousMessage(field), data: { params: { field }, retryable: false, aiHint: "fix_input" } });
+    const named = ref === undefined ? null : findNameCodeClash(ref, devices);
+    if (ref === undefined || named === null) continue;
+    throw new ORPCError("INVALID_INPUT", { status: 400, message: ambiguousMessage(field, ref, named.machineCode), data: { params: { field }, retryable: false, aiHint: "fix_input" } });
   }
 }
