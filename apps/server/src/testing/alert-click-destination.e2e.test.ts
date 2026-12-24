@@ -252,5 +252,11 @@ it("#1693 真浏览器（iPhone 主屏幕 390×844，Claude / Codex / Antigravit
     const openedLogs = phone.readServerLogs().filter((l) => l.event === "alert_opened");
     expect(Object.values(openedLogs[0]?.fields ?? {})).toEqual(expect.arrayContaining([CODEX_MIGRATOR.id, "pickup"]));
     expect(Object.values(openedLogs[1]?.fields ?? {})).toEqual(expect.arrayContaining([AGY_THEMER.id, "url"]));
+    expect(openedLogs[0]?.fields?.["swVersion"], "第一条 alert_opened（pickup）记录的 service worker 版本不许是 legacy").toEqual(
+      expect.stringMatching(/^(?!legacy$|unsupported$)\S+$/u),
+    );
+    expect(openedLogs[1]?.fields?.["swVersion"], "第二条 alert_opened（url）记录的 service worker 版本不许是 legacy").toEqual(
+      expect.stringMatching(/^(?!legacy$|unsupported$)\S+$/u),
+    );
   }, { standalone: true });
 });

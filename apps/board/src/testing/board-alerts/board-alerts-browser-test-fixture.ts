@@ -7,42 +7,25 @@ import type { PairingEnvironmentInput } from "../../pairing/exchange/device-envi
 import { bytesOf, encodeBase64Url, toKeyBytes, vapidKeyBytes } from "./board-alerts-data-test-fixture.ts";
 import { createFakeCacheStorage, createFakeIndexedDb, type FakeIndexedDb } from "./board-alerts-service-worker-test-fixture.ts";
 
-export type DeviceKind =
-  | "iphone_standalone"
-  | "ipad_standalone"
-  | "android_standalone"
-  | "iphone_safari"
-  | "desktop";
+export type DeviceKind = "iphone_standalone" | "ipad_standalone" | "android_standalone" | "iphone_safari" | "desktop";
 
-const IPHONE_UA =
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1";
-const IPAD_UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15";
-const ANDROID_CHROME_UA =
-  "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const MAC_CHROME_UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1";
+const IPAD_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15";
+const ANDROID_CHROME_UA = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+const MAC_CHROME_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 export function deviceEnvironmentFor(kind: DeviceKind): PairingEnvironmentInput {
   switch (kind) {
-    case "desktop":
-      return { userAgent: MAC_CHROME_UA, platform: "MacIntel", maxTouchPoints: 0, navigatorStandalone: false, displayModeStandalone: false };
-    case "ipad_standalone":
-      return { userAgent: IPAD_UA, platform: "MacIntel", maxTouchPoints: 5, navigatorStandalone: true, displayModeStandalone: true };
-    case "android_standalone":
-      return { userAgent: ANDROID_CHROME_UA, platform: "Linux armv8l", maxTouchPoints: 5, displayModeStandalone: true };
-    case "iphone_standalone":
-      return { userAgent: IPHONE_UA, platform: "iPhone", maxTouchPoints: 5, navigatorStandalone: true, displayModeStandalone: true };
-    case "iphone_safari":
-      return { userAgent: IPHONE_UA, platform: "iPhone", maxTouchPoints: 5, navigatorStandalone: false, displayModeStandalone: false };
+    case "desktop": return { userAgent: MAC_CHROME_UA, platform: "MacIntel", maxTouchPoints: 0, navigatorStandalone: false, displayModeStandalone: false };
+    case "ipad_standalone": return { userAgent: IPAD_UA, platform: "MacIntel", maxTouchPoints: 5, navigatorStandalone: true, displayModeStandalone: true };
+    case "android_standalone": return { userAgent: ANDROID_CHROME_UA, platform: "Linux armv8l", maxTouchPoints: 5, displayModeStandalone: true };
+    case "iphone_standalone": return { userAgent: IPHONE_UA, platform: "iPhone", maxTouchPoints: 5, navigatorStandalone: true, displayModeStandalone: true };
+    case "iphone_safari": return { userAgent: IPHONE_UA, platform: "iPhone", maxTouchPoints: 5, navigatorStandalone: false, displayModeStandalone: false };
   }
 }
 
-// ---------- 推送订阅 ----------
-
 export interface FakePushManager {
   readonly pushManager: PushManager;
-  /** 每次 subscribe 收到的参数，成功失败都记。 */
   readonly subscribeOptions: readonly PushSubscriptionOptionsInit[];
   currentSubscription(): PushSubscription | null;
   failNextSubscribe(error: DOMException): void;
@@ -107,31 +90,36 @@ export function createFakePushManager(log: string[], existingKey: string | null 
   };
 }
 
-/** 最后一次 subscribe 用的公钥字节。 */
 export function lastSubscribeKey(fake: Pick<FakePushManager, "subscribeOptions">): readonly number[] | null {
   return toKeyBytes(fake.subscribeOptions.at(-1)?.applicationServerKey);
 }
 
-// ---------- 整个页面 ----------
+interface CrossThreadReplyPort {
+  postMessage(message: unknown): void;
+}
 
 export interface ServiceWorkerMessageForward {
   readonly data: unknown;
-  readonly ports: readonly MessagePort[];
+  readonly ports: readonly CrossThreadReplyPort[];
   readonly reply: (message: unknown) => void;
 }
 
+interface SwitchControllerOptions {
+  readonly scriptUrl?: string;
+  readonly onServiceWorkerMessage?: ((msg: ServiceWorkerMessageForward) => void) | null;
+}
+
 export interface FakePushEnvironment extends FakePushManager {
-  /** 按先后记下 requestPermission 和推送订阅的每一步。 */
   readonly log: readonly string[];
   readonly caches: CacheStorage;
   readonly indexedDb: FakeIndexedDb;
   readonly pageToSwMessages: readonly unknown[];
   clearPageToSwMessages(): void;
-  /** 主屏幕图标上现在的数字，没有角标是 0。 */
   badge(): number;
   postFromServiceWorker(data: unknown): void;
   setServiceWorkerMessageHandler(handler: ((msg: ServiceWorkerMessageForward) => void) | null): void;
   setServiceWorkerScriptUrl(scriptUrl: string): void;
+  switchServiceWorkerController(options?: SwitchControllerOptions): void;
 }
 
 function defineOwn(target: object, key: string, value: unknown): void {
@@ -150,80 +138,90 @@ function matchMediaFor(standalone: boolean): (query: string) => unknown {
     : original(query);
 }
 
-function isMessagePortLike(item: unknown): item is MessagePort {
+function isReplyPortLike(item: unknown): item is CrossThreadReplyPort {
   return typeof item === "object" && item !== null && "postMessage" in item && typeof Reflect.get(item, "postMessage") === "function";
 }
 
-function extractMessagePorts(transferOrOptions: unknown): readonly MessagePort[] {
+function extractMessagePorts(transferOrOptions: unknown): readonly CrossThreadReplyPort[] {
   const list: unknown = Array.isArray(transferOrOptions)
     ? transferOrOptions
     : typeof transferOrOptions === "object" && transferOrOptions !== null
       ? Reflect.get(transferOrOptions, "transfer")
       : undefined;
-  return Array.isArray(list) ? list.filter(isMessagePortLike) : [];
+  return Array.isArray(list) ? list.filter(isReplyPortLike) : [];
+}
+
+function scheduleCrossThread(task: () => void, isDisposed: () => boolean): void {
+  const { port1, port2 } = new MessageChannel();
+  port1.addEventListener("message", () => { port1.close(); port2.close(); if (!isDisposed()) task(); }, { once: true });
+  port1.start();
+  port2.postMessage(0);
+}
+
+function wrapReplyPort(rawPort: CrossThreadReplyPort, isDisposed: () => boolean): CrossThreadReplyPort {
+  return { postMessage: (replyData: unknown) => { scheduleCrossThread(() => { rawPort.postMessage(replyData); }, isDisposed); } };
+}
+
+/** 让出几轮跨线程宏任务，等页面与 Service Worker 之间的双向消息落定。 */
+export async function flushCrossThreadMessages(rounds = 4): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) {
+    const { port1, port2 } = new MessageChannel();
+    await new Promise<void>((resolve) => {
+      port1.addEventListener("message", () => { resolve(); }, { once: true });
+      port1.start();
+      port2.postMessage(0);
+    });
+    port1.close();
+    port2.close();
+  }
 }
 
 function buildServiceWorkerBridge(
-  pushManager: PushManager,
-  initialScriptUrl: string,
-  initialHandler: ((msg: ServiceWorkerMessageForward) => void) | null,
-): {
-  readonly serviceWorker: EventTarget;
-  readonly pageToSwMessages: unknown[];
-  readonly postFromSw: (data: unknown) => void;
-  readonly setHandler: (handler: ((msg: ServiceWorkerMessageForward) => void) | null) => void;
-  readonly setScriptUrl: (scriptUrl: string) => void;
-} {
+  pushManager: PushManager, initialScriptUrl: string,
+  initialHandler: ((msg: ServiceWorkerMessageForward) => void) | null, isDisposed: () => boolean,
+) {
   let onSwMessage = initialHandler;
   let scriptURL = initialScriptUrl;
   const pageToSwMessages: unknown[] = [];
   const serviceWorker = new EventTarget();
-  const postFromSw = (data: unknown): void => {
-    serviceWorker.dispatchEvent(new MessageEvent("message", { data }));
-  };
-  const workerHandle = {
-    state: "activated",
-    get scriptURL() { return scriptURL; },
+  const postFromSw = (data: unknown): void => { serviceWorker.dispatchEvent(new MessageEvent("message", { data })); };
+  const crossThreadReply = (replyData: unknown): void => { scheduleCrossThread(() => { postFromSw(replyData); }, isDisposed); };
+  const makeWorkerHandle = () => ({
+    state: "activated", get scriptURL() { return scriptURL; },
     postMessage: (data: unknown, transferOrOptions?: unknown): void => {
       pageToSwMessages.push(data);
-      onSwMessage?.({ data, ports: extractMessagePorts(transferOrOptions), reply: postFromSw });
+      const ports = extractMessagePorts(transferOrOptions).map((p) => wrapReplyPort(p, isDisposed));
+      scheduleCrossThread(() => { onSwMessage?.({ data, ports, reply: crossThreadReply }); }, isDisposed);
     },
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  };
+    addEventListener: () => undefined, removeEventListener: () => undefined,
+  });
+  let activeWorker = makeWorkerHandle();
   const registration = {
-    installing: null,
-    waiting: null,
-    active: workerHandle,
-    pushManager,
+    installing: null, waiting: null, get active() { return activeWorker; }, pushManager,
     update: () => Promise.resolve(registration),
   };
   Object.assign(serviceWorker, {
-    controller: workerHandle,
-    ready: Promise.resolve(registration),
-    getRegistration: () => Promise.resolve(registration),
-    register: (nextUrl: string) => {
-      scriptURL = new URL(nextUrl, window.location.origin).toString();
-      return Promise.resolve(registration);
-    },
+    controller: activeWorker, ready: Promise.resolve(registration), getRegistration: () => Promise.resolve(registration),
+    register: (nextUrl: string) => { scriptURL = new URL(nextUrl, window.location.origin).toString(); return Promise.resolve(registration); },
   });
   return {
-    serviceWorker,
-    pageToSwMessages,
-    postFromSw,
-    setHandler: (handler) => { onSwMessage = handler; },
-    setScriptUrl: (next) => { scriptURL = next; },
+    serviceWorker, pageToSwMessages, postFromSw,
+    setHandler: (handler: ((msg: ServiceWorkerMessageForward) => void) | null) => { onSwMessage = handler; },
+    setScriptUrl: (next: string) => { scriptURL = next; },
+    switchController: (nextOpts?: SwitchControllerOptions) => {
+      if (nextOpts?.scriptUrl !== undefined) scriptURL = nextOpts.scriptUrl;
+      if (nextOpts !== undefined && "onServiceWorkerMessage" in nextOpts) onSwMessage = nextOpts.onServiceWorkerMessage ?? null;
+      activeWorker = makeWorkerHandle();
+      Object.assign(serviceWorker, { controller: activeWorker });
+      serviceWorker.dispatchEvent(new Event("controllerchange"));
+    },
   };
 }
 
 /** 只在这条测试里换上假环境，测试结束自动还原。 */
 export function installFakePushEnvironment(options: {
-  readonly device: DeviceKind;
-  readonly permission: NotificationPermission;
-  readonly caches?: CacheStorage;
-  readonly indexedDb?: FakeIndexedDb;
-  readonly onServiceWorkerMessage?: (msg: ServiceWorkerMessageForward) => void;
-  readonly scriptUrl?: string;
+  readonly device: DeviceKind; readonly permission: NotificationPermission; readonly caches?: CacheStorage;
+  readonly indexedDb?: FakeIndexedDb; readonly onServiceWorkerMessage?: (msg: ServiceWorkerMessageForward) => void; readonly scriptUrl?: string;
 }): FakePushEnvironment {
   const log: string[] = [];
   const push = createFakePushManager(log);
@@ -231,45 +229,33 @@ export function installFakePushEnvironment(options: {
   const indexedDb = options.indexedDb ?? createFakeIndexedDb();
   let permission = options.permission;
   let badge = 0;
-  const globals = {
-    Notification: {
-      get permission() { return permission; },
-      requestPermission: () => { log.push("requestPermission"); permission = "granted"; return Promise.resolve(permission); },
-    },
-    caches,
-    indexedDB: indexedDb,
-  };
-  for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
-  onTestFinished(() => { vi.unstubAllGlobals(); });
+  let disposed = false;
+  onTestFinished(() => { disposed = true; vi.unstubAllGlobals(); });
+  vi.stubGlobal("Notification", {
+    get permission() { return permission; },
+    requestPermission: () => { log.push("requestPermission"); permission = "granted"; return Promise.resolve(permission); },
+  });
+  vi.stubGlobal("caches", caches);
+  vi.stubGlobal("indexedDB", indexedDb);
+  defineOwn(window, "MessageChannel", globalThis.MessageChannel);
   const initialUrl = options.scriptUrl ?? new URL("/service-worker.js", window.location.origin).toString();
-  const bridge = buildServiceWorkerBridge(push.pushManager, initialUrl, options.onServiceWorkerMessage ?? null);
+  const bridge = buildServiceWorkerBridge(push.pushManager, initialUrl, options.onServiceWorkerMessage ?? null, () => disposed);
   const env = deviceEnvironmentFor(options.device);
   const navigatorFields: Record<string, unknown> = {
     serviceWorker: bridge.serviceWorker,
     setAppBadge: (count: number) => { badge = count; return Promise.resolve(); },
     clearAppBadge: () => { badge = 0; return Promise.resolve(); },
-    userAgent: env.userAgent,
-    platform: env.platform,
-    maxTouchPoints: env.maxTouchPoints,
+    userAgent: env.userAgent, platform: env.platform, maxTouchPoints: env.maxTouchPoints,
+    standalone: env.navigatorStandalone,
   };
-  if (env.navigatorStandalone !== undefined) {
-    navigatorFields["standalone"] = env.navigatorStandalone;
-  } else {
-    defineOwn(navigator, "standalone", undefined);
-  }
   for (const [key, value] of Object.entries(navigatorFields)) defineOwn(navigator, key, value);
   defineOwn(window, "matchMedia", matchMediaFor(env.displayModeStandalone === true));
   return {
-    ...push,
-    log,
-    caches,
-    indexedDb,
-    pageToSwMessages: bridge.pageToSwMessages,
+    ...push, log, caches, indexedDb, pageToSwMessages: bridge.pageToSwMessages,
     clearPageToSwMessages: () => { bridge.pageToSwMessages.splice(0); },
-    badge: () => badge,
-    postFromServiceWorker: bridge.postFromSw,
-    setServiceWorkerMessageHandler: bridge.setHandler,
-    setServiceWorkerScriptUrl: bridge.setScriptUrl,
+    badge: () => badge, postFromServiceWorker: bridge.postFromSw,
+    setServiceWorkerMessageHandler: bridge.setHandler, setServiceWorkerScriptUrl: bridge.setScriptUrl,
+    switchServiceWorkerController: bridge.switchController,
   };
 }
 
@@ -279,8 +265,6 @@ export function setDocumentVisibility(state: DocumentVisibilityState, notify = t
   Object.defineProperty(document, "hidden", { configurable: true, value: state === "hidden" });
   if (notify) document.dispatchEvent(new Event("visibilitychange"));
 }
-
-// ---------- 漏接的拒绝 ----------
 
 interface NodeProcessLike {
   on(event: "unhandledRejection", listener: (reason: unknown) => void): unknown;
@@ -301,13 +285,7 @@ export function watchUnhandledRejections(): () => Promise<readonly unknown[]> {
   nodeProcess.on("unhandledRejection", listener);
   onTestFinished(() => { nodeProcess.off("unhandledRejection", listener); });
   return async () => {
-    const { port1, port2 } = new MessageChannel();
-    await new Promise<void>((resolve) => {
-      port1.addEventListener("message", () => { resolve(); }, { once: true });
-      port1.start();
-      port2.postMessage(0);
-    });
-    port1.close();
+    await flushCrossThreadMessages(1);
     return reasons;
   };
 }

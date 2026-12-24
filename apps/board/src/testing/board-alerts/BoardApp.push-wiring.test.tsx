@@ -7,7 +7,13 @@ import { userEvent } from "@testing-library/user-event";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import {
-  installFakePushEnvironment, lastSubscribeKey, setDocumentVisibility, type DeviceKind, type FakePushEnvironment,
+  BOARD_SERVICE_WORKER_VERSION,
+  SwClientControlMessageSchema,
+  buildSwVersionReplyMessage,
+} from "../../alerts/service-worker-alert-cache.ts";
+import {
+  flushCrossThreadMessages, installFakePushEnvironment, lastSubscribeKey, setDocumentVisibility,
+  type DeviceKind, type FakePushEnvironment, type ServiceWorkerMessageForward,
 } from "./board-alerts-browser-test-fixture.ts";
 import { HAN_RE, findForbiddenWords, stripNames, visibleCopyOf } from "./board-alerts-copy-test-fixture.ts";
 import {
@@ -36,12 +42,24 @@ const SUBSCRIBE_PATH = "/api/alerts/push/subscribe";
 resetBoardBetweenTests();
 beforeEach(() => { document.title = ""; });
 
+function replyCurrentSwVersion(msg: ServiceWorkerMessageForward): void {
+  const parsed = SwClientControlMessageSchema.safeParse(msg.data);
+  if (!parsed.success || parsed.data.type !== "orca:get-sw-version") return;
+  const reply = buildSwVersionReplyMessage(BOARD_SERVICE_WORKER_VERSION);
+  if (msg.ports[0] !== undefined) msg.ports[0].postMessage(reply);
+  else msg.reply(reply);
+}
+
 async function openBoard(device: DeviceKind, permission: NotificationPermission, options: {
   readonly locale?: "zh-CN" | "en";
   readonly server?: AlertsFakeServer;
+  readonly legacySw?: boolean;
   readonly prepare?: (env: FakePushEnvironment) => void;
 } = {}) {
-  const env = installFakePushEnvironment({ device, permission });
+  const env = installFakePushEnvironment({
+    device, permission,
+    ...(options.legacySw === true ? {} : { onServiceWorkerMessage: replyCurrentSwVersion }),
+  });
   const server = options.server ?? createAlertsFakeServer();
   options.prepare?.(env);
   const { feed } = renderAlertsBoard({ server, device, locale: options.locale ?? "zh-CN", snapshot: boardSnapshot(SNAPSHOT_AGENTS) });
@@ -56,6 +74,7 @@ async function expectBoardShown(): Promise<void> {
 async function flushMicrotasks(): Promise<void> {
   await act(async () => {
     for (let round = 0; round < 10; round += 1) await Promise.resolve();
+    await flushCrossThreadMessages();
   });
 }
 
@@ -241,6 +260,8 @@ it("别的设备推送失效（没开提醒的 iPhone）：提示照出，但不
 });
 
 it("从没点过提醒时，在线上报 alerts.reportPresence 也带上这台手机的 Service Worker 版本，且跟不回新消息的旧版 Service Worker 区分得开", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  onTestFinished(() => { vi.useRealTimers(); });
   const currentServer = createAlertsFakeServer();
   await mountConnectedAlertScene({ device: "iphone_standalone", server: currentServer, snapshot: boardSnapshot(SNAPSHOT_AGENTS) });
   await expectBoardShown();
@@ -252,8 +273,8 @@ it("从没点过提醒时，在线上报 alerts.reportPresence 也带上这台�
   cleanup();
 
   const legacyServer = createAlertsFakeServer();
-  await openBoard("iphone_standalone", "granted", { server: legacyServer });
-  await flushMicrotasks();
+  await openBoard("iphone_standalone", "granted", { server: legacyServer, legacySw: true });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
   expect(readLatestPresenceSwVersion(legacyServer), "手机还跑着不会回答新握手的旧版 SW 时，报出的值不能冒充当前新版").not.toBe(currentVersion);
 });
 

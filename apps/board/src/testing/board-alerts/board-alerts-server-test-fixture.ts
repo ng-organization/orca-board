@@ -139,6 +139,15 @@ function replyQuestions(state: ServerState): Response {
 
 // 公钥接口一直回旧的那把：换钥测试靠它分出用的是换钥事件里的新公钥，还是又去问了接口。
 const ROUTES: readonly { readonly method: string; readonly path: RegExp; readonly handle: RouteHandler }[] = [
+  {
+    method: "POST", path: /^\/api\/pairing\/exchange$/u,
+    handle: () => json({
+      token: "tok-repaired-owner", tokenType: "Bearer", identity: { kind: "owner" },
+      device: { id: CURRENT_DEVICE_ID, name: "Mobile Safari", pairedAt: SERVER_TIME, lastUsedAt: SERVER_TIME },
+      expiresAt: null,
+    }),
+  },
+  { method: "GET", path: /^\/api\/board\/settings$/u, handle: () => json({ serverTime: SERVER_TIME, defaultLocale: null }) },
   { method: "GET", path: /^\/api\/questions$/u, handle: ({ state }) => replyQuestions(state) },
   {
     method: "POST", path: /^\/api\/questions\/([^/]+)\/answer$/u,
@@ -229,6 +238,7 @@ const ALERT_OPEN_ROUTES = new Set(["url", "message", "pickup"]);
 export interface ParsedOpenedReport {
   readonly agentId: string | null;
   readonly route: string | null;
+  readonly swVersion: string | null;
   readonly hasNonEmptySwVersion: boolean;
   readonly hasTitleOrBody: boolean;
   readonly rawText: string;
@@ -239,29 +249,37 @@ export function readOpenedAlertReports(server: AlertsFakeServer): readonly Parse
     const obj = z.record(z.string(), z.unknown()).parse(req.body);
     const agentId = typeof obj["agentId"] === "string" ? obj["agentId"] : null;
     let route: string | null = null;
-    let swVersion: unknown = undefined;
+    let swVersion: string | null = null;
     for (const [key, val] of Object.entries(obj)) {
       if (key === "agentId") continue;
       if (typeof val === "string" && ALERT_OPEN_ROUTES.has(val)) route = val;
-      else if (key !== "title" && key !== "body") swVersion = val;
+      else if (key !== "title" && key !== "body" && typeof val === "string") swVersion = val;
     }
     return {
       agentId,
       route,
-      hasNonEmptySwVersion: typeof swVersion === "string" && swVersion.trim().length > 0,
+      swVersion,
+      hasNonEmptySwVersion: swVersion !== null && swVersion.trim().length > 0,
       hasTitleOrBody: Object.hasOwn(obj, "title") || Object.hasOwn(obj, "body"),
       rawText: JSON.stringify(obj),
     };
   });
 }
 
-export function readLatestPresenceSwVersion(server: AlertsFakeServer): string | null {
-  for (const req of [...server.requestsTo("POST", "/api/alerts/presence")].reverse()) {
+export function readPresenceSwVersions(server: AlertsFakeServer): readonly (string | null)[] {
+  return server.requestsTo("POST", "/api/alerts/presence").map((req) => {
     const obj = z.record(z.string(), z.unknown()).parse(req.body);
     for (const [key, val] of Object.entries(obj)) {
       if (key === "visible" || key === "interactedAt") continue;
       if (typeof val === "string" && val.trim().length > 0) return val.trim();
     }
+    return null;
+  });
+}
+
+export function readLatestPresenceSwVersion(server: AlertsFakeServer): string | null {
+  for (const version of [...readPresenceSwVersions(server)].reverse()) {
+    if (version !== null) return version;
   }
   return null;
 }
