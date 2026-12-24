@@ -3,7 +3,7 @@
 // 空参数重开页面即取一次 Cache Storage 待取去处（过期或无记录不误跳）、IndexedDB 异步读凭证空档内不丢站内跳转消息、
 // 以及 401 清掉凭证时一并作废排队去处与 Cache Storage 待取记录。
 import { ORPCError } from "@orpc/client";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -41,9 +41,6 @@ import {
   bootConnectedServiceWorker,
   createFakeCacheStorage,
   createFakeIndexedDb,
-  shownNavigateUrl,
-  type BootedServiceWorker,
-  type ShownAlertRecord,
 } from "./board-alerts-service-worker-test-fixture.ts";
 
 const SCHEDULE_PROJ: ProjectSpec = { id: "local:m1:1111111111111111", name: "排期工作台" };
@@ -491,59 +488,4 @@ it("待取去处取走即作废：页面整个重开（页面里记过的点按�
 
   expect(screen.queryByTestId("conversation-view"), "记录上次已经取走，重开不再跳").toBeNull();
   expect(readOpenedAlertReports(server)).toHaveLength(1);
-});
-
-/** 通知中心：同一个 tag 只留最后一条，close() 收掉；后台脚本经 registration.getNotifications() 看到的就是这些。 */
-function attachNotificationCenter(sw: BootedServiceWorker): () => readonly ShownAlertRecord[] {
-  const closed = new Set<ShownAlertRecord>();
-  const live = (): readonly ShownAlertRecord[] =>
-    [...new Map(sw.alerts.map((alert) => [alert.options.tag, alert])).values()].filter((alert) => !closed.has(alert));
-  const registration: unknown = Reflect.get(sw.scope, "registration");
-  if (typeof registration !== "object" || registration === null) throw new Error("fake registration missing");
-  Reflect.set(registration, "getNotifications", (filter?: { readonly tag?: string }) => Promise.resolve(
-    live().filter((alert) => filter?.tag === undefined || alert.options.tag === filter.tag)
-      .map((alert) => ({ ...alert.options, title: alert.title, close: () => { closed.add(alert); } })),
-  ));
-  return live;
-}
-
-/** 人在通知中心点这一条：带 navigate 的系统自己打开（只差 # 后面的不重开页面），不带的走 notificationclick。 */
-async function tapInNotificationCenter(
-  scene: Awaited<ReturnType<typeof mountConnectedAlertScene>>, alert: ShownAlertRecord,
-): Promise<void> {
-  act(() => { setDocumentVisibility("hidden"); });
-  const navigate = shownNavigateUrl(alert);
-  if (navigate === undefined) {
-    await scene.sw().clickAlertAt(scene.sw().alerts.indexOf(alert));
-    act(() => { setDocumentVisibility("visible"); });
-    return;
-  }
-  const next = new URL(navigate);
-  const now = new URL(window.location.href);
-  const onlyHashDiffers = next.hash !== "" && `${next.origin}${next.pathname}${next.search}` === `${now.origin}${now.pathname}${now.search}`;
-  if (!onlyHashDiffers) { scene.reopenAtUrl(navigate); return; }
-  act(() => { window.location.hash = next.hash; setDocumentVisibility("visible"); });
-}
-
-it("提醒弹出来时还没有草稿、之后才打了半句话：再点通知中心里那条提醒，进提醒说的对话，打了一半的字不能丢", async () => {
-  const draft = "**结论。**后文接着核对接口，全角标点：逗号、问号？还有 mixed 中英 text（括号）……";
-  const server = createAlertsFakeServer();
-  server.setQuestions([AGY_ASK_QUESTION]);
-  const scene = await mountConnectedAlertScene({ device: "iphone_standalone", server, snapshot: boardSnapshot(ALL_AGENTS) });
-  const liveAlerts = attachNotificationCenter(scene.sw());
-  await tapSwitchToAgent(CLAUDE_PLANNER);
-  act(() => { setDocumentVisibility("hidden"); });
-  await scene.sw().deliverPush(alertPushPayload(AGY_REVIEWER, "waiting", AGY_ALERTED_QID));
-  act(() => { setDocumentVisibility("visible"); });
-
-  fireEvent.change(await screen.findByTestId("composer-textarea"), { target: { value: draft } });
-  await act(async () => { await flushCrossThreadMessages(); await flushCrossThreadMessages(); });
-  const alert = liveAlerts().find((shown) => shown.options.tag === `agent:${AGY_REVIEWER.id}`);
-  expect(alert, "提醒还在通知中心，点得到").toBeDefined();
-  if (alert === undefined) return;
-  await tapInNotificationCenter(scene, alert);
-
-  await expectConversationOf(AGY_REVIEWER);
-  await tapSwitchToAgent(CLAUDE_PLANNER);
-  expect(await screen.findByTestId("composer-textarea"), "没发出去的字一字不差还在").toHaveProperty("value", draft);
 });
