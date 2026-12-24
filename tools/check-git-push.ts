@@ -93,13 +93,19 @@ function resolveEnvContext(options?: RunOptions): PushContext {
   };
 }
 
-/** 装不上就是查不了，查不了就不推：说清原因返回 null，调用方一律按拦下处理。 */
-async function loadCheckedPush(ctx: PushContext): Promise<typeof import("./guard/git-push/checked-push.ts") | null> {
+type LoadedCheckedPush =
+  | { readonly ok: true; readonly checked: typeof import("./guard/git-push/checked-push.ts") }
+  | { readonly ok: false; readonly reason: string };
+
+/** 装不上就是查不了，查不了就不推：带着原因返回，调用方一律写出原因、按拦下处理。 */
+async function loadCheckedPush(): Promise<LoadedCheckedPush> {
   try {
-    return await import("./guard/git-push/checked-push.ts");
+    return { ok: true, checked: await import("./guard/git-push/checked-push.ts") };
   } catch (err: unknown) {
-    ctx.writeStderr(`已拦下 git push：查密钥和原话的代码装载失败（${formatUnknownError(err)}），不能查就不推。${REINSTALL_SHIMS_HINT}\n`);
-    return null;
+    return {
+      ok: false,
+      reason: `已拦下 git push：查密钥和原话的代码装载失败（${formatUnknownError(err)}），不能查就不推。${REINSTALL_SHIMS_HINT}\n`,
+    };
   }
 }
 
@@ -141,9 +147,9 @@ export async function runGitWrapper(
     });
   }
   const trustedGhPath = trustedGhRes.paths[0];
-  const checked = await loadCheckedPush(ctx);
-  if (checked === null) return 1;
-  return checked.runCheckedGitPush({
+  const loaded = await loadCheckedPush();
+  if (!loaded.ok) { ctx.writeStderr(loaded.reason); return 1; }
+  return loaded.checked.runCheckedGitPush({
     self: SELF_PATHS,
     realGit,
     ...(trustedGhPath !== undefined ? { trustedGhPath } : {}),
@@ -155,9 +161,9 @@ export async function runGitWrapper(
 
 async function runPrePushHook(hookArgs: readonly string[]): Promise<number> {
   const ctx = resolveEnvContext();
-  const checked = await loadCheckedPush(ctx);
-  if (checked === null) return 1;
-  return checked.runPrePushHook({ self: SELF_PATHS, hookArgs, resolvePinnedGit, ctx });
+  const loaded = await loadCheckedPush();
+  if (!loaded.ok) { ctx.writeStderr(loaded.reason); return 1; }
+  return loaded.checked.runPrePushHook({ self: SELF_PATHS, hookArgs, resolvePinnedGit, ctx });
 }
 
 async function runCli(): Promise<void> {
