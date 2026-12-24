@@ -1,6 +1,7 @@
 // 旧库升级只守一件事：升上来能启动，还在用的表和数据都在。
 // 样本 sqlite-old-db-upgrade.v14.test.sql 是当年用 v1..v14 的迁移造的库导出的 SQL 文本，全是假数据，不要手改。
-// 只断言「这些都在」：以后加表、给旧表加列都不用改这里；真要删掉其中一张表或一列时才改。
+// 只断言「这些都在」：给旧表加列不用改这里。以后加表，「只在升级路上丢了」靠跟新建的库比就能抓住；
+// 新建库和旧库两边都丢，要靠下面的清单，所以新表也要记进清单。真要删掉某张表或某一列时改这里。
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +24,7 @@ const TABLES_WITH_ROWS = [
   "agent_records", "board_events", "conversation_sessions", "credentials", "machines", "one_time_codes", "staged_hook_assets",
 ] as const;
 /** 样本之后才加的表，升上来要有。 */
-const TABLES_ADDED_LATER = ["devices", "push_subscriptions", "watchdog_feedback"] as const;
+const TABLES_ADDED_LATER = ["artifacts", "devices", "push_subscriptions", "watchdog_feedback"] as const;
 const TABLES_IN_USE = [...TABLES_WITH_ROWS, ...TABLES_ADDED_LATER];
 
 const NameRowSchema = z.object({ name: z.string() });
@@ -70,6 +71,14 @@ function readTable(db: DatabaseSync, table: string, columns = names(db, `PRAGMA 
   return { columns, rows: db.prepare(`SELECT ${picked} FROM "${table}" ORDER BY rowid`).all().map((row) => ({ ...row })) };
 }
 
+/** 空库跑完全部迁移后的表。 */
+function freshDbTables(): string[] {
+  return withDb(":memory:", (db) => {
+    runSqliteMigrations({ db, dbFile: ":memory:", backupsDir: "" });
+    return listTables(db);
+  });
+}
+
 it("旧库升到最新：还在用的表一张不少，原有的每一行、每个字段都原样", () => {
   const root = makeTempDir();
   const dbFile = join(root, "old.sqlite");
@@ -83,7 +92,8 @@ it("旧库升到最新：还在用的表一张不少，原有的每一行、每�
 
     expect(result).toMatchObject({ fromVersion: OLD_DB_VERSION, toVersion: SQLITE_MIGRATIONS.at(-1)?.version });
     expect(listTables(db)).toEqual(expect.arrayContaining(TABLES_IN_USE));
-    // 按升级前的列比，以后新加的列不比。到 v19 为止，这 7 张表一列都没加过。
+    expect(listTables(db), "新建的库有的表，升级后的旧库也要有").toEqual(expect.arrayContaining(freshDbTables()));
+    // 按升级前有的列比，以后新加的列不比。
     for (const [table, old] of before) expect(readTable(db, table, [...old.columns]), table).toEqual(old);
   });
 });
