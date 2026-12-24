@@ -7,8 +7,11 @@ import { t, type Locale } from "@orca-board/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { vi } from "vitest";
+import { ComposerDraftStore } from "../../conversation/delivery/composer-draft-store.ts";
+import { OutboundSendStore } from "../../conversation/delivery/outbound-send-store.ts";
 import { ConversationView } from "../../conversation/messages/ConversationView.tsx";
 import { makePage, replyBlock } from "../../conversation/session/conversation-fast-open-test-fixture.tsx";
+import { AskDraftStore } from "../../questions/ask-user-draft.ts";
 import { createQuestionStore } from "../../questions/question-store.ts";
 import { createBoardApiClient, type BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { QueueStream } from "../conversation/board-conversation-test-fixture.ts";
@@ -133,6 +136,8 @@ export async function renderQuotaPage(first: QuotaAnswer, locale: Locale = "zh-C
     id: AGENT_ID, terminalId: AGENT_ID, machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111", name: "worker-a",
     provider, status: "idle", waitingKind: null, turnSeq: 3, statusSince: NOW, activity: null, parentTerminalId: null, roleLabel: null, groupLabel: null,
   });
+  const outbound = new OutboundSendStore(() => agent);
+  const unsent = { composer: new ComposerDraftStore(), ask: new AskDraftStore(), outbound, hasUnsent: () => false, clearAll: nothing };
   const onUnauthorized = vi.fn();
   const onVersionMismatch = vi.fn();
   render(
@@ -144,7 +149,9 @@ export async function renderQuotaPage(first: QuotaAnswer, locale: Locale = "zh-C
           snapshot: createQuestionStore().getSnapshot(), refresh: nothing, submitAnswer: nothing, dismissAgentFeedback: nothing,
           dismissListError: nothing, clearPostDenyPrompt: nothing,
         }}
-        quotesController={{ getQuotes: () => NO_QUOTES, addQuote: nothing, removeQuote: nothing, markQuotesSent: nothing, clearAll: nothing }}
+        quotesController={{
+          getQuotes: () => NO_QUOTES, addQuote: nothing, removeQuote: nothing, markQuotesSent: nothing, clearAll: nothing, unsent,
+        }}
         onBack={nothing} onUnauthorized={onUnauthorized} onVersionMismatch={onVersionMismatch}
       />
     </QueryClientProvider>,
