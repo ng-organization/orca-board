@@ -1,9 +1,9 @@
-import type { GcRulesDeps } from "./work-group-gc-exec.ts";
+import { execSafe, type GcRulesDeps } from "./work-group-gc-exec.ts";
 import { runInRepoQueue } from "./work-group-repo-queue.ts";
 import {
-  checkPathExists, checkTreeCommits, describeTreeRefusal, refuseByMoved, refuseByStatus, type TreeCheckInput, type TreeRefusal, type TreeRefusalKind,
+  checkPathExists, checkTreeCommits, describeTreeRefusal, findStrayCommits, refuseByMoved, refuseByStatus, type TreeCheckInput, type TreeRefusal, type TreeRefusalKind,
 } from "./work-group-tree-checks.ts";
-import { hasUnsafeText } from "./work-group-worktree-helpers.ts";
+import { formatExecFailure, hasUnsafeText } from "./work-group-worktree-helpers.ts";
 
 /** 目录哪一样没过。`dirty` 是有没提交的改动，其余跟收目录时的三样核对一样。 */
 export interface TreeProblem {
@@ -36,4 +36,27 @@ export async function checkTreeBeforeClosing(deps: GcRulesDeps, input: TreeCheck
     if (late.reason === DIRTY) return { kind: "dirty", text: `it has uncommitted changes (registered branch ${branch})`, mergeProven: true };
     return unknown(late.reason, late.detail, true, verdict.state);
   });
+}
+
+const NOT_A_REPOSITORY = /not a git repository/u;
+
+/**
+ * 他待在这张单登记目录以外的地方时核那里：是 git 目录就要没有没提交的改动、没有没推的提交。
+ * 不是 git 目录、或目录已经没了，返回 null；查不出来算没过。
+ */
+export async function checkDirBeforeClosing(deps: GcRulesDeps, machine: string, dir: string): Promise<string | null> {
+  const unknown = (detail: string): string => `could not verify that ${dir} holds nothing unsaved: ${detail}`;
+  const found = await checkPathExists(deps, machine, dir);
+  if (!found.ok) return unknown(found.detail);
+  if (!found.exists) return null;
+  const probe = await execSafe(deps, machine, ["git", "-C", dir, "rev-parse", "--show-toplevel"]);
+  if (!probe.ok) return unknown(probe.detail);
+  if (probe.res.timed_out || probe.res.code !== 0) {
+    return NOT_A_REPOSITORY.test(probe.res.stderr.toString("utf8")) ? null : unknown(formatExecFailure("git rev-parse", machine, probe.res));
+  }
+  const status = await refuseByStatus(deps, machine, dir);
+  if (status !== null) return status.reason === DIRTY ? `${dir} has uncommitted changes` : unknown(status.detail ?? status.reason);
+  const stray = await findStrayCommits(deps, { machine, dir, from: ["HEAD"], savedIn: ["--remotes"] });
+  if (!stray.ok) return unknown(stray.detail);
+  return stray.tips.length > 0 ? `${dir} has commits that were never pushed` : null;
 }

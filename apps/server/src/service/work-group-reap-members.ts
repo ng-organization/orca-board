@@ -10,10 +10,13 @@ import { recognizeAgentProvider } from "./agent-recognition.ts";
 import { getEffectiveCwd } from "./board-reconciler.ts";
 import { closeIssueMembers, type ClosableMember, type CloseMembersPorts } from "./work-group-close-members.ts";
 import { resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
-import { checkTreeBeforeClosing, type TreeProblem } from "./work-group-close-tree-check.ts";
+import { checkDirBeforeClosing, checkTreeBeforeClosing, type TreeProblem } from "./work-group-close-tree-check.ts";
+import { findTerminalHold } from "./work-group-disband-terminals.ts";
 import { casUpdateDoc } from "./work-group-doc-cas.ts";
-import { withRealPathCache } from "./work-group-gc-exec.ts";
+import { isPathInside, withRealPathCache, type GcRulesDeps } from "./work-group-gc-exec.ts";
 import type { LiveView } from "./work-group-gc-rules.ts";
+import type { MemberBusy } from "./work-group-member-activity.ts";
+import { readAllWorkGroupRosters } from "./work-group-orphan-cleanup.ts";
 import { reportClosedIssue, reportKeptDirectory, reportKeptMember } from "./work-group-reap-notice.ts";
 import { isIssueCompleted } from "./work-group-scratch-rules.ts";
 import { sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
@@ -98,6 +101,23 @@ async function findSessionId(deps: ReapMembersDeps, input: CloseThenReapInput, m
   return located.kind === "located" ? located.session.sessionId : null;
 }
 
+/** 他现在待的目录里，不在这张单登记目录下的那些，逐个核有没有没存下来的东西。 */
+async function findUnsavedElsewhere(
+  git: GcRulesDeps, input: CloseThenReapInput, issueNumber: number, member: ClosableMember, terminal: HerdrTerminal,
+): Promise<MemberBusy | null> {
+  const [head, rest] = member.terminalId.split(":");
+  const machineCode = rest === undefined ? LOCAL_MACHINE_CODE : head;
+  const trees = input.roster.worktrees.filter((tree) => tree.issueNumber === issueNumber && tree.machineCode === machineCode);
+  const dirs = [...new Set([terminal.cwd, getEffectiveCwd(terminal)])]
+    .filter((dir) => !trees.some(({ worktreePath }) => worktreePath !== undefined && isPathInside(dir, worktreePath)));
+  const machine = resolveOnlineMachine(machineCode ?? LOCAL_MACHINE_CODE, input.machineCtx)?.hcMachineName;
+  for (const dir of dirs) {
+    const text = machine === undefined ? `machine ${String(machineCode)} is not available` : await checkDirBeforeClosing(git, machine, dir);
+    if (text !== null) return { kind: "unsaved_elsewhere", text };
+  }
+  return null;
+}
+
 function treeTeller(deps: ReapMembersDeps, input: CloseThenReapInput, issueNumber: number) {
   return async (tree: WorkGroupWorktreeRecord, problem: TreeProblem): Promise<void> => {
     if (problem.mergeProven) input.mergedTrees.add(input.treeKey(tree));
@@ -119,6 +139,11 @@ function closePorts(deps: ReapMembersDeps, input: CloseThenReapInput, issueNumbe
       const problem = await checkTreeBeforeClosing(git, { machine, repoPath: tree.repoPath, worktreePath: tree.worktreePath, branch: tree.branch });
       if (problem === null) input.mergedTrees.add(input.treeKey(tree));
       return problem;
+    },
+    findHold: async (member, terminal, { terminals, machineCtx }) => {
+      const rosters = await readAllWorkGroupRosters(deps.herdrClient);
+      return findTerminalHold({ groupId: input.roster.groupId, terminal, rosters, terminals, machineCtx })
+        ?? findUnsavedElsewhere(git, input, issueNumber, member, terminal);
     },
     findSessionId: (member, terminal) => findSessionId(deps, input, member, terminal),
     saveRecord: (member, closed) => updateMember(deps, input, member.terminalId, (found) => (found.closed === undefined ? { ...found, closed } : null)),

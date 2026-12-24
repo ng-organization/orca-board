@@ -1,7 +1,7 @@
 import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
 
 /** 哪一样没过；跟着人一起决定这句话说没说过。 */
-export type MemberBusyKind = "working" | "background_task" | "waiting" | "status_unknown";
+export type MemberBusyKind = "working" | "background_task" | "waiting" | "status_unknown" | "leads_other_group" | "child_terminals" | "unsaved_elsewhere";
 export interface MemberBusy {
   readonly kind: MemberBusyKind;
   readonly text: string;

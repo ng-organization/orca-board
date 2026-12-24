@@ -1,10 +1,13 @@
-import { AgentIdSchema, WorkGroupDocGroupIdSchema } from "@orca-board/contract";
-import { describe, expect, it } from "vitest";
+import { AgentIdSchema, WORK_GROUPS_INDEX_DOC_NAME, WorkGroupDocGroupIdSchema, WorkGroupRosterDocSchema } from "@orca-board/contract";
+import { afterEach, describe, expect, it } from "vitest";
 import { HerdrTerminalSchema, type HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
+import { CloseScene, GROUP_ID, LEAD, TICKET } from "../testing/work-groups-close-members-test-fixture.ts";
 import { closeIssueMembers, type CloseMembersPorts, type ClosableMember, type ClosableRoster } from "./work-group-close-members.ts";
 import type { TreeProblem } from "./work-group-close-tree-check.ts";
 import { describeClosedIssue, describeKeptMember } from "./work-group-close-wording.ts";
+import type { MemberBusy } from "./work-group-member-activity.ts";
+import { dropStaleEntries } from "./work-group-reap-queue.ts";
 
 const GROUP = WorkGroupDocGroupIdSchema.parse("wg-101-unit01");
 const [WORKER, REMOTE_WORKER] = [AgentIdSchema.parse("m1:t11"), AgentIdSchema.parse("m2:t11")];
@@ -26,6 +29,7 @@ class World {
   onStep: (step: string) => void = () => undefined;
   refuseSave: "throw" | "gone" | null = null;
   stopFails: string | null = null;
+  hold: MemberBusy["kind"] | "unreadable" | null = null;
 
   constructor(...terminals: readonly HerdrTerminal[]) {
     for (const item of terminals) this.terminals.set(item.address, item);
@@ -41,6 +45,10 @@ class World {
     return {
       readLiveView: () => (this.listing ? Promise.resolve({ terminals: [...this.terminals.values()], machineCtx: LOOKUP }) : Promise.reject(new Error("connection lost"))),
       checkTree: () => { this.step("check"); return Promise.resolve(this.problem); },
+      findHold: () => {
+        if (this.hold === "unreadable") return Promise.reject(new Error("doc.get failed"));
+        return Promise.resolve(this.hold === null ? null : { kind: this.hold, text: "held" });
+      },
       findSessionId: () => Promise.reject(new Error("no locator")),
       saveRecord: ({ address }) => {
         if (this.refuseSave === "throw") return Promise.reject(new Error("disk full"));
@@ -147,6 +155,24 @@ describe("动手前情况变了就不关 (#1380)", () => {
   });
 });
 
+describe("状态之外拦住他的 (#1380)", () => {
+  it.each([
+    { hold: "leads_other_group", told: ["check", "tell t11 leads_other_group"] },
+    { hold: "unreadable", told: ["check"] },
+  ] as const)("$hold：不关", async ({ hold, told }) => {
+    const world = new World(terminal("t11"));
+    world.hold = hold;
+    expect(await world.close([member("t11")])).toEqual({ closed: [], keepTrees: true });
+    expect(actions(world)).toEqual(told);
+  });
+
+  it("父子两个都闲着：先关子的，一轮关完", async () => {
+    const world = new World(terminal("t11"), terminal("t12", { parent: "t11" }));
+    await world.close([member("t11"), member("t12")]);
+    expect(actions(world).filter((step) => step.startsWith("stop "))).toEqual(["stop t12", "stop t11"]);
+  });
+});
+
 describe("谁不许关 (#1380)", () => {
   const dir = (issueNumber: number) => ({ machineCode: "m1", dirPath: "/tmp/stage", agentId: WORKER, issueNumber });
   it.each([
@@ -180,5 +206,141 @@ describe("怎么说 (#1380)", () => {
     const closed = { issueNumber: 101, members: [member("t11"), member("t12", { role: "verifier" })] };
     expect(describeClosedIssue({ ...closed, removedTrees: [TREE] })).toBe("Closed m1:t11 (worker), m1:t12 (verifier) after #101 was merged; removed /srv/wt/101 on m1 (branch feat/101)");
     expect(describeClosedIssue({ ...closed, removedTrees: [] })).toContain("no worktree removed yet");
+  });
+});
+
+const OTHER_GROUP = "wg-102-other1";
+const scenes: CloseScene[] = [];
+afterEach(async () => {
+  for (const scene of scenes.splice(0)) await scene.close();
+});
+const newScene = (): CloseScene => {
+  const scene = new CloseScene();
+  scenes.push(scene);
+  return scene;
+};
+/** 再登记一个组，负责人是 `lead`。 */
+function addOtherGroup(scene: CloseScene, lead: string): void {
+  const roster = WorkGroupRosterDocSchema.parse(scene.core.readDoc(`owg-${GROUP_ID}`).value);
+  scene.core.writeDocDirect(`owg-${OTHER_GROUP}`, { ...roster, groupId: OTHER_GROUP, leadTerminalId: lead, members: [], worktrees: [], pendingCleanupDirs: [] });
+  scene.core.writeDocDirect(WORK_GROUPS_INDEX_DOC_NAME, { groups: [GROUP_ID, OTHER_GROUP] });
+}
+/** 假终端列表里改父终端。 */
+function setParent(scene: CloseScene, id: string, parent: string): void {
+  const facts = { argv: ["claude"], parent };
+  scene.setFacts(id, facts);
+}
+
+describe("走整条回收：不许连累别人、不许丢东西 (#1380)", () => {
+  it("他是别组的负责人：不关他，同单别人照关", async () => {
+    const scene = newScene();
+    const tree = scene.tree("101-two-hats");
+    await scene.member("m1:t11", { labelTicket: TICKET, cwd: tree.path });
+    await scene.member("m1:t12", { labelTicket: TICKET, cwd: tree.path });
+    await scene.open();
+    addOtherGroup(scene, "m1:t11");
+
+    await scene.finishTicket();
+
+    expect(scene.closed()).toEqual(["t12"]);
+    expect(tree.exists).toBe(true);
+  });
+
+  it("他名下还有活着的子终端：不关，告诉负责人是哪个", async () => {
+    const scene = newScene();
+    const tree = scene.tree("101-parent");
+    await scene.member("m1:t11", { labelTicket: TICKET, cwd: tree.path });
+    await scene.core.addTerminal("m1:t900");
+    setParent(scene, "m1:t900", "t11");
+    await scene.open();
+
+    await scene.finishTicket();
+
+    expect(scene.closed()).toEqual([]);
+    expect(scene.notices("m1:t11").map((entry) => entry.summary).join(), "点名子终端").toContain("t900");
+  });
+
+  it.each([{ what: "没提交的改动", options: { dirty: true } }, { what: "没推的提交", options: { unpushed: true } }])(
+    "他待在没登记给这张单的目录里、那里有$what：不关", async ({ options }) => {
+      const scene = newScene();
+      const done = scene.tree("101-landed");
+      const draft = scene.tree("102-draft", { ticket: 102, ...options });
+      await scene.member("m1:t11", { labelTicket: TICKET, cwd: done.path });
+      await scene.member("m1:t12", { labelTicket: TICKET, cwd: draft.path });
+      await scene.open();
+
+      await scene.finishTicket();
+
+      expect(scene.closed()).toEqual(["t11"]);
+      expect(scene.notices("m1:t12")).toHaveLength(1);
+    });
+
+  it("按单回收和巡检同时跑：只说一句「关成了」，不把刚收掉的目录当成没收成", async () => {
+    const scene = newScene();
+    const tree = scene.tree("101-raced");
+    await scene.member("m1:t11", { labelTicket: TICKET, cwd: tree.path });
+    await scene.open();
+
+    await Promise.all([scene.finishTicket(), scene.patrol()]);
+    await scene.patrol();
+
+    expect(scene.entries().filter((entry) => entry.from === "orca:reap").map((entry) => entry.summary)).toEqual([expect.stringMatching(/^Closed /u)]);
+    expect(scene.steps.filter((step) => step === "kill t11")).toHaveLength(1);
+  });
+});
+
+describe("解散：关自己起的负责人之前也要核 (#1380)", () => {
+  const managedLead = async (): Promise<CloseScene> => {
+    const scene = newScene();
+    await scene.open();
+    await scene.core.addTerminal(LEAD, { group: GROUP_ID, "orca.role": "lead", "orca.managed": "1" });
+    return scene;
+  };
+
+  it("没有别的牵连：关掉", async () => {
+    const scene = await managedLead();
+    await scene.disband();
+    expect(await scene.live()).toEqual([]);
+  });
+
+  it("他还是别组的负责人：不关", async () => {
+    const scene = await managedLead();
+    addOtherGroup(scene, LEAD);
+    await scene.disband();
+    expect(await scene.live()).toEqual(["t1"]);
+  });
+
+  it("他名下还有活着的子终端：不关", async () => {
+    const scene = await managedLead();
+    await scene.core.addTerminal("m1:t900");
+    setParent(scene, "m1:t900", "t1");
+    await scene.disband();
+    expect(await scene.live()).toEqual(["t1", "t900"]);
+  });
+
+  it("没干过活的目录里还有活终端：目录不删", async () => {
+    const scene = newScene();
+    const tree = scene.tree("101-visited", { untouched: true });
+    await scene.core.addTerminal("m1:t50", {}, tree.path);
+    await scene.open();
+
+    await scene.disband();
+
+    expect({ directory: tree.exists, branch: tree.branchExists }).toEqual({ directory: true, branch: true });
+  });
+});
+
+describe("排队前读的组文档只减不增 (#1380)", () => {
+  it("摘掉的目录不再看，成员用最新记录；新登记的人和目录不算进来", () => {
+    const base = WorkGroupRosterDocSchema.parse({
+      groupId: GROUP, projectId: "repo:0123456789abcdef", issueNumber: 101, issueQueue: [101], completedIssues: [], leadTerminalId: "m1:t1",
+      configVersion: "0".repeat(64), createdAt: "2026-12-23T00:00:00.000Z", members: [], worktrees: [], scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
+    });
+    const gone = { ...TREE, branch: "feat/gone" };
+    const added = { ...TREE, branch: "feat/added" };
+    const seen = { ...base, members: [member("t11")], worktrees: [TREE, gone] };
+    const latest = { ...base, members: [member("t11", { role: "verifier" }), member("t12")], worktrees: [TREE, added] };
+
+    expect(dropStaleEntries(seen, latest)).toEqual({ ...base, members: [member("t11", { role: "verifier" })], worktrees: [TREE] });
   });
 });
