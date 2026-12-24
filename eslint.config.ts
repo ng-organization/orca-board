@@ -9,6 +9,7 @@ import sonarjs from "eslint-plugin-sonarjs";
 import tseslint from "typescript-eslint";
 import { orcaPlugin } from "./tools/eslint-rules/index.ts";
 import { createSourceTextReadConfig } from "./tools/quality/legacy-tests/source-text-read-config.ts";
+import { TEST_LINE_LIMIT_CONFIG } from "./tools/quality/legacy-tests/test-line-limit-config.ts";
 import { createBoardStorageRestrictionConfig } from "./tools/quality/lint/board-storage-rule.ts";
 
 const reactRecommended = eslintReact.configs["recommended-type-checked"];
@@ -238,16 +239,7 @@ const BASE_REPO_ESLINT_CONFIG = defineConfig(
       "orca/no-fixed-sleep-in-test": "off",
     },
   },
-  {
-    // 测试文件放宽到 500 行，让同一功能的用例并进一个文件；夹具和业务源码仍是 300 行。
-    files: ["**/*.test.{ts,tsx}"],
-    rules: {
-      "max-lines": [
-        "error",
-        { max: 500, skipBlankLines: true, skipComments: true },
-      ],
-    },
-  },
+  TEST_LINE_LIMIT_CONFIG,
   createSourceTextReadConfig(import.meta.dirname),
   {
     files: ["**/*.test.{ts,tsx}"],
