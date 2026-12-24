@@ -15,8 +15,10 @@ import { useLandAtLatestOnAlert } from "./use-land-at-latest-on-alert.ts";
 import {
   NEAR_BOTTOM_THRESHOLD_PX,
   scrollElementToBottom,
+  seenPosition,
   stillFollowsBottom,
   useStickyBottomOnResize,
+  type SeenPosition,
 } from "./use-sticky-bottom-on-resize.ts";
 
 const AUTO_LOAD_OLDER_THRESHOLD_PX = 80;
@@ -73,7 +75,7 @@ function useAppendAndForceScroll(params: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly nearBottomRef: RefObject<boolean>;
   readonly initialScrolledRef: RefObject<boolean>;
-  readonly lastSeenTopRef: RefObject<number>;
+  readonly lastSeenRef: RefObject<SeenPosition>;
   readonly selectionPause: SelectionScrollPause;
   readonly liveAppendVersion: number;
   readonly liveContentVersion: number;
@@ -82,7 +84,7 @@ function useAppendAndForceScroll(params: {
   readonly onUnseenChange: (unseen: boolean) => void;
 }): void {
   const {
-    scrollRef, nearBottomRef, initialScrolledRef, lastSeenTopRef, selectionPause,
+    scrollRef, nearBottomRef, initialScrolledRef, lastSeenRef, selectionPause,
     liveAppendVersion, liveContentVersion, forceScrollBottomNonce, onFollowBottom, onUnseenChange,
   } = params;
   const lastForceNonceRef = useRef<number>(0);
@@ -107,13 +109,13 @@ function useAppendAndForceScroll(params: {
     if (appended) lastAppendVersionRef.current = liveAppendVersion;
     if (contentUpdated) lastContentVersionRef.current = liveContentVersion;
     if (!appended && !contentUpdated) return;
-    if (stillFollowsBottom(el, nearBottomRef, lastSeenTopRef) && initialScrolledRef.current) {
+    if (stillFollowsBottom(el, nearBottomRef, lastSeenRef) && initialScrolledRef.current) {
       selectionPause.followOrPause(el);
     } else if (appended) {
       onUnseenChange(true);
     }
   }, [
-    forceScrollBottomNonce, initialScrolledRef, lastSeenTopRef, liveAppendVersion, liveContentVersion,
+    forceScrollBottomNonce, initialScrolledRef, lastSeenRef, liveAppendVersion, liveContentVersion,
     nearBottomRef, onFollowBottom, onUnseenChange, scrollRef, selectionPause,
   ]);
 }
@@ -143,7 +145,7 @@ function useScrollActionHandlers(params: {
   readonly anchorRef: RefObject<ScrollAnchorSnapshot | null>;
   readonly nearBottomRef: RefObject<boolean>;
   readonly lastClientHeightRef: RefObject<number>;
-  readonly lastSeenTopRef: RefObject<number>;
+  readonly lastSeenRef: RefObject<SeenPosition>;
   readonly selectionPause: SelectionScrollPause;
   readonly hasMoreOlder: boolean;
   readonly loadingOlder: boolean;
@@ -153,7 +155,7 @@ function useScrollActionHandlers(params: {
   readonly setHasUnseenNew: (unseen: boolean) => void;
 }) {
   const {
-    scrollRef, anchorRef, nearBottomRef, lastClientHeightRef, lastSeenTopRef, selectionPause,
+    scrollRef, anchorRef, nearBottomRef, lastClientHeightRef, lastSeenRef, selectionPause,
     hasMoreOlder, loadingOlder, onLoadOlder, onFollowBottom, setIsScrolled, setHasUnseenNew,
   } = params;
 
@@ -179,7 +181,7 @@ function useScrollActionHandlers(params: {
   const handleScroll = useCallback((): void => {
     const el = scrollRef.current;
     if (el === null) return;
-    lastSeenTopRef.current = el.scrollTop;
+    lastSeenRef.current = seenPosition(el);
     setIsScrolled(el.scrollTop > 0);
     const effectiveHeight =
       nearBottomRef.current && el.clientHeight < lastClientHeightRef.current
@@ -193,7 +195,7 @@ function useScrollActionHandlers(params: {
       triggerLoadOlder();
     }
   }, [
-    hasMoreOlder, lastClientHeightRef, lastSeenTopRef, loadingOlder, nearBottomRef,
+    hasMoreOlder, lastClientHeightRef, lastSeenRef, loadingOlder, nearBottomRef,
     scrollRef, selectionPause, setHasUnseenNew, setIsScrolled, triggerLoadOlder,
   ]);
 
@@ -214,13 +216,13 @@ export function useConversationScroll(params: {
   const nearBottomRef = useRef<boolean>(true);
   const initialScrolledRef = useRef<boolean>(false);
   const lastClientHeightRef = useRef<number>(0);
-  const lastSeenTopRef = useRef<number>(0);
+  const lastSeenRef = useRef<SeenPosition>({ scrollTop: 0, clientHeight: 0 });
   const prevIsWorkingRef = useRef<boolean>(isWorking);
   const [hasUnseenNew, setHasUnseenNew] = useState<boolean>(false);
   const [isScrolled, setIsScrolled] = useState<boolean>(false);
 
   const followBottom = useCallback((el: HTMLDivElement): void => {
-    scrollElementToBottom(el, nearBottomRef, lastClientHeightRef, lastSeenTopRef, setIsScrolled);
+    scrollElementToBottom(el, nearBottomRef, lastClientHeightRef, lastSeenRef, setIsScrolled);
   }, []);
 
   const selectionPause = useSelectionScrollPause({
@@ -228,7 +230,7 @@ export function useConversationScroll(params: {
   });
 
   useStickyBottomOnResize({
-    scrollRef, nearBottomRef, initialScrolledRef, lastClientHeightRef, lastSeenTopRef, onScrolledChange: setIsScrolled,
+    scrollRef, nearBottomRef, initialScrolledRef, lastClientHeightRef, lastSeenRef, onScrolledChange: setIsScrolled,
   });
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -241,18 +243,18 @@ export function useConversationScroll(params: {
     const el = scrollRef.current;
     const changed = prevIsWorkingRef.current !== isWorking;
     prevIsWorkingRef.current = isWorking;
-    if (changed && el !== null && initialScrolledRef.current && stillFollowsBottom(el, nearBottomRef, lastSeenTopRef)) {
+    if (changed && el !== null && initialScrolledRef.current && stillFollowsBottom(el, nearBottomRef, lastSeenRef)) {
       selectionPause.followOrPause(el);
     }
   }, [isWorking, scrollRef, selectionPause]);
   usePrependScrollRestore({ scrollRef, anchorRef, prependVersion: snapshot.prependVersion, onScrolledChange: setIsScrolled });
   useAppendAndForceScroll({
-    scrollRef, nearBottomRef, initialScrolledRef, lastSeenTopRef, selectionPause,
+    scrollRef, nearBottomRef, initialScrolledRef, lastSeenRef, selectionPause,
     liveAppendVersion: snapshot.liveAppendVersion, liveContentVersion: snapshot.liveContentVersion,
     forceScrollBottomNonce, onFollowBottom: followBottom, onUnseenChange: setHasUnseenNew,
   });
   const actions = useScrollActionHandlers({
-    scrollRef, anchorRef, nearBottomRef, lastClientHeightRef, lastSeenTopRef, selectionPause,
+    scrollRef, anchorRef, nearBottomRef, lastClientHeightRef, lastSeenRef, selectionPause,
     hasMoreOlder: snapshot.hasMoreOlder, loadingOlder: snapshot.loadingOlder,
     onLoadOlder, onFollowBottom: followBottom, setIsScrolled, setHasUnseenNew,
   });

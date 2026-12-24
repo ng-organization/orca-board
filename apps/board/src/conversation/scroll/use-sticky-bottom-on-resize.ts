@@ -3,6 +3,16 @@ import { hasActiveSelectionInContainer } from "./use-conversation-scroll-selecti
 
 export const NEAR_BOTTOM_THRESHOLD_PX = 64;
 
+/** Where the scroller was when last looked at; the height tells a taller container apart from a scroll up. */
+export interface SeenPosition {
+  readonly scrollTop: number;
+  readonly clientHeight: number;
+}
+
+export function seenPosition(el: HTMLDivElement): SeenPosition {
+  return { scrollTop: el.scrollTop, clientHeight: el.clientHeight };
+}
+
 /**
  * Asked before every automatic follow. The browser reports a scroll on the next frame, so the position can already be
  * above where it was last seen while nearBottomRef still says "at the bottom" (#1728).
@@ -10,10 +20,12 @@ export const NEAR_BOTTOM_THRESHOLD_PX = 64;
 export function stillFollowsBottom(
   el: HTMLDivElement,
   nearBottomRef: RefObject<boolean>,
-  lastSeenTopRef: RefObject<number>,
+  lastSeenRef: RefObject<SeenPosition>,
 ): boolean {
-  const movedUp = lastSeenTopRef.current - el.scrollTop > NEAR_BOTTOM_THRESHOLD_PX;
-  // Shorter content or a taller container also lowers scrollTop, but leaves the page at the bottom.
+  // A taller container lowers scrollTop by as much as it grew, and nobody scrolled.
+  const grown = Math.max(0, el.clientHeight - lastSeenRef.current.clientHeight);
+  const movedUp = lastSeenRef.current.scrollTop - el.scrollTop - grown > NEAR_BOTTOM_THRESHOLD_PX;
+  // Shorter content also lowers scrollTop; with nothing new rendered since, the page is still at the bottom.
   if (movedUp && el.scrollHeight - el.scrollTop - el.clientHeight > NEAR_BOTTOM_THRESHOLD_PX) {
     nearBottomRef.current = false;
   }
@@ -24,12 +36,12 @@ export function scrollElementToBottom(
   el: HTMLDivElement,
   nearBottomRef: RefObject<boolean>,
   lastClientHeightRef: RefObject<number>,
-  lastSeenTopRef: RefObject<number>,
+  lastSeenRef: RefObject<SeenPosition>,
   onScrolledChange: (scrolled: boolean) => void,
 ): void {
   el.scrollTop = el.scrollHeight;
   // Read back: the browser clamps the value written above.
-  lastSeenTopRef.current = el.scrollTop;
+  lastSeenRef.current = seenPosition(el);
   nearBottomRef.current = true;
   lastClientHeightRef.current = el.clientHeight;
   onScrolledChange(el.scrollTop > 0);
@@ -40,10 +52,10 @@ export function useStickyBottomOnResize(params: {
   readonly nearBottomRef: RefObject<boolean>;
   readonly initialScrolledRef: RefObject<boolean>;
   readonly lastClientHeightRef: RefObject<number>;
-  readonly lastSeenTopRef: RefObject<number>;
+  readonly lastSeenRef: RefObject<SeenPosition>;
   readonly onScrolledChange: (scrolled: boolean) => void;
 }): void {
-  const { scrollRef, nearBottomRef, initialScrolledRef, lastClientHeightRef, lastSeenTopRef, onScrolledChange } = params;
+  const { scrollRef, nearBottomRef, initialScrolledRef, lastClientHeightRef, lastSeenRef, onScrolledChange } = params;
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el === null || typeof ResizeObserver === "undefined") return;
@@ -56,8 +68,8 @@ export function useStickyBottomOnResize(params: {
       if (nextHeight > 0 && (nextHeight !== prevHeight || nextWidth !== prevWidth)) {
         lastClientHeightRef.current = nextHeight;
         // #817: avoid pulling text out from under an active selection when docked controls resize the scroller.
-        if (!hasActiveSelectionInContainer(el) && initialScrolledRef.current && stillFollowsBottom(el, nearBottomRef, lastSeenTopRef)) {
-          scrollElementToBottom(el, nearBottomRef, lastClientHeightRef, lastSeenTopRef, onScrolledChange);
+        if (!hasActiveSelectionInContainer(el) && initialScrolledRef.current && stillFollowsBottom(el, nearBottomRef, lastSeenRef)) {
+          scrollElementToBottom(el, nearBottomRef, lastClientHeightRef, lastSeenRef, onScrolledChange);
         }
         prevWidth = nextWidth;
         prevHeight = nextHeight;
@@ -67,5 +79,5 @@ export function useStickyBottomOnResize(params: {
     return () => {
       observer.disconnect();
     };
-  }, [initialScrolledRef, lastClientHeightRef, lastSeenTopRef, nearBottomRef, onScrolledChange, scrollRef]);
+  }, [initialScrolledRef, lastClientHeightRef, lastSeenRef, nearBottomRef, onScrolledChange, scrollRef]);
 }
