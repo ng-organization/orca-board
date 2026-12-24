@@ -201,7 +201,7 @@ export interface TerminalMergeUpdate {
 }
 
 /** Stores what a polling round learned; a task that is no longer waiting is left alone. */
-export function saveWaitingTaskInDoc(
+function saveWaitingTaskInDoc(
   deps: Pick<WorkGroupMergeWatcherDeps, "herdrClient" | "herdrDispatch">,
   task: WorkGroupMergeTaskRecord,
 ): Promise<undefined> {
