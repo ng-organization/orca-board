@@ -48,23 +48,6 @@ vi.mock("node:os", async (importOriginal) => ({
   }),
 }));
 
-/**
- * Each part directory is really loaded once per test file. Under the test runner importing a file again asks another
- * process, a wait the fake clock cannot see; a real Node asks nobody for a file it has already imported.
- */
-vi.mock("@orca-board/host-runtime", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@orca-board/host-runtime")>();
-  const loaded = new Map<string, ReturnType<typeof real.loadPartModules>>();
-  return {
-    ...real,
-    loadPartModules: (dir: string) => {
-      const modules = loaded.get(dir) ?? real.loadPartModules(dir);
-      loaded.set(dir, modules);
-      return modules;
-    },
-  };
-});
-
 const worlds: World[] = [];
 
 const childResources = (): number => process.getActiveResourcesInfo().filter((kind) => CHILD_RESOURCES.has(kind)).length;
@@ -89,6 +72,11 @@ async function finishRealWork(world: World): Promise<void> {
 }
 
 async function step(world: World): Promise<void> {
+  // Opening imports the route part files, and under the test runner every import asks another process: a wait settle()
+  // cannot see, so on a busy computer the clock would run ahead. Asking the same thing here first, and getting the answer,
+  // means the server's earlier question has been answered too. A real Node asks nobody for a file it has imported.
+  // This only decides when the clock may move; the time limits and what the tests expect are as before.
+  if (world.current !== null && world.current.server === null) await loadRouteParts();
   vi.advanceTimersByTime(STEP_MS);
   world.core.finishDueReads();
   await settle();
