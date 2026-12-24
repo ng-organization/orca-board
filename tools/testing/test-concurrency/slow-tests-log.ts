@@ -17,6 +17,7 @@ export interface LoggedFile {
 
 const STAMP = /^\d{4}-\d\d-\d\dT[\d:.]+Z ?/u;
 const RUN_LINE = /^ RUN {2}v/u;
+const CONSOLE_LINE = /^std(?:out|err) \| /u;
 const SUMMARY_LINE = /^ Test Files {2}.*\((\d+)\)$/u;
 const FILE_LINE = /^ [✓❯×↓] {2}(\S+) {2}(\S+) \([^)]*\)(?: (\d+)ms)?(?: \d+ MB heap used)?$/u;
 const CHILD_LINE = /^( {3,})([✓❯×↓]) (.+)$/u;
@@ -50,23 +51,63 @@ function readChild(match: RegExpExecArray, suites: { indent: number; name: strin
   }
 }
 
+/** 读到哪了。一段 = 两个空行之间的行。 */
+interface Cursor {
+  /** 现在归属的文件；空行和控制台块开头让它结束。 */
+  current: LoggedFile | null;
+  suites: { indent: number; name: string }[];
+  /** 在 stdout | / stderr | 块里：像测试的行是控制台打的字。 */
+  console: boolean;
+  /** 本段里已经出现过归不到文件的别的行。 */
+  mixed: boolean;
+  /** 本段开头就像测试的行：后面紧接着文件行才说明它是哪个文件掉下来的。 */
+  orphan: string | null;
+}
+
+function orphanError(line: string): Error {
+  return new Error(`认不出日志：有测试用时行归不到任何文件：${line.trim()}`);
+}
+
+/** 没归属的缩进行。 */
+function readLoose(line: string, cursor: Cursor): void {
+  const child = CHILD_LINE.exec(line);
+  const timed = child !== null && (child[2] === "✓" || child[2] === "×") && TEST_TAIL.test(child[3] ?? "");
+  if (!timed) cursor.mixed = true;
+  else if (cursor.mixed) throw orphanError(line);
+  else cursor.orphan ??= line;
+}
+
+/** 文件行下面到下一个文件行之间的一行。混进来的没缩进的输出略过，不结束这个文件。 */
+function readLine(line: string, cursor: Cursor): void {
+  if (line.trim() === "") {
+    Object.assign(cursor, { current: null, console: false, mixed: false, orphan: null });
+  } else if (CONSOLE_LINE.test(line)) {
+    Object.assign(cursor, { current: null, console: true });
+  } else if (cursor.console) {
+    return;
+  } else if (cursor.current === null) {
+    if (line.startsWith(" ")) readLoose(line, cursor);
+    else cursor.mixed = true;
+  } else {
+    const child = CHILD_LINE.exec(line);
+    if (child !== null) readChild(child, cursor.suites, cursor.current);
+  }
+}
+
 function readFiles(lines: readonly string[]): LoggedFile[] {
   const files: LoggedFile[] = [];
-  let current: LoggedFile | null = null;
-  let suites: { indent: number; name: string }[] = [];
+  const cursor: Cursor = { current: null, suites: [], console: false, mixed: false, orphan: null };
   for (const line of lines) {
     const header = FILE_LINE.exec(line);
-    if (header !== null) {
-      const [, project = "", file = "", ms] = header;
-      current = { project, file, ms: ms === undefined ? null : Number(ms), tests: [] };
-      suites = [];
-      files.push(current);
-    } else if (!line.startsWith(" ") || line.trim() === "") {
-      current = null;
-    } else if (current !== null) {
-      const child = CHILD_LINE.exec(line);
-      if (child !== null) readChild(child, suites, current);
+    if (header === null) {
+      readLine(line, cursor);
+      continue;
     }
+    if (cursor.orphan !== null) throw orphanError(cursor.orphan);
+    const [, project = "", file = "", ms] = header;
+    const current = { project, file, ms: ms === undefined ? null : Number(ms), tests: [] };
+    files.push(current);
+    Object.assign(cursor, { current, suites: [], console: false, mixed: false });
   }
   return files;
 }
