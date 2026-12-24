@@ -17,8 +17,6 @@ export type {
   FakeHcRelayOptions, FakeHerdrAttachRecord, FakeHerdrMachineSpec, FakeHerdrServerHandle, FakeHerdrServerOptions, FakeHerdrTerminalSpec,
 };
 
-export type StartFakeHerdrServerOptions = FakeHerdrServerOptions & { readonly heartbeatIntervalMs?: number };
-
 type EnableFramedFn = (client: FakeClientState, leftover: Buffer) => void;
 
 function shouldEnableFramed(client: FakeClientState, method: string, outcome: RpcOutcome, allowFramed: boolean): boolean {
@@ -271,7 +269,7 @@ function buildServerHandle(
 }
 
 export async function startFakeHerdrServer(
-  options: StartFakeHerdrServerOptions = {},
+  options: FakeHerdrServerOptions = {},
 ): Promise<FakeHerdrServerHandle> {
   const clients = new Set<FakeClientState>();
   const noConnWaiters = new Set<() => void>();
@@ -288,12 +286,13 @@ export async function startFakeHerdrServer(
   });
   attachRef = attachManager;
   state.bindAttachManager(attachManager);
-  const stopHeartbeat = startFakeHeartbeat(() => {
-    for (const client of clients) if (client.subscribed && !client.socket.destroyed) notifySubscriber(client, "heartbeat", { seq: lastSeq });
-  }, options.heartbeatIntervalMs);
-  const ctx: RuntimeContext = { options, clients, noConnWaiters, state, attachManager, emit, stopHeartbeat };
+  let stopHeartbeat = (): void => undefined;
+  const ctx: RuntimeContext = { options, clients, noConnWaiters, state, attachManager, emit, stopHeartbeat: () => { stopHeartbeat(); } };
   const server = wireServerConnections(ctx);
   const relay = await listenAndWriteRelay(server, options);
+  stopHeartbeat = startFakeHeartbeat(() => {
+    for (const client of clients) if (client.subscribed && !client.socket.destroyed) notifySubscriber(client, "heartbeat", { seq: lastSeq });
+  }, options.heartbeatIntervalMs);
   return buildServerHandle(ctx, server, relay);
 }
 
