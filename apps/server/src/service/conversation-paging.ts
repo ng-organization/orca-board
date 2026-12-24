@@ -1,15 +1,13 @@
-import { posix } from "node:path";
 import {
   CONVERSATION_DEFAULT_PAGE_LIMIT, type AgentId, type ConversationBlock, type ConversationEvent,
   type ConversationFallbackReason, type ConversationSessionId, type ConversationUnknownReason,
   type GetConversationInput, type GetConversationOutput, type GetConversationOutputOutput, type Identity,
   type ListConversationSessionsOutput, type MachineCode, type OutputRefId, type QueuedConversationMessage,
 } from "@orca-board/contract";
-import { readClaudeRecordFacts, type ClaudeRecordFacts } from "../adapters/claude-reader-subagents.ts";
+import { readClaudeRecordFacts, recordFactFields, type ClaudeRecordFacts } from "../adapters/claude-reader-subagents.ts";
 import type { LocatedSession, ProviderConversationReader, UnrecognizedRecordSignal } from "../adapters/conversation-types.ts";
 import { readBackwardJsonlChunk, type JsonlLineSlice } from "../adapters/jsonl-cursor-reader.ts";
 import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
-import { scrubHomePaths } from "../adapters/path-scrubber.ts";
 import { RemoteMachineExecError } from "../adapters/remote-file-slice-reader.ts";
 import type { StoredConversationSession } from "../adapters/sqlite-store.ts";
 import type { AgentRuntimeTarget } from "./board-service.ts";
@@ -218,14 +216,6 @@ function lookupOfPage(page: BackwardPageOutcome, missingFileReason: Conversation
   if (!page.exists) return lookupOfEmptyConversation(missingFileReason);
   // Records that cannot be read, or older ones outside this page, may hold replies: do not claim there was none.
   return { kind: "found", hasReply: page.fallbackUnreadable || page.olderByteOffset !== null || hasAgentReply(page.blocks) };
-}
-
-function recordFactFields(facts: ClaudeRecordFacts | null, homeDir: string | undefined): { unreportedSubagents?: number; recordCwd?: string } {
-  if (facts === null) return {};
-  return {
-    unreportedSubagents: facts.unreportedSubagents,
-    ...(facts.cwd !== null ? { recordCwd: scrubHomePaths(posix.normalize(facts.cwd), homeDir) } : {}),
-  };
 }
 
 function formatBackwardPageResult(params: {
