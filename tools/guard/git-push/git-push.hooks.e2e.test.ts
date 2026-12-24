@@ -67,7 +67,7 @@ it("自定义 core.hooksPath 从子目录推也照跑，钩子退出码非 0 推
   expect(await fx.remoteRef()).toBe(shaB);
 
   await writeExecutableScript(hookPath, "#!/usr/bin/env bash\necho 'REPO_HOOK_REJECTED' >&2\nexit 3\n");
-  const shaC = await fx.commitFile("hook-c.txt", "干净 C\n", "hook c");
+  await fx.commitFile("hook-c.txt", "干净 C\n", "hook c");
   const rejected = await runGitCommand(fx, ["push", "origin", "main"]);
   expect(refusalProblems(rejected, ["REPO_HOOK_REJECTED"])).toEqual([]);
 });
