@@ -13,7 +13,7 @@ import {
   pushBranch,
   type Repo,
   type World,
-} from "./public-main-paths-test-fixture.ts";
+} from "../testing/public-main-paths-test-fixture.ts";
 
 const DIR = "packages/relay-station/src/inbound-queue/retry-policy/dead-letter";
 const PATHS = [

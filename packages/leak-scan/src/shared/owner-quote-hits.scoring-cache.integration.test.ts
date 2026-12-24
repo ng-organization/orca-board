@@ -3,13 +3,13 @@
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { openOwnerQuoteCacheSession, type OwnerQuoteCheckResult } from "../index.ts";
-import { expectedScore, freshText, unitsOf } from "./owner-quote-scoring-test-fixture.ts";
+import { expectedScore, freshText, unitsOf } from "../testing/owner-quote-scoring-test-fixture.ts";
 import {
   createTempQuoteWorkspace,
   ownerLine,
   transcriptPath,
   writeTranscript,
-} from "./quote-transcripts-test-fixture.ts";
+} from "../testing/quote-transcripts-test-fixture.ts";
 
 const NOW_MS = Date.parse("2026-12-10T08:00:00.000Z");
 
