@@ -111,10 +111,16 @@ function commandFor(proc: Proc, dir: string, counter: { next: number }): readonl
   const block = [`exec 3<>'${join(dir, "never")}'`, "read line <&3"];
   let lines = kids.length > 0 ? [...kids, "wait"] : block;
   if (proc.exited === true) {
-    // 起完该起的，再起一个马上退出的，然后原地换成不会收它的自己
+    // 起完该起的，再起一个读管道的子进程，然后原地换成不会收它的自己；换过去以后写一行，它读到才退。
+    // 退得早了，原来的壳可能先把它收走。换成 dash：Mac 的 /bin/sh 是 bash，换过去照样会收。
+    // 换过去的脚本只用内建命令：起外部程序要等它，等的时候也会收。
+    const gone = join(dir, `gone-${String(counter.next++)}`);
+    execFileSync("mkfifo", [gone]);
     const rest = join(dir, `rest-${String(counter.next++)}.sh`);
-    writeFileSync(rest, `${block.join("\n")}\n`, "utf8");
-    lines = [...kids, "true &", `exec '${join(dir, proc.name)}' '${rest}'`];
+    writeFileSync(rest, `${[`echo >'${gone}'`, ...block].join("\n")}\n`, "utf8");
+    const stays = join(mkdtempSync(join(dir, "stays-")), proc.name);
+    symlinkSync("/bin/dash", stays);
+    lines = [...kids, `read line <'${gone}' &`, `exec '${stays}' '${rest}'`];
   }
   const script = join(dir, `proc-${String(counter.next++)}.sh`);
   writeFileSync(script, `${lines.join("\n")}\n`, "utf8");
