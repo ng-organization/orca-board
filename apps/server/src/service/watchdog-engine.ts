@@ -149,17 +149,21 @@ function resolveWaitingOn({ terminal, waitingOn, cpu }: WatchdogObservation): Wa
 }
 
 /**
- * Silence only counts while working, or when parked on background commands after the turn ended.
- * Fewer commands alive than the screen says means one ended without waking the terminal. Otherwise
+ * Fewer commands alive than the screen says means one ended without waking the terminal; that is
+ * checked while working, done, idle or with no status reported. Otherwise silence only counts while
+ * working, or when parked on background commands after the turn ended, and
  * waiting on children, the merge queue or a Gemini slot explains silence for good; the terminal's own
  * background work (CPU use, a running command, a parked screen) only up to a limit.
  */
 function findSilentTimeout(observation: WatchdogObservation, limits: WatchdogLimits, parked: ParkedWait | null): Finding | null {
   const state = observation.terminal.status?.state;
-  if ((state !== "working" && (parked === null || state !== "done")) || observation.activityUnread) return null;
+  const lost = parked !== null && parked.alive !== null && parked.alive < parked.onScreen &&
+    (state === undefined || state === "working" || state === "done" || state === "idle");
+  const silenceCounts = state === "working" || (parked !== null && state === "done");
+  if ((!lost && !silenceCounts) || observation.activityUnread) return null;
   const silent = silentMs(observation, limits.nowMs);
   if (silent < limits.stallMinutes * MS_PER_MINUTE) return null;
-  if (parked !== null && parked.alive !== null && parked.alive < parked.onScreen) {
+  if (lost) {
     return { reasonKind: "lost_background_wait", prompt: null, ownBackground: true };
   }
   if (isKnownExternalWait(observation.waitingOn)) return null;

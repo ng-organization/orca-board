@@ -16,6 +16,8 @@ export interface ParkedWait {
 /** Anything else still running ("1 agent", "2 monitors") is not recognised and must not match. */
 const DONE_LINE_PATTERN = /^\S \S+ for [\dhms ]+ · done [^·]+ · (\d+) shells? still running$/u;
 const INPUT_BOX_RULE_PATTERN = /^[─━]{20,}$/u;
+/** A session named with `/rename` or `--name` has its name set into the rule above the input box, never the one below. */
+const NAMED_RULE_PATTERN = /^[─━]{4,} \S.* [─━]+$/u;
 /** Claude Code right-aligns its grey hints ("new task? /clear …") between the done line and the input box. */
 const RIGHT_ALIGNED_HINT_PATTERN = /^\s{40,}\S/u;
 const INPUT_PROMPT = "❯";
@@ -28,7 +30,7 @@ const NODE_PROGRAM = "node";
 export function readParkedShellCount(screenLines: readonly string[]): number | null {
   const lines = screenLines.map((line) => line.trimEnd()).filter((line) => line.length > 0 && !RIGHT_ALIGNED_HINT_PATTERN.test(line));
   const boxBottom = lines.findLastIndex((line) => INPUT_BOX_RULE_PATTERN.test(line));
-  const boxTop = lines.slice(0, Math.max(0, boxBottom)).findLastIndex((line) => INPUT_BOX_RULE_PATTERN.test(line));
+  const boxTop = lines.slice(0, Math.max(0, boxBottom)).findLastIndex((line) => INPUT_BOX_RULE_PATTERN.test(line) || NAMED_RULE_PATTERN.test(line));
   if (boxTop <= 0 || lines[boxTop + 1]?.startsWith(INPUT_PROMPT) !== true) return null;
   const count = DONE_LINE_PATTERN.exec(lines[boxTop - 1] ?? "")?.[1];
   return count === undefined ? null : Number(count);
