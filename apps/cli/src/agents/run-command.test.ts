@@ -221,3 +221,14 @@ it("Review #2: allowlists env vars passed from orca serve to backend child proce
   expect(launches[0]?.env["HC_SESSION"]).toBe("iso-1");
   expect(launches[0]?.env["PATH"]).toBe("/usr/bin");
 });
+
+it("orca run 被认设备拒绝时，后台写的拒绝说明原样显示", async () => {
+  const message = 'It is unclear which device is meant: "m2" is the name of one device (machine code m3) and also the machine code of another device.';
+  const body = { defined: true, code: "INVALID_INPUT", status: 400, message, data: { params: { field: "machine" }, retryable: false, aiHint: "fix_input" } };
+  const res = await executeRunCommand({
+    router: contract, apiBaseUrl: "http://127.0.0.1:47821/api", token: "orca_test_owner_token_0123456789abcdef0123456789", contractVersion: CONTRACT_VERSION,
+    fetchImpl: () => Promise.resolve(Response.json(body, { status: 400 })),
+    env: {}, defaultCwd: "/work", provider: "agy", providerArgs: [], machine: "m2", isWorkerRole: false,
+  });
+  expect(res.ok ? "ok" : res.failure.envelope.error.message).toBe(message);
+});
