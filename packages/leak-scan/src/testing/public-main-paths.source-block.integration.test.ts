@@ -170,7 +170,7 @@ describe("第 3 条：主干以远端当场答的为准，本机记的那份不�
 
 describe("第 6 条：路径里带着密钥或私人词", () => {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  const fakeKey = `ghp_${Array.from({ length: 36 }, (_, i) => alphabet.charAt((i * 23 + 7) % alphabet.length)).join("")}`;
+  const fakeKey = `ghp_${Array.from(Array(36).keys(), (i) => alphabet.charAt((i * 23 + 7) % alphabet.length)).join("")}`;
 
   it.each([
     ["密钥", `notes/export-${fakeKey}/summary.txt`, "secret"],
@@ -221,7 +221,7 @@ describe("第 7 条：读历史出错、历史不全、缓存坏了、远端问�
     // 按新到旧读会先读到 PUBLIC，按旧到新读会先读到 EARLY，两条都查。
     const verdicts = [await judgeQuoted(repoDir, PUBLIC), await judgeQuoted(repoDir, EARLY)];
 
-    expect(verdicts.flatMap((each) => Object.values(each))).not.toContain("passed");
+    expect(verdicts.flatMap((each): unknown[] => Object.values(each))).not.toContain("passed");
   });
 
   it("浅克隆", async () => {
