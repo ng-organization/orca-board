@@ -1,6 +1,8 @@
 import {
   LOCAL_MACHINE_CODE,
   SlotScopeSchema,
+  bindingMatchesTargetMachine,
+  findAccountCommandProblems,
   isMasterPinnedRole,
   normalizeRoleAccountAliases,
   resolveAccountBindingForMachine,
@@ -79,6 +81,21 @@ export function resolveSelectionMachineId(target: { readonly isLocal: boolean; r
   return target.hcMachineId ?? (target.isLocal ? LOCAL_MACHINE_CODE : null);
 }
 
+/** Refuses a role whose accounts on the target machine are switched by a tool that would drop a command's first word. */
+export function checkRoleAccountCommands(params: {
+  readonly role: Pick<RoleEntry, "accountAlias">;
+  readonly program: AiProgramEntry;
+  readonly machineId: string | null;
+  readonly accountBindings: readonly AccountBindingEntry[];
+  readonly localCoreId?: string | null;
+}): { readonly ok: false; readonly code: "INVALID_INPUT"; readonly field: "role"; readonly message: string } | null {
+  const { machineId, localCoreId } = params;
+  if (machineId === null) return null;
+  const onMachine = params.accountBindings.filter((entry) => bindingMatchesTargetMachine(entry.machineId, machineId, localCoreId));
+  const [problem] = findAccountCommandProblems(params.program, params.role.accountAlias, onMachine);
+  return problem === undefined ? null : { ok: false, code: "INVALID_INPUT", field: "role", message: `${problem.message} ${problem.hint}` };
+}
+
 export function validateRoleAccountBinding(params: {
   readonly role: RoleEntry;
   readonly program: AiProgramEntry;
@@ -112,7 +129,7 @@ export function validateRoleAccountBinding(params: {
   }
   const incompatible = checkBindingAdapterCompatibility(binding, primaryAccountAlias, program);
   if (incompatible !== null) return incompatible;
-  return { ok: true, binding };
+  return checkRoleAccountCommands({ ...params, machineId: machineCoreId }) ?? { ok: true, binding };
 }
 
 export function applyAccountBindingToCommand(params: {

@@ -21,6 +21,7 @@ import {
   type LaunchedReplacementLead, type LeadRelaunchDeps, type LeadRelaunchWiring,
 } from "./work-group-lead-relaunch-launch.ts";
 import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
+import { checkRoleAccountCommands } from "./work-group-spawn-wiring.ts";
 import { normalizeLeadRef } from "./work-group-supervisor-quota.ts";
 
 const TAKEOVER_HEADING = "# Lead Takeover Context";
@@ -260,6 +261,8 @@ export function relaunchQuotaExhaustedLead(input: RelaunchQuotaExhaustedLeadInpu
     const selected = await selectReplacementAccount(input);
     if (!selected.ok) return { ok: false, code: "no_alternate_account", reason: selected.message } as const;
     try {
+      const refused = checkRoleAccountCommands({ ...input, role: { accountAlias: selected.accountAlias }, program: input.aiProgram });
+      if (refused !== null) return { ok: false, code: "launch_failed", reason: refused.message } as const;
       return await relaunchOnAccount(input, selected.accountAlias, (address) => { selected.reservation.bind(address); });
     } finally {
       selected.reservation.release();

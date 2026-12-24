@@ -1,4 +1,6 @@
-import type { AccountBindingTable, RoleTable } from "@orca-board/contract";
+import type {
+  AccountBindingTable, AiProgramTable, RoleTable, findAccountCommandProblems, resolveRoleCandidates,
+} from "@orca-board/contract";
 import {
   locateAccountBindingIssueSource,
   type AccountBindingSourceContext,
@@ -97,4 +99,27 @@ export function checkLiaisonAccountGuards(
     }
   }
   return issues;
+}
+
+/**
+ * A role (main config or fallback) on a swap-tool account needs AI program commands that start with the program the
+ * tool runs, on whichever machine the account is bound. Reported once per setting, at the line that wrote it.
+ */
+export function checkAccountCommandGuards(
+  tables: { readonly roles: RoleTable; readonly aiPrograms: AiProgramTable; readonly accountBindings: AccountBindingTable },
+  contract: { readonly resolveRoleCandidates: typeof resolveRoleCandidates; readonly findAccountCommandProblems: typeof findAccountCommandProblems },
+  locate: (tomlPath: readonly string[]) => { readonly source: string; readonly line: number | null },
+): OrchestrationGuardIssue[] {
+  const issues = new Map<string, OrchestrationGuardIssue>();
+  for (const { role } of tables.roles.flatMap((entry) => contract.resolveRoleCandidates(entry))) {
+    const program = tables.aiPrograms.find((entry) => entry.id === role.aiProgram);
+    if (program === undefined) continue;
+    for (const { key, message, hint } of contract.findAccountCommandProblems(program, role.accountAlias, tables.accountBindings)) {
+      const tomlPath = ["ai_programs", program.id, key];
+      const path = tomlPath.join(".");
+      const { source, line } = locate(tomlPath);
+      issues.set(path, { source, line, path, message, hint });
+    }
+  }
+  return [...issues.values()];
 }
