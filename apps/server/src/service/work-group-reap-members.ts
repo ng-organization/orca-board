@@ -26,6 +26,7 @@ interface ReapMembersDeps {
   readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
   /** 现查对话编号用；不给就只认启动参数里写着的。 */
   readonly sessionLocator?: SessionLocatorPort;
+  readonly activeSpawningAgentIds?: ReadonlySet<string>;
   readonly logger: ServerLogger; readonly nowIso: string;
 }
 
@@ -151,6 +152,7 @@ function closePorts(deps: ReapMembersDeps, input: CloseThenReapInput, issueNumbe
       await updateMember(deps, input, member.terminalId, ({ closed, ...rest }) => (closed === undefined ? null : rest));
     },
     stopTerminal: (address) => stopMemberTerminal(deps.herdrDispatch, address),
+    isStarting: (member) => deps.activeSpawningAgentIds?.has(member.agentId ?? member.terminalId) === true,
     tellTree: treeTeller(deps, input, issueNumber),
     tellMember: (kept) => reportKeptMember(deps, input.roster.groupId, input.machineCtx, kept),
     logger: deps.logger,

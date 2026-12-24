@@ -33,6 +33,8 @@ export interface CloseMembersPorts {
   /** 改主意不关了，把底撤掉。 */
   readonly dropRecord: (member: ClosableMember) => Promise<void>;
   readonly stopTerminal: (address: string) => Promise<void>;
+  /** 刚起、任务还没送到：看着闲，其实不能关。 */
+  readonly isStarting?: (member: ClosableMember) => boolean;
   readonly tellTree: (tree: WorkGroupWorktreeRecord, problem: TreeProblem) => Promise<void>;
   readonly tellMember: (kept: KeptMember) => Promise<void>;
   readonly logger: ServerLogger;
@@ -191,9 +193,11 @@ class IssueCloser {
     if (look === null) return null;
     const { standing, busy } = look;
     if (standing.kind === "gone") return "gone";
-    if (standing.kind === "mine" && busy === null) return standing.terminal;
+    // 起没起完放在最后问：前面每一步都要等，等的时候他可能才刚起。
+    const starting = this.ports.isStarting?.(member) === true;
+    if (standing.kind === "mine" && busy === null && !starting) return standing.terminal;
     if (recorded) await this.ports.dropRecord(member);
-    if (busy === null) this.log("work_group_close_member_changed", member, { standing: standing.kind });
+    if (busy === null) this.log(starting ? "work_group_close_member_starting" : "work_group_close_member_changed", member, { standing: standing.kind });
     else await this.ports.tellMember({ member, issueNumber: this.input.issueNumber, ...busy });
     return null;
   }
