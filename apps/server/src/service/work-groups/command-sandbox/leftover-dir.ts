@@ -4,7 +4,7 @@ import {
   WorkGroupRosterDocSchema, workGroupRosterDocName,
   type AgentId, type MachineCode, type WorkGroupDocGroupId, type WorkGroupPendingCleanupDirRecord,
 } from "@orca-board/contract";
-import { failureCode } from "../../../adapters/failure-code.ts";
+import { failureCode, failureReason } from "../../../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../../../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../../../adapters/herdr-types.ts";
 import type { ServerLogger } from "../../../adapters/logger.ts";
@@ -68,7 +68,7 @@ export async function dropExitedAttempt(params: {
   try {
     await params.removeDir();
   } catch (err: unknown) {
-    params.logger.warn("work_group_spawn_command_sandbox_dir_left", { reason: failureCode(err) });
+    params.logger.warn("work_group_spawn_command_sandbox_dir_left", { reason: failureReason(err) });
     await params.recordDir();
   }
 }
