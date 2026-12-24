@@ -17,7 +17,7 @@ export interface UnsentDrafts {
 
 const unsentDraftChangeListeners = new Set<() => void>();
 
-function notifyUnsentDraftChange(): void {
+export function notifyUnsentDraftChange(): void {
   for (const listener of [...unsentDraftChangeListeners]) {
     listener();
   }
@@ -81,7 +81,11 @@ export function useUnsentDrafts(session: { readonly boardStore: BoardStore; read
   const [drafts] = useState<UnsentDrafts>(() => createUnsentDrafts(boardStore));
   useEffect(() => watchAgentsLeaving(boardStore, drafts), [boardStore, drafts]);
   useEffect(
-    () => questionStore.subscribe(() => { drafts.ask.keepOnlyPending(questionStore.getSnapshot().questions); }),
+    () =>
+      questionStore.subscribe(() => {
+        const snap = questionStore.getSnapshot();
+        if (snap.hasLoaded === true) drafts.ask.keepOnlyPending(snap.questions);
+      }),
     [drafts, questionStore],
   );
   useEffect(() => {
@@ -96,6 +100,12 @@ export function useUnsentDrafts(session: { readonly boardStore: BoardStore; read
       for (const unsub of unsubs) unsub();
     };
   }, [boardStore, drafts, questionStore]);
-  useEffect(() => () => { drafts.clearAll(); }, [drafts]);
+  useEffect(
+    () => () => {
+      drafts.composer.dispose();
+      drafts.outbound.dispose();
+    },
+    [drafts],
+  );
   return drafts;
 }

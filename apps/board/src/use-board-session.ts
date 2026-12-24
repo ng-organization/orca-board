@@ -1,14 +1,15 @@
 import type { AgentId, AgentSummary, DeviceName, TerminalId } from "@orca-board/contract";
 import type { Locale } from "@orca-board/i18n";
 import { QueryClient, useMutation } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { createBoardStore, type BoardStore } from "./agents/state/board-store.ts";
 import { createOrpcEventStreamAdapter, type EventStreamAdapter } from "./agents/state/event-stream.ts";
+import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
+import { notifyUnsentDraftChange, useUnsentDrafts } from "./conversation/delivery/unsent-drafts.ts";
 import {
-  appendComposerQuote, removeComposerQuoteAt, removeSentComposerQuotes, updateQuoteListForKey,
-  type ComposerQuote, type QuoteDraftsController,
-} from "./conversation/composer/composer-quote-format.ts";
-import { useUnsentDrafts } from "./conversation/delivery/unsent-drafts.ts";
+  useQuoteDraftsWithReloadHandoff,
+  type DraftHandoffSessionContext,
+} from "./conversation/delivery/use-draft-reload-handoff.ts";
 import {
   createConversationPageCache, type ConversationPageCache,
 } from "./conversation/session/conversation-page-cache.ts";
@@ -220,33 +221,11 @@ export function usePinTerminalAction(
   };
 }
 
-const EMPTY_QUOTES: readonly ComposerQuote[] = [];
-
-export function useQuoteDrafts(session: Pick<BoardSessionSetup, "boardStore" | "questionStore">): QuoteDraftsController {
+export function useQuoteDrafts(
+  session: { readonly boardStore: BoardStore } & DraftHandoffSessionContext,
+): QuoteDraftsController {
   const unsent = useUnsentDrafts(session);
-  const [byAgent, setByAgent] = useState<ReadonlyMap<AgentId, readonly ComposerQuote[]>>(() => new Map());
-  const addQuote = useCallback((agentId: AgentId, quote: ComposerQuote): void => {
-    setByAgent((prev) => updateQuoteListForKey(prev, agentId, (list) => appendComposerQuote(list, quote)));
-  }, []);
-  const removeQuote = useCallback((agentId: AgentId, index: number): void => {
-    setByAgent((prev) => updateQuoteListForKey(prev, agentId, (list) => removeComposerQuoteAt(list, index)));
-  }, []);
-  const markQuotesSent = useCallback((agentId: AgentId, sentQuotes: readonly ComposerQuote[]): void => {
-    setByAgent((prev) => updateQuoteListForKey(prev, agentId, (list) => removeSentComposerQuotes(list, sentQuotes)));
-  }, []);
-  const clearAll = useCallback((): void => {
-    setByAgent((prev) => (prev.size === 0 ? prev : new Map()));
-    unsent.clearAll();
-  }, [unsent]);
-  const getQuotes = useCallback(
-    (agentId: AgentId): readonly ComposerQuote[] => byAgent.get(agentId) ?? EMPTY_QUOTES,
-    [byAgent],
-  );
-  const hasAnyQuotes = useCallback((): boolean => byAgent.size > 0 || unsent.hasUnsent(), [byAgent, unsent]);
-  return useMemo(
-    () => ({ getQuotes, addQuote, removeQuote, markQuotesSent, clearAll, hasAnyQuotes, unsent }),
-    [getQuotes, addQuote, removeQuote, markQuotesSent, clearAll, hasAnyQuotes, unsent],
-  );
+  return useQuoteDraftsWithReloadHandoff(unsent, session, notifyUnsentDraftChange);
 }
 
 interface UseSessionAuthHandlersParams {

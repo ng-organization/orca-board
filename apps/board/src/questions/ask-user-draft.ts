@@ -6,6 +6,7 @@ import type {
   QuestionId,
   SubmitQuestionAnswerPayload,
 } from "@orca-board/contract";
+import type { HandoffAskCard } from "../conversation/delivery/sw-draft-handoff.ts";
 import { ObservableState } from "../shared/store/observable-store.ts";
 
 export interface AskItemDraft {
@@ -19,7 +20,7 @@ export const EMPTY_ASK_DRAFT: AskItemDraft = {
 };
 
 /** One ask card: the step it is turned to, and what is filled in on each step. */
-interface AskCardDraft {
+export interface AskCardDraft {
   readonly stepIndex: number;
   readonly drafts: Readonly<Record<number, AskItemDraft>>;
 }
@@ -97,8 +98,34 @@ export function askDraftKey(questionId: QuestionId, detail: AskUserQuestionDetai
   return `${questionId}\n${JSON.stringify(detail)}`;
 }
 
+function cardHasFreeText(card: AskCardDraft): boolean {
+  return Object.values(card.drafts).some((draft) => draft.freeText.trim().length > 0);
+}
+
+function toHandoffAskCard(card: AskCardDraft): HandoffAskCard {
+  const drafts: Record<string, { readonly selectedLabels: string[]; readonly freeText: string }> = {};
+  for (const [stepKey, item] of Object.entries(card.drafts)) {
+    drafts[stepKey] = { selectedLabels: [...item.selectedLabels], freeText: item.freeText };
+  }
+  return { stepIndex: card.stepIndex, drafts };
+}
+
+function fromHandoffAskCard(entry: HandoffAskCard): AskCardDraft | null {
+  const drafts: Record<number, AskItemDraft> = {};
+  for (const [stepKey, item] of Object.entries(entry.drafts)) {
+    const idx = Number.parseInt(stepKey, 10);
+    if (!Number.isInteger(idx) || idx < 0 || String(idx) !== stepKey) continue;
+    drafts[idx] = { selectedLabels: [...item.selectedLabels], freeText: item.freeText };
+  }
+  const restored: AskCardDraft = { stepIndex: entry.stepIndex, drafts };
+  return cardHasFreeText(restored) ? restored : null;
+}
+
 /** Half-filled ask cards keyed by question. Memory only. */
 export class AskDraftStore extends ObservableState<ReadonlyMap<string, AskCardDraft>> {
+  private readonly touchedKeys = new Set<string>();
+  private mutationSeq = 0;
+
   constructor() {
     super(new Map());
   }
@@ -108,22 +135,53 @@ export class AskDraftStore extends ObservableState<ReadonlyMap<string, AskCardDr
   }
 
   update(key: string, change: (prev: AskCardDraft) => AskCardDraft): void {
+    this.touchedKeys.add(key);
+    this.mutationSeq += 1;
     this.setSnapshot(new Map(this.snapshot).set(key, change(this.read(key))));
+  }
+
+  ownerMutationSeq(): number {
+    return this.mutationSeq;
+  }
+
+  exportForHandoff(): Readonly<Record<string, HandoffAskCard>> {
+    const out: Record<string, HandoffAskCard> = {};
+    for (const [key, card] of this.snapshot) {
+      if (cardHasFreeText(card)) out[key] = toHandoffAskCard(card);
+    }
+    return out;
+  }
+
+  restoreFromHandoff(entries: Readonly<Record<string, HandoffAskCard>>): void {
+    const nextMap = new Map(this.snapshot);
+    let changed = false;
+    for (const [key, entry] of Object.entries(entries)) {
+      if (this.touchedKeys.has(key) || this.snapshot.has(key)) continue;
+      const restored = fromHandoffAskCard(entry);
+      if (restored === null) continue;
+      nextMap.set(key, restored);
+      changed = true;
+    }
+    if (changed) this.setSnapshot(nextMap);
   }
 
   /** Drops drafts whose question is no longer pending (answered, replaced or withdrawn). */
   keepOnlyPending(questions: readonly PendingQuestion[]): void {
     const pending = new Set(questions.flatMap((q) => (q.askUser !== undefined ? [askDraftKey(q.id, q.askUser)] : [])));
     const kept = [...this.snapshot].filter(([key]) => pending.has(key));
-    if (kept.length !== this.snapshot.size) this.setSnapshot(new Map(kept));
+    if (kept.length !== this.snapshot.size) {
+      this.mutationSeq += 1;
+      this.setSnapshot(new Map(kept));
+    }
   }
 
   hasUnsent(): boolean {
-    return [...this.snapshot.values()].some((card) =>
-      Object.values(card.drafts).some((draft) => draft.freeText.trim().length > 0));
+    return [...this.snapshot.values()].some(cardHasFreeText);
   }
 
   clearAll(): void {
+    this.touchedKeys.clear();
+    this.mutationSeq = 0;
     this.setSnapshot(new Map());
   }
 }

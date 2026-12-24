@@ -98,7 +98,9 @@ function enqueueImageBatch(params: {
     added.push(createPendingImageItem(store.nextImageLocalId(), file, validation.mimeType));
   }
   if (batchError === null && added.length === 0) return;
-  store.update(draftKey, (prev) => withComposerError({ ...prev, images: [...prev.images, ...added] }, batchError));
+  store.update(draftKey, (prev) =>
+    withComposerError({ ...prev, images: [...prev.images, ...added], droppedImageCount: 0 }, batchError),
+  );
   for (const { localId, file } of added) {
     params.mutate({ localId, agentId: params.agentId, expectedStatus: params.expectedStatus, file, isRetry: false });
   }
@@ -144,6 +146,6 @@ export function useImageUploadQueue(params: ImageUploadQueueParams): ImageUpload
         return hasFailedImage(prev.images) && !hasFailedImage(next.images) ? withComposerError(next, null) : next;
       });
     },
-    clearImages: () => { store.update(draftKey, (prev) => ({ ...prev, images: [] })); },
+    clearImages: () => { store.update(draftKey, (prev) => ({ ...prev, images: [], droppedImageCount: 0 })); },
   };
 }
