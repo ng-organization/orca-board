@@ -1,7 +1,7 @@
 import {
   ALLOWED_PUSH_ENDPOINT_HOSTS, isAllowedPushEndpointUrl,
-  type BoardLocale, type DeviceId, type DevicePushStatus, type GetPushConfigOutput,
-  type ReportPresenceInput, type ReportPresenceOutput, type RotateVapidOutput,
+  type BoardLocale, type ContractInputs, type ContractOutputs, type DeviceId, type DevicePushStatus,
+  type GetPushConfigOutput, type ReportPresenceInput, type ReportPresenceOutput, type RotateVapidOutput,
   type SendTestPushInput, type SendTestPushOutput, type SubscribePushInput,
   type SubscribePushOutput, type UnsubscribePushOutput,
 } from "@orca-board/contract";
@@ -11,7 +11,10 @@ import { createPushPrivacyFilter, type PushPrivacyFilterOptions } from "../adapt
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { VapidEnvConfiguredError, createVapidKeyStore, type VapidKeyStore, type VapidKeys } from "../adapters/vapid-key-store.ts";
 import { createDefaultWebPushFetch } from "../adapters/web-push-http.ts";
-import { createWebPushSender, type PushDeliveryAlert, type PushFetchFn, type PushReceiptStore, type WebPushSender } from "../adapters/web-push-sender.ts";
+import {
+  createWebPushSender, type PushDeliveryAlert, type PushFetchFn,
+  type PushReceiptStore, type WebPushSendResult, type WebPushSender,
+} from "../adapters/web-push-sender.ts";
 import { buildAlertPushPayload, type AlertTriggeredDraft, type PrivateTextField } from "./alert-payload-builder.ts";
 import { createAlertPresenceTracker, type AlertPresenceTracker, type AlertPresenceTrackerOptions } from "./alert-presence-tracker.ts";
 import { createAlertQuestionLookup, type AlertQuestionLookup } from "./alert-question-lookup.ts";
@@ -58,8 +61,32 @@ export interface AlertsService {
   sendTestPush(input: SendTestPushInput): Promise<SendTestPushOutput>;
   rotateVapid(): RotateVapidOutput;
   reportPresence(deviceId: DeviceId | null, input: ReportPresenceInput): ReportPresenceOutput;
+  reportOpened(deviceId: DeviceId | null, input: ContractInputs["alerts"]["reportOpened"]): ContractOutputs["alerts"]["reportOpened"];
   getDevicePushStatus(deviceId: DeviceId): DevicePushStatus;
   close(): void;
+}
+
+function recordDeliveredWebPush(
+  results: readonly PromiseSettledResult<WebPushSendResult>[],
+  draft: AlertTriggeredDraft,
+  logger: ServerLogger,
+): void {
+  let deliveredCount = 0;
+  for (const outcome of results) {
+    if (outcome.status === "rejected") {
+      const reason = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+      logger.warn("alerts_web_push_delivery_error", { reason });
+    } else if (outcome.value.status === "ok") {
+      deliveredCount += 1;
+    }
+  }
+  if (deliveredCount === 0) return;
+  logger.operation("alerts_web_push_sent", {
+    severity: draft.severity,
+    merged: draft.merged,
+    agentId: draft.merged ? null : (draft.items[0]?.agentId ?? null),
+    deviceCount: deliveredCount,
+  });
 }
 
 class AlertsServiceImpl implements AlertsService {
@@ -117,11 +144,8 @@ class AlertsServiceImpl implements AlertsService {
       sendWebPush: (draft) => {
         this.deliverAlertPush(draft).catch((err: unknown) => {
           const reason = err instanceof Error ? err.message : String(err);
-          if (this.isClosed()) {
-            this.options.logger.debug("alerts_web_push_dispatch_aborted", { reason });
-          } else {
-            this.options.logger.warn("alerts_web_push_dispatch_failed", { reason });
-          }
+          if (this.isClosed()) this.options.logger.debug("alerts_web_push_dispatch_aborted", { reason });
+          else this.options.logger.warn("alerts_web_push_dispatch_failed", { reason });
         });
       },
       ...(options.alerts?.rules ?? {}),
@@ -137,12 +161,8 @@ class AlertsServiceImpl implements AlertsService {
 
   private buildSender(vapid: VapidKeys): WebPushSender {
     return createWebPushSender({
-      fetch: this.pushFetch,
-      vapid,
-      now: () => this.now().getTime(),
-      sleep: this.sleepFn,
-      store: this.receiptStore,
-      onDeliveryAlert: (alert) => { this.handleDeliveryAlert(alert); },
+      fetch: this.pushFetch, vapid, now: () => this.now().getTime(), sleep: this.sleepFn,
+      store: this.receiptStore, onDeliveryAlert: (alert) => { this.handleDeliveryAlert(alert); },
     });
   }
 
@@ -152,16 +172,12 @@ class AlertsServiceImpl implements AlertsService {
       const device = this.options.store.getDevice(alert.deviceId);
       if (device === null || device.revokedAt !== null) return;
       this.options.eventBus.publishAlertEvent({
-        kind: "push_delivery_alert",
-        deviceId: alert.deviceId,
-        deviceName: device.name,
-        reason: alert.reason,
-        consecutiveFailures: alert.consecutiveFailures,
+        kind: "push_delivery_alert", deviceId: alert.deviceId, deviceName: device.name,
+        reason: alert.reason, consecutiveFailures: alert.consecutiveFailures,
       });
     } catch (err: unknown) {
       this.options.logger.warn("alerts_delivery_alert_emit_failed", {
-        deviceId: alert.deviceId,
-        reason: err instanceof Error ? err.message : String(err),
+        deviceId: alert.deviceId, reason: err instanceof Error ? err.message : String(err),
       });
     }
   }
@@ -173,9 +189,7 @@ class AlertsServiceImpl implements AlertsService {
         draft, (agentId) => this.options.questionService?.findPendingQuestionIdForAgent?.(agentId) ?? null,
       ));
     } catch (err: unknown) {
-      this.options.logger.warn("alerts_sse_emit_failed", {
-        reason: err instanceof Error ? err.message : String(err),
-      });
+      this.options.logger.warn("alerts_sse_emit_failed", { reason: err instanceof Error ? err.message : String(err) });
     }
   }
 
@@ -189,21 +203,15 @@ class AlertsServiceImpl implements AlertsService {
     const enriched = enrichDraftWithQuestionIds(draft, (agentId) => this.questionLookup.findQuestionId(agentId));
     const payload = await buildAlertPushPayload(enriched, { locale: this.locale, filterPrivateText: this.filterPrivateText });
     if (this.isClosed()) return;
-    const activeVapidKey = this.currentVapid.publicKey;
-    const activeSender = this.sender;
-    const targets = selectEligibleMobileSubscriptions(this.options.store, activeVapidKey);
+    const targets = selectEligibleMobileSubscriptions(this.options.store, this.currentVapid.publicKey);
     if (targets.length === 0) return;
+    const activeSender = this.sender;
     const serialized = JSON.stringify(payload);
     const urgency = enriched.severity === "new_reply" ? "normal" : "high";
     const results = await Promise.allSettled(
-      targets.map((target) => activeSender.deliver({ deviceId: target.deviceId, endpoint: target.endpoint, keys: target.keys, payload: serialized, urgency })),
+      targets.map((t) => activeSender.deliver({ deviceId: t.deviceId, endpoint: t.endpoint, keys: t.keys, payload: serialized, urgency })),
     );
-    if (this.isClosed()) return;
-    for (const outcome of results) {
-      if (outcome.status === "rejected") {
-        this.options.logger.warn("alerts_web_push_delivery_error", { reason: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason) });
-      }
-    }
+    if (!this.isClosed()) recordDeliveredWebPush(results, enriched, this.options.logger);
   }
 
   getPushConfig(): GetPushConfigOutput {
@@ -246,9 +254,7 @@ class AlertsServiceImpl implements AlertsService {
     try {
       this.vapidKeyStore.rotate();
     } catch (err: unknown) {
-      if (err instanceof VapidEnvConfiguredError) {
-        throw new AlertsServiceError("INVALID_INPUT", { field: "vapid" });
-      }
+      if (err instanceof VapidEnvConfiguredError) throw new AlertsServiceError("INVALID_INPUT", { field: "vapid" });
       throw err;
     }
     this.currentVapid = this.vapidKeyStore.load();
@@ -263,12 +269,26 @@ class AlertsServiceImpl implements AlertsService {
   reportPresence(deviceId: DeviceId | null, input: ReportPresenceInput): ReportPresenceOutput {
     const nowDate = this.now();
     const nowMs = nowDate.getTime();
-    this.presenceTracker.reportPresence({
-      deviceId: deviceId ?? OWNER_HOST_PRESENCE_DEVICE_ID, visible: input.visible,
-      ...(input.interactedAt !== undefined ? { interactedAt: input.interactedAt } : {}), nowMs,
+    const effectiveDeviceId = deviceId ?? OWNER_HOST_PRESENCE_DEVICE_ID;
+    const outcome = this.presenceTracker.reportPresence({
+      deviceId: effectiveDeviceId, visible: input.visible,
+      ...(input.interactedAt !== undefined ? { interactedAt: input.interactedAt } : {}),
+      ...(input.swVersion !== undefined ? { swVersion: input.swVersion } : {}),
+      nowMs,
     });
+    if (outcome.swVersionChanged && input.swVersion !== undefined) {
+      this.options.logger.operation("alerts_presence_sw_version", { deviceId: effectiveDeviceId, swVersion: input.swVersion });
+    }
     const state = this.presenceTracker.getSuppressionState(nowMs);
     return { serverTime: nowDate.toISOString(), pushSuppressed: state.pushSuppressed, suppressUntil: state.suppressUntilMs !== null ? new Date(state.suppressUntilMs).toISOString() : null };
+  }
+
+  reportOpened(deviceId: DeviceId | null, input: ContractInputs["alerts"]["reportOpened"]): ContractOutputs["alerts"]["reportOpened"] {
+    this.options.logger.operation("alert_opened", {
+      ...(deviceId !== null ? { deviceId } : {}),
+      agentId: input.agentId, route: input.route, swVersion: input.swVersion,
+    });
+    return { ok: true, recorded: true, serverTime: this.now().toISOString() };
   }
 
   getDevicePushStatus(deviceId: DeviceId): DevicePushStatus {

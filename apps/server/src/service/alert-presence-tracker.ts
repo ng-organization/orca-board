@@ -10,7 +10,12 @@ export interface ReportAlertPresenceInput {
   readonly deviceId: DeviceId;
   readonly visible: boolean;
   readonly interactedAt?: number | string | undefined;
+  readonly swVersion?: string | undefined;
   readonly nowMs: number;
+}
+
+interface ReportAlertPresenceOutcome {
+  readonly swVersionChanged: boolean;
 }
 
 export interface AlertSuppressionState {
@@ -19,7 +24,7 @@ export interface AlertSuppressionState {
 }
 
 export interface AlertPresenceTracker {
-  reportPresence(input: ReportAlertPresenceInput): void;
+  reportPresence(input: ReportAlertPresenceInput): ReportAlertPresenceOutcome;
   clearDevice(deviceId: DeviceId): void;
   getSuppressionState(nowMs: number): AlertSuppressionState;
 }
@@ -48,18 +53,29 @@ export function createAlertPresenceTracker(
 ): AlertPresenceTracker {
   const activeWindowMs = options.activeWindowMs ?? DEFAULT_PRESENCE_ACTIVE_WINDOW_MS;
   const activeDevices = new Map<DeviceId, number>();
+  const deviceSwVersions = new Map<DeviceId, string>();
 
-  function reportPresence(input: ReportAlertPresenceInput): void {
+  function reportPresence(input: ReportAlertPresenceInput): ReportAlertPresenceOutcome {
+    let swVersionChanged = false;
+    if (
+      input.swVersion !== undefined &&
+      deviceSwVersions.get(input.deviceId) !== input.swVersion
+    ) {
+      deviceSwVersions.set(input.deviceId, input.swVersion);
+      swVersionChanged = true;
+    }
     if (!input.visible) {
       activeDevices.delete(input.deviceId);
-      return;
+      return { swVersionChanged };
     }
     const lastActiveMs = resolveEffectiveActiveMs(input.interactedAt, input.nowMs);
     activeDevices.set(input.deviceId, lastActiveMs);
+    return { swVersionChanged };
   }
 
   function clearDevice(deviceId: DeviceId): void {
     activeDevices.delete(deviceId);
+    deviceSwVersions.delete(deviceId);
   }
 
   function getSuppressionState(nowMs: number): AlertSuppressionState {

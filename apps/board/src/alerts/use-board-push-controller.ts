@@ -17,6 +17,10 @@ import {
   requestPushPermissionAndSubscribe,
   type PushPermissionState,
 } from "./push-subscription.ts";
+import {
+  observeServiceWorkerVersion,
+  readInitialServiceWorkerVersion,
+} from "./service-worker-bridge.ts";
 
 export interface BoardPushController {
   readonly showEnablePushPrompt: boolean;
@@ -169,12 +173,16 @@ function usePresenceReporterEffect(
   useEffect(() => {
     if (token === null) return;
     const reporter = createPresenceReporter({
+      initialSwVersion: readInitialServiceWorkerVersion(),
       reportPresence: (input) =>
         apiBundle.client.alerts.reportPresence(input, {
           context: { keepalive: !input.visible },
         }),
     });
     reporter.start();
+    const stopObservingSw = observeServiceWorkerVersion((swVersion) => {
+      reporter.setSwVersion(swVersion);
+    });
     const onInteract = (): void => {
       reporter.recordInteraction();
     };
@@ -183,6 +191,7 @@ function usePresenceReporterEffect(
       window.addEventListener("keydown", onInteract, { passive: true });
     }
     return () => {
+      stopObservingSw();
       if (typeof window !== "undefined") {
         window.removeEventListener("pointerdown", onInteract);
         window.removeEventListener("keydown", onInteract);

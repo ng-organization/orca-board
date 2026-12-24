@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  postUnsentDraftFlagToServiceWorker,
+  subscribeServiceWorkerControllerChange,
+  syncStandaloneModeToServiceWorker,
+} from "../../alerts/service-worker-bridge.ts";
+import { subscribeUnsentDraftChanges } from "../../conversation/delivery/unsent-drafts.ts";
 import { subscribeForegroundReturn } from "../../shared/api/foreground-wake.ts";
 import {
   tryGetBrowserStorage,
@@ -153,6 +159,82 @@ async function runVersionCheck(
   triggerPageReload(state.onReload);
 }
 
+function schedulePostEffectCheck(onCheck: () => void): () => void {
+  if (typeof MessageChannel === "undefined") return () => undefined;
+  const channel = new MessageChannel();
+  let canceled = false;
+  const closeAll = (): void => {
+    canceled = true;
+    channel.port1.close();
+    channel.port2.close();
+  };
+  channel.port1.addEventListener(
+    "message",
+    () => {
+      const shouldRun = !canceled;
+      closeAll();
+      if (shouldRun) onCheck();
+    },
+    { once: true },
+  );
+  channel.port1.start();
+  channel.port2.postMessage(0);
+  return closeAll;
+}
+
+function useServiceWorkerAlertStateSync(
+  stateRef: { readonly current: UpdateRuntimeState },
+): void {
+  const lastReportedDraftRef = useRef<boolean | null>(null);
+  const cancelPostCheckRef = useRef<() => void>(() => undefined);
+
+  const syncDraftFlag = useCallback(
+    (force: boolean): void => {
+      if (!stateRef.current.mounted) return;
+      const next = stateRef.current.hasUnsentDraft();
+      if (!force && lastReportedDraftRef.current === next) return;
+      lastReportedDraftRef.current = next;
+      postUnsentDraftFlagToServiceWorker(next);
+    },
+    [stateRef],
+  );
+
+  useEffect(() => {
+    syncStandaloneModeToServiceWorker();
+    syncDraftFlag(true);
+    const unsubDrafts = subscribeUnsentDraftChanges(() => {
+      syncDraftFlag(false);
+      Promise.resolve()
+        .then(() => {
+          syncDraftFlag(false);
+          if (lastReportedDraftRef.current === true) {
+            cancelPostCheckRef.current();
+            cancelPostCheckRef.current = schedulePostEffectCheck(() => {
+              syncDraftFlag(false);
+            });
+          }
+        })
+        .catch((err: unknown) => ({
+          ok: false as const,
+          reason: toErrorReason(err),
+        }));
+    });
+    const unsubController = subscribeServiceWorkerControllerChange(() => {
+      syncStandaloneModeToServiceWorker();
+      syncDraftFlag(true);
+    });
+    return () => {
+      cancelPostCheckRef.current();
+      unsubDrafts();
+      unsubController();
+    };
+  }, [syncDraftFlag]);
+
+  useEffect(() => {
+    syncDraftFlag(false);
+  });
+}
+
 export function useForegroundVersionUpdate(
   params: UseForegroundVersionUpdateParams,
 ): ForegroundVersionUpdateState {
@@ -195,6 +277,8 @@ export function useForegroundVersionUpdate(
       unsubscribe();
     };
   }, []);
+
+  useServiceWorkerAlertStateSync(stateRef);
 
   const reloadNow = useCallback((): void => {
     const state = stateRef.current;

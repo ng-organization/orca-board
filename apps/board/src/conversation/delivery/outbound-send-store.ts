@@ -14,7 +14,12 @@ export interface OutboundSendLink {
 /** One agent's messages that are not delivered yet, mirrored into whichever conversation view is open. */
 class AgentOutbox implements RetryMessageSink {
   private readonly messages = new Map<OutboundMessageId, RetryingOutboundMessage>();
+  private readonly onChange: () => void;
   private view: ConversationStore | null = null;
+
+  constructor(onChange: () => void) {
+    this.onChange = onChange;
+  }
 
   get size(): number {
     return this.messages.size;
@@ -29,28 +34,36 @@ class AgentOutbox implements RetryMessageSink {
   addRetryingOutboundMessage(message: RetryingOutboundMessage): void {
     this.messages.set(message.messageId, message);
     this.view?.addRetryingOutboundMessage(message);
+    this.onChange();
   }
 
   removeRetryingOutboundMessage(messageId: OutboundMessageId): void {
-    this.messages.delete(messageId);
+    const deleted = this.messages.delete(messageId);
     this.view?.removeRetryingOutboundMessage(messageId);
+    if (deleted) this.onChange();
   }
 
   markRetryingOutboundMessageFailed(messageId: OutboundMessageId, failureCode: RetryingFailureCode): void {
-    this.fail(messageId, failureCode);
+    const updated = this.fail(messageId, failureCode);
     this.view?.markRetryingOutboundMessageFailed(messageId, failureCode);
+    if (updated) this.onChange();
   }
 
   markAllRetryingOutboundMessagesFailed(failureCode: RetryingFailureCode): void {
+    let changed = false;
     for (const message of this.messages.values()) {
-      if (message.status !== "failed") this.fail(message.messageId, failureCode);
+      if (message.status !== "failed" && this.fail(message.messageId, failureCode)) {
+        changed = true;
+      }
     }
     this.view?.markAllRetryingOutboundMessagesFailed(failureCode);
+    if (changed) this.onChange();
   }
 
   resolveRetryingOutboundMessage(messageId: OutboundMessageId, output: SendAgentMessageOutput, text: string): void {
-    this.messages.delete(messageId);
+    const deleted = this.messages.delete(messageId);
     this.view?.resolveRetryingOutboundMessage(messageId, output, text);
+    if (deleted) this.onChange();
   }
 
   recordSent(output: SendAgentMessageOutput, text: string): void {
@@ -65,9 +78,11 @@ class AgentOutbox implements RetryMessageSink {
     for (const messageId of [...this.messages.keys()]) this.removeRetryingOutboundMessage(messageId);
   }
 
-  private fail(messageId: OutboundMessageId, failureCode: RetryingFailureCode): void {
+  private fail(messageId: OutboundMessageId, failureCode: RetryingFailureCode): boolean {
     const message = this.messages.get(messageId);
-    if (message !== undefined) this.messages.set(messageId, { ...message, status: "failed", failureCode });
+    if (message === undefined) return false;
+    this.messages.set(messageId, { ...message, status: "failed", failureCode });
+    return true;
   }
 }
 
@@ -80,10 +95,18 @@ export class OutboundSendStore {
   private readonly outboxes = new Map<AgentId, AgentOutbox>();
   private readonly controllers = new Map<AgentId, OutboundSendRetryController>();
   private readonly leftAgents = new Set<AgentId>();
+  private readonly listeners = new Set<() => void>();
   private openAgentId: AgentId | null = null;
 
   constructor(readAgent: (agentId: AgentId) => AgentSummary | null) {
     this.readAgent = readAgent;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   /** Shows this agent's undelivered messages in the open view; call after every reset of that view's store. */
@@ -150,10 +173,16 @@ export class OutboundSendStore {
     for (const outbox of this.outboxes.values()) outbox.clear();
   }
 
+  private notify(): void {
+    for (const listener of [...this.listeners]) {
+      listener();
+    }
+  }
+
   private outboxOf(agentId: AgentId): AgentOutbox {
     const existing = this.outboxes.get(agentId);
     if (existing !== undefined) return existing;
-    const created = new AgentOutbox();
+    const created = new AgentOutbox(() => { this.notify(); });
     this.outboxes.set(agentId, created);
     return created;
   }

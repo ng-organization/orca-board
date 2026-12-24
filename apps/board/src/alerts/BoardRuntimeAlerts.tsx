@@ -6,7 +6,6 @@ import type { WorkspaceSelection } from "../agents/sidebar/use-sidebar-workspace
 import type { BoardStore, BoardStoreSnapshot } from "../agents/state/board-store.ts";
 import type { PairingDeviceEnvironment } from "../pairing/exchange/device-environment.ts";
 import type { LocationHistoryLike } from "../pairing/shell/auth.ts";
-import { questionFocus, useQuestionFocusEndsOnLeave } from "./question-focus.ts";
 import type { BoardApiClientBundle } from "../shared/api/api-client.ts";
 import { PageAlertStack } from "./PageAlertStack.tsx";
 import {
@@ -20,9 +19,12 @@ import {
   type PageAlertDismissedSnapshot,
   type PageAlertSummaryModel,
 } from "./page-alert-summary.ts";
+import { questionFocus, useQuestionFocusEndsOnLeave } from "./question-focus.ts";
+import { resolveServiceWorkerVersionForReport } from "./service-worker-bridge.ts";
 import {
   readInitialAlertNavigationTarget,
   useAlertNavigationEffects,
+  type AlertNavigationRoute,
 } from "./use-alert-navigation.ts";
 import { useBoardPushController, type BoardPushController } from "./use-board-push-controller.ts";
 
@@ -117,6 +119,21 @@ function renderPageAlertStack(params: {
   );
 }
 
+function dispatchAlertOpenedReport(
+  apiBundle: BoardApiClientBundle,
+  agentId: AgentId,
+  route: AlertNavigationRoute,
+): void {
+  resolveServiceWorkerVersionForReport()
+    .then((swVersion) =>
+      apiBundle.client.alerts.reportOpened({ agentId, route, swVersion }),
+    )
+    .catch((err: unknown) => ({
+      ok: false as const,
+      reason: err instanceof Error ? err.message : String(err),
+    }));
+}
+
 export function useBoardRuntimeAlerts(
   params: UseBoardRuntimeAlertsParams,
 ): BoardRuntimeAlertsResult {
@@ -149,10 +166,15 @@ export function useBoardRuntimeAlerts(
 
   useQuestionFocusEndsOnLeave(currentVisibleAgentId);
   useAlertNavigationEffects({
-    isAuthenticated, hasSnapshot: snapshot.hasSnapshot, initialTarget, locationTarget,
-    onNavigateTarget: (target) => {
+    isAuthenticated,
+    hasSnapshot: snapshot.hasSnapshot,
+    initialTarget,
+    locationTarget,
+    apiBaseUrl,
+    onNavigateTarget: (target, route) => {
       questionFocus.followAlert(target);
       openAgentById(target.agentId);
+      dispatchAlertOpenedReport(apiBundle, target.agentId, route);
     },
   });
 
