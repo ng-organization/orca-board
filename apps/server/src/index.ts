@@ -37,6 +37,7 @@ import type { CiService } from "./service/ci-service.ts";
 import type { ConversationService } from "./service/conversation-service.ts";
 import type { BoardEventBus } from "./service/event-bus.ts";
 import type { IssuesService } from "./service/issues-service.ts";
+import { createOrchestrationConfigHolder, type LiveOrchestrationTables, type OrchestrationConfigHolder } from "./service/orchestration-config-holder.ts";
 import type { OwnerSendService } from "./service/owner-send-service.ts";
 import type { QuestionService } from "./service/question-service.ts";
 import type { QuotaService } from "./service/quota-service.ts";
@@ -72,6 +73,8 @@ export interface RunningServer {
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService; readonly workGroupService: WorkGroupService;
   readonly agentLaunchService: AgentLaunchService; readonly issuesService: IssuesService; readonly quotaService: QuotaService;
   readonly store: StoragePort; readonly logger: ServerLogger; readonly serviceParts: ServicePartsRunner["services"];
+  /** 当前编排配置；改了配置文件后调 reload()，各服务下一次操作就用新的。 */
+  readonly orchestrationHolder: OrchestrationConfigHolder;
   isShuttingDown(): boolean; stop(): Promise<void>;
 }
 
@@ -84,6 +87,7 @@ interface AssembledRuntime {
   readonly ownerSendService: OwnerSendService; readonly questionService: QuestionService; readonly workGroupService: WorkGroupService;
   readonly agentLaunchService: AgentLaunchService; readonly alertsService: AlertsService; readonly serviceParts: ServicePartsRunner;
   readonly recentErrorsService: ReturnType<typeof createServerRecentErrorsService>; readonly boundPortRef: { port: number };
+  readonly orchestrationHolder: OrchestrationConfigHolder;
 }
 
 function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, options?: StartServerOptions) {
@@ -105,7 +109,9 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   const { herdrScope, herdrClient, herdrDispatch } = resolveHerdrAdapters(config, logger, options);
   const localProbe = createLocalProcessProbe({ logger });
   const boardRef: { current?: BoardService } = {};
-  const quotaService = createQuotaServiceForRuntime(config, orchestration, localProbe, () => boardRef.current?.getLocalCoreId?.() ?? null, logger, nowOpt);
+  const orchestrationHolder = createOrchestrationConfigHolder({ initial: orchestration, load: () => loadServerOrchestrationConfig(config, options, boardRef.current?.getLocalCoreId?.() ?? null, logger) });
+  const getOrchestration = (): LiveOrchestrationTables => orchestrationHolder.current();
+  const quotaService = createQuotaServiceForRuntime(config, getOrchestration, localProbe, () => boardRef.current?.getLocalCoreId?.() ?? null, logger, nowOpt);
   const homeOpt = { homeDir: resolveEffectiveHomeDir(options) };
   const sessionQuotaStore = createSessionQuotaStore({ stateDir: config.paths.stateDir, extraHomePrefixes: [homeOpt.homeDir] });
   const boundPortRef = { port: config.server.port };
@@ -127,7 +133,7 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
   });
   const projectResolver = createBoardProjectResolver(resolveProjectResolver(config, herdrClient, logger, options?.projectResolver, options?.now), { stateDir: config.paths.stateDir, logger, ...nowOpt });
   const { boardService, workGroupService, eventBus } = createCoreBoardAndWorkGroups({
-    config, orchestration, herdrClient, herdrDispatch, projectResolver, store, authService, quotaService,
+    config, orchestration, getOrchestration, herdrClient, herdrDispatch, projectResolver, store, authService, quotaService,
     getApiBaseUrl, getRemoteApiBaseUrl, allowInsecureRemoteSpawnUrl, sessionLocator, remoteQueue, logger, homeOpt, nowOpt,
     ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}),
     ...(options?.githubMergeAdapter !== undefined ? { githubMergeAdapter: options.githubMergeAdapter } : {}),
@@ -135,13 +141,13 @@ function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestratio
     ...(options?.configOptions?.env !== undefined ? { env: options.configOptions.env } : {}),
   });
   boardRef.current = boardService;
-  const agentServices = createRuntimeAgentAndAlertsServices({ config, orchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
+  const agentServices = createRuntimeAgentAndAlertsServices({ config, orchestration, getOrchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
   const { githubCliAdapter, ciService, issuesService } = createGithubCiRuntime({
     boardService, projectResolver, herdrClient, logger, ...(options?.createGithubCliAdapter !== undefined ? { createGithubCliAdapter: options.createGithubCliAdapter } : {}),
     ...(options?.githubCliTimeoutMs !== undefined ? { githubCliTimeoutMs: options.githubCliTimeoutMs } : {}), ...nowOpt,
   });
   const recentErrorsService = createServerRecentErrorsService(config, logger, options);
-  return { herdrScope, tailscaleHostResolver, githubCliAdapter, projectResolver, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, ...agentServices, workGroupService, recentErrorsService, boundPortRef, serviceParts: createServicePartsRunner({ config, loadOrchestration: (localCoreId) => loadServerOrchestrationConfig(config, options, localCoreId, logger), store, logger, herdrClient, herdrDispatch, projectResolver, githubCli: githubCliAdapter, eventBus, authService, boardService, workGroupService, ciService, issuesService, quotaService, recentErrorsService, ...agentServices }, options) };
+  return { herdrScope, tailscaleHostResolver, githubCliAdapter, projectResolver, store, authService, ownerToken: authService.ensureOwnerToken(), boardService, ciService, issuesService, quotaService, sessionQuotaStore, ...agentServices, workGroupService, recentErrorsService, boundPortRef, orchestrationHolder, serviceParts: createServicePartsRunner({ config, loadOrchestration: (localCoreId) => loadServerOrchestrationConfig(config, options, localCoreId, logger), store, logger, herdrClient, herdrDispatch, projectResolver, githubCli: githubCliAdapter, eventBus, authService, boardService, workGroupService, ciService, issuesService, quotaService, recentErrorsService, ...agentServices }, options) };
 }
 
 async function stopRuntimeServices(runtime: AssembledRuntime): Promise<void> {
@@ -175,7 +181,7 @@ function createRunningServerHandle(params: {
     agentSlashCommandsService: params.runtime.agentSlashCommandsService, agentFilesService: params.runtime.agentFilesService,
     ownerSendService: params.runtime.ownerSendService, questionService: params.runtime.questionService, workGroupService: params.runtime.workGroupService,
     agentLaunchService: params.runtime.agentLaunchService, issuesService: params.runtime.issuesService, quotaService: params.runtime.quotaService,
-    store: params.runtime.store, logger: params.logger, serviceParts: params.runtime.serviceParts.services,
+    store: params.runtime.store, orchestrationHolder: params.runtime.orchestrationHolder, logger: params.logger, serviceParts: params.runtime.serviceParts.services,
     isShuttingDown(): boolean { return params.shutdownState.shuttingDown; },
     stop(): Promise<void> { stopPromise ??= performStop(); return stopPromise; },
   };

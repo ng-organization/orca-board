@@ -15,6 +15,7 @@ import { createAgentFilesService, type AgentFilesService } from "./service/agent
 import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
 import { createAgentSlashCommandsService, type AgentSlashCommandsService } from "./service/agent-slash-commands-service.ts";
 import { createAlertsService, type AlertsService, type StartServerAlertsOptions } from "./service/alerts-service.ts";
+import type { LiveOrchestrationTables } from "./service/orchestration-config-holder.ts";
 import type { AuthService } from "./service/auth-service.ts";
 import type { BoardService } from "./service/board-service.ts";
 import { createConversationService, type ConversationService } from "./service/conversation-service.ts";
@@ -48,6 +49,7 @@ interface AgentServices {
 
 export function createRuntimeAgentAndAlertsServices(params: {
   readonly config: ServerConfig; readonly orchestration: LoadedOrchestrationConfig;
+  readonly getOrchestration: () => LiveOrchestrationTables;
   readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
   readonly remoteQueue: PerMachineSerialQueue; readonly sessionLocator: SessionLocatorPort;
   readonly store: StoragePort; readonly authService: AuthService; readonly boardService: BoardService;
@@ -55,7 +57,7 @@ export function createRuntimeAgentAndAlertsServices(params: {
   readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
   readonly options?: AgentServicesOptions;
 }): AgentServices {
-  const { config, orchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, options } = params;
+  const { config, orchestration, getOrchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, options } = params;
   const conversationService = createConversationService({
     boardService, herdrClient, store, sessionLocator, logger, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
     ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}), ...homeOpt, ...nowOpt,
@@ -65,7 +67,7 @@ export function createRuntimeAgentAndAlertsServices(params: {
   const agentSlashCommandsService = createAgentSlashCommandsService({ boardService, herdrClient, logger, probeTimeoutSeconds: config.agents.slash_commands_probe_timeout_seconds, ...homeOpt, ...nowOpt });
   const agentFilesService = createAgentFilesService({ boardService, herdrClient, logger, gitTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt });
   const ownerSendService = createOwnerSendService({ boardService, conversationService, stagedImages, herdrClient, herdrDispatch, agentSlashCommandsService, logger, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt });
-  const questionService = createQuestionService({ boardService, conversationService, herdrDispatch, store, logger, roles: orchestration.roles, ...homeOpt, ...nowOpt });
+  const questionService = createQuestionService({ boardService, conversationService, herdrDispatch, store, logger, roles: orchestration.roles, getOrchestration, ...homeOpt, ...nowOpt });
   const alertsService = createRuntimeAlertsService({ config, store, authService, boardService, questionService, eventBus, logger, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
   const agentLaunchService = createAgentLaunchService({
     authService, boardService, herdrClient, herdrDispatch, store, logger, hookBaseDir: join(config.paths.stateDir, "hooks"),

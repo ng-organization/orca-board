@@ -23,6 +23,7 @@ import type { WatchdogService } from "./watchdog-service.ts";
 import type { WorkGroupResult } from "./work-group-access.ts";
 import type { DesktopRegistryPath } from "./work-group-desktop-registry.ts";
 import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
+import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
 
@@ -31,6 +32,8 @@ export interface WorkGroupServiceOptions {
   readonly boardService: BoardService; readonly store: StoragePort; readonly configVersion: string;
   readonly roles?: readonly RoleEntry[]; readonly aiPrograms?: readonly AiProgramEntry[];
   readonly workflow?: readonly WorkflowNode[]; readonly accountBindings?: readonly AccountBindingEntry[];
+  /** 当前生效的编排配置；给了就以它为准，上面的版本号和四张表不再看。每次操作开头取一次，用到底。 */
+  readonly getOrchestration?: () => LiveOrchestrationTables;
   readonly quotaService?: QuotaService; readonly supervisorLimits?: OrchestrationLimits;
   readonly mainAheadWatches?: readonly MainAheadWatchEntry[]; readonly projectResolver?: ProjectResolverPort; readonly githubMergeAdapter?: GithubMergeAdapter;
   readonly mergeConfig?: OrchestrationMergeConfig; readonly projectOverrides?: ProjectOverridesTable;

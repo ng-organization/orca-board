@@ -6,8 +6,15 @@ import { reapMergedIssueResources } from "./work-group-reap.ts";
 import type { WorkGroupResult } from "./work-group-access.ts";
 import type { WorkGroupServiceOptions } from "./work-group-service-types.ts";
 
-/** 创建参数里直接给的那几项。 */
-export function startupTables(options: WorkGroupServiceOptions): LiveOrchestrationTables {
+/** 给了「当前配置」就每次现取；没给就一直是创建参数里那几项。 */
+export function tablesSource(options: WorkGroupServiceOptions): () => LiveOrchestrationTables {
+  const { getOrchestration } = options;
+  if (getOrchestration !== undefined) return getOrchestration;
+  const startup = startupTables(options);
+  return () => startup;
+}
+
+function startupTables(options: WorkGroupServiceOptions): LiveOrchestrationTables {
   return {
     version: options.configVersion,
     roles: options.roles ?? [], aiPrograms: options.aiPrograms ?? [],
