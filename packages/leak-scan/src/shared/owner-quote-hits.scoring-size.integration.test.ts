@@ -4,7 +4,7 @@
 import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
 import { createOwnerQuoteMatcher, type OwnerQuoteCheckResult } from "../index.ts";
-import { expectedScore, freshText } from "./owner-quote-scoring-test-fixture.ts";
+import { expectedScore, freshText } from "../testing/owner-quote-scoring-test-fixture.ts";
 
 const TIME_LIMIT_MS = 2_500;
 const MEMORY_LIMIT_MB = 768;

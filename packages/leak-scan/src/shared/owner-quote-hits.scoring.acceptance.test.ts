@@ -9,7 +9,7 @@ import {
   freshText,
   seeded,
   type LinkRule,
-} from "./owner-quote-scoring-test-fixture.ts";
+} from "../testing/owner-quote-scoring-test-fixture.ts";
 
 type Random = (below: number) => number;
 
