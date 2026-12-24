@@ -35,6 +35,11 @@ function makeSnapshot(overrides: Partial<PullRequestMergeStateSnapshot> = {}): P
     rollupState: "SUCCESS",
     rollupMissing: false,
     failedChecks: [],
+    mergeable: "MERGEABLE",
+    checkResults: [],
+    checksTruncated: false,
+    queueMergeMethod: null,
+    hasMergeCommit: false,
     ...overrides,
   };
 }

@@ -62,17 +62,21 @@ const CheckRunNodeSchema = z.object({
   status: z.string().nullish(),
   conclusion: z.string().nullish(),
   detailsUrl: z.string().nullish(),
+  isRequired: z.boolean().nullish(),
 });
 const StatusContextNodeSchema = z.object({
   __typename: z.literal("StatusContext"),
   context: z.string(),
   state: z.string(),
   targetUrl: z.string().nullish(),
+  isRequired: z.boolean().nullish(),
 });
 const RollupNodeSchema = z.union([CheckRunNodeSchema, StatusContextNodeSchema]);
 const RollupSchema = z.object({
   state: z.string().nullish(),
-  contexts: z.object({ nodes: z.array(z.unknown()).nullish() }).nullish(),
+  contexts: z
+    .object({ pageInfo: z.object({ hasNextPage: z.boolean() }).nullish(), nodes: z.array(z.unknown()).nullish() })
+    .nullish(),
 });
 const GhPrChecksRowSchema = z.object({
   name: z.string(),
@@ -136,15 +140,72 @@ export function extractFailedChecks(input: unknown): FailedCheck[] {
   return strong.length > 0 ? strong : cancelled;
 }
 
-export function parseGhPrChecksJson(stdout: string): FailedCheck[] | null {
+export interface CheckResult extends FailedCheck {
+  /** `pending` also covers reruns and cancellations: neither red nor passed. */
+  readonly outcome: "red" | "green" | "pending";
+  readonly required: boolean;
+}
+
+const PASSED_STATES: ReadonlySet<string> = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
+
+function readRollupNode(rawNode: unknown): CheckResult | null {
+  const parsed = RollupNodeSchema.safeParse(rawNode);
+  if (!parsed.success) return null;
+  const node = parsed.data;
+  const run = node.__typename === "CheckRun";
+  const conclusion = (run ? (node.conclusion ?? node.status ?? "") : node.state).toUpperCase() || "PENDING";
+  const failures = run ? STRONG_CHECK_RUN_FAILURES : STRONG_STATUS_CONTEXT_FAILURES;
+  const outcome = failures.has(conclusion) ? "red" : PASSED_STATES.has(conclusion) ? "green" : "pending";
+  const check = makeFailedCheck(run ? node.name : node.context, conclusion, run ? node.detailsUrl : node.targetUrl);
+  return { ...check, outcome, required: node.isRequired === true };
+}
+
+const OUTCOME_RANK: Readonly<Record<CheckResult["outcome"], number>> = { green: 0, pending: 1, red: 2 };
+
+/** One result per check name; among same-named entries any red wins, then any unfinished. */
+function mergeByName(results: readonly (CheckResult | null)[]): CheckResult[] {
+  const byName = new Map<string, CheckResult>();
+  for (const result of results) {
+    if (result === null) continue;
+    const seen = byName.get(result.name);
+    if (seen === undefined || OUTCOME_RANK[result.outcome] > OUTCOME_RANK[seen.outcome]) byName.set(result.name, result);
+  }
+  return [...byName.values()];
+}
+
+export function readCheckResults(nodes: readonly unknown[]): CheckResult[] {
+  return mergeByName(nodes.map(readRollupNode));
+}
+
+function readRequiredRow(rawRow: unknown): CheckResult | null {
+  const parsed = GhPrChecksRowSchema.safeParse(rawRow);
+  if (!parsed.success) return null;
+  const bucket = (parsed.data.bucket ?? "").toLowerCase();
+  const outcome = bucket === "fail" ? "red" : bucket === "pass" || bucket === "skipping" ? "green" : "pending";
+  const conclusion = nonEmpty((parsed.data.state ?? "").toUpperCase(), "PENDING");
+  return { ...makeFailedCheck(parsed.data.name, conclusion, parsed.data.link), outcome, required: true };
+}
+
+/** Rows of `gh pr checks --required`. */
+export function parseRequiredChecksJson(stdout: string): CheckResult[] | null {
+  const rows = parseJsonRows(stdout);
+  return rows === null ? null : mergeByName(rows.map(readRequiredRow));
+}
+
+function parseJsonRows(stdout: string): unknown[] | null {
   const trimmed = stdout.trim();
   if (trimmed.length === 0 || isHtmlOrNonJsonError(trimmed)) return null;
   try {
-    return extractFailedChecks(parseJson(trimmed, z.array(z.unknown())));
+    return parseJson(trimmed, z.array(z.unknown()));
   } catch (err: unknown) {
     if (err instanceof SyntaxError || err instanceof z.ZodError) return null;
     throw err;
   }
+}
+
+export function parseGhPrChecksJson(stdout: string): FailedCheck[] | null {
+  const rows = parseJsonRows(stdout);
+  return rows === null ? null : extractFailedChecks(rows);
 }
 
 export function isHtmlOrNonJsonError(text: string): boolean {
