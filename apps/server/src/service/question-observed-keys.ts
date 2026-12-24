@@ -84,9 +84,22 @@ function readCard(item: PendingQuestion, record: RecordedCalls | null, observed:
   return { question: item, origin: { kind: "record", call: record?.waitingCall ?? item.id }, namedByScreen: false };
 }
 
+function canShareApprovalSource(held: TrackedCard, fresh: TrackedCard | null): boolean {
+  if (fresh === null) return held.approvalCard === undefined;
+  if (held.approvalCard === undefined && fresh.approvalCard === undefined) return true;
+  return (
+    held.approvalCard !== undefined &&
+    fresh.approvalCard !== undefined &&
+    held.approvalCard.baseId === fresh.approvalCard.baseId &&
+    isSameApprovalBox(held.approvalCard.box, fresh.approvalCard.box)
+  );
+}
+
 function continueCard(held: TrackedCard, fresh: TrackedCard, record: RecordedCalls | null): TrackedCard {
+  const id = held.question.id;
   return {
-    ...fresh, question: { ...fresh.question, id: held.question.id },
+    ...fresh, question: { ...fresh.question, id },
+    ...(fresh.approvalCard !== undefined ? { approvalCard: { ...fresh.approvalCard, cardId: id } } : {}),
     origin: record === null ? held.origin : fresh.origin, namedByScreen: held.namedByScreen,
   };
 }
@@ -95,7 +108,8 @@ function renameIfRepeated(fresh: TrackedCard, previous: TrackedCard | undefined,
   if (previous === undefined || !fresh.namedByScreen || previous.question.askedAt !== fresh.question.askedAt) return fresh;
   if (fresh.approvalCard !== undefined && previous.approvalCard !== undefined) {
     if (!isSameApprovalBox(previous.approvalCard.box, fresh.approvalCard.box)) return fresh;
-    return { ...fresh, question: { ...fresh.question, id: makeRepeatedCardId(agentId, previous.question.id, record) } };
+    const id = makeRepeatedCardId(agentId, previous.question.id, record);
+    return { ...fresh, question: { ...fresh.question, id }, approvalCard: { ...fresh.approvalCard, cardId: id } };
   }
   const [item, before] = [fresh.question.askUser?.items[0], previous.question.askUser?.items[0]];
   if (fresh.screenCard === undefined || item === undefined || before === undefined || !isSameAskItem(item, before)) return fresh;
@@ -136,12 +150,13 @@ export class ObservedQuestionTracker {
   forgetAgent(agentId: AgentId): void {
     this.answeredCards.delete(agentId);
     this.lastScreenNamed.delete(agentId);
+    this.agentQueues.delete(agentId);
   }
 
   private isAnswered(agentId: AgentId, fresh: TrackedCard | null, reading: AgentReading, unreadable: boolean): boolean {
     const answered = this.answeredCards.get(agentId);
     if (answered === undefined) return false;
-    if (fresh !== null) return isSameOccurrence(answered, reading);
+    if (fresh !== null) return canShareApprovalSource(answered, fresh) && isSameOccurrence(answered, reading);
     return unreadable && answered.origin.kind === "record" && answered.question.askedAt === reading.question.askedAt;
   }
 
@@ -155,7 +170,7 @@ export class ObservedQuestionTracker {
     if (this.isAnswered(agentId, fresh, reading, unreadable)) return null;
     const lastNamed = this.lastScreenNamed.get(agentId);
     const held = this.cards.get(agentId) ?? (fresh === null ? undefined : lastNamed);
-    if (held !== undefined && (record !== null || unreadable) && isSameOccurrence(held, reading)) {
+    if (held !== undefined && (record !== null || unreadable) && canShareApprovalSource(held, fresh) && isSameOccurrence(held, reading)) {
       if (unreadable && held.origin.kind === "record") return { question: held.question, card: held };
       const card = fresh === null ? null : continueCard(held, fresh, record);
       return { question: card?.question ?? item, card };
@@ -221,12 +236,14 @@ export class ObservedQuestionTracker {
     const prev = this.agentQueues.get(agentId) ?? Promise.resolve();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    this.agentQueues.set(agentId, prev.then(() => gate));
+    const current = prev.then(() => gate);
+    this.agentQueues.set(agentId, current);
     await prev;
     try {
       return await work();
     } finally {
       release();
+      if (this.agentQueues.get(agentId) === current) this.agentQueues.delete(agentId);
     }
   }
 

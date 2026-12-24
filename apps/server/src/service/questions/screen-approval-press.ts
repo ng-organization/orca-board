@@ -2,10 +2,12 @@ import type {
   AgentId,
   ApprovalAnswerPayload,
   ObservedScreenMismatchReason,
+  QuestionId,
   TerminalId,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../../adapters/herdr-dispatch.ts";
 import type { HerdrTerminal } from "../../adapters/herdr-types.ts";
+import { resolveAgentWorkingDir } from "../agent-working-dir.ts";
 import type { BoardService } from "../board-service.ts";
 import { stripApprovalDiffPanel } from "./approval-box-panel.ts";
 import { isSameApprovalBox, readApprovalBox } from "./approval-box-screen.ts";
@@ -17,10 +19,30 @@ import {
 
 const POST_KEYS_RETRY_DELAYS_MS: readonly number[] = [50, 100, 150, 200];
 const FULL_HORIZONTAL_RULE_RE = /^\u2500{20,}$/u;
+const ANY_HORIZONTAL_RULE_RE = /^\u2500{10,}$/u;
+const ANY_DASHED_BOX_RULE_RE = /^\u254c{10,}$/u;
+const APPROVAL_TITLE_ROW_RE = /^ +(?:Bash command|Edit file|Create file|Overwrite file)(?: \u00b7 |\s*$)/u;
+const APPROVAL_CONFIRM_TEXT_RE = /\bDo you want to (?:proceed\?|make this edit to\b|create\b|overwrite\b)/u;
+const APPROVAL_FOOTER_TEXT_RE = /\btab to amend\b/u;
+const RUNNING_OR_IDLE_TAIL_RE =
+  /^\s*[\u273b\u2736\u273d\u2722\u2733\u273a\u273c\u2738\u23fa]\s+\S|^[\u276f>][\s\u00a0]*$/u;
 const FIRST_OPTION_ROW_RE = /^ *[\u276f>\u203a\u2192]? *1\.\s+\S/u;
 const OPTION_ROW_RE = /^( *)([\u276f>\u203a\u2192])?( *)(\d+)\.\s+\S/u;
 
+export type ScreenTextReadResult =
+  | { readonly ok: true; readonly content: string }
+  | { readonly ok: false; readonly reason: "screen_read_failed" };
+
+export type KeySendAttemptResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: "post_key_send_failed" };
+
+type LiveTerminalReadResult =
+  | { readonly ok: true; readonly terminal: HerdrTerminal }
+  | { readonly ok: false; readonly reason: "screen_read_failed" };
+
 export interface VerifyScreenApprovalPressParams {
+  readonly questionId: QuestionId;
   readonly agentId: AgentId;
   readonly terminalId: TerminalId;
   readonly hcAddress: string;
@@ -32,22 +54,23 @@ export interface VerifyScreenApprovalPressParams {
   readonly homeDir: string | undefined;
   readonly isSameStop: () => boolean;
   readonly sleep: (ms: number) => Promise<void>;
-  readonly readScreenText: (boardService: BoardService, terminalId: TerminalId) => Promise<string | null>;
+  readonly readScreenText: (boardService: BoardService, terminalId: TerminalId) => Promise<ScreenTextReadResult>;
   readonly sendKeysSafely: (
     sendKeys: NonNullable<HerdrDispatchPort["sendTerminalKeys"]>,
     hcAddress: string,
     keys: readonly string[],
-  ) => Promise<boolean>;
+  ) => Promise<KeySendAttemptResult>;
 }
 
-async function readLiveTerminalSafely(
+async function readLiveTerminal(
   getTerminal: NonNullable<HerdrDispatchPort["getTerminal"]>,
   hcAddress: string,
-): Promise<HerdrTerminal | null> {
+): Promise<LiveTerminalReadResult> {
   try {
-    return await getTerminal({ terminal: hcAddress });
+    return { ok: true, terminal: await getTerminal({ terminal: hcAddress }) };
   } catch (err: unknown) {
-    return err instanceof Error ? null : null;
+    if (err instanceof Error) return { ok: false, reason: "screen_read_failed" };
+    throw err;
   }
 }
 
@@ -59,7 +82,11 @@ function isConsistentLiveApprovalTerminal(
   if (before.state !== "live" || after.state !== "live") return false;
   if (typeof before.status_ms !== "number" || typeof after.status_ms !== "number") return false;
   if (before.status_ms !== after.status_ms || before.status_ms !== expectedStatusMs) return false;
-  if (before.cwd !== after.cwd) return false;
+  const beforeWorkingDir = resolveAgentWorkingDir(before);
+  const afterWorkingDir = resolveAgentWorkingDir(after);
+  if (before.cwd !== after.cwd || beforeWorkingDir === null || beforeWorkingDir !== afterWorkingDir) {
+    return false;
+  }
   return (
     before.status?.state === after.status?.state &&
     before.status?.kind === after.status?.kind &&
@@ -82,7 +109,11 @@ function scanCursorOptionFromAt(
     const row = lines[idx] ?? "";
     if (row.trim().length === 0) break;
     const match = OPTION_ROW_RE.exec(row);
-    if (match === null) continue;
+    if (match === null) {
+      const indent = /^ */u.exec(row)?.[0].length ?? 0;
+      if (indent < targetCol + 2) break;
+      continue;
+    }
     const num = Number.parseInt(match[4] ?? "0", 10);
     if (optionNumberColumn(match) !== targetCol || num !== expectedNumber) return null;
     if (match[2] !== undefined) {
@@ -122,13 +153,35 @@ function buildOptionMoveKeys(fromOption: number, toOption: number): readonly str
   return [];
 }
 
-function didLiveStatusAdvance(terminal: HerdrTerminal, expectedStatusMs: number): boolean {
+function didLiveStatusAdvance(
+  terminal: HerdrTerminal,
+  expectedStatusMs: number,
+  expectedStatusMsg: string | null,
+): boolean {
   return (
     terminal.state !== "live" ||
     terminal.status_ms !== expectedStatusMs ||
     terminal.status?.state !== "blocked" ||
-    terminal.status.kind !== "permission"
+    terminal.status.kind !== "permission" ||
+    (terminal.status.msg ?? null) !== expectedStatusMsg
   );
+}
+
+function hasApprovalBoxMarker(lines: readonly string[]): boolean {
+  if (lines.some((row) => ANY_DASHED_BOX_RULE_RE.test(row) || APPROVAL_TITLE_ROW_RE.test(row))) {
+    return true;
+  }
+  const joined = lines.map((row) => row.trim()).join(" ");
+  return APPROVAL_CONFIRM_TEXT_RE.test(joined) || APPROVAL_FOOTER_TEXT_RE.test(joined);
+}
+
+function isApprovalBoxStillOnScreen(rawScreen: string, expectedBoxOriginal: string): boolean {
+  const { lines } = stripApprovalDiffPanel(rawScreen);
+  if (lines.join("\n").includes(expectedBoxOriginal)) return true;
+  const lastRuleAt = lines.findLastIndex((row) => ANY_HORIZONTAL_RULE_RE.test(row));
+  const tail = lastRuleAt >= 0 ? lines.slice(lastRuleAt + 1) : lines;
+  if (tail.some((row) => RUNNING_OR_IDLE_TAIL_RE.test(row))) return false;
+  return hasApprovalBoxMarker(tail);
 }
 
 async function confirmScreenApprovalCleared(params: {
@@ -136,19 +189,24 @@ async function confirmScreenApprovalCleared(params: {
   readonly terminalId: TerminalId;
   readonly hcAddress: string;
   readonly getTerminal: NonNullable<HerdrDispatchPort["getTerminal"]>;
-  readonly readScreenText: (boardService: BoardService, terminalId: TerminalId) => Promise<string | null>;
+  readonly readScreenText: (boardService: BoardService, terminalId: TerminalId) => Promise<ScreenTextReadResult>;
   readonly expectedStatusMs: number;
+  readonly expectedStatusMsg: string | null;
   readonly expectedBoxOriginal: string;
   readonly sleep: (ms: number) => Promise<void>;
 }): Promise<ObservedScreenMismatchReason | null> {
   for (let attempt = 0; attempt <= POST_KEYS_RETRY_DELAYS_MS.length; attempt += 1) {
     if (attempt > 0) await params.sleep(POST_KEYS_RETRY_DELAYS_MS[attempt - 1] ?? 200);
     const afterScreen = await params.readScreenText(params.boardService, params.terminalId);
-    if (afterScreen === null) return "post_key_screen_read_failed";
-    const boxStillShown = stripApprovalDiffPanel(afterScreen).lines.join("\n").includes(params.expectedBoxOriginal);
-    if (!boxStillShown) return null;
-    const afterTerminal = await readLiveTerminalSafely(params.getTerminal, params.hcAddress);
-    if (afterTerminal !== null && didLiveStatusAdvance(afterTerminal, params.expectedStatusMs)) {
+    if (!afterScreen.ok) return "post_key_screen_read_failed";
+    const afterTerminal = await readLiveTerminal(params.getTerminal, params.hcAddress);
+    if (
+      afterTerminal.ok &&
+      didLiveStatusAdvance(afterTerminal.terminal, params.expectedStatusMs, params.expectedStatusMsg)
+    ) {
+      return null;
+    }
+    if (!isApprovalBoxStillOnScreen(afterScreen.content, params.expectedBoxOriginal)) {
       return null;
     }
   }
@@ -158,24 +216,25 @@ async function confirmScreenApprovalCleared(params: {
 export async function verifyAndPressScreenApprovalBox(
   params: VerifyScreenApprovalPressParams,
 ): Promise<ObservedScreenMismatchReason | null> {
+  if (params.questionId !== params.approvalCard.cardId) return "command_mismatch";
   if (params.herdrDispatch.getTerminal === undefined) return "screen_read_failed";
   if ((params.payload.selectedSuggestionIndexes?.length ?? 0) > 0) return "option_missing";
   const getTerminal = params.herdrDispatch.getTerminal.bind(params.herdrDispatch);
 
-  const statusBefore = await readLiveTerminalSafely(getTerminal, params.hcAddress);
-  if (statusBefore === null) return "screen_read_failed";
+  const statusBefore = await readLiveTerminal(getTerminal, params.hcAddress);
+  if (!statusBefore.ok) return statusBefore.reason;
 
   const beforeScreen = await params.readScreenText(params.boardService, params.terminalId);
-  if (beforeScreen === null) return "screen_read_failed";
+  if (!beforeScreen.ok) return beforeScreen.reason;
 
-  const statusAfter = await readLiveTerminalSafely(getTerminal, params.hcAddress);
-  if (statusAfter === null) return "screen_read_failed";
+  const statusAfter = await readLiveTerminal(getTerminal, params.hcAddress);
+  if (!statusAfter.ok) return statusAfter.reason;
 
-  if (!isConsistentLiveApprovalTerminal(statusBefore, statusAfter, params.approvalCard.statusMs)) {
+  if (!isConsistentLiveApprovalTerminal(statusBefore.terminal, statusAfter.terminal, params.approvalCard.statusMs)) {
     return "prompt_not_on_screen";
   }
 
-  const reading = readApprovalBox(beforeScreen, toApprovalTerminal(statusAfter, params.homeDir));
+  const reading = readApprovalBox(beforeScreen.content, toApprovalTerminal(statusAfter.terminal, params.homeDir));
   if (!reading.ok) return "command_mismatch";
 
   const liveBaseId = makeApprovalBoxCardId(params.agentId, params.approvalCard.statusMs, reading.box.original);
@@ -183,7 +242,7 @@ export async function verifyAndPressScreenApprovalBox(
     return "command_mismatch";
   }
 
-  const cursorOption = findApprovalBoxCursorOption(beforeScreen);
+  const cursorOption = findApprovalBoxCursorOption(beforeScreen.content);
   if (cursorOption === null) return "cursor_not_found";
   const targetOption = params.payload.decision === "allow"
     ? reading.box.allowOption
@@ -191,9 +250,8 @@ export async function verifyAndPressScreenApprovalBox(
   const keys = [...buildOptionMoveKeys(cursorOption, targetOption), "enter"];
   if (!params.isSameStop()) return "prompt_not_on_screen";
 
-  if (!(await params.sendKeysSafely(params.sendKeys, params.hcAddress, keys))) {
-    return "post_key_send_failed";
-  }
+  const sendResult = await params.sendKeysSafely(params.sendKeys, params.hcAddress, keys);
+  if (!sendResult.ok) return sendResult.reason;
 
   return confirmScreenApprovalCleared({
     boardService: params.boardService,
@@ -202,6 +260,7 @@ export async function verifyAndPressScreenApprovalBox(
     getTerminal,
     readScreenText: params.readScreenText,
     expectedStatusMs: params.approvalCard.statusMs,
+    expectedStatusMsg: statusAfter.terminal.status?.msg ?? null,
     expectedBoxOriginal: reading.box.original,
     sleep: params.sleep,
   });

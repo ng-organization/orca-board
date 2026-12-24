@@ -5,30 +5,28 @@ import {
   type AgentSummary,
   type ApprovalQuestionDetail,
   type ConversationBlock,
+  type ObservedApprovalReadOnlyReason,
+  type PendingQuestion,
   type QuestionId,
   type TerminalId,
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../../adapters/herdr-types.ts";
 import type { ExtractedObservedQuestion } from "../../adapters/observed-question-extractor.ts";
 import { scrubHomePaths } from "../../adapters/path-scrubber.ts";
+import { resolveAgentWorkingDir } from "../agent-working-dir.ts";
 import type { BoardService } from "../board-service.ts";
 import { makeObservedQuestionId } from "../question-helpers.ts";
 import {
   readApprovalBox,
   type ApprovalBox,
-  type ApprovalBoxRefusal,
   type ApprovalTerminal,
 } from "./approval-box-screen.ts";
 import { hasRecordedFileChangeHazard } from "./file-change-evidence.ts";
 import { readObservedFallbackScreen } from "./observed-screen-read.ts";
 
-type ScreenApprovalReadOnlyReason =
-  | ApprovalBoxRefusal
-  | "screen-unavailable"
-  | "unreachable";
-
 export interface ScreenApprovalCardSource {
   readonly baseId: QuestionId;
+  readonly cardId: QuestionId;
   readonly statusMs: number;
   readonly box: ApprovalBox;
   readonly targetPath: string | null;
@@ -43,10 +41,14 @@ export type ScreenApprovalBuildOutcome =
     }
   | {
       readonly answerable: false;
-      readonly reason: ScreenApprovalReadOnlyReason;
+      readonly reason: ObservedApprovalReadOnlyReason;
       readonly detail: ApprovalQuestionDetail;
       readonly fallbackScreen: string | null;
     };
+
+type ScreenReadAttempt =
+  | { readonly ok: true; readonly content: string; readonly incomplete: boolean }
+  | { readonly ok: false; readonly reason: "screen-unavailable" };
 
 const CLAUDE_SCREEN_ONLY_APPROVAL_TOOLS = /^(?:bash|edit|update|write|multiedit|notebookedit)$/iu;
 const STATUS_PREFIXES: readonly (readonly ["Bash" | "Update" | "Write", string])[] = [
@@ -54,6 +56,22 @@ const STATUS_PREFIXES: readonly (readonly ["Bash" | "Update" | "Write", string])
   ["Update", "approve Update: "],
   ["Write", "approve Write: "],
 ];
+
+export function isClaudeScreenOnlyApprovalTool(toolName: string | null | undefined): boolean {
+  return toolName !== null && toolName !== undefined && CLAUDE_SCREEN_ONLY_APPROVAL_TOOLS.test(toolName.trim());
+}
+
+export function isBlockedClaudeRecordedApproval(
+  question: Pick<PendingQuestion, "kind" | "provider" | "approval">,
+  approvalCard: ScreenApprovalCardSource | undefined,
+): boolean {
+  return (
+    approvalCard === undefined &&
+    question.kind === "approval" &&
+    question.provider === "claude_code" &&
+    isClaudeScreenOnlyApprovalTool(question.approval?.toolName)
+  );
+}
 
 function parseThreeToolStatus(
   message: string | null | undefined,
@@ -79,10 +97,7 @@ export function shouldUseClaudeScreenApproval(
   const statusMsg = terminal?.status?.msg ?? agent.activity;
   if (parseThreeToolStatus(statusMsg) !== null) return true;
   if (recorded === null) return true;
-  return (
-    recorded.kind === "approval" &&
-    CLAUDE_SCREEN_ONLY_APPROVAL_TOOLS.test(recorded.approval.toolName.trim())
-  );
+  return recorded.kind === "approval" && isClaudeScreenOnlyApprovalTool(recorded.approval.toolName);
 }
 
 export function toApprovalTerminal(
@@ -93,7 +108,7 @@ export function toApprovalTerminal(
     state: terminal?.status?.state ?? "",
     kind: terminal?.status?.kind ?? null,
     message: terminal?.status?.msg ?? null,
-    cwd: terminal?.cwd ?? "",
+    cwd: resolveAgentWorkingDir(terminal ?? null) ?? "",
     homeDir,
   };
 }
@@ -117,7 +132,7 @@ function scrubScreenOrNull(rawContent: string, homeDir: string | undefined): str
 
 function buildReadOnlyOutcome(
   toolName: string,
-  reason: ScreenApprovalReadOnlyReason,
+  reason: ObservedApprovalReadOnlyReason,
   fallbackScreen: string | null,
 ): ScreenApprovalBuildOutcome {
   return {
@@ -151,13 +166,14 @@ async function resolveFallbackText(
 async function readFullScreenOnce(
   boardService: BoardService,
   terminalId: TerminalId,
-): Promise<{ readonly content: string; readonly incomplete: boolean } | null> {
+): Promise<ScreenReadAttempt> {
   try {
     const res = await boardService.readTerminalScreen(terminalId);
-    if (!res.ok) return null;
-    return { content: res.output.content, incomplete: res.output.incomplete };
+    if (!res.ok) return { ok: false, reason: "screen-unavailable" };
+    return { ok: true, content: res.output.content, incomplete: res.output.incomplete };
   } catch (err: unknown) {
-    return err instanceof Error ? null : null;
+    if (err instanceof Error) return { ok: false, reason: "screen-unavailable" };
+    throw err;
   }
 }
 
@@ -165,6 +181,7 @@ async function buildVerifiedScreenApprovalOutcome(params: {
   readonly agent: AgentSummary;
   readonly boardService: BoardService;
   readonly homeDir: string | undefined;
+  readonly recordAvailable: boolean;
   readonly blocks: readonly ConversationBlock[];
   readonly fullInputs: ReadonlyMap<string, string>;
   readonly terminal: HerdrTerminal;
@@ -176,9 +193,19 @@ async function buildVerifiedScreenApprovalOutcome(params: {
   const { agent, boardService, homeDir, blocks, fullInputs, terminal, statusMs, box, screenContent } = params;
   const normalizedTool = box.tool === "Update" ? "Edit" : box.tool;
   const targetPath = box.tool === "Bash" ? null : params.targetFromStatus;
+  if (targetPath !== null && !params.recordAvailable) {
+    const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, screenContent);
+    return buildReadOnlyOutcome(normalizedTool, "record-unavailable", fallback);
+  }
   if (
     targetPath !== null &&
-    hasRecordedFileChangeHazard({ blocks, fullInputs, targetPath, cwd: terminal.cwd, homeDir })
+    hasRecordedFileChangeHazard({
+      blocks,
+      fullInputs,
+      targetPath,
+      cwd: resolveAgentWorkingDir(terminal) ?? "",
+      homeDir,
+    })
   ) {
     const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, screenContent);
     return buildReadOnlyOutcome(normalizedTool, "pending", fallback);
@@ -188,7 +215,7 @@ async function buildVerifiedScreenApprovalOutcome(params: {
     answerable: true,
     id,
     detail: { toolName: normalizedTool, summary: null, command: box.shown, inputPreview: null, suggestions: [] },
-    source: { baseId: id, statusMs, box, targetPath },
+    source: { baseId: id, cardId: id, statusMs, box, targetPath },
   };
 }
 
@@ -197,10 +224,11 @@ export async function readClaudeScreenApprovalCard(params: {
   readonly boardService: BoardService;
   readonly homeDir: string | undefined;
   readonly canPressKeys: boolean;
+  readonly recordAvailable: boolean;
   readonly blocks: readonly ConversationBlock[];
   readonly fullInputs: ReadonlyMap<string, string>;
 }): Promise<ScreenApprovalBuildOutcome> {
-  const { agent, boardService, homeDir, canPressKeys, blocks, fullInputs } = params;
+  const { agent, boardService, homeDir, canPressKeys, recordAvailable, blocks, fullInputs } = params;
   const terminal = boardService.getAgentRuntime(agent.id)?.terminal ?? null;
   const parsedStatus = parseThreeToolStatus(terminal?.status?.msg ?? agent.activity);
   const toolLabel = parsedStatus === null
@@ -214,8 +242,8 @@ export async function readClaudeScreenApprovalCard(params: {
     return buildReadOnlyOutcome(toolLabel, "status", await resolveFallbackText(boardService, agent.terminalId, homeDir));
   }
   const screenRes = await readFullScreenOnce(boardService, agent.terminalId);
-  if (screenRes === null) {
-    return buildReadOnlyOutcome(toolLabel, "screen-unavailable", await resolveFallbackText(boardService, agent.terminalId, homeDir));
+  if (!screenRes.ok) {
+    return buildReadOnlyOutcome(toolLabel, screenRes.reason, await resolveFallbackText(boardService, agent.terminalId, homeDir));
   }
   if (screenRes.incomplete) {
     const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, screenRes.content);
@@ -227,7 +255,7 @@ export async function readClaudeScreenApprovalCard(params: {
     return buildReadOnlyOutcome(toolLabel, reading.reason, fallback);
   }
   return buildVerifiedScreenApprovalOutcome({
-    agent, boardService, homeDir, blocks, fullInputs, terminal, statusMs: terminal.status_ms,
+    agent, boardService, homeDir, recordAvailable, blocks, fullInputs, terminal, statusMs: terminal.status_ms,
     targetFromStatus: parsedStatus?.target ?? null, box: reading.box, screenContent: screenRes.content,
   });
 }

@@ -22,8 +22,15 @@ import {
   showsSameDescriptions,
   type ScreenAskCardSource,
 } from "./questions/ask-card-answer.ts";
-import type { ScreenApprovalCardSource } from "./questions/screen-approval-card.ts";
-import { verifyAndPressScreenApprovalBox } from "./questions/screen-approval-press.ts";
+import {
+  isBlockedClaudeRecordedApproval,
+  type ScreenApprovalCardSource,
+} from "./questions/screen-approval-card.ts";
+import {
+  verifyAndPressScreenApprovalBox,
+  type KeySendAttemptResult,
+  type ScreenTextReadResult,
+} from "./questions/screen-approval-press.ts";
 import {
   isSameApprovalStillOnScreen,
   isSameAskItemStillOnScreen,
@@ -82,12 +89,14 @@ export function checkObservedFreeTextGuard(
   return null;
 }
 
-async function readScreenText(boardService: BoardService, terminalId: TerminalId): Promise<string | null> {
+async function readScreenText(boardService: BoardService, terminalId: TerminalId): Promise<ScreenTextReadResult> {
   try {
     const res = await boardService.readTerminalScreen(terminalId);
-    return !res.ok || res.output.incomplete ? null : res.output.content;
+    if (!res.ok || res.output.incomplete) return { ok: false, reason: "screen_read_failed" };
+    return { ok: true, content: res.output.content };
   } catch (err: unknown) {
-    return err instanceof Error ? null : null;
+    if (err instanceof Error) return { ok: false, reason: "screen_read_failed" };
+    throw err;
   }
 }
 
@@ -95,12 +104,13 @@ async function sendKeysSafely(
   sendKeys: NonNullable<HerdrDispatchPort["sendTerminalKeys"]>,
   hcAddress: string,
   keys: readonly string[],
-): Promise<boolean> {
+): Promise<KeySendAttemptResult> {
   try {
     await sendKeys({ terminal: hcAddress, keys });
-    return true;
+    return { ok: true };
   } catch (err: unknown) {
-    return err instanceof Error ? false : false;
+    if (err instanceof Error) return { ok: false, reason: "post_key_send_failed" };
+    throw err;
   }
 }
 
@@ -113,8 +123,8 @@ async function confirmPromptClearedAfterKeys(params: {
   for (let attempt = 0; attempt <= POST_KEYS_RETRY_DELAYS_MS.length; attempt += 1) {
     if (attempt > 0) await params.sleep(POST_KEYS_RETRY_DELAYS_MS[attempt - 1] ?? 200);
     const afterScreen = await readScreenText(params.boardService, params.terminalId);
-    if (afterScreen === null) return "post_key_screen_read_failed";
-    if (!params.isStillSamePrompt(afterScreen)) return null;
+    if (!afterScreen.ok) return "post_key_screen_read_failed";
+    if (!params.isStillSamePrompt(afterScreen.content)) return null;
   }
   return "screen_unchanged_after_keys";
 }
@@ -137,7 +147,8 @@ async function pressPlannedKeys(
 ): Promise<ObservedScreenMismatchReason | null> {
   if (!plan.ok) return plan.reason;
   if (!press.isSameStop()) return "prompt_not_on_screen";
-  if (!(await sendKeysSafely(press.sendKeys, press.hcAddress, plan.keys))) return "post_key_send_failed";
+  const sent = await sendKeysSafely(press.sendKeys, press.hcAddress, plan.keys);
+  if (!sent.ok) return sent.reason;
   return confirmPromptClearedAfterKeys({
     boardService: press.boardService,
     terminalId: press.terminalId,
@@ -153,8 +164,8 @@ async function verifyAndPressApproval(params: PressContext & {
   const detail = params.question.approval;
   if (detail === undefined) return "prompt_not_on_screen";
   const beforeScreen = await readScreenText(params.boardService, params.terminalId);
-  if (beforeScreen === null) return "screen_read_failed";
-  const plan = planApprovalKeysForScreen(beforeScreen, detail, params.payload);
+  if (!beforeScreen.ok) return beforeScreen.reason;
+  const plan = planApprovalKeysForScreen(beforeScreen.content, detail, params.payload);
   return pressPlannedKeys(params, plan, (after) => isSameApprovalStillOnScreen(after, detail));
 }
 
@@ -185,10 +196,10 @@ async function verifyAndPressAskBatch(params: PressContext & {
     const entry = byQuestion.get(item.question);
     if (entry === undefined) return "option_missing";
     const beforeScreen = await readScreenText(params.boardService, params.terminalId);
-    if (beforeScreen === null) return "screen_read_failed";
+    if (!beforeScreen.ok) return beforeScreen.reason;
     const plan = screenCard === undefined
-      ? planRecordCardKeys(beforeScreen, item, entry, params.homeDir)
-      : planScreenCardKeys(beforeScreen, item, entry, screenCard);
+      ? planRecordCardKeys(beforeScreen.content, item, entry, params.homeDir)
+      : planScreenCardKeys(beforeScreen.content, item, entry, screenCard);
     const mismatch = await pressPlannedKeys(params, plan, (after) => screenCard === undefined
       ? isSameAskItemStillOnScreen(after, item)
       : isScreenCardStillShown(after, item));
@@ -210,7 +221,7 @@ export async function executeObservedQuestionAnswer(
 ): Promise<AnswerQuestionResult> {
   const { question, payload, boardService, herdrDispatch, answeredAt } = params;
   const isMultiItemAsk = question.kind === "ask_user" && (question.askUser?.items.length ?? 0) > 1;
-  if (question.kind === "login" || !question.answerableOnBoard || question.agentId === null || isMultiItemAsk) {
+  if (question.kind === "login" || !question.answerableOnBoard || question.agentId === null || isMultiItemAsk || isBlockedClaudeRecordedApproval(question, params.approvalCard)) {
     return {
       ok: false,
       code: "QUESTION_NOT_ANSWERABLE_ON_BOARD",
@@ -248,7 +259,7 @@ export async function executeObservedQuestionAnswer(
   if (payload.kind === "approval") {
     mismatch = params.approvalCard !== undefined
       ? await verifyAndPressScreenApprovalBox({
-          ...press, agentId, herdrDispatch, approvalCard: params.approvalCard,
+          ...press, questionId: question.id, agentId, herdrDispatch, approvalCard: params.approvalCard,
           payload, homeDir: params.homeDir, readScreenText, sendKeysSafely,
         })
       : await verifyAndPressApproval({ ...press, question, payload });

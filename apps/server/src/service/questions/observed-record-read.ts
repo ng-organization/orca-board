@@ -10,6 +10,7 @@ import {
 } from "../../adapters/observed-question-extractor.ts";
 import type { ServerLogger } from "../../adapters/logger.ts";
 import { scrubHomePaths } from "../../adapters/path-scrubber.ts";
+import { resolveAgentWorkingDir } from "../agent-working-dir.ts";
 import type { BoardService } from "../board-service.ts";
 import type { AnswerQuestionResult } from "../question-caller-meta.ts";
 import type { ConversationService } from "../conversation-service.ts";
@@ -27,6 +28,7 @@ const MAX_FULL_TOOL_INPUT_PAGES = 4;
 
 export interface ObservedAgentRecordReading {
   readonly ok: boolean;
+  readonly recordAvailable: boolean;
   readonly record: RecordedCalls | null;
   readonly blocks: readonly ConversationBlock[];
   readonly fullInputs: ReadonlyMap<string, string>;
@@ -104,19 +106,26 @@ export async function readObservedAgentRecord(params: {
 }): Promise<ObservedAgentRecordReading> {
   const { conversationService, agentId, logger, homeDir } = params;
   const emptyInputs = new Map<string, string>();
-  if (conversationService === undefined) return { ok: true, record: null, blocks: [], fullInputs: emptyInputs };
+  if (conversationService === undefined) {
+    return { ok: true, recordAvailable: false, record: null, blocks: [], fullInputs: emptyInputs };
+  }
   try {
     const conv = await conversationService.getConversation({ kind: "owner" }, { agentId, limit: 20 });
-    if (!conv.ok) return { ok: false, record: null, blocks: [], fullInputs: emptyInputs };
-    if (conv.output.mode !== "conversation") return { ok: true, record: null, blocks: [], fullInputs: emptyInputs };
+    if (!conv.ok) {
+      return { ok: false, recordAvailable: false, record: null, blocks: [], fullInputs: emptyInputs };
+    }
+    if (conv.output.mode !== "conversation") {
+      const newlyEmpty = conv.output.mode === "empty" && conv.output.unknownReason === undefined;
+      return { ok: true, recordAvailable: newlyEmpty, record: null, blocks: [], fullInputs: emptyInputs };
+    }
     const fullInputs = await resolveTruncatedRunningInputs(
       conversationService, agentId, conv.output.sessionId, conv.output.blocks,
     );
     const record = readRecordedCalls(conv.output.sessionId, conv.output.blocks);
-    return { ok: true, record, blocks: conv.output.blocks, fullInputs };
+    return { ok: true, recordAvailable: true, record, blocks: conv.output.blocks, fullInputs };
   } catch (err: unknown) {
     logObservedExtractFailure(logger, agentId, "conversation", err, homeDir);
-    return { ok: false, record: null, blocks: [], fullInputs: emptyInputs };
+    return { ok: false, recordAvailable: false, record: null, blocks: [], fullInputs: emptyInputs };
   }
 }
 
@@ -151,25 +160,33 @@ export function verifyRecordBeforeScreenApproval(params: {
     runtime.summary.statusSince === params.card.question.askedAt;
   if (!sameStop) return params.refuseReplaced();
   const { recOutcome } = params;
-  if (recOutcome === null) return null;
-  if (
-    recOutcome.ok &&
-    params.approvalCard.targetPath !== null &&
-    hasRecordedFileChangeHazard({
-      blocks: recOutcome.blocks,
-      fullInputs: recOutcome.fullInputs,
-      targetPath: params.approvalCard.targetPath,
-      cwd: runtime.terminal?.cwd ?? "",
-      homeDir: params.homeDir,
-    })
-  ) {
-    return {
-      ok: false,
-      code: "OBSERVED_SCREEN_MISMATCH",
-      questionId: params.questionId,
-      reason: "command_mismatch",
-    };
+  if (params.approvalCard.targetPath !== null) {
+    if (recOutcome === null || !recOutcome.ok || !recOutcome.recordAvailable) {
+      return {
+        ok: false,
+        code: "QUESTION_NOT_ANSWERABLE_ON_BOARD",
+        questionId: params.questionId,
+        reason: "observed_terminal_only",
+      };
+    }
+    if (
+      hasRecordedFileChangeHazard({
+        blocks: recOutcome.blocks,
+        fullInputs: recOutcome.fullInputs,
+        targetPath: params.approvalCard.targetPath,
+        cwd: resolveAgentWorkingDir(runtime.terminal) ?? "",
+        homeDir: params.homeDir,
+      })
+    ) {
+      return {
+        ok: false,
+        code: "OBSERVED_SCREEN_MISMATCH",
+        questionId: params.questionId,
+        reason: "command_mismatch",
+      };
+    }
   }
+  if (recOutcome === null) return null;
   if (
     recOutcome.record !== null &&
     params.card.origin.kind === "screen" &&

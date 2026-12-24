@@ -1,4 +1,5 @@
 import { posix, win32 } from "node:path";
+import type { ApprovalBoxRefusalReason } from "@orca-board/contract";
 import { parseApprovalFrame, type ParsedApprovalFrame } from "./approval-box-frame.ts";
 import {
   HOME_MARKER,
@@ -15,14 +16,7 @@ export interface ApprovalTerminal {
   readonly homeDir: string | undefined;
 }
 
-export type ApprovalBoxRefusal =
-  | "status"
-  | "unreadable"
-  | "mismatch"
-  | "subagent"
-  | "pending"
-  | "home-path"
-  | "too-long";
+export type ApprovalBoxRefusal = ApprovalBoxRefusalReason;
 
 export interface ApprovalBox {
   readonly tool: "Bash" | "Update" | "Write";

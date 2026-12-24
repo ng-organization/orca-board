@@ -1,5 +1,6 @@
 import {
-  LIAISON_ROLE_ID, RemoteRepoProjectIdSchema, WORK_GROUPS_INDEX_DOC_NAME, WorkGroupIndexDocSchema, WorkGroupRosterDocSchema, workGroupRosterDocName,
+  LIAISON_ROLE_ID, RemoteRepoProjectIdSchema, WORK_GROUPS_INDEX_DOC_NAME, WorkGroupIndexDocSchema, WorkGroupRosterDocSchema,
+  isObservedApprovalReadOnlyReason, workGroupRosterDocName,
   type AgentSummary, type PendingQuestion, type ProjectGroup, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { parseGithubRemote } from "../adapters/github-cli-rules.ts";
@@ -251,11 +252,22 @@ function collectMentions({ openIssues, groupQueues, mergedEntries }: JournalSour
   ];
 }
 
+function isObservedReadOnlyApprovalReasonCard(question: PendingQuestion | undefined): boolean {
+  return (
+    question !== undefined &&
+    question.source === "observed" &&
+    !question.answerableOnBoard &&
+    question.kind === "approval" &&
+    isObservedApprovalReadOnlyReason(question.approval?.summary?.trim())
+  );
+}
+
 /** The sentence shown on the board's card for what the agent is waiting for now; the card takes the oldest, which comes first. */
 function findQuestion(questions: readonly PendingQuestion[], agentId: string, waitingKind: "answer" | "approval" | "login"): string | null {
   const kind = waitingKind === "answer" ? "ask_user" : waitingKind;
   const oldest = questions.find((question) => question.agentId === agentId && question.kind === kind);
-  const text = oldest?.askUser?.items[0]?.question ?? oldest?.approval?.summary ?? oldest?.login?.reason ?? "";
+  const approvalSummary = isObservedReadOnlyApprovalReasonCard(oldest) ? null : oldest?.approval?.summary;
+  const text = oldest?.askUser?.items[0]?.question ?? approvalSummary ?? oldest?.login?.reason ?? "";
   return text.trim().length === 0 ? null : text;
 }
 
