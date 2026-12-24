@@ -41,6 +41,7 @@ import { probeGeminiAppLoggedIn } from "./work-group-spawn-wiring.ts";
 import { WorkGroupSupervisor } from "./work-group-supervisor.ts";
 import { reapIssueSafe, tablesSource, wrapCall } from "./work-group-service-orchestration.ts";
 import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
+import { cleanupSparingStarting } from "./work-group-disband-own.ts";
 import type { WorkGroupService, WorkGroupServiceOptions } from "./work-group-service-types.ts";
 import { buildMachineLookupFromViews, loadFreshMachineLookup } from "./work-group-terminal-address.ts";
 
@@ -70,7 +71,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     this.cleanupTracker = new WorkGroupCleanupTracker({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, ...authOpt, logger: options.logger });
     this.geminiPreflight = createGeminiAppPreflightChecker({ client: options.herdrClient, dispatch: options.herdrDispatch, isGeminiLoggedIn: ({ machine }) => probeGeminiAppLoggedIn(options.herdrClient, machine) });
     const pollOpt = options.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {};
-    this.mergeWatcherDeps = { herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, githubMergeAdapter: this.githubMergeAdapter, mergeConfig: this.mergeConfig, ...pollOpt, logger: options.logger, now: this.now, onReportAdvanced: (gid) => { this.notifyWaiters(gid); }, onActiveMergesChanged: (tasks) => { options.boardService.updateActiveMergeTasks?.(tasks); }, onMergedIssue: (gid) => reapIssueSafe(this.opts, this.now, gid) };
+    this.mergeWatcherDeps = { herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, githubMergeAdapter: this.githubMergeAdapter, mergeConfig: this.mergeConfig, ...pollOpt, logger: options.logger, now: this.now, onReportAdvanced: (gid) => { this.notifyWaiters(gid); }, onActiveMergesChanged: (tasks) => { options.boardService.updateActiveMergeTasks?.(tasks); }, onMergedIssue: (gid) => reapIssueSafe(this.opts, this.now, this.activeSpawningAgentIds, gid) };
     this.mergeWatcher = new WorkGroupMergeWatcher(this.mergeWatcherDeps); this.watchdog = createWatchdogService({ store: options.store, readPatrolStatus: () => this.supervisor.readStatus(), logger: options.logger, now: this.now });
     this.supervisor = new WorkGroupSupervisor({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, roles: options.roles ?? [], aiPrograms: options.aiPrograms ?? [], accountBindings: options.accountBindings ?? [], getOrchestration: this.tables, ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}), ...(options.authService !== undefined ? { authService: options.authService } : {}), ...(options.supervisorLimits !== undefined ? { limits: options.supervisorLimits } : {}), ...(options.mainAheadWatches !== undefined ? { mainAheadWatches: options.mainAheadWatches } : {}), getLocalCoreId: () => this.effectiveLocalCoreId(), accountRuntime: this.accountRuntime, cleanupTracker: this.cleanupTracker, ...(options.getApiBaseUrl !== undefined ? { getApiBaseUrl: options.getApiBaseUrl } : {}), logger: options.logger, now: this.now });
   }
@@ -209,10 +210,9 @@ class WorkGroupServiceImpl implements WorkGroupService {
       const tables = this.tables();
       const denied = (await this.checkSpawnerPermission(identity, input.groupId, tables, checkDisbandWorkGroupAccess)) ?? (await checkAsksBeforeDisband(this.opts, input.groupId, await this.freshMachineLookup(tables)));
       if (denied !== null) return denied;
-      const onCleanupGroup = (refs: readonly string[], ctx: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[2], members: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[3]) =>
-        this.cleanupTracker.cleanupGroup(input.groupId, refs, ctx, members);
+      const onCleanupGroup = cleanupSparingStarting(this.cleanupTracker, input.groupId);
       await this.mergeWatcher.cleanupGroup(input.groupId);
-      return { ok: true, output: await disbandWorkGroupInDocs(this.opContext(tables), { groupId: input.groupId, force: input.force, onCleanupGroup }) };
+      return { ok: true, output: await disbandWorkGroupInDocs(this.opContext(tables), { groupId: input.groupId, force: input.force, activeSpawningAgentIds: this.activeSpawningAgentIds, onCleanupGroup }) };
     });
   }
 
@@ -236,7 +236,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     return {
       ctx: this.opContext(this.tables()), herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch,
       waitListeners: this.waitListeners, notifyWaiters: (gid: WorkGroupDocGroupId) => { this.notifyWaiters(gid); },
-      onQueueAdvanced: (gid: WorkGroupDocGroupId, completedIssue: number) => { scheduleWorkGroupBoardContextRefresh(this.reconcileDeps()); return reapIssueSafe(this.opts, this.now, gid, completedIssue); },
+      onQueueAdvanced: (gid: WorkGroupDocGroupId, completedIssue: number) => { scheduleWorkGroupBoardContextRefresh(this.reconcileDeps()); return reapIssueSafe(this.opts, this.now, this.activeSpawningAgentIds, gid, completedIssue); },
     };
   }
 

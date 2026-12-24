@@ -28,6 +28,21 @@ export function findUnusedBase(
   return base !== undefined && findChildHold(base, terminals, machineCtx) === null ? base : null;
 }
 
+/** 正在起、还没送到任务的人和他的上级（父终端一关子终端跟着结束）都不能关；返回「这个引用要不要留下」。 */
+export function findSpared(starting: ReadonlySet<string>, terminals: readonly HerdrTerminal[], machineCtx: MachineLookupContext): (ref: string) => boolean {
+  const spared: string[] = [];
+  const has = (ref: string): boolean => spared.some((other) => sameTerminalRef(other, ref, machineCtx));
+  for (const id of starting) {
+    let next: string | null = id;
+    while (next !== null && !has(next)) {
+      const ref: string = next;
+      spared.push(ref);
+      next = terminals.find((item) => item.state === "live" && sameTerminalRef(item.address, ref, machineCtx))?.parent ?? null;
+    }
+  }
+  return has;
+}
+
 interface HoldInput {
   readonly groupId: string; readonly terminal: Pick<HerdrTerminal, "address">;
   readonly rosters: readonly Pick<WorkGroupRosterDoc, "groupId" | "leadTerminalId">[]; readonly terminals: readonly HerdrTerminal[]; readonly machineCtx: MachineLookupContext;

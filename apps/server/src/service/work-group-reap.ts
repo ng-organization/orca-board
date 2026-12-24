@@ -32,6 +32,8 @@ export interface WorkGroupReapDeps {
   readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly authService?: AuthService;
   readonly sessionLocator?: SessionLocatorPort;
+  /** 正在起、还没送到任务的人：不关。 */
+  readonly activeSpawningAgentIds?: ReadonlySet<string>;
   readonly logger: ServerLogger;
   readonly nowIso: string;
 }

@@ -27,7 +27,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { DesktopRegistryPath } from "./work-group-desktop-registry.ts";
 import { cleanupDisbandedRosterAssets } from "./work-group-disband-cleanup.ts";
-import { cleanupRegisteredWorktrees, dropRegisteredBranches, stopLeadAndBase } from "./work-group-disband-own.ts";
+import { cleanupRegisteredWorktrees, dropRegisteredBranches, spareStarting, stopLeadAndBase } from "./work-group-disband-own.ts";
 import { DocBackendUnavailableError, casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { parseRoleLabelOrDefault } from "./work-group-inbox.ts";
 import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
@@ -251,10 +251,13 @@ export async function disbandWorkGroupInDocs(
   input: {
     readonly groupId: WorkGroupDocGroupId;
     readonly force?: boolean;
+    /** 正在起、还没送到任务的人：不关。 */
+    readonly activeSpawningAgentIds?: ReadonlySet<string>;
     readonly onCleanupGroup?: (
       memberRefs: readonly string[],
       machineCtx: MachineLookupContext,
       persistedMembers: readonly WorkGroupMemberRecord[],
+      spared: (ref: string) => boolean,
     ) => Promise<void>;
   },
 ): Promise<DisbandWorkGroupOutput> {
@@ -267,15 +270,16 @@ export async function disbandWorkGroupInDocs(
   }
   const machineCtx = buildMachineLookupFromViews({ boardService: ctx.boardService, store: ctx.store, machines: listed.machines, nowIso: ctx.nowIso });
   const merged = mergeLiveGroupMembers(rosterDoc.value, listed.terminals, machineCtx);
+  const { spared, members, roster } = spareStarting(ctx.logger, rosterDoc.value, merged, input.activeSpawningAgentIds, listed.terminals, machineCtx);
   const stoppedMembers: string[] = [];
-  for (const member of merged.members) {
+  for (const member of members) {
     await stopMemberTerminal(ctx.herdrDispatch, member.address);
     stoppedMembers.push(member.terminalId);
   }
-  const memberRefs = merged.members.flatMap((m) => [m.terminalId, m.address]);
-  await input.onCleanupGroup?.(memberRefs, machineCtx, rosterDoc.value.members);
+  const memberRefs = members.flatMap((m) => [m.terminalId, m.address]);
+  await input.onCleanupGroup?.(memberRefs, machineCtx, roster.members, spared);
   const worktrees = await cleanupRegisteredWorktrees(ctx, input.groupId, rosterDoc.value.worktrees, machineCtx, input.force === true);
-  const scratchDirs = await cleanupDisbandedRosterAssets(ctx, rosterDoc.value, machineCtx, { force: input.force === true });
+  const scratchDirs = await cleanupDisbandedRosterAssets(ctx, roster, machineCtx, { force: input.force === true });
   const keptBranches = await dropRegisteredBranches(ctx, rosterDoc.value.worktrees, machineCtx);
   const releasedHolders = await releaseGroupHoldersInDoc({ herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch }, memberRefs, machineCtx);
   await casUpdateDoc({
