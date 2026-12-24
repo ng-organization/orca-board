@@ -35,7 +35,7 @@ export const isPartial = (block: WorkOverview[BlockKey]): boolean =>
   block.status === "ok" && (block.gaps.length > 0 || block.unrecordedCount > 0);
 
 export function formatBlockCount(locale: Locale, block: WorkOverview[BlockKey]): LocalizedText {
-  if (block.status === "unavailable") return t(locale, "work_overview.count_unavailable");
+  if (block.status === "unavailable") return t(locale, "quota.account_unavailable");
   const count = block.items.length;
   return isPartial(block) ? t(locale, "work_overview.at_least", { value: count }) : t(locale, "work_overview.count", { count });
 }

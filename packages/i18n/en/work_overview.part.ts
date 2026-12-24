@@ -1,4 +1,5 @@
 import { defineTranslation } from "../src/types.ts";
+import type {} from "../src/message-parts.ts";
 import type { part as zhCnPart } from "../zh-CN/work_overview.part.ts";
 
 export const part = defineTranslation<typeof zhCnPart>()({
@@ -19,7 +20,6 @@ export const part = defineTranslation<typeof zhCnPart>()({
 
   "work_overview.count": "{count}",
   "work_overview.at_least": "At least {value}",
-  "work_overview.count_unavailable": "Unavailable",
 
   "work_overview.issue_number": "#{number}",
   "work_overview.verbatim": "{text}",
