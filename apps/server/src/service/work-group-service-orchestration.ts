@@ -17,8 +17,9 @@ export function tablesSource(options: WorkGroupServiceOptions): () => LiveOrches
 function startupTables(options: WorkGroupServiceOptions): LiveOrchestrationTables {
   return {
     version: options.configVersion,
-    roles: options.roles ?? [], aiPrograms: options.aiPrograms ?? [],
-    workflow: options.workflow ?? [], accountBindings: options.accountBindings ?? [],
+    // 创建参数给的是只读数组，配置表的类型是可变的：各复制一份。
+    roles: [...(options.roles ?? [])], aiPrograms: [...(options.aiPrograms ?? [])],
+    workflow: [...(options.workflow ?? [])], accountBindings: [...(options.accountBindings ?? [])],
   };
 }
 
