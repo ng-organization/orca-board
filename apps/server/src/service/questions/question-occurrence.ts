@@ -178,7 +178,9 @@ export function isSameScreenRecordOccurrence(
 export function isSameOccurrence(held: HeldCard, now: AgentReading): boolean {
   const { question: card, origin } = held;
   const { record } = now;
-  if (record !== null && origin.kind === "record") return record.waitingCall === origin.call;
+  if (record !== null && origin.kind === "record") {
+    return !showsAnotherQuestion(card, now.question) && record.waitingCall === origin.call;
+  }
   if (card.askedAt !== now.question.askedAt || showsAnotherQuestion(card, now.question)) return false;
   if (record === null || origin.kind === "record") return true;
   // On top of the words, not instead of them: one call can hold several questions.

@@ -24,6 +24,7 @@ import {
 import { NO_OBSERVED_SCREEN, readObservedScreen } from "./questions/observed-screen-read.ts";
 import { makeRecordCardId, type RecordedCalls } from "./questions/question-occurrence.ts";
 import {
+  isClaudeScreenOnlyApprovalTool,
   readClaudeScreenApprovalCard,
   shouldUseClaudeScreenApproval,
   type ScreenApprovalCardSource,
@@ -170,6 +171,7 @@ async function buildClaudeScreenApprovalQuestion(
   noteRecord(ctx, agent.id, extraction.record, canPressKeys);
   const outcome = await readClaudeScreenApprovalCard({
     agent, boardService, homeDir, canPressKeys,
+    recordAvailable: extraction.recordAvailable,
     blocks: extraction.blocks, fullInputs: extraction.fullInputs,
   });
   if (!outcome.answerable) {
@@ -197,12 +199,18 @@ async function buildObservedAgentQuestion(
     return buildObservedLoginQuestion(agent, projectName, questionNumber, homeDir, ctx.readOnlyIds);
   }
   const extraction = await extractObservedAgentRecord({ conversationService, agentId: agent.id, logger, homeDir });
-  const recorded = extraction.ok ? extraction.extracted : null;
+  const rawRecorded = extraction.ok ? extraction.extracted : null;
   const canPressKeys = isObservedAgentReachableForKeys(agent, boardService);
   const terminal = boardService.getAgentRuntime(agent.id)?.terminal ?? null;
-  if (shouldUseClaudeScreenApproval(agent, terminal, recorded)) {
+  if (shouldUseClaudeScreenApproval(agent, terminal, rawRecorded)) {
     return buildClaudeScreenApprovalQuestion(agent, projectName, questionNumber, canPressKeys, extraction, ctx);
   }
+  const recorded =
+    agent.provider === "claude_code" &&
+    rawRecorded?.kind === "approval" &&
+    isClaudeScreenOnlyApprovalTool(rawRecorded.approval.toolName)
+      ? null
+      : rawRecorded;
   const screen = recorded === null ? await readObservedScreen({ agent, boardService, homeDir, canPressKeys }) : NO_OBSERVED_SCREEN;
   for (const cause of screen.failures) logObservedExtractFailure(logger, agent.id, "screen", cause, homeDir);
   const { card, fallback: fallbackScreen } = screen;

@@ -96,3 +96,38 @@ export const MAX_ASK_USER_OPTIONS = 20;
 export const MAX_PERMISSION_SUGGESTIONS = 20;
 export const MAX_LAUNCH_ARGS = 128;
 export const MAX_OBSERVED_SCREEN_CHARS = 16_000;
+
+export const APPROVAL_BOX_REFUSAL_REASONS = [
+  "status",
+  "unreadable",
+  "mismatch",
+  "subagent",
+  "pending",
+  "home-path",
+  "too-long",
+] as const;
+export type ApprovalBoxRefusalReason =
+  (typeof APPROVAL_BOX_REFUSAL_REASONS)[number];
+
+export const OBSERVED_APPROVAL_READONLY_REASONS = [
+  ...APPROVAL_BOX_REFUSAL_REASONS,
+  "screen-unavailable",
+  "unreachable",
+  "record-unavailable",
+] as const;
+export type ObservedApprovalReadOnlyReason =
+  (typeof OBSERVED_APPROVAL_READONLY_REASONS)[number];
+
+const OBSERVED_APPROVAL_READONLY_REASON_SET: ReadonlySet<string> = new Set(
+  OBSERVED_APPROVAL_READONLY_REASONS,
+);
+
+export function isObservedApprovalReadOnlyReason(
+  value: string | null | undefined,
+): value is ObservedApprovalReadOnlyReason {
+  return (
+    value !== null &&
+    value !== undefined &&
+    OBSERVED_APPROVAL_READONLY_REASON_SET.has(value)
+  );
+}

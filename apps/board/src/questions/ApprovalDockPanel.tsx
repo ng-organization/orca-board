@@ -1,5 +1,6 @@
 import type {
   ApprovalQuestionDetail,
+  ObservedApprovalReadOnlyReason,
   PendingQuestion,
   PermissionSuggestionOption,
   QuestionId,
@@ -12,6 +13,11 @@ import type { ComposerQuote } from "../conversation/composer/composer-quote-form
 import { ComposerQuoteStrip } from "../conversation/composer/ComposerQuoteStrip.tsx";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { sanitizeTerminalScreenText } from "../terminals/screen/terminal-sanitizer.ts";
+import {
+  resolveApprovalExplanation,
+  resolveApprovalManualNoticeText,
+  resolveObservedReadOnlyReason,
+} from "./approval-readonly-reason.ts";
 
 export interface ApprovalDockPanelProps {
   readonly locale: Locale;
@@ -73,14 +79,18 @@ export function DockManualTerminalNotice(props: {
   readonly locale: Locale;
   readonly questionId: QuestionId;
   readonly buttonTestId: string;
+  readonly noticeText?: LocalizedText | null;
   readonly onOpenTerminal: () => void;
 }): ReactElement {
   const { locale, questionId, buttonTestId, onOpenTerminal } = props;
+  const notice = props.noticeText === undefined ? t(locale, "questions.approval_manual_notice") : props.noticeText;
   return (
     <div className="flex w-full min-w-0 shrink-0 flex-col gap-2">
-      <p className="m-0 text-caption leading-compact wrap-anywhere text-text-secondary" data-testid={`question-observed-notice-${questionId}`} role="status">
-        {t(locale, "questions.approval_manual_notice")}
-      </p>
+      {notice !== null ? (
+        <p className="m-0 text-caption leading-compact wrap-anywhere text-text-secondary" data-testid={`question-observed-notice-${questionId}`} role="status">
+          {notice}
+        </p>
+      ) : null}
       <DockSecondaryTerminalButton locale={locale} testId={buttonTestId} onOpenTerminal={onOpenTerminal} />
     </div>
   );
@@ -133,13 +143,11 @@ function formatSuggestionScope(
 function ApprovalPromptHeader(props: {
   readonly locale: Locale;
   readonly detail: ApprovalQuestionDetail;
+  readonly readOnlyReason: ObservedApprovalReadOnlyReason | null;
   readonly compact?: boolean;
 }): ReactElement {
-  const { locale, detail, compact } = props;
-  const trimmedSummary = detail.summary?.trim() ?? "";
-  const explanation = trimmedSummary.length > 0
-    ? t(locale, "questions.raw_text", { text: trimmedSummary })
-    : t(locale, "questions.approval_default_prompt", { toolName: detail.toolName });
+  const { locale, detail, readOnlyReason, compact } = props;
+  const explanation = resolveApprovalExplanation(locale, detail, readOnlyReason);
 
   return (
     <div className="flex min-w-0 shrink-0 items-start gap-2">
@@ -241,9 +249,11 @@ function ApprovalManualControls(props: {
   readonly locale: Locale;
   readonly question: PendingQuestion;
   readonly detail: ApprovalQuestionDetail;
+  readonly readOnlyReason: ObservedApprovalReadOnlyReason | null;
   readonly onOpenTerminal: () => void;
 }): ReactElement {
-  const { locale, question, detail, onOpenTerminal } = props;
+  const { locale, question, detail, readOnlyReason, onOpenTerminal } = props;
+  const noticeText = resolveApprovalManualNoticeText(locale, detail, readOnlyReason);
   return (
     <div className="flex w-full min-w-0 shrink-0 flex-col gap-2">
       {detail.suggestions.length > 0 ? (
@@ -258,13 +268,20 @@ function ApprovalManualControls(props: {
           </ul>
         </div>
       ) : null}
-      <DockManualTerminalNotice locale={locale} questionId={question.id} buttonTestId="approval-view-terminal-button" onOpenTerminal={onOpenTerminal} />
+      <DockManualTerminalNotice
+        locale={locale}
+        questionId={question.id}
+        buttonTestId="approval-view-terminal-button"
+        {...(noticeText !== undefined ? { noticeText } : {})}
+        onOpenTerminal={onOpenTerminal}
+      />
     </div>
   );
 }
 
 export function ApprovalDockPanel(props: ApprovalDockPanelProps): ReactElement {
   const { locale, question, detail, isSubmitting } = props;
+  const readOnlyReason = resolveObservedReadOnlyReason(question, detail);
   return (
     <DockPanelShell
       locale={locale} dockTestId="approval-dock" panelTestId={`approval-dock-${question.id}`}
@@ -272,7 +289,7 @@ export function ApprovalDockPanel(props: ApprovalDockPanelProps): ReactElement {
       isSubmitting={isSubmitting} quotes={props.quotes} onRemoveQuote={props.onRemoveQuote}
       gapClassName={question.answerableOnBoard ? "gap-3" : "gap-1.5"}
     >
-      <ApprovalPromptHeader locale={locale} detail={detail} compact={!question.answerableOnBoard} />
+      <ApprovalPromptHeader locale={locale} detail={detail} readOnlyReason={readOnlyReason} compact={!question.answerableOnBoard} />
       <ApprovalCommandBlocks locale={locale} question={question} detail={detail} />
       {question.answerableOnBoard ? (
         <ApprovalActionStack
@@ -280,7 +297,7 @@ export function ApprovalDockPanel(props: ApprovalDockPanelProps): ReactElement {
           onSubmit={(answer) => { props.onSubmitAnswer(question.id, answer); }} onOpenTerminal={props.onOpenTerminal}
         />
       ) : (
-        <ApprovalManualControls locale={locale} question={question} detail={detail} onOpenTerminal={props.onOpenTerminal} />
+        <ApprovalManualControls locale={locale} question={question} detail={detail} readOnlyReason={readOnlyReason} onOpenTerminal={props.onOpenTerminal} />
       )}
     </DockPanelShell>
   );
