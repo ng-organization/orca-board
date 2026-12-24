@@ -1,6 +1,10 @@
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { listTreeTrackedBlobs, readGitBlobsBatch } from "../leak-guard/git-public-main.ts";
+import { captureReadOnlyGitBuffer, captureReadOnlyGitText } from "../git/git-command.ts";
+import {
+  findResolvedMain, listTreeTrackedBlobs, readGitBlobsBatch, stripGitRepoOverrideEnv,
+} from "../leak-guard/git-public-main.ts";
+import { askRemoteHistory, findPublishedBoundary } from "../remote-history/git-remote-history.ts";
 import { DEFAULT_OWNER_QUOTE_SHINGLE_K } from "../leak-guard/owner-quote-matcher.ts";
 import type { PublicMainPosting, PublicMainPostingLookup } from "../leak-guard/public-main-mask.ts";
 import {
@@ -21,6 +25,7 @@ import {
   type PreparedBlobIndex,
   type PublicMainMetaState,
 } from "../leak-guard/public-main-store.ts";
+import { listPathSetCommits, loadPathSet, savePathSet } from "../leak-guard/public-main-schema.ts";
 import { buildShingleKey, stripCodeForProse, tokenizeMixedUnits, type QuoteToken } from "../shared/owner-quote-tokens.ts";
 import {
   areTokenStreamsEqual,
@@ -197,6 +202,71 @@ function createPublicMainLookup(
   };
 }
 
+interface GitContext {
+  readonly gitBin: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
+/**
+ * The main commit whose history may release paths, or null. Unlike the content
+ * index, the local tracking ref is never enough: the remote has to confirm it
+ * holds the commit, and the clone has to hold the whole history.
+ */
+async function confirmPublishedMain(ctx: GitContext, treeSha: string): Promise<string | null> {
+  const main = findResolvedMain(ctx.cwd, treeSha);
+  if (main === undefined) return null;
+  const shallow = await captureReadOnlyGitText(ctx.gitBin, ["rev-parse", "--is-shallow-repository"], ctx.cwd, ctx.env);
+  if (shallow.stdout.trim() !== "false") return null;
+  const url = main.pushUrl ?? (await captureReadOnlyGitText(ctx.gitBin, ["config", "--get", `remote.${main.remoteName}.url`], ctx.cwd, ctx.env))
+      .stdout.replace(/\r?\n$/u, "");
+  const history = await askRemoteHistory({ ctx, remoteName: main.remoteName, pushUrl: url });
+  if (history.kind !== "known") return null;
+  const boundary = await findPublishedBoundary(ctx, main.commitSha, history.commits);
+  return boundary?.includes(main.commitSha) === true ? main.commitSha : null;
+}
+
+async function findCachedAncestor(ctx: GitContext, commits: readonly string[], head: string): Promise<string | null> {
+  for (const commit of commits) {
+    const ahead = await captureReadOnlyGitText(ctx.gitBin, ["rev-list", "-n", "1", commit, `^${head}`, "--"], ctx.cwd, ctx.env);
+    if (ahead.exitCode === 0 && ahead.stdout.trim().length === 0) return commit;
+  }
+  return null;
+}
+
+/** Every path any commit in `range` added, changed or removed against its first parent; null if git fails. */
+async function readHistoryPaths(ctx: GitContext, range: readonly string[]): Promise<readonly string[] | null> {
+  const res = await captureReadOnlyGitBuffer(
+    ctx.gitBin,
+    ["log", "--root", "--diff-merges=first-parent", "--no-renames", "--no-relative", "--no-show-signature",
+      "--name-only", "-z", "--format=", ...range, "--"],
+    ctx.cwd,
+    ctx.env,
+  );
+  if (res.exitCode !== 0) return null;
+  return res.stdout.toString("utf8").split("\0").map((name) => name.replace(/^\n+/u, "")).filter((name) => name.length > 0);
+}
+
+/** Recognises complete paths from the confirmed main history; undefined keeps every path blocked. */
+async function openPublicPathCheck(
+  db: DatabaseSync, meta: PublicMainMetaState, options: OpenPublicMainSessionOptions,
+): Promise<((path: string) => boolean) | undefined> {
+  const ctx = { gitBin: options.gitBin, cwd: options.repoDir, env: stripGitRepoOverrideEnv(options.env) };
+  const head = await confirmPublishedMain(ctx, options.treeSha);
+  if (head === null) return undefined;
+  const digestOf = (path: string): string => keyedObjectDigest(meta.hashKey, "path:", path).toString("hex");
+  const cachedCommits = listPathSetCommits(db);
+  let digests = loadPathSet(db, head);
+  if (digests.size === 0) {
+    const base = await findCachedAncestor(ctx, cachedCommits, head);
+    const added = await readHistoryPaths(ctx, base === null ? [head] : [head, `^${base}`]);
+    if (added === null) return undefined;
+    digests = new Set([...(base === null ? [] : loadPathSet(db, base)), ...added.map(digestOf)]);
+    savePathSet(db, head, digests);
+  }
+  return (path) => digests.has(digestOf(path));
+}
+
 /**
  * Opens the hash-only `public-main.sqlite` cache, incrementally indexes any
  * unseen tracked text blobs for `options.treeSha`, and returns a synchronous
@@ -223,7 +293,11 @@ export async function openPublicMainSessionForTree(
       options,
       shingleK,
     });
-    const lookupPostings = createPublicMainLookup(opened.db, activeBlobIds, meta);
+    const isPublicPath = await openPublicPathCheck(opened.db, meta, options);
+    const lookupPostings: PublicMainPostingLookup = Object.assign(
+      createPublicMainLookup(opened.db, activeBlobIds, meta),
+      isPublicPath === undefined ? {} : { isPublicPath },
+    );
     return {
       lookupPostings,
       close: () => {

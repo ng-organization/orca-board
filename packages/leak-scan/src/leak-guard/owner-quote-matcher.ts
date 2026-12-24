@@ -6,8 +6,7 @@ import {
   type QuoteToken,
 } from "../shared/owner-quote-tokens.ts";
 import {
-  computePublicMainMask,
-  splitUnmaskedTokenRuns,
+  scoreBeyondPublicMain,
   type PublicMainPostingLookup,
 } from "./public-main-mask.ts";
 
@@ -50,6 +49,10 @@ interface ShingleHit {
 
 const DEFAULT_MAX_CORPUS_MESSAGES = 2000;
 
+function widestGap(maxGapTokens: number): number {
+  return Math.max(maxGapTokens * 2, 6);
+}
+
 function canExtendMatchChain(
   hit: ShingleHit,
   prevQ: number,
@@ -63,7 +66,7 @@ function canExtendMatchChain(
   if (qGap <= maxGapTokens && dGap <= maxGapTokens) return true;
   // Allow bridging a short one-sided parenthetical insertion or deletion (up to 6 tokens)
   // when the opposite side remains contiguous (gap <= 1).
-  const oneSidedMaxGap = Math.max(maxGapTokens * 2, 6);
+  const oneSidedMaxGap = widestGap(maxGapTokens);
   if (dGap <= 1 && qGap <= oneSidedMaxGap) return true;
   if (qGap <= 1 && dGap <= oneSidedMaxGap) return true;
   return false;
@@ -131,14 +134,13 @@ function scoreHitsByDoc(
   return maxScore;
 }
 
-function scoreTokensWithPostingLookup(
+function measureTokens(
   queryTokens: readonly QuoteToken[],
   pass: OwnerQuotePass,
   lookupPostings: OwnerQuotePostingLookup,
   shingleK: number,
   maxGapTokens: number,
-): number {
-  if (queryTokens.length < shingleK) return 0;
+): { readonly score: number; readonly hitsByDoc: ReadonlyMap<number, readonly ShingleHit[]> } {
   const hitsByDoc = new Map<number, ShingleHit[]>();
   const lastStart = queryTokens.length - shingleK;
   for (let qPos = 0; qPos <= lastStart; qPos += 1) {
@@ -153,10 +155,11 @@ function scoreTokensWithPostingLookup(
       list.push({ queryPos: qPos, docPos: posting.pos });
     }
   }
-  return scoreHitsByDoc(queryTokens, hitsByDoc, shingleK, maxGapTokens);
+  return { score: scoreHitsByDoc(queryTokens, hitsByDoc, shingleK, maxGapTokens), hitsByDoc };
 }
 
 function scorePassWithOptionalPublicMain(params: {
+  readonly text: string;
   readonly tokens: readonly QuoteToken[];
   readonly pass: OwnerQuotePass;
   readonly passThreshold: number;
@@ -166,19 +169,18 @@ function scorePassWithOptionalPublicMain(params: {
   readonly shingleK: number;
   readonly maxGapTokens: number;
 }): number {
-  const { tokens, pass, passThreshold, publicMainThreshold, lookupPostings, lookupPublicMainPostings, shingleK, maxGapTokens } = params;
-  const unmaskedScore = scoreTokensWithPostingLookup(tokens, pass, lookupPostings, shingleK, maxGapTokens);
+  const { pass, passThreshold, lookupPostings, lookupPublicMainPostings, shingleK, maxGapTokens } = params;
+  const measure = (tokens: readonly QuoteToken[]): ReturnType<typeof measureTokens> =>
+    measureTokens(tokens, pass, lookupPostings, shingleK, maxGapTokens);
+  const unmaskedScore = measure(params.tokens).score;
   if (unmaskedScore < passThreshold || lookupPublicMainPostings === undefined) {
     return unmaskedScore;
   }
-  const masked = computePublicMainMask(tokens, lookupPublicMainPostings, shingleK, publicMainThreshold, pass);
-  if (!masked.includes(1)) return unmaskedScore;
-  let best = 0;
-  for (const run of splitUnmaskedTokenRuns(tokens, masked, shingleK)) {
-    const score = scoreTokensWithPostingLookup(run, pass, lookupPostings, shingleK, maxGapTokens);
-    if (score > best) best = score;
-  }
-  return best;
+  return scoreBeyondPublicMain({
+    text: params.text, tokens: params.tokens, pass, lookupPublicMainPostings, shingleK,
+    bridge: widestGap(maxGapTokens), passThreshold, publicMainThreshold: params.publicMainThreshold,
+    unmaskedScore, measure,
+  });
 }
 
 /**
@@ -193,9 +195,10 @@ export function inspectTextWithPostingLookup(params: InspectOwnerQuoteParams): O
   const shingleK = params.shingleK ?? DEFAULT_OWNER_QUOTE_SHINGLE_K;
   const maxGapTokens = params.maxGapTokens ?? DEFAULT_OWNER_QUOTE_MAX_GAP_TOKENS;
 
-  const proseTokens = tokenizeMixedUnits(stripCodeForProse(params.text));
+  const proseText = stripCodeForProse(params.text);
   const proseScoreUnits = scorePassWithOptionalPublicMain({
-    tokens: proseTokens,
+    text: proseText,
+    tokens: tokenizeMixedUnits(proseText),
     pass: "prose",
     passThreshold: proseThreshold,
     publicMainThreshold,
@@ -209,6 +212,7 @@ export function inspectTextWithPostingLookup(params: InspectOwnerQuoteParams): O
   }
   const rawTokens = tokenizeMixedUnits(params.text);
   const unstrippedScoreUnits = scorePassWithOptionalPublicMain({
+    text: params.text,
     tokens: rawTokens,
     pass: "raw",
     passThreshold: unstrippedThreshold,

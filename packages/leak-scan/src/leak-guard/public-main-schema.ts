@@ -81,7 +81,7 @@ export interface StoredBlobEntry {
 
 export function keyedObjectDigest(
   hashKey: Buffer,
-  prefix: "tree:" | "blob:",
+  prefix: "tree:" | "blob:" | "path:",
   sha: string,
 ): Buffer {
   return createHmac("sha256", hashKey).update(`${prefix}${sha}`, "utf8").digest();
@@ -189,4 +189,49 @@ export function loadTreeBlobIds(db: DatabaseSync, treeId: number): Set<number> {
 export function findTreeIdByDigest(db: DatabaseSync, treeDigest: Buffer): number | null {
   const row = db.prepare("SELECT tree_id FROM trees WHERE tree_digest = ?").get(treeDigest);
   return toSafeNumber(row?.["tree_id"]);
+}
+
+/** Path sets live beside the content index in their own tables, so older readers of the cache are unaffected. */
+const PATH_SCHEMA_SQL = [
+  "CREATE TABLE IF NOT EXISTS path_sets (set_id INTEGER PRIMARY KEY AUTOINCREMENT, commit_sha TEXT NOT NULL UNIQUE);",
+  "CREATE TABLE IF NOT EXISTS path_entries (set_id INTEGER NOT NULL, path_digest BLOB NOT NULL, PRIMARY KEY (set_id, path_digest)) WITHOUT ROWID;",
+].join("\n");
+const KEPT_PATH_SETS = 4;
+
+/** Commits whose whole path history is cached, newest first. */
+export function listPathSetCommits(db: DatabaseSync): readonly string[] {
+  db.exec(PATH_SCHEMA_SQL);
+  return db.prepare("SELECT commit_sha FROM path_sets ORDER BY set_id DESC").all()
+    .map((row) => row["commit_sha"]).filter((sha) => typeof sha === "string");
+}
+
+/** Keyed digests (hex) of every path in the history of `commitSha`; empty when not cached. */
+export function loadPathSet(db: DatabaseSync, commitSha: string): ReadonlySet<string> {
+  const rows = db.prepare(
+    "SELECT path_digest FROM path_entries WHERE set_id = (SELECT set_id FROM path_sets WHERE commit_sha = ?)",
+  ).all(commitSha);
+  return new Set(rows.map((row) => toBuffer(row["path_digest"])?.toString("hex") ?? ""));
+}
+
+function insertPathSet(db: DatabaseSync, commitSha: string, digests: ReadonlySet<string>): void {
+  const row = db.prepare("INSERT OR IGNORE INTO path_sets (commit_sha) VALUES (?) RETURNING set_id").get(commitSha);
+  const setId = toSafeNumber(row?.["set_id"]);
+  if (setId === null) return;
+  const insert = db.prepare("INSERT OR IGNORE INTO path_entries (set_id, path_digest) VALUES (?, ?)");
+  for (const digest of digests) insert.run(setId, Buffer.from(digest, "hex"));
+  db.prepare("DELETE FROM path_sets WHERE set_id NOT IN (SELECT set_id FROM path_sets ORDER BY set_id DESC LIMIT ?)")
+    .run(KEPT_PATH_SETS);
+  db.exec("DELETE FROM path_entries WHERE set_id NOT IN (SELECT set_id FROM path_sets);");
+}
+
+export function savePathSet(db: DatabaseSync, commitSha: string, digests: ReadonlySet<string>): void {
+  db.exec("BEGIN IMMEDIATE;");
+  let committed = false;
+  try {
+    insertPathSet(db, commitSha, digests);
+    db.exec("COMMIT;");
+    committed = true;
+  } finally {
+    if (!committed) db.exec("ROLLBACK;");
+  }
 }
