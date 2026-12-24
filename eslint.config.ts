@@ -220,6 +220,14 @@ const BASE_REPO_ESLINT_CONFIG = defineConfig(
     },
   },
   {
+    // 假 herdr-core 要像真的一样定时给订阅者发心跳：定时发送本身就是要模仿、要测的行为，不是测试在干等（#1719）。
+    // 只放行这一个文件，别改成通配。
+    files: ["apps/server/src/testing/fake-herdr-heartbeat.ts"],
+    rules: {
+      "orca/no-fixed-sleep-in-test": "off",
+    },
+  },
+  {
     // verify:ios 进程树清理与本机测试并发跨进程互斥锁（非测试代码），需要定时器作轮询/兜底唤醒
     files: [
       "tools/testing/ios-sim-check/process-tree.ts",
