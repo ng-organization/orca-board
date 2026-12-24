@@ -102,6 +102,8 @@ export interface ServiceWorkerMessageForward {
   readonly data: unknown;
   readonly ports: readonly CrossThreadReplyPort[];
   readonly reply: (message: unknown) => void;
+  readonly clientId?: string;
+  readonly clientUrl?: string;
 }
 
 interface SwitchControllerOptions {
@@ -115,6 +117,7 @@ export interface FakePushEnvironment extends FakePushManager {
   readonly indexedDb: FakeIndexedDb;
   readonly pageToSwMessages: readonly unknown[];
   clearPageToSwMessages(): void;
+  advanceWindowClient(): void;
   badge(): number;
   postFromServiceWorker(data: unknown): void;
   setServiceWorkerMessageHandler(handler: ((msg: ServiceWorkerMessageForward) => void) | null): void;
@@ -182,6 +185,7 @@ function buildServiceWorkerBridge(
 ) {
   let onSwMessage = initialHandler;
   let scriptURL = initialScriptUrl;
+  let clientSeq = 1;
   const pageToSwMessages: unknown[] = [];
   const serviceWorker = new EventTarget();
   const postFromSw = (data: unknown): void => { serviceWorker.dispatchEvent(new MessageEvent("message", { data })); };
@@ -190,8 +194,10 @@ function buildServiceWorkerBridge(
     state: "activated", get scriptURL() { return scriptURL; },
     postMessage: (data: unknown, transferOrOptions?: unknown): void => {
       pageToSwMessages.push(data);
+      const clientId = `window-client-${String(clientSeq)}`;
+      const clientUrl = window.location.href;
       const ports = extractMessagePorts(transferOrOptions).map((p) => wrapReplyPort(p, isDisposed));
-      scheduleCrossThread(() => { onSwMessage?.({ data, ports, reply: crossThreadReply }); }, isDisposed);
+      scheduleCrossThread(() => { onSwMessage?.({ data, ports, reply: crossThreadReply, clientId, clientUrl }); }, isDisposed);
     },
     addEventListener: () => undefined, removeEventListener: () => undefined,
   });
@@ -206,6 +212,7 @@ function buildServiceWorkerBridge(
   });
   return {
     serviceWorker, pageToSwMessages, postFromSw,
+    advanceClient: () => { clientSeq += 1; },
     setHandler: (handler: ((msg: ServiceWorkerMessageForward) => void) | null) => { onSwMessage = handler; },
     setScriptUrl: (next: string) => { scriptURL = next; },
     switchController: (nextOpts?: SwitchControllerOptions) => {
@@ -256,6 +263,7 @@ export function installFakePushEnvironment(options: {
   return {
     ...push, log, caches, indexedDb, pageToSwMessages: bridge.pageToSwMessages,
     clearPageToSwMessages: () => { bridge.pageToSwMessages.splice(0); },
+    advanceWindowClient: bridge.advanceClient,
     badge: () => badge, postFromServiceWorker: bridge.postFromSw,
     setServiceWorkerMessageHandler: bridge.setHandler, setServiceWorkerScriptUrl: bridge.setScriptUrl,
     switchServiceWorkerController: bridge.switchController,
