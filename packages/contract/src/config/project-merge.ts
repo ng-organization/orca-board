@@ -59,31 +59,10 @@ export type OrchestrationMergeConfig = z.infer<
   typeof OrchestrationMergeConfigSchema
 >;
 
-export type RejectedPathReason = "empty" | "absolute" | "parent" | "wildcard";
-
-/** The names in a claim path, with "./" and repeated or trailing "/" dropped. */
-export function claimPathSegments(raw: string): readonly string[] {
-  return raw.split("/").filter((segment) => segment !== "" && segment !== ".");
-}
-
-/** Only `*`, `?` and `{a,b}` are wildcards: brackets are part of real file names. */
-const CLAIM_PATH_WILDCARD = /[*?]|\{[^{}]*,[^{}]*\}/u;
-
-/** Why a path may not name a claimed or generated file, or null when it may. */
-export function rejectClaimPath(raw: string): RejectedPathReason | null {
-  if (raw.startsWith("/")) return "absolute";
-  const segments = claimPathSegments(raw);
-  if (segments.includes("..")) return "parent";
-  if (CLAIM_PATH_WILDCARD.test(raw)) return "wildcard";
-  return segments.length === 0 ? "empty" : null;
-}
-
 /** A file or folder a program writes, and the command that writes it again. */
 export const GeneratedFileSchema = z.strictObject({
-  path: z.string().superRefine((value, ctx) => {
-    const reason = rejectClaimPath(value);
-    if (reason !== null) ctx.addIssue({ code: "custom", message: `generated file path "${value}" is not allowed: ${reason}` });
-  }).transform((value) => claimPathSegments(value).join("/")),
+  /** Which paths are allowed is checked where the tables are loaded, by the same rules as a ticket's file claim. */
+  path: z.string(),
   command: z.string().refine((value) => value.trim().length > 0, "generated file command must not be blank"),
 });
 export type GeneratedFile = z.infer<typeof GeneratedFileSchema>;
