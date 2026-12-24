@@ -17,6 +17,7 @@ import {
   stopHookProbeSource,
   zeroConnectProbeSource,
 } from "../boundary-rules/unit-port-guard-probes.integration-helper.ts";
+import { resolveDefaultCompileCacheDir } from "../temp-cleanup/temp-cleanup-config.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const VITEST_BIN = join(REPO_ROOT, "node_modules", "vitest", "vitest.mjs");
@@ -242,6 +243,8 @@ describe("全跑完后的收尾判红：测试和文件都已通过，只剩落�
 
   it("#967 补测：worker 收到 stop 消息忙 500ms 后才连真端口并吞错：必触发、非 0 退出、报错行点名且无残余目录", async () => {
     expect(await observeAtClose(stopFileName, "onStop"), getRun().res.output).toEqual(CAUGHT_AT_CLOSE);
+    // #1729：子 vitest 的编译缓存不许落进用例最后要删的目录（这个位置只有 Linux 会用到）。
+    expect(existsSync(resolveDefaultCompileCacheDir(getRun().ws.env, "linux"))).toBe(false);
   });
 });
 

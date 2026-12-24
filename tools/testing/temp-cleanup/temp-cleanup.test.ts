@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { ORCA_ISOLATED_RUN_ENV } from "@orca-board/host-runtime";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ORCA_SHORT_SOCKET_BASE_DIR_ENV,
@@ -89,6 +90,14 @@ describe("temp-cleanup-config", () => {
     expect(isAbsolute(resolveDefaultCompileCacheDir({}, "darwin"))).toBe(true);
     expect(isAbsolute(resolveDefaultCompileCacheDir({}, "linux"))).toBe(true);
     expect(isAbsolute(resolveDefaultCompileCacheDir({}, "win32"))).toBe(true);
+  });
+
+  it("#1729 隔离运行里继承到绝对路径的 NODE_COMPILE_CACHE 就沿用，不跟着用例的 XDG_CACHE_HOME 走", () => {
+    const config = resolveTempCleanupConfig(
+      { [ORCA_ISOLATED_RUN_ENV]: "1", NODE_COMPILE_CACHE: "/var/cache/outer", XDG_CACHE_HOME: "/var/tmp/case/cache" },
+      { platform: "linux" },
+    );
+    expect(config.compileCacheDir).toBe("/var/cache/outer");
   });
 });
 
