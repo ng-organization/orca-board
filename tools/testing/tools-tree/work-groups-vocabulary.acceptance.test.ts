@@ -24,7 +24,6 @@ const EXISTING_FEATURE_TERMS: ReadonlyArray<readonly [string, string | null]> = 
   ["leak-guard", "防泄露"],
   ["pairing", null],
   ["paths", null],
-  ["practice", "练习项目"],
   ["questions", "问题"],
   ["release", null],
   ["system-service", null],
