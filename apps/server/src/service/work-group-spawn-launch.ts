@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   LOCAL_MACHINE_CODE,
-  type AccountSelectionRecord, type AgentId, type FallbackSelection, type RoleIdentity, type SpawnCommandSandbox,
+  type AccountSelectionRecord, type FallbackSelection, type RoleIdentity,
   type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { DescribedError, describeFailure } from "../adapters/failure-code.ts";
@@ -9,10 +9,10 @@ import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { AccountReservation } from "./work-group-account-reservations.ts";
 import type { WorkGroupResult } from "./work-group-access.ts";
 import { DocBackendUnavailableError } from "./work-group-doc-cas.ts";
-import { SpawnDeliveryError, deliverSpawnPrompt, deliveryNextStep } from "./work-group-spawn-delivery.ts";
+import { SpawnDeliveryError, deliveryNextStep } from "./work-group-spawn-delivery.ts";
 import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-group-gemini-runner.ts";
-import { registerSpawnedMemberInRoster } from "./work-group-roster-ops.ts";
-import { rebindSlotHolderInDoc, type SlotDeps } from "./work-group-slots.ts";
+import type { SlotDeps } from "./work-group-slots.ts";
+import { commitSpawnedRole } from "./work-group-spawn-commit.ts";
 import type { SpawnPreCheckOutcome, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
 import {
   appendExplicitEffortArg, buildSpawnTerminalEnv, buildSpawnTerminalLabels, provisionOptionalWorktree,
@@ -20,131 +20,12 @@ import {
 } from "./work-group-spawn-helpers.ts";
 import { emptyRollbackState, rollbackFailedSpawn, type SpawnRollbackState } from "./work-group-spawn-rollback.ts";
 import { applyAccountBindingToCommand, buildEffectiveSlotReservations, resolveSelectionMachineId } from "./work-group-spawn-wiring.ts";
-import { removeStagedRoleDir, stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
+import { removeStagedRoleDir, stageWorkGroupRoleAssets } from "./work-group-staging.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 import { shownPath } from "./work-group-worktree-helpers.ts";
 import { boundAccount, sandboxStartFailure } from "./work-groups/command-sandbox/launch.ts";
 import { dropExitedAttempt, leftoverDirRecorder } from "./work-groups/command-sandbox/leftover-dir.ts";
 import { watchSandboxedStartup } from "./work-groups/command-sandbox/startup.ts";
-
-interface CommitContext {
-  readonly deps: SpawnWorkGroupDeps;
-  readonly input: SpawnWorkGroupInput;
-  readonly roster: WorkGroupRosterDoc;
-  readonly validated: ValidatedRoleAndTarget;
-  readonly identity: RoleIdentity;
-  readonly preChecks: SpawnPreCheckOutcome;
-  readonly staged: StagedRoleAssets;
-  readonly preparedToken: string;
-  readonly pendingHolder: string;
-  readonly hasSlots: boolean;
-  readonly terminalAddress: string;
-  readonly terminalState: "live" | "finished";
-  readonly rollbackState: SpawnRollbackState;
-  readonly machineCtx: MachineLookupContext;
-  readonly accountSelection: AccountSelectionRecord | null;
-  readonly fallbackSelection: FallbackSelection;
-  readonly commandSandbox: SpawnCommandSandbox | undefined;
-}
-
-function registerAndTrackRole(params: CommitContext, agentId: AgentId, terminalId: string): void {
-  const { role, target } = params.validated;
-  params.deps.authService?.registerPreparedCredential({
-    token: params.preparedToken,
-    identity: params.identity,
-    origin: "restricted_role",
-    boundAgentId: agentId,
-    isWorkerRole: role.toolPolicy === "worker",
-  });
-  params.rollbackState.credentialRegistered = true;
-  params.deps.cleanupTracker.track({
-    groupId: params.input.groupId,
-    agentId,
-    terminalId,
-    address: params.terminalAddress,
-    hcMachineName: target.hcMachineName,
-    isLocal: target.isLocal,
-    dirPath: params.staged.dirPath,
-  });
-  params.rollbackState.trackedInCleanup = true;
-}
-
-async function persistCommittedMember(params: CommitContext, agentId: AgentId, terminalId: string): Promise<void> {
-  const { role, program, target } = params.validated;
-  if (params.hasSlots) {
-    params.rollbackState.step = "moving the concurrency slots to the role terminal";
-    await rebindSlotHolderInDoc(
-      { herdrClient: params.deps.herdrClient, herdrDispatch: params.deps.herdrDispatch },
-      params.pendingHolder,
-      terminalId,
-      params.machineCtx,
-    );
-  }
-  const wt = params.input.worktree;
-  const issueNumber = params.input.ticket ?? params.roster.issueNumber;
-  params.rollbackState.rosterTouched = true;
-  params.rollbackState.step = "registering the member in the roster";
-  await registerSpawnedMemberInRoster({
-    herdrClient: params.deps.herdrClient,
-    herdrDispatch: params.deps.herdrDispatch,
-    groupId: params.input.groupId,
-    member: {
-      terminalId,
-      address: params.terminalAddress,
-      role: role.id,
-      deliveredReportSeq: 0,
-      aiProgram: program.id,
-      model: role.model,
-      ...(role.modelTier !== undefined ? { modelTier: role.modelTier } : {}),
-      rootRoleId: role.rootRoleId ?? role.id,
-      fallbackSelection: params.fallbackSelection,
-      agentId,
-      stagedDir: params.staged.dirPath,
-      ...(params.preChecks.degradedToSameVendor ? { degradedToSameVendor: true } : {}),
-      ...(params.accountSelection !== null ? { accountSelection: params.accountSelection } : {}),
-    },
-    ...(wt !== undefined ? { worktree: { machineCode: target.machineCode, branch: wt.branch, repoPath: wt.repoPath, worktreePath: wt.worktreePath, issueNumber } } : {}),
-    pendingCleanupDir: { machineCode: target.machineCode, dirPath: params.staged.dirPath, agentId, issueNumber },
-    machineCtx: params.machineCtx,
-  });
-}
-
-async function commitSpawnedRole(params: CommitContext): Promise<SpawnWorkGroupOutput> {
-  const { role, program, target } = params.validated;
-  const { agentId, terminalId } = buildScopedIds(target.machineCode, parseHerdrAddress(params.terminalAddress).rawLocalId);
-  params.rollbackState.agentId = agentId;
-  params.rollbackState.terminalId = terminalId;
-  params.deps.activeSpawningAgentIds.add(agentId);
-  registerAndTrackRole(params, agentId, terminalId);
-  await persistCommittedMember(params, agentId, terminalId);
-  params.rollbackState.step = "delivering the task";
-  const deliveryWarning = params.input.prompt !== undefined && program.mode !== "gemini_app"
-    ? await deliverSpawnPrompt({
-        herdrClient: params.deps.herdrClient,
-        herdrDispatch: params.deps.herdrDispatch,
-        address: params.terminalAddress,
-        prompt: params.input.prompt,
-        program,
-      })
-    : undefined;
-  if (params.terminalState === "finished") {
-    await params.deps.cleanupTracker.cleanupTerminalRef(params.terminalAddress, params.machineCtx);
-  }
-  const warning = [params.preChecks.warning, deliveryWarning].filter((text) => text !== undefined).join("; ");
-  return {
-    groupId: params.input.groupId,
-    terminalId,
-    address: params.terminalAddress,
-    machine: target.isLocal ? LOCAL_MACHINE_CODE : target.hcMachineName,
-    role: role.id,
-    aiProgram: program.id,
-    model: role.model,
-    degradedToSameVendor: params.preChecks.degradedToSameVendor,
-    ...(params.accountSelection !== null ? { accountSelection: params.accountSelection } : {}),
-    ...(warning.length > 0 ? { warning } : {}),
-    ...(params.commandSandbox !== undefined ? { commandSandbox: params.commandSandbox } : {}),
-  };
-}
 
 export interface LaunchParams {
   readonly deps: SpawnWorkGroupDeps;
