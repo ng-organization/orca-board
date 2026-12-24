@@ -60,14 +60,12 @@ const generated = (...entries: readonly string[]): readonly string[] => [HEAD, "
 const entryFor = (path: string): string => `{ path = ${JSON.stringify(path)}, command = "make gen" }`;
 
 /** 第一条是好的，第二条是被测的那条；报错要指到第二条，行号落在 generated_files 这一块里。 */
-async function expectSecondEntryRejected(entry: string, field: string): Promise<void> {
+async function loadSecondEntry(entry: string): Promise<{ readonly issue: OrchestrationConfigIssue; readonly lineCount: number }> {
   const lines = generated(OPENAPI, entry);
-  const issue = await issueOf(lines);
-  expect(issue.source).toBe(LOCAL);
-  expect(issue.path).toMatch(new RegExp(`^projects\\.("?)example/repo\\1\\.generated_files\\.1${field}$`, "u"));
-  expect(issue.line).toBeGreaterThanOrEqual(2);
-  expect(issue.line).toBeLessThanOrEqual(lines.length);
+  return { issue: await issueOf(lines), lineCount: lines.length };
 }
+
+const secondEntryPath = (field: string): RegExp => new RegExp(`^projects\\.("?)example/repo\\1\\.generated_files\\.1${field}$`, "u");
 
 describe("程序生成的文件：projects.<项目>.generated_files（标准 8）", () => {
   it("读出路径和重新生成的命令，路径统一过写法；主干上有没有不在这儿查", async () => {
@@ -102,7 +100,11 @@ describe("程序生成的文件：projects.<项目>.generated_files（标准 8�
   it.each(["", ".", "./", "/srv/out.json", "../out.json", "docs/../out.json", "docs/*.json", "docs/v?.json", "docs/{a,b}.json"])(
     "路径写法不对，读设置时就报错：%j",
     async (path) => {
-      await expectSecondEntryRejected(entryFor(path), "\\.path");
+      const { issue, lineCount } = await loadSecondEntry(entryFor(path));
+      expect(issue.source).toBe(LOCAL);
+      expect(issue.path).toMatch(secondEntryPath("\\.path"));
+      expect(issue.line).toBeGreaterThanOrEqual(2);
+      expect(issue.line).toBeLessThanOrEqual(lineCount);
     },
   );
 
@@ -115,6 +117,10 @@ describe("程序生成的文件：projects.<项目>.generated_files（标准 8�
     { name: "多写了不认识的键", entry: '{ path = "dist", command = "make gen", cmd = "x" }', field: "\\.cmd" },
     { name: "只写了一个路径字符串", entry: '"dist"', field: "" },
   ])("$name：读设置时就报错", async ({ entry, field }) => {
-    await expectSecondEntryRejected(entry, field);
+    const { issue, lineCount } = await loadSecondEntry(entry);
+    expect(issue.source).toBe(LOCAL);
+    expect(issue.path).toMatch(secondEntryPath(field));
+    expect(issue.line).toBeGreaterThanOrEqual(2);
+    expect(issue.line).toBeLessThanOrEqual(lineCount);
   });
 });
