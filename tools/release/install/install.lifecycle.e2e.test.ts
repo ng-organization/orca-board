@@ -102,6 +102,7 @@ it("AC3 chain 0/6: a signed v0.2.0 is derived from the packed v0.1.0 bundle", as
   const tree = join(work, "v2-tree");
   await extractStrictTarGz(hostPack.archivePath, tree);
   const meta = parseJson(await readFile(join(tree, RELEASE_METADATA_FILENAME), "utf8"), InstalledReleaseMetadataSchema);
+  expect(meta).toMatchObject({ version: "0.1.0", releaseSeq: 1 });
   await writeFile(join(tree, RELEASE_METADATA_FILENAME), `${JSON.stringify({ ...meta, version: "0.2.0", releaseSeq: 2, tag: "v0.2.0" }, null, 2)}\n`, { mode: 0o644 });
   await packDirectoryToStrictTarGz(tree, join(work, "v2.tar.gz"));
   v2 = await writeRelease(join(sb.root, "rel", "0.2.0"), { version: "0.2.0", seq: 2, bundledKey: KEY, archive: await readFile(join(work, "v2.tar.gz")), commitSha: hostPack.commitSha });
