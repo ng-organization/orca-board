@@ -166,7 +166,9 @@ export function driveStallRounds(options: StallRoundsOptions, everyMs: number): 
       .finally(() => { inFlight = null; });
     return inFlight;
   };
-  const timer = setInterval(() => { if (inFlight === null) void begin(); }, everyMs);
+  const timer = setInterval(() => {
+    if (inFlight === null) begin().catch((err: unknown) => { failures.push(err); });
+  }, everyMs);
   return {
     async runRound() {
       await inFlight;
