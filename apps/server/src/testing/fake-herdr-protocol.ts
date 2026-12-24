@@ -80,6 +80,8 @@ interface FakeHerdrBehaviorOptions {
   readonly restoreSizeOnDetach?: { readonly cols: number; readonly rows: number };
   readonly portFile?: string;
   readonly unrefServer?: boolean;
+  /** Test-only shortcut; unset, subscribers get a heartbeat at herdr-core's own pace. */
+  readonly heartbeatIntervalMs?: number;
   readonly relay?: FakeHcRelayOptions;
 }
 
