@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ServerType } from "@hono/node-server";
 import type { LoadedOrchestrationConfig } from "@orca-board/host-runtime";
@@ -24,24 +24,24 @@ import { API_PREFIX, createHttpApp, loadPartRoutes } from "./api/http-app.ts";
 import { attachPreStartupErrorHandlers, attachProcessLifecycleHandlers, closeHttpServerGracefully, executeServerTeardown, isServiceModeEnv, listenHttpServer, recordStartupFailure, type ServerTeardownSteps } from "./server-lifecycle.ts";
 import { assertServerRuntimeNotOwnerCopy, assertServerStartupEnvNotOwnerCopy } from "./server-owner-copy-guard.ts";
 import { buildSpawnUrlConfig, createCoreBoardAndWorkGroups, createDefaultLoggerAndLock, createGithubCiRuntime, createServerRecentErrorsService, createServerTailscaleHostResolver, createServicePartsRunner, defineServicePart, loadServerOrchestrationConfig, resolveBoardStaticReader, resolveEffectiveHomeDir, resolveGithubCliTimeoutMs, resolveHerdrEnv, resolveInstalledReleaseMetadata, resolveProjectResolver, type GithubCliAdapterFactory, type ServicePartDeps, type ServicePartRegistry, type ServicePartsRunner, type StartServerProjectResolverOption, type TailscaleHostResolver } from "./server-bootstrap.ts";
-import { createAgentActionService, type AgentActionService } from "./service/agent-action-service.ts";
-import { createAgentFilesService, type AgentFilesService } from "./service/agent-files-service.ts";
-import { createAgentLaunchService, type AgentLaunchService } from "./service/agent-launch-service.ts";
-import { createAgentSlashCommandsService, type AgentSlashCommandsService } from "./service/agent-slash-commands-service.ts";
-import { createAlertsService, type AlertsService, type StartServerAlertsOptions } from "./service/alerts-service.ts";
+import { createRuntimeAgentAndAlertsServices } from "./server-agent-services.ts";
+import type { AgentActionService } from "./service/agent-action-service.ts";
+import type { AgentFilesService } from "./service/agent-files-service.ts";
+import type { AgentLaunchService } from "./service/agent-launch-service.ts";
+import type { AgentSlashCommandsService } from "./service/agent-slash-commands-service.ts";
+import type { AlertsService, StartServerAlertsOptions } from "./service/alerts-service.ts";
 import { createAuthService, type AuthService } from "./service/auth-service.ts";
 import { createBoardProjectResolver } from "./service/board-project-resolver.ts";
 import type { BoardService } from "./service/board-service.ts";
 import type { CiService } from "./service/ci-service.ts";
-import { createConversationService, type ConversationService } from "./service/conversation-service.ts";
+import type { ConversationService } from "./service/conversation-service.ts";
 import type { BoardEventBus } from "./service/event-bus.ts";
 import type { IssuesService } from "./service/issues-service.ts";
-import { createOwnerSendService, type OwnerSendService } from "./service/owner-send-service.ts";
-import { createQuestionService, type QuestionService } from "./service/question-service.ts";
+import type { OwnerSendService } from "./service/owner-send-service.ts";
+import type { QuestionService } from "./service/question-service.ts";
 import type { QuotaService } from "./service/quota-service.ts";
 import { createSessionQuotaStore, type SessionQuotaStore } from "./service/quota-session-store.ts";
 import { createQuotaServiceForRuntime } from "./service/quota-wiring.ts";
-import { StagedImageStore } from "./service/staged-image-store.ts";
 import type { WorkGroupService } from "./service/work-group-service.ts";
 
 export { LOAD_PROBE_CACHE_TTL_MS, LOAD_PROBE_TIMEOUT_SECONDS, MachineLoadService, REMOTE_LOAD_PROBE_SCRIPT, parseLinuxLoadProbeOutput, parseMacOsLoadProbeOutput, type LocalLoadProbeDeps, type LocalMemoryProbeResult, type MachineLoadProbeMetrics, type MachineLoadProbeOptions, type MachineLoadProbeTarget, type MachineLoadServiceDeps } from "./service/machine-load-service.ts";
@@ -98,46 +98,6 @@ function resolveHerdrAdapters(config: ServerConfig, logger: ServerLogger, option
     ? createDeniedHerdrDispatch("herdrDispatch not provided with custom herdrClient")
     : createHerdrDispatch({ bin: config.herdr.bin, ...envOpt, logger, openConnection: (opts) => herdrScope.openDispatchConnection(opts) }));
   return { herdrScope, herdrClient, herdrDispatch };
-}
-
-function createRuntimeAlertsService(params: {
-  readonly config: ServerConfig; readonly store: StoragePort; readonly authService: AuthService; readonly boardService: BoardService; readonly questionService: QuestionService;
-  readonly eventBus: BoardEventBus; readonly logger: ServerLogger; readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date }; readonly options?: StartServerOptions;
-}): AlertsService {
-  return createAlertsService({
-    dataDir: params.config.paths.dataDir, defaultLocale: params.config.board.defaultLocale, store: params.store, authService: params.authService,
-    boardService: params.boardService, questionService: params.questionService, eventBus: params.eventBus, logger: params.logger, ...params.homeOpt, ...params.nowOpt,
-    ...(params.options?.configOptions?.env !== undefined ? { env: params.options.configOptions.env } : {}), ...(params.options?.alerts !== undefined ? { alerts: params.options.alerts } : {}),
-  });
-}
-
-function createRuntimeAgentAndAlertsServices(params: {
-  readonly config: ServerConfig; readonly orchestration: LoadedOrchestrationConfig;
-  readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
-  readonly remoteQueue: PerMachineSerialQueue; readonly sessionLocator: SessionLocatorPort;
-  readonly store: StoragePort; readonly authService: AuthService; readonly boardService: BoardService;
-  readonly eventBus: BoardEventBus; readonly logger: ServerLogger; readonly boundPortRef: { port: number };
-  readonly homeOpt: { readonly homeDir: string }; readonly nowOpt: { readonly now?: () => Date };
-  readonly options?: StartServerOptions;
-}) {
-  const { config, orchestration, herdrClient, herdrDispatch, remoteQueue, sessionLocator, store, authService, boardService, eventBus, logger, boundPortRef, homeOpt, nowOpt, options } = params;
-  const conversationService = createConversationService({
-    boardService, herdrClient, store, sessionLocator, logger, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
-    ...(options?.localFileReader !== undefined ? { localFileReader: options.localFileReader } : {}), ...homeOpt, ...nowOpt,
-  });
-  const stagedImages = new StagedImageStore({ herdrClient, logger, ...nowOpt });
-  const agentActionService = createAgentActionService({ boardService, herdrClient, logger, stagedImages, ...nowOpt });
-  const agentSlashCommandsService = createAgentSlashCommandsService({ boardService, herdrClient, logger, probeTimeoutSeconds: config.agents.slash_commands_probe_timeout_seconds, ...homeOpt, ...nowOpt });
-  const agentFilesService = createAgentFilesService({ boardService, herdrClient, logger, gitTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt });
-  const ownerSendService = createOwnerSendService({ boardService, conversationService, stagedImages, herdrClient, herdrDispatch, agentSlashCommandsService, logger, remoteQueue, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds, ...nowOpt });
-  const questionService = createQuestionService({ boardService, conversationService, herdrDispatch, store, logger, roles: orchestration.roles, ...homeOpt, ...nowOpt });
-  const alertsService = createRuntimeAlertsService({ config, store, authService, boardService, questionService, eventBus, logger, homeOpt, nowOpt, ...(options !== undefined ? { options } : {}) });
-  const agentLaunchService = createAgentLaunchService({
-    authService, boardService, herdrClient, herdrDispatch, store, logger, hookBaseDir: join(config.paths.stateDir, "hooks"),
-    getLocalApiBaseUrl: () => `http://${config.server.host}:${String(boundPortRef.port)}${API_PREFIX}`, remoteExecTimeoutSeconds: config.herdr.remote_exec_timeout_seconds,
-    ...(options?.claudeBin !== undefined ? { claudeBin: options.claudeBin } : {}), ...(options?.agyBin !== undefined ? { agyBin: options.agyBin } : {}), ...nowOpt,
-  });
-  return { conversationService, agentActionService, agentSlashCommandsService, agentFilesService, ownerSendService, questionService, alertsService, agentLaunchService };
 }
 
 function assembleRuntime(config: ServerConfig, orchestration: LoadedOrchestrationConfig, logger: ServerLogger, options?: StartServerOptions): AssembledRuntime {

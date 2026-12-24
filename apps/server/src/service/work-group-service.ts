@@ -30,7 +30,6 @@ import { WorkGroupMergeWatcher, type WorkGroupMergeWatcherDeps } from "./work-gr
 import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 import type { QuoteSyncOutcome } from "./work-group-quote-sync-remote.ts";
 import { normalizeStartIssueQueue, setWorkGroupQueueInDocs } from "./work-group-queue.ts";
-import { reapMergedIssueResources } from "./work-group-reap.ts";
 import { reconcileWorkGroupFactEvent, reconcileWorkGroupSnapshot, scheduleWorkGroupBoardContextRefresh } from "./work-group-reconcile.ts";
 import { runReportWorkGroupOp, runWaitWorkGroupOp, runWithdrawRefusedReportOp } from "./work-group-report-ops.ts";
 import { disbandWorkGroupInDocs, getWorkGroupFromDocs, listWorkGroupsFromDocs, startWorkGroupInDocs, type RosterOpContext } from "./work-group-roster-ops.ts";
@@ -40,6 +39,7 @@ import { spawnWorkGroupRole } from "./work-group-spawn.ts";
 import { checkWorkGroupDeviceImpl } from "./work-group-spawn-checks.ts";
 import { probeGeminiAppLoggedIn } from "./work-group-spawn-wiring.ts";
 import { WorkGroupSupervisor } from "./work-group-supervisor.ts";
+import { reapIssueSafe, startupTables, wrapCall } from "./work-group-service-orchestration.ts";
 import type { WorkGroupService, WorkGroupServiceOptions } from "./work-group-service-types.ts";
 import { buildMachineLookupFromViews, loadFreshMachineLookup } from "./work-group-terminal-address.ts";
 
@@ -61,8 +61,8 @@ class WorkGroupServiceImpl implements WorkGroupService {
   private localCoreId: string | null = null; private closed = false; private readonly closing = new AbortController();
 
   constructor(options: WorkGroupServiceOptions) {
-    this.opts = options; connectInboxPush(options, this.closing.signal); this.roles = options.roles ?? []; this.aiPrograms = options.aiPrograms ?? [];
-    this.workflow = options.workflow ?? []; this.accountBindings = options.accountBindings ?? [];
+    this.opts = options; connectInboxPush(options, this.closing.signal); 
+    const tables = startupTables(options); this.roles = tables.roles; this.aiPrograms = tables.aiPrograms; this.workflow = tables.workflow; this.accountBindings = tables.accountBindings;
     this.mergeConfig = options.mergeConfig ?? { ...ORCHESTRATION_MERGE_DEFAULTS };
     this.projectOverrides = options.projectOverrides ?? []; this.projectMergeMethodOrigins = options.projectMergeMethodOrigins ?? {};
     this.githubMergeAdapter = options.githubMergeAdapter ?? createGithubMergeAdapter(); this.now = options.now ?? (() => new Date());
@@ -71,7 +71,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     this.cleanupTracker = new WorkGroupCleanupTracker({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, ...authOpt, logger: options.logger });
     this.geminiPreflight = createGeminiAppPreflightChecker({ client: options.herdrClient, dispatch: options.herdrDispatch, isGeminiLoggedIn: ({ machine }) => probeGeminiAppLoggedIn(options.herdrClient, machine) });
     const pollOpt = options.mergePollIntervalMs !== undefined ? { mergePollIntervalMs: options.mergePollIntervalMs } : {};
-    this.mergeWatcherDeps = { herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, githubMergeAdapter: this.githubMergeAdapter, mergeConfig: this.mergeConfig, ...pollOpt, logger: options.logger, now: this.now, onReportAdvanced: (gid) => { this.notifyWaiters(gid); }, onActiveMergesChanged: (tasks) => { options.boardService.updateActiveMergeTasks?.(tasks); }, onMergedIssue: (gid) => this.reapIssueSafe(gid) };
+    this.mergeWatcherDeps = { herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, githubMergeAdapter: this.githubMergeAdapter, mergeConfig: this.mergeConfig, ...pollOpt, logger: options.logger, now: this.now, onReportAdvanced: (gid) => { this.notifyWaiters(gid); }, onActiveMergesChanged: (tasks) => { options.boardService.updateActiveMergeTasks?.(tasks); }, onMergedIssue: (gid) => reapIssueSafe(this.opts, this.now, gid) };
     this.mergeWatcher = new WorkGroupMergeWatcher(this.mergeWatcherDeps); this.watchdog = createWatchdogService({ store: options.store, readPatrolStatus: () => this.supervisor.readStatus(), logger: options.logger, now: this.now });
     this.supervisor = new WorkGroupSupervisor({ herdrClient: options.herdrClient, herdrDispatch: options.herdrDispatch, boardService: options.boardService, store: options.store, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, ...(options.quotaService !== undefined ? { quotaService: options.quotaService } : {}), ...(options.authService !== undefined ? { authService: options.authService } : {}), ...(options.supervisorLimits !== undefined ? { limits: options.supervisorLimits } : {}), ...(options.mainAheadWatches !== undefined ? { mainAheadWatches: options.mainAheadWatches } : {}), getLocalCoreId: () => this.effectiveLocalCoreId(), accountRuntime: this.accountRuntime, cleanupTracker: this.cleanupTracker, ...(options.getApiBaseUrl !== undefined ? { getApiBaseUrl: options.getApiBaseUrl } : {}), logger: options.logger, now: this.now });
   }
@@ -105,22 +105,6 @@ class WorkGroupServiceImpl implements WorkGroupService {
     scheduleWorkGroupBoardContextRefresh({ herdrClient: this.opts.herdrClient, boardService: this.opts.boardService, logger: this.opts.logger });
   }
 
-  private async reapIssueSafe(groupId: WorkGroupDocGroupId, completedIssue?: number): Promise<void> {
-    try {
-      await reapMergedIssueResources({ herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService, store: this.opts.store, ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}), logger: this.opts.logger, nowIso: this.now().toISOString() }, { groupId, ...(completedIssue !== undefined ? { completedIssue } : {}) });
-    } catch (err: unknown) {
-      this.opts.logger.warn("work_group_reap_failed", { groupId, ...(completedIssue !== undefined ? { completedIssue } : {}), error: err instanceof Error ? err.message : String(err) });
-    }
-  }
-
-  private async wrapCall<T>(fn: () => Promise<WorkGroupResult<T>>): Promise<WorkGroupResult<T>> {
-    try { return await fn(); } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.opts.logger.warn("work_group_service_error", { error: message });
-      return { ok: false, code: "BACKEND_UNAVAILABLE", message };
-    }
-  }
-
   private launchDeps() {
     const ctx = this.opContext();
     return {
@@ -139,7 +123,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
     if (denied !== null) return Promise.resolve(denied);
     const normalizedQueue = normalizeStartIssueQueue(input.issueNumber, input.issueQueue);
     if (!normalizedQueue.ok) return Promise.resolve({ ok: false, code: "INVALID_INPUT", field: "issueQueue", message: normalizedQueue.message });
-    return this.wrapCall(async () => {
+    return wrapCall(this.opts.logger, async () => {
       if (input.leadTerminalId === undefined) return startWorkGroupWithDirectLead(this.launchDeps(), input, normalizedQueue.issueQueue);
       const ctx = this.opContext();
       const listed = await this.opts.herdrClient.listTerminals(true);
@@ -151,15 +135,15 @@ class WorkGroupServiceImpl implements WorkGroupService {
 
   dispatchWorkGroups(identity: Identity, input: DispatchWorkGroupsInput): Promise<WorkGroupResult<DispatchWorkGroupsOutput>> {
     const denied = checkDispatchWorkGroupsAccess(identity, input.projectId);
-    return denied !== null ? Promise.resolve(denied) : this.wrapCall(() => dispatchWorkGroupsOp(this.launchDeps(), input));
+    return denied !== null ? Promise.resolve(denied) : wrapCall(this.opts.logger, () => dispatchWorkGroupsOp(this.launchDeps(), input));
   }
 
   reportDispatch(identity: Identity, input: ReportDispatchInput): Promise<WorkGroupResult<ReportDispatchOutput>> {
-    return this.wrapCall(() => runReportDispatchOp(this.launchDeps(), identity, input));
+    return wrapCall(this.opts.logger, () => runReportDispatchOp(this.launchDeps(), identity, input));
   }
 
   listWorkGroups(identity: Identity): Promise<WorkGroupResult<ListWorkGroupsOutput>> {
-    return this.wrapCall(async () => {
+    return wrapCall(this.opts.logger, async () => {
       if (identity.kind === "owner") return { ok: true, output: await listWorkGroupsFromDocs(this.opContext()) };
       const docGroupId = extractCallerDocGroupId(identity);
       if (docGroupId === null) return { ok: true, output: { workGroups: [] } };
@@ -171,7 +155,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   getWorkGroup(identity: Identity, input: GetWorkGroupInput): Promise<WorkGroupResult<GetWorkGroupOutput>> {
     const denied = checkGroupAccess(identity, input.groupId, "workGroups.get");
     if (denied !== null) return Promise.resolve(denied);
-    return this.wrapCall(async () => {
+    return wrapCall(this.opts.logger, async () => {
       const output = await getWorkGroupFromDocs(this.opContext(), input.groupId);
       return output !== null ? { ok: true, output } : { ok: false, code: "INVALID_INPUT", field: "groupId" };
     });
@@ -179,7 +163,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
 
   checkDevice(identity: Identity, input: CheckWorkGroupDeviceInput): Promise<WorkGroupResult<CheckWorkGroupDeviceOutput>> {
     const denied = checkDeviceWorkGroupAccess(identity, this.roles);
-    return denied !== null ? Promise.resolve(denied) : this.wrapCall(() => checkWorkGroupDeviceImpl(this.opContext(), input));
+    return denied !== null ? Promise.resolve(denied) : wrapCall(this.opts.logger, () => checkWorkGroupDeviceImpl(this.opContext(), input));
   }
 
   private buildSpawnDeps(identity: Identity) {
@@ -201,7 +185,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
 
   spawnWorkGroup(identity: Identity, input: SpawnWorkGroupInput): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
     const denied = checkGroupAccess(identity, input.groupId, "workGroups.spawn");
-    return denied !== null ? Promise.resolve(denied) : this.wrapCall(() => spawnWorkGroupRole(this.buildSpawnDeps(identity), input));
+    return denied !== null ? Promise.resolve(denied) : wrapCall(this.opts.logger, () => spawnWorkGroupRole(this.buildSpawnDeps(identity), input));
   }
 
   private async checkSpawnerPermission(
@@ -213,13 +197,13 @@ class WorkGroupServiceImpl implements WorkGroupService {
   }
 
   startSideTask(identity: Identity, input: StartSideTaskInput): Promise<WorkGroupResult<StartSideTaskOutput>> {
-    return this.wrapCall(() => startSideTaskOp({ herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService, store: this.opts.store, callerIdentity: identity, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, localCoreId: this.effectiveLocalCoreId(), stateDir: this.opts.stateDir, nowIso: this.now().toISOString(), logger: this.opts.logger }, input));
+    return wrapCall(this.opts.logger, () => startSideTaskOp({ herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService, store: this.opts.store, callerIdentity: identity, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, localCoreId: this.effectiveLocalCoreId(), stateDir: this.opts.stateDir, nowIso: this.now().toISOString(), logger: this.opts.logger }, input));
   }
 
   disbandWorkGroup(identity: Identity, input: DisbandWorkGroupInput): Promise<WorkGroupResult<DisbandWorkGroupOutput>> {
     const groupDenied = checkGroupAccess(identity, input.groupId, "workGroups.disband");
     if (groupDenied !== null) return Promise.resolve(groupDenied);
-    return this.wrapCall(async () => {
+    return wrapCall(this.opts.logger, async () => {
       const denied = (await this.checkSpawnerPermission(identity, input.groupId, checkDisbandWorkGroupAccess)) ?? (await checkAsksBeforeDisband(this.opts, input.groupId, await this.freshMachineLookup()));
       if (denied !== null) return denied;
       const onCleanupGroup = (refs: readonly string[], ctx: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[2], members: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[3]) =>
@@ -232,7 +216,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   mergeWorkGroup(identity: Identity, input: MergeWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<MergeWorkGroupOutput>> {
     const groupDenied = checkGroupAccess(identity, input.groupId, "workGroups.merge");
     if (groupDenied !== null) return Promise.resolve(groupDenied);
-    return this.wrapCall(async () => {
+    return wrapCall(this.opts.logger, async () => {
       const denied = await this.checkSpawnerPermission(identity, input.groupId, checkMergeWorkGroupAccess);
       if (denied !== null) return denied;
       return runMergeWorkGroupOp({
@@ -249,29 +233,29 @@ class WorkGroupServiceImpl implements WorkGroupService {
     return {
       ctx: this.opContext(), herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch,
       waitListeners: this.waitListeners, notifyWaiters: (gid: WorkGroupDocGroupId) => { this.notifyWaiters(gid); },
-      onQueueAdvanced: (gid: WorkGroupDocGroupId, completedIssue: number) => { scheduleWorkGroupBoardContextRefresh(this.reconcileDeps()); return this.reapIssueSafe(gid, completedIssue); },
+      onQueueAdvanced: (gid: WorkGroupDocGroupId, completedIssue: number) => { scheduleWorkGroupBoardContextRefresh(this.reconcileDeps()); return reapIssueSafe(this.opts, this.now, gid, completedIssue); },
     };
   }
 
   reportWorkGroup(identity: Identity, input: ReportWorkGroupInput): Promise<WorkGroupResult<ReportWorkGroupOutput>> {
     const denied = checkGroupAccess(identity, input.groupId, "workGroups.report");
-    return denied !== null ? Promise.resolve(denied) : this.wrapCall(() => runReportWorkGroupOp(this.reportWaitDeps(), input));
+    return denied !== null ? Promise.resolve(denied) : wrapCall(this.opts.logger, () => runReportWorkGroupOp(this.reportWaitDeps(), input));
   }
-  withdrawRefusedReport(identity: Identity, rawInput: unknown): Promise<WorkGroupResult<undefined>> { return this.wrapCall(() => runWithdrawRefusedReportOp(this.reportWaitDeps(), identity, rawInput)); }
+  withdrawRefusedReport(identity: Identity, rawInput: unknown): Promise<WorkGroupResult<undefined>> { return wrapCall(this.opts.logger, () => runWithdrawRefusedReportOp(this.reportWaitDeps(), identity, rawInput)); }
   setWorkGroupQueue(identity: Identity, input: SetWorkGroupQueueInput): Promise<WorkGroupResult<SetWorkGroupQueueOutput>> {
     const groupDenied = checkGroupAccess(identity, input.groupId, "workGroups.setQueue");
     if (groupDenied !== null) return Promise.resolve(groupDenied);
-    return this.wrapCall(async () => (await this.checkSpawnerPermission(identity, input.groupId, checkSetWorkGroupQueueAccess)) ?? setWorkGroupQueueInDocs(this.opContext(), input).finally(() => { scheduleWorkGroupBoardContextRefresh(this.reconcileDeps()); }));
+    return wrapCall(this.opts.logger, async () => (await this.checkSpawnerPermission(identity, input.groupId, checkSetWorkGroupQueueAccess)) ?? setWorkGroupQueueInDocs(this.opContext(), input).finally(() => { scheduleWorkGroupBoardContextRefresh(this.reconcileDeps()); }));
   }
   waitWorkGroup(identity: Identity, input: WaitWorkGroupInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitWorkGroupOutput>> {
     const denied = checkGroupAccess(identity, input.groupId, "workGroups.wait");
-    return denied !== null ? Promise.resolve(denied) : this.wrapCall(() => runWaitWorkGroupOp(this.reportWaitDeps(), input, signal));
+    return denied !== null ? Promise.resolve(denied) : wrapCall(this.opts.logger, () => runWaitWorkGroupOp(this.reportWaitDeps(), input, signal));
   }
 
   waitAllWorkGroups(identity: Identity, input: WaitAllWorkGroupsInput, signal?: AbortSignal): Promise<WorkGroupResult<WaitAllWorkGroupsOutput>> {
     const denied = checkWaitAllWorkGroupsAccess(identity, this.roles);
     if (denied !== null) return Promise.resolve(denied);
-    return this.wrapCall(async () => ({ ok: true, output: await this.supervisor.waitAll({ timeoutSeconds: input.timeoutSeconds, includeMainAhead: input.includeMainAhead, requestedGroupIds: input.groupIds, resolvePermittedGroupIds: (rosters) => resolvePermittedWaitAllGroupIds(identity, rosters) }, signal) }));
+    return wrapCall(this.opts.logger, async () => ({ ok: true, output: await this.supervisor.waitAll({ timeoutSeconds: input.timeoutSeconds, includeMainAhead: input.includeMainAhead, requestedGroupIds: input.groupIds, resolvePermittedGroupIds: (rosters) => resolvePermittedWaitAllGroupIds(identity, rosters) }, signal) }));
   }
   private async checkSlotHolder(identity: Identity, holder: string, procedure: string): Promise<WorkGroupServiceError | null> {
     if (identity.kind !== "role") return null;
@@ -280,7 +264,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
 
   acquireSlot(identity: Identity, input: AcquireSlotInput): Promise<WorkGroupResult<AcquireSlotOutput>> {
     if (identity.kind === "standalone_agent") return Promise.resolve(forbiddenError(identity, "slots.acquire"));
-    return this.wrapCall(async () => {
+    return wrapCall(this.opts.logger, async () => {
       const denied = await this.checkSlotHolder(identity, input.holder, "slots.acquire");
       return denied ?? { ok: true, output: await acquireSlotInDoc(this.slotDeps(), input, await this.freshMachineLookup()) };
     });
@@ -291,7 +275,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
       const denied = checkForceReleaseAccess(identity, this.roles);
       if (denied !== null) return Promise.resolve(denied);
     }
-    return this.wrapCall(async () => {
+    return wrapCall(this.opts.logger, async () => {
       const denied = await this.checkSlotHolder(identity, input.holder, "slots.release");
       if (denied !== null) return denied;
       const outcome = await releaseSlotInDoc(this.slotDeps(), input, await this.freshMachineLookup());
@@ -301,7 +285,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
 
   listSlots(identity: Identity): Promise<WorkGroupResult<ListSlotsOutput>> {
     if (identity.kind === "standalone_agent") return Promise.resolve(forbiddenError(identity, "slots.list"));
-    return this.wrapCall(async () => ({ ok: true, output: await listSlotsFromDoc(this.opts.herdrClient, await this.freshMachineLookup()) }));
+    return wrapCall(this.opts.logger, async () => ({ ok: true, output: await listSlotsFromDoc(this.opts.herdrClient, await this.freshMachineLookup()) }));
   }
 
   removeMachineQuoteSnapshot(machine: string): Promise<QuoteSyncOutcome> { return removeMachineQuoteSnapshotWithLog(this.opts.quoteSync, this.opts.logger, machine); }
