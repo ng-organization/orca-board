@@ -30,6 +30,8 @@ class World {
   refuseSave: "throw" | "gone" | null = null;
   stopFails: string | null = null;
   hold: MemberBusy["kind"] | "unreadable" | null = null;
+  /** 核那些慢东西的半路上发生的事。 */
+  duringHold: () => void = () => undefined;
 
   constructor(...terminals: readonly HerdrTerminal[]) {
     for (const item of terminals) this.terminals.set(item.address, item);
@@ -46,6 +48,7 @@ class World {
       readLiveView: () => (this.listing ? Promise.resolve({ terminals: [...this.terminals.values()], machineCtx: LOOKUP }) : Promise.reject(new Error("connection lost"))),
       checkTree: () => { this.step("check"); return Promise.resolve(this.problem); },
       findHold: () => {
+        this.duringHold();
         if (this.hold === "unreadable") return Promise.reject(new Error("doc.get failed"));
         return Promise.resolve(this.hold === null ? null : { kind: this.hold, text: "held" });
       },
@@ -120,6 +123,21 @@ describe("动手前情况变了就不关 (#1380)", () => {
     expect(world.saved.size).toBe(0);
   });
 
+  it("记完以后、核别的东西的半路上他开始干活：撤掉记录，不关", async () => {
+    const world = new World(terminal("t11"));
+    world.duringHold = () => { if (world.saved.has("t11")) world.terminals.set("t11", terminal("t11", { status: { state: "working" } })); };
+    expect(await world.close([member("t11")])).toEqual({ closed: [], keepTrees: true });
+    expect(actions(world)).toEqual(["check", "save t11", "drop t11", "tell t11 working"]);
+    expect(world.saved.size).toBe(0);
+  });
+
+  it("记完以后、核别的东西的半路上他起了子终端：撤掉记录，不关", async () => {
+    const world = new World(terminal("t11"));
+    world.duringHold = () => { if (world.saved.has("t11")) world.terminals.set("t20", terminal("t20", { parent: "t11" })); };
+    expect(await world.close([member("t11")])).toEqual({ closed: [], keepTrees: true });
+    expect(actions(world)).toEqual(["check", "save t11", "drop t11", "tell t11 child_terminals"]);
+  });
+
   it("记完以后他改挂了别的单：撤掉记录，不关", async () => {
     const world = new World(terminal("t11"));
     world.onStep = (step) => { if (step === "save t11") world.terminals.set("t11", terminal("t11", { labels: { group: GROUP, "orca.ticket": "102" } })); };
@@ -156,10 +174,7 @@ describe("动手前情况变了就不关 (#1380)", () => {
 });
 
 describe("状态之外拦住他的 (#1380)", () => {
-  it.each([
-    { hold: "leads_other_group", told: ["check", "tell t11 leads_other_group"] },
-    { hold: "unreadable", told: ["check"] },
-  ] as const)("$hold：不关", async ({ hold, told }) => {
+  it.each([{ hold: "leads_other_group", told: ["check", "tell t11 leads_other_group"] }, { hold: "unreadable", told: ["check"] }] as const)("$hold：不关", async ({ hold, told }) => {
     const world = new World(terminal("t11"));
     world.hold = hold;
     expect(await world.close([member("t11")])).toEqual({ closed: [], keepTrees: true });
@@ -211,14 +226,8 @@ describe("怎么说 (#1380)", () => {
 
 const OTHER_GROUP = "wg-102-other1";
 const scenes: CloseScene[] = [];
-afterEach(async () => {
-  for (const scene of scenes.splice(0)) await scene.close();
-});
-const newScene = (): CloseScene => {
-  const scene = new CloseScene();
-  scenes.push(scene);
-  return scene;
-};
+afterEach(async () => { for (const scene of scenes.splice(0)) await scene.close(); });
+const newScene = (scene = new CloseScene()): CloseScene => { scenes.push(scene); return scene; };
 /** 再登记一个组，负责人是 `lead`。 */
 function addOtherGroup(scene: CloseScene, lead: string): void {
   const roster = WorkGroupRosterDocSchema.parse(scene.core.readDoc(`owg-${GROUP_ID}`).value);
@@ -226,10 +235,7 @@ function addOtherGroup(scene: CloseScene, lead: string): void {
   scene.core.writeDocDirect(WORK_GROUPS_INDEX_DOC_NAME, { groups: [GROUP_ID, OTHER_GROUP] });
 }
 /** 假终端列表里改父终端。 */
-function setParent(scene: CloseScene, id: string, parent: string): void {
-  const facts = { argv: ["claude"], parent };
-  scene.setFacts(id, facts);
-}
+const setParent = (scene: CloseScene, id: string, parent: string): void => { scene.setFacts(id, Object.assign({ argv: ["claude"] }, { parent })); };
 
 describe("走整条回收：不许连累别人、不许丢东西 (#1380)", () => {
   it("他是别组的负责人：不关他，同单别人照关", async () => {
@@ -336,8 +342,7 @@ describe("排队前读的组文档只减不增 (#1380)", () => {
       groupId: GROUP, projectId: "repo:0123456789abcdef", issueNumber: 101, issueQueue: [101], completedIssues: [], leadTerminalId: "m1:t1",
       configVersion: "0".repeat(64), createdAt: "2026-12-23T00:00:00.000Z", members: [], worktrees: [], scratchDirs: [], pendingCleanupDirs: [], isolatedSessions: [],
     });
-    const gone = { ...TREE, branch: "feat/gone" };
-    const added = { ...TREE, branch: "feat/added" };
+    const [gone, added] = [{ ...TREE, branch: "feat/gone" }, { ...TREE, branch: "feat/added" }];
     const seen = { ...base, members: [member("t11")], worktrees: [TREE, gone] };
     const latest = { ...base, members: [member("t11", { role: "verifier" }), member("t12")], worktrees: [TREE, added] };
 

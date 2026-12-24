@@ -40,6 +40,11 @@ interface HoldInput {
 export function findTerminalHold({ groupId, terminal, rosters, terminals, machineCtx }: HoldInput): MemberBusy | null {
   const led = rosters.find((other) => other.groupId !== groupId && sameTerminalRef(other.leadTerminalId, terminal.address, machineCtx));
   if (led !== undefined) return { kind: "leads_other_group", text: `it is the lead of work group ${led.groupId}` };
+  return findChildHold(terminal, terminals, machineCtx);
+}
+
+/** 他名下还有活着的子终端；只看终端名单，动手前最后一眼也用它。 */
+export function findChildHold(terminal: Pick<HerdrTerminal, "address">, terminals: readonly HerdrTerminal[], machineCtx: MachineLookupContext): MemberBusy | null {
   const children = terminals.filter((item) => item.state === "live" && item.parent !== null && sameTerminalRef(item.parent, terminal.address, machineCtx));
   if (children.length === 0) return null;
   return { kind: "child_terminals", text: `it still has live child terminals: ${children.map((item) => item.address).join(", ")}` };

@@ -84,6 +84,13 @@ describe("待在登记目录以外时核那里 (#1380)", () => {
     expect(await checkDirBeforeClosing({ client: probeFails("fatal: not a git repository (or any of the parent directories): .git") }, "m1", "/srv/plain")).toBeNull();
   });
 
+  it("认英文报错，所以命令要指定英文输出", async () => {
+    const sent: string[][] = [];
+    const client = { execOnMachine: ({ argv }: RemoteExecParams) => { sent.push([...argv]); return Promise.resolve(fakeHcExecResult(argv[0] === "test" ? {} : { code: 128, stderr: "fatal: not a git repository" })); } };
+    await checkDirBeforeClosing({ client }, "m1", "/srv/plain");
+    expect(sent.at(-1)?.slice(0, 3)).toEqual(["env", "LC_ALL=C", "git"]);
+  });
+
   it("查不出是不是：不放行", async () => {
     expect(await checkDirBeforeClosing({ client: probeFails("fatal: detected dubious ownership") }, "m1", "/srv/odd")).toContain("could not verify");
   });
