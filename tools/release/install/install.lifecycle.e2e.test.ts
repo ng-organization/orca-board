@@ -96,7 +96,7 @@ it("AC3 chain 0/6: release-package.ts --target packs the host v0.1.0 bundle, whi
   hostPack = { archivePath: archive1, commitSha: packed.commitSha };
 });
 
-// Deriving v0.2.0 is its own step so that packing alone stays well inside the e2e timeout.
+// Deriving v0.2.0 is its own step so that packing alone stays inside the e2e timeout.
 it("AC3 chain 0/6: a signed v0.2.0 is derived from the packed v0.1.0 bundle", async () => {
   const work = join(sb.root, "pack");
   const tree = join(work, "v2-tree");
