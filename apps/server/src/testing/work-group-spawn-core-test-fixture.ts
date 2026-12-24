@@ -104,12 +104,19 @@ export class SpawnCore {
       this.runs.push({ params, address: null });
       throw new HerdrRpcError(-32000, "spawn_failed", { kind: "spawn_failed" });
     }
+    if (this.base.herdrRules && params.name !== undefined && this.base.isNameTaken(params.name)) {
+      this.runs.push({ params, address: null });
+      throw new HerdrRpcError(-32000, "name_taken", { kind: "name_taken" });
+    }
     this.count += 1;
     const local = `t${String(100 + this.count)}`;
     const machine = machineOf(params.on);
     const address = machine === LOCAL_MACHINE_CODE ? local : `${machine}/${local}`;
     this.runs.push({ params, address });
-    await this.base.addTerminal(address, params.labels ?? {});
+    const placement = this.base.herdrRules
+      ? { name: params.name, parent: params.caller ?? params.parent ?? null, outliveParent: params.outliveParent === true }
+      : undefined;
+    await this.base.addTerminal(address, params.labels ?? {}, undefined, placement);
     const listed = await this.base.client.listTerminals(true);
     const created = listed.terminals.find((t) => t.address === address);
     if (created === undefined) throw new Error(`fake core lost terminal ${address}`);

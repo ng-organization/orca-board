@@ -16,6 +16,13 @@ export const REMOTE_ID = "box2-core-id";
 export const LOCAL_CORE_ID = "hub-core-id";
 type MachineState = HerdrMachineView["state"];
 
+/** 起终端时定下、之后不变的三样。 */
+export interface Placement {
+  readonly name: string | undefined;
+  readonly parent: string | null;
+  readonly outliveParent: boolean;
+}
+
 export interface DocEntry {
   readonly value: unknown;
   readonly version: number;
@@ -58,6 +65,12 @@ export class FakeWorkGroupCore {
   private remoteState: MachineState = "connected";
   private handlers: HerdrClientHandlers | null = null;
   private seq = 1;
+  private readonly outliving = new Set<string>();
+  /**
+   * 打开后照真的 herdr-core（隔离会话里实测过）：终端结束时它的下级默认跟着结束（跨设备也一样），起的时候带了
+   * outlive_parent 才留下；活终端不许重名；给结束了的终端发话会被拒。默认关着。
+   */
+  herdrRules = false;
 
   constructor(cwd: string) {
     this.cwd = cwd;
@@ -94,9 +107,13 @@ export class FakeWorkGroupCore {
   }
 
   /** `cwd` 不给时用构造时的工作目录（按单收要放一个 cwd 在工作目录里的活终端）。 */
-  async addTerminal(id: string, labels: Readonly<Record<string, string>> = {}, cwd: string = this.cwd): Promise<void> {
+  async addTerminal(
+    id: string, labels: Readonly<Record<string, string>> = {}, cwd: string = this.cwd, placement?: Placement,
+  ): Promise<void> {
     const address = toAddress(id);
-    const record = this.record(address, labels, cwd);
+    const plain = this.record(address, labels, cwd);
+    const record = placement === undefined ? plain : { ...plain, name: placement.name ?? plain.name, parent: placement.parent };
+    if (placement?.outliveParent === true) this.outliving.add(address);
     this.terminals.set(address, record);
     if (this.isVisible(address)) await this.emit("created", address, record);
   }
@@ -114,6 +131,21 @@ export class FakeWorkGroupCore {
     const finishedMs = Date.now();
     this.terminals.set(address, { ...this.requireTerminal(address), state: "finished", finished_ms: finishedMs, exit_code: 0 });
     await this.emit("finished", address, { reason: "exited", exit_code: 0, finished_ms: finishedMs });
+    if (this.herdrRules) await this.endChildren(address);
+  }
+
+  isNameTaken(name: string): boolean {
+    return [...this.terminals.values()].some((t) => t.state === "live" && t.name === name);
+  }
+
+  private async endChildren(parent: string): Promise<void> {
+    for (const child of [...this.terminals.values()]) {
+      if (child.state !== "live" || child.parent !== parent || this.outliving.has(child.address)) continue;
+      const finishedMs = Date.now();
+      this.terminals.set(child.address, { ...child, state: "finished", finished_ms: finishedMs, reason: "killed" });
+      await this.emit("finished", child.address, { reason: "killed", finished_ms: finishedMs });
+      await this.endChildren(child.address);
+    }
   }
 
   /** 终端被 rm 掉：从列表消失，并推一条 removed 事实事件（退出清理靠它）。 */
@@ -233,6 +265,9 @@ export class FakeWorkGroupCore {
   private buildDispatch(): HerdrDispatchPort {
     return {
       sendToTerminal: (params) => {
+        if (this.herdrRules && this.terminals.get(toAddress(params.terminal))?.state === "finished") {
+          return Promise.reject(new HerdrRpcError(-32000, "finished", { kind: "finished" }));
+        }
         this.sends.push(params);
         return Promise.resolve({ turn: 1 });
       },
@@ -243,7 +278,7 @@ export class FakeWorkGroupCore {
         if (existing === undefined) return Promise.reject(new HerdrRpcError(-32000, "not_found", { kind: "not_found" }));
         const killed: HerdrTerminal = { ...existing, state: "finished", finished_ms: Date.now(), reason: "killed" };
         this.terminals.set(existing.address, killed);
-        return Promise.resolve(killed);
+        return this.herdrRules ? this.endChildren(existing.address).then(() => killed) : Promise.resolve(killed);
       },
       removeTerminal: (params) => {
         this.removes.push(toAddress(params.terminal));

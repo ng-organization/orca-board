@@ -108,8 +108,19 @@ const PROJECT_ON_GITHUB: NonNullable<StartServerOptions["projectResolver"]> = {
   clearCache: () => undefined,
 };
 
+type RelaunchPorts = Pick<RelaunchCore, "client" | "dispatch">;
+
+export interface RelaunchOptions {
+  /** 在假核心的端口外面再包一层。 */
+  readonly wrap?: (ports: RelaunchPorts, h: SpawnHarness) => RelaunchPorts;
+  /** 改编排配置的覆盖层。 */
+  readonly toml?: (base: string) => string;
+  /** 后台的时钟；不给就用真的。 */
+  readonly now?: () => Date;
+}
+
 /** 真后台：负责人用原账号，本机另绑两个备选账号；项目在（假）GitHub 上，那个 PR 送进合并队列后停在等待。 */
-export async function bootRelaunch(): Promise<RelaunchRig> {
+export async function bootRelaunch(options: RelaunchOptions = {}): Promise<RelaunchRig> {
   const h = await createSpawnHarness();
   const core = new RelaunchCore(h);
   const github = createFakeGithub({ beforeMerge: [PR.queuePending], afterMerge: [PR.autoMergePending] });
@@ -119,7 +130,10 @@ export async function bootRelaunch(): Promise<RelaunchRig> {
     limitsAndAccounts, "[ai_programs.agy]", 'model_check_command = ["agy", "models", "--plain"]',
     "[roles.lead]", `account_alias = "${LEAD_ACCOUNT}"`, "",
   ].join("\n");
-  const { server } = await boot(h, toml, core, { projectResolver: PROJECT_ON_GITHUB, githubMergeAdapter: adapterFor(github), mergePollIntervalMs: 25 });
+  const extra = { projectResolver: PROJECT_ON_GITHUB, githubMergeAdapter: adapterFor(github), mergePollIntervalMs: 25 };
+  const { server } = await boot(
+    h, options.toml?.(toml) ?? toml, options.wrap?.(core, h) ?? core, options.now === undefined ? extra : { ...extra, now: options.now },
+  );
   return { h, core, github, server };
 }
 
