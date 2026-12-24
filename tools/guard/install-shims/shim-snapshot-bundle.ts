@@ -6,7 +6,7 @@ import { build as viteBuild } from "vite";
 import { rewriteScriptShebang } from "./shim-installer-render.ts";
 import { computeSnapshotDigest, lockSnapshotReadonly } from "./shim-integrity.ts";
 
-const WORKSPACE_PACKAGE_NAMES = [
+export const WORKSPACE_PACKAGE_NAMES = [
   "contract",
   "host-runtime",
   "leak-scan",
