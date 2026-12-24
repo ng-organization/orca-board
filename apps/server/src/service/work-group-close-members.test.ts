@@ -32,6 +32,8 @@ class World {
   hold: MemberBusy["kind"] | "unreadable" | null = null;
   /** 核那些慢东西的半路上发生的事。 */
   duringHold: () => void = () => undefined;
+  duringList: () => void = () => undefined;
+  starting = false;
 
   constructor(...terminals: readonly HerdrTerminal[]) {
     for (const item of terminals) this.terminals.set(item.address, item);
@@ -45,7 +47,8 @@ class World {
   private ports(): CloseMembersPorts {
     const note = (event: string, fields: Readonly<Record<string, unknown>> = {}): void => { this.steps.push(`log ${JSON.stringify({ event, ...fields })}`); };
     return {
-      readLiveView: () => (this.listing ? Promise.resolve({ terminals: [...this.terminals.values()], machineCtx: LOOKUP }) : Promise.reject(new Error("connection lost"))),
+      isStarting: () => this.starting,
+      readLiveView: () => (this.duringList(), this.listing ? Promise.resolve({ terminals: [...this.terminals.values()], machineCtx: LOOKUP }) : Promise.reject(new Error("connection lost"))),
       checkTree: () => { this.step("check"); return Promise.resolve(this.problem); },
       findHold: () => {
         this.duringHold();
@@ -115,34 +118,25 @@ describe("先核目录、再看人，先记后关 (#1380)", () => {
 });
 
 describe("动手前情况变了就不关 (#1380)", () => {
-  it("记完以后他又开始干活：撤掉记录，告诉负责人", async () => {
+  const becomes = (address: string, now: HerdrTerminal) => (world: World): void => { world.terminals.set(address, now); };
+  const startingAround = (before: boolean, after: boolean) => (world: World): void => { world.starting = before; world.duringList = () => { world.starting = after; }; };
+  const working = becomes("t11", terminal("t11", { status: { state: "working" } }));
+
+  it.each([
+    { when: "记完以后他又开始干活", at: "record", change: working, told: ["tell t11 working"] },
+    { when: "记完以后、核别的东西的半路上他开始干活", at: "hold", change: working, told: ["tell t11 working"] },
+    { when: "记完以后、核别的东西的半路上他起了子终端", at: "hold", change: becomes("t20", terminal("t20", { parent: "t11" })), told: ["tell t11 child_terminals"] },
+    { when: "记完以后他改挂了别的单", at: "record", change: becomes("t11", terminal("t11", { labels: { group: GROUP, "orca.ticket": "102" } })), told: [] },
+    { when: "取最后那份名单之前在起、取回来时起完了", at: "hold", change: startingAround(true, false), told: [] },
+    { when: "取最后那份名单的路上才开始起", at: "hold", change: startingAround(false, true), told: [] },
+  ])("$when：撤掉记录，不关", async ({ at, change, told }) => {
     const world = new World(terminal("t11"));
-    world.onStep = (step) => { if (step === "save t11") world.terminals.set("t11", terminal("t11", { status: { state: "working" } })); };
+    const happen = (): void => { if (world.saved.has("t11")) change(world); };
+    if (at === "hold") world.duringHold = happen;
+    else world.onStep = happen;
     expect(await world.close([member("t11")])).toEqual({ closed: [], keepTrees: true });
-    expect(actions(world)).toEqual(["check", "save t11", "drop t11", "tell t11 working"]);
+    expect(actions(world)).toEqual(["check", "save t11", "drop t11", ...told]);
     expect(world.saved.size).toBe(0);
-  });
-
-  it("记完以后、核别的东西的半路上他开始干活：撤掉记录，不关", async () => {
-    const world = new World(terminal("t11"));
-    world.duringHold = () => { if (world.saved.has("t11")) world.terminals.set("t11", terminal("t11", { status: { state: "working" } })); };
-    expect(await world.close([member("t11")])).toEqual({ closed: [], keepTrees: true });
-    expect(actions(world)).toEqual(["check", "save t11", "drop t11", "tell t11 working"]);
-    expect(world.saved.size).toBe(0);
-  });
-
-  it("记完以后、核别的东西的半路上他起了子终端：撤掉记录，不关", async () => {
-    const world = new World(terminal("t11"));
-    world.duringHold = () => { if (world.saved.has("t11")) world.terminals.set("t20", terminal("t20", { parent: "t11" })); };
-    expect(await world.close([member("t11")])).toEqual({ closed: [], keepTrees: true });
-    expect(actions(world)).toEqual(["check", "save t11", "drop t11", "tell t11 child_terminals"]);
-  });
-
-  it("记完以后他改挂了别的单：撤掉记录，不关", async () => {
-    const world = new World(terminal("t11"));
-    world.onStep = (step) => { if (step === "save t11") world.terminals.set("t11", terminal("t11", { labels: { group: GROUP, "orca.ticket": "102" } })); };
-    expect(await world.close([member("t11")])).toEqual({ closed: [], keepTrees: true });
-    expect(actions(world)).toEqual(["check", "save t11", "drop t11"]);
   });
 
   it.each(["check", "save t11"])("「%s」之后名单取不到：不关，也不打扰负责人", async (at) => {
