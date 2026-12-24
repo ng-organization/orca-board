@@ -29,18 +29,19 @@ const LOAD_PROBE_TIMEOUT_MS = LOAD_PROBE_TIMEOUT_SECONDS * 1_000;
 /**
  * Fixed read-only POSIX shell script with zero external input interpolation.
  * Outputs `uname -s` on line 1, followed by raw platform-specific metrics.
+ * Every single-value command sits in `echo "$(...)"`, which prints exactly one line even when the command fails.
  */
 export const REMOTE_LOAD_PROBE_SCRIPT = [
   "os=$(uname -s)",
   'printf "%s\\n" "$os"',
   'if [ "$os" = "Darwin" ]; then',
-  "  sysctl -n vm.loadavg",
-  "  sysctl -n hw.ncpu",
-  "  sysctl -n kern.memorystatus_level",
-  "  sysctl -n kern.memorystatus_vm_pressure_level",
+  '  echo "$(sysctl -n vm.loadavg)"',
+  '  echo "$(sysctl -n hw.ncpu)"',
+  '  echo "$(sysctl -n kern.memorystatus_level)"',
+  '  echo "$(sysctl -n kern.memorystatus_vm_pressure_level)"',
   'elif [ "$os" = "Linux" ]; then',
-  "  cat /proc/loadavg",
-  "  nproc",
+  '  echo "$(cat /proc/loadavg)"',
+  '  echo "$(nproc)"',
   "  cat /proc/meminfo",
   "  if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; fi",
   "else",

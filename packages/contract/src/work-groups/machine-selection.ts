@@ -8,8 +8,6 @@ import {
   type MachineMemoryPressure,
 } from "./machine-load-verdict.ts";
 
-export * from "./machine-load-verdict.ts";
-
 export const MACHINE_SKIP_REASONS = [
   // Deferrable (queueable) machine reasons
   ...MACHINE_LOAD_REASONS,

@@ -42,40 +42,33 @@ function parseMacOsLoadAvg1m(raw: string): number | null {
   return captured === undefined ? null : parseStrictNonNegativeFloat(captured);
 }
 
+/** Each figure that could not be read stays null; a probe that read none of the three has failed. */
+function toProbeMetrics(
+  loadAvg1m: number | null,
+  cpuCores: number | null,
+  availableMemoryPct: number | null,
+  memoryPressure: MachineMemoryPressure,
+): MachineLoadProbeMetrics {
+  if (loadAvg1m === null && cpuCores === null && availableMemoryPct === null) {
+    throw new Error("Malformed load probe output");
+  }
+  const loadPerCore = loadAvg1m !== null && cpuCores !== null ? loadAvg1m / cpuCores : null;
+  return { loadAvg1m, cpuCores, loadPerCore, availableMemoryPct, memoryPressure };
+}
+
+/** Four positional lines; a figure that could not be read arrives as an empty line, so none shifts up. */
 export function parseMacOsLoadProbeOutput(
   stdout: string,
 ): MachineLoadProbeMetrics {
-  const lines = stdout
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  const [loadLine, cpuLine, memLevelLine, pressureLine] = lines;
-  if (
-    loadLine === undefined ||
-    cpuLine === undefined ||
-    memLevelLine === undefined ||
-    pressureLine === undefined
-  ) {
-    throw new Error("Incomplete macOS load probe output");
-  }
-  const loadAvg1m = parseMacOsLoadAvg1m(loadLine);
-  const cpuCores = parseStrictPositiveInt(cpuLine);
-  const availableMemoryPct = parseStrictNonNegativeFloat(memLevelLine);
-  if (
-    loadAvg1m === null ||
-    cpuCores === null ||
-    availableMemoryPct === null ||
-    availableMemoryPct > 100
-  ) {
-    throw new Error("Malformed macOS load probe output");
-  }
-  return {
-    loadAvg1m,
-    cpuCores,
-    loadPerCore: loadAvg1m / cpuCores,
-    availableMemoryPct,
-    memoryPressure: mapMacOsPressureLevel(pressureLine),
-  };
+  const lines = stdout.split(/\r?\n/u).map((line) => line.trim());
+  const [loadLine = "", cpuLine = "", memLevelLine = "", pressureLine = ""] = lines;
+  const memLevel = parseStrictNonNegativeFloat(memLevelLine);
+  return toProbeMetrics(
+    parseMacOsLoadAvg1m(loadLine),
+    parseStrictPositiveInt(cpuLine),
+    memLevel !== null && memLevel <= 100 ? memLevel : null,
+    mapMacOsPressureLevel(pressureLine),
+  );
 }
 
 export function parseMemInfoAvailablePct(
@@ -132,32 +125,18 @@ export function parseLinuxPsiMemoryPressure(
   return "normal";
 }
 
+/** Load on the first line and cores on the second, each empty when unreadable; memory lines are found by name. */
 export function parseLinuxLoadProbeOutput(
   stdout: string,
 ): MachineLoadProbeMetrics {
-  const lines = stdout
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  const [loadLine, cpuLine, ...restLines] = lines;
-  if (loadLine === undefined || cpuLine === undefined) {
-    throw new Error("Incomplete Linux load probe output");
-  }
-  const firstCol = loadLine.split(/\s+/u)[0];
-  const loadAvg1m =
-    firstCol === undefined ? null : parseStrictNonNegativeFloat(firstCol);
-  const cpuCores = parseStrictPositiveInt(cpuLine);
+  const [loadLine = "", cpuLine = "", ...restLines] = stdout.split(/\r?\n/u).map((line) => line.trim());
   const availableMemoryPct = parseMemInfoAvailablePct(restLines);
-  if (loadAvg1m === null || cpuCores === null || availableMemoryPct === null) {
-    throw new Error("Malformed Linux load probe output");
-  }
-  return {
-    loadAvg1m,
-    cpuCores,
-    loadPerCore: loadAvg1m / cpuCores,
+  return toProbeMetrics(
+    parseStrictNonNegativeFloat(loadLine.split(/\s+/u)[0] ?? ""),
+    parseStrictPositiveInt(cpuLine),
     availableMemoryPct,
-    memoryPressure: parseLinuxPsiMemoryPressure(restLines, "normal"),
-  };
+    parseLinuxPsiMemoryPressure(restLines, "normal"),
+  );
 }
 
 export function parseCombinedRemoteLoadOutput(

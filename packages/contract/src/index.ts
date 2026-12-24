@@ -255,6 +255,7 @@ export * from "./config/ai-programs.ts";
 export * from "./config/roles.ts";
 export * from "./config/workflow.ts";
 export * from "./config/project-merge.ts";
+export * from "./work-groups/machine-load-verdict.ts";
 export * from "./work-groups/machine-selection.ts";
 export * from "./quota/account-selection.ts";
 export * from "./quota/account-selection-record-read.ts";
