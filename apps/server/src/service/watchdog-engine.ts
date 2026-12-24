@@ -4,16 +4,17 @@ import type { ProcessTreeCpuProbe, ProcessTreeCpuReading } from "../adapters/pro
 import { isKnownExternalWait } from "./agent-waiting-on.ts";
 import { classifyTerminalExit } from "./status-calculator.ts";
 import { findBackgroundTasks, findWaitCommand } from "./watchdog-wait-commands.ts";
+import { readParkedWait, type ParkedWait } from "./watchdog-parked.ts";
 import { matchTerminalPrompt, type WatchdogPromptKind, type WatchdogPromptMatch } from "./watchdog-prompt-rules.ts";
 
-type WatchdogReasonKind = WatchdogPromptKind | "terminal_error" | "unexpected_exit" | "silent_timeout";
+type WatchdogReasonKind = WatchdogPromptKind | "terminal_error" | "unexpected_exit" | "silent_timeout" | "lost_background_wait";
 
 type WatchdogActionKind =
   | "none"
   | "auto_quota_relaunch"
   | "auto_trust_confirm"
   | "escalate_parent"
-  /** Only for a liaison whose own background work outlasted the limit: it can look for itself. */
+  /** Only for a liaison whose own background work outlasted the limit or was lost: it can look for itself. */
   | "wake_self"
   | "push_owner";
 
@@ -56,6 +57,8 @@ interface WatchdogEvidence {
   readonly cpuActive: boolean;
   readonly cpuSummary: string;
   readonly waitingOn: WatchdogWaitingOn | null;
+  /** Set for a terminal parked on background commands whose processes could be counted. */
+  readonly backgroundShells: { readonly onScreen: number; readonly alive: number } | null;
 }
 
 export interface WatchdogJudgement {
@@ -71,6 +74,8 @@ export interface WatchdogJudgement {
    * because the action may switch back and forth while the terminal stays silent.
    */
   readonly eventKey: string | null;
+  /** The first look may catch a command that has only just ended: act only if the next round says the same. */
+  readonly confirmNextRound: boolean;
   /** The prompt the terminal is stopped on, including where to press on a trust dialog. */
   readonly prompt: WatchdogPromptMatch | null;
   readonly evidence: WatchdogEvidence;
@@ -120,8 +125,8 @@ function eventKeyOf(reasonKind: WatchdogReasonKind, actionKind: WatchdogActionKi
 interface Finding {
   readonly reasonKind: WatchdogReasonKind;
   readonly prompt: WatchdogPromptMatch | null;
-  /** Silent although background work is still going on. */
-  readonly outlastedBackgroundWait?: true;
+  /** About the terminal's own background work, which a liaison can look into itself. */
+  readonly ownBackground?: true;
 }
 
 function findDirectStuck(observation: WatchdogObservation): Finding | null {
@@ -144,24 +149,33 @@ function resolveWaitingOn({ terminal, waitingOn, cpu }: WatchdogObservation): Wa
 }
 
 /**
- * Silence only counts while working. Waiting on children, the merge queue or a Gemini slot explains it
- * for good; the terminal's own background work (CPU use, a running command) only up to a limit.
+ * Silence only counts while working, or when parked on background commands after the turn ended.
+ * Fewer commands alive than the screen says means one ended without waking the terminal. Otherwise
+ * waiting on children, the merge queue or a Gemini slot explains silence for good; the terminal's own
+ * background work (CPU use, a running command, a parked screen) only up to a limit.
  */
-function findSilentTimeout(observation: WatchdogObservation, limits: WatchdogLimits): Finding | null {
-  if (observation.terminal.status?.state !== "working" || observation.activityUnread) return null;
+function findSilentTimeout(observation: WatchdogObservation, limits: WatchdogLimits, parked: ParkedWait | null): Finding | null {
+  const state = observation.terminal.status?.state;
+  if ((state !== "working" && (parked === null || state !== "done")) || observation.activityUnread) return null;
   const silent = silentMs(observation, limits.nowMs);
-  if (silent < limits.stallMinutes * MS_PER_MINUTE || isKnownExternalWait(observation.waitingOn)) return null;
+  if (silent < limits.stallMinutes * MS_PER_MINUTE) return null;
+  if (parked !== null && parked.alive !== null && parked.alive < parked.onScreen) {
+    return { reasonKind: "lost_background_wait", prompt: null, ownBackground: true };
+  }
+  if (isKnownExternalWait(observation.waitingOn)) return null;
   const waitingKind = resolveWaitingOn(observation)?.kind;
-  if (!observation.cpu.active && waitingKind !== "command" && waitingKind !== "background") return { reasonKind: "silent_timeout", prompt: null };
+  if (parked === null && !observation.cpu.active && waitingKind !== "command" && waitingKind !== "background") {
+    return { reasonKind: "silent_timeout", prompt: null };
+  }
   if (silent < limits.backgroundWaitMinutes * MS_PER_MINUTE) return null;
-  return { reasonKind: "silent_timeout", prompt: null, outlastedBackgroundWait: true };
+  return { reasonKind: "silent_timeout", prompt: null, ownBackground: true };
 }
 
-function findStuck(observation: WatchdogObservation, limits: WatchdogLimits): Finding | null {
+function findStuck(observation: WatchdogObservation, limits: WatchdogLimits, parked: ParkedWait | null): Finding | null {
   if (observation.terminal.state === "finished") {
     return classifyTerminalExit(observation.terminal) === "crashed" ? { reasonKind: "unexpected_exit", prompt: null } : null;
   }
-  return findDirectStuck(observation) ?? findSilentTimeout(observation, limits);
+  return findDirectStuck(observation) ?? findSilentTimeout(observation, limits, parked);
 }
 
 /** Confirming needs an exactly laid out dialog, a known question, the consent row and the cursor row; without them a parent has to look. */
@@ -177,7 +191,7 @@ function chooseAction(finding: Finding, terminal: HerdrTerminal, nowMs: number):
   if (finding.reasonKind === "quota_prompt" && finding.prompt?.exactLayout === true) return "auto_quota_relaunch";
   if (finding.reasonKind === "trust_prompt" && canAutoConfirmTrust(finding.prompt, terminal, nowMs)) return "auto_trust_confirm";
   if (terminal.labels["orca.role"] !== LIAISON_ROLE) return "escalate_parent";
-  return finding.outlastedBackgroundWait === true ? "wake_self" : "push_owner";
+  return finding.ownBackground === true ? "wake_self" : "push_owner";
 }
 
 function tailLines(lines: readonly string[]): readonly string[] {
@@ -191,7 +205,8 @@ function tailLines(lines: readonly string[]): readonly string[] {
  */
 function judgeTerminal(observation: WatchdogObservation, limits: WatchdogLimits): WatchdogJudgement {
   const { terminal, screen, cpu } = observation;
-  const finding = findStuck(observation, limits);
+  const parked = readParkedWait({ aiProgram: observation.aiProgram, screenLines: screen.lines, processes: cpu.processes, rootPid: terminal.pid ?? null });
+  const finding = findStuck(observation, limits, parked);
   const actionKind = finding === null ? "none" : chooseAction(finding, terminal, limits.nowMs);
   return {
     address: terminal.address,
@@ -201,6 +216,7 @@ function judgeTerminal(observation: WatchdogObservation, limits: WatchdogLimits)
     reasonKind: finding?.reasonKind ?? null,
     actionKind,
     eventKey: finding === null ? null : eventKeyOf(finding.reasonKind, actionKind, observation),
+    confirmNextRound: finding?.reasonKind === "lost_background_wait",
     prompt: finding?.prompt ?? null,
     evidence: {
       screenTailLines: tailLines(screen.lines),
@@ -209,6 +225,7 @@ function judgeTerminal(observation: WatchdogObservation, limits: WatchdogLimits)
       cpuActive: cpu.active,
       cpuSummary: cpu.summary,
       waitingOn: resolveWaitingOn(observation),
+      backgroundShells: parked === null || parked.alive === null ? null : { onScreen: parked.onScreen, alive: parked.alive },
     },
   };
 }
