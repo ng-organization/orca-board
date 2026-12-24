@@ -4,6 +4,7 @@ import {
   type WorkGroupPendingCleanupDirRecord, type WorkGroupRosterDoc, type WorkGroupScratchDirRecord,
   type WorkGroupWorktreeRecord,
 } from "@orca-board/contract";
+import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -11,11 +12,14 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import { execRmRf, execStopIsolatedSession, isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
-import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
+import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { withRealPathCache, type GcRulesDeps } from "./work-group-gc-exec.ts";
 import { LIVE_VIEW_UNAVAILABLE, checkScratchBlocked, dropScratchWorktrees, reapMergedWorktree, refuseByRegisteredInside, type DropScratchWorktreesInput, type DropScratchWorktreesResult, type LiveView, type ReapMergedWorktreeResult } from "./work-group-gc-rules.ts";
 import { isIssueInUse } from "./work-group-protected-paths.ts";
+import { closeThenReap } from "./work-group-reap-members.ts";
 import { reportKeptDirectory } from "./work-group-reap-notice.ts";
+import { dropStaleEntries, runInGroupQueue } from "./work-group-reap-queue.ts";
+import { applyReapRemovals, dirKey, scratchKey, sessionKey, wtKey, type RemovedKeys } from "./work-group-reap-removals.ts";
 import { describeScratchRefusal } from "./work-group-scratch-commits.ts";
 import { isIssueCompleted, refuseByGithubIssue, refuseScratchRemoval } from "./work-group-scratch-rules.ts";
 import { buildMachineLookupFromViews, buildStrictMachineLookupFromViews, resolveTerminalRef, sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
@@ -27,6 +31,7 @@ export interface WorkGroupReapDeps {
   readonly boardService: Pick<BoardService, "listMachineStates">;
   readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly authService?: AuthService;
+  readonly sessionLocator?: SessionLocatorPort;
   readonly logger: ServerLogger;
   readonly nowIso: string;
 }
@@ -34,14 +39,6 @@ export interface WorkGroupReapDeps {
 export interface ReapMergedIssueInput {
   readonly groupId: WorkGroupDocGroupId;
   readonly completedIssue?: number;
-}
-
-interface RemovedKeys {
-  readonly worktrees: Set<string>;
-  readonly scratchDirs: Set<string>;
-  readonly isolatedSessions: Set<string>;
-  readonly pendingCleanupDirs: Set<string>;
-  readonly clearedMemberIds: Set<string>;
 }
 
 /** 巡检清扫用：刚被判过「不能收」的先歇一阵，避免每轮都去问 gh；顺带记孤儿工作目录是从什么时候起的。 */
@@ -79,11 +76,6 @@ interface ReapState {
   readonly mergedWorktrees: Set<string>;
   readonly exitedAgentIds: Set<string>;
 }
-
-const wtKey = (w: WorkGroupWorktreeRecord): string => `${w.machineCode}\0${w.branch}\0${w.worktreePath ?? ""}`;
-const scratchKey = (s: WorkGroupScratchDirRecord): string => `${s.machineCode}\0${s.path}`;
-const sessionKey = (s: WorkGroupIsolatedSessionRecord): string => `${s.machineCode}\0${s.sessionName}`;
-const dirKey = (d: WorkGroupPendingCleanupDirRecord): string => `${d.machineCode}\0${d.dirPath}`;
 
 const worktreeInScope = (state: ReapState, issueNumber: number | undefined): boolean =>
   state.issueNumber === null || issueNumber === state.issueNumber;
@@ -127,9 +119,10 @@ async function reportWorktreeSkipped(state: ReapState, wt: WorkGroupWorktreeReco
   await reportKeptDirectory(state.deps, state.roster.groupId, state.machineCtx, kept);
 }
 
-async function reapIssueWorktrees(state: ReapState): Promise<void> {
+async function reapIssueWorktrees(state: ReapState, keptIssues: ReadonlySet<number>): Promise<void> {
   for (const wt of state.roster.worktrees) {
     if (!worktreeInScope(state, wt.issueNumber) || wt.repoPath === undefined || wt.worktreePath === undefined) continue;
+    if (wt.issueNumber !== undefined && keptIssues.has(wt.issueNumber)) continue;
     if (state.gate?.isCoolingDown(wtKey(wt)) === true) continue;
     const online = resolveOnlineMachine(wt.machineCode, state.machineCtx);
     if (online === null) continue;
@@ -292,46 +285,30 @@ async function cleanPendingDirsAndMemberStages(state: ReapState): Promise<void> 
   }
 }
 
-function stripStagedDir(member: WorkGroupMemberRecord): WorkGroupMemberRecord {
-  const copy: WorkGroupMemberRecord = { ...member };
-  delete copy.stagedDir;
-  return copy;
+interface ReapRosterInput {
+  readonly roster: WorkGroupRosterDoc; readonly terminals: readonly HerdrTerminal[]; readonly machineCtx: MachineLookupContext; readonly scope: ReapScope;
 }
 
-async function applyReapRemovals(deps: WorkGroupReapDeps, groupId: WorkGroupDocGroupId, removed: RemovedKeys): Promise<void> {
-  const nothingChanged =
-    removed.worktrees.size === 0 && removed.scratchDirs.size === 0 &&
-    removed.isolatedSessions.size === 0 && removed.pendingCleanupDirs.size === 0 &&
-    removed.clearedMemberIds.size === 0;
-  if (nothingChanged) return;
-  await casUpdateDoc({
-    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
-    docName: workGroupRosterDocName(groupId), parseDoc: (raw) => WorkGroupRosterDocSchema.parse(raw),
-    mutate: (current) => {
-      if (current === null) return { nextDoc: null, shouldWrite: false, result: undefined };
-      const worktrees = current.worktrees.filter((w) => !removed.worktrees.has(wtKey(w)));
-      const scratchDirs = current.scratchDirs.filter((s) => !removed.scratchDirs.has(scratchKey(s)));
-      const isolatedSessions = current.isolatedSessions.filter((s) => !removed.isolatedSessions.has(sessionKey(s)));
-      const pendingCleanupDirs = current.pendingCleanupDirs.filter((d) => !removed.pendingCleanupDirs.has(dirKey(d)));
-      const members = current.members.map((m) =>
-        m.stagedDir !== undefined && removed.clearedMemberIds.has(m.agentId ?? m.terminalId) ? stripStagedDir(m) : m,
-      );
-      return { nextDoc: { ...current, worktrees, scratchDirs, isolatedSessions, pendingCleanupDirs, members }, shouldWrite: true, result: undefined };
-    },
+export function reapRosterResources(deps: WorkGroupReapDeps, input: ReapRosterInput): Promise<void> {
+  return runInGroupQueue(input.roster.groupId, async () => {
+    const latest = await readRosterDoc(deps, input.roster.groupId);
+    if (latest !== null) await reapNow(deps, { ...input, roster: dropStaleEntries(input.roster, latest) });
   });
 }
 
-export async function reapRosterResources(
-  deps: WorkGroupReapDeps,
-  input: { readonly roster: WorkGroupRosterDoc; readonly terminals: readonly HerdrTerminal[]; readonly machineCtx: MachineLookupContext; readonly scope: ReapScope },
-): Promise<void> {
+async function reapNow(deps: WorkGroupReapDeps, input: ReapRosterInput): Promise<void> {
   const state: ReapState = {
     deps, roster: input.roster, issueNumber: input.scope.issueNumber, gate: input.scope.gate, terminals: input.terminals,
     machineCtx: input.machineCtx,
     removed: { worktrees: new Set(), scratchDirs: new Set(), isolatedSessions: new Set(), pendingCleanupDirs: new Set(), clearedMemberIds: new Set() },
     mergedWorktrees: new Set(), exitedAgentIds: new Set(),
   };
-  if (input.scope.worktrees) await reapIssueWorktrees(state);
+  if (input.scope.worktrees) {
+    await closeThenReap(deps, {
+      roster: input.roster, issueNumber: state.issueNumber, gate: state.gate, machineCtx: state.machineCtx, readLiveView: () => readLiveView(deps),
+      treeKey: wtKey, mergedTrees: state.mergedWorktrees, removedTrees: state.removed.worktrees, reapTrees: (kept) => reapIssueWorktrees(state, kept),
+    });
+  }
   await reapIssueScratchDirs(state, input.scope.worktrees);
   await stopIsolatedSessions(state);
   await cleanPendingDirsAndMemberStages(state);

@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-9fc720890655a1af",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-9fc720890655a1af. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-62b644988a9d205f",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-62b644988a9d205f. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -242,40 +242,6 @@
           "lastSeenAt": {
             "type": "string",
             "format": "date-time"
-          },
-          "reason": {
-            "type": "object",
-            "properties": {
-              "code": {
-                "enum": [
-                  "role_cli_unreachable",
-                  "role_cli_records_unreadable",
-                  "role_cli_launch_files_missing",
-                  "role_cli_write_failed",
-                  "role_cli_disk_full"
-                ],
-                "type": "string"
-              },
-              "names": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "count": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 9007199254740991
-              }
-            },
-            "required": [
-              "code",
-              "names",
-              "count"
-            ],
-            "additionalProperties": false
           }
         },
         "required": [
@@ -1965,65 +1931,6 @@
               "serverTime",
               "projectId",
               "groupId"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "const": "journal_changed"
-              },
-              "seq": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              "serverTime": {
-                "type": "string",
-                "format": "date-time"
-              },
-              "projectId": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "minLength": 21,
-                    "maxLength": 69,
-                    "pattern": "^repo:[0-9a-f]{16,64}$"
-                  },
-                  {
-                    "type": "string",
-                    "minLength": 25,
-                    "maxLength": 78,
-                    "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
-                  },
-                  {
-                    "const": "other"
-                  },
-                  {
-                    "const": "resolving"
-                  }
-                ]
-              },
-              "issue": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "kind",
-              "seq",
-              "serverTime",
-              "projectId",
-              "issue"
             ],
             "additionalProperties": false
           },
@@ -7376,6 +7283,97 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1024
+          },
+          "closed": {
+            "type": "object",
+            "properties": {
+              "closedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "issueNumber": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "cwd": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "launchArgs": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "maxLength": 200
+                }
+              },
+              "aiProgram": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "effort": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sessionId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "closedAt",
+              "issueNumber",
+              "cwd",
+              "launchArgs",
+              "aiProgram",
+              "model",
+              "effort",
+              "sessionId"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -7708,9 +7706,6 @@
                     "worker"
                   ],
                   "type": "string"
-                },
-                "commandSandbox": {
-                  "type": "boolean"
                 },
                 "fallbacks": {
                   "type": "array",
@@ -9233,78 +9228,6 @@
             ],
             "additionalProperties": false
           },
-          "commandSandbox": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "enabled": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "enabled"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "enabled": {
-                    "const": false
-                  },
-                  "reason": {
-                    "enum": [
-                      "not_claude",
-                      "no_working_directory",
-                      "not_macos",
-                      "claude_version_unknown",
-                      "claude_too_old",
-                      "user_settings_unreadable",
-                      "user_proxy_port",
-                      "user_settings_conflict",
-                      "sandbox_exec_failed",
-                      "check_failed",
-                      "output_dir_failed"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "enabled",
-                  "reason"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "enabled": {
-                    "const": false
-                  },
-                  "reason": {
-                    "const": "sandbox_start_failed"
-                  },
-                  "exitCode": {
-                    "type": "integer",
-                    "minimum": -9007199254740991,
-                    "maximum": 9007199254740991
-                  },
-                  "nextStep": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 1000
-                  }
-                },
-                "required": [
-                  "enabled",
-                  "reason",
-                  "nextStep"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          },
           "warning": {
             "type": "string",
             "minLength": 1,
@@ -9995,6 +9918,36 @@
                 "machineCode",
                 "path",
                 "status"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "keptBranches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "machineCode": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 7,
+                  "pattern": "^m[1-9][0-9]{0,5}$"
+                },
+                "branch": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "detail": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                }
+              },
+              "required": [
+                "machineCode",
+                "branch",
+                "detail"
               ],
               "additionalProperties": false
             }
@@ -10761,12 +10714,6 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
-          },
-          "trustConfirmed": {
-            "enum": [
-              "directory"
-            ],
-            "type": "string"
           },
           "labels": {
             "type": "object",
@@ -34610,7 +34557,7 @@
                     "status": {
                       "enum": [
                         "matched",
-                        "not_reported",
+                        "unidentified",
                         "unavailable"
                       ],
                       "type": "string"
@@ -34628,15 +34575,7 @@
                             "timeout",
                             "parse_error",
                             "command_failed",
-                            "no_data",
-                            "remote_quota_not_queried",
-                            "account_not_identified",
-                            "account_label_unmapped",
-                            "account_not_listed",
-                            "session_quota_missing",
-                            "session_quota_unreadable",
-                            "session_quota_invalid",
-                            "session_quota_blocked"
+                            "no_data"
                           ],
                           "type": "string"
                         },
@@ -45508,65 +45447,6 @@
                                 "serverTime",
                                 "projectId",
                                 "groupId"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "const": "journal_changed"
-                                },
-                                "seq": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
-                                },
-                                "serverTime": {
-                                  "type": "string",
-                                  "format": "date-time"
-                                },
-                                "projectId": {
-                                  "anyOf": [
-                                    {
-                                      "type": "string",
-                                      "minLength": 21,
-                                      "maxLength": 69,
-                                      "pattern": "^repo:[0-9a-f]{16,64}$"
-                                    },
-                                    {
-                                      "type": "string",
-                                      "minLength": 25,
-                                      "maxLength": 78,
-                                      "pattern": "^local:m[1-9][0-9]{0,5}:[0-9a-f]{16,64}$"
-                                    },
-                                    {
-                                      "const": "other"
-                                    },
-                                    {
-                                      "const": "resolving"
-                                    }
-                                  ]
-                                },
-                                "issue": {
-                                  "anyOf": [
-                                    {
-                                      "type": "integer",
-                                      "minimum": 1,
-                                      "maximum": 9007199254740991
-                                    },
-                                    {
-                                      "type": "null"
-                                    }
-                                  ]
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "seq",
-                                "serverTime",
-                                "projectId",
-                                "issue"
                               ],
                               "additionalProperties": false
                             },

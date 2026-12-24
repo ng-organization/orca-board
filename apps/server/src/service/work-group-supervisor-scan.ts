@@ -10,6 +10,7 @@ import {
   type WorkGroupInboxEntry,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
+import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrListResult, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
@@ -41,6 +42,7 @@ export interface SupervisorScanDeps extends QuotaScanDeps {
   readonly boardService: Pick<BoardService, "listMachineStates">;
   readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly authService?: AuthService;
+  readonly sessionLocator?: SessionLocatorPort;
   readonly gcGate: WorktreeReapGate;
   readonly limits: OrchestrationLimits;
   readonly mainAheadWatches: readonly MainAheadWatchEntry[];
@@ -233,6 +235,7 @@ async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot
       {
         herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, boardService: deps.boardService, store: deps.store,
         ...(deps.authService !== undefined ? { authService: deps.authService } : {}), logger: deps.logger, nowIso: snap.nowIso,
+        ...(deps.sessionLocator !== undefined ? { sessionLocator: deps.sessionLocator } : {}),
       },
       { rosters: snap.rosters, terminals: snap.listed.terminals, machineCtx, worktrees: true, gate: deps.gcGate },
     );

@@ -9,6 +9,7 @@ import type {
   StartSideTaskInput, StartSideTaskOutput, StartWorkGroupInput, StartWorkGroupOutput, WaitAllWorkGroupsInput, WaitAllWorkGroupsOutput,
   WaitWorkGroupInput, WaitWorkGroupOutput, WorkflowNode,
 } from "@orca-board/contract";
+import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
 import type { GithubMergeAdapter } from "../adapters/github-merge.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrFactEvent, HerdrSnapshotPayload } from "../adapters/herdr-types.ts";
@@ -42,6 +43,8 @@ export interface WorkGroupServiceOptions {
   readonly reportLabelWakeDelayMs?: number;
   /** 各台机器上桌面工人注册表的路径；不给就不碰注册表。 */
   readonly desktopRegistryPath?: DesktopRegistryPath;
+  /** 关人留底时现查对话编号。 */
+  readonly sessionLocator?: SessionLocatorPort;
   readonly mergePollIntervalMs?: number; readonly quoteSync?: WorkGroupQuoteSync; readonly authService?: AuthService; readonly stateDir?: string;
   readonly getApiBaseUrl?: () => string; readonly getRemoteApiBaseUrl?: () => string | null;
   /** 收件箱变了往看板推；不给就不推。 */

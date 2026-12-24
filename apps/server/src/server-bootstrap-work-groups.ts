@@ -80,6 +80,7 @@ export function createCoreBoardAndWorkGroups(params: {
     ...(params.desktopRegistryPath !== undefined || !params.config.paths.isolated ? { desktopRegistryPath: params.desktopRegistryPath ?? homeDesktopRegistryPath } : {}),
     supervisorLimits: params.orchestration.limits, mainAheadWatches: params.orchestration.mainAhead,
     ...(params.quotaService !== undefined ? { quotaService: params.quotaService } : {}), quoteSync,
+    ...(params.sessionLocator !== undefined ? { sessionLocator: params.sessionLocator } : {}),
     authService: params.authService, stateDir: params.config.paths.stateDir, getApiBaseUrl: params.getApiBaseUrl, getRemoteApiBaseUrl: params.getRemoteApiBaseUrl,
     allowInsecureRemoteSpawnUrl: params.allowInsecureRemoteSpawnUrl, logger: params.logger, ...params.nowOpt,
   });

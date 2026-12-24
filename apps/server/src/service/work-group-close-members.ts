@@ -9,7 +9,7 @@ import { findMemberActivity, type MemberBusy } from "./work-group-member-activit
 import { resolveTerminalRef, sameTerminalRef } from "./work-group-terminal-address.ts";
 
 /** 花名册里的一个人；`closed` 是关他之前写下的底，写了就算决定要关。 */
-export type ClosableMember = WorkGroupMemberRecord & { readonly closed?: ClosedMemberRecord | undefined };
+export type ClosableMember = WorkGroupMemberRecord;
 export type ClosableRoster = Pick<WorkGroupRosterDoc, "groupId" | "leadTerminalId" | "pendingCleanupDirs"> & { readonly members: readonly ClosableMember[] };
 
 export interface KeptMember {

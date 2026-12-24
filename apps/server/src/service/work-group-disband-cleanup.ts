@@ -6,6 +6,7 @@ import {
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { execRmRf, execStopIsolatedSession, isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
+import { isBranchInTrunk } from "./work-group-disband-branches.ts";
 import { runCheckedGit, type GcRulesDeps } from "./work-group-gc-exec.ts";
 import {
   REGISTERED_PATH_INSIDE, checkScratchBlocked, dropScratchWorktrees, refuseByRegisteredInside, type DropScratchWorktreesResult,
@@ -51,6 +52,11 @@ function recordForcedLoss(deps: DisbandCleanupDeps, input: DisbandWorktreeInput,
   });
 }
 
+/** 没干过活的空分支：没有合入的 PR，但目录就在这条分支上、主干已经包含它的头，没有东西可丢。 */
+async function isUntouchedBranch(git: GcRulesDeps, input: DisbandWorktreeInput, verdict: Extract<TreeVerdict, { readonly ok: false }>): Promise<boolean> {
+  return verdict.kind === "unmerged" && verdict.state?.branch === input.branch && await isBranchInTrunk(git, input);
+}
+
 /** 返回不能删的说法；都过了返回 null。 */
 async function refuseWorktree(git: GcRulesDeps, input: DisbandWorktreeInput): Promise<WorktreeOutcome | null> {
   const { machine, worktreePath, branch } = input;
@@ -58,7 +64,7 @@ async function refuseWorktree(git: GcRulesDeps, input: DisbandWorktreeInput): Pr
   if (dirty?.reason === "dirty_worktree") return { status: "dirty_preserved" };
   if (dirty !== null) throw new Error(dirty.detail ?? dirty.reason);
   const verdict = await checkTreeCommits(git, input, true);
-  if (!verdict.ok) return { status: TREE_STATUS[verdict.kind], detail: clip(describeTreeRefusal(verdict, branch)) };
+  if (!verdict.ok && !(await isUntouchedBranch(git, input, verdict))) return { status: TREE_STATUS[verdict.kind], detail: clip(describeTreeRefusal(verdict, branch)) };
   const moved = await refuseByMoved(git, machine, worktreePath, verdict.state);
   return moved === null ? null : { status: TREE_STATUS[moved.kind], detail: clip(describeTreeRefusal({ ...moved, state: verdict.state }, branch)) };
 }
