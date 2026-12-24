@@ -1,6 +1,7 @@
 import {
   buildShingleKey,
   sumRangeUnits,
+  tokenizeMixedUnits,
   type QuoteToken,
 } from "../shared/owner-quote-tokens.ts";
 
@@ -9,10 +10,11 @@ export interface PublicMainPosting {
   readonly pos: number;
 }
 
-export type PublicMainPostingLookup = (
-  shingleKey: string,
-  pass?: "prose" | "raw",
-) => readonly PublicMainPosting[] | undefined;
+export interface PublicMainPostingLookup {
+  (shingleKey: string, pass?: "prose" | "raw"): readonly PublicMainPosting[] | undefined;
+  /** Whether `path` is a complete file path that is, or once was, on the public main branch. */
+  readonly isPublicPath?: (path: string) => boolean;
+}
 
 interface PublicMainRun {
   readonly startQ: number;
@@ -124,4 +126,105 @@ export function splitUnmaskedTokenRuns(
     }
   }
   return runs;
+}
+
+/** The only things that may surround a whole path: blanks, quotes, backticks and commas. */
+const PATH_SEPARATOR_RE = /[\s"'`,\uFF0C\u2018\u2019\u201C\u201D\u300C-\u300F]+/u;
+
+/**
+ * The tokens of `text` that belong to a piece which is, as a whole, a public path.
+ * No token crosses a separator, so counting piece by piece lines up with `tokens`.
+ */
+function findPublicPathTokens(
+  text: string,
+  tokens: readonly QuoteToken[],
+  isPublicPath: (path: string) => boolean,
+): ReadonlySet<QuoteToken> {
+  const found = new Set<QuoteToken>();
+  let next = 0;
+  for (const piece of text.split(PATH_SEPARATOR_RE)) {
+    const end = next + tokenizeMixedUnits(piece).length;
+    if (end > next && isPublicPath(piece)) {
+      for (const token of tokens.slice(next, end)) found.add(token);
+    }
+    next = end;
+  }
+  return found;
+}
+
+interface PublicPathCoverage {
+  readonly tokens: readonly QuoteToken[];
+  readonly hitsByDoc: ReadonlyMap<number, readonly { readonly queryPos: number }[]>;
+  readonly publicTokens: ReadonlySet<QuoteToken>;
+  readonly shingleK: number;
+  /** The widest gap the matcher may bridge between two hits. */
+  readonly bridge: number;
+  readonly thresholdUnits: number;
+}
+
+function isStretchReleased(coverage: PublicPathCoverage, start: number, end: number): boolean {
+  const { tokens, publicTokens, thresholdUnits } = coverage;
+  if (sumRangeUnits(tokens, start, end) < thresholdUnits) return true;
+  return tokens.slice(start, end).every((token) => publicTokens.has(token));
+}
+
+/**
+ * True when every stretch owner text covers, long enough to count as a quote, lies
+ * entirely inside public paths. A stretch is at least as wide as any chain the
+ * matcher could score, so a single word outside a path keeps the whole of it.
+ */
+function isQuotingOnlyPublicPaths(coverage: PublicPathCoverage): boolean {
+  for (const hits of coverage.hitsByDoc.values()) {
+    let start = 0;
+    let end = 0;
+    for (const queryPos of hits.map((hit) => hit.queryPos).sort((a, b) => a - b)) {
+      if (end === 0 || queryPos - end > coverage.bridge) {
+        if (end > 0 && !isStretchReleased(coverage, start, end)) return false;
+        start = queryPos;
+      }
+      end = queryPos + coverage.shingleK;
+    }
+    if (end > 0 && !isStretchReleased(coverage, start, end)) return false;
+  }
+  return true;
+}
+
+/**
+ * What is left of a hit once verbatim public content is cut out and stretches
+ * that quote nothing but public paths are set aside. Paths are judged on the
+ * text as matched, never cut out beforehand.
+ */
+export function scoreBeyondPublicMain(params: {
+  readonly text: string;
+  readonly tokens: readonly QuoteToken[];
+  readonly pass: "prose" | "raw";
+  readonly lookupPublicMainPostings: PublicMainPostingLookup;
+  readonly shingleK: number;
+  readonly bridge: number;
+  readonly passThreshold: number;
+  readonly publicMainThreshold: number;
+  readonly unmaskedScore: number;
+  readonly measure: (tokens: readonly QuoteToken[]) => {
+    readonly score: number;
+    readonly hitsByDoc: PublicPathCoverage["hitsByDoc"];
+  };
+}): number {
+  const { tokens, shingleK, passThreshold, lookupPublicMainPostings, measure } = params;
+  const masked = computePublicMainMask(
+    tokens, lookupPublicMainPostings, shingleK, params.publicMainThreshold, params.pass,
+  );
+  const { isPublicPath } = lookupPublicMainPostings;
+  const publicTokens = isPublicPath === undefined
+    ? new Set<QuoteToken>()
+    : findPublicPathTokens(params.text, tokens, isPublicPath);
+  if (!masked.includes(1) && publicTokens.size === 0) return params.unmaskedScore;
+  let best = 0;
+  for (const run of splitUnmaskedTokenRuns(tokens, masked, shingleK)) {
+    const { score, hitsByDoc } = measure(run);
+    const isReleased = score >= passThreshold && isQuotingOnlyPublicPaths({
+      tokens: run, hitsByDoc, publicTokens, shingleK, bridge: params.bridge, thresholdUnits: passThreshold,
+    });
+    if (!isReleased && score > best) best = score;
+  }
+  return best;
 }

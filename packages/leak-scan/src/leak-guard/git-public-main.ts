@@ -161,6 +161,19 @@ async function isPublishedAt(params: {
   return boundary?.includes(params.commitSha) ?? false;
 }
 
+/** What the last resolution of a main tree started from; the tree alone does not say which history leads to it. */
+export interface ResolvedMain {
+  readonly commitSha: string;
+  readonly remoteName: string;
+  readonly pushUrl: string | undefined;
+}
+
+const resolvedMains = new Map<string, ResolvedMain>();
+
+export function findResolvedMain(repoDir: string, treeSha: string): ResolvedMain | undefined {
+  return resolvedMains.get(`${repoDir}\0${treeSha}`);
+}
+
 /**
  * Resolves the root tree SHA of `refs/remotes/<remoteName>/main` in `repoDir`.
  * Returns `kind: "none"` when `repoDir` is not a git repo, `remoteName` is not
@@ -212,6 +225,7 @@ export async function resolveRemoteMainTree(params: {
   if (treeRes.exitCode !== 0 || !HEX_SHA_RE.test(treeSha)) {
     return { kind: "error", message: formatGitFailure("git rev-parse tree", treeRes.exitCode, treeRes.stderr) };
   }
+  resolvedMains.set(`${params.repoDir}\0${treeSha}`, { commitSha, remoteName: params.remoteName, pushUrl: params.pushUrl });
   return { kind: "found", treeSha };
 }
 
