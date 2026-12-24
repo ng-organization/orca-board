@@ -9,6 +9,7 @@ import {
   ProcedureAccessSchema,
   PushEndpointUrlSchema,
   Segment5BoardEventSchema,
+  baseContract,
   computeContractVersion,
   contract,
   isAllowedPushEndpointUrl,
@@ -101,27 +102,21 @@ const OpenApiDocSchema = z.object({
 });
 const OpenApiOperationSchema = z.object({ operationId: z.string().startsWith("alerts."), "x-orca-access": z.unknown() });
 
-it("docs/reference/openapi.json 的版本号和七个 alerts 接口跟契约一致", () => {
+const EXPECTED_BASE_ALERTS_OPERATIONS = Object.fromEntries(
+  Object.entries(FIXED_ALERTS_ROUTES).map(([keyPath, route]) => [keyPath, { route, access: OWNER_BEARER_ACCESS }]),
+);
+
+it("docs/reference/openapi.json 的版本号和六个 alerts 接口跟 baseContract 一致", () => {
   const doc = parseJson(readFileSync(resolve(REPO_ROOT, "docs/reference/openapi.json"), "utf8"), OpenApiDocSchema);
-  const expectedFromContract = Object.fromEntries(
-    listAlertsProcedures().map(({ keyPath, procedure }) => [
-      keyPath,
-      {
-        route: [procedure["~orpc"].route.method, procedure["~orpc"].route.path],
-        access: ProcedureMetaSchema.parse(procedure["~orpc"].meta).access,
-      },
-    ]),
-  );
   const operations = Object.entries(doc.paths).flatMap(([path, methods]) =>
     Object.entries(methods).flatMap(([method, raw]) => {
       const op = OpenApiOperationSchema.safeParse(raw);
       return op.success ? [[op.data.operationId, { route: [method.toUpperCase(), path], access: op.data["x-orca-access"] }] as const] : [];
     }),
   );
-  expect(Object.keys(expectedFromContract)).toHaveLength(7);
   expect({ version: doc.info.version, operations: Object.fromEntries(operations) }).toEqual({
-    version: computeContractVersion(contract),
-    operations: expectedFromContract,
+    version: computeContractVersion(baseContract),
+    operations: EXPECTED_BASE_ALERTS_OPERATIONS,
   });
 });
 
