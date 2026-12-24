@@ -12,7 +12,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
-import { expect, vi } from "vitest";
 import { z } from "zod";
 import { sendProcessGroupSignal } from "../adapters/bounded-command.ts";
 import type { RunningServer } from "../index.ts";
@@ -85,34 +84,28 @@ export interface BothSides {
 export const FINE_BOTH: BothSides = { inspect: "healthy", board: null };
 export const STALLED_BOTH: BothSides = { inspect: "silent_timeout", board: "stalled" };
 
-async function readBoth(server: RunningServer, addresses: readonly string[]): Promise<Record<string, BothSides>> {
-  await server.boardService.pollMachinesOnce();
-  const verdictAt = await inspectByAddress(server);
-  const entries = await Promise.all(addresses.map(async (address) => {
-    const sides: BothSides = { inspect: verdictAt(address).reasonKind ?? "healthy", board: (await boardAgent(server, address)).anomaly };
-    return [address, sides] as const;
-  }));
-  return Object.fromEntries(entries);
-}
-
-const SETTLE = { timeout: 5_000, interval: 200 } as const;
-
-/** 等到看板和巡检两边都是 `expected` 写的那样。 */
-export async function expectBothSides(server: RunningServer, expected: Readonly<Record<string, BothSides>>, message: string): Promise<void> {
-  await vi.waitFor(async () => {
-    expect(await readBoth(server, Object.keys(expected)), message).toEqual(expected);
-  }, SETTLE);
+/** 走一轮设备轮询后，两边各读一次。给 expect.poll 用。 */
+export function readBothSides(server: RunningServer, addresses: readonly string[]): () => Promise<Record<string, BothSides>> {
+  return async () => {
+    await server.boardService.pollMachinesOnce();
+    const verdictAt = await inspectByAddress(server);
+    const entries = await Promise.all(addresses.map(async (address) => {
+      const sides: BothSides = { inspect: verdictAt(address).reasonKind ?? "healthy", board: (await boardAgent(server, address)).anomaly };
+      return [address, sides] as const;
+    }));
+    return Object.fromEntries(entries);
+  };
 }
 
 /** 从现在起数每个终端的屏幕被读了几次；`textOf` 给第几次读（从 1 起）回什么。要在 prepare 里调。 */
-export function countScreenReads(scene: WatchdogScene, textOf: (address: string, nth: number) => string): (address: string) => number {
+export function countScreenReads(scene: WatchdogScene, textOf: (nth: number) => string): (address: string) => number {
   const reads = new Map<string, number>();
   Object.assign(scene.client, {
     readTerminalScreen: (params: { readonly terminal: string }) => {
       const address = params.terminal.replace(/^m1:/u, "");
       const nth = (reads.get(address) ?? 0) + 1;
       reads.set(address, nth);
-      return Promise.resolve({ text: textOf(address, nth), complete: true, how: "fake-tail", why: null });
+      return Promise.resolve({ text: textOf(nth), complete: true, how: "fake-tail", why: null });
     },
   });
   return (address) => reads.get(address) ?? 0;
