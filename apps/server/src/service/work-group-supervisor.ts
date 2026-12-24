@@ -18,6 +18,7 @@ import type { GitRunner } from "../adapters/project-resolver-git.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
+import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
 import { createWorktreeReapGate } from "./work-group-gc-sweep.ts";
 import type { QuotaService } from "./quota-service.ts";
 import type { AccountSelectionRuntime } from "./work-group-account-runtime.ts";
@@ -39,6 +40,8 @@ export interface WorkGroupSupervisorOptions {
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly accountBindings: readonly AccountBindingEntry[];
+  /** 当前生效的编排配置；给了就每一轮开头取一次，上面三张表不再看。 */
+  readonly getOrchestration?: () => Pick<LiveOrchestrationTables, "roles" | "aiPrograms" | "accountBindings">;
   readonly quotaService?: QuotaService;
   readonly authService?: AuthService;
   readonly accountRuntime?: AccountSelectionRuntime;
@@ -99,6 +102,7 @@ function noticeMatchesFilter(notice: SupervisorNotice, filter: WaitAllNoticeFilt
 
 export class WorkGroupSupervisor {
   private readonly scanDeps: SupervisorScanDeps;
+  private readonly getOrchestration: WorkGroupSupervisorOptions["getOrchestration"];
   private readonly logger: ServerLogger;
   private readonly marks: DeliveredReportMarks;
   private readonly seenNoticeKeys = new Set<string>();
@@ -117,6 +121,7 @@ export class WorkGroupSupervisor {
     const limits = options.limits ?? DEFAULT_ORCHESTRATION_LIMITS;
     const now = options.now ?? (() => new Date());
     this.logger = options.logger;
+    this.getOrchestration = options.getOrchestration;
     this.scanDeps = {
       herdrClient: options.herdrClient,
       herdrDispatch: options.herdrDispatch,
@@ -196,11 +201,18 @@ export class WorkGroupSupervisor {
     }
   }
 
+  /** 这一轮用的依赖。只挑三张表：当前配置里还有 limits 等别的项，那些改了要重启。 */
+  private roundDeps(): SupervisorScanDeps {
+    if (this.getOrchestration === undefined) return this.scanDeps;
+    const { roles, aiPrograms, accountBindings } = this.getOrchestration();
+    return { ...this.scanDeps, roles, aiPrograms, accountBindings };
+  }
+
   private async executeSingleScan(includeMainAhead: boolean): Promise<void> {
     if (this.isClosed()) return;
     const at = this.scanDeps.now().toISOString();
     try {
-      const outcome = await runSupervisorScan(this.scanDeps, { includeMainAhead });
+      const outcome = await runSupervisorScan(this.roundDeps(), { includeMainAhead });
       if (this.isClosed()) return;
       this.lastRosters = outcome.rosters;
       const examined = outcome.rosters.map((roster) => findLeadTerminal(outcome.terminals, roster.leadTerminalId)?.address);

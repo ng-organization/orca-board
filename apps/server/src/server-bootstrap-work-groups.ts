@@ -10,6 +10,7 @@ import type { PerMachineSerialQueue } from "./adapters/remote-file-slice-reader.
 import type { StoragePort } from "./adapters/sqlite-store.ts";
 import type { ServerConfig } from "./adapters/config.ts";
 import type { LoadedOrchestrationConfig } from "@orca-board/host-runtime";
+import type { LiveOrchestrationTables } from "./service/orchestration-config-holder.ts";
 import type { AuthService } from "./service/auth-service.ts";
 import { createBoardService, type BoardService } from "./service/board-service.ts";
 import { createBoardEventBus, type BoardEventBus } from "./service/event-bus.ts";
@@ -34,6 +35,7 @@ function registerDeviceRevocationCleanup(
 
 export function createCoreBoardAndWorkGroups(params: {
   readonly config: ServerConfig; readonly orchestration: LoadedOrchestrationConfig;
+  readonly getOrchestration: () => LiveOrchestrationTables;
   readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
   readonly projectResolver: ProjectResolverPort; readonly store: StoragePort;
   readonly authService: AuthService; readonly quotaService?: QuotaService;
@@ -69,7 +71,7 @@ export function createCoreBoardAndWorkGroups(params: {
   const workGroupService = createWorkGroupService({
     herdrClient: params.herdrClient, herdrDispatch: params.herdrDispatch, boardService, store: params.store, eventBus,
     configVersion: params.orchestration.version, roles: params.orchestration.roles, aiPrograms: params.orchestration.aiPrograms,
-    workflow: params.orchestration.workflow, accountBindings: params.orchestration.accountBindings,
+    workflow: params.orchestration.workflow, accountBindings: params.orchestration.accountBindings, getOrchestration: params.getOrchestration,
     projectResolver: params.projectResolver, mergeConfig: params.orchestration.merge,
     projectOverrides: params.orchestration.projectOverrides, projectMergeMethodOrigins: params.orchestration.projectMergeMethodOrigins,
     ...(params.githubMergeAdapter !== undefined ? { githubMergeAdapter: params.githubMergeAdapter } : {}),
