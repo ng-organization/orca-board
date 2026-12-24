@@ -20,7 +20,8 @@ let server: Server | undefined;
 
 beforeEach(() => {
   tempDir = mkdtempSync(join(tmpdir(), "orca-remote-history-"));
-  env = { PATH: process.env["PATH"], HOME: tempDir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  // 提交时间钉在同一秒：互为祖先的跟踪引用跨了秒，第一次问远端会没有答案、多问两次（#1714），红不红就看机器快慢。
+  env = { PATH: process.env["PATH"], HOME: tempDir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_COMMITTER_DATE: "@1700000000 +0000" };
   gitBin = resolveNonShimGitBinary("git", env);
   oldRepo = createBare("old.git");
   localRepo = join(tempDir, "local");
