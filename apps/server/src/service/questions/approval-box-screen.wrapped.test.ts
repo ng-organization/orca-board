@@ -101,6 +101,58 @@ it.each([
   });
 });
 
+it.each([
+  {
+    label: '首行尾 /home/dev 接纯空格续行     2  "（正文数字开头）',
+    safeTail: " /opt/dev",
+    homeTail: " /home/dev",
+    nextRow: '    2  "',
+  },
+  {
+    label: '首行尾 /home/dev 接纯空格续行     - x"（正文减号开头）',
+    safeTail: " /opt/dev",
+    homeTail: " /home/dev",
+    nextRow: '    - x"',
+  },
+  {
+    label: '首行尾 /home/ 接纯空格续行     42  "（正文数字开头）',
+    safeTail: " /opt/",
+    homeTail: " /home/",
+    nextRow: '    42  "',
+  },
+  {
+    label: '首行尾 /ho 接加号后带空格续行    + me/dev/a.txt"',
+    safeTail: " /op",
+    homeTail: " /ho",
+    nextRow: '   + me/dev/a.txt"',
+  },
+  {
+    label: '首行尾 /ho 接行号加号后带空格续行  2 + me/dev/a.txt"',
+    safeTail: " /op",
+    homeTail: " /ho",
+    nextRow: ' 2 + me/dev/a.txt"',
+  },
+  {
+    label: '首行尾 /ho 接单空格行号续行  2 me/dev/a.txt"',
+    safeTail: " /op",
+    homeTail: " /ho",
+    nextRow: ' 2 me/dev/a.txt"',
+  },
+])("第 5 条（改动）：改文件框满宽折行边栏与纯空格续行边界（$label）判只读 home-path", ({
+  safeTail,
+  homeTail,
+  nextRow,
+}) => {
+  const safeScreen = buildWrappedEditScreen(safeTail, nextRow, FULL_EDIT_COLUMNS);
+  expect(readApprovalBox(safeScreen, wrapTerminal()).ok).toBe(true);
+
+  const brokenScreen = buildWrappedEditScreen(homeTail, nextRow, FULL_EDIT_COLUMNS);
+  expect(readApprovalBox(brokenScreen, wrapTerminal())).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
+
 it("第 4 条（改动）：无改动栏时框上方同一文件有两处没出结果的折行 Update(…)，判只读 pending", () => {
   const singleBase = claudeScreen("approval-edit-single");
   const longDir = `${"sub-folder/".repeat(17)}pkg/`;
@@ -114,6 +166,39 @@ it("第 4 条（改动）：无改动栏时框上方同一文件有两处没出�
   const longMsg = `approve Update: ${REPO_DIR}/${longDir}inventory.txt`;
   expect(readApprovalBox(singleWrapped, wrapTerminal(longMsg)).ok).toBe(true);
   expect(readApprovalBox(doubleWrapped, wrapTerminal(longMsg))).toEqual({
+    ok: false,
+    reason: "pending",
+  });
+});
+
+it.each([
+  {
+    label: "首行恰在 (dashboard) 右括号后折行",
+    wrappedCall: `● Update(apps/web/src/app/${"sub-folder/".repeat(13)}(dashboard)\n  /page.tsx)`,
+    boxSubtitle: ` apps/web/src/app/${"sub-folder/".repeat(13)}(dashboard)\n /page.tsx`,
+    relPath: `apps/web/src/app/${"sub-folder/".repeat(13)}(dashboard)/page.tsx`,
+  },
+  {
+    label: "次行续行恰在 (dashboard) 右括号后折到第三行",
+    wrappedCall: `● Update(apps/web/src/app/${"sub-folder/".repeat(13)}\n  area/(dashboard)\n  /page.tsx)`,
+    boxSubtitle: ` apps/web/src/app/${"sub-folder/".repeat(13)}area/(dashboard)\n /page.tsx`,
+    relPath: `apps/web/src/app/${"sub-folder/".repeat(13)}area/(dashboard)/page.tsx`,
+  },
+])("第 4 条（改动）：框上方两处没出结果的 Update(…) 路径含 ) 且$label 时判只读 pending", ({
+  wrappedCall,
+  boxSubtitle,
+  relPath,
+}) => {
+  const singleBase = claudeScreen("approval-edit-single");
+  const singleWrapped = replaceFragment(
+    replaceFragment(singleBase, "● Update(inventory.txt)", wrappedCall),
+    "\n Edit file\n inventory.txt\n",
+    `\n Edit file\n${boxSubtitle}\n`,
+  );
+  const doubleWrapped = `${wrappedCall}\n\n${singleWrapped}`;
+  const targetMsg = `approve Update: ${REPO_DIR}/${relPath}`;
+  expect(readApprovalBox(singleWrapped, wrapTerminal(targetMsg)).ok).toBe(true);
+  expect(readApprovalBox(doubleWrapped, wrapTerminal(targetMsg))).toEqual({
     ok: false,
     reason: "pending",
   });

@@ -8,16 +8,22 @@ import { claudeScreen } from "./questions.claude-terminal-test-fixture.ts";
 
 const DEV_HOME = "/home/dev";
 const REPO_CWD = `${DEV_HOME}/demo-repo`;
-const BASE_CMD_ROW = "\n touch demo.txt && ls\n";
+const DEFAULT_BASH_CMD = "touch demo.txt && ls";
+const BASE_CMD_ROW = `\n ${DEFAULT_BASH_CMD}\n`;
+const BASE_DESC_ROW = "\n Create demo.txt and list directory contents\n";
 const APPROVAL_COLS = 120;
 
-function bashApprovalTerminal(command: string): ApprovalTerminal {
+function bashApprovalTerminal(
+  command: string,
+  homeDir = DEV_HOME,
+  cwd = REPO_CWD,
+): ApprovalTerminal {
   return {
     state: "blocked",
     kind: "permission",
     message: `approve Bash: ${command}`,
-    cwd: REPO_CWD,
-    homeDir: DEV_HOME,
+    cwd,
+    homeDir,
   };
 }
 
@@ -29,6 +35,14 @@ function withBashRows(rows: readonly string[]): string {
   return base.replace(BASE_CMD_ROW, () => `\n${rows.join("\n")}\n`);
 }
 
+function withBashDescriptionRows(rows: readonly string[]): string {
+  const base = claudeScreen("approval");
+  if (!base.includes(BASE_DESC_ROW)) {
+    throw new Error("approval 画面缺少默认说明行");
+  }
+  return base.replace(BASE_DESC_ROW, () => `\n${rows.join("\n")}\n`);
+}
+
 function requireClickableBox(screen: string, command: string): ApprovalBox {
   const reading = readApprovalBox(screen, bashApprovalTerminal(command));
   if (!reading.ok) {
@@ -37,16 +51,14 @@ function requireClickableBox(screen: string, command: string): ApprovalBox {
   return reading.box;
 }
 
-function buildWrappedApprovalPair(
+function buildWrappedDescriptionScreen(
   tail: string,
   continuation: string,
   firstRowCols: number,
-): { readonly screen: string; readonly command: string } {
-  const prefix = ' │ cat "';
+): string {
+  const prefix = ' Read "';
   const filler = "a".repeat(firstRowCols - prefix.length - tail.length);
-  const screen = withBashRows([`${prefix}${filler}${tail}`, ` │ ${continuation}`]);
-  const command = `cat "${filler}${tail}${continuation}`;
-  return { screen, command };
+  return withBashDescriptionRows([`${prefix}${filler}${tail}`, ` ${continuation}`]);
 }
 
 it.each([
@@ -58,7 +70,7 @@ it.each([
   { command: "cat /tmp/../home/dev/a.txt" },
   { command: "cat /home/dev/../other/a.txt" },
 ])("第 5 条（改动）：路径中间含 . 或 .. 段并指向主目录或 root（$command）判只读 home-path", ({ command }) => {
-  expect(readApprovalBox(claudeScreen("approval"), bashApprovalTerminal("touch demo.txt && ls")).ok).toBe(true);
+  expect(readApprovalBox(claudeScreen("approval"), bashApprovalTerminal(DEFAULT_BASH_CMD)).ok).toBe(true);
   const mutated = withBashRows([` ${command}`]);
   expect(readApprovalBox(mutated, bashApprovalTerminal(command))).toEqual({
     ok: false,
@@ -111,11 +123,27 @@ it.each([
     cols: APPROVAL_COLS - 2,
   },
   {
+    label: "断在 root 中间 sub/../../../ro + ot/a.txt",
+    safeTail: " sub/../../../va",
+    safeNext: 'r/a.txt"',
+    badTail: " sub/../../../ro",
+    badNext: 'ot/a.txt"',
+    cols: APPROVAL_COLS - 2,
+  },
+  {
     label: "断在用户名中间 /srv/./../Users/ot + her/x",
     safeTail: " /srv/./../share/ot",
     safeNext: 'her/x"',
     badTail: " /srv/./../Users/ot",
     badNext: 'her/x"',
+    cols: APPROVAL_COLS - 2,
+  },
+  {
+    label: "断在 Users 中间 /srv/./../Us + ers/other/x",
+    safeTail: " /srv/./../sh",
+    safeNext: 'are/other/x"',
+    badTail: " /srv/./../Us",
+    badNext: 'ers/other/x"',
     cols: APPROVAL_COLS - 2,
   },
   {
@@ -126,19 +154,117 @@ it.each([
     badNext: 'ops/a.txt"',
     cols: APPROVAL_COLS - 8,
   },
-])("第 5 条（改动）：路径中间含 . 或 .. 的主目录在折行处断开（$label）判只读 home-path", ({
+  {
+    label: "短 8 列提前折行断在自己主目录与后缀之间 /home/dev + ops/a.txt",
+    safeTail: " /opt/dev",
+    safeNext: 'ops/a.txt"',
+    badTail: " /home/dev",
+    badNext: 'ops/a.txt"',
+    cols: APPROVAL_COLS - 8,
+  },
+])("第 5 条（改动）：Bash 说明段主目录在折行处断开（$label）判只读 home-path", ({
   safeTail,
   safeNext,
   badTail,
   badNext,
   cols,
 }) => {
-  const safe = buildWrappedApprovalPair(safeTail, safeNext, cols);
-  expect(readApprovalBox(safe.screen, bashApprovalTerminal(safe.command)).ok).toBe(true);
+  const safeScreen = buildWrappedDescriptionScreen(safeTail, safeNext, cols);
+  expect(readApprovalBox(safeScreen, bashApprovalTerminal(DEFAULT_BASH_CMD)).ok).toBe(true);
 
-  const bad = buildWrappedApprovalPair(badTail, badNext, cols);
-  expect(readApprovalBox(bad.screen, bashApprovalTerminal(bad.command))).toEqual({
+  const badScreen = buildWrappedDescriptionScreen(badTail, badNext, cols);
+  expect(readApprovalBox(badScreen, bashApprovalTerminal(DEFAULT_BASH_CMD))).toEqual({
     ok: false,
     reason: "home-path",
   });
+});
+
+it.each([
+  {
+    label: "homeDir=/Users/alice 跑 cat /Users/alice\\ smith/a.txt",
+    rows: [" cat /Users/alice\\ smith/a.txt"],
+    command: "cat /Users/alice\\ smith/a.txt",
+    homeDir: "/Users/alice",
+    cwd: "/Users/alice/demo-repo",
+  },
+  {
+    label: "cat /home/dev\\ops/a.txt",
+    rows: [" cat /home/dev\\ops/a.txt"],
+    command: "cat /home/dev\\ops/a.txt",
+    homeDir: DEV_HOME,
+    cwd: REPO_CWD,
+  },
+  {
+    label: "cat /home/dev\\ 换行 ops/a.txt",
+    rows: [" cat /home/dev\\", " ops/a.txt"],
+    command: "cat /home/dev\\\nops/a.txt",
+    homeDir: DEV_HOME,
+    cwd: REPO_CWD,
+  },
+  {
+    label: "cat /home/dev/./../other/a.txt",
+    rows: [" cat /home/dev/./../other/a.txt"],
+    command: "cat /home/dev/./../other/a.txt",
+    homeDir: DEV_HOME,
+    cwd: REPO_CWD,
+  },
+  {
+    label: "cat /home/dev/demo-repo/../../other/a.txt",
+    rows: [" cat /home/dev/demo-repo/../../other/a.txt"],
+    command: "cat /home/dev/demo-repo/../../other/a.txt",
+    homeDir: DEV_HOME,
+    cwd: REPO_CWD,
+  },
+  {
+    label: 'cat "/home/dev/a b/../../../other/x"',
+    rows: [' cat "/home/dev/a b/../../../other/x"'],
+    command: 'cat "/home/dev/a b/../../../other/x"',
+    homeDir: DEV_HOME,
+    cwd: REPO_CWD,
+  },
+  {
+    label: "homeDir=C:\\Users\\dev 下 C:\\Users\\dev\\..\\other\\a.txt",
+    rows: [" cat C:\\Users\\dev\\..\\other\\a.txt"],
+    command: "cat C:\\Users\\dev\\..\\other\\a.txt",
+    homeDir: "C:\\Users\\dev",
+    cwd: "C:\\Users\\dev\\demo-repo",
+  },
+  {
+    label: "cat ..\\..\\USERS\\other\\a.txt",
+    rows: [" cat ..\\..\\USERS\\other\\a.txt"],
+    command: "cat ..\\..\\USERS\\other\\a.txt",
+    homeDir: DEV_HOME,
+    cwd: REPO_CWD,
+  },
+])("第 5 条（改动）：POSIX 主目录反斜杠、含 .. 段或大写 USERS（$label）判只读 home-path", ({
+  rows,
+  command,
+  homeDir,
+  cwd,
+}) => {
+  expect(readApprovalBox(claudeScreen("approval"), bashApprovalTerminal(DEFAULT_BASH_CMD, homeDir, cwd)).ok).toBe(true);
+  const mutated = withBashRows(rows);
+  expect(readApprovalBox(mutated, bashApprovalTerminal(command, homeDir, cwd))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
+
+it.each([
+  {
+    label: "cd /home/dev/demo-repo && cat ../notes.txt",
+    command: "cd /home/dev/demo-repo && cat ../notes.txt",
+    expectedShown: "cd ~/demo-repo && cat ../notes.txt",
+  },
+  {
+    label: 'cat "/home/dev/My Docs/a.txt"',
+    command: 'cat "/home/dev/My Docs/a.txt"',
+    expectedShown: 'cat "~/My Docs/a.txt"',
+  },
+])("第 5 条（改动）：防改过头——干净自己主目录路径（$label）照样能点并换成 ~", ({ command, expectedShown }) => {
+  const screen = withBashRows([` ${command}`]);
+  const box = requireClickableBox(screen, command);
+  expect(box.shown).toContain(expectedShown);
+  expect(box.shown).not.toContain(DEV_HOME);
+  expect(box.original).toContain(command);
 });
