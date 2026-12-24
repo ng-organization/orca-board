@@ -2,7 +2,7 @@
 import { posix } from "node:path";
 import { normalizeGitRemoteUrl, type AccountBindingEntry, type CommandSandboxRefusal } from "@orca-board/contract";
 import { SECRET_LOCATIONS } from "@orca-board/host-runtime";
-import { checkCommandSandbox } from "./precheck.ts";
+import { checkCommandSandbox, isOutsideGit } from "./precheck.ts";
 
 interface PlanInput {
   /** 在那台电脑上跑一个程序。超时的 `code` 是 null。 */
@@ -13,9 +13,22 @@ interface PlanInput {
   readonly account: Pick<AccountBindingEntry, "adapter" | "accountRef"> | null;
 }
 
-/** 按主目录写得出路径的每一处；只按文件名认的写不成 `credentials.files` 的一条。 */
-const CREDENTIAL_FILES: readonly string[] = SECRET_LOCATIONS.flatMap((location) =>
-  location.kind === "file_name" ? [] : [`~/${location.path}`]);
+type FileName = Extract<(typeof SECRET_LOCATIONS)[number], { kind: "file_name" }>;
+/** 任何目录里的这个名字。沙箱认通配，比对不分大小写（2.1.357 真跑核过）。 */
+const anywhere = (name: string): string => `/**/${name}`;
+const pattern = ({ name, match }: FileName): string => anywhere(match === "prefix" ? `${name}*` : name);
+
+/** 写进 `credentials.files`：使用者自己放开过也压不过。带例外的写不进这里，它没法留例外。 */
+const CREDENTIAL_FILES: readonly string[] = SECRET_LOCATIONS.flatMap((location) => {
+  if (location.kind !== "file_name") return [`~/${location.path}`];
+  return location.except.length === 0 ? [pattern(location)] : [];
+});
+/** 带例外的：走 `filesystem.denyRead`，例外的几个名字再放开。 */
+const EXCEPTED = SECRET_LOCATIONS.flatMap((location) => (location.kind === "file_name" && location.except.length > 0 ? [location] : []));
+const EXCEPTED_SECRETS = {
+  denyRead: EXCEPTED.map((location) => pattern(location)),
+  allowRead: EXCEPTED.flatMap((location) => location.except.map((name) => anywhere(name))),
+};
 
 async function askLine({ exec }: PlanInput, argv: readonly string[]): Promise<string | null> {
   const { code, stdout } = await exec(argv);
@@ -28,8 +41,9 @@ async function findClaudeConfigDir(input: PlanInput): Promise<string | null> {
   const { account } = input;
   const adapter = account?.adapter ?? "default";
   if (adapter === "default") {
-    const set = await askLine(input, ["printenv", "CLAUDE_CONFIG_DIR"]);
-    if (set !== null) return set;
+    const { code, stdout } = await input.exec(["printenv", "CLAUDE_CONFIG_DIR"]);
+    // 退出码 1 才是没设；没问成的不能当没设。
+    if (code !== 1) return code === 0 && stdout.trim() !== "" ? stdout.trim() : null;
   }
   const home = await askLine(input, ["printenv", "HOME"]);
   if (home === null) return null;
@@ -46,16 +60,27 @@ async function readTextFile({ exec }: PlanInput, path: string): Promise<string |
   return read.stdout;
 }
 
-/** 远端的主机名，不带端口；本机路径和认不出的写法没有。 */
-async function remoteHosts({ exec }: PlanInput, cwd: string): Promise<readonly string[]> {
+/** 远端的主机名，不带端口；本机路径和认不出的写法没有。问不到回 null。 */
+async function remoteHosts({ exec }: PlanInput, cwd: string): Promise<readonly string[] | null> {
   const { code, stdout } = await exec(["git", "-C", cwd, "remote", "-v"]);
-  if (code !== 0) return [];
+  if (code !== 0) return null;
   const hosts = stdout.split("\n").flatMap((line) => {
     const url = line.split(/\s+/u)[1];
     const host = url === undefined ? undefined : normalizeGitRemoteUrl(url)?.split("/")[0]?.replace(/:\d+$/u, "");
     return host === undefined ? [] : [host];
   });
   return [...new Set(hosts)];
+}
+
+/** 公用 `.git` 和远端。少问到一样就少一条「不许」，所以回 null；只有确认不是 git 仓库才许没有。 */
+async function repository(input: PlanInput, cwd: string): Promise<{ readonly gitCommonDir: string; readonly remoteHosts: readonly string[] } | null> {
+  const argv = ["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"];
+  const { code, stdout } = await input.exec(argv);
+  if (code === 128) return await isOutsideGit(input.exec, cwd) ? { gitCommonDir: cwd, remoteHosts: [] } : null;
+  const gitCommonDir = stdout.trim();
+  if (code !== 0 || gitCommonDir === "") return null;
+  const hosts = await remoteHosts(input, cwd);
+  return hosts === null ? null : { gitCommonDir, remoteHosts: hosts };
 }
 
 export async function planCommandSandbox(input: PlanInput): Promise<
@@ -65,6 +90,7 @@ export async function planCommandSandbox(input: PlanInput): Promise<
       readonly places: {
         readonly cwd: string; readonly gitCommonDir: string;
         readonly remoteHosts: readonly string[]; readonly credentialFiles: readonly string[];
+        readonly exceptedSecrets: typeof EXCEPTED_SECRETS;
       };
     }
 > {
@@ -80,9 +106,7 @@ export async function planCommandSandbox(input: PlanInput): Promise<
   });
   if (!checked.ok) return checked;
   if (cwd === undefined) return { ok: false, reason: "no_working_directory" };
-  const common = await askLine(input, ["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  return {
-    ok: true,
-    places: { cwd, gitCommonDir: common ?? cwd, remoteHosts: await remoteHosts(input, cwd), credentialFiles: CREDENTIAL_FILES },
-  };
+  const repo = await repository(input, cwd);
+  if (repo === null) return { ok: false, reason: "check_failed" };
+  return { ok: true, places: { cwd, ...repo, credentialFiles: CREDENTIAL_FILES, exceptedSecrets: EXCEPTED_SECRETS } };
 }

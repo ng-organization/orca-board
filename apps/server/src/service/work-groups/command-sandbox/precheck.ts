@@ -40,6 +40,7 @@ const SettingsSchema = HooksFileSchema.extend({
     network: z.object({ httpProxyPort: z.unknown(), socksProxyPort: z.unknown() }).partial().optional(),
   }).optional(),
   enabledPlugins: z.record(z.string(), z.unknown()).optional(),
+  extraKnownMarketplaces: z.record(z.string(), z.unknown()).optional(),
 });
 
 const InstalledPluginsSchema = z.object({
@@ -50,6 +51,11 @@ const PluginHooksSchema = z.union([z.string(), HookEventsSchema]);
 const PluginManifestSchema = z.object({
   name: z.string().optional(),
   hooks: z.union([PluginHooksSchema, z.array(PluginHooksSchema)]).optional(),
+});
+
+const KnownMarketplacesSchema = z.record(z.string(), z.object({ installLocation: z.string() }));
+const MarketplaceSchema = z.object({
+  plugins: z.array(z.object({ name: z.string(), hooks: PluginManifestSchema.shape.hooks })),
 });
 
 /** 设置没查成。没查成不等于没有，一律算没过。 */
@@ -82,12 +88,23 @@ async function findFiles({ exec }: CommandSandboxCheckInput, dir: string, ...fil
 }
 
 /**
+ * git 退出 128 不只是「不是仓库」：`dubious ownership`、工作树登记坏了也是它。
+ * 这个目录和上面每一层都确认没有 `.git`，才算不是仓库。
+ */
+export async function isOutsideGit(exec: CommandSandboxCheckInput["exec"], cwd: string): Promise<boolean> {
+  for (let dir = cwd; ; dir = posix.dirname(dir)) {
+    if ((await exec(["test", "-e", posix.join(dir, ".git")])).code !== 1) return false;
+    if (dir === posix.dirname(dir)) return true;
+  }
+}
+
+/**
  * 「项目本机」那份放在仓库根目录；在工作树里起的，放在主检出的根目录（https://code.claude.com/docs/en/settings）。
  * 起的那个目录里的也读：旧版本留下的 Claude 还认。
  */
 async function localSettingsRoots({ exec }: CommandSandboxCheckInput, cwd: string): Promise<readonly string[]> {
   const { code, stdout } = await exec(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
-  if (code === 128) return [cwd]; // 不是 git 仓库
+  if (code === 128 && await isOutsideGit(exec, cwd)) return [cwd];
   const [topLevel = "", commonDir = ""] = stdout.split("\n");
   if (code !== 0 || topLevel === "" || commonDir === "") throw new SettingsUnreadableError("The main checkout could not be located");
   return [cwd, topLevel, ...(posix.basename(commonDir) === ".git" ? [posix.dirname(commonDir)] : [])];
@@ -142,16 +159,44 @@ async function unlistedPluginManagesBash(input: CommandSandboxCheckInput, cwd: s
   return false;
 }
 
-/** 从市场装的插件：写明开着才算。 */
-async function marketplacePluginManagesBash(input: CommandSandboxCheckInput, enabledPlugins: EnabledPlugins): Promise<boolean> {
+/**
+ * 市场清单里这个插件的那一条。Claude 以磁盘上现在的清单为准：读不到清单或里面没有这一条，它整个插件都不加载
+ * （2.1.357 真装一个试的）。登记过、声明过的市场读不到就算没查成；两处都没提过的回 null，它的插件本来就不加载。
+ */
+async function marketplaceEntry(input: CommandSandboxCheckInput, id: string, declared: EnabledPlugins) {
+  const at = id.lastIndexOf("@");
+  const [name, market] = [id.slice(0, at), id.slice(at + 1)];
+  const pluginsDir = posix.join(input.claudeConfigDir, "plugins");
+  const known = await readJson(input, posix.join(pluginsDir, "known_marketplaces.json"), KnownMarketplacesSchema);
+  const location = known?.[market]?.installLocation;
+  if (location === undefined) {
+    // claude.ai 上托管的市场记在另一张表里，清单放在哪没核过。
+    const hosted = await readJson(input, posix.join(pluginsDir, "known_marketplaces_claudeai.json"), z.record(z.string(), z.unknown()));
+    if (declared[market] === undefined && hosted?.[market] === undefined) return null;
+    throw new SettingsUnreadableError("A marketplace of an enabled plugin has no known location");
+  }
+  const path = location.endsWith(".json") ? location : posix.join(location, ".claude-plugin/marketplace.json");
+  const entry = (await readJson(input, path, MarketplaceSchema))?.plugins.find((one) => one.name === name);
+  if (entry === undefined) throw new SettingsUnreadableError("An enabled plugin is not listed by its marketplace");
+  return entry;
+}
+
+/** 从市场装的插件：写明开着才算。清单里那一条的钩子跟插件自己带的都看。 */
+async function marketplacePluginManagesBash(
+  input: CommandSandboxCheckInput, enabledPlugins: EnabledPlugins, declared: EnabledPlugins,
+): Promise<boolean> {
   const ids = Object.keys(enabledPlugins).filter((id) => enabledPlugins[id] !== false && !/@(?:skills-dir|synced|inline)$/u.test(id));
   if (ids.length === 0) return false;
   const installed = await readJson(input, posix.join(input.claudeConfigDir, "plugins/installed_plugins.json"), InstalledPluginsSchema);
-  const installs = ids.map((id) => installed?.plugins[id] ?? []);
-  // 开着却没有安装记录的，有几种情况 Claude 照样会加载，看不到它带什么钩子。
-  if (installs.some((records) => records.length === 0)) throw new SettingsUnreadableError("An enabled plugin has no install record");
-  for (const { installPath } of installs.flat()) {
-    if (await pluginManagesBash(input, installPath, await readManifest(input, installPath))) return true;
+  for (const id of ids) {
+    const records = installed?.plugins[id] ?? [];
+    // 开着却没有安装记录的，有几种情况 Claude 照样会加载，看不到它带什么钩子。
+    if (records.length === 0) throw new SettingsUnreadableError("An enabled plugin has no install record");
+    const entry = await marketplaceEntry(input, id, declared);
+    for (const { installPath } of records) {
+      if (await pluginManagesBash(input, installPath, await readManifest(input, installPath))) return true;
+      if (entry !== null && await pluginManagesBash(input, installPath, entry)) return true;
+    }
   }
   return false;
 }
@@ -174,7 +219,9 @@ async function checkUserSettings(input: CommandSandboxCheckInput, cwd: string): 
   if (settings.every(({ sandbox }) => (sandbox?.excludedCommands ?? []).length === 0)) return null;
   if (settings.some(({ hooks }) => hooks !== undefined && managesBash(hooks))) return "user_settings_conflict";
   const enabledPlugins = Object.fromEntries(settings.flatMap((one) => Object.entries(one.enabledPlugins ?? {})));
-  const isManagedByPlugin = await unlistedPluginManagesBash(input, cwd, enabledPlugins) || await marketplacePluginManagesBash(input, enabledPlugins);
+  const declared = Object.fromEntries(settings.flatMap((one) => Object.entries(one.extraKnownMarketplaces ?? {})));
+  const isManagedByPlugin = await unlistedPluginManagesBash(input, cwd, enabledPlugins)
+    || await marketplacePluginManagesBash(input, enabledPlugins, declared);
   return isManagedByPlugin ? "user_settings_conflict" : null;
 }
 
@@ -193,7 +240,9 @@ export async function checkCommandSandbox(
   const refuse = (reason: CommandSandboxRefusal) => ({ ok: false, reason }) as const;
   if (input.adapter !== "builtin:claude_code") return refuse("not_claude");
   if (input.cwd === undefined) return refuse("no_working_directory");
-  if ((await input.exec(["uname", "-s"])).stdout.trim() !== "Darwin") return refuse("not_macos");
+  const system = await input.exec(["uname", "-s"]);
+  if (system.code !== 0) throw new Error("The operating system could not be asked for");
+  if (system.stdout.trim() !== "Darwin") return refuse("not_macos");
   const versionRefusal = await checkClaudeVersion(input);
   if (versionRefusal !== null) return refuse(versionRefusal);
   try {

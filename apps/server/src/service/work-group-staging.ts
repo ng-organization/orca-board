@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { renderRoleLaunchAssets, type CommandSandboxPlaces, type RenderedRoleFile } from "@orca-board/charters";
+import { renderRoleLaunchAssets, type RenderedRoleFile } from "@orca-board/charters";
 import {
   CONTRACT_VERSION,
   LOCAL_MACHINE_CODE,
@@ -14,8 +14,8 @@ import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.
 import type { ServerLogger } from "../adapters/logger.ts";
 import { writeSpotlightMarkerOnMac } from "./work-group-spotlight.ts";
 import { buildThinOrcaCliScript } from "./work-group-thin-cli.ts";
-import { outputDirPathFor, roleDirsToRemove } from "./work-groups/command-sandbox/output-dir.ts";
-import { planCommandSandbox } from "./work-groups/command-sandbox/plan.ts";
+import { roleDirsToRemove } from "./work-groups/command-sandbox/output-dir.ts";
+import { prepareCommandSandbox, type SandboxPreparation } from "./work-groups/command-sandbox/prepare.ts";
 
 const STAGING_TIMEOUT_SECONDS = 15;
 /** An absolute path of plain characters whose last part starts like the `mktemp` template. */
@@ -37,6 +37,8 @@ export interface StageRoleAssetsInput {
   readonly prompt?: string;
   /** The account binding the command is wrapped in; only read for a role with the command sandbox on. */
   readonly sandboxAccount?: AccountBindingEntry | null;
+  /** Told of a role directory that could not be removed after staging failed. */
+  readonly onLeftoverDir?: (dirPath: string) => Promise<void>;
   /** Start as today even though the role has the command sandbox on: it did not come up with it. */
   readonly withoutCommandSandbox?: boolean;
   /** 不挡投放的小问题（如 Spotlight 标记没写成）记到这里。 */
@@ -191,30 +193,6 @@ async function resolveStagedLaunchCommand(
   return input.wrapCliCommand !== undefined ? input.wrapCliCommand(renderedCommand) : renderedCommand;
 }
 
-interface SandboxPreparation {
-  readonly report?: NonNullable<StagedRoleAssets["commandSandbox"]>;
-  /** Only there when the role is to be started with the sandbox. */
-  readonly places?: CommandSandboxPlaces;
-}
-
-/** Checks the machine and, when everything passes, makes the output directory the sandbox lets the role write. */
-async function prepareCommandSandbox(input: StageRoleAssetsInput, roleDirPath: string): Promise<SandboxPreparation> {
-  if (input.role.commandSandbox !== true || input.withoutCommandSandbox === true) return {};
-  const plan = await atStep(`checking the command sandbox on "${input.hcMachineName}"`, () => planCommandSandbox({
-    exec: async (argv) => {
-      const res = await input.herdrClient.execOnMachine(buildExec(input.hcMachineName, input.isLocal, argv));
-      return { code: res.timed_out ? null : res.code, stdout: res.stdout.toString("utf8") };
-    },
-    adapter: input.program.adapter,
-    cwd: input.cwd,
-    account: input.sandboxAccount ?? null,
-  }));
-  if (!plan.ok) return { report: { enabled: false, reason: plan.reason } };
-  const outputDirPath = outputDirPathFor(roleDirPath);
-  await execChecked(input.herdrClient, input.hcMachineName, input.isLocal, ["mkdir", "-m", "0700", outputDirPath]);
-  return { report: { enabled: true }, places: { ...plan.places, outputDirPath } };
-}
-
 /** The renderer is this repository's own and only speaks of the program and role settings. */
 function renderRoleFiles(
   input: StageRoleAssetsInput, roleDirPath: string, settingsFilePath: string,
@@ -239,7 +217,11 @@ async function populateRoleDirectory(
   const settingsFilePath = posix.join(dirPath, "role-settings.json");
   const credentialFilePath = posix.join(dirPath, "role-credential.json");
   const orcaScriptPath = posix.join(dirPath, "orca");
-  const sandbox = await prepareCommandSandbox(input, dirPath);
+  const sandbox: SandboxPreparation = input.role.commandSandbox !== true || input.withoutCommandSandbox === true ? {} : await prepareCommandSandbox({
+    run: (argv) => input.herdrClient.execOnMachine(buildExec(input.hcMachineName, input.isLocal, argv)),
+    adapter: input.program.adapter, cwd: input.cwd, account: input.sandboxAccount ?? null, roleDirPath: dirPath,
+    warn: (event, reason) => { input.logger?.warn(event, { machine: input.hcMachineName, reason }); },
+  });
   const rendered = renderRoleFiles(input, dirPath, settingsFilePath, sandbox);
   const launchCommand = await resolveStagedLaunchCommand(input, dirPath, rendered.command);
   const credentialJson = `${JSON.stringify({
@@ -274,6 +256,7 @@ async function populateRoleDirectory(
   };
 }
 
+/** Removes every path it can; throws when one of them is still there, so that nobody takes it for gone. */
 export async function removeStagedRoleDir(
   client: HerdrClientPort,
   hcMachineName: string,
@@ -282,9 +265,15 @@ export async function removeStagedRoleDir(
   /** False only when the caller knows no output directory was made next to this one. */
   mayHaveOutputDir = true,
 ): Promise<void> {
+  const left: unknown[] = [];
   for (const path of mayHaveOutputDir ? roleDirsToRemove(dirPath) : [dirPath]) {
-    await client.execOnMachine(buildExec(hcMachineName, isLocal, ["rm", "-rf", "--", path]));
+    try {
+      await execChecked(client, hcMachineName, isLocal, ["rm", "-rf", "--", path]);
+    } catch (err: unknown) {
+      left.push(err);
+    }
   }
+  if (left.length > 0) throw left[0];
 }
 
 export async function stageWorkGroupRoleAssets(
@@ -311,6 +300,7 @@ export async function stageWorkGroupRoleAssets(
     try {
       await removeStagedRoleDir(input.herdrClient, input.hcMachineName, input.isLocal, dirPath, input.role.commandSandbox === true);
     } catch (cleanupErr: unknown) {
+      await input.onLeftoverDir?.(dirPath);
       throw new DescribedError(failure.message, { cause: cleanupErr });
     }
     throw failure;

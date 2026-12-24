@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-a8bd03e441c56e6e",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-a8bd03e441c56e6e. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-9fc720890655a1af",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-9fc720890655a1af. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -9263,7 +9263,9 @@
                       "user_settings_unreadable",
                       "user_proxy_port",
                       "user_settings_conflict",
-                      "sandbox_exec_failed"
+                      "sandbox_exec_failed",
+                      "check_failed",
+                      "output_dir_failed"
                     ],
                     "type": "string"
                   }

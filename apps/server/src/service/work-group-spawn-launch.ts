@@ -11,7 +11,7 @@ import type { WorkGroupResult } from "./work-group-access.ts";
 import { DocBackendUnavailableError } from "./work-group-doc-cas.ts";
 import { SpawnDeliveryError, deliverSpawnPrompt, deliveryNextStep } from "./work-group-spawn-delivery.ts";
 import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-group-gemini-runner.ts";
-import { registerSpawnedMemberInRoster, stopMemberTerminal } from "./work-group-roster-ops.ts";
+import { registerSpawnedMemberInRoster } from "./work-group-roster-ops.ts";
 import { rebindSlotHolderInDoc, type SlotDeps } from "./work-group-slots.ts";
 import type { SpawnPreCheckOutcome, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
 import {
@@ -24,6 +24,7 @@ import { removeStagedRoleDir, stageWorkGroupRoleAssets, type StagedRoleAssets } 
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 import { shownPath } from "./work-group-worktree-helpers.ts";
 import { boundAccount, sandboxStartFailure } from "./work-groups/command-sandbox/launch.ts";
+import { dropExitedAttempt, leftoverDirRecorder } from "./work-groups/command-sandbox/leftover-dir.ts";
 import { watchSandboxedStartup } from "./work-groups/command-sandbox/startup.ts";
 
 interface CommitContext {
@@ -160,6 +161,12 @@ export interface LaunchParams {
   readonly fallbackSelection: FallbackSelection;
 }
 
+function recordLeftover({ deps, input, roster, validated }: LaunchParams) {
+  return leftoverDirRecorder({
+    ...deps, groupId: input.groupId, machineCode: validated.target.machineCode, issueNumber: input.ticket ?? roster.issueNumber,
+  });
+}
+
 async function stageAndRunRole(
   params: LaunchParams, rollbackState: SpawnRollbackState, preparedToken: string, withoutCommandSandbox = false,
 ) {
@@ -191,6 +198,7 @@ async function stageAndRunRole(
     ...(params.input.prompt !== undefined ? { prompt: params.input.prompt } : {}),
     sandboxAccount: boundAccount({ role, machineId: resolveSelectionMachineId(target), bindings: params.deps.accountBindings, localCoreId: params.deps.localCoreId }),
     withoutCommandSandbox,
+    onLeftoverDir: recordLeftover(params),
   });
   rollbackState.staged = staged;
   rollbackState.step = "starting the role terminal";
@@ -212,23 +220,6 @@ function bindAccount(params: LaunchParams, rollbackState: SpawnRollbackState, ad
   rollbackState.accountBound = params.reservation !== null;
 }
 
-/** Stops and removes an attempt that exited before it got the task; nothing of it was registered yet. */
-async function dropExitedAttempt(
-  params: LaunchParams, rollbackState: SpawnRollbackState, attempt: Awaited<ReturnType<typeof stageAndRunRole>>,
-): Promise<void> {
-  const { target } = params.validated;
-  try {
-    await stopMemberTerminal(params.deps.herdrDispatch, attempt.terminal.address);
-  } catch (err: unknown) {
-    // It may still be running: the rollback then has to keep what it occupies.
-    bindAccount(params, rollbackState, attempt.terminal.address);
-    throw err;
-  }
-  rollbackState.terminalAddress = null;
-  await removeStagedRoleDir(params.deps.herdrClient, target.hcMachineName, target.isLocal, attempt.staged.dirPath);
-  rollbackState.staged = null;
-}
-
 /** Starts the role; one that exits with the command sandbox on, before its task, is started once more without it. */
 async function startRole(params: LaunchParams, rollbackState: SpawnRollbackState, preparedToken: string) {
   const first = await stageAndRunRole(params, rollbackState, preparedToken);
@@ -240,7 +231,16 @@ async function startRole(params: LaunchParams, rollbackState: SpawnRollbackState
     bindAccount(params, rollbackState, first.terminal.address);
     return { ...first, commandSandbox: report };
   }
-  await dropExitedAttempt(params, rollbackState, first);
+  const { target } = params.validated, { address } = first.terminal;
+  await dropExitedAttempt({
+    ...params.deps,
+    address,
+    // It may still be running: the rollback then has to keep what it occupies.
+    onStillRunning: () => { bindAccount(params, rollbackState, address); },
+    onStopped: () => { rollbackState.terminalAddress = null; rollbackState.staged = null; },
+    removeDir: () => removeStagedRoleDir(params.deps.herdrClient, target.hcMachineName, target.isLocal, first.staged.dirPath),
+    recordDir: () => recordLeftover(params)(first.staged.dirPath, buildScopedIds(target.machineCode, parseHerdrAddress(address).rawLocalId).agentId),
+  });
   params.deps.logger.warn("work_group_spawn_command_sandbox_start_failed", {
     machine: params.validated.target.hcMachineName, ...(startup.exitCode !== undefined ? { exitCode: startup.exitCode } : {}),
   });
@@ -283,7 +283,7 @@ export async function launchAndCommitRole(params: LaunchParams): Promise<WorkGro
   const rollbackState = emptyRollbackState(false);
   const wtOpt = params.input.worktree !== undefined ? { worktree: params.input.worktree } : {};
   const rollback = (): Promise<string> =>
-    rollbackFailedSpawn({ deps: params.deps, validated: params.validated, rosterBefore: params.roster, ...wtOpt, state: rollbackState, slotSpecs, pendingHolder, machineCtx: params.machineCtx });
+    rollbackFailedSpawn({ deps: params.deps, validated: params.validated, rosterBefore: params.roster, recordLeftover: recordLeftover(params), ...wtOpt, state: rollbackState, slotSpecs, pendingHolder, machineCtx: params.machineCtx });
   params.deps.activePendingSlotHolders.add(pendingHolder);
   try {
     if (slotSpecs.length > 0) {
