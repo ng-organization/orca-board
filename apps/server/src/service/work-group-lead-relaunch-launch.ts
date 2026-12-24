@@ -100,7 +100,7 @@ export function resolveReplacementPlacement(from: {
   const { previous } = from;
   const live = from.terminals.filter((t) => t.state === "live" && t.address !== previous.address);
   const parent = live.some((t) => t.address === previous.parent) ? previous.parent : null;
-  const taken = new Set([...live.map((t) => t.name), previous.name]);
+  const taken = new Set([...live, previous].flatMap((t) => (typeof t.name === "string" ? [t.name] : [])));
   // An unnamed terminal is listed under its address, which is not a name to hand on.
   if (typeof previous.name === "string" && previous.name !== previous.address && TERMINAL_NAME_PATTERN.test(previous.name)) {
     return { name: freeName(previous.name.replace(/-r\d+$/u, ""), taken), parent };
