@@ -1,15 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
-  DEFAULT_LEAD_ROLE_ID, LOCAL_MACHINE_CODE, ORCA_BASE_ROLE_LABEL, ORCA_BASE_TERMINAL_NAME,
+  DEFAULT_LEAD_ROLE_ID, LOCAL_MACHINE_CODE,
   WorkGroupRoleIdentitySchema, WorkGroupRosterDocSchema, normalizeRoleAccountAliases, resolveRoleTargetMachine, workGroupRosterDocName,
   type AccountBindingEntry, type AiProgramEntry, type Identity, type RoleEntry,
   type StartWorkGroupInput, type StartWorkGroupOutput, type WorkGroupDocGroupId,
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
-import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { AuthService } from "./auth-service.ts";
+import { ensureMasterBaseTerminal, holdBaseForLaunch, type BaseTerminalFlight } from "./work-group-base-terminal.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
@@ -24,16 +25,15 @@ import {
 import { appendExplicitEffortArg, resolveRoleEffort } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
 import { stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
-import { buildMachineLookupFromViews, resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
+import { buildMachineLookupFromViews } from "./work-group-terminal-address.ts";
 
-interface BaseTerminalRef { readonly terminalId: string; readonly address: string; }
-export interface BaseTerminalFlight { current: Promise<BaseTerminalRef> | null; }
 export interface DirectLeadLaunchDeps {
   readonly ctx: RosterOpContext; readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
   readonly authService?: AuthService; readonly cleanupTracker: WorkGroupCleanupTracker; readonly baseTerminalFlight?: BaseTerminalFlight;
   readonly roles: readonly RoleEntry[]; readonly aiPrograms: readonly AiProgramEntry[]; readonly accountBindings: readonly AccountBindingEntry[];
   readonly localCoreId: string | null; readonly getApiBaseUrl: () => string; readonly logger: ServerLogger;
 }
+export type { BaseTerminalFlight };
 interface ValidatedDirectLead { readonly role: RoleEntry; readonly program: AiProgramEntry; readonly backendUrl: string; }
 
 function invalidInput(field: string, message: string): WorkGroupServiceError {
@@ -77,63 +77,6 @@ function validateDirectLeadRequest(
   const backendUrl = deps.getApiBaseUrl();
   if (backendUrl.length === 0) return { ok: false, code: "BACKEND_UNAVAILABLE", message: "Master local API URL is unavailable" };
   return { ok: true, value: { role, program, backendUrl } };
-}
-
-function findLiveMasterBase(
-  terminals: readonly HerdrTerminal[],
-  machineCtx: MachineLookupContext,
-): BaseTerminalRef | null {
-  for (const terminal of terminals) {
-    if (terminal.state !== "live") continue;
-    if (terminal.name !== ORCA_BASE_TERMINAL_NAME) continue;
-    if (terminal.labels["orca.role"] !== ORCA_BASE_ROLE_LABEL) continue;
-    const resolved = resolveTerminalRef(terminal.address, machineCtx);
-    if (resolved.terminalId.startsWith(`${LOCAL_MACHINE_CODE}:`)) {
-      return { terminalId: resolved.terminalId, address: resolved.address };
-    }
-  }
-  return null;
-}
-
-async function createMasterBaseTerminal(
-  herdrClient: HerdrClientPort,
-  herdrDispatch: HerdrDispatchPort,
-  machineCtx: MachineLookupContext,
-): Promise<BaseTerminalRef> {
-  // Re-check live terminals so a stale snapshot fetched before a previous launch finished reuses the existing base.
-  const fresh = await herdrClient.listTerminals(true);
-  const existing = findLiveMasterBase(fresh.terminals, machineCtx);
-  if (existing !== null) return existing;
-  // Shared controller base uses keep: true and is reused across work groups; never delete it on group rollback or disband.
-  const created = await herdrDispatch.runTerminal({
-    name: ORCA_BASE_TERMINAL_NAME,
-    noParent: true,
-    keep: true,
-    labels: { "orca.role": ORCA_BASE_ROLE_LABEL },
-    argv: ["bash", "--norc", "--noprofile"],
-  });
-  const resolved = resolveTerminalRef(created.address, machineCtx);
-  return { terminalId: resolved.terminalId, address: created.address };
-}
-
-async function ensureMasterBaseTerminal(
-  herdrClient: HerdrClientPort,
-  herdrDispatch: HerdrDispatchPort,
-  terminals: readonly HerdrTerminal[],
-  machineCtx: MachineLookupContext,
-  flight?: BaseTerminalFlight,
-): Promise<BaseTerminalRef> {
-  const existing = findLiveMasterBase(terminals, machineCtx);
-  if (existing !== null) return existing;
-  if (flight === undefined) return createMasterBaseTerminal(herdrClient, herdrDispatch, machineCtx);
-  if (flight.current !== null) return flight.current;
-  const promise = createMasterBaseTerminal(herdrClient, herdrDispatch, machineCtx);
-  flight.current = promise;
-  try {
-    return await promise;
-  } finally {
-    if (flight.current === promise) flight.current = null;
-  }
 }
 
 async function allocateUniqueGroupId(herdrClient: HerdrClientPort, issueNumber: number): Promise<WorkGroupDocGroupId> {
@@ -285,7 +228,23 @@ export async function startWorkGroupWithDirectLead(
   if (deps.authService === undefined) return { ok: false, code: "BACKEND_UNAVAILABLE", message: "authService unavailable" };
   const validRes = validateDirectLeadRequest(deps, input);
   if (!validRes.ok) return validRes;
-  const { role } = validRes.value;
+  // 从找底座到组记下来（起失败的话到回滚完）都占着它：别的组这时解散不关。
+  const release = await holdBaseForLaunch(deps.ctx.herdrClient);
+  try {
+    return await launchDirectLead(deps, input, validRes.value, issueQueue);
+  } finally {
+    release();
+  }
+}
+
+async function launchDirectLead(
+  deps: DirectLeadLaunchDeps,
+  input: StartWorkGroupInput,
+  validated: ValidatedDirectLead,
+  issueQueue: readonly number[],
+): Promise<WorkGroupResult<StartWorkGroupOutput>> {
+  if (deps.authService === undefined) return { ok: false, code: "BACKEND_UNAVAILABLE", message: "authService unavailable" };
+  const { role } = validated;
   const { base, groupId } = await runLaunchStep("prepare", async () => {
     const listed = await deps.herdrClient.listTerminals(true);
     const machineCtx = buildMachineLookupFromViews({ ...deps.ctx, machines: listed.machines });
@@ -299,7 +258,7 @@ export async function startWorkGroupWithDirectLead(
   const state: LaunchedRoleRollbackState = { staged: null, terminalAddress: null, agentId: null, credentialRegistered: false, tracked: false, docsCreated: false };
   try {
     const token = deps.authService.generateSecretToken();
-    const { staged, terminal } = await stageAndRunLeadTerminal({ deps, groupId, input, validated: validRes.value, baseAddress: base.address, token, state });
+    const { staged, terminal } = await stageAndRunLeadTerminal({ deps, groupId, input, validated, baseAddress: base.address, token, state });
     const { agentId, terminalId } = buildScopedIds(LOCAL_MACHINE_CODE, parseHerdrAddress(terminal.address).rawLocalId);
     state.agentId = agentId;
     deps.authService.registerPreparedCredential({ token, identity: identityRes.data, origin: "restricted_role", boundAgentId: agentId, isWorkerRole: role.toolPolicy === "worker" });
@@ -309,7 +268,7 @@ export async function startWorkGroupWithDirectLead(
     state.docsCreated = true;
     const started = await runLaunchStep("record", () => startWorkGroupInDocs(deps.ctx, { projectId: input.projectId, issueNumber: input.issueNumber, leadTerminalId: terminalId, groupId }, issueQueue));
     await deliverFirstMessage({
-      ...deps, address: terminal.address, prompt: buildLeadInitialPrompt(role, input.prompt), program: validRes.value.program,
+      ...deps, address: terminal.address, prompt: buildLeadInitialPrompt(role, input.prompt), program: validated.program,
       place: { cwd: input.cwd ?? terminal.cwd, machine: LOCAL_MACHINE_CODE },
     });
     return { ok: true, output: { ...started, baseTerminalId: base.terminalId, leadLaunched: true } };

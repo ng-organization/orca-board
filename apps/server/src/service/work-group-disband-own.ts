@@ -4,13 +4,14 @@ import {
 } from "@orca-board/contract";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import { closeBaseUnlessLaunching } from "./work-group-base-terminal.ts";
 import { resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import { pruneDesktopRegistry, resolveDesktopRegistryWorktrees, type DesktopRegistryPath, type DesktopRegistryWorktree } from "./work-group-desktop-registry.ts";
 import { dropGroupBranch } from "./work-group-disband-branches.ts";
 import { removeDisbandedWorktree } from "./work-group-disband-cleanup.ts";
 import { getEffectiveCwd } from "./board-reconciler.ts";
 import { isPathInside } from "./work-group-gc-exec.ts";
-import { findOwnLead, findTerminalHold } from "./work-group-disband-terminals.ts";
+import { findOwnLead, findTerminalHold, findUnusedBase } from "./work-group-disband-terminals.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 /** 解散时收这个组自己建的东西：工作目录、本地分支、自己起的负责人。 */
@@ -79,9 +80,31 @@ export interface LeadStopPorts {
   readonly stop: (address: string) => Promise<void>;
 }
 
+type ClosingRoster = Pick<WorkGroupRosterDoc, "groupId" | "leadTerminalId">;
+
+/** 组文档删掉以后收终端：先负责人，再看底座还有没有人用。 */
+export async function stopLeadAndBase(ctx: DisbandOwnDeps, roster: ClosingRoster, machineCtx: MachineLookupContext, ports: LeadStopPorts): Promise<void> {
+  await stopOwnLead(ctx, roster, machineCtx, ports);
+  await stopUnusedBase(ctx, roster.groupId, machineCtx, ports);
+}
+
+/** 最后一个组解散才收底座；有组正在起、或别组和终端查不出来，都不关。 */
+async function stopUnusedBase(ctx: DisbandOwnDeps, groupId: string, machineCtx: MachineLookupContext, ports: LeadStopPorts): Promise<void> {
+  try {
+    const checked = await closeBaseUnlessLaunching(ctx.herdrClient, async () => {
+      const otherRosters = (await ports.readRosters()).filter((other) => other.groupId !== groupId);
+      const base = findUnusedBase({ otherRosters, terminals: await ports.listTerminals(), machineCtx });
+      if (base !== null) await ports.stop(base.address);
+    });
+    if (!checked) ctx.logger.info("work_group_disband_base_kept", { groupId, reason: "group_launching" });
+  } catch (err: unknown) {
+    ctx.logger.warn("work_group_disband_base_stop_failed", { groupId, error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 /** 关这个组自己起的负责人；借来的、还带着别组或子终端的、核不了的都不动。组文档这时已经删了，只记日志。 */
-export async function stopOwnLead(
-  ctx: DisbandOwnDeps, roster: Pick<WorkGroupRosterDoc, "groupId" | "leadTerminalId">, machineCtx: MachineLookupContext, ports: LeadStopPorts,
+async function stopOwnLead(
+  ctx: DisbandOwnDeps, roster: ClosingRoster, machineCtx: MachineLookupContext, ports: LeadStopPorts,
 ): Promise<void> {
   const fields = { groupId: roster.groupId, terminal: roster.leadTerminalId };
   try {
