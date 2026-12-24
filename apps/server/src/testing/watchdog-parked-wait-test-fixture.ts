@@ -74,7 +74,7 @@ export function doneClaude(address: string, pid: number | null, patch: Partial<H
 
 /**
  * 一个进程。"sleep" = 系统的 sleep（后台命令只有一条时，壳直接变成的那个程序）；
- * 别的名字是改了名的 sh：带 kids 就起好子进程后等着，不带就自己停住、底下什么都没有。
+ * 别的名字是改了名的 sh：带 kids 就起好子进程后等着，不带就自己停住、底下什么都没有（带 exited 的那个是改了名的 perl）。
  * exited = 再带一个已经退出、还没被收走的子进程。
  */
 interface Proc {
@@ -104,24 +104,33 @@ function newWorkDir(): string {
   return dir;
 }
 
+/**
+ * 带一个已退出子进程的父进程用 perl，不用壳：壳起完子进程什么时候顺手收走由不得测试，perl 不调 wait 就一直不收。
+ * 继承到「忽略 SIGCHLD」时系统会替它收，所以先改回默认。
+ */
+function neverReaps(name: Proc["name"], kids: readonly (readonly string[])[], dir: string, counter: { next: number }): readonly [string, ...string[]] {
+  const path = join(mkdtempSync(join(dir, "never-reaps-")), name);
+  symlinkSync("/usr/bin/perl", path);
+  const script = join(dir, `proc-${String(counter.next++)}.pl`);
+  const starts = kids.map((kid) => `start(${kid.map((word) => `'${word}'`).join(", ")});`);
+  writeFileSync(script, `${[
+    "$SIG{CHLD} = 'DEFAULT';",
+    // 带命令的子进程换成那个命令，不带的当场退出。
+    "sub start { my $pid = fork; die 'fork failed' unless defined $pid; return if $pid; exec { $_[0] } @_ if @_; exit 0; }",
+    ...starts,
+    "start();",
+    "sleep 600;",
+  ].join("\n")}\n`, "utf8");
+  return [path, script];
+}
+
 /** 写好 `proc` 要跑的脚本，返回起它用的命令。 */
 function commandFor(proc: Proc, dir: string, counter: { next: number }): readonly [string, ...string[]] {
   if (proc.name === "sleep") return ["sleep", "600"];
-  const kids = (proc.kids ?? []).map((kid) => `${commandFor(kid, dir, counter).map((word) => `'${word}'`).join(" ")} &`);
+  const kids = (proc.kids ?? []).map((kid) => commandFor(kid, dir, counter));
+  if (proc.exited === true) return neverReaps(proc.name, kids, dir, counter);
   const block = [`exec 3<>'${join(dir, "never")}'`, "read line <&3"];
-  let lines = kids.length > 0 ? [...kids, "wait"] : block;
-  if (proc.exited === true) {
-    // 起完该起的，再起一个读管道的子进程，然后原地换成不会收它的自己；换过去以后写一行，它读到才退。
-    // 退得早了，原来的壳可能先把它收走。换成 dash：Mac 的 /bin/sh 是 bash，换过去照样会收。
-    // 换过去的脚本只用内建命令：起外部程序要等它，等的时候也会收。
-    const gone = join(dir, `gone-${String(counter.next++)}`);
-    execFileSync("mkfifo", [gone]);
-    const rest = join(dir, `rest-${String(counter.next++)}.sh`);
-    writeFileSync(rest, `${[`echo >'${gone}'`, ...block].join("\n")}\n`, "utf8");
-    const stays = join(mkdtempSync(join(dir, "stays-")), proc.name);
-    symlinkSync("/bin/dash", stays);
-    lines = [...kids, `read line <'${gone}' &`, `exec '${stays}' '${rest}'`];
-  }
+  const lines = kids.length > 0 ? [...kids.map((kid) => `${kid.map((word) => `'${word}'`).join(" ")} &`), "wait"] : block;
   const script = join(dir, `proc-${String(counter.next++)}.sh`);
   writeFileSync(script, `${lines.join("\n")}\n`, "utf8");
   return [proc.name === "sh" ? "/bin/sh" : join(dir, proc.name), script];
