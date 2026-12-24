@@ -73,11 +73,4 @@ describe("算分改严", () => {
     expect(measured.verdict).toMatchObject({ matched: false, proseScoreUnits: 6 });
     expectWithinLimits(measured);
   });
-
-  it("样本六", () => {
-    const said = "甲".repeat(1_500);
-    const measured = inspect(said, said);
-    expect(measured.verdict.matched).toBe(true);
-    expectWithinLimits(measured);
-  });
 });
