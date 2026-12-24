@@ -6,6 +6,7 @@ import {
   DEFAULT_OWNER_QUOTE_SHINGLE_K,
   inspectTextWithPostingLookup,
   splitUnmaskedTokenRuns,
+  stripCodeForProse,
   tokenizeMixedUnits,
   type PublicMainPosting,
   type PublicMainPostingLookup,
@@ -161,5 +162,43 @@ describe("public paths: samples", () => {
     ["sample 2", `> ${first}\n> ${second}`],
   ])("keeps blocking %s", (label, text) => {
     expect(matched(text), label).toBe(true);
+  });
+});
+
+describe("public paths: more samples", () => {
+  const paths = "kit/depot/amber/intake-ledger.ts\nkit/depot/birch/intake-ledger.ts";
+  const filler = "这里另有一段彼此毫无关系的现造内容";
+  const sentence = "every amber crate gets weighed twice before anyone signs the morning sheet";
+  const parts = ["绿色码头的", "装卸单先交", "给值班组长", "过目再封存"];
+  const publicMain: PublicMainPostingLookup = Object.assign(() => undefined, {
+    isPublicPath: (path: string) => paths.split("\n").includes(path),
+  });
+
+  function matched(said: string, sent: string): boolean {
+    const indexOf = (text: string): ReadonlyMap<string, readonly ShinglePosting[]> => {
+      const tokens = tokenizeMixedUnits(text);
+      const index = new Map<string, ShinglePosting[]>();
+      const k = DEFAULT_OWNER_QUOTE_SHINGLE_K;
+      for (let pos = 0; pos + k <= tokens.length; pos += 1) {
+        const key = buildShingleKey(tokens, pos, k);
+        index.set(key, [...(index.get(key) ?? []), { docIdx: 0, pos }]);
+      }
+      return index;
+    };
+    const prose = indexOf(stripCodeForProse(said));
+    const raw = indexOf(said);
+    return inspectTextWithPostingLookup({
+      text: sent,
+      lookupPostings: (key, pass) => (pass === "prose" ? prose : raw).get(key),
+      lookupPublicMainPostings: publicMain,
+    }).matched;
+  }
+
+  it.each([
+    ["sample 3", paths, `${paths}\n\n\`zz\``],
+    ["sample 4", `\`${sentence}\`\n${paths}`, `${paths}\n${filler}\n${sentence}`],
+    ["sample 5", `${paths}\n${parts.join(" `zz` ")}`, `${paths}\n${filler}\n${parts.join("")}`],
+  ])("keeps blocking %s", (label, said, sent) => {
+    expect(matched(said, sent), label).toBe(true);
   });
 });
