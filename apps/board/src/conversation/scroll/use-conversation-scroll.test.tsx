@@ -276,6 +276,38 @@ it("keeps following when shorter content moved the position up but the page is s
   expect(scroller.scrollTop).toBe(450);
 });
 
+it("keeps following when a taller container moved the position up and new content arrived before it was reported", () => {
+  const store = createSeededScrollStore();
+  const { scroller, setClientHeight, setScrollHeight, sync } = mountScrollHarness(store);
+  scroller.scrollTop = 200;
+  fireEvent.scroll(scroller);
+
+  // What the browser does on its own when the container gets taller: the position is clamped to the new bottom.
+  setClientHeight(550);
+  scroller.scrollTop = 50;
+  setScrollHeight(750);
+  appendRunningTool(store, 2, "t-late");
+  sync();
+  expect(scroller.scrollTop).toBe(750);
+});
+
+it("does not pull the page back when it is scrolled up right after following, before any scroll is reported", () => {
+  const store = createSeededScrollStore();
+  const { scroller, setScrollHeight, sync } = mountScrollHarness(store);
+  scroller.scrollTop = 200;
+  fireEvent.scroll(scroller);
+  setScrollHeight(900);
+  appendRunningTool(store, 2, "t-first");
+  sync();
+  expect(scroller.scrollTop).toBe(900);
+
+  scroller.scrollTop = 200;
+  setScrollHeight(1000);
+  appendRunningTool(store, 3, "t-late");
+  sync();
+  expect(scroller.scrollTop).toBe(200);
+});
+
 it("keeps scroll pinned to bottom on queue updates and when container height shrinks on mobile keyboard open", () => {
   const resizeCallbacks: (() => void)[] = [];
   const OriginalResizeObserver = globalThis.ResizeObserver;
