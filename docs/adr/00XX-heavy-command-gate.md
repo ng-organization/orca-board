@@ -40,23 +40,23 @@ heavy_commands = ["pnpm test", "pnpm run test", "pnpm run typecheck", "pnpm exec
 
 只有队头（活着的、号最小的那个）能放行自己，满足一条就放：
 
-1. 机器闲：用 #1257 的那一份 `judgeMachineLoad`（`packages/contract/src/work-groups/machine-load-verdict.ts`）和现有的两条线 `machine_max_load_per_core`、`machine_min_available_mem_pct`；上一条放行的还在跑时，还要隔够 `heavy_settle_seconds`（起步 60 秒，同 `coding_settle_seconds`）。
+1. 机器闲：用 #1257 的那一份 `judgeMachineLoad`（`packages/contract/src/work-groups/machine-load-verdict.ts`）和现有的两条线 `machine_max_load_per_core`、`machine_min_available_mem_pct`；上一条放行的还在跑时，还要隔够 `heavy_settle_seconds`（起步 60 秒，照 ADR 0033 的 `coding_settle_seconds`；那一项目前只写在 ADR 里，代码和默认配置里还没有）。
 2. 从进队算起等满 `heavy_max_wait_minutes`（起步 15 分钟），而且没有「到点放出去还不满这么久、仍在跑」的另一条。
 
-查不到忙闲算不闲，靠第 2 条兜底。到点放的记一笔（几点、哪条规则、等了多久、当时为什么不闲），不叫人。它卡死了，最多挡后面的到点放 15 分钟。
+查不到忙闲算不闲，靠第 2 条兜底。到点放的记一笔（几点、哪条规则、等了多久、当时为什么不闲），不叫人。它卡死了，最多挡后面的到点放 15 分钟；正常但跑得久的也一样，所以机器一直忙时，到点放会每 15 分钟叠一条。
 
-**量法放哪**：解析和判断放 `packages/host-runtime`，后台和门共用；macOS 量内存要起 `sysctl`，这个包不许起进程（`tools/layout/depcruise-rules.ts`），所以由调用方把「跑一条命令」传进来。门要起命令，放在 `apps/cli`。ADR 0012 不用改。
+**量法放哪**：解析放 `packages/host-runtime`，后台和门共用；macOS 量内存要起 `sysctl`，这个包不许起进程（`tools/layout/depcruise-rules.ts`），所以由调用方把「跑一条命令」传进来。门要起命令，放在 `apps/cli`。ADR 0012 不用改。
 
 **等的时间比 AI 命令行的时限长**：
 
 | 程序 | 命令跑太久怎样（没实测） | 怎么办 |
 | :- | :- | :- |
-| Claude | [默认 2 分钟、最长 10 分钟](https://code.claude.com/docs/en/env-vars)，之后停掉或转后台 | 带垫片的角色起时把 `BASH_DEFAULT_TIMEOUT_MS`、`BASH_MAX_TIMEOUT_MS` 设成 30 分钟 |
-| Codex | 默认不杀，交回会话号接着轮询 | 不用设 |
-| `agy` | 过等待时间转后台；硬时限**没查到** | 不设 |
-| 自定义程序 | **没查到** | 不设 |
+| Claude | [默认 2 分钟、最长 10 分钟](https://code.claude.com/docs/en/env-vars)，之后停掉或转后台 | 不调：调了管的是这个角色的所有命令，卡住的普通命令也干等。第 2 张单实测不行再说 |
+| Codex | 默认不杀，交回会话号接着轮询 | 不调 |
+| `agy` | 过等待时间转后台；硬时限**没查到** | 不调 |
+| 自定义程序 | **没查到** | 不调 |
 
-**被杀了重敲不排到队尾**：等着时被 AI 命令行停掉，号留 10 分钟。同一个终端、同一目录、同一条命令（比摘要）再来，接回原来的号和进队时刻，所以等待时间累计，总会到点。
+**被杀了重敲不排到队尾**：等着时被 AI 命令行停掉，号留 10 分钟。同一个终端、同一目录、同一条命令（比摘要）再来，接回原来的号和进队时刻，所以等待时间累计，总会到点。原进程确实没了才能接（只是停住的不算），同时来两条只有一条接到；留着的号不算进「等着几个」和「前面几个」。
 
 **不设位子数，不限几张单**（决定第 133 条）。
 
@@ -87,7 +87,7 @@ heavy_commands = ["pnpm test", "pnpm run test", "pnpm run typecheck", "pnpm exec
 - `pnpm` 自己在前面插了目录以后里层的裸程序名（清单按 AI 实际敲的写）。
 - 脚本里自己改掉 `PATH`。
 
-**走门不能比直接敲多出权限。** 各档角色都放行 `Bash(orca *)`（`packages/charters/src/policies.ts`），审查的沙箱还把 `orca` 排除在外（[ADR 0041](0041-reviewer-command-sandbox.md)），放任 `orca heavy run -- …` 等于跑什么都不用批。权限规则只比对命令文字，挡不严，所以**由角色目录里的 `orca` 脚本拿解析后的参数自己拒** `heavy run`，也不转给完整的 `orca`（现在不认识的子命令会转，`work-group-thin-cli-forward.ts` 的 `passthroughOrFail`）。AI 敲原命令，权限照原命令算；`orca heavy run` 留给看板角色之外的人和脚本。沙箱里跑的角色要把队列目录加进可写，这改了 ADR 0041「只许写产出目录」的约定。
+**走门不能比直接敲多出权限。** 各档角色都放行 `Bash(orca *)`（`packages/charters/src/policies.ts`），审查的沙箱还把 `orca` 排除在外（[ADR 0041](0041-reviewer-command-sandbox.md)），放任 `orca heavy run -- …` 等于跑什么都不用批。权限规则只比对命令文字，挡不严，所以**由角色目录里的 `orca` 脚本拿解析后的参数自己拒** `heavy run`：先跳过子命令前的选项（`--url`、`--orca-home`，完整的 `orca` 认这种写法，见 `apps/cli/src/api-definition/arg-router.ts` 的 `consumeGlobalPrefix`）再判，也不转给完整的 `orca`（现在不认识的子命令会转，`work-group-thin-cli-forward.ts` 的 `passthroughOrFail`）。AI 敲原命令，权限照原命令算；`orca heavy run` 留给看板角色之外的人和脚本。沙箱里跑的角色要把队列目录加进可写，这改了 ADR 0041「只许写产出目录」的约定。
 
 ### 6. 看得见什么
 
@@ -106,8 +106,8 @@ heavy_commands = ["pnpm test", "pnpm run test", "pnpm run typecheck", "pnpm exec
 | 单 | 改哪里 | 验收 |
 | :- | :- | :- |
 | 1 门和设置 | `packages/contract`、`packages/host-runtime`、`apps/cli`、`apps/server` 改用共用的量法 | 五个目录同时发，先来先跑、都跑完、超线时只有到点的放；长命令反复发挡不住别组短命令；杀掉、停住不挡后面，被停后重敲接回原号；门被强杀、命令还在仍算在跑；停止信号传到命令；到点放的卡死不永远挡后面；嵌套不排第二次；对不上清单、没写设置的直接跑；去掉任一条判断有测试变红 |
-| 2 起角色带上门和垫片 | `apps/server`、`packages/charters` | **先实测再写**：Claude、Codex、`agy` 在 Linux 和 macOS 上各真跑一遍直接敲的命令进没进队；排过 10 分钟的命令没被 AI 程序杀掉；审查沙箱里量得到忙闲、写得了队列（Linux 开沙箱后里外进程号不同，判活要另核）；角色里 `orca heavy run` 被拒，权限没变宽；设置改了角色目录里那份跟着换（现在没有这一步）。接不住的改本页第 5 节 |
-| 3 后台给数和状态 | `packages/contract`、`apps/server`、`apps/cli`、`docs/reference/openapi.json` | 本机和远端都读得到；后台重启后数对；杀掉的不再列；机器连不上写「查不到」；状态字样对 |
+| 2 起角色带上门和垫片 | `apps/server`、`packages/charters` | **先实测再写**：Claude、Codex、`agy` 在 Linux 和 macOS 上各真跑一遍直接敲的命令进没进队；实测排过各家时限的命令会怎样，被停掉的重敲能接回原号；审查沙箱里量得到忙闲、写得了队列（Linux 开沙箱后里外进程号不同，判活要另核）；角色里 `orca heavy run` 被拒（子命令前带 `--url`、`--orca-home` 的写法也拒），权限没变宽；设置改了角色目录里那份跟着换（现在没有这一步）。接不住的改本页第 5 节 |
+| 3 后台给数和状态 | `packages/contract`、`apps/server`、`apps/cli`、`docs/reference/openapi.json` | 本机和远端都读得到；后台重启后数对；杀掉的不再列；机器连不上写「查不到」；状态字样对；在排队的算「已知在等」，巡检和看板都不判卡住（现在 `agent-waiting-on.ts` 的 `isKnownExternalWait` 只认等合并和等下级） |
 | 4 本仓库测试名额认票 | `tools/testing/test-concurrency/` | 带活票时名额占满也立刻开跑；不带票照旧排；票死了照旧排 |
 
 界面单接在 3 后面。开发用的临时脚本，产品里的真跑稳了才撤（决定第 172 条）。
