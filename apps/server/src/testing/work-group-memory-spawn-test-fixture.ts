@@ -5,7 +5,7 @@
 import {
   API_PREFIX, ListSlotsOutputSchema, WorkGroupDocGroupIdSchema, parseJson, type QuotaAccount, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
-import { loadOrchestrationConfig } from "@orca-board/host-runtime";
+import { loadOrchestrationConfig, type LoadedOrchestrationConfig } from "@orca-board/host-runtime";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
@@ -40,6 +40,10 @@ interface MemorySpawnOptions {
   readonly restart?: MemorySpawn;
   /** 在 WiringCore 的端口外面再包一层。 */
   readonly wrap?: (ports: HerdrPorts) => HerdrPorts;
+  /** 读完配置后改一下再交给服务：测那些读配置时的检查挡不到的表。 */
+  readonly tables?: (loaded: LoadedOrchestrationConfig) => LoadedOrchestrationConfig;
+  /** 起旁活要用的状态目录。 */
+  readonly stateDir?: string;
 }
 
 export interface MemorySpawn extends MemoryApp {
@@ -79,7 +83,8 @@ export async function startMemorySpawn(options: MemorySpawnOptions = {}): Promis
   const { client, dispatch } = options.wrap?.(wiring) ?? wiring;
   const logs: string[] = [];
   const logger = recordingLogger(logs);
-  const orchestration = await loadOrchestrationConfig({ localOverrideToml: `${AGY_MODELS}${options.toml ?? ""}\n` });
+  const loaded = await loadOrchestrationConfig({ localOverrideToml: `${AGY_MODELS}${options.toml ?? ""}\n` });
+  const orchestration = options.tables?.(loaded) ?? loaded;
   const { store, authService, boardService, ownerToken, close: closeBoard } = createMemoryBoard(client, logger);
   let nowMs = NOW;
   const service = createWorkGroupService({
@@ -87,6 +92,7 @@ export async function startMemorySpawn(options: MemorySpawnOptions = {}): Promis
     configVersion: orchestration.version, roles: orchestration.roles, aiPrograms: orchestration.aiPrograms, workflow: orchestration.workflow,
     accountBindings: orchestration.accountBindings, supervisorLimits: orchestration.limits, quoteSync: QUOTES_SYNCED,
     getApiBaseUrl: () => LOCAL_API, allowInsecureRemoteSpawnUrl: true,
+    ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
     ...(options.accounts !== undefined ? { quotaService: quotaServiceOf(quota({ agy: options.accounts })) } : {}),
   });
   const app = mountMemoryApp({ boardService, logger, authService, service, ownerToken });
