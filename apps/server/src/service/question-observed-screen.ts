@@ -132,10 +132,11 @@ export function planApprovalKeysForScreen(
   rawScreen: string,
   detail: ApprovalQuestionDetail,
   payload: ApprovalAnswerPayload,
+  fileChange?: FileChangeEvidence,
 ): ScreenKeyPlanResult {
   const parsed = parseActivePromptFromScreen(rawScreen);
   if (parsed === null) return { ok: false, reason: "prompt_not_on_screen" };
-  if (!matchesApprovalPromptHeader(parsed.aboveLines, detail)) {
+  if (!matchesApprovalPromptHeader(parsed.aboveLines, detail, fileChange)) {
     return { ok: false, reason: "command_mismatch" };
   }
   const allowOnce = parsed.options.find((opt) => ALLOW_ONCE_LABEL_RE.test(opt.cleanLabel));
@@ -179,9 +180,10 @@ export function isSameAskItemStillOnScreen(
 export function isSameApprovalStillOnScreen(
   rawScreen: string,
   detail: ApprovalQuestionDetail,
+  fileChange?: FileChangeEvidence,
 ): boolean {
   const parsed = parseActivePromptFromScreen(rawScreen);
-  if (parsed === null || !matchesApprovalPromptHeader(parsed.aboveLines, detail)) {
+  if (parsed === null || !matchesApprovalPromptHeader(parsed.aboveLines, detail, fileChange)) {
     return false;
   }
   const allowOnce = parsed.options.find((opt) => ALLOW_ONCE_LABEL_RE.test(opt.cleanLabel));

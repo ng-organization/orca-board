@@ -68,6 +68,8 @@ export const GetConversationInputSchema = z.strictObject({
   sessionId: ConversationSessionIdSchema.optional(),
   beforeCursor: ConversationCursorSchema.optional(),
   limit: z.number().int().min(1).max(CONVERSATION_MAX_PAGE_LIMIT).optional(),
+  /** Asks for `unreportedSubagents` on the latest page. Costs a walk through the whole record file. */
+  countUnreportedSubagents: z.boolean().optional(),
 });
 export type GetConversationInput = z.infer<typeof GetConversationInputSchema>;
 
@@ -181,6 +183,8 @@ const ActiveConversationOutputSchema = z
     olderCursor: ConversationCursorSchema.nullable(),
     hasMoreOlder: z.boolean(),
     possiblyOutdated: ConversationPossiblyOutdatedSchema.optional(),
+    /** Background helpers that have not reported back; left out when not asked for or not known for sure. */
+    unreportedSubagents: z.number().int().min(0).optional(),
   })
   .superRefine((output, ctx) => {
     checkCursorConsistency(output.hasMoreOlder, output.olderCursor, "olderCursor", ctx);

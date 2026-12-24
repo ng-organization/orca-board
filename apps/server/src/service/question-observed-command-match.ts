@@ -1,5 +1,7 @@
+import { posix } from "node:path";
 import { parseJson, type ApprovalQuestionDetail } from "@orca-board/contract";
 import { z } from "zod";
+import { scrubHomePaths } from "../adapters/path-scrubber.ts";
 
 const APPROVAL_CONFIRM_LINE_RE =
   /^(?:do you want to proceed|would you like to proceed|do you want to (?:run|execute|allow) this(?: command)?|run this command|proceed)\??$/iu;
@@ -12,11 +14,31 @@ const ROW_GUTTER_RE = /^ │(?: |$)/u;
 const WIDE_CHAR_RE =
   /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}\p{Emoji_Presentation}]/u;
 const ZERO_WIDTH_CHAR_RE = /\p{Mn}|\u200b|\u200c|\u200d/u;
+/** The titles Claude Code gives the box of each tool that changes a file. */
+const FILE_CHANGE_TITLES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["edit", ["Edit file"]],
+  ["multiedit", ["Edit file"]],
+  ["update", ["Edit file"]],
+  ["write", ["Create file", "Overwrite file"]],
+  ["notebookedit", ["Edit notebook"]],
+]);
+
 /**
- * Dialogs that change a file name only the file, so two edits of one file look the same, and the
- * relative path they draw can contain the whole path on the card. The board never presses them.
+ * What the records said at the click: the card's call is the only change of this file that waits and no helper is at
+ * work. A box that changes a file names only the file, so without this the board never presses one.
  */
-const FILE_CHANGE_TOOL_RE = /^(?:edit|multiedit|write|notebookedit|update)$/iu;
+export interface FileChangeEvidence {
+  readonly toolName: string;
+  /** The whole path on the card, normalized, with home shortened to `~`. */
+  readonly filePath: string;
+  /** The terminal's present directory, which the path in the box starts from. */
+  readonly cwd: string;
+  readonly homeDir: string | undefined;
+}
+
+export function isFileChangeTool(toolName: string): boolean {
+  return FILE_CHANGE_TITLES.has(toolName.trim().toLowerCase());
+}
 
 const RawPreviewTargetsSchema = z.object({
   file_path: z.string().min(1).optional(),
@@ -239,16 +261,31 @@ function extractNonCommandApprovalTarget(detail: ApprovalQuestionDetail): string
   return null;
 }
 
+/**
+ * Title, path, an empty row, then the dashed line above the change. The path, which Claude Code draws from the
+ * terminal's directory, must be the card's whole path once joined to it; a path on two rows is not read.
+ */
+function matchesFileChangeBox(aboveLines: readonly string[], toolName: string, evidence: FileChangeEvidence): boolean {
+  const box = aboveLines.map((line) => line.trimEnd()).slice(aboveLines.findIndex((l) => l.trim().length > 0));
+  const [title = "", row = "", gap, rule = ""] = box;
+  if (evidence.toolName !== toolName || gap !== "" || !DASHED_LINE_RE.test(rule)) return false;
+  if (FILE_CHANGE_TITLES.get(toolName.trim().toLowerCase())?.includes(title.trim()) !== true || !row.startsWith(" ")) return false;
+  return scrubHomePaths(posix.resolve(evidence.cwd, row.slice(1)), evidence.homeDir) === evidence.filePath;
+}
+
 export function matchesApprovalPromptHeader(
   aboveLines: readonly string[],
   detail: ApprovalQuestionDetail,
+  fileChange?: FileChangeEvidence,
 ): boolean {
   if (detail.command !== null && detail.command.trim().length > 0) {
     return aboveLines.some((line) => DASHED_LINE_RE.test(line))
       ? matchesFramedCommand(aboveLines, detail, detail.command)
       : matchesExactCommandLines(aboveLines, detail, detail.command);
   }
-  if (FILE_CHANGE_TOOL_RE.test(detail.toolName.trim())) return false;
+  if (isFileChangeTool(detail.toolName)) {
+    return fileChange !== undefined && matchesFileChangeBox(aboveLines, detail.toolName, fileChange);
+  }
   const target = extractNonCommandApprovalTarget(detail);
   if (target === null) return false;
   const joined = aboveLines.join(" ").toLowerCase();
