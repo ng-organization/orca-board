@@ -2,19 +2,17 @@
 // 答复服务从 work-group-answer-service.ts 运行时读取：没写时跑不过，但能过类型检查与 lint。
 // 终端：t1 甲组负责人，t5、t6 甲组组员，t2 乙组负责人，t7 乙组组员，t8 本项目的对接，t9 本项目的调度；都在主控机上。
 import { AgentIdSchema, ProjectIdSchema, ReportPayloadSchema } from "@orca-board/contract";
-import type { AccountBindingEntry, AiProgramEntry, Identity, RoleEntry, Segment5BoardEvent, SupervisorNotice } from "@orca-board/contract";
+import type { Identity, Segment5BoardEvent } from "@orca-board/contract";
 import { vi } from "vitest";
 import { z } from "zod";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
 import { createSqliteStore, type StoragePort } from "../adapters/sqlite-store.ts";
-import { createAuthService } from "../service/auth-service.ts";
 import { createBoardService } from "../service/board-service.ts";
 import { createBoardEventBus, type BoardEventBus } from "../service/event-bus.ts";
 import type { ServicePartDeps } from "../service/service-parts.ts";
 import { createWorkGroupService, type WorkGroupService } from "../service/work-group-service.ts";
 import { FakeWorkGroupCore, toAddress } from "./work-groups-805-core-test-fixture.ts";
-import { SupervisorCore } from "./work-groups-supervisor-core-test-fixture.ts";
 
 export type Fields = Readonly<Record<string, unknown>>;
 
@@ -29,6 +27,9 @@ const MARKER_AGENT = AgentIdSchema.parse("m1:marker");
 const ANSWER_SERVICE = "../service/work-group-answer-service.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
+export function onAsksCleanup(cleanup: () => void | Promise<void>): void {
+  cleanups.push(cleanup);
+}
 export async function runAsksCleanups(): Promise<void> {
   while (cleanups.length > 0) await cleanups.pop()?.();
 }
@@ -93,7 +94,7 @@ const AnswerResultSchema = z.union([
 ]);
 type AnswerResult = z.infer<typeof AnswerResultSchema>;
 
-type ServiceDeps = Pick<ServicePartDeps, "herdrClient" | "herdrDispatch" | "boardService" | "store" | "eventBus" | "logger" | "now">;
+export type ServiceDeps = Pick<ServicePartDeps, "herdrClient" | "herdrDispatch" | "boardService" | "store" | "eventBus" | "logger" | "now">;
 
 /** 从叫醒、提醒的那句话里取出条目编号；没带就报出整句话。 */
 export function entryIdIn(text: string | undefined): string {
@@ -277,83 +278,3 @@ export class AsksRig {
 }
 
 export function startAsksRig(): Promise<AsksRig> { return new AsksRig().start(); }
-
-const PROGRAM: AiProgramEntry =
-  { id: "agy", mode: "cli", defaultMachine: "m1", adapter: "builtin:agy", command: ["agy"], modelVendorRules: { gemini: "google" }, statusReporting: "osc7501" };
-const LEAD_ROLE: RoleEntry =
-  { id: "lead", layer: 2, displayName: "Lead", summary: "Lead", invocation: "cli", aiProgram: "agy", model: "gemini-4-neon-high", accountAlias: "acct-a",
-    canSpawnChildren: true, mustDifferVendorFrom: [], escalateQuestionsToParent: false, toolPolicy: "read_only" };
-const BINDINGS: readonly AccountBindingEntry[] = ["acct-a", "acct-b"].map((accountAlias) =>
-  ({ machineId: "m1", accountAlias, adapter: "custom", command: "acct-run", extraArgs: ["--account", accountAlias] }));
-/** 换上来的新负责人的终端。 */
-export const NEW_LEAD = "t51";
-
-/** 换负责人途中插一手的地方，按先后；都只插一次。`sending` 拿到整段提示，抛错就是没发成；`inboxRead` 顶替换人途中的重读。 */
-export interface RelaunchHooks extends Readonly<Partial<Record<"stalled" | "quota" | "launching" | "swapping" | "rereading", () => Promise<unknown>>>> {
-  readonly inboxRead?: () => { readonly value: null; readonly version: number };
-  readonly sending?: (prompt: string) => unknown;
-}
-interface Relaunched {
-  /** 这一轮里关于换号的提醒。 */
-  readonly notices: readonly SupervisorNotice[];
-  /** 起过几个新终端。 */
-  readonly runs: () => number;
-  /** 再巡检一轮，返回关于负责人的提醒。 */
-  readonly patrolAgain: () => Promise<readonly SupervisorNotice[]>;
-}
-
-function hookRelaunch(core: SupervisorCore, hooks: RelaunchHooks): Pick<ServiceDeps, "herdrClient" | "herdrDispatch"> {
-  const missing = (method: string): Promise<never> => Promise.reject(new Error(`fake herdr-core has no ${method}`));
-  const getDoc: NonNullable<ServiceDeps["herdrClient"]["getDoc"]> = (params) => core.client.getDoc?.(params) ?? missing("getDoc");
-  const setDoc: NonNullable<HerdrDispatchPort["setDoc"]> = (params) => core.dispatch.setDoc?.(params) ?? missing("setDoc");
-  let step: "before" | "launched" | "swapped" | "reread" = "before";
-  return {
-    herdrClient: {
-      ...core.client,
-      getDoc: async (params) => {
-        if (params.name !== `oin-${GROUP_A}` || step !== "swapped") return getDoc(params);
-        step = "reread"; await hooks.rereading?.();
-        return hooks.inboxRead === undefined ? getDoc(params) : hooks.inboxRead();
-      },
-    },
-    herdrDispatch: {
-      ...core.dispatch,
-      runTerminal: async (params) => { await hooks.launching?.(); step = "launched"; return core.dispatch.runTerminal(params); },
-      setDoc: async (params) => {
-        if (params.name === `owg-${GROUP_A}` && step === "launched") { await hooks.swapping?.(); step = "swapped"; }
-        return setDoc(params);
-      },
-      sendToTerminal: async (params) => {
-        if (params.terminal === NEW_LEAD) await hooks.sending?.(params.text);
-        return core.dispatch.sendToTerminal(params);
-      },
-    },
-  };
-}
-
-/** t1 额度用完停住，巡检一轮把它换成 NEW_LEAD；从「等全部组」的正式入口走。 */
-export async function relaunchLead(rig: AsksRig, hooks: RelaunchHooks): Promise<Relaunched> {
-  const core = new SupervisorCore(rig.core, { now: rig.now, nowMs: () => rig.now().getTime(), advanceMinutes: () => undefined });
-  const ports = hookRelaunch(core, hooks);
-  rig.client = ports.herdrClient;
-  core.setScreen("t1", "Wait until quota resets (in 2h).");
-  await core.setStatus("t1", "blocked");
-  await hooks.stalled?.();
-  let quotaReads = 0;
-  const listQuota = async (): Promise<never> => {
-    quotaReads += 1;
-    if (quotaReads === 1) await hooks.quota?.();
-    throw new Error("quota is offline");
-  };
-  const groups = createWorkGroupService({
-    ...rig.serviceDeps(), ...ports, configVersion: "a".repeat(64), roles: [LEAD_ROLE], aiPrograms: [PROGRAM], accountBindings: BINDINGS, getApiBaseUrl: () => "local-api", authService: createAuthService({ store: rig.store, logger: rig.logger, credentialFileStore: null, ownerTokenOverride: null }),
-    quotaService: { listQuota, resolveAgentQuotaAccount: () => null, dispose: () => undefined },
-  });
-  cleanups.push(() => { groups.close(); });
-  const patrol = async (prefix: string): Promise<readonly SupervisorNotice[]> => {
-    const result = await groups.waitAllWorkGroups(OWNER.identity, { timeoutSeconds: 0.05, includeMainAhead: false });
-    if (!result.ok) throw new Error(`patrol failed: ${JSON.stringify(result)}`);
-    return result.output.notices.filter((notice) => notice.groupId === GROUP_A && notice.kind.startsWith(prefix));
-  };
-  return { notices: await patrol("quota_"), runs: () => core.runs.length, patrolAgain: () => patrol("lead_") };
-}

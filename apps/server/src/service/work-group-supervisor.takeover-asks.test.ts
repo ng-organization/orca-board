@@ -1,10 +1,12 @@
 // 验收测试：#1342 换负责人时的答复（补充七、八、九、十）。额度用完的负责人由巡检换掉，这前后答的一件也不许丢了没人知道。
 // 从「等全部组」的正式入口走一遍换人，看真发给各个终端的话。格号照负责人列的「换负责人时答复会不会丢」那张表。
+// 换人的先后（#1555、#1590）：新的先起、接手提示送到了花名册才指向它，旧的最后停；没起成收掉新的，旧的留着。
+// 接手提示发出以后才知道的答复，新负责人从直接送来的话或随后的补充里看到。
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { NEW_LEAD, TAKEOVER_PROMPT_HEAD, relaunchLead, type RelaunchHooks } from "../testing/work-group-asks-relaunch-test-fixture.ts";
 import {
-  GROUP_A, GROUP_B, NEW_LEAD, OWNER, QUESTION, askEntry, callExport, relaunchLead, rosterDoc, runAsksCleanups, startAsksRig,
-  type AsksRig, type Fields, type RelaunchHooks,
+  GROUP_A, GROUP_B, OWNER, QUESTION, askEntry, callExport, rosterDoc, runAsksCleanups, startAsksRig, type AsksRig, type Fields,
 } from "../testing/work-group-asks-test-fixture.ts";
 
 /** 卡住的写，测试一完就放开：没等到头的那条不连累后面的。 */
@@ -19,8 +21,11 @@ const HEADING = "# Lead Takeover Context";
 const OUTDATED = "The latest inbox could not be read";
 const READ_FAILED = "lead_takeover_inbox_read_failed";
 const STILL_SENDING = "lead_takeover_answers_still_sending";
+const UPDATE_HEAD = `${HEADING} Update`;
 const SECRET = "先不迁，**周五**再说";
-const TERMINALS = ["t1", "t5", "t6", "t2", "t7", "t8", "t9", NEW_LEAD];
+/** 第二次换号换上来的终端。 */
+const NEXT_LEAD = "t52";
+const TERMINALS = ["t1", "t5", "t6", "t2", "t7", "t8", "t9", NEW_LEAD, NEXT_LEAD];
 
 /** 接手提示里写着 `id` 的那几条，一条一段。 */
 const linesWith = (prompt: string, id: string): readonly string[] =>
@@ -47,12 +52,20 @@ it("换号的接手提示：没答的一条不少，不受最近几条的限制�
   expect(linesWith(prompt, "t1#3")).toEqual([]);
 });
 
-/** 真发给新负责人的接手提示里，收件箱那一段。 */
-function inboxSentToNewLead(rig: AsksRig): string {
-  const [prompt = "", ...more] = rig.textsTo(NEW_LEAD).filter((text) => text.startsWith(HEADING));
+/** 真发给 `to` 的接手提示里，收件箱那一段。 */
+function inboxSentToNewLead(rig: AsksRig, to: string = NEW_LEAD): string {
+  const [prompt = "", ...more] = rig.textsTo(to).filter((text) => text.startsWith(TAKEOVER_PROMPT_HEAD));
   expect(more).toEqual([]);
   return /## Recent Inbox[\s\S]*?(?=\n## )/u.exec(prompt)?.[0] ?? "";
 }
+/** 换完以后发给新负责人的补充。 */
+const updatesToNewLead = (rig: AsksRig): readonly string[] => rig.textsTo(NEW_LEAD).filter((text) => text.startsWith(UPDATE_HEAD));
+type Sent = "prompt" | "update" | "answer";
+/** 发给新负责人的话，按先后各是哪一种。 */
+const sentToNewLead = (rig: AsksRig): readonly Sent[] => rig.textsTo(NEW_LEAD).map((text) =>
+  text.startsWith(TAKEOVER_PROMPT_HEAD) ? "prompt" : text.startsWith(UPDATE_HEAD) ? "update" : "answer");
+const isLive = async (rig: AsksRig, id: string): Promise<boolean> =>
+  (await rig.client.listTerminals(true)).terminals.some((terminal) => terminal.address === id && terminal.state === "live");
 /** 答复原文实际送到了谁那里，收到两遍就写两遍；接手提示不算。 */
 const holdersOf = (rig: AsksRig): readonly string[] =>
   TERMINALS.flatMap((id) => rig.textsTo(id).filter((text) => text.includes(SECRET) && !text.startsWith(HEADING)).map(() => id));
@@ -73,14 +86,28 @@ interface Moment {
   /** 提示里怎么写：重读到了，和没读到、用巡检开头那份。 */
   readonly latest: AskState;
   readonly outdated: AskState;
+  /** 发给新负责人的话：重读得到时，和读不到时。 */
+  readonly sent: readonly Sent[];
+  readonly sentUnread: readonly Sent[];
 }
+const PROMPT_ONLY: readonly Sent[] = ["prompt"];
+/** 旧的还是负责人时答的：话到旧负责人。 */
+const TO_OLD = { deliveredTo: "t1", holders: ["t1", "t8"] } as const;
+/** 提示里已经写明答过，不用补。 */
+const IN_PROMPT = { ...TO_OLD, latest: "answered", sent: PROMPT_ONLY, sentUnread: PROMPT_ONLY } as const;
+/** 提示发出以后、花名册换之前答的：旧的听到了，新的靠补充。 */
+const AFTER_PROMPT = { ...TO_OLD, latest: "no answer yet", outdated: "no answer yet", sent: ["prompt", "update"], sentUnread: PROMPT_ONLY } as const;
 const MOMENTS: readonly Moment[] = [
-  { firstCell: 1, when: "负责人停住以后、巡检读收件箱之前", hooks: (stalled) => ({ stalled }), deliveredTo: "t1", holders: ["t1", "t8"], latest: "answered", outdated: "answered" },
-  { firstCell: 1, when: "查额度时", hooks: (quota) => ({ quota }), deliveredTo: "t1", holders: ["t1", "t8"], latest: "answered", outdated: "no answer yet" },
-  { firstCell: 5, when: "旧终端停了、新终端还没起好时", hooks: (launching) => ({ launching }), deliveredTo: "t8", holders: ["t8"], latest: "answered", outdated: "no answer yet" },
-  { firstCell: 5, when: "新终端起好了、花名册还没换时", hooks: (swapping) => ({ swapping }), deliveredTo: "t8", holders: ["t8"], latest: "answered", outdated: "no answer yet" },
-  { firstCell: 9, when: "花名册换了、重读收件箱之前", hooks: (rereading) => ({ rereading }), deliveredTo: NEW_LEAD, holders: ["t8", NEW_LEAD], latest: "answered", outdated: "no answer yet" },
-  { firstCell: 9, when: "重读收件箱之后、发提示之前", hooks: (sending) => ({ sending }), deliveredTo: NEW_LEAD, holders: ["t8", NEW_LEAD], latest: "no answer yet", outdated: "no answer yet" },
+  { firstCell: 1, when: "负责人停住以后、巡检读收件箱之前", hooks: (stalled) => ({ stalled }), ...IN_PROMPT, outdated: "answered" },
+  { firstCell: 1, when: "查额度时", hooks: (quota) => ({ quota }), ...IN_PROMPT, outdated: "no answer yet" },
+  { firstCell: 5, when: "正在起新终端、旧的还在时", hooks: (launching) => ({ launching }), ...IN_PROMPT, outdated: "no answer yet" },
+  { firstCell: 5, when: "提示送到了、花名册还没换时", hooks: (swapping) => ({ swapping }), ...AFTER_PROMPT },
+  {
+    firstCell: 9, when: "花名册换了、旧的停了、为补充重读收件箱之前", hooks: (rereading) => ({ rereading }),
+    deliveredTo: NEW_LEAD, holders: ["t8", NEW_LEAD], latest: "no answer yet", outdated: "no answer yet",
+    sent: ["prompt", "answer", "update"], sentUnread: ["prompt", "answer"],
+  },
+  { firstCell: 9, when: "接手提示正要发给新终端时", hooks: (sending) => ({ sending }), ...AFTER_PROMPT },
 ];
 
 interface Read { readonly read: string; readonly inboxRead?: NonNullable<RelaunchHooks["inboxRead"]> }
@@ -105,12 +132,18 @@ it.each(ROWS)("第 $cell 格：$when 答的，$depth，收件箱 $read", async (
   expect(holdersOf(rig)).toEqual(row.holders);
   expect(rig.entry("t1#1").answer).toMatchObject({ text: SECRET, deliveredTo: `m1:${row.deliveredTo}` });
   const told = rig.textsTo(row.deliveredTo).filter((text) => text.includes(SECRET) && !text.startsWith(HEADING));
-  // 负责人问的，换了人就归现任，不算「原来问的已经关了」；落到对接才算。
-  expect(told.map((text) => text.includes("has closed"))).toEqual([row.deliveredTo === "t8"]);
-  // 直接送给新负责人的，比接手提示先到。
-  expect(rig.textsTo(NEW_LEAD).map((text) => text.startsWith(HEADING))).toEqual(row.deliveredTo === NEW_LEAD ? [false, true] : [true]);
+  // 送给当时的负责人，不算「原来问的已经关了」。
+  expect(told.map((text) => text.includes("has closed"))).toEqual([false]);
+  expect(await isLive(rig, "t1")).toBe(false);
 
   const readable = row.inboxRead === undefined;
+  expect(sentToNewLead(rig)).toEqual(readable ? row.sent : row.sentUnread);
+  // 有补充就带着这一条的新状态和原话。
+  for (const update of updatesToNewLead(rig)) {
+    expect(linesWith(update, "t1#1")).toEqual([expect.stringMatching(/\banswered\b/u)]);
+    expect(update).toContain(SECRET);
+    expect(update).not.toContain(OUTDATED);
+  }
   const state = readable ? row.latest : row.outdated;
   const inbox = inboxSentToNewLead(rig);
   expect(linesWith(inbox, "t1#1")).toEqual([expect.stringMatching(state === "answered" ? /\banswered\b/u : /\bno answer yet\b/u)]);
@@ -119,34 +152,60 @@ it.each(ROWS)("第 $cell 格：$when 答的，$depth，收件箱 $read", async (
   expect(inbox).toContain("卡住了");
   expect(inbox.includes(OUTDATED)).toBe(!readable);
   const warnings = rig.logs.filter((log) => JSON.stringify(log).includes(READ_FAILED));
-  expect(warnings).toHaveLength(readable ? 0 : 1);
+  // 换人途中读两次：给接手提示的、给补充的。
+  expect(warnings).toHaveLength(readable ? 0 : 2);
   for (const text of [QUESTION, SECRET, "卡住了"]) expect(JSON.stringify(warnings)).not.toContain(text);
+});
+
+it.each([
+  { when: "接手提示正要发时", hooks: (sending: Answering): RelaunchHooks => ({ sending }), firstSent: "no answer yet" as const },
+  { when: "提示送到了、花名册还没换时", hooks: (swapping: Answering): RelaunchHooks => ({ swapping }), firstSent: "no answer yet" as const },
+])("$when 答的，为补充重读收件箱读不到：补充里写明可能缺，记一条不带内容的日志", async ({ hooks, firstSent }) => {
+  const rig = await startAsksRig();
+  rig.putInbox(GROUP_A, [askEntry("t1#1")]);
+  const { notices } = await relaunchLead(rig, {
+    ...hooks(() => rig.answer(OWNER, { entryId: "t1#1", text: SECRET })),
+    inboxRead: (during) => { if (during === "update") throw new Error(`bad inbox: ${QUESTION} ${SECRET}`); return undefined; },
+  });
+
+  expect(notices.map((notice) => notice.kind)).toEqual(["quota_relaunched"]);
+  expect(linesWith(inboxSentToNewLead(rig), "t1#1")).toEqual([expect.stringContaining(firstSent)]);
+  expect(updatesToNewLead(rig)).toEqual([expect.stringContaining(OUTDATED)]);
+  const warnings = rig.logs.filter((log) => JSON.stringify(log).includes(READ_FAILED));
+  expect(warnings).toHaveLength(1);
+  for (const text of [QUESTION, SECRET]) expect(JSON.stringify(warnings)).not.toContain(text);
 });
 
 it.each([
   { cell: 13, deep: false, depth: "没压", ...READ_OK }, { cell: 14, deep: true, depth: "压在 30 条外", ...READ_OK },
   { cell: 15, deep: false, depth: "没压", ...READ_ERROR }, { cell: 16, deep: true, depth: "压在 30 条外", ...READ_ERROR },
-])("第 $cell 格：发提示失败、退回以后答的，$depth，收件箱 $read：话到对接，条目已答，没有接手提示；以后不再自动换，对接知道负责人没了", async (row) => {
+])("第 $cell 格：发提示失败、退回以后答的，$depth，收件箱 $read：话到留下的旧负责人，条目已答；冷却过后再换，新的看得到这个答复", async (row) => {
   const rig = await startAsksRig();
   rig.putInbox(GROUP_A, [askEntry("t1#1"), ...(row.deep ? laterReports() : [])]);
+  let refused = 0;
   const { notices, runs, patrolAgain } = await relaunchLead(rig, {
-    sending: () => { throw new Error("refused by core"); }, ...(row.inboxRead === undefined ? {} : { inboxRead: row.inboxRead }),
+    sending: () => { refused += 1; if (refused === 1) throw new Error("refused by core"); },
+    ...(row.inboxRead === undefined ? {} : { inboxRead: row.inboxRead }),
   });
   expect(notices.map((notice) => notice.kind)).toEqual(["quota_relaunch_failed"]);
   expect(leadOf(rig)).toBe("m1:t1");
+  expect([await isLive(rig, "t1"), await isLive(rig, NEW_LEAD)]).toEqual([true, false]);
 
   expect(await rig.answer(OWNER, { entryId: "t1#1", text: SECRET })).toMatchObject({ ok: true, output: { status: "answered" } });
-  expect(holdersOf(rig)).toEqual(["t8"]);
-  expect(rig.textsTo("t8").find((text) => text.includes(SECRET))).toContain("has closed");
-  expect(rig.entry("t1#1").answer).toMatchObject({ text: SECRET, deliveredTo: "m1:t8" });
+  expect(holdersOf(rig)).toEqual(["t1", "t8"]);
+  expect(rig.textsTo("t1").find((text) => text.includes(SECRET))).not.toContain("has closed");
+  expect(rig.entry("t1#1").answer).toMatchObject({ text: SECRET, deliveredTo: "m1:t1" });
+  expect(TERMINALS.flatMap((id) => rig.textsTo(id)).filter((text) => text.includes(HEADING))).toEqual([]);
+  expect(rig.textsTo("t8").join("\n")).toContain("quota_relaunch_failed");
 
   // 过一个小时再巡检，换号的冷却早过了。
   rig.nowIso = "2026-12-20T09:00:00.000Z";
-  expect((await patrolAgain()).map((notice) => notice.kind)).toEqual(["lead_missing"]);
-  expect(runs()).toBe(1);
-  expect(TERMINALS.flatMap((id) => rig.textsTo(id)).filter((text) => text.includes(HEADING))).toEqual([]);
-  const toLiaison = rig.textsTo("t8").join("\n");
-  for (const kind of ["quota_relaunch_failed", "lead_missing"]) expect(toLiaison).toContain(kind);
+  expect((await patrolAgain()).map((notice) => notice.kind)).toEqual(["quota_relaunched"]);
+  expect(runs()).toBe(2);
+  expect(leadOf(rig)).toBe(NEXT_LEAD);
+  const inbox = inboxSentToNewLead(rig, NEXT_LEAD);
+  expect(linesWith(inbox, "t1#1")).toEqual([expect.stringMatching(/\banswered\b/u)]);
+  expect(inbox).toContain(SECRET);
 });
 
 /** 答复先送后记：话送出去以后，让记进 `groupId` 收件箱的那一步卡住，直到 `release`。 */
@@ -180,26 +239,32 @@ async function relaunchWhileRecording(rig: AsksRig, hooks: Moment["hooks"]) {
   return { relaunching, recorded: () => { recording.release(); return answering; } };
 }
 
-it.each<Pick<Moment, "when" | "hooks" | "holders">>([
-  { when: "停旧负责人之前", hooks: (quota) => ({ quota }), holders: ["t1", "t8"] },
-  { when: "旧终端停了以后", hooks: (launching) => ({ launching }), holders: ["t8"] },
-])("$when 送出去、换完人才记上的：等它记上再读，发给新负责人的提示写明答过，带答复原文", async ({ hooks, holders }) => {
+it.each<Pick<Moment, "when" | "hooks">>([
+  { when: "起新终端之前", hooks: (quota) => ({ quota }) },
+  { when: "正在起新终端时", hooks: (launching) => ({ launching }) },
+])("$when 送出去、换完人才记上的：等它记上再停旧的、再读，发给新负责人的补充写明答过，带答复原文", async ({ hooks }) => {
   const rig = await startAsksRig();
   rig.putInbox(GROUP_A, [askEntry("t1#1"), askEntry("t1#2")]);
   const { relaunching, recorded } = await relaunchWhileRecording(rig, hooks);
   await vi.advanceTimersByTimeAsync(1);
   expect(leadOf(rig)).toBe(NEW_LEAD);
+  // 还没记上：旧的先不停，补充也先不发。
+  expect(await isLive(rig, "t1")).toBe(true);
+  expect(sentToNewLead(rig)).toEqual(["prompt"]);
   await recorded();
   const { notices } = await relaunching;
 
   expect(notices.map((notice) => notice.kind)).toEqual(["quota_relaunched"]);
-  expect(holdersOf(rig)).toEqual(holders);
+  expect(holdersOf(rig)).toEqual(["t1", "t8"]);
   expect(rig.entry("t1#1").answer).toMatchObject({ text: SECRET });
   const inbox = inboxSentToNewLead(rig);
-  expect(linesWith(inbox, "t1#1")).toEqual([expect.stringMatching(/\banswered\b/u)]);
-  expect(inbox).toContain(SECRET);
   expect(linesWith(inbox, "t1#2")).toEqual([expect.stringContaining("no answer yet")]);
   expect(inbox).not.toContain(OUTDATED);
+  const [update = "", ...more] = updatesToNewLead(rig);
+  expect(more).toEqual([]);
+  expect(linesWith(update, "t1#1")).toEqual([expect.stringMatching(/\banswered\b/u)]);
+  expect(update).toContain(SECRET);
+  expect(update).not.toContain(OUTDATED);
 });
 
 it("本组没有正在送的答复，换负责人一点不多等，哪怕别的组有一件卡着", async () => {
@@ -218,27 +283,29 @@ it("本组没有正在送的答复，换负责人一点不多等，哪怕别的�
   });
 
   expect(notices.map((notice) => notice.kind)).toEqual(["quota_relaunched"]);
-  expect(inboxSentToNewLead(rig)).not.toContain(OUTDATED);
+  expect(rig.textsTo(NEW_LEAD).join("\n")).not.toContain(OUTDATED);
   expect(JSON.stringify(rig.logs)).not.toContain(STILL_SENDING);
   recording.release();
   expect(await answering).toMatchObject({ ok: true, output: { status: "answered" } });
 });
 
-it("送出去的一直记不上：等到比发话的时限略长就不等了，照样换、照样发，写明没读到最新的；日志不带收件箱内容", async () => {
+it("送出去的一直记不上：等到比发话的时限略长就不等了，照样换、补充照样发，写明可能缺；日志不带收件箱内容", async () => {
   const sendTimeoutMs = z.number().positive().parse(Reflect.get(Object(await import("../adapters/herdr-dispatch.ts")), "SEND_CALL_TIMEOUT_MS"));
   const rig = await startAsksRig();
   rig.putInbox(GROUP_A, [askEntry("t1#1")]);
   const { relaunching, recorded } = await relaunchWhileRecording(rig, (quota) => ({ quota }));
   await vi.advanceTimersByTimeAsync(sendTimeoutMs);
   expect(leadOf(rig)).toBe(NEW_LEAD);
-  expect(rig.textsTo(NEW_LEAD)).toEqual([]);
+  // 还在等：旧的没停，补充没发。
+  expect(await isLive(rig, "t1")).toBe(true);
+  expect(sentToNewLead(rig)).toEqual(["prompt"]);
   await vi.advanceTimersByTimeAsync(sendTimeoutMs / 2);
   const { notices } = await relaunching;
 
   expect(notices.map((notice) => notice.kind)).toEqual(["quota_relaunched"]);
-  const inbox = inboxSentToNewLead(rig);
-  expect(inbox).toContain(OUTDATED);
-  expect(linesWith(inbox, "t1#1")).toEqual([expect.stringContaining("no answer yet")]);
+  expect(await isLive(rig, "t1")).toBe(false);
+  expect(updatesToNewLead(rig)).toEqual([expect.stringContaining(OUTDATED)]);
+  expect(linesWith(inboxSentToNewLead(rig), "t1#1")).toEqual([expect.stringContaining("no answer yet")]);
   const [log, ...more] = rig.logs.filter((item) => JSON.stringify(item).includes(STILL_SENDING));
   expect(more).toEqual([]);
   const anyNumber: unknown = expect.any(Number);
