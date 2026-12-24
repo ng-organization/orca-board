@@ -16,7 +16,6 @@ import {
   type ExecutePullRequestMergeResult,
   type GithubMergeParams,
   type InspectPullRequestMergeStateResult,
-  type MergeCommandPlan,
   type PullRequestMergeStateSnapshot,
 } from "./github-merge-rules.ts";
 import { parseRequiredChecksJson } from "./github-merge-checks.ts";
@@ -163,9 +162,8 @@ async function refuseMergeCommits(
   ctx: AdapterCtx,
   params: GithubMergeParams,
   inspected: PullRequestMergeStateSnapshot,
-  plan: MergeCommandPlan,
+  rebases: boolean,
 ): Promise<ExecutePullRequestMergeResult | null> {
-  const rebases = plan.usedMergeQueue ? inspected.queueMergeMethod === "REBASE" : plan.mergeMethod === "rebase";
   if (!rebases || inspected.hasMergeCommit === false) return null;
   const { headRefOid, prNumber, baseRefName } = inspected;
   let found: boolean | null = inspected.hasMergeCommit;
@@ -187,10 +185,16 @@ async function executeMerge(ctx: AdapterCtx, params: GithubMergeParams): Promise
   const inspected = await inspectState(ctx, params);
   if (!inspected.ok) return { ok: false, outcome: inspected.kind, attempts: inspected.attempts, message: inspected.message };
   const early = precheckMerge(inspected, params.expectedHeadCommit);
-  if (early !== null) return early;
+  if (early !== null) {
+    if (early.outcome !== "auto_merge_enabled") return early;
+    // Auto-merge will send the current head by itself, so it needs the same check.
+    const armed = inspected.requiresMergeQueue ? inspected.queueMergeMethod : inspected.autoMergeRequest?.mergeMethod;
+    return (await refuseMergeCommits(ctx, params, inspected, armed === "REBASE")) ?? early;
+  }
   const plan = planPrMergeCommand({ snapshot: inspected, ...(params.mergeMethod === undefined ? {} : { mergeMethod: params.mergeMethod }) });
   if (!plan.ok) return { ok: false, outcome: plan.outcome, headRefOid: inspected.headRefOid, message: plan.message };
-  const refused = await refuseMergeCommits(ctx, params, inspected, plan);
+  const rebases = plan.usedMergeQueue ? inspected.queueMergeMethod === "REBASE" : plan.mergeMethod === "rebase";
+  const refused = await refuseMergeCommits(ctx, params, inspected, rebases);
   if (refused !== null) return refused;
   const raw = await runGh(ctx, plan.argv);
   if (raw.exitCode === 0 && !raw.timedOut && raw.spawnErrorCode === undefined) {

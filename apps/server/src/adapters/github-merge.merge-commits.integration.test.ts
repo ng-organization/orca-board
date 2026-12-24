@@ -41,9 +41,22 @@ describe("merge commits on a rebasing merge", () => {
   it("refuses a direct rebase merge of a branch with merge commits, not a squash", async () => {
     const github = createFakeGithub({ beforeMerge: [prState({ rollupState: "SUCCESS", commits: MERGE_COMMITS })] });
     const adapter = adapterFor(github);
-    expect(await adapter.executePullRequestMerge({ ...PARAMS, mergeMethod: "rebase" })).toMatchObject({ ok: false, outcome: "merge_commits" });
+    const refused = await adapter.executePullRequestMerge({ ...PARAMS, mergeMethod: "rebase" });
+    expect(refused).toMatchObject({ ok: false, outcome: "merge_commits" });
+    expect(refused.message).toContain("git push --force-with-lease --force-if-includes");
     expect(github.mergeCalls()).toEqual([]);
     expect(await adapter.executePullRequestMerge({ ...PARAMS, mergeMethod: "squash" })).toMatchObject({ ok: true });
+  });
+
+  it("checks the branch again when auto-merge is already enabled", async () => {
+    const armed = (commits: typeof LINEAR): ScriptedReply =>
+      prState({ requiresMergeQueue: true, queueMergeMethod: "REBASE", autoMergeEnabled: true, rollupState: "PENDING", commits });
+    const github = createFakeGithub({ beforeMerge: [armed(MERGE_COMMITS)] });
+    const adapter = adapterFor(github);
+    expect(await adapter.executePullRequestMerge(PARAMS)).toMatchObject({ ok: false, outcome: "merge_commits" });
+    github.replan({ beforeMerge: [armed(LINEAR)] });
+    expect(await adapter.executePullRequestMerge(PARAMS)).toMatchObject({ ok: true, outcome: "auto_merge_enabled" });
+    expect(github.mergeCalls()).toEqual([]);
   });
 
   it.each([

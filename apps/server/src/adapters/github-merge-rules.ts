@@ -103,7 +103,7 @@ const PR_MERGE_STATE_QUERY = [
   "      autoMergeRequest { enabledAt mergeMethod }",
   "      mergeQueue { id url configuration { mergeMethod } }",
   "      statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes {",
-  "        __typename ... on CheckRun { name status conclusion detailsUrl isRequired(pullRequestNumber: $number) }",
+  "        __typename ... on CheckRun { name status conclusion detailsUrl startedAt checkSuite { workflowRun { event workflow { name } } } isRequired(pullRequestNumber: $number) }",
   "        ... on StatusContext { context state targetUrl isRequired(pullRequestNumber: $number) }",
   "      } } }",
   "    }",
