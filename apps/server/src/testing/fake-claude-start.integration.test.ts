@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { startFakeClaude, type FakeClaudeOptions } from "../board-header-statusline-claude-test-fixture.ts";
 import { cleanupTelemetry } from "../conversation-header-test-fixture.ts";
 
-const midWrite = vi.hoisted(() => ({ probe: undefined as (() => void) | undefined }));
+const midWrite = vi.hoisted((): { probe: (() => void) | undefined } => ({ probe: undefined }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs")>();
