@@ -10,6 +10,7 @@ import { afterEach, expect, it } from "vitest";
 import { loadServerConfig } from "./adapters/config.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import { LIVE_PROJECT, NEW_TOML, OLD_TOML, OTHER_PROJECT_RESOLVER, OWNER } from "./testing/live-orchestration-config-test-fixture.ts";
+import { LOCAL_CORE_ID } from "./testing/work-group-core-test-fixture.ts";
 import { FakeWorkGroupCore } from "./testing/work-groups-805-core-test-fixture.ts";
 import { WiringCore } from "./testing/work-groups-910-core-test-fixture.ts";
 
@@ -22,6 +23,10 @@ const ASK: RegisterQuestionInput = {
 /** 只为看提问服务按哪份角色表判断：这个角色的问题转不转给上级，新旧两份正好相反。 */
 function builderRole(escalate: boolean): string {
   return `[roles.builder]\nlayer = 2\ndisplay_name = "builder"\nsummary = "Custom role."\ninvocation = "cli"\nai_program = "agy"\nmodel = "gemini-helium-high"\nescalate_questions_to_parent = ${String(escalate)}\ntool_policy = "read_only"`;
+}
+
+function localBinding(machineId: string): string {
+  return `[[account_bindings]]\nmachine_id = "${machineId}"\naccount_alias = "acct-dup"\nadapter = "agy_swap"\naccount_ref = "3"`;
 }
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -84,4 +89,9 @@ it("换配置以后，后台里的工作组、问题、额度三个服务都按�
   const { version } = await server.orchestrationHolder.reload();
   expect(version).not.toBe(startup);
   expect(await observe(server)).toEqual({ workGroups: version, questions: false, quota: "9" });
+
+  // "m1" 和本机核心编号是同一台机器：重读要跟启动时一样带上本机编号，否则这里放行、下次重启却起不来。
+  writeFileSync(overrideFile, [NEW_TOML, localBinding("m1"), localBinding(LOCAL_CORE_ID)].join("\n"), "utf8");
+  await expect(server.orchestrationHolder.reload()).rejects.toThrow("duplicate local account binding");
+  expect(server.orchestrationHolder.current().version).toBe(version);
 });

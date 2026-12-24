@@ -60,6 +60,7 @@ it("R2: exposes removeMachineQuoteSnapshot with warn on failure and skips dev: i
   const { boardService, workGroupService } = createCoreBoardAndWorkGroups({
     config,
     orchestration,
+    getOrchestration: () => orchestration,
     herdrClient: wiring.client,
     herdrDispatch: wiring.dispatch,
     projectResolver: {
@@ -240,6 +241,7 @@ async function setupGeminiSpawnContext() {
   const { boardService, workGroupService } = createCoreBoardAndWorkGroups({
     config,
     orchestration,
+    getOrchestration: () => orchestration,
     herdrClient: wiring.client,
     herdrDispatch: wiring.dispatch,
     projectResolver: {
