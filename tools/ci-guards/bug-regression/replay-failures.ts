@@ -23,7 +23,8 @@ export interface UncountedFailure {
 const ENOENT = /ENOENT: no such file or directory, \w+ '([^']+)'/gu;
 const UNRESOLVED = [
   /Cannot find (?:module|package) '([^']+)'(?: imported from '?([^'\n]+)'?)?/gu,
-  /Failed to resolve import "([^"]+)" from "([^"]+)"/gu,
+  // 词法扫描（依赖检查用的那种）不认得正则，`import` 后面直接跟引号会被当成一条引入语句。
+  /Failed to resolve import\s"([^"]+)" from "([^"]+)"/gu,
   /Failed to load url (\S+) \(resolved id: [^)]*\)(?: in (\S+?))?\. /gu,
 ];
 const NOT_EXPORTED = /"([^"]+)" is not exported under the conditions .* from package (\S+)/gu;
