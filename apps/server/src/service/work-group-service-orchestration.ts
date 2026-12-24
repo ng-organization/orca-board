@@ -1,0 +1,32 @@
+// 工作组服务旁边的几个函数：编排配置的四张表和版本号从哪里拿，以及两个兜错的小步骤。
+import type { WorkGroupDocGroupId } from "@orca-board/contract";
+import type { ServerLogger } from "../adapters/logger.ts";
+import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
+import { reapMergedIssueResources } from "./work-group-reap.ts";
+import type { WorkGroupResult } from "./work-group-access.ts";
+import type { WorkGroupServiceOptions } from "./work-group-service-types.ts";
+
+/** 创建参数里直接给的那几项。 */
+export function startupTables(options: WorkGroupServiceOptions): LiveOrchestrationTables {
+  return {
+    version: options.configVersion,
+    roles: options.roles ?? [], aiPrograms: options.aiPrograms ?? [],
+    workflow: options.workflow ?? [], accountBindings: options.accountBindings ?? [],
+  };
+}
+
+export async function reapIssueSafe(opts: WorkGroupServiceOptions, now: () => Date, groupId: WorkGroupDocGroupId, completedIssue?: number): Promise<void> {
+  try {
+    await reapMergedIssueResources({ herdrClient: opts.herdrClient, herdrDispatch: opts.herdrDispatch, boardService: opts.boardService, store: opts.store, ...(opts.authService !== undefined ? { authService: opts.authService } : {}), logger: opts.logger, nowIso: now().toISOString() }, { groupId, ...(completedIssue !== undefined ? { completedIssue } : {}) });
+  } catch (err: unknown) {
+    opts.logger.warn("work_group_reap_failed", { groupId, ...(completedIssue !== undefined ? { completedIssue } : {}), error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+export async function wrapCall<T>(logger: ServerLogger, fn: () => Promise<WorkGroupResult<T>>): Promise<WorkGroupResult<T>> {
+  try { return await fn(); } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    logger.warn("work_group_service_error", { error: message });
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message };
+  }
+}
