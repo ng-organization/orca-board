@@ -39,6 +39,18 @@ function newRoot(): string {
   return root;
 }
 
+/** 回停后台的函数：叫几次都只停一次，测试没叫的由 stopWatchdogRigs 停。 */
+function stopAtCleanup(server: RunningServer): () => Promise<void> {
+  let stopped = false;
+  const stop = async (): Promise<void> => {
+    if (stopped) return;
+    stopped = true;
+    await server.stop();
+  };
+  cleanups.push(stop);
+  return stop;
+}
+
 export async function bootWatchdog(options: { readonly root?: string; readonly toml?: string } = {}): Promise<WatchdogRig> {
   const root = options.root ?? newRoot();
   const orcaHome = join(root, "orca-home");
@@ -53,14 +65,7 @@ export async function bootWatchdog(options: { readonly root?: string; readonly t
     boardDistDir: "", now: () => new Date(scene.clock.nowMs), herdrClient: scene.client, herdrDispatch: scene.base.dispatch,
     sessionLocator: { locate: () => Promise.resolve({ kind: "empty" }) },
   });
-  let stopped = false;
-  const stop = async (): Promise<void> => {
-    if (stopped) return;
-    stopped = true;
-    await server.stop();
-  };
-  cleanups.push(stop);
-  return { server, scene, root, stop };
+  return { server, scene, root, stop: stopAtCleanup(server) };
 }
 
 export type WatchdogProcedure = "status" | "feedback" | "stats";

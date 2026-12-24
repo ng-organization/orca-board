@@ -22,6 +22,7 @@ import { basename, join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { vi } from "vitest";
 import { z } from "zod";
+import { sendProcessGroupSignal } from "../adapters/bounded-command.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { RunningServer } from "../index.ts";
 import { MIN, NOW, callWatchdog, claudeAt, herdrStatus, okText } from "./watchdog-1168-test-fixture.ts";
@@ -38,7 +39,7 @@ export const GREY_HINT = `${" ".repeat(160)}new task? /clear to save 301.2k toke
 export const doneLine = (count: number, took = "11s", at = "4:14 PM"): string =>
   `✻ Baked for ${took} · done ${at} · ${String(count)} shell${count === 1 ? "" : "s"} still running`;
 
-export interface ScreenParts {
+interface ScreenParts {
   /** 回答最后那一句。 */
   readonly said: string;
   /** 那句与输入框之间夹的行。 */
@@ -76,7 +77,7 @@ export function doneClaude(address: string, pid: number | null, patch: Partial<H
  * 别的名字是改了名的 sh：带 kids 就起好子进程后等着，不带就自己停住、底下什么都没有。
  * exited = 再带一个已经退出、还没被收走的子进程。
  */
-export interface Proc {
+interface Proc {
   readonly name: "claude" | "cswap" | "caffeinate" | "sh" | "sleep";
   readonly kids?: readonly Proc[];
   readonly exited?: boolean;
@@ -141,7 +142,7 @@ function groupMembers(pgid: number): Running[] {
 
 const SETTLE = { timeout: 3_000, interval: 20 } as const;
 
-export interface Tree {
+interface Tree {
   /** 根进程号：当终端的 pid 用。 */
   readonly pid: number;
   /** 杀掉名叫 `name` 的一个进程（本树自己起的），等它从进程表里消失。 */
@@ -156,7 +157,7 @@ export async function spawnTree(root: Proc): Promise<Tree> {
   const pid = child.pid;
   if (pid === undefined) throw new Error("failed to spawn a process tree");
   child.unref();
-  cleanups.push(() => { killGroup(pid); });
+  cleanups.push(() => { sendProcessGroupSignal(pid, "SIGKILL", true); });
   const wanted = expectedNames(root).sort();
   await vi.waitFor(() => {
     const seen = groupMembers(pid).map((member) => member.name).sort();
@@ -171,15 +172,6 @@ export async function spawnTree(root: Proc): Promise<Tree> {
     }, SETTLE);
   };
   return { pid, killOne };
-}
-
-function killGroup(pid: number): void {
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ESRCH") return;
-    throw err;
-  }
 }
 
 /** 一个已经退出、进程表里查不到了的进程号。 */
@@ -202,7 +194,7 @@ const ParkedVerdictSchema = z.looseObject({
   confirmNextRound: z.boolean().optional(),
   evidence: z.looseObject({ backgroundShells: z.looseObject({ onScreen: z.number().int(), alive: z.number().int() }).nullish() }),
 });
-export type ParkedVerdict = z.infer<typeof ParkedVerdictSchema>;
+type ParkedVerdict = z.infer<typeof ParkedVerdictSchema>;
 
 const ParkedInspectSchema = z.looseObject({ terminals: z.array(ParkedVerdictSchema) });
 
