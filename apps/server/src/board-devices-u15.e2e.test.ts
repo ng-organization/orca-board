@@ -9,7 +9,7 @@ import {
 } from "./board-devices-page-test-fixture.ts";
 import { decodeRenderedQr } from "./board-devices-qr-decode-test-fixture.ts";
 import { horizontalOverflow, settleRendering } from "./board-offline-notice-test-fixture.ts";
-import { withPairingBoard, type PairingEnv } from "./board-pairing-page-test-fixture.ts";
+import { withPairingBoard, type PairingBoardEnv } from "./board-pairing-page-test-fixture.ts";
 import { boxOf, readLeftColumnBox, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
 import { dispatchRealTouchSwipe } from "./board-swipe-open-drawer-test-fixture.ts";
 import {
@@ -132,7 +132,6 @@ async function assertMoreFocusReturned(page: Page, label: string): Promise<void>
 
 async function verifyMobileDevicesDrawer(page: Page): Promise<void> {
   await openBoardPage(page, "devices", { entryMs: 8_000 });
-  expect.soft(await page.getByTestId("devices-back-button").count(), "手机设备页不再有旧 devices-back-button").toBe(0);
 
   expect.soft(await page.getByTestId("mobile-drawer-trigger").count(), "手机设备页没有三条杠").toBe(0);
   const bar = page.getByTestId("sidebar-bottom-entries").filter({ visible: true });
@@ -172,6 +171,7 @@ it("#652 验收 1（设备页页头与导航，手机）：手机 390×844 没�
     const mobilePage = await openBoard({ viewport: U15_MOBILE, locale: "zh-CN", waitForList: false });
     try {
       await verifyMobileDevicesDrawer(mobilePage);
+      expect.soft(await mobilePage.getByTestId("devices-back-button").count(), "手机设备页不再有旧 devices-back-button").toBe(0);
     } finally {
       await mobilePage.context().close();
     }
@@ -198,7 +198,7 @@ it("#652 验收 1（设备页页头与导航，电脑）：电脑 1280×800 左�
 });
 
 /** Runs `run` on a pairing board that has one device unused for 31 days and one for 29. */
-async function withStaleAndActiveDevices(run: (env: PairingEnv) => Promise<void>): Promise<void> {
+async function withStaleAndActiveDevices(run: (env: PairingBoardEnv) => Promise<void>): Promise<void> {
   await withPairingBoard(async (env) => {
     await seedNamedDevice(env, { name: "Stale 31d Pad", pairedAgoDays: 45, lastUsedAgoDays: 31 });
     await seedNamedDevice(env, { name: "Active 29d Phone", pairedAgoDays: 45, lastUsedAgoDays: 29 });
