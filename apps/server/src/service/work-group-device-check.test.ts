@@ -30,7 +30,7 @@ describe("herdr-core 版本不低于 0.1.23，主控机和目标设备都核", (
     const { result } = await preflight(device({ hc }));
     expect(failedChecks(result)).toEqual(["hc_version"]);
     expect(result.ok).toBe(false);
-    expect(refusalText(result)).toMatch(/hc machine update devbox/u);
+    expect(refusalText(result)).toMatch(/device "devbox" and run `hc update` there/u);
   });
 
   it.each(["hc 0.1.22\n", "hc 0.1.9\n", null])("主控机 %j 拒派，并给出升级命令", async (hc) => {

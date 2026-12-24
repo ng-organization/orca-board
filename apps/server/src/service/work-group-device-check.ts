@@ -53,7 +53,7 @@ async function checkHcVersion(
   const minText = MIN_HC_VERSION_TEXT;
   const fix = onLocalCore
     ? `Upgrade local herdr-core to >= ${minText} (or run \`hc update\`).`
-    : `Run \`hc machine update ${machine}\` to upgrade herdr-core to >= ${minText}.`;
+    : `Sign in to device "${machine}" and run \`hc update\` there to upgrade herdr-core to >= ${minText}.`;
   const res = await runDeviceExec(deps.client, machine, ["hc", "--version"], onLocalCore);
   if (!res.ok) {
     return failCheck("hc_version", `${roleLabel} hc --version failed: ${res.reason}`, fix);
