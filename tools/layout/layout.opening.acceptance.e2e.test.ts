@@ -12,7 +12,6 @@ import {
   findListAnchor,
   isListed,
   openBlocksInTempRepo,
-  runRepoFullChecksInProcess,
   runSmallChecksInProcess,
   writeFiles,
 } from "../testing/fixtures/layout-acceptance.e2e-helper.ts";
@@ -38,10 +37,9 @@ async function pickUnopenedBlock(repo: string, candidates: readonly string[]): P
 const MOD = "export const VALUE = 1;\n";
 const UNOPENED_CANDIDATES = ["packages/outbound-args", "packages/leak-scan", "packages/contract", "apps/cli", "apps/board", "apps/server"];
 
-it("第 1 条：主干（本仓库现状）上 check:layout 和 check:deps 零报错", async () => {
-  const result = await runRepoFullChecksInProcess();
-  expect(result.failed, result.output).toBe(false);
-});
+// 第 1 条的「主干（本仓库现状）上 check:layout 和 check:deps 零报错」删掉了（重复，#1743），同样的检查在这两处：
+// - tools/layout/layout.packages.acceptance.e2e.test.ts「第 4 条：packages/ 下所有包都打开时，整仓 check:layout 和 check:deps 零报错」
+// - tools/testing/tools-tree/tools-layout.acceptance.e2e.test.ts「第 6 条：tools 打开时，在真仓库上整仓 check:layout 和 check:deps 零报错」
 
 it("第 1 条：host-runtime 已打开——components/ 放进 host-runtime 变红；同样放进没打开的 apps/server 不查、照样绿", async () => {
   const small = await createSmallLayoutRepo({ prefix: WORK_PREFIX, includeHostRuntime: true });
