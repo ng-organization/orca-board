@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { buildScanPayload } from "@orca-board/leak-scan";
+import { buildScanPayload, runGitleaksStdin } from "@orca-board/leak-scan";
 import {
   REINSTALL_SHIMS_HINT,
   parseWrapperDepth,
@@ -11,7 +11,6 @@ import {
   formatOwnerQuoteGuardFailure,
   type OwnerQuoteGuardOutcome,
 } from "../owner-quote/owner-quote-guard.ts";
-import { runGitleaksStdin } from "../../guard-shared.ts";
 import type {
   GitleaksFinding,
   GitleaksScanOutcome,

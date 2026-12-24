@@ -2,7 +2,7 @@
 // 这里和它引的模块在不推送的命令上也会装载，别引只有推送用得上的东西（扫描、原话库、私有仓库判断，#1360）。
 import { spawn } from "node:child_process";
 import { sanitizeGitEnv, type GitAliasLookupFn } from "@orca-board/outbound-args";
-import type { PrePushUpdate } from "../../guard-shared.ts";
+import type { PrePushUpdate } from "../scan/types.ts";
 import { formatRoleRefusal, readPushRole, refuseRoleCommand, refuseRoleUpdates } from "../role-push/role-push.ts";
 import type { GitCommandPlan } from "./git-push-args.ts";
 
