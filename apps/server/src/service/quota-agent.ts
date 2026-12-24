@@ -218,8 +218,11 @@ async function resolvePoolOnlyQuota(params: {
   }
   if (account === undefined) {
     const unidentifiedReason = params.hasAccountLabel ? "account_label_unmapped" : "account_not_identified";
+    // A failed refresh keeps the old result with status "ok"; the account may be missing only because it failed.
+    const refreshFailure = group.refreshErrorReason ?? null;
     return emptyOutput({
-      agentId: params.agentId, provider: params.provider, reason: identified ? "account_not_listed" : unidentifiedReason,
+      agentId: params.agentId, provider: params.provider, reason: refreshFailure ?? (identified ? "account_not_listed" : unidentifiedReason),
+      ...(refreshFailure !== null && params.hasAccountLabel ? { source: "account_pool" as const } : {}),
       account: null, dataUpdatedAt: group.dataUpdatedAt, stale: group.stale ?? false, fetchedAt: quotaOutput.fetchedAt,
     });
   }
@@ -266,9 +269,9 @@ async function resolveUnlabeledClaudeQuota(params: {
     });
   }
   const { group, quotaOutput } = poolOutcome;
-  const failureReason = group?.status === "ok" ? null : (group?.unavailableReason ?? "not_configured");
+  const failureReason = group?.status === "ok" ? (group.refreshErrorReason ?? null) : (group?.unavailableReason ?? "not_configured");
   if (group !== undefined && failureReason !== null && failureReason !== "not_configured") {
-    // source stays null: the board re-fetches on opening details only when it is not account_pool.
+    // source stays null: no account was attributed, so nothing here came from the account pool for this agent.
     return emptyOutput({
       agentId: params.agentId, provider: "claude_code", reason: failureReason,
       account: null, dataUpdatedAt: group.dataUpdatedAt, stale: group.stale ?? false,
