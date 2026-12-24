@@ -126,7 +126,7 @@ function mountScrollHarness(store: ConversationStore) {
     setScrollHeight: (next: number) => { metrics.scrollHeight = next; },
     sync: () => { rerender(view()); },
     finishTurn: () => {
-      agent = { ...agent, status: "idle" };
+      agent = AgentSummarySchema.parse({ ...agent, status: "idle", waitingKind: null });
       rerender(view());
     },
   };
