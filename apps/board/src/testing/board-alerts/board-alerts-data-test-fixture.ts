@@ -157,7 +157,7 @@ export function toKeyBytes(raw: unknown): readonly number[] | null {
   return null;
 }
 
-export interface IndexedDbDumpEntry {
+interface IndexedDbDumpEntry {
   readonly db: string;
   readonly store: string;
   readonly key: string;
