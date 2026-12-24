@@ -2,6 +2,7 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { FramedHelloResultSchema, HERDR_FRAME_DATA, HerdrFramedParser, encodeHerdrFrame } from "../adapters/herdr-framed-protocol.ts";
 import { FakeHerdrAttachManager } from "./fake-herdr-attach.ts";
+import { startFakeHeartbeat } from "./fake-herdr-heartbeat.ts";
 import {
   copyFakeHcRelay, errorFromThrown, isPromiseLike, parseRpcText, rpcErr, rpcOk,
   writeDeferredFakeHcRelay, writeFakeHcRelay, writeRpcMessage,
@@ -15,6 +16,8 @@ export { FakeHerdrLabelCore, wireTerminalToSpec, writeDeferredFakeHcRelay, write
 export type {
   FakeHcRelayOptions, FakeHerdrAttachRecord, FakeHerdrMachineSpec, FakeHerdrServerHandle, FakeHerdrServerOptions, FakeHerdrTerminalSpec,
 };
+
+export type StartFakeHerdrServerOptions = FakeHerdrServerOptions & { readonly heartbeatIntervalMs?: number };
 
 type EnableFramedFn = (client: FakeClientState, leftover: Buffer) => void;
 
@@ -120,22 +123,24 @@ function consumeLineChunk(
   }
 }
 
+function notifySubscriber(client: FakeClientState, method: string, params: unknown): void {
+  const line = `${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`;
+  client.socket.write(client.subChannel === null ? line : encodeHerdrFrame(client.subChannel, HERDR_FRAME_DATA, Buffer.from(line, "utf8")));
+}
+
+/** Returns the event's sequence number, which later heartbeats carry. */
 function broadcastEvent(
   state: FakeHerdrState, options: FakeHerdrServerOptions, clients: ReadonlySet<FakeClientState>, event: unknown,
-): void {
+): number | null {
   const sequenced = state.advanceEventSeq(event);
   const terminal = eventTerminalOf(sequenced);
-  const line = `${JSON.stringify({ jsonrpc: "2.0", method: "event", params: sequenced })}\n`;
   for (const client of clients) {
     if (!client.subscribed || client.socket.destroyed) continue;
     if (client.subTerminal !== null && client.subTerminal !== terminal) continue;
-    if (client.subChannel !== null) {
-      client.socket.write(encodeHerdrFrame(client.subChannel, HERDR_FRAME_DATA, Buffer.from(line, "utf8")));
-    } else {
-      client.socket.write(line);
-    }
+    notifySubscriber(client, "event", sequenced);
   }
   options.onProtocolStep?.();
+  return typeof sequenced === "object" && sequenced !== null && "seq" in sequenced && typeof sequenced.seq === "number" ? sequenced.seq : null;
 }
 
 function createClientState(socket: Socket): FakeClientState {
@@ -185,6 +190,8 @@ interface RuntimeContext {
   readonly noConnWaiters: Set<() => void>;
   readonly state: FakeHerdrState;
   readonly attachManager: FakeHerdrAttachManager;
+  readonly emit: (event: unknown) => void;
+  readonly stopHeartbeat: () => void;
 }
 
 function wireServerConnections(ctx: RuntimeContext): Server {
@@ -233,7 +240,7 @@ function buildServerHandle(
     waitForNoConnections: () => (
       ctx.clients.size === 0 ? Promise.resolve() : new Promise<void>((resolve) => { ctx.noConnWaiters.add(resolve); })
     ),
-    emitEvent: (event) => { broadcastEvent(ctx.state, ctx.options, ctx.clients, event); },
+    emitEvent: ctx.emit,
     emitScreenOutput: (terminalId, data) => { ctx.attachManager.enqueueScreenOutput(terminalId, data); },
     disconnectAll,
     setHandler: (method, handler) => { ctx.state.setHandler(method, handler); },
@@ -253,6 +260,7 @@ function buildServerHandle(
     getAttaches: (address) => ctx.attachManager.getAttaches(address),
     close(): Promise<void> {
       closePromise ??= (async (): Promise<void> => {
+        ctx.stopHeartbeat();
         disconnectAll();
         await closeNetServer(server);
         rmSync(relay.dir, { recursive: true, force: true });
@@ -263,13 +271,15 @@ function buildServerHandle(
 }
 
 export async function startFakeHerdrServer(
-  options: FakeHerdrServerOptions = {},
+  options: StartFakeHerdrServerOptions = {},
 ): Promise<FakeHerdrServerHandle> {
   const clients = new Set<FakeClientState>();
   const noConnWaiters = new Set<() => void>();
   let attachRef: FakeHerdrAttachManager | null = null;
+  let lastSeq = 0;
+  const emit = (event: unknown): void => { lastSeq = broadcastEvent(state, options, clients, event) ?? lastSeq; };
   const state = new FakeHerdrState(options, {
-    onEmitEvent: (event) => { broadcastEvent(state, options, clients, event); },
+    onEmitEvent: emit,
     onResizeBroadcast: (terminalId, cols, rows) => { attachRef?.broadcastResize(terminalId, cols, rows); },
   });
   const attachManager = new FakeHerdrAttachManager(options, {
@@ -278,7 +288,10 @@ export async function startFakeHerdrServer(
   });
   attachRef = attachManager;
   state.bindAttachManager(attachManager);
-  const ctx: RuntimeContext = { options, clients, noConnWaiters, state, attachManager };
+  const stopHeartbeat = startFakeHeartbeat(() => {
+    for (const client of clients) if (client.subscribed && !client.socket.destroyed) notifySubscriber(client, "heartbeat", { seq: lastSeq });
+  }, options.heartbeatIntervalMs);
+  const ctx: RuntimeContext = { options, clients, noConnWaiters, state, attachManager, emit, stopHeartbeat };
   const server = wireServerConnections(ctx);
   const relay = await listenAndWriteRelay(server, options);
   return buildServerHandle(ctx, server, relay);
