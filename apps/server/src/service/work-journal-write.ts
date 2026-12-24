@@ -1,16 +1,14 @@
-import { contractParts, LOCAL_MACHINE_CODE } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import { scrubHomePaths, truncateUtf16Safe } from "../adapters/path-scrubber.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import {
   getWorkJournal,
+  journalValues,
   type JournalEntry,
   type JournalEntryDraft,
   type JournalEntryKind,
 } from "../adapters/sqlite/sqlite-work-journal.ts";
 import { getJournalMemory, type JournalListener } from "./work-journal-pending.ts";
-
-const { JOURNAL_NOTE_MAX_LENGTH, JournalEntrySchema, isValidJournalId, mergedJournalId } =
-  contractParts["work-groups/journal"].values;
 
 type RecordEntryResult =
   | { readonly status: "recorded" | "duplicate"; readonly entry: JournalEntry }
@@ -58,7 +56,7 @@ function scopeJournalId(kind: JournalEntryKind, id: string, scope: TerminalScope
 }
 
 function cleanNote(note: string | null): string | null {
-  const cleaned = truncateUtf16Safe(scrubHomePaths(note ?? ""), JOURNAL_NOTE_MAX_LENGTH);
+  const cleaned = truncateUtf16Safe(scrubHomePaths(note ?? ""), journalValues().JOURNAL_NOTE_MAX_LENGTH);
   return cleaned.trim().length === 0 ? null : cleaned;
 }
 
@@ -70,18 +68,18 @@ function toUtc(iso: string | null): string | null {
 }
 
 function isConsistent(entry: JournalEntry): boolean {
-  if (!isValidJournalId(entry.kind, entry.id)) return false;
+  if (!journalValues().isValidJournalId(entry.kind, entry.id)) return false;
   if ((entry.occurredAt === null) !== (entry.precision === "unknown")) return false;
   const isReport = entry.kind === "reported" || entry.kind === "report_label_only";
   if (isReport !== (entry.reportKind !== null)) return false;
   if (entry.kind !== "merged" && entry.kind !== "pr_closed") return true;
-  return entry.repo !== null && entry.prNumber !== null && entry.id === mergedJournalId(entry.repo, entry.prNumber);
+  return entry.repo !== null && entry.prNumber !== null && entry.id === journalValues().mergedJournalId(entry.repo, entry.prNumber);
 }
 
 /** The entry as it will be stored, or `null` when it must not be. */
 function prepareEntry(store: StoragePort, draft: JournalEntryDraft): JournalEntry | null {
   const scope = createTerminalScoper(store);
-  const parsed = JournalEntrySchema.safeParse({
+  const parsed = journalValues().JournalEntrySchema.safeParse({
     ...draft,
     id: scopeJournalId(draft.kind, draft.id, scope),
     terminalId: draft.terminalId === null ? null : scope(draft.terminalId),

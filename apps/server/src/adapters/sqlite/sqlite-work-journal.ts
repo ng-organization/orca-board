@@ -3,12 +3,16 @@ import { contractParts, type ContractOutputs } from "@orca-board/contract";
 import { z } from "zod";
 import type { StoragePort } from "../sqlite-types.ts";
 
-const { JournalEntrySchema } = contractParts["work-groups/journal"].values;
-
 export type JournalEntry = ContractOutputs["journal"]["note"]["entry"];
 /** What a caller hands over to be recorded; `recordedAt` is added on writing. */
 export type JournalEntryDraft = Omit<JournalEntry, "recordedAt">;
 export type JournalEntryKind = JournalEntry["kind"];
+
+/**
+ * The constants and checks of the journal's contract file. Read when used, never when a module loads:
+ * the backend starts without any part file, and then nothing here is called.
+ */
+export const journalValues = (): (typeof contractParts)["work-groups/journal"]["values"] => contractParts["work-groups/journal"].values;
 
 export interface JournalInsertResult {
   readonly inserted: boolean;
@@ -29,7 +33,7 @@ const IssueKeyRowSchema = z.object({ project_id: z.string(), issue: z.number() }
 
 const placeholders = (values: readonly unknown[]): string => values.map(() => "?").join(", ");
 
-const JournalRowSchema = z
+const JournalColumnsSchema = z
   .object({
     kind: z.unknown(), id: z.unknown(), occurred_at: z.unknown(), precision: z.unknown(), recorded_at: z.unknown(),
     source: z.unknown(), project_id: z.unknown(), repo: z.unknown(), group_id: z.unknown(), issue: z.unknown(),
@@ -42,8 +46,9 @@ const JournalRowSchema = z
     role: row.role, isLead: row.is_lead === null ? null : row.is_lead === 1, step: row.step, terminalId: row.terminal_id,
     agent: row.agent, model: row.model, reportKind: row.report_kind, prNumber: row.pr_number, commit: row.commit_sha,
     note: row.note,
-  }))
-  .pipe(JournalEntrySchema);
+  }));
+
+const readRow = (row: unknown): JournalEntry => journalValues().JournalEntrySchema.parse(JournalColumnsSchema.parse(row));
 
 /**
  * Issues that may be unfinished, of the given project and with a record of the given group. It only
@@ -106,7 +111,7 @@ export class SqliteWorkJournal {
     );
     if (Number(changes) > 0) return { inserted: true, entry };
     const stored = this.db.prepare("SELECT * FROM work_journal WHERE kind = ? AND id = ?").get(entry.kind, entry.id);
-    return { inserted: false, entry: JournalRowSchema.parse(stored) };
+    return { inserted: false, entry: readRow(stored) };
   }
 
   /** Ordered by when it happened, using the recording time where that is unknown. */
@@ -126,7 +131,7 @@ export class SqliteWorkJournal {
     return this.db
       .prepare(`SELECT * FROM work_journal ${filter} ORDER BY COALESCE(occurred_at, recorded_at), recorded_at, seq`)
       .all(...values)
-      .map((row) => JournalRowSchema.parse(row));
+      .map(readRow);
   }
 
   /**

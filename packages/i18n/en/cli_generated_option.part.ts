@@ -1,4 +1,5 @@
 import { defineTranslation } from "../src/types.ts";
+import type {} from "../src/message-parts.ts";
 import type { part as zhCnPart } from "../zh-CN/cli_generated_option.part.ts";
 
 export const part = defineTranslation<typeof zhCnPart>()({
