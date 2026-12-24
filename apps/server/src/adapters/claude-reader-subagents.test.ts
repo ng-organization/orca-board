@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { countUnreportedClaudeSubagents } from "./claude-reader-subagents.ts";
+import { readClaudeRecordFacts } from "./claude-reader-subagents.ts";
 import { createLocalFileSliceReader, type FileSliceReaderPort } from "./local-file-slice-reader.ts";
 
 // The record shapes follow what Claude Code 2.1.x writes: see #1767.
@@ -40,8 +40,11 @@ function recordFile(rows: readonly Row[]): string {
   writeFileSync(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(""), "utf8");
   return path;
 }
+const countIn = async (reader: FileSliceReaderPort, path: string): Promise<number | null> => (
+  (await readClaudeRecordFacts(reader, path))?.unreportedSubagents ?? null
+);
 const count = (rows: readonly Row[], reader: FileSliceReaderPort = createLocalFileSliceReader()) => (
-  countUnreportedClaudeSubagents(reader, recordFile(rows))
+  countIn(reader, recordFile(rows))
 );
 
 it("a launch told only by the words of its result is at work until it reports", async () => {
@@ -88,14 +91,47 @@ it("gives no count when the file cannot be read to its end", async () => {
   const half = recordFile(launched("a1"));
   appendFileSync(half, '{"type":"user","origin"');
   const local = createLocalFileSliceReader();
-  expect(await countUnreportedClaudeSubagents(local, half), "half-written line").toBeNull();
+  expect(await countIn(local, half), "half-written line").toBeNull();
   const broken = recordFile([]);
   writeFileSync(broken, '{"name":"Agent",\n');
-  expect(await countUnreportedClaudeSubagents(local, broken), "unreadable line").toBeNull();
-  expect(await countUnreportedClaudeSubagents(local, join(root, "gone.jsonl")), "missing").toBeNull();
+  expect(await countIn(local, broken), "unreadable line").toBeNull();
+  expect(await countIn(local, join(root, "gone.jsonl")), "missing").toBeNull();
   const empty: FileSliceReaderPort = {
     ...local,
     readRange: async (path, offset) => ({ ...(await local.readRange(path, offset, 0)) }),
   };
   expect(await count(launched("a1"), empty), "short read").toBeNull();
+});
+
+it("a forked skill is at work until it reports, however it was started; any other skill is over at once", async () => {
+  const forked = { success: true, commandName: "tidy", status: "forked", background: true, agentId: "helper-s1" };
+  const skill = [calls("s1", "Skill"), returns("s1", "Skill launched (forked execution, running in the background).", forked)];
+  expect(await count(skill)).toBe(1);
+  expect(await count([...skill, done("s1")])).toBe(0);
+  expect(await count([calls("s2", "Skill"), returns("s2", "Launching skill: tidy", { success: true })])).toBe(0);
+  expect(await count([calls("s3", "Skill"), returns("s3", "done", { success: true, status: "forked" })])).toBe(0);
+  expect(await count([calls("s4", "Skill")]), "not returned yet").toBe(1);
+  const typed = {
+    type: "system", subtype: "local_command",
+    content: '<local-command-stdout>Running in the background as @tidy</local-command-stdout>\n<forked-skill-launch>{"agentId":"helper-t1"}</forked-skill-launch>',
+  };
+  expect(await count([typed])).toBe(1);
+  expect(await count([typed, reports({ "task-id": "helper-t1", status: "completed" })])).toBe(0);
+});
+
+it("gives no count when a part of a line that can matter cannot be read", async () => {
+  const odd = { type: "assistant", message: { content: [{ type: "tool_use", id: "a1", name: "Agent" }, "stray"] } };
+  expect(await count([odd])).toBeNull();
+  expect(await count([{ type: "assistant", message: "Agent", note: { name: "Agent" } }])).toBeNull();
+});
+
+it("takes the directory from the latest record that names one, not a helper's own", async () => {
+  const at = async (rows: readonly Row[]) => (await readClaudeRecordFacts(createLocalFileSliceReader(), recordFile(rows)))?.cwd;
+  const said = (cwd: string, rest: Row = {}): Row => ({ type: "user", cwd, message: { content: "hi" }, ...rest });
+  const queued: Row = { type: "queue-operation", content: "next" };
+  expect(await at([said("/demo/a"), said("/demo/b"), queued])).toBe("/demo/b");
+  expect(await at([said("/demo/a"), said("/demo/a/sub", { isSidechain: true })])).toBe("/demo/a");
+  expect(await at([said("/demo/a"), said("/demo/b", { toolUseResult: { cwd: "/demo/a" } })])).toBe("/demo/b");
+  expect(await at([said("/demo/a"), said("")])).toBeNull();
+  expect(await at([queued])).toBeNull();
 });
