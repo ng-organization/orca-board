@@ -6,6 +6,7 @@ import {
   AiProgramIdSchema, AiProgramModeSchema, FixedModelIdSchema, ModelTierSchema, TargetMachineSchema,
   type AiProgramEntry,
 } from "./ai-programs.ts";
+import { checkCommandSandboxRole, checkSideRole } from "./role-kind-rules.ts";
 
 export const TOOL_POLICIES = ["read_only", "verifier", "worker"] as const;
 export const ToolPolicySchema = z.enum(TOOL_POLICIES);
@@ -178,6 +179,8 @@ const RoleEntryObjectSchema = z.strictObject({
   escalateQuestionsToParent: z.boolean().default(false),
   maxConcurrentPerProject: z.number().int().min(1).max(64).optional(),
   toolPolicy: ToolPolicySchema,
+  /** Start this role's shell commands in the Claude Code command sandbox (ADR 0041). Absent means off. */
+  commandSandbox: z.boolean().optional(),
   fallbacks: RoleFallbacksSchema.optional(),
 });
 export type RoleEntry = z.infer<typeof RoleEntryObjectSchema>;
@@ -271,20 +274,10 @@ function checkRoleCandidates(role: RoleEntry, ctx: z.RefinementCtx): void {
   }
 }
 
-function checkSideRole(role: RoleEntry, ctx: z.RefinementCtx): void {
-  if (role.kind !== "side") return;
-  const hint = 'Roles with kind = "side" need layer = 1 and can_spawn_children = false.';
-  if (role.layer !== 1) {
-    ctx.addIssue({ code: "custom", path: ["layer"], message: `side role "${role.id}" must be on layer 1`, params: { hint } });
-  }
-  if (role.canSpawnChildren) {
-    ctx.addIssue({ code: "custom", path: ["canSpawnChildren"], message: `side role "${role.id}" cannot spawn children`, params: { hint } });
-  }
-}
-
 export const RoleEntrySchema = RoleEntryObjectSchema.superRefine((role, ctx) => {
   checkRoleCandidates(role, ctx);
   checkSideRole(role, ctx);
+  checkCommandSandboxRole(role, ctx);
   if (role.mustDifferVendorFrom.includes(role.id)) {
     ctx.addIssue({
       code: "custom",

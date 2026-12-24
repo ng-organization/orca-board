@@ -8,6 +8,7 @@ import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import type { StagedRoleAssets } from "./work-group-staging.ts";
 import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams } from "./work-group-worktree-helpers.ts";
+import { roleDirsToRemove } from "./work-groups/command-sandbox/output-dir.ts";
 
 /** What a launch on the master machine has set up so far. */
 export interface LaunchedRoleRollbackState {
@@ -38,9 +39,11 @@ export async function runSafeRollback(logger: ServerLogger, event: string, what:
   }
 }
 
-async function removeRoleDir(client: HerdrClientPort, dirPath: string): Promise<void> {
-  const res = await client.execOnMachine(buildExecParams(LOCAL_MACHINE_CODE, ["rm", "-rf", "--", dirPath], SHORT_GIT_TIMEOUT_SECONDS));
-  if (res.timed_out || res.code !== 0) throw new Error(`rm ended with ${exitDetail(res)}`);
+async function removeRoleDir(client: HerdrClientPort, staged: StagedRoleAssets): Promise<void> {
+  for (const path of staged.outputDirPath === undefined ? [staged.dirPath] : roleDirsToRemove(staged.dirPath)) {
+    const res = await client.execOnMachine(buildExecParams(LOCAL_MACHINE_CODE, ["rm", "-rf", "--", path], SHORT_GIT_TIMEOUT_SECONDS));
+    if (res.timed_out || res.code !== 0) throw new Error(`rm ended with ${exitDetail(res)}`);
+  }
 }
 
 /** Returns what is left behind, in fixed words. The terminal is not named: whoever reports the failure looks for itself. */
@@ -55,7 +58,7 @@ export async function rollbackLaunchedRole(deps: LaunchRollbackDeps, prefix: str
   }
   if (state.tracked && agentId !== null) deps.cleanupTracker.untrack(agentId);
   if (staged !== null) {
-    leftovers.push(...await runSafeRollback(deps.logger, `${prefix}_dir_failed`, "role directory", () => removeRoleDir(deps.herdrClient, staged.dirPath)));
+    leftovers.push(...await runSafeRollback(deps.logger, `${prefix}_dir_failed`, "role directory", () => removeRoleDir(deps.herdrClient, staged)));
   }
   return leftovers;
 }

@@ -258,7 +258,9 @@ async function removeSpawnedRoleDir(params: RollbackParams, leftovers: string[])
   const removed = await runRollbackStep(params.deps, leftovers, {
     event: "work_group_spawn_rollback_dir_failed",
     what: `role directory ${staged.dirPath}`,
-    run: () => removeStagedRoleDir(params.deps.herdrClient, target.hcMachineName, target.isLocal, staged.dirPath),
+    run: () => removeStagedRoleDir(
+      params.deps.herdrClient, target.hcMachineName, target.isLocal, staged.dirPath, staged.outputDirPath !== undefined,
+    ),
   });
   return removed.ok;
 }

@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import type { RoleId } from "@orca-board/contract";
 import { CONFIG_FILE_NAME } from "@orca-board/host-runtime";
+import { COMMAND_SANDBOX_CHARTER, buildClaudeCommandSandboxSettings } from "./claude-command-sandbox.ts";
 import { resolveRoleCharterBundle } from "./defaults.ts";
 import { getToolPolicyPreset } from "./policies.ts";
 import type {
@@ -88,8 +89,9 @@ function baseResult(
 /** 角色目录里放通用规矩和章程的文件：启动命令同机别的账号看进程列表就能读到，章程只经这个文件给（ADR 0018）。 */
 const ROLE_CHARTER_FILE = "role-charter.md";
 
-function buildCharterFile(bundle: RoleCharterBundle): RenderedRoleFile {
-  return { relativePath: ROLE_CHARTER_FILE, content: `${bundle.commonRules}\n\n${bundle.roleCharter}\n`, mode: 0o600 };
+function buildCharterFile(bundle: RoleCharterBundle, ...additions: readonly string[]): RenderedRoleFile {
+  const content = `${[bundle.commonRules, bundle.roleCharter, ...additions].join("\n\n")}\n`;
+  return { relativePath: ROLE_CHARTER_FILE, content, mode: 0o600 };
 }
 
 /** `--agents` 进启动命令，同机别的账号看进程列表就能读到，所以说明写死，不放使用者写的章程、简介（ADR 0018）。 */
@@ -121,6 +123,9 @@ function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
     ...(input.claudeHooks !== undefined ? { hooks: input.claudeHooks } : {}),
     // Roles sit idle waiting for checks and reviews; compacting early there loses decisions already made.
     idleCompaction: false,
+    ...(input.commandSandbox !== undefined
+      ? buildClaudeCommandSandboxSettings({ ...input.commandSandbox, roleDirPath: input.roleDirPath })
+      : {}),
   };
   const cliArgs: string[] = [
     "--agents",
@@ -140,7 +145,7 @@ function renderClaudeAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   return {
     ...baseResult(ctx),
     command: ["claude", ...cliArgs],
-    files: [buildCharterFile(bundle)],
+    files: [buildCharterFile(bundle, ...(input.commandSandbox !== undefined ? [COMMAND_SANDBOX_CHARTER] : []))],
     settingsJson: `${JSON.stringify(settingsObj, null, 2)}\n`,
     cliArgs,
     providerEnv: CLAUDE_NO_TELEMETRY_ENV,

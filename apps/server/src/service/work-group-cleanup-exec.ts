@@ -4,6 +4,7 @@ import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams, formatExecFailure } from "./work-group-worktree-helpers.ts";
+import { roleDirsToRemove } from "./work-groups/command-sandbox/output-dir.ts";
 
 export interface CleanupExecDeps {
   readonly herdrClient: Pick<HerdrClientPort, "execOnMachine">;
@@ -27,8 +28,20 @@ export function isSafeCleanupDirPath(dirPath: string): boolean {
   return normalized.startsWith("/") && normalized.length > 1;
 }
 
-/** fail-closed：路径不是干净的绝对路径就拒绝，不执行删除。 */
+/**
+ * 传进来的整条路径就是角色目录时，连它旁边的产出目录一起删；别的路径只删它自己。
+ * 有一个没删掉就照实报没清完。
+ */
 export async function execRmRf(deps: CleanupExecDeps, machine: string, dirPath: string): Promise<CleanupExecResult> {
+  for (const path of roleDirsToRemove(dirPath)) {
+    const removed = await removeOne(deps, machine, path);
+    if (!removed.ok) return removed;
+  }
+  return { ok: true };
+}
+
+/** fail-closed：路径不是干净的绝对路径就拒绝，不执行删除。 */
+async function removeOne(deps: CleanupExecDeps, machine: string, dirPath: string): Promise<CleanupExecResult> {
   if (!isSafeCleanupDirPath(dirPath)) {
     const detail = "refused unsafe cleanup directory path";
     deps.logger.warn("work_group_reap_rm_unsafe_path", { machine, dirPath, detail });

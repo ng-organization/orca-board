@@ -1,16 +1,17 @@
 import { randomBytes } from "node:crypto";
 import {
   LOCAL_MACHINE_CODE,
-  type AccountSelectionRecord, type AgentId, type FallbackSelection, type RoleIdentity, type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type WorkGroupRosterDoc,
+  type AccountSelectionRecord, type AgentId, type FallbackSelection, type RoleIdentity, type SpawnCommandSandbox,
+  type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { DescribedError, describeFailure } from "../adapters/failure-code.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import type { AccountReservation } from "./work-group-account-reservations.ts";
 import type { WorkGroupResult } from "./work-group-access.ts";
 import { DocBackendUnavailableError } from "./work-group-doc-cas.ts";
-import { registerSpawnedMemberInRoster } from "./work-group-roster-ops.ts";
 import { SpawnDeliveryError, deliverSpawnPrompt, deliveryNextStep } from "./work-group-spawn-delivery.ts";
 import { GEMINI_APP_RUNNER_FILENAME, buildGeminiAppRunnerScript } from "./work-group-gemini-runner.ts";
+import { registerSpawnedMemberInRoster, stopMemberTerminal } from "./work-group-roster-ops.ts";
 import { rebindSlotHolderInDoc, type SlotDeps } from "./work-group-slots.ts";
 import type { SpawnPreCheckOutcome, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
 import {
@@ -19,9 +20,11 @@ import {
 } from "./work-group-spawn-helpers.ts";
 import { emptyRollbackState, rollbackFailedSpawn, type SpawnRollbackState } from "./work-group-spawn-rollback.ts";
 import { applyAccountBindingToCommand, buildEffectiveSlotReservations, resolveSelectionMachineId } from "./work-group-spawn-wiring.ts";
-import { stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
+import { removeStagedRoleDir, stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 import { shownPath } from "./work-group-worktree-helpers.ts";
+import { boundAccount, sandboxStartFailure } from "./work-groups/command-sandbox/launch.ts";
+import { watchSandboxedStartup } from "./work-groups/command-sandbox/startup.ts";
 
 interface CommitContext {
   readonly deps: SpawnWorkGroupDeps;
@@ -40,6 +43,7 @@ interface CommitContext {
   readonly machineCtx: MachineLookupContext;
   readonly accountSelection: AccountSelectionRecord | null;
   readonly fallbackSelection: FallbackSelection;
+  readonly commandSandbox: SpawnCommandSandbox | undefined;
 }
 
 function registerAndTrackRole(params: CommitContext, agentId: AgentId, terminalId: string): void {
@@ -137,6 +141,7 @@ async function commitSpawnedRole(params: CommitContext): Promise<SpawnWorkGroupO
     degradedToSameVendor: params.preChecks.degradedToSameVendor,
     ...(params.accountSelection !== null ? { accountSelection: params.accountSelection } : {}),
     ...(warning.length > 0 ? { warning } : {}),
+    ...(params.commandSandbox !== undefined ? { commandSandbox: params.commandSandbox } : {}),
   };
 }
 
@@ -155,7 +160,9 @@ export interface LaunchParams {
   readonly fallbackSelection: FallbackSelection;
 }
 
-async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbackState, preparedToken: string) {
+async function stageAndRunRole(
+  params: LaunchParams, rollbackState: SpawnRollbackState, preparedToken: string, withoutCommandSandbox = false,
+) {
   const { role, program, target } = params.validated;
   const staged = await stageWorkGroupRoleAssets({
     herdrClient: params.deps.herdrClient,
@@ -182,6 +189,8 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
     ...(params.input.worktree !== undefined ? { cwd: params.input.worktree.worktreePath } : {}),
     ticket: params.input.ticket ?? params.roster.issueNumber,
     ...(params.input.prompt !== undefined ? { prompt: params.input.prompt } : {}),
+    sandboxAccount: boundAccount({ role, machineId: resolveSelectionMachineId(target), bindings: params.deps.accountBindings, localCoreId: params.deps.localCoreId }),
+    withoutCommandSandbox,
   });
   rollbackState.staged = staged;
   rollbackState.step = "starting the role terminal";
@@ -195,9 +204,52 @@ async function stageAndRunRole(params: LaunchParams, rollbackState: SpawnRollbac
     env: buildSpawnTerminalEnv(params.input, params.validated, staged, params.backendUrl),
   });
   rollbackState.terminalAddress = terminal.address;
-  params.reservation?.bind(terminal.address);
-  rollbackState.accountBound = params.reservation !== null;
   return { staged, terminal };
+}
+
+function bindAccount(params: LaunchParams, rollbackState: SpawnRollbackState, address: string): void {
+  params.reservation?.bind(address);
+  rollbackState.accountBound = params.reservation !== null;
+}
+
+/** Stops and removes an attempt that exited before it got the task; nothing of it was registered yet. */
+async function dropExitedAttempt(
+  params: LaunchParams, rollbackState: SpawnRollbackState, attempt: Awaited<ReturnType<typeof stageAndRunRole>>,
+): Promise<void> {
+  const { target } = params.validated;
+  try {
+    await stopMemberTerminal(params.deps.herdrDispatch, attempt.terminal.address);
+  } catch (err: unknown) {
+    // It may still be running: the rollback then has to keep what it occupies.
+    bindAccount(params, rollbackState, attempt.terminal.address);
+    throw err;
+  }
+  rollbackState.terminalAddress = null;
+  await removeStagedRoleDir(params.deps.herdrClient, target.hcMachineName, target.isLocal, attempt.staged.dirPath);
+  rollbackState.staged = null;
+}
+
+/** Starts the role; one that exits with the command sandbox on, before its task, is started once more without it. */
+async function startRole(params: LaunchParams, rollbackState: SpawnRollbackState, preparedToken: string) {
+  const first = await stageAndRunRole(params, rollbackState, preparedToken);
+  const report = first.staged.commandSandbox;
+  const startup = report?.enabled === true
+    ? await watchSandboxedStartup(params.deps.herdrClient, first.terminal, params.validated.program.statusReporting !== "unknown")
+    : undefined;
+  if (startup?.exited !== true) {
+    bindAccount(params, rollbackState, first.terminal.address);
+    return { ...first, commandSandbox: report };
+  }
+  await dropExitedAttempt(params, rollbackState, first);
+  params.deps.logger.warn("work_group_spawn_command_sandbox_start_failed", {
+    machine: params.validated.target.hcMachineName, ...(startup.exitCode !== undefined ? { exitCode: startup.exitCode } : {}),
+  });
+  const second = await stageAndRunRole(params, rollbackState, preparedToken, true);
+  bindAccount(params, rollbackState, second.terminal.address);
+  const commandSandbox = sandboxStartFailure({
+    programId: params.validated.program.id, target: params.validated.target, worktreePath: params.input.worktree?.worktreePath, exitCode: startup.exitCode,
+  });
+  return { ...second, commandSandbox };
 }
 
 /** Why the spawn failed, in our own wording only; a failed delivery also says how to look into it. */
@@ -247,9 +299,9 @@ export async function launchAndCommitRole(params: LaunchParams): Promise<WorkGro
     }
     rollbackState.worktreeCreated = wtRes.created;
     const preparedToken = params.deps.authService?.generateSecretToken() ?? "";
-    const { staged, terminal } = await stageAndRunRole(params, rollbackState, preparedToken);
+    const { staged, terminal, commandSandbox } = await startRole(params, rollbackState, preparedToken);
     const output = await commitSpawnedRole({
-      ...params, staged, preparedToken, pendingHolder, hasSlots: slotSpecs.length > 0,
+      ...params, staged, commandSandbox, preparedToken, pendingHolder, hasSlots: slotSpecs.length > 0,
       terminalAddress: terminal.address, terminalState: terminal.state, rollbackState,
     });
     return { ok: true, output };
