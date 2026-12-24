@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-109683cb6017aae9",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-109683cb6017aae9. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-641b405d3a554644",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-641b405d3a554644. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -7800,6 +7800,9 @@
                   ],
                   "type": "string"
                 },
+                "commandSandbox": {
+                  "type": "boolean"
+                },
                 "fallbacks": {
                   "type": "array",
                   "maxItems": 16,
@@ -9320,6 +9323,78 @@
               "skippedSample"
             ],
             "additionalProperties": false
+          },
+          "commandSandbox": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "const": false
+                  },
+                  "reason": {
+                    "enum": [
+                      "not_claude",
+                      "no_working_directory",
+                      "not_macos",
+                      "claude_version_unknown",
+                      "claude_too_old",
+                      "user_settings_unreadable",
+                      "user_proxy_port",
+                      "user_settings_conflict",
+                      "sandbox_exec_failed",
+                      "check_failed",
+                      "output_dir_failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "const": false
+                  },
+                  "reason": {
+                    "const": "sandbox_start_failed"
+                  },
+                  "exitCode": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "nextStep": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "reason",
+                  "nextStep"
+                ],
+                "additionalProperties": false
+              }
+            ]
           },
           "warning": {
             "type": "string",
