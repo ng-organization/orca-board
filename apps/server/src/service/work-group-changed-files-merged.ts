@@ -53,22 +53,33 @@ interface FileCase {
 
 type Source = { readonly kind: "file"; readonly path: string } | { readonly kind: "blob"; readonly oid: string };
 
+/** 进没进过主干。`unsure`：版本超过上限没试全，试过的里面没有。 */
+type Reach = "yes" | "no" | "unsure";
+
 /** `source` 相对分叉点的改动，是不是已经全在 `versions` 某一版里；权限改了的，那一版的权限也得一样。 */
-async function mergedInto(file: FileCase, mine: Version, source: Source, versions: readonly Version[]): Promise<boolean> {
+async function mergedInto(file: FileCase, mine: Version, source: Source, versions: readonly Version[]): Promise<Reach> {
   const { base, comparison: { shell, worktreePath } } = file;
-  if (!isRegular(base) || !isRegular(mine)) return false;
+  if (!isRegular(base) || !isRegular(mine)) return "no";
   const candidates = versions.filter((version) => isRegular(version) && (mine.mode === base.mode || version.mode === mine.mode));
   const oids = [...new Set(candidates.map(({ oid }) => oid))];
-  if (oids.length === 0) return false;
+  if (oids.length === 0) return "no";
   const tried = oids.length > MERGES_PER_END * 2 ? [...oids.slice(0, MERGES_PER_END), ...oids.slice(-MERGES_PER_END)] : oids;
   const argv = ["sh", "-c", CONTAINED_SCRIPT, "sh", worktreePath, base.oid, source.kind, source.kind === "file" ? source.path : source.oid, ...tried];
-  return (await shell.run("merged content check", argv)).stdout.toString("utf8").trim() === "contained";
+  if ((await shell.run("merged content check", argv)).stdout.toString("utf8").trim() === "contained") return "yes";
+  return tried.length < oids.length ? "unsure" : "no";
 }
 
 /** 这一版进过主干没有：一模一样地出现过，或改动全在某一版里。 */
-async function reachedTrunk(file: FileCase, version: Version, source: Source): Promise<boolean> {
+async function reachedTrunk(file: FileCase, version: Version, source: Source): Promise<Reach> {
   const landed = file.comparison.landed.get(file.path) ?? [];
-  return landed.some((other) => same(other, version)) || mergedInto(file, version, source, landed);
+  return landed.some((other) => same(other, version)) ? "yes" : mergedInto(file, version, source, landed);
+}
+
+/** 目录自己提交过的一版；太早的不做合并判断，一模一样的找不到就是认不准。 */
+async function ownVersionReached(file: FileCase, version: Version, mergeChecked: boolean): Promise<Reach> {
+  if (mergeChecked) return reachedTrunk(file, version, { kind: "blob", oid: version.oid });
+  if ((file.comparison.landed.get(file.path) ?? []).some((other) => same(other, version))) return "yes";
+  return isRegular(file.base) && isRegular(version) ? "unsure" : "no";
 }
 
 /** 磁盘上这一版是不是从 `merged`（目录第 `at` 版）往回退出来的：回到分叉点、回到更早的一版、或只留了一部分。 */
@@ -79,20 +90,17 @@ async function isStepBack(file: FileCase, merged: Version, at: number): Promise<
   if (earlier.some((version) => same(version, disk))) return true;
   // 权限只能停在分叉点或那一版的样子，不然是又改了权限。
   if (disk.mode !== base.mode && disk.mode !== merged.mode) return false;
-  return mergedInto(file, disk, { kind: "file", path }, [merged]);
+  return (await mergedInto(file, disk, { kind: "file", path }, [merged])) === "yes";
 }
 
-/** 目录里提交过、又进了主干的某一版，现在是不是被目录退掉了。 */
+/** 目录里提交过、进过主干（认不准的也算进过）的某一版，现在是不是被目录退掉了。 */
 async function undoneHere(file: FileCase): Promise<boolean> {
   const own = file.comparison.committed.get(file.path) ?? [];
   const firstMergeChecked = own.length - OWN_VERSIONS_MERGED;
   for (const [at, version] of [...own.entries()].toReversed()) {
     if (same(version, file.disk) || same(version, file.base)) continue;
-    const landed = file.comparison.landed.get(file.path) ?? [];
-    const reached = at >= firstMergeChecked
-      ? await reachedTrunk(file, version, { kind: "blob", oid: version.oid })
-      : landed.some((other) => same(other, version));
-    if (reached && (await isStepBack(file, version, at))) return true;
+    const reached = await ownVersionReached(file, version, at >= firstMergeChecked);
+    if (reached !== "no" && (await isStepBack(file, version, at))) return true;
   }
   return false;
 }
@@ -113,6 +121,6 @@ export async function isChanged(comparison: Comparison, path: string, disk: Vers
   if (!comparison.landed.has(path)) return true;
   // 停在分叉点的样子，通常是主干自己往前走了；除非是合进去以后在目录里退掉的。
   if (same(disk, file.base)) return undoneHere(file);
-  if (!(await reachedTrunk(file, disk, { kind: "file", path }))) return true;
+  if ((await reachedTrunk(file, disk, { kind: "file", path })) !== "yes") return true;
   return undoneHere(file);
 }

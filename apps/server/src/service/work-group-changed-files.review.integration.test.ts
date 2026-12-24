@@ -173,3 +173,56 @@ describe("主干改过很多次的文件", () => {
     expect(m1.paths(lab.worktreePath("middle"))).toEqual(["hot.ts"]);
   });
 });
+
+describe.each(["rebase", "squash"] as const)("合入用 %s，合入那一版夹在主干历史中间认不准，又在目录里往回退：照列", (how) => {
+  let lab: ChangedFilesLab;
+  let m1: KnownMachine;
+  const NAMES = ["buried", "buried-half"] as const;
+
+  beforeAll(async () => {
+    lab = new ChangedFilesLab(Object.fromEntries(NAMES.map((name) => [`${name}.ts`, lines()])));
+    lab.addMachine("m1");
+    // 合入前后主干各改两次，合入后还改写了合入的第 5 行。
+    const buried = (name: (typeof NAMES)[number], mine: Readonly<Record<number, string>>): string => {
+      const dir = lab.addWorktree(name, { branch: `feat/1-${name}` });
+      const onTrunk = (edits: Readonly<Record<number, string>>): void => { lab.landOnTrunk({ [`${name}.ts`]: lines(edits) }); };
+      onTrunk({ 30: "one" });
+      onTrunk({ 30: "two" });
+      lab.commit(dir, { [`${name}.ts`]: lines(mine) });
+      lab.mergeToTrunk(dir, how);
+      onTrunk({ ...mine, 30: "two", 5: "rewritten" });
+      onTrunk({ ...mine, 30: "three", 5: "rewritten" });
+      return dir;
+    };
+    lab.write(buried("buried", { 5: "mine" }), { "buried.ts": lines() });
+    lab.write(buried("buried-half", BOTH), { "buried-half.ts": lines({ 15: "second" }) });
+    m1 = new KnownMachine(await lab.scan());
+  });
+  afterAll(() => { lab.dispose(); });
+
+  it.each(NAMES)("%s", (name) => {
+    expect(m1.paths(lab.worktreePath(name))).toEqual([`${name}.ts`]);
+  });
+});
+
+describe.each(["rebase", "squash"] as const)("合入用 %s，合入后在目录里又提交了 4 次以上才退回原样", (how) => {
+  let lab: ChangedFilesLab;
+  let m1: KnownMachine;
+
+  beforeAll(async () => {
+    lab = new ChangedFilesLab({ "a.ts": lines() });
+    lab.addMachine("m1");
+    const dir = lab.addWorktree("long-after", { branch: "feat/1-long" });
+    lab.landOnTrunk({ "a.ts": lines({ 35: "trunk" }) });
+    lab.commit(dir, { "a.ts": lines({ 5: "mine" }) });
+    lab.mergeToTrunk(dir, how);
+    for (const next of ["a", "b", "c", "d"]) lab.commit(dir, { "a.ts": lines({ 5: "mine", 15: next }) });
+    lab.commit(dir, { "a.ts": lines() });
+    m1 = new KnownMachine(await lab.scan());
+  });
+  afterAll(() => { lab.dispose(); });
+
+  it("照列", () => {
+    expect(m1.paths(lab.worktreePath("long-after"))).toEqual(["a.ts"]);
+  });
+});
