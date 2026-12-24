@@ -82,7 +82,7 @@ function sanitizeLoginReason(raw: string | null, homeDir?: string): string | nul
   return cleaned.slice(0, 200);
 }
 
-export async function readFullToolInput(
+async function readFullToolInput(
   conversationService: ConversationService,
   agentId: AgentId,
   sessionId: ConversationSessionId | null,

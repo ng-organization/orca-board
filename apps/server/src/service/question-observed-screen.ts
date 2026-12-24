@@ -12,7 +12,6 @@ import {
   type ParsedActivePrompt,
   type ParsedScreenOption,
 } from "./question-observed-screen-parse.ts";
-import type { FileChangeEvidence } from "./question-observed-command-match.ts";
 
 const ALLOW_ONCE_LABEL_RE = /^(?:yes|allow|allow once|yes,\s*allow once)$/iu;
 const DENY_LABEL_RE = /^(?:no\b|deny\b)/iu;
@@ -133,11 +132,10 @@ export function planApprovalKeysForScreen(
   rawScreen: string,
   detail: ApprovalQuestionDetail,
   payload: ApprovalAnswerPayload,
-  fileChange?: FileChangeEvidence,
 ): ScreenKeyPlanResult {
   const parsed = parseActivePromptFromScreen(rawScreen);
   if (parsed === null) return { ok: false, reason: "prompt_not_on_screen" };
-  if (!matchesApprovalPromptHeader(parsed.aboveLines, detail, fileChange)) {
+  if (!matchesApprovalPromptHeader(parsed.aboveLines, detail)) {
     return { ok: false, reason: "command_mismatch" };
   }
   const allowOnce = parsed.options.find((opt) => ALLOW_ONCE_LABEL_RE.test(opt.cleanLabel));
@@ -181,10 +179,9 @@ export function isSameAskItemStillOnScreen(
 export function isSameApprovalStillOnScreen(
   rawScreen: string,
   detail: ApprovalQuestionDetail,
-  fileChange?: FileChangeEvidence,
 ): boolean {
   const parsed = parseActivePromptFromScreen(rawScreen);
-  if (parsed === null || !matchesApprovalPromptHeader(parsed.aboveLines, detail, fileChange)) {
+  if (parsed === null || !matchesApprovalPromptHeader(parsed.aboveLines, detail)) {
     return false;
   }
   const allowOnce = parsed.options.find((opt) => ALLOW_ONCE_LABEL_RE.test(opt.cleanLabel));

@@ -1,6 +1,5 @@
 import type { ApprovalQuestionDetail } from "@orca-board/contract";
 import { expect, it } from "vitest";
-import type { FileChangeEvidence } from "../question-observed-command-match.ts";
 import { planApprovalKeysForScreen } from "../question-observed-screen.ts";
 import { claudeScreen } from "./questions.claude-terminal-test-fixture.ts";
 
@@ -85,27 +84,6 @@ it("同一个文件并排改两处：框停在前一处，卡是后一处，一�
   expect(plan(claudeScreen("approval-edit-far"), edit("/var/tmp/quilt-sample/list.txt")), "离得远的文件").toBe("command_mismatch");
   const fullPath = claudeScreen("approval-edit-far").replace("../../../../../../var/tmp", "/var/tmp");
   expect(plan(fullPath, edit("/var/tmp/quilt-sample/list.txt")), "改动：框上写整条路径也分不清是哪一处").toBe("command_mismatch");
-});
-
-it("改文件的框带着点击时读到的依据：只认同一个工具的框标题和整条一样的路径", () => {
-  const press = (screen: string, fileChange: FileChangeEvidence): string => {
-    const result = planApprovalKeysForScreen(screen, edit(fileChange.filePath), { kind: "approval", decision: "allow" }, fileChange);
-    return result.ok ? result.keys.join(" ") : result.reason;
-  };
-  const known = { toolName: "Edit", filePath: "/demo/demo-repo/notes.txt", cwd: "/demo/demo-repo", homeDir: undefined };
-  const screen = claudeScreen("approval-edit");
-  expect(press(screen, known)).toBe("enter");
-  expect(press(screen.replace(" Edit file\n", " Create file\n"), known), "改动：标题是新建文件的").toBe("command_mismatch");
-  expect(press(screen.replace(" notes.txt\n", " notes\n .txt\n"), known), "改动：路径折成两行").toBe("command_mismatch");
-  expect(press(screen, { ...known, cwd: "/demo" }), "目录不对").toBe("command_mismatch");
-});
-
-it("2.1.356 录的改一处的框：没有点击时的依据一个键都不按，有依据时按框上那个文件认", () => {
-  const known = { toolName: "Edit", filePath: "/demo/demo-repo/inventory.txt", cwd: "/demo/demo-repo", homeDir: undefined };
-  const screen = claudeScreen("approval-edit-single");
-  expect(plan(screen, edit(known.filePath))).toBe("command_mismatch");
-  const result = planApprovalKeysForScreen(screen, edit(known.filePath), { kind: "approval", decision: "allow" }, known);
-  expect(result).toEqual({ ok: true, keys: ["enter"] });
 });
 
 it("读文件的框：卡上的路径只是框里路径的一部分，一个键都不按", () => {
