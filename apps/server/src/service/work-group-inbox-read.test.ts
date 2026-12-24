@@ -179,7 +179,7 @@ it("没答的「要你定」送到了照标已读，但再早也不清；答过�
 });
 
 function reportNotice(seq: number, suffix = ""): SupervisorNotice {
-  return { kind: "report", dedupeKey: `report:${GROUP_ID}:t5#${String(seq)}${suffix}`, time: NOW, summary: `done ${String(seq)}`, groupId: GROUP_ID, meta: { entryId: `t5#${String(seq)}` } };
+  return { kind: "report", dedupeKey: `report:${GROUP_ID}:t5#${String(seq)}${suffix}`, time: NOW, summary: `done ${String(seq)}`, groupId: GROUP_ID, links: [], meta: { entryId: `t5#${String(seq)}` } };
 }
 
 function marksFor(rig: Rig, warnings: string[] = []): DeliveredReportMarks {
@@ -207,7 +207,9 @@ it("标已读一直写不进去：只记日志不往外抛，还记着，写得�
   const rig = await groupWith([entry(1)], 1);
   const warnings: string[] = [];
   const marks = marksFor(rig, warnings);
-  const setDoc = vi.fn(rig.dispatch.setDoc.bind(rig.dispatch)).mockRejectedValueOnce(new Error("disk full"));
+  const write = rig.dispatch.setDoc?.bind(rig.dispatch);
+  if (write === undefined) throw new Error("前提：假核心能写文档");
+  const setDoc = vi.fn(write).mockRejectedValueOnce(new Error("disk full"));
   Object.assign(rig.dispatch, { setDoc });
   marks.delivered([reportNotice(1)]);
   await marks.flush();

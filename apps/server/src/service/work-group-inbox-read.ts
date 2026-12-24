@@ -101,7 +101,7 @@ export interface DeliveredReport {
   readonly placeholder: boolean;
 }
 
-export interface MarkReportsReadParams {
+interface MarkReportsReadParams {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly groupId: WorkGroupDocGroupId;
