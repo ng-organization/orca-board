@@ -122,9 +122,10 @@ function latestRollupNodes(rawNodes: readonly unknown[]): RollupNode[] {
     if (!parsed.success) continue;
     const key = runKey(parsed.data);
     const kept = latest.get(key);
-    const newer = kept?.[0] === undefined ? 1 : Math.sign(startOrder(parsed.data) - startOrder(kept[0]) || 0);
-    if (kept === undefined || newer > 0) latest.set(key, [parsed.data]);
-    else if (newer === 0) kept.push(parsed.data);
+    const order = startOrder(parsed.data);
+    const keptOrder = kept?.[0] === undefined ? Number.NEGATIVE_INFINITY : startOrder(kept[0]);
+    if (order > keptOrder) latest.set(key, [parsed.data]);
+    else if (order === keptOrder) kept?.push(parsed.data);
   }
   return [...latest.values()].flat();
 }

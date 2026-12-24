@@ -53,7 +53,13 @@ it("通知写进了收件箱、任务没存上：下一轮换了别的问题照�
     mergeConfig: ORCHESTRATION_MERGE_DEFAULTS, now: () => new Date(NOW), onReportAdvanced: () => undefined,
   };
   const red = { name: "unit", conclusion: "FAILURE", outcome: "red", required: true } as const;
-  const inspected = { ok: true, baseRefName: "main", isInMergeQueue: false } as Parameters<typeof recordMergeObservation>[2];
+  const inspected: Parameters<typeof recordMergeObservation>[2] = {
+    ok: true, remote: task.remote, repoSlug: task.repoSlug, prNumber: 42, url: task.prUrl, state: "OPEN", headRefOid: task.headCommit,
+    baseRefName: "main", requiresMergeQueue: true, isInMergeQueue: false, mergeQueueEntry: null, autoMergeRequest: null,
+    repoAllowedMethods: { allowRebaseMerge: true, allowSquashMerge: true, allowMergeCommit: true }, autoMergeAllowed: true,
+    rollupState: "FAILURE", rollupMissing: false, failedChecks: [], mergeable: "CONFLICTING", checkResults: [], checksTruncated: false,
+    queueMergeMethod: null, hasMergeCommit: false,
+  };
   // changed: false = 任务没存上，序号停在原地。
   const report = (conflict: boolean, checks: readonly (typeof red)[]): Promise<void> =>
     recordMergeObservation(deps, { task, changed: false, stuck: true, fresh: { conflict, checks } }, inspected);
