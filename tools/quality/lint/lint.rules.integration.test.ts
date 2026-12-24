@@ -196,3 +196,63 @@ it("看板 React 规则：在 apps/board/ 下启用 @eslint-react 与 react-hook
     await lintRepoSnippetSyntaxOnly(syntaxEslint, goodBoardCode, "apps/board/src/index.ts"),
   ).toEqual([]);
 });
+
+it("假分支规则：拦下两边一样的三元表达式与 if/else，放过两支不一样的写法", async () => {
+  const fakeTernaryCode = [
+    "export function normalize(work: () => string): string | null {",
+    "  try {",
+    "    return work();",
+    "  } catch (err: unknown) {",
+    "    return err instanceof Error ? null : null;",
+    "  }",
+    "}",
+    "",
+  ].join("\n");
+
+  const fakeIfElseCode = [
+    "export function pickFallback(err: unknown): string | null {",
+    "  if (err instanceof Error) {",
+    "    return null;",
+    "  } else {",
+    "    return null;",
+    "  }",
+    "}",
+    "",
+  ].join("\n");
+
+  const distinctBranchesCode = [
+    "export function describeOutcome(err: unknown, flag: boolean): string {",
+    '  const detail = err instanceof Error ? err.message : "unknown";',
+    "  let prefix: string;",
+    "  if (flag) {",
+    '    prefix = "active";',
+    "  } else {",
+    '    prefix = "idle";',
+    "  }",
+    "  return `${prefix}:${detail}`;",
+    "}",
+    "",
+  ].join("\n");
+
+  expect(
+    await lintRepoSnippetSyntaxOnly(
+      syntaxEslint,
+      fakeTernaryCode,
+      "packages/contract/src/index.ts",
+    ),
+  ).toContain("sonarjs/no-all-duplicated-branches");
+  expect(
+    await lintRepoSnippetSyntaxOnly(
+      syntaxEslint,
+      fakeIfElseCode,
+      "packages/contract/src/index.ts",
+    ),
+  ).toContain("sonarjs/no-all-duplicated-branches");
+  expect(
+    await lintRepoSnippetSyntaxOnly(
+      syntaxEslint,
+      distinctBranchesCode,
+      "packages/contract/src/index.ts",
+    ),
+  ).toEqual([]);
+});
