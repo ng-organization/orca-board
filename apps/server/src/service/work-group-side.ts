@@ -9,7 +9,7 @@ import {
 } from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
-import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
+import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { WorkGroupResult, WorkGroupServiceError } from "./work-group-access.ts";
@@ -42,7 +42,7 @@ export interface StartSideTaskDeps {
   readonly localCoreId: string | null;
   readonly stateDir: string | undefined;
   readonly nowIso: string;
-  readonly logger?: ServerLogger;
+  readonly logger: ServerLogger;
 }
 
 interface SideLaunchAsset {
@@ -292,7 +292,7 @@ export async function startSideTaskOp(
   }
   const roleRes = validateSideRole(input.role, deps.roles, deps.aiPrograms);
   if (!roleRes.ok) return roleRes;
-  const logger = deps.logger ?? createNoopLogger();
+  const { logger } = deps;
   const progress: SideLaunchParams["progress"] = { address: null };
   try {
     const checked = await runLaunchStep("prepare", () => checkSideTarget(deps, input, roleRes.role, roleRes.program));

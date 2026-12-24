@@ -213,7 +213,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   }
 
   startSideTask(identity: Identity, input: StartSideTaskInput): Promise<WorkGroupResult<StartSideTaskOutput>> {
-    return this.wrapCall(() => startSideTaskOp({ herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService, store: this.opts.store, callerIdentity: identity, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, localCoreId: this.effectiveLocalCoreId(), stateDir: this.opts.stateDir, nowIso: this.now().toISOString() }, input));
+    return this.wrapCall(() => startSideTaskOp({ herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch, boardService: this.opts.boardService, store: this.opts.store, callerIdentity: identity, roles: this.roles, aiPrograms: this.aiPrograms, accountBindings: this.accountBindings, localCoreId: this.effectiveLocalCoreId(), stateDir: this.opts.stateDir, nowIso: this.now().toISOString(), logger: this.opts.logger }, input));
   }
 
   disbandWorkGroup(identity: Identity, input: DisbandWorkGroupInput): Promise<WorkGroupResult<DisbandWorkGroupOutput>> {
