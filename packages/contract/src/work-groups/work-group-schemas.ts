@@ -70,7 +70,6 @@ function fallbackSelectionSchema<Reason extends z.ZodType<string>>(reason: Reaso
 export const FallbackSelectionSchema = fallbackSelectionSchema(RoleCandidateSkipReasonSchema);
 export type FallbackSelection = z.infer<typeof FallbackSelectionSchema>;
 
-/** `modelTier`, `rootRoleId` and `fallbackSelection` are absent in older rosters; unknown skip reasons still load. */
 /** 关掉的人留的底，够以后把他接回来；首条提示、凭证、环境变量不进来。 */
 export const WorkGroupClosedMemberRecordSchema = z.strictObject({
   closedAt: IsoTimestampSchema, issueNumber: IssueNumberSchema, cwd: z.string().min(1).max(1024), launchArgs: z.array(z.string().max(200)).max(64),
@@ -78,6 +77,7 @@ export const WorkGroupClosedMemberRecordSchema = z.strictObject({
 });
 export type WorkGroupClosedMemberRecord = z.infer<typeof WorkGroupClosedMemberRecordSchema>;
 
+/** `modelTier`, `rootRoleId` and `fallbackSelection` are absent in older rosters; unknown skip reasons still load. */
 export const WorkGroupMemberRecordSchema = z.strictObject({
   terminalId: WorkGroupTerminalRefSchema,
   address: WorkGroupTerminalRefSchema,

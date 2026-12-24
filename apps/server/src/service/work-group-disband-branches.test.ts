@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { RemoteExecParams } from "../adapters/herdr-types.ts";
-import { checkTreeBeforeClosing } from "./work-group-close-tree-check.ts";
+import { checkDirBeforeClosing, checkTreeBeforeClosing } from "./work-group-close-tree-check.ts";
 import { dropGroupBranch } from "./work-group-disband-branches.ts";
 
 const [TIP, STRAY] = ["a".repeat(40), "c".repeat(40)];
@@ -74,5 +74,30 @@ describe("关人之前核目录 (#1380)", () => {
     const fake = fakeRepo(repo);
     const found = await checkTreeBeforeClosing(fake.deps, fake.input);
     expect(found === null ? null : { kind: found.kind, mergeProven: found.mergeProven }).toEqual(problem);
+  });
+});
+
+describe("待在登记目录以外时核那里 (#1380)", () => {
+  const probeFails = (stderr: string) => ({ execOnMachine: ({ argv }: RemoteExecParams) => Promise.resolve(fakeHcExecResult(argv[0] === "test" ? {} : { code: 128, stderr })) });
+
+  it("不是 git 目录：放行", async () => {
+    expect(await checkDirBeforeClosing({ client: probeFails("fatal: not a git repository (or any of the parent directories): .git") }, "m1", "/srv/plain")).toBeNull();
+  });
+
+  it("查不出是不是：不放行", async () => {
+    expect(await checkDirBeforeClosing({ client: probeFails("fatal: detected dubious ownership") }, "m1", "/srv/odd")).toContain("could not verify");
+  });
+
+  it.each([
+    { when: "目录已经没了", repo: { treeExists: false, dirty: true }, text: null },
+    { when: "干净、都推了", repo: {}, text: null },
+    { when: "有改动", repo: { dirty: true }, text: "uncommitted" },
+    { when: "有没推的提交", repo: { unpushed: true }, text: "never pushed" },
+    { when: "看不了状态", repo: { statusFails: true }, text: "could not verify" },
+  ])("$when", async ({ repo, text }) => {
+    const fake = fakeRepo(repo);
+    const found = await checkDirBeforeClosing(fake.deps, "m1", "/srv/wt/elsewhere");
+    if (text === null) expect(found).toBeNull();
+    else expect(found).toContain(text);
   });
 });

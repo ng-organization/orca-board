@@ -23,6 +23,8 @@ export interface CloseMembersPorts {
   /** 现取终端名单和机器状态（严格视图）；取不到就抛错。 */
   readonly readLiveView: () => Promise<LiveView>;
   readonly checkTree: (tree: WorkGroupWorktreeRecord) => Promise<TreeProblem | null>;
+  /** 状态之外还有什么让他不能关；没有返回 null，查不出来就抛错。 */
+  readonly findHold: (member: ClosableMember, terminal: HerdrTerminal, view: LiveView) => Promise<MemberBusy | null>;
   /** 后台现查他的对话编号；没有就是 null。 */
   readonly findSessionId: (member: ClosableMember, terminal: HerdrTerminal) => Promise<string | null>;
   /** 把底写进花名册；已经有就不重写。人已不在花名册里、或成了负责人，返回 false。写不进去就抛错。 */
@@ -85,6 +87,21 @@ export function judgeStanding(roster: ClosableRoster, member: ClosableMember, is
   return { kind: issues.size === 1 ? "mine" : "shared", terminal };
 }
 
+/** 子终端排在父终端前面：都能关时一轮关完，不把「名下还有子终端」白报一次。 */
+function childrenFirst<T extends { readonly standing: Standing }>(items: readonly T[], { terminals, machineCtx }: LiveView): readonly T[] {
+  const depth = ({ standing }: T): number => {
+    let count = 0;
+    let at = "terminal" in standing ? standing.terminal : undefined;
+    while (at !== undefined && at.parent !== null && count <= terminals.length) {
+      const parent: string = at.parent;
+      at = terminals.find((item) => sameTerminalRef(item.address, parent, machineCtx));
+      count += 1;
+    }
+    return count;
+  };
+  return [...items].sort((a, b) => depth(b) - depth(a));
+}
+
 class IssueCloser {
   private readonly ports: CloseMembersPorts;
   private readonly input: CloseMembersInput;
@@ -113,7 +130,7 @@ class IssueCloser {
     if (!(await this.treesPassed())) return { closed: [], keepTrees: true };
     for (const { member } of unseen) this.log("work_group_close_member_machine_offline", member);
     const closed: ClosableMember[] = [];
-    for (const { member } of mine) if ((await this.closeSafely(member)).closed) closed.push(member);
+    for (const { member } of childrenFirst(mine, view)) if ((await this.closeSafely(member)).closed) closed.push(member);
     return { closed, keepTrees: closed.length < mine.length || unseen.length > 0 };
   }
 
@@ -169,7 +186,7 @@ class IssueCloser {
     const { roster, issueNumber } = this.input;
     const standing = judgeStanding(roster, member, issueNumber, read.view);
     if (standing.kind === "gone") return "gone";
-    const busy = standing.kind === "mine" ? findMemberActivity(standing.terminal) : null;
+    const busy = standing.kind === "mine" ? findMemberActivity(standing.terminal) ?? await this.ports.findHold(member, standing.terminal, read.view) : null;
     if (standing.kind === "mine" && busy === null) return standing.terminal;
     if (recorded) await this.ports.dropRecord(member);
     if (busy === null) this.log("work_group_close_member_changed", member, { standing: standing.kind });

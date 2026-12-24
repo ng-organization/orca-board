@@ -8,8 +8,10 @@ import { resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import { pruneDesktopRegistry, resolveDesktopRegistryWorktrees, type DesktopRegistryPath, type DesktopRegistryWorktree } from "./work-group-desktop-registry.ts";
 import { dropGroupBranch } from "./work-group-disband-branches.ts";
 import { removeDisbandedWorktree } from "./work-group-disband-cleanup.ts";
-import { findOwnLead } from "./work-group-disband-terminals.ts";
-import type { MachineLookupContext } from "./work-group-terminal-address.ts";
+import { getEffectiveCwd } from "./board-reconciler.ts";
+import { isPathInside } from "./work-group-gc-exec.ts";
+import { findOwnLead, findTerminalHold } from "./work-group-disband-terminals.ts";
+import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 /** 解散时收这个组自己建的东西：工作目录、本地分支、自己起的负责人。 */
 interface DisbandOwnDeps {
@@ -19,6 +21,13 @@ interface DisbandOwnDeps {
 }
 
 type KeptBranch = NonNullable<DisbandWorkGroupOutput["keptBranches"]>[number];
+
+/** 现查这个目录里有没有活终端；名单取不到会抛错，解散停在这里可以重来。 */
+async function hasLiveTerminalInside(ctx: DisbandOwnDeps, tree: { readonly machineCode: string; readonly worktreePath: string }, machineCtx: MachineLookupContext): Promise<boolean> {
+  const { terminals } = await ctx.herdrClient.listTerminals(true);
+  return terminals.some((item) => item.state === "live" && resolveTerminalRef(item.address, machineCtx).terminalId.startsWith(`${tree.machineCode}:`)
+    && [item.cwd, getEffectiveCwd(item)].some((cwd) => isPathInside(cwd, tree.worktreePath)));
+}
 
 /** 目录确实不在了的才去桌面工人注册表里剔；其余状态都是留下了，条目不许动。 */
 const GONE_STATUSES: ReadonlySet<WorkGroupDisbandWorktreeItem["status"]> = new Set(["removed", "already_absent"]);
@@ -38,7 +47,8 @@ export async function cleanupRegisteredWorktrees(
   const registryDeps = { client: ctx.herdrClient, logger: ctx.logger, registryPath: ctx.desktopRegistryPath };
   const cleaned: (DesktopRegistryWorktree & WorkGroupDisbandWorktreeItem)[] = [];
   for (const wt of await resolveDesktopRegistryWorktrees(registryDeps, registered)) {
-    const outcome = await removeDisbandedWorktree(ctx, { groupId, machine: wt.machine, repoPath: wt.repoPath, worktreePath: wt.worktreePath, branch: wt.branch, force });
+    const occupied = (): Promise<boolean> => hasLiveTerminalInside(ctx, wt, machineCtx);
+    const outcome = await removeDisbandedWorktree(ctx, { groupId, machine: wt.machine, repoPath: wt.repoPath, worktreePath: wt.worktreePath, branch: wt.branch, force, occupied });
     cleaned.push({ ...wt, ...outcome });
   }
   await pruneDesktopRegistry(registryDeps, cleaned.filter((wt) => GONE_STATUSES.has(wt.status)));
@@ -61,16 +71,27 @@ export async function dropRegisteredBranches(
   return kept;
 }
 
-/** 关这个组自己起的负责人；借来的不动。组文档这时已经删了，关不掉只记日志。 */
+/** 核别组和子终端要的现查结果；查不出来就抛错。 */
+export interface LeadStopPorts {
+  /** 成员停掉以后现列的终端。 */
+  readonly listTerminals: () => Promise<readonly HerdrTerminal[]>;
+  readonly readRosters: () => Promise<readonly Pick<WorkGroupRosterDoc, "groupId" | "leadTerminalId">[]>;
+  readonly stop: (address: string) => Promise<void>;
+}
+
+/** 关这个组自己起的负责人；借来的、还带着别组或子终端的、核不了的都不动。组文档这时已经删了，只记日志。 */
 export async function stopOwnLead(
-  ctx: DisbandOwnDeps, roster: Pick<WorkGroupRosterDoc, "groupId" | "leadTerminalId">, terminals: readonly HerdrTerminal[],
-  machineCtx: MachineLookupContext, stop: (address: string) => Promise<void>,
+  ctx: DisbandOwnDeps, roster: Pick<WorkGroupRosterDoc, "groupId" | "leadTerminalId">, machineCtx: MachineLookupContext, ports: LeadStopPorts,
 ): Promise<void> {
-  const lead = findOwnLead(roster, terminals, machineCtx);
-  if (lead === null) return;
+  const fields = { groupId: roster.groupId, terminal: roster.leadTerminalId };
   try {
-    await stop(lead.address);
+    const terminals = await ports.listTerminals();
+    const lead = findOwnLead(roster, terminals, machineCtx);
+    if (lead === null) return;
+    const hold = findTerminalHold({ groupId: roster.groupId, terminal: lead, rosters: await ports.readRosters(), terminals, machineCtx });
+    if (hold === null) await ports.stop(lead.address);
+    else ctx.logger.info("work_group_disband_lead_kept", { ...fields, reason: hold.kind, detail: hold.text });
   } catch (err: unknown) {
-    ctx.logger.warn("work_group_disband_lead_stop_failed", { groupId: roster.groupId, terminal: lead.address, error: err instanceof Error ? err.message : String(err) });
+    ctx.logger.warn("work_group_disband_lead_stop_failed", { ...fields, error: err instanceof Error ? err.message : String(err) });
   }
 }

@@ -1,5 +1,6 @@
 import { LOCAL_MACHINE_CODE, ORCA_BASE_ROLE_LABEL, ORCA_BASE_TERMINAL_NAME, type WorkGroupRosterDoc } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { MemberBusy } from "./work-group-member-activity.ts";
 import { resolveTerminalRef, sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 
 /**
@@ -28,4 +29,18 @@ export function findUnusedBase(
   const hasOtherChild = live.some((item) => item.parent !== null && item.labels["group"] !== groupId && sameTerminalRef(item.parent, base.address, machineCtx));
   const leadMissing = otherRosters.some(({ leadTerminalId }) => !live.some((item) => sameTerminalRef(item.address, leadTerminalId, machineCtx)));
   return hasOtherChild || leadMissing ? null : base;
+}
+
+interface HoldInput {
+  readonly groupId: string; readonly terminal: Pick<HerdrTerminal, "address">;
+  readonly rosters: readonly Pick<WorkGroupRosterDoc, "groupId" | "leadTerminalId">[]; readonly terminals: readonly HerdrTerminal[]; readonly machineCtx: MachineLookupContext;
+}
+
+/** 关了他会连累别人的两样：他是别组的负责人；他名下还有活着的子终端（父终端一关，子终端默认跟着结束）。 */
+export function findTerminalHold({ groupId, terminal, rosters, terminals, machineCtx }: HoldInput): MemberBusy | null {
+  const led = rosters.find((other) => other.groupId !== groupId && sameTerminalRef(other.leadTerminalId, terminal.address, machineCtx));
+  if (led !== undefined) return { kind: "leads_other_group", text: `it is the lead of work group ${led.groupId}` };
+  const children = terminals.filter((item) => item.state === "live" && item.parent !== null && sameTerminalRef(item.parent, terminal.address, machineCtx));
+  if (children.length === 0) return null;
+  return { kind: "child_terminals", text: `it still has live child terminals: ${children.map((item) => item.address).join(", ")}` };
 }

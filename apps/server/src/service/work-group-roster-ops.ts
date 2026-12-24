@@ -291,7 +291,11 @@ export async function disbandWorkGroupInDocs(
   await updateIndexDoc(ctx, input.groupId, "remove");
   notifyInboxChanged(ctx.herdrClient, { projectId: rosterDoc.value.projectId, groupId: input.groupId });
   // 负责人最后关：解散常常就是他自己叫的。
-  await stopOwnLead(ctx, rosterDoc.value, listed.terminals, machineCtx, (address) => stopMemberTerminal(ctx.herdrDispatch, address));
+  await stopOwnLead(ctx, rosterDoc.value, machineCtx, {
+    listTerminals: async () => (await ctx.herdrClient.listTerminals(true)).terminals,
+    readRosters: async () => (await listWorkGroupsFromDocs(ctx)).workGroups,
+    stop: (address) => stopMemberTerminal(ctx.herdrDispatch, address),
+  });
   return {
     groupId: input.groupId, disbanded: true, stoppedMembers, releasedHolders: [...releasedHolders], worktrees, scratchDirs,
     ...(keptBranches.length > 0 ? { keptBranches } : {}),

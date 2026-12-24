@@ -30,6 +30,8 @@ export interface DisbandWorktreeInput {
   readonly branch: string;
   /** 三样没过、有没提交的改动也照删。 */
   readonly force: boolean;
+  /** 目录里有没有活着的终端；只在要收没干过活的空分支目录时问。 */
+  readonly occupied?: () => Promise<boolean>;
 }
 type WorktreeOutcome = Pick<WorkGroupDisbandWorktreeItem, "status" | "detail">;
 type ScratchOutcome = Pick<WorkGroupDisbandScratchDirItem, "status" | "detail">;
@@ -64,7 +66,11 @@ async function refuseWorktree(git: GcRulesDeps, input: DisbandWorktreeInput): Pr
   if (dirty?.reason === "dirty_worktree") return { status: "dirty_preserved" };
   if (dirty !== null) throw new Error(dirty.detail ?? dirty.reason);
   const verdict = await checkTreeCommits(git, input, true);
-  if (!verdict.ok && !(await isUntouchedBranch(git, input, verdict))) return { status: TREE_STATUS[verdict.kind], detail: clip(describeTreeRefusal(verdict, branch)) };
+  if (!verdict.ok) {
+    const kept = { status: TREE_STATUS[verdict.kind], detail: clip(describeTreeRefusal(verdict, branch)) };
+    if (!(await isUntouchedBranch(git, input, verdict))) return kept;
+    if (await input.occupied?.() === true) return { ...kept, detail: clip(`a terminal is still running inside; ${kept.detail}`) };
+  }
   const moved = await refuseByMoved(git, machine, worktreePath, verdict.state);
   return moved === null ? null : { status: TREE_STATUS[moved.kind], detail: clip(describeTreeRefusal({ ...moved, state: verdict.state }, branch)) };
 }
