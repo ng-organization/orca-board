@@ -17,7 +17,7 @@ const JQ = { test: isHarmlessJqProgram };
 const TOKEN_ENDPOINT = /copilot_internal/iu;
 const API_PATH = {
   test: (text: string): boolean => {
-    const decoded = text.replaceAll(/%([\da-f]{2})/giu, (_, code: string) => String.fromCodePoint(Number.parseInt(code, 16)));
+    const decoded = text.replaceAll(/%[\da-f]{2}/giu, (code) => String.fromCodePoint(Number.parseInt(code.slice(1), 16)));
     return ENDPOINT.test(text) && !TOKEN_ENDPOINT.test(decoded);
   },
 };

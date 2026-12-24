@@ -47,7 +47,7 @@ const QUOTINGS: readonly ((word: string) => string)[] = [
 
 /** 每个能换的词单独换一次，再全部一起换。 */
 function quoted(command: string): string[] {
-  const tokens = command.match(TOKEN) ?? [];
+  const tokens: readonly string[] = command.match(TOKEN) ?? [];
   const canQuote = (token: string): boolean => LITERAL.test(token) && !/^\d*>|^\w+=/u.test(token);
   return QUOTINGS.flatMap((quote) => [
     ...tokens.flatMap((token, index) => (canQuote(token) ? [tokens.with(index, quote(token)).join(" ")] : [])),
@@ -56,7 +56,7 @@ function quoted(command: string): string[] {
 }
 
 function spaced(command: string): string[] {
-  const tokens = command.match(TOKEN) ?? [];
+  const tokens: readonly string[] = command.match(TOKEN) ?? [];
   const joined = ["  ", "\t", " \t "].map((blank) => tokens.join(blank));
   return [...joined, `  ${command}  `, `\n${command}\n`, `\t${command}\t`, command.replaceAll(/(\|\||&&|\|) /gu, "$1\n  ")];
 }
@@ -66,7 +66,7 @@ function continued(command: string): string[] {
   const literal = [...command.matchAll(/'[^']*'|#[^\n]*|2>&1/gu)];
   const inside = (at: number): boolean =>
     literal.some(({ index, 0: text }) => at > index && (text.startsWith("#") ? at <= index + text.length : at < index + text.length));
-  return Array.from({ length: command.length + 1 }, (_, at) => at)
+  return Array.from(Array.from({ length: command.length + 1 }).keys())
     .filter((at) => !inside(at) && !/[;|&<>]{2}/u.test(command.slice(at - 1, at + 1)))
     .map((at) => `${command.slice(0, at)}\\\n${command.slice(at)}`);
 }
