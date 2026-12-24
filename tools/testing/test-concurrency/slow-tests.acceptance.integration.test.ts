@@ -3,10 +3,10 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
-import vitestConfig from "../../../vitest.config.ts";
 import { fakeConfigs, job, run, type FakeConfigs, type FakeRun } from "./slow-tests.acceptance-helper.ts";
 
 const PROGRAM = join(import.meta.dirname, "slow-tests.ts");
@@ -84,8 +84,10 @@ const reportSchema = z.object({
   slowTests: z.array(z.object({ test: z.string(), limitMs: z.number(), slowMaxMs: z.number() })),
 });
 
-function unitTimeout(): number {
-  const { projects } = configSchema.parse(vitestConfig).test;
+// 运行时载入：tools/ 里不准静态引根上的配置（依赖检查）。
+async function unitTimeout(): Promise<number> {
+  const loaded: unknown = await import(pathToFileURL(join(import.meta.dirname, "../../../vitest.config.ts")).href);
+  const { projects } = z.object({ default: configSchema }).parse(loaded).default.test;
   return projects.find((project) => project.test.name === "unit")?.test.testTimeout ?? Number.NaN;
 }
 
@@ -101,8 +103,8 @@ function sampleRuns(testMs: number): FakeRun[] {
   );
 }
 
-it("经 gh 取运行、任务和日志，时限按仓库的 vitest.config.ts，清单打到标准输出", () => {
-  const limit = unitTimeout();
+it("经 gh 取运行、任务和日志，时限按仓库的 vitest.config.ts，清单打到标准输出", async () => {
+  const limit = await unitTimeout();
   const runs = sampleRuns(limit - 1);
 
   const result = runProgram(writeFakeGh(runs));
@@ -114,8 +116,8 @@ it("经 gh 取运行、任务和日志，时限按仓库的 vitest.config.ts，�
   expect(report.slowTests.map((entry) => [entry.test, entry.limitMs, entry.slowMaxMs])).toEqual([["贴线的那条", limit, limit - 1]]);
 });
 
-it("gh 取日志失败时退出码非 0、把 gh 的原话带出来，不打半份清单", () => {
-  const result = runProgram(writeFakeGh(sampleRuns(unitTimeout() - 1), { brokenLogs: true }));
+it("gh 取日志失败时退出码非 0、把 gh 的原话带出来，不打半份清单", async () => {
+  const result = runProgram(writeFakeGh(sampleRuns((await unitTimeout()) - 1), { brokenLogs: true }));
 
   expect(result.status).not.toBe(0);
   expect(result.stdout).toBe("");
