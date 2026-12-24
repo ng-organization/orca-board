@@ -254,3 +254,14 @@ it.each([
   const target = add(openStore(), worker(1, A), ...later);
   expect(listOpen(target, {}).issues).toMatchObject([{ issue: 101, groupId }]);
 });
+
+it("解散着按现在算：解散过的组又起了角色，另一个组解散不让单子做完", () => {
+  const target = add(openStore(), worker(1, A), disbanded(2, A), worker(3, A), worker(4, B), disbanded(5, B));
+  expect(stateOf(target)).toEqual(stillAt("coding"));
+});
+
+it("做过的组早散了、单子又送了合并：之后没做过的组解散，不让单子做完", () => {
+  const request = by(3, "merge_requested", A, { prNumber: 1 });
+  const target = add(openStore(), worker(1, A), disbanded(2, A), request, by(4, "issue_switched", B), disbanded(5, B));
+  expect(stateOf(target)).toEqual(stillAt("merging"));
+});
