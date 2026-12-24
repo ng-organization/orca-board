@@ -10,6 +10,7 @@
 //   子进程那种，起的是 .mjs、按名字引 readFileSync、环境变量从零给，跟仓库里起命令行的测试一样。
 //   另两种子进程（审查第 1 轮补）：名字带怪后缀的假命令；中间隔一层、只把 NODE_OPTIONS 传下去的孙进程。
 //   预加载不改子进程行为、套着的两层汇报目录都记到，不经子 vitest，直接起子进程判。
+// 测试里再起 vitest 的归 e2e。子 vitest 全份只起一次：头一条用到它的测试去跑，后面几条等同一个结果。
 // git、bash 这类不是 Node 的子进程能管到哪一步，工单要求照实写明，不在这里判。
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
@@ -28,7 +29,7 @@ const REPO = resolve(import.meta.dirname, "..", "..", "..");
 const WORK_PREFIX = "orca-doc-reading-check-";
 const PROBE_PREFIX = "probe-docs-";
 const MARKER = "// @reads-real-docs:";
-const CHILD_TIMEOUT_MS = 30_000;
+const CHILD_TIMEOUT_MS = 18_000;
 
 // ---- 小测试 ----
 
@@ -153,15 +154,33 @@ beforeAll(async () => {
     await writeFile(at(path), content, "utf8");
   }
   await writeFile(at("gh.real"), DOTTED_READER_SOURCE, { mode: 0o755 });
+});
+
+let probesRun: Promise<void> | undefined;
+
+/** 全份共用的那一次子 vitest：头一条调用的测试起它，后面的等同一个结果（跑挂了也是同一个报错）。 */
+function runProbesOnce(): Promise<void> {
+  probesRun ??= runProbes();
+  return probesRun;
+}
+
+async function runProbes(): Promise<void> {
+  const ws = preparedWorkspace();
+  const at = (...parts: readonly string[]): string => join(ws.root, ...parts);
   const args = ["--reporter=default", `--reporter=${at("outcome-reporter.mjs")}`, PROBE_PREFIX];
   run = await runIsolatedVitest(ws, args, AbortSignal.timeout(CHILD_TIMEOUT_MS)).catch((err: unknown) => {
     throw new Error(`子 vitest 没跑完（时限 ${String(CHILD_TIMEOUT_MS)} 毫秒）：${String(err)}`, { cause: err });
   });
   outcomes = parseJson(await readFile(at("outcomes.json"), "utf8"), FileOutcomesSchema);
   for (const id of Object.keys(PROBES)) contentSeen.set(id, await readFile(join(ws.reports, id), "utf8").catch((err: unknown) => String(err)));
-}, 40_000);
+}
 
 afterAll(async () => { await workspace?.remove(); });
+
+function preparedWorkspace(): IsolatedVitestWorkspace {
+  if (workspace === undefined) throw new Error("workspace was not created");
+  return workspace;
+}
 
 /** 一个小测试的结果：读到完整内容没有、文件红还是绿、报错点名了文档和要加的那一行没有。 */
 function outcomeOf(id: ProbeId): { readonly read: string | undefined; readonly state: string; readonly namesDoc: boolean; readonly saysFix: boolean } {
@@ -181,25 +200,22 @@ it.for([
   { how: "经 Node 子进程读（integration）", bare: "child", marked: "child-marked" },
   { how: "经怪后缀的 CJS 假命令读（integration）", bare: "dotted", marked: "dotted-marked" },
   { how: "经只留 NODE_OPTIONS 的孙进程读（integration）", bare: "grandchild", marked: "grandchild-marked" },
-] as const)("#1265 第 3 条：$how：没标记时这个文件红，报错有文档路径和要加的那一行；有标记就绿；两种都照常读到完整内容", ({ bare, marked }) => {
+] as const)("#1265 第 3 条：$how：没标记时这个文件红，报错有文档路径和要加的那一行；有标记就绿；两种都照常读到完整内容", async ({ bare, marked }) => {
+  await runProbesOnce();
   expect({ bare: outcomeOf(bare), marked: outcomeOf(marked), exitedNonZero: run.code !== null && run.code !== 0 }, run.output)
     .toEqual({ bare: RED, marked: GREEN, exitedNonZero: true });
 });
 
-it("#1265 怎么算成功第 3 条：同一次运行里读真实的 docs/decisions.md 红，读临时目录里同名的、读 openapi.json 都不红（自己读、经子进程读都是）", () => {
+it("#1265 怎么算成功第 3 条：同一次运行里读真实的 docs/decisions.md 红，读临时目录里同名的、读 openapi.json 都不红（自己读、经子进程读都是）", async () => {
+  await runProbesOnce();
   const ids = ["load", "load-fake", "child-fake", "load-openapi", "child-openapi"] as const;
   expect(ids.map((id) => [id, outcomeOf(id)]), run.output).toEqual(ids.map((id) => [id, id === "load" ? RED : GREEN]));
 });
 
 // ---- 直接起子进程：这个测试进程自己就装着守卫 ----
 
-function workspaceRoot(): string {
-  if (workspace === undefined) throw new Error("workspace was not created");
-  return workspace.root;
-}
-
 it("#1265 预加载不改 CJS 子进程的行为：同步抛错的来源仍是 uncaughtException，nextTick 仍先于 Promise，module.parent 仍是 null", async () => {
-  const script = join(workspaceRoot(), "behaviour.cjs");
+  const script = join(preparedWorkspace().root, "behaviour.cjs");
   await writeFile(script, [
     "const seen = [process.env.NODE_OPTIONS.includes('docs-guard'), module.parent === null];",
     "process.on('uncaughtException', (err, origin) => { seen.push(origin); });",
@@ -214,10 +230,10 @@ it("#1265 预加载不改 CJS 子进程的行为：同步抛错的来源仍是 u
 });
 
 it("#1265 套着的两层汇报目录都记到，目录名带空格也行", async () => {
-  const dirs = [join(workspaceRoot(), "outer reads"), join(workspaceRoot(), "inner reads")];
+  const dirs = [join(preparedWorkspace().root, "outer reads"), join(preparedWorkspace().root, "inner reads")];
   for (const dir of dirs) await mkdir(dir);
   const NODE_OPTIONS = dirs.map((dir) => `--disable-warning=orca-doc-reads:${encodeURIComponent(dir)}`).join(" ");
-  const args = [join(workspaceRoot(), "child-reader.mjs"), join(REPO, "GLOSSARY.md")];
+  const args = [join(preparedWorkspace().root, "child-reader.mjs"), join(REPO, "GLOSSARY.md")];
   const child = spawnSync(process.execPath, args, { encoding: "utf8", env: { PATH: process.env["PATH"], NODE_OPTIONS } });
   const reported = await Promise.all(dirs.map(async (dir) => {
     const names = await readdir(dir);
