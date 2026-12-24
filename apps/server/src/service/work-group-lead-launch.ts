@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { resolveRoleCharterBundle } from "@orca-board/charters";
 import {
   DEFAULT_LEAD_ROLE_ID, LOCAL_MACHINE_CODE, ORCA_BASE_ROLE_LABEL, ORCA_BASE_TERMINAL_NAME,
-  WorkGroupRoleIdentitySchema, WorkGroupRosterDocSchema, normalizeRoleAccountAliases, parseModelMetadata, resolveRoleTargetMachine, workGroupRosterDocName,
+  WorkGroupRoleIdentitySchema, WorkGroupRosterDocSchema, normalizeRoleAccountAliases, resolveRoleTargetMachine, workGroupRosterDocName,
   type AccountBindingEntry, type AiProgramEntry, type Identity, type RoleEntry,
   type StartWorkGroupInput, type StartWorkGroupOutput, type WorkGroupDocGroupId,
 } from "@orca-board/contract";
@@ -21,7 +21,7 @@ import { rollbackLaunchedRole, runSafeRollback, type LaunchedRoleRollbackState }
 import {
   disbandWorkGroupInDocs, generateGroupId, startWorkGroupInDocs, type RosterOpContext,
 } from "./work-group-roster-ops.ts";
-import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
+import { appendExplicitEffortArg, resolveRoleEffort } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
 import { stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
 import { buildMachineLookupFromViews, resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
@@ -146,7 +146,7 @@ async function allocateUniqueGroupId(herdrClient: HerdrClientPort, issueNumber: 
 }
 
 function buildLeadLabels(groupId: WorkGroupDocGroupId, displayName: string, input: StartWorkGroupInput, role: RoleEntry, program: AiProgramEntry): Record<string, string> {
-  const effort = role.effort ?? parseModelMetadata(role.model).effort;
+  const effort = resolveRoleEffort(role, program);
   const primaryAccountAlias = normalizeRoleAccountAliases(role.accountAlias)[0];
   return {
     group: groupId, "orca.managed": "1", "orca.project": input.projectId, "orca.role": role.id, "orca.ticket": String(input.issueNumber),
@@ -170,7 +170,7 @@ export function buildDispatcherLabels(
   role: RoleEntry,
   program: AiProgramEntry,
 ): Record<string, string> {
-  const effort = role.effort ?? parseModelMetadata(role.model).effort;
+  const effort = resolveRoleEffort(role, program);
   const primaryAccountAlias = normalizeRoleAccountAliases(role.accountAlias)[0];
   return {
     "orca.managed": "1",
