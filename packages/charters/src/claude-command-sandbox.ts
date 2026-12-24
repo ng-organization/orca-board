@@ -27,6 +27,7 @@ export function buildClaudeCommandSandboxSettings(input: {
   readonly outputDirPath: string;
   readonly remoteHosts: readonly string[];
   readonly credentialFiles: readonly string[];
+  readonly exceptedSecrets?: { readonly denyRead: readonly string[]; readonly allowRead: readonly string[] };
 }): { readonly sandbox: Readonly<Record<string, unknown>>; readonly env: Readonly<Record<string, string>> } {
   return {
     sandbox: {
@@ -46,6 +47,7 @@ export function buildClaudeCommandSandboxSettings(input: {
         disabled: false,
         denyWrite: [input.cwd, input.gitCommonDir, input.roleDirPath],
         allowWrite: [input.outputDirPath],
+        ...input.exceptedSecrets,
       },
       credentials: {
         preset: "standard",

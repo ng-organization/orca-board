@@ -31,8 +31,8 @@ describe("账号的设置目录认不出", () => {
     ["自定义的换号工具", { adapter: "custom", accountRef: undefined }],
     ["cswap 的账号没写编号", { adapter: "cswap", accountRef: "someone" }],
     ["cswap 的编号找不到目录", { adapter: "cswap", accountRef: "9" }],
-  ])("%s：当设置读不了", async (_label, account) => {
-    expect(await plan(device().exec, account)).toEqual({ ok: false, reason: "user_settings_unreadable" });
+  ])("%s：当设置读不了", async (label, account) => {
+    expect(await plan(device().exec, account), label).toEqual({ ok: false, reason: "user_settings_unreadable" });
   });
 });
 

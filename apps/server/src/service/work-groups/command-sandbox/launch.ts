@@ -5,6 +5,9 @@ import {
 } from "@orca-board/contract";
 import { shownPath } from "../../work-group-worktree-helpers.ts";
 
+/** `nextStep` 在接口定义里的上限。 */
+const NEXT_STEP_MAX = 1000;
+
 /** 启动命令套的是哪一条账号绑定；没套是 null。 */
 export function boundAccount(params: {
   readonly role: RoleEntry;
@@ -26,7 +29,10 @@ export function sandboxStartFailure(params: {
 }): SpawnCommandSandbox {
   const { programId, target, worktreePath, exitCode } = params;
   const machine = target.isLocal ? LOCAL_MACHINE_CODE : target.hcMachineName;
-  const where = worktreePath === undefined ? "" : ` in ${shownPath(worktreePath)}`;
-  const nextStep = `To see why, start AI program "${programId}" by hand on machine "${machine}"${where} with --settings '{"sandbox":{"enabled":true,"failIfUnavailable":true}}'.`;
+  const say = (where: string): string =>
+    `To see why, start AI program "${programId}" by hand on machine "${machine}"${where} with --settings '{"sandbox":{"enabled":true,"failIfUnavailable":true}}'.`;
+  const full = say(worktreePath === undefined ? "" : ` in ${shownPath(worktreePath)}`);
+  // 路径极长时不写路径：写法要完整，返回也得过得了自己的校验。
+  const nextStep = full.length <= NEXT_STEP_MAX ? full : say(" in its working directory").slice(0, NEXT_STEP_MAX);
   return { enabled: false, reason: "sandbox_start_failed", ...(exitCode !== undefined ? { exitCode } : {}), nextStep };
 }

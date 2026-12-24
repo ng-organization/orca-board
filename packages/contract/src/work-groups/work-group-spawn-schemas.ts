@@ -107,6 +107,9 @@ export const COMMAND_SANDBOX_REFUSALS = [
   "user_proxy_port",
   "user_settings_conflict",
   "sandbox_exec_failed",
+  /** A step of the check broke down, or the repository could not be asked about. */
+  "check_failed",
+  "output_dir_failed",
 ] as const;
 export type CommandSandboxRefusal = (typeof COMMAND_SANDBOX_REFUSALS)[number];
 

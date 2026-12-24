@@ -22,6 +22,7 @@ import { removeStagedRoleDir, type StagedRoleAssets } from "./work-group-staging
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 import { SHORT_GIT_TIMEOUT_SECONDS, buildExecParams, shownPath } from "./work-group-worktree-helpers.ts";
 import { cleanupWorkGroupWorktree } from "./work-group-worktree.ts";
+import type { RecordLeftoverDir } from "./work-groups/command-sandbox/leftover-dir.ts";
 
 export interface SpawnRollbackState {
   staged: StagedRoleAssets | null;
@@ -163,6 +164,7 @@ interface RollbackParams {
   /** The roster as read at the start of this spawn (under the group spawn lock). */
   readonly rosterBefore: WorkGroupRosterDoc;
   readonly worktree?: SpawnWorkGroupWorktreeInput;
+  readonly recordLeftover?: RecordLeftoverDir;
   readonly state: SpawnRollbackState;
   readonly slotSpecs: readonly SlotReservationSpec[];
   readonly pendingHolder: string;
@@ -252,9 +254,8 @@ async function stopSpawnedTerminal(params: RollbackParams, leftovers: string[]):
 
 /** Tells whether the role directory is gone. */
 async function removeSpawnedRoleDir(params: RollbackParams, leftovers: string[]): Promise<boolean> {
-  const { staged } = params.state;
+  const { state: { staged }, validated: { target } } = params;
   if (staged === null) return true;
-  const { target } = params.validated;
   const removed = await runRollbackStep(params.deps, leftovers, {
     event: "work_group_spawn_rollback_dir_failed",
     what: `role directory ${staged.dirPath}`,
@@ -262,6 +263,7 @@ async function removeSpawnedRoleDir(params: RollbackParams, leftovers: string[])
       params.deps.herdrClient, target.hcMachineName, target.isLocal, staged.dirPath, staged.outputDirPath !== undefined,
     ),
   });
+  if (!removed.ok) await params.recordLeftover?.(staged.dirPath, params.state.agentId ?? undefined);
   return removed.ok;
 }
 

@@ -59,6 +59,8 @@ export interface CommandSandboxPlaces {
   readonly outputDirPath: string;
   readonly remoteHosts: readonly string[];
   readonly credentialFiles: readonly string[];
+  /** Secrets by file name that leave some names readable; `credentialFiles` cannot carry exceptions. */
+  readonly exceptedSecrets?: { readonly denyRead: readonly string[]; readonly allowRead: readonly string[] };
 }
 
 export interface RenderRoleAssetsInput {
