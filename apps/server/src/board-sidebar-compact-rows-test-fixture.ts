@@ -87,7 +87,77 @@ function writeFakeTailscale(root: string): string {
   return bin;
 }
 
+// Recorded on every page, printed only when something failed. Times are ms since navigation start.
+// taps = what each touch / click landed on; marks = how far opening the home list got.
+const PAGE_WATCH = `(() => {
+  const scene = window.__scene = { marks: {}, taps: [] };
+  const now = () => Math.round(performance.now());
+  const mark = (name) => { scene.marks[name] ??= now(); };
+  for (const type of ["touchend", "click"]) {
+    document.addEventListener(type, (e) => {
+      const at = e.changedTouches?.[0] ?? e;
+      const on = e.target.closest("[data-testid]")?.getAttribute("data-testid") ?? e.target.tagName;
+      scene.taps.push(now() + " " + type + " " + on + " at " + Math.round(at.clientX) + "," + Math.round(at.clientY));
+    }, true);
+  }
+  document.addEventListener("DOMContentLoaded", () => mark("domReady"));
+  window.addEventListener("load", () => mark("loaded"));
+  const rows = new MutationObserver(() => {
+    if (!document.querySelector('[data-testid^="project-row-"]')?.checkVisibility()) return;
+    mark("projectRowShown");
+    rows.disconnect();
+  });
+  rows.observe(document, { subtree: true, childList: true, attributes: true });
+  // Reads a copy of the event stream only until the first list arrives.
+  const readUntilList = async (body) => {
+    const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+    let seen = "";
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      seen += part.value;
+      if (seen.includes('"snapshot"')) { mark("listReceived"); break; }
+    }
+    await reader.cancel();
+  };
+  const original = window.fetch;
+  window.fetch = async (...args) => {
+    const url = String(args[0]?.url ?? args[0]);
+    const step = url.includes("/pairing/exchange") ? "pairing" : /\\/api\\/events(\\?|$)/.test(url) ? "events" : null;
+    if (step !== null) mark(step + "Asked");
+    const response = await original(...args);
+    if (step !== null) mark(step + "Answered");
+    if (step === "events" && response.body !== null) readUntilList(response.clone().body).catch((error) => { scene.taps.push("event stream copy: " + error); });
+    return response;
+  };
+})()`;
+
+/** Keeps the pin requests and answers of one page; returns the lines. */
+function watchPinCalls(page: Page): readonly string[] {
+  const lines: string[] = [];
+  const opened = Date.now();
+  const note = (text: string): void => { lines.push(`${String(Date.now() - opened)} ${text}`); };
+  const isPin = (url: string): boolean => new URL(url).pathname.endsWith("/pin");
+  page.on("request", (r) => { if (isPin(r.url())) note(`pin request ${r.postData() ?? ""}`); });
+  page.on("requestfailed", (r) => { if (isPin(r.url())) note(`pin request failed ${r.failure()?.errorText ?? ""}`); });
+  page.on("response", (r) => {
+    if (!isPin(r.url())) return;
+    r.text().then(
+      (body) => { note(`pin answer ${String(r.status())} ${body}`); },
+      (error: unknown) => { note(`pin answer ${String(r.status())}, body unreadable: ${String(error)}`); },
+    );
+  });
+  return lines;
+}
+
+async function printScene(page: Page, pinCalls: readonly string[]): Promise<void> {
+  const unreadable = (error: unknown): string => `unreadable: ${String(error)}`;
+  const inPage = await page.evaluate("JSON.stringify(window.__scene, null, 1)").then(String, unreadable);
+  const alerts = await page.locator('[role="alert"]').allInnerTexts().then((texts) => JSON.stringify(texts), unreadable);
+  process.stderr.write(["===== compact board scene", inPage, ...pinCalls, `alerts ${alerts}`, "=====", ""].join("\n"));
+}
+
 export interface CompactBoard {
+  /** For a failed test: taps, pin calls, alerts and how long opening took, to stderr. */
+  readonly printScene: (page: Page) => Promise<void>;
   /** 登录后的手机看板（手指、安全区 47/34px），停在首页列表。 */
   readonly openPhone: (viewport: { readonly width: number; readonly height: number }) => Promise<Page>;
   /** 登录后的电脑看板（1280×800、鼠标）。 */
@@ -121,15 +191,24 @@ export async function bootCompactBoard(terminals: readonly SceneTerminal[], mach
   });
   const server = await startBoardServer(root, core.hcBin);
   const contexts = createScopedBoardContexts(await getSharedBoardBrowser());
+  const pinCalls = new WeakMap<Page, readonly string[]>();
+  const print = (page: Page): Promise<void> => printScene(page, pinCalls.get(page) ?? []);
   const open = async (viewport: { readonly width: number; readonly height: number }, hasTouch: boolean): Promise<Page> => {
     const context = await contexts.newContext({ viewport, hasTouch, locale: "zh-CN" });
+    await context.addInitScript(PAGE_WATCH);
     const page = await context.newPage();
+    pinCalls.set(page, watchPinCalls(page));
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-    await page.locator('[data-testid^="project-row-"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
+    await page.locator('[data-testid^="project-row-"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 })
+      .catch(async (error: unknown) => {
+        await print(page);
+        throw error;
+      });
     if (hasTouch) await setSafeAreaInsets(page, SAFE_TOP_PX, SAFE_BOTTOM_PX);
     return page;
   };
   return {
+    printScene: print,
     openPhone: (viewport) => open(viewport, true),
     openDesktop: () => open({ width: 1280, height: 800 }, false),
     stop: async () => {
