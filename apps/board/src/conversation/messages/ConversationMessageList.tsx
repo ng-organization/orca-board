@@ -7,7 +7,6 @@ import type {
 } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import { Fragment, useMemo, useRef, type ReactElement } from "react";
-import { ApprovalDecisionRecordRow } from "../../questions/ApprovalDecisionRecordRow.tsx";
 import { groupDecisionRecordsByAnchor, type AnchoredDecisionBuckets } from "../../questions/decision-record-anchoring.ts";
 import type { ApprovalDecisionRecord } from "../../questions/question-store.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
@@ -22,6 +21,7 @@ import { selectQueuedTrayItems, type QueuedTrayItem } from "../session/conversat
 import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
 import { formatUnknownReason } from "../session/unknown-reason-labels.ts";
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
+import { ApprovalDecisionRecordRow } from "./ApprovalDecisionRecordRow.tsx";
 import { ConversationBlockItem } from "./ConversationBlocks.tsx";
 import { QueuedOwnerMessageView } from "./ConversationMessageBubbles.tsx";
 import { ReplyQuoteButton } from "./ReplyQuoteButton.tsx";
