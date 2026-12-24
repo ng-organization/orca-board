@@ -319,8 +319,8 @@ async function requestFromScan(roster: WorkGroupRosterDoc, current: { readonly r
 
 describe("巡检发现额度用完以后重起，角色和 AI 程序来自同一份表", () => {
   const role = (model: string): RoleEntry => ({ ...LEAD, model, accountAlias: ["old-account", "new-account"] });
-  const pinned = { roles: [role("claude-pinned")], aiPrograms: [{ ...CLAUDE, command: ["pinned-claude"] }], workflow: [] };
-  const current = { roles: [role("claude-current")], aiPrograms: [{ ...CLAUDE, command: ["current-claude"] }] };
+  const pinned = { roles: [role("claude-pinned")], aiPrograms: [{ ...CLAUDE, command: ["/opt/pinned/claude"] }], workflow: [] };
+  const current = { roles: [role("claude-current")], aiPrograms: [{ ...CLAUDE, command: ["/opt/current/claude"] }] };
 
   it.each([
     { what: "建组时锁定过：配置改了也按锁定的来", roster: { ...ROSTER, pinnedTables: pinned }, used: pinned },
