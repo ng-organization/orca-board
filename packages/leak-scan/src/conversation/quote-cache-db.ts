@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
-import type { OwnerQuotePass, ShinglePosting } from "../leak-guard/owner-quote-matcher.ts";
+import type { OwnerQuotePass } from "../leak-guard/owner-quote-matcher.ts";
+import type { ShinglePosting } from "../shared/owner-quote-hits.ts";
 import {
   PASS_PROSE_ONLY,
   PASS_RAW_ONLY,
