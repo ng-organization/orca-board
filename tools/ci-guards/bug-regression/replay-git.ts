@@ -6,6 +6,7 @@ import { join, posix } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { RepoRelativePathSchema, runCommandBuffer } from "../../quality/check-shared.ts";
+import { readGitBlobText } from "../pr-policy/base-config-sync.ts";
 import type { ChangedFileEntry } from "../pr-policy/policy.ts";
 import type { ReplayContext } from "./replay-failures.ts";
 import { findFixtureCandidates, isCodeFile, isTestCode, selectFixtureFiles, type SourceText } from "./replay-files.ts";
@@ -105,11 +106,13 @@ export async function findChangedFixtureFiles(params: {
 
 async function readWorkspacePackageNames(cwd: string, headSha: string, tree: HeadTree): Promise<ReadonlySet<string>> {
   const manifests = [...tree.files].filter((path) => posix.basename(path) === "package.json");
-  const names = (await readBlobs(cwd, headSha, manifests)).flatMap((item) => {
-    const { name } = parseJson(item.text, PackageNameSchema);
-    return name === undefined ? [] : [name];
-  });
-  return new Set(names);
+  const names = await Promise.all(
+    manifests.map(async (path) => {
+      const text = await readGitBlobText(cwd, headSha, path);
+      return text === null ? undefined : parseJson(text, PackageNameSchema).name;
+    }),
+  );
+  return new Set(names.filter((name) => name !== undefined));
 }
 
 /** 用 git 检出：字节、可执行位、符号链接都和 PR 版本一样。 */
