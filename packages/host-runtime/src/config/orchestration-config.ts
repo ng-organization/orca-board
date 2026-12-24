@@ -37,6 +37,7 @@ import {
   buildOrchestrationLookup,
   buildProjectMergeMethodOrigins,
   formatOrchestrationIssueHint,
+  normalizeGeneratedFiles,
   type OrchestrationFieldOrigin,
 } from "./orchestration-projects-config.ts";
 import { applyRoleEnvOverrides, expandRoleInheritance, fallbacksToArray, mergeRoleRow, type ExpandedRoles } from "../work-groups/role-expansion.ts";
@@ -237,12 +238,14 @@ export async function loadOrchestrationConfigWithOrigins(options?: LoadOrchestra
     worktree: convertKeysToCamel(merged.worktree.row), reportKinds: [...REPORT_KINDS],
   });
   if (!parsed.success) throw new OrchestrationConfigError(buildZodIssues(parsed.error.issues, lookup, bindingCtx));
+  const generated = normalizeGeneratedFiles(parsed.data.projectOverrides);
+  if (generated.issues.length > 0) throw new OrchestrationConfigError(buildZodIssues(generated.issues, lookup, bindingCtx));
   const localDupIssues = checkLocalMachineKeyDuplicates(parsed.data.accountBindings, options?.localCoreId, bindingCtx, isLocalMachineBindingKey);
   if (localDupIssues.length > 0) throw new OrchestrationConfigError(localDupIssues);
   const roles = parsed.data.roles.map((role) => ({ ...role, fallbacks: sortRoleFallbacks(role.fallbacks ?? []) }));
   const liaisonIssues = checkLiaisonAccountGuards(roles, parsed.data.accountBindings, bindingCtx, { ...options });
   if (liaisonIssues.length > 0) throw new OrchestrationConfigError(liaisonIssues);
-  const tables = { ...parsed.data, roles };
+  const tables = { ...parsed.data, roles, projectOverrides: generated.projects };
   const projectMergeMethodOrigins = buildProjectMergeMethodOrigins(tables.projectOverrides, lookup);
   return { config: { version: sha256Hex(canonicalJson(tables)), ...tables, projectMergeMethodOrigins }, origins: lookup };
 }

@@ -9,6 +9,7 @@ import {
   type OrchestrationPathLookup,
 } from "./orchestration-merge.ts";
 import { mergeConfigRecords } from "./toml-merge.ts";
+import { normalizeClaimPaths } from "../work-groups/file-claims.ts";
 
 export interface OrchestrationFieldOrigin {
   readonly source: string;
@@ -103,6 +104,27 @@ export function mergeSingleTableSection(
     });
   }
   return { row: mergeConfigRecords(baseRow, overrideRow), fieldOrigins };
+}
+
+/** Holds every `generated_files` path to the rules of a ticket's file claim and returns it in the same spelling. */
+export function normalizeGeneratedFiles(projects: ProjectOverridesTable): {
+  readonly projects: ProjectOverridesTable;
+  readonly issues: readonly z.core.$ZodIssue[];
+} {
+  const issues: z.core.$ZodIssue[] = [];
+  const normalized = projects.map((project, i) => {
+    if (project.generatedFiles === undefined) return project;
+    const generatedFiles = project.generatedFiles.map((file, j) => {
+      const result = normalizeClaimPaths([file.path]);
+      if (result.ok) return { ...file, path: result.paths[0] ?? file.path };
+      const reason = result.rejected[0]?.reason ?? "empty";
+      const message = `generated file path "${file.path}" is not allowed: ${reason}`;
+      issues.push({ code: "custom", path: ["projectOverrides", i, "generatedFiles", j, "path"], message });
+      return file;
+    });
+    return { ...project, generatedFiles };
+  });
+  return { projects: normalized, issues };
 }
 
 export function buildProjectMergeMethodOrigins(

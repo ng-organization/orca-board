@@ -3,9 +3,7 @@
  * 只算不读，不碰文件系统和进程。设计见 ADR 0040「同一个文件同一时间只许一个 AI 改」。
  */
 
-import { claimPathSegments, rejectClaimPath, type RejectedPathReason } from "@orca-board/contract";
-
-export type { RejectedPathReason };
+export type RejectedPathReason = "empty" | "absolute" | "parent" | "wildcard";
 
 export type ClaimPathsResult =
   | { readonly ok: true; readonly paths: readonly string[] }
@@ -77,15 +75,20 @@ interface ClaimPath {
   readonly key: string;
 }
 
+/** 去掉 "./"、多余的和结尾的 "/" 以后的各层名字。 */
+function segmentsOf(raw: string): readonly string[] {
+  return raw.split("/").filter((segment) => segment !== "" && segment !== ".");
+}
+
 function toClaimPath(raw: string): ClaimPath {
-  const path = claimPathSegments(raw).join("/");
+  const path = segmentsOf(raw).join("/");
   return { path, key: path.toLowerCase().normalize("NFC") };
 }
 
 /** 自己和每一层上级文件夹。 */
 function selfAndParents(key: string): readonly string[] {
-  const segments = key.split("/");
-  return segments.map((_, index) => segments.slice(0, index + 1).join("/"));
+  const parents = [...key.matchAll(/\//gu)].map((slash) => key.slice(0, slash.index));
+  return [...parents, key];
 }
 
 function isCovered(key: string, keys: ReadonlySet<string>): boolean {
@@ -97,9 +100,20 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
+/** 只认 `*`、`?` 和带逗号的 `{a,b}`：方括号是真有的文件名。 */
+const WILDCARD = /[*?]|\{[^{}]*,[^{}]*\}/u;
+
+function rejectionOf(raw: string): RejectedPathReason | null {
+  if (raw.startsWith("/")) return "absolute";
+  const segments = segmentsOf(raw);
+  if (segments.includes("..")) return "parent";
+  if (WILDCARD.test(raw)) return "wildcard";
+  return segments.length === 0 ? "empty" : null;
+}
+
 export function normalizeClaimPaths(raw: readonly string[]): ClaimPathsResult {
   const rejected = raw.flatMap((path) => {
-    const reason = rejectClaimPath(path);
+    const reason = rejectionOf(path);
     return reason === null ? [] : [{ path, reason }];
   });
   if (rejected.length > 0) return { ok: false, rejected };
@@ -208,11 +222,16 @@ interface Hit {
   readonly key: string;
 }
 
+/** 几个比法依次看，第一个分出先后的算数。 */
+function firstDifference(...orders: readonly number[]): number {
+  return orders.find((order) => order !== 0) ?? 0;
+}
+
 /** 没单号的排最后。 */
 function compareHits(a: Hit, b: Hit): number {
   const first = a.blocker.issueNumber ?? Number.MAX_SAFE_INTEGER;
   const second = b.blocker.issueNumber ?? Number.MAX_SAFE_INTEGER;
-  return first - second || compareText(a.blocker.path, b.blocker.path) || compareText(identityOf(a), identityOf(b));
+  return firstDifference(first - second, compareText(a.blocker.path, b.blocker.path), compareText(identityOf(a), identityOf(b)));
 }
 
 function identityOf({ blocker, key }: Hit): string {
@@ -267,7 +286,7 @@ function edgesFrom(
   for (const to of ticket.openDependencies) add(to, "dependency", null, "");
   for (const to of ticket.after) add(to, "after", null, "");
   return [...edges.values()].sort(
-    (a, b) => a.to - b.to || compareText(a.kind, b.kind) || compareText(a.path ?? "", b.path ?? ""),
+    (a, b) => firstDifference(a.to - b.to, compareText(a.kind, b.kind), compareText(a.path ?? "", b.path ?? "")),
   );
 }
 
