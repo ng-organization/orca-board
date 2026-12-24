@@ -14,6 +14,7 @@ import { createHttpApp, loadPartRoutes } from "../api/http-app.ts";
 import { closeHttpServerGracefully, listenHttpServer } from "../server-lifecycle.ts";
 import { createQuestionService } from "../service/question-service.ts";
 import { createRecentErrorsService } from "../service/recent-errors-service.ts";
+import type { WorkJournalService } from "../service/work-journal-service.ts";
 import type { ServicePartDeps } from "../service/service-parts.ts";
 import { createWorkGroupAnswerService } from "../service/work-group-answer-service.ts";
 import { createWorkGroupService } from "../service/work-group-service.ts";
@@ -99,7 +100,10 @@ export async function startExitHarness(): Promise<ExitHarness> {
   // 照真后台的样子收全部路由小文件；鉴权之外的服务只给它们眼下用到的，新的小文件要用别的就在这里补。
   const partRoutes = await loadPartRoutes({
     deps: z.custom<ServicePartDeps>().parse({ authService, logger, recentErrorsService }),
-    services: { workGroupAnswerService: answerFor(answerService, current) },
+    services: {
+      workGroupAnswerService: answerFor(answerService, current),
+      workJournalService: answerFor(z.custom<WorkJournalService>().parse({ note() {}, listByIssue() {}, listByTime() {}, listOpen() {} }), current),
+    },
   });
   const app = createHttpApp({
     authService, logger, recentErrorsService, partRoutes, sseHeartbeatSeconds: 30,
@@ -116,14 +120,18 @@ export async function startExitHarness(): Promise<ExitHarness> {
   const call: ExitHarness["call"] = async ({ procedure }, caller, body) => {
     const { method, path = "" } = procedure["~orpc"].route;
     const url = path.replace(/\{(\w+)\}/gu, (hole, name: string) => PATH_VALUES[name] ?? hole);
-    const res = await fetch(`http://127.0.0.1:${String(boundPort)}${API_PREFIX}${url}`, {
+    // GET 带不了请求体，入参放进查询串。
+    const asQuery = method === "GET" && body !== undefined;
+    const query = asQuery ? `?${new URLSearchParams(Object.entries(z.record(z.string(), z.coerce.string()).parse(body))).toString()}` : "";
+    const sent = asQuery ? undefined : body;
+    const res = await fetch(`http://127.0.0.1:${String(boundPort)}${API_PREFIX}${url}${query}`, {
       method: method ?? "POST",
       headers: {
         [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION,
         ...(caller !== null ? { authorization: `Bearer ${authService.issueCredential(IDENTITIES[caller]).token}` } : {}),
-        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        ...(sent !== undefined ? { "content-type": "application/json" } : {}),
       },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(sent !== undefined ? { body: JSON.stringify(sent) } : {}),
     });
     const text = await res.text();
     return { status: res.status, text, body: parseJson(text, z.unknown()) };
