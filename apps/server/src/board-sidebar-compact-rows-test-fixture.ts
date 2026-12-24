@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deriveRemoteProjectId, type ProjectSummary } from "@orca-board/contract";
 import type { Page } from "playwright-core";
+import { onTestFailed } from "vitest";
 import { z } from "zod";
 import type { HerdrStatus } from "./adapters/herdr-types.ts";
 import {
@@ -25,6 +26,8 @@ const SAFE_BOTTOM_PX = 34;
 const REMOTE = "github.com/acme/demo-repo";
 /** 比系统能给的最大进程号还大：后台按进程号查 ps 时，不会撞上本机真在跑的 AI、读到它的账号目录。 */
 const FAKE_PID_BASE = 9_000_000;
+/** Bounds only the printing: a page that stopped answering must not swallow the other lines. */
+const PRINT_READ_LIMIT_MS = 3_000;
 
 export interface SceneTerminal {
   readonly at: string;
@@ -169,16 +172,27 @@ function watchPinCalls(page: Page): readonly string[] {
   return lines;
 }
 
+async function readForPrint(read: Promise<string>): Promise<string> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<string>((resolve) => {
+    timer = setTimeout(() => { resolve(`unreadable: no answer in ${String(PRINT_READ_LIMIT_MS)} ms`); }, PRINT_READ_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([read.catch((error: unknown) => `unreadable: ${String(error)}`), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function printScene(page: Page, pinCalls: readonly string[]): Promise<void> {
-  const unreadable = (error: unknown): string => `unreadable: ${String(error)}`;
-  const inPage = await page.evaluate("JSON.stringify(window.__scene, null, 1)").then(String, unreadable);
-  const alerts = await page.locator('[role="alert"]').allInnerTexts().then((texts) => JSON.stringify(texts), unreadable);
+  const [inPage, alerts] = await Promise.all([
+    readForPrint(page.evaluate("JSON.stringify(window.__scene, null, 1)").then(String)),
+    readForPrint(page.locator('[role="alert"], [data-testid="offline-notice"]').allInnerTexts().then((texts) => JSON.stringify(texts))),
+  ]);
   process.stderr.write(["===== compact board scene", inPage, ...pinCalls, `alerts ${alerts}`, "=====", ""].join("\n"));
 }
 
 export interface CompactBoard {
-  /** For a failed test: taps, pin calls, alerts and how long opening took, to stderr. */
-  readonly printScene: (page: Page) => Promise<void>;
   /** 登录后的手机看板（手指、安全区 47/34px），停在首页列表。 */
   readonly openPhone: (viewport: { readonly width: number; readonly height: number }) => Promise<Page>;
   /** 登录后的电脑看板（1280×800、鼠标）。 */
@@ -212,24 +226,19 @@ export async function bootCompactBoard(terminals: readonly SceneTerminal[], mach
   });
   const server = await startBoardServer(root, core.hcBin);
   const contexts = createScopedBoardContexts(await getSharedBoardBrowser());
-  const pinCalls = new WeakMap<Page, readonly string[]>();
-  const print = (page: Page): Promise<void> => printScene(page, pinCalls.get(page) ?? []);
   const open = async (viewport: { readonly width: number; readonly height: number }, hasTouch: boolean): Promise<Page> => {
     const context = await contexts.newContext({ viewport, hasTouch, locale: "zh-CN" });
     await context.addInitScript(PAGE_WATCH);
     const page = await context.newPage();
-    pinCalls.set(page, watchPinCalls(page));
+    // A failed test prints taps, pin calls, alerts and how long opening took, however it failed (also a timeout).
+    const pinCalls = watchPinCalls(page);
+    onTestFailed(() => printScene(page, pinCalls));
     await page.goto(`${server.baseUrl}/#code=${encodeURIComponent(await mintBoardPairingCode(server))}`);
-    await page.locator('[data-testid^="project-row-"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 })
-      .catch(async (error: unknown) => {
-        await print(page);
-        throw error;
-      });
+    await page.locator('[data-testid^="project-row-"]').filter({ visible: true }).first().waitFor({ state: "visible", timeout: 8_000 });
     if (hasTouch) await setSafeAreaInsets(page, SAFE_TOP_PX, SAFE_BOTTOM_PX);
     return page;
   };
   return {
-    printScene: print,
     openPhone: (viewport) => open(viewport, true),
     openDesktop: () => open({ width: 1280, height: 800 }, false),
     stop: async () => {
