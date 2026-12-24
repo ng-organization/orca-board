@@ -64,6 +64,33 @@ it("在等的调用后面有一行记录读不了（可能就是第二处）：�
   expect(await allowOnEditBox([editCall("e1"), unreadable])).toEqual({ answerable: false, keys: [] });
 });
 
+it("在等的调用是这一页最早的一个、更早还有记录没读进来：第二处可能在页外，不能点、一个键都不按", async () => {
+  const reads = finishedReads(204);
+  // 一页 200 块：前面 5 个读完的调用落在页外，这一页从在等的改动开始。
+  const atPageStart = [...reads.slice(0, 10), editCall("e1"), ...reads.slice(10)];
+  expect(await allowOnEditBox(atPageStart)).toEqual({ answerable: false, keys: [] });
+  expect((await allowOnEditBox([], atPageStart)).keys).toEqual([]);
+  expect(await allowOnEditBox([...reads, editCall("e1")]), "对照：页里在它前面还有别的调用").toEqual({ answerable: true, keys: ["enter"] });
+});
+
+it("另一条在等的命令长到读不全：看不出它改不改文件，不能点、一个键都不按；读得全的长命令照常能点", async () => {
+  const echo = (length: number): Row => bashCall("b1", `echo ${"x".repeat(length)}`);
+  expect(await allowOnEditBox([editCall("e1"), echo(20_000)])).toEqual({ answerable: true, keys: ["enter"] });
+  expect(await allowOnEditBox([editCall("e1"), echo(200_000)])).toEqual({ answerable: false, keys: [] });
+  expect((await allowOnEditBox([], [editCall("e1"), echo(200_000)])).keys).toEqual([]);
+});
+
+it("只读卡附的画面超长时留尾部：底下的框不被截掉", async () => {
+  const scrolled = claudeScreen("approval-scrolled");
+  const ask = observeHandStartedClaude({
+    screens: [`${"earlier output line\n".repeat(1_000)}${scrolled}`], waitingKind: "approval", statusText: EDIT_STATUS,
+  });
+  opened.push(ask);
+  const card = await ask.list();
+  expect(card?.answerableOnBoard).toBe(false);
+  expect(card?.observedFallbackScreen?.endsWith(scrolled.slice(-200))).toBe(true);
+});
+
 it("终端里光标已经挪到别的选项上：「允许」「拒绝」仍按到 Yes 和 No，不按到中间那项", async () => {
   const onMiddle = EDIT_SCREEN.replace(" ❯ 1. Yes", "   1. Yes").replace("   2. Yes, and switch", " ❯ 2. Yes, and switch");
   for (const [decision, stop] of [["allow", 0], ["deny", 2]] as const) {
