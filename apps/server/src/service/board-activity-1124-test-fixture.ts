@@ -174,7 +174,7 @@ export async function bootSceneServices(
   const orchestration = await loadOrchestrationConfig({ localOverrideToml: `${opts.toml ?? ""}\n` });
   opts.beforeStart?.(orchestration.version);
   const { boardService, workGroupService } = createCoreBoardAndWorkGroups({
-    config: loadServerConfig({ homeDir: root, env: { HOME: root } }), orchestration,
+    config: loadServerConfig({ homeDir: root, env: { HOME: root } }), orchestration, getOrchestration: () => orchestration,
     herdrClient: core.client, herdrDispatch: core.base.dispatch, projectResolver: RESOLVER,
     store, authService, getApiBaseUrl: () => "http://127.0.0.1:9/api", getRemoteApiBaseUrl: () => null,
     allowInsecureRemoteSpawnUrl: true, logger, homeOpt: { homeDir: root }, nowOpt: { now: () => new Date(core.clock.nowMs) },
