@@ -115,6 +115,8 @@ it("#855 标准6：disband 默认吊销成员凭证、清掉投放目录与本�
   h.spawn.devices.dirtyWorktrees.add(dirty);
   const answerAsBefore = h.spawn.devices.exec.bind(h.spawn.devices);
   vi.spyOn(h.spawn.devices, "exec").mockImplementation((params) => {
+    // 没合入的分支，主干不含它的头；不答这一句，假设备按成功答，它就成了没干过活的空分支。
+    if (params.argv.includes("merge-base") && params.argv.includes(`refs/heads/${worktree("unmerged").branch}`)) return fakeHcExecResult({ code: 1 });
     const stdout = answerTreeState(params.argv, [clean, unmerged, dirty], worktree("unmerged").branch);
     return stdout !== null ? fakeHcExecResult({ stdout }) : answerAsBefore(params);
   });

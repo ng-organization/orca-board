@@ -2,7 +2,7 @@
 // 叫醒的话和返回里带编号、撤掉占位也推、送到一半时改问法要排队（补充七）。
 // 从上报的正式入口进（reportWorkGroup、reportDispatch），看收件箱文档里存成什么样；不起后台。
 import { ReportPayloadSchema } from "@orca-board/contract";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   DISPATCH, GROUP_A, GROUP_B, ISSUE_A, LEAD, OTHER_PROJECT, OWNER, PROJECT, askEntry, entryIdIn, liaison, rosterDoc, runAsksCleanups, startAsksRig,
   type AsksRig, type Fields,
@@ -63,6 +63,8 @@ it("改问法：新的一条版本加一、起算时间沿用，旧的写上被�
     .filter((set) => set.includes('"id":"t5#2"') !== set.includes('"supersededBy":"t5#2"'));
   expect(half, "没有哪次只写了一半").toEqual([]);
 
+  // 顶掉的那条由巡检另写一笔标已读，上报返回时未必落地；等它落地再拍快照，免得算到重发头上。
+  await vi.waitFor(() => { expect(rig.entry("t5#1")).toMatchObject({ read: true }); });
   const settled = rig.inbox();
   await reportOk(rig, "t5", 2, reworded);
   expect(rig.inbox()).toEqual(settled);
