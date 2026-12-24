@@ -83,7 +83,7 @@ export function resolveSelectionMachineId(target: { readonly isLocal: boolean; r
 
 /** Refuses a role whose accounts on the target machine are switched by a tool that would drop a command's first word. */
 export function checkRoleAccountCommands(params: {
-  readonly role: Pick<RoleEntry, "accountAlias">;
+  readonly role: Pick<RoleEntry, "accountAlias" | "allowBorrowExpiring">;
   readonly program: AiProgramEntry;
   readonly machineId: string | null;
   readonly accountBindings: readonly AccountBindingEntry[];
@@ -92,7 +92,7 @@ export function checkRoleAccountCommands(params: {
   const { machineId, localCoreId } = params;
   if (machineId === null) return null;
   const onMachine = params.accountBindings.filter((entry) => bindingMatchesTargetMachine(entry.machineId, machineId, localCoreId));
-  const [problem] = findAccountCommandProblems(params.program, params.role.accountAlias, onMachine);
+  const [problem] = findAccountCommandProblems(params.program, params.role, onMachine);
   return problem === undefined ? null : { ok: false, code: "INVALID_INPUT", field: "role", message: `${problem.message} ${problem.hint}` };
 }
 

@@ -114,7 +114,7 @@ export function checkAccountCommandGuards(
   for (const { role } of tables.roles.flatMap((entry) => contract.resolveRoleCandidates(entry))) {
     const program = tables.aiPrograms.find((entry) => entry.id === role.aiProgram);
     if (program === undefined) continue;
-    for (const { key, message, hint } of contract.findAccountCommandProblems(program, role.accountAlias, tables.accountBindings)) {
+    for (const { key, message, hint } of contract.findAccountCommandProblems(program, role, tables.accountBindings)) {
       const tomlPath = ["ai_programs", program.id, key];
       const path = tomlPath.join(".");
       const { source, line } = locate(tomlPath);
