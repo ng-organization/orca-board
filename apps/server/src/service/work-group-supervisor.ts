@@ -23,13 +23,10 @@ import type { QuotaService } from "./quota-service.ts";
 import type { AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { DeliveredReportMarks } from "./work-group-inbox-read.ts";
+import { LiaisonBacklog } from "./work-group-liaison-backlog.ts";
 import { findLeadTerminal } from "./work-group-supervisor-quota.ts";
 import { QuotaRelaunchThrottle } from "./work-group-supervisor-relaunch.ts";
-import {
-  pushNoticesToLiveLiaisons,
-  runSupervisorScan,
-  type SupervisorScanDeps,
-} from "./work-group-supervisor-scan.ts";
+import { runSupervisorScan, type SupervisorScanDeps } from "./work-group-supervisor-scan.ts";
 
 const MAX_RETAINED_DEDUPE_KEYS = 5_000;
 const MS_PER_SECOND = 1_000;
@@ -105,7 +102,7 @@ export class WorkGroupSupervisor {
   private readonly logger: ServerLogger;
   private readonly marks: DeliveredReportMarks;
   private readonly seenNoticeKeys = new Set<string>();
-  private readonly liaisonPushedKeys = new Set<string>();
+  private readonly liaison: LiaisonBacklog;
   private readonly pendingNotices = new Map<string, SupervisorNotice>();
   private readonly waiters = new Set<PendingWaiter>();
   private lastRosters: readonly WorkGroupRosterDoc[] = [];
@@ -147,6 +144,7 @@ export class WorkGroupSupervisor {
       now,
     };
     this.marks = new DeliveredReportMarks(this.scanDeps);
+    this.liaison = new LiaisonBacklog(this.scanDeps);
     if (options.enablePeriodicPatrol !== false) {
       const intervalMs = Math.max(1, limits.supervisorIntervalSeconds) * MS_PER_SECOND;
       this.timer = setInterval(() => {
@@ -177,12 +175,14 @@ export class WorkGroupSupervisor {
       added.push(notice);
     }
     trimSet(this.seenNoticeKeys, MAX_RETAINED_DEDUPE_KEYS);
-    trimSet(this.liaisonPushedKeys, MAX_RETAINED_DEDUPE_KEYS);
+    trimSet(this.liaison.pushedKeys, MAX_RETAINED_DEDUPE_KEYS);
     return added;
   }
 
   private consumeMatching(filter: WaitAllNoticeFilter): SupervisorNotice[] {
-    return this.marks.take(this.pendingNotices, (notice) => noticeMatchesFilter(notice, filter));
+    const taken = this.marks.take(this.pendingNotices, (notice) => noticeMatchesFilter(notice, filter));
+    this.liaison.forget(taken);
+    return taken;
   }
 
   private wakeMatchingWaiters(): void {
@@ -205,15 +205,7 @@ export class WorkGroupSupervisor {
       this.lastRosters = outcome.rosters;
       const examined = outcome.rosters.map((roster) => findLeadTerminal(outcome.terminals, roster.leadTerminalId)?.address);
       this.lastScan = { at, examinedCount: new Set(examined.filter((address) => address !== undefined)).size };
-      const fresh = this.ingestNotices(outcome.notices);
-      await pushNoticesToLiveLiaisons({
-        notices: fresh,
-        terminals: outcome.terminals,
-        liaisonPushedKeys: this.liaisonPushedKeys,
-        herdrDispatch: this.scanDeps.herdrDispatch,
-        logger: this.logger,
-      });
-      this.marks.delivered(fresh.filter((notice) => this.liaisonPushedKeys.has(notice.dedupeKey)));
+      this.marks.delivered(await this.liaison.push(this.ingestNotices(outcome.notices), outcome));
       this.wakeMatchingWaiters();
       await this.marks.flush();
     } catch (err: unknown) {
