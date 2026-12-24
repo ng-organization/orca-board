@@ -13,7 +13,7 @@ interface LiaisonBacklogDeps {
 export class LiaisonBacklog {
   /** 这个进程里推成过的，按去重编号记。 */
   readonly pushedKeys = new Set<string>();
-  /** 还没推到对接的，按先来后到排。 */
+  /** 还没推到对接的。 */
   private readonly unpushed = new Map<string, SupervisorNotice>();
   private readonly deps: LiaisonBacklogDeps;
 
@@ -27,12 +27,14 @@ export class LiaisonBacklog {
   }
 
   /** 把这一轮新来的和以前欠着的一起推，返回推成的。推不成的只有上报留到下一轮。 */
-  async push(fresh: readonly SupervisorNotice[], scan: Pick<SupervisorScanOutput, "notices" | "terminals">): Promise<readonly SupervisorNotice[]> {
+  async push(fresh: readonly SupervisorNotice[], scan: Pick<SupervisorScanOutput, "notices" | "heldKeys" | "terminals">): Promise<readonly SupervisorNotice[]> {
     for (const notice of fresh) this.unpushed.set(notice.dedupeKey, notice);
-    // 读过了、清掉了、占位换成了正式那句的，这一轮扫不出来。
-    const current = new Set(scan.notices.map((notice) => notice.dedupeKey));
-    for (const key of this.unpushed.keys()) if (!current.has(key)) this.unpushed.delete(key);
-    const batch = [...this.unpushed.values()];
+    // 收件箱里读过了、清掉了、占位换成了正式那句的，不再欠着。在等正式那句的这一轮不推，但还欠着。
+    const held = new Set(scan.heldKeys);
+    const unread = new Set([...held, ...scan.notices.map((notice) => notice.dedupeKey)]);
+    for (const key of this.unpushed.keys()) if (!unread.has(key)) this.unpushed.delete(key);
+    // 跨组也照先后推。
+    const batch = [...this.unpushed.values()].filter((notice) => !held.has(notice.dedupeKey)).toSorted((left, right) => left.time.localeCompare(right.time));
     await pushNoticesToLiveLiaisons({
       notices: batch,
       terminals: scan.terminals,

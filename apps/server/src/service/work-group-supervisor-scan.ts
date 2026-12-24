@@ -53,6 +53,8 @@ export interface SupervisorScanOutput {
   readonly notices: readonly SupervisorNotice[];
   readonly terminals: readonly HerdrTerminal[];
   readonly rosters: readonly WorkGroupRosterDoc[];
+  /** 还没读、只是在等正式那句、这一轮先不报的上报，按去重编号。 */
+  readonly heldKeys: readonly string[];
 }
 
 /** 占位和正式那句是同一条目编号，去重要分开：占位报过以后正式的才到，还要再报一次正式的。 */
@@ -90,16 +92,18 @@ function collectReportNotices(
   herdrClient: HerdrClientPort,
   rosters: readonly WorkGroupRosterDoc[],
   inboxes: ReadonlyMap<WorkGroupRosterDoc["groupId"], readonly WorkGroupInboxEntry[]>,
-): SupervisorNotice[] {
+): Pick<SupervisorScanOutput, "notices" | "heldKeys"> {
   const notices: SupervisorNotice[] = [];
+  const heldKeys: string[] = [];
   for (const roster of rosters) {
     for (const entry of inboxes.get(roster.groupId) ?? []) {
       if (entry.kind === "decide" ? !isAwaitingAnswer(entry) : entry.read) continue;
-      if (entry.recoveredFromLabel === true && isAwaitingFormalReport(herdrClient, roster.groupId, entry)) continue;
-      notices.push(buildReportNotice(roster.groupId, entry));
+      const notice = buildReportNotice(roster.groupId, entry);
+      if (entry.recoveredFromLabel === true && isAwaitingFormalReport(herdrClient, roster.groupId, entry)) heldKeys.push(notice.dedupeKey);
+      else notices.push(notice);
     }
   }
-  return notices;
+  return { notices, heldKeys };
 }
 
 async function scanQuotaNotices(params: {
@@ -198,16 +202,16 @@ async function collectScanNotices(
   const { rosters, listed, nowMs, nowIso } = snap;
   if (rosters.length === 0) {
     const mainNotices = options.includeMainAhead ? await scanMainAheadNotices(deps, nowIso) : [];
-    return { notices: mainNotices, terminals: mainNotices.length > 0 ? listed.terminals : [], rosters: [] };
+    return { notices: mainNotices, terminals: mainNotices.length > 0 ? listed.terminals : [], rosters: [], heldKeys: [] };
   }
   const slotsDoc = await readDocOrNull(deps.herdrClient, ORCA_SLOTS_DOC_NAME, (raw) => OrcaSlotsDocSchema.parse(raw));
   const machineCtx = buildMachineLookupFromViews({ boardService: deps.boardService, store: deps.store, machines: listed.machines, nowIso });
   const inboxes = await readGroupInboxes(deps.herdrClient, rosters);
   // 趁收件箱刚读出来就算：查额度、重起负责人可能很久，等做完再问占位还等不等，正式那句可能已经到了，手里这份旧占位会被错报出去。
-  const reportNotices = collectReportNotices(deps.herdrClient, rosters, inboxes);
+  const reports = collectReportNotices(deps.herdrClient, rosters, inboxes);
   const quotaScan = await scanQuotaNotices({ deps, rosters, inboxes, terminals: listed.terminals, machineCtx, nowMs, nowIso });
   const notices: SupervisorNotice[] = [
-    ...reportNotices,
+    ...reports.notices,
     ...quotaScan.notices,
     ...collectHealthAndStallNotices({
       deps, rosters, terminals: listed.terminals, slots: slotsDoc.value?.scopes ?? [],
@@ -215,7 +219,7 @@ async function collectScanNotices(
     }),
     ...(options.includeMainAhead ? await scanMainAheadNotices(deps, nowIso) : []),
   ];
-  return { notices, terminals: listed.terminals, rosters };
+  return { notices, terminals: listed.terminals, rosters, heldKeys: reports.heldKeys };
 }
 
 /**
