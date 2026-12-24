@@ -1,18 +1,20 @@
 import {
+  clearFallbackServiceWorkerTarget,
+  isWorkerMessageTarget,
+  postToFallbackOrControllerTarget,
+  warmFallbackServiceWorkerTarget,
+} from "../pairing/shell/service-worker-fallback-target.ts";
+import {
   LEGACY_SERVICE_WORKER_VERSION, SwVersionReplyMessageSchema, UNSUPPORTED_SERVICE_WORKER_VERSION,
   buildSwStandaloneMessage, buildSwUnsentDraftMessage, buildSwVersionQueryMessage,
 } from "./service-worker-alert-cache.ts";
 
 const SW_VERSION_HANDSHAKE_TIMEOUT_MS = 400;
 
-interface WorkerMessageTargetLike {
-  postMessage(message: unknown, transfer?: readonly MessagePort[]): void;
-}
 interface ServiceWorkerContainerEventLike {
   addEventListener(type: string, listener: (event: Event) => void): void;
   removeEventListener(type: string, listener: (event: Event) => void): void;
 }
-type BridgeOutcome<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
 
 interface CachedVersionEntry { readonly controller: unknown; readonly swVersion: string }
 interface ActiveVersionQuery { readonly promise: Promise<string>; retain(): () => void; retarget(): void }
@@ -24,7 +26,6 @@ interface ContainerVersionState {
 }
 
 const versionStateByContainer = new WeakMap<object, ContainerVersionState>();
-const fallbackWorkerByContainer = new WeakMap<object, WorkerMessageTargetLike>();
 
 function isObjectRecord(value: unknown): value is object {
   return typeof value === "object" && value !== null;
@@ -32,10 +33,6 @@ function isObjectRecord(value: unknown): value is object {
 
 function formatBridgeReason(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-function isWorkerMessageTarget(value: unknown): value is WorkerMessageTargetLike {
-  return isObjectRecord(value) && typeof Reflect.get(value, "postMessage") === "function";
 }
 
 function isContainerEventTarget(value: unknown): value is ServiceWorkerContainerEventLike {
@@ -52,53 +49,10 @@ function resolveServiceWorkerContainer(): object | null {
   return isObjectRecord(sw) ? sw : null;
 }
 
-function extractWorkerFromRegistration(registration: unknown): WorkerMessageTargetLike | null {
-  if (!isObjectRecord(registration)) return null;
-  for (const key of ["active", "waiting", "installing"] as const) {
-    const candidate: unknown = Reflect.get(registration, key);
-    if (isWorkerMessageTarget(candidate)) return candidate;
-  }
-  return null;
-}
-
-async function tryResolveFallbackWorkerTarget(sw: object): Promise<BridgeOutcome<WorkerMessageTargetLike | null>> {
-  try {
-    const getReg: unknown = Reflect.get(sw, "getRegistration");
-    if (typeof getReg === "function") {
-      const fromReg = extractWorkerFromRegistration(await Promise.resolve(Reflect.apply(getReg, sw, [])));
-      if (fromReg !== null) {
-        fallbackWorkerByContainer.set(sw, fromReg);
-        return { ok: true, value: fromReg };
-      }
-    }
-    const ready: unknown = Reflect.get(sw, "ready");
-    if (ready !== undefined && ready !== null) {
-      const fromReady = extractWorkerFromRegistration(await Promise.resolve(ready));
-      if (fromReady !== null) fallbackWorkerByContainer.set(sw, fromReady);
-      return { ok: true, value: fromReady };
-    }
-    return { ok: true, value: null };
-  } catch (err: unknown) {
-    return { ok: false, reason: formatBridgeReason(err) };
-  }
-}
-
-function tryPostSyncMessage(
-  target: WorkerMessageTargetLike, message: unknown, transfer?: readonly MessagePort[],
-): BridgeOutcome<true> {
-  try {
-    if (transfer !== undefined && transfer.length > 0) target.postMessage(message, transfer);
-    else target.postMessage(message);
-    return { ok: true, value: true };
-  } catch (err: unknown) {
-    return { ok: false, reason: formatBridgeReason(err) };
-  }
-}
-
 export function warmBoardServiceWorkerTarget(): void {
   const sw = resolveServiceWorkerContainer();
   if (sw === null || isWorkerMessageTarget(Reflect.get(sw, "controller"))) return;
-  tryResolveFallbackWorkerTarget(sw).catch((err: unknown) => ({ ok: false as const, reason: formatBridgeReason(err) }));
+  warmFallbackServiceWorkerTarget(sw);
 }
 
 export function postToBoardServiceWorker(
@@ -108,22 +62,7 @@ export function postToBoardServiceWorker(
 ): void {
   const sw = resolveServiceWorkerContainer();
   if (sw === null) return;
-  const controller: unknown = Reflect.get(sw, "controller");
-  if (isWorkerMessageTarget(controller)) {
-    tryPostSyncMessage(controller, message, transfer);
-    return;
-  }
-  const cachedFallback = fallbackWorkerByContainer.get(sw);
-  if (cachedFallback !== undefined) {
-    tryPostSyncMessage(cachedFallback, message, transfer);
-    return;
-  }
-  tryResolveFallbackWorkerTarget(sw)
-    .then((outcome) => {
-      if (isStale?.() === true) return;
-      if (outcome.ok && outcome.value !== null) tryPostSyncMessage(outcome.value, message, transfer);
-    })
-    .catch((err: unknown) => ({ ok: false as const, reason: formatBridgeReason(err) }));
+  postToFallbackOrControllerTarget(sw, message, transfer, isStale);
 }
 
 export function subscribeServiceWorkerMessages(onMessage: (data: unknown) => void): () => void {
@@ -150,7 +89,7 @@ export function subscribeServiceWorkerControllerChange(onChange: () => void): ()
   const sw = resolveServiceWorkerContainer();
   if (sw === null || !isContainerEventTarget(sw)) return () => undefined;
   const handler = (): void => {
-    fallbackWorkerByContainer.delete(sw);
+    clearFallbackServiceWorkerTarget(sw);
     onChange();
   };
   sw.addEventListener("controllerchange", handler);
