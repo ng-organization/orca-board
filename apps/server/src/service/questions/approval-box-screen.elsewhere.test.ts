@@ -109,6 +109,7 @@ it.each([
   { command: "cat /home/dev\\x" },
   { command: "export PATH=/home/dev:/usr/bin" },
   { command: "cat /Home/Dev/x" },
+  { command: "cp /home/dev/a.txt /Home/Dev/b.txt" },
 ])("主目录后紧跟别的字或大小写不一致（$command）判只读 home-path", ({ command }) => {
   expect(readCommand([DEFAULT_BASH_CMD], DEFAULT_BASH_CMD).ok).toBe(true);
   expect(readCommand([command], command)).toEqual({
