@@ -1,6 +1,8 @@
+import { posix } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import type { FileSliceReaderPort } from "./local-file-slice-reader.ts";
+import { scrubHomePaths } from "./path-scrubber.ts";
 
 // What the whole record file of a Claude Code session says: the helpers it started and has not heard back from, and the
 // directory its latest record was written in. A launch and its report can lie anywhere in the file, so it is walked line
@@ -230,6 +232,15 @@ function applyCompleteLines(helpers: Helpers, bytes: Buffer): Buffer | null {
 export interface ClaudeRecordFacts {
   readonly unreportedSubagents: number;
   readonly cwd: string | null;
+}
+
+/** The fields the facts add to a conversation page; the directory leaves with home shortened to `~`. */
+export function recordFactFields(facts: ClaudeRecordFacts | null, homeDir: string | undefined): { unreportedSubagents?: number; recordCwd?: string } {
+  if (facts === null) return {};
+  return {
+    unreportedSubagents: facts.unreportedSubagents,
+    ...(facts.cwd !== null ? { recordCwd: scrubHomePaths(posix.normalize(facts.cwd), homeDir) } : {}),
+  };
 }
 
 /**
