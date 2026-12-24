@@ -211,3 +211,55 @@ it("第 5 条（改动）：自己主目录的路径在折行处断开判只读 
     reason: "home-path",
   });
 });
+
+it.each([
+  {
+    label: "他人主目录 ../../../../../../home/other/list.txt",
+    relPath: "../../../../../../home/other/list.txt",
+    resolvedPath: `${OTHER_HOME}/list.txt`,
+  },
+  {
+    label: "/root 路径 ../../../../../../root/list.txt",
+    relPath: "../../../../../../root/list.txt",
+    resolvedPath: "/root/list.txt",
+  },
+])("第 5 条（改动）：改文件框（approval-edit-far）上级相对路径指向$label 判只读 home-path", ({ relPath, resolvedPath }) => {
+  const farBase = claudeScreen("approval-edit-far");
+  expect(readApprovalBox(farBase, homeTerminal("approve Update: /var/tmp/quilt-sample/list.txt")).ok).toBe(true);
+  const mutated = swapFragment(
+    farBase,
+    "\n ../../../../../../var/tmp/quilt-sample/list.txt\n",
+    `\n ${relPath}\n`,
+  );
+  expect(readApprovalBox(mutated, homeTerminal(`approve Update: ${resolvedPath}`))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
+
+it("第 5 条（改动）：改文件框写 ../../other/list.txt（框内无 /home 字样，按 cwd 解析后落在他人主目录）判只读 home-path", () => {
+  const farBase = claudeScreen("approval-edit-far");
+  expect(readApprovalBox(farBase, homeTerminal("approve Update: /var/tmp/quilt-sample/list.txt")).ok).toBe(true);
+  const mutated = swapFragment(
+    farBase,
+    "\n ../../../../../../var/tmp/quilt-sample/list.txt\n",
+    "\n ../../other/list.txt\n",
+  );
+  expect(readApprovalBox(mutated, homeTerminal(`approve Update: ${OTHER_HOME}/list.txt`))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
+
+it.each([
+  { command: "cat ../../../root/a.txt" },
+  { command: "cat ../../home/other/a.txt" },
+])("第 5 条（改动）：命令框出现 ../ 相对前缀的主目录或 root 路径（$command）判只读 home-path", ({ command }) => {
+  const bashBase = claudeScreen("approval");
+  expect(readApprovalBox(bashBase, homeTerminal("approve Bash: touch demo.txt && ls")).ok).toBe(true);
+  const mutated = swapFragment(bashBase, "\n touch demo.txt && ls\n", `\n ${command}\n`);
+  expect(readApprovalBox(mutated, homeTerminal(`approve Bash: ${command}`))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
