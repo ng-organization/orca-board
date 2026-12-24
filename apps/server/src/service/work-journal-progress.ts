@@ -251,6 +251,10 @@ class StageTracker {
       this.enter("coding", entry, this.workerId);
       return;
     }
+    this.applyPass(entry, kind, check);
+  }
+
+  private applyPass(entry: JournalEntry, kind: JournalVerdictKind, check: Check | undefined): void {
     if (kind === "judge_passed") this.judgePassed = true;
     this.open = this.open.filter((candidate) => candidate !== check);
     const mergeStarted = this.step !== null && MERGE_STAGES.has(this.step.stage);
