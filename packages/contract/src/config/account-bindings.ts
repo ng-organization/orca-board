@@ -269,6 +269,7 @@ function defaultAccountArgv(
 /**
  * Wraps an AI command invocation as pure argv using the matched account swap adapter,
  * or falls back to the raw `[innerCommand, ...innerArgs]` with `usedDefaultAccount: true`.
+ * Throws rather than let a swap tool drop an `innerCommand` it does not start itself.
  */
 export function wrapCommandWithAccountBinding(
   input: WrapCommandWithAccountBindingInput,
@@ -290,6 +291,8 @@ export function wrapCommandWithAccountBinding(
       usedDefaultAccount: false,
     };
   }
+  const dropped = describeDroppedWord(binding, input.innerCommand, "The command");
+  if (dropped !== null) throw new Error(`${dropped.message} ${dropped.hint}`);
   if (binding.accountRef === undefined) {
     return defaultAccountArgv(input.innerCommand, input.innerArgs);
   }
@@ -325,29 +328,43 @@ export interface AccountCommandProblem {
   readonly hint: string;
 }
 
+/** Why the swap tool of `binding` would silently drop the first word of a command, or `null` when nothing is lost. */
+function describeDroppedWord(
+  binding: Pick<AccountBindingEntry, "adapter" | "accountAlias">, first: string, setting: string,
+): Pick<AccountCommandProblem, "message" | "hint"> | null {
+  const { adapter, accountAlias: alias } = binding;
+  if (adapter !== "cswap" && adapter !== "agy_swap") return null;
+  const runs = SWAP_TOOL_PROGRAMS[adapter];
+  const word = first.split("/").at(-1) ?? first;
+  if (word === runs) return null;
+  return {
+    message: `${setting} starts with "${word}", but account "${alias}" is switched by ${adapter}, which starts "${runs}" itself and drops that word.`,
+    hint: `Start ${setting} with "${runs}", or bind account "${alias}" with adapter = "custom".`,
+  };
+}
+
 /**
- * The AI program commands whose first word a swap tool of the role's accounts would drop. The one judgement for
- * loading the config, checking models, starting roles and relaunching; the caller picks which bindings count.
+ * The AI program commands whose first word a swap tool of the role's accounts would drop, borrowable accounts
+ * included. The one judgement for loading the config, checking models, starting roles and relaunching; the caller
+ * picks which bindings count.
  */
 export function findAccountCommandProblems(
   program: Pick<AiProgramEntry, "id" | "mode" | "adapter" | "command" | "modelCheckCommand">,
-  accountAlias: RoleEntry["accountAlias"],
+  role: Pick<RoleEntry, "accountAlias" | "allowBorrowExpiring">,
   bindings: readonly AccountBindingEntry[],
 ): readonly AccountCommandProblem[] {
-  const aliases = normalizeRoleAccountAliases(accountAlias);
-  const swapped = bindings.filter((entry) => aliases.includes(entry.accountAlias) && isAccountBindingCompatibleWithProgram(entry, program));
+  const own = normalizeRoleAccountAliases(role.accountAlias);
+  // A role without an account of its own never picks one, so it never borrows either.
+  const borrows = own.length > 0 && role.allowBorrowExpiring === true;
+  const inReach = bindings.filter((entry) =>
+    (own.includes(entry.accountAlias) || (borrows && entry.lendable === true)) && isAccountBindingCompatibleWithProgram(entry, program));
   const commands = [["model_check_command", program.modelCheckCommand], ["command", program.command]] as const;
   return commands.flatMap(([key, command]) => {
-    const word = command?.[0]?.split("/").at(-1);
-    for (const { adapter, accountAlias: alias } of swapped) {
-      if (word === undefined || (adapter !== "cswap" && adapter !== "agy_swap") || word === SWAP_TOOL_PROGRAMS[adapter]) continue;
-      const setting = `[ai_programs.${program.id}] ${key}`;
-      const runs = SWAP_TOOL_PROGRAMS[adapter];
-      return [{
-        key,
-        message: `${setting} starts with "${word}", but account "${alias}" is switched by ${adapter}, which starts "${runs}" itself and drops that word.`,
-        hint: `Start ${setting} with "${runs}", or bind account "${alias}" with adapter = "custom".`,
-      }];
+    const first = command?.[0];
+    if (first === undefined) return [];
+    for (const binding of inReach) {
+      const dropped = describeDroppedWord(binding, first, `[ai_programs.${program.id}] ${key}`);
+      if (dropped !== null) return [{ key, ...dropped }];
     }
     return [];
   });
