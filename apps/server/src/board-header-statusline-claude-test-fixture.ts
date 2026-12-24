@@ -4,7 +4,7 @@
 // - 收到测试指令时按 Claude Code 的跑法读账号目录 settings.json 的 statusLine.command，用 /bin/bash -c 跑它、stdin 喂状态栏 JSON。
 // - 只碰临时目录，不碰本机真实 Claude Code 设置。
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -80,11 +80,18 @@ export interface FakeClaude {
   readonly useSession: (sessionId: string) => Promise<void>;
 }
 
+/** 同一个 root 里每次启动都写一遍脚本，先起的进程可能正在读：只整份替换，不原地重写。 */
+function writeScript(path: string, source: string): void {
+  const temp = `${path}.${String(process.pid)}.tmp`;
+  writeFileSync(temp, source, "utf8");
+  renameSync(temp, path);
+}
+
 /** 起「终端 sh → 假 Claude Code」两层进程，等它报上自己的 pid；两层同一个进程组，由 cleanupTelemetry 整组收。 */
 export async function startFakeClaude(options: FakeClaudeOptions): Promise<FakeClaude> {
   const [script, clockShift] = [join(options.root, "fake-claude.mjs"), join(options.root, "clock-shift.mjs")];
-  writeFileSync(script, FAKE_CLAUDE_SCRIPT, "utf8");
-  writeFileSync(clockShift, CLOCK_SHIFT_SCRIPT, "utf8");
+  writeScript(script, FAKE_CLAUDE_SCRIPT);
+  writeScript(clockShift, CLOCK_SHIFT_SCRIPT);
   const args = [script, options.sessionId, ...(options.skipSessionFile ? ["--skip-session-file"] : [])];
   const shell = spawn("/bin/sh", ["-c", '"$0" "$@"; exit $?', process.execPath, ...args], {
     cwd: options.cwd, detached: true, stdio: ["pipe", "pipe", "ignore"],
