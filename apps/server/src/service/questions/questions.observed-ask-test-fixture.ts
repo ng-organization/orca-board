@@ -31,6 +31,12 @@ interface LiveTerminalStatusPatch {
   readonly statusMs?: number;
 }
 
+interface PromptStatusPatch {
+  readonly statusText?: string | null;
+  readonly statusMs?: number;
+  readonly waitingKind?: "answer" | "approval";
+}
+
 export interface AskTruth {
   readonly question: string;
   readonly labels: readonly string[];
@@ -62,6 +68,7 @@ export interface ObservedAsk {
   cutReadsShort(): void;
   failScreenReads(): void;
   setLiveStatus(patch: LiveTerminalStatusPatch): void;
+  setPromptStatus(patch: PromptStatusPatch): void;
   waitAgain(askedAt: string): void;
   waitAgainUnnoticed(askedAt: string): void;
   list(): Promise<PendingQuestion | null>;
@@ -138,7 +145,9 @@ function wrapConversationStep(inner: ConversationService, onStep?: (step: Observ
 }
 
 interface TerminalState {
+  waitingKind: "answer" | "approval";
   statusSince: string;
+  boardKind: string | null;
   boardStatusText: string | null;
   boardStatusMs: number;
   liveState: HerdrStatus["state"];
@@ -178,7 +187,7 @@ function boardOver(
   const summary = (): AgentSummary => ({
     id: AGENT_ID, terminalId: TERMINAL_ID, machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: project.id,
     name: "hand-started", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code",
-    status: "waiting", waitingKind: setup.waitingKind ?? "answer", statusSince: state.statusSince, activity: state.boardStatusText, turnSeq: 1,
+    status: "waiting", waitingKind: state.waitingKind, statusSince: state.statusSince, activity: state.boardStatusText, turnSeq: 1,
   });
   const machineInfo = { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: "board-host", machineConnected: true };
   return {
@@ -192,7 +201,7 @@ function boardOver(
     pruneExpiredCrashesOnce: () => undefined,
     getAgentRuntime: () => ({
       summary: summary(), project, hcAddress: "t1", machineInfo,
-      terminal: buildHerdrTerminal(setup, statusFrom(setup.statusState ?? "blocked", resolveStatusKind(setup), state.boardStatusText), state.boardStatusMs),
+      terminal: buildHerdrTerminal(setup, statusFrom(setup.statusState ?? "blocked", state.boardKind, state.boardStatusText), state.boardStatusMs),
     }),
     getTerminalRuntime: () => null,
     notifyConversationUpdated: () => undefined,
@@ -216,9 +225,11 @@ function boardOver(
 function makeInitialState(setup: ObservedAskSetup): TerminalState {
   const initialMs = setup.statusMs ?? Date.parse(FIRST_ASKED_AT);
   const initialMsg = setup.statusMsg !== undefined ? setup.statusMsg : setup.statusText;
+  const kind = resolveStatusKind(setup);
   return {
-    statusSince: new Date(initialMs).toISOString(), boardStatusText: initialMsg, boardStatusMs: initialMs,
-    liveState: setup.statusState ?? "blocked", liveKind: resolveStatusKind(setup), liveMsg: initialMsg, liveStatusMs: initialMs,
+    waitingKind: setup.waitingKind ?? "answer", statusSince: new Date(initialMs).toISOString(),
+    boardKind: kind, boardStatusText: initialMsg, boardStatusMs: initialMs,
+    liveState: setup.statusState ?? "blocked", liveKind: kind, liveMsg: initialMsg, liveStatusMs: initialMs,
     cutShort: false, screenReadFailed: false,
   };
 }
@@ -228,6 +239,26 @@ function applyLivePatch(state: TerminalState, patch: LiveTerminalStatusPatch): v
   if (patch.kind !== undefined) state.liveKind = patch.kind;
   if (patch.statusText !== undefined) state.liveMsg = patch.statusText;
   if (patch.statusMs !== undefined) state.liveStatusMs = patch.statusMs;
+}
+
+function applyPromptStatus(state: TerminalState, patch: PromptStatusPatch, fixedKind: string | null | undefined): void {
+  if (patch.waitingKind !== undefined) {
+    state.waitingKind = patch.waitingKind;
+    if (fixedKind === undefined) {
+      const nextKind = patch.waitingKind === "approval" ? "permission" : "question";
+      state.boardKind = nextKind;
+      state.liveKind = nextKind;
+    }
+  }
+  if (patch.statusText !== undefined) {
+    state.boardStatusText = patch.statusText;
+    state.liveMsg = patch.statusText;
+  }
+  if (patch.statusMs !== undefined) {
+    state.statusSince = new Date(patch.statusMs).toISOString();
+    state.boardStatusMs = patch.statusMs;
+    state.liveStatusMs = patch.statusMs;
+  }
 }
 
 export function observeHandStartedClaude(setup: ObservedAskSetup): ObservedAsk {
@@ -275,6 +306,7 @@ export function observeHandStartedClaude(setup: ObservedAskSetup): ObservedAsk {
     cutReadsShort: () => { state.cutShort = true; },
     failScreenReads: () => { state.screenReadFailed = true; },
     setLiveStatus: (patch) => { applyLivePatch(state, patch); },
+    setPromptStatus: (patch) => { applyPromptStatus(state, patch, setup.statusKind); },
     waitAgain: (askedAt) => { notify("working"); setStopTime(askedAt); notify("waiting"); },
     waitAgainUnnoticed: setStopTime,
     list: async () => (await service.listQuestions()).questions.find((question) => question.agentId === AGENT_ID) ?? null,

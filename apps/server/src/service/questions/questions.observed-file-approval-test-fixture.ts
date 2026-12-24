@@ -41,16 +41,19 @@ export function returned(id: string, toolUseResult?: Row): Row {
   });
 }
 
-export function terminalIn(cwd: string): HerdrTerminal {
+export function terminalIn(cwd: string, foregroundCwd: string = cwd): HerdrTerminal {
   return HerdrTerminalSchema.parse({
     address: "t1", name: "hand-started", argv: ["claude"], cwd, state: "live", created_ms: 0, pid: 4242,
-    foreground: { pid: 4243, name: "claude", argv: ["claude"], cwd },
+    foreground: { pid: 4243, name: "claude", argv: ["claude"], cwd: foregroundCwd },
   });
 }
+
+type RecordReadFault = "none" | "throw" | "fail" | "terminal_fallback" | "hang";
 
 export interface FileAsk extends ObservedAsk {
   /** The AI (or the owner in the terminal) wrote more into the record file. */
   record(...rows: readonly Row[]): void;
+  setRecordFault(fault: RecordReadFault): void;
 }
 
 export interface FileAskSetup {
@@ -58,6 +61,8 @@ export interface FileAskSetup {
   /** What the terminal shows now, and after each answer it takes. */
   readonly screens: readonly string[];
   readonly terminal?: HerdrTerminal;
+  readonly waitingKind?: "answer" | "approval";
+  readonly recordFault?: RecordReadFault;
   readonly statusText?: string;
   readonly statusMs?: number;
   readonly logger?: ServerLogger;
@@ -66,21 +71,49 @@ export interface FileAskSetup {
   readonly onAfterKeys?: () => void;
 }
 
+const CORRUPT_FALLBACK_LINES = "corrupt-1\ncorrupt-2\ncorrupt-3\n";
 const unused = (): Promise<never> => Promise.reject(new Error("a local AI needs no herdr-core call here"));
 const HERDR: HerdrClientPort = {
   start: () => Promise.resolve(), listTerminals: unused, listMachines: unused, execOnMachine: unused,
   isConnected: () => true, close: () => Promise.resolve(),
 };
 
+function wrapRecordFault(inner: ConversationService, getFault: () => RecordReadFault): ConversationService {
+  return {
+    getConversation: (identity, input) => {
+      const fault = getFault();
+      if (fault === "throw") return Promise.reject(new Error("record read threw"));
+      if (fault === "fail") {
+        return Promise.resolve({ ok: false, code: "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE", agentId: input.agentId });
+      }
+      if (fault === "hang") return new Promise(() => undefined);
+      return inner.getConversation(identity, input);
+    },
+    listSessions: (identity, agentId) => inner.listSessions(identity, agentId),
+    getOutput: (identity, input) => inner.getOutput(identity, input),
+    ...(inner.getCurrentSessionId !== undefined
+      ? { getCurrentSessionId: (agentId) => inner.getCurrentSessionId?.(agentId) ?? null }
+      : {}),
+    subscribeConversation: (agentId, afterSeq, signal) => inner.subscribeConversation(agentId, afterSeq, signal),
+    capturePreSendWatermark: (agentId) => inner.capturePreSendWatermark(agentId),
+    registerPendingOutboundMessage: (params) => { inner.registerPendingOutboundMessage(params); },
+    untrackOutboundMessage: (agentId, messageId) => { inner.untrackOutboundMessage(agentId, messageId); },
+    nudgeAfterSend: (agentId, preSendSessionId) => { inner.nudgeAfterSend(agentId, preSendSessionId); },
+    trackOutboundMessage: (params) => { inner.trackOutboundMessage(params); },
+    close: () => { inner.close(); },
+  };
+}
+
 export function observeFileApproval(setup: FileAskSetup): FileAsk {
   const root = mkdtempSync(join(tmpdir(), "orca-file-approval-"));
   const file = join(root, `${SESSION_ID}.jsonl`);
   const lines = (rows: readonly Row[]): string => rows.map((entry) => `${JSON.stringify(entry)}\n`).join("");
-  writeFileSync(file, lines(setup.rows), "utf8");
+  let fault: RecordReadFault = setup.recordFault ?? "none";
+  writeFileSync(file, fault === "terminal_fallback" ? CORRUPT_FALLBACK_LINES : lines(setup.rows), "utf8");
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const terminal = setup.terminal ?? terminalIn(CWD);
 
-  const conversation = (boardService: BoardService): ConversationService => createConversationService({
+  const conversation = (boardService: BoardService): ConversationService => wrapRecordFault(createConversationService({
     boardService, herdrClient: HERDR, store, logger: createNoopLogger(), remoteQueue: new PerMachineSerialQueue(),
     remoteExecTimeoutSeconds: 5, homeDir: HOME,
     sessionLocator: {
@@ -89,12 +122,12 @@ export function observeFileApproval(setup: FileAskSetup): FileAsk {
         session: { provider: "claude_code", sessionId: SESSION_ID, filePath: file, fullFilePath: null, fileExists: true },
       }),
     },
-  });
+  }), () => fault);
 
   const ask = observeHandStartedClaude({
     screens: setup.screens,
     statusText: setup.statusText ?? "Claude needs your permission",
-    waitingKind: "approval",
+    waitingKind: setup.waitingKind ?? "approval",
     conversation,
     terminalNow: () => terminal,
     homeDir: HOME,
@@ -107,6 +140,10 @@ export function observeFileApproval(setup: FileAskSetup): FileAsk {
   return {
     ...ask,
     record: (...rows) => { appendFileSync(file, lines(rows), "utf8"); },
+    setRecordFault: (next) => {
+      fault = next;
+      if (next === "terminal_fallback") writeFileSync(file, CORRUPT_FALLBACK_LINES, "utf8");
+    },
     close: () => { ask.close(); store.close(); rmSync(root, { recursive: true, force: true }); },
   };
 }
