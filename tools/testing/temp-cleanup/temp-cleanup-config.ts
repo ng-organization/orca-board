@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveSystemHomeDir } from "@orca-board/host-runtime";
+import { ORCA_ISOLATED_RUN_ENV, resolveSystemHomeDir } from "@orca-board/host-runtime";
 
 export const ORCA_SHORT_SOCKET_DIR_ENV = "ORCA_SHORT_SOCKET_DIR";
 export const ORCA_SHORT_SOCKET_BASE_DIR_ENV = "ORCA_SHORT_SOCKET_BASE_DIR";
@@ -129,6 +129,23 @@ function resolveAbsoluteDirEnv(
   return resolve(trimmed);
 }
 
+/**
+ * 隔离运行里沿用外层已经定好的编译缓存目录：嵌套子 vitest 的环境是用例从零拼的，按它的 XDG_CACHE_HOME 重算
+ * 会落进用例最后要删的目录（#1729）。只在隔离运行里沿用：启动时会按大小上限清这个目录，开发者自己
+ * shell 里设的缓存目录不能拿来清。
+ */
+function resolveFallbackCompileCacheDir(
+  env: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform | undefined,
+): string {
+  const isolated = (env[ORCA_ISOLATED_RUN_ENV]?.trim() ?? "").length > 0;
+  const inherited = env[NODE_COMPILE_CACHE_ENV]?.trim() ?? "";
+  if (isolated && isAbsolute(inherited)) {
+    return resolve(inherited);
+  }
+  return resolveDefaultCompileCacheDir(env, platform);
+}
+
 export function resolveTempCleanupConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
   options?: { readonly configPath?: string; readonly platform?: NodeJS.Platform },
@@ -144,7 +161,7 @@ export function resolveTempCleanupConfig(
     compileCacheDir: resolveAbsoluteDirEnv(
       env,
       ORCA_TEST_COMPILE_CACHE_DIR_ENV,
-      resolveDefaultCompileCacheDir(env, options?.platform),
+      resolveFallbackCompileCacheDir(env, options?.platform),
     ),
     shortSocketBaseDir: resolveAbsoluteDirEnv(
       env,
