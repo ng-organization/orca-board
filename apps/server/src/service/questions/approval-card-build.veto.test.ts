@@ -82,8 +82,10 @@ it("点的那一刻记录落到终端兜底（读得到回应、但不是对话�
     const inner = conversationHolding([]);
     return withConversationRead(inner, async (identity, input) => {
       const read = await inner.getConversation(identity, input);
-      if (!fellBack || !read.ok) return read;
-      return { ok: true, output: { ...read.output, mode: "terminal_fallback", fallbackReason: "parse_failed", screen: null } };
+      if (!fellBack || !read.ok || read.output.mode !== "conversation") return read;
+      const { agentId, serverTime, conversationSeq, hasPreviousSessions, sessionId, isCurrentSession } = read.output;
+      const base = { agentId, serverTime, conversationSeq, hasPreviousSessions, sessionId, isCurrentSession };
+      return { ok: true, output: { ...base, mode: "terminal_fallback", fallbackReason: "unreadable_format", terminalId: "m1:t1" } };
     });
   };
   const ask = observeHandStartedClaude({ screens: [EDIT_SCREEN, RUNNING], waitingKind: "approval", statusText: EDIT_STATUS, conversation });
