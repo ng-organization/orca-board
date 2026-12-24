@@ -1,0 +1,213 @@
+import { expect, it } from "vitest";
+import {
+  readApprovalBox,
+  type ApprovalBox,
+  type ApprovalTerminal,
+} from "./approval-box-screen.ts";
+import { claudeScreen } from "./questions.claude-terminal-test-fixture.ts";
+
+const OWN_HOME = "/home/dev";
+const OTHER_HOME = "/home/other";
+const REPO_CWD = `${OWN_HOME}/demo-repo`;
+const DASH_200 = "╌".repeat(200);
+
+function homeTerminal(message: string, homeDir: string | undefined = OWN_HOME): ApprovalTerminal {
+  return {
+    state: "blocked",
+    kind: "permission",
+    message,
+    cwd: REPO_CWD,
+    homeDir,
+  };
+}
+
+function swapFragment(text: string, target: string, next: string): string {
+  if (!text.includes(target)) {
+    throw new Error(`画面里未找到片段：${target}`);
+  }
+  return text.replace(target, () => next);
+}
+
+function mustReadBox(screen: string, terminal: ApprovalTerminal): ApprovalBox {
+  const res = readApprovalBox(screen, terminal);
+  if (!res.ok) {
+    throw new Error(`预期主目录用例可点，实际只读：${res.reason}`);
+  }
+  return res.box;
+}
+
+function wrappedBashScreen(rows: readonly string[]): string {
+  const base = claudeScreen("approval-wrapped");
+  const top = base.indexOf(DASH_200);
+  const bottom = base.lastIndexOf(DASH_200);
+  if (top < 0 || bottom <= top) {
+    throw new Error("approval-wrapped 虚线不完整");
+  }
+  return `${base.slice(0, top + DASH_200.length)}\n${rows.join("\n")}\n${base.slice(bottom)}`;
+}
+
+it("第 5 条（改动）：框内含自己主目录且无 ~ 时能点，shown 换成 ~/… 且彻底不含 /home/dev，original 保留原文", () => {
+  const noTildeInOptions = swapFragment(claudeScreen("approval"), "~/demo-repo", "/var/tmp/demo-repo");
+  const screen = swapFragment(
+    noTildeInOptions,
+    "\n touch demo.txt && ls\n",
+    `\n cat ${OWN_HOME}/demo-repo/notes.txt\n`,
+  );
+  const box = mustReadBox(screen, homeTerminal(`approve Bash: cat ${OWN_HOME}/demo-repo/notes.txt`));
+  expect(box.shown).toContain("cat ~/demo-repo/notes.txt");
+  expect(box.shown).not.toContain(OWN_HOME);
+  expect(box.shown.replace(/\s+/gu, "")).not.toContain(OWN_HOME);
+  expect(box.original).toContain(`cat ${OWN_HOME}/demo-repo/notes.txt`);
+
+  const editWithOwnHome = swapFragment(
+    claudeScreen("approval-edit-single"),
+    " 2 +count: 7",
+    ` 2 +dir: ${OWN_HOME}/demo-repo`,
+  );
+  const editBox = mustReadBox(editWithOwnHome, homeTerminal(`approve Update: ${REPO_CWD}/inventory.txt`));
+  expect(editBox.shown).toContain("2 +dir: ~/demo-repo");
+  expect(editBox.shown.replace(/\s+/gu, "")).not.toContain(OWN_HOME);
+  expect(editBox.original).toContain(`2 +dir: ${OWN_HOME}/demo-repo`);
+});
+
+it("第 5 条（改动）：命令含自己主目录、选项 2 自带 ~/… 时照样能点（选项文字不参与主目录与 ~ 冲突判断）", () => {
+  const base = claudeScreen("approval");
+  expect(base).toContain("~/demo-repo from this project");
+  const screen = swapFragment(
+    base,
+    "\n touch demo.txt && ls\n",
+    `\n ls -la ${OWN_HOME}/demo-repo\n`,
+  );
+  const box = mustReadBox(screen, homeTerminal(`approve Bash: ls -la ${OWN_HOME}/demo-repo`));
+  expect(box.shown).toContain("ls -la ~/demo-repo");
+  expect(box.shown.replace(/\s+/gu, "")).not.toContain(OWN_HOME);
+  expect(box.original).toContain(`ls -la ${OWN_HOME}/demo-repo`);
+});
+
+it("第 3、4、5 条（改动）：msg 是原文能点，同一张画面配换成 ~ 的 msg 判 mismatch（拿换过的字去比必红）", () => {
+  const bashScreen = swapFragment(
+    claudeScreen("approval"),
+    "\n touch demo.txt && ls\n",
+    `\n ls ${OWN_HOME}/demo-repo\n`,
+  );
+  expect(readApprovalBox(bashScreen, homeTerminal(`approve Bash: ls ${OWN_HOME}/demo-repo`)).ok).toBe(true);
+  expect(readApprovalBox(bashScreen, homeTerminal("approve Bash: ls ~/demo-repo"))).toEqual({
+    ok: false,
+    reason: "mismatch",
+  });
+
+  const editScreen = claudeScreen("approval-edit-single");
+  expect(readApprovalBox(editScreen, homeTerminal(`approve Update: ${REPO_CWD}/inventory.txt`)).ok).toBe(true);
+  expect(readApprovalBox(editScreen, homeTerminal("approve Update: ~/demo-repo/inventory.txt"))).toEqual({
+    ok: false,
+    reason: "mismatch",
+  });
+});
+
+it("第 5 条（改动）：说明段有 ~、命令段有自己主目录时能点；同一段内既有自己主目录又有字面 ~ 判 home-path", () => {
+  const base = claudeScreen("approval");
+  const splitAcrossSegments = swapFragment(
+    swapFragment(base, "\n Create demo.txt and list directory contents\n", "\n Copy notes into ~/archive\n"),
+    "\n touch demo.txt && ls\n",
+    `\n cp ${OWN_HOME}/notes.txt /tmp/notes.txt\n`,
+  );
+  const box = mustReadBox(
+    splitAcrossSegments,
+    homeTerminal(`approve Bash: cp ${OWN_HOME}/notes.txt /tmp/notes.txt`),
+  );
+  expect(box.shown).toContain("Copy notes into ~/archive");
+  expect(box.shown).toContain("cp ~/notes.txt /tmp/notes.txt");
+
+  const mixedInCommand = swapFragment(
+    base,
+    "\n touch demo.txt && ls\n",
+    `\n cp ${OWN_HOME}/notes.txt ~/archive/notes.txt\n`,
+  );
+  expect(readApprovalBox(mixedInCommand, homeTerminal(`approve Bash: cp ${OWN_HOME}/notes.txt ~/archive/notes.txt`))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+
+  const mixedInDescription = swapFragment(
+    base,
+    "\n Create demo.txt and list directory contents\n",
+    `\n Copy ${OWN_HOME}/notes.txt to ~/archive\n`,
+  );
+  expect(readApprovalBox(mixedInDescription, homeTerminal("approve Bash: touch demo.txt && ls"))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
+
+it("第 5 条（改动）：提示行那段与命令段分开判断主目录与 ~，提示行同段混有主目录和 ~ 时判 home-path", () => {
+  const warningBase = claudeScreen("approval-warning");
+  const warningCmd = 'touch "$(date +%F).log" && rm -rf ./demo-data';
+  const splitCmdAndPrompt = swapFragment(
+    swapFragment(warningBase, ` ${warningCmd}\n`, ` ls ${OWN_HOME}/demo-repo\n`),
+    " The files touch may change or delete aren't known until it runs",
+    " The files under ~/demo-repo aren't known until it runs",
+  );
+  expect(readApprovalBox(splitCmdAndPrompt, homeTerminal(`approve Bash: ls ${OWN_HOME}/demo-repo`)).ok).toBe(true);
+
+  const mixedInPrompt = swapFragment(
+    warningBase,
+    " The files touch may change or delete aren't known until it runs",
+    ` The files under ${OWN_HOME}/demo-repo and ~/archive aren't known`,
+  );
+  expect(readApprovalBox(mixedInPrompt, homeTerminal(`approve Bash: ${warningCmd}`))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
+
+it("第 5 条（改动）：没有任何主目录的框，原文带 ~ 照样能点", () => {
+  const tildeOnly = swapFragment(
+    swapFragment(claudeScreen("approval"), "\n Create demo.txt and list directory contents\n", "\n List ~/demo-repo\n"),
+    "\n touch demo.txt && ls\n",
+    "\n ls -la ~/demo-repo\n",
+  );
+  const box = mustReadBox(tildeOnly, homeTerminal("approve Bash: ls -la ~/demo-repo"));
+  expect(box.original).toContain("ls -la ~/demo-repo");
+  expect(box.shown).toBe(box.original);
+});
+
+it.each([
+  { label: "别人的主目录 /home/other", pathInText: `${OTHER_HOME}/demo.txt` },
+  { label: "/root 路径", pathInText: "/root/secret.txt" },
+])("第 5 条（改动）：命令框或改文件框出现$label 判只读 home-path", ({ pathInText }) => {
+  const bashBase = claudeScreen("approval");
+  expect(readApprovalBox(bashBase, homeTerminal("approve Bash: touch demo.txt && ls")).ok).toBe(true);
+  const badBash = swapFragment(bashBase, "\n touch demo.txt && ls\n", `\n cat ${pathInText}\n`);
+  expect(readApprovalBox(badBash, homeTerminal(`approve Bash: cat ${pathInText}`))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+
+  const editBase = claudeScreen("approval-edit-single");
+  expect(readApprovalBox(editBase, homeTerminal(`approve Update: ${REPO_CWD}/inventory.txt`)).ok).toBe(true);
+  const badEdit = swapFragment(editBase, " 2 +count: 7", ` 2 +file: ${pathInText}`);
+  expect(readApprovalBox(badEdit, homeTerminal(`approve Update: ${REPO_CWD}/inventory.txt`))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
+
+it("第 5 条（改动）：自己主目录的路径在折行处断开判只读 home-path，不把半截路径放上卡", () => {
+  const optRows = [` │ echo "${"a".repeat(181)} /opt/de`, ' │ v/demo-repo/notes.txt"'];
+  const optMsg = `approve Bash: echo "${"a".repeat(181)} /opt/dev/demo-repo/notes.txt"`;
+  expect(readApprovalBox(wrappedBashScreen(optRows), homeTerminal(optMsg)).ok).toBe(true);
+
+  const splitInUser = [` │ echo "${"a".repeat(180)} /home/de`, ' │ v/demo-repo/notes.txt"'];
+  const splitInUserMsg = `approve Bash: echo "${"a".repeat(180)} ${OWN_HOME}/demo-repo/notes.txt"`;
+  expect(readApprovalBox(wrappedBashScreen(splitInUser), homeTerminal(splitInUserMsg))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+
+  const splitAfterHome = [` │ echo "${"a".repeat(182)} /home/`, ' │ dev/demo-repo/notes.txt"'];
+  const splitAfterHomeMsg = `approve Bash: echo "${"a".repeat(182)} ${OWN_HOME}/demo-repo/notes.txt"`;
+  expect(readApprovalBox(wrappedBashScreen(splitAfterHome), homeTerminal(splitAfterHomeMsg))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
