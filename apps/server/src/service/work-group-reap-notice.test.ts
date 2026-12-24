@@ -74,6 +74,6 @@ describe("没收的目录告诉负责人", () => {
     const { core, warn, report, entries } = await setup();
     await report(KEPT, { herdrDispatch: { ...core.dispatch, sendToTerminal: () => Promise.reject(new Error("terminal is gone")) } });
     expect(entries()).toHaveLength(1);
-    expect(warn).toHaveBeenCalledWith("work_group_reap_notice_failed", expect.objectContaining({ path: KEPT.path, error: "terminal is gone" }));
+    expect(warn).toHaveBeenCalledWith("work_group_reap_notice_failed", expect.objectContaining({ path: KEPT.path, kind: KEPT.kind, error: "terminal is gone" }));
   });
 });

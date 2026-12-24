@@ -43,6 +43,8 @@ export interface SupervisorScanDeps extends QuotaScanDeps {
   readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly authService?: AuthService;
   readonly sessionLocator?: SessionLocatorPort;
+  /** 正在起、还没送到任务的人：巡检里的回收不关。 */
+  readonly activeSpawningAgentIds?: ReadonlySet<string>;
   readonly gcGate: WorktreeReapGate;
   readonly limits: OrchestrationLimits;
   readonly mainAheadWatches: readonly MainAheadWatchEntry[];
@@ -236,6 +238,7 @@ async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot
         herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, boardService: deps.boardService, store: deps.store,
         ...(deps.authService !== undefined ? { authService: deps.authService } : {}), logger: deps.logger, nowIso: snap.nowIso,
         ...(deps.sessionLocator !== undefined ? { sessionLocator: deps.sessionLocator } : {}),
+        ...(deps.activeSpawningAgentIds !== undefined ? { activeSpawningAgentIds: deps.activeSpawningAgentIds } : {}),
       },
       { rosters: snap.rosters, terminals: snap.listed.terminals, machineCtx, worktrees: true, gate: deps.gcGate },
     );

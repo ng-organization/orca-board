@@ -185,16 +185,19 @@ class IssueCloser {
   /** 现查这个人：能关就返回他的终端，不能关返回 null（该说的已经说了）。 */
   private async readTarget(member: ClosableMember, recorded: boolean): Promise<HerdrTerminal | "gone" | null> {
     let look = await this.lookAt(member);
+    let startingBeforeLook = false;
     if (look !== null && look.standing.kind === "mine" && look.busy === null) {
       // 别的东西核起来慢，核完再现看一次人：动手前最后一步看的必须是他本人。
       const held = await this.ports.findHold(member, look.standing.terminal, look.view);
+      // 名单取回的路上他可能刚起完：取之前还在起，这份名单里的「闲着」就不算数。
+      startingBeforeLook = this.ports.isStarting?.(member) === true;
       look = held === null ? await this.lookAt(member) : { ...look, busy: held };
     }
     if (look === null) return null;
     const { standing, busy } = look;
     if (standing.kind === "gone") return "gone";
     // 起没起完放在最后问：前面每一步都要等，等的时候他可能才刚起。
-    const starting = this.ports.isStarting?.(member) === true;
+    const starting = startingBeforeLook || this.ports.isStarting?.(member) === true;
     if (standing.kind === "mine" && busy === null && !starting) return standing.terminal;
     if (recorded) await this.ports.dropRecord(member);
     if (busy === null) this.log(starting ? "work_group_close_member_starting" : "work_group_close_member_changed", member, { standing: standing.kind });
