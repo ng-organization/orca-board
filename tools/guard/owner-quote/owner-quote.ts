@@ -20,6 +20,9 @@ const ISO_8601_RE =
   /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/iu;
 const POSITIVE_INT_RE = /^[1-9][0-9]*$/u;
 const DAY_MS = 86_400_000;
+/** A name, a slash and a name, or a file name with an extension. Only decides whether to add the hint. */
+const PATH_LIKE_RE = /[\p{L}\p{N}_.-]\/[\p{L}\p{N}_.-]|[\p{L}\p{N}_-]\.[A-Za-z][A-Za-z0-9]{0,7}(?![\p{L}\p{N}])/u;
+const PUBLIC_PATH_HINT = "整段都是公开文件路径的，推送时可能会放过，以推送那次为准\n";
 
 interface ParsedCliArgs {
   readonly subcommand: Subcommand;
@@ -254,6 +257,7 @@ export async function runOwnerQuoteCli(params: {
         ms: result.ms,
       })}\n`,
     );
+    if (result.matched && PATH_LIKE_RE.test(text)) writeStderr(PUBLIC_PATH_HINT);
     return result.matched ? 1 : 0;
   } catch (err: unknown) {
     writeStderr(formatSafeErrorLine(err));
