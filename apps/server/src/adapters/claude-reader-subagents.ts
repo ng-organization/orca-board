@@ -85,6 +85,12 @@ function launchedInBackground(tool: string | undefined, result: ToolResult, text
   return (result.status !== undefined && result.status !== "completed") || LAUNCHED_TEXT_RE.test(text);
 }
 
+/** A finished helper that gets another message goes back to work and reports again. */
+function applyMessageResult(helpers: Helpers, call: string, result: ToolResult, text: string): void {
+  const resumed = result.resumedAgentId ?? result.revivedAgentId;
+  if (resumed !== undefined || RESUMED_TEXT_RE.test(result.message ?? text)) helpers.running.set(call, resumed ?? null);
+}
+
 function applyResult(helpers: Helpers, block: Block, rawResult: unknown): void {
   const id = block.tool_use_id;
   if (id === undefined) return;
@@ -98,9 +104,7 @@ function applyResult(helpers: Helpers, block: Block, rawResult: unknown): void {
   } else if (launchedInBackground(tool, result, text)) {
     helpers.running.set(id, result.agentId ?? result.taskId ?? /agentId: ([\w-]+)/u.exec(text)?.[1] ?? null);
   } else if (tool === "SendMessage") {
-    // A finished helper that gets another message goes back to work and reports again.
-    const resumed = result.resumedAgentId ?? result.revivedAgentId;
-    if (resumed !== undefined || RESUMED_TEXT_RE.test(result.message ?? text)) helpers.running.set(id, resumed ?? null);
+    applyMessageResult(helpers, id, result, text);
   } else if (tool === "TaskStop") {
     if (result.task_id !== undefined && result.task_type !== "local_bash") deleteHelper(helpers, result.task_id);
   } else if (tool !== undefined) {
