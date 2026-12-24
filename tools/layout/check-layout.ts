@@ -10,7 +10,7 @@ import {
   runCliIfMain,
 } from "../quality/check-shared.ts";
 import { checkLegacyTestLists } from "../quality/legacy-tests/legacy-test-lists.ts";
-import { readMergeBaseFileText } from "../quality/legacy-tests/merge-base-file.ts";
+import { createMergeBaseFileReader } from "../quality/legacy-tests/merge-base-file.ts";
 import { checkOpenedBlockLayouts } from "./block-layout-check.ts";
 import {
   ALLOWED_APPS,
@@ -264,7 +264,7 @@ export function createDefaultSource(cwd: string): LayoutCheckSource {
     listTrackedFiles: () => listGitTrackedFiles(cwd),
     readTrackedFileText: (filePath) =>
       readRepoTrackedFileText(cwd, filePath, { fatalUtf8: true }),
-    readBaselineFileText: (filePath) => readMergeBaseFileText(cwd, filePath),
+    readBaselineFileText: createMergeBaseFileReader(cwd),
   };
 }
 

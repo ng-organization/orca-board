@@ -1,6 +1,3 @@
-import { TSESLint } from "@typescript-eslint/utils";
-import tseslint from "typescript-eslint";
-import { noSourceTextReadInTestRule } from "../../eslint-rules/test-rules/no-source-text-read-in-test.ts";
 import { compareCodeUnitOrder, formatUnknownError } from "../check-shared.ts";
 import { REGENERATE_HINT, parseLegacyList } from "./legacy-list-file.ts";
 import {
@@ -29,27 +26,43 @@ const NUMBERED_FIX =
 const SOURCE_READ_FIX = "请改测外部行为：导入被测模块调用它，断言返回值、输出或界面，不读 .ts / .tsx 源码文本";
 const SOURCE_READ_RULE = "orca/no-source-text-read-in-test";
 
-const linter = new TSESLint.Linter({ configType: "flat" });
+type SourceTextReadJudge = (filePath: string, text: string) => boolean;
+
+/** 解析器、ESLint 和那条规则导入很慢（目录检查每起一次进程都要付），真有文件要判时才导入。 */
+async function loadSourceTextReadJudge(): Promise<SourceTextReadJudge> {
+  const [{ TSESLint }, { default: tseslint }, { noSourceTextReadInTestRule }] = await Promise.all([
+    import("@typescript-eslint/utils"),
+    import("typescript-eslint"),
+    import("../../eslint-rules/test-rules/no-source-text-read-in-test.ts"),
+  ]);
+  const linter = new TSESLint.Linter({ configType: "flat" });
+  return (filePath, text) => {
+    const messages = linter.verify(
+      text,
+      {
+        files: ["**/*.{ts,tsx}"],
+        languageOptions: { parser: tseslint.parser },
+        linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: "off" },
+        plugins: { orca: { rules: { "no-source-text-read-in-test": noSourceTextReadInTestRule } } },
+        rules: { [SOURCE_READ_RULE]: "error" },
+      },
+      { filename: filePath },
+    );
+    const broken = messages.find((message) => message.ruleId !== SOURCE_READ_RULE);
+    if (broken !== undefined) {
+      throw new Error(`${filePath}:${String(broken.line)} 解析不了，判断不出有没有读源码：${broken.message}`);
+    }
+    return messages.length > 0;
+  };
+}
+
+let sourceTextReadJudge: Promise<SourceTextReadJudge> | undefined;
 
 /** 跟 ESLint 里拦新文件用的是同一条规则，这里只是换成对一段文本跑。 */
-function readsRepoSourceText(filePath: string, text: string): boolean {
+async function readsRepoSourceText(filePath: string, text: string): Promise<boolean> {
   if (!text.includes("readFile")) return false;
-  const messages = linter.verify(
-    text,
-    {
-      files: ["**/*.{ts,tsx}"],
-      languageOptions: { parser: tseslint.parser },
-      linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: "off" },
-      plugins: { orca: { rules: { "no-source-text-read-in-test": noSourceTextReadInTestRule } } },
-      rules: { [SOURCE_READ_RULE]: "error" },
-    },
-    { filename: filePath },
-  );
-  const broken = messages.find((message) => message.ruleId !== SOURCE_READ_RULE);
-  if (broken !== undefined) {
-    throw new Error(`${filePath}:${String(broken.line)} 解析不了，判断不出有没有读源码：${broken.message}`);
-  }
-  return messages.length > 0;
+  sourceTextReadJudge ??= loadSourceTextReadJudge();
+  return (await sourceTextReadJudge)(filePath, text);
 }
 
 const LEGACY_LISTS: readonly LegacyList[] = [
@@ -63,7 +76,7 @@ const LEGACY_LISTS: readonly LegacyList[] = [
     isOffender: async (filePath, readFileText) => {
       if (!isSourceTextReadGuarded(filePath)) return false;
       const text = await readFileText(filePath);
-      return text !== null && readsRepoSourceText(filePath, text);
+      return text !== null && (await readsRepoSourceText(filePath, text));
     },
     fix: SOURCE_READ_FIX,
   },
@@ -151,8 +164,8 @@ export async function checkLegacyTestLists(
       path: filePath,
       message: `测试和测试夹具的文件名不准带工单号或返工轮次（3 至 5 位数字，或 r 加数字；年份、端口、尺寸、状态码也算，请改用文字）；${NUMBERED_FIX}（${ADR_HINT}）。`,
     }));
-  for (const list of LEGACY_LISTS) {
-    violations.push(...(await checkOneList(list, sortedFiles, readFileText, readBaselineFileText)));
-  }
-  return violations;
+  const perList = await Promise.all(
+    LEGACY_LISTS.map((list) => checkOneList(list, sortedFiles, readFileText, readBaselineFileText)),
+  );
+  return [...violations, ...perList.flat()];
 }
