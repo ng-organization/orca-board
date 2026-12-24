@@ -105,7 +105,7 @@ function insertShuffled(target: StoragePort, seed: number): void {
       rows.push([kind, issue, { ...fields, ...unknownTime, groupId: pick(2) === 0 ? first : second }]);
     }
   }
-  for (const groupId of RANDOM_GROUPS.filter((_, index) => index % 2 === 0)) rows.push(["group_disbanded", null, { groupId }]);
+  for (const groupId of [...Array(RANDOM_GROUPS.length / 2).keys()].map((half) => randomGroup(half * 2))) rows.push(["group_disbanded", null, { groupId }]);
   const shuffled = rows.map((row) => ({ key: pick(1_000_000), row })).toSorted((left, right) => left.key - right.key);
   for (const { row: [kind, issue, fields] } of shuffled) insert(target, pick(6), kind, issue, { recordedAt: at(pick(6)), ...fields });
 }
