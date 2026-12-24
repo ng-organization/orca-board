@@ -1,12 +1,11 @@
 import { z } from "zod";
 import { ReasoningEffortSchema } from "../conversation/conversation-telemetry.ts";
 import { LOCAL_MACHINE_CODE } from "../shared/identifiers.ts";
-import { LIAISON_ROLE_ID, RoleIdSchema } from "../shared/vocabulary.ts";
+import { checkCommandSandboxRole, checkSideRole, LIAISON_ROLE_ID, ROLE_KINDS, RoleIdSchema } from "../shared/vocabulary.ts";
 import {
   AiProgramIdSchema, AiProgramModeSchema, FixedModelIdSchema, ModelTierSchema, TargetMachineSchema,
   type AiProgramEntry,
 } from "./ai-programs.ts";
-import { checkCommandSandboxRole, checkSideRole } from "./role-kind-rules.ts";
 
 export const TOOL_POLICIES = ["read_only", "verifier", "worker"] as const;
 export const ToolPolicySchema = z.enum(TOOL_POLICIES);
@@ -104,7 +103,7 @@ export function isMasterPinnedRole(
   return role.id === LIAISON_ROLE_ID || role.canSpawnChildren;
 }
 
-export const RoleKindSchema = z.enum(["work_group", "side"]);
+export const RoleKindSchema = z.enum(ROLE_KINDS);
 export type RoleKind = z.infer<typeof RoleKindSchema>;
 
 export const MAX_ROLE_FALLBACKS = 16;

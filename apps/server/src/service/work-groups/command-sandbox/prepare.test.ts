@@ -31,8 +31,9 @@ function device(broken: Step = () => false, how: "throw" | "fail" | "timeout" | 
     argvs.push(argv);
     if (!broken(argv)) return Promise.resolve(answer(argv));
     if (how === "throw") return Promise.reject(new Error("link lost: fake-person@example.com"));
-    const changed = { fail: { code: 1 }, timeout: { code: null, timed_out: true }, truncated: { truncated: true } }[how];
-    return Promise.resolve({ ...answer(argv), ...changed });
+    const { code, stdout } = answer(argv);
+    const changed = { fail: { code: 1 }, timeout: { code: null, timedOut: true }, truncated: { truncated: true } }[how];
+    return Promise.resolve(fakeHcExecResult({ code: code ?? null, stdout, ...changed }));
   };
   return { argvs, run };
 }

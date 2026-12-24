@@ -29,9 +29,9 @@ const refused = (reason: CommandSandboxRefusal): SandboxPreparation => ({ report
 async function plan(params: PrepareInput) {
   return planCommandSandbox({
     // 超时的、输出被截掉一截的，都当没问成。
-    exec: async (argv) => {
+    exec: async (argv): Promise<{ code: number | null; stdout: string }> => {
       const res = await params.run(argv);
-      return { code: res.timed_out || res.truncated ? null : res.code, stdout: res.stdout.toString("utf8") };
+      return { code: res.timed_out || res.truncated ? null : res.code ?? null, stdout: res.stdout.toString("utf8") };
     },
     adapter: params.adapter,
     cwd: params.cwd,
