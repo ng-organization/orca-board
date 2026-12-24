@@ -1,3 +1,4 @@
+export { COMMAND_SANDBOX_CHARTER } from "./claude-command-sandbox.ts";
 export {
   DEFAULT_COMMON_RULES,
   DEFAULT_ROLE_CHARTERS,
@@ -17,6 +18,7 @@ export type {
   AgyRolePermissionPolicy,
   ClaudeRolePermissionPolicy,
   CodexRolePermissionPolicy,
+  CommandSandboxPlaces,
   RenderRoleAssetsInput,
   RenderedRoleFile,
   RenderedRoleLaunchAssets,

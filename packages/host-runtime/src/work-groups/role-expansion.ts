@@ -191,6 +191,8 @@ export function expandRoleInheritance(merged: MergedSectionResult): ExpandedRole
       root_role_id: parent?.["root_role_id"] ?? id,
     };
     row["kind"] ??= "work_group";
+    // A side role is not a reviewer, so deriving one from the reviewer does not turn its sandbox switch on.
+    if (row["kind"] === "side" && !Object.hasOwn(own, "command_sandbox")) delete row["command_sandbox"];
     if (typeof parentId === "string" && parent !== null) {
       if (row["kind"] !== parent["kind"]) {
         issues.push({

@@ -2,7 +2,7 @@
 // 原因只回固定的几种，不带路径、报错原文和设置内容（ADR 0032 第 3.7 节）。
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
-import { parseJson } from "@orca-board/contract";
+import { parseJson, type CommandSandboxRefusal } from "@orca-board/contract";
 import { z } from "zod";
 
 interface ExecResult {
@@ -21,17 +21,6 @@ interface CommandSandboxCheckInput {
   /** 这次用的那个号的设置目录。 */
   readonly claudeConfigDir: string;
 }
-
-type CommandSandboxRefusal =
-  | "not_claude"
-  | "no_working_directory"
-  | "not_macos"
-  | "claude_version_unknown"
-  | "claude_too_old"
-  | "user_settings_unreadable"
-  | "user_proxy_port"
-  | "user_settings_conflict"
-  | "sandbox_exec_failed";
 
 /** 再低就不藏密钥。 */
 const MIN_CLAUDE_VERSION = [2, 1, 341] as const;

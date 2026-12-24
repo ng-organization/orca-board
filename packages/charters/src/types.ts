@@ -51,6 +51,16 @@ export interface RenderedRoleFile {
   readonly mode: number;
 }
 
+/** What the command sandbox of one launch is built from, all as seen on the machine it runs on. */
+export interface CommandSandboxPlaces {
+  readonly cwd: string;
+  /** The repository's shared `.git`; in a worktree it is not under `cwd`. */
+  readonly gitCommonDir: string;
+  readonly outputDirPath: string;
+  readonly remoteHosts: readonly string[];
+  readonly credentialFiles: readonly string[];
+}
+
 export interface RenderRoleAssetsInput {
   readonly role: RoleEntry;
   readonly program: AiProgramEntry;
@@ -61,6 +71,8 @@ export interface RenderRoleAssetsInput {
   readonly logFilePath?: string;
   readonly charter?: Partial<RoleCharterBundle>;
   readonly claudeHooks?: Readonly<Record<string, unknown>>;
+  /** Claude Code only: start with the command sandbox. Absent leaves the settings and charter as they are. */
+  readonly commandSandbox?: CommandSandboxPlaces;
 }
 
 export interface RenderedRoleLaunchAssets {

@@ -96,6 +96,33 @@ export const SpawnWorkGroupInputSchema = z.strictObject({
 });
 export type SpawnWorkGroupInput = z.infer<typeof SpawnWorkGroupInputSchema>;
 
+/** Why a role with the command sandbox switched on was started without it (ADR 0041 section 5). */
+export const COMMAND_SANDBOX_REFUSALS = [
+  "not_claude",
+  "no_working_directory",
+  "not_macos",
+  "claude_version_unknown",
+  "claude_too_old",
+  "user_settings_unreadable",
+  "user_proxy_port",
+  "user_settings_conflict",
+  "sandbox_exec_failed",
+] as const;
+export type CommandSandboxRefusal = (typeof COMMAND_SANDBOX_REFUSALS)[number];
+
+export const SpawnCommandSandboxSchema = z.union([
+  z.strictObject({ enabled: z.literal(true) }),
+  z.strictObject({ enabled: z.literal(false), reason: z.enum(COMMAND_SANDBOX_REFUSALS) }),
+  z.strictObject({
+    enabled: z.literal(false),
+    /** The program exited before it got its task, and was started again without the sandbox. */
+    reason: z.literal("sandbox_start_failed"),
+    exitCode: z.number().int().optional(),
+    nextStep: z.string().min(1).max(1000),
+  }),
+]);
+export type SpawnCommandSandbox = z.infer<typeof SpawnCommandSandboxSchema>;
+
 export const SpawnWorkGroupOutputSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
   terminalId: WorkGroupTerminalRefSchema,
@@ -110,6 +137,8 @@ export const SpawnWorkGroupOutputSchema = z.strictObject({
   fallbackSelection: FallbackSelectionSchema.optional(),
   degradedToSameVendor: z.boolean(),
   accountSelection: AccountSelectionRecordSchema.optional(),
+  /** Present only for a role with `command_sandbox` on. */
+  commandSandbox: SpawnCommandSandboxSchema.optional(),
   warning: z.string().min(1).max(2000).optional(),
 });
 export type SpawnWorkGroupOutput = z.infer<typeof SpawnWorkGroupOutputSchema>;
