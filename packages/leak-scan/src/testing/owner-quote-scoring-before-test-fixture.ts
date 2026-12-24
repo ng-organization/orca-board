@@ -44,7 +44,7 @@ export function scoreBefore(said: readonly string[], sent: string): number {
   const index = indexOfSaid(said);
   let top = 0;
   for (const hits of collectShingleHits(tokens, K, (key) => index.get(key)).values()) {
-    hits.sort((a, b) => a.queryPos - b.queryPos || a.docPos - b.docPos);
+    hits.sort((a, b) => (a.queryPos === b.queryPos ? a.docPos - b.docPos : a.queryPos - b.queryPos));
     top = Math.max(top, chainBefore(tokens, hits));
   }
   return top;

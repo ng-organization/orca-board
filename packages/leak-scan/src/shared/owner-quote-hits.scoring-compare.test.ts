@@ -36,9 +36,9 @@ function group2(random: Random): Sample {
 
 function group3(random: Random): Sample {
   const message = sentence(random, 40) + sentence(random, 40);
-  const chars = [...message].slice(random(10), 60 + random(30));
+  const chars = Array.from(message).slice(random(10), 60 + random(30));
   for (let n = random(5); n > 0; n -= 1) {
-    chars.splice(random(chars.length), random(2) === 0 ? 1 + random(8) : 0, ...sentence(random, 400).slice(0, random(8)));
+    chars.splice(random(chars.length), random(2) === 0 ? 1 + random(8) : 0, ...Array.from(sentence(random, 400)).slice(0, random(8)));
   }
   return { said: [message], sent: chars.join("") };
 }

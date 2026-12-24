@@ -13,7 +13,7 @@ function collect(total: number): number {
   const hits = collectShingleHits(tokenizeMixedUnits("甲乙丙丁戊己庚辛壬"), 6, () => {
     const size = sizes[asked] ?? 0;
     asked += 1;
-    return Array.from({ length: size }, (_, at): ShinglePosting => ({ docIdx: at % 2, pos: at }));
+    return Array.from(Array.from({ length: size }).keys(), (at): ShinglePosting => ({ docIdx: at % 2, pos: at }));
   });
   return [...hits.values()].reduce((sum, list) => sum + list.length, 0);
 }
