@@ -1,5 +1,5 @@
 // #210 验收预写：第 4 条。五条目录检查（check:layout、check:deps 里的目录与命名规则）对 packages/ 下所有包打开、零报错；
-// 在 contract、leak-scan 里各故意违反一次变红。全仓零报错在当前工作区进程内真扫全仓；
+// 在 contract、leak-scan 里各故意违反一次变红。整仓零报错不在这里查（见下面留的说明）；
 // 反例探针在带仓库真实规则配置的小样本工作区里进程内执行，避免重复拷贝全仓和反复起子进程。
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +11,6 @@ import {
   createSmallLayoutRepo,
   findListAnchor,
   isListed,
-  runRepoFullChecksInProcess,
   runSmallChecksInProcess,
   workspaceDirs,
   writeFiles,
@@ -88,10 +87,8 @@ it("第 4 条：packages/ 下每个包都真的在查——各放一个 src/samp
   expect(unreported, `这些包放了违规文件却没报：\n${result.output}`).toEqual([]);
 });
 
-it("第 4 条：packages/ 下所有包都打开时，整仓 check:layout 和 check:deps 零报错", async () => {
-  const result = await runRepoFullChecksInProcess();
-  expect(result.failed, result.output).toBe(false);
-});
+// 第 4 条的「packages/ 下所有包都打开时，整仓 check:layout 和 check:deps 零报错」删掉了（重复）：整仓零报错现在由
+// CI 的 static 任务盯着，每个 PR 和合并队列都跑这两条命令本身（.github/workflows/ci.yml）。
 
 it("第 4 条：contract 里故意违反一次——api-definition/segment9-x.ts、只被 api-definition 一个功能引的 shared/ 文件，各被报出、检查变红", async () => {
   const report = await checkWithViolations("packages/contract", "api-definition");
