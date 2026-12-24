@@ -10,7 +10,7 @@ import { ORCA_NAME_LABEL, buildScopedIds, parseHerdrAddress } from "./board-help
 import type { BoardService } from "./board-service.ts";
 import { inspectTerminals, type WatchdogJudgement, type WatchdogTerminalSnapshot } from "./watchdog-engine.ts";
 
-interface InspectedTerminal extends Omit<WatchdogJudgement, "prompt" | "backgroundHold"> {
+interface InspectedTerminal extends Omit<WatchdogJudgement, "prompt" | "backgroundHold" | "hasOwnBackground"> {
   readonly terminalId: TerminalId;
   readonly name: string;
 }
@@ -40,7 +40,7 @@ interface WatchdogRound {
 }
 
 export interface WatchdogInspectService {
-  /** Same judgements as `inspect`, unformatted. */
+  /** The same judgements unformatted, for repeated rounds: screens of finished terminals, which decide nothing, are not read. */
   judge(): Promise<WatchdogRound>;
   /** Judges every AI terminal herdr-core lists. Read-only; rejects with `WatchdogInspectUnavailableError` when the list cannot be read. */
   inspect(): Promise<WatchdogInspection>;
@@ -173,6 +173,13 @@ async function collectAiTerminals(options: WatchdogInspectOptions): Promise<Coll
   return { aiTerminals, notInspected };
 }
 
+type ScreenReader = (address: string, lines: number) => Promise<string>;
+
+function skipFinished(read: ScreenReader, terminals: readonly AiTerminal[]): ScreenReader {
+  const finished = new Set(terminals.flatMap(({ snapshot: { terminal } }) => (terminal.state === "finished" ? [terminal.address] : [])));
+  return (address, lines) => finished.has(address) ? Promise.reject(new Error("not read: the terminal has finished")) : read(address, lines);
+}
+
 async function readScreen(options: WatchdogInspectOptions, address: string, lines: number): Promise<string> {
   if (options.herdrClient.readTerminalScreen === undefined) throw new Error("this herdr-core client cannot read screens");
   return (await options.herdrClient.readTerminalScreen({ terminal: address, lines })).text;
@@ -184,14 +191,15 @@ function toInspectedTerminal({ terminalId, name }: AiTerminal, judgement: Watchd
 }
 
 export function createWatchdogInspectService(options: WatchdogInspectOptions): WatchdogInspectService {
-  const judge = async (): Promise<WatchdogRound> => {
+  const judgeAll = async (finishedScreens: "read" | "skip"): Promise<WatchdogRound> => {
     const now = options.now();
     const { stallMinutes, backgroundWaitMinutes } = (await options.getOrchestration()).limits;
     const { aiTerminals, notInspected } = await collectAiTerminals(options);
+    const read: ScreenReader = (address, lines) => readScreen(options, address, lines);
     const judgements = await inspectTerminals({
       snapshots: aiTerminals.map(({ snapshot }) => snapshot),
       probes: {
-        readScreen: (address, lines) => readScreen(options, address, lines), cpu: options.cpuProbe,
+        readScreen: finishedScreens === "read" ? read : skipFinished(read, aiTerminals), cpu: options.cpuProbe,
         screenDeadline: AbortSignal.timeout(SCREEN_READ_BUDGET_MS),
       },
       stallMinutes, backgroundWaitMinutes, nowMs: now.getTime(),
@@ -207,9 +215,9 @@ export function createWatchdogInspectService(options: WatchdogInspectOptions): W
     };
   };
   return {
-    judge,
+    judge: () => judgeAll("skip"),
     async inspect() {
-      const round = await judge();
+      const round = await judgeAll("read");
       return { ...round, terminals: round.terminals.map(({ source, judgement }) => toInspectedTerminal(source, judgement)) };
     },
   };

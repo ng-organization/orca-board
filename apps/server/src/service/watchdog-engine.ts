@@ -87,6 +87,8 @@ export interface WatchdogJudgement {
   /** The prompt the terminal is stopped on, including where to press on a trust dialog. */
   readonly prompt: WatchdogPromptMatch | null;
   readonly backgroundHold: WatchdogBackgroundHold | null;
+  /** Background work of its own, on record or on its screen, whether or not anything holds it back. */
+  readonly hasOwnBackground: boolean;
   readonly evidence: WatchdogEvidence;
 }
 
@@ -243,6 +245,7 @@ function judgeTerminal(observation: WatchdogObservation, limits: WatchdogLimits)
     confirmNextRound: finding?.reasonKind === "lost_background_wait",
     prompt: finding?.prompt ?? null,
     backgroundHold: result !== null && "hold" in result ? result.hold : null,
+    hasOwnBackground: parked !== null || findBackgroundTasks(terminal).length > 0,
     evidence: {
       screenTailLines: tailLines(screen.lines),
       screenError: screen.error,

@@ -34,8 +34,9 @@ export {
 const MS_PER_MINUTE = 60_000;
 
 /**
- * "Stalled" and prompt marks come only from the watchdog's judgements. What stays here are the
- * words the program itself reports, and "done_idle", which is not a kind of being stuck.
+ * "Stalled" and prompt marks come only from the watchdog's judgements, and a prompt it read off the
+ * screen wins over the program's own words, as it does in `watchdog.inspect`. What stays here are
+ * those words, and "done_idle", which is not a kind of being stuck.
  */
 function computeAgentAnomaly(params: {
   readonly agent: AgentSummary;
@@ -49,6 +50,7 @@ function computeAgentAnomaly(params: {
   readonly holdsGeminiSlot: boolean;
 }): AgentAnomaly | null {
   const { agent, terminal, waitingOn, judged } = params;
+  if (judged.anomaly !== null && judged.anomaly.kind !== "stalled") return judged.anomaly;
   if (agent.status === "error" || agent.status === "waiting" || agent.status === "idle") {
     const rawMsg = terminal?.status?.msg ?? agent.activity ?? "";
     if (rawMsg.length > 0 && !isStoppedByAccountSwitch(rawMsg) && matchQuotaErrorText(rawMsg) !== null) {
@@ -60,7 +62,7 @@ function computeAgentAnomaly(params: {
   }
   if (judged.anomaly !== null) return judged.anomaly;
   if (agent.status !== "idle" || !params.isActiveGroupMember || params.holdsGeminiSlot) return null;
-  if (isKnownExternalWait(waitingOn) || judged.ownBackground) return null;
+  if (isKnownExternalWait(waitingOn) || !judged.nothingPending) return null;
   const lastMs = Date.parse(params.lastActivityAt);
   if (!Number.isFinite(lastMs) || params.nowMs - lastMs < params.stallMinutes * MS_PER_MINUTE) return null;
   return { kind: "done_idle", since: params.lastActivityAt };

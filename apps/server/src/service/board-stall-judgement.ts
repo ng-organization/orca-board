@@ -6,7 +6,7 @@ import type { AgentAnomaly, AgentSummary, AgentWaitingOn, TerminalId } from "@or
 import { isKnownExternalWait } from "./agent-waiting-on.ts";
 import type { WatchdogBackgroundHold, WatchdogJudgement } from "./watchdog-engine.ts";
 
-export interface StallVerdict {
+interface StallVerdict {
   readonly terminalId: TerminalId;
   /** The last activity and external wait the judgement was made from. */
   readonly lastActivityAtMs: number | null;
@@ -15,8 +15,8 @@ export interface StallVerdict {
   readonly confirmNextRound: boolean;
   readonly eventKey: string | null;
   readonly backgroundHold: WatchdogBackgroundHold | null;
-  /** The terminal has background work of its own on record, silent or not. */
-  readonly hasBackgroundTasks: boolean;
+  /** Background work of its own, on record or on its screen, silent or not. */
+  readonly hasOwnBackground: boolean;
 }
 
 export interface StallRound {
@@ -27,11 +27,11 @@ export interface StallRound {
 export interface JudgedMarks {
   readonly anomaly: AgentAnomaly | null;
   readonly waitingOn: AgentWaitingOn | null;
-  /** Its own background work is running or being waited for, so it is not left unattended. */
-  readonly ownBackground: boolean;
+  /** The judgement in force found nothing wrong and no background work of its own, so an idle one may be up for pickup. */
+  readonly nothingPending: boolean;
 }
 
-const NO_MARKS: JudgedMarks = { anomaly: null, waitingOn: null, ownBackground: false };
+const NO_MARKS: JudgedMarks = { anomaly: null, waitingOn: null, nothingPending: false };
 
 interface KeptVerdict extends StallVerdict {
   /** False while a judgement that needs a second look has only had one. */
@@ -89,7 +89,7 @@ export class BoardStallJudgements {
     return {
       anomaly: anomalyOf(verdict, agent, lastActivityAt),
       waitingOn: hold === null ? null : { kind: "own_background", since: lastActivityAt, names: [...hold.names], count: hold.count },
-      ownBackground: hold !== null || verdict.hasBackgroundTasks,
+      nothingPending: verdict.reasonKind === null && hold === null && !verdict.hasOwnBackground,
     };
   }
 }
