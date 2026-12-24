@@ -15,7 +15,7 @@ import { observeHandStartedClaude, type ObservedAsk } from "./questions.observed
 // The rows below have the shape Claude Code 2.1.356 writes: parallel calls are one row each, and every message row
 // says which directory Claude Code was in.
 
-export const HOME = "/home/dev";
+const HOME = "/home/dev";
 export const CWD = `${HOME}/demo-repo`;
 const SESSION_ID = ConversationSessionIdSchema.parse("sess-file-approval");
 
