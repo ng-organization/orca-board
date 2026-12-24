@@ -36,7 +36,9 @@ export const part = defineServicePart({
     const nowMs = () => now().getTime();
     // Kept for the life of the server, so that requests close together share one probe.
     const loadService = new MachineLoadService({
-      execOnMachine: (machineName, argv, timeoutSeconds) => herdrClient.execOnMachine({ machineName, argv, timeoutSeconds }),
+      // Its own connection, closed after use: the shared one runs one command at a time, so a long `git fetch` would block the probe.
+      execOnMachine: (machineName, argv, timeoutSeconds, machineCode) =>
+        herdrClient.execOnMachine({ machineName, machineCode, argv, timeoutSeconds, dedicated: true }),
       nowMs,
       logger,
     });

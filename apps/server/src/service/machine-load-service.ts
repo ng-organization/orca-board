@@ -43,7 +43,7 @@ export const REMOTE_LOAD_PROBE_SCRIPT = [
   '  echo "$(cat /proc/loadavg)"',
   '  echo "$(nproc)"',
   "  cat /proc/meminfo",
-  "  if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory; fi",
+  "  if [ -r /proc/pressure/memory ]; then cat /proc/pressure/memory || true; fi",
   "else",
   "  exit 1",
   "fi",
@@ -66,6 +66,7 @@ export interface MachineLoadServiceDeps {
     machineName: string,
     argv: readonly string[],
     timeoutSeconds: number,
+    machineCode: MachineCode,
   ) => Promise<HerdrExecResult>;
   readonly nowMs?: () => number;
   readonly logger?: ServerLogger;
@@ -237,7 +238,7 @@ export class MachineLoadService {
 
   private async executeProbe(target: MachineLoadProbeTarget): Promise<MachineLoadSnapshot> {
     const sampledAtMs = this.nowMs();
-    const outcome = target.isLocal ? await this.runLocalProbe() : await this.runRemoteProbe(target.machineName);
+    const outcome = target.isLocal ? await this.runLocalProbe() : await this.runRemoteProbe(target);
     if (!outcome.ok) {
       this.logger?.warn("machine_load_probe_failed", {
         machineCode: target.machineCode,
@@ -266,13 +267,14 @@ export class MachineLoadService {
     }
   }
 
-  private async runRemoteProbe(machineName: string): Promise<ProbeOutcome> {
+  private async runRemoteProbe({ machineName, machineCode }: MachineLoadProbeTarget): Promise<ProbeOutcome> {
     let pending: Promise<HerdrExecResult>;
     try {
       pending = this.execOnMachine(
         machineName,
         ["sh", "-c", REMOTE_LOAD_PROBE_SCRIPT],
         LOAD_PROBE_TIMEOUT_SECONDS,
+        machineCode,
       );
     } catch (err: unknown) {
       return {
