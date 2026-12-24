@@ -83,11 +83,15 @@ async function readLimits(path: string): Promise<(project: string) => number> {
 
 /** 从新到旧逐遍给出运行号，翻页到空页为止。 */
 async function* candidateRuns(source: CheckSource): AsyncGenerator<number> {
+  // 翻页时有新运行完成，后面的整体下移，同一遍会出现两次。
+  const seen = new Set<number>();
   for (let page = 1; ; page += 1) {
     const runs = await source.listRuns(page);
     if (runs.length === 0) return;
     for (const { id, event, conclusion } of runs) {
-      if (event !== "push" && (conclusion === "success" || conclusion === "failure")) yield id;
+      if (seen.has(id) || event === "push" || (conclusion !== "success" && conclusion !== "failure")) continue;
+      seen.add(id);
+      yield id;
     }
   }
 }
