@@ -1,6 +1,6 @@
 // 验收测试：关人之前先记花名册，记不进去就不关；关成了收件箱写一句，不叫醒负责人。
 // 花名册里的字段叫什么不管：在组文档里找提到这个人、又带着启动参数的那份留底，看该有的都在不在。
-// 对话编号要起后台才取得到，放在 work-groups-close-members.records.integration.test.ts。夹具见 work-groups-close-members-test-fixture.ts。
+// 对话编号要起后台才取得到，放在 work-groups-close-members.integration.test.ts。夹具见 work-groups-close-members-test-fixture.ts。
 import { afterEach, describe, expect, it } from "vitest";
 import { CloseScene, TICKET } from "./work-groups-close-members-test-fixture.ts";
 import { FIRST_PROMPT, LAUNCH_ARGV, SECRETS, closedRecords } from "./work-groups-close-members-record-test-fixture.ts";

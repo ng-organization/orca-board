@@ -27,9 +27,10 @@ function collect(value: unknown, id: string): JsonObject[] {
   return mentions(text, id) && /\d{4}-\d\d-\d\dT[\d:.]+Z/u.test(text) ? [value] : [];
 }
 
-/** 组文档全文里，`id` 被关掉以后的留底。 */
+/** 组文档全文里，`id` 被关掉以后的留底。整份文档自己不算：它本来就有成员编号和建组时间，没留底时也对得上。 */
 export function closedRecords(rosterText: string, id: string): readonly JsonObject[] {
-  return collect(parseJson(rosterText, z.unknown()), id);
+  const roster = parseJson(rosterText, z.unknown());
+  return isObject(roster) ? Object.values(roster).flatMap((item) => collect(item, id)) : [];
 }
 
 /** `value` 在这份留底里放在哪几层键下面；没有就是 null。 */
