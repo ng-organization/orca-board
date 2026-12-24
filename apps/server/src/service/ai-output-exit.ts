@@ -153,15 +153,13 @@ function deviceRefOf(field: string, value: unknown): string | undefined {
   return value.includes("/") ? value.slice(0, value.indexOf("/")) : undefined;
 }
 
-/** 编号只有这一种写法，没有别的可换。 */
-const AMBIGUOUS_ENTRY_MESSAGE =
-  'This entry id is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. An AI cannot refer to this entry; only the owner can answer it on the board.';
-
 /** 撞上的名字是代号的样子，短于三个字时出口清洗不换它（见 `nameClashMessage`）。 */
 function ambiguousMessage(field: string, name: string, namedCode: string): string {
   const clash = nameClashMessage(name, namedCode);
   if (field === "machine") return clash;
-  if (ENTRY_ID_INPUT_PATHS.some((path) => path === field)) return AMBIGUOUS_ENTRY_MESSAGE;
+  if (ENTRY_ID_INPUT_PATHS.some((path) => path === field)) {
+    return `This entry id is ambiguous in the part before "/". ${clash} An AI cannot refer to this entry; only the owner can answer it on the board.`;
+  }
   return `This address is ambiguous in the part before "/". ${clash} Or use the terminalId from an earlier response instead, in the form <machine code>:<terminal>.`;
 }
 
