@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, utimesSync } from "node:fs";
 import { basename } from "node:path";
 import { AgentIdSchema, ConversationSessionIdSchema, deriveLocalProjectId, type AgentSummary } from "@orca-board/contract";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import type { LocatedSession } from "../adapters/conversation-types.ts";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrExecResult, HerdrMachineView, HerdrTerminal, RemoteExecParams } from "../adapters/herdr-types.ts";
@@ -171,3 +171,20 @@ export const lastPushed = (scene: LagScene, id: string): Shown | undefined => pu
 
 /** How an agent looks that works but has been silent since `atMs`. */
 export const stalledSince = (atMs: number): Shown => ({ lastActivityAt: iso(atMs), anomaly: { kind: "stalled", since: iso(atMs) } });
+
+/** 远端这几个 AI 的对话文件：终端名 → 文件。 */
+export function remoteFiles(count: number, content: string, modifiedMs: number, stored: Pick<Conversation, "storedAtMs"> = {}) {
+  const names = [...Array(count).keys()].map((i) => `t${String(i + 1)}`);
+  const files = new Map(names.map((name) => [name, newFile(content, modifiedMs)]));
+  const conversations = Object.fromEntries([...files].map(([name, filePath]) => [`box/${name}`, { filePath, ...stored }]));
+  return { ids: names.map((name) => `m2:${name}`), files: [...files.values()], conversations };
+}
+
+/** 跑 `count` 轮，每轮最多一条远程命令。 */
+export async function rounds(scene: LagScene, count: number): Promise<void> {
+  for (let round = 1; round <= count; round += 1) {
+    const before = scene.core.reads.length;
+    await runFor(scene, POLL_MS);
+    expect(scene.core.reads.length - before, "一轮发了几条远程命令").toBeLessThanOrEqual(1);
+  }
+}
