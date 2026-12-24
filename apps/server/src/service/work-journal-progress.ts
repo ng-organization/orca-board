@@ -33,10 +33,45 @@ function inOrder(entries: readonly JournalEntry[]): readonly JournalEntry[] {
   });
 }
 
-/** Kinds that only leave a trace: they do not say which group is working on the issue. */
-const TRACE_KINDS: ReadonlySet<JournalEntry["kind"]> = new Set([
-  "role_ended", "lead_relaunched", "report_label_only", "rework_reason", "mistake", "group_disbanded",
-]);
+/** What shows that a group worked on an issue. */
+const WORK_KINDS: ReadonlySet<JournalEntry["kind"]> = new Set(["group_started", "role_started", "handed_over", "merge_requested"]);
+/** What a disbanded group does when it is in fact still there. */
+const REJOIN_KINDS: ReadonlySet<JournalEntry["kind"]> = new Set(["group_started", "role_started", "handed_over"]);
+
+/** Which groups have to do with one issue, and which of them stand disbanded at this point. */
+class Groups {
+  private readonly recorded = new Set<string>();
+  private readonly disbanded = new Set<string>();
+  private readonly worked = new Set<string>();
+
+  note({ kind, groupId }: JournalEntry): void {
+    if (kind === "group_disbanded") {
+      this.disbanded.add(groupId);
+      return;
+    }
+    this.recorded.add(groupId);
+    if (WORK_KINDS.has(kind)) this.worked.add(groupId);
+    if (REJOIN_KINDS.has(kind)) this.disbanded.delete(groupId);
+  }
+
+  /** After a merge or the lead's "done", who had worked on the issue no longer matters. */
+  forgetWork(): void {
+    this.worked.clear();
+  }
+
+  isDisbanded(groupId: string): boolean {
+    return this.disbanded.has(groupId);
+  }
+
+  /**
+   * Whether disbanding this group ends the issue: every group that worked on it stands disbanded. When
+   * none did, every group with a record of it has to.
+   */
+  endsWith(groupId: string): boolean {
+    if (this.worked.size > 0 && !this.worked.has(groupId)) return false;
+    return [...(this.worked.size > 0 ? this.worked : this.recorded)].every((other) => this.disbanded.has(other));
+  }
+}
 
 /**
  * Follows one issue entry by entry. A round starts whenever the code is written again: a rejection, a
@@ -52,10 +87,9 @@ class StageTracker {
   private judgePassed = false;
   private workerId: string | null = null;
   private everDone = false;
-  /** Done only because the group was disbanded: a new group starting on the issue takes it up again. */
+  /** Done only because the groups were disbanded, not merged or reported done. */
   private doneByDisband = false;
-  /** The group that did the latest work: disbanding any other group does not end the issue. */
-  private workingGroupId: string | null = null;
+  private readonly groups = new Groups();
   private readonly rejectedCommits = new Set<string>();
   private readonly mergedPrs = new Set<number>();
 
@@ -72,7 +106,7 @@ class StageTracker {
   }
 
   apply(entry: JournalEntry): void {
-    if (!TRACE_KINDS.has(entry.kind)) this.workingGroupId = entry.groupId;
+    this.groups.note(entry);
     if (isJournalVerdictKind(entry.kind)) {
       this.applyVerdict(entry, entry.kind);
       return;
@@ -94,11 +128,11 @@ class StageTracker {
         return;
       case "merged":
         if (entry.prNumber !== null) this.mergedPrs.add(entry.prNumber);
-        this.finish();
+        this.finishDelivered();
         return;
       case "group_disbanded": this.applyDisbanded(entry); return;
       case "reported":
-        if (entry.reportKind === "done" && entry.isLead === true) this.finish();
+        if (entry.reportKind === "done" && entry.isLead === true) this.finishDelivered();
         return;
       case "lead_relaunched":
       case "report_label_only":
@@ -109,10 +143,16 @@ class StageTracker {
   }
 
   private applyDisbanded(entry: JournalEntry): void {
-    if (this.workingGroupId !== null && this.workingGroupId !== entry.groupId) return;
+    if (!this.groups.endsWith(entry.groupId)) return;
     const finishedBefore = this.done && !this.doneByDisband;
     this.finish();
     this.doneByDisband = !finishedBefore;
+  }
+
+  /** Merged, or reported done by the lead. */
+  private finishDelivered(): void {
+    this.finish();
+    this.groups.forgetWork();
   }
 
   private reopen(): void {
@@ -186,6 +226,8 @@ class StageTracker {
     const alreadyMerged = entry.prNumber !== null && this.mergedPrs.has(entry.prNumber);
     if (kind === "merge_requested" && alreadyMerged) return;
     if (kind === "merge_timed_out" && this.done) return;
+    // With every group gone nobody is left to act on a closed pull request, so it would stay open for ever.
+    if (kind === "pr_closed" && this.done && this.doneByDisband) return;
     this.done = false;
     this.open = [];
     this.enter(kind === "merge_ejected" ? "ejected" : kind === "pr_closed" ? "pr_closed" : "merging", entry);
@@ -239,10 +281,24 @@ function findStartedAt(ordered: readonly JournalEntry[]): string | null {
 }
 
 /**
+ * The group to name for an issue: the one that worked on it last and is still there, else the one that
+ * worked on it last, else the one that recorded last. `entries` as for `computeIssueProgress`.
+ */
+export function findWorkingGroupId(entries: readonly JournalEntry[]): string | undefined {
+  const ordered = inOrder(entries);
+  const groups = new Groups();
+  for (const entry of ordered) groups.note(entry);
+  const work = ordered.filter((entry) => WORK_KINDS.has(entry.kind));
+  return (work.findLast((entry) => !groups.isDisbanded(entry.groupId))
+    ?? work.at(-1)
+    ?? ordered.findLast((entry) => entry.kind !== "group_disbanded"))?.groupId;
+}
+
+/**
  * Works out which stage an issue is at, since when, and whether it is done.
  *
- * `entries` are all entries of one issue in any order, plus the `group_disbanded` entries of the
- * groups that worked on it. Nothing here is stored, so these rules can change without touching what
+ * `entries` are all entries of one issue, of every group and in any order, plus the `group_disbanded`
+ * entries of those groups. Nothing here is stored, so these rules can change without touching what
  * was recorded.
  */
 export function computeIssueProgress(entries: readonly JournalEntry[]): JournalProgress {
