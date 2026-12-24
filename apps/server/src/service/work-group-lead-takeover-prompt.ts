@@ -11,7 +11,9 @@ const ASK_STATE_TEXT: Readonly<Record<Exclude<AskState, "superseded">, string>> 
   answered: "answered", waiting: "no answer yet", unrecorded: "no answer was recorded",
 };
 const OUTDATED_INBOX_NOTE = "The latest inbox could not be read, or an answer was still being delivered: answers given while the lead was being replaced may be missing below. Check an entry marked \"no answer yet\" before asking again.";
-const UPDATE_NOTE = "You now lead this group. These reached the group inbox while you were starting; the previous lead was told, you were not.";
+const UPDATE_NOTE = "You now lead this group. These reached the group inbox while you were starting. Some may already have been sent to you directly: do not act on those twice.";
+const CANCELLED_HEADING = "# Lead Handover Cancelled";
+const CANCELLED_NOTE = "You still lead this group: replacing you was abandoned. These reached the group inbox meanwhile and may not have reached you; do not act twice on any that did.";
 const UNCONFIRMED_MEMBER_NOTE = " (not confirmed: its device cannot be reached)";
 const INBOX_TAIL_LIMIT = 30;
 
@@ -111,23 +113,44 @@ export function buildLeadTakeoverPrompt(input: BuildLeadTakeoverPromptInput): st
 
 function changedSince(shown: ReadonlyMap<string, WorkGroupInboxEntry>, entry: WorkGroupInboxEntry): boolean {
   const before = shown.get(entry.id);
-  return before === undefined || (before.answer === undefined && entry.answer !== undefined);
+  if (before === undefined) return true;
+  // A placeholder taken from the label gives way to the report itself under the same id.
+  if (before.recoveredFromLabel === true && entry.recoveredFromLabel !== true) return true;
+  return before.answer === undefined && entry.answer !== undefined;
 }
 
-/**
- * What the takeover prompt could not carry, or `null` when there is nothing to add. `latest` is `null` when the inbox
- * could not be read; `outdated` when an answer was still on its way; `warned` when the prompt already says it may lack some.
- */
-export function buildLeadTakeoverUpdate(input: {
+/** The entries that are new, answered or filled in since `shown`; superseded questions are left out. */
+export function listChangedEntries(
+  shown: readonly WorkGroupInboxEntry[], latest: readonly WorkGroupInboxEntry[],
+): readonly WorkGroupInboxEntry[] {
+  const before = new Map(shown.map((entry) => [entry.id, entry]));
+  return latest.filter((entry) => entry.supersededBy === undefined && changedSince(before, entry));
+}
+
+export interface LeadTakeoverUpdateInput {
   readonly roster: WorkGroupRosterDoc;
   readonly shown: readonly WorkGroupInboxEntry[];
+  /** `null` when the inbox could not be read. */
   readonly latest: readonly WorkGroupInboxEntry[] | null;
+  /** An answer was still on its way. */
   readonly outdated: boolean;
+  /** The reader was already told it may lack some. */
   readonly warned: boolean;
-}): string | null {
-  const shown = new Map(input.shown.map((entry) => [entry.id, entry]));
-  const lines = (input.latest ?? []).filter((entry) => changedSince(shown, entry)).flatMap((entry) => formatInboxLine(entry, input.roster) ?? []);
+}
+
+function buildUpdate(input: LeadTakeoverUpdateInput, heading: string, note: string): string | null {
+  const lines = listChangedEntries(input.shown, input.latest ?? []).flatMap((entry) => formatInboxLine(entry, input.roster) ?? []);
   const incomplete = !input.warned && (input.latest === null || input.outdated);
   if (lines.length === 0 && !incomplete) return null;
-  return [`${TAKEOVER_HEADING} Update`, ...(incomplete ? [OUTDATED_INBOX_NOTE] : []), ...(lines.length > 0 ? [UPDATE_NOTE, ...lines] : [])].join("\n");
+  return [heading, ...(incomplete ? [OUTDATED_INBOX_NOTE] : []), ...(lines.length > 0 ? [note, ...lines] : [])].join("\n");
+}
+
+/** What the takeover prompt could not carry, or `null` when there is nothing to add. */
+export function buildLeadTakeoverUpdate(input: LeadTakeoverUpdateInput): string | null {
+  return buildUpdate(input, `${TAKEOVER_HEADING} Update`, UPDATE_NOTE);
+}
+
+/** For the previous lead, taking the group back: what may have gone to the abandoned replacement instead. */
+export function buildLeadHandoverCancelled(input: LeadTakeoverUpdateInput): string | null {
+  return buildUpdate(input, CANCELLED_HEADING, CANCELLED_NOTE);
 }

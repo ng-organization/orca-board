@@ -1,5 +1,5 @@
 // 换负责人的交接顺序：新的起好、接手说明送到了，名单才指向它，旧的才停。之前的任何一步没成，收掉新的，
-// 旧的照旧在岗。名单指谁，答复和上报就只给谁；新负责人开始读之后进组收件箱的，停掉旧的以后补给它。
+// 旧的照旧在岗。名单指谁，答复和上报就只给谁；因此漏掉的，事后补给最后在岗的那一位。
 import {
   LOCAL_MACHINE_CODE, WorkGroupInboxDocSchema, WorkGroupRosterDocSchema, workGroupInboxDocName, workGroupRosterDocName,
   type AiProgramEntry, type WorkGroupInboxEntry, type WorkGroupRosterDoc,
@@ -9,11 +9,13 @@ import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { ASK_LANES_WAIT_MS, waitForAskLanes } from "./work-group-ask-lane.ts";
 import { casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { deliverFirstMessage } from "./work-group-first-message.ts";
+import { sendHandoverMessage } from "./work-group-lead-handover-send.ts";
 import { LaunchStoppedError } from "./work-group-launch-failure.ts";
 import type { LeadLaunchRequest } from "./work-group-lead-launch.ts";
 import { launchReplacementLead, stopSafely, type LaunchedReplacementLead, type LeadRelaunchDeps } from "./work-group-lead-relaunch-launch.ts";
 import {
-  buildLeadTakeoverPrompt, buildLeadTakeoverUpdate, listRunningMembers, type BuildLeadTakeoverPromptInput,
+  buildLeadHandoverCancelled, buildLeadTakeoverPrompt, buildLeadTakeoverUpdate, listChangedEntries, listRunningMembers,
+  type BuildLeadTakeoverPromptInput, type LeadTakeoverUpdateInput,
 } from "./work-group-lead-takeover-prompt.ts";
 import { normalizeLeadRef } from "./work-group-supervisor-quota.ts";
 
@@ -35,7 +37,11 @@ export type HandoverResult =
   | { readonly ok: true; readonly address: string; readonly takeoverPrompt: string }
   | { readonly ok: false; readonly reason: string };
 
-type CasOutcome = { readonly ok: true; readonly previousLeadId: string } | { readonly ok: false; readonly reason: string };
+/** `write_failed`: the store errored, so the write may or may not have landed. */
+type CasOutcome =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly kind: "refused" | "write_failed"; readonly reason: string };
+const ROSTER_RESTORE_ATTEMPTS = 3;
 
 function changedConcurrently(currentLeadId: string): string {
   return `Lead terminal changed concurrently to "${currentLeadId}"`;
@@ -47,7 +53,7 @@ function isSameLead(currentLeadId: string, expected: readonly string[]): boolean
 
 async function pointRosterAt(input: LeadHandover, expected: readonly string[], newLeadAddress: string): Promise<CasOutcome> {
   const { groupId } = input.roster;
-  const gone = { ok: false, reason: `Work group "${groupId}" roster no longer exists` } as const;
+  const gone = { ok: false, kind: "refused", reason: `Work group "${groupId}" roster no longer exists` } as const;
   try {
     return await casUpdateDoc<WorkGroupRosterDoc, CasOutcome>({
       herdrClient: input.deps.herdrClient, herdrDispatch: input.deps.herdrDispatch,
@@ -56,13 +62,13 @@ async function pointRosterAt(input: LeadHandover, expected: readonly string[], n
       mutate: (current) => {
         if (current === null) return { nextDoc: null, shouldWrite: false, result: gone };
         if (!isSameLead(current.leadTerminalId, expected)) {
-          return { nextDoc: null, shouldWrite: false, result: { ok: false, reason: changedConcurrently(current.leadTerminalId) } };
+          return { nextDoc: null, shouldWrite: false, result: { ok: false, kind: "refused", reason: changedConcurrently(current.leadTerminalId) } };
         }
-        return { nextDoc: { ...current, leadTerminalId: newLeadAddress }, shouldWrite: true, result: { ok: true, previousLeadId: current.leadTerminalId } };
+        return { nextDoc: { ...current, leadTerminalId: newLeadAddress }, shouldWrite: true, result: { ok: true } };
       },
     });
   } catch (err: unknown) {
-    return { ok: false, reason: `Failed to update the lead in the group roster (${failureCode(err)})` };
+    return { ok: false, kind: "write_failed", reason: `Failed to update the lead in the group roster (${failureCode(err)})` };
   }
 }
 
@@ -114,25 +120,57 @@ async function stillRuns(input: LeadHandover): Promise<boolean> {
   return false;
 }
 
-/** A previous lead that cannot be stopped takes the group back: two leads must not both be working. */
-async function giveBack(input: LeadHandover, lead: LaunchedReplacementLead, previousLeadId: string, failure: string): Promise<HandoverResult> {
-  const restored = await pointRosterAt(input, [lead.address], previousLeadId);
-  const abandoned = await abandonReplacement(input, lead, new LaunchStoppedError(failure, "nothing"));
-  if (restored.ok || abandoned.ok) return abandoned;
-  return { ok: false, reason: `${abandoned.reason} (roster restore failed: ${restored.reason})` };
-}
-
 type ShownPrompt = Awaited<ReturnType<typeof takeoverPromptNow>>;
 
-async function sendUpdate(input: LeadHandover, roster: WorkGroupRosterDoc, address: string, prompt: ShownPrompt, settled: boolean): Promise<void> {
-  const text = buildLeadTakeoverUpdate({ roster, shown: prompt.shown, warned: prompt.warned, latest: await readLatestInbox(input), outdated: !settled });
+/** Waits for answers still being sent: one on its way to a terminal needs it running, and is noted in the inbox only after. */
+async function settleAnswers(input: LeadHandover): Promise<boolean> {
+  const settled = await waitForAskLanes(input.deps.herdrClient, input.roster.groupId);
+  if (!settled) input.warn("lead_takeover_answers_still_sending", { groupId: input.roster.groupId, waitedMs: ASK_LANES_WAIT_MS });
+  return settled;
+}
+
+/** Sends the lead now in office what the inbox holds beyond what it is known to have seen. */
+async function catchUp(
+  input: LeadHandover, address: string, since: Omit<LeadTakeoverUpdateInput, "latest">,
+  build: (update: LeadTakeoverUpdateInput) => string | null,
+): Promise<void> {
+  const latest = await readLatestInbox(input);
+  const text = build({ ...since, latest });
   if (text === null) return;
-  try {
-    await input.deps.herdrDispatch.sendToTerminal({ terminal: address, text });
-  } catch (err: unknown) {
-    // The entries stay in the group inbox, and the replacement already leads: nothing to take back.
-    input.warn("lead_takeover_update_send_failed", { groupId: input.roster.groupId, reason: failureCode(err) });
+  await sendHandoverMessage({
+    deps: input.deps, groupId: input.roster.groupId, leadAddress: address, text,
+    missed: listChangedEntries(since.shown, latest ?? []), warn: input.warn,
+  });
+}
+
+/** `false`: the roster never pointed at the replacement. `failure` says it could not be told or put back. */
+async function pointRosterBack(input: LeadHandover, replacement: string, previousLeadId: string) {
+  let restored = await pointRosterAt(input, [replacement], previousLeadId);
+  for (let attempt = 1; !restored.ok && restored.kind === "write_failed" && attempt < ROSTER_RESTORE_ATTEMPTS; attempt += 1) {
+    restored = await pointRosterAt(input, [replacement], previousLeadId);
   }
+  if (restored.ok) return { pointedAtReplacement: true, failure: null };
+  return restored.kind === "write_failed"
+    ? { pointedAtReplacement: true, failure: restored.reason }
+    : { pointedAtReplacement: false, failure: null };
+}
+
+/**
+ * The previous lead keeps the group: the replacement is taken back, and what may have gone to it meanwhile is sent on.
+ * Counted from what the replacement was shown, so some may have reached the previous lead already; the message says so.
+ */
+async function giveBack(
+  input: LeadHandover, lead: LaunchedReplacementLead, failure: string, prompt: ShownPrompt,
+): Promise<HandoverResult> {
+  const back = await pointRosterBack(input, lead.address, input.roster.leadTerminalId);
+  const settled = back.pointedAtReplacement ? await settleAnswers(input) : true;
+  const abandoned = await abandonReplacement(input, lead, new LaunchStoppedError(failure, "nothing"));
+  if (back.pointedAtReplacement) {
+    const since = { roster: input.roster, shown: prompt.shown, warned: false, outdated: !settled };
+    await catchUp(input, input.previous.address, since, buildLeadHandoverCancelled);
+  }
+  if (back.failure === null || abandoned.ok) return abandoned;
+  return { ok: false, reason: `${abandoned.reason} (roster restore failed: ${back.failure})` };
 }
 
 /** The replacement has taken up its task: make it the lead, then stop the previous one. */
@@ -140,13 +178,14 @@ async function takeOver(
   input: LeadHandover, lead: LaunchedReplacementLead, roster: WorkGroupRosterDoc, prompt: ShownPrompt,
 ): Promise<HandoverResult> {
   const moved = await pointRosterAt(input, expectedLead(input), lead.address);
-  if (!moved.ok) return abandonReplacement(input, lead, new LaunchStoppedError(moved.reason, "nothing"));
-  // From here on answers go to the replacement. One already on its way to the previous lead still needs it running.
-  const settled = await waitForAskLanes(input.deps.herdrClient, input.roster.groupId);
-  if (!settled) input.warn("lead_takeover_answers_still_sending", { groupId: input.roster.groupId, waitedMs: ASK_LANES_WAIT_MS });
+  // A write that errored may still have landed, so a failure here goes back the same way.
+  if (!moved.ok) return giveBack(input, lead, moved.reason, prompt);
+  // From here on answers go to the replacement.
+  const settled = await settleAnswers(input);
   const stopFailure = await stopSafely(input.deps.herdrDispatch, input.previous.address);
-  if (stopFailure !== null && await stillRuns(input)) return giveBack(input, lead, moved.previousLeadId, stopFailure);
-  await sendUpdate(input, roster, lead.address, prompt, settled);
+  if (stopFailure !== null && await stillRuns(input)) return giveBack(input, lead, stopFailure, prompt);
+  const since = { roster, shown: prompt.shown, warned: prompt.warned, outdated: !settled };
+  await catchUp(input, lead.address, since, buildLeadTakeoverUpdate);
   return { ok: true, address: lead.address, takeoverPrompt: prompt.text };
 }
 
