@@ -29,7 +29,9 @@ function resolveWorkspaceFallbackAliases(
 
 /**
  * 工作区包按「没人用就不带」处理。不这样做，从包入口取一个小函数会把整个包带进来，
- * git 替身每条命令都得装载原话库那一大块（#1360）。这几个包装载时不做任何事，摇掉没用到的模块不改行为。
+ * git 替身每条命令都得装载原话库那一大块（#1360）。
+ * 这几个包装载时并非什么都不做：contract 会拼装并校验接口定义（不合格就抛错），带进来的 oRPC 还往全局登记错误类。
+ * 这些跟防泄露无关，摇掉没事；但快照里不许指望这四个包靠装载时的登记生效。
  */
 const WORKSPACE_SOURCE_RE = new RegExp(
   `[\\\\/]packages[\\\\/](?:${WORKSPACE_PACKAGE_NAMES.join("|")})[\\\\/]src[\\\\/]`,

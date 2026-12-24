@@ -3,7 +3,7 @@ import { isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
 import { decodeOutboundTextCandidates, getErrorCode } from "@orca-board/leak-scan";
 import { formatPathForDisplay } from "../git-push/shim-config.ts";
-import { formatUnknownError } from "../../guard-shared.ts";
+import { formatUnknownError } from "../scan/types.ts";
 import type { OutboundCommandPlan } from "./gh-args.ts";
 import type { OutboundTextPart } from "./gh-exec.ts";
 

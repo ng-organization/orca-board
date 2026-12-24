@@ -24,14 +24,13 @@ import {
 } from "./guard/git-push/shim-config.ts";
 import { verifyRuntimeSnapshotIntegrity } from "./guard/install-shims/shim-integrity.ts";
 import type { OwnerQuoteGuardOutcome } from "./guard/owner-quote/owner-quote-guard.ts";
+import { checkPrivateConfigReadable, findRealBinary } from "./guard/scan/fs-binary.ts";
 import {
-  checkPrivateConfigReadable,
-  findRealBinary,
   MAX_WRAPPER_DEPTH,
   readStreamToBuffer,
   resolvePrivateConfigPath,
   type GitleaksScanOutcome,
-} from "./guard-shared.ts";
+} from "./guard/scan/types.ts";
 
 export { analyzeGhArgs, resolvePrivateConfigPath, type OutboundCommandPlan };
 
