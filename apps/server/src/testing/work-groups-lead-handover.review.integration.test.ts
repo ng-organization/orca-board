@@ -36,6 +36,24 @@ function timeOutAfterRosterWrite(rig: Handover, previous: string, meanwhile: () 
   };
 }
 
+/** 名单指回旧负责人那一次：照写，然后回一个超时。 */
+function timeOutAfterRestore(rig: Handover, previous: string): void {
+  const core = rig.h.core;
+  const write = core["setDoc"].bind(core);
+  let state: "before" | "moved" | "done" = "before";
+  core["setDoc"] = async (params) => {
+    const result = await write(params);
+    const roster = RosterWriteSchema.safeParse(params.value);
+    if (state === "done" || !params.name.startsWith("owg-") || !roster.success) return result;
+    if (toAddress(roster.data.leadTerminalId) !== previous) state = "moved";
+    else if (state === "moved") {
+      state = "done";
+      throw new Error("fake timeout after write");
+    }
+    return result;
+  };
+}
+
 /** 旧负责人停不掉；停之前办一次 `meanwhile`。 */
 function refuseToStop(rig: Handover, previous: string, meanwhile: () => Promise<unknown>): void {
   const dispatch = rig.h.core.dispatch;
@@ -99,6 +117,18 @@ describe("旧的停不掉、退回旧负责人", () => {
     expect(heardBy(rig, previous)).toContain(WORDS);
     await patrolAfterCooldown(rig);
     expect(await liveLeads(rig, groupId)).toContain(rosterLead(rig, groupId));
+  });
+});
+
+describe("指回旧负责人那次写也报错但其实写成了", () => {
+  it("照样当作指过新的：期间答的话补发给旧负责人", async () => {
+    const { rig, groupId, previous, got, answerIt } = await setup();
+    timeOutAfterRestore(rig, previous);
+    refuseToStop(rig, previous, answerIt);
+    await failOnce(rig, previous);
+    expect(got.status).toBe(200);
+    expect(rosterLead(rig, groupId)).toBe(previous);
+    expect(heardBy(rig, previous)).toContain(WORDS);
   });
 });
 
