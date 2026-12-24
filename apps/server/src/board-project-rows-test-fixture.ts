@@ -15,6 +15,7 @@ import {
   withBoardBrowserContext,
 } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
+import { readIdentified } from "./testing/identified-projects-test-fixture.ts";
 import {
   startFakeHerdrServer,
   type FakeHerdrServerHandle,
@@ -157,7 +158,7 @@ export interface RowsBoardOptions {
 }
 
 async function projectIds(server: RunningServer): Promise<(project: RowsProject) => string> {
-  const listed = parseJson(await asOwner(server, "GET", "/api/agents"), ProjectsSchema);
+  const listed = parseJson(await readIdentified(() => asOwner(server, "GET", "/api/agents")), ProjectsSchema);
   const ids = new Map(listed.projects.map((project) => [project.name, project.id] as const));
   return (project) => {
     const id = ids.get(project);

@@ -11,6 +11,7 @@ import { U6_DESKTOP, U6_MOBILE, openU6Conversation } from "./board-conversation-
 import { readTokenColor } from "./board-shell-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
 import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
+import { readIdentified } from "./testing/identified-projects-test-fixture.ts";
 
 // #703 验收测试（决定第 87 条）：390×844 与 1280×800 下，AI 回复和工单正文均满足
 // 16px 字号、1.7 倍行高、14px 段距与首末清零、列表符号与 24px 缩进及 8px 项距、
@@ -107,10 +108,10 @@ async function bootTypographyBoard(rootDir: string): Promise<RunningServer> {
 }
 
 async function fetchRemoteProjectId(server: RunningServer): Promise<string> {
-  const res = await fetch(new URL("/api/agents", server.baseUrl), {
+  const text = await readIdentified(async () => (await fetch(new URL("/api/agents", server.baseUrl), {
     headers: { authorization: `Bearer ${server.ownerToken}`, [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION },
-  });
-  const parsed = parseJson(await res.text(), ProjectsSchema);
+  })).text());
+  const parsed = parseJson(text, ProjectsSchema);
   const remote = parsed.projects.find((p) => p.kind === "remote_repo");
   if (remote === undefined) throw new Error("missing remote_repo project");
   return remote.id;

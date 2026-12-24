@@ -13,6 +13,7 @@ import { U6_DESKTOP, openU6Conversation, withU6Board } from "./board-conversatio
 import { readTokenColor } from "./board-shell-test-fixture.ts";
 import type { RunningServer } from "./index.ts";
 import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
+import { readIdentified } from "./testing/identified-projects-test-fixture.ts";
 
 // #698 验收测试（决定第 85 条）：六种状态上色、完成态新绿色不污染工单/CI 页的 --color-status-idle-fg、
 // 处理中圆环在列表/页头/底部活动行均无限旋转，prefers-reduced-motion: reduce 下静止仍可见。
@@ -154,10 +155,10 @@ async function bootGithubBoard(rootDir: string): Promise<RunningServer> {
 }
 
 async function fetchRemoteProjectId(server: RunningServer): Promise<string> {
-  const res = await fetch(new URL("/api/agents", server.baseUrl), {
+  const text = await readIdentified(async () => (await fetch(new URL("/api/agents", server.baseUrl), {
     headers: { authorization: `Bearer ${server.ownerToken}`, [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION },
-  });
-  const parsed = parseJson(await res.text(), ProjectsSchema);
+  })).text());
+  const parsed = parseJson(text, ProjectsSchema);
   const remote = parsed.projects.find((p) => p.kind === "remote_repo");
   if (remote === undefined) throw new Error("missing remote_repo project");
   return remote.id;

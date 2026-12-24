@@ -20,6 +20,7 @@ import {
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
 import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
+import { readIdentified } from "./testing/identified-projects-test-fixture.ts";
 
 // #532 验收标准第 6 条（真浏览器 + 假 herdr-core，手机宽 390×844）：能切到工单页、能用项目筛选控件，整页不出现横向滚动。
 // 造的看板：两个带 GitHub origin 的仓库（remote_repo）、一个没 origin 的本地仓库（local）、一个不在仓库里的目录（其他），
@@ -134,7 +135,7 @@ it("#532 第 6 条（按 #648 U11 更新）：手机宽度 390px 下能从底部
     const { server, fakeHerdr } = await startIssuesTabServer(rootDir, dist.distDir);
     cleanups.unshift(() => fakeHerdr.close());
     cleanups.unshift(() => server.stop());
-    const projects = parseJson(await asOwner(server, "GET", "/api/agents"), ProjectsSchema).projects;
+    const projects = parseJson(await readIdentified(() => asOwner(server, "GET", "/api/agents")), ProjectsSchema).projects;
     const remote = projects.filter((p) => p.kind === "remote_repo").map((p) => p.name);
     expect(remote.length, `假看板里应有两个 remote_repo 项目，实际：${JSON.stringify(projects)}`).toBe(2);
     const target = remote[1] ?? "";
