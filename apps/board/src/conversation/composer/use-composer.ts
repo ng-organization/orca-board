@@ -21,6 +21,7 @@ import { useImageUploadQueue } from "../attachments/use-image-upload-queue.ts";
 export interface ComposerDraft {
   readonly text: string;
   readonly setText: (next: string) => void;
+  readonly droppedImageCount: number;
   readonly errorCode: BoardApiErrorCode | null;
   readonly errorDetail: InternalErrorDetail | null;
   readonly setError: (code: BoardApiErrorCode | null, detail?: InternalErrorDetail | null) => void;
@@ -49,6 +50,7 @@ export interface ComposerController {
   readonly text: string;
   readonly setText: (next: string) => void;
   readonly images: readonly ComposerImageItem[];
+  readonly droppedImageCount: number;
   readonly hasFailedImage: boolean;
   readonly sending: boolean;
   readonly errorCode: BoardApiErrorCode | null;
@@ -183,14 +185,23 @@ export function useComposerDraft(params: {
   const { apiBundle, draftKey = LOCAL_DRAFT_KEY, onUnauthorized, onVersionMismatch, onComposerDraftChange } = params;
   const [localStore] = useState<ComposerDraftStore>(() => new ComposerDraftStore());
   const store = params.store ?? localStore;
-  const { text, images, errorCode, errorDetail, submitting } = useSyncExternalStore((l) => store.subscribe(l), () => store.read(draftKey));
+  const { text, images, droppedImageCount, errorCode, errorDetail, submitting } = useSyncExternalStore(
+    (l) => store.subscribe(l),
+    () => store.read(draftKey),
+  );
   const uploadQueue = useImageUploadQueue({ apiBundle, store, draftKey, onUnauthorized, onVersionMismatch });
   const hasAnyDraft = text.trim().length > 0 || images.length > 0;
   useEffect(() => { onComposerDraftChange?.(hasAnyDraft); }, [hasAnyDraft, onComposerDraftChange]);
   useEffect(() => () => { onComposerDraftChange?.(false); }, [onComposerDraftChange]);
   return {
-    text, errorCode, errorDetail, submitting, uploadQueue,
-    setText: (next) => { store.update(draftKey, (prev) => ({ ...prev, text: next })); },
+    text, droppedImageCount, errorCode, errorDetail, submitting, uploadQueue,
+    setText: (next) => {
+      store.update(draftKey, (prev) => ({
+        ...prev,
+        text: next,
+        ...(next.length === 0 && prev.text.length > 0 ? { droppedImageCount: 0 } : {}),
+      }));
+    },
     setError: (code, detail = null) => { store.update(draftKey, (prev) => withComposerError(prev, code, detail)); },
     setSubmitting: (next) => { store.update(draftKey, (prev) => ({ ...prev, submitting: next })); },
     getSignal: () => store.signalOf(draftKey),
@@ -201,7 +212,7 @@ export function useComposerController(params: UseComposerControllerParams): Comp
   const { apiBundle, agent, isLocked, quotes, onQuotesSent, onUnauthorized, onVersionMismatch } = params;
   const internalDraft = useComposerDraft({ apiBundle, onUnauthorized, onVersionMismatch });
   const draft = params.draft ?? internalDraft;
-  const { text, setText, errorCode, errorDetail, setError, submitting, setSubmitting, uploadQueue } = draft;
+  const { text, setText, droppedImageCount, errorCode, errorDetail, setError, submitting, setSubmitting, uploadQueue } = draft;
   const sendMutation = useSendMessageMutation({
     apiBundle, draft,
     onQuotesSent, onMessageSent: params.onMessageSent,
@@ -213,7 +224,7 @@ export function useComposerController(params: UseComposerControllerParams): Comp
   });
 
   return {
-    text, setText, images: uploadQueue.images, hasFailedImage, sending,
+    text, setText, images: uploadQueue.images, droppedImageCount, hasFailedImage, sending,
     errorCode, errorDetail, canSubmit, removeImage: uploadQueue.removeImage,
     addFiles: (files) => { if (agent !== null && sendableStatus !== null) uploadQueue.enqueueFiles(files, agent.id, sendableStatus); },
     retryImage: (localId) => { if (agent !== null && sendableStatus !== null && !sending) uploadQueue.retryImage(localId, agent.id, sendableStatus); },

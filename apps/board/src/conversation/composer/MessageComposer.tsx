@@ -58,6 +58,15 @@ function ComposerBelowNotices(props: {
 
   return (
     <>
+      {props.ctrl.droppedImageCount > 0 ? (
+        <div
+          className="px-1.5 text-caption leading-body text-text-secondary"
+          data-testid="composer-dropped-images-notice"
+          role="status"
+        >
+          {t(props.locale, "draft_restore.dropped_images", { count: props.ctrl.droppedImageCount })}
+        </div>
+      ) : null}
       <ComposerStopFeedback locale={props.locale} stop={props.stop} />
       {props.ctrl.errorCode !== null ? (
         props.ctrl.errorCode === "INTERNAL_ERROR" && props.ctrl.errorDetail !== null ? (

@@ -35,6 +35,7 @@ export interface ApprovalDecisionRecord extends ApprovalDecisionAnchor {
 
 export interface QuestionStoreSnapshot {
   readonly questions: readonly PendingQuestion[];
+  readonly hasLoaded?: boolean;
   readonly errorCode: BoardApiErrorCode | null;
   readonly errorDetail: InternalErrorDetail | null;
   readonly submittingIds: ReadonlySet<QuestionId>;
@@ -64,7 +65,7 @@ const EMPTY_DECISIONS_BY_AGENT: Readonly<Record<string, readonly ApprovalDecisio
 const EMPTY_POST_DENY_BY_AGENT: Readonly<Record<string, QuestionId>> = {};
 
 const EMPTY_SNAPSHOT: QuestionStoreSnapshot = {
-  questions: [], errorCode: null, errorDetail: null, submittingIds: EMPTY_SUBMITTING_IDS,
+  questions: [], hasLoaded: false, errorCode: null, errorDetail: null, submittingIds: EMPTY_SUBMITTING_IDS,
   feedbackByAgent: EMPTY_FEEDBACK_BY_AGENT, decisionsByAgent: EMPTY_DECISIONS_BY_AGENT, postDenyByAgent: EMPTY_POST_DENY_BY_AGENT,
 };
 
@@ -200,6 +201,7 @@ class QuestionStoreImpl
     this.setSnapshot({
       ...this.snapshot,
       questions: output.questions,
+      hasLoaded: true,
       errorCode: null,
       errorDetail: null,
       postDenyByAgent: nextPostDeny,

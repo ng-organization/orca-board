@@ -166,9 +166,14 @@ export class OutboundSendStore {
     return [...this.outboxes.values()].some((outbox) => outbox.size > 0);
   }
 
-  clearAll(): void {
+  /** Stops retry timers on component unmount without emitting empty-store notifications. */
+  dispose(): void {
     for (const controller of this.controllers.values()) controller.dispose();
     this.controllers.clear();
+  }
+
+  clearAll(): void {
+    this.dispose();
     this.leftAgents.clear();
     for (const outbox of this.outboxes.values()) outbox.clear();
   }

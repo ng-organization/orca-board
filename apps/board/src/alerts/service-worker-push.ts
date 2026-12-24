@@ -4,6 +4,7 @@ import {
 } from "@orca-board/contract";
 import { enShellRecovery, zhCnShellRecovery } from "@orca-board/i18n";
 import { z } from "zod";
+import { createSwDraftHandoffVault, handleSwDraftMessage } from "../conversation/delivery/sw-draft-handoff.ts";
 import { syncBoardUnreadBadge, type BadgeHostLike } from "./push-badge.ts";
 import {
   BOARD_SERVICE_WORKER_VERSION, SwClientControlMessageSchema, buildNavigateOption,
@@ -271,6 +272,7 @@ export function attachServiceWorkerPushListeners(scope: object): void {
   if (!isPushScope(scope)) return;
   const host = buildScopePushHost(scope);
   const writeQueue = createSwStateWriteQueue();
+  const draftVault = createSwDraftHandoffVault();
   const handlers = createPushHandlersWithQueue(host, writeQueue);
   scope.addEventListener("push", (event) => {
     if (typeof event.waitUntil === "function") event.waitUntil(handlers.handlePush(readPushPayloadText(event)));
@@ -284,6 +286,7 @@ export function attachServiceWorkerPushListeners(scope: object): void {
     event.waitUntil(handlers.handleNotificationClick(clickInput));
   });
   scope.addEventListener("message", (event) => {
+    if (handleSwDraftMessage(draftVault, host.origin, event)) return;
     const parsed = SwClientControlMessageSchema.safeParse(event.data);
     if (parsed.success) handleClientControlMessage(host, writeQueue, event, parsed.data);
   });
