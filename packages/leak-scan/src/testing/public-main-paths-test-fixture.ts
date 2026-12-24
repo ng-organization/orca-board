@@ -36,12 +36,12 @@ export interface Repo {
   readonly remoteDir: string;
 }
 
-export interface Owner {
+interface Owner {
   readonly claudeRoot: string;
   readonly cacheDir: string;
 }
 
-export type Verdict = "passed" | "blocked" | "error";
+type Verdict = "passed" | "blocked" | "error";
 
 export interface Verdicts {
   readonly push: Verdict;
