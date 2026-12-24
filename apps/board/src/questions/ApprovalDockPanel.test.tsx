@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {
   ListQuestionsOutputSchema,
+  PendingQuestionSchema,
   Segment5BoardEventSchema,
   parseJson,
   type ConversationEvent,
@@ -8,6 +9,7 @@ import {
   type Segment5BoardEvent,
   type TerminalScreenStreamEvent,
 } from "@orca-board/contract";
+import type { Locale } from "@orca-board/i18n";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
@@ -27,6 +29,7 @@ import {
   createFakeSeg5Fetch,
   type FakeSeg5ServerState,
 } from "../testing/conversation/board-questions-test-fixture.ts";
+import { ApprovalDockPanel } from "./ApprovalDockPanel.tsx";
 
 interface U8HarnessState extends FakeSeg5ServerState {
   readonly sentMessages: Array<{ readonly agentId: string; readonly text: string }>;
@@ -278,3 +281,85 @@ it("#764: renders clickable allow/deny buttons + terminal fallback button for an
   expect(within(manualDock).getByTestId("approval-view-terminal-button")).toBeTruthy();
 });
 
+const ZH_MANUAL_NOTICE = "这个 AI 不是用 orca run 起的，请回终端答";
+const EN_MANUAL_NOTICE = "This AI was not started with orca run. Answer in its terminal.";
+const READONLY_REASON_CASES = [
+  { code: "status", zh: "认不出终端上的批准框，请回终端批", manual: false },
+  { code: "mismatch", zh: "认不出终端上的批准框，请回终端批", manual: false },
+  { code: "subagent", zh: "认不出终端上的批准框，请回终端批", manual: false },
+  { code: "unreadable", zh: "内容太长，看板读不全，请回终端批", manual: false },
+  { code: "too-long", zh: "内容太长，看板读不全，请回终端批", manual: false },
+  { code: "pending", zh: "另有改动或命令在等，请回终端批", manual: false },
+  { code: "home-path", zh: "框里有主目录路径，请回终端批", manual: false },
+  { code: "screen-unavailable", zh: ZH_MANUAL_NOTICE, manual: true },
+  { code: "unreachable", zh: ZH_MANUAL_NOTICE, manual: true },
+  { code: "record-unavailable", zh: ZH_MANUAL_NOTICE, manual: true },
+] as const;
+
+function renderReadonlyApprovalCard(
+  locale: Locale,
+  spec: { readonly summary: string | null; readonly toolName?: string; readonly source?: "hook" | "observed"; readonly answerable?: boolean },
+) {
+  cleanup();
+  const source = spec.source ?? "observed";
+  const question = PendingQuestionSchema.parse({
+    id: "q:obs_readonly_01", questionNumber: 3, source, answerableOnBoard: spec.answerable ?? false,
+    kind: "approval", agentId: "m1:t2", agentName: "手动助手", provider: "claude_code",
+    machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111", projectName: "orca-board",
+    isWorkerRole: false, askedAt: "2026-12-10T10:01:00.000Z",
+    approval: { toolName: spec.toolName ?? "Bash", summary: spec.summary, command: null, inputPreview: null, suggestions: [] },
+  });
+  if (question.approval === undefined) throw new Error("missing approval detail");
+  render(
+    <ApprovalDockPanel
+      locale={locale} question={question} detail={question.approval} isSubmitting={false} quotes={[]}
+      onRemoveQuote={() => undefined} onSubmitAnswer={() => undefined} onOpenTerminal={() => undefined}
+    />,
+  );
+  const panel = screen.getByTestId("approval-dock-q:obs_readonly_01");
+  const paragraphs = Array.from(panel.querySelectorAll("p"), (el) => el.textContent.trim()).filter((s) => s.length > 0);
+  return { panel, text: panel.textContent, paragraphs };
+}
+
+it("只读批准卡的 10 个原因代号在中英文下都不外露，显示对应原因话，permission 不露工具词且不重复，正常 summary 照旧", () => {
+  const enSentences = new Map<string, string>();
+  for (const { code, zh, manual } of READONLY_REASON_CASES) {
+    const zhCard = renderReadonlyApprovalCard("zh-CN", { summary: code, toolName: "Bash" });
+    expect(zhCard.text, `zh:${code}`).not.toContain(code);
+    expect(zhCard.paragraphs, `zh:${code}`).toEqual(["等你批准执行 Bash", zh]);
+    expect(zhCard.text.includes(ZH_MANUAL_NOTICE), `zh:${code}`).toBe(manual);
+    expect(within(zhCard.panel).getByTestId("approval-view-terminal-button").textContent).toContain("查看终端画面");
+
+    const enCard = renderReadonlyApprovalCard("en", { summary: code, toolName: "Bash" });
+    expect(enCard.text, `en:${code}`).not.toContain(code);
+    expect(enCard.paragraphs).toHaveLength(2);
+    expect(enCard.paragraphs[0], `en:${code}`).toBe("Waiting for your approval to run Bash");
+    const enReason = enCard.paragraphs[1] ?? "";
+    expect(enReason.length).toBeGreaterThan(10);
+    expect(enReason).not.toMatch(/[\u4e00-\u9fff]/u);
+    expect(enReason === EN_MANUAL_NOTICE, `en:${code}`).toBe(manual);
+    expect(within(enCard.panel).getByTestId("approval-view-terminal-button").textContent).toContain("View terminal screen");
+    enSentences.set(code, enReason);
+  }
+  expect(enSentences.get("mismatch")).toBe(enSentences.get("status"));
+  expect(enSentences.get("subagent")).toBe(enSentences.get("status"));
+  expect(enSentences.get("too-long")).toBe(enSentences.get("unreadable"));
+  expect(new Set([enSentences.get("status"), enSentences.get("unreadable"), enSentences.get("pending"), enSentences.get("home-path"), enSentences.get("unreachable")]).size).toBe(5);
+
+  const permZh = renderReadonlyApprovalCard("zh-CN", { summary: "status", toolName: "permission" });
+  expect(permZh.text).not.toContain("status");
+  expect(permZh.text.toLowerCase()).not.toContain("permission");
+  expect(permZh.paragraphs).toEqual(["认不出终端上的批准框，请回终端批"]);
+  expect(permZh.text.split("认不出终端上的批准框，请回终端批")).toHaveLength(2);
+
+  const permEn = renderReadonlyApprovalCard("en", { summary: "status", toolName: "permission" });
+  const expectedEnStatus = enSentences.get("status") ?? "";
+  expect(permEn.text).not.toContain("status");
+  expect(permEn.text.toLowerCase()).not.toContain("permission");
+  expect(permEn.paragraphs).toEqual([expectedEnStatus]);
+  expect(permEn.text.split(expectedEnStatus)).toHaveLength(2);
+
+  expect(renderReadonlyApprovalCard("zh-CN", { summary: "读取发布清单并核对构建产物" }).paragraphs).toEqual(["读取发布清单并核对构建产物", ZH_MANUAL_NOTICE]);
+  expect(renderReadonlyApprovalCard("en", { summary: "Inspect release manifest" }).paragraphs).toEqual(["Inspect release manifest", EN_MANUAL_NOTICE]);
+  expect(renderReadonlyApprovalCard("zh-CN", { summary: "pending", source: "hook", answerable: true }).paragraphs[0]).toBe("pending");
+});

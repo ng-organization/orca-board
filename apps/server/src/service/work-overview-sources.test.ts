@@ -234,3 +234,31 @@ it.each([
   expect(world.logged).not.toEqual([]);
   expect(text).not.toMatch(/box2|alice|\/Users\//u);
 });
+
+const READONLY_APPROVAL_REASONS = [
+  "status", "mismatch", "subagent", "unreadable", "too-long",
+  "pending", "home-path", "screen-unavailable", "unreachable", "record-unavailable",
+] as const;
+
+it("等你的 AI：手起只读批准卡的内部原因代号不当问题正文返回，正常说明与 hook 卡照旧", async () => {
+  const world = new OverviewWorld();
+  const idFor = (code: string): string => `m1:t_${code.replaceAll("-", "_")}`;
+  world.agents = [
+    ...READONLY_APPROVAL_REASONS.map((code) => ({ id: idFor(code), waitingKind: "approval" as const })),
+    { id: "m1:t_normal", waitingKind: "approval" },
+    { id: "m1:t_hook", waitingKind: "approval" },
+  ];
+  world.approvals = {
+    ...Object.fromEntries(READONLY_APPROVAL_REASONS.map((code, idx) => [idFor(code), { summary: code, toolName: idx === 0 ? "permission" : "Bash" }])),
+    "m1:t_normal": { summary: "准备执行发布前检查" },
+    "m1:t_hook": { source: "hook", answerableOnBoard: true, summary: "pending" },
+  };
+
+  const { waitingAgents } = await world.load();
+  const byId = new Map(itemsOf(waitingAgents).map((item) => [String(item["agentId"]), item["question"]]));
+  for (const code of READONLY_APPROVAL_REASONS) {
+    expect(byId.get(idFor(code)), code).toBeNull();
+  }
+  expect(byId.get("m1:t_normal")).toBe("准备执行发布前检查");
+  expect(byId.get("m1:t_hook")).toBe("pending");
+});

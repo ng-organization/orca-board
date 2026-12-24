@@ -104,6 +104,13 @@ export class OverviewWorld {
   machines: readonly FakeMachine[] = [];
   /** AI 的编号对上它问的话；有几条的从早到晚写。 */
   questions: Readonly<Record<string, string | readonly string[]>> = {};
+  /** AI 的编号对上它的批准卡。 */
+  approvals: Readonly<Record<string, {
+    readonly summary: string | null;
+    readonly source?: "hook" | "observed";
+    readonly answerableOnBoard?: boolean;
+    readonly toolName?: string;
+  }>> = {};
   /** 出错的那一处；写了就抛。 */
   boardError: Error | null = null;
   questionsError: Error | null = null;
@@ -254,11 +261,23 @@ export class OverviewWorld {
     const asked = Object.entries(this.questions).flatMap(([agentId, texts]) =>
       [texts].flat().map((question, index) => ({ agentId, question, askedAt: ago(HOUR_MS - index * MINUTE_MS) })));
     // 真的提问服务也是从早到晚给。
-    const questions = asked.toSorted((left, right) => left.askedAt.localeCompare(right.askedAt)).map(({ agentId, question, askedAt }, index) => ({
-      id: `q:${String(index + 1).padStart(24, "0")}`, questionNumber: index + 1, source: "hook", answerableOnBoard: true, kind: "ask_user", agentId,
-      agentName: null, provider: "claude_code", machineCode: agentId.split(":")[0], machineLabel: null, projectId: PROJECT, projectName: "widgets",
+    const askItems = asked.toSorted((left, right) => left.askedAt.localeCompare(right.askedAt)).map(({ agentId, question, askedAt }, index) => ({
+      id: `q:${String(index + 1).padStart(24, "0")}`, questionNumber: index + 1, source: "hook" as const, answerableOnBoard: true, kind: "ask_user" as const, agentId,
+      agentName: null, provider: "claude_code" as const, machineCode: agentId.split(":")[0], machineLabel: null, projectId: PROJECT, projectName: "widgets",
       isWorkerRole: false, askedAt, askUser: { items: [{ question, options: [] }] },
     }));
+    const approvalItems = Object.entries(this.approvals).map(([agentId, spec], offset) => {
+      const seq = askItems.length + offset + 1;
+      const source = spec.source ?? "observed";
+      return {
+        id: `q:obs_${String(seq).padStart(20, "0")}`, questionNumber: seq, source,
+        answerableOnBoard: spec.answerableOnBoard ?? (source !== "observed"), kind: "approval" as const, agentId,
+        agentName: null, provider: "claude_code" as const, machineCode: agentId.split(":")[0], machineLabel: null, projectId: PROJECT, projectName: "widgets",
+        isWorkerRole: false, askedAt: ago(HOUR_MS),
+        approval: { toolName: spec.toolName ?? "Bash", summary: spec.summary, command: null, inputPreview: null, suggestions: [] },
+      };
+    });
+    const questions = [...askItems, ...approvalItems];
     return Promise.resolve(ListQuestionsOutputSchema.parse({ serverTime: ago(0), totalCount: questions.length, questions, groups: [] }));
   }
 }
