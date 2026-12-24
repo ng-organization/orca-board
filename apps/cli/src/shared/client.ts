@@ -204,12 +204,18 @@ export function createOrcaOpenApiLink(
   });
 }
 
+/** Their `INVALID_INPUT` says which two devices a name points at and how to fix it; other failures stay generic. */
+const DEVICE_REFUSING_PROCEDURES: ReadonlySet<string> = new Set([
+  "agents.launch", "workGroups.spawn", "workGroups.checkDevice", "slots.release",
+]);
+
 /**
  * Only launching a lead, a dispatcher or a side task words its failures for people. Messages of every other procedure may still hold
  * raw error text and local paths, and so may `start` when it only registers a lead terminal that already runs.
  */
-function wordsFailuresForPeople(pathSegments: readonly string[], input: unknown): boolean {
+function wordsFailuresForPeople(pathSegments: readonly string[], input: unknown, code: string): boolean {
   const procedure = pathSegments.join(".");
+  if (DEVICE_REFUSING_PROCEDURES.has(procedure)) return code === "INVALID_INPUT";
   if (procedure === "workGroups.dispatch" || procedure === "side.start") return true;
   return procedure === "workGroups.start" && !(typeof input === "object" && input !== null && "leadTerminalId" in input);
 }
@@ -232,7 +238,7 @@ export async function callContractProcedure(
     return { ok: true, data };
   } catch (err: unknown) {
     const failure = normalizeTransportError(err, options.apiBaseUrl, options.translator);
-    return { ok: false, failure: wordsFailuresForPeople(pathSegments, input) ? withServerMessage(failure, err) : failure };
+    return { ok: false, failure: wordsFailuresForPeople(pathSegments, input, failure.envelope.error.code) ? withServerMessage(failure, err) : failure };
   }
 }
 
