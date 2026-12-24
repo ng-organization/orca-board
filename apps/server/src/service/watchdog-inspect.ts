@@ -10,7 +10,7 @@ import { ORCA_NAME_LABEL, buildScopedIds, parseHerdrAddress } from "./board-help
 import type { BoardService } from "./board-service.ts";
 import { inspectTerminals, type WatchdogJudgement, type WatchdogTerminalSnapshot } from "./watchdog-engine.ts";
 
-interface InspectedTerminal extends Omit<WatchdogJudgement, "prompt"> {
+interface InspectedTerminal extends Omit<WatchdogJudgement, "prompt" | "backgroundHold"> {
   readonly terminalId: TerminalId;
   readonly name: string;
 }
