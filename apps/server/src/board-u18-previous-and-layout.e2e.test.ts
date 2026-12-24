@@ -58,7 +58,7 @@ function assertMobileSafeArea613(geo: U18LockGeometry, tag: string): void {
   }
 }
 
-it("#654 U18 验收 3（看之前的对话与回到当前对话 + 390×844 安全区 & 1280×800 桌面不回归）", async () => {
+it("#654 U18 验收 3（看之前的对话与回到当前对话 + 390×844 安全区）", async () => {
   await withU18Board(async ({ openPage }) => {
     const mobile = await openPage({ viewport: U18_MOBILE, locale: "zh-CN", mockPreviousSessions: true });
     try {
@@ -93,7 +93,11 @@ it("#654 U18 验收 3（看之前的对话与回到当前对话 + 390×844 安�
     } finally {
       await mobile.context().close();
     }
+  });
+});
 
+it("#654 U18 验收 3（看之前的对话与安全区的桌面对照：1280×800 不回归）", async () => {
+  await withU18Board(async ({ openPage }) => {
     const desktop = await openPage({ viewport: U18_DESKTOP, locale: "zh-CN", mockPreviousSessions: true });
     try {
       await openU18Agent(desktop, U18_AGENTS.loginQuestion);

@@ -82,13 +82,18 @@ it("第 1 条：手机打开 AI 终端的「终端画面」、以及对话读不
   });
 });
 
-it("第 1 条：键盘上方常用键条：轻触 Esc、Tab、上下左右、Enter、数字 1–9 和 0，每一下都即时把对应字节送到终端，轻触后焦点仍在 terminal-input-proxy（iOS 键盘不收起）", async () => {
+const isDigitKey = ([name]: readonly [string, string]): boolean => /^\d$/u.test(name);
+
+it.each([
+  { group: "Esc、Tab、上下左右、Enter", keys: BAR_KEYS.filter((key) => !isDigitKey(key)) },
+  { group: "数字 1–9 和 0", keys: BAR_KEYS.filter(isDigitKey) },
+])("第 1 条：键盘上方常用键条：轻触 $group，每一下都即时把对应字节送到终端，轻触后焦点仍在 terminal-input-proxy（iOS 键盘不收起）", async ({ keys }) => {
   await withInputBoard("phone", async (board) => {
     await openShellScreen(board, "ti765-keys-ready");
     const mark = board.tap.mark();
     await focusTerminal(board);
     await board.page.getByTestId("terminal-key-bar").waitFor({ state: "visible", timeout: 3_000 });
-    for (const [name, bytes] of BAR_KEYS) {
+    for (const [name, bytes] of keys) {
       const got = await sent(board, SHELL.address, bytes, () => barKey(board.page, name).tap(), 1_500);
       expect(got, `轻触 terminal-key-${name} 即时送出 ${JSON.stringify(bytes)}`).toBe(bytes);
       expect(await inputProxyHasFocus(board.page), `轻触 terminal-key-${name} 后焦点仍在 terminal-input-proxy`).toBe(true);

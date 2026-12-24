@@ -138,8 +138,8 @@ function headerStatusTextOf(locale: BoardLocale, name: string): string {
   return textOf(locale, name);
 }
 
-it("#399 标准 6 对话页头状态：中、英文下对话页头的状态文字照词典（等你折叠为单字）、背景透明（没有色块）、前面有一个 12px 图标；读屏读得到完整状态文字", async () => {
-  await withRowStylesBoard({ locales: BOTH, blockMarkRead: true }, async (board) => {
+it.each(BOTH)("#399 标准 6 对话页头状态：%s 界面下对话页头的状态文字照词典（等你折叠为单字）、背景透明（没有色块）、前面有一个 12px 图标；读屏读得到完整状态文字", async (locale) => {
+  await withRowStylesBoard({ locales: [locale], blockMarkRead: true }, async (board) => {
     const got: Record<string, unknown> = {};
     for (const name of HEADER_AIS) {
       await openInSidebar(board, name);

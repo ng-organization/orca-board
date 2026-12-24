@@ -111,30 +111,28 @@ async function runSwitchWhileNetworkOffline(open: OpenTailscaleBoard, device: Bo
   await board.page.context().close();
 }
 
-/** Runs `scenario` once per locale in its own window; returns how many finished. */
-async function runForLocales(device: BoardDevice, scenario: (open: OpenTailscaleBoard, device: BoardDevice, locale: Locale) => Promise<void>): Promise<number> {
+/** Runs `scenario` in its own window for `locale`; returns how many finished. */
+async function runForLocale(device: BoardDevice, locale: Locale, scenario: (open: OpenTailscaleBoard, device: BoardDevice, locale: Locale) => Promise<void>): Promise<number> {
   let finished = 0;
   await withTailscaleBoard(LINES, async (open) => {
-    for (const locale of LOCALES) {
-      await scenario(open, device, locale);
-      finished += 1;
-    }
+    await scenario(open, device, locale);
+    finished += 1;
   });
   return finished;
 }
 
-it("#968 第 1 条（手机 390×844 触屏 .tap()，中英文）：后台连不上时点「置顶」失败，页面上 Tailscale 提示只出现一次，黄条红条都还在", async () => {
-  expect(await runForLocales(PHONE, runPinWhileHostUnreachable), "中/英两组都跑完").toBe(LOCALES.length);
+it.each(LOCALES)("#968 第 1 条（手机 390×844 触屏 .tap()，%s）：后台连不上时点「置顶」失败，页面上 Tailscale 提示只出现一次，黄条红条都还在", async (locale) => {
+  expect(await runForLocale(PHONE, locale, runPinWhileHostUnreachable), "本条语言跑完").toBe(1);
 });
 
-it("#968 第 1 条（桌面 1280×800，中英文）：后台连不上时点「置顶」失败，页面上 Tailscale 提示只出现一次，黄条红条都还在", async () => {
-  expect(await runForLocales(DESKTOP, runPinWhileHostUnreachable), "中/英两组都跑完").toBe(LOCALES.length);
+it.each(LOCALES)("#968 第 1 条（桌面 1280×800，%s）：后台连不上时点「置顶」失败，页面上 Tailscale 提示只出现一次，黄条红条都还在", async (locale) => {
+  expect(await runForLocale(DESKTOP, locale, runPinWhileHostUnreachable), "本条语言跑完").toBe(1);
 });
 
-it("#968 第 1 条（手机 390×844 触屏 .tap()，中英文）：手机没网时对话开着、再切到另一段对话，页面上 Tailscale 提示只出现一次，断线状态与出错提示都还在", async () => {
-  expect(await runForLocales(PHONE, runSwitchWhileNetworkOffline), "中/英两组都跑完").toBe(LOCALES.length);
+it.each(LOCALES)("#968 第 1 条（手机 390×844 触屏 .tap()，%s）：手机没网时对话开着、再切到另一段对话，页面上 Tailscale 提示只出现一次，断线状态与出错提示都还在", async (locale) => {
+  expect(await runForLocale(PHONE, locale, runSwitchWhileNetworkOffline), "本条语言跑完").toBe(1);
 });
 
-it("#968 第 1 条（桌面 1280×800，中英文）：手机没网时对话开着、再切到另一段对话，页面上 Tailscale 提示只出现一次，断线状态与出错提示都还在", async () => {
-  expect(await runForLocales(DESKTOP, runSwitchWhileNetworkOffline), "中/英两组都跑完").toBe(LOCALES.length);
+it.each(LOCALES)("#968 第 1 条（桌面 1280×800，%s）：手机没网时对话开着、再切到另一段对话，页面上 Tailscale 提示只出现一次，断线状态与出错提示都还在", async (locale) => {
+  expect(await runForLocale(DESKTOP, locale, runSwitchWhileNetworkOffline), "本条语言跑完").toBe(1);
 });

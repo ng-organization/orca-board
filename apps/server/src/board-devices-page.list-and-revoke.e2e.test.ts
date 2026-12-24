@@ -80,27 +80,26 @@ async function verifyDeviceListForProfile(
   expect(HAN_RE.test(selfText), `${locale}：设备行文案照界面语言走词典`).toBe(locale === "zh-CN");
 }
 
-it("第 1 条：电脑和手机宽度都能打开设备页，列出每台设备的名字、配对时间、相对最后使用时间，并明确标出本机", async () => {
+const LIST_CASES: readonly { readonly profile: DeviceProfileId; readonly locale: "zh-CN" | "en" }[] = [
+  { profile: "desktop_chrome", locale: "zh-CN" },
+  { profile: "android_chrome", locale: "zh-CN" },
+  { profile: "desktop_chrome", locale: "en" },
+];
+
+it.each(LIST_CASES)("第 1 条（$profile $locale）：电脑和手机宽度都能打开设备页，列出每台设备的名字、配对时间、相对最后使用时间，并明确标出本机", async (item) => {
   await withPairingBoard(async (env) => {
     await seedNamedDevice(env, { name: "Work Phone", pairedAgoDays: 10, lastUsedAgoDays: 3 });
     await seedNamedDevice(env, { name: "Studio iPad", pairedAgoDays: 6, lastUsedAgoHours: 2 });
 
-    const cases: readonly { readonly profile: DeviceProfileId; readonly locale: "zh-CN" | "en" }[] = [
-      { profile: "desktop_chrome", locale: "zh-CN" },
-      { profile: "android_chrome", locale: "zh-CN" },
-      { profile: "desktop_chrome", locale: "en" },
-    ];
-    for (const item of cases) {
-      const target = await openSignedInBoard(env, { profile: item.profile, locale: item.locale });
-      try {
-        const backend = await listBackendDevices(env);
-        const selfDevice = backend.devices.at(-1);
-        expect(selfDevice, "前提：后台已登记当前浏览器设备").toBeDefined();
-        if (selfDevice === undefined) throw new Error("missing self device");
-        await verifyDeviceListForProfile(target.page, item.locale, selfDevice.name);
-      } finally {
-        await target.close();
-      }
+    const target = await openSignedInBoard(env, { profile: item.profile, locale: item.locale });
+    try {
+      const backend = await listBackendDevices(env);
+      const selfDevice = backend.devices.at(-1);
+      expect(selfDevice, "前提：后台已登记当前浏览器设备").toBeDefined();
+      if (selfDevice === undefined) throw new Error("missing self device");
+      await verifyDeviceListForProfile(target.page, item.locale, selfDevice.name);
+    } finally {
+      await target.close();
     }
   });
 });

@@ -202,9 +202,9 @@ async function readSidebarRow(page: Page, name: string): Promise<Row> {
   })(${JSON.stringify(name)})`));
 }
 
-/** The same expected verdict for every AI in both languages, keyed `<locale> <name>`. */
-function everyAi(want: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(LOCALES.flatMap((locale) => AIS.map((ai) => [`${locale} ${ai.name}`, want])));
+/** The same expected verdict for every AI in each of `locales`, keyed `<locale> <name>`. */
+function everyAi(want: Record<string, unknown>, locales: readonly Locale[] = LOCALES): Record<string, unknown> {
+  return Object.fromEntries(locales.flatMap((locale) => AIS.map((ai) => [`${locale} ${ai.name}`, want])));
 }
 
 function sidebarVerdict(row: Row, ai: Ai, locale: Locale): Record<string, unknown> {
@@ -264,24 +264,22 @@ async function openConversation(page: Page, ai: Ai, locale: Locale): Promise<Hea
   return readHeader(page, ai.name);
 }
 
-it("#458 标准 2 看板上·对话页头：六种状态的 AI 在中、英文下，对话页头显示新叫法（等你可见字折叠、读屏与悬停写全），页头的文字、读屏文字、悬停提示里不再出现旧叫法", async () => {
+it.each(LOCALES)("#458 标准 2 看板上·对话页头：六种状态的 AI 在 %s 界面下，对话页头显示新叫法（等你可见字折叠、读屏与悬停写全），页头的文字、读屏文字、悬停提示里不再出现旧叫法", async (locale) => {
   const want = { 页头有新叫法: true, 读屏与悬停有完整叫法: true, 旧叫法: [] };
   const got: Record<string, unknown> = {};
   const detail: Record<string, Header> = {};
-  for (const locale of LOCALES) {
-    await withBoard(locale, async (page) => {
-      for (const ai of AIS) {
-        const header = await openConversation(page, ai, locale);
-        detail[`${locale} ${ai.name}`] = header;
-        got[`${locale} ${ai.name}`] = {
-          页头有新叫法: header.text.includes(headerVisibleStatusWord(ai, locale)),
-          读屏与悬停有完整叫法: header.ariaLabels.some((s) => s.includes(ai.words[locale])) && header.titles.some((s) => s.includes(ai.words[locale])),
-          旧叫法: [header.text, ...header.ariaLabels, ...header.titles].filter((text) => OLD_WORDS[locale].test(text)),
-        };
-      }
-    });
-  }
-  expect(got, `对话页头（量到 ${JSON.stringify(detail)}）`).toEqual(everyAi(want));
+  await withBoard(locale, async (page) => {
+    for (const ai of AIS) {
+      const header = await openConversation(page, ai, locale);
+      detail[`${locale} ${ai.name}`] = header;
+      got[`${locale} ${ai.name}`] = {
+        页头有新叫法: header.text.includes(headerVisibleStatusWord(ai, locale)),
+        读屏与悬停有完整叫法: header.ariaLabels.some((s) => s.includes(ai.words[locale])) && header.titles.some((s) => s.includes(ai.words[locale])),
+        旧叫法: [header.text, ...header.ariaLabels, ...header.titles].filter((text) => OLD_WORDS[locale].test(text)),
+      };
+    }
+  });
+  expect(got, `对话页头（量到 ${JSON.stringify(detail)}）`).toEqual(everyAi(want, [locale]));
 });
 
 it("#458 标准 4 判定不变：同样的假 herdr-core 上报，后台 /api/agents 给出的 status、waitingKind 跟改前一样（六种状态、三种等你）", async () => {

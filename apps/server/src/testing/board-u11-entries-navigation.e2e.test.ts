@@ -84,8 +84,8 @@ async function expectBarWithoutTrigger(page: Page, where: string): Promise<void>
   expect(await page.getByTestId("mobile-drawer-trigger").count(), `${where}：没有左上角三条杠`).toBe(0);
 }
 
-it("#648 验收 1（底部入口词典文字、无 tablist/tab 页签）：桌面底部是「工单、更多」、手机多一个「对话」，「更多」里有 CI、额度、设备、中/EN，切语言后同步切为英文词典，且页面无 role=tablist/tab", async () => {
-  await withU10Board(PINNED_SPECS, async ({ openDesktop, openMobile }) => {
+it("#648 验收 1（底部入口词典文字、无 tablist/tab 页签，电脑）：桌面底部是「工单、更多」，「更多」里有 CI、额度、设备、中/EN，切语言后同步切为英文词典，且页面无 role=tablist/tab", async () => {
+  await withU10Board(PINNED_SPECS, async ({ openDesktop }) => {
     const desktop = await openDesktop("zh-CN");
     await waitForBoardReady(desktop);
 
@@ -102,7 +102,11 @@ it("#648 验收 1（底部入口词典文字、无 tablist/tab 页签）：桌�
       .toEqual(["Issues", "More"]);
     expect(await readMoreMenu(desktop), "桌面切英文后「更多」里的入口").toEqual(EN_MORE);
     expect(await countTabRoleElements(desktop), "切英文后桌面仍不应存在 tablist/tab").toEqual({ tablists: 0, tabs: 0 });
+  });
+});
 
+it("#648 验收 1（底部入口词典文字、无 tablist/tab 页签，手机）：手机抽屉底部是「对话、工单、更多」，「更多」里有 CI、额度、设备、中/EN，切语言后同步切为英文词典，且抽屉无 role=tablist/tab", async () => {
+  await withU10Board(PINNED_SPECS, async ({ openMobile }) => {
     const mobile = await openMobile("zh-CN");
     await waitOpenDetail(mobile, "agent", "pinned-lead");
     await openMobileDrawer(mobile);

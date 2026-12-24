@@ -137,52 +137,50 @@ it("#649 验收 3（普通终端页头、抽屉与手机适配）：390×844 左
   });
 });
 
-it("#649 验收 3（普通终端右上「⋯」菜单与置顶切换）：仅一项置顶/取消置顶、双语正确、真写/删标签、打开 scrollY 不变、Esc 与点外面均关闭并回焦点", async () => {
+it.each(["zh-CN", "en"] as const)("#649 验收 3（普通终端右上「⋯」菜单与置顶切换，%s）：仅一项置顶/取消置顶、文字照词典、真写/删标签、打开 scrollY 不变、Esc 与点外面均关闭并回焦点", async (locale) => {
   await withU12Board(async ({ core, openPage }) => {
-    for (const locale of ["zh-CN", "en"] as const) {
-      const page = await openPage({ viewport: U12_MOBILE, locale });
-      await openPlainTerminalFromList(page, U12_PLAIN_ID, U12_PLAIN_NAME);
-      await waitScreenShows(page, U12_PLAIN_SCREEN_MARK, 4_000);
+    const page = await openPage({ viewport: U12_MOBILE, locale });
+    await openPlainTerminalFromList(page, U12_PLAIN_ID, U12_PLAIN_NAME);
+    await waitScreenShows(page, U12_PLAIN_SCREEN_MARK, 4_000);
 
-      const trigger = stageMenuTrigger(page);
-      expect(await trigger.count(), `${locale} 普通终端页头右上应有「⋯」菜单按钮`).toBe(1);
-      const ariaLabel = ((await trigger.getAttribute("aria-label")) ?? "").trim();
-      expect.soft(ariaLabel.length, `${locale} 「⋯」按钮 aria-label 非空`).toBeGreaterThan(0);
+    const trigger = stageMenuTrigger(page);
+    expect(await trigger.count(), `${locale} 普通终端页头右上应有「⋯」菜单按钮`).toBe(1);
+    const ariaLabel = ((await trigger.getAttribute("aria-label")) ?? "").trim();
+    expect.soft(ariaLabel.length, `${locale} 「⋯」按钮 aria-label 非空`).toBeGreaterThan(0);
 
-      const initialItems = await openPlainMenuAndReadItems(page);
-      expect.soft(initialItems, `${locale} 普通终端「⋯」菜单只有一项「置顶」`).toEqual([PIN_LABEL[locale]]);
-      expect.soft((await readViewportBounds(page)).scrollY, `${locale} 打开菜单时 scrollY 不变`).toBeLessThanOrEqual(1);
+    const initialItems = await openPlainMenuAndReadItems(page);
+    expect.soft(initialItems, `${locale} 普通终端「⋯」菜单只有一项「置顶」`).toEqual([PIN_LABEL[locale]]);
+    expect.soft((await readViewportBounds(page)).scrollY, `${locale} 打开菜单时 scrollY 不变`).toBeLessThanOrEqual(1);
 
-      await page.keyboard.press("Escape");
-      await waitMenuClosed(page);
-      await expect.poll(() => isMenuTriggerFocused(page), { message: `${locale} Esc 关闭菜单后焦点回到触发按钮`, timeout: 3_000 }).toBe(true);
+    await page.keyboard.press("Escape");
+    await waitMenuClosed(page);
+    await expect.poll(() => isMenuTriggerFocused(page), { message: `${locale} Esc 关闭菜单后焦点回到触发按钮`, timeout: 3_000 }).toBe(true);
 
-      await openPlainMenuAndReadItems(page);
-      await clickHeaderTitleOutsideMenu(page);
-      await waitMenuClosed(page);
-      await expect.poll(() => isMenuTriggerFocused(page), { message: `${locale} 点外面关闭菜单后焦点回到触发按钮`, timeout: 3_000 }).toBe(true);
+    await openPlainMenuAndReadItems(page);
+    await clickHeaderTitleOutsideMenu(page);
+    await waitMenuClosed(page);
+    await expect.poll(() => isMenuTriggerFocused(page), { message: `${locale} 点外面关闭菜单后焦点回到触发按钮`, timeout: 3_000 }).toBe(true);
 
-      await openPlainMenuAndReadItems(page);
-      await page.locator('[role="menu"] [role="menuitem"]').first().click();
-      await waitMenuClosed(page);
-      await expect.poll(() => core.labelsOf(U12_PLAIN_ADDR)[U5_PIN_LABEL_KEY] ?? "", { message: `${locale} 点置顶写入 orca.pinned`, timeout: 5_000 }).toMatch(/^\d+$/u);
+    await openPlainMenuAndReadItems(page);
+    await page.locator('[role="menu"] [role="menuitem"]').first().click();
+    await waitMenuClosed(page);
+    await expect.poll(() => core.labelsOf(U12_PLAIN_ADDR)[U5_PIN_LABEL_KEY] ?? "", { message: `${locale} 点置顶写入 orca.pinned`, timeout: 5_000 }).toMatch(/^\d+$/u);
 
-      const pinnedItems = await openPlainMenuAndReadItems(page);
-      expect.soft(pinnedItems, `${locale} 置顶后「⋯」菜单只有一项「取消置顶」`).toEqual([UNPIN_LABEL[locale]]);
-      await page.locator('[role="menu"] [role="menuitem"]').first().click();
-      await waitMenuClosed(page);
-      await expect.poll(() => core.labelsOf(U12_PLAIN_ADDR)[U5_PIN_LABEL_KEY] ?? "", { message: `${locale} 点取消置顶删除 orca.pinned`, timeout: 5_000 }).toBe("");
+    const pinnedItems = await openPlainMenuAndReadItems(page);
+    expect.soft(pinnedItems, `${locale} 置顶后「⋯」菜单只有一项「取消置顶」`).toEqual([UNPIN_LABEL[locale]]);
+    await page.locator('[role="menu"] [role="menuitem"]').first().click();
+    await waitMenuClosed(page);
+    await expect.poll(() => core.labelsOf(U12_PLAIN_ADDR)[U5_PIN_LABEL_KEY] ?? "", { message: `${locale} 点取消置顶删除 orca.pinned`, timeout: 5_000 }).toBe("");
 
-      const restoredItems = await openPlainMenuAndReadItems(page);
-      expect.soft(restoredItems, `${locale} 取消置顶后菜单恢复为「置顶」`).toEqual([PIN_LABEL[locale]]);
-      await page.keyboard.press("Escape");
-      await waitMenuClosed(page);
-      await page.context().close();
-    }
+    const restoredItems = await openPlainMenuAndReadItems(page);
+    expect.soft(restoredItems, `${locale} 取消置顶后菜单恢复为「置顶」`).toEqual([PIN_LABEL[locale]]);
+    await page.keyboard.press("Escape");
+    await waitMenuClosed(page);
+    await page.context().close();
   });
 });
 
-it("#649 验收 4（共用验收 #613 安全区与 1280×800 桌面不回归）：三页在 390×844 安全区锁视口、顶边 59–79px、不锁缩放；1280×800 左栏常开无溢出", async () => {
+it("#649 验收 4（共用验收 #613 安全区）：三页在 390×844 安全区锁视口、顶边 59–79px、不锁缩放", async () => {
   await withU12Board(async ({ openPage }) => {
     const issues: string[] = [];
     const mobile = await openPage({ viewport: U12_MOBILE, locale: "zh-CN", mockSessions: true });
@@ -209,6 +207,13 @@ it("#649 验收 4（共用验收 #613 安全区与 1280×800 桌面不回归）�
     issues.push(...(await collectMobileSafeIssues(mobile, "390×844 之前的对话")));
     await mobile.context().close();
 
+    expect(issues, "390×844 安全区问题清单").toEqual([]);
+  });
+});
+
+it("#649 验收 4（共用验收 1280×800 桌面不回归）：三页左栏常开无溢出", async () => {
+  await withU12Board(async ({ openPage }) => {
+    const issues: string[] = [];
     const desktop = await openPage({ viewport: U12_DESKTOP, locale: "zh-CN", mockSessions: true });
     await openPlainTerminalFromList(desktop, U12_PLAIN_ID, U12_PLAIN_NAME);
     await waitScreenShows(desktop, U12_PLAIN_SCREEN_MARK, 4_000);
@@ -230,6 +235,6 @@ it("#649 验收 4（共用验收 #613 安全区与 1280×800 桌面不回归）�
     issues.push(...(await collectDesktopIssues(desktop, "之前的对话")));
     await desktop.context().close();
 
-    expect(issues, "390×844 安全区与 1280×800 桌面不回归问题清单").toEqual([]);
+    expect(issues, "1280×800 桌面不回归问题清单").toEqual([]);
   });
 });
