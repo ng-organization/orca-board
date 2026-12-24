@@ -51,8 +51,9 @@ it.each([
 
   const outcome = await push(sha);
 
-  expect(outcome, label).toEqual({ kind: "error", message: expect.stringMatching(where) });
-  expect(outcome.kind === "error" ? outcome.message : "", label).toMatch(/请拆小再推。$/u);
+  const said = outcome.kind === "error" ? outcome.message : "";
+  expect(said, label).toMatch(where);
+  expect(said, label).toMatch(/请拆小再推。$/u);
   expect(JSON.stringify(outcome), label).not.toContain("甲甲");
 });
 
