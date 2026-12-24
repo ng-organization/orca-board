@@ -322,16 +322,10 @@ export function wrapCommandWithAccountBinding(
 /** These two tools take only the arguments after "--" and start their own program. */
 const SWAP_TOOL_PROGRAMS = { cswap: "claude", agy_swap: "agy" } as const;
 
-export interface AccountCommandProblem {
-  readonly key: "command" | "model_check_command";
-  readonly message: string;
-  readonly hint: string;
-}
+export interface AccountCommandProblem { readonly key: "command" | "model_check_command"; readonly message: string; readonly hint: string }
 
 /** Why the swap tool of `binding` would silently drop the first word of a command, or `null` when nothing is lost. */
-function describeDroppedWord(
-  binding: Pick<AccountBindingEntry, "adapter" | "accountAlias">, first: string, setting: string,
-): Pick<AccountCommandProblem, "message" | "hint"> | null {
+function describeDroppedWord(binding: AccountBindingEntry, first: string, setting: string): Omit<AccountCommandProblem, "key"> | null {
   const { adapter, accountAlias: alias } = binding;
   if (adapter !== "cswap" && adapter !== "agy_swap") return null;
   const runs = SWAP_TOOL_PROGRAMS[adapter];
@@ -350,22 +344,16 @@ function describeDroppedWord(
  */
 export function findAccountCommandProblems(
   program: Pick<AiProgramEntry, "id" | "mode" | "adapter" | "command" | "modelCheckCommand">,
-  role: Pick<RoleEntry, "accountAlias" | "allowBorrowExpiring">,
-  bindings: readonly AccountBindingEntry[],
+  role: Pick<RoleEntry, "accountAlias" | "allowBorrowExpiring">, bindings: readonly AccountBindingEntry[],
 ): readonly AccountCommandProblem[] {
   const own = normalizeRoleAccountAliases(role.accountAlias);
   // A role without an account of its own never picks one, so it never borrows either.
   const borrows = own.length > 0 && role.allowBorrowExpiring === true;
-  const inReach = bindings.filter((entry) =>
-    (own.includes(entry.accountAlias) || (borrows && entry.lendable === true)) && isAccountBindingCompatibleWithProgram(entry, program));
-  const commands = [["model_check_command", program.modelCheckCommand], ["command", program.command]] as const;
-  return commands.flatMap(([key, command]) => {
+  const inReach = bindings.filter((entry) => (own.includes(entry.accountAlias) || (borrows && entry.lendable === true)) && isAccountBindingCompatibleWithProgram(entry, program));
+  return ([["model_check_command", program.modelCheckCommand], ["command", program.command]] as const).flatMap(([key, command]) => {
     const first = command?.[0];
     if (first === undefined) return [];
-    for (const binding of inReach) {
-      const dropped = describeDroppedWord(binding, first, `[ai_programs.${program.id}] ${key}`);
-      if (dropped !== null) return [{ key, ...dropped }];
-    }
-    return [];
+    const dropped = inReach.map((binding) => describeDroppedWord(binding, first, `[ai_programs.${program.id}] ${key}`)).find((found) => found !== null);
+    return dropped === undefined ? [] : [{ key, ...dropped }];
   });
 }
