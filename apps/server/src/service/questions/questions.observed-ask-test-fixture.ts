@@ -1,18 +1,10 @@
 import {
-  AgentIdSchema,
-  ConversationSessionIdSchema,
-  LOCAL_MACHINE_CODE,
-  ProjectIdSchema,
-  TerminalIdSchema,
-  type AgentSummary,
-  type ConversationBlock,
-  type PendingQuestion,
-  type Segment5BoardEvent,
-  type SubmitQuestionAnswerPayload,
+  AgentIdSchema, ConversationSessionIdSchema, LOCAL_MACHINE_CODE, ProjectIdSchema, TerminalIdSchema,
+  type AgentSummary, type ConversationBlock, type PendingQuestion, type Segment5BoardEvent, type SubmitQuestionAnswerPayload,
 } from "@orca-board/contract";
 import { extractToolSummary } from "../../adapters/block-sanitizer.ts";
-import type { HerdrTerminal } from "../../adapters/herdr-types.ts";
-import { createNoopLogger } from "../../adapters/logger.ts";
+import { HerdrTerminalSchema, type HerdrStatus, type HerdrTerminal } from "../../adapters/herdr-types.ts";
+import { createNoopLogger, type ServerLogger } from "../../adapters/logger.ts";
 import { createSqliteStore } from "../../adapters/sqlite-store.ts";
 import type { AgentLifecycleListener, BoardService } from "../board-service.ts";
 import type { ConversationService } from "../conversation-service.ts";
@@ -20,17 +12,24 @@ import type { AnswerQuestionResult } from "../question-caller-meta.ts";
 import { createQuestionService } from "../question-service.ts";
 import { RecordedClaudeTerminal } from "./questions.claude-terminal-test-fixture.ts";
 
-// The real question service in memory, in front of one hand-started Claude Code that waits for its owner. Its
-// conversation file is found but holds no pending card (this Claude version writes the card only once it is answered),
-// so the terminal screen is the only place the card shows. Screen reads follow the real herdr-core: a plain read is the
-// complete screen; a read that also asks for history comes back marked incomplete, as measured on 2.1.356 terminals.
+// The real question service in memory, in front of one hand-started Claude Code that waits for its owner.
 
 const AGENT_ID = AgentIdSchema.parse("m1:t1");
 const TERMINAL_ID = TerminalIdSchema.parse("m1:t1");
 const SESSION_ID = ConversationSessionIdSchema.parse("sess-hand-started");
 const SERVER_TIME = "2026-12-23T09:20:00.000Z";
 const FIRST_ASKED_AT = "2026-12-23T09:16:12.000Z";
+const DEFAULT_HOME_DIR = "/home/dev";
 const BOARD_AUTH = { identity: { kind: "owner" as const }, origin: "board_device" as const, boundAgentId: null };
+
+export type ObservedCheckStep = "record" | "status" | "screen" | "keys";
+
+export interface LiveTerminalStatusPatch {
+  readonly state?: HerdrStatus["state"];
+  readonly kind?: string | null;
+  readonly statusText?: string | null;
+  readonly statusMs?: number;
+}
 
 export interface AskTruth {
   readonly question: string;
@@ -41,33 +40,36 @@ export interface ObservedAskSetup {
   readonly screens: readonly string[];
   /** What Claude's status line says about the card; herdr-core reports it and the board shows it as the activity. */
   readonly statusText: string;
+  readonly statusMsg?: string | null;
+  readonly statusState?: HerdrStatus["state"];
+  readonly statusKind?: string | null;
+  readonly statusMs?: number;
+  readonly cwd?: string;
   readonly waitingKind?: "answer" | "approval";
-  /** Input of an AskUserQuestion call the conversation already holds as running (older Claude versions). */
   readonly recordedInput?: Readonly<Record<string, unknown>>;
-  /** Input of a Bash call the conversation holds as running: the command the owner is asked to approve. */
   readonly recordedCommand?: { readonly command: string; readonly description: string };
-  /** Replaces the conversation made from the two fields above, e.g. with the real reader over a record file. */
   readonly conversation?: (board: BoardService) => ConversationService;
-  /** The terminal as herdr-core lists it, asked every time the board looks; none when left out. */
   readonly terminalNow?: () => HerdrTerminal | null;
   readonly homeDir?: string;
+  readonly logger?: ServerLogger;
+  readonly onStep?: (step: ObservedCheckStep) => void;
+  readonly onReadLiveTerminal?: (current: HerdrTerminal) => HerdrTerminal;
+  readonly onAfterKeys?: () => void;
 }
 
 export interface ObservedAsk {
   readonly terminal: RecordedClaudeTerminal;
-  /** Marks every screen read as cut short from now on. */
   cutReadsShort(): void;
-  /** Claude took the answer and went on; later it stops again on whatever the terminal shows by then. */
+  failScreenReads(): void;
+  setLiveStatus(patch: LiveTerminalStatusPatch): void;
   waitAgain(askedAt: string): void;
-  /** Same as `waitAgain`, but the board has not been told yet: only a fresh look at the agent shows it. */
   waitAgainUnnoticed(askedAt: string): void;
-  /** The one question the board lists for this Claude (`GET /questions`), or null when it lists none. */
   list(): Promise<PendingQuestion | null>;
+  listAll(): Promise<readonly PendingQuestion[]>;
   answer(questionId: string, answer: SubmitQuestionAnswerPayload): Promise<AnswerQuestionResult>;
   close(): void;
 }
 
-/** The status text Claude Code 2.1.356 reports while a card is open (always the first question of the call). */
 export function askStatusText(truth: AskTruth): string {
   return `answer: ${truth.question.replace(/\s+/gu, " ")} (${truth.labels.join(" · ")})`;
 }
@@ -91,16 +93,19 @@ function runningBlock(toolName: string, summary: string | null, input: Readonly<
   };
 }
 
-function conversationHolding(blocks: readonly ConversationBlock[]): ConversationService {
+function conversationHolding(blocks: readonly ConversationBlock[], onStep?: (step: ObservedCheckStep) => void): ConversationService {
   const missing = { ok: false as const, code: "AGENT_NOT_FOUND" as const, agentId: AGENT_ID };
   return {
-    getConversation: () => Promise.resolve({
-      ok: true,
-      output: {
-        agentId: AGENT_ID, serverTime: SERVER_TIME, mode: "conversation", sessionId: SESSION_ID, isCurrentSession: true,
-        hasPreviousSessions: false, conversationSeq: 1, hasMoreOlder: false, olderCursor: null, blocks: [...blocks],
-      },
-    }),
+    getConversation: () => {
+      onStep?.("record");
+      return Promise.resolve({
+        ok: true,
+        output: {
+          agentId: AGENT_ID, serverTime: SERVER_TIME, mode: "conversation", sessionId: SESSION_ID, isCurrentSession: true,
+          hasPreviousSessions: false, conversationSeq: 1, hasMoreOlder: false, olderCursor: null, blocks: [...blocks],
+        },
+      });
+    },
     listSessions: () => Promise.resolve(missing),
     getOutput: () => Promise.resolve(missing),
     subscribeConversation: () => missing,
@@ -113,9 +118,54 @@ function conversationHolding(blocks: readonly ConversationBlock[]): Conversation
   };
 }
 
+function wrapConversationStep(inner: ConversationService, onStep?: (step: ObservedCheckStep) => void): ConversationService {
+  if (onStep === undefined) return inner;
+  return {
+    getConversation: (identity, input) => { onStep("record"); return inner.getConversation(identity, input); },
+    listSessions: (identity, agentId) => inner.listSessions(identity, agentId),
+    getOutput: (identity, input) => inner.getOutput(identity, input),
+    ...(inner.getCurrentSessionId !== undefined
+      ? { getCurrentSessionId: (agentId) => inner.getCurrentSessionId?.(agentId) ?? null }
+      : {}),
+    subscribeConversation: (agentId, afterSeq, signal) => inner.subscribeConversation(agentId, afterSeq, signal),
+    capturePreSendWatermark: (agentId) => inner.capturePreSendWatermark(agentId),
+    registerPendingOutboundMessage: (params) => { inner.registerPendingOutboundMessage(params); },
+    untrackOutboundMessage: (agentId, messageId) => { inner.untrackOutboundMessage(agentId, messageId); },
+    nudgeAfterSend: (agentId, preSendSessionId) => { inner.nudgeAfterSend(agentId, preSendSessionId); },
+    trackOutboundMessage: (params) => { inner.trackOutboundMessage(params); },
+    close: () => { inner.close(); },
+  };
+}
+
 interface TerminalState {
   statusSince: string;
+  boardStatusText: string | null;
+  boardStatusMs: number;
+  liveState: HerdrStatus["state"];
+  liveKind: string | null;
+  liveMsg: string | null;
+  liveStatusMs: number;
   cutShort: boolean;
+  screenReadFailed: boolean;
+}
+
+function resolveStatusKind(setup: ObservedAskSetup): string | null {
+  if (setup.statusKind !== undefined) return setup.statusKind;
+  return (setup.waitingKind ?? "answer") === "approval" ? "permission" : "question";
+}
+
+function buildHerdrTerminal(setup: ObservedAskSetup, status: HerdrStatus, statusMs: number): HerdrTerminal {
+  const cwd = setup.cwd ?? `${setup.homeDir ?? DEFAULT_HOME_DIR}/demo-repo`;
+  const custom = setup.terminalNow?.() ?? null;
+  if (custom !== null) return { ...custom, status: custom.status ?? status, status_ms: custom.status_ms ?? statusMs };
+  return HerdrTerminalSchema.parse({
+    address: "t1", name: "hand-started", argv: ["claude"], cwd, state: "live", created_ms: 0, pid: 4242,
+    reported: true, turn: 1, status, status_ms: statusMs, foreground: { pid: 4243, name: "claude", argv: ["claude"], cwd },
+  });
+}
+
+function statusFrom(state: HerdrStatus["state"], kind: string | null, msg: string | null): HerdrStatus {
+  return { state, app: "claude-code", kind, ...(msg !== null ? { msg } : {}) };
 }
 
 function boardOver(
@@ -128,7 +178,7 @@ function boardOver(
   const summary = (): AgentSummary => ({
     id: AGENT_ID, terminalId: TERMINAL_ID, machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: project.id,
     name: "hand-started", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code",
-    status: "waiting", waitingKind: setup.waitingKind ?? "answer", statusSince: state.statusSince, activity: setup.statusText, turnSeq: 1,
+    status: "waiting", waitingKind: setup.waitingKind ?? "answer", statusSince: state.statusSince, activity: state.boardStatusText, turnSeq: 1,
   });
   const machineInfo = { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: "board-host", machineConnected: true };
   return {
@@ -140,11 +190,16 @@ function boardOver(
     listMachineStates: () => [],
     pollMachinesOnce: () => Promise.resolve(),
     pruneExpiredCrashesOnce: () => undefined,
-    getAgentRuntime: () => ({ summary: summary(), project, terminal: setup.terminalNow?.() ?? null, hcAddress: "t1", machineInfo }),
+    getAgentRuntime: () => ({
+      summary: summary(), project, hcAddress: "t1", machineInfo,
+      terminal: buildHerdrTerminal(setup, statusFrom(setup.statusState ?? "blocked", resolveStatusKind(setup), state.boardStatusText), state.boardStatusMs),
+    }),
     getTerminalRuntime: () => null,
     notifyConversationUpdated: () => undefined,
     onAgentLifecycleChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     readTerminalScreen: (terminalId, lines) => {
+      setup.onStep?.("screen");
+      if (state.screenReadFailed) return Promise.resolve({ ok: false, code: "MACHINE_UNREACHABLE", machineCode: LOCAL_MACHINE_CODE });
       const incomplete = state.cutShort || (lines ?? 0) > 0;
       return Promise.resolve({
         ok: true,
@@ -158,36 +213,72 @@ function boardOver(
   };
 }
 
+function makeInitialState(setup: ObservedAskSetup): TerminalState {
+  const initialMs = setup.statusMs ?? Date.parse(FIRST_ASKED_AT);
+  const initialMsg = setup.statusMsg !== undefined ? setup.statusMsg : setup.statusText;
+  return {
+    statusSince: new Date(initialMs).toISOString(), boardStatusText: initialMsg, boardStatusMs: initialMs,
+    liveState: setup.statusState ?? "blocked", liveKind: resolveStatusKind(setup), liveMsg: initialMsg, liveStatusMs: initialMs,
+    cutShort: false, screenReadFailed: false,
+  };
+}
+
+function applyLivePatch(state: TerminalState, patch: LiveTerminalStatusPatch): void {
+  if (patch.state !== undefined) state.liveState = patch.state;
+  if (patch.kind !== undefined) state.liveKind = patch.kind;
+  if (patch.statusText !== undefined) state.liveMsg = patch.statusText;
+  if (patch.statusMs !== undefined) state.liveStatusMs = patch.statusMs;
+}
+
 export function observeHandStartedClaude(setup: ObservedAskSetup): ObservedAsk {
   const terminal = new RecordedClaudeTerminal(setup.screens);
-  const state: TerminalState = { statusSince: FIRST_ASKED_AT, cutShort: false };
+  const state = makeInitialState(setup);
   const listeners = new Set<AgentLifecycleListener>();
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const boardService = boardOver(setup, terminal, state, listeners);
-  const conversationService = setup.conversation?.(boardService) ?? conversationHolding(runningCall(setup));
+  const rawConv = setup.conversation?.(boardService);
+  const conversationService = rawConv !== undefined ? wrapConversationStep(rawConv, setup.onStep) : conversationHolding(runningCall(setup), setup.onStep);
   const service = createQuestionService({
-    boardService,
-    conversationService,
-    ...(setup.homeDir !== undefined ? { homeDir: setup.homeDir } : {}),
+    boardService, conversationService, homeDir: setup.homeDir ?? DEFAULT_HOME_DIR, store,
+    logger: setup.logger ?? createNoopLogger(), now: () => new Date(SERVER_TIME),
     herdrDispatch: {
       sendToTerminal: () => Promise.reject(new Error("the board must not paste text into this terminal")),
       runTerminal: () => Promise.reject(new Error("the board must not start a terminal here")),
+      getTerminal: () => {
+        setup.onStep?.("status");
+        try {
+          const live = buildHerdrTerminal(setup, statusFrom(state.liveState, state.liveKind, state.liveMsg), state.liveStatusMs);
+          return Promise.resolve(setup.onReadLiveTerminal !== undefined ? setup.onReadLiveTerminal(live) : live);
+        } catch (err: unknown) {
+          return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      },
       sendTerminalKeys: ({ keys }) => {
+        setup.onStep?.("keys");
         for (const key of keys) terminal.press(key);
+        setup.onAfterKeys?.();
         return Promise.resolve({ status: "working", turn: 2 });
       },
     },
-    store, logger: createNoopLogger(), now: () => new Date(SERVER_TIME),
   });
   const notify = (status: AgentSummary["status"]): void => {
     for (const listener of listeners) listener({ kind: "updated", agentId: AGENT_ID, status, statusSince: state.statusSince, turnSeq: 1 });
   };
+  const setStopTime = (askedAt: string): void => {
+    const ms = Date.parse(askedAt);
+    state.statusSince = askedAt;
+    state.boardStatusMs = ms;
+    state.liveStatusMs = ms;
+  };
   return {
     terminal,
     cutReadsShort: () => { state.cutShort = true; },
-    waitAgain: (askedAt) => { notify("working"); state.statusSince = askedAt; notify("waiting"); },
-    waitAgainUnnoticed: (askedAt) => { state.statusSince = askedAt; },
+    failScreenReads: () => { state.screenReadFailed = true; },
+    setLiveStatus: (patch) => { applyLivePatch(state, patch); },
+    waitAgain: (askedAt) => { notify("working"); setStopTime(askedAt); notify("waiting"); },
+    waitAgainUnnoticed: setStopTime,
     list: async () => (await service.listQuestions()).questions.find((question) => question.agentId === AGENT_ID) ?? null,
+    listAll: async () => (await service.listQuestions()).questions,
     answer: (questionId, answer) => service.answerQuestion(BOARD_AUTH, { questionId, answer }),
     close: () => { service.close(); conversationService.close(); store.close(); },
   };

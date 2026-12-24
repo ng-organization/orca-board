@@ -40,25 +40,39 @@ export function claudeIdlePromptScreen(transcript: string): ScreenSpec {
   return { kind: "text", text: `${transcript}\n\n${RULE}\n> \n${RULE}\n  ? for shortcuts` };
 }
 
+const PERMISSION_COLS = 120;
+const PERMISSION_RULE = "─".repeat(PERMISSION_COLS);
+const PERMISSION_DASH = "╌".repeat(PERMISSION_COLS);
+
 export interface PermissionPromptSpec {
   readonly command: string;
   readonly description: string;
-  /** false: the two-option form (Yes / No) Claude Code shows when it offers no "don't ask again". */
+  /** false: the two-option form (Yes / No) Claude Code shows when it offers no automatic-allow option. */
   readonly offerAlways: boolean;
 }
 
-/** Claude Code's Bash permission prompt with its "Yes" and "No, and tell Claude..." options. */
+/** Claude Code's dashed Bash permission prompt with its "Yes" and "No" options. */
 export function claudePermissionScreen(spec: PermissionPromptSpec): SelectScreen {
   const options = [
     "Yes",
-    ...(spec.offerAlways ? [`Yes, and don't ask again for ${spec.command} commands in demo-repo`] : []),
-    "No, and tell Claude what to do differently (esc)",
+    ...(spec.offerAlways ? ["Yes, and always allow access to demo-repo from this project"] : []),
+    "No",
   ];
   return {
     kind: "select", indent: " ", cursor: 0, showCursor: true,
-    above: [RULE, " Bash command", "", `   ${spec.command}`, `   ${spec.description}`, "", " Do you want to proceed?"],
+    above: [
+      PERMISSION_RULE,
+      " Bash command",
+      ` ${spec.description}`,
+      "",
+      PERMISSION_DASH,
+      ` ${spec.command}`,
+      PERMISSION_DASH,
+      "",
+      " Do you want to proceed?",
+    ],
     options: options.map((label) => ({ label })),
-    below: ["", " Esc to cancel · Tab to add additional instructions"],
+    below: ["", " tab to amend \u00b7 esc to cancel"],
     after: `● Bash(${spec.command})\n  ⎿  {label}\n\n✻ Running… (esc to interrupt)`,
     afterCancel: `● Bash(${spec.command})\n  ⎿  Interrupted by user\n\n> `,
   };

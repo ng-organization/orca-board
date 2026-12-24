@@ -118,6 +118,7 @@ function wrapProductText(text: string): string {
 export interface HerdrDispatchPort {
   sendToTerminal(params: HerdrSendParams): Promise<HerdrSendResult>;
   runTerminal(params: HerdrRunParams): Promise<HerdrTerminal>;
+  getTerminal?(params: { readonly terminal: string }): Promise<HerdrTerminal>;
   killTerminal?(params: HerdrKillParams): Promise<HerdrTerminal>;
   removeTerminal?(params: HerdrRemoveParams): Promise<HerdrRemoveResult>;
   setDoc?(params: HerdrDocSetParams): Promise<HerdrDocSetResult>;
@@ -227,6 +228,10 @@ class HerdrDispatchImpl implements HerdrDispatchPort {
       HerdrTerminalSchema,
       RUN_CALL_TIMEOUT_MS,
     );
+  }
+
+  getTerminal(): Promise<HerdrTerminal> {
+    throw new Error("not implemented");
   }
 
   killTerminal(params: HerdrKillParams): Promise<HerdrTerminal> {

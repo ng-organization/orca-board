@@ -45,7 +45,8 @@ const LOGIN_AI: FakeAiSpec = {
 
 const HOOK_AI: FakeAiSpec = {
   address: "t4", name: "claude-orca-run", pid: 76_434,
-  status: { state: "blocked", kind: "permission", app: "claude-code", msg: "Claude needs your permission to use Bash" },
+  status: { state: "blocked", kind: "permission", app: "claude-code", msg: "approve Bash: pnpm run build" },
+  statusMs: Date.parse("2026-12-18T08:10:03.000Z"),
   conversation: null,
   screen: claudePermissionScreen({ command: "pnpm run build", description: "构建整个工作区", offerAlways: true }),
 };

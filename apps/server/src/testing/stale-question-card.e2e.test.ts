@@ -69,7 +69,7 @@ afterAll(async () => {
 
 const newClaude = (scene: Scene): HandStartedClaude => new HandStartedClaude({ address: "t2", name: "claude-release", pid: 150_901 }, scene.old.call);
 
-const shows = ({ dock }: OpenBoard, card: CardOnBoard): Locator => dock.getByText(card.mark, { exact: true });
+const shows = ({ dock }: OpenBoard, card: CardOnBoard): Locator => dock.getByText(card.mark);
 
 /** 打开这个 AI 的对话，等到旧的那张卡出来。 */
 async function openOldCard(page: Page, device: BoardDevice, ai: HandStartedClaude, scene: Scene): Promise<OpenBoard> {

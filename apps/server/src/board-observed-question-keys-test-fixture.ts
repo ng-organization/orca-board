@@ -27,6 +27,8 @@ import {
 // #764 fake herdr-core for AIs started by hand (no hook). Every `hc connect` process the backend opens (the
 // read-only client and the dispatch port alike) relays over TCP to the shared FakeHerdrServer instance, so keys
 // pressed on one connection change what the next screen read on another connection returns.
+// - `terminal.get {terminal}`: the terminal's live status (`status.msg`, `status_ms`, `cwd`, `state`), served in both
+//   line-delimited and framed modes by FakeHerdrServer.
 // - `terminal.read {terminal, lines?}`: the terminal's screen, drawn from its current prompt.
 // - `terminal.keys {terminal, keys}` (the real herdr-core params, checked like herdr-core does) drives a select
 //   prompt the way Claude Code does: up/down move the cursor, enter takes the option under it, a digit takes that
@@ -61,6 +63,7 @@ export interface FakeAiSpec {
   readonly name: string;
   readonly pid: number;
   readonly status: Readonly<Record<string, string>>;
+  readonly statusMs?: number;
   /** Claude Code conversation records (JSONL rows); null when the AI has no conversation file. */
   readonly conversation: readonly Record<string, unknown>[] | null;
   readonly screen: ScreenSpec;
@@ -132,7 +135,7 @@ function toAiTerminalSpec(ai: FakeAiSpec, workDir: string, order: number, screen
     argv: ["claude"],
     cwd: workDir,
     createdMs,
-    statusMs: createdMs + 120_000,
+    statusMs: ai.statusMs ?? createdMs + 120_000,
     turn: 1,
     reported: true,
     pid: ai.pid,
@@ -180,6 +183,7 @@ async function startFakeCore(workDir: string, ais: readonly FakeAiSpec[]): Promi
     typed: new Map(ais.map((ai) => [ai.address, []])),
   };
   const handle = await startFakeHerdrServer({
+    framed: true,
     matchTerminalByName: true,
     stripAttachMachinePrefix: true,
     terminals: ais.map((ai, order) => toAiTerminalSpec(ai, workDir, order, renderScreen(cloneScreen(ai.screen)))),

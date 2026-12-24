@@ -33,7 +33,7 @@ export interface ClaudeCall {
 export function bashCall(toolUseId: string, command: string, description: string): ClaudeCall {
   return {
     toolUseId, tool: "Bash", input: { command, description }, screen: claudePermissionScreen({ command, description, offerAlways: false }),
-    status: { state: "blocked", kind: "permission", app: "claude-code", msg: "Claude needs your permission to use Bash" },
+    status: { state: "blocked", kind: "permission", app: "claude-code", msg: `approve Bash: ${command.replace(/\s+/gu, " ").trim()}` },
   };
 }
 
@@ -94,7 +94,7 @@ export class HandStartedClaude {
     this.recorded = setup.recorded !== false;
     this.agentId = `m1:${setup.address}`;
     this.spec = {
-      address: setup.address, name: setup.name, pid: setup.pid, screen: first.screen,
+      address: setup.address, name: setup.name, pid: setup.pid, screen: first.screen, statusMs: FIRST_STOP_MS,
       status: z.record(z.string(), z.string()).parse(first.status),
       conversation: this.recorded ? [said, callRow(first, FIRST_STOP_MS)] : [said],
     };
@@ -179,15 +179,19 @@ export class HandStartedClaude {
 /** 接口列出来的一张卡，原样留着，看板拿到的就是它。 */
 const CardSchema = z.looseObject({
   id: z.string(), agentId: z.string().nullable(), kind: z.string(), answerableOnBoard: z.boolean(),
-  approval: z.looseObject({ command: z.string().nullable() }).optional(),
+  approval: z.looseObject({ command: z.string().nullable().optional(), inputPreview: z.string().nullable().optional() }).optional(),
 });
 export type ShownCard = z.infer<typeof CardSchema>;
 
-/** 看板拉一次全部的题，取这个 AI 那张。 */
-export async function pullCard(board: ObservedBoard, agentId: string): Promise<ShownCard | null> {
+export async function pullAllCards(board: ObservedBoard): Promise<readonly ShownCard[]> {
   const reply = await deviceApi(board.server, "GET", "/questions", { token: board.boardToken });
   if (reply.status !== 200) throw new Error(`listing questions failed with status ${String(reply.status)}: ${reply.text}`);
-  return parseJson(reply.text, z.object({ questions: z.array(CardSchema) })).questions.find((card) => card.agentId === agentId) ?? null;
+  return parseJson(reply.text, z.object({ questions: z.array(CardSchema) })).questions;
+}
+
+/** 看板拉一次全部的题，取这个 AI 那张。 */
+export async function pullCard(board: ObservedBoard, agentId: string): Promise<ShownCard | null> {
+  return (await pullAllCards(board)).find((card) => card.agentId === agentId) ?? null;
 }
 
 /** 反复拉题，直到这个 AI 的卡能点、并且是 `wanted` 要的那张。 */
