@@ -89,6 +89,7 @@ const MERGED_PULL_REQUEST: GithubMergeAdapter = {
     headRefOid: HEAD_COMMIT, baseRefName: "main", requiresMergeQueue: true, isInMergeQueue: false, mergeQueueEntry: null,
     autoMergeRequest: null, repoAllowedMethods: { allowRebaseMerge: true, allowSquashMerge: true, allowMergeCommit: true },
     autoMergeAllowed: true, rollupState: "SUCCESS", rollupMissing: false, failedChecks: [],
+    mergeable: "MERGEABLE", checkResults: [], checksTruncated: false, queueMergeMethod: null, hasMergeCommit: false,
   }),
   executePullRequestMerge: () => Promise.reject(new Error("an already merged pull request must not be merged again")),
 };

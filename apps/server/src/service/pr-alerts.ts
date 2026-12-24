@@ -20,7 +20,7 @@ export function presentProblems(reading: PrReading): PrProblems {
   return { conflict: reading.conflict === true, checks: reading.checks.filter((check) => check.outcome === "red") };
 }
 
-export function hasProblems(problems: PrProblems): boolean {
+function hasProblems(problems: PrProblems): boolean {
   return problems.conflict || problems.checks.length > 0;
 }
 

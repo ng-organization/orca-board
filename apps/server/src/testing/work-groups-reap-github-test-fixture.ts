@@ -124,6 +124,7 @@ function mergeAdapter(prs: readonly FakePr[], prUrl: (pr: FakePr) => string): Gi
         headRefOid: pr.headRefOid, baseRefName: "main", requiresMergeQueue: true, isInMergeQueue: false, mergeQueueEntry: null,
         autoMergeRequest: null, repoAllowedMethods: { allowRebaseMerge: true, allowSquashMerge: true, allowMergeCommit: true },
         autoMergeAllowed: true, rollupState: "SUCCESS", rollupMissing: false, failedChecks: [],
+        mergeable: "MERGEABLE", checkResults: [], checksTruncated: false, queueMergeMethod: null, hasMergeCommit: false,
       });
     },
     executePullRequestMerge: () => Promise.resolve({ ok: false, outcome: "failed", message: "fake GitHub never merges in #1139 tests" }),

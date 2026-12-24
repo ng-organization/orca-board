@@ -86,14 +86,14 @@ async function wakeCurrentLeadTerminal(
   }
 }
 
-export interface MergeNotice {
+interface MergeNotice {
   readonly entryId: string; readonly groupId: WorkGroupDocGroupId; readonly prNumber: number;
   readonly label: TerminalMergeStatus | "stuck"; readonly summary: string; readonly links: string[];
   readonly existingInboxSeq?: number | undefined;
 }
 
 /** Writes one inbox entry and wakes the lead; the same entry id does neither twice. */
-export async function postMergeNotice(
+async function postMergeNotice(
   deps: WorkGroupMergeWatcherDeps,
   notice: MergeNotice,
 ): Promise<{ readonly seq: number; readonly inserted: boolean }> {

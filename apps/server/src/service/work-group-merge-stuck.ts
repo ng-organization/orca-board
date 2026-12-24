@@ -4,7 +4,7 @@ import type { MergeFailedCheck, MergeReason, WorkGroupMergeTaskRecord } from "@o
 import type { InspectPullRequestMergeStateResult, PullRequestMergeStateSnapshot } from "../adapters/github-merge-rules.ts";
 import { advanceAlerts, presentProblems, type PrProblems, type PrReading } from "./pr-alerts.ts";
 
-export function readPullRequest(snapshot: PullRequestMergeStateSnapshot): PrReading {
+function readPullRequest(snapshot: PullRequestMergeStateSnapshot): PrReading {
   const conflict = snapshot.mergeable === "UNKNOWN" ? null : snapshot.mergeable === "CONFLICTING";
   return { headCommit: snapshot.headRefOid, conflict, checks: snapshot.checkResults.filter((check) => check.required) };
 }
