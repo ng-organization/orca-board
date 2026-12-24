@@ -122,15 +122,19 @@ function applyReport(helpers: Helpers, report: string): void {
   if (agentId !== undefined) deleteHelper(helpers, agentId);
 }
 
+function applyCalls(helpers: Helpers, content: unknown): void {
+  for (const block of blocksOf(content)) {
+    if (block.type !== "tool_use" || block.id === undefined || !WATCHED_TOOLS.has(block.name ?? "")) continue;
+    helpers.awaited.set(block.id, block.name ?? "");
+    // A helper the AI waits for is at work until its call returns.
+    if (HELPER_TOOLS.has(block.name ?? "")) helpers.running.set(block.id, null);
+  }
+}
+
 function applyRecord(helpers: Helpers, record: LooseRecord): void {
   if (record.isSidechain === true) return;
   if (record.type === "assistant") {
-    for (const block of blocksOf(record.message?.content)) {
-      if (block.type !== "tool_use" || block.id === undefined || !WATCHED_TOOLS.has(block.name ?? "")) continue;
-      helpers.awaited.set(block.id, block.name ?? "");
-      // A helper the AI waits for is at work until its call returns.
-      if (HELPER_TOOLS.has(block.name ?? "")) helpers.running.set(block.id, null);
-    }
+    applyCalls(helpers, record.message?.content);
   } else if (record.type === "user" && record.origin?.kind === "task-notification") {
     applyReport(helpers, textOf(record.message?.content));
   } else if (record.type === "user") {
