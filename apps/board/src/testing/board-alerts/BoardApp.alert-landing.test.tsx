@@ -301,9 +301,17 @@ it("情形 8（有未发文字时不带 navigate、页面不重开、点提醒�
   await act(async () => { await flushCrossThreadMessages(); });
   scene.reopenAtUrl("/");
   await waitForOverview();
+  await act(async () => { await flushCrossThreadMessages(); await flushCrossThreadMessages(); });
+  await tapSwitchToAgentOnPhone(CLAUDE_COORDINATOR);
+  const restoredTextarea = await screen.findByTestId("composer-textarea");
+  expect(restoredTextarea, "页面重开后回到原来那个对话，找回的字和重开前一字不差").toHaveProperty("value", REAL_DRAFT);
+  await scene.sw().deliverPush(codexPush);
+  expect(shownNavigateUrl(scene.sw().alerts[3]), "重开找回未发草稿时提醒仍不带 navigate").toBeUndefined();
+
+  fireEvent.change(restoredTextarea, { target: { value: "" } });
   await act(async () => { await flushCrossThreadMessages(); });
   await scene.sw().deliverPush(codexPush);
-  expect(shownNavigateUrl(scene.sw().alerts[3]), "页面重新加载后告诉 SW 没有草稿，恢复带 navigate").toBe(codexHref);
+  expect(shownNavigateUrl(scene.sw().alerts[4]), "页面重新加载后清空找回的草稿，告诉 SW 没有草稿，恢复带 navigate").toBe(codexHref);
 });
 
 it("情形 8（有意的取舍钉住）：既有未发内容、系统又没触发 notificationclick 时，只回到前台不切对话，发话框里的字一字不差还在", async () => {

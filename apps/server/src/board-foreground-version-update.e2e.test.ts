@@ -113,6 +113,7 @@ async function draftThenPressReload(
   expect(await textarea.inputValue()).toBe(opts.draft);
   await expectBannerOnTop(page, opts.copy);
 
+  await expect.poll(() => page.evaluate("navigator.serviceWorker.controller !== null")).toBe(true);
   const callsAtPress = health.calls;
   const loaded = page.waitForEvent("load");
   await opts.press(banner.getByRole("button", { name: opts.copy.button }));
@@ -124,12 +125,44 @@ async function draftThenPressReload(
   return callsAtPress;
 }
 
-/** 刷新后的新页面（基线 b2、没有打开对话、没有草稿），后台再升到 b3 → 切回页面；返回页面上的记号是否还在（还在 = 没刷新）。 */
-async function upgradeToB3WithoutDraft(page: Page, health: HealthRoute, callsAtPress: number): Promise<boolean> {
+async function openRestoredConversation(page: Page, press: (target: Locator) => Promise<void>): Promise<Locator> {
+  const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
+  await list.waitFor({ state: "visible", timeout: 8_000 });
+  const toggles = list.locator('[data-testid^="project-row-"] [aria-expanded="false"]').filter({ visible: true });
+  for (let round = 0; round < 32; round += 1) {
+    if ((await toggles.count()) === 0) break;
+    await press(toggles.first());
+  }
+  await press(list.getByTestId(`agent-open-${CONVERSATION_AGENT_ID}`).first());
+  const textarea = page.getByTestId("composer-textarea");
+  await textarea.waitFor({ state: "visible" });
+  return textarea;
+}
+
+/** 刷新后的新页面（基线 b2）：找回原对话草稿后升到 b3 切回页面不自动刷新；清空找回的草稿后再切回页面仍自动刷新到 b3。 */
+async function upgradeToB3WithoutDraft(
+  page: Page,
+  health: HealthRoute,
+  callsAtPress: number,
+  opts: { readonly draft: string; readonly copy: BannerCopy; readonly press: (button: Locator) => Promise<void> },
+): Promise<boolean> {
   await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
-  // 新页面挂载时问过一次 /health（基线 b2）之后再切后台。
+  // 新页面挂载时问过一次 /health（基线 b2）之后再打开原对话并切后台。
   await expect.poll(() => health.calls).toBeGreaterThan(callsAtPress);
+  const textarea = await openRestoredConversation(page, opts.press);
+  await expect.poll(() => textarea.inputValue(), { message: "draft restored verbatim after manual reload" }).toBe(opts.draft);
+
   await page.evaluate(`window[${JSON.stringify(MARKER)}] = true`);
+  const callsBeforeBlockedB3 = health.calls;
+  await switchAwayAndBack(page, health, "b3");
+  await expect.poll(() => health.calls).toBeGreaterThan(callsBeforeBlockedB3);
+  const banner = page.locator('[role="status"], [role="alert"]').filter({ hasText: opts.copy.text }).filter({ visible: true }).first();
+  await banner.waitFor({ state: "visible" });
+  expect(await readMarker(page), "no auto reload to b3 while restored draft is unsent").toBe(true);
+  expect(await textarea.inputValue()).toBe(opts.draft);
+
+  await textarea.fill("");
+  expect(await textarea.inputValue()).toBe("");
   const loaded = page.waitForEvent("load");
   await switchAwayAndBack(page, health, "b3");
   await loaded;
@@ -140,8 +173,9 @@ it("#844 AC2（390×844 触屏、中文）：有中文草稿时切回页面 /hea
   await withU19Board({ viewport: U19_MOBILE, locale: "zh-CN", touch: true }, async ({ page }) => {
     const health: HealthRoute = { buildId: "b1", calls: 0 };
     await routeHealth(page.context(), health);
-    const callsAtPress = await draftThenPressReload(page, health, { draft: ZH_DRAFT, copy: ZH_COPY, press: (button) => button.tap() });
-    expect(await upgradeToB3WithoutDraft(page, health, callsAtPress), "AC4: still auto reloads to b3").toBe(false);
+    const opts = { draft: ZH_DRAFT, copy: ZH_COPY, press: (button: Locator) => button.tap() };
+    const callsAtPress = await draftThenPressReload(page, health, opts);
+    expect(await upgradeToB3WithoutDraft(page, health, callsAtPress, opts), "AC4: still auto reloads to b3").toBe(false);
   });
 });
 
@@ -149,7 +183,8 @@ it("#844 AC2（1280×800 桌面、英文）：有草稿时切回页面 /health �
   await withU19Board({ viewport: U19_DESKTOP, locale: "en" }, async ({ page }) => {
     const health: HealthRoute = { buildId: "b1", calls: 0 };
     await routeHealth(page.context(), health);
-    const callsAtPress = await draftThenPressReload(page, health, { draft: EN_DRAFT, copy: EN_COPY, press: (button) => button.click() });
-    expect(await upgradeToB3WithoutDraft(page, health, callsAtPress), "AC4: still auto reloads to b3").toBe(false);
+    const opts = { draft: EN_DRAFT, copy: EN_COPY, press: (button: Locator) => button.click() };
+    const callsAtPress = await draftThenPressReload(page, health, opts);
+    expect(await upgradeToB3WithoutDraft(page, health, callsAtPress, opts), "AC4: still auto reloads to b3").toBe(false);
   });
 });
