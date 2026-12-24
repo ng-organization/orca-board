@@ -183,12 +183,15 @@ async function readForPrint(read: Promise<string>): Promise<string> {
   }
 }
 
+const ROWS_NOW = `JSON.stringify([...document.querySelectorAll('[data-testid^="project-row-"]')].map((el) => { const box = el.getBoundingClientRect(), css = getComputedStyle(el); return el.getAttribute("data-testid") + " " + box.width + "x" + box.height + " visibility=" + css.visibility + " display=" + css.display + " checkVisibility=" + el.checkVisibility(); }))`;
+
 async function printScene(page: Page, pinCalls: readonly string[]): Promise<void> {
-  const [inPage, alerts] = await Promise.all([
+  const [inPage, alerts, rows] = await Promise.all([
     readForPrint(page.evaluate("JSON.stringify(window.__scene, null, 1)").then(String)),
     readForPrint(page.locator('[role="alert"], [data-testid="offline-notice"]').allInnerTexts().then((texts) => JSON.stringify(texts))),
+    readForPrint(page.evaluate(ROWS_NOW).then(String)),
   ]);
-  process.stderr.write(["===== compact board scene", inPage, ...pinCalls, `alerts ${alerts}`, "=====", ""].join("\n"));
+  process.stderr.write(["===== compact board scene", inPage, ...pinCalls, `alerts ${alerts}`, `project rows ${rows}`, `url ${page.url().replace(/code=[^&]*/, "code=…")}`, "=====", ""].join("\n"));
 }
 
 export interface CompactBoard {
