@@ -2,10 +2,11 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
+import { WORKSPACE_PACKAGE_NAMES } from "../install-shims/shim-snapshot-bundle.ts";
 
 const PACKAGES_DIR = resolve(import.meta.dirname, "..", "..", "..", "packages");
 
-it.each(["contract", "host-runtime", "leak-scan", "outbound-args"])("%s 的源码里没有只为副作用的 import", async (pkg) => {
+it.each(WORKSPACE_PACKAGE_NAMES)("%s 的源码里没有只为副作用的 import", async (pkg) => {
   const srcDir = join(PACKAGES_DIR, pkg, "src");
   const names = (await readdir(srcDir, { recursive: true })).filter(
     (name) => /\.tsx?$/u.test(name) && !/\.test\.|test-fixture|e2e-helper/u.test(name),

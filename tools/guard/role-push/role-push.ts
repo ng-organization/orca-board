@@ -8,7 +8,7 @@ import {
   type GitPushJudgement,
   type ParsedGitRefspec,
 } from "@orca-board/outbound-args";
-import type { PrePushUpdate } from "../../guard-shared.ts";
+import type { PrePushUpdate } from "../scan/types.ts";
 import { isZeroSha } from "../scan/types.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
