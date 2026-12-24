@@ -46,7 +46,7 @@ it("核对设备的接口逐项返回结果，全过时 ok 为 true", async () =
 });
 
 it.each([
-  { name: "hc 过旧", broken: { hcVersion: "hc 0.1.20" }, id: "hc_version", fix: /hc machine update box2/u },
+  { name: "hc 过旧", broken: { hcVersion: "hc 0.1.20" }, id: "hc_version", fix: /device \\?"box2\\?" and run `hc update` there/u },
   { name: "gh 没登录", broken: { ghAuthed: false }, id: "gh_auth", fix: /gh auth login/u },
 ] satisfies readonly { name: string; broken: Partial<DeviceProfile>; id: string; fix: RegExp }[])("设备没过（$name）：核对接口给出修法；派角色拒派，写明是哪一项、怎么修，什么都不留下", async ({ broken, id, fix }) => {
   const env = await startMemorySpawn();
