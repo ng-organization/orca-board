@@ -1,6 +1,7 @@
 // 返回里的收件箱编号带着代号写法的地址（`m2/t41#1`），库里记的是设备名（`box2/t41#1`）。
 // 照返回的编号改问、答复要走得通：经真后台、真 HTTP，组收件箱和调度收件箱各走一遍。
 import { join } from "node:path";
+import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { addMember, report, startGroup } from "./work-group-api-test-fixture.ts";
@@ -9,6 +10,8 @@ import { call, createHarness, createIsolatedHome, okJson, runCleanups, startIsol
 afterEach(runCleanups);
 
 const MEMBER = "m2:t41";
+/** 匹配器的类型是 any，收成 unknown 再放进对象里。 */
+const objectWith = (shape: object): unknown => expect.objectContaining(shape);
 
 const EntryIdSchema = z.looseObject({ entryId: z.string() });
 const DispatchEntrySchema = z.looseObject({ entry: z.looseObject({ id: z.string() }) });
@@ -68,7 +71,7 @@ it("真有一台设备叫 m2 时，m2 开头的编号认出两台设备：答复
   expect(first).toBe("m2/t41#1");
   const refusal = { code: "INVALID_INPUT", message: 'This entry id is ambiguous: the part before "/" is the name of one device and also the machine code of another device. Nothing was done. An AI cannot refer to this entry; only the owner can answer it on the board.' };
   const answered = await call(server, "POST", "/work-groups/answer", { entryId: first, text: "甲" });
-  expect([answered.status, JSON.parse(answered.text)]).toEqual([400, expect.objectContaining({ ...refusal, data: expect.objectContaining({ params: { field: "entryId" } }) })]);
+  expect([answered.status, parseJson(answered.text, z.unknown())]).toEqual([400, expect.objectContaining({ ...refusal, data: objectWith({ params: { field: "entryId" } }) })]);
   const asked = await report(server, groupId, MEMBER, 2, decide("再问", first));
-  expect([asked.status, JSON.parse(asked.text)]).toEqual([400, expect.objectContaining({ ...refusal, data: expect.objectContaining({ params: { field: "report.replaces" } }) })]);
+  expect([asked.status, parseJson(asked.text, z.unknown())]).toEqual([400, expect.objectContaining({ ...refusal, data: objectWith({ params: { field: "report.replaces" } }) })]);
 });
