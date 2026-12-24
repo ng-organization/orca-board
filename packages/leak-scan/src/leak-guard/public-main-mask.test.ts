@@ -127,3 +127,39 @@ describe("public-main mask", () => {
     expect(runs.map((r) => r.map((t) => t.norm))).toEqual([["keep1", "keep2", "keep3"]]);
   });
 });
+
+describe("public paths: samples", () => {
+  const first = "kit/depot/amber/intake-ledger.ts";
+  const second = "kit/depot/birch/intake-ledger.ts";
+
+  function matched(text: string): boolean {
+    const matcher = createOwnerQuoteMatcher();
+    matcher.addOwnerMessage(`${first}\n${second}`);
+    const k = DEFAULT_OWNER_QUOTE_SHINGLE_K;
+    const index = new Map<string, ShinglePosting[]>();
+    const said = tokenizeMixedUnits(`${first}\n${second}`);
+    for (let pos = 0; pos + k <= said.length; pos += 1) {
+      const key = buildShingleKey(said, pos, k);
+      index.set(key, [...(index.get(key) ?? []), { docIdx: 0, pos }]);
+    }
+    const publicMain: PublicMainPostingLookup = Object.assign(() => undefined, {
+      isPublicPath: (path: string) => path === first || path === second,
+    });
+    return inspectTextWithPostingLookup({
+      text,
+      lookupPostings: (key) => index.get(key),
+      lookupPublicMainPostings: publicMain,
+    }).matched;
+  }
+
+  it("releases a clean list", () => {
+    expect(matched(`${first}\n${second}`)).toBe(false);
+  });
+
+  it.each([
+    ["sample 1", `${first} \`zz\` ${second}`],
+    ["sample 2", `> ${first}\n> ${second}`],
+  ])("keeps blocking %s", (label, text) => {
+    expect(matched(text), label).toBe(true);
+  });
+});
