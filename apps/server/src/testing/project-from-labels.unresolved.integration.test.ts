@@ -89,8 +89,8 @@ it("验收 5 标签写的是另一台电脑的本地项目：本机终端照标�
       expect(res.status, text.slice(0, 300)).toBe(200);
       const listed = parseJson(text, ListAgentsOutputSchema);
       expect(listed.projects.find((project) => project.id === solo.id)?.agents.map((agent) => agent.id).sort()).toEqual(["m1:t1", "m1:t2"]);
-      expect(placesOf(stream, "m2:t1"), "写项目名的远端终端推送过，但没进过 solo").toEqual([expect.not.stringContaining("solo")]);
-      expect(placesOf(stream, "m2:t2"), "写项目号的远端终端推送过，但没进过 solo").toEqual([expect.not.stringContaining("solo")]);
+      await expect.poll(() => placesOf(stream, "m2:t1"), { ...SETTLE, message: "写项目名的远端终端推送过，但没进过 solo" }).toEqual(["resolving", "other"]);
+      await expect.poll(() => placesOf(stream, "m2:t2"), { ...SETTLE, message: "写项目号的远端终端推送过，但没进过 solo" }).toEqual(["resolving", "other"]);
     });
   });
 });
