@@ -62,7 +62,7 @@ describe("解散收登记的工作目录", () => {
   it.each([
     { status: "dirty_preserved", answers: { status: fakeHcExecResult({ stdout: "?? new.md\n" }) } },
     { status: "branch_changed_preserved", answers: { "symbolic-ref": fakeHcExecResult({ stdout: "refs/heads/feat/2\n" }) } },
-    { status: "unmerged_preserved", answers: { gh: fakeHcExecResult({ stdout: "[]" }) } },
+    { status: "unmerged_preserved", answers: { gh: fakeHcExecResult({ stdout: "[]" }), "merge-base": fakeHcExecResult({ code: 1 }) } },
     { status: "check_failed_preserved", answers: { gh: fakeHcExecResult({ code: 1, stderr: "offline" }) } },
   ])("不带 force：$status，一条删除命令都不发", async ({ status, answers }) => {
     const { steps, deps } = fakeMachine(answers);
