@@ -206,10 +206,10 @@ it("scans backward beyond the initial 256KB tail chunk without overwriting newer
 });
 
 it("does not duplicate existing --effort flags or touch non-claude/non-agy adapters", () => {
-  expect(appendExplicitEffortArg(["claude", "--effort", "low"], { effort: "max" }, { adapter: "builtin:claude_code" })).toEqual(["claude", "--effort", "low"]);
-  expect(appendExplicitEffortArg(["agy", "--effort=high"], { effort: "xhigh" }, { adapter: "builtin:agy" })).toEqual(["agy", "--effort=high"]);
-  expect(appendExplicitEffortArg(["codex", "--model", "x"], { effort: "max" }, { adapter: "builtin:codex" })).toEqual(["codex", "--model", "x"]);
-  expect(appendExplicitEffortArg(["agy", "--model", "gemini-helium-high"], { effort: "xhigh" }, { adapter: "builtin:agy" })).toEqual([
-    "agy", "--model", "gemini-helium-high", "--effort", "xhigh",
+  expect(appendExplicitEffortArg(["claude", "--effort", "low"], { effort: "max", model: "claude-opus-5-5" }, { adapter: "builtin:claude_code" })).toEqual(["claude", "--effort", "low"]);
+  expect(appendExplicitEffortArg(["agy", "--effort=high"], { effort: "xhigh", model: "gemini-helium" }, { adapter: "builtin:agy" })).toEqual(["agy", "--effort=high"]);
+  expect(appendExplicitEffortArg(["codex", "--model", "x"], { effort: "max", model: "x" }, { adapter: "builtin:codex" })).toEqual(["codex", "--model", "x"]);
+  expect(appendExplicitEffortArg(["agy", "--model", "gemini-helium-high"], { effort: "xhigh", model: "gemini-helium-high" }, { adapter: "builtin:agy" })).toEqual([
+    "agy", "--model", "gemini-helium-high",
   ]);
 });
