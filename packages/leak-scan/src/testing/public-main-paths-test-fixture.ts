@@ -21,7 +21,7 @@ import {
   resolveNonShimGitBinary,
   resolveRemoteMainTree,
   type PublicMainSession,
-} from "../../index.ts";
+} from "../index.ts";
 
 export interface World {
   readonly root: string;
