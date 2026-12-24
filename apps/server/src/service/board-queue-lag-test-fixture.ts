@@ -12,7 +12,7 @@ import { vi } from "vitest";
 import type { SessionLocateResult, SessionLocatorPort } from "../adapters/conversation-types.ts";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type {
-  HerdrExecResult, HerdrMachineView, HerdrSetTerminalLabelsParams, HerdrStatus, HerdrTerminal, RemoteExecParams,
+  HerdrExecResult, HerdrMachineView, HerdrReadResult, HerdrSetTerminalLabelsParams, HerdrStatus, HerdrTerminal, RemoteExecParams,
 } from "../adapters/herdr-types.ts";
 import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
 import { createSqliteStore, type StoragePort } from "../adapters/sqlite-store.ts";
@@ -51,6 +51,9 @@ export class LagCore extends FakeHerdrClient {
   respond: (params: RemoteExecParams) => HerdrExecResult = () => fakeHcExecResult();
   private readonly waiting = new Set<PendingRead>();
   private readonly deliveries: Promise<void>[] = [];
+
+  /** 读得到、什么都没停在屏上。读不到屏的 Claude 终端看板不标「已完成待接手」。 */
+  readTerminalScreen = (): Promise<HerdrReadResult> => Promise.resolve({ text: "", complete: true, how: "plain" });
 
   override execOnMachine(params?: RemoteExecParams): Promise<HerdrExecResult> {
     if (params === undefined) return super.execOnMachine();

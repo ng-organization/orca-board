@@ -106,6 +106,8 @@ export class SceneCore {
       },
       listTerminals: () => Promise.resolve({ terminals: this.list(), hidden_finished: 0, machines: [] }),
       listMachines: () => Promise.resolve([]),
+      // 读得到、什么都没停在屏上。读不到屏的 Claude 终端看板不标「已完成待接手」。
+      readTerminalScreen: () => Promise.resolve({ text: "", complete: true, how: "plain" }),
     };
   }
 
