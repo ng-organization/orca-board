@@ -27,7 +27,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import type { DesktopRegistryPath } from "./work-group-desktop-registry.ts";
 import { cleanupDisbandedRosterAssets } from "./work-group-disband-cleanup.ts";
-import { cleanupRegisteredWorktrees, dropRegisteredBranches, stopOwnLead } from "./work-group-disband-own.ts";
+import { cleanupRegisteredWorktrees, dropRegisteredBranches, stopLeadAndBase } from "./work-group-disband-own.ts";
 import { DocBackendUnavailableError, casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { parseRoleLabelOrDefault } from "./work-group-inbox.ts";
 import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
@@ -290,8 +290,8 @@ export async function disbandWorkGroupInDocs(
   });
   await updateIndexDoc(ctx, input.groupId, "remove");
   notifyInboxChanged(ctx.herdrClient, { projectId: rosterDoc.value.projectId, groupId: input.groupId });
-  // 负责人最后关：解散常常就是他自己叫的。
-  await stopOwnLead(ctx, rosterDoc.value, machineCtx, {
+  // 终端最后关，负责人在前：解散常常就是他自己叫的。
+  await stopLeadAndBase(ctx, rosterDoc.value, machineCtx, {
     listTerminals: async () => (await ctx.herdrClient.listTerminals(true)).terminals,
     readRosters: async () => (await listWorkGroupsFromDocs(ctx)).workGroups,
     stop: (address) => stopMemberTerminal(ctx.herdrDispatch, address),

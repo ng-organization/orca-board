@@ -21,13 +21,13 @@ describe("解散时关哪些不在花名册里的终端 (#1380)", () => {
   });
 
   it.each([
-    { when: "只有本组在用", terminals: [base, child("t1", GROUP)], others: [], found: "t5" },
-    { when: "下面还有别的组的人", terminals: [base, child("t1", GROUP), child("t2", OTHER)], others: [], found: undefined },
-    { when: "别的组的人已经结束", terminals: [base, child("t2", OTHER, { state: "finished" })], others: [], found: "t5" },
-    { when: "别的组的负责人不在了，可能要重新起", terminals: [base], others: ["m1:t2"], found: undefined },
-    { when: "别的组用的是借来的负责人，不在底座下面", terminals: [base, terminal("t2")], others: ["m1:t2"], found: "t5" },
+    { when: "没有别的组、下面没人", terminals: [base], others: [], found: "t5" },
+    { when: "下面的人都结束了", terminals: [base, child("t2", OTHER, { state: "finished" })], others: [], found: "t5" },
+    { when: "下面还有本组的人", terminals: [base, child("t1", GROUP)], others: [], found: undefined },
+    { when: "下面还有别的终端", terminals: [base, terminal("t2", { parent: "t5" })], others: [], found: undefined },
+    { when: "还有别的组，负责人是借来的、不在底座下面", terminals: [base, terminal("t2")], others: ["m1:t2"], found: undefined },
     { when: "同名但不是底座", terminals: [terminal("t5", { name: ORCA_BASE_TERMINAL_NAME })], others: [], found: undefined },
   ])("底座：$when → $found", ({ terminals, others, found }) => {
-    expect(findUnusedBase({ groupId: GROUP, otherRosters: others.map((leadTerminalId) => ({ leadTerminalId })), terminals, machineCtx })?.address).toBe(found);
+    expect(findUnusedBase({ otherRosters: others.map((leadTerminalId) => ({ leadTerminalId })), terminals, machineCtx })?.address).toBe(found);
   });
 });
