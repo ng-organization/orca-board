@@ -130,7 +130,8 @@ class IssueCloser {
       for (const { member } of mine) this.log("work_group_close_member_no_worktree", member);
       return { closed: [], keepTrees: true };
     }
-    if (!(await this.treesPassed())) return { closed: [], keepTrees: true };
+    // 没有要关、要等的人时不整单留：交给收目录那一步逐个判，没过的那个它自己会挡。
+    if (!(await this.treesPassed())) return { closed: [], keepTrees: mine.length > 0 || unseen.length > 0 };
     for (const { member } of unseen) this.log("work_group_close_member_machine_offline", member);
     const closed: ClosableMember[] = [];
     for (const { member } of childrenFirst(mine, view)) if ((await this.closeSafely(member)).closed) closed.push(member);

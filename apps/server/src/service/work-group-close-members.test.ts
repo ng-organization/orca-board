@@ -202,10 +202,15 @@ describe("谁不许关 (#1380)", () => {
     expect(await world.close([member("t11", { agentId: WORKER })], { pendingCleanupDirs: [dir(101)] })).toEqual({ closed: ["t11"], keepTrees: false });
   });
 
-  it("他的机器连不上：不关，目录留着", async () => {
-    const world = new World();
-    const remote = { machineCode: "m2", dirPath: "/tmp/stage", agentId: REMOTE_WORKER, issueNumber: 101 };
-    expect(await world.close([member("t11", { terminalId: "m2:t11", address: "box2/t11", agentId: REMOTE_WORKER })], { pendingCleanupDirs: [remote] })).toEqual({ closed: [], keepTrees: true });
+  const away = member("t11", { terminalId: "m2:t11", address: "box2/t11", agentId: REMOTE_WORKER });
+  it.each([
+    { when: "要等的人机器连不上、目录都过", members: [away], problem: null, keepTrees: true },
+    { when: "要等的人机器连不上、目录没过", members: [away], problem: DIRTY, keepTrees: true },
+    { when: "没有要关要等的人、里面待着别的终端、目录没过", members: [], problem: DIRTY, keepTrees: false },
+  ])("$when：不关，整单留不留目录要对", async ({ members, problem, keepTrees }) => {
+    const world = new World(terminal("t90", { labels: {} }));
+    world.problem = problem;
+    expect(await world.close(members, { pendingCleanupDirs: [{ ...dir(101), agentId: REMOTE_WORKER }] })).toEqual({ closed: [], keepTrees });
   });
 });
 
