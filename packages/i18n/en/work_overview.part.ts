@@ -46,7 +46,7 @@ export const part = defineTranslation<typeof zhCnPart>()({
   "work_overview.stage_ejected": "Ejected",
   "work_overview.stage_pr_closed": "PR closed",
 
-  "work_overview.split_summary": "{started} of {total} sub-issues in progress",
+  "work_overview.split_summary": "Split into {total}, {started} in progress",
   "work_overview.expand_children": "Expand sub-issues of #{number}",
   "work_overview.collapse_children": "Collapse sub-issues of #{number}",
   "work_overview.waits_for_issue": "Waiting for #{number} in the same work group",
