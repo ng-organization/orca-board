@@ -136,6 +136,68 @@ function fakeTerminal(params: HerdrRunParams): HerdrTerminal {
   };
 }
 
+interface DispatchRecord {
+  readonly runs: HerdrRunParams[];
+  readonly writes: Array<{ readonly path: string; readonly content: string }>;
+  readonly order: string[];
+}
+
+function fakeDispatch(terminals: Map<string, HerdrTerminal>, record: DispatchRecord): HerdrDispatchPort {
+  return {
+    sendToTerminal: ({ terminal }) => {
+      const sent = terminals.get(terminal);
+      if (sent === undefined) return Promise.reject(new Error(`no terminal ${terminal}`));
+      const status = { state: "working", app: "fake" } as const;
+      terminals.set(terminal, { ...sent, status, turn: sent.turn + 1 });
+      return Promise.resolve({ started: true, status, turn: sent.turn + 1 });
+    },
+    killTerminal: ({ terminal }) => {
+      const killed = terminals.get(terminal);
+      if (killed === undefined) return Promise.reject(new Error(`no terminal ${terminal}`));
+      const finished: HerdrTerminal = { ...killed, state: "finished" };
+      terminals.set(terminal, finished);
+      return Promise.resolve(finished);
+    },
+    runTerminal: (params) => {
+      record.runs.push(params);
+      record.order.push("run");
+      const terminal = fakeTerminal(params);
+      terminals.set(terminal.address, terminal);
+      return Promise.resolve(terminal);
+    },
+    writeFile: (params) => {
+      record.writes.push({ path: params.path, content: Buffer.from(params.dataBase64, "base64").toString("utf8") });
+      return Promise.resolve({ ok: true, path: params.path, bytes: 0 });
+    },
+  };
+}
+
+interface ClientRecord {
+  readonly execs: string[][];
+  readonly order: string[];
+  readonly modelsStdout: string;
+  readonly machines: readonly HerdrMachineView[] | undefined;
+  readonly exec: ((argv: readonly string[]) => HerdrExecResult | undefined) | undefined;
+}
+
+function fakeClient(terminals: Map<string, HerdrTerminal>, record: ClientRecord): HerdrClientPort {
+  const machines = [...(record.machines ?? [])];
+  return {
+    start: () => Promise.resolve(),
+    close: () => Promise.resolve(),
+    isConnected: () => true,
+    listMachines: () => Promise.resolve(machines),
+    listTerminals: () => Promise.resolve({ terminals: [...terminals.values()], hidden_finished: 0, machines }),
+    readTerminalScreen: () => Promise.resolve({ text: "", complete: true, how: "plain" }),
+    execOnMachine: (params) => {
+      record.execs.push([...params.argv]);
+      record.order.push(params.argv[0] ?? "exec");
+      const made = params.argv[0] === "mktemp" ? `${(params.argv.at(-1) ?? "").replace(/X+$/u, "AbCdEf0123")}\n` : undefined;
+      return Promise.resolve(record.exec?.(params.argv) ?? fakeHcExecResult({ stdout: made ?? record.modelsStdout }));
+    },
+  };
+}
+
 export function makeDeps(options: {
   readonly identity?: Identity;
   readonly roles?: readonly RoleEntry[];
@@ -158,48 +220,8 @@ export function makeDeps(options: {
   const writes: Array<{ readonly path: string; readonly content: string }> = [];
   const terminals = new Map<string, HerdrTerminal>();
   const modelsStdout = options.modelsStdout ?? "gemini-4-neon-high\nclaude-opus-5-5\n";
-  const herdrDispatch: HerdrDispatchPort = {
-    sendToTerminal: ({ terminal }) => {
-      const sent = terminals.get(terminal);
-      if (sent === undefined) return Promise.reject(new Error(`no terminal ${terminal}`));
-      const status = { state: "working", app: "fake" } as const;
-      terminals.set(terminal, { ...sent, status, turn: sent.turn + 1 });
-      return Promise.resolve({ started: true, status, turn: sent.turn + 1 });
-    },
-    killTerminal: ({ terminal }) => {
-      const killed = terminals.get(terminal);
-      if (killed === undefined) return Promise.reject(new Error(`no terminal ${terminal}`));
-      const finished: HerdrTerminal = { ...killed, state: "finished" };
-      terminals.set(terminal, finished);
-      return Promise.resolve(finished);
-    },
-    runTerminal: (params) => {
-      runs.push(params);
-      order.push("run");
-      const terminal = fakeTerminal(params);
-      terminals.set(terminal.address, terminal);
-      return Promise.resolve(terminal);
-    },
-    writeFile: (params) => {
-      writes.push({ path: params.path, content: Buffer.from(params.dataBase64, "base64").toString("utf8") });
-      return Promise.resolve({ ok: true, path: params.path, bytes: 0 });
-    },
-  };
-  const machines = [...(options.machines ?? [])];
-  const herdrClient: HerdrClientPort = {
-    start: () => Promise.resolve(),
-    close: () => Promise.resolve(),
-    isConnected: () => true,
-    listMachines: () => Promise.resolve(machines),
-    listTerminals: () => Promise.resolve({ terminals: [...terminals.values()], hidden_finished: 0, machines }),
-    readTerminalScreen: () => Promise.resolve({ text: "", complete: true, how: "plain" }),
-    execOnMachine: (params) => {
-      execs.push([...params.argv]);
-      order.push(params.argv[0] ?? "exec");
-      const made = params.argv[0] === "mktemp" ? `${(params.argv.at(-1) ?? "").replace(/X+$/u, "AbCdEf0123")}\n` : undefined;
-      return Promise.resolve(options.exec?.(params.argv) ?? fakeHcExecResult({ stdout: made ?? modelsStdout }));
-    },
-  };
+  const herdrDispatch = fakeDispatch(terminals, { runs, writes, order });
+  const herdrClient = fakeClient(terminals, { execs, order, modelsStdout, machines: options.machines, exec: options.exec });
   const deps = {
     herdrClient,
     logger: createNoopLogger(),

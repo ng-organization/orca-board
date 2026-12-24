@@ -20,7 +20,7 @@ const REAL_ON_BOX2 = "/srv/box2-disk/side-task";
 
 /** 问要起的目录的真实位置时，两台电脑各答各的。 */
 function splitRealPaths({ spawn: { client } }: SideHarness): void {
-  const exec = client.execOnMachine;
+  const exec = client.execOnMachine.bind(client);
   client.execOnMachine = (params) => {
     if (!params.argv.includes(SIDE_CWD) || !params.argv.join(" ").includes("pwd -P")) return exec(params);
     const real = params.machineName === LOCAL_MACHINE_CODE ? REAL_ON_MASTER : REAL_ON_BOX2;
@@ -62,7 +62,7 @@ it.each(["mkdir", "chmod", "mktemp"])("放文件时 %s 没成：写明哪一步�
   const h = await createSideHarness();
   const server = await bootSide(h);
   const { client } = h.spawn;
-  const exec = client.execOnMachine;
+  const exec = client.execOnMachine.bind(client);
   client.execOnMachine = (params) => params.argv[0] === command ? Promise.reject(new Error(RAW)) : exec(params);
   const res = await startSide(h, server, { cwd: undefined });
   expect(res.status, res.text).toBeGreaterThanOrEqual(400);
