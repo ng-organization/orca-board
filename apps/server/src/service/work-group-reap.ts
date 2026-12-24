@@ -60,7 +60,7 @@ export interface WorktreeReapGate {
  * 工作目录看全部单（靠合入证据挡未合入的），临时目录与会话只收「能证明成员已退出」的，
  * 验收临时目录只在 `worktrees` 为 true 时收「能证明单已完结」的。
  */
-export interface ReapScope {
+interface ReapScope {
   readonly issueNumber: number | null;
   readonly worktrees: boolean;
   readonly gate?: WorktreeReapGate;
