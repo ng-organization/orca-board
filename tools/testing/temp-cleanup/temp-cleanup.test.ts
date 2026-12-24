@@ -91,13 +91,27 @@ describe("temp-cleanup-config", () => {
     expect(isAbsolute(resolveDefaultCompileCacheDir({}, "linux"))).toBe(true);
     expect(isAbsolute(resolveDefaultCompileCacheDir({}, "win32"))).toBe(true);
   });
+});
 
+describe("temp-cleanup-config 编译缓存目录沿用外层", () => {
   it("#1729 隔离运行里继承到绝对路径的 NODE_COMPILE_CACHE 就沿用，不跟着用例的 XDG_CACHE_HOME 走", () => {
     const config = resolveTempCleanupConfig(
       { [ORCA_ISOLATED_RUN_ENV]: "1", NODE_COMPILE_CACHE: "/var/cache/outer", XDG_CACHE_HOME: "/var/tmp/case/cache" },
       { platform: "linux" },
     );
     expect(config.compileCacheDir).toBe("/var/cache/outer");
+  });
+
+  it("#1729 不是隔离运行就不沿用继承到的 NODE_COMPILE_CACHE，照旧用平台默认", () => {
+    const env = { NODE_COMPILE_CACHE: "/var/cache/developer-own", XDG_CACHE_HOME: "/var/tmp/case/cache" };
+    expect(resolveTempCleanupConfig(env, { platform: "linux" }).compileCacheDir)
+      .toBe(resolveDefaultCompileCacheDir(env, "linux"));
+  });
+
+  it("#1729 隔离运行里继承到的不是绝对路径就不沿用，照旧用平台默认", () => {
+    const env = { [ORCA_ISOLATED_RUN_ENV]: "1", NODE_COMPILE_CACHE: "relative/cache", XDG_CACHE_HOME: "/var/tmp/case/cache" };
+    expect(resolveTempCleanupConfig(env, { platform: "linux" }).compileCacheDir)
+      .toBe(resolveDefaultCompileCacheDir(env, "linux"));
   });
 });
 
