@@ -31,7 +31,7 @@ const TASK = `merge:${GROUP}#7:ab12cd34`;
 const REPORT = { groupId: GROUP, terminalId: "m2:t_9", seq: 1 };
 const REPORT_ID = `${GROUP}/m2:t_9#1`;
 const TERMINAL = { terminalId: "m2:t_9", createdMs: 1766400000000 };
-const verdict = { terminal: TERMINAL, commit: COMMIT, fallbackId: REPORT_ID };
+const verdict = { groupId: GROUP, terminal: TERMINAL, commit: COMMIT, fallbackId: REPORT_ID };
 
 const IDS: Readonly<Record<JournalEntryKind, readonly [generated: string, expected: string]>> = {
   group_started: [groupStartedJournalId(GROUP), GROUP],
@@ -41,10 +41,10 @@ const IDS: Readonly<Record<JournalEntryKind, readonly [generated: string, expect
   reported: [reportedJournalId(REPORT), REPORT_ID],
   report_label_only: [reportLabelOnlyJournalId(REPORT), REPORT_ID],
   handed_over: [handedOverJournalId(REPORT), `${REPORT_ID}/handed_over`],
-  review_passed: [verdictJournalId({ ...verdict, kind: "review_passed" }), `review/m2:t_9@1766400000000/${COMMIT}/passed`],
+  review_passed: [verdictJournalId({ ...verdict, kind: "review_passed" }), `review/${GROUP}/m2:t_9@1766400000000/${COMMIT}/passed`],
   review_rejected: [verdictJournalId({ ...verdict, kind: "review_rejected", commit: "none" }), `review/${REPORT_ID}/rejected`],
   judge_passed: [verdictJournalId({ ...verdict, kind: "judge_passed", terminal: null, fallbackId: REQUEST }), `judge/${REQUEST}/passed`],
-  judge_rejected: [verdictJournalId({ ...verdict, kind: "judge_rejected" }), `judge/m2:t_9@1766400000000/${COMMIT}/rejected`],
+  judge_rejected: [verdictJournalId({ ...verdict, kind: "judge_rejected" }), `judge/${GROUP}/m2:t_9@1766400000000/${COMMIT}/rejected`],
   merge_requested: [mergeRequestedJournalId(TASK), TASK],
   merge_ejected: [mergeEjectedJournalId(TASK), `${TASK}/ejected`],
   merge_timed_out: [mergeTimedOutJournalId(TASK), `${TASK}/timed_out`],

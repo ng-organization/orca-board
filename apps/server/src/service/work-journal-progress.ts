@@ -33,6 +33,11 @@ function inOrder(entries: readonly JournalEntry[]): readonly JournalEntry[] {
   });
 }
 
+/** Kinds that only leave a trace: they do not say which group is working on the issue. */
+const TRACE_KINDS: ReadonlySet<JournalEntry["kind"]> = new Set([
+  "role_ended", "lead_relaunched", "report_label_only", "rework_reason", "mistake", "group_disbanded",
+]);
+
 /**
  * Follows one issue entry by entry. A round starts whenever the code is written again: a rejection, a
  * newly started worker, or work resumed after the issue was done.
@@ -47,6 +52,11 @@ class StageTracker {
   private judgePassed = false;
   private workerId: string | null = null;
   private everDone = false;
+  /** Done only because the group was disbanded: a new group starting on the issue takes it up again. */
+  private doneByDisband = false;
+  /** The group that did the latest work: disbanding any other group does not end the issue. */
+  private workingGroupId: string | null = null;
+  private readonly rejectedCommits = new Set<string>();
   private readonly mergedPrs = new Set<number>();
 
   steps(): JournalProgressStep[] {
@@ -62,6 +72,7 @@ class StageTracker {
   }
 
   apply(entry: JournalEntry): void {
+    if (!TRACE_KINDS.has(entry.kind)) this.workingGroupId = entry.groupId;
     if (isJournalVerdictKind(entry.kind)) {
       this.applyVerdict(entry, entry.kind);
       return;
@@ -69,6 +80,7 @@ class StageTracker {
     switch (entry.kind) {
       case "group_started":
       case "issue_switched":
+        if (entry.kind === "group_started" && this.done && this.doneByDisband) this.reopen();
         if (this.step === null && this.open.length === 0 && !this.everDone) this.enter("breakdown", entry);
         return;
       case "role_started": this.applyRoleStarted(entry); return;
@@ -84,7 +96,7 @@ class StageTracker {
         if (entry.prNumber !== null) this.mergedPrs.add(entry.prNumber);
         this.finish();
         return;
-      case "group_disbanded": this.finish(); return;
+      case "group_disbanded": this.applyDisbanded(entry); return;
       case "reported":
         if (entry.reportKind === "done" && entry.isLead === true) this.finish();
         return;
@@ -96,8 +108,21 @@ class StageTracker {
     }
   }
 
+  private applyDisbanded(entry: JournalEntry): void {
+    if (this.workingGroupId !== null && this.workingGroupId !== entry.groupId) return;
+    const finishedBefore = this.done && !this.doneByDisband;
+    this.finish();
+    this.doneByDisband = !finishedBefore;
+  }
+
+  private reopen(): void {
+    this.done = false;
+    this.everDone = false;
+  }
+
   private finish(): void {
     this.done = true;
+    this.doneByDisband = false;
     this.everDone = true;
     this.step = null;
     this.startRound();
@@ -167,14 +192,19 @@ class StageTracker {
   }
 
   private applyVerdict(entry: JournalEntry, kind: JournalVerdictKind): void {
-    if (this.done) return;
     const step = journalVerdictStep(kind);
+    const rejected = kind === "review_rejected" || kind === "judge_rejected";
+    const commit = entry.commit === JOURNAL_NO_COMMIT ? null : entry.commit;
+    if (rejected && commit !== null) this.rejectedCommits.add(`${step} ${commit}`);
+    if (this.done) return;
     const check = entry.terminalId === null
       ? undefined
       : this.checks.findLast((candidate) => candidate.terminalId === entry.terminalId && candidate.step === step);
     if (check !== undefined && check.round !== this.round) return;
+    // A pass that no started role accounts for does not undo a rejection of the same commit.
+    if (!rejected && check === undefined && commit !== null && this.rejectedCommits.has(`${step} ${commit}`)) return;
 
-    if (kind === "review_rejected" || kind === "judge_rejected") {
+    if (rejected) {
       this.startRound();
       this.enter("coding", entry, this.workerId);
       return;

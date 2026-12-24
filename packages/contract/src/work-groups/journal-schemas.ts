@@ -93,12 +93,13 @@ export const reportLabelOnlyJournalId = (report: JournalReportRef): string => re
 export const handedOverJournalId = (report: JournalReportRef): string => `${reportedJournalId(report)}/handed_over`;
 
 /**
- * Same terminal, commit and verdict give the same id whoever records it. Without a terminal or
+ * Same group, terminal, commit and verdict give the same id whoever records it. Without a terminal or
  * without a commit there is nothing to match on, so `fallbackId` decides: the id of the report that
  * carried the verdict, or the request id when it came from the command.
  */
 export function verdictJournalId(verdict: {
   readonly kind: JournalVerdictKind;
+  readonly groupId: string;
   readonly terminal: JournalTerminalRef | null;
   readonly commit: string;
   readonly fallbackId: string;
@@ -108,7 +109,7 @@ export function verdictJournalId(verdict: {
   if (verdict.terminal === null || verdict.commit === JOURNAL_NO_COMMIT) {
     return `${step}/${verdict.fallbackId}/${outcome}`;
   }
-  return `${step}/${terminalKey(verdict.terminal)}/${verdict.commit}/${outcome}`;
+  return `${step}/${verdict.groupId}/${terminalKey(verdict.terminal)}/${verdict.commit}/${outcome}`;
 }
 
 export const mergeRequestedJournalId = (mergeTaskId: string): string => mergeTaskId;
@@ -134,7 +135,7 @@ const PULL_REQUEST = `${REPO}#[1-9][0-9]*`;
 
 function verdictPattern(kind: JournalVerdictKind): string {
   const step = journalVerdictStep(kind);
-  return `${step}/(?:${TERMINAL_KEY}/[0-9a-f]{40}|${REPORT}|${REQUEST})/${kind.slice(step.length + 1)}`;
+  return `${step}/(?:${GROUP}/${TERMINAL_KEY}/[0-9a-f]{40}|${REPORT}|${REQUEST})/${kind.slice(step.length + 1)}`;
 }
 
 const JOURNAL_ID_PATTERNS: Readonly<Record<JournalEntryKind, string>> = {

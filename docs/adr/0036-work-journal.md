@@ -45,7 +45,7 @@ ADR 0026 没选「工作组状态落 SQLite」，跟这里不冲突：那里说�
 | 往上报 `reported` | 正式的上报进了收件箱 | `组/终端#序号` | 收件箱 |
 | 只有标签 `report_label_only` | 等了 3 轮巡检，或要解散了，正式的还没来 | 同上 | 收件箱 |
 | 交出 `handed_over` | 工人报做完，见下 | 同上，加 `/handed_over` | 同往上报 |
-| 审查过 `review_passed`、打回 `review_rejected`，验收判过 `judge_passed`、打回 `judge_rejected` | 报做完时，见第 3 节 | 步骤 + 哪个终端 + 提交 + 结论 | 收件箱 |
+| 审查过 `review_passed`、打回 `review_rejected`，验收判过 `judge_passed`、打回 `judge_rejected` | 报做完时，见第 3 节 | 步骤 + 组 + 哪个终端 + 提交 + 结论 | 收件箱 |
 | 送合并 `merge_requested` | 送成功，含当场就合入的 | 合并任务编号 | 合并任务；收件箱里程序写的合并结果 |
 | 踢出 `merge_ejected`、等合并超时 `merge_timed_out` | 合并任务到终点 | 合并任务编号 + 结果 | 合并任务 |
 | 合入 `merged`、关闭 `pr_closed` | 查到了 | 仓库 + PR 号 | 问 GitHub，见下 |
@@ -55,6 +55,7 @@ ADR 0026 没选「工作组状态落 SQLite」，跟这里不冲突：那里说�
 
 ```text
 往上报  wg-746-a3f9c1/m2:t_9#1
+审查过  review/wg-746-a3f9c1/m2:t_9@1766400000000/<提交>/passed
 交出    wg-746-a3f9c1/m2:t_9#1/handed_over
 ```
 
