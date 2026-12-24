@@ -26,7 +26,7 @@ appendFileSync(${JSON.stringify(starts)}, "x\\n");
 const answer = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
-  if (method === "terminal.list") answer(id, { terminals: [], machines: [], seq: 1 });
+  if (method === "terminal.list") answer(id, { terminals: [], hidden_finished: 0, machines: [] });
   if (method === "terminal.read" && params.terminal !== "stuck") answer(id, { text: params.terminal, complete: true, how: "plain" });
 }).on("close", () => process.exit(0));
 `);
