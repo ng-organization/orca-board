@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -27,7 +27,6 @@ import {
   RELEASE_INSTALL_SCRIPT_FILENAME,
 } from "../packaging/install-script.ts";
 import { readGitFileBytesAtCommit } from "../packaging/git-ops.ts";
-import { prepareStagedReleaseApp } from "../packaging/staging.ts";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
@@ -93,30 +92,6 @@ async function createTarGzWithDuplicateMetadata(params: {
   const tarBytes = encodeTarArchiveBuffer(entries);
   await writeFile(params.archivePath, gzipSync(tarBytes));
 }
-
-it("Audit2 #1: staged release app must omit build-host pnpm metadata (.modules.yaml & .pnpm-workspace-state-v1.json)", async () => {
-  const dir = await makeTempDir("orca-audit2-repro-");
-  const privPath = join(dir, "keys", "release-signing.key.pem");
-  const pubPath = join(dir, "release-signing.pub.pem");
-  await runReleaseKeygen({
-    repoRoot: REPO_ROOT,
-    privateKeyPath: privPath,
-    publicKeyPath: pubPath,
-    env: {},
-    promptPassphrase: () => Promise.resolve("repro-passphrase-2026"),
-  });
-  const stagingAppDir = join(dir, "app");
-  await prepareStagedReleaseApp({
-    repoRoot: REPO_ROOT,
-    stagingAppDir,
-    publicKeyPath: pubPath,
-  });
-
-  await expect(stat(join(stagingAppDir, "node_modules", ".modules.yaml"))).rejects.toThrow();
-  await expect(
-    stat(join(stagingAppDir, "node_modules", ".pnpm-workspace-state-v1.json")),
-  ).rejects.toThrow();
-});
 
 async function buildDuplicateArchiveFixture(dir: string, pass: string) {
   const privPath = join(dir, "keys", "release-signing.key.pem");

@@ -43,17 +43,22 @@ it("仓库默认的 pre-push 钩子照跑：参数和标准输入原样，看不
   ]);
 });
 
-it("自定义 core.hooksPath 从子目录推也照跑，钩子退出码非 0 推送就停，--no-verify 只跳过仓库自己的钩子", async () => {
-  const marker = join(fx.tempDir, "custom-hook.log");
-  const hookPath = join(fx.localRepo, ".my-hooks", "pre-push");
-  const subDir = join(fx.localRepo, "nested");
+/** 把仓库的 core.hooksPath 指到自定义目录，返回里面的 pre-push 路径。 */
+async function useCustomHooksPath(): Promise<string> {
   await mkdir(join(fx.localRepo, ".my-hooks"));
+  await fx.gitLocal(["config", "core.hooksPath", ".my-hooks"]);
+  return join(fx.localRepo, ".my-hooks", "pre-push");
+}
+
+it("自定义 core.hooksPath 从子目录推也照跑，钩子退出码非 0 推送就停", async () => {
+  const marker = join(fx.tempDir, "custom-hook.log");
+  const subDir = join(fx.localRepo, "nested");
   await mkdir(subDir);
+  const hookPath = await useCustomHooksPath();
   await writeExecutableScript(
     hookPath,
     `#!/usr/bin/env bash\nprintf 'CUSTOM_RAN:%s' "$1" > "${marker}"\ncat >/dev/null\n`,
   );
-  await fx.gitLocal(["config", "core.hooksPath", ".my-hooks"]);
 
   const shaB = await fx.commitFile("hook-b.txt", "干净 B\n", "hook b");
   const custom = await runGitCommand(fx, ["-C", subDir, "push", "origin", "main"], { cwd: fx.tempDir });
@@ -65,7 +70,11 @@ it("自定义 core.hooksPath 从子目录推也照跑，钩子退出码非 0 推
   const shaC = await fx.commitFile("hook-c.txt", "干净 C\n", "hook c");
   const rejected = await runGitCommand(fx, ["push", "origin", "main"]);
   expect(refusalProblems(rejected, ["REPO_HOOK_REJECTED"])).toEqual([]);
+});
 
+it("钩子被信号杀掉推送也停，--no-verify 只跳过仓库自己的钩子", async () => {
+  const hookPath = await useCustomHooksPath();
+  const sha = await fx.commitFile("hook-c.txt", "干净 C\n", "hook c");
   await writeExecutableScript(hookPath, "#!/usr/bin/env bash\nkill -KILL $$\n");
   const killed = await runGitCommand(fx, ["push", "origin", "main"]);
   expect(refusalProblems(killed, []), "钩子被信号杀掉也算没通过").toEqual([]);
@@ -73,5 +82,5 @@ it("自定义 core.hooksPath 从子目录推也照跑，钩子退出码非 0 推
   const skipped = await runGitCommand(fx, ["push", "--no-verify", "origin", "main"]);
   expect(skipped.code, skipped.stderr).toBe(0);
   expect(skipped.stderr).not.toContain("REPO_HOOK_REJECTED");
-  expect(await fx.remoteRef()).toBe(shaC);
+  expect(await fx.remoteRef()).toBe(sha);
 });
