@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import {
@@ -19,14 +18,11 @@ import {
   type BugRegressionRunResult,
   type VitestJsonReport,
 } from "./bug-regression-eval.ts";
-import { isCodeFile, isTestCode } from "./replay-files.ts";
-import type { ReplayContext } from "./replay-failures.ts";
 import {
   checkoutHeadFiles,
   findChangedFixtureFiles,
+  buildReplayContext,
   readHeadTree,
-  readWorkspacePackageNames,
-  type HeadTree,
 } from "./replay-git.ts";
 import {
   tryPrepareReusableWorktreeDeps,
@@ -188,23 +184,6 @@ async function cleanupWorktree(params: {
     process.stderr.write(`清理临时 worktree 警告：${formatUnknownError(err)}\n`);
   }
   await rm(params.tempRoot, { recursive: true, force: true });
-}
-
-async function buildReplayContext(params: {
-  readonly cwd: string;
-  readonly headSha: string;
-  readonly worktreeDir: string;
-  readonly tree: HeadTree;
-}): Promise<ReplayContext> {
-  const isMissingRepoPath = (path: string): boolean =>
-    params.tree.paths.has(path) && !existsSync(join(params.worktreeDir, path));
-  return {
-    roots: [...new Set([params.worktreeDir, await realpath(params.worktreeDir)])],
-    isMissingRepoPath,
-    isNewProductModule: (path) =>
-      params.tree.files.has(path) && isCodeFile(path) && !isTestCode(path) && isMissingRepoPath(path),
-    workspacePackages: await readWorkspacePackageNames(params.cwd, params.headSha, params.tree),
-  };
 }
 
 async function executeOldWorktreeVitest(params: {

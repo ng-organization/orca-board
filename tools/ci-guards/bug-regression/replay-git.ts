@@ -1,11 +1,14 @@
 // 从 PR 版本读出认夹具要看的东西，并把要带的文件按原样放进旧代码工作树。
 import { spawn } from "node:child_process";
-import { posix } from "node:path";
+import { existsSync } from "node:fs";
+import { realpath } from "node:fs/promises";
+import { join, posix } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { RepoRelativePathSchema, runCommandBuffer } from "../../quality/check-shared.ts";
 import type { ChangedFileEntry } from "../pr-policy/policy.ts";
-import { findFixtureCandidates, isCodeFile, selectFixtureFiles, type SourceText } from "./replay-files.ts";
+import type { ReplayContext } from "./replay-failures.ts";
+import { findFixtureCandidates, isCodeFile, isTestCode, selectFixtureFiles, type SourceText } from "./replay-files.ts";
 
 const PackageNameSchema = z.object({ name: z.string().optional() });
 /** 几乎每个文件都提到的目录名，拿来筛代码等于没筛。 */
@@ -100,7 +103,7 @@ export async function findChangedFixtureFiles(params: {
   });
 }
 
-export async function readWorkspacePackageNames(cwd: string, headSha: string, tree: HeadTree): Promise<ReadonlySet<string>> {
+async function readWorkspacePackageNames(cwd: string, headSha: string, tree: HeadTree): Promise<ReadonlySet<string>> {
   const manifests = [...tree.files].filter((path) => posix.basename(path) === "package.json");
   const names = (await readBlobs(cwd, headSha, manifests)).flatMap((item) => {
     const { name } = parseJson(item.text, PackageNameSchema);
@@ -113,4 +116,22 @@ export async function readWorkspacePackageNames(cwd: string, headSha: string, tr
 export async function checkoutHeadFiles(worktreeDir: string, headSha: string, paths: readonly string[]): Promise<void> {
   const validated = paths.map((path) => RepoRelativePathSchema.parse(path));
   await runCommandBuffer("git", ["checkout", headSha, "--", ...validated], worktreeDir);
+}
+
+/** 判失败算不算数时要问的几件事。 */
+export async function buildReplayContext(params: {
+  readonly cwd: string;
+  readonly headSha: string;
+  readonly worktreeDir: string;
+  readonly tree: HeadTree;
+}): Promise<ReplayContext> {
+  const isMissingRepoPath = (path: string): boolean =>
+    params.tree.paths.has(path) && !existsSync(join(params.worktreeDir, path));
+  return {
+    roots: [...new Set([params.worktreeDir, await realpath(params.worktreeDir)])],
+    isMissingRepoPath,
+    isNewProductModule: (path) =>
+      params.tree.files.has(path) && isCodeFile(path) && !isTestCode(path) && isMissingRepoPath(path),
+    workspacePackages: await readWorkspacePackageNames(params.cwd, params.headSha, params.tree),
+  };
 }

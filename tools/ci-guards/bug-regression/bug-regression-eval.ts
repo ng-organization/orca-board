@@ -273,12 +273,13 @@ export function formatBugRegressionReport(
 ): string {
   const fileList =
     result.testedFiles.length > 0 ? result.testedFiles.join("、") : "（无）";
+  const carriedList = result.carriedFiles.length > 0 ? result.carriedFiles.join("、") : "（无）";
   const lines: string[] = [
     `## 修 bug 旧代码失败验证（${result.ok ? "通过" : "未通过"}）`,
     `- 合并基准旧代码：\`${result.mergeBaseSha}\``,
     `- PR 最新提交：\`${result.headSha}\``,
     `- 回放测试文件（${String(result.testedFiles.length)} 个）：${fileList}`,
-    `- 一起带过去的助手与夹具（${String(result.carriedFiles.length)} 个）：${result.carriedFiles.join("、") || "（无）"}`,
+    `- 一起带过去的助手与夹具（${String(result.carriedFiles.length)} 个）：${carriedList}`,
     `- 判定结论：${result.evaluation.reason}`,
   ];
   appendFailedTestLines(lines, result.evaluation.failedTests);
