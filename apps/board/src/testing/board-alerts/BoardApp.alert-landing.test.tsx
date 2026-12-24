@@ -5,7 +5,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { installFakePushEnvironment, setDocumentVisibility, type DeviceKind } from "./board-alerts-browser-test-fixture.ts";
+import { flushCrossThreadMessages, installFakePushEnvironment, setDocumentVisibility, type DeviceKind } from "./board-alerts-browser-test-fixture.ts";
 import { boardSnapshot, type AgentSpec, type ProjectSpec } from "./board-alerts-data-test-fixture.ts";
 import { makeAlertQuestion, mountConnectedAlertScene, renderAlertsBoard, resetBoardBetweenTests, tap } from "./board-alerts-render-test-fixture.tsx";
 import { createAlertsFakeServer, readOpenedAlertReports } from "./board-alerts-server-test-fixture.ts";
@@ -265,7 +265,7 @@ it("情形 8（有未发文字时不带 navigate、页面不重开、点提醒�
   const scene = await mountConnectedAlertScene({ device: "iphone_standalone", server, snapshot: boardSnapshot(ALL_AGENTS), swOptions: { dropPostMessage: true } });
   await tapSwitchToAgentOnPhone(CLAUDE_COORDINATOR);
   fireEvent.change(await screen.findByTestId("composer-textarea"), { target: { value: REAL_DRAFT } });
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await flushCrossThreadMessages(); });
 
   await scene.sw().deliverPush(alertPushPayload(AGY_STYLIST, "waiting", AGY_ALERTED_QID));
   expect(shownNavigateUrl(scene.sw().alerts[0]), "有未发草稿时提醒不带 navigate").toBeUndefined();
@@ -280,16 +280,17 @@ it("情形 8（有未发文字时不带 navigate、页面不重开、点提醒�
   expect(textarea, "页面没重开，内存里的原草稿一字不差还在").toHaveProperty("value", REAL_DRAFT);
 
   fireEvent.change(textarea, { target: { value: "" } });
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await flushCrossThreadMessages(); });
   const codexPush = alertPushPayload(CODEX_RUNNER, "new_reply");
   const codexHref = new URL(codexPush.url, BOARD_ORIGIN).href;
   await scene.sw().deliverPush(codexPush);
   expect(shownNavigateUrl(scene.sw().alerts[1]), "清空草稿后下一条提醒恢复带 navigate").toBe(codexHref);
 
   fireEvent.change(textarea, { target: { value: REAL_DRAFT } });
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await flushCrossThreadMessages(); });
   await tap(user, screen.getByTestId("composer-send-button"));
   await waitFor(() => { expect(screen.getByTestId("composer-textarea")).toHaveProperty("value", ""); });
+  await act(async () => { await flushCrossThreadMessages(); });
   await scene.sw().deliverPush(codexPush);
   expect(shownNavigateUrl(scene.sw().alerts[2]), "草稿发送出去后提醒恢复带 navigate").toBe(codexHref);
   scene.simulateSystemTapWithoutClickEvent(2);
@@ -297,9 +298,10 @@ it("情形 8（有未发文字时不带 navigate、页面不重开、点提醒�
 
   await tapSwitchToAgentOnPhone(CLAUDE_COORDINATOR);
   fireEvent.change(await screen.findByTestId("composer-textarea"), { target: { value: REAL_DRAFT } });
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await flushCrossThreadMessages(); });
   scene.reopenAtUrl("/");
   await waitForOverview();
+  await act(async () => { await flushCrossThreadMessages(); });
   await scene.sw().deliverPush(codexPush);
   expect(shownNavigateUrl(scene.sw().alerts[3]), "页面重新加载后告诉 SW 没有草稿，恢复带 navigate").toBe(codexHref);
 });
@@ -309,7 +311,7 @@ it("情形 8（有意的取舍钉住）：既有未发内容、系统又没触�
   const scene = await mountConnectedAlertScene({ device: "iphone_standalone", server, snapshot: boardSnapshot(ALL_AGENTS) });
   await tapSwitchToAgentOnPhone(CLAUDE_COORDINATOR);
   fireEvent.change(await screen.findByTestId("composer-textarea"), { target: { value: REAL_DRAFT } });
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await flushCrossThreadMessages(); });
   act(() => { setDocumentVisibility("hidden"); });
 
   await scene.sw().deliverPush(alertPushPayload(AGY_STYLIST, "waiting", AGY_ALERTED_QID));

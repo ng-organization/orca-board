@@ -199,7 +199,7 @@ export interface BootedServiceWorker extends FakeServiceWorker {
   deliverPush(payload: string | object | null): Promise<void>;
   clickAlertAt(index?: number): Promise<void>;
   receivePageMessage(msg: {
-    readonly data: unknown; readonly ports?: readonly MessagePort[]; readonly reply?: (data: unknown) => void;
+    readonly data: unknown; readonly ports?: readonly { postMessage(message: unknown): void }[]; readonly reply?: (data: unknown) => void;
     readonly clientId?: string; readonly clientUrl?: string;
   }): Promise<void>;
 }

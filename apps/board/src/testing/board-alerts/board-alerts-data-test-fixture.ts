@@ -1,5 +1,12 @@
 // 提醒测试共用：看板事件与 VAPID 公钥的造数据。只给通用的造法，具体的项目名、AI 名放在各测试文件里（真实中文内容）。
 import { Segment5BoardEventSchema, type AgentProvider, type Segment5BoardEvent, type WaitingKind } from "@orca-board/contract";
+import type {
+  IndexedDbDatabaseLike,
+  IndexedDbFactoryLike,
+  IndexedDbOpenRequestLike,
+  IndexedDbRequestLike,
+  IndexedDbTransactionLike,
+} from "../../pairing/shell/indexed-db-credentials.ts";
 
 export const SERVER_TIME = "2026-12-20T09:30:00.000Z";
 export const SERVER_MS = Date.parse(SERVER_TIME);
@@ -164,8 +171,7 @@ interface IndexedDbDumpEntry {
   readonly valueText: string;
 }
 
-export interface FakeIndexedDb {
-  open(name: string, version?: number): object;
+export interface FakeIndexedDb extends IndexedDbFactoryLike {
   databases(): Promise<readonly { readonly name: string; readonly version: number }[]>;
   dump(): readonly IndexedDbDumpEntry[];
 }
@@ -176,10 +182,10 @@ function idbKeyOf(raw: unknown): string {
   return raw === undefined ? "default" : JSON.stringify(raw);
 }
 
-function makeIdbReq(compute: () => unknown, onDone?: () => void): object {
+function makeIdbReq(compute: () => unknown, onDone?: () => void): IndexedDbRequestLike {
   const listeners = new Map<string, Array<(ev: Event) => void>>();
   const req: {
-    result: unknown; readonly error: null;
+    result: unknown; readonly error: Error | null;
     onsuccess: ((ev: Event) => void) | null; onerror: ((ev: Event) => void) | null;
     addEventListener: (type: string, fn: (ev: Event) => void) => void;
   } = {
@@ -196,11 +202,15 @@ function makeIdbReq(compute: () => unknown, onDone?: () => void): object {
   return req;
 }
 
-function makeIdbTx(dbStores: Map<string, Map<string, unknown>>): object {
+function makeIdbTx(dbStores: Map<string, Map<string, unknown>>): IndexedDbTransactionLike {
   const completeFns: Array<(ev: Event) => void> = [];
   const tx: {
-    readonly error: null; oncomplete: ((ev: Event) => void) | null; onerror: null; onabort: null;
-    objectStore: (name: string) => object; addEventListener: (type: string, fn: (ev: Event) => void) => void;
+    readonly error: Error | null;
+    oncomplete: ((ev: Event) => void) | null;
+    onerror: null;
+    onabort: null;
+    objectStore: IndexedDbTransactionLike["objectStore"];
+    addEventListener: (type: string, fn: (ev: Event) => void) => void;
   } = {
     error: null, oncomplete: null, onerror: null, onabort: null,
     addEventListener: (type, fn) => { if (type === "complete") completeFns.push(fn); },
@@ -224,13 +234,13 @@ function makeIdbTx(dbStores: Map<string, Map<string, unknown>>): object {
 export function createFakeIndexedDb(): FakeIndexedDb {
   const dbs = new Map<string, { version: number; readonly stores: Map<string, Map<string, unknown>> }>();
   return {
-    open(name: string, version = 1): object {
+    open(name: string, version = 1): IndexedDbOpenRequestLike {
       const cur = dbs.get(name);
       const needsUpgrade = cur === undefined || version > cur.version;
       const entry = cur ?? { version, stores: new Map<string, Map<string, unknown>>() };
       if (needsUpgrade) entry.version = version;
       dbs.set(name, entry);
-      const db = {
+      const db: IndexedDbDatabaseLike = {
         objectStoreNames: { contains: (s: string) => entry.stores.has(s) },
         createObjectStore: (s: string) => { if (!entry.stores.has(s)) entry.stores.set(s, new Map()); return {}; },
         transaction: () => makeIdbTx(entry.stores),
@@ -238,7 +248,7 @@ export function createFakeIndexedDb(): FakeIndexedDb {
       };
       const listeners = new Map<string, Array<(ev: Event) => void>>();
       const req: {
-        readonly result: typeof db; readonly error: null;
+        readonly result: IndexedDbDatabaseLike; readonly error: Error | null;
         onupgradeneeded: ((ev: Event) => void) | null; onsuccess: ((ev: Event) => void) | null; onerror: null;
         addEventListener: (type: string, fn: (ev: Event) => void) => void;
       } = {

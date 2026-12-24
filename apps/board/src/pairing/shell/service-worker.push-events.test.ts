@@ -4,7 +4,7 @@ import { t } from "@orca-board/i18n";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, it, onTestFinished } from "vitest";
-import { installFakePushEnvironment, setDocumentVisibility, type DeviceKind } from "../../testing/board-alerts/board-alerts-browser-test-fixture.ts";
+import { flushCrossThreadMessages, installFakePushEnvironment, setDocumentVisibility, type DeviceKind } from "../../testing/board-alerts/board-alerts-browser-test-fixture.ts";
 import { boardSnapshot, type AgentSpec, type ProjectSpec } from "../../testing/board-alerts/board-alerts-data-test-fixture.ts";
 import { makeAlertQuestion, mountConnectedAlertScene, renderAlertsBoard, resetBoardBetweenTests, tap } from "../../testing/board-alerts/board-alerts-render-test-fixture.tsx";
 import { createAlertsFakeServer } from "../../testing/board-alerts/board-alerts-server-test-fixture.ts";
@@ -67,7 +67,7 @@ async function recordDeviceSessionThenKillSw(device: DeviceKind): Promise<{ read
     locationHistory: { location: window.location, history: window.history },
   });
   if (device !== "iphone_safari") await waitFor(() => { expect(screen.getAllByTestId(/^project-section-/u)).toHaveLength(1); });
-  await act(async () => { await Promise.all(pendingFromPage); await Promise.resolve(); });
+  await act(async () => { await flushCrossThreadMessages(); await Promise.all(pendingFromPage); });
   board.unmount();
   return { caches, indexedDb };
 }
@@ -143,14 +143,14 @@ it("主屏幕应用（iphone_standalone）发话框里有未发文字时立即�
   await tap(user, await within(document.body).findByTestId(`agent-open-${CLAUDE_AGENT.id}`));
   const textarea = await screen.findByTestId("composer-textarea");
   fireEvent.change(textarea, { target: { value: "未发出的草稿留在内存里" } });
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await flushCrossThreadMessages(); });
 
   await scene.restartSw();
   await scene.sw().deliverPush(makePushPayload(AI_ALERT_CASES[1]));
   expect(shownNavigateUrl(scene.sw().alerts[0]), "有未发内容时不带 navigate，免得系统把页面整个重开冲掉草稿").toBeUndefined();
 
   fireEvent.change(textarea, { target: { value: "" } });
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await flushCrossThreadMessages(); });
 
   await scene.restartSw();
   await scene.sw().deliverPush(makePushPayload(AI_ALERT_CASES[1]));
@@ -175,19 +175,23 @@ it("复用版本更新同一个未发内容判断：只有图片、引用或答�
 
   fireEvent.change(screen.getByTestId("composer-image-input"), { target: { files: [new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "draft.png", { type: "image/png" })] } });
   const imgStrip = await screen.findByTestId("composer-image-strip");
+  await act(async () => { await flushCrossThreadMessages(); });
   await scene.sw().deliverPush(codexPush);
   expect(shownNavigateUrl(scene.sw().alerts[0]), "只有未发图片时也不带 navigate").toBeUndefined();
   await tap(user, within(imgStrip).getByRole("button", { name: t("zh-CN", "conversation.composer_remove_image_aria", { name: "draft.png" }) }));
   await waitFor(() => { expect(screen.queryByTestId("composer-image-strip")).toBeNull(); });
+  await act(async () => { await flushCrossThreadMessages(); });
   await scene.sw().deliverPush(codexPush);
   expect(shownNavigateUrl(scene.sw().alerts[1])).toBe(codexUrl);
 
   await tap(user, within(reply).getByRole("button", { name: t("zh-CN", "conversation.quote_code_block_aria") }));
   const quoteStrip = await screen.findByTestId("composer-quote-strip");
+  await act(async () => { await flushCrossThreadMessages(); });
   await scene.sw().deliverPush(codexPush);
   expect(shownNavigateUrl(scene.sw().alerts[2]), "只有未发引用时也不带 navigate").toBeUndefined();
   await tap(user, within(quoteStrip).getByRole("button", { name: t("zh-CN", "conversation.composer_remove_quote_aria") }));
   await waitFor(() => { expect(screen.queryByTestId("composer-quote-strip")).toBeNull(); });
+  await act(async () => { await flushCrossThreadMessages(); });
   await scene.sw().deliverPush(codexPush);
   expect(shownNavigateUrl(scene.sw().alerts[3])).toBe(codexUrl);
 
@@ -195,11 +199,11 @@ it("复用版本更新同一个未发内容判断：只有图片、引用或答�
   scene.reopenAtUrl(`/?agent=${encodeURIComponent(CLAUDE_AGENT.id)}&focus=waiting&question=${encodeURIComponent(QUESTION_ID)}`);
   const askBox = within(await screen.findByTestId(`ask-user-dock-${QUESTION_ID}`)).getByRole("textbox");
   fireEvent.change(askBox, { target: { value: "先保留现状" } });
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await flushCrossThreadMessages(); });
   await scene.sw().deliverPush(codexPush);
   expect(shownNavigateUrl(scene.sw().alerts[4]), "提问卡里有未提交自由回答草稿时也不带 navigate").toBeUndefined();
   fireEvent.change(askBox, { target: { value: "" } });
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await flushCrossThreadMessages(); });
   await scene.sw().deliverPush(codexPush);
   expect(shownNavigateUrl(scene.sw().alerts[5])).toBe(codexUrl);
 });
