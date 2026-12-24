@@ -135,7 +135,7 @@ export function parseLinuxLoadProbeOutput(
     parseStrictNonNegativeFloat(loadLine.split(/\s+/u)[0] ?? ""),
     parseStrictPositiveInt(cpuLine),
     availableMemoryPct,
-    parseLinuxPsiMemoryPressure(restLines, "normal"),
+    parseLinuxPsiMemoryPressure(restLines, availableMemoryPct !== null ? "normal" : "unknown"),
   );
 }
 
