@@ -143,7 +143,8 @@ it("接手说明跟第一次起的第一句话走同一套：能收字了发给�
 
 it("新负责人停在登录框：接手说明不发，终端停掉，花名册指回旧负责人，原因照第一次起的说法", async () => {
   const { outcome, core, rosterLead } = await relaunchSeeing({ state: "blocked", app: "claude-code", kind: "auth", msg: "log in" });
-  expect(outcome).toMatchObject({ ok: false, code: "launch_failed", reason: expect.stringContaining("stopped at a login dialog") as unknown });
+  const why: unknown = expect.stringContaining("stopped at a login dialog");
+  expect(outcome).toMatchObject({ ok: false, code: "launch_failed", reason: why });
   expect(core.sendsTo("t-new")).toEqual([]);
   expect([...core.kills, ...core.removes]).toContain("t-new");
   expect(rosterLead).toBe("t-lead");

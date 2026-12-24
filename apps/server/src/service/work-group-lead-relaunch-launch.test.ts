@@ -288,7 +288,8 @@ it("组里登记改不成：原因只带原因码，不带异常原文", async (
   const rig = await newRig();
   const herdrDispatch: HerdrDispatchPort = { ...rig.deps.herdrDispatch, setDoc: () => Promise.reject(new Error(SECRET_TEXT)) };
   const { outcome } = await relaunchFrom({ ...rig, deps: { ...rig.deps, herdrDispatch } }, {});
-  expect(outcome).toMatchObject({ ok: false, reason: expect.stringContaining("Failed to update the lead in the group roster (call_failed)") as unknown });
+  const why: unknown = expect.stringContaining("Failed to update the lead in the group roster (call_failed)");
+  expect(outcome).toMatchObject({ ok: false, reason: why });
   expect(JSON.stringify(outcome)).not.toContain(SECRET_TEXT);
 });
 
