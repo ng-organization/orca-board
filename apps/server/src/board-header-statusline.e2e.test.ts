@@ -46,7 +46,7 @@ async function withWindow(vp: HeaderViewport, options: WindowOptions, body: (win
 }
 
 const windows = (fivePct: number, sevenPct: number): RegExp => new RegExp(`5\\s*小时\\s*${String(fivePct)}%.*7\\s*天\\s*${String(sevenPct)}%`, "u");
-const NO_QUOTA = /账号额度\s*—/u;
+const NO_QUOTA = /账号额度\s*查不到\s*·\s*没有收到这段对话自报的额度/u;
 
 /** 点开详情，等里面的字满足 want；返回那时的字。账号池的额度打开详情时不重拉，所以只等字、不等请求。 */
 async function openSheet(win: HeaderWindow, want: RegExp, message: string): Promise<string> {
@@ -149,7 +149,7 @@ it("模拟邮箱从状态栏和额度命令两头进来，都到不了落盘文�
   }
 });
 
-it("by-pid 索引写错就对不上：指向没有转存的会话、挪到终端以外的进程号都显示「—」，指到别人的会话就显示别人的额度；再喂一次又对上", async () => {
+it("by-pid 索引写错就对不上：指向没有转存的会话、挪到终端以外的进程号都显示「查不到 · 没有收到这段对话自报的额度」，指到别人的会话就显示别人的额度；再喂一次又对上", async () => {
   const board = liveBoard();
   const target = ratesOf(61, 72);
   const { pid } = board.claude("mapped");
