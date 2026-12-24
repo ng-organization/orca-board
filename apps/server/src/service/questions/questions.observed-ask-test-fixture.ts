@@ -10,6 +10,7 @@ import {
   type Segment5BoardEvent,
   type SubmitQuestionAnswerPayload,
 } from "@orca-board/contract";
+import { extractToolSummary } from "../../adapters/block-sanitizer.ts";
 import { createNoopLogger } from "../../adapters/logger.ts";
 import { createSqliteStore } from "../../adapters/sqlite-store.ts";
 import type { AgentLifecycleListener, BoardService } from "../board-service.ts";
@@ -42,6 +43,8 @@ export interface ObservedAskSetup {
   readonly waitingKind?: "answer" | "approval";
   /** Input of an AskUserQuestion call the conversation already holds as running (older Claude versions). */
   readonly recordedInput?: Readonly<Record<string, unknown>>;
+  /** Input of a Bash call the conversation holds as running: the command the owner is asked to approve. */
+  readonly recordedCommand?: { readonly command: string; readonly description: string };
 }
 
 export interface ObservedAsk {
@@ -63,15 +66,21 @@ export function askStatusText(truth: AskTruth): string {
   return `answer: ${truth.question.replace(/\s+/gu, " ")} (${truth.labels.join(" · ")})`;
 }
 
+function runningCall({ recordedInput, recordedCommand }: ObservedAskSetup): readonly ConversationBlock[] {
+  if (recordedInput !== undefined) return [runningBlock("AskUserQuestion", null, recordedInput)];
+  if (recordedCommand === undefined) return [];
+  return [runningBlock("Bash", extractToolSummary({ ...recordedCommand }), { ...recordedCommand })];
+}
+
 async function* noEvents(): AsyncGenerator<Segment5BoardEvent, void, void> {
   await Promise.resolve();
   yield* [];
 }
 
-function runningAskBlock(input: Readonly<Record<string, unknown>>): ConversationBlock {
+function runningBlock(toolName: string, summary: string | null, input: Readonly<Record<string, unknown>>): ConversationBlock {
   return {
     id: "b1", sessionId: SESSION_ID, kind: "tool_call", timestamp: FIRST_ASKED_AT, toolCallId: "toolu_ask",
-    toolName: "AskUserQuestion", status: "running", summary: null, inputPreview: JSON.stringify(input), inputTruncated: false,
+    toolName, status: "running", summary, inputPreview: JSON.stringify(input), inputTruncated: false,
     inputOutputId: null, fileDiff: null, outputPreview: null, outputTruncated: false, outputTotalBytes: null, outputId: null,
   };
 }
@@ -150,7 +159,7 @@ export function observeHandStartedClaude(setup: ObservedAskSetup): ObservedAsk {
   const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
   const service = createQuestionService({
     boardService: boardOver(setup, terminal, state, listeners),
-    conversationService: conversationHolding(setup.recordedInput === undefined ? [] : [runningAskBlock(setup.recordedInput)]),
+    conversationService: conversationHolding(runningCall(setup)),
     herdrDispatch: {
       sendToTerminal: () => Promise.reject(new Error("the board must not paste text into this terminal")),
       runTerminal: () => Promise.reject(new Error("the board must not start a terminal here")),
