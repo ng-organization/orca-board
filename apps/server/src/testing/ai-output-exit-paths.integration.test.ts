@@ -2,6 +2,7 @@
 // 主控机上按它的家目录展开；拿不到家目录的设备，动任何东西之前就拒掉。经真后台、真 HTTP。
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { expandHomePathInputs, refuseUnexpandableHomePath } from "../service/ai-output-exit.ts";
@@ -13,6 +14,9 @@ import { bootSpawn, createSpawnHarness, spawn, spawnOk, workerBody, type SpawnHa
 afterEach(runCleanups);
 
 const REFUSAL = 'A path starting with "~" can only be used when the target is the master machine (machine "m1"). Nothing was done. Pass an absolute path instead.';
+
+/** 匹配器的类型是 any，收成 unknown 再放进对象里。 */
+const objectWith = (shape: object): unknown => expect.objectContaining(shape);
 
 const WorktreesSchema = z.looseObject({
   workGroup: z.looseObject({ worktrees: z.array(z.looseObject({ repoPath: z.string(), worktreePath: z.string() })) }),
@@ -59,8 +63,8 @@ it("远端设备和没写设备：返回的路径原样传回起人被拒，什�
   const before = { execs: h.spawn.devices.execs.length, runs: h.spawn.runs.length };
   for (const machine of ["box2", undefined]) {
     const res = await spawn(server, groupId, workerBody({ machine, name: "wk-again", worktree: echoed }));
-    expect([res.status, JSON.parse(res.text)]).toEqual([400, expect.objectContaining({
-      code: "INVALID_INPUT", message: REFUSAL, data: expect.objectContaining({ params: { field: "worktree.repoPath" } }),
+    expect([res.status, parseJson(res.text, z.unknown())]).toEqual([400, expect.objectContaining({
+      code: "INVALID_INPUT", message: REFUSAL, data: objectWith({ params: { field: "worktree.repoPath" } }),
     })]);
   }
   expect({ execs: h.spawn.devices.execs.length, runs: h.spawn.runs.length }).toEqual(before);

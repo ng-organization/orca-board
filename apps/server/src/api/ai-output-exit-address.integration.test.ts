@@ -1,7 +1,8 @@
 // 返回里机器名换成了代号，调用方会拿代号写的地址回来。撞名的地址要在接口上拒掉：这里经真 HTTP 守「接没接上」，
 // 哪种算撞名、话怎么说由业务层的单测守。
-import { contract, listContractProcedures } from "@orca-board/contract";
+import { contract, listContractProcedures, parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
+import { z } from "zod";
 import { refuseAmbiguousAddress } from "../service/ai-output-exit.ts";
 import { closeExitHarnesses, startExitHarness } from "../testing/ai-output-exit-test-fixture.ts";
 import { startGroup } from "../testing/work-group-api-test-fixture.ts";
@@ -58,6 +59,9 @@ it("撞名的话经出口清洗后一字不改", async () => {
   expect((await h.call(release, "role", input)).body).toMatchObject({ code: "INVALID_INPUT", message: thrown });
 });
 
+/** 匹配器的类型是 any，收成 unknown 再放进对象里。 */
+const objectWith = (shape: object): unknown => expect.objectContaining(shape);
+
 const AMBIGUOUS_MACHINE =
   "This machine value is ambiguous: it is the name of one device and also the machine code of another device. Nothing was done. Ask the owner which device is meant; it can only be targeted after the owner renames the device so the two no longer collide.";
 
@@ -74,12 +78,12 @@ it.each(["前", "后"])("machine 认出两台设备、撞名那台排在列表%s
   await h.core.snapshot("reconnect");
   const before = { execs: h.spawn.devices.execs.length, runs: h.spawn.runs.length };
   const refusal = [400, expect.objectContaining({
-    code: "INVALID_INPUT", message: AMBIGUOUS_MACHINE, data: expect.objectContaining({ params: { field: "machine" } }),
+    code: "INVALID_INPUT", message: AMBIGUOUS_MACHINE, data: objectWith({ params: { field: "machine" } }),
   })];
   const spawned = await spawn(server, groupId, workerBody({ machine: "m2" }));
-  expect([spawned.status, JSON.parse(spawned.text)]).toEqual(refusal);
+  expect([spawned.status, parseJson(spawned.text, z.unknown())]).toEqual(refusal);
   const checked = await call(server, "POST", "/work-groups/devices/m2/check", {});
-  expect([checked.status, JSON.parse(checked.text)]).toEqual(refusal);
+  expect([checked.status, parseJson(checked.text, z.unknown())]).toEqual(refusal);
   expect({ execs: h.spawn.devices.execs.length, runs: h.spawn.runs.length }).toEqual(before);
   // 不撞名的写法照常。
   expect((await spawn(server, groupId, workerBody({ machine: "box2" }))).status).toBe(200);
