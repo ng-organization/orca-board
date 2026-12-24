@@ -230,13 +230,16 @@ export function installFakePushEnvironment(options: {
   let permission = options.permission;
   let badge = 0;
   let disposed = false;
+  const globals = {
+    Notification: {
+      get permission() { return permission; },
+      requestPermission: () => { log.push("requestPermission"); permission = "granted"; return Promise.resolve(permission); },
+    },
+    caches,
+    indexedDB: indexedDb,
+  };
+  for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
   onTestFinished(() => { disposed = true; vi.unstubAllGlobals(); });
-  vi.stubGlobal("Notification", {
-    get permission() { return permission; },
-    requestPermission: () => { log.push("requestPermission"); permission = "granted"; return Promise.resolve(permission); },
-  });
-  vi.stubGlobal("caches", caches);
-  vi.stubGlobal("indexedDB", indexedDb);
   defineOwn(window, "MessageChannel", globalThis.MessageChannel);
   const initialUrl = options.scriptUrl ?? new URL("/service-worker.js", window.location.origin).toString();
   const bridge = buildServiceWorkerBridge(push.pushManager, initialUrl, options.onServiceWorkerMessage ?? null, () => disposed);
