@@ -66,7 +66,7 @@ const listByIssueProcedure = defineProcedure({
   path: "/journal/by-issue",
   summary: "List what happened to one issue and which stage it is at",
   description:
-    "Returns the journal entries of one issue in a project, ordered by when they happened, with its progress computed from all of them. A role only sees entries of its own work group. unrecordedCount is the number of entries still waiting to be written.",
+    "Returns the journal entries of one issue in a project, ordered by when they happened, with its progress. A role only sees entries of its own work group; the progress of an issue that group has an entry of counts the entries of every group, without the terminals of the others, and is empty for any other issue. unrecordedCount is the number of entries still waiting to be written.",
 })
   .input(ListJournalByIssueInputSchema)
   .output(ListJournalByIssueOutputSchema);
@@ -88,7 +88,7 @@ const listOpenProcedure = defineProcedure({
   path: "/journal/open",
   summary: "List unfinished issues and which stage each is at",
   description:
-    "Returns every issue that was started and is not done yet, with its progress. An issue is done once merged, once the lead reported it done, or once its work group was disbanded. A role only sees issues of its own work group.",
+    "Returns every issue that was started and is not done yet, with its progress. An issue is done once merged, once the lead reported it done, or once every work group that worked on it has been disbanded. A role only sees issues its own work group has an entry of; their progress counts the entries of every group, without the terminals of the others.",
 })
   .input(ListOpenJournalInputSchema)
   .output(ListOpenJournalOutputSchema);
