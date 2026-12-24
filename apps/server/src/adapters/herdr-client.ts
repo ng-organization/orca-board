@@ -1,5 +1,5 @@
 import {
-  callInterruptTerminal, callPutTerminalFile, callReadTerminalScreen, callSetTerminalLabels,
+  callInterruptTerminal, callPutTerminalFile, callSetTerminalLabels,
 } from "./herdr-actions.ts";
 import {
   callGetDoc, callReadFile, callWaitTerminal,
@@ -25,6 +25,7 @@ import {
   type HerdrReadParams, type HerdrReadResult, type HerdrSetTerminalLabelsParams,
   type HerdrTerminal, type RemoteExecParams,
 } from "./herdr-types.ts";
+import { HerdrScreenConnections } from "./herdr-screen-connections.ts";
 import type { ServerLogger } from "./logger.ts";
 
 export interface HerdrClientOptions {
@@ -49,6 +50,7 @@ class HerdrClientImpl implements HerdrClientPort {
   private readonly dispatcher: HerdrEventDispatcher;
   private readonly watchdog: HerdrReconnectWatchdog;
   private readonly remoteExecPool: HerdrRemoteExecPool;
+  private readonly screenReads = new HerdrScreenConnections(() => this.openLabeledConnection("screen", {}));
   private readonly framedClientBySession = new WeakMap<HerdrAttachSession, HerdrFramedClient>();
   private handlers: HerdrClientHandlers | null = null;
   private eventsConn: HerdrConnection | null = null;
@@ -249,7 +251,7 @@ class HerdrClientImpl implements HerdrClientPort {
   }
 
   readTerminalScreen(params: HerdrReadParams): Promise<HerdrReadResult> {
-    return callReadTerminalScreen(this.ensureRpcConnection(), params);
+    return this.screenReads.read(params);
   }
 
   putTerminalFile(params: HerdrPutParams): Promise<HerdrPutResult> {

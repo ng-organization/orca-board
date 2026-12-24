@@ -15,8 +15,8 @@ interface StallVerdict {
   readonly confirmNextRound: boolean;
   readonly eventKey: string | null;
   readonly backgroundHold: WatchdogBackgroundHold | null;
-  /** Background work of its own, on record or on its screen, silent or not. */
-  readonly hasOwnBackground: boolean;
+  /** Background work of its own, on record or on its screen, silent or not; null when that cannot be told. */
+  readonly hasOwnBackground: boolean | null;
 }
 
 export interface StallRound {
@@ -27,7 +27,7 @@ export interface StallRound {
 export interface JudgedMarks {
   readonly anomaly: AgentAnomaly | null;
   readonly waitingOn: AgentWaitingOn | null;
-  /** The judgement in force found nothing wrong and no background work of its own, so an idle one may be up for pickup. */
+  /** The judgement in force found nothing wrong and could tell there is no background work of its own, so an idle one may be up for pickup. */
   readonly nothingPending: boolean;
 }
 
@@ -89,7 +89,7 @@ export class BoardStallJudgements {
     return {
       anomaly: anomalyOf(verdict, agent, lastActivityAt),
       waitingOn: hold === null ? null : { kind: "own_background", since: lastActivityAt, names: [...hold.names], count: hold.count },
-      nothingPending: verdict.reasonKind === null && hold === null && !verdict.hasOwnBackground,
+      nothingPending: verdict.reasonKind === null && hold === null && verdict.hasOwnBackground === false,
     };
   }
 }

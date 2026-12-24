@@ -17,9 +17,13 @@ const QUIET = "⏺ Done.";
 /** Claude 一轮做完、挂着一条后台命令时的屏幕。 */
 const PARKED = ["⏺ Waiting for CI.", "✻ Baked for 11s · done 4:14 PM · 1 shell still running", RULE, "❯ ", RULE].join("\n");
 
-async function bootMember(screen: string): Promise<ReturnType<typeof bootScene>> {
+/** `screen` 给 null = 读屏失败。 */
+async function bootMember(screen: string | null): Promise<ReturnType<typeof bootScene>> {
   const core = new SceneCore([leadTerminal(), { ...memberTerminal("t2", "wk-alpha", IDLE), status_ms: SINCE }]);
-  Object.assign(core.client, { readTerminalScreen: () => Promise.resolve({ text: screen, complete: true, how: "fake-tail", why: null }) });
+  const readTerminalScreen = (): Promise<unknown> => screen === null
+    ? Promise.reject(new Error("read timed out"))
+    : Promise.resolve({ text: screen, complete: true, how: "fake-tail", why: null });
+  Object.assign(core.client, { readTerminalScreen });
   return bootScene(core, { beforeStart: (version) => { plantGroup(core, version, ["t2"], []); } });
 }
 
@@ -30,6 +34,11 @@ it("读屏没发现后台、引擎判正常的闲着组员照旧标「已完成�
 
 it("屏幕挂着后台等候、没有后台记录的闲着组员不标「已完成待接手」", async () => {
   const board = await bootMember(PARKED);
+  expect(agentOf(board, "t2")["anomaly"] ?? null).toBeNull();
+});
+
+it("Claude 终端这一轮屏幕没读到，看不出有没有挂着后台，不标「已完成待接手」", async () => {
+  const board = await bootMember(null);
   expect(agentOf(board, "t2")["anomaly"] ?? null).toBeNull();
 });
 

@@ -87,8 +87,11 @@ export interface WatchdogJudgement {
   /** The prompt the terminal is stopped on, including where to press on a trust dialog. */
   readonly prompt: WatchdogPromptMatch | null;
   readonly backgroundHold: WatchdogBackgroundHold | null;
-  /** Background work of its own, on record or on its screen, whether or not anything holds it back. */
-  readonly hasOwnBackground: boolean;
+  /**
+   * Background work of its own, on record or on its screen, whether or not anything holds it back.
+   * Null when nothing is on record and the screen that would show it could not be read.
+   */
+  readonly hasOwnBackground: boolean | null;
   readonly evidence: WatchdogEvidence;
 }
 
@@ -224,6 +227,12 @@ function tailLines(lines: readonly string[]): readonly string[] {
   return lines.slice(0, lastTextIndex + 1).slice(-EVIDENCE_TAIL_LINES);
 }
 
+function ownBackgroundOf({ terminal, aiProgram, screen }: WatchdogObservation, parked: ParkedWait | null): boolean | null {
+  if (parked !== null || findBackgroundTasks(terminal).length > 0) return true;
+  // Only Claude's screen can show a wait that nothing has on record.
+  return aiProgram === "claude" && screen.error !== null ? null : false;
+}
+
 /**
  * Judges one observed AI terminal. Pure: the same rules apply whatever role, group or project
  * the terminal belongs to. Direct causes (exit, prompts, error) are judged before silence.
@@ -245,7 +254,7 @@ function judgeTerminal(observation: WatchdogObservation, limits: WatchdogLimits)
     confirmNextRound: finding?.reasonKind === "lost_background_wait",
     prompt: finding?.prompt ?? null,
     backgroundHold: result !== null && "hold" in result ? result.hold : null,
-    hasOwnBackground: parked !== null || findBackgroundTasks(terminal).length > 0,
+    hasOwnBackground: ownBackgroundOf(observation, parked),
     evidence: {
       screenTailLines: tailLines(screen.lines),
       screenError: screen.error,
