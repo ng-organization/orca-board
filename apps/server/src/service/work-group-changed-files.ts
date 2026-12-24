@@ -37,18 +37,21 @@ const WORKTREES_AT_ONCE = 8;
 
 async function changedFiles(reader: RepoReader, worktree: ListedWorktree, base: string): Promise<readonly ChangedFile[]> {
   const { shell, trunk } = reader;
-  const [candidates, trunkChanges, landed, committed] = await Promise.all([
+  // 停着的提交跟分叉点不是同一个，才有提交过的东西可读。
+  const head = worktree.head === null || worktree.head === base || isAbsentOid(worktree.head) ? null : worktree.head;
+  const [candidates, trunkChanges, landed, committed, atHead] = await Promise.all([
     readCandidates(shell, worktree.path, base),
-    base === trunk ? new Map<string, RawEntry>() : reader.trunkChanges(base),
+    base === trunk ? new Map<string, RawEntry>() : reader.changes(base, trunk),
     base === trunk ? new Map<string, never>() : reader.history("--first-parent", base, trunk),
-    worktree.head === null || base === worktree.head || isAbsentOid(worktree.head) ? new Map<string, never>() : reader.history("--no-merges", base, worktree.head),
+    head === null ? new Map<string, never>() : reader.history("--no-merges", base, head),
+    head === null ? new Map<string, RawEntry>() : reader.changes(base, head),
   ]);
   const tracked = new Map(candidates.tracked.map((entry) => [entry.path, entry]));
   // 提交过又改回原样的文件不在 diff-index 里，主干动过的话还得看一眼。
   const reverted = [...committed.keys()].filter((path) => trunkChanges.has(path));
   const paths = [...new Set([...tracked.keys(), ...candidates.untracked, ...reverted])].toSorted();
   if (paths.length === 0) return [];
-  const comparison: Comparison = { shell, worktreePath: worktree.path, tracked, trunkChanges, landed, committed };
+  const comparison: Comparison = { shell, worktreePath: worktree.path, tracked, trunkChanges, landed, committed, atHead };
   const disk = await readDisk(shell, worktree.path, paths);
   const files: ChangedFile[] = [];
   for (const path of paths) {

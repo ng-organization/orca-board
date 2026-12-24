@@ -116,8 +116,8 @@ export interface RepoReader {
   readonly repoPath: string;
   readonly trunk: string;
   readonly history: (walk: HistoryWalk, from: string, to: string) => Promise<PathVersions>;
-  /** 从 `base` 到主干，主干上变了的文件。 */
-  readonly trunkChanges: (base: string) => Promise<ReadonlyMap<string, RawEntry>>;
+  /** 两个提交之间变了的文件。 */
+  readonly changes: (from: string, to: string) => Promise<ReadonlyMap<string, RawEntry>>;
 }
 
 function memo<T>(load: (key: string) => Promise<T>): (key: string) => Promise<T> {
@@ -134,11 +134,11 @@ export function repoReader(shell: MachineShell, repoPath: string, trunk: string)
     "--first-parent": memo((range) => readHistory(shell, repoPath, "--first-parent", range)),
     "--no-merges": memo((range) => readHistory(shell, repoPath, "--no-merges", range)),
   };
-  const trunkChanges = memo(async (base) => {
-    const out = await gitOut(shell, repoPath, ["diff-tree", "-r", "-z", "--no-renames", "--no-abbrev", base, trunk]);
+  const changes = memo(async (range) => {
+    const out = await gitOut(shell, repoPath, ["diff-tree", "-r", "-z", "--no-renames", "--no-abbrev", ...range.split("..")]);
     return new Map(parseRaw(out).map((entry) => [entry.path, entry]));
   });
-  return { shell, repoPath, trunk, history: (walk, from, to) => walks[walk](`${from}..${to}`), trunkChanges };
+  return { shell, repoPath, trunk, history: (walk, from, to) => walks[walk](`${from}..${to}`), changes: (from, to) => changes(`${from}..${to}`) };
 }
 
 /** 问 origin 默认分支是哪条，只取那一条，不覆盖 FETCH_HEAD；返回主干现在的提交号。 */
