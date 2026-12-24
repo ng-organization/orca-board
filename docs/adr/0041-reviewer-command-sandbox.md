@@ -71,7 +71,7 @@ AI 照不照着改写，**没试**，要等真跑一组才知道。
 
 **今天不弹的不变成弹**：进沙箱本来就不弹。要防的是另一种，今天跑得成、进沙箱跑不成，比如 `cat 文件 && orca …`。样本里审查一条都没有；比样本时要把这类单独数出来，写在单子下。
 
-**从 #1376 停下的分支搬**：拆命令的（`shell-words.ts`、`shell-parser.ts`）、认 `gh` 的（`gh-rules.ts`、`jq-program.ts`）、认 `git` 的里只取 `ls-remote`。认本地文件、检查工具、脚本、密钥名字的一概不搬。
+**从 #1376 停下的分支搬**：拆命令的（`shell-words.ts`、`shell-parser.ts`）、认 `gh` 的（`gh-rules.ts`、`jq-program.ts`）、认 `git` 的里只取 `ls-remote`。认本地文件、检查工具、脚本、密钥名字的一概不搬。搬过来以后：认 `gh` 的在 `packages/outbound-args/src/gh/query/gh-query.ts`，拆命令的在 `packages/outbound-args/src/command-line/split-command.ts`，`jq-program.ts` 没改名，在 `packages/outbound-args/src/gh/query/`。
 
 ### 3. 沙箱怎么设
 
