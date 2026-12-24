@@ -14,6 +14,7 @@ import { loadServerConfig } from "../adapters/config.ts";
 import type { GithubMergeAdapter } from "../adapters/github-merge.ts";
 import type { HerdrClientHandlers, HerdrClientPort, HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
+import type { ProcessTreeCpuProbe } from "../adapters/process-cpu-probe.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { createCoreBoardAndWorkGroups } from "../server-bootstrap.ts";
@@ -152,12 +153,17 @@ export interface StallRounds {
   readonly stop: () => Promise<void>;
 }
 
+/** 假终端背后没有真进程；量真进程树会把跑测试的进程自己当成「后台在用 CPU」。 */
+const IDLE_CPU: ProcessTreeCpuProbe = {
+  sample: (roots) => Promise.resolve(roots.map(() => ({ active: false, summary: "test: idle", processes: [] }))),
+};
+
 /**
  * 「停住」和提示框的结论由判定插件每轮交给看板。只起看板服务的测试在这里照插件的做法接上：定时判一轮，
  * 上一轮没完就跳过（假时钟一次拨一小时时不会堆起几千轮）。出错要抛出来，不然「没标停住」的断言会因为根本没判而通过。
  */
 export function driveStallRounds(options: StallRoundsOptions, everyMs: number): StallRounds {
-  const judge = createBoardStallJudge({ ...options, knownCommands: [], logger: createNoopLogger() });
+  const judge = createBoardStallJudge({ cpuProbe: IDLE_CPU, ...options, knownCommands: [], logger: createNoopLogger() });
   let inFlight: Promise<void> | null = null;
   const failures: unknown[] = [];
   const begin = (): Promise<void> => {
