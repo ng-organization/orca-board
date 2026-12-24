@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { DEFAULT_ORCHESTRATION_LIMITS } from "@orca-board/contract";
 import { describe, expect, it } from "vitest";
 import {
   ORCHESTRATION_DEFAULTS_TOML_PATH,
@@ -31,6 +32,8 @@ const DEFAULT_LIMITS = {
   borrowMinRemainingPct: 10,
   quotaMaxStaleSeconds: 1800,
   claimMaxFiles: 60,
+  machineMaxLoadPerCore: 1.5,
+  machineMinAvailableMemPct: 15,
 } as const;
 const COMMENT = "# local orchestration override";
 const DEMO_HEADER = "[main_ahead.demo]";
@@ -217,5 +220,57 @@ describe("一张单最多占多少文件：limits.claim_max_files（标准 3）"
 
   it.each(["0", "-1", "1.5", '"60"'])("写成 %s：报错指到本机那一行", async (value) => {
     expect(await firstIssue(["[limits]", `claim_max_files = ${value}`])).toMatchObject({ source: OVERRIDE_PATH, line: 2, path: "limits.claim_max_files" });
+  });
+});
+
+// 先写一个合法的别项，报错行号要落在写错的那一行，不是 [limits] 表头或第一项。
+const machineLines = (key: string, value: string): readonly string[] => [...LIMITS_HEAD, "stall_minutes = 5", `${key} = ${value}`];
+
+/** 依次写进本机覆盖，返回每次读出来的那一项。 */
+async function readBack(key: string, field: string, values: readonly number[]): Promise<readonly unknown[]> {
+  const read: unknown[] = [];
+  for (const value of values) read.push(Reflect.get((await loadWith(machineLines(key, String(value)))).limits, field));
+  return read;
+}
+
+describe("电脑忙不忙的两项界线：machine_max_load_per_core、machine_min_available_mem_pct", () => {
+  it("标准 1、5：默认表写着 1.5 和 15，不加本机覆盖读出同样的值，限额项只多这两项", async () => {
+    expect(bundled).toMatch(/^machine_max_load_per_core = 1\.5$/mu);
+    expect(bundled).toMatch(/^machine_min_available_mem_pct = 15$/mu);
+    expect((await loadOrchestrationConfig()).limits).toEqual(DEFAULT_LIMITS);
+    expect(DEFAULT_ORCHESTRATION_LIMITS).toEqual(DEFAULT_LIMITS);
+  });
+
+  it("标准 2：每核负载收 0.1 和 10.0 两端，超出范围或写成字符串时指到那一行", async () => {
+    // 先验两端收得下：这一项还不认识时，下面的拒绝会因为「未知键」假通过。
+    expect(await readBack("machine_max_load_per_core", "machineMaxLoadPerCore", [0.1, 10])).toEqual([0.1, 10]);
+    for (const value of ["0.09", "10.01", '"1.5"']) {
+      const lines = machineLines("machine_max_load_per_core", value);
+      expect(await firstIssue(lines), value).toMatchObject({ source: OVERRIDE_PATH, line: lines.length, path: "limits.machine_max_load_per_core" });
+    }
+  });
+
+  it("标准 2：可用内存收 1 和 90 两端，超出范围、写小数或字符串时指到那一行", async () => {
+    // 先验两端收得下：这一项还不认识时，下面的拒绝会因为「未知键」假通过。
+    expect(await readBack("machine_min_available_mem_pct", "machineMinAvailableMemPct", [1, 90])).toEqual([1, 90]);
+    for (const value of ["0", "91", "15.5", '"15"']) {
+      const lines = machineLines("machine_min_available_mem_pct", value);
+      expect(await firstIssue(lines), value).toMatchObject({ source: OVERRIDE_PATH, line: lines.length, path: "limits.machine_min_available_mem_pct" });
+    }
+  });
+
+  it("标准 3：本机覆盖改这两项，读到的是改后的值", async () => {
+    const changed = await loadWith(["[limits]", "machine_max_load_per_core = 2.5", "machine_min_available_mem_pct = 30"]);
+    expect(changed.limits).toEqual({ ...DEFAULT_LIMITS, machineMaxLoadPerCore: 2.5, machineMinAvailableMemPct: 30 });
+  });
+
+  it("标准 4：默认表缺任一项时读配置就报错，指明缺的是哪一项", async () => {
+    for (const key of ["machine_max_load_per_core", "machine_min_available_mem_pct"]) {
+      const without = bundled.replace(new RegExp(`^${key} = .*\\n`, "mu"), "");
+      expect(without, `默认表里没有 ${key}`).not.toBe(bundled);
+      await expect(loadOrchestrationConfig({ defaultsToml: without })).rejects.toMatchObject({
+        issues: [{ source: "orchestration-tables.toml", path: `limits.${key}` }],
+      });
+    }
   });
 });

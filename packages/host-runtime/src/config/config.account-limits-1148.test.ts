@@ -33,6 +33,7 @@ const EXPECTED_ALL_LIMITS = {
   stallMinutes: 20, backgroundWaitMinutes: 60, quotaRelaunchGapMinutes: 10, newGroupGraceSeconds: 180, supervisorIntervalSeconds: 30, gcSweepGapSeconds: 300,
   accountQuotaCapPct: 100, fiveHourQuotaCapPct: 90, burnBeforeResetHours: 12, borrowMinRemainingPct: 10, quotaMaxStaleSeconds: 1800,
   claimMaxFiles: 60,
+  machineMaxLoadPerCore: 1.5, machineMinAvailableMemPct: 15,
 } as const;
 
 const NEW_LIMIT_TOML_KEYS = [
