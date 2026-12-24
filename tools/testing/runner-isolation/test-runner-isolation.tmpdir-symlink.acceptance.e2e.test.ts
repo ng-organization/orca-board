@@ -6,8 +6,8 @@
 //   表里的 tools/testing/apps-tree/apps-layout.acceptance.e2e.test.ts 不在这里跑：它单独跑就要 10 秒上下（七次整仓副本加整仓检查），
 //   放进一次子 vitest 会在 CI 忙时顶到 e2e 每条 20 秒的上限；改之前它在 Linux 的符号链接 TMPDIR 下本来就绿。判的时候手工跑它。
 //   平常的 Linux 跑法（不改 TMPDIR）照旧绿，由整套测试本身管，这里不重跑。
-//   表里的 layout.opening 不含「真仓库整仓 check:layout + check:deps」那一条（#1743 删的重复项）：它查真仓库、跟符号链接 TMPDIR 无关，
-//   单独就要好几秒，别放回去；同样的检查在 layout.packages 和 tools-tree/tools-layout 两个验收测试里。
+//   表里的 layout.opening 不含「真仓库整仓 check:layout + check:deps」那一条（删掉的重复项）：它查真仓库、跟符号链接 TMPDIR 无关，
+//   单独就要好几秒，别放回去；整仓零报错现在由 CI 的 static 任务盯着。
 // 其余几条不在本文件：第 1 条（Mac 上全绿）在 Mac 上跑表里的文件；第 3 条（改回去会红）判的时候把修好的地方改回去看；
 // 第 4 条（不放宽、条数不减、不硬替换前缀）判的时候看差异；第 5 条看 pnpm run check 和 CI。
 // 安全：子 vitest 的环境照搬本进程（测试运行器已隔离过的 HOME、XDG 目录），只去掉 VITEST* 变量、只换 TMPDIR；
