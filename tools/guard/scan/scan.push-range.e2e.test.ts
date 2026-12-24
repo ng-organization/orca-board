@@ -1,4 +1,5 @@
 // 提交前、推送前到底扫哪些提交、标签和文件：真 git 仓库，直接调提取函数再扫，不经钩子。
+// 放在 e2e 层：每条都现建真的本地仓库和裸远端，起真 git 定范围、真 gitleaks 扫，验的是这条链整个接起来的结果。
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -70,20 +71,15 @@ async function commitOnlyOnMirror(branch: string): Promise<string> {
 
 const SECRET_FOUND: unknown = expect.arrayContaining([expect.stringContaining("github-pat")]);
 
-/** 推两遍：远端上这个分支还没有（旧值全 0），和已有旧提交。 */
-async function findingsAsNewAndExisting(remoteName: string, newSha: string): Promise<unknown> {
-  return {
-    newBranch: await findingsOfPush({ remoteName, newSha }),
-    existingBranch: await findingsOfPush({ remoteName, newSha, oldSha: fx.baseSha }),
-  };
-}
+/** 远端上这个分支还没有时 git 交来的旧值全 0；已有旧提交时这里给基准提交。 */
+const REMOTE_BRANCH_STATES = [
+  { state: "远端上还没有这个分支", oldShaOf: () => ZERO_SHA },
+  { state: "远端上这个分支已有旧提交", oldShaOf: () => fx.baseSha },
+];
 
-it("提交已在另一个远端，按远端名推到这个远端照扫", async () => {
+it.each(REMOTE_BRANCH_STATES)("提交已在另一个远端，按远端名推到这个远端照扫：$state", async ({ oldShaOf }) => {
   const newSha = await commitOnlyOnMirror("by-name");
-  expect(await findingsAsNewAndExisting("origin", newSha)).toEqual({
-    newBranch: SECRET_FOUND,
-    existingBranch: SECRET_FOUND,
-  });
+  expect(await findingsOfPush({ remoteName: "origin", newSha, oldSha: oldShaOf() })).toEqual(SECRET_FOUND);
 });
 
 it("提交已在另一个远端，推回它已在的远端不重扫", async () => {
@@ -91,11 +87,9 @@ it("提交已在另一个远端，推回它已在的远端不重扫", async () =
   expect(await findingsOfPush({ remoteName: "mirror", newSha })).toEqual([]);
 });
 
-it("提交已在另一个远端，直接推那个远端的网址照扫", async () => {
-  expect(await findingsAsNewAndExisting(mirrorRepo, await commitOnlyOnMirror("by-url"))).toEqual({
-    newBranch: SECRET_FOUND,
-    existingBranch: SECRET_FOUND,
-  });
+it.each(REMOTE_BRANCH_STATES)("提交已在另一个远端，直接推那个远端的网址照扫：$state", async ({ oldShaOf }) => {
+  const newSha = await commitOnlyOnMirror("by-url");
+  expect(await findingsOfPush({ remoteName: mirrorRepo, newSha, oldSha: oldShaOf() })).toEqual(SECRET_FOUND);
 });
 
 it("变基后强推：远端 main 上已有的提交不重扫，新提交的作者名和提交者名带私人词照拦", async () => {
