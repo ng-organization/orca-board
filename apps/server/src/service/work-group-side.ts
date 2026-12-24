@@ -183,7 +183,7 @@ async function stageAndLaunchSide(params: SideLaunchParams, task: SideTask) {
   const prompt = buildSideTaskPrompt(params.input, outputFile, marker);
   return runSideDirStep(() => withSideRoleDir(roleDirDeps, sideId, (roleDirPath) => runLaunchStep("start_terminal", async () => {
     const settingsFilePath = posix.join(roleDirPath, SETTINGS_FILENAME);
-    const asset = await runLaunchStep("stage_files", async () => buildSideLaunchAsset({ ...params, roleDirPath, settingsFilePath, cwd }));
+    const asset = await runLaunchStep("stage_files", () => Promise.resolve().then(() => buildSideLaunchAsset({ ...params, roleDirPath, settingsFilePath, cwd })));
     await runSideDirStep(() => writeSideRoleFiles(roleDirDeps, roleDirPath, [
       { relativePath: SETTINGS_FILENAME, content: asset.settingsJson, mode: SIDE_FILE_MODE },
       ...asset.files,
