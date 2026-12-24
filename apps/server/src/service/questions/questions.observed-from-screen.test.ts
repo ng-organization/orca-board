@@ -242,7 +242,7 @@ const REFUSED: readonly RefusedCase[] = [
   { name: "改动：去掉横线和标题行，题目紧挨着上面的正文", screen: withoutHeading },
   { name: "改动：去掉光标", screen: single.replace("❯ 1.", "  1.") },
   { name: "改动：一屏两个光标", screen: single.replace("    3. 先不合", "  ❯ 3. 先不合") },
-  { name: "批准框", screen: claudeScreen("approval"), waitingKind: "approval", statusText: "approve Bash: touch demo.txt && ls" },
+  { name: "三种工具以外的批准框", screen: claudeScreen("approval"), waitingKind: "approval", statusText: "approve WebFetch: https://example.com" },
   { name: "信任目录的框", screen: claudeScreen("trust-folder"), waitingKind: "approval", statusText: "trust this folder" },
   { name: "/model 菜单", screen: claudeScreen("model-menu") },
   { name: "正文里的编号列表，下面是空的输入框", screen: claudeScreen("list-idle") },

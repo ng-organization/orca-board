@@ -26,12 +26,14 @@ const DESCRIPTION = "构建整个工作区（含看板前端），确认类型�
 const TRANSCRIPT = "● BUILD_764：先跑一遍完整构建，看看今天合进来的改动有没有把打包弄坏。";
 const PROMPT_3 = claudePermissionScreen({ command: COMMAND, description: DESCRIPTION, offerAlways: true });
 const PROMPT_2 = claudePermissionScreen({ command: COMMAND, description: DESCRIPTION, offerAlways: false });
-const NO_LABEL = "No, and tell Claude what to do differently (esc)";
+const NO_LABEL = "No";
+const APPROVAL_STATUS_MS = Date.parse("2026-12-18T08:10:03.000Z");
 
 function bashAi(screen: ScreenSpec): FakeAiSpec {
   return {
     address: "t2", name: "claude-build-check", pid: 76_421,
-    status: { state: "blocked", kind: "permission", app: "claude-code", msg: "Claude needs your permission to use Bash" },
+    status: { state: "blocked", kind: "permission", app: "claude-code", msg: `approve Bash: ${COMMAND}` },
+    statusMs: APPROVAL_STATUS_MS,
     conversation: [
       { type: "user", timestamp: "2026-12-18T08:10:01.000Z", message: { content: "跑一遍完整构建，看看今天合进来的改动有没有把打包弄坏。" } },
       { type: "assistant", timestamp: "2026-12-18T08:10:02.000Z", message: { content: [{ type: "text", text: "BUILD_764：先跑一遍完整构建。" }] } },

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { withObservedBoard, type ObservedBoard } from "../board-observed-question-keys-test-fixture.ts";
 import {
-  HandStartedClaude, answerAs, askCall, bashCall, holdNextScreenRead, pullCard, pullUntil, reportByHook, type ClaudeCall, type ShownCard,
+  HandStartedClaude, answerAs, askCall, bashCall, holdNextScreenRead, pullAllCards, pullCard, pullUntil, reportByHook, type ClaudeCall, type ShownCard,
 } from "./stale-question-card-test-fixture.ts";
 
 // 看板上的卡是哪一次提问，后台按键前要认得出来：不是同一次就一个键都不按，是同一次就照样答得上。
@@ -16,7 +16,9 @@ const DEPLOY_AGAIN = bashCall("toolu_deploy_again", "pnpm run deploy", "**发布
 
 const newClaude = (first: ClaudeCall, recorded = true): HandStartedClaude =>
   new HandStartedClaude({ address: "t2", name: "claude-release", pid: 150_911, recorded }, first);
-const asks = (command: string) => (card: ShownCard): boolean => card.approval?.command === command;
+const cardShowsCommand = (card: ShownCard | null | undefined, command: string): boolean =>
+  (card?.approval?.command ?? "").includes(command) || (card?.approval?.inputPreview ?? "").includes(command);
+const asks = (command: string) => (card: ShownCard): boolean => cardShowsCommand(card, command);
 
 /** 交答案，回：接口收没收、终端收到的键、终端里选中了什么。 */
 async function submit(board: ObservedBoard, ai: HandStartedClaude, card: ShownCard, answer: unknown) {
@@ -83,19 +85,17 @@ describe("第 4 条：题没变，旧卡照样答得上", () => {
     });
   });
 
-  it("（守现状）停下时记录还没写，看板先只给看屏幕；记录写进来以后同一道题变成能点的，点了照样批得下去", async () => {
+  it("停下时记录还没写就能从画面认出可点；记录写进来以后还是这一张、不多出一张，点了批得下去", async () => {
     const ai = newClaude(BUILD, false);
     await withObservedBoard([ai.spec], "", async (board) => {
-      const early = await vi.waitFor(async () => {
-        const card = await pullCard(board, ai.agentId);
-        if (card === null) throw new Error("the AI's question is not listed yet");
-        return card;
-      }, { timeout: 3_000, interval: 20 });
-      expect(early.answerableOnBoard, "前提：记录没写之前不能点").toBe(false);
+      const early = await pullUntil(board, ai.agentId, asks("pnpm run build"));
+      expect(early.answerableOnBoard, "记录没写时就能点").toBe(true);
       ai.writeRecord(board);
-      const card = await pullUntil(board, ai.agentId, asks("pnpm run build"));
-      await pullCard(board, ai.agentId);
-      expect(await submit(board, ai, card, ALLOW)).toMatchObject({ accepted: true, taken: YES });
+      const listed = (await pullAllCards(board)).filter((card) => card.agentId === ai.agentId);
+      expect(listed, "记录写进来以后不多出一张").toHaveLength(1);
+      expect(listed[0], "记录写进来以后还是这一张").toMatchObject({ id: early.id, answerableOnBoard: true });
+      expect(cardShowsCommand(listed[0], "pnpm run build")).toBe(true);
+      expect(await submit(board, ai, early, ALLOW)).toMatchObject({ accepted: true, taken: YES });
     });
   });
 });
@@ -116,7 +116,7 @@ describe("第 6 条：两次读全部的题赶在一起", () => {
       await slow.workNoticed(board);
       const fresh = await pullUntil(board, ai.agentId, asks("pnpm run deploy"));
       held.release();
-      expect((await early)?.approval?.command, "前提：先开始的那次读到的是旧题").toBe("pnpm run build");
+      expect(cardShowsCommand(await early, "pnpm run build"), "前提：先开始的那次读到的是旧题").toBe(true);
       expect(await submit(board, ai, old, ALLOW), "旧卡").toEqual(REFUSED);
       expect(await submit(board, ai, fresh, ALLOW), "新卡").toMatchObject({ accepted: true, taken: YES });
     });

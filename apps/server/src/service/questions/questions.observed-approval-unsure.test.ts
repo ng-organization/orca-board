@@ -42,7 +42,29 @@ it("第 8 条：命令框或改文件框上，别的工具的卡不按", async (
   expect(await click([listed], inChange), "改文件框").toEqual([]);
 });
 
-it("第 9 条：命令太长、卡上拿不到完整的，开头一样的另一条不按", async () => {
+it("第 9 条：命令太长、不从记录造 Bash 卡：卡不能点，硬交也一个键都不按", async () => {
+  const control = observeFileApproval({
+    rows: [bash("b0", "touch demo.txt && ls")],
+    screens: [COMMAND_BOX, RUNNING],
+    statusText: "approve Bash: touch demo.txt && ls",
+  });
+  opened.push(control);
+  const controlCard = await control.list();
+  expect(controlCard?.answerableOnBoard, "对照：画面可认出的正常命令能点").toBe(true);
+  expect((await control.answer(controlCard?.id ?? "q:obs_missing", { kind: "approval", decision: "allow" })).ok).toBe(true);
+  expect(control.terminal.keys()).toEqual(["enter"]);
+
   const head = `echo ${"a".repeat(494)}`;
-  expect(await click([bash("b1", `${head} ${"b".repeat(8000)}`)], withCommand(`${head} && rm -rf ./demo`))).toEqual([]);
+  const ask = observeFileApproval({
+    rows: [bash("b1", `${head} ${"b".repeat(8000)}`)],
+    screens: [withCommand(`${head} && rm -rf ./demo`), RUNNING],
+    statusText: "permission prompt",
+  });
+  opened.push(ask);
+  const card = await ask.list();
+  expect(card?.answerableOnBoard, "卡不能点").toBe(false);
+  for (const decision of ["allow", "deny"] as const) {
+    expect((await ask.answer(card?.id ?? "q:obs_missing", { kind: "approval", decision })).ok, decision).toBe(false);
+  }
+  expect(ask.terminal.keys()).toEqual([]);
 });

@@ -3,12 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConversationSessionIdSchema } from "@orca-board/contract";
 import { HerdrTerminalSchema, type HerdrClientPort, type HerdrTerminal } from "../../adapters/herdr-types.ts";
-import { createNoopLogger } from "../../adapters/logger.ts";
+import { createNoopLogger, type ServerLogger } from "../../adapters/logger.ts";
 import { PerMachineSerialQueue } from "../../adapters/remote-file-slice-reader.ts";
 import { createSqliteStore } from "../../adapters/sqlite-store.ts";
 import type { BoardService } from "../board-service.ts";
 import { createConversationService, type ConversationService } from "../conversation-service.ts";
-import { observeHandStartedClaude, type ObservedAsk } from "./questions.observed-ask-test-fixture.ts";
+import {
+  observeHandStartedClaude,
+  type ObservedAsk,
+  type ObservedCheckStep,
+} from "./questions.observed-ask-test-fixture.ts";
 
 // A hand-started Claude Code that waits on an approval. The board reads its record file with the real conversation
 // service, so home paths are shortened, long inputs are cut and only a page of blocks comes back, as in production.
@@ -54,6 +58,12 @@ export interface FileAskSetup {
   /** What the terminal shows now, and after each answer it takes. */
   readonly screens: readonly string[];
   readonly terminal?: HerdrTerminal;
+  readonly statusText?: string;
+  readonly statusMs?: number;
+  readonly logger?: ServerLogger;
+  readonly onStep?: (step: ObservedCheckStep) => void;
+  readonly onReadLiveTerminal?: (current: HerdrTerminal) => HerdrTerminal;
+  readonly onAfterKeys?: () => void;
 }
 
 const unused = (): Promise<never> => Promise.reject(new Error("a local AI needs no herdr-core call here"));
@@ -82,8 +92,17 @@ export function observeFileApproval(setup: FileAskSetup): FileAsk {
   });
 
   const ask = observeHandStartedClaude({
-    screens: setup.screens, statusText: "Claude needs your permission", waitingKind: "approval",
-    conversation, terminalNow: () => terminal, homeDir: HOME,
+    screens: setup.screens,
+    statusText: setup.statusText ?? "Claude needs your permission",
+    waitingKind: "approval",
+    conversation,
+    terminalNow: () => terminal,
+    homeDir: HOME,
+    ...(setup.statusMs !== undefined ? { statusMs: setup.statusMs } : {}),
+    ...(setup.logger !== undefined ? { logger: setup.logger } : {}),
+    ...(setup.onStep !== undefined ? { onStep: setup.onStep } : {}),
+    ...(setup.onReadLiveTerminal !== undefined ? { onReadLiveTerminal: setup.onReadLiveTerminal } : {}),
+    ...(setup.onAfterKeys !== undefined ? { onAfterKeys: setup.onAfterKeys } : {}),
   });
   return {
     ...ask,
