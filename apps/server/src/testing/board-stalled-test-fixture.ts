@@ -85,7 +85,8 @@ export const FINE_BOTH: BothSides = { inspect: "healthy", board: null };
 export const STALLED_BOTH: BothSides = { inspect: "silent_timeout", board: "stalled" };
 
 /** 走一轮设备轮询后，两边各读一次。给 expect.poll 用。 */
-export function readBothSides(server: RunningServer, addresses: readonly string[]): () => Promise<Record<string, BothSides>> {
+export function readBothSides(server: RunningServer, expected: Readonly<Record<string, BothSides>>): () => Promise<Record<string, BothSides>> {
+  const addresses = Object.keys(expected);
   return async () => {
     await server.boardService.pollMachinesOnce();
     const verdictAt = await inspectByAddress(server);

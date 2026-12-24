@@ -59,15 +59,16 @@ it("头一小时里：后台记录、等待命令、进程在用 CPU、挂着后
     terminals: [...scene.terminals, claudeAt("t1", { status_ms: NOW - 25 * MIN }), claudeAt("t7", { status_ms: NOW - 10 * MIN })],
     screens: { ...scene.screens, t1: QUIET, t7: QUIET },
   });
-  await expect.poll(readBothSides(server, Object.keys({ ...all(FINE_BOTH), t1: STALLED_BOTH, t7: FINE_BOTH })), { ...SETTLE, message: "静默 25 分钟" }).toEqual({ ...all(FINE_BOTH), t1: STALLED_BOTH, t7: FINE_BOTH });
+  const wanted = { ...all(FINE_BOTH), t1: STALLED_BOTH, t7: FINE_BOTH };
+  await expect.poll(readBothSides(server, wanted), { ...SETTLE, message: "静默 25 分钟" }).toEqual(wanted);
 });
 
 it("自己后台的事 59 分钟没新输出两边都不算，过了 60 分钟终端没出任何新事件，看板和巡检一起变停住", async () => {
   const scene = await backgroundScene(59);
   const { server, scene: rig } = await bootStalledScene(scene);
-  await expect.poll(readBothSides(server, Object.keys(all(FINE_BOTH))), { ...SETTLE, message: "59 分钟" }).toEqual(all(FINE_BOTH));
+  await expect.poll(readBothSides(server, all(FINE_BOTH)), { ...SETTLE, message: "59 分钟" }).toEqual(all(FINE_BOTH));
   rig.core.clock.nowMs = NOW + 2 * MIN;
-  await expect.poll(readBothSides(server, Object.keys(all(STALLED_BOTH))), { ...SETTLE, message: "61 分钟" }).toEqual(all(STALLED_BOTH));
+  await expect.poll(readBothSides(server, all(STALLED_BOTH)), { ...SETTLE, message: "61 分钟" }).toEqual(all(STALLED_BOTH));
 });
 
 it("后台上限用配置 background_wait_minutes：设 30 时 25 分钟不标、31 分钟标停住", async () => {
@@ -75,19 +76,23 @@ it("后台上限用配置 background_wait_minutes：设 30 时 25 分钟不标�
     terminals: [silentClaude("t1", null, 25, { records: BACKGROUND_TASK })], screens: { t1: QUIET },
     toml: "[limits]\nbackground_wait_minutes = 30",
   });
-  await expect.poll(readBothSides(server, Object.keys({ t1: FINE_BOTH })), { ...SETTLE, message: "25 分钟，上限 30" }).toEqual({ t1: FINE_BOTH });
+  const wanted = { t1: FINE_BOTH };
+  await expect.poll(readBothSides(server, wanted), { ...SETTLE, message: "25 分钟，上限 30" }).toEqual(wanted);
   scene.core.clock.nowMs = NOW + 6 * MIN;
-  await expect.poll(readBothSides(server, Object.keys({ t1: STALLED_BOTH })), { ...SETTLE, message: "31 分钟，上限 30" }).toEqual({ t1: STALLED_BOTH });
+  const later = { t1: STALLED_BOTH };
+  await expect.poll(readBothSides(server, later), { ...SETTLE, message: "31 分钟，上限 30" }).toEqual(later);
 });
 
 it("改了停住门槛并重读配置，看板和巡检照新值一起变，不用重启后台", async () => {
   const { server, root } = await bootStalledScene({ terminals: [silentClaude("t1", null, 25)], screens: { t1: QUIET } });
-  await expect.poll(readBothSides(server, Object.keys({ t1: STALLED_BOTH })), { ...SETTLE, message: "默认 20 分钟" }).toEqual({ t1: STALLED_BOTH });
+  const wanted = { t1: STALLED_BOTH };
+  await expect.poll(readBothSides(server, wanted), { ...SETTLE, message: "默认 20 分钟" }).toEqual(wanted);
   const configDir = join(root, "orca-home", "config");
   mkdirSync(configDir, { recursive: true });
   writeFileSync(join(configDir, "orchestration.toml"), "[limits]\nstall_minutes = 45\n", "utf8");
   await server.orchestrationHolder.reload();
-  await expect.poll(readBothSides(server, Object.keys({ t1: FINE_BOTH })), { ...SETTLE, message: "改成 45 分钟" }).toEqual({ t1: FINE_BOTH });
+  const later = { t1: FINE_BOTH };
+  await expect.poll(readBothSides(server, later), { ...SETTLE, message: "改成 45 分钟" }).toEqual(later);
 });
 
 it("屏幕停在批准框、额度框上的（状态还是处理中、25 分钟没动）：看板标卡在批准 / 额度已满，不标停住", async () => {
@@ -95,13 +100,11 @@ it("屏幕停在批准框、额度框上的（状态还是处理中、25 分钟�
     terminals: [silentClaude("t1", null, 25), agyAt("t2", { status_ms: NOW - 25 * MIN })],
     screens: { t1: claudeBashApproval("pnpm release"), t2: AGY_QUOTA_BOX },
   });
-  await expect.poll(readBothSides(server, Object.keys({
+  const wanted = {
     t1: { inspect: "approval_prompt", board: "approval_stuck" },
     t2: { inspect: "quota_prompt", board: "quota_exhausted" },
-  })), { ...SETTLE, message: "停在提示框上" }).toEqual({
-    t1: { inspect: "approval_prompt", board: "approval_stuck" },
-    t2: { inspect: "quota_prompt", board: "quota_exhausted" },
-  });
+  };
+  await expect.poll(readBothSides(server, wanted), { ...SETTLE, message: "停在提示框上" }).toEqual(wanted);
 });
 
 const GEMINI_GROUP = "wg-1168-gemini";
@@ -132,7 +135,8 @@ it("等合并队列、等手下、等 Gemini 的过了一小时也两边都不�
     ],
     screens: { t1: QUIET, t3: QUIET, t4: QUIET, t5: QUIET, t9: QUIET }, prepare: plantWaits,
   });
-  await expect.poll(readBothSides(server, Object.keys({ t1: FINE_BOTH, t3: FINE_BOTH, t4: FINE_BOTH, t5: FINE_BOTH, t9: STALLED_BOTH })), { ...SETTLE, message: "静默 90 分钟" }).toEqual({ t1: FINE_BOTH, t3: FINE_BOTH, t4: FINE_BOTH, t5: FINE_BOTH, t9: STALLED_BOTH });
+  const wanted = { t1: FINE_BOTH, t3: FINE_BOTH, t4: FINE_BOTH, t5: FINE_BOTH, t9: STALLED_BOTH };
+  await expect.poll(readBothSides(server, wanted), { ...SETTLE, message: "静默 90 分钟" }).toEqual(wanted);
 });
 
 /**
@@ -158,9 +162,11 @@ async function parkedReadMember() {
 it("组员挂着后台等候（回复看过了）：头一小时不标「已完成待接手」也不标停住，满一小时两边都停住", async () => {
   const { server, scene } = await parkedReadMember();
   scene.core.clock.nowMs = NOW + 25 * MIN;
-  await expect.poll(readBothSides(server, Object.keys({ t8: FINE_BOTH })), { ...SETTLE, message: "看过 25 分钟后" }).toEqual({ t8: FINE_BOTH });
+  const wanted = { t8: FINE_BOTH };
+  await expect.poll(readBothSides(server, wanted), { ...SETTLE, message: "看过 25 分钟后" }).toEqual(wanted);
   scene.core.clock.nowMs = NOW + 61 * MIN;
-  await expect.poll(readBothSides(server, Object.keys({ t8: STALLED_BOTH })), { ...SETTLE, message: "看过 61 分钟后" }).toEqual({ t8: STALLED_BOTH });
+  const later = { t8: STALLED_BOTH };
+  await expect.poll(readBothSides(server, later), { ...SETTLE, message: "看过 61 分钟后" }).toEqual(later);
 });
 
 it("后台命令少了一条（终端处理中或已 done）：看板至少看过两眼还这样才标停住，标了以后和巡检一致", async () => {
@@ -213,5 +219,6 @@ it("herdr 记录里的后台命令已经结束（done）的不算在跑：两边
   const { server } = await bootStalledScene({
     terminals: [silentClaude("t1", null, 25, { records: { b1x: herdrStatus("done", "claude-code") } })], screens: { t1: QUIET },
   });
-  await expect.poll(readBothSides(server, Object.keys({ t1: STALLED_BOTH })), { ...SETTLE, message: "记录已 done" }).toEqual({ t1: STALLED_BOTH });
+  const wanted = { t1: STALLED_BOTH };
+  await expect.poll(readBothSides(server, wanted), { ...SETTLE, message: "记录已 done" }).toEqual(wanted);
 });
