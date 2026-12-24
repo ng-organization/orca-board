@@ -132,14 +132,15 @@ export async function checkoutHeadFiles(worktreeDir: string, headSha: string, pa
 }
 
 /** `exports` 里这个子路径指向的文件（条件导出的各个分支都算上）。 */
-export function exportTargets(exports: unknown, subpath: string): readonly string[] {
+function exportTargets(exports: unknown, subpath: string): readonly string[] {
   const leaves = (value: unknown, star: string): readonly string[] => {
     if (typeof value === "string") return [value.replaceAll("*", star)];
     if (typeof value !== "object" || value === null) return [];
     return Object.values(value).flatMap((item) => leaves(item, star));
   };
-  const keyed = typeof exports === "object" && exports !== null && Object.keys(exports).some((key) => key.startsWith("."));
-  const entries: readonly (readonly [string, unknown])[] = keyed ? Object.entries(exports as object) : [[".", exports]];
+  const map = z.record(z.string(), z.unknown()).safeParse(exports);
+  const keyed = map.success && Object.keys(map.data).some((key) => key.startsWith("."));
+  const entries: readonly (readonly [string, unknown])[] = keyed ? Object.entries(map.data) : [[".", exports]];
   for (const [key, value] of entries) {
     const [before = "", after] = key.split("*");
     if (after === undefined) {

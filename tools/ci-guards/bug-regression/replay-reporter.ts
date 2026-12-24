@@ -4,17 +4,27 @@ import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { SerializedError } from "vitest";
 import type { Reporter, TestModule } from "vitest/node";
+import { z } from "zod";
 
 export const REPLAY_REPORTER_PATH = fileURLToPath(import.meta.url);
 export const REPLAY_REPORT_ENV = "ORCA_REPLAY_REPORT";
 const MAX_CAUSE_DEPTH = 5;
 
-function errorText(error: SerializedError, depth = 0): string {
-  const name = error.name === "Error" ? "" : `${error.name}: `;
-  const own = error.stack ?? `${name}${error.message}`;
-  const cause: unknown = error.cause;
-  if (depth >= MAX_CAUSE_DEPTH || typeof cause !== "object" || cause === null || !("message" in cause)) return own;
-  return `${own}\nCaused by: ${errorText(cause as SerializedError, depth + 1)}`;
+const ErrorSchema = z.object({
+  name: z.string().optional(),
+  message: z.string().catch(""),
+  stack: z.string().optional(),
+  cause: z.unknown().optional(),
+});
+
+function errorText(raw: unknown, depth = 0): string {
+  const parsed = ErrorSchema.safeParse(raw);
+  if (!parsed.success) return "";
+  const { name, message, stack, cause } = parsed.data;
+  const prefix = name === undefined || name === "Error" ? "" : `${name}: `;
+  const own = stack ?? `${prefix}${message}`;
+  const inner = depth < MAX_CAUSE_DEPTH ? errorText(cause, depth + 1) : "";
+  return inner === "" ? own : `${own}\nCaused by: ${inner}`;
 }
 
 /** 每个装载、钩子、用例各记一条，错误按发生的先后排。 */
@@ -34,6 +44,7 @@ function moduleReport(module: TestModule) {
   return { failedTests, hookFailures };
 }
 
+/** @public 由旧代码工作树里的 Vitest 按路径装载。 */
 export default class ReplayReporter implements Reporter {
   onTestRunEnd(modules: readonly TestModule[], unhandledErrors: readonly SerializedError[]): void {
     const target = process.env[REPLAY_REPORT_ENV];
