@@ -13,12 +13,14 @@
 // - MachineLoadLimits、MachineOverviewEntry、judgeMachineLoad 见 packages/contract/src/work-groups/machine-load-verdict.test.ts 开头。
 // - 各台同时探测；探测自己不回来时，服务最迟 4 秒（探测时限 3 秒加 1 秒）也要返回，那台记 probe_timeout。
 // - 探测抛错的那台记 probe_failed，错误原文不进结果。
-// - 本机固定第一，其余先后不限。
+// - 本机固定第一，其余按设备编号排（接口这一层判，见 api/machine-overview.part.integration.test.ts）。
+// - 接真的探测服务那一条在 machine-load-service.missing-items.integration.test.ts（要起进程）。
+// - 名字里写「接口标准」的，指只读接口小单的验收标准。
 // 时间全用假时钟拨，不真等。
 import type { MachineLoadSnapshot } from "@orca-board/contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
-import { MachineLoadService, type MachineLoadProbeTarget } from "./machine-load-service.ts";
+import { createNoopLogger, type ServerLogger } from "../adapters/logger.ts";
+import type { MachineLoadProbeTarget } from "./machine-load-service.ts";
 import { MachineOverviewService, type MachineOverviewTarget } from "./machine-overview-service.ts";
 
 const T0 = 1_766_300_000_000;
@@ -78,28 +80,6 @@ it("[标准 2] 界线每次现取：改了以后再查，忙不忙跟着变", as
   expect((await listWithinLimit(service))[0]?.verdict).toEqual({ state: "busy", reasons: ["machine_load_high"] });
 });
 
-const LINUX_OUTPUT = ["Linux", "19.50 18.00 16.00 3/900 4242", "32", "MemTotal: 64000000 kB", "MemAvailable: 32000000 kB"].join("\n");
-
-it("[标准 3、4] 接上真的探测服务：断开、超时、失败各有原因，连着的那台数据完整", async () => {
-  const loadService = new MachineLoadService({
-    execOnMachine: (machineName) => {
-      if (machineName === SPARE.machineName) return new Promise(() => undefined);
-      const code = machineName === "旧笔记本" ? 1 : 0;
-      return Promise.resolve(fakeHcExecResult({ code, stdout: LINUX_OUTPUT }));
-    },
-    nowMs: () => T0,
-  });
-  const broken: MachineOverviewTarget = { ...DEV, machineCode: "m5", machineName: "旧笔记本", machineLabel: "旧笔记本" };
-  const entries = await listWithinLimit(overview([DEV, MINI, SPARE, broken], (target) => loadService.probeMachine(target)));
-  const byCode = new Map(entries.map((entry) => [entry.machineCode, entry]));
-  expect(byCode.get("m2")).toMatchObject({
-    load: { status: "ok", loadAvg1m: 19.5, cpuCores: 32, availableMemoryPct: 50 }, verdict: { state: "idle", reasons: [] },
-  });
-  expect(byCode.get("m3")?.verdict).toEqual({ state: "unknown", reasons: ["machine_unreachable"] });
-  expect(byCode.get("m4")?.verdict).toEqual({ state: "unknown", reasons: ["machine_probe_timeout"] });
-  expect(byCode.get("m5")?.verdict).toEqual({ state: "unknown", reasons: ["machine_probe_failed"] });
-});
-
 describe("[标准 4] 一台查不到，不拖住别的电脑", () => {
   it.each([
     { name: "一台远端卡住", stuck: ["m4"] },
@@ -127,4 +107,32 @@ describe("[标准 4] 一台查不到，不拖住别的电脑", () => {
     ]);
     expect(JSON.stringify(entries)).not.toContain("secret-host");
   });
+});
+
+it("[接口标准 4] 后备时限到点记一条只带设备编号的日志；返回以后那次探测才失败，不报未处理的错", async () => {
+  const logged: { readonly event: string; readonly fields: unknown }[] = [];
+  const record = (event: string, fields?: unknown): void => { logged.push({ event, fields }); };
+  const logger: ServerLogger = { ...createNoopLogger(), operation: record, debug: record, info: record, warn: record, error: record };
+  const late = Promise.withResolvers<MachineLoadSnapshot>();
+  const service = new MachineOverviewService({
+    listTargets: () => [LOCAL, SPARE], limits: () => LIMITS, nowMs: () => T0, logger,
+    loadService: { probeMachine: (target) => (target.isLocal ? Promise.resolve(healthy(target)) : late.promise) },
+  });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown): void => { unhandled.push(reason); };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const entries = await listWithinLimit(service);
+    expect(entries.map((entry) => entry.load.status)).toEqual(["ok", "probe_timeout"]);
+    expect(logged.map((line) => line.fields)).toEqual([{ machineCode: "m4" }]);
+    expect(logged.map((line) => line.event).join()).not.toContain(SPARE.machineName);
+
+    late.reject(new Error("ssh: secret-host.example refused"));
+    vi.useRealTimers();
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    expect(unhandled).toEqual([]);
+    expect(JSON.stringify(logged)).not.toContain("secret-host");
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
 });

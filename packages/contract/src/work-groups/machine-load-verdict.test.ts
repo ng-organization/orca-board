@@ -20,14 +20,15 @@
 // - 标准 11 同时去掉重活上限：machine_heavy_limit、resolveEffectiveMaxHeavyTasks、machineCoresPerHeavyTask、overrideMaxHeavyTasks、
 //   effectiveHeavyWorkload；heavyTaskLoads 留着，只用来排先后。这几条的测试在 work-groups.machine-selection-1099.test.ts。
 // - 界线只从参数来，这里不写默认值。
-// - packages/contract/src/index.ts 眼下不许改；它已整体导出 machine-selection.ts，后台和看板要用的名字先从那里转出。
+// - packages/contract/src/index.ts 直接导出 machine-load-verdict.ts，machine-selection.ts 不再转手（只读接口小单的标准 8）。
 import { describe, expect, it } from "vitest";
-import { judgeMachineLoad } from "./machine-load-verdict.ts";
-import {
-  MACHINE_MEMORY_PRESSURES,
-  rankCandidateMachines,
-  type MachineLoadSnapshot,
-} from "./machine-selection.ts";
+import * as contractRoot from "../index.ts";
+import * as verdictModule from "./machine-load-verdict.ts";
+import * as selectionModule from "./machine-selection.ts";
+
+const { MACHINE_MEMORY_PRESSURES, judgeMachineLoad } = verdictModule;
+const { rankCandidateMachines } = selectionModule;
+type MachineLoadSnapshot = verdictModule.MachineLoadSnapshot;
 
 const LIMITS = { machineMaxLoadPerCore: 1.5, machineMinAvailableMemPct: 15 } as const;
 
@@ -135,4 +136,11 @@ it("[标准 2、3、11] 看板写的忙不忙和原因，跟派活时挑电脑�
   const failed = (["unreachable", "probe_timeout", "probe_failed"] as const).map(failedSnapshot);
   const all = [...probed, ...failed];
   expect(all.map(dispatchOutcome)).toEqual(all.map(expectedOutcome));
+});
+
+it("[接口标准 8] 判法这个文件的东西从契约包根就能引到，machine-selection.ts 不再转手", () => {
+  const names = Object.keys(verdictModule);
+  expect(names).toContain("judgeMachineLoad");
+  expect(names.filter((name) => Reflect.get(contractRoot, name) !== Reflect.get(verdictModule, name))).toEqual([]);
+  expect(Object.keys(selectionModule).filter((name) => names.includes(name))).toEqual([]);
 });
