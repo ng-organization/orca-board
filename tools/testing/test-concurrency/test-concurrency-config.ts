@@ -315,3 +315,14 @@ export function resolveVitestConcurrencyTestConfig(
   Reflect.set(globalThis, PLAN_CONTEXT_KEY, plan);
   return plan.mode === "ci-unrestricted" ? {} : { maxWorkers: plan.maxWorkersPerRun };
 }
+
+/**
+ * 单元、集成两个项目在真 CI 下开满核数（vitest 默认少开一个，#1771）；本机和 e2e 不用这一份。
+ * 进程数跟别的项目不同的必须另成一组，否则同一次跑到两种项目时 vitest 直接报错。
+ */
+export function resolveCiSuiteWorkersConfig(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  cpuCount: number = availableParallelism(),
+): { readonly maxWorkers?: number; readonly sequence?: { readonly groupOrder: number } } {
+  return isRealCiEnv(env) ? { maxWorkers: cpuCount, sequence: { groupOrder: 1 } } : {};
+}

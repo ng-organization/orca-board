@@ -1,7 +1,11 @@
 import { configDefaults, defineConfig } from "vitest/config";
-import { resolveVitestConcurrencyTestConfig } from "./tools/testing/test-concurrency/test-concurrency-config.ts";
+import {
+  resolveCiSuiteWorkersConfig,
+  resolveVitestConcurrencyTestConfig,
+} from "./tools/testing/test-concurrency/test-concurrency-config.ts";
 
 const concurrencyTestConfig = resolveVitestConcurrencyTestConfig();
+const ciSuiteWorkers = resolveCiSuiteWorkersConfig();
 
 export default defineConfig({
   test: {
@@ -34,6 +38,7 @@ export default defineConfig({
             "**/*.e2e.test.{ts,tsx}",
           ],
           testTimeout: 3_000,
+          ...ciSuiteWorkers,
         },
       },
       {
@@ -46,6 +51,7 @@ export default defineConfig({
             "tools/**/*.integration.test.ts",
           ],
           testTimeout: 5_000,
+          ...ciSuiteWorkers,
         },
       },
       {
