@@ -135,6 +135,16 @@ async function assertRenameDialogGeometry(page: Page, mode: "mobile" | "desktop"
   expect.soft(box.width, "电脑改名弹层为居中卡片宽度").toBeLessThanOrEqual(560);
 }
 
+async function readMenuAriaLabel(page: Page): Promise<string> {
+  return (await conversationHeaderMenuTrigger(page).getAttribute("aria-label", { timeout: 5_000 }))?.trim() ?? "";
+}
+
+/** Opens the AI's conversation and waits until its last reply is on screen. */
+async function openLoadedConversation(page: Page): Promise<void> {
+  await openAgentConversation(page, "m1:t1");
+  await page.getByText(U5_LAST_REPLY_MARK).waitFor({ state: "visible", timeout: 8_000 });
+}
+
 async function navigateMenuToPinAndPressEnter(page: Page): Promise<void> {
   await openMenuAndReadItems(page);
   const visited: string[] = [];
@@ -182,13 +192,11 @@ it("#642 验收（右上「⋯」菜单键盘与关闭行为）：方向键切�
   });
 });
 
-it("#642 验收（菜单四项联动与双语切换）：置顶变取消置顶再恢复、英文 Pin/Unpin 与 aria-label 切换、之前的对话与终端画面正常进入", async () => {
+it("#642 验收（菜单四项联动，中文）：置顶变取消置顶再恢复、之前的对话与终端画面正常进入", async () => {
   await withU5Board({ terminals: MENU_TERMINALS, withSession: true }, async ({ core, openPage }) => {
     const zhPage = await openPage({ viewport: U5_DESKTOP, locale: "zh-CN" });
-    await openAgentConversation(zhPage, "m1:t1");
-    await zhPage.getByText(U5_LAST_REPLY_MARK).waitFor({ state: "visible", timeout: 8_000 });
-    const zhAria = (await conversationHeaderMenuTrigger(zhPage).getAttribute("aria-label", { timeout: 5_000 }))?.trim() ?? "";
-    expect.soft(zhAria.length, "中文「⋯」按钮 aria-label 非空").toBeGreaterThan(0);
+    await openLoadedConversation(zhPage);
+    expect.soft((await readMenuAriaLabel(zhPage)).length, "中文「⋯」按钮 aria-label 非空").toBeGreaterThan(0);
 
     await openMenuAndReadItems(zhPage);
     await zhPage.locator('[role="menu"] [role="menuitem"]').filter({ hasText: /^置顶$/u }).first().click();
@@ -216,10 +224,20 @@ it("#642 验收（菜单四项联动与双语切换）：置顶变取消置顶�
     await termView.waitFor({ state: "visible", timeout: 5_000 });
     await expect.poll(async () => termView.innerText(), { message: "终端画面显示终端内容", timeout: 5_000 }).toContain(U5_SCREEN_TEXT);
     await zhPage.context().close();
+  });
+});
+
+it("#642 验收（菜单双语切换，英文）：英文 Pin/Unpin 与 aria-label 随语言切换", async () => {
+  await withU5Board({ terminals: MENU_TERMINALS, withSession: true }, async ({ core, openPage }) => {
+    const zhPage = await openPage({ viewport: U5_DESKTOP, locale: "zh-CN" });
+    await openLoadedConversation(zhPage);
+    const zhAria = await readMenuAriaLabel(zhPage);
+    expect.soft(zhAria.length, "中文「⋯」按钮 aria-label 非空").toBeGreaterThan(0);
+    await zhPage.context().close();
 
     const enPage = await openPage({ viewport: U5_DESKTOP, locale: "en" });
     await openAgentConversation(enPage, "m1:t1");
-    const enAria = (await conversationHeaderMenuTrigger(enPage).getAttribute("aria-label", { timeout: 5_000 }))?.trim() ?? "";
+    const enAria = await readMenuAriaLabel(enPage);
     expect.soft(enAria.length, "英文「⋯」按钮 aria-label 非空").toBeGreaterThan(0);
     expect.soft(enAria, "「⋯」按钮 aria-label 走词典随语言切换").not.toBe(zhAria);
     const enBefore = await openMenuAndReadItems(enPage);
@@ -233,8 +251,8 @@ it("#642 验收（菜单四项联动与双语切换）：置顶变取消置顶�
   });
 });
 
-it("#642 验收（改名弹层：手机底部弹出、电脑居中、字号>=16px、保存与留空恢复默认名、Esc 与点外面关闭）", async () => {
-  await withU5Board({ terminals: MENU_TERMINALS, withSession: true }, async ({ core, openPage }) => {
+it("#642 验收（改名弹层，手机）：底部弹出、字号>=16px、Esc 与点外面关闭", async () => {
+  await withU5Board({ terminals: MENU_TERMINALS, withSession: true }, async ({ openPage }) => {
     const mobile = await openPage({ viewport: U5_MOBILE, locale: "zh-CN" });
     await openAgentConversation(mobile, "m1:t1");
     await openRenameDialogFromMenu(mobile);
@@ -254,7 +272,11 @@ it("#642 验收（改名弹层：手机底部弹出、电脑居中、字号>=16p
     await mobile.mouse.click(Math.round(U5_MOBILE.width / 2), 90);
     await waitForDialogClosed(mobile);
     await mobile.context().close();
+  });
+});
 
+it("#642 验收（改名弹层，电脑）：居中、字号>=16px、保存与留空恢复默认名", async () => {
+  await withU5Board({ terminals: MENU_TERMINALS, withSession: true }, async ({ core, openPage }) => {
     const desktop = await openPage({ viewport: U5_DESKTOP, locale: "zh-CN" });
     await openAgentConversation(desktop, "m1:t1");
     await openRenameDialogFromMenu(desktop);

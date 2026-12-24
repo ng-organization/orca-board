@@ -9,7 +9,7 @@ import {
 } from "./board-devices-page-test-fixture.ts";
 import { decodeRenderedQr } from "./board-devices-qr-decode-test-fixture.ts";
 import { horizontalOverflow, settleRendering } from "./board-offline-notice-test-fixture.ts";
-import { withPairingBoard } from "./board-pairing-page-test-fixture.ts";
+import { withPairingBoard, type PairingEnv } from "./board-pairing-page-test-fixture.ts";
 import { boxOf, readLeftColumnBox, withShellBoard, type ShellTerminal } from "./board-shell-test-fixture.ts";
 import { dispatchRealTouchSwipe } from "./board-swipe-open-drawer-test-fixture.ts";
 import {
@@ -22,7 +22,6 @@ import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
 // 本机无撤掉、他机低调撤掉按钮 + Base UI AlertDialog 二次确认、#613 安全区与视口、Tailwind 目录清单。
 
 const FAKE_TS_DNS_HOST = "m1.tailnet.example";
-const FAKE_TS_DNS_NAME = `${FAKE_TS_DNS_HOST}.`;
 const EXPECTED_TS_BOARD_URL = `${["https", "://"].join("")}${FAKE_TS_DNS_HOST}`;
 const SWIPE_OPEN = { fromX: 60, fromY: 500, toX: 260, toY: 502 } as const;
 const REVOKE_ANY_RE = /撤|移除|revoke|remove/iu;
@@ -168,7 +167,7 @@ async function verifyMobileDevicesDrawer(page: Page): Promise<void> {
   await assertMoreFocusReturned(page, "点遮罩关抽屉");
 }
 
-it("#652 验收 1（设备页页头与导航）：手机 390×844 没有三条杠、有底栏，右滑拉出抽屉与焦点恢复，电脑 1280×800 左栏常开无三条杠无返回按钮", async () => {
+it("#652 验收 1（设备页页头与导航，手机）：手机 390×844 没有三条杠、有底栏，右滑拉出抽屉与焦点恢复", async () => {
   await withShellBoard(SCROLL_DRAWER_TERMINALS, async ({ openBoard }) => {
     const mobilePage = await openBoard({ viewport: U15_MOBILE, locale: "zh-CN", waitForList: false });
     try {
@@ -176,7 +175,11 @@ it("#652 验收 1（设备页页头与导航）：手机 390×844 没有三条�
     } finally {
       await mobilePage.context().close();
     }
+  });
+});
 
+it("#652 验收 1（设备页页头与导航，电脑）：电脑 1280×800 左栏常开无三条杠无返回按钮", async () => {
+  await withShellBoard(SCROLL_DRAWER_TERMINALS, async ({ openBoard }) => {
     const desktopPage = await openBoard({ viewport: U15_DESKTOP, locale: "zh-CN", waitForList: false });
     try {
       await openBoardPage(desktopPage, "devices", { entryMs: 8_000 });
@@ -194,53 +197,60 @@ it("#652 验收 1（设备页页头与导航）：手机 390×844 没有三条�
   });
 });
 
-it("#652 验收 2（添加设备、390 宽二维码完整、31 天 vs 29 天边界）：页头按钮文案正确，二维码完整且真解码正确，31 天有小标 29 天无小标", async () => {
-  await withPairingBoard(
-    async (env) => {
-      await seedNamedDevice(env, { name: "Stale 31d Pad", pairedAgoDays: 45, lastUsedAgoDays: 31 });
-      await seedNamedDevice(env, { name: "Active 29d Phone", pairedAgoDays: 45, lastUsedAgoDays: 29 });
+/** Runs `run` on a pairing board that has one device unused for 31 days and one for 29. */
+async function withStaleAndActiveDevices(run: (env: PairingEnv) => Promise<void>): Promise<void> {
+  await withPairingBoard(async (env) => {
+    await seedNamedDevice(env, { name: "Stale 31d Pad", pairedAgoDays: 45, lastUsedAgoDays: 31 });
+    await seedNamedDevice(env, { name: "Active 29d Phone", pairedAgoDays: 45, lastUsedAgoDays: 29 });
+    await run(env);
+  }, { tailscaleDnsName: `${FAKE_TS_DNS_HOST}.`, tailscaleServeHttpsPort: 443, useLoopbackOrigin: true });
+}
 
-      const zh = await openSignedInBoard(env, { profile: "android_chrome", locale: "zh-CN", viewport: U15_MOBILE });
-      try {
-        await openBoardPage(zh.page, "devices", { entryMs: 8_000 });
-        await expect.poll(async () => (await zh.page.getByTestId("devices-view").innerText()).includes("Stale 31d Pad"), { timeout: 5_000 }).toBe(true);
+it("#652 验收 2（添加设备、390 宽二维码完整、31 天 vs 29 天边界，中文）：页头按钮文案正确，二维码完整且真解码正确，31 天有小标 29 天无小标", async () => {
+  await withStaleAndActiveDevices(async (env) => {
+    const zh = await openSignedInBoard(env, { profile: "android_chrome", locale: "zh-CN", viewport: U15_MOBILE });
+    try {
+      await openBoardPage(zh.page, "devices", { entryMs: 8_000 });
+      await expect.poll(async () => (await zh.page.getByTestId("devices-view").innerText()).includes("Stale 31d Pad"), { timeout: 5_000 }).toBe(true);
 
-        const addBtn = zh.page.locator('[data-testid="devices-view"] header').getByRole("button", { name: /^添加设备$/u });
-        await addBtn.waitFor({ state: "visible", timeout: 5_000 });
-        expect.soft(await readRowTextWithoutButtons(await findVisibleDeviceRow(zh.page, "Stale 31d Pad")), "31 天设备带「很久没用」").toContain("很久没用");
-        expect.soft(await readRowTextWithoutButtons(await findVisibleDeviceRow(zh.page, "Active 29d Phone")), "29 天设备无「很久没用」").not.toContain("很久没用");
+      const addBtn = zh.page.locator('[data-testid="devices-view"] header').getByRole("button", { name: /^添加设备$/u });
+      await addBtn.waitFor({ state: "visible", timeout: 5_000 });
+      expect.soft(await readRowTextWithoutButtons(await findVisibleDeviceRow(zh.page, "Stale 31d Pad")), "31 天设备带「很久没用」").toContain("很久没用");
+      expect.soft(await readRowTextWithoutButtons(await findVisibleDeviceRow(zh.page, "Active 29d Phone")), "29 天设备无「很久没用」").not.toContain("很久没用");
 
-        await addBtn.click();
-        await expect.poll(async () => (await zh.readCreatedPairings()).length, { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
-        const created = (await zh.readCreatedPairings())[0];
-        if (created === undefined) throw new Error("missing pairing payload");
-        const formattedShort = formatPairingShortCode(created.shortCode);
-        await expect.poll(async () => (await zh.page.getByTestId("devices-view").innerText()).includes(formattedShort), { timeout: 5_000 }).toBe(true);
+      await addBtn.click();
+      await expect.poll(async () => (await zh.readCreatedPairings()).length, { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
+      const created = (await zh.readCreatedPairings())[0];
+      if (created === undefined) throw new Error("missing pairing payload");
+      const formattedShort = formatPairingShortCode(created.shortCode);
+      await expect.poll(async () => (await zh.page.getByTestId("devices-view").innerText()).includes(formattedShort), { timeout: 5_000 }).toBe(true);
 
-        const qr = await decodeRenderedQr(zh.page.getByTestId("devices-view"));
-        expect(qr.decoded, "390px 二维码像素真解码正确").toBe(`${EXPECTED_TS_BOARD_URL}/#code=${created.code}`);
-        const qrBox = await readElementBounds(qr.locator, "390px 二维码");
-        expect.soft(qrBox.width > 0 && qrBox.height > 0, "二维码宽高 > 0").toBe(true);
-        expect.soft(qrBox.x, "二维码左沿 >= 0").toBeGreaterThanOrEqual(-0.5);
-        expect.soft(qrBox.x + qrBox.width, "二维码右沿 <= 390").toBeLessThanOrEqual(U15_MOBILE.width + 0.5);
-        expect(await horizontalOverflow(zh.page), "390px 展开二维码后无横向溢出").toBeLessThanOrEqual(1);
-      } finally {
-        await zh.close();
-      }
+      const qr = await decodeRenderedQr(zh.page.getByTestId("devices-view"));
+      expect(qr.decoded, "390px 二维码像素真解码正确").toBe(`${EXPECTED_TS_BOARD_URL}/#code=${created.code}`);
+      const qrBox = await readElementBounds(qr.locator, "390px 二维码");
+      expect.soft(qrBox.width > 0 && qrBox.height > 0, "二维码宽高 > 0").toBe(true);
+      expect.soft(qrBox.x, "二维码左沿 >= 0").toBeGreaterThanOrEqual(-0.5);
+      expect.soft(qrBox.x + qrBox.width, "二维码右沿 <= 390").toBeLessThanOrEqual(U15_MOBILE.width + 0.5);
+      expect(await horizontalOverflow(zh.page), "390px 展开二维码后无横向溢出").toBeLessThanOrEqual(1);
+    } finally {
+      await zh.close();
+    }
+  });
+});
 
-      const en = await openSignedInBoard(env, { profile: "android_chrome", locale: "en", viewport: U15_MOBILE });
-      try {
-        await openBoardPage(en.page, "devices", { entryMs: 8_000 });
-        await expect.poll(async () => (await en.page.getByTestId("devices-view").innerText()).includes("Stale 31d Pad"), { timeout: 5_000 }).toBe(true);
-        await en.page.locator('[data-testid="devices-view"] header').getByRole("button", { name: /^Add device$/iu }).waitFor({ state: "visible", timeout: 5_000 });
-        expect.soft(await readRowTextWithoutButtons(await findVisibleDeviceRow(en.page, "Stale 31d Pad")), "英文 31 天带 Inactive (30+ days)").toContain("Inactive (30+ days)");
-        expect.soft(await readRowTextWithoutButtons(await findVisibleDeviceRow(en.page, "Active 29d Phone")), "英文 29 天无 Inactive (30+ days)").not.toContain("Inactive (30+ days)");
-      } finally {
-        await en.close();
-      }
-    },
-    { tailscaleDnsName: FAKE_TS_DNS_NAME, tailscaleServeHttpsPort: 443, useLoopbackOrigin: true },
-  );
+it("#652 验收 2（添加设备、31 天 vs 29 天边界，英文）：页头按钮文案正确，31 天有小标 29 天无小标", async () => {
+  await withStaleAndActiveDevices(async (env) => {
+    const en = await openSignedInBoard(env, { profile: "android_chrome", locale: "en", viewport: U15_MOBILE });
+    try {
+      await openBoardPage(en.page, "devices", { entryMs: 8_000 });
+      await expect.poll(async () => (await en.page.getByTestId("devices-view").innerText()).includes("Stale 31d Pad"), { timeout: 5_000 }).toBe(true);
+      await en.page.locator('[data-testid="devices-view"] header').getByRole("button", { name: /^Add device$/iu }).waitFor({ state: "visible", timeout: 5_000 });
+      expect.soft(await readRowTextWithoutButtons(await findVisibleDeviceRow(en.page, "Stale 31d Pad")), "英文 31 天带 Inactive (30+ days)").toContain("Inactive (30+ days)");
+      expect.soft(await readRowTextWithoutButtons(await findVisibleDeviceRow(en.page, "Active 29d Phone")), "英文 29 天无 Inactive (30+ days)").not.toContain("Inactive (30+ days)");
+    } finally {
+      await en.close();
+    }
+  });
 });
 
 it("#652 验收 3（本机无撤掉、他机低调按钮 + AlertDialog）：本机行无撤掉按钮，他机撤掉透明无框、弹 alertdialog、Esc/取消不调接口并回焦点、确认撤掉", async () => {

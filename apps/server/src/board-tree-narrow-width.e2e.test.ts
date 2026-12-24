@@ -264,26 +264,24 @@ afterEach(async () => {
   }
 });
 
-it("#352 300px/360px 中英文左栏按让位顺序显示状态、名字、标签（缩略/隐藏仍保留悬停与读屏），无已读按钮，树线连续，对话页头可见 role、普通终端详情显示项目/普通终端/只读且无 role/group", async () => {
+it.each(["zh-CN", "en"] as const)("#352 300px/360px %s 左栏按让位顺序显示状态、名字、标签（缩略/隐藏仍保留悬停与读屏），无已读按钮，树线连续，对话页头可见 role、普通终端详情显示项目/普通终端/只读且无 role/group", async (locale) => {
   const dist = await resolvePrebuiltBoardDist();
   let server: RunningServer | null = null;
   try {
     const runningServer = await startNarrowBoard(dist.distDir);
     server = runningServer;
     const verifiedLocales: string[] = [];
-    for (const locale of ["zh-CN", "en"] as const) {
-      const code = await mintBoardPairingCode(runningServer);
-      await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale }, async (context) => {
-        const page = await context.newPage();
-        await page.goto(`${runningServer.baseUrl}/#code=${encodeURIComponent(code)}`);
-        await expandCollapsedProjects(page.getByTestId("sidebar-project-list"));
-        await page.getByTestId("sidebar-project-list").getByText("lead-claude", { exact: true }).first().click();
-        await page.locator("aside.board-sidebar").waitFor({ state: "visible" });
-        await verifyLocaleLayout(page, locale);
-        verifiedLocales.push(locale);
-      });
-    }
-    expect(verifiedLocales).toEqual(["zh-CN", "en"]);
+    const code = await mintBoardPairingCode(runningServer);
+    await withBoardBrowserContext({ viewport: { width: 1280, height: 800 }, locale }, async (context) => {
+      const page = await context.newPage();
+      await page.goto(`${runningServer.baseUrl}/#code=${encodeURIComponent(code)}`);
+      await expandCollapsedProjects(page.getByTestId("sidebar-project-list"));
+      await page.getByTestId("sidebar-project-list").getByText("lead-claude", { exact: true }).first().click();
+      await page.locator("aside.board-sidebar").waitFor({ state: "visible" });
+      await verifyLocaleLayout(page, locale);
+      verifiedLocales.push(locale);
+    });
+    expect(verifiedLocales).toEqual([locale]);
   } finally {
     if (server !== null) await server.stop();
     await dist.cleanup();

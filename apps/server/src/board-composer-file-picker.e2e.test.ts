@@ -255,19 +255,37 @@ function expectEnglishFixed(strings: readonly string[], state: string): void {
   expect.soft(strings.some((s) => LATIN_RE.test(s)), `英文界面${state}时有英文固定文字`).toBe(true);
 }
 
-it("验收 11 英文界面：读取中、没有匹配、出错和重试、不在仓库里的文字均从英文词典来且无中文残留", async () => {
-  let phase: "loading" | "error" = "loading";
-  let held = gate<FilesAnswer>();
-  const answer = ({ refresh }: { readonly refresh: boolean }): FilesAnswer | Promise<FilesAnswer> =>
-    (phase === "loading" ? held.promise : refresh ? "pass" : { unavailable: "git_command_failed" });
+type FilesPhase = "loading" | "error";
+type EnglishFilesAnswer = (input: { readonly refresh: boolean }) => FilesAnswer | Promise<FilesAnswer>;
 
-  await withFileBoard({ locales: ["en"], answer }, async (board) => {
+/** A files answer that stays held while `phase` is "loading" and fails once it is "error" (a retry passes). */
+function phasedAnswer(): { readonly answer: EnglishFilesAnswer; readonly setPhase: (next: FilesPhase) => void; readonly release: () => void } {
+  let phase: FilesPhase = "loading";
+  const held = gate<FilesAnswer>();
+  return {
+    answer: ({ refresh }) => (phase === "loading" ? held.promise : refresh ? "pass" : { unavailable: "git_command_failed" }),
+    setPhase: (next) => { phase = next; },
+    release: () => { held.open("pass"); },
+  };
+}
+
+/** Types "@" while the answer is held, so the page shows its loading text. */
+async function readLoadingText(board: FileBoard): Promise<{ readonly baseline: readonly string[]; readonly loading: readonly string[] }> {
+  const { page, repoRoot } = board;
+  const baseline = await visibleStrings(page);
+  const loading = await newFixedStrings(page, repoRoot, baseline, () => typeInComposer(page, "@"));
+  expectEnglishFixed(loading, "读取中");
+  return { baseline, loading };
+}
+
+it("验收 11 英文界面：读取中、没有匹配的文字均从英文词典来且无中文残留", async () => {
+  const files = phasedAnswer();
+
+  await withFileBoard({ locales: ["en"], answer: files.answer }, async (board) => {
     const { page, repoRoot } = board;
-    const baseline = await visibleStrings(page);
-    const loading = await newFixedStrings(page, repoRoot, baseline, () => typeInComposer(page, "@"));
-    expectEnglishFixed(loading, "读取中");
+    const { baseline, loading } = await readLoadingText(board);
 
-    held.open("pass");
+    files.release();
     await clearComposer(page);
     const noMatch = await newFixedStrings(page, repoRoot, baseline, async () => {
       const answered = filesResponse(page, board.agentId("claude"), "zzqx");
@@ -276,8 +294,19 @@ it("验收 11 英文界面：读取中、没有匹配、出错和重试、不在
       await expect.poll(async () => (await readFileOptions(page)).options.length, { timeout: 5_000 }).toBe(0);
     }, loading);
     expectEnglishFixed(noMatch, "没有匹配");
+  });
+});
 
-    phase = "error";
+it("验收 11 英文界面：出错和重试、不在仓库里的文字均从英文词典来且无中文残留", async () => {
+  const files = phasedAnswer();
+
+  await withFileBoard({ locales: ["en"], answer: files.answer }, async (board) => {
+    const { repoRoot } = board;
+    const { loading } = await readLoadingText(board);
+    files.release();
+    await clearComposer(board.page);
+
+    files.setPhase("error");
     await board.reopen();
     const message = await filesUnavailablePrefix("en");
     const errorBase = await visibleStrings(board.page);
@@ -289,9 +318,7 @@ it("验收 11 英文界面：读取中、没有匹配、出错和重试、不在
     expect.soft(error.some((s) => s.includes(message)), "英文出错显示词典报错").toBe(true);
     expect.soft(error.some((s) => !s.includes(message) && LATIN_RE.test(s)), "英文出错含重试文字").toBe(true);
 
-    phase = "loading";
-    held = gate<FilesAnswer>();
-    held.open("pass");
+    files.setPhase("loading");
     await board.openAgent("plain");
     const plainBase = await visibleStrings(board.page);
     const nonRepo = await newFixedStrings(board.page, repoRoot, plainBase, async () => {

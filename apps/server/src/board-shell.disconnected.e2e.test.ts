@@ -68,7 +68,7 @@ async function expectGreyWhileCutOff(page: Page, proxy: SseDropProxy, stage: str
   await expect.poll(() => readPaint(page, withOverview), { message: `${stage}：连上后恢复断线前的颜色`, timeout: 5_000 }).toEqual(before);
 }
 
-it("#398 验收 7 断线退灰：后台断线后左栏彩点、总览里的状态、等人的角标都等于 --color-text-muted，连上后恢复原色", async () => {
+it("#398 验收 7 断线退灰（手机满屏列表）：后台断线后总览里的状态、等人的角标都等于 --color-text-muted，连上后恢复原色", async () => {
   await withShellBoard(TERMINALS, async ({ openBoard, proxy }) => {
     const mobilePage = await openBoard({ viewport: { width: 390, height: 844 }, locale: "zh-CN" });
     await expandCollapsedProjects(mobilePage);
@@ -77,7 +77,11 @@ it("#398 验收 7 断线退灰：后台断线后左栏彩点、总览里的状�
     expect(overview.filter((e) => e.key.startsWith("badge ")).length, "手机满屏列表：量到等人的角标").toBeGreaterThan(0);
     await expectGreyWhileCutOff(mobilePage, proxy, "手机满屏列表", true);
     await mobilePage.context().close();
+  });
+});
 
+it("#398 验收 7 断线退灰（电脑左栏与详情）：后台断线后左栏彩点、等人的角标都等于 --color-text-muted，连上后恢复原色", async () => {
+  await withShellBoard(TERMINALS, async ({ openBoard, proxy }) => {
     const desktopPage = await openBoard({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
     const collapsedProjects = desktopPage.locator('aside.board-sidebar [data-testid^="project-row-"] [aria-expanded="false"]');
     while ((await collapsedProjects.count()) > 0) {

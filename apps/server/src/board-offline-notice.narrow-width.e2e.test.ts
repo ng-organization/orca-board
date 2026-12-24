@@ -87,15 +87,13 @@ async function checkComposer(page: Page, proxy: OfflineProxy, locale: (typeof LO
 it.each([
   { width: 390, height: 844 },
   { width: 360, height: 740 },
-])("#574 验收 4（U16 细横幅）$width px 宽（中、英）：断网细横幅位于页头下方不挡列表与内容、无横向滚动、中英走词典且断网时发话框禁用", async (viewport) => {
+].flatMap((viewport) => LOCALES.map((locale) => ({ ...viewport, locale }))))("#574 验收 4（U16 细横幅）$width px 宽（$locale）：断网细横幅位于页头下方不挡列表与内容、无横向滚动、中英走词典且断网时发话框禁用", async ({ width, height, locale }) => {
   await withOfflineBoard(async ({ proxy, openBoard }) => {
-    for (const locale of LOCALES) {
-      const tag = `${String(viewport.width)}px ${locale}`;
-      const page = await openBoard({ viewport, locale });
-      await checkList(page, proxy, locale, tag);
-      await checkComposer(page, proxy, locale, tag);
-      await expect.poll(() => readOfflineNotices(page), { message: `${tag} 发话框：连回来后断网细横幅消失`, timeout: 10_000 }).toEqual([]);
-      await page.context().close();
-    }
+    const tag = `${String(width)}px ${locale}`;
+    const page = await openBoard({ viewport: { width, height }, locale });
+    await checkList(page, proxy, locale, tag);
+    await checkComposer(page, proxy, locale, tag);
+    await expect.poll(() => readOfflineNotices(page), { message: `${tag} 发话框：连回来后断网细横幅消失`, timeout: 10_000 }).toEqual([]);
+    await page.context().close();
   });
 });

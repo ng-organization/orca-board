@@ -189,35 +189,36 @@ async function setSafeAndVv(page: Page, opts: { readonly top?: number; readonly 
   await settleFrames(page);
 }
 
-it("#643 验收（消息气泡、正文 16px/1.6 排版与空状态补画 7-2）：手机与电脑均满足右贴气泡、无气泡全宽正文与居中空提示", async () => {
+it.each([
+  { label: "手机 390×844", vp: U6_MOBILE },
+  { label: "电脑 1280×800", vp: U6_DESKTOP },
+])("#643 验收（消息气泡、正文 16px/1.6 排版与空状态补画 7-2）：$label 满足右贴气泡、无气泡全宽正文与居中空提示", async ({ label, vp }) => {
   await withU6Board({ terminals: MSG_TERMINALS }, async ({ openPage }) => {
-    for (const [label, vp] of [["手机 390×844", U6_MOBILE], ["电脑 1280×800", U6_DESKTOP]] as const) {
-      const page = await openPage(vp);
-      await openU6Conversation(page, "m1:t1");
-      await page.getByTestId("conversation-view").getByText("U6_FINAL_REPLY_MARK").waitFor({ state: "visible", timeout: 5_000 });
-      const m = await readMessageLayout(page);
-      expect.soft(m.ownerBubbleBordered, `${label} 交办人气泡无边框`).toBe(false);
-      expect.soft(Math.abs(m.ownerBubbleRight - m.aiRight), `${label} 交办人气泡右沿贴阅读栏右沿`).toBeLessThanOrEqual(3);
-      expect.soft(m.ownerBubbleLeft, `${label} 交办人气泡靠右显示`).toBeGreaterThan(m.aiLeft + 16);
-      expect.soft(m.aiPaintedCount, `${label} AI 回复无气泡底色`).toBe(0);
-      expect.soft(m.aiBorderedCount, `${label} AI 回复无边框`).toBe(0);
-      expect.soft(m.aiFontSize, `${label} AI 回复正文字号为 16px`).toBeCloseTo(16, 0);
-      expect.soft(m.aiLineHeight / Math.max(m.aiFontSize, 1), `${label} AI 回复行高比约 1.7（决定第 87 条）`).toBeGreaterThanOrEqual(1.62);
-      expect.soft(m.aiLineHeight / Math.max(m.aiFontSize, 1), `${label} AI 回复行高比约 1.7（决定第 87 条）`).toBeLessThanOrEqual(1.78);
-      const desktopIssues: string[] = [];
-      if (vp.width === U6_DESKTOP.width) {
-        if ((await readLeftColumnBox(page)) === null) desktopIssues.push("电脑左栏未常开");
-        if (m.aiWidth > DESKTOP_CONTENT_MAX_PX + 2) desktopIssues.push(`电脑正文宽度 ${m.aiWidth.toFixed(1)}px > 1280px`);
-      }
-      expect.soft(desktopIssues, `${label} 电脑布局不回归`).toEqual([]);
-      await openU6Conversation(page, "m1:t5");
-      const empty = await readEmptyStateLayout(page);
-      expect.soft(empty.text, `${label} 空状态含轻提示文字`).toMatch(/还没有对话内容/u);
-      expect.soft(Math.abs(empty.emptyCenterX - empty.bodyCenterX), `${label} 空状态水平居中`).toBeLessThanOrEqual(12);
-      expect.soft(empty.emptyTop, `${label} 空状态在正文区内`).toBeGreaterThan(empty.bodyTop + 20);
-      expect.soft(empty.composerVisible, `${label} 空状态下方输入框可用`).toBe(true);
-      await page.context().close();
+    const page = await openPage(vp);
+    await openU6Conversation(page, "m1:t1");
+    await page.getByTestId("conversation-view").getByText("U6_FINAL_REPLY_MARK").waitFor({ state: "visible", timeout: 5_000 });
+    const m = await readMessageLayout(page);
+    expect.soft(m.ownerBubbleBordered, `${label} 交办人气泡无边框`).toBe(false);
+    expect.soft(Math.abs(m.ownerBubbleRight - m.aiRight), `${label} 交办人气泡右沿贴阅读栏右沿`).toBeLessThanOrEqual(3);
+    expect.soft(m.ownerBubbleLeft, `${label} 交办人气泡靠右显示`).toBeGreaterThan(m.aiLeft + 16);
+    expect.soft(m.aiPaintedCount, `${label} AI 回复无气泡底色`).toBe(0);
+    expect.soft(m.aiBorderedCount, `${label} AI 回复无边框`).toBe(0);
+    expect.soft(m.aiFontSize, `${label} AI 回复正文字号为 16px`).toBeCloseTo(16, 0);
+    expect.soft(m.aiLineHeight / Math.max(m.aiFontSize, 1), `${label} AI 回复行高比约 1.7（决定第 87 条）`).toBeGreaterThanOrEqual(1.62);
+    expect.soft(m.aiLineHeight / Math.max(m.aiFontSize, 1), `${label} AI 回复行高比约 1.7（决定第 87 条）`).toBeLessThanOrEqual(1.78);
+    const desktopIssues: string[] = [];
+    if (vp.width === U6_DESKTOP.width) {
+      if ((await readLeftColumnBox(page)) === null) desktopIssues.push("电脑左栏未常开");
+      if (m.aiWidth > DESKTOP_CONTENT_MAX_PX + 2) desktopIssues.push(`电脑正文宽度 ${m.aiWidth.toFixed(1)}px > 1280px`);
     }
+    expect.soft(desktopIssues, `${label} 电脑布局不回归`).toEqual([]);
+    await openU6Conversation(page, "m1:t5");
+    const empty = await readEmptyStateLayout(page);
+    expect.soft(empty.text, `${label} 空状态含轻提示文字`).toMatch(/还没有对话内容/u);
+    expect.soft(Math.abs(empty.emptyCenterX - empty.bodyCenterX), `${label} 空状态水平居中`).toBeLessThanOrEqual(12);
+    expect.soft(empty.emptyTop, `${label} 空状态在正文区内`).toBeGreaterThan(empty.bodyTop + 20);
+    expect.soft(empty.composerVisible, `${label} 空状态下方输入框可用`).toBe(true);
+    await page.context().close();
   });
 });
 

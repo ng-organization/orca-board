@@ -38,53 +38,50 @@ async function readDocumentOverflow(page: Page): Promise<{ readonly scrollWidth:
   return z.object({ scrollWidth: z.number(), clientWidth: z.number() }).parse(raw);
 }
 
-it("#398 审查 1 叫停确认条：390/1024/1280 宽下点叫停后确认条完整在视口且不被裁切，AI 名字仍可见", async () => {
+it.each([
+  { width: 390, height: 844 },
+  { width: 1024, height: 768 },
+  { width: 1280, height: 800 },
+])("#398 审查 1 叫停确认条：$width×$height 宽下点叫停后确认条完整在视口且不被裁切，AI 名字仍可见", async (viewport) => {
   const terminals: readonly ShellTerminal[] = [
     { address: "t1", name: LONG_NAME, project: "alpha-repo", status: "working" },
     { address: "t2", name: "alpha-idle", project: "alpha-repo", status: "idle" },
   ];
-  const viewports = [
-    { width: 390, height: 844 },
-    { width: 1024, height: 768 },
-    { width: 1280, height: 800 },
-  ] as const;
 
   await withShellBoard(terminals, async ({ openBoard }) => {
-    for (const viewport of viewports) {
-      const label = `${String(viewport.width)}×${String(viewport.height)}`;
-      const page = await openBoard({ viewport, locale: "zh-CN" });
-      await expandCollapsedProjects(page);
-      await page
-        .locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]')
-        .filter({ visible: true })
-        .first()
-        .getByText(LONG_NAME, { exact: true })
-        .first()
-        .click();
-      await page.getByTestId("stop-agent-button").waitFor({ state: "visible", timeout: 5_000 });
-      await page.getByTestId("stop-agent-button").click();
-      await page.getByTestId("stop-confirm-dialog").waitFor({ state: "visible", timeout: 3_000 });
+    const label = `${String(viewport.width)}×${String(viewport.height)}`;
+    const page = await openBoard({ viewport, locale: "zh-CN" });
+    await expandCollapsedProjects(page);
+    await page
+      .locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]')
+      .filter({ visible: true })
+      .first()
+      .getByText(LONG_NAME, { exact: true })
+      .first()
+      .click();
+    await page.getByTestId("stop-agent-button").waitFor({ state: "visible", timeout: 5_000 });
+    await page.getByTestId("stop-agent-button").click();
+    await page.getByTestId("stop-confirm-dialog").waitFor({ state: "visible", timeout: 3_000 });
 
-      const dialogBox = await boxOf(page.getByTestId("stop-confirm-dialog"));
-      const confirmBox = await boxOf(page.getByTestId("stop-confirm-button"));
-      const cancelBox = await boxOf(page.getByTestId("stop-cancel-button"));
-      const titleBox = await boxOf(page.getByTestId("conversation-view").locator("header h2"));
+    const dialogBox = await boxOf(page.getByTestId("stop-confirm-dialog"));
+    const confirmBox = await boxOf(page.getByTestId("stop-confirm-button"));
+    const cancelBox = await boxOf(page.getByTestId("stop-cancel-button"));
+    const titleBox = await boxOf(page.getByTestId("conversation-view").locator("header h2"));
 
-      expect(titleBox.width, `${label}：AI 名字仍看得见（宽度不为 0）`).toBeGreaterThan(10);
-      expect(dialogBox.left, `${label}：确认弹窗左沿在视口内`).toBeGreaterThanOrEqual(-0.5);
-      expect(dialogBox.right, `${label}：确认弹窗右沿在视口内不被裁切`).toBeLessThanOrEqual(viewport.width + 0.5);
-      expect(dialogBox.top, `${label}：确认弹窗上沿在视口内`).toBeGreaterThanOrEqual(-0.5);
-      expect(dialogBox.bottom, `${label}：确认弹窗下沿在视口内`).toBeLessThanOrEqual(viewport.height + 0.5);
-      expect(confirmBox.left, `${label}：确认按钮左沿在视口内`).toBeGreaterThanOrEqual(-0.5);
-      expect(confirmBox.right, `${label}：确认按钮右沿在视口内`).toBeLessThanOrEqual(viewport.width + 0.5);
-      expect(confirmBox.bottom, `${label}：确认按钮下沿在视口内`).toBeLessThanOrEqual(viewport.height + 0.5);
-      expect(cancelBox.left, `${label}：取消按钮左沿在视口内`).toBeGreaterThanOrEqual(-0.5);
-      expect(cancelBox.right, `${label}：取消按钮右沿在视口内`).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(titleBox.width, `${label}：AI 名字仍看得见（宽度不为 0）`).toBeGreaterThan(10);
+    expect(dialogBox.left, `${label}：确认弹窗左沿在视口内`).toBeGreaterThanOrEqual(-0.5);
+    expect(dialogBox.right, `${label}：确认弹窗右沿在视口内不被裁切`).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(dialogBox.top, `${label}：确认弹窗上沿在视口内`).toBeGreaterThanOrEqual(-0.5);
+    expect(dialogBox.bottom, `${label}：确认弹窗下沿在视口内`).toBeLessThanOrEqual(viewport.height + 0.5);
+    expect(confirmBox.left, `${label}：确认按钮左沿在视口内`).toBeGreaterThanOrEqual(-0.5);
+    expect(confirmBox.right, `${label}：确认按钮右沿在视口内`).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(confirmBox.bottom, `${label}：确认按钮下沿在视口内`).toBeLessThanOrEqual(viewport.height + 0.5);
+    expect(cancelBox.left, `${label}：取消按钮左沿在视口内`).toBeGreaterThanOrEqual(-0.5);
+    expect(cancelBox.right, `${label}：取消按钮右沿在视口内`).toBeLessThanOrEqual(viewport.width + 0.5);
 
-      const overflow = await readDocumentOverflow(page);
-      expect(overflow.scrollWidth, `${label}：页面不横向溢出`).toBeLessThanOrEqual(overflow.clientWidth);
-      await page.context().close();
-    }
+    const overflow = await readDocumentOverflow(page);
+    expect(overflow.scrollWidth, `${label}：页面不横向溢出`).toBeLessThanOrEqual(overflow.clientWidth);
+    await page.context().close();
   });
 });
 
