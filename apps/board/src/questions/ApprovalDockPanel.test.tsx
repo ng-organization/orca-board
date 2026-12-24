@@ -328,7 +328,7 @@ it("只读批准卡的 10 个原因代号在中英文下都不外露，显示对
     expect(zhCard.text, `zh:${code}`).not.toContain(code);
     expect(zhCard.paragraphs, `zh:${code}`).toEqual(["等你批准执行 Bash", zh]);
     expect(zhCard.text.includes(ZH_MANUAL_NOTICE), `zh:${code}`).toBe(manual);
-    expect(within(zhCard.panel).getByTestId("approval-view-terminal-button").textContent).toContain("查看终端画面");
+    expect(within(zhCard.panel).getByTestId("approval-view-terminal-button").textContent).toContain("看终端画面");
 
     const enCard = renderReadonlyApprovalCard("en", { summary: code, toolName: "Bash" });
     expect(enCard.text, `en:${code}`).not.toContain(code);
@@ -338,7 +338,7 @@ it("只读批准卡的 10 个原因代号在中英文下都不外露，显示对
     expect(enReason.length).toBeGreaterThan(10);
     expect(enReason).not.toMatch(/[\u4e00-\u9fff]/u);
     expect(enReason === EN_MANUAL_NOTICE, `en:${code}`).toBe(manual);
-    expect(within(enCard.panel).getByTestId("approval-view-terminal-button").textContent).toContain("View terminal screen");
+    expect(within(enCard.panel).getByTestId("approval-view-terminal-button").textContent).toContain("Terminal screen");
     enSentences.set(code, enReason);
   }
   expect(enSentences.get("mismatch")).toBe(enSentences.get("status"));
