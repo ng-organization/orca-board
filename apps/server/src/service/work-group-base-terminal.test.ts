@@ -46,7 +46,7 @@ it("别的组正起到一半（底座已找好、负责人还没起）时解散�
 
   gate.release();
   directOk(await second, "start second");
-  expect(sameTerminal(launchedNamed(h, "lead-second").params.parent, base[0])).toBe(true);
+  expect(sameTerminal(launchedNamed(h, "lead-second").params.parent, base[0] ?? "")).toBe(true);
 });
 
 it("正在关底座时来了新组：等关完才让它去找底座", async () => {

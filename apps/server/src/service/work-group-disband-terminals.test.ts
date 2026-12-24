@@ -72,7 +72,7 @@ describe("正在起、还没送到任务的人 (#1380)", () => {
   ])("单子合入时正在起的是 $starting → 剩下 $live", async ({ starting, live }) => {
     const scene = new CloseScene();
     scene.tree("101-starting");
-    await scene.member("m1:t11", { labelTicket: TICKET, stagedTicket: TICKET });
+    await scene.member("m1:t11", { labelTicket: TICKET, stagedTicket: TICKET, cwd: "/srv/home" });
     await scene.seed();
     const { client, dispatch } = scene.ports();
     const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
@@ -97,7 +97,7 @@ describe("对话编号从后台递到按单回收 (#1380)", () => {
   it("启动参数里没写编号，后台找得到 → 留底里有", async () => {
     const scene = new CloseScene();
     scene.tree("101-located");
-    await scene.member("m1:t11", { labelTicket: TICKET, stagedTicket: TICKET });
+    await scene.member("m1:t11", { labelTicket: TICKET, stagedTicket: TICKET, cwd: "/srv/home" });
     // 起后台时他还忙着，开机那轮巡检关不了他。
     scene.setFacts("m1:t11", { argv: ["claude"], status: { state: "working", app: "claude-code" } });
     await scene.seed();
