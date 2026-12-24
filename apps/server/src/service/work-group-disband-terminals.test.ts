@@ -8,7 +8,7 @@ import { boot, createHarness, okJson, report, runCleanups } from "../testing/wor
 import { closedRecords } from "../testing/work-groups-close-members-record-test-fixture.ts";
 import { CloseScene, GROUP_ID, LEAD, TICKET } from "../testing/work-groups-close-members-test-fixture.ts";
 import { closeMemorySpawns, startMemorySpawn } from "../testing/work-group-memory-spawn-test-fixture.ts";
-import { findOwnLead, findSpared, findUnusedBase } from "./work-group-disband-terminals.ts";
+import { findOwnLead, findUnusedBase } from "./work-group-disband-terminals.ts";
 import { reapMergedIssueResources } from "./work-group-reap.ts";
 
 afterEach(async () => { await closeMemorySpawns(); await runCleanups(); });
@@ -42,19 +42,8 @@ describe("解散时关哪些不在花名册里的终端 (#1380)", () => {
   });
 });
 
-describe("刚起还没送任务的人不关 (#1380)", () => {
-  const tree = [terminal("t1"), terminal("t2", { parent: "t1" }), terminal("t3", { parent: "t2" }), terminal("t4", { parent: "t1" })];
-
-  it.each([
-    { starting: ["m1:t3"], spared: ["t1", "t2", "t3"] },
-    { starting: ["m1:t4"], spared: ["t1", "t4"] },
-    { starting: [], spared: [] },
-  ])("正在起的是 $starting → 他和他的上级 $spared 都留下", ({ starting, spared }) => {
-    const isSpared = findSpared(new Set(starting), tree, machineCtx);
-    expect(tree.map((item) => item.address).filter(isSpared)).toEqual(spared);
-  });
-
-  it("任务还没送到就解散：他的终端不关，投放目录不删", async () => {
+describe("正在起、还没送到任务的人 (#1380)", () => {
+  it("任务还没送到就解散：他的终端照样关掉", async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let delivering = "";
@@ -68,13 +57,11 @@ describe("刚起还没送任务的人不关 (#1380)", () => {
     const group = await env.startGroup();
     const spawned = env.spawn(group, { role: "worker", name: "wk", prompt: "Implement step 1.", machine: "m1" });
     await vi.waitFor(() => { expect(delivering).not.toBe(""); });
-    const before = env.wiring.spawn.devices.execs.length;
 
     const answer = await env.send("POST", `/work-groups/${group}/disband`, {});
 
     expect(answer.status, answer.text).toBe(200);
-    expect((await env.core.client.listTerminals(false)).terminals.map((item) => item.address)).toContain(delivering);
-    expect(env.wiring.spawn.devices.execs.slice(before).filter((rec) => rec.argv[0] === "rm")).toEqual([]);
+    expect((await env.core.client.listTerminals(false)).terminals.map((item) => item.address)).not.toContain(delivering);
     release();
     await spawned;
   });

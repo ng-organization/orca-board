@@ -40,6 +40,10 @@ const FULL_MEMBER = {
   fallbackSelection: { selected: "backup", skipped: [{ candidate: null, reason: "no_account_available" }] },
   agentId: "m1:t5",
   stagedDir: "/tmp/staged/worker-a",
+  closed: {
+    closedAt: NOW, issueNumber: 101, cwd: "/srv/home", launchArgs: ["--effort", "high"], aiProgram: "agy",
+    model: "gemini-helium-high", effort: "high", sessionId: "0f0e0d0c-1111-4222-8333-444455556666",
+  },
 };
 const OTHER_MEMBER = { ...FULL_MEMBER, terminalId: "m1:t6", address: "t6", agentId: "m1:t6", stagedDir: "/tmp/staged/worker-b" };
 /** 修好之前已经丢了字段的旧记录：只剩四样。 */

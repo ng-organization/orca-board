@@ -1,10 +1,9 @@
 import {
   LOCAL_MACHINE_CODE, WORK_GROUP_CLEANUP_DETAIL_MAX,
-  type DisbandWorkGroupOutput, type WorkGroupDisbandWorktreeItem, type WorkGroupMemberRecord, type WorkGroupDocGroupId, type WorkGroupRosterDoc, type WorkGroupWorktreeRecord,
+  type DisbandWorkGroupOutput, type WorkGroupDisbandWorktreeItem, type WorkGroupDocGroupId, type WorkGroupRosterDoc, type WorkGroupWorktreeRecord,
 } from "@orca-board/contract";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
-import type { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { closeBaseUnlessLaunching } from "./work-group-base-terminal.ts";
 import { resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
 import { pruneDesktopRegistry, resolveDesktopRegistryWorktrees, type DesktopRegistryPath, type DesktopRegistryWorktree } from "./work-group-desktop-registry.ts";
@@ -12,41 +11,8 @@ import { dropGroupBranch } from "./work-group-disband-branches.ts";
 import { removeDisbandedWorktree } from "./work-group-disband-cleanup.ts";
 import { getEffectiveCwd } from "./board-reconciler.ts";
 import { isPathInside } from "./work-group-gc-exec.ts";
-import { findOwnLead, findSpared, findTerminalHold, findUnusedBase } from "./work-group-disband-terminals.ts";
+import { findOwnLead, findTerminalHold, findUnusedBase } from "./work-group-disband-terminals.ts";
 import { resolveTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
-
-/** 解散时要动的人和登记：刚起还没送任务的（连同上级）整个摘出去，终端、投放目录、凭证、名额都不碰。 */
-export function spareStarting(
-  logger: ServerLogger, roster: WorkGroupRosterDoc, merged: WorkGroupRosterDoc,
-  starting: ReadonlySet<string> | undefined, terminals: readonly HerdrTerminal[], machineCtx: MachineLookupContext,
-): { readonly spared: (ref: string) => boolean; readonly members: readonly WorkGroupMemberRecord[]; readonly roster: WorkGroupRosterDoc } {
-  const spared = findSpared(starting ?? new Set(), terminals, machineCtx);
-  const kept = (agentId: string | undefined): boolean => agentId !== undefined && spared(agentId);
-  for (const { terminalId } of merged.members.filter((member) => spared(member.terminalId))) logger.info("work_group_disband_member_starting", { groupId: roster.groupId, terminal: terminalId });
-  return {
-    spared,
-    members: merged.members.filter((member) => !spared(member.terminalId)),
-    roster: {
-      ...roster, members: roster.members.filter((member) => !spared(member.terminalId)),
-      pendingCleanupDirs: roster.pendingCleanupDirs.filter((dir) => !kept(dir.agentId)), isolatedSessions: roster.isolatedSessions.filter((session) => !kept(session.agentId)),
-    },
-  };
-}
-
-/** 解散时清本进程记着的投放目录和凭证；留下的人先摘出去、清完放回，他退出时照常收。 */
-export function cleanupSparingStarting(tracker: WorkGroupCleanupTracker, groupId: WorkGroupDocGroupId) {
-  return async (
-    memberRefs: readonly string[], machineCtx: MachineLookupContext, members: readonly WorkGroupMemberRecord[], spared: (ref: string) => boolean,
-  ): Promise<void> => {
-    const held = [...tracker.snapshotTrackedEntries()].filter((entry) => spared(entry.agentId));
-    for (const entry of held) tracker.untrack(entry.agentId);
-    try {
-      await tracker.cleanupGroup(groupId, memberRefs, machineCtx, members);
-    } finally {
-      for (const entry of held) tracker.track(entry);
-    }
-  };
-}
 
 /** 解散时收这个组自己建的东西：工作目录、本地分支、自己起的负责人。 */
 interface DisbandOwnDeps {

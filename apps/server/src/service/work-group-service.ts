@@ -41,7 +41,6 @@ import { probeGeminiAppLoggedIn } from "./work-group-spawn-wiring.ts";
 import { WorkGroupSupervisor } from "./work-group-supervisor.ts";
 import { reapIssueSafe, tablesSource, wrapCall } from "./work-group-service-orchestration.ts";
 import type { LiveOrchestrationTables } from "./orchestration-config-holder.ts";
-import { cleanupSparingStarting } from "./work-group-disband-own.ts";
 import type { WorkGroupService, WorkGroupServiceOptions } from "./work-group-service-types.ts";
 import { buildMachineLookupFromViews, loadFreshMachineLookup } from "./work-group-terminal-address.ts";
 
@@ -210,9 +209,10 @@ class WorkGroupServiceImpl implements WorkGroupService {
       const tables = this.tables();
       const denied = (await this.checkSpawnerPermission(identity, input.groupId, tables, checkDisbandWorkGroupAccess)) ?? (await checkAsksBeforeDisband(this.opts, input.groupId, await this.freshMachineLookup(tables)));
       if (denied !== null) return denied;
-      const onCleanupGroup = cleanupSparingStarting(this.cleanupTracker, input.groupId);
+      const onCleanupGroup = (refs: readonly string[], ctx: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[2], members: Parameters<WorkGroupCleanupTracker["cleanupGroup"]>[3]) =>
+        this.cleanupTracker.cleanupGroup(input.groupId, refs, ctx, members);
       await this.mergeWatcher.cleanupGroup(input.groupId);
-      return { ok: true, output: await disbandWorkGroupInDocs(this.opContext(tables), { groupId: input.groupId, force: input.force, activeSpawningAgentIds: this.activeSpawningAgentIds, onCleanupGroup }) };
+      return { ok: true, output: await disbandWorkGroupInDocs(this.opContext(tables), { groupId: input.groupId, force: input.force, onCleanupGroup }) };
     });
   }
 
