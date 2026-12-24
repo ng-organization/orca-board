@@ -151,6 +151,7 @@ export {
   type QuoteToken,
   type ShinglePosting,
 } from "./leak-guard/owner-quote-matcher.ts";
+export { MAX_OWNER_QUOTE_HITS, OwnerQuoteTooRepetitiveError } from "./shared/owner-quote-hits.ts";
 export {
   discoverConversationFiles,
   resolveDefaultOwnerQuoteCacheDir,

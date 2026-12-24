@@ -1,4 +1,5 @@
 import {
+  OwnerQuoteTooRepetitiveError,
   formatPathToken,
   type OwnerQuoteCheckResult,
   type PrePushAddedBlob,
@@ -100,8 +101,20 @@ function formatSafeFileLabel(
 
 type CheckText = (text: string) => OwnerQuoteCheckResult;
 
+/** Says which outgoing item was too repetitive to check. */
+export function checkNamed<T>(name: () => string, run: () => T): T {
+  try {
+    return run();
+  } catch (err: unknown) {
+    if (err instanceof OwnerQuoteTooRepetitiveError) throw new OwnerQuoteTooRepetitiveError(name());
+    throw err;
+  }
+}
+
 function hasMessageHit(subject: PrePushAddedCommit | PrePushAddedTag, checkText: CheckText): boolean {
-  return [subject.message, ...(subject.otherMessages ?? [])].some((text) => text.trim().length > 0 && checkText(text).matched);
+  const name = (): string => `${"tagName" in subject ? "附注标签" : "提交"} ${subject.shortSha} 的说明`;
+  return [subject.message, ...(subject.otherMessages ?? [])]
+    .some((text) => text.trim().length > 0 && checkNamed(name, () => checkText(text).matched));
 }
 
 function hasPersonHit(subject: PrePushAddedCommit | PrePushAddedTag, checkText: CheckText): boolean {
@@ -125,7 +138,10 @@ function collectCommitQuoteFindings(
     }
   }
   for (const file of commit.files) {
-    const ranges = findMatchedLineRanges(file.addedLines, checkText);
+    const ranges = checkNamed(
+      () => `提交 ${commit.shortSha}，${formatSafeFileLabel(file.path, checkText)}`,
+      () => findMatchedLineRanges(file.addedLines, checkText),
+    );
     if (ranges.length === 0) continue;
     const fileLabel = formatSafeFileLabel(file.path, checkText);
     for (const range of ranges) {
@@ -163,6 +179,11 @@ function collectRefAndTagQuoteFindings(
   }
 }
 
+function nameBlob(blob: PrePushAddedBlob, checkText: CheckText): string {
+  const target = `对象 ${blob.shortSha}（${blob.refToken}）`;
+  return blob.path === undefined ? target : `${target}，${formatSafeFileLabel(blob.path, checkText)}`;
+}
+
 function collectBlobQuoteFindings(
   blobs: readonly PrePushAddedBlob[],
   checkText: (text: string) => OwnerQuoteCheckResult,
@@ -174,7 +195,10 @@ function collectBlobQuoteFindings(
     if (blobPath !== undefined && pathHit) {
       findings.push(`- 对象 ${blob.shortSha}（${blob.refToken}）的文件路径（${formatPathToken(blobPath)}）`);
     }
-    const ranges = findMatchedLineRanges(blob.lines, checkText);
+    const ranges = checkNamed(
+      () => nameBlob(blob, checkText),
+      () => findMatchedLineRanges(blob.lines, checkText),
+    );
     for (const range of ranges) {
       const target =
         blobPath !== undefined
@@ -194,7 +218,10 @@ function commitHasQuoteHit(
     return true;
   }
   return commit.files.some(
-    (file) => file.addedLines.length > 0 && checkText(file.addedLines.map((l) => l.text).join("\n")).matched,
+    (file) => file.addedLines.length > 0 && checkNamed(
+      () => `提交 ${commit.shortSha}，${formatSafeFileLabel(file.path, checkText)}`,
+      () => checkText(file.addedLines.map((l) => l.text).join("\n")).matched,
+    ),
   );
 }
 
@@ -214,7 +241,8 @@ export function hasAnyGitAddedQuoteHit(
     subjects.blobs.some(
       (b) =>
         (b.path !== undefined && b.path.trim().length > 0 && checkText(b.path).matched) ||
-        (b.lines.length > 0 && checkText(b.lines.map((l) => l.text).join("\n")).matched),
+        (b.lines.length > 0 &&
+          checkNamed(() => nameBlob(b, checkText), () => checkText(b.lines.map((l) => l.text).join("\n")).matched)),
     )
   );
 }

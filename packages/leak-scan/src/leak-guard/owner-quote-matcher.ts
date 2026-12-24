@@ -1,4 +1,5 @@
-import { buildShingleKey, stripCodeForProse, sumRangeUnits, tokenizeMixedUnits, type QuoteToken } from "../shared/owner-quote-tokens.ts";
+import { buildShingleKey, stripCodeForProse, tokenizeMixedUnits, type QuoteToken } from "../shared/owner-quote-tokens.ts";
+import { collectShingleHits, type ShingleHit, type ShinglePosting } from "../shared/owner-quote-hits.ts";
 import { holdReleaseToOriginals, scoreBeyondPublicMain, type PublicMainPostingLookup } from "./public-main-mask.ts";
 
 export { buildShingleKey, stripCodeForProse, tokenizeMixedUnits, type QuoteToken };
@@ -23,15 +24,7 @@ export interface OwnerQuoteCheckResult {
   readonly unstrippedScoreUnits: number;
 }
 
-export interface ShinglePosting {
-  readonly docIdx: number;
-  readonly pos: number;
-}
-
-interface ShingleHit {
-  readonly queryPos: number;
-  readonly docPos: number;
-}
+export type { ShinglePosting };
 
 const DEFAULT_MAX_CORPUS_MESSAGES = 2000;
 
@@ -72,37 +65,65 @@ export interface InspectOwnerQuoteParams {
   readonly maxGapTokens?: number;
 }
 
-function scoreSortedHitsForDoc(
-  queryTokens: readonly QuoteToken[],
-  hits: readonly ShingleHit[],
-  shingleK: number,
-  maxGapTokens: number,
-): number {
-  let bestUnits = 0;
-  let matchedUnits = 0;
-  let coveredEndQ = -1;
-  let prevQ = -1;
-  let prevD = -1;
+/** The hits sharing one query position: `[start, end)` in the sorted list. */
+interface HitRow {
+  readonly queryPos: number;
+  readonly start: number;
+  end: number;
+  cursor: number;
+}
 
-  for (const hit of hits) {
-    const hitEndQ = hit.queryPos + shingleK;
-    if (prevQ >= 0 && canExtendMatchChain(hit, prevQ, prevD, shingleK, maxGapTokens)) {
-      const addStart = Math.max(hit.queryPos, coveredEndQ);
-      if (hitEndQ > addStart) {
-        matchedUnits += sumRangeUnits(queryTokens, addStart, hitEndQ);
-        coveredEndQ = hitEndQ;
-      }
-      prevQ = hit.queryPos;
-      prevD = hit.docPos;
-    } else {
-      bestUnits = Math.max(bestUnits, matchedUnits);
-      matchedUnits = sumRangeUnits(queryTokens, hit.queryPos, hitEndQ);
-      coveredEndQ = hitEndQ;
-      prevQ = hit.queryPos;
-      prevD = hit.docPos;
-    }
+/** What linking a hit to the earlier ones needs. `best[i]` is the most units a chain ending at hit `i` covers. */
+interface ChainState {
+  readonly hits: readonly ShingleHit[];
+  readonly best: Int32Array;
+  readonly unitsBefore: Int32Array;
+  readonly shingleK: number;
+  readonly maxGapTokens: number;
+}
+
+/** The most units `hit` reaches by continuing a hit of `row`; 0 if it can continue none. */
+function continueRow(state: ChainState, row: HitRow, hit: ShingleHit): number {
+  const { hits, best, unitsBefore, shingleK, maxGapTokens } = state;
+  const lowest = hit.docPos - shingleK - widestGap(maxGapTokens);
+  while (row.cursor < row.end && (hits[row.cursor]?.docPos ?? 0) < lowest) row.cursor += 1;
+  const end = unitsBefore[hit.queryPos + shingleK] ?? 0;
+  let units = 0;
+  for (let at = row.cursor; at < row.end; at += 1) {
+    const prev = hits[at];
+    if (prev === undefined || prev.docPos > hit.docPos) break;
+    if (!canExtendMatchChain(hit, prev.queryPos, prev.docPos, shingleK, maxGapTokens)) continue;
+    const from = Math.max(hit.queryPos, prev.queryPos + shingleK);
+    units = Math.max(units, (best[at] ?? 0) + end - (unitsBefore[from] ?? 0));
   }
-  return Math.max(bestUnits, matchedUnits);
+  return units;
+}
+
+/**
+ * The most units any chain of `hits` (sorted by query, then document position) covers.
+ * A hit continues every earlier hit the linking rule allows and keeps the best of them.
+ * Only hits within one link in both positions can be linked.
+ */
+function scoreSortedHitsForDoc(state: ChainState): number {
+  const { hits, best, unitsBefore, shingleK } = state;
+  const reach = shingleK + widestGap(state.maxGapTokens);
+  let rows: HitRow[] = [];
+  let top = 0;
+  for (const [index, hit] of hits.entries()) {
+    let current = rows.at(-1);
+    if (current?.queryPos !== hit.queryPos) {
+      current = { queryPos: hit.queryPos, start: index, end: index, cursor: index };
+      rows = rows.filter((row) => row.queryPos >= hit.queryPos - reach);
+      for (const row of rows) row.cursor = row.start;
+      rows.push(current);
+    }
+    let units = (unitsBefore[hit.queryPos + shingleK] ?? 0) - (unitsBefore[hit.queryPos] ?? 0);
+    for (const row of rows) units = Math.max(units, continueRow(state, row, hit));
+    best[index] = units;
+    current.end = index + 1;
+    top = Math.max(top, units);
+  }
+  return top;
 }
 
 function scoreHitsByDoc(
@@ -111,10 +132,12 @@ function scoreHitsByDoc(
   shingleK: number,
   maxGapTokens: number,
 ): number {
+  const unitsBefore = new Int32Array(queryTokens.length + 1);
+  for (const [at, token] of queryTokens.entries()) unitsBefore[at + 1] = (unitsBefore[at] ?? 0) + token.weight;
   let maxScore = 0;
   for (const hits of hitsByDoc.values()) {
     hits.sort((a, b) => (a.queryPos !== b.queryPos ? a.queryPos - b.queryPos : a.docPos - b.docPos));
-    const score = scoreSortedHitsForDoc(queryTokens, hits, shingleK, maxGapTokens);
+    const score = scoreSortedHitsForDoc({ hits, best: new Int32Array(hits.length), unitsBefore, shingleK, maxGapTokens });
     if (score > maxScore) maxScore = score;
   }
   return maxScore;
@@ -127,20 +150,7 @@ function measureTokens(
   shingleK: number,
   maxGapTokens: number,
 ): { readonly score: number; readonly hitsByDoc: ReadonlyMap<number, readonly ShingleHit[]> } {
-  const hitsByDoc = new Map<number, ShingleHit[]>();
-  const lastStart = queryTokens.length - shingleK;
-  for (let qPos = 0; qPos <= lastStart; qPos += 1) {
-    const postings = lookupPostings(buildShingleKey(queryTokens, qPos, shingleK), pass);
-    if (postings === undefined || postings.length === 0) continue;
-    for (const posting of postings) {
-      let list = hitsByDoc.get(posting.docIdx);
-      if (list === undefined) {
-        list = [];
-        hitsByDoc.set(posting.docIdx, list);
-      }
-      list.push({ queryPos: qPos, docPos: posting.pos });
-    }
-  }
+  const hitsByDoc = collectShingleHits(queryTokens, shingleK, (key) => lookupPostings(key, pass));
   return { score: scoreHitsByDoc(queryTokens, hitsByDoc, shingleK, maxGapTokens), hitsByDoc };
 }
 
@@ -182,6 +192,13 @@ function judgeBothPasses(params: InspectOwnerQuoteParams): OwnerQuoteCheckResult
   const shingleK = params.shingleK ?? DEFAULT_OWNER_QUOTE_SHINGLE_K;
   const maxGapTokens = params.maxGapTokens ?? DEFAULT_OWNER_QUOTE_MAX_GAP_TOKENS;
 
+  const shared = {
+    publicMainThreshold,
+    lookupPostings: params.lookupPostings,
+    lookupPublicMainPostings: params.lookupPublicMainPostings,
+    shingleK,
+    maxGapTokens,
+  };
   const proseText = stripCodeForProse(params.text);
   const proseScoreUnits = scorePassWithOptionalPublicMain({
     text: proseText,
@@ -189,11 +206,7 @@ function judgeBothPasses(params: InspectOwnerQuoteParams): OwnerQuoteCheckResult
     tokens: tokenizeMixedUnits(proseText),
     pass: "prose",
     passThreshold: proseThreshold,
-    publicMainThreshold,
-    lookupPostings: params.lookupPostings,
-    lookupPublicMainPostings: params.lookupPublicMainPostings,
-    shingleK,
-    maxGapTokens,
+    ...shared,
   });
   if (proseScoreUnits >= proseThreshold) {
     return { matched: true, mode: "prose", proseScoreUnits, unstrippedScoreUnits: proseScoreUnits };
@@ -205,11 +218,7 @@ function judgeBothPasses(params: InspectOwnerQuoteParams): OwnerQuoteCheckResult
     tokens: rawTokens,
     pass: "raw",
     passThreshold: unstrippedThreshold,
-    publicMainThreshold,
-    lookupPostings: params.lookupPostings,
-    lookupPublicMainPostings: params.lookupPublicMainPostings,
-    shingleK,
-    maxGapTokens,
+    ...shared,
   });
   if (unstrippedScoreUnits >= unstrippedThreshold) {
     return { matched: true, mode: "unstripped", proseScoreUnits, unstrippedScoreUnits };

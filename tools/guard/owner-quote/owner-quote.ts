@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import {
   DEFAULT_OWNER_QUOTE_DAYS,
   OwnerQuoteCacheError,
+  OwnerQuoteTooRepetitiveError,
   checkTextWithPublicMainCache,
   getErrorCode,
   resolveDefaultOwnerQuoteCacheDir,
@@ -185,6 +186,9 @@ function formatSafeErrorLine(err: unknown): string {
     return detail !== null
       ? `owner-quote: ${err.code} (${detail})\n`
       : `owner-quote: ${err.code}\n`;
+  }
+  if (err instanceof OwnerQuoteTooRepetitiveError) {
+    return "owner-quote: too_repetitive（内容重复太多查不了，按拦下；请拆小再查）\n";
   }
   const fsCode = sanitizeOwnerQuoteCodeToken(getErrorCode(err));
   if (fsCode !== null) {
