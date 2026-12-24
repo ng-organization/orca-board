@@ -26,14 +26,14 @@ function expected(scenario: ScenarioName, base: string): Readonly<Record<string,
 
 describe("#1654 目标分支不是默认分支时跑全套", () => {
   it.each(["pr-other-base", "pr-base-case"] as const)("%s：三个测试任务都不给基准", (scenario) => {
-    expect(Object.keys(compared(scenario))).toHaveLength(8);
+    expect(Object.keys(compared(scenario))).toHaveLength(10);
     expect(compared(scenario)).toEqual(expected(scenario, ""));
   });
 });
 
 describe("#1654 判范围的头提交取事件里的", () => {
   it("pr-guard 现查到的头已经变了：比的仍是事件里的头，而且不给基准", () => {
-    expect(Object.keys(compared("pr-head-moved"))).toHaveLength(8);
+    expect(Object.keys(compared("pr-head-moved"))).toHaveLength(10);
     expect(compared("pr-head-moved")).toEqual(expected("pr-head-moved", ""));
   });
 });
