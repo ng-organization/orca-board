@@ -1,8 +1,9 @@
-import type {
-  AgentId,
-  ConversationBlock,
-  ConversationSessionId,
-  QuestionId,
+import {
+  CONVERSATION_MAX_PAGE_LIMIT,
+  type AgentId,
+  type ConversationBlock,
+  type ConversationSessionId,
+  type QuestionId,
 } from "@orca-board/contract";
 import {
   extractObservedQuestionFromBlocks,
@@ -31,6 +32,7 @@ export interface ObservedAgentRecordReading {
   readonly recordAvailable: boolean;
   readonly record: RecordedCalls | null;
   readonly blocks: readonly ConversationBlock[];
+  readonly hasMoreOlder: boolean;
   readonly fullInputs: ReadonlyMap<string, string>;
 }
 
@@ -74,10 +76,11 @@ async function readFullToolInput(
     );
     if (!res.ok) return null;
     combined += res.output.content;
-    if (!res.output.hasMore || res.output.nextCursor === null || combined.length >= MAX_FULL_TOOL_INPUT_BYTES) break;
+    if (!res.output.hasMore) return combined.length > 0 ? combined : null;
+    if (res.output.nextCursor === null || combined.length >= MAX_FULL_TOOL_INPUT_BYTES) return null;
     cursor = res.output.nextCursor;
   }
-  return combined.length > 0 ? combined : null;
+  return null;
 }
 
 async function resolveTruncatedRunningInputs(
@@ -107,25 +110,35 @@ export async function readObservedAgentRecord(params: {
   const { conversationService, agentId, logger, homeDir } = params;
   const emptyInputs = new Map<string, string>();
   if (conversationService === undefined) {
-    return { ok: true, recordAvailable: false, record: null, blocks: [], fullInputs: emptyInputs };
+    return { ok: true, recordAvailable: false, record: null, blocks: [], hasMoreOlder: false, fullInputs: emptyInputs };
   }
   try {
-    const conv = await conversationService.getConversation({ kind: "owner" }, { agentId, limit: 20 });
+    const conv = await conversationService.getConversation(
+      { kind: "owner" },
+      { agentId, limit: CONVERSATION_MAX_PAGE_LIMIT },
+    );
     if (!conv.ok) {
-      return { ok: false, recordAvailable: false, record: null, blocks: [], fullInputs: emptyInputs };
+      return { ok: false, recordAvailable: false, record: null, blocks: [], hasMoreOlder: false, fullInputs: emptyInputs };
     }
     if (conv.output.mode !== "conversation") {
       const newlyEmpty = conv.output.mode === "empty" && conv.output.unknownReason === undefined;
-      return { ok: true, recordAvailable: newlyEmpty, record: null, blocks: [], fullInputs: emptyInputs };
+      return { ok: true, recordAvailable: newlyEmpty, record: null, blocks: [], hasMoreOlder: false, fullInputs: emptyInputs };
     }
     const fullInputs = await resolveTruncatedRunningInputs(
       conversationService, agentId, conv.output.sessionId, conv.output.blocks,
     );
     const record = readRecordedCalls(conv.output.sessionId, conv.output.blocks);
-    return { ok: true, recordAvailable: true, record, blocks: conv.output.blocks, fullInputs };
+    return {
+      ok: true,
+      recordAvailable: true,
+      record,
+      blocks: conv.output.blocks,
+      hasMoreOlder: conv.output.hasMoreOlder,
+      fullInputs,
+    };
   } catch (err: unknown) {
     logObservedExtractFailure(logger, agentId, "conversation", err, homeDir);
-    return { ok: false, recordAvailable: false, record: null, blocks: [], fullInputs: emptyInputs };
+    return { ok: false, recordAvailable: false, record: null, blocks: [], hasMoreOlder: false, fullInputs: emptyInputs };
   }
 }
 
@@ -172,6 +185,7 @@ export function verifyRecordBeforeScreenApproval(params: {
     if (
       hasRecordedFileChangeHazard({
         blocks: recOutcome.blocks,
+        hasMoreOlder: recOutcome.hasMoreOlder,
         fullInputs: recOutcome.fullInputs,
         targetPath: params.approvalCard.targetPath,
         cwd: resolveAgentWorkingDir(runtime.terminal) ?? "",
