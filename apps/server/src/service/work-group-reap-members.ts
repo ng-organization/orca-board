@@ -166,22 +166,21 @@ interface IssueOutcome {
 
 async function closeOneIssue(deps: ReapMembersDeps, input: CloseThenReapInput, issueNumber: number, trees: readonly RecordedTree[]): Promise<IssueOutcome> {
   // 名单取不到的那种没判过，不进冷却，下一轮再试。
-  let unjudged = false;
-  let lastView: LiveView | null = null;
+  const seen: { unjudged: boolean; view: LiveView | null } = { unjudged: false, view: null };
   const readLiveView = async (): Promise<LiveView> => {
     try {
-      lastView = await input.readLiveView();
-      return lastView;
+      seen.view = await input.readLiveView();
+      return seen.view;
     } catch (err: unknown) {
-      unjudged = true;
+      seen.unjudged = true;
       throw err;
     }
   };
   const result = await closeIssueMembers(closePorts(deps, input, issueNumber, readLiveView), { roster: input.roster, issueNumber, trees });
-  if (result.keepTrees && !unjudged) for (const tree of trees) input.gate?.recordSkip(input.treeKey(tree));
+  if (result.keepTrees && !seen.unjudged) for (const tree of trees) input.gate?.recordSkip(input.treeKey(tree));
   if (result.closed.length === 0) return { kept: result.keepTrees, closed: [] };
   const now = new Set(result.closed.map((member) => member.terminalId));
-  return { kept: result.keepTrees, closed: input.roster.members.filter((member) => now.has(member.terminalId) || goneEarlier(member, issueNumber, lastView)) };
+  return { kept: result.keepTrees, closed: input.roster.members.filter((member) => now.has(member.terminalId) || goneEarlier(member, issueNumber, seen.view)) };
 }
 
 /** 以前为这张单关掉的（留了底、终端已经不在）：上一轮断在半路时，这一句要连他一起点名。 */
