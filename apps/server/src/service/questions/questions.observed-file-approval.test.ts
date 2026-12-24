@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { claudeScreen } from "./questions.claude-terminal-test-fixture.ts";
 import {
   calls, CWD, HOME, observeFileApproval, reportedAsMessage, reportedWhileBusy, returned, startedInBackground, terminalIn,
-  type FileAsk, type FileAskSetup, type Row,
+  withoutDirectory, writtenIn, type FileAsk, type FileAskSetup, type Row,
 } from "./questions.observed-file-approval-test-fixture.ts";
 
 // 手起的 Claude 停在改文件的批准框上。标准见 #1767 第 6–9 条：分得清是哪一处就照常能按，分不清一个键都不按。
@@ -34,6 +34,7 @@ function fileBox({ path, title = "Edit file", question }: BoxChange): string {
 }
 
 const at = (path: string): string => `${CWD}/${path}`;
+const FAR_CARD = "/var/tmp/quilt-sample/list.txt";
 const change = { old_string: "alpha = 1", new_string: "alpha = 10" };
 const edit = (id: string, path: string = at("notes.txt")): Row => calls(id, "Edit", { file_path: path, ...change });
 const multiEdit = (id: string, path: string = at("notes.txt")): Row => calls(id, "MultiEdit", { file_path: path, edits: [change] });
@@ -104,7 +105,7 @@ it("第 7 条：只有一处在等，点「拒绝」按下「No」", async () =>
 });
 
 it("第 7、8 条：离得远的文件（录的画面，框上是一长串 ../），按终端当前目录换出来跟卡上一样，照常按", async () => {
-  const rows = [edit("e1", "/var/tmp/quilt-sample/list.txt")];
+  const rows = writtenIn("/srv/work/demo-repo", edit("e1", FAR_CARD));
   expect(await click(rows, RECORDED_FAR, { terminal: terminalIn("/srv/work/demo-repo") })).toEqual(ALLOWED);
 });
 
@@ -113,7 +114,8 @@ it("第 7、8 条：改动——子目录里的、旁边目录里的、不在家
   const outside = `${HOME}/outside/notes.txt`;
   expect(await click([edit("e1", outside)], fileBox({ path: "../outside/notes.txt" })), "旁边目录").toEqual(ALLOWED);
   const srv = { terminal: terminalIn("/srv/demo-repo") };
-  expect(await click([edit("e1", "/srv/demo-repo/notes.txt")], RECORDED, srv), "不在家目录下").toEqual(ALLOWED);
+  const inSrv = writtenIn("/srv/demo-repo", edit("e1", "/srv/demo-repo/notes.txt"));
+  expect(await click(inSrv, RECORDED, srv), "不在家目录下").toEqual(ALLOWED);
 });
 
 it("第 8 条：改动——终端起在别处、Claude 进程在仓库里，按进程当前目录换路径，照常按", async () => {
@@ -299,4 +301,44 @@ it("第 8、9 条：点的那一刻读记录一直不回来，到时限也不按
   } finally {
     vi.useRealTimers();
   }
+});
+
+// ---- 记录里的当前目录 ----
+
+it("第 8 条：记录里的当前目录跟终端进程目录不一致，哪怕从两边换出来都是卡上那个文件，也不按", async () => {
+  const far = writtenIn("/srv/play/demo-repo", edit("e1", FAR_CARD));
+  expect(await clickBoth(far, RECORDED_FAR, { terminal: terminalIn("/srv/work/demo-repo") }), "离得远").toEqual(REFUSED);
+  const rows = [edit("e1", `${HOME}/outside/notes.txt`)];
+  const beside = fileBox({ path: "../outside/notes.txt" });
+  const second = `${HOME}/second-repo`;
+  expect(await clickBoth(rows, beside, { terminal: terminalIn(second) }), "旁边的仓库").toEqual(REFUSED);
+  const startedThere = { terminal: terminalIn(CWD, second) };
+  expect(await clickBoth(rows, beside, startedThere), "记录只跟终端起的目录一样、跟进程的不一样").toEqual(REFUSED);
+});
+
+it("第 8 条：框上的路径按记录里最近一条的当前目录换，跟终端进程目录对不上（换了仓库、进了子目录），不按", async () => {
+  expect(await clickBoth(writtenIn(`${HOME}/other-repo`, edit("e1"))), "别的仓库").toEqual(REFUSED);
+  const earlier = [calls("b1", "Bash", { command: "cd src", description: "Enter src" }), returned("b1")];
+  const moved = [...earlier, ...writtenIn(at("src"), edit("e1"))];
+  expect(await clickBoth(moved), "前面在仓库里，最近一条在子目录").toEqual(REFUSED);
+});
+
+it("第 8 条：记录里早先在别的目录、最近一条回到终端进程目录，照常按（现在就是绿的，守「认最近一条」）", async () => {
+  const before = writtenIn(at("src"), calls("b1", "Bash", { command: "cd ..", description: "Leave src" }), returned("b1"));
+  expect(await click([...before, edit("e1")])).toEqual(ALLOWED);
+});
+
+it("第 8、9 条：列卡以后记录里最近一条的当前目录换了，按点的时候读到的算，不按", async () => {
+  const waiting = [calls("r1", "Read", { file_path: at("other.txt") }), edit("e1")];
+  const ask = observe({ rows: waiting, screens: [RECORDED, RUNNING] });
+  const id = await listCard(ask);
+  ask.record(...writtenIn(at("src"), returned("r1")));
+  expect(await press(ask, id)).toEqual(NOTHING_PRESSED);
+});
+
+it("第 8 条：记录里拿不到当前目录（没有这一项，或是空的），不按", async () => {
+  expect(await clickBoth(withoutDirectory(edit("e1"))), "没有这一项").toEqual(REFUSED);
+  expect(await clickBoth(writtenIn("", edit("e1"))), "是空的").toEqual(REFUSED);
+  const far = withoutDirectory(edit("e1", FAR_CARD));
+  expect(await clickBoth(far, RECORDED_FAR, { terminal: terminalIn("/srv/work/demo-repo") }), "离得远的也一样").toEqual(REFUSED);
 });

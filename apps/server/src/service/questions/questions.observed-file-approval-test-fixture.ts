@@ -13,7 +13,8 @@ import { observeHandStartedClaude, type ObservedAsk } from "./questions.observed
 // A hand-started Claude Code that waits on file changes. The board reads its record file with the real conversation
 // service, so home paths are shortened, long inputs are cut and only a page of blocks comes back, as in production.
 // The rows below have the shape Claude Code 2.1.356 writes: parallel calls are one row each, a background helper
-// gets its result at once and reports later with a `<task-notification>`.
+// gets its result at once and reports later with a `<task-notification>`. Like the real records, message rows say which
+// directory Claude Code was in, and queue rows do not.
 
 export const HOME = "/home/dev";
 export const CWD = `${HOME}/demo-repo`;
@@ -22,7 +23,18 @@ const SESSION_ID = ConversationSessionIdSchema.parse("sess-file-approval");
 export type Row = Readonly<Record<string, unknown>>;
 
 function row(type: string, rest: Row): Row {
-  return { type, isSidechain: false, sessionId: SESSION_ID, timestamp: "2026-12-23T09:16:00.000Z", ...rest };
+  const where = type === "queue-operation" ? {} : { cwd: CWD };
+  return { type, isSidechain: false, sessionId: SESSION_ID, timestamp: "2026-12-23T09:16:00.000Z", ...where, ...rest };
+}
+
+/** The rows as written while Claude Code was in another directory; rows that carry none stay without. */
+export function writtenIn(directory: string, ...rows: readonly Row[]): readonly Row[] {
+  return rows.map((entry) => ("cwd" in entry ? { ...entry, cwd: directory } : entry));
+}
+
+/** The rows with no directory on any of them. */
+export function withoutDirectory(...rows: readonly Row[]): readonly Row[] {
+  return rows.map((entry) => Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "cwd")));
 }
 
 /** The AI calls a tool; without a result row the call is still waiting. */
