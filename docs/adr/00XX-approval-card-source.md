@@ -16,16 +16,19 @@
 | 启动参数开发版 channel | 收到 `permission_request`，带 `input_preview`（官方文档：超 3500 字截掉中段）；启动时要多点一次确认 |
 | `--debug-file` | 日志里没有这次调用 |
 
-状态消息的协议是公开的（[Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) 0.4：单行、超限整条丢弃），但 `msg` 里写什么、800 字这条线是 Claude 的实现，官方文档没有承诺。
+画面另量到：`Edit` 全部替换时框里不一定画全，下虚线后写 `The diff doesn't show all…`，页脚 `places not shown`；单行太长时框中间写 `… [+N chars]`，页脚 `not all shown`；覆盖旧文件的框标题是 `Overwrite file`，隔开的改动之间画 `...`；Claude 自己 `cd` 进子目录后框上只写 `d.txt`，终端报的目录仍是上一层；审查时量到宽屏右侧弹出改动面板会占掉横线右边一段。
 
-没实测：`MultiEdit`、`NotebookEdit`、覆盖旧文件的框、仓库外的文件、并排时记号闪烁、别的电脑上的 AI、macOS、别的版本、OpenTelemetry（[官方](https://code.claude.com/docs/en/monitoring-usage.md)：决定之后才发）、交互式下的 `--permission-prompt-tool`（官方只写非交互）。钩子和 channel 只量了收到什么，没量代答。
+状态消息的协议是公开的（[Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) 0.4），它明说终端对 `msg` MAY shorten it and MUST NOT read meaning into it。仍然用它，是因为只拿它当「对不上就不按」的闸：不单凭它放行，也不拿它当卡的内容；写法或长短一变就落到只读。`msg` 里写什么、800 字这条线是 Claude 的实现，没有承诺。
+
+没实测：`MultiEdit`、`NotebookEdit`、仓库外的文件、并排时记号闪烁、别的电脑上的 AI、macOS、别的版本、OpenTelemetry（[官方](https://code.claude.com/docs/en/monitoring-usage.md)：决定之后才发）、交互式下的 `--permission-prompt-tool`（官方只写非交互）。钩子和 channel 只量了收到什么，没量代答。
 
 ## 怎么判（全部满足才可点，缺一样就只读）
 
 1. 终端是 `blocked`、`kind=permission`，`msg` 以上面三种开头之一起头。
-2. 只读当前这一屏且读全了：没有滚动记号；顶上一条整宽横线，下面是认得的标题；虚线成对；确认句认得；选项里恰有一个「Yes」、一个「No」、一个光标。
+2. 只读当前这一屏且读全了：没有滚动记号；顶上一条整宽横线，下面是认得的标题；虚线成对；确认句是 `proceed`、`make this edit to`、`create`、`overwrite` 四种之一；选项里恰有一个「Yes」、一个「No」、一个光标；页脚只有认得的几段（`tab to amend`、`ctrl+x r …`、`ctrl+x ctrl+k …`、`esc to cancel`）；框里没有 `… [+N chars]`。`Edit`、`Write` 的下虚线到确认句之间不许有别的字。
 3. `Bash`：两条虚线之间的字与 `msg` 里的命令，去掉全部空白后全等。标题带 `· from the … agent` 的照认，卡上照写。
-4. `Edit`、`Write`：框上的路径按终端当前目录换成整条，与 `msg` 的全等；框上方没出结果的 `Update(…)`、`Write(…)` 行里，同一路径恰好一行，且这一组上面还看得见别的行（整组都在屏上）；标题不带 `· from`；没有子代理没收工（沿用 #1767 的数法）。
+4. `Edit`、`Write`：框上的路径按终端当前目录换成整条，与 `msg` 的全等；对话记录最近的当前目录与终端的一致；标题不带 `· from`；没有子代理没收工（沿用 #1767 的数法）。旁边另有调用在等时怎么判，见下一节。
+5. 框的原文原样上卡。含主目录路径（问题卡现有的判法）或超过卡的 8000 字上限，就只读；不改写、不截断后放行。
 
 逐种落到只读的：
 
@@ -33,16 +36,23 @@
 | --- | --- |
 | `msg` 是 `permission prompt`（太长）或格式变了 | 1 |
 | 长命令、长改动滚出画面，终端太小，画面读不全 | 2 |
+| 全部替换没画全、超长行中间省略 | 2 |
 | 画法变了、别的工具、按了 `tab` 正在改 | 2 |
+| 宽屏右侧弹出改动面板（横线不是整宽） | 2 |
 | 命令里有看不见的字符（画面写成 `<U+200B>`，消息里是原字符） | 3 |
-| 同一文件两处同时等批（实测：框上方两行一样的 `Update`） | 4 |
-| 子代理改文件（实测：框上方没有它那一行） | 4 |
+| Claude 自己 `cd` 进子目录后改文件 | 4 |
+| 子代理改文件 | 4 |
+| 框里有主目录路径，或超过 8000 字 | 5 |
 
-两个不同文件并排、前一处批完只剩后一处，照常可点。并排两条命令照常可点：卡就是框里那一条。
+并排两条命令照常可点：卡就是框里那一条。
+
+## 同一文件两处、就地改文件的命令在等（#1767 第 6、11 条）——待定
+
+框停着时**没有来源能数全还有什么在等**。记录里没有；框上方的列表不全（实测同一批 4 个 `Edit` 加 1 条 `sed -i`，停在第一个框时只列出前两个 `Edit`，`sed` 那一行没有）。这一节等负责人定。
 
 ## 点的那一刻
 
-卡的编号由 AI、这次停下的时间（`status_ms`）和框的原文算出来，点击时带上。后台重读状态和画面，按上面四条重判并重算编号，逐字一样才按键；中途换了框、多出一处、读不到，一个键都不按。按完以「框没了或 `status_ms` 变了」为过去，免得紧接着的同样一个框被当成没按动。
+卡的编号由 AI、这次停下的时间（`status_ms`）和框的原文算出来，点击时带上。后台直接向 herdr-core 读状态和画面（不用内存里存的状态；读画面前后各读一次，`status_ms` 要一样），按上面五条重判并重算编号，逐字一样才按键；中途换了框、多出一处、读不到，一个键都不按。按完以「框没了或 `status_ms` 变了」为过去，免得紧接着的同样一个框被当成没按动。
 
 ## 记录补写、隐私、换版本
 
@@ -55,30 +65,30 @@
 - 开头 2026-12-18 的取代说明：手动起的 Claude 的这三种批准，内容改从画面认，不从对话文件。
 - 「怎么把答案送回去」末条：「待批准命令整块原文」之后指向本页。
 - 「`orca run`」里「它在问什么从对话文件里读」那条，同样指向本页。
-- #1767 补的「改文件的框分不清才挡」：数几处在等改为看框上方，不再数记录。
+- #1767 补的「改文件的框分不清才挡」：随上面待定那一节改。
 
 ## 拆成的小单
 
 | 顺序 | 做什么 | 改哪些文件 |
 | --- | --- | --- |
 | 1 | 认框：纯函数，实录画面做底（改前红） | 新增 `questions/approval-box-screen.ts` 及测试；`questions/claude-screens/` 补录 |
-| 2 | 造卡、点击复核、原因日志，改 ADR 0017 | `question-observed-builder.ts`、`question-observed-press.ts`、`question-observed-screen.ts`、`question-service.ts`、`questions/observed-screen-read.ts`、`questions/file-change-evidence.ts`（只留数子代理）、`question-observed-command-match.ts`（撤掉只给这条路用的比法）、ADR 0017 |
+| 2 | 造卡、点击复核、原因日志，改 ADR 0017 | `question-observed-builder.ts`、`question-observed-press.ts`、`question-observed-screen.ts`、`question-service.ts`、`adapters/herdr-framed-client.ts`、`adapters/herdr-dispatch.ts`（直接读终端状态）、`questions/observed-screen-read.ts`、`questions/file-change-evidence.ts`（只留数子代理）、`question-observed-command-match.ts`（撤掉只给这条路用的比法）、ADR 0017 |
 | 3（先出图） | 卡的样子和字：框原文怎么排（手机上横向滚还是折行）；「太长」「认不出框」「两处同时等」的提示 | `ApprovalDockPanel.tsx`、`packages/i18n`、`packages/contract` 的原因值、`docs/reference/openapi.json` |
 
 文件都在 `apps/server/src/service/` 下（第 3 单除外）。第 2 单里现有靠记录造卡的测试要换夹具（补状态和画面），「不按」的断言一条不松；点前不重读、内容对不上也按、认不全也让点、日志带画面内容，各要有测试变红。
 
 ## 考虑过的做法
 
-- **只认画面**（问题卡现在的做法）：长命令只要没滚出屏也能点；但只有一处依据，输出里画得像框的字、解析器认错边界都没有第二道核对。
+- **只认画面**（问题卡现在的做法）：长命令只要没滚出屏也能点；但没有东西证明此刻真停在这个工具、这个文件的批准上，命令内容也没有第二道核对。
 - **只用状态消息**：不用解析画面；但换行被压掉，两条命令看着像一条，改文件没有改动内容。
 - **画面加对话记录**：记录在框停着时没有这次调用。
 - **钩子或 channel 带在启动参数里**：拿得到完整输入；手动起的不经看板，带不上。要带参数的就是 `orca run`。
 - **改使用者自己的设置装钩子**：手动起的也能拿到；会改所有会话（ADR 0013 否了）。
-- **同一文件两处也放行**：卡就是框，批的必是看到的那处，安全上不必挡；#1792 定了照 #1767 不按，这里照做。
 - **太长时只凭画面放行**：少退回终端几次；少一道核对，不做。
 
 ## 剩下的风险
 
+- `Edit`、`Write` 的改动内容只有画面一处依据（`msg` 只有路径）：画面少画了而第 2 条的记号一个都没出现，看板认不出来。
 - 画面本身分不清的：折行处的空格与换行、改动里的行尾空白、制表符与空格。在终端里批看到的也是这些。
 - 读屏到按键之间的竞态，同 ADR 0017。
 - 同一账号下能写这个终端的程序可以假造状态和画面；它本来就能直接按键。
