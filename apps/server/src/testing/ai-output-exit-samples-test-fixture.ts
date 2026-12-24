@@ -84,6 +84,23 @@ export function agentList(words: SensitiveWords): ListAgentsOutput {
   });
 }
 
+/** 流水账的一笔：说明、编号、仓库、程序和型号都能带进自由文字或机器名；`role`、`terminalId` 只装编号（ADR 0032 第 3.7 节）。 */
+function journalEntry(words: SensitiveWords) {
+  return {
+    kind: "mistake", id: leakyLine(words), occurredAt: TIME, precision: "exact", recordedAt: TIME, source: "ai", projectId: PROJECT,
+    repo: `acme/${words.machine}`, groupId: GROUP, issue: 123456, role: "worker", isLead: false, step: "implement",
+    terminalId: "m2:t5", agent: words.machine, model: `${words.email}:${words.home}/m`, reportKind: null, prNumber: 7,
+    commit: "b".repeat(40), note: leakyLine(words),
+  };
+}
+
+function journalProgress() {
+  return {
+    done: false, startedAt: TIME, mergedAt: null, rejections: { review: 1, judge: 0 }, atLeast: false, fixesAfterMerge: [],
+    steps: [{ stage: "coding", since: TIME, precision: "exact", terminalId: "m2:t5", endedAt: null }],
+  };
+}
+
 interface ExitSample {
   readonly input?: Readonly<Record<string, unknown>>;
   readonly output: (words: SensitiveWords) => object;
@@ -180,6 +197,24 @@ export const WASHED_SAMPLES: Readonly<Record<string, ExitSample>> = {
   "slots.list": {
     output: ({ machine }) => ({
       slots: [{ scope: SCOPE, limit: 1, holders: [{ holder: `${machine}/t5`, offlineOccupied: true }], queue: [{ holder: `${machine}/t6` }] }],
+    }),
+  },
+  "journal.note": {
+    input: { kind: "mistake", issue: 123456, note: "n", requestId: "01234567-89ab-4cde-8f01-23456789abcd" },
+    output: (words) => ({ entry: journalEntry(words), duplicate: false }),
+  },
+  "journal.listByIssue": {
+    input: { projectId: PROJECT, issue: 123456 },
+    output: (words) => ({ entries: [journalEntry(words)], unrecordedCount: 0, progress: journalProgress() }),
+  },
+  "journal.listByTime": {
+    input: { from: TIME, to: TIME },
+    output: (words) => ({ entries: [journalEntry(words)], unrecordedCount: 0 }),
+  },
+  "journal.listOpen": {
+    output: (words) => ({
+      issues: [{ projectId: PROJECT, repo: `acme/${words.machine}`, issue: 123456, groupId: GROUP, progress: journalProgress() }],
+      unrecordedCount: 0,
     }),
   },
 };
