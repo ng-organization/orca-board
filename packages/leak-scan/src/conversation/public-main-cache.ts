@@ -2,9 +2,9 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { captureReadOnlyGitBuffer, captureReadOnlyGitText } from "../git/git-command.ts";
 import {
-  findResolvedMain, listTreeTrackedBlobs, readGitBlobsBatch, stripGitRepoOverrideEnv,
+  findResolvedPushUrl, listTreeTrackedBlobs, readGitBlobsBatch, stripGitRepoOverrideEnv,
 } from "../leak-guard/git-public-main.ts";
-import { askRemoteHistory, findPublishedBoundary } from "../remote-history/git-remote-history.ts";
+import { runRemoteQuery } from "../remote-history/git-remote-query.ts";
 import { DEFAULT_OWNER_QUOTE_SHINGLE_K } from "../leak-guard/owner-quote-matcher.ts";
 import type { PublicMainPosting, PublicMainPostingLookup } from "../leak-guard/public-main-mask.ts";
 import {
@@ -208,22 +208,27 @@ interface GitContext {
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
+/** Upper bound for asking the remote where its main is. */
+const ASK_MAIN_TIMEOUT_MS = 15_000;
+const COMMIT_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
+
 /**
- * The main commit whose history may release paths, or null. Unlike the content
- * index, the local tracking ref is never enough: the remote has to confirm it
- * holds the commit, and the clone has to hold the whole history.
+ * The commit the push URL says its `main` is at right now, or null. The local
+ * tracking ref is never used, and a clone without the whole history gets none.
+ * Only a push has a push URL, so `gh` and the manual pre-check release no paths.
  */
-async function confirmPublishedMain(ctx: GitContext, treeSha: string): Promise<string | null> {
-  const main = findResolvedMain(ctx.cwd, treeSha);
-  if (main === undefined) return null;
+async function askPublishedMain(ctx: GitContext, treeSha: string): Promise<string | null> {
+  const url = findResolvedPushUrl(ctx.cwd, treeSha);
+  if (url === undefined) return null;
   const shallow = await captureReadOnlyGitText(ctx.gitBin, ["rev-parse", "--is-shallow-repository"], ctx.cwd, ctx.env);
   if (shallow.stdout.trim() !== "false") return null;
-  const url = main.pushUrl ?? (await captureReadOnlyGitText(ctx.gitBin, ["config", "--get", `remote.${main.remoteName}.url`], ctx.cwd, ctx.env))
-      .stdout.replace(/\r?\n$/u, "");
-  const history = await askRemoteHistory({ ctx, remoteName: main.remoteName, pushUrl: url });
-  if (history.kind !== "known") return null;
-  const boundary = await findPublishedBoundary(ctx, main.commitSha, history.commits);
-  return boundary?.includes(main.commitSha) === true ? main.commitSha : null;
+  const base = { ...ctx, deadline: AbortSignal.timeout(ASK_MAIN_TIMEOUT_MS) };
+  const resolved = await runRemoteQuery({ ...base, query: { kind: "resolve-url", url } });
+  if (resolved.exitCode !== 0 || resolved.stdout.replace(/\r?\n$/u, "") !== url) return null;
+  const refs = await runRemoteQuery({ ...base, query: { kind: "list-refs", url } });
+  if (refs.exitCode !== 0) return null;
+  const sha = refs.stdout.split(/\r?\n/u).map((line) => line.split("\t")).find(([, ref]) => ref === "refs/heads/main")?.[0];
+  return sha !== undefined && COMMIT_SHA_RE.test(sha) ? sha : null;
 }
 
 async function findCachedAncestor(ctx: GitContext, commits: readonly string[], head: string): Promise<string | null> {
@@ -252,7 +257,7 @@ async function openPublicPathCheck(
   db: DatabaseSync, meta: PublicMainMetaState, options: OpenPublicMainSessionOptions,
 ): Promise<((path: string) => boolean) | undefined> {
   const ctx = { gitBin: options.gitBin, cwd: options.repoDir, env: stripGitRepoOverrideEnv(options.env) };
-  const head = await confirmPublishedMain(ctx, options.treeSha);
+  const head = await askPublishedMain(ctx, options.treeSha);
   if (head === null) return undefined;
   const digestOf = (path: string): string => keyedObjectDigest(meta.hashKey, "path:", path).toString("hex");
   const cachedCommits = listPathSetCommits(db);
