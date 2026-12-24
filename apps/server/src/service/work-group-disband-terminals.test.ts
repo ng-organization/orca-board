@@ -92,7 +92,8 @@ describe("对话编号从后台递到按单回收 (#1380)", () => {
     locate: ({ provider }) => Promise.resolve({ kind: "located", session: { provider, sessionId: ConversationSessionIdSchema.parse(SESSION), filePath: "/srv/known.jsonl", fullFilePath: null, fileExists: true } }),
   };
 
-  // 定时巡检也会关人，它还拿不到定位器（要经 supervisor 接，另一张单）；这里只看报做完触发的那次回收。
+  // 这里看的是报做完触发的那次回收。定时巡检也会关人、也找得到编号，哪边先关到取决于时序；
+  // 要稳稳守住回收那边递定位器的一行，靠 testing/work-groups-close-members.starting.integration.test.ts 里直接调回收函数的那条。
   it("启动参数里没写编号，后台找得到 → 留底里有", async () => {
     const scene = new CloseScene();
     scene.tree("101-located");
