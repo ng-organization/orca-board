@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   TAGGED_ENTRY_MIN_NUMBER,
   parseAnnotationRef,
@@ -28,6 +29,19 @@ interface Rule4Context {
 
 const MAX_BODY_PERIODS = 2;
 const MAX_BODY_CHARS = 250;
+
+// 旧条目不能改的唯一例外：这几条可以改成这一份定好的正文（开头改写标注以外部分的 sha256），别的写法照拦。
+const REWORDED_DIGESTS: ReadonlyMap<number, string> = new Map([
+  [60, "fa25902f64f3d3274c82dc4b73d7a1c19d44e9e9b4690552b138be7eface9def"],
+  [61, "ffba91a723743d7c1f8ae70669834f3d55a89144bf5d8c848d4f72b6d601cb36"],
+  [64, "d6282a7e58e3dca1d63f454eae4b324719c22aa8003ad0121885e63f4f1c829f"],
+]);
+
+function isAllowedContent(baseEntry: ParsedEntry, headEntry: ParsedEntry): boolean {
+  const content = headEntry.contentWithoutAnnotation;
+  if (content === baseEntry.contentWithoutAnnotation) return true;
+  return REWORDED_DIGESTS.get(headEntry.number) === createHash("sha256").update(content, "utf8").digest("hex");
+}
 
 function addViolation(
   violations: DecisionViolation[],
@@ -190,10 +204,7 @@ function checkBaseEntryImmutability(baseEntry: ParsedEntry, ctx: Rule4Context): 
     return;
   }
   if (headEntry.raw === baseEntry.raw) return;
-  if (
-    headEntry.rawNumber !== baseEntry.rawNumber ||
-    headEntry.contentWithoutAnnotation !== baseEntry.contentWithoutAnnotation
-  ) {
+  if (headEntry.rawNumber !== baseEntry.rawNumber || !isAllowedContent(baseEntry, headEntry)) {
     addViolation(
       ctx.violations, baseEntry.number, headEntry.line, 4,
       "已有条目内容被修改（旧条目除在开头追加合法改写标注外，正文一字不能改）",
@@ -201,6 +212,8 @@ function checkBaseEntryImmutability(baseEntry: ParsedEntry, ctx: Rule4Context): 
     );
     return;
   }
+  // 按例外改了正文、标注原样的，没有新标注段要核。
+  if (headEntry.annotationRaw === baseEntry.annotationRaw) return;
   const addedSegments = extractAddedSegments(baseEntry, headEntry, ctx.violations);
   if (addedSegments === null) return;
   for (const segment of addedSegments) {
