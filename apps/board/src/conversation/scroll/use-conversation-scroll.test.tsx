@@ -132,55 +132,6 @@ function mountScrollHarness(store: ConversationStore) {
   };
 }
 
-it("keeps scroll pinned to bottom on conversation_block_updated when at bottom and preserves manual upward scroll", () => {
-  const store = createSeededScrollStore();
-  const { scroller, setScrollHeight, sync } = mountScrollHarness(store);
-  scroller.scrollTop = 200;
-  fireEvent.scroll(scroller);
-
-  setScrollHeight(648);
-  store.applyEvent(
-    ConversationEventSchema.parse({
-      kind: "conversation_block_updated",
-      seq: 2,
-      serverTime: "2026-12-16T08:00:08.000Z",
-      agentId: "m1:t1",
-      sessionId: "sess-scroll",
-      block: makeRunningToolPayload("t-live", "succeeded"),
-    }),
-  );
-  sync();
-  expect(scroller.scrollTop).toBe(648);
-
-  store.applyEvent(
-    ConversationEventSchema.parse({
-      kind: "conversation_blocks_appended",
-      seq: 3,
-      serverTime: "2026-12-16T08:00:09.000Z",
-      agentId: "m1:t1",
-      sessionId: "sess-scroll",
-      blocks: [makeRunningToolPayload("t-live-2", "running")],
-    }),
-  );
-  sync();
-  scroller.scrollTop = 40;
-  fireEvent.scroll(scroller);
-
-  setScrollHeight(700);
-  store.applyEvent(
-    ConversationEventSchema.parse({
-      kind: "conversation_block_updated",
-      seq: 4,
-      serverTime: "2026-12-16T08:00:12.000Z",
-      agentId: "m1:t1",
-      sessionId: "sess-scroll",
-      block: makeRunningToolPayload("t-live-2", "succeeded"),
-    }),
-  );
-  sync();
-  expect(scroller.scrollTop).toBe(40);
-});
-
 function captureResizeObservers(): { readonly fire: () => void; readonly restore: () => void } {
   const callbacks: (() => void)[] = [];
   const original = globalThis.ResizeObserver;
@@ -214,12 +165,55 @@ function appendRunningTool(store: ConversationStore, seq: number, id: string): v
   );
 }
 
+/** A seeded conversation whose scroll position at the bottom has been reported. */
+function mountAtBottom() {
+  const store = createSeededScrollStore();
+  const harness = mountScrollHarness(store);
+  harness.scroller.scrollTop = 200;
+  fireEvent.scroll(harness.scroller);
+  return { store, ...harness };
+}
+
+it("keeps scroll pinned to bottom on conversation_block_updated when at bottom and preserves manual upward scroll", () => {
+  const { store, scroller, setScrollHeight, sync } = mountAtBottom();
+
+  setScrollHeight(648);
+  store.applyEvent(
+    ConversationEventSchema.parse({
+      kind: "conversation_block_updated",
+      seq: 2,
+      serverTime: "2026-12-16T08:00:08.000Z",
+      agentId: "m1:t1",
+      sessionId: "sess-scroll",
+      block: makeRunningToolPayload("t-live", "succeeded"),
+    }),
+  );
+  sync();
+  expect(scroller.scrollTop).toBe(648);
+
+  appendRunningTool(store, 3, "t-live-2");
+  sync();
+  scroller.scrollTop = 40;
+  fireEvent.scroll(scroller);
+
+  setScrollHeight(700);
+  store.applyEvent(
+    ConversationEventSchema.parse({
+      kind: "conversation_block_updated",
+      seq: 4,
+      serverTime: "2026-12-16T08:00:12.000Z",
+      agentId: "m1:t1",
+      sessionId: "sess-scroll",
+      block: makeRunningToolPayload("t-live-2", "succeeded"),
+    }),
+  );
+  sync();
+  expect(scroller.scrollTop).toBe(40);
+});
+
 // #1728: the browser reports a scroll on the next frame, so new content can render before the scroll event arrives.
 it("does not pull the page back when content arrives before the upward scroll is reported", () => {
-  const store = createSeededScrollStore();
-  const { scroller, setScrollHeight, sync } = mountScrollHarness(store);
-  scroller.scrollTop = 200;
-  fireEvent.scroll(scroller);
+  const { store, scroller, setScrollHeight, sync } = mountAtBottom();
 
   scroller.scrollTop = 0;
   setScrollHeight(700);
@@ -230,10 +224,7 @@ it("does not pull the page back when content arrives before the upward scroll is
 });
 
 it("does not pull the page back when the turn ends before the upward scroll is reported", () => {
-  const store = createSeededScrollStore();
-  const { scroller, finishTurn } = mountScrollHarness(store);
-  scroller.scrollTop = 200;
-  fireEvent.scroll(scroller);
+  const { scroller, finishTurn } = mountAtBottom();
 
   scroller.scrollTop = 0;
   finishTurn();
@@ -243,10 +234,7 @@ it("does not pull the page back when the turn ends before the upward scroll is r
 it("does not pull the page back when the container resizes before the upward scroll is reported", () => {
   const observers = captureResizeObservers();
   try {
-    const store = createSeededScrollStore();
-    const { scroller, setClientHeight, sync } = mountScrollHarness(store);
-    scroller.scrollTop = 200;
-    fireEvent.scroll(scroller);
+    const { store, scroller, setClientHeight, sync } = mountAtBottom();
 
     scroller.scrollTop = 0;
     setClientHeight(240);
@@ -263,10 +251,7 @@ it("does not pull the page back when the container resizes before the upward scr
 });
 
 it("keeps following when shorter content moved the position up but the page is still at the bottom", () => {
-  const store = createSeededScrollStore();
-  const { scroller, setScrollHeight, sync } = mountScrollHarness(store);
-  scroller.scrollTop = 200;
-  fireEvent.scroll(scroller);
+  const { store, scroller, setScrollHeight, sync } = mountAtBottom();
 
   // What the browser does on its own when content gets shorter: the position is clamped to the new bottom.
   setScrollHeight(450);
@@ -277,10 +262,7 @@ it("keeps following when shorter content moved the position up but the page is s
 });
 
 it("keeps following when a taller container moved the position up and new content arrived before it was reported", () => {
-  const store = createSeededScrollStore();
-  const { scroller, setClientHeight, setScrollHeight, sync } = mountScrollHarness(store);
-  scroller.scrollTop = 200;
-  fireEvent.scroll(scroller);
+  const { store, scroller, setClientHeight, setScrollHeight, sync } = mountAtBottom();
 
   // What the browser does on its own when the container gets taller: the position is clamped to the new bottom.
   setClientHeight(550);
@@ -292,10 +274,7 @@ it("keeps following when a taller container moved the position up and new conten
 });
 
 it("does not pull the page back when it is scrolled up right after following, before any scroll is reported", () => {
-  const store = createSeededScrollStore();
-  const { scroller, setScrollHeight, sync } = mountScrollHarness(store);
-  scroller.scrollTop = 200;
-  fireEvent.scroll(scroller);
+  const { store, scroller, setScrollHeight, sync } = mountAtBottom();
   setScrollHeight(900);
   appendRunningTool(store, 2, "t-first");
   sync();
@@ -321,10 +300,7 @@ it("keeps scroll pinned to bottom on queue updates and when container height shr
   }
   Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: StubResizeObserver });
   try {
-    const store = createSeededScrollStore();
-    const { scroller, setClientHeight, setScrollHeight, sync } = mountScrollHarness(store);
-    scroller.scrollTop = 200;
-    fireEvent.scroll(scroller);
+    const { store, scroller, setClientHeight, setScrollHeight, sync } = mountAtBottom();
 
     setScrollHeight(680);
     store.applyEvent(
