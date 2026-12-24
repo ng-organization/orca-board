@@ -100,7 +100,7 @@ function runningBlock(toolName: string, summary: string | null, input: Readonly<
   };
 }
 
-function conversationHolding(blocks: readonly ConversationBlock[], onStep?: (step: ObservedCheckStep) => void): ConversationService {
+export function conversationHolding(blocks: readonly ConversationBlock[], onStep?: (step: ObservedCheckStep) => void): ConversationService {
   const missing = { ok: false as const, code: "AGENT_NOT_FOUND" as const, agentId: AGENT_ID };
   return {
     getConversation: () => {
