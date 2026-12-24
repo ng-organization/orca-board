@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { renderRoleLaunchAssets, type RenderedRoleFile } from "@orca-board/charters";
+import { renderRoleLaunchAssets, type CommandSandboxPlaces, type RenderedRoleFile } from "@orca-board/charters";
 import {
   CONTRACT_VERSION,
   LOCAL_MACHINE_CODE,
@@ -191,8 +191,14 @@ async function resolveStagedLaunchCommand(
   return input.wrapCliCommand !== undefined ? input.wrapCliCommand(renderedCommand) : renderedCommand;
 }
 
+interface SandboxPreparation {
+  readonly report?: NonNullable<StagedRoleAssets["commandSandbox"]>;
+  /** Only there when the role is to be started with the sandbox. */
+  readonly places?: CommandSandboxPlaces;
+}
+
 /** Checks the machine and, when everything passes, makes the output directory the sandbox lets the role write. */
-async function prepareCommandSandbox(input: StageRoleAssetsInput, roleDirPath: string) {
+async function prepareCommandSandbox(input: StageRoleAssetsInput, roleDirPath: string): Promise<SandboxPreparation> {
   if (input.role.commandSandbox !== true || input.withoutCommandSandbox === true) return {};
   const plan = await atStep(`checking the command sandbox on "${input.hcMachineName}"`, () => planCommandSandbox({
     exec: async (argv) => {
@@ -203,16 +209,16 @@ async function prepareCommandSandbox(input: StageRoleAssetsInput, roleDirPath: s
     cwd: input.cwd,
     account: input.sandboxAccount ?? null,
   }));
-  if (!plan.ok) return { report: { enabled: false, reason: plan.reason } } as const;
+  if (!plan.ok) return { report: { enabled: false, reason: plan.reason } };
   const outputDirPath = outputDirPathFor(roleDirPath);
   await execChecked(input.herdrClient, input.hcMachineName, input.isLocal, ["mkdir", "-m", "0700", outputDirPath]);
-  return { report: { enabled: true }, places: { ...plan.places, outputDirPath } } as const;
+  return { report: { enabled: true }, places: { ...plan.places, outputDirPath } };
 }
 
 /** The renderer is this repository's own and only speaks of the program and role settings. */
 function renderRoleFiles(
   input: StageRoleAssetsInput, roleDirPath: string, settingsFilePath: string,
-  sandbox: Awaited<ReturnType<typeof prepareCommandSandbox>>,
+  sandbox: SandboxPreparation,
 ) {
   try {
     return renderRoleLaunchAssets({
