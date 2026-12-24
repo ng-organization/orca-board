@@ -29,10 +29,15 @@ async function listOrNull(client: Pick<HerdrClientPort, "listTerminals">): Promi
   }
 }
 
-/**
- * 等到它退出、上报了状态（从不上报的看一眼就算）或等满时间。
- * 远端列表可能慢一拍，连着两次没列出来才算没了。
- */
+/** 列到的这一眼说明了什么；还看不出来是 null。`missed` 是连着几次没列出来。 */
+function judge(terminal: HerdrTerminal | undefined, missed: number, reportsStatus: boolean): StartupOutcome | null {
+  // 远端列表可能慢一拍，连着两次没列出来才算没了。
+  if (terminal === undefined) return missed >= 2 ? { exited: true } : null;
+  if (terminal.state === "finished") return exited(terminal);
+  return !reportsStatus || (terminal.reported && terminal.status !== undefined) ? UP : null;
+}
+
+/** 等到它退出、上报了状态（从不上报的看一眼就算）或等满时间。 */
 export async function watchSandboxedStartup(
   client: Pick<HerdrClientPort, "listTerminals">, started: HerdrTerminal, reportsStatus: boolean,
 ): Promise<StartupOutcome> {
@@ -44,9 +49,8 @@ export async function watchSandboxedStartup(
     if (listed !== null) {
       const terminal = listed.terminals.find((item) => item.address === started.address);
       missed = terminal === undefined && isMachineConnected(listed, started.address) ? missed + 1 : 0;
-      if (missed >= 2) return { exited: true };
-      if (terminal?.state === "finished") return exited(terminal);
-      if (terminal !== undefined && (!reportsStatus || (terminal.reported && terminal.status !== undefined))) return UP;
+      const outcome = judge(terminal, missed, reportsStatus);
+      if (outcome !== null) return outcome;
     }
     if (Date.now() + POLL_INTERVAL_MS > deadline) return UP;
     await new Promise((resolve) => { setTimeout(resolve, POLL_INTERVAL_MS); });
