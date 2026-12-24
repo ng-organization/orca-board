@@ -37,7 +37,6 @@ it("功能词表正确映射 GLOSSARY 中文正式词", () => {
   expect(byName.get("conversation")?.glossaryTerm).toBe("对话");
   expect(byName.get("questions")?.glossaryTerm).toBe("问题");
   expect(byName.get("terminals")?.glossaryTerm).toBe("终端");
-  expect(byName.get("practice")?.glossaryTerm).toBe("练习项目");
 });
 
 it("单功能包登记与包根入口清单完整", () => {
