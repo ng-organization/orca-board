@@ -20,6 +20,7 @@ import {
   type FakeHerdrTerminalSpec,
 } from "./testing/fake-herdr-server.ts";
 import { openBoardPage } from "./testing/board-open-page-test-fixture.ts";
+import { readIdentified } from "./testing/identified-projects-test-fixture.ts";
 
 // #546 验收标准第 13 条（真浏览器 + 假 herdr-core，手机宽 360×800）：左栏 CI 页整页没有横向滚动，运行行能点（点了在新标签页
 // 打开那次运行）。看板：两个带 GitHub origin 的仓库（remote_repo），各有一个 AI。`ci.list`（GET /api/ci）在浏览器里拦下来，
@@ -134,7 +135,7 @@ it("#546 第 13 条：手机宽度 360px 下 CI 页整页没有横向滚动，�
     const { server, fakeHerdr } = await startCiTabServer(rootDir, dist.distDir);
     cleanups.unshift(() => fakeHerdr.close());
     cleanups.unshift(() => server.stop());
-    const projects = parseJson(await asOwner(server, "GET", "/api/agents"), ProjectsSchema).projects;
+    const projects = parseJson(await readIdentified(() => asOwner(server, "GET", "/api/agents")), ProjectsSchema).projects;
     const remote = projects.filter((p) => p.kind === "remote_repo");
     expect(remote.length, `假看板里应有两个 remote_repo 项目，实际：${JSON.stringify(projects)}`).toBe(2);
     const ciProjects = remote.map((p, i) => ciProject(p.id, p.name, (i + 1) * 1_000));

@@ -188,7 +188,12 @@ it("#1064 第 3 条 确定不在仓库里的目录：git 答「不是仓库」�
       expect(git.remote(d.gammaOnBox2).timedOut, "对照：超时的仓库 gamma 在这段时间里又被重认了 2 次").toBeGreaterThanOrEqual(gammaAtSettle + 2);
     }, 10_000);
     expect({ local: git.local(d.scratchX).ran, remote: git.remote(d.scratchYOnBox2).ran }, "不在仓库里的目录这段时间里没再问 git").toEqual(settled);
-    expect({ t5: watch.history("m1:t5").filter((p) => p !== MISSING), t6: watch.history("m2:t6").filter((p) => p !== MISSING) }, "一直在「其他」")
+    // 头一次见的目录，开头可以先是一次「正在识别」；之后只能是「其他」。
+    const placed = (id: string): readonly string[] => {
+      const seen = watch.history(id).filter((p) => p !== MISSING);
+      return seen[0]?.startsWith("resolving:") === true ? seen.slice(1) : seen;
+    };
+    expect({ t5: placed("m1:t5"), t6: placed("m2:t6") }, "认完以后一直在「其他」")
       .toEqual({ t5: [OTHER_KIND], t6: [OTHER_KIND] });
   });
 });
