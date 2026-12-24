@@ -275,7 +275,7 @@ export const acquireSlotProcedure = defineProcedure({
 export const releaseSlotProcedure = defineProcedure({
   method: "POST", path: "/slots/release",
   summary: "Release a held or queued concurrency slot and promote the next FIFO waiter",
-  description: "Releases a slot in orca-slots via CAS and promotes the FIFO queue head. Holders on offline machines (unreachable, connecting, needs_login) require force=true to prevent accidental double-assignment.",
+  description: "Releases a slot in orca-slots via CAS and promotes the FIFO queue head. Holders on offline machines (unreachable, connecting, needs_login) require force=true to prevent accidental double-assignment. When nothing was released the response is 400.",
   tags: ["slots"], access: WORK_GROUP_ACCESS, scope: WORK_GROUP_BOUND_SCOPE, cli: { exposeToAiCli: true },
 }).input(ReleaseSlotInputSchema).output(ReleaseSlotOutputSchema);
 

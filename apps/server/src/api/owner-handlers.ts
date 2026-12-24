@@ -16,6 +16,7 @@ import {
   type UploadAgentImageInput,
   type UploadAgentImageOutput,
 } from "@orca-board/contract";
+import { ORPCError } from "@orpc/server";
 import type { AgentActionService } from "../service/agent-action-service.ts";
 import type {
   AgentFilesError,
@@ -53,6 +54,9 @@ function throwAgentLaunchError(err: AgentLaunchError): never {
       throw buildOrpcError("MACHINE_NOT_FOUND", 404, { machine: err.machine }, false, "verify_machine_target");
     case "MACHINE_UNREACHABLE":
       throw buildOrpcError("MACHINE_UNREACHABLE", 503, { machineCode: err.machineCode }, true, "retry_with_backoff");
+    case "MACHINE_REFUSED":
+      // 说明文字只写代号和代号样子的短名字（见 `nameClashMessage`），不带真设备名。
+      throw new ORPCError("INVALID_INPUT", { status: 400, message: err.message, data: { params: { field: "machine" }, retryable: false, aiHint: "fix_input" } });
     case "AGENT_LAUNCH_FAILED":
       throw buildOrpcError("AGENT_LAUNCH_FAILED", 502, { reason: err.reason }, true, "retry_with_backoff");
   }
