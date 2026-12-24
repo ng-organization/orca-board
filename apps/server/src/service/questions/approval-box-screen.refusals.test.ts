@@ -69,7 +69,7 @@ it("第 2 条：画面滚出去了（实录 approval-scrolled 含 ↑ 57 more li
 it.each([
   {
     label: "超长单行中间出现 … [+120 chars]",
-    mutate: (s: string) => editScreen(s, " touch demo.txt && ls", " touch demo… [+120 chars].txt && ls"),
+    mutate: (s: string) => editScreen(s, "\n touch demo.txt && ls\n", "\n touch demo… [+120 chars].txt && ls\n"),
     msg: "approve Bash: touch demo… [+120 chars].txt && ls",
   },
   {
@@ -79,7 +79,7 @@ it.each([
   },
   {
     label: "框内折叠出现 … +40 lines",
-    mutate: (s: string) => editScreen(s, " touch demo.txt && ls", " touch demo.txt\n … +40 lines\n ls"),
+    mutate: (s: string) => editScreen(s, "\n touch demo.txt && ls\n", "\n touch demo.txt\n … +40 lines\n ls\n"),
     msg: "approve Bash: touch demo.txt … +40 lines ls",
   },
 ])("第 2 条（改动）：命令框出现省略截断记号（$label）判只读 unreadable", ({ mutate, msg }) => {
@@ -201,7 +201,7 @@ it.each([
 
 it("第 3 条（改动）：命令框里写成 <U+200B> 而 msg 里是原字符，判只读 mismatch", () => {
   const base = claudeScreen("approval");
-  const escapedOnScreen = editScreen(base, " touch demo.txt && ls", " touch demo<U+200B>.txt && ls");
+  const escapedOnScreen = editScreen(base, "\n touch demo.txt && ls\n", "\n touch demo<U+200B>.txt && ls\n");
   expect(
     readBeforeAndAfter(base, term(BASH_MSG), escapedOnScreen, term("approve Bash: touch demo\u200b.txt && ls")),
   ).toEqual(refused("mismatch"));
