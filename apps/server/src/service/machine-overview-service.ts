@@ -33,7 +33,8 @@ interface MachineOverviewServiceDeps {
 
 /** The local machine first, the others by machine code with its number read as a number. */
 function compareTargets(a: MachineOverviewTarget, b: MachineOverviewTarget): number {
-  return Number(b.isLocal) - Number(a.isLocal) || a.machineCode.localeCompare(b.machineCode, "en", { numeric: true });
+  if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
+  return a.machineCode.localeCompare(b.machineCode, "en", { numeric: true });
 }
 
 /** Lists the local machine and every registered one with its load and busy / idle / unknown verdict. */
