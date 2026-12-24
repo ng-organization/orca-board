@@ -64,6 +64,22 @@ export async function preparePrePushContext(params: {
   return { ok: true, publishedCommits: [] };
 }
 
+type OnTag = (tagSha: string, rawTag: string, view?: GitObjectView) => void;
+
+/** Hands `onTag` what git printed for one tag, then every reading of the object. */
+async function reportTag(
+  ctx: GitExecContext,
+  sha: string,
+  printed: string,
+  onTag: OnTag,
+): Promise<{ readonly ok: false; readonly message: string } | null> {
+  onTag(sha, printed);
+  const read = await readGitObjectViews(ctx, "tag", [sha]);
+  if (!read.ok) return read;
+  for (const view of read.objects.flat()) onTag(sha, view.text, view);
+  return null;
+}
+
 /**
  * Peels nested annotated git tags starting at `initialSha`, invoking `onTag` for
  * each unique tag object and returning the final peeled object SHA and type. `onTag` is
@@ -74,7 +90,7 @@ export async function peelAnnotatedTagChain(params: {
   readonly ctx: GitExecContext;
   readonly initialSha: string;
   readonly seenTagShas: Set<string>;
-  readonly onTag: (tagSha: string, rawTag: string, view?: GitObjectView) => void;
+  readonly onTag: OnTag;
 }): Promise<
   | { readonly ok: true; readonly targetSha: string; readonly finalType: string }
   | { readonly ok: false; readonly message: string }
@@ -89,10 +105,8 @@ export async function peelAnnotatedTagChain(params: {
     if (!tagRes.ok) return tagRes;
     if (!seenTagShas.has(targetSha)) {
       seenTagShas.add(targetSha);
-      onTag(targetSha, tagRes.stdout);
-      const read = await readGitObjectViews(ctx, "tag", [targetSha]);
-      if (!read.ok) return read;
-      for (const view of read.objects.flat()) onTag(targetSha, view.text, view);
+      const failed = await reportTag(ctx, targetSha, tagRes.stdout, onTag);
+      if (failed !== null) return failed;
     }
     const nextSha = parseTagTargetSha(tagRes.stdout);
     if (nextSha === null || nextSha === targetSha) break;
