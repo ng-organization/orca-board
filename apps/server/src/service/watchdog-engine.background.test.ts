@@ -154,13 +154,16 @@ it("#1168 后台任务说明进证据前只留第一行、最多 80 字、家目
 });
 
 /** 看板每分钟记一次，连记 60 分钟：状态、标题、对话都不变，只有终端里正在跑的命令在换。 */
-async function judgeAfterAnHourOfRetries(foregroundName: (minute: number) => string) {
+async function judgeAfterAnHourOfRetries(foregroundName: (minute: number) => string | null, foregroundCwd: (minute: number) => string = () => "/work/repo") {
   const tracker = new BoardActivityTracker();
   const agentId = AgentIdSchema.parse("m1:t1");
   const startMs = NOW - 60 * MIN;
-  const terminalAtMinute = (minute: number) => terminalAt({
-    status_ms: startMs, title: "work", foreground: { pid: 1_000 + minute, name: foregroundName(minute), argv: [], cwd: "/work/repo" },
-  });
+  const terminalAtMinute = (minute: number) => {
+    const name = foregroundName(minute);
+    return terminalAt({
+      status_ms: startMs, title: "work", foreground: name === null ? null : { pid: 1_000 + minute, name, argv: [], cwd: foregroundCwd(minute) },
+    });
+  };
   for (let minute = 0; minute <= 60; minute += 1) {
     tracker.record({
       agentId, status: "working", waitingKind: null, activity: "1 shell still running", turnSeq: 3, statusSince: new Date(startMs).toISOString(),
@@ -174,4 +177,17 @@ const RETRIES_STUCK = { verdict: "stuck", reasonKind: "silent_timeout", actionKi
 
 it("#1168 命令一直在跑但一次都没成：进程号每分钟换一个，满 60 分钟照样判卡住", async () => {
   expect(await judgeAfterAnHourOfRetries(() => "bash")).toMatchObject(RETRIES_STUCK);
+});
+
+it("命令一直在跑但一次都没成：前台程序在 bash 和 sleep 之间来回变，满 60 分钟照样判卡住", async () => {
+  expect(await judgeAfterAnHourOfRetries((minute) => (minute % 2 === 0 ? "bash" : "sleep"))).toMatchObject(RETRIES_STUCK);
+});
+
+it("命令一直在跑但一次都没成：两次重试之间前台一会儿有程序一会儿没有，满 60 分钟照样判卡住", async () => {
+  expect(await judgeAfterAnHourOfRetries((minute) => (minute % 2 === 0 ? "bash" : null))).toMatchObject(RETRIES_STUCK);
+});
+
+it("命令一直在跑但一次都没成：前台程序在两个目录之间来回切，满 60 分钟照样判卡住", async () => {
+  const cwd = (minute: number): string => (minute % 2 === 0 ? "/work/repo" : "/work/repo/apps");
+  expect(await judgeAfterAnHourOfRetries(() => "bash", cwd)).toMatchObject(RETRIES_STUCK);
 });
