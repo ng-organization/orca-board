@@ -185,7 +185,7 @@ it("#1648 几个 AI：名字全列，个数对", () => {
 });
 
 it("#1648 多到放不下：少列几个名字，个数照实写", () => {
-  const names = Array.from({ length: 30 }, (_, i) => `frontend-refactor-worker-${String(101 + i)}`);
+  const names = Array.from(Array.from({ length: 30 }).keys(), (i) => `frontend-refactor-worker-${String(101 + i)}`);
   for (const [locale, total] of [["zh-CN", /等 30 个 AI/u], ["en", /(?<!\d)30 AIs\b/u]] as const) {
     const text = rowText(locale, oldCommandEntry("role_cli_launch_files_missing", names));
     const shown = names.filter((name) => text.includes(name));
