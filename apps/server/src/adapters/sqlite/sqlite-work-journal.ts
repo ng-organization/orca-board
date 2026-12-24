@@ -45,28 +45,50 @@ const JournalRowSchema = z
   }))
   .pipe(JournalEntrySchema);
 
+/** The kinds that only leave a trace, as in `work-journal-progress.ts`. */
+const TRACE_KINDS_SQL = "('role_ended', 'lead_relaunched', 'report_label_only', 'rework_reason', 'mistake', 'group_disbanded')";
+
 /**
  * Issues that may be unfinished: never finished, or with something that takes an issue up again no
  * earlier than the last time it was finished. It only spares reading the finished ones, whose number
  * keeps growing. `computeIssueProgress` decides, so this may select too many issues but must not miss
  * one: whatever finishes an issue or takes it up again there belongs here too.
+ *
+ * Disbanding a group finishes an issue only when no other group worked on it after that group did, in the
+ * order `list` returns.
  */
 const POSSIBLY_OPEN_SQL = `
   WITH disbanded AS (
-    SELECT group_id, MAX(COALESCE(occurred_at, recorded_at)) AS at
-    FROM work_journal WHERE kind = 'group_disbanded' GROUP BY group_id
+    SELECT group_id, COALESCE(occurred_at, recorded_at) AS at, recorded_at
+    FROM work_journal WHERE kind = 'group_disbanded'
+  ),
+  ended AS (
+    SELECT worked.project_id, worked.issue, MAX(disbanded.at) AS at
+    FROM work_journal AS worked JOIN disbanded ON disbanded.group_id = worked.group_id
+    WHERE worked.issue IS NOT NULL AND worked.kind NOT IN ${TRACE_KINDS_SQL}
+      AND (COALESCE(worked.occurred_at, worked.recorded_at), worked.recorded_at) <= (disbanded.at, disbanded.recorded_at)
+      AND NOT EXISTS (
+        SELECT 1 FROM work_journal AS other
+        WHERE other.project_id = worked.project_id AND other.issue = worked.issue
+          AND other.group_id <> worked.group_id AND other.kind NOT IN ${TRACE_KINDS_SQL}
+          AND (COALESCE(other.occurred_at, other.recorded_at), other.recorded_at, other.seq)
+            > (COALESCE(worked.occurred_at, worked.recorded_at), worked.recorded_at, worked.seq)
+          AND (COALESCE(other.occurred_at, other.recorded_at), other.recorded_at) <= (disbanded.at, disbanded.recorded_at)
+      )
+    GROUP BY worked.project_id, worked.issue
   )
   SELECT journal.project_id, journal.issue
-  FROM work_journal AS journal LEFT JOIN disbanded ON disbanded.group_id = journal.group_id
+  FROM work_journal AS journal
+  LEFT JOIN ended ON ended.project_id = journal.project_id AND ended.issue = journal.issue
   WHERE journal.issue IS NOT NULL
     AND (?1 IS NULL OR journal.project_id = ?1)
     AND (?2 IS NULL OR journal.group_id = ?2)
   GROUP BY journal.project_id, journal.issue
   HAVING COALESCE(MAX(CASE
-      WHEN journal.kind IN ('handed_over', 'merge_requested', 'merge_ejected', 'pr_closed')
+      WHEN journal.kind IN ('group_started', 'handed_over', 'merge_requested', 'merge_ejected', 'pr_closed')
         OR (journal.kind = 'role_started' AND journal.step IS NOT NULL)
       THEN COALESCE(journal.occurred_at, journal.recorded_at) END), '')
-    >= MAX(COALESCE(MAX(disbanded.at), ''), COALESCE(MAX(CASE
+    >= MAX(COALESCE(MAX(ended.at), ''), COALESCE(MAX(CASE
       WHEN journal.kind = 'merged'
         OR (journal.kind = 'reported' AND journal.report_kind = 'done' AND journal.is_lead = 1)
       THEN COALESCE(journal.occurred_at, journal.recorded_at) END), ''))

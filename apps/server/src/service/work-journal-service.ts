@@ -24,9 +24,10 @@ import {
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { buildMachineLookupFromViews, resolveTerminalRef } from "./work-group-terminal-address.ts";
 import { listByIssue, listByTime, listOpen, type JournalInputs, type JournalOutputs } from "./work-journal-read.ts";
-import { tryRecordEntry } from "./work-journal-write.ts";
+import { createTerminalScoper, tryRecordEntry } from "./work-journal-write.ts";
 
 const {
+  JOURNAL_NO_COMMIT,
   isJournalVerdictKind,
   journalVerdictStep,
   mistakeJournalId,
@@ -148,12 +149,20 @@ async function describeCaller(deps: WorkJournalServiceDeps, call: NoteCall): Pro
 async function describeReviewer(
   deps: WorkJournalServiceDeps, call: NoteCall, kind: Parameters<typeof journalVerdictStep>[0], commit: string,
 ): Promise<EntrySubject> {
-  const terminalId = call.input.reviewTerminalId ?? null;
+  const asked = call.input.reviewTerminalId;
+  const terminalId = asked === undefined ? null : createTerminalScoper(deps.store)(asked);
+  // A verdict this group already has on the same terminal and commit keeps its id: the terminal may be
+  // gone by the time the same request is sent again, and its creation time with it.
+  const recorded = terminalId === null || commit === JOURNAL_NO_COMMIT ? undefined : getWorkJournal(deps.store)
+    .list({ groupIds: [call.groupId], kinds: [kind] })
+    .find((entry) => entry.terminalId === terminalId && entry.commit === commit);
   const started = terminalId === null ? undefined : findRoleStarted(deps.store, call.groupId, terminalId);
   const known = started === undefined ? null : parseRoleStartedJournalId(started.id);
-  const terminal = terminalId === null ? null : known ?? { terminalId, createdMs: await readLiveCreatedMs(deps, terminalId) };
+  const terminal = terminalId === null || recorded !== undefined
+    ? null
+    : known ?? { terminalId, createdMs: await readLiveCreatedMs(deps, terminalId) };
   return {
-    id: verdictJournalId({ kind, terminal, commit, fallbackId: call.input.requestId }),
+    id: recorded?.id ?? verdictJournalId({ kind, groupId: call.groupId, terminal, commit, fallbackId: call.input.requestId }),
     role: started?.role ?? null,
     isLead: started?.isLead ?? null,
     step: journalVerdictStep(kind),
@@ -189,9 +198,11 @@ async function recordNote(
     ...subject, kind: input.kind, occurredAt, precision: "exact", source: "ai", projectId: project.output, repo,
     groupId, issue: input.issue, reportKind: null, prNumber: null, note: input.note,
   });
-  return result.ok
-    ? { ok: true, output: { entry: result.entry, duplicate: result.status === "duplicate" } }
-    : unavailable("The entry was not recorded. Send it again with the same requestId.");
+  if (!result.ok) return unavailable("The entry was not recorded. Send it again with the same requestId.");
+  if (result.entry.groupId !== groupId) {
+    return { ok: false, code: "INVALID_INPUT", field: "requestId", message: "This requestId is taken by an entry of another work group." };
+  }
+  return { ok: true, output: { entry: result.entry, duplicate: result.status === "duplicate" } };
 }
 
 export function createWorkJournalService(deps: WorkJournalServiceDeps): WorkJournalService {

@@ -69,13 +69,13 @@ export const WORK_JOURNAL_RULE: IForbiddenRuleType = {
   name: "work-journal-is-history-only",
   severity: "error",
   comment:
-    "流水账只是历史，不许拿它决定下一步：起角色、放行、合并、收尾的代码不准直接引用 work-journal-read.ts。要判断现状，请读花名册、收件箱、合并任务这些现有的文档；只记一笔的，引用 work-journal-write.ts。",
+    "流水账只是历史，不许拿它决定下一步：起角色、放行、合并、收尾的代码不准直接引用 work-journal-read.ts 和 sqlite-work-journal.ts。要判断现状，请读花名册、收件箱、合并任务这些现有的文档；只记一笔的，引用 work-journal-write.ts。",
   from: {
     path: "^apps/server/src/service/work-group-(?:spawn[^/]*|lead-launch|supervisor-relaunch|queue|merge[^/]*|disband-cleanup|cleanup[^/]*|orphan-cleanup|reap)\\.ts$",
     pathNot: "\\.test\\.ts$",
   },
   to: {
-    path: "^apps/server/src/service/work-journal-read\\.ts$",
+    path: "^apps/server/src/(?:service/work-journal-read|adapters/sqlite/sqlite-work-journal)\\.ts$",
   },
 };
 

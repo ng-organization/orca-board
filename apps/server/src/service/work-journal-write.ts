@@ -1,4 +1,4 @@
-import { contractParts } from "@orca-board/contract";
+import { contractParts, LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import { scrubHomePaths, truncateUtf16Safe } from "../adapters/path-scrubber.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import {
@@ -31,17 +31,22 @@ const KINDS_WITHOUT_TERMINAL_IN_ID: ReadonlySet<JournalEntryKind> = new Set([
 
 type TerminalScoper = (text: string) => string;
 
+/** Already carries a machine code, or is a request id, which stands where a terminal would in some ids. */
+const SCOPED_OR_REQUEST_ID = /^(?:m[1-9][0-9]{0,5}:|[0-9a-f]{8}-[0-9a-f]{4}-)/u;
+
 /**
- * Turns a leading `<machine name>/<terminal>` into `m2:<terminal>`. An unknown name is left as it is,
- * and the id and terminal patterns then reject it.
+ * Turns a leading `<machine name>/<terminal>` into `m2:<terminal>`, and a terminal without a machine,
+ * which `herdr-core` gives for this one, into `m1:<terminal>`. An unknown name gets the local code in
+ * front of it and keeps its slash, so the id and terminal patterns reject it.
  */
-function createTerminalScoper(store: StoragePort): TerminalScoper {
+export function createTerminalScoper(store: StoragePort): TerminalScoper {
   // A machine that was set up again keeps its name but gets a new code: the latest one counts.
   const machines = store.listMachines().toSorted((left, right) =>
     Number(right.machineCode.slice(1)) - Number(left.machineCode.slice(1)));
   return (text) => {
     const machine = machines.find(({ lastHcName }) => lastHcName.length > 0 && text.startsWith(`${lastHcName}/`));
-    return machine === undefined ? text : `${machine.machineCode}:${text.slice(machine.lastHcName.length + 1)}`;
+    if (machine !== undefined) return `${machine.machineCode}:${text.slice(machine.lastHcName.length + 1)}`;
+    return SCOPED_OR_REQUEST_ID.test(text) ? text : `${LOCAL_MACHINE_CODE}:${text}`;
   };
 }
 
