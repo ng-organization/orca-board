@@ -20,15 +20,22 @@ async function readMergeBase(cwd: string): Promise<string | null> {
   return commit;
 }
 
-/** HEAD 跟 origin/main 分叉点上那份文件的内容；那个提交里没有这个文件、或仓库一个提交都没有给 null，算不出来就抛错。 */
-export async function readMergeBaseFileText(cwd: string, filePath: string): Promise<string | null> {
-  const commit = await readMergeBase(cwd);
-  if (commit === null) return null;
-  try {
-    return (await runCommandBuffer("git", ["cat-file", "blob", `${commit}:${filePath}`], cwd)).toString("utf8");
-  } catch (err: unknown) {
-    const entry = await runCommandBuffer("git", ["ls-tree", "--full-tree", "-z", commit, "--", filePath], cwd);
-    if (entry.length === 0) return null;
-    throw err;
-  }
+/**
+ * 读 HEAD 跟 origin/main 分叉点上的文件：那个提交里没有这个文件、或仓库一个提交都没有给 null，算不出来就抛错。
+ * 分叉点在一个读取器里只算一次。
+ */
+export function createMergeBaseFileReader(cwd: string): (filePath: string) => Promise<string | null> {
+  let mergeBase: Promise<string | null> | undefined;
+  return async (filePath) => {
+    mergeBase ??= readMergeBase(cwd);
+    const commit = await mergeBase;
+    if (commit === null) return null;
+    try {
+      return (await runCommandBuffer("git", ["cat-file", "blob", `${commit}:${filePath}`], cwd)).toString("utf8");
+    } catch (err: unknown) {
+      const entry = await runCommandBuffer("git", ["ls-tree", "--full-tree", "-z", commit, "--", filePath], cwd);
+      if (entry.length === 0) return null;
+      throw err;
+    }
+  };
 }
