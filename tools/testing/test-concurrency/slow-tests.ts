@@ -10,7 +10,7 @@ import { parseJson } from "@orca-board/contract";
 import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
 import { formatUnknownError, runCliIfMain } from "../../quality/check-shared.ts";
-import { hasVitestRun, parseVitestLog } from "./slow-tests-log.ts";
+import { hasVitestRun, isDocsOnlyRun, parseVitestLog } from "./slow-tests-log.ts";
 import { buildReport, renderText, type JobRef, type LoggedJob, type Report, type Settings, type SkippedJob } from "./slow-tests-report.ts";
 
 const settingsSchema = z.strictObject({
@@ -96,19 +96,34 @@ async function* candidateRuns(source: CheckSource): AsyncGenerator<number> {
   }
 }
 
-async function readJob(source: CheckSource, ref: JobRef, conclusion: string): Promise<LoggedJob | SkippedJob> {
+/** 分片号在任务名末尾的括号里；没分片的任务算第 1 片。 */
+const SHARD_SUFFIX = / \((\d+)\)$/u;
+
+interface ReadJob {
+  readonly docsOnly: boolean;
+  readonly job: LoggedJob | SkippedJob;
+}
+
+/** 没跑 vitest 也说得通的原因；说不通返回 null，交给解析去报错。 */
+function notRunReason(name: string, conclusion: string, docsOnly: boolean): string | null {
+  if (conclusion === "failure") return "任务失败，日志里没有 vitest 开跑那行（测试没起来）";
+  // 照 ci.yml：纯文档的改动只有第 1 片跑读文档的测试。
+  const shard = Number(SHARD_SUFFIX.exec(name)?.[1] ?? 1);
+  return docsOnly && shard > 1 ? "纯文档的改动，只有第 1 片跑测试，这一片本来就不跑" : null;
+}
+
+async function readJob(source: CheckSource, ref: JobRef, conclusion: string): Promise<ReadJob> {
   try {
     const log = await source.jobLog(ref.jobId);
-    if (conclusion === "failure" && !hasVitestRun(log)) {
-      return { ...ref, reason: "任务失败，日志里没有 vitest 开跑那行（测试没起来）" };
-    }
-    return { ...ref, files: parseVitestLog(log) };
+    const docsOnly = isDocsOnlyRun(log);
+    const reason = hasVitestRun(log) ? null : notRunReason(ref.name, conclusion, docsOnly);
+    return { docsOnly, job: reason === null ? { ...ref, files: parseVitestLog(log) } : { ...ref, reason } };
   } catch (err: unknown) {
     throw new Error(`任务 ${String(ref.jobId)}（运行 ${String(ref.runId)}，${ref.name}）：${formatUnknownError(err)}`, { cause: err });
   }
 }
 
-async function readRun(source: CheckSource, runId: number): Promise<(LoggedJob | SkippedJob)[]> {
+async function readRun(source: CheckSource, runId: number): Promise<ReadJob[]> {
   const jobs = await source.listJobs(runId);
   const wanted = jobs
     .filter((job) => job.name.startsWith("test-") && (job.conclusion === "success" || job.conclusion === "failure"))
@@ -122,13 +137,14 @@ async function collect(source: CheckSource, wantedRuns: number): Promise<{ runsU
   const skippedJobs: SkippedJob[] = [];
   for await (const runId of candidateRuns(source)) {
     const read = await readRun(source, runId);
-    const logged = read.filter((job) => "files" in job);
-    skippedJobs.push(...read.filter((job) => "reason" in job));
+    const logged = read.flatMap(({ job }) => ("files" in job ? [job] : []));
+    skippedJobs.push(...read.flatMap(({ job }) => ("reason" in job ? [job] : [])));
     jobs.push(...logged);
-    if (logged.length > 0) runsUsed.push(runId);
+    // 纯文档的那一遍只跑了几份测试，算进要凑的遍数慢测试会漏；量到的用时照收。
+    if (logged.length > 0 && !read.some((entry) => entry.docsOnly)) runsUsed.push(runId);
     if (runsUsed.length >= wantedRuns) break;
   }
-  if (runsUsed.length === 0) throw new Error("一遍跑过测试的检查运行都没有");
+  if (runsUsed.length === 0) throw new Error("一遍跑过全套测试的检查运行都没有");
   return { runsUsed, jobs, skippedJobs };
 }
 

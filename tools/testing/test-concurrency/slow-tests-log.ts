@@ -17,6 +17,8 @@ export interface LoggedFile {
 
 const STAMP = /^\d{4}-\d\d-\d\dT[\d:.]+Z ?/u;
 const RUN_LINE = /^ RUN {2}v/u;
+// decide-test-scope.ts 打的那行，冒号是全角的。
+const DOCS_SCOPE_LINE = /^scope=(docs|full)：/u;
 const CONSOLE_LINE = /^std(?:out|err) \| /u;
 const SUMMARY_LINE = /^ Test Files {2}.*\((\d+)\)$/u;
 const FILE_LINE = /^ [✓❯×↓] {2}(\S+) {2}(\S+) \([^)]*\)(?: (\d+)ms)?(?: \d+ MB heap used)?$/u;
@@ -33,6 +35,16 @@ function cleanLines(log: string): string[] {
 
 export function hasVitestRun(log: string): boolean {
   return cleanLines(log).some((line) => RUN_LINE.test(line));
+}
+
+/** ci.yml 装依赖之前判出来的范围是不是纯文档。开跑以后的同样字样是测试打的，不算。 */
+export function isDocsOnlyRun(log: string): boolean {
+  for (const line of cleanLines(log)) {
+    if (RUN_LINE.test(line)) break;
+    const scope = DOCS_SCOPE_LINE.exec(line);
+    if (scope !== null) return scope[1] === "docs";
+  }
+  return false;
 }
 
 /** 文件行下面的一行：是组就记进层级，是测试就记下用时，别的是混进来的输出。 */
