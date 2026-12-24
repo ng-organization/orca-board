@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   AiProgramIdSchema, FixedModelIdSchema, ModelTierSchema, PinnedAiProgramEntrySchema, TargetMachineSchema, type PinnedAiProgramEntry,
 } from "../config/ai-programs.ts";
+import { ReasoningEffortSchema } from "../conversation/conversation-telemetry.ts";
 import { MAX_ROLE_FALLBACKS, RoleEntrySchema, RoleFallbackSchema } from "../config/roles.ts";
 import {
   ACCOUNT_SELECTION_FAILURES_MAX, AccountSelectionFailureRecordSchema, AccountSelectionRecordReadSchema,
@@ -12,6 +13,7 @@ import { IssueNumberSchema, Sha256HexSchema } from "../shared/collaboration-iden
 import {
   AgentIdSchema, IsoTimestampSchema, MAX_AGENT_NAME_LENGTH, MachineCodeSchema, OrcaWorkGroupLabelSchema, ProjectIdSchema,
 } from "../shared/identifiers.ts";
+import { ConversationSessionIdSchema } from "../shared/session-identifiers.ts";
 import { RoleIdSchema } from "../shared/vocabulary.ts";
 import {
   HERDR_DOC_NAME_MAX_LENGTH, HerdrDocNameSchema, SlotHolderRefSchema, type HerdrDocName,
@@ -69,6 +71,13 @@ export const FallbackSelectionSchema = fallbackSelectionSchema(RoleCandidateSkip
 export type FallbackSelection = z.infer<typeof FallbackSelectionSchema>;
 
 /** `modelTier`, `rootRoleId` and `fallbackSelection` are absent in older rosters; unknown skip reasons still load. */
+/** 关掉的人留的底，够以后把他接回来；首条提示、凭证、环境变量不进来。 */
+export const WorkGroupClosedMemberRecordSchema = z.strictObject({
+  closedAt: IsoTimestampSchema, issueNumber: IssueNumberSchema, cwd: z.string().min(1).max(1024), launchArgs: z.array(z.string().max(200)).max(64),
+  aiProgram: AiProgramIdSchema.nullable(), model: FixedModelIdSchema.nullable(), effort: ReasoningEffortSchema.nullable(), sessionId: ConversationSessionIdSchema.nullable(),
+});
+export type WorkGroupClosedMemberRecord = z.infer<typeof WorkGroupClosedMemberRecordSchema>;
+
 export const WorkGroupMemberRecordSchema = z.strictObject({
   terminalId: WorkGroupTerminalRefSchema,
   address: WorkGroupTerminalRefSchema,
@@ -83,6 +92,7 @@ export const WorkGroupMemberRecordSchema = z.strictObject({
   accountSelection: AccountSelectionRecordReadSchema.optional(),
   agentId: AgentIdSchema.optional(),
   stagedDir: z.string().min(1).max(1024).optional(),
+  closed: WorkGroupClosedMemberRecordSchema.optional(),
 });
 export type WorkGroupMemberRecord = z.infer<typeof WorkGroupMemberRecordSchema>;
 
@@ -94,9 +104,7 @@ export const WorkGroupWorktreeRecordSchema = z.strictObject({
   worktreePath: z.string().min(1).max(1024).optional(),
   issueNumber: IssueNumberSchema.optional(),
 });
-export type WorkGroupWorktreeRecord = z.infer<
-  typeof WorkGroupWorktreeRecordSchema
->;
+export type WorkGroupWorktreeRecord = z.infer<typeof WorkGroupWorktreeRecordSchema>;
 
 export const WorkGroupScratchDirRecordSchema = z.strictObject({
   machineCode: MachineCodeSchema,
@@ -104,9 +112,7 @@ export const WorkGroupScratchDirRecordSchema = z.strictObject({
   repoPath: z.string().min(1).max(1024).optional(),
   issueNumber: IssueNumberSchema.optional(),
 });
-export type WorkGroupScratchDirRecord = z.infer<
-  typeof WorkGroupScratchDirRecordSchema
->;
+export type WorkGroupScratchDirRecord = z.infer<typeof WorkGroupScratchDirRecordSchema>;
 
 export const WorkGroupPendingCleanupDirRecordSchema = z.strictObject({
   machineCode: MachineCodeSchema,
@@ -114,9 +120,7 @@ export const WorkGroupPendingCleanupDirRecordSchema = z.strictObject({
   agentId: AgentIdSchema.optional(),
   issueNumber: IssueNumberSchema.optional(),
 });
-export type WorkGroupPendingCleanupDirRecord = z.infer<
-  typeof WorkGroupPendingCleanupDirRecordSchema
->;
+export type WorkGroupPendingCleanupDirRecord = z.infer<typeof WorkGroupPendingCleanupDirRecordSchema>;
 
 export const WorkGroupIsolatedSessionRecordSchema = z.strictObject({
   machineCode: MachineCodeSchema,
@@ -124,9 +128,7 @@ export const WorkGroupIsolatedSessionRecordSchema = z.strictObject({
   agentId: AgentIdSchema.optional(),
   issueNumber: IssueNumberSchema.optional(),
 });
-export type WorkGroupIsolatedSessionRecord = z.infer<
-  typeof WorkGroupIsolatedSessionRecordSchema
->;
+export type WorkGroupIsolatedSessionRecord = z.infer<typeof WorkGroupIsolatedSessionRecordSchema>;
 
 export { PinnedAiProgramEntrySchema, type PinnedAiProgramEntry };
 
@@ -144,9 +146,7 @@ export const WorkGroupPendingQueueAdvanceSchema = z.strictObject({
   nextIssue: IssueNumberSchema.nullable(),
   remainingIssues: z.array(IssueNumberSchema).max(WORK_GROUP_ISSUE_QUEUE_MAX),
 });
-export type WorkGroupPendingQueueAdvance = z.infer<
-  typeof WorkGroupPendingQueueAdvanceSchema
->;
+export type WorkGroupPendingQueueAdvance = z.infer<typeof WorkGroupPendingQueueAdvanceSchema>;
 
 export const WorkGroupRosterDocSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
@@ -340,5 +340,7 @@ export const DisbandWorkGroupOutputSchema = z.strictObject({
   releasedHolders: z.array(SlotHolderRefSchema),
   worktrees: z.array(WorkGroupDisbandWorktreeItemSchema),
   scratchDirs: z.array(WorkGroupDisbandScratchDirItemSchema).optional(),
+  /** 没删的本地分支和原因。 */
+  keptBranches: z.array(z.strictObject({ machineCode: MachineCodeSchema, branch: z.string().min(1).max(200), detail: z.string().min(1).max(WORK_GROUP_CLEANUP_DETAIL_MAX) })).optional(),
 });
 export type DisbandWorkGroupOutput = z.infer<typeof DisbandWorkGroupOutputSchema>;

@@ -1,23 +1,11 @@
 import { posix } from "node:path";
 import {
   AiProgramIdSchema, ConversationSessionIdSchema, FixedModelIdSchema, ReasoningEffortSchema, parseModelMetadata,
-  type ReasoningEffort, type WorkGroupMemberRecord,
+  type WorkGroupClosedMemberRecord, type WorkGroupMemberRecord,
 } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 
-/** 关掉的人留的底；角色和终端编号在他自己的登记里。 */
-export interface ClosedMemberRecord {
-  readonly closedAt: string;
-  readonly issueNumber: number;
-  readonly aiProgram: string | null;
-  readonly model: string | null;
-  readonly effort: ReasoningEffort | null;
-  /** 没取到就是 null。 */
-  readonly sessionId: string | null;
-  /** 只有认得出的那几样，见 `pickLaunchArgs`。 */
-  readonly launchArgs: readonly string[];
-  readonly cwd: string;
-}
+export type ClosedMemberRecord = WorkGroupClosedMemberRecord;
 
 const NAME = /^[a-z][a-z0-9_-]{0,63}$/u;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
@@ -106,7 +94,7 @@ export function buildClosedRecord({ terminal, member, issueNumber, sessionId, cl
   const launchArgs = pickLaunchArgs(argv);
   const model = firstValid(FixedModelIdSchema, [valueOf(launchArgs, "--model"), labels["orca.model"], member.model]);
   return {
-    closedAt, issueNumber, model, launchArgs, cwd: posix.normalize(terminal.cwd),
+    closedAt, issueNumber, model, launchArgs: [...launchArgs], cwd: posix.normalize(terminal.cwd),
     aiProgram: firstValid(AiProgramIdSchema, [member.aiProgram, labels["orca.provider"]]),
     effort: firstValid(ReasoningEffortSchema, [valueOf(launchArgs, "--effort"), labels["orca.effort"]]) ?? parseModelMetadata(model).effort,
     sessionId: firstValid(ConversationSessionIdSchema, [sessionId ?? undefined, readSessionIdFromArgs(argv) ?? undefined]),

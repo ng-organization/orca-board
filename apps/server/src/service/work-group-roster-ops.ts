@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import {
-  LOCAL_MACHINE_CODE,
   WORK_GROUPS_INDEX_DOC_NAME,
   WorkGroupDocGroupIdSchema,
   WorkGroupInboxDocSchema,
@@ -13,7 +12,6 @@ import {
   type ListWorkGroupsOutput,
   type StartWorkGroupInput,
   type StartWorkGroupOutput,
-  type WorkGroupDisbandWorktreeItem,
   type WorkGroupDocGroupId,
   type WorkGroupMemberRecord,
   type WorkGroupPendingCleanupDirRecord,
@@ -27,8 +25,9 @@ import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts"
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
-import { pruneDesktopRegistry, resolveDesktopRegistryWorktrees, type DesktopRegistryPath, type DesktopRegistryWorktree } from "./work-group-desktop-registry.ts";
-import { cleanupDisbandedRosterAssets, removeDisbandedWorktree } from "./work-group-disband-cleanup.ts";
+import type { DesktopRegistryPath } from "./work-group-desktop-registry.ts";
+import { cleanupDisbandedRosterAssets } from "./work-group-disband-cleanup.ts";
+import { cleanupRegisteredWorktrees, dropRegisteredBranches, stopOwnLead } from "./work-group-disband-own.ts";
 import { DocBackendUnavailableError, casUpdateDoc, readDocOrNull } from "./work-group-doc-cas.ts";
 import { parseRoleLabelOrDefault } from "./work-group-inbox.ts";
 import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
@@ -107,6 +106,8 @@ type StartWorkGroupInDocsInput = Pick<StartWorkGroupInput, "projectId" | "issueN
 async function allocateFreshGroupRoster(ctx: RosterOpContext, input: StartWorkGroupInDocsInput, issueQueue: readonly number[]): Promise<WorkGroupRosterDoc> {
   const candidates = input.groupId !== undefined ? [input.groupId] : Array.from({ length: 8 }, () => generateGroupId(input.issueNumber));
   for (const groupId of candidates) {
+    // 先写索引：组文档一旦写成就列得出来，登记的目录不会被当成没主的。撞号的本来就在索引里。
+    await updateIndexDoc(ctx, groupId, "add");
     const roster: WorkGroupRosterDoc = {
       groupId, projectId: input.projectId, issueNumber: input.issueNumber,
       issueQueue: [...issueQueue], completedIssues: [], leadTerminalId: input.leadTerminalId,
@@ -133,7 +134,6 @@ export async function startWorkGroupInDocs(ctx: RosterOpContext, input: StartWor
     docName: workGroupInboxDocName(roster.groupId), parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
     mutate: (current) => ({ nextDoc: current ?? { groupId: roster.groupId, entries: [] }, shouldWrite: current === null, result: undefined }),
   });
-  await updateIndexDoc(ctx, roster.groupId, "add");
   return { groupId: roster.groupId, configVersion: roster.configVersion, workGroup: roster };
 }
 
@@ -218,31 +218,6 @@ export async function stopMemberTerminal(dispatch: Pick<HerdrDispatchPort, "kill
   }
 }
 
-/** 目录确实不在了的才去桌面工人注册表里剔；其余状态都是留下了，条目不许动。 */
-const GONE_STATUSES: ReadonlySet<WorkGroupDisbandWorktreeItem["status"]> = new Set(["removed", "already_absent"]);
-
-async function cleanupRegisteredWorktrees(
-  ctx: RosterOpContext,
-  groupId: WorkGroupDocGroupId,
-  worktrees: readonly WorkGroupWorktreeRecord[],
-  machineCtx: MachineLookupContext,
-  force: boolean,
-): Promise<WorkGroupDisbandWorktreeItem[]> {
-  const registered = worktrees.flatMap(({ machineCode, repoPath, worktreePath, branch }) => {
-    if (repoPath === undefined || worktreePath === undefined) return [];
-    const machine = machineCode === LOCAL_MACHINE_CODE ? LOCAL_MACHINE_CODE : (machineCtx.byCode.get(machineCode)?.hcMachineName ?? machineCode);
-    return [{ machineCode, machine, repoPath, worktreePath, branch }];
-  });
-  const registryDeps = { client: ctx.herdrClient, logger: ctx.logger, registryPath: ctx.desktopRegistryPath };
-  const cleaned: (DesktopRegistryWorktree & WorkGroupDisbandWorktreeItem)[] = [];
-  for (const wt of await resolveDesktopRegistryWorktrees(registryDeps, registered)) {
-    const outcome = await removeDisbandedWorktree(ctx, { groupId, machine: wt.machine, repoPath: wt.repoPath, worktreePath: wt.worktreePath, branch: wt.branch, force });
-    cleaned.push({ ...wt, ...outcome });
-  }
-  await pruneDesktopRegistry(registryDeps, cleaned.filter((wt) => GONE_STATUSES.has(wt.status)));
-  return cleaned.map(({ machineCode, worktreePath, status, detail }) => ({ machineCode, worktreePath, status, ...(detail !== undefined ? { detail } : {}) }));
-}
-
 export async function clearMemberStagedDirInRoster(params: {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
@@ -301,6 +276,7 @@ export async function disbandWorkGroupInDocs(
   await input.onCleanupGroup?.(memberRefs, machineCtx, rosterDoc.value.members);
   const worktrees = await cleanupRegisteredWorktrees(ctx, input.groupId, rosterDoc.value.worktrees, machineCtx, input.force === true);
   const scratchDirs = await cleanupDisbandedRosterAssets(ctx, rosterDoc.value, machineCtx, { force: input.force === true });
+  const keptBranches = await dropRegisteredBranches(ctx, rosterDoc.value.worktrees, machineCtx);
   const releasedHolders = await releaseGroupHoldersInDoc({ herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch }, memberRefs, machineCtx);
   await casUpdateDoc({
     herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,
@@ -314,5 +290,10 @@ export async function disbandWorkGroupInDocs(
   });
   await updateIndexDoc(ctx, input.groupId, "remove");
   notifyInboxChanged(ctx.herdrClient, { projectId: rosterDoc.value.projectId, groupId: input.groupId });
-  return { groupId: input.groupId, disbanded: true, stoppedMembers, releasedHolders: [...releasedHolders], worktrees, scratchDirs };
+  // 负责人最后关：解散常常就是他自己叫的。
+  await stopOwnLead(ctx, rosterDoc.value, listed.terminals, machineCtx, (address) => stopMemberTerminal(ctx.herdrDispatch, address));
+  return {
+    groupId: input.groupId, disbanded: true, stoppedMembers, releasedHolders: [...releasedHolders], worktrees, scratchDirs,
+    ...(keptBranches.length > 0 ? { keptBranches } : {}),
+  };
 }
