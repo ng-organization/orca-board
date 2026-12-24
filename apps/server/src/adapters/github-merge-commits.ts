@@ -25,6 +25,6 @@ export function parseCompareHasMergeCommit(stdout: string): boolean | null {
 export function mergeCommitRefusal(prNumber: number, base: string): string {
   return (
     `pull request #${String(prNumber)} has merge commits but merges by rebase, so it was not sent. ` +
-    `Linearize the branch first: git fetch origin && git rebase origin/${base} && git push --force-with-lease`
+    `Linearize the branch first: git fetch origin && git rebase origin/${base} && git push --force-with-lease --force-if-includes`
   );
 }

@@ -179,6 +179,26 @@ it("marks waiting task as timed_out when deadline passes and writes stuck inbox 
   expect(inbox.entries.some((entry) => entry.kind === "stuck" && entry.summary.includes("timed out"))).toBe(true);
 });
 
+it("writes conflict status unavailable into the timeout report when GitHub never computed it", async () => {
+  let currentMs = Date.parse("2026-12-20T00:00:00.000Z");
+  let inspectCount = 0;
+  const { core, service, groupId } = await setupService({
+    now: () => new Date(currentMs),
+    mergePollIntervalMs: 5,
+    inspect: () => {
+      inspectCount += 1;
+      // Well past the retry setting before the deadline is crossed.
+      if (inspectCount === 12) currentMs += 5 * 60_000;
+      return Promise.resolve(snapshot({ isInMergeQueue: true, mergeable: "UNKNOWN" }));
+    },
+    execute: () => Promise.resolve({ ok: true, outcome: "queued", headRefOid: HEAD_SHA, usedMergeQueue: true, message: "queued" }),
+  });
+  const res = await service.mergeWorkGroup(OWNER, { groupId, pr: 42, waitMinutes: 1, wait: true });
+  expect(res.ok && res.output).toMatchObject({ status: "timed_out", conflictStatusUnavailable: true });
+  const inbox = WorkGroupInboxDocSchema.parse(core.readDoc(workGroupInboxDocName(groupId)).value);
+  expect(inbox.entries.map((entry) => entry.summary).join()).toContain("conflict status unavailable");
+});
+
 it("delivers a fresh inbox entry and wakes lead when the same PR and headCommit are re-enqueued after a prior terminal outcome", async () => {
   let phase: "round1_queue" | "round1_ejected" | "round2_queue" | "round2_ejected" = "round1_queue";
   let execCalls = 0;

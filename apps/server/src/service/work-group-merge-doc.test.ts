@@ -1,11 +1,12 @@
 // 合入消息写进收件箱：清旧条目时不动文档里别的字段，也不动没读过的。
 import {
-  ORCHESTRATION_MERGE_DEFAULTS, WORK_GROUP_INBOX_READ_RETENTION as RETENTION, workGroupInboxDocName,
+  ORCHESTRATION_MERGE_DEFAULTS, WORK_GROUP_INBOX_READ_RETENTION as RETENTION, WORK_GROUPS_MERGES_DOC_NAME,
+  WorkGroupInboxDocSchema, workGroupInboxDocName, type WorkGroupMergeTaskRecord,
 } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixture.ts";
-import { deliverMergeTerminalReport } from "./work-group-merge-doc.ts";
+import { deliverMergeTerminalReport, recordMergeObservation } from "./work-group-merge-doc.ts";
 import { GROUP_ID, NOW, queuedGroup } from "./work-group-report-test-fixture.ts";
 
 const INBOX = workGroupInboxDocName(GROUP_ID);
@@ -34,4 +35,32 @@ it("写一条合入消息：清掉最早的已读，文档里别的字段原样�
     groupId: GROUP_ID, clearedSeqs: { "box2/t9": 7, t5: 2 },
     entries: [old[0], ...old.slice(2), expect.objectContaining({ from: "orca:merge", kind: "done", read: false })],
   });
+});
+
+it("通知写进了收件箱、任务没存上：下一轮换了别的问题照样报，同一个问题不重复", async () => {
+  const rig = await queuedGroup();
+  const task: WorkGroupMergeTaskRecord = {
+    id: "merge:round", groupId: GROUP_ID, projectId: "repo:0123456789abcdef", remote: "github.com/acme/widgets", repoSlug: "acme/widgets",
+    prNumber: 42, prUrl: "https://github.com/acme/widgets/pull/42", headCommit: "a".repeat(40), method: "merge_queue",
+    enqueuedAt: NOW, deadlineAt: NOW, status: "waiting", failedChecks: [],
+    alerts: { headCommit: "a".repeat(40), sequence: 1, conflict: false, redChecks: [] },
+  };
+  rig.core.writeDocDirect(WORK_GROUPS_MERGES_DOC_NAME, { tasks: [task] });
+  const board = createMemoryBoard(rig.client);
+  const deps = {
+    herdrClient: rig.client, herdrDispatch: rig.dispatch, boardService: board.boardService, store: board.store, logger: createNoopLogger(),
+    githubMergeAdapter: { inspectPullRequestMergeState: () => Promise.reject(new Error("unused")), executePullRequestMerge: () => Promise.reject(new Error("unused")) },
+    mergeConfig: ORCHESTRATION_MERGE_DEFAULTS, now: () => new Date(NOW), onReportAdvanced: () => undefined,
+  };
+  const red = { name: "unit", conclusion: "FAILURE", outcome: "red", required: true } as const;
+  const inspected = { ok: true, baseRefName: "main", isInMergeQueue: false } as Parameters<typeof recordMergeObservation>[2];
+  // changed: false = 任务没存上，序号停在原地。
+  const report = (conflict: boolean, checks: readonly (typeof red)[]): Promise<void> =>
+    recordMergeObservation(deps, { task, changed: false, stuck: true, fresh: { conflict, checks } }, inspected);
+  await report(true, []);
+  await report(true, []);
+  await report(false, [red]);
+  await board.close();
+
+  expect(WorkGroupInboxDocSchema.parse(rig.core.readDoc(INBOX).value).entries).toHaveLength(2);
 });

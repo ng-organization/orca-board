@@ -260,7 +260,6 @@ async function enqueueOrReuseMergeTask(
       deps.watcher.trackAndPoll(existingWaiting);
       return { ok: true, output: existingWaiting };
     }
-    deps.watcher.cancelTask(existingWaiting.id);
   }
   const execRes = await deps.githubMergeAdapter.executePullRequestMerge({
     remote: ctx.remote,
@@ -270,7 +269,9 @@ async function enqueueOrReuseMergeTask(
     expectedHeadCommit: input.headCommit ?? ctx.inspected.headRefOid,
     ...(ctx.strategyMethod !== undefined ? { mergeMethod: ctx.strategyMethod } : {}),
   });
+  // A refused or failed send leaves the earlier task watched.
   if (!execRes.ok) return mapExecuteError(execRes);
+  if (existingWaiting !== undefined) deps.watcher.cancelTask(existingWaiting.id);
   const headCommit = execRes.headRefOid ?? ctx.inspected.headRefOid;
   if (execRes.outcome === "merged") {
     return { ok: true, output: await deliverImmediateMerge(deps, ctx, headCommit) };

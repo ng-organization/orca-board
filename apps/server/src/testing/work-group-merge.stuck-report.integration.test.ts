@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { MERGE_PR } from "../adapters/github-merge-fake-gh-test-fixture.ts";
+import { BASE_SHA, HEAD_SHA, MERGE_PR, STALE_SHA } from "../adapters/github-merge-fake-gh-test-fixture.ts";
 import type { RunningServer } from "../index.ts";
 import { buildThinOrcaCliScript } from "../service/work-group-thin-cli.ts";
 import { PR, prState, runMergeCleanups } from "./work-group-merge-fake-github-test-fixture.ts";
@@ -51,7 +51,7 @@ it("a waiting merge returns with the reason, again on the next call, and the com
   expect(h.core.sendsTo(LEAD)).toHaveLength(1);
 });
 
-it("a conflict status that stays unknown wakes nobody and is written into the task and the timeout report", async () => {
+it("a conflict status that stays unknown wakes nobody and is written into the task and the command output", async () => {
   const toml = "[merge]\npoll_interval_seconds = 1\ngithub_retry_attempts = 2\ngithub_retry_backoff_seconds = 1\n";
   const { h, github, server, groupId } = await bootMergeGroup({ beforeMerge: [PR.queuePending], afterMerge: [NOT_COMPUTED] }, toml);
   mergeOutput(await mergeRequest(server, groupId, { wait: false }), "enqueue");
@@ -62,6 +62,20 @@ it("a conflict status that stays unknown wakes nobody and is written into the ta
 
   github.replan({ beforeMerge: [NOT_COMPUTED], afterMerge: [CONFLICT] });
   await vi.waitFor(() => { expect(mergeTasks(h, groupId)[0]?.["conflictStatusUnavailable"]).toBe(false); }, SETTLE);
+});
+
+it("a refused resend of a new head keeps the earlier task watched", async () => {
+  const { h, github, server, groupId } = await bootMergeGroup({ beforeMerge: [PR.queuePending], afterMerge: [PR.autoMergePending] });
+  mergeOutput(await mergeRequest(server, groupId, { wait: false }), "enqueue");
+  const armed = { requiresMergeQueue: true, autoMergeEnabled: true, rollupState: "PENDING", headRefOid: STALE_SHA, queueMergeMethod: "REBASE" } as const;
+  const merged = [{ oid: STALE_SHA, parents: [HEAD_SHA, BASE_SHA] }];
+  github.replan({ beforeMerge: [PR.queuePending], afterMerge: [prState({ ...armed, commits: merged })] });
+  const refused = await mergeRequest(server, groupId, { wait: false });
+  expect(refused.status, refused.text).toBe(400);
+  expect(mergeTasks(h, groupId).map((task) => task["status"])).toEqual(["waiting"]);
+
+  github.replan({ beforeMerge: [PR.queuePending], afterMerge: [prState({ ...armed, commits: merged, mergeable: "CONFLICTING" })] });
+  await vi.waitFor(() => { expect(h.core.sendsTo(LEAD)).toHaveLength(1); }, SETTLE);
 });
 
 it.each([

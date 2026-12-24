@@ -62,6 +62,10 @@ const CheckRunNodeSchema = z.object({
   status: z.string().nullish(),
   conclusion: z.string().nullish(),
   detailsUrl: z.string().nullish(),
+  startedAt: z.string().nullish(),
+  checkSuite: z
+    .object({ workflowRun: z.object({ event: z.string().nullish(), workflow: z.object({ name: z.string().nullish() }).nullish() }).nullish() })
+    .nullish(),
   isRequired: z.boolean().nullish(),
 });
 const StatusContextNodeSchema = z.object({
@@ -93,10 +97,39 @@ function makeFailedCheck(name: string, conclusion: string, url: string | null | 
   return typeof url === "string" && url.length > 0 ? { name, conclusion, url } : { name, conclusion };
 }
 
-function collectRollupFailure(rawNode: unknown, strong: FailedCheck[], cancelled: FailedCheck[]): void {
-  const parsed = RollupNodeSchema.safeParse(rawNode);
-  if (!parsed.success) return;
-  const node = parsed.data;
+type RollupNode = z.infer<typeof RollupNodeSchema>;
+
+/** A run that has not started yet is the newest one. */
+function startOrder(node: RollupNode): number {
+  const startedAt = node.__typename === "CheckRun" ? Date.parse(node.startedAt ?? "") : Number.NaN;
+  return Number.isNaN(startedAt) ? Number.POSITIVE_INFINITY : startedAt;
+}
+
+function runKey(node: RollupNode): string {
+  if (node.__typename !== "CheckRun") return JSON.stringify(["status", node.context]);
+  const run = node.checkSuite?.workflowRun;
+  return JSON.stringify(["run", node.name, run?.workflow?.name ?? "", run?.event ?? ""]);
+}
+
+/**
+ * GitHub returns every run made for the head commit. Only the latest run of the same check, workflow and
+ * trigger counts (as `gh pr checks` does), so an old failure does not outlive a newer run.
+ */
+function latestRollupNodes(rawNodes: readonly unknown[]): RollupNode[] {
+  const latest = new Map<string, RollupNode[]>();
+  for (const rawNode of rawNodes) {
+    const parsed = RollupNodeSchema.safeParse(rawNode);
+    if (!parsed.success) continue;
+    const key = runKey(parsed.data);
+    const kept = latest.get(key);
+    const newer = kept?.[0] === undefined ? 1 : Math.sign(startOrder(parsed.data) - startOrder(kept[0]) || 0);
+    if (kept === undefined || newer > 0) latest.set(key, [parsed.data]);
+    else if (newer === 0) kept.push(parsed.data);
+  }
+  return [...latest.values()].flat();
+}
+
+function collectRollupFailure(node: RollupNode, strong: FailedCheck[], cancelled: FailedCheck[]): void {
   if (node.__typename === "CheckRun") {
     const conclusion = (node.conclusion ?? "").toUpperCase();
     if (STRONG_CHECK_RUN_FAILURES.has(conclusion)) strong.push(makeFailedCheck(node.name, conclusion, node.detailsUrl));
@@ -130,13 +163,9 @@ export function extractFailedChecks(input: unknown): FailedCheck[] {
       })();
   const strong: FailedCheck[] = [];
   const cancelled: FailedCheck[] = [];
-  for (const node of nodes) {
-    if (typeof node === "object" && node !== null && "__typename" in node) {
-      collectRollupFailure(node, strong, cancelled);
-    } else {
-      collectChecksRowFailure(node, strong, cancelled);
-    }
-  }
+  const isRollupNode = (node: unknown): boolean => typeof node === "object" && node !== null && "__typename" in node;
+  for (const node of latestRollupNodes(nodes.filter(isRollupNode))) collectRollupFailure(node, strong, cancelled);
+  for (const row of nodes.filter((node) => !isRollupNode(node))) collectChecksRowFailure(row, strong, cancelled);
   return strong.length > 0 ? strong : cancelled;
 }
 
@@ -148,10 +177,7 @@ export interface CheckResult extends FailedCheck {
 
 const PASSED_STATES: ReadonlySet<string> = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 
-function readRollupNode(rawNode: unknown): CheckResult | null {
-  const parsed = RollupNodeSchema.safeParse(rawNode);
-  if (!parsed.success) return null;
-  const node = parsed.data;
+function readRollupNode(node: RollupNode): CheckResult {
   const run = node.__typename === "CheckRun";
   const conclusion = nonEmpty((run ? (node.conclusion ?? node.status ?? "") : node.state).toUpperCase(), "PENDING");
   const failures = run ? STRONG_CHECK_RUN_FAILURES : STRONG_STATUS_CONTEXT_FAILURES;
@@ -174,7 +200,7 @@ function mergeByName(results: readonly (CheckResult | null)[]): CheckResult[] {
 }
 
 export function readCheckResults(nodes: readonly unknown[]): CheckResult[] {
-  return mergeByName(nodes.map(readRollupNode));
+  return mergeByName(latestRollupNodes(nodes).map(readRollupNode));
 }
 
 function readRequiredRow(rawRow: unknown): CheckResult | null {

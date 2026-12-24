@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   WORK_GROUPS_MERGES_DOC_NAME,
   WorkGroupInboxDocSchema,
@@ -140,6 +140,15 @@ export async function deliverMergeTerminalReport(
   return { seq, summary };
 }
 
+/** Names the commit and what was found, so an entry only stands for the report it was written for. */
+function alertEntryId(task: WorkGroupMergeTaskRecord, fresh: NonNullable<MergeObservation["fresh"]>): string {
+  const names = fresh.checks.map((check) => check.name).sort((a, b) => a.localeCompare(b));
+  const digest = createHash("sha256").update(JSON.stringify(names)).digest("hex").slice(0, 10);
+  const kinds = [...(fresh.conflict ? ["conflict"] : []), ...(names.length > 0 ? [`checks-${digest}`] : [])].join("+");
+  const head = task.alerts?.headCommit.slice(0, 12) ?? "";
+  return `${task.id}:alert:${String(task.alerts?.sequence ?? 0)}:${head}:${kinds}`;
+}
+
 /**
  * Reports newly found problems of a merge that is still being waited on, then stores what was learned.
  * Posted before saving: after a crash in between, the same entry id keeps it from being sent twice.
@@ -155,7 +164,7 @@ export async function recordMergeObservation(
     const stillWaiting = (await readMergesDoc(deps.herdrClient)).tasks.some((item) => item.id === task.id);
     if (roster.value !== null && stillWaiting) {
       await postMergeNotice(deps, {
-        entryId: `${task.id}:alert:${String(task.alerts?.sequence ?? 0)}`,
+        entryId: alertEntryId(task, fresh),
         groupId: task.groupId, prNumber: task.prNumber, label: "stuck",
         summary: buildStuckSummary(task, fresh, inspected), links: buildMergeInboxLinks(task.prUrl, fresh.checks),
       });
