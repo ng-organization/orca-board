@@ -1,7 +1,5 @@
-import { posix } from "node:path";
 import { parseJson, type ApprovalQuestionDetail } from "@orca-board/contract";
 import { z } from "zod";
-import { scrubHomePaths } from "../adapters/path-scrubber.ts";
 
 const APPROVAL_CONFIRM_LINE_RE =
   /^(?:do you want to proceed|would you like to proceed|do you want to (?:run|execute|allow) this(?: command)?|run this command|proceed)\??$/iu;
@@ -14,49 +12,11 @@ const ROW_GUTTER_RE = /^ │(?: |$)/u;
 const WIDE_CHAR_RE =
   /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}\p{Emoji_Presentation}]/u;
 const ZERO_WIDTH_CHAR_RE = /\p{Mn}|\u200b|\u200c|\u200d/u;
-/** The titles Claude Code gives the box of each tool that changes a file. */
-const FILE_CHANGE_TITLES: ReadonlyMap<string, readonly string[]> = new Map([
-  ["edit", ["Edit file"]],
-  ["multiedit", ["Edit file"]],
-  ["update", ["Edit file"]],
-  ["write", ["Create file", "Overwrite file"]],
-  ["notebookedit", ["Edit notebook"]],
-]);
-
-/**
- * What the records said at the click: the card's call is the only change of this file that waits and no helper is at
- * work. A box that changes a file names only the file, so without this the board never presses one.
- */
-export interface FileChangeEvidence {
-  readonly toolName: string;
-  /** The whole path on the card, normalized, with home shortened to `~`. */
-  readonly filePath: string;
-  /** The terminal's present directory, which the path in the box starts from. */
-  readonly cwd: string;
-  readonly homeDir: string | undefined;
-}
-
-export function isFileChangeTool(toolName: string): boolean {
-  return FILE_CHANGE_TITLES.has(toolName.trim().toLowerCase());
-}
-
+/** A box that changes a file names only the file, so the board cannot tell which change it is and never presses one. */
+const FILE_CHANGE_TOOL_RE = /^(?:edit|multiedit|update|write|notebookedit)$/iu;
 /** The tools whose box holds a shell command. */
-const COMMAND_TOOLS: ReadonlySet<string> = new Set(["bash", "powershell", "monitor", "shell", "run_command"]);
+const COMMAND_TOOL_RE = /^(?:bash|powershell|monitor|shell|run_command)$/iu;
 const COMMAND_INPUT_RE = /"(?:command|CommandLine)"\s*:/u;
-
-export function isCommandTool(toolName: string): boolean {
-  return COMMAND_TOOLS.has(toolName.trim().toLowerCase());
-}
-
-/**
- * A box for a command or for a file change: no card of another tool can be its own. One with dashed lines whose title
- * does not name the card's tool counts too, its own title may have scrolled off.
- */
-function isCommandOrFileBox(aboveLines: readonly string[], toolName: string): boolean {
-  const title = stripBoxSideBorders(aboveLines.find((line) => line.trim().length > 0) ?? "");
-  if (GENERIC_COMMAND_HEADER_RE.test(title) || [...FILE_CHANGE_TITLES.values()].some((titles) => titles.includes(title))) return true;
-  return aboveLines.some((line) => DASHED_LINE_RE.test(line)) && !title.toLowerCase().startsWith(toolName.trim().toLowerCase());
-}
 
 const RawPreviewTargetsSchema = z.object({
   file_path: z.string().min(1).optional(),
@@ -280,34 +240,30 @@ function extractNonCommandApprovalTarget(detail: ApprovalQuestionDetail): string
 }
 
 /**
- * Title, path, an empty row, then the dashed line above the change. The path, which Claude Code draws from the
- * terminal's directory, must be the card's whole path once joined to it; a path on two rows is not read.
+ * The first row of the box is the title of this card's own tool. A call row such as `Read(path)` is not one, and without
+ * the title the box may be any other one that shows the same words.
  */
-function matchesFileChangeBox(aboveLines: readonly string[], toolName: string, evidence: FileChangeEvidence): boolean {
-  const box = aboveLines.map((line) => line.trimEnd()).slice(aboveLines.findIndex((l) => l.trim().length > 0));
-  const [title = "", row = "", gap, rule = ""] = box;
-  if (evidence.toolName !== toolName || gap !== "" || !DASHED_LINE_RE.test(rule)) return false;
-  if (FILE_CHANGE_TITLES.get(toolName.trim().toLowerCase())?.includes(title.trim()) !== true || !row.startsWith(" ")) return false;
-  return scrubHomePaths(posix.resolve(evidence.cwd, row.slice(1)), evidence.homeDir) === evidence.filePath;
+function startsWithOwnTitle(aboveLines: readonly string[], toolName: string): boolean {
+  const first = (aboveLines.find((line) => line.trim().length > 0) ?? "").trim();
+  // Only a border on both sides is taken off: the gutter left of a command row is not.
+  const title = first.replace(/^[│|](.*)[│|]$/u, "$1").trim();
+  return new RegExp(`^(?:Allow\\s+)?${escapeRegExp(toolName.trim())}(?:\\s+file)?\\s*[?:]?$`, "u").test(title);
 }
 
 export function matchesApprovalPromptHeader(
   aboveLines: readonly string[],
   detail: ApprovalQuestionDetail,
-  fileChange?: FileChangeEvidence,
 ): boolean {
   if (detail.command !== null && detail.command.trim().length > 0) {
     return aboveLines.some((line) => DASHED_LINE_RE.test(line))
       ? matchesFramedCommand(aboveLines, detail, detail.command)
       : matchesExactCommandLines(aboveLines, detail, detail.command);
   }
-  if (isFileChangeTool(detail.toolName)) {
-    return fileChange !== undefined && matchesFileChangeBox(aboveLines, detail.toolName, fileChange);
-  }
+  const toolName = detail.toolName.trim();
   // A command the card does not hold whole cannot be compared, and a loose match would take another one like it.
-  if (isCommandTool(detail.toolName) || COMMAND_INPUT_RE.test(detail.inputPreview ?? "")) return false;
+  if (FILE_CHANGE_TOOL_RE.test(toolName) || COMMAND_TOOL_RE.test(toolName)) return false;
+  if (COMMAND_INPUT_RE.test(detail.inputPreview ?? "")) return false;
   const target = extractNonCommandApprovalTarget(detail);
-  if (target === null || isCommandOrFileBox(aboveLines, detail.toolName)) return false;
-  const joined = aboveLines.join(" ").toLowerCase();
-  return joined.includes(detail.toolName.toLowerCase()) && matchesApprovalTargetText(aboveLines, target);
+  if (target === null || !startsWithOwnTitle(aboveLines, toolName)) return false;
+  return matchesApprovalTargetText(aboveLines, target);
 }

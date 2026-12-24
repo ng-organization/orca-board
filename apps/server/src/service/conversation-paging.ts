@@ -4,7 +4,6 @@ import {
   type GetConversationInput, type GetConversationOutput, type GetConversationOutputOutput, type Identity,
   type ListConversationSessionsOutput, type MachineCode, type OutputRefId, type QueuedConversationMessage,
 } from "@orca-board/contract";
-import { readClaudeRecordFacts, recordFactFields, type ClaudeRecordFacts } from "../adapters/claude-reader-subagents.ts";
 import type { LocatedSession, ProviderConversationReader, UnrecognizedRecordSignal } from "../adapters/conversation-types.ts";
 import { readBackwardJsonlChunk, type JsonlLineSlice } from "../adapters/jsonl-cursor-reader.ts";
 import type { FileSliceReaderPort } from "../adapters/local-file-slice-reader.ts";
@@ -229,8 +228,6 @@ function formatBackwardPageResult(params: {
   readonly hasPreviousSessions: boolean;
   readonly nowIso: string;
   readonly rawTelemetry: RawConversationTelemetry;
-  readonly recordFacts: ClaudeRecordFacts | null;
-  readonly homeDir?: string;
   readonly missingFileReason: ConversationUnknownReason | null;
   readonly outdatedReason: ConversationUnknownReason | null;
   readonly onTitle: (title: string) => void;
@@ -271,7 +268,6 @@ function formatBackwardPageResult(params: {
       sessionId: params.session.sessionId, isCurrentSession: params.isCurrent, blocks: [...page.blocks],
       ...(includeQueue ? { queuedMessages: [...page.queuedMessages] } : {}),
       olderCursor, hasMoreOlder: olderCursor !== null, telemetry,
-      ...recordFactFields(params.recordFacts, params.homeDir),
       ...(params.outdatedReason !== null ? { possiblyOutdated: { reason: params.outdatedReason } } : {}),
     },
   };
@@ -305,11 +301,7 @@ export async function loadSessionConversationPage(params: {
       includeQueue, pageExists: page.exists, earliestOffset: page.earliestOffset, pageTelemetry: page.telemetry,
       terminal: params.runtime.terminal, session: params.session, fileReader: params.fileReader, providerReader: params.providerReader,
     });
-    const asksForCount = params.input.countUnreportedSubagents === true && params.input.beforeCursor === undefined;
-    const recordFacts = asksForCount && params.session.provider === "claude_code"
-      ? await readClaudeRecordFacts(params.fileReader, params.session.filePath)
-      : null;
-    return formatBackwardPageResult({ ...params, page, rawTelemetry, recordFacts });
+    return formatBackwardPageResult({ ...params, page, rawTelemetry });
   } catch (err: unknown) {
     if (err instanceof RemoteMachineExecError) return toRemoteExecErrorResult(err);
     throw err;
