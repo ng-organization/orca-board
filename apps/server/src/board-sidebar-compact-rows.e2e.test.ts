@@ -246,8 +246,9 @@ async function pickFromMenu(page: Page, action: string, press: "tap" | "click"):
 }
 
 describe("置顶：手机只从对话页「⋯」里点，电脑行上的图钉照留", () => {
-  it("手机用手指：置顶后排到最上面、名字旁边有标记，再从「⋯」取消；左栏每行都没有图钉按钮，普通终端也一样", async () => {
+  it("手机用手指：置顶后排到最上面、名字旁边有标记，再从「⋯」取消；左栏每行都没有图钉按钮，普通终端也一样", async ({ onTestFailed }) => {
     const page = await openHome(PHONE);
+    onTestFailed(() => board.printScene(page));
     const id = rowNamed(await allRows(page, HOME), PINNED).id ?? "";
     await page.locator(`${HOME} [data-testid^="plain-terminals-toggle-"]`).first().tap();
     await expect.poll(async () => (await readTreeRows(page, HOME)).some((r) => r.label.startsWith(SHELL_NAME)), { message: "普通终端展开了", ...WAIT }).toBe(true);
