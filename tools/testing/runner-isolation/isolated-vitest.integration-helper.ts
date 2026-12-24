@@ -1,4 +1,4 @@
-// 起一次真的子 vitest、看它红不红的共用夹具（从 test-runner-isolation-unit-port-fail.integration.test.ts 原样抽出）。
+// 起一次真的子 vitest、看它红不红的共用夹具（从 test-runner-isolation-unit-port-fail.e2e.test.ts 原样抽出）。
 // 子 vitest 原样加载仓库的 vitest.config.ts（globalSetup、setupFiles、reporters 等照用，相对路径按仓库根解开），
 // 只把根目录换到 mkdtemp 建的临时目录；环境从零拼，HOME、XDG、TMPDIR 都在临时目录里，服务管理器一律答「连不上」。
 import { spawn } from "node:child_process";

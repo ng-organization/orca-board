@@ -1,6 +1,7 @@
 // #1356 看板左栏越拖越晚：两台机器共 120 个 AI，每 5 秒查一轮对话文件，状态变化照样 1 秒内写出去。
 // 只从外面看：假的 herdr-core 推事件，看列表和事件流里多久出现。时间全用假时钟推，造法见 board-queue-lag-test-fixture.ts。
-// 远程命令只管「多久才回」，不认命令格式；命令发了几次、动静时间对不对在 board-queue-lag.integration.test.ts。
+// 远程命令只管「多久才回」，不认命令格式；命令发了几次、动静时间对不对，
+// 还有跑满几分钟才看得出的拖慢，在 board-queue-lag.integration.test.ts。
 import { AgentIdSchema, TerminalIdSchema } from "@orca-board/contract";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { MIN } from "./board-activity-1124-test-fixture.ts";
@@ -37,14 +38,6 @@ function shows(scene: LagScene, id: string, status: string): boolean {
 function removedFromPage(scene: LagScene, id: string): boolean {
   return listed(scene, id) === undefined && scene.events.some((e) => e.kind === "agent_removed" && e.agentId === id);
 }
-
-it.each([1, 10])("跑满 %i 分钟后，本机和另一台机器各一条状态变化，都在 1 秒内写进列表和事件流", async (minutes) => {
-  const scene = await busyScene(100, minutes * MIN);
-  scene.core.setStatus("t1", DONE);
-  scene.core.setStatus("box/t2", DONE);
-  const lagMs = await lagUntil(scene, () => shows(scene, "m1:t1", "new_reply") && shows(scene, "m2:t2", "new_reply"));
-  expect(lagMs, `跑满 ${String(minutes)} 分钟后，状态晚了多少毫秒`).toBeLessThanOrEqual(PROMPT_MS);
-});
 
 it("跑满 1 分钟后，新开的 AI 1 秒内出现", async () => {
   const scene = await busyScene(100, MIN);

@@ -149,26 +149,27 @@ it("gitleaks 卡住超时，不能查就不推", async () => {
   }
 });
 
-it("分支名里夹在下划线中间的私人词、轻量标签名里的密钥都要拦，且不回显名字", async () => {
-  const sha = await fx.remoteRef();
-  const branch = await scanNewRef(`refs/heads/feat-host_${PRIVATE_HOST}_prod`, sha);
+// 一条只扫一遍：连扫几遍在慢机器上贴着时限跑（#1700）。
+it("分支名里夹在下划线中间的私人词要拦，且不回显名字", async () => {
+  const branch = await scanNewRef(`refs/heads/feat-host_${PRIVATE_HOST}_prod`, await fx.remoteRef());
   expect(branch).toContain("fake-private-host");
   expect(branch).not.toContain(PRIVATE_HOST);
-  const tag = await scanNewRef(`refs/tags/rel-${TOKEN}`, sha);
+});
+
+it("轻量标签名里的密钥要拦，且不回显名字", async () => {
+  const tag = await scanNewRef(`refs/tags/rel-${TOKEN}`, await fx.remoteRef());
   expect(tag).toContain("github-pat");
   expect(tag).not.toContain(TOKEN);
 });
 
-it("标签直接指向文件或目录、套在另一个标签里，里面的密钥照样要拦", async () => {
+it.each(["HEAD:s.txt", "HEAD^{tree}", "outer"])("标签直接指向文件或目录、套在另一个标签里，里面的密钥照样要拦：%s", async (object) => {
   const base = await fx.remoteRef();
   await fx.commitFile("s.txt", `token=${TOKEN}\n`, "secret commit");
   await fx.gitLocal(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "tag", "-a", "inner", "-m", `token=${TOKEN}`, base]);
   await fx.gitLocal(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "tag", "-a", "outer", "-m", "干净的外层", "inner"]);
-  for (const object of ["HEAD:s.txt", "HEAD^{tree}", "outer"]) {
-    const failure = await scanNewRef("refs/tags/v1", await fx.gitLocal(["rev-parse", object]));
-    expect(failure, object).toContain("github-pat");
-    expect(failure, object).not.toContain(TOKEN);
-  }
+  const failure = await scanNewRef("refs/tags/v1", await fx.gitLocal(["rev-parse", object]));
+  expect(failure, object).toContain("github-pat");
+  expect(failure, object).not.toContain(TOKEN);
 });
 
 it("一次推两个新分支，前一个干净，后一个里的密钥照样要拦", async () => {

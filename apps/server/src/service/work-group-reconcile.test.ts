@@ -64,7 +64,8 @@ it("后台停着时贴的上报标签，换空数据目录重启后从初始快�
 
 it("实时贴的标签也对账；序号重复或比已送达的旧就跳过，不重复入箱、不重复叫醒", async () => {
   const core = await memoryCore();
-  const wg = await startMemoryWorkGroups(core);
+  // 本条有三次只靠标签的叫醒，默认每次等 700ms。
+  const wg = await startMemoryWorkGroups(core, { reportLabelWakeDelayMs: 10 });
   const groupId = await startGroup(wg);
   await joinGroup(core, MEMBER, groupId);
   await joinGroup(core, OTHER, groupId, "reviewer");

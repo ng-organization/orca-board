@@ -241,19 +241,18 @@ async function collectLongNameIssues(page: Page, label: string, viewport: U5View
   return [...issues, ...(await collectHeaderControlsIssues(page, label, snap, viewport))];
 }
 
-it("#642 验收（页头小字三段与无角色省略、三种等你可见字与读屏悬停、状态文字颜色）：中英文下 8 个状态全部吻合", async () => {
+// 中英文各一条、各起各的看板：合在一条里慢机器上要贴着时限跑（#1700）。
+it.each(["zh-CN", "en"] as const)("#642 验收（页头小字三段与无角色省略、三种等你可见字与读屏悬停、状态文字颜色）：%s 下 8 个状态全部吻合", async (locale) => {
   await withU5Board({ terminals: HEADER_TERMINALS }, async ({ openPage }) => {
     const allIssues: string[] = [];
-    for (const locale of ["zh-CN", "en"] as const) {
-      const page = await openPage({ viewport: U5_DESKTOP, locale, blockMarkRead: true });
-      const tokens = await readColorTokens(page);
-      for (const tc of STATUS_CASES) {
-        await openAgentConversation(page, tc.id);
-        const snap = await readHeaderSnapshot(page, tc.name, tc.visibleWord[locale], tc.provider[locale]);
-        allIssues.push(...collectStatusIssues(tc, locale, snap, tokens));
-      }
-      await page.context().close();
+    const page = await openPage({ viewport: U5_DESKTOP, locale, blockMarkRead: true });
+    const tokens = await readColorTokens(page);
+    for (const tc of STATUS_CASES) {
+      await openAgentConversation(page, tc.id);
+      const snap = await readHeaderSnapshot(page, tc.name, tc.visibleWord[locale], tc.provider[locale]);
+      allIssues.push(...collectStatusIssues(tc, locale, snap, tokens));
     }
+    await page.context().close();
     expect(allIssues, "页头三段小字、等你细分读屏/悬停及状态颜色问题清单").toEqual([]);
   });
 });
