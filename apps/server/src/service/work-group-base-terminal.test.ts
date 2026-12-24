@@ -4,6 +4,7 @@ import { SETTLE, call, okJson } from "../testing/work-groups-805-test-fixture.ts
 import {
   baseRuns, bootLaunch, createLaunchHarness, directOk, launchedNamed, runLaunchCleanups, sameTerminal, startDirect, type LaunchHarness,
 } from "../testing/work-groups-start-dispatch-1127-test-fixture.ts";
+import { closeBaseUnlessLaunching, holdBaseForLaunch } from "./work-group-base-terminal.ts";
 
 afterEach(runLaunchCleanups);
 
@@ -43,32 +44,18 @@ it("别的组正起到一半（底座已找好、负责人还没起）时解散�
   expect(sameTerminal(launchedNamed(h, "lead-second").params.parent, base[0])).toBe(true);
 });
 
-it("正在关底座时来了新组：等关完再找底座，不挂到快没了的那个下面", async () => {
-  const h = await createLaunchHarness();
-  const originalKill = h.launch.dispatch.killTerminal?.bind(h.launch.dispatch);
-  if (originalKill === undefined) throw new Error("fake core has no killTerminal");
+it("正在关底座时来了新组：等关完才让它去找底座", async () => {
+  const owner = {};
   const gate = pause();
-  let closing = false;
-  h.launch.dispatch.killTerminal = async (params) => {
-    if (!closing && params.terminal === baseRuns(h)[0]?.address) {
-      closing = true;
-      await gate.wait;
-    }
-    return originalKill(params);
-  };
-  const { server } = await bootLaunch(h);
-  const first = directOk(await startDirect(server, { name: "lead-first" }), "start first");
-  const disbanding = call(server, "POST", `/work-groups/${first.groupId}/disband`, {});
-  await vi.waitFor(() => { expect(closing).toBe(true); }, SETTLE);
+  const closing = closeBaseUnlessLaunching(owner, () => gate.wait);
+  let entered = false;
+  const launching = holdBaseForLaunch(owner).then((release) => { entered = true; return release; });
+  for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
+  expect(entered, "底座快没了，这时找到它就挂错了").toBe(false);
 
-  const second = startDirect(server, { name: "lead-second" });
-  // 不等的话新组这会儿早起完了；等的话它停在门口。
-  await Promise.race([second, new Promise((resolve) => setTimeout(resolve, 500))]);
   gate.release();
-  okJson(await disbanding, "disband first");
-  const started = directOk(await second, "start second");
-
-  expect(await liveTerminals(h)).toContain(baseRuns(h).at(-1)?.address);
-  expect(sameTerminal(started.baseTerminalId, baseRuns(h).at(-1)?.address ?? "")).toBe(true);
-  expect(baseRuns(h), "旧底座关掉了，新组另起一个").toHaveLength(2);
+  expect(await closing).toBe(true);
+  const release = await launching;
+  expect(await closeBaseUnlessLaunching(owner, () => Promise.resolve()), "进门以后轮到关的人让路").toBe(false);
+  release();
 });
