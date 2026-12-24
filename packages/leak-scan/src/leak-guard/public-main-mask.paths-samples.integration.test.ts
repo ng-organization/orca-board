@@ -13,7 +13,7 @@ import {
   pushBranch,
   type Repo,
   type World,
-} from "./public-main-paths-test-fixture.ts";
+} from "../testing/public-main-paths-test-fixture.ts";
 
 const A = "kit/depot/amber/intake-ledger.ts";
 const B = "kit/depot/birch/intake-ledger.ts";

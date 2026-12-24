@@ -15,7 +15,7 @@ import {
   type Repo,
   type Verdicts,
   type World,
-} from "./public-main-paths-test-fixture.ts";
+} from "../testing/public-main-paths-test-fixture.ts";
 
 const DIR = "packages/relay-station/src/inbound-queue/retry-policy/dead-letter";
 const A = `${DIR}/backoff-window-handler-for-poison-message-replay-budget-guard.ts`;

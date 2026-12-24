@@ -6,8 +6,8 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { scanLines } from "../../index.ts";
-import { findGitleaksBin } from "../bundled-rules-test-fixture.ts";
+import { scanLines } from "../index.ts";
+import { findGitleaksBin } from "../testing/bundled-rules-test-fixture.ts";
 import {
   ALL_BLOCKED,
   cloneRepo,
@@ -22,7 +22,7 @@ import {
   type Repo,
   type Verdicts,
   type World,
-} from "./public-main-paths-test-fixture.ts";
+} from "../testing/public-main-paths-test-fixture.ts";
 
 function inDir(name: string): string {
   return `packages/relay-station/src/inbound-queue/retry-policy/dead-letter/${name}.ts`;
