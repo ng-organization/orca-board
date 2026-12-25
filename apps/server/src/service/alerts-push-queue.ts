@@ -9,7 +9,10 @@ import {
 import type { AlertTriggeredDraft, PrivateTextFilter } from "./alert-payload-builder.ts";
 import {
   createTimedPrivateTextFilter,
+  finalizePreparedAlertDelivery,
+  logPushDispatchFailure,
   preparePushPayloadSafe,
+  type DeviceDeliveryOutcome,
   type PreparedOutcome,
 } from "./alerts-push-payload-prep.ts";
 import type { EligiblePushTarget } from "./alerts-service-helpers.ts";
@@ -32,25 +35,23 @@ export interface AlertsPushQueue {
   close(): void;
 }
 
-type DeviceDeliveryOutcome =
-  | { readonly kind: "sent"; readonly result: WebPushSendResult }
-  | { readonly kind: "skipped" }
-  | { readonly kind: "error"; readonly reason: string };
-
 interface QueuedDeviceItem {
   readonly generation: number;
   readonly preparedPromise: Promise<PreparedOutcome>;
   readonly resolveOutcome: (outcome: DeviceDeliveryOutcome) => void;
 }
 
-interface DeviceQueue {
+interface InFlightDelivery {
   readonly endpoint: string;
   readonly p256dh: string;
   readonly auth: string;
   readonly cancelController: AbortController;
+}
+
+interface DeviceQueue {
   readonly pending: QueuedDeviceItem[];
+  inFlight: InFlightDelivery | null;
   draining: boolean;
-  superseded: boolean;
 }
 
 interface QueueRuntime {
@@ -67,63 +68,79 @@ interface QueueRuntime {
   closed: boolean;
 }
 
-function recordDeliveredWebPush(
-  outcomes: readonly DeviceDeliveryOutcome[],
-  draft: AlertTriggeredDraft,
-  logger: ServerLogger,
-): void {
-  let deliveredCount = 0;
-  for (const outcome of outcomes) {
-    if (outcome.kind === "error") {
-      logger.warn("alerts_web_push_delivery_error", { reason: outcome.reason });
-    } else if (outcome.kind === "sent" && outcome.result.status === "ok") {
-      deliveredCount += 1;
+function matchesInFlightTarget(inFlight: InFlightDelivery, target: EligiblePushTarget): boolean {
+  return (
+    inFlight.endpoint === target.endpoint &&
+    inFlight.p256dh === target.keys.p256dh &&
+    inFlight.auth === target.keys.auth
+  );
+}
+
+function isObsoleteGeneration(runtime: QueueRuntime, generation: number): boolean {
+  return runtime.closed || generation !== runtime.generation;
+}
+
+function isCancelledDelivery(
+  runtime: QueueRuntime,
+  generation: number,
+  inFlight: InFlightDelivery,
+): boolean {
+  return isObsoleteGeneration(runtime, generation) || inFlight.cancelController.signal.aborted;
+}
+
+function cancelInFlightOnDevice(runtime: QueueRuntime, deviceId: DeviceId): void {
+  runtime.deviceQueues.get(deviceId)?.inFlight?.cancelController.abort();
+}
+
+function clearAllDeviceQueues(runtime: QueueRuntime): void {
+  for (const queue of runtime.deviceQueues.values()) {
+    for (;;) {
+      const item = queue.pending.shift();
+      if (item === undefined) break;
+      item.resolveOutcome({ kind: "skipped" });
     }
+    queue.inFlight?.cancelController.abort();
   }
-  if (deliveredCount === 0) return;
-  logger.operation("alerts_web_push_sent", {
-    severity: draft.severity,
-    merged: draft.merged,
-    agentId: draft.merged ? null : (draft.items[0]?.agentId ?? null),
-    deviceCount: deliveredCount,
-  });
 }
 
-function matchesQueueSubscription(queue: DeviceQueue, target: EligiblePushTarget): boolean {
-  return (
-    !queue.superseded &&
-    queue.endpoint === target.endpoint &&
-    queue.p256dh === target.keys.p256dh &&
-    queue.auth === target.keys.auth
-  );
-}
-
-function isObsoleteQueueItem(runtime: QueueRuntime, queue: DeviceQueue, generation: number): boolean {
-  return (
-    runtime.closed ||
-    queue.superseded ||
-    queue.cancelController.signal.aborted ||
-    generation !== runtime.generation
-  );
-}
-
-function supersedeDeviceQueue(runtime: QueueRuntime, deviceId: DeviceId, queue: DeviceQueue): void {
-  if (queue.superseded) return;
-  queue.superseded = true;
-  if (runtime.deviceQueues.get(deviceId) === queue) {
-    runtime.deviceQueues.delete(deviceId);
-  }
-  for (;;) {
-    const item = queue.pending.shift();
-    if (item === undefined) break;
-    item.resolveOutcome({ kind: "skipped" });
-  }
-  queue.cancelController.abort();
-}
-
-function supersedeAllDeviceQueues(runtime: QueueRuntime): void {
-  for (const [deviceId, queue] of [...runtime.deviceQueues.entries()]) {
-    supersedeDeviceQueue(runtime, deviceId, queue);
+async function deliverPreparedToTarget(
+  runtime: QueueRuntime,
+  queue: DeviceQueue,
+  target: EligiblePushTarget,
+  prepared: Extract<PreparedOutcome, { readonly ok: true }>,
+  generation: number,
+): Promise<DeviceDeliveryOutcome> {
+  const inFlight: InFlightDelivery = {
+    endpoint: target.endpoint,
+    p256dh: target.keys.p256dh,
+    auth: target.keys.auth,
+    cancelController: new AbortController(),
+  };
+  queue.inFlight = inFlight;
+  try {
+    const result = await runtime.deliver(
+      {
+        deviceId: target.deviceId,
+        endpoint: target.endpoint,
+        keys: target.keys,
+        payload: prepared.value.serialized,
+        urgency: prepared.value.urgency,
+        expiresAtMs: runtime.nowMs() + DEFAULT_PUSH_EXPIRATION_MS,
+      },
+      inFlight.cancelController.signal,
+    );
+    return isCancelledDelivery(runtime, generation, inFlight)
+      ? { kind: "skipped" }
+      : { kind: "sent", result };
+  } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return isCancelledDelivery(runtime, generation, inFlight)
+      ? { kind: "skipped" }
+      : { kind: "error", reason };
+  } finally {
+    if (queue.inFlight === inFlight) {
+      queue.inFlight = null;
+    }
   }
 }
 
@@ -133,29 +150,19 @@ async function processQueuedDeviceItem(
   deviceId: DeviceId,
   item: QueuedDeviceItem,
 ): Promise<DeviceDeliveryOutcome> {
-  if (isObsoleteQueueItem(runtime, queue, item.generation)) return { kind: "skipped" };
+  if (isObsoleteGeneration(runtime, item.generation)) return { kind: "skipped" };
+  let prepared: PreparedOutcome;
+  let target: EligiblePushTarget | null;
   try {
-    const prepared = await item.preparedPromise;
-    if (!prepared.ok || isObsoleteQueueItem(runtime, queue, item.generation)) return { kind: "skipped" };
-    const target = runtime.selectEligibleTargets().find((entry) => entry.deviceId === deviceId) ?? null;
-    if (target === null || !matchesQueueSubscription(queue, target)) return { kind: "skipped" };
-    const expiresAtMs = runtime.nowMs() + DEFAULT_PUSH_EXPIRATION_MS;
-    const result = await runtime.deliver(
-      {
-        deviceId: target.deviceId,
-        endpoint: target.endpoint,
-        keys: target.keys,
-        payload: prepared.value.serialized,
-        urgency: prepared.value.urgency,
-        expiresAtMs,
-      },
-      queue.cancelController.signal,
-    );
-    return isObsoleteQueueItem(runtime, queue, item.generation) ? { kind: "skipped" } : { kind: "sent", result };
+    prepared = await item.preparedPromise;
+    if (!prepared.ok || isObsoleteGeneration(runtime, item.generation)) return { kind: "skipped" };
+    target = runtime.selectEligibleTargets().find((entry) => entry.deviceId === deviceId) ?? null;
   } catch (err: unknown) {
     const reason = err instanceof Error ? err.message : String(err);
-    return isObsoleteQueueItem(runtime, queue, item.generation) ? { kind: "skipped" } : { kind: "error", reason };
+    return isObsoleteGeneration(runtime, item.generation) ? { kind: "skipped" } : { kind: "error", reason };
   }
+  if (target === null) return { kind: "skipped" };
+  return deliverPreparedToTarget(runtime, queue, target, prepared, item.generation);
 }
 
 function startDrainIfIdle(runtime: QueueRuntime, deviceId: DeviceId, queue: DeviceQueue): void {
@@ -168,7 +175,11 @@ function startDrainIfIdle(runtime: QueueRuntime, deviceId: DeviceId, queue: Devi
   });
 }
 
-async function drainDeviceQueue(runtime: QueueRuntime, deviceId: DeviceId, queue: DeviceQueue): Promise<void> {
+async function drainDeviceQueue(
+  runtime: QueueRuntime,
+  deviceId: DeviceId,
+  queue: DeviceQueue,
+): Promise<void> {
   try {
     for (;;) {
       const item = queue.pending.shift();
@@ -182,7 +193,7 @@ async function drainDeviceQueue(runtime: QueueRuntime, deviceId: DeviceId, queue
       if (runtime.deviceQueues.get(deviceId) === queue) {
         runtime.deviceQueues.delete(deviceId);
       }
-    } else if (!runtime.closed && !queue.superseded) {
+    } else if (!runtime.closed) {
       startDrainIfIdle(runtime, deviceId, queue);
     }
   }
@@ -194,49 +205,22 @@ function enqueueForSingleDevice(
   generation: number,
   preparedPromise: Promise<PreparedOutcome>,
 ): Promise<DeviceDeliveryOutcome> {
-  const existing = runtime.deviceQueues.get(target.deviceId);
-  if (existing !== undefined && !matchesQueueSubscription(existing, target)) {
-    supersedeDeviceQueue(runtime, target.deviceId, existing);
-  }
   let queue = runtime.deviceQueues.get(target.deviceId);
   if (queue === undefined) {
     queue = {
-      endpoint: target.endpoint,
-      p256dh: target.keys.p256dh,
-      auth: target.keys.auth,
-      cancelController: new AbortController(),
       pending: [],
+      inFlight: null,
       draining: false,
-      superseded: false,
     };
     runtime.deviceQueues.set(target.deviceId, queue);
+  } else if (queue.inFlight !== null && !matchesInFlightTarget(queue.inFlight, target)) {
+    queue.inFlight.cancelController.abort();
   }
   const activeQueue = queue;
   return new Promise<DeviceDeliveryOutcome>((resolveOutcome) => {
     activeQueue.pending.push({ generation, preparedPromise, resolveOutcome });
     startDrainIfIdle(runtime, target.deviceId, activeQueue);
   });
-}
-
-async function finalizeAlertDelivery(
-  runtime: QueueRuntime,
-  enriched: AlertTriggeredDraft,
-  preparedPromise: Promise<PreparedOutcome>,
-  outcomePromises: readonly Promise<DeviceDeliveryOutcome>[],
-): Promise<void> {
-  const [prepared, outcomes] = await Promise.all([preparedPromise, Promise.all(outcomePromises)]);
-  if (runtime.closed) return;
-  if (!prepared.ok) {
-    runtime.logger.warn("alerts_web_push_dispatch_failed", { reason: prepared.reason });
-    return;
-  }
-  recordDeliveredWebPush(outcomes, enriched, runtime.logger);
-}
-
-function logDispatchFailure(runtime: QueueRuntime, err: unknown): void {
-  const reason = err instanceof Error ? err.message : String(err);
-  if (runtime.closed) runtime.logger.debug("alerts_web_push_dispatch_aborted", { reason });
-  else runtime.logger.warn("alerts_web_push_dispatch_failed", { reason });
 }
 
 function enqueueAlertDraft(runtime: QueueRuntime, draft: AlertTriggeredDraft): void {
@@ -250,11 +234,17 @@ function enqueueAlertDraft(runtime: QueueRuntime, draft: AlertTriggeredDraft): v
     const outcomePromises = initialTargets.map((target) =>
       enqueueForSingleDevice(runtime, target, generation, preparedPromise),
     );
-    finalizeAlertDelivery(runtime, enriched, preparedPromise, outcomePromises).catch((err: unknown) => {
-      logDispatchFailure(runtime, err);
+    finalizePreparedAlertDelivery({
+      isClosed: () => runtime.closed,
+      logger: runtime.logger,
+      enriched,
+      preparedPromise,
+      outcomePromises,
+    }).catch((err: unknown) => {
+      logPushDispatchFailure(runtime.logger, runtime.closed, err);
     });
   } catch (err: unknown) {
-    logDispatchFailure(runtime, err);
+    logPushDispatchFailure(runtime.logger, runtime.closed, err);
   }
 }
 
@@ -288,15 +278,12 @@ export function createAlertsPushQueue(options: AlertsPushQueueOptions): AlertsPu
     },
     onSubscriptionChanged(deviceId: DeviceId): void {
       if (runtime.closed) return;
-      const existing = runtime.deviceQueues.get(deviceId);
-      if (existing !== undefined) {
-        supersedeDeviceQueue(runtime, deviceId, existing);
-      }
+      cancelInFlightOnDevice(runtime, deviceId);
     },
     onVapidRotated(): void {
       if (runtime.closed) return;
       runtime.generation += 1;
-      supersedeAllDeviceQueues(runtime);
+      clearAllDeviceQueues(runtime);
       const previousController = runtime.generationController;
       runtime.generationController = new AbortController();
       previousController.abort();
@@ -304,7 +291,7 @@ export function createAlertsPushQueue(options: AlertsPushQueueOptions): AlertsPu
     close(): void {
       if (runtime.closed) return;
       runtime.closed = true;
-      supersedeAllDeviceQueues(runtime);
+      clearAllDeviceQueues(runtime);
       runtime.generationController.abort();
       runtime.deviceQueues.clear();
     },
