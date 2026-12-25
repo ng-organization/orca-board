@@ -65,11 +65,14 @@ function installConsoleSpies(): ConsoleSpyBundle {
       .map((item) => {
         if (typeof item === "string") return item;
         if (item instanceof Error) return item.message;
-        try {
-          return JSON.stringify(item);
-        } catch {
-          return String(item);
-        }
+        const attempt = ((): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly reason: "unserializable" } => {
+          try {
+            return { ok: true, text: JSON.stringify(item) };
+          } catch {
+            return { ok: false, reason: "unserializable" };
+          }
+        })();
+        return attempt.ok ? attempt.text : String(item);
       })
       .join(" ");
   return {
@@ -99,16 +102,16 @@ function expectLoggedOpWithoutSecrets(spies: ConsoleSpyBundle, opCode: string): 
 
 function makeFakeDeviceEnv(): PairingDeviceEnvironment {
   return {
-    isIos: false,
+    deviceKind: "mac",
+    browserName: "Chrome",
+    isAppleTouchDevice: false,
     isStandalone: false,
     requiresHomeScreenGuide: false,
-    supportsPush: false,
-    notificationPermission: "default",
   };
 }
 
 function makeApiBundleWithReportOpened(
-  reportOpened: () => Promise<unknown>,
+  reportOpened: BoardApiClientBundle["client"]["alerts"]["reportOpened"],
 ): BoardApiClientBundle {
   const base = createBoardApiClient({
     baseUrl: BOARD_ORIGIN,
@@ -192,15 +195,17 @@ afterEach(() => {
 describe("BoardRuntimeAlerts: alert_opened_report", () => {
   it("logs alert_opened_report without secrets when reportOpened rejects, and stays silent on success", async () => {
     const boardStore = createBoardStore();
-    boardStore.setSnapshot({
+    boardStore.applyEvent({
+      kind: "snapshot",
+      seq: 1,
+      serverTime: "2026-12-25T12:00:00.000Z",
+      reason: "initial",
       projects: [],
-      hasSnapshot: true,
-      unhandledAgentCount: 0,
-      latestVapidRotation: null,
-      pushDeliveryAlerts: [],
     });
 
-    const okApi = makeApiBundleWithReportOpened(() => Promise.resolve({ ok: true }));
+    const okApi = makeApiBundleWithReportOpened(() =>
+      Promise.resolve({ ok: true, recorded: true, serverTime: "2026-12-25T12:00:00.000Z" }),
+    );
     const okHook = renderHook(() =>
       useBoardRuntimeAlerts({
         locale: "zh-CN",
@@ -293,6 +298,7 @@ describe("service-worker-bridge: sw_version_observe", () => {
     await waitFor(() => {
       expectLoggedOpWithoutSecrets(spies, "sw_version_observe");
     });
+    expect(spies.totalCalls()).toBeGreaterThanOrEqual(1);
     unsub();
   });
 });
@@ -301,7 +307,7 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
   it("stays silent when browser has no Cache API", async () => {
     removeGlobalProperty("caches");
     const onNavigate = vi.fn();
-    renderHook(() =>
+    renderHook(() => {
       useAlertNavigationEffects({
         isAuthenticated: true,
         hasSnapshot: true,
@@ -309,8 +315,8 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
         locationTarget: undefined,
         apiBaseUrl: BOARD_ORIGIN,
         onNavigateTarget: onNavigate,
-      }),
-    );
+      });
+    });
     await flushMicrotasks();
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(spies.totalCalls()).toBe(0);
@@ -328,7 +334,7 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
 
     // initial target clear (line 273)
     const hook = renderHook(
-      ({ isAuthenticated }: { readonly isAuthenticated: boolean }) =>
+      ({ isAuthenticated }: { readonly isAuthenticated: boolean }) => {
         useAlertNavigationEffects({
           isAuthenticated,
           hasSnapshot: true,
@@ -336,7 +342,8 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
           locationTarget: undefined,
           apiBaseUrl: BOARD_ORIGIN,
           onNavigateTarget: onNavigate,
-        }),
+        });
+      },
       { initialProps: { isAuthenticated: true } },
     );
     await waitFor(() => {
@@ -377,7 +384,7 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
     };
     setGlobalProperty("caches", failingCaches);
 
-    renderHook(() =>
+    renderHook(() => {
       useAlertNavigationEffects({
         isAuthenticated: true,
         hasSnapshot: true,
@@ -385,8 +392,8 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
         locationTarget: undefined,
         apiBaseUrl: BOARD_ORIGIN,
         onNavigateTarget: () => undefined,
-      }),
-    );
+      });
+    });
     await waitFor(() => {
       expectLoggedOpWithoutSecrets(spies, "alert_click_pickup");
     });
@@ -400,6 +407,7 @@ describe("use-alert-navigation: alert_click_pickup & alert_click_clear", () => {
     await waitFor(() => {
       expectLoggedOpWithoutSecrets(spies, "alert_click_pickup");
     });
+    expect(spies.totalCalls()).toBeGreaterThanOrEqual(1);
   });
 });
 
@@ -458,6 +466,7 @@ describe("use-draft-reload-handoff: credential_hydrate", () => {
     await waitFor(() => {
       expectLoggedOpWithoutSecrets(spies, "credential_hydrate");
     });
+    expect(spies.totalCalls()).toBeGreaterThanOrEqual(1);
   });
 });
 
@@ -504,6 +513,7 @@ describe("foreground-version-update: version_check, shell_cache_clear, draft_fla
     await waitFor(() => {
       expectLoggedOpWithoutSecrets(spies, "version_check");
     });
+    expect(spies.totalCalls()).toBeGreaterThanOrEqual(1);
   });
 
   it("logs shell_cache_clear without secrets when reloadNow cache clear fails, and still triggers reload", async () => {
@@ -554,6 +564,7 @@ describe("foreground-version-update: version_check, shell_cache_clear, draft_fla
     await waitFor(() => {
       expectLoggedOpWithoutSecrets(spies, "draft_flag_sync");
     });
+    expect(spies.totalCalls()).toBeGreaterThanOrEqual(1);
   });
 });
 
@@ -582,6 +593,7 @@ describe("service-worker-fallback-target: sw_target_warm & sw_message_post", () 
     await waitFor(() => {
       expectLoggedOpWithoutSecrets(spies, "sw_target_warm");
     });
+    expect(spies.totalCalls()).toBeGreaterThanOrEqual(1);
   });
 
   it("logs sw_message_post without secrets when target resolution or postMessage fails", async () => {
@@ -605,5 +617,6 @@ describe("service-worker-fallback-target: sw_target_warm & sw_message_post", () 
     await waitFor(() => {
       expectLoggedOpWithoutSecrets(spies, "sw_message_post");
     });
+    expect(spies.totalCalls()).toBeGreaterThanOrEqual(1);
   });
 });
