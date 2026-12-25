@@ -80,6 +80,47 @@ async function resolveOriginMainMergeBase(
   }
 }
 
+async function collectGitScopeFiles(
+  repoRoot: string,
+  mergeBase: string,
+): Promise<{ readonly hasUncommittedChanges: boolean; readonly changedExistingFiles: readonly string[] }> {
+  const [statusBuf, worktreeDiffBuf, committedDiffBuf, stagedDiffBuf, untrackedBuf] = await Promise.all([
+    runCommandBuffer(
+      "git",
+      ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"],
+      repoRoot,
+    ),
+    runCommandBuffer("git", ["--no-optional-locks", "diff", "--name-only", "-z", mergeBase], repoRoot),
+    runCommandBuffer("git", ["--no-optional-locks", "diff", "--name-only", "-z", mergeBase, "HEAD"], repoRoot),
+    runCommandBuffer("git", ["--no-optional-locks", "diff", "--name-only", "--cached", "-z", mergeBase], repoRoot),
+    runCommandBuffer("git", ["--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z"], repoRoot),
+  ]);
+
+  const candidates = [
+    ...new Set([
+      ...parseNulPaths(worktreeDiffBuf),
+      ...parseNulPaths(committedDiffBuf),
+      ...parseNulPaths(stagedDiffBuf),
+      ...parseNulPaths(untrackedBuf),
+    ]),
+  ].sort(compareCodeUnitOrder);
+
+  const existenceFlags = await Promise.all(
+    candidates.map((relPath) => isExistingRegularFile(join(repoRoot, relPath))),
+  );
+  const changedExistingFiles: string[] = [];
+  for (let idx = 0; idx < candidates.length; idx += 1) {
+    const relPath = candidates[idx];
+    if (relPath !== undefined && existenceFlags[idx] === true) {
+      changedExistingFiles.push(relPath);
+    }
+  }
+  return {
+    hasUncommittedChanges: statusBuf.length > 0,
+    changedExistingFiles,
+  };
+}
+
 export async function inspectPushGitScope(repoRoot: string): Promise<PushGitScopeResult> {
   const originCheck = await verifyOriginMainCommit(repoRoot);
   if (!originCheck.ok) {
@@ -99,34 +140,11 @@ export async function inspectPushGitScope(repoRoot: string): Promise<PushGitScop
     };
   }
 
-  const [statusBuf, diffBuf, untrackedBuf] = await Promise.all([
-    runCommandBuffer(
-      "git",
-      ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"],
-      repoRoot,
-    ),
-    runCommandBuffer("git", ["--no-optional-locks", "diff", "--name-only", "-z", baseCheck.sha], repoRoot),
-    runCommandBuffer("git", ["--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z"], repoRoot),
-  ]);
-
-  const candidates = [...new Set([...parseNulPaths(diffBuf), ...parseNulPaths(untrackedBuf)])].sort(
-    compareCodeUnitOrder,
-  );
-  const existenceFlags = await Promise.all(
-    candidates.map((relPath) => isExistingRegularFile(join(repoRoot, relPath))),
-  );
-  const changedExistingFiles: string[] = [];
-  for (let idx = 0; idx < candidates.length; idx += 1) {
-    const relPath = candidates[idx];
-    if (relPath !== undefined && existenceFlags[idx] === true) {
-      changedExistingFiles.push(relPath);
-    }
-  }
-
+  const { hasUncommittedChanges, changedExistingFiles } = await collectGitScopeFiles(repoRoot, baseCheck.sha);
   return {
     ok: true,
     mergeBase: baseCheck.sha,
-    hasUncommittedChanges: statusBuf.length > 0,
+    hasUncommittedChanges,
     changedExistingFiles,
   };
 }

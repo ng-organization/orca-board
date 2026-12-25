@@ -13,8 +13,8 @@ export interface ProcessGroupSupervisor {
   readonly dispose: () => void;
 }
 
-function isEsrchError(err: unknown): boolean {
-  return err instanceof Error && "code" in err && err.code === "ESRCH";
+function isGroupGoneError(err: unknown): boolean {
+  return err instanceof Error && "code" in err && (err.code === "ESRCH" || err.code === "EPERM");
 }
 
 function targetIdForGroup(pgid: number): number {
@@ -22,11 +22,14 @@ function targetIdForGroup(pgid: number): number {
 }
 
 function probeGroupAlive(pgid: number): { readonly state: "alive" | "gone" } {
+  if (pgid <= 0 || pgid === process.pid) {
+    return { state: "gone" };
+  }
   try {
     process.kill(targetIdForGroup(pgid), 0);
     return { state: "alive" };
   } catch (err: unknown) {
-    if (isEsrchError(err)) {
+    if (isGroupGoneError(err)) {
       return { state: "gone" };
     }
     throw err;
@@ -40,37 +43,107 @@ function sendSignalToGroup(pgid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(targetIdForGroup(pgid), signal);
   } catch (err: unknown) {
-    if (!isEsrchError(err)) {
+    if (!isGroupGoneError(err)) {
       throw err;
     }
   }
 }
 
-async function waitGroupsGone(pgids: ReadonlySet<number>, timeoutMs: number): Promise<readonly number[]> {
+function signalEachGroup(pgids: Iterable<number>, signal: NodeJS.Signals, errors: unknown[]): void {
+  for (const pgid of pgids) {
+    try {
+      sendSignalToGroup(pgid, signal);
+    } catch (err: unknown) {
+      errors.push(err);
+    }
+  }
+}
+
+function filterAliveGroups(pgids: Iterable<number>, errors: unknown[]): number[] {
+  const alive: number[] = [];
+  for (const pgid of pgids) {
+    try {
+      if (probeGroupAlive(pgid).state === "alive") {
+        alive.push(pgid);
+      }
+    } catch (err: unknown) {
+      errors.push(err);
+    }
+  }
+  return alive;
+}
+
+async function waitGroupsGone(
+  pgids: Iterable<number>,
+  timeoutMs: number,
+  errors: unknown[],
+): Promise<readonly number[]> {
   const deadline = Date.now() + timeoutMs;
-  let remaining = [...pgids].filter((pgid) => probeGroupAlive(pgid).state === "alive");
+  let remaining = filterAliveGroups(pgids, errors);
   while (remaining.length > 0 && Date.now() < deadline) {
     await delay(POLL_INTERVAL_MS);
-    remaining = remaining.filter((pgid) => probeGroupAlive(pgid).state === "alive");
+    remaining = filterAliveGroups(remaining, errors);
   }
   return remaining;
+}
+
+function throwIfCleanupFailed(errors: readonly unknown[]): void {
+  if (errors.length === 0) {
+    return;
+  }
+  if (errors.length === 1) {
+    throw errors[0];
+  }
+  throw new AggregateError(errors, errors.map(formatUnknownError).join("；"));
 }
 
 async function terminateProcessGroups(pgids: ReadonlySet<number>): Promise<void> {
   if (pgids.size === 0) {
     return;
   }
-  for (const pgid of pgids) {
-    sendSignalToGroup(pgid, "SIGTERM");
+  const errors: unknown[] = [];
+  signalEachGroup(pgids, "SIGTERM", errors);
+  const survivors = await waitGroupsGone(pgids, TERM_WAIT_MS, errors);
+  if (survivors.length > 0) {
+    signalEachGroup(survivors, "SIGKILL", errors);
+    await waitGroupsGone(survivors, KILL_WAIT_MS, errors);
   }
-  const survivors = await waitGroupsGone(pgids, TERM_WAIT_MS);
-  if (survivors.length === 0) {
+  throwIfCleanupFailed(errors);
+}
+
+async function drainActiveGroups(activePgids: Set<number>): Promise<void> {
+  const errors: unknown[] = [];
+  while (activePgids.size > 0) {
+    const batch = new Set(activePgids);
+    for (const pgid of batch) {
+      activePgids.delete(pgid);
+    }
+    try {
+      await terminateProcessGroups(batch);
+    } catch (err: unknown) {
+      errors.push(err);
+    }
+  }
+  throwIfCleanupFailed(errors);
+}
+
+async function settleOneGroup(
+  activePgids: Set<number>,
+  pgid: number,
+  isStopping: () => boolean,
+): Promise<void> {
+  if (!activePgids.has(pgid) || isStopping()) {
     return;
   }
-  for (const pgid of survivors) {
-    sendSignalToGroup(pgid, "SIGKILL");
+  try {
+    if (probeGroupAlive(pgid).state === "alive") {
+      await terminateProcessGroups(new Set([pgid]));
+    }
+  } finally {
+    if (!isStopping()) {
+      activePgids.delete(pgid);
+    }
   }
-  await waitGroupsGone(new Set(survivors), KILL_WAIT_MS);
 }
 
 function signalExitCode(signal: NodeJS.Signals): number {
@@ -95,10 +168,9 @@ export function createProcessGroupSupervisor(): ProcessGroupSupervisor {
 
   const handleStopSignal = (sig: NodeJS.Signals): void => {
     stopping = true;
-    stopTask ??= terminateProcessGroups(new Set(activePgids));
+    stopTask ??= drainActiveGroups(activePgids);
     stopTask.then(
       () => {
-        activePgids.clear();
         dispose();
         process.exit(signalExitCode(sig));
       },
@@ -124,16 +196,14 @@ export function createProcessGroupSupervisor(): ProcessGroupSupervisor {
       if (pgid <= 0 || pgid === process.pid) return;
       activePgids.add(pgid);
       if (stopping) {
-        sendSignalToGroup(pgid, "SIGTERM");
+        try {
+           sendSignalToGroup(pgid, "SIGTERM");
+        } catch (err: unknown) {
+          process.stderr.write(`[check-push] 清理子进程组异常：${formatUnknownError(err)}\n`);
+        }
       }
     },
-    async settleFinishedPgid(pgid: number): Promise<void> {
-      if (!activePgids.has(pgid) || stopping) return;
-      if (probeGroupAlive(pgid).state === "alive") {
-        await terminateProcessGroups(new Set([pgid]));
-      }
-      activePgids.delete(pgid);
-    },
+    settleFinishedPgid: (pgid: number) => settleOneGroup(activePgids, pgid, () => stopping),
     dispose,
   };
 }
