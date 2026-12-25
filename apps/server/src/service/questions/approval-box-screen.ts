@@ -185,7 +185,6 @@ function isDeniedCommandStartRow(row: string): boolean {
 function isDeniedCommandContinuationRow(row: string): boolean {
   return (
     DENIED_COMMAND_CONTINUATION_RE.test(row) &&
-    !NEXT_TRANSCRIPT_ITEM_RE.test(row) &&
     !TOOL_RESULT_ROW_RE.test(row) &&
     !BACKGROUND_HINT_ROW_RE.test(row) &&
     !COMMAND_ELAPSED_SUFFIX_RE.test(row)

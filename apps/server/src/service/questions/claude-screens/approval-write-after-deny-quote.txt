@@ -1,0 +1,6 @@
+@@ approval-write-after-deny-long 1-6
+  Did not run 1 call
+  ⎿  $ cat > made-notes.md <<'EOF'
+     > quoted line…
+  ⎿  Interrupted · What should Claude do instead?
+@@ approval-write-after-deny-long 11-29
