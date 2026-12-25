@@ -103,7 +103,7 @@ describe("答「要你定」：送给谁、记成什么", () => {
     expect(result).toMatchObject({ ok: true, output: { status: "answered" } });
     expect(world.core.sendsTo(LEAD).map((send) => send.text)).toEqual([expect.stringContaining(SECRET)]);
     expect(world.core.sendsTo(LIAISON).map((send) => send.text)).toEqual([expect.stringContaining(SECRET)]);
-    expect(entryNow(world, "e1")?.answer).toEqual({ at: NOW, by: { kind: "owner", terminalId: null }, text: SECRET, via: "sent", deliveredTo: LEAD });
+    expect(entryNow(world, "e1")?.answer).toEqual({ at: NOW, by: { kind: "owner", terminalId: null }, text: SECRET, via: "sent", deliveredTo: LEAD, viaLiaison: false, copiedToLiaison: true });
     expect(world.pushed).toEqual([expect.objectContaining({ kind: "inbox_changed", projectId: PROJECT_ID, groupId: GROUP_ID })]);
     expect(JSON.stringify([world.pushed, world.logged])).not.toContain(SECRET);
   });

@@ -29,7 +29,7 @@ it("交办人答组员的：话送到报的那个 AI，带编号、问的什么�
   const [text = ""] = rig.textsTo("t5");
   for (const part of ["t5#1", QUESTION, TEXT]) expect(text).toContain(part);
   expect(text, "报的人还在，不该说关了").not.toContain(CLOSED_NOTE);
-  expect(rig.entry("t5#1").answer).toEqual({ at: rig.nowIso, by: { kind: "owner", terminalId: null }, text: TEXT, via: "sent", deliveredTo: "m1:t5" });
+  expect(rig.entry("t5#1").answer).toEqual({ at: rig.nowIso, by: { kind: "owner", terminalId: null }, text: TEXT, via: "sent", deliveredTo: "m1:t5", viaLiaison: false, copiedToLiaison: true });
   expect(rig.entry("t6#1").answer).toBeUndefined();
 });
 
