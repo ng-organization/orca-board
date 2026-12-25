@@ -61,6 +61,7 @@ export interface ObservedAskSetup {
   readonly onStep?: (step: ObservedCheckStep) => void;
   readonly onReadLiveTerminal?: (current: HerdrTerminal) => HerdrTerminal;
   readonly onAfterKeys?: () => void;
+  readonly onQuestionsChanged?: () => void;
 }
 
 export interface ObservedAsk {
@@ -210,6 +211,7 @@ function boardOver(
     }),
     getTerminalRuntime: () => null,
     notifyConversationUpdated: () => undefined,
+    notifyQuestionsChanged: () => { setup.onQuestionsChanged?.(); },
     onAgentLifecycleChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     readTerminalScreen: (terminalId, lines) => {
       setup.onStep?.("screen");
