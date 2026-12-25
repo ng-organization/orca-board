@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { lstat, readlink, realpath, rm } from "node:fs/promises";
+import { connect } from "node:net";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HC_SESSION_ENV, XDG_RUNTIME_DIR_ENV, XDG_STATE_HOME_ENV } from "@orca-board/host-runtime";
@@ -8,7 +9,7 @@ import { build as viteBuild } from "vite";
 import { assertSafeOwnedRuntimeDir, cleanSafeOwnedRuntimeDir, ensureSafeOwnedRuntimeDir, stopHerdrCoreSession } from "./real-verify-hc.ts";
 import {
   formatListedInstanceLine, isVerifyEntryAlive, listVerifyInstances, readInstanceRecord,
-  removeInstanceRecord, sweepStaleInstances, writeInstanceRecord, type InstanceRecord,
+  removeInstanceRecord, stopRecordedInstanceProcesses, sweepStaleInstances, writeInstanceRecord, type InstanceRecord,
 } from "./real-verify-instances.ts";
 import { buildBoardUnlessFresh } from "./real-verify-board-build.ts";
 import { VERIFY_CACHE_SUBDIR, planRealVerifyRun, type RealVerifyPlan } from "./real-verify-plan.ts";
@@ -18,6 +19,8 @@ const BOARD_ROOT = resolve(REPO_ROOT, "apps", "board");
 const CLI_BIN_PATH = resolve(REPO_ROOT, "apps", "cli", "src", "bin.ts");
 const FORWARD_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 const SIGNAL_ESCALATE_MS = 3_000;
+const PORT_RELEASE_TIMEOUT_MS = 3_000;
+const PORT_POLL_MS = 50;
 
 const isErrorCode = (err: unknown, code: string): boolean => err instanceof Error && "code" in err && err.code === code;
 type CleanTargetCheck = { readonly ok: true; readonly exists: boolean } | { readonly ok: false; readonly reason: string };
@@ -146,6 +149,50 @@ function writeIgnoredHcSessionNotice(plan: RealVerifyPlan): void {
   }
 }
 
+function isPortListening(port: number): Promise<boolean> {
+  return new Promise<boolean>((resolvePromise) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    const finish = (open: boolean): void => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolvePromise(open);
+    };
+    socket.setTimeout(300);
+    socket.once("connect", () => { finish(true); });
+    socket.once("timeout", () => { finish(false); });
+    socket.once("error", () => { finish(false); });
+  });
+}
+
+const PORT_SLEEP_GATE = new Int32Array(new SharedArrayBuffer(4));
+
+async function waitForPortReleased(port: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (await isPortListening(port)) {
+    if (Date.now() >= deadline) return false;
+    Atomics.wait(PORT_SLEEP_GATE, 0, 0, PORT_POLL_MS);
+  }
+  return true;
+}
+
+async function stopInstanceForegroundProcesses(plan: RealVerifyPlan): Promise<boolean> {
+  const record = await readInstanceRecord(plan.instanceDir);
+  if (record === null || record.instanceName !== plan.instanceName) return true;
+  const termResult = await stopRecordedInstanceProcesses(record);
+  if (!termResult.ok) {
+    const summary = termResult.failures
+      .map((f) => `${f.role} pid=${String(f.pid)} (${f.reason}: ${f.detail})`)
+      .join("; ");
+    process.stderr.write(`[verify:real] failed to stop recorded process(es) for instance ${plan.instanceName}: ${summary}; keeping instance directory "${plan.instanceDir}" so you can retry --clean\n`);
+    return false;
+  }
+  if (termResult.signaledPids.length > 0 && !(await waitForPortReleased(plan.port, PORT_RELEASE_TIMEOUT_MS))) {
+    process.stderr.write(`[verify:real] port ${String(plan.port)} for instance ${plan.instanceName} is still listening after stopping recorded process(es) [${termResult.signaledPids.join(", ")}]; keeping instance directory "${plan.instanceDir}" so you can retry --clean\n`);
+    return false;
+  }
+  return true;
+}
+
 async function runClean(plan: RealVerifyPlan): Promise<number> {
   const preCheck = await assertSafeCleanTarget(plan);
   if (!preCheck.ok) { process.stderr.write(`${preCheck.reason}\n`); return 1; }
@@ -155,6 +202,7 @@ async function runClean(plan: RealVerifyPlan): Promise<number> {
   }
   process.stderr.write(`[verify:real] clean instance=${plan.instanceName} dir=${plan.instanceDir} service=${plan.serviceName} session=${plan.hcSession}\n`);
   writeIgnoredHcSessionNotice(plan);
+  if (!(await stopInstanceForegroundProcesses(plan))) return 1;
   const uninstallCode = await spawnOrcaCli(["service", "uninstall"], plan.verifyEnv);
   if (uninstallCode !== 0) return uninstallCode;
   const stopResult = await stopHerdrCoreSession(plan);
