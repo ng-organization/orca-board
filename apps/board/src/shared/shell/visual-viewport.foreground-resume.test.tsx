@@ -225,6 +225,18 @@ function openKeyboardInComposer(env: PatchedPhoneEnvironment, visibleHeightPx = 
   return shell;
 }
 
+/** 记下外壳每一次改样式之前的样子：回调是事后才跑的，只读当下的高度看不到中途闪的那一下。 */
+function watchShellStyle(shell: HTMLElement): () => string[] {
+  const records: MutationRecord[] = [];
+  const observer = new MutationObserver((batch) => { records.push(...batch); });
+  observer.observe(shell, { attributes: true, attributeFilter: ["style"], attributeOldValue: true });
+  return () => {
+    records.push(...observer.takeRecords());
+    observer.disconnect();
+    return [...records.map((record) => record.oldValue ?? ""), shell.getAttribute("style") ?? ""];
+  };
+}
+
 function expectFullScreenShell(shell: HTMLElement, contextLabel: string): void {
   expect(
     [
@@ -278,9 +290,7 @@ it("不变式 2：焦点仍在能打字的地方且键盘真开着时，回到�
         env.vv.emit("resize");
         vi.advanceTimersByTime(PAST_TWO_FRAMES_MS);
       });
-      const observedHeights: string[] = [];
-      const styleObserver = new MutationObserver(() => { observedHeights.push(shell.style.height); });
-      styleObserver.observe(shell, { attributes: true, attributeFilter: ["style"] });
+      const readStyles = watchShellStyle(shell);
 
       act(() => {
         if (route === "background_visibility" || route === "alert_from_background") env.setVisibility("hidden");
@@ -289,11 +299,12 @@ it("不变式 2：焦点仍在能打字的地方且键盘真开着时，回到�
         box.dispatchEvent(new Event("input", { bubbles: true }));
         vi.advanceTimersByTime(PAST_TWO_FRAMES_MS);
       });
-      styleObserver.disconnect();
+      const seenStyles = readStyles();
 
       expect([shell.style.height, shell.classList.contains(KEYBOARD_OPEN_CLASS), shell.dataset["keyboardOpen"]], `${route}:${testId}`)
         .toEqual([`${String(STALE_KEYBOARD_HEIGHT_PX)}px`, true, "true"]);
-      expect(observedHeights.filter((h) => h === ""), `${route}:${testId} 不得闪回空行内高度`).toEqual([]);
+      expect(seenStyles.filter((style) => !style.includes(`height: ${String(STALE_KEYBOARD_HEIGHT_PX)}px`)), `${route}:${testId} 不得闪回空行内高度`)
+        .toEqual([]);
       expect(document.querySelectorAll(".board-shell")).toHaveLength(1);
       cleanup();
     }
@@ -425,4 +436,88 @@ it("抓埋错（把一直是旧的高度当真）：回到前台后高度一直�
     vi.advanceTimersByTime(PAST_TWO_FRAMES_MS);
   });
   expectFullScreenShell(shell, "键盘收起后清空行内高度与偏移，交回样式表处理顶底安全区");
+});
+
+type LaterFocusOrder =
+  | "回来时焦点还在发话框、之后才离开"
+  | "回来时焦点所在的输入框随后随切对话卸掉"
+  | "回来时没焦点、之后进过一次发话框又离开"
+  | "回来时没焦点、系统发了 resize 但给的还是旧数"
+  | "回来以后回列表再进对话页（外壳重新绑定）";
+
+it.each([
+  "回来时焦点还在发话框、之后才离开",
+  "回来时焦点所在的输入框随后随切对话卸掉",
+  "回来时没焦点、之后进过一次发话框又离开",
+  "回来时没焦点、系统发了 resize 但给的还是旧数",
+  "回来以后回列表再进对话页（外壳重新绑定）",
+] as const satisfies readonly LaterFocusOrder[])("系统一直给旧数、焦点不在能打字的地方时不压矮页面：%s", (order) => {
+  const env = installPhoneViewport();
+  const view = render(<ConversationShellProbe />);
+  const shell = openKeyboardInComposer(env);
+  const composer = screen.getByTestId("composer-box");
+  const oldBox = document.createElement("textarea");
+  act(() => {
+    env.setVisibility("hidden");
+    if (order === "回来时焦点所在的输入框随后随切对话卸掉") {
+      shell.appendChild(oldBox);
+      oldBox.focus();
+    } else if (order !== "回来时焦点还在发话框、之后才离开") {
+      composer.blur();
+    }
+    env.triggerReturn("alert_from_background");
+    if (order === "回来时没焦点、系统发了 resize 但给的还是旧数") env.vv.emit("resize");
+    vi.advanceTimersByTime(SETTLE_WINDOW_MS);
+    if (order === "回来时没焦点、之后进过一次发话框又离开") {
+      composer.focus();
+      vi.advanceTimersByTime(PAST_TWO_FRAMES_MS);
+    }
+    if (order === "回来时焦点所在的输入框随后随切对话卸掉") {
+      oldBox.remove();
+      window.dispatchEvent(new Event("scroll"));
+    } else {
+      composer.blur();
+    }
+    vi.advanceTimersByTime(SETTLE_WINDOW_MS);
+  });
+  if (order === "回来以后回列表再进对话页（外壳重新绑定）") {
+    view.unmount();
+    render(<ConversationShellProbe />);
+    act(() => { vi.advanceTimersByTime(SETTLE_WINDOW_MS); });
+  }
+  expectFullScreenShell(screen.getByTestId("detail-shell"), order);
+  expect(window.scrollY, order).toBe(0);
+});
+
+it("回到前台后键盘还开着，焦点从发话框挪到改名框：外壳全程不闪回整屏（#1194）", () => {
+  const env = installPhoneViewport();
+  render(<ConversationShellProbe />);
+  const shell = openKeyboardInComposer(env);
+  act(() => {
+    env.setVisibility("hidden");
+    env.triggerReturn("background_visibility");
+    vi.advanceTimersByTime(SETTLE_WINDOW_MS);
+  });
+  const readStyles = watchShellStyle(shell);
+  act(() => {
+    screen.getByTestId("rename-box").focus();
+    vi.advanceTimersByTime(SETTLE_WINDOW_MS);
+  });
+  expect(readStyles().filter((style) => !style.includes(`height: ${String(STALE_KEYBOARD_HEIGHT_PX)}px`))).toEqual([]);
+});
+
+it("系统的数过了三秒还在变：接着量，直到稳下来（量到最后那个数）", () => {
+  const env = installPhoneViewport();
+  render(<ConversationShellProbe />);
+  const shell = openKeyboardInComposer(env, CANDIDATE_BAR_HEIGHT_PX);
+  act(() => {
+    env.setVisibility("hidden");
+    env.triggerReturn("background_visibility");
+    vi.advanceTimersByTime(2_500);
+    env.vv.height = CANDIDATE_BAR_HEIGHT_PX + 12;
+    vi.advanceTimersByTime(600);
+    env.vv.height = STALE_KEYBOARD_HEIGHT_PX;
+    vi.advanceTimersByTime(SETTLE_WINDOW_MS);
+  });
+  expect(shell.style.height).toBe(`${String(STALE_KEYBOARD_HEIGHT_PX)}px`);
 });
