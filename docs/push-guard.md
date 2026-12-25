@@ -46,6 +46,11 @@
   - 别的普通推送照旧，包括设置把它带到别人分支的。
   - 主干指 `main`，加上本地记着的远端主干名（`refs/remotes/<远端>/HEAD`），没有这条记录就只认 `main`。
   - 判断只有一份，是 `@orca-board/outbound-args` 的 `judgeGitPush`。替身看命令和仓库设置时判一次，推送前钩子收到 `git` 真要更新的分支时再判一次。防泄露检查一道不少。
+- **带只许推本机记号的角色，推到本机以外一律拒**：
+  - **变量名与取值**：环境变量 `ORCA_BOARD_PUSH_LOCAL_ONLY`。设为 `1` 时开启「只许推本机」（单独生效，不依赖 `ORCA_ROLE` 是否同时设置；与 `ORCA_ROLE` 同时存在时两道检查一并生效，放行后照常跑防泄露扫描与角色分支检查）。未设置或设为空字符串 `""` 视为没带记号，行为与平常完全一致；设为其他非空值（如 `0`、`true` 等）一律按无法识别拒绝推送，不静默当成未设置放行。只限制 `git push`，`fetch`、`pull`、`clone`、`status`、`diff`、`log`、`rev-parse` 等取代码和看状态的命令不受影响。
+  - **启动前找全全部目标地址**：在启动真 `git push` 之前（含展开别名、全局 `-C <目录>`、`--repo=<目标>` 及 `--` 后的位置参数），替身先找出本次推送实际要去的所有目标地址——没写远端时按 Git 推送默认顺序（`branch.<当前分支>.pushRemote` → `remote.pushDefault` → `branch.<当前分支>.remote` → 唯一远端或 `origin`）确定；目标是已配置远端名时，若设了 `remote.<name>.pushurl` 只看全部 `pushurl`（不看仅取代码用的 `url`），未设 `pushurl` 则看全部 `remote.<name>.url`，并计入生效的 `url.<base>.pushInsteadOf` 与 `url.<base>.insteadOf` 改写；目标是直接写的地址或路径时同样先计入 `pushInsteadOf` / `insteadOf` 改写。全部目标地址都确认为本机路径才放行，并在注入的 `pre-push` 钩子里对真 `git` 传来的推送地址再核对一次（转交仓库自身 `pre-push` 钩子前剥离该变量）；只要任一地址不在本机或无法识别，整次拒绝，排在前面的本机裸仓库也不会被写入任何引用。
+  - **什么算本机路径（正例白名单，其余一律拒）**：只放行非空且能确认为本机文件系统路径的目标——绝对路径 `/...`（不含 `//...` 网络共享路径）、显式相对路径 `./...`、`../...`、`.`、`..`，以及不带远端主机的 `file:///...` 或 `file://localhost/...`。凡带其他协议头（`https://`、`http://`、`ssh://`、`git://` 或任意 `scheme://`）、带 `file://<非本机主机>/...`、带 Git 远端辅助传输协议 `transport::address`（含 `::`，哪怕后面是本机路径）、第一个 `/` 前含 `:` 的 SCP 写法（`git@host:path` 或裸 `host:path`）、不带 `./` 或 `../` 前缀的裸名字、未配置的远端名、空地址、开启子模块递归推送（`--recurse-submodules=on-demand|only`）、配置了外部 `remote.<name>.vcs` 或读不出仓库配置的情形，一律拒绝。
+  - **拒了找谁**：替身以非 0 退出码拦下，并在标准错误写明 `已拦下 git push`、因只许推本机限制被拒，以及**需要往外推请交给负责人或工人推送**。
 - **保留仓库自己的钩子**：
   - 非 `push` 命令完全不碰 `core.hooksPath`，仓库的 `pre-commit`、`commit-msg` 等钩子照常原生运行。
   - `push` 过完防泄露检查后，恢复 `GIT_CONFIG_PARAMETERS` 并把原参数与标准输入原样转交给仓库自己的 `pre-push` 钩子（无论是局部 `core.hooksPath` 如 `.githooks`/husky，还是默认 `.git/hooks/pre-push`）。

@@ -4,6 +4,7 @@ import { isExecutableFile, verifyExplicitRealBinary } from "../scan/fs-binary.ts
 import { checkBinaryPathTrust, type PathTrustPolicy } from "../scan/path-trust.ts";
 import { isIgnorableFsProbeError, redactHomePrefix } from "../scan/types.ts";
 import { OWNER_QUOTE_PASS_ENV } from "../owner-quote/owner-quote-pass.ts";
+import { LOCAL_ONLY_PUSH_ENV } from "./local-only-push.ts";
 
 export const REINSTALL_SHIMS_HINT =
   "请运行 node tools/install-shims.ts 重新安装防泄露替身（见 docs/push-guard.md 与 docs/outbound-guard.md）。";
@@ -174,6 +175,7 @@ export function stripShimInternalEnv(
   delete cleaned["ORCA_BOARD_SHIM_DIGEST"];
   delete cleaned["ORCA_BOARD_SHIM_VERSION"];
   Reflect.deleteProperty(cleaned, OWNER_QUOTE_PASS_ENV);
+  Reflect.deleteProperty(cleaned, LOCAL_ONLY_PUSH_ENV);
   return cleaned;
 }
 

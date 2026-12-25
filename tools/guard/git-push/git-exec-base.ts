@@ -5,6 +5,7 @@ import { sanitizeGitEnv, type GitAliasLookupFn } from "@orca-board/outbound-args
 import type { PrePushUpdate } from "../scan/types.ts";
 import { formatRoleRefusal, readPushRole, refuseRoleCommand, refuseRoleUpdates } from "../role-push/role-push.ts";
 import type { GitCommandPlan } from "./git-push-args.ts";
+import { blockLocalOnlyCommand } from "./local-only-push.ts";
 
 export function createGitAliasConfigLookup(
   realGit: string,
@@ -79,8 +80,11 @@ function createRoleGitReader(realGit: string, ctx: RolePushContext): Parameters<
   return (gitArgs) => captureStdout(realGit, gitArgs, ctx.cwd, env);
 }
 
-/** 角色在推、命令又不许：写明原因，返回 true。人在推一律返回 false，也不起 git。 */
+/** 角色在推、命令又不许（或带了只许推本机记号却推向外面）：写明原因，返回 true。人在推且未带记号一律返回 false，也不起 git。 */
 export async function blockRoleCommand(plan: GitCommandPlan, realGit: string, ctx: RolePushContext): Promise<boolean> {
+  if (plan.kind === "push" && (await blockLocalOnlyCommand(plan, createRoleGitReader(realGit, ctx), ctx))) {
+    return true;
+  }
   const role = readPushRole(ctx.env);
   if (role === undefined || plan.kind === "passthrough" || plan.pushArgs === undefined) return false;
   const push = { globalArgs: plan.kind === "push" ? plan.globalArgs : [], pushArgs: plan.pushArgs };
