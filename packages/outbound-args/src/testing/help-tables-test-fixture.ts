@@ -7,6 +7,7 @@ import { delimiter, join } from "node:path";
 const GH_FLAG_REF_METAVAR_RE = /^--[a-z0-9][a-z0-9-]*$/u;
 const SCRIPT_HEAD_BYTES = 8192;
 const HELP_CONCURRENCY = 16;
+const GIT_PROCESS_TIMEOUT_MS = 10_000;
 const WISH_BIN_NAME_RE = /^wish(?:\d+(?:\.\d+)*)?$/iu;
 const HELP_ALL_ALIASES_HEADER_RE = /^(?:command aliases\b|命令别名)/iu;
 const HELP_ALL_ENTRY_RE = /^ {1,8}([^\s]+)(?:\s|$)/u;
@@ -56,7 +57,9 @@ interface ShellScanCursor {
 
 interface GitExecResult {
   readonly exitError: Error | null;
-  readonly spawnError: Error | null;
+  readonly abnormalError: Error | null;
+  readonly timedOut: boolean;
+  readonly signal: NodeJS.Signals | null;
   readonly stdout: string;
   readonly stderr: string;
 }
@@ -109,12 +112,27 @@ function invokeGitProcess(
     const child = execFile(
       gitBin,
       args,
-      { encoding: "utf8", timeout: 4000, maxBuffer: 4 * 1024 * 1024, env: childEnv },
+      {
+        encoding: "utf8",
+        timeout: GIT_PROCESS_TIMEOUT_MS,
+        maxBuffer: 4 * 1024 * 1024,
+        env: childEnv,
+      },
       (err, stdout, stderr) => {
-        const isSpawnFailure = err !== null && typeof err.code === "string";
+        const timedOut = err?.killed === true || child.killed;
+        const signal = err?.signal ?? child.signalCode ?? null;
+        const hasNormalExitCode =
+          !timedOut &&
+          signal === null &&
+          (err === null || typeof err.code === "number");
+        const abnormalError = hasNormalExitCode
+          ? null
+          : (err ?? new Error(`git ${args.join(" ")} terminated abnormally`));
         resolvePromise({
           exitError: err,
-          spawnError: isSpawnFailure ? err : null,
+          abnormalError,
+          timedOut,
+          signal,
           stdout,
           stderr,
         });
@@ -130,8 +148,11 @@ async function runRequiredGitStdout(
   childEnv: NodeJS.ProcessEnv,
 ): Promise<string> {
   const out = await invokeGitProcess(gitBin, args, childEnv);
-  if (out.exitError !== null) {
-    throw new Error(`git ${args.join(" ")} failed: ${out.exitError.message}`);
+  const failure = out.exitError ?? out.abnormalError;
+  if (failure !== null) {
+    throw new Error(`git ${args.join(" ")} failed: ${failure.message}`, {
+      cause: failure,
+    });
   }
   return out.stdout;
 }
@@ -463,14 +484,35 @@ async function runPool<T, R>(
   return out;
 }
 
+function formatSubcommandHelpError(
+  cmd: string,
+  out: GitExecResult,
+  cause: Error,
+): Error {
+  if (out.timedOut) {
+    const sigNote = out.signal !== null ? ` (signal ${out.signal})` : "";
+    return new Error(
+      `git ${cmd} -h timed out after ${String(GIT_PROCESS_TIMEOUT_MS)}ms${sigNote}: ${cause.message}`,
+      { cause },
+    );
+  }
+  if (out.signal !== null) {
+    return new Error(
+      `git ${cmd} -h terminated by signal ${out.signal}: ${cause.message}`,
+      { cause },
+    );
+  }
+  return new Error(`git ${cmd} -h failed: ${cause.message}`, { cause });
+}
+
 async function collectSingleSubcommandHelp(
   gitBin: string,
   cmd: string,
   childEnv: NodeJS.ProcessEnv,
 ): Promise<GitSubcommandHelpEntry> {
   const out = await invokeGitProcess(gitBin, [cmd, "-h"], childEnv);
-  if (out.spawnError !== null) {
-    throw out.spawnError;
+  if (out.abnormalError !== null) {
+    throw formatSubcommandHelpError(cmd, out, out.abnormalError);
   }
   return { cmd, helpText: `${out.stdout}\n${out.stderr}` };
 }
