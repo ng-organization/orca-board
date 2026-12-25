@@ -33,6 +33,8 @@ export interface ConversationScrollView {
   readonly resizeViewport: (px: number) => void;
   /** 内容变矮（收起、撤掉重复气泡）：高度减少、scrollTop 压到新底边，并带一处 DOM 改动；scroll 事件同样等下一次 settle。 */
   readonly shrinkContent: (px: number) => void;
+  /** 内容悄悄长高：带一处 DOM 改动但没有内容更新通知，也不发 scroll。 */
+  readonly growSilently: (px: number) => void;
   readonly bottomTop: () => number;
 }
 
@@ -146,7 +148,11 @@ function installScrollModel(el: HTMLElement) {
     setTop(m.top);
     el.firstElementChild?.setAttribute("data-shrunk-px", String(px));
   };
-  return { grow: (px: number) => { m.scrollHeight += px; }, shrink, resize, flushScroll, bottomTop: maxTop };
+  const growSilently = (px: number): void => {
+    m.scrollHeight += px;
+    el.firstElementChild?.setAttribute("data-silent-grow-px", String(px));
+  };
+  return { grow: (px: number) => { m.scrollHeight += px; }, growSilently, shrink, resize, flushScroll, bottomTop: maxTop };
 }
 
 /**
@@ -201,7 +207,7 @@ export function mountConversation(options: {
   };
   const forceScrollBottom = (): void => { live.nonce += 1; commit(GROWTH_PX); };
   const userScrollTo = (top: number): void => { scroller.scrollTop = top; settle(); };
-  return { scroller, settle, run, forceScrollBottom, userScrollTo, resizeViewport: model.resize, shrinkContent: model.shrink, bottomTop: model.bottomTop };
+  return { scroller, settle, run, forceScrollBottom, userScrollTo, resizeViewport: model.resize, shrinkContent: model.shrink, growSilently: model.growSilently, bottomTop: model.bottomTop };
 }
 
 export function selectionChanged(change: () => void): void {

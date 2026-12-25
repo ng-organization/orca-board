@@ -1,18 +1,8 @@
 // @vitest-environment happy-dom
 // 验收测试：对话页分步上划、暂停期间高度悄悄变化、流式更新先到及选区期间收起等场景的跟底行为。
 // 只碰外部可见行为：滚动区 scrollTop、「有新消息」胶囊与 document 选区。
-import {
-  AgentIdSchema,
-  AgentSummarySchema,
-  ConversationEventSchema,
-  GetConversationOutputSchema,
-} from "@orca-board/contract";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConversationMessageList } from "../../conversation/messages/ConversationMessageList.tsx";
-import { createConversationStore } from "../../conversation/session/conversation-store.ts";
-import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import {
   AT_BOTTOM_SCROLL_TOP_PX,
   clearSelection,
@@ -39,10 +29,6 @@ const POINTERS: readonly Pointer[] = ["coarse", "fine"];
 const FOLLOW_GROW_PX = 120;
 const KEYBOARD_UP_HEIGHT_PX = 300;
 const KEYBOARD_DOWN_HEIGHT_PX = 400;
-const INITIAL_SCROLL_HEIGHT_PX = 600;
-const INITIAL_CLIENT_HEIGHT_PX = 400;
-const SETTLE_MS = 1000;
-const noop = (): void => undefined;
 
 const originalMatchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia");
 
@@ -65,168 +51,6 @@ function mountDefault() {
     replyText: REPLY_TEXT,
     outsideText: OUTSIDE_TEXT,
   });
-}
-
-// 仅用于需要「无内容更新通知的悄悄变高」的场景，让夹具内部的夹紧逻辑看到真实 scrollHeight。
-function mountSilentHeightView() {
-  const store = createConversationStore();
-  store.applyInitialPage(
-    GetConversationOutputSchema.parse({
-      agentId: "m1:t1",
-      serverTime: "2026-12-20T08:00:05.000Z",
-      conversationSeq: 1,
-      hasPreviousSessions: false,
-      mode: "conversation",
-      sessionId: "sess-split",
-      isCurrentSession: true,
-      olderCursor: null,
-      hasMoreOlder: false,
-      blocks: [
-        {
-          id: "b-r1",
-          sessionId: "sess-split",
-          timestamp: "2026-12-20T08:00:02.000Z",
-          kind: "assistant_reply",
-          text: REPLY_TEXT,
-          isError: false,
-          truncated: false,
-          outputId: null,
-        },
-        {
-          id: "b-live",
-          sessionId: "sess-split",
-          timestamp: "2026-12-20T08:00:03.000Z",
-          kind: "assistant_reply",
-          text: "Streaming initial text.",
-          isError: false,
-          truncated: false,
-          outputId: null,
-        },
-      ],
-    }),
-  );
-  const agent = AgentSummarySchema.parse({
-    id: "m1:t1",
-    terminalId: "m1:t1",
-    machineCode: "m1",
-    machineLabel: "box",
-    projectId: "repo:1111111111111111",
-    name: "worker",
-    parentTerminalId: null,
-    roleLabel: null,
-    groupLabel: null,
-    provider: "claude_code",
-    status: "working",
-    waitingKind: null,
-    statusSince: "2026-12-20T08:00:00.000Z",
-    activity: "pnpm test",
-    turnSeq: 1,
-  });
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const apiBundle = createBoardApiClient({
-    baseUrl: "http://127.0.0.1:47130",
-    getToken: () => "tok-split",
-    fetch: () => Promise.resolve(new Response("Not Found", { status: 404 })),
-  });
-  const view = () => (
-    <QueryClientProvider client={queryClient}>
-      <ConversationMessageList
-        locale="zh-CN"
-        apiBundle={apiBundle}
-        agentId={AgentIdSchema.parse("m1:t1")}
-        agent={agent}
-        referenceNowMs={Date.parse("2026-12-20T08:00:15.000Z")}
-        snapshot={store.getSnapshot()}
-        forceScrollBottomNonce={0}
-        onLoadOlder={noop}
-        onOpenSession={noop}
-        onOpenTerminalFallback={noop}
-        onUnauthorized={noop}
-        onVersionMismatch={noop}
-      />
-    </QueryClientProvider>
-  );
-  const { rerender } = render(view());
-  const scroller = screen.getByTestId("conversation-scroll");
-  const metrics = {
-    scrollHeight: INITIAL_SCROLL_HEIGHT_PX,
-    clientHeight: INITIAL_CLIENT_HEIGHT_PX,
-    top: 0,
-    pending: false,
-  };
-  let seq = 1;
-  const maxTop = (): number => Math.max(0, metrics.scrollHeight - metrics.clientHeight);
-  const setTop = (value: number): void => {
-    const next = Math.min(Math.max(0, value), maxTop());
-    if (next !== metrics.top) {
-      metrics.top = next;
-      metrics.pending = true;
-    }
-  };
-  Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => metrics.scrollHeight });
-  Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => metrics.clientHeight });
-  Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => metrics.top, set: setTop });
-  const flushScroll = (): void => {
-    for (let i = 0; i < 5 && metrics.pending; i += 1) {
-      metrics.pending = false;
-      fireEvent.scroll(scroller);
-    }
-  };
-  const settle = (): void => {
-    for (let i = 0; i < 3; i += 1) {
-      act(() => {
-        vi.advanceTimersByTime(SETTLE_MS);
-      });
-      flushScroll();
-    }
-  };
-  scroller.scrollTop = maxTop();
-  settle();
-  return {
-    scroller,
-    settle,
-    bottomTop: maxTop,
-    userScrollTo: (top: number) => {
-      scroller.scrollTop = top;
-      settle();
-    },
-    resizeViewport: (px: number) => {
-      metrics.clientHeight = px;
-      setTop(metrics.top);
-    },
-    growSilently: async (px: number) => {
-      metrics.scrollHeight += px;
-      scroller.firstElementChild?.setAttribute("data-silent-grow-px", String(px));
-      await Promise.resolve();
-    },
-    append: (growPx: number) => {
-      seq += 1;
-      store.applyEvent(
-        ConversationEventSchema.parse({
-          seq,
-          serverTime: "2026-12-20T08:00:10.000Z",
-          agentId: "m1:t1",
-          sessionId: "sess-split",
-          kind: "conversation_blocks_appended",
-          blocks: [
-            {
-              id: `b-next-${String(seq)}`,
-              sessionId: "sess-split",
-              timestamp: "2026-12-20T08:00:10.000Z",
-              kind: "assistant_reply",
-              text: `Appended reply ${String(seq)}`,
-              isError: false,
-              truncated: false,
-              outputId: null,
-            },
-          ],
-        }),
-      );
-      metrics.scrollHeight += growPx;
-      rerender(view());
-      settle();
-    },
-  };
 }
 
 // 标准1：分两步往上挪（前一段已报滚动、后一段未报），来新内容时页面不动、「有新消息」还在。
@@ -274,11 +98,12 @@ it.each(THREE_STEP_CASES)(
 // 标准4：暂停跟底期间人往上翻过，内容高度悄悄变高（无内容更新通知）后，可视区长高压不动位置，取消选中仍不得拽回底部。
 it("标准4 选区暂停期间先往上翻 40px 已报滚动、内容悄悄变高后可视区长高并再划 30px 未报，取消选区不拽回且保留「有新消息」", async () => {
   mockPointer("coarse");
-  const view = mountSilentHeightView();
+  const view = mountDefault();
   selectInReply("coarse", BOLD_PICK);
-  view.append(48);
+  view.run("append");
   view.userScrollTo(AT_BOTTOM_SCROLL_TOP_PX - 40);
-  await view.growSilently(200);
+  view.growSilently(200);
+  await Promise.resolve();
   view.resizeViewport(600);
   const targetTop = AT_BOTTOM_SCROLL_TOP_PX - 70;
   view.scroller.scrollTop = targetTop;
@@ -290,12 +115,13 @@ it("标准4 选区暂停期间先往上翻 40px 已报滚动、内容悄悄变�
 
 it("标准4 选区暂停期间未报滚动往上翻 80px、内容悄悄变高后可视区长高，取消选区不拽回且保留「有新消息」", async () => {
   mockPointer("coarse");
-  const view = mountSilentHeightView();
+  const view = mountDefault();
   selectInReply("coarse", BOLD_PICK);
-  view.append(48);
+  view.run("append");
   const targetTop = AT_BOTTOM_SCROLL_TOP_PX - 80;
   view.scroller.scrollTop = targetTop;
-  await view.growSilently(200);
+  view.growSilently(200);
+  await Promise.resolve();
   view.resizeViewport(600);
   selectionChanged(clearSelection);
   view.settle();
@@ -305,13 +131,14 @@ it("标准4 选区暂停期间未报滚动往上翻 80px、内容悄悄变高后
 
 it("标准4 未选文字时先往上翻 40px 已报滚动、内容悄悄变高后可视区长高并再划 40px 未报，来新内容不拽回且保留「有新消息」", async () => {
   mockPointer("coarse");
-  const view = mountSilentHeightView();
+  const view = mountDefault();
   view.userScrollTo(AT_BOTTOM_SCROLL_TOP_PX - 40);
-  await view.growSilently(200);
+  view.growSilently(200);
+  await Promise.resolve();
   view.resizeViewport(600);
   const targetTop = AT_BOTTOM_SCROLL_TOP_PX - 80;
   view.scroller.scrollTop = targetTop;
-  view.append(48);
+  view.run("append");
   expect(view.scroller.scrollTop).toBe(targetTop);
   expect(queryPill()).not.toBeNull();
 });
