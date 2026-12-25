@@ -10,6 +10,8 @@ import {
 
 const STYLES_CSS = readTextFile(new URL("../../styles.css", import.meta.url));
 const STYLES_URL = new URL("../../styles.css", import.meta.url);
+/** 整个高度直接拿视口单位算（100vh、calc(100dvh - …)）；min()、max() 里拿它当上下限的不算。 */
+const BARE_VIEWPORT_HEIGHT_RE = /^(?:calc\(\s*)?100[dsl]?vh\b/u;
 const INDEX_HTML = readTextFile(new URL("../../../index.html", import.meta.url));
 
 const NON_TEXT_INPUT_TYPES = [
@@ -217,12 +219,20 @@ describe("#690 styles.css cascade under < 768px and >= 768px standalone/fullscre
         for (const prop of ["height", "max-height"] as const) {
           const resolved = resolveCascadePropertyValue(cascade, mobileCtx, selectors, prop);
           expect(resolved?.value, `${selectors.join("+")} ${prop} in 390px ${displayMode}`).toBeDefined();
+          expect(resolved?.value, `${selectors.join("+")} ${prop} in 390px ${displayMode}`).not.toMatch(BARE_VIEWPORT_HEIGHT_RE);
         }
         const resolvedMinHeight = resolveCascadePropertyValue(cascade, mobileCtx, selectors, "min-height");
         expect(resolvedMinHeight?.value ?? "").not.toMatch(DVH_VALUE_RE);
       }
       const desktopCtx = { viewportWidthPx: 1280, displayMode };
       expect(resolveCascadePropertyValue(cascade, desktopCtx, [".board-shell"], "min-height")?.value).toBeDefined();
+      for (const [selector, prop] of [
+        [".board-shell", "min-height"], [".board-shell:has(.board-phone-bar)", "height"], [".board-shell:has(.board-phone-bar)", "max-height"],
+        [".board-sidebar", "height"], [".board-sidebar", "max-height"],
+      ] as const) {
+        const resolved = resolveCascadePropertyValue(cascade, desktopCtx, [selector], prop);
+        expect(resolved?.value, `${selector} ${prop} in 1280px ${displayMode}`).not.toMatch(BARE_VIEWPORT_HEIGHT_RE);
+      }
       expect(resolveCascadePropertyValue(cascade, desktopCtx, [".board-shell"], "height")).toBeUndefined();
       expect(resolveCascadePropertyValue(cascade, desktopCtx, [".board-shell"], "max-height")).toBeUndefined();
     }

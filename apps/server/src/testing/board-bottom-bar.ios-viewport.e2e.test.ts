@@ -102,6 +102,8 @@ async function checkIpadSidebarWithinScreen(page: Page, where: string): Promise<
     `${where}：左栏底边不超过可见高度（${sidebarBox.bottom.toFixed(1)} ≤ ${String(IPAD_OPAQUE_STANDALONE_ENV.viewport.height)}）`,
   ).toBeLessThanOrEqual(IPAD_OPAQUE_STANDALONE_ENV.viewport.height + 1);
   const bar = await measureBar(page, "page");
+  const buttonGap = IPAD_OPAQUE_STANDALONE_ENV.viewport.height - Math.max(...bar.buttons.map((button) => button.box.bottom));
+  expect.soft(buttonGap, `${where}：左栏底栏的按钮让开底部横条`).toBeGreaterThanOrEqual(IPAD_OPAQUE_STANDALONE_ENV.safeBottomPx - 0.5);
   expect.soft(
     bar.box.bottom,
     `${where}：左栏底栏不超过可见高度（${bar.box.bottom.toFixed(1)} ≤ ${String(IPAD_OPAQUE_STANDALONE_ENV.viewport.height)}）`,
