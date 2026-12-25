@@ -62,10 +62,12 @@ function expectCopyFollowsDictionary(locale: Locale, copy: string): void {
   expect(PROJECT_NAMES.filter((name) => copy.includes(name)), "项目名不进这一行").toEqual([]);
 }
 
-it.each([
+const MULTI_SUMMARY_CASES = [
   { device: "desktop", locale: "en" },
   { device: "iphone_standalone", locale: "zh-CN" },
-] satisfies readonly { device: SummaryDevice; locale: Locale }[])("$device，$locale：别的 3 个 AI 等你、1 个出错，顶部只有一行，按状态写个数（3 个等你、1 个出错），不写名字、不一条一行", async ({ device, locale }) => {
+] as const satisfies readonly { device: SummaryDevice; locale: Locale }[];
+
+it.each(MULTI_SUMMARY_CASES)("$device，$locale：别的 3 个 AI 等你、1 个出错，顶部只有一行，按状态写个数（3 个等你、1 个出错），不写名字、不一条一行", async ({ device, locale }) => {
   const board = await inViewedConversation(device, SCENE, locale);
   const others = [LEAD, DESIGNER, PLANNER, CHECKER];
   needsYou(board, LEAD, NEEDS_APPROVAL);
@@ -84,6 +86,24 @@ it.each([
   expectCopyFollowsDictionary(locale, copy);
   expectUnobtrusive(summary);
   expectIconDismiss(locale, summary);
+});
+
+it.each(MULTI_SUMMARY_CASES)("$device，$locale：别的 3 个 AI 都是出错、没有一个在等你，汇总只写「3 个 AI 出错」，不写等你、不重复写第二段出错", async ({ device, locale }) => {
+  const board = await inViewedConversation(device, SCENE, locale);
+  for (const spec of [LEAD, DESIGNER, CHECKER]) needsYou(board, spec, HAS_ERROR);
+
+  const summary = await theSummary(board, (copy) => countPattern(locale, 3).test(copy), "写着 3 个出错");
+  const expectedLead = `${t(locale, "board.page_alert_summary_lead", { count: 3 })}${t(locale, "board.status_error")}`;
+  expect(partOf(summary, "page-alert-summary-open").textContent.trim(), "整句只写 3 个 AI 出错").toBe(expectedLead);
+  expect(
+    [...summary.querySelectorAll("[data-summary-status]")].map((el) => el.getAttribute("data-summary-status")),
+    "只有一个 error 状态词，不重复拼第二段出错、也不混进等你",
+  ).toEqual(["error"]);
+  expect(summary.querySelector(".status-dot--error")).not.toBeNull();
+  expect(summary.querySelector(".status-dot--waiting")).toBeNull();
+  expect(visibleCopyOf(summary)).not.toContain(t(locale, "board.status_waiting"));
+  expect(namesIn(regionCopy(locale), [VIEWED, LEAD, DESIGNER, CHECKER])).toEqual([]);
+  expectCopyFollowsDictionary(locale, visibleCopyOf(summary));
 });
 
 it.each([

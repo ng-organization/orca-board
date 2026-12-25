@@ -30,14 +30,32 @@ function draft(severity: AlertSeverity, first: AlertTriggeredItem, ...rest: read
 it.each([
   { waitingKind: "approval", body: "Claude · orca-board · 等你批准" },
   { waitingKind: null, body: "Claude · orca-board · 等你处理" },
-] as const)("默认中文，单条 waitingKind=$waitingKind：$body，tag 原样带上", async ({ waitingKind, body }) => {
+] as const)("默认中文，单条 waitingKind=$waitingKind：$body，title、tag、链接原样带上", async ({ waitingKind, body }) => {
   const payload = await buildAlertPushPayload(draft("waiting", { ...CLAUDE, waitingKind }));
+  expect(payload.title).toBe("orca-board");
   expect(payload.body).toBe(body);
   expect(payload.tag).toBe("agent:m1:t1");
+  expect(payload.url).toBe("/?agent=m1%3At1&focus=waiting");
+});
+
+it.each([
+  { severity: "error", locale: "zh-CN", body: "Claude · orca-board · 出错", url: "/?agent=m1%3At1&focus=error" },
+  { severity: "new_reply", locale: "zh-CN", body: "Claude · orca-board · 待查看", url: "/?agent=m1%3At1&focus=new_reply" },
+  { severity: "error", locale: "en", body: "Claude · orca-board · error", url: "/?agent=m1%3At1&focus=error" },
+  { severity: "new_reply", locale: "en", body: "Claude · orca-board · To review", url: "/?agent=m1%3At1&focus=new_reply" },
+] as const)("单条 $severity（$locale）：title 为 orca-board，链接指向对应 AI 与焦点", async ({ severity, locale, body, url }) => {
+  const payload = await buildAlertPushPayload(
+    draft(severity, { ...CLAUDE, status: severity, waitingKind: null }),
+    { locale },
+  );
+  expect(payload.title).toBe("orca-board");
+  expect(payload.body).toBe(body);
+  expect(payload.url).toBe(url);
 });
 
 it("单条等你回答：链接带上问题号", async () => {
   const payload = await buildAlertPushPayload(draft("waiting", { ...CLAUDE, waitingKind: "answer", questionId: "q:00000001" }));
+  expect(payload.title).toBe("orca-board");
   expect(payload.body).toBe("Claude · orca-board · 等你回答");
   expect(payload.url).toBe("/?agent=m1%3At1&focus=waiting&question=q%3A00000001");
 });
@@ -51,22 +69,25 @@ it("英文单条等你登录：没有问题号时链接只带 AI 和焦点；过
       return text;
     },
   });
+  expect(payload.title).toBe("orca-board");
   expect(payload.body).toBe("Claude · orca-board · waiting for login");
   expect(payload.url).toBe("/?agent=m1%3At1&focus=waiting");
   expect(fieldsSeen).toEqual(["agentName", "projectName"]);
 });
 
-it("中文合并：按项目计数，多的排前面", async () => {
+it("中文合并：title 为 orca-board，按项目计数，多的排前面", async () => {
   const reply = { status: "new_reply", waitingKind: null } as const;
   const payload = await buildAlertPushPayload(
     draft("new_reply", { ...AGY, ...reply }, { ...CLAUDE, ...reply }, { ...CLAUDE, ...reply, agentId: "m1:t3" }),
   );
+  expect(payload.title).toBe("orca-board");
   expect(payload.body).toBe("3 个 AI 待查看 · orca-board 2、todo-hub 1");
 });
 
-it("英文合并 error，链接回首页", async () => {
+it("英文合并 error，title 为 orca-board，链接回首页", async () => {
   const event = draft("error", { ...CLAUDE, status: "error", waitingKind: null }, { ...AGY, status: "new_reply", waitingKind: null });
   const payload = await buildAlertPushPayload(event, { locale: "en" });
+  expect(payload.title).toBe("orca-board");
   expect(payload.body).toBe("2 AIs error · orca-board 1, todo-hub 1");
   expect(payload.url).toBe("/");
 });

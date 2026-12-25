@@ -113,6 +113,27 @@ it("新回复还没看，同一个 AI 又等你批准：照样再提醒、再推
   expect(alerted).toEqual(["new_reply:m1:t1", "waiting:m1:t1"]);
 });
 
+it("单条出错、单条新回复与测试推送解开密文：title 都是 orca-board，单条提醒链接带对应 AI 与焦点", async () => {
+  const { service, board, subscribe, deliveredTo } = startAlerts();
+  const phone = subscribe(PHONE);
+  board.reconcile([]);
+
+  board.upsert(agentEntry("m1:t1", "error", { name: "Claude" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  board.upsert(agentEntry("m1:t2", "new_reply", { name: "Codex" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await service.sendTestPush({ deviceId: PHONE });
+
+  await waitForAlertCondition(() => {
+    expect(deliveredTo(phone)).toHaveLength(3);
+  });
+  expect(deliveredTo(phone).map((d) => ({ title: d.payload.title, tag: d.payload.tag, url: d.payload.url }))).toEqual([
+    { title: "orca-board", tag: "agent:m1:t1", url: "/?agent=m1%3At1&focus=error" },
+    { title: "orca-board", tag: "agent:m1:t2", url: "/?agent=m1%3At2&focus=new_reply" },
+    { title: "orca-board", tag: "test", url: "/" },
+  ]);
+});
+
 it("AI 提醒推手机失败要记账：前两次只计数，满 3 次要求重开并向看板告警，订阅还在", async () => {
   const { service, store, board, push, deliveryAlerts, subscribe } = startAlerts();
   subscribe(PHONE);

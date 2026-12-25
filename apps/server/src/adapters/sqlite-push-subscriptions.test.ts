@@ -93,24 +93,34 @@ it("v17 旧库只补跑 v18 起的迁移：已配对设备保留，新表能写�
   expect(withRawDb(db.dbFile, describeSchema)).toEqual(EXPECTED_SCHEMA);
 });
 
-it("订阅跨重开能读；同一设备再订阅是覆盖，不多出一行", () => {
+it("订阅跨重开能读（含 clientKind 读写与覆盖）；同一设备再订阅是覆盖，不多出一行", () => {
   const db = createPushDatabase();
   const first = db.open();
   pairThreeDevices(first);
   expect(first.getPushSubscription(PHONE)).toBeNull();
   const keys = createBrowserKeys();
   const vapidPublicKey = createVapidKeys().publicKey;
-  subscribeThreeDevices(first, { keys, vapidPublicKey });
+  expect(subscribePush(first, { deviceId: PHONE, endpoint: APPLE, keys, vapidPublicKey, clientKind: "mobile" }).clientKind).toBe("mobile");
+  expect(subscribePush(first, { deviceId: TABLET, endpoint: FCM, clientKind: null }).clientKind).toBeNull();
+  expect(subscribePush(first, { deviceId: LAPTOP, endpoint: MOZILLA, clientKind: "desktop" }).clientKind).toBe("desktop");
 
   const second = db.open();
-  expect(second.getPushSubscription(PHONE)).toMatchObject({ endpoint: APPLE, keys, vapidPublicKey, subscribed: true });
+  expect(second.getPushSubscription(PHONE)).toMatchObject({ endpoint: APPLE, keys, vapidPublicKey, clientKind: "mobile", subscribed: true });
+  expect(second.getPushSubscription(TABLET)?.clientKind).toBeNull();
+  expect(second.getPushSubscription(LAPTOP)?.clientKind).toBe("desktop");
+  expect(Object.fromEntries(second.listPushSubscriptions().map((s) => [s.deviceId, s.clientKind]))).toEqual({
+    [PHONE]: "mobile", [TABLET]: null, [LAPTOP]: "desktop",
+  });
   expect(endpointsByDevice(second)).toEqual({ [PHONE]: APPLE, [TABLET]: FCM, [LAPTOP]: MOZILLA });
-  const renewed = { endpoint: APPLE_RENEWED, keys: createBrowserKeys(), vapidPublicKey: createVapidKeys().publicKey };
-  subscribePush(second, { deviceId: PHONE, ...renewed });
+  const renewed = { endpoint: APPLE_RENEWED, keys: createBrowserKeys(), vapidPublicKey: createVapidKeys().publicKey, clientKind: "desktop" as const };
+  expect(subscribePush(second, { deviceId: PHONE, ...renewed }).clientKind).toBe("desktop");
 
   const third = db.open();
   expect(third.getPushSubscription(PHONE)).toMatchObject({ ...renewed, subscribed: true });
   expect(third.listPushSubscriptions()).toHaveLength(3);
+  expect(Object.fromEntries(third.listPushSubscriptions().map((s) => [s.deviceId, s.clientKind]))).toEqual({
+    [PHONE]: "desktop", [TABLET]: null, [LAPTOP]: "desktop",
+  });
   expect(endpointsByDevice(third)).toEqual({ [PHONE]: APPLE_RENEWED, [TABLET]: FCM, [LAPTOP]: MOZILLA });
 });
 

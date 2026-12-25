@@ -77,6 +77,38 @@ it("初始快照里已处在三类状态的 AI 只记基线，之后重复同一
   expect(h.pushTags()).toHaveLength(0);
 });
 
+it("baselineOnly: true 只记基线并撤掉在途稳住期与合并窗；后续同状态不触发，baselineOnly: false 或真正新变化照常触发", async () => {
+  const h = startEngine({ baseline: [] });
+  h.engine.onAgentUpserted({ ...agentEntry(A, "waiting:approval"), baselineOnly: true });
+  h.engine.onAgentUpserted({ ...agentEntry(B, "error"), baselineOnly: true });
+  h.engine.onAgentUpserted({ ...agentEntry(C, "new_reply", { turnSeq: 1 }), baselineOnly: true });
+  await advanceTo(10_000);
+  h.engine.onAgentUpserted(agentEntry(A, "waiting:approval", { activity: "same waiting" }));
+  h.engine.onAgentUpserted(agentEntry(B, "error", { activity: "same error" }));
+  h.engine.onAgentUpserted(agentEntry(C, "new_reply", { turnSeq: 1, activity: "same reply" }));
+  await advanceTo(20_000);
+  expect(h.alerts()).toHaveLength(0);
+  expect(h.pushTags()).toHaveLength(0);
+
+  // 已进合并窗的 B 与还在稳住期的 A 收到 baselineOnly: true 时，在途提醒一并撤掉。
+  h.engine.onAgentUpserted(agentEntry(B, "working"));
+  await advanceTo(26_000);
+  h.engine.onAgentUpserted(agentEntry(B, "error"));
+  await advanceTo(28_000);
+  h.engine.onAgentUpserted(agentEntry(A, "error"));
+  await advanceTo(29_000);
+  h.engine.onAgentUpserted({ ...agentEntry(B, "error"), baselineOnly: true });
+  h.engine.onAgentUpserted({ ...agentEntry(A, "error"), baselineOnly: true });
+  await advanceTo(40_000);
+  expect(h.alerts()).toHaveLength(0);
+
+  // baselineOnly: false 显式传入时不压制新变化。
+  h.engine.onAgentUpserted({ ...agentEntry(REMOTE, "error"), baselineOnly: false });
+  await advanceTo(LATER);
+  expect(h.alerts()).toMatchObject([{ severity: "error", tag: `agent:${REMOTE}` }]);
+  expect(h.pushTags()).toEqual([`agent:${REMOTE}`]);
+});
+
 it("稳住期内重复 upsert 同一状态不算新进入，不推迟、不重复触发", async () => {
   const h = startEngine({ baseline: [agentEntry(A, "idle")] });
   h.engine.onAgentUpserted(agentEntry(A, "waiting:approval"));
