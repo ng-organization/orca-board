@@ -183,7 +183,7 @@ it("renders read-only options, terminal notice, and opens read-only terminal scr
   expect(within(manualDock).queryByText("Question 1 of 1")).toBeNull();
   expect(within(manualDock).getByText("Recommended")).toBeTruthy();
   expect(within(manualDock).getByTestId("question-fallback-screen").textContent).toContain("Select check to skip");
-  expect(within(manualDock).getByTestId("question-observed-notice-q:obs_t2_ask").textContent).toContain("not started with orca run");
+  expect(within(manualDock).getByTestId("question-observed-notice-q:obs_t2_ask").textContent).toContain("Approve or deny in terminal");
   expect(within(manualDock).queryByRole("textbox")).toBeNull();
   expect(within(manualDock).queryByTestId("question-submit-ask-q:obs_t2_ask")).toBeNull();
 
@@ -227,7 +227,7 @@ it("renders all questions and options read-only in a scrollable region for multi
   expect(within(manualDock).queryByRole("radio")).toBeNull();
   expect(within(manualDock).queryByRole("checkbox")).toBeNull();
   expect(within(manualDock).queryByRole("button", { name: /^(?:提交(?:回答)?|下一题|上一题)$/u })).toBeNull();
-  expect(within(manualDock).getByText(/请回终端答/u)).toBeTruthy();
+  expect(within(manualDock).getByText(/请在终端批准或拒绝/u)).toBeTruthy();
 
   await user.click(within(manualDock).getByTestId("ask-view-terminal-button"));
   screenStream.push({ kind: "init", cols: 80, rows: 24 });
