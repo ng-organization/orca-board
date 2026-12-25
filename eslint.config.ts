@@ -9,7 +9,6 @@ import sonarjs from "eslint-plugin-sonarjs";
 import tseslint from "typescript-eslint";
 import { orcaPlugin } from "./tools/eslint-rules/index.ts";
 import { createSourceTextReadConfig } from "./tools/quality/legacy-tests/source-text-read-config.ts";
-import { TEST_LINE_LIMIT_CONFIG } from "./tools/quality/legacy-tests/test-line-limit-config.ts";
 import { createBoardStorageRestrictionConfig } from "./tools/quality/lint/board-storage-rule.ts";
 
 const reactRecommended = eslintReact.configs["recommended-type-checked"];
@@ -20,7 +19,7 @@ const BOARD_TAILWIND_ENTRY_POINT = join(
 const RESTRICTED_NETWORK_GLOBALS = ["fetch", "WebSocket"] as const;
 const GLOBAL_NETWORK_CONTAINERS = ["globalThis", "global", "window", "self"] as const;
 const RESTRICTED_NETWORK_GLOBAL_MESSAGE =
-  "能力边界违规（ADR 0018 / 0022）：禁止直接调用全局 fetch / WebSocket 发外网请求，请走受控前台适配层。";
+  "能力边界违规（ADR 0018）：禁止直接调用全局 fetch / WebSocket 发外网请求，请走受控前台适配层。";
 const SINGLE_SOURCE_TEST_AND_FIXTURE_IGNORES = [
   "**/*.test.{ts,tsx}",
   "**/*-test-fixture.{ts,tsx}",
@@ -111,14 +110,6 @@ const BASE_REPO_ESLINT_CONFIG = defineConfig(
       "sonarjs/cognitive-complexity": ["error", 15],
       "sonarjs/no-all-duplicated-branches": "error",
       "max-depth": ["error", 3],
-      "max-lines-per-function": [
-        "error",
-        { max: 60, skipBlankLines: true, skipComments: true },
-      ],
-      "max-lines": [
-        "error",
-        { max: 300, skipBlankLines: true, skipComments: true },
-      ],
       "orca/no-swallowed-error": "error",
       "orca/no-direct-json-parse": "error",
       "orca/no-coverage-ignore-comment": "error",
@@ -240,7 +231,6 @@ const BASE_REPO_ESLINT_CONFIG = defineConfig(
       "orca/no-fixed-sleep-in-test": "off",
     },
   },
-  TEST_LINE_LIMIT_CONFIG,
   createSourceTextReadConfig(import.meta.dirname),
   {
     files: ["**/*.test.{ts,tsx}"],

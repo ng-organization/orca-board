@@ -46,7 +46,7 @@
   - 手机上要的抽屉自带滑动关闭和软键盘处理（`Drawer.VirtualKeyboardProvider`）。
 - **基础件拷、对话件重写**：
   - shadcn/ui 的 AI Elements 是「拷代码、没有包」，跟第 80 条一致，Base UI 版齐全、不引 AI SDK。
-  - 仓库的 ESLint（不准写 `as`、函数 60 行、文件 300 行、禁注释关检查）、词典、knip 和目录规矩都跟它不同，对话件整文件拷来也要改掉大半。
+  - 仓库的 ESLint（不准写 `as`、禁注释关检查，以及当时的函数与文件行数上限；行数上限后来已去掉，见 decisions 第 179 条）、词典、knip 和目录规矩都跟它不同，对话件整文件拷来也要改掉大半。
   - 基础交互件结构简单，改起来少。
 - **体积**：Base UI 用 7 个常用部件 JS 实测多约 57 KB（gzip）。看板是能加到手机主屏幕的网页应用，只在第一次打开时下载（同 ADR 0011）。
 - **不装 `cn`、`class-variance-authority`、`@shadcn/react`**：前两个是 0.x，`class-variance-authority` 还是 Apache-2.0、一年多没发版。它们干的事用 `tailwind-merge` 和普通对象表就够。
@@ -102,7 +102,7 @@
 - **不准建技术分类目录**：`components`、`lib`、`utils`、`hooks` 等（`vocabulary.ts` 第 95–104 行）。
 - **一层有了子文件夹，该层只准放登记过的入口文件**（`structure-rules.ts` 第 243–270 行；登记表 `vocabulary.ts` 第 124–164 行，没有 `apps/board/src/shared`）。所以在 `shared/` 下开子目录，现在平铺的 19 个文件都会报错，其中 tokens.css 的路径还写死在 `tools/quality/style-tokens-css.ts` 第 11 行。
 - **`shared/` 里的文件要被至少两个不同功能文件夹引用**，测试不算（`tools/layout/source-rules.ts` 第 235–273 行）。
-- **每层直接放的文件有上限**：非测试 12 个、总共 24 个，子文件夹 12 个（`structure-rules.ts` 第 21–23 行）。`shared/` 现在非测试文件正好 12 个。
+- **当时每层直接放的文件和子文件夹有个数上限**（写本篇时 `shared/` 的非测试文件数正好到顶；该个数上限后来已去掉，见 decisions 第 182 条）。
 - **由此得出的约束**：只一个功能用的部件放那个功能的目录；真被两个以上功能用了再进 `shared/`，那时一并解决 `shared/` 平铺文件的归类或入口登记。
 
 ### 构建入口
