@@ -10,7 +10,7 @@ import { AGY_WORKING, claudeBashApproval } from "./watchdog-screens-1168-test-fi
 afterEach(stopWatchdogScenes);
 
 const STALLED_AT = NOW - 30 * MIN;
-const FAST_TOML = "[limits]\nsupervisor_interval_seconds = 1\nstall_minutes = 20\nbackground_wait_minutes = 60\nliaison_wait_minutes = 20\n";
+const FAST_TOML = "[limits]\nsupervisor_interval_seconds = 1\nstall_minutes = 20\nbackground_wait_minutes = 60\n";
 
 it("开机无任何工作组也自动开启巡检，watchdog.status 报在跑且有最近一轮时间", async () => {
   const rig = await bootPatrolRig({
@@ -139,12 +139,12 @@ it("父链只认 AI、跳过只跑 bash 的底座：负责人停在确认框上�
         parent: "t-base",
         status: herdrStatus("blocked", "claude-code", { kind: "permission", msg: "Allow Bash(git push)?" }),
         status_ms: NOW - 2 * MIN,
-        labels: { group: "wg-base", "orca.role": "lead", "orca.name": "lead-on-base" },
+        labels: { group: "wg-1169-base01", "orca.role": "lead", "orca.name": "lead-on-base" },
       }),
     ],
     screens: { "t-liaison": AGY_WORKING, "t-lead": claudeBashApproval("git push") },
     prepareScene: (scene) => {
-      writeProductRoster(scene, "wg-base", "t-lead");
+      writeProductRoster(scene, "wg-1169-base01", "t-lead");
     },
   });
 
@@ -160,10 +160,10 @@ it("后台重启后不漏：负责人退出未推到对接时重启同一数据�
   const first = await bootPatrolRig({
     toml: FAST_TOML,
     terminals: [
-      claudeAt("t-lead-dead", { state: "finished", exit_code: 1, reason: "exited", finished_ms: NOW - 5 * MIN, labels: { group: "wg-restart", "orca.role": "lead" } }),
+      claudeAt("t-lead-dead", { state: "finished", exit_code: 1, reason: "exited", finished_ms: NOW - 5 * MIN, labels: { group: "wg-1169-rstrt1", "orca.role": "lead" } }),
     ],
     prepareScene: (scene) => {
-      writeProductRoster(scene, "wg-restart", "t-lead-dead");
+      writeProductRoster(scene, "wg-1169-rstrt1", "t-lead-dead");
     },
   });
   await first.stop();
@@ -173,10 +173,10 @@ it("后台重启后不漏：负责人退出未推到对接时重启同一数据�
     toml: FAST_TOML,
     terminals: [
       liaisonAt("t-liaison-after", { status: herdrStatus("working", "claude-code"), statusMs: NOW - MIN }),
-      claudeAt("t-lead-dead", { state: "finished", exit_code: 1, reason: "exited", finished_ms: NOW - 5 * MIN, labels: { group: "wg-restart", "orca.role": "lead" } }),
+      claudeAt("t-lead-dead", { state: "finished", exit_code: 1, reason: "exited", finished_ms: NOW - 5 * MIN, labels: { group: "wg-1169-rstrt1", "orca.role": "lead" } }),
     ],
     prepareScene: (scene) => {
-      writeProductRoster(scene, "wg-restart", "t-lead-dead");
+      writeProductRoster(scene, "wg-1169-rstrt1", "t-lead-dead");
     },
   });
 
