@@ -109,7 +109,7 @@ function reportEntry(id: string, fields: Readonly<Record<string, unknown>>, ask:
 
 it("只在收件箱提到的单不占在做、排队的补问配额，也不沿父子展开", async () => {
   const world = new OverviewWorld();
-  const workNumbers = Array.from({ length: 20 }, (_, index) => index + 1);
+  const workNumbers = Array.from(Array(20).keys(), (index) => index + 1);
   world.setGroups([{ groupId: GROUP, issueNumber: 1, lead: "m1:t_lead" }]);
   world.github.setIssues([...workNumbers.map((number) => oldIssue(number)), oldIssue(901)]);
   for (const number of workNumbers) world.startWork(number);
