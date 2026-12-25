@@ -4,6 +4,7 @@ import { spawnInherited } from "./git-exec-base.ts";
 import { stripInjectedHooksPathParam } from "./git-push-args.ts";
 import { checkPrivateGitHubPushTarget } from "../private-repo/private-repo.ts";
 import { roleEnv } from "../role-push/role-push.ts";
+import { LOCAL_ONLY_PUSH_ENV } from "./local-only-push.ts";
 import { REINSTALL_SHIMS_HINT, stripShimInternalEnv } from "./shim-config.ts";
 import {
   OWNER_QUOTE_PASS_ENV,
@@ -34,13 +35,14 @@ function formatPrePushScanFailure(outcome: LinesScanResult): string | null {
   ].join("\n");
 }
 
-const FORWARDED_GUARD_ENV_KEYS = [
+const FORWARDED_GUARD_ENV_KEYS: readonly string[] = [
   "ORCA_BOARD_SHIM_VERSION",
   "ORCA_BOARD_SHIM_DIGEST",
   "ORCA_BOARD_GIT_SHIM",
   OWNER_QUOTE_PASS_ENV,
+  LOCAL_ONLY_PUSH_ENV,
   "CLAUDE_CONFIG_DIR",
-] as const;
+];
 
 export function buildCheckedPushEnv(params: {
   readonly cleanGitEnv: Readonly<Record<string, string | undefined>>;

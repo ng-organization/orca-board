@@ -8,6 +8,7 @@ import { verifyRuntimeSnapshotIntegrity } from "../install-shims/shim-integrity.
 import { blockRoleUpdates, captureStdout, spawnInherited } from "./git-exec-base.ts";
 import type { GitCommandPlan } from "./git-push-args.ts";
 import { buildCheckedPushEnv, chainRepoPrePushHook, runPrePushLeakAndQuoteChecks } from "./git-push-exec.ts";
+import { blockLocalOnlyHookUrl } from "./local-only-push.ts";
 import {
   REINSTALL_SHIMS_HINT,
   formatPathForDisplay,
@@ -137,6 +138,7 @@ export async function runPrePushHook(params: {
   if (!parsed.ok) { ctx.writeStderr(parsed.reason); return 1; }
   const { updates } = parsed;
 
+  if (blockLocalOnlyHookUrl(hookArgs[1], ctx)) return 1;
   if (await blockRoleUpdates(updates, hookArgs[0] ?? "", realGitRes.path, ctx)) return 1;
 
   const cleanGitEnv = sanitizeGitEnv(ctx.env, "guard");
