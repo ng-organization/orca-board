@@ -232,7 +232,9 @@ const SAMPLE_BASE_FILES: Readonly<Record<string, string>> = {
     'import { changed } from "@hook-accept/sample";\nimport { depValue } from "fixture-dep";\nexport const total: number = depValue + changed;\n',
   "GLOSSARY.md": "# orca-board\n",
   "tools/quality/check-dup.ts": "process.exitCode = 0;\n",
-  "tools/layout/check-layout.ts": "process.exitCode = 0;\n",
+  // 跟本仓库的目录检查一样按 git 跟踪的文件查：清单里出现放错地方的文件就红。
+  "tools/layout/check-layout.ts":
+    'import { execFileSync } from "node:child_process";\nif (execFileSync("git", ["ls-files"], { encoding: "utf8" }).includes("misplaced.ts")) {\n  console.error("packages/sample/src/misplaced.ts 放错了地方");\n  process.exitCode = 1;\n}\n',
   "tools/docs/glossary/check-glossary.ts": "process.exitCode = 0;\n",
   "tools/quality/knip.json":
     '{"workspaces":{".":{"entry":["tools/**/*.ts"],"project":["tools/**/*.ts"]},"apps/*":{"entry":["src/**/*.tsx"],"project":["src/**/*.tsx"]},"packages/*":{"entry":["src/**/*.ts"],"project":["src/**/*.ts"]}}}\n',

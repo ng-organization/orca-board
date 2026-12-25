@@ -66,7 +66,7 @@ it("#1670 跨包引用查的是要推的提交里的内容，不是工作目录�
 it("#1670 从附属工作目录推另一条分支：查的是那条分支里的文件", async () => {
   const baseSha = await fx.remoteRefSha("refs/heads/main");
   await fx.git(["checkout", "-q", "-b", "side"]);
-  await fx.commitFiles({ "packages/sample/src/added.ts": "const unusedInAdded = 1;\nexport const added = 2;\n" }, "bad side");
+  await fx.commitFiles({ "packages/sample/src/misplaced.ts": "export const added = 2;\n" }, "bad side");
   await fx.git(["checkout", "-q", "feat/hook-check"]);
   const linked = join(fx.tempDir, "linked");
   await fx.git(["worktree", "add", "-q", linked, "main"]);
@@ -76,8 +76,10 @@ it("#1670 从附属工作目录推另一条分支：查的是那条分支里的�
   const bad = await fx.runGitPush(["origin", "side:refs/heads/main"], undefined, linked);
   expect(bad.code, bad.combined).not.toBe(0);
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(baseSha);
-  expect(bad.combined).toMatch(/✗ eslint/u);
-  expect(bad.combined).toContain("packages/sample/src/added.ts");
+  expect(bad.combined).toMatch(/✗ check:layout/u);
+  expect(bad.combined).toContain("packages/sample/src/misplaced.ts");
+  // 临时工作区是干净的：带着原工作目录的暂存区去查才会说有改动。
+  expect(bad.combined).not.toContain("有未提交改动");
 
   const good = await fx.runGitPush(["origin", "main:refs/heads/other"], undefined, linked);
   expect(good.code, good.combined).toBe(0);
