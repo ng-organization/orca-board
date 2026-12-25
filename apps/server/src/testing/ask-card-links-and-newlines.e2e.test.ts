@@ -22,6 +22,7 @@ import {
   type VisualLineLayout,
   type WideStepScreenSpec,
 } from "./ask-card-links-and-newlines-test-fixture.ts";
+import { waitPastDockCardSwapGuard } from "./dock-card-swap-guard-test-fixture.ts";
 import { pullUntil, reportByHook } from "./stale-question-card-test-fixture.ts";
 
 const JS_BAD_URL = `${["java", "script"].join("")}:alert(1)`;
@@ -54,16 +55,12 @@ function idleHookClaude(address: string, name: string, pid: number): FakeAiSpec 
 }
 
 function expectOrderedLinesAndSingleBlankGap(layout: VisualLineLayout): void {
-  const line1 = layout.boxes[0];
-  const line2 = layout.boxes[1];
-  const line3 = layout.boxes[2];
-  if (line1 === undefined || line2 === undefined || line3 === undefined) {
-    throw new Error("expected 3 measured line snippets");
-  }
-  const lineHeight = Math.max(10, line1.bottom - line1.top);
-  expect(line2.top, "单次换行必须落到下一行，不能并成同一行").toBeGreaterThanOrEqual(line1.bottom - 2);
-  const singleGap = line2.top - line1.bottom;
-  const blankLineGap = line3.top - line2.bottom;
+  const lineHeight = Math.max(10, layout.singleBefore.bottom - layout.singleBefore.top);
+  expect(layout.singleAfter.top, "单次换行必须落到下一行，不能并成同一行").toBeGreaterThanOrEqual(
+    layout.singleBefore.bottom - 2,
+  );
+  const singleGap = layout.singleAfter.top - layout.singleBefore.bottom;
+  const blankLineGap = layout.blankAfter.top - layout.blankBefore.bottom;
   expect(blankLineGap, "连续空行处必须留出一行空行的垂直间距").toBeGreaterThanOrEqual(singleGap + lineHeight * 0.5);
   expect(blankLineGap, "连续多行空行最多留一行空行，不能叠出三四行空白").toBeLessThanOrEqual(singleGap + lineHeight * 2.2);
 }
@@ -169,14 +166,14 @@ describe("浏览器端到端（手机触屏 .tap() 与电脑鼠标 .click()）�
           );
           expect(await card.locator("strong, em, code").count()).toBe(0);
 
-          const qLayout = await measureVisualLineLayout(page, hookPanelTestId, ["【首行】", "紧接第二行：", "【末行】"]);
+          const qLayout = await measureVisualLineLayout(page, hookPanelTestId, "【首行】", "\n紧接第二行：", "\n\n【末行】");
           expect(qLayout.innerText).toBe(rawStep1Question.replace(/\n{3,}/gu, "\n\n"));
           expectOrderedLinesAndSingleBlankGap(qLayout);
 
           const row0 = card.locator('[data-testid^="ask-option-"][data-testid$="-0-0"]');
           const row1 = card.locator('[data-testid^="ask-option-"][data-testid$="-0-1"]');
           const row0TestId = (await row0.getAttribute("data-testid")) ?? "";
-          const descLayout = await measureVisualLineLayout(page, row0TestId, ["【甲首】", "紧接甲二行", "【甲尾】"]);
+          const descLayout = await measureVisualLineLayout(page, row0TestId, "【甲首】", "\n紧接甲二行", "\n\n【甲尾】");
           expect(descLayout.innerText).toContain(rawStep1Opt0Desc.replace(/\n{3,}/gu, "\n\n"));
           expectOrderedLinesAndSingleBlankGap(descLayout);
 
@@ -382,6 +379,7 @@ describe("浏览器端到端（手机与电脑 × 中英文）：屏幕认出的
           const stepsView = await openConversation(page, device, "m1:t1", "claude-screen-steps");
           const step1Card = stepsView.getByTestId(`ask-user-dock-${(await pullUntil(board, "m1:t1")).id}`);
           await step1Card.getByText("正式环境", { exact: true }).waitFor({ state: "visible" });
+          await waitPastDockCardSwapGuard(page);
           await checkPhoneLayoutWhenNeeded(device, step1Card);
 
           expectStepProgressValid(await step1Card.innerText(), 1, 2, browserLocale);
@@ -392,10 +390,12 @@ describe("浏览器端到端（手机与电脑 × 中英文）：屏幕认出的
 
           const stepsDock = stepsView.getByTestId("ask-user-dock");
           await stepsDock.getByText("值班群", { exact: true }).waitFor({ state: "visible" });
+          await waitPastDockCardSwapGuard(page);
           expectStepProgressValid(await stepsDock.innerText(), 2, 2, browserLocale);
           expect(await pickAndSubmit(page, device, stepsDock, ["值班群"], submitButton)).toBeLessThan(300);
 
           await stepsDock.getByText("Submit answers", { exact: true }).waitFor({ state: "visible" });
+          await waitPastDockCardSwapGuard(page);
           const submitPageText = await stepsDock.innerText();
           expect(submitPageText, "最后的提交页不写成一道题（中文）").not.toMatch(/第\s*\d+\s*题/u);
           expect(submitPageText, "最后的提交页不写成一道题（英文）").not.toMatch(/Question\s+\d+\s+of\s+\d+/iu);

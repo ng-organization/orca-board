@@ -16,6 +16,7 @@ import { AskUserDockPanel } from "./AskUserDockPanel.tsx";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 const JS_URL = `${["java", "script"].join("")}:alert(1)`;
@@ -300,6 +301,7 @@ describe("点击选项说明里的网址与返回后草稿保留", () => {
     "永远成立（$kindName）：点选项说明里的网址只开网页，不选中也不取消选中任何选项，不提交，切走再回来选过的和写了一半的都在",
     async ({ multiSelect }) => {
       const user = userEvent.setup();
+      const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
       const draftStore = new AskDraftStore();
       const onSubmit = vi.fn<(questionId: QuestionId, answer: SubmitQuestionAnswerPayload) => void>();
       const options: AskUserOption[] = [
@@ -327,6 +329,8 @@ describe("点击选项说明里的网址与返回后草稿保留", () => {
       const link1 = within(row1).getByRole("link", { name: "https://example.invalid/opt-one" });
 
       await user.click(link0);
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      expect(openSpy).toHaveBeenLastCalledWith("https://example.invalid/opt-zero", "_blank", "noreferrer,noopener");
       expect(row0.getAttribute("data-selected")).toBe("false");
       expect(row1.getAttribute("data-selected")).toBe("false");
       expect(onSubmit).not.toHaveBeenCalled();
@@ -341,6 +345,8 @@ describe("点击选项说明里的网址与返回后草稿保留", () => {
       expectFreeTextPreservedWhenMultiSelect(dock, multiSelect, "写了一半的补充");
 
       await user.click(link1);
+      expect(openSpy).toHaveBeenCalledTimes(2);
+      expect(openSpy).toHaveBeenLastCalledWith("https://example.invalid/opt-one", "_blank", "noreferrer,noopener");
       act(() => {
         Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
         document.dispatchEvent(new Event("visibilitychange"));
@@ -359,6 +365,7 @@ describe("点击选项说明里的网址与返回后草稿保留", () => {
 
   it("两道题的卡：第 1 题选好、第 2 题写了一半自由回答时点选项说明里的网址再切回，停在第 2 题且两题草稿都在", async () => {
     const user = userEvent.setup();
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
     const draftStore = new AskDraftStore();
     const onSubmit = vi.fn<(questionId: QuestionId, answer: SubmitQuestionAnswerPayload) => void>();
     const dock = renderCard(
@@ -396,6 +403,8 @@ describe("点击选项说明里的网址与返回后草稿保留", () => {
 
     const step2Row0 = within(dock).getByTestId("ask-option-q:two_step_draft_keep-1-0");
     await user.click(within(step2Row0).getByRole("link", { name: "https://example.invalid/changelog" }));
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(openSpy).toHaveBeenLastCalledWith("https://example.invalid/changelog", "_blank", "noreferrer,noopener");
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
