@@ -17,7 +17,6 @@ import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { QueueStream, createMemoryStorage } from "../../testing/conversation/board-conversation-test-fixture.ts";
 import { createFakeSeg5Fetch, type FakeSeg5ServerState } from "../../testing/conversation/board-questions-test-fixture.ts";
 import type { ConversationStreamAdapter } from "../session/conversation-stream.ts";
-import { formatSessionStartedAt } from "../session/SessionSelector.tsx";
 
 const TS = "2026-12-11T10:10:00.000Z";
 const SESS1_STARTED = "2026-03-04T09:15:00.000Z";
@@ -281,9 +280,8 @@ it("refetches sessions when jumping from a session-switched divider to a newly e
   await waitFor(() => {
     expect(screen.getByTestId("conversation-header-meta").textContent).toBe("第 2 次对话·只读");
   });
-  const expectedTime = formatSessionStartedAt("zh-CN", SESS2_STARTED) ?? "";
-  expect(expectedTime.length).toBeGreaterThan(0);
-  expect(screen.getByTestId("previous-session-banner").textContent).toBe(`${expectedTime} · 历史记录`);
+  expect(screen.getByTestId("back-to-current-session-button")).toBeTruthy();
+  expect(screen.queryByTestId("previous-session-banner")).toBeNull();
 });
 
 it("ignores slower out-of-order listSessions responses when a newer request resolves first", async () => {
