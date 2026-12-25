@@ -16,6 +16,7 @@ const READY = { timeout: 10_000, interval: 50 };
 /** 进程启动时间（`ps lstart`）只精确到秒，隔开两秒才分得清先后两个进程。 */
 const START_TIME_GAP_MS = 2_000;
 const MetaSchema = z.object({ server: z.number().int().positive(), cli: z.number().int().positive(), port: z.number().int().positive() });
+const ServerPidSchema = z.object({ serverPid: z.number().int().positive() });
 const RecordPidsSchema = z.object({ cliPid: z.number().int().positive() });
 
 const ownPids: number[] = [];
@@ -61,7 +62,7 @@ interface Foreground {
 }
 
 /** 起一个真的前台 serve（入口、CLI、后端三层进程），后端是替身；`ignoreTerm` 时后端不理 SIGTERM。 */
-async function serve(sb: Sandbox, name: string, opts: { readonly ignoreTerm?: boolean; readonly port?: number } = {}): Promise<Foreground> {
+async function serve(sb: Sandbox, name: string, opts: { readonly ignoreTerm?: boolean; readonly port?: number; readonly env?: Readonly<Record<string, string>> } = {}): Promise<Foreground> {
   const script = join(sb.root, `${name}-server.mjs`);
   const metaFile = join(sb.root, `${name}-server.json`);
   await writeFile(script, `import { writeFileSync } from "node:fs";
@@ -75,7 +76,7 @@ setTimeout(() => process.exit(0), 90_000);
 `, "utf8");
   const portArgs = opts.port === undefined ? [] : ["--port", String(opts.port)];
   const child = spawn(process.execPath, [ENTRY, "--instance", name, "serve", ...portArgs], {
-    cwd: REPO_ROOT, env: { ...sb.env, ORCA_SERVER_ENTRY: script }, stdio: "ignore",
+    cwd: REPO_ROOT, env: { ...sb.env, ...opts.env, ORCA_SERVER_ENTRY: script }, stdio: "ignore",
   });
   const entry = child.pid ?? 0;
   expect(entry).toBeGreaterThan(0);
@@ -181,4 +182,92 @@ it("#1776 3 ps 读不出命令行时，--clean 不停认不清的进程、非 0 
   const run = await clean(sb, "no-ps", { PATH: `${bin}${delimiter}${sb.env["PATH"] ?? ""}` });
   expect(await liveness(fg), `${run.stdout}\n${run.stderr}`).toEqual(ALL_ALIVE);
   expect(await dishonestParts(run, fg)).toEqual([]);
+});
+
+const ALL_GONE = { entry: false, cli: false, server: false, port: false };
+
+/** 等实例记录里写上后端的进程号（入口起来以后才补上）。 */
+async function serverRecorded(fg: Foreground): Promise<void> {
+  await vi.waitFor(async () => {
+    expect(parseJson(await readFile(fg.recordFile, "utf8"), ServerPidSchema).serverPid).toBe(fg.server);
+  }, READY);
+}
+
+/** 这次改动以前写下的记录：没有端口、启动时间和后端进程号。 */
+function oldFormatRecord(sb: Sandbox, name: string, pid: number, cliPid: number): string {
+  const dir = join(sb.verifyRoot, name);
+  const at = "2026-12-01T00:00:00.000Z";
+  return JSON.stringify({
+    instanceName: name, hcSession: `orca-verify-${name}`, pid, cliPid, cwd: REPO_ROOT, ownedRuntimeDir: null,
+    xdgStateHome: join(dir, "hc-state"), xdgRuntimeDir: join(dir, "run"), startedAt: at, updatedAt: at,
+  });
+}
+
+it("#1776 1、2 换了语言和时区，起兄弟实例不删还活着的实例，--clean 也照样收得掉它", async () => {
+  const sb = await sandbox();
+  const west = { LC_ALL: "en_US.UTF-8", TZ: "America/Los_Angeles" };
+  const east = { LC_ALL: "zh_CN.UTF-8", TZ: "Asia/Shanghai" };
+  const fg = await serve(sb, "moved", { env: west });
+  await serverRecorded(fg);
+  await serve(sb, "neighbour", { env: east });
+  expect({ ...(await liveness(fg)), record: await exists(fg.recordFile) }).toEqual({ ...ALL_ALIVE, record: true });
+  const run = await clean(sb, "moved", east);
+  expect(run.code, `${run.stdout}\n${run.stderr}`).toBe(0);
+  expect(await liveness(fg)).toEqual(ALL_GONE);
+});
+
+it("#1776 2 旧格式记录里的 CLI 进程号被别的检出的 CLI 复用时，--clean 和起新实例时的清扫都不停它", async () => {
+  const sb = await sandbox();
+  const otherDir = join(sb.root, "other-checkout", "apps", "cli", "src");
+  await mkdir(otherDir, { recursive: true });
+  await writeFile(join(otherDir, "bin.ts"), "setTimeout(() => process.exit(0), 90_000);\n", "utf8");
+  const other = spawn(process.execPath, [join(otherDir, "bin.ts"), "serve"], { stdio: "ignore" }).pid ?? 0;
+  expect(other).toBeGreaterThan(0);
+  ownPids.push(other);
+  const gone = spawnSync(process.execPath, ["-e", "0"]).pid;
+  const recordFile = join(sb.verifyRoot, "before", "instance.json");
+  await mkdir(dirname(recordFile), { recursive: true });
+  await writeFile(recordFile, oldFormatRecord(sb, "before", gone, other), "utf8");
+  await clean(sb, "before");
+  const afterClean = running(other);
+  await mkdir(dirname(recordFile), { recursive: true });
+  await writeFile(recordFile, oldFormatRecord(sb, "before", gone, other), "utf8");
+  await serve(sb, "newcomer");
+  expect({ afterClean, afterSweep: running(other) }).toEqual({ afterClean: true, afterSweep: true });
+});
+
+it("#1776 3 旧格式记录、后端不理 SIGTERM 时，--clean 不在端口还占着时报成功", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "old-format", { ignoreTerm: true });
+  await serverRecorded(fg);
+  await writeFile(fg.recordFile, oldFormatRecord(sb, "old-format", fg.entry, fg.cli), "utf8");
+  expect(await dishonestParts(await clean(sb, "old-format"), fg)).toEqual([]);
+});
+
+it("#1776 1 后端不理 SIGTERM 时，--clean 一次就收掉三层进程", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "one-shot", { ignoreTerm: true });
+  await serverRecorded(fg);
+  const run = await clean(sb, "one-shot");
+  expect(run.code, `${run.stdout}\n${run.stderr}`).toBe(0);
+  expect(await liveness(fg)).toEqual(ALL_GONE);
+});
+
+it("#1776 3 记录里没有后端进程号、端口还占着时，--clean 非 0 退出并留下目录", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "no-server-pid", { ignoreTerm: true });
+  await serverRecorded(fg);
+  const record = await readFile(fg.recordFile, "utf8");
+  await writeFile(fg.recordFile, record.replace(/"serverPid": \d+/u, '"serverPid": null'), "utf8");
+  for (const pid of [fg.entry, fg.cli]) kill(pid);
+  expect(await dishonestParts(await clean(sb, "no-server-pid"), fg)).toEqual([]);
+});
+
+it("#1776 3 入口已经退出、后端还占着端口时，--clean 不当成没有记录而报成功", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "orphan", { ignoreTerm: true });
+  await serverRecorded(fg);
+  kill(fg.cli);
+  await vi.waitFor(() => { expect(running(fg.entry)).toBe(false); }, READY);
+  expect(await dishonestParts(await clean(sb, "orphan"), fg)).toEqual([]);
 });
