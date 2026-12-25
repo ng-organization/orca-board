@@ -141,6 +141,11 @@ export const GIT_REMOTE_WRITE_SUBCOMMANDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Deprecated built-ins (`git --list-cmds=deprecated`): not usable as plain commands.
+ */
+const GIT_DEPRECATED_SUBCOMMANDS: ReadonlySet<string> = new Set(["pack-redundant", "whatchanged"]);
+
+/**
  * Allowed built-in Git subcommands whose arguments are validated fail-closed
  * against the mechanically generated option table (`GENERATED_GIT_SUBCOMMAND_OPTIONS`).
  *
@@ -156,7 +161,7 @@ export const GIT_REMOTE_WRITE_SUBCOMMANDS: ReadonlySet<string> = new Set([
  *   the PATH shim's boundary.
  */
 export const GIT_ALLOWED_SUBCOMMANDS: ReadonlySet<string> = new Set(
-  Object.keys(GENERATED_GIT_SUBCOMMAND_OPTIONS),
+  Object.keys(GENERATED_GIT_SUBCOMMAND_OPTIONS).filter((name) => !GIT_DEPRECATED_SUBCOMMANDS.has(name)),
 );
 
 export const GIT_SAFE_SUBMODULE_ACTIONS: ReadonlySet<string> = new Set([

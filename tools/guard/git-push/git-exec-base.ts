@@ -1,7 +1,7 @@
 // 每条 git 命令都要用到的那几样：问真 git、把命令交给真 git、判角色推送。
 // 这里和它引的模块在不推送的命令上也会装载，别引只有推送用得上的东西（扫描、原话库、私有仓库判断，#1360）。
 import { spawn } from "node:child_process";
-import { sanitizeGitEnv, type GitAliasLookupFn } from "@orca-board/outbound-args";
+import { parseGitAliasLookupOutput, sanitizeGitEnv, type GitAliasLookupFn } from "@orca-board/outbound-args";
 import type { PrePushUpdate } from "../scan/types.ts";
 import { formatRoleRefusal, readPushRole, refuseRoleCommand, refuseRoleUpdates } from "../role-push/role-push.ts";
 import type { GitCommandPlan } from "./git-push-args.ts";
@@ -16,7 +16,8 @@ export function createGitAliasConfigLookup(
   return async ({ lookupArgs }) => {
     const res = await captureStdout(realGit, lookupArgs, cwd, cleanEnv);
     if (res.exitCode === 0) {
-      return { kind: "found", value: res.stdout.replace(/\r?\n$/u, "") };
+      const value = parseGitAliasLookupOutput(res.stdout);
+      return value === null ? { kind: "not_found" } : { kind: "found", value };
     }
     if (res.exitCode === 1) return { kind: "not_found" };
     return { kind: "error", message: `git config 退出码 ${String(res.exitCode)}` };

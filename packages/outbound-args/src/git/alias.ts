@@ -126,8 +126,21 @@ export function buildGitAliasLookupArgs(
     "-c",
     "core.pager=cat",
     "config",
-    "--get",
+    "--null",
+    "--get-regexp",
     "--",
-    `alias.${aliasName.toLowerCase()}`,
+    `^alias\\.(${escapeEre(aliasName.toLowerCase())}|${escapeEre(aliasName)}\\.command)$`,
   ];
+}
+
+function escapeEre(raw: string): string {
+  return raw.replace(/[\\^$.[\]|()*+?{}]/gu, "\\$&");
+}
+
+/** Reads `config --null --get-regexp` output; like git, the last matching entry wins. */
+export function parseGitAliasLookupOutput(stdout: string): string | null {
+  const last = stdout.split("\0").findLast((entry) => entry.length > 0);
+  if (last === undefined) return null;
+  const nl = last.indexOf("\n");
+  return nl === -1 ? "" : last.slice(nl + 1);
 }
