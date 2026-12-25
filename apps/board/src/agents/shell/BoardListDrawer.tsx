@@ -16,7 +16,7 @@ export interface BoardListDrawerProps extends BottomNavHandlers {
   readonly recentErrors?: SidebarRecentErrorsEntry | undefined;
   readonly onToggleLocale: () => void;
   /** 仅在由顶部等待提醒打开抽屉时记录触发按钮，用于关闭后归还焦点。 */
-  readonly finalFocusTargetRef?: RefObject<HTMLElement | null> | undefined;
+  readonly finalFocusElementRef?: RefObject<HTMLElement | null> | undefined;
   readonly children: SafeJsxChildren;
 }
 
@@ -68,10 +68,10 @@ export function resolveMobileDrawerFinalFocus(
 }
 
 export function BoardListDrawer(props: BoardListDrawerProps): ReactElement {
-  const { finalFocusTargetRef } = props;
+  const { finalFocusElementRef } = props;
   const resolveDrawerCloseFocus = useCallback(
-    (): HTMLElement | false => resolveMobileDrawerFinalFocus(undefined, finalFocusTargetRef?.current ?? null),
-    [finalFocusTargetRef],
+    (): HTMLElement | false => resolveMobileDrawerFinalFocus(undefined, finalFocusElementRef?.current ?? null),
+    [finalFocusElementRef],
   );
   return (
     <ShellDrawer
