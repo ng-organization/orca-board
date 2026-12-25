@@ -9,6 +9,7 @@ import {
   AUDIT_ENTRY_REL,
   REPO_ROOT,
   createHookAcceptanceFixture,
+  isPidAlive,
   writeShimBinDir,
   type HookAcceptanceFixture,
 } from "./pre-push-hook-test-fixture.ts";
@@ -24,15 +25,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await fx.cleanup();
 });
-
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err: unknown) {
-    return !(err instanceof Error && "code" in err && err.code === "ESRCH");
-  }
-}
 
 it("#1655 盘点超时：推送照常成功，屏幕无 Killed、无本机完整路径，有盘点说明，超时进程停干净", async () => {
   await mkdir(dirname(fx.auditConfigFile), { recursive: true });
@@ -64,9 +56,14 @@ it("#1655 盘点超时：推送照常成功，屏幕无 Killed、无本机完整
   const res = await fx.runGitPush(["origin", "HEAD:refs/heads/main"], { PATH: pathEnv });
   expect(res.code, res.combined).toBe(0);
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(newSha);
-  expect(res.combined).not.toContain("Killed");
-  expect(res.combined).not.toContain(fx.tempDir);
-  expect(res.combined).not.toContain(REPO_ROOT);
+  // git 推成功时自己打一行「To <远端地址>」，那是 git 的话；只去掉这一整行，其余（钩子、bash、盘点）一条路径都不许带。
+  const gitRemoteLine = `To ${join(fx.tempDir, "origin.git")}`;
+  const lines = res.combined.split("\n");
+  expect(lines.filter((line) => line === gitRemoteLine)).toHaveLength(1);
+  const hookOutput = lines.filter((line) => line !== gitRemoteLine).join("\n");
+  expect(hookOutput).not.toContain("Killed");
+  expect(hookOutput).not.toContain(fx.tempDir);
+  expect(hookOutput).not.toContain(REPO_ROOT);
   expect(res.stderr).toContain("本机脚本盘点");
   expect(res.stderr).toContain("没查完");
   const pid = Number((await readFile(pidFile, "utf8")).trim());

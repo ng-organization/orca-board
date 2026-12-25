@@ -9,10 +9,14 @@ else
   node "$HOOKS_DIR/../tools/guard-shared.ts" scan-git --pre-push --config .gitleaks.toml --private -- "$@" </dev/null
 fi
 
-# 防泄露过了，自动跑推之前那条检查命令（check-push），再顺带盘点本机脚本（满 7 天才真查，只提示）。
-# 通过 Node 调起子进程，避免脚本盘点超时 SIGKILL 时 bash 多打一行 Killed 和本机完整路径。
-if [[ -n "$PUSH_STDIN" ]]; then
-  printf '%s\n' "$PUSH_STDIN" | node "$HOOKS_DIR/../tools/quality/push/pre-push-hook.ts" --hooks-dir "$HOOKS_DIR"
-else
-  node "$HOOKS_DIR/../tools/quality/push/pre-push-hook.ts" --hooks-dir "$HOOKS_DIR" </dev/null
+# 防泄露过了，自动跑推之前那条检查命令（node tools/…，不经 pnpm），再顺带盘点本机脚本。
+# 两样都从 Node 里起：盘点超时被 SIGKILL 时，bash 就不会多打一行 Killed 和钩子的本机路径。
+# 只有辅助程序明说「查出毛病」（退出码 10）才拦；它自己坏了说一声照样推。
+status=0
+node "$HOOKS_DIR/../tools/quality/push/pre-push-hook.ts" --hooks-dir "$HOOKS_DIR" <<<"$PUSH_STDIN" || status=$?
+if [[ $status -eq 10 ]]; then
+  exit 1
+fi
+if [[ $status -ne 0 ]]; then
+  echo "[pre-push] 推送前检查的程序自己出错了（退出码 ${status}），先放行，GitHub 上还会查。" >&2
 fi

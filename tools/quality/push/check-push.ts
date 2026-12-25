@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { stripVTControlCharacters } from "node:util";
@@ -12,9 +12,7 @@ import {
 } from "./check-push-runner.ts";
 import { isEnoentError, runCliIfMain } from "../check-shared.ts";
 
-const REPO_ROOT = process.cwd();
-const TIMEOUT_EXIT_CODE = 124;
-const LAUNCH_FAILURE_EXIT_CODE = 125;
+const OWN_REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const RELATIVE_FILE_WITH_DIR_PART =
   "(?:\\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\\.[A-Za-z][A-Za-z0-9]{0,9}(?::\\d+(?::\\d+)?|\\(\\d+,\\d+\\))?";
 const ROOT_REPO_FILE_PART =
@@ -206,12 +204,6 @@ function normalizeExitCode(records: readonly CompletedStepRecord[]): number {
   if (failed.length === 0) {
     return 0;
   }
-  const allLaunchFailures = failed.every(
-    (item) => !item.outcome.ok && item.outcome.failureKind === "launch",
-  );
-  if (allLaunchFailures) {
-    return LAUNCH_FAILURE_EXIT_CODE;
-  }
   if (failed.length === 1) {
     const only = failed[0];
     if (
@@ -219,9 +211,7 @@ function normalizeExitCode(records: readonly CompletedStepRecord[]): number {
       !only.outcome.ok &&
       only.outcome.exitCode !== null &&
       only.outcome.exitCode > 0 &&
-      only.outcome.exitCode <= 255 &&
-      only.outcome.exitCode !== TIMEOUT_EXIT_CODE &&
-      only.outcome.exitCode !== LAUNCH_FAILURE_EXIT_CODE
+      only.outcome.exitCode <= 255
     ) {
       return only.outcome.exitCode;
     }
@@ -273,15 +263,33 @@ function printFinalSummary(records: readonly CompletedStepRecord[], totalElapsed
   }
 }
 
+/** 推送前钩子另传两个参数：查哪个目录、查出毛病时在哪落记号。手工跑不用带。 */
+function readOption(name: string): string | undefined {
+  const idx = process.argv.indexOf(name);
+  return idx >= 0 ? process.argv[idx + 1] : undefined;
+}
+
+/**
+ * 只有某一步跑完并报了非零退出码才算查出毛病。起不来、被信号杀掉、这个程序自己崩掉都不落记号，
+ * 钩子见不到记号就照样放行。
+ */
+function markFoundProblems(records: readonly CompletedStepRecord[]): void {
+  const verdictFile = readOption("--verdict-file");
+  if (verdictFile !== undefined && records.some((item) => !item.outcome.ok && item.outcome.failureKind === "exit")) {
+    writeFileSync(verdictFile, "problems\n", "utf8");
+  }
+}
+
 async function runCli(): Promise<void> {
-  if (!existsSync(join(REPO_ROOT, "node_modules"))) {
-    process.stderr.write("[check-push] 没装依赖（缺少 node_modules），跳过推送前检查，GitHub 上还会查。\n");
-    process.exitCode = LAUNCH_FAILURE_EXIT_CODE;
+  const repoRoot = readOption("--repo-root") ?? OWN_REPO_ROOT;
+  if (!existsSync(join(repoRoot, "node_modules"))) {
+    process.stderr.write("[check-push] 没装依赖（缺少 node_modules），这次没查，GitHub 上还会查。\n");
+    process.exitCode = 1;
     return;
   }
 
   const totalStart = performance.now();
-  const gitScope = await inspectPushGitScope(REPO_ROOT);
+  const gitScope = await inspectPushGitScope(repoRoot);
   if (!gitScope.ok) {
     process.stderr.write(`${gitScope.message}\n`);
     process.exitCode = 1;
@@ -296,12 +304,13 @@ async function runCli(): Promise<void> {
 
   const supervisor = createProcessGroupSupervisor();
   try {
-    const records = await runAllSteps(REPO_ROOT, gitScope.changedExistingFiles, supervisor);
+    const records = await runAllSteps(repoRoot, gitScope.changedExistingFiles, supervisor);
     for (const record of records) {
       reportStepOutcome(record);
     }
     const totalElapsedSec = (performance.now() - totalStart) / 1000;
     printFinalSummary(records, totalElapsedSec);
+    markFoundProblems(records);
     process.exitCode = normalizeExitCode(records);
   } finally {
     supervisor.dispose();
