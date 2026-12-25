@@ -76,6 +76,7 @@ describe("phone viewport lock on html and body while a conversation is open (#61
         for (const property of ["height", "max-height"] as const) {
           const value = lastAppliedValue(cascade, el, context, property);
           expect(value, `${label} ${property}`).not.toMatch(DVH_VALUE_RE);
+          expect(value, `${label} ${property}`).not.toMatch(/^100vh\b/u);
         }
       }
     });
