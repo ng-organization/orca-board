@@ -261,7 +261,7 @@ async function executeJumpMerge(
     const merged = await sendStandardMerge(ctx, params, inspected);
     return merged.ok ? withoutQueue(merged) : merged;
   }
-  const running = (inspected.mergeQueueEntries ?? []).filter((entry) => isQueueEntryRunning(entry.state));
+  const running = (inspected.mergeQueueEntries ?? []).filter((entry) => entry.prNumber !== inspected.prNumber && isQueueEntryRunning(entry.state));
   if (params.confirmJump !== true) {
     return { ok: false, outcome: "failed", headRefOid: inspected.headRefOid, message: formatQueueJumpConfirmation(running) };
   }
@@ -272,6 +272,8 @@ async function executeJumpMerge(
   }
   const raw = await enqueueWithRateLimitRetry(ctx, params, inspected.pullRequestId, true, inspected.headRefOid);
   if (!isGhSuccess(raw)) {
+    const stderrText = raw.stderr.trim();
+    if (isHeadMismatchError(stderrText)) return { ok: false, outcome: "head_mismatch", headRefOid: inspected.headRefOid, message: stderrText };
     const classified = classifyRaw(raw);
     return { ok: false, outcome: classified.kind, headRefOid: inspected.headRefOid, message: classified.message };
   }

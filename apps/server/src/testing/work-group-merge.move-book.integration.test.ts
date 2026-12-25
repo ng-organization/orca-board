@@ -4,14 +4,17 @@ import { WorkGroupMergesDocSchema, parseJson } from "@orca-board/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
+  PR,
   adapterFor,
+  createFakeGithub,
   createQueueFakeGithub,
+  prState,
   runMergeCleanups,
   type QueueFakeGithub,
   type QueueScript,
 } from "./work-group-merge-fake-github-test-fixture.ts";
-import { MERGES_DOC, NEW_LEAD, bootMerge, entriesOfKind, expectRefused, mergeOutput, mergeRequest, mergeTasks } from "./work-group-merge-test-fixture.ts";
-import { MERGE_PR, MERGE_REMOTE } from "../adapters/github-merge-fake-gh-test-fixture.ts";
+import { MERGES_DOC, NEW_LEAD, bootMerge, bootMergeGroup, entriesOfKind, expectRefused, mergeOutput, mergeRequest, mergeTasks } from "./work-group-merge-test-fixture.ts";
+import { HEAD_SHA, MERGE_PR, MERGE_REMOTE } from "../adapters/github-merge-fake-gh-test-fixture.ts";
 import { LEAD, SETTLE, createHarness, runCleanups, startGroup, type Harness } from "./work-groups-805-test-fixture.ts";
 
 afterEach(async () => {
@@ -237,4 +240,33 @@ describe("旧的账文档", () => {
     await vi.waitFor(() => { expect(mergeTasks(h, groupId).map((task) => task["status"])).toEqual(["ejected"]); }, SETTLE);
     expect(h.core.sendsTo(LEAD).length).toBeGreaterThan(0);
   });
+});
+
+const JUMP = { remote: MERGE_REMOTE, pr: MERGE_PR, jump: true, retryAttempts: 1, retryBackoffSeconds: 1 } as const;
+
+describe("真插队", () => {
+  it("确认清单里不列自己：自己已经在跑，只点名别人那几张", async () => {
+    const github = createQueueFakeGithub({ entries: [{ prNumber: 10, state: "AWAITING_CHECKS" }, { prNumber: MERGE_PR, state: "AWAITING_CHECKS" }] });
+    const res = await adapterFor(github).executePullRequestMerge(JUMP);
+    expect(res.message).toContain("#10");
+    expect(res.message).not.toContain(`#${String(MERGE_PR)}`);
+  });
+
+  it("插队时 GitHub 说提交号变了：按提交号对不上报", async () => {
+    const reply = prState({ requiresMergeQueue: true, rollupState: "SUCCESS" });
+    const number = `"number":${String(MERGE_PR)}`;
+    const changed = { exitCode: 1, stderr: "GraphQL: Head branch was modified. Review and try again. (enqueuePullRequest)\n" };
+    const github = createFakeGithub({ beforeMerge: [{ ...reply, stdout: (reply.stdout ?? "").replace(number, `"id":"PR_42",${number}`) }, changed] });
+    const res = await adapterFor(github).executePullRequestMerge({ ...JUMP, confirmJump: true, expectedHeadCommit: HEAD_SHA });
+    expect(res).toMatchObject({ ok: false, outcome: "head_mismatch" });
+  });
+});
+
+it("自动合并还开着、暂时不在队里的那几轮不算离队：之后真掉出来照样先等一轮", async () => {
+  const gone = prState({ requiresMergeQueue: true, rollupState: "SUCCESS" });
+  const { server, groupId } = await bootMergeGroup({
+    beforeMerge: [PR.queuePending],
+    afterMerge: [PR.inQueue, PR.inQueue, PR.autoMergePending, PR.autoMergePending, gone, PR.inQueue, PR.merged],
+  });
+  expect(mergeOutput(await mergeRequest(server, groupId), "merge").status).toBe("merged");
 });
