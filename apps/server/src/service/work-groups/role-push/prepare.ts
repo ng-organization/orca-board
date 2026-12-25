@@ -16,7 +16,9 @@ export interface WorkerRolePushPreparation {
 interface PrepareWorkerRolePushInput {
   readonly run: (argv: readonly string[]) => Promise<HerdrExecResult>;
   readonly roleDirPath: string;
+  readonly terminalPath: string;
   readonly cwd: string | undefined;
+  readonly warn: (event: string, reason: string) => void;
 }
 
 type SafeExecOutcome =
@@ -42,34 +44,39 @@ async function safeExec(
 }
 
 async function probeRolePushGuard(
-  run: (argv: readonly string[]) => Promise<HerdrExecResult>,
-  roleDirPath: string,
+  input: Pick<PrepareWorkerRolePushInput, "run" | "roleDirPath" | "terminalPath" | "warn">,
 ): Promise<boolean> {
-  const out = await safeExec(run, [
+  const out = await safeExec(input.run, [
     "env",
+    `PATH=${input.terminalPath}`,
     "ORCA_ROLE=worker",
     `ORCA_ROLE_BRANCH=${ROLE_PUSH_PROBE_BRANCH}`,
     "git",
     "-C",
-    roleDirPath,
+    input.roleDirPath,
     "push",
     "--dry-run",
     "--force",
     "origin",
     "main",
   ]);
-  if (!out.ok || out.result.code !== 1) {
+  if (!out.ok) {
+    input.warn("work_group_role_push_probe_failed", out.reason);
+    return false;
+  }
+  if (out.result.code !== 1) {
     return false;
   }
   const stderr = out.result.stderr.toString("utf8");
   return stderr.includes(ROLE_PUSH_GENERAL_HINT) && stderr.includes(ROLE_PUSH_LEASE_HINT);
 }
 
+/** 仅退出码 1 表示未设置 origin/HEAD；其余非 0 或空退出码均按读取失败处理。 */
 async function readOriginTrunkBranch(
-  run: (argv: readonly string[]) => Promise<HerdrExecResult>,
+  input: Pick<PrepareWorkerRolePushInput, "run" | "warn">,
   dir: string,
 ): Promise<{ readonly ok: true; readonly branch: string | null } | { readonly ok: false }> {
-  const out = await safeExec(run, [
+  const out = await safeExec(input.run, [
     "git",
     "-C",
     dir,
@@ -78,10 +85,14 @@ async function readOriginTrunkBranch(
     "refs/remotes/origin/HEAD",
   ]);
   if (!out.ok) {
+    input.warn("work_group_role_branch_read_failed", out.reason);
     return { ok: false };
   }
-  if (out.result.code !== 0) {
+  if (out.result.code === 1) {
     return { ok: true, branch: null };
+  }
+  if (out.result.code !== 0) {
+    return { ok: false };
   }
   const ref = out.result.stdout.toString("utf8").trim();
   if (!ref.startsWith(ORIGIN_REMOTE_REF_PREFIX)) {
@@ -92,15 +103,18 @@ async function readOriginTrunkBranch(
 }
 
 async function resolveWorkerRoleBranch(
-  run: (argv: readonly string[]) => Promise<HerdrExecResult>,
-  cwd: string | undefined,
+  input: Pick<PrepareWorkerRolePushInput, "run" | "cwd" | "warn">,
 ): Promise<string> {
-  const dir = cwd?.trim();
+  const dir = input.cwd?.trim();
   if (dir === undefined || dir.length === 0) {
     return "";
   }
-  const headOut = await safeExec(run, ["git", "-C", dir, "symbolic-ref", "--quiet", "HEAD"]);
-  if (!headOut.ok || headOut.result.code !== 0) {
+  const headOut = await safeExec(input.run, ["git", "-C", dir, "symbolic-ref", "--quiet", "HEAD"]);
+  if (!headOut.ok) {
+    input.warn("work_group_role_branch_read_failed", headOut.reason);
+    return "";
+  }
+  if (headOut.result.code !== 0) {
     return "";
   }
   const headRef = headOut.result.stdout.toString("utf8").trim();
@@ -111,7 +125,7 @@ async function resolveWorkerRoleBranch(
   if (branch.length === 0 || /\s/u.test(branch) || STATIC_TRUNK_BRANCHES.has(branch)) {
     return "";
   }
-  const originTrunk = await readOriginTrunkBranch(run, dir);
+  const originTrunk = await readOriginTrunkBranch(input, dir);
   if (!originTrunk.ok || originTrunk.branch === branch) {
     return "";
   }
@@ -122,8 +136,8 @@ export async function prepareWorkerRolePush(
   input: PrepareWorkerRolePushInput,
 ): Promise<WorkerRolePushPreparation> {
   const [rolePushGuard, roleBranch] = await Promise.all([
-    probeRolePushGuard(input.run, input.roleDirPath),
-    resolveWorkerRoleBranch(input.run, input.cwd),
+    probeRolePushGuard(input),
+    resolveWorkerRoleBranch(input),
   ]);
   return { rolePushGuard, roleBranch };
 }

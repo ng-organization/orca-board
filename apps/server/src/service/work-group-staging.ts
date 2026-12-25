@@ -52,6 +52,8 @@ export interface StagedRoleAssets {
   readonly orcaScriptPath: string;
   readonly settingsFilePath: string;
   readonly devicePath: string;
+  /** Value of `PATH` for the role terminal (`dirPath` prepended to `devicePath`). */
+  readonly terminalPath?: string;
   readonly command: readonly string[];
   readonly providerEnv: Readonly<Record<string, string>>;
   /** Present for worker roles: live non-trunk branch read from explicit cwd, or empty string. */
@@ -60,6 +62,12 @@ export interface StagedRoleAssets {
   readonly commandSandbox?: { readonly enabled: true } | { readonly enabled: false; readonly reason: CommandSandboxRefusal };
   /** The one directory the sandbox lets the role write; only there when it was started with the sandbox. */
   readonly outputDirPath?: string;
+}
+
+export function resolveRoleTerminalPath(
+  staged: Pick<StagedRoleAssets, "dirPath" | "devicePath" | "terminalPath">,
+): string {
+  return staged.terminalPath ?? `${staged.dirPath}:${staged.devicePath}`;
 }
 
 function buildExec(hcMachineName: string, isLocal: boolean, argv: readonly string[]): RemoteExecParams {
@@ -221,15 +229,19 @@ async function populateRoleDirectory(
   const settingsFilePath = posix.join(dirPath, "role-settings.json");
   const credentialFilePath = posix.join(dirPath, "role-credential.json");
   const orcaScriptPath = posix.join(dirPath, "orca");
+  const terminalPath = `${dirPath}:${devicePath}`;
   const runOnTarget = (argv: readonly string[]) =>
     input.herdrClient.execOnMachine(buildExec(input.hcMachineName, input.isLocal, argv));
+  const warnOnTarget = (event: string, reason: string): void => {
+    input.logger?.warn(event, { machine: input.hcMachineName, reason });
+  };
   const sandbox: SandboxPreparation = input.role.commandSandbox !== true || input.withoutCommandSandbox === true ? {} : await prepareCommandSandbox({
     run: runOnTarget,
     adapter: input.program.adapter, cwd: input.cwd, account: input.sandboxAccount ?? null, roleDirPath: dirPath,
-    warn: (event, reason) => { input.logger?.warn(event, { machine: input.hcMachineName, reason }); },
+    warn: warnOnTarget,
   });
   const workerPush = input.role.toolPolicy === "worker"
-    ? await prepareWorkerRolePush({ run: runOnTarget, roleDirPath: dirPath, cwd: input.cwd })
+    ? await prepareWorkerRolePush({ run: runOnTarget, roleDirPath: dirPath, terminalPath, cwd: input.cwd, warn: warnOnTarget })
     : undefined;
   const rendered = renderRoleFiles(input, dirPath, settingsFilePath, sandbox, workerPush);
   const launchCommand = await resolveStagedLaunchCommand(input, dirPath, rendered.command);
@@ -258,7 +270,7 @@ async function populateRoleDirectory(
     });
   }
   return {
-    dirPath, credentialFilePath, orcaScriptPath, settingsFilePath, devicePath,
+    dirPath, credentialFilePath, orcaScriptPath, settingsFilePath, devicePath, terminalPath,
     command: launchCommand, providerEnv: rendered.providerEnv,
     ...(workerPush !== undefined ? { roleBranch: workerPush.roleBranch } : {}),
     ...(sandbox.report !== undefined ? { commandSandbox: sandbox.report } : {}),
