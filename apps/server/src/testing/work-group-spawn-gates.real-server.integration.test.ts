@@ -14,10 +14,9 @@ const BASE = [
   // 去掉默认备选：这里看的是主配置不行就拒派，留着会自动换到下一条
   '[roles.reviewer.fallbacks.carbon_gemini_app]\nremove = true\n[roles.reviewer.fallbacks.neon_agy]\nremove = true\n',
   AGY_MODELS, '[roles.lead]\nmodel = "gemini-4-neon-ultra"\nmax_concurrent_per_project = 1', binding(REMOTE_ID, "agy-helium", "agy_swap", "5"), binding(LOCAL_CORE_ID, "agy-helium", "agy_swap", "8"),
-  '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\nmust_differ_vendor_from = []',
 ];
-const BEFORE = [...BASE, '[roles.worker]\naccount_alias = "agy-helium"\nmax_concurrent_per_project = 4', "[workflow.review]\nchecks = []"].join("\n");
-const AFTER = [...BASE, '[roles.worker]\naccount_alias = "agy-helium"\nmax_concurrent_per_project = 4\nmodel = "gemini-helium-low"', '[workflow.review]\nchecks = ["vendor_differs_from_worker"]'].join("\n");
+const BEFORE = [...BASE, '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\nmust_differ_vendor_from = []', '[roles.worker]\naccount_alias = "agy-helium"\nmax_concurrent_per_project = 4', "[workflow.review]\nchecks = []"].join("\n");
+const AFTER = [...BASE, '[roles.reviewer]\nai_program = "agy"\nmodel = "gemini-4-neon-high"\nmust_differ_vendor_from = ["worker"]', '[roles.worker]\naccount_alias = "agy-helium"\nmax_concurrent_per_project = 4\nmodel = "gemini-helium-low"', '[workflow.review]\nchecks = ["vendor_differs_from_worker"]'].join("\n");
 const REVIEW = { role: "reviewer", machine: REMOTE, workflowNode: "review" };
 
 let h: WiringHarness;

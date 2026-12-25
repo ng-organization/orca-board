@@ -210,6 +210,7 @@ export function durableSummaryEquals(
     (a.customName ?? null) === (b.customName ?? null) &&
     (a.defaultFolderName ?? null) === (b.defaultFolderName ?? null) &&
     (a.pinnedAt ?? null) === (b.pinnedAt ?? null) &&
+    (a.sameVendorReview ?? false) === (b.sameVendorReview ?? false) &&
     a.parentTerminalId === b.parentTerminalId &&
     a.roleLabel === b.roleLabel &&
     a.groupLabel === b.groupLabel &&
@@ -245,6 +246,7 @@ export function plainTerminalSummaryEquals(
     a.projectId === b.projectId &&
     a.name === b.name &&
     (a.pinnedAt ?? null) === (b.pinnedAt ?? null) &&
+    (a.sameVendorReview ?? false) === (b.sameVendorReview ?? false) &&
     a.parentTerminalId === b.parentTerminalId &&
     a.roleLabel === b.roleLabel &&
     a.groupLabel === b.groupLabel &&

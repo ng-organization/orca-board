@@ -32,3 +32,13 @@ export function pinnedAtField(
   const pinnedAt = parseOrcaPinnedLabel(labels);
   return pinnedAt !== null ? { pinnedAt } : {};
 }
+
+const ORCA_SAME_VENDOR_REVIEW_LABEL = "orca.vendor.same_review";
+
+export function sameVendorReviewField(
+  labels: Readonly<Record<string, string>>,
+): { readonly sameVendorReview?: true } {
+  return labels[ORCA_SAME_VENDOR_REVIEW_LABEL] === "true"
+    ? { sameVendorReview: true }
+    : {};
+}

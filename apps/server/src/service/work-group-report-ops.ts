@@ -81,6 +81,10 @@ export async function runReportWorkGroupOp(
     ...(input.report.kind === "decide" ? { decision: input.report } : {}),
     listedTerminals: reporter.terminals,
     onReportAdvanced: deps.notifyWaiters,
+    nextIssueConfig: {
+      configVersion: deps.ctx.configVersion,
+      ...(deps.ctx.pinnedTables !== undefined ? { pinnedTables: deps.ctx.pinnedTables } : {}),
+    },
   }, reporter.terminals);
   if (outcome.ok) {
     if (outcome.queueAdvanced !== undefined && deps.onQueueAdvanced !== undefined) {

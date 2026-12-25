@@ -6,7 +6,7 @@ import type { ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
 import { formatRelativeActivity } from "../../shared/store/duration.ts";
 import {
-  focusEnclosingTreeItem, resolveAgentDotKind, SidebarStatusDot, TerminalFamilyIcon, TreeGuides, type TreeGuide,
+  focusEnclosingTreeItem, resolveAgentDotKind, SidebarStatusDot, TerminalFamilyIcon, TerminalLabelTags, TreeGuides, type TreeGuide,
 } from "../../terminals/tree/TerminalTreeParts.tsx";
 import { resolveRowWaitingText } from "../state/activity-waiting.ts";
 import type { AgentRowText } from "../state/labels.ts";
@@ -143,10 +143,13 @@ export function PhoneAgentRow(props: PhoneAgentRowProps): ReactElement {
             <span className={ICON_SLOT_CLASS}>
               <SidebarStatusDot locale={locale} kind={resolveAgentDotKind(agent.status)} name={text.displayName} paused={props.anomaly !== null} />
             </span>
-            <span className="min-w-0 truncate text-agent leading-tight font-medium" title={t(locale, "board.agent_name", { name: text.displayName })}>
-              {t(locale, "board.agent_name", { name: shownName })}
+            <span className="flex min-w-0 flex-1 items-center gap-1">
+              <span className="agent-name-main min-w-0 shrink truncate text-agent leading-tight font-medium" title={t(locale, "board.agent_name", { name: text.displayName })}>
+                {t(locale, "board.agent_name", { name: shownName })}
+              </span>
+              {isPinned ? <span data-pin-icon="true" aria-hidden="true" className="terminal-pin-icon shrink-0 text-accent" /> : null}
+              <TerminalLabelTags locale={locale} roleLabel={null} groupLabel={null} sameVendorReview={agent.sameVendorReview === true} />
             </span>
-            {isPinned ? <span data-pin-icon="true" aria-hidden="true" className="terminal-pin-icon ml-1 shrink-0 text-accent" /> : null}
           </span>
           <span className="flex min-w-0 items-center">
             <span className={ICON_SLOT_CLASS}><TerminalFamilyIcon family={agent.provider} /></span>

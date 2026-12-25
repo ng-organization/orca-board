@@ -40,7 +40,8 @@ it("改了工人的模型：旧组派工人用旧模型，新组用新模型，�
 
 it("给审查节点加了不同家的要求：旧组照旧放行同家审查，新组拒派", async () => {
   const { env, groupA, groupB } = await groupsAcrossTableChange(
-    `${REVIEWER_ON_GOOGLE}[workflow.review]\nchecks = []\n`, `${REVIEWER_ON_GOOGLE}[workflow.review]\nchecks = ["vendor_differs_from_worker"]\n`,
+    `${REVIEWER_ON_GOOGLE}[workflow.review]\nchecks = []\n`,
+    `${REVIEWER_ON_GOOGLE.replace("must_differ_vendor_from = []", 'must_differ_vendor_from = ["worker"]')}[workflow.review]\nchecks = ["vendor_differs_from_worker"]\n`,
   );
   for (const [groupId, name] of [[groupA, "wk-a"], [groupB, "wk-b"]] as const) expect((await env.spawn(groupId, worker(name))).status).toBe(200);
   const inA = await env.spawn(groupA, reviewer("rv-a"));

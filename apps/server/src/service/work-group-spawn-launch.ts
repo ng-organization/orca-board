@@ -79,6 +79,7 @@ async function stageAndRunRole(
     ...(params.input.prompt !== undefined ? { prompt: params.input.prompt } : {}),
     sandboxAccount: boundAccount({ role, machineId: resolveSelectionMachineId(target), bindings: params.deps.accountBindings, localCoreId: params.deps.localCoreId }),
     withoutCommandSandbox,
+    ...(params.preChecks.sameVendorReview === true ? { sameVendorReview: true } : {}),
     onLeftoverDir: recordLeftover(params),
   });
   rollbackState.staged = staged;

@@ -145,6 +145,12 @@ export const SharedTerminalSummaryFields = {
    * label (#563); omitted when the terminal is not pinned.
    */
   pinnedAt: IsoTimestampSchema.optional(),
+  /**
+   * Present and true when `orca.vendor.same_review` is `"true"` (#1879):
+   * cross-vendor enforcement was turned off and review/verification actually
+   * ran on the same model vendor as the worker.
+   */
+  sameVendorReview: z.boolean().optional(),
   parentTerminalId: TerminalIdSchema.nullable(),
   roleLabel: SummaryDisplayTextSchema.nullable(),
   groupLabel: SummaryDisplayTextSchema.nullable(),

@@ -104,6 +104,7 @@ function fromRefusal({ skipReason, ...error }: SpawnCheckRefusal): Attempt {
 function vendorRuleParams(ctx: SpawnCandidatesContext, role: RoleEntry) {
   return {
     role, mergedRoster: ctx.roster, terminals: ctx.listed.terminals, roles: ctx.roles, aiPrograms: ctx.aiPrograms, machineCtx: ctx.machineCtx,
+    issueNumber: ctx.input.ticket ?? ctx.roster.issueNumber,
     ...(ctx.workflowNode !== undefined ? { workflowNode: ctx.workflowNode } : {}),
   };
 }

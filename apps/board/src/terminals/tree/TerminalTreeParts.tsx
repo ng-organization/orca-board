@@ -65,7 +65,7 @@ export function focusEnclosingTreeItem(element: HTMLElement): void {
   if (treeItem instanceof HTMLElement) treeItem.focus();
 }
 
-export function formatTerminalLabelSummary(
+function formatRoleAndGroupLabelSummary(
   locale: Locale,
   roleLabel: string | null,
   groupLabel: string | null,
@@ -75,10 +75,24 @@ export function formatTerminalLabelSummary(
   return groupLabel !== null ? t(locale, "board.terminal_group_aria", { value: groupLabel }) : null;
 }
 
+export function formatTerminalLabelSummary(
+  locale: Locale,
+  roleLabel: string | null,
+  groupLabel: string | null,
+  sameVendorReview = false,
+): LocalizedText | null {
+  const base = formatRoleAndGroupLabelSummary(locale, roleLabel, groupLabel);
+  if (!sameVendorReview) return base;
+  return base !== null
+    ? t(locale, "board.terminal_labels_with_same_vendor_aria", { labels: base })
+    : t(locale, "board.terminal_same_vendor_review_tag");
+}
+
 export interface TerminalLabelTagsProps {
   readonly locale: Locale;
   readonly roleLabel: string | null;
   readonly groupLabel: string | null;
+  readonly sameVendorReview?: boolean;
   readonly full?: boolean;
   readonly hideRoleTag?: boolean;
 }
@@ -86,9 +100,9 @@ export interface TerminalLabelTagsProps {
 export function TerminalLabelTags(
   props: TerminalLabelTagsProps,
 ): ReactElement | null {
-  const { locale, roleLabel, groupLabel, full = false, hideRoleTag = false } = props;
+  const { locale, roleLabel, groupLabel, sameVendorReview = false, full = false, hideRoleTag = false } = props;
   const showRoleTag = roleLabel !== null && !hideRoleTag;
-  if (!showRoleTag && groupLabel === null) return null;
+  if (!showRoleTag && groupLabel === null && !sameVendorReview) return null;
 
   return (
     <>
@@ -114,6 +128,16 @@ export function TerminalLabelTags(
           {full
             ? t(locale, "board.terminal_group_aria", { value: groupLabel })
             : t(locale, "board.terminal_group_tag", { value: groupLabel })}
+        </span>
+      ) : null}
+      {sameVendorReview ? (
+        <span
+          className={mergeClassNames("terminal-label-tag terminal-label-tag--group terminal-label-tag--same-vendor", full && "terminal-label-tag--full")}
+          data-label-key="same-vendor-review"
+          title={t(locale, "board.terminal_same_vendor_review_aria")}
+          aria-label={t(locale, "board.terminal_same_vendor_review_aria")}
+        >
+          {t(locale, "board.terminal_same_vendor_review_tag")}
         </span>
       ) : null}
     </>
@@ -177,36 +201,34 @@ export function formatSidebarRowAriaLabel(
   statusText: LocalizedText | null,
   roleLabel: string | null,
   groupLabel: string | null,
+  sameVendorReview = false,
 ): LocalizedText {
-  const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
+  const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel, sameVendorReview);
   if (statusText === null) {
-    return labels !== null
-      ? t(locale, "board.sidebar_plain_row_with_labels_aria", { name, family: familyText, labels })
-      : t(locale, "board.sidebar_plain_row_aria", { name, family: familyText });
+    return labels === null
+      ? t(locale, "board.sidebar_plain_row_aria", { name, family: familyText })
+      : t(locale, "board.sidebar_plain_row_with_labels_aria", { name, family: familyText, labels });
   }
-  if (labels !== null) {
-    return t(locale, "board.sidebar_row_with_labels_aria", { name, family: familyText, status: statusText, labels });
-  }
-  return t(locale, "board.sidebar_row_aria", { name, family: familyText, status: statusText });
+  return labels === null
+    ? t(locale, "board.sidebar_row_aria", { name, family: familyText, status: statusText })
+    : t(locale, "board.sidebar_row_with_labels_aria", { name, family: familyText, status: statusText, labels });
 }
 
 export function formatSidebarRowTitle(
   locale: Locale,
-  familyText: LocalizedText,
-  statusText: LocalizedText | null,
-  roleLabel: string | null,
-  groupLabel: string | null,
+  family: LocalizedText,
+  status: LocalizedText | null,
+  role: string | null,
+  group: string | null,
+  sameVendor = false,
 ): LocalizedText {
-  const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
-  if (statusText === null) {
-    return labels !== null
-      ? t(locale, "board.sidebar_plain_title_with_labels", { family: familyText, labels })
-      : familyText;
+  const summary = formatTerminalLabelSummary(locale, role, group, sameVendor);
+  if (status === null) {
+    return summary === null ? family : t(locale, "board.sidebar_plain_title_with_labels", { family, labels: summary });
   }
-  if (labels !== null) {
-    return t(locale, "board.sidebar_title_with_labels", { family: familyText, status: statusText, labels });
-  }
-  return t(locale, "board.sidebar_title", { family: familyText, status: statusText });
+  return summary === null
+    ? t(locale, "board.sidebar_title", { family, status })
+    : t(locale, "board.sidebar_title_with_labels", { family, status, labels: summary });
 }
 
 function renderStatusDotGlyph(kind: SidebarStatusDotKind): ReactElement {

@@ -197,7 +197,7 @@ body:has(.board-shell--detail-open) {
 @utility plain-terminal-content { container-type: inline-size; container-name: terminal-name-slot; }
 @utility tree-guides { display: inline-flex; align-items: stretch; align-self: stretch; flex-shrink: 0; }
 @container terminal-name-slot (max-width: 81px) { .terminal-label-tag { margin-left: calc(var(--spacing) * -0.5); } }
-@container terminal-name-slot (max-width: 79px) { .terminal-label-tag { display: none; } }
+@container terminal-name-slot (max-width: 79px) { .terminal-label-tag:not(.terminal-label-tag--same-vendor) { display: none; } }
 @container terminal-name-slot (max-width: 103px) { .plain-terminal-command { display: none; } }
 
 @utility machine-tag {
@@ -232,6 +232,7 @@ body:has(.board-shell--detail-open) {
 }
 @utility terminal-label-tag--role { background: var(--color-accent-bg); color: var(--color-accent); border: var(--size-border-width) solid var(--color-accent-border); }
 @utility terminal-label-tag--group { background: var(--color-bg-raised); color: var(--color-text-secondary); border: var(--size-border-width) solid var(--color-border-subtle); }
+@utility terminal-label-tag--same-vendor { flex: 0 0 auto; max-width: calc(100% - var(--size-sidebar-label-tag-min-width)); }
 @utility terminal-label-tag--full { flex: 0 0 auto; min-width: 0; max-width: none; padding: calc(var(--spacing) * 0.25) calc(var(--spacing) * 1.5); }
 @utility meta-role-long { flex: 0 999 auto; min-width: var(--size-meta-role-min-width); }
 
@@ -319,5 +320,5 @@ li:focus-within > .agent-row-container .row-hover-actions,
   .detail-header-left { flex-wrap: wrap; max-width: 100%; }
   .conversation-scroll { padding: calc(var(--spacing) * 3) calc(var(--spacing) * 2); }
   .message-composer, .terminal-screen-body { min-width: 0; max-width: 100%; }
-  .terminal-label-tag--group { display: none; }
+  .terminal-label-tag--group:not(.terminal-label-tag--same-vendor) { display: none; }
 }

@@ -200,6 +200,9 @@ export class PlainTerminalRegistry {
         ...(entry.summary.pinnedAt !== undefined
           ? { pinnedAt: entry.summary.pinnedAt }
           : {}),
+        ...(entry.summary.sameVendorReview === true
+          ? { sameVendorReview: true }
+          : {}),
         parentTerminalId: entry.summary.parentTerminalId,
         roleLabel: entry.summary.roleLabel,
         groupLabel: entry.summary.groupLabel,

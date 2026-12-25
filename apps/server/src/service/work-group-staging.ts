@@ -8,6 +8,7 @@ import {
   type CommandSandboxRefusal,
   type RoleEntry,
 } from "@orca-board/contract";
+import { t } from "@orca-board/i18n";
 import { DescribedError, atStep, describeFailure, exitDetail } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, RemoteExecParams } from "../adapters/herdr-types.ts";
@@ -42,6 +43,7 @@ export interface StageRoleAssetsInput {
   readonly onLeftoverDir?: (dirPath: string) => Promise<void>;
   /** Start as today even though the role has the command sandbox on: it did not come up with it. */
   readonly withoutCommandSandbox?: boolean;
+  readonly sameVendorReview?: boolean;
   /** 不挡投放的小问题（如 Spotlight 标记没写成）记到这里。 */
   readonly logger?: Pick<ServerLogger, "warn">;
 }
@@ -214,6 +216,9 @@ function renderRoleFiles(
       role: input.role, program: input.program, roleDirPath, settingsFilePath, cwd: input.cwd ?? "/tmp",
       ...(sandbox.places !== undefined ? { commandSandbox: sandbox.places } : {}),
       ...(workerPush !== undefined ? { rolePushGuard: workerPush.rolePushGuard, roleBranch: workerPush.roleBranch } : {}),
+      ...(input.sameVendorReview === true
+        ? { sameVendorReviewLabel: t("zh-CN", "board.terminal_same_vendor_review_tag") }
+        : {}),
     });
   } catch (err: unknown) {
     throw new DescribedError(err instanceof Error ? err.message : "rendering the role files failed", { cause: err });

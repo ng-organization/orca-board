@@ -19,7 +19,7 @@ import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort, StoredAgentRecord } from "../adapters/sqlite-store.ts";
 import { displayNameFields, persistedDisplayName } from "./agent-display-name.ts";
 import { parseHerdrSeenLabel, type TerminalParentLabels } from "./board-helpers.ts";
-import { pinnedAtField } from "./pin-label.ts";
+import { pinnedAtField, sameVendorReviewField } from "./pin-label.ts";
 import {
   classifyTerminalExit,
   computeLiveAgentStatus,
@@ -220,7 +220,7 @@ export function projectFinishedTerminal(params: {
   const summary: AgentSummary = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: resolveMachineTargetLabel(params.machineInfo), projectId: project.id,
-    ...displayNameFields(displayParts), ...pinnedAtField(params.terminal.labels), ...params.parentLabels,
+    ...displayNameFields(displayParts), ...pinnedAtField(params.terminal.labels), ...sameVendorReviewField(params.terminal.labels), ...params.parentLabels,
     provider: params.provider, status: retainedExitStatus({ crashedAt }), waitingKind: null, statusSince: finishedAtIso,
     activity: null, turnSeq: params.terminal.turn,
     ...machineReachabilityField(params.machineInfo),
@@ -239,7 +239,7 @@ function buildLiveSummary(params: {
   const base = {
     id: params.agentId, terminalId: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: resolveMachineTargetLabel(params.machineInfo), projectId: params.project.id,
-    ...displayNameFields(params.displayParts), ...pinnedAtField(params.labels), ...params.parentLabels,
+    ...displayNameFields(params.displayParts), ...pinnedAtField(params.labels), ...sameVendorReviewField(params.labels), ...params.parentLabels,
     provider: params.provider, statusSince: params.statusSince, activity: params.activity,
     turnSeq: params.turnSeq, ...machineReachabilityField(params.machineInfo),
   };
@@ -307,7 +307,7 @@ export function projectLivePlainTerminal(params: {
     id: params.terminalId, machineCode: params.machineInfo.machineCode,
     machineLabel: resolveMachineTargetLabel(params.machineInfo), projectId: project.id,
     name: extractPlainTerminalDisplayName(params.terminal),
-    ...pinnedAtField(params.terminal.labels), ...params.parentLabels,
+    ...pinnedAtField(params.terminal.labels), ...sameVendorReviewField(params.terminal.labels), ...params.parentLabels,
     title: sanitizeTerminalTitle(params.terminal.title, params.homeDir),
     command: sanitizeExecutableName(rawCommand),
     startedAt: new Date(params.terminal.created_ms).toISOString(),

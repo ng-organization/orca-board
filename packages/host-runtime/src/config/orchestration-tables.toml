@@ -139,7 +139,7 @@ min_model_tier = "medium"
 [roles.reviewer]
 layer = 2
 display_name = "Reviewer"
-summary = "Reviews worker changes using a model from a different vendor."
+summary = "Reviews worker changes independently."
 invocation = "cli"
 ai_program = "claude_code"
 model = "claude-opus-5-5"
@@ -180,7 +180,7 @@ tool_policy = "read_only"
 layer = 1
 kind = "side"
 display_name = "Side Reviewer"
-summary = "Performs an independent blind review using a different model vendor and writes a conclusion file."
+summary = "Performs an independent blind review and writes a conclusion file."
 invocation = "cli"
 ai_program = "agy"
 model = "gemini-4-neon-high"

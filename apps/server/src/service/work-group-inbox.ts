@@ -12,6 +12,7 @@ import {
   type WorkGroupInboxEntry,
   type WorkGroupMemberRecord,
   type WorkGroupPendingQueueAdvance,
+  type WorkGroupPinnedTables,
   type WorkGroupQueueAdvanced,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
@@ -82,6 +83,10 @@ export interface DeliverReportParams extends ReportTarget {
   readonly decision?: DecideReportPayload;
   readonly listedTerminals?: readonly HerdrTerminal[];
   readonly onReportAdvanced?: (groupId: WorkGroupDocGroupId) => void;
+  readonly nextIssueConfig?: {
+    readonly configVersion: string;
+    readonly pinnedTables?: WorkGroupPinnedTables;
+  };
 }
 
 export type DeliverReportOutcome =
@@ -214,7 +219,16 @@ function beginQueuedReportCas(params: DeliverReportParams, expectedQueueHead: nu
       const dequeued = dequeueIssueFromRoster(current, expectedQueueHead);
       if (!dequeued.ok) return { nextDoc: current, shouldWrite: false, result: { status: "queue_mismatch", actualHead: dequeued.actualHead } };
       const pending: WorkGroupPendingQueueAdvance = { from: params.resolvedMember.terminalId, seq: params.seq, completedIssue: dequeued.queueAdvanced.completedIssue, nextIssue: dequeued.queueAdvanced.nextIssue, remainingIssues: dequeued.queueAdvanced.remainingIssues };
-      return { nextDoc: { ...current, issueNumber: dequeued.issueNumber, issueQueue: dequeued.issueQueue, completedIssues: dequeued.completedIssues, pendingQueueAdvance: pending }, shouldWrite: true, result: { status: "ready", pending, leadRef: current.leadTerminalId } };
+      const refreshedConfig =
+        dequeued.queueAdvanced.nextIssue !== null && params.nextIssueConfig !== undefined
+          ? {
+              configVersion: params.nextIssueConfig.configVersion,
+              ...(current.pinnedTables !== undefined && params.nextIssueConfig.pinnedTables !== undefined
+                ? { pinnedTables: params.nextIssueConfig.pinnedTables }
+                : {}),
+            }
+          : {};
+      return { nextDoc: { ...current, ...refreshedConfig, issueNumber: dequeued.issueNumber, issueQueue: dequeued.issueQueue, completedIssues: dequeued.completedIssues, pendingQueueAdvance: pending }, shouldWrite: true, result: { status: "ready", pending, leadRef: current.leadTerminalId } };
     },
   });
 }

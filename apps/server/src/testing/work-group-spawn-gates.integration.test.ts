@@ -130,9 +130,9 @@ it.each([
     name: "只装了一家，但模型也一样", toml: ALL_ON_GOOGLE.replace('model = "gemini-helium-low"', 'model = "gemini-helium-high"'), oneVendor: true,
     reasons: [/gemini-helium-high/u],
   },
-  { name: "角色表没要求，审查节点自己要求", toml: REVIEWER_ON_GOOGLE + NO_ROLE_RULE, body: AT_REVIEW_NODE, reasons: [/"field":"workflowNode"/u, /vendor_differs_from_worker/u, /google/u, /peer role \\"worker\\"/u] },
+  { name: "角色表与审查节点要求不同家", toml: REVIEWER_ON_GOOGLE, body: AT_REVIEW_NODE, reasons: [/"field":"workflowNode"/u, /vendor_differs_from_worker/u, /google/u, /peer role \\"worker\\"/u] },
   {
-    name: "审查节点按角色是不是干活的来认，不认名字叫 worker", toml: REVIEWER_ON_GOOGLE + NO_ROLE_RULE, role: "worker_complex", body: AT_REVIEW_NODE,
+    name: "审查节点按角色是不是干活的来认，不认名字叫 worker", toml: REVIEWER_ON_GOOGLE, role: "worker_complex", body: AT_REVIEW_NODE,
     reasons: [/"field":"workflowNode"/u, /vendor_differs_from_worker/u, /google/u, /peer role \\"worker_complex\\"/u],
   },
 ])("审查跟干活的撞了就拒派并说明，不起审查终端：$name", async ({ reasons, toml, role, oneVendor, body }) => {

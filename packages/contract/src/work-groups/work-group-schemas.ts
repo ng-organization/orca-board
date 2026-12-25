@@ -89,6 +89,7 @@ export const WorkGroupMemberRecordSchema = z.strictObject({
   rootRoleId: RoleIdSchema.optional(),
   fallbackSelection: fallbackSelectionSchema(z.string().min(1).max(80)).optional(),
   degradedToSameVendor: z.boolean().optional(),
+  sameVendorReview: z.boolean().optional(),
   accountSelection: AccountSelectionRecordReadSchema.optional(),
   agentId: AgentIdSchema.optional(),
   stagedDir: z.string().min(1).max(1024).optional(),

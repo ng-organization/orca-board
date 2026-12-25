@@ -77,6 +77,7 @@ export interface RenderRoleAssetsInput {
   readonly commandSandbox?: CommandSandboxPlaces;
   readonly rolePushGuard?: boolean;
   readonly roleBranch?: string;
+  readonly sameVendorReviewLabel?: string;
 }
 
 export interface RenderedRoleLaunchAssets {
