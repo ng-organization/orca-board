@@ -1,9 +1,10 @@
 // 过启动框的单测：画面照真起抓的画，认框走真规矩，查核目录、只确认一次、失败怎么写。整条路的验收在 testing/work-groups-first-trust.test.ts。
-import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
+import { LOCAL_MACHINE_CODE, deriveLocalProjectId, type MachineCode, type ProjectSummary } from "@orca-board/contract";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrStatus, RemoteExecParams } from "../adapters/herdr-types.ts";
 import { createNoopLogger } from "../adapters/logger.ts";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import { addDirectoryDialog, apiKeyDialog, renderDialog, trustDialog, type Dialog } from "../testing/claude-startup-dialogs-test-fixture.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
 import { AGY_TRUST } from "../testing/watchdog-screens-1168-test-fixture.ts";
@@ -18,6 +19,7 @@ const HOME = "/home/someone";
 /** 框上面留着的旧输出，不许带进报错和日志。 */
 const ABOVE = [" SCREEN-MARK"];
 const trustAt = (directory: string, rest: Partial<Parameters<typeof trustDialog>[0]> = {}): Dialog => trustDialog({ directory, above: ABOVE, ...rest });
+const PROJECT: ProjectSummary = { kind: "local", id: deriveLocalProjectId(LOCAL_MACHINE_CODE, MAIN), machineCode: LOCAL_MACHINE_CODE, name: "main" };
 const SPACED = "/work/with some words/that wraps at a space/repo";
 
 interface Setup {
@@ -27,6 +29,11 @@ interface Setup {
   readonly cursor?: number;
   readonly cwd?: string;
   readonly machine?: string;
+  readonly machineCode?: MachineCode;
+  /** 起的是 PROJECT 的角色，认仓库归哪个项目用它。 */
+  readonly resolveProject?: ProjectResolverPort["resolveProject"];
+  /** 起来以后过多久才画出框，之前是空屏。 */
+  readonly appearsAfterMs?: number;
   readonly keysFail?: boolean;
   /** 按了确认框也不走。 */
   readonly stuck?: boolean;
@@ -62,6 +69,7 @@ async function run(setup: Setup) {
   const screen: Screen = { dialog, cursor: setup.cursor ?? dialog.initialCursor, complete: true };
   let reads = 0;
   let open = true;
+  const startedAt = Date.now();
   const keys: string[] = [];
   const execs: RemoteExecParams[] = [];
   const logs: string[] = [];
@@ -77,6 +85,7 @@ async function run(setup: Setup) {
       readTerminalScreen: () => {
         reads += 1;
         setup.onRead?.(screen, reads);
+        if (Date.now() - startedAt < (setup.appearsAfterMs ?? 0)) return Promise.resolve({ text: "", complete: true, how: "plain" });
         return Promise.resolve({ text: open ? `${setup.rawScreen ?? renderDialog(screen.dialog, screen.cursor)}${setup.below ?? ""}` : "", complete: screen.complete, how: "plain" });
       },
       execOnMachine: (params) => {
@@ -109,7 +118,10 @@ async function run(setup: Setup) {
     },
     logger: { ...createNoopLogger(), info: log, warn: log },
     address, prompt: "go", program: { id: "claude_code", adapter: setup.adapter ?? "builtin:claude_code", statusReporting: setup.reportsStatus === false ? "unknown" : "osc7501" },
-    place: { cwd, machine },
+    place: {
+      cwd, machine, ...(setup.machineCode !== undefined ? { machineCode: setup.machineCode } : {}),
+      ...(setup.resolveProject !== undefined ? { projectId: PROJECT.id, projectResolver: { resolveProject: setup.resolveProject } } : {}),
+    },
   }).then((value) => JSON.stringify(value), (err: unknown) => String(err));
   await vi.advanceTimersByTimeAsync(130_000);
   return { outcome: await outcome, keys, execs, sent: core.sends.map((send) => send.text), logs: logs.join("\n") };
@@ -306,4 +318,31 @@ for (const [name, afterEnter, wording] of opensNext) it(`确认以后又出了${
   const { outcome, keys, sent } = await run({ stuck: true, cursor: 1, status: thenReportsIdle, afterEnter });
   expect(outcome).toMatch(wording);
   expect([keys, sent]).toEqual([["enter"], []]);
+});
+
+const fromWorktree = trustAt(MAIN, { openedFrom: CWD, scope: "repository" });
+
+it("在 git worktree 里起、三样都对：确认一次，写明是整个仓库", async () => {
+  const { outcome, keys } = await run({ dialog: fromWorktree, resolveProject: () => Promise.resolve(PROJECT) });
+  expect(outcome).toBe('{"trustConfirmed":"repository"}');
+  expect(keys).toEqual(["down", "enter"]);
+});
+
+const unanswered: readonly (readonly [string, Setup])[] = [
+  ["认项目一直没答", { resolveProject: () => new Promise(() => undefined) }],
+  ["认项目出错", { resolveProject: () => Promise.reject(new Error("raw lookup failure /work")) }],
+  ["起在远端却没说是哪台的编号，会拿主控机上同名的目录去认", { machine: "box2", resolveProject: () => Promise.resolve(PROJECT) }],
+];
+for (const [name, setup] of unanswered) it(`在 git worktree 里起、${name}：一个键都不按、不发话，写明没法核实`, async () => {
+  const { outcome, keys, sent } = await run({ dialog: fromWorktree, ...setup });
+  expect([keys, sent]).toEqual([[], []]);
+  expect(outcome).toMatch(/trust dialog.*could not be verified/u);
+  expect(outcome).not.toMatch(/\/work|raw lookup/u);
+});
+
+it("不报状态的程序，起来 3 秒才画出信任框：之前不当成过了框，先确认再发话", async () => {
+  const { outcome, keys, sent } = await run({ reportsStatus: false, appearsAfterMs: 3_000 });
+  expect(keys).toEqual(["down", "enter"]);
+  expect(sent).toEqual(["go"]);
+  expect(outcome).toContain("trustConfirmed");
 });

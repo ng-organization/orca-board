@@ -1,4 +1,4 @@
-// 验收测试：起负责人、起调度的结果经完整命令行 `orca work-groups start / dispatch` 打给人看时，真正的原因还在，不再是「后台服务当前不可达」。
+// 验收测试：起负责人、起调度、起成员的结果经完整命令行 `orca work-groups start / dispatch / spawn` 打给人看时，真正的原因还在，不再是「后台服务当前不可达」。
 // 真后台（假 herdr-core）+ 以子进程跑 apps/cli 的 orca 入口；命令行的主目录、会话全部指到临时目录。一次冷启动要两三秒，放 e2e 档。
 import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -7,8 +7,12 @@ import { enMessages, zhCnMessages } from "@orca-board/i18n";
 import { afterEach, expect, it, vi } from "vitest";
 import type { RunningServer } from "../index.ts";
 import { trustDialog } from "./claude-startup-dialogs-test-fixture.ts";
-import { PROJECT_ID, runCleanups } from "./work-groups-805-test-fixture.ts";
-import { ALIAS, LEAD_ROUTE, bootClaude, createTrustHarness, launchedRole, readLogs, type TrustHarness } from "./work-groups-first-trust-test-fixture.ts";
+import { PROJECT_ID, runCleanups, startGroup } from "./work-groups-805-test-fixture.ts";
+import { ORIGIN_URL } from "./work-groups-855-device-test-fixture.ts";
+import { REMOTE } from "./work-groups-855-test-fixture.ts";
+import {
+  ALIAS, LEAD_ROUTE, MEMBER_ROUTE, PROMPT, REPO, bootClaude, createTrustHarness, launchedRole, readLogs, type TrustHarness,
+} from "./work-groups-first-trust-test-fixture.ts";
 
 afterEach(runCleanups);
 
@@ -81,4 +85,33 @@ it("起负责人时替人确认过信任框、起成了：日志里写明在哪�
   expect(code, output).toBe(0);
   const terminal = new RegExp(String.raw`\b${launchedRole(h, LEAD_ROUTE).address}\b`, "u");
   expect(readLogs(h).split("\n").filter((line) => terminal.test(line) && /trust/iu.test(line))).not.toEqual([]);
+});
+
+async function spawnMemberByCli(h: TrustHarness, server: RunningServer) {
+  const { groupId } = await startGroup(server);
+  const worktree = { originUrl: ORIGIN_URL, repoPath: REPO, worktreePath: CWD, branch: "feat/wk-cli", baseRef: "origin/main" };
+  const input = { groupId, role: "worker", machine: REMOTE, name: "wk-cli", ticket: 855, prompt: PROMPT, worktree };
+  return () => startByCli(h, server, ["spawn", "--input-json", JSON.stringify(input)]);
+}
+
+it("起成员停在信任框上、目录对不上：命令行写明是信任框、哪个终端、下一步怎么办，不说后台连不上，不带屏幕上的字和本机路径", async () => {
+  const h = await createTrustHarness();
+  const start = await spawnMemberByCli(h, await bootClaude(h));
+  h.dialogs.dialog = trustDialog({ directory: `${CWD}-2`, above: ["OLD-OUTPUT-MARK"] });
+  const { code, output } = await start();
+  expect(launchedRole(h, MEMBER_ROUTE).params.cwd, "真起到停在框上那一步了").toBe(CWD);
+  expect(code, output).not.toBe(0);
+  expect(output).toMatch(/trust|信任/iu);
+  expect(output, "哪个终端（机器名对外换成编号，只比终端号）").toMatch(new RegExp(String.raw`\b${launchedRole(h, MEMBER_ROUTE).address.split("/").at(-1) ?? ""}\b`, "u"));
+  expect(output).toMatch(/retry|again|重试|再起/iu);
+  expect([...UNREACHABLE, "OLD-OUTPUT-MARK", "No, exit", "/srv/orca"].filter((mark) => output.includes(mark))).toEqual([]);
+});
+
+it("在 git 分出来的目录里起成员、替人确认过信任框：命令行打出来的结果里写明信任的是整个仓库", async () => {
+  const h = await createTrustHarness();
+  const start = await spawnMemberByCli(h, await bootClaude(h));
+  h.dialogs.dialog = trustDialog({ directory: REPO, openedFrom: CWD, scope: "repository" });
+  const { code, output } = await start();
+  expect(code, output).toBe(0);
+  expect(output).toMatch(/"trustConfirmed"\s*:\s*"repository"/u);
 });
