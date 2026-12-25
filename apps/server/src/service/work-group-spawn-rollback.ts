@@ -192,15 +192,15 @@ async function deleteUnusedNewBranch(params: RollbackParams, wt: SpawnWorkGroupW
   if (removed.timed_out || removed.code !== 0) throw new DescribedError(`git branch -D ${wt.branch} failed: ${how(removed)}`);
 }
 
-/**
- * Removes the worktree and branch this spawn created; tells whether the worktree is gone.
- * With the terminal still running they stay: the program may be writing there.
- */
 function formatLeftoverWorktree(worktreePath: string, hideAbsolutePath: boolean): string {
   const shown = shownPath(worktreePath);
   return hideAbsolutePath && shown.startsWith("/") ? "worktree" : `worktree ${shown}`;
 }
 
+/**
+ * Removes the worktree and branch this spawn created; tells whether the worktree is gone.
+ * With the terminal still running they stay: the program may be writing there.
+ */
 async function removeCreatedWorktree(params: RollbackParams, terminalStopped: boolean, leftovers: string[]): Promise<boolean> {
   const { deps, worktree: wt } = params;
   if (!params.state.worktreeCreated || wt === undefined) return true;
