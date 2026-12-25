@@ -1,13 +1,15 @@
 // #1670 验收预写：推送前的钩子（.githooks/pre-push）自动跑检查命令。
 // 覆盖：lint/类型拦截与说明、没改过的文件不拦、查的是要推的提交而不是工作目录、没装依赖/超时放行并说明、
 // 防泄露失败不跑、删远端分支/只推标签不跑、直接 node 起不经过 pnpm。
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   PUSH_CHECK_ENTRY_REL,
   REPO_ROOT,
-  createHookAcceptanceFixture,
+  createSampleHookFixture,
+  expectAllStepsPassed,
+  seedDependencies,
   writeShimBinDir,
   type HookAcceptanceFixture,
 } from "./pre-push-hook-test-fixture.ts";
@@ -15,36 +17,16 @@ import { spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 
 let fx: HookAcceptanceFixture;
 
-const SAMPLE_BASE_FILES: Readonly<Record<string, string>> = {
-  "package.json": '{"name":"hook-accept","private":true,"type":"module"}\n',
-  "tsconfig.json": '{"compilerOptions":{"noEmit":true,"strict":true,"target":"ES2022","module":"ESNext","moduleResolution":"bundler"},"include":["packages/**/*.ts"]}\n',
-  "apps/board/tsconfig.json": '{"compilerOptions":{"noEmit":true,"strict":true,"target":"ES2022","module":"ESNext","moduleResolution":"bundler"},"include":["src/**/*.tsx"]}\n',
-  "eslint.config.ts": 'export default [{ files: ["**/*.ts"], rules: { "no-unused-vars": "error" } }];\n',
-  "packages/sample/src/unchanged.ts": "const unusedInUnchanged = 1;\nexport const ok = 1;\n",
-  "packages/sample/src/changed.ts": "export const changed = 1;\n",
-  "apps/board/src/BoardView.tsx": 'export function BoardView(): string { return "ok"; }\n',
-  "GLOSSARY.md": "# orca-board\n",
-  "tools/quality/knip.json": "{}\n",
-  ".dependency-cruiser.mjs": "export default { forbidden: [] };\n",
-};
-
 beforeEach(async () => {
-  fx = await createHookAcceptanceFixture();
-  await fx.commitFiles(SAMPLE_BASE_FILES, "base");
-  await fx.git(["push", "--no-verify", "-q", "-u", "origin", "main"]);
-  await fx.git(["checkout", "-q", "-b", "feat/hook-check"]);
+  fx = await createSampleHookFixture();
 });
 
 afterEach(async () => {
   await fx.cleanup();
 });
 
-async function seedRealNodeModules(): Promise<void> {
-  await symlink(join(REPO_ROOT, "node_modules"), join(fx.repoDir, "node_modules"), "dir");
-}
-
 it("#1670 改过的文件 lint 不过时推不出去，屏幕写清哪一步、哪个文件、怎么修", async () => {
-  await seedRealNodeModules();
+  await seedDependencies(fx);
   const baseSha = await fx.remoteRefSha("refs/heads/main");
   await fx.commitFiles({ "packages/sample/src/changed.ts": "const unusedInChanged = 2;\nexport const changed = 2;\n" }, "lint bad");
 
@@ -57,16 +39,19 @@ it("#1670 改过的文件 lint 不过时推不出去，屏幕写清哪一步、�
 });
 
 it("#1670 没改过的文件有 lint 毛病，改过的文件干净时照样推得上去", async () => {
-  await seedRealNodeModules();
+  await seedDependencies(fx);
   const newSha = await fx.commitFiles({ "packages/sample/src/changed.ts": "export const changed = 3;\n" }, "clean change");
 
   const res = await fx.runGitPush(["origin", "HEAD:refs/heads/main"]);
   expect(res.code, res.combined).toBe(0);
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(newSha);
+  expectAllStepsPassed(res.combined);
+  expect(res.combined).not.toContain("不一致");
+  expect(res.combined).not.toContain("未提交改动");
 });
 
 it("#1670 改过的文件类型不过时推不出去，屏幕写清哪一步、哪个文件、怎么修", async () => {
-  await seedRealNodeModules();
+  await seedDependencies(fx);
   const baseSha = await fx.remoteRefSha("refs/heads/main");
   await fx.commitFiles({ "packages/sample/src/changed.ts": 'export const changed: number = "not-a-number";\n' }, "type bad");
 
@@ -79,15 +64,15 @@ it("#1670 改过的文件类型不过时推不出去，屏幕写清哪一步、�
 });
 
 it("#1670 查的是要推的提交内容，不是工作目录里没提交的样子：两边不一样时说明白", async () => {
-  await seedRealNodeModules();
+  await seedDependencies(fx);
   const baseSha = await fx.remoteRefSha("refs/heads/main");
-  await fx.commitFiles({ "packages/sample/src/changed.ts": 'export const changed: number = "bad-in-commit";\n' }, "bad commit");
+  const badSha = await fx.commitFiles({ "packages/sample/src/changed.ts": 'export const changed: number = "bad-in-commit";\n' }, "bad commit");
   await writeFile(join(fx.repoDir, "packages/sample/src/changed.ts"), "export const changed = 42;\n", "utf8");
 
   const badCommitRes = await fx.runGitPush(["origin", "HEAD:refs/heads/main"]);
   expect(badCommitRes.code, badCommitRes.combined).not.toBe(0);
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(baseSha);
-  expect(badCommitRes.combined).toMatch(/提交|工作目录|不一样|不一致/u);
+  expect(badCommitRes.combined).toContain(`工作目录与要推送的提交（${badSha.slice(0, 8)}）不一致`);
 
   await fx.commitFiles({ "packages/sample/src/changed.ts": "export const changed = 42;\n" }, "clean commit");
   const cleanSha = await fx.git(["rev-parse", "HEAD"]);
@@ -96,11 +81,11 @@ it("#1670 查的是要推的提交内容，不是工作目录里没提交的样�
   const cleanCommitRes = await fx.runGitPush(["origin", "HEAD:refs/heads/main"]);
   expect(cleanCommitRes.code, cleanCommitRes.combined).toBe(0);
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(cleanSha);
-  expect(cleanCommitRes.combined).toMatch(/提交|工作目录|不一样|不一致/u);
+  expectAllStepsPassed(cleanCommitRes.combined);
+  expect(cleanCommitRes.combined).toContain(`工作目录与要推送的提交（${cleanSha.slice(0, 8)}）不一致`);
 });
 
 it("#1670 没装依赖时有一句说明，照样推得上去（埋错：跑不起来当成拦下）", async () => {
-  await rm(join(fx.repoDir, "node_modules"), { recursive: true, force: true });
   const newSha = await fx.commitFiles({ "packages/sample/src/changed.ts": "export const changed = 5;\n" }, "no deps");
 
   const res = await fx.runGitPush(["origin", "HEAD:refs/heads/main"]);
@@ -130,7 +115,7 @@ it("#1670 检查命令超时时有一句说明，照样推得上去（埋错：�
   expect(res.code, res.combined).toBe(0);
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(newSha);
   expect(await readFile(callsFile, "utf8")).toContain(PUSH_CHECK_ENTRY_REL);
-  expect(res.combined).toMatch(/超时|时限|没查完|跑不起来|放行/u);
+  expect(res.combined).toMatch(/\[pre-push\].*放行/u);
 });
 
 it("#1670 防泄露检查没过时，不跑检查命令，推送被拦下，直接跑钩子时退出码原样透传", async () => {
