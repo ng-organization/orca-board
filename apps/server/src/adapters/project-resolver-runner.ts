@@ -1,6 +1,7 @@
-import { execFile } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
+import type { Readable } from "node:stream";
 import {
   LOCAL_MACHINE_CODE,
   OTHER_PROJECT_SUMMARY,
@@ -8,6 +9,7 @@ import {
   type MachineCode,
   type RemoteAliases,
 } from "@orca-board/contract";
+import { processGroupHasMembers, sendProcessGroupSignal } from "./bounded-command.ts";
 import { extractHerdrRpcErrorKind } from "./herdr-actions.ts";
 import type { HerdrClientPort } from "./herdr-types.ts";
 import type { ServerLogger } from "./logger.ts";
@@ -54,6 +56,161 @@ function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
+const LOCAL_GIT_TIMEOUT_MS = 3_000;
+const LOCAL_GIT_SIGKILL_GRACE_MS = 1_000;
+const LOCAL_GIT_MAX_BUFFER_BYTES = 256 * 1024;
+
+interface LocalGitOutputState {
+  readonly stdoutChunks: Buffer[];
+  readonly stderrChunks: Buffer[];
+  stdoutBytes: number;
+  stderrBytes: number;
+  overflowed: boolean;
+}
+
+function collectLocalGitText(chunks: readonly Buffer[]): string {
+  return chunks.length === 0 ? "" : Buffer.concat(chunks).toString("utf8");
+}
+
+function attachLocalGitOutput(
+  child: ChildProcessByStdio<null, Readable, Readable>,
+  state: LocalGitOutputState,
+  onOverflow: () => void,
+): void {
+  const push = (stream: "stdout" | "stderr", chunk: Buffer): void => {
+    if (state.overflowed) return;
+    const nextBytes = (stream === "stdout" ? state.stdoutBytes : state.stderrBytes) + chunk.length;
+    if (nextBytes > LOCAL_GIT_MAX_BUFFER_BYTES) {
+      state.overflowed = true;
+      onOverflow();
+      return;
+    }
+    if (stream === "stdout") {
+      state.stdoutChunks.push(chunk);
+      state.stdoutBytes = nextBytes;
+    } else {
+      state.stderrChunks.push(chunk);
+      state.stderrBytes = nextBytes;
+    }
+  };
+  child.stdout.on("data", (chunk: Buffer) => { push("stdout", chunk); });
+  child.stderr.on("data", (chunk: Buffer) => { push("stderr", chunk); });
+}
+
+interface LocalGitCloseContext {
+  readonly aborted: boolean;
+  readonly timedOut: boolean;
+  readonly state: LocalGitOutputState;
+  readonly code: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  readonly args: readonly string[];
+  readonly durationMs: number;
+}
+
+function resolveLocalGitCloseOutcome(ctx: LocalGitCloseContext): GitCommandOutcome {
+  if (ctx.aborted) return abortedCommandOutcome("local", ctx.durationMs);
+  if (ctx.timedOut) return { ok: false, kind: "transient", reason: "local_git_timeout", durationMs: ctx.durationMs };
+  const stderr = collectLocalGitText(ctx.state.stderrChunks);
+  if (ctx.state.overflowed) {
+    const err = Object.assign(new Error("stdout/stderr maxBuffer length exceeded"), {
+      code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+    });
+    return classifyLocalGitRunError(err, stderr, ctx.args, ctx.durationMs);
+  }
+  if (ctx.code !== 0 || ctx.signalCode !== null) {
+    const err = Object.assign(new Error("git command failed"), { code: ctx.code, signal: ctx.signalCode });
+    return classifyLocalGitRunError(err, stderr, ctx.args, ctx.durationMs);
+  }
+  return { ok: true, stdout: collectLocalGitText(ctx.state.stdoutChunks).trim() };
+}
+
+function spawnLocalGitChild(cwd: string, args: readonly string[]): ChildProcessByStdio<null, Readable, Readable> {
+  return spawn("git", ["-C", cwd, ...args], {
+    // Own process group so SIGTERM/SIGKILL also stops wrapper scripts and helper subprocesses.
+    detached: process.platform !== "win32",
+    stdio: ["ignore", "pipe", "pipe"],
+    // Failures are told apart by git's error text, so its language must not depend on the machine.
+    env: { ...process.env, LC_ALL: "C" },
+  });
+}
+
+function runLocalGitProcess(
+  child: ChildProcessByStdio<null, Readable, Readable>,
+  args: readonly string[],
+  signal: AbortSignal | undefined,
+  startedMs: number,
+): Promise<GitCommandOutcome> {
+  // Wait for the child to exit before resolving so stop/dispose never leaves git running.
+  // Escalate SIGTERM to SIGKILL after the grace period (matching herdr-connection.ts) on both abort and timeout.
+  return new Promise<GitCommandOutcome>((resolvePromise) => {
+    const state: LocalGitOutputState = { stdoutChunks: [], stderrChunks: [], stdoutBytes: 0, stderrBytes: 0, overflowed: false };
+    let finished = false;
+    let exited = false;
+    let aborted = false;
+    let timedOut = false;
+    let terminating = false;
+    let sigkillTimer: NodeJS.Timeout | null = null;
+    const clearSigkill = (): void => {
+      if (sigkillTimer !== null) {
+        clearTimeout(sigkillTimer);
+        sigkillTimer = null;
+      }
+    };
+    const terminate = (): void => {
+      if (finished || terminating) return;
+      terminating = true;
+      if (exited && !processGroupHasMembers(child.pid)) return;
+      sendProcessGroupSignal(child.pid, "SIGTERM");
+      if (!exited || processGroupHasMembers(child.pid)) {
+        sigkillTimer = setTimeout(() => {
+          sigkillTimer = null;
+          if (!finished && (!exited || processGroupHasMembers(child.pid))) {
+            sendProcessGroupSignal(child.pid, "SIGKILL", exited);
+          }
+        }, LOCAL_GIT_SIGKILL_GRACE_MS);
+        sigkillTimer.unref();
+      }
+    };
+    const finish = (outcome: GitCommandOutcome): void => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeoutTimer);
+      clearSigkill();
+      signal?.removeEventListener("abort", onAbort);
+      resolvePromise(outcome);
+    };
+    const onAbort = (): void => {
+      if (finished || aborted) return;
+      aborted = true;
+      terminate();
+    };
+    const timeoutTimer = setTimeout(() => {
+      if (finished) return;
+      timedOut = true;
+      terminate();
+    }, LOCAL_GIT_TIMEOUT_MS);
+    timeoutTimer.unref();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    attachLocalGitOutput(child, state, terminate);
+    child.once("exit", () => {
+      exited = true;
+      if (!processGroupHasMembers(child.pid)) clearSigkill();
+    });
+    child.once("error", (err: Error) => {
+      if (child.pid === undefined) {
+        exited = true;
+        const durationMs = Math.max(0, Date.now() - startedMs);
+        finish(aborted ? abortedCommandOutcome("local", durationMs) : classifyLocalGitRunError(err, "", args, durationMs));
+      }
+    });
+    child.once("close", (code, signalCode) => {
+      exited = true;
+      const durationMs = Math.max(0, Date.now() - startedMs);
+      finish(resolveLocalGitCloseOutcome({ aborted, timedOut, state, code, signalCode, args, durationMs }));
+    });
+  });
+}
+
 export function defaultRunLocalGit(
   cwd: string,
   args: readonly string[],
@@ -63,55 +220,13 @@ export function defaultRunLocalGit(
     return Promise.resolve(abortedCommandOutcome("local", 0));
   }
   const startedMs = Date.now();
-  // Do not pass `signal` to `execFile`: Node rejects with AbortError before the child finishes exiting.
-  // Send SIGTERM manually and resolve only inside `execFile`'s callback after the child exits.
-  return new Promise<GitCommandOutcome>((resolvePromise) => {
-    let finished = false;
-    let aborted = false;
-    const onSpawn = (): void => {
-      if (!finished && child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGTERM");
-      }
-    };
-    const child = execFile(
-      "git",
-      ["-C", cwd, ...args],
-      {
-        timeout: 3000,
-        maxBuffer: 256 * 1024,
-        // Failures are told apart by git's error text, so its language must not depend on the machine.
-        env: { ...process.env, LC_ALL: "C" },
-      },
-      (err, stdout, stderr) => {
-        finished = true;
-        child.removeListener("spawn", onSpawn);
-        signal?.removeEventListener("abort", onAbort);
-        const durationMs = Math.max(0, Date.now() - startedMs);
-        if (aborted) {
-          resolvePromise(abortedCommandOutcome("local", durationMs));
-          return;
-        }
-        if (err !== null) {
-          resolvePromise(classifyLocalGitRunError(err, stderr, args, durationMs));
-          return;
-        }
-        resolvePromise({ ok: true, stdout: stdout.trim() });
-      },
-    );
-    const onAbort = (): void => {
-      if (finished || aborted) return;
-      aborted = true;
-      if (child.exitCode === null && child.signalCode === null) {
-        if (child.pid === undefined) {
-          child.once("spawn", onSpawn);
-        } else {
-          child.kill("SIGTERM");
-        }
-      }
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-    if (isAborted(signal)) onAbort();
-  });
+  let child: ChildProcessByStdio<null, Readable, Readable>;
+  try {
+    child = spawnLocalGitChild(cwd, args);
+  } catch (err: unknown) {
+    return Promise.resolve(classifyLocalGitRunError(err, "", args, Math.max(0, Date.now() - startedMs)));
+  }
+  return runLocalGitProcess(child, args, signal, startedMs);
 }
 
 export async function defaultResolveLocalRealpath(cwd: string): Promise<string> {
