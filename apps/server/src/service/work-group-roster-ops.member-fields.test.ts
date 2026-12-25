@@ -26,6 +26,7 @@ const FULL_MEMBER = {
   aiProgram: "agy",
   model: "gemini-helium-high",
   degradedToSameVendor: true,
+  sameVendorReview: true,
   accountSelection: {
     strategy: "quota_and_load",
     quotaDataStatus: "ok",
