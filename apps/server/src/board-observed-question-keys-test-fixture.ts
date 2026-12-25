@@ -314,6 +314,7 @@ export async function withObservedBoard(
   ais: readonly FakeAiSpec[],
   boardDistDir: string,
   run: (board: ObservedBoard) => Promise<void>,
+  options?: { readonly homeDir?: string },
 ): Promise<void> {
   const rootDir = mkdtempSync(join(tmpdir(), "orca-board-observed-keys-764-"));
   let fakeHerdr: FakeHerdrServerHandle | null = null;
@@ -323,12 +324,14 @@ export async function withObservedBoard(
     mkdirSync(workDir, { recursive: true });
     const started = await startFakeCore(workDir, ais);
     fakeHerdr = started.handle;
+    const homeOpt = options?.homeDir !== undefined ? { homeDir: options.homeDir } : {};
     const env = {
       ORCA_HOME: join(rootDir, "orca-home"), ORCA_PORT: "0", ORCA_HC_BIN: started.core.bin, HC_SESSION: "isolated-observed-keys-764",
       XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
+      ...(options?.homeDir !== undefined ? { HOME: options.homeDir } : {}),
     };
     const sessionLocator = writeConversations(rootDir, ais);
-    const running = await bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env }, sessionLocator, now }));
+    const running = await bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env, ...homeOpt }, sessionLocator, now }));
     server = running;
     await run({
       server: running, core: started.core, boardToken: await pairBoardDevice(running),
