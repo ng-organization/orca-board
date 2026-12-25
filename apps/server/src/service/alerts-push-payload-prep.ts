@@ -1,7 +1,7 @@
 import { t, type Locale } from "@orca-board/i18n";
 import { DEFAULT_GITLEAKS_TIMEOUT_MS } from "@orca-board/leak-scan";
 import type { ServerLogger } from "../adapters/logger.ts";
-import type { PushUrgency } from "../adapters/web-push-sender.ts";
+import type { PushUrgency, WebPushSendResult } from "../adapters/web-push-sender.ts";
 import {
   buildAlertPushPayload,
   type AlertTriggeredDraft,
@@ -24,6 +24,11 @@ interface PreparedPushPayload {
 export type PreparedOutcome =
   | { readonly ok: true; readonly value: PreparedPushPayload }
   | { readonly ok: false; readonly reason: string };
+
+export type DeviceDeliveryOutcome =
+  | { readonly kind: "sent"; readonly result: WebPushSendResult }
+  | { readonly kind: "skipped" }
+  | { readonly kind: "error"; readonly reason: string };
 
 function neutralTextForField(locale: Locale, field: PrivateTextField): string {
   return t(locale, field === "projectName" ? "common.neutral_project_name" : "common.neutral_ai_name");
@@ -106,4 +111,58 @@ export async function preparePushPayloadSafe(
   } catch (err: unknown) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
+}
+
+function recordDeliveredWebPush(
+  outcomes: readonly DeviceDeliveryOutcome[],
+  draft: AlertTriggeredDraft,
+  logger: ServerLogger,
+): void {
+  let deliveredCount = 0;
+  for (const outcome of outcomes) {
+    if (outcome.kind === "error") {
+      logger.warn("alerts_web_push_delivery_error", { reason: outcome.reason });
+    } else if (outcome.kind === "sent" && outcome.result.status === "ok") {
+      deliveredCount += 1;
+    }
+  }
+  if (deliveredCount === 0) return;
+  logger.operation("alerts_web_push_sent", {
+    severity: draft.severity,
+    merged: draft.merged,
+    agentId: draft.merged ? null : (draft.items[0]?.agentId ?? null),
+    deviceCount: deliveredCount,
+  });
+}
+
+export function logPushDispatchFailure(
+  logger: ServerLogger,
+  isClosed: boolean,
+  err: unknown,
+): void {
+  const reason = err instanceof Error ? err.message : String(err);
+  if (isClosed) {
+    logger.debug("alerts_web_push_dispatch_aborted", { reason });
+  } else {
+    logger.warn("alerts_web_push_dispatch_failed", { reason });
+  }
+}
+
+export async function finalizePreparedAlertDelivery(params: {
+  readonly isClosed: () => boolean;
+  readonly logger: ServerLogger;
+  readonly enriched: AlertTriggeredDraft;
+  readonly preparedPromise: Promise<PreparedOutcome>;
+  readonly outcomePromises: readonly Promise<DeviceDeliveryOutcome>[];
+}): Promise<void> {
+  const [prepared, outcomes] = await Promise.all([
+    params.preparedPromise,
+    Promise.all(params.outcomePromises),
+  ]);
+  if (params.isClosed()) return;
+  if (!prepared.ok) {
+    params.logger.warn("alerts_web_push_dispatch_failed", { reason: prepared.reason });
+    return;
+  }
+  recordDeliveredWebPush(outcomes, params.enriched, params.logger);
 }
