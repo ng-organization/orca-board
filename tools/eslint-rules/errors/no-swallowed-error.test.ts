@@ -40,14 +40,6 @@ ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
     "try { work(); } catch { return { ok: false, code: Codes.NOT_INSTALLED }; }",
     'try { work(); } catch { return { kind: "unreachable" } as const; }',
     'type Failure = { readonly ok: false; readonly reason: string }; try { work(); } catch (err: unknown) { return { ok: false, reason: "not_installed" } satisfies Failure; }',
-    'const res = run().catch(() => ({ ok: false, reason: "timeout" }));',
-    'const code = "E_CONN"; const res = run().catch((err: unknown) => ({ ok: false, code }));',
-    "function load() { return run().catch(() => ({ kind: Kinds.UNREACHABLE } as const)); }",
-    "consume(run().catch(() => { return { ok: false, code: Codes.NOT_INSTALLED }; }));",
-    'async function load() { const reason = "offline"; const res = await run().catch((err: unknown) => { return { ok: false, reason }; }); return res; }',
-    'const res = run().then((v) => v, () => ({ kind: "unreachable" }));',
-    "type RejectedOut = { readonly reason: string }; function load() { return run().then((v) => v, (err: unknown) => ({ reason: Reasons.REJECTED } satisfies RejectedOut)); }",
-    'async function load() { const fallbackCode = "E_TIMEOUT"; return (await run().then((v) => v, () => { return { code: fallbackCode }; })).code; }',
     'try { work(); } catch { if (isOffline()) { return { kind: "offline" }; } else { return { kind: "unreachable" }; } }',
     'try { work(); } catch (err: unknown) { if (isOffline()) { return { ok: false, reason: "offline" }; } return { ok: false, reason: "failed" }; }',
     'try { work(); } catch { console.warn("offline"); return { ok: false, reason: "unreachable" }; }',
@@ -56,6 +48,13 @@ ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
     'try { work(); } catch { switch (mode) { case "a": return { kind: "a" }; default: return { kind: "b" }; } }',
     'try { work(); } catch { try { cleanup(); } catch (e: unknown) { report(e); return { kind: "cleanup_failed" }; } return { kind: "unreachable" }; }',
     'for (const item of items) { try { work(item); } catch { for (const step of steps) { try { step(); } catch (e: unknown) { report(e); continue; } } return { kind: "unreachable" }; } }',
+    'try { work(); } catch { const undo = () => { return null; }; keep(undo); return { kind: "x" }; }',
+    "try { work(); } catch (err: unknown) { report(err); try { cleanup(); } catch (e: unknown) { if (isFatal(e)) { throw e; } return null; } }",
+    'run().then((v) => { try { return parse(v); } catch { return { kind: "bad_payload" }; } });',
+    "const res = run().catch((err: unknown) => ({ ok: false, reason: toReason(err) }));",
+    'run().catch((err: unknown) => { logger.warn("save_failed", { error: err }); });',
+    'run().catch((err: unknown) => { throw new Error("load_failed", { cause: err }); });',
+    'async function load() { try { return await run(); } catch { return { ok: false, reason: "timeout" }; } }',
   ],
   invalid: [
     {
@@ -185,9 +184,17 @@ ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
       'try { work(); } catch (err: unknown) { if (isOffline()) { return { ok: false, reason: "offline" }; } else { return {}; } }',
       "run().catch(() => { if (isOffline()) { return { code: Codes.NOT_INSTALLED }; } return false; });",
       'try { work(); } catch { if (isOffline()) { return { reason: "offline" }; } return; }',
-      "try { work(); } catch { return false as const; }",
     ].map(swallowReturnCase),
     ...[
+      "try { work(); } catch { return false as const; }",
+      'const res = run().catch(() => ({ ok: false, reason: "timeout" }));',
+      'const code = "E_CONN"; const res = run().catch((err: unknown) => ({ ok: false, code }));',
+      "function load() { return run().catch(() => ({ kind: Kinds.UNREACHABLE } as const)); }",
+      "consume(run().catch(() => { return { ok: false, code: Codes.NOT_INSTALLED }; }));",
+      'async function load() { const reason = "offline"; const res = await run().catch((err: unknown) => { return { ok: false, reason }; }); return res; }',
+      'const res = run().then((v) => v, () => ({ kind: "unreachable" }));',
+      "type RejectedOut = { readonly reason: string }; function load() { return run().then((v) => v, (err: unknown) => ({ reason: Reasons.REJECTED } satisfies RejectedOut)); }",
+      'async function load() { const fallbackCode = "E_TIMEOUT"; return (await run().then((v) => v, () => { return { code: fallbackCode }; })).code; }',
       "try { work(); } catch { return { ok: false } as const; }",
       "type Res = { readonly ok: boolean }; try { work(); } catch { return { ok: false } satisfies Res; }",
       "run().catch(() => ({ ok: false }));",
@@ -216,17 +223,6 @@ ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
       'try { work(); } catch { return { kind: "unreachable", "kind": "" }; }',
       'try { work(); } catch { switch (mode) { default: return { kind: "a" }; case "b": } }',
     ].map(discardedErrorCase),
-  ],
-});
-
-// 外层读过错误，里层 catch 再返回空值，照样算把这次处理吞掉了
-ruleTester.run("no-swallowed-error：里层 catch 的空值返回算到外层", noSwallowedErrorRule, {
-  valid: [],
-  invalid: [
-    {
-      code: "try { work(); } catch (err: unknown) { report(err); try { cleanup(); } catch (e: unknown) { if (isFatal(e)) { throw e; } return null; } }",
-      errors: [{ messageId: "swallowReturn" }],
-    },
   ],
 });
 
@@ -266,18 +262,19 @@ const LEAVING_CATCHES: readonly (readonly [body: string, swallowers: number])[] 
   ['for (const step of steps) { try { step(); } catch { try { undo(); } catch { if (other()) break; return { kind: "undo" }; } return { kind: "step" }; } }', 2],
 ];
 
-const AROUND_CATCHES: readonly ((body: string) => string)[] = [
-  (body) => body,
-  (body) => `try { work(); } catch { ${body} return { kind: "unreachable" }; }`,
-  (body) => `const outcome = run().catch(() => { ${body} return { kind: "unreachable" }; });`,
+const AROUND_CATCHES: readonly (readonly [around: (body: string) => string, ownErrors: number])[] = [
+  [(body) => body, 0],
+  [(body) => `try { work(); } catch { ${body} return { kind: "unreachable" }; }`, 0],
+  // 回调自己也没用 err，多报一处
+  [(body) => `const outcome = run().catch(() => { ${body} return { kind: "unreachable" }; });`, 1],
 ];
 
 ruleTester.run("no-swallowed-error：里层 catch 用跳转丢错，套在外层处理块里也拦", noSwallowedErrorRule, {
   valid: [],
-  invalid: AROUND_CATCHES.flatMap((around) =>
+  invalid: AROUND_CATCHES.flatMap(([around, ownErrors]) =>
     LEAVING_CATCHES.map(([body, swallowers]) => ({
       code: around(body),
-      errors: Array.from({ length: swallowers }, () => ({ messageId: "discardedError" as const })),
+      errors: Array.from({ length: swallowers + ownErrors }, () => ({ messageId: "discardedError" as const })),
     })),
   ),
 });
@@ -327,12 +324,11 @@ const REASONED_CALL = 'run().catch(() => ({ kind: "x" }))';
 
 // 返回值最后没人接就该拦：中间接着传、或夹在逻辑、三元里，都不算有人接。
 ruleTester.run("no-swallowed-error：返回值传下去以后丢掉，写了原因也照旧拦", noSwallowedErrorRule, {
-  valid: [
+  valid: [],
+  invalid: [
     `const res = ready ? ${REASONED_CALL} : other();`,
     `const res = ready && ${REASONED_CALL};`,
     `const res = ${REASONED_CALL}.catch((err: unknown) => report(err));`,
-  ],
-  invalid: [
     `${REASONED_CALL}.catch((err: unknown) => report(err));`,
     `void ${REASONED_CALL}.catch((err: unknown) => report(err));`,
     `void ${REASONED_CALL}.then(() => {});`,
@@ -352,8 +348,9 @@ ruleTester.run("no-swallowed-error：返回值传下去以后丢掉，写了原�
 const NESTED_TRY = 'try { cleanup(); } catch { return { kind: "y" }; }';
 
 ruleTester.run("no-swallowed-error：丢掉返回值的回调里套 try，里层写了原因也照旧拦", noSwallowedErrorRule, {
-  valid: [`const res = run().catch((err: unknown) => { report(err); ${NESTED_TRY} return { kind: "x" }; });`],
+  valid: [],
   invalid: [
+    `const res = run().catch((err: unknown) => { report(err); ${NESTED_TRY} return { kind: "x" }; });`,
     `void run().catch((err: unknown) => { report(err); ${NESTED_TRY} });`,
     `run().catch((err: unknown) => { ${NESTED_TRY} throw err; });`,
     `run().then((v) => v, (err: unknown) => { report(err); ${NESTED_TRY} });`,
