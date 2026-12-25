@@ -114,4 +114,69 @@ describe("同一个组里两张单并着干：开关和同家审查的标都按�
     const next = await harness.spawnHttp(groupId, REVIEW);
     expect(next.status, next.text).toBe(200);
   });
+
+  it.each([
+    { name: "开改成关", startedOn: true, status: 200 },
+    { name: "关改成开", startedOn: false, status: 400 },
+  ])("起组时没排队列的单张单，做完、改了开关再续一张（$name）：续的那张用新开关", async ({ startedOn, status }) => {
+    const harness = await startVendorSwitchHarness({ toml: sameVendorToml(startedOn) });
+    const groupId = await harness.startGroup(101);
+    expect((await harness.spawnHttp(groupId, { role: "worker" })).status).toBe(200);
+
+    await harness.setLiveToml(sameVendorToml(!startedOn));
+    await harness.reportDone(groupId, 1, 101);
+    expect((await harness.service.setWorkGroupQueue(OWNER, { groupId, issues: [102] })).ok).toBe(true);
+    expect((await harness.spawnHttp(groupId, { role: "worker", name: "next" })).status).toBe(200);
+    const review = await harness.spawnHttp(groupId, REVIEW);
+    expect(review.status, review.text).toBe(status);
+  });
+
+  it("几张叠着干时改了开关：改之前开工的照旧，改之后才开工的用新的，不管谁排在前", async () => {
+    const harness = await startVendorSwitchHarness({ toml: sameVendorToml(true) });
+    const groupId = await harness.startGroup(101, [101, 102, 103, 104]);
+    const startWorker = async (ticket: number): Promise<void> => {
+      const res = await harness.spawnHttp(groupId, { role: "worker", ticket });
+      expect(res.status, res.text).toBe(200);
+    };
+    const reviewStatus = async (ticket: number): Promise<number> =>
+      (await harness.spawnHttp(groupId, { ...REVIEW, ticket })).status;
+    await startWorker(101);
+    await startWorker(103);
+
+    await harness.setLiveToml(sameVendorToml(false));
+    await harness.reportDone(groupId, 1, 101);
+    await startWorker(102);
+    await startWorker(104);
+    const seen = { "102": await reviewStatus(102), "103": await reviewStatus(103), "104": 0 };
+    await harness.reportDone(groupId, 2, 102);
+    await harness.reportDone(groupId, 3, 103);
+    seen["104"] = await reviewStatus(104);
+    expect(seen).toEqual({ "102": 200, "103": 400, "104": 200 });
+  });
+
+  it("改了开关以后一直有单叠着、没有空档：新开工的那张照样用新开关", async () => {
+    const harness = await startVendorSwitchHarness({ toml: sameVendorToml(true) });
+    const groupId = await harness.startGroup(101, [101, 102, 103]);
+    for (const ticket of [101, 102]) {
+      expect((await harness.spawnHttp(groupId, { role: "worker", ticket })).status).toBe(200);
+    }
+
+    await harness.setLiveToml(sameVendorToml(false));
+    await harness.reportDone(groupId, 1, 101);
+    expect((await harness.spawnHttp(groupId, { role: "worker", ticket: 103 })).status).toBe(200);
+    await harness.reportDone(groupId, 2, 102);
+    const review = await harness.spawnHttp(groupId, { ...REVIEW, ticket: 103 });
+    expect(review.status, review.text).toBe(200);
+  });
+
+  it("手上那张没做完，把另一张排到它前面：手上那张照它开工时的开关", async () => {
+    const harness = await startVendorSwitchHarness({ toml: sameVendorToml(true) });
+    const groupId = await harness.startGroup(101, [101, 102]);
+    expect((await harness.spawnHttp(groupId, { role: "worker", ticket: 101 })).status).toBe(200);
+
+    await harness.setLiveToml(sameVendorToml(false));
+    expect((await harness.service.setWorkGroupQueue(OWNER, { groupId, issues: [102, 101] })).ok).toBe(true);
+    const review = await harness.spawnHttp(groupId, { ...REVIEW, ticket: 101 });
+    expect(review.status, review.text).toBe(400);
+  });
 });
