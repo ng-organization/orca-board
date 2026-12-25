@@ -113,7 +113,7 @@ const PUSH_ORDER_SAMPLES: readonly PushOrderSample[] = [
     steps: [
       {
         agentId: "m1:claude1", provider: "claude_code", state: "new_reply", aiName: "秘密永挂旧名",
-        scanMs: DEFAULT_PUSH_EXPIRATION_MS + 30_000, forbidRawName: true, mustArriveOn: [],
+        scanMs: DEFAULT_PUSH_EXPIRATION_MS + 30_000, forbidRawName: true, mustArriveOn: ["p1"],
       },
       { agentId: "m1:claude1", provider: "claude_code", state: "waiting:approval", aiName: "同AI后续批准", scanMs: 0, mustArriveOn: ["p1"] },
     ],
@@ -253,6 +253,7 @@ function assertDeviceDeliveries(
   const indices = delivered.map((entry) => requireStepIndex(sample.steps, entry.payload, `设备 ${slot}`));
   const sortedUnique = [...new Set(indices)].sort((a, b) => a - b);
   expect(indices, `设备 ${slot} 收到的提醒编号须严格递增且无重复`).toEqual(sortedUnique);
+  expect(delivered.map((entry) => entry.urgency)).toEqual(indices.map((i) => (sample.steps[i]?.state === "new_reply" ? "normal" : "high")));
   const required = sample.steps
     .map((step, idx) => ({ step, idx }))
     .filter(({ step }) => step.mustArriveOn.includes(slot))
@@ -388,29 +389,33 @@ interface NonBlockingFaultCase {
   readonly firstScanKind: "throw" | "error" | "clean" | "hang-forever";
   readonly firstPushReplies: readonly PushReply[];
   readonly maxWaitMs: number;
+  readonly arrives: readonly (readonly [string, string])[];
 }
 
+const SECOND_ONLY = [["agent:m1:t2", "normal"]] as const;
+const BOTH_IN_ORDER = [["agent:m1:t1", "high"], ...SECOND_ONLY] as const;
+
 const NON_BLOCKING_FAULT_CASES: readonly NonBlockingFaultCase[] = [
-  { caseName: "前一条扫描抛异常", firstScanKind: "throw", firstPushReplies: [201], maxWaitMs: 5_000 },
-  { caseName: "前一条扫描回 error", firstScanKind: "error", firstPushReplies: [201], maxWaitMs: 5_000 },
-  { caseName: "前一条推送直接失败（403）", firstScanKind: "clean", firstPushReplies: [403], maxWaitMs: 5_000 },
+  { caseName: "前一条扫描抛异常", firstScanKind: "throw", firstPushReplies: [201], maxWaitMs: 5_000, arrives: BOTH_IN_ORDER },
+  { caseName: "前一条扫描回 error", firstScanKind: "error", firstPushReplies: [201], maxWaitMs: 5_000, arrives: BOTH_IN_ORDER },
+  { caseName: "前一条推送直接失败（403）", firstScanKind: "clean", firstPushReplies: [403], maxWaitMs: 5_000, arrives: SECOND_ONLY },
   {
     caseName: "前一条推送退避重试中（503 Retry-After 10 秒）",
-    firstScanKind: "clean", firstPushReplies: [{ status: 503, headers: { "retry-after": "10" } }, 201], maxWaitMs: 15_000,
+    firstScanKind: "clean", firstPushReplies: [{ status: 503, headers: { "retry-after": "10" } }, 201], maxWaitMs: 15_000, arrives: BOTH_IN_ORDER,
   },
   {
     caseName: "前一条推送请求长时间挂着直到 5 分钟过期上限放弃",
-    firstScanKind: "clean", firstPushReplies: ["hang"], maxWaitMs: DEFAULT_PUSH_EXPIRATION_MS,
+    firstScanKind: "clean", firstPushReplies: ["hang"], maxWaitMs: DEFAULT_PUSH_EXPIRATION_MS, arrives: SECOND_ONLY,
   },
   {
     caseName: "前一条私人词扫描长时间挂着不返回（在 5 分钟过期上限内放行后一条）",
-    firstScanKind: "hang-forever", firstPushReplies: [201], maxWaitMs: DEFAULT_PUSH_EXPIRATION_MS,
+    firstScanKind: "hang-forever", firstPushReplies: [201], maxWaitMs: DEFAULT_PUSH_EXPIRATION_MS, arrives: BOTH_IN_ORDER,
   },
 ];
 
 it.each(NON_BLOCKING_FAULT_CASES)(
   "前一条异常或卡住不堵死后面（$caseName）：后一条在既有时限内照样发出",
-  async ({ firstScanKind, firstPushReplies, maxWaitMs }) => {
+  async ({ firstScanKind, firstPushReplies, maxWaitMs, arrives }) => {
     const neverSettled = new Promise<LeakScanResult>(() => undefined);
     const firstTransport = createFakePushService(...firstPushReplies);
     const secondTransport = createFakePushService(201);
@@ -445,7 +450,7 @@ it.each(NON_BLOCKING_FAULT_CASES)(
     await vi.advanceTimersByTimeAsync(maxWaitMs);
 
     await waitForAlertCondition(() => {
-      expect(deliveredTo(phone).map((d) => d.payload.tag)).toContain("agent:m1:t2");
+      expect(deliveredTo(phone).map((d) => [d.payload.tag, d.urgency])).toEqual(arrives);
     });
     const delivered = deliveredTo(phone);
     const leaksRawSecret = firstScanKind !== "clean" && delivered.some((d) => d.plaintext.includes("未扫完秘密名"));
