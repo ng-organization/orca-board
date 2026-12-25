@@ -552,6 +552,7 @@ it("收起工具输出的同时位置已离新底边超 64px（未报 scroll）�
   const view = mountExpandedToolAtBottom();
   tapTouchElement(screen.getByTestId("tool-toggle-t-collapsible"));
   expect(screen.queryByTestId("tool-call-body-t-collapsible")).toBeNull();
+  view.setHeight(-240);
   const targetTop = 100;
   view.scroller.scrollTop = targetTop;
   await Promise.resolve();
