@@ -22,8 +22,6 @@ import {
 export const WORK_GROUP_DOC_PREFIX_ROSTER = "owg-" as const;
 export const WORK_GROUP_DOC_PREFIX_INBOX = "oin-" as const;
 export const WORK_GROUP_DOC_PREFIX_TICKET_TABLES = "owp-" as const;
-export const WORK_GROUP_DOC_PREFIX_CONFIG_SNAPSHOT = "owc-" as const;
-export const WORK_GROUP_CONFIG_SNAPSHOT_HASH_LENGTH = 28;
 export const WORK_GROUP_INBOX_READ_RETENTION = 50;
 export const WORK_GROUP_ISSUE_QUEUE_MAX = 100;
 export const WORK_GROUP_COMPLETED_ISSUES_MAX = 200;
@@ -56,12 +54,6 @@ export function workGroupTicketTablesDocName(groupId: string): HerdrDocName {
   return HerdrDocNameSchema.parse(`${WORK_GROUP_DOC_PREFIX_TICKET_TABLES}${validGroupId}`);
 }
 
-export function workGroupConfigSnapshotDocName(configVersion: string): HerdrDocName {
-  const validVersion = Sha256HexSchema.parse(configVersion);
-  return HerdrDocNameSchema.parse(
-    `${WORK_GROUP_DOC_PREFIX_CONFIG_SNAPSHOT}${validVersion.slice(0, WORK_GROUP_CONFIG_SNAPSHOT_HASH_LENGTH)}`,
-  );
-}
 
 export const WorkGroupTerminalRefSchema = SlotHolderRefSchema;
 export type WorkGroupTerminalRef = z.infer<typeof WorkGroupTerminalRefSchema>;
@@ -157,9 +149,10 @@ export type WorkGroupPinnedTables = z.infer<typeof WorkGroupPinnedTablesSchema>;
 
 const TICKET_KEY_PATTERN = /^[1-9]\d*$/u;
 
-/** 组的按单锁配置记账文档（`owp-<组号>`）：单号 → 配置版本号。 */
+/** 组的按单锁配置记账文档（`owp-<组号>`）：`tickets` 按单号记版本号；`tables` 按版本号存非起组版本的配置快照。 */
 export const WorkGroupTicketTablesDocSchema = z.strictObject({
   tickets: z.record(z.string().regex(TICKET_KEY_PATTERN), Sha256HexSchema),
+  tables: z.record(Sha256HexSchema, WorkGroupPinnedTablesSchema).default({}),
 });
 export type WorkGroupTicketTablesDoc = z.infer<typeof WorkGroupTicketTablesDocSchema>;
 

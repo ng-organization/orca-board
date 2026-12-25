@@ -32,7 +32,7 @@ import { DocBackendUnavailableError, casUpdateDoc, readDocOrNull } from "./work-
 import { parseRoleLabelOrDefault } from "./work-group-inbox.ts";
 import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
 import { releaseGroupHoldersInDoc } from "./work-group-slots.ts";
-import { deleteTicketTablesAndUnusedSnapshots, writeInitialTicketTables } from "./work-group-ticket-tables.ts";
+import { deleteTicketTables, writeInitialTicketTables } from "./work-group-ticket-tables.ts";
 import {
   buildMachineLookupFromViews,
   resolveTerminalRef,
@@ -296,12 +296,10 @@ export async function disbandWorkGroupInDocs(
     docName: workGroupInboxDocName(input.groupId), parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
     mutate: () => ({ nextDoc: null, shouldWrite: true, result: undefined }),
   });
-  await deleteTicketTablesAndUnusedSnapshots({
+  await deleteTicketTables({
     herdrClient: ctx.herdrClient,
     herdrDispatch: ctx.herdrDispatch,
     groupId: input.groupId,
-    startConfigVersion: rosterDoc.value.configVersion,
-    logger: ctx.logger,
   });
   await updateIndexDoc(ctx, input.groupId, "remove");
   notifyInboxChanged(ctx.herdrClient, { projectId: rosterDoc.value.projectId, groupId: input.groupId });

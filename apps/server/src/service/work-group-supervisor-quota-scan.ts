@@ -66,7 +66,6 @@ async function resolveLeadRoleAndProgram(
     roster,
     roster.issueNumber,
     { roles: deps.roles, aiPrograms: deps.aiPrograms, workflow: [] },
-    deps.logger,
   );
   const labelRole = lead.labels["orca.role"];
   const leadRole =
