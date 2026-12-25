@@ -59,6 +59,7 @@ export function resolveProjectResolver(
     ...(resolver.pruneInactiveRetries !== undefined ? { pruneInactiveRetries: () => { resolver.pruneInactiveRetries?.(); } } : {}),
     ...(resolver.cancelRetry !== undefined ? { cancelRetry: (m, c) => { resolver.cancelRetry?.(m, c); } } : {}),
     ...(resolver.cancelRetriesForMachine !== undefined ? { cancelRetriesForMachine: (m) => { resolver.cancelRetriesForMachine?.(m); } } : {}),
+    ...(resolver.settled !== undefined ? { settled: () => resolver.settled?.() ?? Promise.resolve() } : {}),
     ...(resolver.dispose !== undefined ? { dispose: () => { resolver.dispose?.(); } } : {}),
   };
 }
