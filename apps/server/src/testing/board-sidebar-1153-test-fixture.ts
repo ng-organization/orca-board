@@ -24,8 +24,8 @@ const cwdOf = (address: string): string => `/work/repo/${address}`;
 export function agyTerminal(address: string, patch: Partial<HerdrTerminal> = {}): HerdrTerminal {
   const cwd = cwdOf(address);
   return terminal(address, {
-    argv: [...AGY_ARGV], cwd, pid: process.pid, status: { state: "working", app: "agy" },
-    foreground: { pid: process.pid, name: "agy-swap", argv: [...AGY_ARGV], cwd }, ...patch,
+    argv: [...AGY_ARGV], cwd, pid: null, status: { state: "working", app: "agy" },
+    foreground: { pid: 0, name: "agy-swap", argv: [...AGY_ARGV], cwd }, ...patch,
   });
 }
 
@@ -140,6 +140,7 @@ export async function bootSidebarScene(spec: SceneSpec): Promise<SidebarScene> {
     rememberSessions(server, transcripts, spec);
     core.clock.nowMs = spec.settleAtMs;
     await core.reconnect();
+    await server.serviceParts.boardStallJudgementService?.runRound();
     return { server, core, appendTranscript: (address, atMs) => { writeStep(transcripts, address, atMs); }, close };
   } catch (err: unknown) {
     await close();
@@ -147,8 +148,9 @@ export async function bootSidebarScene(spec: SceneSpec): Promise<SidebarScene> {
   }
 }
 
-/** 拨一下：推一次重连快照、让后台轮一遍机器（给按轮询或按快照刷新最近动静的实现一个时机）。 */
+/** 拨一下：推一次重连快照、让后台轮一遍机器并跑一轮停住判定。 */
 export async function nudgeScene(scene: SidebarScene): Promise<void> {
   await scene.core.reconnect();
   await scene.server.boardService.pollMachinesOnce();
+  await scene.server.serviceParts.boardStallJudgementService?.runRound();
 }
