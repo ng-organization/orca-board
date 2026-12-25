@@ -2,7 +2,7 @@
 // 看板事件流里有不带答复原文的 inbox_changed。规则和边界在 work-group-answer-service.test.ts 里测，这里不重测。
 // 后台用假 herdr-core；命令的 HOME 是临时目录，PATH 最前面放一个什么都不做的假 hc。
 import { execFile } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentIdSchema, LOCAL_MACHINE_CODE, ProjectIdSchema } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
@@ -34,9 +34,13 @@ function thinCli(h: Harness, server: RunningServer, groupId: string, role: strin
     kind: "role", role, machineCode: LOCAL_MACHINE_CODE, projectId: ProjectIdSchema.parse(PROJECT_ID), workGroupId: `${LOCAL_MACHINE_CODE}:${groupId}`, issueNumber: 123456,
   }, undefined, { boundAgentId: AgentIdSchema.parse(`${LOCAL_MACHINE_CODE}:${terminal}`) });
   const files = { script: join(dir, "orca.cjs"), token: join(dir, "token.json"), hc: join(dir, "hc") };
-  writeFileSync(files.script, buildThinOrcaCliScript(), { mode: 0o700 });
+  const scriptTmp = `${files.script}.${String(process.pid)}.tmp`;
+  writeFileSync(scriptTmp, buildThinOrcaCliScript(), { mode: 0o700 });
+  renameSync(scriptTmp, files.script);
   writeFileSync(files.token, JSON.stringify({ token, backendUrl: apiUrl }), { mode: 0o600 });
-  writeFileSync(files.hc, `#!/bin/sh\nif [ "$1" = get ]; then printf '{"labels":{}}\\n'; fi\n`, { mode: 0o755 });
+  const hcTmp = `${files.hc}.${String(process.pid)}.tmp`;
+  writeFileSync(hcTmp, `#!/bin/sh\nif [ "$1" = get ]; then printf '{"labels":{}}\\n'; fi\n`, { mode: 0o755 });
+  renameSync(hcTmp, files.hc);
   const env = { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, HC_TERMINAL_ID: terminal, ORCA_TOKEN_FILE: files.token, ORCA_API_URL: apiUrl, ORCA_WORK_GROUP_ID: groupId };
   return (...args) => new Promise((done) => {
     execFile(process.execPath, [files.script, "work-group", ...args], { env, timeout: 4_000 }, (err, stdout, stderr) => {
