@@ -5,6 +5,8 @@ import { claudeScreen } from "./questions.claude-terminal-test-fixture.ts";
 const HOME = "/home/dev";
 const CWD = `${HOME}/demo-repo`;
 const BASH_MSG = "approve Bash: touch demo.txt && ls";
+const WARNING_MSG = 'approve Bash: touch "$(date +%F).log" && rm -rf ./demo-data';
+const WARNING_ROW = " The files touch may change or delete aren't known until it runs\n";
 const EDIT_MSG = `approve Update: ${CWD}/inventory.txt`;
 const EDIT_DASH = "╌".repeat(200);
 const BASH_DASH = "╌".repeat(120);
@@ -63,6 +65,18 @@ it.each([
         "\n Create demo.txt and list directory contents\n",
         "\n Create demo.txt and list directory contents\n ↓ scroll\n",
       ),
+  },
+  {
+    label: "117-118：确认句上方的风险提示里多一条短虚线",
+    fixture: "approval-warning",
+    msg: WARNING_MSG,
+    mutate: (s: string) => swapOnce(s, WARNING_ROW, `${WARNING_ROW} ${"╌".repeat(10)}\n`),
+  },
+  {
+    label: "117-118：确认句上方的风险提示里出现滚动箭头行",
+    fixture: "approval-warning",
+    msg: WARNING_MSG,
+    mutate: (s: string) => swapOnce(s, WARNING_ROW, `${WARNING_ROW} ↓ scroll\n`),
   },
   {
     label: "121：改文件框缺少路径副标题",
