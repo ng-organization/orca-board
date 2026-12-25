@@ -6,7 +6,6 @@ import {
   type ParsedScreenOption,
 } from "../question-observed-screen-parse.ts";
 import {
-  joinCardLines,
   joinCardLinesWithWraps,
   mayBeWrapped,
   splitByStatusText,
@@ -165,10 +164,15 @@ function readFinalPage(prompt: ParsedActivePrompt, frame: CardFrame): AskCardOnS
   if (frame.header.kind !== "steps" || !tabs.every((tab) => tab.endsWith("✔"))) return null;
   if (labels.length !== FINAL_PAGE_LABELS.length || FINAL_PAGE_LABELS.some((label, at) => labels[at] !== label)) return null;
   if (readOptionRows(prompt, labels.length) === null) return null;
+  const joinedQuestion = joinCardLinesWithWraps(
+    toAskLineEntries(frame.questionLines, frame.questionRawLines),
+    frame.columns,
+  );
   return toCard(
     prompt,
     {
-      question: joinCardLines(toAskLineEntries(frame.questionLines, frame.questionRawLines), frame.columns),
+      question: joinedQuestion.text,
+      ...(joinedQuestion.wrapOffsets.length > 0 ? { questionWrapOffsets: joinedQuestion.wrapOffsets } : {}),
       options: labels.map((label) => ({ label, descriptionLines: [] })),
     },
     false,

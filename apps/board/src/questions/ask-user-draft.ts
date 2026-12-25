@@ -93,9 +93,21 @@ export function buildAskUserSubmitPayload(
   return { kind: "ask_user", answers };
 }
 
-/** The same id can come back with different content; that is another question, so the content is part of the key. */
+/** The same id can come back with different content; whitespace and wrap offsets follow terminal width and do not make it a new card. */
 export function askDraftKey(questionId: QuestionId, detail: AskUserQuestionDetail): string {
-  return `${questionId}\n${JSON.stringify(detail)}`;
+  const stripWhitespace = (text: string): string => text.replace(/\s+/gu, "");
+  const normalizedItems = detail.items.map((item) => [
+    stripWhitespace(item.question),
+    item.multiSelect,
+    item.allowFreeText,
+    item.header !== undefined ? stripWhitespace(item.header) : null,
+    item.options.map((option) => [
+      stripWhitespace(option.label),
+      stripWhitespace(option.description ?? ""),
+      option.recommended === true,
+    ]),
+  ]);
+  return `${questionId}\n${JSON.stringify(normalizedItems)}`;
 }
 
 function cardHasFreeText(card: AskCardDraft): boolean {

@@ -116,14 +116,6 @@ export function joinCardLinesWithWraps(lines: readonly AskLineEntry[], columns: 
   return { text, wrapOffsets };
 }
 
-/**
- * Joins screen lines preserving unambiguous hard newlines while collapsing runs of blank lines to at most one.
- * Adjacent non-blank lines that may have soft-wrapped at the right margin are joined into one paragraph.
- */
-export function joinCardLines(lines: readonly AskLineEntry[], columns: number): string {
-  return joinCardLinesWithWraps(lines, columns).text;
-}
-
 /** Builds line entries pairing trimmed display strings with their original raw lines. */
 export function toAskLineEntries(texts: readonly string[], rawLines?: readonly string[]): readonly AskLineEntry[] {
   return texts.map((text, index) => ({

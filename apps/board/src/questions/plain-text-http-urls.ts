@@ -6,7 +6,7 @@ export interface PlainTextSegment {
 const HTTP_SCHEME_PREFIX = /^https?:\/\//iu;
 const HIDDEN_OR_CONTROL_CHAR_RE = /[\p{Cc}\p{Cf}]/u;
 const PLAIN_TEXT_HTTP_URL_RE =
-  /https?:\/\/[^\s<>"'`\p{Pi}\p{Pf}\u3000-\u303f\uff00-\uffef\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]+/giu;
+  /https?:\/\/[^\s<>"'`\p{Pi}\p{Pf}\u00b7\u2013-\u2015\u2026\u3000-\u303f\uff00-\uffef\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]+/giu;
 const TRAILING_ASCII_PUNCT_RE = /[.,;:!?*_~]/u;
 const UNICODE_PUNCT_RE = /\p{P}/u;
 
@@ -84,8 +84,9 @@ export function splitPlainTextHttpUrls(
     const prevChar = start > 0 ? text.charAt(start - 1) : "";
     if (/[A-Za-z0-9]/u.test(prevChar)) continue;
     const candidate = trimTrailingUrlPunctuation(rawMatch);
+    const rawEnd = start + rawMatch.length;
     const end = start + candidate.length;
-    if (wrapSet?.has(end) === true) continue;
+    if (wrapSet?.has(rawEnd) === true) continue;
     if (!isSafePlainTextHttpUrl(candidate)) continue;
     pushTextSegment(segments, text.slice(cursor, start));
     segments.push({ kind: "url", value: candidate });
