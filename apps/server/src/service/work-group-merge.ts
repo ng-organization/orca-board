@@ -31,7 +31,7 @@ import {
   upsertWaitingTaskInDoc,
   type WorkGroupMergeWatcherDeps,
 } from "./work-group-merge-doc.ts";
-import { taskRecordToMergeOutput } from "./work-group-merge-summary.ts";
+import { applyMoveMetadata, taskRecordToMergeOutput, type MergeMoveMetadata } from "./work-group-merge-summary.ts";
 import type { WorkGroupMergeWatcher } from "./work-group-merge-watcher.ts";
 import { checkMergeMethodAllowed, type MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 
@@ -58,6 +58,17 @@ function mapExecuteError(execRes: ExecutePullRequestMergeResult): WorkGroupServi
   if (execRes.outcome === "method_not_allowed") return invalidInput("groupId", execRes.message);
   if (execRes.outcome === "transient_unavailable") return { ok: false, code: "BACKEND_UNAVAILABLE", message: execRes.message };
   return invalidInput("pr", execRes.message);
+}
+
+function pickMoveMeta(execRes: ExecutePullRequestMergeResult): MergeMoveMetadata {
+  return {
+    movedForward: execRes.movedForward,
+    queuePosition: execRes.queuePosition,
+    movedPrs: execRes.movedPrs,
+    movedForwardFailed: execRes.movedForwardFailed,
+    noMergeQueue: execRes.noMergeQueue,
+    alreadyRunning: execRes.alreadyRunning,
+  };
 }
 
 interface ResolvedMergeContext {
@@ -194,6 +205,7 @@ async function deliverImmediateMerge(
   deps: MergeWorkGroupDeps,
   ctx: ResolvedMergeContext,
   headCommit: string,
+  meta: MergeMoveMetadata,
 ): Promise<MergeWorkGroupOutput> {
   await removePrTaskFromMergesDoc(deps.watcherDeps, ctx.roster.groupId, ctx.inspected.prNumber);
   const delivery = await deliverMergeTerminalReport(deps.watcherDeps, {
@@ -201,7 +213,7 @@ async function deliverImmediateMerge(
     groupId: ctx.roster.groupId, prNumber: ctx.inspected.prNumber, repoSlug: ctx.repoSlug,
     prUrl: ctx.inspected.url, headCommit, method: ctx.selectedMethod, status: "merged", failedChecks: [],
   });
-  return buildDirectTerminalOutput(ctx, headCommit, "merged", [], delivery);
+  return applyMoveMetadata(buildDirectTerminalOutput(ctx, headCommit, "merged", [], delivery), meta);
 }
 
 async function persistWaitingMergeTask(
@@ -255,11 +267,10 @@ async function enqueueOrReuseMergeTask(
   if (ctx.inspected.state === "MERGED" || ctx.inspected.state === "CLOSED") {
     return handleAlreadyTerminalPr(deps, ctx, existingWaiting);
   }
-  if (existingWaiting !== undefined) {
-    if (canReuseWaitingTask(existingWaiting, ctx.inspected.headRefOid, input.headCommit)) {
-      deps.watcher.trackAndPoll(existingWaiting);
-      return { ok: true, output: existingWaiting };
-    }
+  const wantsReorder = input.moveForward === true || input.jump === true;
+  if (existingWaiting !== undefined && !wantsReorder && canReuseWaitingTask(existingWaiting, ctx.inspected.headRefOid, input.headCommit)) {
+    deps.watcher.trackAndPoll(existingWaiting);
+    return { ok: true, output: existingWaiting };
   }
   const execRes = await deps.githubMergeAdapter.executePullRequestMerge({
     remote: ctx.remote,
@@ -268,16 +279,22 @@ async function enqueueOrReuseMergeTask(
     retryBackoffSeconds: deps.mergeConfig.githubRetryBackoffSeconds,
     expectedHeadCommit: input.headCommit ?? ctx.inspected.headRefOid,
     ...(ctx.strategyMethod !== undefined ? { mergeMethod: ctx.strategyMethod } : {}),
+    ...(input.moveForward === true ? { moveForward: true } : {}),
+    ...(input.jump === true ? { jump: true } : {}),
+    ...(input.confirmJump === true ? { confirmJump: true } : {}),
   });
   // A refused or failed send leaves the earlier task watched.
   if (!execRes.ok) return mapExecuteError(execRes);
   if (existingWaiting !== undefined) deps.watcher.cancelTask(existingWaiting.id);
   const headCommit = execRes.headRefOid ?? ctx.inspected.headRefOid;
+  const meta = pickMoveMeta(execRes);
   if (execRes.outcome === "merged") {
-    return { ok: true, output: await deliverImmediateMerge(deps, ctx, headCommit) };
+    return { ok: true, output: await deliverImmediateMerge(deps, ctx, headCommit, meta) };
   }
   const queued = execRes.outcome === "queued" || execRes.outcome === "already_queued";
-  return { ok: true, output: await persistWaitingMergeTask(deps, input, ctx, headCommit, queued) };
+  const task = await persistWaitingMergeTask(deps, input, ctx, headCommit, queued);
+  if (!wantsReorder) return { ok: true, output: task };
+  return { ok: true, output: applyMoveMetadata(taskRecordToMergeOutput(task, true), meta) };
 }
 
 function isMergeTaskRecord(value: WorkGroupMergeTaskRecord | MergeWorkGroupOutput): value is WorkGroupMergeTaskRecord {

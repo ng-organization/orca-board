@@ -29,6 +29,11 @@ const HELP_TEXT = [
   "Commands:",
   ...COMMANDS.map(([command, about]) => `  ${command.padEnd(COLUMN)}${about}`),
   "",
+  "Merge queue options (work-group merge):",
+  "  --move-forward  Move ahead of queued PRs without cancelling running checks (must wait for running PRs to finish).",
+  "  --jump          Jump to the front of the queue; cancels and reruns checks already running (requires --confirm-jump).",
+  "  --confirm-jump  Confirm interrupting running merge queue checks when using --jump.",
+  "",
 ].join("\n");
 
 export const CLI_HELP_SECTION = `const HELP_TEXT = ${JSON.stringify(HELP_TEXT)};`;

@@ -28,6 +28,12 @@ interface MergeQueueEntry {
   readonly state: string;
   readonly position: number | null;
 }
+export interface MergeQueueMember {
+  readonly prId: string;
+  readonly prNumber: number;
+  readonly position: number | null;
+  readonly state: string;
+}
 interface AutoMergeRequest {
   readonly enabledAt: string;
   readonly mergeMethod: string | null;
@@ -36,6 +42,7 @@ export interface PullRequestMergeStateSnapshot {
   readonly remote: string;
   readonly repoSlug: string;
   readonly prNumber: number;
+  readonly pullRequestId?: string;
   readonly url: string;
   readonly state: "OPEN" | "MERGED" | "CLOSED";
   readonly headRefOid: string;
@@ -43,6 +50,7 @@ export interface PullRequestMergeStateSnapshot {
   readonly requiresMergeQueue: boolean;
   readonly isInMergeQueue: boolean;
   readonly mergeQueueEntry: MergeQueueEntry | null;
+  readonly mergeQueueEntries?: readonly MergeQueueMember[];
   readonly autoMergeRequest: AutoMergeRequest | null;
   readonly repoAllowedMethods: RepoAllowedMergeMethods;
   readonly autoMergeAllowed: boolean;
@@ -79,6 +87,12 @@ export interface ExecutePullRequestMergeResult {
   readonly autoMerge?: boolean;
   readonly usedMergeQueue?: boolean;
   readonly attempts?: number;
+  readonly movedForward?: boolean;
+  readonly queuePosition?: number | null;
+  readonly movedPrs?: readonly number[];
+  readonly movedForwardFailed?: boolean;
+  readonly noMergeQueue?: boolean;
+  readonly alreadyRunning?: boolean;
   readonly message: string;
 }
 export interface GithubMergeParams {
@@ -89,6 +103,9 @@ export interface GithubMergeParams {
   readonly retryBackoffSeconds: number;
   readonly expectedHeadCommit?: string;
   readonly mergeMethod?: MergeMethod;
+  readonly moveForward?: boolean;
+  readonly jump?: boolean;
+  readonly confirmJump?: boolean;
 }
 
 const PR_MERGE_STATE_QUERY = [
@@ -96,12 +113,12 @@ const PR_MERGE_STATE_QUERY = [
   "  repository(owner: $owner, name: $name) {",
   "    rebaseMergeAllowed squashMergeAllowed mergeCommitAllowed autoMergeAllowed",
   "    pullRequest(number: $number) {",
-  "      number url state headRefOid baseRefName mergeable",
+  "      id number url state headRefOid baseRefName mergeable",
   "      commits(first: 100) { pageInfo { hasNextPage } nodes { commit { oid parents(first: 2) { totalCount } } } }",
   "      baseRef { name }",
   "      isMergeQueueEnabled isInMergeQueue mergeQueueEntry { state position }",
   "      autoMergeRequest { enabledAt mergeMethod }",
-  "      mergeQueue { id url configuration { mergeMethod } }",
+  "      mergeQueue { id url configuration { mergeMethod } entries(first: 100) { nodes { position state pullRequest { id number } } } }",
   "      statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes {",
   "        __typename ... on CheckRun { name status conclusion detailsUrl startedAt checkSuite { workflowRun { event workflow { name } } } isRequired(pullRequestNumber: $number) }",
   "        ... on StatusContext { context state targetUrl isRequired(pullRequestNumber: $number) }",
@@ -111,11 +128,17 @@ const PR_MERGE_STATE_QUERY = [
   "}",
 ].join("\n");
 
+const MergeQueueEntryNodeSchema = z.object({
+  position: z.number().int().nullish(),
+  state: z.string(),
+  pullRequest: z.object({ id: z.string().min(1), number: z.number().int().positive() }).nullish(),
+});
 const MergeQueueSchema = z
   .object({
     id: z.string().nullish(),
     url: z.string().nullish(),
     configuration: z.object({ mergeMethod: z.enum(["MERGE", "REBASE", "SQUASH"]) }).nullish(),
+    entries: z.object({ nodes: z.array(MergeQueueEntryNodeSchema).nullish() }).nullish(),
   })
   .nullish();
 const CommitsSchema = z
@@ -125,6 +148,7 @@ const CommitsSchema = z
   })
   .nullish();
 const PullRequestSchema = z.object({
+  id: z.string().nullish(),
   number: z.number().int().positive(),
   url: z.string(),
   state: z.enum(["OPEN", "MERGED", "CLOSED"]),
@@ -196,6 +220,16 @@ function readHasMergeCommit(commits: z.infer<typeof CommitsSchema>): boolean | n
   return commits.pageInfo.hasNextPage ? null : false;
 }
 
+function readMergeQueueEntries(queue: z.infer<typeof MergeQueueSchema>): MergeQueueMember[] {
+  const nodes = queue?.entries?.nodes ?? [];
+  const members: MergeQueueMember[] = [];
+  for (const node of nodes) {
+    if (node.pullRequest === null || node.pullRequest === undefined) continue;
+    members.push({ prId: node.pullRequest.id, prNumber: node.pullRequest.number, position: node.position ?? null, state: node.state });
+  }
+  return members;
+}
+
 function buildSnapshot(
   remote: string,
   repoSlug: string,
@@ -211,10 +245,12 @@ function buildSnapshot(
   const requiresMergeQueue =
     pullRequest.isMergeQueueEnabled ||
     (pullRequest.mergeQueue !== null && pullRequest.mergeQueue !== undefined);
+  const mergeQueueEntries = readMergeQueueEntries(pullRequest.mergeQueue);
   return {
     remote,
     repoSlug,
     prNumber: pullRequest.number,
+    ...(typeof pullRequest.id === "string" && pullRequest.id.length > 0 ? { pullRequestId: pullRequest.id } : {}),
     url: pullRequest.url,
     state: pullRequest.state,
     headRefOid: pullRequest.headRefOid,
@@ -222,6 +258,7 @@ function buildSnapshot(
     requiresMergeQueue,
     isInMergeQueue: pullRequest.isInMergeQueue,
     mergeQueueEntry: pullRequest.mergeQueueEntry === null || pullRequest.mergeQueueEntry === undefined ? null : { state: pullRequest.mergeQueueEntry.state, position: pullRequest.mergeQueueEntry.position ?? null },
+    ...(mergeQueueEntries.length > 0 ? { mergeQueueEntries } : {}),
     autoMergeRequest: pullRequest.autoMergeRequest === null || pullRequest.autoMergeRequest === undefined ? null : { enabledAt: pullRequest.autoMergeRequest.enabledAt, mergeMethod: pullRequest.autoMergeRequest.mergeMethod ?? null },
     repoAllowedMethods,
     autoMergeAllowed: repository.autoMergeAllowed,
@@ -288,6 +325,31 @@ export function planPrMergeCommand(params: {
   const autoMerge = !checksReady && snapshot.autoMergeAllowed;
   const argv = [...baseArgs, `--${inferred.method}`, ...(autoMerge ? ["--auto"] : []), "--match-head-commit", snapshot.headRefOid];
   return { ok: true, argv, mergeMethod: inferred.method, autoMerge, usedMergeQueue: false, successOutcome: autoMerge ? "auto_merge_enabled" : "merged" };
+}
+
+const RUNNING_QUEUE_STATES: ReadonlySet<string> = new Set(["LOCKED", "AWAITING_CHECKS"]);
+const RATE_LIMIT_RE = /\bHTTP 429\b|\bsecondary rate limit\b|\brate limit\b|\babuse detection\b/iu;
+
+export function isQueueEntryRunning(state: string): boolean {
+  return RUNNING_QUEUE_STATES.has(state.toUpperCase());
+}
+
+export function isRateLimitError(text: string): boolean {
+  return RATE_LIMIT_RE.test(text);
+}
+
+export function buildDequeuePullRequestArgv(pullRequestId: string): readonly string[] {
+  const query = "mutation($id: ID!) { dequeuePullRequest(input: { id: $id }) { mergeQueueEntry { position state } } }";
+  return ["api", "graphql", "-f", `query=${query}`, "-f", `id=${pullRequestId}`];
+}
+
+export function buildEnqueuePullRequestArgv(pullRequestId: string, jump?: boolean): readonly string[] {
+  if (jump === true) {
+    const query = "mutation($pullRequestId: ID!, $jump: Boolean!) { enqueuePullRequest(input: { pullRequestId: $pullRequestId, jump: $jump }) { mergeQueueEntry { position state } } }";
+    return ["api", "graphql", "-f", `query=${query}`, "-f", `pullRequestId=${pullRequestId}`, "-F", "jump=true"];
+  }
+  const query = "mutation($pullRequestId: ID!) { enqueuePullRequest(input: { pullRequestId: $pullRequestId }) { mergeQueueEntry { position state } } }";
+  return ["api", "graphql", "-f", `query=${query}`, "-f", `pullRequestId=${pullRequestId}`];
 }
 
 export function evaluateMergePollState(inspected: InspectPullRequestMergeStateResult): MergePollStateResult {

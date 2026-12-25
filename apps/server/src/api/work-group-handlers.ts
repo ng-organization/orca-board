@@ -35,8 +35,8 @@ export const DISBAND_RAW_BODY_SPEC: RawJsonBodySpec = {
 };
 
 export const MERGE_RAW_BODY_SPEC: RawJsonBodySpec = {
-  expectedTypes: { pr: "number", waitMinutes: "number", wait: "boolean" },
-  allowedKeys: ["groupId", "pr", "waitMinutes", "headCommit", "wait"],
+  expectedTypes: { pr: "number", waitMinutes: "number", wait: "boolean", moveForward: "boolean", jump: "boolean", confirmJump: "boolean" },
+  allowedKeys: ["groupId", "pr", "waitMinutes", "headCommit", "wait", "moveForward", "jump", "confirmJump"],
 };
 
 export const WAIT_ALL_RAW_BODY_SPEC: RawJsonBodySpec = {

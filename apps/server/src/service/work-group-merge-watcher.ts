@@ -238,9 +238,15 @@ export class WorkGroupMergeWatcher {
       return false;
     }
     if (poll.verdict === "ejected") {
+      const reasons = inspected.ok ? leftQueueReasons(task, inspected) : [];
+      const hasProblem = reasons.includes("conflict") || reasons.includes("checks_failed");
+      // Manual dequeue/requeue leaves the PR out of the queue briefly; wait one round before treating it as ejected.
+      if (inspected.ok && task.seenInQueue === true && !hasProblem && (task.absentRounds ?? 0) < 1) {
+        return this.keepWaiting(task, inspected);
+      }
       await this.finalizeTask(task, {
         status: "ejected", prUrl: poll.url, headCommit: poll.headRefOid, failedChecks: poll.failedChecks,
-        reasons: inspected.ok ? leftQueueReasons(task, inspected) : [],
+        reasons,
       });
       return false;
     }

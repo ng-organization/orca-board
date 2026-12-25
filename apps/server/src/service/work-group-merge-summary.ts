@@ -62,6 +62,48 @@ export function buildMergeInboxLinks(prUrl: string, failedChecks: readonly Merge
   return links;
 }
 
+export interface MergeMoveMetadata {
+  readonly movedForward?: boolean | undefined;
+  readonly queuePosition?: number | null | undefined;
+  readonly movedPrs?: readonly number[] | undefined;
+  readonly movedForwardFailed?: boolean | undefined;
+  readonly noMergeQueue?: boolean | undefined;
+  readonly alreadyRunning?: boolean | undefined;
+}
+
+export function applyMoveMetadata(base: MergeWorkGroupOutput, meta: MergeMoveMetadata): MergeWorkGroupOutput {
+  const hasMeta =
+    meta.movedForward !== undefined ||
+    meta.queuePosition !== undefined ||
+    meta.movedPrs !== undefined ||
+    meta.movedForwardFailed !== undefined ||
+    meta.noMergeQueue !== undefined ||
+    meta.alreadyRunning !== undefined;
+  if (!hasMeta) return base;
+  const notes: string[] = [];
+  if (meta.noMergeQueue === true) notes.push("no merge queue; merged directly");
+  if (meta.alreadyRunning === true) {
+    notes.push(`already running checks at position ${String(meta.queuePosition ?? "?")}; not moved`);
+  } else if (meta.movedForwardFailed === true) {
+    notes.push("could not finish moving forward (fallback sent PR back to queue tail)");
+  } else if (meta.movedForward === true) {
+    const moved = (meta.movedPrs ?? []).map((n) => `#${String(n)}`).join(", ");
+    const movedText = moved.length > 0 ? ` (moved ${moved})` : "";
+    notes.push(`moved forward to position ${String(meta.queuePosition ?? "?")}${movedText}`);
+  }
+  const summary = notes.length > 0 ? `${notes.join("; ")}. ${base.summary}`.slice(0, MAX_SUMMARY_LENGTH) : base.summary;
+  return {
+    ...base,
+    ...(meta.movedForward === undefined ? {} : { movedForward: meta.movedForward }),
+    ...(meta.queuePosition === undefined ? {} : { queuePosition: meta.queuePosition }),
+    ...(meta.movedPrs === undefined ? {} : { movedPrs: [...meta.movedPrs] }),
+    ...(meta.movedForwardFailed === undefined ? {} : { movedForwardFailed: meta.movedForwardFailed }),
+    ...(meta.noMergeQueue === undefined ? {} : { noMergeQueue: meta.noMergeQueue }),
+    ...(meta.alreadyRunning === undefined ? {} : { alreadyRunning: meta.alreadyRunning }),
+    summary,
+  };
+}
+
 export function taskRecordToMergeOutput(task: WorkGroupMergeTaskRecord, enqueued: boolean): MergeWorkGroupOutput {
   return {
     groupId: task.groupId, prNumber: task.prNumber, prUrl: task.prUrl, repoSlug: task.repoSlug,
