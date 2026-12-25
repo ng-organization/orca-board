@@ -1,40 +1,22 @@
 // 同一台设备的手机推送先后与不堵死性质测试及具体用例：
 // 永远成立的话：不管哪一条的扫描或推送快慢、重试几次，同一台设备收到推送的先后，跟提醒触发的先后一样；一条卡住或失败，后面的照样发得出去。
-import {
-  parseAlertNavigationUrl,
-  type AgentProvider,
-  type AlertSeverity,
-} from "@orca-board/contract";
+import { parseAlertNavigationUrl, type AgentProvider, type AlertSeverity } from "@orca-board/contract";
 import { DEFAULT_GITLEAKS_TIMEOUT_MS, type LeakScanResult, type ScanSourceLine } from "@orca-board/leak-scan";
 import { expect, it, vi } from "vitest";
 import type { PushFetchFn } from "../adapters/web-push-http.ts";
 import { DEFAULT_PUSH_EXPIRATION_MS } from "../adapters/web-push-sender.ts";
 import type { PushPayload } from "../testing/alerts-push-inbox-test-fixture.ts";
 import { createFakePushService, type FakePushService, type PushReply } from "../testing/web-push-test-fixture.ts";
-import { agentEntry, setupAlertClock } from "./alert-rule-engine-test-fixture.ts";
+import { PROJECT_ORCA, agentEntry, setupAlertClock } from "./alert-rule-engine-test-fixture.ts";
 import {
-  PHONE,
-  PHONE_TWO,
-  SETTLED_MS,
-  advanceClockAndIo,
-  createClockWait,
-  expectPushes,
-  flushAlertIo,
-  startAlerts,
-  type AlertsHarness,
-  type DeliveredPushEntry,
+  PHONE, PHONE_TWO, SETTLED_MS, createClockWait, expectPushes, startAlerts, waitForAlertCondition,
+  type AlertsHarness, type DeliveredPushEntry,
 } from "./alerts-service-test-fixture.ts";
 
 setupAlertClock();
 
 type DeviceSlot = "p1" | "p2";
-
-type AlertableStepState =
-  | "error"
-  | "new_reply"
-  | "waiting:approval"
-  | "waiting:answer"
-  | "waiting:login";
+type AlertableStepState = "error" | "new_reply" | "waiting:approval" | "waiting:answer" | "waiting:login";
 
 interface SampleStep {
   readonly agentId: string;
@@ -56,9 +38,7 @@ interface PushOrderSample {
   readonly fastDeviceMustBeatMs?: number;
 }
 
-const EXPECTED_STEP_PAYLOAD: Readonly<
-  Record<AlertableStepState, { readonly focus: AlertSeverity; readonly actionLabel: string }>
-> = {
+const EXPECTED_STEP_PAYLOAD: Readonly<Record<AlertableStepState, { readonly focus: AlertSeverity; readonly actionLabel: string }>> = {
   error: { focus: "error", actionLabel: "出错" },
   new_reply: { focus: "new_reply", actionLabel: "待查看" },
   "waiting:approval": { focus: "waiting", actionLabel: "等你批准" },
@@ -162,10 +142,7 @@ function matchesStep(step: SampleStep, payload: PushPayload): boolean {
   const expected = EXPECTED_STEP_PAYLOAD[step.state];
   if (payload.tag !== `agent:${step.agentId}`) return false;
   if (!payload.body.endsWith(` · ${expected.actionLabel}`)) return false;
-  const nav =
-    payload.url !== undefined
-      ? parseAlertNavigationUrl(payload.url, "https://orca.local")
-      : null;
+  const nav = payload.url !== undefined ? parseAlertNavigationUrl(payload.url, "https://orca.local") : null;
   return nav !== null && nav.agentId === step.agentId && nav.focus === expected.focus;
 }
 
@@ -183,23 +160,19 @@ function formatPushSummary(payload: PushPayload): string {
   return `tag=${String(payload.tag)} url=${String(payload.url)} body=${payload.body}`;
 }
 
-function requireStepIndex(
-  steps: readonly SampleStep[],
-  payload: PushPayload,
-  context: string,
-): number {
+function requireStepIndex(steps: readonly SampleStep[], payload: PushPayload, context: string): number {
   const idx = findUniqueStepIndex(steps, payload);
-  if (idx < 0) {
-    throw new Error(`认不出这条推送（${context}）: ${formatPushSummary(payload)}`);
-  }
+  if (idx < 0) throw new Error(`认不出这条推送（${context}）: ${formatPushSummary(payload)}`);
   return idx;
 }
 
 function buildSampleScanner(
   steps: readonly SampleStep[],
   waitClock: (ms: number) => Promise<void>,
+  onScanReady: (lines: readonly ScanSourceLine[]) => void,
 ): (params: { readonly lines: readonly ScanSourceLine[] }) => Promise<LeakScanResult> {
   return async ({ lines }) => {
+    onScanReady(lines);
     const matched = steps.find((step) => lines.some((line) => line.text === step.aiName));
     if (matched === undefined) return { kind: "clean" };
     if (matched.scanMs > 0) await waitClock(matched.scanMs);
@@ -235,24 +208,56 @@ function buildSamplePushFetch(
   };
 }
 
+async function triggerSampleSteps(
+  sample: PushOrderSample,
+  harness: AlertsHarness,
+  readyLineTexts: ReadonlySet<string>,
+): Promise<void> {
+  for (const [stepIdx, step] of sample.steps.entries()) {
+    harness.board.upsert(agentEntry(step.agentId, step.state, { provider: step.provider, name: step.aiName }));
+    await vi.advanceTimersByTimeAsync(SETTLED_MS);
+    if (stepIdx === 0 || sample.fastDeviceMustBeatMs === undefined) {
+      const requireProject = stepIdx === 0;
+      await waitForAlertCondition(() => {
+        expect(readyLineTexts.has(step.aiName) && (!requireProject || readyLineTexts.has(PROJECT_ORCA.name))).toBe(true);
+      });
+    }
+  }
+}
+
+function deviceHasRequiredSteps(
+  steps: readonly SampleStep[],
+  slot: DeviceSlot,
+  delivered: readonly DeliveredPushEntry[],
+): boolean {
+  const indices = delivered.map((entry) => findUniqueStepIndex(steps, entry.payload));
+  if (indices.includes(-1)) return true;
+  return steps.every((step, idx) => !step.mustArriveOn.includes(slot) || indices.includes(idx));
+}
+
+function hasAllRequiredDeliveries(
+  sample: PushOrderSample,
+  harness: AlertsHarness,
+  slotUrls: Readonly<Partial<Record<DeviceSlot, string>>>,
+  unrecognizedPushes: readonly string[],
+): boolean {
+  if (unrecognizedPushes.length > 0) return true;
+  return sample.devices.every((slot) => deviceHasRequiredSteps(sample.steps, slot, harness.deliveredTo(slotUrls[slot])));
+}
+
 function assertDeviceDeliveries(
   sample: PushOrderSample,
   slot: DeviceSlot,
   delivered: readonly DeliveredPushEntry[],
 ): void {
-  const indices = delivered.map((entry) =>
-    requireStepIndex(sample.steps, entry.payload, `设备 ${slot}`),
-  );
+  const indices = delivered.map((entry) => requireStepIndex(sample.steps, entry.payload, `设备 ${slot}`));
   const sortedUnique = [...new Set(indices)].sort((a, b) => a - b);
   expect(indices, `设备 ${slot} 收到的提醒编号须严格递增且无重复`).toEqual(sortedUnique);
   const required = sample.steps
     .map((step, idx) => ({ step, idx }))
     .filter(({ step }) => step.mustArriveOn.includes(slot))
     .map(({ idx }) => idx);
-  expect(
-    required.filter((idx) => !indices.includes(idx)),
-    `设备 ${slot} 应送达的后续提醒一条不能少`,
-  ).toEqual([]);
+  expect(required.filter((idx) => !indices.includes(idx)), `设备 ${slot} 应送达的后续提醒一条不能少`).toEqual([]);
   for (const step of sample.steps.filter((s) => s.forbidRawName === true)) {
     expect(
       delivered.some((d) => d.plaintext.includes(step.aiName)),
@@ -266,11 +271,14 @@ it.each(PUSH_ORDER_SAMPLES)(
   async (sample) => {
     const startMs = Date.now();
     const waitClock = createClockWait();
+    const readyLineTexts = new Set<string>();
     const endpoints = new Map<string, DeviceSlot>();
     const unrecognizedPushes: string[] = [];
     const decryptBox: { current: AlertsHarness["decryptRequest"] | undefined } = { current: undefined };
     const harness = startAlerts({
-      scanLines: buildSampleScanner(sample.steps, waitClock),
+      scanLines: buildSampleScanner(sample.steps, waitClock, (lines) => {
+        for (const line of lines) readyLineTexts.add(line.text);
+      }),
       pushFetch: buildSamplePushFetch(sample.steps, endpoints, unrecognizedPushes, () => {
         if (decryptBox.current === undefined) throw new Error("decryptRequest not wired");
         return decryptBox.current;
@@ -285,26 +293,25 @@ it.each(PUSH_ORDER_SAMPLES)(
     }
     harness.board.reconcile([]);
 
-    for (const step of sample.steps) {
-      harness.board.upsert(agentEntry(step.agentId, step.state, { provider: step.provider, name: step.aiName }));
-      await vi.advanceTimersByTimeAsync(SETTLED_MS);
-      await flushAlertIo(harness.dataDir);
-    }
+    await triggerSampleSteps(sample, harness, readyLineTexts);
+    await waitForAlertCondition(() => {
+      expect(
+        sample.fastDeviceMustBeatMs === undefined || harness.deliveredTo(slotUrls.p2).length === sample.steps.length,
+        "快设备应在慢设备退避结束前就收齐全部提醒",
+      ).toBe(true);
+    });
     const p2Early = harness.deliveredTo(slotUrls.p2);
     const fastElapsedOnP2 =
       sample.fastDeviceMustBeatMs !== undefined
-        ? (p2Early.length === sample.steps.length
-            ? Math.max(...p2Early.map((d) => d.deliveredAtMs - startMs))
-            : Infinity)
+        ? (p2Early.length === sample.steps.length ? Math.max(...p2Early.map((d) => d.deliveredAtMs - startMs)) : Infinity)
         : 0;
-    await advanceClockAndIo(harness.dataDir, sample.settleMs);
+    await vi.advanceTimersByTimeAsync(sample.settleMs);
+    await waitForAlertCondition(() => {
+      expect(hasAllRequiredDeliveries(sample, harness, slotUrls, unrecognizedPushes), "应送达的提醒在时限内完成真实读写并送达").toBe(true);
+    });
 
-    if (unrecognizedPushes.length > 0) {
-      throw new Error(`认不出这条推送: ${unrecognizedPushes.join(" | ")}`);
-    }
-    for (const slot of sample.devices) {
-      assertDeviceDeliveries(sample, slot, harness.deliveredTo(slotUrls[slot]));
-    }
+    if (unrecognizedPushes.length > 0) throw new Error(`认不出这条推送: ${unrecognizedPushes.join(" | ")}`);
+    for (const slot of sample.devices) assertDeviceDeliveries(sample, slot, harness.deliveredTo(slotUrls[slot]));
     expect(
       sample.fastDeviceMustBeatMs === undefined || fastElapsedOnP2 <= sample.fastDeviceMustBeatMs,
       "快设备应在慢设备退避结束前就收齐全部提醒",
@@ -315,12 +322,14 @@ it.each(PUSH_ORDER_SAMPLES)(
 it("第一条合并提醒扫描慢、第二条单条提醒扫描快：按触发先后先到 high 后到 normal", async () => {
   const firstScan = Promise.withResolvers<LeakScanResult>();
   let firstScanCalls = 0;
-  const { dataDir, board, push, subscribe, deliveredTo } = startAlerts({
+  let secondScanDone = false;
+  const { board, push, subscribe, deliveredTo } = startAlerts({
     scanLines: ({ lines }) => {
       if (lines.some((line) => line.text === "慢扫甲" || line.text === "慢扫乙")) {
         firstScanCalls += 1;
         return firstScan.promise;
       }
+      if (lines.some((line) => line.text === "快扫丙")) secondScanDone = true;
       return Promise.resolve({ kind: "clean" });
     },
   });
@@ -330,23 +339,23 @@ it("第一条合并提醒扫描慢、第二条单条提醒扫描快：按触发�
   board.upsert(agentEntry("m1:t1", "error", { name: "慢扫甲" }));
   board.upsert(agentEntry("m1:t2", "error", { name: "慢扫乙" }));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  await flushAlertIo(dataDir);
-  await vi.waitFor(() => { expect(firstScanCalls).toBe(2); });
+  await waitForAlertCondition(() => { expect(firstScanCalls).toBe(2); });
 
   board.upsert(agentEntry("m1:t3", "new_reply", { name: "快扫丙" }));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  await flushAlertIo(dataDir);
+  await waitForAlertCondition(() => { expect(secondScanDone).toBe(true); });
   firstScan.resolve({ kind: "clean" });
-  await flushAlertIo(dataDir);
 
   await expectPushes(push, [[phone, "high"], [phone, "normal"]]);
-  expect(deliveredTo(phone).map((d) => d.payload.tag)).toEqual(["merged", "agent:m1:t3"]);
+  await waitForAlertCondition(() => {
+    expect(deliveredTo(phone).map((d) => d.payload.tag)).toEqual(["merged", "agent:m1:t3"]);
+  });
 });
 
 it("同一个 AI 先后两条（新回复，然后等批准）：旧的不会晚于新的到去盖掉批准提醒", async () => {
   const firstScan = Promise.withResolvers<LeakScanResult>();
   let calls = 0;
-  const { dataDir, board, push, subscribe, deliveredTo } = startAlerts({
+  const { board, push, subscribe, deliveredTo } = startAlerts({
     scanLines: () => {
       calls += 1;
       return calls <= 2 ? firstScan.promise : Promise.resolve({ kind: "clean" });
@@ -357,16 +366,15 @@ it("同一个 AI 先后两条（新回复，然后等批准）：旧的不会晚
 
   board.upsert(agentEntry("m1:t1", "new_reply"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  await flushAlertIo(dataDir);
-  await vi.waitFor(() => { expect(calls).toBe(2); });
+  await waitForAlertCondition(() => { expect(calls).toBe(2); });
 
   board.upsert(agentEntry("m1:t1", "waiting:approval"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  await flushAlertIo(dataDir);
+  await waitForAlertCondition(() => { expect(calls).toBe(4); });
   firstScan.resolve({ kind: "clean" });
-  await flushAlertIo(dataDir);
 
   await expectPushes(push, [[phone, "normal"], [phone, "high"]]);
+  await waitForAlertCondition(() => { expect(deliveredTo(phone)).toHaveLength(2); });
   const delivered = deliveredTo(phone);
   expect(delivered.map((d) => d.payload.tag)).toEqual(["agent:m1:t1", "agent:m1:t1"]);
   expect(delivered[0]?.payload.body).toContain("待查看");
@@ -406,8 +414,10 @@ it.each(NON_BLOCKING_FAULT_CASES)(
     const neverSettled = new Promise<LeakScanResult>(() => undefined);
     const firstTransport = createFakePushService(...firstPushReplies);
     const secondTransport = createFakePushService(201);
-    const { dataDir, board, subscribe, deliveredTo } = startAlerts({
+    const seenScanTexts = new Set<string>();
+    const { board, subscribe, deliveredTo } = startAlerts({
       scanLines: ({ lines }) => {
+        for (const line of lines) seenScanTexts.add(line.text);
         if (!lines.some((line) => line.text === "未扫完秘密名")) return Promise.resolve({ kind: "clean" });
         if (firstScanKind === "throw") return Promise.reject(new Error("scanner crashed"));
         if (firstScanKind === "error") return Promise.resolve({ kind: "error", message: "gitleaks failed" });
@@ -424,16 +434,21 @@ it.each(NON_BLOCKING_FAULT_CASES)(
 
     board.upsert(agentEntry("m1:t1", "error", { name: "未扫完秘密名" }));
     await vi.advanceTimersByTimeAsync(SETTLED_MS);
-    await flushAlertIo(dataDir);
+    await waitForAlertCondition(() => {
+      const firstDispatched = firstScanKind === "hang-forever" || firstTransport.requests.length >= 1;
+      expect(seenScanTexts.has("未扫完秘密名") && seenScanTexts.has(PROJECT_ORCA.name) && firstDispatched).toBe(true);
+    });
 
     board.upsert(agentEntry("m1:t2", "new_reply", { name: "正常次条" }));
     await vi.advanceTimersByTimeAsync(SETTLED_MS);
-    await advanceClockAndIo(dataDir, maxWaitMs);
+    await waitForAlertCondition(() => { expect(seenScanTexts.has("正常次条")).toBe(true); });
+    await vi.advanceTimersByTimeAsync(maxWaitMs);
 
+    await waitForAlertCondition(() => {
+      expect(deliveredTo(phone).map((d) => d.payload.tag)).toContain("agent:m1:t2");
+    });
     const delivered = deliveredTo(phone);
-    expect(delivered.map((d) => d.payload.tag)).toContain("agent:m1:t2");
-    const leaksRawSecret =
-      firstScanKind !== "clean" && delivered.some((d) => d.plaintext.includes("未扫完秘密名"));
+    const leaksRawSecret = firstScanKind !== "clean" && delivered.some((d) => d.plaintext.includes("未扫完秘密名"));
     expect(leaksRawSecret).toBe(false);
   },
 );
@@ -442,7 +457,7 @@ it("两台设备：一台卡在退避重试时不拖慢另一台，且慢设备�
   const p1First = createFakePushService({ status: 503, headers: { "retry-after": "30" } }, 201);
   const fast = createFakePushService(201);
   let p1Url = "";
-  const { dataDir, board, subscribe, deliveredTo } = startAlerts({
+  const { board, subscribe, deliveredTo } = startAlerts({
     pushFetch: (url, init) => {
       const urgency = new Headers(init.headers).get("urgency");
       return url === p1Url && urgency === "high" ? p1First.fetch(url, init) : fast.fetch(url, init);
@@ -454,20 +469,29 @@ it("两台设备：一台卡在退避重试时不拖慢另一台，且慢设备�
 
   board.upsert(agentEntry("m1:t1", "error"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  await flushAlertIo(dataDir);
+  await waitForAlertCondition(() => {
+    expect(p1First.requests).toHaveLength(1);
+    expect(
+      deliveredTo(p2Url).map((d) => [d.payload.tag, d.urgency]),
+      "慢设备还在等 30 秒重试时，快设备不应被堵住",
+    ).toEqual([["agent:m1:t1", "high"]]);
+  });
 
   board.upsert(agentEntry("m1:t2", "new_reply"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  await flushAlertIo(dataDir);
+  await waitForAlertCondition(() => {
+    expect(
+      deliveredTo(p2Url).map((d) => [d.payload.tag, d.urgency]),
+      "慢设备还在等 30 秒重试时，快设备已经按先后收齐两条",
+    ).toEqual([["agent:m1:t1", "high"], ["agent:m1:t2", "normal"]]);
+  });
+  expect(deliveredTo(p1Url)).toEqual([]);
 
-  expect(
-    deliveredTo(p2Url).map((d) => [d.payload.tag, d.urgency]),
-    "慢设备还在等 30 秒重试时，快设备已经按先后收齐两条",
-  ).toEqual([["agent:m1:t1", "high"], ["agent:m1:t2", "normal"]]);
-
-  await advanceClockAndIo(dataDir, 30_000);
-  expect(
-    deliveredTo(p1Url).map((d) => [d.payload.tag, d.urgency]),
-    "慢设备重试成功后再发第二条，先后同样与触发一致",
-  ).toEqual([["agent:m1:t1", "high"], ["agent:m1:t2", "normal"]]);
+  await vi.advanceTimersByTimeAsync(30_000);
+  await waitForAlertCondition(() => {
+    expect(
+      deliveredTo(p1Url).map((d) => [d.payload.tag, d.urgency]),
+      "慢设备重试成功后再发第二条，先后同样与触发一致",
+    ).toEqual([["agent:m1:t1", "high"], ["agent:m1:t2", "normal"]]);
+  });
 });

@@ -12,9 +12,9 @@ import {
   PHONE_TWO,
   SETTLED_MS,
   expectPushes,
-  flushAlertIo,
   makeDataDir,
   startAlerts,
+  waitForAlertCondition,
 } from "./alerts-service-test-fixture.ts";
 
 setupAlertClock();
@@ -85,19 +85,17 @@ it.each(["removed", "terminal_finished"] as const)("AI 出错还没稳住，终�
 });
 
 it("两个 AI 同时出错：看板一条合并提醒，手机只推一条", async () => {
-  const { dataDir, board, push, alerted, subscribe } = startAlerts();
+  const { board, push, alerted, subscribe } = startAlerts();
   const phone = subscribe(PHONE);
   board.reconcile([]);
   board.upsert(agentEntry("m1:t1", "error"));
   board.upsert(agentEntry("m1:t2", "error"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
   expect(alerted).toEqual(["error:m1:t1,m1:t2"]);
-  await flushAlertIo(dataDir);
   await expectPushes(push, [[phone, "high"]]);
 
   board.upsert(agentEntry("m1:t3", "new_reply"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  await flushAlertIo(dataDir);
   expect(alerted).toEqual(["error:m1:t1,m1:t2", "new_reply:m1:t3"]);
   await expectPushes(push, [[phone, "high"], [phone, "normal"]]);
 });
@@ -123,7 +121,7 @@ it("AI 提醒推手机失败要记账：前两次只计数，满 3 次要求重�
   const failNext = async (agentId: string, failures: number): Promise<void> => {
     board.upsert(agentEntry(agentId, "error"));
     await vi.advanceTimersByTimeAsync(SETTLED_MS);
-    await vi.waitFor(() => { expect(store.getPushSubscription(PHONE)).toMatchObject({ subscribed: true, lastPushStatus: "failed", lastHttpStatus: 403, consecutiveFailures: failures }); });
+    await waitForAlertCondition(() => { expect(store.getPushSubscription(PHONE)).toMatchObject({ subscribed: true, lastPushStatus: "failed", lastHttpStatus: 403, consecutiveFailures: failures }); });
   };
   await failNext("m1:t1", 1);
   await failNext("m1:t2", 2);
@@ -131,7 +129,7 @@ it("AI 提醒推手机失败要记账：前两次只计数，满 3 次要求重�
   expect(deliveryAlerts).toEqual([]);
   await failNext("m1:t3", 3);
   expect(service.getDevicePushStatus(PHONE).needsReenableAlert).toBe(true);
-  await vi.waitFor(() => { expect(deliveryAlerts).toEqual([expect.objectContaining({ deviceId: PHONE, reason: "consecutive_failures", consecutiveFailures: 3 })]); });
+  await waitForAlertCondition(() => { expect(deliveryAlerts).toEqual([expect.objectContaining({ deviceId: PHONE, reason: "consecutive_failures", consecutiveFailures: 3 })]); });
 });
 
 it("有人在用看板时提醒照上看板、不推手机，测试提醒不受影响；报不可见、3 分钟没动过都算没在用；宿主看板也算；从不推电脑", async () => {
@@ -197,7 +195,7 @@ it("私人词还没扫完就换了钥：不往作废的旧订阅推；重新登�
   board.reconcile([]);
   board.upsert(agentEntry("m1:t1", "error"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
-  await vi.waitFor(() => { expect(scans, "project name and AI name are both being scanned").toBe(2); });
+  await waitForAlertCondition(() => { expect(scans, "project name and AI name are both being scanned").toBe(2); });
 
   service.rotateVapid();
   finishScan();
@@ -254,8 +252,10 @@ it("发提醒记 alerts_web_push_sent：覆盖三种 AI 单条与多 AI 合成�
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
 
   await expectPushes(push, [[p1, "high"], [p2, "high"], [p1, "high"], [p2, "high"], [p1, "normal"], [p2, "normal"], [p1, "high"], [p2, "high"]]);
+  await waitForAlertCondition(() => {
+    expect(logs.filter((entry) => entry.event === "alerts_web_push_sent"), "四次推送各记一行 alerts_web_push_sent").toHaveLength(4);
+  });
   const sentLogs = logs.filter((entry) => entry.event === "alerts_web_push_sent");
-  expect(sentLogs, "四次推送各记一行 alerts_web_push_sent").toHaveLength(4);
   expect(sentLogs.map((e) => ({ severity: e.fields["severity"], merged: e.fields["merged"], agentId: e.fields["agentId"] }))).toEqual([
     { severity: "waiting", merged: false, agentId: "m1:claude1" }, { severity: "waiting", merged: false, agentId: "m1:codex2" },
     { severity: "new_reply", merged: false, agentId: "m1:agy3" }, { severity: "error", merged: true, agentId: null },
