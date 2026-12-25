@@ -270,3 +270,27 @@ it("已换新请求或已结算后，之前延迟拿到的注册对象不会再�
   await Promise.resolve();
   expect(posted).toHaveLength(0);
 });
+
+it.each([
+  { when: "超时前拿到注册对象，请求发得出去", waitMs: 0, posts: 1, timeouts: 0 },
+  { when: "超时结算以后才拿到注册对象，不再发请求", waitMs: 400, posts: 0, timeouts: 1 },
+])("$when", async ({ waitMs, posts, timeouts }) => {
+  vi.useFakeTimers();
+  installTrackedMessageChannel();
+  const sw = new FakeSwContainer();
+  const postMessage = vi.fn();
+  const registration = Promise.withResolvers<unknown>();
+  sw.getRegistration = () => registration.promise;
+  vi.stubGlobal("navigator", { serviceWorker: sw });
+  const onTimeout = vi.fn();
+
+  const dispose = runSwTakeQuery({ onReply: vi.fn(), onTimeout });
+  vi.advanceTimersByTime(waitMs);
+  expect(onTimeout).toHaveBeenCalledTimes(timeouts);
+
+  registration.resolve({ active: { state: "activated", postMessage } });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(postMessage).toHaveBeenCalledTimes(posts);
+  dispose();
+});
