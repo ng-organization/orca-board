@@ -8,9 +8,9 @@ import {
   spawnNodeStep,
   type StepOutcome,
 } from "./check-push-runner.ts";
-import { runCliIfMain } from "./check-shared.ts";
+import { runCliIfMain } from "../check-shared.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const FILE_LOCATION_RE =
   /(?:^|[\s"'([\]])((?:apps|packages|tools|docs|\.github)\/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+(?::\d+(?::\d+)?)?|(?:package\.json|tsconfig(?:\.[A-Za-z0-9_-]+)?\.json|eslint\.config\.ts|GLOSSARY\.md|\.dependency-cruiser\.mjs)(?::\d+(?::\d+)?)?)/gu;
 

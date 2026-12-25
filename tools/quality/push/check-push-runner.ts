@@ -5,9 +5,9 @@ import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
-import { buildCiCheckEnv } from "../ci-guards/ci-env/ci-env.ts";
+import { buildCiCheckEnv } from "../../ci-guards/ci-env/ci-env.ts";
 import type { ProcessGroupSupervisor } from "./check-push-process-group.ts";
-import { formatUnknownError } from "./check-shared.ts";
+import { formatUnknownError } from "../check-shared.ts";
 
 const PackageBinSchema = z.object({
   bin: z.union([z.string(), z.record(z.string(), z.string())]),
