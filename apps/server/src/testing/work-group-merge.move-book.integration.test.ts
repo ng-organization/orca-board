@@ -98,6 +98,32 @@ describe("账写不进去就不移出", () => {
   });
 });
 
+describe("最后那一眼没看成", () => {
+  it("挪完读不到队列：说没看成，不说往前排成了、不填位置", async () => {
+    const github = createQueueFakeGithub({ entries: QUEUE });
+    const command = `${github.command}-last-read-fails`;
+    writeFileSync(command, [
+      `#!${process.execPath}`,
+      `const fs = require("node:fs");`,
+      `const args = process.argv.slice(2);`,
+      `const sent = ${JSON.stringify(`${command}.sent`)};`,
+      `const isRead = args.some((arg) => arg.startsWith("query=query"));`,
+      // 12、13 都送回去以后，下一次读就是最后那一眼。
+      `if (isRead && fs.existsSync(sent) && fs.readFileSync(sent, "utf8").length >= 2) { process.stderr.write("HTTP 502: Bad Gateway\\n"); process.exit(1); }`,
+      `if (args.some((arg) => arg.includes("enqueuePullRequest"))) fs.appendFileSync(sent, "x");`,
+      `const run = require("node:child_process").spawnSync(${JSON.stringify(github.command)}, args, { encoding: "utf8" });`,
+      `process.stdout.write(run.stdout); process.stderr.write(run.stderr); process.exitCode = run.status;`,
+    ].join("\n"), { encoding: "utf8", mode: 0o755 });
+    const res = await adapterFor({ ...github, command }).executePullRequestMerge({
+      remote: MERGE_REMOTE, pr: MERGE_PR, retryAttempts: 1, retryBackoffSeconds: 1, moveForward: true,
+    });
+    expect(numbers(github)).toEqual([10, MERGE_PR, 12, 13]);
+    expect(res.movedForward).toBe(false);
+    expect(res.queuePosition).toBeNull();
+    expect(res.message).toContain("could not read the queue");
+  });
+});
+
 describe("送不回去，两边都知道", () => {
   it("那张自己的组照常收到离队并写明原因，挪的这组收 stuck", async () => {
     const { h, github, server, groupId } = await boot({ entries: QUEUE, failReenqueueFor: { "12": 1000 } });
