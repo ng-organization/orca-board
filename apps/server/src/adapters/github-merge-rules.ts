@@ -93,6 +93,8 @@ export interface ExecutePullRequestMergeResult {
   readonly movedForwardFailed?: boolean;
   readonly noMergeQueue?: boolean;
   readonly alreadyRunning?: boolean;
+  readonly jumped?: boolean;
+  readonly moveNote?: string;
   readonly message: string;
 }
 export interface GithubMergeParams {
@@ -327,7 +329,7 @@ export function planPrMergeCommand(params: {
   return { ok: true, argv, mergeMethod: inferred.method, autoMerge, usedMergeQueue: false, successOutcome: autoMerge ? "auto_merge_enabled" : "merged" };
 }
 
-const RUNNING_QUEUE_STATES: ReadonlySet<string> = new Set(["LOCKED", "AWAITING_CHECKS"]);
+const RUNNING_QUEUE_STATES: ReadonlySet<string> = new Set(["LOCKED", "AWAITING_CHECKS", "MERGEABLE"]);
 const RATE_LIMIT_RE = /\bHTTP 429\b|\bsecondary rate limit\b|\brate limit\b|\babuse detection\b/iu;
 
 export function isQueueEntryRunning(state: string): boolean {
@@ -343,8 +345,16 @@ export function buildDequeuePullRequestArgv(pullRequestId: string): readonly str
   return ["api", "graphql", "-f", `query=${query}`, "-f", `id=${pullRequestId}`];
 }
 
-export function buildEnqueuePullRequestArgv(pullRequestId: string, jump?: boolean): readonly string[] {
+export function buildEnqueuePullRequestArgv(
+  pullRequestId: string,
+  jump?: boolean,
+  expectedHeadOid?: string,
+): readonly string[] {
   if (jump === true) {
+    if (expectedHeadOid !== undefined && expectedHeadOid.length > 0) {
+      const query = "mutation($pullRequestId: ID!, $jump: Boolean!, $expectedHeadOid: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $pullRequestId, jump: $jump, expectedHeadOid: $expectedHeadOid }) { mergeQueueEntry { position state } } }";
+      return ["api", "graphql", "-f", `query=${query}`, "-f", `pullRequestId=${pullRequestId}`, "-F", "jump=true", "-f", `expectedHeadOid=${expectedHeadOid}`];
+    }
     const query = "mutation($pullRequestId: ID!, $jump: Boolean!) { enqueuePullRequest(input: { pullRequestId: $pullRequestId, jump: $jump }) { mergeQueueEntry { position state } } }";
     return ["api", "graphql", "-f", `query=${query}`, "-f", `pullRequestId=${pullRequestId}`, "-F", "jump=true"];
   }

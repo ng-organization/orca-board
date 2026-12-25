@@ -90,6 +90,7 @@ interface MergeNotice {
   readonly entryId: string; readonly groupId: WorkGroupDocGroupId; readonly prNumber: number;
   readonly label: TerminalMergeStatus | "stuck"; readonly summary: string; readonly links: string[];
   readonly existingInboxSeq?: number | undefined;
+  readonly wakeLead?: boolean | undefined;
 }
 
 /** Writes one inbox entry and wakes the lead; the same entry id does neither twice. */
@@ -122,9 +123,35 @@ async function postMergeNotice(
     if (notice.label === "merged" && deps.onMergedIssue !== undefined) {
       await deps.onMergedIssue(notice.groupId);
     }
-    await wakeCurrentLeadTerminal(deps, notice.groupId, notice.prNumber, notice.label, summary);
+    if (notice.wakeLead !== false) {
+      await wakeCurrentLeadTerminal(deps, notice.groupId, notice.prNumber, notice.label, summary);
+    }
   }
   return inboxRes;
+}
+
+export async function deliverMergeMoveNotice(
+  deps: WorkGroupMergeWatcherDeps,
+  params: {
+    readonly groupId: WorkGroupDocGroupId;
+    readonly prNumber: number;
+    readonly prUrl: string;
+    readonly headCommit: string;
+    readonly summary: string;
+    readonly failed: boolean;
+  },
+): Promise<{ readonly seq: number; readonly summary: string }> {
+  const digest = createHash("sha256").update(params.summary).digest("hex").slice(0, 8);
+  const { seq } = await postMergeNotice(deps, {
+    entryId: `${buildMergeSlotKey(params.groupId, params.prNumber)}:move:${params.headCommit.slice(0, 12)}:${digest}`,
+    groupId: params.groupId,
+    prNumber: params.prNumber,
+    label: params.failed ? "stuck" : "merged",
+    summary: params.summary,
+    links: buildMergeInboxLinks(params.prUrl, []),
+    wakeLead: params.failed,
+  });
+  return { seq, summary: params.summary };
 }
 
 export async function deliverMergeTerminalReport(

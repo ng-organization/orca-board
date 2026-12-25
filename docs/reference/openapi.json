@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-db339f0e610b08c9",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-db339f0e610b08c9. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-be1ec3b0e607d4a8",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-be1ec3b0e607d4a8. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -10555,13 +10555,16 @@
             "default": true
           },
           "moveForward": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Move ahead of queued PRs without cancelling running checks (waits for running PRs to finish)."
           },
           "jump": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Jump to the front of the merge queue; interrupts and causes running checks to rerun (requires confirmJump: true)."
           },
           "confirmJump": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Confirm jumping to the front of the merge queue even though running checks will rerun."
           }
         },
         "required": [
@@ -41112,13 +41115,16 @@
                     "default": true
                   },
                   "moveForward": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "Move ahead of queued PRs without cancelling running checks (waits for running PRs to finish)."
                   },
                   "jump": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "Jump to the front of the merge queue; interrupts and causes running checks to rerun (requires confirmJump: true)."
                   },
                   "confirmJump": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "Confirm jumping to the front of the merge queue even though running checks will rerun."
                   }
                 },
                 "required": [
