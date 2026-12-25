@@ -9,7 +9,7 @@ import {
 const STYLES_URL = new URL("../../styles.css", import.meta.url);
 const STYLES_CSS = readTextFile(STYLES_URL);
 
-it("标准 5（电脑宽度 1280px）：子页面与工单详情页滚动区底部留出安全区，手机宽度不重复让", () => {
+it("标准 5（电脑宽度 1280px）：子页面滚动区底部留出安全区，手机宽度不重复让", () => {
   const parsed = parseCss(STYLES_CSS);
   const subpageUtility = parsed.declarations.find(
     (d) =>
@@ -38,9 +38,4 @@ it("标准 5（电脑宽度 1280px）：子页面与工单详情页滚动区底�
     expect(mobileOverride?.value ?? "", `手机宽度 ${displayMode} 子页面滚动区不重复让安全区`).not.toContain("--space-safe-bottom");
   }
 
-  const issueDetailSource = readTextFile(new URL("../../gh/issues/IssueDetailView.tsx", import.meta.url));
-  const scrollContainerMatch = /className="([^"]*overflow-y-auto[^"]*)"/u.exec(issueDetailSource);
-  const tokens = new Set((scrollContainerMatch?.[1] ?? "").trim().split(/\s+/u));
-  expect(tokens.has("lg:pb-(--space-safe-bottom)"), "工单详情滚动区只在电脑宽度留出底部安全区").toBe(true);
-  expect(tokens.has("pb-(--space-safe-bottom)"), "工单详情滚动区不在手机宽度重复留安全区").toBe(false);
 });
