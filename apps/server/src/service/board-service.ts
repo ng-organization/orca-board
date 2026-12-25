@@ -17,7 +17,7 @@ import {
   executeReadTerminalScreen, lookupAgentRuntime, lookupTerminalRuntime,
   type AgentLifecycleEvent, type AgentLifecycleListener, type AgentRuntimeTarget,
   type BoardService, type BoardServiceOptions, type MarkReadResult, type PinTerminalResult,
-  type ReadTerminalScreenResult, type RenameAgentResult, type ResizeTerminalScreenResult,
+  type ReadTerminalScreenOptions, type ReadTerminalScreenResult, type RenameAgentResult, type ResizeTerminalScreenResult,
   type SendTerminalScreenInputResult, type TerminalRuntimeTarget,
 } from "./board-terminal-screen.ts";
 import { executeRenameAgent } from "./board-agent-rename.ts";
@@ -266,7 +266,7 @@ class BoardServiceImpl implements BoardService {
     return () => { this.state.lifecycleListeners.delete(listener); };
   }
 
-  readTerminalScreen(terminalId: TerminalId, lines?: number, options?: { readonly background?: boolean }): Promise<ReadTerminalScreenResult> {
+  readTerminalScreen(terminalId: TerminalId, lines?: number, options?: ReadTerminalScreenOptions): Promise<ReadTerminalScreenResult> {
     return executeReadTerminalScreen({
       target: this.getTerminalRuntime(terminalId), terminalId, lines,
       ...(options?.background === true ? { background: true } : {}),
