@@ -7,7 +7,7 @@ import type { Locator, Page } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { loadServerConfig } from "./adapters/config.ts";
-import type { HerdrStatus, HerdrTerminal } from "./adapters/herdr-types.ts";
+import type { HerdrMachineView, HerdrStatus, HerdrTerminal } from "./adapters/herdr-types.ts";
 import { bootWithBoardClock } from "./board-browser-test-fixture.ts";
 import { startServer, type RunningServer, type SessionLocatorPort } from "./index.ts";
 import { loadServerOrchestrationConfig } from "./server-bootstrap.ts";
@@ -137,7 +137,15 @@ async function bootMobileHeaderScene(distDir: string): Promise<MobileHeaderScene
   const sessionFile = writeModelSessionFile(root);
   const terminals = buildTerminals();
   const core = new SceneCore(terminals);
-  const remoteMachine = { name: REMOTE_MACHINE, id: "remote-1611-id", session: "remote-1611-session", state: "connected" as const };
+  const remoteMachine: HerdrMachineView = {
+    name: REMOTE_MACHINE,
+    target: REMOTE_MACHINE,
+    id: "remote-1611-id",
+    host: REMOTE_MACHINE,
+    session: "remote-1611-session",
+    version: "0.1.23",
+    state: "connected",
+  };
   core.client.listTerminals = () => Promise.resolve({ terminals: [...terminals], hidden_finished: 0, machines: [remoteMachine] });
   core.client.listMachines = () => Promise.resolve([remoteMachine]);
   core.clock.nowMs = NOW - 117 * MIN;
