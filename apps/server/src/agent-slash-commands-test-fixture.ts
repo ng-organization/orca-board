@@ -21,7 +21,7 @@ import {
   type ProbeCommand,
 } from "./agent-slash-commands-fakes-test-fixture.ts";
 import { API_PREFIX, loadServerConfig, startServer, type RunningServer } from "./index.ts";
-import { isProcessAlive } from "./testing/host-process-inspection-test-fixture.ts";
+import { findRunningProcessesByCmdline, isProcessAlive } from "./testing/host-process-inspection-test-fixture.ts";
 
 // #449 acceptance fixture: one isolated backend (ORCA_HOME, HC_SESSION and XDG paths in a temporary folder) over the
 // fake herdr-core, with the fake `claude` / `agy` first on PATH and every PATH folder that holds a real `claude` or
@@ -222,6 +222,75 @@ function prepareSandbox(root: string, options: EnvOptions, clockMs: number): San
   return { ...sandbox, serverEnv };
 }
 
+const FAKE_PROCESS_STOP_WAIT_MS = 1_500;
+const FAKE_PROCESS_POLL_INTERVAL_MS = 15;
+
+function runningPidsFor(needles: readonly string[]): number[] {
+  const pids = new Set<number>();
+  for (const needle of needles) {
+    for (const line of findRunningProcessesByCmdline(needle)) {
+      const pid = Number.parseInt(line.trim().split(/\s+/u)[0] ?? "", 10);
+      if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid) pids.add(pid);
+    }
+  }
+  return [...pids];
+}
+
+function sendFakeProcessSignal(pid: number, signal: NodeJS.Signals, group: boolean): void {
+  const targets = group ? [-pid, pid] : [pid];
+  for (const target of targets) {
+    try {
+      process.kill(target, signal);
+      return;
+    } catch (err: unknown) {
+      const code = err instanceof Error && "code" in err && typeof err.code === "string" ? err.code : undefined;
+      if (code === "ESRCH") continue;
+      if (code === "EPERM") return;
+      throw err;
+    }
+  }
+}
+
+async function waitForPidsGone(pids: readonly number[], timeoutMs: number): Promise<number[]> {
+  const deadline = Date.now() + timeoutMs;
+  let alive = pids.filter((pid) => isProcessAlive(pid));
+  while (alive.length > 0 && Date.now() < deadline) {
+    await new Promise<void>((done) => {
+      setTimeout(done, FAKE_PROCESS_POLL_INTERVAL_MS);
+    });
+    alive = alive.filter((pid) => isProcessAlive(pid));
+  }
+  return alive;
+}
+
+async function stopFakeProcesses(root: string): Promise<void> {
+  const hcNeedles = [join(root, "fake-hc-449")];
+  const probeNeedles = [join(root, "bin", "claude"), join(root, "bin", "agy")];
+  const hcPids = runningPidsFor(hcNeedles);
+  for (const pid of hcPids) sendFakeProcessSignal(pid, "SIGTERM", false);
+  const probePids = runningPidsFor(probeNeedles);
+  for (const pid of probePids) sendFakeProcessSignal(pid, "SIGTERM", true);
+  let remainingHc = await waitForPidsGone(hcPids, FAKE_PROCESS_STOP_WAIT_MS);
+  let remainingProbe = await waitForPidsGone(probePids, FAKE_PROCESS_STOP_WAIT_MS);
+  if (remainingHc.length > 0) {
+    for (const pid of remainingHc) sendFakeProcessSignal(pid, "SIGKILL", false);
+    remainingHc = await waitForPidsGone(remainingHc, FAKE_PROCESS_STOP_WAIT_MS);
+  }
+  if (remainingProbe.length > 0) {
+    for (const pid of remainingProbe) sendFakeProcessSignal(pid, "SIGKILL", true);
+    remainingProbe = await waitForPidsGone(remainingProbe, FAKE_PROCESS_STOP_WAIT_MS);
+  }
+  const stragglers = runningPidsFor(probeNeedles);
+  if (stragglers.length > 0) {
+    for (const pid of stragglers) sendFakeProcessSignal(pid, "SIGKILL", true);
+    remainingProbe = [...remainingProbe, ...(await waitForPidsGone(stragglers, FAKE_PROCESS_STOP_WAIT_MS))];
+  }
+  const remaining = [...remainingHc, ...remainingProbe];
+  if (remaining.length > 0) {
+    throw new Error(`Fake slash-commands processes still alive before removing ${root}: ${remaining.join(", ")}`);
+  }
+}
+
 /** Runs `body` against a fresh isolated backend built from `options`, then stops it and removes the sandbox. */
 export async function withSlashEnv(options: EnvOptions, body: (env: SlashEnv) => Promise<void>): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-slash-449-")));
@@ -250,6 +319,7 @@ export async function withSlashEnv(options: EnvOptions, body: (env: SlashEnv) =>
     }
   } finally {
     vi.unstubAllEnvs();
+    await stopFakeProcesses(root);
     rmSync(root, { recursive: true, force: true });
   }
 }
