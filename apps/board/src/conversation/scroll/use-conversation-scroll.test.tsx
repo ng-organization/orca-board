@@ -620,3 +620,43 @@ it("标准1 停在底部时送达回执撤掉待发气泡让页面变矮，紧�
   expect(view.scroller.scrollTop).toBe(view.bottomTop());
   expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
 });
+
+it("内容未变矮的 DOM 改动不会冲掉静默上翻水位，累计超 64px 后新内容不拽回", async () => {
+  const view = mountExpandedToolAtBottom();
+  const marker = document.createElement("span");
+  view.scroller.appendChild(marker);
+  view.scroller.scrollTop = view.bottomTop() - 40;
+  marker.setAttribute("data-tick", "1");
+  await Promise.resolve();
+  const targetTop = view.bottomTop() - 80;
+  view.scroller.scrollTop = targetTop;
+  view.pushReplyWithoutScroll(2, 120);
+  expect(view.scroller.scrollTop).toBe(targetTop);
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).not.toBeNull();
+});
+
+it("内容变矮同时静默上翻未超 64px 时，基线只压到新底边，再上翻累计超 64px 不拽回", async () => {
+  const view = mountExpandedToolAtBottom();
+  const marker = document.createElement("div");
+  view.scroller.appendChild(marker);
+  marker.remove();
+  view.setHeight(-200);
+  view.scroller.scrollTop = view.bottomTop() - 40;
+  await Promise.resolve();
+  const targetTop = view.bottomTop() - 70;
+  view.scroller.scrollTop = targetTop;
+  view.pushReplyWithoutScroll(2, 120);
+  expect(view.scroller.scrollTop).toBe(targetTop);
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).not.toBeNull();
+});
+
+it("无 aria-expanded 的属性改动让内容变矮后，紧接着来超 64px 新内容仍跟到底", async () => {
+  const view = mountExpandedToolAtBottom();
+  const node = screen.getByTestId("block-assistant-b-rich");
+  node.classList.add("compact-test-marker");
+  view.setHeight(-200);
+  await Promise.resolve();
+  view.pushReplyWithoutScroll(2, 120);
+  expect(view.scroller.scrollTop).toBe(view.bottomTop());
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
+});
