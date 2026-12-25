@@ -1,6 +1,8 @@
 // #1588 读屏只是慢、没卡死（比拉题肯等的 0.5 秒久，比读屏本来的 10 秒短）时，点选项和题卡都要照旧能用。
+import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
-import { withObservedBoard } from "../board-observed-question-keys-test-fixture.ts";
+import { z } from "zod";
+import { withObservedBoard, type ObservedBoard } from "../board-observed-question-keys-test-fixture.ts";
 import { SseProbe, runDeviceRevokeCleanups } from "../device-revoke-test-fixture.ts";
 import {
   HandStartedClaude, answerAs, askCall, bashCall, pullAllCards, pullCard, pullUntil,
@@ -8,6 +10,17 @@ import {
 import { answerReadsAfter } from "./question-slow-screen-test-fixture.ts";
 
 const SLOW_MS = 700;
+const PULL_LIMIT_MS = 1_000;
+const ScreenReplySchema = z.object({ content: z.string(), incomplete: z.boolean() });
+
+async function readTerminalView(board: ObservedBoard, agentId: string): Promise<{ readonly status: number; readonly content: string }> {
+  const res = await fetch(`${board.server.baseUrl}${API_PREFIX}/terminals/${encodeURIComponent(agentId)}/screen?lines=0`, {
+    method: "GET",
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${board.boardToken}` },
+  });
+  const text = await res.text();
+  return { status: res.status, content: res.ok ? parseJson(text, ScreenReplySchema).content : text };
+}
 const BUILD = bashCall("toolu_build", "pnpm run build", "构建整个工作区");
 const DEPLOY = bashCall("toolu_deploy", "pnpm run deploy", "发布到测试环境");
 const CHOICE = askCall("toolu_choice", {
@@ -86,5 +99,53 @@ it("两个 AI 同时卡住：别的 AI 的题照样 1 秒内拉出来，卡住�
       { answerable: false, unread: true },
       { answerable: true, unread: false },
     ]);
+  });
+});
+
+it("拉题正在读这个终端、过 0.5 秒先走后，排在后面肯等的按键核对和看终端画面照样读得到", async () => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-pull-first", pid: 160_027, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await ai.stopNoticed(board);
+    const card = await pullUntil(board, ai.agentId);
+    const reads = answerReadsAfter(board, [ai], () => SLOW_MS);
+
+    const startedAt = performance.now();
+    const pull = pullAllCards(board).then((cards) => ({ elapsedMs: performance.now() - startedAt, cards }));
+    await vi.waitFor(() => { expect(reads()).toBe(1); }, { timeout: 2_000, interval: 5 });
+    const pressing = answerAs(board, card, { kind: "approval", decision: "deny" });
+    const viewing = readTerminalView(board, ai.agentId);
+
+    const [pulled, reply, view] = await Promise.all([pull, pressing, viewing]);
+    expect(pulled.elapsedMs).toBeLessThan(PULL_LIMIT_MS);
+    expect(pulled.cards.find((candidate) => candidate.agentId === ai.agentId)?.approval?.["summary"]).toBe("screen-unavailable");
+    expect(view.status).toBe(200);
+    expect(view.content).toContain("pnpm run build");
+    expect(reply.status, reply.text).toBe(200);
+    expect(board.core.outcome(ai.spec.address)).toEqual({ index: 1, label: "No", freeText: false });
+  });
+});
+
+it("看终端画面正在读、拉题先排上队后按键核对再进来：拉题到点走，看画面和按键核对照样读得到", async () => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-view-first", pid: 160_028, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await ai.stopNoticed(board);
+    const card = await pullUntil(board, ai.agentId);
+    const reads = answerReadsAfter(board, [ai], () => SLOW_MS);
+
+    const readCalls = vi.spyOn(board.server.boardService, "readTerminalScreen");
+    const viewing = readTerminalView(board, ai.agentId);
+    await vi.waitFor(() => { expect(reads()).toBe(1); }, { timeout: 2_000, interval: 5 });
+    const startedAt = performance.now();
+    const pull = pullAllCards(board).then((cards) => ({ elapsedMs: performance.now() - startedAt, cards }));
+    await vi.waitFor(() => { expect(readCalls).toHaveBeenCalledTimes(2); }, { timeout: 2_000, interval: 5 });
+    const pressing = answerAs(board, card, { kind: "approval", decision: "deny" });
+
+    const [pulled, view, reply] = await Promise.all([pull, viewing, pressing]);
+    expect(pulled.elapsedMs).toBeLessThan(PULL_LIMIT_MS);
+    expect(pulled.cards.find((candidate) => candidate.agentId === ai.agentId)?.approval?.["summary"]).toBe("screen-unavailable");
+    expect(view.status).toBe(200);
+    expect(view.content).toContain("pnpm run build");
+    expect(reply.status, reply.text).toBe(200);
+    expect(board.core.outcome(ai.spec.address)).toEqual({ index: 1, label: "No", freeText: false });
   });
 });
