@@ -64,7 +64,7 @@ async function spawnWorkGroupRoleLocked(
         readTicketTables(deps.herdrClient, roster, targetTicket, currentTables, listed.terminals))
     : currentTables;
   const roles = effectiveTables.roles;
-  const denied = checkSpawnWorkGroupAccess(deps.callerIdentity, input.groupId, roles);
+  const denied = checkSpawnWorkGroupAccess(deps.callerIdentity, input.groupId, roster?.pinnedTables?.roles ?? deps.roles);
   if (denied !== null) return denied;
   if (roster === null || targetTicket === undefined) {
     return { ok: false, code: "INVALID_INPUT", field: "groupId", message: `Work group "${input.groupId}" does not exist.` };
