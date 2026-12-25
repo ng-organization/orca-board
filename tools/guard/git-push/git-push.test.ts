@@ -55,7 +55,9 @@ it("非 push、帮助与版本命令一律放行，push 正确拆分全局参数
     [["push", "--no-verify", "--verify", "origin", "main"], pushPlan([], ["--verify", "origin", "main"])],
     [["push", "origin", "--", "--no-verify"], pushPlan([], ["origin", "--", "--no-verify"])],
   ] as const) {
-    expect(analyzeGitArgs(args), `git ${args.join(" ")}`).toEqual(plan);
+    expect(analyzeGitArgs(args), `git ${args.join(" ")}`).toEqual(
+      plan.kind === "passthrough" ? { ...plan, runArgs: args } : plan,
+    );
   }
   expect(
     analyzeGitArgs(["-C", "/tmp/repo", "-c", "user.name=t", "push", "origin", "main"]),
