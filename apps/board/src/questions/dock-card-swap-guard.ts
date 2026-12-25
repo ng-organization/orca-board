@@ -19,11 +19,12 @@ import { askDraftKey } from "./ask-user-draft.ts";
 const CARD_SWAP_POINTER_GUARD_MS = 500;
 
 /**
- * Consecutive presses in a rapid multi-tap train (three or more taps in a row) arrive roughly 100-350ms apart.
+ * Consecutive presses in a rapid multi-tap train (three or more taps in a row) arrive less than 500ms apart.
  * Whenever another pointer press lands while the swap guard is still active, extending the guard window to at least
- * 400ms from that press swallows the entire continuous tap burst until the user pauses and taps intentionally.
+ * `CARD_SWAP_POINTER_GUARD_MS` (500ms) from that press keeps blocking subsequent taps until the user pauses for at
+ * least 500ms and taps intentionally.
  */
-const CARD_SWAP_BURST_EXTENSION_MS = 400;
+const CARD_SWAP_BURST_EXTENSION_MS = CARD_SWAP_POINTER_GUARD_MS;
 
 /**
  * Submitting a card removes it from local state before the follow-up `GET /api/questions` round-trip brings up the
@@ -33,8 +34,15 @@ const CARD_SWAP_BURST_EXTENSION_MS = 400;
  */
 const RECENT_DOCK_CARD_EXIT_WINDOW_MS = 1_000;
 
+/**
+ * Upper tolerance for `event.timeStamp` being slightly ahead of `performance.now()` due to rounding, while still
+ * falling back to `performance.now()` if an environment supplies epoch milliseconds instead of a monotonic timestamp.
+ */
+const EVENT_FUTURE_TOLERANCE_MS = 1_000;
+
 export interface DockCardSwapGuardHandlers {
   readonly onPointerDownCapture: (event: ReactPointerEvent<HTMLElement>) => void;
+  readonly onPointerCancelCapture: () => void;
   readonly onKeyDownCapture: (event: ReactKeyboardEvent<HTMLElement>) => void;
   readonly onClickCapture: (event: ReactMouseEvent<HTMLElement>) => void;
 }
@@ -55,6 +63,15 @@ interface DockCardSwapGuardState {
 
 function readMonotonicNowMs(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
+function readEventTimeMs(nativeEvent: Event): number {
+  const nowMs = readMonotonicNowMs();
+  const rawTimeStamp = nativeEvent.timeStamp;
+  if (!Number.isFinite(rawTimeStamp) || rawTimeStamp <= 0) {
+    return nowMs;
+  }
+  return rawTimeStamp <= nowMs + EVENT_FUTURE_TOLERANCE_MS ? rawTimeStamp : nowMs;
 }
 
 function readClickPointerType(nativeEvent: Event): string {
@@ -154,18 +171,26 @@ export function useDockCardSwapGuard(
   });
 
   useLayoutEffect(() => {
-    syncDockCardSwapGuardState(stateRef.current, agentId, cardKey, readMonotonicNowMs());
+    const nowMs = readMonotonicNowMs();
+    syncDockCardSwapGuardState(stateRef.current, agentId, cardKey, nowMs);
   }, [agentId, cardKey]);
 
-  const onPointerDownCapture = useCallback((): void => {
-    const nowMs = readMonotonicNowMs();
+  const onPointerDownCapture = useCallback((event: ReactPointerEvent<HTMLElement>): void => {
+    if (event.button !== 0) {
+      return;
+    }
     const state = stateRef.current;
-    if (nowMs < state.guardUntilMs) {
+    const eventTimeMs = readEventTimeMs(event.nativeEvent);
+    if (eventTimeMs < state.guardUntilMs) {
       state.pointerDownBlocked = true;
-      state.guardUntilMs = Math.max(state.guardUntilMs, nowMs + CARD_SWAP_BURST_EXTENSION_MS);
+      state.guardUntilMs = Math.max(state.guardUntilMs, eventTimeMs + CARD_SWAP_BURST_EXTENSION_MS);
       return;
     }
     state.pointerDownBlocked = false;
+  }, []);
+
+  const onPointerCancelCapture = useCallback((): void => {
+    stateRef.current.pointerDownBlocked = false;
   }, []);
 
   const onKeyDownCapture = useCallback((event: ReactKeyboardEvent<HTMLElement>): void => {
@@ -176,16 +201,17 @@ export function useDockCardSwapGuard(
 
   const onClickCapture = useCallback((event: ReactMouseEvent<HTMLElement>): void => {
     const state = stateRef.current;
-    const wasBlockedPress = state.pointerDownBlocked;
-    state.pointerDownBlocked = false;
     const isPointerClick =
-      wasBlockedPress || event.detail > 0 || readClickPointerType(event.nativeEvent) !== "";
+      event.detail > 0 || readClickPointerType(event.nativeEvent) !== "";
     if (!isPointerClick) {
+      state.pointerDownBlocked = false;
       return;
     }
-    const nowMs = readMonotonicNowMs();
+    const wasBlockedPress = state.pointerDownBlocked;
+    state.pointerDownBlocked = false;
+    const eventTimeMs = readEventTimeMs(event.nativeEvent);
     const isCrossCardMultiClick = event.detail > 1 && !state.acceptedPointerOnCard;
-    if (wasBlockedPress || nowMs < state.guardUntilMs || isCrossCardMultiClick) {
+    if (wasBlockedPress || eventTimeMs < state.guardUntilMs || isCrossCardMultiClick) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -194,7 +220,7 @@ export function useDockCardSwapGuard(
   }, []);
 
   return useMemo(
-    () => ({ onPointerDownCapture, onKeyDownCapture, onClickCapture }),
-    [onClickCapture, onKeyDownCapture, onPointerDownCapture],
+    () => ({ onPointerDownCapture, onPointerCancelCapture, onKeyDownCapture, onClickCapture }),
+    [onClickCapture, onKeyDownCapture, onPointerCancelCapture, onPointerDownCapture],
   );
 }

@@ -9,7 +9,7 @@ import {
 } from "@orca-board/contract";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { BoardApp } from "../BoardApp.tsx";
 import type { ConversationStreamAdapter } from "../conversation/session/conversation-stream.ts";
 import { createBrowserCredentialStore } from "../pairing/shell/auth.ts";
@@ -254,4 +254,28 @@ it("anchors approval decision record after its block when new messages arrive an
   convStream.push({ kind: "conversation_reset", seq: 3, serverTime: "2026-12-10T10:12:00.000Z", agentId: "m1:t1", sessionId: null, reason: "resync" });
   await screen.findByTestId("conversation-empty");
   expect(screen.queryByTestId("approval-decision-q:hook_t1_01")).toBeNull();
+});
+
+it("allows approving a swapped-in card after the guard window even if Date.now jumps by an hour", async () => {
+  const user = userEvent.setup();
+  const baseDateNow = Date.now();
+  const dateNowSpy = vi.spyOn(Date, "now").mockImplementation(() => baseDateNow);
+  try {
+    const q1 = makeApproval("q:hook_t1_01", 1, "pnpm test");
+    const q2 = makeApproval("q:hook_t1_02", 2, "pnpm lint");
+    const state: LifecycleHarnessState = { questions: [q1, q2], listCalls: 0, answerCalls: [] };
+    renderLifecycleBoard(state);
+
+    await openWorker(user);
+    await user.click(await screen.findByTestId("question-deny-q:hook_t1_01"));
+    await screen.findByTestId("approval-dock-q:hook_t1_02");
+
+    // Simulate system wall-clock jumping forward 1 hour while the monotonic clock does not jump.
+    dateNowSpy.mockImplementation(() => baseDateNow + 3_600_000);
+    advancePastDockCardSwapGuard();
+    await user.click(screen.getByTestId("question-allow-once-q:hook_t1_02"));
+    expect(state.answerCalls.some((call) => call.questionId === "q:hook_t1_02")).toBe(true);
+  } finally {
+    dateNowSpy.mockRestore();
+  }
 });

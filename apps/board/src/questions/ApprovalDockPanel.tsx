@@ -147,6 +147,7 @@ export function DockPanelShell(props: {
           role="region"
           aria-label={ariaLabel}
           onPointerDownCapture={swapGuard?.onPointerDownCapture}
+          onPointerCancelCapture={swapGuard?.onPointerCancelCapture}
           onKeyDownCapture={swapGuard?.onKeyDownCapture}
           onClickCapture={swapGuard?.onClickCapture}
         >

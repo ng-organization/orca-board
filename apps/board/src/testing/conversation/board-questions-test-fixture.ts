@@ -265,10 +265,24 @@ const DOCK_CARD_SWAP_GUARD_ADVANCE_MS = 550;
 
 const rawPerformanceNow = performance.now.bind(performance);
 let performanceNowSpy: MockInstance<() => number> | null = null;
+let eventTimeStampSpy: MockInstance<() => number> | null = null;
 let monotonicOffsetMs = 0;
 
+function readEventTimeStampGetter(): unknown {
+  if (typeof Event === "undefined") {
+    return undefined;
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(Event.prototype, "timeStamp");
+  return descriptor === undefined ? undefined : Reflect.get(descriptor, "get");
+}
+
+function isEventTimeStampMocked(): boolean {
+  return vi.isMockFunction(readEventTimeStampGetter());
+}
+
 /**
- * Advances `performance.now()` past the 500ms dock card-swap pointer guard window without real-time sleeping.
+ * Advances `performance.now()` and `Event.prototype.timeStamp` together past the 500ms dock card-swap
+ * pointer guard window without real-time sleeping.
  * Call after the swapped-in dock card has rendered in the DOM and before clicking on that card.
  */
 export function advancePastDockCardSwapGuard(): void {
@@ -276,11 +290,22 @@ export function advancePastDockCardSwapGuard(): void {
     monotonicOffsetMs = 0;
     performanceNowSpy = vi.spyOn(performance, "now").mockImplementation(() => rawPerformanceNow() + monotonicOffsetMs);
   }
+  if ((eventTimeStampSpy === null || !isEventTimeStampMocked()) && typeof Event !== "undefined") {
+    const rawGetter = readEventTimeStampGetter();
+    if (typeof rawGetter === "function") {
+      eventTimeStampSpy = vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(function (this: Event): number {
+        const raw = Number(Reflect.apply(rawGetter, this, []));
+        return Number.isFinite(raw) && raw > 0 ? raw + monotonicOffsetMs : raw;
+      });
+    }
+  }
   monotonicOffsetMs += DOCK_CARD_SWAP_GUARD_ADVANCE_MS;
 }
 
-/** Restores `performance.now()` after a component test that advanced the dock card-swap guard clock. */
+/** Restores `performance.now()` and `Event.prototype.timeStamp` after a component test that advanced the guard clock. */
 export function resetDockCardSwapGuardClock(): void {
+  eventTimeStampSpy?.mockRestore();
+  eventTimeStampSpy = null;
   performanceNowSpy?.mockRestore();
   performanceNowSpy = null;
   monotonicOffsetMs = 0;
