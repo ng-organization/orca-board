@@ -30,6 +30,13 @@ const SESSION_ID = "sess-retry-queue-reload";
 const RpcSendSchema = z.object({ text: z.string() });
 const HttpSendSchema = z.object({ text: z.string(), messageId: z.string() });
 const ZoomCheckSchema = z.object({ small: z.array(z.string()), viewportScale: z.number() });
+const SwDraftTraceSchema = z.object({
+  takeCount: z.number().int().nonnegative(),
+  replyCount: z.number().int().nonnegative(),
+  ackCount: z.number().int().nonnegative(),
+  lastReplyHandoffId: z.string().nullable(),
+  replyAppliedAndRendered: z.boolean(),
+});
 
 interface HeldTerminalSend {
   readonly entered: Promise<void>;
@@ -64,6 +71,82 @@ interface RetryQueueReloadBoard {
 const EARLY_BOOT_STORAGE_JS = `(() => {
   const collect = (store) => Object.keys(store).map((k) => k + ":" + (store.getItem(k) ?? ""));
   window.__orcaRetryEarlyStorage = JSON.stringify({ l: collect(localStorage), s: collect(sessionStorage) });
+
+  const trace = {
+    takeCount: 0,
+    replyCount: 0,
+    ackCount: 0,
+    lastReplyHandoffId: null,
+    replyAppliedAndRendered: false,
+  };
+  window.__orcaSwDraftTrace = trace;
+
+  const OrigChannel = window.MessageChannel;
+  const port1ByPort2 = new WeakMap();
+  if (typeof OrigChannel === "function") {
+    const WrappedChannel = function MessageChannel() {
+      const ch = new OrigChannel();
+      port1ByPort2.set(ch.port2, ch.port1);
+      return ch;
+    };
+    WrappedChannel.prototype = OrigChannel.prototype;
+    window.MessageChannel = WrappedChannel;
+  }
+
+  const markRenderedAfterReply = () => {
+    if (typeof OrigChannel !== "function") {
+      trace.replyAppliedAndRendered = true;
+      return;
+    }
+    const hop1 = new OrigChannel();
+    hop1.port1.onmessage = () => {
+      hop1.port1.close();
+      hop1.port2.close();
+      const hop2 = new OrigChannel();
+      hop2.port1.onmessage = () => {
+        hop2.port1.close();
+        hop2.port2.close();
+        trace.replyAppliedAndRendered = true;
+      };
+      hop2.port2.postMessage(0);
+    };
+    hop1.port2.postMessage(0);
+  };
+
+  const onMaybeDraftReply = (data) => {
+    if (!data || typeof data !== "object" || data.type !== "orca:unsent-drafts-reply") return;
+    trace.replyCount += 1;
+    trace.lastReplyHandoffId = typeof data.handoffId === "string" ? data.handoffId : null;
+    markRenderedAfterReply();
+  };
+
+  if (navigator.serviceWorker && typeof navigator.serviceWorker.addEventListener === "function") {
+    navigator.serviceWorker.addEventListener("message", (ev) => { onMaybeDraftReply(ev.data); });
+  }
+
+  const swProto =
+    (typeof ServiceWorker === "function" && ServiceWorker.prototype) ||
+    (navigator.serviceWorker && navigator.serviceWorker.controller
+      ? Object.getPrototypeOf(navigator.serviceWorker.controller)
+      : null);
+  if (swProto && typeof swProto.postMessage === "function") {
+    const origPost = swProto.postMessage;
+    swProto.postMessage = function patchedSwPostMessage(message, transfer) {
+      if (message && typeof message === "object") {
+        if (message.type === "orca:take-unsent-drafts") {
+          trace.takeCount += 1;
+          const port2 = Array.isArray(transfer) ? transfer[0] : undefined;
+          const port1 = port2 ? port1ByPort2.get(port2) : undefined;
+          if (port1 && typeof port1.addEventListener === "function") {
+            port1.addEventListener("message", (ev) => { onMaybeDraftReply(ev.data); });
+          }
+        } else if (message.type === "orca:ack-unsent-drafts") {
+          trace.ackCount += 1;
+        }
+      }
+      return arguments.length > 1 ? origPost.call(this, message, transfer) : origPost.call(this, message);
+    };
+  }
 })()`;
 
 const DUMP_EPHEMERAL_AND_CACHES_JS = `(async () => {
@@ -261,6 +344,24 @@ async function openTouchPage(browser: Browser, server: RunningServer): Promise<M
     page,
     sentRequestsFor: (text) => recorded.filter((item) => item.text === text),
   };
+}
+
+async function hasSwDraftRestoreSettled(page: Page): Promise<boolean> {
+  const raw = await page.evaluate("window.__orcaSwDraftTrace ?? null");
+  const parsed = SwDraftTraceSchema.safeParse(raw);
+  if (!parsed.success) return false;
+  const trace = parsed.data;
+  const ackSatisfied = trace.lastReplyHandoffId === null || trace.ackCount >= 1;
+  return trace.takeCount >= 1 && trace.replyCount >= 1 && ackSatisfied && trace.replyAppliedAndRendered;
+}
+
+export async function waitForSwDraftRestoreSettled(page: Page): Promise<void> {
+  await expect
+    .poll(() => hasSwDraftRestoreSettled(page), {
+      timeout: 6_000,
+      message: "service worker draft take/reply cycle did not settle",
+    })
+    .toBe(true);
 }
 
 export async function reloadMobileConversation(page: Page, onFrameNavigated?: () => void): Promise<void> {
