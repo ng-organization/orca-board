@@ -141,7 +141,7 @@ export async function runGitWrapper(
   if (await blockRoleCommand(plan, realGit, ctx)) return 1;
   if (plan.kind === "deny") { ctx.writeStderr(`${plan.reason}\n`); return 1; }
   if (plan.kind === "passthrough") {
-    return spawnInherited(realGit, args, ctx.cwd, {
+    return spawnInherited(realGit, plan.runArgs, ctx.cwd, {
       ...sanitizeGitEnv(ctx.env, "guard"),
       ...roleEnv(ctx.env),
       ...localOnlyPushEnv(ctx.env),

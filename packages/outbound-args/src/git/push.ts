@@ -56,7 +56,8 @@ interface WithPushArgs {
 }
 
 export type GitCommandDecision =
-  | { readonly kind: "passthrough"; readonly subcommand?: string }
+  /** `runArgs` is the judged argv with every alias expanded: run exactly this, never the argv the caller typed. */
+  | { readonly kind: "passthrough"; readonly subcommand?: string; readonly runArgs: readonly string[] }
   | ({ readonly kind: "push" } & ParsedGitPushPlan & WithPushArgs)
   | ({ readonly kind: "deny"; readonly code: GitDenyCode; readonly detail: string } & WithPushArgs);
 
@@ -132,7 +133,9 @@ export function parseGitPushInvocation(
     const arg = pushArgs[i];
     if (arg === undefined) break;
     const step = stepPushToken(pushArgs, i, arg, state);
-    if (step.kind === "help") return { kind: "passthrough", subcommand: "push" };
+    if (step.kind === "help") {
+      return { kind: "passthrough", subcommand: "push", runArgs: [...globalArgs, "push", ...pushArgs] };
+    }
     if (step.kind === "deny") return { kind: "deny", code: step.code, detail: step.detail };
     i = step.index;
   }

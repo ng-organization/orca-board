@@ -44,6 +44,7 @@ export {
   MAX_GIT_ALIAS_DEPTH,
   buildGitAliasLookupArgs,
   isShellAlias,
+  parseGitAliasLookupOutput,
   splitGitAliasCommandLine,
   type GitAliasLookupFn,
   type GitAliasLookupResult,

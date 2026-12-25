@@ -18,7 +18,7 @@ export {
 };
 
 export type GitCommandPlan =
-  | { readonly kind: "passthrough" }
+  | { readonly kind: "passthrough"; readonly runArgs: readonly string[] }
   | {
       readonly kind: "push";
       readonly globalArgs: readonly string[];
@@ -73,7 +73,7 @@ function formatGitDenyReason(code: GitDenyCode, detail: string): string {
 }
 
 function adaptDecisionToPlan(decision: GitCommandDecision): GitCommandPlan {
-  if (decision.kind === "passthrough") return { kind: "passthrough" };
+  if (decision.kind === "passthrough") return { kind: "passthrough", runArgs: decision.runArgs };
   const pushArgs = decision.pushArgs === undefined ? {} : { pushArgs: decision.pushArgs };
   if (decision.kind === "deny") {
     return {

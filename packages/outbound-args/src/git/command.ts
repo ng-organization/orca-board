@@ -92,7 +92,7 @@ function classifyBuiltInSubcommand(
   if (GIT_ALLOWED_SUBCOMMANDS.has(subcommand)) {
     const argsCheck = validateGitSubcommandArgs(subcommand, subcommandArgs);
     return argsCheck.ok
-      ? { kind: "passthrough", subcommand }
+      ? { kind: "passthrough", subcommand, runArgs: [...state.accumulatedGlobalArgs, subcommand, ...subcommandArgs] }
       : { kind: "deny", code: argsCheck.code, detail: argsCheck.detail };
   }
   return null;
@@ -109,7 +109,10 @@ function stepBuiltInOrPrepareAlias(
 ): ParseStepOutcome {
   const parsed = parseGitGlobalArgs(state.currentArgs, env, trustedGhPaths);
   if (parsed.kind === "exit_flag" || parsed.kind === "no_subcommand") {
-    return { kind: "done", decision: { kind: "passthrough" } };
+    return {
+      kind: "done",
+      decision: { kind: "passthrough", runArgs: [...state.accumulatedGlobalArgs, ...state.currentArgs] },
+    };
   }
   if (parsed.kind === "deny") return { kind: "done", decision: parsed };
 
@@ -150,7 +153,7 @@ async function lookupAliasAsync(params: {
   if (params.lookupConfigAlias !== undefined) {
     const lookedUp = await params.lookupConfigAlias({
       aliasName,
-      lookupArgs: buildGitAliasLookupArgs(params.state.accumulatedChdirPaths, aliasName),
+      lookupArgs: buildGitAliasLookupArgs(params.state.accumulatedChdirPaths, params.subcommand),
     });
     if (lookedUp.kind === "error") {
       return { ok: false, decision: { kind: "deny", code: "alias_lookup_failed", detail: lookedUp.message } };
