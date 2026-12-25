@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   RuleTester,
   type InvalidTestCase,
@@ -7,9 +7,11 @@ import {
   type ValidTestCase,
 } from "@typescript-eslint/rule-tester";
 import { AST_NODE_TYPES, type TSESLint, type TSESTree } from "@typescript-eslint/utils";
+import ts from "typescript";
 import tseslint from "typescript-eslint";
 import * as vitest from "vitest";
 import { extractStaticString, getObjectPropertyName } from "../../eslint-rules/core/ast-nodes.ts";
+import { orcaPlugin } from "../../eslint-rules/index.ts";
 import { compareCodeUnitOrder } from "../../quality/check-shared.ts";
 
 RuleTester.afterAll = vitest.afterAll;
@@ -44,7 +46,13 @@ export interface OrcaRuleAuditResult {
 const DEFAULT_ESLINT_RULES_DIR = resolve(import.meta.dirname, "../../eslint-rules");
 const ORIGIN_TICKET_PATTERN = /(?:^|[^A-Za-z0-9_])#[1-9]\d*(?![0-9])/u;
 const SKIPPED_SCAN_DIRS: ReadonlySet<string> = new Set(["node_modules", "dist"]);
-const RULE_TESTER_MODULE_SUFFIX = "/rule-tester.ts";
+const REGISTERED_RULE_NAMES: ReadonlySet<string> = (() => {
+  const rules: unknown = Reflect.get(orcaPlugin, "rules");
+  if (typeof rules !== "object" || rules === null) {
+    return new Set();
+  }
+  return new Set(Object.keys(rules));
+})();
 
 export function createRuleTester(): RuleTester {
   return new RuleTester();
@@ -71,7 +79,15 @@ function validateRuleNameAndMeta<MessageIds extends string, Options extends read
 }
 
 function validateOrigin(ruleName: string, origin: string): void {
-  if (origin === "没查到来历" || ORIGIN_TICKET_PATTERN.test(origin)) {
+  if (ORIGIN_TICKET_PATTERN.test(origin)) {
+    return;
+  }
+  if (origin === "没查到来历") {
+    if (REGISTERED_RULE_NAMES.has(ruleName)) {
+      throw new Error(
+        `runOrcaRuleTest(${ruleName}) 校验失败：已注册规则必须写明具体工单号 #<正整数>，不能填 "没查到来历"`,
+      );
+    }
     return;
   }
   throw new Error(
@@ -79,13 +95,86 @@ function validateOrigin(ruleName: string, origin: string): void {
   );
 }
 
-function validCaseHaystack<Options extends readonly unknown[]>(
-  item: string | ValidTestCase<Options>,
-): string {
-  if (typeof item === "string") {
-    return item;
+function hasJsxFeatureEnabled(config: object | undefined): boolean {
+  if (config === undefined) return false;
+  const lang: unknown = Reflect.get(config, "languageOptions");
+  if (typeof lang !== "object" || lang === null) return false;
+  const parserOpts: unknown = Reflect.get(lang, "parserOptions");
+  if (typeof parserOpts !== "object" || parserOpts === null) return false;
+  const ecmaFeatures: unknown = Reflect.get(parserOpts, "ecmaFeatures");
+  if (typeof ecmaFeatures !== "object" || ecmaFeatures === null) return false;
+  return Reflect.get(ecmaFeatures, "jsx") === true;
+}
+
+function collectCommentRanges(code: string, isJsx: boolean): readonly (readonly [number, number])[] {
+  const sourceFile = ts.createSourceFile(
+    isJsx ? "sample.tsx" : "sample.ts",
+    code,
+    ts.ScriptTarget.Latest,
+    true,
+    isJsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  const ranges = new Map<string, readonly [number, number]>();
+  const addRanges = (items: readonly ts.CommentRange[] | undefined): void => {
+    if (items === undefined) return;
+    for (const item of items) {
+      ranges.set(`${String(item.pos)}:${String(item.end)}`, [item.pos, item.end]);
+    }
+  };
+  const visit = (node: ts.Node): void => {
+    addRanges(ts.getLeadingCommentRanges(code, node.getFullStart()));
+    addRanges(ts.getTrailingCommentRanges(code, node.getEnd()));
+    const children = node.getChildren(sourceFile);
+    for (const child of children) {
+      visit(child);
+    }
+  };
+  visit(sourceFile);
+  return [...ranges.values()].sort((a, b) => a[0] - b[0]);
+}
+
+function stripCommentsFromCode(code: string, isJsx: boolean): string {
+  const ranges = collectCommentRanges(code, isJsx);
+  if (ranges.length === 0) {
+    return code;
   }
-  return item.filename !== undefined ? `${item.filename}\n${item.code}` : item.code;
+  let result = "";
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    if (start < cursor) continue;
+    result += `${code.slice(cursor, start)} `;
+    cursor = end;
+  }
+  result += code.slice(cursor);
+  return result;
+}
+
+interface ValidCaseHaystacks {
+  readonly raw: string;
+  readonly withoutComments: string;
+}
+
+function buildValidCaseHaystacks<Options extends readonly unknown[]>(
+  item: string | ValidTestCase<Options>,
+  ruleTesterConfig: RuleTesterConfig | undefined,
+): ValidCaseHaystacks {
+  if (typeof item === "string") {
+    const isJsx = hasJsxFeatureEnabled(ruleTesterConfig);
+    return { raw: item, withoutComments: stripCommentsFromCode(item, isJsx) };
+  }
+  const filename = item.filename;
+  const isJsx =
+    (filename !== undefined && (filename.endsWith(".tsx") || filename.endsWith(".jsx"))) ||
+    hasJsxFeatureEnabled(item) ||
+    hasJsxFeatureEnabled(ruleTesterConfig);
+  const stripped = stripCommentsFromCode(item.code, isJsx);
+  if (filename === undefined) {
+    return { raw: item.code, withoutComments: stripped };
+  }
+  return {
+    raw: `${filename}\n${item.code}`,
+    withoutComments: `${filename}\n${stripped}`,
+  };
 }
 
 function validateMessageKeyAlignment(
@@ -132,7 +221,7 @@ function validateTaughtPatternsForMessage(
   messageId: string,
   template: string,
   patterns: readonly TaughtPattern[],
-  haystacks: readonly string[],
+  haystacks: readonly ValidCaseHaystacks[],
 ): void {
   if (patterns.length === 0) {
     throw new Error(`runOrcaRuleTest(${ruleName}) 校验失败：taught.${messageId} 不能为空数组`);
@@ -157,7 +246,15 @@ function validateTaughtPatternsForMessage(
         `runOrcaRuleTest(${ruleName}) 校验失败：taught.${messageId} 的 inMessage ${JSON.stringify(pattern.inMessage)} 未出现在对应报错原文中`,
       );
     }
-    if (!haystacks.some((haystack) => matchesInValidBoundary(haystack, pattern.inValid))) {
+    const allowCommentMatch = pattern.inValid.includes("//");
+    if (
+      !haystacks.some((entry) =>
+        matchesInValidBoundary(
+          allowCommentMatch ? entry.raw : entry.withoutComments,
+          pattern.inValid,
+        ),
+      )
+    ) {
       throw new Error(
         `runOrcaRuleTest(${ruleName}) 校验失败：taught.${messageId} 的 inValid ${JSON.stringify(pattern.inValid)} 未出现在任何 valid 用例中`,
       );
@@ -180,7 +277,7 @@ export function runOrcaRuleTest<
   const messages: Readonly<Record<string, string>> = spec.rule.meta.messages;
   const taught: Readonly<Record<string, readonly TaughtPattern[]>> = spec.taught;
   const messageIds = validateMessageKeyAlignment(spec.ruleName, messages, taught);
-  const haystacks = spec.valid.map(validCaseHaystack);
+  const haystacks = spec.valid.map((item) => buildValidCaseHaystacks(item, spec.ruleTesterConfig));
   for (const messageId of messageIds) {
     validateTaughtPatternsForMessage(
       spec.ruleName,
@@ -345,13 +442,28 @@ interface RuleTesterBindings {
   readonly namespaceNames: ReadonlySet<string>;
 }
 
-function collectRuleTesterImports(ast: TSESTree.Program): RuleTesterBindings {
+function isExpectedRuleTesterImport(
+  sourceValue: string,
+  testFilePath: string,
+  expectedFixturePath: string,
+): boolean {
+  if (!sourceValue.startsWith(".")) {
+    return false;
+  }
+  return resolve(dirname(testFilePath), sourceValue) === expectedFixturePath;
+}
+
+function collectRuleTesterImports(
+  ast: TSESTree.Program,
+  testFilePath: string,
+  expectedFixturePath: string,
+): RuleTesterBindings {
   const directNames = new Set<string>();
   const namespaceNames = new Set<string>();
   for (const stmt of ast.body) {
     if (
       stmt.type !== AST_NODE_TYPES.ImportDeclaration ||
-      !stmt.source.value.replaceAll("\\", "/").endsWith(RULE_TESTER_MODULE_SUFFIX)
+      !isExpectedRuleTesterImport(stmt.source.value, testFilePath, expectedFixturePath)
     ) {
       continue;
     }
@@ -412,8 +524,13 @@ function isRunOrcaRuleTestCallee(
   );
 }
 
-function collectManagedRulesInTestAst(ast: TSESTree.Program, managed: Set<string>): void {
-  const bindings = collectRuleTesterImports(ast);
+function collectManagedRulesInTestAst(
+  ast: TSESTree.Program,
+  testFilePath: string,
+  expectedFixturePath: string,
+  managed: Set<string>,
+): void {
+  const bindings = collectRuleTesterImports(ast, testFilePath, expectedFixturePath);
   if (bindings.directNames.size === 0 && bindings.namespaceNames.size === 0) {
     return;
   }
@@ -448,6 +565,7 @@ export function checkOrcaRuleTests(
   eslintRulesDir: string = DEFAULT_ESLINT_RULES_DIR,
 ): OrcaRuleAuditResult {
   const allFiles = collectTsFiles(eslintRulesDir);
+  const expectedFixturePath = resolve(eslintRulesDir, "../testing/fixtures/rule-tester.ts");
   const discoveredSet = new Set<string>();
   const managedSet = new Set<string>();
   const rawTesterList: string[] = [];
@@ -459,7 +577,7 @@ export function checkOrcaRuleTests(
       if (hasRawNewRuleTester(ast)) {
         rawTesterList.push(relPath);
       }
-      collectManagedRulesInTestAst(ast, managedSet);
+      collectManagedRulesInTestAst(ast, fullPath, expectedFixturePath, managedSet);
     } else {
       collectCreateOrcaRuleNames(ast, discoveredSet);
       if (relPath === "index.ts") {

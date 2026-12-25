@@ -26,7 +26,7 @@ function readPicked(callback: string): readonly string[] {
 runOrcaRuleTest({
   ruleName: "no-source-text-read-in-test",
   rule: noSourceTextReadInTestRule,
-  origin: "没查到来历",
+  origin: "#1191：那张单的验收标准之一就是它",
   taught: {
     noSourceTextReadInTest: [
       { inMessage: "导入被测模块调用它，断言返回值", inValid: 'import { runQueue } from "./queue.ts"; expect(runQueue()).toBe("ok");' },

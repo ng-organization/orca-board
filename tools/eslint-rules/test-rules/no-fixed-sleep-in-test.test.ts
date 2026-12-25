@@ -4,7 +4,7 @@ import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 runOrcaRuleTest({
   ruleName: "no-fixed-sleep-in-test",
   rule: noFixedSleepInTestRule,
-  origin: "没查到来历",
+  origin: "#46：建这批规则的单",
   taught: {
     noFixedSleep: [
       { inMessage: "等待具体事件或 Promise 条件就绪", inValid: "await waitForEvent(emitter, 'ready');" },

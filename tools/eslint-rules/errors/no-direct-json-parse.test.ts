@@ -4,7 +4,7 @@ import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 runOrcaRuleTest({
   ruleName: "no-direct-json-parse",
   rule: noDirectJsonParseRule,
-  origin: "没查到来历",
+  origin: "#46：建这批规则的单",
   taught: {
     noDirectJsonParse: [
       {

@@ -4,7 +4,7 @@ import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 runOrcaRuleTest({
   ruleName: "no-coverage-ignore-comment",
   rule: noCoverageIgnoreCommentRule,
-  origin: "没查到来历",
+  origin: "#46：覆盖率忽略注释能绕过覆盖率门槛（实测过）",
   taught: {
     noCoverageIgnore: [
       { inMessage: "为对应分支补写测试", inValid: "if (cond) { work(); }" },

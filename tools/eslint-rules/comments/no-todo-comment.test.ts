@@ -10,12 +10,12 @@ const XXX_WORD = ["XX", "X"].join("");
 runOrcaRuleTest({
   ruleName: "no-todo-comment",
   rule: noTodoCommentRule,
-  origin: "没查到来历",
+  origin: "#46：建这批规则的单",
   taught: {
     noTodoComment: [
       { inMessage: "立刻按长期做法修完", inValid: "// 正常实现说明\nexport const x = 1;" },
       { inMessage: "开 GitHub 工单记着并删掉注释", inValid: "export const trackedInIssue = true;" },
-      { inMessage: `${SG_MARKER}(#工单号)`, inValid: `${SG_MARKER}(#123)` },
+      { inMessage: `${SG_MARKER}(#工单号)`, inValid: `// ${SG_MARKER}(#123)` },
     ],
   },
   valid: [
