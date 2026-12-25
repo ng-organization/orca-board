@@ -289,17 +289,17 @@ describe("限流退避与间隔控制", () => {
         sleeps.push(ms);
         return Promise.resolve();
       },
-      ...({ moveForwardDelayMs: 5, rateLimitBackoffMs: 12 } as Record<string, unknown>),
+      moveForwardDelayMs: 5,
+      rateLimitBackoffMs: 12,
     });
-    const params: Record<string, unknown> = {
-      remote: MERGE_REMOTE,
-      pr: MERGE_PR,
-      retryAttempts: 3,
-      retryBackoffSeconds: 0.01,
-      moveForward: true,
-    };
     const res = await github.track(
-      adapter.executePullRequestMerge(params as unknown as Parameters<typeof adapter.executePullRequestMerge>[0]),
+      adapter.executePullRequestMerge({
+        remote: MERGE_REMOTE,
+        pr: MERGE_PR,
+        retryAttempts: 3,
+        retryBackoffSeconds: 0.01,
+        moveForward: true,
+      }),
     );
     expect(res.ok).toBe(true);
     expect(github.entries().map((e) => e.prNumber)).toEqual([10, MERGE_PR, 12, 13]);
