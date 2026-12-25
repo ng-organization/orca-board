@@ -11,6 +11,7 @@ import {
   writeShimBinDir,
   type HookAcceptanceFixture,
 } from "./pre-push-hook-test-fixture.ts";
+import { spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 
 let fx: HookAcceptanceFixture;
 
@@ -132,7 +133,7 @@ it("#1670 检查命令超时时有一句说明，照样推得上去（埋错：�
   expect(res.combined).toMatch(/超时|时限|没查完|跑不起来|放行/u);
 });
 
-it("#1670 防泄露检查没过时，不跑检查命令，退出码原样拦下（结果不变）", async () => {
+it("#1670 防泄露检查没过时，不跑检查命令，推送被拦下，直接跑钩子时退出码原样透传", async () => {
   const callsFile = join(fx.tempDir, "guard-fail-calls.log");
   await writeFile(callsFile, "", "utf8");
   const { pathEnv } = await writeShimBinDir(
@@ -155,11 +156,20 @@ it("#1670 防泄露检查没过时，不跑检查命令，退出码原样拦下�
   await fx.commitFiles({ "packages/sample/src/changed.ts": "export const changed = 7;\n" }, "guard fail");
 
   const res = await fx.runGitPush(["origin", "HEAD:refs/heads/main"], { PATH: pathEnv });
-  expect(res.code).toBe(7);
+  expect(res.code, res.combined).not.toBe(0);
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(baseSha);
   const calls = await readFile(callsFile, "utf8");
   expect(calls).toContain("guard ");
   expect(calls).not.toContain("check-push ");
+
+  const hookRes = await spawnCommand({
+    bin: join(REPO_ROOT, ".githooks/pre-push"),
+    args: ["origin", join(fx.tempDir, "origin.git")],
+    cwd: fx.repoDir,
+    env: { PATH: pathEnv },
+    stdin: "",
+  });
+  expect(hookRes.code, hookRes.stderr).toBe(7);
 });
 
 it("#1670 删远端分支和只推标签时，不跑检查命令", async () => {
