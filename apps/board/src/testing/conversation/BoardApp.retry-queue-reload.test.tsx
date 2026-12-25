@@ -1066,3 +1066,161 @@ it("次序 3（队列取回得比对话晚）：从提醒直接打开对话，�
   expect(findMessageArticles(alreadyDelivered)).toHaveLength(1);
   expect(server.attemptsForText(alreadyDelivered), "已经在对话里的话不再重发").toHaveLength(attemptsBefore);
 });
+
+async function sendInDuty(user: ReturnType<typeof setupTouchUser>, text: string, expectedBubbles: number): Promise<void> {
+  await typeAndFlushComposer(text);
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await waitFor(() => { expect(findMessageArticles(text)).toHaveLength(expectedBubbles); });
+}
+
+async function reopenDutyConversation(scene: Awaited<ReturnType<typeof openDutyConversation>>, homeMs = 0): Promise<void> {
+  scene.reopenAtUrl("/");
+  await settleSwAndTimers();
+  if (homeMs > 0) await settleSwAndTimers(homeMs);
+  await tapSwitchAgent(DUTY_AGENT);
+  await settleSwAndTimers(100);
+}
+
+it("两句一字不差都在排队：重开后前一句先送达、后一句还没送到就点进对话——对话里的一条只能抵一句，后一句照样送达", async () => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const answer = server.fetch;
+  let deliverOnlyOne = true;
+  Object.assign(server, {
+    fetch: (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      if (deliverOnlyOne && server.delivered.length > 0) server.sendMode = "retryable_error";
+      return answer(input, init);
+    },
+  });
+  const scene = await openDutyConversation(server);
+
+  const repeated = "好的，继续";
+  server.sendMode = "retryable_error";
+  await sendInDuty(user, repeated, 1);
+  await sendInDuty(user, repeated, 2);
+  server.sendMode = "ok";
+  await reopenDutyConversation(scene, 1_500);
+  expect(server.deliveredTexts()).toEqual([repeated]);
+  expect(findMessageArticles(repeated), "一条已送达、一条还在排队").toHaveLength(2);
+
+  deliverOnlyOne = false;
+  server.sendMode = "ok";
+  await settleSwAndTimers(20_000);
+  expect(server.deliveredTexts()).toEqual([repeated, repeated]);
+});
+
+it("两句一字不差：前一句后台收下但回包断了、后一句没发成——重开后只撤掉前一句，后一句照样送达", async () => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const scene = await openDutyConversation(server);
+
+  const repeated = "可以，按这个做";
+  server.sendMode = "deliver_then_drop_response";
+  await sendInDuty(user, repeated, 1);
+  server.sendMode = "retryable_error";
+  await sendInDuty(user, repeated, 2);
+  await reopenDutyConversation(scene);
+  expect(findMessageArticles(repeated)).toHaveLength(2);
+
+  server.sendMode = "ok";
+  await settleSwAndTimers(20_000);
+  expect(server.deliveredTexts()).toEqual([repeated, repeated]);
+});
+
+it.each(["对话里还没刷出来", "还排在 AI 自己的队里"])("两句一字不差：前一句已送达、%s，后一句没发成——重开后后一句照样送达", async (where) => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const answer = server.fetch;
+  const queuedInAgent = where === "还排在 AI 自己的队里";
+  Object.assign(server, {
+    fetch: async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const res = await answer(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      if (!queuedInAgent || !url.includes("/conversation")) return res;
+      const page = parseJson(await res.text(), z.looseObject({}));
+      const queuedMessages = server.delivered.slice(0, 1).map((item) => ({ id: "q-1", text: item.text, timestamp: item.sentAt }));
+      return jsonResponse({ ...page, queuedMessages });
+    },
+  });
+  const scene = await openDutyConversation(server);
+
+  const repeated = "收到，接着做";
+  server.visibleInConversation = false;
+  await sendInDuty(user, repeated, 1);
+  await waitFor(() => { expect(server.deliveredTexts()).toEqual([repeated]); });
+  server.sendMode = "retryable_error";
+  await sendInDuty(user, repeated, 2);
+  server.visibleInConversation = !queuedInAgent;
+  await reopenDutyConversation(scene);
+
+  server.sendMode = "ok";
+  await settleSwAndTimers(20_000);
+  expect(server.deliveredTexts()).toEqual([repeated, repeated]);
+});
+
+it("两句一字不差：前一句在排队、后一句结果没回来就重开——前一句送达后，后一句还在发话框", async () => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const answer = server.fetch;
+  let hangNewSends = false;
+  Object.assign(server, {
+    fetch: async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (hangNewSends && req.method === "POST" && req.url.endsWith("/messages")) {
+        const { messageId } = parseJson(await req.clone().text(), SendRequestSchema);
+        if (messageId !== server.attempts[0]?.messageId) return Promise.withResolvers<Response>().promise;
+      }
+      return answer(req);
+    },
+  });
+  const scene = await openDutyConversation(server);
+
+  const repeated = "行，就这样";
+  server.sendMode = "retryable_error";
+  await sendInDuty(user, repeated, 1);
+  hangNewSends = true;
+  await sendInDuty(user, repeated, 1);
+  server.sendMode = "ok";
+  await reopenDutyConversation(scene, 1_500);
+  expect(server.deliveredTexts()).toEqual([repeated]);
+  expect(await findEnabledComposer(), "没发成的后一句不能被前一句抵掉").toHaveProperty("value", repeated);
+});
+
+it.each(["名单比取回晚到", "取回比名单晚到"])("整页重开时那个 AI 已经走了、%s：队列里的话不抢先发给同一个终端里新来的 AI", async (order) => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const rosterIsLate = order === "名单比取回晚到";
+  let roster: ReturnType<typeof boardSnapshot> | null = boardSnapshot(AGENTS);
+  const scene = await mountConnectedAlertScene({
+    device: "iphone_standalone",
+    server,
+    get snapshot() { return roster; },
+  });
+  onTestFinished(() => { scene.unmount(); });
+  await tapSwitchAgent(DUTY_AGENT);
+
+  const forPrevious = "只说给上一个 AI 的话";
+  server.sendMode = "retryable_error";
+  await sendInDuty(user, forPrevious, 1);
+
+  const takeReply = createHeldGate();
+  onTestFinished(() => { takeReply.held.release(); });
+  const worker = scene.sw();
+  const receive = worker.receivePageMessage.bind(worker);
+  vi.spyOn(worker, "receivePageMessage").mockImplementation(async (message) => {
+    if (!rosterIsLate && JSON.stringify(message.data).includes("orca:take-unsent-drafts")) await takeReply.waitForRelease();
+    return receive(message);
+  });
+  server.sendMode = "ok";
+  roster = rosterIsLate ? null : boardSnapshot([LOG_AGENT]);
+  scene.reopenAtUrl("/");
+  await settleSwAndTimers();
+  await settleSwAndTimers(rosterIsLate ? 2_000 : 0);
+  if (rosterIsLate) act(() => { scene.feed().push(boardSnapshot([LOG_AGENT])); });
+  await settleSwAndTimers();
+  takeReply.held.release();
+  await settleSwAndTimers();
+  act(() => { scene.feed().push(boardSnapshot(AGENTS)); });
+  await settleSwAndTimers(10_000);
+  expect(server.deliveredTexts(), "名单没到之前不能先发，名单里没有它就不发").toEqual([]);
+});

@@ -216,3 +216,24 @@ it("keeps different agents sending independently without blocking each other", a
   await vi.advanceTimersByTimeAsync(0);
   expect(outbound.hasUnsent()).toBe(false);
 });
+
+it("sends the new head once when the previous head is cancelled while the next message is being queued", async () => {
+  const pendingSecond = Promise.withResolvers<Response>();
+  const { link, calls } = makeOrderLink((call) => {
+    if (call.messageId === MSG_2) return pendingSecond.promise;
+    return Promise.resolve(errorSendRes(503, "TERMINAL_NOT_READY", true));
+  });
+  const outbound = new OutboundSendStore(() => null);
+  outbound.enqueue({ messageId: MSG_1, agentId: AGENT_A, expectedStatus: "idle", text: "first", imageIds: [] }, link);
+  const unsubscribe = outbound.subscribe(() => {
+    unsubscribe();
+    outbound.cancel(AGENT_A, MSG_1);
+  });
+  outbound.enqueue({ messageId: MSG_2, agentId: AGENT_A, expectedStatus: "idle", text: "second", imageIds: [] }, link);
+
+  await vi.advanceTimersByTimeAsync(600);
+  expect(calls.filter((c) => c.messageId === MSG_2)).toHaveLength(1);
+  pendingSecond.resolve(okSendRes(MSG_2, AGENT_A));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(outbound.hasUnsent()).toBe(false);
+});
