@@ -1,98 +1,23 @@
 // 提醒服务的接线：看板事件 → 规则引擎 → 看板 SSE 与手机推送，加上订阅、在用看板、换钥、停服。
 // 存储、登录服务、事件总线都用真的（内存库），看板用内存桩，推送出口用假推送服务；规则窗长用默认值，走假时钟。
 // 「没推」的断言一律跟在一条应当推到的后面看完整清单：两条走同一条异步路径，先发的若误推会排在前面。
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { AgentIdSchema, DeviceIdSchema, type DeviceId, type PushDeliveryAlertEvent, type Segment5BoardEvent } from "@orca-board/contract";
-import { expect, it, onTestFinished, vi } from "vitest";
-import { createNoopLogger } from "../adapters/logger.ts";
-import { createSqliteStore } from "../adapters/sqlite-store.ts";
+import { AgentIdSchema } from "@orca-board/contract";
+import { expect, it, vi } from "vitest";
 import { createVapidKeyStore } from "../adapters/vapid-key-store.ts";
-import { createBrowserKeys, createFakePushService, pairPushDevice } from "../testing/web-push-test-fixture.ts";
 import { agentEntry, setupAlertClock } from "./alert-rule-engine-test-fixture.ts";
-import { createAlertsService, type AlertsServiceOptions, type StartServerAlertsOptions } from "./alerts-service.ts";
-import { createAuthService } from "./auth-service.ts";
-import { createMemoryBoard } from "./board-service-memory-test-fixture.ts";
-import { createBoardEventBus } from "./event-bus.ts";
+import {
+  DAY_MS,
+  LAPTOP,
+  PHONE,
+  PHONE_TWO,
+  SETTLED_MS,
+  expectPushes,
+  flushAlertIo,
+  makeDataDir,
+  startAlerts,
+} from "./alerts-service-test-fixture.ts";
 
 setupAlertClock();
-
-const PHONE = DeviceIdSchema.parse("dev:test-phone");
-const LAPTOP = DeviceIdSchema.parse("dev:test-laptop");
-const DAY_MS = 24 * 60 * 60 * 1000;
-/** 默认窗长下，最慢的 waiting（稳住 3 秒 + 合并 3 秒）也已发出。 */
-const SETTLED_MS = 6_000;
-
-interface StartOptions {
-  readonly env?: AlertsServiceOptions["env"];
-  readonly scanLines?: NonNullable<StartServerAlertsOptions["privacy"]>["scanLines"];
-}
-
-function makeDataDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "orca-alerts-service-"));
-  onTestFinished(() => { rmSync(dir, { recursive: true, force: true }); });
-  writeFileSync(join(dir, "private.toml"), "# empty\n", "utf8");
-  return dir;
-}
-
-interface RecordedLogEntry { readonly event: string; readonly fields: Readonly<Record<string, unknown>> }
-
-function startAlerts({ env, scanLines = () => Promise.resolve({ kind: "clean" }) }: StartOptions = {}) {
-  const dataDir = makeDataDir();
-  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
-  const warnings: string[] = [];
-  const logs: RecordedLogEntry[] = [];
-  const record = (event: string, fields: Readonly<Record<string, unknown>> = {}): void => { logs.push({ event, fields }); };
-  const logger = { ...createNoopLogger(), operation: record, info: record, warn: (e: string, f: Readonly<Record<string, unknown>> = {}) => { warnings.push(e); record(e, f); } };
-  const authService = createAuthService({ store, logger, credentialFileStore: null, ownerTokenOverride: null });
-  const eventBus = createBoardEventBus({ store, retentionMaxEvents: 50, retentionMaxHours: 24 });
-  const board = createMemoryBoard();
-  const push = createFakePushService(201);
-  const service = createAlertsService({
-    dataDir, ...(env !== undefined ? { env } : {}), store, authService, boardService: board.service, eventBus, logger,
-    alerts: { pushFetch: push.fetch, privacy: { privateConfigPath: join(dataDir, "private.toml"), scanLines } },
-  });
-  const stream = collectBoardAlerts(eventBus.subscribe(undefined, { getSnapshotProjects: () => [], getLiveAgents: () => [] }));
-  onTestFinished(async () => { service.close(); eventBus.closeAllSubscribers(); await stream.ended; store.close(); });
-  return {
-    service, store, authService, board, push, warnings, logs, alerted: stream.alerted, deliveryAlerts: stream.deliveryAlerts,
-    /** 配对一台设备并登记订阅，返回推送地址。 */
-    subscribe: (deviceId: DeviceId, clientKind: "mobile" | "desktop" = "mobile", label = "first"): string => {
-      if (store.getDevice(deviceId) === null) pairPushDevice(store, deviceId);
-      const endpoint = `https://web.push.apple.com/${deviceId.slice(4)}-${label}`;
-      service.subscribePush(deviceId, { endpoint, keys: createBrowserKeys(), clientKind });
-      return endpoint;
-    },
-  };
-}
-
-interface BoardAlerts {
-  /** 每条提醒一项：`类型:说到的 AI`，合并的几个 AI 按编号排。 */
-  readonly alerted: readonly string[];
-  readonly deliveryAlerts: readonly PushDeliveryAlertEvent[];
-  readonly ended: Promise<void>;
-}
-
-/** 一直读看板事件流到它关掉，记下提醒和推送失效告警。 */
-function collectBoardAlerts(events: AsyncIterable<Segment5BoardEvent>): BoardAlerts {
-  const alerted: string[] = [];
-  const deliveryAlerts: PushDeliveryAlertEvent[] = [];
-  const read = async (): Promise<void> => {
-    for await (const event of events) {
-      if (event.kind === "alert_triggered") alerted.push(`${event.severity}:${event.items.map((item) => item.agentId).sort().join(",")}`);
-      if (event.kind === "push_delivery_alert") deliveryAlerts.push(event);
-    }
-  };
-  return { alerted, deliveryAlerts, ended: read() };
-}
-
-/** 等推送清单正好是 `expected`（每条的地址和紧急程度：新回复 normal，其余 high）。 */
-async function expectPushes(push: ReturnType<typeof createFakePushService>, expected: readonly (readonly [string, "normal" | "high"])[]): Promise<void> {
-  await vi.waitFor(() => {
-    expect(push.requests.map(({ url, init }) => [url, new Headers(init.headers).get("urgency")])).toEqual(expected);
-  });
-}
 
 it("钥匙来自环境变量时拒绝换钥", () => {
   const { publicKey, privateKey } = createVapidKeyStore({ dataDir: makeDataDir() }).load();
@@ -160,16 +85,20 @@ it.each(["removed", "terminal_finished"] as const)("AI 出错还没稳住，终�
 });
 
 it("两个 AI 同时出错：看板一条合并提醒，手机只推一条", async () => {
-  const { board, push, alerted, subscribe } = startAlerts();
+  const { dataDir, board, push, alerted, subscribe } = startAlerts();
   const phone = subscribe(PHONE);
   board.reconcile([]);
   board.upsert(agentEntry("m1:t1", "error"));
   board.upsert(agentEntry("m1:t2", "error"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
   expect(alerted).toEqual(["error:m1:t1,m1:t2"]);
+  await flushAlertIo(dataDir);
+  await expectPushes(push, [[phone, "high"]]);
 
   board.upsert(agentEntry("m1:t3", "new_reply"));
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await flushAlertIo(dataDir);
+  expect(alerted).toEqual(["error:m1:t1,m1:t2", "new_reply:m1:t3"]);
   await expectPushes(push, [[phone, "high"], [phone, "normal"]]);
 });
 
@@ -306,8 +235,6 @@ it("往看板发提醒时出错不崩，记 alerts_sse_emit_failed 警告", asyn
   expect(warnings).toContain("alerts_sse_emit_failed");
   expect(alerted).toEqual([]);
 });
-
-const PHONE_TWO = DeviceIdSchema.parse("dev:test-phone-two");
 
 it("发提醒记 alerts_web_push_sent：覆盖三种 AI 单条与多 AI 合成（agentId 为 null）、种类和发到几台，标题正文与名字一个字都不记", async () => {
   const { board, push, logs, subscribe } = startAlerts();
