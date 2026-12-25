@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { stripVTControlCharacters } from "node:util";
 import { filterLintableChangedFiles, inspectPushGitScope } from "./check-push-git.ts";
@@ -12,7 +12,9 @@ import {
 } from "./check-push-runner.ts";
 import { isEnoentError, runCliIfMain } from "../check-shared.ts";
 
-const REPO_ROOT = resolve(import.meta.dirname, "../../..");
+const REPO_ROOT = process.cwd();
+const TIMEOUT_EXIT_CODE = 124;
+const LAUNCH_FAILURE_EXIT_CODE = 125;
 const RELATIVE_FILE_WITH_DIR_PART =
   "(?:\\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\\.[A-Za-z][A-Za-z0-9]{0,9}(?::\\d+(?::\\d+)?|\\(\\d+,\\d+\\))?";
 const ROOT_REPO_FILE_PART =
@@ -204,6 +206,12 @@ function normalizeExitCode(records: readonly CompletedStepRecord[]): number {
   if (failed.length === 0) {
     return 0;
   }
+  const allLaunchFailures = failed.every(
+    (item) => !item.outcome.ok && item.outcome.failureKind === "launch",
+  );
+  if (allLaunchFailures) {
+    return LAUNCH_FAILURE_EXIT_CODE;
+  }
   if (failed.length === 1) {
     const only = failed[0];
     if (
@@ -211,7 +219,9 @@ function normalizeExitCode(records: readonly CompletedStepRecord[]): number {
       !only.outcome.ok &&
       only.outcome.exitCode !== null &&
       only.outcome.exitCode > 0 &&
-      only.outcome.exitCode <= 255
+      only.outcome.exitCode <= 255 &&
+      only.outcome.exitCode !== TIMEOUT_EXIT_CODE &&
+      only.outcome.exitCode !== LAUNCH_FAILURE_EXIT_CODE
     ) {
       return only.outcome.exitCode;
     }
@@ -264,6 +274,12 @@ function printFinalSummary(records: readonly CompletedStepRecord[], totalElapsed
 }
 
 async function runCli(): Promise<void> {
+  if (!existsSync(join(REPO_ROOT, "node_modules"))) {
+    process.stderr.write("[check-push] 没装依赖（缺少 node_modules），跳过推送前检查，GitHub 上还会查。\n");
+    process.exitCode = LAUNCH_FAILURE_EXIT_CODE;
+    return;
+  }
+
   const totalStart = performance.now();
   const gitScope = await inspectPushGitScope(REPO_ROOT);
   if (!gitScope.ok) {
