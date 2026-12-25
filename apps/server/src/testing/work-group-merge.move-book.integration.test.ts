@@ -98,6 +98,19 @@ describe("账写不进去就不移出", () => {
   });
 });
 
+describe("一张都没挪", () => {
+  it("前面只有在跑的：不说往前排成了", async () => {
+    const github = createQueueFakeGithub({ entries: [{ prNumber: 10, state: "AWAITING_CHECKS" }] });
+    const res = await adapterFor(github).executePullRequestMerge({
+      remote: MERGE_REMOTE, pr: MERGE_PR, retryAttempts: 1, retryBackoffSeconds: 1, moveForward: true,
+    });
+    expect(github.dequeueCalls()).toEqual([]);
+    expect(res.movedForward).toBe(false);
+    expect(res.queuePosition).toBe(2);
+    expect(res.message).toContain("was not moved forward");
+  });
+});
+
 describe("最后那一眼没看成", () => {
   it("挪完读不到队列：说没看成，不说往前排成了、不填位置", async () => {
     const github = createQueueFakeGithub({ entries: QUEUE });
