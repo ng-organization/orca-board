@@ -62,6 +62,7 @@ it("路径带空格、引号、美元括号、星号，又经过已经消失的�
   expect(keys()).toEqual(["/kept"]);
 });
 
+// test-guard-reason: root 下 chmod 0o000 对进程仍可读写，无法模拟无权限目录
 it.skipIf(process.getuid?.() === 0)("上一级目录没有权限、看不出在不在的，条目保留", async () => {
   const locked = join(root, "locked");
   const [hidden, gone] = [join(locked, "wt"), join(root, "gone")];

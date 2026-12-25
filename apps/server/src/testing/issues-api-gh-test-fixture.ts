@@ -1,4 +1,4 @@
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { delimiter, join } from "node:path";
 import { parseJson } from "@orca-board/contract";
@@ -229,8 +229,10 @@ export function writeFakeGhBin(root: string, options: { readonly installed: bool
   if (realGit.length > 0 && !existsSync(join(binDir, "git"))) symlinkSync(realGit, join(binDir, "git"));
   if (options.installed) {
     const ghPath = join(binDir, "gh");
-    writeFileSync(ghPath, `#!${process.execPath}\n${FAKE_GH_SOURCE}`, { encoding: "utf8", mode: 0o755 });
-    chmodSync(ghPath, 0o755);
+    const ghTmp = `${ghPath}.${String(process.pid)}.tmp`;
+    writeFileSync(ghTmp, `#!${process.execPath}\n${FAKE_GH_SOURCE}`, { encoding: "utf8", mode: 0o755 });
+    chmodSync(ghTmp, 0o755);
+    renameSync(ghTmp, ghPath);
   }
   const path = [binDir, ...original.filter((dir) => !isExecutable(join(dir, "gh")))].join(delimiter);
   const logFile = join(binDir, "calls.jsonl");

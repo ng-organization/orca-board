@@ -6,7 +6,7 @@ import {
 // 先用关键字筛文件，筛中的才解析语法树。关键字只挑「语法树上报出来就一定写着」的字，所以不比语法树窄；
 // 唯一的例外是把关键字本身拆成两截再拼（"write" + "File"），不管。
 
-export interface ProbeFileProblem { readonly file: string; readonly line: number; readonly kind: "script-write" | "polled-file-write" | "stale-exemption"; readonly target: string; readonly message: string }
+export interface ProbeFileProblem { readonly file: string; readonly line: number; readonly kind: "script-write" | "polled-file-write" | "exec-file-write" | "stale-exemption"; readonly target: string; readonly message: string }
 export interface ProbeFileExemption { readonly file: string; readonly target: string; readonly reason: string }
 interface SourceFile { readonly file: string; readonly src: string }
 interface ScriptCall { readonly index: number; readonly fn: string; readonly arg: string }
@@ -82,6 +82,91 @@ function directPolledWrites({ file, src }: SourceFile, body: readonly AstNode[],
   };
   const top = new Set<string>();
   body.forEach((n) => { walk(n, top); });
+  return problems;
+}
+
+const EXEC_CALLEE_RE = /^(?:execFile|execFileSync|spawn|spawnSync|exec|execSync|fork)$/u;
+const EXEC_WORD_RE = /\b(?:execFile|execFileSync|spawn|spawnSync|exec|execSync|fork)\b/u;
+
+function isAstNode(value: unknown): value is AstNode {
+  return typeof value === "object" && value !== null && "type" in value && "start" in value && "end" in value;
+}
+
+function nodeProp(node: AstNode, key: string): AstNode | null {
+  const value = node[key];
+  return isAstNode(value) ? value : null;
+}
+
+function hasExecuteMode(options: AstNode | undefined): boolean {
+  if (options?.type !== "ObjectExpression") return false;
+  return asList(options["properties"]).some((prop) => {
+    if (prop.type !== "Property") return false;
+    const key = nodeProp(prop, "key");
+    if (key === null) return false;
+    const keyName = key.type === "Identifier" ? strProp(key, "name") : strProp(key, "value");
+    if (keyName !== "mode") return false;
+    const val = nodeProp(prop, "value");
+    const modeVal = val?.type === "Literal" ? val["value"] : undefined;
+    return typeof modeVal === "number" && (modeVal & 0o111) !== 0;
+  });
+}
+
+function startsWithShebang(content: AstNode | undefined): boolean {
+  if (content === undefined) return false;
+  if (content.type === "Literal") {
+    return strProp(content, "value").startsWith("#!");
+  }
+  if (content.type === "TemplateLiteral") {
+    const first = asList(content["quasis"]).at(0);
+    if (first === undefined) return false;
+    const value = first["value"];
+    const raw = typeof value === "object" && value !== null && "raw" in value && typeof value.raw === "string" ? value.raw : "";
+    return raw.startsWith("#!");
+  }
+  return false;
+}
+
+/** 写出来随后拿去执行的文件：原地写可执行文件又没有在同一作用域里 renameSync 换过去。 */
+function directExecFileWrites({ file, src }: SourceFile, body: readonly AstNode[]): readonly ProbeFileProblem[] {
+  const textOf = (n: AstNode | null | undefined): string => (n === null || n === undefined ? "" : src.slice(n.start, n.end));
+  const problems: ProbeFileProblem[] = [];
+  const checkScope = (nodes: readonly AstNode[]): void => {
+    const writes: { readonly node: AstNode; readonly target: string }[] = [];
+    const renamedSources = new Set<string>();
+    const state = { hasExec: false };
+    const collect = (n: AstNode): void => {
+      if (n.type === "CallExpression") {
+        const args = asList(n["arguments"]);
+        const { name } = calleeOf(n);
+        if (EXEC_CALLEE_RE.test(name)) state.hasExec = true;
+        if (/^rename(?:Sync)?$/u.test(name)) renamedSources.add(textOf(args[0]));
+        if (/^writeFile(?:Sync)?$/u.test(name) && (hasExecuteMode(args[2]) || startsWithShebang(args[1]))) {
+          const target = textOf(args[0]);
+          if (target !== "") writes.push({ node: n, target });
+        }
+      }
+      for (const c of childrenOf(n)) {
+        if (isFnNode(c)) checkScope(childrenOf(c));
+        else collect(c);
+      }
+    };
+    for (const n of nodes) {
+      if (isFnNode(n)) checkScope(childrenOf(n));
+      else collect(n);
+    }
+    if (!state.hasExec) return;
+    for (const { node, target } of writes) {
+      if (renamedSources.has(target)) continue;
+      problems.push({
+        file,
+        line: lineOf(src, node.start),
+        kind: "exec-file-write",
+        target,
+        message: `this writes executable file ${target} in place before executing it: ${FIX}`,
+      });
+    }
+  };
+  checkScope(body);
   return problems;
 }
 
@@ -190,9 +275,11 @@ export function scanProbeFileWrites(sources: readonly SourceFile[], exemptions: 
   const scripts = [...bodies].flatMap(([{ file, src }, body]) => scriptTexts(src, body, { inlineAll: false }).map((script) => ({ file, src, script })));
   const polled = new Set(scripts.flatMap(({ script }) => filesReadBy(script)));
   const mayWritePolled = mayWriteAny(polled);
+  const mayWriteExec = (src: string): boolean => /\bwriteFile(?:Sync)?\b/u.test(src) && EXEC_WORD_RE.test(src);
   const problems = [
     ...scripts.flatMap(({ file, src, script }) => directScriptWrites(file, src, script)),
     ...(polled.size === 0 ? [] : governed.filter(({ src }) => hidesWords(src) || mayWritePolled(src)).flatMap((s) => directPolledWrites(s, bodies.get(s) ?? parseProgram(s.file, s.src), polled))),
+    ...governed.filter(({ src }) => hidesWords(src) || mayWriteExec(src)).flatMap((s) => directExecFileWrites(s, bodies.get(s) ?? parseProgram(s.file, s.src))),
   ];
   const { kept, stale } = applyExemptions<ProbeFileProblem, ProbeFileExemption>(problems, exemptions, (item) => `${item.file} ${item.target}`);
   return [...kept, ...stale.map(({ file, target }) => ({ file, line: 1, kind: "stale-exemption" as const, target, message: `nothing writes ${target} in place any more: remove the exemption (the rule: ${FIX})` }))];

@@ -148,6 +148,7 @@ describe("ios-sim-env 安全校验与单例锁", () => {
     expect(validateOutDir(external, repo, base, {}).ok).toBe(true);
   });
 
+  // test-guard-reason: 依赖 macOS 默认大小写不敏感文件系统验证路径拦截
   it.skipIf(process.platform !== "darwin")("validateOutDir 在 macOS 大小写不敏感文件系统上拦截换大小写的仓库路径", () => {
     const base = makeTmp("repo-case");
     const repo = join(base, "my-repo");

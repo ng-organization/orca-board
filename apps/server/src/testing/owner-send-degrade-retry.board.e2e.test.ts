@@ -117,7 +117,8 @@ it("#1081 第 2 条（看板）：送终端临时失败 2 次后恢复——期�
     await expect.poll(() => sendGate.delivered.length, { timeout: 6_000 }).toBe(1);
     await expect.poll(() => ownerMessageText(view, RETRY_TEXT), { timeout: 4_000 }).toMatch(DELIVERED_ZH);
     expect(await showsRetrying(await ownerMessageScope(view, RETRY_TEXT))).toBe(false);
-    await page.waitForTimeout(1_500);
+    const dedupeWaitStart = await page.evaluate(() => performance.now());
+    await page.waitForFunction((start) => performance.now() - start >= 1_500, dedupeWaitStart);
     expect(sendGate.delivered).toEqual([RETRY_TEXT]);
   });
 });
@@ -145,10 +146,12 @@ async function cancelWhileRetrying(board: SendRetryBoard, page: Page, touch: boo
   const cancel = await findCancelButton(view, CANCEL_TEXT);
   if (touch) await cancel.tap();
   else await cancel.click();
-  await page.waitForTimeout(1_000);
+  const cancelWaitStart = await page.evaluate(() => performance.now());
+  await page.waitForFunction((start) => performance.now() - start >= 1_000, cancelWaitStart);
   const attemptsAfterCancel = sendGate.attempts;
   sendGate.failing = false;
-  await page.waitForTimeout(5_000);
+  const recoverWaitStart = await page.evaluate(() => performance.now());
+  await page.waitForFunction((start) => performance.now() - start >= 5_000, recoverWaitStart);
   return { delivered: [...sendGate.delivered], newAttempts: sendGate.attempts - attemptsAfterCancel };
 }
 

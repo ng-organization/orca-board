@@ -205,6 +205,7 @@ async function setUp(): Promise<void> {
   });
 }
 
+// test-guard-reason: 仅在 macOS 且本机已安装 claude CLI 时才能真跑沙箱联调
 describe.skipIf(SKIP_REASON !== "")(`真 Claude Code 配假模型${SKIP_REASON}`, () => {
   beforeAll(setUp);
   afterAll(() => {

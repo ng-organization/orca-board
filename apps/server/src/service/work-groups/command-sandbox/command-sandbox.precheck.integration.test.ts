@@ -32,6 +32,7 @@ async function checkOnThisMac(outerSandbox: readonly string[]): Promise<unknown>
   return result;
 }
 
+// test-guard-reason: sandbox-exec 仅在 macOS 上存在，非 macOS 环境无法真跑
 describe.skipIf(SKIP_REASON !== "")(`真跑 sandbox-exec${SKIP_REASON}`, () => {
   it("标准 5：没套别的沙箱时关得住，六样都过；工作目录不是 git 仓库也一样", async () => {
     expect(await checkOnThisMac([])).toEqual({ ok: true });

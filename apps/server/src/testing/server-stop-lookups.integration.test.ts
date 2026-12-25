@@ -1,6 +1,6 @@
 // #1388 停后台时还在认项目：stop() 返回以后没有 git 还在跑，也不再起新的。用真的本机 git，外面包一层让它慢下来并记账。
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createNoopLogger } from "../adapters/logger.ts";
@@ -32,8 +32,11 @@ it("认到一半时停：停完没有 git 还在跑，之后也不起新的", as
   execFileSync(git, ["init", "--quiet", repo]);
   const log = join(root, "git.log");
   writeFileSync(log, "");
-  writeFileSync(join(root, "bin", "git"), `#!/bin/sh\necho start >> "${log}"\nsleep ${COMMAND_SECONDS}\n"${git}" "$@"\ncode=$?\necho end >> "${log}"\nexit $code\n`);
-  chmodSync(join(root, "bin", "git"), 0o755);
+  const gitPath = join(root, "bin", "git");
+  const gitTmp = `${gitPath}.${String(process.pid)}.tmp`;
+  writeFileSync(gitTmp, `#!/bin/sh\necho start >> "${log}"\nsleep ${COMMAND_SECONDS}\n"${git}" "$@"\ncode=$?\necho end >> "${log}"\nexit $code\n`);
+  chmodSync(gitTmp, 0o755);
+  renameSync(gitTmp, gitPath);
   vi.stubEnv("PATH", `${join(root, "bin")}:${process.env["PATH"] ?? ""}`);
   const count = (word: string): number => readFileSync(log, "utf8").split("\n").filter((line) => line === word).length;
 

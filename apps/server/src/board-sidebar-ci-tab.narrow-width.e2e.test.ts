@@ -117,7 +117,7 @@ function ciProject(projectId: string, repo: string, base: number): Record<string
 
 async function openMobileCiEntry(page: Page): Promise<void> {
   await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
-  await page.waitForTimeout(300);
+  await page.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   await openBoardPage(page, "ci", { triggerPressMs: 5_000 });
 }
 

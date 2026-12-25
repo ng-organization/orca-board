@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { expect, vi } from "vitest";
@@ -122,10 +122,15 @@ function writeMultiRepoFakeGh(root: string, initial: MultiRepoGhData): MultiRepo
   const binDir = join(root, "u13-fake-gh");
   mkdirSync(binDir, { recursive: true });
   const ghPath = join(binDir, "gh");
-  writeFileSync(ghPath, `#!${process.execPath}\n${MULTI_REPO_FAKE_GH_SOURCE}`, { encoding: "utf8", mode: 0o755 });
-  chmodSync(ghPath, 0o755);
+  const ghTmp = `${ghPath}.${String(process.pid)}.tmp`;
+  writeFileSync(ghTmp, `#!${process.execPath}\n${MULTI_REPO_FAKE_GH_SOURCE}`, { encoding: "utf8", mode: 0o755 });
+  chmodSync(ghTmp, 0o755);
+  renameSync(ghTmp, ghPath);
+  const storePath = join(binDir, "repos.json");
   const writeStore = (data: MultiRepoGhData): void => {
-    writeFileSync(join(binDir, "repos.json"), JSON.stringify({ [ALPHA_SLUG]: data.alpha, [BETA_SLUG]: data.beta }), "utf8");
+    const tmp = `${storePath}.${String(process.pid)}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ [ALPHA_SLUG]: data.alpha, [BETA_SLUG]: data.beta }), "utf8");
+    renameSync(tmp, storePath);
   };
   writeStore(initial);
   return { ghPath, setData: writeStore };

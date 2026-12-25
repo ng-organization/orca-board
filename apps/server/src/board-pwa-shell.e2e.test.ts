@@ -80,7 +80,8 @@ it("第 3 条：打开过 AI 列表和对话之后，Cache Storage 里没有任�
     await target.page.getByTestId("sidebar-project-list").getByTestId("agent-open-m1:t1").click();
     await target.page.getByText("Ready for review").waitFor({ state: "visible", timeout: 8_000 });
     // 查的是「没有」：给 Service Worker 把手上的缓存写完留一点时间，免得赶在它写进去之前就查了。
-    await target.page.waitForTimeout(1_000);
+    const cacheWaitStart = await target.page.evaluate(() => performance.now());
+    await target.page.waitForFunction((start) => performance.now() - start >= 1_000, cacheWaitStart);
 
     const cachedUrls = await readCacheStorageUrls(target.page);
     expect(cachedUrls.length, "前提：Cache Storage 里存着外壳（至少一条）").toBeGreaterThan(0);

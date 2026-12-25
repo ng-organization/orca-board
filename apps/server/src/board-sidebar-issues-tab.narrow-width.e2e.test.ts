@@ -94,7 +94,7 @@ const ProjectsSchema = z.object({ projects: z.array(z.object({ id: z.string(), n
 
 async function openMobileIssuesEntry(page: Page): Promise<void> {
   await page.getByTestId("project-list").waitFor({ state: "visible", timeout: 8_000 });
-  await page.waitForTimeout(300);
+  await page.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   await openBoardPage(page, "issues", { triggerPressMs: 5_000 });
 }
 

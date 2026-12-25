@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { vi } from "vitest";
@@ -81,7 +81,9 @@ class FlakyGitImpl implements FlakyGit {
   }
 
   breakLocal(folders: BrokenFolders): void {
-    writeFileSync(this.brokenFile, JSON.stringify(folders), "utf8");
+    const tmp = `${this.brokenFile}.${String(process.pid)}.tmp`;
+    writeFileSync(tmp, JSON.stringify(folders), "utf8");
+    renameSync(tmp, this.brokenFile);
   }
 
   breakRemote(folders: BrokenFolders): void {
@@ -132,7 +134,10 @@ function installFlakyGit(root: string, core: FakeOtherGroupCore): FlakyGit {
     .replaceAll("__LOG__", () => JSON.stringify(git.callLog))
     .replaceAll("__BROKEN__", () => JSON.stringify(git.brokenFile))
     .replaceAll("__REAL_GIT__", () => JSON.stringify(realGit));
-  writeFileSync(join(binDir, "git"), source, { encoding: "utf8", mode: 0o755 });
+  const gitTarget = join(binDir, "git");
+  const gitTmp = `${gitTarget}.${String(process.pid)}.tmp`;
+  writeFileSync(gitTmp, source, { encoding: "utf8", mode: 0o755 });
+  renameSync(gitTmp, gitTarget);
   vi.stubEnv("PATH", [binDir, process.env["PATH"] ?? ""].join(delimiter));
   core.interceptExec((argv, cwd) => git.answerExec(argv, cwd));
   return git;

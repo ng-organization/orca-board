@@ -162,8 +162,11 @@ const conversationArticles = (page: Page, needle: string) =>
 /** 发送调用里等页面收到这条记录块（最多 8 秒）；等不到也照常返回发送结果，由后面的断言报错。 */
 async function waitRecordOnPage(page: Page, text: string): Promise<void> {
   const record = page.locator('[data-testid="conversation-blocks"] [data-block-id]').filter({ hasText: text });
-  const deadline = Date.now() + 8_000;
-  while (Date.now() < deadline && (await record.count()) === 0) await page.waitForTimeout(50);
+  try {
+    await record.first().waitFor({ state: "attached", timeout: 8_000 });
+  } catch (err: unknown) {
+    if (!(err instanceof Error && err.name === "TimeoutError")) throw err;
+  }
 }
 
 interface FakeTerminalDeps {

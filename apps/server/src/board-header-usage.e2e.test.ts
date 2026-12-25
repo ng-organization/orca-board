@@ -250,7 +250,8 @@ async function expectQuietOfflineReturn(win: HeaderWindow): Promise<void> {
   await dispatchVisibility(win.page, "hidden");
   await dispatchVisibility(win.page, "visible");
   await expect.poll(() => win.quotaAsks("main"), { message: "切回来重拉了一次额度", timeout: 4_000 }).toBeGreaterThan(asked);
-  await win.page.waitForTimeout(2_500);
+  const quietWaitStart = await win.page.evaluate(() => performance.now());
+  await win.page.waitForFunction((start) => performance.now() - start >= 2_500, quietWaitStart);
   expect.soft(await readAlarmBars(win.page), "没有报错红条、断网黄条或别的 role=alert 横幅").toEqual([]);
   await waitRing(win, "24%");
 }

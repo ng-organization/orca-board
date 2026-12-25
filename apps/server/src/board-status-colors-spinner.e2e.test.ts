@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import type { Locator, Page } from "playwright-core";
@@ -142,12 +142,14 @@ async function bootGithubBoard(rootDir: string): Promise<RunningServer> {
   execFileSync("git", ["-C", workDir, "remote", "add", "origin", "https://github.com/example-org/alpha-remote.git"], { stdio: "ignore" });
   const now = Date.parse("2026-12-10T09:00:00.000Z");
   const hcBin = join(rootDir, "fake-hc-idle-698");
-  writeFileSync(hcBin, fakeHcSource([{
+  const hcBinTmp = `${hcBin}.${String(process.pid)}.tmp`;
+  writeFileSync(hcBinTmp, fakeHcSource([{
     address: "t1", name: "idle-check-bot", labels: {}, parent: null, argv: ["claude"], cwd: workDir, state: "live",
     created_ms: now, status_ms: now + 1_000, title: "", turn: 1, reported: true, pid: process.pid,
     status: { state: "idle", app: "claude-code" },
     foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd: workDir },
   }]), { encoding: "utf8", mode: 0o755 });
+  renameSync(hcBinTmp, hcBin);
   chmodSync(hcBin, 0o755);
   const convFile = join(rootDir, "sess-idle-698.jsonl");
   writeFileSync(convFile, "", "utf8");
