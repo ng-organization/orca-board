@@ -32,6 +32,7 @@ afterEach(() => {
   cleanup();
   Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
+  globalThis.sessionStorage.clear();
 });
 
 const FAKE_LIAISON = "m1:t9";

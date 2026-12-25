@@ -115,6 +115,7 @@ function setViewportWidth(width: number): void {
 afterEach(() => {
   cleanup();
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
+  globalThis.sessionStorage.clear();
   setViewportWidth(1024);
 });
 

@@ -300,9 +300,8 @@ it("情形 8（有未发文字时不带 navigate、页面不重开、点提醒�
   fireEvent.change(await screen.findByTestId("composer-textarea"), { target: { value: REAL_DRAFT } });
   await act(async () => { await flushCrossThreadMessages(); });
   scene.reopenAtUrl("/");
-  await waitForOverview();
+  await expectAgentSelected(CLAUDE_COORDINATOR, "iphone_standalone");
   await act(async () => { await flushCrossThreadMessages(); await flushCrossThreadMessages(); });
-  await tapSwitchToAgentOnPhone(CLAUDE_COORDINATOR);
   const restoredTextarea = await screen.findByTestId("composer-textarea");
   expect(restoredTextarea, "页面重开后回到原来那个对话，找回的字和重开前一字不差").toHaveProperty("value", REAL_DRAFT);
   await scene.sw().deliverPush(codexPush);

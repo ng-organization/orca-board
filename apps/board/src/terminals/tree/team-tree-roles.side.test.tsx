@@ -30,6 +30,7 @@ afterEach(() => {
   Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
   setViewport(originalViewport.width, originalViewport.height);
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
+  globalThis.sessionStorage.clear();
 });
 
 const ID = { Q: "m1:t2", S: "m1:t1", L: "m1:t11", W: "m1:t12", RS: "m1:t81", SR: "m1:t82", PT: "m1:t83" } as const;
@@ -224,6 +225,7 @@ it.each(VIEW_AND_GROUP)("#1046 标准1 左栏层次（%s，旁活 groupLabel=%s�
   const [before] = layoutOf(outlineOf(listOf(view), withoutSides));
   cleanup();
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
+  globalThis.sessionStorage.clear();
 
   const specs = teamSpecs({ liaison: true, sides: true, sideGroup });
   await openBoard(view, specs);

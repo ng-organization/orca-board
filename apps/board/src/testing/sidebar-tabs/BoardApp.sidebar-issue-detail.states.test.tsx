@@ -60,6 +60,7 @@ import { openBoardPage } from "./open-board-page-test-fixture.ts";
 
 afterEach(() => {
   cleanup();
+  globalThis.sessionStorage.clear();
   setViewportWidth(1024);
 });
 

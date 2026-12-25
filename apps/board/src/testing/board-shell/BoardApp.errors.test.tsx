@@ -98,6 +98,7 @@ function createFailingMarkReadApiBundle(
 afterEach(() => {
   cleanup();
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
+  globalThis.sessionStorage.clear();
 });
 
 it("clears stored credentials and memory on 401 UNAUTHORIZED and never resurrects after failed code exchange", async () => {

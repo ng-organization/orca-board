@@ -179,7 +179,8 @@ function usePinnedDefaultNavigation(
   });
   const autoOpen = useAutoOpenFirstPinned({
     isAuthenticated: state.token !== null, hasSnapshot: state.snapshot.hasSnapshot, projects: state.snapshot.projects,
-    hasSelection: hasAnySelection || suppressAutoOpen || waitForAlertPickup || restore.hasStoredSelectionAtMount,
+    hasSelection: hasAnySelection || suppressAutoOpen || restore.hasStoredSelectionAtMount,
+    waitForAlertPickup,
     onSelectAgent: autoOpenNav.selectAgent, onSelectTerminal: autoOpenNav.selectTerminal,
   });
   const { setActiveMainPage } = state;
