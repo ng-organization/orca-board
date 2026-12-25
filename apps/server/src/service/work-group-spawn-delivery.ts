@@ -90,7 +90,8 @@ export function deliveryNextStep(after: DeliveryAftermath): string {
   if (!after.terminalStopped) {
     return "Before stopping it, look at that terminal on that machine to find where the program stopped, answer it, then retry the spawn.";
   }
-  const where = after.directory === undefined ? "" : ` in ${after.directory}`;
+  const safeDirectory = after.directory !== undefined && !after.directory.startsWith("/") ? after.directory : undefined;
+  const where = safeDirectory === undefined ? " in the same directory" : ` in ${safeDirectory}`;
   const recreate = after.directoryRemoved ? " That directory has been deleted again, so create it first." : "";
   return `The terminal has been removed. On machine "${after.machine}", start AI program "${after.programId}" by hand${where} to find where it stops.${recreate} Answer it, then retry the spawn.`;
 }

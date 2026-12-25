@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-760e7494fe086e63",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-760e7494fe086e63. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-9d251f86e7ef04e9",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-9d251f86e7ef04e9. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -8902,6 +8902,13 @@
           },
           "leadLaunched": {
             "type": "boolean"
+          },
+          "trustConfirmed": {
+            "enum": [
+              "directory",
+              "repository"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -9518,6 +9525,13 @@
                 "additionalProperties": false
               }
             ]
+          },
+          "trustConfirmed": {
+            "enum": [
+              "directory",
+              "repository"
+            ],
+            "type": "string"
           },
           "warning": {
             "type": "string",
@@ -10702,7 +10716,8 @@
           },
           "trustConfirmed": {
             "enum": [
-              "directory"
+              "directory",
+              "repository"
             ],
             "type": "string"
           }
@@ -11079,7 +11094,8 @@
           },
           "trustConfirmed": {
             "enum": [
-              "directory"
+              "directory",
+              "repository"
             ],
             "type": "string"
           },

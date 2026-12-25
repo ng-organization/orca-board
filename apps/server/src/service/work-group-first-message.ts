@@ -16,6 +16,10 @@ export interface FirstMessageOutcome {
   readonly trustConfirmed?: TrustConfirmed;
 }
 
+export interface MemberFirstMessageOutcome extends FirstMessageOutcome {
+  readonly warning?: string;
+}
+
 /** herdr-core refuses while the output of a program has not settled; nothing was typed then. */
 function isRefusedAsStarting(err: unknown): boolean {
   return extractHerdrRpcErrorKind(err) === "unavailable" && err instanceof Error && err.message.includes("still starting");
@@ -30,6 +34,13 @@ interface WatchedSending {
   readonly failedWith: () => string | null;
   /** Set when nothing was sent because a dialog was in the way. */
   readonly stoppedAt: () => LaunchStoppedError | null;
+}
+
+function lookBeforeSend(params: StartupDialogParams, confirmed: boolean): () => Promise<LaunchStoppedError | null> {
+  return async () => {
+    const stop = await findDialogBeforeSending(params, confirmed);
+    return stop === null ? null : startupStopError(stop, params.address, await readLaunchedState(params));
+  };
 }
 
 /** The same port, looking for a dialog before each send and noting how far sending got. */
@@ -64,16 +75,31 @@ function nameFailure(reached: SendingReached, state: string): DeliveryFailure {
 }
 
 /**
+ * Gets the first message to a freshly spawned group member: past its opening dialogs, sent once it takes input, taken up.
+ * Keeps `deliverSpawnPrompt`'s own delivery failure wording while rethrowing any `LaunchStoppedError` from a dialog.
+ */
+export async function deliverMemberFirstMessage(params: FirstMessageParams): Promise<MemberFirstMessageOutcome> {
+  const { herdrClient, address, prompt, program } = params;
+  const trustConfirmed = await passStartupDialogs(params);
+  const sending = watchSending(params.herdrDispatch, lookBeforeSend(params, trustConfirmed !== null));
+  const warning = await deliverSpawnPrompt({ herdrClient, herdrDispatch: sending.port, address, prompt, program }).catch((err: unknown) => {
+    const stopped = sending.stoppedAt();
+    throw stopped ?? err;
+  });
+  return {
+    ...(warning !== undefined ? { warning } : {}),
+    ...(trustConfirmed !== null ? { trustConfirmed } : {}),
+  };
+}
+
+/**
  * Gets the first message to a freshly started program, whoever started it: past its opening dialogs, sent once it takes
  * input, taken up. Throws a LaunchStoppedError otherwise; the caller then rolls back and reports it.
  */
 export async function deliverFirstMessage(params: FirstMessageParams): Promise<FirstMessageOutcome> {
   const { herdrClient, address, prompt, program } = params;
   const trustConfirmed = await passStartupDialogs(params);
-  const sending = watchSending(params.herdrDispatch, async () => {
-    const stop = await findDialogBeforeSending(params, trustConfirmed !== null);
-    return stop === null ? null : startupStopError(stop, address, await readLaunchedState(params));
-  });
+  const sending = watchSending(params.herdrDispatch, lookBeforeSend(params, trustConfirmed !== null));
   let warning: string | undefined;
   try {
     warning = await deliverSpawnPrompt({ herdrClient, herdrDispatch: sending.port, address, prompt, program });

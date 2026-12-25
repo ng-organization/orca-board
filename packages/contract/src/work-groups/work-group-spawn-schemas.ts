@@ -7,6 +7,7 @@ import { RoleIdSchema } from "../shared/vocabulary.ts";
 import { SlotScopeSchema } from "./slot-schemas.ts";
 import {
   FallbackSelectionSchema,
+  TrustConfirmedSchema,
   WorkGroupDocGroupIdSchema,
   WorkGroupTerminalRefSchema,
 } from "./work-group-schemas.ts";
@@ -142,6 +143,7 @@ export const SpawnWorkGroupOutputSchema = z.strictObject({
   accountSelection: AccountSelectionRecordSchema.optional(),
   /** Present only for a role with `command_sandbox` on. */
   commandSandbox: SpawnCommandSandboxSchema.optional(),
+  trustConfirmed: TrustConfirmedSchema.optional(),
   warning: z.string().min(1).max(2000).optional(),
 });
 export type SpawnWorkGroupOutput = z.infer<typeof SpawnWorkGroupOutputSchema>;

@@ -5,6 +5,7 @@
 import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import { SpawnDeliveryError } from "./work-group-spawn-delivery.ts";
 
 /** What a freshly started program can be stopped at. */
 const STARTUP_STOPS = {
@@ -13,7 +14,9 @@ const STARTUP_STOPS = {
     "the program is stopped at a trust dialog whose directory does not match the one of this launch: it covers a parent directory; start from the repository root, or confirm it once by hand",
   trust_unverified: "the program is stopped at a trust dialog whose directory could not be verified to match the one of this launch",
   trust_worktree:
-    "the program is stopped at a trust dialog opened from a git worktree, which would trust the whole repository and is not confirmed automatically; confirm it once by hand",
+    "the program is stopped at a trust dialog opened from a git worktree whose repository project could not be verified; confirm it once by hand",
+  trust_other_project:
+    "the program is stopped at a trust dialog opened from a git worktree whose repository does not match the project of this launch",
   trust_home: "the program is stopped at a trust dialog that covers the home directory, which is never confirmed automatically",
   trust_unknown_wording: "the program is stopped at a trust dialog that has a wording or layout that cannot be confirmed automatically",
   trust_contradicted:
@@ -52,7 +55,7 @@ export type DeliveryFailure = keyof typeof DELIVERY_FAILURES;
 type WorthSeeing = "dialog" | "program" | "nothing";
 
 /** A launch that ended for a known reason; the message holds nothing that may not be shown. */
-export class LaunchStoppedError extends Error {
+export class LaunchStoppedError extends SpawnDeliveryError {
   readonly worthSeeing: WorthSeeing;
   constructor(message: string, worthSeeing: WorthSeeing) {
     super(message);

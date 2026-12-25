@@ -8,6 +8,7 @@ import {
 import { RoleIdSchema } from "../shared/vocabulary.ts";
 import type { HerdrDocName } from "./slot-schemas.ts";
 import {
+  TrustConfirmedSchema,
   WorkGroupInboxEntrySchema,
   WorkGroupTerminalRefSchema,
 } from "./work-group-schemas.ts";
@@ -30,10 +31,6 @@ export const DispatchWorkGroupsInputSchema = z.strictObject({
 export type DispatchWorkGroupsInput = z.infer<
   typeof DispatchWorkGroupsInputSchema
 >;
-
-/** What a launch trusted by confirming the trust dialog on its own: just the directory it was started in. */
-export const TrustConfirmedSchema = z.enum(["directory"]);
-export type TrustConfirmed = z.infer<typeof TrustConfirmedSchema>;
 
 export const DispatchWorkGroupsOutputSchema = z.strictObject({
   dispatchId: z.string().min(1).max(120),

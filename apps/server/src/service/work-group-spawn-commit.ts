@@ -3,18 +3,20 @@ import {
   type AccountSelectionRecord, type AgentId, type FallbackSelection, type RoleIdentity, type SpawnCommandSandbox,
   type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
-import { deliverSpawnPrompt } from "./work-group-spawn-delivery.ts";
+import { deliverMemberFirstMessage, type MemberFirstMessageOutcome } from "./work-group-first-message.ts";
 import { registerSpawnedMemberInRoster } from "./work-group-roster-ops.ts";
 import { rebindSlotHolderInDoc } from "./work-group-slots.ts";
 import type { SpawnPreCheckOutcome, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
+import { SpawnDeliveryError } from "./work-group-spawn-delivery.ts";
 import type { SpawnWorkGroupDeps } from "./work-group-spawn-helpers.ts";
 import type { SpawnRollbackState } from "./work-group-spawn-rollback.ts";
 import type { StagedRoleAssets } from "./work-group-staging.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
 export interface CommitContext {
-  readonly deps: SpawnWorkGroupDeps;
+  readonly deps: SpawnWorkGroupDeps & { readonly projectResolver?: Pick<ProjectResolverPort, "resolveProject"> };
   readonly input: SpawnWorkGroupInput;
   readonly roster: WorkGroupRosterDoc;
   readonly validated: ValidatedRoleAndTarget;
@@ -95,6 +97,33 @@ async function persistCommittedMember(params: CommitContext, agentId: AgentId, t
   });
 }
 
+async function deliverCommittedMemberPrompt(params: CommitContext): Promise<MemberFirstMessageOutcome> {
+  const { program, target } = params.validated;
+  if (params.input.prompt === undefined || program.mode === "gemini_app") return {};
+  try {
+    return await deliverMemberFirstMessage({
+      herdrClient: params.deps.herdrClient,
+      herdrDispatch: params.deps.herdrDispatch,
+      logger: params.deps.logger,
+      ...(params.deps.projectResolver !== undefined ? { projectResolver: params.deps.projectResolver } : {}),
+      address: params.terminalAddress,
+      prompt: params.input.prompt,
+      program,
+      place: {
+        ...(params.input.worktree !== undefined ? { cwd: params.input.worktree.worktreePath } : {}),
+        machine: target.isLocal ? LOCAL_MACHINE_CODE : target.hcMachineName,
+        machineCode: target.machineCode,
+        projectId: params.roster.projectId,
+      },
+    });
+  } catch (err: unknown) {
+    if (err instanceof SpawnDeliveryError) {
+      params.deps.logger.warn("work_group_spawn_delivery_failed", { terminal: params.terminalAddress, reason: err.message });
+    }
+    throw err;
+  }
+}
+
 export async function commitSpawnedRole(params: CommitContext): Promise<SpawnWorkGroupOutput> {
   const { role, program, target } = params.validated;
   const { agentId, terminalId } = buildScopedIds(target.machineCode, parseHerdrAddress(params.terminalAddress).rawLocalId);
@@ -104,19 +133,11 @@ export async function commitSpawnedRole(params: CommitContext): Promise<SpawnWor
   registerAndTrackRole(params, agentId, terminalId);
   await persistCommittedMember(params, agentId, terminalId);
   params.rollbackState.step = "delivering the task";
-  const deliveryWarning = params.input.prompt !== undefined && program.mode !== "gemini_app"
-    ? await deliverSpawnPrompt({
-        herdrClient: params.deps.herdrClient,
-        herdrDispatch: params.deps.herdrDispatch,
-        address: params.terminalAddress,
-        prompt: params.input.prompt,
-        program,
-      })
-    : undefined;
+  const delivery = await deliverCommittedMemberPrompt(params);
   if (params.terminalState === "finished") {
     await params.deps.cleanupTracker.cleanupTerminalRef(params.terminalAddress, params.machineCtx);
   }
-  const warning = [params.preChecks.warning, deliveryWarning].filter((text) => text !== undefined).join("; ");
+  const warning = [params.preChecks.warning, delivery.warning].filter((text) => text !== undefined).join("; ");
   return {
     groupId: params.input.groupId,
     terminalId,
@@ -129,5 +150,6 @@ export async function commitSpawnedRole(params: CommitContext): Promise<SpawnWor
     ...(params.accountSelection !== null ? { accountSelection: params.accountSelection } : {}),
     ...(warning.length > 0 ? { warning } : {}),
     ...(params.commandSandbox !== undefined ? { commandSandbox: params.commandSandbox } : {}),
+    ...(delivery.trustConfirmed !== undefined ? { trustConfirmed: delivery.trustConfirmed } : {}),
   };
 }

@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import type { AiProgramEntry, TrustConfirmed } from "@orca-board/contract";
+import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrListResult, HerdrStatus } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import { startupStopError, type StartupStop } from "./work-group-launch-failure.ts";
 import { readStartupDialog, type TrustDialogChoice } from "./work-group-startup-screen.ts";
 import { judgeTrustDirectory, type LaunchPlace } from "./work-group-trust-directory.ts";
@@ -12,15 +14,16 @@ const REACTION_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 500;
 const MAX_CURSOR_MOVES = 3;
 /** How long the screen of a program that never reports its status has to stay the same before it counts as past. */
-const UNREPORTING_SETTLE_MS = 5_000;
+const UNREPORTING_SETTLE_MS = 1_500;
 
 export interface StartupDialogParams {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly logger: ServerLogger;
+  readonly projectResolver?: Pick<ProjectResolverPort, "resolveProject">;
   readonly address: string;
   readonly program: Pick<AiProgramEntry, "adapter" | "statusReporting">;
-  readonly place: LaunchPlace;
+  readonly place: Omit<LaunchPlace, "cwd"> & { readonly cwd?: string };
 }
 
 type Look =
@@ -41,6 +44,22 @@ interface Progress {
   atTrustDialog: boolean;
   /** The screen without a dialog that a program without status has been showing, and since when. */
   settled: { readonly screen: string; readonly sinceMs: number } | null;
+  terminalCwd: string | null;
+  terminalProjectId: string | null;
+}
+
+function effectivePlace(
+  params: StartupDialogParams,
+  fallback?: { readonly cwd: string | null; readonly projectId: string | null },
+): LaunchPlace {
+  const projectId = params.place.projectId ?? fallback?.projectId ?? undefined;
+  const projectResolver = params.place.projectResolver ?? params.projectResolver;
+  return {
+    ...params.place,
+    cwd: params.place.cwd ?? fallback?.cwd ?? "",
+    ...(projectId !== undefined ? { projectId } : {}),
+    ...(projectResolver !== undefined ? { projectResolver } : {}),
+  };
 }
 
 function classifyScreen(params: StartupDialogParams, status: HerdrStatus | null, screenLines: readonly string[]): Look {
@@ -71,18 +90,18 @@ async function readScreenLines(
 
 async function listTerminalsOutcome(
   params: Pick<StartupDialogParams, "herdrClient">,
-): Promise<{ readonly ok: true; readonly listed: HerdrListResult } | { readonly ok: false; readonly reason: "list_terminals_failed" }> {
+): Promise<{ readonly ok: true; readonly listed: HerdrListResult } | { readonly ok: false; readonly code: string }> {
   try {
     return { ok: true, listed: await params.herdrClient.listTerminals(true) };
-  } catch {
-    return { ok: false, reason: "list_terminals_failed" };
+  } catch (err: unknown) {
+    return { ok: false, code: failureCode(err) };
   }
 }
 
 /** The state to name in a report: what the program says of itself, "unreported", "exited", "gone" from the list or "unknown". */
 export async function readLaunchedState(params: Pick<StartupDialogParams, "herdrClient" | "address">): Promise<string> {
   const listRes = await listTerminalsOutcome(params);
-  if (!listRes.ok) return "unknown";
+  if (!listRes.ok) return `unknown (${listRes.code})`;
   const terminal = listRes.listed.terminals.find((item) => item.address === params.address);
   if (terminal === undefined) return "gone";
   if (terminal.state === "finished") return "exited";
@@ -114,12 +133,14 @@ function withoutScreen(params: StartupDialogParams, status: HerdrStatus | null):
 
 async function observe(params: StartupDialogParams, progress: Progress): Promise<Look> {
   const listRes = await listTerminalsOutcome(params);
-  if (!listRes.ok) return { kind: "waiting", state: "unknown", stop: "no_response", screenRead: false };
+  if (!listRes.ok) return { kind: "waiting", state: `unknown (${listRes.code})`, stop: "no_response", screenRead: false };
   const terminal = listRes.listed.terminals.find((item) => item.address === params.address);
   // A remote list may lag behind a fresh terminal once; missing twice means it is gone, which the delivery reports.
   const missedTwice = terminal === undefined && progress.missedLast;
   progress.missedLast = terminal === undefined;
   if (terminal === undefined) return missedTwice ? { kind: "past", state: "gone" } : { kind: "waiting", state: "unknown", stop: "no_response", screenRead: false };
+  progress.terminalCwd = terminal.cwd;
+  progress.terminalProjectId = terminal.labels["orca.project"] ?? null;
   if (terminal.state === "finished") return { kind: "past", state: "exited" };
   const status = terminal.reported ? (terminal.status ?? null) : null;
   // A working program is not sent to yet. After the confirmation the old dialog may still be on the screen.
@@ -153,13 +174,23 @@ async function pressKeys(
   }
 }
 
+function recordConfirmedTrust(params: StartupDialogParams, progress: Progress, choice: TrustDialogChoice): void {
+  const scope: TrustConfirmed = choice.openedFromDirectory !== null ? "repository" : "directory";
+  progress.confirmed = scope;
+  const notice = scope === "repository"
+    ? "Confirmed the trust dialog of the whole repository once."
+    : "Confirmed the trust dialog of this directory once.";
+  params.logger.info("work_group_trust_confirmed", { terminal: params.address, scope, notice });
+}
+
 /** Moves the cursor first and confirms only once the screen shows it on the consenting option, since the default one exits. */
 async function answerTrust(params: StartupDialogParams, { choice, state }: Extract<Look, { kind: "trust" }>, progress: Progress): Promise<StartupStop | null> {
   if (progress.confirmedAtMs !== null) return Date.now() - progress.confirmedAtMs >= REACTION_TIMEOUT_MS ? "trust_no_reaction" : null;
   if (choice === null || choice.consentOptionIndex === null || choice.cursorOptionIndex === null) {
     return "trust_unknown_wording";
   }
-  const refusal = await judgeTrustDirectory(params.herdrClient, params.place, choice);
+  const place = effectivePlace(params, { cwd: progress.terminalCwd, projectId: progress.terminalProjectId });
+  const refusal = await judgeTrustDirectory(params.herdrClient, place, choice);
   if (refusal !== null) return refusal;
   // Checking the directories took a while: press only when the very same dialog, cursor included, is still there.
   const now = await lookOnce(params, progress);
@@ -175,8 +206,7 @@ async function answerTrust(params: StartupDialogParams, { choice, state }: Extra
   // Set before the key goes out: when sending fails it may still have arrived, so it is never pressed again.
   progress.confirmedAtMs = Date.now();
   if (!(await pressKeys(params, ["enter"])).ok) throw startupStopError("trust_press_failed", params.address, state);
-  progress.confirmed = "directory";
-  params.logger.info("work_group_trust_confirmed", { terminal: params.address, notice: "Confirmed the trust dialog of this directory once." });
+  recordConfirmedTrust(params, progress, choice);
   return null;
 }
 
@@ -192,7 +222,10 @@ function stopAtDeadline(seen: Look, progress: Progress): StartupStop {
  * Returns what was confirmed, for whoever launched it to pass on, or null.
  */
 export async function passStartupDialogs(params: StartupDialogParams): Promise<TrustConfirmed | null> {
-  const progress: Progress = { confirmedAtMs: null, confirmed: null, cursorMoves: 0, suspected: null, missedLast: false, atTrustDialog: false, settled: null };
+  const progress: Progress = {
+    confirmedAtMs: null, confirmed: null, cursorMoves: 0, suspected: null, missedLast: false,
+    atTrustDialog: false, settled: null, terminalCwd: null, terminalProjectId: null,
+  };
   const deadline = Date.now() + START_TIMEOUT_MS;
   for (;;) {
     const seen = await lookOnce(params, progress);
@@ -203,6 +236,13 @@ export async function passStartupDialogs(params: StartupDialogParams): Promise<T
     if (Date.now() + POLL_INTERVAL_MS > deadline) throw startupStopError(stop ?? stopAtDeadline(seen, progress), params.address, seen.state);
     await new Promise((resolve) => { setTimeout(resolve, POLL_INTERVAL_MS); });
   }
+}
+
+async function resolveFallbackPlace(params: StartupDialogParams): Promise<LaunchPlace> {
+  if (params.place.cwd !== undefined && params.place.projectId !== undefined) return effectivePlace(params);
+  const listRes = await listTerminalsOutcome(params);
+  const terminal = listRes.ok ? listRes.listed.terminals.find((item) => item.address === params.address) : undefined;
+  return effectivePlace(params, { cwd: terminal?.cwd ?? null, projectId: terminal?.labels["orca.project"] ?? null });
 }
 
 /**
@@ -217,6 +257,9 @@ export async function findDialogBeforeSending(params: StartupDialogParams, confi
   if (screenLines === null) return "screen_unreadable";
   const dialog = readStartupDialog({ adapter: params.program.adapter, status: null, screenLines });
   if (dialog === null) return null;
-  if (confirmed && dialog.kind === "trust" && dialog.choice !== null && (await judgeTrustDirectory(params.herdrClient, params.place, dialog.choice)) === null) return null;
+  if (confirmed && dialog.kind === "trust" && dialog.choice !== null) {
+    const place = await resolveFallbackPlace(params);
+    if ((await judgeTrustDirectory(params.herdrClient, place, dialog.choice)) === null) return null;
+  }
   return dialog.kind === "trust" || dialog.kind === "trust_contradicted" ? "trust_late" : dialog.kind;
 }
