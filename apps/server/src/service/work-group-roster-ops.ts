@@ -32,6 +32,7 @@ import { DocBackendUnavailableError, casUpdateDoc, readDocOrNull } from "./work-
 import { parseRoleLabelOrDefault } from "./work-group-inbox.ts";
 import { notifyInboxChanged } from "./work-group-inbox-changes.ts";
 import { releaseGroupHoldersInDoc } from "./work-group-slots.ts";
+import { deleteTicketTablesAndUnusedSnapshots, writeInitialTicketTables } from "./work-group-ticket-tables.ts";
 import {
   buildMachineLookupFromViews,
   resolveTerminalRef,
@@ -133,6 +134,13 @@ export async function startWorkGroupInDocs(ctx: RosterOpContext, input: StartWor
     herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,
     docName: workGroupInboxDocName(roster.groupId), parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
     mutate: (current) => ({ nextDoc: current ?? { groupId: roster.groupId, entries: [] }, shouldWrite: current === null, result: undefined }),
+  });
+  await writeInitialTicketTables({
+    herdrClient: ctx.herdrClient,
+    herdrDispatch: ctx.herdrDispatch,
+    groupId: roster.groupId,
+    issueNumber: roster.issueNumber,
+    configVersion: roster.configVersion,
   });
   return { groupId: roster.groupId, configVersion: roster.configVersion, workGroup: roster };
 }
@@ -287,6 +295,13 @@ export async function disbandWorkGroupInDocs(
     herdrClient: ctx.herdrClient, herdrDispatch: ctx.herdrDispatch,
     docName: workGroupInboxDocName(input.groupId), parseDoc: (raw) => WorkGroupInboxDocSchema.parse(raw),
     mutate: () => ({ nextDoc: null, shouldWrite: true, result: undefined }),
+  });
+  await deleteTicketTablesAndUnusedSnapshots({
+    herdrClient: ctx.herdrClient,
+    herdrDispatch: ctx.herdrDispatch,
+    groupId: input.groupId,
+    startConfigVersion: rosterDoc.value.configVersion,
+    logger: ctx.logger,
   });
   await updateIndexDoc(ctx, input.groupId, "remove");
   notifyInboxChanged(ctx.herdrClient, { projectId: rosterDoc.value.projectId, groupId: input.groupId });

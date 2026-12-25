@@ -13,6 +13,7 @@ import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts"
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
+import { readTicketTables } from "./work-group-ticket-tables.ts";
 import {
   buildMachineLookupFromViews,
   resolveTerminalRef,
@@ -128,7 +129,13 @@ export async function readEffectiveGroupRoles(
   const rosterDoc = await readDocOrNull(herdrClient, workGroupRosterDocName(groupId), (raw) =>
     WorkGroupRosterDocSchema.parse(raw),
   );
-  return rosterDoc.value?.pinnedTables?.roles ?? fallbackRoles;
+  if (rosterDoc.value === null) return fallbackRoles;
+  const tables = await readTicketTables(herdrClient, rosterDoc.value, rosterDoc.value.issueNumber, {
+    roles: fallbackRoles,
+    aiPrograms: [],
+    workflow: [],
+  });
+  return tables.roles;
 }
 
 export function checkSpawnWorkGroupAccess(
