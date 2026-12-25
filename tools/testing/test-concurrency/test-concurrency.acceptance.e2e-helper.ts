@@ -12,7 +12,8 @@
  * 每一套都经仓库真实入口 `pnpm test` 起（cwd 是仓库根），只跑这一套的小测试、只跑 unit 工程。
  * 按文件数要名额的验收（test-concurrency.file-count.acceptance.e2e.test.ts）另用到：点名文件和加参数（StartOptions）、
  * 别的工程的小测试（addProbes 的 project）、名额账（readLeaseSlots）、测试里再起一层子 vitest（addNestedProbe）。
- * 子进程单独成进程组，收尾时先放行全部小测试再整组杀掉；删目录只删 mkdtemp 返回、前缀核对过的路径。
+ * 子进程单独成进程组（`pnpm` 另开的 `vitest` 进程组号由配置加载时记进 signals/groups），收尾时先放行全部小测试、
+ * 等主进程退出，再把记下的全部进程组停掉并等空（macOS 上 EPERM 视为组未空继续等），最后删目录；删目录只删 mkdtemp 返回、前缀核对过的路径。
  */
 import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
@@ -102,13 +103,20 @@ function buildEnv(root: string): Record<string, string> {
   return env;
 }
 
-function childConfigSource(root: string, runsDir: string): string {
-  return `import { writeFileSync } from "node:fs";
+function childConfigSource(root: string, runsDir: string, groupsDir: string): string {
+  return `import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import repoConfig from ${JSON.stringify(join(REPO_ROOT, "vitest.config.ts"))};
 const repoRoot = ${JSON.stringify(REPO_ROOT)};
 const root = ${JSON.stringify(root)};
 const runsDir = ${JSON.stringify(runsDir)};
+const groupsDir = ${JSON.stringify(groupsDir)};
+const pgid = execFileSync("ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8" }).trim();
+if (/^[0-9]+$/u.test(pgid)) {
+  mkdirSync(groupsDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(groupsDir, pgid), "", "utf8");
+}
 const base = typeof repoConfig === "function" ? await repoConfig({ command: "serve", mode: "test" }) : repoConfig;
 const anchor = (entry) => (typeof entry === "string" && !isAbsolute(entry) ? resolve(repoRoot, entry) : entry);
 const anchorTest = (test) => {
@@ -168,14 +176,14 @@ export async function createWorkspace(): Promise<Workspace> {
   const rawRoot = await mkdtemp(join(tmpdir(), WORK_PREFIX));
   const root = realpathSync(rawRoot);
   const signals = join(root, "signals");
-  for (const dir of ["bin", "tools", ...Object.values(SANDBOX_DIRS), ...["started", "finished", "release", "runs"].map((d) => join("signals", d))]) {
+  for (const dir of ["bin", "tools", ...Object.values(SANDBOX_DIRS), ...["started", "finished", "release", "runs", "groups"].map((d) => join("signals", d))]) {
     await mkdir(join(root, dir), { recursive: true, mode: 0o700 });
   }
   for (const tool of ["systemctl", "launchctl", "loginctl"]) {
     await writeFile(join(root, "bin", tool), UNREACHABLE_MANAGER, "utf8");
     await chmod(join(root, "bin", tool), 0o755);
   }
-  await writeFile(join(root, "vitest.config.mjs"), childConfigSource(root, join(signals, "runs")), "utf8");
+  await writeFile(join(root, "vitest.config.mjs"), childConfigSource(root, join(signals, "runs"), join(signals, "groups")), "utf8");
   const localEnv = buildEnv(root);
   const scrub = (text: string): string =>
     text.replaceAll(root, "<work>").replaceAll(rawRoot, "<work>").replaceAll(REPO_ROOT, "<repo>");
@@ -221,20 +229,30 @@ it(${JSON.stringify(`${PROBE_PREFIX}${suite}-nested`)}, () => {
 `, "utf8");
 }
 
+const suiteMainExited = new WeakMap<Suite, () => boolean>();
+
 /** 经 `pnpm test` 起一套，只跑这一套的小测试。 */
 export function startSuite(ws: Workspace, name: string, env: Readonly<Record<string, string>>, options: StartOptions = {}): Suite {
   const args = suiteArgs(ws, name, options);
   const child = spawn("pnpm", args, { cwd: REPO_ROOT, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
   let code: number | null | undefined;
+  let mainExited = false;
   const collect = (chunk: Buffer): void => {
     output += chunk.toString("utf8");
   };
   child.stdout.on("data", collect);
   child.stderr.on("data", collect);
+  child.once("exit", () => {
+    mainExited = true;
+  });
   const exited = new Promise<number | null>((done, fail) => {
-    child.once("error", fail);
+    child.once("error", (err) => {
+      mainExited = true;
+      fail(err);
+    });
     child.once("close", (exitCode) => {
+      mainExited = true;
       code = exitCode;
       done(exitCode);
     });
@@ -242,6 +260,7 @@ export function startSuite(ws: Workspace, name: string, env: Readonly<Record<str
   const pid = child.pid;
   if (pid === undefined) throw new Error(`could not start suite ${name}`);
   const suite: Suite = { name, pid, exited, exitCode: () => code, output: () => ws.scrub(output) };
+  suiteMainExited.set(suite, () => mainExited);
   ws.suites.push(suite);
   return suite;
 }
@@ -324,26 +343,77 @@ export function namesAnyPid(text: string, pids: ReadonlySet<number>): boolean {
   return [...pids].some((pid) => new RegExp(`(?<![0-9])${String(pid)}(?![0-9])`, "u").test(text));
 }
 
-const DISPOSE_MAIN_WAIT_MS = 5_000;
-const DISPOSE_GROUP_WAIT_MS = 5_000;
+const DISPOSE_MAIN_WAIT_MS = 2_000;
+const DISPOSE_GROUP_WAIT_MS = 4_000;
 const DISPOSE_POLL_INTERVAL_MS = 20;
 
-function killGroup(pid: number): void {
+interface GroupTarget {
+  readonly pgid: number;
+  readonly label: string;
+}
+
+function errorCode(err: unknown): unknown {
+  return err instanceof Error && "code" in err ? err.code : undefined;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function killGroup(pgid: number): void {
+  if (!Number.isInteger(pgid) || pgid <= 1) return;
   try {
-    process.kill(-pid, "SIGKILL");
+    process.kill(-pgid, "SIGKILL");
   } catch (err: unknown) {
-    if (!(err instanceof Error && "code" in err && err.code === "ESRCH")) throw err;
+    const code = errorCode(err);
+    if (code !== "ESRCH" && code !== "EPERM") throw err;
   }
 }
 
 function isGroupAlive(pgid: number): boolean {
+  if (!Number.isInteger(pgid) || pgid <= 1) return false;
   try {
     process.kill(-pgid, 0);
     return true;
   } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ESRCH") return false;
+    const code = errorCode(err);
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
     throw err;
   }
+}
+
+function hasMainExited(suite: Suite): boolean {
+  const check = suiteMainExited.get(suite);
+  return check !== undefined ? check() : suite.exitCode() !== undefined;
+}
+
+function readRecordedGroups(ws: Workspace): number[] {
+  const dir = join(ws.signals, "groups");
+  if (!existsSync(dir)) return [];
+  const pgids: number[] = [];
+  for (const entry of readdirSync(dir)) {
+    if (!/^[0-9]+$/u.test(entry)) continue;
+    const pgid = Number(entry);
+    if (Number.isInteger(pgid) && pgid > 1) pgids.push(pgid);
+  }
+  return pgids;
+}
+
+function collectGroupTargets(ws: Workspace): GroupTarget[] {
+  const byPgid = new Map<number, GroupTarget>();
+  for (const suite of ws.suites) {
+    byPgid.set(suite.pid, {
+      pgid: suite.pid,
+      label: `process group ${String(suite.pid)} (suite ${suite.name})`,
+    });
+  }
+  for (const pgid of readRecordedGroups(ws)) {
+    if (!byPgid.has(pgid)) {
+      byPgid.set(pgid, { pgid, label: `process group ${String(pgid)} (recorded)` });
+    }
+  }
+  return [...byPgid.values()];
 }
 
 async function waitForMainExit(suites: readonly Suite[], timeoutMs: number): Promise<void> {
@@ -351,7 +421,7 @@ async function waitForMainExit(suites: readonly Suite[], timeoutMs: number): Pro
   try {
     await vi.waitFor(
       () => {
-        if (suites.some((suite) => suite.exitCode() === undefined)) {
+        if (suites.some((suite) => !hasMainExited(suite))) {
           throw new Error("waiting for suite main processes to exit");
         }
       },
@@ -363,12 +433,12 @@ async function waitForMainExit(suites: readonly Suite[], timeoutMs: number): Pro
   }
 }
 
-async function waitForGroupEmpty(suite: Suite, timeoutMs: number): Promise<void> {
+async function waitForGroupEmpty(target: GroupTarget, timeoutMs: number, root: string): Promise<void> {
   await vi.waitFor(
     () => {
-      if (isGroupAlive(suite.pid)) {
+      if (isGroupAlive(target.pgid)) {
         throw new Error(
-          `process group ${String(suite.pid)} (suite ${suite.name}) still alive after ${String(timeoutMs)}ms`,
+          `${target.label} still alive after ${String(timeoutMs)}ms; workspace kept at ${root}`,
         );
       }
     },
@@ -379,8 +449,31 @@ async function waitForGroupEmpty(suite: Suite, timeoutMs: number): Promise<void>
 export async function disposeWorkspace(ws: Workspace): Promise<void> {
   for (const suite of ws.suites) await release(ws, suite.name);
   await waitForMainExit(ws.suites, DISPOSE_MAIN_WAIT_MS);
-  for (const suite of ws.suites) killGroup(suite.pid);
-  await Promise.all(ws.suites.map(async (suite) => waitForGroupEmpty(suite, DISPOSE_GROUP_WAIT_MS)));
+  const targets = collectGroupTargets(ws);
+  const errors: unknown[] = [];
+  for (const target of targets) {
+    try {
+      killGroup(target.pgid);
+    } catch (err: unknown) {
+      errors.push(
+        new Error(`kill ${target.label} failed: ${errorMessage(err)}; workspace kept at ${ws.root}`, { cause: err }),
+      );
+    }
+  }
+  const waitResults = await Promise.allSettled(
+    targets.map(async (target) => waitForGroupEmpty(target, DISPOSE_GROUP_WAIT_MS, ws.root)),
+  );
+  for (const result of waitResults) {
+    if (result.status === "rejected") errors.push(result.reason);
+  }
+  await Promise.allSettled(ws.suites.map(async (suite) => suite.exited));
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) {
+    throw new AggregateError(
+      errors,
+      `failed to dispose ${String(errors.length)} process group(s); workspace kept at ${ws.root}`,
+    );
+  }
   if (isAbsolute(ws.root) && basename(ws.root).startsWith(WORK_PREFIX)) {
     await rm(ws.root, { recursive: true, force: true });
   }
