@@ -49,12 +49,12 @@ export interface StartAlertsOptions {
   readonly pushFetch?: PushFetchFn;
 }
 
-export interface RecordedLogEntry {
+interface RecordedLogEntry {
   readonly event: string;
   readonly fields: Readonly<Record<string, unknown>>;
 }
 
-export interface BoardAlerts {
+interface BoardAlerts {
   readonly alerted: readonly string[];
   readonly deliveryAlerts: readonly PushDeliveryAlertEvent[];
   readonly ended: Promise<void>;
