@@ -1,4 +1,4 @@
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, existsSync, readFileSync } from "node:fs";
 import {
   access,
   chmod,
@@ -640,4 +640,192 @@ it("某个子命令的 -h 被信号杀掉（超时也是这样收场）时整趟
   assertCollectGitSubcommandHelps(candidate);
   await expect(candidate({ gitBin: fx.fakeGitPath, env: fx.childEnv })).rejects.toThrow();
   expect(await readNonEmptyLines(fx.helpLogPath)).toContain("echo-wish -h");
+});
+
+// 慢的子进程：留下进程号（也是“已启动”标记），等失败的那个被收走后再拖一会儿才写入
+function slowProcessLines(dir: string): readonly string[] {
+  return [
+    `printf '%s\\n' "$$" > '${dir}/slow.pid'`,
+    `while [ ! -s '${dir}/fail.pid' ]; do /bin/sleep 0.02; done`,
+    `read -r FAIL_PID < '${dir}/fail.pid'`,
+    'while kill -0 "$FAIL_PID" 2>/dev/null; do /bin/sleep 0.02; done',
+    "/bin/sleep 1",
+    `printf 'done\\n' > '${dir}/slow.written'`,
+  ];
+}
+
+// 失败的子进程：确认慢的那个已经启动，才失败
+function failingProcessLines(dir: string, failCommand: string): readonly string[] {
+  return [
+    `while [ ! -s '${dir}/slow.pid' ]; do /bin/sleep 0.02; done`,
+    `printf '%s\\n' "$$" > '${dir}/fail.pid'`,
+    failCommand,
+  ];
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === "ESRCH") return false;
+    throw err;
+  }
+}
+
+// 跑一份只含给定分支的假 git，在捕获到错误的那一刻记下慢子进程的状态
+async function collectWithSlowSibling(dir: string, caseLines: readonly string[]) {
+  const fakeGitPath = join(dir, "git");
+  await writeExecutable(fakeGitPath, [
+    "#!/bin/sh",
+    'case "$1" in',
+    `  --exec-path) printf '%s\\n' '${dir}'; exit 0 ;;`,
+    ...caseLines,
+    "esac",
+    "exit 1",
+  ]);
+  const slowPidPath = join(dir, "slow.pid");
+  const readSlowPid = (): number => Number(readFileSync(slowPidPath, "utf8").trim());
+  try {
+    return await collectGitSubcommandHelps({ gitBin: fakeGitPath, env: { HOME: dir, PATH: dir } }).then(
+      () => {
+        throw new Error("本应抛错，实际成功了");
+      },
+      (error: unknown) => ({
+        error,
+        slowWritten: existsSync(join(dir, "slow.written")),
+        slowAlive: isProcessAlive(readSlowPid()),
+      }),
+    );
+  } finally {
+    // 红的时候慢子进程还活着，收掉它，免得在收尾删目录时还在写
+    if (existsSync(slowPidPath) && isProcessAlive(readSlowPid())) {
+      process.kill(readSlowPid(), "SIGKILL");
+    }
+  }
+}
+
+it("一个子命令 -h 失败时，等还在跑的子命令结束、写完，才抛出它的错", async () => {
+  const caught = await collectWithSlowSibling(tempDir, [
+    "  --list-cmds=*) printf '%s\\n' fail-cmd slow-cmd; exit 0 ;;",
+    "  --no-pager) exit 0 ;;",
+    "  fail-cmd)",
+    ...failingProcessLines(tempDir, "kill -KILL $$"),
+    "    ;;",
+    "  slow-cmd)",
+    ...slowProcessLines(tempDir),
+    "    exit 129",
+    "    ;;",
+  ]);
+
+  expect({ slowWritten: caught.slowWritten, slowAlive: caught.slowAlive }).toEqual({
+    slowWritten: true,
+    slowAlive: false,
+  });
+  expect(String(caught.error)).toContain("git fail-cmd -h terminated by signal SIGKILL");
+});
+
+it("开头三条列命令有一条失败时，等另外的结束才抛错，且抛的是时间上最先的那个", async () => {
+  // 慢的那条排在前面，写完后自己也失败：它的错不能盖掉先发生的那个
+  const caught = await collectWithSlowSibling(tempDir, [
+    "  --no-pager)",
+    ...slowProcessLines(tempDir),
+    "    exit 1",
+    "    ;;",
+    "  --list-cmds=builtins)",
+    ...failingProcessLines(tempDir, "exit 128"),
+    "    ;;",
+    "  --list-cmds=*) exit 0 ;;",
+  ]);
+
+  expect({ slowWritten: caught.slowWritten, slowAlive: caught.slowAlive }).toEqual({
+    slowWritten: true,
+    slowAlive: false,
+  });
+  expect(String(caught.error)).toContain("git --list-cmds=builtins failed");
+});
+
+type RunPoolFn = <T, R>(
+  items: readonly T[],
+  concurrency: number,
+  task: (item: T) => Promise<R>,
+) => Promise<readonly R[]>;
+
+function assertRunPool(fn: unknown): asserts fn is RunPoolFn {
+  if (typeof fn !== "function") {
+    throw new TypeError("help-tables-test-fixture.ts 尚未导出 runPool");
+  }
+}
+
+async function loadRunPool(): Promise<RunPoolFn> {
+  const fixtureExports: Readonly<Record<string, unknown>> = await import("./help-tables-test-fixture.ts");
+  const candidate = fixtureExports["runPool"];
+  assertRunPool(candidate);
+  return candidate;
+}
+
+// 让已经排上的 promise 回调全部跑完（不靠时长）
+function drainMicrotasks(): Promise<void> {
+  return new Promise((resolvePromise) => {
+    setImmediate(resolvePromise);
+  });
+}
+
+it("runPool：一项失败、另一项还没结束时不提前抛错，且不再开新的一项", async () => {
+  const runPool = await loadRunPool();
+  const failure = new Error("第 1 项失败");
+  const first = Promise.withResolvers<string>();
+  const second = Promise.withResolvers<string>();
+  const called: string[] = [];
+  let settled = false;
+
+  const caught = runPool(["first", "second", "third"], 2, (item) => {
+    called.push(item);
+    if (item === "first") return first.promise;
+    if (item === "second") return second.promise;
+    return Promise.resolve(item);
+  })
+    .then(
+      () => {
+        throw new Error("本应抛错，实际成功了");
+      },
+      (error: unknown) => error,
+    )
+    .finally(() => {
+      settled = true;
+    });
+
+  first.reject(failure);
+  await drainMicrotasks();
+  const settledBeforeRelease = settled;
+  second.resolve("second");
+  const error = await caught;
+  await drainMicrotasks();
+
+  expect({ settledBeforeRelease, called }).toEqual({
+    settledBeforeRelease: false,
+    called: ["first", "second"],
+  });
+  expect(error).toBe(failure);
+});
+
+it("runPool：序号靠后的项先失败时抛它的错，不被序号靠前、后失败的盖掉", async () => {
+  const runPool = await loadRunPool();
+  const failedFirst = new Error("序号靠后、先失败");
+  const failedLater = new Error("序号靠前、后失败");
+  const lowIndex = Promise.withResolvers<string>();
+  const highIndex = Promise.withResolvers<string>();
+
+  const caught = runPool([lowIndex.promise, highIndex.promise], 2, (pending) => pending).then(
+    () => {
+      throw new Error("本应抛错，实际成功了");
+    },
+    (error: unknown) => error,
+  );
+
+  highIndex.reject(failedFirst);
+  await drainMicrotasks();
+  lowIndex.reject(failedLater);
+
+  expect(await caught).toBe(failedFirst);
 });
