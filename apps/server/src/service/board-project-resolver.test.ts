@@ -121,3 +121,48 @@ it("git 没问出结果时给的「其他」先照样列，但不当成「不是
   const { resolver } = setup(stateDir);
   expect(await resolver.resolveProject(inputFor(M2, "/broken"))).toEqual(RESOLVING_PROJECT_SUMMARY);
 });
+
+it("起人要等准信：排到看板前面问，没有终端在那个目录也问，但不多占那台机器的名额；看板同时问同一个目录照样当场答", async () => {
+  const { resolver, asked, folders, told } = setup();
+  resolver.setRetryActiveChecker?.((...[, cwd]) => cwd !== "/repo");
+  for (const cwd of ["/a", "/b"]) await resolver.resolveProject(inputFor(M2, cwd));
+  const waited = resolver.awaitProject(inputFor(M2, "/repo"), 10_000);
+  await settle();
+  expect(folders(), "那台机器一次还是只问一个").toEqual(["/a"]);
+  expect(await resolver.resolveProject(inputFor(M2, "/repo")), "看板不跟着等").toEqual(RESOLVING_PROJECT_SUMMARY);
+  asked.get("/a")?.resolve(repoAt(M2, "/a"));
+  await settle();
+  expect(folders()).toEqual(["/a", "/repo"]);
+  asked.get("/repo")?.resolve(repoAt(M2, "/repo"));
+  expect(await waited).toEqual(repoAt(M2, "/repo"));
+  await settle();
+  expect(folders()).toEqual(["/a", "/repo", "/b"]);
+  expect(told).toEqual([["/a", "local"], ["/repo", "local"]]);
+});
+
+it("起人等到点还没问出来：答「正在识别」，不拿以前的答案顶；之后才查失败的记日志", async () => {
+  const { resolver, asked, resolveProject, logger } = setup();
+  resolveProject.mockResolvedValueOnce(repoAt(M2, "/a"));
+  expect(await resolver.resolveProject(inputFor(M2, "/a"))).toEqual(repoAt(M2, "/a"));
+  expect(await resolver.awaitProject(inputFor(M2, "/a"), 5)).toEqual(RESOLVING_PROJECT_SUMMARY);
+  expect(logger.warn).not.toHaveBeenCalled();
+  asked.get("/a")?.reject(new TypeError("broken"));
+  await settle();
+  expect(logger.warn).toHaveBeenCalledExactlyOnceWith("board_project_lookup_failed", { machineCode: M2, reason: "TypeError" });
+});
+
+it("起人正等着时查失败：错给它，不拿以前的答案顶", async () => {
+  const { resolver, resolveProject } = setup();
+  resolveProject.mockResolvedValueOnce(repoAt(M2, "/a")).mockRejectedValueOnce(new Error("broken"));
+  await resolver.resolveProject(inputFor(M2, "/a"));
+  await expect(resolver.awaitProject(inputFor(M2, "/a"), 10_000)).rejects.toThrow("broken");
+});
+
+it("起人还排着队就收摊：马上答「正在识别」，不等到点，也不再去问", async () => {
+  const { resolver, folders } = setup();
+  await resolver.resolveProject(inputFor(M2, "/a"));
+  const waited = resolver.awaitProject(inputFor(M2, "/repo"), 60_000);
+  resolver.dispose?.();
+  expect(await waited).toEqual(RESOLVING_PROJECT_SUMMARY);
+  expect(folders()).toEqual(["/a"]);
+});

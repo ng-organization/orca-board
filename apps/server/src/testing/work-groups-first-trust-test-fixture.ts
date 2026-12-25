@@ -239,7 +239,9 @@ export async function bootClaude(h: TrustHarness, machineIds: readonly string[] 
     ...machineIds.flatMap((id) => ["[[account_bindings]]", `machine_id = "${id}"`, `account_alias = "${ALIAS}"`, 'adapter = "cswap"', 'account_ref = "1"']),
   ].join("\n");
   const projectResolver = {
-    resolveProject: ({ cwd }: { readonly cwd: string }) => Promise.resolve(resolveTrustProject(h, cwd)),
+    // 远端的目录要到那台电脑上去认；机器编号跟机器名说的不是同一台，就认不出来。
+    resolveProject: ({ cwd, machineCode, hcMachineName }: { readonly cwd: string; readonly machineCode: string; readonly hcMachineName: string | null }) =>
+      Promise.resolve((machineCode === LOCAL_MACHINE_CODE) === (hcMachineName === null) ? resolveTrustProject(h, cwd) : OTHER_PROJECT_SUMMARY),
     clearCache: () => undefined,
   };
   return (await boot(h, `${toml}\n`, h.spawn, { projectResolver })).server;
