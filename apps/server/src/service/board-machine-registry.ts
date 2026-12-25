@@ -298,6 +298,9 @@ export function withAgentMachineReachability(
       ? { defaultFolderName: summary.defaultFolderName }
       : {}),
     ...(summary.pinnedAt !== undefined ? { pinnedAt: summary.pinnedAt } : {}),
+    ...(summary.sameVendorReview !== undefined
+      ? { sameVendorReview: summary.sameVendorReview }
+      : {}),
     parentTerminalId: summary.parentTerminalId,
     roleLabel: summary.roleLabel,
     groupLabel: summary.groupLabel,

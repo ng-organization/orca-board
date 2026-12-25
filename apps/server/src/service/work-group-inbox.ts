@@ -12,7 +12,6 @@ import {
   type WorkGroupInboxEntry,
   type WorkGroupMemberRecord,
   type WorkGroupPendingQueueAdvance,
-  type WorkGroupPinnedTables,
   type WorkGroupQueueAdvanced,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
@@ -29,8 +28,10 @@ import {
   formatQueueMismatchMessage,
   matchesPendingQueueAdvance,
   omitPendingQueueAdvance,
+  resolveNextIssueConfigPatch,
   validateDoneIssueForRoster,
   wakeLeadForReport,
+  type IssueConfigSnapshot,
 } from "./work-group-queue.ts";
 import { runInReportLane } from "./work-group-report-lane.ts";
 import {
@@ -83,10 +84,7 @@ export interface DeliverReportParams extends ReportTarget {
   readonly decision?: DecideReportPayload;
   readonly listedTerminals?: readonly HerdrTerminal[];
   readonly onReportAdvanced?: (groupId: WorkGroupDocGroupId) => void;
-  readonly nextIssueConfig?: {
-    readonly configVersion: string;
-    readonly pinnedTables?: WorkGroupPinnedTables;
-  };
+  readonly nextIssueConfig?: IssueConfigSnapshot;
 }
 
 export type DeliverReportOutcome =
@@ -219,15 +217,14 @@ function beginQueuedReportCas(params: DeliverReportParams, expectedQueueHead: nu
       const dequeued = dequeueIssueFromRoster(current, expectedQueueHead);
       if (!dequeued.ok) return { nextDoc: current, shouldWrite: false, result: { status: "queue_mismatch", actualHead: dequeued.actualHead } };
       const pending: WorkGroupPendingQueueAdvance = { from: params.resolvedMember.terminalId, seq: params.seq, completedIssue: dequeued.queueAdvanced.completedIssue, nextIssue: dequeued.queueAdvanced.nextIssue, remainingIssues: dequeued.queueAdvanced.remainingIssues };
-      const refreshedConfig =
-        dequeued.queueAdvanced.nextIssue !== null && params.nextIssueConfig !== undefined
-          ? {
-              configVersion: params.nextIssueConfig.configVersion,
-              ...(current.pinnedTables !== undefined && params.nextIssueConfig.pinnedTables !== undefined
-                ? { pinnedTables: params.nextIssueConfig.pinnedTables }
-                : {}),
-            }
-          : {};
+      const refreshedConfig = resolveNextIssueConfigPatch({
+        roster: current,
+        nextIssue: dequeued.queueAdvanced.nextIssue,
+        requireCurrentCompleted: false,
+        ...(params.nextIssueConfig !== undefined ? { nextIssueConfig: params.nextIssueConfig } : {}),
+        terminals: params.listedTerminals ?? [],
+        machineCtx: params.machineCtx,
+      });
       return { nextDoc: { ...current, ...refreshedConfig, issueNumber: dequeued.issueNumber, issueQueue: dequeued.issueQueue, completedIssues: dequeued.completedIssues, pendingQueueAdvance: pending }, shouldWrite: true, result: { status: "ready", pending, leadRef: current.leadTerminalId } };
     },
   });

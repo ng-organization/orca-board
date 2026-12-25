@@ -29,6 +29,7 @@ function invalidInput(field: string, message: string): WorkGroupServiceError {
 
 interface GroupPeer extends VendorCheckPeer {
   readonly rootRoleId: string;
+  readonly issueNumber: number | null;
 }
 
 interface GroupPeerParams {
@@ -88,6 +89,14 @@ function isExcludedClosedIssueMember(
   return closedIssue !== null && closedIssue !== targetIssue;
 }
 
+function resolveMemberIssueNumber(
+  member: WorkGroupRosterDoc["members"][number],
+  terminal: HerdrTerminal | undefined,
+  roster: WorkGroupRosterDoc,
+): number | null {
+  return member.closed?.issueNumber ?? parseMemberTicket(terminal?.labels["orca.ticket"]) ?? findCleanupIssueNumber(member, roster);
+}
+
 function collectGroupPeers({ mergedRoster, terminals, roles, machineCtx, issueNumber }: GroupPeerParams): GroupPeer[] {
   const targetIssue = issueNumber ?? mergedRoster.issueNumber;
   const peers: GroupPeer[] = [];
@@ -100,7 +109,13 @@ function collectGroupPeers({ mergedRoster, terminals, roles, machineCtx, issueNu
     const aiProgram = member.aiProgram ?? member.closed?.aiProgram ?? terminal?.labels["orca.provider"] ?? defaults?.aiProgram;
     const model = member.model ?? member.closed?.model ?? terminal?.labels["orca.model"] ?? defaults?.model;
     if (aiProgram !== undefined && model !== undefined) {
-      peers.push({ roleId: member.role, rootRoleId: member.rootRoleId ?? rootRoleIdOf(member.role, roles), aiProgram, model });
+      peers.push({
+        roleId: member.role,
+        rootRoleId: member.rootRoleId ?? rootRoleIdOf(member.role, roles),
+        aiProgram,
+        model,
+        issueNumber: resolveMemberIssueNumber(member, terminal, mergedRoster),
+      });
     }
   }
   return peers;
@@ -254,8 +269,10 @@ function isSameVendorAsGroupWorker(
   if (degradedToSameVendor || !isReviewOrVerifierRole(params.role)) return false;
   const ownVendor = resolveNormalizedPeerVendor(params.role.aiProgram, params.role.model, params.aiPrograms);
   if (ownVendor === null) return false;
+  const targetIssue = params.issueNumber ?? params.mergedRoster.issueNumber;
   return peers.some(
     (peer) =>
+      (peer.issueNumber === null || peer.issueNumber === targetIssue) &&
       isWorkerPeer(peer, params.roles) &&
       resolveNormalizedPeerVendor(peer.aiProgram, peer.model, params.aiPrograms) === ownVendor,
   );
