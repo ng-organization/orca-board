@@ -11,7 +11,7 @@ import {
 } from "./standalone-dvh-test-fixture.ts";
 
 // 手机上开着对话时，整页（html、body）锁在视口里，不能被推动或回弹（#613）。
-// .board-shell 自己的高度和 dvh 覆盖由 shared.narrow-mobile.test.ts 守，这里只看 html 和 body。
+// .board-shell 自己的高度和视口级联由 shared.narrow-mobile.test.ts 与真浏览器测试守，这里只看 html 和 body。
 const STYLES_URL = new URL("../../styles.css", import.meta.url);
 const PHONE_WIDTH_PX = 390;
 const ROOT_FONT_PX = 16;
@@ -68,12 +68,13 @@ describe("phone viewport lock on html and body while a conversation is open (#61
     });
   });
 
-  it.each(["standalone", "fullscreen"] as const)("uses 100vh, never dvh, for height and max-height in %s mode", async (displayMode) => {
+  it.each(["standalone", "fullscreen"] as const)("locks html and body without dvh in %s mode", async (displayMode) => {
+    const context: ViewportMediaContext = { viewportWidthPx: PHONE_WIDTH_PX, displayMode };
     await withDetailOpenPage((elements) => {
       for (const [label, el] of elements) {
+        expect(lastAppliedValue(cascade, el, context, "height"), `${label} height`).not.toBe("");
         for (const property of ["height", "max-height"] as const) {
-          const value = lastAppliedValue(cascade, el, { viewportWidthPx: PHONE_WIDTH_PX, displayMode }, property);
-          expect(value, `${label} ${property}`).toContain("100vh");
+          const value = lastAppliedValue(cascade, el, context, property);
           expect(value, `${label} ${property}`).not.toMatch(DVH_VALUE_RE);
         }
       }

@@ -70,6 +70,7 @@ function buildApiBodies(projectId: string): ReadonlyMap<string, unknown> {
 }
 
 export interface BottomBarBoard {
+  readonly baseUrl: string;
   readonly openPhone: (locale?: string) => Promise<Page>;
   readonly openDesktop: () => Promise<Page>;
 }
@@ -98,7 +99,7 @@ async function withBottomBarBoard(body: (board: BottomBarBoard) => Promise<void>
           route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(bodies.get(decodeURIComponent(new URL(route.request().url()).pathname))) }));
         return page;
       };
-      await body({ openPhone: (locale = "zh-CN") => open(locale, PHONE, true), openDesktop: () => open("zh-CN", DESKTOP, false) });
+      await body({ baseUrl: server.baseUrl, openPhone: (locale = "zh-CN") => open(locale, PHONE, true), openDesktop: () => open("zh-CN", DESKTOP, false) });
     });
   });
 }
@@ -177,7 +178,7 @@ export async function settleMotion(page: Page): Promise<void> {
 
 const DRAWER = '[data-testid="mobile-drawer-content"]';
 const BAR = '[data-testid="sidebar-bottom-entries"]';
-const BARS = { page: `${BAR}:not(${DRAWER} *)`, drawer: `${DRAWER} ${BAR}` } as const;
+export const BARS = { page: `${BAR}:not(${DRAWER} *)`, drawer: `${DRAWER} ${BAR}` } as const;
 /** 页面里那条底栏（抽屉里的不算）；抽屉里那条用 drawerBar。 */
 export const pageBar = (page: Page): Locator => page.locator(BARS.page).filter({ visible: true });
 export const drawerBar = (page: Page): Locator => page.locator(BARS.drawer).filter({ visible: true });
