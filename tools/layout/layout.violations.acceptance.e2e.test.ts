@@ -39,8 +39,6 @@ interface ViolationCase {
   readonly hint: RegExp;
 }
 
-const PART_FILES = Object.fromEntries("abcdefghijkl".split("").map((letter) => [`${SRC}/paths/part-${letter}.ts`, MOD]));
-
 const VIOLATIONS: readonly ViolationCase[] = [
   {
     name: "第 2 条（按功能分）：src/ 下不在词表的文件夹 frobnicate/ 变红，报错指明改成词表里的功能名",
@@ -89,12 +87,6 @@ const VIOLATIONS: readonly ViolationCase[] = [
     files: { [`${SRC}/config/port-audit.e2e.test.ts`]: TEST },
     needle: "port-audit",
     hint: /(?<![\w.-])port\.e2e\.test\.ts/u,
-  },
-  {
-    name: "第 2 条（平铺上限）：一个文件夹里 13 个非测试文件变红，报错写明上限 12",
-    files: PART_FILES,
-    needle: "src/paths",
-    hint: /\b12\b/u,
   },
   {
     name: "第 2 条（平铺上限）：有子文件夹的 src/ 根上散放没登记的文件变红，报错指明移进功能文件夹",

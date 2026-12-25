@@ -2,7 +2,7 @@
 // 隔离 ORCA_HOME 下 config.toml 的内容、doctor 前后整棵沙盒的快照。全部经 setup-doctor.integration-helper.ts 的一次性沙盒跑
 // （临时 HOME + ORCA_HOME + 只含沙盒假命令与 /usr/bin:/bin 的 PATH，回环以外的外联一律拦下），绝不碰交办人真实目录、配置或外网。
 // 「setup 写好之后后台读出真实额度数」那半条在 apps/server/src/quota-setup-auto-detect.e2e.test.ts。
-// 本文件放在 config/ 而不放 testing/：apps/cli/src/testing/ 已到 24 个文件的上限（check:layout）。
+// 本文件测配置读写与额度工具探测，随 config/ 功能目录就近放置。
 //
 // 对实现只做这几条黑盒约定：
 // 1. doctor --json 里每一家的额度诊断项是带 status 和 id 的对象，id 含这一家的键（claude_code / agy / codex），

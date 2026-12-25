@@ -25,8 +25,6 @@ const BASE_RULES = [
   "@typescript-eslint/explicit-module-boundary-types",
   "sonarjs/cognitive-complexity",
   "max-depth",
-  "max-lines-per-function",
-  "max-lines",
   "orca/no-swallowed-error",
   "orca/no-direct-json-parse",
   "orca/no-coverage-ignore-comment",
@@ -74,6 +72,13 @@ const AREA_RULES: readonly { readonly file: string; readonly rules: readonly str
   { file: "vitest.config.ts", rules: [...BASE_RULES, "orca/no-test-retry"] },
 ];
 
+const EXTRA_PROBE_FILES = [
+  "apps/server/src/testing/lint-probe-test-fixture.ts",
+  "apps/board/src/lint-probe.test.tsx",
+] as const;
+
+const ALL_PROBE_FILES = [...AREA_RULES.map((area) => area.file), ...EXTRA_PROBE_FILES] as const;
+
 const RULE_OPTIONS: Readonly<Record<string, unknown>> = {
   "@typescript-eslint/consistent-type-assertions": [ERROR, { assertionStyle: "never" }],
   "@typescript-eslint/no-floating-promises": [ERROR, { ignoreVoid: false }],
@@ -92,8 +97,6 @@ const RULE_OPTIONS: Readonly<Record<string, unknown>> = {
   eqeqeq: [ERROR, "always"],
   "sonarjs/cognitive-complexity": [ERROR, 15],
   "max-depth": [ERROR, 3],
-  "max-lines-per-function": [ERROR, { max: 60, skipBlankLines: true, skipComments: true }],
-  "max-lines": [ERROR, { max: 300, skipBlankLines: true, skipComments: true }],
 };
 
 let eslint: ESLint;
@@ -135,10 +138,30 @@ for (const area of AREA_RULES) {
   });
 }
 
-it("AC2：关键规则的取值未放宽（复杂度、体积、布尔判断、断言写法等）", async () => {
+it("AC2：关键规则的取值未放宽（复杂度 15、嵌套 3、布尔判断、断言写法等在全仓各区域一字不差）", async () => {
   const rules = (await configFor("tools/quality/lint-probe.ts")).rules ?? {};
   const actual = Object.fromEntries(Object.keys(RULE_OPTIONS).map((rule) => [rule, rules[rule]]));
   expect(actual).toEqual(RULE_OPTIONS);
+
+  for (const file of ALL_PROBE_FILES) {
+    const fileRules = (await configFor(file)).rules ?? {};
+    expect(fileRules["sonarjs/cognitive-complexity"], file).toEqual([ERROR, 15]);
+    expect(fileRules["max-depth"], file).toEqual([ERROR, 3]);
+  }
+});
+
+it("#1832：业务源码、夹具与测试文件的最终生效配置均不再开启 max-lines 与 max-lines-per-function", async () => {
+  const active: string[] = [];
+  for (const file of ALL_PROBE_FILES) {
+    const fileRules = (await configFor(file)).rules ?? {};
+    for (const removedRule of ["max-lines", "max-lines-per-function"] as const) {
+      const sev = severityOf(fileRules[removedRule]);
+      if (sev !== undefined && sev !== 0 && sev !== "off") {
+        active.push(`${file} -> ${removedRule}=${JSON.stringify(fileRules[removedRule])}`);
+      }
+    }
+  }
+  expect(active).toEqual([]);
 });
 
 it("AC2：禁行内注释开关、未用禁用注释报 error、类型服务 projectService 均未改", async () => {

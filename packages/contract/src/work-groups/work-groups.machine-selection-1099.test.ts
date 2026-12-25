@@ -28,7 +28,7 @@
 //     record     能过 MachineSelectionRecordSchema 的选设备依据
 // - 断言只看 admitted 的先后、deferred / rejected 里有哪些设备与原因码，不看内部打分字段。
 // - 标准 1「packages/contract/src/config/ 零新增/修改」不写成常驻测试（钉死该目录内容会卡住以后合法改它的单），
-//   审查时用 git diff 核对；本文件只常驻检查 work-groups/ 目录的 check:layout 文件数上限。
+//   审查时用 git diff 核对；本文件只常驻检查 machine-selection.ts 落在 packages/contract/src/work-groups/。
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -174,12 +174,10 @@ describe("标准 1：MachineSelectionRecordSchema 严格拒收负载数值、真
     expect(JSON.stringify(record)).not.toMatch(/loadAvg1m|loadPerCore|availableMemoryPct|memoryPressure|hcMachineName/u);
   });
 
-  it("标准 1 machine-selection.ts 落在 packages/contract/src/work-groups/，该目录直接放的非测试文件不超过 12 个、文件总数不超过 24 个（check:layout 上限，登记用的小文件不计）", () => {
-    const files = readdirSync(join(import.meta.dirname, "."), { withFileTypes: true }).filter((entry) => entry.isFile() && !/\.part(?:\.test)?\.ts$/u.test(entry.name)).map((entry) => entry.name);
+  it("标准 1 machine-selection.ts 落在 packages/contract/src/work-groups/", () => {
+    const files = readdirSync(join(import.meta.dirname, "."), { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
     const nonTest = files.filter((name) => !TEST_FILE.test(name));
     expect(nonTest).toContain("machine-selection.ts");
-    expect(nonTest.length, nonTest.join(", ")).toBeLessThanOrEqual(12);
-    expect(files.length, files.join(", ")).toBeLessThanOrEqual(24);
   });
 });
 

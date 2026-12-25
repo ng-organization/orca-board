@@ -1,7 +1,7 @@
 // #791 验收预写：tools/layout/vocabulary.ts 功能词表增补 work-groups（对应 GLOSSARY.md「工作组」）。
 // 对应验收标准：第 1 条（词条字段与字母序）、第 2 条（FEATURE_NAME_SET 与目录结构检查放行 work-groups/）、
 // 第 3 条（既有功能词、禁用技术分类目录不删不放宽）。第 4 条看全套静态检查，不在这里。
-// 放在 tools/testing/tools-tree/ 而非 tools/layout/：后者已到平铺 24 个文件的上限。
+// 放在 tools/testing/tools-tree/：作为 tools/ 目录结构与功能词表的跨模块验收测试。
 import { describe, expect, it } from "vitest";
 import { checkBlockStructureAndNaming } from "../../layout/structure-rules.ts";
 import {
