@@ -23,6 +23,7 @@ import {
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
@@ -56,6 +57,7 @@ export interface DispatchServiceDeps {
   readonly boardService: BoardService;
   readonly store: StoragePort;
   readonly authService?: AuthService;
+  readonly projectResolver?: Pick<ProjectResolverPort, "resolveProject">;
   readonly cleanupTracker: WorkGroupCleanupTracker;
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
@@ -169,7 +171,7 @@ export async function dispatchWorkGroupsOp(
     state.tracked = true;
     const { trustConfirmed } = await deliverFirstMessage({
       ...deps, address: terminal.address, prompt: buildDispatcherInitialPrompt(role, input.event), program,
-      place: { cwd: input.cwd ?? terminal.cwd, machine: LOCAL_MACHINE_CODE },
+      place: { cwd: input.cwd ?? terminal.cwd, machine: LOCAL_MACHINE_CODE, projectId: input.projectId },
     });
     return {
       ok: true,

@@ -3,7 +3,6 @@ import {
   type AccountSelectionRecord, type AgentId, type FallbackSelection, type RoleIdentity, type SpawnCommandSandbox,
   type SpawnWorkGroupInput, type SpawnWorkGroupOutput, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
-import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
 import { deliverMemberFirstMessage, type MemberFirstMessageOutcome } from "./work-group-first-message.ts";
 import { registerSpawnedMemberInRoster } from "./work-group-roster-ops.ts";
@@ -16,7 +15,7 @@ import type { StagedRoleAssets } from "./work-group-staging.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 
 export interface CommitContext {
-  readonly deps: SpawnWorkGroupDeps & { readonly projectResolver?: Pick<ProjectResolverPort, "resolveProject"> };
+  readonly deps: SpawnWorkGroupDeps;
   readonly input: SpawnWorkGroupInput;
   readonly roster: WorkGroupRosterDoc;
   readonly validated: ValidatedRoleAndTarget;

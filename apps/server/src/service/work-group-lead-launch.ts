@@ -9,6 +9,7 @@ import {
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrTerminal } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { AuthService } from "./auth-service.ts";
 import { ensureMasterBaseTerminal, holdBaseForLaunch, type BaseTerminalFlight } from "./work-group-base-terminal.ts";
 import { buildScopedIds, parseHerdrAddress } from "./board-helpers.ts";
@@ -29,7 +30,8 @@ import { buildMachineLookupFromViews } from "./work-group-terminal-address.ts";
 
 export interface DirectLeadLaunchDeps {
   readonly ctx: RosterOpContext; readonly herdrClient: HerdrClientPort; readonly herdrDispatch: HerdrDispatchPort;
-  readonly authService?: AuthService; readonly cleanupTracker: WorkGroupCleanupTracker; readonly baseTerminalFlight?: BaseTerminalFlight;
+  readonly authService?: AuthService; readonly projectResolver?: Pick<ProjectResolverPort, "resolveProject">;
+  readonly cleanupTracker: WorkGroupCleanupTracker; readonly baseTerminalFlight?: BaseTerminalFlight;
   readonly roles: readonly RoleEntry[]; readonly aiPrograms: readonly AiProgramEntry[]; readonly accountBindings: readonly AccountBindingEntry[];
   readonly localCoreId: string | null; readonly getApiBaseUrl: () => string; readonly logger: ServerLogger;
 }
@@ -280,11 +282,14 @@ async function launchDirectLead(
     state.tracked = true;
     state.docsCreated = true;
     const started = await runLaunchStep("record", () => startWorkGroupInDocs(deps.ctx, { projectId: input.projectId, issueNumber: input.issueNumber, leadTerminalId: terminalId, groupId }, issueQueue));
-    await deliverFirstMessage({
+    const { trustConfirmed } = await deliverFirstMessage({
       ...deps, address: terminal.address, prompt: buildLeadInitialPrompt(role, input.prompt), program: validated.program,
-      place: { cwd: input.cwd ?? terminal.cwd, machine: LOCAL_MACHINE_CODE },
+      place: { cwd: input.cwd ?? terminal.cwd, machine: LOCAL_MACHINE_CODE, projectId: input.projectId },
     });
-    return { ok: true, output: { ...started, baseTerminalId: base.terminalId, leadLaunched: true } };
+    return {
+      ok: true,
+      output: { ...started, baseTerminalId: base.terminalId, leadLaunched: true, ...(trustConfirmed !== undefined ? { trustConfirmed } : {}) },
+    };
   } catch (err: unknown) {
     const leftovers = await rollbackDirectLead(deps, groupId, state);
     return { ok: false, code: "BACKEND_UNAVAILABLE", message: await reportLaunchFailure({ ...deps, err, address: state.terminalAddress, leftovers }) };

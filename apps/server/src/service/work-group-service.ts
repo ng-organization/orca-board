@@ -111,6 +111,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
       ctx, herdrClient: this.opts.herdrClient, herdrDispatch: this.opts.herdrDispatch,
       boardService: this.opts.boardService, store: this.opts.store,
       ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}),
+      ...(this.opts.projectResolver !== undefined ? { projectResolver: this.opts.projectResolver } : {}),
       cleanupTracker: this.cleanupTracker, baseTerminalFlight: this.baseTerminalFlight,
       roles: tables.roles, aiPrograms: tables.aiPrograms, accountBindings: tables.accountBindings,
       localCoreId: this.effectiveLocalCoreId(), getApiBaseUrl: this.opts.getApiBaseUrl ?? (() => ""),
@@ -171,6 +172,7 @@ class WorkGroupServiceImpl implements WorkGroupService {
   private buildSpawnDeps(identity: Identity, tables: LiveOrchestrationTables) {
     return {
       ...this.opContext(tables), ...(this.opts.authService !== undefined ? { authService: this.opts.authService } : {}),
+      ...(this.opts.projectResolver !== undefined ? { projectResolver: this.opts.projectResolver } : {}),
       cleanupTracker: this.cleanupTracker, activePendingSlotHolders: this.activePendingSlotHolders,
       activeSpawningAgentIds: this.activeSpawningAgentIds, callerIdentity: identity,
       roles: tables.roles, aiPrograms: tables.aiPrograms, workflow: tables.workflow, accountBindings: tables.accountBindings,
