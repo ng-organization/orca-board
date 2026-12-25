@@ -1,4 +1,4 @@
-// #1148 验收测试（标准 2：[limits] 账号 5 键、默认表完整性核对与目录文件上限；
+// #1148 验收测试（标准 2：[limits] 账号 5 键与默认表完整性核对；
 // 标准 1 配置加载期对接号硬禁借双保险与跨角色重叠告警）。
 //
 // 预期导出路径与精确签名：
@@ -14,8 +14,7 @@
 //   3. 对接号硬禁借：套用 ORCA_ROLE_LIAISON_ACCOUNT 环境变量之后，凡出现在 roles.liaison（主配置或备选）
 //      account_alias 中的短名，若对应 [[account_bindings]] 声明 lendable = true 直接抛 OrchestrationConfigError 报精确行号；
 //      若其他角色池内直接写了与对接重叠的短名，加载时通过可选 options.logger?.warn 或 options.onWarning 输出一条结构化告警。
-import { readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import { DEFAULT_ORCHESTRATION_LIMITS, OrchestrationLimitsSchema } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import {
@@ -27,7 +26,6 @@ import {
 
 const OVERRIDE_PATH = "/virtual/orca-1148/orchestration.toml";
 const FAKE_DEFAULTS_SOURCE = "orchestration-tables.toml";
-const CONTRACT_CONFIG_DIR = resolve(import.meta.dirname, "../../../contract/src/config");
 
 const EXPECTED_ALL_LIMITS = {
   stallMinutes: 20, backgroundWaitMinutes: 60, quotaRelaunchGapMinutes: 10, newGroupGraceSeconds: 180, supervisorIntervalSeconds: 30, gcSweepGapSeconds: 300,
@@ -129,12 +127,6 @@ it.each(OUT_OF_RANGE_CASES)("#1148 标准 2：覆盖越界 $label 报覆盖文�
   expect(issues[0]?.path).toBe(path);
 });
 
-it("#1148 标准 2：packages/contract/src/config/ 未新增任何文件（总数 <= 24，非测试 <= 12，登记用的小文件不计）", () => {
-  const files = readdirSync(CONTRACT_CONFIG_DIR, { withFileTypes: true }).filter((entry) => entry.isFile() && !/\.part(?:\.test)?\.ts$/u.test(entry.name)).map((entry) => entry.name);
-  const nonTests = files.filter((name) => !/\.test\.tsx?$/u.test(name));
-  expect(files.length, files.join(", ")).toBeLessThanOrEqual(24);
-  expect(nonTests.length, nonTests.join(", ")).toBeLessThanOrEqual(12);
-});
 
 it("#1148 标准 1：roles.liaison 短名对应绑定设 lendable = true 时抛 OrchestrationConfigError 报精确行号", async () => {
   const lines = [

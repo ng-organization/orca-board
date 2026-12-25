@@ -107,7 +107,45 @@ it("测试类规则：拦下 skip、only、无断言测试、条件断言、固�
   expect(rules).toContain("orca/no-test-retry");
 });
 
-it("复杂度与体积规则：拦下嵌套超过 3 层、高认知复杂度、单函数超过 60 行、单文件超过 300 行", async () => {
+function makeNestedChain(depth: number): string {
+  const range = [...new Array<number>(depth).keys()];
+  const opens = range.map((idx) => `${"  ".repeat(idx + 1)}if (flags[${String(idx)}] === true) {`);
+  const closes = range.map((idx) => `${"  ".repeat(depth - idx)}}`);
+  return [
+    "export function checkDepth(flags: readonly boolean[]): number {",
+    "  let hit = 0;",
+    ...opens,
+    `${"  ".repeat(depth + 1)}hit += 1;`,
+    ...closes,
+    "  return hit;",
+    "}",
+    "",
+  ].join("\n");
+}
+
+function makeSequentialBranches(branchCount: number): string {
+  const branches = Array.from(
+    new Array<number>(branchCount).keys(),
+    (idx) => `  if (flags[${String(idx)}] === true) { total += ${String(idx + 1)}; }`,
+  );
+  return [
+    "export function scoreFlags(flags: readonly boolean[]): number {",
+    "  let total = 0;",
+    ...branches,
+    "  return total;",
+    "}",
+    "",
+  ].join("\n");
+}
+
+const COMPLEXITY_SCOPE_PATHS = [
+  "packages/contract/src/index.ts",
+  "apps/board/src/index.ts",
+  "apps/server/src/testing/queue-reader-test-fixture.ts",
+  "packages/contract/src/api-definition/parse-json.test.ts",
+] as const;
+
+it("保留的嵌套层数（上限 3）与认知复杂度（上限 15）：不超线放过，超一点（4 层、复杂度 16）必拦", async () => {
   const deepCode = [
     "export function deep(a: boolean, b: boolean, c: boolean, d: boolean): number {",
     "  let total = 0;",
@@ -135,26 +173,45 @@ it("复杂度与体积规则：拦下嵌套超过 3 层、高认知复杂度、�
   expect(deepRules).toContain("max-depth");
   expect(deepRules).toContain("sonarjs/cognitive-complexity");
 
-  const longFnLines: string[] = [];
-  for (let idx = 0; idx < 62; idx += 1) {
-    longFnLines.push(`  total += ${String(idx)};`);
+  for (const path of COMPLEXITY_SCOPE_PATHS) {
+    for (const allowedDepth of [1, 2, 3]) {
+      expect(await lintRepoSnippetSyntaxOnly(syntaxEslint, makeNestedChain(allowedDepth), path)).toEqual([]);
+    }
+    for (const blockedDepth of [4, 5]) {
+      const reported = await lintRepoSnippetSyntaxOnly(syntaxEslint, makeNestedChain(blockedDepth), path);
+      expect(reported.length).toBeGreaterThan(0);
+      expect([...new Set(reported)]).toEqual(["max-depth"]);
+    }
+    for (const allowedComplexity of [1, 8, 14, 15]) {
+      expect(await lintRepoSnippetSyntaxOnly(syntaxEslint, makeSequentialBranches(allowedComplexity), path)).toEqual([]);
+    }
+    for (const blockedComplexity of [16, 17, 22]) {
+      expect(
+        await lintRepoSnippetSyntaxOnly(syntaxEslint, makeSequentialBranches(blockedComplexity), path),
+      ).toEqual(["sonarjs/cognitive-complexity"]);
+    }
   }
-  const longFnCode = `export function longFn(): number {\n  let total = 0;\n${longFnLines.join("\n")}\n  return total;\n}\n`;
-  expect(
-    await lintRepoSnippetSyntaxOnly(syntaxEslint, longFnCode, "packages/contract/src/index.ts"),
-  ).toContain("max-lines-per-function");
+});
 
-  const longFileLines: string[] = [];
-  for (let idx = 0; idx < 305; idx += 1) {
-    longFileLines.push(`export const c${String(idx)} = ${String(idx)};`);
-  }
+it("去掉函数与文件行数上限：61 行平直函数、301 行平直业务与夹具文件、601 行平直测试文件均放过", async () => {
+  const longFnSteps = Array.from(new Array<number>(57).keys(), (idx) => `  total += ${String(idx + 1)};`);
+  const longFnCode = `export function longFn(seed: number): number {\n  let total = seed;\n${longFnSteps.join("\n")}\n  return total;\n}\n`;
+  expect(await lintRepoSnippetSyntaxOnly(syntaxEslint, longFnCode, "packages/contract/src/index.ts")).toEqual([]);
   expect(
-    await lintRepoSnippetSyntaxOnly(
-      syntaxEslint,
-      `${longFileLines.join("\n")}\n`,
-      "packages/contract/src/index.ts",
-    ),
-  ).toContain("max-lines");
+    await lintRepoSnippetSyntaxOnly(syntaxEslint, longFnCode, "apps/server/src/testing/queue-reader-test-fixture.ts"),
+  ).toEqual([]);
+
+  const longFileCode = `${Array.from(new Array<number>(301).keys(), (idx) => `export const c${String(idx)} = ${String(idx)};`).join("\n")}\n`;
+  expect(await lintRepoSnippetSyntaxOnly(syntaxEslint, longFileCode, "packages/contract/src/index.ts")).toEqual([]);
+  expect(
+    await lintRepoSnippetSyntaxOnly(syntaxEslint, longFileCode, "apps/server/src/testing/queue-reader-test-fixture.ts"),
+  ).toEqual([]);
+
+  const testPushes = Array.from(new Array<number>(596).keys(), (idx) => `seen.push(${String(idx)});`).join("\n");
+  const longTestCode = `import { expect, it } from "vitest";\nconst seen: number[] = [];\n${testPushes}\nit("passes", () => {\n  expect(seen.length).toBe(596);\n});\n`;
+  expect(
+    await lintRepoSnippetSyntaxOnly(syntaxEslint, longTestCode, "packages/contract/src/api-definition/parse-json.test.ts"),
+  ).toEqual([]);
 });
 
 it("看板 React 规则：在 apps/board/ 下启用 @eslint-react 与 react-hooks，拦下越界写法", async () => {

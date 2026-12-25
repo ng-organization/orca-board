@@ -59,43 +59,74 @@ it("拦下不在词表的目录、技术分类目录、acceptance/、分散说�
   );
 });
 
-it("拦下超过平铺上限的目录（13 非测试文件、25 总文件、13 子目录）", () => {
-  const manyNonTest: string[] = [];
-  for (let i = 1; i <= 13; i += 1) {
-    manyNonTest.push(`packages/contract/src/config/item-${String(i)}.ts`);
-  }
-  const nonTestViolations = checkBlockStructureAndNaming("packages/contract", [
-    "packages/contract/src/index.ts",
-    ...manyNonTest,
-  ]);
-  expect(nonTestViolations.some((v) => v.path === "packages/contract/src/config" && v.message.includes("12"))).toBe(
-    true,
-  );
+const LAYOUT_TARGETS = [
+  { block: "packages/contract", entry: "packages/contract/src/index.ts", dir: "packages/contract/src/config" },
+  { block: "apps/server", entry: "apps/server/src/index.ts", dir: "apps/server/src/service/questions" },
+  { block: "apps/board", entry: "apps/board/src/index.ts", dir: "apps/board/src/questions" },
+  { block: "tools", entry: "tools/run-with-ci-env.ts", dir: "tools/quality/lint" },
+] as const;
 
-  const manyWithTests: string[] = ["packages/contract/src/index.ts"];
-  for (let i = 1; i <= 12; i += 1) {
-    manyWithTests.push(
-      `packages/contract/src/config/item-${String(i)}.ts`,
-      `packages/contract/src/config/item-${String(i)}.test.ts`,
-    );
-  }
-  manyWithTests.push("packages/contract/src/config/item-1.extra.test.ts");
-  const totalViolations = checkBlockStructureAndNaming("packages/contract", manyWithTests);
-  expect(totalViolations.some((v) => v.path === "packages/contract/src/config" && v.message.includes("24"))).toBe(
-    true,
-  );
+function indices(count: number): readonly number[] {
+  return [...new Array<number>(count).keys()];
+}
 
-  const manySubdirs: string[] = [];
-  for (let i = 1; i <= 13; i += 1) {
-    manySubdirs.push(`packages/contract/src/config/sub-${String(i)}/entry.ts`);
+it("去掉目录文件与子文件夹个数上限（永远成立 + 具体例子）：13 非测试文件、25 总文件、13 子文件夹及更大规模均放过", () => {
+  for (const { block, entry, dir } of LAYOUT_TARGETS) {
+    for (const count of [1, 12, 13, 25, 40]) {
+      const nonTests = indices(count).map((idx) => `${dir}/item-${String(idx + 1)}.ts`);
+      expect(checkBlockStructureAndNaming(block, [entry, ...nonTests])).toEqual([]);
+
+      const withTests = indices(count).flatMap((idx) => [
+        `${dir}/item-${String(idx + 1)}.ts`,
+        `${dir}/item-${String(idx + 1)}.test.ts`,
+      ]);
+      expect(checkBlockStructureAndNaming(block, [entry, ...withTests])).toEqual([]);
+
+      const subdirs = indices(count).map((idx) => `${dir}/sub-${String(idx + 1)}/entry.ts`);
+      expect(checkBlockStructureAndNaming(block, [entry, ...subdirs])).toEqual([]);
+    }
   }
-  const subdirViolations = checkBlockStructureAndNaming("packages/contract", [
+
+  const thirteenNonTest = indices(13).map((idx) => `packages/contract/src/config/item-${String(idx + 1)}.ts`);
+  expect(checkBlockStructureAndNaming("packages/contract", ["packages/contract/src/index.ts", ...thirteenNonTest])).toEqual([]);
+
+  const twentyFiveFiles = [
     "packages/contract/src/index.ts",
-    ...manySubdirs,
-  ]);
-  expect(subdirViolations.some((v) => v.path === "packages/contract/src/config" && v.message.includes("12"))).toBe(
-    true,
-  );
+    ...indices(12).flatMap((idx) => [
+      `packages/contract/src/config/item-${String(idx + 1)}.ts`,
+      `packages/contract/src/config/item-${String(idx + 1)}.test.ts`,
+    ]),
+    "packages/contract/src/config/item-1.extra.test.ts",
+  ];
+  expect(checkBlockStructureAndNaming("packages/contract", twentyFiveFiles)).toEqual([]);
+
+  const thirteenSubdirs = indices(13).map((idx) => `packages/contract/src/config/sub-${String(idx + 1)}/entry.ts`);
+  expect(checkBlockStructureAndNaming("packages/contract", ["packages/contract/src/index.ts", ...thirteenSubdirs])).toEqual([]);
+});
+
+it("保留的目录边界：没登记的目录照旧拦下；一层里有了子文件夹再散放非入口文件照旧拦下", () => {
+  const unregisteredCases = [
+    { block: "packages/contract", entry: "packages/contract/src/index.ts", badDir: "packages/contract/src/unlisted-dir" },
+    { block: "apps/server", entry: "apps/server/src/index.ts", badDir: "apps/server/src/service/unlisted-dir" },
+    { block: "apps/board", entry: "apps/board/src/index.ts", badDir: "apps/board/src/unlisted-dir" },
+    { block: "tools", entry: "tools/run-with-ci-env.ts", badDir: "tools/unlisted-topic" },
+  ] as const;
+  for (const { block, entry, badDir } of unregisteredCases) {
+    const violations = checkBlockStructureAndNaming(block, [entry, `${badDir}/item.ts`]);
+    expect(violations.some((v) => v.path === badDir && v.message.includes("tools/layout/vocabulary.ts"))).toBe(true);
+  }
+
+  for (const subdirCount of [1, 3, 13]) {
+    const subdirs = indices(subdirCount).map((idx) => `packages/contract/src/config/sub-${String(idx + 1)}/entry.ts`);
+    const loosePath = "packages/contract/src/config/loose-item.ts";
+    const violations = checkBlockStructureAndNaming("packages/contract", [
+      "packages/contract/src/index.ts",
+      ...subdirs,
+      loosePath,
+    ]);
+    const looseViolation = violations.find((v) => v.path === loosePath);
+    expect(looseViolation?.message).toContain("已有子文件夹");
+  }
 });
 
 it("拦下任意嵌套层级的 acceptance/ 文件夹，并指明移到被测文件旁与改名规则", () => {
@@ -116,26 +147,21 @@ it("拦下任意嵌套层级的 acceptance/ 文件夹，并指明移到被测文
   expect(deepMsg).toContain(".acceptance.<种类>.test.ts");
 });
 
-it("第 1 条：登记用的小文件和它旁边的测试不计入两个文件数上限，普通文件和普通测试多一份照旧拦下", () => {
+it("登记用的小文件（*.part.ts / *.part.test.ts）与普通文件、普通测试超过旧上限并存时均合规放过", () => {
   const dir = "packages/contract/src/config";
   const names = new Array<string>(12).fill("item").map((base, i) => `${base}-${String(i + 1)}`);
-  // 12 个非测试文件加 12 个测试：两个上限都正好到顶。
   const full = [
     "packages/contract/src/index.ts",
     ...names.map((name) => `${dir}/${name}.ts`),
     ...names.map((name) => `${dir}/${name}.test.ts`),
   ];
-  const withParts = [...full, `${dir}/watchdog.part.ts`, `${dir}/watchdog.part.test.ts`];
-  expect(checkBlockStructureAndNaming("packages/contract", withParts)).toEqual([]);
-
-  const limitMessages = (extraFile: string): readonly string[] =>
-    checkBlockStructureAndNaming("packages/contract", [...withParts, extraFile])
-      .filter((v) => v.path === dir)
-      .map((v) => v.message);
-  // 只认 .part.ts 和 .part.test.ts；名字里带 part 的普通文件照样计数。
-  expect(limitMessages(`${dir}/watchdog-part.ts`)).toEqual([
-    expect.stringContaining("13 个非测试文件"),
-    expect.stringContaining("25 个文件"),
-  ]);
-  expect(limitMessages(`${dir}/item-1.extra.test.ts`)).toEqual([expect.stringContaining("25 个文件")]);
+  const withPartsAndExtras = [
+    ...full,
+    `${dir}/watchdog.part.ts`,
+    `${dir}/watchdog.part.test.ts`,
+    `${dir}/watchdog-part.ts`,
+    `${dir}/watchdog-part.test.ts`,
+    `${dir}/item-1.extra.test.ts`,
+  ];
+  expect(checkBlockStructureAndNaming("packages/contract", withPartsAndExtras)).toEqual([]);
 });

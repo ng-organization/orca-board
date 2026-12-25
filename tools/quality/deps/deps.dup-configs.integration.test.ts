@@ -14,6 +14,8 @@ import { parseJson } from "@orca-board/contract";
 import { runJscpd } from "jscpd";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
+import { DUP_GATES } from "../check-dup.ts";
+import { DUP_CEILING_MARGIN } from "../dup-ceiling/dup-ceiling.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const CODE_CONFIG = join(REPO_ROOT, "tools", "quality", "jscpd.json");
@@ -34,6 +36,15 @@ const ORIGINAL_CODE_RULES = {
     "**/*.test.ts",
     "**/*.test.tsx",
   ],
+} as const;
+
+const ORIGINAL_TESTS_RULES = {
+  threshold: 2.9,
+  minLines: 10,
+  minTokens: 50,
+  gitignore: false,
+  pattern: "**/*.test.{ts,tsx}",
+  ignore: ["**/node_modules/**", "**/dist/**", "**/coverage/**"],
 } as const;
 
 const JscpdConfigSchema = z.object({
@@ -231,4 +242,74 @@ it("AC3③：jscpd-tests.json 只数测试文件（含 .test.tsx）——非测�
   expect(run.status, run.output).toBe(0);
   expect(report.statistics.total.clones, run.output).toBe(0);
   expect(report.statistics.total.sources, "应只扫到 src/only.test.ts 和 src/view.test.tsx 两个").toBe(2);
+});
+
+it("#1832 数值一字不差：jscpd-tests.json（threshold 2.9、minLines 10、minTokens 50）、收紧余量 0.5 与两道入口保持原值", async () => {
+  const raw = parseJson(
+    await readFile(TESTS_CONFIG, "utf8"),
+    z.record(z.string(), z.unknown()),
+  );
+  const rules = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "reporters"));
+  const ignore = z.array(z.string()).parse(rules["ignore"]);
+  expect({ ...rules, ignore: sortedCopy(ignore) }).toEqual({
+    ...ORIGINAL_TESTS_RULES,
+    ignore: sortedCopy(ORIGINAL_TESTS_RULES.ignore),
+  });
+  expect(DUP_CEILING_MARGIN).toBe(0.5);
+  expect(DUP_GATES).toEqual([
+    { label: "非测试代码", configPath: "tools/quality/jscpd.json" },
+    { label: "测试文件", configPath: "tools/quality/jscpd-tests.json" },
+  ]);
+});
+
+it("#1832 非测试代码超一点就拦：总重复率低于 1% 时，不足最小行数的片段放过，刚达最小行数（0.77%）必红", async () => {
+  const dir = await makeTempDir("code-tight-boundary");
+  const leftBase = codeBlock("leftUnique", 700, 11);
+  const rightBase = codeBlock("rightUnique", 700, 29);
+
+  const justBelowPiece = codeBlock("tinyShared", 3, 503);
+  await plantFiles(dir, {
+    "src/left.ts": `${leftBase}${justBelowPiece}`,
+    "src/right.ts": `${rightBase}${justBelowPiece}`,
+  });
+  const underMinLines = await jscpdWithReport(["--config", CODE_CONFIG, dir]);
+  expect(underMinLines.run.status, underMinLines.run.output).toBe(0);
+  expect(underMinLines.report.statistics.total.clones).toBe(0);
+
+  const justAtEdgePiece = codeBlock("edgeShared", 4, 503);
+  await plantFiles(dir, {
+    "src/left.ts": `${leftBase}${justAtEdgePiece}`,
+    "src/right.ts": `${rightBase}${justAtEdgePiece}`,
+  });
+  const atEdge = await jscpdWithReport(["--config", CODE_CONFIG, dir]);
+  expect(atEdge.run.status, atEdge.run.output).not.toBe(0);
+  expect(atEdge.report.statistics.total.clones).toBe(1);
+  expect(atEdge.report.statistics.total.percentage).toBeGreaterThan(0);
+  expect(atEdge.report.statistics.total.percentage).toBeLessThan(1);
+});
+
+it("#1832 测试文件超一点就拦：紧贴 2.9% 阈值，2.84%（<= 2.9%）放过，2.94%（刚过 2.9%、< 3.0%）必红", async () => {
+  const dir = await makeTempDir("tests-tight-boundary");
+  const alphaBase = codeBlock("alphaUnique", 480, 13);
+  const betaBase = codeBlock("betaUnique", 480, 37);
+
+  const underThresholdCopy = codeBlock("sharedUnder", 22, 701);
+  await plantFiles(dir, {
+    "src/alpha.test.ts": `${alphaBase}${underThresholdCopy}`,
+    "src/beta.test.ts": `${betaBase}${underThresholdCopy}`,
+  });
+  const under = await jscpdWithReport(["--config", TESTS_CONFIG, dir]);
+  expect(under.report.statistics.total.percentage).toBeGreaterThan(2.8);
+  expect(under.report.statistics.total.percentage).toBeLessThanOrEqual(2.9);
+  expect(under.run.status, under.run.output).toBe(0);
+
+  const overThresholdCopy = codeBlock("sharedOver", 23, 709);
+  await plantFiles(dir, {
+    "src/alpha.test.ts": `${alphaBase}${overThresholdCopy}`,
+    "src/beta.test.ts": `${betaBase}${overThresholdCopy}`,
+  });
+  const over = await jscpdWithReport(["--config", TESTS_CONFIG, dir]);
+  expect(over.report.statistics.total.percentage).toBeGreaterThan(2.9);
+  expect(over.report.statistics.total.percentage).toBeLessThan(3);
+  expect(over.run.status, over.run.output).not.toBe(0);
 });

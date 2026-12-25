@@ -4,7 +4,7 @@
 // 标准 3：docs/design/quota-mockup.html 存在，含手机 390×844 主视图、左栏底行 5 入口、异常降级态与电脑宽屏视图；
 //         全文件无邮箱、无本机路径、无 GLOSSARY.md「别说」的词，且没有已废弃的「Codex 本地记录」与「agy 5 小时不限」示意。
 // 只读仓库内文件；布局检查用内存里的文件清单，不起子进程、不写盘、不碰仓库外文件。
-// 放在 tools/testing/tools-tree/：tools/layout/ 已到每层 24 个文件的上限，跨功能的布局检查测试按规矩放这里。
+// 放在 tools/testing/tools-tree/：跨功能词表、文档词汇与样子图的布局检查测试按规矩放这里。
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";

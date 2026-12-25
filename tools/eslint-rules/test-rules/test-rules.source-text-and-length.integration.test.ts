@@ -1,4 +1,4 @@
-// 验收预写：用仓库真实 eslint.config.ts 查小片段（目标第 1、3、4 条）：读源码规则管哪些文件、存量清单放行谁、测试文件 500 行上限。
+// 验收预写：用仓库真实 eslint.config.ts 查小片段：读源码规则管哪些文件、存量清单放行谁，以及去掉文件与函数行数上限（#1832）。
 // 读源码的存量清单：docs/reference/legacy-tests/source-text-read-files.json（JSON 数组，约定见 tools/quality/legacy-tests/legacy-tests.layout-check.test.ts 开头）。
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,6 +21,28 @@ const READS_SOURCE = [
   "",
 ].join("\n");
 
+const TEST_PATHS = [
+  "apps/server/src/service/work-groups/queue.test.ts",
+  "apps/board/src/questions/QuestionCard.test.tsx",
+  "packages/contract/src/quota/quota.test.ts",
+  "tools/quality/lint/lint-batches.test.ts",
+] as const;
+
+const PROD_PATHS = [
+  "apps/server/src/service/work-groups/queue.ts",
+  "apps/board/src/questions/QuestionCard.tsx",
+  "packages/contract/src/quota/quota.ts",
+  "tools/quality/lint/lint-batches.ts",
+] as const;
+
+const FIXTURE_PATHS = [
+  "apps/server/src/testing/queue-reader-test-fixture.ts",
+  "apps/server/src/testing/queue-reader.e2e-helper.ts",
+  "apps/board/src/testing/question-card-test-fixture.tsx",
+  "packages/contract/src/testing/quota-test-fixture.ts",
+  "tools/testing/fixtures/sample-test-fixture.ts",
+] as const;
+
 const eslint = createSyntaxOnlyRepoEslint();
 
 beforeAll(async () => {
@@ -32,8 +54,54 @@ async function pathsReporting(rule: string, code: string, paths: readonly string
   return rows.filter((row) => row.rules.includes(rule)).map((row) => row.path);
 }
 
-function linesOfCode(count: number): string {
-  return "globalThis.dispatchEvent(new Event(\"tick\"));\n".repeat(count);
+async function collectViolations(code: string, paths: readonly string[]): Promise<readonly string[]> {
+  const rows = await Promise.all(
+    paths.map(async (path) => ({ path, rules: await lintRepoSnippetSyntaxOnly(eslint, code, path) })),
+  );
+  return rows.filter((row) => row.rules.length > 0).map((row) => `${row.path}: ${row.rules.join(",")}`);
+}
+
+function buildFlatModule(nonBlankLines: number): string {
+  const lines = Array.from(
+    new Array<number>(nonBlankLines).keys(),
+    (idx) => `export const item${String(idx)} = ${String(idx + 1)};`,
+  );
+  return `${lines.join("\n")}\n`;
+}
+
+function buildFlatTestModule(nonBlankLines: number): string {
+  const stepCount = nonBlankLines - 5;
+  const steps = Array.from(new Array<number>(stepCount).keys(), (idx) => `values.push(${String(idx + 1)});`);
+  return [
+    'import { expect, it } from "vitest";',
+    "const values: number[] = [];",
+    ...steps,
+    'it("accumulates flat values", () => {',
+    `  expect(values.length).toBe(${String(stepCount)});`,
+    "});",
+    "",
+  ].join("\n");
+}
+
+function buildFlatFunctionModule(fnNonBlankLines: number, withVitestCase: boolean): string {
+  const stepCount = fnNonBlankLines - 4;
+  const steps = Array.from(new Array<number>(stepCount).keys(), (idx) => `  total += ${String(idx + 1)};`);
+  const fnLines = [
+    "export function accumulate(seed: number): number {",
+    "  let total = seed;",
+    ...steps,
+    "  return total;",
+    "}",
+  ];
+  if (!withVitestCase) return `${fnLines.join("\n")}\n`;
+  return [
+    'import { expect, it } from "vitest";',
+    ...fnLines,
+    'it("accumulates flat steps", () => {',
+    "  expect(accumulate(1)).toBeGreaterThan(1);",
+    "});",
+    "",
+  ].join("\n");
 }
 
 it("第 3、4 条：apps/、packages/ 下的测试和夹具读源码被拦；业务源码和 tools/ 下的检查器元测试不归它管", async () => {
@@ -58,24 +126,22 @@ it("第 3、4 条：读源码清单里的存量文件放过，清单只收 apps/
   expect(await pathsReporting(RULE, READS_SOURCE, listed.slice(0, 3))).toEqual([]);
 });
 
-it("第 1、4 条：测试文件 500 行放过、501 行拦下", async () => {
-  const tests = [
-    "apps/server/src/service/work-groups/queue.test.ts",
-    "apps/board/src/questions/QuestionCard.test.tsx",
-    "tools/quality/lint/lint-batches.test.ts",
-  ];
-  expect(await pathsReporting("max-lines", linesOfCode(500), tests)).toEqual([]);
-  expect(await pathsReporting("max-lines", linesOfCode(501), tests)).toEqual(tests);
+it("去掉行数上限（永远成立）：不管文件或函数多长，只要不复杂、不嵌套过深，业务源码、夹具与测试文件均零报错", async () => {
+  for (const fileLines of [120, 300, 301, 500, 501, 601, 850]) {
+    expect(await collectViolations(buildFlatModule(fileLines), [...PROD_PATHS, ...FIXTURE_PATHS])).toEqual([]);
+    expect(await collectViolations(buildFlatTestModule(fileLines), TEST_PATHS)).toEqual([]);
+  }
+  for (const fnLines of [20, 60, 61, 120, 320]) {
+    expect(await collectViolations(buildFlatFunctionModule(fnLines, false), [...PROD_PATHS, ...FIXTURE_PATHS])).toEqual([]);
+    expect(await collectViolations(buildFlatFunctionModule(fnLines, true), TEST_PATHS)).toEqual([]);
+  }
 });
 
-it("第 1、4 条：业务源码和夹具仍是 300 行，301 行拦下", async () => {
-  const others = [
-    "apps/server/src/service/work-groups/queue.ts",
-    "apps/board/src/questions/QuestionCard.tsx",
-    "apps/server/src/testing/queue-reader-test-fixture.ts",
-    "apps/server/src/testing/queue-reader.e2e-helper.ts",
-    "tools/quality/lint/lint-batches.ts",
-  ];
-  expect(await pathsReporting("max-lines", linesOfCode(300), others)).toEqual([]);
-  expect(await pathsReporting("max-lines", linesOfCode(301), others)).toEqual(others);
+it("去掉行数上限（具体例子）：601 行测试文件与夹具、301 行业务文件与夹具、61 行函数均放过", async () => {
+  expect(await collectViolations(buildFlatTestModule(601), TEST_PATHS)).toEqual([]);
+  expect(await collectViolations(buildFlatModule(601), FIXTURE_PATHS)).toEqual([]);
+  expect(await collectViolations(buildFlatModule(301), PROD_PATHS)).toEqual([]);
+  expect(await collectViolations(buildFlatModule(301), FIXTURE_PATHS)).toEqual([]);
+  expect(await collectViolations(buildFlatFunctionModule(61, false), [...PROD_PATHS, ...FIXTURE_PATHS])).toEqual([]);
+  expect(await collectViolations(buildFlatFunctionModule(61, true), TEST_PATHS)).toEqual([]);
 });
