@@ -145,7 +145,7 @@ export async function launchReplacementLead(
   const abandon = (err: unknown): Promise<string> => abandonLead(deps, state, err);
   try {
     const token = deps.authService.generateSecretToken();
-    const staged = await runLaunchStep("stage_files", () => deps.launcher.stage(request, { token, backendUrl: deps.backendUrl }));
+    const staged = await runLaunchStep("stage_files", () => deps.launcher.stage(request, { token, backendUrl: deps.backendUrl }, deps.logger));
     state.staged = staged;
     const { address } = await runLaunchStep("start_terminal", () => deps.launcher.run(request, staged, deps.backendUrl));
     state.terminalAddress = address;

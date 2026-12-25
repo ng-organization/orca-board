@@ -41,7 +41,7 @@ import { rollbackLaunchedRole, type LaunchedRoleRollbackState } from "./work-gro
 import { buildDispatcherInitialPrompt, buildDispatcherLabels } from "./work-group-lead-launch.ts";
 import { appendExplicitEffortArg } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
-import { stageWorkGroupRoleAssets } from "./work-group-staging.ts";
+import { resolveRoleTerminalPath, stageWorkGroupRoleAssets } from "./work-group-staging.ts";
 import {
   buildMachineLookupFromViews,
   resolveTerminalRef,
@@ -135,7 +135,7 @@ export async function dispatchWorkGroupsOp(
   try {
     const token = deps.authService.generateSecretToken();
     const staged = await runLaunchStep("stage_files", () => stageWorkGroupRoleAssets({
-      herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
+      herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, logger: deps.logger,
       hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program,
       wrapCliCommand: (command) => applyAccountBindingToCommand({
         command: appendExplicitEffortArg(command, role, program),
@@ -152,7 +152,7 @@ export async function dispatchWorkGroupsOp(
       argv: staged.command,
       labels: buildDispatcherLabels(dispatchId, displayName, input.projectId, role, program),
       env: {
-        ...staged.providerEnv, PATH: `${staged.dirPath}:${staged.devicePath}`,
+        ...staged.providerEnv, PATH: resolveRoleTerminalPath(staged),
         ORCA_API_URL: backendUrl, ORCA_TOKEN_FILE: staged.credentialFilePath,
         ORCA_DISPATCH_ID: dispatchId, ORCA_ROLE: role.id,
         ...(role.toolPolicy === "worker" ? { ORCA_ROLE_BRANCH: staged.roleBranch ?? "" } : {}),

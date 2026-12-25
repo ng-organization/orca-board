@@ -157,11 +157,14 @@ function escapeAgyRegexLiteral(text: string): string {
   return text.replaceAll(/[\\^$.*+?()[\]{}|]/gu, "\\$&");
 }
 
+/** agy 免问放开的分支名：首字符为字母或数字，后续只许字母、数字与 `. _ / + - @ = , % #`。 */
+const AGY_ALLOWED_ROLE_BRANCH_RE = /^[\p{L}\p{N}][\p{L}\p{N}._/+@=,%#-]*$/u;
+
 function buildGuardedAgyWorkerPolicy(
   base: AgyRolePermissionPolicy,
   roleBranch: string | undefined,
 ): AgyRolePermissionPolicy {
-  if (roleBranch === undefined || roleBranch.length === 0 || /\s/u.test(roleBranch)) {
+  if (roleBranch === undefined || !AGY_ALLOWED_ROLE_BRANCH_RE.test(roleBranch)) {
     return base;
   }
   const escapedBranch = escapeAgyRegexLiteral(roleBranch);

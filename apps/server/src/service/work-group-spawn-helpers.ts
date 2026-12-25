@@ -30,7 +30,7 @@ import type { MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 import type { WorkGroupQuoteSync } from "./work-group-quote-sync.ts";
 import { acquireSlotInDoc, releaseGroupHoldersInDoc, type SlotDeps } from "./work-group-slots.ts";
 import type { SpawnPreCheckOutcome, ResolvedSpawnTargetMachine, ValidatedRoleAndTarget } from "./work-group-spawn-checks.ts";
-import type { StagedRoleAssets } from "./work-group-staging.ts";
+import { resolveRoleTerminalPath, type StagedRoleAssets } from "./work-group-staging.ts";
 import type { MachineLookupContext } from "./work-group-terminal-address.ts";
 import { provisionWorkGroupWorktree } from "./work-group-worktree.ts";
 
@@ -190,7 +190,7 @@ export function buildSpawnTerminalEnv(
   const { role, target } = validated;
   return {
     ...staged.providerEnv,
-    PATH: `${staged.dirPath}:${staged.devicePath}`,
+    PATH: resolveRoleTerminalPath(staged),
     ORCA_API_URL: backendUrl,
     ORCA_TOKEN_FILE: staged.credentialFilePath,
     ORCA_WORK_GROUP_ID: input.groupId,

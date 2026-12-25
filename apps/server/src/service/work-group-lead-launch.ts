@@ -24,7 +24,7 @@ import {
 } from "./work-group-roster-ops.ts";
 import { appendExplicitEffortArg, resolveRoleEffort } from "./work-group-spawn-helpers.ts";
 import { applyAccountBindingToCommand, validateRoleAccountBinding } from "./work-group-spawn-wiring.ts";
-import { stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
+import { resolveRoleTerminalPath, stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
 import { buildMachineLookupFromViews } from "./work-group-terminal-address.ts";
 
 export interface DirectLeadLaunchDeps {
@@ -163,7 +163,11 @@ export interface LeadLauncher {
   /** Null when the group, project and role do not add up to a valid identity. */
   readonly buildIdentity: (request: LeadLaunchRequest) => Identity | null;
   /** Writes settings, permission rules, charter and credential file; rejects unless every one of them is in place. */
-  readonly stage: (request: LeadLaunchRequest, credential: { readonly token: string; readonly backendUrl: string }) => Promise<StagedRoleAssets>;
+  readonly stage: (
+    request: LeadLaunchRequest,
+    credential: { readonly token: string; readonly backendUrl: string },
+    logger?: Pick<ServerLogger, "warn">,
+  ) => Promise<StagedRoleAssets>;
   readonly run: (request: LeadLaunchRequest, staged: StagedRoleAssets, backendUrl: string) => Promise<HerdrTerminal>;
 }
 
@@ -174,19 +178,26 @@ function buildLeadIdentity({ groupId, projectId, issueNumber, role }: Pick<LeadL
   });
 }
 
-export function createLeadLauncher(deps: Pick<DirectLeadLaunchDeps, "herdrClient" | "herdrDispatch">): LeadLauncher {
+export function createLeadLauncher(
+  deps: Pick<DirectLeadLaunchDeps, "herdrClient" | "herdrDispatch"> & { readonly logger?: Pick<ServerLogger, "warn"> },
+): LeadLauncher {
   return {
     buildIdentity: (request) => buildLeadIdentity(request).data ?? null,
-    stage: ({ role, program, wrapCommand, cwd, prompt, issueNumber }, credential) => stageWorkGroupRoleAssets({
-      herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program,
-      wrapCliCommand: (command) => wrapCommand(appendExplicitEffortArg(command, role, program)),
-      ...(program.mode === "gemini_app" ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } } : {}),
-      ...credential, ...(cwd !== undefined ? { cwd } : {}), ticket: issueNumber, ...(prompt !== undefined ? { prompt } : {}),
-    }),
+    stage: ({ role, program, wrapCommand, cwd, prompt, issueNumber }, credential, stageLogger) => {
+      const logger = stageLogger ?? deps.logger;
+      return stageWorkGroupRoleAssets({
+        herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
+        ...(logger !== undefined ? { logger } : {}),
+        hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program,
+        wrapCliCommand: (command) => wrapCommand(appendExplicitEffortArg(command, role, program)),
+        ...(program.mode === "gemini_app" ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } } : {}),
+        ...credential, ...(cwd !== undefined ? { cwd } : {}), ticket: issueNumber, ...(prompt !== undefined ? { prompt } : {}),
+      });
+    },
     run: ({ groupId, role, cwd, name, parent, labels }, staged, backendUrl) => deps.herdrDispatch.runTerminal({
       ...(parent !== null ? { parent } : { noParent: true }), ...(cwd !== undefined ? { cwd } : {}), name, argv: staged.command, labels,
       env: {
-        ...staged.providerEnv, PATH: `${staged.dirPath}:${staged.devicePath}`, ORCA_API_URL: backendUrl,
+        ...staged.providerEnv, PATH: resolveRoleTerminalPath(staged), ORCA_API_URL: backendUrl,
         ORCA_TOKEN_FILE: staged.credentialFilePath, ORCA_WORK_GROUP_ID: groupId, ORCA_ROLE: role.id,
         ...(role.toolPolicy === "worker" ? { ORCA_ROLE_BRANCH: staged.roleBranch ?? "" } : {}),
         ORCA_MACHINE: LOCAL_MACHINE_CODE,
@@ -215,7 +226,7 @@ async function stageAndRunLeadTerminal(params: {
       localCoreId: deps.localCoreId,
     }),
   };
-  const staged = await runLaunchStep("stage_files", () => launcher.stage(request, { token: params.token, backendUrl }));
+  const staged = await runLaunchStep("stage_files", () => launcher.stage(request, { token: params.token, backendUrl }, deps.logger));
   state.staged = staged;
   const terminal = await runLaunchStep("start_terminal", () => launcher.run(request, staged, backendUrl));
   state.terminalAddress = terminal.address;
