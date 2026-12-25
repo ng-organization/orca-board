@@ -99,7 +99,7 @@ async function verifyRemoteMachineLoginLock(user: ReturnType<typeof userEvent.se
   expect(within(lockBanner).getByRole("button", { name: "看终端画面" })).toBeTruthy();
 
   await switchBoardLocale((el) => user.click(el));
-  expect(screen.getByTestId("composer-lock-banner").textContent).toContain("Machine gpu-box requires re-login");
+  expect(screen.getByTestId("composer-lock-banner").textContent).toContain("Complete login in terminal on gpu-box");
   expect(within(screen.getByTestId("composer-lock-banner")).getByRole("button", { name: "Terminal screen" })).toBeTruthy();
 }
 

@@ -319,7 +319,7 @@ describe("#1612 第 4 处：锁住时的说明（定稿短句 + 删掉旧长句�
     expect(unreported?.reason).toBe("状态未知，请在终端发话");
     expect(unreported?.reason).not.toContain("无法判断是否在等你");
 
-    const unreachable = getComposerLockInfo("zh-CN", makeAgent({ machineReachable: false }), false);
+    const unreachable = getComposerLockInfo("zh-CN", makeAgent({ id: "m4:t1", terminalId: "m4:t1", machineCode: "m4", machineReachable: false }), false);
     expect(unreachable?.reason).toBe(t("zh-CN", "board.machine_unreachable"));
     expect(unreachable?.reason).toBe("对应电脑连不上");
   });
@@ -331,7 +331,7 @@ describe("#1612 第 4 处：锁住时的说明（定稿短句 + 删掉旧长句�
     const waitingAnswer = getComposerLockInfo("en", makeAgent({ status: "waiting", waitingKind: "answer" }), false);
     expect(waitingAnswer?.reason).toBe(t("en", "board.status_waiting_answer"));
 
-    const unreachable = getComposerLockInfo("en", makeAgent({ machineReachable: false }), false);
+    const unreachable = getComposerLockInfo("en", makeAgent({ id: "m4:t1", terminalId: "m4:t1", machineCode: "m4", machineReachable: false }), false);
     expect(unreachable?.reason).toBe(t("en", "board.machine_unreachable"));
 
     const unreported = getComposerLockInfo("en", makeAgent({ status: "unreported" }), false);

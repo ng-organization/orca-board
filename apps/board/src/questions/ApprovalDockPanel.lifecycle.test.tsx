@@ -204,7 +204,8 @@ it("does not leak post-deny placeholder into previous session read-only composer
   await user.click(screen.getByTestId("conversation-menu-trigger"));
   await user.click(await screen.findByTestId("conversation-menu-sessions"));
   await user.click(await screen.findByTestId("session-item-sess-prev"));
-  await screen.findByTestId("previous-session-banner");
+  await screen.findByTestId("back-to-current-session-button");
+  expect(screen.queryByTestId("previous-session-banner")).toBeNull();
   expect(screen.getByTestId("composer-lock-banner")).toBeTruthy();
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
 
