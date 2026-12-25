@@ -14,7 +14,7 @@ import {
   type RoleEntry,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { fakeHcExecResult, type FakeHcExecOutput } from "../adapters/herdr-exec-test-fixture.ts";
 import type {
   HerdrClientPort,
@@ -1274,4 +1274,90 @@ it("埋错防护（验收与只读不放开、不带非空分支）：目标机�
   expect(stagedSettingsOf(ctx.wiring, sideRun)).toBe(
     expectedSettings("side_reviewer", sideRun, false),
   );
+});
+
+type ExecOverride = (argv: readonly string[]) => HerdrExecResult | null;
+
+/** 在假机器前面垫一层：override 返回结果就用它，返回 null 照原来的答。 */
+function overrideExec(ctx: TestWorld, override: ExecOverride): void {
+  const original = ctx.herdrClient.execOnMachine.bind(ctx.herdrClient);
+  ctx.herdrClient.execOnMachine = (params) => {
+    const hit = override(params.argv);
+    return hit === null ? original(params) : Promise.resolve(hit);
+  };
+}
+
+it("现查跟工人终端用的是同一个 PATH：替身只在终端用不到的目录里时，名单保持严格", async () => {
+  const ctx = await createTestWorld("missing");
+  const cwd = "/srv/trees/same-path";
+  ctx.worldOf(LOCAL_MACHINE_CODE).dirs.set(cwd, { kind: "branch", branch: "feat/same-path" });
+  // 终端的 PATH 会去掉带 `$` 的目录段。
+  const unusedDir = "/opt/$tools/bin";
+  const machinePath = `${unusedDir}:${DEVICE_PATH}`;
+  overrideExec(ctx, (argv) => {
+    const { env, argv: command } = unwrapEnvCommand(argv);
+    if (command[0] === "printenv" && command[1] === "PATH") {
+      return fakeHcExecResult({ stdout: `${machinePath}\n` });
+    }
+    if (command.includes("push")) {
+      const searched = (env["PATH"] ?? machinePath).split(":");
+      ctx.worldOf(LOCAL_MACHINE_CODE).shimMode = searched.includes(unusedDir) ? "role_push" : "missing";
+    }
+    return null;
+  });
+
+  const seen = await dispatchBothWorkersUnderFault(ctx, cwd, "Same path");
+  expect(lastRoleRun(ctx.wiring, "solo_worker").params.env?.["PATH"]).not.toContain(unusedDir);
+  expect(seen.strictSettings).toEqual([true, true]);
+});
+
+it.each([128, null])(
+  "读远端主干时退出码是 %s（不是表示没有的 1）：分支按读不到算，agy 名单不放开",
+  async (code) => {
+    const ctx = await createTestWorld("role_push");
+    const cwd = "/srv/trees/trunk-unknown";
+    ctx.worldOf(LOCAL_MACHINE_CODE).dirs.set(cwd, { kind: "branch", branch: "trunk" });
+    overrideExec(ctx, (argv) =>
+      argv.includes("refs/remotes/origin/HEAD") ? fakeHcExecResult({ code }) : null,
+    );
+
+    const res = await ctx.service.dispatchWorkGroups(OWNER, {
+      projectId: PROJECT_ID,
+      role: RoleIdSchema.parse("solo_agy_worker"),
+      cwd,
+      event: "Trunk unknown",
+    });
+
+    expect(res.ok).toBe(true);
+    const run = lastRoleRun(ctx.wiring, "solo_agy_worker");
+    expect(run.params.env?.["ORCA_ROLE_BRANCH"]).toBe("");
+    expect(stagedSettingsOf(ctx.wiring, run)).toBe(expectedSettings("solo_agy_worker", run, false));
+  },
+);
+
+it("现查超时记一条带原因的警告：派成员和第一层派单都记", async () => {
+  const ctx = await createTestWorld("probe_timeout");
+  ctx.worldOf(REMOTE).shimMode = "probe_timeout";
+  const groupId = await startGroupOrThrow(ctx, 71);
+  const warn = vi.spyOn(ctx.logger, "warn");
+  const timedOut: unknown = expect.objectContaining({ reason: "timed_out" });
+
+  const spawned = await ctx.service.spawnWorkGroup(OWNER, {
+    groupId,
+    role: RoleIdSchema.parse("worker"),
+    machine: REMOTE,
+    name: "wk-warn",
+    worktree: wtSpec("/srv/trees/wk-warn", "feat/warn"),
+  });
+  expect(spawned.ok).toBe(true);
+  expect(warn).toHaveBeenCalledWith(expect.any(String), timedOut);
+
+  warn.mockClear();
+  const dispatched = await ctx.service.dispatchWorkGroups(OWNER, {
+    projectId: PROJECT_ID,
+    role: RoleIdSchema.parse("solo_worker"),
+    event: "Warn",
+  });
+  expect(dispatched.ok).toBe(true);
+  expect(warn).toHaveBeenCalledWith(expect.any(String), timedOut);
 });
