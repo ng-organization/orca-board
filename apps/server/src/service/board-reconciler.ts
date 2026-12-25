@@ -260,6 +260,7 @@ export function projectLiveTerminal(params: {
   readonly project: ProjectSummary;
   readonly store: StoragePort;
   readonly homeDir?: string;
+  readonly waitingForBackground?: boolean;
 }): ReconcileOutcome {
   const { project } = params;
   const displayParts = resolveAgentDisplayParts(params.terminal, params.homeDir, project.name);
@@ -278,6 +279,8 @@ export function projectLiveTerminal(params: {
   const computed = computeLiveAgentStatus({
     status: params.terminal.status, reported: params.terminal.reported,
     turn: params.terminal.turn, readUpToTurn: saved.readUpToTurn,
+    records: params.terminal.records,
+    ...(params.waitingForBackground !== undefined ? { waitingForBackground: params.waitingForBackground } : {}),
   });
   const statusSince = computeStatusSinceIso({
     terminal: params.terminal, nextStatus: computed.status,

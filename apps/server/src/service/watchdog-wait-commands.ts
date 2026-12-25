@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
 import { scrubHomePaths, truncateUtf16Safe } from "../adapters/path-scrubber.ts";
 import type { TreeProcess } from "../adapters/process-cpu-probe.ts";
 
@@ -82,14 +82,40 @@ function shortenDescription(title: string): string {
   return truncateUtf16Safe(firstLine, MAX_TASK_DESCRIPTION_LENGTH).trim();
 }
 
+/** 后台任务只有这两个词算结束。 */
+const BACKGROUND_TASK_ENDED: ReadonlySet<HerdrStatus["state"]> = new Set(["done", "error"]);
+
+/**
+ * 后台记录里还有哪些条目没结束（不是 `done` 或 `error`）。
+ * 传 `trustedApp` 时只采信该程序报的记录（巡检用：避免别的程序留下的旧记录豁免静默超时）；
+ * 不传时从严，任何未结束条目都算（收人与看板用）。
+ */
+export function listActiveBackgroundRecords(
+  records: HerdrTerminal["records"],
+  options?: { readonly trustedApp?: string },
+): readonly (readonly [string, HerdrStatus])[] {
+  return Object.entries(records ?? {}).filter(([, record]) => {
+    if (options?.trustedApp !== undefined && record.app !== options.trustedApp) return false;
+    return !BACKGROUND_TASK_ENDED.has(record.state);
+  });
+}
+
+/** 判断 `records` 里是否还有未结束的后台任务。 */
+export function hasActiveBackgroundRecords(
+  records: HerdrTerminal["records"],
+  options?: { readonly trustedApp?: string },
+): boolean {
+  return listActiveBackgroundRecords(records, options).length > 0;
+}
+
 /**
  * Claude Code reports each background command as a record of its terminal and drops the record when the
  * command ends, so a listed one still in `working` is running, on whichever machine. Other programs may
  * leave old records behind, so theirs are not trusted. Returns shortened descriptions, or ids where there is none.
  */
 export function findBackgroundTasks({ records }: Pick<HerdrTerminal, "records">): readonly string[] {
-  return Object.entries(records ?? {}).flatMap(([id, { app, state, title }]) => {
-    if (app !== "claude-code" || state !== "working") return [];
+  return listActiveBackgroundRecords(records, { trustedApp: "claude-code" }).flatMap(([id, { state, title }]) => {
+    if (state !== "working") return [];
     const description = shortenDescription(title ?? "");
     return [description.length > 0 ? description : id];
   });

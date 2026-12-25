@@ -13,6 +13,7 @@ import {
   BoardActivityTracker, DEFAULT_STALL_MINUTES, EMPTY_WORK_GROUP_BOARD_CONTEXT,
   type ActiveMergeTaskSummary, type WorkGroupBoardContext,
 } from "./board-activity-state.ts";
+import { BackgroundWaitTracker } from "./background-wait-tracker.ts";
 import { BoardConversationRounds } from "./board-conversation-rounds.ts";
 import { BoardStallJudgements } from "./board-stall-judgement.ts";
 import { recognizeAgentProvider } from "./agent-recognition.ts";
@@ -48,6 +49,7 @@ export interface BoardRuntimeState {
   readonly activitiesByAgentId: Map<AgentId, string | null>;
   readonly conversationSeqByAgentId: Map<AgentId, number>;
   readonly activityTracker: BoardActivityTracker;
+  readonly backgroundWaitTracker: BackgroundWaitTracker;
   readonly conversationActivityProbe: BoardConversationRounds;
   readonly stallJudgements: BoardStallJudgements;
   activeMergeTasks: readonly ActiveMergeTaskSummary[];
@@ -125,6 +127,7 @@ export function createBoardRuntimeState(
     activitiesByAgentId: new Map<AgentId, string | null>(),
     conversationSeqByAgentId: new Map<AgentId, number>(),
     activityTracker,
+    backgroundWaitTracker: new BackgroundWaitTracker(),
     conversationActivityProbe: new BoardConversationRounds(options, activityTracker),
     stallJudgements: new BoardStallJudgements(options.limits?.stallMinutes ?? DEFAULT_STALL_MINUTES),
     activeMergeTasks: [],
@@ -211,6 +214,7 @@ export function removeAgentFromBoard(
   state.activitiesByAgentId.delete(agentId);
   state.conversationSeqByAgentId.delete(agentId);
   state.activityTracker.delete(agentId);
+  state.backgroundWaitTracker.delete(agentId);
   state.conversationActivityProbe.delete(agentId);
   state.preRestartAgentIds.delete(agentId);
   if (dropTerminal) {
