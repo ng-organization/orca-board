@@ -9,6 +9,7 @@ import {
   reloadMobileConversation,
   tapOpenAgentConversation,
   tapSendFromComposer,
+  waitForSwDraftRestoreSettled,
   withRetryQueueReloadBoard,
 } from "./retry-queue-reload-test-fixture.ts";
 
@@ -29,6 +30,20 @@ async function showsActiveRetrying(scope: Locator): Promise<boolean> {
   return statuses.some((label) => ACTIVE_RETRYING_STATUS_RE.test(label));
 }
 
+async function readUnsentPlacementInView(
+  page: Page,
+  text: string,
+): Promise<"composer" | "queue" | "missing"> {
+  if ((await page.getByTestId("composer-textarea").inputValue()) === text) {
+    return "composer";
+  }
+  const articles = messageArticles(page, text);
+  if ((await articles.count()) === 1 && (await showsActiveRetrying(articles.first()))) {
+    return "queue";
+  }
+  return "missing";
+}
+
 async function expectSingleRetryingInView(page: Page, text: string): Promise<void> {
   const articles = messageArticles(page, text);
   await expect.poll(() => articles.count(), { timeout: 6_000 }).toBe(1);
@@ -42,7 +57,7 @@ async function expectSingleDeliveredInView(page: Page, text: string): Promise<vo
   await expect
     .poll(() => articles.first().innerText(), { timeout: 6_000 })
     .toMatch(DELIVERED_OR_READ_ZH_RE);
-  expect(await showsActiveRetrying(articles.first())).toBe(false);
+  await expect.poll(() => showsActiveRetrying(articles.first()), { timeout: 6_000 }).toBe(false);
   expect(await conversationView(page).innerText()).not.toMatch(INTERNAL_ERROR_RE);
 }
 
@@ -75,6 +90,7 @@ it("次序 1（含四种存储不落盘与手机触屏防放大核验）：发�
     await reloadMobileConversation(page);
     await expectFourStoragesFreeOfMarkers(page, markers, "刷新刚落地（含启动前存储快照）");
     await tapOpenAgentConversation(page);
+    await waitForSwDraftRestoreSettled(page);
 
     await expectSingleRetryingInView(page, text);
     expect(await page.getByTestId("composer-textarea").inputValue()).toBe("");
@@ -110,16 +126,23 @@ it("次序 2：点了发送、结果没回来就真整页刷新，之后这次�
 
     await reloadMobileConversation(page, () => { hold.release(); });
     await tapOpenAgentConversation(page);
+    await waitForSwDraftRestoreSettled(page);
 
-    const composerValue = await page.getByTestId("composer-textarea").inputValue();
-    const retryingCount = await messageArticles(page, text).count();
-    const keptInComposer = composerValue === text;
-    const keptInQueue = retryingCount === 1 && (await showsActiveRetrying(messageArticles(page, text).first()));
-    expect(keptInComposer || keptInQueue, "没发成功的话刷新后必须在发话框或重试队列里看得到").toBe(true);
+    await expect
+      .poll(() => readUnsentPlacementInView(page, text), {
+        timeout: 8_000,
+        message: "没发成功的话刷新后必须在发话框或重试队列里看得到",
+      })
+      .not.toBe("missing");
+    const placement = await readUnsentPlacementInView(page, text);
+    expect(
+      placement === "composer" || placement === "queue",
+      "没发成功的话刷新后必须在发话框或重试队列里看得到",
+    ).toBe(true);
     expect(board.sendGate.delivered).toEqual([]);
 
     board.sendGate.failing = false;
-    if (keptInComposer) {
+    if (placement === "composer") {
       await page.getByTestId("composer-send-button").tap();
     }
     await expect.poll(() => board.sendGate.delivered.length, { timeout: 8_000 }).toBe(1);
@@ -144,10 +167,21 @@ it("次序 3：点了发送、结果没回来就真整页刷新，其实后台�
     await reloadMobileConversation(page, () => { hold.release(); });
     await expect.poll(() => board.sendGate.delivered.length, { timeout: 6_000 }).toBe(1);
     await tapOpenAgentConversation(page);
+    await waitForSwDraftRestoreSettled(page);
 
     await expect.poll(() => messageArticles(page, text).count(), { timeout: 6_000 }).toBe(1);
-    expect(await page.getByTestId("composer-textarea").inputValue(), "已发成功的话不再填回发话框").toBe("");
-    expect(await showsActiveRetrying(conversationView(page)), "已发成功的话不再出现在重试队列").toBe(false);
+    await expect
+      .poll(() => page.getByTestId("composer-textarea").inputValue(), {
+        timeout: 5_000,
+        message: "已发成功的话不再填回发话框",
+      })
+      .toBe("");
+    await expect
+      .poll(() => showsActiveRetrying(conversationView(page)), {
+        timeout: 5_000,
+        message: "已发成功的话不再出现在重试队列",
+      })
+      .toBe(false);
     expect(board.sendGate.delivered).toEqual([text]);
     expect(mobile.sentRequestsFor(text)).toHaveLength(1);
   });
@@ -173,6 +207,7 @@ it("次序 4：重试队列里有两条话——真整页刷新后两条都还�
 
     await reloadMobileConversation(page);
     await tapOpenAgentConversation(page);
+    await waitForSwDraftRestoreSettled(page);
 
     await expectSingleRetryingInView(page, firstText);
     await expectSingleRetryingInView(page, secondText);
@@ -205,6 +240,7 @@ it("次序 5：退出配对（设备被撤掉）后重新配对——重试队�
     // 前提：未退出配对时刷新能找回队列里的话（避免未实现队列交接时本条空转假绿）
     await reloadMobileConversation(page);
     await tapOpenAgentConversation(page);
+    await waitForSwDraftRestoreSettled(page);
     await expectSingleRetryingInView(page, revokedQueueText);
 
     await board.revokePairedDevices();
@@ -214,6 +250,7 @@ it("次序 5：退出配对（设备被撤掉）后重新配对——重试队�
     await reloadMobileConversation(page);
     board.sendGate.failing = false;
     await tapOpenAgentConversation(page);
+    await waitForSwDraftRestoreSettled(page);
 
     expect(await page.getByTestId("composer-textarea").inputValue()).toBe("");
     expect(await messageArticles(page, revokedQueueText).count()).toBe(0);

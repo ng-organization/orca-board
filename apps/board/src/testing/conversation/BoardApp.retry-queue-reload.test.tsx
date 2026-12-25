@@ -709,7 +709,9 @@ it("不落盘（ADR 0014）：重试队列里的话在入队时、交给后台�
   server.sendMode = "retryable_error";
   await typeAndFlushComposer(secretRetryProbe);
   await tap(user, screen.getByTestId("composer-send-button"));
-  await expectSingleRetryingBubble(secretRetryProbe);
+  const queuedBubble = await expectSingleRetryingBubble(secretRetryProbe);
+  expect(queuedBubble.textContent).toContain(secretRetryProbe);
+  expect(await findEnabledComposer(), "进入重试队列后发话框已清空").toHaveProperty("value", "");
   await expectAllFourStoragesFreeOf(scene, readWrites(), markers, "while-in-retry-queue");
 
   act(() => {
@@ -722,7 +724,9 @@ it("不落盘（ADR 0014）：重试队列里的话在入队时、交给后台�
   scene.reopenAtUrl("/");
   await settleSwAndTimers();
   await tapSwitchAgent(DUTY_AGENT);
-  await expectSingleRetryingBubble(secretRetryProbe);
+  const restoredBubble = await expectSingleRetryingBubble(secretRetryProbe);
+  expect(restoredBubble.textContent, "整页重开取回后队列气泡仍在").toContain(secretRetryProbe);
+  expect(await findEnabledComposer(), "整页重开取回队列后发话框保持为空").toHaveProperty("value", "");
   await expectAllFourStoragesFreeOf(scene, readWrites(), markers, "after-reload-restore");
 });
 
