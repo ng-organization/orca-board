@@ -10,7 +10,7 @@ import {
 import type { Locale } from "@orca-board/i18n";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AskDraftStore } from "./ask-user-draft.ts";
 import { AskUserDockPanel } from "./AskUserDockPanel.tsx";
 
@@ -293,7 +293,19 @@ describe("网址识别与安全边界", () => {
   });
 });
 
+/** 测试环境点链接会真去连网；这里只拦链接的默认打开动作，事件照常传到组件，误选仍查得出。真点得开由浏览器测试核。 */
+function preventLinkNavigation(event: Event): void {
+  if (event.target instanceof Element && event.target.closest("a") !== null) event.preventDefault();
+}
+
 describe("点击选项说明里的网址与返回后草稿保留", () => {
+  beforeEach(() => {
+    document.addEventListener("click", preventLinkNavigation, { capture: true });
+  });
+  afterEach(() => {
+    document.removeEventListener("click", preventLinkNavigation, { capture: true });
+  });
+
   it.each([
     { kindName: "单选卡", multiSelect: false },
     { kindName: "多选卡", multiSelect: true },
