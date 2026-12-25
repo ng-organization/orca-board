@@ -257,7 +257,7 @@ it("locks composer with guidance for waiting and unreported agents", async () =>
   await waitFor(() => {
     expect(screen.getByTestId("conversation-empty")).toBeTruthy();
   });
-  expect(screen.getByTestId("composer-lock-banner").textContent).toContain("等你批准");
+  expect(screen.getByTestId("composer-lock-banner").textContent).toContain("等你 · 要批准");
   expect(screen.getByTestId("composer-lock-banner").textContent).toContain("Approve rm -rf tmp");
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
 

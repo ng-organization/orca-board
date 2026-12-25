@@ -86,7 +86,7 @@ it("#654 U18 验收 1（要登录：单 AI 登录问题、AI 自己报 waiting/l
       await routeU18QuestionsAndReload(page, (base) =>
         withReplacedQuestions(base, [makeMachineLoginQuestion(1)]),
       );
-      const machineNotice = "电脑 box2 需要重新登录，请直接去对应电脑完成登录。";
+      const machineNotice = "请在 box2 的终端登录";
       for (const remoteAgent of [U18_AGENTS.remoteIdle, U18_AGENTS.remoteWorking]) {
         await openU18Agent(page, remoteAgent);
         await assertLoginLockAndTerminal(page, {
