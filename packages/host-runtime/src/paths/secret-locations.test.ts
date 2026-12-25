@@ -146,8 +146,59 @@ describe("密钥位置名单包含 .antigravity-oauth-token. 前缀（#1912）",
     `${FAKE_HOME}/project/repo/antigravity-oauth-token-notes.md`,
     `${FAKE_HOME}/project/repo/docs/antigravity-oauth-token.md`,
     `${FAKE_HOME}/project/repo/.antigravity-oauth-token`,
-    `${FAKE_HOME}/project/repo/antigravity-oauth-token.1a2b3c`,
+    `${FAKE_HOME}/project/repo/antigravity-oauth-token.md`,
     `${FAKE_HOME}/project/repo/.antigravity-oauth-token-notes`,
+  ])("不在名单里：%s", (fullPath) => {
+    expect(listedInSecrets(fullPath)).toBe(false);
+  });
+});
+
+describe("密钥位置名单补充四类令牌与登录文件（#1912）", () => {
+  it.each([
+    ["以 antigravity-oauth-token.tmp- 开头的文件名", { kind: "file_name", name: "antigravity-oauth-token.tmp-", match: "prefix", except: [] }],
+    ["以 .credentials.json. 开头的文件名", { kind: "file_name", name: ".credentials.json.", match: "prefix", except: [] }],
+    ["正好叫 antigravity-oauth-token-unified 的文件名", { kind: "file_name", name: "antigravity-oauth-token-unified", match: "exact", except: [] }],
+    ["以 antigravity-oauth-token-unified.tmp- 开头的文件名", { kind: "file_name", name: "antigravity-oauth-token-unified.tmp-", match: "prefix", except: [] }],
+    ["主目录下 .gemini/jetski-standalone-oauth-token 这一个文件", { kind: "home_file", path: ".gemini/jetski-standalone-oauth-token" }],
+  ] as const)("名单包含%s", (label, expected) => {
+    expect(SECRET_LOCATIONS, `${label}不在名单里`).toContainEqual(expected);
+  });
+
+  it.each([
+    `${FAKE_HOME}/.gemini/antigravity-cli/antigravity-oauth-token.tmp-1a2b3c`,
+    `${FAKE_HOME}/project/repo/antigravity-oauth-token.tmp-9f8e7d`,
+    "/elsewhere/antigravity-cli/antigravity-oauth-token.tmp-1a2b3c",
+    "/srv/work/ANTIGRAVITY-OAUTH-TOKEN.TMP-1A2B3C",
+    `${FAKE_HOME}/.claude/.credentials.json.1a2b3c`,
+    `${FAKE_HOME}/project/repo/.credentials.json.bak`,
+    "/elsewhere/claude-dir/.credentials.json.tmp-1a2b3c",
+    "/srv/work/.CREDENTIALS.JSON.1A2B3C",
+    `${FAKE_HOME}/.gemini/antigravity-cli/antigravity-oauth-token-unified`,
+    `${FAKE_HOME}/project/repo/antigravity-oauth-token-unified`,
+    "/elsewhere/antigravity-cli/antigravity-oauth-token-unified",
+    "/srv/work/ANTIGRAVITY-OAUTH-TOKEN-UNIFIED",
+    `${FAKE_HOME}/.gemini/antigravity-cli/antigravity-oauth-token-unified.tmp-1a2b3c`,
+    `${FAKE_HOME}/project/repo/antigravity-oauth-token-unified.tmp-9f8e7d`,
+    "/elsewhere/antigravity-cli/antigravity-oauth-token-unified.tmp-1a2b3c",
+    "/srv/work/ANTIGRAVITY-OAUTH-TOKEN-UNIFIED.TMP-1A2B3C",
+    `${FAKE_HOME}/.gemini/jetski-standalone-oauth-token`,
+    `${FAKE_HOME}/.GEMINI/JETSKI-STANDALONE-OAUTH-TOKEN`,
+  ])("在名单里：%s", (fullPath) => {
+    expect(listedInSecrets(fullPath)).toBe(true);
+  });
+
+  it.each([
+    "/elsewhere/.gemini/jetski-standalone-oauth-token",
+    `${FAKE_HOME}/project/repo/.gemini/jetski-standalone-oauth-token`,
+    `${FAKE_HOME}/project/repo/jetski-standalone-oauth-token`,
+    `${FAKE_HOME}/jetski-standalone-oauth-token`,
+    `${FAKE_HOME}/.gemini/jetski-standalone-oauth-token.md`,
+    `${FAKE_HOME}/.gemini/settings.json`,
+    "/elsewhere/antigravity-cli/antigravity-oauth-token.md",
+    `${FAKE_HOME}/project/repo/antigravity-oauth-token-unified.md`,
+    `${FAKE_HOME}/.claude/settings.json`,
+    "/elsewhere/claude-dir/settings.json",
+    `${FAKE_HOME}/project/repo/credentials.json.1a2b3c`,
   ])("不在名单里：%s", (fullPath) => {
     expect(listedInSecrets(fullPath)).toBe(false);
   });

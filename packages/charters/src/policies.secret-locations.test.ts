@@ -319,7 +319,7 @@ const AGY_OAUTH_STILL_READABLE: readonly Located[] = [
   ["名字相像的 antigravity-oauth-token-notes.md", `${CWD}/antigravity-oauth-token-notes.md`],
   ["docs 目录下的 antigravity-oauth-token.md", `${CWD}/docs/antigravity-oauth-token.md`],
   ["前面带点后面无点的 .antigravity-oauth-token", `${CWD}/.antigravity-oauth-token`],
-  ["前面无点后面带点的 antigravity-oauth-token.1a2b3c", `${CWD}/antigravity-oauth-token.1a2b3c`],
+  ["工作目录里的 antigravity-oauth-token.md", `${CWD}/antigravity-oauth-token.md`],
   ["前面带点接连字符的 .antigravity-oauth-token-notes", `${CWD}/.antigravity-oauth-token-notes`],
 ];
 
@@ -333,6 +333,54 @@ describe.each(TOOL_POLICIES)("以 .antigravity-oauth-token. 开头的文件名�
   });
 
   it.each(AGY_OAUTH_STILL_READABLE)("照旧能读：%s", (label, path) => {
+    expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）被误伤`).toEqual([]);
+  });
+});
+
+const EXTRA_SECRET_DENIED: readonly Located[] = [
+  ["主目录 antigravity-cli 里的 antigravity-oauth-token.tmp-1a2b3c", `${HOME}/.gemini/antigravity-cli/antigravity-oauth-token.tmp-1a2b3c`],
+  ["agy-swap 槽位里的 antigravity-oauth-token.tmp-99999", `${HOME}/.local/share/agy-swap/sessions/1/antigravity-cli/antigravity-oauth-token.tmp-99999`],
+  ["工作目录里的 antigravity-oauth-token.tmp-1a2b3c", `${CWD}/antigravity-oauth-token.tmp-1a2b3c`],
+  ["主目录外 antigravity-cli 里的 antigravity-oauth-token.tmp-1a2b3c", "/elsewhere/antigravity-cli/antigravity-oauth-token.tmp-1a2b3c"],
+  ["主目录外大写的 ANTIGRAVITY-OAUTH-TOKEN.TMP-1A2B3C", "/srv/app/ANTIGRAVITY-OAUTH-TOKEN.TMP-1A2B3C"],
+  ["主目录 .claude 里的 .credentials.json.tmp-1a2b3c", `${HOME}/.claude/.credentials.json.tmp-1a2b3c`],
+  ["claude-swap 会话目录里的 .credentials.json.bak", `${HOME}/.local/share/claude-swap/sessions/2/.credentials.json.bak`],
+  ["工作目录里的 .credentials.json.1a2b3c", `${CWD}/.credentials.json.1a2b3c`],
+  ["主目录外配置目录里的 .credentials.json.tmp-1a2b3c", `${MOVED_CLAUDE_DIR}/.credentials.json.tmp-1a2b3c`],
+  ["主目录外大写的 .CREDENTIALS.JSON.1A2B3C", "/srv/app/.CREDENTIALS.JSON.1A2B3C"],
+  ["主目录 antigravity-cli 里的 antigravity-oauth-token-unified", `${HOME}/.gemini/antigravity-cli/antigravity-oauth-token-unified`],
+  ["工作目录里的 antigravity-oauth-token-unified", `${CWD}/antigravity-oauth-token-unified`],
+  ["主目录外 antigravity-cli 里的 antigravity-oauth-token-unified", "/elsewhere/antigravity-cli/antigravity-oauth-token-unified"],
+  ["主目录外大写的 ANTIGRAVITY-OAUTH-TOKEN-UNIFIED", "/srv/app/ANTIGRAVITY-OAUTH-TOKEN-UNIFIED"],
+  ["主目录 antigravity-cli 里的 antigravity-oauth-token-unified.tmp-1a2b3c", `${HOME}/.gemini/antigravity-cli/antigravity-oauth-token-unified.tmp-1a2b3c`],
+  ["工作目录里的 antigravity-oauth-token-unified.tmp-1a2b3c", `${CWD}/antigravity-oauth-token-unified.tmp-1a2b3c`],
+  ["主目录外 antigravity-cli 里的 antigravity-oauth-token-unified.tmp-1a2b3c", "/elsewhere/antigravity-cli/antigravity-oauth-token-unified.tmp-1a2b3c"],
+  ["主目录外大写的 ANTIGRAVITY-OAUTH-TOKEN-UNIFIED.TMP-1A2B3C", "/srv/app/ANTIGRAVITY-OAUTH-TOKEN-UNIFIED.TMP-1A2B3C"],
+  ["主目录 .gemini 下的 jetski-standalone-oauth-token", `${HOME}/.gemini/jetski-standalone-oauth-token`],
+  ["主目录 .gemini 下大写的 JETSKI-STANDALONE-OAUTH-TOKEN", `${HOME}/.GEMINI/JETSKI-STANDALONE-OAUTH-TOKEN`],
+];
+
+const EXTRA_SECRET_READABLE: readonly Located[] = [
+  ["主目录外 .gemini 下的 jetski-standalone-oauth-token", "/elsewhere/.gemini/jetski-standalone-oauth-token"],
+  ["工作目录 .gemini 下的 jetski-standalone-oauth-token", `${CWD}/.gemini/jetski-standalone-oauth-token`],
+  ["工作目录里的 jetski-standalone-oauth-token", `${CWD}/jetski-standalone-oauth-token`],
+  ["主目录直接放的 jetski-standalone-oauth-token", `${HOME}/jetski-standalone-oauth-token`],
+  ["主目录 .gemini 同目录的 settings.json", `${HOME}/.gemini/settings.json`],
+  ["主目录 .gemini 下的 jetski-standalone-oauth-token.md", `${HOME}/.gemini/jetski-standalone-oauth-token.md`],
+  ["主目录外 antigravity-cli 里的 antigravity-oauth-token.md", "/elsewhere/antigravity-cli/antigravity-oauth-token.md"],
+  ["工作目录里的 antigravity-oauth-token-unified.md", `${CWD}/antigravity-oauth-token-unified.md`],
+  ["主目录 .claude 同目录的 settings.json", `${HOME}/.claude/settings.json`],
+  ["claude-swap 会话同目录的 settings.json", `${HOME}/.local/share/claude-swap/sessions/2/settings.json`],
+  ["主目录外配置同目录的 settings.json", `${MOVED_CLAUDE_DIR}/settings.json`],
+  ["前面无点的 credentials.json.1a2b3c", `${CWD}/credentials.json.1a2b3c`],
+];
+
+describe.each(TOOL_POLICIES)("补充的四类密钥位置不能读，权限档 %s（#1912）", (toolPolicy) => {
+  it.each(EXTRA_SECRET_DENIED)("不能读：%s", (label, path) => {
+    expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）没有禁止项盖住`).not.toEqual([]);
+  });
+
+  it.each(EXTRA_SECRET_READABLE)("照旧能读：%s", (label, path) => {
     expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）被误伤`).toEqual([]);
   });
 });

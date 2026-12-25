@@ -109,6 +109,37 @@ describe("六样都过：带沙箱起（「做什么」第 2、4、5、6 条接�
       { path: "/**/.antigravity-oauth-token.*", mode: "deny" },
     ]));
   });
+
+  it("起出来的设置同时带补充四类密钥位置的读禁止项与沙箱禁读项（#1912）", async () => {
+    const spawned = await spawnRole(on, { name: "extra-secrets-1912" });
+    expect(spawned.res.status).toBe(200);
+    const run = only(spawned.runs, "起终端");
+    const denyRules = parseJson(
+      launched(on, run).settings,
+      z.looseObject({ permissions: z.object({ deny: z.array(z.string()) }) }),
+    ).permissions.deny;
+    const sandboxFiles = settingsOf(on, run).sandbox?.credentials.files ?? [];
+    expect(denyRules).toEqual(expect.arrayContaining([
+      "Read(//**/antigravity-oauth-token.tmp-*)",
+      "Read(//**/.credentials.json)",
+      "Read(//**/.credentials.json.*)",
+      "Read(//**/antigravity-oauth-token-unified)",
+      "Read(//**/antigravity-oauth-token-unified.tmp-*)",
+      "Read(~/.gemini/jetski-standalone-oauth-token)",
+    ]));
+    expect(denyRules).not.toContain("Read(//**/jetski-standalone-oauth-token)");
+    expect(denyRules).not.toContain("Read(//**/antigravity-oauth-token.md)");
+    expect(sandboxFiles).toEqual(expect.arrayContaining([
+      { path: "/**/antigravity-oauth-token.tmp-*", mode: "deny" },
+      { path: "/**/.credentials.json", mode: "deny" },
+      { path: "/**/.credentials.json.*", mode: "deny" },
+      { path: "/**/antigravity-oauth-token-unified", mode: "deny" },
+      { path: "/**/antigravity-oauth-token-unified.tmp-*", mode: "deny" },
+      { path: "~/.gemini/jetski-standalone-oauth-token", mode: "deny" },
+    ]));
+    expect(sandboxFiles.map((item) => item.path)).not.toContain("/**/jetski-standalone-oauth-token");
+    expect(sandboxFiles.map((item) => item.path)).not.toContain("/**/antigravity-oauth-token.md");
+  });
 });
 
 interface Refusal {
