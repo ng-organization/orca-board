@@ -10,9 +10,13 @@ import type {
 } from "@orca-board/contract";
 import type { BoardApiClientBundle, BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import {
+  countSameContentAhead,
   isMessageInConversation,
+  readsTheSame,
+  type MessageContent,
   type RetryingFailureCode,
   type RetryingOutboundMessage,
+  type UnlandedMessage,
 } from "../session/conversation-store-state.ts";
 import type { ConversationStore } from "../session/conversation-store.ts";
 import { toRecordOutboundInput } from "./conversation-store-outbound.ts";
@@ -32,6 +36,7 @@ interface OutboxRecord {
   readonly startedAtMs: number;
   readonly sentAtMs: number;
   readonly baselineOwnerBlockIds: readonly string[];
+  readonly sameContentAhead: number;
   readonly restoredFromHandoff: boolean;
 }
 
@@ -47,6 +52,7 @@ function toPendingRetryInput(agentId: AgentId, record: OutboxRecord): PendingRet
     ...(record.baselineOwnerBlockIds.length > 0
       ? { baselineOwnerBlockIds: record.baselineOwnerBlockIds }
       : {}),
+    sameContentAhead: record.sameContentAhead,
   };
 }
 
@@ -70,6 +76,7 @@ function toHandoffOutboundEntry(
     ...(record.baselineOwnerBlockIds.length > 0
       ? { baselineOwnerBlockIds: [...record.baselineOwnerBlockIds] }
       : {}),
+    ...(record.sameContentAhead > 0 ? { sameContentAhead: record.sameContentAhead } : {}),
   };
 }
 
@@ -97,6 +104,7 @@ class AgentOutbox implements RetryMessageSink {
       startedAtMs,
       sentAtMs: input.sentAtMs ?? startedAtMs,
       baselineOwnerBlockIds: input.baselineOwnerBlockIds !== undefined ? [...input.baselineOwnerBlockIds] : [],
+      sameContentAhead: input.sameContentAhead ?? 0,
       restoredFromHandoff: false,
     };
   }
@@ -130,6 +138,7 @@ class AgentOutbox implements RetryMessageSink {
       startedAtMs,
       sentAtMs: meta?.sentAtMs ?? startedAtMs,
       baselineOwnerBlockIds: meta?.baselineOwnerBlockIds ?? [],
+      sameContentAhead: meta?.sameContentAhead ?? 0,
       restoredFromHandoff: meta?.restoredFromHandoff ?? false,
     });
     this.view?.addRetryingOutboundMessage(message);
@@ -154,6 +163,7 @@ class AgentOutbox implements RetryMessageSink {
       startedAtMs: entry.startedAtMs,
       sentAtMs: entry.sentAtMs ?? entry.startedAtMs,
       baselineOwnerBlockIds: entry.baselineOwnerBlockIds !== undefined ? [...entry.baselineOwnerBlockIds] : [],
+      sameContentAhead: entry.sameContentAhead ?? 0,
       restoredFromHandoff: true,
     });
     this.view?.addRetryingOutboundMessage(message);
@@ -205,6 +215,22 @@ class AgentOutbox implements RetryMessageSink {
     return [...this.records.values()].map((record) => toHandoffOutboundEntry(record, controller));
   }
 
+  queuedContents(): readonly UnlandedMessage[] {
+    return [...this.records.values()].map((record) => record.message);
+  }
+
+  /** Moves the number of every queued message that reads like `content`; returns the ones moved. */
+  shiftSameContentAhead(content: MessageContent, step: 1 | -1, only?: ReadonlySet<OutboundMessageId>): ReadonlySet<OutboundMessageId> {
+    const moved = new Set<OutboundMessageId>();
+    for (const [messageId, record] of this.records) {
+      if (only !== undefined ? !only.has(messageId) : !readsTheSame(record.message, content)) continue;
+      this.records.set(messageId, { ...record, sameContentAhead: record.sameContentAhead + step });
+      moved.add(messageId);
+    }
+    if (moved.size > 0) this.onChange(true);
+    return moved;
+  }
+
   retryingRecords(): readonly OutboxRecord[] {
     return [...this.records.values()].filter((record) => record.message.status !== "failed");
   }
@@ -222,6 +248,7 @@ class AgentOutbox implements RetryMessageSink {
         sentAtMs: record.sentAtMs,
         allowContentFallback: record.restoredFromHandoff,
         baselineOwnerBlockIds: record.baselineOwnerBlockIds,
+        sameContentAhead: record.sameContentAhead,
         blocks,
         queuedMessages,
       });
@@ -251,6 +278,7 @@ class AgentOutbox implements RetryMessageSink {
 export class OutboundSendStore {
   private readonly readAgent: (agentId: AgentId) => AgentSummary | null;
   private readonly isAgentMissing: (agentId: AgentId) => boolean;
+  private readonly isRosterLoaded: () => boolean;
   private readonly outboxes = new Map<AgentId, AgentOutbox>();
   private readonly controllers = new Map<AgentId, OutboundSendRetryController>();
   private readonly leftAgents = new Set<AgentId>();
@@ -262,9 +290,11 @@ export class OutboundSendStore {
   constructor(
     readAgent: (agentId: AgentId) => AgentSummary | null,
     isAgentMissing: (agentId: AgentId) => boolean = () => false,
+    isRosterLoaded: () => boolean = () => true,
   ) {
     this.readAgent = readAgent;
     this.isAgentMissing = isAgentMissing;
+    this.isRosterLoaded = isRosterLoaded;
   }
 
   subscribe(listener: () => void): () => void {
@@ -334,6 +364,21 @@ export class OutboundSendStore {
     }
   }
 
+  /**
+   * The composer is about to send a message itself, past whatever is queued. Counts what is ahead of
+   * it, and counts it against the queued messages it may overtake until the server says it did not go.
+   */
+  beginSend(
+    agentId: AgentId,
+    content: MessageContent,
+    unlandedInView: readonly UnlandedMessage[],
+  ): { readonly sameContentAhead: number; readonly refused: () => void } {
+    const outbox = this.outboxOf(agentId);
+    const sameContentAhead = countSameContentAhead(content, [...unlandedInView, ...outbox.queuedContents()]);
+    const overtaken = outbox.shiftSameContentAhead(content, 1);
+    return { sameContentAhead, refused: () => { outbox.shiftSameContentAhead(content, -1, overtaken); } };
+  }
+
   cancel(agentId: AgentId, messageId: OutboundMessageId): void {
     const controller = this.controllers.get(agentId);
     if (controller !== undefined) {
@@ -401,9 +446,13 @@ export class OutboundSendStore {
     this.mutationSeq = 0;
   }
 
-  private resumePendingRetries(): void {
+  /**
+   * Nothing restored is sent before a roster has said who is still there; until then it stays listed
+   * as waiting. Call again after every roster that has been checked for agents leaving.
+   */
+  resumePendingRetries(): void {
     const link = this.defaultLink;
-    if (link === null) return;
+    if (link === null || !this.isRosterLoaded()) return;
     for (const [agentId, outbox] of this.outboxes) {
       for (const record of outbox.retryingRecords()) {
         const controller = this.controllerOf(agentId, link);

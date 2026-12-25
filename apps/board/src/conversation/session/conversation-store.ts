@@ -1,15 +1,16 @@
 import { shouldApplyConversationEvent, type ConversationBlock, type ConversationEvent, type GetConversationOutput, type MessageDeliveryState, type OutboundMessageId, type QueuedConversationMessage, type SendAgentMessageOutput } from "@orca-board/contract";
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
-import { dropQueueBoundTracked, pruneStaleDequeuedAfterAppend, reconcileQueuedAndTrackedWithBlocks, syncTrackedWithQueuedMessages } from "./conversation-queue-view.ts";
+import { dropQueueBoundTracked, listUnlandedMessages, pruneStaleDequeuedAfterAppend, reconcileQueuedAndTrackedWithBlocks, syncTrackedWithQueuedMessages } from "./conversation-queue-view.ts";
 import { INITIAL_CONVERSATION_SNAPSHOT, appendRetryingMessage, buildMergedOutboundSnapshot, markAllRetryingMessagesFailed, markRetryingMessageFailed, removeRetryingMessage, toRecordOutboundInput, type RecordOutboundMessageInput } from "../delivery/conversation-store-outbound.ts";
-import { applyDeliveryUpdatedEvent, computePageApplyVersions, mergeAppendedBlocks, mergePrependedBlocks, mergeResyncedBlocks, resetTelemetryForNewSession, updateTrackedListForDelivery, type ConversationStoreSnapshot, type ConversationViewMode, type RecordedDeliveryEvent, type RetryingFailureCode, type RetryingOutboundMessage, type TrackedOutboundMessage } from "./conversation-store-state.ts";
+import { applyDeliveryUpdatedEvent, computePageApplyVersions, mergeAppendedBlocks, mergePrependedBlocks, mergeResyncedBlocks, resetTelemetryForNewSession, updateTrackedListForDelivery, type ConversationStoreSnapshot, type ConversationViewMode, type RecordedDeliveryEvent, type RetryingFailureCode, type RetryingOutboundMessage, type TrackedOutboundMessage, type UnlandedMessage } from "./conversation-store-state.ts";
 
 export type { ConversationStoreSnapshot, ConversationViewMode, TrackedOutboundMessage };
 export type ConversationEventApplyStatus = "applied" | "ignored" | "reload_required";
 
 export interface ConversationStore {
   getSnapshot(): ConversationStoreSnapshot;
+  listUnlanded(): readonly UnlandedMessage[];
   subscribe(listener: () => void): () => void;
   applyCachedPage(page: GetConversationOutput): void;
   applyInitialPage(page: GetConversationOutput): void;
@@ -41,6 +42,10 @@ class ConversationStoreImpl
 
   constructor() {
     super(INITIAL_SNAPSHOT);
+  }
+
+  listUnlanded(): readonly UnlandedMessage[] {
+    return listUnlandedMessages(this.snapshot, this.dequeuedTracked);
   }
 
   private reconcileWithDequeued(

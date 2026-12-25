@@ -16,7 +16,7 @@ import {
 } from "../delivery/outbound-send-retry.ts";
 import { resolveOutboundSendTicket } from "../delivery/pending-send-dedupe.ts";
 import type { HandoffPendingSend } from "../delivery/sw-draft-handoff.ts";
-import { listExistingOwnerBlockIds } from "../session/conversation-store-state.ts";
+import { listExistingOwnerBlockIds, type MessageContent } from "../session/conversation-store-state.ts";
 import { formatQuotedMessage, type ComposerQuote } from "./composer-quote-format.ts";
 import type { ComposerImageItem } from "./image-attachments.ts";
 
@@ -35,6 +35,17 @@ export interface ComposerDraft {
   readonly getSignal: () => AbortSignal;
 }
 
+export interface SendStart {
+  readonly sameContentAhead: number;
+  /** The server answered that it did not take the message. */
+  readonly refused: () => void;
+}
+
+/** Any other failure may still have reached the terminal. */
+function isSurelyNotDelivered(code: BoardApiErrorCode): boolean {
+  return code === "TERMINAL_NOT_READY" || code === "RATE_LIMITED";
+}
+
 export interface UseComposerControllerParams {
   readonly apiBundle: BoardApiClientBundle;
   readonly agent: AgentSummary | null;
@@ -43,6 +54,8 @@ export interface UseComposerControllerParams {
   readonly quotes: readonly ComposerQuote[];
   readonly conversationBlocks?: readonly ConversationBlock[] | undefined;
   readonly draft?: ComposerDraft | undefined;
+  /** Told the content of each message just before it is sent; see conversation-store-state.ts. */
+  readonly onSendStart?: ((content: MessageContent) => SendStart) | undefined;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
   readonly onMessageSent: (output: SendAgentMessageOutput, sentText: string) => void;
   readonly onTransientSendFailure?: ((entry: PendingRetryMessageInput) => void) | undefined;
@@ -107,7 +120,7 @@ async function sendFirstAttemptSafe(
   }
 }
 
-function useSendMessageMutation(params: {
+interface SendMutationParams {
   readonly apiBundle: BoardApiClientBundle;
   readonly draft: ComposerDraft;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
@@ -115,33 +128,46 @@ function useSendMessageMutation(params: {
   readonly onTransientSendFailure?: ((entry: PendingRetryMessageInput) => void) | undefined;
   readonly onUnauthorized: () => void;
   readonly onVersionMismatch: () => void;
-}) {
+}
+
+interface SendMutationInput {
+  readonly messageId: OutboundMessageId; readonly agentId: AgentId; readonly expectedStatus: SendableAgentStatus;
+  readonly text: string; readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
+  readonly sentQuotes: readonly ComposerQuote[]; readonly sentAtMs?: number | undefined;
+  readonly baselineOwnerBlockIds?: readonly string[] | undefined;
+  readonly sameContentAhead: number; readonly refused?: (() => void) | undefined;
+}
+
+function handleFirstSendFailure(
+  params: SendMutationParams,
+  input: SendMutationInput,
+  failure: { readonly code: BoardApiErrorCode; readonly detail: InternalErrorDetail | null },
+): void {
+  const { code, detail } = failure;
+  if (isSurelyNotDelivered(code)) input.refused?.();
+  if (code === "UNAUTHORIZED") params.onUnauthorized();
+  else if (code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
+  else if (isRetryableSendError(code) && params.onTransientSendFailure !== undefined) {
+    params.onTransientSendFailure({
+      messageId: input.messageId, agentId: input.agentId, expectedStatus: input.expectedStatus,
+      text: input.text, imageIds: input.imageIds, sameContentAhead: input.sameContentAhead,
+      ...(input.sentAtMs !== undefined ? { sentAtMs: input.sentAtMs } : {}),
+      ...(input.baselineOwnerBlockIds !== undefined ? { baselineOwnerBlockIds: input.baselineOwnerBlockIds } : {}),
+    });
+    clearSubmittedDraft(params.draft, input.sentQuotes, params.onQuotesSent);
+  } else params.draft.setError(code, detail);
+}
+
+function useSendMessageMutation(params: SendMutationParams) {
   return useMutation({
-    mutationFn: async (input: {
-      readonly messageId: OutboundMessageId; readonly agentId: AgentId; readonly expectedStatus: SendableAgentStatus;
-      readonly text: string; readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
-      readonly sentQuotes: readonly ComposerQuote[]; readonly sentAtMs?: number | undefined;
-      readonly baselineOwnerBlockIds?: readonly string[] | undefined;
-    }) => {
+    mutationFn: async (input: SendMutationInput) => {
       const signal = params.draft.getSignal();
       try {
         const res = await sendFirstAttemptSafe(params.apiBundle, input, signal);
         if (res.ok) {
           clearSubmittedDraft(params.draft, input.sentQuotes, params.onQuotesSent);
           params.onMessageSent(res.output, input.text);
-        } else if (!res.stale) {
-          if (res.code === "UNAUTHORIZED") params.onUnauthorized();
-          else if (res.code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
-          else if (isRetryableSendError(res.code) && params.onTransientSendFailure !== undefined) {
-            params.onTransientSendFailure({
-              messageId: input.messageId, agentId: input.agentId, expectedStatus: input.expectedStatus,
-              text: input.text, imageIds: input.imageIds,
-              ...(input.sentAtMs !== undefined ? { sentAtMs: input.sentAtMs } : {}),
-              ...(input.baselineOwnerBlockIds !== undefined ? { baselineOwnerBlockIds: input.baselineOwnerBlockIds } : {}),
-            });
-            clearSubmittedDraft(params.draft, input.sentQuotes, params.onQuotesSent);
-          } else params.draft.setError(res.code, res.detail);
-        }
+        } else if (!res.stale) handleFirstSendFailure(params, input, res);
       } finally {
         if (!signal.aborted) params.draft.setSubmitting(false, null);
       }
@@ -249,17 +275,21 @@ export function useComposerController(params: UseComposerControllerParams): Comp
       const baselineIds = params.conversationBlocks !== undefined
         ? listExistingOwnerBlockIds(params.conversationBlocks, pendingSend?.messageId)
         : undefined;
+      const content = { text: formatQuotedMessage(sentQuotes, text), imageCount: readyImageIds.length };
+      const start = params.onSendStart?.(content);
       const ticket = resolveOutboundSendTicket(
         pendingSend,
         { text, quotes: sentQuotes, imageIds: readyImageIds },
         baselineIds,
+        start?.sameContentAhead,
       );
       setError(null);
       setSubmitting(true, ticket);
       sendMutation.mutate({
         messageId: ticket.messageId,
         agentId: agent.id, expectedStatus: sendableStatus,
-        text: formatQuotedMessage(sentQuotes, text), imageIds: readyImageIds, sentQuotes,
+        text: content.text, imageIds: readyImageIds, sentQuotes,
+        sameContentAhead: ticket.sameContentAhead ?? 0, refused: start?.refused,
         ...(ticket.sentAtMs !== undefined ? { sentAtMs: ticket.sentAtMs } : {}),
         ...(ticket.baselineOwnerBlockIds !== undefined ? { baselineOwnerBlockIds: ticket.baselineOwnerBlockIds } : {}),
       });

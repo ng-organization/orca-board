@@ -86,6 +86,23 @@ export function normalizeCompareText(raw: string): string {
   return normalizeConversationCompareText(raw);
 }
 
+/**
+ * How messages that read the same are told apart when a conversation entry carries no message id.
+ *
+ * Each undelivered message keeps one number: how many other messages with the same content had not
+ * reached the conversation yet and can take an entry it could be mistaken for. It is delivered by
+ * content only when the conversation holds more such entries than that. Counting too many only costs
+ * one more retry, which the server drops by message id; counting too few loses a message.
+ */
+export interface MessageContent {
+  readonly text: string;
+  readonly imageCount: number;
+}
+
+export interface UnlandedMessage extends MessageContent {
+  readonly messageId?: OutboundMessageId | undefined;
+}
+
 function matchesOwnerBlockContent(
   item: Pick<TrackedOutboundMessage, "text" | "imageCount">,
   block: Pick<OwnerMessageBlock, "text" | "imageCount">,
@@ -115,19 +132,26 @@ function isTimestampEligible(timestamp: string | null, sentAtMs: number | undefi
   return Number.isNaN(blockMs) || blockMs >= sentAtMs - CLOCK_SKEW_TOLERANCE_MS;
 }
 
-function matchesOwnerBlockWithFallback(params: {
-  readonly block: OwnerMessageBlock;
-  readonly messageId: OutboundMessageId;
-  readonly text: string;
-  readonly imageCount: number;
-  readonly sentAtMs: number | undefined;
-  readonly allowContentFallback: boolean;
-  readonly excluded: ReadonlySet<string> | null;
-}): boolean {
-  const { block, messageId, text, imageCount, sentAtMs, allowContentFallback, excluded } = params;
-  if (block.outboundMessageId === messageId) return true;
-  if (!allowContentFallback || excluded?.has(block.id) === true) return false;
-  return isTimestampEligible(block.timestamp, sentAtMs) && matchesOwnerBlockContent({ text, imageCount }, block);
+export function readsTheSame(message: MessageContent, other: MessageContent): boolean {
+  return (
+    normalizeCompareText(message.text) === normalizeCompareText(other.text) ||
+    matchesOwnerBlockContent(message, other)
+  );
+}
+
+/** Counted at the moment of sending. One message listed twice under its id counts once. */
+export function countSameContentAhead(message: MessageContent, ahead: readonly UnlandedMessage[]): number {
+  const seen = new Set<OutboundMessageId>();
+  let count = 0;
+  for (const other of ahead) {
+    if (!readsTheSame(message, other)) continue;
+    if (other.messageId !== undefined) {
+      if (seen.has(other.messageId)) continue;
+      seen.add(other.messageId);
+    }
+    count += 1;
+  }
+  return count;
 }
 
 export function isMessageInConversation(params: {
@@ -137,26 +161,27 @@ export function isMessageInConversation(params: {
   readonly sentAtMs: number | undefined;
   readonly allowContentFallback: boolean;
   readonly baselineOwnerBlockIds?: readonly string[] | undefined;
+  readonly sameContentAhead: number;
   readonly blocks: readonly ConversationBlock[];
   readonly queuedMessages: readonly QueuedConversationMessage[];
 }): boolean {
-  const { messageId, text, imageCount, sentAtMs, allowContentFallback, baselineOwnerBlockIds, blocks, queuedMessages } = params;
-  const excluded = baselineOwnerBlockIds !== undefined && baselineOwnerBlockIds.length > 0
-    ? new Set(baselineOwnerBlockIds)
-    : null;
-  for (const block of blocks) {
-    if (block.kind !== "owner_message") continue;
-    if (matchesOwnerBlockWithFallback({ block, messageId, text, imageCount, sentAtMs, allowContentFallback, excluded })) {
-      return true;
-    }
-  }
-  for (const queued of queuedMessages) {
-    if (queued.outboundMessageId === messageId) return true;
-    if (allowContentFallback && isTimestampEligible(queued.timestamp, sentAtMs) && matchesOwnerBlockContent({ text, imageCount }, { text: queued.text, imageCount: 0 })) {
-      return true;
-    }
-  }
-  return false;
+  const { messageId, sentAtMs, queuedMessages } = params;
+  const ownerBlocks = params.blocks.filter((block) => block.kind === "owner_message");
+  if ([...ownerBlocks, ...queuedMessages].some((entry) => entry.outboundMessageId === messageId)) return true;
+  if (!params.allowContentFallback) return false;
+  const excluded = new Set(params.baselineOwnerBlockIds);
+  const candidates = [
+    ...ownerBlocks.filter((block) => !excluded.has(block.id)),
+    ...queuedMessages.map((queued) => ({ ...queued, imageCount: 0 })),
+  ];
+  // An entry carrying another message's id is that message, never this one.
+  const sameEntries = candidates.filter(
+    (entry) =>
+      entry.outboundMessageId === undefined &&
+      isTimestampEligible(entry.timestamp, sentAtMs) &&
+      matchesOwnerBlockContent(params, entry),
+  );
+  return sameEntries.length > params.sameContentAhead;
 }
 
 export function listExistingOwnerBlockIds(

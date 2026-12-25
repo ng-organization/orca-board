@@ -27,6 +27,7 @@ export interface PendingRetryMessageInput {
   readonly startedAtMs?: number | undefined;
   readonly sentAtMs?: number | undefined;
   readonly baselineOwnerBlockIds?: readonly string[] | undefined;
+  readonly sameContentAhead?: number | undefined;
 }
 
 interface ActiveRetryTask {
@@ -219,7 +220,7 @@ export class OutboundSendRetryController {
   }
 
   private scheduleAttempt(task: ActiveRetryTask, attemptIndex: number): void {
-    if (!this.isTaskActive(task)) return;
+    if (!this.isTaskActive(task) || task.timer !== null) return;
     const delayMs = backoffDelayMs(attemptIndex);
     if (this.now() - task.startedAtMs + delayMs > this.maxRetryDurationMs) {
       this.expireTask(task);

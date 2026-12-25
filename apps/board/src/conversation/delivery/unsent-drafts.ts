@@ -43,6 +43,7 @@ function createUnsentDrafts(boardStore: BoardStore): UnsentDrafts {
       const board = boardStore.getSnapshot();
       return board.hasSnapshot && !listAgents(board).some((agent) => agent.id === agentId);
     },
+    () => boardStore.getSnapshot().hasSnapshot,
   );
   return {
     composer, ask, outbound,
@@ -77,6 +78,7 @@ function watchAgentsLeaving(boardStore: BoardStore, drafts: UnsentDrafts): () =>
     for (const agentId of listed) {
       if (!previous.has(agentId)) drafts.outbound.agentAppeared(agentId);
     }
+    drafts.outbound.resumePendingRetries();
   };
   sync();
   return boardStore.subscribe(sync);
