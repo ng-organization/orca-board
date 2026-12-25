@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
+import type { AiProgramEntry } from "./ai-programs.ts";
 import {
   RoleTableSchema,
   isMasterPinnedRole,
   resolveRoleTargetMachine,
-  type AiProgramEntry,
   type RoleEntry,
 } from "./roles.ts";
 
