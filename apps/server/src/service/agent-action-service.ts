@@ -146,7 +146,12 @@ class AgentActionServiceImpl implements AgentActionService {
     if (runtime.summary.machineCode !== LOCAL_MACHINE_CODE && !runtime.machineInfo.machineConnected) {
       return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: runtime.summary.machineCode };
     }
-    if (runtime.summary.status === "idle" || runtime.summary.status === "new_reply") {
+    const terminalState = runtime.terminal.status?.state;
+    const isAlreadyIdle =
+      terminalState !== undefined
+        ? terminalState === "idle" || terminalState === "done"
+        : runtime.summary.status === "idle" || runtime.summary.status === "new_reply";
+    if (isAlreadyIdle) {
       return {
         ok: true,
         output: { agentId: input.agentId, outcome: "already_idle", status: runtime.summary.status, interruptedAt: this.now().toISOString() },

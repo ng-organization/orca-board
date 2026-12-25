@@ -37,6 +37,8 @@ export interface WatchdogTerminalSnapshot {
   readonly waitingOn: AgentWaitingOn | null;
   /** False when the terminal runs on another machine, where its pids mean nothing to the local CPU probe. */
   readonly onThisMachine: boolean;
+  /** Board's conclusion on whether active background records count as waiting; omitted falls back to records. */
+  readonly waitingForBackground?: boolean;
 }
 
 interface WatchdogScreenReading {
@@ -183,10 +185,12 @@ function findSilentTimeout(observation: WatchdogObservation, limits: WatchdogLim
   const state = observation.terminal.status?.state;
   const lost = parked !== null && parked.alive !== null && parked.alive < parked.onScreen &&
     (state === undefined || state === "working" || state === "done" || state === "idle");
+  const backgroundWaiting =
+    observation.waitingForBackground ?? findBackgroundTasks(observation.terminal).length > 0;
   const silenceCounts =
     state === "working" ||
     (parked !== null && state === "done") ||
-    (findBackgroundTasks(observation.terminal).length > 0 && (state === "done" || state === "idle"));
+    (backgroundWaiting && (state === "done" || state === "idle"));
   if ((!lost && !silenceCounts) || observation.activityUnread) return null;
   const silent = silentMs(observation, limits.nowMs);
   if (silent < limits.stallMinutes * MS_PER_MINUTE) return null;

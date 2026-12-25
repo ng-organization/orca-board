@@ -2,16 +2,10 @@ import type { AgentId } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { listActiveBackgroundRecords } from "./watchdog-wait-commands.ts";
 
-interface StopSnapshot {
-  readonly turn: number;
-  readonly activeIds: ReadonlySet<string>;
-  readonly waiting: boolean;
-}
-
 interface AgentBackgroundHistory {
-  lastStop: StopSnapshot | null;
-  activeSinceLastStop: Set<string>;
-  endedSinceLastStop: boolean;
+  lastStopActiveIds: ReadonlySet<string> | null;
+  lastStopWaiting: boolean;
+  inActivePhase: boolean;
 }
 
 function hasAnyNew(current: ReadonlySet<string>, previous: ReadonlySet<string>): boolean {
@@ -37,51 +31,48 @@ function isRestingState(state: string | undefined): boolean {
  * "waiting" when the terminal stops (`done` or `idle`), so long-lived dev servers do not
  * keep the board stuck on `working` forever.
  *
- * Only affects board status and notifications; reclamation uses `listActiveBackgroundRecords` directly.
+ * Only updates the stop baseline on the first resting observation or on a real active -> resting
+ * transition, so record removals and delayed `turn` events while resting cannot consume a round.
+ * Only affects board status and alerts; reclamation uses `listActiveBackgroundRecords` directly.
  */
 export class BackgroundWaitTracker {
   private readonly historyByAgent = new Map<AgentId, AgentBackgroundHistory>();
 
   /** Records a live terminal update and returns whether active records count as waiting at a stop. */
-  evaluate(agentId: AgentId, terminal: Pick<HerdrTerminal, "status" | "records" | "turn">): boolean {
+  evaluate(agentId: AgentId, terminal: Pick<HerdrTerminal, "status" | "records">): boolean {
     const activeIds = new Set(listActiveBackgroundRecords(terminal.records).map(([id]) => id));
     const history = this.getOrCreate(agentId);
 
     if (!isRestingState(terminal.status?.state)) {
-      this.observeActivePhase(history, activeIds);
+      history.inActivePhase = true;
       return activeIds.size > 0;
     }
 
     if (activeIds.size === 0) {
-      history.lastStop = { turn: terminal.turn, activeIds, waiting: false };
-      history.activeSinceLastStop = new Set();
-      history.endedSinceLastStop = false;
+      history.lastStopActiveIds = activeIds;
+      history.lastStopWaiting = false;
+      history.inActivePhase = false;
       return false;
     }
 
-    const prev = history.lastStop;
-    if (prev === null) {
+    if (history.lastStopActiveIds === null) {
       // Service just started or no prior stop history: treat active records as waiting.
-      history.lastStop = { turn: terminal.turn, activeIds, waiting: true };
-      history.activeSinceLastStop = new Set();
-      history.endedSinceLastStop = false;
+      history.lastStopActiveIds = activeIds;
+      history.lastStopWaiting = true;
+      history.inActivePhase = false;
       return true;
     }
 
-    const hasNew = hasAnyNew(activeIds, prev.activeIds);
-    const hasEnded =
-      history.endedSinceLastStop ||
-      hasAnyMissing(prev.activeIds, activeIds) ||
-      hasAnyMissing(history.activeSinceLastStop, activeIds);
-
-    if (terminal.turn === prev.turn && !hasNew && !hasEnded) {
-      return prev.waiting;
+    if (!history.inActivePhase) {
+      return history.lastStopWaiting;
     }
 
-    const waiting = hasNew || hasEnded;
-    history.lastStop = { turn: terminal.turn, activeIds, waiting };
-    history.activeSinceLastStop = new Set();
-    history.endedSinceLastStop = false;
+    const waiting =
+      hasAnyNew(activeIds, history.lastStopActiveIds) ||
+      hasAnyMissing(history.lastStopActiveIds, activeIds);
+    history.lastStopActiveIds = activeIds;
+    history.lastStopWaiting = waiting;
+    history.inActivePhase = false;
     return waiting;
   }
 
@@ -93,23 +84,11 @@ export class BackgroundWaitTracker {
     const existing = this.historyByAgent.get(agentId);
     if (existing !== undefined) return existing;
     const created: AgentBackgroundHistory = {
-      lastStop: null,
-      activeSinceLastStop: new Set(),
-      endedSinceLastStop: false,
+      lastStopActiveIds: null,
+      lastStopWaiting: false,
+      inActivePhase: false,
     };
     this.historyByAgent.set(agentId, created);
     return created;
-  }
-
-  private observeActivePhase(history: AgentBackgroundHistory, activeIds: ReadonlySet<string>): void {
-    if (
-      (history.lastStop !== null && hasAnyMissing(history.lastStop.activeIds, activeIds)) ||
-      hasAnyMissing(history.activeSinceLastStop, activeIds)
-    ) {
-      history.endedSinceLastStop = true;
-    }
-    for (const id of activeIds) {
-      history.activeSinceLastStop.add(id);
-    }
   }
 }
