@@ -263,31 +263,64 @@ async function waitForPidsGone(pids: readonly number[], timeoutMs: number): Prom
   return alive;
 }
 
+function asError(err: unknown, fallbackMessage: string): Error {
+  return err instanceof Error ? err : new Error(fallbackMessage, { cause: err });
+}
+
+function signalFakePids(
+  pids: readonly number[],
+  signal: NodeJS.Signals,
+  group: boolean,
+  failedPids: Set<number>,
+  errors: unknown[],
+): number[] {
+  const signaled: number[] = [];
+  for (const pid of pids) {
+    try {
+      sendFakeProcessSignal(pid, signal, group);
+      signaled.push(pid);
+    } catch (err: unknown) {
+      errors.push(err);
+      failedPids.add(pid);
+    }
+  }
+  return signaled;
+}
+
 async function stopFakeProcesses(root: string): Promise<void> {
   const hcNeedles = [join(root, "fake-hc-449")];
   const probeNeedles = [join(root, "bin", "claude"), join(root, "bin", "agy")];
-  const hcPids = runningPidsFor(hcNeedles);
-  for (const pid of hcPids) sendFakeProcessSignal(pid, "SIGTERM", false);
-  const probePids = runningPidsFor(probeNeedles);
-  for (const pid of probePids) sendFakeProcessSignal(pid, "SIGTERM", true);
+  const signalErrors: unknown[] = [];
+  const failedSignalPids = new Set<number>();
+  const hcPids = signalFakePids(runningPidsFor(hcNeedles), "SIGTERM", false, failedSignalPids, signalErrors);
+  const probePids = signalFakePids(runningPidsFor(probeNeedles), "SIGTERM", true, failedSignalPids, signalErrors);
   let remainingHc = await waitForPidsGone(hcPids, FAKE_PROCESS_STOP_WAIT_MS);
   let remainingProbe = await waitForPidsGone(probePids, FAKE_PROCESS_STOP_WAIT_MS);
   if (remainingHc.length > 0) {
-    for (const pid of remainingHc) sendFakeProcessSignal(pid, "SIGKILL", false);
-    remainingHc = await waitForPidsGone(remainingHc, FAKE_PROCESS_STOP_WAIT_MS);
+    const killedHc = signalFakePids(remainingHc, "SIGKILL", false, failedSignalPids, signalErrors);
+    remainingHc = await waitForPidsGone(killedHc, FAKE_PROCESS_STOP_WAIT_MS);
   }
   if (remainingProbe.length > 0) {
-    for (const pid of remainingProbe) sendFakeProcessSignal(pid, "SIGKILL", true);
-    remainingProbe = await waitForPidsGone(remainingProbe, FAKE_PROCESS_STOP_WAIT_MS);
+    const killedProbe = signalFakePids(remainingProbe, "SIGKILL", true, failedSignalPids, signalErrors);
+    remainingProbe = await waitForPidsGone(killedProbe, FAKE_PROCESS_STOP_WAIT_MS);
   }
-  const stragglers = runningPidsFor(probeNeedles);
+  const stragglers = runningPidsFor(probeNeedles).filter(
+    (pid) => !remainingProbe.includes(pid) && !failedSignalPids.has(pid),
+  );
   if (stragglers.length > 0) {
-    for (const pid of stragglers) sendFakeProcessSignal(pid, "SIGKILL", true);
-    remainingProbe = [...remainingProbe, ...(await waitForPidsGone(stragglers, FAKE_PROCESS_STOP_WAIT_MS))];
+    const killedStragglers = signalFakePids(stragglers, "SIGKILL", true, failedSignalPids, signalErrors);
+    remainingProbe = [...remainingProbe, ...(await waitForPidsGone(killedStragglers, FAKE_PROCESS_STOP_WAIT_MS))];
   }
-  const remaining = [...remainingHc, ...remainingProbe];
+  const remaining = [...new Set([...remainingHc, ...remainingProbe])];
+  const errors = [...signalErrors];
   if (remaining.length > 0) {
-    throw new Error(`Fake slash-commands processes still alive before removing ${root}: ${remaining.join(", ")}`);
+    errors.push(new Error(`Fake slash-commands processes still alive before removing ${root}: ${remaining.join(", ")}`));
+  }
+  if (errors.length === 1) {
+    throw asError(errors[0], `Failed to stop fake slash-commands processes for ${root}`);
+  }
+  if (errors.length > 1) {
+    throw new AggregateError(errors, `Failed to stop fake slash-commands processes for ${root}`);
   }
 }
 
@@ -295,6 +328,8 @@ async function stopFakeProcesses(root: string): Promise<void> {
 export async function withSlashEnv(options: EnvOptions, body: (env: SlashEnv) => Promise<void>): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-slash-449-")));
   const clock = { ms: Date.now() };
+  let primaryError: { readonly value: unknown } | null = null;
+  const cleanupErrors: unknown[] = [];
   try {
     const sandbox = prepareSandbox(root, options, clock.ms);
     vi.stubEnv("PATH", sandbox.serverEnv["PATH"]);
@@ -314,13 +349,38 @@ export async function withSlashEnv(options: EnvOptions, body: (env: SlashEnv) =>
         agyStarts: () => readLines(sandbox.runLog, RunLineSchema).filter((line) => line.program === "agy").length,
         execCalls: () => readLines(sandbox.execLog, ExecLineSchema),
       });
+    } catch (err: unknown) {
+      primaryError = { value: err };
     } finally {
-      await server.stop();
+      try {
+        await server.stop();
+      } catch (err: unknown) {
+        cleanupErrors.push(err);
+      }
     }
+  } catch (err: unknown) {
+    if (primaryError === null) primaryError = { value: err };
   } finally {
     vi.unstubAllEnvs();
-    await stopFakeProcesses(root);
-    rmSync(root, { recursive: true, force: true });
+    try {
+      await stopFakeProcesses(root);
+    } catch (err: unknown) {
+      cleanupErrors.push(err);
+    }
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch (err: unknown) {
+      cleanupErrors.push(err);
+    }
+  }
+  if (primaryError !== null) {
+    throw asError(primaryError.value, "Slash-commands test body failed.");
+  }
+  if (cleanupErrors.length === 1) {
+    throw asError(cleanupErrors[0], `Failed to clean up slash-commands test environment at ${root}`);
+  }
+  if (cleanupErrors.length > 1) {
+    throw new AggregateError(cleanupErrors, `Failed to clean up slash-commands test environment at ${root}`);
   }
 }
 
