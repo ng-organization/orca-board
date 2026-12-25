@@ -9,6 +9,7 @@ import {
 import { t, type Locale } from "@orca-board/i18n";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { formatAgentDisplayName, formatFallbackReasonLabel } from "../../agents/state/labels.ts";
+import { questionFocus } from "../../alerts/question-focus.ts";
 import { ApprovalDockPanel } from "../../questions/ApprovalDockPanel.tsx";
 import { AskUserDockPanel } from "../../questions/AskUserDockPanel.tsx";
 import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx";
@@ -276,6 +277,14 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
     return composer.subscribe(reconcile);
   }, [agentId, conv.snapshot.blocks, conv.snapshot.mode, conv.snapshot.queuedMessages, conv.snapshot.refreshingCached, conv.viewingSessionId, props.quotesController.unsent, onQuotesSent]);
 
+  const { closeSessions, sessionsOpen, viewingSessionId } = conv;
+  useEffect(() => questionFocus.subscribeShowLatest((targetAgentId) => {
+    if (targetAgentId !== agentId) return;
+    setManualTerminalMode(false);
+    if (viewingSessionId !== null) selectSession(null);
+    else if (sessionsOpen) closeSessions();
+    setScrollNonce((n) => n + 1);
+  }), [agentId, closeSessions, selectSession, sessionsOpen, viewingSessionId]);
   const openTerminal = (): void => { conv.closeSessions(); setManualTerminalMode(true); };
   const closeSessionsToChat = (): void => {
     if (conv.viewingSessionId !== null) selectSession(null);
