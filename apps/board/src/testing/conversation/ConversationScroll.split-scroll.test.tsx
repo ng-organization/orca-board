@@ -29,6 +29,7 @@ const POINTERS: readonly Pointer[] = ["coarse", "fine"];
 const FOLLOW_GROW_PX = 120;
 const KEYBOARD_UP_HEIGHT_PX = 300;
 const KEYBOARD_DOWN_HEIGHT_PX = 400;
+const KEYBOARD_GONE_HEIGHT_PX = 450;
 
 const originalMatchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia");
 
@@ -207,6 +208,31 @@ it.each(POINTERS)(
     view.settle();
     view.run("append");
     const targetTop = bottomBefore - 100;
+    view.scroller.scrollTop = targetTop;
+    selectionChanged(clearSelection);
+    view.settle();
+    expect(view.scroller.scrollTop).toBe(targetTop);
+    expect(queryPill()).not.toBeNull();
+  },
+);
+
+// 标准6 的另一种次序：键盘收起当场把位置压到底边时，先前往上翻过的距离仍算数。
+it.each(POINTERS)(
+  "标准6 选区暂停时划 60px 已报滚动、键盘收起把位置压到底边后来新内容、再划 40px 未报后取消选区，页面停在原处且保留「有新消息」（%s）",
+  (pointer) => {
+    mockPointer(pointer);
+    const view = mountDefault();
+    view.resizeViewport(KEYBOARD_UP_HEIGHT_PX);
+    const bottomBefore = view.bottomTop();
+    view.userScrollTo(bottomBefore);
+    selectInReply(pointer, BOLD_PICK);
+    view.run("append");
+    view.userScrollTo(bottomBefore - 60);
+    view.resizeViewport(KEYBOARD_GONE_HEIGHT_PX);
+    view.settle();
+    expect(view.scroller.scrollTop).toBe(view.bottomTop());
+    view.run("append", FOLLOW_GROW_PX);
+    const targetTop = view.scroller.scrollTop - 40;
     view.scroller.scrollTop = targetTop;
     selectionChanged(clearSelection);
     view.settle();
