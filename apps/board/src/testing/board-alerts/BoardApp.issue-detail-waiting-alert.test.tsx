@@ -243,6 +243,33 @@ describe("手机工单详情页点击顶部等待提醒", () => {
     expect(screen.getByTestId("devices-view").isConnected, "设备页留在下面").toBe(true);
   });
 
+  it("标准 3（手机 390×844，手指）：工单列表页和对话页点提醒拉出列表，关掉后焦点跟现在一样（底栏「工单」、三条杠），不改到提醒上", async () => {
+    const board = await startIssueBoard("iphone_standalone");
+    await openIssuesList(board);
+    markThreeWaiting(board);
+    await openDrawerByAlert(board);
+    dispatchEscape();
+    await waitFor(() => { expect(screen.queryByRole("dialog")).toBeNull(); });
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("data-testid"), "工单列表页关掉列表后焦点在底栏「工单」上").toBe("issues-open-button");
+    });
+
+    // 从列表点进 W1 的对话：正在看的不算，顶上剩 2 个在等。
+    const { drawer } = await openDrawerByAlert(board);
+    const list = await within(drawer).findByTestId("project-list");
+    await expandProjects(board, list);
+    await board.press(await within(list).findByTestId(`agent-open-${W1.id}`));
+    await waitFor(() => { expect(screen.getByTestId("conversation-view").textContent).toContain(W1.name); });
+    const summary = await theSummary(board, (copy) => countPattern(board.locale, 2).test(copy), "写着 2 个 AI 等你");
+    await board.press(partOf(summary, "page-alert-summary-open"));
+    await screen.findByRole("dialog");
+    dispatchEscape();
+    await waitFor(() => { expect(screen.queryByRole("dialog")).toBeNull(); });
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("data-testid"), "对话页关掉列表后焦点在三条杠上").toBe("mobile-drawer-trigger");
+    });
+  });
+
   it("标准 3（电脑 1280×800，鼠标）：工单详情页点等待提醒跟现在一样，不拉抽屉、不跳走", async () => {
     const desktop = await startIssueBoard("desktop");
     await openIssueDetail(desktop);
