@@ -23,7 +23,7 @@ import {
   ACCOUNT, createLaunchHarness, directOk, isMasterRun, launchedNamed, runLaunchCleanups, startDirect,
   type LaunchHarness,
 } from "./work-groups-start-dispatch-1127-test-fixture.ts";
-import { ALTERNATE_ACCOUNTS, LEAD_ACCOUNT, supervisorToml } from "./work-groups-supervisor-test-fixture.ts";
+import { ALTERNATE_ACCOUNTS, LEAD_ACCOUNT } from "./work-groups-supervisor-test-fixture.ts";
 
 afterEach(async () => {
   await runMergeCleanups();
@@ -135,29 +135,31 @@ describe("#1854 负责人在开发设备上运行，整组同机", () => {
 
   it("永远成立：起组、加人、换号重起、返工接回全流程里，组内成员始终都在 box2", async () => {
     const github = createFakeGithub({ beforeMerge: [PR.queuePending], afterMerge: [PR.autoMergePending] });
-    const limitsAndAccounts = [
-      supervisorToml().replaceAll('machine_id = "m1"', `machine_id = "${LOCAL_CORE_ID}"`),
-      ...ALTERNATE_ACCOUNTS.map((alias, idx) => [
-        "[[account_bindings]]",
-        `machine_id = "${REMOTE_ID}"`,
-        `account_alias = "${alias}"`,
-        'adapter = "agy_swap"',
-        `account_ref = "${String(idx + 2)}"`,
-      ].join("\n")),
-    ].join("\n");
+    const remoteBindings = ALTERNATE_ACCOUNTS.map((alias, idx) => [
+      "[[account_bindings]]",
+      `machine_id = "${REMOTE_ID}"`,
+      `account_alias = "${alias}"`,
+      'adapter = "agy_swap"',
+      `account_ref = "${String(idx + 2)}"`,
+    ].join("\n"));
 
     const rig = await bootRelaunch({
-      toml: (base) => [
-        base,
-        limitsAndAccounts,
-        "[roles.lead]",
-        `machine = "${REMOTE}"`,
-        `account_alias = "${LEAD_ACCOUNT}"`,
-        "[roles.worker]",
-        `machine = "${REMOTE}"`,
-        `account_alias = "${LEAD_ACCOUNT}"`,
-        "",
-      ].join("\n"),
+      toml: (base) => {
+        const leadHeader = `[roles.lead]\naccount_alias = "${LEAD_ACCOUNT}"`;
+        if (!base.includes(leadHeader)) throw new Error("base orchestration.toml missing expected [roles.lead] block");
+        const patched = base.replace(
+          leadHeader,
+          `[roles.lead]\nmachine = "${REMOTE}"\naccount_alias = "${LEAD_ACCOUNT}"`,
+        );
+        return [
+          patched,
+          ...remoteBindings,
+          "[roles.worker]",
+          `machine = "${REMOTE}"`,
+          `account_alias = "${LEAD_ACCOUNT}"`,
+          "",
+        ].join("\n");
+      },
     });
 
     // 1) 起组（负责人落在 box2）
