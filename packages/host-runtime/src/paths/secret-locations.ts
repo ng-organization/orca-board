@@ -51,6 +51,9 @@ export const SECRET_LOCATIONS: readonly SecretLocation[] = [
   { kind: "home_dir", path: ".claude-swap-backup" },
   { kind: "home_dir", path: ".local/share/claude-swap/credentials" },
   { kind: "home_dir", path: ".local/share/claude-swap/configs" },
+  // agy-swap 存账号令牌的目录：先 Mac，后 Linux；同级的 `sessions`、`homes` 不关，用 `AGY_SWAP_HOME` 换过地方的认不到
+  { kind: "home_dir", path: "Library/Application Support/agy-swap/credentials" },
+  { kind: "home_dir", path: ".local/share/agy-swap/credentials" },
   // 本产品的设置、角色和钩子的登录文件。设置目录能用环境变量换地方，所以主凭证另按文件名算
   { kind: "home_dir", path: getDefaultAppDirSegments("config").join("/") },
   { kind: "file_name", name: OWNER_CREDENTIAL_FILE_NAME, match: "exact", except: [] },
@@ -68,11 +71,10 @@ export const SECRET_LOCATIONS: readonly SecretLocation[] = [
   { kind: "home_dir", path: "snap/firefox" },
   { kind: "home_dir", path: "snap/chromium" },
   { kind: "home_dir", path: ".local/share/keyrings" },
-  // 项目里的环境变量文件，自己仓库里的也算；三个样例照旧能读
-  { kind: "file_name", name: ".env", match: "exact", except: [] },
+  // 项目里的环境变量文件，自己仓库里的也算；以 .env 开头的都算，三个样例照旧能读
   {
     kind: "file_name",
-    name: ".env.",
+    name: ".env",
     match: "prefix",
     except: [".env.example", ".env.sample", ".env.template"],
   },
