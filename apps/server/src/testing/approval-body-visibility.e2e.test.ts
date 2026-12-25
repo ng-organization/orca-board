@@ -392,13 +392,15 @@ it("手机横屏（触屏 844×390）：带 question-command-text、question-inp
   );
 });
 
-const NOTICE_SCENARIOS: readonly {
+interface NoticeScenario {
   readonly label: string;
   readonly preset: ViewportPreset;
   readonly keyboardPx: number | null;
   readonly extraLongExplanation: boolean;
   readonly copyKey: keyof typeof COPY_TABLE;
-}[] = [
+}
+
+const HOOK_PORTRAIT_KB_AND_LANDSCAPE_NOTICE_SCENARIOS: readonly NoticeScenario[] = [
   {
     label: "手机横屏（无键盘）",
     preset: PHONE_LANDSCAPE,
@@ -420,6 +422,9 @@ const NOTICE_SCENARIOS: readonly {
     extraLongExplanation: false,
     copyKey: "hide_keyboard",
   },
+];
+
+const HOOK_COMBO_DESKTOP_AND_LONG_NOTICE_SCENARIOS: readonly NoticeScenario[] = [
   {
     label: "横屏又弹着键盘",
     preset: PHONE_LANDSCAPE,
@@ -443,39 +448,61 @@ const NOTICE_SCENARIOS: readonly {
   },
 ];
 
+async function assertHookNoticeScenarios(
+  scenarios: readonly NoticeScenario[],
+  locale: "zh-CN" | "en",
+): Promise<void> {
+  const langField = locale === "zh-CN" ? "zh" : "en";
+  for (const scenario of scenarios) {
+    const summary = scenario.extraLongExplanation ? EXTRA_LONG_PORTRAIT_SUMMARY : TWO_LINE_SUMMARY;
+    await withHookApprovalPage(
+      scenario.preset,
+      { ...STANDARD_SIX_LINE_HOOK, summary },
+      async ({ questionId, session }) => {
+        await setSoftKeyboard(session.page, scenario.keyboardPx);
+        const metrics = await inspectApprovalDock(session.page, questionId);
+        expect(
+          {
+            scenario: scenario.label,
+            keyboardOpen: metrics.keyboardOpenClass,
+            enabledAllow: metrics.enabledAllowCount,
+            denyVisible: metrics.denyVisible,
+            notice: metrics.clippedNoticeText,
+          },
+          `${locale} · ${scenario.label}`,
+        ).toEqual({
+          scenario: scenario.label,
+          keyboardOpen: scenario.keyboardPx !== null,
+          enabledAllow: 0,
+          denyVisible: true,
+          notice: COPY_TABLE[scenario.copyKey][langField],
+        });
+      },
+      locale,
+    );
+  }
+}
+
 it.each(["zh-CN", "en"] as const)(
-  "受限情形（含 375×667 竖屏弹键盘只剩 330 低于屏宽）在 %s 界面下各自显示对应原句",
+  "受限情形（钩子卡：横屏无键盘、竖屏 390×844 与 375×667 弹键盘只剩 330 低于屏宽）在 %s 界面下各自显示对应原句",
+  async (locale) => {
+    expect.hasAssertions();
+    await assertHookNoticeScenarios(HOOK_PORTRAIT_KB_AND_LANDSCAPE_NOTICE_SCENARIOS, locale);
+  },
+);
+
+it.each(["zh-CN", "en"] as const)(
+  "受限情形（钩子卡：横屏又弹键盘、电脑矮窗口、平常竖屏长说明）在 %s 界面下各自显示对应原句",
+  async (locale) => {
+    expect.hasAssertions();
+    await assertHookNoticeScenarios(HOOK_COMBO_DESKTOP_AND_LONG_NOTICE_SCENARIOS, locale);
+  },
+);
+
+it.each(["zh-CN", "en"] as const)(
+  "受限情形（虚线框 ApprovalScreenBox：375×667 竖屏弹键盘只剩 330 低于屏宽与平常竖屏长说明）在 %s 界面下各自显示对应原句",
   async (locale) => {
     const langField = locale === "zh-CN" ? "zh" : "en";
-    for (const scenario of NOTICE_SCENARIOS) {
-      const summary = scenario.extraLongExplanation ? EXTRA_LONG_PORTRAIT_SUMMARY : TWO_LINE_SUMMARY;
-      await withHookApprovalPage(
-        scenario.preset,
-        { ...STANDARD_SIX_LINE_HOOK, summary },
-        async ({ questionId, session }) => {
-          await setSoftKeyboard(session.page, scenario.keyboardPx);
-          const metrics = await inspectApprovalDock(session.page, questionId);
-          expect(
-            {
-              scenario: scenario.label,
-              keyboardOpen: metrics.keyboardOpenClass,
-              enabledAllow: metrics.enabledAllowCount,
-              denyVisible: metrics.denyVisible,
-              notice: metrics.clippedNoticeText,
-            },
-            `${locale} · ${scenario.label}`,
-          ).toEqual({
-            scenario: scenario.label,
-            keyboardOpen: scenario.keyboardPx !== null,
-            enabledAllow: 0,
-            denyVisible: true,
-            notice: COPY_TABLE[scenario.copyKey][langField],
-          });
-        },
-        locale,
-      );
-    }
-
     await withScreenBashPage(
       PHONE_SE_PORTRAIT,
       SHORT_SCREEN_SUBTITLE,
@@ -564,12 +591,16 @@ it("门槛（6 行正文）：ApprovalScreenBox 与命令原文框正好露 4 �
   });
 });
 
-async function assertExactFourLineCardFullAndThreshold(
-  page: Page,
-  questionId: string,
-  expectedSuggestionCount: number,
-): Promise<void> {
-  const fullPortrait = await inspectApprovalDock(page, questionId);
+async function assertExactFourLineCardFullAndThreshold(params: {
+  readonly board: ObservedBoard;
+  readonly agentId: string;
+  readonly agentName: string;
+  readonly portraitPage: Page;
+  readonly questionId: string;
+  readonly expectedSuggestionCount: number;
+}): Promise<void> {
+  const { board, agentId, agentName, portraitPage, questionId, expectedSuggestionCount } = params;
+  const fullPortrait = await inspectApprovalDock(portraitPage, questionId);
   const totalLines = fullPortrait.blocks[0]?.totalBodyLines ?? 0;
   expect(totalLines, "整段高度按行高（scrollHeight 减上下内边距）算正好 4 行").toBeGreaterThanOrEqual(3.95);
   expect(totalLines).toBeLessThan(4.08);
@@ -580,22 +611,46 @@ async function assertExactFourLineCardFullAndThreshold(
     notice: fullPortrait.clippedNoticeCount,
   }).toEqual({ once: 1, sug: expectedSuggestionCount, notice: 0 });
 
-  await applyViewportPreset(page, DESKTOP_NORMAL);
-  const pair = await measureThresholdPairOnDesktop(page, questionId, 4);
-  assertDesktopThresholdPairOutcome(pair, expectedSuggestionCount);
+  await withApprovalBoardPage(
+    board.server,
+    { preset: DESKTOP_NORMAL, agentId, agentName, questionId },
+    async (desktopSession) => {
+      const pair = await measureThresholdPairOnDesktop(desktopSession.page, questionId, 4);
+      assertDesktopThresholdPairOutcome(pair, expectedSuggestionCount);
+    },
+  );
 }
 
 it("门槛（正好 4 行正文）：整段 4 行露全时两种卡照旧能点；差 2 像素露不全就不给点", async () => {
   expect.hasAssertions();
-  await withScreenBashPage(PHONE_PORTRAIT, SHORT_SCREEN_SUBTITLE, FOUR_LINE_COMMANDS, async ({ questionId, session }) => {
-    await assertExactFourLineCardFullAndThreshold(session.page, questionId, 0);
-  });
+  await withScreenBashPage(
+    PHONE_PORTRAIT,
+    SHORT_SCREEN_SUBTITLE,
+    FOUR_LINE_COMMANDS,
+    async ({ board, questionId, agentName, session }) => {
+      await assertExactFourLineCardFullAndThreshold({
+        board,
+        agentId: "m1:t1",
+        agentName,
+        portraitPage: session.page,
+        questionId,
+        expectedSuggestionCount: 0,
+      });
+    },
+  );
 
   await withHookApprovalPage(
     PHONE_PORTRAIT,
     { ...STANDARD_SIX_LINE_HOOK, command: FOUR_LINE_COMMANDS.join("\n") },
-    async ({ questionId, session }) => {
-      await assertExactFourLineCardFullAndThreshold(session.page, questionId, 1);
+    async ({ board, questionId, agentName, session }) => {
+      await assertExactFourLineCardFullAndThreshold({
+        board,
+        agentId: "m1:t2",
+        agentName,
+        portraitPage: session.page,
+        questionId,
+        expectedSuggestionCount: 1,
+      });
     },
   );
 });
@@ -1048,15 +1103,21 @@ async function assertThreeWayHeightConsistency(
   }
 }
 
-it("同一高度从高处来、从低处慢慢变大、直接打开三次结果一致；允许并应用文字很长在竖屏折多行时横屏转竖屏后按钮照样回来", async () => {
+it("同一高度从高处来、从低处慢慢变大、直接打开三次结果一致（虚线框 ApprovalScreenBox）", async () => {
+  expect.hasAssertions();
   await bootScreenBashBoard(SHORT_SCREEN_SUBTITLE, SIX_LINE_COMMANDS, async ({ board, questionId, agentName }) => {
     await assertThreeWayHeightConsistency(board, "m1:t1", agentName, questionId, 1);
   });
+});
 
+it("同一高度从高处来、从低处慢慢变大、直接打开三次结果一致（命令原文框钩子卡）", async () => {
+  expect.hasAssertions();
   await bootHookApprovalBoard(STANDARD_SIX_LINE_HOOK, async ({ board, questionId, agentName }) => {
     await assertThreeWayHeightConsistency(board, "m1:t2", agentName, questionId, 2);
   });
+});
 
+it("允许并应用文字很长在竖屏折多行时横屏转竖屏后按钮照样回来", async () => {
   const fullCommand = SIX_LINE_COMMANDS.join("\n");
   await withHookApprovalPage(
     PHONE_LANDSCAPE,
