@@ -274,6 +274,14 @@ async function finishTrackedServe(plan: RealVerifyPlan): Promise<boolean> {
   return true;
 }
 
+/** Sweeps what earlier runs left behind, says which instance this is, and builds its board. */
+async function prepareRun(plan: RealVerifyPlan): Promise<void> {
+  await sweepStaleInstances(plan.verifyRoot, { excludeInstanceName: plan.instanceName, env: plan.verifyEnv });
+  process.stderr.write(`[verify:real] instance=${plan.instanceName} dir=${plan.instanceDir} port=${String(plan.port)} service=${plan.serviceName} session=${plan.hcSession}\n`);
+  writeIgnoredHcSessionNotice(plan);
+  if (plan.buildsBoard) await buildBoardIntoInstance(plan);
+}
+
 async function runTrackedServe(plan: RealVerifyPlan): Promise<number> {
   const before = await judgeInstancePresence(plan.instanceDir);
   if (before.state !== "gone") {
@@ -294,6 +302,8 @@ async function runTrackedServe(plan: RealVerifyPlan): Promise<number> {
   let exitCode: number;
   let gone: boolean;
   try {
+    // Only after the record is written: sweeping and building take a while, and --clean must see this entry meanwhile.
+    await prepareRun(plan);
     exitCode = await spawnOrcaCli(plan.orcaArgs, plan.verifyEnv, (cliPid) => {
       const cliStartTime = readProcessStartTime(cliPid);
       pendingWrite = queueWrite(pendingWrite, { pidStartTime, cliPid, cliStartTime, serverPid: null, serverStartTime: null });
@@ -319,15 +329,13 @@ async function runRealVerifyCli(
   const { plan } = planned;
   if (plan.list) return runList(plan);
   if (plan.clean) return runClean(plan);
-  await sweepStaleInstances(plan.verifyRoot, { excludeInstanceName: plan.instanceName, env: plan.verifyEnv });
   if (plan.ownedRuntimeDir !== null) {
     const ensured = await ensureSafeOwnedRuntimeDir(plan.ownedRuntimeDir);
     if (!ensured.ok) { process.stderr.write(`${ensured.reason}\n`); return 1; }
   }
-  process.stderr.write(`[verify:real] instance=${plan.instanceName} dir=${plan.instanceDir} port=${String(plan.port)} service=${plan.serviceName} session=${plan.hcSession}\n`);
-  writeIgnoredHcSessionNotice(plan);
-  if (plan.buildsBoard) await buildBoardIntoInstance(plan);
-  return isForegroundServe(plan.orcaArgs) ? runTrackedServe(plan) : spawnOrcaCli(plan.orcaArgs, plan.verifyEnv);
+  if (isForegroundServe(plan.orcaArgs)) return runTrackedServe(plan);
+  await prepareRun(plan);
+  return spawnOrcaCli(plan.orcaArgs, plan.verifyEnv);
 }
 
 function isMainEntry(): boolean {
