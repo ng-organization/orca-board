@@ -6,6 +6,7 @@
 import type { AskUserQuestionItem, PendingQuestion } from "@orca-board/contract";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { advancePastDockCardSwapGuard } from "../conversation/board-questions-test-fixture.ts";
 import {
   CODER_ID,
   HELPER_ID,
@@ -113,7 +114,9 @@ describe.each(VIEWPORTS)("$name $width×$height", (view) => {
   it.each(FILLINGS)("第一道$name，题面没变，被更早的批准卡顶掉再露出来：填的还在", async (filling) => {
     const board = await startFilled(filling);
     act(() => { board.popCards(makeApprovalCard(APPROVAL_QID, EARLIER)); });
-    board.press(await screen.findByTestId(`question-allow-once-${APPROVAL_QID}`));
+    const allowOnce = await screen.findByTestId(`question-allow-once-${APPROVAL_QID}`);
+    advancePastDockCardSwapGuard();
+    board.press(allowOnce);
     expect(await readAskCard(filling.first.id)).toEqual(filling.filled);
   });
 });

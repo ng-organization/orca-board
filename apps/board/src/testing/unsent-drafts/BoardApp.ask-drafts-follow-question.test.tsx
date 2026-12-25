@@ -4,6 +4,7 @@
 // 改前：填的东西存在卡片自己身上，卡片一卸掉（被更早的卡顶掉、翻历史会话、切到别的 AI）就没了。
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { advancePastDockCardSwapGuard } from "../conversation/board-questions-test-fixture.ts";
 import {
   CODER_ID,
   HELPER_ID,
@@ -65,7 +66,11 @@ const DETOURS: readonly Detour[] = [
     name: "被更早的批准卡顶掉，批完再露出来",
     go: async (board) => {
       act(() => { board.popCards(makeApprovalCard(APPROVAL_QID, EARLIER)); });
-      board.press(await screen.findByTestId(`question-allow-once-${APPROVAL_QID}`));
+      const allowOnce = await screen.findByTestId(`question-allow-once-${APPROVAL_QID}`);
+      advancePastDockCardSwapGuard();
+      board.press(allowOnce);
+      await screen.findByTestId(`ask-user-dock-${QID}`);
+      advancePastDockCardSwapGuard();
     },
   },
   {
@@ -113,6 +118,7 @@ describe.each(VIEWPORTS)("$name $width×$height", (view) => {
 
     act(() => { board.dropCard(OTHER_QID); });
     expect(await readAskCard(QID)).toEqual(HALF_DONE);
+    advancePastDockCardSwapGuard();
     await expectFirstStepKept(board);
   });
 

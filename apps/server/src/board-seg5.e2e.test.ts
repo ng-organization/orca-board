@@ -19,6 +19,7 @@ import {
 } from "./board-seg5-test-fixture.ts";
 import { startServer, type RunningServer } from "./index.ts";
 import { switchBoardLocale } from "./testing/board-open-page-test-fixture.ts";
+import { waitPastDockCardSwapGuard } from "./testing/dock-card-swap-guard-test-fixture.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOARD_DIR = resolve(REPO_ROOT, "apps/board");
@@ -101,6 +102,7 @@ async function verifyWithdrawnQuestionOnSubmit(
 ): Promise<void> {
   const dock = page.getByTestId(`approval-dock-${withdrawnId}`);
   await dock.waitFor({ state: "visible" });
+  await waitPastDockCardSwapGuard(page);
   await withQuestionsListGate(proxy, async (releaseGate) => {
     await cancelSeg5Question(server, hookToken, withdrawnId);
     await page.getByTestId(`question-allow-once-${withdrawnId}`).click();
@@ -126,7 +128,9 @@ async function verifyMobileAskUserAndReadOnlyInConversations(
   await page.setViewportSize({ width: 390, height: 844 });
   const askDock = page.getByTestId(`ask-user-dock-${askId}`);
   await askDock.waitFor({ state: "visible" });
+  const swappedAtMs = await page.evaluate(() => performance.now());
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
+  await waitPastDockCardSwapGuard(page, swappedAtMs);
   const askWait = waitSeg5QuestionOnce(server, hookToken, askId);
   const nextBtn = page.getByTestId(`question-next-ask-${askId}`);
   expect(await nextBtn.isDisabled()).toBe(true);

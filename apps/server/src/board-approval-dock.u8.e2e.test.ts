@@ -13,6 +13,7 @@ import {
 } from "./board-conversation-questions-test-fixture.ts";
 import { openAgentConversation } from "./board-conversation-u5-test-fixture.ts";
 import { registerSeg5Question, waitSeg5QuestionOnce } from "./board-seg5-test-fixture.ts";
+import { waitPastDockCardSwapGuard } from "./testing/dock-card-swap-guard-test-fixture.ts";
 
 // #645 U8 验收测试（底部批准区替换输入框、390×844 布局几何与样式、批准/拒绝交互、多条排队）：
 // 仅从外面看得到的 DOM 角色、可见文字、计算样式与几何尺寸验收，不绑定内部 CSS 类名。
@@ -294,7 +295,9 @@ it("#645 U8 验收 3（同一 AI 2 个待批准请求：底部只显示最早的
     expect(await firstWait, "第 1 条批准已提交").toMatchObject({ status: "answered" });
 
     await view.getByText(secondCmd).waitFor({ state: "visible" });
+    const swappedAtMs = await page.evaluate(() => performance.now());
     expect(await page.getByTestId("composer-textarea").filter({ visible: true }).count(), "第 2 条仍待批准时输入框继续隐藏").toBe(0);
+    await waitPastDockCardSwapGuard(page, swappedAtMs);
     const secondWait = waitSeg5QuestionOnce(server, issueHookToken(server, QUIET), secondId);
     await allowBtn.click();
     expect(await secondWait, "第 2 条批准已提交").toMatchObject({ status: "answered" });

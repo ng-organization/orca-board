@@ -11,9 +11,11 @@ import { QueueStream, createMemoryStorage } from "./board-conversation-test-fixt
 import {
   ReconnectableBoardStream,
   XSS_COMMAND_PAYLOAD,
+  advancePastDockCardSwapGuard,
   createFakeSeg5Fetch,
   makeDefaultSeg5Questions,
   makeSeg5BoardSnapshot,
+  resetDockCardSwapGuardClock,
   type FakeSeg5ServerState,
 } from "./board-questions-test-fixture.ts";
 import { switchBoardLocale } from "../sidebar-tabs/open-board-page-test-fixture.ts";
@@ -64,11 +66,13 @@ async function openSidebarAgent(
 
 afterEach(() => {
   cleanup();
+  resetDockCardSwapGuardClock();
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
 async function answerQueuedAskUserInSeg5Dock(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   const askDock = await screen.findByTestId("ask-user-dock-q:askuser222222");
+  advancePastDockCardSwapGuard();
   const askNext = within(askDock).getByTestId("question-next-ask-q:askuser222222");
   expect(askNext.hasAttribute("disabled")).toBe(true);
   await user.click(within(askDock).getByTestId("ask-option-q:askuser222222-0-0"));
@@ -292,6 +296,7 @@ it("submits queued approvals one by one with suggestion or denial, restores comp
   });
 
   await screen.findByTestId("approval-dock-q:approval999999");
+  advancePastDockCardSwapGuard();
   await user.click(screen.getByTestId("question-deny-q:approval999999"));
   await waitFor(() => {
     expect(state.answerCalls).toHaveLength(2);
