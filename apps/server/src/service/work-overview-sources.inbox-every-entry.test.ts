@@ -2,7 +2,9 @@
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { buildWorkOverview } from "./work-overview-build.ts";
-import { HOUR_MS, MINUTE_MS, OverviewWorld, PROJECT, ago } from "./work-overview-sources-test-fixture.ts";
+import {
+  HOUR_MS, MINUTE_MS, OTHER_PROJECT, OTHER_REMOTE, OverviewWorld, PROJECT, REVIEW_LABEL, ago, labeled, oldIssue,
+} from "./work-overview-sources-test-fixture.ts";
 import type { WorkOverviewInput } from "./work-overview-types.ts";
 
 const GROUP = "wg-101-abc123";
@@ -92,4 +94,77 @@ it("收件箱读不出来时记的日志不带路径、机器名和原话", asyn
   const logged = JSON.stringify(world.logged);
   expect(logged).toContain("unreadable_inbox");
   expect(logged).not.toMatch(/box2|\/Users\/|删掉/u);
+});
+
+function reportEntry(id: string, fields: Readonly<Record<string, unknown>>, ask: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  return {
+    id, seq: 1, time: ago(10 * MINUTE_MS), from: "m1:t_lead", role: "lead", kind: "decide", summary: "s", links: [], read: false,
+    ask: {
+      question: "q", options: ["a", "b"], recommendation: "a", reason: "r", optionEffects: [null, null], version: 1, since: ago(HOUR_MS),
+      fromLead: true, issueNumber: null, projectId: PROJECT, ...ask,
+    },
+    ...fields,
+  };
+}
+
+it("只在收件箱提到的单不占在做、排队的补问配额，也不沿父子展开", async () => {
+  const world = new OverviewWorld();
+  const workNumbers = Array.from({ length: 20 }, (_, index) => index + 1);
+  world.setGroups([{ groupId: GROUP, issueNumber: 1, lead: "m1:t_lead" }]);
+  world.github.setIssues([...workNumbers.map((number) => oldIssue(number)), oldIssue(901)]);
+  for (const number of workNumbers) world.startWork(number);
+  world.core.writeDocDirect(`oin-${GROUP}`, { groupId: GROUP, entries: [reportEntry("t_lead#1", {}, { issueNumber: 901 })] });
+
+  const loaded = await world.load();
+  expect(world.github.count("view")).toBe(20);
+  expect(world.github.count("view 901")).toBe(0);
+  expect(loaded.issueInfo.gaps).toEqual([]);
+
+  const familyWorld = new OverviewWorld();
+  familyWorld.setGroups([{ groupId: GROUP, issueNumber: 102, completedIssues: [101], lead: "m1:t_lead" }]);
+  familyWorld.github.setIssues([{ number: 102, title: "在做" }, oldIssue(100), oldIssue(101, { parent: 100 })]);
+  familyWorld.core.writeDocDirect(`oin-${GROUP}`, { groupId: GROUP, entries: [reportEntry("t_lead#1", {}, { issueNumber: 101 })] });
+  await familyWorld.load();
+  expect(familyWorld.github.calls.filter(({ what }) => what.startsWith("view")).map(({ what }) => what)).toEqual(["view 101"]);
+});
+
+it("收件箱单缺失、失败或所在项目仅收件箱提到时：不污染在做、排队、等核对缺口，且仅收件箱项目不读时间线", async () => {
+  const world = new OverviewWorld();
+  world.setGroups([{ groupId: GROUP, issueNumber: 102, completedIssues: [101, 404, 500], lead: "m1:t_lead" }]);
+  world.github.setIssues([{ number: 102, title: "在做" }, oldIssue(500)]);
+  world.github.setIssues([{ number: 12, title: "别的项目等核对", labels: [REVIEW_LABEL], timeline: [labeled(ago(HOUR_MS))] }], OTHER_REMOTE);
+  world.github.failWhen = ({ what, remote }) => (remote === OTHER_REMOTE ? undefined : what === "view 500" ? "timeout" : undefined);
+  world.core.writeDocDirect(`oin-${GROUP}`, {
+    groupId: GROUP,
+    entries: [
+      reportEntry("t_lead#1", {}, { issueNumber: 404 }),
+      reportEntry("t_lead#2", { seq: 2 }, { issueNumber: 500 }),
+    ],
+  });
+  world.core.writeDocDirect("oin-dispatch", {
+    groupId: "dispatch",
+    entries: [reportEntry("t_dispatch#1", { from: "m1:t_dispatch", role: "dispatcher" }, { fromLead: false, projectId: OTHER_PROJECT, issueNumber: 12 })],
+  });
+
+  const loaded = await world.load();
+  const overview = buildWorkOverview(z.custom<WorkOverviewInput>().parse(loaded));
+  expect(overview.inProgress.gaps).toEqual([]);
+  expect(overview.queued.gaps).toEqual([]);
+  expect(loaded.reviewIssues.gaps).toEqual([]);
+  expect(loaded.reviewIssues.value).toEqual([]);
+  expect(world.github.count("timeline", OTHER_REMOTE)).toBe(0);
+
+  const failingWorld = new OverviewWorld();
+  failingWorld.setGroups([{ groupId: GROUP, issueNumber: 102, lead: "m1:t_lead" }]);
+  failingWorld.github.setIssues([{ number: 102, title: "在做" }]);
+  failingWorld.github.failWhen = ({ remote }) => (remote === OTHER_REMOTE ? "not_logged_in" : undefined);
+  failingWorld.core.writeDocDirect("oin-dispatch", {
+    groupId: "dispatch",
+    entries: [reportEntry("t_dispatch#1", { from: "m1:t_dispatch", role: "dispatcher" }, { fromLead: false, projectId: OTHER_PROJECT, issueNumber: 12 })],
+  });
+  const failedLoaded = await failingWorld.load();
+  const failedOverview = buildWorkOverview(z.custom<WorkOverviewInput>().parse(failedLoaded));
+  expect(failedOverview.inProgress.gaps).toEqual([]);
+  expect(failedOverview.queued.gaps).toEqual([]);
+  expect(failedLoaded.reviewIssues.gaps).toEqual([]);
 });
