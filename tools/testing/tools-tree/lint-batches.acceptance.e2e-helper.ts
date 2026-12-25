@@ -26,7 +26,7 @@ export const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const RUN_TIMEOUT_MS = 17_000;
 let runCounter = 0;
 const COPY_GIT_CONFIG = "\n[core]\n\tcompression = 0\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n";
-const ISOLATED_COPY_GIT_ENV_KEYS: ReadonlySet<string> = new Set([
+const ISOLATED_GIT_ENV_KEYS: ReadonlySet<string> = new Set([
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_COMMON_DIR",
   "GIT_DIR",
@@ -84,13 +84,9 @@ export interface RepoCopy {
   readonly probeDir: string;
 }
 
-function buildReadOnlyRealRepoEnv(): NodeJS.ProcessEnv {
-  return { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
-}
-
-function buildIsolatedCopyGitEnv(): NodeJS.ProcessEnv {
+function buildIsolatedGitEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !ISOLATED_COPY_GIT_ENV_KEYS.has(key)),
+    Object.entries(process.env).filter(([key]) => !ISOLATED_GIT_ENV_KEYS.has(key)),
   );
 }
 
@@ -98,7 +94,7 @@ function listRepoFiles(): string[] {
   const res = spawnSync("git", ["--no-optional-locks", "ls-files", "-z", "-co", "--exclude-standard"], {
     cwd: REPO_ROOT,
     encoding: "utf8",
-    env: buildReadOnlyRealRepoEnv(),
+    env: buildIsolatedGitEnv(),
     maxBuffer: 64 * 1024 * 1024,
   });
   if (res.status !== 0) {
@@ -111,7 +107,7 @@ function resolveRealRepoObjectsDir(): string {
   const res = spawnSync("git", ["--no-optional-locks", "rev-parse", "--path-format=absolute", "--git-path", "objects"], {
     cwd: REPO_ROOT,
     encoding: "utf8",
-    env: buildReadOnlyRealRepoEnv(),
+    env: buildIsolatedGitEnv(),
   });
   if (res.status !== 0) {
     throw new Error(`git rev-parse objects 失败：${res.stderr}`);
@@ -170,10 +166,10 @@ function copyRepoFiles(root: string, files: readonly string[]): void {
 }
 
 function initCopyGitRepo(root: string, realObjectsDir: string): void {
-  const init = spawnSync("git", ["init", "-q", "-b", "main", "--template="], {
+  const init = spawnSync("git", ["init", "-q", "-b", "main"], {
     cwd: root,
     encoding: "utf8",
-    env: buildIsolatedCopyGitEnv(),
+    env: buildIsolatedGitEnv(),
   });
   if (init.status !== 0) {
     throw new Error(`副本 git init 失败：${init.stderr}`);
@@ -191,7 +187,7 @@ export function syncCopyIndex(root: string): void {
   const res = spawnSync("git", ["add", "-A"], {
     cwd: root,
     encoding: "utf8",
-    env: buildIsolatedCopyGitEnv(),
+    env: buildIsolatedGitEnv(),
   });
   if (res.status !== 0) {
     throw new Error(`副本 git add 失败：${res.stderr}`);
