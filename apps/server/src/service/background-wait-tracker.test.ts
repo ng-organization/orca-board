@@ -4,8 +4,10 @@
 import type { AgentSummary } from "@orca-board/contract";
 import { afterEach, describe, expect, it } from "vitest";
 import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { FakeHerdrClient, createClock, startBoard } from "./board-service-agent-writes-test-fixture.ts";
+import { createBoardStallJudge } from "./board-stall-judgement.part.ts";
 import { findMemberActivity } from "./work-group-member-activity.ts";
 
 const DEV_SERVER: HerdrStatus = { state: "working", app: "claude-code", title: "pnpm dev" };
@@ -63,7 +65,7 @@ async function startFixture(initial: HerdrTerminal) {
     if (found === undefined) throw new Error("expected agent on board");
     return found;
   };
-  return { board, herdr, clock, currentAgent, newReplyTransitions };
+  return { board, herdr, clock, store, currentAgent, newReplyTransitions };
 }
 
 describe("常驻后台命令轮次区分", () => {
@@ -213,4 +215,90 @@ describe("常驻后台命令轮次区分", () => {
     }));
     expect(currentAgent().status, "旧历史已清空，重新出现时未知历史按算在等").toBe("working");
   });
+});
+
+type Records = Readonly<Record<string, HerdrStatus>>;
+/** 内核报事件的一步：状态词和当时的后台记录；`turn` 表示离开 working 后紧跟着的那条轮次事件。 */
+type Step = readonly ["working" | "done" | "idle", Records] | readonly ["turn", number];
+
+const BOTH: Records = { a: TEST_ONE, b: TEST_TWO };
+const ONE_LEFT: Records = { b: TEST_TWO };
+
+// 永远成立的一句（决定第 180 条）：这次停下是因为有后台命令跑完、或这一轮新挂了命令，并且还有命令在跑，
+// 看板就是处理中、不推提醒，跟内核按什么先后报这些事没有关系。
+describe("还有本轮要等的后台命令时，事件先后不改变处理中", () => {
+  it.each<{ readonly label: string; readonly seed: Records; readonly steps: readonly Step[] }>([
+    {
+      label: "第一条在 AI 停着时跑完（记录先撤），随后叫醒、再停下",
+      seed: BOTH,
+      steps: [["done", ONE_LEFT], ["working", ONE_LEFT], ["done", ONE_LEFT], ["turn", 2]],
+    },
+    {
+      label: "第一条跑完的记录在 AI 已经开始干活后才撤",
+      seed: BOTH,
+      steps: [["working", BOTH], ["working", ONE_LEFT], ["done", ONE_LEFT], ["turn", 2]],
+    },
+    {
+      label: "本轮新挂一条，停下报的是 idle，轮次事件随后才到",
+      seed: {},
+      steps: [["working", ONE_LEFT], ["idle", ONE_LEFT], ["turn", 2]],
+    },
+    {
+      label: "本轮新挂一条，停下报的是 done，轮次事件随后才到",
+      seed: {},
+      steps: [["working", ONE_LEFT], ["done", ONE_LEFT], ["turn", 2]],
+    },
+  ])("$label", async ({ seed, steps }) => {
+    const { herdr, clock, currentAgent, newReplyTransitions } = await startFixture(
+      buildInitial({ turn: 1, status: { state: "done", app: "claude-code" }, records: { ...seed } }),
+    );
+    for (const step of steps) {
+      clock.ms += 1_000;
+      if (step[0] === "turn") {
+        await herdr.emit("turn", "t1", { turn: step[1], state: "done" });
+        continue;
+      }
+      await herdr.emit("status", "t1", {
+        status: { state: step[0], app: "claude-code" }, records: step[1], reported: true, status_ms: clock.ms,
+      });
+    }
+    expect(currentAgent().status).toBe("working");
+    expect(newReplyTransitions).toEqual([]);
+  });
+});
+
+it("看板已按常驻服务显示完成的终端，静默满一小时巡检不再判停住", async () => {
+  // 终端的时间要跟看板的假时钟同一天，静默时长才算得对。
+  const { board, herdr, clock, store, currentAgent } = await startFixture(
+    buildInitial({ turn: 1, status: { state: "done", app: "claude-code" }, records: { dev: DEV_SERVER } }, createClock().ms),
+  );
+  for (const state of ["working", "done"] as const) {
+    clock.ms += 1_000;
+    await herdr.emit("status", "t1", {
+      status: { state, app: "claude-code" }, records: { dev: DEV_SERVER }, reported: true, status_ms: clock.ms,
+    });
+    const current = herdr.terminals[0];
+    if (current === undefined) throw new Error("expected terminal");
+    herdr.terminals[0] = { ...current, status: { state, app: "claude-code" }, status_ms: clock.ms };
+  }
+  board.markAgentRead(currentAgent().id);
+  expect(currentAgent().status).toBe("idle");
+
+  clock.ms += 61 * 60_000;
+  const judge = createBoardStallJudge({
+    herdrClient: Object.assign(herdr, {
+      readTerminalScreen: () => Promise.resolve({ text: "quiet prompt", complete: true, how: "plain" }),
+    }),
+    boardService: board,
+    store,
+    knownCommands: [],
+    cpuProbe: {
+      sample: (roots) => Promise.resolve(roots.map(() => ({ active: false, summary: "idle", processes: [] }))),
+    },
+    getOrchestration: () => Promise.resolve({ limits: { stallMinutes: 20, backgroundWaitMinutes: 60 } }),
+    logger: createNoopLogger(),
+    now: () => new Date(clock.ms),
+  });
+  await judge.runRound();
+  expect(currentAgent().anomaly ?? null).toBeNull();
 });
