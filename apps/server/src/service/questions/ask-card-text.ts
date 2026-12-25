@@ -26,8 +26,14 @@ export interface AskCardRows {
   readonly options: readonly AskOptionRows[];
 }
 
+export interface JoinedCardText {
+  readonly text: string;
+  readonly wrapOffsets: readonly number[];
+}
+
 export interface AskCardTexts {
   readonly question: string;
+  readonly questionWrapOffsets?: readonly number[];
   readonly options: readonly {
     readonly label: string;
     readonly descriptionLines: readonly string[];
@@ -70,11 +76,11 @@ function collapseBlankLines(lines: readonly AskLineEntry[]): AskLineEntry[] {
   return collapsed;
 }
 
-/**
- * Joins screen lines preserving unambiguous hard newlines while collapsing runs of blank lines to at most one.
- * Adjacent non-blank lines that may have soft-wrapped at the right margin are joined into one paragraph.
- */
-export function joinCardLines(lines: readonly AskLineEntry[], columns: number): string {
+function joinCollapsedLines(
+  lines: readonly AskLineEntry[],
+  joinGap: (prev: AskLineEntry, curr: AskLineEntry, offset: number) => string,
+  onNonBlank?: (entry: AskLineEntry) => void,
+): string {
   const collapsed = collapseBlankLines(lines);
   let out = "";
   for (let i = 0; i < collapsed.length; i += 1) {
@@ -86,11 +92,36 @@ export function joinCardLines(lines: readonly AskLineEntry[], columns: number): 
     }
     const prev = collapsed[i - 1];
     if (prev !== undefined && prev.text.length > 0) {
-      out += mayBeWrapped(prev.raw, curr.text, columns) ? " " : "\n";
+      out += joinGap(prev, curr, out.length);
     }
     out += curr.text;
+    onNonBlank?.(curr);
   }
   return out;
+}
+
+/**
+ * Joins screen lines preserving unambiguous hard newlines while collapsing runs of blank lines to at most one.
+ * Records the character offset of every uncertain soft-wrap join space inserted between adjacent non-blank lines.
+ */
+export function joinCardLinesWithWraps(lines: readonly AskLineEntry[], columns: number): JoinedCardText {
+  const wrapOffsets: number[] = [];
+  const text = joinCollapsedLines(lines, (prev, curr, offset) => {
+    if (mayBeWrapped(prev.raw, curr.text, columns)) {
+      wrapOffsets.push(offset);
+      return " ";
+    }
+    return "\n";
+  });
+  return { text, wrapOffsets };
+}
+
+/**
+ * Joins screen lines preserving unambiguous hard newlines while collapsing runs of blank lines to at most one.
+ * Adjacent non-blank lines that may have soft-wrapped at the right margin are joined into one paragraph.
+ */
+export function joinCardLines(lines: readonly AskLineEntry[], columns: number): string {
+  return joinCardLinesWithWraps(lines, columns).text;
 }
 
 /** Builds line entries pairing trimmed display strings with their original raw lines. */
@@ -116,11 +147,37 @@ function findCuts(options: readonly AskOptionRows[], rest: string): readonly (re
   return cuts;
 }
 
-/** Cuts `length` non-space characters out of `text` starting at the `from`-th one, with the spaces between them kept. */
-function sliceByInk(text: string, from: number, length: number): string {
+function inkPositions(text: string): number[] {
   const ink: number[] = [];
   for (let at = 0; at < text.length; at += 1) if (/\S/u.test(text.charAt(at))) ink.push(at);
+  return ink;
+}
+
+/** Cuts `length` non-space characters out of `text` starting at the `from`-th one, with the spaces between them kept. */
+function sliceByInk(text: string, from: number, length: number): string {
+  const ink = inkPositions(text);
   return text.slice(ink[from] ?? 0, (ink[from + length - 1] ?? -1) + 1);
+}
+
+/**
+ * Joins screen question lines guided by the matching status text so soft-wrapped lines keep the exact spacing
+ * reported by the AI (no inserted space inside broken URLs or CJK words) while preserving unambiguous hard newlines.
+ */
+function joinQuestionByStatusText(lines: readonly AskLineEntry[], reported: string, columns: number): string {
+  const ink = inkPositions(reported);
+  let inkCursor = 0;
+  return joinCollapsedLines(
+    lines,
+    (prev, curr) => {
+      const prevEnd = ink[inkCursor - 1] ?? -1;
+      const currStart = ink[inkCursor] ?? prevEnd + 1;
+      if (currStart <= prevEnd + 1) return "";
+      return mayBeWrapped(prev.raw, curr.text, columns) ? " " : "\n";
+    },
+    (curr) => {
+      inkCursor += compact(curr.text).length;
+    },
+  );
 }
 
 function openingOf(question: readonly string[]): string {
@@ -133,7 +190,7 @@ export function statusNamesQuestion(question: readonly string[], statusText: str
 }
 
 /** The card's texts when the reported text spells exactly this screen in exactly one way, otherwise null. */
-export function splitByStatusText(rows: AskCardRows, statusText: string | null, columns?: number): AskCardTexts | null {
+export function splitByStatusText(rows: AskCardRows, statusText: string | null, columns: number): AskCardTexts | null {
   if (statusText === null) return null;
   const reported = statusText.replace(STATUS_PREFIX_RE, "");
   const inked = compact(reported);
@@ -155,9 +212,6 @@ export function splitByStatusText(rows: AskCardRows, statusText: string | null, 
       ...(descriptionRawLines !== undefined ? { descriptionRawLines } : {}),
     };
   });
-  const question =
-    columns !== undefined
-      ? joinCardLines(toAskLineEntries(rows.question, rows.questionRaw), columns)
-      : sliceByInk(reported, 0, opening.length - 1);
+  const question = joinQuestionByStatusText(toAskLineEntries(rows.question, rows.questionRaw), reported, columns);
   return { question, options };
 }

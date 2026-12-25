@@ -7,6 +7,7 @@ import {
 } from "../question-observed-screen-parse.ts";
 import {
   joinCardLines,
+  joinCardLinesWithWraps,
   mayBeWrapped,
   splitByStatusText,
   statusNamesQuestion,
@@ -146,8 +147,10 @@ function readOptionRows(prompt: ParsedActivePrompt, count: number): readonly Ask
 function takeStandingText(rows: AskCardRows, columns: number): AskCardTexts | null {
   const unsure = rows.options.some((option) => mayBeWrapped(option.line, option.below[0], columns) || option.label.endsWith("✔"));
   if (unsure) return null;
+  const joinedQuestion = joinCardLinesWithWraps(toAskLineEntries(rows.question, rows.questionRaw), columns);
   return {
-    question: joinCardLines(toAskLineEntries(rows.question, rows.questionRaw), columns),
+    question: joinedQuestion.text,
+    ...(joinedQuestion.wrapOffsets.length > 0 ? { questionWrapOffsets: joinedQuestion.wrapOffsets } : {}),
     options: rows.options.map((option) => ({
       label: option.label,
       descriptionLines: option.below,
@@ -182,15 +185,25 @@ function toCard(
 ): AskCardOnScreen | null {
   const item = AskUserQuestionItemSchema.safeParse({
     question: texts.question,
+    ...(texts.questionWrapOffsets !== undefined && texts.questionWrapOffsets.length > 0
+      ? { questionWrapOffsets: texts.questionWrapOffsets }
+      : {}),
     ...(header !== undefined ? { header } : {}),
     multiSelect,
     allowFreeText: false,
-    options: texts.options.map(({ label, descriptionLines, descriptionRawLines }) => ({
-      label,
-      ...(descriptionLines.length > 0
-        ? { description: joinCardLines(toAskLineEntries(descriptionLines, descriptionRawLines), columns) }
-        : {}),
-    })),
+    options: texts.options.map(({ label, descriptionLines, descriptionRawLines }) => {
+      const joinedDesc =
+        descriptionLines.length > 0
+          ? joinCardLinesWithWraps(toAskLineEntries(descriptionLines, descriptionRawLines), columns)
+          : null;
+      return {
+        label,
+        ...(joinedDesc !== null ? { description: joinedDesc.text } : {}),
+        ...(joinedDesc !== null && joinedDesc.wrapOffsets.length > 0
+          ? { descriptionWrapOffsets: joinedDesc.wrapOffsets }
+          : {}),
+      };
+    }),
   });
   if (!item.success || new Set(texts.options.map((option) => option.label)).size !== texts.options.length) return null;
   const options = prompt.options.map((option, at) => ({ ...option, cleanLabel: texts.options[at]?.label ?? option.cleanLabel }));
