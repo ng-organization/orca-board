@@ -103,7 +103,7 @@ export function formatExecFailure(
 }
 
 export async function runExec(
-  deps: WorktreeDeps,
+  deps: Pick<WorktreeDeps, "client">,
   machine: string,
   argv: readonly string[],
   timeoutSeconds: number,
@@ -238,10 +238,14 @@ async function cleanupTempTerminal(
   return errors;
 }
 
-async function isMacMachine(deps: WorktreeDeps, machine: string): Promise<boolean> {
-  if (machine === LOCAL_MACHINE_CODE) return process.platform === "darwin";
+/** 远端判断是不是 macOS 的唯一标准：uname -s 输出为 Darwin。 */
+export const MAC_OS_NAME = "Darwin";
+export const isLocalMac = (): boolean => process.platform === "darwin";
+
+async function isMacMachine(deps: Pick<WorktreeDeps, "client">, machine: string): Promise<boolean> {
+  if (machine === LOCAL_MACHINE_CODE) return isLocalMac();
   const uname = await runExec(deps, machine, ["uname", "-s"], SHORT_GIT_TIMEOUT_SECONDS);
-  return uname.ok && !uname.res.timed_out && uname.res.code === 0 && uname.res.stdout.toString("utf8").trim() === "Darwin";
+  return uname.ok && !uname.res.timed_out && uname.res.code === 0 && uname.res.stdout.toString("utf8").trim() === MAC_OS_NAME;
 }
 
 export async function excludeWorktreeParentOnMac(

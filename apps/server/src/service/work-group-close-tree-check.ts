@@ -35,7 +35,7 @@ export async function checkTreeBeforeClosing(deps: GcRulesDeps, input: TreeCheck
     if (late === null) return null;
     if (late.reason === DIRTY) return { kind: "dirty", text: `it has uncommitted changes (registered branch ${branch})`, mergeProven: true };
     return unknown(late.reason, late.detail, true, verdict.state);
-  });
+  }, deps.client);
 }
 
 const NOT_A_REPOSITORY = /not a git repository/u;

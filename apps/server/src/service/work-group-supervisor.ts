@@ -32,8 +32,8 @@ import { runSupervisorScan, type SupervisorScanDeps } from "./work-group-supervi
 const MAX_RETAINED_DEDUPE_KEYS = 5_000;
 const MS_PER_SECOND = 1_000;
 
-/** 继承的两样是巡检里关人要用的：现查对话编号；正在起、还没送到任务的人不关（名单就是服务里那一份，随起随变）。 */
-export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "sessionLocator" | "activeSpawningAgentIds"> {
+/** 继承的几样是巡检里关人和清理要用的：现查对话编号；正在起、还没送到任务的人不关；桌面工人注册表路径。 */
+export interface WorkGroupSupervisorOptions extends Pick<SupervisorScanDeps, "sessionLocator" | "activeSpawningAgentIds" | "desktopRegistryPath"> {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly boardService: Pick<BoardService, "listMachineStates">;
@@ -135,6 +135,7 @@ export class WorkGroupSupervisor {
       ...(options.authService !== undefined ? { authService: options.authService } : {}),
       ...(options.sessionLocator !== undefined ? { sessionLocator: options.sessionLocator } : {}),
       ...(options.activeSpawningAgentIds !== undefined ? { activeSpawningAgentIds: options.activeSpawningAgentIds } : {}),
+      ...(options.desktopRegistryPath !== undefined ? { desktopRegistryPath: options.desktopRegistryPath } : {}),
       gcGate: createWorktreeReapGate({ gapSeconds: limits.gcSweepGapSeconds, nowMs: () => now().getTime() }),
       ...(options.accountRuntime !== undefined ? { accountRuntime: options.accountRuntime } : {}),
       ...(options.cleanupTracker !== undefined ? { cleanupTracker: options.cleanupTracker } : {}),

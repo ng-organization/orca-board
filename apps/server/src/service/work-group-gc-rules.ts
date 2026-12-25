@@ -180,7 +180,7 @@ export async function dropScratchWorktrees(
   if (hasUnsafeText(input.machine) || hasUnsafeText(input.repoPath) || hasUnsafeText(input.scratchDir) || !isSafeCleanupDirPath(input.scratchDir)) {
     return { ok: false, removedPaths: [], error: "invalid scratch worktree input" };
   }
-  return runInRepoQueue(input, () => dropScratchWorktreesNow(deps, input));
+  return runInRepoQueue(input, () => dropScratchWorktreesNow(deps, input), deps.client);
 }
 
 /** 没推的提交最慢，先查；然后登记，活终端最后，查完紧接着动手。返回 null 表示可以删。 */
@@ -245,7 +245,7 @@ async function dropScratchWorktreesNow(rawDeps: GcRulesDeps, input: DropScratchW
 
 /** 判定和删除整段排队：轮到之后才现取终端名单、现判能不能收。 */
 export function reapMergedWorktree(deps: GcRulesDeps, input: ReapMergedWorktreeInput): Promise<ReapMergedWorktreeResult> {
-  return runInRepoQueue(input, () => reapMergedWorktreeNow(deps, input));
+  return runInRepoQueue(input, () => reapMergedWorktreeNow(deps, input), deps.client);
 }
 
 async function reapMergedWorktreeNow(rawDeps: GcRulesDeps, input: ReapMergedWorktreeInput): Promise<ReapMergedWorktreeResult> {

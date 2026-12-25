@@ -19,12 +19,15 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import { isAwaitingAnswer, tagEntryToAnswer } from "./work-group-asks.ts";
+import type { DesktopRegistryPath } from "./work-group-desktop-registry.ts";
+import { retryPendingLeadAndBaseStops } from "./work-group-disband-own.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { runGcSweep } from "./work-group-gc-sweep.ts";
 import { checkMainAheadWatches } from "./work-group-main-ahead.ts";
 import { readAllWorkGroupRosters } from "./work-group-orphan-cleanup.ts";
 import type { WorktreeReapGate } from "./work-group-reap.ts";
 import { isAwaitingFormalReport } from "./work-group-report-wake.ts";
+import { stopMemberTerminal } from "./work-group-roster-ops.ts";
 import { closeFinishedSideTerminals } from "./work-group-side-autoclose.ts";
 import {
   detectDeadOrErroredLeads,
@@ -43,6 +46,7 @@ export interface SupervisorScanDeps extends QuotaScanDeps {
   readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly authService?: AuthService;
   readonly sessionLocator?: SessionLocatorPort;
+  readonly desktopRegistryPath?: DesktopRegistryPath;
   /** 正在起、还没送到任务的人：巡检里的回收不关。 */
   readonly activeSpawningAgentIds?: ReadonlySet<string>;
   readonly gcGate: WorktreeReapGate;
@@ -233,11 +237,21 @@ async function collectScanNotices(
 async function runMaintenanceSweeps(deps: SupervisorScanDeps, snap: ScanSnapshot): Promise<void> {
   const machineCtx = buildStrictMachineLookupFromViews({ boardService: deps.boardService, store: deps.store, machines: snap.listed.machines, nowIso: snap.nowIso });
   try {
+    await retryPendingLeadAndBaseStops(
+      { herdrClient: deps.herdrClient, logger: deps.logger },
+      machineCtx,
+      {
+        listTerminals: async () => (await deps.herdrClient.listTerminals(true)).terminals,
+        readRosters: () => readAllWorkGroupRosters(deps.herdrClient),
+        stop: (address) => stopMemberTerminal(deps.herdrDispatch, address),
+      },
+    );
     await runGcSweep(
       {
         herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch, boardService: deps.boardService, store: deps.store,
         ...(deps.authService !== undefined ? { authService: deps.authService } : {}), logger: deps.logger, nowIso: snap.nowIso,
         ...(deps.sessionLocator !== undefined ? { sessionLocator: deps.sessionLocator } : {}),
+        ...(deps.desktopRegistryPath !== undefined ? { desktopRegistryPath: deps.desktopRegistryPath } : {}),
         ...(deps.activeSpawningAgentIds !== undefined ? { activeSpawningAgentIds: deps.activeSpawningAgentIds } : {}),
       },
       { rosters: snap.rosters, terminals: snap.listed.terminals, machineCtx, worktrees: true, gate: deps.gcGate },

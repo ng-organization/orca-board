@@ -95,7 +95,7 @@ async function removeWorktreeNow(deps: DisbandCleanupDeps, input: DisbandWorktre
 export async function removeDisbandedWorktree(deps: DisbandCleanupDeps, input: DisbandWorktreeInput): Promise<WorktreeOutcome> {
   const { machine, repoPath, worktreePath, branch } = input;
   if ([machine, repoPath, worktreePath, branch].some(hasUnsafeText) || branch.startsWith("-")) throw new Error("machine, repoPath, worktreePath and branch must be non-empty without NUL bytes, and branch must not start with a dash");
-  return runInRepoQueue(input, () => removeWorktreeNow(deps, input));
+  return runInRepoQueue(input, () => removeWorktreeNow(deps, input), deps.herdrClient);
 }
 
 function keepScratch(block: NonNullable<DropScratchWorktreesResult["blockedBy"]>): ScratchOutcome {

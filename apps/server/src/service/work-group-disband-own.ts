@@ -102,19 +102,49 @@ async function stopUnusedBase(ctx: DisbandOwnDeps, groupId: string, machineCtx: 
   }
 }
 
-/** 关这个组自己起的负责人；借来的、还带着别组或子终端的、核不了的都不动。组文档这时已经删了，只记日志。 */
+/** 关负责人失败的组，记在内存里等巡检重试；不引入新的持久化格式。 */
+const pendingLeadStopsByClient = new WeakMap<object, Map<string, ClosingRoster>>();
+
+function pendingLeadStopsOf(owner: object): Map<string, ClosingRoster> {
+  const existing = pendingLeadStopsByClient.get(owner);
+  if (existing !== undefined) return existing;
+  const created = new Map<string, ClosingRoster>();
+  pendingLeadStopsByClient.set(owner, created);
+  return created;
+}
+
+/** 巡检时重试此前解散没关掉的自起负责人和空闲底座；没有待重试的就不发任何请求。 */
+export async function retryPendingLeadAndBaseStops(
+  ctx: DisbandOwnDeps,
+  machineCtx: MachineLookupContext,
+  ports: LeadStopPorts,
+): Promise<void> {
+  const pending = pendingLeadStopsByClient.get(ctx.herdrClient);
+  if (pending === undefined || pending.size === 0) return;
+  for (const roster of [...pending.values()]) {
+    await stopLeadAndBase(ctx, roster, machineCtx, ports);
+  }
+}
+
+/** 关这个组自己起的负责人；借来的、还带着别组或子终端的、核不了的都不动。失败了记下来等巡检重试。 */
 async function stopOwnLead(
   ctx: DisbandOwnDeps, roster: ClosingRoster, machineCtx: MachineLookupContext, ports: LeadStopPorts,
 ): Promise<void> {
   const fields = { groupId: roster.groupId, terminal: roster.leadTerminalId };
+  const pending = pendingLeadStopsOf(ctx.herdrClient);
   try {
     const terminals = await ports.listTerminals();
     const lead = findOwnLead(roster, terminals, machineCtx);
-    if (lead === null) return;
+    if (lead === null) {
+      pending.delete(roster.groupId);
+      return;
+    }
     const hold = findTerminalHold({ groupId: roster.groupId, terminal: lead, rosters: await ports.readRosters(), terminals, machineCtx });
     if (hold === null) await ports.stop(lead.address);
     else ctx.logger.info("work_group_disband_lead_kept", { ...fields, reason: hold.kind, detail: hold.text });
+    pending.delete(roster.groupId);
   } catch (err: unknown) {
+    pending.set(roster.groupId, roster);
     ctx.logger.warn("work_group_disband_lead_stop_failed", { ...fields, error: err instanceof Error ? err.message : String(err) });
   }
 }

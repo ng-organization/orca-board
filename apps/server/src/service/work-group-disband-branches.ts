@@ -40,5 +40,5 @@ async function dropBranchNow(deps: GcRulesDeps, input: BranchInput): Promise<Bra
 export function dropGroupBranch(deps: GcRulesDeps, input: BranchInput): Promise<BranchOutcome> {
   if ([input.machine, input.repoPath, input.branch].some(hasUnsafeText) || input.branch.startsWith("-")) return Promise.resolve(keep("unknown", "invalid_input"));
   if (input.branch === TRUNK_BRANCH) return Promise.resolve(keep("unknown", "the trunk branch is never deleted"));
-  return runInRepoQueue(input, () => dropBranchNow(deps, input));
+  return runInRepoQueue(input, () => dropBranchNow(deps, input), deps.client);
 }
