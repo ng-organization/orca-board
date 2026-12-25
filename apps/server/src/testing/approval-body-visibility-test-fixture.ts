@@ -317,27 +317,28 @@ export async function resumeWithStaleViewport(page: Page): Promise<void> {
 
 const PageZoomSchema = z.object({ scale: z.number(), visibleHeight: z.number(), layoutHeight: z.number() });
 
-/** 真的双指放大：先撤掉本夹具对可见高度的替身，再用浏览器自己的手势，手指中心落在 target 上。 */
-export async function pinchZoomPage(
+/**
+ * 把页面放大到 scaleFactor 倍：先撤掉本夹具对可见高度的替身，再让浏览器自己放大。
+ * 不用合成的双指手势：Linux 上的无界面 Chromium 收到了也不放大（倍数一直是 1）。
+ * iPhone 上放大时 `innerHeight`、`innerWidth` 会跟着看得见的那一小块变小，只有 `documentElement.clientHeight` 还是整页高
+ * （iOS 27.3 模拟器量过：放大 3 倍，714 变 238，clientHeight 仍是 714）；Chromium 不变，所以手机要照 iPhone 的来。
+ */
+export async function zoomPage(
   page: Page,
-  target: Locator,
   scaleFactor: number,
+  innerSizeFollowsZoom: boolean,
 ): Promise<z.infer<typeof PageZoomSchema>> {
-  await page.evaluate(`(() => {
+  await page.evaluate(`((followsZoom) => {
     for (const name of ["height", "offsetTop", "pageTop"]) delete window.visualViewport[name];
-  })()`);
-  const box = await target.boundingBox();
-  if (box === null) throw new Error("missing pinch target");
+    if (!followsZoom) return;
+    Object.defineProperty(window, "innerHeight", { configurable: true, get: () => Math.floor(window.visualViewport.height) });
+    Object.defineProperty(window, "innerWidth", { configurable: true, get: () => Math.floor(window.visualViewport.width) });
+  })(${String(innerSizeFollowsZoom)})`);
   const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Input.synthesizePinchGesture", {
-    x: box.x + box.width / 2,
-    y: box.y + box.height / 2,
-    scaleFactor,
-    gestureSourceType: "touch",
-  });
+  await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: scaleFactor });
   await settleTwice(page);
   const raw: unknown = await page.evaluate(
-    "({ scale: visualViewport.scale, visibleHeight: visualViewport.height, layoutHeight: window.innerHeight })",
+    "({ scale: visualViewport.scale, visibleHeight: visualViewport.height, layoutHeight: document.documentElement.clientHeight })",
   );
   return PageZoomSchema.parse(raw);
 }
