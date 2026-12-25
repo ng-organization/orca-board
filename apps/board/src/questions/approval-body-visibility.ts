@@ -541,13 +541,17 @@ function readIsKeyboardOpen(shellEl: HTMLElement | null): boolean {
   return readWindowViewportState()?.keyboardOpen ?? false;
 }
 
+function readLayoutHeight(win: Window): number {
+  return Math.max(win.innerHeight, win.document.documentElement.clientHeight);
+}
+
 function readViewportVerticalSpan(win: Window): { readonly top: number; readonly bottom: number } {
   const state = readWindowViewportState();
   if (state !== null && state.active && state.heightPx !== null) {
     const top = state.offsetTopPx > 0 ? state.offsetTopPx : 0;
     return { top, bottom: top + state.heightPx };
   }
-  return { top: 0, bottom: win.innerHeight };
+  return { top: 0, bottom: readLayoutHeight(win) };
 }
 
 function resolveTouchClippedNoticeKey(
@@ -600,9 +604,8 @@ function evaluateClippedNoticeKey(
   if (!readIsCoarsePointer()) return "approval_clipped.taller_window";
 
   const isKeyboardOpen = readIsKeyboardOpen(shellEl);
-  const docEl = dockEl.ownerDocument.documentElement;
-  const layoutWidth = Math.max(win.innerWidth, docEl.clientWidth);
-  const layoutHeight = Math.max(win.innerHeight, docEl.clientHeight);
+  const layoutWidth = Math.max(win.innerWidth, win.document.documentElement.clientWidth);
+  const layoutHeight = readLayoutHeight(win);
   const isLandscape = layoutWidth > layoutHeight;
 
   return resolveTouchClippedNoticeKey(
