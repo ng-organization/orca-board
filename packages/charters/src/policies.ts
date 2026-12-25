@@ -1,6 +1,10 @@
 import type { ToolPolicy } from "@orca-board/contract";
 import { CLAUDE_SECRET_READ_DENY } from "./claude-read-deny.ts";
-import type { ToolPolicyPreset } from "./types.ts";
+import type {
+  AgyRolePermissionPolicy,
+  ClaudeRolePermissionPolicy,
+  ToolPolicyPreset,
+} from "./types.ts";
 
 // agy 的规则照它的官方权限说明写（https://antigravity.google/docs/permissions.md）：
 // 命令按词比前缀，不认星号；`regex:` 每个词各自整个匹配；工具要带括号，`write_file(*)` 连 `edit_file` 一起管。
@@ -147,4 +151,58 @@ export const TOOL_POLICY_PRESETS: Readonly<Record<ToolPolicy, ToolPolicyPreset>>
 
 export function getToolPolicyPreset(toolPolicy: ToolPolicy): ToolPolicyPreset {
   return TOOL_POLICY_PRESETS[toolPolicy];
+}
+
+function escapeAgyRegexLiteral(text: string): string {
+  return text.replaceAll(/[\\^$.*+?()[\]{}|]/gu, "\\$&");
+}
+
+function buildGuardedAgyWorkerPolicy(
+  base: AgyRolePermissionPolicy,
+  roleBranch: string | undefined,
+): AgyRolePermissionPolicy {
+  if (roleBranch === undefined || roleBranch.length === 0 || /\s/u.test(roleBranch)) {
+    return base;
+  }
+  const escapedBranch = escapeAgyRegexLiteral(roleBranch);
+  const allowedPushSentences = [
+    `git push origin ${escapedBranch}`,
+    `git push -u origin ${escapedBranch}`,
+    `git push --force-with-lease origin ${escapedBranch}`,
+  ];
+  return {
+    ...base,
+    allow: [
+      ...base.allow,
+      ...allowedPushSentences.map((sentence) => `command(regex:${sentence})`),
+    ],
+    ask: allowedPushSentences.map((sentence) => `command(regex:${sentence} .+)`),
+    deny: base.deny.map((rule) =>
+      rule === "command(regex:git push --force.*)"
+        ? "command(git push --force)"
+        : rule,
+    ),
+  };
+}
+
+export function resolveRoleToolPolicyPreset(params: {
+  readonly toolPolicy: ToolPolicy;
+  readonly rolePushGuard?: boolean;
+  readonly roleBranch?: string;
+}): ToolPolicyPreset {
+  const base = getToolPolicyPreset(params.toolPolicy);
+  if (params.toolPolicy !== "worker" || params.rolePushGuard !== true) {
+    return base;
+  }
+  const claude: ClaudeRolePermissionPolicy = {
+    ...base.claude,
+    deny: base.claude.deny.map((rule) =>
+      rule === "Bash(git push --force*)" ? "Bash(git push --force *)" : rule,
+    ),
+  };
+  return {
+    ...base,
+    claude,
+    agy: buildGuardedAgyWorkerPolicy(base.agy, params.roleBranch),
+  };
 }

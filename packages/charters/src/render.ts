@@ -3,7 +3,7 @@ import type { RoleId } from "@orca-board/contract";
 import { CONFIG_FILE_NAME } from "@orca-board/host-runtime";
 import { COMMAND_SANDBOX_CHARTER, buildClaudeCommandSandboxSettings } from "./claude-command-sandbox.ts";
 import { resolveRoleCharterBundle } from "./defaults.ts";
-import { getToolPolicyPreset } from "./policies.ts";
+import { resolveRoleToolPolicyPreset } from "./policies.ts";
 import type {
   RenderRoleAssetsInput,
   RenderedRoleFile,
@@ -158,6 +158,9 @@ function renderAgyAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   const settingsObj: Record<string, unknown> = {
     permissions: {
       allow: [...preset.agy.allow],
+      ...(preset.agy.ask !== undefined && preset.agy.ask.length > 0
+        ? { ask: [...preset.agy.ask] }
+        : {}),
       deny: [...preset.agy.deny],
     },
     agentMode: preset.agy.agentMode,
@@ -307,7 +310,11 @@ export function renderRoleLaunchAssets(
   const ctx: RenderContext = {
     input,
     agentName: buildRoleAgentName(input.role.id),
-    preset: getToolPolicyPreset(input.role.toolPolicy),
+    preset: resolveRoleToolPolicyPreset({
+      toolPolicy: input.role.toolPolicy,
+      ...(input.rolePushGuard !== undefined ? { rolePushGuard: input.rolePushGuard } : {}),
+      ...(input.roleBranch !== undefined ? { roleBranch: input.roleBranch } : {}),
+    }),
     bundle: resolveRoleCharterBundle(
       input.role.id,
       input.role.charter,

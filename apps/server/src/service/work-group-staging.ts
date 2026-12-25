@@ -16,6 +16,7 @@ import { writeSpotlightMarkerOnMac } from "./work-group-spotlight.ts";
 import { buildThinOrcaCliScript } from "./work-group-thin-cli.ts";
 import { roleDirsToRemove } from "./work-groups/command-sandbox/output-dir.ts";
 import { prepareCommandSandbox, type SandboxPreparation } from "./work-groups/command-sandbox/prepare.ts";
+import { prepareWorkerRolePush, type WorkerRolePushPreparation } from "./work-groups/role-push/prepare.ts";
 
 const STAGING_TIMEOUT_SECONDS = 15;
 /** An absolute path of plain characters whose last part starts like the `mktemp` template. */
@@ -53,6 +54,8 @@ export interface StagedRoleAssets {
   readonly devicePath: string;
   readonly command: readonly string[];
   readonly providerEnv: Readonly<Record<string, string>>;
+  /** Present for worker roles: live non-trunk branch read from explicit cwd, or empty string. */
+  readonly roleBranch?: string;
   /** Absent for a role without the command sandbox. */
   readonly commandSandbox?: { readonly enabled: true } | { readonly enabled: false; readonly reason: CommandSandboxRefusal };
   /** The one directory the sandbox lets the role write; only there when it was started with the sandbox. */
@@ -196,12 +199,13 @@ async function resolveStagedLaunchCommand(
 /** The renderer is this repository's own and only speaks of the program and role settings. */
 function renderRoleFiles(
   input: StageRoleAssetsInput, roleDirPath: string, settingsFilePath: string,
-  sandbox: SandboxPreparation,
+  sandbox: SandboxPreparation, workerPush: WorkerRolePushPreparation | undefined,
 ) {
   try {
     return renderRoleLaunchAssets({
       role: input.role, program: input.program, roleDirPath, settingsFilePath, cwd: input.cwd ?? "/tmp",
       ...(sandbox.places !== undefined ? { commandSandbox: sandbox.places } : {}),
+      ...(workerPush !== undefined ? { rolePushGuard: workerPush.rolePushGuard, roleBranch: workerPush.roleBranch } : {}),
     });
   } catch (err: unknown) {
     throw new DescribedError(err instanceof Error ? err.message : "rendering the role files failed", { cause: err });
@@ -217,12 +221,17 @@ async function populateRoleDirectory(
   const settingsFilePath = posix.join(dirPath, "role-settings.json");
   const credentialFilePath = posix.join(dirPath, "role-credential.json");
   const orcaScriptPath = posix.join(dirPath, "orca");
+  const runOnTarget = (argv: readonly string[]) =>
+    input.herdrClient.execOnMachine(buildExec(input.hcMachineName, input.isLocal, argv));
   const sandbox: SandboxPreparation = input.role.commandSandbox !== true || input.withoutCommandSandbox === true ? {} : await prepareCommandSandbox({
-    run: (argv) => input.herdrClient.execOnMachine(buildExec(input.hcMachineName, input.isLocal, argv)),
+    run: runOnTarget,
     adapter: input.program.adapter, cwd: input.cwd, account: input.sandboxAccount ?? null, roleDirPath: dirPath,
     warn: (event, reason) => { input.logger?.warn(event, { machine: input.hcMachineName, reason }); },
   });
-  const rendered = renderRoleFiles(input, dirPath, settingsFilePath, sandbox);
+  const workerPush = input.role.toolPolicy === "worker"
+    ? await prepareWorkerRolePush({ run: runOnTarget, roleDirPath: dirPath, cwd: input.cwd })
+    : undefined;
+  const rendered = renderRoleFiles(input, dirPath, settingsFilePath, sandbox, workerPush);
   const launchCommand = await resolveStagedLaunchCommand(input, dirPath, rendered.command);
   const credentialJson = `${JSON.stringify({
     token: input.token, backendUrl: input.backendUrl, contractVersion: CONTRACT_VERSION,
@@ -251,6 +260,7 @@ async function populateRoleDirectory(
   return {
     dirPath, credentialFilePath, orcaScriptPath, settingsFilePath, devicePath,
     command: launchCommand, providerEnv: rendered.providerEnv,
+    ...(workerPush !== undefined ? { roleBranch: workerPush.roleBranch } : {}),
     ...(sandbox.report !== undefined ? { commandSandbox: sandbox.report } : {}),
     ...(sandbox.places !== undefined ? { outputDirPath: sandbox.places.outputDirPath } : {}),
   };

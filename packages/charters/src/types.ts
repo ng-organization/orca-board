@@ -20,6 +20,7 @@ export interface ClaudeRolePermissionPolicy {
 export interface AgyRolePermissionPolicy {
   readonly tools: readonly string[];
   readonly allow: readonly string[];
+  readonly ask?: readonly string[];
   readonly deny: readonly string[];
   /** 空串是 `default` 模式。 */
   readonly agentMode: "" | "accept-edits" | "auto" | "plan";
@@ -75,6 +76,8 @@ export interface RenderRoleAssetsInput {
   readonly claudeHooks?: Readonly<Record<string, unknown>>;
   /** Claude Code only: start with the command sandbox. Absent leaves the settings and charter as they are. */
   readonly commandSandbox?: CommandSandboxPlaces;
+  readonly rolePushGuard?: boolean;
+  readonly roleBranch?: string;
 }
 
 export interface RenderedRoleLaunchAssets {

@@ -187,7 +187,9 @@ export function createLeadLauncher(deps: Pick<DirectLeadLaunchDeps, "herdrClient
       ...(parent !== null ? { parent } : { noParent: true }), ...(cwd !== undefined ? { cwd } : {}), name, argv: staged.command, labels,
       env: {
         ...staged.providerEnv, PATH: `${staged.dirPath}:${staged.devicePath}`, ORCA_API_URL: backendUrl,
-        ORCA_TOKEN_FILE: staged.credentialFilePath, ORCA_WORK_GROUP_ID: groupId, ORCA_ROLE: role.id, ORCA_MACHINE: LOCAL_MACHINE_CODE,
+        ORCA_TOKEN_FILE: staged.credentialFilePath, ORCA_WORK_GROUP_ID: groupId, ORCA_ROLE: role.id,
+        ...(role.toolPolicy === "worker" ? { ORCA_ROLE_BRANCH: staged.roleBranch ?? "" } : {}),
+        ORCA_MACHINE: LOCAL_MACHINE_CODE,
       },
     }),
   };
