@@ -51,7 +51,8 @@ export function observeMergeTask(
   }
   const present = presentProblems(reading);
   const { state, fresh } = advanceAlerts(task.alerts, reading);
-  const isTempAbsent = !inspected.isInMergeQueue && task.seenInQueue === true && !present.conflict && present.checks.length === 0;
+  // With auto-merge still on the pull request is waiting to get (back) in, so these rounds are not counted.
+  const isTempAbsent = !inspected.isInMergeQueue && inspected.autoMergeRequest === null && task.seenInQueue === true && !present.conflict && present.checks.length === 0;
   const absentRounds = inspected.isInMergeQueue ? 0 : isTempAbsent ? (task.absentRounds ?? 0) + 1 : task.absentRounds;
   const next: WorkGroupMergeTaskRecord = {
     ...task,
