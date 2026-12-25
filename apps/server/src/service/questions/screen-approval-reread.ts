@@ -1,4 +1,4 @@
-import type { AgentId, QuestionId, QuestionSource } from "@orca-board/contract";
+import type { AgentId, PendingQuestion, QuestionId, QuestionSource } from "@orca-board/contract";
 import { failureCode } from "../../adapters/failure-code.ts";
 import type { ServerLogger } from "../../adapters/logger.ts";
 import type { AgentLifecycleEvent, BoardService } from "../board-service.ts";
@@ -20,17 +20,18 @@ export interface ScreenApprovalRereadDeps {
   readonly onCardChanged: (questionId: QuestionId) => void;
 }
 
-interface RereadSession {
+interface StopRereadState {
   readonly agentId: AgentId;
   readonly stopToken: string;
   attempts: number;
+  unreadableSeen: boolean;
+  inFlight: boolean;
   timer: NodeJS.Timeout | null;
 }
 
 export class ScreenApprovalRereadScheduler {
   private readonly deps: ScreenApprovalRereadDeps;
-  private readonly active = new Map<AgentId, RereadSession>();
-  private readonly exhaustedStops = new Map<AgentId, string>();
+  private readonly states = new Map<AgentId, StopRereadState>();
   private closed = false;
 
   constructor(deps: ScreenApprovalRereadDeps) {
@@ -43,14 +44,14 @@ export class ScreenApprovalRereadScheduler {
       return;
     }
     if (ev.kind === "snapshot_reconciled") {
-      for (const agentId of [...this.active.keys()]) {
+      for (const agentId of [...this.states.keys()]) {
         if (!ev.liveAgentIds.has(agentId)) this.forgetAgent(agentId);
       }
       return;
     }
     if (ev.kind === "updated") {
       if (ev.status !== "waiting") this.forgetAgent(ev.agentId);
-      else this.cancelIfStopChanged(ev.agentId, ev.statusSince);
+      else this.forgetIfStopChanged(ev.agentId, ev.statusSince);
     }
   }
 
@@ -60,135 +61,165 @@ export class ScreenApprovalRereadScheduler {
     }
   }
 
-  syncFromCollected(observed: CollectedObservedQuestions): void {
+  syncFromCollected(
+    observed: CollectedObservedQuestions,
+    resolvedItems: readonly PendingQuestion[] = observed.items,
+  ): void {
     if (this.closed) return;
     const pendingStops = observed.unreadableScreenApprovals;
-    this.pruneStaleSessions(pendingStops);
+    this.reconcileExistingStates(pendingStops, resolvedItems);
     if (pendingStops === undefined) return;
     for (const [agentId, stopToken] of pendingStops) {
-      if (this.exhaustedStops.get(agentId) === stopToken) continue;
-      if (this.active.get(agentId)?.stopToken === stopToken) continue;
-      this.cancelSession(agentId);
-      const session: RereadSession = { agentId, stopToken, attempts: 0, timer: null };
-      this.active.set(agentId, session);
-      this.scheduleNextTick(session);
+      this.trackUnreadableStop(agentId, stopToken);
     }
   }
 
   forgetAgent(agentId: AgentId): void {
-    this.cancelSession(agentId);
-    this.exhaustedStops.delete(agentId);
+    const state = this.states.get(agentId);
+    if (state === undefined) return;
+    this.clearTimer(state);
+    this.states.delete(agentId);
   }
 
   close(): void {
     this.closed = true;
-    for (const agentId of [...this.active.keys()]) {
-      this.cancelSession(agentId);
+    for (const state of this.states.values()) {
+      this.clearTimer(state);
     }
-    this.exhaustedStops.clear();
+    this.states.clear();
   }
 
-  private cancelIfStopChanged(agentId: AgentId, statusSince: string | undefined): void {
+  private reconcileExistingStates(
+    pendingStops: ReadonlyMap<AgentId, string> | undefined,
+    resolvedItems: readonly PendingQuestion[],
+  ): void {
+    for (const [agentId, state] of [...this.states.entries()]) {
+      const pendingStop = pendingStops?.get(agentId);
+      if (pendingStop === state.stopToken) continue;
+      if (pendingStop !== undefined) {
+        this.forgetAgent(agentId);
+        continue;
+      }
+      this.clearTimer(state);
+      const wasUnreadable = state.unreadableSeen;
+      state.unreadableSeen = false;
+      if (!this.isAgentAtStop(agentId, state.stopToken)) {
+        this.states.delete(agentId);
+      }
+      if (wasUnreadable) {
+        const nextCard = resolvedItems.find((q) => q.agentId === agentId);
+        if (nextCard !== undefined) this.deps.onCardChanged(nextCard.id);
+      }
+    }
+  }
+
+  private trackUnreadableStop(agentId: AgentId, stopToken: string): void {
+    let state = this.states.get(agentId);
+    if (state === undefined || state.stopToken !== stopToken) {
+      if (state !== undefined) this.clearTimer(state);
+      state = {
+        agentId,
+        stopToken,
+        attempts: 0,
+        unreadableSeen: true,
+        inFlight: false,
+        timer: null,
+      };
+      this.states.set(agentId, state);
+    } else {
+      state.unreadableSeen = true;
+    }
+    if (state.timer === null && !state.inFlight && state.attempts < SCREEN_APPROVAL_REREAD_MAX_ATTEMPTS) {
+      this.scheduleNextTick(state);
+    }
+  }
+
+  private forgetIfStopChanged(agentId: AgentId, statusSince: string | undefined): void {
     if (statusSince === undefined) return;
-    const prefix = `${statusSince}\0`;
-    const activeSession = this.active.get(agentId);
-    if (activeSession !== undefined && !activeSession.stopToken.startsWith(prefix)) {
-      this.cancelSession(agentId);
-    }
-    const exhausted = this.exhaustedStops.get(agentId);
-    if (exhausted !== undefined && !exhausted.startsWith(prefix)) {
-      this.exhaustedStops.delete(agentId);
+    const state = this.states.get(agentId);
+    if (state !== undefined && !state.stopToken.startsWith(`${statusSince}\0`)) {
+      this.forgetAgent(agentId);
     }
   }
 
-  private pruneStaleSessions(pendingStops: ReadonlyMap<AgentId, string> | undefined): void {
-    for (const [agentId, session] of [...this.active.entries()]) {
-      if (pendingStops?.get(agentId) !== session.stopToken) {
-        this.cancelSession(agentId);
-      }
-    }
-    for (const [agentId, stopToken] of [...this.exhaustedStops.entries()]) {
-      if (pendingStops?.get(agentId) !== stopToken) {
-        this.exhaustedStops.delete(agentId);
-      }
+  private clearTimer(state: StopRereadState): void {
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+      state.timer = null;
     }
   }
 
-  private cancelSession(agentId: AgentId): void {
-    const session = this.active.get(agentId);
-    if (session === undefined) return;
-    if (session.timer !== null) {
-      clearTimeout(session.timer);
-      session.timer = null;
-    }
-    this.active.delete(agentId);
-  }
-
-  private forgetIfCurrent(session: RereadSession): void {
-    if (this.active.get(session.agentId) === session) {
-      this.cancelSession(session.agentId);
+  private forgetIfCurrent(state: StopRereadState): void {
+    if (this.states.get(state.agentId) === state) {
+      this.forgetAgent(state.agentId);
     }
   }
 
-  private finishStop(session: RereadSession): void {
-    this.forgetIfCurrent(session);
-    if (!this.closed) {
-      this.exhaustedStops.set(session.agentId, session.stopToken);
-    }
-  }
-
-  private isSessionLive(session: RereadSession): boolean {
-    if (this.closed || this.active.get(session.agentId) !== session) return false;
-    if (this.deps.isAgentHookActive(session.agentId)) return false;
-    const rt = this.deps.boardService.getAgentRuntime(session.agentId);
+  private isAgentAtStop(agentId: AgentId, stopToken: string): boolean {
+    if (this.closed || this.deps.isAgentHookActive(agentId)) return false;
+    const rt = this.deps.boardService.getAgentRuntime(agentId);
     if (rt === null || rt.summary.status !== "waiting" || rt.summary.waitingKind !== "approval") {
       return false;
     }
-    return makeScreenApprovalStopToken(rt.summary, rt.terminal) === session.stopToken;
+    return makeScreenApprovalStopToken(rt.summary, rt.terminal) === stopToken;
   }
 
-  private scheduleNextTick(session: RereadSession): void {
+  private isStateLive(state: StopRereadState): boolean {
+    return this.states.get(state.agentId) === state && this.isAgentAtStop(state.agentId, state.stopToken);
+  }
+
+  private scheduleNextTick(state: StopRereadState): void {
     const timer = setTimeout(() => {
-      this.runTick(session).catch((err: unknown) => {
-        this.forgetIfCurrent(session);
+      this.runTick(state).catch((err: unknown) => {
+        if (this.states.get(state.agentId) === state) this.clearTimer(state);
         this.deps.logger.debug("screen_approval_reread_failed", {
-          agentId: session.agentId,
+          agentId: state.agentId,
           reason: failureCode(err),
         });
       });
     }, SCREEN_APPROVAL_REREAD_INTERVAL_MS);
     timer.unref();
-    session.timer = timer;
+    state.timer = timer;
   }
 
-  private async runTick(session: RereadSession): Promise<void> {
-    session.timer = null;
-    if (!this.isSessionLive(session)) {
-      this.forgetIfCurrent(session);
+  private scheduleIfIdle(state: StopRereadState): void {
+    if (state.timer === null && !state.inFlight && state.attempts < SCREEN_APPROVAL_REREAD_MAX_ATTEMPTS) {
+      this.scheduleNextTick(state);
+    }
+  }
+
+  private async runTick(state: StopRereadState): Promise<void> {
+    state.timer = null;
+    if (!this.isStateLive(state)) {
+      this.forgetIfCurrent(state);
       return;
     }
-    session.attempts += 1;
-    const observed = await this.deps.rereadAgent(session.agentId);
-    if (!this.isSessionLive(session)) {
-      this.forgetIfCurrent(session);
+    state.attempts += 1;
+    state.inFlight = true;
+    let observed: CollectedObservedQuestions;
+    try {
+      observed = await this.deps.rereadAgent(state.agentId);
+    } finally {
+      state.inFlight = false;
+    }
+    if (!this.isStateLive(state)) {
+      this.forgetIfCurrent(state);
       return;
     }
     const answerableId = this.deps.peekAnswerableId(observed);
     if (answerableId !== null) {
-      this.finishStop(session);
+      state.unreadableSeen = false;
       this.deps.onCardChanged(answerableId);
       return;
     }
-    if (observed.unreadableScreenApprovals?.get(session.agentId) !== session.stopToken) {
-      this.finishStop(session);
-      const nextCard = observed.items.find((q) => q.agentId === session.agentId);
+    if (observed.unreadableScreenApprovals?.get(state.agentId) !== state.stopToken) {
+      state.unreadableSeen = false;
+      const nextCard = observed.items.find((q) => q.agentId === state.agentId);
       if (nextCard !== undefined) this.deps.onCardChanged(nextCard.id);
       return;
     }
-    if (session.attempts >= SCREEN_APPROVAL_REREAD_MAX_ATTEMPTS) {
-      this.finishStop(session);
-      return;
+    if (state.unreadableSeen) {
+      this.scheduleIfIdle(state);
     }
-    this.scheduleNextTick(session);
   }
 }

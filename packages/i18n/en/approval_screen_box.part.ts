@@ -6,7 +6,7 @@ export const part = defineTranslation<typeof zhCnPart>()({
   "approval_screen_box.chevron_note":
     "Lines starting with › are terminal rows (long commands may span multiple rows); other wraps fit this card",
   "approval_screen_box.home_note":
-    "〈HOME〉 stands for your home directory full path in the original command",
+    "〈HOME〉 stands for the full path of your home directory in the original text",
 });
 
 declare module "../src/message-parts.ts" {

@@ -7,6 +7,7 @@ const HOME = "/home/dev";
 const CWD = `${HOME}/demo-repo`;
 const RUNNING = "✻ Running… (esc to interrupt)";
 const WRITE_NOTE_STATUS = `approve Write: ${CWD}/note.txt`;
+const WRITE_NOTE_A_STATUS = `approve Write: ${CWD}/note-a.txt`;
 const EDIT_NOTE_STATUS = `approve Update: ${CWD}/note.txt`;
 
 const opened: ObservedAsk[] = [];
@@ -32,8 +33,22 @@ function extractLinesContaining(screen: string, marker: string, before: number, 
 }
 
 const RECORDED_WRITE_AFTER_DENIED = claudeScreen("approval-write-after-denied");
+const RECORDED_WRITE_AFTER_DENY_LONG = claudeScreen("approval-write-after-deny-long");
+const RECORDED_WRITE_AFTER_DENY_MULTI = claudeScreen("approval-write-after-deny-multi");
 const RECORDED_EDIT_NOTE = claudeScreen("approval-edit-note");
 const RECORDED_DENIED_BLOCK = extractLinesContaining(RECORDED_WRITE_AFTER_DENIED, "$ touch made-two.txt", 1, 1);
+const RECORDED_DENIED_LONG_BLOCK = extractLinesContaining(
+  RECORDED_WRITE_AFTER_DENY_LONG,
+  "$ touch made-long-file-number-01.txt",
+  1,
+  2,
+);
+const RECORDED_DENIED_MULTI_BLOCK = extractLinesContaining(
+  RECORDED_WRITE_AFTER_DENY_MULTI,
+  "$ touch made-a.txt",
+  1,
+  2,
+);
 const RECORDED_RUNNING_BLOCK = extractLinesContaining(claudeScreen("running-command"), "$ sleep 40 (25s)", 1, 1);
 const CLEAN_WRITE_NOTE = replacePiece(RECORDED_WRITE_AFTER_DENIED, `${RECORDED_DENIED_BLOCK}\n\n\n`, "");
 
@@ -64,6 +79,16 @@ const COMMAND_SNIPPET_SAMPLES: readonly CommandSnippetSample[] = [
     explicitlyDenied: true,
   },
   {
+    name: "实录已拒绝折行长命令块",
+    block: RECORDED_DENIED_LONG_BLOCK,
+    explicitlyDenied: true,
+  },
+  {
+    name: "实录已拒绝多行命令块",
+    block: RECORDED_DENIED_MULTI_BLOCK,
+    explicitlyDenied: true,
+  },
+  {
     name: "实录运行中块（带用时与 ctrl+b）",
     block: RECORDED_RUNNING_BLOCK,
     explicitlyDenied: false,
@@ -71,6 +96,16 @@ const COMMAND_SNIPPET_SAMPLES: readonly CommandSnippetSample[] = [
   {
     name: "运行中块（⎿ 后带 U+00A0）",
     block: RECORDED_RUNNING_BLOCK.replace("  ⎿  $", "  ⎿ \u00a0$"),
+    explicitlyDenied: false,
+  },
+  {
+    name: "运行中多行命令（带用时与 ctrl+b）",
+    block: [
+      "  Running touch made-a.txt… · 12s",
+      "  ⎿  $ touch made-a.txt",
+      "     touch made-b.txt… (12s)",
+      "     (ctrl+b to run in background)",
+    ].join("\n"),
     explicitlyDenied: false,
   },
   {
@@ -105,6 +140,26 @@ const COMMAND_SNIPPET_SAMPLES: readonly CommandSnippetSample[] = [
     ].join("\n"),
     explicitlyDenied: false,
   },
+  {
+    name: "分不清：续行缩进不足 5 格（不像实录续行）",
+    block: [
+      "  Did not run 1 call",
+      "  ⎿ \u00a0$ touch made-a.txt",
+      "  touch made-b.txt…",
+      "  ⎿ \u00a0Interrupted · What should Claude do instead?",
+    ].join("\n"),
+    explicitlyDenied: false,
+  },
+  {
+    name: "分不清：续行位置出现后台运行提示 (ctrl+b)",
+    block: [
+      "  Did not run 1 call",
+      "  ⎿ \u00a0$ sleep 40",
+      "     (ctrl+b to run in background)",
+      "  ⎿ \u00a0Interrupted · What should Claude do instead?",
+    ].join("\n"),
+    explicitlyDenied: false,
+  },
 ];
 
 interface BoxBaseSample {
@@ -134,13 +189,17 @@ function injectBeforeAnchor(base: BoxBaseSample, blocks: readonly string[]): str
 
 function buildPropertySequences(): readonly (readonly CommandSnippetSample[])[] {
   const singles = COMMAND_SNIPPET_SAMPLES.map((sample) => [sample]);
-  const [deniedNbsp, deniedSpace, deniedTwo, runningReal, runningNbsp, justStarted] = COMMAND_SNIPPET_SAMPLES;
+  const [deniedNbsp, deniedSpace, deniedTwo, deniedLong, deniedMulti, runningReal, runningNbsp, runningMulti, justStarted] =
+    COMMAND_SNIPPET_SAMPLES;
   if (
     deniedNbsp === undefined ||
     deniedSpace === undefined ||
     deniedTwo === undefined ||
+    deniedLong === undefined ||
+    deniedMulti === undefined ||
     runningReal === undefined ||
     runningNbsp === undefined ||
+    runningMulti === undefined ||
     justStarted === undefined
   ) {
     throw new Error("命令块样本表不完整");
@@ -148,8 +207,11 @@ function buildPropertySequences(): readonly (readonly CommandSnippetSample[])[] 
   const pairs: readonly (readonly CommandSnippetSample[])[] = [
     [deniedNbsp, deniedSpace],
     [deniedSpace, deniedTwo],
+    [deniedLong, deniedMulti],
     [deniedNbsp, runningReal],
     [runningReal, deniedNbsp],
+    [deniedLong, runningMulti],
+    [runningMulti, deniedMulti],
     [deniedSpace, runningNbsp],
     [runningNbsp, deniedSpace],
     [deniedNbsp, justStarted],
@@ -194,6 +256,55 @@ it("性质：改文件框上方只要有一条未明确标成已拒绝的 ⎿ $ 
   }
 });
 
+function assertAnyLineWithElapsedSuffixIsPending(
+  base: BoxBaseSample,
+  name: string,
+  block: string,
+  elapsedSuffixes: readonly string[],
+): void {
+  const rows = block.split("\n");
+  for (const [lineIdx, origRow] of rows.entries()) {
+    for (const suffix of elapsedSuffixes) {
+      const mutatedRows = [...rows];
+      mutatedRows[lineIdx] = `${origRow}${suffix}`;
+      const mutatedScreen = injectBeforeAnchor(base, [mutatedRows.join("\n")]);
+      const tag = `${base.label} / ${name} / 第 ${String(lineIdx + 1)} 行加${suffix}`;
+      expect(readApprovalBox(mutatedScreen, terminalFor(base.statusText)), tag).toEqual({
+        ok: false,
+        reason: "pending",
+      });
+    }
+  }
+}
+
+it("性质：已拒绝命令块（单行、折行长命令、多行命令、多条调用）里随便哪一行加上用时后缀，都必须判为只读 pending", () => {
+  const validDeniedBlocks: readonly { readonly name: string; readonly block: string }[] = [
+    { name: "单行已拒绝块", block: RECORDED_DENIED_BLOCK },
+    { name: "实录折行长命令已拒绝块", block: RECORDED_DENIED_LONG_BLOCK },
+    { name: "实录多行命令已拒绝块", block: RECORDED_DENIED_MULTI_BLOCK },
+    {
+      name: "多条折行与多行调用已拒绝块",
+      block: [
+        "  Did not run 2 calls",
+        ...RECORDED_DENIED_LONG_BLOCK.split("\n").slice(1, 3),
+        ...RECORDED_DENIED_MULTI_BLOCK.split("\n").slice(1, 3),
+        "  ⎿ \u00a0Interrupted · What should Claude do instead?",
+      ].join("\n"),
+    },
+  ];
+  const elapsedSuffixes = [" (3s)", " (25s)", " (500ms)", " (1m 2s)"];
+
+  for (const base of FILE_BOX_BASES) {
+    for (const { name, block } of validDeniedBlocks) {
+      expect(
+        readApprovalBox(injectBeforeAnchor(base, [block]), terminalFor(base.statusText)).ok,
+        `${base.label} / ${name}: 未加用时前应能认出`,
+      ).toBe(true);
+      assertAnyLineWithElapsedSuffixIsPending(base, name, block, elapsedSuffixes);
+    }
+  }
+});
+
 it("拒绝过的命令还留在屏上时，后面的实录写文件框与改文件框照常能按并选中 Yes", async () => {
   const writeOutcome = await listAndTryAllow(RECORDED_WRITE_AFTER_DENIED, WRITE_NOTE_STATUS);
   expect(writeOutcome).toEqual({
@@ -215,6 +326,32 @@ it("拒绝过的命令还留在屏上时，后面的实录写文件框与改文�
   });
 });
 
+it("实录：拒绝过的长命令、多行命令折成两行留在屏上时，后面的写文件框与改文件框照常能按并选中 Yes", async () => {
+  for (const [label, recordedScreen, deniedBlock] of [
+    ["长命令被拒实录", RECORDED_WRITE_AFTER_DENY_LONG, RECORDED_DENIED_LONG_BLOCK],
+    ["多行命令被拒实录", RECORDED_WRITE_AFTER_DENY_MULTI, RECORDED_DENIED_MULTI_BLOCK],
+  ] as const) {
+    const writeOutcome = await listAndTryAllow(recordedScreen, WRITE_NOTE_A_STATUS);
+    expect(writeOutcome, `${label} -> Write`).toEqual({
+      answerable: true,
+      summary: null,
+      replyOk: true,
+      taken: [{ stop: 0, ticked: [] }],
+      keys: ["enter"],
+    });
+
+    const editScreen = injectBeforeAnchor(EDIT_BOX_BASE, [deniedBlock]);
+    const editOutcome = await listAndTryAllow(editScreen, EDIT_NOTE_STATUS);
+    expect(editOutcome, `${label} -> Edit`).toEqual({
+      answerable: true,
+      summary: null,
+      replyOk: true,
+      taken: [{ stop: 0, ticked: [] }],
+      keys: ["enter"],
+    });
+  }
+});
+
 it("真在跑的命令（实录带用时与 ctrl+b to run in background）留在屏上时，后面的写文件框与改文件框照旧只读且不按键", async () => {
   for (const base of FILE_BOX_BASES) {
     const withRunning = injectBeforeAnchor(base, [RECORDED_RUNNING_BLOCK]);
@@ -227,6 +364,42 @@ it("真在跑的命令（实录带用时与 ctrl+b to run in background）留在
       taken: [],
       keys: [],
     });
+  }
+});
+
+it("真在跑的多行命令（首行带用时、续行带用时、刚起跑尚无用时）留在屏上时，后面的写文件框与改文件框照旧只读且不按键", async () => {
+  const runningMultilineBlocks = [
+    [
+      "  Running touch made-a.txt… · 8s",
+      "  ⎿  $ touch made-a.txt (8s)",
+      "     touch made-b.txt…",
+      "     (ctrl+b to run in background)",
+    ].join("\n"),
+    [
+      "  Running touch made-a.txt… · 8s",
+      "  ⎿ \u00a0$ touch made-a.txt",
+      "     touch made-b.txt… (8s)",
+      "     (ctrl+b to run in background)",
+    ].join("\n"),
+    [
+      "● Bash(touch made-a.txt\ntouch made-b.txt)",
+      "  ⎿ \u00a0$ touch made-a.txt",
+      "     touch made-b.txt…",
+    ].join("\n"),
+  ];
+  for (const base of FILE_BOX_BASES) {
+    for (const block of runningMultilineBlocks) {
+      const screen = injectBeforeAnchor(base, [block]);
+      expect(readApprovalBox(screen, terminalFor(base.statusText))).toEqual({ ok: false, reason: "pending" });
+      const outcome = await listAndTryAllow(screen, base.statusText);
+      expect(outcome).toEqual({
+        answerable: false,
+        summary: "pending",
+        replyOk: false,
+        taken: [],
+        keys: [],
+      });
+    }
   }
 });
 

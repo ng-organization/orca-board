@@ -379,19 +379,35 @@ it("390 宽手机：起初框没画完显示只读提示，画面随后补齐（
     .replace("⏺ Write(note.txt)", `⏺ Write(${targetPath})`)
     .replace("\n Create file\n note.txt\n", `\n Create file\n ${targetPath}\n`);
   const halfDrawn = buildHalfDrawnWriteScreen(recordedWriteScreen);
+  const blockedStatus = {
+    state: "blocked" as const,
+    kind: "permission",
+    app: "claude-code",
+    msg: `approve Write: ${targetPath}`,
+  };
   const ai: FakeAiSpec = {
     address: "t1",
     name: NAME,
     pid: 181_803,
-    status: { state: "blocked", kind: "permission", app: "claude-code", msg: `approve Write: ${targetPath}` },
+    status: { state: "working", app: "claude-code", msg: "Running" },
+    statusMs: Date.parse("2026-12-18T08:02:00.000Z"),
     conversation: [],
-    screen: { kind: "text", text: halfDrawn },
+    screen: { kind: "text", text: "✻ Running… (esc to interrupt)" },
   };
 
   await withObservedBoard([ai], boardDist?.distDir ?? "", async (board) => {
-    await waitForListedApproval(board, false);
     await withBoardPage(board.server, "phone", async (page) => {
       const view = await openConversation(page, "phone", "m1:t1", NAME);
+
+      const blockedMs = Date.parse("2026-12-18T08:03:00.000Z");
+      board.core.setScreen("t1", { kind: "text", text: halfDrawn });
+      board.herdr.patchTerminal("t1", { status: blockedStatus, reported: true, statusMs: blockedMs });
+      board.herdr.emitEvent({
+        type: "status",
+        terminal: "t1",
+        data: { status: blockedStatus, reported: true, status_ms: blockedMs },
+      });
+
       await view.getByText(ZH_TOO_LONG_READONLY, { exact: true }).waitFor({ state: "visible" });
 
       board.core.setScreen("t1", selectScreenFrom(recordedWriteScreen));

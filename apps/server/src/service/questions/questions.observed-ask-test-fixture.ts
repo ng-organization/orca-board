@@ -8,7 +8,7 @@ import { createNoopLogger, type ServerLogger } from "../../adapters/logger.ts";
 import { createSqliteStore } from "../../adapters/sqlite-store.ts";
 import type { AgentLifecycleListener, BoardService } from "../board-service.ts";
 import type { ConversationService } from "../conversation-service.ts";
-import type { AnswerQuestionResult } from "../question-caller-meta.ts";
+import type { AnswerQuestionResult, QuestionService } from "../question-caller-meta.ts";
 import { createQuestionService } from "../question-service.ts";
 import { RecordedClaudeTerminal } from "./questions.claude-terminal-test-fixture.ts";
 
@@ -24,23 +24,9 @@ const BOARD_AUTH = { identity: { kind: "owner" as const }, origin: "board_device
 
 export type ObservedCheckStep = "record" | "status" | "screen" | "keys";
 
-interface LiveTerminalStatusPatch {
-  readonly state?: HerdrStatus["state"];
-  readonly kind?: string | null;
-  readonly statusText?: string | null;
-  readonly statusMs?: number;
-}
-
-interface PromptStatusPatch {
-  readonly statusText?: string | null;
-  readonly statusMs?: number;
-  readonly waitingKind?: "answer" | "approval";
-}
-
-export interface AskTruth {
-  readonly question: string;
-  readonly labels: readonly string[];
-}
+interface LiveTerminalStatusPatch { readonly state?: HerdrStatus["state"]; readonly kind?: string | null; readonly statusText?: string | null; readonly statusMs?: number; }
+interface PromptStatusPatch { readonly statusText?: string | null; readonly statusMs?: number; readonly waitingKind?: "answer" | "approval"; }
+export interface AskTruth { readonly question: string; readonly labels: readonly string[]; }
 
 export interface ObservedAskSetup {
   readonly screens: readonly string[];
@@ -59,6 +45,7 @@ export interface ObservedAskSetup {
   readonly homeDir?: string;
   readonly logger?: ServerLogger;
   readonly onStep?: (step: ObservedCheckStep) => void;
+  readonly onReadScreen?: (content: string, readCount: number) => Promise<void> | void;
   readonly onReadLiveTerminal?: (current: HerdrTerminal) => HerdrTerminal;
   readonly onAfterKeys?: () => void;
   readonly onQuestionsChanged?: () => void;
@@ -70,6 +57,8 @@ export interface ObservedAsk {
   failScreenReads(): void;
   setLiveStatus(patch: LiveTerminalStatusPatch): void;
   setPromptStatus(patch: PromptStatusPatch): void;
+  leaveWaiting(status?: "working" | "idle" | "error"): void;
+  registerHookApproval(): void;
   waitAgain(askedAt: string): void;
   waitAgainUnnoticed(askedAt: string): void;
   list(): Promise<PendingQuestion | null>;
@@ -151,6 +140,7 @@ function wrapConversationStep(inner: ConversationService, onStep?: (step: Observ
 }
 
 interface TerminalState {
+  agentStatus: AgentSummary["status"];
   waitingKind: "answer" | "approval";
   statusSince: string;
   boardKind: string | null;
@@ -190,40 +180,41 @@ function boardOver(
   listeners: Set<AgentLifecycleListener>,
 ): BoardService {
   const project = { kind: "local" as const, id: ProjectIdSchema.parse("local:m1:0123456789abcdef"), machineCode: LOCAL_MACHINE_CODE, name: "demo-repo" };
-  const summary = (): AgentSummary => ({
-    id: AGENT_ID, terminalId: TERMINAL_ID, machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: project.id,
-    name: "hand-started", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code",
-    status: "waiting", waitingKind: state.waitingKind, statusSince: state.statusSince, activity: state.boardStatusText, turnSeq: 1,
-  });
+  const summary = (): AgentSummary => {
+    const base = {
+      id: AGENT_ID, terminalId: TERMINAL_ID, machineCode: LOCAL_MACHINE_CODE, machineLabel: null, projectId: project.id,
+      name: "hand-started", parentTerminalId: null, roleLabel: null, groupLabel: null, provider: "claude_code" as const,
+      statusSince: state.statusSince, activity: state.boardStatusText, turnSeq: 1,
+    };
+    return state.agentStatus === "waiting"
+      ? { ...base, status: "waiting", waitingKind: state.waitingKind }
+      : { ...base, status: state.agentStatus, waitingKind: null };
+  };
   const machineInfo = { machineCode: LOCAL_MACHINE_CODE, hcMachineName: null, machineLabel: "board-host", machineConnected: true };
+  let screenReadCount = 0;
   return {
-    start: () => Promise.resolve(),
-    stop: () => Promise.resolve(),
+    start: () => Promise.resolve(), stop: () => Promise.resolve(),
     listAgents: () => ({ serverTime: SERVER_TIME, latestSeq: 1, projects: [{ ...project, agents: [summary()] }] }),
     markAgentRead: () => ({ ok: false, code: "AGENT_NOT_FOUND" }),
-    subscribeEvents: noEvents,
-    listMachineStates: () => [],
-    pollMachinesOnce: () => Promise.resolve(),
-    pruneExpiredCrashesOnce: () => undefined,
+    subscribeEvents: noEvents, listMachineStates: () => [], pollMachinesOnce: () => Promise.resolve(), pruneExpiredCrashesOnce: () => undefined,
     getAgentRuntime: () => ({
       summary: summary(), project, hcAddress: "t1", machineInfo,
       terminal: buildHerdrTerminal(setup, statusFrom(setup.statusState ?? "blocked", state.boardKind, state.boardStatusText), state.boardStatusMs),
     }),
-    getTerminalRuntime: () => null,
-    notifyConversationUpdated: () => undefined,
+    getTerminalRuntime: () => null, notifyConversationUpdated: () => undefined,
     notifyQuestionsChanged: () => { setup.onQuestionsChanged?.(); },
     onAgentLifecycleChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    readTerminalScreen: (terminalId, lines) => {
+    readTerminalScreen: async (terminalId, lines) => {
       setup.onStep?.("screen");
-      if (state.screenReadFailed) return Promise.resolve({ ok: false, code: "MACHINE_UNREACHABLE", machineCode: LOCAL_MACHINE_CODE });
+      if (state.screenReadFailed) return { ok: false, code: "MACHINE_UNREACHABLE", machineCode: LOCAL_MACHINE_CODE };
+      screenReadCount += 1;
+      const content = terminal.screen();
       const incomplete = state.cutShort || (lines ?? 0) > 0;
-      return Promise.resolve({
+      if (setup.onReadScreen !== undefined) await setup.onReadScreen(content, screenReadCount);
+      return {
         ok: true,
-        output: {
-          terminalId, serverTime: SERVER_TIME, cols: 120, rows: 40, content: terminal.screen(),
-          incomplete, incompleteReason: incomplete ? "truncated" : null,
-        },
-      });
+        output: { terminalId, serverTime: SERVER_TIME, cols: 120, rows: 40, content, incomplete, incompleteReason: incomplete ? "truncated" : null },
+      };
     },
     watchTerminalScreen: (terminalId) => Promise.resolve({ ok: false, code: "TERMINAL_NOT_FOUND", terminalId }),
   };
@@ -234,7 +225,7 @@ function makeInitialState(setup: ObservedAskSetup): TerminalState {
   const initialMsg = setup.statusMsg !== undefined ? setup.statusMsg : setup.statusText;
   const kind = resolveStatusKind(setup);
   return {
-    waitingKind: setup.waitingKind ?? "answer", statusSince: new Date(initialMs).toISOString(),
+    agentStatus: "waiting", waitingKind: setup.waitingKind ?? "answer", statusSince: new Date(initialMs).toISOString(),
     boardKind: kind, boardStatusText: initialMsg, boardStatusMs: initialMs,
     liveState: setup.statusState ?? "blocked", liveKind: kind, liveMsg: initialMsg, liveStatusMs: initialMs,
     cutShort: false, screenReadFailed: false,
@@ -257,15 +248,19 @@ function applyPromptStatus(state: TerminalState, patch: PromptStatusPatch, fixed
       state.liveKind = nextKind;
     }
   }
-  if (patch.statusText !== undefined) {
-    state.boardStatusText = patch.statusText;
-    state.liveMsg = patch.statusText;
-  }
+  if (patch.statusText !== undefined) { state.boardStatusText = patch.statusText; state.liveMsg = patch.statusText; }
   if (patch.statusMs !== undefined) {
     state.statusSince = new Date(patch.statusMs).toISOString();
     state.boardStatusMs = patch.statusMs;
     state.liveStatusMs = patch.statusMs;
   }
+}
+
+function registerStandaloneHookApproval(service: QuestionService): void {
+  service.registerQuestion(
+    { kind: "standalone_agent", agentId: AGENT_ID, machineCode: LOCAL_MACHINE_CODE },
+    { source: "hook", kind: "approval", approval: { toolName: "Bash", summary: "hook", command: "ls", inputPreview: null, suggestions: [] } },
+  );
 }
 
 export function observeHandStartedClaude(setup: ObservedAskSetup): ObservedAsk {
@@ -314,7 +309,9 @@ export function observeHandStartedClaude(setup: ObservedAskSetup): ObservedAsk {
     failScreenReads: () => { state.screenReadFailed = true; },
     setLiveStatus: (patch) => { applyLivePatch(state, patch); },
     setPromptStatus: (patch) => { applyPromptStatus(state, patch, setup.statusKind); },
-    waitAgain: (askedAt) => { notify("working"); setStopTime(askedAt); notify("waiting"); },
+    leaveWaiting: (status = "working") => { state.agentStatus = status; notify(status); },
+    registerHookApproval: () => { registerStandaloneHookApproval(service); },
+    waitAgain: (askedAt) => { state.agentStatus = "working"; notify("working"); setStopTime(askedAt); state.agentStatus = "waiting"; notify("waiting"); },
     waitAgainUnnoticed: setStopTime,
     list: async () => (await service.listQuestions()).questions.find((question) => question.agentId === AGENT_ID) ?? null,
     listAll: async () => (await service.listQuestions()).questions,

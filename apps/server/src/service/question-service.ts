@@ -80,7 +80,7 @@ class QuestionServiceImpl implements QuestionService {
     this.sweepTimer.unref();
   }
 
-  /** Uses the current role table; read once per operation. */
+  /** 按现在的角色表判断；一次操作只取一次。 */
   private currentRoleEscalation(): RoleEscalationPredicate {
     const { getOrchestration, roles } = this.options;
     return createRoleEscalationPredicate(getOrchestration !== undefined ? getOrchestration().roles : roles);
@@ -247,7 +247,7 @@ class QuestionServiceImpl implements QuestionService {
     const turn = this.observedTracker.startReading();
     const observed = await this.readObserved(nowIso);
     const items = this.observedTracker.applyCollected(observed, turn);
-    this.screenRereads.syncFromCollected(observed);
+    if (this.observedTracker.isAppliedTurn(turn)) this.screenRereads.syncFromCollected(observed, items);
     return items;
   }
 
