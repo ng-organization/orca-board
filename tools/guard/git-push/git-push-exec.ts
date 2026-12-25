@@ -41,6 +41,8 @@ const FORWARDED_GUARD_ENV_KEYS: readonly string[] = [
   "ORCA_BOARD_GIT_SHIM",
   OWNER_QUOTE_PASS_ENV,
   "CLAUDE_CONFIG_DIR",
+  "AGY_SWAP_HOME",
+  "AGY_SWAP_GEMINI_DIR",
 ];
 
 export function buildCheckedPushEnv(params: {

@@ -123,7 +123,7 @@ node tools/install-shims.ts
 
 - **原话库放在哪**：
   - 默认缓存目录为 `${XDG_CACHE_HOME:-$HOME/.cache}/orca-board/owner-quote/`（目录权限 `0700`，库文件与本机放行码盐文件权限 `0600`）。
-  - 默认扫描的对话根目录同时包括 `$HOME/.claude` 与 `CLAUDE_CONFIG_DIR`（设置且规范路径与 `$HOME/.claude` 不同时）、`$HOME/.gemini/antigravity-cli`，以及 `${XDG_DATA_HOME:-$HOME/.local/share}/agy-swap/sessions/*/antigravity-cli`。
+  - 默认扫描的对话根目录按规范路径去重，同时包括：`$HOME/.claude`、`CLAUDE_CONFIG_DIR`（设置且规范路径不同时）、`$HOME/.gemini/antigravity-cli`、`$AGY_SWAP_GEMINI_DIR/antigravity-cli`（设置了 `AGY_SWAP_GEMINI_DIR` 且该目录存在时，开头 `~` 按 `$HOME` 展开），以及各 `agy-swap` 数据目录下已存在的 `sessions/*/antigravity-cli`（数据目录依次取设置了的 `AGY_SWAP_HOME`（开头 `~` 按 `$HOME` 展开）、macOS 上的 `$HOME/Library/Application Support/agy-swap`，以及 `$XDG_DATA_HOME/agy-swap`（`XDG_DATA_HOME` 未设或非绝对路径时为 `$HOME/.local/share/agy-swap`））。
 - **跳过 hc 外壳、角色对话、14 天窗口与本机排除清单**：
   - **hc 外壳转来的消息**：经 herdr-core（`hc`）转发进对话的交办人消息里，成对的 `<hc …>…</hc>` 外壳整段不收进原话库，外壳之外交办人自己打的字照收；只有开头标记、没有 `</hc>` 的照旧整条收。
   - **产品自己发进对话的话**：派活、转上报、提醒等也带这层外壳，写作 `<hc from="orca-board">…</hc>`，同样不收；交办人在看板上打的字不带外壳，照收。
