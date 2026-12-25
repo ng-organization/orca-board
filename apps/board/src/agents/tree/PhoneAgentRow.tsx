@@ -100,6 +100,7 @@ function PhoneDetailLine(props: PhoneAgentRowProps & { readonly showRoleTag: boo
           {t(locale, "board.terminal_role_tag", { value: roleLabel })}
         </span>
       ) : null}
+      <TerminalLabelTags locale={locale} roleLabel={null} groupLabel={null} sameVendorReview={agent.sameVendorReview === true} />
       <span id={props.detailId} className="flex min-w-0 flex-1 items-center gap-1">
         <MachineMarks locale={locale} agent={agent} />
         {anomaly !== null ? (
@@ -148,7 +149,6 @@ export function PhoneAgentRow(props: PhoneAgentRowProps): ReactElement {
                 {t(locale, "board.agent_name", { name: shownName })}
               </span>
               {isPinned ? <span data-pin-icon="true" aria-hidden="true" className="terminal-pin-icon shrink-0 text-accent" /> : null}
-              <TerminalLabelTags locale={locale} roleLabel={null} groupLabel={null} sameVendorReview={agent.sameVendorReview === true} />
             </span>
           </span>
           <span className="flex min-w-0 items-center">

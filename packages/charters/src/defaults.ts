@@ -161,19 +161,19 @@ export function resolveRoleCharterBundle(
       `Missing charter text for custom role "${role}": provide role.charter or overrides.roleCharter`,
     );
   }
+  const commonIssue = validateCharterText(role, commonRules);
+  if (commonIssue !== null) {
+    throw new Error(`Invalid common rules for ${role}: ${commonIssue.reason}`);
+  }
+  const baseRoleIssue = validateCharterText(role, baseRoleCharter.trim());
+  if (baseRoleIssue !== null) {
+    throw new Error(`Invalid charter for ${role}: ${baseRoleIssue.reason}`);
+  }
   const sameVendorLabel = options?.sameVendorReviewLabel?.trim();
   const roleCharter = (
     sameVendorLabel !== undefined && sameVendorLabel.length > 0 && overrides?.roleCharter === undefined
       ? `${baseRoleCharter.trim()}\n- State "${sameVendorLabel}" explicitly in your PR review or verdict conclusion.`
       : baseRoleCharter
   ).trim();
-  const commonIssue = validateCharterText(role, commonRules);
-  if (commonIssue !== null) {
-    throw new Error(`Invalid common rules for ${role}: ${commonIssue.reason}`);
-  }
-  const roleIssue = validateCharterText(role, roleCharter);
-  if (roleIssue !== null) {
-    throw new Error(`Invalid charter for ${role}: ${roleIssue.reason}`);
-  }
   return { commonRules, roleCharter };
 }
