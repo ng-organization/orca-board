@@ -4,7 +4,11 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useEffect, useId, useState, type ReactElement, type SyntheticEvent } from "react";
 import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
-import { isTypableActiveElement, subscribeForegroundResume } from "../../shared/shell/foreground-resume.ts";
+import {
+  createStaleViewportGuard,
+  isTypableActiveElement,
+  subscribeForegroundResume,
+} from "../../shared/shell/foreground-resume.ts";
 import { isPinchZoomed, type ViewportWindowLike } from "../../shared/shell/visual-viewport.ts";
 import {
   HomeScreenGuideCard,
@@ -49,37 +53,24 @@ function isKeyboardViewportShrunk(win: ViewportWindowLike): boolean {
 }
 
 function bindKeyboardCloseScrollReset(win: ViewportWindowLike, doc: Document): () => void {
-  let staleUntilResize = false;
-
   const maybeResetScroll = (): void => {
-    if (isPinchZoomed(win)) return;
-    if (isTypableActiveElement(doc)) {
-      staleUntilResize = false;
+    if (isPinchZoomed(win)) {
+      staleGuard.shouldSuppressUntypedShrink(false);
       return;
     }
     const keyboardShrunk = isKeyboardViewportShrunk(win);
-    if (!keyboardShrunk) {
-      staleUntilResize = false;
-    }
-    if (keyboardShrunk && !staleUntilResize) return;
+    const suppressUntypedShrink = staleGuard.shouldSuppressUntypedShrink(keyboardShrunk);
+    if (isTypableActiveElement(doc)) return;
+    if (keyboardShrunk && !suppressUntypedShrink) return;
     if (win.scrollY > 0 && doc.documentElement.scrollHeight <= win.innerHeight + 2) {
       win.scrollTo(0, 0);
     }
   };
 
-  const handleForegroundResume = (): void => {
-    staleUntilResize = !isPinchZoomed(win) && !isTypableActiveElement(doc);
-    maybeResetScroll();
-  };
-
-  const handleFocusIn = (): void => {
-    if (isTypableActiveElement(doc)) {
-      staleUntilResize = false;
-    }
-  };
+  const staleGuard = createStaleViewportGuard(win, doc, maybeResetScroll);
 
   const handleVvResize = (): void => {
-    staleUntilResize = false;
+    staleGuard.notifyVisualViewportResize();
     maybeResetScroll();
   };
 
@@ -87,15 +78,16 @@ function bindKeyboardCloseScrollReset(win: ViewportWindowLike, doc: Document): (
   const unsubscribeForeground = subscribeForegroundResume(
     win,
     doc,
-    handleForegroundResume,
+    maybeResetScroll,
     maybeResetScroll,
   );
-  win.addEventListener("focusin", handleFocusIn);
+  win.addEventListener("focusin", maybeResetScroll);
   win.addEventListener("focusout", maybeResetScroll);
   vv?.addEventListener("resize", handleVvResize);
   return () => {
+    staleGuard.dispose();
     unsubscribeForeground();
-    win.removeEventListener("focusin", handleFocusIn);
+    win.removeEventListener("focusin", maybeResetScroll);
     win.removeEventListener("focusout", maybeResetScroll);
     vv?.removeEventListener("resize", handleVvResize);
   };

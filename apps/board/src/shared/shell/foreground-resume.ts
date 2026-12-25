@@ -27,9 +27,18 @@ interface SwMessageTargetLike {
   removeEventListener(type: "message", listener: (event: Event) => void): void;
 }
 
+export interface StaleViewportGuard {
+  readonly notifyVisualViewportResize: () => void;
+  shouldSuppressUntypedShrink(isCurrentlyShrunk: boolean): boolean;
+  readonly dispose: () => void;
+}
+
 const FOREGROUND_SETTLE_DELAYS_MS = [120, 300, 600, 1_000, 1_500, 2_200, 3_000] as const;
 const EXTRA_SETTLE_INTERVAL_MS = 400;
 const MAX_EXTRA_SETTLE_TICKS = 5;
+const RESIZE_HEIGHT_CHANGE_EPSILON_PX = 0.5;
+const PINCH_ZOOM_SCALE_THRESHOLD = 1.01;
+const FOCUS_TRANSFER_GRACE_MS = 180;
 
 const NON_TYPABLE_INPUT_TYPES: ReadonlySet<string> = new Set([
   "button",
@@ -81,6 +90,11 @@ export function isTypableActiveElement(doc: ActiveElementDocumentLike | null | u
   return active instanceof HTMLElement && active.isContentEditable;
 }
 
+function isSamplePinchZoomed(vv: ForegroundViewportSampleLike | null): boolean {
+  const scale = vv?.scale;
+  return scale !== undefined && Number.isFinite(scale) && scale > PINCH_ZOOM_SCALE_THRESHOLD;
+}
+
 function isSwMessageTarget(candidate: unknown): candidate is SwMessageTargetLike {
   return (
     typeof candidate === "object" &&
@@ -96,6 +110,238 @@ function resolveSwMessageTarget(win: ForegroundWindowLike): SwMessageTargetLike 
   }
   const sw: unknown = Reflect.get(navigator, "serviceWorker");
   return isSwMessageTarget(sw) ? sw : null;
+}
+
+interface GlobalResumeRecord {
+  unverifiedHeightPx: number;
+}
+
+const globalResumeByViewport = new WeakMap<ForegroundViewportSampleLike, GlobalResumeRecord>();
+let globalResumeListenerInstalled = false;
+
+function markGlobalUnverifiedViewport(win: ForegroundWindowLike): void {
+  const vv = win.visualViewport ?? null;
+  if (vv === null) return;
+  if (isSamplePinchZoomed(vv)) {
+    globalResumeByViewport.delete(vv);
+    return;
+  }
+  globalResumeByViewport.set(vv, { unverifiedHeightPx: vv.height });
+}
+
+function ensureGlobalResumeTracker(): void {
+  if (globalResumeListenerInstalled || typeof window === "undefined" || typeof document === "undefined") {
+    return;
+  }
+  globalResumeListenerInstalled = true;
+  const onGlobalResume = (): void => {
+    if (document.visibilityState === "hidden") return;
+    markGlobalUnverifiedViewport(window);
+  };
+  const onGlobalSwMessage = (event: Event): void => {
+    const payload: unknown = Reflect.get(event, "data");
+    if (typeof payload === "object" && payload !== null && Reflect.get(payload, "type") === "orca:navigate-alert") {
+      onGlobalResume();
+    }
+  };
+  window.addEventListener("pageshow", onGlobalResume);
+  window.addEventListener("focus", onGlobalResume);
+  document.addEventListener("visibilitychange", onGlobalResume);
+  resolveSwMessageTarget(window)?.addEventListener("message", onGlobalSwMessage);
+}
+
+ensureGlobalResumeTracker();
+
+interface FocusGraceController {
+  readonly isHolding: () => boolean;
+  readonly start: () => void;
+  readonly clear: () => void;
+}
+
+function createFocusGraceController(
+  isInactive: () => boolean,
+  onGraceExpired: () => void,
+): FocusGraceController {
+  let timer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  const clear = (): void => {
+    if (timer !== null) {
+      globalThis.clearTimeout(timer);
+      timer = null;
+    }
+  };
+  const start = (): void => {
+    if (timer !== null || isInactive()) return;
+    timer = globalThis.setTimeout(() => {
+      timer = null;
+      if (!isInactive()) onGraceExpired();
+    }, FOCUS_TRANSFER_GRACE_MS);
+  };
+  return { isHolding: () => timer !== null, start, clear };
+}
+
+/**
+ * Tracks whether a shrunk `visualViewport.height` after returning to foreground is still unverified
+ * (WebKit standalone stuck at pre-background keyboard height) and suppresses it once focus leaves
+ * typable controls, while keeping a short focus-transfer grace window on focus loss so moving focus
+ * between inputs does not flash full screen (#1194) regardless of event listener order.
+ */
+export function createStaleViewportGuard(
+  win: ForegroundWindowLike,
+  doc: (VisibilityDocumentLike & ActiveElementDocumentLike) | null,
+  onChange: () => void,
+): StaleViewportGuard {
+  ensureGlobalResumeTracker();
+  let disposed = false;
+  const isInactive = (): boolean => disposed || doc?.visibilityState === "hidden";
+  let trackedVv: ForegroundViewportSampleLike | null = null;
+  let unverifiedHeightPx: number | null = null;
+  let hadTypableFocus = isTypableActiveElement(doc);
+  const grace = createFocusGraceController(isInactive, onChange);
+
+  const clearUnverified = (vv: ForegroundViewportSampleLike | null): void => {
+    unverifiedHeightPx = null;
+    if (vv !== null) globalResumeByViewport.delete(vv);
+  };
+
+  const syncTrackedVv = (): ForegroundViewportSampleLike | null => {
+    const currentVv = win.visualViewport ?? null;
+    if (currentVv !== trackedVv) {
+      trackedVv = currentVv;
+      const globalRecord = currentVv !== null ? globalResumeByViewport.get(currentVv) : undefined;
+      unverifiedHeightPx = globalRecord !== undefined ? globalRecord.unverifiedHeightPx : null;
+    } else if (currentVv !== null && unverifiedHeightPx === null) {
+      const globalRecord = globalResumeByViewport.get(currentVv);
+      if (globalRecord !== undefined) unverifiedHeightPx = globalRecord.unverifiedHeightPx;
+    }
+    return currentVv;
+  };
+
+  const observeFocusTransition = (): boolean => {
+    const typable = isTypableActiveElement(doc);
+    if (typable) {
+      hadTypableFocus = true;
+      grace.clear();
+      return true;
+    }
+    if (hadTypableFocus) {
+      hadTypableFocus = false;
+      if (unverifiedHeightPx !== null) grace.start();
+    }
+    return false;
+  };
+
+  const notifyVisualViewportResize = (): void => {
+    if (disposed) return;
+    const vv = syncTrackedVv();
+    if (vv === null) return;
+    if (isSamplePinchZoomed(vv)) {
+      clearUnverified(vv);
+      return;
+    }
+    if (
+      unverifiedHeightPx !== null &&
+      Math.abs(vv.height - unverifiedHeightPx) > RESIZE_HEIGHT_CHANGE_EPSILON_PX
+    ) {
+      clearUnverified(vv);
+    }
+  };
+
+  const markResume = (): void => {
+    grace.clear();
+    hadTypableFocus = isTypableActiveElement(doc);
+    const vv = syncTrackedVv();
+    if (vv === null) return;
+    if (isSamplePinchZoomed(vv)) {
+      clearUnverified(vv);
+      return;
+    }
+    unverifiedHeightPx = vv.height;
+    globalResumeByViewport.set(vv, { unverifiedHeightPx: vv.height });
+  };
+
+  const handleFocusEvent = (): void => {
+    if (disposed) return;
+    syncTrackedVv();
+    observeFocusTransition();
+  };
+
+  const handleVisibility = (): void => {
+    if (doc?.visibilityState === "hidden") {
+      grace.clear();
+      return;
+    }
+    markResume();
+  };
+
+  const handleSwMessage = (event: Event): void => {
+    const payload: unknown = Reflect.get(event, "data");
+    if (typeof payload === "object" && payload !== null && Reflect.get(payload, "type") === "orca:navigate-alert") {
+      if (!isInactive()) markResume();
+    }
+  };
+
+  syncTrackedVv();
+  const swTarget = resolveSwMessageTarget(win);
+  win.addEventListener("pageshow", markResume);
+  win.addEventListener("focus", markResume);
+  doc?.addEventListener("visibilitychange", handleVisibility);
+  doc?.addEventListener("focusin", handleFocusEvent);
+  doc?.addEventListener("focusout", handleFocusEvent);
+  swTarget?.addEventListener("message", handleSwMessage);
+
+  return {
+    notifyVisualViewportResize,
+    shouldSuppressUntypedShrink(isCurrentlyShrunk: boolean): boolean {
+      const vv = syncTrackedVv();
+      if (vv === null || isSamplePinchZoomed(vv) || !isCurrentlyShrunk) {
+        hadTypableFocus = isTypableActiveElement(doc);
+        clearUnverified(vv);
+        grace.clear();
+        return false;
+      }
+      const typable = observeFocusTransition();
+      if (unverifiedHeightPx === null) return false;
+      if (Math.abs(vv.height - unverifiedHeightPx) > RESIZE_HEIGHT_CHANGE_EPSILON_PX) {
+        unverifiedHeightPx = vv.height;
+        globalResumeByViewport.set(vv, { unverifiedHeightPx: vv.height });
+      }
+      if (typable || grace.isHolding()) return false;
+      return true;
+    },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      grace.clear();
+      trackedVv = null;
+      win.removeEventListener("pageshow", markResume);
+      win.removeEventListener("focus", markResume);
+      doc?.removeEventListener("visibilitychange", handleVisibility);
+      doc?.removeEventListener("focusin", handleFocusEvent);
+      doc?.removeEventListener("focusout", handleFocusEvent);
+      swTarget?.removeEventListener("message", handleSwMessage);
+    },
+  };
+}
+
+/**
+ * Evaluates a one-shot snapshot read against the shared foreground resume tracker when no live
+ * `StaleViewportGuard` subscription is currently active.
+ */
+export function isSnapshotUntypedStaleViewport(
+  win: ForegroundWindowLike,
+  doc: ActiveElementDocumentLike | null,
+  isCurrentlyShrunk: boolean,
+): boolean {
+  ensureGlobalResumeTracker();
+  const vv = win.visualViewport ?? null;
+  if (vv === null) return false;
+  if (isSamplePinchZoomed(vv) || !isCurrentlyShrunk) {
+    globalResumeByViewport.delete(vv);
+    return false;
+  }
+  const record = globalResumeByViewport.get(vv);
+  if (record === undefined) return false;
+  return !isTypableActiveElement(doc);
 }
 
 function readViewportSignature(win: ForegroundWindowLike): string {
@@ -167,12 +413,14 @@ export function subscribeForegroundResume(
   onResume: () => void,
   onSettleTick: () => void = onResume,
 ): () => void {
+  ensureGlobalResumeTracker();
   let disposed = false;
   const isInactive = (): boolean => disposed || doc?.visibilityState === "hidden";
   const settleScheduler = createForegroundSettleScheduler(win, isInactive, onSettleTick);
 
   const triggerResume = (): void => {
     if (isInactive()) return;
+    markGlobalUnverifiedViewport(win);
     settleScheduler.cancel();
     onResume();
     if (!isInactive()) settleScheduler.restart();
