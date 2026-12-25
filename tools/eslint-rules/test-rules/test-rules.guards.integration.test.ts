@@ -1,6 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { beforeAll, expect, it } from "vitest";
+import { z } from "zod";
 import {
   REPO_ROOT,
   cruiseTempWorkspace,
@@ -12,7 +13,24 @@ import {
   warmRepoEslint,
 } from "../../testing/fixtures/eslint-runner.ts";
 
+const VitestEffectiveConfigSchema = z.object({
+  test: z.object({
+    retry: z.number(),
+    allowOnly: z.boolean(),
+    projects: z.array(z.object({
+      test: z.object({
+        name: z.string(),
+        testTimeout: z.number(),
+      }),
+    })),
+  }),
+});
+
 const syntaxEslint = createSyntaxOnlyRepoEslint();
+
+function guardRules(rules: readonly string[]): readonly string[] {
+  return rules.filter((rule) => rule.startsWith("orca/") || rule.startsWith("vitest/"));
+}
 
 beforeAll(async () => {
   await Promise.all([initBaseCruiseOptions(), warmRepoEslint(syntaxEslint)]);
@@ -149,24 +167,121 @@ it("禁止测试私自覆盖超时，且 dependency-cruiser 拦下单元测试�
   ).toBe(false);
 });
 
-it("vitest.config.ts 配置三层 projects（3s / 5s / 20s）且锁死 retry: 0 与 allowOnly: false", async () => {
-  const rawConfig = await readFile(join(REPO_ROOT, "vitest.config.ts"), "utf8");
-  expect(rawConfig).toMatch(/\bretry:\s*0\b/u);
-  expect(rawConfig).toMatch(/\ballowOnly:\s*false\b/u);
-  expect(rawConfig).toMatch(/name:\s*"unit"[\s\S]*?testTimeout:\s*3_000\b/u);
-  expect(rawConfig).toMatch(/name:\s*"integration"[\s\S]*?testTimeout:\s*5_000\b/u);
-  expect(rawConfig).toMatch(/name:\s*"e2e"[\s\S]*?testTimeout:\s*20_000\b/u);
-
-  const badSubProjectRetry = rawConfig.replace(
-    'name: "e2e",',
-    'name: "e2e",\n          retry: 2,',
+it("vitest.config.ts 生效配置包含三层 projects（3s / 5s / 20s）且锁死 retry: 0 与 allowOnly: false", async () => {
+  const loaded: unknown = await import(pathToFileURL(join(REPO_ROOT, "vitest.config.ts")).href);
+  const config = VitestEffectiveConfigSchema.parse(Reflect.get(loaded ?? {}, "default"));
+  expect(config.test.retry).toBe(0);
+  expect(config.test.allowOnly).toBe(false);
+  const projectTimeouts = Object.fromEntries(
+    config.test.projects.map((project) => [project.test.name, project.test.testTimeout]),
   );
+  expect(projectTimeouts).toEqual({
+    unit: 3_000,
+    integration: 5_000,
+    e2e: 20_000,
+  });
+
+  const badSubProjectRetry = [
+    'import { defineConfig } from "vitest/config";',
+    "export default defineConfig({",
+    "  test: {",
+    "    retry: 0,",
+    '    projects: [{ extends: true, test: { name: "e2e", retry: 2, testTimeout: 20_000 } }],',
+    "  },",
+    "});",
+    "",
+  ].join("\n");
   const retryRules = await lintRepoSnippetSyntaxOnly(
     syntaxEslint,
     badSubProjectRetry,
     "vitest.config.ts",
   );
   expect(retryRules).toContain("orca/no-test-retry");
+});
+
+it("拦截 it、test、describe 上的 skipIf、runIf、todo、fails 及其串接写法", async () => {
+  const badCases = [
+    'it.skipIf(process.platform !== "darwin")("only mac", () => { expect(1).toBe(1); });',
+    'test.runIf(process.platform === "darwin")("only mac", () => { expect(1).toBe(1); });',
+    'describe.skipIf(process.platform !== "darwin")("suite", () => { it("a", () => { expect(1).toBe(1); }); });',
+    'describe.runIf(process.platform === "darwin")("suite", () => { it("a", () => { expect(1).toBe(1); }); });',
+    'it.todo("pending");',
+    'test.todo("pending");',
+    'describe.todo("pending suite");',
+    'it.fails("known broken", () => { expect(1).toBe(2); });',
+    'test.fails("known broken", () => { expect(1).toBe(2); });',
+    'describe.fails("known broken suite", () => { it("a", () => { expect(1).toBe(2); }); });',
+    'it.concurrent.skipIf(process.platform !== "darwin")("chained skipIf", () => { expect(1).toBe(1); });',
+    'test.sequential.fails("chained fails", () => { expect(1).toBe(2); });',
+    'describe.concurrent.runIf(process.platform === "darwin")("chained runIf", () => { it("a", () => { expect(1).toBe(1); }); });',
+    'it.each([1]).todo("each todo %s");',
+  ];
+
+  for (const line of badCases) {
+    const snippet = ['import { describe, expect, it, test } from "vitest";', line, ""].join("\n");
+    const rules = await lintRepoSnippetSyntaxOnly(syntaxEslint, snippet, "tools/sample.test.ts");
+    expect(guardRules(rules), line).not.toEqual([]);
+  }
+});
+
+it("skipIf、runIf、todo、fails 写明非空理由放行，没写理由或理由为空时拦截", async () => {
+  const justifiedSnippet = [
+    'import { describe, expect, it } from "vitest";',
+    "// test-guard-reason: sandbox-exec is only available on macOS",
+    'describe.skipIf(process.platform !== "darwin")("mac only", () => { it("a", () => { expect(1).toBe(1); }); });',
+    "// test-guard-reason: macOS case-insensitive filesystem check",
+    'it.skipIf(process.platform !== "darwin")("case fold", () => { expect(1).toBe(1); });',
+    "// test-guard-reason: pending backend support in follow-up ticket",
+    'it.todo("future behavior");',
+    "// test-guard-reason: documents known failure before fix lands",
+    'it.fails("reproduces bug", () => { expect(1).toBe(2); });',
+    "",
+  ].join("\n");
+  const justifiedRules = await lintRepoSnippetSyntaxOnly(
+    syntaxEslint,
+    justifiedSnippet,
+    "tools/sample.test.ts",
+  );
+  expect(guardRules(justifiedRules)).toEqual([]);
+
+  const emptyReasonCases = [
+    ["// test-guard-reason:", 'it.skipIf(process.platform !== "darwin")("empty", () => { expect(1).toBe(1); });'],
+    ["// test-guard-reason:    ", 'describe.runIf(process.platform === "darwin")("spaces", () => { it("a", () => { expect(1).toBe(1); }); });'],
+    ["", 'it.todo("no reason");'],
+    ["", 'it.fails("no reason", () => { expect(1).toBe(2); });'],
+  ] as const;
+
+  for (const [comment, line] of emptyReasonCases) {
+    const snippet = ['import { describe, expect, it } from "vitest";', comment, line, ""].join("\n");
+    const rules = await lintRepoSnippetSyntaxOnly(syntaxEslint, snippet, "tools/sample.test.ts");
+    expect(guardRules(rules), `${comment}\n${line}`).not.toEqual([]);
+  }
+});
+
+it("拦截测试里的 page.waitForTimeout 与换了变量名的页面对象 waitForTimeout", async () => {
+  const waitCases = [
+    'await page.waitForTimeout(300);',
+    'await win.page.waitForTimeout(2_500);',
+    'await target.page.waitForTimeout(1_000);',
+    'const tab = page; await tab.waitForTimeout(50);',
+    'async function wait(view) { await view.waitForTimeout(50); } await wait(page);',
+  ];
+
+  for (const body of waitCases) {
+    const snippet = [
+      'import { expect, it } from "vitest";',
+      'it("fixed page wait", async () => {',
+      "  const page = { waitForTimeout: async (_ms: number) => {} };",
+      "  const win = { page };",
+      "  const target = { page };",
+      `  ${body}`,
+      "  expect(page).toBeDefined();",
+      "});",
+      "",
+    ].join("\n");
+    const rules = await lintRepoSnippetSyntaxOnly(syntaxEslint, snippet, "tools/sample.e2e.test.ts");
+    expect(rules, body).toContain("orca/no-fixed-sleep-in-test");
+  }
 });
 
 it("testing/ 目录同样受测试 lint 规则约束（禁固定毫秒等待与禁 mock 自有模块）", async () => {

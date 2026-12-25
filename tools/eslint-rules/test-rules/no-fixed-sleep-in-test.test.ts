@@ -15,6 +15,8 @@ runOrcaRuleTest({
     "vi.useFakeTimers(); vi.advanceTimersByTime(100);",
     "await Promise.resolve();",
     "await waitForEvent(emitter, 'ready');",
+    "await page.getByText('ready').waitFor();",
+    "await page.waitForLoadState('load');",
     "const sleep = () => 'not-called-with-ms'; sleep();",
   ],
   invalid: [
@@ -52,6 +54,30 @@ runOrcaRuleTest({
     },
     {
       code: "await delay(20);",
+      errors: [{ messageId: "noFixedSleep" }],
+    },
+    {
+      code: "await page.waitForTimeout(300);",
+      errors: [{ messageId: "noFixedSleep" }],
+    },
+    {
+      code: "const HOLD_MS = 500; await page.waitForTimeout(HOLD_MS);",
+      errors: [{ messageId: "noFixedSleep" }],
+    },
+    {
+      code: "await win.page.waitForTimeout(2_500);",
+      errors: [{ messageId: "noFixedSleep" }],
+    },
+    {
+      code: "await target.page.waitForTimeout(1_000);",
+      errors: [{ messageId: "noFixedSleep" }],
+    },
+    {
+      code: "const tab = page; await tab.waitForTimeout(50);",
+      errors: [{ messageId: "noFixedSleep" }],
+    },
+    {
+      code: "async function step(view: unknown) { await view.waitForTimeout(100); } await step(page);",
       errors: [{ messageId: "noFixedSleep" }],
     },
   ],

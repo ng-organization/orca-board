@@ -145,6 +145,73 @@ describe("#1264 标准 4：例外逐个登记，用不上的要报错", () => {
   });
 });
 
+const EXEC_SCRIPT_BAD: Readonly<Record<string, Lines>> = {
+  "原地写假程序后放进 PATH 调起（runOrca 同类写法）": [
+    "export function runOrca(h: { root: string }, dir: string, args: readonly string[]): Promise<unknown> {",
+    '  const bin = join(h.root, "fake-bin");',
+    "  mkdirSync(bin, { recursive: true });",
+    '  writeFileSync(join(bin, "hc"), "#!/bin/sh\\necho \'{\\"labels\\":{}}\'\\n", { mode: 0o755 });',
+    '  const env = { PATH: `${dir}:${bin}:/usr/bin:/bin` };',
+    "  return new Promise((done) => {",
+    '    execFile(join(dir, "orca"), [...args], { env }, (err) => done(err));',
+    "  });",
+    "}",
+  ],
+  "原地写可执行脚本后直接执行": [
+    "export function runFake(dir: string): void {",
+    '  const script = join(dir, "fake-cli");',
+    '  writeFileSync(script, "#!/bin/sh\\nexit 0\\n", { mode: 0o755 });',
+    "  execFileSync(script, []);",
+    "}",
+  ],
+};
+
+const EXEC_SCRIPT_OK: Readonly<Record<string, Lines>> = {
+  "先写带进程号的临时文件再改名（runOrca 改好后的写法）": [
+    "export function runOrca(h: { root: string }, dir: string, args: readonly string[]): Promise<unknown> {",
+    '  const bin = join(h.root, "fake-bin");',
+    "  mkdirSync(bin, { recursive: true });",
+    '  const target = join(bin, "hc");',
+    "  const tmp = `${target}.${String(process.pid)}.tmp`;",
+    '  writeFileSync(tmp, "#!/bin/sh\\necho \'{\\"labels\\":{}}\'\\n", { mode: 0o755 });',
+    "  renameSync(tmp, target);",
+    '  const env = { PATH: `${dir}:${bin}:/usr/bin:/bin` };',
+    "  return new Promise((done) => {",
+    '    execFile(join(dir, "orca"), [...args], { env }, (err) => done(err));',
+    "  });",
+    "}",
+  ],
+  "先写带进程号的临时文件再改名后直接执行": [
+    "export function runFake(dir: string): void {",
+    '  const script = join(dir, "fake-cli");',
+    "  const tmp = `${script}.${String(process.pid)}.tmp`;",
+    '  writeFileSync(tmp, "#!/bin/sh\\nexit 0\\n", { mode: 0o755 });',
+    "  renameSync(tmp, script);",
+    "  execFileSync(script, []);",
+    "}",
+  ],
+};
+
+describe("#1667 第四块：写出来随后拿去执行的文件也要整份替换", () => {
+  it("测试或夹具直接原地写随后被执行的文件（含 runOrca 那种写法）要报，并提示先写临时文件再 renameSync", () => {
+    for (const [name, lines] of Object.entries(EXEC_SCRIPT_BAD)) {
+      const problems = scan({ [NEW_FILE]: lines });
+      expect.soft(problems.length, `${name}：应报出 1 处，实际：\n${format(problems)}`).toBe(1);
+      for (const problem of problems) {
+        expect.soft(problem.message, name).toContain("renameSync");
+        expect.soft(problem.line, name).toBeGreaterThanOrEqual(1);
+        expect.soft(problem.line, name).toBeLessThanOrEqual(lines.length);
+      }
+    }
+  });
+
+  it("先写带进程号的临时名再改名换进去放行", () => {
+    for (const [name, lines] of Object.entries(EXEC_SCRIPT_OK)) {
+      expect.soft(format(scan({ [NEW_FILE]: lines })), name).toBe("");
+    }
+  });
+});
+
 it("#1264 标准 4：扫 apps/server/src 全部测试和夹具，除登记的例外外一处没有；同一次扫描里新加的直接写会被拦", () => {
   const sources = listSourceFiles(SERVER_SRC_DIR)
     .map((path) => ({ path, file: relative(SERVER_SRC_DIR, path).replaceAll("\\", "/") }))
