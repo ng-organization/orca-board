@@ -1,24 +1,25 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, ConversationSessionIdSchema, parseJson } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
 import type { Locator, Page } from "playwright-core";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { loadServerConfig } from "./adapters/config.ts";
 import type { HerdrMachineView, HerdrStatus, HerdrTerminal } from "./adapters/herdr-types.ts";
-import { bootWithBoardClock } from "./board-browser-test-fixture.ts";
-import { startServer, type RunningServer, type SessionLocatorPort } from "./index.ts";
-import { loadServerOrchestrationConfig } from "./server-bootstrap.ts";
-import { MIN, NOW, SceneCore, field, terminal } from "./service/board-activity-1124-test-fixture.ts";
+import type { RunningServer, SessionLocatorPort } from "./index.ts";
+import { field, terminal } from "./service/board-activity-1124-test-fixture.ts";
+import { bootStalledScene, stopStalledScenes } from "./testing/board-stalled-test-fixture.ts";
 import { withBoardTools } from "./testing/project-other-group-board-test-fixture.ts";
+import { MIN, NOW } from "./testing/watchdog-1168-test-fixture.ts";
+import { silentClaude } from "./testing/watchdog-parked-wait-test-fixture.ts";
 
 // #1611 浏览器验收测试：手机 390×844 与 320×568（中英文）对话页头第二行改字、省略号、点击热区 44×44、
 // 本机不写电脑名、远端写电脑名、手机不写哪家 AI、电脑宽度（1280×800）照旧。
 // - 字不许被切断又没有省略号；省略以后至少剩三个字；按钮能点的地方 >= 44×44。
 // - 「等手下（2 个）」「停住 1 小时 57 分钟」「额度已满」顶替状态词，不并排，读屏与悬停完整。
 // - 全部用编出来的名字。
+
+afterEach(stopStalledScenes);
 
 const LOCAL_MACHINE = "studio-desk";
 const REMOTE_MACHINE = "build-box-with-a-very-long-device-name-for-mobile-header";
@@ -42,6 +43,8 @@ const DESKTOP = { width: 1280, height: 800 } as const;
 const WAIT = { timeout: 8_000, interval: 100 } as const;
 const MIN_HIT_PX = 44;
 const MIN_REMAINING_CHARS = 3;
+/** 后台时钟比 NOW 晚 20 秒：行与页头上的停住时长稳定落在整分钟上。 */
+const CLOCK_LEAD_MS = 20_000;
 
 const working = (msg: string): HerdrStatus => ({ state: "working", app: "claude-code", msg });
 
@@ -52,6 +55,7 @@ function buildTerminals(): readonly HerdrTerminal[] {
       labels: { role: "worker" },
       status: working("Coordinating workers"),
       status_ms: NOW - 120 * MIN,
+      pid: null,
     }),
     terminal("t2", {
       name: CHILD_A_NAME,
@@ -59,6 +63,7 @@ function buildTerminals(): readonly HerdrTerminal[] {
       labels: { role: "reviewer" },
       status: working("Checking footer"),
       status_ms: NOW - 2 * MIN,
+      pid: null,
     }),
     terminal("t3", {
       name: CHILD_B_NAME,
@@ -66,31 +71,33 @@ function buildTerminals(): readonly HerdrTerminal[] {
       labels: { role: "verifier" },
       status: working("Checking header"),
       status_ms: NOW - 2 * MIN,
+      pid: null,
     }),
-    terminal("t4", {
+    silentClaude("t4", null, 117, {
       name: LONG_TITLE,
       labels: { role: "worker" },
       created_ms: NOW - 180 * MIN,
-      status: working("Running tests"),
-      status_ms: NOW - 117 * MIN,
     }),
     terminal("t5", {
       name: "quota-worker-beta",
       labels: { role: "worker" },
       status_ms: NOW - 5 * MIN,
       status: { state: "error", app: "claude-code", msg: "Claude usage limit reached. Your limit will reset at 5pm." },
+      pid: null,
     }),
     terminal("t6", {
       name: "normal-worker-gamma",
       labels: { role: "worker" },
       status: working("Editing layout"),
       status_ms: NOW - 2 * MIN,
+      pid: null,
     }),
     terminal(`${REMOTE_MACHINE}/t1`, {
       name: "remote-worker-delta",
       labels: { role: "worker" },
       status: working("Building bundle"),
       status_ms: NOW - 2 * MIN,
+      pid: null,
     }),
   ];
 }
@@ -133,10 +140,7 @@ interface MobileHeaderScene {
 }
 
 async function bootMobileHeaderScene(distDir: string): Promise<MobileHeaderScene> {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-1611-e2e-")));
-  const sessionFile = writeModelSessionFile(root);
   const terminals = buildTerminals();
-  const core = new SceneCore(terminals);
   const remoteMachine: HerdrMachineView = {
     name: REMOTE_MACHINE,
     target: REMOTE_MACHINE,
@@ -146,48 +150,42 @@ async function bootMobileHeaderScene(distDir: string): Promise<MobileHeaderScene
     version: "0.1.23",
     state: "connected",
   };
-  core.client.listTerminals = () => Promise.resolve({ terminals: [...terminals], hidden_finished: 0, machines: [remoteMachine] });
-  core.client.listMachines = () => Promise.resolve([remoteMachine]);
-  core.clock.nowMs = NOW - 117 * MIN;
-
-  const orcaHome = join(root, "orca-home");
-  mkdirSync(join(orcaHome, "config"), { recursive: true });
-  writeFileSync(join(orcaHome, "config", "config.toml"), `[board]\nmachine_name = ${JSON.stringify(LOCAL_MACHINE)}\n`, "utf8");
-  const configOptions = {
-    env: { ORCA_HOME: orcaHome, ORCA_PORT: "0", XDG_RUNTIME_DIR: join(root, "xdg-run"), XDG_DATA_HOME: join(root, "xdg-data") },
-    homeDir: join(root, "home"),
-  };
-  await loadServerOrchestrationConfig(loadServerConfig(configOptions), { configOptions });
-  const sessionLocator: SessionLocatorPort = {
-    locate: () => Promise.resolve({
-      kind: "located",
-      session: { provider: "claude_code", sessionId: ConversationSessionIdSchema.parse("sess-1611"), filePath: sessionFile, fullFilePath: null, fileExists: true },
-    }),
-  };
-
-  let server: RunningServer | null = null;
-  const close = async (): Promise<void> => {
-    if (server !== null) await server.stop();
-    rmSync(root, { recursive: true, force: true });
-  };
-  try {
-    server = await bootWithBoardClock((now) => startServer({
-      boardDistDir: distDir, now, configOptions, herdrClient: core.client, herdrDispatch: core.base.dispatch,
-      sessionLocator,
-    }), () => new Date(core.clock.nowMs));
-    core.clock.nowMs = NOW + 15_000;
-    const live = server;
-    await vi.waitFor(async () => {
-      const agents = await listAgentsMap(live);
-      expect(field(agents.get(IDS.lead)?.["waitingOn"], "kind")).toBe("children");
-      expect(field(agents.get(IDS.stalled)?.["anomaly"], "kind")).toBe("stalled");
-      expect(field(agents.get(IDS.quota)?.["anomaly"], "kind")).toBe("quota_exhausted");
-    }, { timeout: 10_000, interval: 100 });
-    return { server: live, close };
-  } catch (err: unknown) {
-    await close();
-    throw err;
-  }
+  const rig = await bootStalledScene({
+    boardDistDir: distDir,
+    terminals,
+    prepare: (scene, configOptions) => {
+      const orcaHome = configOptions.env["ORCA_HOME"] ?? "";
+      const configDir = join(orcaHome, "config");
+      mkdirSync(configDir, { recursive: true });
+      writeFileSync(
+        join(configDir, "config.toml"),
+        `[herdr]\nmachine_poll_interval_ms = 200\n\n[board]\nmachine_name = ${JSON.stringify(LOCAL_MACHINE)}\n`,
+        "utf8",
+      );
+      const sessionFile = writeModelSessionFile(join(orcaHome, ".."));
+      Object.assign(scene.client, {
+        listTerminals: () => Promise.resolve({ terminals: [...terminals], hidden_finished: 0, machines: [remoteMachine] }),
+        listMachines: () => Promise.resolve([remoteMachine]),
+      });
+      scene.core.clock.nowMs = NOW + CLOCK_LEAD_MS;
+      const sessionLocator: SessionLocatorPort = {
+        locate: () => Promise.resolve({
+          kind: "located",
+          session: { provider: "claude_code", sessionId: ConversationSessionIdSchema.parse("sess-1611"), filePath: sessionFile, fullFilePath: null, fileExists: true },
+        }),
+      };
+      return Promise.resolve({ sessionLocator });
+    },
+  });
+  rig.scene.core.clock.nowMs = NOW + CLOCK_LEAD_MS;
+  await vi.waitFor(async () => {
+    await rig.server.boardService.pollMachinesOnce();
+    const agents = await listAgentsMap(rig.server);
+    expect(field(agents.get(IDS.lead)?.["waitingOn"], "kind")).toBe("children");
+    expect(field(agents.get(IDS.stalled)?.["anomaly"], "kind")).toBe("stalled");
+    expect(field(agents.get(IDS.quota)?.["anomaly"], "kind")).toBe("quota_exhausted");
+  }, { timeout: 10_000, interval: 100 });
+  return { server: rig.server, close: rig.stop };
 }
 
 async function withScene(body: (scene: {
