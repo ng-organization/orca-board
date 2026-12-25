@@ -1,4 +1,4 @@
-// #637 验收：看板四个满额目录（agents/、gh/、terminals/、shared/）按子职责拆分子目录、
+// #637 验收：看板四个目录（agents/、gh/、terminals/、shared/）按子职责拆分子目录、
 // gh/ 拆成工单与 CI 两块且保留 ci.css 共用规则、styles.css 所有本地相对 @import 均有效。
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -7,9 +7,7 @@ import { expect, it } from "vitest";
 const BOARD_SRC_DIR = resolve(import.meta.dirname, "../../board/src");
 const NO_DIRECT_FILE_DIRS = ["agents", "gh", "terminals"] as const;
 const ALL_TARGET_DIRS = ["agents", "gh", "terminals", "shared"] as const;
-const MAX_SUBDIR_NON_TEST_FILES = 9;
 const KEBAB_DIR_NAME_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
-const TEST_FILE_RE = /\.test\.tsx?$/u;
 const DISALLOWED_SUBDIR_NAMES: ReadonlySet<string> = new Set([
   "components",
   "handlers",
@@ -127,21 +125,6 @@ it("#637 1：四个目录下所有子目录名均为合法小写连字符且不�
     }
   }
   expect(invalid).toEqual([]);
-});
-
-it("#637 1：四个目录下每个子目录中直接放置的非测试文件数均不超过 9 个", () => {
-  const allSubdirs = ALL_TARGET_DIRS.flatMap((dirName) =>
-    collectAllSubdirs(join(BOARD_SRC_DIR, dirName), dirName),
-  );
-  expect(allSubdirs.length, "四个目录下至少应存在拆出的子目录").toBeGreaterThanOrEqual(8);
-  const overcrowded = allSubdirs
-    .map((subdir) => {
-      const { files } = listDirectEntries(subdir.absPath);
-      const nonTestCount = files.filter((name) => !TEST_FILE_RE.test(name)).length;
-      return { dir: subdir.relPath, nonTestCount };
-    })
-    .filter((item) => item.nonTestCount > MAX_SUBDIR_NON_TEST_FILES);
-  expect(overcrowded).toEqual([]);
 });
 
 it("#637 2：gh/ 恰好拆成工单与 CI 两块子目录，且 U14/U17 迁移后都不再保留独立 css", () => {

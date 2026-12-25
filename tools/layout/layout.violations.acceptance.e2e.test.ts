@@ -89,7 +89,7 @@ const VIOLATIONS: readonly ViolationCase[] = [
     hint: /(?<![\w.-])port\.e2e\.test\.ts/u,
   },
   {
-    name: "第 2 条（平铺上限）：有子文件夹的 src/ 根上散放没登记的文件变红，报错指明移进功能文件夹",
+    name: "第 2 条（有子文件夹的层不散放文件）：有子文件夹的 src/ 根上散放没登记的文件变红，报错指明移进功能文件夹",
     files: { [`${SRC}/runtime-version.ts`]: MOD },
     needle: "runtime-version",
     hint: FEATURE_HINT,
