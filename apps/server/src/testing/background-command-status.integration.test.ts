@@ -1,9 +1,8 @@
 // 不变式：经真实后台 HTTP、SSE 事件流与手机网页推送全链路观测，只要终端（本机或远端）仍有未结束的后台任务记录在跑，哪怕终端自身报了 done 或交办人调了标为已查看接口，看板接口与事件流都不出现「待查看」（new_reply）或「完成」（idle），也不触发「待查看」提醒或手机推送；后台任务全部结束且 AI 停下后才进入待查看并只推一次，标为已查看后变为完成；状态缺失、远端断连或列表不可读时一律报未知 / 对应电脑连不上 / 503 不可用，绝不当成没有后台活。
-import { AlertTriggeredEventSchema, parseJson } from "@orca-board/contract";
+import { AlertTriggeredEventSchema, isAgentMachineReachable, parseJson } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { HerdrStatus } from "../adapters/herdr-types.ts";
-import { isShownReachable } from "./agent-machine-reachable-test-fixture.ts";
 import { SETTLE, eventsAfter, expectNotWithin, waitForEvent } from "./alerts-server-test-fixture.ts";
 import {
   LOCAL_LEAD,
@@ -126,7 +125,7 @@ it("远端电脑上的 AI 状态是 done 且带后台任务记录时：远端 AI
   const leadDuringBg = await readAgentOnServer(env, LOCAL_LEAD.id);
   expect({
     remoteStatus: remoteDuringBg.status,
-    remoteReachable: isShownReachable(remoteDuringBg),
+    remoteReachable: isAgentMachineReachable(remoteDuringBg),
     leadWaitingKind: leadDuringBg.waitingOn?.kind ?? null,
   }).toEqual({
     remoteStatus: "working",
@@ -187,7 +186,7 @@ it("查不了时写没查到、不当成没有：终端无状态报 unreported�
   await env.core.resendSnapshot();
   await vi.waitFor(async () => {
     const remote = await readAgentOnServer(env, REMOTE_WORKER.id);
-    expect(isShownReachable(remote)).toBe(false);
+    expect(isAgentMachineReachable(remote)).toBe(false);
   }, SETTLE);
 
   await expectNotWithin(
