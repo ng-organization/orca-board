@@ -91,6 +91,24 @@ describe("六样都过：带沙箱起（「做什么」第 2、4、5、6 条接�
     };
     expect(strip(on, only(left.runs, "起终端"))).toBe(strip(off, only(right.runs, "起终端")));
   });
+
+  it("起出来的设置同时带 .antigravity-oauth-token. 前缀的读禁止项与沙箱禁读项（#1912）", async () => {
+    const { res, runs } = await spawnRole(on);
+    expect(res.status, res.text).toBe(200);
+    const raw = launched(on, only(runs, "起终端")).settings;
+    const doc = parseJson(raw, z.looseObject({
+      permissions: z.object({ deny: z.array(z.string()) }),
+      sandbox: z.looseObject({ credentials: z.looseObject({ files: z.array(z.looseObject({ path: z.string(), mode: z.string() })) }) }),
+    }));
+    expect(doc.permissions.deny).toEqual(expect.arrayContaining([
+      "Read(//**/antigravity-oauth-token)",
+      "Read(//**/.antigravity-oauth-token.*)",
+    ]));
+    expect(doc.sandbox.credentials.files).toEqual(expect.arrayContaining([
+      { path: "/**/antigravity-oauth-token", mode: "deny" },
+      { path: "/**/.antigravity-oauth-token.*", mode: "deny" },
+    ]));
+  });
 });
 
 interface Refusal {

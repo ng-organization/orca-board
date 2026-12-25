@@ -79,3 +79,34 @@ describe("密钥位置转成 Claude 的禁止项（#1449）", () => {
     expect(TOOL_POLICY_PRESETS[toolPolicy].claude.deny).toEqual([...original, ...CLAUDE_SECRET_READ_DENY]);
   });
 });
+
+describe(".antigravity-oauth-token. 前缀的禁止项（#1912）", () => {
+  it("转出 //**/.antigravity-oauth-token.* 的读禁止项", () => {
+    expect(CLAUDE_SECRET_READ_DENY).toContain("Read(//**/.antigravity-oauth-token.*)");
+  });
+
+  it("本名 antigravity-oauth-token 的读禁止项照旧在", () => {
+    expect(CLAUDE_SECRET_READ_DENY).toContain("Read(//**/antigravity-oauth-token)");
+  });
+
+  it.each([
+    ".antigravity-oauth-token.1a2b3c",
+    ".antigravity-oauth-token.99999.tmp",
+    ".antigravity-oauth-token.",
+    ".ANTIGRAVITY-OAUTH-TOKEN.1A2B3C",
+  ])("%s 不能读", (name) => {
+    expect(deniesName(CLAUDE_SECRET_READ_DENY, name)).toBe(true);
+  });
+
+  it.each([
+    "antigravity-oauth-token-notes.md",
+    "antigravity-oauth-token.md",
+    ".antigravity-oauth-token",
+    "antigravity-oauth-token.1a2b3c",
+    ".antigravity-oauth-token-notes",
+    "settings.json",
+  ])("%s 照旧能读", (name) => {
+    expect(deniesName(CLAUDE_SECRET_READ_DENY, name)).toBe(false);
+  });
+});
+
