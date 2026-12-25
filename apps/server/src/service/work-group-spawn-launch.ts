@@ -166,7 +166,7 @@ export async function launchAndCommitRole(params: LaunchParams): Promise<WorkGro
   const rollbackState = emptyRollbackState(false);
   const wtOpt = params.input.worktree !== undefined ? { worktree: params.input.worktree } : {};
   const rollback = (): Promise<string> =>
-    rollbackFailedSpawn({ deps: params.deps, validated: params.validated, rosterBefore: params.roster, recordLeftover: recordLeftover(params), ...wtOpt, state: rollbackState, slotSpecs, pendingHolder, machineCtx: params.machineCtx });
+    rollbackFailedSpawn({ deps: params.deps, validated: params.validated, rosterBefore: params.roster, recordLeftover: recordLeftover(params), hideAbsoluteWorktreePath: true, ...wtOpt, state: rollbackState, slotSpecs, pendingHolder, machineCtx: params.machineCtx });
   params.deps.activePendingSlotHolders.add(pendingHolder);
   try {
     if (slotSpecs.length > 0) {
@@ -191,7 +191,7 @@ export async function launchAndCommitRole(params: LaunchParams): Promise<WorkGro
   } catch (err: unknown) {
     const leftovers = await rollback();
     const reason = spawnFailureReason(params, rollbackState, err);
-    return { ok: false, code: "BACKEND_UNAVAILABLE", message: leftovers.length > 0 ? `${leftovers} ${reason}` : reason };
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: leftovers.length > 0 ? `${leftovers} ${reason}` : reason, explained: true };
   } finally {
     params.deps.activePendingSlotHolders.delete(pendingHolder);
     if (rollbackState.agentId !== null) params.deps.activeSpawningAgentIds.delete(rollbackState.agentId);

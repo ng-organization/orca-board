@@ -101,7 +101,7 @@ export function entryFailure(logger: ServerLogger, entry: string, err: unknown):
   const [step, cause] = err instanceof EntryStepError ? [err.step, err.cause] : [entry, err];
   const message = cause instanceof DocBackendUnavailableError ? `${step} failed: ${cause.message}` : `${step} failed (${failureCode(cause)})`;
   logger.warn("work_group_service_error", { error: message });
-  return { ok: false, code: "BACKEND_UNAVAILABLE", message };
+  return { ok: false, code: "BACKEND_UNAVAILABLE", message, explained: true };
 }
 
 interface CheckWorkGroupDeviceDeps {

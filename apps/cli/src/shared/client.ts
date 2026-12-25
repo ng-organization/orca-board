@@ -41,6 +41,7 @@ const ContractErrorDataSchema = z.strictObject({
   params: ErrorParamsSchema,
   retryable: z.boolean(),
   aiHint: AllAiHintCodeSchema,
+  explained: z.boolean().optional(),
 });
 
 const NETWORK_ERROR_CODES = new Set([
@@ -220,6 +221,12 @@ function wordsFailuresForPeople(pathSegments: readonly string[], input: unknown,
   return procedure === "workGroups.start" && !(typeof input === "object" && input !== null && "leadTerminalId" in input);
 }
 
+function hasExplainedMessage(err: unknown): boolean {
+  if (!isDefinedError(err) && !(err instanceof ORPCError)) return false;
+  const parsed = ContractErrorDataSchema.safeParse(err.data);
+  return parsed.success && parsed.data.explained === true;
+}
+
 /** The bare error code as message means the backend had nothing to add to the generic sentence. */
 function withServerMessage(failure: CliFailure, err: unknown): CliFailure {
   const { error } = failure.envelope;
@@ -238,7 +245,8 @@ export async function callContractProcedure(
     return { ok: true, data };
   } catch (err: unknown) {
     const failure = normalizeTransportError(err, options.apiBaseUrl, options.translator);
-    return { ok: false, failure: wordsFailuresForPeople(pathSegments, input, failure.envelope.error.code) ? withServerMessage(failure, err) : failure };
+    const showMessage = hasExplainedMessage(err) || wordsFailuresForPeople(pathSegments, input, failure.envelope.error.code);
+    return { ok: false, failure: showMessage ? withServerMessage(failure, err) : failure };
   }
 }
 

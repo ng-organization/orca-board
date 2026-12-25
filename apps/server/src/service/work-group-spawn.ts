@@ -43,7 +43,7 @@ async function spawnWorkGroupRoleLocked(
   input: SpawnWorkGroupInput,
 ): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
   if (deps.authService === undefined) {
-    return { ok: false, code: "BACKEND_UNAVAILABLE", message: "authService unavailable" };
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: "authService unavailable", explained: true };
   }
   const snapshotCapturedAtMs = deps.accountRuntime?.now() ?? Date.now();
   const [rosterDoc, listed] = await Promise.all([
