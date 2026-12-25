@@ -82,3 +82,45 @@ describe("phone viewport lock on html and body while a conversation is open (#61
     });
   });
 });
+
+async function withBottomBarPage(run: (elements: readonly (readonly [string, DomElement])[]) => void): Promise<void> {
+  const win = new Window();
+  try {
+    const doc = win.document;
+    const shell = doc.createElement("div");
+    shell.className = formatBoardShellClassName({ detailOpen: false, keyboardOpen: false, offline: false });
+    const bar = doc.createElement("div");
+    bar.className = "board-phone-bar";
+    shell.appendChild(bar);
+    doc.body.appendChild(shell);
+    run([["html", doc.documentElement], ["body", doc.body]]);
+  } finally {
+    await win.happyDOM.abort();
+  }
+}
+
+// iOS 27.3 模拟器加到主屏幕实测：带底栏的页（对话列表、设备页）没锁整页时，手指一拖整页连底栏被拖出一百多点再弹回。
+// 电脑浏览器里复现不出这个回弹，所以守在样式级联上。
+describe("phone pages with a bottom bar: a Home Screen app cannot be dragged, browsers stay as they were (#1842)", () => {
+  const cascade = loadStylesCascadeDeclarations(readTextFile(STYLES_URL), STYLES_URL);
+
+  it.each(["standalone", "fullscreen"] as const)("locks html and body without overflow or overscroll in %s mode", async (displayMode) => {
+    const context: ViewportMediaContext = { viewportWidthPx: PHONE_WIDTH_PX, displayMode };
+    await withBottomBarPage((elements) => {
+      for (const [label, el] of elements) {
+        expect(lastAppliedValue(cascade, el, context, "overflow"), `${label} overflow`).toBe("hidden");
+        expect(lastAppliedValue(cascade, el, context, "overscroll-behavior"), `${label} overscroll-behavior`).toBe("none");
+      }
+    });
+  });
+
+  it("does not lock html or body in the browser", async () => {
+    const context: ViewportMediaContext = { viewportWidthPx: PHONE_WIDTH_PX, displayMode: "browser" };
+    await withBottomBarPage((elements) => {
+      for (const [label, el] of elements) {
+        expect(lastAppliedValue(cascade, el, context, "overflow"), `${label} overflow`).toBe("");
+        expect(lastAppliedValue(cascade, el, context, "overscroll-behavior"), `${label} overscroll-behavior`).toBe("");
+      }
+    });
+  });
+});
