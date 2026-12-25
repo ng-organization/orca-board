@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -94,7 +94,9 @@ it("标准 1、3：让假 git 卡住后马上收尾，删临时目录那一刻�
         layout: (root) => {
           capturedRoot = root;
           repoDir = makeRepo(join(root, "work", "alpha-repo"), "https://example.com/example-org/alpha-repo.git");
-          writeFileSync(targetRootFile, root, "utf8");
+          const targetRootTmp = `${targetRootFile}.tmp`;
+          writeFileSync(targetRootTmp, root, "utf8");
+          renameSync(targetRootTmp, targetRootFile);
           return [{ address: "t1", name: "alpha-lead", kind: "claude", cwd: repoDir, parent: null }];
         },
       },
