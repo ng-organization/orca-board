@@ -49,7 +49,7 @@ it("额度用完换号重起的 Claude 负责人：启动命令带 --settings，
     quotaOutput: quota({ claude_code: [account("1", [100, 2]), account("2", [10, 2])] }),
     throttle: new QuotaRelaunchThrottle({ gapMinutes: 1 }), herdrClient: spawn.client, herdrDispatch: dispatch,
     launchWiring: {
-      leadLauncher: createLeadLauncher({ herdrClient: spawn.client, herdrDispatch: dispatch }), authService: board.authService,
+      leadLauncher: createLeadLauncher({ herdrClient: spawn.client, herdrDispatch: dispatch, logger }), authService: board.authService,
       cleanupTracker: new WorkGroupCleanupTracker({ herdrClient: spawn.client, authService: board.authService, logger }),
       getApiBaseUrl: () => "http://127.0.0.1:1/api", logger,
     },

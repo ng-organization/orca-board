@@ -181,7 +181,7 @@ function buildLeadIdentity({ groupId, projectId, issueNumber, role }: Pick<LeadL
 }
 
 export function createLeadLauncher(
-  deps: Pick<DirectLeadLaunchDeps, "herdrClient" | "herdrDispatch"> & { readonly logger?: Pick<ServerLogger, "warn"> },
+  deps: Pick<DirectLeadLaunchDeps, "herdrClient" | "herdrDispatch"> & { readonly logger: Pick<ServerLogger, "warn"> },
 ): LeadLauncher {
   return {
     buildIdentity: (request) => buildLeadIdentity(request).data ?? null,
@@ -189,7 +189,7 @@ export function createLeadLauncher(
       const logger = stageLogger ?? deps.logger;
       return stageWorkGroupRoleAssets({
         herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
-        ...(logger !== undefined ? { logger } : {}),
+        logger,
         hcMachineName: LOCAL_MACHINE_CODE, isLocal: true, role, program,
         wrapCliCommand: (command) => wrapCommand(appendExplicitEffortArg(command, role, program)),
         ...(program.mode === "gemini_app" ? { geminiRunner: { filename: GEMINI_APP_RUNNER_FILENAME, script: buildGeminiAppRunnerScript() } } : {}),

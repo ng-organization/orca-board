@@ -7,6 +7,7 @@ import {
   MARKER, RoleDirSandbox, resetSandboxes, setHostPlatform, type SandboxOptions,
 } from "../testing/work-group-role-dir-sandbox-test-fixture.ts";
 import { FakeWorkGroupCore } from "../testing/work-groups-805-core-test-fixture.ts";
+import { createNoopLogger } from "../adapters/logger.ts";
 import { stageWorkGroupRoleAssets, type StagedRoleAssets } from "./work-group-staging.ts";
 
 const REMOTE = "box2";
@@ -30,6 +31,7 @@ async function stage(sandbox: RoleDirSandbox, target: Target): Promise<StagedRol
     herdrDispatch: { ...core.dispatch, writeFile: (params) => sandbox.writeFile(params) },
     hcMachineName: target.machine, isLocal: target.machine === "m1", role, program,
     token: "fake-token", backendUrl: "https://hub.example.com/api", prompt: "Do the task.",
+    logger: createNoopLogger(),
   });
 }
 

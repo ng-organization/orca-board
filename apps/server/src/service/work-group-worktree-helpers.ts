@@ -242,24 +242,33 @@ async function cleanupTempTerminal(
 export const MAC_OS_NAME = "Darwin";
 export const isLocalMac = (): boolean => process.platform === "darwin";
 
-async function isMacMachine(deps: Pick<WorktreeDeps, "client">, machine: string): Promise<boolean> {
+async function isMacMachine(
+  deps: Pick<WorktreeDeps, "client" | "logger">,
+  machine: string,
+): Promise<boolean> {
   if (machine === LOCAL_MACHINE_CODE) return isLocalMac();
   const uname = await runExec(deps, machine, ["uname", "-s"], SHORT_GIT_TIMEOUT_SECONDS);
-  return uname.ok && !uname.res.timed_out && uname.res.code === 0 && uname.res.stdout.toString("utf8").trim() === MAC_OS_NAME;
+  if (!uname.ok || uname.res.timed_out || uname.res.code !== 0) {
+    const reason = uname.ok ? formatExecFailure("uname -s", machine, uname.res) : uname.message;
+    deps.logger?.warn("work_group_os_detect_failed", { machine, reason });
+    return false;
+  }
+  return uname.res.stdout.toString("utf8").trim() === MAC_OS_NAME;
 }
 
 export async function excludeWorktreeParentOnMac(
   deps: WorktreeDeps,
   machine: string,
   worktreePath: string,
-): Promise<void> {
+): Promise<boolean> {
   const parentDir = posix.dirname(worktreePath);
-  if (parentDir.length === 0 || parentDir === "." || parentDir === "/") return;
-  if (!(await isMacMachine(deps, machine))) return;
+  if (parentDir.length === 0 || parentDir === "." || parentDir === "/") return false;
+  if (!(await isMacMachine(deps, machine))) return false;
   const tmRes = await runExec(deps, machine, ["tmutil", "addexclusion", parentDir], SHORT_GIT_TIMEOUT_SECONDS);
-  if (tmRes.ok && !tmRes.res.timed_out && tmRes.res.code === 0) return;
+  if (tmRes.ok && !tmRes.res.timed_out && tmRes.res.code === 0) return true;
   const detail = tmRes.ok ? formatExecFailure("tmutil addexclusion", machine, tmRes.res) : tmRes.message;
   deps.logger?.warn("work_group_time_machine_exclusion_failed", { machine, parentDir: shownPath(parentDir), error: detail });
+  return true;
 }
 
 export async function cloneViaTempTerminal(

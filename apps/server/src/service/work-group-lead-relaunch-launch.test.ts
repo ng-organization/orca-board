@@ -61,7 +61,7 @@ async function newRig(faults: Faults = {}): Promise<Rig> {
   const board = createMemoryBoard(client, logger);
   onTestFinished(() => board.close());
   const deps: LeadRelaunchDeps = {
-    launcher: createLeadLauncher({ herdrClient: client, herdrDispatch: dispatch }), authService: board.authService, backendUrl: BACKEND_URL, logger, herdrClient: client, herdrDispatch: dispatch,
+    launcher: createLeadLauncher({ herdrClient: client, herdrDispatch: dispatch, logger }), authService: board.authService, backendUrl: BACKEND_URL, logger, herdrClient: client, herdrDispatch: dispatch,
     cleanupTracker: new WorkGroupCleanupTracker({ herdrClient: client, authService: board.authService, logger }),
   };
   const issued = () => spawn.writes.filter((write) => write.path.endsWith("role-credential.json")).flatMap((write) => /orca_[\w-]+/u.exec(write.data.toString("utf8")) ?? []);

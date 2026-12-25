@@ -45,7 +45,7 @@ export interface StageRoleAssetsInput {
   readonly withoutCommandSandbox?: boolean;
   readonly sameVendorReview?: boolean;
   /** 不挡投放的小问题（如 Spotlight 标记没写成）记到这里。 */
-  readonly logger?: Pick<ServerLogger, "warn">;
+  readonly logger: Pick<ServerLogger, "warn">;
 }
 
 export interface StagedRoleAssets {
@@ -238,7 +238,7 @@ async function populateRoleDirectory(
   const runOnTarget = (argv: readonly string[]) =>
     input.herdrClient.execOnMachine(buildExec(input.hcMachineName, input.isLocal, argv));
   const warnOnTarget = (event: string, reason: string): void => {
-    input.logger?.warn(event, { machine: input.hcMachineName, reason });
+    input.logger.warn(event, { machine: input.hcMachineName, reason });
   };
   const sandbox: SandboxPreparation = input.role.commandSandbox !== true || input.withoutCommandSandbox === true ? {} : await prepareCommandSandbox({
     run: runOnTarget,
@@ -316,7 +316,7 @@ export async function stageWorkGroupRoleAssets(
     throw new DescribedError(`mktemp returned something that is not a directory path on "${input.hcMachineName}"`);
   }
   await writeSpotlightMarkerOnMac(
-    { client: input.herdrClient, ...(input.logger !== undefined ? { logger: input.logger } : {}) },
+    { client: input.herdrClient, logger: input.logger },
     input.isLocal ? LOCAL_MACHINE_CODE : input.hcMachineName,
     dirPath,
   );

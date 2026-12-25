@@ -27,7 +27,7 @@ import {
 import { DescribedError } from "../adapters/failure-code.ts";
 import type { HerdrExecResult } from "../adapters/herdr-types.ts";
 import { runInRepoQueue } from "./work-group-repo-queue.ts";
-import { writeSpotlightMarkerOnMac } from "./work-group-spotlight.ts";
+import { writeSpotlightMarkerKnownMac } from "./work-group-spotlight.ts";
 
 export type {
   CleanupWorkGroupWorktreeInput,
@@ -217,7 +217,7 @@ export async function provisionWorkGroupWorktree(
   const ready = await ensureRepoClone(deps, input, valid.normalizedOrigin);
   if (!ready.ok) return ready;
 
-  await excludeWorktreeParentOnMac(deps, input.machine, input.worktreePath);
+  const isMacParent = await excludeWorktreeParentOnMac(deps, input.machine, input.worktreePath);
 
   let addArgv: readonly string[];
   if (input.base.kind === "new_branch") {
@@ -240,8 +240,8 @@ export async function provisionWorkGroupWorktree(
     );
   }
   const parentDir = posix.dirname(input.worktreePath);
-  if (parentDir.length > 0 && parentDir !== "." && parentDir !== "/") {
-    await writeSpotlightMarkerOnMac(deps, input.machine, parentDir);
+  if (isMacParent && parentDir.length > 0 && parentDir !== "." && parentDir !== "/") {
+    await writeSpotlightMarkerKnownMac(deps, input.machine, parentDir);
   }
   return { ok: true, worktreePath: input.worktreePath, branch: input.branch };
 }
