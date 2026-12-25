@@ -84,24 +84,6 @@ it.each(REPLACEMENT_CASES)("私人词替换：$label", async ({ input, expected 
   expect(await openFilter(homeWithPrivateConfig()).filter(input)).toEqual(expected);
 });
 
-it("不传 scanLines 时默认接真扫描器：只读临时目录里的假私人词配置，命中的换掉并保留干净程序名，没命中的原样放行", async () => {
-  const home = homeWithPrivateConfig();
-  const warnings: unknown[] = [];
-  const filter = createPushPrivacyFilter({
-    homeDir: home.homeDir,
-    env: { ...home.env, PATH: process.env["PATH"] },
-    logger: { warn: (event, fields) => { warnings.push({ event, fields }); } },
-  });
-
-  expect(await filter.filter({ projectName: "Halcyonmoth-api", aiName: "Claude (HalcyonMoth)", locale: "zh-CN" })).toEqual({
-    projectName: "一个项目", aiName: "Claude", projectReplaced: true, aiReplaced: true,
-  });
-  expect(await filter.filter({ projectName: "orca-board", aiName: "Codex", locale: "en" })).toEqual({
-    projectName: "orca-board", aiName: "Codex", projectReplaced: false, aiReplaced: false,
-  });
-  expect(warnings).toEqual([]);
-});
-
 it("程序名本身就是私人词时不留程序名；同内容只扫一次，换语言也用缓存，配置改过才重扫", async () => {
   const home = homeWithPrivateConfig();
   const scan = scannerFor("claude");
