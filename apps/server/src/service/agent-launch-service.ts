@@ -90,7 +90,7 @@ class AgentLaunchServiceImpl implements AgentLaunchService {
   }
 
   private handleLifecycleEvent(ev: AgentLifecycleEvent): void {
-    if (ev.kind === "removed" || ev.kind === "terminal_finished" || (ev.kind === "updated" && ev.status === "error")) {
+    if (ev.kind === "removed" || ev.kind === "terminal_finished") {
       this.handleAgentExited(ev.agentId);
       return;
     }
