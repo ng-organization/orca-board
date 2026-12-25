@@ -532,3 +532,25 @@ it("标准1 例子：收起长输出同帧发生等高流式内容更新（总�
   expect(view.scroller.scrollTop).toBe(view.bottomTop());
   expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
 });
+
+it("收起工具输出被压小后再未报 scroll 往上划超 64px，新内容不拽回底部且出「有新消息」", async () => {
+  const view = mountExpandedToolAtBottom();
+  await view.collapseWithoutScroll(240);
+  const targetTop = view.bottomTop() - 80;
+  view.scroller.scrollTop = targetTop;
+  view.pushReplyWithoutScroll(2, 120);
+  expect(view.scroller.scrollTop).toBe(targetTop);
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).not.toBeNull();
+});
+
+it("收起工具输出的同时位置已离新底边超 64px（未报 scroll），不重置水位且新内容不拽回底部", async () => {
+  const view = mountExpandedToolAtBottom();
+  tapTouchElement(screen.getByTestId("tool-toggle-t-collapsible"));
+  expect(screen.queryByTestId("tool-call-body-t-collapsible")).toBeNull();
+  const targetTop = 100;
+  view.scroller.scrollTop = targetTop;
+  await Promise.resolve();
+  view.pushReplyWithoutScroll(2, 120);
+  expect(view.scroller.scrollTop).toBe(targetTop);
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).not.toBeNull();
+});
