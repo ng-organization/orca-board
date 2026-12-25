@@ -25,6 +25,10 @@ export interface AgyRolePermissionPolicy {
   readonly agentMode: "" | "accept-edits" | "auto" | "plan";
   /** 没有 `auto`：那是 `agentMode` 的值，写在这里 `agy` 拒绝启动。 */
   readonly toolPermission: "request-review" | "proceed-in-sandbox" | "always-proceed" | "strict";
+  /** 在默认模式下只放行工作目录内的写文件（验收角色用）。 */
+  readonly allowWorkspaceWrite: boolean;
+  /** 是否允许工作目录以外的访问；统一明写成 `false`，不跟个人设置走。 */
+  readonly allowNonWorkspaceAccess: boolean;
 }
 
 export interface CodexRolePermissionPolicy {

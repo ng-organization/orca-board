@@ -14,7 +14,7 @@
 
 - 对接用 `read_only`，没有编辑工具，命令行只自动放行 `orca`，别的要人批（`packages/charters/src/policies.ts`）。章程里也写了不改代码（`packages/charters/src/defaults.ts`）。
 - 读多少、用什么语言，没有东西管。
-- 起角色的代码留了放钩子的口子（`packages/charters/src/render.ts` 的 `claudeHooks`、`agyHooks`），但没有一处在用。`agy` 那半是坏的：它把钩子写进 `--settings`，`agy` 会拒绝启动（实测）。
+- 起角色的代码留了放钩子的口子（`packages/charters/src/render.ts` 的 `claudeHooks`、`agyHooks`），但没有一处在用。`agy` 那半是坏的：它把钩子写进 `--settings`，`agy` 会拒绝启动（实测）。（注：#1463 已从 `types.ts` 与 `render.ts` 去掉 `agyHooks`，`--settings` 不再写 `hooks`。）
 
 开发脚本的停下钩子还出过一次错：它没认出自己在哪个终端里，把工人也拦下来，叫去做对接的事。所以「怎么认出是对接」放在最前面定。
 
@@ -98,7 +98,7 @@ agy 的事件 ────┘                                      └─ agy �
 
 多一种只在一家、一个系统上成立的保护，换来几处例外，不划算。真再出一次「认不出、人又误批」，再回来加。
 
-`read_only` 的意思不改，它还给调度、旁活、审查用。但 `agy` 那半写法不对，要单独修：`command(orca *)` 它不认，跑 `orca` 每次都要人批，应写 `command(orca)`；`write_file` 不带括号不算拒绝，只落到要人批，应写 `write_file(*)`（都是实测）。这是改对，不是放宽。
+`read_only` 的意思不改，它还给调度、旁活、审查用。但 `agy` 那半写法不对，要单独修：`command(orca *)` 它不认，跑 `orca` 每次都要人批，应写 `command(orca)`；`write_file` 不带括号不算拒绝，只落到要人批，应写 `write_file(*)`（都是实测）。这是改对，不是放宽。（注：#1463 已在 `packages/charters/src/policies.ts` 按此修好三种 `agy` 角色的规则写法；#1458 又为三种 `agy` 角色补上密钥 `read_file` 禁止项、明写 `allowNonWorkspaceAccess: false`，并将验收角色的 `write_file(*)` 收窄到工作目录。）
 
 ### 4. ② 读多了派出去（E）
 

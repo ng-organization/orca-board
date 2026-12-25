@@ -68,11 +68,10 @@ export const SECRET_LOCATIONS: readonly SecretLocation[] = [
   { kind: "home_dir", path: "snap/firefox" },
   { kind: "home_dir", path: "snap/chromium" },
   { kind: "home_dir", path: ".local/share/keyrings" },
-  // 项目里的环境变量文件，自己仓库里的也算；三个样例照旧能读
-  { kind: "file_name", name: ".env", match: "exact", except: [] },
+  // 项目里的环境变量文件，自己仓库里的也算；以 .env 开头的都算，三个样例照旧能读
   {
     kind: "file_name",
-    name: ".env.",
+    name: ".env",
     match: "prefix",
     except: [".env.example", ".env.sample", ".env.template"],
   },

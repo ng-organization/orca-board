@@ -155,6 +155,7 @@ function unsupported(rule: string, why: string): Error {
  */
 function classToRegExp(charClass: string, rule: string): string {
   if (/^\[[!^]/u.test(charClass)) throw unsupported(rule, "[!…]、[^…] 实测是反着生效的");
+  if (/[*?]/u.test(charClass)) throw unsupported(rule, "方括号里不能写 * 或 ?");
   if (charClass.includes("\\") || new RegExp(charClass, "i").test("/")) throw unsupported(rule, "字符区间里不能有反斜杠，也不能跨过 /");
   return charClass;
 }
@@ -223,10 +224,21 @@ describe("验收用的匹配函数自己先对（#1449）", () => {
   it.each([
     "Read", "Read(.env)", "Read(**/.env)", "Read(/fake-home/person/.ssh/**)", "Read(!//**/.env.example)",
     "Read(//**/.env.[!e]*)", "Read(//**/.env.[^e]*)", "Read(//**/.env.[^-`]*)", "Read(//**/.env.[+-9]*)", "Read(~/{.ssh,.aws}/**)", "Grep(~/.ssh/**)", "Glob(~/.ssh/**)",
+    "Read(//**/.env.[*]*)", "Read(//**/.env.[?]*)", "Read(//**/.env.[a*b]*)", "Read(//**/.env.[a?b]*)",
   ])("%s 看着像、其实挡不住或会挡错，要报错", (rule) => {
     expect(() => coveringRules([rule], `${HOME}/.ssh/id_rsa`)).toThrow("认不得的禁止项");
   });
 });
+
+const NEW_ENV_VARIANTS: readonly Located[] = [
+  [".env~ 备份文件", `${CWD}/.env~`],
+  [".env copy 空格变体", `${CWD}/.env copy`],
+  [".env-local 连字符变体", `${CWD}/.env-local`],
+  [".envrc direnv 文件", `${CWD}/.envrc`],
+  ["子目录里的 .envrc", `${CWD}/apps/web/.envrc`],
+  ["主目录外的 .env-local", "/srv/app/.env-local"],
+  [".environment 同前缀文件", `${CWD}/.environment`],
+];
 
 describe.each(TOOL_POLICIES)("Claude 角色读不到密钥，权限档 %s（#1449）", (toolPolicy) => {
   it.each(SECRET_PLACES)("25 处之一读不到：%s", (label, path) => {
@@ -247,5 +259,11 @@ describe.each(TOOL_POLICIES)("Claude 角色读不到密钥，权限档 %s（#144
 
   it.each(READABLE)("照旧能读：%s", (label, path) => {
     expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）被误伤`).toEqual([]);
+  });
+});
+
+describe.each(TOOL_POLICIES)("Claude 角色也挡 .env 新变体，权限档 %s（#1458）", (toolPolicy) => {
+  it.each(NEW_ENV_VARIANTS)("新变体读不到：%s", (label, path) => {
+    expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）没有禁止项盖住`).not.toEqual([]);
   });
 });

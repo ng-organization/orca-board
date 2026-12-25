@@ -59,3 +59,17 @@ describe("密钥位置名单（#1449）", () => {
     },
   );
 });
+
+describe("密钥位置名单合并 .env 前缀（#1458）", () => {
+  it("以 .env 开头的并成一条前缀规则，只留三个样例", () => {
+    const envEntries = NAMED.filter((l) => l.name.startsWith(".env"));
+    expect(envEntries).toEqual([
+      {
+        kind: "file_name",
+        name: ".env",
+        match: "prefix",
+        except: [".env.example", ".env.sample", ".env.template"],
+      },
+    ]);
+  });
+});

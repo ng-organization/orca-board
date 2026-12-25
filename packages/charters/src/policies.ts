@@ -44,6 +44,8 @@ const READ_ONLY_PRESET: ToolPolicyPreset = {
     deny: ["write_file(*)"],
     agentMode: "",
     toolPermission: "request-review",
+    allowWorkspaceWrite: false,
+    allowNonWorkspaceAccess: false,
   },
   codex: {
     sandbox: "read-only",
@@ -80,7 +82,6 @@ const VERIFIER_PRESET: ToolPolicyPreset = {
       "run_command",
     ],
     allow: [
-      "write_file(*)",
       "command(orca)",
       "command(regex:pnpm test[\\w:.-]*)",
       "command(regex:pnpm run test[\\w:.-]*)",
@@ -88,6 +89,8 @@ const VERIFIER_PRESET: ToolPolicyPreset = {
     deny: ["command(regex:git push.*)"],
     agentMode: "",
     toolPermission: "request-review",
+    allowWorkspaceWrite: true,
+    allowNonWorkspaceAccess: false,
   },
   codex: {
     sandbox: "workspace-write",
@@ -132,6 +135,8 @@ const WORKER_PRESET: ToolPolicyPreset = {
     deny: ["command(regex:git push --force.*)"],
     agentMode: "accept-edits",
     toolPermission: "request-review",
+    allowWorkspaceWrite: false,
+    allowNonWorkspaceAccess: false,
   },
   codex: {
     sandbox: "danger-full-access",
