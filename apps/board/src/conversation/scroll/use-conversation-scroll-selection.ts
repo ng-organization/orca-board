@@ -5,15 +5,29 @@ interface PausedScrollOutcome {
   readonly shouldClearUnseen: boolean;
 }
 
-export interface PausedScrollPosition {
+/** Where the scroller was when last looked at; heights tell a taller container or shorter content apart from a scroll up. */
+export interface SeenPosition {
   readonly scrollTop: number;
   readonly clientHeight: number;
+  readonly scrollHeight: number;
+}
+
+export function seenPosition(el: HTMLDivElement): SeenPosition {
+  return { scrollTop: el.scrollTop, clientHeight: el.clientHeight, scrollHeight: el.scrollHeight };
+}
+
+/**
+ * Maximum scrollTop the browser could have kept from `seen` under the current viewport height.
+ * When content already grew above `seen.scrollTop + clientHeight`, a taller viewport clamps nothing.
+ */
+export function clampedBaselineTop(seen: SeenPosition, clientHeight: number): number {
+  return Math.min(seen.scrollTop, Math.max(0, seen.scrollHeight - clientHeight));
 }
 
 export interface SelectionScrollPause {
   readonly followOrPause: (el: HTMLDivElement) => void;
   readonly clearPause: () => void;
-  readonly clampPausedTop: (maxScrollTop: number, clientHeight: number) => void;
+  readonly clampPausedTop: (maxScrollTop: number, clientHeight: number, scrollHeight: number) => void;
   readonly reconcileScroll: (
     el: HTMLDivElement,
     isNearBottom: boolean,
@@ -33,18 +47,13 @@ export function hasActiveSelectionInContainer(container: HTMLElement): boolean {
   );
 }
 
-function advancePausedHighWater(
-  paused: PausedScrollPosition,
-  el: HTMLDivElement,
-): PausedScrollPosition {
-  const grown = Math.max(0, el.clientHeight - paused.clientHeight);
-  if (grown > 0 && el.scrollTop >= paused.scrollTop - grown) {
-    return { scrollTop: el.scrollTop, clientHeight: el.clientHeight };
-  }
-  if (el.scrollTop > paused.scrollTop) {
-    return { scrollTop: el.scrollTop, clientHeight: el.clientHeight };
-  }
-  return paused;
+function advancePausedHighWater(paused: SeenPosition, el: HTMLDivElement): SeenPosition {
+  const baselineTop = clampedBaselineTop(paused, el.clientHeight);
+  return {
+    scrollTop: Math.max(baselineTop, el.scrollTop),
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+  };
 }
 
 /**
@@ -55,7 +64,7 @@ function reconcilePausedScrollPosition(
   el: HTMLDivElement,
   isNearBottom: boolean,
   nearBottomThresholdPx: number,
-  pausedPositionRef: RefObject<PausedScrollPosition | null>,
+  pausedPositionRef: RefObject<SeenPosition | null>,
 ): PausedScrollOutcome {
   const paused = pausedPositionRef.current;
   if (paused === null) {
@@ -69,8 +78,8 @@ function reconcilePausedScrollPosition(
     pausedPositionRef.current = advancePausedHighWater(paused, el);
     return { isNear: true, shouldClearUnseen: false };
   }
-  const grown = Math.max(0, el.clientHeight - paused.clientHeight);
-  if (paused.scrollTop - el.scrollTop - grown > nearBottomThresholdPx) {
+  const baselineTop = clampedBaselineTop(paused, el.clientHeight);
+  if (baselineTop - el.scrollTop > nearBottomThresholdPx) {
     pausedPositionRef.current = null;
     return { isNear: false, shouldClearUnseen: false };
   }
@@ -82,19 +91,18 @@ function reconcilePausedScrollPosition(
 export function useSelectionScrollPause(params: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly initialScrolledRef: RefObject<boolean>;
-  readonly canFollowBottom: (el: HTMLDivElement, pausedFrom: PausedScrollPosition) => boolean;
+  readonly canFollowBottom: (el: HTMLDivElement, pausedFrom: SeenPosition) => boolean;
   readonly onFollowBottom: (el: HTMLDivElement) => void;
   readonly onUnseenChange: (unseen: boolean) => void;
 }): SelectionScrollPause {
   const { scrollRef, initialScrolledRef, canFollowBottom, onFollowBottom, onUnseenChange } = params;
-  const pausedPositionRef = useRef<PausedScrollPosition | null>(null);
+  const pausedPositionRef = useRef<SeenPosition | null>(null);
 
   const followOrPause = useCallback(
     (el: HTMLDivElement): void => {
       if (hasActiveSelectionInContainer(el)) {
-        if (pausedPositionRef.current === null) {
-          pausedPositionRef.current = { scrollTop: el.scrollTop, clientHeight: el.clientHeight };
-        }
+        const paused = pausedPositionRef.current;
+        pausedPositionRef.current = paused === null ? seenPosition(el) : advancePausedHighWater(paused, el);
         onUnseenChange(true);
         return;
       }
@@ -108,12 +116,11 @@ export function useSelectionScrollPause(params: {
     pausedPositionRef.current = null;
   }, []);
 
-  const clampPausedTop = useCallback((maxScrollTop: number, clientHeight: number): void => {
+  const clampPausedTop = useCallback((maxScrollTop: number, clientHeight: number, scrollHeight: number): void => {
     const paused = pausedPositionRef.current;
     if (paused === null) return;
-    const grown = Math.max(0, clientHeight - paused.clientHeight);
-    if (maxScrollTop < paused.scrollTop - grown) {
-      pausedPositionRef.current = { scrollTop: maxScrollTop, clientHeight };
+    if (maxScrollTop < clampedBaselineTop(paused, clientHeight)) {
+      pausedPositionRef.current = { scrollTop: maxScrollTop, clientHeight, scrollHeight };
     }
   }, []);
 

@@ -8,8 +8,9 @@ import {
 import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
 import {
+  seenPosition,
   useSelectionScrollPause,
-  type PausedScrollPosition,
+  type SeenPosition,
   type SelectionScrollPause,
 } from "./use-conversation-scroll-selection.ts";
 import { useLandAtLatestOnAlert } from "./use-land-at-latest-on-alert.ts";
@@ -17,10 +18,8 @@ import {
   hasScrolledAwayFrom,
   NEAR_BOTTOM_THRESHOLD_PX,
   scrollElementToBottom,
-  seenPosition,
   stillFollowsBottom,
   useStickyBottomOnResize,
-  type SeenPosition,
 } from "./use-sticky-bottom-on-resize.ts";
 
 const AUTO_LOAD_OLDER_THRESHOLD_PX = 80;
@@ -227,7 +226,7 @@ export function useConversationScroll(params: {
     scrollElementToBottom(el, nearBottomRef, lastClientHeightRef, lastSeenRef, setIsScrolled);
   }, []);
   const checkStillFollowsBottom = useCallback(
-    (el: HTMLDivElement, pausedFrom: PausedScrollPosition): boolean => {
+    (el: HTMLDivElement, pausedFrom: SeenPosition): boolean => {
       if (hasScrolledAwayFrom(el, pausedFrom)) {
         nearBottomRef.current = false;
         return false;
