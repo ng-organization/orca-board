@@ -24,13 +24,10 @@ const SHOW_PAGE_JS = String.raw`(() => {
 
 const LineLayoutSchema = z.object({
   innerText: z.string(),
-  boxes: z.array(
-    z.object({
-      snippet: z.string(),
-      top: z.number(),
-      bottom: z.number(),
-    }),
-  ),
+  singleBefore: z.object({ top: z.number(), bottom: z.number() }),
+  singleAfter: z.object({ top: z.number(), bottom: z.number() }),
+  blankBefore: z.object({ top: z.number(), bottom: z.number() }),
+  blankAfter: z.object({ top: z.number(), bottom: z.number() }),
 });
 
 export type VisualLineLayout = z.infer<typeof LineLayoutSchema>;
@@ -121,47 +118,73 @@ export async function readCardAnchors(scope: Locator): Promise<readonly AnchorSu
 }
 
 /**
- * Measures real browser `innerText` and DOM Range vertical coordinates for each snippet inside the deepest
- * element inside `scope` that contains `startSnippet`.
+ * Measures real browser `innerText` and single-character DOM Range vertical coordinates immediately
+ * before and after a single newline and a collapsed blank line inside the deepest element in `scope`
+ * that contains both markers. Measuring the characters adjacent to the actual `\n` / `\n\n` avoids
+ * mixing soft-wrapped lines into `singleGap` on narrow phone viewports.
  */
 export async function measureVisualLineLayout(
   page: Page,
   scopeTestId: string,
-  orderedSnippets: readonly string[],
+  startMark: string,
+  singleBreakMark: string,
+  blankBreakMark: string,
 ): Promise<VisualLineLayout> {
-  const argsJson = JSON.stringify({ scopeTestId, orderedSnippets });
+  const argsJson = JSON.stringify({ scopeTestId, startMark, singleBreakMark, blankBreakMark });
   const script = `(() => {
-    const { scopeTestId, orderedSnippets } = ${argsJson};
+    const { scopeTestId, startMark, singleBreakMark, blankBreakMark } = ${argsJson};
     const root = document.querySelector('[data-testid="' + scopeTestId + '"]');
     if (!root) throw new Error("missing scope " + scopeTestId);
-    const firstMark = orderedSnippets[0] || "";
-    const lastMark = orderedSnippets[orderedSnippets.length - 1] || "";
     const all = [root, ...root.querySelectorAll("*")].filter((node) => {
       const txt = node.textContent || "";
-      return txt.includes(firstMark) && txt.includes(lastMark);
+      return txt.includes(startMark) && txt.includes(blankBreakMark);
     });
     const el = all[all.length - 1] || root;
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    const textNodes = [];
+    const entries = [];
+    let fullText = "";
     let current = walker.nextNode();
     while (current !== null) {
-      textNodes.push(current);
+      const len = current.data.length;
+      if (len > 0) {
+        entries.push({ node: current, start: fullText.length, end: fullText.length + len });
+        fullText += current.data;
+      }
       current = walker.nextNode();
     }
-    const boxes = orderedSnippets.map((snippet) => {
-      for (const node of textNodes) {
-        const idx = node.data.indexOf(snippet);
-        if (idx >= 0) {
-          const range = document.createRange();
-          range.setStart(node, idx);
-          range.setEnd(node, idx + snippet.length);
-          const rect = range.getBoundingClientRect();
-          return { snippet, top: rect.top, bottom: rect.bottom };
-        }
+    const charBoxAt = (absIndex) => {
+      const hit = entries.find((e) => absIndex >= e.start && absIndex < e.end);
+      if (!hit) throw new Error("char offset out of range: " + absIndex);
+      const local = absIndex - hit.start;
+      const range = document.createRange();
+      range.setStart(hit.node, local);
+      range.setEnd(hit.node, local + 1);
+      const rect = range.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom };
+    };
+    const measureBreak = (mark, newlineCount) => {
+      const pos = fullText.indexOf(mark);
+      if (pos < 0) throw new Error("break marker not found: " + JSON.stringify(mark));
+      const nlOffset = mark.indexOf("\\n".repeat(newlineCount));
+      if (nlOffset < 0) throw new Error("newline sequence missing in marker: " + JSON.stringify(mark));
+      let beforeIdx = pos + nlOffset - 1;
+      while (beforeIdx >= 0 && /\\s/u.test(fullText[beforeIdx])) beforeIdx -= 1;
+      let afterIdx = pos + nlOffset + newlineCount;
+      while (afterIdx < fullText.length && /\\s/u.test(fullText[afterIdx])) afterIdx += 1;
+      if (beforeIdx < 0 || afterIdx >= fullText.length) {
+        throw new Error("missing non-whitespace neighbor around marker: " + JSON.stringify(mark));
       }
-      throw new Error("snippet not found in text nodes: " + snippet);
-    });
-    return { innerText: el.innerText || el.textContent || "", boxes };
+      return { before: charBoxAt(beforeIdx), after: charBoxAt(afterIdx) };
+    };
+    const single = measureBreak(singleBreakMark, 1);
+    const blank = measureBreak(blankBreakMark, 2);
+    return {
+      innerText: el.innerText || el.textContent || "",
+      singleBefore: single.before,
+      singleAfter: single.after,
+      blankBefore: blank.before,
+      blankAfter: blank.after,
+    };
   })()`;
   return LineLayoutSchema.parse(await page.evaluate(script));
 }
