@@ -1,7 +1,6 @@
 import type { ToolPolicy } from "@orca-board/contract";
 import { CLAUDE_SECRET_READ_DENY } from "./claude-read-deny.ts";
 import type {
-  AgyRolePermissionPolicy,
   ClaudeRolePermissionPolicy,
   ToolPolicyPreset,
 } from "./types.ts";
@@ -153,41 +152,6 @@ export function getToolPolicyPreset(toolPolicy: ToolPolicy): ToolPolicyPreset {
   return TOOL_POLICY_PRESETS[toolPolicy];
 }
 
-function escapeAgyRegexLiteral(text: string): string {
-  return text.replaceAll(/[\\^$.*+?()[\]{}|]/gu, "\\$&");
-}
-
-/** agy 免问放开的分支名：首字符为字母或数字，后续只许字母、数字与 `. _ / + - @ = , % #`。 */
-const AGY_ALLOWED_ROLE_BRANCH_RE = /^[\p{L}\p{N}][\p{L}\p{N}._/+@=,%#-]*$/u;
-
-function buildGuardedAgyWorkerPolicy(
-  base: AgyRolePermissionPolicy,
-  roleBranch: string | undefined,
-): AgyRolePermissionPolicy {
-  if (roleBranch === undefined || !AGY_ALLOWED_ROLE_BRANCH_RE.test(roleBranch)) {
-    return base;
-  }
-  const escapedBranch = escapeAgyRegexLiteral(roleBranch);
-  const allowedPushSentences = [
-    `git push origin ${escapedBranch}`,
-    `git push -u origin ${escapedBranch}`,
-    `git push --force-with-lease origin ${escapedBranch}`,
-  ];
-  return {
-    ...base,
-    allow: [
-      ...base.allow,
-      ...allowedPushSentences.map((sentence) => `command(regex:${sentence})`),
-    ],
-    ask: allowedPushSentences.map((sentence) => `command(regex:${sentence} .+)`),
-    deny: base.deny.map((rule) =>
-      rule === "command(regex:git push --force.*)"
-        ? "command(git push --force)"
-        : rule,
-    ),
-  };
-}
-
 export function resolveRoleToolPolicyPreset(params: {
   readonly toolPolicy: ToolPolicy;
   readonly rolePushGuard?: boolean;
@@ -206,6 +170,5 @@ export function resolveRoleToolPolicyPreset(params: {
   return {
     ...base,
     claude,
-    agy: buildGuardedAgyWorkerPolicy(base.agy, params.roleBranch),
   };
 }

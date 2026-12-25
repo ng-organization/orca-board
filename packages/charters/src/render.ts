@@ -158,9 +158,6 @@ function renderAgyAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   const settingsObj: Record<string, unknown> = {
     permissions: {
       allow: [...preset.agy.allow],
-      ...(preset.agy.ask !== undefined && preset.agy.ask.length > 0
-        ? { ask: [...preset.agy.ask] }
-        : {}),
       deny: [...preset.agy.deny],
     },
     agentMode: preset.agy.agentMode,

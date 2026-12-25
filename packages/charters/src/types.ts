@@ -20,7 +20,6 @@ export interface ClaudeRolePermissionPolicy {
 export interface AgyRolePermissionPolicy {
   readonly tools: readonly string[];
   readonly allow: readonly string[];
-  readonly ask?: readonly string[];
   readonly deny: readonly string[];
   /** 空串是 `default` 模式。 */
   readonly agentMode: "" | "accept-edits" | "auto" | "plan";
