@@ -13,7 +13,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolveGitCommandSync } from "../index.ts";
 import { collectGitSubcommandHelps } from "./help-tables-test-fixture.ts";
 
@@ -71,6 +71,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const filePath of unreadableFilesToRestore) {
     await chmod(filePath, 0o700);
   }
@@ -97,6 +98,7 @@ const MAIN_LIST_CMDS = [
   "only-main",
   "shadow-cli",
   "shadow-wish",
+  "shebang-wish",
   "squelch-needed",
   "status",
   "stderr-only",
@@ -135,6 +137,10 @@ function buildFakeGitScript(params: {
     `ENV_ERR_LOG='${params.envMismatchLogPath}'`,
     `EXEC_DIR='${execDirValue}'`,
     `HELP_LOG='${params.helpLogPath}'`,
+    'if [ -n "${ORCA_TEST_ENV_LEAK+x}" ]; then',
+    '  printf "leaked host env args=%s\\n" "$*" >> "$ENV_ERR_LOG"',
+    "  exit 97",
+    "fi",
     'if [ "${PATH:-}" != "$EXPECTED_PATH" ]; then',
     '  printf "unexpected PATH=%s args=%s\\n" "${PATH:-}" "$*" >> "$ENV_ERR_LOG"',
     "  exit 97",
@@ -251,6 +257,7 @@ async function writeFakeWishScripts(params: {
   ];
 
   await Promise.all([
+    writeExecutable(join(params.execDir, "git-shebang-wish"), ["#!/usr/bin/env wish", "puts shebang"]),
     writeExecutable(join(params.execDir, "git-gui--askpass"), [
       "#!/bin/sh",
       "# Tcl ignores the next line -*- tcl -*- \\",
@@ -431,7 +438,7 @@ async function setupFakeGitWishFixture(rootDir: string): Promise<FakeGitWishFixt
     writeFile(envMismatchLogPath, "", "utf8"),
   ]);
 
-  const expectedPath = [fakePathDir1, fakePathDir2, "/bin"].join(delimiter);
+  const expectedPath = [fakePathDir1, fakePathDir2].join(delimiter);
   const fakeWishPath = join(fakePathDir1, "wish");
   const fakeWish86Path = join(fakePathDir1, "wish8.6");
   const fakeGitPath = join(fakePathDir1, "git");
@@ -501,9 +508,10 @@ async function readNonEmptyLines(filePath: string): Promise<readonly string[]> {
 }
 
 it("假 git 全场景核验：透传环境、多行/软链/绝对路径/带版本/PATH 次序识别 wish、缺失与不可读闭锁、忽略别名段、四路汇总与 stderr/squelch 保留", async () => {
+  vi.stubEnv("ORCA_TEST_ENV_LEAK", "1");
   const fx = await setupFakeGitWishFixture(tempDir);
   const pathValue = fx.childEnv["PATH"] ?? "";
-  expect(pathValue.split(delimiter)).toEqual([fx.fakePathDir1, fx.fakePathDir2, "/bin"]);
+  expect(pathValue.split(delimiter)).toEqual([fx.fakePathDir1, fx.fakePathDir2]);
   expect(await listExecutablesInPath("wish", pathValue)).toEqual([fx.fakeWishPath]);
   expect(await listExecutablesInPath("wish8.6", pathValue)).toEqual([fx.fakeWish86Path]);
 
@@ -524,6 +532,7 @@ it("假 git 全场景核验：透传环境、多行/软链/绝对路径/带版�
     { cmd: "order-path", reason: "wish" },
     { cmd: "path-wish", reason: "wish" },
     { cmd: "shadow-wish", reason: "wish" },
+    { cmd: "shebang-wish", reason: "wish" },
     { cmd: "tk-panel", reason: "wish" },
     { cmd: "unreadable-ext", reason: "unreadable" },
     { cmd: "ver-tk", reason: "wish" },
@@ -586,6 +595,7 @@ it("假 git 全场景核验：透传环境、多行/软链/绝对路径/带版�
 });
 
 it("git --exec-path 失败或输出为空时直接抛错，且一个子命令 -h 都不跑", async () => {
+  vi.stubEnv("ORCA_TEST_ENV_LEAK", "1");
   for (const mode of [{ kind: "fail" }, { kind: "empty" }] satisfies ReadonlyArray<{
     readonly kind: "fail" | "empty";
   }>) {
@@ -598,7 +608,7 @@ it("git --exec-path 失败或输出为空时直接抛错，且一个子命令 -h
     const helpLogPath = join(caseDir, "help-invocations.log");
     await Promise.all([writeFile(envMismatchLogPath, "", "utf8"), writeFile(helpLogPath, "", "utf8")]);
 
-    const expectedPath = [binDir, "/bin"].join(delimiter);
+    const expectedPath = binDir;
     const fakeGitPath = join(binDir, "git");
     await writeExecutable(
       fakeGitPath,
@@ -619,4 +629,15 @@ it("git --exec-path 失败或输出为空时直接抛错，且一个子命令 -h
     expect(await readNonEmptyLines(envMismatchLogPath)).toEqual([]);
     expect(await readNonEmptyLines(helpLogPath)).toEqual([]);
   }
+});
+
+it("某个子命令的 -h 被信号杀掉（超时也是这样收场）时整趟抛错，不把它算成跑过了", async () => {
+  const fx = await setupFakeGitWishFixture(tempDir);
+  // 用 KILL：ABRT 这类信号在 Mac 上会生成闪退记录、弹提示
+  await writeExecutable(join(tempDir, "git-core", "git-echo-wish"), ["#!/bin/sh", "kill -KILL $$"]);
+
+  const candidate: unknown = collectGitSubcommandHelps;
+  assertCollectGitSubcommandHelps(candidate);
+  await expect(candidate({ gitBin: fx.fakeGitPath, env: fx.childEnv })).rejects.toThrow();
+  expect(await readNonEmptyLines(fx.helpLogPath)).toContain("echo-wish -h");
 });
