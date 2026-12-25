@@ -1,28 +1,20 @@
 import { useLayoutEffect, type RefObject } from "react";
-import { hasActiveSelectionInContainer } from "./use-conversation-scroll-selection.ts";
+import {
+  clampedBaselineTop,
+  hasActiveSelectionInContainer,
+  seenPosition,
+  type SeenPosition,
+} from "./use-conversation-scroll-selection.ts";
 
 export const NEAR_BOTTOM_THRESHOLD_PX = 64;
 
-/** Where the scroller was when last looked at; heights tell a taller container or shorter content apart from a scroll up. */
-export interface SeenPosition {
-  readonly scrollTop: number;
-  readonly clientHeight: number;
-  readonly scrollHeight: number;
-}
-
-export type ScrollHeightPosition = Pick<SeenPosition, "scrollTop" | "clientHeight">;
-
-export function seenPosition(el: HTMLDivElement): SeenPosition {
-  return { scrollTop: el.scrollTop, clientHeight: el.clientHeight, scrollHeight: el.scrollHeight };
-}
-
 /**
- * Whether the position moved up past the threshold (discounting container growth) and is now past the threshold from the bottom.
+ * Whether the position moved up past the threshold (discounting only what a taller container could clamp)
+ * and is now past the threshold from the bottom.
  */
-export function hasScrolledAwayFrom(el: HTMLDivElement, seen: ScrollHeightPosition): boolean {
-  // A taller container lowers scrollTop by as much as it grew, and nobody scrolled.
-  const grown = Math.max(0, el.clientHeight - seen.clientHeight);
-  const movedUp = seen.scrollTop - el.scrollTop - grown > NEAR_BOTTOM_THRESHOLD_PX;
+export function hasScrolledAwayFrom(el: HTMLDivElement, seen: SeenPosition): boolean {
+  const baselineTop = clampedBaselineTop(seen, el.clientHeight);
+  const movedUp = baselineTop - el.scrollTop > NEAR_BOTTOM_THRESHOLD_PX;
   // Shorter content also lowers scrollTop; with nothing new rendered since, the page is still at the bottom.
   return movedUp && el.scrollHeight - el.scrollTop - el.clientHeight > NEAR_BOTTOM_THRESHOLD_PX;
 }
@@ -67,7 +59,7 @@ function observeShrinkScrollBaseline(
   initialScrolledRef: RefObject<boolean>,
   nearBottomRef: RefObject<boolean>,
   lastSeenRef: RefObject<SeenPosition>,
-  onShrinkClamp: (maxScrollTop: number, clientHeight: number) => void,
+  onShrinkClamp: (maxScrollTop: number, clientHeight: number, scrollHeight: number) => void,
 ): () => void {
   if (typeof MutationObserver === "undefined") return () => undefined;
   const observer = new MutationObserver(() => {
@@ -85,7 +77,7 @@ function observeShrinkScrollBaseline(
       const maxScrollTop = Math.max(0, scrollHeight - clientHeight);
       const clampedPrevTop = Math.min(lastSeenRef.current.scrollTop, maxScrollTop);
       lastSeenRef.current = { scrollTop: clampedPrevTop, clientHeight, scrollHeight };
-      onShrinkClamp(maxScrollTop, clientHeight);
+      onShrinkClamp(maxScrollTop, clientHeight, scrollHeight);
     }
   });
   observer.observe(el, {
@@ -105,7 +97,7 @@ export function useStickyBottomOnResize(params: {
   readonly initialScrolledRef: RefObject<boolean>;
   readonly lastClientHeightRef: RefObject<number>;
   readonly lastSeenRef: RefObject<SeenPosition>;
-  readonly onShrinkClamp: (maxScrollTop: number, clientHeight: number) => void;
+  readonly onShrinkClamp: (maxScrollTop: number, clientHeight: number, scrollHeight: number) => void;
   readonly onScrolledChange: (scrolled: boolean) => void;
 }): void {
   const {
