@@ -83,6 +83,14 @@ async function run(setup: Setup) {
         execs.push(params);
         const text = params.argv.join(" ");
         setup.whileChecking?.(screen);
+        if (text.includes("--git-common-dir")) {
+          const stripped =
+            (params.argv[0] === "sh" || params.argv[0] === "bash") && /\/\.{2}\b|\bcd\s+(?:--\s+)?\.{2}\b|\bdirname\b|%\/\\?\.git/u.test(text);
+          return Promise.resolve(fakeHcExecResult({ stdout: `${stripped ? MAIN : `${MAIN}/.git`}\n` }));
+        }
+        if (text.includes("worktree") && text.includes("list") && text.includes("--porcelain")) {
+          return Promise.resolve(fakeHcExecResult({ stdout: `worktree ${MAIN}\n\n` }));
+        }
         return Promise.resolve(fakeHcExecResult({ stdout: `${text.endsWith("cd && pwd -P") ? HOME : params.argv.at(-1) ?? ""}\n` }));
       },
     },
@@ -129,7 +137,8 @@ const refused: readonly (readonly [string, Setup, RegExp])[] = [
   ["屏上目录读不准", { cwd: SPACED, dialog: trustAt(SPACED, { columns: 40 }) }, /could not be verified/u],
   ["就在主目录里起", { cwd: HOME }, /home directory/u],
   ["屏上是主目录的上级", { cwd: "/home" }, /home directory/u],
-  ["在 git worktree 里起", { dialog: trustAt(MAIN, { openedFrom: CWD, scope: "repository" }) }, /git worktree.*whole repository.*by hand/u],
+  ["在 git worktree 里起、Opened from 对不上（标准 2、标准 4）", { dialog: trustAt(MAIN, { openedFrom: `${CWD}-2`, scope: "repository" }) }, /does not match/u],
+  ["在 git worktree 里起、没给项目没法核仓库归谁（标准 2、标准 4）", { dialog: trustAt(MAIN, { openedFrom: CWD, scope: "repository" }) }, /trust dialog.*(?:could not be verified|project|repository)/iu],
   ["同意的范围还带上主目录", { dialog: trustAt(CWD, { scope: "repository and home" }) }, /wording or layout/u],
   ["光标在哪看不出来", { cursor: -1 }, /wording or layout/u],
   ["加目录的框", { dialog: addDirectoryDialog(CWD, ABOVE) }, /add a directory/u],
@@ -139,6 +148,7 @@ for (const [name, setup, wording] of refused) it(`${name}：一个键都不按�
   const { outcome, keys, sent } = await run(setup);
   expect(outcome).toMatch(wording);
   expect(outcome).toMatch(/not delivered.*Terminal t9 state: (?:blocked|unreported)/u);
+  expect(outcome).not.toMatch(/is not confirmed automatically/iu);
   expect(outcome).not.toMatch(/\/work|\/home\/|SCREEN-MARK/u);
   expect(keys).toEqual([]);
   expect(sent).toEqual([]);
