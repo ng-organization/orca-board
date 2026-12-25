@@ -331,7 +331,14 @@ export async function withObservedBoard(
       ...(options?.homeDir !== undefined ? { HOME: options.homeDir } : {}),
     };
     const sessionLocator = writeConversations(rootDir, ais);
-    const running = await bootWithBoardClock((now) => startServer({ boardDistDir, configOptions: { env, ...homeOpt }, sessionLocator, now }));
+    const running = await bootWithBoardClock((now) =>
+      startServer({
+        boardDistDir,
+        configOptions: { env, ...homeOpt },
+        sessionLocator,
+        now,
+      }),
+    );
     server = running;
     await run({
       server: running, core: started.core, boardToken: await pairBoardDevice(running),
