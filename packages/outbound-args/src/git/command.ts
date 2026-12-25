@@ -190,7 +190,7 @@ export function resolveGitCommandSync(
 
 /**
  * Asynchronously parses and classifies a Git invocation, delegating alias
- * lookup to `lookupConfigAlias` (real `git config --get` under sanitized env).
+ * lookup to `lookupConfigAlias` (real `git config` under sanitized env).
  */
 export async function resolveGitCommand(
   rawArgs: readonly string[],

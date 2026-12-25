@@ -105,7 +105,8 @@ export function splitGitAliasCommandLine(raw: string): SplitAliasResult {
 }
 
 /**
- * Builds a hardened read-only `git config --get` argv to resolve an alias from
+ * Builds a hardened read-only `git config --get-regexp` argv that reads both
+ * spellings of an alias (`alias.<name>` and `alias.<name>.command`) from
  * repo/global/system configuration using already-parsed `-C` directory paths
  * (never re-scanning raw global args) while disabling hooks/fsmonitor/pager.
  */
