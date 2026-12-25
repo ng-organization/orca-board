@@ -240,12 +240,12 @@ it("overrides approval/ask_user docks when machine is unreachable and locks only
   if (toggle instanceof HTMLElement) await user.click(toggle);
 
   await user.click(within(sidebar).getByTestId("agent-open-m4:t1"));
-  expect((await screen.findByTestId("composer-lock-banner")).textContent).toContain("所在的电脑当前连不上");
+  expect((await screen.findByTestId("composer-lock-banner")).textContent).toContain("对应电脑连不上");
   expect(screen.queryByTestId("approval-dock-q:app_unreach")).toBeNull();
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
 
   await user.click(within(sidebar).getByTestId("agent-open-m4:t2"));
-  expect((await screen.findByTestId("composer-lock-banner")).textContent).toContain("所在的电脑当前连不上");
+  expect((await screen.findByTestId("composer-lock-banner")).textContent).toContain("对应电脑连不上");
   expect(screen.queryByTestId("ask-user-dock-q:ask_unreach")).toBeNull();
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
 

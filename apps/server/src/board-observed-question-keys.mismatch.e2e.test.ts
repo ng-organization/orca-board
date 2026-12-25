@@ -54,7 +54,7 @@ const ASK_AI: FakeAiSpec = {
 
 // Board texts that existed before #764: none of them says what on the terminal screen does not match.
 const OLD_TEXTS: readonly string[] = [
-  "这个 AI 不是用 orca run 起的，请回终端答", "这个问题不支持在看板直接回答，请回对应终端或电脑处理。",
+  "请在终端批准或拒绝", "这个问题不支持在看板直接回答，请回对应终端或电脑处理。",
   "这个问题已在别处回答，已为你刷新列表。", "这个问题已被撤回或已在终端处理，已为你刷新列表。",
   "提交的答案不完整或与题目选项不匹配，请检查后重试。", "内部发生未预期错误。",
 ];

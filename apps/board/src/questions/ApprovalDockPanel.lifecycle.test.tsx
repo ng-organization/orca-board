@@ -156,7 +156,7 @@ it("clears post-deny placeholder when queued approval remains or a new approval 
   const denyThird = await screen.findByTestId("question-deny-q:hook_t1_03");
   advancePastDockCardSwapGuard();
   await user.click(denyThird);
-  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("告诉它该怎么做…");
+  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("告诉这个 AI 该怎么做…");
 
   state.questions = [q1];
   pushQuestionsChanged(reconnectStream, "q:hook_t1_01");
@@ -169,7 +169,7 @@ it("clears post-deny placeholder when queued approval remains or a new approval 
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
 
   reconnectStream.streams[0]?.push(makeSnapshot("working", 2));
-  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toMatch(/^给 样式工人 发话/u);
+  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toMatch(/^发话/u);
 });
 
 it("does not leak post-deny placeholder into previous session read-only composer", async () => {
@@ -199,7 +199,7 @@ it("does not leak post-deny placeholder into previous session read-only composer
 
   await openWorker(user);
   await user.click(await screen.findByTestId("question-deny-q:hook_t1_01"));
-  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("告诉它该怎么做…");
+  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("告诉这个 AI 该怎么做…");
 
   await user.click(screen.getByTestId("conversation-menu-trigger"));
   await user.click(await screen.findByTestId("conversation-menu-sessions"));
@@ -211,7 +211,7 @@ it("does not leak post-deny placeholder into previous session read-only composer
   await user.click(screen.getByTestId("back-to-current-session-button"));
   const restoredTextarea = await screen.findByTestId("composer-textarea");
   expect(restoredTextarea.hasAttribute("disabled")).toBe(false);
-  expect(restoredTextarea.getAttribute("placeholder")).toBe("告诉它该怎么做…");
+  expect(restoredTextarea.getAttribute("placeholder")).toBe("告诉这个 AI 该怎么做…");
 });
 
 it("anchors approval decision record after its block when new messages arrive and hides it in new blank session", async () => {

@@ -217,8 +217,8 @@ it("opens bottom stop AlertDialog, cancels on Cancel/Escape, and renders/dismiss
 
   await user.click(screen.getByTestId("stop-agent-button"));
   const dialog = await screen.findByRole("alertdialog");
-  expect(dialog.textContent).toContain("Stop u7-worker?");
-  expect(dialog.textContent).toContain("This sends an interrupt key without killing the process.");
+  expect(dialog.textContent).toContain("Confirm stop?");
+  expect(dialog.textContent).not.toContain("This sends an interrupt key without killing the process.");
 
   await user.click(screen.getByTestId("stop-cancel-button"));
   await waitFor(() => { expect(screen.queryByRole("alertdialog")).toBeNull(); });

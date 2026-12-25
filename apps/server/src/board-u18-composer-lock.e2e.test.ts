@@ -59,7 +59,7 @@ it("#654 U18 验收 1（要登录：单 AI 登录问题、AI 自己报 waiting/l
     const page = await openPage({ viewport: U18_DESKTOP, locale: "zh-CN" });
     try {
       const localMachine = agentMachineDisplayName(U18_AGENTS.loginQuestion.id);
-      const agentNotice = `这个 AI 正在等登录，请回到电脑 ${localMachine} 的终端完成登录。看板不会代输密码，也不转发登录链接。`;
+      const agentNotice = `请在 ${localMachine} 的终端登录`;
 
       await openU18Agent(page, U18_AGENTS.loginQuestion);
       await assertLoginLockAndTerminal(page, {
@@ -86,7 +86,7 @@ it("#654 U18 验收 1（要登录：单 AI 登录问题、AI 自己报 waiting/l
       await routeU18QuestionsAndReload(page, (base) =>
         withReplacedQuestions(base, [makeMachineLoginQuestion(1)]),
       );
-      const machineNotice = "电脑 box2 需要重新登录，请直接去对应电脑完成登录。看板不会代输密码，也不转发登录链接。";
+      const machineNotice = "电脑 box2 需要重新登录，请直接去对应电脑完成登录。";
       for (const remoteAgent of [U18_AGENTS.remoteIdle, U18_AGENTS.remoteWorking]) {
         await openU18Agent(page, remoteAgent);
         await assertLoginLockAndTerminal(page, {

@@ -21,7 +21,7 @@ import type { RunningServer } from "./index.ts";
 // 不测 U9（ask_user）和 U18（login）。
 const MANUAL_CMD = "pnpm run release:dry-run";
 const MANUAL_SUGGESTION_LABEL = "以后都允许运行 pnpm run release:dry-run";
-const MANUAL_NOTICE_TEXT = "这个 AI 不是用 orca run 起的，请回终端答";
+const MANUAL_NOTICE_TEXT = "请在终端批准或拒绝";
 
 const StripMetricsSchema = z.object({
   found: z.boolean(),

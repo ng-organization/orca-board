@@ -83,7 +83,7 @@ it("#430 验收标准 5（网页答不了的，按 #645 U8 / #654 U18 同步）�
     const manualView = await openConversation(page, MANUAL);
     const manualDock = manualView.getByTestId(`approval-dock-${MANUAL_QUESTION_ID}`);
     await manualDock.waitFor({ state: "visible" });
-    expect(await manualDock.getByText("这个 AI 不是用 orca run 起的，请回终端答").isVisible(), "显示回终端答的提示").toBe(true);
+    expect(await manualDock.getByText("请在终端批准或拒绝").isVisible(), "显示回终端答的提示").toBe(true);
     expect(await manualDock.getByText(MANUAL_SCREEN_MARK).isVisible(), "显示终端画面").toBe(true);
     expect(await manualDock.locator(ANSWER_CONTROLS).count(), "没有允许、拒绝或选项可以点").toBe(0);
 
@@ -94,7 +94,7 @@ it("#430 验收标准 5（网页答不了的，按 #645 U8 / #654 U18 同步）�
     expect(await loginView.getByTestId(`question-card-${LOGIN_QUESTION_ID}`).count(), "对话流里不再放登录卡片").toBe(0);
     expect(await loginView.getByTestId(`question-login-notice-${LOGIN_QUESTION_ID}`).count(), "对话流里不再放旧登录说明框").toBe(0);
     expect(await loginView.getByTestId("composer-textarea").count(), "锁住时不渲染输入框").toBe(0);
-    const expectedLoginNotice = `这个 AI 正在等登录，请回到电脑 ${LOCAL_MACHINE} 的终端完成登录。看板不会代输密码，也不转发登录链接。`;
+    const expectedLoginNotice = `请在 ${LOCAL_MACHINE} 的终端登录`;
     expect(
       await loginBanner.getByText(expectedLoginNotice).isVisible(),
       "底部锁住区显示回电脑终端登录的提示（含本机显示名）",

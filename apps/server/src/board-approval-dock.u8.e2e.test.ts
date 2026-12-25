@@ -243,7 +243,7 @@ it("#645 U8 验收 2（点拒绝恢复输入框+占位字+灰字记录；点允�
     const textarea = page.getByTestId("composer-textarea");
     await textarea.waitFor({ state: "visible" });
     expect(await textarea.isDisabled(), "点拒绝后输入框马上恢复可用").toBe(false);
-    expect(await textarea.getAttribute("placeholder"), "点拒绝后输入框占位字为「告诉它该怎么做…」").toBe("告诉它该怎么做…");
+    expect(await textarea.getAttribute("placeholder"), "点拒绝后输入框占位字为「告诉这个 AI 该怎么做…」").toBe("告诉这个 AI 该怎么做…");
     const denyRecord = await readDecisionRecord(page, "已拒绝", "pnpm test");
     expect(denyRecord.found, "点拒绝后对话流留下一行含「已拒绝」与命令原文的记录").toBe(true);
     expect(denyRecord.isGrayText, "拒绝记录为灰字").toBe(true);

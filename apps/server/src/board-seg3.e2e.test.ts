@@ -222,7 +222,7 @@ async function verifyLocksAndMobileFlows(page: Page): Promise<void> {
   drawer = await openSeg3MobileDrawer(page);
   await drawer.getByTestId("agent-open-m1:t2").click();
   await page.getByTestId("approval-dock").waitFor({ state: "visible" });
-  expect(await page.getByTestId("approval-dock").textContent()).toContain("不是用 orca run 起的，请回终端答");
+  expect(await page.getByTestId("approval-dock").textContent()).toContain("请在终端批准或拒绝");
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
 
   drawer = await openSeg3MobileDrawer(page);

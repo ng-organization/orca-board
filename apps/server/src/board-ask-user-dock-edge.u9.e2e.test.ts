@@ -271,7 +271,7 @@ it("#646 U9 验收 4（手动起的 AI answerableOnBoard: false：底部答题�
     await assertManualOptionsReadOnly(page, view);
     expect(await view.locator('input[type="text"]:enabled, input:not([type]):enabled, textarea:enabled').filter({ visible: true }).count(), "手动 AI 不提供可编辑自由输入框").toBe(0);
     expect(await view.getByRole("button", { name: /^(?:提交(?:回答)?|下一题)$/u }).count(), "手动 AI 不显示提交作答按钮").toBe(0);
-    expect(await view.getByText(/请回终端答/u).isVisible(), "手动 AI 显示含「请回终端答」的提示").toBe(true);
+    expect(await view.getByText(/请在终端批准或拒绝/u).isVisible(), "手动 AI 显示含「请在终端批准或拒绝」的提示").toBe(true);
 
     const terminalBtn = view.getByRole("button", { name: "看终端画面" });
     expect(await terminalBtn.isVisible(), "手动 AI 显示「看终端画面」按钮").toBe(true);

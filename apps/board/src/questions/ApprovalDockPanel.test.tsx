@@ -180,7 +180,7 @@ it("unlocks composer immediately after deny even while agent status is still wai
   const textarea = await screen.findByTestId("composer-textarea");
   expect(textarea.hasAttribute("disabled")).toBe(false);
   expect(screen.queryByTestId("composer-lock-banner")).toBeNull();
-  expect(textarea.getAttribute("placeholder")).toBe("告诉它该怎么做…");
+  expect(textarea.getAttribute("placeholder")).toBe("告诉这个 AI 该怎么做…");
   expect(screen.getByTestId("approval-decision-q:hook_t1_01").textContent).toContain("已拒绝：");
   expect(screen.getByTestId("approval-decision-q:hook_t1_01").textContent).toContain("pnpm test");
 
@@ -193,7 +193,7 @@ it("unlocks composer immediately after deny even while agent status is still wai
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
 
   reconnectStream.streams[0]?.push(makeSnapshot("working", 2));
-  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toMatch(/^给 样式工人 发话/u);
+  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toMatch(/^发话/u);
 });
 
 it("resets post-deny placeholder when switching to another AI and opens terminal screen from manual AI approval dock", async () => {
@@ -205,11 +205,11 @@ it("resets post-deny placeholder when switching to another AI and opens terminal
 
   await openProjectAndAgent(user, "m1:t1");
   await user.click(await screen.findByTestId("question-deny-q:hook_t1_01"));
-  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("告诉它该怎么做…");
+  expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("告诉这个 AI 该怎么做…");
 
   await openProjectAndAgent(user, "m1:t2");
   const manualDock = await screen.findByTestId("approval-dock-q:obs_t2_01");
-  expect(within(manualDock).getByText("这个 AI 不是用 orca run 起的，请回终端答")).toBeTruthy();
+  expect(within(manualDock).getByText("请在终端批准或拒绝")).toBeTruthy();
   expect(within(manualDock).getByText("pnpm run release:dry-run")).toBeTruthy();
   expect(within(manualDock).getByText(/以后都允许发布演练/u)).toBeTruthy();
   expect(within(manualDock).queryByTestId("question-allow-once-q:obs_t2_01")).toBeNull();
@@ -227,7 +227,7 @@ it("resets post-deny placeholder when switching to another AI and opens terminal
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
   reconnectStream.streams[0]?.push(makeSnapshot("working", 2));
   const backTextarea = await screen.findByTestId("composer-textarea");
-  expect(backTextarea.getAttribute("placeholder")).not.toBe("告诉它该怎么做…");
+  expect(backTextarea.getAttribute("placeholder")).not.toBe("告诉这个 AI 该怎么做…");
   expect(screen.getByTestId("approval-decision-q:hook_t1_01").textContent).toContain("已拒绝：");
 });
 
@@ -269,20 +269,20 @@ it("#764: renders clickable allow/deny buttons + terminal fallback button for an
 
   await openProjectAndAgent(user, "m1:t2");
   const manualDock = await screen.findByTestId("approval-dock-q:obs_t2_01");
-  expect(within(manualDock).queryByText("这个 AI 不是用 orca run 起的，请回终端答")).toBeNull();
+  expect(within(manualDock).queryByText("请在终端批准或拒绝")).toBeNull();
   const allowBtn = within(manualDock).getByTestId("question-allow-once-q:obs_t2_01");
   expect(within(manualDock).getByTestId("question-deny-q:obs_t2_01")).toBeTruthy();
   expect(within(manualDock).getByTestId("approval-view-terminal-button")).toBeTruthy();
 
   await user.click(allowBtn);
   const alertBanner = await screen.findByRole("alert");
-  expect(alertBanner.textContent).toContain("终端画面上的待批准命令与当前卡片不一致");
+  expect(alertBanner.textContent).toContain("未发送，请在终端批准或拒绝");
   expect(screen.getByTestId("approval-dock-q:obs_t2_01")).toBeTruthy();
   expect(within(manualDock).getByTestId("approval-view-terminal-button")).toBeTruthy();
 });
 
-const ZH_MANUAL_NOTICE = "这个 AI 不是用 orca run 起的，请回终端答";
-const EN_MANUAL_NOTICE = "This AI was not started with orca run. Answer in its terminal.";
+const ZH_MANUAL_NOTICE = "请在终端批准或拒绝";
+const EN_MANUAL_NOTICE = "Approve or deny in terminal";
 const READONLY_REASON_CASES = [
   { code: "status", zh: "认不出终端上的批准框，请回终端批", manual: false },
   { code: "mismatch", zh: "认不出终端上的批准框，请回终端批", manual: false },
