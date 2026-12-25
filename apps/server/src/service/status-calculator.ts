@@ -16,6 +16,7 @@ import {
   ORCA_PURPOSE_LABEL,
   parseHerdrAddress,
 } from "./board-helpers.ts";
+import { hasActiveBackgroundRecords } from "./watchdog-wait-commands.ts";
 
 const POSIX_SIGNAL_EXIT_OFFSET = 128;
 const NORMAL_SHUTDOWN_SIGNALS: ReadonlySet<number> = new Set([1, 2, 15]);
@@ -78,6 +79,7 @@ function computeLiveStatusFromReport(
   report: HerdrStatus,
   turn: number,
   readUpToTurn: number,
+  waitingForBackground: boolean,
 ): ComputedAgentStatus {
   switch (report.state) {
     case "working":
@@ -90,8 +92,13 @@ function computeLiveStatusFromReport(
     case "error":
       return { status: "error", waitingKind: null };
     case "idle":
-      return { status: "idle", waitingKind: null };
+      return waitingForBackground
+        ? { status: "working", waitingKind: null }
+        : { status: "idle", waitingKind: null };
     case "done": {
+      if (waitingForBackground) {
+        return { status: "working", waitingKind: null };
+      }
       const effectiveTurn = Math.max(turn, 1);
       return readUpToTurn < effectiveTurn
         ? { status: "new_reply", waitingKind: null }
@@ -106,12 +113,18 @@ export function computeLiveAgentStatus(params: {
   readonly reported: boolean;
   readonly turn: number;
   readonly readUpToTurn: number;
+  readonly records?: HerdrTerminal["records"];
+  /** Caller override from `BackgroundWaitTracker`; when omitted, any active record counts as waiting. */
+  readonly waitingForBackground?: boolean;
 }): ComputedAgentStatus {
   if (params.status !== null && params.status !== undefined) {
+    const waitingForBackground =
+      params.waitingForBackground ?? hasActiveBackgroundRecords(params.records);
     return computeLiveStatusFromReport(
       params.status,
       params.turn,
       params.readUpToTurn,
+      waitingForBackground,
     );
   }
   // An empty status is never "idle", even if this terminal reported before: the agent may be a new

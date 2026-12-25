@@ -146,6 +146,7 @@ function applyPreparedOnBoard(state: BoardRuntimeState, prepared: PreparedTermin
       projectAgentTerminal({
         ...input,
         terminal: state.lineage.withShownProjectName(input.terminal, input.project),
+        waitingForBackground: state.backgroundWaitTracker.evaluate(input.agentId, input.terminal),
       }),
     removeAgent: (id, del) => {
       removeAgentFromBoard(state, id, del, false);

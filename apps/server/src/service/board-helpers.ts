@@ -108,11 +108,13 @@ function applyStatusPatch(existing: HerdrTerminal, data: unknown): HerdrTerminal
   const leavingWorkingToDone =
     existing.status?.state === "working" && nextStatus?.state === "done";
   const nextTurn = leavingWorkingToDone ? existing.turn + 1 : existing.turn;
+  const rest: HerdrTerminal = { ...existing };
+  delete rest.records;
   return {
-    ...existing,
+    ...rest,
     turn: nextTurn,
     status: nextStatus,
-    records: parsed.data.records ?? existing.records,
+    ...(parsed.data.records !== undefined ? { records: parsed.data.records } : {}),
     reported: parsed.data.reported ?? existing.reported,
     status_ms: parsed.data.status_ms ?? existing.status_ms,
   };
