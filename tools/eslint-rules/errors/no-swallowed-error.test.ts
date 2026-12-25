@@ -322,3 +322,41 @@ ruleTester.run("no-swallowed-error：带标签跳转、穿过 switch 的 continu
     'run().catch(() => ({ kind: "x" })), other();',
   ].map(discardedErrorCase),
 });
+
+const REASONED_CALL = 'run().catch(() => ({ kind: "x" }))';
+
+// 返回值最后没人接就该拦：中间接着传、或夹在逻辑、三元里，都不算有人接。
+ruleTester.run("no-swallowed-error：返回值传下去以后丢掉，写了原因也照旧拦", noSwallowedErrorRule, {
+  valid: [
+    `const res = ready ? ${REASONED_CALL} : other();`,
+    `const res = ready && ${REASONED_CALL};`,
+    `const res = ${REASONED_CALL}.catch((err: unknown) => report(err));`,
+  ],
+  invalid: [
+    `${REASONED_CALL}.catch((err: unknown) => report(err));`,
+    `void ${REASONED_CALL}.catch((err: unknown) => report(err));`,
+    `void ${REASONED_CALL}.then(() => {});`,
+    `void ${REASONED_CALL}.then(() => undefined, (err: unknown) => report(err));`,
+    `ready && ${REASONED_CALL};`,
+    `ready || ${REASONED_CALL};`,
+    `cached ?? ${REASONED_CALL};`,
+    `ready ? ${REASONED_CALL} : other();`,
+    `ready ? other() : ${REASONED_CALL};`,
+    `void (ready ? ${REASONED_CALL} : other());`,
+    `void (<unknown>${REASONED_CALL});`,
+    `void ${REASONED_CALL}["finally"](cleanup);`,
+  ].map(discardedErrorCase),
+});
+
+// 里层 try/catch 的返回就是这个回调的返回值：回调的返回值没人接，里层写的原因同样没人看得到。
+const NESTED_TRY = 'try { cleanup(); } catch { return { kind: "y" }; }';
+
+ruleTester.run("no-swallowed-error：丢掉返回值的回调里套 try，里层写了原因也照旧拦", noSwallowedErrorRule, {
+  valid: [`const res = run().catch((err: unknown) => { report(err); ${NESTED_TRY} return { kind: "x" }; });`],
+  invalid: [
+    `void run().catch((err: unknown) => { report(err); ${NESTED_TRY} });`,
+    `run().catch((err: unknown) => { ${NESTED_TRY} throw err; });`,
+    `run().then((v) => v, (err: unknown) => { report(err); ${NESTED_TRY} });`,
+    `void run().catch((err: unknown) => { report(err); if (ready) { ${NESTED_TRY} } });`,
+  ].map(discardedErrorCase),
+});
