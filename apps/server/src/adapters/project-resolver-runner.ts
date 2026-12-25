@@ -27,17 +27,21 @@ import {
   type UncachedProjectOutcome,
 } from "./project-resolver-git.ts";
 
-function classifyLocalGitExit(err: unknown, args: readonly string[], reason: string): GitCommandOutcome {
-  const stderr = err instanceof Error && "stderr" in err && typeof err.stderr === "string" ? err.stderr : "";
+function classifyLocalGitExit(stderr: string, args: readonly string[], reason: string): GitCommandOutcome {
   if (isDefiniteGitNo(args, stderr)) return { ok: false, kind: "git_exit", reason };
   const cwdMissing = /^fatal: cannot change to '.*': No such file or directory$/msu.test(stderr);
   return { ok: false, kind: "unresolved", reason: cwdMissing ? "local_git_cwd_missing" : reason };
 }
 
-function classifyLocalGitRunError(err: unknown, args: readonly string[], durationMs: number): GitCommandOutcome {
+function classifyLocalGitRunError(
+  err: unknown,
+  stderr: string,
+  args: readonly string[],
+  durationMs: number,
+): GitCommandOutcome {
   const classified = classifyLocalGitError(err);
   if (classified.kind === "git_exit") {
-    return classifyLocalGitExit(err, args, classified.reason);
+    return classifyLocalGitExit(stderr, args, classified.reason);
   }
   return { ok: false, kind: "transient", reason: classified.reason, durationMs };
 }
@@ -78,7 +82,7 @@ export function defaultRunLocalGit(
         // Failures are told apart by git's error text, so its language must not depend on the machine.
         env: { ...process.env, LC_ALL: "C" },
       },
-      (err, stdout) => {
+      (err, stdout, stderr) => {
         finished = true;
         child.removeListener("spawn", onSpawn);
         signal?.removeEventListener("abort", onAbort);
@@ -88,7 +92,7 @@ export function defaultRunLocalGit(
           return;
         }
         if (err !== null) {
-          resolvePromise(classifyLocalGitRunError(err, args, durationMs));
+          resolvePromise(classifyLocalGitRunError(err, stderr, args, durationMs));
           return;
         }
         resolvePromise({ ok: true, stdout: stdout.trim() });
@@ -131,15 +135,24 @@ export interface GitProbeContext {
   readonly resolveLocalRealpath: (cwd: string) => Promise<string>;
 }
 
+interface StopSignal {
+  readonly signal?: AbortSignal;
+  readonly shouldStop?: () => boolean;
+}
+
+function isStopped(stop: StopSignal): boolean {
+  return isAborted(stop.signal) || stop.shouldStop?.() === true;
+}
+
 async function executeLocalGit(
   ctx: GitProbeContext,
   cwd: string,
   args: readonly string[],
-  signal?: AbortSignal,
+  stop: StopSignal,
 ): Promise<GitCommandOutcome> {
   const startedMs = ctx.now();
-  const outcome = await ctx.runLocalGit(cwd, args, signal);
-  if (!outcome.ok && outcome.kind === "transient" && !isAborted(signal)) {
+  const outcome = await ctx.runLocalGit(cwd, args, stop.signal);
+  if (!outcome.ok && outcome.kind === "transient" && !isStopped(stop)) {
     logGitTransientFailure({
       logger: ctx.logger,
       machineCode: LOCAL_MACHINE_CODE,
@@ -196,9 +209,9 @@ function resolveRemoteExecOutcome(params: {
   readonly args: readonly string[];
   readonly result: Awaited<ReturnType<HerdrClientPort["execOnMachine"]>>;
   readonly durationMs: number;
-  readonly signal: AbortSignal | undefined;
+  readonly stop: StopSignal;
 }): GitCommandOutcome {
-  if (isAborted(params.signal)) return abortedCommandOutcome("remote", params.durationMs);
+  if (isStopped(params.stop)) return abortedCommandOutcome("remote", params.durationMs);
   const failure = classifyRemoteExecFailure(params.result);
   if (failure === null) {
     return { ok: true, stdout: params.result.stdout.toString("utf8").trim() };
@@ -216,7 +229,7 @@ async function runRemoteGit(
   hcMachineName: string,
   cwd: string,
   args: readonly string[],
-  signal?: AbortSignal,
+  stop: StopSignal,
 ): Promise<GitCommandOutcome> {
   const startedMs = ctx.now();
   try {
@@ -233,10 +246,10 @@ async function runRemoteGit(
       typeof result.ms === "number" && Number.isFinite(result.ms) && result.ms >= 0
         ? result.ms
         : Math.max(0, ctx.now() - startedMs);
-    return resolveRemoteExecOutcome({ ctx, machineCode, args, result, durationMs, signal });
+    return resolveRemoteExecOutcome({ ctx, machineCode, args, result, durationMs, stop });
   } catch (err: unknown) {
     const durationMs = Math.max(0, ctx.now() - startedMs);
-    if (isAborted(signal)) return abortedCommandOutcome("remote", durationMs);
+    if (isStopped(stop)) return abortedCommandOutcome("remote", durationMs);
     const rpcKind = extractHerdrRpcErrorKind(err);
     if (rpcKind === "spawn_failed") {
       return { ok: false, kind: "unresolved", reason: "remote_git_cwd_missing" };
@@ -253,7 +266,10 @@ interface ProbeParams {
   readonly cwd: string;
   /** Why the previous attempt found nothing out; the same reason is not logged again. */
   readonly previousReason: string | null;
+  /** Interrupts an in-flight command when aborted (used for speculative background revalidations). */
   readonly signal?: AbortSignal;
+  /** Checked before starting each command so shutdown never launches another one even when letting an in-flight command finish. */
+  readonly shouldStop?: () => boolean;
 }
 
 function failedOutcome(failure: GitLookupFailure): UncachedProjectOutcome {
@@ -287,7 +303,7 @@ async function probeWithGit(
 ): Promise<UncachedProjectOutcome> {
   const startedMs = params.ctx.now();
   const outcome = await lookUpWithGit(params, canonicalCwd, runGit);
-  if (outcome.cacheable || isAborted(params.signal)) return outcome;
+  if (outcome.cacheable || isStopped(params)) return outcome;
   const reason = sanitizeLookupReason(outcome.failure.reason, scope);
   // Transient failures were already logged by the run that failed.
   if (outcome.failure.kind === "unresolved" && reason !== params.previousReason) {
@@ -316,28 +332,28 @@ function realpathFailure(params: ProbeParams, err: unknown, durationMs: number):
 
 /** Asks once. The caller keeps disconnected machines away and decides what an unanswered lookup shows. */
 export async function probeProjectOnce(params: ProbeParams): Promise<UncachedProjectOutcome> {
-  const { ctx, machineCode, hcMachineName, signal } = params;
+  const { ctx, machineCode, hcMachineName } = params;
   if (machineCode !== LOCAL_MACHINE_CODE && hcMachineName !== null) {
-    if (isAborted(signal)) return failedOutcome(abortedCommandOutcome("remote", 0));
+    if (isStopped(params)) return failedOutcome(abortedCommandOutcome("remote", 0));
     return probeWithGit(params, "remote", params.cwd, (cwd, args) =>
-      isAborted(signal)
+      isStopped(params)
         ? Promise.resolve(abortedCommandOutcome("remote", 0))
-        : runRemoteGit(ctx, machineCode, hcMachineName, cwd, args, signal),
+        : runRemoteGit(ctx, machineCode, hcMachineName, cwd, args, params),
     );
   }
-  if (isAborted(signal)) return failedOutcome(abortedCommandOutcome("local", 0));
+  if (isStopped(params)) return failedOutcome(abortedCommandOutcome("local", 0));
   const startedMs = ctx.now();
   let canonicalCwd: string;
   try {
     canonicalCwd = await ctx.resolveLocalRealpath(params.cwd);
   } catch (err: unknown) {
-    if (isAborted(signal)) return failedOutcome(abortedCommandOutcome("local", 0));
+    if (isStopped(params)) return failedOutcome(abortedCommandOutcome("local", 0));
     return realpathFailure(params, err, Math.max(0, ctx.now() - startedMs));
   }
-  if (isAborted(signal)) return failedOutcome(abortedCommandOutcome("local", 0));
+  if (isStopped(params)) return failedOutcome(abortedCommandOutcome("local", 0));
   return probeWithGit(params, "local", canonicalCwd, (cwd, args) =>
-    isAborted(signal)
+    isStopped(params)
       ? Promise.resolve(abortedCommandOutcome("local", 0))
-      : executeLocalGit(ctx, cwd, args, signal),
+      : executeLocalGit(ctx, cwd, args, params),
   );
 }
