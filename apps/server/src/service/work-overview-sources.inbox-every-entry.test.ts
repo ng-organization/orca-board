@@ -2,6 +2,7 @@
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { buildWorkOverview } from "./work-overview-build.ts";
+import { REMOTE } from "./work-overview-github-test-fixture.ts";
 import {
   HOUR_MS, MINUTE_MS, OTHER_PROJECT, OTHER_REMOTE, OverviewWorld, PROJECT, REVIEW_LABEL, ago, labeled, oldIssue,
 } from "./work-overview-sources-test-fixture.ts";
@@ -167,4 +168,23 @@ it("收件箱单缺失、失败或所在项目仅收件箱提到时：不污染�
   expect(failedOverview.inProgress.gaps).toEqual([]);
   expect(failedOverview.queued.gaps).toEqual([]);
   expect(failedLoaded.reviewIssues.gaps).toEqual([]);
+});
+
+it("收件箱单问单名按项目过滤，同一张单提几次只问一次", async () => {
+  const world = new OverviewWorld();
+  world.github.setIssues([oldIssue(101), oldIssue(12)]);
+  world.github.setIssues([oldIssue(101), oldIssue(12)], OTHER_REMOTE);
+  const fromDispatch = (id: string, projectId: string, issueNumber: number): Readonly<Record<string, unknown>> =>
+    reportEntry(id, { from: "m1:t_dispatch", role: "dispatcher" }, { fromLead: false, projectId, issueNumber });
+  world.core.writeDocDirect("oin-dispatch", {
+    groupId: "dispatch",
+    entries: [
+      fromDispatch("t_dispatch#1", PROJECT, 101), fromDispatch("t_dispatch#2", PROJECT, 101), fromDispatch("t_dispatch#3", OTHER_PROJECT, 12),
+    ],
+  });
+
+  await world.load();
+
+  const views = world.github.calls.filter(({ what }) => what.startsWith("view")).map(({ remote, what }) => `${remote} ${what}`);
+  expect(views.toSorted()).toEqual([`${OTHER_REMOTE} view 12`, `${REMOTE} view 101`]);
 });
