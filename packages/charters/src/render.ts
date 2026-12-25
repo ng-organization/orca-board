@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import type { RoleId } from "@orca-board/contract";
 import { CONFIG_FILE_NAME } from "@orca-board/host-runtime";
+import { buildAgyPermissions } from "./agy-secret-deny.ts";
 import { COMMAND_SANDBOX_CHARTER, buildClaudeCommandSandboxSettings } from "./claude-command-sandbox.ts";
 import { resolveRoleCharterBundle } from "./defaults.ts";
 import { getToolPolicyPreset } from "./policies.ts";
@@ -156,12 +157,10 @@ function renderAgyAssets(ctx: RenderContext): RenderedRoleLaunchAssets {
   const { input, agentName, preset, bundle } = ctx;
   // Spike #108: never emit deprecated `enableTelemetry` in agy --settings.
   const settingsObj: Record<string, unknown> = {
-    permissions: {
-      allow: [...preset.agy.allow],
-      deny: [...preset.agy.deny],
-    },
+    permissions: buildAgyPermissions(preset.agy, input),
     agentMode: preset.agy.agentMode,
     toolPermission: preset.agy.toolPermission,
+    allowNonWorkspaceAccess: preset.agy.allowNonWorkspaceAccess,
     enableTerminalSandbox: false,
     trustedWorkspaces: [input.cwd],
   };

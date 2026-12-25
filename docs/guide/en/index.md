@@ -70,6 +70,17 @@ After installing, run `orca setup` and refresh the Quota page to view usage.
 quota_command = ["cswap", "list", "--json"]
 ```
 
+## Role Secret-Read Denials and Known Limits
+
+When `orca-board` launches roles with Claude Code or `agy`, it automatically applies read-deny rules from a shared list of common credential and secret locations (covering SSH, cloud and cluster configs, package registries, browser profiles and keychains, AI program and `orca-board` credentials, and every filename starting with `.env` except `.env.example`, `.env.sample`, and `.env.template`). For `agy` roles, it also narrows verifier file writes to the working directory and explicitly disables non-workspace access (`allowNonWorkspaceAccess: false`).
+
+Keep the following trade-off and known limits in mind:
+
+- **Trade-off of the `.env` prefix rule**: Every filename starting with `.env` other than `.env.example`, `.env.sample`, and `.env.template` is blocked, so Claude Code and `agy` roles also cannot read `.environment` or a version-controlled `.envrc` committed to the repository (an explicit exception to tracked repository files remaining readable).
+- **Commands allowed for `agy` workers can still read secrets**: Terminal sandboxing is not enabled for `agy` yet, so commands automatically allowed for `agy` workers (such as `git` and `pnpm`) can still read or surface secret file contents until terminal sandboxing lands (#1496).
+- **Secrets created after role launch may remain readable**: Because `agy` file rules do not support wildcards, filename-based secret denies are generated as absolute paths from files that already exist before launch; matching secret files created after an `agy` role starts may remain readable for that session.
+- **Codex roles are not covered yet**: Roles launched with Codex do not enforce this secret-read deny list yet (#1556).
+
 ## Upgrading and Rolling Back
 
 Upgrade from official signed GitHub Releases, or package directly from a clean local `origin/main` checkout on developer machines:
