@@ -32,6 +32,7 @@ const EXPECTED_ALL_LIMITS = {
   accountQuotaCapPct: 100, fiveHourQuotaCapPct: 90, burnBeforeResetHours: 12, borrowMinRemainingPct: 10, quotaMaxStaleSeconds: 1800,
   claimMaxFiles: 60,
   machineMaxLoadPerCore: 1.5, machineMinAvailableMemPct: 15,
+  answerUndoSeconds: 10,
 } as const;
 
 const NEW_LIMIT_TOML_KEYS = [
