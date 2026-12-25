@@ -472,22 +472,15 @@ async function withMobileCopyBoard(run: (server: RunningServer, browser: Browser
   }
 }
 
-it("#1612 手机 390/320 与电脑 1280 宽度下发话框提示、锁住说明、已退出与叫停框中英文验收", async () => {
-  const verified: string[] = [];
-  await withMobileCopyBoard(async (server, browser) => {
-    for (const vp of VIEWPORTS) {
-      await verifyViewportAndLocale(browser, server, vp, "zh-CN");
-      verified.push(`${vp.label}/zh-CN`);
-      await verifyViewportAndLocale(browser, server, vp, "en");
-      verified.push(`${vp.label}/en`);
-    }
-  });
-  expect(verified, "覆盖全部 3 个视口与中英文").toEqual([
-    "390/zh-CN",
-    "390/en",
-    "320/zh-CN",
-    "320/en",
-    "1280/zh-CN",
-    "1280/en",
-  ]);
-});
+for (const vp of VIEWPORTS) {
+  for (const locale of ["zh-CN", "en"] as const) {
+    it(`#1612 ${vp.label} 宽度 ${locale} 发话框提示、锁住说明、已退出与叫停框验收`, async () => {
+      let verified = "";
+      await withMobileCopyBoard(async (server, browser) => {
+        await verifyViewportAndLocale(browser, server, vp, locale);
+        verified = `${vp.label}/${locale}`;
+      });
+      expect(verified, "完成对应视口与语言验收").toBe(`${vp.label}/${locale}`);
+    });
+  }
+}

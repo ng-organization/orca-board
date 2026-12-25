@@ -83,7 +83,7 @@ it("covers all 5 U18 lock kinds, waiting fallbacks, post-deny unlock, priority o
 
   const machineLock = getComposerLockInfo("zh-CN", idleAgent, false, false, machineLogin);
   expect(machineLock?.kind).toBe("login");
-  expect(machineLock?.reason).toContain("电脑 dev-mac 需要重新登录");
+  expect(machineLock?.reason).toContain("请在 dev-mac 的终端登录");
   expect(machineLock?.detail).toBe("Re-auth ssh");
   expect(machineLock?.showTerminalShortcut).toBe(true);
 
@@ -91,7 +91,7 @@ it("covers all 5 U18 lock kinds, waiting fallbacks, post-deny unlock, priority o
   const waitingLoginAgent = buildAgent({ status: "waiting", waitingKind: "login", activity: "OAuth session expired" });
   const scrubbedLock = getComposerLockInfo("en", waitingLoginAgent, false, false, baseAgentLogin);
   expect(scrubbedLock?.kind).toBe("login");
-  expect(scrubbedLock?.reason).toContain("waiting for login");
+  expect(scrubbedLock?.reason).toContain("Complete login in terminal on dev-mac");
   expect(scrubbedLock?.detail).toBe("OAuth session expired");
 
   const urlReasonLogin: PendingQuestion = { ...baseAgentLogin, login: { scope: "agent", reason: "https://auth.example.test/login" } };
@@ -250,7 +250,7 @@ it("overrides approval/ask_user docks when machine is unreachable and locks only
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
 
   await user.click(within(sidebar).getByTestId("agent-open-m2:t1"));
-  expect((await screen.findByTestId("composer-lock-banner")).textContent).toContain("电脑 gpu-box 需要重新登录");
+  expect((await screen.findByTestId("composer-lock-banner")).textContent).toContain("请在 gpu-box 的终端登录");
   expect(screen.queryByTestId("conversation-questions")).toBeNull();
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
 
