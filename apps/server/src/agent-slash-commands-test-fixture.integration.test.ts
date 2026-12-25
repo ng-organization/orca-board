@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -34,23 +34,26 @@ function killRecordedPid(pid: number): void {
   }
 }
 
-/** 预加载进假 claude：收到 SIGTERM 后慢退一小会儿，确保收尾若没等它退出就会撞上。 */
-function writeSlowExitClaudePreload(): string {
+/**
+ * 让假 claude 收到 SIGTERM 后慢退一小会儿，收尾若没等它退出就会撞上。后台起假进程时清过环境变量，
+ * NODE_OPTIONS 传不到它那里，所以直接改它的脚本。慢退走完才写标记文件：删目录时还没有这个文件，
+ * 说明收尾没等它（或慢退根本没生效）。
+ */
+function slowDownFakeClaudeExit(claudePath: string): string {
   const dir = mkdtempSync(join(tmpdir(), "orca-slash-slow-exit-"));
   tempDirs.push(dir);
-  const preload = join(dir, "slow-exit.cjs");
-  writeFileSync(
-    preload,
-    [
-      `if (typeof process.argv[1] === "string" && process.argv[1].endsWith("/bin/claude")) {`,
-      `  process.on("SIGTERM", () => {`,
-      `    setTimeout(() => process.exit(143), 250);`,
-      `  });`,
-      `}`,
-    ].join("\n"),
-    "utf8",
-  );
-  return preload;
+  const marker = join(dir, "slow-exit-used");
+  const source = readFileSync(claudePath, "utf8");
+  const afterShebang = source.indexOf("\n") + 1;
+  const slowExit = [
+    `import { appendFileSync as markSlowExit } from "node:fs";`,
+    `process.on("SIGTERM", () => {`,
+    `  setTimeout(() => { markSlowExit(${JSON.stringify(marker)}, "done"); process.exit(143); }, 300);`,
+    `});`,
+    "",
+  ].join("\n");
+  writeFileSync(claudePath, source.slice(0, afterShebang) + slowExit + source.slice(afterShebang), "utf8");
+  return marker;
 }
 
 afterEach(() => {
@@ -62,21 +65,20 @@ afterEach(() => {
 });
 
 it("同类小口子（标准 1）：发起请求但不等返回就收尾，删临时目录那一刻假 claude 一个不剩", async () => {
-  const preload = writeSlowExitClaudePreload();
-  const prevNodeOptions = process.env["NODE_OPTIONS"];
-  process.env["NODE_OPTIONS"] = `${prevNodeOptions ?? ""} --require=${preload}`.trim();
-
   let capturedRoot = "";
+  let slowExitMarker = "";
   const state: { claudePid: number | null; pending: Promise<unknown> | null } = { claudePid: null, pending: null };
   let observedRm = false;
   let claudeAliveAtRm = false;
   let aliveClaudeAtRm: string[] = [];
+  let slowExitDoneAtRm = false;
 
   fsMock.onRmSync = (target) => {
     if (capturedRoot !== "" && target === capturedRoot) {
       observedRm = true;
       claudeAliveAtRm = state.claudePid !== null && isProcessRunning(state.claudePid);
       aliveClaudeAtRm = findRunningProcessesByCmdline(join(capturedRoot, "bin", "claude"));
+      slowExitDoneAtRm = existsSync(slowExitMarker);
     }
   };
 
@@ -88,6 +90,7 @@ it("同类小口子（标准 1）：发起请求但不等返回就收尾，删�
       },
       async (env) => {
         capturedRoot = dirname(dirname(env.dirOf("alpha")));
+        slowExitMarker = slowDownFakeClaudeExit(join(capturedRoot, "bin", "claude"));
         state.pending = env.slashCommands(env.agentId("claude-here")).catch((err: unknown) => ({
           ok: false,
           reason: failureCode(err),
@@ -104,11 +107,6 @@ it("同类小口子（标准 1）：发起请求但不等返回就收尾，删�
     );
   } finally {
     if (state.claudePid !== null) leakedPids.push(state.claudePid);
-    if (prevNodeOptions === undefined) {
-      Reflect.deleteProperty(process.env, "NODE_OPTIONS");
-    } else {
-      process.env["NODE_OPTIONS"] = prevNodeOptions;
-    }
   }
 
   await state.pending;
@@ -116,4 +114,5 @@ it("同类小口子（标准 1）：发起请求但不等返回就收尾，删�
   expect(state.claudePid, "应当捕获到已启动的假 claude 进程号").not.toBeNull();
   expect(claudeAliveAtRm, "删临时目录那一刻假 claude 必须已经退出").toBe(false);
   expect(aliveClaudeAtRm, "删临时目录那一刻不得残留假 claude 进程").toEqual([]);
+  expect(slowExitDoneAtRm, "删临时目录那一刻假 claude 应当已经自己慢退完").toBe(true);
 });
