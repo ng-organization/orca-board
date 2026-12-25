@@ -7,7 +7,7 @@ import { MERGE_REMOTE } from "../adapters/github-merge-fake-gh-test-fixture.ts";
 import type { StartServerOptions } from "../index.ts";
 import { REMOTE, REMOTE_ID, LOCAL_CORE_ID } from "./work-group-core-test-fixture.ts";
 import {
-  PROJECT_ID, SETTLE, boot, call, donePayload, entrySeqs, inboxEntries, okJson, report, runCleanups,
+  PROJECT_ID, SETTLE, allSlotRefs, boot, call, donePayload, entrySeqs, inboxEntries, okJson, report, runCleanups,
 } from "./work-groups-805-test-fixture.ts";
 import {
   expectRefused, roleToken, spawn, spawnOk, workerBody,
@@ -98,9 +98,11 @@ describe("#1854 负责人在开发设备上运行，整组同机", () => {
     await assertGroupAllOnSameMachine(h, started.groupId, REMOTE);
   });
 
-  it("开发设备断开时排队等待，绝不悄悄退回主控机 m1", async () => {
+  it("开发设备断开时当场拒起（4xx、不排队、不退回主控机 m1）", async () => {
     const h = await createLaunchHarness();
     const { server } = await boot(h, remoteLeadToml(), h.launch);
+    const groupsBefore = okJson(await call(server, "GET", "/work-groups"), "workGroups.list before");
+    const slotsBefore = await allSlotRefs(server);
 
     await h.core.setRemoteState("unreachable");
     const res = await startDirect(server, { machine: REMOTE, name: "lead-while-offline" });
@@ -109,9 +111,26 @@ describe("#1854 负责人在开发设备上运行，整组同机", () => {
     const masterLeads = h.launch.spawn.started().filter((run) => run.params.labels?.["orca.role"] === "lead" && isMasterRun(run));
     expect(masterLeads, "lead must not fall back to master machine m1 when dev machine is disconnected").toEqual([]);
 
-    // 应返回排队态（或等待队列记录），而不是直接落到 m1
-    expect(res.status, `expected queued/accepted response while ${REMOTE} is unreachable, got HTTP ${String(res.status)}: ${res.text}`).toBeLessThan(500);
-    expect(res.text).toMatch(/queue|queued|unreachable|waiting|排队|断开/iu);
+    // 当场拒绝：明确 4xx、写明哪台设备断开了及怎么办，绝不说在排队
+    expect(res.status, `expected 4xx refusal while ${REMOTE} is unreachable, got HTTP ${String(res.status)}: ${res.text}`).toBeGreaterThanOrEqual(400);
+    expect(res.status, `expected 4xx refusal while ${REMOTE} is unreachable, got HTTP ${String(res.status)}: ${res.text}`).toBeLessThan(500);
+    expect(res.text).toContain(REMOTE);
+    expect(res.text).toMatch(/断开|unreachable|disconnected/iu);
+    expect(res.text).toMatch(/重连|reconnect/iu);
+    expect(res.text).not.toMatch(/排队|queue|queued/iu);
+
+    // 不留任何存下来的请求：没建出工作组、没占名额
+    const groupsAfter = okJson(await call(server, "GET", "/work-groups"), "workGroups.list after");
+    expect(groupsAfter, "refused start must not create a work group").toEqual(groupsBefore);
+    expect(await allSlotRefs(server), "refused start must not occupy any slot").toEqual(slotsBefore);
+
+    // 随后让设备重新连上并推进后台，也不会自己起出任何终端
+    await h.core.setRemoteState("connected");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await call(server, "GET", "/work-groups");
+    expect(h.launch.spawn.started(), "reconnecting must not auto-spawn any terminal from a refused start").toEqual([]);
+    const groupsAfterReconnect = okJson(await call(server, "GET", "/work-groups"), "workGroups.list after reconnect");
+    expect(groupsAfterReconnect, "reconnecting must not create a work group from a refused start").toEqual(groupsBefore);
   });
 
   it("永远成立：起组、加人、换号重起、返工接回全流程里，组内成员始终都在 box2", async () => {
