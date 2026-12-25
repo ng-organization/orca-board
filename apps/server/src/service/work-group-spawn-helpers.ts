@@ -19,6 +19,7 @@ import {
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
+import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
@@ -40,6 +41,7 @@ export interface SpawnWorkGroupDeps {
   readonly boardService: BoardService;
   readonly store: StoragePort;
   readonly authService?: AuthService;
+  readonly projectResolver?: Pick<ProjectResolverPort, "resolveProject">;
   readonly cleanupTracker: WorkGroupCleanupTracker;
   readonly activePendingSlotHolders: Set<string>;
   readonly activeSpawningAgentIds: Set<AgentId>;
