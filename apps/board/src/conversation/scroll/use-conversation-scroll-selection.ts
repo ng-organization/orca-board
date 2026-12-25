@@ -75,7 +75,7 @@ export function observeBaselineHeight(
     return prev;
   }
   if (scrollHeight > prev.scrollHeight) {
-    return { ...prev, scrollHeight };
+    return { ...clampForCurrentLayout(prev, el), scrollHeight };
   }
   if (scrollHeight - el.scrollTop - clientHeight <= nearBottomThresholdPx) {
     const clamped = applyClamp({ ...prev, scrollHeight }, clientHeight);
