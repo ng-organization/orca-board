@@ -2,7 +2,7 @@
 // 必须在启动真 git push 之前找全本次推送实际要去的全部地址，避免多地址推送先把排前面的本机裸仓写进去。
 import type { GitCommandPlan } from "./git-push-args.ts";
 
-export const LOCAL_ONLY_PUSH_ENV: string = "ORCA_BOARD_PUSH_LOCAL_ONLY";
+const LOCAL_ONLY_PUSH_ENV = "ORCA_BOARD_PUSH_LOCAL_ONLY";
 
 type Env = Readonly<Record<string, string | undefined>>;
 type PushPlan = Extract<GitCommandPlan, { readonly kind: "push" }>;
@@ -26,11 +26,18 @@ const INVALID_MARKER_REFUSAL =
   "按只许推本机限制拒绝推送。需要往外推请交给负责人或工人推送。\n";
 
 const SAFE_RECURSE_SUBMODULES_RE = /^(?:false|no|off|0|check)$/iu;
+const FALSE_CONFIG_BOOL_RE = /^(?:false|no|off|0*)$/iu;
 
 function readLocalOnlyMode(env: Env): LocalOnlyMode {
   const raw = env[LOCAL_ONLY_PUSH_ENV];
   if (raw === undefined || raw === "") return "off";
   return raw === "1" ? "on" : "invalid";
+}
+
+/** 交给真 git 时要带过去的只许推本机记号；未设或空串时不带。 */
+export function localOnlyPushEnv(env: Env): Record<string, string> {
+  const raw = env[LOCAL_ONLY_PUSH_ENV];
+  return raw === undefined || raw === "" ? {} : { [LOCAL_ONLY_PUSH_ENV]: raw };
 }
 
 function isLocalFileUrl(rawUrl: string): boolean {
@@ -123,7 +130,13 @@ function stepCliPushArg(
 
 function extractCliPushTarget(
   sanitizedPushArgs: readonly string[],
-): { readonly ok: true; readonly target: string | undefined } | { readonly ok: false } {
+):
+  | {
+      readonly ok: true;
+      readonly target: string | undefined;
+      readonly recurseSubmodules: string | undefined;
+    }
+  | { readonly ok: false } {
   const state: CliPushScanState = {
     repoFlag: undefined,
     recurseSubmodules: undefined,
@@ -143,25 +156,30 @@ function extractCliPushTarget(
   ) {
     return { ok: false };
   }
-  return { ok: true, target: state.positionalTarget ?? state.repoFlag };
+  return {
+    ok: true,
+    target: state.positionalTarget ?? state.repoFlag,
+    recurseSubmodules: state.recurseSubmodules,
+  };
 }
 
-interface UrlRewriteRule {
-  readonly prefix: string;
+interface UrlRewriteGroup {
   readonly base: string;
+  readonly prefixes: string[];
 }
 
 interface RemoteConfigRecord {
   readonly urls: string[];
   readonly pushUrls: string[];
-  hasVcs: boolean;
+  hasCustomTransport: boolean;
 }
 
 interface PushConfigSnapshot {
   readonly remotes: ReadonlyMap<string, RemoteConfigRecord>;
   readonly valuesByKey: ReadonlyMap<string, readonly (string | null)[]>;
-  readonly insteadOfRules: readonly UrlRewriteRule[];
-  readonly pushInsteadOfRules: readonly UrlRewriteRule[];
+  readonly insteadOfGroups: readonly UrlRewriteGroup[];
+  readonly pushInsteadOfGroups: readonly UrlRewriteGroup[];
+  readonly configRecurseSubmodules: string | undefined;
 }
 
 function getOrCreateRemote(
@@ -170,7 +188,7 @@ function getOrCreateRemote(
 ): RemoteConfigRecord {
   const existing = remotes.get(name);
   if (existing !== undefined) return existing;
-  const created: RemoteConfigRecord = { urls: [], pushUrls: [], hasVcs: false };
+  const created: RemoteConfigRecord = { urls: [], pushUrls: [], hasCustomTransport: false };
   remotes.set(name, created);
   return created;
 }
@@ -196,41 +214,70 @@ function recordRemoteField(
     record.pushUrls.push(value);
     return true;
   }
-  if (field === "vcs") record.hasVcs = true;
+  if (field === "vcs" || field === "receivepack") record.hasCustomTransport = true;
   return true;
 }
 
+function appendUrlRewriteRule(groups: UrlRewriteGroup[], base: string, prefix: string): void {
+  const existing = groups.find((group) => group.base === base);
+  if (existing !== undefined) {
+    existing.prefixes.push(prefix);
+    return;
+  }
+  groups.push({ base, prefixes: [prefix] });
+}
+
 function recordUrlRewriteField(
-  insteadOfRules: UrlRewriteRule[],
-  pushInsteadOfRules: UrlRewriteRule[],
+  insteadOfGroups: UrlRewriteGroup[],
+  pushInsteadOfGroups: UrlRewriteGroup[],
   key: string,
   value: string | null,
 ): boolean {
-  if (key.startsWith("url.") && key.endsWith(".insteadof") && key.length > "url..insteadof".length) {
+  if (
+    key.startsWith("url.") &&
+    key.endsWith(".insteadof") &&
+    key.length >= "url..insteadof".length
+  ) {
     if (value === null) return false;
-    insteadOfRules.push({ prefix: value, base: key.slice("url.".length, -".insteadof".length) });
+    appendUrlRewriteRule(insteadOfGroups, key.slice("url.".length, -".insteadof".length), value);
     return true;
   }
   if (
     key.startsWith("url.") &&
     key.endsWith(".pushinsteadof") &&
-    key.length > "url..pushinsteadof".length
+    key.length >= "url..pushinsteadof".length
   ) {
     if (value === null) return false;
-    pushInsteadOfRules.push({
-      prefix: value,
-      base: key.slice("url.".length, -".pushinsteadof".length),
-    });
+    appendUrlRewriteRule(
+      pushInsteadOfGroups,
+      key.slice("url.".length, -".pushinsteadof".length),
+      value,
+    );
     return true;
   }
   return true;
 }
 
+function nextConfigRecurseSubmodules(
+  current: string | undefined,
+  key: string,
+  value: string | null,
+): string | undefined {
+  if (key === "submodule.recurse") {
+    return value !== null && FALSE_CONFIG_BOOL_RE.test(value) ? "no" : "on-demand";
+  }
+  if (key === "push.recursesubmodules") {
+    return value ?? "invalid";
+  }
+  return current;
+}
+
 function parsePushConfigNullList(stdout: string): PushConfigSnapshot | null {
   const remotes = new Map<string, RemoteConfigRecord>();
   const valuesByKey = new Map<string, (string | null)[]>();
-  const insteadOfRules: UrlRewriteRule[] = [];
-  const pushInsteadOfRules: UrlRewriteRule[] = [];
+  const insteadOfGroups: UrlRewriteGroup[] = [];
+  const pushInsteadOfGroups: UrlRewriteGroup[] = [];
+  let configRecurseSubmodules: string | undefined;
 
   for (const entry of stdout.split("\0")) {
     if (entry.length === 0) continue;
@@ -238,12 +285,19 @@ function parsePushConfigNullList(stdout: string): PushConfigSnapshot | null {
     const key = nl === -1 ? entry : entry.slice(0, nl);
     const value = nl === -1 ? null : entry.slice(nl + 1);
     if (!recordRemoteField(remotes, key, value)) return null;
-    if (!recordUrlRewriteField(insteadOfRules, pushInsteadOfRules, key, value)) return null;
+    if (!recordUrlRewriteField(insteadOfGroups, pushInsteadOfGroups, key, value)) return null;
+    configRecurseSubmodules = nextConfigRecurseSubmodules(configRecurseSubmodules, key, value);
     const list = valuesByKey.get(key);
     if (list !== undefined) list.push(value);
     else valuesByKey.set(key, [value]);
   }
-  return { remotes, valuesByKey, insteadOfRules, pushInsteadOfRules };
+  return {
+    remotes,
+    valuesByKey,
+    insteadOfGroups,
+    pushInsteadOfGroups,
+    configRecurseSubmodules,
+  };
 }
 
 async function readPushConfigSnapshot(
@@ -263,14 +317,28 @@ function lastConfigValue(
   return list === undefined || list.length === 0 ? undefined : list[list.length - 1];
 }
 
+function hasUnsafeConfigRecurseSubmodules(snapshot: PushConfigSnapshot): boolean {
+  const pushRecurse = lastConfigValue(snapshot, "push.recursesubmodules");
+  if (
+    pushRecurse !== undefined &&
+    (pushRecurse === null || !SAFE_RECURSE_SUBMODULES_RE.test(pushRecurse))
+  ) {
+    return true;
+  }
+  return (
+    snapshot.configRecurseSubmodules !== undefined &&
+    !SAFE_RECURSE_SUBMODULES_RE.test(snapshot.configRecurseSubmodules)
+  );
+}
+
 async function resolveDefaultPushTarget(
   globalArgs: readonly string[],
   snapshot: PushConfigSnapshot,
   runGit: ReadOnlyGitRunner,
 ): Promise<string | null> {
-  const head = await runGit([...globalArgs, "rev-parse", "--symbolic-full-name", "HEAD"]);
-  if (head.exitCode !== 0) return null;
-  const symbolic = head.stdout.trim();
+  const head = await runGit([...globalArgs, "symbolic-ref", "-q", "HEAD"]);
+  if (head.exitCode !== 0 && head.exitCode !== 1) return null;
+  const symbolic = head.exitCode === 0 ? head.stdout.replace(/\r?\n$/u, "") : "";
   const branch = symbolic.startsWith("refs/heads/")
     ? symbolic.slice("refs/heads/".length)
     : null;
@@ -290,16 +358,31 @@ async function resolveDefaultPushTarget(
   return onlyRemote !== undefined && others.length === 0 ? onlyRemote : "origin";
 }
 
-function applyLongestUrlRewrite(url: string, rules: readonly UrlRewriteRule[]): string | null {
-  let matched: UrlRewriteRule | null = null;
-  let bestLen = 0;
-  for (const rule of rules) {
-    if (rule.prefix.length > bestLen && url.startsWith(rule.prefix)) {
-      matched = rule;
-      bestLen = rule.prefix.length;
+function longestMatchingPrefixLen(
+  url: string,
+  prefixes: readonly string[],
+  bestLen: number,
+): number {
+  let nextBest = bestLen;
+  for (const prefix of prefixes) {
+    if (prefix.length > nextBest && url.startsWith(prefix)) {
+      nextBest = prefix.length;
     }
   }
-  return matched === null ? null : `${matched.base}${url.slice(matched.prefix.length)}`;
+  return nextBest;
+}
+
+function applyLongestUrlRewrite(url: string, groups: readonly UrlRewriteGroup[]): string | null {
+  let matchedBase: string | null = null;
+  let bestLen = -1;
+  for (const group of groups) {
+    const groupBest = longestMatchingPrefixLen(url, group.prefixes, bestLen);
+    if (groupBest > bestLen) {
+      matchedBase = group.base;
+      bestLen = groupBest;
+    }
+  }
+  return matchedBase === null ? null : `${matchedBase}${url.slice(bestLen)}`;
 }
 
 function splitLinesPreservingEmpty(stdout: string): readonly string[] {
@@ -315,7 +398,7 @@ async function resolveConfiguredRemotePushUrls(
   globalArgs: readonly string[],
   runGit: ReadOnlyGitRunner,
 ): Promise<readonly string[] | null> {
-  if (record.hasVcs) return null;
+  if (record.hasCustomTransport) return null;
   const activeRaw = record.pushUrls.length > 0 ? record.pushUrls : record.urls;
   if (activeRaw.length === 0 || activeRaw.some((u) => u.length === 0)) return null;
   const remoteArg = remoteName.startsWith("-") ? ["--", remoteName] : [remoteName];
@@ -340,6 +423,12 @@ async function resolveAllPushTargetUrls(
   if (!cliTargetRes.ok) return null;
   const snapshot = await readPushConfigSnapshot(plan.globalArgs, runGit);
   if (snapshot === null) return null;
+  if (
+    cliTargetRes.recurseSubmodules === undefined &&
+    hasUnsafeConfigRecurseSubmodules(snapshot)
+  ) {
+    return null;
+  }
   const target =
     cliTargetRes.target !== undefined
       ? cliTargetRes.target
@@ -351,8 +440,8 @@ async function resolveAllPushTargetUrls(
     return resolveConfiguredRemotePushUrls(target, configured, plan.globalArgs, runGit);
   }
   const rewritten =
-    applyLongestUrlRewrite(target, snapshot.pushInsteadOfRules) ??
-    applyLongestUrlRewrite(target, snapshot.insteadOfRules) ??
+    applyLongestUrlRewrite(target, snapshot.pushInsteadOfGroups) ??
+    applyLongestUrlRewrite(target, snapshot.insteadOfGroups) ??
     target;
   return [rewritten];
 }
