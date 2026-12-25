@@ -4,7 +4,7 @@ import { toggleIdInSet } from "../agents/sidebar/use-sidebar-workspace.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { formatBlockCount, formatBlockName, isPartial, issueKey, type BlockKey, type OverviewItem, type WorkOverview } from "./work-overview-text.ts";
 import { OverviewBlock, OverviewNotice, isWaitingLit, type RetryControl } from "./WorkOverviewBlock.tsx";
-import { InProgressRow, JustMergedRow, QueuedRow, WaitingRow, type RowContext } from "./WorkOverviewRows.tsx";
+import { BeforeUpdateSection, InProgressRow, JustMergedRow, QueuedRow, WaitingRow, type RowContext } from "./WorkOverviewRows.tsx";
 
 type WorkOverviewState =
   | { readonly status: "loading" }
@@ -89,6 +89,7 @@ function OverviewContent(props: { readonly context: RowContext; readonly data: W
       locale={locale} blockKey={key} block={data[key]} rows={rows[key]} limit={ROW_LIMITS[key]} retry={retry}
       sectionRef={(node) => { sectionsRef.current[key] = node; }}
       isShowingAll={fullyShown.has(key)} onShowAll={() => { setFullyShown((previous) => new Set(previous).add(key)); }}
+      footer={key === "waiting" && data.waiting.status === "ok" ? <BeforeUpdateSection context={context} items={data.waiting.beforeUpdate} /> : null}
     />
   );
   return (

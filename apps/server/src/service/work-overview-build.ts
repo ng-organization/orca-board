@@ -2,7 +2,7 @@ import { gapsOf } from "./work-overview-gaps.ts";
 import { layOutWork } from "./work-overview-in-progress.ts";
 import { IssueBook, compareIssues, compareSince, compareValues, issueKey, valueOr } from "./work-overview-issues.ts";
 import type {
-  JustMergedItem, OverviewGap, OverviewIssueRef, ProjectId, WaitingItem, WorkOverview, WorkOverviewInput,
+  BeforeUpdateItem, JustMergedItem, OverviewGap, OverviewIssueRef, ProjectId, WaitingItem, WorkOverview, WorkOverviewInput,
 } from "./work-overview-types.ts";
 
 const okBlock = <Item>(items: Item[], gaps: OverviewGap[], unrecordedCount = 0) =>
@@ -17,46 +17,61 @@ function listWaitingAgents({ waitingAgents }: WorkOverviewInput, book: IssueBook
   return valueOr(waitingAgents, []).map(({ agentId, agentName, waitingKind, question, since, projectId, issueNumber }) => {
     const issue = refOrNull(book, projectId, issueNumber);
     return {
-      id: `agent/${agentId}`, kind: waitingKind, question: question ?? issue?.title ?? null, issue, agentName, since,
+      id: `agent/${agentId}`, kind: waitingKind, unrecorded: false, question: question ?? issue?.title ?? null, issue, agentName, since,
       target: { type: "agent", agentId },
     };
   });
 }
 
-function listOpenReports({ openReports, projects }: WorkOverviewInput, book: IssueBook): WaitingItem[] {
+function listOpenReports({ openReports, projects }: WorkOverviewInput, book: IssueBook): { items: WaitingItem[]; beforeUpdate: BeforeUpdateItem[] } {
   const liaisons = new Map(valueOr(projects, []).map((project) => [project.projectId, project.liaisonAgentId]));
-  return valueOr(openReports, []).map(({ id, agentId, agentName, question, reportedAt, projectId, issueNumber }) => {
+  const items: WaitingItem[] = [];
+  const beforeUpdate: BeforeUpdateItem[] = [];
+  for (const { id, agentId, agentName, question, reportedAt, projectId, issueNumber, kind, unrecorded, legacy } of valueOr(openReports, [])) {
+    if (legacy === true) {
+      beforeUpdate.push({ id: `report/${id}`, question, since: reportedAt });
+      continue;
+    }
     const issue = refOrNull(book, projectId, issueNumber);
     const answerer = (projectId === null ? null : liaisons.get(projectId)) ?? agentId;
     const issueTarget = issue === null ? null : { type: "issue" as const, projectId: issue.projectId, number: issue.number };
-    return {
-      id: `report/${id}`, kind: "answer", question, issue, agentName, since: reportedAt,
+    items.push({
+      id: `report/${id}`, kind: kind ?? "answer", unrecorded: unrecorded ?? false, question, issue, agentName, since: reportedAt,
       target: answerer === null ? issueTarget : { type: "agent", agentId: answerer },
-    };
-  });
+    });
+  }
+  return { items, beforeUpdate };
 }
 
 function listReviewIssues({ reviewIssues }: WorkOverviewInput, book: IssueBook): WaitingItem[] {
   return valueOr(reviewIssues, []).map(({ projectId, number, labeledAt }) => {
     const issue = book.ref({ projectId, number });
     return {
-      id: `review/${issueKey({ projectId, number })}`, kind: "review", question: issue.title, issue, agentName: null, since: labeledAt,
+      id: `review/${issueKey({ projectId, number })}`, kind: "review", unrecorded: false, question: issue.title, issue, agentName: null, since: labeledAt,
       target: { type: "issue", projectId, number },
     };
   });
 }
 
-/** Whatever keeps an agent from working comes first, then what only needs checking. */
+/** Whatever keeps an agent from working comes first, then unrecorded asks, then what only needs checking. */
 function buildWaiting(input: WorkOverviewInput, book: IssueBook): WorkOverview["waiting"] {
   const { waitingAgents, openReports, reviewIssues, projects } = input;
   const gaps = gapsOf(waitingAgents, openReports, reviewIssues, projects);
   if (!waitingAgents.ok && !openReports.ok && !reviewIssues.ok) return unavailable(gaps);
-  const longestFirst = (left: WaitingItem, right: WaitingItem): number => {
+  const longestFirst = (left: { readonly id: string; readonly since: string | null }, right: { readonly id: string; readonly since: string | null }): number => {
     const bySince = compareSince(left.since, right.since);
     return bySince === 0 ? compareValues(left.id, right.id) : bySince;
   };
-  const blocking = [...listWaitingAgents(input, book), ...listOpenReports(input, book)].toSorted(longestFirst);
-  return okBlock([...blocking, ...listReviewIssues(input, book).toSorted(longestFirst)], gaps);
+  const reports = listOpenReports(input, book);
+  const blocking = [...listWaitingAgents(input, book), ...reports.items.filter((item) => !item.unrecorded)].toSorted(longestFirst);
+  const unrecorded = reports.items.filter((item) => item.unrecorded).toSorted(longestFirst);
+  return {
+    status: "ok",
+    items: [...blocking, ...unrecorded, ...listReviewIssues(input, book).toSorted(longestFirst)],
+    beforeUpdate: reports.beforeUpdate.toSorted(longestFirst),
+    gaps,
+    unrecordedCount: 0,
+  };
 }
 
 /** Latest first, unknown times last. */

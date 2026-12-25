@@ -54,22 +54,50 @@ const OverviewTargetSchema = z.discriminatedUnion("type", [
 ]);
 
 /** Built from opaque ids only, so that no machine name can get in. */
+const ReportWaitingIdSchema = z.templateLiteral(["report/", z.string().regex(/^[A-Za-z0-9_-]+$/u)]);
+
 const WaitingItemIdSchema = z.union([
   z.templateLiteral(["agent/", AgentIdSchema]),
-  z.templateLiteral(["report/", z.string().regex(/^[A-Za-z0-9_-]+$/u)]),
+  ReportWaitingIdSchema,
   z.templateLiteral(["review/", ProjectIdSchema, "#", z.string().regex(/^[1-9][0-9]*$/u)]),
 ]);
 
 const WaitingItemSchema = z.strictObject({
   /** Stays the same from one query to the next. */
   id: WaitingItemIdSchema,
-  kind: z.enum([...WAITING_KINDS, "review"]),
+  kind: z.enum([...WAITING_KINDS, "act", "review"]),
+  /** True when the reported issue finished without a recorded answer; it stays listed until answered. */
+  unrecorded: z.boolean(),
   question: z.string().nullable(),
   issue: OverviewIssueRefSchema.nullable(),
   agentName: z.string().nullable(),
   since: IsoTimestampSchema.nullable(),
   target: OverviewTargetSchema.nullable(),
 });
+
+/** A decision report left over from before answers could be recorded. */
+const BeforeUpdateItemSchema = z.strictObject({
+  id: ReportWaitingIdSchema,
+  question: z.string(),
+  since: IsoTimestampSchema,
+});
+
+const WaitingBlockSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("ok"),
+    items: z.array(WaitingItemSchema),
+    /** Reports from before answers could be recorded; never counted in `items`. */
+    beforeUpdate: z.array(BeforeUpdateItemSchema),
+    /** Sources missing from `items`; empty when nothing is missing. */
+    gaps: z.array(OverviewGapSchema),
+    /** Journal entries not written yet; 0 for blocks that do not list the journal. */
+    unrecordedCount: z.number().int().nonnegative(),
+  }),
+  z.strictObject({
+    status: z.literal("unavailable"),
+    gaps: z.array(OverviewGapSchema).min(1),
+  }),
+]);
 
 const OverviewProgressSchema = z.strictObject({
   stage: JournalStageSchema,
@@ -119,7 +147,7 @@ const JustMergedItemSchema = z.strictObject({
 
 const WorkOverviewSchema = z.strictObject({
   generatedAt: IsoTimestampSchema,
-  waiting: overviewBlock(WaitingItemSchema),
+  waiting: WaitingBlockSchema,
   inProgress: overviewBlock(InProgressItemSchema),
   queued: overviewBlock(QueuedItemSchema),
   justMerged: overviewBlock(JustMergedItemSchema),

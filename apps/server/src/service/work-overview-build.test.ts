@@ -34,7 +34,7 @@ const SCENE: Readonly<Partial<Record<SourceName, Fields>>> = {
 
 it("真的没有：四块都是「查到了、零条」，几点查的照传进来的写", async () => {
   const empty = okBlock([]);
-  expect(await buildOverview({ now: at(77) })).toEqual({ generatedAt: at(77), waiting: empty, inProgress: empty, queued: empty, justMerged: empty });
+  expect(await buildOverview({ now: at(77) })).toEqual({ generatedAt: at(77), waiting: { ...empty, beforeUpdate: [] }, inProgress: empty, queued: empty, justMerged: empty });
 });
 
 it("规则 5：排队的等紧挨着的前一张做完，前面没有的写「不知道」；已经在做的不再列，后一张仍等它", async () => {

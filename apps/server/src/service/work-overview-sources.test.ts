@@ -5,7 +5,7 @@ import { WORK_GROUPS_INDEX_DOC_NAME, workGroupRosterDocName } from "@orca-board/
 import { expect, it } from "vitest";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import {
-  HOUR_MS, INBOX_GAP, JOURNAL_GAP, MINUTE_MS, OTHER_PROJECT, OverviewWorld, PROJECT, TERMINALS_GAP, ago, down, itemsOf, ok,
+  HOUR_MS, JOURNAL_GAP, MINUTE_MS, OTHER_PROJECT, OverviewWorld, PROJECT, TERMINALS_GAP, ago, down, itemsOf, ok,
   type FakeAgent,
 } from "./work-overview-sources-test-fixture.ts";
 
@@ -85,8 +85,8 @@ it("终端连接断了、看板还留着旧样子：等你的 AI 和项目都要
   expect(groupQueues).toEqual(down(TERMINALS_GAP));
 });
 
-it("收件箱还没接：一律是整个断了，不返回空", async () => {
-  expect((await new OverviewWorld().load()).openReports).toEqual(down(INBOX_GAP));
+it("收件箱接上后：没有工作组且调度收件箱为空时返回空列表且无缺口", async () => {
+  expect((await new OverviewWorld().load()).openReports).toEqual(ok([]));
 });
 
 it.each([

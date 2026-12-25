@@ -61,7 +61,7 @@ export const merged = (ref: IssueRef, minutes: number | null): JustMergedItem =>
   ({ issue: ref, prNumber: ref.number + 1, mergedAt: minutes === null ? null : minutesAgo(minutes) });
 /** `id` 照接口的格式：`agent/m1:t_1`、`report/7`、`review/<项目>#704`。 */
 export const waiting = (id: WaitingItem["id"], fields: Partial<WaitingItem>): WaitingItem => ({
-  id, kind: "answer", question: null, issue: null, agentName: null, since: minutesAgo(5),
+  id, kind: "answer", unrecorded: false, question: null, issue: null, agentName: null, since: minutesAgo(5),
   target: { type: "agent", agentId: "m1:t_liaison" }, ...fields,
 });
 
@@ -71,10 +71,19 @@ export const found = <Item>(items: Item[], gaps: Gap[] = [], unrecordedCount = 0
   ({ status: "ok", items, gaps, unrecordedCount });
 export const lost = (...gaps: Gap[]): { status: "unavailable"; gaps: Gap[] } => ({ status: "unavailable", gaps });
 
+type OverviewInput = Partial<Omit<WorkOverview, "generatedAt" | "waiting">> & {
+  readonly waiting?: WorkOverview["waiting"] | Omit<Extract<WorkOverview["waiting"], { status: "ok" }>, "beforeUpdate">;
+};
+
 /** 没写的块都是「查到了、零条」。 */
-export function overview(blocks: Partial<Omit<WorkOverview, "generatedAt">>): WorkOverview {
+export function overview(blocks: OverviewInput): WorkOverview {
+  const waitingBlock = blocks.waiting ?? found([]);
+  const normalizedWaiting = waitingBlock.status === "ok" && !("beforeUpdate" in waitingBlock)
+    ? { ...waitingBlock, beforeUpdate: [] }
+    : waitingBlock;
   return WorkOverviewSchema.parse({
-    generatedAt: minutesAgo(3), waiting: found([]), inProgress: found([]), queued: found([]), justMerged: found([]), ...blocks,
+    generatedAt: minutesAgo(3), waiting: normalizedWaiting,
+    inProgress: blocks.inProgress ?? found([]), queued: blocks.queued ?? found([]), justMerged: blocks.justMerged ?? found([]),
   });
 }
 

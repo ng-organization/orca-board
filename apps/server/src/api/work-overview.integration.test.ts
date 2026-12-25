@@ -137,16 +137,19 @@ it("四块各摆一条，接口返回的跟摆的一致；组解散后刚做完�
   const overview = parseJson(text, WorkOverviewSchema);
   expect({ ...overview, generatedAt: null }).toEqual({
     generatedAt: null,
-    waiting: okBlock([
-      {
-        id: `agent/${asker.id}`, kind: "answer", question: "旧的 ~/cache 还要不要？", issue: issueRef(101, "进度总览的取数和缓存"), agentName: "写取数的",
-        since: asker.statusSince, target: { type: "agent", agentId: asker.id },
-      },
-      {
-        id: `review/${PROJECT_ID}#95`, kind: "review", question: "样子图等你看", issue: issueRef(95, "样子图等你看"), agentName: null,
-        since: labeledAt, target: { type: "issue", projectId: PROJECT_ID, number: 95 },
-      },
-    ], [{ source: "inbox", projectId: null, githubReason: null }]),
+    waiting: {
+      ...okBlock([
+        {
+          id: `agent/${asker.id}`, kind: "answer", unrecorded: false, question: "旧的 ~/cache 还要不要？", issue: issueRef(101, "进度总览的取数和缓存"), agentName: "写取数的",
+          since: asker.statusSince, target: { type: "agent", agentId: asker.id },
+        },
+        {
+          id: `review/${PROJECT_ID}#95`, kind: "review", unrecorded: false, question: "样子图等你看", issue: issueRef(95, "样子图等你看"), agentName: null,
+          since: labeledAt, target: { type: "issue", projectId: PROJECT_ID, number: 95 },
+        },
+      ]),
+      beforeUpdate: [],
+    },
     inProgress: okBlock([{
       issue: issueRef(101, "进度总览的取数和缓存"), progress: { stage: "coding", since: startedAt, precision: "exact" }, children: [], childrenTotal: 0,
     }]),
