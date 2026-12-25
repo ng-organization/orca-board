@@ -6,10 +6,10 @@ import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
-import { commitTestFile, createIsolatedToolBin, runRealGit, spawnCommand, writeExecutableScript } from "../testing/fixtures/guard-runner.ts";
+import { commitTestFile, createIsolatedToolBin, runRealGit, spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 
-export const REPO_ROOT: string = resolve(import.meta.dirname, "../..");
-export const REAL_CHECK_PUSH_ENTRY: string = join(REPO_ROOT, "tools/quality/check-push.ts");
+export const REPO_ROOT: string = resolve(import.meta.dirname, "../../..");
+export const REAL_CHECK_PUSH_ENTRY: string = join(REPO_ROOT, "tools/quality/push/check-push.ts");
 export const ALL_STEPS = ["lint", "unused", "dup", "layout", "glossary", "deps", "typecheck-root", "typecheck-board"] as const;
 export type StepId = (typeof ALL_STEPS)[number];
 
@@ -137,6 +137,7 @@ async function seedTemplateGitHistory(gitBin: string, root: string, href: string
   await runRealGit(gitBin, root, ["init", "-q", "-b", "main", repoDir], env);
   await runRealGit(gitBin, repoDir, ["remote", "add", "origin", "../origin.git"], env);
   await writeFilesMap(repoDir, {
+    ".git/info/exclude": "/tools/quality/push/check-push*.ts\n!/tools/quality/push/*.test.ts\n!/tools/quality/push/*-test-fixture.ts\n",
     ".gitignore": "node_modules\n",
     "GLOSSARY.md": "# orca-board\n",
     "tools/quality/knip.json": "{}\n",
@@ -178,9 +179,10 @@ async function seedTemplateGitHistory(gitBin: string, root: string, href: string
 
 export async function copyRealCheckPushModules(repoDir: string): Promise<boolean> {
   if (!existsSync(REAL_CHECK_PUSH_ENTRY)) return false;
-  for (const entry of readdirSync(join(REPO_ROOT, "tools/quality"))) {
+  await mkdir(join(repoDir, "tools/quality/push"), { recursive: true });
+  for (const entry of readdirSync(join(REPO_ROOT, "tools/quality/push"))) {
     const ok = entry.startsWith("check-push") && entry.endsWith(".ts") && !entry.endsWith(".test.ts") && !entry.endsWith("-test-fixture.ts");
-    if (ok) await cp(join(REPO_ROOT, "tools/quality", entry), join(repoDir, "tools/quality", entry));
+    if (ok) await cp(join(REPO_ROOT, "tools/quality/push", entry), join(repoDir, "tools/quality/push", entry));
   }
   return true;
 }
@@ -233,7 +235,7 @@ export async function runCheckPush(
   await writeFilesMap(isolated.probeDir, { "plan.json": `${JSON.stringify(options?.plan ?? {})}\n`, "invocations.jsonl": "", "pnpm-calls.jsonl": "" });
   await options?.beforeSpawn?.(targetRepo);
   await mkdir(join(isolated.runRoot, "home"), { recursive: true });
-  const cmd = options?.wrapperCommand ?? [process.execPath, "tools/quality/check-push.ts"];
+  const cmd = options?.wrapperCommand ?? [process.execPath, "tools/quality/push/check-push.ts"];
   const res = await spawnCommand({ bin: cmd[0], args: cmd.slice(1), cwd: targetRepo, env: buildIsolatedEnv(isolated) });
   const invRaw = await readFile(join(isolated.probeDir, "invocations.jsonl"), "utf8");
   const pnpmRaw = await readFile(join(isolated.probeDir, "pnpm-calls.jsonl"), "utf8");

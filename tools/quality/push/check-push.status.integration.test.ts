@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { runRealGit } from "../testing/fixtures/guard-runner.ts";
+import { runRealGit } from "../../testing/fixtures/guard-runner.ts";
 import {
   ALL_STEPS,
   REAL_CHECK_PUSH_ENTRY,
@@ -189,11 +189,11 @@ it("性质：不管哪几步红、哪几步绿及何种失败形态，八步都�
 it("全绿与配置对齐：直接 node 跑八步全过退出 0，每步命令参数、CI 环境变量与 package.json check:push 简称一致且不经 pnpm", async () => {
   const pkgRaw = await readFile(join(REPO_ROOT, "package.json"), "utf8");
   const { scripts } = parseJson(pkgRaw, PackageScriptsSchema);
-  expect(scripts["check:push"]).toMatch(/^(?:node tools\/run-with-ci-env\.ts )?node tools\/quality\/check-push\.ts$/u);
+  expect(scripts["check:push"]).toMatch(/^(?:node tools\/run-with-ci-env\.ts )?node tools\/quality\/push\/check-push\.ts$/u);
 
   const isolated = await prepareIsolatedRun(suite);
   const result = await runCheckPush(isolated);
-  expect(result.entryExists, "缺少 tools/quality/check-push.ts").toBe(true);
+  expect(result.entryExists, "缺少 tools/quality/push/check-push.ts").toBe(true);
   expect(result.pnpmCalls).toEqual([]);
   expect(result.exitCode, result.output).toBe(0);
   expect([...new Set(result.invocations.map((i) => i.step))].sort()).toEqual([...ALL_STEPS].sort());
@@ -228,7 +228,7 @@ it.each(ALL_STEPS)("单子第 1 / 4 条：步骤 %s 单独有毛病（含子进�
   const result = await runCheckPush(isolated, {
     plan: { [failingStep]: { kind: "exit", code: 1, message: marker } },
   });
-  expect(result.entryExists, "缺少 tools/quality/check-push.ts").toBe(true);
+  expect(result.entryExists, "缺少 tools/quality/push/check-push.ts").toBe(true);
   expect(result.pnpmCalls).toEqual([]);
   expect(result.exitCode).not.toBe(0);
   expect([...new Set(result.invocations.map((i) => i.step))].sort()).toEqual([...ALL_STEPS].sort());
@@ -246,7 +246,7 @@ it("单子第 2 条：多步（lint、重复率、词汇、看板类型检查）
       "typecheck-board": { kind: "exit", code: 2, message: "apps/board/src/BoardView.tsx:1:9 MULTI_E4" },
     },
   });
-  expect(result.entryExists, "缺少 tools/quality/check-push.ts").toBe(true);
+  expect(result.entryExists, "缺少 tools/quality/push/check-push.ts").toBe(true);
   expect(result.exitCode).not.toBe(0);
   expect([...new Set(result.invocations.map((i) => i.step))].sort()).toEqual([...ALL_STEPS].sort());
   expect(["MULTI_E1", "MULTI_E2", "MULTI_E3", "MULTI_E4"].every((m) => result.output.includes(m))).toBe(true);
@@ -265,7 +265,7 @@ it("单子第 4 条（防吞失败）：子进程被信号杀掉或可执行文�
     },
     beforeSpawn: (dir) => applySabotage(dir, sabotage),
   });
-  expect(result.entryExists, "缺少 tools/quality/check-push.ts").toBe(true);
+  expect(result.entryExists, "缺少 tools/quality/push/check-push.ts").toBe(true);
   expect(result.pnpmCalls).toEqual([]);
   expect(result.exitCode).not.toBe(0);
   expect([...detectReportedFailedSteps(result.output)].sort()).toEqual(

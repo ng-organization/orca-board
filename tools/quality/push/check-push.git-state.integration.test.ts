@@ -2,7 +2,7 @@
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { runRealGit } from "../testing/fixtures/guard-runner.ts";
+import { runRealGit } from "../../testing/fixtures/guard-runner.ts";
 import {
   ALL_STEPS,
   collectLintedTargets,
@@ -40,7 +40,7 @@ it("有没提交的改动时：说清查的是什么且不改任何文件，未�
   });
   const afterPorcelain = await runRealGit(gitBin, isolated.repoDir, ["status", "--porcelain"], gitEnv);
 
-  expect(red.entryExists, "缺少 tools/quality/check-push.ts").toBe(true);
+  expect(red.entryExists, "缺少 tools/quality/push/check-push.ts").toBe(true);
   expect(afterPorcelain).toBe(beforePorcelain);
   expect(red.exitCode).not.toBe(0);
   expect(red.output).toMatch(/未提交|工作目录|没提交|uncommitted|working/iu);
@@ -70,7 +70,7 @@ it("没有改过任何代码文件时：不起 eslint 扫全仓或扫文档并�
 
   const green = await runCheckPush(isolated);
   const nonLintSteps = ALL_STEPS.filter((s) => s !== "lint");
-  expect(green.entryExists, "缺少 tools/quality/check-push.ts").toBe(true);
+  expect(green.entryExists, "缺少 tools/quality/push/check-push.ts").toBe(true);
   expect(green.exitCode, green.output).toBe(0);
   expect(green.invocations.filter((i) => i.step === "lint")).toEqual([]);
   expect([...new Set(green.invocations.map((i) => i.step))].sort()).toEqual([...nonLintSteps].sort());
@@ -88,7 +88,7 @@ it("拿不到 origin/main（缺远端引用或无共同祖先）时：明确报�
   await mkdir(gitEnv1.HOME, { recursive: true });
   await runRealGit(missingRef.suite.realGitPath, missingRef.repoDir, ["update-ref", "-d", "refs/remotes/origin/main"], gitEnv1);
   const resMissing = await runCheckPush(missingRef);
-  expect(resMissing.entryExists, "缺少 tools/quality/check-push.ts").toBe(true);
+  expect(resMissing.entryExists, "缺少 tools/quality/push/check-push.ts").toBe(true);
   expect(resMissing.exitCode).not.toBe(0);
   expect(resMissing.output).toContain("origin/main");
 
