@@ -5,6 +5,7 @@ import {
   ConversationEventSchema,
   GetConversationOutputSchema,
 } from "@orca-board/contract";
+import { zhCnMessages } from "@orca-board/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
@@ -12,8 +13,13 @@ import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { createConversationStore, type ConversationStore } from "../session/conversation-store.ts";
 import { ConversationMessageList } from "../messages/ConversationMessageList.tsx";
 
+const originalMatchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia");
+
 afterEach(() => {
   cleanup();
+  if (originalMatchMedia !== undefined) {
+    Object.defineProperty(window, "matchMedia", originalMatchMedia);
+  }
 });
 
 function createWorkingAgent() {
@@ -324,4 +330,205 @@ it("keeps scroll pinned to bottom on queue updates and when container height shr
   } finally {
     Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: OriginalResizeObserver });
   }
+});
+
+const PILL_LABEL = zhCnMessages["conversation.jump_to_latest"];
+const REALISTIC_REPLY = `**结论。**后文继续说明收起内容后的跟底行为，全角标点「引号」、《书名》；以及中英混排 mixed English 内容。\n\n${"这是一段用于验证收起输出时跟底行为的中文长段落 long paragraph coverage。".repeat(6)}`;
+const COLLAPSIBLE_OUTPUT = Array.from(
+  Array.from({ length: 12 }).keys(),
+  (idx) => `输出第 ${String(idx + 1)} 行：测试日志 output line ${String(idx + 1)}`,
+).join("\n");
+const COLLAPSE_CLIENT_HEIGHT = 400;
+const COLLAPSE_INITIAL_SCROLL_HEIGHT = 900;
+
+function mockCoarseTouchPointer(): void {
+  const noop = (): void => undefined;
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (query: string) => ({
+      matches: ["(pointer: coarse)", "(any-pointer: coarse)", "(hover: none)"].includes(query),
+      media: query,
+      onchange: null,
+      addEventListener: noop,
+      removeEventListener: noop,
+      addListener: noop,
+      removeListener: noop,
+      dispatchEvent: () => false,
+    }),
+  });
+}
+
+function tapTouchElement(el: HTMLElement): void {
+  const at = { clientX: 80, clientY: 160 };
+  fireEvent.touchStart(el, { touches: [at], changedTouches: [at] });
+  fireEvent.pointerDown(el, { pointerType: "touch", ...at });
+  fireEvent.touchEnd(el, { changedTouches: [at] });
+  fireEvent.pointerUp(el, { pointerType: "touch", ...at });
+  fireEvent.mouseDown(el, at);
+  fireEvent.mouseUp(el, at);
+  fireEvent.click(el, at);
+}
+
+function createCollapsibleScrollStore(): ConversationStore {
+  const store = createConversationStore();
+  store.applyInitialPage(
+    GetConversationOutputSchema.parse({
+      agentId: "m1:t1",
+      serverTime: "2026-12-16T08:00:05.000Z",
+      conversationSeq: 1,
+      hasPreviousSessions: false,
+      mode: "conversation",
+      sessionId: "sess-scroll",
+      isCurrentSession: true,
+      blocks: [
+        {
+          id: "b-rich",
+          sessionId: "sess-scroll",
+          timestamp: "2026-12-16T08:00:01.000Z",
+          kind: "assistant_reply",
+          text: REALISTIC_REPLY,
+          isError: false,
+          truncated: false,
+          outputId: null,
+        },
+        {
+          ...makeRunningToolPayload("t-collapsible", "succeeded"),
+          outputPreview: COLLAPSIBLE_OUTPUT,
+          outputTotalBytes: COLLAPSIBLE_OUTPUT.length,
+        },
+      ],
+      olderCursor: null,
+      hasMoreOlder: false,
+    }),
+  );
+  return store;
+}
+
+function mountExpandedToolAtBottom() {
+  mockCoarseTouchPointer();
+  const store = createCollapsibleScrollStore();
+  const harness = mountScrollHarness(store);
+  const metrics = { scrollHeight: COLLAPSE_INITIAL_SCROLL_HEIGHT, top: 0 };
+  const bottomTop = (): number => Math.max(0, metrics.scrollHeight - COLLAPSE_CLIENT_HEIGHT);
+  Object.defineProperty(harness.scroller, "clientHeight", {
+    configurable: true,
+    get: () => COLLAPSE_CLIENT_HEIGHT,
+  });
+  Object.defineProperty(harness.scroller, "scrollHeight", {
+    configurable: true,
+    get: () => metrics.scrollHeight,
+  });
+  Object.defineProperty(harness.scroller, "scrollTop", {
+    configurable: true,
+    get: () => metrics.top,
+    set: (value: number) => {
+      metrics.top = Math.min(Math.max(0, value), bottomTop());
+    },
+  });
+
+  // Expand the real tool output first, then report scroll at bottom.
+  tapTouchElement(screen.getByTestId("tool-toggle-t-collapsible"));
+  expect(screen.queryByTestId("tool-call-body-t-collapsible")).not.toBeNull();
+  harness.scroller.scrollTop = bottomTop();
+  fireEvent.scroll(harness.scroller);
+
+  return {
+    store,
+    scroller: harness.scroller,
+    sync: harness.sync,
+    bottomTop,
+    collapseWithoutScroll: async (shrinkPx: number) => {
+      tapTouchElement(screen.getByTestId("tool-toggle-t-collapsible"));
+      expect(screen.queryByTestId("tool-call-body-t-collapsible")).toBeNull();
+      metrics.scrollHeight -= shrinkPx;
+      // Mirror browser clamping when content shrinks, without emitting scroll or ResizeObserver.
+      harness.scroller.scrollTop = bottomTop();
+      await Promise.resolve();
+    },
+    pushReplyWithoutScroll: (seq: number, growPx: number) => {
+      metrics.scrollHeight += growPx;
+      store.applyEvent(
+        ConversationEventSchema.parse({
+          kind: "conversation_blocks_appended",
+          seq,
+          serverTime: "2026-12-16T08:00:09.000Z",
+          agentId: "m1:t1",
+          sessionId: "sess-scroll",
+          blocks: [
+            {
+              id: `b-new-${String(seq)}`,
+              sessionId: "sess-scroll",
+              timestamp: "2026-12-16T08:00:09.000Z",
+              kind: "assistant_reply",
+              text: `**新进展。**追加中英混排内容 streamed reply ${String(seq)}。`,
+              isError: false,
+              truncated: false,
+              outputId: null,
+            },
+          ],
+        }),
+      );
+      harness.sync();
+    },
+    updateReplyWithoutScroll: (seq: number, growPx: number) => {
+      metrics.scrollHeight += growPx;
+      store.applyEvent(
+        ConversationEventSchema.parse({
+          kind: "conversation_block_updated",
+          seq,
+          serverTime: "2026-12-16T08:00:10.000Z",
+          agentId: "m1:t1",
+          sessionId: "sess-scroll",
+          block: {
+            id: "b-rich",
+            sessionId: "sess-scroll",
+            timestamp: "2026-12-16T08:00:01.000Z",
+            kind: "assistant_reply",
+            text: `${REALISTIC_REPLY}\n\n流式补充内容 streamed update ${String(seq)}`,
+            isError: false,
+            truncated: false,
+            outputId: null,
+          },
+        }),
+      );
+      harness.sync();
+    },
+  };
+}
+
+// 性质（标准 1）：停在底部收起工具输出（scrollHeight 与 scrollTop 同降且无 scroll / 尺寸回调）后，
+// 无论收起高度与新增高度谁大谁小，只要新增高出 64px 以上，都应跟到新底边且不冒「有新消息」。
+const COLLAPSE_AND_GROW_SAMPLES = [
+  { label: "收起大于新增（净变矮）", collapsePx: 100, growPx: 70 },
+  { label: "收起等于新增（总高度相互抵消）", collapsePx: 120, growPx: 120 },
+  { label: "收起小于新增（净变高）", collapsePx: 80, growPx: 150 },
+  { label: "收起大段输出后小幅新增", collapsePx: 300, growPx: 80 },
+  { label: "收起后大幅涌入新内容", collapsePx: 200, growPx: 320 },
+] as const;
+
+it.each(COLLAPSE_AND_GROW_SAMPLES)(
+  "标准1 性质：停在底部收起工具输出同帧来超 64px 新内容时跟到新底边且不出「有新消息」（$label）",
+  async ({ collapsePx, growPx }) => {
+    const view = mountExpandedToolAtBottom();
+    await view.collapseWithoutScroll(collapsePx);
+    view.pushReplyWithoutScroll(2, growPx);
+    expect(view.scroller.scrollTop).toBe(view.bottomTop());
+    expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
+  },
+);
+
+it("标准1 例子：收起长输出同帧新增 65px（刚超 64px 阈值）仍跟到新底边且不出「有新消息」", async () => {
+  const view = mountExpandedToolAtBottom();
+  await view.collapseWithoutScroll(240);
+  view.pushReplyWithoutScroll(2, 65);
+  expect(view.scroller.scrollTop).toBe(view.bottomTop());
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
+});
+
+it("标准1 例子：收起长输出同帧发生等高流式内容更新（总高度抵消）仍跟到新底边且不出「有新消息」", async () => {
+  const view = mountExpandedToolAtBottom();
+  await view.collapseWithoutScroll(180);
+  view.updateReplyWithoutScroll(2, 180);
+  expect(view.scroller.scrollTop).toBe(view.bottomTop());
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
 });

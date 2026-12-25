@@ -178,3 +178,54 @@ it.each(NO_SELECTION_CASES)("#870 标准4 $label 时 isWorking 变化、追加�
   expect(view.bottomTop()).toBe(AT_BOTTOM_SCROLL_TOP_PX + 3 * GROWTH_PX);
   expect(queryPill()).toBeNull();
 });
+
+// 性质（标准 2）：选区暂停期间来了新内容，只要取消选区前位置已被往上挪超 64px（即使 scroll 事件尚未到达），
+// 无论期间新内容长高多少、挪走了多少、以何种方式取消选区，都不得拽回底部，「有新消息」必须保留。
+const UNREPORTED_SCROLL_UP_CASES = POINTERS.flatMap((pointer) => [
+  { pointer, label: "新增 1 段且刚超 64px 阈值", growSteps: 1, movedUpPx: 65 },
+  { pointer, label: "新增 1 段且往上挪 120px", growSteps: 1, movedUpPx: 120 },
+  { pointer, label: "新增 2 段且往上挪 80px", growSteps: 2, movedUpPx: 80 },
+  { pointer, label: "新增 3 段且往上挪 160px", growSteps: 3, movedUpPx: 160 },
+]);
+
+const UNREPORTED_RELEASE_CASES = POINTERS.flatMap((pointer) => [
+  { pointer, label: "选区清空", release: clearSelection },
+  { pointer, label: "选区折叠成光标", release: collapseInReply },
+  { pointer, label: "选区移出消息区", release: selectOutsideMessages },
+]);
+
+it.each(UNREPORTED_SCROLL_UP_CASES)(
+  "标准2 性质：选区暂停推新内容后未报 scroll 往上挪超 64px，取消选区不拽回底部且保留「有新消息」（$label，$pointer）",
+  ({ pointer, growSteps, movedUpPx }) => {
+    mockPointer(pointer);
+    const view = mount("working");
+    selectInReply(pointer, BOLD_PICK);
+    for (let i = 0; i < growSteps; i += 1) {
+      view.run("append");
+    }
+    expect(queryPill()).not.toBeNull();
+    const targetTop = AT_BOTTOM_SCROLL_TOP_PX - movedUpPx;
+    // Set scrollTop without calling settle(), so no scroll event is dispatched before selectionchange.
+    view.scroller.scrollTop = targetTop;
+    selectionChanged(clearSelection);
+    view.settle();
+    expect(view.scroller.scrollTop).toBe(targetTop);
+    expect(queryPill()).not.toBeNull();
+  },
+);
+
+it.each(UNREPORTED_RELEASE_CASES)(
+  "标准2 例子：选区暂停推新内容后 scrollTop 调小到 40（无 scroll）并$label，位置不动且「有新消息」还在（$pointer）",
+  ({ pointer, release }) => {
+    mockPointer(pointer);
+    const view = mount("working");
+    selectInReply(pointer, BOLD_PICK);
+    view.run("append");
+    expect(queryPill()).not.toBeNull();
+    view.scroller.scrollTop = USER_SCROLLED_UP_TOP_PX;
+    selectionChanged(release);
+    view.settle();
+    expect(view.scroller.scrollTop).toBe(USER_SCROLLED_UP_TOP_PX);
+    expect(queryPill()).not.toBeNull();
+  },
+);
