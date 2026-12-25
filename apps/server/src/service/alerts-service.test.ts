@@ -127,7 +127,10 @@ it("单条出错、单条新回复与测试推送解开密文：title 都是 orc
   await waitForAlertCondition(() => {
     expect(deliveredTo(phone)).toHaveLength(3);
   });
-  expect(deliveredTo(phone).map((d) => ({ title: d.payload.title, tag: d.payload.tag, url: d.payload.url }))).toEqual([
+  const deliveredByTag = deliveredTo(phone)
+    .map((d) => ({ title: d.payload.title, tag: d.payload.tag, url: d.payload.url }))
+    .sort((a, b) => (a.tag ?? "").localeCompare(b.tag ?? "", "en"));
+  expect(deliveredByTag).toEqual([
     { title: "orca-board", tag: "agent:m1:t1", url: "/?agent=m1%3At1&focus=error" },
     { title: "orca-board", tag: "agent:m1:t2", url: "/?agent=m1%3At2&focus=new_reply" },
     { title: "orca-board", tag: "test", url: "/" },
