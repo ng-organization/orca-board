@@ -323,7 +323,7 @@ describe("#1537 延迟发送与撤回（假时钟）", () => {
 
     let shouldFail = false;
     const rigFail = await createRig([askEntry("e2", WORKER, false)], {
-      send: (params) => (shouldFail ? Promise.reject(new Error(`failed: ${params.text}`)) : Promise.resolve()),
+      send: (params) => (shouldFail ? Promise.reject(new Error(`failed: ${params.text}`)) : Promise.resolve({ turn: 1 })),
     });
     await rigFail.service.answer(OWNER, { entryId: "e2", text: SECRET, undoable: true });
     shouldFail = true;
@@ -340,7 +340,7 @@ describe("#1537 延迟发送与撤回（假时钟）", () => {
 
   it("抄送对接失败：照样算送到，copiedToLiaison 为 false", async () => {
     const rig = await createRig([askEntry("e1", WORKER, false)], {
-      send: (params) => (params.terminal === LIAISON ? Promise.reject(new Error("liaison offline")) : Promise.resolve()),
+      send: (params) => (params.terminal === LIAISON ? Promise.reject(new Error("liaison offline")) : Promise.resolve({ turn: 1 })),
     });
     const res = await rig.service.answer(OWNER, { entryId: "e1", text: SECRET });
     expect(res).toMatchObject({ ok: true, output: { status: "answered", entry: { answer: { deliveredTo: WORKER, viaLiaison: false, copiedToLiaison: false } } } });
