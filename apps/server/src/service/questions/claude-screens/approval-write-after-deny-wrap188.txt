@@ -1,0 +1,6 @@
+@@ approval-write-after-deny-long 1-6
+  Did not run 1 call
+  ⎿  $ echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+     > made-redirect-output.txt
+  ⎿  Interrupted · What should Claude do instead?
+@@ approval-write-after-deny-long 11-29
