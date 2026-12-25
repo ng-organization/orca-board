@@ -23,6 +23,7 @@ import { promisify } from "node:util";
 import { parseJson } from "@orca-board/contract";
 import { resolveRuntimePaths } from "@orca-board/host-runtime";
 import { parse as parseToml } from "smol-toml";
+import { vi } from "vitest";
 import { z } from "zod";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
@@ -323,6 +324,10 @@ export function namesAnyPid(text: string, pids: ReadonlySet<number>): boolean {
   return [...pids].some((pid) => new RegExp(`(?<![0-9])${String(pid)}(?![0-9])`, "u").test(text));
 }
 
+const DISPOSE_MAIN_WAIT_MS = 5_000;
+const DISPOSE_GROUP_WAIT_MS = 5_000;
+const DISPOSE_POLL_INTERVAL_MS = 20;
+
 function killGroup(pid: number): void {
   try {
     process.kill(-pid, "SIGKILL");
@@ -331,12 +336,51 @@ function killGroup(pid: number): void {
   }
 }
 
+function isGroupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === "ESRCH") return false;
+    throw err;
+  }
+}
+
+async function waitForMainExit(suites: readonly Suite[], timeoutMs: number): Promise<void> {
+  if (suites.length === 0) return;
+  try {
+    await vi.waitFor(
+      () => {
+        if (suites.some((suite) => suite.exitCode() === undefined)) {
+          throw new Error("waiting for suite main processes to exit");
+        }
+      },
+      { timeout: timeoutMs, interval: DISPOSE_POLL_INTERVAL_MS },
+    );
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message === "waiting for suite main processes to exit") return;
+    throw err;
+  }
+}
+
+async function waitForGroupEmpty(suite: Suite, timeoutMs: number): Promise<void> {
+  await vi.waitFor(
+    () => {
+      if (isGroupAlive(suite.pid)) {
+        throw new Error(
+          `process group ${String(suite.pid)} (suite ${suite.name}) still alive after ${String(timeoutMs)}ms`,
+        );
+      }
+    },
+    { timeout: timeoutMs, interval: DISPOSE_POLL_INTERVAL_MS },
+  );
+}
+
 export async function disposeWorkspace(ws: Workspace): Promise<void> {
   for (const suite of ws.suites) await release(ws, suite.name);
-  for (const suite of ws.suites) {
-    if (suite.exitCode() === undefined) killGroup(suite.pid);
-  }
-  await Promise.allSettled(ws.suites.map(async (suite) => suite.exited));
+  await waitForMainExit(ws.suites, DISPOSE_MAIN_WAIT_MS);
+  for (const suite of ws.suites) killGroup(suite.pid);
+  await Promise.all(ws.suites.map(async (suite) => waitForGroupEmpty(suite, DISPOSE_GROUP_WAIT_MS)));
   if (isAbsolute(ws.root) && basename(ws.root).startsWith(WORK_PREFIX)) {
     await rm(ws.root, { recursive: true, force: true });
   }
