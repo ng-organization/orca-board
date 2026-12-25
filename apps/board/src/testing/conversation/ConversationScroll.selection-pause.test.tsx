@@ -322,3 +322,21 @@ it.each(SCROLL_UP_AFTER_RESIZE_CASES)(
     expect(queryPill()).not.toBeNull();
   },
 );
+
+it("标准3 选区暂停期间内容变矮把 scrollTop 压低超 64px、之后又来新内容（人没翻过），取消选区仍跟到底且收起「有新消息」", async () => {
+  mockPointer("coarse");
+  const view = mount("working");
+  selectInReply("coarse", BOLD_PICK);
+  view.run("append");
+  view.run("append");
+  view.shrinkContent(200);
+  expect(AT_BOTTOM_SCROLL_TOP_PX - view.scroller.scrollTop).toBeGreaterThan(64);
+  await Promise.resolve();
+  view.run("append");
+  view.run("append");
+  expect(view.bottomTop() - view.scroller.scrollTop).toBeGreaterThan(64);
+  selectionChanged(clearSelection);
+  view.settle();
+  expect(view.scroller.scrollTop).toBe(view.bottomTop());
+  expect(queryPill()).toBeNull();
+});

@@ -650,13 +650,26 @@ it("内容变矮同时静默上翻未超 64px 时，基线只压到新底边，�
   expect(screen.queryByRole("button", { name: PILL_LABEL })).not.toBeNull();
 });
 
-it("无 aria-expanded 的属性改动让内容变矮后，紧接着来超 64px 新内容仍跟到底", async () => {
-  const view = mountExpandedToolAtBottom();
-  const node = screen.getByTestId("block-assistant-b-rich");
-  node.classList.add("compact-test-marker");
-  view.setHeight(-200);
-  await Promise.resolve();
-  view.pushReplyWithoutScroll(2, 120);
-  expect(view.scroller.scrollTop).toBe(view.bottomTop());
-  expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
-});
+// 标准1：三种 DOM 改动各自都要能认出变矮。先把展开工具时攒下的改动记录放掉，免得别的记录顺带触发。
+const SHRINKING_DOM_CHANGES = [
+  { label: "只撤节点", change: (host: HTMLElement) => { host.firstChild?.remove(); } },
+  { label: "只改文字", change: (host: HTMLElement) => { if (host.firstChild instanceof Text) host.firstChild.data = "短"; } },
+  { label: "只改属性", change: (host: HTMLElement) => { host.setAttribute("data-compact", "1"); } },
+] as const;
+
+it.each(SHRINKING_DOM_CHANGES)(
+  "标准1（$label）内容变矮且没有 aria-expanded 后，紧接着来超 64px 新内容仍跟到底",
+  async ({ change }) => {
+    const view = mountExpandedToolAtBottom();
+    const host = document.createElement("span");
+    host.appendChild(document.createTextNode("很长的一段 long text"));
+    view.scroller.appendChild(host);
+    await Promise.resolve();
+    change(host);
+    view.setHeight(-200);
+    await Promise.resolve();
+    view.pushReplyWithoutScroll(2, 120);
+    expect(view.scroller.scrollTop).toBe(view.bottomTop());
+    expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
+  },
+);
