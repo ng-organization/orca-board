@@ -4,7 +4,7 @@ import {
   postToFallbackOrControllerTarget,
   warmFallbackServiceWorkerTarget,
 } from "../pairing/shell/service-worker-fallback-target.ts";
-import { reportBackgroundFailure } from "../shared/report-background-failure.ts";
+import { reportBackgroundFailure } from "../shared/errors/report-background-failure.ts";
 import {
   LEGACY_SERVICE_WORKER_VERSION, SwVersionReplyMessageSchema, UNSUPPORTED_SERVICE_WORKER_VERSION,
   buildSwStandaloneMessage, buildSwUnsentDraftMessage, buildSwVersionQueryMessage,

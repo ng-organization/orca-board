@@ -8,7 +8,7 @@ import type { LocationHistoryLike } from "../pairing/shell/auth.ts";
 import {
   isDocumentHidden, subscribeDocumentVisibility, subscribeForegroundReturn,
 } from "../shared/api/foreground-wake.ts";
-import { reportBackgroundFailure } from "../shared/report-background-failure.ts";
+import { reportBackgroundFailure } from "../shared/errors/report-background-failure.ts";
 import {
   ALERT_OVERVIEW_QUERY_PARAM, clearPendingAlertClick, consumePendingAlertClick, isOverviewAlertSearch,
 } from "./service-worker-alert-cache.ts";

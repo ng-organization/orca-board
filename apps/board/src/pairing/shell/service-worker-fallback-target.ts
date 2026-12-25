@@ -1,4 +1,4 @@
-import { reportBackgroundFailure } from "../../shared/report-background-failure.ts";
+import { reportBackgroundFailure } from "../../shared/errors/report-background-failure.ts";
 
 export interface WorkerMessageTargetLike {
   postMessage(message: unknown, transfer?: readonly MessagePort[]): void;
