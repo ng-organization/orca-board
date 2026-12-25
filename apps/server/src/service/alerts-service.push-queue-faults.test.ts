@@ -132,3 +132,129 @@ it("开送前读订阅出错一次：已送到的设备照样记账，后面的�
     expect(receivedTags().map((tags) => tags.at(-1))).toEqual(["agent:m1:t2", "agent:m1:t2"]);
   });
 });
+
+it.each(["直接换地址", "先退订再重新登记"])("换订阅时还在扫描、没开送的提醒照样到新地址，先后不变（%s）", async (how) => {
+  const scan = Promise.withResolvers<LeakScanResult>();
+  let scans = 0;
+  const { board, service, subscribe, deliveredTo } = startAlerts({
+    scanLines: () => { scans += 1; return scan.promise; },
+  });
+  subscribe(PHONE, "mobile", "old");
+  board.reconcile([]);
+  board.upsert(agentEntry("m1:t1", "error"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await waitForAlertCondition(() => { expect(scans).toBe(2); });
+
+  if (how === "先退订再重新登记") service.unsubscribePush(PHONE);
+  const newUrl = subscribe(PHONE, "mobile", "new");
+  board.upsert(agentEntry("m1:t2", "waiting:approval"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await waitForAlertCondition(() => { expect(scans).toBe(4); });
+  scan.resolve({ kind: "clean" });
+
+  await waitForAlertCondition(() => {
+    expect(deliveredTo(newUrl).map((d) => d.payload.tag)).toEqual(["agent:m1:t1", "agent:m1:t2"]);
+  });
+});
+
+it("旧地址卡在重试时排在后面的提醒，换订阅以后照样发得出去，不跟着旧那条一起丢", async () => {
+  const failing = createFakePushService({ status: 503, headers: { "retry-after": "60" } });
+  const working = createFakePushService(201);
+  let oldUrl = "";
+  const seen = new Set<string>();
+  const { board, subscribe, deliveredTo } = startAlerts({
+    pushFetch: (url, init) => (url === oldUrl ? failing.fetch(url, init) : working.fetch(url, init)),
+    scanLines: ({ lines }) => { for (const line of lines) seen.add(line.text); return Promise.resolve({ kind: "clean" }); },
+  });
+  oldUrl = subscribe(PHONE, "mobile", "old");
+  board.reconcile([]);
+  board.upsert(agentEntry("m1:t1", "error", { name: "卡住首条" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await waitForAlertCondition(() => { expect(failing.requests).toHaveLength(1); });
+  board.upsert(agentEntry("m1:t2", "waiting:approval", { name: "排队次条" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await waitForAlertCondition(() => { expect(seen.has("排队次条")).toBe(true); });
+
+  const newUrl = subscribe(PHONE, "mobile", "new");
+  board.upsert(agentEntry("m1:t3", "error", { name: "换后新条" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await vi.advanceTimersByTimeAsync(600_000);
+
+  await waitForAlertCondition(() => {
+    const tags = deliveredTo(newUrl).map((d) => d.payload.tag);
+    expect(tags.filter((tag) => tag !== "agent:m1:t1")).toEqual(["agent:m1:t2", "agent:m1:t3"]);
+    expect(tags.indexOf("agent:m1:t1")).toBeLessThanOrEqual(0);
+  });
+});
+
+it("同一份订阅重复登记（回到前台时会做）不掐断在途那条，退避完照样送到", async () => {
+  const push = createFakePushService({ status: 503, headers: { "retry-after": "8" } }, 201);
+  const { board, service, store, subscribe, deliveredTo } = startAlerts({ pushFetch: push.fetch });
+  const url = subscribe(PHONE);
+  board.reconcile([]);
+  board.upsert(agentEntry("m1:t1", "error"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await waitForAlertCondition(() => { expect(push.requests).toHaveLength(1); });
+
+  const current = store.getPushSubscription(PHONE);
+  service.subscribePush(PHONE, { endpoint: url, keys: current?.keys ?? { p256dh: "", auth: "" }, clientKind: "mobile" });
+  await vi.advanceTimersByTimeAsync(8_000);
+  await waitForAlertCondition(() => {
+    expect(deliveredTo(url).map((d) => d.payload.tag)).toEqual(["agent:m1:t1"]);
+  });
+});
+
+it("换订阅掐掉旧地址在途那条，是主动取消，不记成发送出错", async () => {
+  const failing = createFakePushService({ status: 503, headers: { "retry-after": "60" } });
+  const working = createFakePushService(201);
+  let oldUrl = "";
+  const { board, warnings, subscribe, deliveredTo } = startAlerts({
+    pushFetch: (url, init) => (url === oldUrl ? failing.fetch(url, init) : working.fetch(url, init)),
+  });
+  oldUrl = subscribe(PHONE, "mobile", "old");
+  board.reconcile([]);
+  board.upsert(agentEntry("m1:t1", "error"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await waitForAlertCondition(() => { expect(failing.requests).toHaveLength(1); });
+
+  const newUrl = subscribe(PHONE, "mobile", "new");
+  board.upsert(agentEntry("m1:t2", "waiting:approval"));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await waitForAlertCondition(() => { expect(deliveredTo(newUrl).at(-1)?.payload.tag).toBe("agent:m1:t2"); });
+  expect(warnings).not.toContain("alerts_web_push_delivery_error");
+});
+
+it("换订阅前那条扫描晚返回，不打乱新地址上后面两条的先后", async () => {
+  const hung = Promise.withResolvers<LeakScanResult>();
+  const seen = new Set<string>();
+  const push = createFakePushService({ status: 503, headers: { "retry-after": "20" } }, 201);
+  const { board, subscribe, deliveredTo } = startAlerts({
+    pushFetch: push.fetch,
+    scanLines: ({ lines }) => {
+      for (const line of lines) seen.add(line.text);
+      return lines.some((line) => line.text === "挂住首条") ? hung.promise : Promise.resolve({ kind: "clean" });
+    },
+  });
+  subscribe(PHONE, "mobile", "old");
+  board.reconcile([]);
+  board.upsert(agentEntry("m1:t1", "error", { name: "挂住首条" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await waitForAlertCondition(() => { expect(seen.has("挂住首条")).toBe(true); });
+
+  const newUrl = subscribe(PHONE, "mobile", "new");
+  board.upsert(agentEntry("m1:t2", "waiting:approval", { name: "换后次条" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await waitForAlertCondition(() => { expect(seen.has("换后次条")).toBe(true); });
+  hung.resolve({ kind: "clean" });
+  await vi.advanceTimersByTimeAsync(0);
+  await waitForAlertCondition(() => { expect(push.requests.length).toBeGreaterThan(0); });
+  board.upsert(agentEntry("m1:t3", "error", { name: "换后末条" }));
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  await waitForAlertCondition(() => { expect(seen.has("换后末条")).toBe(true); });
+  await vi.advanceTimersByTimeAsync(60_000);
+
+  await waitForAlertCondition(() => {
+    const tags = deliveredTo(newUrl).map((d) => d.payload.tag).filter((tag) => tag !== "agent:m1:t1");
+    expect(tags).toEqual(["agent:m1:t2", "agent:m1:t3"]);
+  });
+});
