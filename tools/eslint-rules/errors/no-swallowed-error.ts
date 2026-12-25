@@ -244,19 +244,19 @@ export const noSwallowedErrorRule = createOrcaRule<[], MessageId>({
     schema: [],
     messages: {
       emptyCatch:
-        "禁止空的 catch 块（只写注释也算吞错）。请返回写明原因的结果对象（含非空的 reason / kind / code，如 { kind: \"unreachable\" } 或 { ok: false, reason: \"not_installed\" }）、捕获 err: unknown 后重抛，或仅对明确识别的预期错误做分支处理并重抛其余错误（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止空的 catch 块（只写注释也算吞错）。请返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值，如 { kind: \"unreachable\" } 或 { ok: false, reason: \"not_installed\" }）、捕获 err: unknown 后重抛，或仅对明确识别的预期错误做分支处理并重抛其余错误（见 docs/adr/0012-code-standards-layout-docs.md）。",
       noopCatch:
-        "禁止只含 void / 空语句 / break / continue 的 catch 处理（属于吞掉错误）。请返回写明原因的结果对象（含非空的 reason / kind / code，如 { kind: \"unreachable\" }），或捕获 err: unknown 后重抛（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止只含 void / 空语句 / break / continue 的 catch 处理（属于吞掉错误）。请返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值，如 { kind: \"unreachable\" }），或捕获 err: unknown 后重抛（见 docs/adr/0012-code-standards-layout-docs.md）。",
       swallowReturn:
-        "禁止在错误处理中吞掉错误并返回空值或默认字面量（如 undefined / null / false / 0 / \"\" / [] / {}）。请改用 throw err 重抛、返回写明原因的结果对象（含非空的 reason / kind / code，如 { ok: false, reason } 或 { kind: \"unreachable\" }），或仅在检查特定预期错误后对其余错误执行 throw err（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止在错误处理中吞掉错误并返回空值或默认字面量（如 undefined / null / false / 0 / \"\" / [] / {}）。请改用 throw err 重抛、返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值，如 { ok: false, reason } 或 { kind: \"unreachable\" }），或仅在检查特定预期错误后对其余错误执行 throw err（见 docs/adr/0012-code-standards-layout-docs.md）。",
       discardedError:
-        "禁止丢弃捕获的错误且未在每条路径上重抛或返回写明原因的结果对象。请绑定 catch (err: unknown) 并重抛、把错误信息传递给返回结果/错误上报逻辑，或在每条出路返回含非空 reason / kind / code 的结果对象（如 { kind: \"unreachable\" }、{ ok: false, reason: \"not_installed\" }）（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止丢弃捕获的错误且未在每条路径上重抛或返回写明原因的结果对象。请绑定 catch (err: unknown) 并重抛、把错误信息传递给返回结果/错误上报逻辑，或在每条出路返回含 reason / kind / code（值写成非空字符串、变量或 A.B 取值）的结果对象（如 { kind: \"unreachable\" }、{ ok: false, reason: \"not_installed\" }）（见 docs/adr/0012-code-standards-layout-docs.md）。",
       consoleOnlyCatch:
-        "禁止在 catch 中只调用 console.* 打日志就继续执行（属于吞掉错误）。请同时重抛错误、返回写明原因的结果对象（含非空的 reason / kind / code），或在顶层入口写入 stderr 并设置非零 process.exitCode（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止在 catch 中只调用 console.* 打日志就继续执行（属于吞掉错误）。请同时重抛错误、返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值），或在顶层入口用 catch (err: unknown) 接住、把 err 写入 stderr 并设置非零 process.exitCode（见 docs/adr/0012-code-standards-layout-docs.md）。",
       emptyCatchCallback:
-        "禁止空的 .catch() / onRejected 回调（只写注释也算吞错）。请在回调中重抛错误、返回写明原因的结果对象（含非空的 reason / kind / code，如 () => ({ ok: false, reason: \"timeout\" })），或在顶层入口写入 stderr 并设置非零退出码（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止空的 .catch() / onRejected 回调（只写注释也算吞错）。请在回调中重抛错误、返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值，如 () => ({ ok: false, reason: \"timeout\" })），或在顶层入口用 (err: unknown) => ... 接住、把 err 写入 stderr 并设置非零退出码（见 docs/adr/0012-code-standards-layout-docs.md）。",
       swallowCallbackArg:
-        "禁止把 {{name}} 作为错误处理回调（会吞掉异常并转为普通值）。请传入显式处理错误的回调，重抛或返回写明原因的结果对象（含非空的 reason / kind / code）（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止把 {{name}} 作为错误处理回调（会吞掉异常并转为普通值）。请传入显式处理错误的回调，重抛或返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值）（见 docs/adr/0012-code-standards-layout-docs.md）。",
     },
   },
   create(context) {

@@ -52,6 +52,10 @@ ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
     'try { work(); } catch (err: unknown) { if (isOffline()) { return { ok: false, reason: "offline" }; } return { ok: false, reason: "failed" }; }',
     'try { work(); } catch { console.warn("offline"); return { ok: false, reason: "unreachable" }; }',
     "try { work(); } catch (err: unknown) { console.error(err); throw err; }",
+    "try { work(); } catch (err: unknown) { process.stderr.write(String(err)); process.exitCode = 1; }",
+    'try { work(); } catch { switch (mode) { case "a": return { kind: "a" }; default: return { kind: "b" }; } }',
+    'try { work(); } catch { try { cleanup(); } catch (e: unknown) { report(e); return { kind: "cleanup_failed" }; } return { kind: "unreachable" }; }',
+    'for (const item of items) { try { work(item); } catch { for (const step of steps) { try { step(); } catch (e: unknown) { report(e); continue; } } return { kind: "unreachable" }; } }',
   ],
   invalid: [
     {
@@ -181,6 +185,7 @@ ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
       'try { work(); } catch (err: unknown) { if (isOffline()) { return { ok: false, reason: "offline" }; } else { return {}; } }',
       "run().catch(() => { if (isOffline()) { return { code: Codes.NOT_INSTALLED }; } return false; });",
       'try { work(); } catch { if (isOffline()) { return { reason: "offline" }; } return; }',
+      "try { work(); } catch { return false as const; }",
     ].map(swallowReturnCase),
     ...[
       "try { work(); } catch { return { ok: false } as const; }",
@@ -203,6 +208,10 @@ ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
       "run().catch(() => { if (isOffline()) { return { code: Codes.NOT_INSTALLED }; } });",
       'run().then((v) => v, () => { if (isOffline()) { return { reason: "offline" }; } });',
       'try { work(); } catch { switch (mode) { case "a": return { kind: "unreachable" }; } }',
+      "try { work(); } catch { return { ok: status }; }",
+      'try { work(); } catch { try { return { kind: "a" }; } catch (e: unknown) { report(e); } }',
+      'try { work(); } catch { switch (mode) { case "a": if (other()) break; return { kind: "a" }; default: return { kind: "b" }; } }',
+      'for (const item of items) { try { work(item); } catch { if (other()) continue; return { kind: "unreachable" }; } }',
     ].map(discardedErrorCase),
   ],
 });
