@@ -158,7 +158,7 @@ async function verifyMobileAskUserAndReadOnlyInConversations(
   await loginBanner.waitFor({ state: "visible" });
   expect(await page.locator('[data-testid^="question-card-"]').count()).toBe(0);
   expect(await page.getByTestId("composer-textarea").count()).toBe(0);
-  expect(await loginBanner.textContent()).toContain("正在等登录");
+  expect(await loginBanner.textContent()).toContain("请在 local-host 的终端登录");
   expect(await loginBanner.getByRole("button", { name: "看终端画面" }).isVisible()).toBe(true);
   expect(await loginBanner.getByTestId("question-fallback-screen").count()).toBe(0);
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
