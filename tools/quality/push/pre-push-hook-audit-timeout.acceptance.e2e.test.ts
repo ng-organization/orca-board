@@ -1,0 +1,102 @@
+// #1670（并入 #1655）验收预写：脚本盘点超时时，屏幕不出现 Killed 和本机完整路径，
+// 保留盘点自己那句说明；盘点真报错时提示一字不少；时限不变，超时的进程停干净。
+import { execFile } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import {
+  AUDIT_ENTRY_REL,
+  REPO_ROOT,
+  createHookAcceptanceFixture,
+  writeShimBinDir,
+  type HookAcceptanceFixture,
+} from "./pre-push-hook-test-fixture.ts";
+
+let fx: HookAcceptanceFixture;
+
+beforeEach(async () => {
+  fx = await createHookAcceptanceFixture();
+  await fx.commitFiles({ "base.txt": "clean\n" }, "base");
+  await fx.git(["push", "--no-verify", "-q", "-u", "origin", "main"]);
+});
+
+afterEach(async () => {
+  await fx.cleanup();
+});
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: unknown) {
+    return !(err instanceof Error && "code" in err && err.code === "ESRCH");
+  }
+}
+
+it("#1655 盘点超时：推送照常成功，屏幕无 Killed、无本机完整路径，有盘点说明，超时进程停干净", async () => {
+  const configFile = join(fx.tempDir, "xdg-config/orca-board/script-audit.toml");
+  await mkdir(dirname(configFile), { recursive: true });
+  await promisify(execFile)("mkfifo", [configFile]);
+  const pidFile = join(fx.tempDir, "audit-pid.txt");
+  const launcher = join(fx.tempDir, "audit-timeout-launch.mjs");
+  await writeFile(
+    launcher,
+    [
+      'import { writeFileSync } from "node:fs";',
+      `import { runAuditCommand } from ${JSON.stringify(join(fx.repoDir, AUDIT_ENTRY_REL))};`,
+      `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), "utf8");`,
+      'await runAuditCommand(["--weekly"], 200);',
+    ].join("\n"),
+    "utf8",
+  );
+  const { pathEnv } = await writeShimBinDir(
+    fx,
+    "audit-timeout-bin",
+    [
+      `if [[ "$1" == *${AUDIT_ENTRY_REL} ]]; then`,
+      `  exec ${JSON.stringify(process.execPath)} ${JSON.stringify(launcher)}`,
+      "fi",
+      `exec ${JSON.stringify(process.execPath)} "$@"`,
+    ].join("\n"),
+  );
+  const newSha = await fx.commitFiles({ "next.txt": "clean change\n" }, "audit timeout");
+
+  const res = await fx.runGitPush(["origin", "HEAD:refs/heads/main"], { PATH: pathEnv });
+  expect(res.code, res.combined).toBe(0);
+  expect(await fx.remoteRefSha("refs/heads/main")).toBe(newSha);
+  expect(res.combined).not.toContain("Killed");
+  expect(res.combined).not.toContain(fx.tempDir);
+  expect(res.combined).not.toContain(REPO_ROOT);
+  expect(res.stderr).toContain("本机脚本盘点");
+  expect(res.stderr).toContain("没查完");
+  const pid = Number((await readFile(pidFile, "utf8")).trim());
+  expect(Number.isInteger(pid) && pid > 0).toBe(true);
+  expect(isPidAlive(pid)).toBe(false);
+});
+
+it("#1655 盘点真报错：推送照常成功，原来的提示一字不少（埋错：把所有输出一起吞掉）", async () => {
+  const exactErr = "本机脚本盘点出错：模拟真实报错-EXACT-1655-DETAIL";
+  const { pathEnv } = await writeShimBinDir(
+    fx,
+    "audit-real-err-bin",
+    [
+      `if [[ "$1" == *${AUDIT_ENTRY_REL} ]]; then`,
+      `  echo ${JSON.stringify(exactErr)}`,
+      "  exit 1",
+      "fi",
+      `exec ${JSON.stringify(process.execPath)} "$@"`,
+    ].join("\n"),
+  );
+  const newSha = await fx.commitFiles({ "err.txt": "clean change\n" }, "audit real error");
+
+  const res = await fx.runGitPush(["origin", "HEAD:refs/heads/main"], { PATH: pathEnv });
+  expect(res.code, res.combined).toBe(0);
+  expect(await fx.remoteRefSha("refs/heads/main")).toBe(newSha);
+  expect(res.stderr).toContain(exactErr);
+});
+
+it("#1655 脚本盘点时限仍为 25 秒", async () => {
+  const source = await readFile(join(REPO_ROOT, AUDIT_ENTRY_REL), "utf8");
+  expect(source).toMatch(/WEEKLY_TIME_LIMIT_MS\s*=\s*25_000\b/u);
+});
