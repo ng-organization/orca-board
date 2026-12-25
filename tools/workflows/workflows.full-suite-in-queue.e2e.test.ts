@@ -319,6 +319,7 @@ describe("#1891 check 门禁不变量：对全部上游结果组合与上下文�
       { name: "合进主干画像", results: plannedResults("push-main") },
       { name: "全success画像", results: Object.fromEntries(UPSTREAM.map((id): [string, NeedResult] => [id, "success"])), guardOut: { is_bug: "true" } },
       { name: "全skipped画像", results: allSkipped },
+      { name: "未知事件实际画像", results: { ...allSkipped, static: "success", "test-unit": "success", "test-integration": "success" } },
     ];
     const badEvents = ["", "MERGE_GROUP", "pull_request_target", "workflow_dispatch"] as const;
     const eventEntries = badEvents.flatMap((eventName) =>

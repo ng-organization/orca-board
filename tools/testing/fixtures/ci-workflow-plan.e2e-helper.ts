@@ -17,7 +17,7 @@ const JOBS_THAT_RUN: Readonly<Record<ScenarioName, readonly string[]>> = {
   "pr-head-moved": ["pr-guard", "static", "test-unit", "test-integration", "bug-regression"],
 };
 
-/** 草稿的 check 不看上游结果，一律判红：没跑过浏览器测试，不能留下绿的或跳过的必过检查。 */
+/** 草稿的 check 不看上游结果，一律判红：被跳过的必过检查 GitHub 当成通过，防止草稿留下绿结果或跳过，转正式后新一遍（例如 bug 单要补跑的 bug-regression）还没跑完就能进合并队列。 */
 export const ALWAYS_RED_SCENARIO: ScenarioName = "pr-draft";
 
 /** 表里出现过的全部任务名（不含 check）。 */
