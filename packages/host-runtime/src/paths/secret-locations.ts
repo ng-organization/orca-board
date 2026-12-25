@@ -42,11 +42,16 @@ export const SECRET_LOCATIONS: readonly SecretLocation[] = [
   { kind: "home_file", path: ".config/containers/auth.json" },
   // AI 程序的登录。Claude 的配置目录会换地方，所以按文件名算；主设置会自动备份成 `.claude.json.backup.<时间>`
   { kind: "file_name", name: ".credentials.json", match: "exact", except: [] },
+  { kind: "file_name", name: ".credentials.json.", match: "prefix", except: [] },
   { kind: "file_name", name: ".claude.json", match: "exact", except: [] },
   { kind: "file_name", name: ".claude.json.", match: "prefix", except: [] },
   { kind: "home_file", path: ".gemini/oauth_creds.json" },
+  { kind: "home_file", path: ".gemini/jetski-standalone-oauth-token" },
   { kind: "file_name", name: "antigravity-oauth-token", match: "exact", except: [] },
   { kind: "file_name", name: ".antigravity-oauth-token.", match: "prefix", except: [] },
+  { kind: "file_name", name: "antigravity-oauth-token.tmp-", match: "prefix", except: [] },
+  { kind: "file_name", name: "antigravity-oauth-token-unified", match: "exact", except: [] },
+  { kind: "file_name", name: "antigravity-oauth-token-unified.tmp-", match: "prefix", except: [] },
   { kind: "home_file", path: ".codex/auth.json" },
   // 账号备份：Mac 一处；Linux 在 `.local/share/claude-swap`，同级的 `sessions` 是角色要读的配置目录，不能整个关
   { kind: "home_dir", path: ".claude-swap-backup" },
