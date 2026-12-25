@@ -20,6 +20,11 @@ function formatFailedChecksText(failedChecks: readonly MergeFailedCheck[]): stri
 
 const UNAVAILABLE_SUFFIX = " conflict status unavailable.";
 
+/** What moving in the queue did goes first, so a long list of failed checks cannot push it out. */
+function withMoveNote(moveNote: string | undefined, text: string): string {
+  return (moveNote === undefined ? text : `${moveNote}. ${text}`).slice(0, MAX_SUMMARY_LENGTH);
+}
+
 function leftQueueText(method: WorkGroupMergeMethod, reasons: readonly MergeReason[]): string {
   const conflict = reasons.includes("conflict") ? " with a merge conflict" : "";
   if (!reasons.includes("not_queued")) return `ejected from merge queue${conflict}`;
@@ -31,6 +36,7 @@ export function buildMergeSummary(params: {
   readonly prNumber: number; readonly repoSlug: string; readonly prUrl: string;
   readonly headCommit: string; readonly method: WorkGroupMergeMethod;
   readonly status: WorkGroupMergeStatus; readonly failedChecks: readonly MergeFailedCheck[];
+  readonly moveNote?: string | undefined;
 }): string {
   const prefix = `PR #${String(params.prNumber)} (${params.repoSlug})`;
   const failedText = formatFailedChecksText(params.failedChecks);
@@ -46,7 +52,7 @@ export function buildMergeSummary(params: {
     case "closed": raw = `${prefix} closed without merging (head ${params.headCommit}).${failedSuffix}`; break;
     case "timed_out": raw = `${prefix} merge wait timed out (head ${params.headCommit}).${conflictSuffix}${failedSuffix}`; break;
   }
-  return raw.slice(0, MAX_SUMMARY_LENGTH);
+  return withMoveNote(params.moveNote, raw);
 }
 
 export function buildMergeInboxLinks(prUrl: string, failedChecks: readonly MergeFailedCheck[]): string[] {
@@ -69,33 +75,11 @@ export interface MergeMoveMetadata {
   readonly movedForwardFailed?: boolean | undefined;
   readonly noMergeQueue?: boolean | undefined;
   readonly alreadyRunning?: boolean | undefined;
-  readonly jumped?: boolean | undefined;
   readonly moveNote?: string | undefined;
-}
-
-function buildMoveNotes(meta: MergeMoveMetadata): string[] {
-  if (meta.moveNote !== undefined && meta.moveNote.length > 0) return [meta.moveNote];
-  const notes: string[] = [];
-  if (meta.noMergeQueue === true) notes.push("no merge queue; merged directly");
-  if (meta.jumped === true) {
-    notes.push(`jumped to front of the queue (position ${String(meta.queuePosition ?? "?")})`);
-  } else if (meta.alreadyRunning === true) {
-    notes.push(`already running checks at position ${String(meta.queuePosition ?? "?")}; not moved`);
-  } else if (meta.movedForwardFailed === true) {
-    notes.push("could not finish moving forward");
-  } else if (meta.movedForward === true) {
-    const moved = (meta.movedPrs ?? []).map((n) => `#${String(n)}`).join(", ");
-    const movedText = moved.length > 0 ? ` (moved ${moved})` : "";
-    notes.push(`moved forward to position ${String(meta.queuePosition ?? "?")}${movedText}`);
-  }
-  return notes;
+  readonly lostPrs?: readonly { readonly prNumber: number }[] | undefined;
 }
 
 export function applyMoveMetadata(base: MergeWorkGroupOutput, meta: MergeMoveMetadata): MergeWorkGroupOutput {
-  const hasMeta = Object.values(meta).some((value) => value !== undefined);
-  if (!hasMeta) return base;
-  const notes = buildMoveNotes(meta);
-  const summary = notes.length > 0 ? `${notes.join("; ")}. ${base.summary}`.slice(0, MAX_SUMMARY_LENGTH) : base.summary;
   return {
     ...base,
     ...(meta.movedForward === undefined ? {} : { movedForward: meta.movedForward }),
@@ -104,7 +88,6 @@ export function applyMoveMetadata(base: MergeWorkGroupOutput, meta: MergeMoveMet
     ...(meta.movedForwardFailed === undefined ? {} : { movedForwardFailed: meta.movedForwardFailed }),
     ...(meta.noMergeQueue === undefined ? {} : { noMergeQueue: meta.noMergeQueue }),
     ...(meta.alreadyRunning === undefined ? {} : { alreadyRunning: meta.alreadyRunning }),
-    summary,
   };
 }
 
@@ -116,7 +99,7 @@ export function taskRecordToMergeOutput(task: WorkGroupMergeTaskRecord, enqueued
     reasons: [...(task.reasons ?? [])], conflictStatusUnavailable: task.conflictStatusUnavailable === true,
     summary: buildMergeSummary({
       reasons: task.reasons, conflictStatusUnavailable: task.conflictStatusUnavailable, prNumber: task.prNumber, repoSlug: task.repoSlug, prUrl: task.prUrl, headCommit: task.headCommit,
-      method: task.method, status: task.status, failedChecks: task.failedChecks,
+      method: task.method, status: task.status, failedChecks: task.failedChecks, moveNote: task.moveNote,
     }),
   };
 }
@@ -133,5 +116,5 @@ export function buildStuckSummary(
   const outside = task.method === "merge_queue" && !where.isInMergeQueue;
   const queue = !outside ? "" : task.seenInQueue === true ? " Removed from the merge queue." : " Not in the merge queue yet.";
   const summary = `PR #${String(task.prNumber)} (${task.repoSlug}) is stuck: ${found}.${queue} Still watching: ${task.prUrl}`;
-  return summary.slice(0, MAX_SUMMARY_LENGTH);
+  return withMoveNote(task.moveNote, summary);
 }

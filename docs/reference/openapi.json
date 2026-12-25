@@ -10492,6 +10492,11 @@
           "reportedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "moveNote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
           }
         },
         "required": [
@@ -10519,6 +10524,97 @@
             "items": {
               "$ref": "#/components/schemas/WorkGroupMergeTaskRecord"
             }
+          },
+          "moves": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "groupId": {
+                  "type": "string",
+                  "maxLength": 28,
+                  "pattern": "^wg-[0-9]+-[a-z0-9]{6}$"
+                },
+                "remote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "repoSlug": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "targetPr": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "exclusiveMinimum": 0
+                },
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "prNumber": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991,
+                        "exclusiveMinimum": 0
+                      },
+                      "prId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "headCommit": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "state": {
+                        "enum": [
+                          "removed",
+                          "returned",
+                          "lost"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "prNumber",
+                      "prId",
+                      "state"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "groupId",
+                "remote",
+                "repoSlug",
+                "targetPr",
+                "startedAt",
+                "entries"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "moveRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           }
         },
         "required": [
