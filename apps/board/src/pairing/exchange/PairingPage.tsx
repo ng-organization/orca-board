@@ -4,7 +4,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useEffect, useId, useState, type ReactElement, type SyntheticEvent } from "react";
 import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
-import { subscribeForegroundResume } from "../../shared/shell/foreground-resume.ts";
+import { isTypableActiveElement, subscribeForegroundResume } from "../../shared/shell/foreground-resume.ts";
 import { isPinchZoomed, type ViewportWindowLike } from "../../shared/shell/visual-viewport.ts";
 import {
   HomeScreenGuideCard,
@@ -43,29 +43,68 @@ export interface PairingPageProps {
   readonly onInvalidShortCode: () => void;
 }
 
+function isKeyboardViewportShrunk(win: ViewportWindowLike): boolean {
+  const vv = win.visualViewport ?? null;
+  return vv !== null && win.innerHeight - vv.height > 40;
+}
+
+function bindKeyboardCloseScrollReset(win: ViewportWindowLike, doc: Document): () => void {
+  let staleUntilResize = false;
+
+  const maybeResetScroll = (): void => {
+    if (isPinchZoomed(win)) return;
+    if (isTypableActiveElement(doc)) {
+      staleUntilResize = false;
+      return;
+    }
+    const keyboardShrunk = isKeyboardViewportShrunk(win);
+    if (!keyboardShrunk) {
+      staleUntilResize = false;
+    }
+    if (keyboardShrunk && !staleUntilResize) return;
+    if (win.scrollY > 0 && doc.documentElement.scrollHeight <= win.innerHeight + 2) {
+      win.scrollTo(0, 0);
+    }
+  };
+
+  const handleForegroundResume = (): void => {
+    staleUntilResize = !isPinchZoomed(win) && !isTypableActiveElement(doc);
+    maybeResetScroll();
+  };
+
+  const handleFocusIn = (): void => {
+    if (isTypableActiveElement(doc)) {
+      staleUntilResize = false;
+    }
+  };
+
+  const handleVvResize = (): void => {
+    staleUntilResize = false;
+    maybeResetScroll();
+  };
+
+  const vv = win.visualViewport ?? null;
+  const unsubscribeForeground = subscribeForegroundResume(
+    win,
+    doc,
+    handleForegroundResume,
+    maybeResetScroll,
+  );
+  win.addEventListener("focusin", handleFocusIn);
+  win.addEventListener("focusout", maybeResetScroll);
+  vv?.addEventListener("resize", handleVvResize);
+  return () => {
+    unsubscribeForeground();
+    win.removeEventListener("focusin", handleFocusIn);
+    win.removeEventListener("focusout", maybeResetScroll);
+    vv?.removeEventListener("resize", handleVvResize);
+  };
+}
+
 function useKeyboardCloseScrollReset(): void {
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
-    const win: ViewportWindowLike = window;
-    const maybeResetScroll = (): void => {
-      if (isPinchZoomed(win)) return;
-      const active = document.activeElement;
-      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return;
-      const vv = win.visualViewport ?? null;
-      if (vv !== null && win.innerHeight - vv.height > 40) return;
-      if (win.scrollY > 0 && document.documentElement.scrollHeight <= win.innerHeight + 2) {
-        win.scrollTo(0, 0);
-      }
-    };
-    const vv = win.visualViewport ?? null;
-    const unsubscribeForeground = subscribeForegroundResume(win, document, maybeResetScroll);
-    win.addEventListener("focusout", maybeResetScroll);
-    vv?.addEventListener("resize", maybeResetScroll);
-    return () => {
-      unsubscribeForeground();
-      win.removeEventListener("focusout", maybeResetScroll);
-      vv?.removeEventListener("resize", maybeResetScroll);
-    };
+    return bindKeyboardCloseScrollReset(window, document);
   }, []);
 }
 
