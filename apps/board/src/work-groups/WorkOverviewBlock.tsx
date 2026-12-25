@@ -114,8 +114,9 @@ export function OverviewBlock(props: {
   readonly isShowingAll: boolean;
   readonly onShowAll: () => void;
   readonly retry: RetryControl;
+  readonly footer?: ReactElement | null;
 }): ReactElement {
-  const { locale, blockKey, block, sectionRef, rows, limit, isShowingAll, onShowAll, retry } = props;
+  const { locale, blockKey, block, sectionRef, rows, limit, isShowingAll, onShowAll, retry, footer = null } = props;
   const headingId = useId();
   const isDimmed = blockKey === "waiting" && !isWaitingLit(blockKey, block);
   const litClass = isWaitingLit(blockKey, block) ? "text-status-waiting-fg" : "";
@@ -135,6 +136,7 @@ export function OverviewBlock(props: {
       {rows.length > 0 ? (
         <OverviewList locale={locale} rows={rows} limit={limit} isShowingAll={isShowingAll} onShowAll={onShowAll} />
       ) : null}
+      {footer}
     </section>
   );
 }

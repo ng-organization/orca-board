@@ -66,7 +66,7 @@ it("返回的就是 WorkOverviewSchema 这份结构，别的包从 values 取到
   const schema = await overviewSchema();
   const { outputSchema } = await overviewProcedure();
   const none = { status: "ok", items: [], gaps: [], unrecordedCount: 0 };
-  const empty = { generatedAt: "2026-12-20T09:00:00.000Z", waiting: none, inProgress: none, queued: none, justMerged: none };
+  const empty = { generatedAt: "2026-12-20T09:00:00.000Z", waiting: { ...none, beforeUpdate: [] }, inProgress: none, queued: none, justMerged: none };
 
   expect(outputSchema).toBe(schema);
   expect(outputSchema.safeParse(empty).success).toBe(true);
@@ -85,14 +85,15 @@ const FULL = {
     status: "ok",
     items: [
       {
-        id: "agent/m1:t_9", kind: "answer", question: "要不要把 `pnpm-lock.yaml` 一起重新生成？（建议：要）", issue: issue(101, "看板：进度总览，等你定的、在做的一页看完"),
+        id: "agent/m1:t_9", kind: "answer", unrecorded: false, question: "要不要把 `pnpm-lock.yaml` 一起重新生成？（建议：要）", issue: issue(101, "看板：进度总览，等你定的、在做的一页看完"),
         agentName: "负责人 claude", since: SINCE, target: { type: "agent", agentId: "m1:t_9" },
       },
       {
-        id: "review/repo:0123456789abcdef#102", kind: "review", question: "iPhone 真机核对：贴顶的四个数不被状态栏挡住", issue: issue(102, "iPhone 真机核对：贴顶的四个数不被状态栏挡住"),
+        id: "review/repo:0123456789abcdef#102", kind: "review", unrecorded: false, question: "iPhone 真机核对：贴顶的四个数不被状态栏挡住", issue: issue(102, "iPhone 真机核对：贴顶的四个数不被状态栏挡住"),
         agentName: null, since: SINCE, target: { type: "issue", projectId: PROJECT, number: 102 },
       },
     ],
+    beforeUpdate: [],
     gaps: [{ source: "github", projectId: PROJECT, githubReason: "timeout" }],
     unrecordedCount: 0,
   },
@@ -161,7 +162,7 @@ it("每块都能单独写「查不到」加原因，也都能写「查到了、�
   const empty = { status: "ok", items: [], gaps: [], unrecordedCount: 0 };
   expect(await mismatches(blocks.flatMap((block) => [
     [`${block} 查不到`, changed([block], unavailable("journal"))] as const,
-    [`${block} 零条`, changed([block], empty)] as const,
+    [`${block} 零条`, changed([block], block === "waiting" ? { ...empty, beforeUpdate: [] } : empty)] as const,
   ]), true)).toEqual([]);
 });
 
@@ -200,7 +201,7 @@ it("查不到的写 null：那句话、单子、AI 的名字、点开去哪、�
 
 it("取值照口径：口径里有的都收，没有的都拒", async () => {
   const vocabularies: readonly (readonly [Path, readonly string[]])[] = [
-    [[...WAITING, "kind"], ["answer", "approval", "login", "review"]],
+    [[...WAITING, "kind"], ["answer", "approval", "login", "act", "review"]],
     [[...DOING, "progress", "stage"], JOURNAL_STAGES],
     [[...DOING, "progress", "precision"], JournalPrecisionSchema.options],
     [[...GAP, "source"], ["github", "journal", "inbox", "terminals"]],

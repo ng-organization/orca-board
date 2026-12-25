@@ -44,22 +44,22 @@ const THREE_SOURCES: Sources = {
   issueInfo: ISSUE_INFO,
 };
 const REPORT_ROW = {
-  kind: "answer", question: "左栏入口叫「总览」还是「进度」？", issue: issueRef(101, TITLES[101]), agentName: "负责人 claude", since: at(5), target: agentTarget(LIAISON),
+  kind: "answer", unrecorded: false, question: "左栏入口叫「总览」还是「进度」？", issue: issueRef(101, TITLES[101]), agentName: "负责人 claude", since: at(5), target: agentTarget(LIAISON),
 };
 const AGENT_ROWS = [
-  { kind: "approval", question: TITLES[102], issue: issueRef(102, TITLES[102]), agentName: "工人 m1:t_2", since: at(10), target: agentTarget("m1:t_2") },
-  { kind: "login", question: null, issue: null, agentName: "工人 m1:t_3", since: at(20), target: agentTarget("m1:t_3") },
+  { kind: "approval", unrecorded: false, question: TITLES[102], issue: issueRef(102, TITLES[102]), agentName: "工人 m1:t_2", since: at(10), target: agentTarget("m1:t_2") },
+  { kind: "login", unrecorded: false, question: null, issue: null, agentName: "工人 m1:t_3", since: at(20), target: agentTarget("m1:t_3") },
   {
-    kind: "answer", question: "迁移要不要先做？（推荐：先不做）", issue: issueRef(101, TITLES[101]), agentName: "工人 m1:t_1", since: at(30), target: agentTarget("m1:t_1"),
+    kind: "answer", unrecorded: false, question: "迁移要不要先做？（推荐：先不做）", issue: issueRef(101, TITLES[101]), agentName: "工人 m1:t_1", since: at(30), target: agentTarget("m1:t_1"),
   },
 ];
 const reviewRow = (number: 101 | 102 | 103, since: string | null): Fields =>
-  ({ kind: "review", question: TITLES[number], issue: issueRef(number, TITLES[number]), agentName: null, since, target: issueTarget(number) });
+  ({ kind: "review", unrecorded: false, question: TITLES[number], issue: issueRef(number, TITLES[number]), agentName: null, since, target: issueTarget(number) });
 const REVIEW_ROWS = [reviewRow(103, at(1)), reviewRow(101, at(2)), reviewRow(102, null)];
 
 it("规则 1、2：三类各写对类别、那句话、起始时间、点开去哪；卡着 AI 的在前，等核对的在后，同类里久的在前，时间查不到的最后", async () => {
   const overview = await buildOverview(THREE_SOURCES);
-  expect(waitingWithoutIds(overview)).toEqual(okBlock([REPORT_ROW, ...AGENT_ROWS, ...REVIEW_ROWS]));
+  expect(waitingWithoutIds(overview)).toEqual({ ...okBlock([REPORT_ROW, ...AGENT_ROWS, ...REVIEW_ROWS]), beforeUpdate: [] });
 });
 
 const TERMINALS_GAP = gapOf("terminals");
@@ -73,14 +73,14 @@ it.each([
   ["终端连接和收件箱", { waitingAgents: down(TERMINALS_GAP), openReports: down(INBOX_GAP) }, REVIEW_ROWS, [TERMINALS_GAP, INBOX_GAP]],
 ])("规则 6：%s断了，查得到的照列，写明缺的是哪个、为什么（总数标「至少」靠它）", async (name, broken, rows, gaps) => {
   const { gaps: actualGaps, ...block } = z.looseObject({ gaps: z.array(z.unknown()) }).parse(waitingWithoutIds(await buildOverview({ ...THREE_SOURCES, ...broken })));
-  expect(block, name).toEqual({ status: "ok", items: rows, unrecordedCount: 0 });
+  expect(block, name).toEqual({ status: "ok", items: rows, beforeUpdate: [], unrecordedCount: 0 });
   expect(new Set(actualGaps)).toEqual(new Set(gaps));
 });
 
 it("规则 6：一个项目的 GitHub 查不到，别的项目等核对的照列；三个来源全断才写「查不到」", async () => {
   const gap = gapOf("github", OTHER_PROJECT, "no_access");
   const partly = await buildOverview({ reviewIssues: reviewsOf([review(103, 1)], [gap]), issueInfo: ISSUE_INFO });
-  expect(waitingWithoutIds(partly)).toEqual(okBlock([reviewRow(103, at(1))], [gap]));
+  expect(waitingWithoutIds(partly)).toEqual({ ...okBlock([reviewRow(103, at(1))], [gap]), beforeUpdate: [] });
 
   const { waiting } = await buildOverview({ waitingAgents: down(TERMINALS_GAP), openReports: down(INBOX_GAP), reviewIssues: down(GITHUB_GAP) });
   expect({ ...waiting, gaps: new Set(waiting.gaps) }).toEqual({ status: "unavailable", gaps: new Set([TERMINALS_GAP, INBOX_GAP, GITHUB_GAP]) });

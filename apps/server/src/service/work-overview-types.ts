@@ -5,6 +5,7 @@ type OkBlock<Name extends "waiting" | "inProgress" | "queued" | "justMerged"> = 
 
 export type OverviewGap = WorkOverview["waiting"]["gaps"][number];
 export type WaitingItem = OkBlock<"waiting">["items"][number];
+export type BeforeUpdateItem = OkBlock<"waiting">["beforeUpdate"][number];
 export type InProgressItem = OkBlock<"inProgress">["items"][number];
 export type InProgressChild = InProgressItem["children"][number];
 export type QueuedItem = OkBlock<"queued">["items"][number];
@@ -22,7 +23,7 @@ export type OverviewSource<Value> =
 interface WaitingAgent {
   readonly agentId: string;
   readonly agentName: string | null;
-  readonly waitingKind: Exclude<WaitingItem["kind"], "review">;
+  readonly waitingKind: Exclude<WaitingItem["kind"], "review" | "act">;
   readonly question: string | null;
   readonly since: string | null;
   readonly projectId: ProjectId;
@@ -39,6 +40,10 @@ interface OpenReport {
   readonly reportedAt: string;
   readonly projectId: ProjectId | null;
   readonly issueNumber: number | null;
+  readonly kind?: "answer" | "act";
+  readonly unrecorded?: boolean;
+  /** Left over from before answers could be recorded; folded into `beforeUpdate`. */
+  readonly legacy?: boolean;
 }
 
 /** An open issue labelled for the owner to check. */

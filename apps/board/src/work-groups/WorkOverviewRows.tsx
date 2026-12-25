@@ -1,11 +1,11 @@
 import type { AgentId, ProjectId } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { ShellCollapsiblePanel, ShellCollapsibleRoot, ShellCollapsibleTrigger } from "../shared/shell/ShellCollapsible.tsx";
 import { formatRelativeActivity, formatStatusDuration } from "../shared/store/duration.ts";
 import {
-  formatStage, formatStageDuration, formatWaitingFor, issueKey, type IssueRef, type OverviewItem, type Progress,
+  formatStage, formatStageDuration, formatWaitingFor, issueKey, type IssueRef, type OverviewItem, type Progress, type WorkOverview,
 } from "./work-overview-text.ts";
 
 export interface RowContext {
@@ -81,6 +81,7 @@ function formatWaitingKind(locale: Locale, kind: OverviewItem<"waiting">["kind"]
     case "answer": return t(locale, "work_overview.kind_answer");
     case "approval": return t(locale, "work_overview.kind_approval");
     case "login": return t(locale, "work_overview.kind_login");
+    case "act": return t(locale, "work_overview.kind_act");
     case "review": return t(locale, "work_overview.kind_review");
   }
 }
@@ -117,14 +118,48 @@ export function WaitingRow(props: { readonly context: RowContext; readonly item:
   const waited = since === null
     ? t(locale, "work_overview.duration_unknown")
     : t(locale, "work_overview.waited", { duration: formatStatusDuration(locale, since, nowMs) });
+  const label = item.unrecorded ? t(locale, "work_overview.kind_unrecorded") : formatWaitingKind(locale, item.kind);
   return (
     <Row onOpen={open}>
       <RowMain>
         <WaitingHeadline locale={locale} item={item} />
         <WaitingSubline locale={locale} item={item} />
       </RowMain>
-      <RowSide locale={locale} label={formatWaitingKind(locale, item.kind)} detail={waited} isWaiting />
+      <RowSide locale={locale} label={label} detail={waited} isWaiting />
     </Row>
+  );
+}
+
+/** Reports from before answers could be recorded, folded into one row under the waiting list. */
+export function BeforeUpdateSection(props: {
+  readonly context: RowContext;
+  readonly items: Extract<WorkOverview["waiting"], { status: "ok" }>["beforeUpdate"];
+}): ReactElement | null {
+  const { context: { locale, nowMs }, items } = props;
+  const [isExpanded, setIsExpanded] = useState(false);
+  if (items.length === 0) return null;
+  const summary = t(locale, "work_overview.before_update_summary", { count: items.length });
+  return (
+    <ShellCollapsibleRoot open={isExpanded} onOpenChange={setIsExpanded} className="mt-1 border-t border-border-subtle pt-1">
+      <ShellCollapsibleTrigger
+        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 text-left text-caption text-text-secondary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+      >
+        <span className="min-w-0 wrap-anywhere">{summary}</span>
+        <span aria-hidden="true" className={mergeClassNames("disclosure-chevron shrink-0", isExpanded && "disclosure-chevron--open")} />
+      </ShellCollapsibleTrigger>
+      <ShellCollapsiblePanel>
+        <ul className="m-0 list-none divide-y divide-border-subtle p-0">
+          {items.map((item) => (
+            <li key={item.id} className={ROW_CLASS}>
+              <RowMain>
+                <span className="block w-full min-w-0 wrap-anywhere text-subhead text-text-primary">{t(locale, "work_overview.verbatim", { text: item.question })}</span>
+              </RowMain>
+              <span className="tabular-nums md:shrink-0 md:whitespace-nowrap">{formatRelativeActivity(locale, item.since, nowMs)}</span>
+            </li>
+          ))}
+        </ul>
+      </ShellCollapsiblePanel>
+    </ShellCollapsibleRoot>
   );
 }
 

@@ -1,13 +1,16 @@
+import { createHash } from "node:crypto";
 import {
-  LIAISON_ROLE_ID, RemoteRepoProjectIdSchema, WORK_GROUPS_INDEX_DOC_NAME, WorkGroupIndexDocSchema, WorkGroupRosterDocSchema,
-  isObservedApprovalReadOnlyReason, workGroupRosterDocName,
+  AgentIdSchema, LIAISON_ROLE_ID, RemoteRepoProjectIdSchema, WORK_GROUPS_INDEX_DOC_NAME, WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID,
+  WorkGroupIndexDocSchema, WorkGroupRosterDocSchema, isObservedApprovalReadOnlyReason, workGroupRosterDocName,
   type AgentSummary, type PendingQuestion, type ProjectGroup, type WorkGroupRosterDoc,
 } from "@orca-board/contract";
 import { parseGithubRemote } from "../adapters/github-cli-rules.ts";
 import { scrubHomePaths } from "../adapters/path-scrubber.ts";
 import type { ServicePartDeps } from "./service-parts.ts";
+import { readAllInboxes } from "./work-group-asks-read.ts";
+import { describeAsk, isReportedByLead } from "./work-group-asks.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
-import { buildMachineLookupFromViews, sameTerminalRef } from "./work-group-terminal-address.ts";
+import { buildMachineLookupFromViews, resolveTerminalRef, sameTerminalRef, type MachineLookupContext } from "./work-group-terminal-address.ts";
 import { listByTime, listOpen } from "./work-journal-read.ts";
 import { gapsOf } from "./work-overview-gaps.ts";
 import { ProjectIssues, type ProjectIssuesResult } from "./work-overview-github.ts";
@@ -60,14 +63,14 @@ class SourceLoader {
         })),
       }
       : rosters;
-    const [waitingAgents, github] = await Promise.all([
-      this.readWaitingAgents(board, rosters, now),
+    const machines = buildMachineLookupFromViews({ boardService: this.deps.boardService, store: this.deps.store, machines: [], nowIso: now.toISOString() });
+    const [waitingAgents, openReports, github] = await Promise.all([
+      this.readWaitingAgents(board, rosters, machines),
+      this.readOpenReports(board, machines),
       this.readGithub(board, { ...journal, groupQueues }, now),
     ]);
     return {
-      now: now.toISOString(), waitingAgents, ...github, ...journal, groupQueues, projects: this.readProjects(board),
-      // Whether a report has been answered is not known yet, and "none" would be wrong.
-      openReports: down(gapIn("inbox")),
+      now: now.toISOString(), waitingAgents, openReports, ...github, ...journal, groupQueues, projects: this.readProjects(board),
     };
   }
 
@@ -124,12 +127,47 @@ class SourceLoader {
     };
   }
 
-  private async readWaitingAgents(board: Board, rosters: Rosters, now: Date): Promise<WorkOverviewInput["waitingAgents"]> {
+  private async readOpenReports(board: Board, machines: MachineLookupContext): Promise<WorkOverviewInput["openReports"]> {
+    const { inboxes, unreadable } = await readAllInboxes({ herdrClient: this.deps.herdrClient });
+    if (unreadable.length > 0) {
+      this.deps.logger.warn("work_overview_source_failed", { source: "inbox", errorName: "unreadable_inbox", count: unreadable.length });
+    }
+    if (inboxes.length === 0 && unreadable.length > 0) return down(gapIn("inbox"));
+    const agents = board.ok ? board.value.flatMap((project) => project.agents) : [];
+    const value = inboxes.flatMap((inbox) => {
+      const isDispatch = inbox.groupId === WORK_GROUP_DISPATCH_INBOX_DOC_GROUP_ID;
+      return inbox.entries.flatMap((entry) => {
+        if (!isDispatch && !isReportedByLead(entry)) return [];
+        const state = describeAsk(entry, inbox.roster);
+        if (state !== "waiting" && state !== "unrecorded") return [];
+        const isLegacy = state === "unrecorded" && entry.ask === undefined && entry.recoveredFromLabel !== true;
+        const resolved = resolveTerminalRef(entry.from, machines);
+        const matchedAgent = agents.find((agent) => agent.id === resolved.terminalId || sameTerminalRef(entry.from, agent.terminalId, machines));
+        const parsedAgentId = AgentIdSchema.safeParse(resolved.terminalId);
+        const agentId = matchedAgent?.id ?? (parsedAgentId.success ? parsedAgentId.data : null);
+        const agentName = matchedAgent === undefined ? null : scrubHomePaths(matchedAgent.name);
+        return [{
+          id: opaqueReportId(inbox.groupId, entry.id),
+          agentId,
+          agentName,
+          question: scrubHomePaths(entry.ask?.question ?? entry.summary),
+          reportedAt: entry.ask?.since ?? entry.time,
+          projectId: isDispatch ? (entry.ask?.projectId ?? null) : inbox.projectId,
+          issueNumber: entry.ask === undefined ? null : entry.ask.issueNumber,
+          kind: entry.ask?.needs === "act" ? "act" as const : "answer" as const,
+          unrecorded: state === "unrecorded" && !isLegacy,
+          ...(isLegacy ? { legacy: true } : {}),
+        }];
+      });
+    });
+    return { ok: true, value, gaps: unreadable.length > 0 ? [gapIn("inbox")] : [] };
+  }
+
+  private async readWaitingAgents(board: Board, rosters: Rosters, machines: MachineLookupContext): Promise<WorkOverviewInput["waitingAgents"]> {
     if (!board.ok) return board;
-    const { boardService, store } = this.deps;
+    const { boardService } = this.deps;
     const waiting = board.value.flatMap(({ agents }) => agents).flatMap((agent) => agent.status === "waiting" ? [agent] : []);
     const asked: QuestionsResult = waiting.length === 0 ? { ok: true, questions: [] } : await this.readQuestions();
-    const machines = buildMachineLookupFromViews({ boardService, store, machines: [], nowIso: now.toISOString() });
     const rosterOf = (agent: AgentSummary): WorkGroupRosterDoc | undefined => {
       const all = rosters.ok ? rosters.value : [];
       return all.find(({ groupId }) => groupId === agent.groupLabel)
@@ -269,6 +307,10 @@ function findQuestion(questions: readonly PendingQuestion[], agentId: string, wa
   const approvalSummary = isObservedReadOnlyApprovalReasonCard(oldest) ? null : oldest?.approval?.summary;
   const text = oldest?.askUser?.items[0]?.question ?? approvalSummary ?? oldest?.login?.reason ?? "";
   return text.trim().length === 0 ? null : text;
+}
+
+function opaqueReportId(groupId: string, entryId: string): string {
+  return createHash("sha256").update(`${groupId}\0${entryId}`).digest("hex").slice(0, 24);
 }
 
 export function createWorkOverviewSources(deps: WorkOverviewSourcesDeps): WorkOverviewSources {
