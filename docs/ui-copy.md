@@ -60,6 +60,18 @@
 | 选项带的风险 | `产生费用` / `对外发送` / `无法恢复` | `Costs money` / `Sent externally` / `Irreversible` | 只写后果本身，不用口语 |
 | 空状态 | `暂无 X` | `No X` | 末尾不加句号，不用 `没有 X` |
 
+## 批准卡原文露不全时的提示
+
+批准卡原文框未滚动时露不满 4 整行（正文本来不到 4 行则未整段露全）时，拿掉「允许」类按钮并按当前情形提示（照提示做完须真能批；若说明太长、原文框放到最高也露不满 4 行，一律用最后一句）：
+
+| 情形 | 中文 | 英文 |
+| --- | --- | --- |
+| 手机横着 | `看不全原文，请竖过来再批，或回终端批` | `The full request is not visible. Rotate to portrait, or approve in its terminal.` |
+| 键盘弹着（竖着） | `看不全原文，请收起键盘再批，或回终端批` | `The full request is not visible. Hide the keyboard, or approve in its terminal.` |
+| 横着又弹着键盘 | `看不全原文，请收起键盘、竖过来再批，或回终端批` | `The full request is not visible. Hide the keyboard and rotate to portrait, or approve in its terminal.` |
+| 电脑窗口拉得太矮 | `看不全原文，请把窗口拉高，或回终端批` | `The full request is not visible. Make the window taller, or approve in its terminal.` |
+| 上面都不是（如平常竖屏但说明特别长） | `看不全原文，请回终端批` | `The full request is not visible. Approve in its terminal.` |
+
 ## 一手资料依据
 
 - [Ant Design 文案规范](https://ant.design/docs/spec/copywriting-cn)
