@@ -242,36 +242,37 @@ async function layoutProblems(page: Page, namePrefix: string, nameMode: "clipped
   return checks.filter(([ok]) => !ok).map(([, msg]) => `${msg}：${JSON.stringify(l)}`);
 }
 
-it("[AC-2][AC-3][AC-4][AC-5] 电脑 1280×800：配置了 studio-desk，本机 AI 页头和等登录锁住条写 studio-desk，remote-box 上的 AI 页头写 remote-box；左栏只标 remote-box；整页没有内部代号", async () => {
+it("[AC-2][AC-3][AC-4][AC-5] 电脑 1280×800：配置了 studio-desk，本机 AI 页头不写 studio-desk、等登录锁住条写 studio-desk，remote-box 上的 AI 页头写 remote-box；左栏只标 remote-box；整页没有内部代号", async () => {
   await withStage(async ({ tools, boot }) => {
     const page = await tools.openBoard(await boot(CONFIGURED), "zh-CN", { viewport: DESKTOP });
     expect(await pageMachineCode(page), "总览整页没有内部代号").toBeNull();
     await openAi(page, IDS.lead, CLICK);
-    await expect.poll(async () => metaText(page), { ...POLL, message: "本机 AI 页头显示配置的显示名" }).toContain(CONFIGURED);
-    expect(await layoutProblems(page, CONFIGURED, "fits"), "电脑本机 AI 页头").toEqual([]);
+    await expect.poll(async () => metaText(page), { ...POLL, message: "本机 AI 页头不写本机显示名（#1611 / 决定第 165 条）" }).not.toContain(CONFIGURED);
+    expect(await layoutProblems(page, CONFIGURED, "any"), "电脑本机 AI 页头").toEqual([]);
     expect(await rowProblems(page, CLICK, CONFIGURED), "电脑左栏").toEqual([]);
     expect(await pageMachineCode(page), "本机 AI 对话 + 左栏全部展开").toBeNull();
 
     await openAi(page, IDS.remoteAi, CLICK);
     await expect.poll(async () => metaText(page), { ...POLL, message: "别的设备上的 AI 页头显示登记名" }).toContain(REMOTE);
+    expect(await layoutProblems(page, REMOTE, "fits"), "电脑 remote-box 上的 AI 页头").toEqual([]);
     expect(await pageMachineCode(page), "remote-box 上的 AI 对话").toBeNull();
 
     await openAi(page, IDS.login, CLICK);
-    await expect.poll(async () => metaText(page), { ...POLL, message: "等登录的本机 AI 页头也显示显示名" }).toContain(CONFIGURED);
+    await expect.poll(async () => metaText(page), { ...POLL, message: "等登录的本机 AI 页头不写本机显示名" }).not.toContain(CONFIGURED);
     await expect.poll(async () => bannerText(page), { ...POLL, message: "等登录锁住条写本机显示名" }).toContain(CONFIGURED);
     expect(`${await bannerText(page)}\n${await metaText(page)}`, "锁住条和页头不说「本机」").not.toContain("本机");
     expect(await pageMachineCode(page), "等登录的本机 AI 对话").toBeNull();
   });
 });
 
-it("[AC-2][AC-3][AC-5] 手机 390×844 用手指：首页列表只标 remote-box；tap 打开本机 AI，长设备名省略、页头不折行不溢出、状态还在、输入框 ≥16px；从抽屉 tap 打开 remote-box 上的 AI 页头写 remote-box", async () => {
+it("[AC-2][AC-3][AC-5] 手机 390×844 用手指：首页列表只标 remote-box；tap 打开本机 AI，页头不写本机长显示名、不折行不溢出、状态还在、输入框 ≥16px；从抽屉 tap 打开 remote-box 上的 AI 页头写 remote-box", async () => {
   await withStage(async ({ tools, boot }) => {
     const page = await tools.openBoard(await boot(LONG_NAME), "en", { viewport: PHONE, hasTouch: true });
     expect(await rowProblems(page, TAP, LONG_NAME), "手机首页列表").toEqual([]);
     expect(await pageMachineCode(page), "手机首页").toBeNull();
     await openAi(page, IDS.lead, TAP);
-    await expect.poll(async () => metaText(page), { ...POLL, message: "手机本机 AI 页头显示配置的长显示名（可省略）" }).toContain(LONG_NAME.slice(0, 16));
-    expect(await layoutProblems(page, LONG_NAME.slice(0, 12), "clipped"), "手机本机 AI 页头（长设备名）").toEqual([]);
+    await expect.poll(async () => metaText(page), { ...POLL, message: "手机本机 AI 页头不写本机长显示名（#1611 / 决定第 165 条）" }).not.toContain(LONG_NAME.slice(0, 16));
+    expect(await layoutProblems(page, LONG_NAME.slice(0, 12), "any"), "手机本机 AI 页头").toEqual([]);
     expect(await pageMachineCode(page), "手机本机 AI 对话").toBeNull();
 
     await openAi(page, IDS.remoteAi, TAP);
@@ -281,16 +282,19 @@ it("[AC-2][AC-3][AC-5] 手机 390×844 用手指：首页列表只标 remote-box
   });
 });
 
-it("[AC-1][AC-2][AC-4] 没配显示名时本机 AI 页头显示系统电脑名（去掉 .local）；config.toml 改成 studio-desk 重启后，页头和等登录锁住条跟着变", async () => {
+it("[AC-1][AC-2][AC-4] 没配显示名时等登录锁住条显示系统电脑名（去掉 .local）、本机 AI 页头不写；config.toml 改成 studio-desk 重启后，等登录锁住条跟着变", async () => {
   await withStage(async ({ tools, boot }) => {
     const before = await tools.openBoard(await boot(null), "zh-CN", { viewport: DESKTOP });
     await openAi(before, IDS.lead, CLICK);
-    await expect.poll(async () => metaText(before), { ...POLL, message: "没配时本机 AI 页头显示系统电脑名" }).toContain(HOST_LABEL);
+    expect(await metaText(before), "没配时本机 AI 页头不写系统电脑名（#1611 / 决定第 165 条）").not.toContain(HOST_LABEL);
     expect(await metaText(before), "去掉了末尾 .local").not.toContain(".local");
+    await openAi(before, IDS.login, CLICK);
+    await expect.poll(async () => bannerText(before), { ...POLL, message: "没配时等登录锁住条显示系统电脑名" }).toContain(HOST_LABEL);
+    expect(await bannerText(before), "锁住条去掉了末尾 .local").not.toContain(".local");
 
     const after = await tools.openBoard(await boot(CONFIGURED), "zh-CN", { viewport: DESKTOP });
     await openAi(after, IDS.lead, CLICK);
-    await expect.poll(async () => metaText(after), { ...POLL, message: "改了配置后本机 AI 页头跟着变" }).toContain(CONFIGURED);
+    expect(await metaText(after), "改了配置后本机 AI 页头仍不写本机显示名").not.toContain(CONFIGURED);
     expect(await metaText(after), "不再显示系统电脑名").not.toContain(HOST_LABEL);
     await openAi(after, IDS.login, CLICK);
     await expect.poll(async () => bannerText(after), { ...POLL, message: "改了配置后等登录锁住条跟着变" }).toContain(CONFIGURED);

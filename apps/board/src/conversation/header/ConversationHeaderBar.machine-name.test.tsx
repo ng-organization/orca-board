@@ -101,10 +101,10 @@ function renderHeader(locale: Locale, agent: AgentSummary): HeaderView {
 
 afterEach(cleanup);
 
-describe("[AC-2] 对话页头一律显示设备名", () => {
-  it.each(LOCALES)("%s：看板所在设备（m1）上的 AI 页头显示这台的显示名，别的设备上的 AI 页头显示那台的登记名，都不露内部代号", (locale) => {
+describe("[AC-2] 对话页头只写别的电脑的设备名（#1611 / 决定第 165 条）", () => {
+  it.each(LOCALES)("%s：看板所在设备（m1）上的 AI 页头不显示本机显示名，别的设备上的 AI 页头显示那台的登记名，都不露内部代号", (locale) => {
     const local = renderHeader(locale, makeAgent("m1", LOCAL_NAME));
-    expect(local.metaText, `本机 AI 页头元信息行：${local.metaText}`).toContain(LOCAL_NAME);
+    expect(local.metaText, `本机 AI 页头元信息行不写本机名：${local.metaText}`).not.toContain(LOCAL_NAME);
     expect(local.headerText, `本机 AI 页头不露内部代号：${local.headerText}`).not.toMatch(MACHINE_CODE_RE);
     expect(local.headerText, "页头不用「本机」指代运行 AI 的电脑").not.toContain("本机");
     const remote = renderHeader(locale, makeAgent("m2", REMOTE_NAME));
@@ -112,14 +112,14 @@ describe("[AC-2] 对话页头一律显示设备名", () => {
     expect(remote.headerText, `别的设备 AI 页头不露内部代号：${remote.headerText}`).not.toMatch(MACHINE_CODE_RE);
   });
 
-  it.each(LOCALES)("%s：设备名很长时页头照样显示设备名开头，状态圆点和状态字照样在、和短名时一样", (locale) => {
+  it.each(LOCALES)("%s：别的设备名很长时页头照样显示设备名开头，状态圆点和状态字照样在、和短名时一样", (locale) => {
     const statusOf = (view: HeaderView): string => {
       const group = view.meta.querySelector('[role="group"]');
       return group === null ? "(元信息行里没有状态)" : `${group.getAttribute("aria-label") ?? ""}|${visibleText(group)}|${String(group.querySelector("svg") !== null)}`;
     };
-    const short = renderHeader(locale, makeAgent("m1", LOCAL_NAME));
+    const short = renderHeader(locale, makeAgent("m2", REMOTE_NAME));
     const shortStatus = statusOf(short);
-    const long = renderHeader(locale, makeAgent("m1", LONG_NAME));
+    const long = renderHeader(locale, makeAgent("m2", LONG_NAME));
     expect(long.metaText, `长设备名页头元信息行：${long.metaText}`).toContain(LONG_NAME.slice(0, 16));
     expect(statusOf(long), "长设备名不挤掉状态（读屏名、状态字、圆点都在）").toBe(shortStatus);
     expect(shortStatus.endsWith("|true"), `状态圆点在：${shortStatus}`).toBe(true);

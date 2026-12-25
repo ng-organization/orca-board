@@ -1,7 +1,6 @@
 import type { Locator } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { resolveLocalMachineDisplayName } from "./adapters/config.ts";
 import { readSubtitle } from "./board-header-measure-test-fixture.ts";
 import {
   PHONE, claudeReply, useHeaderBoard, type HeaderTerminal, type HeaderWindow,
@@ -15,8 +14,6 @@ import { ownerLine } from "./conversation-header-test-fixture.ts";
 
 const LEAD_NAME = "负责人：首页项目卡";
 const LIAISON_NAME = "claude-liaison";
-const LOCAL_MACHINE = resolveLocalMachineDisplayName(null);
-const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 const records = (ask: string) => [ownerLine(1, ask), claudeReply(2, "claude-opus-5-5", 120_000, "好的，马上看。")];
 const TERMINALS: readonly HeaderTerminal[] = [
   { address: "t1", name: LEAD_NAME, app: "claude-code", labels: { role: "lead" }, records: records("首页项目卡改好了吗？") },
@@ -79,7 +76,7 @@ async function readHeaderFacts(win: HeaderWindow) {
   return { title, meta, spoken };
 }
 
-it("#981 手机 390×844 tap 打开「负责人：首页项目卡」（role=lead）：标题照常，元信息行看得到的字里没有「负责人」、不留多余「·」，来源和状态照常，读屏仍读得到「负责人」", async () => {
+it("#981 手机 390×844 tap 打开「负责人：首页项目卡」（role=lead）：标题照常，元信息行看得到的字里没有「负责人」、不留多余「·」，没有本机电脑名与哪家 AI，状态照常，读屏仍读得到「负责人」", async () => {
   await withPhone(async (win) => {
     await tapOpenConversation(win, "t1", LEAD_NAME);
     const facts = async () => {
@@ -89,7 +86,7 @@ it("#981 手机 390×844 tap 打开「负责人：首页项目卡」（role=lead
         "元信息行不含「负责人」": !seen.meta.includes("负责人"),
         "元信息行不以「·」开头": !seen.meta.startsWith("·"),
         "元信息行没有连续的「··」": !seen.meta.includes("··"),
-        "元信息行以设备名和来源 Claude Code 开头、以状态「处理中」结尾": new RegExp(`^${escapeRe(LOCAL_MACHINE)}·Claude Code·.*处理中$`, "u").test(seen.meta),
+        "元信息行不含本机电脑名与哪家 AI、以状态「处理中」结尾": !seen.meta.includes("Claude Code") && /^.*处理中$/u.test(seen.meta),
         "读屏仍读得到「负责人」": seen.spoken.some((text) => text.includes("负责人")),
       };
     };
@@ -98,16 +95,17 @@ it("#981 手机 390×844 tap 打开「负责人：首页项目卡」（role=lead
       "元信息行不含「负责人」": true,
       "元信息行不以「·」开头": true,
       "元信息行没有连续的「··」": true,
-      "元信息行以设备名和来源 Claude Code 开头、以状态「处理中」结尾": true,
+      "元信息行不含本机电脑名与哪家 AI、以状态「处理中」结尾": true,
       "读屏仍读得到「负责人」": true,
     });
   });
 });
 
-it("#981 对照：手机 390×844 tap 打开不带角色前缀的 claude-liaison（role=liaison），元信息行照常以「对接·<设备名>·Claude Code」开头", async () => {
+it("#981 对照：手机 390×844 tap 打开不带角色前缀的 claude-liaison（role=liaison），元信息行照常以「对接·」开头且不含本机电脑名与哪家 AI", async () => {
   await withPhone(async (win) => {
     await tapOpenConversation(win, "t2", LIAISON_NAME);
-    await expect.poll(() => readSubtitle(win.meta), { message: "claude-liaison 的页头元信息行", timeout: 8_000 }).toMatch(new RegExp(`^对接·${escapeRe(LOCAL_MACHINE)}·Claude Code·.*处理中$`, "u"));
+    await expect.poll(() => readSubtitle(win.meta), { message: "claude-liaison 的页头元信息行", timeout: 8_000 }).toMatch(/^对接·.*处理中$/u);
+    expect(await readSubtitle(win.meta)).not.toContain("Claude Code");
     expect(await win.header.locator("h2").first().innerText()).toBe(LIAISON_NAME);
   });
 });
