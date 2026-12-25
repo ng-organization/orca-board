@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,9 +52,7 @@ function runThin(apiUrl: string, args: readonly string[]): Promise<{ readonly co
   const dir = mkdtempSync(join(tmpdir(), "orca-thin-merge-"));
   cleanups.push(() => { rmSync(dir, { recursive: true, force: true }); });
   const script = join(dir, "orca");
-  const scriptTmp = `${script}.${String(process.pid)}.tmp`;
-  writeFileSync(scriptTmp, buildThinOrcaCliScript(), { mode: 0o700 });
-  renameSync(scriptTmp, script);
+  writeFileSync(script, buildThinOrcaCliScript(), { mode: 0o700 });
   const tokenFile = join(dir, "token.json");
   writeFileSync(tokenFile, JSON.stringify({ token: "tok", backendUrl: apiUrl }), { mode: 0o600 });
   const env = { PATH: "/usr/bin:/bin", HOME: dir, ORCA_TOKEN_FILE: tokenFile, ORCA_API_URL: apiUrl, ORCA_WORK_GROUP_ID: OTHER_GROUP };
