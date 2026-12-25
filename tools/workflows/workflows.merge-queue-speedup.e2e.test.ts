@@ -180,18 +180,20 @@ describe("#1107 验收标准 2：ci.yml 消除空转任务与解除串行阻塞"
     expect(problems).toEqual([]);
   });
 
-  it("验收标准 2：test-unit / test-integration / test-e2e 在 merge_group 下 pr-guard skipped 时激活、push(main) 下不激活，PR 下仅 pr-guard success 激活", () => {
+  it("验收标准 2：test-unit / test-integration / test-e2e 在 merge_group 下 pr-guard skipped 时激活、push(main) 下不激活；PR 下 test-unit / test-integration 仅 pr-guard success 激活，test-e2e 始终不激活（#1891）", () => {
     const problems: string[] = [];
-    const matrix: readonly [ScenarioName, NeedResult, boolean][] = [
-      ["merge-group", "skipped", true], ["push-main", "skipped", false],
-      ["pr-normal", "success", true], ["pr-normal", "failure", false],
-      ["pr-normal", "cancelled", false], ["pr-normal", "skipped", false],
-    ];
     for (const jobId of TEST_JOBS) {
       const job = ci.jobs[jobId];
-      if (!needsOf(job).includes("pr-guard")) problems.push(`${jobId} 应在 needs 中保留 pr-guard`);
+      const runsOnPr = jobId !== "test-e2e";
+      if (runsOnPr && !needsOf(job).includes("pr-guard")) problems.push(`${jobId} 应在 needs 中保留 pr-guard`);
+      const keepsGuard = needsOf(job).includes("pr-guard");
+      const matrix: readonly [ScenarioName, NeedResult, boolean][] = [
+        ["merge-group", "skipped", true], ["push-main", "skipped", false],
+        ["pr-normal", "success", runsOnPr], ["pr-normal", "failure", false],
+        ["pr-normal", "cancelled", false], ["pr-normal", "skipped", false],
+      ];
       for (const [scenario, prResult, expected] of matrix) {
-        const scope = makeScope(scenario, { "pr-guard": { result: prResult, outputs: {} } });
+        const scope = makeScope(scenario, keepsGuard ? { "pr-guard": { result: prResult, outputs: {} } } : {});
         if (isActive(job?.if, scope) !== expected) problems.push(`${jobId} 在 ${scenario}（pr-guard=${prResult}）下激活状态应为 ${String(expected)}`);
       }
     }

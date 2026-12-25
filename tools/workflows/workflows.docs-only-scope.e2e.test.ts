@@ -3,7 +3,7 @@
 //   - 判范围：node tools/testing/runner-isolation/decide-test-scope.ts --base <提交> --head <提交>，在当前工作目录的 git 仓库里比，
 //     往 $GITHUB_OUTPUT 追加一行 scope=docs 或 scope=full，退出码 0。只用 Node 自带模块和仓库里的相对引用，不装依赖就能跑。
 //     算得清楚、有改动、而且全是真实文档才写 docs；参数缺了或为空写 full，同时把原因打到 stderr。
-//   - test-unit、test-integration、test-e2e 里都有 id: scope 的一步跑它，放在装依赖之前。
+//   - test-unit、test-integration、test-e2e（#1891 起 test-e2e 只在合并队列跑）里都有 id: scope 的一步跑它，放在装依赖之前。
 //     PR 比 pr-guard 给的 merge_base_sha 到 head_sha，合并队列比 merge_group.base_sha 到 head_sha。
 //     后面的步骤只有在 steps.scope.outputs.scope 恰好是 docs 时才走轻量，空的、别的值都跑全套。
 //   - 轻量时用 node tools/testing/runner-isolation/doc-reading-tests.ts --project <unit|integration|e2e> 列出要跑的测试文件
@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { REPO_ROOT, SHA, loadCi, type ScenarioName } from "../testing/fixtures/ci-workflow-scenario.e2e-helper.ts";
 import { simulateWorkflow, type JobRun } from "../testing/fixtures/ci-workflow-jobs.e2e-helper.ts";
 import { callsOf, flagValue, hasToken, label, looseningFlags, vitestRunsOf } from "../testing/fixtures/ci-workflow-calls.e2e-helper.ts";
-import { DOC_TESTS_ONLY_JOBS } from "../testing/fixtures/ci-workflow-plan.e2e-helper.ts";
+import { DOC_TESTS_ONLY_JOBS, requiredResult } from "../testing/fixtures/ci-workflow-plan.e2e-helper.ts";
 import { runRealGit, spawnCommand } from "../testing/fixtures/guard-runner.ts";
 
 const DECIDE_SCRIPT = "tools/testing/runner-isolation/decide-test-scope.ts";
@@ -87,6 +87,9 @@ function docTestProblems(run: JobRun, project: string): readonly string[] {
 function lightJobProblems(scenario: ScenarioName, run: JobRun): readonly string[] {
   const project = projectOf(run);
   if (project === undefined) return [];
+  if (requiredResult(scenario, run.jobId) === "skipped") {
+    return run.active ? [`${scenario}：${label(run)} 按表应跳过却运行了`] : [];
+  }
   const scopeAt = run.steps.findIndex((s) => s.id === "scope");
   const after = run.steps.filter((s) => s.active && s.index > scopeAt).map((s) => s.name);
   const body = run.comboIndex === 0 ? docTestProblems(run, project) : after.map((name) => `判完以后还跑了「${name}」`);
@@ -94,7 +97,7 @@ function lightJobProblems(scenario: ScenarioName, run: JobRun): readonly string[
 }
 
 describe("#1256 第 3 件：纯文档走轻量检查", () => {
-  it("表「纯文档」各行：unit / integration / e2e 第 1 片只跑读文档的测试，e2e 其余片判完就结束；别的任务和跑全套时一步不差", () => {
+  it("表「纯文档」各行：该跑的测试任务（PR 下 unit / integration，合并队列下含 e2e）第 1 片只跑读文档的测试，其余片判完就结束；该跳过的照跳，别的任务一步不差", () => {
     const problems: string[] = [];
     for (const scenario of DOCS_SCENARIOS) {
       const light = simulateWorkflow(ci, scenario, { scopeOutput: "docs", replies: LISTED });
@@ -123,7 +126,8 @@ describe("#1256 第 3 件：纯文档走轻量检查", () => {
   it("判范围的输出不是恰好 docs（空的、full、认不出的值）时，跟没有输出一样跑全套", () => {
     for (const [scenario, outputs] of [["pr-normal", ["full"]], ["merge-group", ["", "full", "docs-only"]]] as const) {
       const full = fullRun(scenario);
-      expect(full.filter((run) => projectOf(run) !== undefined).flatMap((run) => scopeStepProblems(run, scenario))).toEqual([]);
+      const expectedActive = full.filter((run) => projectOf(run) !== undefined && requiredResult(scenario, run.jobId) === "success");
+      expect(expectedActive.flatMap((run) => scopeStepProblems(run, scenario))).toEqual([]);
       expect(full.flatMap((run) => callsOf(run, false)).filter((c) => hasToken(c.call, LIST_SCRIPT))).toEqual([]);
       for (const scopeOutput of outputs) {
         expect(simulateWorkflow(ci, scenario, { scopeOutput, replies: LISTED }), scopeOutput).toEqual(full);

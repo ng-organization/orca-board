@@ -143,7 +143,7 @@ function e2eShardProblems(scenario: ScenarioName): readonly string[] {
   ];
 }
 
-function coverageProblems(scenario: ScenarioName, full: ReadonlySet<string>): readonly string[] {
+function coverageProblems(scenario: ScenarioName, wanted: ReadonlySet<string>): readonly string[] {
   const runs = usableCalls(scenario).flatMap((c) => vitestRunsOf(c).map((args) => ({ c, args })));
   const problems = runs
     .filter(({ args }) => looseningFlags(args).length > 0)
@@ -154,9 +154,13 @@ function coverageProblems(scenario: ScenarioName, full: ReadonlySet<string>): re
     if (result.error !== null) problems.push(`${scenario}：${result.error}`);
     for (const file of result.files) covered.add(file);
   }
-  const missing = [...full].filter((f) => !covered.has(f));
+  const missing = [...wanted].filter((f) => !covered.has(f));
   if (missing.length > 0) {
-    problems.push(`${scenario}：check 的上游 job 合起来漏跑 ${String(missing.length)} / ${String(full.size)} 个测试文件，例如 ${missing.slice(0, 5).join("、")}`);
+    problems.push(`${scenario}：check 的上游 job 合起来漏跑 ${String(missing.length)} / ${String(wanted.size)} 个测试文件，例如 ${missing.slice(0, 5).join("、")}`);
+  }
+  const unexpectedE2e = requiredResult(scenario, "test-e2e") === "skipped" ? [...covered].filter((f) => f.startsWith("e2e:")) : [];
+  if (unexpectedE2e.length > 0) {
+    problems.push(`${scenario}：应跳过 e2e 却跑了 ${String(unexpectedE2e.length)} 个 e2e 测试文件，例如 ${unexpectedE2e.slice(0, 3).join("、")}`);
   }
   return problems;
 }
@@ -243,7 +247,7 @@ describe("#617 验收标准 1：拆成并行 job，e2e 用矩阵分片，测试�
     expect(problems).toEqual([]);
   });
 
-  it("e2e 用 strategy.matrix 拆成 ≥ 3 个并行分片、1/N..N/N 一片不缺；除合进主干外，各触发下上游 job 合起来跑的测试文件与 vitest.config.ts 全部 project 一个不差", () => {
+  it("e2e 在合并队列下用 strategy.matrix 拆成 ≥ 3 个并行分片、1/N..N/N 一片不缺；正式 PR 覆盖全部 unit 与 integration 文件且跳过 e2e，合并队列覆盖 vitest.config.ts 全部 project 一个不差", () => {
     const problems: string[] = [];
     const full = listed([]);
     if (full.error !== null) problems.push(full.error);
@@ -254,7 +258,9 @@ describe("#617 验收标准 1：拆成并行 job，e2e 用矩阵分片，测试�
       problems.push(`测试文件 ${file} 不属于 vitest.config.ts 的任何 project，全量也不会跑`);
     }
     for (const scenario of FULL_SUITE_SCENARIOS) {
-      problems.push(...coverageProblems(scenario, new Set(full.files)), ...e2eShardProblems(scenario));
+      const runsE2e = requiredResult(scenario, "test-e2e") === "success";
+      const wanted = new Set(runsE2e ? full.files : full.files.filter((f) => !f.startsWith("e2e:")));
+      problems.push(...coverageProblems(scenario, wanted), ...(runsE2e ? e2eShardProblems(scenario) : []));
     }
     expect(problems).toEqual([]);
   });

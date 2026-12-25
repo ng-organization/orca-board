@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   ALL_OK,
   evaluateIn,
+  eventNameOf,
   interpolateIn,
   isActive,
   isOn,
@@ -18,10 +19,12 @@ import {
   prGuardOutputs,
   runBashSteps,
   unwrap,
+  type BashRun,
   type BashStep,
   type CiJob,
   type CiStep,
   type CiWorkflow,
+  type ContextOverrides,
   type ScenarioName,
   type Scope,
   type StubReply,
@@ -58,16 +61,20 @@ export interface JobRun {
 interface SimulatedJob {
   /** 自己和全部上游（含上游的上游）的结果，供下游求 success() / failure()。 */
   readonly chain: readonly NeedResult[];
-  /** 上游结果：job 的 if 判假、一个组合都没跑时为 skipped，否则 success（模拟里上游都算成功跑完）。 */
+  /** 上游结果：job 的 if 判假（或被强制跳过）、一个组合都没跑时为 skipped；有未容忍失败步骤时为 failure；否则 success。 */
   readonly result: NeedResult;
   readonly runs: readonly JobRun[];
-  readonly outputs: Readonly<Record<string, unknown>>;
+  readonly outputs: Readonly<Record<string, string>>;
 }
 
 /** 一遍模拟里可以指定的外部结果。 */
-interface SimulationOptions {
+export interface SimulationOptions {
   /** 判范围那一步写进 $GITHUB_OUTPUT 的 scope；不给就是没写出来。 */
   readonly scopeOutput?: string;
+  /** PR 守卫 evaluate-local 写进 $GITHUB_OUTPUT 的覆盖值（如 { is_bug: "false" } 或 { mode: "check-adjustment" }）。 */
+  readonly guardOutputs?: Readonly<Record<string, string>>;
+  /** 模拟时强制跳过的上游任务（用来表达「合并队列里某类测试被跳过」等情况）。 */
+  readonly skippedJobs?: ReadonlySet<string>;
   readonly replies?: readonly StubReply[];
 }
 
@@ -139,7 +146,10 @@ function stepLabel(step: CiStep, index: number): string {
 }
 
 function simulatedOutputs(runText: string, scenario: ScenarioName, options: SimulationOptions): Readonly<Record<string, string>> {
-  if (GUARD_EVALUATE_RE.test(runText)) return prGuardOutputs(scenario) ?? {};
+  if (GUARD_EVALUATE_RE.test(runText)) {
+    const base = prGuardOutputs(scenario);
+    return base === null ? {} : { ...base, ...options.guardOutputs };
+  }
   return DECIDE_SCOPE_RE.test(runText) && options.scopeOutput !== undefined ? { scope: options.scopeOutput } : {};
 }
 
@@ -181,10 +191,11 @@ function simulateSteps(
 
 function simulateCombo(ci: CiWorkflow, jobId: string, job: CiJob, base: Scope, combo: MatrixCombo, options: SimulationOptions): {
   readonly run: Omit<JobRun, "comboIndex" | "comboCount">;
-  readonly outputs: Readonly<Record<string, unknown>>;
+  readonly outputs: Readonly<Record<string, string>>;
 } {
   const scope: Scope = { ...base, ...combo };
-  const active = isActive(job.if, scope);
+  const forcedSkip = options.skippedJobs?.has(jobId) === true;
+  const active = !forcedSkip && isActive(job.if, scope);
   const { records, steps } = active
     ? simulateSteps(ci, job, { scenario: base.scenario, needs: base.needs, ...combo }, options)
     : { records: [], steps: {} };
@@ -208,6 +219,15 @@ function jobStatus(upstream: readonly NeedResult[], runCancelled: boolean): Scop
   return { success: !runCancelled && upstream.every((r) => r === "success"), failure: upstream.includes("failure"), cancelled: runCancelled };
 }
 
+function comboFailed(run: Omit<JobRun, "comboIndex" | "comboCount">): boolean {
+  return run.active && !run.continueOnError && run.steps.some((s) => s.active && !s.continueOnError && s.exitCode !== 0);
+}
+
+function resolveJobResult(anyActive: boolean, anyFailed: boolean): NeedResult {
+  if (!anyActive) return "skipped";
+  return anyFailed ? "failure" : "success";
+}
+
 function simulateJob(
   ci: CiWorkflow,
   jobId: string,
@@ -221,7 +241,10 @@ function simulateJob(
   const base: Scope = { scenario, needs, matrix: {}, strategy: {}, steps: {}, env: {}, status: jobStatus(upstream, false) };
   const combos = expandMatrix(job, base);
   const simulated = combos.map((combo) => simulateCombo(ci, jobId, job, base, combo, options));
-  const result = simulated.some(({ run }) => run.active) ? "success" : "skipped";
+  const result = resolveJobResult(
+    simulated.some(({ run }) => run.active),
+    simulated.some(({ run }) => comboFailed(run)),
+  );
   return {
     chain: [...upstream, result],
     result,
@@ -230,8 +253,7 @@ function simulateJob(
   };
 }
 
-/** 在某种触发下（上游全部成功）走一遍检查名 check 以外的全部 job；needs.<id>.outputs 取上游 job 的 outputs 求值结果。 */
-export function simulateWorkflow(ci: CiWorkflow, scenario: ScenarioName, options: SimulationOptions = {}): readonly JobRun[] {
+function simulateAllUpstream(ci: CiWorkflow, scenario: ScenarioName, options: SimulationOptions): ReadonlyMap<string, SimulatedJob> {
   const memo = new Map<string, SimulatedJob>();
   const visit = (jobId: string, trail: readonly string[]): SimulatedJob => {
     const hit = memo.get(jobId);
@@ -244,9 +266,19 @@ export function simulateWorkflow(ci: CiWorkflow, scenario: ScenarioName, options
     return simulated;
   };
   const checkIds = new Set(checkJobIds(ci));
+  for (const jobId of Object.keys(ci.jobs)) {
+    if (!checkIds.has(jobId)) visit(jobId, []);
+  }
+  return memo;
+}
+
+/** 在某种触发下（上游全部成功）走一遍检查名 check 以外的全部 job；needs.<id>.outputs 取上游 job 的 outputs 求值结果。 */
+export function simulateWorkflow(ci: CiWorkflow, scenario: ScenarioName, options: SimulationOptions = {}): readonly JobRun[] {
+  const memo = simulateAllUpstream(ci, scenario, options);
+  const checkIds = new Set(checkJobIds(ci));
   return Object.keys(ci.jobs)
     .filter((jobId) => !checkIds.has(jobId))
-    .flatMap((jobId) => visit(jobId, []).runs);
+    .flatMap((jobId) => memo.get(jobId)?.runs ?? []);
 }
 
 export type NeedResult = "success" | "failure" | "cancelled" | "skipped";
@@ -266,6 +298,7 @@ function gateBaseScope(
   results: Readonly<Record<string, NeedResult>>,
   guardOutputsOverride: Readonly<Record<string, string>> | undefined,
   runCancelled: boolean,
+  overrides?: ContextOverrides,
 ): Scope {
   // pr-guard 只有结果为 success（真跑过 evaluate-local）时才有输出；PR 触发下取模拟值（is_bug 为 true），check 的事件感知核对要读它（#1107）。
   const guardOutputs = results["pr-guard"] === "success" ? (guardOutputsOverride ?? prGuardOutputs(scenario) ?? {}) : {};
@@ -273,7 +306,8 @@ function gateBaseScope(
     Object.entries(results).map(([n, result]) => [n, { result, outputs: n === "pr-guard" ? guardOutputs : {} }]),
   );
   const status = jobStatus(Object.values(results), runCancelled);
-  return { scenario, needs, matrix: {}, strategy: {}, steps: {}, env: {}, status };
+  const extra = overrides === undefined ? {} : { overrides };
+  return { scenario, needs, matrix: {}, strategy: {}, steps: {}, env: {}, status, ...extra };
 }
 
 interface GateStepResult {
@@ -288,9 +322,11 @@ function runGateStep(ci: CiWorkflow, job: CiJob, step: CiStep, index: number, pr
   const scope: Scope = { ...pre, env: layerEnv([ci.env, job.env, step.env], pre) };
   if (!isActive(step.if, scope) || step.run === undefined) return { failed: failedBefore, steps: pre.steps, line: null, output: "" };
   const shell = step.shell === undefined ? {} : { shell: step.shell };
+  const eventOpt = pre.overrides?.eventName === undefined ? {} : { eventName: pre.overrides.eventName };
   const [run] = runBashSteps([{ script: interpolateIn(step.run, scope), env: scope.env, ...shell }], {
     scenario: pre.scenario,
     realNode: true,
+    ...eventOpt,
   });
   if (run === undefined) throw new Error("runBashSteps 没返回结果");
   const outcome = run.exitCode === 0 ? "success" : "failure";
@@ -310,10 +346,11 @@ export function runGate(
   results: Readonly<Record<string, NeedResult>>,
   guardOutputsOverride?: Readonly<Record<string, string>>,
   runCancelled = false,
+  overrides?: ContextOverrides,
 ): GateOutcome {
   const job = ci.jobs[checkJobIds(ci)[0] ?? ""];
   if (job === undefined) return { ran: false, red: false, trace: ["ci.yml 没有检查名为 check 的 job"], output: "" };
-  const base = gateBaseScope(scenario, results, guardOutputsOverride, runCancelled);
+  const base = gateBaseScope(scenario, results, guardOutputsOverride, runCancelled, overrides);
   if (!isActive(job.if, base)) return { ran: false, red: false, trace: ["check 的 if 判假，整个 job 被跳过"], output: "" };
   // 整遍被取消后，写了 always() 的任务照样起、步骤照常跑，所以步骤这一级不受 runCancelled 影响。
   let state: GateStepResult = { failed: false, steps: {}, line: null, output: "" };
@@ -326,4 +363,76 @@ export function runGate(
     output.push(state.output);
   }
   return { ran: true, red: state.failed && !isOn(job["continue-on-error"], base), trace, output: output.join("") };
+}
+
+export interface GateBatchCase {
+  readonly scenario: ScenarioName;
+  readonly results: Readonly<Record<string, NeedResult>>;
+  readonly guardOutputsOverride?: Readonly<Record<string, string>>;
+  readonly runCancelled?: boolean;
+  readonly overrides?: ContextOverrides;
+}
+
+type PlannedGateCase =
+  | { readonly kind: "skipped-job" }
+  | { readonly kind: "skipped-step" }
+  | { readonly kind: "exec"; readonly base: Scope; readonly scope: Scope; readonly exec: BashStep };
+
+function planSingleGateCase(ci: CiWorkflow, job: CiJob, onlyStep: CiStep, item: GateBatchCase): PlannedGateCase {
+  const base = gateBaseScope(item.scenario, item.results, item.guardOutputsOverride, item.runCancelled ?? false, item.overrides);
+  if (!isActive(job.if, base)) return { kind: "skipped-job" };
+  const stepBase: Scope = { ...base, status: ALL_OK };
+  const scope: Scope = { ...stepBase, env: layerEnv([ci.env, job.env, onlyStep.env], stepBase) };
+  if (!isActive(onlyStep.if, scope) || onlyStep.run === undefined) return { kind: "skipped-step" };
+  const env = { GITHUB_EVENT_NAME: eventNameOf(item.scenario, item.overrides), ...scope.env };
+  const shell = onlyStep.shell === undefined ? {} : { shell: onlyStep.shell };
+  return { kind: "exec", base, scope, exec: { script: interpolateIn(onlyStep.run, scope), env, ...shell } };
+}
+
+function resolvePlannedGateOutcome(job: CiJob, onlyStep: CiStep, planned: PlannedGateCase, runs: BashRun[]): GateOutcome {
+  if (planned.kind === "skipped-job") return { ran: false, red: false, trace: ["check 的 if 判假，整个 job 被跳过"], output: "" };
+  if (planned.kind === "skipped-step") return { ran: true, red: false, trace: [], output: "" };
+  const run = runs.shift();
+  if (run === undefined) throw new Error("runBashSteps 批量结果数量对不上");
+  const stepFailed = run.exitCode !== 0 && !isOn(onlyStep["continue-on-error"], planned.scope);
+  const red = stepFailed && !isOn(job["continue-on-error"], planned.base);
+  return { ran: true, red, trace: [`「${stepLabel(onlyStep, 0)}」退出码 ${String(run.exitCode)}`], output: `${run.stdout}${run.stderr}` };
+}
+
+/** 批量真跑单步骤 check 汇总 job（合并在同一次 bash 驱动里执行），多步骤时自动回退到逐条 runGate。 */
+export function runGateBatch(ci: CiWorkflow, cases: readonly GateBatchCase[]): readonly GateOutcome[] {
+  const job = ci.jobs[checkJobIds(ci)[0] ?? ""];
+  const onlyStep = job?.steps.length === 1 ? job.steps[0] : undefined;
+  if (job === undefined || onlyStep === undefined) {
+    return cases.map((c) => runGate(ci, c.scenario, c.results, c.guardOutputsOverride, c.runCancelled ?? false, c.overrides));
+  }
+  const planned = cases.map((c) => planSingleGateCase(ci, job, onlyStep, c));
+  const execs = planned.flatMap((p) => (p.kind === "exec" ? [p.exec] : []));
+  const runs = [...runBashSteps(execs, { scenario: cases[0]?.scenario ?? "merge-group", realNode: true })];
+  return planned.map((p) => resolvePlannedGateOutcome(job, onlyStep, p, runs));
+}
+
+interface EndToEndOutcome {
+  readonly runs: readonly JobRun[];
+  readonly results: Readonly<Record<string, NeedResult>>;
+  readonly gate: GateOutcome;
+}
+
+/** 从上游 job 的 if / steps / outputs 模拟到底，把真实算出的各任务结果和 pr-guard 输出交给 check 真跑。 */
+export function simulateWorkflowAndGate(
+  ci: CiWorkflow,
+  scenario: ScenarioName,
+  options: SimulationOptions = {},
+): EndToEndOutcome {
+  const memo = simulateAllUpstream(ci, scenario, options);
+  const checkId = checkJobIds(ci)[0] ?? "";
+  const checkIds = new Set(checkJobIds(ci));
+  const runs = Object.keys(ci.jobs)
+    .filter((jobId) => !checkIds.has(jobId))
+    .flatMap((jobId) => memo.get(jobId)?.runs ?? []);
+  const upstreamIds = needsOf(ci.jobs[checkId]);
+  const results = Object.fromEntries(upstreamIds.map((id): [string, NeedResult] => [id, memo.get(id)?.result ?? "skipped"]));
+  const guardJob = memo.get("pr-guard");
+  const guardOut = guardJob?.result === "success" ? guardJob.outputs : undefined;
+  return { runs, results, gate: runGate(ci, scenario, results, guardOut) };
 }

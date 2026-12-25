@@ -109,9 +109,20 @@ export function prGuardOutputs(scenario: ScenarioName): Readonly<Record<string, 
   };
 }
 
-function githubContext(scenario: ScenarioName): Readonly<Record<string, unknown>> {
+/** 覆盖 GitHub 上下文里的事件名或草稿字段，用来模拟字段缺失或异常取值。 */
+export interface ContextOverrides {
+  readonly eventName?: string;
+  readonly hasDraftOverride?: boolean;
+  readonly draft?: unknown;
+}
+
+export function eventNameOf(scenario: ScenarioName, overrides?: ContextOverrides): string {
+  return overrides?.eventName ?? SCENARIO_FACTS[scenario].event;
+}
+
+function githubContext(scenario: ScenarioName, overrides?: ContextOverrides): Readonly<Record<string, unknown>> {
   const repository = { full_name: FAKE_REPOSITORY, default_branch: "main" };
-  const common = { repository: FAKE_REPOSITORY, token: FAKE_TOKEN, sha: SHA.head, event_name: SCENARIO_FACTS[scenario].event };
+  const common = { repository: FAKE_REPOSITORY, token: FAKE_TOKEN, sha: SHA.head, event_name: eventNameOf(scenario, overrides) };
   if (scenario === "push-main") {
     const event = { before: SHA.pushBefore, after: SHA.head, ref: "refs/heads/main", repository };
     return { ...common, ref: "refs/heads/main", ref_name: "main", base_ref: "", head_ref: "", event };
@@ -122,12 +133,13 @@ function githubContext(scenario: ScenarioName): Readonly<Record<string, unknown>
     const refName = MERGE_GROUP_REF.slice("refs/heads/".length);
     return { ...common, ref: MERGE_GROUP_REF, ref_name: refName, base_ref: "", head_ref: "", event };
   }
+  const draftValue = overrides?.hasDraftOverride === true ? overrides.draft : (SCENARIO_FACTS[scenario].pr?.draft ?? false);
   const pullRequest = {
     number: 4242,
     base: { sha: SHA.prBase, ref: SCENARIO_FACTS[scenario].pr?.baseRef ?? "main" },
     head: { sha: SHA.prHead, ref: "feat/4242" },
     labels: [],
-    draft: SCENARIO_FACTS[scenario].pr?.draft ?? false,
+    ...(draftValue === undefined ? {} : { draft: draftValue }),
   };
   const event = { action: SCENARIO_FACTS[scenario].pr?.action ?? "", number: 4242, pull_request: pullRequest, repository };
   const ref = "refs/pull/4242/merge";
@@ -143,11 +155,12 @@ export interface Scope {
   readonly steps: Readonly<Record<string, unknown>>;
   readonly env: Readonly<Record<string, string>>;
   readonly status: StatusFlags;
+  readonly overrides?: ContextOverrides;
 }
 
 export function evaluateIn(expr: string, scope: Scope): unknown {
   const ctx = {
-    github: githubContext(scope.scenario),
+    github: githubContext(scope.scenario, scope.overrides),
     secrets: { GITHUB_TOKEN: FAKE_TOKEN },
     runner: { os: "Linux", arch: "X64", temp: "/tmp/runner-temp" },
     vars: {},
@@ -287,7 +300,12 @@ function collect(dir: string): BashRun {
  */
 export function runBashSteps(
   steps: readonly BashStep[],
-  opts: { readonly scenario: ScenarioName; readonly realNode: boolean; readonly replies?: readonly StubReply[] },
+  opts: {
+    readonly scenario: ScenarioName;
+    readonly realNode: boolean;
+    readonly replies?: readonly StubReply[];
+    readonly eventName?: string;
+  },
 ): readonly BashRun[] {
   if (steps.length === 0) return [];
   const work = mkdtempSync(join(tmpdir(), "orca-acceptance-617-"));
@@ -315,7 +333,7 @@ export function runBashSteps(
         HOME: work,
         CI: "true",
         GITHUB_ACTIONS: "true",
-        GITHUB_EVENT_NAME: SCENARIO_FACTS[opts.scenario].event,
+        GITHUB_EVENT_NAME: opts.eventName ?? SCENARIO_FACTS[opts.scenario].event,
         GITHUB_REPOSITORY: FAKE_REPOSITORY,
         GITHUB_ENV: join(work, "github-env"),
         GITHUB_PATH: join(work, "github-path"),
