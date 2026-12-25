@@ -326,6 +326,35 @@ describe("任务没投递成", () => {
   });
 });
 
+describe("打了「可以照实给人看」记号的 503：工作目录不在家目录底下，也不带本机路径", () => {
+  const OUTSIDE = { ...WORKER, worktree: { ...TREE, repoPath: "/srv/orca/repos/app", worktreePath: "/srv/orca/trees/wk" } };
+  const looks: Broken["looks"] = { reported: true, status: { state: "blocked", app: "agy" } };
+  const MARKED = /"explained":true/u;
+
+  it.each<{ readonly step: string; readonly how: Broken; readonly says: RegExp }>([
+    { step: "停在框上，都撤干净了", how: { looks }, says: /in the same directory/u },
+    { step: "终端没停掉", how: { looks, call: ({ name }) => name === "kill" ? plain : undefined }, says: /\(worktree; branch feat\/wk/u },
+    { step: "工作目录没删掉", how: { looks, ...breakExec(/worktree remove/u, plain) }, says: /\(worktree; branch feat\/wk/u },
+    { step: "角色目录没删掉", how: { looks, ...breakExec(/^rm -rf -- \/tmp\/orca-role/u, plain) }, says: /\(role directory\)/u },
+    { step: "角色目录都没建成", how: breakExec(/^mktemp /u, plain), says: /mktemp/u },
+    { step: "还没挑设备就列不出终端", how: { call: ({ name }) => name === "list" ? plain : undefined }, says: /Listing terminals failed/u },
+  ])("$step", async ({ how, says }) => {
+    const spawned = await spawnBroken(how, OUTSIDE);
+    expectAnswer(spawned, 503, MARKED, says);
+    expect(spawned.text).not.toMatch(/\/(?:srv|tmp)\//u);
+  });
+
+  it("对照：别的接口把异常原文写进 503，不打记号，命令行就不会照打", async () => {
+    const env = await startMemorySpawn({ wrap: breakable });
+    const groupId = await env.startGroup();
+    broken = { call: ({ name }) => name === "getDoc" ? new Error("closed: spawn /srv/orca/bin/hc") : undefined };
+    const { status, text } = await env.send("GET", `/work-groups/${groupId}`);
+    expect(status, text).toBe(503);
+    expect(text).toContain("BACKEND_UNAVAILABLE");
+    expect(text).not.toMatch(MARKED);
+  });
+});
+
 describe("回滚和清理没成：日志写哪一步和原因码，落盘清洗以后仍看得到", () => {
   /** 名叫 code 的字段落盘时会整个隐去，所以先照日志文件的规矩清洗一遍再找。 */
   function loggedFields(logs: readonly string[], event: string): string {

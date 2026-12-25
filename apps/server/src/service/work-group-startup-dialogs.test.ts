@@ -332,6 +332,7 @@ const unanswered: readonly (readonly [string, Setup])[] = [
   ["认项目一直没答", { resolveProject: () => new Promise(() => undefined) }],
   ["认项目出错", { resolveProject: () => Promise.reject(new Error("raw lookup failure /work")) }],
   ["起在远端却没说是哪台的编号，会拿主控机上同名的目录去认", { machine: "box2", resolveProject: () => Promise.resolve(PROJECT) }],
+  ["起在远端却写成主控机的编号", { machine: "box2", machineCode: LOCAL_MACHINE_CODE, resolveProject: () => Promise.resolve(PROJECT) }],
 ];
 for (const [name, setup] of unanswered) it(`在 git worktree 里起、${name}：一个键都不按、不发话，写明没法核实`, async () => {
   const { outcome, keys, sent } = await run({ dialog: fromWorktree, ...setup });
