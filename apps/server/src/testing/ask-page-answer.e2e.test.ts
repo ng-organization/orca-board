@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  APPROVAL_TERMINAL_PREFIX,
   DESKTOP_DEVICE,
   DISPATCH_GROUP,
   EFFECTS,
@@ -21,6 +22,8 @@ import {
 // 不测也不放延后、已处理、更改、一键全答，并断言页面上不存在这些按钮和空位。
 
 const WAIT = { timeout: 5_000, interval: 100 } as const;
+const viewAllName = (count: number): RegExp => new RegExp(`查看全部\\s*${String(count)}\\s*件|View all\\s*${String(count)}`, "u");
+const approvalAiName = new RegExp(APPROVAL_TERMINAL_PREFIX, "u");
 
 describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
   it("入口「查看全部 N 件」打开页面且底栏不变，分「要回答」「要操作」两段，推荐项排最前", async () => {
@@ -49,7 +52,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     await withAskPageBoard(items, async ({ withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
         const navBefore = await page.getByRole("navigation").filter({ visible: true }).first().innerText();
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 2);
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(2));
         const navAfter = await page.getByRole("navigation").filter({ visible: true }).first().innerText();
         expect(navAfter, "打开等你定页不动底栏").toBe(navBefore);
 
@@ -83,7 +86,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     });
     await withAskPageBoard([item], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 1);
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
         const opt = page.getByRole("button", { name: /info/u }).filter({ visible: true }).first();
         const target = await readTouchTargetMinPx(opt);
         expect(target.height, "选项热区不小于 44px").toBeGreaterThanOrEqual(44);
@@ -119,7 +122,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     });
     await withAskPageBoard([item], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 1);
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
         for (const label of ["升级套餐", "发公告", "删旧表", "未知影响"]) {
           await press(page.getByRole("button", { name: new RegExp(label, "u") }).filter({ visible: true }).first(), IPHONE_DEVICE);
           const confirmBtn = page.getByRole("button", { name: new RegExp(`确认：.*${label}`, "u") }).filter({ visible: true }).first();
@@ -137,7 +140,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     const item = makeAskItem("t1#1", { question: "重试间隔用多少？", options: ["5 秒", "30 秒"], recommendation: "5 秒" });
     await withAskPageBoard([item], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 1);
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
         const input = page.getByPlaceholder("输入其他回答…").filter({ visible: true }).first();
         await input.waitFor({ state: "visible", ...WAIT });
         expect(await readInputFontSizePx(input), "输入框字号 >= 16px").toBeGreaterThanOrEqual(16);
@@ -155,7 +158,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     const item = makeAskItem("t1#1", { question: "是否保留兼容字段？", options: ["保留", "删除"], recommendation: "保留" });
     await withAskPageBoard([item], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 1);
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
         const markBtn = page.getByRole("button", { name: "标为已回答" }).filter({ visible: true }).first();
         await press(markBtn, IPHONE_DEVICE);
         await page.getByText("正在核对对话…").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
@@ -170,7 +173,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     const second = makeAskItem("t1#2", { question: "第二题", options: ["选丙", "选丁"], recommendation: "选丙", time: "2026-12-25T09:45:00.000Z" });
     await withAskPageBoard([first, second], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 2);
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(2));
         await press(page.getByRole("button", { name: /选甲/u }).filter({ visible: true }).first(), IPHONE_DEVICE);
         await page.clock.fastForward(100);
         await press(page.getByRole("button", { name: /选丙/u }).filter({ visible: true }).first(), IPHONE_DEVICE);
@@ -197,11 +200,19 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     await withAskPageBoard([updated, closedAi], async ({ backend, withPage, press }) => {
       backend.aliveTerminals.delete("t2");
       await withPage(IPHONE_DEVICE, async (page) => {
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 2);
-        await page.getByText("问题已更新").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
-        await page.getByText(/未送出/u).filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
-        await page.getByRole("button", { name: "重试发送" }).filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
-        await page.getByRole("button", { name: "转交对接" }).filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(2));
+        const updatedNotice = page.getByText("问题已更新").filter({ visible: true }).first();
+        const unsentNotice = page.getByText(/未送出/u).filter({ visible: true }).first();
+        const retryBtn = page.getByRole("button", { name: "重试发送" }).filter({ visible: true }).first();
+        const forwardBtn = page.getByRole("button", { name: "转交对接" }).filter({ visible: true }).first();
+        await updatedNotice.waitFor({ state: "visible", ...WAIT });
+        await unsentNotice.waitFor({ state: "visible", ...WAIT });
+        await retryBtn.waitFor({ state: "visible", ...WAIT });
+        await forwardBtn.waitFor({ state: "visible", ...WAIT });
+        expect(await updatedNotice.isVisible()).toBe(true);
+        expect(await unsentNotice.isVisible()).toBe(true);
+        expect(await retryBtn.isVisible()).toBe(true);
+        expect(await forwardBtn.isVisible()).toBe(true);
       });
     });
   });
@@ -209,14 +220,14 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
   it("页尾写 N 个 AI 等你批准（不和卡片数合并），真的没有和读不出来分开写", async () => {
     await withAskPageBoard([], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 0);
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(0));
         await page.getByText("暂无等你定的事").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
         await page.getByText("2 个 AI 等你批准").filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
-        expect(await page.getByText(/等批准AI-/u).count(), "停在批准框/选择题上的 AI 不进这页卡片").toBe(0);
+        expect(await page.getByText(approvalAiName).count(), "停在批准框/选择题上的 AI 不进这页卡片").toBe(0);
 
         backend.unreadable = [GROUP_A];
         await page.reload();
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 0);
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(0));
         expect(await page.getByText("暂无等你定的事").count(), "unreadable 不为空时不许写暂无").toBe(0);
       });
     }, { approvalCount: 2 });
@@ -226,7 +237,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
     const item = makeAskItem("t1#1", { question: "核对不做的按钮", options: ["好", "不好"], recommendation: "好" });
     await withAskPageBoard([item], async ({ withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 1);
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
         for (const forbidden of [/延后|Snooze/u, /已处理|Handled/u, /更改|Change/u, /一键全答|Answer all/u]) {
           expect(await page.getByRole("button", { name: forbidden }).count(), `不应存在按钮 ${String(forbidden)}`).toBe(0);
         }
@@ -243,7 +254,7 @@ describe("#1844 电脑宽屏 1280×800 鼠标对照", () => {
     ];
     await withAskPageBoard(items, async ({ backend, withPage, press }) => {
       await withPage(DESKTOP_DEVICE, async (page) => {
-        await openAskPageFromOverview(page, DESKTOP_DEVICE, press, 2);
+        await openAskPageFromOverview(page, DESKTOP_DEVICE, press, viewAllName(2));
         const answerBox = await page.getByRole("heading", { name: "要回答" }).filter({ visible: true }).first().boundingBox();
         const actionBox = await page.getByRole("heading", { name: "要操作" }).filter({ visible: true }).first().boundingBox();
         expect(answerBox?.x ?? 0, "1280 宽下两段左右并排").toBeLessThan(actionBox?.x ?? 0);
@@ -261,15 +272,13 @@ describe("#1844 永远成立：一次点击最多送出一句，只送给卡片�
     const item = makeAskItem("t1#1", { groupId: DISPATCH_GROUP, from: "t9", question: "防连点", options: ["执行", "取消"], recommendation: "执行" });
     await withAskPageBoard([item], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 1);
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(1));
         const btn = page.getByRole("button", { name: /执行/u }).filter({ visible: true }).first();
         await Promise.all([press(btn, IPHONE_DEVICE), press(btn, IPHONE_DEVICE)]);
         backend.advance(UNDO_SECONDS * 1_000 + 500);
         expect(backend.sentDeliveries.length, "连点最多送出一句").toBeLessThanOrEqual(1);
-        if (backend.sentDeliveries.length === 1) {
-          expect(backend.sentDeliveries[0]?.entryId).toBe("t1#1");
-          expect(backend.sentDeliveries[0]?.to).toBe("m1:t9");
-        }
+        const deliveredTargets = backend.sentDeliveries.map((d) => ({ entryId: d.entryId, to: d.to }));
+        expect(deliveredTargets).toEqual(backend.sentDeliveries.map(() => ({ entryId: "t1#1", to: "m1:t9" })));
       });
     });
   });
@@ -278,8 +287,8 @@ describe("#1844 永远成立：一次点击最多送出一句，只送给卡片�
     const item = makeAskItem("t1#1", { question: "双设备并发", options: ["选项一", "选项二"], recommendation: "选项一" });
     await withAskPageBoard([item], async ({ backend, withTwoPages, press }) => {
       await withTwoPages(IPHONE_DEVICE, async (first, second) => {
-        await openAskPageFromOverview(first, IPHONE_DEVICE, press, 1);
-        await openAskPageFromOverview(second, IPHONE_DEVICE, press, 1);
+        await openAskPageFromOverview(first, IPHONE_DEVICE, press, viewAllName(1));
+        await openAskPageFromOverview(second, IPHONE_DEVICE, press, viewAllName(1));
         await Promise.all([
           press(first.getByRole("button", { name: /选项一/u }).filter({ visible: true }).first(), IPHONE_DEVICE),
           press(second.getByRole("button", { name: /选项二/u }).filter({ visible: true }).first(), IPHONE_DEVICE),
@@ -295,7 +304,7 @@ describe("#1844 永远成立：一次点击最多送出一句，只送给卡片�
     const closing = makeAskItem("t2#1", { from: "t2", question: "即将关闭的 AI", options: ["C", "D"], recommendation: "C" });
     await withAskPageBoard([updating, closing], async ({ backend, withPage, press }) => {
       await withPage(IPHONE_DEVICE, async (page) => {
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, 2);
+        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(2));
         await press(page.getByRole("button", { name: /A/u }).filter({ visible: true }).first(), IPHONE_DEVICE);
         await press(page.getByRole("button", { name: /C/u }).filter({ visible: true }).first(), IPHONE_DEVICE);
         backend.supersede("t1#1", makeAskItem("t1#2", { question: "新版问题", options: ["A", "B"], recommendation: "B", version: 2 }));

@@ -1,10 +1,9 @@
-/// <reference types="vite/client" />
+// @vitest-environment happy-dom
 // #1844（「等你定」页先做能答的）组件与纯判定单元测试。
-// 按导出名在 work-groups/ 与 questions/ 里查找 AskPage（文件名由实现定）；
-// 当前尚未实现时，测试红在「AskPage 尚未导出」的业务断言上，而非导入/类型错误。
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { StrictMode, type ComponentType } from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AskPage, type AskPageProps } from "../../work-groups/AskPage.tsx";
 
 interface OptionEffect {
   readonly costsMoney: boolean;
@@ -31,48 +30,6 @@ interface AskItemView {
   readonly check?: { readonly askedAt: string; readonly notFoundAt: string | null };
 }
 
-interface AskPageProps {
-  readonly locale: "zh-CN" | "en";
-  readonly serverNow: string;
-  readonly items: readonly AskItemView[];
-  readonly unreadable: readonly string[];
-  readonly approvalsCount: number;
-  readonly onAnswer: (input: { readonly groupId: string; readonly entryId: string; readonly version: number; readonly text: string; readonly toLiaison?: boolean }) => Promise<void>;
-  readonly onUndo: (input: { readonly groupId: string; readonly entryId: string }) => Promise<void>;
-  readonly onCheck: (input: { readonly groupId: string; readonly entryId: string }) => Promise<void>;
-  readonly onOpenApprovals: () => void;
-}
-
-const candidateModules = import.meta.glob<Record<string, unknown>>(
-  [
-    "../../work-groups/*.ts",
-    "../../work-groups/*.tsx",
-    "../../questions/*.ts",
-    "../../questions/*.tsx",
-    "!**/*.test.ts",
-    "!**/*.test.tsx",
-    "!**/*test-fixture*",
-  ],
-  { eager: true },
-);
-
-function findAskPage(): ComponentType<AskPageProps> | null {
-  for (const mod of Object.values(candidateModules)) {
-    const exported = mod["AskPage"];
-    if (typeof exported === "function" || (typeof exported === "object" && exported !== null && "$$typeof" in exported)) {
-      return exported as ComponentType<AskPageProps>;
-    }
-  }
-  return null;
-}
-
-function requireAskPage(): ComponentType<AskPageProps> {
-  const host = findAskPage();
-  expect(host, "尚未实现并导出 AskPage 组件（#1844）").not.toBeNull();
-  if (host === null) throw new Error("AskPage not exported yet");
-  return host;
-}
-
 const SERVER_NOW = "2026-12-25T10:00:00.000Z";
 const SAFE: OptionEffect = { costsMoney: false, sendsOut: false, irreversible: false };
 const COST: OptionEffect = { costsMoney: true, sendsOut: false, irreversible: false };
@@ -95,12 +52,12 @@ function makeView(overrides: Partial<AskItemView> = {}): AskItemView {
 }
 
 afterEach(() => {
+  cleanup();
   vi.useRealTimers();
 });
 
 describe("#1844 AskPage 单元测试", () => {
   it("推荐项排在最前，安全选项点一次直接触发 onAnswer", async () => {
-    const AskPage = requireAskPage();
     const onAnswer = vi.fn<AskPageProps["onAnswer"]>(() => Promise.resolve());
     render(
       <StrictMode>
@@ -112,15 +69,16 @@ describe("#1844 AskPage 单元测试", () => {
       </StrictMode>,
     );
     const buttons = screen.getAllByRole("button").filter((el) => /方案 [AB]/u.test(el.textContent));
-    expect(buttons[0]?.textContent).toContain("方案 B");
-    fireEvent.click(buttons[0] as HTMLElement);
+    const firstButton = buttons[0];
+    expect(firstButton?.textContent).toContain("方案 B");
+    if (firstButton === undefined) throw new Error("Expected recommended option button");
+    fireEvent.click(firstButton);
     await act(async () => { await Promise.resolve(); });
     expect(onAnswer).toHaveBeenCalledTimes(1);
     expect(onAnswer).toHaveBeenCalledWith({ groupId: "wg-1844-aaaaaa", entryId: "t1#1", version: 1, text: "方案 B" });
   });
 
   it("产生费用或影响未写清（null）的选项需要二次确认", () => {
-    const AskPage = requireAskPage();
     const onAnswer = vi.fn<AskPageProps["onAnswer"]>(() => Promise.resolve());
     render(
       <AskPage
@@ -141,7 +99,6 @@ describe("#1844 AskPage 单元测试", () => {
 
   it("倒计时使用后台 serverNow（sendAt - serverNow），不受本地时钟偏移影响", () => {
     vi.useFakeTimers({ now: Date.parse(SERVER_NOW) + 60_000 });
-    const AskPage = requireAskPage();
     render(
       <AskPage
         locale="zh-CN" serverNow={SERVER_NOW} unreadable={[]} approvalsCount={0}
@@ -155,7 +112,6 @@ describe("#1844 AskPage 单元测试", () => {
 
   it("刚收起的 0.35 秒保护期内不响应下一次点选项", async () => {
     vi.useFakeTimers({ now: Date.parse(SERVER_NOW) });
-    const AskPage = requireAskPage();
     const onAnswer = vi.fn<AskPageProps["onAnswer"]>(() => Promise.resolve());
     render(
       <AskPage
@@ -175,7 +131,6 @@ describe("#1844 AskPage 单元测试", () => {
   });
 
   it("unreadable 非空时不显示「暂无等你定的事」，且不渲染延后/已处理/更改/一键全答", () => {
-    const AskPage = requireAskPage();
     render(
       <AskPage
         locale="zh-CN" serverNow={SERVER_NOW} unreadable={["wg-1844-aaaaaa"]} approvalsCount={1}
@@ -193,7 +148,6 @@ describe("#1844 AskPage 单元测试", () => {
 
 describe("#1844 永远成立：连点最多送出一句", () => {
   it("同步连点同一选项两次只触发一次 onAnswer", () => {
-    const AskPage = requireAskPage();
     const onAnswer = vi.fn<AskPageProps["onAnswer"]>(() => Promise.resolve());
     render(
       <AskPage

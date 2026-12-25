@@ -18,7 +18,8 @@ import { startServer, type RunningServer } from "../index.ts";
 import { REPO_PROJECT_ID, SceneCore, terminal } from "../service/board-activity-1124-test-fixture.ts";
 import { FAST_RULES } from "./alerts-server-test-fixture.ts";
 
-export const PROJECT_ID = REPO_PROJECT_ID;
+const PROJECT_ID = REPO_PROJECT_ID;
+export const APPROVAL_TERMINAL_PREFIX = "pending-approval-ai-";
 export const GROUP_A = "wg-1844-aaaaaa";
 export const DISPATCH_GROUP = "dispatch";
 export const UNDO_SECONDS = 10;
@@ -153,11 +154,11 @@ export function makeAskItem(
   const { groupId = GROUP_A, from = "t1", time = "2026-12-25T09:50:00.000Z", entryFields = {}, ...askOverrides } = overrides;
   const seq = Number(id.split("#")[1] ?? "1");
   const ask: FakeInboxAsk = {
-    question: "默认问题：先做哪一步？",
-    options: ["方案 A", "方案 B"],
-    recommendation: "方案 B",
-    reason: "风险更低",
-    ifUndecided: "开发停在此处等待",
+    question: "Default question: which step next?",
+    options: ["Option A", "Option B"],
+    recommendation: "Option B",
+    reason: "Lower risk",
+    ifUndecided: "Work waits here",
     needs: "decide",
     optionEffects: [EFFECTS.safe, EFFECTS.safe],
     version: 1,
@@ -191,7 +192,7 @@ const AnswerBodySchema = z.object({
 
 const EntryRefBodySchema = z.object({ groupId: z.string(), entryId: z.string() });
 
-export class FakeAskBackend {
+class FakeAskBackend {
   nowMs = SERVER_START_MS;
   items: FakeAskItem[];
   unreadable: string[] = [];
@@ -283,9 +284,9 @@ export class FakeAskBackend {
       kind: "answer",
       question: item.entry.ask.question,
       issue: item.entry.ask.issueNumber === null ? null : {
-        projectId: PROJECT_ID, projectName: "orca-board", number: item.entry.ask.issueNumber, title: `工单 #${String(item.entry.ask.issueNumber)}`,
+        projectId: PROJECT_ID, projectName: "orca-board", number: item.entry.ask.issueNumber, title: `Issue #${String(item.entry.ask.issueNumber)}`,
       },
-      agentName: item.entry.from === "t9" ? "调度" : "负责人",
+      agentName: item.entry.from === "t9" ? "Dispatcher" : "Lead",
       since: item.entry.ask.since,
       target: { type: "agent", agentId: `m1:${item.entry.from}` },
     }));
@@ -398,12 +399,12 @@ function makeTerminals(approvalCount: number): HerdrTerminal[] {
   const permission: HerdrStatus = { state: "blocked", app: "claude-code", kind: "permission", msg: "Allow rm -rf?" };
   const choice: HerdrStatus = { state: "blocked", app: "claude-code", kind: "question", msg: "Which option?" };
   const list: HerdrTerminal[] = [
-    terminal("t1", { name: "负责人", cwd: "/work/lead", pid: 8101, status: working, status_ms: SERVER_START_MS - 60_000 }),
-    terminal("t8", { name: "对接", cwd: "/work/liaison", pid: 8108, status: working, status_ms: SERVER_START_MS - 60_000 }),
+    terminal("t1", { name: "lead-t1", cwd: "/work/lead", pid: 8101, status: working, status_ms: SERVER_START_MS - 60_000 }),
+    terminal("t8", { name: "liaison-t8", cwd: "/work/liaison", pid: 8108, status: working, status_ms: SERVER_START_MS - 60_000 }),
   ];
   for (let i = 0; i < approvalCount; i += 1) {
     list.push(terminal(`ta${String(i + 1)}`, {
-      name: `等批准AI-${String(i + 1)}`, cwd: `/work/approval-${String(i + 1)}`, pid: 8200 + i,
+      name: `${APPROVAL_TERMINAL_PREFIX}${String(i + 1)}`, cwd: `/work/approval-${String(i + 1)}`, pid: 8200 + i,
       status: i === 0 ? permission : choice, status_ms: SERVER_START_MS - 30_000,
     }));
   }
@@ -480,22 +481,26 @@ export async function withAskPageBoard(
   }
 }
 
+const HorizontalOverflowSchema = z.object({ scrollWidth: z.number(), clientWidth: z.number() });
+
 /** 从总览入口走进「等你定」页。找不到入口时按业务断言失败（红在入口/页面不存在）。 */
-export async function openAskPageFromOverview(page: Page, device: AskDevice, press: (t: Locator, d: AskDevice) => Promise<void>, expectedCount: number): Promise<void> {
+export async function openAskPageFromOverview(page: Page, device: AskDevice, press: (t: Locator, d: AskDevice) => Promise<void>, viewAllName: RegExp): Promise<void> {
   const overviewBtn = page.getByRole("button", { name: /进度总览|总览|Work overview/u }).filter({ visible: true }).first();
   if ((await overviewBtn.count()) > 0) await press(overviewBtn, device);
-  const viewAll = page.getByRole("button", { name: new RegExp(`查看全部\\s*${String(expectedCount)}\\s*件|View all\\s*${String(expectedCount)}`, "u") }).filter({ visible: true }).first();
+  const viewAll = page.getByRole("button", { name: viewAllName }).filter({ visible: true }).first();
   await viewAll.waitFor({ state: "visible", timeout: 5_000 });
   await press(viewAll, device);
   await page.getByRole("heading", { name: /等你定|Waiting on you/u }).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 5_000 });
 }
 
 export async function readHorizontalOverflow(page: Page): Promise<{ readonly scrollWidth: number; readonly clientWidth: number }> {
-  return page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
+  const raw: unknown = await page.evaluate("({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth })");
+  return HorizontalOverflowSchema.parse(raw);
 }
 
 export async function readInputFontSizePx(locator: Locator): Promise<number> {
-  return locator.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+  const raw: unknown = await locator.evaluate("(el) => Number.parseFloat(getComputedStyle(el).fontSize)");
+  return z.number().parse(raw);
 }
 
 export async function readTouchTargetMinPx(locator: Locator): Promise<{ readonly width: number; readonly height: number }> {
