@@ -133,6 +133,16 @@ const READ_ROW_TAG_LAYOUT = `((args) => {
   };
 })`;
 
+const ROW_WAIT_TIMEOUT_MS = 5_000;
+
+async function waitForVisibleRow(page: Page, address: string, scopeSelector: string): Promise<void> {
+  const rowSelector = `[role="treeitem"][data-terminal-id="${terminalId(address)}"]`;
+  await page.locator(scopeSelector).first().locator(rowSelector).filter({ visible: true }).first().waitFor({
+    state: "visible",
+    timeout: ROW_WAIT_TIMEOUT_MS,
+  });
+}
+
 async function measureRowTagLayout(
   page: Page,
   address: string,
@@ -154,6 +164,8 @@ describe("不变量：无论宽栏、窄名字槽（<= 79px）还是手机宽度
     const checkedLocales: BoardLocale[] = [];
     await withDotBoard(TERMINALS, { locales: ["zh-CN", "en"], openByName: "opener-lead" }, async ({ page }, locale) => {
       await setSidebarWidth(page, 320);
+      await waitForVisibleRow(page, "t2", "aside.board-sidebar");
+      await waitForVisibleRow(page, "t3", "aside.board-sidebar");
       const groupSample = GroupLookSampleSchema.parse(await page.evaluate(READ_GROUP_TAG_SAMPLE));
       const wideMarked = await measureRowTagLayout(page, "t2", "marked", locale);
       const wideUnmarked = await measureRowTagLayout(page, "t3", "unmarked", locale);
@@ -174,6 +186,8 @@ describe("不变量：无论宽栏、窄名字槽（<= 79px）还是手机宽度
 
       const narrowSidebarWidth = Math.floor(320 - (wideMarked.slotWidth - 76));
       await setSidebarWidth(page, narrowSidebarWidth);
+      await waitForVisibleRow(page, "t2", "aside.board-sidebar");
+      await waitForVisibleRow(page, "t3", "aside.board-sidebar");
       const narrowMarked = await measureRowTagLayout(page, "t2", "marked", locale);
       const narrowUnmarked = await measureRowTagLayout(page, "t3", "unmarked", locale);
 
@@ -192,6 +206,8 @@ describe("不变量：无论宽栏、窄名字槽（<= 79px）还是手机宽度
       const drawerToggle = page.locator('header button, [data-testid*="drawer"], [aria-haspopup="dialog"]').first();
       await drawerToggle.click();
       await page.locator('[role="dialog"]').first().waitFor({ state: "visible", timeout: 5_000 });
+      await waitForVisibleRow(page, "t2", '[role="dialog"]');
+      await waitForVisibleRow(page, "t3", '[role="dialog"]');
 
       const phoneMarked = await measureRowTagLayout(page, "t2", "marked", locale);
       const phoneUnmarked = await measureRowTagLayout(page, "t3", "unmarked", locale);
