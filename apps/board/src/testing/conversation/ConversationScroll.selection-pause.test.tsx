@@ -291,3 +291,39 @@ it("选区暂停累计上翻超 64px 后取消选区，即使未报 scroll 紧�
   expect(view.scroller.scrollTop).toBe(targetTop);
   expect(queryPill()).not.toBeNull();
 });
+
+// 标准2：可视区长高（键盘收起、输入框变矮）最多把位置压到新底边。暂停后新内容已经长在下面时一格也压不动，
+// 这之后位置变小全是人划的，超过 64 像素就不得拽回。
+const KEYBOARD_UP_CLIENT_HEIGHT_PX = 300;
+const KEYBOARD_GONE_CLIENT_HEIGHT_PX = 400;
+const SCROLL_UP_AFTER_RESIZE_CASES = POINTERS.flatMap((pointer) =>
+  [true, false].flatMap((reported) =>
+    [65, 100, 140].map((movedUpPx) => ({ pointer, reported, movedUpPx, label: reported ? "已报 scroll" : "未报 scroll" })),
+  ),
+);
+
+it.each(SCROLL_UP_AFTER_RESIZE_CASES)(
+  "标准2 选区暂停推新内容后可视区长高、再往上划 $movedUpPx px（$label），取消选区不拽回且保留「有新消息」（$pointer）",
+  ({ pointer, reported, movedUpPx }) => {
+    mockPointer(pointer);
+    const view = mount("working");
+    view.resizeViewport(KEYBOARD_UP_CLIENT_HEIGHT_PX);
+    const bottomBefore = view.bottomTop();
+    view.userScrollTo(bottomBefore);
+    selectInReply(pointer, BOLD_PICK);
+    view.run("append");
+    view.run("append");
+    view.run("append");
+    view.resizeViewport(KEYBOARD_GONE_CLIENT_HEIGHT_PX);
+    view.settle();
+    // 前提：下面已经长出 144 px，可视区长高 100 px 压不动位置。
+    expect(view.scroller.scrollTop).toBe(bottomBefore);
+    const targetTop = bottomBefore - movedUpPx;
+    if (reported) view.userScrollTo(targetTop);
+    else view.scroller.scrollTop = targetTop;
+    selectionChanged(clearSelection);
+    view.settle();
+    expect(view.scroller.scrollTop).toBe(targetTop);
+    expect(queryPill()).not.toBeNull();
+  },
+);
