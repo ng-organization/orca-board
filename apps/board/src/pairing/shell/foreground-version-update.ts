@@ -6,6 +6,7 @@ import {
 } from "../../alerts/service-worker-bridge.ts";
 import { subscribeUnsentDraftChanges } from "../../conversation/delivery/unsent-drafts.ts";
 import { subscribeForegroundReturn } from "../../shared/api/foreground-wake.ts";
+import { reportBackgroundFailure } from "../../shared/report-background-failure.ts";
 import {
   tryGetBrowserStorage,
   tryReadStorageItem,
@@ -71,7 +72,11 @@ async function clearShellCaches(): Promise<OpResult<number>> {
     let deletedCount = 0;
     for (const name of targets) {
       const outcome = await deleteSingleCache(cacheStorage, name);
-      if (outcome.ok && outcome.value) deletedCount += 1;
+      if (!outcome.ok) {
+        reportBackgroundFailure("shell_cache_clear", null, "cache_error");
+      } else if (outcome.value) {
+        deletedCount += 1;
+      }
     }
     return { ok: true, value: deletedCount };
   } catch (err: unknown) {
@@ -136,7 +141,12 @@ async function runVersionCheck(
   onUpdateAvailable: () => void,
 ): Promise<void> {
   const result = await fetchHealthBuildId(state.fetchHealth);
-  if (!isCheckActive(state) || !result.ok || result.value === null) return;
+  if (!isCheckActive(state)) return;
+  if (!result.ok) {
+    reportBackgroundFailure("version_check", null, "network_error");
+    return;
+  }
+  if (result.value === null) return;
   const nextBuildId = result.value;
   if (state.baseline === null) {
     state.baseline = nextBuildId;
@@ -154,7 +164,10 @@ async function runVersionCheck(
   }
   state.inFlightAutoReload = nextBuildId;
   writeAutoReloadedBuildId(nextBuildId);
-  await clearShellCaches();
+  const clearOutcome = await clearShellCaches();
+  if (!clearOutcome.ok && clearOutcome.reason !== "caches_unavailable" && clearOutcome.reason !== "caches_incomplete") {
+    reportBackgroundFailure("shell_cache_clear", null, "cache_error");
+  }
   if (!isCheckActive(state)) return;
   triggerPageReload(state.onReload);
 }
@@ -214,10 +227,9 @@ function useServiceWorkerAlertStateSync(
             });
           }
         })
-        .catch((err: unknown) => ({
-          ok: false as const,
-          reason: toErrorReason(err),
-        }));
+        .catch((err: unknown) => {
+          reportBackgroundFailure("draft_flag_sync", err);
+        });
     });
     const unsubController = subscribeServiceWorkerControllerChange(() => {
       syncStandaloneModeToServiceWorker();
@@ -262,7 +274,7 @@ export function useForegroundVersionUpdate(
     state.mounted = true;
     const markAvailable = (): void => { setUpdateAvailable(true); };
     const reportFailure = (err: unknown): void => {
-      void toErrorReason(err);
+      reportBackgroundFailure("version_check", err, "network_error");
     };
     if (!state.disabled) {
       runVersionCheck(state, false, markAvailable).catch(reportFailure);
@@ -285,7 +297,14 @@ export function useForegroundVersionUpdate(
     if (state.manualReloading) return;
     state.manualReloading = true;
     clearShellCaches()
-      .catch((err: unknown) => ({ ok: false as const, reason: toErrorReason(err) }))
+      .then((outcome) => {
+        if (!outcome.ok && outcome.reason !== "caches_unavailable" && outcome.reason !== "caches_incomplete") {
+          reportBackgroundFailure("shell_cache_clear", null, "cache_error");
+        }
+      })
+      .catch((err: unknown) => {
+        reportBackgroundFailure("shell_cache_clear", err, "cache_error");
+      })
       .finally(() => {
         state.manualReloading = false;
         if (state.mounted) {

@@ -4,6 +4,7 @@ import {
   postToFallbackOrControllerTarget,
   warmFallbackServiceWorkerTarget,
 } from "../pairing/shell/service-worker-fallback-target.ts";
+import { reportBackgroundFailure } from "../shared/report-background-failure.ts";
 import {
   LEGACY_SERVICE_WORKER_VERSION, SwVersionReplyMessageSchema, UNSUPPORTED_SERVICE_WORKER_VERSION,
   buildSwStandaloneMessage, buildSwUnsentDraftMessage, buildSwVersionQueryMessage,
@@ -29,10 +30,6 @@ const versionStateByContainer = new WeakMap<object, ContainerVersionState>();
 
 function isObjectRecord(value: unknown): value is object {
   return typeof value === "object" && value !== null;
-}
-
-function formatBridgeReason(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 function isContainerEventTarget(value: unknown): value is ServiceWorkerContainerEventLike {
@@ -231,7 +228,9 @@ export function observeServiceWorkerVersion(onVersion: (swVersion: string) => vo
     releaseCurrentQuery = releaseNext;
     query.promise
       .then((swVersion) => { if (!disposed && state.generation === genAtStart) onVersion(swVersion); })
-      .catch((err: unknown) => ({ ok: false as const, reason: formatBridgeReason(err) }));
+      .catch((err: unknown) => {
+        reportBackgroundFailure("sw_version_observe", err);
+      });
   };
 
   const handleMessage = (event: Event): void => {
