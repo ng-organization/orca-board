@@ -42,3 +42,21 @@ export function answerHalfPaintedAfter(board: ObservedBoard, ai: HandStartedClau
     });
   });
 }
+
+/** 从现在起读这个终端：头一次立刻答，是没画完的半截批准框；第二次过 `delayMs` 毫秒才答整张；它答之前别的读都还是半截，之后都是整张。 */
+export function answerWholeSlowlyAfterHalf(board: ObservedBoard, ai: HandStartedClaude, delayMs: number): void {
+  const whole = board.core.screenText(ai.spec.address);
+  const half = whole.slice(0, whole.indexOf("╌\n") + 2);
+  let reads = 0;
+  let painted = false;
+  board.herdr.setHandler("terminal.read", () => {
+    reads += 1;
+    if (reads !== 2) return { text: painted ? whole : half, complete: true, how: "screen", why: null };
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        painted = true;
+        resolve({ text: whole, complete: true, how: "screen", why: null });
+      }, delayMs);
+    });
+  });
+}

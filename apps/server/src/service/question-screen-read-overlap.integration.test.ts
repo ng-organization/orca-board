@@ -1,17 +1,20 @@
 // #1588 几处同时要读同一个终端的画面（两台设备拉题、推送提醒找题号、点选项）：谁先到、谁后到都不能把别人拖住，也不能让旧画面压住新画面。
 import { afterEach, expect, it, vi } from "vitest";
-import { AgentIdSchema } from "@orca-board/contract";
+import { API_PREFIX, AgentIdSchema, CONTRACT_VERSION, CONTRACT_VERSION_HEADER } from "@orca-board/contract";
 import { withObservedBoard, type ObservedBoard } from "../board-observed-question-keys-test-fixture.ts";
 import { SseProbe, runDeviceRevokeCleanups } from "../device-revoke-test-fixture.ts";
 import {
-  HandStartedClaude, answerAs, bashCall, pullAllCards, pullUntil, type ShownCard,
+  HandStartedClaude, answerAs, bashCall, pullAllCards, pullCard, pullUntil, type ShownCard,
 } from "../testing/stale-question-card-test-fixture.ts";
-import { answerHalfPaintedAfter, answerReadsAfter } from "./question-slow-screen-test-fixture.ts";
+import { answerHalfPaintedAfter, answerReadsAfter, answerWholeSlowlyAfterHalf } from "./question-slow-screen-test-fixture.ts";
 
 const SLOW_MS = 700;
 const PULL_LIMIT_MS = 1_000;
+/** 丢了的读屏 10 秒才断；别处的读屏不许跟着它等。 */
+const NOT_HELD_BACK_MS = 2_000;
 const BUILD = bashCall("toolu_build", "pnpm run build", "构建整个工作区");
 const DEPLOY = bashCall("toolu_deploy", "pnpm run deploy", "发布到测试环境");
+const BUILD_AGAIN = bashCall("toolu_build_again", "pnpm run build", "再构建一遍");
 
 afterEach(runDeviceRevokeCleanups);
 
@@ -144,5 +147,121 @@ it("终端一直慢过半秒：看板照着通知拉题最后要能点、点了�
     const reply = await answerAs(board, card, { kind: "approval", decision: "deny" });
     expect(reply.status, reply.text).toBe(200);
     expect(board.core.outcome(ai.spec.address)).toEqual({ index: 1, label: "No", freeText: false });
+  });
+});
+
+it("先见过没画完的批准框，下一次拉题的读屏又慢了一次：读到整张以后要通知看板，卡要能点", async () => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-half-then-slow", pid: 160_039, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await readyToPress(board, [ai]);
+    answerWholeSlowlyAfterHalf(board, ai, SLOW_MS);
+    expect((await pullCard(board, ai.agentId))?.approval?.["summary"]).toBe("unreadable");
+    const page = await openBoard(board);
+    await vi.waitFor(async () => {
+      expect((await page.refresh()).map((card) => card.answerableOnBoard)).toEqual([true]);
+    }, { timeout: 3_000, interval: 20 });
+  });
+});
+
+async function viewTerminal(board: ObservedBoard, agentId: string): Promise<number> {
+  const res = await fetch(`${board.server.baseUrl}${API_PREFIX}/terminals/${encodeURIComponent(agentId)}/screen?lines=0`, {
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${board.boardToken}` },
+  });
+  await res.text();
+  return res.status;
+}
+
+const lookUpQuestion = (board: ObservedBoard, agentId: string): Promise<unknown> =>
+  board.server.questionService.readPendingQuestionIdForAgent(AgentIdSchema.parse(agentId));
+
+/** 等它的结果，等过头就当场报「被丢了的那次读屏拖住」，不拖到测试自己超时。 */
+async function notHeldBack<T>(work: Promise<T>): Promise<T> {
+  const settled = vi.fn<() => void>();
+  work.then(settled, settled);
+  await vi.waitFor(() => { expect(settled, "被丢了的那次读屏拖住了").toHaveBeenCalled(); }, { timeout: NOT_HELD_BACK_MS, interval: 10 });
+  return work;
+}
+
+/** 从现在起，这个终端头一次读屏丢了、永远不答，别的都正常；`read` 就是撞上它的那次。 */
+async function loseOneRead(board: ObservedBoard, ai: HandStartedClaude, read: (board: ObservedBoard, agentId: string) => Promise<unknown>): Promise<void> {
+  const reads = answerReadsAfter(board, [ai], ({ nth }) => (nth === 1 ? null : 0));
+  // 丢了的这次不等它；测试结束后台关掉时它自己会断。
+  const ended = vi.fn<(outcome: unknown) => void>();
+  read(board, ai.agentId).then(ended, ended);
+  await vi.waitFor(() => { expect(reads()).toBe(1); }, { timeout: 1_000, interval: 5 });
+}
+
+it.each([
+  { who: "看终端画面", read: viewTerminal, pid: 160_040 },
+  { who: "推送提醒找题号", read: lookUpQuestion, pid: 160_041 },
+])("$who：那次读屏丢了、终端别的都正常，点「拒绝」不能排在它后面等到报失败", async ({ read, pid }) => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-lost-other", pid, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await ai.stopNoticed(board);
+    const card = await pullUntil(board, ai.agentId);
+    await loseOneRead(board, ai, read);
+
+    const reply = await notHeldBack(answerAs(board, card, { kind: "approval", decision: "deny" }));
+    expect(reply.status, reply.text).toBe(200);
+    expect(board.core.outcome(ai.spec.address)).toEqual({ index: 1, label: "No", freeText: false });
+  });
+});
+
+it("推送提醒找题号的那次读屏丢了、终端别的都正常：看终端画面不能排在它后面等到报失败", async () => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-lost-view", pid: 160_042, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await readyToPress(board, [ai]);
+    await loseOneRead(board, ai, lookUpQuestion);
+    expect(await notHeldBack(viewTerminal(board, ai.agentId))).toBe(200);
+  });
+});
+
+it("推送提醒找题号的那次读屏丢了、终端别的都正常：看板拉题照样拿到能点的卡", async () => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-lost-lookup-pull", pid: 160_046, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await readyToPress(board, [ai]);
+    await loseOneRead(board, ai, lookUpQuestion);
+    expect((await notHeldBack(pullCard(board, ai.agentId)))?.answerableOnBoard).toBe(true);
+  });
+});
+
+it("人在终端里答掉一题、herdr-core 记的停下时间没变就到了下一题：再拉题不能还给答掉的那张", async () => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-next-by-hand", pid: 160_045, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await ai.stopNoticed(board);
+    await pullUntil(board, ai.agentId);
+    answerReadsAfter(board, [ai], ({ nth }) => (nth === 1 ? SLOW_MS : 0));
+    const screenReads = vi.spyOn(board.server.boardService, "readTerminalScreen");
+    await pullAllCards(board);
+    await screenReads.mock.results[0]?.value;
+
+    ai.moveOn(board, BUILD_AGAIN, { silent: true });
+    const next = await pullCard(board, ai.agentId);
+    expect(next?.approval?.command ?? "").not.toContain("构建整个工作区");
+  });
+});
+
+it.each([
+  { when: "慢的那次读到以后才点", pressEarly: false, pid: 160_043 },
+  { when: "慢的那次还没读到就点了", pressEarly: true, pid: 160_044 },
+])("在看板上答掉一题、herdr-core 记的停下时间没变就到了下一题，$when：再拉题不能还给答掉的那张", async ({ pressEarly, pid }) => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-next-call", pid, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await ai.stopNoticed(board);
+    const card = await pullUntil(board, ai.agentId);
+    const reads = answerReadsAfter(board, [ai], ({ nth }) => (nth === 1 ? SLOW_MS : 0));
+    const screenReads = vi.spyOn(board.server.boardService, "readTerminalScreen");
+    const pull = pullAllCards(board);
+    await vi.waitFor(() => { expect(reads()).toBe(1); }, { timeout: 1_000, interval: 5 });
+    const slowRead: unknown = screenReads.mock.results[0]?.value;
+    if (!pressEarly) await slowRead;
+
+    const reply = await answerAs(board, card, { kind: "approval", decision: "deny" });
+    expect(reply.status, reply.text).toBe(200);
+    ai.moveOn(board, BUILD_AGAIN, { silent: true });
+    await Promise.all([slowRead, pull]);
+    const next = await pullCard(board, ai.agentId);
+    expect(next?.answerableOnBoard).toBe(true);
+    expect(next?.approval?.command).toContain("再构建一遍");
   });
 });
