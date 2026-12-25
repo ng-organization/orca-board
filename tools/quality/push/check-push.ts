@@ -222,7 +222,7 @@ async function runCli(): Promise<void> {
 
   if (gitScope.hasUncommittedChanges) {
     process.stdout.write(
-      "[check-push] 检测到工作目录有未提交改动：eslint 查跟 origin/main 分叉后已提交与未提交的现存代码文件，其余步骤查盘上现有文件（只读预检完成）。\n",
+      "[check-push] 检测到工作目录有未提交改动：eslint 查跟 origin/main 分叉后已提交与未提交的现存代码文件，目录布局只查 git 跟踪的文件（新文件要先 git add 才查得到），其余步骤查盘上现有文件；推送只会推出已提交的内容（只读预检完成）。\n",
     );
   }
 
