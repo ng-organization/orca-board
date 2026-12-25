@@ -732,6 +732,7 @@ async function relaunchWorkerLeadAt(ctx: TestWorld, cwd: string) {
       leadLauncher: createLeadLauncher({
         herdrClient: ctx.herdrClient,
         herdrDispatch: ctx.herdrDispatch,
+        logger: ctx.logger,
       }),
       authService: ctx.authService,
       cleanupTracker: new WorkGroupCleanupTracker({

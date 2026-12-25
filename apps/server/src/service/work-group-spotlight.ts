@@ -17,6 +17,48 @@ export interface SpotlightMarkerDeps {
   readonly logger?: Pick<ServerLogger, "warn">;
 }
 
+function warnSpotlightMarkerFailed(
+  deps: SpotlightMarkerDeps,
+  machine: string,
+  dirPath: string,
+  reason: string,
+): void {
+  deps.logger?.warn("work_group_spotlight_marker_failed", { machine, dirPath: shownPath(dirPath), reason });
+}
+
+async function execSpotlightMarker(
+  deps: SpotlightMarkerDeps,
+  machine: string,
+  dirPath: string,
+  argv: readonly string[],
+): Promise<void> {
+  try {
+    const res = await deps.client.execOnMachine(buildExecParams(machine, argv, MARKER_TIMEOUT_SECONDS));
+    if (res.timed_out || res.code !== 0) {
+      warnSpotlightMarkerFailed(deps, machine, dirPath, formatExecFailure("write spotlight marker", machine, res));
+    }
+  } catch (err: unknown) {
+    warnSpotlightMarkerFailed(deps, machine, dirPath, failureCode(err));
+  }
+}
+
+/**
+ * 已知目标机器是 macOS 时，直接经 argv `touch -- <dirPath>/.metadata_never_index` 写标记（不起 shell）。
+ * 只是省索引开销，所以从不抛错：路径不干净就不执行命令，写不成就记一条 warn。
+ */
+export async function writeSpotlightMarkerKnownMac(
+  deps: SpotlightMarkerDeps,
+  machine: string,
+  dirPath: string,
+): Promise<void> {
+  if (!isSafeCleanupDirPath(dirPath)) {
+    warnSpotlightMarkerFailed(deps, machine, dirPath, "refused unsafe directory path");
+    return;
+  }
+  const markerPath = posix.join(dirPath, SPOTLIGHT_MARKER_FILENAME);
+  await execSpotlightMarker(deps, machine, dirPath, ["touch", "--", markerPath]);
+}
+
 /**
  * 目标机器是 macOS 时，在 dirPath 里放一个空的 `.metadata_never_index`；已经有就不动内容。
  * 只是省索引开销，所以从不抛错：路径不干净就不执行命令，写不成就记一条 warn。
@@ -26,21 +68,13 @@ export async function writeSpotlightMarkerOnMac(
   machine: string,
   dirPath: string,
 ): Promise<void> {
-  const warn = (reason: string): void => {
-    deps.logger?.warn("work_group_spotlight_marker_failed", { machine, dirPath: shownPath(dirPath), reason });
-  };
   if (!isSafeCleanupDirPath(dirPath)) {
-    warn("refused unsafe directory path");
+    warnSpotlightMarkerFailed(deps, machine, dirPath, "refused unsafe directory path");
     return;
   }
   const isLocal = machine === LOCAL_MACHINE_CODE;
   if (isLocal && !isLocalMac()) return;
   const markerPath = posix.join(dirPath, SPOTLIGHT_MARKER_FILENAME);
   const argv = isLocal ? ["touch", "--", markerPath] : ["sh", "-c", REMOTE_MARKER_SCRIPT, "sh", markerPath];
-  try {
-    const res = await deps.client.execOnMachine(buildExecParams(machine, argv, MARKER_TIMEOUT_SECONDS));
-    if (res.timed_out || res.code !== 0) warn(formatExecFailure("write spotlight marker", machine, res));
-  } catch (err: unknown) {
-    warn(failureCode(err));
-  }
+  await execSpotlightMarker(deps, machine, dirPath, argv);
 }

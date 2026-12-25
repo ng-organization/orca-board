@@ -23,7 +23,7 @@ export function relaunchHostInput(core: FakeWorkGroupCore, wire: HerdrWire): Pic
   return {
     herdrClient: spawn.client, herdrDispatch,
     launchWiring: {
-      leadLauncher: createLeadLauncher({ herdrClient: spawn.client, herdrDispatch }), authService: board.authService,
+      leadLauncher: createLeadLauncher({ herdrClient: spawn.client, herdrDispatch, logger }), authService: board.authService,
       cleanupTracker: new WorkGroupCleanupTracker({ herdrClient: spawn.client, authService: board.authService, logger }),
       getApiBaseUrl: () => "local-api", logger,
     },
