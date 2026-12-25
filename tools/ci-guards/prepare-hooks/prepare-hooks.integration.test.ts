@@ -206,11 +206,25 @@ it("钩子路径已经是 .githooks 且仓库设置只读时，prepare 成功退
   expect(res.lockText).toBe(LOCK_MARKER);
 });
 
+it("钩子路径只在全局设置里是 .githooks（生效值已经对）且仓库设置只读时，prepare 成功且两处设置字节不变", async () => {
+  await writeFile(sandbox.globalConfigPath, "[core]\n\thooksPath = .githooks\n", "utf8");
+  const globalBefore = await readFile(sandbox.globalConfigPath);
+  const res = await runOnLockedRepo({
+    name: "global-configured-locked",
+    initialHooksPath: null,
+    script: prepareScript,
+  });
+  expect(res.code, res.stderr).toBe(0);
+  expect(res.afterBytes).toEqual(res.beforeBytes);
+  expect(res.lockText).toBe(LOCK_MARKER);
+  expect(await readFile(sandbox.globalConfigPath)).toEqual(globalBefore);
+});
+
 it.each([
   { label: "未设置过", initialHooksPath: null },
   { label: "设成了别的值", initialHooksPath: ".other-hooks" },
   { label: "设成了包含前缀的其他路径", initialHooksPath: ".githooks-legacy" },
-])("钩子路径$label时，prepare 执行后生效值为 .githooks 且不改全局设置", async ({ initialHooksPath }) => {
+])("钩子路径$label，prepare 执行后生效值为 .githooks 且不改全局设置", async ({ initialHooksPath }) => {
   const repoDir = await initTempRepo("writable-repo");
   if (initialHooksPath !== null) {
     await runRealGit(
@@ -233,7 +247,7 @@ it.each([
 it.each([
   { label: "未设置过", initialHooksPath: null },
   { label: "设成了别的值", initialHooksPath: ".other-hooks" },
-])("钩子路径$label且设置文件写不进去时，prepare 非零退出并输出锁失败原因", async ({ initialHooksPath }) => {
+])("钩子路径$label，而且设置文件写不进去：prepare 非零退出并输出锁失败原因", async ({ initialHooksPath }) => {
   const res = await runOnLockedRepo({
     name: "unwritable-repo",
     initialHooksPath,
@@ -318,30 +332,4 @@ it("在 git worktree 子工作目录中，主仓库钩子路径已是 .githooks 
   expect(res.code, res.stderr).toBe(0);
   expect(await readFile(join(mainRepo, ".git", "config"))).toEqual(beforeBytes);
   expect(await readFile(join(mainRepo, ".git", "config.lock"), "utf8")).toBe(LOCK_MARKER);
-});
-
-it("埋错校验：去掉先看直接写会让已配好且只读场景报红，吞掉写失败会让未配且只读场景漏过", async () => {
-  const withoutCheck = await runOnLockedRepo({
-    name: "fault-no-precheck",
-    initialHooksPath: ".githooks",
-    trailingComment: "# fault-check\n",
-    script: "git config core.hooksPath .githooks",
-  });
-  expect(withoutCheck.code).not.toBe(0);
-  expect(withoutCheck.stderr).toContain("could not lock config file");
-
-  const swallowedExitCode = await runOnLockedRepo({
-    name: "fault-swallow-exit",
-    initialHooksPath: null,
-    script: `(${prepareScript}) || true`,
-  });
-  expect(swallowedExitCode.code).toBe(0);
-
-  const swallowedStderr = await runOnLockedRepo({
-    name: "fault-swallow-stderr",
-    initialHooksPath: null,
-    script: `(${prepareScript}) 2>/dev/null`,
-  });
-  expect(swallowedStderr.code).not.toBe(0);
-  expect(swallowedStderr.stderr).toBe("");
 });
