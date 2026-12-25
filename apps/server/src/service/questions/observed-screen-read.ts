@@ -21,6 +21,7 @@ interface InFlightSlowRead {
   readonly stopToken: string;
   readonly promise: Promise<ReadTerminalScreenResult>;
   timedOut: boolean;
+  cancelSoftTimer: (() => void) | null;
 }
 
 interface ReadySlowRead {
@@ -85,13 +86,20 @@ export class ObservedSlowScreenReads {
     if (cached !== null) return Promise.resolve(cached);
 
     const existing = this.inFlight.get(key);
-    if (existing !== undefined && existing.stopToken === params.ctx.stopToken) {
-      if (existing.timedOut) return Promise.resolve(null);
-      return this.raceSoftDeadline(existing);
+    // Only short-circuit when an in-flight read for this stop has already soft-timed-out;
+    // a fresh overlapping read must still run so newer list() calls never block on older ones.
+    if (existing !== undefined && existing.stopToken === params.ctx.stopToken && existing.timedOut) {
+      return Promise.resolve(null);
+    }
+    // Cancel the superseded read's soft-deadline timer so it does not linger past newer reads;
+    // the older caller still observes its own underlying RPC result when it settles.
+    if (existing !== undefined) {
+      existing.cancelSoftTimer?.();
+      existing.cancelSoftTimer = null;
     }
 
     const promise = params.boardService.readTerminalScreen(params.terminalId, params.lines);
-    const entry: InFlightSlowRead = { stopToken: params.ctx.stopToken, promise, timedOut: false };
+    const entry: InFlightSlowRead = { stopToken: params.ctx.stopToken, promise, timedOut: false, cancelSoftTimer: null };
     this.inFlight.set(key, entry);
     promise.then(
       (result) => {
@@ -102,7 +110,7 @@ export class ObservedSlowScreenReads {
         params.ctx.onLateError?.(params.ctx.agentId, err);
       },
     );
-    return this.raceSoftDeadline(entry);
+    return this.raceSoftDeadline(key, entry);
   }
 
   private takeFreshReady(
@@ -132,21 +140,27 @@ export class ObservedSlowScreenReads {
     ctx.onLateReady(ctx.agentId);
   }
 
-  private raceSoftDeadline(entry: InFlightSlowRead): Promise<ReadTerminalScreenResult | null> {
+  private raceSoftDeadline(key: string, entry: InFlightSlowRead): Promise<ReadTerminalScreenResult | null> {
     return new Promise<ReadTerminalScreenResult | null>((resolve, reject) => {
       let done = false;
       const timer = setTimeout(() => {
         if (done) return;
         done = true;
-        entry.timedOut = true;
+        entry.cancelSoftTimer = null;
+        if (this.inFlight.get(key) === entry) entry.timedOut = true;
         resolve(null);
       }, this.timeoutMs);
       timer.unref();
+      entry.cancelSoftTimer = () => {
+        clearTimeout(timer);
+        entry.cancelSoftTimer = null;
+      };
       entry.promise.then(
         (result) => {
           if (!done) {
             done = true;
             clearTimeout(timer);
+            entry.cancelSoftTimer = null;
             resolve(result);
           }
         },
@@ -154,6 +168,7 @@ export class ObservedSlowScreenReads {
           if (!done) {
             done = true;
             clearTimeout(timer);
+            entry.cancelSoftTimer = null;
             reject(err instanceof Error ? err : new Error(String(err)));
           }
         },
