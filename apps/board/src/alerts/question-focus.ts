@@ -18,7 +18,7 @@ function isFocused(question: PendingQuestion, focus: QuestionFocus): boolean {
 }
 
 class QuestionFocusStore extends ObservableState<QuestionFocus | null> {
-  private readonly latestListeners = new Set<() => void>();
+  private readonly latestListeners = new Set<(agentId: AgentId) => void>();
 
   constructor() {
     super(null);
@@ -32,7 +32,7 @@ class QuestionFocusStore extends ObservableState<QuestionFocus | null> {
   followAlert(target: AlertNavigationTarget): void {
     this.replace(target.questionId === null ? null : { agentId: target.agentId, questionId: target.questionId });
     if (target.focus !== "waiting") return;
-    for (const listener of this.latestListeners) listener();
+    for (const listener of this.latestListeners) listener(target.agentId);
   }
 
   /**
@@ -48,7 +48,7 @@ class QuestionFocusStore extends ObservableState<QuestionFocus | null> {
     if (this.snapshot?.agentId === agentId) this.replace(null);
   }
 
-  subscribeShowLatest(listener: () => void): () => void {
+  subscribeShowLatest(listener: (agentId: AgentId) => void): () => void {
     this.latestListeners.add(listener);
     return () => { this.latestListeners.delete(listener); };
   }
