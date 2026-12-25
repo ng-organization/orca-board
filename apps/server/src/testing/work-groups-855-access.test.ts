@@ -54,11 +54,11 @@ it("#855 标准2：can_spawn_children 由角色表决定而非角色名——自
   expect(h.spawn.started()).toHaveLength(1);
 });
 
-it("#855 标准2：liaison 与 can_spawn_children 角色（lead、dispatcher）硬拒派往远端设备，AI 程序 default_machine 指向远端也一样，并说明须在 m1", async () => {
+it("#855 标准2：liaison 与调度（dispatcher）硬拒派往远端设备，AI 程序 default_machine 指向远端也一样，并说明须在 m1", async () => {
   const h = await createSpawnHarness();
   const { server } = await bootSpawn(h, { agy: `default_machine = "${REMOTE_ID}"` });
   const { groupId } = await startGroup(server);
-  for (const role of ["lead", "dispatcher", "liaison"]) {
+  for (const role of ["dispatcher", "liaison"]) {
     expectRefused(await spawn(server, groupId, { role, machine: REMOTE, name: `${role}-remote`, ticket: 855 }), `${role} → ${REMOTE}`, NAMES_MASTER);
   }
   expect(h.spawn.runs).toEqual([]);
@@ -73,11 +73,11 @@ it("#855 标准2：自定义 can_spawn_children 角色同样固定在 m1，派�
   expect(h.spawn.runs).toEqual([]);
 });
 
-it("#855 标准2：负责人不写 machine 时不继承 AI 程序指向远端的 default_machine——要么起在 m1，要么拒派并说明，绝不派到远端", async () => {
+it("#855 标准2：调度（dispatcher）不写 machine 时不继承 AI 程序指向远端的 default_machine——要么起在 m1，要么拒派并说明，绝不派到远端", async () => {
   const h = await createSpawnHarness();
   const { server } = await bootSpawn(h, { agy: `default_machine = "${REMOTE_ID}"` });
   const { groupId } = await startGroup(server);
-  const res = await spawn(server, groupId, { role: "lead", name: "lead-default", ticket: 855 });
+  const res = await spawn(server, groupId, { role: "dispatcher", name: "dispatcher-default", ticket: 855 });
   const placed = h.spawn.started().map((run) => run.params.on ?? "m1");
   const outcome = res.status === 200 ? `started on ${placed.join(",")}` : `refused ${String(res.status)}: ${res.text}`;
   expect(outcome).toMatch(/^(?:started on m1$|refused 4(?!01|04)\d\d: [\s\S]*\bm1\b)/u);

@@ -163,12 +163,10 @@ describe("验收 2：三种向上汇报契约", () => {
 const SPAWNING_OVERRIDES: readonly [string, Readonly<Record<string, unknown>>][] = [
   ["liaison", {}],
   ["dispatcher", {}],
-  ["lead", {}],
-  ["security_reviewer", { canSpawnChildren: true }],
 ];
 
-describe("验收 3：对接与能起下级的角色只在主控机", () => {
-  it("验收3-对接或 canSpawnChildren 角色把 machine 改成非 m1 时角色表拒绝，其他角色可以改", () => {
+describe("验收 3：对接与调度只在主控机，负责人可放开到开发设备（#1854）", () => {
+  it("验收3-对接或调度把 machine 改成非 m1 时角色表拒绝，负责人和其他角色可以改", () => {
     const shape = roleTableShape();
     const withCustom = [...DEFAULT_ROLES, role("security_reviewer", 2)];
     for (const [id, extra] of SPAWNING_OVERRIDES) {
@@ -176,15 +174,18 @@ describe("验收 3：对接与能起下级的角色只在主控机", () => {
       expect(accepts("RoleTableSchema", shape(rows)), id).toBe(false);
     }
     expect(accepts("RoleTableSchema", shape(withRole("liaison", { machine: "m1" })))).toBe(true);
+    expect(accepts("RoleTableSchema", shape(withRole("lead", { machine: "build-box" })))).toBe(true);
     expect(accepts("RoleTableSchema", shape(withRole("worker", { machine: "build-box" })))).toBe(true);
   });
 
-  it("验收3-resolveRoleTargetMachine 对这类角色一律返回 m1，不继承 AI 程序的远端默认设备", () => {
+  it("验收3-resolveRoleTargetMachine 对对接和调度一律返回 m1，负责人和工人继承 AI 程序的远端默认设备", () => {
     const remoteProgram = agyProgram({ defaultMachine: "build-box" });
     for (const [id, extra] of SPAWNING_OVERRIDES) {
       const entry = { ...(DEFAULT_ROLES.find((row) => row.id === id) ?? role(id, 2)), ...extra };
       expect(callExport("resolveRoleTargetMachine", [entry, remoteProgram]), id).toBe("m1");
     }
+    const lead = DEFAULT_ROLES.find((row) => row.id === "lead");
+    expect(callExport("resolveRoleTargetMachine", [lead, remoteProgram])).toBe("build-box");
     const worker = DEFAULT_ROLES.find((row) => row.id === "worker");
     expect(callExport("resolveRoleTargetMachine", [worker, remoteProgram])).toBe("build-box");
   });

@@ -116,6 +116,10 @@ describe("验收 5：packages/charters 表驱动", () => {
     }
   });
 
+  it("#1854-负责人默认章程不再写 Stay on the controller machine", () => {
+    expect(defaultCharter("lead")).not.toContain("Stay on the controller machine");
+  });
+
   it.each(CASES)("验收5-用 $adapter 渲染 $role 的启动资产", ({ role, target, extra }) => {
     const rendered = render(roleRow(role, target, extra), target.row);
     for (const token of expectedTokens(role, target)) {

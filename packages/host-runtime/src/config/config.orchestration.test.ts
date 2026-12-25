@@ -297,16 +297,18 @@ describe("验收 3：三层合并", () => {
 });
 
 describe("验收 3：硬校验", () => {
-  it("验收3-对接或能起下级的角色把 machine 改成非 m1 时校验拒绝并说明原因", async () => {
-    for (const id of ["liaison", "dispatcher", "lead"]) {
+  it("验收3-对接或调度把 machine 改成非 m1 时校验拒绝并说明原因，负责人允许改到开发设备", async () => {
+    for (const id of ["liaison", "dispatcher"]) {
       const failure = await loadFail(await overrideOptions(await roleOverride(id, ['machine = "build-box"'])));
       expect(failure, id).toMatch(/machine/iu);
     }
+    const leadOk = await loadOk(await overrideOptions(await roleOverride("lead", ['machine = "build-box"'])));
+    expect(field(byId(roles(leadOk.config), "lead"), "machine")).toBe("build-box");
     const envFailure = await loadFail(await overrideOptions("", { ORCA_ROLE_LIAISON_MACHINE: "build-box" }));
     expect(envFailure).toMatch(/machine/iu);
   });
 
-  it("验收3-resolveRoleTargetMachine 对默认表里的对接、调度、负责人一律返回 m1，不继承远端默认设备", async () => {
+  it("验收3-resolveRoleTargetMachine 对默认表里的对接、调度一律返回 m1，负责人继承远端默认设备", async () => {
     const programLayout = detectLayout(await defaultsText(), "adapter");
     const override = entryToml(programLayout, "agy", ['default_machine = "build-box"']);
     const { config } = await loadOk(await overrideOptions(override));
@@ -314,10 +316,12 @@ describe("验收 3：硬校验", () => {
     expect(field(agy, "defaultMachine")).toBe("build-box");
     const resolve: unknown = Reflect.get(contract, "resolveRoleTargetMachine");
     if (typeof resolve !== "function") throw new Error("@orca-board/contract 没有导出 resolveRoleTargetMachine");
-    for (const id of ["liaison", "dispatcher", "lead"]) {
+    for (const id of ["liaison", "dispatcher"]) {
       const machine: unknown = Reflect.apply(resolve, undefined, [byId(roles(config), id), agy]);
       expect(machine, id).toBe("m1");
     }
+    const leadMachine: unknown = Reflect.apply(resolve, undefined, [byId(roles(config), "lead"), agy]);
+    expect(leadMachine, "lead").toBe("build-box");
   });
 
   it.each([
