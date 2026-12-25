@@ -1,4 +1,6 @@
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -26,6 +28,7 @@ import { lineTerminalColumns } from "./approval-box-panel.ts";
 import { claudeScreen, pickerStops } from "./questions.claude-terminal-test-fixture.ts";
 
 const NAME = "claude-screen-approval";
+const HOME_MARKER = "〈HOME〉";
 const ZH_HOME_NOTE = "〈HOME〉 处的原文是你主目录的完整路径";
 const ZH_CHEVRON_NOTE = "带 › 的是终端上的一行（长命令会占几行），其余是卡上折的";
 const ZH_TOO_LONG_READONLY = "内容太长，看板读不全，请回终端批";
@@ -111,6 +114,7 @@ const BoxInspectionSchema = z.object({
   tailVisibleWithoutHorizontalScroll: z.boolean(),
   commandRowVisualLines: z.number(),
   commandRowChevronCount: z.number(),
+  homeBadgeCount: z.number(),
   separatorCount: z.number(),
   maxSeparatorHeight: z.number(),
   reconstructedText: z.string(),
@@ -187,6 +191,10 @@ const INSPECT_BOX_JS = String.raw`(({ testId, tailToken, dashedLen }) => {
     }
   }
 
+  const homeBadgeCount = [...commandBox.querySelectorAll("*")].filter(
+    (el) => el.children.length === 0 && el.textContent === "〈HOME〉" && el.className.trim().length > 0,
+  ).length;
+
   return {
     pageScrollWidth: document.documentElement.scrollWidth,
     pageClientWidth: document.documentElement.clientWidth,
@@ -195,6 +203,7 @@ const INSPECT_BOX_JS = String.raw`(({ testId, tailToken, dashedLen }) => {
     tailVisibleWithoutHorizontalScroll,
     commandRowVisualLines,
     commandRowChevronCount,
+    homeBadgeCount,
     separatorCount,
     maxSeparatorHeight,
     reconstructedText: restoredLines.join("\n"),
@@ -258,6 +267,17 @@ afterAll(async () => {
   await boardDist?.cleanup();
 });
 
+async function withFakeHomeDir(run: (fakeHome: string) => Promise<void>): Promise<void> {
+  const tempRoot = mkdtempSync(join(tmpdir(), "orca-e2e-approval-home-"));
+  const fakeHome = join(tempRoot, "account-home");
+  mkdirSync(fakeHome, { recursive: true });
+  try {
+    await run(fakeHome);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+}
+
 async function withLoadedBashApprovalCard(
   device: BoardDevice,
   pid: number,
@@ -270,6 +290,7 @@ async function withLoadedBashApprovalCard(
     readonly board: ObservedBoard;
     readonly columns: number;
   }) => Promise<void>,
+  options?: { readonly homeDir?: string },
 ): Promise<void> {
   const { screen, columns } = makeWideBashApprovalScreen(command);
   const ai: FakeAiSpec = {
@@ -280,42 +301,57 @@ async function withLoadedBashApprovalCard(
     conversation: [],
     screen: selectScreenFrom(screen),
   };
-  await withObservedBoard([ai], boardDist?.distDir ?? "", async (board) => {
-    const listed = await waitForListedApproval(board, true);
-    const backendShown = await fetchShownCommandText(board, listed.id);
-    await withBoardPage(board.server, device, async (page) => {
-      const view = await openConversation(page, device, "m1:t1", NAME);
-      const cardTestId = `approval-dock-${listed.id}`;
-      const card = view.getByTestId(cardTestId);
-      await card.getByText(ZH_CHEVRON_NOTE, { exact: true }).waitFor({ state: "visible" });
-      await verify({ page, card, cardTestId, backendShown, board, columns });
-    });
-  });
+  await withObservedBoard(
+    [ai],
+    boardDist?.distDir ?? "",
+    async (board) => {
+      const listed = await waitForListedApproval(board, true);
+      const backendShown = await fetchShownCommandText(board, listed.id);
+      await withBoardPage(board.server, device, async (page) => {
+        const view = await openConversation(page, device, "m1:t1", NAME);
+        const cardTestId = `approval-dock-${listed.id}`;
+        const card = view.getByTestId(cardTestId);
+        await card.getByText(ZH_CHEVRON_NOTE, { exact: true }).waitFor({ state: "visible" });
+        await verify({ page, card, cardTestId, backendShown, board, columns });
+      });
+    },
+    options,
+  );
 }
 
 it("390 宽手机：行尾是 rm -rf 且含主目录的长命令不横滑即可看到行尾，整页 scrollWidth <= clientWidth，折行不重画 ›，还原一字不差", async () => {
-  const runtimeHome = homedir().replace(/[\\/]+$/u, "");
-  const command = `tar -czf "${runtimeHome}/demo-cache/release-bundle-2026-12-24-check.tar.gz" ./apps/board/dist ./apps/server/dist ./packages/contract/dist && ${TAIL_TOKEN}`;
-  await withLoadedBashApprovalCard("phone", 181_801, command, async ({ page, card, cardTestId, backendShown, board, columns }) => {
-    await card.getByText(ZH_HOME_NOTE, { exact: true }).waitFor({ state: "visible" });
-    await expectCardFitsPhone(page, card);
-    const layout = await readLayout(card);
-    expect(layout.clientWidth).toBeLessThanOrEqual(PHONE.width);
-    expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);
+  await withFakeHomeDir(async (fakeHome) => {
+    const command = `tar -czf "${fakeHome}/demo-cache/release-bundle-2026-12-24-check.tar.gz" ./apps/board/dist ./apps/server/dist ./packages/contract/dist && ${TAIL_TOKEN}`;
+    await withLoadedBashApprovalCard(
+      "phone",
+      181_801,
+      command,
+      async ({ page, card, cardTestId, backendShown, board, columns }) => {
+        expect(backendShown).toContain(HOME_MARKER);
+        expect(backendShown).not.toContain(fakeHome);
+        await card.getByText(ZH_HOME_NOTE, { exact: true }).waitFor({ state: "visible" });
+        await expectCardFitsPhone(page, card);
+        const layout = await readLayout(card);
+        expect(layout.clientWidth).toBeLessThanOrEqual(PHONE.width);
+        expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);
 
-    const inspected = await inspectScreenApprovalCard(page, cardTestId, columns);
-    expect(inspected.pageScrollWidth).toBeLessThanOrEqual(inspected.pageClientWidth);
-    expect(inspected.hasOverflowingElement).toBe(false);
-    expect(inspected.hasNonZeroScrollLeft).toBe(false);
-    expect(inspected.tailVisibleWithoutHorizontalScroll).toBe(true);
-    expect(inspected.commandRowVisualLines).toBeGreaterThan(2.5);
-    expect(inspected.commandRowChevronCount).toBe(1);
-    expect(inspected.separatorCount).toBe(2);
-    expect(inspected.maxSeparatorHeight).toBeLessThan(16);
-    expect(inspected.reconstructedText).toBe(backendShown);
-    expect(await page.locator("body").innerText()).not.toContain(runtimeHome);
+        const inspected = await inspectScreenApprovalCard(page, cardTestId, columns);
+        expect(inspected.pageScrollWidth).toBeLessThanOrEqual(inspected.pageClientWidth);
+        expect(inspected.hasOverflowingElement).toBe(false);
+        expect(inspected.hasNonZeroScrollLeft).toBe(false);
+        expect(inspected.tailVisibleWithoutHorizontalScroll).toBe(true);
+        expect(inspected.commandRowVisualLines).toBeGreaterThan(2.5);
+        expect(inspected.commandRowChevronCount).toBe(1);
+        expect(inspected.homeBadgeCount).toBe(1);
+        expect(inspected.separatorCount).toBe(2);
+        expect(inspected.maxSeparatorHeight).toBeLessThan(16);
+        expect(inspected.reconstructedText).toBe(backendShown);
+        expect(await page.locator("body").innerText()).not.toContain(fakeHome);
 
-    await tapAllowAndVerifyYes(page, "phone", card, board);
+        await tapAllowAndVerifyYes(page, "phone", card, board);
+      },
+      { homeDir: fakeHome },
+    );
   });
 });
 
@@ -330,6 +366,7 @@ it("电脑宽度且不含 〈HOME〉 的长命令：照样折行看到行尾 rm 
     expect(inspected.hasOverflowingElement).toBe(false);
     expect(inspected.tailVisibleWithoutHorizontalScroll).toBe(true);
     expect(inspected.commandRowChevronCount).toBe(1);
+    expect(inspected.homeBadgeCount).toBe(0);
     expect(inspected.reconstructedText).toBe(backendShown);
 
     await tapAllowAndVerifyYes(page, "desktop", card, board);
