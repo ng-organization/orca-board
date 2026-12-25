@@ -33,7 +33,6 @@ const HOOK_QID = "q:unsentsameid1";
 const APPROVAL_QID = "q:unsentappr0002";
 const EARLIER = "2026-12-20T10:01:00.000Z";
 const SECOND_QUESTION = "Delete the old branch too?";
-const BLANK: AskCardState = { step: "1", picked: [], freeText: "" };
 
 /** 从对话记录里认出来的单题卡：选项两道题都一样，只有题面不同。 */
 function makeObservedCard(): PendingQuestion {
@@ -48,6 +47,8 @@ interface Filling {
   readonly first: PendingQuestion;
   readonly fill: (board: UnsentBoard) => Promise<void>;
   readonly filled: AskCardState;
+  /** 一样没填的样子；只有一题的卡不写题号，读出来是空的。 */
+  readonly blank: AskCardState;
 }
 
 const FILLINGS: readonly Filling[] = [
@@ -57,7 +58,8 @@ const FILLINGS: readonly Filling[] = [
     fill: async (board) => {
       board.press(within(await screen.findByTestId(`ask-option-${OBSERVED_QID}-0-1`)).getByRole("radio"));
     },
-    filled: { step: "1", picked: ["No"], freeText: "" },
+    filled: { step: "", picked: ["No"], freeText: "" },
+    blank: { step: "", picked: [], freeText: "" },
   },
   {
     name: "翻到第二题打了自由回答",
@@ -69,6 +71,7 @@ const FILLINGS: readonly Filling[] = [
       typeInAskCard(HOOK_QID, "先别删，留到明天");
     },
     filled: { step: "2", picked: [], freeText: "先别删，留到明天" },
+    blank: { step: "1", picked: [], freeText: "" },
   },
 ];
 
@@ -98,7 +101,7 @@ describe.each(VIEWPORTS)("$name $width×$height", (view) => {
   it.each(FILLINGS)("第一道$name，屏幕上直接换成同题号的第二道：第二道是空白的", async (filling) => {
     const board = await startFilled(filling);
     swapQuestion(board, filling.first);
-    await waitFor(() => { expect(getAskCard(filling.first.id), "换了题面就是另一道题").toEqual(BLANK); });
+    await waitFor(() => { expect(getAskCard(filling.first.id), "换了题面就是另一道题").toEqual(filling.blank); });
     expect(screen.getByText(SECOND_QUESTION)).toBeTruthy();
   });
 
@@ -107,7 +110,7 @@ describe.each(VIEWPORTS)("$name $width×$height", (view) => {
     await board.open(HELPER_ID);
     swapQuestion(board, filling.first);
     await board.open(CODER_ID);
-    await waitFor(() => { expect(getAskCard(filling.first.id), "换了题面就是另一道题").toEqual(BLANK); });
+    await waitFor(() => { expect(getAskCard(filling.first.id), "换了题面就是另一道题").toEqual(filling.blank); });
     expect(screen.getByText(SECOND_QUESTION)).toBeTruthy();
   });
 

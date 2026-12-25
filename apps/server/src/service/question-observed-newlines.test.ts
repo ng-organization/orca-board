@@ -12,6 +12,7 @@ import { createNoopLogger } from "../adapters/logger.ts";
 import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import type { BoardService } from "./board-service.ts";
 import { createQuestionService } from "./question-service.ts";
+import { claudeScreen } from "./questions/questions.claude-terminal-test-fixture.ts";
 import {
   askStatusText,
   observeHandStartedClaude,
@@ -367,6 +368,51 @@ describe("终端画面认题与拼行：真换行保留、连续空行最多一�
     expect(parts[0]?.includes("\n")).toBe(false);
     expect(compact(parts[0] ?? "")).toBe(compact(firstParagraph));
     expect(parts[1]).toBe("现在放行吗？");
+  });
+});
+
+describe("AI 上报的状态文字对得上时，折行处照它写：不多空格、不把网址拆开", () => {
+  const NARROW_HEADER = "  Ask · 放行确认";
+  const narrowOptions: readonly ScreenOptionSpec[] = [{ labelLines: ["方案甲"] }, { labelLines: ["方案乙"] }];
+  const narrowLabels = ["方案甲", "方案乙"];
+
+  it.each([
+    {
+      name: "录下的 46 列真画面，中英文混排折成三行",
+      screen: claudeScreen("wrapped-narrow"),
+      labels: [
+        "合到 main（主干），今晚随 nightly build 一起发布，影响面最大但最快",
+        "release-2026-12",
+        "Keep it as a draft pull request until somebody has reviewed every file",
+      ],
+      question: "夜间构建 nightly 已经修好，接下来这批改动要先合到哪个分支，才不会影响今晚 22:00 的定时发布和 QA 的回归测试？",
+    },
+    {
+      name: "46 列，长网址从中间折断",
+      screen: buildSyntheticAskScreen({
+        columns: 46,
+        headerLine: NARROW_HEADER,
+        questionRows: ["  │ 看 https://example.invalid/team/handbook/a", "  │ b/release?step=2 再定"],
+        options: narrowOptions,
+      }),
+      labels: narrowLabels,
+      question: "看 https://example.invalid/team/handbook/ab/release?step=2 再定",
+    },
+    {
+      name: "46 列，前一段折行、空一行再接短问句",
+      screen: buildSyntheticAskScreen({
+        columns: 46,
+        headerLine: NARROW_HEADER,
+        questionRows: ["  │ 灰度巡检已经在隔离环境连续跑完三轮回归", "  │ 并且没有发现阻塞告警。", "  │", "  │ 现在放行吗？"],
+        options: narrowOptions,
+      }),
+      labels: narrowLabels,
+      question: "灰度巡检已经在隔离环境连续跑完三轮回归并且没有发现阻塞告警。\n\n现在放行吗？",
+    },
+  ])("题目跟原文一字不差，空格也不差（$name）", async ({ screen, labels, question }) => {
+    const ask = observe({ screens: [screen, ANSWERED_SCREEN], statusText: askStatusText({ question, labels }) });
+    const card = await requireAnswerableCard(ask);
+    expect(card.askUser?.items[0]?.question).toBe(question);
   });
 });
 

@@ -13,6 +13,7 @@ import {
   attachRecordedScreenSequence,
   buildWideClaudeStepScreen,
   buildWideClaudeSubmitScreen,
+  measureRowOutsideListAfterResize,
   measureVisualLineLayout,
   openLocalizedBoardPage,
   pressLinkAndReturn,
@@ -243,6 +244,80 @@ describe("浏览器端到端（手机触屏 .tap() 与电脑鼠标 .click()）�
       }, { homeDir: FAKE_HOME_DIR });
     },
   );
+});
+
+describe("浏览器端到端：选项整行都能点，屏幕上折断的网址不给点", () => {
+  it.each(DEVICES)("%s：点选项行左右两边的留白也选中；视口变矮时，正在选的那一行整行露出来", async (device) => {
+    const ai = idleHookClaude("t1", "claude-row-press", 183_021);
+    await withObservedBoard([ai], boardDist?.distDir ?? "", async (board) => {
+      await reportByHook(board, "m1:t1", {
+        source: "hook",
+        kind: "ask_user",
+        askUser: {
+          items: [
+            {
+              question: "先跑哪几项？",
+              multiSelect: true,
+              allowFreeText: false,
+              options: ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"].map((mark) => ({
+                label: `项目${mark}`,
+                description: "说明第一行\n说明第二行\n说明第三行",
+              })),
+            },
+          ],
+        },
+      });
+      await openLocalizedBoardPage(board.server, device, "zh-CN", async (page) => {
+        const view = await openConversation(page, device, "m1:t1", "claude-row-press");
+        const rows = view.getByTestId("ask-user-dock").locator('[data-testid^="ask-option-"]');
+        await rows.first().waitFor({ state: "visible" });
+        await waitPastDockCardSwapGuard(page);
+        for (const [at, side] of (["left", "right"] as const).entries()) {
+          const row = rows.nth(at);
+          const box = await row.boundingBox();
+          if (box === null) throw new Error("option row has no box");
+          const position = { x: side === "left" ? 4 : box.width - 4, y: box.height / 2 };
+          await (device === "phone" ? row.tap({ position }) : row.click({ position }));
+          expect(await row.getAttribute("data-selected"), `点${side}边留白`).toBe("true");
+        }
+        const outside = await measureRowOutsideListAfterResize(page, (await rows.nth(6).getAttribute("data-testid")) ?? "");
+        expect(outside.above, "行顶没被截").toBeLessThanOrEqual(1);
+        expect(outside.below, "行底没被截").toBeLessThanOrEqual(1);
+      });
+    }, { homeDir: FAKE_HOME_DIR });
+  });
+
+  it("分步卡没有原文可对时，正好断在折行处的网址不做成链接，没断的照样能点", async () => {
+    const cutInQuestion = `https://example.invalid/${"q".repeat(88)}`;
+    const cutInDescription = `https://example.invalid/${"d".repeat(85)}`;
+    const screen = buildWideClaudeStepScreen({
+      tabsLine: "演练环境 ✔   告警渠道   Submit",
+      questionLines: [cutInQuestion, "rest/of/path"],
+      multiSelect: false,
+      options: [
+        { label: "甲", descriptionLines: ["见下面", cutInDescription, "rest/of/path"] },
+        { label: "乙", descriptionLines: ["见 https://example.invalid/whole"] },
+      ],
+    });
+    const ai: FakeAiSpec = {
+      address: "t1",
+      name: "claude-cut-link",
+      pid: 183_022,
+      status: { state: "blocked", kind: "question", app: "claude-code", msg: "answer: 上一题？ (一 · 二)" },
+      conversation: [
+        { type: "user", timestamp: "2026-12-25T06:05:00.000Z", message: { content: "分两步问我。" } },
+      ],
+      screen: { kind: "text", text: screen },
+    };
+    await withObservedBoard([ai], boardDist?.distDir ?? "", async (board) => {
+      await openLocalizedBoardPage(board.server, "phone", "zh-CN", async (page) => {
+        const view = await openConversation(page, "phone", "m1:t1", "claude-cut-link");
+        const dock = view.getByTestId("ask-user-dock");
+        await dock.getByText("乙", { exact: true }).waitFor({ state: "visible" });
+        expect((await readCardAnchors(dock)).map((anchor) => anchor.href)).toEqual(["https://example.invalid/whole"]);
+      });
+    }, { homeDir: FAKE_HOME_DIR });
+  });
 });
 
 describe("浏览器端到端（手机与电脑 × 中英文）：屏幕认出的分步卡、提交页与记录里的多题卡题数显示", () => {
