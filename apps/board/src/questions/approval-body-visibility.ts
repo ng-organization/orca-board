@@ -77,6 +77,11 @@ const DESKTOP_BREAKPOINT_PX = 1024;
 const MOBILE_SHELL_SIDE_PAD_PX = 8;
 const TABLET_SHELL_SIDE_PAD_PX = 12;
 const DESKTOP_SIDEBAR_AND_GAP_PX = 332;
+// 横屏估竖屏可用高度时宁少勿多：无法预知竖过来是主屏幕独立窗口还是带地址栏与底栏的浏览器，统一按更矮的浏览器竖屏扣减。
+// 16:9 非全面屏扣 20px 状态栏、52px 地址栏与 44px 底部工具栏共 116px；长宽比 >= 1.95 的全面屏再多扣刘海或灵动岛高出状态栏的 39px 与底部横条 34px 共 73px（合计 189px，如 844 高实得约 664）。
+const PORTRAIT_BASE_STATUS_AND_BROWSER_BARS_PX = 116;
+const ALL_SCREEN_PORTRAIT_ASPECT_RATIO = 1.95;
+const PORTRAIT_NOTCH_AND_HOME_BAR_EXTRA_PX = 73;
 const SUGGESTION_JOIN_SEP = "\u0001";
 const LIVE_BODY_BOX_SELECTOR = '[data-testid="question-command-text"], [data-testid="question-input-preview"]';
 const PROBE_BODY_BOX_SELECTOR = '[data-probe-box="true"]';
@@ -388,6 +393,20 @@ function measureLiveCardWithAllowInPlace(
   }
 }
 
+function estimateLandscapeToPortraitReservePx(
+  portraitScreenW: number,
+  portraitScreenH: number,
+  portraitSidePad: number,
+  currentSafeTop: number,
+): number {
+  const isAllScreenAspect =
+    portraitScreenW > 0 && portraitScreenH / portraitScreenW >= ALL_SCREEN_PORTRAIT_ASPECT_RATIO;
+  const estimatedBarsPx =
+    PORTRAIT_BASE_STATUS_AND_BROWSER_BARS_PX +
+    (isAllScreenAspect ? PORTRAIT_NOTCH_AND_HOME_BAR_EXTRA_PX : 0);
+  return portraitSidePad + Math.max(currentSafeTop, estimatedBarsPx);
+}
+
 function computePortraitStageSize(
   dockEl: HTMLElement,
   shellEl: HTMLElement | null,
@@ -416,7 +435,12 @@ function computePortraitStageSize(
   const currentBasePadTop = layoutWidth < MOBILE_BREAKPOINT_PX ? MOBILE_SHELL_SIDE_PAD_PX : TABLET_SHELL_SIDE_PAD_PX;
   const currentSafeTop = Math.max(0, currentShellPadTop - currentBasePadTop);
   const portraitSidePad = portraitScreenW < MOBILE_BREAKPOINT_PX ? MOBILE_SHELL_SIDE_PAD_PX : TABLET_SHELL_SIDE_PAD_PX;
-  const portraitPadTop = portraitSidePad + currentSafeTop;
+  const portraitReservePx = estimateLandscapeToPortraitReservePx(
+    portraitScreenW,
+    portraitScreenH,
+    portraitSidePad,
+    currentSafeTop,
+  );
   const stageW =
     portraitScreenW >= DESKTOP_BREAKPOINT_PX
       ? Math.max(0, portraitScreenW - portraitSidePad * 2 - DESKTOP_SIDEBAR_AND_GAP_PX)
@@ -424,7 +448,7 @@ function computePortraitStageSize(
 
   return {
     widthPx: stageW,
-    heightPx: Math.max(0, portraitScreenH - portraitPadTop),
+    heightPx: Math.max(0, portraitScreenH - portraitReservePx),
     narrowComposerPadding: portraitScreenW < DESKTOP_BREAKPOINT_PX,
   };
 }
@@ -518,10 +542,12 @@ function readIsKeyboardOpen(shellEl: HTMLElement | null): boolean {
 }
 
 function readViewportVerticalSpan(win: Window): { readonly top: number; readonly bottom: number } {
-  const vv = win.visualViewport;
-  const height = vv !== null && vv.height > 0 ? vv.height : win.innerHeight;
-  const top = vv !== null && vv.offsetTop > 0 ? vv.offsetTop : 0;
-  return { top, bottom: top + height };
+  const state = readWindowViewportState();
+  if (state !== null && state.active && state.heightPx !== null) {
+    const top = state.offsetTopPx > 0 ? state.offsetTopPx : 0;
+    return { top, bottom: top + state.heightPx };
+  }
+  return { top: 0, bottom: win.innerHeight };
 }
 
 function resolveTouchClippedNoticeKey(
