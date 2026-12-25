@@ -261,6 +261,17 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
   const decisionCount = props.questionsController.snapshot.decisionsByAgent[agentId]?.length ?? 0;
 
   useEffect(() => () => { clearPostDenyPrompt(agentId); }, [agentId, clearPostDenyPrompt]);
+  const { onQuotesSent } = quotes;
+  useEffect(() => {
+    if (conv.viewingSessionId !== null || conv.snapshot.mode !== "conversation" || conv.snapshot.refreshingCached) return undefined;
+    const { composer } = props.quotesController.unsent;
+    const reconcile = (): void => {
+      const matched = composer.reconcileRestoredPendingSend(agentId, conv.snapshot.blocks, conv.snapshot.queuedMessages);
+      if (matched !== null && matched.quotes.length > 0) onQuotesSent(matched.quotes);
+    };
+    reconcile();
+    return composer.subscribe(reconcile);
+  }, [agentId, conv.snapshot.blocks, conv.snapshot.mode, conv.snapshot.queuedMessages, conv.snapshot.refreshingCached, conv.viewingSessionId, props.quotesController.unsent, onQuotesSent]);
 
   const openTerminal = (): void => { conv.closeSessions(); setManualTerminalMode(true); };
   const closeSessionsToChat = (): void => {

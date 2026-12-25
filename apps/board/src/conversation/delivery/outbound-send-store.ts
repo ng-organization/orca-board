@@ -1,9 +1,23 @@
-import type { AgentId, AgentSummary, OutboundMessageId, SendAgentMessageOutput } from "@orca-board/contract";
+import type {
+  AgentId,
+  AgentSummary,
+  ConversationBlock,
+  ImageAttachmentId,
+  OutboundMessageId,
+  QueuedConversationMessage,
+  SendAgentMessageOutput,
+  SendableAgentStatus,
+} from "@orca-board/contract";
 import type { BoardApiClientBundle, BoardApiErrorCode } from "../../shared/api/api-client.ts";
-import type { RetryingFailureCode, RetryingOutboundMessage } from "../session/conversation-store-state.ts";
+import {
+  isMessageInConversation,
+  type RetryingFailureCode,
+  type RetryingOutboundMessage,
+} from "../session/conversation-store-state.ts";
 import type { ConversationStore } from "../session/conversation-store.ts";
 import { toRecordOutboundInput } from "./conversation-store-outbound.ts";
 import { OutboundSendRetryController, type PendingRetryMessageInput, type RetryMessageSink } from "./outbound-send-retry.ts";
+import type { HandoffOutboundEntry } from "./sw-draft-handoff.ts";
 
 export interface OutboundSendLink {
   readonly apiBundle: BoardApiClientBundle;
@@ -11,59 +25,148 @@ export interface OutboundSendLink {
   readonly onVersionMismatch: () => void;
 }
 
+interface OutboxRecord {
+  readonly message: RetryingOutboundMessage;
+  readonly expectedStatus: SendableAgentStatus;
+  readonly imageIds: readonly ImageAttachmentId[];
+  readonly startedAtMs: number;
+  readonly restoredFromHandoff: boolean;
+}
+
+function toPendingRetryInput(agentId: AgentId, record: OutboxRecord): PendingRetryMessageInput {
+  return {
+    agentId,
+    messageId: record.message.messageId,
+    expectedStatus: record.expectedStatus,
+    text: record.message.text,
+    imageIds: record.imageIds,
+    startedAtMs: record.startedAtMs,
+  };
+}
+
+function toHandoffOutboundEntry(
+  record: OutboxRecord,
+  controller: OutboundSendRetryController | undefined,
+): HandoffOutboundEntry {
+  const status = record.message.status === "failed" ? "failed" : "retrying";
+  const startedAtMs = controller?.getStartedAtMs(record.message.messageId) ?? record.startedAtMs;
+  return {
+    messageId: record.message.messageId,
+    expectedStatus: record.expectedStatus,
+    text: record.message.text,
+    imageIds: [...record.imageIds],
+    status,
+    ...(status === "failed" && record.message.failureCode !== undefined
+      ? { failureCode: record.message.failureCode }
+      : {}),
+    startedAtMs,
+  };
+}
+
 /** One agent's messages that are not delivered yet, mirrored into whichever conversation view is open. */
 class AgentOutbox implements RetryMessageSink {
-  private readonly messages = new Map<OutboundMessageId, RetryingOutboundMessage>();
-  private readonly onChange: () => void;
+  private readonly records = new Map<OutboundMessageId, OutboxRecord>();
+  private readonly onChange: (mutatedByOwner: boolean) => void;
   private view: ConversationStore | null = null;
+  private pendingMeta: Omit<OutboxRecord, "message"> | null = null;
 
-  constructor(onChange: () => void) {
+  constructor(onChange: (mutatedByOwner: boolean) => void) {
     this.onChange = onChange;
   }
 
   get size(): number {
-    return this.messages.size;
+    return this.records.size;
+  }
+
+  prepareEnqueue(input: PendingRetryMessageInput): void {
+    this.pendingMeta = {
+      expectedStatus: input.expectedStatus,
+      imageIds: [...input.imageIds],
+      startedAtMs: input.startedAtMs ?? Date.now(),
+      restoredFromHandoff: false,
+    };
+  }
+
+  clearPreparedEnqueue(): void {
+    this.pendingMeta = null;
   }
 
   attachView(view: ConversationStore): () => void {
     this.view = view;
-    for (const message of this.messages.values()) view.addRetryingOutboundMessage(message);
+    for (const record of this.records.values()) view.addRetryingOutboundMessage(record.message);
     return () => { if (this.view === view) this.view = null; };
   }
 
   addRetryingOutboundMessage(message: RetryingOutboundMessage): void {
-    this.messages.set(message.messageId, message);
+    const existing = this.records.get(message.messageId);
+    const meta = this.pendingMeta;
+    this.pendingMeta = null;
+    if (existing !== undefined) {
+      this.records.set(message.messageId, { ...existing, message });
+      this.view?.addRetryingOutboundMessage(message);
+      this.onChange(false);
+      return;
+    }
+    this.records.set(message.messageId, {
+      message,
+      expectedStatus: meta?.expectedStatus ?? "idle",
+      imageIds: meta?.imageIds ?? [],
+      startedAtMs: meta?.startedAtMs ?? Date.now(),
+      restoredFromHandoff: meta?.restoredFromHandoff ?? false,
+    });
     this.view?.addRetryingOutboundMessage(message);
-    this.onChange();
+    this.onChange(true);
+  }
+
+  addRestored(entry: HandoffOutboundEntry): boolean {
+    if (this.records.has(entry.messageId)) return false;
+    const message: RetryingOutboundMessage = {
+      messageId: entry.messageId,
+      text: entry.text,
+      imageCount: entry.imageIds.length,
+      status: entry.status,
+      ...(entry.status === "failed" && entry.failureCode !== undefined
+        ? { failureCode: entry.failureCode }
+        : {}),
+    };
+    this.records.set(entry.messageId, {
+      message,
+      expectedStatus: entry.expectedStatus,
+      imageIds: [...entry.imageIds],
+      startedAtMs: entry.startedAtMs,
+      restoredFromHandoff: true,
+    });
+    this.view?.addRetryingOutboundMessage(message);
+    return true;
   }
 
   removeRetryingOutboundMessage(messageId: OutboundMessageId): void {
-    const deleted = this.messages.delete(messageId);
+    const deleted = this.records.delete(messageId);
     this.view?.removeRetryingOutboundMessage(messageId);
-    if (deleted) this.onChange();
+    if (deleted) this.onChange(true);
   }
 
   markRetryingOutboundMessageFailed(messageId: OutboundMessageId, failureCode: RetryingFailureCode): void {
     const updated = this.fail(messageId, failureCode);
     this.view?.markRetryingOutboundMessageFailed(messageId, failureCode);
-    if (updated) this.onChange();
+    if (updated) this.onChange(true);
   }
 
   markAllRetryingOutboundMessagesFailed(failureCode: RetryingFailureCode): void {
     let changed = false;
-    for (const message of this.messages.values()) {
-      if (message.status !== "failed" && this.fail(message.messageId, failureCode)) {
+    for (const record of this.records.values()) {
+      if (record.message.status !== "failed" && this.fail(record.message.messageId, failureCode)) {
         changed = true;
       }
     }
     this.view?.markAllRetryingOutboundMessagesFailed(failureCode);
-    if (changed) this.onChange();
+    if (changed) this.onChange(true);
   }
 
   resolveRetryingOutboundMessage(messageId: OutboundMessageId, output: SendAgentMessageOutput, text: string): void {
-    const deleted = this.messages.delete(messageId);
+    const deleted = this.records.delete(messageId);
     this.view?.resolveRetryingOutboundMessage(messageId, output, text);
-    if (deleted) this.onChange();
+    if (deleted) this.onChange(true);
   }
 
   recordSent(output: SendAgentMessageOutput, text: string): void {
@@ -75,13 +178,47 @@ class AgentOutbox implements RetryMessageSink {
   }
 
   clear(): void {
-    for (const messageId of [...this.messages.keys()]) this.removeRetryingOutboundMessage(messageId);
+    for (const messageId of [...this.records.keys()]) this.removeRetryingOutboundMessage(messageId);
+  }
+
+  exportEntries(controller: OutboundSendRetryController | undefined): HandoffOutboundEntry[] {
+    return [...this.records.values()].map((record) => toHandoffOutboundEntry(record, controller));
+  }
+
+  retryingRecords(): readonly OutboxRecord[] {
+    return [...this.records.values()].filter((record) => record.message.status !== "failed");
+  }
+
+  reconcileMatchedIds(
+    blocks: readonly ConversationBlock[],
+    queuedMessages: readonly QueuedConversationMessage[],
+  ): readonly OutboundMessageId[] {
+    const matched: OutboundMessageId[] = [];
+    for (const [messageId, record] of this.records) {
+      const found = isMessageInConversation({
+        messageId,
+        text: record.message.text,
+        imageCount: record.message.imageCount,
+        sentAtMs: record.startedAtMs,
+        allowContentFallback: record.restoredFromHandoff,
+        blocks,
+        queuedMessages,
+      });
+      if (found) matched.push(messageId);
+      else if (record.restoredFromHandoff) {
+        this.records.set(messageId, { ...record, restoredFromHandoff: false });
+      }
+    }
+    return matched;
   }
 
   private fail(messageId: OutboundMessageId, failureCode: RetryingFailureCode): boolean {
-    const message = this.messages.get(messageId);
-    if (message === undefined) return false;
-    this.messages.set(messageId, { ...message, status: "failed", failureCode });
+    const record = this.records.get(messageId);
+    if (record === undefined) return false;
+    this.records.set(messageId, {
+      ...record,
+      message: { ...record.message, status: "failed", failureCode },
+    });
     return true;
   }
 }
@@ -97,6 +234,8 @@ export class OutboundSendStore {
   private readonly leftAgents = new Set<AgentId>();
   private readonly listeners = new Set<() => void>();
   private openAgentId: AgentId | null = null;
+  private defaultLink: OutboundSendLink | null = null;
+  private mutationSeq = 0;
 
   constructor(readAgent: (agentId: AgentId) => AgentSummary | null) {
     this.readAgent = readAgent;
@@ -107,6 +246,15 @@ export class OutboundSendStore {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  bindLink(link: OutboundSendLink): void {
+    this.defaultLink = link;
+    this.resumePendingRetries();
+  }
+
+  ownerMutationSeq(): number {
+    return this.mutationSeq;
   }
 
   /** Shows this agent's undelivered messages in the open view; call after every reset of that view's store. */
@@ -143,23 +291,63 @@ export class OutboundSendStore {
   }
 
   enqueue(input: PendingRetryMessageInput, link: OutboundSendLink): void {
-    const { agentId } = input;
-    let controller = this.controllers.get(agentId);
-    if (controller === undefined) {
-      controller = new OutboundSendRetryController({
-        ...link, agentId, store: this.outboxOf(agentId), getAgent: () => this.readAgent(agentId),
-      });
-      this.controllers.set(agentId, controller);
+    const outbox = this.outboxOf(input.agentId);
+    outbox.prepareEnqueue(input);
+    try {
+      this.controllerOf(input.agentId, link).enqueue(input);
+    } finally {
+      outbox.clearPreparedEnqueue();
     }
-    controller.enqueue(input);
   }
 
   cancel(agentId: AgentId, messageId: OutboundMessageId): void {
-    this.controllers.get(agentId)?.cancel(messageId);
+    const controller = this.controllers.get(agentId);
+    if (controller !== undefined) {
+      controller.cancel(messageId);
+      return;
+    }
+    this.outboxes.get(agentId)?.removeRetryingOutboundMessage(messageId);
   }
 
   recordSent(agentId: AgentId, output: SendAgentMessageOutput, text: string): void {
     this.outboxOf(agentId).recordSent(output, text);
+  }
+
+  exportForHandoff(): Readonly<Record<string, HandoffOutboundEntry[]>> {
+    const out: Record<string, HandoffOutboundEntry[]> = {};
+    for (const [agentId, outbox] of this.outboxes) {
+      if (outbox.size === 0) continue;
+      out[agentId] = outbox.exportEntries(this.controllers.get(agentId));
+    }
+    return out;
+  }
+
+  restoreFromHandoff(entries: Readonly<Record<string, readonly HandoffOutboundEntry[]>>): void {
+    let changed = false;
+    for (const [rawAgentId, items] of Object.entries(entries)) {
+      if (items.length === 0) continue;
+      if (this.leftAgents.has(rawAgentId)) continue;
+      const outbox = this.outboxOf(rawAgentId);
+      for (const entry of items) {
+        if (outbox.addRestored(entry)) changed = true;
+      }
+    }
+    if (changed) {
+      this.resumePendingRetries();
+      this.notify();
+    }
+  }
+
+  reconcileWithConversation(
+    agentId: AgentId,
+    blocks: readonly ConversationBlock[],
+    queuedMessages: readonly QueuedConversationMessage[],
+  ): void {
+    const outbox = this.outboxes.get(agentId);
+    if (outbox === undefined || outbox.size === 0) return;
+    for (const messageId of outbox.reconcileMatchedIds(blocks, queuedMessages)) {
+      this.cancel(agentId, messageId);
+    }
   }
 
   hasUnsent(): boolean {
@@ -176,6 +364,33 @@ export class OutboundSendStore {
     this.dispose();
     this.leftAgents.clear();
     for (const outbox of this.outboxes.values()) outbox.clear();
+    this.mutationSeq = 0;
+  }
+
+  private resumePendingRetries(): void {
+    const link = this.defaultLink;
+    if (link === null) return;
+    for (const [agentId, outbox] of this.outboxes) {
+      for (const record of outbox.retryingRecords()) {
+        const controller = this.controllerOf(agentId, link);
+        if (controller.getStartedAtMs(record.message.messageId) !== null) continue;
+        controller.enqueue(toPendingRetryInput(agentId, record));
+      }
+    }
+  }
+
+  private controllerOf(agentId: AgentId, link: OutboundSendLink): OutboundSendRetryController {
+    let controller = this.controllers.get(agentId);
+    if (controller === undefined) {
+      controller = new OutboundSendRetryController({
+        ...link,
+        agentId,
+        store: this.outboxOf(agentId),
+        getAgent: () => this.readAgent(agentId),
+      });
+      this.controllers.set(agentId, controller);
+    }
+    return controller;
   }
 
   private notify(): void {
@@ -187,7 +402,10 @@ export class OutboundSendStore {
   private outboxOf(agentId: AgentId): AgentOutbox {
     const existing = this.outboxes.get(agentId);
     if (existing !== undefined) return existing;
-    const created = new AgentOutbox(() => { this.notify(); });
+    const created = new AgentOutbox((mutatedByOwner) => {
+      if (mutatedByOwner) this.mutationSeq += 1;
+      this.notify();
+    });
     this.outboxes.set(agentId, created);
     return created;
   }

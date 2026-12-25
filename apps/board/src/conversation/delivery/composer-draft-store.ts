@@ -1,6 +1,9 @@
+import type { ConversationBlock, QueuedConversationMessage } from "@orca-board/contract";
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
+import { formatQuotedMessage } from "../composer/composer-quote-format.ts";
 import type { ComposerImageItem } from "../composer/image-attachments.ts";
+import { isMessageInConversation } from "../session/conversation-store-state.ts";
 import type { HandoffComposerEntry, HandoffPendingSend, HandoffReadyImage } from "./sw-draft-handoff.ts";
 
 export interface ComposerDraftState {
@@ -93,7 +96,7 @@ function mergeRestoredComposerDraft(params: {
   readonly imagesTouched: boolean;
   readonly hasQuotes: boolean;
   readonly nextLocalId: () => string;
-}): ComposerDraftState | null {
+}): { readonly draft: ComposerDraftState; readonly restoredPendingSend: boolean } | null {
   const { prev, entry, textTouched, imagesTouched, hasQuotes, nextLocalId } = params;
   if (prev.submitting) return null;
   const canRestoreText = !textTouched && prev.text.length === 0 && entry.text.length > 0;
@@ -114,12 +117,15 @@ function mergeRestoredComposerDraft(params: {
     (nextText.length > 0 || nextImages.length > 0 || hasQuotes);
   if (!canRestoreText && !canRestoreImages && !canRestorePendingSend) return null;
   return {
-    ...prev,
-    text: nextText,
-    images: nextImages,
-    droppedImageCount: canRestoreImages ? entry.droppedImageCount : prev.droppedImageCount,
-    pendingSend: canRestorePendingSend ? (entry.pendingSend ?? null) : prev.pendingSend,
-    submitting: false,
+    restoredPendingSend: canRestorePendingSend,
+    draft: {
+      ...prev,
+      text: nextText,
+      images: nextImages,
+      droppedImageCount: canRestoreImages ? entry.droppedImageCount : prev.droppedImageCount,
+      pendingSend: canRestorePendingSend ? (entry.pendingSend ?? null) : prev.pendingSend,
+      submitting: false,
+    },
   };
 }
 
@@ -132,6 +138,7 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
   private readonly lifetimes = new Map<string, AbortController>();
   private readonly touchedTextKeys = new Set<string>();
   private readonly touchedImageKeys = new Set<string>();
+  private readonly restoredPendingSendKeys = new Set<string>();
   private hasQuotesLookup: (key: string) => boolean = () => false;
   private mutationSeq = 0;
   private lastImageSeq = 0;
@@ -174,10 +181,12 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
     let mutated = false;
     if (next.text !== prev.text) {
       this.touchedTextKeys.add(key);
+      this.restoredPendingSendKeys.delete(key);
       mutated = true;
     }
     if (next.images !== prev.images || next.droppedImageCount !== prev.droppedImageCount) {
       this.touchedImageKeys.add(key);
+      this.restoredPendingSendKeys.delete(key);
       mutated = true;
     }
     if (next.pendingSend !== prev.pendingSend) {
@@ -190,8 +199,38 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
   dropPendingSendIfEmpty(key: string): void {
     const prev = this.snapshot.get(key);
     if (prev === undefined || !shouldDropClearedPendingSend(prev, this.hasQuotesLookup(key))) return;
+    this.restoredPendingSendKeys.delete(key);
     this.mutationSeq += 1;
     this.setSnapshot(new Map(this.snapshot).set(key, { ...prev, pendingSend: null }));
+  }
+
+  /**
+   * Clears an untouched restored in-flight draft if the server conversation already contains it.
+   */
+  reconcileRestoredPendingSend(
+    key: string,
+    blocks: readonly ConversationBlock[],
+    queuedMessages: readonly QueuedConversationMessage[],
+  ): HandoffPendingSend | null {
+    if (!this.restoredPendingSendKeys.has(key)) return null;
+    if (this.touchedTextKeys.has(key) || this.touchedImageKeys.has(key)) return null;
+    const prev = this.snapshot.get(key);
+    if (prev === undefined || prev.submitting || prev.pendingSend === null) return null;
+    const { pendingSend } = prev;
+    const alreadyDelivered = isMessageInConversation({
+      messageId: pendingSend.messageId,
+      text: formatQuotedMessage(pendingSend.quotes, pendingSend.text),
+      imageCount: pendingSend.imageIds.length,
+      sentAtMs: pendingSend.sentAtMs,
+      allowContentFallback: true,
+      blocks,
+      queuedMessages,
+    });
+    if (!alreadyDelivered) return null;
+    this.restoredPendingSendKeys.delete(key);
+    this.mutationSeq += 1;
+    this.setSnapshot(new Map(this.snapshot).set(key, EMPTY_COMPOSER_DRAFT));
+    return pendingSend;
   }
 
   ownerMutationSeq(): number {
@@ -231,7 +270,8 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
         nextLocalId: () => this.nextImageLocalId(),
       });
       if (merged === null) continue;
-      nextMap.set(key, merged);
+      if (merged.restoredPendingSend) this.restoredPendingSendKeys.add(key);
+      nextMap.set(key, merged.draft);
       changed = true;
     }
     if (changed) this.setSnapshot(nextMap);
@@ -241,6 +281,7 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
   agentLeft(key: string): void {
     this.lifetimes.get(key)?.abort();
     this.lifetimes.delete(key);
+    this.restoredPendingSendKeys.delete(key);
     const prev = this.snapshot.get(key);
     if (prev === undefined) return;
     if (prev.images.length > 0 || prev.droppedImageCount > 0 || prev.pendingSend !== null) {
@@ -259,6 +300,7 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
     this.dispose();
     this.touchedTextKeys.clear();
     this.touchedImageKeys.clear();
+    this.restoredPendingSendKeys.clear();
     this.mutationSeq = 0;
     this.setSnapshot(new Map());
   }

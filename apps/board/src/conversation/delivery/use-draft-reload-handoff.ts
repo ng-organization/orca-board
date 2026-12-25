@@ -8,6 +8,7 @@ import type { QuestionStore } from "../../questions/question-store.ts";
 import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
 import type { ComposerDraftStore } from "./composer-draft-store.ts";
 import { runSwTakeQuery } from "./draft-reload-take-query.ts";
+import type { OutboundSendStore } from "./outbound-send-store.ts";
 import { EMPTY_QUOTES, QuoteDraftStore } from "./quote-draft-store.ts";
 import { isDraftHandoffSnapshotEmpty, type DraftHandoffSnapshot } from "./sw-draft-handoff.ts";
 import type { UnsentDrafts } from "./unsent-drafts.ts";
@@ -18,6 +19,7 @@ interface DraftHandoffStores {
   readonly composer: ComposerDraftStore;
   readonly quotes: QuoteDraftStore;
   readonly ask: AskDraftStore;
+  readonly outbound: OutboundSendStore;
 }
 
 export interface DraftHandoffSessionContext {
@@ -40,15 +42,22 @@ interface DraftReloadHandoffController {
 }
 
 function buildHandoffSnapshot(stores: DraftHandoffStores): DraftHandoffSnapshot {
+  const outbox = stores.outbound.exportForHandoff();
   return {
     composers: { ...stores.composer.exportForHandoff() },
     quotes: stores.quotes.exportForHandoff(),
     asks: { ...stores.ask.exportForHandoff() },
+    ...(Object.keys(outbox).length > 0 ? { outbox } : {}),
   };
 }
 
 function totalOwnerMutationSeq(stores: DraftHandoffStores): number {
-  return stores.composer.ownerMutationSeq() + stores.quotes.ownerMutationSeq() + stores.ask.ownerMutationSeq();
+  return (
+    stores.composer.ownerMutationSeq() +
+    stores.quotes.ownerMutationSeq() +
+    stores.ask.ownerMutationSeq() +
+    stores.outbound.ownerMutationSeq()
+  );
 }
 
 function isForegroundDocument(): boolean {
@@ -69,6 +78,7 @@ function applyRestoredSnapshot(stores: DraftHandoffStores, questionStore: Questi
   stores.quotes.restoreFromHandoff(snapshot.quotes);
   stores.composer.restoreFromHandoff(snapshot.composers);
   stores.ask.restoreFromHandoff(snapshot.asks);
+  if (snapshot.outbox !== undefined) stores.outbound.restoreFromHandoff(snapshot.outbox);
   const qSnap = questionStore.getSnapshot();
   if (qSnap.hasLoaded === true) stores.ask.keepOnlyPending(qSnap.questions);
 }
@@ -109,15 +119,16 @@ function syncDraftMutation(state: DraftHandoffControllerState, stores: DraftHand
   if (ownerSeq === state.lastSyncedOwnerSeq) return;
   state.lastSyncedOwnerSeq = ownerSeq;
   if (ownerSeq > 0) state.invalidatedByAuth = false;
-  if (!state.handedOffNonEmpty) return;
   const snapshot = buildHandoffSnapshot(stores);
   if (isDraftHandoffSnapshotEmpty(snapshot)) {
+    if (!state.handedOffNonEmpty) return;
     state.handedOffNonEmpty = false;
     state.lastFlushedEmptyOwnerSeq = ownerSeq;
     postOrderedDraftMutation({ type: "orca:clear-unsent-drafts" });
     return;
   }
   if (!isForegroundDocument()) {
+    state.handedOffNonEmpty = true;
     postOrderedDraftMutation({ type: "orca:handoff-unsent-drafts", snapshot });
   }
 }
@@ -205,7 +216,7 @@ function useDraftReloadHandoff(
       .then((hydrated) => {
         if (cancelled || hydrated !== null || (tokenHolder !== undefined && tokenHolder.get() !== null)) return;
         if (credentialStore.read() !== null) return;
-        stores.composer.clearAll(); stores.quotes.clearAll(); stores.ask.clearAll();
+        stores.composer.clearAll(); stores.quotes.clearAll(); stores.ask.clearAll(); stores.outbound.clearAll();
         controller.discardRemoteHandoff();
       })
       .catch((err: unknown) => ({ ok: false as const, reason: err instanceof Error ? err.message : String(err) }));
@@ -236,7 +247,7 @@ export function useQuoteDraftsWithReloadHandoff(
 ): QuoteDraftsController {
   const [bundle] = useState(() => {
     const quotes = new QuoteDraftStore();
-    const stores = { composer: unsent.composer, quotes, ask: unsent.ask };
+    const stores = { composer: unsent.composer, quotes, ask: unsent.ask, outbound: unsent.outbound };
     return { quotes, stores, handoff: createDraftReloadHandoffController(stores) };
   });
   useLayoutEffect(
@@ -248,6 +259,7 @@ export function useQuoteDraftsWithReloadHandoff(
     const unsubs = [
       unsent.composer.subscribe(() => { bundle.handoff.syncEmptyTransition(); }),
       unsent.ask.subscribe(() => { bundle.handoff.syncEmptyTransition(); }),
+      unsent.outbound.subscribe(() => { bundle.handoff.syncEmptyTransition(); }),
       bundle.quotes.subscribe(() => { bundle.handoff.syncEmptyTransition(); onQuoteChange(); }),
     ];
     return () => { for (const unsub of unsubs) unsub(); };

@@ -24,6 +24,7 @@ export interface PendingRetryMessageInput {
   readonly expectedStatus: SendableAgentStatus;
   readonly text: string;
   readonly imageIds: readonly ImageAttachmentId[];
+  readonly startedAtMs?: number | undefined;
 }
 
 interface ActiveRetryTask {
@@ -143,9 +144,15 @@ export class OutboundSendRetryController {
     this.deps.store.addRetryingOutboundMessage({
       messageId: input.messageId, text: input.text, imageCount: input.imageIds.length, status: "retrying",
     });
-    const task: ActiveRetryTask = { input, startedAtMs: this.now(), cancelled: false, timer: null, controller: null };
+    const task: ActiveRetryTask = {
+      input, startedAtMs: input.startedAtMs ?? this.now(), cancelled: false, timer: null, controller: null,
+    };
     this.tasks.set(input.messageId, task);
     this.scheduleAttempt(task, 0);
+  }
+
+  getStartedAtMs(messageId: OutboundMessageId): number | null {
+    return this.tasks.get(messageId)?.startedAtMs ?? null;
   }
 
   cancel(messageId: OutboundMessageId): void {
