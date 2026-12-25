@@ -123,12 +123,16 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
     authLinkRef.current = { apiBundle: props.session.apiBundle, onUnauthorized: authHandlers.handleUnauthorized, onVersionMismatch: authHandlers.handleVersionMismatch };
   });
   useLayoutEffect(() => {
+    if (token === null) {
+      outboundRef.current.bindLink(null);
+      return;
+    }
     outboundRef.current.bindLink({
       apiBundle: props.session.apiBundle,
       onUnauthorized: () => { authLinkRef.current.onUnauthorized(); },
       onVersionMismatch: () => { authLinkRef.current.onVersionMismatch(); },
     });
-  }, [props.session.apiBundle]);
+  }, [props.session.apiBundle, token]);
   const questionsController = useQuestionsController({
     token, questionsSyncTrigger: snapshot.questionsSyncTrigger, apiBundle: props.session.apiBundle,
     questionStore: props.session.questionStore, onUnauthorized: authHandlers.handleUnauthorized,

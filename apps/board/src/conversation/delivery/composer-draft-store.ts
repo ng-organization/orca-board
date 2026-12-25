@@ -223,6 +223,7 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
       imageCount: pendingSend.imageIds.length,
       sentAtMs: pendingSend.sentAtMs,
       allowContentFallback: true,
+      baselineOwnerBlockIds: pendingSend.baselineOwnerBlockIds,
       blocks,
       queuedMessages,
     });

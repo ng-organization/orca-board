@@ -1,4 +1,4 @@
-import { isAgentStatusSendable, type AgentId, type AgentSummary, type OutboundMessageId, type SendAgentMessageOutput, type SendableAgentStatus } from "@orca-board/contract";
+import { isAgentStatusSendable, type AgentId, type AgentSummary, type ConversationBlock, type OutboundMessageId, type SendAgentMessageOutput, type SendableAgentStatus } from "@orca-board/contract";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
@@ -16,6 +16,7 @@ import {
 } from "../delivery/outbound-send-retry.ts";
 import { resolveOutboundSendTicket } from "../delivery/pending-send-dedupe.ts";
 import type { HandoffPendingSend } from "../delivery/sw-draft-handoff.ts";
+import { listExistingOwnerBlockIds } from "../session/conversation-store-state.ts";
 import { formatQuotedMessage, type ComposerQuote } from "./composer-quote-format.ts";
 import type { ComposerImageItem } from "./image-attachments.ts";
 
@@ -40,6 +41,7 @@ export interface UseComposerControllerParams {
   readonly isLocked: boolean;
   readonly postDenyUnlock?: boolean;
   readonly quotes: readonly ComposerQuote[];
+  readonly conversationBlocks?: readonly ConversationBlock[] | undefined;
   readonly draft?: ComposerDraft | undefined;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
   readonly onMessageSent: (output: SendAgentMessageOutput, sentText: string) => void;
@@ -119,6 +121,7 @@ function useSendMessageMutation(params: {
       readonly messageId: OutboundMessageId; readonly agentId: AgentId; readonly expectedStatus: SendableAgentStatus;
       readonly text: string; readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
       readonly sentQuotes: readonly ComposerQuote[]; readonly sentAtMs?: number | undefined;
+      readonly baselineOwnerBlockIds?: readonly string[] | undefined;
     }) => {
       const signal = params.draft.getSignal();
       try {
@@ -133,7 +136,8 @@ function useSendMessageMutation(params: {
             params.onTransientSendFailure({
               messageId: input.messageId, agentId: input.agentId, expectedStatus: input.expectedStatus,
               text: input.text, imageIds: input.imageIds,
-              ...(input.sentAtMs !== undefined ? { startedAtMs: input.sentAtMs } : {}),
+              ...(input.sentAtMs !== undefined ? { sentAtMs: input.sentAtMs } : {}),
+              ...(input.baselineOwnerBlockIds !== undefined ? { baselineOwnerBlockIds: input.baselineOwnerBlockIds } : {}),
             });
             clearSubmittedDraft(params.draft, input.sentQuotes, params.onQuotesSent);
           } else params.draft.setError(res.code, res.detail);
@@ -242,11 +246,14 @@ export function useComposerController(params: UseComposerControllerParams): Comp
     send: () => {
       if (!canSubmit || agent === null || sendableStatus === null) return;
       const sentQuotes = [...quotes];
-      const ticket = resolveOutboundSendTicket(pendingSend, {
-        text,
-        quotes: sentQuotes,
-        imageIds: readyImageIds,
-      });
+      const baselineIds = params.conversationBlocks !== undefined
+        ? listExistingOwnerBlockIds(params.conversationBlocks, pendingSend?.messageId)
+        : undefined;
+      const ticket = resolveOutboundSendTicket(
+        pendingSend,
+        { text, quotes: sentQuotes, imageIds: readyImageIds },
+        baselineIds,
+      );
       setError(null);
       setSubmitting(true, ticket);
       sendMutation.mutate({
@@ -254,6 +261,7 @@ export function useComposerController(params: UseComposerControllerParams): Comp
         agentId: agent.id, expectedStatus: sendableStatus,
         text: formatQuotedMessage(sentQuotes, text), imageIds: readyImageIds, sentQuotes,
         ...(ticket.sentAtMs !== undefined ? { sentAtMs: ticket.sentAtMs } : {}),
+        ...(ticket.baselineOwnerBlockIds !== undefined ? { baselineOwnerBlockIds: ticket.baselineOwnerBlockIds } : {}),
       });
     },
   };

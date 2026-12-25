@@ -115,20 +115,38 @@ function isTimestampEligible(timestamp: string | null, sentAtMs: number | undefi
   return Number.isNaN(blockMs) || blockMs >= sentAtMs - CLOCK_SKEW_TOLERANCE_MS;
 }
 
+function matchesOwnerBlockWithFallback(params: {
+  readonly block: OwnerMessageBlock;
+  readonly messageId: OutboundMessageId;
+  readonly text: string;
+  readonly imageCount: number;
+  readonly sentAtMs: number | undefined;
+  readonly allowContentFallback: boolean;
+  readonly excluded: ReadonlySet<string> | null;
+}): boolean {
+  const { block, messageId, text, imageCount, sentAtMs, allowContentFallback, excluded } = params;
+  if (block.outboundMessageId === messageId) return true;
+  if (!allowContentFallback || excluded?.has(block.id) === true) return false;
+  return isTimestampEligible(block.timestamp, sentAtMs) && matchesOwnerBlockContent({ text, imageCount }, block);
+}
+
 export function isMessageInConversation(params: {
   readonly messageId: OutboundMessageId;
   readonly text: string;
   readonly imageCount: number;
   readonly sentAtMs: number | undefined;
   readonly allowContentFallback: boolean;
+  readonly baselineOwnerBlockIds?: readonly string[] | undefined;
   readonly blocks: readonly ConversationBlock[];
   readonly queuedMessages: readonly QueuedConversationMessage[];
 }): boolean {
-  const { messageId, text, imageCount, sentAtMs, allowContentFallback, blocks, queuedMessages } = params;
+  const { messageId, text, imageCount, sentAtMs, allowContentFallback, baselineOwnerBlockIds, blocks, queuedMessages } = params;
+  const excluded = baselineOwnerBlockIds !== undefined && baselineOwnerBlockIds.length > 0
+    ? new Set(baselineOwnerBlockIds)
+    : null;
   for (const block of blocks) {
     if (block.kind !== "owner_message") continue;
-    if (block.outboundMessageId === messageId) return true;
-    if (allowContentFallback && isTimestampEligible(block.timestamp, sentAtMs) && matchesOwnerBlockContent({ text, imageCount }, block)) {
+    if (matchesOwnerBlockWithFallback({ block, messageId, text, imageCount, sentAtMs, allowContentFallback, excluded })) {
       return true;
     }
   }
@@ -139,6 +157,19 @@ export function isMessageInConversation(params: {
     }
   }
   return false;
+}
+
+export function listExistingOwnerBlockIds(
+  blocks: readonly ConversationBlock[],
+  messageId?: OutboundMessageId,
+): readonly string[] {
+  const ids: string[] = [];
+  for (const block of blocks) {
+    if (block.kind === "owner_message" && (messageId === undefined || block.outboundMessageId !== messageId)) {
+      ids.push(block.id);
+    }
+  }
+  return ids;
 }
 
 export function collectBaselineOwnerBlockIds(

@@ -127,7 +127,7 @@ function syncDraftMutation(state: DraftHandoffControllerState, stores: DraftHand
     postOrderedDraftMutation({ type: "orca:clear-unsent-drafts" });
     return;
   }
-  if (!isForegroundDocument()) {
+  if (!isForegroundDocument() || state.handedOffNonEmpty) {
     state.handedOffNonEmpty = true;
     postOrderedDraftMutation({ type: "orca:handoff-unsent-drafts", snapshot });
   }

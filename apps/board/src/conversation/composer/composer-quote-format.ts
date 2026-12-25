@@ -44,19 +44,37 @@ export function removeComposerQuoteAt(
   return [...quotes.slice(0, index), ...quotes.slice(index + 1)];
 }
 
+function quoteValueKey(quote: ComposerQuote): string {
+  return `${quote.fromCode ? "1" : "0"}:${quote.text}`;
+}
+
 export function removeSentComposerQuotes(
   current: readonly ComposerQuote[],
   sent: readonly ComposerQuote[],
 ): readonly ComposerQuote[] {
   if (sent.length === 0 || current.length === 0) return current;
-  const remaining = new Map<ComposerQuote, number>();
+  const byRef = new Map<ComposerQuote, number>();
   for (const item of sent) {
-    remaining.set(item, (remaining.get(item) ?? 0) + 1);
+    byRef.set(item, (byRef.get(item) ?? 0) + 1);
   }
-  return current.filter((item) => {
-    const count = remaining.get(item) ?? 0;
+  const afterRef = current.filter((item) => {
+    const count = byRef.get(item) ?? 0;
     if (count <= 0) return true;
-    remaining.set(item, count - 1);
+    byRef.set(item, count - 1);
+    return false;
+  });
+  const byValue = new Map<string, number>();
+  for (const [item, count] of byRef) {
+    if (count <= 0) continue;
+    const key = quoteValueKey(item);
+    byValue.set(key, (byValue.get(key) ?? 0) + count);
+  }
+  if (byValue.size === 0) return afterRef;
+  return afterRef.filter((item) => {
+    const key = quoteValueKey(item);
+    const count = byValue.get(key) ?? 0;
+    if (count <= 0) return true;
+    byValue.set(key, count - 1);
     return false;
   });
 }

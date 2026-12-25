@@ -1,5 +1,6 @@
 import {
   type AgentSummary,
+  type ConversationBlock,
   type PendingQuestion,
   type SendAgentMessageOutput,
 } from "@orca-board/contract";
@@ -34,6 +35,7 @@ export interface MessageComposerProps {
   readonly loginQuestion?: PendingQuestion | null | undefined;
   readonly sessionSwitchBus?: EventTarget;
   readonly draft?: ComposerDraft | undefined;
+  readonly conversationBlocks?: readonly ConversationBlock[] | undefined;
   readonly quotes: readonly ComposerQuote[];
   readonly onRemoveQuote: (index: number) => void;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
@@ -132,7 +134,7 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
   const agentName = agent !== null ? formatAgentDisplayName(locale, agent) : "";
   const ctrl = useComposerController({
     apiBundle: props.apiBundle, agent,
-    isLocked: isInputBlocked, postDenyUnlock: postDenyPrompt, quotes: props.quotes, draft: props.draft,
+    isLocked: isInputBlocked, postDenyUnlock: postDenyPrompt, quotes: props.quotes, conversationBlocks: props.conversationBlocks, draft: props.draft,
     onQuotesSent: props.onQuotesSent, onMessageSent: props.onMessageSent,
     onTransientSendFailure: props.onTransientSendFailure,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,

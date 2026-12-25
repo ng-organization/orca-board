@@ -37,8 +37,13 @@ function listAgents(snapshot: BoardStoreSnapshot) {
 function createUnsentDrafts(boardStore: BoardStore): UnsentDrafts {
   const composer = new ComposerDraftStore();
   const ask = new AskDraftStore();
-  const outbound = new OutboundSendStore((agentId) =>
-    listAgents(boardStore.getSnapshot()).find((agent) => agent.id === agentId) ?? null);
+  const outbound = new OutboundSendStore(
+    (agentId) => listAgents(boardStore.getSnapshot()).find((agent) => agent.id === agentId) ?? null,
+    (agentId) => {
+      const board = boardStore.getSnapshot();
+      return board.hasSnapshot && !listAgents(board).some((agent) => agent.id === agentId);
+    },
+  );
   return {
     composer, ask, outbound,
     hasUnsent: () => {
@@ -68,6 +73,7 @@ function watchAgentsLeaving(boardStore: BoardStore, drafts: UnsentDrafts): () =>
       drafts.composer.agentLeft(agentId);
       drafts.outbound.agentLeft(agentId);
     }
+    drafts.outbound.keepOnlyAgents(listed);
     for (const agentId of listed) {
       if (!previous.has(agentId)) drafts.outbound.agentAppeared(agentId);
     }

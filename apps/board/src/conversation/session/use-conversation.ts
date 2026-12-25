@@ -296,8 +296,12 @@ export function useConversation(params: UseConversationParams): UseConversationR
   const cancelRetryingMessage = useCallback((messageId: OutboundMessageId): void => { outbound.cancel(agentId, messageId); }, [agentId, outbound]);
   const snapshot = useSyncExternalStore((listener) => store.subscribe(listener), () => store.getSnapshot());
   useEffect(() => {
-    if (sessionState.viewingSessionId !== null || snapshot.mode !== "conversation" || snapshot.refreshingCached) return;
-    outbound.reconcileWithConversation(agentId, snapshot.blocks, snapshot.queuedMessages);
+    if (sessionState.viewingSessionId !== null || snapshot.mode !== "conversation" || snapshot.refreshingCached) return undefined;
+    const reconcile = (): void => {
+      outbound.reconcileWithConversation(agentId, snapshot.blocks, snapshot.queuedMessages);
+    };
+    reconcile();
+    return outbound.subscribe(reconcile);
   }, [agentId, outbound, sessionState.viewingSessionId, snapshot.blocks, snapshot.mode, snapshot.queuedMessages, snapshot.refreshingCached]);
   const loadOlder = useLoadOlderAction({ agentId, apiBundle, store, viewingSessionId: sessionState.viewingSessionId, handleApiError });
   const recordSentMessage = useCallback(

@@ -30,6 +30,8 @@ interface OutboxRecord {
   readonly expectedStatus: SendableAgentStatus;
   readonly imageIds: readonly ImageAttachmentId[];
   readonly startedAtMs: number;
+  readonly sentAtMs: number;
+  readonly baselineOwnerBlockIds: readonly string[];
   readonly restoredFromHandoff: boolean;
 }
 
@@ -41,6 +43,10 @@ function toPendingRetryInput(agentId: AgentId, record: OutboxRecord): PendingRet
     text: record.message.text,
     imageIds: record.imageIds,
     startedAtMs: record.startedAtMs,
+    sentAtMs: record.sentAtMs,
+    ...(record.baselineOwnerBlockIds.length > 0
+      ? { baselineOwnerBlockIds: record.baselineOwnerBlockIds }
+      : {}),
   };
 }
 
@@ -60,6 +66,10 @@ function toHandoffOutboundEntry(
       ? { failureCode: record.message.failureCode }
       : {}),
     startedAtMs,
+    sentAtMs: record.sentAtMs,
+    ...(record.baselineOwnerBlockIds.length > 0
+      ? { baselineOwnerBlockIds: [...record.baselineOwnerBlockIds] }
+      : {}),
   };
 }
 
@@ -79,10 +89,14 @@ class AgentOutbox implements RetryMessageSink {
   }
 
   prepareEnqueue(input: PendingRetryMessageInput): void {
+    const nowMs = Date.now();
+    const startedAtMs = input.startedAtMs ?? nowMs;
     this.pendingMeta = {
       expectedStatus: input.expectedStatus,
       imageIds: [...input.imageIds],
-      startedAtMs: input.startedAtMs ?? Date.now(),
+      startedAtMs,
+      sentAtMs: input.sentAtMs ?? startedAtMs,
+      baselineOwnerBlockIds: input.baselineOwnerBlockIds !== undefined ? [...input.baselineOwnerBlockIds] : [],
       restoredFromHandoff: false,
     };
   }
@@ -107,11 +121,15 @@ class AgentOutbox implements RetryMessageSink {
       this.onChange(false);
       return;
     }
+    const nowMs = Date.now();
+    const startedAtMs = meta?.startedAtMs ?? nowMs;
     this.records.set(message.messageId, {
       message,
       expectedStatus: meta?.expectedStatus ?? "idle",
       imageIds: meta?.imageIds ?? [],
-      startedAtMs: meta?.startedAtMs ?? Date.now(),
+      startedAtMs,
+      sentAtMs: meta?.sentAtMs ?? startedAtMs,
+      baselineOwnerBlockIds: meta?.baselineOwnerBlockIds ?? [],
       restoredFromHandoff: meta?.restoredFromHandoff ?? false,
     });
     this.view?.addRetryingOutboundMessage(message);
@@ -134,6 +152,8 @@ class AgentOutbox implements RetryMessageSink {
       expectedStatus: entry.expectedStatus,
       imageIds: [...entry.imageIds],
       startedAtMs: entry.startedAtMs,
+      sentAtMs: entry.sentAtMs ?? entry.startedAtMs,
+      baselineOwnerBlockIds: entry.baselineOwnerBlockIds !== undefined ? [...entry.baselineOwnerBlockIds] : [],
       restoredFromHandoff: true,
     });
     this.view?.addRetryingOutboundMessage(message);
@@ -199,8 +219,9 @@ class AgentOutbox implements RetryMessageSink {
         messageId,
         text: record.message.text,
         imageCount: record.message.imageCount,
-        sentAtMs: record.startedAtMs,
+        sentAtMs: record.sentAtMs,
         allowContentFallback: record.restoredFromHandoff,
+        baselineOwnerBlockIds: record.baselineOwnerBlockIds,
         blocks,
         queuedMessages,
       });
@@ -229,6 +250,7 @@ class AgentOutbox implements RetryMessageSink {
  */
 export class OutboundSendStore {
   private readonly readAgent: (agentId: AgentId) => AgentSummary | null;
+  private readonly isAgentMissing: (agentId: AgentId) => boolean;
   private readonly outboxes = new Map<AgentId, AgentOutbox>();
   private readonly controllers = new Map<AgentId, OutboundSendRetryController>();
   private readonly leftAgents = new Set<AgentId>();
@@ -237,8 +259,12 @@ export class OutboundSendStore {
   private defaultLink: OutboundSendLink | null = null;
   private mutationSeq = 0;
 
-  constructor(readAgent: (agentId: AgentId) => AgentSummary | null) {
+  constructor(
+    readAgent: (agentId: AgentId) => AgentSummary | null,
+    isAgentMissing: (agentId: AgentId) => boolean = () => false,
+  ) {
     this.readAgent = readAgent;
+    this.isAgentMissing = isAgentMissing;
   }
 
   subscribe(listener: () => void): () => void {
@@ -248,9 +274,9 @@ export class OutboundSendStore {
     };
   }
 
-  bindLink(link: OutboundSendLink): void {
+  bindLink(link: OutboundSendLink | null): void {
     this.defaultLink = link;
-    this.resumePendingRetries();
+    if (link !== null) this.resumePendingRetries();
   }
 
   ownerMutationSeq(): number {
@@ -285,6 +311,14 @@ export class OutboundSendStore {
     else outbox.clear();
   }
 
+  /** Marks any queued agent absent from the loaded roster as having left. */
+  keepOnlyAgents(listed: ReadonlySet<AgentId>): void {
+    const known = new Set<AgentId>([...this.outboxes.keys(), ...this.controllers.keys()]);
+    for (const agentId of known) {
+      if (!listed.has(agentId)) this.agentLeft(agentId);
+    }
+  }
+
   /** An agent showed up under this id: whatever is still listed was meant for the previous one. */
   agentAppeared(agentId: AgentId): void {
     if (this.leftAgents.delete(agentId)) this.outboxOf(agentId).clear();
@@ -316,7 +350,7 @@ export class OutboundSendStore {
   exportForHandoff(): Readonly<Record<string, HandoffOutboundEntry[]>> {
     const out: Record<string, HandoffOutboundEntry[]> = {};
     for (const [agentId, outbox] of this.outboxes) {
-      if (outbox.size === 0) continue;
+      if (outbox.size === 0 || this.leftAgents.has(agentId)) continue;
       out[agentId] = outbox.exportEntries(this.controllers.get(agentId));
     }
     return out;
@@ -326,15 +360,15 @@ export class OutboundSendStore {
     let changed = false;
     for (const [rawAgentId, items] of Object.entries(entries)) {
       if (items.length === 0) continue;
-      if (this.leftAgents.has(rawAgentId)) continue;
+      if (this.leftAgents.has(rawAgentId) || this.isAgentMissing(rawAgentId)) continue;
       const outbox = this.outboxOf(rawAgentId);
       for (const entry of items) {
         if (outbox.addRestored(entry)) changed = true;
       }
     }
     if (changed) {
-      this.resumePendingRetries();
       this.notify();
+      this.resumePendingRetries();
     }
   }
 
