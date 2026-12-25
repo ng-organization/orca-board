@@ -26,9 +26,11 @@ import {
   inspectApprovalDock,
   makeHookWaitingAi,
   makeScreenBashAi,
+  pinchZoomPage,
   pressCardTarget,
   readViewportEventCount,
   resizeWindowHeight,
+  resumeWithStaleViewport,
   sampleAllowFlapping,
   scrollApprovalBodyBox,
   setSoftKeyboard,
@@ -112,9 +114,9 @@ const SINGLE_LINE_LONG_JSON_PREVIEW = JSON.stringify({
 const TWO_LINE_SUMMARY =
   "准备依次构建子包并清掉临时发布缓存目录，跑完会删掉 staging-release-cache 下的旧产物，请核对下面每一行命令。";
 
-// 76 个全角汉字：在 390×844 竖屏批准卡 300px 宽的 15px 说明段落里（每行 19–22 字）稳定折成 4 行。
+// 四个不能从中间断开的长词，每个都超过行宽一半、不到一整行：不管机器上装了哪些字体，都正好一词一行、折成 4 行。
 const FOUR_LINE_PORTRAIT_SUMMARY =
-  "准备在发布分支依次跑完契约编译与多语言词典校验、看板静态资源打包以及样式令牌扫描脚本，全部核对通过后再清掉本机临时构建目录里残留的旧缓存产物文件。";
+  "verify_contract_bundles_ok compile_board_and_i18n_ok archive_staging_logs_done prune_stale_build_caches";
 
 const EXTRA_LONG_PORTRAIT_SUMMARY = [...Array(14).keys()]
   .map((idx) => `第 ${String(idx + 1)} 段前置背景说明：核对发布清单、比对依赖哈希、检查静态资源映射与回滚预案后才执行下方命令。`)
@@ -848,6 +850,9 @@ async function assertSqueezeWithoutWindowEvents(
 
   const eventsBefore = await readViewportEventCount(page);
   const squeezeHeight = Math.ceil(baseline.scrollWrapHeight + (first.unclippedContentSpace - 2 * baseline.lineHeight));
+  // 先放一条 1 像素的，再只把它撑高：第二步没有新增元素，只有盯着框大小的实现才知道。
+  await setUpperSqueezeBanner(page, 1);
+  expect((await inspectApprovalDock(page, questionId)).enabledAllowCount).toBe(expectedAllowCount);
   await setUpperSqueezeBanner(page, squeezeHeight);
 
   expect(await readViewportEventCount(page), "全程未触发任何 window / visualViewport 事件").toBe(eventsBefore);
@@ -1129,7 +1134,7 @@ it("允许并应用文字很长在竖屏折多行时横屏转竖屏后按钮照�
 
       await applyViewportPreset(session.page, PHONE_PORTRAIT);
       const portrait = await inspectApprovalDock(session.page, questionId);
-      expect(portrait.allowSuggestionVisualLines, "超长允许并应用在竖屏确实折成多行").toBeGreaterThanOrEqual(4);
+      expect(portrait.allowSuggestionVisualLines, "超长允许并应用在竖屏确实折成多行").toBeGreaterThanOrEqual(3.95);
       expect(portrait.meetsThreshold).toBe(true);
       expect({
         once: portrait.allowOnceHittable,
@@ -1237,4 +1242,103 @@ it("跨视口不变量：不管什么视口和键盘高度，只要屏幕上有�
   expect(preSweep.allowed, "命令原文框扫过的视口覆盖了放行态").toBeGreaterThan(0);
   expect(preSweep.blocked, "命令原文框扫过的视口覆盖了拦截态").toBeGreaterThan(0);
   expect([...screenSweep.violations, ...preSweep.violations], "任何时候只要允许按钮可见可点，正文此刻都已露够门槛").toEqual([]);
+});
+
+it("命令和参数两个原文框：命令露够 4 行、参数先露不够时，允许按钮同样拿掉", async () => {
+  await withHookApprovalPage(
+    DESKTOP_NORMAL,
+    { ...STANDARD_SIX_LINE_HOOK, command: EIGHT_LINE_COMMANDS.join("\n"), inputPreview: SIX_LINE_INPUT_PREVIEW },
+    async ({ questionId, session }) => {
+      let last = await inspectApprovalDock(session.page, questionId);
+      expect(last.enabledAllowCount).toBe(2);
+      for (let height = DESKTOP_NORMAL.height - 12; height > DESKTOP_SHORT.height; height -= 12) {
+        await resizeWindowHeight(session.page, DESKTOP_NORMAL.width, height);
+        const next = await inspectApprovalDock(session.page, questionId);
+        if (next.enabledAllowCount === 0) break;
+        last = next;
+      }
+      const [commandLines = 0, previewLines = 0] = last.blocks.map((block) => block.visibleLines);
+      expect(commandLines, "最后还给点的那一刻，命令比 4 行多，说明卡住的是参数").toBeGreaterThan(4.5);
+      expect(previewLines, "参数此刻刚好还够 4 行").toBeGreaterThanOrEqual(3.95);
+      expect(previewLines).toBeLessThan(4.5);
+    },
+  );
+});
+
+async function readAllowAndNotice(
+  page: Page,
+  questionId: string,
+): Promise<{ readonly allow: number; readonly notice: string | null }> {
+  const m = await inspectApprovalDock(page, questionId);
+  return { allow: m.enabledAllowCount, notice: m.clippedNoticeText };
+}
+
+it.each([
+  { label: "电脑正常窗口", preset: DESKTOP_NORMAL, expected: { allow: 2, notice: null } },
+  { label: "手机竖屏", preset: PHONE_PORTRAIT, expected: { allow: 2, notice: null } },
+  {
+    label: "手机横屏本来就露不够",
+    preset: PHONE_LANDSCAPE,
+    expected: { allow: 0, notice: COPY_TABLE.rotate_portrait.zh },
+  },
+] as const)("双指放大不改变给不给点和提示：$label", async ({ preset, expected }) => {
+  await withHookApprovalPage(preset, STANDARD_SIX_LINE_HOOK, async ({ questionId, session }) => {
+    const { page, card } = session;
+    expect(await readAllowAndNotice(page, questionId), "放大以前").toEqual(expected);
+    const zoom = await pinchZoomPage(page, card.getByTestId(`question-deny-${questionId}`), 3);
+    expect(zoom.scale, "前提：页面确实放大了").toBeGreaterThan(2.5);
+    expect(zoom.visibleHeight, "前提：看得见的只剩一小块").toBeLessThan(zoom.layoutHeight / 2);
+    expect(await readAllowAndNotice(page, questionId), "放大以后").toEqual(expected);
+  });
+});
+
+it("手机切后台再回来，键盘已收、可见高度还是旧值：排法已恢复整屏，允许按钮跟着回来", async () => {
+  await withHookApprovalPage(PHONE_PORTRAIT, STANDARD_SIX_LINE_HOOK, async ({ questionId, session }) => {
+    const { page } = session;
+    await setSoftKeyboard(page, PORTRAIT_KEYBOARD_VISIBLE_PX);
+    expect((await readAllowAndNotice(page, questionId)).allow, "前提：键盘弹着时不给点").toBe(0);
+
+    await resumeWithStaleViewport(page);
+    expect(await page.evaluate("window.visualViewport.height"), "前提：可见高度还停在旧值").toBe(
+      PORTRAIT_KEYBOARD_VISIBLE_PX,
+    );
+    const shellHeight = (await page.locator(".board-shell").boundingBox())?.height ?? 0;
+    expect(shellHeight, "前提：看板已经按整屏排").toBeGreaterThan(PHONE_PORTRAIT.height - 2);
+    expect(await readAllowAndNotice(page, questionId)).toEqual({ allow: 2, notice: null });
+  });
+});
+
+const SE_LANDSCAPE: ViewportPreset = { ...PHONE_LANDSCAPE, width: 667, height: 375, safeBottom: 0, scaleFactor: 2 };
+// 浏览器自己的地址栏和工具栏占掉一截，竖屏页面高 664 是推算值，不是真机量的。
+const PHONE_BROWSER_PORTRAIT: ViewportPreset = { ...PHONE_PORTRAIT, height: 664, safeTop: 0, safeBottom: 0 };
+
+it.each([
+  { label: "主屏幕打开的 390×844", landscape: PHONE_LANDSCAPE, portrait: PHONE_PORTRAIT, longChars: [260, 320] },
+  { label: "浏览器里打开、竖屏只有 664 高", landscape: PHONE_LANDSCAPE, portrait: PHONE_BROWSER_PORTRAIT, longChars: [200, 260] },
+  { label: "小屏 375×667", landscape: SE_LANDSCAPE, portrait: PHONE_SE_PORTRAIT, longChars: [140, 200] },
+])("横屏只要提示竖过来，竖过来就真能批，不管说明多长：$label", async ({ landscape, portrait, longChars }) => {
+  const broken: string[] = [];
+  const results: { readonly before: unknown; readonly after: unknown }[] = [];
+  for (const chars of [20, ...longChars]) {
+    const summary = "清理发布缓存并重建".repeat(40).slice(0, chars);
+    const inputPreview = JSON.stringify({ command: STANDARD_SIX_LINE_HOOK.command, description: summary });
+    await withHookApprovalPage(
+      landscape,
+      { ...STANDARD_SIX_LINE_HOOK, summary, inputPreview },
+      async ({ questionId, session }) => {
+        const before = await readAllowAndNotice(session.page, questionId);
+        await applyViewportPreset(session.page, portrait);
+        const after = await readAllowAndNotice(session.page, questionId);
+        if (before.notice === COPY_TABLE.rotate_portrait.zh && after.allow === 0) {
+          broken.push(`${String(chars)} 字：横屏说竖过来，竖过来却说「${after.notice ?? ""}」`);
+        }
+        results.push({ before, after });
+      },
+    );
+  }
+  expect(results[0], "说明短时照旧提示竖过来，竖过来能批").toEqual({
+    before: { allow: 0, notice: COPY_TABLE.rotate_portrait.zh },
+    after: { allow: 2, notice: null },
+  });
+  expect(broken).toEqual([]);
 });

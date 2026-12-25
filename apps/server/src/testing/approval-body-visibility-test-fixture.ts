@@ -300,6 +300,48 @@ export async function resizeWindowHeight(page: Page, width: number, height: numb
   await settleTwice(page);
 }
 
+/** 切到后台再回来，键盘已经收了，但 iOS 报的可见高度还停在键盘弹着时的旧值（iPhone 踩坑表第 6 条）。 */
+export async function resumeWithStaleViewport(page: Page): Promise<void> {
+  await page.evaluate(`(() => {
+    const setVisibility = (state) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    setVisibility("hidden");
+    setVisibility("visible");
+    delete document.visibilityState;
+    window.dispatchEvent(new Event("focus"));
+  })()`);
+  await settleTwice(page);
+}
+
+const PageZoomSchema = z.object({ scale: z.number(), visibleHeight: z.number(), layoutHeight: z.number() });
+
+/** 真的双指放大：先撤掉本夹具对可见高度的替身，再用浏览器自己的手势，手指中心落在 target 上。 */
+export async function pinchZoomPage(
+  page: Page,
+  target: Locator,
+  scaleFactor: number,
+): Promise<z.infer<typeof PageZoomSchema>> {
+  await page.evaluate(`(() => {
+    for (const name of ["height", "offsetTop", "pageTop"]) delete window.visualViewport[name];
+  })()`);
+  const box = await target.boundingBox();
+  if (box === null) throw new Error("missing pinch target");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.synthesizePinchGesture", {
+    x: box.x + box.width / 2,
+    y: box.y + box.height / 2,
+    scaleFactor,
+    gestureSourceType: "touch",
+  });
+  await settleTwice(page);
+  const raw: unknown = await page.evaluate(
+    "({ scale: visualViewport.scale, visibleHeight: visualViewport.height, layoutHeight: window.innerHeight })",
+  );
+  return PageZoomSchema.parse(raw);
+}
+
 export async function readViewportEventCount(page: Page): Promise<number> {
   const raw: unknown = await page.evaluate("window.__orca1862Viewport.readWindowEvents()");
   return z.number().parse(raw);
