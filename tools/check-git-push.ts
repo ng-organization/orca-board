@@ -19,6 +19,7 @@ import {
   resolvePinnedTrustedGhPaths,
   type AbsolutePathResult,
 } from "./guard/git-push/shim-config.ts";
+import { localOnlyPushEnv } from "./guard/git-push/local-only-push.ts";
 import { readPushRole, roleEnv } from "./guard/role-push/role-push.ts";
 import { findRealBinary } from "./guard/scan/fs-binary.ts";
 import { MAX_WRAPPER_DEPTH, formatUnknownError, parsePrePushUpdates, type PrePushUpdate } from "./guard/scan/types.ts";
@@ -143,6 +144,7 @@ export async function runGitWrapper(
     return spawnInherited(realGit, args, ctx.cwd, {
       ...sanitizeGitEnv(ctx.env, "guard"),
       ...roleEnv(ctx.env),
+      ...localOnlyPushEnv(ctx.env),
       ORCA_BOARD_GIT_DEPTH: depthCheck.nextDepth,
     });
   }
