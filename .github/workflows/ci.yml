@@ -1,4 +1,4 @@
-# PR 和合并队列（merge_group）在 GitHub 自带测试机上并行跑静态检查、2 分片单元测试、2 分片集成测试与 6 分片 e2e 测试，并核对装依赖后钩子已自动启用。
+# PR 在 GitHub 自带测试机上并行跑静态检查、2 分片单元测试与 2 分片集成测试；合并队列（merge_group）在此之上再并行跑 6 分片 e2e 测试（#1891），并核对装依赖后钩子已自动启用。
 # 合进主干（push）不再重跑合并队列里刚全绿的同一个提交，只跑 warm-cache，把装依赖和浏览器的缓存存在主干上：别的分支只取得到自己和主干的缓存（#1344）。
 # 汇总 job `check` 不跑检查和测试，只以 if: always() 按事件严格 fail-closed 核对全部上游 job 结果（见下方 #1107 说明），保持主干必过检查名仍为 check。
 # 提速依据（#617）：单 job 实测约 20–24 分钟，其中 Test 单项占约 89%（e2e 累计耗时占测试文件总耗时的 94.7%）。拆分并行与 6 分片后，远端 run 50436207458 实测执行时间：pr-guard 26s、static 2m33s、test-unit 2m09s、test-integration 1m31s、test-e2e（6 分片）3m21s–5m34s、check 4s，关键路径约 6 分钟（排队另计；该次运行含约 5 分钟排队总墙钟 10m57s）。各 job 的 timeout-minutes（pr-guard/check 5 分钟，static/unit/integration 10 分钟，e2e/bug-regression 12 分钟）仅计执行时间、不含排队等待；其中 bug-regression 的 timeout-minutes: 12 为估计值（近期运行暂无 bug 回归触发实测）。#1770：单元、集成各自单机快顶到 10 分钟时限，各拆成 2 片，时限不变。
@@ -7,11 +7,11 @@
 # 本地 pnpm run check 与本工作流调用同一批经 tools/run-with-ci-env.ts 注入 CI=true GITHUB_ACTIONS=true 的脚本，请勿为了本地方便去掉环境变量包装（见 Issue #60）。
 # #1107（合并队列提速，见 ADR 0031）：pr-guard 与 bug-regression 的全部步骤本来就只在 pull_request（bug-regression 还要 is_bug 为 true）下执行，
 # 在 merge_group / push 上只跑 4 秒空框架却各排队 4–6 分钟并阻塞后续 9 个测试 job，故改为 job 级 if 直接跳过（0 台机器）；
-# test-unit / test-integration / test-e2e 仍 needs pr-guard，用 always() && !cancelled() 加事件判断：PR 下必须 pr-guard 成功才跑，merge_group 下与 static 同时启动，push 下跳过；运行被取消（人工或僵尸清理）时不再起新的测试 job。
-# check 事件感知严格核对：static / test-unit / test-integration / test-e2e 在正式 PR 和 merge_group 必须 success、push 必须 skipped，warm-cache 正好相反；pr-guard 在 PR 必须 success、非 PR 必须 skipped；
-# bug-regression 在正式的 bug PR 必须 success、非 bug PR 与非 PR 必须 skipped；其余结果一律判红。merge_group 的 PR 策略由 merge-group-guard.yml 在主干信任根上执行，不受本次改动影响。
-# 草稿 PR 不跑 test-e2e 和 bug-regression，check 一律判红；转成正式（ready_for_review）自动跑全套（#1410）。被跳过的必过检查 GitHub 当成通过，草稿留下绿的或跳过的，没跑过全套的提交就能进合并队列。
-# 改动全是真实文档时，三个测试任务只跑会读真实文档的那组（都只在第 1 片跑）；由各任务装依赖之前的 scope 步骤判，PR 目标不是默认分支、pr-guard 查到的头已经不是事件里的头、或输出不是恰好 docs 就跑全套（#1654）。
+# test-unit / test-integration / test-e2e 仍 needs pr-guard，用 always() && !cancelled() 加事件判断：PR 下 test-unit / test-integration 必须 pr-guard 成功才跑、test-e2e 跳过（#1891），merge_group 下三者与 static 同时启动，push 下跳过；运行被取消（人工或僵尸清理）时不再起新的测试 job。
+# check 事件感知严格核对（先核 github.event_name 必须是 pull_request / merge_group / push 三者之一）：static / test-unit / test-integration 在正式 PR 和 merge_group 必须 success、push 必须 skipped；test-e2e 只在 merge_group 必须 success、其余事件必须 skipped（#1891）；warm-cache 只在 push 必须 success、其余事件必须 skipped；pr-guard 在 PR 必须 success、非 PR 必须 skipped；
+# bug-regression 在正式的 bug PR 必须 success、非 bug PR 与非 PR 必须 skipped；其余结果或事件名、草稿标记异常一律判红。merge_group 的 PR 策略由 merge-group-guard.yml 在主干信任根上执行，不受本次改动影响。
+# 草稿 PR 不跑 test-e2e 和 bug-regression，check 一律判红（#1410）；转成正式（ready_for_review）自动跑守卫、静态检查、单元、集成（bug 单加 bug-regression）、不跑 test-e2e，完整的全套（含 test-e2e）只在合并队列跑（#1891）。被跳过的必过检查 GitHub 当成通过，草稿若留绿或跳过，转正式后新一遍（例如 bug 单要补跑的 bug-regression）还没建出来就能进合并队列。
+# 改动全是真实文档时，该事件下运行的测试任务（PR 为单元、集成，合并队列为单元、集成、e2e）只跑会读真实文档的那组（都只在第 1 片跑）；由各任务装依赖之前的 scope 步骤判，PR 目标不是默认分支、pr-guard 查到的头已经不是事件里的头、或输出不是恰好 docs 就跑该任务的全部测试（#1654）。
 # concurrency：同一 PR 的新推送取消旧的 pull_request 运行；merge_group 与 push 按各自 ref 加提交号独立成组且绝不取消（组内带 sha，避免同组排队时旧的等待运行被替换）。
 name: ci
 
@@ -322,7 +322,7 @@ jobs:
 
   test-e2e:
     needs: [pr-guard]
-    if: always() && !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.pr-guard.result == 'success') && !github.event.pull_request.draft
+    if: always() && !cancelled() && github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
@@ -505,20 +505,25 @@ jobs:
         run: |
           node -e '
           const needs = JSON.parse(process.env.NEEDS_JSON || "{}");
-          const isPr = process.env.EVENT_NAME === "pull_request";
+          const eventName = process.env.EVENT_NAME;
+          const isPr = eventName === "pull_request";
+          const isMergeGroup = eventName === "merge_group";
+          const isPush = eventName === "push";
           const isBug = isPr && process.env.IS_BUG === "true";
           const problems = [];
+          if (!isPr && !isMergeGroup && !isPush) {
+            problems.push(`Unsupported or missing github.event_name "${String(eventName)}", expected "pull_request", "merge_group", or "push"`);
+          }
           if (isPr && process.env.IS_BUG !== "true" && process.env.IS_BUG !== "false") {
             problems.push(`pr-guard output is_bug must be "true" or "false" for pull_request, got "${String(process.env.IS_BUG)}"`);
           }
-          const isPush = process.env.EVENT_NAME === "push";
-          const checksAndTests = isPush ? "skipped" : "success";
+          const checksAndPrTests = isPush ? "skipped" : "success";
           const expected = {
             "warm-cache": isPush ? "success" : "skipped",
-            static: checksAndTests,
-            "test-unit": checksAndTests,
-            "test-integration": checksAndTests,
-            "test-e2e": checksAndTests,
+            static: checksAndPrTests,
+            "test-unit": checksAndPrTests,
+            "test-integration": checksAndPrTests,
+            "test-e2e": isMergeGroup ? "success" : "skipped",
             "pr-guard": isPr ? "success" : "skipped",
             "bug-regression": isBug ? "success" : "skipped",
           };
@@ -526,9 +531,8 @@ jobs:
             problems.push(`github.event.pull_request.draft must be "true" or "false" for pull_request, got "${String(process.env.IS_DRAFT)}"`);
           }
           if (isPr && process.env.IS_DRAFT === "true") {
-            expected["test-e2e"] = "skipped";
             expected["bug-regression"] = "skipped";
-            problems.push("这个 PR 是草稿，没跑浏览器测试（test-e2e），check 一律判红，不能进合并队列。转成正式（Ready for review）会自动跑全套。不要重跑这一遍：重跑沿用旧事件，永远按草稿算。已经转了正式还看到这条，就改一下标题，或关掉再打开。");
+            problems.push("这个 PR 是草稿，check 一律判红，不能进合并队列。转成正式（Ready for review）会自动跑守卫（pr-guard）、静态检查（static）、单元（test-unit）和集成测试（test-integration）（bug 单另跑 bug-regression），不跑浏览器测试（test-e2e）；浏览器测试（test-e2e）只在合并队列里跑。不要重跑这一遍：重跑沿用旧事件，永远按草稿算。已经转了正式还看到这条，就改一下标题，或关掉再打开。");
           }
           for (const [job, want] of Object.entries(expected)) {
             const got = needs[job]?.result;
