@@ -6,13 +6,18 @@ import type {
   SubmitQuestionAnswerPayload,
 } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import type { ReactElement } from "react";
+import type { ReactElement, RefObject } from "react";
 import type { SafeJsxChildren } from "../agents/shell/ShellDrawer.tsx";
 import type { ComposerQuote } from "../conversation/composer/composer-quote-format.ts";
 import { ComposerQuoteStrip } from "../conversation/composer/ComposerQuoteStrip.tsx";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { sanitizeTerminalScreenText } from "../terminals/screen/terminal-sanitizer.ts";
 import { ApprovalScreenBox } from "./ApprovalScreenBox.tsx";
+import {
+  ALLOW_ONCE_BUTTON_CLASS,
+  ALLOW_SUGGESTION_BUTTON_CLASS,
+  useApprovalClippedNoticeKey,
+} from "./approval-body-visibility.ts";
 import {
   formatSuggestionScope,
   isScreenRecognizedApprovalCard,
@@ -107,24 +112,38 @@ export function DockPanelShell(props: {
   readonly isSubmitting: boolean;
   readonly quotes: readonly ComposerQuote[];
   readonly onRemoveQuote: (index: number) => void;
+  readonly dockRef?: RefObject<HTMLDivElement | null> | undefined;
   readonly gapClassName?: "gap-1.5" | "gap-2" | "gap-3";
   readonly children: SafeJsxChildren;
 }): ReactElement {
+  const {
+    locale,
+    dockTestId,
+    panelTestId,
+    answerable,
+    ariaLabel,
+    isSubmitting,
+    quotes,
+    onRemoveQuote,
+    dockRef,
+    gapClassName,
+    children,
+  } = props;
   return (
-    <div className="message-composer" data-testid={props.dockTestId}>
+    <div ref={dockRef} className="message-composer" data-testid={dockTestId}>
       <div className="mx-auto flex w-full max-w-(--size-desktop-content-max) min-h-0 min-w-0 flex-col gap-1.5">
-        <ComposerQuoteStrip locale={props.locale} quotes={props.quotes} disabled={props.isSubmitting} onRemoveQuote={props.onRemoveQuote} />
+        <ComposerQuoteStrip locale={locale} quotes={quotes} disabled={isSubmitting} onRemoveQuote={onRemoveQuote} />
         <section
           className={mergeClassNames(
             "flex min-h-0 w-full min-w-0 flex-col rounded-composer border border-solid border-border-subtle bg-bg-surface px-4 py-3 shadow-card",
-            props.gapClassName ?? "gap-3",
+            gapClassName ?? "gap-3",
           )}
-          data-testid={props.panelTestId}
-          data-answerable={props.answerable ? "true" : "false"}
+          data-testid={panelTestId}
+          data-answerable={answerable ? "true" : "false"}
           role="region"
-          aria-label={props.ariaLabel}
+          aria-label={ariaLabel}
         >
-          {props.children}
+          {children}
         </section>
       </div>
     </div>
@@ -200,31 +219,45 @@ function AllowCheckGlyph(): ReactElement {
 function ApprovalActionStack(props: {
   readonly locale: Locale;
   readonly question: PendingQuestion;
-  readonly detail: ApprovalQuestionDetail;
+  readonly allowOnceLabel: LocalizedText;
+  readonly suggestionEntries: readonly { readonly index: number; readonly label: LocalizedText }[];
+  readonly clippedNoticeText: LocalizedText | null;
   readonly isSubmitting: boolean;
   readonly onSubmit: (answer: SubmitQuestionAnswerPayload) => void;
   readonly onOpenTerminal: () => void;
 }): ReactElement {
-  const { locale, question, detail, isSubmitting, onSubmit } = props;
+  const { locale, question, allowOnceLabel, suggestionEntries, clippedNoticeText, isSubmitting, onSubmit } = props;
   return (
     <div className="flex w-full min-w-0 shrink-0 flex-col gap-2">
-      <button
-        type="button" data-testid={`question-allow-once-${question.id}`} disabled={isSubmitting}
-        onClick={() => { onSubmit({ kind: "approval", decision: "allow" }); }}
-        className="inline-flex min-h-10 w-full cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-xl border-0 bg-text-primary px-3 py-2 text-center font-sans text-caption leading-tight font-semibold text-text-on-accent transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        <AllowCheckGlyph />
-        <span>{t(locale, "questions.approval_allow_once")}</span>
-      </button>
-      {detail.suggestions.map((opt) => (
-        <button
-          key={opt.index} type="button" data-testid={`question-allow-suggestion-${question.id}-${String(opt.index)}`} disabled={isSubmitting}
-          onClick={() => { onSubmit({ kind: "approval", decision: "allow", selectedSuggestionIndexes: [opt.index] }); }}
-          className="inline-flex min-h-10 w-full cursor-pointer appearance-none items-center justify-center rounded-xl border border-solid border-border-subtle bg-bg-raised px-3 py-2 text-center font-sans text-caption leading-body font-medium wrap-anywhere text-text-secondary transition-colors hover:border-border-strong hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50"
+      {clippedNoticeText !== null ? (
+        <p
+          className="m-0 text-caption leading-compact wrap-anywhere text-text-secondary"
+          data-testid="approval-clipped-notice"
+          role="status"
         >
-          {t(locale, "questions.approval_allow_suggestion", { label: opt.label, scope: formatSuggestionScope(locale, opt, question.isWorkerRole) })}
-        </button>
-      ))}
+          {clippedNoticeText}
+        </p>
+      ) : (
+        <>
+          <button
+            type="button" data-testid={`question-allow-once-${question.id}`} disabled={isSubmitting}
+            onClick={() => { onSubmit({ kind: "approval", decision: "allow" }); }}
+            className={ALLOW_ONCE_BUTTON_CLASS}
+          >
+            <AllowCheckGlyph />
+            <span>{allowOnceLabel}</span>
+          </button>
+          {suggestionEntries.map((opt) => (
+            <button
+              key={opt.index} type="button" data-testid={`question-allow-suggestion-${question.id}-${String(opt.index)}`} disabled={isSubmitting}
+              onClick={() => { onSubmit({ kind: "approval", decision: "allow", selectedSuggestionIndexes: [opt.index] }); }}
+              className={ALLOW_SUGGESTION_BUTTON_CLASS}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </>
+      )}
       <button
         type="button" data-testid={`question-deny-${question.id}`} disabled={isSubmitting}
         onClick={() => { onSubmit({ kind: "approval", decision: "deny" }); }}
@@ -276,18 +309,51 @@ function ApprovalManualControls(props: {
 export function ApprovalDockPanel(props: ApprovalDockPanelProps): ReactElement {
   const { locale, question, detail, isSubmitting } = props;
   const readOnlyReason = resolveObservedReadOnlyReason(question, detail);
+  const allowOnceLabel = t(locale, "questions.approval_allow_once");
+  const suggestionEntries = detail.suggestions.map((opt) => ({
+    index: opt.index,
+    label: t(locale, "questions.approval_allow_suggestion", {
+      label: opt.label,
+      scope: formatSuggestionScope(locale, opt, question.isWorkerRole),
+    }),
+  }));
+  const suggestionLabelsJoined = suggestionEntries.map((entry) => entry.label).join("\u0001");
+  const contentFingerprint = [
+    locale,
+    question.source,
+    question.provider,
+    String(question.isWorkerRole),
+    detail.toolName,
+    detail.summary ?? "",
+    detail.command ?? "",
+    detail.inputPreview ?? "",
+    String(props.quotes.length),
+  ].join("\u0000");
+
+  const { dockRef, clippedNoticeKey } = useApprovalClippedNoticeKey({
+    answerable: question.answerableOnBoard,
+    questionId: question.id,
+    allowOnceLabel,
+    hasSuggestions: suggestionEntries.length > 0,
+    suggestionLabelsJoined,
+    contentFingerprint,
+  });
+
   return (
     <DockPanelShell
       locale={locale} dockTestId="approval-dock" panelTestId={`approval-dock-${question.id}`}
       answerable={question.answerableOnBoard} ariaLabel={t(locale, "questions.approval_region_aria")}
       isSubmitting={isSubmitting} quotes={props.quotes} onRemoveQuote={props.onRemoveQuote}
-      gapClassName={question.answerableOnBoard ? "gap-3" : "gap-1.5"}
+      dockRef={dockRef} gapClassName={question.answerableOnBoard ? "gap-3" : "gap-1.5"}
     >
       <ApprovalPromptHeader locale={locale} detail={detail} readOnlyReason={readOnlyReason} compact={!question.answerableOnBoard} />
       <ApprovalCommandBlocks locale={locale} question={question} detail={detail} />
       {question.answerableOnBoard ? (
         <ApprovalActionStack
-          locale={locale} question={question} detail={detail} isSubmitting={isSubmitting}
+          locale={locale} question={question}
+          allowOnceLabel={allowOnceLabel} suggestionEntries={suggestionEntries}
+          clippedNoticeText={clippedNoticeKey !== null ? t(locale, clippedNoticeKey) : null}
+          isSubmitting={isSubmitting}
           onSubmit={(answer) => { props.onSubmitAnswer(question.id, answer); }} onOpenTerminal={props.onOpenTerminal}
         />
       ) : (
