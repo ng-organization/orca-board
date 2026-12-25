@@ -60,12 +60,12 @@ function reconcilePausedScrollPosition(
 // #870 (decision 111): pause auto-follow while text is selected so scrollTop updates cannot dismiss the OS copy menu.
 export function useSelectionScrollPause(params: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
-  readonly nearBottomRef: RefObject<boolean>;
   readonly initialScrolledRef: RefObject<boolean>;
+  readonly canFollowBottom: (el: HTMLDivElement) => boolean;
   readonly onFollowBottom: (el: HTMLDivElement) => void;
   readonly onUnseenChange: (unseen: boolean) => void;
 }): SelectionScrollPause {
-  const { scrollRef, nearBottomRef, initialScrolledRef, onFollowBottom, onUnseenChange } = params;
+  const { scrollRef, initialScrolledRef, canFollowBottom, onFollowBottom, onUnseenChange } = params;
   const pausedScrollTopRef = useRef<number | null>(null);
 
   const followOrPause = useCallback(
@@ -100,7 +100,7 @@ export function useSelectionScrollPause(params: {
         return;
       }
       pausedScrollTopRef.current = null;
-      if (initialScrolledRef.current && nearBottomRef.current) {
+      if (initialScrolledRef.current && canFollowBottom(el)) {
         onFollowBottom(el);
         onUnseenChange(false);
       }
@@ -109,7 +109,7 @@ export function useSelectionScrollPause(params: {
     return () => {
       document.removeEventListener("selectionchange", handleSelectionChange);
     };
-  }, [initialScrolledRef, nearBottomRef, onFollowBottom, onUnseenChange, scrollRef]);
+  }, [canFollowBottom, initialScrolledRef, onFollowBottom, onUnseenChange, scrollRef]);
 
   return useMemo(
     () => ({ followOrPause, clearPause, reconcileScroll }),

@@ -47,6 +47,52 @@ export function scrollElementToBottom(
   onScrolledChange(el.scrollTop > 0);
 }
 
+function isCollapseMutation(record: MutationRecord): boolean {
+  return (
+    record.type === "attributes" &&
+    record.oldValue === "true" &&
+    record.target instanceof Element &&
+    record.target.getAttribute("aria-expanded") === "false"
+  );
+}
+
+/**
+ * Collapsing a disclosure shrinks scrollHeight and lets the browser clamp scrollTop before any scroll event arrives.
+ * Record that clamped bottom position right after the collapse so a following append cannot look like a manual scroll up.
+ */
+function observeCollapseScrollBaseline(
+  el: HTMLDivElement,
+  initialScrolledRef: RefObject<boolean>,
+  nearBottomRef: RefObject<boolean>,
+  lastSeenRef: RefObject<SeenPosition>,
+): () => void {
+  if (typeof MutationObserver === "undefined") return () => undefined;
+  const observer = new MutationObserver((records) => {
+    if (!initialScrolledRef.current || !nearBottomRef.current || !records.some(isCollapseMutation)) {
+      return;
+    }
+    // Read heights before scrollTop so the browser flushes layout and returns the clamped position.
+    const scrollHeight = el.scrollHeight;
+    const clientHeight = el.clientHeight;
+    const scrollTop = el.scrollTop;
+    if (
+      scrollTop < lastSeenRef.current.scrollTop &&
+      scrollHeight - scrollTop - clientHeight <= NEAR_BOTTOM_THRESHOLD_PX
+    ) {
+      lastSeenRef.current = { scrollTop, clientHeight };
+    }
+  });
+  observer.observe(el, {
+    subtree: true,
+    attributes: true,
+    attributeOldValue: true,
+    attributeFilter: ["aria-expanded"],
+  });
+  return () => {
+    observer.disconnect();
+  };
+}
+
 export function useStickyBottomOnResize(params: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly nearBottomRef: RefObject<boolean>;
@@ -58,7 +104,11 @@ export function useStickyBottomOnResize(params: {
   const { scrollRef, nearBottomRef, initialScrolledRef, lastClientHeightRef, lastSeenRef, onScrolledChange } = params;
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el === null || typeof ResizeObserver === "undefined") return;
+    if (el === null) return;
+    const disconnectCollapseObserver = observeCollapseScrollBaseline(el, initialScrolledRef, nearBottomRef, lastSeenRef);
+    if (typeof ResizeObserver === "undefined") {
+      return disconnectCollapseObserver;
+    }
     let prevWidth = el.clientWidth;
     let prevHeight = el.clientHeight;
     lastClientHeightRef.current = prevHeight;
@@ -77,6 +127,7 @@ export function useStickyBottomOnResize(params: {
     });
     observer.observe(el);
     return () => {
+      disconnectCollapseObserver();
       observer.disconnect();
     };
   }, [initialScrolledRef, lastClientHeightRef, lastSeenRef, nearBottomRef, onScrolledChange, scrollRef]);

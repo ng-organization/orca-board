@@ -224,9 +224,13 @@ export function useConversationScroll(params: {
   const followBottom = useCallback((el: HTMLDivElement): void => {
     scrollElementToBottom(el, nearBottomRef, lastClientHeightRef, lastSeenRef, setIsScrolled);
   }, []);
+  const checkStillFollowsBottom = useCallback(
+    (el: HTMLDivElement): boolean => stillFollowsBottom(el, nearBottomRef, lastSeenRef),
+    [],
+  );
 
   const selectionPause = useSelectionScrollPause({
-    scrollRef, nearBottomRef, initialScrolledRef, onFollowBottom: followBottom, onUnseenChange: setHasUnseenNew,
+    scrollRef, initialScrolledRef, canFollowBottom: checkStillFollowsBottom, onFollowBottom: followBottom, onUnseenChange: setHasUnseenNew,
   });
 
   useStickyBottomOnResize({
