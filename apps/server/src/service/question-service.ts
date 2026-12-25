@@ -7,6 +7,7 @@ import { compareQuestionsOldestFirst, groupQuestionsByProject, normalizeApproval
 import { collectObservedQuestions, type CollectedObservedQuestions } from "./question-observed-builder.ts";
 import { ObservedQuestionTracker } from "./question-observed-keys.ts";
 import { readObservedAgentRecord } from "./questions/observed-record-read.ts";
+import { ScreenApprovalRereadScheduler } from "./questions/screen-approval-reread.ts";
 
 export type { QuestionService, QuestionServiceError, QuestionServiceOptions };
 
@@ -45,6 +46,7 @@ class QuestionServiceImpl implements QuestionService {
   private readonly resolvedRetentionMs: number;
   private readonly records = new Map<QuestionId, InternalQuestionRecord>();
   private readonly observedTracker = new ObservedQuestionTracker();
+  private readonly screenRereads: ScreenApprovalRereadScheduler;
   private readonly lastResolvedWaitingSinceByAgent = new Map<AgentId, string>();
   private readonly unsubscribeLifecycle: () => void;
   private sweepTimer: NodeJS.Timeout | null = null;
@@ -55,7 +57,15 @@ class QuestionServiceImpl implements QuestionService {
     this.now = options.now ?? (() => new Date());
     this.hookIdleGraceMs = options.hookIdleGraceMs ?? DEFAULT_HOOK_IDLE_GRACE_MS;
     this.resolvedRetentionMs = options.resolvedRetentionMs ?? DEFAULT_RESOLVED_RETENTION_MS;
+    this.screenRereads = new ScreenApprovalRereadScheduler({
+      boardService: options.boardService, logger: options.logger,
+      isAgentHookActive: (agentId) => this.activeHookAgents().has(agentId),
+      rereadAgent: (agentId) => this.readObserved(this.now().toISOString(), agentId),
+      peekAnswerableId: (observed) => this.observedTracker.peekAnswerableId(observed),
+      onCardChanged: (questionId) => { this.options.boardService.notifyQuestionsChanged?.("registered", questionId, this.countPendingInMemory()); },
+    });
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
+      this.screenRereads.handleLifecycleEvent(ev);
       if (ev.kind === "removed" || ev.kind === "terminal_finished" || (ev.kind === "updated" && ev.status === "error")) {
         this.observedTracker.forgetAgent(ev.agentId);
         this.cancelHookQuestionsForAgent(ev.agentId, "agent_removed");
@@ -70,7 +80,7 @@ class QuestionServiceImpl implements QuestionService {
     this.sweepTimer.unref();
   }
 
-  /** 按现在的角色表判断；一次操作只取一次。 */
+  /** Uses the current role table; read once per operation. */
   private currentRoleEscalation(): RoleEscalationPredicate {
     const { getOrchestration, roles } = this.options;
     return createRoleEscalationPredicate(getOrchestration !== undefined ? getOrchestration().roles : roles);
@@ -171,6 +181,7 @@ class QuestionServiceImpl implements QuestionService {
       sawWaitingFromLiveEvent: false, sawWaitingSinceMs: initialSawWaiting && meta.runtimeStatusSince !== null ? Date.parse(meta.runtimeStatusSince) : null,
       status: "pending", answer: null, claudeHookOutput: undefined, cancelReason: null, resolvedAtMs: null, activeWaiters: 0, lastTouchMs: nowDate.getTime(), listeners: new Set(),
     });
+    this.screenRereads.onQuestionRegistered(meta.agentId, input.source);
     this.options.boardService.notifyQuestionsChanged?.("registered", id, this.countPendingInMemory());
     this.options.logger.operation("question_registered", { questionId: id, source: input.source, kind: input.kind, agentId: meta.agentId });
     return { ok: true, output: { question, deduplicated: false } };
@@ -234,7 +245,10 @@ class QuestionServiceImpl implements QuestionService {
 
   private async collectCurrentObserved(nowIso: string): Promise<readonly PendingQuestion[]> {
     const turn = this.observedTracker.startReading();
-    return this.observedTracker.applyCollected(await this.readObserved(nowIso), turn);
+    const observed = await this.readObserved(nowIso);
+    const items = this.observedTracker.applyCollected(observed, turn);
+    this.screenRereads.syncFromCollected(observed);
+    return items;
   }
 
   findPendingQuestionIdForAgent(agentId: AgentId): QuestionId | null {
@@ -306,6 +320,7 @@ class QuestionServiceImpl implements QuestionService {
 
   close(): void {
     if (this.sweepTimer !== null) { clearInterval(this.sweepTimer); this.sweepTimer = null; }
+    this.screenRereads.close();
     this.unsubscribeLifecycle();
     for (const rec of this.records.values()) this.wakeListeners(rec);
     this.records.clear();

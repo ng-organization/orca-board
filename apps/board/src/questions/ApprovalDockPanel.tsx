@@ -2,7 +2,6 @@ import type {
   ApprovalQuestionDetail,
   ObservedApprovalReadOnlyReason,
   PendingQuestion,
-  PermissionSuggestionOption,
   QuestionId,
   SubmitQuestionAnswerPayload,
 } from "@orca-board/contract";
@@ -13,7 +12,10 @@ import type { ComposerQuote } from "../conversation/composer/composer-quote-form
 import { ComposerQuoteStrip } from "../conversation/composer/ComposerQuoteStrip.tsx";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { sanitizeTerminalScreenText } from "../terminals/screen/terminal-sanitizer.ts";
+import { ApprovalScreenBox } from "./ApprovalScreenBox.tsx";
 import {
+  formatSuggestionScope,
+  isScreenRecognizedApprovalCard,
   resolveApprovalExplanation,
   resolveApprovalManualNoticeText,
   resolveObservedReadOnlyReason,
@@ -129,17 +131,6 @@ export function DockPanelShell(props: {
   );
 }
 
-function formatSuggestionScope(
-  locale: Locale,
-  option: PermissionSuggestionOption,
-  isWorkerRole: boolean,
-): LocalizedText {
-  if (isWorkerRole || option.destination === "session") {
-    return t(locale, "questions.approval_scope_session");
-  }
-  return t(locale, "questions.approval_scope_local");
-}
-
 function ApprovalPromptHeader(props: {
   readonly locale: Locale;
   readonly detail: ApprovalQuestionDetail;
@@ -173,6 +164,9 @@ function ApprovalCommandBlocks(props: {
   readonly detail: ApprovalQuestionDetail;
 }): ReactElement | null {
   const { locale, question, detail } = props;
+  if (isScreenRecognizedApprovalCard(question, detail) && detail.command !== null) {
+    return <ApprovalScreenBox locale={locale} commandText={detail.command} />;
+  }
   const hasCommand = detail.command !== null;
   const showInputPreview = detail.inputPreview !== null && detail.inputPreview !== detail.command;
   const fallbackScreen = !question.answerableOnBoard ? (question.observedFallbackScreen ?? null) : null;
