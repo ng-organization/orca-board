@@ -295,3 +295,45 @@ describe.each(TOOL_POLICIES)("Claude 角色也挡 agy-swap 令牌目录，权限
     expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）被误伤`).toEqual([]);
   });
 });
+
+const AGY_OAUTH_PREFIX_DENIED: readonly Located[] = [
+  ["主目录 antigravity-cli 里的 .antigravity-oauth-token.1a2b3c", `${HOME}/.gemini/antigravity-cli/.antigravity-oauth-token.1a2b3c`],
+  ["agy-swap 槽位 antigravity-cli 里的 .antigravity-oauth-token.99999.tmp", `${HOME}/.local/share/agy-swap/sessions/1/antigravity-cli/.antigravity-oauth-token.99999.tmp`],
+  ["主目录外 antigravity-cli 里的 .antigravity-oauth-token.1a2b3c", "/elsewhere/antigravity-cli/.antigravity-oauth-token.1a2b3c"],
+  ["工作目录里的 .antigravity-oauth-token.1a2b3c", `${CWD}/.antigravity-oauth-token.1a2b3c`],
+  ["子目录里的 .antigravity-oauth-token.99999.tmp", `${CWD}/apps/web/.antigravity-oauth-token.99999.tmp`],
+  ["主目录任意目录里的 .antigravity-oauth-token.1a2b3c", `${HOME}/notes/.antigravity-oauth-token.1a2b3c`],
+  ["主目录外任意目录里的 .antigravity-oauth-token.99999.tmp", "/srv/app/.antigravity-oauth-token.99999.tmp"],
+  ["大写的 .ANTIGRAVITY-OAUTH-TOKEN.1A2B3C", "/srv/app/.ANTIGRAVITY-OAUTH-TOKEN.1A2B3C"],
+];
+
+const AGY_OAUTH_EXACT_DENIED: readonly Located[] = [
+  ["主目录 antigravity-cli 里的 antigravity-oauth-token", `${HOME}/.gemini/antigravity-cli/antigravity-oauth-token`],
+  ["主目录外 antigravity-cli 里的 antigravity-oauth-token", "/elsewhere/antigravity-cli/antigravity-oauth-token"],
+  ["工作目录里的 antigravity-oauth-token", `${CWD}/antigravity-oauth-token`],
+];
+
+const AGY_OAUTH_STILL_READABLE: readonly Located[] = [
+  ["主目录 antigravity-cli 同目录里的 settings.json", `${HOME}/.gemini/antigravity-cli/settings.json`],
+  ["主目录外 antigravity-cli 同目录里的 notes.txt", "/elsewhere/antigravity-cli/notes.txt"],
+  ["名字相像的 antigravity-oauth-token-notes.md", `${CWD}/antigravity-oauth-token-notes.md`],
+  ["docs 目录下的 antigravity-oauth-token.md", `${CWD}/docs/antigravity-oauth-token.md`],
+  ["前面带点后面无点的 .antigravity-oauth-token", `${CWD}/.antigravity-oauth-token`],
+  ["前面无点后面带点的 antigravity-oauth-token.1a2b3c", `${CWD}/antigravity-oauth-token.1a2b3c`],
+  ["前面带点接连字符的 .antigravity-oauth-token-notes", `${CWD}/.antigravity-oauth-token-notes`],
+];
+
+describe.each(TOOL_POLICIES)("以 .antigravity-oauth-token. 开头的文件名不能读，权限档 %s（#1912）", (toolPolicy) => {
+  it.each(AGY_OAUTH_PREFIX_DENIED)("不能读：%s", (label, path) => {
+    expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）没有禁止项盖住`).not.toEqual([]);
+  });
+
+  it.each(AGY_OAUTH_EXACT_DENIED)("本名照旧不能读：%s", (label, path) => {
+    expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）没有禁止项盖住`).not.toEqual([]);
+  });
+
+  it.each(AGY_OAUTH_STILL_READABLE)("照旧能读：%s", (label, path) => {
+    expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）被误伤`).toEqual([]);
+  });
+});
+

@@ -94,3 +94,62 @@ describe("密钥位置名单补上 agy-swap 令牌目录（#1859）", () => {
     expect(HOME_PATHS).not.toContain(path);
   });
 });
+
+const FAKE_HOME = "/fake-home/person";
+
+function listedInSecrets(fullPath: string): boolean {
+  const lower = fullPath.toLowerCase();
+  const prefix = `${FAKE_HOME.toLowerCase()}/`;
+  const rel = lower.startsWith(prefix) ? lower.slice(prefix.length) : null;
+  const base = lower.slice(lower.lastIndexOf("/") + 1);
+  return SECRET_LOCATIONS.some((item) => {
+    if (item.kind === "home_file") return rel === item.path.toLowerCase();
+    if (item.kind === "home_dir") return rel === item.path.toLowerCase() || (rel?.startsWith(`${item.path.toLowerCase()}/`) ?? false);
+    if (item.except.some((ex) => ex.toLowerCase() === base)) return false;
+    const target = item.name.toLowerCase();
+    return item.match === "exact" ? base === target : base.startsWith(target);
+  });
+}
+
+describe("密钥位置名单包含 .antigravity-oauth-token. 前缀（#1912）", () => {
+  it("以 .antigravity-oauth-token. 开头的文件名在哪个目录都算", () => {
+    expect(SECRET_LOCATIONS).toContainEqual({
+      kind: "file_name",
+      name: ".antigravity-oauth-token.",
+      match: "prefix",
+      except: [],
+    });
+  });
+
+  it.each([
+    `${FAKE_HOME}/.gemini/antigravity-cli/.antigravity-oauth-token.1a2b3c`,
+    `${FAKE_HOME}/.local/share/agy-swap/sessions/1/antigravity-cli/.antigravity-oauth-token.99999.tmp`,
+    "/elsewhere/antigravity-cli/.antigravity-oauth-token.1a2b3c",
+    `${FAKE_HOME}/project/repo/.antigravity-oauth-token.99999.tmp`,
+    "/srv/work/.antigravity-oauth-token.1a2b3c",
+    "/srv/work/.antigravity-oauth-token.",
+    "/srv/work/.ANTIGRAVITY-OAUTH-TOKEN.1A2B3C",
+  ])("在名单里：%s", (fullPath) => {
+    expect(listedInSecrets(fullPath)).toBe(true);
+  });
+
+  it.each([
+    `${FAKE_HOME}/.gemini/antigravity-cli/antigravity-oauth-token`,
+    "/elsewhere/antigravity-cli/antigravity-oauth-token",
+  ])("本名 antigravity-oauth-token 照旧在名单里：%s", (fullPath) => {
+    expect(listedInSecrets(fullPath)).toBe(true);
+  });
+
+  it.each([
+    `${FAKE_HOME}/.gemini/antigravity-cli/settings.json`,
+    "/elsewhere/antigravity-cli/notes.txt",
+    `${FAKE_HOME}/project/repo/antigravity-oauth-token-notes.md`,
+    `${FAKE_HOME}/project/repo/docs/antigravity-oauth-token.md`,
+    `${FAKE_HOME}/project/repo/.antigravity-oauth-token`,
+    `${FAKE_HOME}/project/repo/antigravity-oauth-token.1a2b3c`,
+    `${FAKE_HOME}/project/repo/.antigravity-oauth-token-notes`,
+  ])("不在名单里：%s", (fullPath) => {
+    expect(listedInSecrets(fullPath)).toBe(false);
+  });
+});
+

@@ -52,3 +52,50 @@ describe("密钥名单整份交给沙箱设置", () => {
     expect(credentialFiles, `${label}不在 credentialFiles 里`).toContain(entry);
   });
 });
+
+function sandboxCoversPath(credentialFiles: readonly string[], fullPath: string): boolean {
+  const base = fullPath.slice(fullPath.lastIndexOf("/") + 1);
+  return credentialFiles
+    .filter((entry) => entry.startsWith("/**/"))
+    .some((entry) => new RegExp(`^${entry.slice("/**/".length).replaceAll(".", "\\.").replaceAll("*", ".*")}$`, "iu").test(base));
+}
+
+describe("沙箱禁读名单包含 .antigravity-oauth-token. 前缀（#1912）", () => {
+  it("/**/.antigravity-oauth-token.* 明写进 credentialFiles", async () => {
+    const { credentialFiles } = await places();
+    expect(credentialFiles).toContain("/**/.antigravity-oauth-token.*");
+  });
+
+  it("/**/antigravity-oauth-token 照旧在 credentialFiles，exceptedSecrets 不变", async () => {
+    const { credentialFiles, exceptedSecrets } = await places();
+    expect(credentialFiles).toContain("/**/antigravity-oauth-token");
+    expect(exceptedSecrets).toEqual({
+      denyRead: ["/**/.env*"],
+      allowRead: ["/**/.env.example", "/**/.env.sample", "/**/.env.template"],
+    });
+  });
+
+  it.each([
+    "/home/probe/.gemini/antigravity-cli/.antigravity-oauth-token.1a2b3c",
+    "/home/probe/.local/share/agy-swap/sessions/1/antigravity-cli/.antigravity-oauth-token.99999.tmp",
+    "/elsewhere/antigravity-cli/.antigravity-oauth-token.1a2b3c",
+    "/srv/trees/review/.antigravity-oauth-token.99999.tmp",
+    "/srv/work/.ANTIGRAVITY-OAUTH-TOKEN.1A2B3C",
+  ])("credentialFiles 盖住：%s", async (fullPath) => {
+    const { credentialFiles } = await places();
+    expect(sandboxCoversPath(credentialFiles, fullPath)).toBe(true);
+  });
+
+  it.each([
+    "/elsewhere/antigravity-cli/settings.json",
+    "/srv/trees/review/antigravity-oauth-token-notes.md",
+    "/srv/trees/review/docs/antigravity-oauth-token.md",
+    "/srv/trees/review/.antigravity-oauth-token",
+    "/srv/trees/review/antigravity-oauth-token.1a2b3c",
+    "/srv/trees/review/.antigravity-oauth-token-notes",
+  ])("credentialFiles 不盖住：%s", async (fullPath) => {
+    const { credentialFiles } = await places();
+    expect(sandboxCoversPath(credentialFiles, fullPath)).toBe(false);
+  });
+});
+
