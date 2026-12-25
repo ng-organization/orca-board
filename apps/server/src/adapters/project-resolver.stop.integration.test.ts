@@ -11,7 +11,7 @@ import { AgentsWatch, withRetryEnv } from "../testing/project-resolve-retry-test
 
 // 认过的仓库在后台重核时停后台：验收第 1–3 条（从真正的启停后台和 PATH 上的假 git 观察外部行为）。
 // - 第 1 条复用共享夹具的假 git（卡住时记 hung，收到 SIGTERM 记 stopped）。
-// - 第 2 条让第一条 git 命令（--git-common-dir）短暂延迟后正常成功，不在停后台门闩上死锁；
+// - 第 2 条让第一条 git 命令（--git-common-dir）延迟后正常成功（留够长，机器忙时停后台也赶在它结束前），不在停后台门闩上死锁；
 //   无论是「等在跑的做完」还是「停下时打断且不再起下一条」，停完以后都不应再冒出下一条 git 命令。
 // - 第 3 条核对没停时行为不变：重启后认过的仓库照旧当场答出来，后台重核同时仍在跑。
 
@@ -30,8 +30,8 @@ const note = (event) => appendFileSync(__LOG__, JSON.stringify({ event, args }) 
 if (folder === __TARGET__ && existsSync(__ARM__)) {
   note("start");
   if (args.includes("--git-common-dir")) {
-    process.on("SIGTERM", () => { note("done"); process.exit(143); });
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    process.on("SIGTERM", () => { setTimeout(() => { note("done"); process.exit(143); }, __EXIT_MS__); });
+    await new Promise((resolve) => setTimeout(resolve, __HOLD_MS__));
   }
   const status = spawnSync(__REAL_GIT__, args, { stdio: "inherit" }).status ?? 1;
   note("done");
@@ -44,7 +44,8 @@ const LoggedGitEventSchema = z.object({ event: z.enum(["start", "done"]), args: 
 
 type LoggedGitEvent = z.infer<typeof LoggedGitEventSchema>;
 
-function installDelayedGit(root: string, targetFolder: string): { arm(): void; events(kind: LoggedGitEvent["event"]): readonly string[][] } {
+/** holdMs：--git-common-dir 卡多久；exitMs：收到 SIGTERM 以后收尾多久才退。 */
+function installDelayedGit(root: string, targetFolder: string, { holdMs = 1_500, exitMs = 0 } = {}): { arm(): void; events(kind: LoggedGitEvent["event"]): readonly string[][] } {
   const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
   const binDir = join(root, "delayed-git-bin");
   const armFile = join(root, "delayed-git-arm");
@@ -52,6 +53,8 @@ function installDelayedGit(root: string, targetFolder: string): { arm(): void; e
   mkdirSync(binDir, { recursive: true });
   const source = DELAYED_GIT_SOURCE
     .replaceAll("__NODE__", () => process.execPath)
+    .replaceAll("__HOLD_MS__", () => String(holdMs))
+    .replaceAll("__EXIT_MS__", () => String(exitMs))
     .replaceAll("__TARGET__", () => JSON.stringify(targetFolder))
     .replaceAll("__ARM__", () => JSON.stringify(armFile))
     .replaceAll("__LOG__", () => JSON.stringify(callLog))
@@ -142,6 +145,33 @@ it("第 2 条 认过的仓库重启后台时停后台，停完以后不再起下
         startsAfter.length,
         `停后台时有 ${String(startsAtStop.length)} 条，之后又多起了：${JSON.stringify(startsAfter.slice(startsAtStop.length))}`,
       ).toBe(startsAtStop.length);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+it("第 1 条 后台重核的 git 收到终止信号后还要收尾一会儿，停后台也等它退出了才返回", async () => {
+  let alpha = "";
+  await withOtherGroupEnv({
+    configToml: "project_cache_ttl_ms = 300000\n",
+    layout: layoutWithAlpha((dir) => { alpha = dir; }),
+  }, async ({ root, boot, stop }) => {
+    // 收尾时间远长于停后台其余步骤，不靠它们碰巧拖够久。
+    const spy = installDelayedGit(root, alpha, { holdMs: 2_000, exitMs: 800 });
+    try {
+      const first = await boot();
+      await waitUntilAlphaRecognized(first);
+      await stop(first);
+
+      spy.arm();
+      const second = await boot();
+      await vi.waitFor(() => {
+        expect(spy.events("start").length, "后台重核的 git 已起").toBeGreaterThanOrEqual(1);
+      }, { timeout: 2_500, interval: 25 });
+
+      await stop(second);
+      expect(spy.events("done").length, "停后台返回时还有 git 没退出").toBe(spy.events("start").length);
     } finally {
       vi.unstubAllEnvs();
     }
