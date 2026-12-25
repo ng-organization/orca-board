@@ -60,3 +60,10 @@ it("带 moveForward / jump / confirmJump 时透传到后台，输出带往前排
     movedPrs: [12, 13],
   });
 });
+
+it("帮助写清：往前排要等在跑的跑完，真插队会让在跑的重跑一遍", async () => {
+  const run = await runCli(["work-groups", "merge", "--help"]);
+  const line = (option: string): string => run.stdout.split("\n").find((text) => text.includes(`${option} `)) ?? "";
+  expect.soft(line("--move-forward")).toMatch(/running/iu);
+  expect(line(" --jump")).toMatch(/rerun|re-run/iu);
+});
