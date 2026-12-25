@@ -325,3 +325,29 @@ it.each([
   expect(infoOf(await sources.load(), 101)).toMatchObject({ closed });
   expect(world.github.count("list"), "还没到间隔，不为这个多问").toBe(2);
 });
+
+it("守门：向 GitHub 问单号和套用合入时间都按项目过滤，不跨项目单问或误标已关", async () => {
+  const world = worldWith(
+    { number: 101, title: "小部件的 101" },
+    oldIssue(555, { title: "只在小部件提到的旧单" }),
+    oldIssue(666, { title: "小部件里同号的旧单" }),
+  );
+  world.projects = [{ id: PROJECT, name: "widgets" }, { id: OTHER_PROJECT, name: "gadgets" }];
+  world.github.setIssues([
+    { number: 101, title: "小工具的 101" },
+    oldIssue(555, { title: "小工具里同号的旧单" }),
+    oldIssue(666, { title: "只在小工具提到的旧单" }),
+  ], OTHER_REMOTE);
+  world.startWork(555, PROJECT);
+  world.startWork(666, OTHER_PROJECT);
+  world.record("merged", 101, ago(30_000), { prNumber: 901, projectId: PROJECT });
+
+  const loaded = await world.load();
+
+  expect(world.github.calls.filter(({ what, remote }) => what.startsWith("view ") && remote === "github.com/acme/widgets").map(({ what }) => what))
+    .toEqual(["view 555"]);
+  expect(world.github.calls.filter(({ what, remote }) => what.startsWith("view ") && remote === OTHER_REMOTE).map(({ what }) => what))
+    .toEqual(["view 666"]);
+  expect(infoOf(loaded, 101, PROJECT)).toMatchObject({ closed: true });
+  expect(infoOf(loaded, 101, OTHER_PROJECT)).toMatchObject({ closed: false });
+});
