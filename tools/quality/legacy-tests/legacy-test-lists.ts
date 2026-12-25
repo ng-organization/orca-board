@@ -22,7 +22,7 @@ interface LegacyList {
 
 const ADR_HINT = "见 docs/adr/0012-code-standards-layout-docs.md";
 const NUMBERED_FIX =
-  "请按测的功能改名（如 <模块>.<场景>.test.ts、<模块>-test-fixture.ts），能并进同模块已有测试文件的直接并进去（测试文件上限 500 行）";
+  "请按测的功能改名（如 <模块>.<场景>.test.ts、<模块>-test-fixture.ts），能并进同模块已有测试文件的直接并进去";
 const SOURCE_READ_FIX = "请改测外部行为：导入被测模块调用它，断言返回值、输出或界面，不读 .ts / .tsx 源码文本";
 const SOURCE_READ_RULE = "orca/no-source-text-read-in-test";
 

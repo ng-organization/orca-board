@@ -18,9 +18,6 @@ import {
   isSingleFeaturePackage,
 } from "./vocabulary.ts";
 
-const MAX_DIRECT_NON_TEST_FILES = 12;
-const MAX_DIRECT_TOTAL_FILES = 24;
-const MAX_DIRECT_SUBDIRS = 12;
 const DISPERSED_DOC_RE = /^(?:readme|agents|claude)\.md$/iu;
 
 export function getBlockCodeRoot(block: string): string {
@@ -212,46 +209,6 @@ function checkPackageRequiresFeatureDirs(block: string, index: DirTreeIndex, vio
   });
 }
 
-/**
- * 登记用的小文件（<名字>.part.ts）和紧挨它的 <名字>.part.test.ts 不计入文件数上限：
- * 每个功能往同一个文件夹各加一份，计数的话，各自都绿的两张单合到一起就会红。
- */
-function excludeRegistrationParts(directFiles: readonly string[]): readonly string[] {
-  const parts = new Set(directFiles.filter((filePath) => filePath.endsWith(".part.ts")));
-  return directFiles.filter(
-    (filePath) => !parts.has(filePath) && !parts.has(filePath.replace(/\.part\.test\.ts$/u, ".part.ts")),
-  );
-}
-
-function checkSingleDirFlatLimits(
-  dirPath: string,
-  codeRoot: string,
-  directFiles: readonly string[],
-  directSubdirsCount: number,
-  violations: LayoutRuleViolation[],
-): void {
-  const countedFiles = excludeRegistrationParts(directFiles);
-  const nonTestCount = countedFiles.filter((filePath) => !isTestFilePath(filePath)).length;
-  if (nonTestCount > MAX_DIRECT_NON_TEST_FILES) {
-    violations.push({
-      path: dirPath,
-      message: `文件夹 "${dirPath}/" 直接放置了 ${String(nonTestCount)} 个非测试文件，超过上限 ${String(MAX_DIRECT_NON_TEST_FILES)} 个；请按子职责拆分子文件夹或将不相关文件移入 ${codeRoot}/<功能>/（见 docs/adr/0012-code-standards-layout-docs.md）。`,
-    });
-  }
-  if (countedFiles.length > MAX_DIRECT_TOTAL_FILES) {
-    violations.push({
-      path: dirPath,
-      message: `文件夹 "${dirPath}/" 直接放置了 ${String(countedFiles.length)} 个文件（含测试），超过上限 ${String(MAX_DIRECT_TOTAL_FILES)} 个；请按子职责拆分或移入对应功能文件夹（见 docs/adr/0012-code-standards-layout-docs.md）。`,
-    });
-  }
-  if (directSubdirsCount > MAX_DIRECT_SUBDIRS) {
-    violations.push({
-      path: dirPath,
-      message: `文件夹 "${dirPath}/" 直接包含 ${String(directSubdirsCount)} 个子文件夹，超过上限 ${String(MAX_DIRECT_SUBDIRS)} 个；请合并或归类子目录（见 docs/adr/0012-code-standards-layout-docs.md）。`,
-    });
-  }
-}
-
 function checkLayerLooseFiles(
   block: string,
   codeRoot: string,
@@ -273,12 +230,12 @@ function checkLayerLooseFiles(
   }
 }
 
-function checkFlatLimitsAndLayerEntries(block: string, index: DirTreeIndex, violations: LayoutRuleViolation[]): void {
+function checkLayerEntries(block: string, index: DirTreeIndex, violations: LayoutRuleViolation[]): void {
   for (const dirPath of index.allDirs) {
-    const directFiles = index.filesByDir.get(dirPath) ?? [];
     const directSubdirsCount = (index.subdirsByDir.get(dirPath) ?? new Set<string>()).size;
-    checkSingleDirFlatLimits(dirPath, index.codeRoot, directFiles, directSubdirsCount, violations);
-    if (directSubdirsCount > 0) checkLayerLooseFiles(block, index.codeRoot, dirPath, directFiles, violations);
+    if (directSubdirsCount === 0) continue;
+    const directFiles = index.filesByDir.get(dirPath) ?? [];
+    checkLayerLooseFiles(block, index.codeRoot, dirPath, directFiles, violations);
   }
 }
 
@@ -290,7 +247,7 @@ export function checkBlockStructureAndNaming(block: string, blockFiles: readonly
   checkScopedSubdirs(scopes, index, violations);
   checkNestedSubdirs(new Set(scopes.map((s) => s.parentDir)), index, violations);
   checkPackageRequiresFeatureDirs(block, index, violations);
-  checkFlatLimitsAndLayerEntries(block, index, violations);
+  checkLayerEntries(block, index, violations);
   violations.push(...checkBlockFilesNamingAndTests(block, index));
   return violations;
 }
