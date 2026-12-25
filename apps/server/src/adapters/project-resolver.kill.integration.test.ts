@@ -54,9 +54,10 @@ function installStubbornGit(options: { readonly holdMs: number; readonly pidFile
     'import { renameSync, writeFileSync } from "node:fs";',
     'process.on("SIGTERM", () => {});',
     `const pidFile = ${JSON.stringify(options.pidFile)};`,
+    `const doneFile = ${JSON.stringify(options.doneFile)};`,
     'writeFileSync(`${pidFile}.tmp`, String(process.pid), "utf8");',
     'renameSync(`${pidFile}.tmp`, pidFile);',
-    `setTimeout(() => { writeFileSync(${JSON.stringify(options.doneFile)}, "done\\n", "utf8"); process.exit(0); }, ${String(options.holdMs)});`,
+    `setTimeout(() => { writeFileSync(\`\${doneFile}.tmp\`, "done\\n", "utf8"); renameSync(\`\${doneFile}.tmp\`, doneFile); process.exit(0); }, ${String(options.holdMs)});`,
   ].join("\n");
   writeFileSync(join(binDir, "git"), `${source}\n`, { encoding: "utf8", mode: 0o755 });
   vi.stubEnv("PATH", [binDir, process.env["PATH"] ?? ""].join(delimiter));
@@ -71,7 +72,8 @@ function installStubbornShellWrapperGit(options: { readonly holdSeconds: number;
     `echo "$$" > ${JSON.stringify(`${options.pidFile}.tmp`)}`,
     `mv ${JSON.stringify(`${options.pidFile}.tmp`)} ${JSON.stringify(options.pidFile)}`,
     `sleep ${String(options.holdSeconds)}`,
-    `echo done > ${JSON.stringify(options.doneFile)}`,
+    `echo done > ${JSON.stringify(`${options.doneFile}.tmp`)}`,
+    `mv ${JSON.stringify(`${options.doneFile}.tmp`)} ${JSON.stringify(options.doneFile)}`,
   ].join("\n");
   writeFileSync(join(binDir, "git"), `${script}\n`, { encoding: "utf8", mode: 0o755 });
   vi.stubEnv("PATH", [binDir, process.env["PATH"] ?? ""].join(delimiter));
