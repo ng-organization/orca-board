@@ -125,7 +125,7 @@ interface ParsedCommand {
 }
 
 const SHELL_PART_RE =
-  /(?<ws>\s+)|(?<op>&&|\|\||[;|])|(?<unsafe>\$\(|`|[<>]\(|\d*>{1,2}|"[^"]*(?:\$\(|`)[^"]*")|(?<token>(?:[\w@%+=:,./-]|'[^']*'|"[^"$`\\]*")+)/uy;
+  /(?<ws>[^\S\n]+)|(?<op>&&|\|\||[;|&\n])|(?<unsafe>\$\(|`|[<>]\(|\d*>{1,2}|"[^"]*(?:\$\(|`)[^"]*")|(?<token>(?:[\w@%+=:,./-]|'[^']*'|"[^"$`\\]*")+)/uy;
 
 function splitShellCommand(raw: string): ParsedCommand {
   const line = raw.trim();
@@ -434,6 +434,23 @@ describe("替身装着且会拒、且给了非空 roleBranch 时，agy 工人只
     expect(judgeBatch(derivedPerms, ALLOWED_AGY_OWN_BRANCH_SAMPLES, evaluateAgyCommand)).toEqual(
       expectedBatch(ALLOWED_AGY_OWN_BRANCH_SAMPLES, "放行"),
     );
+  });
+
+  it("推自己分支的整句后面再接要问人的命令、或带 > 写文件：一律问人", () => {
+    const perms = readPermissions("worker", AGY_PROGRAM, {
+      rolePushGuard: true,
+      roleBranch: "feat/own",
+    });
+    const commands = [
+      "git push origin feat/own && touch out.txt",
+      "git push -u origin feat/own; git reset --hard",
+      "git push --force-with-lease origin feat/own | tee out.txt",
+      "git push origin feat/own\ntouch out.txt",
+      "git push -u origin feat/own & touch out.txt",
+      "git push --force-with-lease origin feat/own $(touch out.txt)",
+      "git push origin feat/own > out.txt",
+    ];
+    expect(judgeBatch(perms, commands, evaluateAgyCommand)).toEqual(expectedBatch(commands, "问人"));
   });
 
   it("分支名含特殊字符（如 feat/a.b+c）时按字面转义：推自己放行，点号与加号匹配到的近邻名不放行", () => {
