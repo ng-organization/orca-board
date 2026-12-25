@@ -157,6 +157,13 @@ it.each(PLATFORMS)(
   },
 );
 
+it.each(PLATFORMS)("找对话目录改严：AGY_SWAP_GEMINI_DIR 开头的波浪号按主目录展开（%s）", (platform) => {
+  const home = join(tempRoot, "home");
+  const movedCliRoot = createCliRoot(join(home, "gemini 换过地方"));
+  const env = { HOME: home, XDG_DATA_HOME: join(tempRoot, "xdg-data"), AGY_SWAP_GEMINI_DIR: "~/gemini 换过地方" };
+  expect(listCanonicalRoots(env, platform)).toContain(movedCliRoot);
+});
+
 interface IgnoredGeminiDirCase {
   readonly label: string;
   readonly buildValue: (workDir: string) => string | undefined;
