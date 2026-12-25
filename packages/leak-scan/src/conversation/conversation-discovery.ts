@@ -43,6 +43,7 @@ const FORMAT_CLAUDE = 1;
 const FORMAT_AGY = 2;
 const CLAUDE_CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
 const AGY_SWAP_HOME_ENV = "AGY_SWAP_HOME";
+const AGY_SWAP_GEMINI_DIR_ENV = "AGY_SWAP_GEMINI_DIR";
 const EXCLUDE_LIST_FILENAME = "owner-quote-exclude.txt";
 
 function encodeConversationFormat(format: OwnerQuoteConversationFormat): number {
@@ -343,9 +344,11 @@ function collectAgySwapSlotRoots(
 /**
  * Resolves the default conversation root directories for Claude Code and agy,
  * always including `<HOME>/.claude`, `CLAUDE_CONFIG_DIR` (when set and
- * canonically distinct), `<HOME>/.gemini/antigravity-cli`, and every distinct
- * `agy-swap` `<dir>/sessions/<slot>/antigravity-cli` across `AGY_SWAP_HOME`,
- * macOS `Library/Application Support/agy-swap`, and `<XDG_DATA_HOME>/agy-swap`.
+ * canonically distinct), `<HOME>/.gemini/antigravity-cli`, existing
+ * `$AGY_SWAP_GEMINI_DIR/antigravity-cli` (when `AGY_SWAP_GEMINI_DIR` is set),
+ * and every distinct `agy-swap` `<dir>/sessions/<slot>/antigravity-cli` across
+ * `AGY_SWAP_HOME`, macOS `Library/Application Support/agy-swap`, and
+ * `<XDG_DATA_HOME>/agy-swap`.
  */
 export function resolveDefaultOwnerQuoteRoots(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -360,6 +363,17 @@ export function resolveDefaultOwnerQuoteRoots(
     uniqueRoots.push(envClaudeRoot);
   }
   uniqueRoots.push(join(homeDir, ".gemini", "antigravity-cli"));
+
+  const envAgySwapGeminiDir = readNonEmptyEnv(env, AGY_SWAP_GEMINI_DIR_ENV);
+  if (envAgySwapGeminiDir !== undefined) {
+    const preSwapCliDir = join(
+      expandHomePrefix(envAgySwapGeminiDir, homeDir),
+      "antigravity-cli",
+    );
+    if (isDirectoryQuietly(preSwapCliDir)) {
+      uniqueRoots.push(preSwapCliDir);
+    }
+  }
 
   for (const agySwapDir of resolveAgySwapDataDirs(env, homeDir, platform)) {
     collectAgySwapSlotRoots(agySwapDir, uniqueRoots.push);

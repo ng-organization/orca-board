@@ -31,27 +31,43 @@ const CHILD_TIMEOUT_MS = 18_000;
 
 // ---- 哨兵目录 ----
 
+type SentinelKey =
+  | "CLAUDE_CONFIG_DIR"
+  | "XDG_DATA_HOME"
+  | "XDG_CACHE_HOME"
+  | "AGY_SWAP_HOME"
+  | "AGY_SWAP_GEMINI_DIR";
+
 interface Outside {
   readonly root: string;
-  /** 标准 1 点名的三个变量和各自的哨兵值。 */
-  readonly sentinels: Readonly<Record<"CLAUDE_CONFIG_DIR" | "XDG_DATA_HOME" | "XDG_CACHE_HOME", string>>;
+  /** 外面设的各变量和各自的哨兵值。 */
+  readonly sentinels: Readonly<Record<SentinelKey, string>>;
   readonly stateHome: string;
   readonly env: Readonly<Record<string, string>>;
 }
 
-/** 外面的目录全在沙盒的 outside/ 下。数据目录里放一个假的 agy 名额，XDG_DATA_HOME 漏进去时产品的找目录函数会把它算出来。 */
+/** 外面的目录全在沙盒的 outside/ 下。各哨兵目录下放好假的对话子目录，漏进去时产品的找目录函数会把它算出来。 */
 async function createOutside(sb: Sandbox): Promise<Outside> {
   const root = join(sb.work, "outside");
   const at = (name: string): string => join(root, name);
   const prebuiltBoard = at("prebuilt-board");
   for (const dir of [
     at("home"), at("config"), at("state"), at("cache"), at("run"), prebuiltBoard,
-    join(at("claude"), "projects", "fake"), join(at("data"), "agy-swap", "sessions", "1", "antigravity-cli"),
+    join(at("claude"), "projects", "fake"),
+    join(at("data"), "agy-swap", "sessions", "1", "antigravity-cli"),
+    join(at("agy-swap-home"), "sessions", "1", "antigravity-cli"),
+    join(at("agy-swap-gemini"), "antigravity-cli"),
   ]) await mkdir(dir, { recursive: true, mode: 0o700 });
   await writeFile(join(at("claude"), "projects", "fake", "sentinel.jsonl"), '{"fake":"sentinel"}\n', "utf8");
   // 小测试不碰看板界面：给 e2e 的预打包步骤一个占位目录，免得重打整套前端包。
   await writeFile(join(prebuiltBoard, "index.html"), "<!doctype html><title>probe</title>\n", "utf8");
-  const sentinels = { CLAUDE_CONFIG_DIR: at("claude"), XDG_DATA_HOME: at("data"), XDG_CACHE_HOME: at("cache") };
+  const sentinels: Readonly<Record<SentinelKey, string>> = {
+    CLAUDE_CONFIG_DIR: at("claude"),
+    XDG_DATA_HOME: at("data"),
+    XDG_CACHE_HOME: at("cache"),
+    AGY_SWAP_HOME: at("agy-swap-home"),
+    AGY_SWAP_GEMINI_DIR: at("agy-swap-gemini"),
+  };
   const env = {
     ...sentinels, XDG_STATE_HOME: at("state"), XDG_CONFIG_HOME: at("config"), HOME: at("home"),
     XDG_RUNTIME_DIR: at("run"), DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(at("run"), "no-such-bus")}`,
@@ -202,6 +218,11 @@ describe("#1363 外面设的 CLAUDE_CONFIG_DIR 不漏进 unit、integration、e2
   it("#1363 标准 1（护栏）：三类测试进程里都看不到外面 XDG_DATA_HOME、XDG_CACHE_HOME 的哨兵值", async () => {
     const scene = await sceneOnce();
     expect(inEach(scene, (r) => leaksOf(scene, r.untouched.self.leaks, ["XDG_DATA_HOME", "XDG_CACHE_HOME"]))).toEqual(everywhere([]));
+  });
+
+  it("找对话目录改严：三类测试进程里都看不到外面 AGY_SWAP_HOME、AGY_SWAP_GEMINI_DIR 的哨兵值", async () => {
+    const scene = await sceneOnce();
+    expect(inEach(scene, (r) => leaksOf(scene, r.untouched.self.leaks, ["AGY_SWAP_HOME", "AGY_SWAP_GEMINI_DIR"]))).toEqual(everywhere([]));
   });
 
   it("#1363 标准 2：测试再起的子进程也看不到三个哨兵值，不写 env 的和照抄 process.env 的都算", async () => {
