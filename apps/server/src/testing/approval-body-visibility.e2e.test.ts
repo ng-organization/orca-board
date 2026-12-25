@@ -15,28 +15,36 @@ import {
   LANDSCAPE_KEYBOARD_VISIBLE_PX,
   PHONE_LANDSCAPE,
   PHONE_PORTRAIT,
+  PHONE_SE_PORTRAIT,
   PORTRAIT_KEYBOARD_VISIBLE_PX,
+  SE_PORTRAIT_KEYBOARD_VISIBLE_PX,
   TABLET_LANDSCAPE,
   applyViewportPreset,
+  buildExpectedSessionPermissionRule,
   buildHookApprovalPayload,
   computeWindowHeightForBodyPx,
   inspectApprovalDock,
   makeHookWaitingAi,
   makeScreenBashAi,
   pressCardTarget,
+  readViewportEventCount,
   resizeWindowHeight,
   sampleAllowFlapping,
+  scrollApprovalBodyBox,
   setSoftKeyboard,
+  setUpperSqueezeBanner,
   withApprovalBoardPage,
   type ApprovalDockInspection,
+  type HookApprovalPayloadOptions,
   type OpenApprovalSession,
   type ViewportPreset,
 } from "./approval-body-visibility-test-fixture.ts";
 import { pullUntil, reportByHook } from "./stale-question-card-test-fixture.ts";
 
-// #1862 预写验收测试：批准卡正文（两条虚线之间，或命令/参数预览框）没滚动时露不满 4 整行（不到 4 行则未整段露全），
-// 拿掉所有「允许」类按钮（question-allow-once-*、question-allow-suggestion-*），「拒绝」和「看终端画面」照旧能点，
-// 提示元素（data-testid="approval-clipped-notice"）按情形给出中英文原句，不来回跳，恢复后真能批。
+// #1862 预写验收测试（第 2 轮修订）：
+// 按文字的行算门槛，原文框上下内边距不算露出来的部分，按未滚动位置量；露不满 4 整行（正文本来不到 4 行则未整段露全）时
+// 拿掉所有「允许」类按钮，提示按情形给出中英文原句；横着单行不折行与无原文框照旧能点；框自己被挤矮、滚动后重算、长说明、
+// 375×667 弹键盘剩 330、路径无关与长「允许并应用」恢复后点击命中及 updatedPermissions 全部逐条把关。
 
 const COPY_TABLE = {
   rotate_portrait: {
@@ -66,36 +74,47 @@ const COPY_TABLE = {
   },
 } as const;
 
-const SIX_LINE_COMMANDS: readonly string[] = [
-  "pnpm --filter @orca-board/contract run build",
-  "pnpm --filter @orca-board/i18n run build",
-  "pnpm --filter @orca-board/board run build",
-  "pnpm --filter @orca-board/server run build",
-  "node tools/quality/check-style-tokens.ts",
-  "rm -rf ./tmp/staging-release-cache",
+const VALID_ZH_NOTICES: ReadonlySet<string> = new Set(Object.values(COPY_TABLE).map((entry) => entry.zh));
+
+// 每条均不超过 24 个半角字符，在 375×667 与 390×844 竖屏虚线框（含引导符与竖线前缀）及原文框内均单行不折行。
+const EIGHT_LINE_COMMANDS: readonly string[] = [
+  "pnpm run build:types",
+  "pnpm run build:i18n",
+  "pnpm run build:host",
+  "pnpm run build:board",
+  "pnpm run build:srv",
+  "pnpm run check:style",
+  "pnpm run check:arch",
+  "rm -rf ./tmp/staging",
 ];
 
-const THREE_LINE_COMMANDS: readonly string[] = [
-  "pnpm --filter @orca-board/contract run build",
-  "pnpm --filter @orca-board/board run build",
-  "node tools/quality/check-style-tokens.ts",
-];
+const SIX_LINE_COMMANDS: readonly string[] = EIGHT_LINE_COMMANDS.slice(0, 6);
+const FOUR_LINE_COMMANDS: readonly string[] = EIGHT_LINE_COMMANDS.slice(0, 4);
+const THREE_LINE_COMMANDS: readonly string[] = EIGHT_LINE_COMMANDS.slice(0, 3);
+const SHORT_SCREEN_SUBTITLE: readonly string[] = ["Archive release dist artifacts and prune temporary staging cache"];
 
 const SIX_LINE_INPUT_PREVIEW = [
   "{",
-  '  "target": "production-edge-cluster",',
+  '  "env": "staging",',
   '  "dryRun": false,',
-  '  "pruneOldAssets": true,',
-  '  "notifyChannels": ["release-log", "ops-oncall"],',
-  '  "confirmDestructive": true',
+  '  "prune": true,',
+  '  "confirm": true',
   "}",
 ].join("\n");
 
-const TWO_LINE_SUMMARY =
-  "准备依次构建四个子包并清掉临时发布缓存目录，跑完会删掉 staging-release-cache 下的旧产物，请核对下面每一行命令。";
+const SINGLE_LINE_LONG_JSON_PREVIEW = JSON.stringify({
+  file_path: "/workspace/release/deploy-manifest.json",
+  encoding: "utf-8",
+  content:
+    "version=2026.12.25;bundles=contract,i18n,host-runtime,board,server,cli;verify_checksums=sha256;rollout_stage=canary-west-2;fallback_snapshot=release-2026-12-24-stable;notify_channels=release-audit,ops-handoff;strict_token_gate=enabled",
+});
 
+const TWO_LINE_SUMMARY =
+  "准备依次构建子包并清掉临时发布缓存目录，跑完会删掉 staging-release-cache 下的旧产物，请核对下面每一行命令。";
+
+// 76 个全角汉字：在 390×844 竖屏批准卡 300px 宽的 15px 说明段落里（每行 19–22 字）稳定折成 4 行。
 const FOUR_LINE_PORTRAIT_SUMMARY =
-  "准备在发布分支跑完整的契约编译、看板静态打包与样式令牌核对脚本，核对无误后再清掉本机临时构建目录中的过期产物文件。";
+  "准备在发布分支依次跑完契约编译与多语言词典校验、看板静态资源打包以及样式令牌扫描脚本，全部核对通过后再清掉本机临时构建目录里残留的旧缓存产物文件。";
 
 const EXTRA_LONG_PORTRAIT_SUMMARY = [...Array(14).keys()]
   .map((idx) => `第 ${String(idx + 1)} 段前置背景说明：核对发布清单、比对依赖哈希、检查静态资源映射与回滚预案后才执行下方命令。`)
@@ -112,7 +131,21 @@ const FOUR_LINE_SCREEN_SUBTITLE: readonly string[] = [
   "and clean stale cache directories afterwards.",
 ];
 
+// 单条说明在 390×844 竖屏虚线框（约 35–37 等宽字符/行）内自然折成 4 视觉行；去掉虚线前空行后正好计 4 行。
+const PORTRAIT_WRAPPED_SCREEN_SUBTITLE: readonly string[] = [
+  "Verify contract and board release bundles, validate generated stylesheet-token ruleset, archive staging build logs, and prune.",
+];
+
 const SUGGESTION_LABEL = "本次会话都允许发布构建命令";
+
+const LONG_PORTRAIT_SUGGESTION_LABEL =
+  "本次会话始终放行发布流水线里的契约编译、多语言词典完整性核对、宿主运行时产物打包、看板静态资源构建、服务端接口类型检查、样式令牌扫描、目录结构门禁核验以及临时发布缓存目录清理命令";
+
+const STANDARD_SIX_LINE_HOOK: HookApprovalPayloadOptions = {
+  summary: TWO_LINE_SUMMARY,
+  command: SIX_LINE_COMMANDS.join("\n"),
+  suggestionLabel: SUGGESTION_LABEL,
+};
 
 let boardDist: ResolvedBoardDist | null = null;
 
@@ -142,13 +175,31 @@ async function bootScreenBashBoard(
   });
 }
 
+async function withScreenBashPage(
+  preset: ViewportPreset,
+  descriptionLines: readonly string[],
+  commandLines: readonly string[],
+  run: (ctx: {
+    readonly board: ObservedBoard;
+    readonly questionId: string;
+    readonly agentName: string;
+    readonly session: OpenApprovalSession;
+  }) => Promise<void>,
+  locale: "zh-CN" | "en" = "zh-CN",
+): Promise<void> {
+  await bootScreenBashBoard(descriptionLines, commandLines, async ({ board, questionId, agentName }) => {
+    await withApprovalBoardPage(
+      board.server,
+      { preset, locale, agentId: "m1:t1", agentName, questionId },
+      async (session) => {
+        await run({ board, questionId, agentName, session });
+      },
+    );
+  });
+}
+
 async function bootHookApprovalBoard(
-  opts: {
-    readonly summary: string;
-    readonly command: string | null;
-    readonly inputPreview?: string | null;
-    readonly suggestionLabel?: string | null;
-  },
+  opts: HookApprovalPayloadOptions,
   run: (ctx: {
     readonly board: ObservedBoard;
     readonly questionId: string;
@@ -161,6 +212,29 @@ async function bootHookApprovalBoard(
     const hook = await reportByHook(board, "m1:t2", buildHookApprovalPayload(opts));
     const card = await pullUntil(board, "m1:t2");
     await run({ board, questionId: card.id, agentName: ai.name, waitOutcome: hook.outcome });
+  });
+}
+
+async function withHookApprovalPage(
+  preset: ViewportPreset,
+  opts: HookApprovalPayloadOptions,
+  run: (ctx: {
+    readonly board: ObservedBoard;
+    readonly questionId: string;
+    readonly agentName: string;
+    readonly waitOutcome: () => Promise<unknown>;
+    readonly session: OpenApprovalSession;
+  }) => Promise<void>,
+  locale: "zh-CN" | "en" = "zh-CN",
+): Promise<void> {
+  await bootHookApprovalBoard(opts, async ({ board, questionId, agentName, waitOutcome }) => {
+    await withApprovalBoardPage(
+      board.server,
+      { preset, locale, agentId: "m1:t2", agentName, questionId },
+      async (session) => {
+        await run({ board, questionId, agentName, waitOutcome, session });
+      },
+    );
   });
 }
 
@@ -185,30 +259,62 @@ async function submitHookButtonAndReadOutcome(
   return pendingWait;
 }
 
+async function submitHookAllowOnceAndExpectCleanAllow(
+  session: OpenApprovalSession,
+  questionId: string,
+  waitOutcome: () => Promise<unknown>,
+): Promise<void> {
+  const outcome = await submitHookButtonAndReadOutcome(session, `question-allow-once-${questionId}`, waitOutcome);
+  expect(outcome).toMatchObject({
+    status: "answered",
+    answer: { kind: "approval", decision: "allow", updatedPermissions: [] },
+  });
+}
+
+/** 按单子第二部分：给点一侧取正好 targetLines 行（ceil），不给点一侧取 targetLines 行差 2 像素（floor）。 */
 async function measureThresholdPairOnDesktop(
   page: Page,
   questionId: string,
-  passTargetLines: number,
-  passPadPx: number,
-  failTargetLines: number,
-): Promise<{ readonly pass: ApprovalDockInspection; readonly fail: ApprovalDockInspection }> {
+  targetLines: number,
+): Promise<{
+  readonly passWindowH: number;
+  readonly failWindowH: number;
+  readonly pass: ApprovalDockInspection;
+  readonly fail: ApprovalDockInspection;
+}> {
   const base = await inspectApprovalDock(page, questionId);
-  const passWindowH = computeWindowHeightForBodyPx(
-    DESKTOP_NORMAL.height,
-    base,
-    Math.ceil(passTargetLines * base.lineHeight + passPadPx),
-  );
+  const first = base.blocks[0];
+  if (first === undefined) throw new Error("missing body block for threshold pair");
+  const passTargetPx = Math.min(targetLines * base.lineHeight, first.unclippedContentSpace);
+  const failTargetPx = Math.min(targetLines * base.lineHeight, first.totalBodyHeight) - 2;
+
+  const passWindowH = computeWindowHeightForBodyPx(DESKTOP_NORMAL.height, base, passTargetPx, "ceil");
   await resizeWindowHeight(page, DESKTOP_NORMAL.width, passWindowH);
   const pass = await inspectApprovalDock(page, questionId);
 
-  const failWindowH = computeWindowHeightForBodyPx(
-    DESKTOP_NORMAL.height,
-    base,
-    Math.floor(failTargetLines * base.lineHeight + 3),
-  );
+  const failWindowH = computeWindowHeightForBodyPx(DESKTOP_NORMAL.height, base, failTargetPx, "floor");
   await resizeWindowHeight(page, DESKTOP_NORMAL.width, failWindowH);
   const fail = await inspectApprovalDock(page, questionId);
-  return { pass, fail };
+  return { passWindowH, failWindowH, pass, fail };
+}
+
+function assertDesktopThresholdPairOutcome(
+  pair: { readonly pass: ApprovalDockInspection; readonly fail: ApprovalDockInspection },
+  expectedSuggestionCount: number,
+): void {
+  expect(pair.pass.meetsThreshold).toBe(true);
+  expect({
+    once: pair.pass.allowOnceCount,
+    sug: pair.pass.allowSuggestionCount,
+    notice: pair.pass.clippedNoticeCount,
+  }).toEqual({
+    once: 1,
+    sug: expectedSuggestionCount,
+    notice: 0,
+  });
+  expect(pair.fail.enabledAllowCount).toBe(0);
+  expect(pair.fail.clippedNoticeCount).toBe(1);
+  expect(pair.fail.clippedNoticeText).toBe(COPY_TABLE.taller_window.zh);
 }
 
 function readDictionaryEntry(dict: object, key: string): unknown {
@@ -233,74 +339,60 @@ it("词典键与五种受限情形中英文原句一一对应（approval_clipped
 });
 
 it("手机横屏（触屏 844×390）：看板认出的虚线框（ApprovalScreenBox）露不够 4 行时看不到任何允许按钮，提示竖过来，看终端画面和拒绝照旧能点", async () => {
-  await bootScreenBashBoard(
-    ["Archive release dist artifacts and prune temporary staging cache"],
+  await withScreenBashPage(
+    PHONE_LANDSCAPE,
+    SHORT_SCREEN_SUBTITLE,
     SIX_LINE_COMMANDS,
-    async ({ board, questionId, agentName }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: PHONE_LANDSCAPE, agentId: "m1:t1", agentName, questionId },
-        async ({ page, view, card, device }) => {
-          const metrics = await inspectApprovalDock(page, questionId);
-          expect(metrics.boxKind).toBe("screen_box");
-          expect(metrics.allowOnceCount, "横屏露不够时拿掉 question-allow-once-*").toBe(0);
-          expect(metrics.allowSuggestionCount, "横屏露不够时不出现任何 question-allow-suggestion-*").toBe(0);
-          expect(metrics.enabledAllowCount).toBe(0);
-          expect(metrics.clippedNoticeCount, `显示 ${CLIPPED_NOTICE_TEST_ID} 提示`).toBe(1);
-          expect(metrics.clippedNoticeText).toBe(COPY_TABLE.rotate_portrait.zh);
-          expect(metrics.denyVisible, "拒绝按钮照旧能点").toBe(true);
-          expect(metrics.viewTerminalVisible, "看终端画面按钮照旧能点").toBe(true);
-          expect(metrics.pageScrollWidth).toBeLessThanOrEqual(metrics.pageClientWidth + 1);
+    async ({ board, questionId, session }) => {
+      const { page, view, card, device } = session;
+      const metrics = await inspectApprovalDock(page, questionId);
+      expect(metrics.boxKind).toBe("screen_box");
+      expect(metrics.allowOnceCount, "横屏露不够时拿掉 question-allow-once-*").toBe(0);
+      expect(metrics.allowSuggestionCount, "横屏露不够时不出现任何 question-allow-suggestion-*").toBe(0);
+      expect(metrics.enabledAllowCount).toBe(0);
+      expect(metrics.clippedNoticeCount, `显示 ${CLIPPED_NOTICE_TEST_ID} 提示`).toBe(1);
+      expect(metrics.clippedNoticeText).toBe(COPY_TABLE.rotate_portrait.zh);
+      expect(metrics.denyVisible, "拒绝按钮照旧画出来能点").toBe(true);
+      expect(metrics.viewTerminalVisible, "看终端画面按钮照旧画出来能点").toBe(true);
+      expect(metrics.pageScrollWidth).toBeLessThanOrEqual(metrics.pageClientWidth + 1);
 
-          await pressCardTarget(device, card.getByTestId("approval-view-terminal-button"));
-          await view.getByTestId("terminal-live-screen").waitFor({ state: "visible" });
-          await pressCardTarget(device, view.getByTestId("conversation-subpage-back"));
-          await card.waitFor({ state: "visible" });
+      await pressCardTarget(device, card.getByTestId("approval-view-terminal-button"));
+      await view.getByTestId("terminal-live-screen").waitFor({ state: "visible" });
+      await pressCardTarget(device, view.getByTestId("conversation-subpage-back"));
+      await card.waitFor({ state: "visible" });
 
-          const answered = page.waitForResponse(isAnswerPost);
-          await pressCardTarget(device, card.getByTestId(`question-deny-${questionId}`));
-          expect((await answered).status()).toBeLessThan(300);
-          expect(board.core.outcome("t1")).toEqual({ index: 1, label: "No", freeText: false });
-        },
-      );
+      const answered = page.waitForResponse(isAnswerPost);
+      await pressCardTarget(device, card.getByTestId(`question-deny-${questionId}`));
+      expect((await answered).status()).toBeLessThan(300);
+      expect(board.core.outcome("t1")).toEqual({ index: 1, label: "No", freeText: false });
     },
   );
 });
 
 it("手机横屏（触屏 844×390）：带 question-command-text、question-input-preview 与允许并应用的批准卡同样拿掉全部允许类按钮，拒绝照旧生效", async () => {
-  await bootHookApprovalBoard(
-    {
-      summary: TWO_LINE_SUMMARY,
-      command: SIX_LINE_COMMANDS.join("\n"),
-      inputPreview: SIX_LINE_INPUT_PREVIEW,
-      suggestionLabel: SUGGESTION_LABEL,
-    },
-    async ({ board, questionId, agentName, waitOutcome }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: PHONE_LANDSCAPE, agentId: "m1:t2", agentName, questionId },
-        async (session) => {
-          const metrics = await inspectApprovalDock(session.page, questionId);
-          expect(metrics.boxKind).toBe("pre_blocks");
-          expect(metrics.blocks.map((b) => b.testId)).toEqual(["question-command-text", "question-input-preview"]);
-          expect(metrics.allowOnceCount, "question-allow-once-* 已拿掉").toBe(0);
-          expect(metrics.allowSuggestionCount, "question-allow-suggestion-*（允许并应用）一并拿掉").toBe(0);
-          expect(metrics.clippedNoticeCount).toBe(1);
-          expect(metrics.clippedNoticeText).toBe(COPY_TABLE.rotate_portrait.zh);
-          expect(metrics.denyVisible).toBe(true);
+  await withHookApprovalPage(
+    PHONE_LANDSCAPE,
+    { ...STANDARD_SIX_LINE_HOOK, inputPreview: SIX_LINE_INPUT_PREVIEW },
+    async ({ questionId, waitOutcome, session }) => {
+      const metrics = await inspectApprovalDock(session.page, questionId);
+      expect(metrics.boxKind).toBe("pre_blocks");
+      expect(metrics.blocks.map((b) => b.testId)).toEqual(["question-command-text", "question-input-preview"]);
+      expect(metrics.allowOnceCount, "question-allow-once-* 已拿掉").toBe(0);
+      expect(metrics.allowSuggestionCount, "question-allow-suggestion-*（允许并应用）一并拿掉").toBe(0);
+      expect(metrics.clippedNoticeCount).toBe(1);
+      expect(metrics.clippedNoticeText).toBe(COPY_TABLE.rotate_portrait.zh);
+      expect(metrics.denyVisible).toBe(true);
 
-          const outcome = await submitHookButtonAndReadOutcome(session, `question-deny-${questionId}`, waitOutcome);
-          expect(outcome).toMatchObject({
-            status: "answered",
-            answer: { kind: "approval", decision: "deny" },
-          });
-        },
-      );
+      const outcome = await submitHookButtonAndReadOutcome(session, `question-deny-${questionId}`, waitOutcome);
+      expect(outcome).toMatchObject({
+        status: "answered",
+        answer: { kind: "approval", decision: "deny" },
+      });
     },
   );
 });
 
-const FIVE_NOTICE_SCENARIOS: readonly {
+const NOTICE_SCENARIOS: readonly {
   readonly label: string;
   readonly preset: ViewportPreset;
   readonly keyboardPx: number | null;
@@ -315,9 +407,16 @@ const FIVE_NOTICE_SCENARIOS: readonly {
     copyKey: "rotate_portrait",
   },
   {
-    label: "竖屏弹着键盘",
+    label: "竖屏 390×844 弹着键盘剩 420",
     preset: PHONE_PORTRAIT,
     keyboardPx: PORTRAIT_KEYBOARD_VISIBLE_PX,
+    extraLongExplanation: false,
+    copyKey: "hide_keyboard",
+  },
+  {
+    label: "竖屏 375×667 弹着键盘只剩 330（小于屏宽 375）",
+    preset: PHONE_SE_PORTRAIT,
+    keyboardPx: SE_PORTRAIT_KEYBOARD_VISIBLE_PX,
     extraLongExplanation: false,
     copyKey: "hide_keyboard",
   },
@@ -345,327 +444,654 @@ const FIVE_NOTICE_SCENARIOS: readonly {
 ];
 
 it.each(["zh-CN", "en"] as const)(
-  "五种受限情形在 %s 界面下各自显示表里对应原句，且两种卡（ApprovalScreenBox 与命令原文框）在竖屏长说明下都给出回终端批",
+  "受限情形（含 375×667 竖屏弹键盘只剩 330 低于屏宽）在 %s 界面下各自显示对应原句",
   async (locale) => {
     const langField = locale === "zh-CN" ? "zh" : "en";
-    for (const scenario of FIVE_NOTICE_SCENARIOS) {
+    for (const scenario of NOTICE_SCENARIOS) {
       const summary = scenario.extraLongExplanation ? EXTRA_LONG_PORTRAIT_SUMMARY : TWO_LINE_SUMMARY;
-      await bootHookApprovalBoard(
-        { summary, command: SIX_LINE_COMMANDS.join("\n"), suggestionLabel: SUGGESTION_LABEL },
-        async ({ board, questionId, agentName }) => {
-          await withApprovalBoardPage(
-            board.server,
-            { preset: scenario.preset, locale, agentId: "m1:t2", agentName, questionId },
-            async ({ page }) => {
-              await setSoftKeyboard(page, scenario.keyboardPx);
-              const metrics = await inspectApprovalDock(page, questionId);
-              expect(
-                {
-                  scenario: scenario.label,
-                  keyboardOpen: metrics.keyboardOpenClass,
-                  enabledAllow: metrics.enabledAllowCount,
-                  denyVisible: metrics.denyVisible,
-                  notice: metrics.clippedNoticeText,
-                },
-                `${locale} · ${scenario.label}`,
-              ).toEqual({
-                scenario: scenario.label,
-                keyboardOpen: scenario.keyboardPx !== null,
-                enabledAllow: 0,
-                denyVisible: true,
-                notice: COPY_TABLE[scenario.copyKey][langField],
-              });
+      await withHookApprovalPage(
+        scenario.preset,
+        { ...STANDARD_SIX_LINE_HOOK, summary },
+        async ({ questionId, session }) => {
+          await setSoftKeyboard(session.page, scenario.keyboardPx);
+          const metrics = await inspectApprovalDock(session.page, questionId);
+          expect(
+            {
+              scenario: scenario.label,
+              keyboardOpen: metrics.keyboardOpenClass,
+              enabledAllow: metrics.enabledAllowCount,
+              denyVisible: metrics.denyVisible,
+              notice: metrics.clippedNoticeText,
             },
-          );
+            `${locale} · ${scenario.label}`,
+          ).toEqual({
+            scenario: scenario.label,
+            keyboardOpen: scenario.keyboardPx !== null,
+            enabledAllow: 0,
+            denyVisible: true,
+            notice: COPY_TABLE[scenario.copyKey][langField],
+          });
         },
+        locale,
       );
     }
 
-    await bootScreenBashBoard(EXTRA_LONG_SCREEN_SUBTITLE, SIX_LINE_COMMANDS, async ({ board, questionId, agentName }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: PHONE_PORTRAIT, locale, agentId: "m1:t1", agentName, questionId },
-        async ({ page }) => {
-          const metrics = await inspectApprovalDock(page, questionId);
-          expect(metrics.boxKind).toBe("screen_box");
-          expect(metrics.enabledAllowCount).toBe(0);
-          expect(metrics.clippedNoticeText).toBe(COPY_TABLE.terminal_only[langField]);
-        },
-      );
-    });
+    await withScreenBashPage(
+      PHONE_SE_PORTRAIT,
+      SHORT_SCREEN_SUBTITLE,
+      SIX_LINE_COMMANDS,
+      async ({ questionId, session }) => {
+        await setSoftKeyboard(session.page, SE_PORTRAIT_KEYBOARD_VISIBLE_PX);
+        const seMetrics = await inspectApprovalDock(session.page, questionId);
+        expect(seMetrics.keyboardOpenClass).toBe(true);
+        expect(seMetrics.enabledAllowCount).toBe(0);
+        expect(seMetrics.clippedNoticeText, "375×667 竖屏弹键盘剩 330 不能误判成横屏").toBe(
+          COPY_TABLE.hide_keyboard[langField],
+        );
+      },
+      locale,
+    );
+
+    await withScreenBashPage(
+      PHONE_PORTRAIT,
+      EXTRA_LONG_SCREEN_SUBTITLE,
+      SIX_LINE_COMMANDS,
+      async ({ questionId, session }) => {
+        const metrics = await inspectApprovalDock(session.page, questionId);
+        expect(metrics.boxKind).toBe("screen_box");
+        expect(metrics.enabledAllowCount).toBe(0);
+        expect(metrics.clippedNoticeText).toBe(COPY_TABLE.terminal_only[langField]);
+      },
+      locale,
+    );
   },
 );
 
-it("门槛（6 行正文）：ApprovalScreenBox 与命令原文框露得出 4 整行时照旧能点，少 1 行（只露 3 行）立刻拿掉允许按钮", async () => {
-  await bootScreenBashBoard(
-    ["Verify build outputs before pruning temporary cache"],
-    SIX_LINE_COMMANDS,
-    async ({ board, questionId, agentName }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: DESKTOP_NORMAL, agentId: "m1:t1", agentName, questionId },
-        async ({ page }) => {
-          const { pass, fail } = await measureThresholdPairOnDesktop(page, questionId, 4, 4, 3);
-          expect(pass.minContentVisibleLines, "正好露满 4 整行（第 5–6 行在滚动区）").toBeGreaterThanOrEqual(4);
-          expect(pass.minContentVisibleLines).toBeLessThan(5);
-          expect(pass.allowOnceCount, "露满 4 整行照旧能点允许").toBe(1);
-          expect(pass.clippedNoticeCount).toBe(0);
-          expect(fail.enabledAllowCount, "少 1 行（只够露 3 行）就不给点允许").toBe(0);
-          expect(fail.clippedNoticeText).toBe(COPY_TABLE.taller_window.zh);
-        },
-      );
-    },
-  );
+async function measureExtraLongScreenBoxNotice(
+  preset: ViewportPreset,
+  keyboardPx: number | null,
+): Promise<ApprovalDockInspection> {
+  const captured: ApprovalDockInspection[] = [];
+  await withScreenBashPage(preset, EXTRA_LONG_SCREEN_SUBTITLE, SIX_LINE_COMMANDS, async ({ questionId, session }) => {
+    await setSoftKeyboard(session.page, keyboardPx);
+    captured.push(await inspectApprovalDock(session.page, questionId));
+  });
+  const first = captured[0];
+  if (first === undefined) throw new Error("failed to inspect extra-long screen box");
+  return first;
+}
 
-  await bootHookApprovalBoard(
-    { summary: TWO_LINE_SUMMARY, command: SIX_LINE_COMMANDS.join("\n"), suggestionLabel: SUGGESTION_LABEL },
-    async ({ board, questionId, agentName }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: DESKTOP_NORMAL, agentId: "m1:t2", agentName, questionId },
-        async ({ page }) => {
-          const { pass, fail } = await measureThresholdPairOnDesktop(page, questionId, 4, 4, 3);
-          expect(pass.minContentVisibleLines).toBeGreaterThanOrEqual(4);
-          expect(pass.minContentVisibleLines).toBeLessThan(5);
-          expect({ once: pass.allowOnceCount, sug: pass.allowSuggestionCount, notice: pass.clippedNoticeCount }).toEqual({
-            once: 1,
-            sug: 1,
-            notice: 0,
-          });
-          expect(fail.enabledAllowCount).toBe(0);
-          expect(fail.clippedNoticeText).toBe(COPY_TABLE.taller_window.zh);
-        },
-      );
+it("长说明（框放到最高也露不满 4 行）· 手机横屏（844×390）：提示请回终端批而非竖过来", async () => {
+  const m = await measureExtraLongScreenBoxNotice(PHONE_LANDSCAPE, null);
+  expect({ allow: m.enabledAllowCount, meets: m.meetsThreshold, notice: m.clippedNoticeText }).toEqual({
+    allow: 0,
+    meets: false,
+    notice: COPY_TABLE.terminal_only.zh,
+  });
+});
+
+it("长说明（框放到最高也露不满 4 行）· 竖屏弹着键盘（390×844 弹键盘）：提示请回终端批而非收起键盘", async () => {
+  const m = await measureExtraLongScreenBoxNotice(PHONE_PORTRAIT, PORTRAIT_KEYBOARD_VISIBLE_PX);
+  expect({ kb: m.keyboardOpenClass, allow: m.enabledAllowCount, notice: m.clippedNoticeText }).toEqual({
+    kb: true,
+    allow: 0,
+    notice: COPY_TABLE.terminal_only.zh,
+  });
+});
+
+it("长说明（框放到最高也露不满 4 行）· 电脑正常窗口（1280×800）：提示请回终端批而非拉高窗口", async () => {
+  const m = await measureExtraLongScreenBoxNotice(DESKTOP_NORMAL, null);
+  expect({ kind: m.boxKind, allow: m.enabledAllowCount, notice: m.clippedNoticeText }).toEqual({
+    kind: "screen_box",
+    allow: 0,
+    notice: COPY_TABLE.terminal_only.zh,
+  });
+});
+
+it("门槛（6 行正文）：ApprovalScreenBox 与命令原文框正好露 4 行时照旧能点，4 行差 2 像素立刻拿掉允许按钮（不含上下内边距）", async () => {
+  await withScreenBashPage(DESKTOP_NORMAL, SHORT_SCREEN_SUBTITLE, SIX_LINE_COMMANDS, async ({ questionId, session }) => {
+    const pair = await measureThresholdPairOnDesktop(session.page, questionId, 4);
+    expect(pair.pass.minVisibleLines, "给点一侧正好 4 行（不含上下内边距）").toBeGreaterThanOrEqual(3.98);
+    expect(pair.pass.minVisibleLines).toBeLessThan(4.15);
+    assertDesktopThresholdPairOutcome(pair, 0);
+  });
+
+  await withHookApprovalPage(DESKTOP_NORMAL, STANDARD_SIX_LINE_HOOK, async ({ questionId, session }) => {
+    const pair = await measureThresholdPairOnDesktop(session.page, questionId, 4);
+    expect(pair.pass.minVisibleLines).toBeGreaterThanOrEqual(3.98);
+    expect(pair.pass.minVisibleLines).toBeLessThan(4.15);
+    assertDesktopThresholdPairOutcome(pair, 1);
+  });
+});
+
+async function assertExactFourLineCardFullAndThreshold(
+  page: Page,
+  questionId: string,
+  expectedSuggestionCount: number,
+): Promise<void> {
+  const fullPortrait = await inspectApprovalDock(page, questionId);
+  const totalLines = fullPortrait.blocks[0]?.totalBodyLines ?? 0;
+  expect(totalLines, "整段高度按行高（scrollHeight 减上下内边距）算正好 4 行").toBeGreaterThanOrEqual(3.95);
+  expect(totalLines).toBeLessThan(4.08);
+  expect(fullPortrait.meetsThreshold).toBe(true);
+  expect({
+    once: fullPortrait.allowOnceCount,
+    sug: fullPortrait.allowSuggestionCount,
+    notice: fullPortrait.clippedNoticeCount,
+  }).toEqual({ once: 1, sug: expectedSuggestionCount, notice: 0 });
+
+  await applyViewportPreset(page, DESKTOP_NORMAL);
+  const pair = await measureThresholdPairOnDesktop(page, questionId, 4);
+  assertDesktopThresholdPairOutcome(pair, expectedSuggestionCount);
+}
+
+it("门槛（正好 4 行正文）：整段 4 行露全时两种卡照旧能点；差 2 像素露不全就不给点", async () => {
+  expect.hasAssertions();
+  await withScreenBashPage(PHONE_PORTRAIT, SHORT_SCREEN_SUBTITLE, FOUR_LINE_COMMANDS, async ({ questionId, session }) => {
+    await assertExactFourLineCardFullAndThreshold(session.page, questionId, 0);
+  });
+
+  await withHookApprovalPage(
+    PHONE_PORTRAIT,
+    { ...STANDARD_SIX_LINE_HOOK, command: FOUR_LINE_COMMANDS.join("\n") },
+    async ({ questionId, session }) => {
+      await assertExactFourLineCardFullAndThreshold(session.page, questionId, 1);
     },
   );
 });
 
-it("门槛（正文本来不到 4 行，共 3 行）：3 行整段露全（即使虚线框下方提问句还在滚动区）照旧能点；少 1 行只露 2 行就不给点", async () => {
-  await bootScreenBashBoard(
-    ["Run three-step verification"],
-    THREE_LINE_COMMANDS,
-    async ({ board, questionId, agentName }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: DESKTOP_NORMAL, agentId: "m1:t1", agentName, questionId },
-        async ({ page }) => {
-          const { pass, fail } = await measureThresholdPairOnDesktop(page, questionId, 3, 10, 2);
-          expect(pass.meetsStrictContentThreshold, "两条虚线之间 3 行已整段露全").toBe(true);
-          expect(pass.allowOnceCount, "不到 4 行但整段露全照旧能点").toBe(1);
-          expect(pass.clippedNoticeCount).toBe(0);
-          expect(fail.enabledAllowCount, "3 行正文只露出 2 行时不给点").toBe(0);
-          expect(fail.clippedNoticeText).toBe(COPY_TABLE.taller_window.zh);
-        },
-      );
-    },
-  );
+it("门槛（正文本来不到 4 行，共 3 行）：3 行整段露全（即使虚线框下方提问句还在滚动区）照旧能点；3 行差 2 像素就不给点", async () => {
+  expect.hasAssertions();
+  await withScreenBashPage(DESKTOP_NORMAL, SHORT_SCREEN_SUBTITLE, THREE_LINE_COMMANDS, async ({ questionId, session }) => {
+    const pair = await measureThresholdPairOnDesktop(session.page, questionId, 3);
+    assertDesktopThresholdPairOutcome(pair, 0);
+  });
 
-  await bootHookApprovalBoard(
-    { summary: TWO_LINE_SUMMARY, command: THREE_LINE_COMMANDS.join("\n"), suggestionLabel: SUGGESTION_LABEL },
-    async ({ board, questionId, agentName }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: DESKTOP_NORMAL, agentId: "m1:t2", agentName, questionId },
-        async ({ page }) => {
-          const { pass, fail } = await measureThresholdPairOnDesktop(page, questionId, 3, 4, 2);
-          expect(pass.meetsStrictContentThreshold).toBe(true);
-          expect(pass.allowOnceCount).toBe(1);
-          expect(pass.allowSuggestionCount).toBe(1);
-          expect(fail.enabledAllowCount).toBe(0);
-          expect(fail.clippedNoticeCount).toBe(1);
-        },
-      );
+  await withHookApprovalPage(
+    DESKTOP_NORMAL,
+    { ...STANDARD_SIX_LINE_HOOK, command: THREE_LINE_COMMANDS.join("\n") },
+    async ({ questionId, session }) => {
+      const pair = await measureThresholdPairOnDesktop(session.page, questionId, 3);
+      assertDesktopThresholdPairOutcome(pair, 1);
     },
   );
 });
 
-async function assertNoFlappingAtThreeLineTrap(page: Page, questionId: string): Promise<void> {
+async function assertNoFlappingInReboundTrap(page: Page, questionId: string): Promise<void> {
   const base = await inspectApprovalDock(page, questionId);
-  const trapWindowH = computeWindowHeightForBodyPx(
-    DESKTOP_NORMAL.height,
-    base,
-    Math.floor(3 * base.lineHeight + 3),
-  );
+  const trapWindowH = computeWindowHeightForBodyPx(DESKTOP_NORMAL.height, base, 4 * base.lineHeight - 4, "floor");
   await resizeWindowHeight(page, DESKTOP_NORMAL.width, trapWindowH);
+
+  const afterRemoval = await inspectApprovalDock(page, questionId);
+  expect(afterRemoval.enabledAllowCount, "允许在时差 4px 不满 4 行，已拿掉允许按钮").toBe(0);
+  expect(afterRemoval.minVisibleLines, "前提：拿掉允许按钮后原文框确实长高到超过 4 行").toBeGreaterThan(4);
+
   const firstSample = await sampleAllowFlapping(page, questionId, 16);
   expect(firstSample.mutationSawAllow, "16 帧内 MutationObserver 未见任何允许按钮闪现").toBe(false);
   expect(firstSample.maxVisibleAllowCount).toBe(0);
   expect(firstSample.minNoticeCount).toBe(1);
 
   await resizeWindowHeight(page, DESKTOP_NORMAL.width, trapWindowH + 2);
+  const afterNudge = await inspectApprovalDock(page, questionId);
+  expect(afterNudge.minVisibleLines, "微调 +2px 后拿掉按钮的框仍超过 4 行，而带按钮时仍差 2px").toBeGreaterThan(4);
   const secondSample = await sampleAllowFlapping(page, questionId, 12);
   expect(secondSample.mutationSawAllow, "微调高度仍处于允许在时不足 4 行区间，不来回跳").toBe(false);
   expect(secondSample.maxVisibleAllowCount).toBe(0);
   expect(secondSample.minNoticeCount).toBe(1);
 }
 
-it("不来回跳：拿掉两个允许按钮后原文框腾出高度变高到超过 4 行，连续多帧与微小尺寸抖动下允许按钮也不会冒出来", async () => {
+it("不来回跳：拿掉允许按钮后原文框实测确实高过 4 行，连续多帧与 +2px 微调下允许按钮也不会冒出来", async () => {
   expect.hasAssertions();
-  await bootHookApprovalBoard(
-    { summary: TWO_LINE_SUMMARY, command: SIX_LINE_COMMANDS.join("\n"), suggestionLabel: SUGGESTION_LABEL },
-    async ({ board, questionId, agentName }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: DESKTOP_NORMAL, agentId: "m1:t2", agentName, questionId },
-        async ({ page }) => {
-          await assertNoFlappingAtThreeLineTrap(page, questionId);
-        },
-      );
-    },
-  );
+  await withHookApprovalPage(DESKTOP_NORMAL, STANDARD_SIX_LINE_HOOK, async ({ questionId, session }) => {
+    await assertNoFlappingInReboundTrap(session.page, questionId);
+  });
 
-  await bootScreenBashBoard(
-    ["Verify build outputs before pruning temporary cache"],
-    SIX_LINE_COMMANDS,
-    async ({ board, questionId, agentName }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: DESKTOP_NORMAL, agentId: "m1:t1", agentName, questionId },
-        async ({ page }) => {
-          await assertNoFlappingAtThreeLineTrap(page, questionId);
-        },
-      );
-    },
-  );
+  await withScreenBashPage(DESKTOP_NORMAL, SHORT_SCREEN_SUBTITLE, SIX_LINE_COMMANDS, async ({ questionId, session }) => {
+    await assertNoFlappingInReboundTrap(session.page, questionId);
+  });
 });
 
-it("平常竖屏（390×844）说明折 4 行照样能点；电脑（1280×800）与平板横屏（1180×820）露得够时样子和按钮都不变", async () => {
-  await bootHookApprovalBoard(
-    { summary: FOUR_LINE_PORTRAIT_SUMMARY, command: SIX_LINE_COMMANDS.join("\n"), suggestionLabel: SUGGESTION_LABEL },
-    async ({ board, questionId, agentName, waitOutcome }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: PHONE_PORTRAIT, agentId: "m1:t2", agentName, questionId },
-        async (session) => {
-          const portrait = await inspectApprovalDock(session.page, questionId);
-          expect(portrait.explanationVisualLines, "前提：竖屏说明确实折到了至少 4 行").toBeGreaterThanOrEqual(3.8);
-          expect(portrait.meetsStrictContentThreshold, "正文仍露够 4 整行").toBe(true);
-          expect(portrait.allowOnceCount).toBe(1);
-          expect(portrait.allowSuggestionCount).toBe(1);
-          expect(portrait.clippedNoticeCount).toBe(0);
-          expect(portrait.hasTopLeftAmberDot).toBe(true);
-          expect(portrait.pageScrollWidth).toBeLessThanOrEqual(portrait.pageClientWidth + 1);
+it("平常竖屏（390×844）钩子卡与虚线框卡说明折 4 行（去掉空行后）照样能点；电脑（1280×800）与平板横屏（1180×820）露得够时圆点、排法和按钮都不变", async () => {
+  await withHookApprovalPage(
+    PHONE_PORTRAIT,
+    { ...STANDARD_SIX_LINE_HOOK, summary: FOUR_LINE_PORTRAIT_SUMMARY },
+    async ({ questionId, waitOutcome, session }) => {
+      const portrait = await inspectApprovalDock(session.page, questionId);
+      expect(portrait.explanationVisualLines, "前提：竖屏钩子卡说明确实折到了 4 行").toBeGreaterThanOrEqual(3.95);
+      expect(portrait.meetsThreshold, "正文仍露够 4 整行").toBe(true);
+      expect({
+        once: portrait.allowOnceCount,
+        sug: portrait.allowSuggestionCount,
+        notice: portrait.clippedNoticeCount,
+        dot: portrait.hasTopLeftAmberDot,
+      }).toEqual({ once: 1, sug: 1, notice: 0, dot: true });
+      expect(portrait.pageScrollWidth).toBeLessThanOrEqual(portrait.pageClientWidth + 1);
+      await submitHookAllowOnceAndExpectCleanAllow(session, questionId, waitOutcome);
+    },
+  );
 
-          const outcome = await submitHookButtonAndReadOutcome(
-            session,
-            `question-allow-once-${questionId}`,
-            waitOutcome,
-          );
-          expect(outcome).toMatchObject({
-            status: "answered",
-            answer: { kind: "approval", decision: "allow" },
-          });
-        },
-      );
+  await withScreenBashPage(
+    PHONE_PORTRAIT,
+    PORTRAIT_WRAPPED_SCREEN_SUBTITLE,
+    SIX_LINE_COMMANDS,
+    async ({ board, questionId, session }) => {
+      const screenPortrait = await inspectApprovalDock(session.page, questionId);
+      expect(screenPortrait.boxKind).toBe("screen_box");
+      expect(
+        screenPortrait.explanationVisualLines,
+        "前提：竖屏虚线框单段说明去掉空行后确实折成 4 行",
+      ).toBeGreaterThanOrEqual(3.95);
+      expect(screenPortrait.explanationVisualLines, "虚线前空行未计入说明行数").toBeLessThan(4.5);
+      expect({
+        meets: screenPortrait.meetsThreshold,
+        once: screenPortrait.allowOnceCount,
+        notice: screenPortrait.clippedNoticeCount,
+        dot: screenPortrait.hasTopLeftAmberDot,
+      }).toEqual({ meets: true, once: 1, notice: 0, dot: true });
+      await approveScreenCardAndExpectYes(session, board, questionId);
     },
   );
 
   for (const preset of [DESKTOP_NORMAL, TABLET_LANDSCAPE] as const) {
-    await bootScreenBashBoard(
-      FOUR_LINE_SCREEN_SUBTITLE,
-      SIX_LINE_COMMANDS,
-      async ({ board, questionId, agentName }) => {
-        await withApprovalBoardPage(
-          board.server,
-          { preset, agentId: "m1:t1", agentName, questionId },
-          async (session) => {
-            const metrics = await inspectApprovalDock(session.page, questionId);
-            expect(metrics.explanationVisualLines).toBeGreaterThanOrEqual(3.8);
-            expect(metrics.meetsStrictContentThreshold).toBe(true);
-            expect(metrics.clippedNoticeCount).toBe(0);
-            expect(metrics.hasTopLeftAmberDot).toBe(true);
-            expect(metrics.visibleButtonTexts).toEqual(["允许这一次", "拒绝", "看终端画面"]);
-            await approveScreenCardAndExpectYes(session, board, questionId);
-          },
-        );
-      },
-    );
+    await withScreenBashPage(preset, FOUR_LINE_SCREEN_SUBTITLE, SIX_LINE_COMMANDS, async ({ board, questionId, session }) => {
+      const metrics = await inspectApprovalDock(session.page, questionId);
+      expect(metrics.explanationVisualLines, "前提：电脑与平板虚线框去掉空行后说明为 4 行").toBeGreaterThanOrEqual(
+        3.95,
+      );
+      expect(metrics.explanationVisualLines).toBeLessThan(4.5);
+      expect({
+        meets: metrics.meetsThreshold,
+        notice: metrics.clippedNoticeCount,
+        dot: metrics.hasTopLeftAmberDot,
+        btns: metrics.visibleButtonTexts,
+      }).toEqual({
+        meets: true,
+        notice: 0,
+        dot: true,
+        btns: ["允许这一次", "拒绝", "看终端画面"],
+      });
+      await approveScreenCardAndExpectYes(session, board, questionId);
+    });
   }
 });
 
-it("照提示恢复后按钮回来且真能批：横屏转回竖屏、竖屏收起键盘、横屏又弹键盘先收键盘再转竖屏、电脑拉高窗口", async () => {
-  await bootScreenBashBoard(
-    ["Archive release dist artifacts and prune temporary staging cache"],
+it("横着看不全的不在本单（#1873）：真钩子卡 command 为空、inputPreview 是一整行超长不折行 JSON 时照旧能点、无提示", async () => {
+  await withHookApprovalPage(
+    PHONE_PORTRAIT,
+    {
+      toolName: "Write",
+      summary: "写入发布构建产物清单 deploy-manifest.json",
+      command: null,
+      inputPreview: SINGLE_LINE_LONG_JSON_PREVIEW,
+      suggestionLabel: SUGGESTION_LABEL,
+    },
+    async ({ questionId, waitOutcome, session }) => {
+      for (const preset of [PHONE_PORTRAIT, PHONE_LANDSCAPE] as const) {
+        await applyViewportPreset(session.page, preset);
+        const m = await inspectApprovalDock(session.page, questionId);
+        const block = m.blocks[0];
+        expect(m.boxKind).toBe("pre_blocks");
+        expect(block?.totalBodyLines, "真钩子单行 JSON 在框里不折行").toBeLessThan(1.5);
+        expect(block?.scrollWidth ?? 0, "横向确实超出框宽需要左右拖").toBeGreaterThan((block?.clientWidth ?? 0) + 180);
+        expect({
+          meets: m.meetsThreshold,
+          once: m.allowOnceCount,
+          sug: m.allowSuggestionCount,
+          notice: m.clippedNoticeCount,
+        }).toEqual({ meets: true, once: 1, sug: 1, notice: 0 });
+      }
+      await submitHookAllowOnceAndExpectCleanAllow(session, questionId, waitOutcome);
+    },
+  );
+});
+
+it("没有原文框的卡：command 和 inputPreview 都为空时，横屏、弹键盘与矮窗口下照旧能点、无提示", async () => {
+  const checks: readonly { readonly preset: ViewportPreset; readonly kb: number | null }[] = [
+    { preset: PHONE_PORTRAIT, kb: null },
+    { preset: PHONE_LANDSCAPE, kb: null },
+    { preset: PHONE_PORTRAIT, kb: PORTRAIT_KEYBOARD_VISIBLE_PX },
+    { preset: DESKTOP_SHORT, kb: null },
+  ];
+  await withHookApprovalPage(
+    PHONE_PORTRAIT,
+    {
+      toolName: "mcp__release__promote",
+      summary: "触发发布流水线切换线上流量",
+      command: null,
+      inputPreview: null,
+      suggestionLabel: SUGGESTION_LABEL,
+    },
+    async ({ questionId, waitOutcome, session }) => {
+      for (const check of checks) {
+        await applyViewportPreset(session.page, check.preset);
+        await setSoftKeyboard(session.page, check.kb);
+        const m = await inspectApprovalDock(session.page, questionId);
+        expect({
+          kind: m.boxKind,
+          blockCount: m.blocks.length,
+          once: m.allowOnceCount,
+          sug: m.allowSuggestionCount,
+          notice: m.clippedNoticeCount,
+        }).toEqual({ kind: "none", blockCount: 0, once: 1, sug: 1, notice: 0 });
+      }
+      await applyViewportPreset(session.page, PHONE_LANDSCAPE);
+      await submitHookAllowOnceAndExpectCleanAllow(session, questionId, waitOutcome);
+    },
+  );
+});
+
+async function assertSqueezeWithoutWindowEvents(
+  page: Page,
+  questionId: string,
+  expectedAllowCount: number,
+): Promise<void> {
+  const baseline = await inspectApprovalDock(page, questionId);
+  const first = baseline.blocks[0];
+  if (first === undefined) throw new Error("missing body block for squeeze check");
+  expect(baseline.enabledAllowCount).toBe(expectedAllowCount);
+  expect(baseline.clippedNoticeCount).toBe(0);
+
+  const eventsBefore = await readViewportEventCount(page);
+  const squeezeHeight = Math.ceil(baseline.scrollWrapHeight + (first.unclippedContentSpace - 2 * baseline.lineHeight));
+  await setUpperSqueezeBanner(page, squeezeHeight);
+
+  expect(await readViewportEventCount(page), "全程未触发任何 window / visualViewport 事件").toBe(eventsBefore);
+  const squeezed = await inspectApprovalDock(page, questionId);
+  expect(squeezed.enabledAllowCount, "只听窗口变化不观察框尺寸的实现此处必红").toBe(0);
+  expect(squeezed.clippedNoticeCount).toBe(1);
+  expect(VALID_ZH_NOTICES.has(squeezed.clippedNoticeText ?? "")).toBe(true);
+
+  await setUpperSqueezeBanner(page, null);
+  expect(await readViewportEventCount(page), "拿走上方占位块同样未发任何窗口事件").toBe(eventsBefore);
+  const restored = await inspectApprovalDock(page, questionId);
+  expect(restored.enabledAllowCount, "拿走上方占位块后允许按钮恢复").toBe(expectedAllowCount);
+  expect(restored.clippedNoticeCount).toBe(0);
+}
+
+it("窗口没变、框自己变矮：不发任何窗口事件，让卡上方多出一块把原文框挤矮后拿掉允许并出提示，拿走后按钮回来", async () => {
+  expect.hasAssertions();
+  await withScreenBashPage(DESKTOP_NORMAL, SHORT_SCREEN_SUBTITLE, SIX_LINE_COMMANDS, async ({ questionId, session }) => {
+    await assertSqueezeWithoutWindowEvents(session.page, questionId, 1);
+  });
+
+  await withHookApprovalPage(DESKTOP_NORMAL, STANDARD_SIX_LINE_HOOK, async ({ questionId, session }) => {
+    await assertSqueezeWithoutWindowEvents(session.page, questionId, 2);
+  });
+});
+
+async function assertScrollToBottomKeepsAllowButtons(
+  page: Page,
+  questionId: string,
+  expectedAllowCount: number,
+): Promise<void> {
+  const base = await inspectApprovalDock(page, questionId);
+  const enoughH = computeWindowHeightForBodyPx(DESKTOP_NORMAL.height, base, 4.3 * base.lineHeight, "ceil");
+  await resizeWindowHeight(page, DESKTOP_NORMAL.width, enoughH);
+  expect((await inspectApprovalDock(page, questionId)).enabledAllowCount).toBe(expectedAllowCount);
+
+  const bottomScroll = await scrollApprovalBodyBox(page, questionId, "to_bottom");
+  expect(bottomScroll.scrollTop).toBeGreaterThan(30);
+  await resizeWindowHeight(page, DESKTOP_NORMAL.width, enoughH + 1);
+  const afterBottom = await inspectApprovalDock(page, questionId);
+  expect(afterBottom.enabledAllowCount, "露得够时滚到底再触发重算按钮还在").toBe(expectedAllowCount);
+  expect(afterBottom.clippedNoticeCount).toBe(0);
+}
+
+it("滚动过以后重算：露不够时滚到正文再触发重算仍然不给点；露得够时滚到底再触发重算按钮还在", async () => {
+  await withScreenBashPage(DESKTOP_NORMAL, FOUR_LINE_SCREEN_SUBTITLE, SIX_LINE_COMMANDS, async ({ questionId, session }) => {
+    const { page } = session;
+    const base = await inspectApprovalDock(page, questionId);
+    const shortH = computeWindowHeightForBodyPx(DESKTOP_NORMAL.height, base, 2 * base.lineHeight, "floor");
+    await resizeWindowHeight(page, DESKTOP_NORMAL.width, shortH);
+    expect((await inspectApprovalDock(page, questionId)).enabledAllowCount).toBe(0);
+
+    const scrolled = await scrollApprovalBodyBox(page, questionId, "to_body");
+    expect(scrolled.scrollTop).toBeGreaterThan(60);
+    expect(scrolled.currentlyPaintedLines, "滚过标题说明后当前框内已画出超过 4 行正文").toBeGreaterThanOrEqual(4);
+
+    await resizeWindowHeight(page, DESKTOP_NORMAL.width, shortH + 1);
+    const afterRecalc = await inspectApprovalDock(page, questionId);
+    expect(afterRecalc.meetsThreshold, "按未滚动位置算仍不足 4 行").toBe(false);
+    expect(afterRecalc.enabledAllowCount, "不管滚动位置直接量当前可见区的实现此处必红").toBe(0);
+    expect(afterRecalc.clippedNoticeCount).toBe(1);
+  });
+
+  await withScreenBashPage(DESKTOP_NORMAL, SHORT_SCREEN_SUBTITLE, EIGHT_LINE_COMMANDS, async ({ questionId, session }) => {
+    await assertScrollToBottomKeepsAllowButtons(session.page, questionId, 1);
+  });
+
+  await withHookApprovalPage(
+    DESKTOP_NORMAL,
+    { ...STANDARD_SIX_LINE_HOOK, command: EIGHT_LINE_COMMANDS.join("\n") },
+    async ({ questionId, session }) => {
+      await assertScrollToBottomKeepsAllowButtons(session.page, questionId, 2);
+    },
+  );
+});
+
+async function assertRecoveredScreenCardButtonsHittable(page: Page, questionId: string): Promise<void> {
+  const recovered = await inspectApprovalDock(page, questionId);
+  expect(
+    {
+      meets: recovered.meetsThreshold,
+      notice: recovered.clippedNoticeCount,
+      allow: recovered.allowOnceHittable,
+      deny: recovered.denyHittable,
+      terminal: recovered.viewTerminalHittable,
+    },
+    "恢复后允许、拒绝、看终端画面中心均在可见视口内且 elementFromPoint 命中自身",
+  ).toEqual({ meets: true, notice: 0, allow: true, deny: true, terminal: true });
+}
+
+it("照提示恢复后按钮回来、中心在视口内且无遮挡、真能批（允许并应用校验 updatedPermissions 规则）：竖过来、收起键盘、拉高窗口", async () => {
+  await withScreenBashPage(
+    PHONE_LANDSCAPE,
+    SHORT_SCREEN_SUBTITLE,
     SIX_LINE_COMMANDS,
-    async ({ board, questionId, agentName }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: PHONE_LANDSCAPE, agentId: "m1:t1", agentName, questionId },
-        async (session) => {
-          await setSoftKeyboard(session.page, LANDSCAPE_KEYBOARD_VISIBLE_PX);
-          const bothBlocked = await inspectApprovalDock(session.page, questionId);
-          expect(bothBlocked.enabledAllowCount).toBe(0);
-          expect(bothBlocked.clippedNoticeText).toBe(COPY_TABLE.hide_keyboard_and_rotate.zh);
+    async ({ board, questionId, session }) => {
+      await setSoftKeyboard(session.page, LANDSCAPE_KEYBOARD_VISIBLE_PX);
+      const bothBlocked = await inspectApprovalDock(session.page, questionId);
+      expect(bothBlocked.enabledAllowCount).toBe(0);
+      expect(bothBlocked.clippedNoticeText).toBe(COPY_TABLE.hide_keyboard_and_rotate.zh);
 
-          await setSoftKeyboard(session.page, null);
-          const stillLandscape = await inspectApprovalDock(session.page, questionId);
-          expect(stillLandscape.enabledAllowCount, "只收起键盘、仍横屏时依然露不够，不能提前放行").toBe(0);
-          expect(stillLandscape.clippedNoticeText).toBe(COPY_TABLE.rotate_portrait.zh);
+      await setSoftKeyboard(session.page, null);
+      const stillLandscape = await inspectApprovalDock(session.page, questionId);
+      expect(stillLandscape.enabledAllowCount, "只收起键盘、仍横屏时依然露不够，不能提前放行").toBe(0);
+      expect(stillLandscape.clippedNoticeText).toBe(COPY_TABLE.rotate_portrait.zh);
 
-          await applyViewportPreset(session.page, PHONE_PORTRAIT);
-          const recovered = await inspectApprovalDock(session.page, questionId);
-          expect(recovered.meetsStrictContentThreshold).toBe(true);
-          expect(recovered.allowOnceCount, "转回竖屏后允许按钮恢复").toBe(1);
-          expect(recovered.clippedNoticeCount).toBe(0);
-          await approveScreenCardAndExpectYes(session, board, questionId);
-        },
-      );
+      await applyViewportPreset(session.page, PHONE_PORTRAIT);
+      await assertRecoveredScreenCardButtonsHittable(session.page, questionId);
+
+      await setSoftKeyboard(session.page, PORTRAIT_KEYBOARD_VISIBLE_PX);
+      expect((await inspectApprovalDock(session.page, questionId)).enabledAllowCount).toBe(0);
+      await setSoftKeyboard(session.page, null);
+      await assertRecoveredScreenCardButtonsHittable(session.page, questionId);
+
+      await applyViewportPreset(session.page, DESKTOP_SHORT);
+      expect((await inspectApprovalDock(session.page, questionId)).enabledAllowCount).toBe(0);
+      await resizeWindowHeight(session.page, DESKTOP_NORMAL.width, DESKTOP_NORMAL.height);
+      await assertRecoveredScreenCardButtonsHittable(session.page, questionId);
+
+      await approveScreenCardAndExpectYes(session, board, questionId);
     },
   );
 
+  const fullCommand = SIX_LINE_COMMANDS.join("\n");
   const hookRecoveryCases: readonly {
     readonly startPreset: ViewportPreset;
     readonly setupBlocked: (page: Page) => Promise<void>;
     readonly recover: (page: Page) => Promise<void>;
-    readonly buttonSuffix: string;
-    readonly expectedDecision: Record<string, unknown>;
+    readonly buttonSuffix: "allow-suggestion" | "allow-once";
+    readonly expectedPermissions: readonly Record<string, unknown>[];
   }[] = [
     {
       startPreset: PHONE_PORTRAIT,
       setupBlocked: (page) => setSoftKeyboard(page, PORTRAIT_KEYBOARD_VISIBLE_PX),
       recover: (page) => setSoftKeyboard(page, null),
       buttonSuffix: "allow-suggestion",
-      expectedDecision: { kind: "approval", decision: "allow", selectedSuggestionIndexes: [0] },
+      expectedPermissions: [buildExpectedSessionPermissionRule(fullCommand)],
     },
     {
       startPreset: DESKTOP_SHORT,
       setupBlocked: () => Promise.resolve(),
       recover: (page) => resizeWindowHeight(page, DESKTOP_NORMAL.width, DESKTOP_NORMAL.height),
       buttonSuffix: "allow-once",
-      expectedDecision: { kind: "approval", decision: "allow" },
+      expectedPermissions: [],
     },
   ];
 
   for (const item of hookRecoveryCases) {
-    await bootHookApprovalBoard(
-      { summary: TWO_LINE_SUMMARY, command: SIX_LINE_COMMANDS.join("\n"), suggestionLabel: SUGGESTION_LABEL },
-      async ({ board, questionId, agentName, waitOutcome }) => {
-        await withApprovalBoardPage(
-          board.server,
-          { preset: item.startPreset, agentId: "m1:t2", agentName, questionId },
-          async (session) => {
-            await item.setupBlocked(session.page);
-            expect((await inspectApprovalDock(session.page, questionId)).enabledAllowCount).toBe(0);
+    await withHookApprovalPage(item.startPreset, STANDARD_SIX_LINE_HOOK, async ({ questionId, waitOutcome, session }) => {
+      await item.setupBlocked(session.page);
+      expect((await inspectApprovalDock(session.page, questionId)).enabledAllowCount).toBe(0);
 
-            await item.recover(session.page);
-            const recovered = await inspectApprovalDock(session.page, questionId);
-            expect({
-              once: recovered.allowOnceCount,
-              sug: recovered.allowSuggestionCount,
-              notice: recovered.clippedNoticeCount,
-            }).toEqual({ once: 1, sug: 1, notice: 0 });
+      await item.recover(session.page);
+      const recovered = await inspectApprovalDock(session.page, questionId);
+      expect({
+        once: recovered.allowOnceHittable,
+        sug: recovered.allowSuggestionHittable,
+        deny: recovered.denyHittable,
+        notice: recovered.clippedNoticeCount,
+      }).toEqual({ once: true, sug: true, deny: true, notice: 0 });
 
-            const btnId =
-              item.buttonSuffix === "allow-suggestion"
-                ? `question-allow-suggestion-${questionId}-0`
-                : `question-allow-once-${questionId}`;
-            const outcome = await submitHookButtonAndReadOutcome(session, btnId, waitOutcome);
-            expect(outcome).toMatchObject({ status: "answered", answer: item.expectedDecision });
-          },
-        );
+      const btnId =
+        item.buttonSuffix === "allow-suggestion"
+          ? `question-allow-suggestion-${questionId}-0`
+          : `question-allow-once-${questionId}`;
+      const outcome = await submitHookButtonAndReadOutcome(session, btnId, waitOutcome);
+      expect(outcome).toMatchObject({
+        status: "answered",
+        answer: {
+          kind: "approval",
+          decision: "allow",
+          updatedPermissions: item.expectedPermissions,
+        },
+      });
+    });
+  }
+});
+
+async function assertThreeWayHeightConsistency(
+  board: ObservedBoard,
+  agentId: string,
+  agentName: string,
+  questionId: string,
+  expectedAllowCount: number,
+): Promise<void> {
+  let passH = 0;
+  let failH = 0;
+
+  await withApprovalBoardPage(
+    board.server,
+    { preset: DESKTOP_NORMAL, agentId, agentName, questionId },
+    async ({ page }) => {
+      const pair = await measureThresholdPairOnDesktop(page, questionId, 4);
+      passH = pair.passWindowH;
+      failH = pair.failWindowH;
+
+      await resizeWindowHeight(page, DESKTOP_NORMAL.width, DESKTOP_NORMAL.height);
+      await resizeWindowHeight(page, DESKTOP_NORMAL.width, passH);
+      const passFromHigh = await inspectApprovalDock(page, questionId);
+
+      await resizeWindowHeight(page, DESKTOP_NORMAL.width, DESKTOP_SHORT.height);
+      for (const stepH of [failH - 6, failH - 2, failH]) {
+        await resizeWindowHeight(page, DESKTOP_NORMAL.width, stepH);
+        expect((await inspectApprovalDock(page, questionId)).enabledAllowCount).toBe(0);
+      }
+      const failFromLow = await inspectApprovalDock(page, questionId);
+
+      await resizeWindowHeight(page, DESKTOP_NORMAL.width, passH);
+      const passFromLow = await inspectApprovalDock(page, questionId);
+
+      await resizeWindowHeight(page, DESKTOP_NORMAL.width, DESKTOP_NORMAL.height);
+      await resizeWindowHeight(page, DESKTOP_NORMAL.width, failH);
+      const failFromHigh = await inspectApprovalDock(page, questionId);
+
+      expect(
+        {
+          high: { allow: passFromHigh.enabledAllowCount, notice: passFromHigh.clippedNoticeCount },
+          low: { allow: passFromLow.enabledAllowCount, notice: passFromLow.clippedNoticeCount },
+        },
+        "刚好够 4 行高度：从高处降下来与从低处慢慢变大结果一致，按钮回来",
+      ).toEqual({
+        high: { allow: expectedAllowCount, notice: 0 },
+        low: { allow: expectedAllowCount, notice: 0 },
+      });
+      expect(
+        {
+          high: { allow: failFromHigh.enabledAllowCount, notice: failFromHigh.clippedNoticeCount },
+          low: { allow: failFromLow.enabledAllowCount, notice: failFromLow.clippedNoticeCount },
+        },
+        "差 2px 高度：从高处降下来与从低处升上来结果一致",
+      ).toEqual({
+        high: { allow: 0, notice: 1 },
+        low: { allow: 0, notice: 1 },
+      });
+    },
+  );
+
+  for (const directCase of [
+    { height: passH, allow: expectedAllowCount, notice: 0, tag: "直接以刚好够高度打开" },
+    { height: failH, allow: 0, notice: 1, tag: "直接以差 2px 高度打开" },
+  ]) {
+    await withApprovalBoardPage(
+      board.server,
+      { preset: { ...DESKTOP_NORMAL, height: directCase.height }, agentId, agentName, questionId },
+      async ({ page }) => {
+        const direct = await inspectApprovalDock(page, questionId);
+        expect({ allow: direct.enabledAllowCount, notice: direct.clippedNoticeCount }, directCase.tag).toEqual({
+          allow: directCase.allow,
+          notice: directCase.notice,
+        });
       },
     );
   }
+}
+
+it("同一高度从高处来、从低处慢慢变大、直接打开三次结果一致；允许并应用文字很长在竖屏折多行时横屏转竖屏后按钮照样回来", async () => {
+  await bootScreenBashBoard(SHORT_SCREEN_SUBTITLE, SIX_LINE_COMMANDS, async ({ board, questionId, agentName }) => {
+    await assertThreeWayHeightConsistency(board, "m1:t1", agentName, questionId, 1);
+  });
+
+  await bootHookApprovalBoard(STANDARD_SIX_LINE_HOOK, async ({ board, questionId, agentName }) => {
+    await assertThreeWayHeightConsistency(board, "m1:t2", agentName, questionId, 2);
+  });
+
+  const fullCommand = SIX_LINE_COMMANDS.join("\n");
+  await withHookApprovalPage(
+    PHONE_LANDSCAPE,
+    { summary: TWO_LINE_SUMMARY, command: fullCommand, suggestionLabel: LONG_PORTRAIT_SUGGESTION_LABEL },
+    async ({ questionId, waitOutcome, session }) => {
+      const landscape = await inspectApprovalDock(session.page, questionId);
+      expect(landscape.enabledAllowCount).toBe(0);
+      expect(landscape.clippedNoticeText).toBe(COPY_TABLE.rotate_portrait.zh);
+
+      await applyViewportPreset(session.page, PHONE_PORTRAIT);
+      const portrait = await inspectApprovalDock(session.page, questionId);
+      expect(portrait.allowSuggestionVisualLines, "超长允许并应用在竖屏确实折成多行").toBeGreaterThanOrEqual(4);
+      expect(portrait.meetsThreshold).toBe(true);
+      expect({
+        once: portrait.allowOnceHittable,
+        sug: portrait.allowSuggestionHittable,
+        deny: portrait.denyHittable,
+        notice: portrait.clippedNoticeCount,
+      }).toEqual({ once: true, sug: true, deny: true, notice: 0 });
+
+      const outcome = await submitHookButtonAndReadOutcome(
+        session,
+        `question-allow-suggestion-${questionId}-0`,
+        waitOutcome,
+      );
+      expect(outcome).toMatchObject({
+        status: "answered",
+        answer: {
+          kind: "approval",
+          decision: "allow",
+          updatedPermissions: [buildExpectedSessionPermissionRule(fullCommand)],
+        },
+      });
+    },
+  );
 });
 
 const SWEEP_STOPS: readonly {
@@ -676,6 +1102,7 @@ const SWEEP_STOPS: readonly {
   { name: "phone-landscape", preset: PHONE_LANDSCAPE, keyboardPx: null },
   { name: "phone-landscape-kb", preset: PHONE_LANDSCAPE, keyboardPx: LANDSCAPE_KEYBOARD_VISIBLE_PX },
   { name: "phone-portrait-kb", preset: PHONE_PORTRAIT, keyboardPx: PORTRAIT_KEYBOARD_VISIBLE_PX },
+  { name: "phone-se-portrait-kb-330", preset: PHONE_SE_PORTRAIT, keyboardPx: SE_PORTRAIT_KEYBOARD_VISIBLE_PX },
   { name: "phone-portrait", preset: PHONE_PORTRAIT, keyboardPx: null },
   {
     name: "small-landscape-667x375",
@@ -713,7 +1140,7 @@ async function sweepViewportStops(
       allowed += 1;
       if (!m.meetsThreshold || m.clippedNoticeCount !== 0) {
         violations.push(
-          `${tag}@${stop.name}: allow=${String(m.enabledAllowCount)} lines=${m.minPaddingVisibleLines.toFixed(2)} notice=${String(m.clippedNoticeCount)}`,
+          `${tag}@${stop.name}: allow=${String(m.enabledAllowCount)} lines=${m.minVisibleLines.toFixed(2)} notice=${String(m.clippedNoticeCount)}`,
         );
       }
     } else {
@@ -732,35 +1159,15 @@ it("跨视口不变量：不管什么视口和键盘高度，只要屏幕上有�
   let screenSweep = emptySweep;
   let preSweep = emptySweep;
 
-  await bootScreenBashBoard(
-    ["Archive release dist artifacts and prune temporary staging cache"],
-    SIX_LINE_COMMANDS,
-    async ({ board, questionId, agentName }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: PHONE_PORTRAIT, agentId: "m1:t1", agentName, questionId },
-        async ({ page }) => {
-          screenSweep = await sweepViewportStops(page, questionId, "screen_box");
-        },
-      );
-    },
-  );
+  await withScreenBashPage(PHONE_PORTRAIT, SHORT_SCREEN_SUBTITLE, SIX_LINE_COMMANDS, async ({ questionId, session }) => {
+    screenSweep = await sweepViewportStops(session.page, questionId, "screen_box");
+  });
 
-  await bootHookApprovalBoard(
-    {
-      summary: TWO_LINE_SUMMARY,
-      command: SIX_LINE_COMMANDS.join("\n"),
-      inputPreview: SIX_LINE_INPUT_PREVIEW,
-      suggestionLabel: SUGGESTION_LABEL,
-    },
-    async ({ board, questionId, agentName }) => {
-      await withApprovalBoardPage(
-        board.server,
-        { preset: DESKTOP_NORMAL, agentId: "m1:t2", agentName, questionId },
-        async ({ page }) => {
-          preSweep = await sweepViewportStops(page, questionId, "pre_blocks");
-        },
-      );
+  await withHookApprovalPage(
+    DESKTOP_NORMAL,
+    { ...STANDARD_SIX_LINE_HOOK, inputPreview: SIX_LINE_INPUT_PREVIEW },
+    async ({ questionId, session }) => {
+      preSweep = await sweepViewportStops(session.page, questionId, "pre_blocks");
     },
   );
 

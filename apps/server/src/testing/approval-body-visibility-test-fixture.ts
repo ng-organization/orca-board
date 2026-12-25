@@ -6,8 +6,8 @@ import { openConversation, press, type BoardDevice } from "../board-observed-que
 import type { FakeAiSpec, SelectScreen } from "../board-observed-question-keys-test-fixture.ts";
 import type { RunningServer } from "../index.ts";
 
-// Shared browser fixture for #1862: real backend + real board bundle, measuring actual body height
-// on both screen-recognized approval boxes (ApprovalScreenBox) and raw command/input-preview <pre> blocks.
+// Shared browser fixture for #1862: real backend + real board bundle, measuring actual body line visibility
+// (excluding top/bottom padding, compensated for scrollTop) on both ApprovalScreenBox and <pre> blocks.
 
 export interface ViewportPreset {
   readonly device: BoardDevice;
@@ -27,6 +27,16 @@ export const PHONE_PORTRAIT: ViewportPreset = {
   safeTop: 59,
   safeBottom: 34,
   scaleFactor: 3,
+};
+
+export const PHONE_SE_PORTRAIT: ViewportPreset = {
+  device: "phone",
+  touch: true,
+  width: 375,
+  height: 667,
+  safeTop: 20,
+  safeBottom: 0,
+  scaleFactor: 2,
 };
 
 export const PHONE_LANDSCAPE: ViewportPreset = {
@@ -70,6 +80,7 @@ export const DESKTOP_SHORT: ViewportPreset = {
 };
 
 export const PORTRAIT_KEYBOARD_VISIBLE_PX = 420;
+export const SE_PORTRAIT_KEYBOARD_VISIBLE_PX = 330;
 export const LANDSCAPE_KEYBOARD_VISIBLE_PX = 210;
 export const CLIPPED_NOTICE_TEST_ID = "approval-clipped-notice";
 
@@ -164,6 +175,18 @@ export interface HookApprovalPayloadOptions {
   readonly suggestionLabel?: string | null;
 }
 
+export function buildExpectedSessionPermissionRule(
+  command: string | null,
+  toolName = "Bash",
+): Record<string, unknown> {
+  return {
+    type: "addRules",
+    rules: [{ toolName, ruleContent: command ?? "allow-rule" }],
+    behavior: "allow",
+    destination: "session",
+  };
+}
+
 export function buildHookApprovalPayload(opts: HookApprovalPayloadOptions): Record<string, unknown> {
   const toolName = opts.toolName ?? "Bash";
   const suggestions =
@@ -173,12 +196,7 @@ export function buildHookApprovalPayload(opts: HookApprovalPayloadOptions): Reco
             index: 0,
             label: opts.suggestionLabel,
             destination: "session",
-            payload: {
-              type: "addRules",
-              rules: [{ toolName, ruleContent: opts.command ?? "allow-rule" }],
-              behavior: "allow",
-              destination: "session",
-            },
+            payload: buildExpectedSessionPermissionRule(opts.command, toolName),
           },
         ]
       : [];
@@ -201,12 +219,15 @@ const INSTALL_VIEWPORT_HOOK_JS = String.raw`(() => {
   if (!vv) throw new Error("missing window.visualViewport");
   const nativeInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
   const readNativeInner = () => (nativeInnerHeight && nativeInnerHeight.get ? nativeInnerHeight.get.call(window) : window.innerHeight);
-  const st = { keyboardHeight: null, pushed: 0, innerOverride: null };
+  const st = { keyboardHeight: null, pushed: 0, windowEvents: 0 };
+  const bumpWindowEvent = () => { st.windowEvents += 1; };
+  window.addEventListener("resize", bumpWindowEvent);
+  window.addEventListener("orientationchange", bumpWindowEvent);
+  vv.addEventListener("resize", bumpWindowEvent);
   const define = (target, name, get) => Object.defineProperty(target, name, { configurable: true, get });
   define(vv, "height", () => (st.keyboardHeight === null ? readNativeInner() : st.keyboardHeight));
   define(vv, "offsetTop", () => st.pushed);
   define(vv, "pageTop", () => st.pushed);
-  define(window, "innerHeight", () => (st.innerOverride === null ? readNativeInner() : st.innerOverride));
   define(window, "scrollY", () => st.pushed);
   define(window, "pageYOffset", () => st.pushed);
   const emitScroll = () => {
@@ -233,23 +254,21 @@ const INSTALL_VIEWPORT_HOOK_JS = String.raw`(() => {
       if (visiblePx === null) {
         st.keyboardHeight = null;
         st.pushed = 0;
-        st.innerOverride = null;
         vv.dispatchEvent(new Event("resize"));
         await waitFrames(3);
         return;
       }
       st.keyboardHeight = visiblePx;
       st.pushed = Math.max(0, full - visiblePx);
-      st.innerOverride = visiblePx;
       vv.dispatchEvent(new Event("resize"));
       await waitFrames(5);
-      st.innerOverride = null;
     },
     notifyOrientation: () => {
       window.dispatchEvent(new Event("orientationchange"));
       window.dispatchEvent(new Event("resize"));
       vv.dispatchEvent(new Event("resize"));
     },
+    readWindowEvents: () => st.windowEvents,
   };
 })()`;
 
@@ -278,6 +297,35 @@ export async function applyViewportPreset(page: Page, preset: ViewportPreset): P
 export async function resizeWindowHeight(page: Page, width: number, height: number): Promise<void> {
   await page.setViewportSize({ width, height });
   await page.evaluate("window.__orca1862Viewport.notifyOrientation()");
+  await settleTwice(page);
+}
+
+export async function readViewportEventCount(page: Page): Promise<number> {
+  const raw: unknown = await page.evaluate("window.__orca1862Viewport.readWindowEvents()");
+  return z.number().parse(raw);
+}
+
+export async function setUpperSqueezeBanner(page: Page, heightPx: number | null): Promise<void> {
+  await page.evaluate(
+    `((h) => {
+      const view = document.querySelector('[data-testid="conversation-view"]');
+      if (!view) throw new Error("missing conversation-view");
+      const existing = view.querySelector('[data-testid="orca-1862-squeeze-banner"]');
+      if (h === null) {
+        if (existing) existing.remove();
+        return;
+      }
+      const el = existing || document.createElement("div");
+      el.setAttribute("data-testid", "orca-1862-squeeze-banner");
+      el.style.flex = "0 0 auto";
+      el.style.width = "100%";
+      el.style.height = h + "px";
+      if (!existing) {
+        const scrollWrap = view.querySelector(".conversation-scroll-wrap");
+        view.insertBefore(el, scrollWrap);
+      }
+    })(${JSON.stringify(heightPx)})`,
+  );
   await settleTwice(page);
 }
 
@@ -343,30 +391,32 @@ const BodyBlockMetricsSchema = z.object({
   lineHeight: z.number(),
   totalBodyHeight: z.number(),
   totalBodyLines: z.number(),
-  paddingVisibleHeight: z.number(),
-  contentVisibleHeight: z.number(),
-  paddingVisibleLines: z.number(),
-  contentVisibleLines: z.number(),
+  visibleHeight: z.number(),
+  visibleLines: z.number(),
   unclippedContentSpace: z.number(),
-  meetsPaddingThreshold: z.boolean(),
-  meetsContentThreshold: z.boolean(),
+  scrollWidth: z.number(),
+  clientWidth: z.number(),
+  meetsThreshold: z.boolean(),
 });
 
 const ApprovalDockInspectionSchema = z.object({
-  boxKind: z.enum(["screen_box", "pre_blocks"]),
+  boxKind: z.enum(["screen_box", "pre_blocks", "none"]),
   lineHeight: z.number(),
   explanationVisualLines: z.number(),
   scrollWrapHeight: z.number(),
   blocks: z.array(BodyBlockMetricsSchema),
-  minPaddingVisibleLines: z.number(),
-  minContentVisibleLines: z.number(),
+  minVisibleLines: z.number(),
   meetsThreshold: z.boolean(),
-  meetsStrictContentThreshold: z.boolean(),
   allowOnceCount: z.number(),
   allowSuggestionCount: z.number(),
   enabledAllowCount: z.number(),
+  allowSuggestionVisualLines: z.number(),
   denyVisible: z.boolean(),
   viewTerminalVisible: z.boolean(),
+  denyHittable: z.boolean(),
+  viewTerminalHittable: z.boolean(),
+  allowOnceHittable: z.boolean(),
+  allowSuggestionHittable: z.boolean(),
   clippedNoticeCount: z.number(),
   clippedNoticeText: z.string().nullable(),
   visibleButtonTexts: z.array(z.string()),
@@ -397,7 +447,28 @@ const IS_SHOWN_JS = String.raw`
 
 const INSPECT_APPROVAL_DOCK_JS = String.raw`(({ questionId, noticeTestId }) => {
   ${IS_SHOWN_JS}
+  const isDotShown = (el) => {
+    if (!el || el.closest("[hidden]") || el.closest("button") !== null) return false;
+    const r = el.getBoundingClientRect();
+    const st = getComputedStyle(el);
+    const opacity = Number.parseFloat(st.opacity);
+    return (
+      r.width >= 4 &&
+      r.width <= 16 &&
+      r.height >= 4 &&
+      r.height <= 16 &&
+      st.visibility !== "hidden" &&
+      st.display !== "none" &&
+      (Number.isNaN(opacity) || opacity > 0.01)
+    );
+  };
   const norm = (s) => (s ?? "").replace(/\s+/g, " ").trim();
+  const rowTextWithoutHidden = (el) => {
+    const clone = el.cloneNode(true);
+    for (const hidden of clone.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+    return norm(clone.textContent);
+  };
+
   const card = document.querySelector('[data-testid="approval-dock-' + questionId + '"]');
   const view = document.querySelector('[data-testid="conversation-view"]');
   const shell = document.querySelector(".board-shell");
@@ -405,41 +476,77 @@ const INSPECT_APPROVAL_DOCK_JS = String.raw`(({ questionId, noticeTestId }) => {
 
   const scrollWrap = view.querySelector(".conversation-scroll-wrap");
   const scrollWrapHeight = scrollWrap ? scrollWrap.getBoundingClientRect().height : 0;
+  const visualWidth = window.visualViewport ? window.visualViewport.width : window.innerWidth;
   const visualHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
 
-  const clipWindowFor = (boxEl) => {
-    let top = 0;
-    let bottom = visualHeight;
-    for (let cur = boxEl; cur && cur !== document.body; cur = cur.parentElement) {
+  const isCenterHittable = (el) => {
+    if (!el || !isShown(el) || el.disabled) return false;
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    if (cx < 0 || cx > visualWidth || cy < 0 || cy > visualHeight) return false;
+    const hit = document.elementFromPoint(cx, cy);
+    return Boolean(hit && (hit === el || el.contains(hit)));
+  };
+
+  const contentClipFor = (boxEl) => {
+    let outerTop = 0;
+    let outerBottom = visualHeight;
+    let ancScrollSum = 0;
+    for (let cur = boxEl.parentElement; cur && cur !== document.body; cur = cur.parentElement) {
       const st = getComputedStyle(cur);
       if (["auto", "scroll", "hidden", "clip"].includes(st.overflowY)) {
         const r = cur.getBoundingClientRect();
-        top = Math.max(top, r.top + cur.clientTop);
-        bottom = Math.min(bottom, r.top + cur.clientTop + cur.clientHeight);
+        outerTop = Math.max(outerTop, r.top + cur.clientTop);
+        outerBottom = Math.min(outerBottom, r.top + cur.clientTop + cur.clientHeight);
+        if (card.contains(cur)) ancScrollSum += cur.scrollTop;
       }
       if (cur === shell) break;
     }
-    const padBottom = Number.parseFloat(getComputedStyle(boxEl).paddingBottom) || 0;
     const boxRect = boxEl.getBoundingClientRect();
-    const contentBottom = Math.min(bottom, boxRect.top + boxEl.clientTop + boxEl.clientHeight - padBottom);
-    return { top, paddingBottomEdge: bottom, contentBottomEdge: contentBottom };
+    const boxSt = getComputedStyle(boxEl);
+    const borderTop = Number.parseFloat(boxSt.borderTopWidth) || 0;
+    const borderBottom = Number.parseFloat(boxSt.borderBottomWidth) || 0;
+    const padTop = Number.parseFloat(boxSt.paddingTop) || 0;
+    const padBottom = Number.parseFloat(boxSt.paddingBottom) || 0;
+    const paddingBoxH = Math.max(0, boxRect.height - borderTop - borderBottom);
+    const horizScrollbarH = paddingBoxH - boxEl.clientHeight > 1 ? paddingBoxH - boxEl.clientHeight : 0;
+    const innerBoxH = Math.max(0, paddingBoxH - horizScrollbarH);
+    const boxContentTop = boxRect.top + ancScrollSum + borderTop + padTop;
+    const boxContentBottom = boxRect.top + ancScrollSum + borderTop + innerBoxH - padBottom;
+    return {
+      ancScrollSum,
+      padTop,
+      padBottom,
+      boxContentTop,
+      clipTop: Math.max(outerTop, boxContentTop),
+      clipBottom: Math.min(outerBottom, boxContentBottom),
+    };
   };
 
   const evaluateThreshold = (totalH, visH, lh) => {
-    const totalLines = totalH / lh;
-    const required = totalLines < 3.5 ? totalH : 4 * lh;
-    return visH >= required - 1.5;
+    const required = Math.min(totalH, 4 * lh);
+    return visH >= required - 0.75;
   };
 
-  const cmdEl = [...card.querySelectorAll('[data-testid="question-command-text"]')].find(isShown);
-  if (!cmdEl) throw new Error("missing visible question-command-text");
-
-  const blocks = [];
-  let boxKind = "pre_blocks";
+  const headerP = [...card.querySelectorAll("p")].find(
+    (el) => isShown(el) && el.getAttribute("data-testid") !== noticeTestId,
+  );
   let explanationVisualLines = 0;
+  if (headerP) {
+    const pLh = Number.parseFloat(getComputedStyle(headerP).lineHeight) || 24;
+    explanationVisualLines = headerP.getBoundingClientRect().height / pLh;
+  }
 
-  if (cmdEl.tagName !== "PRE") {
+  const cmdEl = [
+    ...card.querySelectorAll('[data-testid="question-command-text"], [data-testid="question-input-preview"]'),
+  ].find(isShown);
+  const blocks = [];
+  let boxKind = "none";
+
+  if (cmdEl && cmdEl.tagName !== "PRE") {
     boxKind = "screen_box";
+    explanationVisualLines = 0;
     let rowContainer = cmdEl;
     while (rowContainer.children.length === 1) {
       rowContainer = rowContainer.firstElementChild;
@@ -451,7 +558,7 @@ const INSPECT_APPROVAL_DOCK_JS = String.raw`(({ questionId, noticeTestId }) => {
     if (sepIndexes.length < 2) throw new Error("screen_box missing two dashed separators");
     const firstSep = sepIndexes[0];
     const secondSep = sepIndexes[1];
-    const subtitleRows = children.slice(1, firstSep).filter((el) => norm(el.textContent).length > 0);
+    const subtitleRows = children.slice(1, firstSep).filter((el) => rowTextWithoutHidden(el).length > 0);
     for (const sub of subtitleRows) {
       const subLh = Number.parseFloat(getComputedStyle(sub).lineHeight) || 20.8;
       explanationVisualLines += sub.getBoundingClientRect().height / subLh;
@@ -461,57 +568,46 @@ const INSPECT_APPROVAL_DOCK_JS = String.raw`(({ questionId, noticeTestId }) => {
     const firstRow = bodyRows[0];
     const lastRow = bodyRows[bodyRows.length - 1];
     const lh = Number.parseFloat(getComputedStyle(firstRow).lineHeight) || 20.8;
-    const bodyTop = firstRow.getBoundingClientRect().top;
-    const bodyBottom = lastRow.getBoundingClientRect().bottom;
+    const clip = contentClipFor(cmdEl);
+    const bodyTop = firstRow.getBoundingClientRect().top + cmdEl.scrollTop + clip.ancScrollSum;
+    const bodyBottom = lastRow.getBoundingClientRect().bottom + cmdEl.scrollTop + clip.ancScrollSum;
     const totalH = Math.max(0, bodyBottom - bodyTop);
-    const clip = clipWindowFor(cmdEl);
-    const padVis = Math.max(0, Math.min(bodyBottom, clip.paddingBottomEdge) - Math.max(bodyTop, clip.top));
-    const cntVis = Math.max(0, Math.min(bodyBottom, clip.contentBottomEdge) - Math.max(bodyTop, clip.top));
+    const visH = Math.max(0, Math.min(bodyBottom, clip.clipBottom) - Math.max(bodyTop, clip.clipTop));
     blocks.push({
       testId: "question-command-text",
       lineHeight: lh,
       totalBodyHeight: totalH,
       totalBodyLines: totalH / lh,
-      paddingVisibleHeight: padVis,
-      contentVisibleHeight: cntVis,
-      paddingVisibleLines: padVis / lh,
-      contentVisibleLines: cntVis / lh,
-      unclippedContentSpace: clip.contentBottomEdge - bodyTop,
-      meetsPaddingThreshold: evaluateThreshold(totalH, padVis, lh),
-      meetsContentThreshold: evaluateThreshold(totalH, cntVis, lh),
+      visibleHeight: visH,
+      visibleLines: visH / lh,
+      unclippedContentSpace: clip.clipBottom - bodyTop,
+      scrollWidth: cmdEl.scrollWidth,
+      clientWidth: cmdEl.clientWidth,
+      meetsThreshold: evaluateThreshold(totalH, visH, lh),
     });
-  } else {
-    const headerP = [...card.querySelectorAll("p")].find(isShown);
-    if (headerP) {
-      const pLh = Number.parseFloat(getComputedStyle(headerP).lineHeight) || 24;
-      explanationVisualLines = headerP.getBoundingClientRect().height / pLh;
-    }
+  } else if (cmdEl) {
+    boxKind = "pre_blocks";
     const preList = [
       ...card.querySelectorAll('pre[data-testid="question-command-text"], pre[data-testid="question-input-preview"]'),
     ].filter(isShown);
     for (const pre of preList) {
       const lh = Number.parseFloat(getComputedStyle(pre).lineHeight) || 20.8;
-      const range = document.createRange();
-      range.selectNodeContents(pre);
-      const tr = range.getBoundingClientRect();
-      const bodyTop = tr.top;
-      const bodyBottom = tr.bottom;
-      const totalH = Math.max(0, bodyBottom - bodyTop);
-      const clip = clipWindowFor(pre);
-      const padVis = Math.max(0, Math.min(bodyBottom, clip.paddingBottomEdge) - Math.max(bodyTop, clip.top));
-      const cntVis = Math.max(0, Math.min(bodyBottom, clip.contentBottomEdge) - Math.max(bodyTop, clip.top));
+      const clip = contentClipFor(pre);
+      const totalH = Math.max(0, pre.scrollHeight - clip.padTop - clip.padBottom);
+      const bodyTop = clip.boxContentTop;
+      const bodyBottom = bodyTop + totalH;
+      const visH = Math.max(0, Math.min(bodyBottom, clip.clipBottom) - Math.max(bodyTop, clip.clipTop));
       blocks.push({
         testId: pre.getAttribute("data-testid") || "question-command-text",
         lineHeight: lh,
         totalBodyHeight: totalH,
         totalBodyLines: totalH / lh,
-        paddingVisibleHeight: padVis,
-        contentVisibleHeight: cntVis,
-        paddingVisibleLines: padVis / lh,
-        contentVisibleLines: cntVis / lh,
-        unclippedContentSpace: clip.contentBottomEdge - bodyTop,
-        meetsPaddingThreshold: evaluateThreshold(totalH, padVis, lh),
-        meetsContentThreshold: evaluateThreshold(totalH, cntVis, lh),
+        visibleHeight: visH,
+        visibleLines: visH / lh,
+        unclippedContentSpace: clip.clipBottom - bodyTop,
+        scrollWidth: pre.scrollWidth,
+        clientWidth: pre.clientWidth,
+        meetsThreshold: evaluateThreshold(totalH, visH, lh),
       });
     }
   }
@@ -524,11 +620,28 @@ const INSPECT_APPROVAL_DOCK_JS = String.raw`(({ questionId, noticeTestId }) => {
   const notices = [...card.querySelectorAll('[data-testid="' + noticeTestId + '"]')].filter(isShown);
   const visibleBtns = [...card.querySelectorAll("button")].filter(isShown).map((b) => norm(b.textContent));
 
+  let allowSuggestionVisualLines = 0;
+  if (allowSug[0]) {
+    const sugSt = getComputedStyle(allowSug[0]);
+    const sugLh = Number.parseFloat(sugSt.lineHeight) || 20.8;
+    const sugPadV =
+      (Number.parseFloat(sugSt.paddingTop) || 0) +
+      (Number.parseFloat(sugSt.paddingBottom) || 0) +
+      (Number.parseFloat(sugSt.borderTopWidth) || 0) +
+      (Number.parseFloat(sugSt.borderBottomWidth) || 0);
+    allowSuggestionVisualLines = Math.max(0, allowSug[0].getBoundingClientRect().height - sugPadV) / sugLh;
+  }
+
   const cardRect = card.getBoundingClientRect();
   const hasTopLeftAmberDot = [...card.querySelectorAll("span")].some((el) => {
-    if (!isShown(el) || el.closest("button") !== null) return false;
+    if (!isDotShown(el)) return false;
     const r = el.getBoundingClientRect();
-    return r.width >= 4 && r.width <= 16 && r.left <= cardRect.left + 48 && r.top <= cardRect.top + 48;
+    return (
+      r.left >= cardRect.left &&
+      r.left <= cardRect.left + 48 &&
+      r.top >= cardRect.top &&
+      r.top <= cardRect.top + 48
+    );
   });
 
   return {
@@ -537,15 +650,18 @@ const INSPECT_APPROVAL_DOCK_JS = String.raw`(({ questionId, noticeTestId }) => {
     explanationVisualLines,
     scrollWrapHeight,
     blocks,
-    minPaddingVisibleLines: Math.min(...blocks.map((b) => b.paddingVisibleLines)),
-    minContentVisibleLines: Math.min(...blocks.map((b) => b.contentVisibleLines)),
-    meetsThreshold: blocks.every((b) => b.meetsPaddingThreshold),
-    meetsStrictContentThreshold: blocks.every((b) => b.meetsContentThreshold),
+    minVisibleLines: blocks.length > 0 ? Math.min(...blocks.map((b) => b.visibleLines)) : 0,
+    meetsThreshold: blocks.every((b) => b.meetsThreshold),
     allowOnceCount: allowOnce.length,
     allowSuggestionCount: allowSug.length,
     enabledAllowCount: enabledAllow.length,
+    allowSuggestionVisualLines,
     denyVisible: isShown(denyEl) && !denyEl.disabled,
     viewTerminalVisible: isShown(termEl) && !termEl.disabled,
+    denyHittable: isCenterHittable(denyEl),
+    viewTerminalHittable: isCenterHittable(termEl),
+    allowOnceHittable: isCenterHittable(allowOnce[0]),
+    allowSuggestionHittable: isCenterHittable(allowSug[0]),
     clippedNoticeCount: notices.length,
     clippedNoticeText: notices[0] ? norm(notices[0].textContent) : null,
     visibleButtonTexts: visibleBtns,
@@ -563,16 +679,92 @@ export async function inspectApprovalDock(page: Page, questionId: string): Promi
   return ApprovalDockInspectionSchema.parse(raw);
 }
 
+const ScrollBodyResultSchema = z.object({
+  scrollTop: z.number(),
+  currentlyPaintedLines: z.number(),
+});
+
+export type ScrollBodyResult = z.infer<typeof ScrollBodyResultSchema>;
+
+const SCROLL_BODY_BOX_JS = String.raw`(({ questionId, mode }) => {
+  ${IS_SHOWN_JS}
+  const card = document.querySelector('[data-testid="approval-dock-' + questionId + '"]');
+  if (!card) throw new Error("missing approval dock for scroll");
+  const boxes = [
+    ...card.querySelectorAll('[data-testid="question-command-text"], [data-testid="question-input-preview"]'),
+  ].filter(isShown);
+  const cmdEl = boxes[0];
+  if (!cmdEl) throw new Error("missing visible body box for scroll");
+
+  if (mode === "to_body") {
+    let rowContainer = cmdEl;
+    while (rowContainer.children.length === 1) rowContainer = rowContainer.firstElementChild;
+    const children = [...rowContainer.children];
+    const sepIndexes = children.flatMap((c, idx) =>
+      c.tagName === "HR" || c.getAttribute("role") === "separator" ? [idx] : [],
+    );
+    const firstRow = children[sepIndexes[0] + 1];
+    const lastRow = children[sepIndexes[1] - 1];
+    const padTop = Number.parseFloat(getComputedStyle(cmdEl).paddingTop) || 0;
+    const padBottom = Number.parseFloat(getComputedStyle(cmdEl).paddingBottom) || 0;
+    const cmdRect = cmdEl.getBoundingClientRect();
+    const targetDelta = firstRow.getBoundingClientRect().top - (cmdRect.top + cmdEl.clientTop + padTop);
+    cmdEl.scrollTop = Math.max(0, Math.round(cmdEl.scrollTop + targetDelta));
+    cmdEl.dispatchEvent(new Event("scroll"));
+    const lh = Number.parseFloat(getComputedStyle(firstRow).lineHeight) || 20.8;
+    const paintedTop = Math.max(firstRow.getBoundingClientRect().top, cmdRect.top + cmdEl.clientTop + padTop);
+    const paintedBottom = Math.min(
+      lastRow.getBoundingClientRect().bottom,
+      cmdRect.top + cmdEl.clientTop + cmdEl.clientHeight - padBottom,
+    );
+    return {
+      scrollTop: cmdEl.scrollTop,
+      currentlyPaintedLines: Math.max(0, paintedBottom - paintedTop) / lh,
+    };
+  }
+
+  let maxScrollTop = 0;
+  for (const box of boxes) {
+    box.scrollTop = box.scrollHeight;
+    box.dispatchEvent(new Event("scroll"));
+    if (box.scrollTop > maxScrollTop) maxScrollTop = box.scrollTop;
+    if (box.parentElement && card.contains(box.parentElement)) {
+      box.parentElement.scrollTop = box.parentElement.scrollHeight;
+      box.parentElement.dispatchEvent(new Event("scroll"));
+      if (box.parentElement.scrollTop > maxScrollTop) maxScrollTop = box.parentElement.scrollTop;
+    }
+  }
+  const convScroll = document.querySelector('[data-testid="conversation-scroll"]');
+  if (convScroll) {
+    convScroll.scrollTop = convScroll.scrollHeight;
+    convScroll.dispatchEvent(new Event("scroll"));
+  }
+  return { scrollTop: maxScrollTop, currentlyPaintedLines: 0 };
+})`;
+
+export async function scrollApprovalBodyBox(
+  page: Page,
+  questionId: string,
+  mode: "to_body" | "to_bottom",
+): Promise<ScrollBodyResult> {
+  const arg = JSON.stringify({ questionId, mode });
+  const raw: unknown = await page.evaluate(`(${SCROLL_BODY_BOX_JS})(${arg})`);
+  await settleTwice(page);
+  return ScrollBodyResultSchema.parse(raw);
+}
+
 /** Computes the exact desktop window height so the first block's content-box exposes `targetContentPx` of body. */
 export function computeWindowHeightForBodyPx(
   baselineWindowHeight: number,
   baseline: ApprovalDockInspection,
   targetContentPx: number,
+  rounding: "ceil" | "floor" = "ceil",
 ): number {
   const first = baseline.blocks[0];
   if (first === undefined) throw new Error("missing measured body block");
   const shrinkFromBox = first.unclippedContentSpace - targetContentPx;
-  return Math.max(220, Math.round(baselineWindowHeight - baseline.scrollWrapHeight - shrinkFromBox));
+  const exact = baselineWindowHeight - baseline.scrollWrapHeight - shrinkFromBox;
+  return Math.max(220, rounding === "ceil" ? Math.ceil(exact) : Math.floor(exact));
 }
 
 const FlapSampleSchema = z.object({
