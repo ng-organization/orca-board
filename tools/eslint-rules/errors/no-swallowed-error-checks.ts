@@ -137,13 +137,13 @@ export function getRejectedCallbackArg(
   return null;
 }
 
-export function isDirectRejectedHandler(
+export function getEnclosingRejectedCall(
   node: TSESTree.ArrowFunctionExpression | TSESTree.FunctionExpression,
-): boolean {
+): TSESTree.CallExpression | null {
   const parent = node.parent;
-  if (parent.type !== AST_NODE_TYPES.CallExpression) return false;
+  if (parent.type !== AST_NODE_TYPES.CallExpression) return null;
   const rejected = getRejectedCallbackArg(parent);
-  return rejected !== null && rejected.arg === node;
+  return rejected !== null && rejected.arg === node ? parent : null;
 }
 
 function unwrapPropertyValue(value: TSESTree.Property["value"]): TSESTree.Property["value"] {
