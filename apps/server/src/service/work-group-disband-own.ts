@@ -113,7 +113,7 @@ function pendingLeadStopsOf(owner: object): Map<string, ClosingRoster> {
   return created;
 }
 
-/** 巡检时重试此前解散没关掉的自起负责人和空闲底座；没有待重试的就不发任何请求。 */
+/** 巡检时重试此前解散没关掉的自起负责人，顺带再看一次底座；没有待重试的就不发任何请求。只有底座没关掉的不重试，留给下一个组解散时收。 */
 export async function retryPendingLeadAndBaseStops(
   ctx: DisbandOwnDeps,
   machineCtx: MachineLookupContext,
