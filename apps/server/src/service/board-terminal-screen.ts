@@ -100,7 +100,7 @@ export interface BoardService {
   updateWorkGroupContext?(context: WorkGroupBoardContext): void;
   notifyQuestionsChanged?(changeKind: QuestionsChangedEvent["changeKind"], questionId: QuestionId | null, pendingCount: number): void;
   onAgentLifecycleChange(listener: AgentLifecycleListener): () => void;
-  readTerminalScreen(terminalId: TerminalId, lines?: number, timeoutMs?: number): Promise<ReadTerminalScreenResult>;
+  readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult>;
   watchTerminalScreen(
     terminalId: TerminalId,
     signal?: AbortSignal,
@@ -271,7 +271,6 @@ export async function executeReadTerminalScreen(params: {
   readonly target: TerminalRuntimeTarget | null;
   readonly terminalId: TerminalId;
   readonly lines: number | undefined;
-  readonly timeoutMs?: number | undefined;
   readonly herdrClient: HerdrClientPort;
   readonly now: () => Date;
 }): Promise<ReadTerminalScreenResult> {
@@ -290,7 +289,6 @@ export async function executeReadTerminalScreen(params: {
     res = await params.herdrClient.readTerminalScreen({
       terminal: target.hcAddress,
       ...(params.lines !== undefined ? { lines: params.lines } : {}),
-      ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
     });
   } catch (err: unknown) {
     if (extractHerdrRpcErrorKind(err) === "not_found") {
