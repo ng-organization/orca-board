@@ -37,3 +37,26 @@ it.each([
   expect.soft(run.requests.map((seen) => [seen.endpoint, seen.body])).toEqual([[ENDPOINT, { pr: 42, wait: true, ...input }]]);
   expect(parseJson(run.stdout, z.unknown())).toEqual(reply);
 });
+
+it("带 moveForward / jump / confirmJump 时透传到后台，输出带往前排结果字段", async () => {
+  const reply = {
+    ...mergeReply("waiting"),
+    movedForward: true,
+    queuePosition: 3,
+    movedPrs: [12, 13],
+    summary: "PR #42 moved forward to position 3 (moved #12, #13)",
+  };
+  const run = await runCli(
+    ["work-groups", "merge", "--input-json", JSON.stringify({ groupId: GROUP, pr: 42, wait: false, moveForward: true })],
+    { replies: { [ENDPOINT]: reply } },
+  );
+  expect.soft(run.code).toBe(CLI_EXIT_CODES.OK);
+  expect.soft(run.requests.map((seen) => [seen.endpoint, seen.body])).toEqual([
+    [ENDPOINT, { pr: 42, wait: false, moveForward: true }],
+  ]);
+  expect(parseJson(run.stdout, z.looseObject({ movedForward: z.boolean(), queuePosition: z.number(), movedPrs: z.array(z.number()) }))).toMatchObject({
+    movedForward: true,
+    queuePosition: 3,
+    movedPrs: [12, 13],
+  });
+});
