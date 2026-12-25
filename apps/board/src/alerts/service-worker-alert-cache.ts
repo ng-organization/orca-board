@@ -8,6 +8,7 @@ import {
   type AlertNavigationTarget,
 } from "@orca-board/contract";
 import { z } from "zod";
+import { reportBackgroundFailure } from "../shared/report-background-failure.ts";
 
 export const BOARD_SERVICE_WORKER_VERSION = `sw-${CONTRACT_VERSION}`;
 export const LEGACY_SERVICE_WORKER_VERSION = "legacy";
@@ -300,7 +301,11 @@ export function consumePendingAlertClick(
   return enqueuePendingClickOp(async () => {
     if (!isUsableCacheStorage(caches)) return null;
     const outcome = await tryConsumeFromCache(caches, expectedOrigin, nowMs);
-    return outcome.ok ? outcome.value : null;
+    if (!outcome.ok) {
+      reportBackgroundFailure("alert_click_pickup", null, "cache_error");
+      return null;
+    }
+    return outcome.value;
   });
 }
 
@@ -320,6 +325,9 @@ export function clearPendingAlertClick(
 ): Promise<void> {
   return enqueuePendingClickOp(async () => {
     if (!isUsableCacheStorage(caches)) return;
-    await tryClearFromCache(caches, expectedOrigin);
+    const outcome = await tryClearFromCache(caches, expectedOrigin);
+    if (!outcome.ok) {
+      reportBackgroundFailure("alert_click_clear", null, "cache_error");
+    }
   });
 }

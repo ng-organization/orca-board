@@ -41,6 +41,35 @@ function topHandler(stack: readonly Frame[]): HandlerFrame | null {
   return top !== undefined && top.kind === "handler" ? top : null;
 }
 
+function isInsideCaughtTryBlock(node: TSESTree.Node, handlerNode: TSESTree.Node): boolean {
+  let current: TSESTree.Node | undefined = node.parent;
+  while (current !== undefined && current !== handlerNode) {
+    if (
+      current.type === AST_NODE_TYPES.BlockStatement &&
+      current.parent.type === AST_NODE_TYPES.TryStatement &&
+      current.parent.block === current &&
+      current.parent.handler !== null
+    ) {
+      return true;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
+function isSwallowExprOrConditional(expr: TSESTree.Expression | null): boolean {
+  if (expr === null) {
+    return true;
+  }
+  if (expr.type === AST_NODE_TYPES.ConditionalExpression) {
+    return (
+      isSwallowExprOrConditional(expr.consequent) &&
+      isSwallowExprOrConditional(expr.alternate)
+    );
+  }
+  return isEmptyOrSwallowExpr(expr);
+}
+
 function evaluateHandlerBlock(
   sourceCode: Readonly<TSESLint.SourceCode>,
   frame: HandlerFrame,
@@ -99,7 +128,7 @@ function evaluateRejectedCall(
     arg.type === AST_NODE_TYPES.ArrowFunctionExpression &&
     arg.body.type !== AST_NODE_TYPES.BlockStatement
   ) {
-    if (isEmptyOrSwallowExpr(arg.body)) {
+    if (isSwallowExprOrConditional(arg.body)) {
       context.report({ node: arg, messageId: "swallowReturn" });
       return;
     }
@@ -208,15 +237,15 @@ export const noSwallowedErrorRule = createOrcaRule<[], MessageId>({
       "FunctionExpression:exit": fnHooks.exit,
       ArrowFunctionExpression: fnHooks.enter,
       "ArrowFunctionExpression:exit": fnHooks.exit,
-      ThrowStatement() {
+      ThrowStatement(node) {
         const current = topHandler(stack);
-        if (current !== null) {
+        if (current !== null && !isInsideCaughtTryBlock(node, current.node)) {
           current.hasThrow = true;
         }
       },
       ReturnStatement(node) {
         const current = topHandler(stack);
-        if (current !== null && isEmptyOrSwallowExpr(node.argument)) {
+        if (current !== null && isSwallowExprOrConditional(node.argument)) {
           current.hasSwallowReturn = true;
         }
       },

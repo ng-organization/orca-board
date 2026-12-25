@@ -1,3 +1,5 @@
+import { reportBackgroundFailure } from "../../shared/report-background-failure.ts";
+
 export interface WorkerMessageTargetLike {
   postMessage(message: unknown, transfer?: readonly MessagePort[]): void;
 }
@@ -109,6 +111,17 @@ export function clearFallbackServiceWorkerTarget(sw: object): void {
   fallbackWorkerByContainer.delete(sw);
 }
 
+function postAndReport(
+  target: WorkerMessageTargetLike,
+  message: unknown,
+  transfer?: readonly MessagePort[],
+): void {
+  const outcome = tryPostSyncMessage(target, message, transfer);
+  if (!outcome.ok) {
+    reportBackgroundFailure("sw_message_post", null, "post_message_error");
+  }
+}
+
 export function warmFallbackServiceWorkerTarget(sw: object): void {
   if (isWorkerMessageTarget(Reflect.get(sw, "controller"))) return;
   const cached = fallbackWorkerByContainer.get(sw);
@@ -116,7 +129,15 @@ export function warmFallbackServiceWorkerTarget(sw: object): void {
     if (isActiveWorkerState(cached)) return;
     fallbackWorkerByContainer.delete(sw);
   }
-  tryResolveFallbackWorkerTarget(sw).catch(toBridgeFailure);
+  tryResolveFallbackWorkerTarget(sw)
+    .then((outcome) => {
+      if (!outcome.ok) {
+        reportBackgroundFailure("sw_target_warm", null, "post_message_error");
+      }
+    })
+    .catch((err: unknown) => {
+      reportBackgroundFailure("sw_target_warm", err, "post_message_error");
+    });
 }
 
 export function postToFallbackOrControllerTarget(
@@ -127,13 +148,13 @@ export function postToFallbackOrControllerTarget(
 ): void {
   const controller: unknown = Reflect.get(sw, "controller");
   if (isWorkerMessageTarget(controller)) {
-    tryPostSyncMessage(controller, message, transfer);
+    postAndReport(controller, message, transfer);
     return;
   }
   const cachedFallback = fallbackWorkerByContainer.get(sw);
   if (cachedFallback !== undefined) {
     if (isActiveWorkerState(cachedFallback)) {
-      tryPostSyncMessage(cachedFallback, message, transfer);
+      postAndReport(cachedFallback, message, transfer);
       return;
     }
     fallbackWorkerByContainer.delete(sw);
@@ -143,12 +164,18 @@ export function postToFallbackOrControllerTarget(
       if (isStale?.() === true) return;
       const liveController: unknown = Reflect.get(sw, "controller");
       if (isWorkerMessageTarget(liveController)) {
-        tryPostSyncMessage(liveController, message, transfer);
+        postAndReport(liveController, message, transfer);
         return;
       }
-      if (outcome.ok && outcome.value !== null && isActiveWorkerState(outcome.value)) {
-        tryPostSyncMessage(outcome.value, message, transfer);
+      if (!outcome.ok) {
+        reportBackgroundFailure("sw_message_post", null, "post_message_error");
+        return;
+      }
+      if (outcome.value !== null && isActiveWorkerState(outcome.value)) {
+        postAndReport(outcome.value, message, transfer);
       }
     })
-    .catch(toBridgeFailure);
+    .catch((err: unknown) => {
+      reportBackgroundFailure("sw_message_post", err, "post_message_error");
+    });
 }

@@ -8,6 +8,7 @@ import type { LocationHistoryLike } from "../pairing/shell/auth.ts";
 import {
   isDocumentHidden, subscribeDocumentVisibility, subscribeForegroundReturn,
 } from "../shared/api/foreground-wake.ts";
+import { reportBackgroundFailure } from "../shared/report-background-failure.ts";
 import {
   ALERT_OVERVIEW_QUERY_PARAM, clearPendingAlertClick, consumePendingAlertClick, isOverviewAlertSearch,
 } from "./service-worker-alert-cache.ts";
@@ -25,8 +26,12 @@ const NavigateAlertMessageSchema = z.object({
   clickId: z.string().min(1).optional(),
 });
 
-function formatNavigationReason(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+function reportPickupFailure(err: unknown): void {
+  reportBackgroundFailure("alert_click_pickup", err, "cache_error");
+}
+
+function reportClearFailure(err: unknown): void {
+  reportBackgroundFailure("alert_click_clear", err, "cache_error");
 }
 
 function resolveNavigationOrigin(fallbackBaseUrl: string): string {
@@ -118,8 +123,8 @@ function attachForegroundPickupLoop(params: {
     clearRetryTimers();
     const currentToken = wakeToken;
     for (const delayMs of PICKUP_RETRY_DELAYS_MS) {
-      if (delayMs === 0) runPickupAttempt(currentToken).catch(formatNavigationReason);
-      else timers.push(globalThis.setTimeout(() => { runPickupAttempt(currentToken).catch(formatNavigationReason); }, delayMs));
+      if (delayMs === 0) runPickupAttempt(currentToken).catch(reportPickupFailure);
+      else timers.push(globalThis.setTimeout(() => { runPickupAttempt(currentToken).catch(reportPickupFailure); }, delayMs));
     }
   };
 
@@ -184,7 +189,7 @@ function useInitialAlertPickupEffect(params: {
           deliverTarget(record.target, "pickup");
         }
       })
-      .catch(formatNavigationReason)
+      .catch(reportPickupFailure)
       .finally(() => {
         if (!cancelled) onInitialPickupSettled?.();
       });
@@ -211,7 +216,7 @@ function useServiceWorkerAlertMessageEffect(params: {
         if (consumedClickIdsRef.current.has(clickId)) return;
         consumedClickIdsRef.current.add(clickId);
       }
-      clearPendingAlertClick(globalThis.caches, origin).catch(formatNavigationReason);
+      clearPendingAlertClick(globalThis.caches, origin).catch(reportClearFailure);
       if (authInvalidatedRef.current) return;
       deliverTarget(
         { agentId: parsed.data.agentId, focus: parsed.data.focus, questionId: parsed.data.questionId ?? null },
@@ -245,7 +250,7 @@ function useAuthLossCleanupEffect(params: {
     authInvalidatedRef.current = true;
     hasRunInitialPickupRef.current = false;
     queuedRef.current.splice(0);
-    clearPendingAlertClick(globalThis.caches, resolveNavigationOrigin(apiBaseUrl)).catch(formatNavigationReason);
+    clearPendingAlertClick(globalThis.caches, resolveNavigationOrigin(apiBaseUrl)).catch(reportClearFailure);
   }, [apiBaseUrl, authInvalidatedRef, hasRunInitialPickupRef, isAuthenticated, queuedRef, wasAuthenticatedRef]);
 }
 
@@ -296,13 +301,13 @@ export function useAlertNavigationEffects(params: {
     if (initialTarget !== null && !consumedInitialRef.current) {
       consumedInitialRef.current = true;
       hasRunInitialPickupRef.current = true;
-      clearPendingAlertClick(globalThis.caches, resolveNavigationOrigin(apiBaseUrl)).catch(formatNavigationReason);
+      clearPendingAlertClick(globalThis.caches, resolveNavigationOrigin(apiBaseUrl)).catch(reportClearFailure);
       navigateRef.current(initialTarget, "url");
       if (locationTarget !== undefined) stripAlertQueryParams(locationTarget);
     } else if (initialOverviewLanding && !consumedOverviewRef.current) {
       consumedOverviewRef.current = true;
       hasRunInitialPickupRef.current = true;
-      clearPendingAlertClick(globalThis.caches, resolveNavigationOrigin(apiBaseUrl)).catch(formatNavigationReason);
+      clearPendingAlertClick(globalThis.caches, resolveNavigationOrigin(apiBaseUrl)).catch(reportClearFailure);
       overviewRef.current?.();
       if (locationTarget !== undefined) stripAlertQueryParams(locationTarget);
     }
