@@ -266,15 +266,12 @@ async function runRealExecInIsolatedWorld(
     GIT_CONFIG_GLOBAL: box.gitconfigPath,
     GIT_CONFIG_NOSYSTEM: "1",
   });
-  return {
+  return fakeHcExecResult({
     code: out.code,
-    signal: null,
     stdout: out.stdout,
     stderr: out.stderr,
-    truncated: false,
-    timed_out: false,
     ms: Math.max(1, Date.now() - startedAt),
-  };
+  });
 }
 
 const CLAUDE_CLI: AiProgramEntry = {

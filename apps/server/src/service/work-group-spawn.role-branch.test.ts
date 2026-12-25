@@ -429,18 +429,7 @@ function answerGitOnWorld(
 }
 
 function missingShimBinaryOutcome(): InterceptOutcome {
-  return {
-    kind: "result",
-    result: {
-      code: 0,
-      signal: null,
-      stdout: Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0]),
-      stderr: Buffer.alloc(0),
-      truncated: false,
-      timed_out: false,
-      ms: 1,
-    },
-  };
+  return wrapFakeOut({ stdout: Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0]) });
 }
 
 function interceptShellScript(
