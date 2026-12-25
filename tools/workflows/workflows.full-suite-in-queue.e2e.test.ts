@@ -498,17 +498,18 @@ describe("#1891 埋错必红（全部 8 种）与防泄露、guard 必过检查�
     expect(Object.entries(ci.jobs).filter(([id, job]) => (job.name ?? id) !== id)).toEqual([]);
   });
 
-  it("正式 PR 不跑 test-e2e 且 test-e2e=success 时判红；其余 7 项守卫在真 ci.yml 上同样全部成立", () => {
-    expect([
-      ...checkSuiteCoverage(ci, "merge-group", TEST_SUITE_JOBS),
-      ...checkFormalPrRunsUnitAndIntegration(ci),
-      ...checkFormalPrSkipsE2e(ci),
-      ...checkMergeQueueRejectsSkippedSuite(ci),
-      ...checkFormalPrRequiresStatic(ci),
-      ...checkBugPrRequiresBugRegression(ci),
-      ...checkDraftNeverGreen(ci),
-      ...checkGateNeverSkipped(ci),
-    ]).toEqual([]);
+  // 一项一条：列测试文件要反复起 vitest，合成一条会贴着 e2e 的 20 秒上限，机器忙时误红。
+  it.each<{ readonly name: string; readonly check: () => readonly string[] }>([
+    { name: "合并队列跑齐三类测试", check: () => checkSuiteCoverage(ci, "merge-group", TEST_SUITE_JOBS) },
+    { name: "正式 PR 跑齐单元、集成，少一类 check 就红", check: () => checkFormalPrRunsUnitAndIntegration(ci) },
+    { name: "正式 PR 不跑 test-e2e，且 test-e2e=success 时判红", check: () => checkFormalPrSkipsE2e(ci) },
+    { name: "合并队列里任一类测试被跳过就判红", check: () => checkMergeQueueRejectsSkippedSuite(ci) },
+    { name: "正式 PR 必须跑静态检查", check: () => checkFormalPrRequiresStatic(ci) },
+    { name: "bug 单必须跑 bug-regression", check: () => checkBugPrRequiresBugRegression(ci) },
+    { name: "草稿的 check 绿不了", check: () => checkDraftNeverGreen(ci) },
+    { name: "check 自己不会被跳过", check: () => checkGateNeverSkipped(ci) },
+  ])("8 项守卫在真 ci.yml 上成立：$name", ({ check }) => {
+    expect(check()).toEqual([]);
   });
 
   it.each(TEST_SUITE_JOBS)("埋错 1（合并队列少跑 $jobId）：任务在 merge_group 被跳过或少跑分片时必红", ({ jobId }) => {
