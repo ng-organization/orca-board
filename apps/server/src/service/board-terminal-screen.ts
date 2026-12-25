@@ -232,6 +232,7 @@ export function projectAgentTerminal(params: {
   readonly project: ProjectSummary;
   readonly store: StoragePort;
   readonly homeDir?: string;
+  readonly waitingForBackground?: boolean;
 }): ReconcileOutcome {
   if (params.terminal.state === "finished") {
     return projectFinishedTerminal({
@@ -260,6 +261,7 @@ export function projectAgentTerminal(params: {
     project: params.project,
     store: params.store,
     ...(params.homeDir !== undefined ? { homeDir: params.homeDir } : {}),
+    ...(params.waitingForBackground !== undefined ? { waitingForBackground: params.waitingForBackground } : {}),
   });
 }
 
