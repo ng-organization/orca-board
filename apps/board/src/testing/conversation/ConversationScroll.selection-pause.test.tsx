@@ -340,3 +340,29 @@ it("标准3 选区暂停期间内容变矮把 scrollTop 压低超 64px、之后�
   expect(view.scroller.scrollTop).toBe(view.bottomTop());
   expect(queryPill()).toBeNull();
 });
+
+// 标准3：位置刚被压低、scroll 事件还没到，同一帧就来一长段回复（超过 64 px）。压下去的量不是人翻的。
+const LONG_REPLY_PX = 200;
+const CLAMP_BEFORE_LONG_REPLY_CASES = [
+  { label: "可视区长高", clamp: (view: ConversationScrollView) => { view.resizeViewport(600); } },
+  { label: "内容变矮", clamp: (view: ConversationScrollView) => { view.shrinkContent(200); } },
+];
+
+it.each(CLAMP_BEFORE_LONG_REPLY_CASES)(
+  "标准3 选区暂停期间$label把 scrollTop 压低、同一帧来一长段新内容（人没翻过），取消选区仍跟到底且收起「有新消息」",
+  async ({ clamp }) => {
+    mockPointer("coarse");
+    const view = mount("working");
+    selectInReply("coarse", BOLD_PICK);
+    view.run("append");
+    clamp(view);
+    expect(AT_BOTTOM_SCROLL_TOP_PX - view.scroller.scrollTop).toBeGreaterThan(64);
+    await Promise.resolve();
+    view.run("append", LONG_REPLY_PX);
+    view.run("append");
+    selectionChanged(clearSelection);
+    view.settle();
+    expect(view.scroller.scrollTop).toBe(view.bottomTop());
+    expect(queryPill()).toBeNull();
+  },
+);

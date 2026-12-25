@@ -24,8 +24,8 @@ export interface ConversationScrollView {
   readonly scroller: HTMLElement;
   /** 把计时（含 requestAnimationFrame）往前推一段，并补发真浏览器会发的 scroll 事件。 */
   readonly settle: () => void;
-  /** 触发一次：AI 追加新消息、流式更新同一条消息，或 agent 在 working / idle 之间切换；内容都先长高 GROWTH_PX。 */
-  readonly run: (trigger: TriggerKey) => void;
+  /** 触发一次：AI 追加新消息、流式更新同一条消息，或 agent 在 working / idle 之间切换；内容都先长高 growPx（默认 GROWTH_PX）。 */
+  readonly run: (trigger: TriggerKey, growPx?: number) => void;
   /** 用户主动发送：forceScrollBottomNonce 递增，内容先长高 GROWTH_PX。 */
   readonly forceScrollBottom: () => void;
   readonly userScrollTo: (top: number) => void;
@@ -190,14 +190,14 @@ export function mountConversation(options: {
   const commit = (growPx: number): void => { model.grow(growPx); rerender(view()); settle(); };
   scroller.scrollTop = model.bottomTop();
   settle();
-  const run = (trigger: TriggerKey): void => {
+  const run = (trigger: TriggerKey, growPx = GROWTH_PX): void => {
     if (trigger === "working") {
       live.status = live.status === "working" ? "idle" : "working";
     } else {
       live.seq += 1;
       store.applyEvent(liveEvent(live.seq, trigger));
     }
-    commit(GROWTH_PX);
+    commit(growPx);
   };
   const forceScrollBottom = (): void => { live.nonce += 1; commit(GROWTH_PX); };
   const userScrollTo = (top: number): void => { scroller.scrollTop = top; settle(); };
