@@ -32,6 +32,8 @@ export interface PendingRetryMessageInput {
 interface ActiveRetryTask {
   readonly input: PendingRetryMessageInput;
   readonly startedAtMs: number;
+  attemptIndex: number;
+  readyAfterWait: boolean;
   cancelled: boolean;
   timer: ReturnType<typeof setTimeout> | null;
   controller: AbortController | null;
@@ -144,7 +146,8 @@ export class OutboundSendRetryController {
   enqueue(input: PendingRetryMessageInput): void {
     if (this.disposed || input.agentId !== this.deps.agentId || this.tasks.has(input.messageId)) return;
     const task: ActiveRetryTask = {
-      input, startedAtMs: input.startedAtMs ?? this.now(), cancelled: false, timer: null, controller: null,
+      input, startedAtMs: input.startedAtMs ?? this.now(), attemptIndex: 0,
+      readyAfterWait: false, cancelled: false, timer: null, controller: null,
     };
     this.tasks.set(input.messageId, task);
     this.deps.store.addRetryingOutboundMessage({
@@ -164,11 +167,16 @@ export class OutboundSendRetryController {
       this.tasks.delete(messageId);
     }
     this.deps.store.removeRetryingOutboundMessage(messageId);
+    this.pumpHead();
   }
 
   dispose(): void {
     this.disposed = true;
     this.stopAllTasks();
+  }
+
+  private headTask(): ActiveRetryTask | undefined {
+    return this.tasks.values().next().value;
   }
 
   private stopAllTasks(): void {
@@ -180,34 +188,70 @@ export class OutboundSendRetryController {
     return !this.disposed && !task.cancelled && this.tasks.get(task.input.messageId) === task;
   }
 
+  private expireTask(task: ActiveRetryTask): void {
+    this.tasks.delete(task.input.messageId);
+    this.deps.store.markRetryingOutboundMessageFailed(task.input.messageId, "RETRY_EXPIRED");
+  }
+
+  private pumpHead(): void {
+    while (!this.disposed) {
+      const head = this.headTask();
+      if (head === undefined || head.timer !== null || head.controller !== null) return;
+      if (!head.readyAfterWait) {
+        this.scheduleAttempt(head, head.attemptIndex);
+        return;
+      }
+      if (this.now() - head.startedAtMs > this.maxRetryDurationMs) {
+        this.expireTask(head);
+        continue;
+      }
+      this.startAttempt(head, head.attemptIndex);
+      return;
+    }
+  }
+
+  private startAttempt(task: ActiveRetryTask, attemptIndex: number): void {
+    this.runAttempt(task, attemptIndex).catch((err: unknown) => {
+      if (this.isTaskActive(task)) {
+        this.handleAttemptFailure(task, attemptIndex, classifyApiError(err));
+      }
+    });
+  }
+
   private scheduleAttempt(task: ActiveRetryTask, attemptIndex: number): void {
     if (!this.isTaskActive(task)) return;
     const delayMs = backoffDelayMs(attemptIndex);
     if (this.now() - task.startedAtMs + delayMs > this.maxRetryDurationMs) {
-      this.tasks.delete(task.input.messageId);
-      this.deps.store.markRetryingOutboundMessageFailed(task.input.messageId, "RETRY_EXPIRED");
+      this.expireTask(task);
+      this.pumpHead();
       return;
     }
+    task.attemptIndex = attemptIndex;
+    task.readyAfterWait = false;
     task.timer = setTimeout(() => {
       task.timer = null;
-      this.runAttempt(task, attemptIndex).catch((err: unknown) => {
-        if (this.isTaskActive(task)) {
-          this.handleAttemptFailure(task, attemptIndex, classifyApiError(err));
-        }
-      });
+      if (!this.isTaskActive(task)) return;
+      if (this.headTask() !== task) {
+        task.readyAfterWait = true;
+        return;
+      }
+      this.startAttempt(task, attemptIndex);
     }, delayMs);
   }
 
   private async runAttempt(task: ActiveRetryTask, attemptIndex: number): Promise<void> {
-    if (!this.isTaskActive(task)) return;
+    if (!this.isTaskActive(task) || this.headTask() !== task) return;
+    task.readyAfterWait = false;
     const controller = new AbortController();
     task.controller = controller;
     const expectedStatus = resolveRetryExpectedStatus(this.deps.getAgent(), task.input);
     const res = await sendAttemptSafe(this.deps.apiBundle, task.input, expectedStatus, controller.signal);
+    task.controller = null;
     if (!this.isTaskActive(task)) return;
     if (res.ok) {
       this.tasks.delete(task.input.messageId);
       this.deps.store.resolveRetryingOutboundMessage(task.input.messageId, res.output, task.input.text);
+      this.pumpHead();
       return;
     }
     if (res.aborted) return;
@@ -226,6 +270,7 @@ export class OutboundSendRetryController {
       this.tasks.delete(task.input.messageId);
       this.deps.store.markRetryingOutboundMessageFailed(task.input.messageId, code);
       this.deps.store.setError(code);
+      this.pumpHead();
     }
   }
 }
