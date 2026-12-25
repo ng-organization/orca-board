@@ -102,9 +102,52 @@ describe(".antigravity-oauth-token. 前缀的禁止项（#1912）", () => {
     "antigravity-oauth-token-notes.md",
     "antigravity-oauth-token.md",
     ".antigravity-oauth-token",
-    "antigravity-oauth-token.1a2b3c",
     ".antigravity-oauth-token-notes",
     "settings.json",
+  ])("%s 照旧能读", (name) => {
+    expect(deniesName(CLAUDE_SECRET_READ_DENY, name)).toBe(false);
+  });
+});
+
+describe("补充四类密钥位置的读禁止项（#1912）", () => {
+  it.each([
+    "Read(//**/antigravity-oauth-token.tmp-*)",
+    "Read(//**/.credentials.json.*)",
+    "Read(//**/antigravity-oauth-token-unified)",
+    "Read(//**/antigravity-oauth-token-unified.tmp-*)",
+    "Read(~/.gemini/jetski-standalone-oauth-token)",
+  ])("转出 %s", (expectedRule) => {
+    expect(CLAUDE_SECRET_READ_DENY).toContain(expectedRule);
+  });
+
+  it("jetski-standalone-oauth-token 只按主目录路径禁止，不转成任意目录禁止项", () => {
+    expect(CLAUDE_SECRET_READ_DENY).not.toContain("Read(//**/jetski-standalone-oauth-token)");
+    expect(deniesName(CLAUDE_SECRET_READ_DENY, "jetski-standalone-oauth-token")).toBe(false);
+  });
+
+  it.each([
+    "antigravity-oauth-token.tmp-1a2b3c",
+    "antigravity-oauth-token.tmp-",
+    "ANTIGRAVITY-OAUTH-TOKEN.TMP-1A2B3C",
+    ".credentials.json.1a2b3c",
+    ".credentials.json.tmp",
+    ".credentials.json.",
+    ".CREDENTIALS.JSON.1A2B3C",
+    "antigravity-oauth-token-unified",
+    "ANTIGRAVITY-OAUTH-TOKEN-UNIFIED",
+    "antigravity-oauth-token-unified.tmp-1a2b3c",
+    "antigravity-oauth-token-unified.tmp-",
+    "ANTIGRAVITY-OAUTH-TOKEN-UNIFIED.TMP-1A2B3C",
+  ])("%s 不能读", (name) => {
+    expect(deniesName(CLAUDE_SECRET_READ_DENY, name)).toBe(true);
+  });
+
+  it.each([
+    "antigravity-oauth-token.md",
+    "antigravity-oauth-token-unified.md",
+    "antigravity-oauth-token-unified-notes.md",
+    "settings.json",
+    "credentials.json.1a2b3c",
   ])("%s 照旧能读", (name) => {
     expect(deniesName(CLAUDE_SECRET_READ_DENY, name)).toBe(false);
   });
