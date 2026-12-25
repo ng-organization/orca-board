@@ -5,9 +5,15 @@ interface PausedScrollOutcome {
   readonly shouldClearUnseen: boolean;
 }
 
+export interface PausedScrollPosition {
+  readonly scrollTop: number;
+  readonly clientHeight: number;
+}
+
 export interface SelectionScrollPause {
   readonly followOrPause: (el: HTMLDivElement) => void;
   readonly clearPause: () => void;
+  readonly clampPausedTop: (maxScrollTop: number, clientHeight: number) => void;
   readonly reconcileScroll: (
     el: HTMLDivElement,
     isNearBottom: boolean,
@@ -27,6 +33,20 @@ export function hasActiveSelectionInContainer(container: HTMLElement): boolean {
   );
 }
 
+function advancePausedHighWater(
+  paused: PausedScrollPosition,
+  el: HTMLDivElement,
+): PausedScrollPosition {
+  const grown = Math.max(0, el.clientHeight - paused.clientHeight);
+  if (grown > 0 && el.scrollTop >= paused.scrollTop - grown) {
+    return { scrollTop: el.scrollTop, clientHeight: el.clientHeight };
+  }
+  if (el.scrollTop > paused.scrollTop) {
+    return { scrollTop: el.scrollTop, clientHeight: el.clientHeight };
+  }
+  return paused;
+}
+
 /**
  * 选区暂停期间内容长高后，仅当用户相对暂停水位往上滚超阈值且未贴近新底边时，
  * 才算主动离开底部；往下滚或小幅微调保持贴底意图，取消选区后恢复贴底并收起胶囊。
@@ -35,25 +55,26 @@ function reconcilePausedScrollPosition(
   el: HTMLDivElement,
   isNearBottom: boolean,
   nearBottomThresholdPx: number,
-  pausedScrollTopRef: RefObject<number | null>,
+  pausedPositionRef: RefObject<PausedScrollPosition | null>,
 ): PausedScrollOutcome {
-  const pausedTop = pausedScrollTopRef.current;
-  if (pausedTop === null) {
+  const paused = pausedPositionRef.current;
+  if (paused === null) {
     return { isNear: isNearBottom, shouldClearUnseen: isNearBottom };
   }
   if (isNearBottom) {
     if (!hasActiveSelectionInContainer(el)) {
-      pausedScrollTopRef.current = null;
+      pausedPositionRef.current = null;
       return { isNear: true, shouldClearUnseen: true };
     }
-    pausedScrollTopRef.current = Math.max(pausedTop, el.scrollTop);
+    pausedPositionRef.current = advancePausedHighWater(paused, el);
     return { isNear: true, shouldClearUnseen: false };
   }
-  if (pausedTop - el.scrollTop > nearBottomThresholdPx) {
-    pausedScrollTopRef.current = null;
+  const grown = Math.max(0, el.clientHeight - paused.clientHeight);
+  if (paused.scrollTop - el.scrollTop - grown > nearBottomThresholdPx) {
+    pausedPositionRef.current = null;
     return { isNear: false, shouldClearUnseen: false };
   }
-  pausedScrollTopRef.current = Math.max(pausedTop, el.scrollTop);
+  pausedPositionRef.current = advancePausedHighWater(paused, el);
   return { isNear: true, shouldClearUnseen: false };
 }
 
@@ -61,46 +82,56 @@ function reconcilePausedScrollPosition(
 export function useSelectionScrollPause(params: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly initialScrolledRef: RefObject<boolean>;
-  readonly canFollowBottom: (el: HTMLDivElement) => boolean;
+  readonly canFollowBottom: (el: HTMLDivElement, pausedFrom: PausedScrollPosition) => boolean;
   readonly onFollowBottom: (el: HTMLDivElement) => void;
   readonly onUnseenChange: (unseen: boolean) => void;
 }): SelectionScrollPause {
   const { scrollRef, initialScrolledRef, canFollowBottom, onFollowBottom, onUnseenChange } = params;
-  const pausedScrollTopRef = useRef<number | null>(null);
+  const pausedPositionRef = useRef<PausedScrollPosition | null>(null);
 
   const followOrPause = useCallback(
     (el: HTMLDivElement): void => {
       if (hasActiveSelectionInContainer(el)) {
-        if (pausedScrollTopRef.current === null) {
-          pausedScrollTopRef.current = el.scrollTop;
+        if (pausedPositionRef.current === null) {
+          pausedPositionRef.current = { scrollTop: el.scrollTop, clientHeight: el.clientHeight };
         }
         onUnseenChange(true);
         return;
       }
-      pausedScrollTopRef.current = null;
+      pausedPositionRef.current = null;
       onFollowBottom(el);
     },
     [onFollowBottom, onUnseenChange],
   );
 
   const clearPause = useCallback((): void => {
-    pausedScrollTopRef.current = null;
+    pausedPositionRef.current = null;
+  }, []);
+
+  const clampPausedTop = useCallback((maxScrollTop: number, clientHeight: number): void => {
+    const paused = pausedPositionRef.current;
+    if (paused === null) return;
+    const grown = Math.max(0, clientHeight - paused.clientHeight);
+    if (maxScrollTop < paused.scrollTop - grown) {
+      pausedPositionRef.current = { scrollTop: maxScrollTop, clientHeight };
+    }
   }, []);
 
   const reconcileScroll = useCallback(
     (el: HTMLDivElement, isNearBottom: boolean, nearBottomThresholdPx: number): PausedScrollOutcome =>
-      reconcilePausedScrollPosition(el, isNearBottom, nearBottomThresholdPx, pausedScrollTopRef),
+      reconcilePausedScrollPosition(el, isNearBottom, nearBottomThresholdPx, pausedPositionRef),
     [],
   );
 
   useEffect(() => {
     const handleSelectionChange = (): void => {
       const el = scrollRef.current;
-      if (el === null || pausedScrollTopRef.current === null || hasActiveSelectionInContainer(el)) {
+      const paused = pausedPositionRef.current;
+      if (el === null || paused === null || hasActiveSelectionInContainer(el)) {
         return;
       }
-      pausedScrollTopRef.current = null;
-      if (initialScrolledRef.current && canFollowBottom(el)) {
+      pausedPositionRef.current = null;
+      if (initialScrolledRef.current && canFollowBottom(el, paused)) {
         onFollowBottom(el);
         onUnseenChange(false);
       }
@@ -112,7 +143,7 @@ export function useSelectionScrollPause(params: {
   }, [canFollowBottom, initialScrolledRef, onFollowBottom, onUnseenChange, scrollRef]);
 
   return useMemo(
-    () => ({ followOrPause, clearPause, reconcileScroll }),
-    [clearPause, followOrPause, reconcileScroll],
+    () => ({ followOrPause, clearPause, clampPausedTop, reconcileScroll }),
+    [clampPausedTop, clearPause, followOrPause, reconcileScroll],
   );
 }

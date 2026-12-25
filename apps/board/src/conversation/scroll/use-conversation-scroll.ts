@@ -9,10 +9,12 @@ import type { ConversationStoreSnapshot } from "../session/conversation-store.ts
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
 import {
   useSelectionScrollPause,
+  type PausedScrollPosition,
   type SelectionScrollPause,
 } from "./use-conversation-scroll-selection.ts";
 import { useLandAtLatestOnAlert } from "./use-land-at-latest-on-alert.ts";
 import {
+  hasScrolledAwayFrom,
   NEAR_BOTTOM_THRESHOLD_PX,
   scrollElementToBottom,
   seenPosition,
@@ -216,7 +218,7 @@ export function useConversationScroll(params: {
   const nearBottomRef = useRef<boolean>(true);
   const initialScrolledRef = useRef<boolean>(false);
   const lastClientHeightRef = useRef<number>(0);
-  const lastSeenRef = useRef<SeenPosition>({ scrollTop: 0, clientHeight: 0 });
+  const lastSeenRef = useRef<SeenPosition>({ scrollTop: 0, clientHeight: 0, scrollHeight: 0 });
   const prevIsWorkingRef = useRef<boolean>(isWorking);
   const [hasUnseenNew, setHasUnseenNew] = useState<boolean>(false);
   const [isScrolled, setIsScrolled] = useState<boolean>(false);
@@ -225,7 +227,13 @@ export function useConversationScroll(params: {
     scrollElementToBottom(el, nearBottomRef, lastClientHeightRef, lastSeenRef, setIsScrolled);
   }, []);
   const checkStillFollowsBottom = useCallback(
-    (el: HTMLDivElement): boolean => stillFollowsBottom(el, nearBottomRef, lastSeenRef),
+    (el: HTMLDivElement, pausedFrom: PausedScrollPosition): boolean => {
+      if (hasScrolledAwayFrom(el, pausedFrom)) {
+        nearBottomRef.current = false;
+        return false;
+      }
+      return stillFollowsBottom(el, nearBottomRef, lastSeenRef);
+    },
     [],
   );
 
@@ -234,7 +242,8 @@ export function useConversationScroll(params: {
   });
 
   useStickyBottomOnResize({
-    scrollRef, nearBottomRef, initialScrolledRef, lastClientHeightRef, lastSeenRef, onScrolledChange: setIsScrolled,
+    scrollRef, nearBottomRef, initialScrolledRef, lastClientHeightRef, lastSeenRef,
+    onShrinkClamp: selectionPause.clampPausedTop, onScrolledChange: setIsScrolled,
   });
   useLayoutEffect(() => {
     const el = scrollRef.current;

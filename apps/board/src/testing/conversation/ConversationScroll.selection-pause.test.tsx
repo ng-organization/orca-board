@@ -253,3 +253,41 @@ it.each(SPLIT_SCROLL_UP_CASES)(
     expect(queryPill()).not.toBeNull();
   },
 );
+
+it("选区暂停期间容器长高把 scrollTop 压低超 64px（未上翻且离底超 64px），取消选区仍跟到底且收起「有新消息」", () => {
+  mockPointer("coarse");
+  const view = mount("working");
+  selectInReply("coarse", BOLD_PICK);
+  view.run("append");
+  view.run("append");
+  view.run("append");
+  expect(queryPill()).not.toBeNull();
+  Object.defineProperty(view.scroller, "clientHeight", { configurable: true, get: () => 500 });
+  let followed = false;
+  Object.defineProperty(view.scroller, "scrollTop", {
+    configurable: true,
+    get: () => (followed ? 244 : 100),
+    set: (value: number) => {
+      if (value >= 244) followed = true;
+    },
+  });
+  selectionChanged(clearSelection);
+  expect(followed).toBe(true);
+  expect(queryPill()).toBeNull();
+});
+
+it("选区暂停累计上翻超 64px 后取消选区，即使未报 scroll 紧接着来新内容也不拽回", () => {
+  mockPointer("coarse");
+  const view = mount("working");
+  selectInReply("coarse", BOLD_PICK);
+  view.run("append");
+  view.run("append");
+  view.userScrollTo(AT_BOTTOM_SCROLL_TOP_PX - 40);
+  const targetTop = AT_BOTTOM_SCROLL_TOP_PX - 80;
+  view.scroller.scrollTop = targetTop;
+  selectionChanged(clearSelection);
+  // 紧接着直接追加内容（在 scroll 事件到达之前触发）
+  view.run("append");
+  expect(view.scroller.scrollTop).toBe(targetTop);
+  expect(queryPill()).not.toBeNull();
+});
