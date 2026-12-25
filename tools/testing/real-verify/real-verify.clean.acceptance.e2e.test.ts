@@ -1,10 +1,17 @@
 // #215 验收测试（真进程）：--clean（3）。卸掉这份装的服务、删掉这份目录，只删 orca-board-verify/ 下面的东西；
 // 名字不合规或者想删 orca-board-verify/ 以外的东西，拒绝。
+// #1776 验收测试（真进程）：前台 serve 跑着时执行同名实例 --clean，进程退出、端口释放、--list 移除，
+// 同名实例能直接再起；记录里的进程号被无关进程占用时不误杀；清不掉时非 0 退出并说明原因；兄弟实例不受影响。
 // 安全：沙箱同 real-verify.acceptance.e2e.test.ts（临时 HOME/XDG、假服务管理器、连不上真的服务管理器、安全带）；
-// 「外面的东西」都是本测试在 mkdtemp 建的临时目录里自己摆的。
-import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+// 「外面的东西」都是本测试在 mkdtemp 建的临时目录里自己摆的；测试只按进程号停自己起的进程。
+import { spawn, spawnSync } from "node:child_process";
+import { chmod, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { connect } from "node:net";
 import { join, resolve } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { parseJson } from "@orca-board/contract";
+import { deriveRealVerifyHcSession } from "@orca-board/host-runtime";
+import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   createSandbox,
   exists,
@@ -15,10 +22,59 @@ import {
   runEntry,
   type Sandbox,
 } from "./real-verify.acceptance.e2e-helper.ts";
+import { writeInstanceRecord, type InstanceRecord } from "./real-verify-instances.ts";
+
+const ENTRY_PATH = resolve(import.meta.dirname, "real-verify.ts");
+const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
+const WAIT_OPTS = { timeout: 6_000, interval: 50 };
+const BoardMetaSchema = z.object({ pid: z.number().int().positive(), port: z.number().int().positive() });
 
 const cleanups: Array<() => Promise<void>> = [];
+const spawnedPids: number[] = [];
+
+function isErrno(err: unknown, code: string): boolean {
+  return err instanceof Error && "code" in err && err.code === code;
+}
+
+function killPidQuietly(pid: number): void {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (err: unknown) {
+    if (!isErrno(err, "ESRCH")) throw err;
+  }
+}
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (err: unknown) {
+    if (isErrno(err, "ESRCH")) return false;
+    if (isErrno(err, "EPERM")) return true;
+    throw err;
+  }
+  const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
+  return ps.error !== undefined || ps.status !== 0 || !ps.stdout.trim().startsWith("Z");
+}
+
+function isPortListening(port: number): Promise<boolean> {
+  return new Promise((done) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    const finish = (open: boolean): void => {
+      socket.removeAllListeners();
+      socket.destroy();
+      done(open);
+    };
+    socket.setTimeout(300);
+    socket.once("connect", () => { finish(true); });
+    socket.once("timeout", () => { finish(false); });
+    socket.once("error", () => { finish(false); });
+  });
+}
 
 afterEach(async () => {
+  for (const pid of spawnedPids.splice(0).reverse()) killPidQuietly(pid);
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
@@ -48,6 +104,80 @@ async function snapshot(dir: string): Promise<Record<string, string>> {
     out[full.slice(dir.length + 1)] = await readFile(full, "utf8");
   }
   return out;
+}
+
+interface ForegroundServeHandle {
+  readonly entryPid: number;
+  readonly boardPid: number;
+  readonly port: number;
+  readonly instanceDir: string;
+  readonly stop: () => void;
+}
+
+function standInBoardScript(metaFile: string): string {
+  return `import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+const port = Number(process.env.ORCA_PORT);
+const server = createServer((_req, res) => { res.end("{}"); });
+server.listen(port, "127.0.0.1", () => {
+  const addr = server.address();
+  const actualPort = typeof addr === "object" && addr !== null ? addr.port : port;
+  writeFileSync(${JSON.stringify(metaFile)}, JSON.stringify({ pid: process.pid, port: actualPort }), "utf8");
+});
+setTimeout(() => process.exit(0), 60_000);
+`;
+}
+
+async function startForegroundServe(sb: Sandbox, instanceName: string, metaTag: string): Promise<ForegroundServeHandle> {
+  const boardScript = join(sb.root, `board-${metaTag}.mjs`);
+  const metaFile = join(sb.root, `board-${metaTag}.json`);
+  await writeFile(boardScript, standInBoardScript(metaFile), "utf8");
+  const child = spawn(process.execPath, [ENTRY_PATH, "--instance", instanceName, "serve"], {
+    cwd: REPO_ROOT,
+    env: { ...sb.env, ORCA_SERVER_ENTRY: boardScript },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const entryPid = child.pid ?? -1;
+  if (entryPid > 0) spawnedPids.push(entryPid);
+  let output = "";
+  child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+  child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+  await vi.waitFor(async () => {
+    expect(await exists(metaFile), `前台 serve (${instanceName}) 没写出元信息：\n${output}`).toBe(true);
+  }, WAIT_OPTS);
+  const meta = parseJson(await readFile(metaFile, "utf8"), BoardMetaSchema);
+  spawnedPids.push(meta.pid);
+  const instanceDir = join(sb.verifyRoot, instanceName);
+  await vi.waitFor(async () => {
+    expect(await isPortListening(meta.port), `前台 serve (${instanceName}) 端口没监听`).toBe(true);
+    expect(await exists(join(instanceDir, "instance.json")), `前台 serve (${instanceName}) 没写 instance.json`).toBe(true);
+  }, WAIT_OPTS);
+  return {
+    entryPid,
+    boardPid: meta.pid,
+    port: meta.port,
+    instanceDir,
+    stop: () => {
+      killPidQuietly(meta.pid);
+      killPidQuietly(entryPid);
+    },
+  };
+}
+
+function makeFakeRecord(instanceDir: string, instanceName: string, pid: number, cliPid: number | null): InstanceRecord {
+  const now = new Date().toISOString();
+  return {
+    instanceName,
+    hcSession: deriveRealVerifyHcSession(instanceDir),
+    pid,
+    cliPid,
+    cwd: REPO_ROOT,
+    ownedRuntimeDir: null,
+    xdgStateHome: join(instanceDir, "hc-state"),
+    xdgRuntimeDir: join(instanceDir, "run"),
+    startedAt: now,
+    updatedAt: now,
+  };
 }
 
 const INSTALL = ["service", "install", "--timeout-ms", "500"];
@@ -130,5 +260,91 @@ it("#215 3 想删 orca-board-verify/ 以外的东西（这份目录是指向外�
     saysWhy: true,
     serviceManagerCalls: [],
     left: files,
+  });
+});
+
+it("#1776 1、4 前台 serve 跑着时执行同名实例 --clean：进程退出、端口释放、--list 移除，同名实例能直接再起；兄弟实例不受影响", async () => {
+  const sb = await sandbox();
+  const target = await startForegroundServe(sb, "clean-serve", "clean-1");
+  const sibling = await startForegroundServe(sb, "keep-serve", "keep-1");
+  await plant(sibling.instanceDir, { "keep.txt": "keep" });
+
+  const clean = await runEntry(sb, ["--instance", "clean-serve", "--clean"]);
+  expect(clean.code, `${clean.stdout}\n${clean.stderr}`).toBe(0);
+
+  await vi.waitFor(async () => {
+    expect({
+      entryAlive: isPidAlive(target.entryPid),
+      boardAlive: isPidAlive(target.boardPid),
+      portOpen: await isPortListening(target.port),
+      dirExists: await exists(target.instanceDir),
+    }, `${clean.stdout}\n${clean.stderr}`).toEqual({
+      entryAlive: false,
+      boardAlive: false,
+      portOpen: false,
+      dirExists: false,
+    });
+  }, WAIT_OPTS);
+
+  const list = await runEntry(sb, ["--list"]);
+  expect(list.code, `${list.stdout}\n${list.stderr}`).toBe(0);
+  expect(list.stdout).not.toContain("clean-serve");
+  expect(list.stdout).toContain("keep-serve");
+
+  expect({
+    siblingEntryAlive: isPidAlive(sibling.entryPid),
+    siblingBoardAlive: isPidAlive(sibling.boardPid),
+    siblingPortOpen: await isPortListening(sibling.port),
+    siblingKeepFile: await readFile(join(sibling.instanceDir, "keep.txt"), "utf8"),
+  }).toEqual({
+    siblingEntryAlive: true,
+    siblingBoardAlive: true,
+    siblingPortOpen: true,
+    siblingKeepFile: "keep",
+  });
+
+  const restarted = await startForegroundServe(sb, "clean-serve", "clean-2");
+  expect(await isPortListening(restarted.port)).toBe(true);
+  restarted.stop();
+  sibling.stop();
+});
+
+it("#1776 2 实例记录里的进程号已被无关进程占用时，--clean 不误杀该进程", async () => {
+  const sb = await sandbox();
+  const decoy = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 60_000)"], { stdio: "ignore" });
+  const decoyPid = decoy.pid ?? -1;
+  expect(decoyPid).toBeGreaterThan(0);
+  spawnedPids.push(decoyPid);
+
+  const reusedDir = join(sb.verifyRoot, "reused-pid");
+  await writeInstanceRecord(reusedDir, makeFakeRecord(reusedDir, "reused-pid", decoyPid, decoyPid));
+
+  const clean = await runEntry(sb, ["--instance", "reused-pid", "--clean"]);
+  expect(clean.code, `${clean.stdout}\n${clean.stderr}`).toBe(0);
+  expect(isPidAlive(decoyPid)).toBe(true);
+  expect(await exists(reusedDir)).toBe(false);
+  killPidQuietly(decoyPid);
+});
+
+it("#1776 3 清不掉时 --clean 退出码非 0 并说明原因，不静静返回成功", async () => {
+  const sb = await sandbox();
+  const failingHc = join(sb.root, "fakebin", "hc-fail");
+  await writeFile(failingHc, `#!/bin/sh\nif [ "$1" = "server" ] && [ "$2" = "stop" ]; then\n  echo "mock stop failure" >&2\n  exit 3\nfi\nexit 0\n`, { encoding: "utf8", mode: 0o755 });
+  await chmod(failingHc, 0o755);
+
+  const stuckDir = join(sb.verifyRoot, "stuck-clean");
+  await plant(stuckDir, { "state/keep.txt": "keep" });
+
+  const clean = await runEntry(sb, ["--instance", "stuck-clean", "--clean"], { ORCA_HC_BIN: failingHc });
+  expect({
+    timedOut: clean.timedOut,
+    exitedNonZero: clean.code !== null && clean.code !== 0,
+    saysWhy: /failed to stop|mock stop failure/iu.test(clean.stderr),
+    dirKept: await exists(stuckDir),
+  }, `${clean.stdout}\n${clean.stderr}`).toEqual({
+    timedOut: false,
+    exitedNonZero: true,
+    saysWhy: true,
+    dirKept: true,
   });
 });
