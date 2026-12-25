@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ListAgentsOutputSchema,
   MarkAgentReadOutputSchema,
   ProjectIdSchema,
   SubscribePushOutputSchema,
@@ -10,20 +11,18 @@ import {
   type ProjectSummary,
 } from "@orca-board/contract";
 import { expect, vi } from "vitest";
-import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type {
-  HerdrClientHandlers,
-  HerdrClientPort,
+  HerdrListResult,
   HerdrMachineState,
   HerdrMachineView,
-  HerdrSnapshotPayload,
   HerdrStatus,
   HerdrTerminal,
 } from "../adapters/herdr-types.ts";
-import type { ApiResult, TestClock } from "../device-pairing-test-fixture.ts";
+import { createClock, type ApiResult } from "../device-pairing-test-fixture.ts";
 import { deviceApi, pairNamedDevice } from "../device-revoke-test-fixture.ts";
 import { startServer, type RunningServer } from "../index.ts";
-import { readMembers } from "./agent-machine-reachable-test-fixture.ts";
+import { terminal } from "../service/board-activity-1124-test-fixture.ts";
+import { FakeHerdrClient } from "../service/board-service-agent-writes-test-fixture.ts";
 import {
   createPushInbox,
   createSubscription,
@@ -34,6 +33,7 @@ import {
 } from "./alerts-push-inbox-test-fixture.ts";
 import { FAST_RULES, SETTLE } from "./alerts-server-test-fixture.ts";
 import { BoardStream } from "./project-other-group-upgrade-test-fixture.ts";
+import { call, okJson, onCleanup, runCleanups } from "./work-group-server-test-fixture.ts";
 
 export interface AgentHandle {
   readonly address: string;
@@ -79,14 +79,11 @@ export interface StatusUpdateInput {
 function buildSeedTerminal(seed: BackgroundTerminalSeed, index: number, workDir: string): HerdrTerminal {
   const pid = 710_000 + index;
   const nowMs = Date.now();
-  return {
-    address: seed.address,
+  return terminal(seed.address, {
     name: seed.name,
     parent: seed.parent ?? null,
     labels: { ...(seed.labels ?? {}) },
-    argv: ["claude"],
     cwd: workDir,
-    state: "live",
     created_ms: nowMs - 60_000,
     title: "Verify background task handling",
     turn: seed.turn ?? 0,
@@ -98,7 +95,7 @@ function buildSeedTerminal(seed: BackgroundTerminalSeed, index: number, workDir:
     status_ms: seed.status !== null ? nowMs - 20_000 : null,
     ...(seed.records !== undefined ? { records: { ...seed.records } } : {}),
     foreground: { pid, name: "claude", argv: ["claude"], cwd: workDir },
-  };
+  });
 }
 
 function toMachineView(name: string, state: HerdrMachineState): HerdrMachineView {
@@ -112,51 +109,30 @@ function toMachineView(name: string, state: HerdrMachineState): HerdrMachineView
   };
 }
 
-export class BackgroundStatusCore {
-  private handlers: HerdrClientHandlers | null = null;
-  private seq = 1;
+export class BackgroundStatusCore extends FakeHerdrClient {
   private listFailure: Error | null = null;
-  private readonly terminals = new Map<string, HerdrTerminal>();
-  private readonly machineStates = new Map<string, HerdrMachineState>();
+  private snapshotSeq = 1_000;
 
   constructor(
     seeds: readonly BackgroundTerminalSeed[],
     machines: Readonly<Record<string, HerdrMachineState>>,
     workDir: string,
   ) {
-    seeds.forEach((seed, index) => {
-      this.terminals.set(seed.address, buildSeedTerminal(seed, index, workDir));
-    });
-    for (const [name, state] of Object.entries(machines)) {
-      this.machineStates.set(name, state);
-    }
+    super(
+      Object.entries(machines).map(([name, state]) => toMachineView(name, state)),
+      seeds.map((seed, index) => buildSeedTerminal(seed, index, workDir)),
+    );
   }
 
-  readonly client: HerdrClientPort = {
-    start: async (handlers) => {
-      this.handlers = handlers;
-      await handlers.onSnapshot(this.snapshot("initial"));
-    },
-    listTerminals: () => {
-      if (this.listFailure !== null) {
-        return Promise.reject(this.listFailure);
-      }
-      return Promise.resolve({
-        terminals: [...this.terminals.values()],
-        hidden_finished: 0,
-        machines: this.machineViews(),
-      });
-    },
-    listMachines: () => Promise.resolve(this.machineViews()),
-    execOnMachine: () => Promise.resolve(fakeHcExecResult()),
-    isConnected: () => true,
-    close: () => Promise.resolve(),
-  };
+  override listTerminals(): Promise<HerdrListResult> {
+    return this.listFailure !== null ? Promise.reject(this.listFailure) : super.listTerminals();
+  }
 
   async reportStatus(address: string, input: StatusUpdateInput): Promise<void> {
-    const current = this.terminals.get(address);
-    if (current === undefined || this.handlers === null) {
-      throw new Error(`missing terminal ${address} or core not started`);
+    const index = this.terminals.findIndex((item) => item.address === address);
+    const current = this.terminals[index];
+    if (current === undefined) {
+      throw new Error(`missing terminal ${address}`);
     }
     const leavingWorking = current.status?.state === "working" && input.status?.state !== "working";
     const nextTurn = leavingWorking ? current.turn + 1 : current.turn;
@@ -174,32 +150,26 @@ export class BackgroundStatusCore {
     } else {
       delete nextTerminal.records;
     }
-    this.terminals.set(address, nextTerminal);
-    this.seq += 1;
-    await this.handlers.onEvent({
-      seq: this.seq,
-      type: "status",
-      terminal: address,
-      data: {
-        status: input.status,
-        ...(input.records !== undefined ? { records: { ...input.records } } : {}),
-        reported,
-        status_ms: statusMs,
-      },
+    this.terminals[index] = nextTerminal;
+    await this.emit("status", address, {
+      status: input.status,
+      ...(input.records !== undefined ? { records: { ...input.records } } : {}),
+      reported,
+      status_ms: statusMs,
     });
     if (leavingWorking) {
-      this.seq += 1;
-      await this.handlers.onEvent({
-        seq: this.seq,
-        type: "turn",
-        terminal: address,
-        data: { turn: nextTurn, state: input.status?.state ?? null },
-      });
+      await this.emit("turn", address, { turn: nextTurn, state: input.status?.state ?? null });
     }
   }
 
   setMachineState(name: string, state: HerdrMachineState): void {
-    this.machineStates.set(name, state);
+    const view = toMachineView(name, state);
+    const index = this.machines.findIndex((item) => item.name === name);
+    if (index >= 0) {
+      this.machines[index] = view;
+    } else {
+      this.machines.push(view);
+    }
   }
 
   failListTerminals(error: Error | null): void {
@@ -210,33 +180,14 @@ export class BackgroundStatusCore {
     if (this.handlers === null) {
       throw new Error("core not started");
     }
-    this.seq += 1;
-    await this.handlers.onSnapshot(this.snapshot("reconnect"));
+    this.snapshotSeq += 1;
+    await this.handlers.onSnapshot({
+      source: "reconnect",
+      seq: this.snapshotSeq,
+      terminals: this.terminals,
+      machines: this.machines,
+    });
   }
-
-  private machineViews(): HerdrMachineView[] {
-    return [...this.machineStates.entries()].map(([name, state]) => toMachineView(name, state));
-  }
-
-  private snapshot(source: "initial" | "reconnect"): HerdrSnapshotPayload {
-    return {
-      source,
-      seq: this.seq,
-      terminals: [...this.terminals.values()],
-      machines: this.machineViews(),
-    };
-  }
-}
-
-function createOffsetClock(): TestClock {
-  let offsetMs = 0;
-  return {
-    now: () => new Date(Date.now() + offsetMs),
-    advance: (ms) => {
-      offsetMs += ms;
-    },
-    offsetIso: (ms) => new Date(Date.now() + offsetMs + ms).toISOString(),
-  };
 }
 
 export interface BackgroundStatusEnv {
@@ -252,19 +203,15 @@ export interface BootBackgroundStatusOptions {
   readonly machines?: Readonly<Record<string, HerdrMachineState>>;
 }
 
-const cleanups: Array<() => void | Promise<void>> = [];
-
-export async function stopBackgroundStatusEnvs(): Promise<void> {
-  while (cleanups.length > 0) {
-    await cleanups.pop()?.();
-  }
+export function stopBackgroundStatusEnvs(): Promise<void> {
+  return runCleanups();
 }
 
 export async function bootBackgroundStatusServer(
   options: BootBackgroundStatusOptions,
 ): Promise<BackgroundStatusEnv> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-bg-status-")));
-  cleanups.push(() => {
+  onCleanup(() => {
     rmSync(root, { recursive: true, force: true });
   });
   const workDir = join(root, "meadow-app");
@@ -276,7 +223,7 @@ export async function bootBackgroundStatusServer(
 
   const core = new BackgroundStatusCore(options.seeds, options.machines ?? {}, workDir);
   const inbox = createPushInbox();
-  const clock = createOffsetClock();
+  const clock = createClock();
   const server = await startServer({
     configOptions: {
       env: {
@@ -287,7 +234,7 @@ export async function bootBackgroundStatusServer(
       homeDir,
       readFileText: () => FAST_TOML,
     },
-    herdrClient: core.client,
+    herdrClient: core,
     projectResolver: {
       resolveProject: () => Promise.resolve(PROJECT),
       clearCache: () => undefined,
@@ -301,7 +248,7 @@ export async function bootBackgroundStatusServer(
       rules: FAST_RULES,
     },
   });
-  cleanups.push(() => server.stop());
+  onCleanup(() => server.stop());
 
   const paired = await pairNamedDevice(server, clock, "PocketPhone");
   const phone = createSubscription("web.push.apple.com", "pocket-phone");
@@ -313,7 +260,7 @@ export async function bootBackgroundStatusServer(
   parseJson(subRes.text, SubscribePushOutputSchema);
 
   const stream = await BoardStream.open(server, null);
-  cleanups.push(() => {
+  onCleanup(() => {
     stream.close();
   });
   await vi.waitFor(() => {
@@ -327,8 +274,10 @@ export async function readAgentOnServer(
   env: BackgroundStatusEnv,
   agentId: string,
 ): Promise<AgentSummary> {
-  const members = await readMembers(env.server);
-  const agent = members.get(agentId);
+  const listed = ListAgentsOutputSchema.parse(
+    okJson(await call(env.server, "GET", "/agents"), "agents.list"),
+  );
+  const agent = listed.projects.flatMap((project) => project.agents).find((item) => item.id === agentId);
   if (agent === undefined) {
     throw new Error(`agent ${agentId} not listed on /api/agents`);
   }
@@ -339,18 +288,16 @@ export async function markAgentReadOverHttp(
   env: BackgroundStatusEnv,
   agentId: string,
 ): Promise<void> {
-  const res = await deviceApi(
-    env.server,
-    "POST",
-    `/agents/${encodeURIComponent(agentId)}/read`,
-    { token: env.server.ownerToken, body: {} },
+  MarkAgentReadOutputSchema.parse(
+    okJson(
+      await call(env.server, "POST", `/agents/${encodeURIComponent(agentId)}/read`, {}),
+      "agents.markRead",
+    ),
   );
-  expect(res.status).toBe(200);
-  parseJson(res.text, MarkAgentReadOutputSchema);
 }
 
 export function callOwnerGet(env: BackgroundStatusEnv, path: string): Promise<ApiResult> {
-  return deviceApi(env.server, "GET", path, { token: env.server.ownerToken });
+  return call(env.server, "GET", path);
 }
 
 export async function waitForDecryptedPushes(
