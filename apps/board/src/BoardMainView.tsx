@@ -260,14 +260,8 @@ function canOpenMobileDrawer(props: BoardMainViewProps, hasActiveIssue: boolean)
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
   const alertReturnFocusRef = useRef<HTMLElement | null>(null);
-  const closeDrawer = useCallback((): void => {
-    alertReturnFocusRef.current = null;
-    setIsDrawerOpen(false);
-  }, []);
-  const openDrawer = useCallback((): void => {
-    alertReturnFocusRef.current = null;
-    setIsDrawerOpen(true);
-  }, []);
+  const closeDrawer = useCallback((): void => { setIsDrawerOpen(false); }, []);
+  const openDrawer = useCallback((): void => { setIsDrawerOpen(true); }, []);
   const openDrawerFromAlert = useCallback((trigger?: HTMLElement | null): void => {
     alertReturnFocusRef.current = trigger ?? null;
     setIsDrawerOpen(true);
@@ -278,7 +272,8 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const { subpages, navHandlers, listProps, handleOpenIssueAgent, recentErrorsContextValue } = useMainListModel(props, closeDrawer, markPendingFocus);
   const activeIssue = props.activeMainPage === "issues" ? subpages.selectedIssue : null;
   const canOpenDrawer = canOpenMobileDrawer(props, activeIssue !== null);
-  const canOpenDrawerFromAlert = canOpenDrawer || (!props.isWideViewport && props.isAuthenticated && activeIssue !== null);
+  const canOpenIssueDetailAlertDrawer = !props.isWideViewport && props.isAuthenticated && activeIssue !== null;
+  const canOpenDrawerFromAlert = canOpenDrawer || canOpenIssueDetailAlertDrawer;
   if (!canOpenDrawerFromAlert && isDrawerOpen) setIsDrawerOpen(false);
   useSwipeOpenDrawer({ containerRef: stageRef, enabled: !props.isWideViewport && canOpenDrawer && !isDrawerOpen, onOpenDrawer: openDrawer });
   const currentAgentId = resolveCurrentVisibleAgentId({ activeMainPage: props.activeMainPage, hasDevicesView: (props.devicesView ?? null) !== null, selection: props.selection });
@@ -299,7 +294,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   return (
     <RecentErrorsNavigationContext value={recentErrorsContextValue}>
       <MobileDrawerContext value={canOpenDrawer ? drawerController : null}>
-        <AlertMobileDrawerContext value={canOpenDrawerFromAlert ? openDrawerFromAlert : null}>
+        <AlertMobileDrawerContext value={canOpenIssueDetailAlertDrawer ? openDrawerFromAlert : null}>
           {fullScreenView ?? (
             <div className="board-workspace" data-testid="board-workspace">
               {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
@@ -316,7 +311,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
               waitingAgentCount={props.snapshot.waitingAgentCount}
               isDisconnected={props.isDisconnected}
               recentErrors={headerRecentErrors}
-              finalFocusElementRef={canOpenDrawerFromAlert ? alertReturnFocusRef : undefined}
+              finalFocusElementRef={canOpenIssueDetailAlertDrawer ? alertReturnFocusRef : undefined}
             >
               {renderListColumnBody(props, listProps, false)}
             </BoardListDrawer>
