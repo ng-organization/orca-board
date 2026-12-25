@@ -7,7 +7,7 @@ import { settleFrames } from "../board-composer-test-fixture.ts";
 import { setSafeAreaInsets } from "../board-u15-test-fixture.ts";
 import { BARS, measureBar, settleMotion, type MeasuredBar } from "./board-bottom-bar-test-fixture.ts";
 
-export type SimulatedDeviceIdentity = "iphone-standalone" | "ipad-standalone" | "iphone-safari" | "board-mobile-browser";
+type SimulatedDeviceIdentity = "iphone-standalone" | "ipad-standalone" | "iphone-safari" | "board-mobile-browser";
 
 export interface IosViewportSpec {
   readonly id: string;
