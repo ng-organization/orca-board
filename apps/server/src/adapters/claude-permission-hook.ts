@@ -307,5 +307,13 @@ if (isExecutedAsEntrypoint()) {
     now: () => Date.now(),
     makeRequestId: () => `req:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
     signal: ac.signal,
-  }).then(() => { process.exitCode = 0; }, (err: unknown) => { process.exitCode = err instanceof Error ? 0 : 0; });
+  }).then(
+    () => {
+      process.exitCode = 0;
+    },
+    () => {
+      process.exitCode = 0;
+      return { ok: false, reason: "hook_entrypoint_failed" };
+    },
+  );
 }

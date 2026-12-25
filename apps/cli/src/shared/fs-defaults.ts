@@ -84,12 +84,21 @@ export async function defaultStatFileOutcome(
   }
 }
 
-export async function defaultFileExists(filePath: string): Promise<boolean> {
+async function checkFileAccessOutcome(
+  filePath: string,
+): Promise<
+  | { readonly ok: true }
+  | { readonly ok: false; readonly kind: "not_found" | "fs_error"; readonly code: string }
+> {
   try {
     await access(filePath);
-    return true;
+    return { ok: true };
   } catch (err: unknown) {
-    const failure = classifyFsFailure(err);
-    return failure.kind === "not_found" ? false : false;
+    return classifyFsFailure(err);
   }
+}
+
+export async function defaultFileExists(filePath: string): Promise<boolean> {
+  const outcome = await checkFileAccessOutcome(filePath);
+  return outcome.ok;
 }

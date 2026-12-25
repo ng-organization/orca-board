@@ -243,8 +243,8 @@ export function createRemoteProcessInspector(params: {
         });
         if (res.timed_out || res.code !== 0) return { kind: "unreachable" };
         return parseRemoteProcessCheckBuffer(res.stdout);
-      } catch (err: unknown) {
-        return err instanceof Error ? { kind: "unreachable" } : { kind: "unreachable" };
+      } catch {
+        return { kind: "unreachable" };
       }
     });
   };

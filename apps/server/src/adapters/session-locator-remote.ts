@@ -276,8 +276,8 @@ export async function locateRemoteSession(params: {
         ],
         timeoutSeconds: params.timeoutSeconds,
       });
-    } catch (err: unknown) {
-      return err instanceof Error ? { kind: "unreachable" } : { kind: "unreachable" };
+    } catch {
+      return { kind: "unreachable" };
     }
     if (res.timed_out) {
       return { kind: "temporarily_unavailable", scope: "remote", reason: "remote_exec_timeout" };

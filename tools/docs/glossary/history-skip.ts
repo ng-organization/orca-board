@@ -224,12 +224,14 @@ async function runGitStdoutOrNull(cwd: string, args: readonly string[]): Promise
   return outcome.ok ? outcome.stdout : null;
 }
 
-function decodeUtf8OrNull(buffer: Buffer): string | null {
-  if (buffer.includes(0)) return null;
+function decodeUtf8(
+  buffer: Buffer,
+): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly reason: "contains_nul" | "invalid_utf8" } {
+  if (buffer.includes(0)) return { ok: false, reason: "contains_nul" };
   try {
-    return UTF8_DECODER_FATAL.decode(buffer);
-  } catch (err: unknown) {
-    return formatUnknownError(err).length >= 0 ? null : null;
+    return { ok: true, text: UTF8_DECODER_FATAL.decode(buffer) };
+  } catch {
+    return { ok: false, reason: "invalid_utf8" };
   }
 }
 
@@ -249,7 +251,8 @@ export async function resolveExplicitGlossaryBase(cwd: string, rawBase: string):
   if (!verified.ok) {
     throw new Error(`无法解析 --base 指定的提交 "${candidate}"（${verified.detail}），已拒绝回退到 merge-base。`);
   }
-  const oid = decodeUtf8OrNull(verified.stdout)?.trim() ?? "";
+  const decodedOid = decodeUtf8(verified.stdout);
+  const oid = decodedOid.ok ? decodedOid.text.trim() : "";
   if (!HEX_OID_RE.test(oid) || ALL_ZERO_OID_RE.test(oid)) {
     throw new Error(`解析 --base "${candidate}" 未返回有效提交哈希，已拒绝回退到 merge-base。`);
   }
@@ -306,9 +309,11 @@ export function createGitBaseFileReader(
 
     let cached = blobContentCache.get(blobSha);
     if (cached === undefined) {
-      cached = runGitStdoutOrNull(cwd, ["cat-file", "blob", blobSha]).then((buf) =>
-        buf === null ? null : decodeUtf8OrNull(buf),
-      );
+      cached = runGitStdoutOrNull(cwd, ["cat-file", "blob", blobSha]).then((buf) => {
+        if (buf === null) return null;
+        const decoded = decodeUtf8(buf);
+        return decoded.ok ? decoded.text : null;
+      });
       blobContentCache.set(blobSha, cached);
     }
     return cached;
