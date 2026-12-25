@@ -252,6 +252,9 @@ interface MdastNode {
   type?: string;
   url?: string;
   value?: string;
+  data?: {
+    readonly hProperties?: Readonly<Record<string, unknown>>;
+  };
   position?: {
     readonly start?: MdastPositionPoint;
     readonly end?: MdastPositionPoint;
@@ -299,6 +302,7 @@ function segmentsToMdastNodes(text: string): MdastNode[] {
       return {
         type: "link",
         url: segment.value,
+        data: { hProperties: { href: segment.value } },
         children: [{ type: "text", value: segment.value }],
       };
     }
