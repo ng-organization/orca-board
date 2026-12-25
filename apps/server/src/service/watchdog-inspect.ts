@@ -158,6 +158,10 @@ async function collectAiTerminals(options: WatchdogInspectOptions): Promise<Coll
     });
     if (provider === null) return [];
     const agent = boardAgents.get(terminalId);
+    const waitingForBackground =
+      agent !== undefined && (terminal.status?.state === "done" || terminal.status?.state === "idle")
+        ? agent.status === "working"
+        : undefined;
     return [{
       terminalId,
       name: agent?.name ?? terminal.labels[ORCA_NAME_LABEL] ?? terminal.name ?? terminal.address,
@@ -167,6 +171,7 @@ async function collectAiTerminals(options: WatchdogInspectOptions): Promise<Coll
         // The board's "waiting on own background" comes from these judgements and must not feed back into them.
         waitingOn: agent?.waitingOn?.kind === "own_background" ? null : (agent?.waitingOn ?? null),
         onThisMachine: machineCode === LOCAL_MACHINE_CODE,
+        ...(waitingForBackground !== undefined ? { waitingForBackground } : {}),
       },
     }];
   });

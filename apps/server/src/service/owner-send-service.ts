@@ -308,7 +308,10 @@ class OwnerSendServiceImpl implements OwnerSendService {
       return mapPutOrSendRpcError(err, target.fresh, this.options.boardService.getAgentRuntime(input.agentId), input.expectedStatus);
     }
     this.options.stagedImages.markUsed(imageIds);
-    const isWorking = target.fresh.summary.status === "working" || ifStatus === "working";
+    const isWorking =
+      herdrState !== undefined
+        ? herdrState === "working"
+        : target.fresh.summary.status === "working";
     const deliveryState = isWorking || sendOutcome.started === false ? "queued" : "delivered";
     const deliveryTracking = trackDelivery ? ("tracked" as const) : ("unverified" as const);
     if (trackDelivery) this.options.conversationService.nudgeAfterSend(input.agentId, target.watermark.sessionId);
