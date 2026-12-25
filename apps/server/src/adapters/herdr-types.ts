@@ -264,7 +264,8 @@ export interface HerdrKeysParams {
 export interface HerdrReadParams {
   readonly terminal: string;
   readonly lines?: number;
-  readonly timeoutMs?: number;
+  /** Internal queue lane hint so background question polls do not block interactive screen checks. */
+  readonly background?: boolean;
 }
 
 export interface HerdrPutParams {

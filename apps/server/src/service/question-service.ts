@@ -66,7 +66,8 @@ class QuestionServiceImpl implements QuestionService {
       isAgentHookActive: (agentId) => this.activeHookAgents().has(agentId),
       rereadAgent: (agentId) => this.readObserved(this.now().toISOString(), agentId),
       peekAnswerableId: (observed) => this.observedTracker.peekAnswerableId(observed),
-      onCardChanged: (questionId) => {
+      onCardChanged: (questionId, agentId) => {
+        this.slowScreenReads.dropReady(agentId);
         this.options.boardService.notifyQuestionsChanged?.(
           "registered",
           questionId,
@@ -308,7 +309,7 @@ class QuestionServiceImpl implements QuestionService {
   async readPendingQuestionIdForAgent(agentId: AgentId): Promise<QuestionId | null> {
     const held = this.findPendingQuestionIdForAgent(agentId);
     if (held !== null && this.records.has(held)) return held;
-    return this.observedTracker.peekAnswerableId(await this.readObserved(this.now().toISOString(), agentId, true));
+    return this.observedTracker.peekAnswerableId(await this.readObserved(this.now().toISOString(), agentId));
   }
 
   async listQuestions(): Promise<ListQuestionsOutput> {
