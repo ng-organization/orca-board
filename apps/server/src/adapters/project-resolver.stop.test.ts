@@ -1,7 +1,8 @@
 // 停后台时认到一半：在跑的那条命令做完后不起下一条（首次识别、远端机器两路；后台重核那一路见 stop.integration）。
 import { LOCAL_MACHINE_CODE } from "@orca-board/contract";
 import { expect, it } from "vitest";
-import type { HerdrClientPort, HerdrExecResult } from "./herdr-types.ts";
+import { fakeHcExecResult } from "./herdr-exec-test-fixture.ts";
+import type { HerdrClientPort } from "./herdr-types.ts";
 import { createNoopLogger } from "./logger.ts";
 import { createProjectResolver } from "./project-resolver.ts";
 
@@ -17,9 +18,7 @@ it.each([
     await gate.promise;
     return value;
   };
-  const remoteAnswer: HerdrExecResult = {
-    code: 0, stdout: Buffer.from("/work/widgets/.git\n"), stderr: Buffer.alloc(0), truncated: false, timed_out: false, ms: 1,
-  };
+  const remoteAnswer = fakeHcExecResult({ stdout: "/work/widgets/.git\n" });
   const herdrClient: HerdrClientPort = {
     start: () => Promise.resolve(),
     listTerminals: () => Promise.resolve({ terminals: [], hidden_finished: 0, machines: [] }),
