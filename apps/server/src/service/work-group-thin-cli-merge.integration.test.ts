@@ -74,3 +74,16 @@ it("thin-cli exits non-zero when waiting is returned without --no-wait, and exit
   expect(asyncMode.stdout).toContain('"waiting"');
   expect(bodies).toEqual([{ pr: 42, waitMinutes: 7 }, { pr: 42, wait: false }]);
 });
+
+it("thin-cli forwards --move-forward, --jump, and --confirm-jump flags to the merge endpoint", async () => {
+  const { apiUrl, bodies } = await startWaitingStub();
+  const moved = await runThin(apiUrl, ["work-group", "merge", "--group", GROUP, "--pr", "42", "--no-wait", "--move-forward"]);
+  expect(moved.code).toBe(0);
+  const jumped = await runThin(apiUrl, ["work-group", "merge", "--group", GROUP, "--pr", "42", "--no-wait", "--jump", "--confirm-jump"]);
+  expect(jumped.code).toBe(0);
+  expect(bodies).toEqual([
+    { pr: 42, wait: false, moveForward: true },
+    { pr: 42, wait: false, jump: true, confirmJump: true },
+  ]);
+});
+

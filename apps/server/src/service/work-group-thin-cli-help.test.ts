@@ -23,3 +23,11 @@ it("--help 列的跟它真认的命令一个不差", () => {
 it("整份脚本当一个命令参数传得过去（Linux 单个参数上限 128 KiB）", () => {
   expect(Buffer.byteLength(buildThinOrcaCliScript())).toBeLessThan(100 * 1024);
 });
+
+it("帮助文字写清往前排要等在跑的跑完、真插队会让在跑的重跑一遍", () => {
+  expect(CLI_HELP_SECTION).toMatch(/--move-forward/);
+  expect(CLI_HELP_SECTION).toMatch(/wait|等.*跑完/iu);
+  expect(CLI_HELP_SECTION).toMatch(/--jump/);
+  expect(CLI_HELP_SECTION).toMatch(/rerun|restart|re-run|重跑|打断/iu);
+});
+

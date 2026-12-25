@@ -6,13 +6,16 @@
 //   不占剧本。
 // - 其他调用一律退出 1。
 // 测试中途可以 replan() 换剧本（「已合过」默认保留，两张表都从头读），用来模拟 GitHub 上 PR 状态变化。
-import { mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
-import { createGithubMergeAdapter, type GithubMergeAdapter } from "../adapters/github-merge.ts";
+import { createGithubMergeAdapter, type GithubMergeAdapter, type GithubMergeAdapterOptions } from "../adapters/github-merge.ts";
 import {
+  BASE_SHA,
+  HEAD_SHA,
+  MERGE_PR,
   MERGE_REPO_SLUG,
   graphqlReply,
   type PrStateFixture,
@@ -142,8 +145,13 @@ export function createFakeGithub(script: GhScript): FakeGithub {
 }
 
 /** 真适配器：gh 指向假 GitHub，退避 sleep 立即返回；适配器的调用要等 gh 进程退出才有结果，每次都记给假 GitHub。 */
-export function adapterFor(github: FakeGithub): GithubMergeAdapter {
-  const adapter = createGithubMergeAdapter({ ghCommand: github.command, timeoutMs: 4_000, sleep: () => Promise.resolve() });
+export function adapterFor(github: FakeGithub, options: Omit<GithubMergeAdapterOptions, "ghCommand"> = {}): GithubMergeAdapter {
+  const adapter = createGithubMergeAdapter({
+    ghCommand: github.command,
+    timeoutMs: 4_000,
+    sleep: () => Promise.resolve(),
+    ...options,
+  });
   return {
     inspectPullRequestMergeState: (params) => github.track(adapter.inspectPullRequestMergeState(params)),
     executePullRequestMerge: (params) => github.track(adapter.executePullRequestMerge(params)),
@@ -206,4 +214,279 @@ export const PR = {
 /** 非合并队列仓库、检查全绿的 PR（allowed 为仓库允许的合入方式）。 */
 export function directGreen(allowed?: readonly ("rebase" | "squash" | "merge")[]): ScriptedReply {
   return prState({ requiresMergeQueue: false, rollupState: "SUCCESS", checks: GREEN_ROLLUP }, allowed);
+}
+
+// ---------- 合并队列状态机扩展（#1377） ----------
+
+export type QueueEntryState = "LOCKED" | "AWAITING_CHECKS" | "QUEUED" | "MERGEABLE" | "UNMERGEABLE";
+
+export interface QueueEntryFixture {
+  readonly prNumber: number;
+  readonly state: QueueEntryState;
+  readonly headRefOid?: string;
+}
+
+export interface QueueScript {
+  readonly entries: readonly QueueEntryFixture[];
+  readonly requiresMergeQueue?: boolean;
+  /** dequeue 指定 PR 时，顺手把目标 PR 翻成 AWAITING_CHECKS（模拟挪到一半前面有一张正好开跑）。 */
+  readonly startRunningOnDequeue?: Readonly<Record<string, number>>;
+  /** 对指定 PR 的前 N 次 enqueuePullRequest 返回非限流错误。 */
+  readonly failReenqueueFor?: Readonly<Record<string, number>>;
+  /** 前 N 次 enqueuePullRequest 返回 HTTP 403 限流错误。 */
+  readonly rateLimitRemaining?: number;
+  /** 可选覆盖目标 PR 的 headRefOid（默认 HEAD_SHA）。 */
+  readonly targetHeadOid?: string;
+}
+
+export interface QueueEntrySnapshot {
+  readonly prNumber: number;
+  readonly position: number;
+  readonly state: QueueEntryState;
+}
+
+export interface QueueFakeGithub extends FakeGithub {
+  entries(): readonly QueueEntrySnapshot[];
+  cancelledRuns(): readonly number[];
+  dequeueCalls(): readonly (readonly string[])[];
+  enqueueCalls(): readonly (readonly string[])[];
+  mutateEntries(fn: (entries: QueueEntrySnapshot[]) => QueueEntrySnapshot[]): void;
+}
+
+const QueueEntrySnapshotSchema = z.object({
+  prNumber: z.number().int().positive(),
+  position: z.number().int().positive(),
+  state: z.enum(["LOCKED", "AWAITING_CHECKS", "QUEUED", "MERGEABLE", "UNMERGEABLE"]),
+});
+const QueueStateFileSchema = z.object({
+  entries: z.array(QueueEntrySnapshotSchema),
+  cancelledRuns: z.array(z.number().int().positive()),
+  mergedPrs: z.array(z.number().int().positive()),
+  failReenqueueFor: z.record(z.string(), z.number().int().min(0)),
+  rateLimitRemaining: z.number().int().min(0),
+  startRunningOnDequeue: z.record(z.string(), z.number().int().positive()),
+  requiresMergeQueue: z.boolean(),
+  targetHeadOid: z.string(),
+});
+
+const QUEUE_FAKE_GH_BODY = String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(path.join(DIR, "argv.jsonl"), JSON.stringify(args) + "\n");
+const statePath = path.join(DIR, "queue.json");
+const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+const RUNNING = new Set(["LOCKED", "AWAITING_CHECKS"]);
+function save() {
+  state.entries = state.entries.map((entry, idx) => ({ ...entry, position: idx + 1 }));
+  const tmp = statePath + "." + process.pid + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(state));
+  fs.renameSync(tmp, statePath);
+}
+function flagValue(key) {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if ((arg === "-f" || arg === "-F") && args[i + 1] && args[i + 1].startsWith(key + "=")) {
+      return args[i + 1].slice(key.length + 1);
+    }
+    if (arg.startsWith("-f" + key + "=")) return arg.slice(key.length + 3);
+    if (arg.startsWith("-F" + key + "=")) return arg.slice(key.length + 3);
+  }
+  return undefined;
+}
+function parsePrFromId(raw) {
+  if (!raw) return null;
+  const match = String(raw).match(/(\d+)$/);
+  return match ? Number(match[1]) : null;
+}
+function prPayload(prNumber) {
+  const entry = state.entries.find((e) => e.prNumber === prNumber) || null;
+  const isMerged = state.mergedPrs.includes(prNumber);
+  const headRefOid = state.targetHeadOid || ${JSON.stringify(HEAD_SHA)};
+  const queue = state.requiresMergeQueue ? {
+    id: "MQ_kwDOAcmeWidgets",
+    url: "https://github.com/${MERGE_REPO_SLUG}/queue/main",
+    configuration: { mergeMethod: "SQUASH" },
+    entries: {
+      nodes: state.entries.map((e) => ({
+        position: e.position,
+        state: e.state,
+        pullRequest: { id: "PR_" + e.prNumber, number: e.prNumber },
+      })),
+    },
+  } : null;
+  const rollup = {
+    state: "SUCCESS",
+    contexts: {
+      pageInfo: { hasNextPage: false },
+      nodes: [{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://github.com/${MERGE_REPO_SLUG}/actions/runs/7001/job/1", isRequired: true }],
+    },
+  };
+  return {
+    data: {
+      repository: {
+        rebaseMergeAllowed: true,
+        squashMergeAllowed: true,
+        mergeCommitAllowed: true,
+        autoMergeAllowed: true,
+        mergeQueue: queue,
+        pullRequest: {
+          id: "PR_" + prNumber,
+          number: prNumber,
+          url: "https://github.com/${MERGE_REPO_SLUG}/pull/" + prNumber,
+          state: isMerged ? "MERGED" : "OPEN",
+          headRefOid,
+          baseRefName: "main",
+          baseRef: { name: "main" },
+          isMergeQueueEnabled: state.requiresMergeQueue,
+          isInMergeQueue: entry !== null,
+          mergeQueueEntry: entry ? { state: entry.state, position: entry.position } : null,
+          autoMergeRequest: null,
+          mergeQueue: queue,
+          statusCheckRollup: rollup,
+          mergeable: "MERGEABLE",
+          mergeStateStatus: "CLEAN",
+          commits: {
+            totalCount: 1,
+            pageInfo: { hasNextPage: false, hasPreviousPage: false, startCursor: null, endCursor: null },
+            nodes: [{ commit: { oid: headRefOid, parents: { totalCount: 1, nodes: [{ oid: ${JSON.stringify(BASE_SHA)} }] } } }],
+          },
+        },
+      },
+    },
+  };
+}
+let reply = { exitCode: 1, stderr: "fake gh: unexpected call: " + args.join(" ") + "\n" };
+if (args[0] === "api" && args.includes("graphql")) {
+  const query = flagValue("query") || "";
+  if (query.includes("dequeuePullRequest")) {
+    const rawId = flagValue("id") || flagValue("pullRequestId") || (query.match(/id\s*:\s*"([^"]+)"/) || [])[1];
+    const prNumber = parsePrFromId(rawId);
+    const idx = state.entries.findIndex((e) => e.prNumber === prNumber);
+    if (idx >= 0) {
+      const removed = state.entries[idx];
+      if (RUNNING.has(removed.state) && !state.cancelledRuns.includes(removed.prNumber)) {
+        state.cancelledRuns.push(removed.prNumber);
+      }
+      state.entries.splice(idx, 1);
+      const flipTarget = state.startRunningOnDequeue[String(prNumber)];
+      if (flipTarget !== undefined) {
+        const nextRunning = state.entries.find((e) => e.prNumber === flipTarget);
+        if (nextRunning && !RUNNING.has(nextRunning.state)) nextRunning.state = "AWAITING_CHECKS";
+      }
+      save();
+      reply = { exitCode: 0, stdout: JSON.stringify({ data: { dequeuePullRequest: { mergeQueueEntry: { position: removed.position, state: removed.state } } } }) };
+    } else {
+      reply = { exitCode: 1, stderr: "GraphQL: pull request not in merge queue: " + prNumber + "\n" };
+    }
+  } else if (query.includes("enqueuePullRequest")) {
+    const rawId = flagValue("pullRequestId") || flagValue("id") || (query.match(/pullRequestId\s*:\s*"([^"]+)"/) || [])[1];
+    const prNumber = parsePrFromId(rawId);
+    const jumpVal = flagValue("jump");
+    const isJump = jumpVal === "true" || /jump\s*:\s*true\b/.test(query);
+    if (state.rateLimitRemaining > 0) {
+      state.rateLimitRemaining -= 1;
+      save();
+      reply = { exitCode: 1, stderr: "HTTP 403: API rate limit exceeded\n" };
+    } else if (prNumber !== null && (state.failReenqueueFor[String(prNumber)] || 0) > 0) {
+      state.failReenqueueFor[String(prNumber)] -= 1;
+      save();
+      reply = { exitCode: 1, stderr: "HTTP 500: Internal Server Error\n" };
+    } else if (prNumber !== null) {
+      state.entries = state.entries.filter((e) => e.prNumber !== prNumber);
+      if (isJump) {
+        for (const e of state.entries) {
+          if (RUNNING.has(e.state) && !state.cancelledRuns.includes(e.prNumber)) {
+            state.cancelledRuns.push(e.prNumber);
+          }
+        }
+        state.entries.unshift({ prNumber, position: 1, state: "AWAITING_CHECKS" });
+      } else {
+        state.entries.push({ prNumber, position: state.entries.length + 1, state: "QUEUED" });
+      }
+      save();
+      const added = state.entries.find((e) => e.prNumber === prNumber);
+      reply = { exitCode: 0, stdout: JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: { position: added.position, state: added.state } } } }) };
+    }
+  } else {
+    const prNum = Number(flagValue("number") || ${String(MERGE_PR)});
+    reply = { exitCode: 0, stdout: JSON.stringify(prPayload(prNum)) };
+  }
+} else if (args[0] === "pr" && args[1] === "merge") {
+  const prNum = Number(args[2] || ${String(MERGE_PR)});
+  if (state.requiresMergeQueue) {
+    if (!state.entries.some((e) => e.prNumber === prNum)) {
+      state.entries.push({ prNumber: prNum, position: state.entries.length + 1, state: "QUEUED" });
+      save();
+    }
+    reply = { exitCode: 0 };
+  } else {
+    if (!state.mergedPrs.includes(prNum)) state.mergedPrs.push(prNum);
+    save();
+    reply = { exitCode: 0 };
+  }
+}
+if (reply.stdout) process.stdout.write(reply.stdout);
+if (reply.stderr) process.stderr.write(reply.stderr);
+process.exitCode = reply.exitCode || 0;
+`;
+
+export function createQueueFakeGithub(script: QueueScript): QueueFakeGithub {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "orca-merge-queue-gh-")));
+  const inFlight = new Set<Promise<unknown>>();
+  cleanups.push(async () => {
+    while (inFlight.size > 0) await Promise.allSettled(inFlight);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const statePath = join(dir, "queue.json");
+  const writeState = (next: z.infer<typeof QueueStateFileSchema>): void => {
+    const tmp = `${statePath}.tmp`;
+    writeFileSync(tmp, JSON.stringify(next), "utf8");
+    renameSync(tmp, statePath);
+  };
+  writeState({
+    entries: script.entries.map((entry, idx) => ({ prNumber: entry.prNumber, position: idx + 1, state: entry.state })),
+    cancelledRuns: [],
+    mergedPrs: [],
+    failReenqueueFor: { ...(script.failReenqueueFor ?? {}) },
+    rateLimitRemaining: script.rateLimitRemaining ?? 0,
+    startRunningOnDequeue: { ...(script.startRunningOnDequeue ?? {}) },
+    requiresMergeQueue: script.requiresMergeQueue ?? true,
+    targetHeadOid: script.targetHeadOid ?? HEAD_SHA,
+  });
+  const command = join(dir, "gh");
+  writeFileSync(command, `#!${process.execPath}\nconst DIR = ${JSON.stringify(dir)};\n${QUEUE_FAKE_GH_BODY}`, { encoding: "utf8", mode: 0o755 });
+  const readState = (): z.infer<typeof QueueStateFileSchema> => parseJson(readFileSync(statePath, "utf8"), QueueStateFileSchema);
+  const calls = (): readonly (readonly string[])[] => {
+    const logPath = join(dir, "argv.jsonl");
+    if (!existsSync(logPath)) return [];
+    return readFileSync(logPath, "utf8").split("\n").filter((line) => line.length > 0).map((line) => parseJson(line, ArgvLineSchema));
+  };
+  const graphqlQuery = (argv: readonly string[]): string => {
+    const idx = argv.findIndex((arg) => arg.startsWith("query="));
+    return idx >= 0 ? (argv[idx] ?? "") : "";
+  };
+  return {
+    command,
+    replan: () => undefined,
+    mergeCalls: () => calls().filter((argv) => argv[0] === "pr" && argv[1] === "merge"),
+    graphqlCallCount: () => calls().filter((argv) => argv[0] === "api" && argv.includes("graphql")).length,
+    entries: () => readState().entries,
+    cancelledRuns: () => readState().cancelledRuns,
+    dequeueCalls: () => calls().filter((argv) => argv[0] === "api" && argv.includes("graphql") && graphqlQuery(argv).includes("dequeuePullRequest")),
+    enqueueCalls: () => calls().filter((argv) => argv[0] === "api" && argv.includes("graphql") && graphqlQuery(argv).includes("enqueuePullRequest")),
+    mutateEntries: (fn) => {
+      const current = readState();
+      const updated = fn([...current.entries]).map((entry, idx) => ({ ...entry, position: idx + 1 }));
+      writeState({ ...current, entries: updated });
+    },
+    track: async (call) => {
+      inFlight.add(call);
+      try {
+        return await call;
+      } finally {
+        inFlight.delete(call);
+      }
+    },
+  };
 }
