@@ -8,7 +8,7 @@ import {
   formatUnknownError,
   isEnoentError,
   runCommandBuffer,
-} from "./check-shared.ts";
+} from "../check-shared.ts";
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 const ORIGIN_MAIN_REF = "refs/remotes/origin/main";

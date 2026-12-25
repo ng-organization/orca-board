@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { formatUnknownError } from "./check-shared.ts";
+import { formatUnknownError } from "../check-shared.ts";
 
 const TERM_WAIT_MS = 1_500;
 const KILL_WAIT_MS = 1_000;
