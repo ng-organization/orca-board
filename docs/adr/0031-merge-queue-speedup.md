@@ -1,4 +1,6 @@
-# 合并队列提速：去掉空转任务、同 PR 去重、Ruleset 同时构建数 5 降为 2
+# 合并队列提速：去掉空转任务、同 PR 去重、同时构建数随检查机升到 60 台改回 5
+
+> 现行状态（照决定第 157 条）：GitHub 组织升到 Team 套餐，同时能用的检查机从 20 台变成 60 台。合并队列同时检查的张数已从 2 改回 **5**（现行 Ruleset：`max_entries_to_build=5`、`max_entries_to_merge=5`、`grouping_strategy=ALLGREEN`）。下文里「5 降为 2」是当时 20 台检查机时的做法，保留作历史；其余因检查机不够才立的限制哪些留着、哪些拆了，见「现行检查机限制核对（60 台）」。
 
 本页定下「把合并队列里一次检查的中位时长从 33.2 分钟压到 16 分钟以内，同时检查和测试一条不少」的方案（工单 #1107，属母单 #1096 子单 3；照决定第 103 条「CI 时长算进验收，交办人用的功能和安全检查一样不少」）。衔接合并队列接入时定下的触发与主干信任根做法（#751，`merge-group-guard.yml`）与 ADR 0012（PR 防改松守卫）。
 
@@ -72,7 +74,7 @@
 
 ### 3. 配套（拆为别的小单，不在本单）
 
-- Ruleset `max_entries_to_build` 由 5 改为 2（方案 A），合入并观测后另单执行，见「正式上线与回退」。
+- Ruleset `max_entries_to_build`：当时 20 台检查机下方案 A 定为由 5 改为 2；后来升到 60 台检查机（照决定第 157 条），现行已改回 **5**（`max_entries_to_build=5`、`max_entries_to_merge=5`、`grouping_strategy=ALLGREEN`）。
 - 僵尸 `merge_group` 运行自动清理：#1104 已由 PR #1112 合入主干（新增 `merge-queue-cancel-stale.yml`），不在本单。
 - 偶发失败自动台账与自动开单：独立小单。
 - 合入后连续 50 次合并检查的中位、平均、P90 与被偶发失败踢出队列的比例，在母单 #1096 验收。
@@ -170,6 +172,20 @@
 **已知的小缺口。** 分了片的任务每一片各判各的。要是第 1 片的 git 恰好出错、退到跑全套，它只跑自己那一份（`e2e` 六分之一，单元、集成一半），其余几片判成纯文档、什么都不跑，`check` 仍是绿的，会漏跑一部分读文档的测试。不会放过代码改动（别的片已经判出全是文档），几率很低，加前置任务来堵又要多排一次队，所以不补。
 
 **怎么退回。** `git revert` #1654 的实现和它的验收测试，走正常 PR 与合并队列合入，退回后纯文档恢复跑全套。要退 #1410 或 #1344，得先退本单：改了同几处，只退它们会冲突。#1654 还在时不能退 #1265，它要用那两份程序。
+
+## 现行检查机限制核对（60 台）
+
+对着 `.github/workflows/` 核了一遍本页提过的各项限制（照决定第 157 条，组织升到 Team 套餐、并发检查机从 20 台变成 60 台）：
+
+| 限制 | 现行状态 | 说明 |
+| :- | :- | :- |
+| 合并队列同时检查张数（`max_entries_to_build`） | **已拆回 5** | 现行 Ruleset 为 `max_entries_to_build=5`、`max_entries_to_merge=5`、`grouping_strategy=ALLGREEN` |
+| 合进主干只留 `warm-cache`（#1344） | **还在** | `.github/workflows/ci.yml` 中 `static` 与三类测试仍带 `github.event_name != 'push'`；照决定第 157 条，第 135 条少跑的那几处不变 |
+| 草稿 PR 不跑 `test-e2e` 和 `bug-regression`（#1410） | **还在** | `.github/workflows/ci.yml` 中两处仍带 `&& !github.event.pull_request.draft`，草稿下 `check` 一律判红；照决定第 157 条不变 |
+| 纯文档只跑读文档的那组测试（#1654） | **还在** | `.github/workflows/ci.yml` 中三类测试仍跑 `decide-test-scope.ts` / `doc-reading-tests.ts`，仅第 1 片运行；照决定第 157 条不变 |
+| `pull_request` 并发去重（#1107）与僵尸 `merge_group` 清理（#1104） | **还在** | `ci.yml` 顶层 `concurrency` 仍取消同 PR 旧运行，`merge-queue-cancel-stale.yml` 仍取消失效队列运行；这两样本来就是去掉浪费，不是临时凑合 |
+| `merge_group` / `push` 跳过 `pr-guard` 和 `bug-regression`（#1107） | **还在** | `ci.yml` 中两处仍带 job 级 `if`；这两项在非 PR 事件下本来就是空转 |
+| `test-unit` / `test-integration` 各拆 2 片、`test-e2e` 6 片（#1770） | **还在** | 单机跑快顶到 10 分钟时限才拆的，跟并发上限无关；每组 14 个任务（`ci.yml` 12 + `gitleaks` + `guard`），5 组全开约 70 个任务，超出 60 台的部分短暂排队 |
 
 ## 考虑过的做法
 
