@@ -17,9 +17,11 @@
   }
 }
 
-/* #613 viewport lock for detail-open shell (outside @layer so cascade checkers match directly) */
+/* #613/#1345 viewport lock for locked shells (outside @layer so cascade checkers match directly) */
 html:has(.board-shell--detail-open),
-body:has(.board-shell--detail-open) {
+body:has(.board-shell--detail-open),
+html:has(.board-phone-bar),
+body:has(.board-phone-bar) {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
@@ -52,17 +54,27 @@ body:has(.board-shell--detail-open) {
   min-height: 0; display: flex; flex-direction: column; overflow: hidden;
 }
 
+/* #1842: 独立窗口里 100vh（不透明状态栏多算一截）与 100dvh（透明状态栏冷启动少算一截）都会偏，统一跟初始包含块 100% 走 */
 @media (display-mode: standalone), (display-mode: fullscreen) {
-  .board-shell { min-height: 100vh; }
-  html:has(.board-shell--detail-open),
-  body:has(.board-shell--detail-open) {
-    height: 100vh;
-    max-height: 100vh;
+  html,
+  body,
+  #orca-board-root {
+    height: 100%;
+    max-height: 100%;
   }
-  .board-shell--detail-open { min-height: 0; height: 100vh; max-height: 100vh; }
+  html:has(.board-sidebar),
+  body:has(.board-sidebar) {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  .board-shell { min-height: 100%; }
+  .board-shell--detail-open { min-height: 0; height: 100%; max-height: 100%; }
+  .board-shell:has(.board-sidebar) { min-height: 0; height: 100%; max-height: 100%; padding-bottom: 0; overflow: hidden; }
   .board-sidebar {
-    height: calc(100vh - var(--spacing) * 9 - var(--space-safe-top) - var(--space-safe-bottom));
-    max-height: calc(100vh - var(--spacing) * 9 - var(--space-safe-top) - var(--space-safe-bottom));
+    position: static;
+    height: 100%;
+    max-height: 100%;
+    padding-bottom: calc(var(--spacing) * 3 + var(--space-safe-bottom));
   }
 }
 
@@ -74,7 +86,7 @@ body:has(.board-shell--detail-open) {
 .board-shell:has(.board-phone-bar) { min-height: 0; height: 100dvh; max-height: 100dvh; padding-bottom: 0; overflow: hidden; }
 .board-phone-bar { flex-shrink: 0; margin-inline: calc(var(--spacing) * -3); padding-bottom: var(--space-safe-bottom); }
 .board-phone-bar:empty { padding-bottom: 0; }
-@media (display-mode: standalone), (display-mode: fullscreen) { .board-shell:has(.board-phone-bar) { height: 100vh; max-height: 100vh; } }
+@media (display-mode: standalone), (display-mode: fullscreen) { .board-shell:has(.board-phone-bar) { height: 100%; max-height: 100%; } }
 
 @utility message-composer {
   background: transparent;
@@ -296,7 +308,7 @@ li:focus-within > .agent-row-container .row-hover-actions,
     min-height: 0; height: 100dvh; max-height: 100dvh; overflow: hidden;
     padding: calc(var(--spacing) * 2 + var(--space-safe-top)) calc(var(--spacing) * 2) calc(var(--spacing) * 3 + var(--space-safe-bottom));
   }
-  @media (display-mode: standalone), (display-mode: fullscreen) { .board-shell { height: 100vh; max-height: 100vh; } }
+  @media (display-mode: standalone), (display-mode: fullscreen) { .board-shell { height: 100%; max-height: 100%; } }
   .board-shell--detail-open { padding: calc(var(--spacing) * 2 + var(--space-safe-top)) calc(var(--spacing) * 2) 0; }
   .board-phone-bar { margin-inline: calc(var(--spacing) * -2); }
   .detail-header { flex-wrap: wrap; padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2); }

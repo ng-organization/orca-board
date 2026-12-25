@@ -23,9 +23,9 @@ interface MoreMenuStyle {
 // 手机上那一层贴着屏幕底边、跟屏幕一样宽，不跟着按钮走，所以盖掉弹层库按按钮算出来的位置。
 const MENU_STYLES: Readonly<Record<BottomNavLayout, MoreMenuStyle>> = {
   phone: {
-    positioner: "fixed! inset-x-0! top-auto! bottom-0! z-50 w-full! transform-none! outline-none",
+    positioner: "fixed! inset-x-0! top-auto! bottom-0! z-50 flex max-h-full w-full! transform-none! flex-col outline-none",
     popup:
-      "max-h-dvh w-full overflow-y-auto overscroll-contain rounded-t-xl border-t border-border-subtle bg-bg-surface pt-4 pb-(--size-ctx-sheet-safe-bottom) text-text-primary shadow-card outline-none transition-transform duration-200 ease-out motion-reduce:transition-none data-ending-style:translate-y-full data-starting-style:translate-y-full",
+      "min-h-0 w-full overflow-y-auto overscroll-contain rounded-t-xl border-t border-border-subtle bg-bg-surface pt-4 pb-(--size-ctx-sheet-safe-bottom) text-text-primary shadow-card outline-none transition-transform duration-200 ease-out motion-reduce:transition-none data-ending-style:translate-y-full data-starting-style:translate-y-full",
     item: "min-h-13 gap-3 px-4 text-body",
     separator: "mx-4 my-1.5",
   },

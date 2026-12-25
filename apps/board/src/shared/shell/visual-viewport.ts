@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { subscribeForegroundResume } from "./foreground-resume.ts";
 
 export const KEYBOARD_OPEN_CLASS = "board-shell--keyboard-open";
 const DETAIL_OPEN_CLASS = "board-shell--detail-open";
@@ -44,8 +45,7 @@ function isPinchZoomScale(scale: number | undefined): boolean {
 }
 
 export function isPinchZoomed(win: ViewportWindowLike): boolean {
-  const vv = win.visualViewport ?? null;
-  return vv !== null && isPinchZoomScale(vv.scale);
+  return isPinchZoomScale(win.visualViewport?.scale);
 }
 
 export function computeDetailViewportMetrics(input: DetailViewportInput): DetailViewportStyleState {
@@ -54,9 +54,8 @@ export function computeDetailViewportMetrics(input: DetailViewportInput): Detail
     return INACTIVE_VIEWPORT_STATE;
   }
   const clampedHeight = roundSubpixel(Math.max(1, Math.min(layoutHeight, visualHeight)));
-  const maxOffset = Math.max(0, layoutHeight - clampedHeight);
-  const clampedOffset = roundSubpixel(Math.min(maxOffset, Math.max(0, Number.isFinite(offsetTop) ? offsetTop : 0)));
   const heightShrink = layoutHeight - clampedHeight;
+  const clampedOffset = roundSubpixel(Math.min(Math.max(0, heightShrink), positiveFinite(offsetTop)));
   const hasOffset = clampedOffset > OFFSET_TOP_EPSILON_PX;
   if (heightShrink <= HEIGHT_DIFF_EPSILON_PX && !hasOffset) return INACTIVE_VIEWPORT_STATE;
   return {
@@ -247,23 +246,21 @@ export function bindDetailVisualViewport(
   options?: BindDetailVisualViewportOptions,
 ): () => void {
   let syncing = false, detached = false, lastSyncedClassName = shellEl.className;
-  let settleFrames: { readonly schedule: () => void; readonly cancel: () => void } | null = null;
-  const sync = (): void => {
+  function sync(): void {
     if (syncing || detached) return;
     syncing = true;
     try {
-      if (isPinchZoomed(win)) settleFrames?.cancel();
+      if (isPinchZoomed(win)) settleFrames.cancel();
       const state = syncDetailShellViewport(shellEl, win);
       options?.onStateChange?.(state);
       lastSyncedClassName = shellEl.className;
     } finally { syncing = false; }
-  };
-  const activeSettleFrames = createSettleFrameScheduler(win, sync);
-  settleFrames = activeSettleFrames;
+  }
+  const settleFrames = createSettleFrameScheduler(win, sync);
   const syncWithSettle = (): void => {
     sync();
-    if (detached || isPinchZoomed(win)) { activeSettleFrames.cancel(); return; }
-    activeSettleFrames.schedule();
+    if (detached || isPinchZoomed(win)) { settleFrames.cancel(); return; }
+    settleFrames.schedule();
   };
   const syncOnWindowGeometryChange = (): void => { invalidateNaturalShellHeight(shellEl); sync(); };
   const onSelfClassMutate = (): void => { if (shellEl.className !== lastSyncedClassName) sync(); };
@@ -273,10 +270,16 @@ export function bindDetailVisualViewport(
     onSync: sync, onSyncWithSettle: syncWithSettle,
     onWindowGeometryChange: syncOnWindowGeometryChange, onSelfClassMutate,
   });
+  const unsubscribeForeground = subscribeForegroundResume(win, shellEl.ownerDocument, () => {
+    invalidateNaturalShellHeight(shellEl);
+    syncWithSettle();
+  });
   return () => {
     if (detached) return;
     detached = true;
-    activeSettleFrames.cancel(); detachListeners();
+    settleFrames.cancel();
+    unsubscribeForeground();
+    detachListeners();
     clearDetailShellViewportStyle(shellEl); options?.onStateChange?.(INACTIVE_VIEWPORT_STATE);
   };
 }

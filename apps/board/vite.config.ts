@@ -72,7 +72,7 @@ function renderBootFallbackCss(): string {
     `*{box-sizing:border-box}`,
     `html,body{margin:0;padding:0;background:${bgPage};color:${textPrimary};font-family:${fontSans}}`,
     `.boot-fallback[hidden]{display:none}`,
-    `.boot-fallback{position:fixed;inset:0;z-index:9999;min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:${bgPage};color:${textPrimary};padding:calc(${spacing} * 6 + ${safeTop}) calc(${spacing} * 5 + env(safe-area-inset-right,0px)) calc(${spacing} * 6 + ${safeBottom}) calc(${spacing} * 5 + env(safe-area-inset-left,0px))}`,
+    `.boot-fallback{position:fixed;inset:0;z-index:9999;min-height:100vh;min-height:100dvh;min-height:100%;display:flex;align-items:center;justify-content:center;background:${bgPage};color:${textPrimary};padding:calc(${spacing} * 6 + ${safeTop}) calc(${spacing} * 5 + env(safe-area-inset-right,0px)) calc(${spacing} * 6 + ${safeBottom}) calc(${spacing} * 5 + env(safe-area-inset-left,0px))}`,
     `.boot-fallback-card{width:100%;max-width:420px;background:${bgSurface};border:1px solid ${borderSubtle};border-radius:${radiusXl};padding:calc(${spacing} * 6);display:flex;flex-direction:column;gap:calc(${spacing} * 3)}`,
     `.boot-fallback-title{margin:0;font-size:${textProject};line-height:1.35;font-weight:650;color:${textPrimary}}`,
     `.boot-fallback-body{margin:0;font-size:${textBody};line-height:1.6;color:${textSecondary}}`,

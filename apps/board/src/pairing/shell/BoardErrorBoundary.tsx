@@ -79,7 +79,7 @@ export class BoardErrorBoundary extends Component<BoardErrorBoundaryProps, Board
     return (
       <div
         role="alert"
-        className="fixed inset-0 z-50 flex min-h-dvh items-center justify-center bg-bg-page px-4 py-6 text-text-primary"
+        className="fixed inset-0 z-50 flex min-h-full items-center justify-center bg-bg-page px-4 py-6 text-text-primary"
       >
         <div className="flex w-full max-w-md flex-col gap-3 rounded-xl border border-border-subtle bg-bg-surface p-6">
           <h1 className="m-0 text-project leading-compact font-semibold text-text-primary">
