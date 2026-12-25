@@ -31,6 +31,7 @@ import {
   expectAllFourStoragesFreeOf,
   expectOpenConversation,
   findEnabledComposer,
+  quotePlainReplySubstring,
   tapSwitchAgent,
   trackAllDomStorageWrites,
   typeAndFlushComposer,
@@ -756,4 +757,312 @@ it("要不回来时兜底：后台脚本在重开前被系统停掉换新，照�
   expect(await findEnabledComposer()).toHaveProperty("value", "");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(await readRejections()).toEqual([]);
+});
+
+async function openDutyConversation(
+  server: RetryReloadServer,
+  overrides: Pick<Parameters<typeof mountConnectedAlertScene>[0], "credentialStore"> = {},
+) {
+  const scene = await mountConnectedAlertScene({
+    device: "iphone_standalone",
+    server,
+    snapshot: boardSnapshot(AGENTS),
+    ...overrides,
+  });
+  onTestFinished(() => { scene.unmount(); });
+  await tapSwitchAgent(DUTY_AGENT);
+  return scene;
+}
+
+it("次序 4（两句一字不差）：前一句已送达并显示在对话里，紧接着又发同一句没发成——整页重开后后一句还在队列里，恢复后照样送达", async () => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const scene = await openDutyConversation(server);
+
+  const repeated = "好的，继续";
+  await typeAndFlushComposer(repeated);
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await waitFor(() => { expect(server.deliveredTexts()).toEqual([repeated]); });
+  // 重开一次，让前一句以对话里的正式消息出现，再发第二句
+  scene.reopenAtUrl("/");
+  await settleSwAndTimers();
+  await tapSwitchAgent(DUTY_AGENT);
+  await waitFor(() => { expect(findMessageArticles(repeated)).toHaveLength(1); });
+
+  server.sendMode = "retryable_error";
+  await typeAndFlushComposer(repeated);
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await waitFor(() => { expect(findMessageArticles(repeated)).toHaveLength(2); });
+
+  scene.reopenAtUrl("/");
+  await settleSwAndTimers();
+  await tapSwitchAgent(DUTY_AGENT);
+  await settleSwAndTimers(100);
+  expect(findMessageArticles(repeated), "没发成的那一句不能被当成前一句而删掉").toHaveLength(2);
+
+  server.sendMode = "ok";
+  await settleSwAndTimers(10_000);
+  expect(server.deliveredTexts()).toEqual([repeated, repeated]);
+});
+
+it("次序 2（两句一字不差）：前一句已送达，又发同一句、结果没回来就重开、随后失败——后一句还在发话框或队列里", async () => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const scene = await openDutyConversation(server);
+
+  const repeated = "可以，按这个做";
+  await typeAndFlushComposer(repeated);
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await waitFor(() => { expect(server.deliveredTexts()).toEqual([repeated]); });
+  scene.reopenAtUrl("/");
+  await settleSwAndTimers();
+  await tapSwitchAgent(DUTY_AGENT);
+  await waitFor(() => { expect(findMessageArticles(repeated)).toHaveLength(1); });
+
+  server.sendMode = "retryable_error";
+  const hold = server.holdNextSend();
+  onTestFinished(() => { hold.release(); });
+  await typeAndFlushComposer(repeated);
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await hold.entered;
+  scene.reopenAtUrl("/");
+  hold.release();
+  await settleSwAndTimers();
+  await tapSwitchAgent(DUTY_AGENT);
+  await settleSwAndTimers(100);
+
+  const composer = await findEnabledComposer();
+  const kept = composer.value === repeated || findMessageArticles(repeated).length === 2;
+  expect(kept, "没发成的那一句不能被当成前一句而清掉").toBe(true);
+});
+
+it("重试时长从进队列那刻算：点发送后锁屏六分钟才知道失败，回来照常自动重试，不当场判成过期", async () => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  await openDutyConversation(server);
+
+  const lateFailText = "锁屏很久才知道没发成的话";
+  server.sendMode = "retryable_error";
+  const hold = server.holdNextSend();
+  onTestFinished(() => { hold.release(); });
+  await typeAndFlushComposer(lateFailText);
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await hold.entered;
+  await settleSwAndTimers(6 * 60_000);
+  hold.release();
+  await expectSingleRetryingBubble(lateFailText);
+
+  server.sendMode = "ok";
+  await settleSwAndTimers(10_000);
+  expect(server.deliveredTexts()).toEqual([lateFailText]);
+});
+
+it("整页重开时那个 AI 已经走了：同一个终端里新来的 AI 看不到也收不到留给上一个 AI 的话", async () => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  let roster = boardSnapshot(AGENTS);
+  const scene = await mountConnectedAlertScene({
+    device: "iphone_standalone",
+    server,
+    get snapshot() { return roster; },
+  });
+  onTestFinished(() => { scene.unmount(); });
+  await tapSwitchAgent(DUTY_AGENT);
+
+  const forPrevious = "留给上一个 AI 的话";
+  server.sendMode = "retryable_error";
+  await typeAndFlushComposer(forPrevious);
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await expectSingleRetryingBubble(forPrevious);
+
+  roster = boardSnapshot([LOG_AGENT]);
+  scene.reopenAtUrl("/");
+  await settleSwAndTimers();
+  await tapSwitchAgent(LOG_AGENT);
+  act(() => { scene.feed().push(boardSnapshot(AGENTS)); });
+  await settleSwAndTimers();
+
+  server.sendMode = "ok";
+  await settleSwAndTimers(10_000);
+  await tapSwitchAgent(DUTY_AGENT);
+  expect(server.deliveredTexts(), "不能自动发给新来的 AI").toEqual([]);
+  expect(findMessageArticles(forPrevious), "新来的 AI 的对话里不显示").toHaveLength(0);
+});
+
+it("整页重开后登录凭证两秒才读回来：队列等它读回来再接着重试，不拿空凭证去发、不判成失败", async () => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const answer = server.fetch;
+  Object.assign(server, {
+    fetch: async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (req.headers.get("authorization") !== null) return answer(req);
+      return jsonResponse(
+        {
+          defined: true,
+          status: 401,
+          code: "UNAUTHORIZED",
+          message: "UNAUTHORIZED",
+          data: { params: {}, retryable: false, aiHint: "reauthenticate" },
+        },
+        401,
+      );
+    },
+  });
+  let token: string | null = "tok-owner";
+  let waitForTokenRead = (): Promise<void> => Promise.resolve();
+  const scene = await openDutyConversation(server, {
+    credentialStore: {
+      read: () => token,
+      write: (next) => { token = next; },
+      clear: () => { token = null; },
+      hydrate: async () => {
+        await waitForTokenRead();
+        token = "tok-owner";
+        return token;
+      },
+    },
+  });
+
+  const slowTokenText = "凭证读得慢时还在排队的话";
+  server.sendMode = "retryable_error";
+  await typeAndFlushComposer(slowTokenText);
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await expectSingleRetryingBubble(slowTokenText);
+
+  token = null;
+  const slowRead = createHeldGate();
+  onTestFinished(() => { slowRead.held.release(); });
+  waitForTokenRead = slowRead.waitForRelease;
+  scene.reopenAtUrl("/");
+  await slowRead.held.entered;
+  await settleSwAndTimers();
+  await settleSwAndTimers(2_000);
+  slowRead.held.release();
+  await settleSwAndTimers();
+  await tapSwitchAgent(DUTY_AGENT);
+  await expectSingleRetryingBubble(slowTokenText);
+
+  server.sendMode = "ok";
+  await settleSwAndTimers(10_000);
+  expect(server.deliveredTexts()).toEqual([slowTokenText]);
+});
+
+it("切过后台再回来取消了其中一条，页面随后被系统杀掉重开：取消的那条不会又自动发出去", async () => {
+  const user = setupTouchUser();
+  let killedBySystem = false;
+  const swallowWhenKilled = (event: Event): void => { if (killedBySystem) event.stopImmediatePropagation(); };
+  window.addEventListener("pagehide", swallowWhenKilled);
+  document.addEventListener("visibilitychange", swallowWhenKilled);
+  onTestFinished(() => {
+    window.removeEventListener("pagehide", swallowWhenKilled);
+    document.removeEventListener("visibilitychange", swallowWhenKilled);
+  });
+  const server = createRetryReloadServer();
+  const scene = await openDutyConversation(server);
+
+  const cancelled = "想了想不发的话";
+  const keptText = "照旧要发的话";
+  server.sendMode = "retryable_error";
+  for (const text of [cancelled, keptText]) {
+    await typeAndFlushComposer(text);
+    await tap(user, screen.getByTestId("composer-send-button"));
+    await expectSingleRetryingBubble(text);
+  }
+  act(() => { setDocumentVisibility("hidden"); });
+  await settleSwAndTimers();
+  act(() => { setDocumentVisibility("visible"); });
+  await settleSwAndTimers();
+  const bubble = await expectSingleRetryingBubble(cancelled);
+  const cancelButton = bubble.querySelector('[data-testid^="cancel-retry-"]');
+  if (cancelButton === null) throw new Error("missing cancel button");
+  await tap(user, cancelButton);
+  await settleSwAndTimers();
+  expect(findMessageArticles(cancelled)).toHaveLength(0);
+
+  // 系统直接杀掉页面时，旧页面来不及发出 pagehide、visibilitychange
+  killedBySystem = true;
+  scene.reopenAtUrl("/");
+  killedBySystem = false;
+  await settleSwAndTimers();
+  server.sendMode = "ok";
+  await settleSwAndTimers(10_000);
+  expect(server.deliveredTexts()).not.toContain(cancelled);
+});
+
+it("次序 3（带引用）：带引用的话没回来就重开、其实已经发成功——正文和引用条都不再留在发话框里", async () => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const scene = await openDutyConversation(server);
+
+  await quotePlainReplySubstring("请交代下一步");
+  const quotedText = "带引用的话其实已经收下";
+  await typeAndFlushComposer(quotedText);
+  const hold = server.holdNextSend();
+  onTestFinished(() => { hold.release(); });
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await hold.entered;
+
+  scene.reopenAtUrl("/");
+  hold.release();
+  await settleSwAndTimers();
+  await tapSwitchAgent(DUTY_AGENT);
+  await waitFor(() => { expect(findMessageArticles(quotedText)).toHaveLength(1); });
+  await settleSwAndTimers(100);
+
+  expect(await findEnabledComposer()).toHaveProperty("value", "");
+  expect(screen.queryByTestId("composer-quote-0"), "已经发出去的引用不能留着混进下一句").toBeNull();
+});
+
+it("AI 走了、话留在页面上供复制时整页重开：同一个终端里新来的 AI 的对话里不出现这句话", async () => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const scene = await openDutyConversation(server);
+
+  const forPrevious = "走之前没送到的话";
+  server.sendMode = "retryable_error";
+  await typeAndFlushComposer(forPrevious);
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await expectSingleRetryingBubble(forPrevious);
+  act(() => { scene.feed().push(boardSnapshot([LOG_AGENT])); });
+  await waitFor(() => { expect(screen.getByTestId("conversation-view").textContent).toMatch(/未找到指定的 AI/u); });
+
+  scene.reopenAtUrl("/");
+  await settleSwAndTimers();
+  await tapSwitchAgent(DUTY_AGENT);
+  server.sendMode = "ok";
+  await settleSwAndTimers(10_000);
+  expect(server.deliveredTexts()).toEqual([]);
+  expect(findMessageArticles(forPrevious)).toHaveLength(0);
+});
+
+it("次序 3（队列取回得比对话晚）：从提醒直接打开对话，队列里那条其实已经在对话里——取回后立刻撤掉，不再多发一次", async () => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const scene = await openDutyConversation(server);
+
+  const alreadyDelivered = "后台收下了但回包断掉的话";
+  server.sendMode = "deliver_then_drop_response";
+  await typeAndFlushComposer(alreadyDelivered);
+  await tap(user, screen.getByTestId("composer-send-button"));
+  await expectSingleRetryingBubble(alreadyDelivered);
+  const attemptsBefore = server.attemptsForText(alreadyDelivered).length;
+
+  const lateReply = createHeldGate();
+  onTestFinished(() => { lateReply.held.release(); });
+  const worker = scene.sw();
+  const receive = worker.receivePageMessage.bind(worker);
+  vi.spyOn(worker, "receivePageMessage").mockImplementation(async (message) => {
+    if (JSON.stringify(message.data).includes("orca:take-unsent-drafts")) await lateReply.waitForRelease();
+    return receive(message);
+  });
+  scene.reopenAtUrl(`/?agent=${encodeURIComponent(DUTY_AGENT.id)}&focus=new_reply`);
+  await lateReply.held.entered;
+  await waitFor(() => { expect(findMessageArticles(alreadyDelivered)).toHaveLength(1); });
+  lateReply.held.release();
+  await settleSwAndTimers();
+  await settleSwAndTimers(10_000);
+
+  expect(findMessageArticles(alreadyDelivered)).toHaveLength(1);
+  expect(server.attemptsForText(alreadyDelivered), "已经在对话里的话不再重发").toHaveLength(attemptsBefore);
 });
