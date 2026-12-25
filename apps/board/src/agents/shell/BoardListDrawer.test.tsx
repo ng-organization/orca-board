@@ -288,14 +288,14 @@ it("prefers a connected visible preferred target for finalFocus while respecting
 
 function AlertTriggeredDrawerHarness(): ReactElement {
   const [open, setOpen] = useState<boolean>(false);
-  const finalFocusTargetRef = useRef<HTMLElement | null>(null);
+  const finalFocusElementRef = useRef<HTMLElement | null>(null);
   return (
     <div>
       <button
         type="button"
         data-testid="page-alert-summary-open"
         onClick={(event) => {
-          finalFocusTargetRef.current = event.currentTarget;
+          finalFocusElementRef.current = event.currentTarget;
           setOpen(true);
         }}
       >
@@ -307,7 +307,7 @@ function AlertTriggeredDrawerHarness(): ReactElement {
           aria-pressed="true"
           data-testid="issues-open-button"
           onClick={() => {
-            finalFocusTargetRef.current = null;
+            finalFocusElementRef.current = null;
             setOpen(true);
           }}
         >
@@ -321,7 +321,7 @@ function AlertTriggeredDrawerHarness(): ReactElement {
         waitingAgentCount={3}
         isDisconnected={false}
         activeEntry="issues"
-        finalFocusTargetRef={finalFocusTargetRef}
+        finalFocusElementRef={finalFocusElementRef}
         onOpenConversations={() => undefined}
         onOpenDevices={() => undefined}
         onOpenIssues={() => undefined}

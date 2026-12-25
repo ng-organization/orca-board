@@ -316,7 +316,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
               waitingAgentCount={props.snapshot.waitingAgentCount}
               isDisconnected={props.isDisconnected}
               recentErrors={headerRecentErrors}
-              finalFocusTargetRef={canOpenDrawerFromAlert ? alertReturnFocusRef : undefined}
+              finalFocusElementRef={canOpenDrawerFromAlert ? alertReturnFocusRef : undefined}
             >
               {renderListColumnBody(props, listProps, false)}
             </BoardListDrawer>
