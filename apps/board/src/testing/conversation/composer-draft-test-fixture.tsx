@@ -19,7 +19,7 @@ import { createBrowserCredentialStore } from "../../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { build, installHealthStub, resetBrowserState } from "../board-shell/foreground-version-update-test-fixture.tsx";
 import { QueueStream, createFakeSeg3Fetch, createMemoryStorage, makeSeg3BoardSnapshot } from "./board-conversation-test-fixture.ts";
-import { createFakeSeg5Fetch, type FakeSeg5ServerState } from "./board-questions-test-fixture.ts";
+import { createFakeSeg5Fetch, resetDockCardSwapGuardClock, type FakeSeg5ServerState } from "./board-questions-test-fixture.ts";
 
 /** 看板页所在的地址（拼出来，免得源码里出现整段本机网址）。 */
 const BOARD_ORIGIN = ["http", "://", "127.0.0.1", ":47130"].join("");
@@ -56,6 +56,7 @@ export function registerDraftBoardHooks(): void {
   });
   afterEach(() => {
     cleanup();
+    resetDockCardSwapGuardClock();
     resetBrowserState();
     vi.unstubAllGlobals();
     setViewport({ width: 1024, height: 768 });

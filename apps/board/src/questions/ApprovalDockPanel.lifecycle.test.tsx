@@ -18,7 +18,9 @@ import type { TerminalScreenStreamAdapter } from "../terminals/screen/terminal-s
 import { QueueStream, createMemoryStorage } from "../testing/conversation/board-conversation-test-fixture.ts";
 import {
   ReconnectableBoardStream,
+  advancePastDockCardSwapGuard,
   createFakeSeg5Fetch,
+  resetDockCardSwapGuardClock,
   type FakeSeg5ServerState,
 } from "../testing/conversation/board-questions-test-fixture.ts";
 
@@ -127,6 +129,7 @@ function pushQuestionsChanged(reconnectStream: ReconnectableBoardStream, questio
 
 afterEach(() => {
   cleanup();
+  resetDockCardSwapGuardClock();
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
@@ -143,13 +146,16 @@ it("clears post-deny placeholder when queued approval remains or a new approval 
   await screen.findByTestId("approval-dock-q:hook_t1_02");
   state.questions = [];
   state.nextAnswerError = { status: 409, code: "QUESTION_ALREADY_RESOLVED", data: { status: "answered" } };
+  advancePastDockCardSwapGuard();
   await user.click(screen.getByTestId("question-allow-once-q:hook_t1_02"));
   expect(await screen.findByTestId("composer-lock-banner")).toBeTruthy();
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
 
   state.questions = [q3];
   pushQuestionsChanged(reconnectStream, "q:hook_t1_03");
-  await user.click(await screen.findByTestId("question-deny-q:hook_t1_03"));
+  const denyThird = await screen.findByTestId("question-deny-q:hook_t1_03");
+  advancePastDockCardSwapGuard();
+  await user.click(denyThird);
   expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("告诉它该怎么做…");
 
   state.questions = [q1];
@@ -157,6 +163,7 @@ it("clears post-deny placeholder when queued approval remains or a new approval 
   await screen.findByTestId("approval-dock-q:hook_t1_01");
   state.questions = [];
   state.nextAnswerError = { status: 404, code: "QUESTION_NOT_FOUND", data: {} };
+  advancePastDockCardSwapGuard();
   await user.click(screen.getByTestId("question-allow-once-q:hook_t1_01"));
   expect(await screen.findByTestId("composer-lock-banner")).toBeTruthy();
   expect(screen.queryByTestId("composer-textarea")).toBeNull();

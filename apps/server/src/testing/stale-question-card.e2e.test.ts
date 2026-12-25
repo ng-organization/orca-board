@@ -6,6 +6,7 @@ import {
   PHONE, isAnswerPost, openConversation, press, readLayout, shownLines, withBoardPage, type BoardDevice,
 } from "../board-observed-question-keys-page-test-fixture.ts";
 import { resolveObservedBoardDist, withObservedBoard, type ObservedBoard } from "../board-observed-question-keys-test-fixture.ts";
+import { waitPastDockCardSwapGuard } from "./dock-card-swap-guard-test-fixture.ts";
 import { CHANGED_NOTICE, HandStartedClaude, askCall, bashCall, keepOldList, slowDownList, withCuttableNetwork, type ClaudeCall } from "./stale-question-card-test-fixture.ts";
 
 // 看板上还是旧卡，手动起的 AI 已经停在另一道题上：在旧卡上作答一个键都不许按，看板说题换了并换成新卡，人看过再点才批。
@@ -93,6 +94,7 @@ async function expectOldCardRefused(board: ObservedBoard, ai: HandStartedClaude,
   expect(status, "后台没有收下这次作答").toBeGreaterThanOrEqual(400);
 
   await shows(old, scene.fresh).first().waitFor({ state: "visible" });
+  const swappedAtMs = await old.page.evaluate(() => performance.now());
   expect(await shows(old, scene.old).count(), "旧卡已经换掉").toBe(0);
   const notice = await vi.waitFor(async () => {
     const added = (await shownLines(old.view)).filter((line) => !before.has(line));
@@ -106,6 +108,7 @@ async function expectOldCardRefused(board: ObservedBoard, ai: HandStartedClaude,
     expect(layout.box.right, "提示没有伸出屏幕").toBeLessThanOrEqual(PHONE.width + 1);
   }
 
+  await waitPastDockCardSwapGuard(old.page, swappedAtMs);
   expect(await scene.choose(old), "看过新卡再点，后台收下").toBeLessThan(300);
   return board.core.outcome("t2");
 }

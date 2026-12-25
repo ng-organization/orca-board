@@ -5,9 +5,10 @@ import {
   type ListQuestionsOutput,
   type PendingQuestion,
   type Segment5BoardEvent,
+  type SubscribeEventsInput,
 } from "@orca-board/contract";
+import { vi, type MockInstance } from "vitest";
 import { z } from "zod";
-import type { SubscribeEventsInput } from "@orca-board/contract";
 import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
 import { QueueStream } from "./board-conversation-test-fixture.ts";
 
@@ -254,4 +255,33 @@ export class ReconnectableBoardStream {
       },
     };
   }
+}
+
+/**
+ * Matches `CARD_SWAP_POINTER_GUARD_MS` (500ms) in `apps/board/src/questions/dock-card-swap-guard.ts`
+ * plus a 50ms margin so component-test clicks on a newly swapped-in dock card land past the guard window.
+ */
+const DOCK_CARD_SWAP_GUARD_ADVANCE_MS = 550;
+
+const rawPerformanceNow = performance.now.bind(performance);
+let performanceNowSpy: MockInstance<() => number> | null = null;
+let monotonicOffsetMs = 0;
+
+/**
+ * Advances `performance.now()` past the 500ms dock card-swap pointer guard window without real-time sleeping.
+ * Call after the swapped-in dock card has rendered in the DOM and before clicking on that card.
+ */
+export function advancePastDockCardSwapGuard(): void {
+  if (performanceNowSpy === null || !vi.isMockFunction(Reflect.get(performance, "now"))) {
+    monotonicOffsetMs = 0;
+    performanceNowSpy = vi.spyOn(performance, "now").mockImplementation(() => rawPerformanceNow() + monotonicOffsetMs);
+  }
+  monotonicOffsetMs += DOCK_CARD_SWAP_GUARD_ADVANCE_MS;
+}
+
+/** Restores `performance.now()` after a component test that advanced the dock card-swap guard clock. */
+export function resetDockCardSwapGuardClock(): void {
+  performanceNowSpy?.mockRestore();
+  performanceNowSpy = null;
+  monotonicOffsetMs = 0;
 }

@@ -16,7 +16,13 @@ import { createBrowserCredentialStore } from "../pairing/shell/auth.ts";
 import { createBoardApiClient } from "../shared/api/api-client.ts";
 import type { TerminalScreenStreamAdapter } from "../terminals/screen/terminal-screen-stream.ts";
 import { QueueStream, createMemoryStorage, encodeUtf8Base64 } from "../testing/conversation/board-conversation-test-fixture.ts";
-import { ReconnectableBoardStream, createFakeSeg5Fetch, type FakeSeg5ServerState } from "../testing/conversation/board-questions-test-fixture.ts";
+import {
+  ReconnectableBoardStream,
+  advancePastDockCardSwapGuard,
+  createFakeSeg5Fetch,
+  resetDockCardSwapGuardClock,
+  type FakeSeg5ServerState,
+} from "../testing/conversation/board-questions-test-fixture.ts";
 import { AskUserDockPanel } from "./AskUserDockPanel.tsx";
 
 function makeU9Snapshot(t1Status: "waiting" | "working" = "waiting", seq = 1): Segment5BoardEvent {
@@ -106,6 +112,7 @@ async function openProjectAndAgent(user: ReturnType<typeof userEvent.setup>, age
 
 afterEach(() => {
   cleanup();
+  resetDockCardSwapGuardClock();
   globalThis.localStorage.removeItem("orca-board.expanded-projects");
 });
 
@@ -143,6 +150,7 @@ it("navigates two-step ask_user dock, preserves drafts on Previous, advances to 
 
   const secondDock = await screen.findByTestId("ask-user-dock-q:ask_t1_single");
   expect(within(secondDock).getByText("第 1 题 / 共 1 题")).toBeTruthy();
+  advancePastDockCardSwapGuard();
   await user.click(within(secondDock).getByText("只清过期索引"));
   await user.type(within(secondDock).getByTestId("ask-freetext-q:ask_t1_single-0"), "只保留三天");
   expect(within(secondDock).getByTestId("ask-option-q:ask_t1_single-0-0").getAttribute("data-selected")).toBe("false");
