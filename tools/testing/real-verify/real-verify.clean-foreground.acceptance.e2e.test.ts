@@ -1,0 +1,184 @@
+// #1776 打回的验收测试（真进程）：--clean 停前台 serve 时不误杀进程号复用者，也不在后端还占着端口时报成功。
+// 安全：沙箱同 real-verify.acceptance.e2e.test.ts；只按进程号停本测试自己起的进程。
+import { spawn, spawnSync } from "node:child_process";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer, connect } from "node:net";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { parseJson } from "@orca-board/contract";
+import { deriveIsolatedPort } from "@orca-board/host-runtime";
+import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { createSandbox, exists, freePort, runEntry, type RunResult, type Sandbox } from "./real-verify.acceptance.e2e-helper.ts";
+
+const ENTRY = resolve(import.meta.dirname, "real-verify.ts");
+const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
+const READY = { timeout: 10_000, interval: 50 };
+/** 进程启动时间（`ps lstart`）只精确到秒，隔开两秒才分得清先后两个进程。 */
+const START_TIME_GAP_MS = 2_000;
+const MetaSchema = z.object({ server: z.number().int().positive(), cli: z.number().int().positive(), port: z.number().int().positive() });
+const RecordPidsSchema = z.object({ cliPid: z.number().int().positive() });
+
+const ownPids: number[] = [];
+const cleanups: Array<() => Promise<void>> = [];
+
+function kill(pid: number): void {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (err: unknown) {
+    if (!(err instanceof Error && "code" in err && err.code === "ESRCH")) throw err;
+  }
+}
+
+afterEach(async () => {
+  for (const pid of ownPids.splice(0).reverse()) kill(pid);
+  for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+
+async function sandbox(): Promise<Sandbox> {
+  const sb = await createSandbox();
+  cleanups.push(sb.cleanup);
+  return sb;
+}
+
+function running(pid: number): boolean {
+  const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+  return ps.status === 0 && !ps.stdout.trim().startsWith("Z");
+}
+
+function listening(port: number): Promise<boolean> {
+  return new Promise((done) => {
+    const probe = connect({ host: "127.0.0.1", port }, () => { probe.destroy(); done(true); });
+    probe.once("error", () => { done(false); });
+  });
+}
+
+interface Foreground {
+  readonly entry: number;
+  readonly cli: number;
+  readonly server: number;
+  readonly port: number;
+  readonly recordFile: string;
+}
+
+/** 起一个真的前台 serve（入口、CLI、后端三层进程），后端是替身；`ignoreTerm` 时后端不理 SIGTERM。 */
+async function serve(sb: Sandbox, name: string, opts: { readonly ignoreTerm?: boolean; readonly port?: number } = {}): Promise<Foreground> {
+  const script = join(sb.root, `${name}-server.mjs`);
+  const metaFile = join(sb.root, `${name}-server.json`);
+  await writeFile(script, `import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+if (${String(opts.ignoreTerm === true)}) process.on("SIGTERM", () => {});
+const server = createServer((_req, res) => res.end("{}"));
+server.listen(Number(process.env.ORCA_PORT), "127.0.0.1", () => {
+  writeFileSync(${JSON.stringify(metaFile)}, JSON.stringify({ server: process.pid, cli: process.ppid, port: server.address().port }));
+});
+setTimeout(() => process.exit(0), 90_000);
+`, "utf8");
+  const portArgs = opts.port === undefined ? [] : ["--port", String(opts.port)];
+  const child = spawn(process.execPath, [ENTRY, "--instance", name, "serve", ...portArgs], {
+    cwd: REPO_ROOT, env: { ...sb.env, ORCA_SERVER_ENTRY: script }, stdio: "ignore",
+  });
+  const entry = child.pid ?? 0;
+  expect(entry).toBeGreaterThan(0);
+  ownPids.push(entry);
+  const meta = await vi.waitFor(async () => parseJson(await readFile(metaFile, "utf8"), MetaSchema), READY);
+  ownPids.push(meta.cli, meta.server);
+  const recordFile = join(sb.verifyRoot, name, "instance.json");
+  await vi.waitFor(async () => {
+    expect(parseJson(await readFile(recordFile, "utf8"), RecordPidsSchema).cliPid).toBe(meta.cli);
+  }, READY);
+  return { entry, ...meta, recordFile };
+}
+
+const clean = (sb: Sandbox, name: string, env: Readonly<Record<string, string>> = {}): Promise<RunResult> =>
+  runEntry(sb, ["--instance", name, "--clean"], env);
+
+async function liveness(fg: Foreground): Promise<Record<string, boolean>> {
+  return { entry: running(fg.entry), cli: running(fg.cli), server: running(fg.server), port: await listening(fg.port) };
+}
+const ALL_ALIVE = { entry: true, cli: true, server: true, port: true };
+
+/** 不管什么情形都该成立：报成功就真停干净了；没停干净就非 0、说明原因、目录还在。返回不成立的地方，空的就是都成立。 */
+async function dishonestParts(run: RunResult, fg: Foreground): Promise<string[]> {
+  const stillUp = running(fg.server) || (await listening(fg.port));
+  const dirKept = await exists(dirname(fg.recordFile));
+  const wrong: string[] = [];
+  if (stillUp && run.code === 0) wrong.push("后端还在，却报成功");
+  if (stillUp && !dirKept) wrong.push("后端还在，目录却删了");
+  if (!stillUp && run.code !== 0) wrong.push(`已经停干净，却报失败：${run.stderr}`);
+  if (run.code !== 0 && !/pid|port|record/iu.test(run.stderr)) wrong.push(`失败却没说原因：${run.stderr}`);
+  return wrong;
+}
+
+it("#1776 2 记录里的进程号被兄弟实例的 serve 复用时，--clean 不停兄弟实例", async () => {
+  const sb = await sandbox();
+  const old = await serve(sb, "old");
+  const oldRecord = await readFile(old.recordFile, "utf8");
+  for (const pid of [old.entry, old.cli, old.server]) kill(pid);
+  const diedAt = Date.now();
+  await vi.waitFor(() => { expect(Date.now() - diedAt).toBeGreaterThan(START_TIME_GAP_MS); }, READY);
+
+  const sibling = await serve(sb, "sibling");
+  const reused = new Map([[old.entry, sibling.entry], [old.cli, sibling.cli], [old.server, sibling.server]]);
+  // 兄弟实例起的时候会顺手扫掉死了的 old，这里把目录和记录摆回去。
+  await mkdir(dirname(old.recordFile), { recursive: true });
+  await writeFile(old.recordFile, oldRecord.replaceAll(/\b\d+\b/gu, (n) => String(reused.get(Number(n)) ?? n)), "utf8");
+
+  const run = await clean(sb, "old");
+  expect(await liveness(sibling), `${run.stdout}\n${run.stderr}`).toEqual(ALL_ALIVE);
+});
+
+it("#1776 2 目录里放的是别的实例的记录时，--clean 不停那个实例", async () => {
+  const sb = await sandbox();
+  const sibling = await serve(sb, "sibling");
+  const copied = join(sb.verifyRoot, "copied");
+  await mkdir(copied, { recursive: true });
+  await writeFile(join(copied, "instance.json"), await readFile(sibling.recordFile, "utf8"), "utf8");
+  const run = await clean(sb, "copied");
+  expect(await liveness(sibling), `${run.stdout}\n${run.stderr}`).toEqual(ALL_ALIVE);
+});
+
+it("#1776 3 后端不理 SIGTERM 时，--clean 连跑两次都不在端口还占着时报成功", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "stubborn", { ignoreTerm: true });
+  expect(await dishonestParts(await clean(sb, "stubborn"), fg)).toEqual([]);
+  expect(await dishonestParts(await clean(sb, "stubborn"), fg)).toEqual([]);
+});
+
+it("#1776 3 前台 serve 带 --port 且后端不理 SIGTERM 时，--clean 查的是真在用的端口", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "custom-port", { ignoreTerm: true, port: await freePort() });
+  expect(await dishonestParts(await clean(sb, "custom-port"), fg)).toEqual([]);
+});
+
+it("#1776 1 前台 serve 带 --port、默认端口被不相干的程序占着时，--clean 一次就成", async () => {
+  const sb = await sandbox();
+  const unrelated = createServer((socket) => { socket.destroy(); });
+  await new Promise<void>((done, fail) => {
+    unrelated.once("error", fail);
+    unrelated.listen(deriveIsolatedPort(join(sb.verifyRoot, "busy-port")), "127.0.0.1", done);
+  });
+  cleanups.push(() => new Promise<void>((done) => { unrelated.close(() => { done(); }); }));
+  const fg = await serve(sb, "busy-port", { port: await freePort() });
+  const run = await clean(sb, "busy-port");
+  expect(run.code, `${run.stdout}\n${run.stderr}`).toBe(0);
+  expect(await liveness(fg)).toEqual({ entry: false, cli: false, server: false, port: false });
+});
+
+it("#1776 3 实例记录读不懂、前台 serve 还在跑时，--clean 不静静报成功", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "broken-record");
+  await writeFile(fg.recordFile, "{ broken", "utf8");
+  expect(await dishonestParts(await clean(sb, "broken-record"), fg)).toEqual([]);
+});
+
+it("#1776 3 ps 读不出命令行时，--clean 不停认不清的进程、非 0 退出并留下目录", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "no-ps");
+  const bin = join(sb.root, "broken-ps");
+  await mkdir(bin);
+  await writeFile(join(bin, "ps"), "#!/bin/sh\nexit 1\n", "utf8");
+  await chmod(join(bin, "ps"), 0o755);
+  const run = await clean(sb, "no-ps", { PATH: `${bin}${delimiter}${sb.env["PATH"] ?? ""}` });
+  expect(await liveness(fg), `${run.stdout}\n${run.stderr}`).toEqual(ALL_ALIVE);
+  expect(await dishonestParts(run, fg)).toEqual([]);
+});
