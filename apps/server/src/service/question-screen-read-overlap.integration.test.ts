@@ -1,0 +1,148 @@
+// #1588 几处同时要读同一个终端的画面（两台设备拉题、推送提醒找题号、点选项）：谁先到、谁后到都不能把别人拖住，也不能让旧画面压住新画面。
+import { afterEach, expect, it, vi } from "vitest";
+import { AgentIdSchema } from "@orca-board/contract";
+import { withObservedBoard, type ObservedBoard } from "../board-observed-question-keys-test-fixture.ts";
+import { SseProbe, runDeviceRevokeCleanups } from "../device-revoke-test-fixture.ts";
+import {
+  HandStartedClaude, answerAs, bashCall, pullAllCards, pullUntil, type ShownCard,
+} from "../testing/stale-question-card-test-fixture.ts";
+import { answerHalfPaintedAfter, answerReadsAfter } from "./question-slow-screen-test-fixture.ts";
+
+const SLOW_MS = 700;
+const PULL_LIMIT_MS = 1_000;
+const BUILD = bashCall("toolu_build", "pnpm run build", "构建整个工作区");
+const DEPLOY = bashCall("toolu_deploy", "pnpm run deploy", "发布到测试环境");
+
+afterEach(runDeviceRevokeCleanups);
+
+/** 等到这些 AI 的卡都能点了再往下走：后台刚起来那一下还没拿全终端状态，读屏走的是另一条路。 */
+async function readyToPress(board: ObservedBoard, ais: readonly HandStartedClaude[]): Promise<void> {
+  for (const ai of ais) {
+    await ai.stopNoticed(board);
+    await pullUntil(board, ai.agentId);
+  }
+}
+
+interface TimedPull {
+  readonly inTime: boolean;
+  readonly answerable: readonly (string | null)[];
+}
+
+async function timedPull(board: ObservedBoard): Promise<TimedPull> {
+  const startedAt = performance.now();
+  const cards = await pullAllCards(board);
+  return {
+    inTime: performance.now() - startedAt < PULL_LIMIT_MS,
+    answerable: cards.filter((card) => card.answerableOnBoard).map((card) => card.agentId),
+  };
+}
+
+/** 一块开着的看板：先拉一次题，以后听到后台说题变了才再拉。 */
+async function openBoard(board: ObservedBoard): Promise<{ readonly refresh: () => Promise<readonly ShownCard[]>; readonly notices: () => number }> {
+  const events = new SseProbe(board.server.baseUrl, "/events", board.boardToken);
+  await events.waitFor(() => events.rawText.length > 0, 3_000, "first event");
+  const notices = (): number => events.rawText.split("questions_changed").length - 1;
+  let pulledAt = -1;
+  let shown: readonly ShownCard[] = [];
+  return {
+    notices,
+    refresh: async () => {
+      const heard = notices();
+      if (heard > pulledAt) {
+        pulledAt = heard;
+        shown = await pullAllCards(board);
+      }
+      return shown;
+    },
+  };
+}
+
+it("一个 AI 卡住时，两台设备前后脚拉题：两边都要在 1 秒内拿到别的 AI 的题", async () => {
+  const stuck = new HandStartedClaude({ address: "t2", name: "claude-stuck", pid: 160_031, recorded: false }, BUILD);
+  const healthy = new HandStartedClaude({ address: "t3", name: "claude-healthy", pid: 160_032, recorded: false }, DEPLOY);
+  await withObservedBoard([stuck.spec, healthy.spec], "", async (board) => {
+    await readyToPress(board, [stuck, healthy]);
+    const reads = answerReadsAfter(board, [stuck, healthy], ({ ai }) => (ai === healthy ? 0 : null));
+
+    const phone = timedPull(board);
+    await vi.waitFor(() => { expect(reads()).toBe(2); }, { timeout: 400, interval: 5 });
+    const laptop = timedPull(board);
+    const expected = { inTime: true, answerable: [healthy.agentId] };
+    expect(await Promise.all([phone, laptop])).toEqual([expected, expected]);
+  });
+});
+
+it("一个 AI 卡住时，看板拉题赶上推送提醒在找它的题号：拉题照样在 1 秒内拿到别的 AI 的题", async () => {
+  const stuck = new HandStartedClaude({ address: "t2", name: "claude-stuck", pid: 160_033, recorded: false }, BUILD);
+  const healthy = new HandStartedClaude({ address: "t3", name: "claude-healthy", pid: 160_034, recorded: false }, DEPLOY);
+  await withObservedBoard([stuck.spec, healthy.spec], "", async (board) => {
+    await readyToPress(board, [stuck, healthy]);
+    const reads = answerReadsAfter(board, [stuck, healthy], ({ ai }) => (ai === healthy ? 0 : null));
+
+    const pull = timedPull(board);
+    await vi.waitFor(() => { expect(reads()).toBe(2); }, { timeout: 400, interval: 5 });
+    // 这次读屏一直不答，不等它；测试结束后台关掉时它自己会断。
+    const lookedUp = vi.fn<(outcome: unknown) => void>();
+    board.server.questionService.readPendingQuestionIdForAgent(AgentIdSchema.parse(stuck.agentId)).then(lookedUp, lookedUp);
+    expect(await pull).toEqual({ inTime: true, answerable: [healthy.agentId] });
+  });
+});
+
+it("推送提醒找题号时没有别的 AI 在等它：终端答得慢，也要等到题号，不能过半秒就当没有", async () => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-slow", pid: 160_035, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await readyToPress(board, [ai]);
+    answerReadsAfter(board, [ai], () => SLOW_MS);
+    const questionId = await board.server.questionService.readPendingQuestionIdForAgent(AgentIdSchema.parse(ai.agentId));
+    expect(questionId).not.toBeNull();
+    expect((await pullUntil(board, ai.agentId)).id).toBe(questionId);
+  });
+});
+
+it("慢的那次读到半截画面、之后都读得到整张：看板照着通知拉题要能点，通知也不能空转", async () => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-half", pid: 160_036, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await readyToPress(board, [ai]);
+    answerHalfPaintedAfter(board, ai, SLOW_MS);
+    const page = await openBoard(board);
+    await vi.waitFor(async () => {
+      expect((await page.refresh()).map((card) => card.answerableOnBoard)).toEqual([true]);
+    }, { timeout: 3_000, interval: 20 });
+    expect(page.notices()).toBeLessThanOrEqual(3);
+  });
+});
+
+it("只有一次读屏丢了、终端别的都正常：点「拒绝」不能跟着等那一次，更不能报没按成", async () => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-lost", pid: 160_037, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await ai.stopNoticed(board);
+    const card = await pullUntil(board, ai.agentId);
+    const reads = answerReadsAfter(board, [ai], ({ nth }) => (nth === 1 ? null : 0));
+    const pull = pullAllCards(board);
+    await vi.waitFor(() => { expect(reads()).toBe(1); }, { timeout: 400, interval: 5 });
+
+    const reply = await answerAs(board, card, { kind: "approval", decision: "deny" });
+    expect(reply.status, reply.text).toBe(200);
+    expect(board.core.outcome(ai.spec.address)).toEqual({ index: 1, label: "No", freeText: false });
+    await pull;
+  });
+});
+
+it("终端一直慢过半秒：看板照着通知拉题最后要能点、点了算数，通知不空转", async () => {
+  const ai = new HandStartedClaude({ address: "t2", name: "claude-always-slow", pid: 160_038, recorded: false }, BUILD);
+  await withObservedBoard([ai.spec], "", async (board) => {
+    await readyToPress(board, [ai]);
+    answerReadsAfter(board, [ai], () => SLOW_MS);
+    const page = await openBoard(board);
+    const card = await vi.waitFor(async () => {
+      const shown = (await page.refresh()).find((candidate) => candidate.answerableOnBoard);
+      if (shown === undefined) throw new Error("the card cannot be answered yet");
+      return shown;
+    }, { timeout: 3_000, interval: 20 });
+    expect(page.notices()).toBeLessThanOrEqual(2);
+
+    const reply = await answerAs(board, card, { kind: "approval", decision: "deny" });
+    expect(reply.status, reply.text).toBe(200);
+    expect(board.core.outcome(ai.spec.address)).toEqual({ index: 1, label: "No", freeText: false });
+  });
+});
