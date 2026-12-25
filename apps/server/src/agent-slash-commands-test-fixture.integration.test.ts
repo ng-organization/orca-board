@@ -116,3 +116,34 @@ it("同类小口子（标准 1）：发起请求但不等返回就收尾，删�
   expect(aliveClaudeAtRm, "删临时目录那一刻不得残留假 claude 进程").toEqual([]);
   expect(slowExitDoneAtRm, "删临时目录那一刻假 claude 应当已经自己慢退完").toBe(true);
 });
+
+it("收尾停假进程自己出错时，用例原来的错不被盖掉", async () => {
+  const realKill = process.kill.bind(process);
+  let capturedRoot = "";
+  let claudePid = 0;
+  // 只让发给假 claude 的停止信号失败，逼出「停假进程那一步抛错」这条路。
+  const spy = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+    if (claudePid !== 0 && Math.abs(pid) === claudePid && signal !== 0) {
+      throw Object.assign(new Error("kill EINVAL"), { code: "EINVAL" });
+    }
+    return realKill(pid, signal);
+  });
+
+  try {
+    const outcome = withSlashEnv(
+      { terminals: [{ name: "claude-here", provider: "claude", dir: "alpha" }], behavior: { mode: "hang" } },
+      async (env) => {
+        capturedRoot = dirname(dirname(env.dirOf("alpha")));
+        void env.slashCommands(env.agentId("claude-here")).catch((err: unknown) => failureCode(err));
+        await vi.waitFor(() => { expect(env.claudeRuns()).toHaveLength(1); }, { timeout: 2_000, interval: 20 });
+        claudePid = env.claudeRuns()[0]?.pid ?? 0;
+        throw new Error("用例原来的错");
+      },
+    );
+    await expect(outcome).rejects.toThrow("用例原来的错");
+  } finally {
+    spy.mockRestore();
+    killRecordedPid(claudePid);
+    if (capturedRoot !== "") rmSync(capturedRoot, { recursive: true, force: true });
+  }
+});
