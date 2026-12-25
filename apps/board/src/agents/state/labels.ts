@@ -304,12 +304,13 @@ export function resolveAgentRowText(
   const hidesGroup = suppressGroupLabel || isSidebar;
   const rowLabels = resolveTreeRowLabels(locale, agent.roleLabel, agent.groupLabel, hidesGroup, displayName);
   const { roleLabel, groupLabel } = rowLabels;
-  const summary = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
+  const sameVendor = agent.sameVendorReview === true;
+  const summary = formatTerminalLabelSummary(locale, roleLabel, groupLabel, sameVendor);
   return {
     displayName,
     rowLabels,
-    rowTitle: formatSidebarRowTitle(locale, familyText, statusText, roleLabel, groupLabel),
-    rowAriaLabel: formatSidebarRowAriaLabel(locale, displayName, familyText, statusText, roleLabel, groupLabel),
+    rowTitle: formatSidebarRowTitle(locale, familyText, statusText, roleLabel, groupLabel, sameVendor),
+    rowAriaLabel: formatSidebarRowAriaLabel(locale, displayName, familyText, statusText, roleLabel, groupLabel, sameVendor),
     openAriaLabel: summary === null
       ? t(locale, "board.open_conversation_aria", { name: displayName })
       : t(locale, "board.open_conversation_with_labels_aria", { name: displayName, labels: summary }),

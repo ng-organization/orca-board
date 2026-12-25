@@ -317,6 +317,12 @@ export function renderRoleLaunchAssets(
       input.role.charter,
       input.charter,
       input.role.rootRoleId,
+      {
+        requiresDifferentVendor: input.role.mustDifferVendorFrom.length > 0,
+        ...(input.sameVendorReviewLabel !== undefined
+          ? { sameVendorReviewLabel: input.sameVendorReviewLabel }
+          : {}),
+      },
     ),
   };
   switch (input.program.adapter) {

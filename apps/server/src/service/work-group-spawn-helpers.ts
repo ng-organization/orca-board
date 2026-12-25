@@ -180,6 +180,7 @@ export function buildSpawnTerminalLabels(
     ...(resolvedEffort !== null ? { "orca.effort": resolvedEffort } : {}),
     ...(primaryAccountAlias !== undefined ? { "orca.account": primaryAccountAlias } : {}),
     ...(preChecks.degradedToSameVendor ? { "orca.vendor.degraded": "true" } : {}),
+    ...(preChecks.sameVendorReview === true ? { "orca.vendor.same_review": "true" } : {}),
   };
 }
 

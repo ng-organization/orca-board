@@ -86,6 +86,7 @@ function AgentRowPrimaryLine(props: {
           locale={locale}
           roleLabel={roleLabel}
           groupLabel={groupLabel}
+          sameVendorReview={agent.sameVendorReview === true}
           hideRoleTag={hideRoleTag}
         />
         {agent.machineCode !== LOCAL_MACHINE_CODE && agent.machineLabel !== null ? (

@@ -88,6 +88,7 @@ async function persistCommittedMember(params: CommitContext, agentId: AgentId, t
       agentId,
       stagedDir: params.staged.dirPath,
       ...(params.preChecks.degradedToSameVendor ? { degradedToSameVendor: true } : {}),
+      ...(params.preChecks.sameVendorReview === true ? { sameVendorReview: true } : {}),
       ...(params.accountSelection !== null ? { accountSelection: params.accountSelection } : {}),
     },
     ...(wt !== undefined ? { worktree: { machineCode: target.machineCode, branch: wt.branch, repoPath: wt.repoPath, worktreePath: wt.worktreePath, issueNumber } } : {}),

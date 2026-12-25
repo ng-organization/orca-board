@@ -41,6 +41,7 @@ export interface ValidatedRoleAndTarget {
 
 export interface SpawnPreCheckOutcome {
   readonly degradedToSameVendor: boolean;
+  readonly sameVendorReview?: boolean;
   readonly modelCheckUnverified: boolean;
   readonly warning?: string;
 }
@@ -191,6 +192,7 @@ export interface RunSpawnPreChecksParams {
   readonly roles: readonly RoleEntry[];
   readonly aiPrograms: readonly AiProgramEntry[];
   readonly machineCtx: MachineLookupContext;
+  readonly issueNumber?: number;
   readonly workflowNode?: WorkflowNode;
   readonly pretests?: SpawnWorkGroupInput["pretests"];
   readonly repoAllowedMergeMethods?: RepoAllowedMergeMethods;
@@ -296,6 +298,7 @@ export async function runSpawnPreChecks(
     role, primaryProgram: program, primaryModelCheck: modelCheck,
     mergedRoster: params.mergedRoster, terminals: params.terminals, machineCtx: params.machineCtx,
     roles: params.roles, aiPrograms: params.aiPrograms,
+    ...(params.issueNumber !== undefined ? { issueNumber: params.issueNumber } : {}),
     ...(params.availableVendors !== undefined ? { availableVendors: params.availableVendors } : {}),
     ...(params.workflowNode !== undefined ? { workflowNode: params.workflowNode } : {}),
   });
@@ -305,6 +308,7 @@ export async function runSpawnPreChecks(
     ok: true,
     value: {
       degradedToSameVendor: vendorRes.degradedToSameVendor,
+      ...(vendorRes.sameVendorReview ? { sameVendorReview: true } : {}),
       modelCheckUnverified,
       ...(warning !== undefined ? { warning } : {}),
     },

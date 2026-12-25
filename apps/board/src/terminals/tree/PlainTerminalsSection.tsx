@@ -38,8 +38,9 @@ function formatOpenTerminalAriaLabel(
   name: string,
   roleLabel: string | null,
   groupLabel: string | null,
+  sameVendorReview: boolean,
 ): LocalizedText {
-  const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel);
+  const labels = formatTerminalLabelSummary(locale, roleLabel, groupLabel, sameVendorReview);
   return labels !== null
     ? t(locale, "board.open_terminal_with_labels_aria", { name, labels })
     : t(locale, "board.open_terminal_aria", { name });
@@ -66,6 +67,7 @@ function PlainTerminalContent(props: {
         locale={locale}
         roleLabel={roleLabel}
         groupLabel={groupLabel}
+        sameVendorReview={terminal.sameVendorReview === true}
         hideRoleTag={hideRoleTag}
       />
       {terminal.command !== null ? (
@@ -102,8 +104,9 @@ function resolvePlainTerminalRowDisplay(
     suppressGroupLabel || isSidebar,
     terminal.name,
   );
-  const rowTitle = formatSidebarRowTitle(locale, familyText, null, rowLabels.roleLabel, rowLabels.groupLabel);
-  const ariaLabel = formatSidebarRowAriaLabel(locale, terminal.name, familyText, null, rowLabels.roleLabel, rowLabels.groupLabel);
+  const sameVendor = terminal.sameVendorReview === true;
+  const rowTitle = formatSidebarRowTitle(locale, familyText, null, rowLabels.roleLabel, rowLabels.groupLabel, sameVendor);
+  const ariaLabel = formatSidebarRowAriaLabel(locale, terminal.name, familyText, null, rowLabels.roleLabel, rowLabels.groupLabel, sameVendor);
   return { rowLabels, rowTitle, ariaLabel };
 }
 
@@ -138,7 +141,7 @@ function PlainTerminalRowView(props: PlainTerminalRowProps): ReactElement {
           type="button" tabIndex={-1}
           className="plain-terminal-row flex min-w-0 flex-1 cursor-pointer appearance-none items-stretch border-0 bg-transparent px-2 py-0 text-left font-sans text-text-primary focus-visible:outline-none"
           title={display.rowTitle}
-          aria-label={formatOpenTerminalAriaLabel(locale, terminal.name, display.rowLabels.roleLabel, display.rowLabels.groupLabel)}
+          aria-label={formatOpenTerminalAriaLabel(locale, terminal.name, display.rowLabels.roleLabel, display.rowLabels.groupLabel, terminal.sameVendorReview === true)}
           onClick={(e) => { onFocusRow?.(); focusEnclosingTreeItem(e.currentTarget); onSelect(terminal); }}
         >
           <TreeGuides guides={guides} />
