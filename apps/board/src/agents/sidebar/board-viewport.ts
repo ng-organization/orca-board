@@ -1,8 +1,6 @@
 import { t, type Locale } from "@orca-board/i18n";
 import { useSyncExternalStore } from "react";
-import { readBrowserStorageItem, writeBrowserStorageItem } from "../../shared/shell/safe-storage.ts";
 
-const RELOAD_GUARD_KEY = "orca-board.version-reload-attempted";
 const WIDE_MIN_WIDTH_PX = 1024;
 const PHONE_MAX_WIDTH_PX = 767;
 
@@ -42,8 +40,7 @@ export function useIsPhoneViewport(): boolean {
 }
 
 export function defaultReloadPage(): void {
-  if (typeof window === "undefined" || readBrowserStorageItem("session", RELOAD_GUARD_KEY) === "1") return;
-  writeBrowserStorageItem("session", RELOAD_GUARD_KEY, "1");
+  if (typeof window === "undefined") return;
   window.location.reload();
 }
 

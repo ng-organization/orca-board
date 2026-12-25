@@ -153,26 +153,34 @@ function useInitialAlertPickupEffect(params: {
   readonly hasRunInitialPickupRef: { current: boolean };
   readonly consumedClickIdsRef: { readonly current: Set<string> };
   readonly deliverTarget: (target: AlertNavigationTarget, route: AlertNavigationRoute) => void;
+  readonly onInitialPickupSettled?: (() => void) | undefined;
 }): void {
   const {
     isAuthenticated, hasSnapshot, hasInitialTarget, apiBaseUrl,
-    hasRunInitialPickupRef, consumedClickIdsRef, deliverTarget,
+    hasRunInitialPickupRef, consumedClickIdsRef, deliverTarget, onInitialPickupSettled,
   } = params;
   useEffect(() => {
     if (!isAuthenticated || !hasSnapshot || hasInitialTarget || hasRunInitialPickupRef.current) return undefined;
-    if (isDocumentHidden()) return undefined;
+    if (isDocumentHidden() || typeof globalThis.caches === "undefined") {
+      onInitialPickupSettled?.();
+      return undefined;
+    }
     hasRunInitialPickupRef.current = true;
     let cancelled = false;
     consumePendingAlertClick(globalThis.caches, resolveNavigationOrigin(apiBaseUrl))
       .then((record) => {
-        if (cancelled || record === null || isDocumentHidden()) return;
-        if (consumedClickIdsRef.current.has(record.clickId)) return;
-        consumedClickIdsRef.current.add(record.clickId);
-        deliverTarget(record.target, "pickup");
+        if (cancelled || isDocumentHidden()) return;
+        if (record !== null && !consumedClickIdsRef.current.has(record.clickId)) {
+          consumedClickIdsRef.current.add(record.clickId);
+          deliverTarget(record.target, "pickup");
+        }
       })
-      .catch(formatNavigationReason);
+      .catch(formatNavigationReason)
+      .finally(() => {
+        if (!cancelled) onInitialPickupSettled?.();
+      });
     return () => { cancelled = true; };
-  }, [apiBaseUrl, consumedClickIdsRef, deliverTarget, hasInitialTarget, hasRunInitialPickupRef, hasSnapshot, isAuthenticated]);
+  }, [apiBaseUrl, consumedClickIdsRef, deliverTarget, hasInitialTarget, hasRunInitialPickupRef, hasSnapshot, isAuthenticated, onInitialPickupSettled]);
 }
 
 function useServiceWorkerAlertMessageEffect(params: {
@@ -239,6 +247,7 @@ export function useAlertNavigationEffects(params: {
   readonly locationTarget: LocationHistoryLike | undefined;
   readonly apiBaseUrl: string;
   readonly onNavigateTarget: (target: AlertNavigationTarget, route: AlertNavigationRoute) => void;
+  readonly onInitialPickupSettled?: (() => void) | undefined;
 }): void {
   const consumedInitialRef = useRef<boolean>(false);
   const hasRunInitialPickupRef = useRef<boolean>(false);
@@ -260,7 +269,7 @@ export function useAlertNavigationEffects(params: {
     else queuedRef.current.push({ target, route });
   }, []);
 
-  const { isAuthenticated, hasSnapshot, initialTarget, locationTarget, apiBaseUrl } = params;
+  const { isAuthenticated, hasSnapshot, initialTarget, locationTarget, apiBaseUrl, onInitialPickupSettled } = params;
   useAuthLossCleanupEffect({
     isAuthenticated, apiBaseUrl, wasAuthenticatedRef, authInvalidatedRef, hasRunInitialPickupRef, queuedRef,
   });
@@ -280,7 +289,7 @@ export function useAlertNavigationEffects(params: {
   useServiceWorkerAlertMessageEffect({ apiBaseUrl, authInvalidatedRef, consumedClickIdsRef, deliverTarget });
   useInitialAlertPickupEffect({
     isAuthenticated, hasSnapshot, hasInitialTarget: initialTarget !== null,
-    apiBaseUrl, hasRunInitialPickupRef, consumedClickIdsRef, deliverTarget,
+    apiBaseUrl, hasRunInitialPickupRef, consumedClickIdsRef, deliverTarget, onInitialPickupSettled,
   });
   useForegroundAlertPickupEffect({ isAuthenticated, apiBaseUrl, consumedClickIdsRef, deliverTarget });
 }

@@ -70,6 +70,10 @@ export const enBoard = defineTranslation<typeof zhCnBoard>()({
   "board.error_backend_unreachable_host": "{message} {hint}.",
   "board.version_mismatch_banner":
     "The server was updated. Reloading the board to match versions.",
+  "board.version_mismatch_hold_banner":
+    "The server was updated, and this page cannot send messages. Copy any unsent content first, then reload.",
+  "board.version_mismatch_blocked_banner":
+    "The server contract version still does not match. Automatic reload is paused; reload when ready.",
   "board.update_available_banner": "A new version is available",
   "board.update_available_action": "Reload",
   "board.loading_agents": "Loading AIs…",
