@@ -253,6 +253,11 @@ const URL_BOUNDARY_CASES: readonly {
       "http://localhost:4517/run",
     ],
   },
+  {
+    name: "破折号、省略号、间隔号、弯引号后面紧跟英文或数字，也在标点前停",
+    text: "看 https://example.invalid/r1——next 和 https://example.invalid/r2…v2 和 https://example.invalid/r3·B 和 “https://example.invalid/r4”next",
+    expectedUrls: ["r1", "r2", "r3", "r4"].map((page) => `https://example.invalid/${page}`),
+  },
 ];
 
 describe("网址识别与安全边界", () => {
@@ -329,6 +334,31 @@ describe("网址识别与安全边界", () => {
       ],
     });
     expect(readAnchorSummary(dock)).toEqual([]);
+  });
+
+  it.each([
+    { label: "句点", beforeWrap: "https://docs.example.", expectedUrls: [] },
+    { label: "问号", beforeWrap: "https://example.invalid/run?", expectedUrls: [] },
+    { label: "冒号", beforeWrap: "http://localhost:", expectedUrls: [] },
+    { label: "下划线", beforeWrap: "https://example.invalid/a_", expectedUrls: [] },
+    { label: "右括号", beforeWrap: "https://example.invalid/a)", expectedUrls: [] },
+    { label: "中文句号，网址在它前面已经完了", beforeWrap: "https://example.invalid/whole。", expectedUrls: ["https://example.invalid/whole"] },
+  ])("网址断在折行处的不做成链接，断口前一个字是标点也一样（$label）", ({ beforeWrap, expectedUrls }) => {
+    const head = `看 ${beforeWrap}`;
+    const text = `${head} 4517/run 再定`;
+    const dock = renderCard({
+      source: "observed",
+      items: [
+        {
+          question: text,
+          questionWrapOffsets: [head.length],
+          multiSelect: false,
+          allowFreeText: false,
+          options: [{ label: "确认", description: text, descriptionWrapOffsets: [head.length] }],
+        },
+      ],
+    });
+    expect(readAnchorSummary(dock).map((anchor) => anchor.href)).toEqual([...expectedUrls, ...expectedUrls]);
   });
 });
 
@@ -410,6 +440,25 @@ describe("点击选项说明里的网址与返回后草稿保留", () => {
       expectFreeTextPreservedWhenMultiSelect(dock, multiSelect, "写了一半的补充");
     },
   );
+
+  it.each([
+    { name: "只是多了折行", wide: "Run the full regression first and then switch over", narrow: "Run the full regression first and then switch over" },
+    { name: "换行因为贴边分不清了", wide: "先跑完全部回归\n再切换过去", narrow: "先跑完全部回归 再切换过去" },
+  ])("终端改了宽度，同一张卡重认一遍，选过的还在（$name）", async ({ wide, narrow }) => {
+    const user = userEvent.setup();
+    const draftStore = new AskDraftStore();
+    const cardAt = (option: AskUserOption): CardSpec => ({
+      id: "q:resized_terminal",
+      source: "observed",
+      items: [{ question: "什么时候切？", multiSelect: false, allowFreeText: false, options: [option, { label: "以后" }] }],
+    });
+    await user.click(within(renderCard(cardAt({ label: "现在", description: wide }), { draftStore })).getByText("现在"));
+    cleanup();
+    const narrowCard = cardAt({ label: "现在", description: narrow, descriptionWrapOffsets: [7] });
+    draftStore.keepOnlyPending([makePendingAskCard(narrowCard)]);
+    const dock = renderCard(narrowCard, { draftStore });
+    expect(within(dock).getByTestId("ask-option-q:resized_terminal-0-0").getAttribute("data-selected")).toBe("true");
+  });
 
   it("两道题的卡：第 1 题选好、第 2 题写了一半自由回答时点选项说明里的网址再切回，停在第 2 题且两题草稿都在", async () => {
     const user = userEvent.setup();

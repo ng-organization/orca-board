@@ -71,6 +71,21 @@ async function checkPhoneLayoutWhenNeeded(device: BoardDevice, card: Locator): P
   await expectCardFitsPhone(card.page(), card);
 }
 
+async function checkDragSelectWhenNeeded(device: BoardDevice, row: Locator): Promise<void> {
+  if (device !== "desktop") return;
+  const page = row.page();
+  const line = row.getByText("说明第一行");
+  await line.scrollIntoViewIfNeeded();
+  const box = await line.boundingBox();
+  if (box === null) throw new Error("description has no box");
+  await page.mouse.move(box.x + 2, box.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 50, box.y + 6, { steps: 6 });
+  await page.mouse.up();
+  expect(await page.evaluate("String(getSelection())"), "说明文字拖得选中").not.toBe("");
+  expect(await row.getAttribute("data-selected"), "拖选说明文字不算选这一项").toBe("false");
+}
+
 function expectNoSingleQuestionProgress(text: string): void {
   expect(text).not.toContain("第 1 题 / 共 1 题");
   expect(text).not.toContain("Question 1 of 1");
@@ -280,6 +295,7 @@ describe("浏览器端到端：选项整行都能点，屏幕上折断的网址�
           await (device === "phone" ? row.tap({ position }) : row.click({ position }));
           expect(await row.getAttribute("data-selected"), `点${side}边留白`).toBe("true");
         }
+        await checkDragSelectWhenNeeded(device, rows.nth(2));
         const outside = await measureRowOutsideListAfterResize(page, (await rows.nth(6).getAttribute("data-testid")) ?? "");
         expect(outside.above, "行顶没被截").toBeLessThanOrEqual(1);
         expect(outside.below, "行底没被截").toBeLessThanOrEqual(1);
@@ -287,7 +303,7 @@ describe("浏览器端到端：选项整行都能点，屏幕上折断的网址�
     }, { homeDir: FAKE_HOME_DIR });
   });
 
-  it("分步卡没有原文可对时，正好断在折行处的网址不做成链接，没断的照样能点", async () => {
+  it("分步卡和最后的提交页没有原文可对时，正好断在折行处的网址不做成链接，没断的照样能点", async () => {
     const cutInQuestion = `https://example.invalid/${"q".repeat(88)}`;
     const cutInDescription = `https://example.invalid/${"d".repeat(85)}`;
     const screen = buildWideClaudeStepScreen({
@@ -309,12 +325,31 @@ describe("浏览器端到端：选项整行都能点，屏幕上折断的网址�
       ],
       screen: { kind: "text", text: screen },
     };
-    await withObservedBoard([ai], boardDist?.distDir ?? "", async (board) => {
+    const submitPageAi: FakeAiSpec = {
+      ...ai,
+      address: "t2",
+      name: "claude-cut-link-submit",
+      pid: 183_023,
+      screen: {
+        kind: "text",
+        text: buildWideClaudeSubmitScreen("演练环境 ✔   告警渠道 ✔", [
+          `演练环境:  https://example.invalid/${"s".repeat(80)}`,
+          "rest/of/path",
+          "告警渠道:  https://example.invalid/whole",
+        ]),
+      },
+    };
+    await withObservedBoard([ai, submitPageAi], boardDist?.distDir ?? "", async (board) => {
       await openLocalizedBoardPage(board.server, "phone", "zh-CN", async (page) => {
+        const submitView = await openConversation(page, "phone", "m1:t2", "claude-cut-link-submit");
+        const submitDock = submitView.getByTestId("ask-user-dock");
+        await submitDock.getByText("Submit answers", { exact: true }).waitFor({ state: "visible" });
+        const submitHrefs = (await readCardAnchors(submitDock)).map((anchor) => anchor.href);
         const view = await openConversation(page, "phone", "m1:t1", "claude-cut-link");
         const dock = view.getByTestId("ask-user-dock");
         await dock.getByText("乙", { exact: true }).waitFor({ state: "visible" });
         expect((await readCardAnchors(dock)).map((anchor) => anchor.href)).toEqual(["https://example.invalid/whole"]);
+        expect(submitHrefs, "最后的提交页").toEqual(["https://example.invalid/whole"]);
       });
     }, { homeDir: FAKE_HOME_DIR });
   });
