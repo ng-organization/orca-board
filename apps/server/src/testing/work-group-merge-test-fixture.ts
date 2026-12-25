@@ -9,10 +9,10 @@ import { z } from "zod";
 import type { SessionLocatorPort } from "../adapters/conversation-types.ts";
 import type { GithubMergeAdapter } from "../adapters/github-merge.ts";
 import { MERGE_PR, MERGE_PR_URL, MERGE_REMOTE, MERGE_REPO_SLUG } from "../adapters/github-merge-fake-gh-test-fixture.ts";
-import type { ApiResult } from "../device-pairing-test-fixture.ts";
+import { api, type ApiResult } from "../device-pairing-test-fixture.ts";
 import { startServer, type RunningServer, type StartServerOptions } from "../index.ts";
 import { FAILED_CHECKS, adapterFor, createFakeGithub, onMergeCleanup, type FakeGithub, type GhScript } from "./work-group-merge-fake-github-test-fixture.ts";
-import { PROJECT_ID, SETTLE, call, createHarness, inboxEntries, startGroup, type Harness } from "./work-groups-805-test-fixture.ts";
+import { PROJECT_ID, SETTLE, createHarness, inboxEntries, startGroup, type Harness } from "./work-groups-805-test-fixture.ts";
 
 export const MERGES_DOC = "orca-merges";
 export const NEW_LEAD = "m1:t2";
@@ -79,8 +79,13 @@ export async function bootMergeGroup(script: GhScript, toml?: string): Promise<M
   return { h, github, server, groupId };
 }
 
-export function mergeRequest(server: RunningServer, groupId: string, body: Readonly<Record<string, unknown>> = {}): Promise<ApiResult> {
-  return call(server, "POST", `/work-groups/${groupId}/merge`, { pr: MERGE_PR, ...body });
+export function mergeRequest(
+  server: RunningServer,
+  groupId: string,
+  body: Readonly<Record<string, unknown>> = {},
+  token: string = server.ownerToken,
+): Promise<ApiResult> {
+  return api(server, "POST", `/work-groups/${groupId}/merge`, { token, body: { pr: MERGE_PR, ...body } });
 }
 
 /** 发起一次 wait 的合入请求，返回中途掐断连接的开关（模拟发起合入的负责人终端被杀）。 */
