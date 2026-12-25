@@ -22,7 +22,7 @@ import {
   type ApprovalTerminal,
 } from "./approval-box-screen.ts";
 import { hasRecordedFileChangeHazard } from "./file-change-evidence.ts";
-import { readObservedFallbackScreen } from "./observed-screen-read.ts";
+import { OBSERVED_SCREEN_READ_TIMEOUT_MS, readObservedFallbackScreen } from "./observed-screen-read.ts";
 
 export interface ScreenApprovalCardSource {
   readonly baseId: QuestionId;
@@ -181,7 +181,7 @@ async function readFullScreenOnce(
   terminalId: TerminalId,
 ): Promise<ScreenReadAttempt> {
   try {
-    const res = await boardService.readTerminalScreen(terminalId);
+    const res = await boardService.readTerminalScreen(terminalId, undefined, OBSERVED_SCREEN_READ_TIMEOUT_MS);
     if (!res.ok) return { ok: false, reason: "screen-unavailable" };
     return { ok: true, content: res.output.content, incomplete: res.output.incomplete };
   } catch (err: unknown) {
@@ -259,7 +259,7 @@ export async function readClaudeScreenApprovalCard(params: {
   }
   const screenRes = await readFullScreenOnce(boardService, agent.terminalId);
   if (!screenRes.ok) {
-    return buildReadOnlyOutcome(toolLabel, screenRes.reason, await resolveFallbackText(boardService, agent.terminalId, homeDir));
+    return buildReadOnlyOutcome(toolLabel, screenRes.reason, null);
   }
   if (screenRes.incomplete) {
     const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, screenRes.content);

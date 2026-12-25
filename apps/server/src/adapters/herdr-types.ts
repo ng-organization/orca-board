@@ -264,6 +264,7 @@ export interface HerdrKeysParams {
 export interface HerdrReadParams {
   readonly terminal: string;
   readonly lines?: number;
+  readonly timeoutMs?: number;
 }
 
 export interface HerdrPutParams {
