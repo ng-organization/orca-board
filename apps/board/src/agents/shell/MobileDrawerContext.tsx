@@ -9,8 +9,16 @@ export interface MobileDrawerController {
 
 export const MobileDrawerContext = createContext<MobileDrawerController | null>(null);
 
+type MobileDrawerAlertOpener = (trigger?: HTMLElement | null) => void;
+
+export const AlertMobileDrawerContext = createContext<MobileDrawerAlertOpener | null>(null);
+
 export function useMobileDrawerController(): MobileDrawerController | null {
   return use(MobileDrawerContext);
+}
+
+export function useAlertMobileDrawerOpener(): MobileDrawerAlertOpener | null {
+  return use(AlertMobileDrawerContext);
 }
 
 export function hasWaitingAgentOtherThan(

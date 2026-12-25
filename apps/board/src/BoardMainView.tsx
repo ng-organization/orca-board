@@ -6,7 +6,7 @@ import { BoardEmptyState } from "./agents/shell/BoardEmptyState.tsx";
 import { BoardListDrawer } from "./agents/shell/BoardListDrawer.tsx";
 import { BoardStateCard, DesktopSidebarChrome, NarrowListChrome, type SidebarChromeNavHandlers } from "./agents/sidebar/BoardSidebarChrome.tsx";
 import { DesktopEmptySelection } from "./agents/shell/DesktopEmptySelection.tsx";
-import { MobileDrawerContext, hasWaitingAgentOtherThan, type MobileDrawerController } from "./agents/shell/MobileDrawerContext.tsx";
+import { AlertMobileDrawerContext, MobileDrawerContext, hasWaitingAgentOtherThan, type MobileDrawerController } from "./agents/shell/MobileDrawerContext.tsx";
 import { PhoneBottomBar } from "./agents/bottom-nav/PhoneBottomBar.tsx";
 import { isMainStageSubpage, renderMainStageSubpage, toBottomNavEntry, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
 import { toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState, type MainSubpagesController, type WorkspaceSelection } from "./agents/sidebar/use-sidebar-workspace.ts";
@@ -259,15 +259,27 @@ function canOpenMobileDrawer(props: BoardMainViewProps, hasActiveIssue: boolean)
 
 export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
-  const closeDrawer = useCallback((): void => { setIsDrawerOpen(false); }, []);
-  const openDrawer = useCallback((): void => { setIsDrawerOpen(true); }, []);
+  const alertReturnFocusRef = useRef<HTMLElement | null>(null);
+  const closeDrawer = useCallback((): void => {
+    alertReturnFocusRef.current = null;
+    setIsDrawerOpen(false);
+  }, []);
+  const openDrawer = useCallback((): void => {
+    alertReturnFocusRef.current = null;
+    setIsDrawerOpen(true);
+  }, []);
+  const openDrawerFromAlert = useCallback((trigger?: HTMLElement | null): void => {
+    alertReturnFocusRef.current = trigger ?? null;
+    setIsDrawerOpen(true);
+  }, []);
   const sidebarRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const markPendingFocus = usePendingSidebarRowFocus(props.selection, sidebarRef, props.isWideViewport);
   const { subpages, navHandlers, listProps, handleOpenIssueAgent, recentErrorsContextValue } = useMainListModel(props, closeDrawer, markPendingFocus);
   const activeIssue = props.activeMainPage === "issues" ? subpages.selectedIssue : null;
   const canOpenDrawer = canOpenMobileDrawer(props, activeIssue !== null);
-  if (!canOpenDrawer && isDrawerOpen) setIsDrawerOpen(false);
+  const canOpenDrawerFromAlert = canOpenDrawer || (!props.isWideViewport && props.isAuthenticated && activeIssue !== null);
+  if (!canOpenDrawerFromAlert && isDrawerOpen) setIsDrawerOpen(false);
   useSwipeOpenDrawer({ containerRef: stageRef, enabled: !props.isWideViewport && canOpenDrawer && !isDrawerOpen, onOpenDrawer: openDrawer });
   const currentAgentId = resolveCurrentVisibleAgentId({ activeMainPage: props.activeMainPage, hasDevicesView: (props.devicesView ?? null) !== null, selection: props.selection });
   const hasOtherWaiting = useMemo(() => hasWaitingAgentOtherThan(props.snapshot.projects, currentAgentId), [currentAgentId, props.snapshot.projects]);
@@ -287,22 +299,29 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   return (
     <RecentErrorsNavigationContext value={recentErrorsContextValue}>
       <MobileDrawerContext value={canOpenDrawer ? drawerController : null}>
-        {fullScreenView ?? (
-          <div className="board-workspace" data-testid="board-workspace">
-            {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
-            <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
-          </div>
-        )}
-        {hasPhoneBottomBar(props, fullScreenView !== null) ? <PhoneBottomBar {...bottomNav} /> : null}
-        {/* 手机上一直挂着、只管开合：换到不能拉抽屉的页时也照常收起，焦点才还得到页面上。 */}
-        {props.isAuthenticated && !props.isWideViewport ? (
-          <BoardListDrawer
-            {...bottomNav} open={isDrawerOpen && canOpenDrawer} onOpenChange={setIsDrawerOpen}
-            waitingAgentCount={props.snapshot.waitingAgentCount} isDisconnected={props.isDisconnected} recentErrors={headerRecentErrors}
-          >
-            {renderListColumnBody(props, listProps, false)}
-          </BoardListDrawer>
-        ) : null}
+        <AlertMobileDrawerContext value={canOpenDrawerFromAlert ? openDrawerFromAlert : null}>
+          {fullScreenView ?? (
+            <div className="board-workspace" data-testid="board-workspace">
+              {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
+              <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
+            </div>
+          )}
+          {hasPhoneBottomBar(props, fullScreenView !== null) ? <PhoneBottomBar {...bottomNav} /> : null}
+          {/* 手机上一直挂着、只管开合：换到不能拉抽屉的页时也照常收起，焦点才还得到页面上。 */}
+          {props.isAuthenticated && !props.isWideViewport ? (
+            <BoardListDrawer
+              {...bottomNav}
+              open={isDrawerOpen && canOpenDrawerFromAlert}
+              onOpenChange={setIsDrawerOpen}
+              waitingAgentCount={props.snapshot.waitingAgentCount}
+              isDisconnected={props.isDisconnected}
+              recentErrors={headerRecentErrors}
+              finalFocusTargetRef={canOpenDrawerFromAlert ? alertReturnFocusRef : undefined}
+            >
+              {renderListColumnBody(props, listProps, false)}
+            </BoardListDrawer>
+          ) : null}
+        </AlertMobileDrawerContext>
       </MobileDrawerContext>
     </RecentErrorsNavigationContext>
   );
