@@ -46,6 +46,7 @@ export const SECRET_LOCATIONS: readonly SecretLocation[] = [
   { kind: "file_name", name: ".claude.json.", match: "prefix", except: [] },
   { kind: "home_file", path: ".gemini/oauth_creds.json" },
   { kind: "file_name", name: "antigravity-oauth-token", match: "exact", except: [] },
+  { kind: "file_name", name: ".antigravity-oauth-token.", match: "prefix", except: [] },
   { kind: "home_file", path: ".codex/auth.json" },
   // 账号备份：Mac 一处；Linux 在 `.local/share/claude-swap`，同级的 `sessions` 是角色要读的配置目录，不能整个关
   { kind: "home_dir", path: ".claude-swap-backup" },
