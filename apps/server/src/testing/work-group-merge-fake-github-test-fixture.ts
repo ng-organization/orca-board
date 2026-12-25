@@ -218,9 +218,9 @@ export function directGreen(allowed?: readonly ("rebase" | "squash" | "merge")[]
 
 // ---------- 合并队列状态机扩展（#1377） ----------
 
-export type QueueEntryState = "LOCKED" | "AWAITING_CHECKS" | "QUEUED" | "MERGEABLE" | "UNMERGEABLE";
+type QueueEntryState = "LOCKED" | "AWAITING_CHECKS" | "QUEUED" | "MERGEABLE" | "UNMERGEABLE";
 
-export interface QueueEntryFixture {
+interface QueueEntryFixture {
   readonly prNumber: number;
   readonly state: QueueEntryState;
   readonly headRefOid?: string;
@@ -239,7 +239,7 @@ export interface QueueScript {
   readonly targetHeadOid?: string;
 }
 
-export interface QueueEntrySnapshot {
+interface QueueEntrySnapshot {
   readonly prNumber: number;
   readonly position: number;
   readonly state: QueueEntryState;

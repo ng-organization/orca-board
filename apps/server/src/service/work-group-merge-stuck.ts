@@ -51,9 +51,12 @@ export function observeMergeTask(
   }
   const present = presentProblems(reading);
   const { state, fresh } = advanceAlerts(task.alerts, reading);
+  const isTempAbsent = !inspected.isInMergeQueue && task.seenInQueue === true && !present.conflict && present.checks.length === 0;
+  const absentRounds = inspected.isInMergeQueue ? 0 : isTempAbsent ? (task.absentRounds ?? 0) + 1 : task.absentRounds;
   const next: WorkGroupMergeTaskRecord = {
     ...task,
     ...unread,
+    ...(absentRounds === undefined ? {} : { absentRounds }),
     seenInQueue: task.seenInQueue === true || inspected.isInMergeQueue,
     alerts: state,
     reasons: problemReasons(present),

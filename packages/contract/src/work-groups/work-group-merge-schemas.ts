@@ -70,6 +70,7 @@ export const WorkGroupMergeTaskRecordSchema = z.strictObject({
   seenInQueue: z.boolean().optional(),
   alerts: PrAlertStateSchema.optional(),
   unreadRounds: z.number().int().min(0).optional(),
+  absentRounds: z.number().int().min(0).optional(),
   conflictStatusUnavailable: z.boolean().optional(),
   reportedAt: IsoTimestampSchema.optional(),
 });
@@ -88,6 +89,9 @@ export const MergeWorkGroupInputSchema = z.strictObject({
   waitMinutes: z.number().int().min(1).max(1440).optional(),
   headCommit: z.string().min(1).max(128).optional(),
   wait: z.boolean().default(true),
+  moveForward: z.boolean().optional(),
+  jump: z.boolean().optional(),
+  confirmJump: z.boolean().optional(),
 });
 export type MergeWorkGroupInput = z.infer<typeof MergeWorkGroupInputSchema>;
 
@@ -104,6 +108,12 @@ export const MergeWorkGroupOutputSchema = z.strictObject({
   failedChecks: z.array(MergeFailedCheckSchema),
   reasons: z.array(MergeReasonSchema).optional(),
   conflictStatusUnavailable: z.boolean().optional(),
+  movedForward: z.boolean().optional(),
+  queuePosition: z.number().int().positive().nullable().optional(),
+  movedPrs: z.array(z.number().int().positive()).optional(),
+  movedForwardFailed: z.boolean().optional(),
+  noMergeQueue: z.boolean().optional(),
+  alreadyRunning: z.boolean().optional(),
   summary: z.string().min(1).max(2000),
 });
 export type MergeWorkGroupOutput = z.infer<typeof MergeWorkGroupOutputSchema>;

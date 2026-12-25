@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-82f78ff4d13c68d5",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-82f78ff4d13c68d5. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-db339f0e610b08c9",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-db339f0e610b08c9. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -10481,6 +10481,11 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "absentRounds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
           "conflictStatusUnavailable": {
             "type": "boolean"
           },
@@ -10548,6 +10553,15 @@
           "wait": {
             "type": "boolean",
             "default": true
+          },
+          "moveForward": {
+            "type": "boolean"
+          },
+          "jump": {
+            "type": "boolean"
+          },
+          "confirmJump": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -10626,6 +10640,40 @@
             }
           },
           "conflictStatusUnavailable": {
+            "type": "boolean"
+          },
+          "movedForward": {
+            "type": "boolean"
+          },
+          "queuePosition": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "movedPrs": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "exclusiveMinimum": 0
+            }
+          },
+          "movedForwardFailed": {
+            "type": "boolean"
+          },
+          "noMergeQueue": {
+            "type": "boolean"
+          },
+          "alreadyRunning": {
             "type": "boolean"
           },
           "summary": {
@@ -41062,6 +41110,15 @@
                   "wait": {
                     "type": "boolean",
                     "default": true
+                  },
+                  "moveForward": {
+                    "type": "boolean"
+                  },
+                  "jump": {
+                    "type": "boolean"
+                  },
+                  "confirmJump": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
