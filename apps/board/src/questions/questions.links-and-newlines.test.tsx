@@ -239,6 +239,20 @@ const URL_BOUNDARY_CASES: readonly {
     text: `**粗体原样** *斜体原样* \`代码原样\` [文档标题](https://example.invalid/md-raw) 对比 ${JS_URL} ${JS_UPPER_URL} ${DATA_URL} ${FILE_URL} ${MAILTO_URL} ${FTP_URL} https:///missing-host`,
     expectedUrls: ["https://example.invalid/md-raw"],
   },
+  {
+    name: "网址后紧跟弯引号、省略号、破折号、间隔号、书名号、花括号和加粗斜体记号",
+    text: "看“https://example.invalid/q1”和‘https://example.invalid/q2’，https://example.invalid/q3……然后 https://example.invalid/q4——再看 https://example.invalid/q5·乙 **https://example.invalid/q6** ~~https://example.invalid/q7~~ _https://example.invalid/q8_ {https://example.invalid/q9} «https://example.invalid/q10»",
+    expectedUrls: ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10"].map((page) => `https://example.invalid/${page}`),
+  },
+  {
+    name: "网址中间本来就有的符号不误伤，前面紧贴半角冒号也认",
+    text: "地址:https://example.invalid/a_(b)_c-d~e?x=1*2 再看 https://example.invalid/@user/notes 和 http://localhost:4517/run",
+    expectedUrls: [
+      "https://example.invalid/a_(b)_c-d~e?x=1*2",
+      "https://example.invalid/@user/notes",
+      "http://localhost:4517/run",
+    ],
+  },
 ];
 
 describe("网址识别与安全边界", () => {
@@ -290,6 +304,31 @@ describe("网址识别与安全边界", () => {
     });
     expect(dock.querySelectorAll("a")).toHaveLength(0);
     expect(dock.textContent).toContain(raw);
+  });
+
+  it.each([
+    { label: "路径里有双向覆写字符", url: "https://example.invalid/\u202emoc.dilavni" },
+    { label: "主机名里有双向覆写字符", url: "https://trusted.invalid\u202e@example.invalid" },
+    { label: "主机名前有零宽空格", url: "https://\u200bexample.invalid" },
+    { label: "主机名里有软连字符", url: "https://ex\u00adample.invalid/path" },
+    { label: "路径里有零宽空格", url: "https://example.invalid/a\u200bb" },
+    { label: "路径里有 C1 控制符", url: "https://example.invalid/\u0085x" },
+    { label: "主机名只有一个点", url: "https://./path" },
+    { label: "主机名只有两个点", url: "https://../path" },
+    { label: "主机名前带账号", url: "https://trusted.invalid@example.invalid/path" },
+    { label: "主机名前只有 @", url: "https://@example.invalid/path" },
+  ])("点开的地址会跟看到的不一样、或者根本打不开的，整段不做成链接（$label）", ({ url }) => {
+    const dock = renderCard({
+      items: [
+        {
+          question: `先看 ${url} 再定`,
+          multiSelect: false,
+          allowFreeText: false,
+          options: [{ label: "确认", description: `说明 ${url} 到此` }],
+        },
+      ],
+    });
+    expect(readAnchorSummary(dock)).toEqual([]);
   });
 });
 
@@ -425,7 +464,71 @@ describe("点击选项说明里的网址与返回后草稿保留", () => {
   });
 });
 
+describe("点选项的标题和说明，效果一样；读屏软件念得到说明", () => {
+  it.each([
+    { kindName: "单选卡：再点一次还是选中", multiSelect: false, afterSecondPress: "true" },
+    { kindName: "多选卡：再点一次取消", multiSelect: true, afterSecondPress: "false" },
+  ])("$kindName", async ({ multiSelect, afterSecondPress }) => {
+    const user = userEvent.setup();
+    for (const target of ["灰度放行", "先放十分之一流量"]) {
+      cleanup();
+      const dock = renderCard({
+        id: "q:press_twice",
+        items: [
+          {
+            question: "怎么放行？",
+            multiSelect,
+            allowFreeText: false,
+            options: [{ label: "灰度放行", description: "先放十分之一流量" }, { label: "全量放行" }],
+          },
+        ],
+      });
+      const row = within(dock).getByTestId("ask-option-q:press_twice-0-0");
+      await user.click(within(row).getByText(target));
+      expect(row.getAttribute("data-selected"), `点「${target}」一次`).toBe("true");
+      await user.click(within(row).getByText(target));
+      expect(row.getAttribute("data-selected"), `点「${target}」两次`).toBe(afterSecondPress);
+    }
+  });
+
+  it("选项的名字或描述里带着说明文字", () => {
+    const dock = renderCard({
+      items: [
+        {
+          question: "怎么放行？",
+          multiSelect: false,
+          allowFreeText: false,
+          options: [{ label: "灰度放行", description: "先放十分之一流量" }, { label: "全量放行" }],
+        },
+      ],
+    });
+    const radio = within(dock).getByRole<HTMLInputElement>("radio", { name: /灰度放行/u });
+    const describedBy = (radio.getAttribute("aria-describedby") ?? "").split(/\s+/u).filter((id) => id.length > 0);
+    const spoken = [
+      ...Array.from(radio.labels ?? [], (label) => label.textContent),
+      ...describedBy.map((id) => document.getElementById(id)?.textContent ?? ""),
+    ].join(" ");
+    expect(spoken).toContain("先放十分之一流量");
+  });
+});
+
 describe("换行照原文显示、连续空行最多留一行、交回文字一字不差", () => {
+  it("只有空格、制表符的行也算空行：题目和说明里连着几行，最多留一行", () => {
+    const dock = renderCard({
+      items: [
+        {
+          question: "【题首】前一段\n \n\t\n  \n后一段【题尾】",
+          multiSelect: false,
+          allowFreeText: false,
+          options: [{ label: "确认", description: "【说首】前一段\r\n \r\n\t \r\n后一段【说尾】" }],
+        },
+      ],
+    });
+    const linesOf = (el: HTMLElement): readonly string[] => readVisualText(el).split("\n").map((line) => line.trim());
+    expect(linesOf(findDeepestContainer(dock, "【题首】", "【题尾】"))).toEqual(["【题首】前一段", "", "后一段【题尾】"]);
+    expect(linesOf(findDeepestContainer(dock, "【说首】", "【说尾】"))).toEqual(["【说首】前一段", "", "后一段【说尾】"]);
+  });
+
   const CARD_MODES: readonly {
     readonly name: string;
     readonly source: "hook" | "cli" | "observed";

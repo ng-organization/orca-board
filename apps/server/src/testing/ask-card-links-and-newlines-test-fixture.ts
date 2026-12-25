@@ -189,6 +189,26 @@ export async function measureVisualLineLayout(
   return LineLayoutSchema.parse(await page.evaluate(script));
 }
 
+const RowInListSchema = z.object({ above: z.number(), below: z.number() });
+
+/**
+ * Focuses the radio of `rowTestId`, scrolls the option list so that only the top of that row shows, fires the
+ * viewport resize a phone keyboard causes, and reports how far the row still sticks out of the list (px).
+ */
+export async function measureRowOutsideListAfterResize(page: Page, rowTestId: string): Promise<z.infer<typeof RowInListSchema>> {
+  const script = `(async () => {
+    const row = document.querySelector('[data-testid="' + ${JSON.stringify(rowTestId)} + '"]');
+    const list = row.parentElement;
+    row.querySelector("input").focus();
+    list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().bottom + 30;
+    window.visualViewport.dispatchEvent(new Event("resize"));
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const [r, l] = [row.getBoundingClientRect(), list.getBoundingClientRect()];
+    return { above: l.top - r.top, below: r.bottom - l.bottom };
+  })()`;
+  return RowInListSchema.parse(await page.evaluate(script));
+}
+
 export interface WideStepScreenSpec {
   readonly tabsLine: string;
   readonly questionLines: readonly string[];
