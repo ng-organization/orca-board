@@ -26,3 +26,19 @@ export function answerReadsAfter(
   });
   return () => total;
 }
+
+/** 从现在起读这个终端：头一次过 `delayMs` 毫秒才答，答的还是没画完的半截批准框；它答了以后，再读都立刻拿到整张。 */
+export function answerHalfPaintedAfter(board: ObservedBoard, ai: HandStartedClaude, delayMs: number): void {
+  const whole = board.core.screenText(ai.spec.address);
+  const half = whole.slice(0, whole.indexOf("╌\n") + 2);
+  let painted = false;
+  board.herdr.setHandler("terminal.read", () => {
+    if (painted) return { text: whole, complete: true, how: "screen", why: null };
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        painted = true;
+        resolve({ text: half, complete: true, how: "screen", why: null });
+      }, delayMs);
+    });
+  });
+}
