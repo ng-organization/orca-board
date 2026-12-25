@@ -498,6 +498,29 @@ describe("替身装着且会拒、且给了非空 roleBranch 时，agy 工人只
   });
 });
 
+describe("agy 工人只对普通字符组成的分支名放开整句", () => {
+  const role = buildRole("worker", AGY_PROGRAM, "gemini-4-neon-high");
+  const renderFor = (roleBranch: string): string =>
+    renderAssets(role, AGY_PROGRAM, { rolePushGuard: true, roleBranch }).settingsJson;
+  const strict = renderAssets(role, AGY_PROGRAM).settingsJson;
+
+  it("首字符不是字母或数字、或带别的字符的分支名一律不放开：渲染结果跟今天一字不差", () => {
+    const names = [
+      "x$(id)", "x`id`", "x;id", "x&&id", "x|id", "x>id", "x<id", "x(id)", "x{a,b}",
+      "x'id", 'x"id', "x!id", "x&id", "$x", "#x", "=x", "+main", "-x", "--tags",
+    ];
+    expect(names.filter((name) => renderFor(name) !== strict)).toEqual([]);
+  });
+
+  it("字母（含中文）、数字和少数符号组成的常见分支名照常放开", () => {
+    const names = [
+      "feat/own", "fix/1390-worker_push", "feat/a.b+c", "feat/中文分支", "中文/分支",
+      "1390-fix", "release/v1.2@rc", "feat/a=b,c%d#e",
+    ];
+    expect(names.filter((name) => renderFor(name) === strict)).toEqual([]);
+  });
+});
+
 describe("替身没装或还是不会拒的旧版时，工人渲染出的名单跟今天一字不差", () => {
   it.each(ALL_PROGRAMS)(
     "程序 $program.id：rolePushGuard 为 false 或省略（即使传了 roleBranch）时渲染出的全部资产完全一致",
