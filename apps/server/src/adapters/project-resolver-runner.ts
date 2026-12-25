@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import { promisify } from "node:util";
 import {
   LOCAL_MACHINE_CODE,
   OTHER_PROJECT_SUMMARY,
@@ -28,8 +27,6 @@ import {
   type UncachedProjectOutcome,
 } from "./project-resolver-git.ts";
 
-const execFileAsync = promisify(execFile);
-
 function classifyLocalGitExit(err: unknown, args: readonly string[], reason: string): GitCommandOutcome {
   const stderr = err instanceof Error && "stderr" in err && typeof err.stderr === "string" ? err.stderr : "";
   if (isDefiniteGitNo(args, stderr)) return { ok: false, kind: "git_exit", reason };
@@ -37,27 +34,80 @@ function classifyLocalGitExit(err: unknown, args: readonly string[], reason: str
   return { ok: false, kind: "unresolved", reason: cwdMissing ? "local_git_cwd_missing" : reason };
 }
 
-export async function defaultRunLocalGit(
+function classifyLocalGitRunError(err: unknown, args: readonly string[], durationMs: number): GitCommandOutcome {
+  const classified = classifyLocalGitError(err);
+  if (classified.kind === "git_exit") {
+    return classifyLocalGitExit(err, args, classified.reason);
+  }
+  return { ok: false, kind: "transient", reason: classified.reason, durationMs };
+}
+
+function abortedCommandOutcome(scope: "local" | "remote", durationMs: number): GitLookupFailure {
+  return { ok: false, kind: "transient", reason: `${scope}_git_aborted`, durationMs };
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
+export function defaultRunLocalGit(
   cwd: string,
   args: readonly string[],
+  signal?: AbortSignal,
 ): Promise<GitCommandOutcome> {
-  const startedMs = Date.now();
-  try {
-    const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
-      timeout: 3000,
-      maxBuffer: 256 * 1024,
-      // Failures are told apart by git's error text, so its language must not depend on the machine.
-      env: { ...process.env, LC_ALL: "C" },
-    });
-    return { ok: true, stdout: stdout.trim() };
-  } catch (err: unknown) {
-    const durationMs = Math.max(0, Date.now() - startedMs);
-    const classified = classifyLocalGitError(err);
-    if (classified.kind === "git_exit") {
-      return classifyLocalGitExit(err, args, classified.reason);
-    }
-    return { ok: false, kind: "transient", reason: classified.reason, durationMs };
+  if (isAborted(signal)) {
+    return Promise.resolve(abortedCommandOutcome("local", 0));
   }
+  const startedMs = Date.now();
+  // Do not pass `signal` to `execFile`: Node rejects with AbortError before the child finishes exiting.
+  // Send SIGTERM manually and resolve only inside `execFile`'s callback after the child exits.
+  return new Promise<GitCommandOutcome>((resolvePromise) => {
+    let finished = false;
+    let aborted = false;
+    const onSpawn = (): void => {
+      if (!finished && child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGTERM");
+      }
+    };
+    const child = execFile(
+      "git",
+      ["-C", cwd, ...args],
+      {
+        timeout: 3000,
+        maxBuffer: 256 * 1024,
+        // Failures are told apart by git's error text, so its language must not depend on the machine.
+        env: { ...process.env, LC_ALL: "C" },
+      },
+      (err, stdout) => {
+        finished = true;
+        child.removeListener("spawn", onSpawn);
+        signal?.removeEventListener("abort", onAbort);
+        const durationMs = Math.max(0, Date.now() - startedMs);
+        if (aborted) {
+          resolvePromise(abortedCommandOutcome("local", durationMs));
+          return;
+        }
+        if (err !== null) {
+          resolvePromise(classifyLocalGitRunError(err, args, durationMs));
+          return;
+        }
+        resolvePromise({ ok: true, stdout: stdout.trim() });
+      },
+    );
+    const onAbort = (): void => {
+      if (finished || aborted) return;
+      aborted = true;
+      if (child.exitCode === null && child.signalCode === null) {
+        if (child.pid === undefined) {
+          child.once("spawn", onSpawn);
+        } else {
+          child.kill("SIGTERM");
+        }
+      }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (isAborted(signal)) onAbort();
+  });
 }
 
 export async function defaultResolveLocalRealpath(cwd: string): Promise<string> {
@@ -77,7 +127,7 @@ export interface GitProbeContext {
   readonly remoteAliases: RemoteAliases | undefined;
   readonly logger: ServerLogger;
   readonly now: () => number;
-  readonly runLocalGit: (cwd: string, args: readonly string[]) => Promise<GitCommandOutcome>;
+  readonly runLocalGit: (cwd: string, args: readonly string[], signal?: AbortSignal) => Promise<GitCommandOutcome>;
   readonly resolveLocalRealpath: (cwd: string) => Promise<string>;
 }
 
@@ -85,10 +135,11 @@ async function executeLocalGit(
   ctx: GitProbeContext,
   cwd: string,
   args: readonly string[],
+  signal?: AbortSignal,
 ): Promise<GitCommandOutcome> {
   const startedMs = ctx.now();
-  const outcome = await ctx.runLocalGit(cwd, args);
-  if (!outcome.ok && outcome.kind === "transient") {
+  const outcome = await ctx.runLocalGit(cwd, args, signal);
+  if (!outcome.ok && outcome.kind === "transient" && !isAborted(signal)) {
     logGitTransientFailure({
       logger: ctx.logger,
       machineCode: LOCAL_MACHINE_CODE,
@@ -139,12 +190,33 @@ function classifyRemoteExecFailure(result: {
   return null;
 }
 
+function resolveRemoteExecOutcome(params: {
+  readonly ctx: GitProbeContext;
+  readonly machineCode: MachineCode;
+  readonly args: readonly string[];
+  readonly result: Awaited<ReturnType<HerdrClientPort["execOnMachine"]>>;
+  readonly durationMs: number;
+  readonly signal: AbortSignal | undefined;
+}): GitCommandOutcome {
+  if (isAborted(params.signal)) return abortedCommandOutcome("remote", params.durationMs);
+  const failure = classifyRemoteExecFailure(params.result);
+  if (failure === null) {
+    return { ok: true, stdout: params.result.stdout.toString("utf8").trim() };
+  }
+  if (failure.kind === "transient") {
+    return remoteTransientOutcome(params.ctx, params.machineCode, failure.reason, params.durationMs);
+  }
+  const isDefiniteNo = failure.kind === "git_exit" && isDefiniteGitNo(params.args, params.result.stderr.toString("utf8"));
+  return { ok: false, kind: isDefiniteNo ? "git_exit" : "unresolved", reason: failure.reason };
+}
+
 async function runRemoteGit(
   ctx: GitProbeContext,
   machineCode: MachineCode,
   hcMachineName: string,
   cwd: string,
   args: readonly string[],
+  signal?: AbortSignal,
 ): Promise<GitCommandOutcome> {
   const startedMs = ctx.now();
   try {
@@ -161,22 +233,16 @@ async function runRemoteGit(
       typeof result.ms === "number" && Number.isFinite(result.ms) && result.ms >= 0
         ? result.ms
         : Math.max(0, ctx.now() - startedMs);
-    const failure = classifyRemoteExecFailure(result);
-    if (failure !== null) {
-      if (failure.kind === "transient") {
-        return remoteTransientOutcome(ctx, machineCode, failure.reason, durationMs);
-      }
-      const isDefiniteNo = failure.kind === "git_exit" && isDefiniteGitNo(args, result.stderr.toString("utf8"));
-      return { ok: false, kind: isDefiniteNo ? "git_exit" : "unresolved", reason: failure.reason };
-    }
-    return { ok: true, stdout: result.stdout.toString("utf8").trim() };
+    return resolveRemoteExecOutcome({ ctx, machineCode, args, result, durationMs, signal });
   } catch (err: unknown) {
+    const durationMs = Math.max(0, ctx.now() - startedMs);
+    if (isAborted(signal)) return abortedCommandOutcome("remote", durationMs);
     const rpcKind = extractHerdrRpcErrorKind(err);
     if (rpcKind === "spawn_failed") {
       return { ok: false, kind: "unresolved", reason: "remote_git_cwd_missing" };
     }
     const reason = rpcKind !== null ? `remote_git_rpc_${rpcKind}` : "remote_git_rpc_error";
-    return remoteTransientOutcome(ctx, machineCode, reason, Math.max(0, ctx.now() - startedMs));
+    return remoteTransientOutcome(ctx, machineCode, reason, durationMs);
   }
 }
 
@@ -187,6 +253,7 @@ interface ProbeParams {
   readonly cwd: string;
   /** Why the previous attempt found nothing out; the same reason is not logged again. */
   readonly previousReason: string | null;
+  readonly signal?: AbortSignal;
 }
 
 function failedOutcome(failure: GitLookupFailure): UncachedProjectOutcome {
@@ -220,7 +287,7 @@ async function probeWithGit(
 ): Promise<UncachedProjectOutcome> {
   const startedMs = params.ctx.now();
   const outcome = await lookUpWithGit(params, canonicalCwd, runGit);
-  if (outcome.cacheable) return outcome;
+  if (outcome.cacheable || isAborted(params.signal)) return outcome;
   const reason = sanitizeLookupReason(outcome.failure.reason, scope);
   // Transient failures were already logged by the run that failed.
   if (outcome.failure.kind === "unresolved" && reason !== params.previousReason) {
@@ -249,18 +316,28 @@ function realpathFailure(params: ProbeParams, err: unknown, durationMs: number):
 
 /** Asks once. The caller keeps disconnected machines away and decides what an unanswered lookup shows. */
 export async function probeProjectOnce(params: ProbeParams): Promise<UncachedProjectOutcome> {
-  const { ctx, machineCode, hcMachineName } = params;
+  const { ctx, machineCode, hcMachineName, signal } = params;
   if (machineCode !== LOCAL_MACHINE_CODE && hcMachineName !== null) {
+    if (isAborted(signal)) return failedOutcome(abortedCommandOutcome("remote", 0));
     return probeWithGit(params, "remote", params.cwd, (cwd, args) =>
-      runRemoteGit(ctx, machineCode, hcMachineName, cwd, args),
+      isAborted(signal)
+        ? Promise.resolve(abortedCommandOutcome("remote", 0))
+        : runRemoteGit(ctx, machineCode, hcMachineName, cwd, args, signal),
     );
   }
+  if (isAborted(signal)) return failedOutcome(abortedCommandOutcome("local", 0));
   const startedMs = ctx.now();
   let canonicalCwd: string;
   try {
     canonicalCwd = await ctx.resolveLocalRealpath(params.cwd);
   } catch (err: unknown) {
+    if (isAborted(signal)) return failedOutcome(abortedCommandOutcome("local", 0));
     return realpathFailure(params, err, Math.max(0, ctx.now() - startedMs));
   }
-  return probeWithGit(params, "local", canonicalCwd, (cwd, args) => executeLocalGit(ctx, cwd, args));
+  if (isAborted(signal)) return failedOutcome(abortedCommandOutcome("local", 0));
+  return probeWithGit(params, "local", canonicalCwd, (cwd, args) =>
+    isAborted(signal)
+      ? Promise.resolve(abortedCommandOutcome("local", 0))
+      : executeLocalGit(ctx, cwd, args, signal),
+  );
 }

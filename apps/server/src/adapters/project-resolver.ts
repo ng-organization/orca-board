@@ -56,6 +56,7 @@ export interface ProjectResolverPort {
   pruneInactiveRetries?(): void;
   cancelRetry?(machineCode: MachineCode, cwd: string): void;
   cancelRetriesForMachine?(machineCode: MachineCode): void;
+  settled?(): Promise<void>;
   dispose?(): void;
 }
 
@@ -69,7 +70,7 @@ export interface ProjectResolverOptions {
   readonly now?: () => number;
   readonly random?: () => number;
   readonly retryBackoffMs?: readonly number[];
-  readonly runLocalGit?: (cwd: string, args: readonly string[]) => Promise<GitCommandOutcome>;
+  readonly runLocalGit?: (cwd: string, args: readonly string[], signal?: AbortSignal) => Promise<GitCommandOutcome>;
   readonly resolveLocalRealpath?: (cwd: string) => Promise<string>;
 }
 
@@ -108,6 +109,7 @@ class ProjectResolverImpl implements ProjectResolverPort {
   private readonly retryStates = new Map<string, RetryState>();
   private readonly resolvedListeners = new Set<(event: ProjectResolvedNotification) => void>();
   private isRetryDirectoryActive: ((machineCode: MachineCode, cwd: string) => boolean) | null = null;
+  private readonly disposeController = new AbortController();
   private disposed = false;
 
   constructor(options: ProjectResolverOptions) {
@@ -251,11 +253,13 @@ class ProjectResolverImpl implements ProjectResolverPort {
   }
 
   private runAttempt(input: ResolveProjectInput, key: string, isBackground: boolean): Promise<ProjectSummary> {
+    if (this.disposed) return Promise.resolve(this.projectWhileUnresolved(key, OTHER_PROJECT_SUMMARY));
     const existing = this.inflight.get(key);
     if (existing !== undefined) return existing;
     const promise = probeProjectOnce({
       ctx: this.probeCtx, machineCode: input.machineCode, hcMachineName: input.hcMachineName,
       cwd: input.cwd, previousReason: this.unresolvedLookups.get(key)?.reason ?? null,
+      signal: this.disposeController.signal,
     })
       .then((outcome) => this.applyOutcome(input, key, outcome, isBackground))
       .finally(() => { this.inflight.delete(key); });
@@ -332,8 +336,15 @@ class ProjectResolverImpl implements ProjectResolverPort {
     for (const key of [...this.retryStates.keys()]) this.clearRetryState(key);
   }
 
+  async settled(): Promise<void> {
+    while (this.inflight.size > 0) {
+      await Promise.allSettled(this.inflight.values());
+    }
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.disposeController.abort();
     this.isRetryDirectoryActive = null;
     for (const key of [...this.retryStates.keys()]) this.clearRetryState(key);
     this.resolvedListeners.clear();

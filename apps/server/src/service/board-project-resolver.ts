@@ -309,9 +309,10 @@ class BoardProjectResolver implements BoardProjectResolverPort {
   cancelRetry(machineCode: MachineCode, cwd: string): void { this.inner.cancelRetry?.(machineCode, cwd); }
   cancelRetriesForMachine(machineCode: MachineCode): void { this.inner.cancelRetriesForMachine?.(machineCode); }
 
-  /** Resolves once no lookup is running; after `dispose` no new one starts. */
+  /** Resolves once no lookup is running (including inner background checks); after `dispose` no new one starts. */
   async settled(): Promise<void> {
     await Promise.allSettled(this.running);
+    await this.inner.settled?.();
   }
 
   /** Lookups still waiting are dropped; what a running one brings back is ignored. */
