@@ -1,5 +1,6 @@
 import { t, type Locale } from "@orca-board/i18n";
-import type { ReactElement } from "react";
+import type { ReactElement, RefObject } from "react";
+import { useCallback } from "react";
 import { ShellDrawer, type SafeJsxChildren } from "./ShellDrawer.tsx";
 import type { BottomNavEntry, BottomNavHandlers } from "../bottom-nav/bottom-nav-entry.ts";
 import { SidebarBottomEntries } from "./SidebarBottomEntries.tsx";
@@ -14,6 +15,8 @@ export interface BoardListDrawerProps extends BottomNavHandlers {
   readonly activeEntry: BottomNavEntry | null;
   readonly recentErrors?: SidebarRecentErrorsEntry | undefined;
   readonly onToggleLocale: () => void;
+  /** 仅在由顶部等待提醒打开抽屉时记录触发按钮，用于关闭后归还焦点。 */
+  readonly finalFocusTargetRef?: RefObject<HTMLElement | null> | undefined;
   readonly children: SafeJsxChildren;
 }
 
@@ -38,9 +41,15 @@ function hasOpenOverlayOutsideDrawer(doc: Document, drawerPopup: HTMLElement | n
 
 export function resolveMobileDrawerFinalFocus(
   doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
+  preferredTarget: HTMLElement | null = null,
 ): HTMLElement | false {
   if (doc === undefined) return false;
-  const trigger = doc.querySelector<HTMLElement>(MOBILE_DRAWER_TRIGGER_SELECTOR)
+  const preferred =
+    preferredTarget !== null && preferredTarget.isConnected && preferredTarget.closest("[hidden]") === null
+      ? preferredTarget
+      : null;
+  const trigger = preferred
+    ?? doc.querySelector<HTMLElement>(MOBILE_DRAWER_TRIGGER_SELECTOR)
     ?? doc.querySelector<HTMLElement>(PAGE_BAR_LIT_SELECTOR)
     ?? doc.querySelector<HTMLElement>(PAGE_BAR_MORE_SELECTOR);
   if (trigger === null) return false;
@@ -58,11 +67,12 @@ export function resolveMobileDrawerFinalFocus(
   return focusStillUnclaimed ? trigger : false;
 }
 
-function resolveDrawerCloseFocus(): HTMLElement | false {
-  return resolveMobileDrawerFinalFocus();
-}
-
 export function BoardListDrawer(props: BoardListDrawerProps): ReactElement {
+  const { finalFocusTargetRef } = props;
+  const resolveDrawerCloseFocus = useCallback(
+    (): HTMLElement | false => resolveMobileDrawerFinalFocus(undefined, finalFocusTargetRef?.current ?? null),
+    [finalFocusTargetRef],
+  );
   return (
     <ShellDrawer
       open={props.open}

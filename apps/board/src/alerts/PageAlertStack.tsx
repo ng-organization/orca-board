@@ -1,7 +1,7 @@
 import type { AgentId, DeviceId, PushDeliveryAlertEvent } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import type { ReactElement } from "react";
-import { useMobileDrawerController } from "../agents/shell/MobileDrawerContext.tsx";
+import type { MouseEvent, ReactElement } from "react";
+import { useAlertMobileDrawerOpener, useMobileDrawerController } from "../agents/shell/MobileDrawerContext.tsx";
 import { formatAgentDisplayName } from "../agents/state/labels.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { StatusDotIcon } from "../terminals/tree/TerminalTreeParts.tsx";
@@ -140,10 +140,15 @@ function PageAlertSummaryRow(props: {
   readonly onDismissSummary: () => void;
 }): ReactElement {
   const { locale, summary } = props;
+  const openDrawerFromAlert = useAlertMobileDrawerOpener();
   const mobileDrawer = useMobileDrawerController();
-  const handleOpen = (): void => {
+  const handleOpen = (event: MouseEvent<HTMLButtonElement>): void => {
     if (summary.kind === "single") {
       props.onOpenAlertAgent(summary.item.agentId);
+      return;
+    }
+    if (openDrawerFromAlert !== null) {
+      openDrawerFromAlert(event.currentTarget);
       return;
     }
     mobileDrawer?.onOpenDrawer();

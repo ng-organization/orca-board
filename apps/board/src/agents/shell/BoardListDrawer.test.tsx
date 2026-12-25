@@ -2,7 +2,7 @@
 import { AgentSummarySchema, type AgentSummary } from "@orca-board/contract";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { useState, type ReactElement } from "react";
+import { useRef, useState, type ReactElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConversationMenu } from "../../conversation/header/ConversationMenu.tsx";
 import { BoardListDrawer, resolveMobileDrawerFinalFocus } from "./BoardListDrawer.tsx";
@@ -241,6 +241,142 @@ it("resolves finalFocus decision across unclaimed, open-overlay, external-focus,
 
   externalBtn.focus();
   expect(resolveMobileDrawerFinalFocus(document)).toBe(false);
+});
+
+it("prefers a connected visible preferred target for finalFocus while respecting overlay and focus-claim guards", () => {
+  const bottomBar = document.createElement("div");
+  bottomBar.className = "board-phone-bar";
+  const litNavBtn = document.createElement("button");
+  litNavBtn.setAttribute("aria-pressed", "true");
+  bottomBar.appendChild(litNavBtn);
+
+  const alertBtn = document.createElement("button");
+  alertBtn.setAttribute("data-testid", "page-alert-summary-open");
+
+  const drawerPopup = document.createElement("div");
+  drawerPopup.setAttribute("data-testid", "mobile-drawer-content");
+  drawerPopup.setAttribute("role", "dialog");
+  drawerPopup.setAttribute("data-closed", "");
+  const drawerInnerBtn = document.createElement("button");
+  drawerPopup.appendChild(drawerInnerBtn);
+
+  const externalBtn = document.createElement("button");
+  document.body.append(bottomBar, alertBtn, drawerPopup, externalBtn);
+
+  drawerInnerBtn.focus();
+  expect(resolveMobileDrawerFinalFocus(document, alertBtn)).toBe(alertBtn);
+  expect(resolveMobileDrawerFinalFocus(document, null)).toBe(litNavBtn);
+
+  // 触发按钮被隐藏或已移出 DOM 时，回退到默认顺序
+  alertBtn.hidden = true;
+  expect(resolveMobileDrawerFinalFocus(document, alertBtn)).toBe(litNavBtn);
+  alertBtn.hidden = false;
+  alertBtn.remove();
+  expect(resolveMobileDrawerFinalFocus(document, alertBtn)).toBe(litNavBtn);
+  document.body.appendChild(alertBtn);
+
+  // 焦点已被别处抢占或外面还有弹层时，不抢回焦点
+  externalBtn.focus();
+  expect(resolveMobileDrawerFinalFocus(document, alertBtn)).toBe(false);
+  drawerInnerBtn.focus();
+  const openMenu = document.createElement("div");
+  openMenu.setAttribute("role", "menu");
+  openMenu.setAttribute("data-open", "");
+  document.body.appendChild(openMenu);
+  expect(resolveMobileDrawerFinalFocus(document, alertBtn)).toBe(false);
+});
+
+function AlertTriggeredDrawerHarness(): ReactElement {
+  const [open, setOpen] = useState<boolean>(false);
+  const finalFocusTargetRef = useRef<HTMLElement | null>(null);
+  return (
+    <div>
+      <button
+        type="button"
+        data-testid="page-alert-summary-open"
+        onClick={(event) => {
+          finalFocusTargetRef.current = event.currentTarget;
+          setOpen(true);
+        }}
+      >
+        3 个 AI 等你
+      </button>
+      <div className="board-phone-bar">
+        <button
+          type="button"
+          aria-pressed="true"
+          data-testid="issues-open-button"
+          onClick={() => {
+            finalFocusTargetRef.current = null;
+            setOpen(true);
+          }}
+        >
+          工单
+        </button>
+      </div>
+      <BoardListDrawer
+        open={open}
+        onOpenChange={setOpen}
+        locale="zh-CN"
+        waitingAgentCount={3}
+        isDisconnected={false}
+        activeEntry="issues"
+        finalFocusTargetRef={finalFocusTargetRef}
+        onOpenConversations={() => undefined}
+        onOpenDevices={() => undefined}
+        onOpenIssues={() => undefined}
+        onOpenCi={() => undefined}
+        onOpenQuota={() => undefined}
+        onToggleLocale={() => undefined}
+      >
+        <button type="button" data-testid="drawer-item">
+          item
+        </button>
+      </BoardListDrawer>
+    </div>
+  );
+}
+
+it("returns focus to the alert button only when opened by it, on both Escape and backdrop dismiss", async () => {
+  const origFocus: unknown = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "focus")?.value;
+  vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function focusWithOptions(
+    this: HTMLElement,
+    options?: FocusOptions,
+  ): void {
+    const preventScroll = options?.preventScroll === true;
+    if (typeof origFocus === "function") {
+      Reflect.apply(origFocus, this, [preventScroll ? { preventScroll: true } : undefined]);
+    }
+  });
+
+  const user = userEvent.setup();
+  render(<AlertTriggeredDrawerHarness />);
+  const alertBtn = screen.getByTestId("page-alert-summary-open");
+  const issuesBtn = screen.getByTestId("issues-open-button");
+
+  await user.click(alertBtn);
+  await screen.findByTestId("mobile-drawer-content");
+  await user.keyboard("{Escape}");
+  await waitFor(() => {
+    expect(document.activeElement).toBe(alertBtn);
+  });
+
+  await user.click(alertBtn);
+  await screen.findByTestId("mobile-drawer-content");
+  const backdrop = document.querySelector<HTMLElement>('[data-slot="drawer-backdrop"]');
+  expect(backdrop).not.toBeNull();
+  await user.click(backdrop ?? document.body);
+  await waitFor(() => {
+    expect(document.activeElement).toBe(alertBtn);
+  });
+
+  // 其他入口打开时，焦点归还仍沿用底栏高亮按钮
+  await user.click(issuesBtn);
+  await screen.findByTestId("mobile-drawer-content");
+  await user.keyboard("{Escape}");
+  await waitFor(() => {
+    expect(document.activeElement).toBe(issuesBtn);
+  });
 });
 
 it("allows Base UI left-swipe dismissal directly from the scrollable drawer list body", async () => {
