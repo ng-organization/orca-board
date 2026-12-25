@@ -22,6 +22,7 @@ export const GLOSSARY_TERMS = {
   reviewer: "reviewer",
   worker: "worker",
   verifier: "verifier",
+  sameVendorReview: "same_vendor_review",
   fileClaim: "file_claim",
   handover: "handover",
   rejection: "rejection",
