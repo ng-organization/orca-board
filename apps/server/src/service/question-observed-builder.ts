@@ -139,10 +139,11 @@ function recordedQuestionId(agentId: AgentId, record: RecordedCalls | null, answ
   return call !== null ? makeRecordCardId(agentId, call) : makeObservedQuestionId("obs", agentId);
 }
 
-function unrecognizedApproval(agent: AgentSummary): ApprovalQuestionDetail {
+function unrecognizedApproval(agent: AgentSummary, screenUnavailable: boolean): ApprovalQuestionDetail {
   return {
     toolName: agent.waitingKind === "answer" ? "question" : "permission",
-    summary: agent.activity, command: null, inputPreview: null, suggestions: [],
+    summary: screenUnavailable ? "screen-unavailable" : agent.activity,
+    command: null, inputPreview: null, suggestions: [],
   };
 }
 
@@ -232,7 +233,7 @@ async function buildObservedAgentQuestion(
   const base = buildPendingQuestionShell(agent, projectName, questionNumber, id, answerableOnBoard, fallbackScreen);
   const built: PendingQuestion = extracted?.kind === "ask_user"
     ? { ...base, kind: "ask_user", askUser: normalizeObservedAskDetail(extracted.askUser) }
-    : { ...base, kind: "approval", approval: extracted?.approval ?? unrecognizedApproval(agent) };
+    : { ...base, kind: "approval", approval: extracted?.approval ?? unrecognizedApproval(agent, screen.unavailable) };
   if (answerableOnBoard) ctx.answerableById.set(id, built);
   return built;
 }
@@ -254,14 +255,20 @@ export async function collectObservedQuestions(
   };
   let nextSeq = params.startingQuestionNumber;
 
+  const targets: { readonly agent: AgentSummary; readonly projectName: string; readonly questionNumber: number }[] = [];
   for (const project of params.boardService.listAgents({ kind: "owner" }).projects) {
     for (const agent of project.agents) {
       if (agent.status !== "waiting" || params.agentsWithActiveHook.has(agent.id)) continue;
       if (params.onlyAgentId !== undefined && agent.id !== params.onlyAgentId) continue;
-      items.push(await buildObservedAgentQuestion(agent, project.name, nextSeq, ctx));
+      targets.push({ agent, projectName: project.name, questionNumber: nextSeq });
       nextSeq += 1;
     }
   }
+  items.push(
+    ...(await Promise.all(
+      targets.map((target) => buildObservedAgentQuestion(target.agent, target.projectName, target.questionNumber, ctx)),
+    )),
+  );
 
   for (const machine of params.onlyAgentId === undefined ? params.boardService.listMachineStates() : []) {
     if (machine.state !== "needs_login") continue;
