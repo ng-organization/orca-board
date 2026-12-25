@@ -22,22 +22,26 @@ const OverviewGapSchema = z.discriminatedUnion("source", [
   }),
 ]);
 
+const UnavailableBlockSchema = z.strictObject({
+  status: z.literal("unavailable"),
+  gaps: z.array(OverviewGapSchema).min(1),
+});
+
+/** Shared fields for any block whose `status` is `"ok"`. */
+function okBlockShape<Item extends z.ZodType>(item: Item) {
+  return {
+    status: z.literal("ok"),
+    items: z.array(item),
+    /** Sources missing from `items`; empty when nothing is missing. */
+    gaps: z.array(OverviewGapSchema),
+    /** Journal entries not written yet; 0 for blocks that do not list the journal. */
+    unrecordedCount: z.number().int().nonnegative(),
+  };
+}
+
 /** "Could not be read" is its own shape, so that it can never pass for "nothing there". */
 function overviewBlock<Item extends z.ZodType>(item: Item) {
-  return z.discriminatedUnion("status", [
-    z.strictObject({
-      status: z.literal("ok"),
-      items: z.array(item),
-      /** Sources missing from `items`; empty when nothing is missing. */
-      gaps: z.array(OverviewGapSchema),
-      /** Journal entries not written yet; 0 for blocks that do not list the journal. */
-      unrecordedCount: z.number().int().nonnegative(),
-    }),
-    z.strictObject({
-      status: z.literal("unavailable"),
-      gaps: z.array(OverviewGapSchema).min(1),
-    }),
-  ]);
+  return z.discriminatedUnion("status", [z.strictObject(okBlockShape(item)), UnavailableBlockSchema]);
 }
 
 const OverviewIssueRefSchema = z.strictObject({
@@ -84,19 +88,11 @@ const BeforeUpdateItemSchema = z.strictObject({
 
 const WaitingBlockSchema = z.discriminatedUnion("status", [
   z.strictObject({
-    status: z.literal("ok"),
-    items: z.array(WaitingItemSchema),
+    ...okBlockShape(WaitingItemSchema),
     /** Reports from before answers could be recorded; never counted in `items`. */
     beforeUpdate: z.array(BeforeUpdateItemSchema),
-    /** Sources missing from `items`; empty when nothing is missing. */
-    gaps: z.array(OverviewGapSchema),
-    /** Journal entries not written yet; 0 for blocks that do not list the journal. */
-    unrecordedCount: z.number().int().nonnegative(),
   }),
-  z.strictObject({
-    status: z.literal("unavailable"),
-    gaps: z.array(OverviewGapSchema).min(1),
-  }),
+  UnavailableBlockSchema,
 ]);
 
 const OverviewProgressSchema = z.strictObject({
