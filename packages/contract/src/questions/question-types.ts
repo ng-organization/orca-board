@@ -84,11 +84,13 @@ export const AskUserOptionSchema = z.strictObject({
   label: z.string().min(1).max(300),
   description: z.string().min(1).max(1000).optional(),
   recommended: z.boolean().optional(),
+  descriptionWrapOffsets: z.array(z.number().int().nonnegative()).max(200).optional(),
 });
 export type AskUserOption = z.infer<typeof AskUserOptionSchema>;
 
 export const AskUserQuestionItemSchema = z.strictObject({
   question: z.string().min(1).max(2000),
+  questionWrapOffsets: z.array(z.number().int().nonnegative()).max(200).optional(),
   header: z.string().min(1).max(120).optional(),
   multiSelect: z.boolean().default(false),
   allowFreeText: z.boolean().default(true),

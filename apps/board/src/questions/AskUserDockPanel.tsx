@@ -1,10 +1,10 @@
 import type { AskUserOption, AskUserQuestionDetail, AskUserQuestionItem, PendingQuestion, QuestionId, SubmitQuestionAnswerPayload } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactElement, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
 import type { ComposerQuote } from "../conversation/composer/composer-quote-format.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
-import { splitPlainTextHttpUrls } from "../shared/shell/SafeMarkdown.tsx";
 import { DockFallbackScreenPre, DockManualTerminalNotice, DockPanelShell, DockSecondaryTerminalButton } from "./ApprovalDockPanel.tsx";
+import { splitPlainTextHttpUrls } from "./plain-text-http-urls.ts";
 import {
   AskDraftStore, EMPTY_ASK_DRAFT, askDraftKey, buildAskUserSubmitPayload, countUnansweredAskItems,
   isAskDraftAnswered, toggleAskOptionInDraft, updateAskFreeTextInDraft, type AskItemDraft,
@@ -28,7 +28,8 @@ export interface AskUserDockPanelProps {
 function ensureOptionRowVisible(container: HTMLElement | null, target: HTMLElement): void {
   if (container === null || container.scrollHeight <= container.clientHeight) return;
   const containerRect = container.getBoundingClientRect();
-  const rowRect = (target.closest("label") ?? target).getBoundingClientRect();
+  const rowEl = target.closest('[data-testid^="ask-option-"]') ?? target.closest("label") ?? target;
+  const rowRect = rowEl.getBoundingClientRect();
   if (rowRect.top < containerRect.top) {
     container.scrollTop -= containerRect.top - rowRect.top;
   } else if (rowRect.bottom > containerRect.bottom) {
@@ -87,11 +88,16 @@ function OptionControlIndicator({ multiSelect, checked }: OptionControlIndicator
 }
 
 function collapseAskDisplayNewlines(raw: string): string {
-  return raw.replace(/\r\n?/gu, "\n").replace(/\n{3,}/gu, "\n\n");
+  return raw.replace(/\r\n?/gu, "\n").replace(/\n(?:[ \t]*\n){2,}/gu, "\n\n");
 }
 
-function AskPlainTextWithLinks({ locale, text }: { readonly locale: Locale; readonly text: string }): ReactElement {
-  const parts = splitPlainTextHttpUrls(collapseAskDisplayNewlines(text));
+function AskPlainTextWithLinks(props: {
+  readonly locale: Locale;
+  readonly text: string;
+  readonly wrapOffsets?: readonly number[] | undefined;
+}): ReactElement {
+  const { locale, text, wrapOffsets } = props;
+  const parts = splitPlainTextHttpUrls(collapseAskDisplayNewlines(text), wrapOffsets);
   const keyedParts: { readonly key: string; readonly part: (typeof parts)[number] }[] = [];
   let offset = 0;
   for (const part of parts) {
@@ -136,16 +142,17 @@ function AskOptionLabelRow({ locale, option }: { readonly locale: Locale; readon
 }
 
 function AskOptionDescription(props: {
+  readonly id?: string | undefined;
   readonly locale: Locale;
   readonly description: string;
-  readonly onClick?: ((event: ReactMouseEvent<HTMLSpanElement>) => void) | undefined;
+  readonly wrapOffsets?: readonly number[] | undefined;
 }): ReactElement {
   return (
     <span
+      id={props.id}
       className="text-caption leading-tight whitespace-pre-line wrap-anywhere text-text-muted"
-      onClick={props.onClick}
     >
-      <AskPlainTextWithLinks locale={props.locale} text={props.description} />
+      <AskPlainTextWithLinks locale={props.locale} text={props.description} wrapOffsets={props.wrapOffsets} />
     </span>
   );
 }
@@ -155,7 +162,7 @@ function AskOptionBody({ locale, option }: { readonly locale: Locale; readonly o
     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
       <AskOptionLabelRow locale={locale} option={option} />
       {option.description !== undefined && option.description.length > 0 ? (
-        <AskOptionDescription locale={locale} description={option.description} />
+        <AskOptionDescription locale={locale} description={option.description} wrapOffsets={option.descriptionWrapOffsets} />
       ) : null}
     </span>
   );
@@ -184,31 +191,33 @@ function AskRegularOptionRow(props: {
   readonly option: AskUserOption; readonly multiSelect: boolean; readonly selected: boolean; readonly disabled: boolean; readonly onToggle: () => void;
 }): ReactElement {
   const { locale, questionId, stepIndex, optIndex, option, multiSelect, selected, disabled } = props;
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const inputId = `ask-option-input-${questionId}-${String(stepIndex)}-${String(optIndex)}`;
+  const descId = `${inputId}-desc`;
   const description = option.description;
+  const hasDescription = description !== undefined && description.length > 0;
   return (
     <div
       data-testid={`ask-option-${questionId}-${String(stepIndex)}-${String(optIndex)}`} data-selected={selected ? "true" : "false"}
       className={mergeClassNames("flex w-full min-w-0 items-start gap-2 rounded-xl border-0 px-3 py-1.5 text-agent leading-body", disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer", selected ? "bg-bg-selected text-text-primary" : "bg-transparent text-text-secondary hover:bg-bg-subtle")}
+      onClick={(event) => {
+        if (disabled) return;
+        const target = event.target;
+        if (target instanceof Element && target.closest("a, label, input") !== null) return;
+        inputRef.current?.click();
+        inputRef.current?.focus();
+      }}
     >
       <label htmlFor={inputId} className={mergeClassNames("inline-flex shrink-0", disabled ? "cursor-not-allowed" : "cursor-pointer")}>
-        <input id={inputId} type={multiSelect ? "checkbox" : "radio"} name={`ask-option-group-${questionId}-${String(stepIndex)}`} className="sr-only" checked={selected} disabled={disabled} onChange={props.onToggle} />
+        <input ref={inputRef} id={inputId} type={multiSelect ? "checkbox" : "radio"} name={`ask-option-group-${questionId}-${String(stepIndex)}`} aria-describedby={hasDescription ? descId : undefined} className="sr-only" checked={selected} disabled={disabled} onChange={props.onToggle} />
         <OptionControlIndicator multiSelect={multiSelect} checked={selected} />
       </label>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <label htmlFor={inputId} className={mergeClassNames("flex min-w-0 flex-1 flex-wrap items-center gap-1.5", disabled ? "cursor-not-allowed" : "cursor-pointer")}>
           <AskOptionLabelRow locale={locale} option={option} />
         </label>
-        {description !== undefined && description.length > 0 ? (
-          <AskOptionDescription
-            locale={locale}
-            description={description}
-            onClick={(event) => {
-              if (disabled) return;
-              if (event.target instanceof Element && event.target.closest("a") !== null) return;
-              props.onToggle();
-            }}
-          />
+        {hasDescription ? (
+          <AskOptionDescription id={descId} locale={locale} description={description} wrapOffsets={option.descriptionWrapOffsets} />
         ) : null}
       </span>
     </div>
@@ -243,7 +252,7 @@ function AskQuestionHeader(props: { readonly locale: Locale; readonly stepIndex:
     <>
       <AskTopBar locale={props.locale} stepIndex={props.stepIndex} totalSteps={props.totalSteps} multiSelect={props.item.multiSelect} />
       <p className="m-0 min-w-0 shrink-0 text-agent leading-body font-semibold whitespace-pre-line wrap-anywhere text-text-primary">
-        <AskPlainTextWithLinks locale={props.locale} text={props.item.question} />
+        <AskPlainTextWithLinks locale={props.locale} text={props.item.question} wrapOffsets={props.item.questionWrapOffsets} />
       </p>
     </>
   );

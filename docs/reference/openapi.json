@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-2ad7d7045dce074f",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-2ad7d7045dce074f. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-d9fe56b255fb6573",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-d9fe56b255fb6573. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -5070,6 +5070,15 @@
                   "minLength": 1,
                   "maxLength": 2000
                 },
+                "questionWrapOffsets": {
+                  "type": "array",
+                  "maxItems": 200,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
                 "header": {
                   "type": "string",
                   "minLength": 1,
@@ -5101,6 +5110,15 @@
                       },
                       "recommended": {
                         "type": "boolean"
+                      },
+                      "descriptionWrapOffsets": {
+                        "type": "array",
+                        "maxItems": 200,
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
                       }
                     },
                     "required": [
