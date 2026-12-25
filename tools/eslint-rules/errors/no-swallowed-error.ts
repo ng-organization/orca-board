@@ -11,6 +11,14 @@ import {
   isReasonedReturnExpr,
   statementAlwaysTerminates,
 } from "./no-swallowed-error-checks.ts";
+import {
+  type Frame,
+  type HandlerFrame,
+  createHandlerFrame,
+  createJumpTrackingHooks,
+  mergeExitFlagsToParent,
+  topHandler,
+} from "./no-swallowed-error-frames.ts";
 import { createOrcaRule } from "../core/rule-creator.ts";
 
 type MessageId =
@@ -21,49 +29,6 @@ type MessageId =
   | "consoleOnlyCatch"
   | "emptyCatchCallback"
   | "swallowCallbackArg";
-
-interface HandlerFrame {
-  readonly kind: "handler";
-  readonly node: TSESTree.CatchClause | TSESTree.ArrowFunctionExpression | TSESTree.FunctionExpression;
-  readonly isCallback: boolean;
-  readonly hasParam: boolean;
-  hasThrow: boolean;
-  hasSwallowReturn: boolean;
-  hasUnreasonedReturn: boolean;
-  hasEscapeJump: boolean;
-  loopDepth: number;
-  switchDepth: number;
-}
-
-interface BarrierFrame {
-  readonly kind: "barrier";
-}
-
-type Frame = HandlerFrame | BarrierFrame;
-
-function createHandlerFrame(
-  node: HandlerFrame["node"],
-  isCallback: boolean,
-  hasParam: boolean,
-): HandlerFrame {
-  return {
-    kind: "handler",
-    node,
-    isCallback,
-    hasParam,
-    hasThrow: false,
-    hasSwallowReturn: false,
-    hasUnreasonedReturn: false,
-    hasEscapeJump: false,
-    loopDepth: 0,
-    switchDepth: 0,
-  };
-}
-
-function topHandler(stack: readonly Frame[]): HandlerFrame | null {
-  const top = stack[stack.length - 1];
-  return top !== undefined && top.kind === "handler" ? top : null;
-}
 
 function isReasonedHandlerExit(
   frame: HandlerFrame,
@@ -157,7 +122,7 @@ function createFunctionFrameHooks(
   return {
     enter(node) {
       if (isDirectRejectedHandler(node) && node.body.type === AST_NODE_TYPES.BlockStatement) {
-        stack.push(createHandlerFrame(node, true, node.params.length > 0));
+        stack.push(createHandlerFrame(node, true, node.params.length > 0, null));
       } else {
         stack.push({ kind: "barrier" });
       }
@@ -173,60 +138,6 @@ function createFunctionFrameHooks(
         if (messageId !== null) {
           context.report({ node, messageId });
         }
-      }
-    },
-  };
-}
-
-function createJumpTrackingHooks(stack: readonly Frame[]): TSESLint.RuleListener {
-  const enterLoop = (): void => {
-    const current = topHandler(stack);
-    if (current !== null) {
-      current.loopDepth += 1;
-    }
-  };
-  const exitLoop = (): void => {
-    const current = topHandler(stack);
-    if (current !== null) {
-      current.loopDepth -= 1;
-    }
-  };
-  return {
-    ForStatement: enterLoop,
-    "ForStatement:exit": exitLoop,
-    ForInStatement: enterLoop,
-    "ForInStatement:exit": exitLoop,
-    ForOfStatement: enterLoop,
-    "ForOfStatement:exit": exitLoop,
-    WhileStatement: enterLoop,
-    "WhileStatement:exit": exitLoop,
-    DoWhileStatement: enterLoop,
-    "DoWhileStatement:exit": exitLoop,
-    SwitchStatement() {
-      const current = topHandler(stack);
-      if (current !== null) {
-        current.switchDepth += 1;
-      }
-    },
-    "SwitchStatement:exit"() {
-      const current = topHandler(stack);
-      if (current !== null) {
-        current.switchDepth -= 1;
-      }
-    },
-    ContinueStatement(node) {
-      const current = topHandler(stack);
-      if (current !== null && (current.loopDepth === 0 || node.label !== null)) {
-        current.hasEscapeJump = true;
-      }
-    },
-    BreakStatement(node) {
-      const current = topHandler(stack);
-      if (
-        current !== null &&
-        ((current.loopDepth === 0 && current.switchDepth === 0) || node.label !== null)
-      ) {
-        current.hasEscapeJump = true;
       }
     },
   };
@@ -266,11 +177,15 @@ export const noSwallowedErrorRule = createOrcaRule<[], MessageId>({
     return {
       ...createJumpTrackingHooks(stack),
       CatchClause(node) {
-        stack.push(createHandlerFrame(node, false, node.param !== null));
+        stack.push(createHandlerFrame(node, false, node.param !== null, topHandler(stack)));
       },
       "CatchClause:exit"(node) {
         const frame = stack.pop();
         if (frame !== undefined && frame.kind === "handler") {
+          const parent = topHandler(stack);
+          if (parent !== null) {
+            mergeExitFlagsToParent(parent, frame);
+          }
           const messageId = evaluateHandlerBlock(context.sourceCode, frame, node.body);
           if (messageId !== null) {
             context.report({ node, messageId });

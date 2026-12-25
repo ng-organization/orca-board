@@ -171,32 +171,57 @@ function isValidReasonValue(rawValue: TSESTree.Property["value"]): boolean {
   return value.type === AST_NODE_TYPES.MemberExpression && !value.optional;
 }
 
-function isReasonProperty(prop: TSESTree.ObjectLiteralElement): boolean {
+function getReasonPropertyName(prop: TSESTree.ObjectLiteralElement): string | null {
   if (
     prop.type !== AST_NODE_TYPES.Property ||
     prop.computed ||
     prop.kind !== "init" ||
     prop.method
   ) {
-    return false;
+    return null;
   }
   const keyName = getStaticPropertyKeyName(prop.key);
-  return (
-    keyName !== null &&
-    REASON_PROPERTY_NAMES.has(keyName) &&
-    isValidReasonValue(prop.value)
-  );
+  if (keyName === null || !REASON_PROPERTY_NAMES.has(keyName) || !isValidReasonValue(prop.value)) {
+    return null;
+  }
+  return keyName;
+}
+
+function mayOverwriteReasonKey(prop: TSESTree.ObjectLiteralElement, reasonKey: string): boolean {
+  if (prop.type === AST_NODE_TYPES.SpreadElement) return true;
+  if (prop.computed) return true;
+  return getStaticPropertyKeyName(prop.key) === reasonKey;
 }
 
 export function isReasonedReturnExpr(expr: TSESTree.Expression | null): boolean {
   if (expr === null) return false;
   const unwrapped = unwrapTypeWrapper(expr);
   if (unwrapped.type !== AST_NODE_TYPES.ObjectExpression) return false;
-  return unwrapped.properties.some(isReasonProperty);
+  const { properties } = unwrapped;
+  let lastReasonIndex = -1;
+  let lastReasonKey: string | null = null;
+  for (let idx = 0; idx < properties.length; idx += 1) {
+    const prop = properties[idx];
+    if (prop === undefined) continue;
+    const reasonKey = getReasonPropertyName(prop);
+    if (reasonKey !== null) {
+      lastReasonIndex = idx;
+      lastReasonKey = reasonKey;
+    }
+  }
+  if (lastReasonIndex === -1 || lastReasonKey === null) return false;
+  for (let idx = lastReasonIndex + 1; idx < properties.length; idx += 1) {
+    const prop = properties[idx];
+    if (prop !== undefined && mayOverwriteReasonKey(prop, lastReasonKey)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function stmtHasUnnestedBreak(stmt: TSESTree.Statement): boolean {
   if (stmt.type === AST_NODE_TYPES.BreakStatement) return true;
+  if (stmt.type === AST_NODE_TYPES.LabeledStatement) return stmtHasUnnestedBreak(stmt.body);
   if (stmt.type === AST_NODE_TYPES.BlockStatement) return stmt.body.some(stmtHasUnnestedBreak);
   if (stmt.type === AST_NODE_TYPES.IfStatement) {
     return (
