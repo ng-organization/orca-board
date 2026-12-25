@@ -31,6 +31,8 @@ export interface ConversationScrollView {
   readonly userScrollTo: (top: number) => void;
   /** 可视区高度变了（键盘收起、输入框变矮）：只把超出新底边的 scrollTop 压回去；scroll 事件要等下一次 settle 才补发。 */
   readonly resizeViewport: (px: number) => void;
+  /** 内容变矮（收起、撤掉重复气泡）：高度减少、scrollTop 压到新底边，并带一处 DOM 改动；scroll 事件同样等下一次 settle。 */
+  readonly shrinkContent: (px: number) => void;
   readonly bottomTop: () => number;
 }
 
@@ -139,7 +141,12 @@ function installScrollModel(el: HTMLElement) {
     }
   };
   const resize = (px: number): void => { m.clientHeight = px; setTop(m.top); };
-  return { grow: (px: number) => { m.scrollHeight += px; }, resize, flushScroll, bottomTop: maxTop };
+  const shrink = (px: number): void => {
+    m.scrollHeight -= px;
+    setTop(m.top);
+    el.firstElementChild?.setAttribute("data-shrunk-px", String(px));
+  };
+  return { grow: (px: number) => { m.scrollHeight += px; }, shrink, resize, flushScroll, bottomTop: maxTop };
 }
 
 /**
@@ -194,7 +201,7 @@ export function mountConversation(options: {
   };
   const forceScrollBottom = (): void => { live.nonce += 1; commit(GROWTH_PX); };
   const userScrollTo = (top: number): void => { scroller.scrollTop = top; settle(); };
-  return { scroller, settle, run, forceScrollBottom, userScrollTo, resizeViewport: model.resize, bottomTop: model.bottomTop };
+  return { scroller, settle, run, forceScrollBottom, userScrollTo, resizeViewport: model.resize, shrinkContent: model.shrink, bottomTop: model.bottomTop };
 }
 
 export function selectionChanged(change: () => void): void {
