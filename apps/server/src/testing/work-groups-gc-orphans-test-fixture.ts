@@ -43,6 +43,8 @@ export interface LogRecord {
   readonly fields: Readonly<Record<string, unknown>>;
 }
 
+type OrphanBootExtras = Omit<StartServerOptions, "configOptions" | "herdrClient" | "herdrDispatch">;
+
 export interface OrphanHarness {
   readonly rh: ReapHarness;
   /** 问过的 GitHub 单状态，每次一条（命令行原文）。 */
@@ -51,7 +53,7 @@ export interface OrphanHarness {
   readonly issues: Map<number, IssueState>;
   use(middleware: ExecMiddleware): void;
   advanceSeconds(seconds: number): void;
-  boot(): Promise<RunningServer>;
+  boot(extraOptions?: OrphanBootExtras): Promise<RunningServer>;
 }
 
 function flagValue(args: readonly string[], ...flags: readonly string[]): string | undefined {
@@ -154,16 +156,16 @@ export async function createOrphanHarness(specs: readonly BranchSpec[]): Promise
     rh, asks, logs, issues,
     use: (middleware) => { middlewares.push(middleware); },
     advanceSeconds: (seconds) => { clock.advanceMinutes(seconds / SECONDS_PER_MINUTE); },
-    boot: async () => {
-      const extra = { ...rh.github.serverOptions, ...issueAwareGithub(rh.github.serverOptions, issues, asks), now: clock.now, logger: recordingLogger(logs, clock.nowMs) };
+    boot: async (extraOptions: OrphanBootExtras = {}) => {
+      const extra = { ...rh.github.serverOptions, ...issueAwareGithub(rh.github.serverOptions, issues, asks), now: clock.now, logger: recordingLogger(logs, clock.nowMs), ...extraOptions };
       return (await boot(rh, PATROL_TOML, { client, dispatch: gh.ports.dispatch }, extra)).server;
     },
   };
 }
 
 /** 起后台并开一个 [101, 102] 的组。 */
-export async function bootOrphanGroup(h: OrphanHarness): Promise<{ readonly server: RunningServer; readonly groupId: string }> {
-  const server = await h.boot();
+export async function bootOrphanGroup(h: OrphanHarness, extraOptions?: OrphanBootExtras): Promise<{ readonly server: RunningServer; readonly groupId: string }> {
+  const server = await h.boot(extraOptions);
   return { server, groupId: await startQueueGroup(server, [FIRST, SECOND]) };
 }
 
