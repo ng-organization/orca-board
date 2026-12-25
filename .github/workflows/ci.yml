@@ -72,16 +72,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - id: pnpm_setup
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - id: node_setup
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: pnpm
       # 兼容 #218 预写验收测试（读取本 job 内 steps.pr_guard.outputs.merge_base_sha），同时让 static 无需等待 pr-guard 即可启动。
       - name: Install dependencies without lifecycle scripts for PR guard
+        id: pr_guard_install
         if: github.event_name == 'pull_request'
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Evaluate PR linked issues and protected files
@@ -94,6 +98,7 @@ jobs:
           node tools/run-with-ci-env.ts node tools/check-pr-guard.ts evaluate-local \
             --pr-number "$PR_NUMBER"
       - name: Apply base branch check configs and tools for normal PR
+        id: sync_base_config
         if: github.event_name == 'pull_request' && steps.pr_guard.outputs.mode == 'normal'
         env:
           PR_BASE_SHA: ${{ steps.pr_guard.outputs.base_sha }}
@@ -101,26 +106,37 @@ jobs:
           node tools/run-with-ci-env.ts node tools/check-pr-guard.ts sync-base-config \
             --base "$PR_BASE_SHA"
       - name: Install dependencies (PR reinstall with lifecycle scripts)
+        id: pr_install
         if: github.event_name == 'pull_request'
         run: pnpm install --frozen-lockfile --force
       - name: Install dependencies
+        id: install
         if: github.event_name != 'pull_request'
         run: pnpm install --frozen-lockfile
       - name: Verify git hooks path enabled by install
+        id: verify_hooks
         run: test "$(git config --get core.hooksPath)" = ".githooks"
       - name: Install the pinned gitleaks
+        id: install_gitleaks
         run: |
           tools/install-gitleaks.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Install the pinned actionlint
+        id: install_actionlint
         run: |
           tools/install-actionlint.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Typecheck
+        id: check_typecheck
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run typecheck
       - name: Lint
+        id: check_lint
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run lint
       - name: Check decisions list format
+        id: check_decisions
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         env:
           EVENT_NAME: ${{ github.event_name }}
           GIT_REF: ${{ github.ref }}
@@ -138,26 +154,44 @@ jobs:
             pnpm run check:decisions
           fi
       - name: Check OpenAPI matches contract
+        id: check_openapi
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:openapi
       - name: Check directory layout
+        id: check_layout
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:layout
       - name: Check module boundaries
+        id: check_deps
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:deps
       - name: Check duplicate code
+        id: check_dup
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:dup
       - name: Check unused code and dependencies
+        id: check_unused
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:unused
       - name: Check stopgap markers
+        id: check_stopgap
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm run check:stopgap
       - name: Check references to scripts outside the repo
+        id: check_external_scripts
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm run check:external-scripts
       - name: Check ADR format
+        id: check_adr
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:adr
       - name: Check glossary forbidden terms
+        id: check_glossary
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         env:
           EVENT_NAME: ${{ github.event_name }}
           GIT_REF: ${{ github.ref }}
@@ -172,13 +206,102 @@ jobs:
             pnpm run check:glossary
           fi
       - name: Check bilingual dictionary (i18n)
+        id: check_i18n
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:i18n
       - name: Check bilingual docs and instruction length
+        id: check_docs
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:docs
       - name: Check GitHub workflows
+        id: check_workflows
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:workflows
       - name: Check board style tokens
+        id: check_style_tokens
+        if: always() && !cancelled() && steps.install_actionlint.outcome == 'success'
         run: pnpm run check:style-tokens
+      - name: Report static check failures
+        if: always() && !cancelled()
+        env:
+          OUTCOME_CHECKOUT: ${{ steps.checkout.outcome }}
+          OUTCOME_PNPM_SETUP: ${{ steps.pnpm_setup.outcome }}
+          OUTCOME_NODE_SETUP: ${{ steps.node_setup.outcome }}
+          OUTCOME_PR_GUARD_INSTALL: ${{ steps.pr_guard_install.outcome }}
+          OUTCOME_PR_GUARD: ${{ steps.pr_guard.outcome }}
+          OUTCOME_SYNC_BASE_CONFIG: ${{ steps.sync_base_config.outcome }}
+          OUTCOME_PR_INSTALL: ${{ steps.pr_install.outcome }}
+          OUTCOME_INSTALL: ${{ steps.install.outcome }}
+          OUTCOME_VERIFY_HOOKS: ${{ steps.verify_hooks.outcome }}
+          OUTCOME_INSTALL_GITLEAKS: ${{ steps.install_gitleaks.outcome }}
+          OUTCOME_INSTALL_ACTIONLINT: ${{ steps.install_actionlint.outcome }}
+          OUTCOME_CHECK_TYPECHECK: ${{ steps.check_typecheck.outcome }}
+          OUTCOME_CHECK_LINT: ${{ steps.check_lint.outcome }}
+          OUTCOME_CHECK_DECISIONS: ${{ steps.check_decisions.outcome }}
+          OUTCOME_CHECK_OPENAPI: ${{ steps.check_openapi.outcome }}
+          OUTCOME_CHECK_LAYOUT: ${{ steps.check_layout.outcome }}
+          OUTCOME_CHECK_DEPS: ${{ steps.check_deps.outcome }}
+          OUTCOME_CHECK_DUP: ${{ steps.check_dup.outcome }}
+          OUTCOME_CHECK_UNUSED: ${{ steps.check_unused.outcome }}
+          OUTCOME_CHECK_STOPGAP: ${{ steps.check_stopgap.outcome }}
+          OUTCOME_CHECK_EXTERNAL_SCRIPTS: ${{ steps.check_external_scripts.outcome }}
+          OUTCOME_CHECK_ADR: ${{ steps.check_adr.outcome }}
+          OUTCOME_CHECK_GLOSSARY: ${{ steps.check_glossary.outcome }}
+          OUTCOME_CHECK_I18N: ${{ steps.check_i18n.outcome }}
+          OUTCOME_CHECK_DOCS: ${{ steps.check_docs.outcome }}
+          OUTCOME_CHECK_WORKFLOWS: ${{ steps.check_workflows.outcome }}
+          OUTCOME_CHECK_STYLE_TOKENS: ${{ steps.check_style_tokens.outcome }}
+        run: |
+          node -e '
+          const fs = require("node:fs");
+          const prep = [
+            ["checkout", "actions/checkout"],
+            ["pnpm_setup", "pnpm/action-setup"],
+            ["node_setup", "actions/setup-node"],
+            ["pr_guard_install", "Install dependencies without lifecycle scripts for PR guard"],
+            ["pr_guard", "Evaluate PR linked issues and protected files"],
+            ["sync_base_config", "Apply base branch check configs and tools for normal PR"],
+            ["pr_install", "Install dependencies (PR reinstall with lifecycle scripts)"],
+            ["install", "Install dependencies"],
+            ["verify_hooks", "Verify git hooks path enabled by install"],
+            ["install_gitleaks", "Install the pinned gitleaks"],
+            ["install_actionlint", "Install the pinned actionlint"],
+          ];
+          const checks = [
+            ["check_typecheck", "Typecheck (typecheck)"],
+            ["check_lint", "Lint (lint)"],
+            ["check_decisions", "Check decisions list format (check:decisions)"],
+            ["check_openapi", "Check OpenAPI matches contract (check:openapi)"],
+            ["check_layout", "Check directory layout (check:layout)"],
+            ["check_deps", "Check module boundaries (check:deps)"],
+            ["check_dup", "Check duplicate code (check:dup)"],
+            ["check_unused", "Check unused code and dependencies (check:unused)"],
+            ["check_stopgap", "Check stopgap markers (check:stopgap)"],
+            ["check_external_scripts", "Check references to scripts outside the repo (check:external-scripts)"],
+            ["check_adr", "Check ADR format (check:adr)"],
+            ["check_glossary", "Check glossary forbidden terms (check:glossary)"],
+            ["check_i18n", "Check bilingual dictionary (i18n) (check:i18n)"],
+            ["check_docs", "Check bilingual docs and instruction length (check:docs)"],
+            ["check_workflows", "Check GitHub workflows (check:workflows)"],
+            ["check_style_tokens", "Check board style tokens (check:style-tokens)"],
+          ];
+          const failedPrep = prep.filter(([id]) => process.env[`OUTCOME_${id.toUpperCase()}`] === "failure").map(([, label]) => label);
+          const failedChecks = checks.filter(([id]) => process.env[`OUTCOME_${id.toUpperCase()}`] === "failure").map(([, label]) => label);
+          const write = (lines) => {
+            const text = lines.join("\n") + "\n";
+            if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
+            return text;
+          };
+          if (failedPrep.length > 0) {
+            process.stderr.write(write(["Static job stopped during preparation at:", ...failedPrep.map((label) => `- ${label}`)]));
+            process.exit(1);
+          }
+          if (failedChecks.length > 0) {
+            process.stderr.write(write(["Failed static checks:", ...failedChecks.map((label) => `- ${label}`)]));
+            process.exit(1);
+          }
+          process.stdout.write(write(["All static checks passed."]));
+          '
 
   test-unit:
     needs: [pr-guard]
