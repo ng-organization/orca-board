@@ -4,7 +4,7 @@ import type { Locale } from "@orca-board/i18n";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
-import { ApprovalDockPanel } from "./ApprovalDockPanel.tsx";
+import { ApprovalDockPanel } from "../../questions/ApprovalDockPanel.tsx";
 
 const FABRICATED_WRITE_PATH = "/home/dev/demo-app/src/queue/packet-writer.ts";
 const FABRICATED_EDIT_PATH = "/home/dev/demo-app/src/queue/retry-policy.ts";
