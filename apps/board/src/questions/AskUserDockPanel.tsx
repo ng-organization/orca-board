@@ -1,8 +1,9 @@
 import type { AskUserOption, AskUserQuestionDetail, AskUserQuestionItem, PendingQuestion, QuestionId, SubmitQuestionAnswerPayload } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
 import type { ComposerQuote } from "../conversation/composer/composer-quote-format.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
+import { splitPlainTextHttpUrls } from "../shared/shell/SafeMarkdown.tsx";
 import { DockFallbackScreenPre, DockManualTerminalNotice, DockPanelShell, DockSecondaryTerminalButton } from "./ApprovalDockPanel.tsx";
 import {
   AskDraftStore, EMPTY_ASK_DRAFT, askDraftKey, buildAskUserSubmitPayload, countUnansweredAskItems,
@@ -85,6 +86,42 @@ function OptionControlIndicator({ multiSelect, checked }: OptionControlIndicator
   );
 }
 
+function collapseAskDisplayNewlines(raw: string): string {
+  return raw.replace(/\r\n?/gu, "\n").replace(/\n{3,}/gu, "\n\n");
+}
+
+function AskPlainTextWithLinks({ locale, text }: { readonly locale: Locale; readonly text: string }): ReactElement {
+  const parts = splitPlainTextHttpUrls(collapseAskDisplayNewlines(text));
+  const keyedParts: { readonly key: string; readonly part: (typeof parts)[number] }[] = [];
+  let offset = 0;
+  for (const part of parts) {
+    keyedParts.push({ key: `${part.kind}-${String(offset)}`, part });
+    offset += part.value.length;
+  }
+  return (
+    <>
+      {keyedParts.map(({ key, part }) =>
+        part.kind === "url" ? (
+          <a
+            key={key}
+            href={part.value}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline decoration-border-strong underline-offset-2 hover:text-text-primary"
+            onClick={(event) => {
+              event.stopPropagation();
+            }}
+          >
+            {t(locale, "questions.raw_text", { text: part.value })}
+          </a>
+        ) : (
+          <Fragment key={key}>{t(locale, "questions.raw_text", { text: part.value })}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
 function AskOptionBody({ locale, option }: { readonly locale: Locale; readonly option: AskUserOption }): ReactElement {
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -97,19 +134,25 @@ function AskOptionBody({ locale, option }: { readonly locale: Locale; readonly o
         ) : null}
       </span>
       {option.description !== undefined && option.description.length > 0 ? (
-        <span className="text-caption leading-tight wrap-anywhere text-text-muted">{t(locale, "questions.raw_text", { text: option.description })}</span>
+        <span className="text-caption leading-tight whitespace-pre-line wrap-anywhere text-text-muted">
+          <AskPlainTextWithLinks locale={locale} text={option.description} />
+        </span>
       ) : null}
     </span>
   );
 }
 
-function AskTopBar(props: { readonly locale: Locale; readonly stepIndex: number; readonly totalSteps: number; readonly multiSelect: boolean }): ReactElement {
+function AskTopBar(props: { readonly locale: Locale; readonly stepIndex: number; readonly totalSteps: number; readonly multiSelect: boolean }): ReactElement | null {
+  const showProgress = props.totalSteps > 1;
+  if (!showProgress && !props.multiSelect) return null;
   return (
     <div className="flex min-w-0 shrink-0 items-center justify-between gap-2">
-      <span className="inline-flex min-w-0 items-center gap-2 text-caption leading-tight font-semibold text-text-muted">
-        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-status-waiting-fg" />
-        <span>{t(props.locale, "questions.ask_progress", { current: props.stepIndex + 1, total: props.totalSteps })}</span>
-      </span>
+      {showProgress ? (
+        <span className="inline-flex min-w-0 items-center gap-2 text-caption leading-tight font-semibold text-text-muted">
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-status-waiting-fg" />
+          <span>{t(props.locale, "questions.ask_progress", { current: props.stepIndex + 1, total: props.totalSteps })}</span>
+        </span>
+      ) : <span aria-hidden="true" />}
       {props.multiSelect ? (
         <span className="shrink-0 text-caption leading-tight text-text-muted">{t(props.locale, "questions.ask_multi_hint")}</span>
       ) : null}
@@ -161,7 +204,9 @@ function AskQuestionHeader(props: { readonly locale: Locale; readonly stepIndex:
   return (
     <>
       <AskTopBar locale={props.locale} stepIndex={props.stepIndex} totalSteps={props.totalSteps} multiSelect={props.item.multiSelect} />
-      <p className="m-0 min-w-0 shrink-0 text-agent leading-body font-semibold wrap-anywhere text-text-primary">{t(props.locale, "questions.raw_text", { text: props.item.question })}</p>
+      <p className="m-0 min-w-0 shrink-0 text-agent leading-body font-semibold whitespace-pre-line wrap-anywhere text-text-primary">
+        <AskPlainTextWithLinks locale={props.locale} text={props.item.question} />
+      </p>
     </>
   );
 }

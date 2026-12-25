@@ -22,7 +22,10 @@ interface SanitizeContext {
 
 type TableAlignment = "left" | "center" | "right";
 
+const HTTP_SCHEME_PREFIX = /^https?:\/\//iu;
 const ALLOWED_SCHEME_PREFIX = /^(?:https?:\/\/|mailto:)/iu;
+const PLAIN_TEXT_HTTP_URL_RE =
+  /https?:\/\/[^\s<>"'`\u3000-\u303f\uff00-\uffef\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]+/giu;
 const BLOCKED_ELEMENT_TAGS: ReadonlySet<string> = new Set([
   "audio", "embed", "iframe", "image", "object", "picture", "script", "source", "style", "video",
 ]);
@@ -38,6 +41,24 @@ function hasAsciiControlChar(value: string): boolean {
   return false;
 }
 
+/** Checks whether a destination uses an allowlisted http/https protocol with a non-empty hostname. */
+function isSafeHttpHref(rawHref: string): boolean {
+  const trimmed = rawHref.trim();
+  if (
+    trimmed.length === 0 ||
+    hasAsciiControlChar(trimmed) ||
+    !HTTP_SCHEME_PREFIX.test(trimmed)
+  ) {
+    return false;
+  }
+  const parsed = URL.parse(trimmed);
+  return (
+    parsed !== null &&
+    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+    parsed.hostname.length > 0
+  );
+}
+
 /** Checks whether a Markdown destination uses an allowlisted safe protocol (http, https, mailto). */
 export function isSafeMarkdownHref(rawHref: string): boolean {
   const trimmed = rawHref.trim();
@@ -48,15 +69,68 @@ export function isSafeMarkdownHref(rawHref: string): boolean {
   ) {
     return false;
   }
+  if (HTTP_SCHEME_PREFIX.test(trimmed)) return isSafeHttpHref(trimmed);
   const parsed = URL.parse(trimmed);
-  if (parsed === null) return false;
-  if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-    return parsed.hostname.length > 0;
+  return parsed !== null && parsed.protocol === "mailto:" && parsed.pathname.length > 0;
+}
+
+export interface PlainTextSegment {
+  readonly kind: "text" | "url";
+  readonly value: string;
+}
+
+function countChar(text: string, ch: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === ch) count += 1;
   }
-  if (parsed.protocol === "mailto:") {
-    return parsed.pathname.length > 0;
+  return count;
+}
+
+function trimTrailingUrlPunctuation(raw: string): string {
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw[end - 1];
+    if (ch === "." || ch === "," || ch === ";" || ch === ":" || ch === "!" || ch === "?") {
+      end -= 1;
+    } else if (ch === ")" && countChar(raw.slice(0, end), ")") > countChar(raw.slice(0, end), "(")) {
+      end -= 1;
+    } else if (ch === "]" && countChar(raw.slice(0, end), "]") > countChar(raw.slice(0, end), "[")) {
+      end -= 1;
+    } else {
+      break;
+    }
   }
-  return false;
+  return raw.slice(0, end);
+}
+
+function pushTextSegment(segments: PlainTextSegment[], value: string): void {
+  if (value.length === 0) return;
+  const last = segments.at(-1);
+  if (last?.kind === "text") {
+    segments[segments.length - 1] = { kind: "text", value: `${last.value}${value}` };
+  } else {
+    segments.push({ kind: "text", value });
+  }
+}
+
+/** Splits plain text into literal text and validated http/https URL segments without parsing Markdown. */
+export function splitPlainTextHttpUrls(text: string): readonly PlainTextSegment[] {
+  const segments: PlainTextSegment[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(PLAIN_TEXT_HTTP_URL_RE)) {
+    const rawMatch = match[0];
+    const start = match.index;
+    const prevChar = start > 0 ? text.charAt(start - 1) : "";
+    if (/[A-Za-z0-9]/u.test(prevChar)) continue;
+    const candidate = trimTrailingUrlPunctuation(rawMatch);
+    if (!isSafeHttpHref(candidate)) continue;
+    pushTextSegment(segments, text.slice(cursor, start));
+    segments.push({ kind: "url", value: candidate });
+    cursor = start + candidate.length;
+  }
+  pushTextSegment(segments, text.slice(cursor));
+  return segments;
 }
 
 /** Strict URL filter passed to react-markdown as defense-in-depth behind HAST sanitization. */
