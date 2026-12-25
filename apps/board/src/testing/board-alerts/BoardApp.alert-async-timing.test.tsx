@@ -547,3 +547,46 @@ it("提醒弹出来时还没有草稿、之后才打了半句话：再点通知�
   await tapSwitchToAgent(CLAUDE_PLANNER);
   expect(await screen.findByTestId("composer-textarea"), "没发出去的字一字不差还在").toHaveProperty("value", draft);
 });
+
+it("不认识的 Service Worker 消息即使带齐全部跳转字段也不跳、不报、不占掉 clickId；紧接着真 orca:navigate-alert 照常跳转", async () => {
+  const server = createAlertsFakeServer();
+  server.setQuestions([CLAUDE_ASK_QUESTION, AGY_ASK_QUESTION]);
+  const scene = await mountConnectedAlertScene({
+    device: "iphone_standalone", server, snapshot: boardSnapshot(ALL_AGENTS), initialUrl: "/",
+  });
+  await expectOverviewWithoutOpenConversation();
+
+  const sharedClickId = "click-shared-with-unrecognized-msg";
+  const fullTargetFields = {
+    url: `/?agent=${encodeURIComponent(CLAUDE_PLANNER.id)}&focus=waiting&question=${encodeURIComponent(CLAUDE_QID)}`,
+    agentId: CLAUDE_PLANNER.id,
+    focus: "waiting",
+    questionId: CLAUDE_QID,
+    clickId: sharedClickId,
+  };
+  act(() => {
+    scene.env.postFromServiceWorker({ type: "orca:something-else", ...fullTargetFields });
+    scene.env.postFromServiceWorker({ ...fullTargetFields });
+    scene.env.postFromServiceWorker({ type: "", ...fullTargetFields });
+  });
+  await act(async () => { await flushCrossThreadMessages(); });
+  await expectOverviewWithoutOpenConversation();
+  expect(readOpenedAlertReports(server), "不认识的消息字段再全也不触发跳转和上报").toEqual([]);
+
+  act(() => {
+    scene.env.postFromServiceWorker({
+      type: "orca:navigate-alert",
+      url: `/?agent=${encodeURIComponent(AGY_REVIEWER.id)}&focus=waiting&question=${encodeURIComponent(AGY_ALERTED_QID)}`,
+      agentId: AGY_REVIEWER.id,
+      focus: "waiting",
+      questionId: AGY_ALERTED_QID,
+      clickId: sharedClickId,
+    });
+  });
+  await expectConversationOf(AGY_REVIEWER);
+  await screen.findByTestId(`ask-user-dock-${AGY_ALERTED_QID}`);
+  expect(screen.getByTestId("conversation-view").textContent).not.toContain(CLAUDE_PLANNER.name);
+  await waitFor(() => {
+    expect(readOpenedAlertReports(server)).toMatchObject([{ agentId: AGY_REVIEWER.id, route: "message" }]);
+  });
+});

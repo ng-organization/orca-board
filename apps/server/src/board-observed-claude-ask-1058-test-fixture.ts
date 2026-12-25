@@ -81,16 +81,30 @@ function conversationRows(spec: ManualClaudeSpec): readonly Record<string, unkno
   ];
 }
 
-function switchableLocator(filePath: string, mode: { current: LocateMode }): SessionLocatorPort {
+function switchableLocator(filePath: string, workDir: string, mode: { current: LocateMode }): SessionLocatorPort {
   const located = {
     kind: "located" as const,
     session: { provider: "claude_code" as const, sessionId: ConversationSessionIdSchema.parse("sess-1058-t1"), filePath, fullFilePath: null, fileExists: true },
   };
+  const meta = {
+    provider: "claude_code" as const,
+    matchedPid: AI_PID,
+    startTimeTicks: null,
+    sessionFilePath: filePath,
+    fallbackCwd: workDir,
+  };
+  const locateWithMeta: NonNullable<SessionLocatorPort["locateWithMeta"]> = (target) => {
+    if (mode.current === "ps_error") return Promise.reject(new Error("ps -eo pid=,ppid=,comm= timed out"));
+    if (mode.current === "empty" || target.rootPid !== AI_PID) {
+      return Promise.resolve({ result: { kind: "empty" }, meta: null });
+    }
+    return Promise.resolve({ result: located, meta });
+  };
   return {
-    locate: (target) => {
-      if (mode.current === "ps_error") return Promise.reject(new Error("ps -eo pid=,ppid=,comm= timed out"));
-      return Promise.resolve(mode.current === "empty" || target.rootPid !== AI_PID ? { kind: "empty" } : located);
-    },
+    locate: async (target) => (await locateWithMeta(target)).result,
+    locateWithMeta,
+    recheckCached: () =>
+      Promise.resolve(mode.current === "ok" ? { kind: "unchanged" } : { kind: "invalidated" }),
   };
 }
 
@@ -167,7 +181,7 @@ export async function withManualClaude(
       XDG_RUNTIME_DIR: join(rootDir, "xdg-rt"), XDG_DATA_HOME: join(rootDir, "xdg-data"),
     };
     server = await bootWithBoardClock((now) => startServer({
-      boardDistDir: options.boardDistDir, configOptions: { env }, sessionLocator: switchableLocator(filePath, mode), logger: recordingLogger(ops), now,
+      boardDistDir: options.boardDistDir, configOptions: { env }, sessionLocator: switchableLocator(filePath, workDir, mode), logger: recordingLogger(ops), now,
     }));
     const handle = fake.handle;
     await run({

@@ -1,3 +1,4 @@
+import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, parseJson } from "@orca-board/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -11,11 +12,12 @@ import {
   type ManualClaudeSpec,
 } from "./board-observed-claude-ask-1058-test-fixture.ts";
 import { postAnswer } from "./board-observed-question-keys-test-fixture.ts";
+import type { RunningServer } from "./index.ts";
 
 // #1058 AC-3（ps 偶发失败时的容错与零误按键）。后台定位手动起的 AI 的对话文件要查进程树（`ps -eo pid=,ppid=,comm=`），
-// 机器负载高时这一步会超时抛错或暂时什么都找不到。测试往真实后台注入可切换的会话定位：
-// ① 同一等待周期内看板已经认出这道可答的选择题以后，定位开始失败：列表轮询不得 500，题不能被冲掉或降级成只读，
-//    点提交照样读屏核对并送出所选项；
+// 机器负载高时这一步会超时抛错或暂时什么都找不到。测试往真实后台注入可切换的会话定位（含缓存复查失效）：
+// ① 同一等待周期内看板已经认出这道可答的选择题以后，定位开始失败、后台确实读不出对话内容：列表轮询不得 500，
+//    题不能被冲掉或降级成只读，点提交照样读屏核对并送出所选项；
 // ② 后台还没认过这道题、定位一直失败时直接交答案：一个键都不能按，并返回说得清的失败（不是笼统的内部错误，
 //    也不是谎称题已撤回/找不到）。
 
@@ -37,16 +39,35 @@ const SPEC: ManualClaudeSpec = {
 };
 
 const ErrorBodySchema = z.object({ code: z.string() }).catch({ code: "<no error code>" });
+const ConversationPageSchema = z.object({ mode: z.string(), blocks: z.array(z.unknown()) });
+
+async function readConversationState(server: RunningServer): Promise<{ readonly status: number; readonly mode: string | null; readonly blockCount: number }> {
+  const res = await fetch(`${server.baseUrl}${API_PREFIX}/agents/${encodeURIComponent(AI_AGENT_ID)}/conversation`, {
+    headers: { [CONTRACT_VERSION_HEADER]: CONTRACT_VERSION, authorization: `Bearer ${server.ownerToken}` },
+  });
+  const parsed = ConversationPageSchema.safeParse(parseJson(await res.text(), z.unknown()));
+  return {
+    status: res.status,
+    mode: parsed.success ? parsed.data.mode : null,
+    blockCount: parsed.success ? parsed.data.blocks.length : 0,
+  };
+}
 
 const FLAKY_MODES = [
   { mode: "ps_error", label: "查进程树抛错（ps 超时）" },
   { mode: "empty", label: "暂时找不到对话文件" },
 ] as const;
 
-it.each(FLAKY_MODES)("#1058 AC-3（已认出题目后 ps 偶发失败，答题卡不被冲掉、提交照样成功）：看板认出可答的选择题后会话定位开始「$label」，列表轮询两次都 200 且题仍是 ask_user、answerableOnBoard: true，随后提交 200 且终端选中「release-2026-12」", async ({ mode }) => {
+it.each(FLAKY_MODES)("#1058 AC-3（已认出题目后 ps 偶发失败，答题卡不被冲掉、提交照样成功）：看板认出可答的选择题后会话定位开始「$label」、后台确实读不到对话内容，列表轮询两次都 200 且题仍是 ask_user、answerableOnBoard: true，随后提交 200 且终端选中「release-2026-12」", async ({ mode }) => {
   await withManualClaude(SPEC, { boardDistDir: "" }, async (board) => {
     const questionId = await waitForAnswerableAsk(board.server);
+    expect(await readConversationState(board.server), "前提：切换前后台读得到对话内容").toMatchObject({ status: 200, mode: "conversation" });
+
     board.setLocateMode(mode);
+    const unreadable = await readConversationState(board.server);
+    expect(unreadable.mode, "切到失败模式后后台确实读不到对话内容").not.toBe("conversation");
+    expect(unreadable.blockCount, "失败模式下后台拿不到任何对话块").toBe(0);
+
     for (const round of [1, 2]) {
       const listed = await getQuestions(board.server);
       expect(listed.status, `定位失败后第 ${String(round)} 次列表轮询不返回 500`).toBe(200);
