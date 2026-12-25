@@ -275,7 +275,7 @@ export function callReadTerminalScreen(
       ...(params.lines !== undefined ? { lines: params.lines } : {}),
     },
     HerdrReadResultSchema,
-    params.timeoutMs ?? RPC_CALL_TIMEOUT_MS,
+    RPC_CALL_TIMEOUT_MS,
   );
 }
 

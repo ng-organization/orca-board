@@ -22,7 +22,11 @@ import {
   type ApprovalTerminal,
 } from "./approval-box-screen.ts";
 import { hasRecordedFileChangeHazard } from "./file-change-evidence.ts";
-import { OBSERVED_SCREEN_READ_TIMEOUT_MS, readObservedFallbackScreen } from "./observed-screen-read.ts";
+import {
+  readObservedFallbackScreen,
+  readTerminalScreenForObserved,
+  type ObservedScreenReadContext,
+} from "./observed-screen-read.ts";
 
 export interface ScreenApprovalCardSource {
   readonly baseId: QuestionId;
@@ -166,23 +170,25 @@ async function resolveFallbackText(
   boardService: BoardService,
   terminalId: TerminalId,
   homeDir: string | undefined,
+  readContext: ObservedScreenReadContext | undefined,
   alreadyReadContent?: string,
 ): Promise<string | null> {
   if (alreadyReadContent !== undefined) {
     const direct = scrubScreenOrNull(alreadyReadContent, homeDir);
     if (direct !== null) return direct;
   }
-  const fallback = await readObservedFallbackScreen(boardService, terminalId, homeDir);
+  const fallback = await readObservedFallbackScreen(boardService, terminalId, homeDir, readContext);
   return fallback.ok ? fallback.value : null;
 }
 
 async function readFullScreenOnce(
   boardService: BoardService,
   terminalId: TerminalId,
+  readContext: ObservedScreenReadContext | undefined,
 ): Promise<ScreenReadAttempt> {
   try {
-    const res = await boardService.readTerminalScreen(terminalId, undefined, OBSERVED_SCREEN_READ_TIMEOUT_MS);
-    if (!res.ok) return { ok: false, reason: "screen-unavailable" };
+    const res = await readTerminalScreenForObserved(boardService, terminalId, undefined, readContext);
+    if (res === null || !res.ok) return { ok: false, reason: "screen-unavailable" };
     return { ok: true, content: res.output.content, incomplete: res.output.incomplete };
   } catch (err: unknown) {
     if (err instanceof Error) return { ok: false, reason: "screen-unavailable" };
@@ -203,12 +209,13 @@ async function buildVerifiedScreenApprovalOutcome(params: {
   readonly targetFromStatus: string | null;
   readonly box: ApprovalBox;
   readonly screenContent: string;
+  readonly readContext: ObservedScreenReadContext | undefined;
 }): Promise<ScreenApprovalBuildOutcome> {
-  const { agent, boardService, homeDir, blocks, hasMoreOlder, fullInputs, terminal, statusMs, box, screenContent } = params;
+  const { agent, boardService, homeDir, blocks, hasMoreOlder, fullInputs, terminal, statusMs, box, screenContent, readContext } = params;
   const normalizedTool = box.tool === "Update" ? "Edit" : box.tool;
   const targetPath = box.tool === "Bash" ? null : params.targetFromStatus;
   if (targetPath !== null && !params.recordAvailable) {
-    const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, screenContent);
+    const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, readContext, screenContent);
     return buildReadOnlyOutcome(normalizedTool, "record-unavailable", fallback);
   }
   if (
@@ -222,7 +229,7 @@ async function buildVerifiedScreenApprovalOutcome(params: {
       homeDir,
     })
   ) {
-    const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, screenContent);
+    const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, readContext, screenContent);
     return buildReadOnlyOutcome(normalizedTool, "pending", fallback);
   }
   const id = makeApprovalBoxCardId(agent.id, statusMs, box.original);
@@ -243,8 +250,9 @@ export async function readClaudeScreenApprovalCard(params: {
   readonly blocks: readonly ConversationBlock[];
   readonly hasMoreOlder: boolean;
   readonly fullInputs: ReadonlyMap<string, string>;
+  readonly readContext?: ObservedScreenReadContext;
 }): Promise<ScreenApprovalBuildOutcome> {
-  const { agent, boardService, homeDir, canPressKeys, recordAvailable, blocks, hasMoreOlder, fullInputs } = params;
+  const { agent, boardService, homeDir, canPressKeys, recordAvailable, blocks, hasMoreOlder, fullInputs, readContext } = params;
   const terminal = boardService.getAgentRuntime(agent.id)?.terminal ?? null;
   const parsedStatus = parseThreeToolStatus(terminal?.status?.msg ?? agent.activity);
   const toolLabel = parsedStatus === null
@@ -252,27 +260,27 @@ export async function readClaudeScreenApprovalCard(params: {
     : (parsedStatus.tool === "Update" ? "Edit" : parsedStatus.tool);
 
   if (!canPressKeys) {
-    return buildReadOnlyOutcome(toolLabel, "unreachable", await resolveFallbackText(boardService, agent.terminalId, homeDir));
+    return buildReadOnlyOutcome(toolLabel, "unreachable", await resolveFallbackText(boardService, agent.terminalId, homeDir, readContext));
   }
   if (terminal === null || typeof terminal.status_ms !== "number") {
-    return buildReadOnlyOutcome(toolLabel, "status", await resolveFallbackText(boardService, agent.terminalId, homeDir));
+    return buildReadOnlyOutcome(toolLabel, "status", await resolveFallbackText(boardService, agent.terminalId, homeDir, readContext));
   }
-  const screenRes = await readFullScreenOnce(boardService, agent.terminalId);
+  const screenRes = await readFullScreenOnce(boardService, agent.terminalId, readContext);
   if (!screenRes.ok) {
     return buildReadOnlyOutcome(toolLabel, screenRes.reason, null);
   }
   if (screenRes.incomplete) {
-    const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, screenRes.content);
+    const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, readContext, screenRes.content);
     return buildReadOnlyOutcome(toolLabel, "unreadable", fallback);
   }
   const reading = readApprovalBox(screenRes.content, toApprovalTerminal(terminal, homeDir));
   if (!reading.ok) {
-    const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, screenRes.content);
+    const fallback = await resolveFallbackText(boardService, agent.terminalId, homeDir, readContext, screenRes.content);
     return buildReadOnlyOutcome(toolLabel, reading.reason, fallback);
   }
   return buildVerifiedScreenApprovalOutcome({
     agent, boardService, homeDir, recordAvailable, blocks, hasMoreOlder, fullInputs, terminal,
     statusMs: terminal.status_ms, targetFromStatus: parsedStatus?.target ?? null, box: reading.box,
-    screenContent: screenRes.content,
+    screenContent: screenRes.content, readContext,
   });
 }

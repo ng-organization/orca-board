@@ -3,10 +3,12 @@ import { QuestionIdSchema, type AgentId, type AnswerQuestionInput, type CancelQu
 import type { AuthenticatedCredential } from "./auth-service.ts";
 import { questionAgentNameProps } from "./question-agent-name.ts";
 import { canAuthAccessOwnedQuestion, createRoleEscalationPredicate, normalizeQuestionCaller, resolveQuestionCallerMetadata, shouldCancelHookOnNonWaiting, type AnswerQuestionResult, type CancelQuestionResult, type QuestionCaller, type QuestionService, type QuestionServiceError, type QuestionServiceOptions, type RegisterQuestionResult, type RoleEscalationPredicate, type WaitQuestionResult } from "./question-caller-meta.ts";
-import { compareQuestionsOldestFirst, groupQuestionsByProject, normalizeApprovalDetailForRole, validateAndBuildQuestionAnswer } from "./question-helpers.ts";
-import { collectObservedQuestions, type CollectedObservedQuestions } from "./question-observed-builder.ts";
+import { compareQuestionsOldestFirst, groupQuestionsByProject, makeObservedQuestionId, normalizeApprovalDetailForRole, validateAndBuildQuestionAnswer } from "./question-helpers.ts";
+import { collectObservedQuestions, type CollectedObservedQuestions, type SlowScreenReadsPort } from "./question-observed-builder.ts";
 import { ObservedQuestionTracker } from "./question-observed-keys.ts";
 import { readObservedAgentRecord } from "./questions/observed-record-read.ts";
+import { ObservedSlowScreenReads } from "./questions/observed-screen-read.ts";
+import { makeScreenApprovalStopToken } from "./questions/screen-approval-card.ts";
 import { ScreenApprovalRereadScheduler } from "./questions/screen-approval-reread.ts";
 
 export type { QuestionService, QuestionServiceError, QuestionServiceOptions };
@@ -46,6 +48,7 @@ class QuestionServiceImpl implements QuestionService {
   private readonly resolvedRetentionMs: number;
   private readonly records = new Map<QuestionId, InternalQuestionRecord>();
   private readonly observedTracker = new ObservedQuestionTracker();
+  private readonly slowScreenReads = new ObservedSlowScreenReads();
   private readonly screenRereads: ScreenApprovalRereadScheduler;
   private readonly lastResolvedWaitingSinceByAgent = new Map<AgentId, string>();
   private readonly unsubscribeLifecycle: () => void;
@@ -74,12 +77,16 @@ class QuestionServiceImpl implements QuestionService {
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
       this.screenRereads.handleLifecycleEvent(ev);
       if (ev.kind === "removed" || ev.kind === "terminal_finished" || (ev.kind === "updated" && ev.status === "error")) {
+        this.slowScreenReads.forgetAgent(ev.agentId);
         this.observedTracker.forgetAgent(ev.agentId);
         this.cancelHookQuestionsForAgent(ev.agentId, "agent_removed");
         return;
       }
       if (ev.kind === "updated") {
-        if (ev.status !== "waiting") this.observedTracker.clearAgentAnswered(ev.agentId);
+        if (ev.status !== "waiting") {
+          this.slowScreenReads.forgetAgent(ev.agentId);
+          this.observedTracker.clearAgentAnswered(ev.agentId);
+        }
         this.handleAgentStatusUpdate(ev.agentId, ev.status, ev.statusSince, ev.turnSeq);
       }
     });
@@ -188,7 +195,7 @@ class QuestionServiceImpl implements QuestionService {
       sawWaitingFromLiveEvent: false, sawWaitingSinceMs: initialSawWaiting && meta.runtimeStatusSince !== null ? Date.parse(meta.runtimeStatusSince) : null,
       status: "pending", answer: null, claudeHookOutput: undefined, cancelReason: null, resolvedAtMs: null, activeWaiters: 0, lastTouchMs: nowDate.getTime(), listeners: new Set(),
     });
-    this.screenRereads.onQuestionRegistered(meta.agentId, input.source);
+    this.onQuestionRegistered(meta.agentId, input.source);
     this.options.boardService.notifyQuestionsChanged?.("registered", id, this.countPendingInMemory());
     this.options.logger.operation("question_registered", { questionId: id, source: input.source, kind: input.kind, agentId: meta.agentId });
     return { ok: true, output: { question, deduplicated: false } };
@@ -238,11 +245,42 @@ class QuestionServiceImpl implements QuestionService {
     return { ok: true, output: { questionId: input.questionId, cancelled: wasPending, status: "cancelled" } };
   }
 
-  private readObserved(nowIso: string, onlyAgentId?: AgentId): Promise<CollectedObservedQuestions> {
+  private onQuestionRegistered(agentId: AgentId | null, source: RegisterQuestionInput["source"]): void {
+    this.screenRereads.onQuestionRegistered(agentId, source);
+    if (agentId !== null && source === "hook") {
+      this.slowScreenReads.forgetAgent(agentId);
+    }
+  }
+
+  private makeSlowScreenReadsPort(): SlowScreenReadsPort {
+    return {
+      store: this.slowScreenReads,
+      isCurrentStop: (agentId, stopToken) => {
+        const rt = this.options.boardService.getAgentRuntime(agentId);
+        if (rt === null || rt.summary.status !== "waiting" || this.activeHookAgents().has(agentId)) return false;
+        return makeScreenApprovalStopToken(rt.summary, rt.terminal) === stopToken;
+      },
+      onLateReady: (agentId) => {
+        this.options.boardService.notifyQuestionsChanged?.(
+          "registered",
+          makeObservedQuestionId("obs", agentId),
+          this.countPendingInMemory(),
+        );
+      },
+      onLateError: (agentId, err) => {
+        this.options.logger.debug("observed_slow_screen_read_failed", { agentId, error: err });
+      },
+    };
+  }
+
+  private readObserved(nowIso: string, onlyAgentId?: AgentId, useSlowScreenReads = false): Promise<CollectedObservedQuestions> {
     const { boardService, conversationService, homeDir, logger } = this.options;
     return collectObservedQuestions({
       boardService, logger, agentsWithActiveHook: this.activeHookAgents(), startingQuestionNumber: this.nextQuestionNumber + 10_000, nowIso,
-      ...(conversationService !== undefined ? { conversationService } : {}), ...(homeDir !== undefined ? { homeDir } : {}), ...(onlyAgentId !== undefined ? { onlyAgentId } : {}),
+      ...(conversationService !== undefined ? { conversationService } : {}),
+      ...(homeDir !== undefined ? { homeDir } : {}),
+      ...(onlyAgentId !== undefined ? { onlyAgentId } : {}),
+      ...(useSlowScreenReads ? { slowScreenReads: this.makeSlowScreenReadsPort() } : {}),
     });
   }
 
@@ -252,7 +290,7 @@ class QuestionServiceImpl implements QuestionService {
 
   private async collectCurrentObserved(nowIso: string): Promise<readonly PendingQuestion[]> {
     const turn = this.observedTracker.startReading();
-    const observed = await this.readObserved(nowIso);
+    const observed = await this.readObserved(nowIso, undefined, true);
     const items = this.observedTracker.applyCollected(observed, turn);
     if (this.observedTracker.isAppliedTurn(turn)) {
       this.screenRereads.syncFromCollected(observed, items);
@@ -270,7 +308,7 @@ class QuestionServiceImpl implements QuestionService {
   async readPendingQuestionIdForAgent(agentId: AgentId): Promise<QuestionId | null> {
     const held = this.findPendingQuestionIdForAgent(agentId);
     if (held !== null && this.records.has(held)) return held;
-    return this.observedTracker.peekAnswerableId(await this.readObserved(this.now().toISOString(), agentId));
+    return this.observedTracker.peekAnswerableId(await this.readObserved(this.now().toISOString(), agentId, true));
   }
 
   async listQuestions(): Promise<ListQuestionsOutput> {
@@ -330,6 +368,7 @@ class QuestionServiceImpl implements QuestionService {
   close(): void {
     if (this.sweepTimer !== null) { clearInterval(this.sweepTimer); this.sweepTimer = null; }
     this.screenRereads.close();
+    this.slowScreenReads.close();
     this.unsubscribeLifecycle();
     for (const rec of this.records.values()) this.wakeListeners(rec);
     this.records.clear();

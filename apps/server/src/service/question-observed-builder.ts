@@ -21,7 +21,13 @@ import {
   logObservedExtractFailure,
   type ObservedRecordExtraction,
 } from "./questions/observed-record-read.ts";
-import { NO_OBSERVED_SCREEN, readObservedScreen } from "./questions/observed-screen-read.ts";
+import type { HerdrTerminal } from "../adapters/herdr-types.ts";
+import {
+  NO_OBSERVED_SCREEN,
+  readObservedScreen,
+  type ObservedScreenReadContext,
+  type ObservedSlowScreenReads,
+} from "./questions/observed-screen-read.ts";
 import { makeRecordCardId, type RecordedCalls } from "./questions/question-occurrence.ts";
 import {
   isClaudeScreenOnlyApprovalTool,
@@ -34,6 +40,13 @@ import type { ObservedReadOnlyReason } from "./question-caller-meta.ts";
 
 export type { ObservedReadOnlyReason };
 
+export interface SlowScreenReadsPort {
+  readonly store: ObservedSlowScreenReads;
+  readonly isCurrentStop: (agentId: AgentId, stopToken: string) => boolean;
+  readonly onLateReady: (agentId: AgentId) => void;
+  readonly onLateError?: (agentId: AgentId, err: unknown) => void;
+}
+
 export interface CollectObservedQuestionsParams {
   readonly boardService: BoardService;
   readonly conversationService?: ConversationService;
@@ -44,6 +57,7 @@ export interface CollectObservedQuestionsParams {
   readonly onlyAgentId?: AgentId;
   readonly startingQuestionNumber: number;
   readonly nowIso: string;
+  readonly slowScreenReads?: SlowScreenReadsPort;
 }
 
 export interface CollectedObservedQuestions {
@@ -164,12 +178,30 @@ function buildPendingQuestionShell(
   };
 }
 
+function makeScreenReadContext(
+  agent: AgentSummary,
+  terminal: HerdrTerminal | null,
+  slowScreenReads: SlowScreenReadsPort | undefined,
+): ObservedScreenReadContext | undefined {
+  if (slowScreenReads === undefined) return undefined;
+  const stopToken = makeScreenApprovalStopToken(agent, terminal);
+  return {
+    agentId: agent.id,
+    stopToken,
+    slowReads: slowScreenReads.store,
+    isCurrentStop: () => slowScreenReads.isCurrentStop(agent.id, stopToken),
+    onLateReady: slowScreenReads.onLateReady,
+    ...(slowScreenReads.onLateError !== undefined ? { onLateError: slowScreenReads.onLateError } : {}),
+  };
+}
+
 async function buildClaudeScreenApprovalQuestion(
   agent: AgentSummary,
   projectName: string,
   questionNumber: number,
   canPressKeys: boolean,
   extraction: ObservedRecordExtraction,
+  readContext: ObservedScreenReadContext | undefined,
   ctx: BuildObservedContext,
 ): Promise<PendingQuestion> {
   const { boardService, homeDir, logger } = ctx.collect;
@@ -178,6 +210,7 @@ async function buildClaudeScreenApprovalQuestion(
     agent, boardService, homeDir, canPressKeys,
     recordAvailable: extraction.recordAvailable,
     blocks: extraction.blocks, hasMoreOlder: extraction.hasMoreOlder, fullInputs: extraction.fullInputs,
+    ...(readContext !== undefined ? { readContext } : {}),
   });
   if (!outcome.answerable) {
     logger?.warn("observed_approval_box_unrecognized", { agentId: agent.id, reason: outcome.reason });
@@ -211,8 +244,9 @@ async function buildObservedAgentQuestion(
   const rawRecorded = extraction.ok ? extraction.extracted : null;
   const canPressKeys = isObservedAgentReachableForKeys(agent, boardService);
   const terminal = boardService.getAgentRuntime(agent.id)?.terminal ?? null;
+  const readContext = makeScreenReadContext(agent, terminal, ctx.collect.slowScreenReads);
   if (shouldUseClaudeScreenApproval(agent, terminal, rawRecorded)) {
-    return buildClaudeScreenApprovalQuestion(agent, projectName, questionNumber, canPressKeys, extraction, ctx);
+    return buildClaudeScreenApprovalQuestion(agent, projectName, questionNumber, canPressKeys, extraction, readContext, ctx);
   }
   const recorded =
     agent.provider === "claude_code" &&
@@ -220,7 +254,9 @@ async function buildObservedAgentQuestion(
     isClaudeScreenOnlyApprovalTool(rawRecorded.approval.toolName)
       ? null
       : rawRecorded;
-  const screen = recorded === null ? await readObservedScreen({ agent, boardService, homeDir, canPressKeys }) : NO_OBSERVED_SCREEN;
+  const screen = recorded === null
+    ? await readObservedScreen({ agent, boardService, homeDir, canPressKeys, ...(readContext !== undefined ? { readContext } : {}) })
+    : NO_OBSERVED_SCREEN;
   for (const cause of screen.failures) logObservedExtractFailure(logger, agent.id, "screen", cause, homeDir);
   const { card, fallback: fallbackScreen } = screen;
   const extracted: ExtractedObservedQuestion | null = card === null ? recorded : { kind: "ask_user", askUser: card.detail };

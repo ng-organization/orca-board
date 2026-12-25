@@ -266,9 +266,9 @@ class BoardServiceImpl implements BoardService {
     return () => { this.state.lifecycleListeners.delete(listener); };
   }
 
-  readTerminalScreen(terminalId: TerminalId, lines?: number, timeoutMs?: number): Promise<ReadTerminalScreenResult> {
+  readTerminalScreen(terminalId: TerminalId, lines?: number): Promise<ReadTerminalScreenResult> {
     return executeReadTerminalScreen({
-      target: this.getTerminalRuntime(terminalId), terminalId, lines, timeoutMs,
+      target: this.getTerminalRuntime(terminalId), terminalId, lines,
       herdrClient: this.state.options.herdrClient, now: this.state.now,
     });
   }
