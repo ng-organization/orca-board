@@ -215,3 +215,30 @@ ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
     ].map(discardedErrorCase),
   ],
 });
+
+// 不管怎么包都该成立：外层 catch 不读错误时，只要有一条出路没写原因代号，就要拦。
+const UNREASONED_EXITS = ["return value;", "return { ok: true };", "continue;", "break;"];
+
+const EXIT_WRAPPERS: readonly ((exit: string) => string)[] = [
+  (exit) => exit,
+  (exit) => `if (other()) { ${exit} }`,
+  (exit) => `try { cleanup(); } catch (e: unknown) { report(e); ${exit} }`,
+  (exit) =>
+    `try { cleanup(); } catch (e: unknown) { try { undo(); } catch (inner: unknown) { report(e, inner); ${exit} } }`,
+];
+
+ruleTester.run("no-swallowed-error：没写原因的出路怎么包都拦", noSwallowedErrorRule, {
+  valid: [],
+  invalid: [
+    ...EXIT_WRAPPERS.flatMap((wrap) =>
+      UNREASONED_EXITS.map(
+        (exit) =>
+          `for (const item of items) { try { work(item); } catch { ${wrap(exit)} return { kind: "unreachable" }; } }`,
+      ),
+    ),
+    // 后面展开的值把原因代号抹掉了
+    'try { work(); } catch { return { kind: "unreachable", ...{ kind: undefined } }; }',
+    // 带标签语句里的 break 跳出的是 switch，这条出路掉出了 catch
+    'function run() { try { work(); } catch { switch (mode) { default: bail: if (other()) break; return { kind: "unreachable" }; } } }',
+  ].map(discardedErrorCase),
+});
