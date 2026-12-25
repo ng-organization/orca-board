@@ -1,10 +1,13 @@
-import { isTypableActiveElement, subscribeForegroundResume } from "./foreground-resume.ts";
+import {
+  createStaleViewportGuard,
+  isSnapshotUntypedStaleViewport,
+  subscribeForegroundResume,
+  type StaleViewportGuard,
+} from "./foreground-resume.ts";
 import {
   computeDetailViewportMetrics,
-  isPinchZoomed,
   type DetailViewportStyleState,
   type ViewportWindowLike,
-  type VisualViewportLike,
 } from "./visual-viewport.ts";
 
 const INACTIVE_WINDOW_VIEWPORT_STATE: DetailViewportStyleState = {
@@ -14,19 +17,58 @@ const INACTIVE_WINDOW_VIEWPORT_STATE: DetailViewportStyleState = {
   offsetTopPx: 0,
 };
 
-const staleAfterResumeViewports = new WeakSet<VisualViewportLike>();
-let activeWindowSubscriberCount = 0;
+const storeChangeListeners = new Set<() => void>();
+let activeStoreGuard: StaleViewportGuard | null = null;
+let teardownSharedListeners: (() => void) | null = null;
 
-function updateResumeStaleMark(win: ViewportWindowLike, doc: Document | null, markOnUntyped: boolean): void {
-  const currentVv = win.visualViewport ?? null;
-  if (currentVv === null) return;
-  if (isPinchZoomed(win) || isTypableActiveElement(doc)) {
-    staleAfterResumeViewports.delete(currentVv);
-    return;
-  }
-  if (markOnUntyped) {
-    staleAfterResumeViewports.add(currentVv);
-  }
+function notifyAllStoreListeners(): void {
+  for (const listener of [...storeChangeListeners]) listener();
+}
+
+function attachSharedStoreSubscription(): void {
+  if (teardownSharedListeners !== null || typeof window === "undefined") return;
+  const win: ViewportWindowLike = window;
+  const doc = typeof document !== "undefined" ? document : null;
+  const vv = win.visualViewport ?? null;
+  const guard = createStaleViewportGuard(win, doc, notifyAllStoreListeners);
+  activeStoreGuard = guard;
+
+  const handleVvResize = (): void => {
+    guard.notifyVisualViewportResize();
+    notifyAllStoreListeners();
+  };
+
+  const unsubscribeForeground = subscribeForegroundResume(
+    win,
+    doc,
+    notifyAllStoreListeners,
+    notifyAllStoreListeners,
+  );
+  win.addEventListener("resize", notifyAllStoreListeners);
+  win.addEventListener("orientationchange", notifyAllStoreListeners);
+  doc?.addEventListener("focusin", notifyAllStoreListeners);
+  doc?.addEventListener("focusout", notifyAllStoreListeners);
+  vv?.addEventListener("resize", handleVvResize);
+  vv?.addEventListener("scroll", notifyAllStoreListeners);
+
+  teardownSharedListeners = (): void => {
+    if (activeStoreGuard === guard) activeStoreGuard = null;
+    guard.dispose();
+    unsubscribeForeground();
+    win.removeEventListener("resize", notifyAllStoreListeners);
+    win.removeEventListener("orientationchange", notifyAllStoreListeners);
+    doc?.removeEventListener("focusin", notifyAllStoreListeners);
+    doc?.removeEventListener("focusout", notifyAllStoreListeners);
+    vv?.removeEventListener("resize", handleVvResize);
+    vv?.removeEventListener("scroll", notifyAllStoreListeners);
+  };
+}
+
+function detachSharedStoreSubscriptionIfUnused(): void {
+  if (storeChangeListeners.size > 0 || teardownSharedListeners === null) return;
+  const teardown = teardownSharedListeners;
+  teardownSharedListeners = null;
+  teardown();
 }
 
 /** Reads how much of the page the soft keyboard leaves visible right now. */
@@ -41,15 +83,10 @@ export function readWindowViewportState(): DetailViewportStyleState | null {
     offsetTop: vv.offsetTop,
     scale: vv.scale ?? 1,
   });
-  if (!state.active) {
-    staleAfterResumeViewports.delete(vv);
-    return state;
-  }
-  if (staleAfterResumeViewports.has(vv)) {
-    if (isTypableActiveElement(document)) {
-      staleAfterResumeViewports.delete(vv);
-      return state;
-    }
+  const suppressUntypedShrink = activeStoreGuard !== null
+    ? activeStoreGuard.shouldSuppressUntypedShrink(state.active)
+    : isSnapshotUntypedStaleViewport(win, document, state.active);
+  if (!state.active || suppressUntypedShrink) {
     return INACTIVE_WINDOW_VIEWPORT_STATE;
   }
   return state;
@@ -57,51 +94,14 @@ export function readWindowViewportState(): DetailViewportStyleState | null {
 
 export function subscribeWindowViewport(onStoreChange: () => void): () => void {
   if (typeof window === "undefined") return () => undefined;
-  const win: ViewportWindowLike = window;
-  const doc = typeof document !== "undefined" ? document : null;
-  const vv = win.visualViewport ?? null;
-  activeWindowSubscriberCount += 1;
-
-  const handleForegroundResume = (): void => {
-    updateResumeStaleMark(win, doc, true);
-    onStoreChange();
-  };
-  const handleFocusIn = (): void => {
-    updateResumeStaleMark(win, doc, false);
-    onStoreChange();
-  };
-  const handleVvResize = (): void => {
-    if (vv !== null) staleAfterResumeViewports.delete(vv);
-    onStoreChange();
-  };
-
-  const unsubscribeForeground = subscribeForegroundResume(
-    win,
-    doc,
-    handleForegroundResume,
-    onStoreChange,
-  );
-  win.addEventListener("resize", onStoreChange);
-  win.addEventListener("orientationchange", onStoreChange);
-  doc?.addEventListener("focusin", handleFocusIn);
-  doc?.addEventListener("focusout", onStoreChange);
-  vv?.addEventListener("resize", handleVvResize);
-  vv?.addEventListener("scroll", onStoreChange);
+  attachSharedStoreSubscription();
+  storeChangeListeners.add(onStoreChange);
 
   let unsubscribed = false;
   return (): void => {
     if (unsubscribed) return;
     unsubscribed = true;
-    activeWindowSubscriberCount = Math.max(0, activeWindowSubscriberCount - 1);
-    if (activeWindowSubscriberCount === 0 && vv !== null) {
-      staleAfterResumeViewports.delete(vv);
-    }
-    unsubscribeForeground();
-    win.removeEventListener("resize", onStoreChange);
-    win.removeEventListener("orientationchange", onStoreChange);
-    doc?.removeEventListener("focusin", handleFocusIn);
-    doc?.removeEventListener("focusout", onStoreChange);
-    vv?.removeEventListener("resize", handleVvResize);
-    vv?.removeEventListener("scroll", onStoreChange);
+    storeChangeListeners.delete(onStoreChange);
+    detachSharedStoreSubscriptionIfUnused();
   };
 }

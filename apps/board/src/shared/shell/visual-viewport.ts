@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { isTypableActiveElement, subscribeForegroundResume } from "./foreground-resume.ts";
+import { createStaleViewportGuard, subscribeForegroundResume, type StaleViewportGuard } from "./foreground-resume.ts";
 
 export const KEYBOARD_OPEN_CLASS = "board-shell--keyboard-open";
 const DETAIL_OPEN_CLASS = "board-shell--detail-open";
@@ -168,17 +168,19 @@ function recordAppliedShellHeight(shellEl: HTMLElement, win: ViewportWindowLike,
 function applyDetailShellViewport(
   shellEl: HTMLElement,
   win: ViewportWindowLike,
-  suppressUntypedShrink: boolean,
-): { readonly state: DetailViewportStyleState; readonly keepStaleSuppression: boolean } {
+  staleGuard: StaleViewportGuard | null,
+): DetailViewportStyleState {
   if (isPinchZoomed(win)) {
+    staleGuard?.shouldSuppressUntypedShrink(false);
     clearDetailShellViewportStyle(shellEl);
-    return { state: INACTIVE_VIEWPORT_STATE, keepStaleSuppression: false };
+    return INACTIVE_VIEWPORT_STATE;
   }
   resetWindowScrollIfNeeded(shellEl, win);
   const vv = win.visualViewport ?? null;
   if (vv === null) {
+    staleGuard?.shouldSuppressUntypedShrink(false);
     clearDetailShellViewportStyle(shellEl);
-    return { state: INACTIVE_VIEWPORT_STATE, keepStaleSuppression: false };
+    return INACTIVE_VIEWPORT_STATE;
   }
   const rawState = computeDetailViewportMetrics({
     layoutHeight: resolveDetailLayoutHeight(shellEl, win),
@@ -186,15 +188,13 @@ function applyDetailShellViewport(
     offsetTop: vv.offsetTop,
     scale: vv.scale ?? 1,
   });
-  if (!rawState.active || rawState.heightPx === null) {
+  const heightPx = rawState.active ? rawState.heightPx : null;
+  const suppressShrink = staleGuard?.shouldSuppressUntypedShrink(heightPx !== null) ?? false;
+  if (heightPx === null || suppressShrink) {
     clearDetailShellViewportStyle(shellEl);
-    return { state: INACTIVE_VIEWPORT_STATE, keepStaleSuppression: false };
+    return INACTIVE_VIEWPORT_STATE;
   }
-  if (suppressUntypedShrink && !isTypableActiveElement(shellEl.ownerDocument)) {
-    clearDetailShellViewportStyle(shellEl);
-    return { state: INACTIVE_VIEWPORT_STATE, keepStaleSuppression: true };
-  }
-  const heightCss = `${String(rawState.heightPx)}px`;
+  const heightCss = `${String(heightPx)}px`;
   setStyleProp(shellEl.style, "minHeight", "0");
   setStyleProp(shellEl.style, "height", heightCss);
   setStyleProp(shellEl.style, "maxHeight", heightCss);
@@ -202,11 +202,11 @@ function applyDetailShellViewport(
   setStyleProp(shellEl.style, "top", rawState.offsetTopPx > 0 ? `${String(rawState.offsetTopPx)}px` : "");
   setKeyboardOpenClass(shellEl, rawState.keyboardOpen);
   recordAppliedShellHeight(shellEl, win, heightCss);
-  return { state: rawState, keepStaleSuppression: false };
+  return rawState;
 }
 
 export function syncDetailShellViewport(shellEl: HTMLElement, win: ViewportWindowLike): DetailViewportStyleState {
-  return applyDetailShellViewport(shellEl, win, false).state;
+  return applyDetailShellViewport(shellEl, win, null);
 }
 
 function createSettleFrameScheduler(
@@ -277,16 +277,15 @@ export function bindDetailVisualViewport(
 ): () => void {
   let syncing = false;
   let detached = false;
-  let staleUntilResize = false;
   let lastSyncedClassName = shellEl.className;
+  const staleGuard = createStaleViewportGuard(win, shellEl.ownerDocument, sync);
   function sync(): void {
     if (syncing || detached) return;
     syncing = true;
     try {
       if (isPinchZoomed(win)) settleFrames.cancel();
-      const result = applyDetailShellViewport(shellEl, win, staleUntilResize);
-      staleUntilResize = result.keepStaleSuppression;
-      options?.onStateChange?.(result.state);
+      const state = applyDetailShellViewport(shellEl, win, staleGuard);
+      options?.onStateChange?.(state);
       lastSyncedClassName = shellEl.className;
     } finally {
       syncing = false;
@@ -299,7 +298,7 @@ export function bindDetailVisualViewport(
     settleFrames.schedule();
   };
   const onVisualViewportResize = (): void => {
-    staleUntilResize = false;
+    staleGuard.notifyVisualViewportResize();
     syncWithSettle();
   };
   const syncOnWindowGeometryChange = (): void => { invalidateNaturalShellHeight(shellEl); sync(); };
@@ -307,10 +306,6 @@ export function bindDetailVisualViewport(
   const remeasureOnForeground = (): void => {
     invalidateNaturalShellHeight(shellEl);
     syncWithSettle();
-  };
-  const handleForegroundResume = (): void => {
-    staleUntilResize = !isTypableActiveElement(shellEl.ownerDocument);
-    remeasureOnForeground();
   };
 
   sync();
@@ -324,13 +319,14 @@ export function bindDetailVisualViewport(
   const unsubscribeForeground = subscribeForegroundResume(
     win,
     shellEl.ownerDocument,
-    handleForegroundResume,
+    remeasureOnForeground,
     remeasureOnForeground,
   );
   return () => {
     if (detached) return;
     detached = true;
     settleFrames.cancel();
+    staleGuard.dispose();
     unsubscribeForeground();
     detachListeners();
     clearDetailShellViewportStyle(shellEl);
