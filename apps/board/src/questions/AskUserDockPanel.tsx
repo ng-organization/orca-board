@@ -186,6 +186,15 @@ function AskTopBar(props: { readonly locale: Locale; readonly stepIndex: number;
   );
 }
 
+function hasSelectionInside(row: HTMLElement): boolean {
+  const sel = row.ownerDocument.defaultView?.getSelection();
+  if (sel === null || sel === undefined || sel.isCollapsed) return false;
+  for (let i = 0; i < sel.rangeCount; i += 1) {
+    if (sel.getRangeAt(i).intersectsNode(row)) return true;
+  }
+  return false;
+}
+
 function AskRegularOptionRow(props: {
   readonly locale: Locale; readonly questionId: QuestionId; readonly stepIndex: number; readonly optIndex: number;
   readonly option: AskUserOption; readonly multiSelect: boolean; readonly selected: boolean; readonly disabled: boolean; readonly onToggle: () => void;
@@ -204,6 +213,7 @@ function AskRegularOptionRow(props: {
         if (disabled) return;
         const target = event.target;
         if (target instanceof Element && target.closest("a, label, input") !== null) return;
+        if (hasSelectionInside(event.currentTarget)) return;
         inputRef.current?.click();
         inputRef.current?.focus();
       }}

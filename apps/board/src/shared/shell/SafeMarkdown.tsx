@@ -22,7 +22,6 @@ interface SanitizeContext {
 
 type TableAlignment = "left" | "center" | "right";
 
-const HTTP_SCHEME_PREFIX = /^https?:\/\//iu;
 const ALLOWED_SCHEME_PREFIX = /^(?:https?:\/\/|mailto:)/iu;
 const BLOCKED_ELEMENT_TAGS: ReadonlySet<string> = new Set([
   "audio", "embed", "iframe", "image", "object", "picture", "script", "source", "style", "video",
@@ -39,25 +38,6 @@ function hasAsciiControlChar(value: string): boolean {
   return false;
 }
 
-/** Checks whether a destination uses an allowlisted http/https protocol with a non-empty hostname. */
-function isSafeHttpHref(rawHref: string): boolean {
-  const trimmed = rawHref.trim();
-  if (
-    trimmed.length === 0 ||
-    hasAsciiControlChar(trimmed) ||
-    !HTTP_SCHEME_PREFIX.test(trimmed) ||
-    /^https?:\/\/[/?#\\]/iu.test(trimmed)
-  ) {
-    return false;
-  }
-  const parsed = URL.parse(trimmed);
-  return (
-    parsed !== null &&
-    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-    parsed.hostname.length > 0
-  );
-}
-
 /** Checks whether a Markdown destination uses an allowlisted safe protocol (http, https, mailto). */
 export function isSafeMarkdownHref(rawHref: string): boolean {
   const trimmed = rawHref.trim();
@@ -68,11 +48,16 @@ export function isSafeMarkdownHref(rawHref: string): boolean {
   ) {
     return false;
   }
-  if (HTTP_SCHEME_PREFIX.test(trimmed)) return isSafeHttpHref(trimmed);
   const parsed = URL.parse(trimmed);
-  return parsed !== null && parsed.protocol === "mailto:" && parsed.pathname.length > 0;
+  if (parsed === null) return false;
+  if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+    return parsed.hostname.length > 0;
+  }
+  if (parsed.protocol === "mailto:") {
+    return parsed.pathname.length > 0;
+  }
+  return false;
 }
-
 
 /** Strict URL filter passed to react-markdown as defense-in-depth behind HAST sanitization. */
 export const safeUrlTransform: UrlTransform = (url, key) => {
