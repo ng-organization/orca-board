@@ -249,6 +249,26 @@ it("enforces image upload size/MIME/agent-binding and cleans up expired local an
   h.service.close();
 });
 
+it("终端已停在提示符、只是后台命令还在跑（看板算处理中）时点停止：没有可停的一轮，不按停止键、不回已打断", async () => {
+  const interruptTerminal = vi.fn(() => Promise.resolve({ outcome: "stopped", key: "esc" }));
+  const h = makeActionHarness({
+    runtimes: new Map([[AGENT_1, makeRuntime({
+      status: "working",
+      terminal: {
+        status: { state: "done", app: "claude-code" },
+        records: { bg1: { state: "working", app: "claude-code", title: "pnpm test" } },
+      },
+    })]]),
+    interruptTerminal,
+  });
+
+  expect(await h.service.interruptAgent({ agentId: AGENT_1, confirmed: true })).toMatchObject({
+    ok: true, output: { agentId: AGENT_1, outcome: "already_idle" },
+  });
+  expect(interruptTerminal).not.toHaveBeenCalled();
+  h.service.close();
+});
+
 it("handles interruptAgent for working (interrupted/timed_out), idle (already_idle), and crashed", async () => {
   const rts = new Map([[AGENT_1, makeRuntime({ status: "working", terminal: { status: { state: "working" } } })]]);
   let outcome = "stopped";

@@ -17,7 +17,7 @@ import { StagedImageStore } from "./staged-image-store.ts";
 const AGENT_1 = AgentIdSchema.parse("m1:t1");
 const PROJECT_ID = RemoteRepoProjectIdSchema.parse("repo:0123456789abcdef01234567");
 
-function makeRuntime(status: SendableAgentStatus): AgentRuntimeTarget {
+function makeRuntime(status: SendableAgentStatus, terminalPatch: Partial<HerdrTerminal> = {}): AgentRuntimeTarget {
   const herdrState = status === "working" ? "working" : "idle";
   const terminal: HerdrTerminal = {
     address: "t1",
@@ -34,6 +34,7 @@ function makeRuntime(status: SendableAgentStatus): AgentRuntimeTarget {
     pid: 100,
     foreground: { name: "claude", pid: 100, argv: ["claude"], cwd: "/workspace/demo" },
     status: { state: herdrState },
+    ...terminalPatch,
   };
   return {
     summary: {
@@ -65,8 +66,8 @@ function makeRuntime(status: SendableAgentStatus): AgentRuntimeTarget {
   };
 }
 
-function makeOwnerSendHarness(status: SendableAgentStatus, sendStarted: boolean) {
-  const runtime = makeRuntime(status);
+function makeOwnerSendHarness(status: SendableAgentStatus, sendStarted: boolean, terminalPatch?: Partial<HerdrTerminal>) {
+  const runtime = makeRuntime(status, terminalPatch);
   const herdrClient: HerdrClientPort = {
     start: vi.fn(), listMachines: vi.fn(), listTerminals: vi.fn(), readTerminalScreen: vi.fn(),
     putTerminalFile: vi.fn(), interruptTerminal: vi.fn(), execOnMachine: vi.fn(),
@@ -133,5 +134,18 @@ it("[AC-4] returns deliveryState='queued' when working (even with started=true) 
     } finally {
       h.stagedImages.close();
     }
+  }
+});
+
+it("终端已停在提示符、只是后台命令还在跑（看板算处理中）时发话：马上就送到，不标排队", async () => {
+  const h = makeOwnerSendHarness("working", true, {
+    status: { state: "done", app: "claude-code" },
+    records: { bg1: { state: "working", app: "claude-code", title: "pnpm test" } },
+  });
+  try {
+    const res = await h.ownerSend.sendMessage({ agentId: AGENT_1, expectedStatus: "working", text: "status?" });
+    expect(res).toMatchObject({ ok: true, output: { deliveryState: "delivered" } });
+  } finally {
+    h.stagedImages.close();
   }
 });
