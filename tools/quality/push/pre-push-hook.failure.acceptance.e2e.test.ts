@@ -1,9 +1,8 @@
 // #1670：检查跑不起来（崩了、被系统杀掉、超时）说一声照样推，只有真查出毛病才拦；中途叫停时子进程和临时工作区收干净。
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   PUSH_CHECK_ENTRY_REL,
   createSampleHookFixture,
@@ -39,30 +38,33 @@ async function shimNodeFor(entryRel: string, action: string): Promise<string> {
   return pathEnv;
 }
 
-async function expectPushAllowedWithNotice(sha: string, env: Readonly<Record<string, string>>): Promise<string> {
-  const res = await fx.runGitPush(["origin", "HEAD:refs/heads/main"], env);
-  expect(res.code, res.combined).toBe(0);
-  expect(await fx.remoteRefSha("refs/heads/main")).toBe(sha);
-  expect(res.combined).toMatch(/\[pre-push\].*放行/u);
-  return res.combined;
-}
+const ALLOWED_NOTICE = /\[pre-push\].*放行/u;
 
 function commitChange(): Promise<string> {
   return fx.commitFiles({ "packages/sample/src/changed.ts": "export const changed = 2;\n" }, "change");
 }
 
+/** 推一次并核对确实推上去了，返回屏幕上的话。 */
+async function pushExpectingSuccess(sha: string, env: Readonly<Record<string, string>>): Promise<string> {
+  const res = await fx.runGitPush(["origin", "HEAD:refs/heads/main"], env);
+  expect(res.code, res.combined).toBe(0);
+  expect(await fx.remoteRefSha("refs/heads/main")).toBe(sha);
+  return res.combined;
+}
+
 it.each([
-  ["检查命令自己崩了", PUSH_CHECK_ENTRY_REL, `exec ${JSON.stringify(process.execPath)} -e 'throw new Error("boom")'`],
-  ["检查命令被系统杀掉", PUSH_CHECK_ENTRY_REL, "kill -9 $$"],
-  ["钩子的辅助程序自己坏了", HELPER_ENTRY_REL, "exit 1"],
-])("#1670 %s：说一声照样推（埋错：跑不起来当成拦下）", async (_name, entryRel, action) => {
+  { name: "检查命令自己崩了", entryRel: PUSH_CHECK_ENTRY_REL, action: `exec ${JSON.stringify(process.execPath)} -e 'throw new Error("boom")'` },
+  { name: "检查命令被系统杀掉", entryRel: PUSH_CHECK_ENTRY_REL, action: "kill -9 $$" },
+  { name: "钩子的辅助程序自己坏了", entryRel: HELPER_ENTRY_REL, action: "exit 1" },
+])("#1670 $name：说一声照样推（埋错：跑不起来当成拦下）", async ({ entryRel, action }) => {
   const sha = await commitChange();
-  await expectPushAllowedWithNotice(sha, { PATH: await shimNodeFor(entryRel, action) });
+  const output = await pushExpectingSuccess(sha, { PATH: await shimNodeFor(entryRel, action) });
+  expect(output).toMatch(ALLOWED_NOTICE);
 });
 
 it("#1670 某一步被系统杀掉不算查出毛病：说一声照样推", async () => {
   const sha = await fx.commitFiles({ "tools/quality/check-dup.ts": 'process.kill(process.pid, "SIGKILL");\n' }, "killed step");
-  await expectPushAllowedWithNotice(sha, {});
+  expect(await pushExpectingSuccess(sha, {})).toMatch(ALLOWED_NOTICE);
 });
 
 /** 让重复率那一步记下自己的进程号后一直不退。 */
@@ -73,36 +75,31 @@ async function commitHangingStep(): Promise<{ readonly sha: string; readonly pid
 }
 
 async function waitForPid(pidFile: string): Promise<number> {
-  for (let attempt = 0; attempt < 300; attempt += 1) {
-    const text = await readFile(pidFile, "utf8").catch(() => "");
-    if (Number(text) > 0) {
-      recordedPids.push(Number(text));
-      return Number(text);
-    }
-    await sleep(50);
-  }
-  throw new Error("挂住的那一步没起来");
+  const pid = await vi.waitUntil(() => (existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0), {
+    timeout: 15_000,
+    interval: 50,
+  });
+  recordedPids.push(pid);
+  return pid;
 }
 
-async function expectPidGone(pid: number): Promise<void> {
-  for (let attempt = 0; attempt < 100 && isPidAlive(pid); attempt += 1) {
-    await sleep(50);
-  }
-  expect(isPidAlive(pid)).toBe(false);
+function waitForPidGone(pid: number): Promise<boolean> {
+  return vi.waitUntil(() => !isPidAlive(pid), { timeout: 5_000, interval: 50 });
 }
 
-async function expectNoLeftoverWorktree(): Promise<void> {
-  expect((await fx.git(["worktree", "list", "--porcelain"])).match(/^worktree /gmu)).toHaveLength(1);
+async function countWorktrees(): Promise<number> {
+  return (await fx.git(["worktree", "list", "--porcelain"])).match(/^worktree /gmu)?.length ?? 0;
 }
 
 it("#1670 检查超过时限：说一声照样推，挂住的进程停干净", async () => {
   const { sha, pidFile } = await commitHangingStep();
   const env = { PATH: await shimNodeFor(HELPER_ENTRY_REL, `exec ${JSON.stringify(process.execPath)} "$@" --check-timeout-ms 4000`) };
 
-  const output = await expectPushAllowedWithNotice(sha, env);
+  const output = await pushExpectingSuccess(sha, env);
+  expect(output).toMatch(ALLOWED_NOTICE);
   expect(output).toContain("超过 4 秒");
-  await expectPidGone(await waitForPid(pidFile));
-  await expectNoLeftoverWorktree();
+  await expect(waitForPidGone(await waitForPid(pidFile))).resolves.toBe(true);
+  expect(await countWorktrees()).toBe(1);
 });
 
 it("#1670 推到一半按 Ctrl-C：没推出去，检查的子进程和临时工作区都收掉", async () => {
@@ -116,10 +113,12 @@ it("#1670 推到一半按 Ctrl-C：没推出去，检查的子进程和临时工
 
   process.kill(-groupId, "SIGINT");
   await exited;
-  await expectPidGone(stepPid);
-  for (let attempt = 0; attempt < 100 && (await fx.git(["worktree", "list", "--porcelain"])).includes("orca-pre-push-wt-"); attempt += 1) {
-    await sleep(50);
-  }
-  await expectNoLeftoverWorktree();
+  await expect(waitForPidGone(stepPid)).resolves.toBe(true);
+  await vi.waitFor(
+    async () => {
+      expect(await countWorktrees()).toBe(1);
+    },
+    { timeout: 5_000, interval: 50 },
+  );
   expect(await fx.remoteRefSha("refs/heads/main")).toBe(baseSha);
 });
