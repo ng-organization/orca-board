@@ -45,11 +45,13 @@ function extractSnapshotDir(content: string): string | null {
   return dir.length > 0 && dir !== "." ? dir : null;
 }
 
-function parseManifestVersionOrFallback(rawText: string): string {
+function parseManifestVersion(
+  rawText: string,
+): { readonly ok: true; readonly version: string } | { readonly ok: false; readonly reason: "invalid_manifest" } {
   try {
-    return parseJson(rawText, ShimManifestSchema).version;
-  } catch (err: unknown) {
-    return err instanceof Error ? "0.0.0" : "0.0.0";
+    return { ok: true, version: parseJson(rawText, ShimManifestSchema).version };
+  } catch {
+    return { ok: false, reason: "invalid_manifest" };
   }
 }
 
@@ -79,8 +81,8 @@ async function resolveMasterShimBaseline(
   if (!manifestRead.ok || manifestRead.result.code !== 0) {
     return { shimVersion: "0.0.0", shimDigest: digest };
   }
-  const version = parseManifestVersionOrFallback(manifestRead.result.stdout.toString("utf8"));
-  return { shimVersion: version, shimDigest: digest };
+  const parsed = parseManifestVersion(manifestRead.result.stdout.toString("utf8"));
+  return { shimVersion: parsed.ok ? parsed.version : "0.0.0", shimDigest: digest };
 }
 
 export async function runControllerDevicePreflight(

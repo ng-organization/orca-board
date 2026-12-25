@@ -8,6 +8,8 @@ import {
   isEmptyOrSwallowExpr,
   isFunctionPrototypeRef,
   isNoopStatement,
+  isReasonedReturnExpr,
+  statementAlwaysTerminates,
 } from "./no-swallowed-error-checks.ts";
 import { createOrcaRule } from "../core/rule-creator.ts";
 
@@ -27,6 +29,10 @@ interface HandlerFrame {
   readonly hasParam: boolean;
   hasThrow: boolean;
   hasSwallowReturn: boolean;
+  hasUnreasonedReturn: boolean;
+  hasEscapeJump: boolean;
+  loopDepth: number;
+  switchDepth: number;
 }
 
 interface BarrierFrame {
@@ -35,9 +41,39 @@ interface BarrierFrame {
 
 type Frame = HandlerFrame | BarrierFrame;
 
+function createHandlerFrame(
+  node: HandlerFrame["node"],
+  isCallback: boolean,
+  hasParam: boolean,
+): HandlerFrame {
+  return {
+    kind: "handler",
+    node,
+    isCallback,
+    hasParam,
+    hasThrow: false,
+    hasSwallowReturn: false,
+    hasUnreasonedReturn: false,
+    hasEscapeJump: false,
+    loopDepth: 0,
+    switchDepth: 0,
+  };
+}
+
 function topHandler(stack: readonly Frame[]): HandlerFrame | null {
   const top = stack[stack.length - 1];
   return top !== undefined && top.kind === "handler" ? top : null;
+}
+
+function isReasonedHandlerExit(
+  frame: HandlerFrame,
+  body: TSESTree.BlockStatement,
+): boolean {
+  return (
+    !frame.hasUnreasonedReturn &&
+    !frame.hasEscapeJump &&
+    statementAlwaysTerminates(body)
+  );
 }
 
 function evaluateHandlerBlock(
@@ -61,7 +97,7 @@ function evaluateHandlerBlock(
     return "swallowReturn";
   }
   const usesParam = frame.hasParam && hasMeaningfulErrorParamUsage(sourceCode, frame.node);
-  if (!frame.hasThrow && !usesParam) {
+  if (!frame.hasThrow && !usesParam && !isReasonedHandlerExit(frame, body)) {
     return "discardedError";
   }
   return null;
@@ -102,6 +138,9 @@ function evaluateRejectedCall(
       context.report({ node: arg, messageId: "swallowReturn" });
       return;
     }
+    if (isReasonedReturnExpr(arg.body)) {
+      return;
+    }
     if (arg.params.length === 0 || !hasMeaningfulErrorParamUsage(context.sourceCode, arg)) {
       context.report({ node: arg, messageId: "discardedError" });
     }
@@ -118,14 +157,7 @@ function createFunctionFrameHooks(
   return {
     enter(node) {
       if (isDirectRejectedHandler(node) && node.body.type === AST_NODE_TYPES.BlockStatement) {
-        stack.push({
-          kind: "handler",
-          node,
-          isCallback: true,
-          hasParam: node.params.length > 0,
-          hasThrow: false,
-          hasSwallowReturn: false,
-        });
+        stack.push(createHandlerFrame(node, true, node.params.length > 0));
       } else {
         stack.push({ kind: "barrier" });
       }
@@ -146,6 +178,60 @@ function createFunctionFrameHooks(
   };
 }
 
+function createJumpTrackingHooks(stack: readonly Frame[]): TSESLint.RuleListener {
+  const enterLoop = (): void => {
+    const current = topHandler(stack);
+    if (current !== null) {
+      current.loopDepth += 1;
+    }
+  };
+  const exitLoop = (): void => {
+    const current = topHandler(stack);
+    if (current !== null) {
+      current.loopDepth -= 1;
+    }
+  };
+  return {
+    ForStatement: enterLoop,
+    "ForStatement:exit": exitLoop,
+    ForInStatement: enterLoop,
+    "ForInStatement:exit": exitLoop,
+    ForOfStatement: enterLoop,
+    "ForOfStatement:exit": exitLoop,
+    WhileStatement: enterLoop,
+    "WhileStatement:exit": exitLoop,
+    DoWhileStatement: enterLoop,
+    "DoWhileStatement:exit": exitLoop,
+    SwitchStatement() {
+      const current = topHandler(stack);
+      if (current !== null) {
+        current.switchDepth += 1;
+      }
+    },
+    "SwitchStatement:exit"() {
+      const current = topHandler(stack);
+      if (current !== null) {
+        current.switchDepth -= 1;
+      }
+    },
+    ContinueStatement(node) {
+      const current = topHandler(stack);
+      if (current !== null && (current.loopDepth === 0 || node.label !== null)) {
+        current.hasEscapeJump = true;
+      }
+    },
+    BreakStatement(node) {
+      const current = topHandler(stack);
+      if (
+        current !== null &&
+        ((current.loopDepth === 0 && current.switchDepth === 0) || node.label !== null)
+      ) {
+        current.hasEscapeJump = true;
+      }
+    },
+  };
+}
+
 export const noSwallowedErrorRule = createOrcaRule<[], MessageId>({
   name: "no-swallowed-error",
   meta: {
@@ -158,19 +244,19 @@ export const noSwallowedErrorRule = createOrcaRule<[], MessageId>({
     schema: [],
     messages: {
       emptyCatch:
-        "禁止空的 catch 块（只写注释也算吞错）。请捕获 err: unknown 后重抛、返回带错误原因的结果对象，或仅对明确识别的预期错误做分支处理并重抛其余错误（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止空的 catch 块（只写注释也算吞错）。请返回写明原因的结果对象（含非空的 reason / kind / code，如 { kind: \"unreachable\" } 或 { ok: false, reason: \"not_installed\" }）、捕获 err: unknown 后重抛，或仅对明确识别的预期错误做分支处理并重抛其余错误（见 docs/adr/0012-code-standards-layout-docs.md）。",
       noopCatch:
-        "禁止只含 void / 空语句 / break / continue 的 catch 处理（属于吞掉错误）。请捕获 err: unknown 后重抛或返回结构化错误结果（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止只含 void / 空语句 / break / continue 的 catch 处理（属于吞掉错误）。请返回写明原因的结果对象（含非空的 reason / kind / code，如 { kind: \"unreachable\" }），或捕获 err: unknown 后重抛（见 docs/adr/0012-code-standards-layout-docs.md）。",
       swallowReturn:
-        "禁止在错误处理中吞掉错误并返回空值或默认字面量（如 undefined / null / false / 0 / \"\" / [] / {}）。请改用 throw err 重抛、返回带错误原因的结果对象（如 { ok: false, reason }），或仅在检查特定预期错误后对其余错误执行 throw err（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止在错误处理中吞掉错误并返回空值或默认字面量（如 undefined / null / false / 0 / \"\" / [] / {}）。请改用 throw err 重抛、返回写明原因的结果对象（含非空的 reason / kind / code，如 { ok: false, reason } 或 { kind: \"unreachable\" }），或仅在检查特定预期错误后对其余错误执行 throw err（见 docs/adr/0012-code-standards-layout-docs.md）。",
       discardedError:
-        "禁止丢弃捕获的错误且不重抛（无参数 catch 或未使用错误参数）。请绑定 catch (err: unknown) 并重抛，或把错误信息传递给返回结果/错误上报逻辑（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止丢弃捕获的错误且未在每条路径上重抛或返回写明原因的结果对象。请绑定 catch (err: unknown) 并重抛、把错误信息传递给返回结果/错误上报逻辑，或在每条出路返回含非空 reason / kind / code 的结果对象（如 { kind: \"unreachable\" }、{ ok: false, reason: \"not_installed\" }）（见 docs/adr/0012-code-standards-layout-docs.md）。",
       consoleOnlyCatch:
-        "禁止在 catch 中只调用 console.* 打日志就继续执行（属于吞掉错误）。请同时重抛错误、返回结构化错误对象，或在顶层入口写入 stderr 并设置非零 process.exitCode（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止在 catch 中只调用 console.* 打日志就继续执行（属于吞掉错误）。请同时重抛错误、返回写明原因的结果对象（含非空的 reason / kind / code），或在顶层入口写入 stderr 并设置非零 process.exitCode（见 docs/adr/0012-code-standards-layout-docs.md）。",
       emptyCatchCallback:
-        "禁止空的 .catch() / onRejected 回调（只写注释也算吞错）。请传入 (err: unknown) => ... 回调并重抛、返回错误结果，或在顶层入口写入 stderr 并设置非零退出码（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止空的 .catch() / onRejected 回调（只写注释也算吞错）。请在回调中重抛错误、返回写明原因的结果对象（含非空的 reason / kind / code，如 () => ({ ok: false, reason: \"timeout\" })），或在顶层入口写入 stderr 并设置非零退出码（见 docs/adr/0012-code-standards-layout-docs.md）。",
       swallowCallbackArg:
-        "禁止把 {{name}} 作为错误处理回调（会吞掉异常并转为普通值）。请传入显式处理错误的回调，重抛或返回结构化错误（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止把 {{name}} 作为错误处理回调（会吞掉异常并转为普通值）。请传入显式处理错误的回调，重抛或返回写明原因的结果对象（含非空的 reason / kind / code）（见 docs/adr/0012-code-standards-layout-docs.md）。",
     },
   },
   create(context) {
@@ -178,15 +264,9 @@ export const noSwallowedErrorRule = createOrcaRule<[], MessageId>({
     const fnHooks = createFunctionFrameHooks(context, stack);
 
     return {
+      ...createJumpTrackingHooks(stack),
       CatchClause(node) {
-        stack.push({
-          kind: "handler",
-          node,
-          isCallback: false,
-          hasParam: node.param !== null,
-          hasThrow: false,
-          hasSwallowReturn: false,
-        });
+        stack.push(createHandlerFrame(node, false, node.param !== null));
       },
       "CatchClause:exit"(node) {
         const frame = stack.pop();
@@ -215,8 +295,14 @@ export const noSwallowedErrorRule = createOrcaRule<[], MessageId>({
       },
       ReturnStatement(node) {
         const current = topHandler(stack);
-        if (current !== null && isEmptyOrSwallowExpr(node.argument)) {
+        if (current === null) {
+          return;
+        }
+        if (isEmptyOrSwallowExpr(node.argument)) {
           current.hasSwallowReturn = true;
+        }
+        if (!isReasonedReturnExpr(node.argument)) {
+          current.hasUnreasonedReturn = true;
         }
       },
       CallExpression(node) {

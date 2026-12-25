@@ -80,12 +80,18 @@ export async function runLaunchStep<T>(step: LaunchStep, run: () => Promise<T>):
   }
 }
 
-async function isStillRunning(client: HerdrClientPort, address: string): Promise<boolean | null> {
+async function isStillRunning(
+  client: HerdrClientPort,
+  address: string,
+): Promise<{ readonly ok: true; readonly running: boolean } | { readonly ok: false; readonly reason: "list_terminals_failed" }> {
   try {
     const { terminals } = await client.listTerminals(true);
-    return terminals.some((terminal) => terminal.address === address && terminal.state === "live");
-  } catch (err: unknown) {
-    return err instanceof Error ? null : null;
+    return {
+      ok: true,
+      running: terminals.some((terminal) => terminal.address === address && terminal.state === "live"),
+    };
+  } catch {
+    return { ok: false, reason: "list_terminals_failed" };
   }
 }
 
@@ -117,9 +123,14 @@ export async function reportLaunchFailure(params: {
 }): Promise<string> {
   const { err, address, leftovers } = params;
   const stopped = err instanceof LaunchStoppedError ? err : new LaunchStoppedError(`The launch failed (${failureCode(err)}).`, "nothing");
+  let runningStep: readonly string[] = [];
+  if (address !== null) {
+    const probe = await isStillRunning(params.herdrClient, address);
+    runningStep = [nextStep(address, probe.ok ? probe.running : null, stopped.worthSeeing)];
+  }
   const text = [
     stopped.message,
-    ...(address !== null ? [nextStep(address, await isStillRunning(params.herdrClient, address), stopped.worthSeeing)] : []),
+    ...runningStep,
     ...(leftovers.length > 0 ? [`Cleanup was incomplete, left behind: ${leftovers.join(", ")}; check that machine before retrying.`] : []),
   ].join(" ");
   params.logger.warn("work_group_launch_failed", { terminal: address, reason: text });

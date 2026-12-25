@@ -109,6 +109,7 @@ const BASE_REPO_ESLINT_CONFIG = defineConfig(
       eqeqeq: ["error", "always"],
       "@typescript-eslint/explicit-module-boundary-types": "error",
       "sonarjs/cognitive-complexity": ["error", 15],
+      "sonarjs/no-all-duplicated-branches": "error",
       "max-depth": ["error", 3],
       "max-lines-per-function": [
         "error",

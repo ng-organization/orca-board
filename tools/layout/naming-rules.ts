@@ -126,9 +126,7 @@ function checkVagueWordViolation(
     return null;
   }
   const stripped = stripVagueWords(stemPart);
-  const suggested = stripped.startsWith("<")
-    ? `${stripped}${tailPart}`
-    : `${stripped}${tailPart}`;
+  const suggested = `${stripped}${tailPart}`;
   return {
     path: filePath,
     message: `禁止使用说不清职责的词（utils / helpers / misc 及 -utils / -helpers 结尾）；请按实际职责改名，例如 "${suggested}"（见 docs/adr/0012-code-standards-layout-docs.md）。`,
