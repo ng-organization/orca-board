@@ -2,7 +2,7 @@
 // 真跑 buildThinOrcaCliScript() 生成的脚本子进程。脚本前面挡一层记账转发：记下每个请求，再转给真后台（没给后台时一律回 200）。
 // 子进程贵，同一类写法合在一条测试里一起跑；结果一次比完，失败时能看全是哪几种写法不对。
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,10 +85,18 @@ async function thinCli(backend?: { readonly url: string; readonly token: string 
   const script = join(thinDir, "orca");
   const hcLog = join(root, "hc.log");
   const tokenFile = join(root, "token.json");
-  writeFileSync(script, buildThinOrcaCliScript(), { mode: 0o700 });
+  const scriptTmp = `${script}.${String(process.pid)}.tmp`;
+  writeFileSync(scriptTmp, buildThinOrcaCliScript(), { mode: 0o700 });
+  renameSync(scriptTmp, script);
   writeFileSync(hcLog, "");
-  writeFileSync(join(fullDir, "hc"), `#!/bin/sh\necho "$*" >> '${hcLog}'\necho '{"labels":{}}'\n`, { mode: 0o755 });
-  writeFileSync(join(fullDir, "orca"), '#!/bin/sh\nprintf "FULL:%s\\n" "$*"\n', { mode: 0o755 });
+  const fakeHc = join(fullDir, "hc");
+  const fakeHcTmp = `${fakeHc}.${String(process.pid)}.tmp`;
+  writeFileSync(fakeHcTmp, `#!/bin/sh\necho "$*" >> '${hcLog}'\necho '{"labels":{}}'\n`, { mode: 0o755 });
+  renameSync(fakeHcTmp, fakeHc);
+  const fakeOrca = join(fullDir, "orca");
+  const fakeOrcaTmp = `${fakeOrca}.${String(process.pid)}.tmp`;
+  writeFileSync(fakeOrcaTmp, '#!/bin/sh\nprintf "FULL:%s\\n" "$*"\n', { mode: 0o755 });
+  renameSync(fakeOrcaTmp, fakeOrca);
   writeFileSync(tokenFile, JSON.stringify({ token: backend?.token ?? "tok-test", backendUrl: url }), { mode: 0o600 });
   const env = {
     PATH: `${thinDir}:${fullDir}:/usr/bin:/bin`, HOME: root, HC_TERMINAL_ID: "t1",

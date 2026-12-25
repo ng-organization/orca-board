@@ -130,31 +130,39 @@ function startsWithShebang(content: AstNode | undefined): boolean {
 function directExecFileWrites({ file, src }: SourceFile, body: readonly AstNode[]): readonly ProbeFileProblem[] {
   const textOf = (n: AstNode | null | undefined): string => (n === null || n === undefined ? "" : src.slice(n.start, n.end));
   const problems: ProbeFileProblem[] = [];
-  const checkScope = (nodes: readonly AstNode[]): void => {
+  const collectCall = (
+    n: AstNode,
+    writes: { readonly node: AstNode; readonly target: string }[],
+    renamedSources: Set<string>,
+    state: { hasExec: boolean },
+  ): void => {
+    const args = asList(n["arguments"]);
+    const { name } = calleeOf(n);
+    if (EXEC_CALLEE_RE.test(name)) state.hasExec = true;
+    if (/^rename(?:Sync)?$/u.test(name)) renamedSources.add(textOf(args[0]));
+    if (!/^writeFile(?:Sync)?$/u.test(name) || (!hasExecuteMode(args[2]) && !startsWithShebang(args[1]))) return;
+    const target = textOf(args[0]);
+    if (target !== "") writes.push({ node: n, target });
+  };
+  const checkNode = (
+    n: AstNode,
+    writes: { readonly node: AstNode; readonly target: string }[],
+    renamedSources: Set<string>,
+    state: { hasExec: boolean },
+  ): void => {
+    if (isFnNode(n)) {
+      if (checkScope(childrenOf(n))) state.hasExec = true;
+      return;
+    }
+    if (n.type === "CallExpression") collectCall(n, writes, renamedSources, state);
+    for (const c of childrenOf(n)) checkNode(c, writes, renamedSources, state);
+  };
+  const checkScope = (nodes: readonly AstNode[]): boolean => {
     const writes: { readonly node: AstNode; readonly target: string }[] = [];
     const renamedSources = new Set<string>();
     const state = { hasExec: false };
-    const collect = (n: AstNode): void => {
-      if (n.type === "CallExpression") {
-        const args = asList(n["arguments"]);
-        const { name } = calleeOf(n);
-        if (EXEC_CALLEE_RE.test(name)) state.hasExec = true;
-        if (/^rename(?:Sync)?$/u.test(name)) renamedSources.add(textOf(args[0]));
-        if (/^writeFile(?:Sync)?$/u.test(name) && (hasExecuteMode(args[2]) || startsWithShebang(args[1]))) {
-          const target = textOf(args[0]);
-          if (target !== "") writes.push({ node: n, target });
-        }
-      }
-      for (const c of childrenOf(n)) {
-        if (isFnNode(c)) checkScope(childrenOf(c));
-        else collect(c);
-      }
-    };
-    for (const n of nodes) {
-      if (isFnNode(n)) checkScope(childrenOf(n));
-      else collect(n);
-    }
-    if (!state.hasExec) return;
+    for (const n of nodes) checkNode(n, writes, renamedSources, state);
+    if (!state.hasExec) return false;
     for (const { node, target } of writes) {
       if (renamedSources.has(target)) continue;
       problems.push({
@@ -165,6 +173,7 @@ function directExecFileWrites({ file, src }: SourceFile, body: readonly AstNode[
         message: `this writes executable file ${target} in place before executing it: ${FIX}`,
       });
     }
+    return true;
   };
   checkScope(body);
   return problems;

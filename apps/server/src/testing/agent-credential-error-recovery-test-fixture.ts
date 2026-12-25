@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import {
@@ -487,18 +487,23 @@ export async function execRoleOrcaReport(
   const hostDir = mkdtempSync(join(rig.h.root, `role-cli-${handle.role}-`));
   const fakeBin = join(hostDir, "bin");
   mkdirSync(fakeBin, { recursive: true });
+  const fakeHc = join(fakeBin, "hc");
+  const fakeHcTmp = `${fakeHc}.${String(process.pid)}.tmp`;
   writeFileSync(
-    join(fakeBin, "hc"),
+    fakeHcTmp,
     '#!/bin/sh\nif [ "$1" = get ]; then printf \'{"labels":{}}\\n\'; fi\nexit 0\n',
     { mode: 0o755 },
   );
+  renameSync(fakeHcTmp, fakeHc);
 
   const orcaNode = rig.recovery.spawn.devices.fs.get(handle.machine, posix.join(handle.dirPath, "orca"));
   const credPathOnDevice = givenEnv["ORCA_TOKEN_FILE"] ?? "";
   const credNode = rig.recovery.spawn.devices.fs.get(handle.machine, credPathOnDevice);
   const hostScript = join(hostDir, "orca");
   if (orcaNode?.kind === "file") {
-    writeFileSync(hostScript, orcaNode.data, { mode: 0o700 });
+    const hostScriptTmp = `${hostScript}.${String(process.pid)}.tmp`;
+    writeFileSync(hostScriptTmp, orcaNode.data, { mode: 0o700 });
+    renameSync(hostScriptTmp, hostScript);
   }
   const localTerminalId = handle.address.includes("/")
     ? handle.address.slice(handle.address.indexOf("/") + 1)

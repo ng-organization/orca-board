@@ -1,6 +1,6 @@
 // 带等待的 merge 遇到问题马上返回；查不到冲突状态要写明；分清「被踢出队列」和「没进队」。
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -26,7 +26,9 @@ function thinMerge(server: RunningServer, groupId: string): Promise<{ readonly c
   const dir = mkdtempSync(join(tmpdir(), "orca-merge-thin-"));
   scratch.push(dir);
   const script = join(dir, "orca");
-  writeFileSync(script, buildThinOrcaCliScript(), { mode: 0o700 });
+  const scriptTmp = `${script}.${String(process.pid)}.tmp`;
+  writeFileSync(scriptTmp, buildThinOrcaCliScript(), { mode: 0o700 });
+  renameSync(scriptTmp, script);
   const tokenFile = join(dir, "token.json");
   writeFileSync(tokenFile, JSON.stringify({ token: server.ownerToken, backendUrl: `${server.baseUrl}/api` }), { mode: 0o600 });
   const env = { PATH: "/usr/bin:/bin", HOME: dir, ORCA_TOKEN_FILE: tokenFile, ORCA_API_URL: `${server.baseUrl}/api`, ORCA_WORK_GROUP_ID: groupId };

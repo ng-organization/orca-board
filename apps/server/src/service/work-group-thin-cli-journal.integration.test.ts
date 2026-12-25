@@ -1,7 +1,7 @@
 // 瘦命令行的 orca journal：真跑 buildThinOrcaCliScript() 生成的脚本，后台换成只记请求的本机小服务。
 // 参数跟契约字段一一对得上、不认识的参数报错、记一笔自己生成请求编号、失败时把编号印出来。
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,7 +52,9 @@ async function thinCli(status = 200) {
   const url = await recorder(seen, status);
   const script = join(root, "orca");
   const tokenFile = join(root, "token.json");
-  writeFileSync(script, buildThinOrcaCliScript(), { mode: 0o700 });
+  const scriptTmp = `${script}.${String(process.pid)}.tmp`;
+  writeFileSync(scriptTmp, buildThinOrcaCliScript(), { mode: 0o700 });
+  renameSync(scriptTmp, script);
   writeFileSync(tokenFile, JSON.stringify({ token: "tok-test", backendUrl: url }), { mode: 0o600 });
   const env = { PATH: "/usr/bin:/bin", HOME: root, ORCA_TOKEN_FILE: tokenFile, ORCA_API_URL: url, ORCA_WORK_GROUP_ID: GROUP };
   const run = (args: readonly string[]): Promise<Run> => new Promise((done) => {
