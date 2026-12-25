@@ -120,6 +120,21 @@ describe("packages/charters validation and Claude rendering", () => {
   });
 });
 
+it("自己写的章程正好写满行数上限：同家审查那句照样加得上，不会起不来", () => {
+  const program = makeProgram("claude_code", "builtin:claude_code", "cli");
+  const charter = Array<string>(MAX_CHARTER_LINES).fill("- Check one more thing.").join("\n");
+  expect(validateCharterText("reviewer", charter)).toBeNull();
+  const assets = renderRoleLaunchAssets({
+    role: makeRole("reviewer", program, "claude-opus-5-5", { charter }),
+    program,
+    roleDirPath: "/private/orca-role-1",
+    settingsFilePath: "/private/orca-role-1/settings.json",
+    cwd: "/workspace/repo",
+    sameVendorReviewLabel: "同家审查",
+  });
+  expect(assets.files.map((file) => file.content).join("\n")).toContain("同家审查");
+});
+
 describe("packages/charters agy rendering", () => {
   it("omits --effort for tiered agy labels and never emits enableTelemetry", () => {
     expect(hasEmbeddedAgyEffortTier("Gemini 4 Neon (High)")).toBe(true);
