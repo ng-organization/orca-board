@@ -7,7 +7,7 @@
 // 新负责人能不能用 orca，看 `runAsLead`：拿那次 terminal.run 给的环境，跑它在 PATH 第一段里能找到的 orca。
 // 变量名与目录规矩（ORCA_TOKEN_FILE、PATH 第一段是投放目录）跟第一次起负责人时一样。凭证都是后台现发的假值，不进报错。
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { RestrictedCredentialFileSchema, deriveLocalProjectId, parseJson } from "@orca-board/contract";
 import { expect, vi } from "vitest";
@@ -204,10 +204,15 @@ export function runAsLead(rig: RelaunchRig, run: LeadRun, args: readonly string[
   const dir = mkdtempSync(join(rig.h.root, "lead-terminal-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  writeFileSync(join(bin, "hc"), '#!/bin/sh\nif [ "$1" = get ]; then echo \'{"labels":{}}\'; fi\n', { mode: 0o755 });
+  const hcTarget = join(bin, "hc");
+  const hcTmp = `${hcTarget}.${String(process.pid)}.tmp`;
+  writeFileSync(hcTmp, '#!/bin/sh\nif [ "$1" = get ]; then echo \'{"labels":{}}\'; fi\n', { mode: 0o755 });
+  renameSync(hcTmp, hcTarget);
   const script = join(dir, "orca");
   const roleDir = given["PATH"]?.split(":")[0];
-  writeFileSync(script, readStaged(rig, roleDir === undefined ? undefined : posix.join(roleDir, "orca")) ?? buildThinOrcaCliScript(), { mode: 0o700 });
+  const scriptTmp = `${script}.${String(process.pid)}.tmp`;
+  writeFileSync(scriptTmp, readStaged(rig, roleDir === undefined ? undefined : posix.join(roleDir, "orca")) ?? buildThinOrcaCliScript(), { mode: 0o700 });
+  renameSync(scriptTmp, script);
   const toTestServer = (url: string): string => `${rig.server.baseUrl}${new URL(url).pathname.replace(/\/$/u, "")}`;
   const env: Record<string, string> = { ...given, PATH: `${bin}:/usr/bin:/bin`, HOME: dir, HC_TERMINAL_ID: run.address };
   if (given["ORCA_API_URL"] !== undefined) env["ORCA_API_URL"] = toTestServer(given["ORCA_API_URL"]);

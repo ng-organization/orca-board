@@ -118,7 +118,10 @@ it("第 1 条·连着点三下（390×844 手机触屏）：每下隔 0.45 秒�
     await recordTaps(page, null);
     const firstAnswer = page.waitForResponse(isAnswerPost);
     for (let tap = 0; tap < 3; tap += 1) {
-      if (tap > 0) await page.waitForTimeout(TAP_RHYTHM_MS);
+      if (tap > 0) {
+        const tapWaitStart = await page.evaluate(() => performance.now());
+        await page.waitForFunction(({ start, ms }) => performance.now() - start >= ms, { start: tapWaitStart, ms: TAP_RHYTHM_MS });
+      }
       await page.touchscreen.tap(point.x, point.y);
     }
     expect((await firstAnswer).status(), "第一下正常批掉第一张").toBeLessThan(300);

@@ -10,7 +10,7 @@
 // 直起与起调度用 buildThinOrcaCliScript() 生成的脚本 + 交办人凭证；上报用后台投放给调度终端的脚本与凭证（经 file.write 拦下），
 // PATH 最前面放一个只记参数的假 hc。
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WorkGroupRosterDocSchema, parseJson } from "@orca-board/contract";
 import { afterEach, expect, it } from "vitest";
@@ -46,7 +46,10 @@ function fakeHc(dir: string): { readonly bin: string; readonly log: string } {
   mkdirSync(bin, { recursive: true });
   const log = join(dir, "hc-calls.log");
   const body = ["#!/bin/sh", `printf '%s ' "$@" >> '${log}'`, `printf '\\n' >> '${log}'`, 'if [ "$1" = get ]; then printf \'{"labels":{}}\\n\'; fi', "exit 0", ""];
-  writeFileSync(join(bin, "hc"), body.join("\n"), { mode: 0o755 });
+  const hcTarget = join(bin, "hc");
+  const hcTmp = `${hcTarget}.${String(process.pid)}.tmp`;
+  writeFileSync(hcTmp, body.join("\n"), { mode: 0o755 });
+  renameSync(hcTmp, hcTarget);
   return { bin, log };
 }
 

@@ -12,6 +12,7 @@ import { noTestRetryRule } from "./test-rules/no-test-retry.ts";
 import { noTestTimeoutOverrideRule } from "./test-rules/no-test-timeout-override.ts";
 import { noTodoCommentRule } from "./comments/no-todo-comment.ts";
 import { noUnboundedTestCompileRule } from "./test-rules/no-unbounded-test-compile.ts";
+import { noUnjustifiedTestModifierRule } from "./test-rules/no-unjustified-test-modifier.ts";
 
 /**
  * 与 typescript-eslint 的 CompatiblePlugin 保持一致：
@@ -45,6 +46,7 @@ const localPlugin = {
     "no-test-timeout-override": noTestTimeoutOverrideRule,
     "no-todo-comment": noTodoCommentRule,
     "no-unbounded-test-compile": noUnboundedTestCompileRule,
+    "no-unjustified-test-modifier": noUnjustifiedTestModifierRule,
   },
 };
 

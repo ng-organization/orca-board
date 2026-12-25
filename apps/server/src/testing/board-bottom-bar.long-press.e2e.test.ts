@@ -21,7 +21,8 @@ async function holdMore(page: Page, bar: Locator): Promise<void> {
   if (box === null) throw new Error("the more button is not on screen");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.waitForTimeout(HOLD_MS);
+  const holdStart = await page.evaluate(() => performance.now());
+  await page.waitForFunction(({ start, ms }) => performance.now() - start >= ms, { start: holdStart, ms: HOLD_MS });
   await page.mouse.up();
   await settleMotion(page);
 }

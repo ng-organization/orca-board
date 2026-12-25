@@ -1,4 +1,4 @@
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, renameSync, writeFileSync } from "node:fs";
 
 // #449 acceptance fakes. Nothing here starts a real Claude Code or touches a real herdr-core session.
 //
@@ -162,8 +162,10 @@ function fill(source: string, values: Readonly<Record<string, string>>): string 
 }
 
 function writeExecutable(path: string, source: string): void {
-  writeFileSync(path, source, { encoding: "utf8", mode: 0o755 });
-  chmodSync(path, 0o755);
+  const tmp = `${path}.${String(process.pid)}.tmp`;
+  writeFileSync(tmp, source, { encoding: "utf8", mode: 0o755 });
+  chmodSync(tmp, 0o755);
+  renameSync(tmp, path);
 }
 
 /** Writes the fake `claude` at `path`; it appends to `runLog` and reads `behaviorFile` each time it starts. */
@@ -185,5 +187,7 @@ export function writeFakeHc(path: string, state: FakeHcState): void {
 }
 
 export function writeBehavior(behaviorFile: string, behavior: FakeClaudeBehavior): void {
-  writeFileSync(behaviorFile, JSON.stringify(behavior), "utf8");
+  const tmp = `${behaviorFile}.${String(process.pid)}.tmp`;
+  writeFileSync(tmp, JSON.stringify(behavior), "utf8");
+  renameSync(tmp, behaviorFile);
 }

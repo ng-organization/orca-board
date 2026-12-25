@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -183,8 +183,10 @@ it("Review #1/#7: REMOTE_LOCATE_PY locates real Claude & agy child processes and
 it("Review2 #2: REMOTE_LOCATE_PY allows bash/sh wrapper scripts and blocks bare interactive shells", async () => {
   const dir = makeTempDir("orca-rem-wrap-");
   const scriptPath = join(dir, "wrap.sh");
-  writeFileSync(scriptPath, "#!/usr/bin/env bash\necho READY\nsleep 60\n", { encoding: "utf8", mode: 0o755 });
-  chmodSync(scriptPath, 0o755);
+  const scriptTmp = `${scriptPath}.${String(process.pid)}.tmp`;
+  writeFileSync(scriptTmp, "#!/usr/bin/env bash\necho READY\nsleep 60\n", { encoding: "utf8", mode: 0o755 });
+  chmodSync(scriptTmp, 0o755);
+  renameSync(scriptTmp, scriptPath);
 
   const scriptChild = spawn("bash", [scriptPath]);
   const dashCChild = spawn("sh", ["-c", "echo READY; sleep 60"]);

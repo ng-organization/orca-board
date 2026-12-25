@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -40,7 +40,9 @@ it("#855 R2 Fix 6: thin orca forwards work-group list/get/device check and slots
 
   const dir = makeCliDir();
   const script = join(dir, "orca");
-  writeFileSync(script, buildThinOrcaCliScript(), { mode: 0o700 });
+  const scriptTmp = `${script}.${String(process.pid)}.tmp`;
+  writeFileSync(scriptTmp, buildThinOrcaCliScript(), { mode: 0o700 });
+  renameSync(scriptTmp, script);
   const credFile = join(dir, "cred.json");
   writeFileSync(credFile, JSON.stringify({ token: server.ownerToken, backendUrl: `${server.baseUrl}/api` }), { mode: 0o600 });
   const env = {

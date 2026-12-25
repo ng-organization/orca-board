@@ -131,7 +131,8 @@ it("#771 验收 3 + 验收 4 第 7 条（iPhone 触屏 .tap()）：点「刷新�
     const mixed = (await quotaPageLines(page, TITLE)).filter((line) => line.includes("刷新中") && line.includes("冷却"));
     expect.soft(mixed, "不把「刷新中」和「冷却」写成一句").toEqual([]);
     await refresh.tap({ force: true });
-    await page.waitForTimeout(500);
+    const cooldownWaitStart = await page.evaluate(() => performance.now());
+    await page.waitForFunction((start) => performance.now() - start >= 500, cooldownWaitStart);
     expect(handle.quotaRequests().filter(Boolean).length, "冷却期内点了也不再发 refresh=true").toBe(1);
   } finally {
     held.resolve(null);
@@ -179,7 +180,8 @@ it("#771 验收 4 第 6 条（iPhone 切后台 10 分钟再切回）：缓存过
     await page.clock.setSystemTime(Date.now() + offsetMs);
     await dispatchVisibility(page, "visible");
     await expect.poll(() => handle.quotaRequests().length, { message: "切回看板、缓存已过期时再读一次额度", timeout: 5_000 }).toBeGreaterThan(before);
-    await page.waitForTimeout(2_500);
+    const quietWaitStart = await page.evaluate(() => performance.now());
+    await page.waitForFunction((start) => performance.now() - start >= 2_500, quietWaitStart);
     expect.soft(await readAlarmBars(page), "切回看板后不出现断网黄条、报错红条或别的 role=alert 横幅").toEqual([]);
     expect((await probeRow(page, TITLE, FIRST_ROW)).found, "切回看板后数据照常显示").toBe(true);
   } finally {

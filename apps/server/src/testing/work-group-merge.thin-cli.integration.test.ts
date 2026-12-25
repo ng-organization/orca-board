@@ -2,7 +2,7 @@
 // 合并判断在 work-group-merge.flow.integration.test.ts 测全；--no-wait 和 waiting 的退出码在
 // service/work-group-thin-cli-merge.integration.test.ts。
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -29,7 +29,9 @@ function thinOrca(server: RunningServer, groupId: string): (args: readonly strin
   const dir = mkdtempSync(join(tmpdir(), "orca-merge-thin-"));
   scratch.push(dir);
   const script = join(dir, "orca");
-  writeFileSync(script, buildThinOrcaCliScript(), { mode: 0o700 });
+  const scriptTmp = `${script}.${String(process.pid)}.tmp`;
+  writeFileSync(scriptTmp, buildThinOrcaCliScript(), { mode: 0o700 });
+  renameSync(scriptTmp, script);
   const tokenFile = join(dir, "token.json");
   writeFileSync(tokenFile, JSON.stringify({ token: server.ownerToken, backendUrl: `${server.baseUrl}/api` }), { mode: 0o600 });
   const env = { PATH: "/usr/bin:/bin", HOME: dir, ORCA_TOKEN_FILE: tokenFile, ORCA_API_URL: `${server.baseUrl}/api`, ORCA_WORK_GROUP_ID: groupId };

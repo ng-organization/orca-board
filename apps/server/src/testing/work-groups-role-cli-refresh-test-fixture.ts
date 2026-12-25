@@ -3,7 +3,7 @@
 // 「升级」：同一个数据目录、同一个假核心，停掉后台再起。版本不改后台的，改角色手里的：停掉以后把它们目录里 orca 和凭证写着的
 // 接口清单版本换成上一版的（agePast），正是升级前起的角色手里的样子。假设备上的文件见 work-groups-role-cli-disk-test-fixture.ts。
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { CONTRACT_VERSION, deriveLocalProjectId, parseJson } from "@orca-board/contract";
 import { updateOwnerQuoteCache } from "@orca-board/leak-scan";
@@ -198,7 +198,10 @@ interface CliRun {
 export function runOrca(h: RefreshHarness, role: Role, server: RunningServer, args: readonly string[], later = "/usr/bin"): Promise<CliRun> {
   const bin = join(h.root, "fake-bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "hc"), "#!/bin/sh\necho '{\"labels\":{}}'\n", { mode: 0o755 });
+  const target = join(bin, "hc");
+  const tmp = `${target}.${String(process.pid)}.tmp`;
+  writeFileSync(tmp, "#!/bin/sh\necho '{\"labels\":{}}'\n", { mode: 0o755 });
+  renameSync(tmp, target);
   const dir = h.disk.real(role.machine, role.dir);
   const env = {
     ...role.env, PATH: `${dir}:${bin}:${dirname(process.execPath)}:${later}:/usr/bin:/bin`, HOME: h.root, HC_TERMINAL_ID: role.address.slice(role.address.indexOf("/") + 1),

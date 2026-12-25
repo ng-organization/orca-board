@@ -2,7 +2,7 @@
 // 可控时钟、把收到的每条日志原样记下的假 logger），配置里的 quota_command 指向临时目录里的假命令
 // （node 小脚本：每次执行记一行 pid、按计划文件吐 stdout / 退出码 / 卡住不退，并往 stderr 写隐私串）。
 // 不碰本机真工具、真配置与真实数据；造数见 quota-tool-output-test-fixture.ts。
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { inspect } from "node:util";
@@ -153,12 +153,17 @@ function readPidLines(file: string): number[] {
 export function writeFakeQuotaCommand(name: string, plan: FakePlan): FakeQuotaCommand {
   const dir = makeTempDir("orca-770-cmd-");
   const script = join(dir, name);
+  const planPath = join(dir, "plan.json");
   const writePlan = (next: FakePlan): void => {
-    writeFileSync(join(dir, "plan.json"), JSON.stringify({ exitCode: 0, delayMs: 0, hang: false, ...next }), "utf8");
+    const tmp = `${planPath}.${String(process.pid)}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ exitCode: 0, delayMs: 0, hang: false, ...next }), "utf8");
+    renameSync(tmp, planPath);
   };
   writePlan(plan);
-  writeFileSync(script, fakeScriptSource(dir), { encoding: "utf8", mode: 0o755 });
-  chmodSync(script, 0o755);
+  const scriptTmp = `${script}.${String(process.pid)}.tmp`;
+  writeFileSync(scriptTmp, fakeScriptSource(dir), { encoding: "utf8", mode: 0o755 });
+  chmodSync(scriptTmp, 0o755);
+  renameSync(scriptTmp, script);
   const pids = (): number[] => [...readPidLines(join(dir, "calls.log")), ...readPidLines(join(dir, "children.log"))];
   cleanups.push(() => {
     for (const pid of pids().filter(isProcessAlive)) process.kill(pid, "SIGKILL");
@@ -201,8 +206,10 @@ export function installPathTrap(names: readonly string[]): { readonly hits: () =
   const log = join(dir, "trap.log");
   for (const name of names) {
     const file = join(dir, name);
-    writeFileSync(file, `#!/bin/sh\necho "$0" >> ${JSON.stringify(log)}\n`, { encoding: "utf8", mode: 0o755 });
-    chmodSync(file, 0o755);
+    const tmp = `${file}.${String(process.pid)}.tmp`;
+    writeFileSync(tmp, `#!/bin/sh\necho "$0" >> ${JSON.stringify(log)}\n`, { encoding: "utf8", mode: 0o755 });
+    chmodSync(tmp, 0o755);
+    renameSync(tmp, file);
   }
   const previous = process.env["PATH"];
   process.env["PATH"] = previous === undefined ? dir : `${dir}${delimiter}${previous}`;

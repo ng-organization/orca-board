@@ -11,6 +11,16 @@ const TIMERS_PROMISES_SOURCES = new Set([
   "timers/promises",
 ]);
 
+function formatWaitForTimeoutName(object: TSESTree.Expression): string {
+  if (object.type === AST_NODE_TYPES.Identifier) {
+    return `${object.name}.waitForTimeout`;
+  }
+  if (object.type === AST_NODE_TYPES.MemberExpression) {
+    return `${getStaticMemberName(object) ?? "page"}.waitForTimeout`;
+  }
+  return "page.waitForTimeout";
+}
+
 function getForbiddenCalleeName(node: TSESTree.CallExpression): string | null {
   const { callee } = node;
   if (callee.type === AST_NODE_TYPES.Identifier) {
@@ -29,18 +39,16 @@ function getForbiddenCalleeName(node: TSESTree.CallExpression): string | null {
   if (propName === null) {
     return null;
   }
-  if (
-    callee.object.type === AST_NODE_TYPES.Identifier &&
-    GLOBAL_ROOTS.has(callee.object.name) &&
-    TIMER_FUNCTIONS.has(propName)
-  ) {
+  if (propName === "waitForTimeout") {
+    return formatWaitForTimeoutName(callee.object);
+  }
+  if (callee.object.type !== AST_NODE_TYPES.Identifier) {
+    return null;
+  }
+  if (GLOBAL_ROOTS.has(callee.object.name) && TIMER_FUNCTIONS.has(propName)) {
     return `${callee.object.name}.${propName}`;
   }
-  if (
-    callee.object.type === AST_NODE_TYPES.Identifier &&
-    callee.object.name === "scheduler" &&
-    propName === "wait"
-  ) {
+  if (callee.object.name === "scheduler" && propName === "wait") {
     return "scheduler.wait";
   }
   return null;

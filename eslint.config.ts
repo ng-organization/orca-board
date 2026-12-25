@@ -211,6 +211,7 @@ const BASE_REPO_ESLINT_CONFIG = defineConfig(
       "orca/no-test-retry": "error",
       "orca/no-test-timeout-override": "error",
       "orca/no-unbounded-test-compile": "error",
+      "orca/no-unjustified-test-modifier": "error",
     },
   },
   {

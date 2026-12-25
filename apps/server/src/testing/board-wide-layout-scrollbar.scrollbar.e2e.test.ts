@@ -37,7 +37,7 @@ async function thumbBecomes(page: Page, which: ScrollArea, want: boolean): Promi
   const deadline = Date.now() + 1_000;
   let shown = (await look(page, which)).bar.thumbVisible;
   while (shown !== want && Date.now() < deadline) {
-    await page.waitForTimeout(50);
+    await page.evaluate("new Promise((resolve) => requestAnimationFrame(resolve))");
     shown = (await look(page, which)).bar.thumbVisible;
   }
   return shown;
@@ -56,10 +56,11 @@ async function scrollAndWatch(page: Page, which: ScrollArea): Promise<{ readonly
   await page.mouse.move(OUTSIDE.x, OUTSIDE.y);
   const samples: Sample[] = [];
   for (let i = 0; i < 60; i += 1) {
+    const sampleStart = await page.evaluate(() => performance.now());
     const now = await look(page, which);
     samples.push({ since: Math.round(now.raw.sinceScrollMs), scrollTop: now.raw.scrollTop, ...now });
     if (now.raw.scrollTop !== start.scrollTop && now.raw.sinceScrollMs >= 2_200) break;
-    await page.waitForTimeout(100);
+    await page.waitForFunction((prev) => performance.now() - prev >= 100, sampleStart);
   }
   return { before: start.scrollTop, samples };
 }
