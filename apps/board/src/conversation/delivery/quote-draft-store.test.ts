@@ -110,3 +110,10 @@ it("不变量：任何操作序列在全部清空后都回到初始空状态且�
     expect(store.getSnapshot().get(AGENT_A)).toEqual([Q3]);
   }
 });
+
+it("人动过手的那一份跳过不盖，别的对话照常恢复、互不影响", () => {
+  const store = new QuoteDraftStore();
+  store.add(AGENT_A, Q1);
+  store.restoreFromHandoff({ [AGENT_A]: [Q3], [AGENT_B]: [Q2] });
+  expect(Object.fromEntries(store.getSnapshot())).toEqual({ [AGENT_A]: [Q1], [AGENT_B]: [Q2] });
+});
