@@ -108,3 +108,12 @@ it("第 3 条 等你定再多也不折叠，照接口给的先后列", () => {
   expect(listedNumbers("等你定")).toEqual(refs.map((ref) => ref.number));
   expect(buttonIn("等你定", /再显示/u)).toBeNull();
 });
+
+it("第 3 条 英文界面：没记答复写 No answer recorded，不写 Answer 或 Action", () => {
+  renderPage(overview({
+    waiting: found([waiting("report/a_1", { kind: "act", unrecorded: true, question: "Press publish", issue: issue(1420, "Publish", ORCA) })]),
+  }), { locale: "en" });
+  const text = within(block("Waiting on you")).getByRole("button").textContent;
+  expect(text).toContain("No answer recorded");
+  expect(["Action", "Answer "].filter((word) => text.includes(word))).toEqual([]);
+});
