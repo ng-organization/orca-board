@@ -3,7 +3,19 @@
 // 按模式直接以 0 / 1 退出（模拟批次通过 / 失败，不真跑全仓 lint），或放行真跑。
 // 跑法与 pnpm run lint 相同：读副本 package.json 的 scripts.lint，在 sh 里执行，PATH 前置 node_modules/.bin。
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -13,6 +25,16 @@ import { z } from "zod";
 export const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const RUN_TIMEOUT_MS = 17_000;
 let runCounter = 0;
+const COPY_GIT_CONFIG = "\n[core]\n\tcompression = 0\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n";
+const ISOLATED_COPY_GIT_ENV_KEYS: ReadonlySet<string> = new Set([
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_PREFIX",
+  "GIT_WORK_TREE",
+]);
 const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--max-warnings", "-c", "--config", "-f", "--format", "-o", "--output-file", "--ext", "--ignore-pattern", "--rule",
   "--parser", "--parser-options", "--plugin", "--cache-location", "--cache-strategy", "--global", "--concurrency",
@@ -62,12 +84,43 @@ export interface RepoCopy {
   readonly probeDir: string;
 }
 
+function buildReadOnlyRealRepoEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
+}
+
+function buildIsolatedCopyGitEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !ISOLATED_COPY_GIT_ENV_KEYS.has(key)),
+  );
+}
+
 function listRepoFiles(): string[] {
-  const res = spawnSync("git", ["ls-files", "-z", "-co", "--exclude-standard"], { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const res = spawnSync("git", ["--no-optional-locks", "ls-files", "-z", "-co", "--exclude-standard"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    env: buildReadOnlyRealRepoEnv(),
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (res.status !== 0) {
     throw new Error(`git ls-files 失败：${res.stderr}`);
   }
   return res.stdout.split("\0").filter((file) => file.length > 0);
+}
+
+function resolveRealRepoObjectsDir(): string {
+  const res = spawnSync("git", ["--no-optional-locks", "rev-parse", "--path-format=absolute", "--git-path", "objects"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    env: buildReadOnlyRealRepoEnv(),
+  });
+  if (res.status !== 0) {
+    throw new Error(`git rev-parse objects 失败：${res.stderr}`);
+  }
+  const raw = res.stdout.replace(/\r?\n$/u, "");
+  if (raw.length === 0) {
+    throw new Error("git rev-parse objects 返回空路径");
+  }
+  return resolve(REPO_ROOT, raw);
 }
 
 function isRegularFile(path: string): boolean {
@@ -79,8 +132,67 @@ function isRegularFile(path: string): boolean {
   }
 }
 
+function isExistingDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+function formatAlternatesLine(objectsDir: string): string {
+  if (!/^[#"]|[\r\n]/u.test(objectsDir)) {
+    return `${objectsDir}\n`;
+  }
+  const escaped = objectsDir
+    .replaceAll("\\", "\\\\")
+    .replaceAll('"', '\\"')
+    .replaceAll("\n", "\\n")
+    .replaceAll("\r", "\\r")
+    .replaceAll("\t", "\\t");
+  return `"${escaped}"\n`;
+}
+
+function copyRepoFiles(root: string, files: readonly string[]): void {
+  const createdDirs = new Set<string>([root]);
+  for (const file of files) {
+    const dest = join(root, file);
+    const dir = dirname(dest);
+    if (!createdDirs.has(dir)) {
+      mkdirSync(dir, { recursive: true });
+      createdDirs.add(dir);
+    }
+    copyFileSync(join(REPO_ROOT, file), dest);
+  }
+}
+
+function initCopyGitRepo(root: string, realObjectsDir: string): void {
+  const init = spawnSync("git", ["init", "-q", "-b", "main", "--template="], {
+    cwd: root,
+    encoding: "utf8",
+    env: buildIsolatedCopyGitEnv(),
+  });
+  if (init.status !== 0) {
+    throw new Error(`副本 git init 失败：${init.stderr}`);
+  }
+  mkdirSync(join(root, ".git", "info"), { recursive: true });
+  writeFileSync(join(root, ".git", "info", "exclude"), "/node_modules\n", "utf8");
+  appendFileSync(join(root, ".git", "config"), COPY_GIT_CONFIG, "utf8");
+  if (isExistingDirectory(realObjectsDir)) {
+    mkdirSync(join(root, ".git", "objects", "info"), { recursive: true });
+    writeFileSync(join(root, ".git", "objects", "info", "alternates"), formatAlternatesLine(realObjectsDir), "utf8");
+  }
+}
+
 export function syncCopyIndex(root: string): void {
-  const res = spawnSync("git", ["add", "-A"], { cwd: root, encoding: "utf8" });
+  const res = spawnSync("git", ["add", "-A"], {
+    cwd: root,
+    encoding: "utf8",
+    env: buildIsolatedCopyGitEnv(),
+  });
   if (res.status !== 0) {
     throw new Error(`副本 git add 失败：${res.stderr}`);
   }
@@ -89,19 +201,12 @@ export function syncCopyIndex(root: string): void {
 export function createRepoCopy(): RepoCopy {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-lint-batches-repo-")));
   const probeDir = realpathSync(mkdtempSync(join(tmpdir(), "orca-lint-batches-probe-")));
+  const realObjectsDir = resolveRealRepoObjectsDir();
   const files = listRepoFiles().filter((file) => isRegularFile(join(REPO_ROOT, file)));
-  for (const file of files) {
-    mkdirSync(dirname(join(root, file)), { recursive: true });
-    copyFileSync(join(REPO_ROOT, file), join(root, file));
-  }
+  copyRepoFiles(root, files);
   symlinkSync(join(REPO_ROOT, "node_modules"), join(root, "node_modules"), "dir");
   writeFileSync(join(probeDir, "probe.mjs"), PROBE_SOURCE, "utf8");
-  const init = spawnSync("git", ["init", "-q"], { cwd: root, encoding: "utf8" });
-  if (init.status !== 0) {
-    throw new Error(`副本 git init 失败：${init.stderr}`);
-  }
-  mkdirSync(join(root, ".git", "info"), { recursive: true });
-  writeFileSync(join(root, ".git", "info", "exclude"), "/node_modules\n", "utf8");
+  initCopyGitRepo(root, realObjectsDir);
   syncCopyIndex(root);
   return { root, files, probeDir };
 }
