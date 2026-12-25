@@ -212,7 +212,21 @@ ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
       'try { work(); } catch { try { return { kind: "a" }; } catch (e: unknown) { report(e); } }',
       'try { work(); } catch { switch (mode) { case "a": if (other()) break; return { kind: "a" }; default: return { kind: "b" }; } }',
       'for (const item of items) { try { work(item); } catch { if (other()) continue; return { kind: "unreachable" }; } }',
+      'try { work(); } catch { return { kind: "unreachable", [key]: undefined }; }',
+      'try { work(); } catch { return { kind: "unreachable", "kind": "" }; }',
+      'try { work(); } catch { switch (mode) { default: return { kind: "a" }; case "b": } }',
     ].map(discardedErrorCase),
+  ],
+});
+
+// 外层读过错误，里层 catch 再返回空值，照样算把这次处理吞掉了
+ruleTester.run("no-swallowed-error：里层 catch 的空值返回算到外层", noSwallowedErrorRule, {
+  valid: [],
+  invalid: [
+    {
+      code: "try { work(); } catch (err: unknown) { report(err); try { cleanup(); } catch (e: unknown) { if (isFatal(e)) { throw e; } return null; } }",
+      errors: [{ messageId: "swallowReturn" }],
+    },
   ],
 });
 
