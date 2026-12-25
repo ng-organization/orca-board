@@ -209,7 +209,9 @@ export default {
         "packages/outbound-args 只做 git / gh 参数解析与判定，不带任何进程执行、文件系统或网络外发能力，禁止导入任何 Node 内置模块（node:*）（见工单 #166 与 ADR 0018）。",
       from: {
         path: "^packages/outbound-args/src/",
-        pathNot: "\\.test\\.ts$",
+        // 只有列 git 子命令并按脚本头剔除 wish 图形程序的测试夹具要读文件与起子进程，按完整路径放行，别的文件照拦（#1861）。
+        pathNot:
+          "(?:\\.test\\.ts$|^packages/outbound-args/src/testing/help-tables-test-fixture\\.ts$)",
       },
       to: {
         dependencyTypes: ["core"],
