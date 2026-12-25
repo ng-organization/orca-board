@@ -273,11 +273,19 @@ describe("#1891 check 门禁不变量：对全部上游结果组合与上下文�
     expect(runLabeledBatch(ci, [...quadEntries, ...nonQueueEntries])).toEqual([]);
   });
 
-  it("正式 PR（bug 单与非 bug 单、推新提交、转成正式、check-adjustment）：静态、单元、集成任一没成功就红，e2e 不是 skipped 也红，bug 单 bug-regression 没成功就红", () => {
-    const entries = ([true, false] as const).flatMap((isBug) => [
-      ...formalCoreQuadCases(isBug),
-      ...FORMAL_PR_SCENARIOS.flatMap((scenario) => formalOtherJobsCases(scenario, isBug)),
-    ]);
+  it("正式 PR（非 bug 单、推新提交、转成正式、check-adjustment）：静态、单元、集成任一没成功就红，e2e 或 bug-regression 不是 skipped 也红", () => {
+    const entries = [
+      ...formalCoreQuadCases(false),
+      ...FORMAL_PR_SCENARIOS.flatMap((scenario) => formalOtherJobsCases(scenario, false)),
+    ];
+    expect(runLabeledBatch(ci, entries)).toEqual([]);
+  });
+
+  it("正式 PR（bug 单、推新提交、转成正式、check-adjustment）：静态、单元、集成任一没成功就红，e2e 不是 skipped 也红，bug-regression 没成功就红", () => {
+    const entries = [
+      ...formalCoreQuadCases(true),
+      ...FORMAL_PR_SCENARIOS.flatMap((scenario) => formalOtherJobsCases(scenario, true)),
+    ];
     expect(runLabeledBatch(ci, entries)).toEqual([]);
   });
 
