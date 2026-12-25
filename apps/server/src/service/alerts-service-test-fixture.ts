@@ -1,7 +1,6 @@
 // Shared harness for AlertsService unit tests: fake clock helpers, in-memory SQLite + board wiring,
-// fake Web Push capture with RFC 8291 payload decryption, and deterministic libuv fs-stat draining.
+// fake Web Push capture with RFC 8291 payload decryption, and condition-driven real I/O waiting.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -42,8 +41,9 @@ export const LAPTOP: DeviceId = DeviceIdSchema.parse("dev:test-laptop");
 export const DAY_MS = 24 * 60 * 60 * 1000;
 /** Default holdMs (up to 3s) + mergeWindowMs (3s) settles within 6s. */
 export const SETTLED_MS = 6_000;
+const REAL_IO_WAIT_TIMEOUT_MS = 1_500;
 
-export interface StartAlertsOptions {
+interface StartAlertsOptions {
   readonly env?: AlertsServiceOptions["env"];
   readonly scanLines?: NonNullable<StartServerAlertsOptions["privacy"]>["scanLines"];
   readonly pushFetch?: PushFetchFn;
@@ -218,33 +218,24 @@ export function startAlerts({ env, scanLines = () => Promise.resolve({ kind: "cl
   };
 }
 
-export async function expectPushes(
-  push: FakePushService,
-  expected: readonly (readonly [string, Extract<PushUrgency, "normal" | "high">])[],
-): Promise<void> {
-  await vi.waitFor(() => {
-    expect(push.requests.map(({ url, init }) => [url, new Headers(init.headers).get("urgency")])).toEqual(expected);
-  });
-}
-
-/** Drains real libuv fs.stat callbacks (used by PushPrivacyFilter config probing) plus microtasks. */
-export async function flushAlertIo(dataDir: string, rounds = 6): Promise<void> {
-  for (let i = 0; i < rounds; i += 1) {
-    await stat(dataDir);
+/**
+ * Waits up to a bounded real wall-clock ceiling for an async I/O condition to hold
+ * without advancing fake timers (interval: 0), then drains pending microtasks at 0ms.
+ */
+export async function waitForAlertCondition(assertion: () => void): Promise<void> {
+  await vi.waitFor(assertion, { timeout: REAL_IO_WAIT_TIMEOUT_MS, interval: 0 });
+  if (vi.isFakeTimers()) {
     await vi.advanceTimersByTimeAsync(0);
   }
 }
 
-/** Advances fake timers in bounded slices while draining fs.stat hops between timer callbacks. */
-export async function advanceClockAndIo(dataDir: string, totalMs: number, stepMs = 5_000): Promise<void> {
-  await flushAlertIo(dataDir, 3);
-  let remaining = totalMs;
-  while (remaining > 0) {
-    const chunk = Math.min(stepMs, remaining);
-    await vi.advanceTimersByTimeAsync(chunk);
-    remaining -= chunk;
-    await flushAlertIo(dataDir, 3);
-  }
+export async function expectPushes(
+  push: FakePushService,
+  expected: readonly (readonly [string, Extract<PushUrgency, "normal" | "high">])[],
+): Promise<void> {
+  await waitForAlertCondition(() => {
+    expect(push.requests.map(({ url, init }) => [url, new Headers(init.headers).get("urgency")])).toEqual(expected);
+  });
 }
 
 /** Fake-clock wait helper backed by createAbortableSleep; auto-cancels on test teardown. */
