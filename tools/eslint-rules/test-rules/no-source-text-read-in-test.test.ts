@@ -1,5 +1,5 @@
 // 预写用例之外的同类写法：路径和 readFileSync 绕了弯也要认得，能证明不是仓库源码的要放过。
-import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
+import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 import { noSourceTextReadInTestRule } from "./no-source-text-read-in-test.ts";
 
 const HEAD = [
@@ -23,7 +23,18 @@ function readPicked(callback: string): readonly string[] {
   return [`for (const file of readdirSync(SRC).filter(${callback})) readFileSync(join(SRC, file), "utf8");`];
 }
 
-createRuleTester().run("no-source-text-read-in-test（绕弯的写法）", noSourceTextReadInTestRule, {
+runOrcaRuleTest({
+  ruleName: "no-source-text-read-in-test",
+  rule: noSourceTextReadInTestRule,
+  origin: "没查到来历",
+  taught: {
+    noSourceTextReadInTest: [
+      { inMessage: "导入被测模块调用它，断言返回值", inValid: 'import { runQueue } from "./queue.ts"; expect(runQueue()).toBe("ok");' },
+      { inMessage: "把带扩展名的文件名直接写进路径", inValid: 'read("package.json"); read("a.css");' },
+      { inMessage: 'endsWith(".md")', inValid: 'endsWith(".md")' },
+      { inMessage: "路径从 mkdtemp、tmpdir 拼起", inValid: 'mkdtempSync(join(tmpdir(), "q-"))' },
+    ],
+  },
   invalid: [
     bad("路径从函数参数传进来", "const read = (file: string) => readFileSync(join(SRC, file), \"utf8\");", 'read("package.json"); read("queue.ts");'),
     bad("整条路径从函数参数传进来", "function read(file: string) { return readFileSync(file, \"utf8\"); }", 'read(join(SRC, "queue.ts"));'),
@@ -95,5 +106,6 @@ createRuleTester().run("no-source-text-read-in-test（绕弯的写法）", noSou
     sample("列临时目录里的文件", 'const dir = mkdtempSync(join(tmpdir(), "q-"));', 'for (const name of readdirSync(dir)) readFileSync(join(dir, name), "utf8");'),
     sample("路径自己套自己也不会卡死", 'let file = mkdtempSync(join(tmpdir(), "q-"));', 'for (const part of ["a", "b"]) file = `${file}/${part}`;', 'readFileSync(`${file}.log`, "utf8");'),
     sample("只用到源码的文件名，没读它", 'export const names = [basename(join(SRC, "queue.ts")), dirname(join(SRC, "queue.ts"))];'),
+    sample("导入被测模块调用并断言返回值", 'import { runQueue } from "./queue.ts"; expect(runQueue()).toBe("ok");'),
   ],
 });

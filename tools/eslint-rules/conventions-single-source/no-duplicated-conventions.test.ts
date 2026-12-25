@@ -1,9 +1,43 @@
 import { noDuplicatedConventionsRule } from "./no-duplicated-conventions.ts";
-import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
+import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 
-const ruleTester = createRuleTester();
-
-ruleTester.run("no-duplicated-conventions", noDuplicatedConventionsRule, {
+runOrcaRuleTest({
+  ruleName: "no-duplicated-conventions",
+  rule: noDuplicatedConventionsRule,
+  origin: "#194：约定散落多处导致后台与命令工具路径分歧",
+  taught: {
+    duplicatedEnvVar: [
+      { inMessage: "@orca-board/host-runtime", inValid: 'from "@orca-board/host-runtime"' },
+      { inMessage: "resolveRuntimePaths", inValid: "resolveRuntimePaths(" },
+      { inMessage: "resolveAccountConfigDir", inValid: "resolveAccountConfigDir(" },
+      { inMessage: "resolveXdgConfigHome", inValid: "resolveXdgConfigHome(" },
+      { inMessage: "resolveXdgDataHome", inValid: "resolveXdgDataHome(" },
+      { inMessage: "resolveXdgStateHome", inValid: "resolveXdgStateHome(" },
+    ],
+    duplicatedFileName: [
+      { inMessage: "resolveRuntimePaths", inValid: "resolveRuntimePaths(" },
+      { inMessage: "resolvePrivateGitleaksConfigFile", inValid: "resolvePrivateGitleaksConfigFile(" },
+    ],
+    duplicatedDefaultPort: [
+      { inMessage: "DEFAULT_SERVER_PORT", inValid: "DEFAULT_SERVER_PORT" },
+      { inMessage: "双语词典示例地址请改用占位符", inValid: "{port}" },
+    ],
+    duplicatedAppDir: [
+      { inMessage: "resolveRuntimePaths", inValid: "resolveRuntimePaths(" },
+      { inMessage: "resolveAccountConfigDir", inValid: "resolveAccountConfigDir(" },
+      { inMessage: "getDefaultAppDirSegments", inValid: "getDefaultAppDirSegments(" },
+      { inMessage: "formatRemoteDefaultPath", inValid: "formatRemoteDefaultPath(" },
+    ],
+    duplicatedApiPrefix: [
+      { inMessage: "从 @orca-board/contract 导入 API_PREFIX", inValid: 'import { API_PREFIX } from "@orca-board/contract"' },
+    ],
+    duplicatedCheckAdjustmentLabel: [
+      {
+        inMessage: "从 @orca-board/leak-scan 导入 CHECK_ADJUSTMENT_LABEL",
+        inValid: 'import { CHECK_ADJUSTMENT_LABEL } from "@orca-board/leak-scan"',
+      },
+    ],
+  },
   valid: [
     {
       filename: "packages/host-runtime/src/paths/data-locations.ts",
@@ -28,6 +62,20 @@ ruleTester.run("no-duplicated-conventions", noDuplicatedConventionsRule, {
     {
       filename: "tools/layout/vocabulary.ts",
       code: 'export const p = "apps/server/src/api/http-app.ts"; export const u = "https://api.github.com/repos/a/b";',
+    },
+    {
+      filename: "apps/cli/src/sample.ts",
+      code: [
+        'import { CONFIG_FILE_NAME, DEFAULT_SERVER_PORT, ORCA_HOME_ENV, formatRemoteDefaultPath, getDefaultAppDirSegments, resolveAccountConfigDir, resolvePrivateGitleaksConfigFile, resolveRuntimePaths, resolveXdgConfigHome, resolveXdgDataHome, resolveXdgStateHome } from "@orca-board/host-runtime";',
+        'import { API_PREFIX } from "@orca-board/contract";',
+        'import { CHECK_ADJUSTMENT_LABEL } from "@orca-board/leak-scan";',
+        "export const envVal = process.env[ORCA_HOME_ENV];",
+        "export const port = DEFAULT_SERVER_PORT;",
+        "export const cfg = CONFIG_FILE_NAME;",
+        "export const paths = [resolveRuntimePaths(), resolveAccountConfigDir(), resolveXdgConfigHome(), resolveXdgDataHome(), resolveXdgStateHome(), resolvePrivateGitleaksConfigFile(), getDefaultAppDirSegments('config'), formatRemoteDefaultPath('config')];",
+        "export const api = `${API_PREFIX}/events`;",
+        "export const label = CHECK_ADJUSTMENT_LABEL;",
+      ].join("\n"),
     },
   ],
   invalid: [

@@ -1,16 +1,26 @@
 import { noTodoCommentRule } from "./no-todo-comment.ts";
-import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
+import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 
-const ruleTester = createRuleTester();
 const SG_MARKER = ["STOP", "GAP"].join("");
 const TODO_WORD = ["TO", "DO"].join("");
 const FIXME_WORD = ["FIX", "ME"].join("");
 const HACK_WORD = ["HA", "CK"].join("");
 const XXX_WORD = ["XX", "X"].join("");
 
-ruleTester.run("no-todo-comment", noTodoCommentRule, {
+runOrcaRuleTest({
+  ruleName: "no-todo-comment",
+  rule: noTodoCommentRule,
+  origin: "没查到来历",
+  taught: {
+    noTodoComment: [
+      { inMessage: "立刻按长期做法修完", inValid: "// 正常实现说明\nexport const x = 1;" },
+      { inMessage: "开 GitHub 工单记着并删掉注释", inValid: "export const trackedInIssue = true;" },
+      { inMessage: `${SG_MARKER}(#工单号)`, inValid: `${SG_MARKER}(#123)` },
+    ],
+  },
   valid: [
     "// 正常实现说明\nexport const x = 1;",
+    "export const trackedInIssue = true;",
     `// ${SG_MARKER}(#123): 过渡做法，等外部接口就绪后拆除\nexport const y = 2;`,
     "/* photograph / hackathon / orthodoxy 等普通英文词不误报 */\nexport const z = 3;",
   ],

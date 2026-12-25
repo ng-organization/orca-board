@@ -2,13 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { RuleTester } from "@typescript-eslint/rule-tester";
-import * as vitest from "vitest";
+import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 import { noHardcodedJsxTextRule } from "./no-hardcoded-jsx-text.ts";
-
-RuleTester.afterAll = vitest.afterAll;
-RuleTester.it = vitest.it;
-RuleTester.itOnly = vitest.it.only;
-RuleTester.describe = vitest.describe;
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const fixtureDir = mkdtempSync(join(tmpdir(), "orca-jsx-rule-tester-"));
@@ -49,26 +44,50 @@ writeFileSync(
   "utf8",
 );
 
-vitest.afterAll(() => {
+RuleTester.afterAll(() => {
   rmSync(fixtureDir, { recursive: true, force: true });
-});
-
-const ruleTester = new RuleTester({
-  languageOptions: {
-    parserOptions: {
-      projectService: {
-        allowDefaultProject: ["apps/board/src/*.tsx"],
-        defaultProject: tsconfigPath,
-      },
-      tsconfigRootDir: fixtureDir,
-    },
-  },
 });
 
 const HEADER = 'import type { LocalizedText } from "../../../packages/i18n/src/types.ts";\n';
 const FILE = join(fixtureDir, "apps/board/src/sample.tsx");
 
-ruleTester.run("no-hardcoded-jsx-text", noHardcodedJsxTextRule, {
+runOrcaRuleTest({
+  ruleName: "no-hardcoded-jsx-text",
+  rule: noHardcodedJsxTextRule,
+  origin: "没查到来历",
+  ruleTesterConfig: {
+    languageOptions: {
+      parserOptions: {
+        projectService: {
+          allowDefaultProject: ["apps/board/src/*.tsx"],
+          defaultProject: tsconfigPath,
+        },
+        tsconfigRootDir: fixtureDir,
+      },
+    },
+  },
+  taught: {
+    hardcodedJsxText: [
+      { inMessage: "LocalizedText 渲染", inValid: "<button>{p.s}</button>" },
+    ],
+    hardcodedJsxAttribute: [
+      { inMessage: "传入 @orca-board/i18n 返回的 LocalizedText", inValid: "placeholder={p.s}" },
+    ],
+    unlocalizedJsxText: [
+      { inMessage: "调用翻译函数", inValid: "<button>{t()}</button>" },
+      { inMessage: "把参数类型改为 LocalizedText", inValid: "p: { readonly s: LocalizedText }) { return <button>{p.s}</button>" },
+    ],
+    unlocalizedJsxAttribute: [
+      { inMessage: "调用翻译函数", inValid: "placeholder={t()}" },
+      { inMessage: "把参数类型改为 LocalizedText", inValid: "placeholder={p.s}" },
+    ],
+    unlocalizedJsxSpread: [
+      {
+        inMessage: "显式传入具名属性，并将界面文字属性类型限定为 @orca-board/i18n 的 LocalizedText",
+        inValid: "title={p.s} aria-label={p.s}",
+      },
+    ],
+  },
   valid: [
     {
       filename: FILE,
@@ -90,6 +109,14 @@ ruleTester.run("no-hardcoded-jsx-text", noHardcodedJsxTextRule, {
       filename: FILE,
       code: `${HEADER}export function View() { return <div>\n  <span />\n</div>; }`,
     },
+    {
+      filename: FILE,
+      code: `${HEADER}export function View(p: { readonly s: LocalizedText }) { return <button>{p.s}</button>; }`,
+    },
+    {
+      filename: FILE,
+      code: `${HEADER}export function View(t: () => LocalizedText) { return <div><button>{t()}</button><input placeholder={t()} /></div>; }`,
+    },
   ],
   invalid: [
     {
@@ -106,6 +133,11 @@ ruleTester.run("no-hardcoded-jsx-text", noHardcodedJsxTextRule, {
       filename: FILE,
       code: `${HEADER}export function View(p: { readonly n: number }) { return <button>{\`Submit \${p.n}\`}</button>; }`,
       errors: [{ messageId: "hardcodedJsxText" }],
+    },
+    {
+      filename: FILE,
+      code: `${HEADER}export function View(p: { readonly raw: string }) { return <button>{p.raw}</button>; }`,
+      errors: [{ messageId: "unlocalizedJsxText" }],
     },
     {
       filename: FILE,

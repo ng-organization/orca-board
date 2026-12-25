@@ -1,9 +1,18 @@
 import { noDirectJsonParseRule } from "./no-direct-json-parse.ts";
-import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
+import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 
-const ruleTester = createRuleTester();
-
-ruleTester.run("no-direct-json-parse", noDirectJsonParseRule, {
+runOrcaRuleTest({
+  ruleName: "no-direct-json-parse",
+  rule: noDirectJsonParseRule,
+  origin: "没查到来历",
+  taught: {
+    noDirectJsonParse: [
+      {
+        inMessage: "从 @orca-board/contract 导入 parseJson(raw, schema)",
+        inValid: 'import { parseJson } from "@orca-board/contract"; parseJson(raw, Schema);',
+      },
+    ],
+  },
   valid: [
     'import { parseJson } from "@orca-board/contract"; parseJson(raw, Schema);',
     "JSON.stringify(value);",
