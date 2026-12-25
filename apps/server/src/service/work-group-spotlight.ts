@@ -4,13 +4,13 @@ import { failureCode } from "../adapters/failure-code.ts";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { isSafeCleanupDirPath } from "./work-group-cleanup-exec.ts";
-import { buildExecParams, formatExecFailure, shownPath } from "./work-group-worktree-helpers.ts";
+import { MAC_OS_NAME, buildExecParams, formatExecFailure, isLocalMac, shownPath } from "./work-group-worktree-helpers.ts";
 
 /** 目录里有这个文件，macOS 的 Spotlight 就不索引它。 */
 const SPOTLIGHT_MARKER_FILENAME = ".metadata_never_index";
 const MARKER_TIMEOUT_SECONDS = 15;
 /** 远端把「是不是 macOS」和「写标记」合成一次命令，少一趟往返；uname 失败时以它的退出码结束。 */
-const REMOTE_MARKER_SCRIPT = 'os=$(uname -s) || exit; [ "$os" != Darwin ] || touch -- "$1"';
+const REMOTE_MARKER_SCRIPT = `os=$(uname -s) || exit; [ "$os" != ${MAC_OS_NAME} ] || touch -- "$1"`;
 
 export interface SpotlightMarkerDeps {
   readonly client: Pick<HerdrClientPort, "execOnMachine">;
@@ -34,7 +34,7 @@ export async function writeSpotlightMarkerOnMac(
     return;
   }
   const isLocal = machine === LOCAL_MACHINE_CODE;
-  if (isLocal && process.platform !== "darwin") return;
+  if (isLocal && !isLocalMac()) return;
   const markerPath = posix.join(dirPath, SPOTLIGHT_MARKER_FILENAME);
   const argv = isLocal ? ["touch", "--", markerPath] : ["sh", "-c", REMOTE_MARKER_SCRIPT, "sh", markerPath];
   try {

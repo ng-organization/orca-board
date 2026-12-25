@@ -1,6 +1,7 @@
 import { ORIGIN_REMOTE_NAME, type WorkGroupRosterDoc } from "@orca-board/contract";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
 import { isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
+import { pruneDesktopRegistry, resolveDesktopRegistryWorktrees } from "./work-group-desktop-registry.ts";
 import {
   execSafe, listWorktrees, normalizePath, refuseByHiddenFiles, runCheckedGit, withRealPathCache, type GcRulesDeps, type ListedWorktree,
 } from "./work-group-gc-exec.ts";
@@ -111,13 +112,17 @@ async function reapOrphanNow(state: SweepState, repo: OnlineRepo, target: Listed
   const inUse = await refuseByUse(state, git, repo, target, last.listed);
   if (inUse !== null) return inUse;
   // 不带 --force：最后一刻冒出来的改动或锁，由 git 自己拒绝。
+  const registryDeps = { client: state.deps.herdrClient, logger: state.deps.logger, registryPath: state.deps.desktopRegistryPath };
+  const [resolved] = await resolveDesktopRegistryWorktrees(registryDeps, [{ machine: repo.machine, worktreePath: target.path }]);
   const err = await runCheckedGit(git, repo.machine, "git worktree remove", ["git", "-C", repo.repoPath, "worktree", "remove", "--", target.path]);
-  return err === null ? { status: "removed" } : skipped("worktree_remove_failed", err);
+  if (err !== null) return skipped("worktree_remove_failed", err);
+  await pruneDesktopRegistry(registryDeps, [resolved ?? { machine: repo.machine, worktreePath: target.path }]);
+  return { status: "removed" };
 }
 
 async function reapOrphan(state: SweepState, repo: OnlineRepo, target: ListedWorktree, listed: readonly ListedWorktree[]): Promise<OrphanReapResult> {
   try {
-    return await runInRepoQueue(repo, () => reapOrphanNow(state, repo, target, listed));
+    return await runInRepoQueue(repo, () => reapOrphanNow(state, repo, target, listed), state.deps.herdrClient);
   } catch (err: unknown) {
     return skipped("check_failed", err instanceof Error ? err.message : String(err));
   }

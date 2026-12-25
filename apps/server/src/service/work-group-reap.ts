@@ -12,6 +12,7 @@ import type { StoragePort } from "../adapters/sqlite-store.ts";
 import type { AuthService } from "./auth-service.ts";
 import type { BoardService } from "./board-service.ts";
 import { execRmRf, execStopIsolatedSession, isSafeCleanupDirPath, resolveOnlineMachine } from "./work-group-cleanup-exec.ts";
+import { pruneDesktopRegistry, resolveDesktopRegistryWorktrees, type DesktopRegistryPath } from "./work-group-desktop-registry.ts";
 import { readDocOrNull } from "./work-group-doc-cas.ts";
 import { withRealPathCache, type GcRulesDeps } from "./work-group-gc-exec.ts";
 import { LIVE_VIEW_UNAVAILABLE, checkScratchBlocked, dropScratchWorktrees, reapMergedWorktree, refuseByRegisteredInside, type DropScratchWorktreesInput, type DropScratchWorktreesResult, type LiveView, type ReapMergedWorktreeResult } from "./work-group-gc-rules.ts";
@@ -32,6 +33,7 @@ export interface WorkGroupReapDeps {
   readonly store: Pick<StoragePort, "ensureMachineCode">;
   readonly authService?: AuthService;
   readonly sessionLocator?: SessionLocatorPort;
+  readonly desktopRegistryPath?: DesktopRegistryPath;
   /** 正在起、还没送到任务的人：不关。 */
   readonly activeSpawningAgentIds?: ReadonlySet<string>;
   readonly logger: ServerLogger;
@@ -121,23 +123,29 @@ async function reportWorktreeSkipped(state: ReapState, wt: WorkGroupWorktreeReco
   await reportKeptDirectory(state.deps, state.roster.groupId, state.machineCtx, kept);
 }
 
+async function reapSingleWorktree(state: ReapState, wt: WorkGroupWorktreeRecord & { readonly repoPath: string; readonly worktreePath: string }): Promise<void> {
+  const online = resolveOnlineMachine(wt.machineCode, state.machineCtx);
+  if (online === null) return;
+  const registryDeps = { client: state.deps.herdrClient, logger: state.deps.logger, registryPath: state.deps.desktopRegistryPath };
+  const [resolvedWt] = await resolveDesktopRegistryWorktrees(registryDeps, [{ machine: online.hcMachineName, worktreePath: wt.worktreePath }]);
+  const result = await reapMergedWorktree(
+    { client: state.deps.herdrClient },
+    { machine: online.hcMachineName, machineCode: wt.machineCode, repoPath: wt.repoPath, worktreePath: wt.worktreePath, branch: wt.branch, readLiveView: () => readLiveView(state.deps) },
+  );
+  if (result.mergeProven) state.mergedWorktrees.add(wtKey(wt));
+  if (result.status === "reaped" || result.reason === "branch_delete_failed") {
+    await pruneDesktopRegistry(registryDeps, [resolvedWt ?? { machine: online.hcMachineName, worktreePath: wt.worktreePath }]);
+  }
+  if (result.status === "reaped") state.removed.worktrees.add(wtKey(wt));
+  else await reportWorktreeSkipped(state, wt, result);
+}
+
 async function reapIssueWorktrees(state: ReapState, keptIssues: ReadonlySet<number>): Promise<void> {
   for (const wt of state.roster.worktrees) {
     if (!worktreeInScope(state, wt.issueNumber) || wt.repoPath === undefined || wt.worktreePath === undefined) continue;
     if (wt.issueNumber !== undefined && keptIssues.has(wt.issueNumber)) continue;
     if (state.gate?.isCoolingDown(wtKey(wt)) === true) continue;
-    const online = resolveOnlineMachine(wt.machineCode, state.machineCtx);
-    if (online === null) continue;
-    const result = await reapMergedWorktree(
-      { client: state.deps.herdrClient },
-      { machine: online.hcMachineName, machineCode: wt.machineCode, repoPath: wt.repoPath, worktreePath: wt.worktreePath, branch: wt.branch, readLiveView: () => readLiveView(state.deps) },
-    );
-    if (result.mergeProven) state.mergedWorktrees.add(wtKey(wt));
-    if (result.status === "reaped") {
-      state.removed.worktrees.add(wtKey(wt));
-      continue;
-    }
-    await reportWorktreeSkipped(state, wt, result);
+    await reapSingleWorktree(state, { ...wt, repoPath: wt.repoPath, worktreePath: wt.worktreePath });
   }
 }
 

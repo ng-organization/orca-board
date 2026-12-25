@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import {
   ORIGIN_REMOTE_NAME,
   normalizeGitRemoteUrl,
@@ -26,6 +27,7 @@ import {
 import { DescribedError } from "../adapters/failure-code.ts";
 import type { HerdrExecResult } from "../adapters/herdr-types.ts";
 import { runInRepoQueue } from "./work-group-repo-queue.ts";
+import { writeSpotlightMarkerOnMac } from "./work-group-spotlight.ts";
 
 export type {
   CleanupWorkGroupWorktreeInput,
@@ -237,6 +239,10 @@ export async function provisionWorkGroupWorktree(
       formatExecFailure("git worktree add", input.machine, addExec.res),
     );
   }
+  const parentDir = posix.dirname(input.worktreePath);
+  if (parentDir.length > 0 && parentDir !== "." && parentDir !== "/") {
+    await writeSpotlightMarkerOnMac(deps, input.machine, parentDir);
+  }
   return { ok: true, worktreePath: input.worktreePath, branch: input.branch };
 }
 
@@ -253,7 +259,7 @@ export async function cleanupWorkGroupWorktree(
       "machine, repoPath, and worktreePath must be non-empty without NUL bytes",
     );
   }
-  return runInRepoQueue(input, () => cleanupWorktreeNow(deps, input));
+  return runInRepoQueue(input, () => cleanupWorktreeNow(deps, input), deps.client);
 }
 
 async function cleanupWorktreeNow(

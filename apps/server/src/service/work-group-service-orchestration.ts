@@ -28,7 +28,7 @@ export async function reapIssueSafe(
   opts: WorkGroupServiceOptions, now: () => Date, spawning: ReadonlySet<string>, groupId: WorkGroupDocGroupId, completedIssue?: number,
 ): Promise<void> {
   try {
-    await reapMergedIssueResources({ herdrClient: opts.herdrClient, herdrDispatch: opts.herdrDispatch, boardService: opts.boardService, store: opts.store, ...(opts.authService !== undefined ? { authService: opts.authService } : {}), ...(opts.sessionLocator !== undefined ? { sessionLocator: opts.sessionLocator } : {}), activeSpawningAgentIds: spawning, logger: opts.logger, nowIso: now().toISOString() }, { groupId, ...(completedIssue !== undefined ? { completedIssue } : {}) });
+    await reapMergedIssueResources({ herdrClient: opts.herdrClient, herdrDispatch: opts.herdrDispatch, boardService: opts.boardService, store: opts.store, ...(opts.authService !== undefined ? { authService: opts.authService } : {}), ...(opts.sessionLocator !== undefined ? { sessionLocator: opts.sessionLocator } : {}), ...(opts.desktopRegistryPath !== undefined ? { desktopRegistryPath: opts.desktopRegistryPath } : {}), activeSpawningAgentIds: spawning, logger: opts.logger, nowIso: now().toISOString() }, { groupId, ...(completedIssue !== undefined ? { completedIssue } : {}) });
   } catch (err: unknown) {
     opts.logger.warn("work_group_reap_failed", { groupId, ...(completedIssue !== undefined ? { completedIssue } : {}), error: err instanceof Error ? err.message : String(err) });
   }
