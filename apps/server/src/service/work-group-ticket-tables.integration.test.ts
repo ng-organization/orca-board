@@ -1,5 +1,5 @@
 // 按单锁配置存在哪、什么时候收（ADR 0033 第 6 节）：每组一份 `owp-<组号>`，记账和用到的配置都在里面，组和组之间不共用。
-import { workGroupRosterDocName, workGroupTicketTablesDocName, type WorkGroupDocGroupId } from "@orca-board/contract";
+import { WorkGroupRosterDocSchema, workGroupRosterDocName, workGroupTicketTablesDocName, type Identity, type WorkGroupDocGroupId } from "@orca-board/contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { OWNER } from "../testing/work-group-memory-service-test-fixture.ts";
@@ -230,6 +230,35 @@ describe("按单锁的配置存在本组自己的文档里", () => {
     expect(await startWorker(harness, groupId, 103)).toBe(NEW_MODEL);
   });
 
+  // 花名册里带单号的每一栏各来一遍：单号只留在那一处，也得认出开过工。
+  it.each([
+    { where: "做完的单", trace: { completedIssues: [102] } },
+    { where: "工作目录", trace: { worktrees: [{ machineCode: "m1", branch: "feat/a", issueNumber: 102 }] } },
+    { where: "临时目录", trace: { scratchDirs: [{ machineCode: "m1", path: "/work/scratch", issueNumber: 102 }] } },
+    { where: "待清目录", trace: { pendingCleanupDirs: [{ machineCode: "m1", dirPath: "/work/staged", issueNumber: 102 }] } },
+    { where: "隔离会话", trace: { isolatedSessions: [{ machineCode: "m1", sessionName: "iso-a", issueNumber: 102 }] } },
+    { where: "关掉的人", trace: { members: [{
+      terminalId: "m1:t70", address: "t70", role: "worker", deliveredReportSeq: 0,
+      closed: { closedAt: "2026-12-25T00:00:00.000Z", issueNumber: 102, cwd: "/work", launchArgs: [], aiProgram: null, model: null, effort: null, sessionId: null },
+    }] } },
+  ])("升级前起的组，单号只留在花名册的「$where」里：那张单仍算开过工", async ({ trace }) => {
+    const harness = await startVendorSwitchHarness({ toml: START });
+    const groupId = await harness.startGroup(101, [101, 102]);
+    harness.core.writeDocDirect(workGroupRosterDocName(groupId), WorkGroupRosterDocSchema.parse({ ...harness.roster(groupId), ...trace }));
+    harness.core.writeDocDirect(workGroupTicketTablesDocName(groupId), null);
+    await harness.setLiveToml(SECOND);
+    expect(await startWorker(harness, groupId, 102)).toBe(OLD_MODEL);
+  });
+
+  it.each([["本组", OLD_MODEL], ["别的组", NEW_MODEL]] as const)("升级前起的组，单号只留在%s的终端标签上：只认本组的", async (whose, expected) => {
+    const harness = await startVendorSwitchHarness({ toml: START });
+    const groupId = await harness.startGroup(101, [101, 102]);
+    await harness.core.addTerminal("m1:t91", { group: whose === "本组" ? groupId : "wg-900-other", "orca.role": "worker", "orca.ticket": "102" });
+    harness.core.writeDocDirect(workGroupTicketTablesDocName(groupId), null);
+    await harness.setLiveToml(SECOND);
+    expect(await startWorker(harness, groupId, 102)).toBe(expected);
+  });
+
   it("解散时存过的配置一起删干净，用同一版配置的别的组不受影响", async () => {
     const harness = await startVendorSwitchHarness({ toml: START });
     const first = await harness.startGroup(101, [101, 102]);
@@ -245,16 +274,24 @@ describe("按单锁的配置存在本组自己的文档里", () => {
     expect(await startWorker(harness, second, 202)).toBe(NEW_MODEL);
   });
 
-  it("手上那张记着的配置找不到了，交办人照样解散得掉，不留文档", async () => {
+  // 解散谁能做，看起组那版的角色表，不看按单记账：文档坏了，负责人自己也收得了场。
+  it.each([
+    ["交办人", "记着的配置找不到了"], ["交办人", "文档读不懂了"], ["本组负责人", "记着的配置找不到了"], ["本组负责人", "文档读不懂了"],
+  ] as const)("%s解散时，手上那张%s：照样解散得掉，不留文档", async (who, broken) => {
     const harness = await startVendorSwitchHarness({ toml: START });
     const groupId = await harness.startGroup(101, [101, 102]);
     await harness.setLiveToml(SECOND);
     await startWorker(harness, groupId, 102);
     await harness.reportDone(groupId, 1, 101);
-    expect(harness.roster(groupId).issueNumber).toBe(102);
-    dropStoredTables(harness, groupId);
+    const { issueNumber, projectId } = harness.roster(groupId);
+    expect(issueNumber).toBe(102);
+    if (broken === "文档读不懂了") harness.core.writeDocDirect(workGroupTicketTablesDocName(groupId), { tickets: "broken" });
+    else dropStoredTables(harness, groupId);
 
-    const res = await harness.service.disbandWorkGroup(OWNER, { groupId, force: true });
+    const caller: Identity = who === "交办人"
+      ? OWNER
+      : { kind: "role", role: "lead", machineCode: "m1", projectId, workGroupId: `m1:${groupId}`, issueNumber };
+    const res = await harness.service.disbandWorkGroup(caller, { groupId, force: true });
     expect(res.ok, JSON.stringify(res)).toBe(true);
     expect(keptDocNames(harness).filter((name) => name.includes(groupId))).toEqual([]);
   });
