@@ -109,6 +109,38 @@ function matchesOwnerBlockContent(
   return stripTrailingPathLines(block.text, item.imageCount) === itemText;
 }
 
+function isTimestampEligible(timestamp: string | null, sentAtMs: number | undefined): boolean {
+  if (sentAtMs === undefined || timestamp === null) return true;
+  const blockMs = Date.parse(timestamp);
+  return Number.isNaN(blockMs) || blockMs >= sentAtMs - CLOCK_SKEW_TOLERANCE_MS;
+}
+
+export function isMessageInConversation(params: {
+  readonly messageId: OutboundMessageId;
+  readonly text: string;
+  readonly imageCount: number;
+  readonly sentAtMs: number | undefined;
+  readonly allowContentFallback: boolean;
+  readonly blocks: readonly ConversationBlock[];
+  readonly queuedMessages: readonly QueuedConversationMessage[];
+}): boolean {
+  const { messageId, text, imageCount, sentAtMs, allowContentFallback, blocks, queuedMessages } = params;
+  for (const block of blocks) {
+    if (block.kind !== "owner_message") continue;
+    if (block.outboundMessageId === messageId) return true;
+    if (allowContentFallback && isTimestampEligible(block.timestamp, sentAtMs) && matchesOwnerBlockContent({ text, imageCount }, block)) {
+      return true;
+    }
+  }
+  for (const queued of queuedMessages) {
+    if (queued.outboundMessageId === messageId) return true;
+    if (allowContentFallback && isTimestampEligible(queued.timestamp, sentAtMs) && matchesOwnerBlockContent({ text, imageCount }, { text: queued.text, imageCount: 0 })) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function collectBaselineOwnerBlockIds(
   blocks: readonly ConversationBlock[],
   messageId: OutboundMessageId,

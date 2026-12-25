@@ -116,6 +116,19 @@ function useBoardRuntimeState(props: BoardRuntimeProps) {
   });
   const { bindCancelTakeover } = authHandlers;
   useEffect(() => { bindCancelTakeover(exchange.cancelPendingTakeover); }, [bindCancelTakeover, exchange.cancelPendingTakeover]);
+  const outboundRef = useRef(quotesController.unsent.outbound);
+  const authLinkRef = useRef({ apiBundle: props.session.apiBundle, onUnauthorized: authHandlers.handleUnauthorized, onVersionMismatch: authHandlers.handleVersionMismatch });
+  useLayoutEffect(() => {
+    outboundRef.current = quotesController.unsent.outbound;
+    authLinkRef.current = { apiBundle: props.session.apiBundle, onUnauthorized: authHandlers.handleUnauthorized, onVersionMismatch: authHandlers.handleVersionMismatch };
+  });
+  useLayoutEffect(() => {
+    outboundRef.current.bindLink({
+      apiBundle: props.session.apiBundle,
+      onUnauthorized: () => { authLinkRef.current.onUnauthorized(); },
+      onVersionMismatch: () => { authLinkRef.current.onVersionMismatch(); },
+    });
+  }, [props.session.apiBundle]);
   const questionsController = useQuestionsController({
     token, questionsSyncTrigger: snapshot.questionsSyncTrigger, apiBundle: props.session.apiBundle,
     questionStore: props.session.questionStore, onUnauthorized: authHandlers.handleUnauthorized,

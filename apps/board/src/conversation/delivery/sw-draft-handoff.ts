@@ -1,4 +1,9 @@
-import { ImageAttachmentIdSchema, OutboundMessageIdSchema } from "@orca-board/contract";
+import {
+  AllErrorCodeSchema,
+  ImageAttachmentIdSchema,
+  OutboundMessageIdSchema,
+  SendableAgentStatusSchema,
+} from "@orca-board/contract";
 import { z } from "zod";
 
 const DRAFT_HANDOFF_TTL_MS = 120_000;
@@ -23,6 +28,7 @@ const HandoffPendingSendSchema = z.object({
   text: z.string(),
   quotes: z.array(HandoffQuoteSchema),
   imageIds: z.array(ImageAttachmentIdSchema),
+  sentAtMs: z.number().nonnegative().optional(),
 });
 
 export type HandoffPendingSend = z.infer<typeof HandoffPendingSendSchema>;
@@ -48,10 +54,30 @@ const HandoffAskCardSchema = z.object({
 
 export type HandoffAskCard = z.infer<typeof HandoffAskCardSchema>;
 
+const HandoffFailureCodeSchema = z.union([
+  AllErrorCodeSchema,
+  z.literal("NETWORK_ERROR"),
+  z.literal("UNKNOWN_ERROR"),
+  z.literal("RETRY_EXPIRED"),
+]);
+
+const HandoffOutboundEntrySchema = z.object({
+  messageId: OutboundMessageIdSchema,
+  expectedStatus: SendableAgentStatusSchema,
+  text: z.string(),
+  imageIds: z.array(ImageAttachmentIdSchema),
+  status: z.enum(["retrying", "failed"]),
+  failureCode: HandoffFailureCodeSchema.optional(),
+  startedAtMs: z.number().nonnegative(),
+});
+
+export type HandoffOutboundEntry = z.infer<typeof HandoffOutboundEntrySchema>;
+
 const DraftHandoffSnapshotSchema = z.object({
   composers: z.record(z.string(), HandoffComposerEntrySchema),
   quotes: z.record(z.string(), z.array(HandoffQuoteSchema)),
   asks: z.record(z.string(), HandoffAskCardSchema),
+  outbox: z.record(z.string(), z.array(HandoffOutboundEntrySchema)).optional(),
 });
 
 export type DraftHandoffSnapshot = z.infer<typeof DraftHandoffSnapshotSchema>;
@@ -80,10 +106,14 @@ export const SwDraftReplyMessageSchema = z.object({
 });
 
 export function isDraftHandoffSnapshotEmpty(snapshot: DraftHandoffSnapshot): boolean {
+  const hasOutbox =
+    snapshot.outbox !== undefined &&
+    Object.values(snapshot.outbox).some((items) => items.length > 0);
   return (
     Object.keys(snapshot.composers).length === 0 &&
     Object.keys(snapshot.quotes).length === 0 &&
-    Object.keys(snapshot.asks).length === 0
+    Object.keys(snapshot.asks).length === 0 &&
+    !hasOutbox
   );
 }
 

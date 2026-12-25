@@ -50,14 +50,14 @@ export function resolveOutboundSendTicket(
   existing: HandoffPendingSend | null,
   draft: OutboundDraftPayload,
 ): HandoffPendingSend {
-  const messageId =
-    existing !== null && doesDraftMatchPendingSend(existing, draft)
-      ? existing.messageId
-      : generateOutboundMessageId();
+  const matched = existing !== null && doesDraftMatchPendingSend(existing, draft);
+  const messageId = matched ? existing.messageId : generateOutboundMessageId();
+  const sentAtMs = matched && existing.sentAtMs !== undefined ? existing.sentAtMs : Date.now();
   return {
     messageId,
     text: draft.text,
     quotes: draft.quotes.map((q) => ({ text: q.text, fromCode: q.fromCode })),
     imageIds: [...draft.imageIds],
+    sentAtMs,
   };
 }

@@ -118,7 +118,7 @@ function useSendMessageMutation(params: {
     mutationFn: async (input: {
       readonly messageId: OutboundMessageId; readonly agentId: AgentId; readonly expectedStatus: SendableAgentStatus;
       readonly text: string; readonly imageIds: readonly NonNullable<ComposerImageItem["imageId"]>[];
-      readonly sentQuotes: readonly ComposerQuote[];
+      readonly sentQuotes: readonly ComposerQuote[]; readonly sentAtMs?: number | undefined;
     }) => {
       const signal = params.draft.getSignal();
       try {
@@ -130,11 +130,12 @@ function useSendMessageMutation(params: {
           if (res.code === "UNAUTHORIZED") params.onUnauthorized();
           else if (res.code === "CONTRACT_VERSION_MISMATCH") params.onVersionMismatch();
           else if (isRetryableSendError(res.code) && params.onTransientSendFailure !== undefined) {
-            clearSubmittedDraft(params.draft, input.sentQuotes, params.onQuotesSent);
             params.onTransientSendFailure({
               messageId: input.messageId, agentId: input.agentId, expectedStatus: input.expectedStatus,
               text: input.text, imageIds: input.imageIds,
+              ...(input.sentAtMs !== undefined ? { startedAtMs: input.sentAtMs } : {}),
             });
+            clearSubmittedDraft(params.draft, input.sentQuotes, params.onQuotesSent);
           } else params.draft.setError(res.code, res.detail);
         }
       } finally {
@@ -252,6 +253,7 @@ export function useComposerController(params: UseComposerControllerParams): Comp
         messageId: ticket.messageId,
         agentId: agent.id, expectedStatus: sendableStatus,
         text: formatQuotedMessage(sentQuotes, text), imageIds: readyImageIds, sentQuotes,
+        ...(ticket.sentAtMs !== undefined ? { sentAtMs: ticket.sentAtMs } : {}),
       });
     },
   };
