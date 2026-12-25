@@ -3,11 +3,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import {
   DEFAULTS_TOML_PATH, HC_SESSION_ENV, HC_SOCKET_ENV, HC_TERMINAL_SOCKET_ENV, REAL_VERIFY_HC_STATE_SUBDIR,
-  XDG_RUNTIME_DIR_ENV, XDG_STATE_HOME_ENV, deriveRealVerifyHcSession, deriveRealVerifyRuntimeDir,
+  XDG_RUNTIME_DIR_ENV, XDG_STATE_HOME_ENV, deriveIsolatedPort, deriveRealVerifyHcSession, deriveRealVerifyRuntimeDir,
 } from "@orca-board/host-runtime";
 import { z } from "zod";
 import { defaultReadPsTable, isZombieStat } from "../ios-sim-check/process-tree.ts";
@@ -17,6 +17,7 @@ const INSTANCE_RECORD_FILE = "instance.json";
 const SHUTDOWN_GRACE_BUFFER_MS = 1_000;
 const TERMINATE_POLL_MS = 50;
 const KILL_WAIT_MS = 1_000;
+export const PORT_RELEASE_TIMEOUT_MS = 3_000;
 const SLEEP_GATE = new Int32Array(new SharedArrayBuffer(4));
 
 const isErrorCode = (err: unknown, code: string): boolean => err instanceof Error && "code" in err && err.code === code;
@@ -85,6 +86,7 @@ export interface InstanceDeps {
   readonly inspectProcess?: (pid: number, role: VerifyProcessRole, expected?: ProcessExpectation) => VerifyProcessMatch;
   readonly pathExists?: (targetPath: string) => boolean;
   readonly signalPid?: (pid: number, signal: NodeJS.Signals) => boolean;
+  readonly isPortListening?: (port: number) => Promise<boolean>;
   readonly stopSession?: (plan: { readonly hcSession: string; readonly verifyEnv: Readonly<Record<string, string | undefined>> }) => Promise<HcStopResult>;
   readonly cleanRuntimeDir?: (runtimeDir: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
   readonly waitMs?: (ms: number) => Promise<void>;
@@ -242,6 +244,10 @@ const resolveProcessInspector = (
   }
   return deps?.checkPidAlive !== undefined ? () => "match" : inspectVerifyProcess;
 };
+
+/** Like the inspector above: a caller that fakes the processes is in a made-up world, so no real port is dialled. */
+const resolvePortProbe = (deps?: Pick<InstanceDeps, "checkPidAlive" | "isPortListening">): ((port: number) => Promise<boolean>) =>
+  deps?.isPortListening ?? (deps?.checkPidAlive !== undefined ? () => Promise.resolve(false) : isPortListening);
 
 export const instanceRecordPath = (instanceDir: string): string => join(instanceDir, INSTANCE_RECORD_FILE);
 
@@ -420,6 +426,72 @@ export function stopRecordedInstanceProcesses(
   });
 }
 
+export type OwnRecordStatus =
+  | { readonly kind: "ok"; readonly record: InstanceRecord }
+  | { readonly kind: "missing" }
+  | { readonly kind: "unknown"; readonly detail: string };
+
+/** The record in `instanceDir`, only when it can be read and names this instance; nothing else may be acted on. */
+export async function readOwnInstanceRecord(instanceDir: string): Promise<OwnRecordStatus> {
+  const status = await readInstanceRecordStatus(instanceDir);
+  if (status.kind === "missing") return status;
+  const recPath = instanceRecordPath(instanceDir);
+  if (status.kind === "corrupt") return { kind: "unknown", detail: `unreadable instance record "${recPath}" (${status.reason})` };
+  if (status.record.instanceName !== basename(instanceDir)) {
+    return { kind: "unknown", detail: `instance record "${recPath}" belongs to instance ${status.record.instanceName}` };
+  }
+  return status;
+}
+
+export type InstancePresence =
+  | { readonly state: "gone" }
+  | { readonly state: "present" | "unknown"; readonly detail: string };
+
+type PresenceDeps = Pick<InstanceDeps, "nowMs" | "waitMs" | "checkPidAlive" | "checkProcessMatches" | "inspectProcess" | "isPortListening">;
+
+/**
+ * The one answer to "is this instance still there?", asked before its record or directory is overwritten or removed.
+ * Only "gone" allows that: any recorded process that is ours, or its port still listening, is "present";
+ * anything that cannot be read or does not add up is "unknown" and is to be treated as present.
+ */
+export async function judgeInstancePresence(instanceDir: string, deps?: PresenceDeps): Promise<InstancePresence> {
+  const own = await readOwnInstanceRecord(instanceDir);
+  if (own.kind === "missing") return { state: "gone" };
+  if (own.kind === "unknown") return { state: "unknown", detail: own.detail };
+  const { record } = own;
+  const processes = classifyTargets(buildProcessTargets(record), {
+    checkPidAlive: deps?.checkPidAlive ?? isProcessAlive,
+    inspectProcess: resolveProcessInspector(deps),
+  });
+  // A record written before ports were recorded can only have meant the instance's default port; null means "no fixed port".
+  const port = record.port === undefined ? deriveIsolatedPort(instanceDir) : record.port;
+  const portOpen = port !== null && (await resolvePortProbe(deps)(port));
+  if (processes.alive.length === 0 && processes.failures.length === 0 && !portOpen) return { state: "gone" };
+  const found = [
+    ...processes.alive.map((t) => `${t.role} pid=${String(t.pid)} is still running`),
+    ...processes.failures.map((f) => `${f.role} pid=${String(f.pid)} cannot be identified`),
+    ...(port === null ? [] : [`port ${String(port)} is ${portOpen ? "still" : "not"} listening`]),
+  ];
+  return { state: processes.alive.length > 0 || portOpen ? "present" : "unknown", detail: found.join("; ") };
+}
+
+/** Asks again until the instance is gone or `timeoutMs` passed, for processes that were just stopped to release their port. */
+export async function waitForInstanceGone(instanceDir: string, timeoutMs: number, deps?: PresenceDeps): Promise<InstancePresence> {
+  const nowMs = deps?.nowMs ?? Date.now;
+  const deadline = nowMs() + timeoutMs;
+  let presence = await judgeInstancePresence(instanceDir, deps);
+  while (presence.state !== "gone" && nowMs() < deadline) {
+    await (deps?.waitMs ?? defaultWaitMs)(TERMINATE_POLL_MS);
+    presence = await judgeInstancePresence(instanceDir, deps);
+  }
+  return presence;
+}
+
+export function describeStillThere(instanceName: string, presence: Exclude<InstancePresence, { state: "gone" }>): string {
+  const subject = presence.state === "present" ? `instance ${instanceName} is still there` : `cannot tell whether instance ${instanceName} is gone`;
+  return `${subject} (${presence.detail})`;
+}
+
 async function readRealVerifyRoot(verifyRoot: string): Promise<string | null> {
   let rootStat;
   try {
@@ -440,30 +512,47 @@ interface SweepSingleContext {
   readonly inspectProcess: (pid: number, role: VerifyProcessRole, expected?: ProcessExpectation) => VerifyProcessMatch;
   readonly pathExists: (targetPath: string) => boolean;
   readonly signalPid: (pid: number, signal: NodeJS.Signals) => boolean;
+  readonly isPortListening: (port: number) => Promise<boolean>;
   readonly stopSession: NonNullable<InstanceDeps["stopSession"]>;
   readonly cleanRuntimeDir: NonNullable<InstanceDeps["cleanRuntimeDir"]>;
   readonly waitMs: (ms: number) => Promise<void>;
   readonly writeStderr: (line: string) => void;
 }
 
+/** Non-null when the sweep must not stop anything: the entry that wrote the record still runs it, or may. */
+function heldByItsEntry(name: string, record: InstanceRecord, ctx: SweepSingleContext): "skipped" | "failed" | null {
+  if (!ctx.checkPidAlive(record.pid)) return null;
+  const entryIdentity = ctx.inspectProcess(record.pid, "entry", { startTime: record.pidStartTime ?? null, instanceName: record.instanceName });
+  if (entryIdentity === "unknown") {
+    ctx.writeStderr(`[verify:real] stale sweep could not verify entry pid=${String(record.pid)} for ${name}; leaving instance untouched\n`);
+    return "failed";
+  }
+  return entryIdentity === "match" && ctx.pathExists(record.cwd) ? "skipped" : null;
+}
+
 async function sweepSingleEntry(name: string, ctx: SweepSingleContext): Promise<"removed" | "skipped" | "failed"> {
   const instanceDir = await resolveSafeDirInsideRoot(ctx.verifyRoot, ctx.realRoot, name);
   if (instanceDir === null) return "skipped";
-  const record = await readInstanceRecord(instanceDir);
-  if (record === null) return "skipped";
-  if (ctx.checkPidAlive(record.pid)) {
-    const entryIdentity = ctx.inspectProcess(record.pid, "entry", { startTime: record.pidStartTime ?? null, instanceName: record.instanceName });
-    if (entryIdentity === "unknown") {
-      ctx.writeStderr(`[verify:real] stale sweep could not verify entry pid=${String(record.pid)} for ${name}; leaving instance untouched\n`);
-      return "failed";
-    }
-    if (entryIdentity === "match" && ctx.pathExists(record.cwd)) return "skipped";
+  const own = await readOwnInstanceRecord(instanceDir);
+  if (own.kind === "missing") return "skipped";
+  if (own.kind === "unknown") {
+    ctx.writeStderr(`[verify:real] stale sweep leaving "${instanceDir}" untouched: ${own.detail}\n`);
+    return "failed";
   }
-
+  const { record } = own;
+  const held = heldByItsEntry(name, record, ctx);
+  if (held !== null) return held;
   const term = await terminateProcessTree(record, ctx);
   if (!term.ok) {
     const summary = term.failures.map((f) => `${f.role} pid=${String(f.pid)} (${f.reason})`).join("; ");
     ctx.writeStderr(`[verify:real] stale sweep could not stop recorded process(es) for ${name}: ${summary}\n`);
+    return "failed";
+  }
+  const presence = term.signaledPids.length > 0
+    ? await waitForInstanceGone(instanceDir, PORT_RELEASE_TIMEOUT_MS, ctx)
+    : await judgeInstancePresence(instanceDir, ctx);
+  if (presence.state !== "gone") {
+    ctx.writeStderr(`[verify:real] stale sweep keeping "${instanceDir}": ${describeStillThere(name, presence)}\n`);
     return "failed";
   }
   const stopRes = await ctx.stopSession({ hcSession: record.hcSession, verifyEnv: buildStopEnvForRecord(instanceDir, record, ctx.baseEnv) });
@@ -496,6 +585,7 @@ export async function sweepStaleInstances(
     inspectProcess: resolveProcessInspector(options.deps),
     pathExists: options.deps?.pathExists ?? existsSync,
     signalPid: options.deps?.signalPid ?? defaultSignalPid,
+    isPortListening: resolvePortProbe(options.deps),
     stopSession: options.deps?.stopSession ?? stopHerdrCoreSession,
     cleanRuntimeDir: options.deps?.cleanRuntimeDir ?? cleanSafeOwnedRuntimeDir,
     waitMs: options.deps?.waitMs ?? defaultWaitMs,

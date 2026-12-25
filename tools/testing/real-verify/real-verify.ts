@@ -7,10 +7,10 @@ import { HC_SESSION_ENV, XDG_RUNTIME_DIR_ENV, XDG_STATE_HOME_ENV } from "@orca-b
 import { build as viteBuild } from "vite";
 import { assertSafeOwnedRuntimeDir, cleanSafeOwnedRuntimeDir, ensureSafeOwnedRuntimeDir, stopHerdrCoreSession } from "./real-verify-hc.ts";
 import {
-  TERMINATE_GRACE_MS, checkVerifyProcessState, findDirectChildPid, formatListedInstanceLine, instanceRecordPath,
-  isPortListening, listVerifyInstances, readInstanceRecordStatus, readProcessStartTime,
-  removeInstanceRecord, stopRecordedInstanceProcesses, sweepStaleInstances, withDiscoveredServerPid,
-  writeInstanceRecord, type InstanceRecord,
+  PORT_RELEASE_TIMEOUT_MS, TERMINATE_GRACE_MS, describeStillThere, findDirectChildPid, formatListedInstanceLine,
+  instanceRecordPath, judgeInstancePresence, listVerifyInstances, readOwnInstanceRecord, readProcessStartTime,
+  removeInstanceRecord, stopRecordedInstanceProcesses, sweepStaleInstances, waitForInstanceGone,
+  withDiscoveredServerPid, writeInstanceRecord, type InstanceRecord,
 } from "./real-verify-instances.ts";
 import { buildBoardUnlessFresh } from "./real-verify-board-build.ts";
 import { VERIFY_CACHE_SUBDIR, planRealVerifyRun, type RealVerifyPlan } from "./real-verify-plan.ts";
@@ -19,8 +19,6 @@ const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const BOARD_ROOT = resolve(REPO_ROOT, "apps", "board");
 const CLI_BIN_PATH = resolve(REPO_ROOT, "apps", "cli", "src", "bin.ts");
 const FORWARD_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
-const PORT_RELEASE_TIMEOUT_MS = 3_000;
-const PORT_POLL_MS = 50;
 const SERVER_DISCOVERY_POLL_MS = 100;
 const SERVER_DISCOVERY_MAX_POLLS = 150;
 
@@ -100,7 +98,8 @@ function buildInstanceRecord(plan: RealVerifyPlan, startedAt: string, pids: Trac
     xdgRuntimeDir: plan.verifyEnv[XDG_RUNTIME_DIR_ENV] ?? null,
     startedAt,
     updatedAt: new Date().toISOString(),
-    port: plan.port,
+    // `--port 0` lets the system pick: there is no fixed port to record.
+    port: plan.port > 0 ? plan.port : null,
     pidStartTime: pids.pidStartTime,
     cliStartTime: pids.cliStartTime,
     serverPid: pids.serverPid,
@@ -164,43 +163,23 @@ function writeIgnoredHcSessionNotice(plan: RealVerifyPlan): void {
   }
 }
 
-const PORT_SLEEP_GATE = new Int32Array(new SharedArrayBuffer(4));
-
-async function waitForPortReleased(port: number, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (await isPortListening(port)) {
-    if (Date.now() >= deadline) return false;
-    Atomics.wait(PORT_SLEEP_GATE, 0, 0, PORT_POLL_MS);
-  }
-  return true;
-}
-
-type ForegroundStopOutcome =
-  | { readonly ok: true; readonly portToCheck: number | null }
-  | { readonly ok: false };
-
-async function stopInstanceForegroundProcesses(plan: RealVerifyPlan): Promise<ForegroundStopOutcome> {
-  const status = await readInstanceRecordStatus(plan.instanceDir);
-  if (status.kind === "missing") return { ok: true, portToCheck: null };
-  if (status.kind === "corrupt") {
-    const recPath = instanceRecordPath(plan.instanceDir);
+/** Stops the recorded processes whose identity checks out; false when the directory must be kept. */
+async function stopInstanceForegroundProcesses(plan: RealVerifyPlan): Promise<boolean> {
+  const own = await readOwnInstanceRecord(plan.instanceDir);
+  if (own.kind === "missing") return true;
+  if (own.kind === "unknown") {
     process.stderr.write(
-      `[verify:real] unreadable instance record "${recPath}" for instance ${plan.instanceName} (${status.reason}); keeping instance directory "${plan.instanceDir}". Verify no processes for this instance are running, stop them if needed, delete "${recPath}", and retry --clean\n`,
+      `[verify:real] cannot tell whether instance ${plan.instanceName} is gone (${own.detail}); keeping instance directory "${plan.instanceDir}". Verify no processes for this instance are running, stop them if needed, delete "${instanceRecordPath(plan.instanceDir)}", and retry --clean\n`,
     );
-    return { ok: false };
+    return false;
   }
-  const { record } = status;
-  if (record.instanceName !== plan.instanceName) return { ok: true, portToCheck: null };
-  const effectiveRecord = withDiscoveredServerPid(record);
-  const termResult = await stopRecordedInstanceProcesses(effectiveRecord);
-  if (!termResult.ok) {
-    const summary = termResult.failures
-      .map((f) => `${f.role} pid=${String(f.pid)} (${f.reason}: ${f.detail})`)
-      .join("; ");
-    process.stderr.write(`[verify:real] failed to stop recorded process(es) for instance ${plan.instanceName}: ${summary}; keeping instance directory "${plan.instanceDir}" so you can retry --clean\n`);
-    return { ok: false };
-  }
-  return { ok: true, portToCheck: effectiveRecord.port ?? null };
+  const termResult = await stopRecordedInstanceProcesses(withDiscoveredServerPid(own.record));
+  if (termResult.ok) return true;
+  const summary = termResult.failures
+    .map((f) => `${f.role} pid=${String(f.pid)} (${f.reason}: ${f.detail})`)
+    .join("; ");
+  process.stderr.write(`[verify:real] failed to stop recorded process(es) for instance ${plan.instanceName}: ${summary}; port ${String(own.record.port ?? plan.port)}; keeping instance directory "${plan.instanceDir}" so you can retry --clean\n`);
+  return false;
 }
 
 async function runClean(plan: RealVerifyPlan): Promise<number> {
@@ -212,12 +191,12 @@ async function runClean(plan: RealVerifyPlan): Promise<number> {
   }
   process.stderr.write(`[verify:real] clean instance=${plan.instanceName} dir=${plan.instanceDir} service=${plan.serviceName} session=${plan.hcSession}\n`);
   writeIgnoredHcSessionNotice(plan);
-  const stopOutcome = await stopInstanceForegroundProcesses(plan);
-  if (!stopOutcome.ok) return 1;
+  if (!(await stopInstanceForegroundProcesses(plan))) return 1;
   const uninstallCode = await spawnOrcaCli(["service", "uninstall"], plan.verifyEnv);
   if (uninstallCode !== 0) return uninstallCode;
-  if (stopOutcome.portToCheck !== null && !(await waitForPortReleased(stopOutcome.portToCheck, PORT_RELEASE_TIMEOUT_MS))) {
-    process.stderr.write(`[verify:real] port ${String(stopOutcome.portToCheck)} for instance ${plan.instanceName} is still listening; keeping instance directory "${plan.instanceDir}" so you can retry --clean\n`);
+  const presence = await waitForInstanceGone(plan.instanceDir, PORT_RELEASE_TIMEOUT_MS);
+  if (presence.state !== "gone") {
+    process.stderr.write(`[verify:real] ${describeStillThere(plan.instanceName, presence)}; keeping instance directory "${plan.instanceDir}" so you can retry --clean\n`);
     return 1;
   }
   const stopResult = await stopHerdrCoreSession(plan);
@@ -276,61 +255,46 @@ function startServerPidDiscovery(cliPid: number, onFound: (serverPid: number) =>
   };
 }
 
-async function checkCanTakeOverRecord(plan: RealVerifyPlan): Promise<"takeover" | "delegate" | "refuse"> {
-  const status = await readInstanceRecordStatus(plan.instanceDir);
-  if (status.kind === "corrupt") {
-    const recPath = instanceRecordPath(plan.instanceDir);
-    process.stderr.write(`[verify:real] unreadable instance record "${recPath}" for instance ${plan.instanceName} (${status.reason}); refusing to overwrite it\n`);
-    return "refuse";
-  }
-  const existing = status.kind === "ok" ? status.record : null;
-  if (existing === null || existing.pid === process.pid) return "takeover";
-  const entryState = checkVerifyProcessState(existing.pid, "entry", { startTime: existing.pidStartTime ?? null, instanceName: existing.instanceName });
-  if (entryState === "unknown") {
-    process.stderr.write(`[verify:real] could not verify existing entry pid=${String(existing.pid)} for instance ${plan.instanceName}; refusing to overwrite instance record "${instanceRecordPath(plan.instanceDir)}"\n`);
-    return "refuse";
-  }
-  return entryState === "match" ? "delegate" : "takeover";
-}
-
-async function finishTrackedServe(plan: RealVerifyPlan, lastPids: TrackedPids): Promise<void> {
+/** False (and nothing kept) when the instance, processes or port, is still there; says what is left. */
+async function finishTrackedServe(plan: RealVerifyPlan): Promise<boolean> {
   const stopResult = await stopHerdrCoreSession(plan);
   if (stopResult.kind === "failed") {
     process.stderr.write(`[verify:real] failed to stop herdr-core session ${plan.hcSession} (${stopResult.reason})\n`);
-    return;
+    return false;
   }
   if (stopResult.kind === "skipped") {
     process.stderr.write(`[verify:real] hc binary "${stopResult.hcBin}" not found; skipping herdr-core stop for session ${plan.hcSession}\n`);
   }
-  const serverState = lastPids.serverPid !== null
-    ? checkVerifyProcessState(lastPids.serverPid, "server", { startTime: lastPids.serverStartTime })
-    : "dead";
-  if (serverState === "match" || serverState === "unknown") {
-    process.stderr.write(`[verify:real] server pid=${String(lastPids.serverPid)} for instance ${plan.instanceName} is still running (${serverState}); keeping instance record "${instanceRecordPath(plan.instanceDir)}" so --clean can stop it\n`);
-    return;
+  const presence = await waitForInstanceGone(plan.instanceDir, PORT_RELEASE_TIMEOUT_MS);
+  if (presence.state !== "gone") {
+    process.stderr.write(`[verify:real] ${describeStillThere(plan.instanceName, presence)}; keeping instance record "${instanceRecordPath(plan.instanceDir)}" so --clean can stop it\n`);
+    return false;
   }
   await removeInstanceRecord(plan.instanceDir);
+  return true;
 }
 
 async function runTrackedServe(plan: RealVerifyPlan): Promise<number> {
-  const takeover = await checkCanTakeOverRecord(plan);
-  if (takeover === "refuse") return 1;
-  if (takeover === "delegate") return spawnOrcaCli(plan.orcaArgs, plan.verifyEnv);
+  const before = await judgeInstancePresence(plan.instanceDir);
+  if (before.state !== "gone") {
+    process.stderr.write(`[verify:real] ${describeStillThere(plan.instanceName, before)}; not starting another serve over its record "${instanceRecordPath(plan.instanceDir)}". Run --clean --instance ${plan.instanceName} first\n`);
+    return 1;
+  }
   const startedAt = new Date().toISOString();
   const pidStartTime = readProcessStartTime(process.pid);
-  let lastPids: TrackedPids = { pidStartTime, cliPid: null, cliStartTime: null, serverPid: null, serverStartTime: null };
-  const queueWrite = (prev: Promise<void>, pids: TrackedPids): Promise<void> => {
-    lastPids = pids;
-    return prev.then(() => writeInstanceRecord(plan.instanceDir, buildInstanceRecord(plan, startedAt, pids))).catch((err: unknown) => {
+  const initialPids: TrackedPids = { pidStartTime, cliPid: null, cliStartTime: null, serverPid: null, serverStartTime: null };
+  const queueWrite = (prev: Promise<void>, pids: TrackedPids): Promise<void> =>
+    prev.then(() => writeInstanceRecord(plan.instanceDir, buildInstanceRecord(plan, startedAt, pids))).catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
       process.stderr.write(`[verify:real] failed to update instance record: ${msg}\n`);
     });
-  };
-  await writeInstanceRecord(plan.instanceDir, buildInstanceRecord(plan, startedAt, lastPids));
+  await writeInstanceRecord(plan.instanceDir, buildInstanceRecord(plan, startedAt, initialPids));
   let pendingWrite: Promise<void> = Promise.resolve();
   let stopDiscovery: () => void = () => undefined;
+  let exitCode: number;
+  let gone: boolean;
   try {
-    return await spawnOrcaCli(plan.orcaArgs, plan.verifyEnv, (cliPid) => {
+    exitCode = await spawnOrcaCli(plan.orcaArgs, plan.verifyEnv, (cliPid) => {
       const cliStartTime = readProcessStartTime(cliPid);
       pendingWrite = queueWrite(pendingWrite, { pidStartTime, cliPid, cliStartTime, serverPid: null, serverStartTime: null });
       stopDiscovery = startServerPidDiscovery(cliPid, (serverPid) => {
@@ -341,8 +305,9 @@ async function runTrackedServe(plan: RealVerifyPlan): Promise<number> {
   } finally {
     stopDiscovery();
     await pendingWrite;
-    await finishTrackedServe(plan, lastPids);
+    gone = await finishTrackedServe(plan);
   }
+  return !gone && exitCode === 0 ? 1 : exitCode;
 }
 
 async function runRealVerifyCli(
