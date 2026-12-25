@@ -49,15 +49,23 @@ function doesDraftMatchPendingSend(
 export function resolveOutboundSendTicket(
   existing: HandoffPendingSend | null,
   draft: OutboundDraftPayload,
+  baselineOwnerBlockIds?: readonly string[],
 ): HandoffPendingSend {
   const matched = existing !== null && doesDraftMatchPendingSend(existing, draft);
   const messageId = matched ? existing.messageId : generateOutboundMessageId();
   const sentAtMs = matched && existing.sentAtMs !== undefined ? existing.sentAtMs : Date.now();
+  const nextBaseline =
+    matched && existing.baselineOwnerBlockIds !== undefined
+      ? existing.baselineOwnerBlockIds
+      : baselineOwnerBlockIds;
   return {
     messageId,
     text: draft.text,
     quotes: draft.quotes.map((q) => ({ text: q.text, fromCode: q.fromCode })),
     imageIds: [...draft.imageIds],
     sentAtMs,
+    ...(nextBaseline !== undefined && nextBaseline.length > 0
+      ? { baselineOwnerBlockIds: [...nextBaseline] }
+      : {}),
   };
 }

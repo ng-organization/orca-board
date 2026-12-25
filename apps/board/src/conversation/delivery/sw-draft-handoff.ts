@@ -29,6 +29,7 @@ const HandoffPendingSendSchema = z.object({
   quotes: z.array(HandoffQuoteSchema),
   imageIds: z.array(ImageAttachmentIdSchema),
   sentAtMs: z.number().nonnegative().optional(),
+  baselineOwnerBlockIds: z.array(z.string()).optional(),
 });
 
 export type HandoffPendingSend = z.infer<typeof HandoffPendingSendSchema>;
@@ -69,6 +70,8 @@ const HandoffOutboundEntrySchema = z.object({
   status: z.enum(["retrying", "failed"]),
   failureCode: HandoffFailureCodeSchema.optional(),
   startedAtMs: z.number().nonnegative(),
+  sentAtMs: z.number().nonnegative().optional(),
+  baselineOwnerBlockIds: z.array(z.string()).optional(),
 });
 
 export type HandoffOutboundEntry = z.infer<typeof HandoffOutboundEntrySchema>;
