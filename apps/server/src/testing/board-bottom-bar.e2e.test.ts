@@ -1,6 +1,6 @@
 import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { expandCollapsedProjects, withBoardBrowserContext } from "../board-browser-test-fixture.ts";
+import { withBoardBrowserContext } from "../board-browser-test-fixture.ts";
 import { settleFrames } from "../board-composer-test-fixture.ts";
 import { dispatchRealTouchSwipe } from "../board-swipe-open-drawer-test-fixture.ts";
 import { U15_SAFE_BOTTOM_PX, U15_SAFE_TOP_PX, setMockVisualViewportHeight, setSafeAreaInsets } from "../board-u15-test-fixture.ts";
@@ -8,6 +8,7 @@ import {
   DESKTOP, PHONE, buildWiredPage, drawerBar, measureBar, measurePopup, pageBar, popupOf, readPageEnd, settleMotion, showWiredBar,
   startBottomBarBoard, tapIn, tapInMore, type BottomBarBoard, type MeasuredBar, type MeasuredPopup,
 } from "./board-bottom-bar-test-fixture.ts";
+import { TOUR, goOnTour, openFromList } from "./board-bottom-bar-tour-test-fixture.ts";
 
 // 底栏重新排（甲）里要真排版、真手指、真浏览器才看得出的部分：标准 1–8。手机开 hasTouch，一律 .tap()。
 // 按钮和顺序、每种页有没有底栏、从每一页到每一页、焦点，在 apps/board/src/agents/shell/ 和 apps/board/src/testing/sidebar-tabs/BoardApp.bottom-bar.test.tsx。
@@ -44,39 +45,6 @@ function expectPhoneRow(bar: MeasuredBar, ids: readonly string[], where: string)
     expect.soft(b.box.left, `${name}不压着左边那个`).toBeGreaterThanOrEqual(previousRight - 0.5);
     expect.soft(b.box.right, `${name}没超出底栏和屏幕`).toBeLessThanOrEqual(Math.min(bar.box.right, bar.viewportWidth) + 0.5);
   });
-}
-
-/** 从手机的满屏列表打开第一个 AI 的对话，或那个普通终端。 */
-async function openFromList(page: Page, kind: "agent" | "terminal"): Promise<void> {
-  const list = page.getByTestId("project-list").filter({ visible: true });
-  await expandCollapsedProjects(list);
-  if (kind === "agent") {
-    await list.getByText("ai-1", { exact: true }).tap();
-    await page.getByTestId("conversation-view").waitFor({ state: "visible" });
-  } else {
-    const group = list.locator('[data-testid^="plain-terminals-toggle-"]');
-    if ((await group.getAttribute("aria-expanded")) !== "true") await group.tap();
-    await list.getByText("plain-shell", { exact: true }).tap();
-    await page.getByTestId("terminal-screen-view").waitFor({ state: "visible" });
-  }
-  await settleMotion(page);
-}
-
-/** 工单页上把第一个项目展开，等工单一条条列出来（已经在工单页）。 */
-async function showIssueRows(page: Page): Promise<Locator> {
-  const issues = page.getByTestId("sidebar-issues-page").filter({ visible: true });
-  const row = issues.getByRole("button", { name: /#1\b/u }).first();
-  await issues.locator("h3 button").first().waitFor({ state: "visible" });
-  const collapsed = issues.locator('h3 button[aria-expanded="false"]').first();
-  if ((await collapsed.count()) > 0) await collapsed.tap();
-  await row.waitFor({ state: "visible" });
-  return row;
-}
-
-async function openFirstIssue(page: Page): Promise<void> {
-  await (await showIssueRows(page)).tap();
-  await page.getByTestId("issue-detail-view").waitFor({ state: "visible" });
-  await expect.poll(() => page.getByTestId("issue-detail-view").innerText()).toContain("Closing comment");
 }
 
 async function eachPhoneWidth(page: Page, run: (width: number) => Promise<void>): Promise<void> {
@@ -229,24 +197,6 @@ it("标准 1、4 手机：从抽屉里点开「更多」也是整屏宽的一层
   await page.getByTestId("devices-view").waitFor({ state: "visible" });
   await expectFocusOnMore(pageBar(page), "从抽屉选了设备");
 });
-
-const TOUR = [
-  ["project-list", null], ["sidebar-issues-page", "issues-open-button"], ["issue-detail-view", null], ["sidebar-ci-page", "ci-open-button"],
-  ["quota-page", "quota-open-button"], ["devices-view", "devices-open-button"], ["recent-errors-page", null],
-] as const;
-
-async function goOnTour(page: Page, mark: string, entry: string | null): Promise<void> {
-  if (mark === "issue-detail-view") await openFirstIssue(page);
-  else if (mark === "recent-errors-page") {
-    await tapIn(pageBar(page), "conversations-open-button");
-    await page.getByTestId("recent-errors-open-button").tap();
-  } else if (entry === "issues-open-button") {
-    await tapIn(pageBar(page), entry);
-    await showIssueRows(page);
-  } else if (entry !== null) await tapInMore(pageBar(page), entry);
-  await page.getByTestId(mark).filter({ visible: true }).first().waitFor({ state: "visible" });
-  await settleMotion(page);
-}
 
 it("标准 2、3 手机：用手指走遍每一页，滚到底最后一段字都在底栏上面、没被盖住，底部安全区只让一次；浏览器后退照旧", async () => {
   const page = await sharedBoard().openPhone();

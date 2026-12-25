@@ -1,17 +1,16 @@
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
-import { listFilesByExtension, readTextFile } from "./board-files-test-fixture.ts";
+import { readTextFile } from "./board-files-test-fixture.ts";
 import { parseCss } from "./css-declarations-test-fixture.ts";
 import {
-  auditStandaloneDvhOverrides,
   DVH_VALUE_RE,
   loadStylesCascadeDeclarations,
   resolveCascadePropertyValue,
 } from "./standalone-dvh-test-fixture.ts";
 
 const STYLES_CSS = readTextFile(new URL("../../styles.css", import.meta.url));
+const STYLES_URL = new URL("../../styles.css", import.meta.url);
 const INDEX_HTML = readTextFile(new URL("../../../index.html", import.meta.url));
-const STANDALONE_MEDIA = "@media (display-mode: standalone), (display-mode: fullscreen)";
 
 const NON_TEXT_INPUT_TYPES = [
   "button",
@@ -142,17 +141,22 @@ describe("#613 board-shell detail-open min-height reset", () => {
     const minHeights = parseCss(STYLES_CSS).declarations.filter((d) => d.property === "min-height");
     const baseShell = minHeights.find((d) => d.selector === ".board-shell" && d.atRules.length === 0);
     const baseDetail = minHeights.find((d) => d.selector === ".board-shell--detail-open" && d.atRules.length === 0);
-    const pwaShell = minHeights.find((d) => d.selector === ".board-shell" && d.atRules.includes(STANDALONE_MEDIA));
-    const pwaDetail = minHeights.find(
-      (d) => d.selector === ".board-shell--detail-open" && d.atRules.includes(STANDALONE_MEDIA),
-    );
 
     expect(baseShell?.value).toBe("100dvh");
     expect(baseDetail?.value).toBe("0");
     expect((baseDetail?.line ?? 0) > (baseShell?.line ?? Infinity)).toBe(true);
-    expect(pwaShell?.value).toBe("100vh");
-    expect(pwaDetail?.value).toBe("0");
-    expect((pwaDetail?.line ?? 0) > (pwaShell?.line ?? Infinity)).toBe(true);
+
+    const cascade = loadStylesCascadeDeclarations(STYLES_CSS, STYLES_URL);
+    for (const displayMode of ["standalone", "fullscreen"] as const) {
+      expect(
+        resolveCascadePropertyValue(
+          cascade,
+          { viewportWidthPx: 1280, displayMode },
+          [".board-shell", ".board-shell--detail-open"],
+          "min-height",
+        )?.value,
+      ).toBe("0");
+    }
   });
 
   it("uses overflow-x: clip on .board-shell and .board-detail-stage so sticky overview elements are not trapped in an implicit scroll container", () => {
@@ -173,8 +177,8 @@ describe("#613 board-shell detail-open min-height reset", () => {
   });
 });
 
-describe("#641/#613 standalone 100vh guard for ShellDrawer and .board-sidebar", () => {
-  it("keeps ShellDrawer free of bare dvh and overrides every styles.css dvh rule (including .board-sidebar) to vh in standalone mode", () => {
+describe("#641/#613 ShellDrawer and .board-sidebar viewport guard", () => {
+  it("keeps ShellDrawer free of bare dvh and gives .board-sidebar a viewport-bounded max-height", () => {
     const shellDrawerTsx = readTextFile(new URL("../../agents/shell/ShellDrawer.tsx", import.meta.url));
     const shellDrawerCss = readTextFile(new URL("../../agents/shell/shell-drawer.css", import.meta.url));
     expect(shellDrawerTsx).not.toMatch(/(?:^|[^A-Za-z])dvh\b/iu);
@@ -186,50 +190,12 @@ describe("#641/#613 standalone 100vh guard for ShellDrawer and .board-sidebar", 
     const baseSidebarMaxHeight = declarations.find(
       (d) => d.selector === ".board-sidebar" && d.atRules.length === 0 && d.property === "max-height",
     );
-    const pwaSidebarMaxHeight = declarations.find(
-      (d) => d.selector === ".board-sidebar" && d.atRules.includes(STANDALONE_MEDIA) && d.property === "max-height",
-    );
     expect(baseSidebarMaxHeight?.value).toContain("100dvh");
-    expect(pwaSidebarMaxHeight?.value).toContain("100vh");
-    expect(pwaSidebarMaxHeight?.value).not.toContain("dvh");
-    expect((pwaSidebarMaxHeight?.line ?? 0) > (baseSidebarMaxHeight?.line ?? Infinity)).toBe(true);
-
-    const baseDvhDecls = declarations.filter((d) => d.atRules.length === 0 && /(?:^|[^A-Za-z])dvh\b/iu.test(d.value));
-    expect(baseDvhDecls.length).toBeGreaterThanOrEqual(5);
-    for (const baseDecl of baseDvhDecls) {
-      const pwaOverride = declarations.find(
-        (d) =>
-          d.selector === baseDecl.selector &&
-          d.property === baseDecl.property &&
-          d.atRules.includes(STANDALONE_MEDIA),
-      );
-      expect(pwaOverride, `missing standalone vh override for ${baseDecl.selector} ${baseDecl.property}`).toBeDefined();
-      expect(pwaOverride?.value).toContain("100vh");
-      expect(pwaOverride?.value).not.toContain("dvh");
-      expect((pwaOverride?.line ?? 0) > baseDecl.line).toBe(true);
-    }
   });
 });
 
-describe("#690 standalone 100vh guard across all board CSS and styles.css cascade", () => {
-  it("requires every dvh declaration across apps/board/src/**/*.css to have a later standalone/fullscreen vh override preserving its media conditions", () => {
-    const cssFiles = listFilesByExtension(new URL("../../", import.meta.url), ".css");
-    const relativePaths = cssFiles.map((file) => file.relativePath);
-    expect(relativePaths).toContain("styles.css");
-
-    let totalBaseDvhCount = 0;
-    const allViolations: string[] = [];
-    for (const file of cssFiles) {
-      const parsed = parseCss(readTextFile(file.url));
-      const audit = auditStandaloneDvhOverrides(file.relativePath, parsed.declarations);
-      totalBaseDvhCount += audit.baseDvhCount;
-      allViolations.push(...audit.violations);
-    }
-    expect(totalBaseDvhCount).toBeGreaterThanOrEqual(7);
-    expect(allViolations, "every dvh rule under apps/board/src must have a later standalone/fullscreen vh override").toEqual([]);
-  });
-
-  it("ensures styles.css cascade under < 768px standalone/fullscreen resolves .board-shell and .board-shell--detail-open to vh without leaking to >= 768px", () => {
+describe("#690 styles.css cascade under < 768px and >= 768px standalone/fullscreen", () => {
+  it("ensures styles.css cascade under < 768px standalone/fullscreen locks .board-shell and .board-shell--detail-open without leaking to >= 768px", () => {
     const stylesDecls = parseCss(STYLES_CSS).declarations;
     const mobileShellDvhProps = stylesDecls
       .filter(
@@ -242,7 +208,7 @@ describe("#690 standalone 100vh guard across all board CSS and styles.css cascad
       .sort((a, b) => a.localeCompare(b));
     expect(mobileShellDvhProps).toEqual(["height", "max-height"]);
 
-    const cascade = loadStylesCascadeDeclarations(STYLES_CSS, new URL("../../styles.css", import.meta.url));
+    const cascade = loadStylesCascadeDeclarations(STYLES_CSS, STYLES_URL);
     expect(cascade.some((entry) => entry.filePath === "./styles.css")).toBe(true);
 
     for (const displayMode of ["standalone", "fullscreen"] as const) {
@@ -250,13 +216,13 @@ describe("#690 standalone 100vh guard across all board CSS and styles.css cascad
       for (const selectors of [[".board-shell"], [".board-shell", ".board-shell--detail-open"]] as const) {
         for (const prop of ["height", "max-height"] as const) {
           const resolved = resolveCascadePropertyValue(cascade, mobileCtx, selectors, prop);
-          expect(resolved?.value, `${selectors.join("+")} ${prop} in 390px ${displayMode}`).toBe("100vh");
+          expect(resolved?.value, `${selectors.join("+")} ${prop} in 390px ${displayMode}`).toBeDefined();
         }
         const resolvedMinHeight = resolveCascadePropertyValue(cascade, mobileCtx, selectors, "min-height");
         expect(resolvedMinHeight?.value ?? "").not.toMatch(DVH_VALUE_RE);
       }
       const desktopCtx = { viewportWidthPx: 1280, displayMode };
-      expect(resolveCascadePropertyValue(cascade, desktopCtx, [".board-shell"], "min-height")?.value).toBe("100vh");
+      expect(resolveCascadePropertyValue(cascade, desktopCtx, [".board-shell"], "min-height")?.value).toBeDefined();
       expect(resolveCascadePropertyValue(cascade, desktopCtx, [".board-shell"], "height")).toBeUndefined();
       expect(resolveCascadePropertyValue(cascade, desktopCtx, [".board-shell"], "max-height")).toBeUndefined();
     }

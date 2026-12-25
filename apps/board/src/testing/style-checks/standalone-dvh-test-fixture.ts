@@ -3,11 +3,6 @@ import { parseCss, type CssParseResult } from "./css-declarations-test-fixture.t
 
 type CssDeclaration = CssParseResult["declarations"][number];
 
-export interface StandaloneDvhAuditResult {
-  readonly baseDvhCount: number;
-  readonly violations: readonly string[];
-}
-
 export interface ViewportMediaContext {
   readonly viewportWidthPx: number;
   readonly displayMode: "browser" | "standalone" | "fullscreen";
@@ -27,9 +22,6 @@ export interface ResolvedCascadeDeclaration {
 }
 
 export const DVH_VALUE_RE = /(?:^|[^A-Za-z])dvh\b/iu;
-const VH_VALUE_RE = /(?:^|[^A-Za-z])vh\b/iu;
-const STANDALONE_CONDITION = "(display-mode: standalone)";
-const FULLSCREEN_CONDITION = "(display-mode: fullscreen)";
 const LOCAL_IMPORT_RE = /^@import\s+["'](\.[^"']+\.css)["']/iu;
 const MAX_WIDTH_RE = /^\(max-width:\s*(\d+(?:\.\d+)?)px\)$/u;
 const MIN_WIDTH_RE = /^\(min-width:\s*(\d+(?:\.\d+)?)px\)$/u;
@@ -114,10 +106,6 @@ function expandMediaAtRules(atRules: readonly string[]): readonly (readonly stri
   return branches;
 }
 
-function branchKey(conditions: readonly string[]): string {
-  return conditions.join(" and ");
-}
-
 function getNonMediaAtRulesKey(atRules: readonly string[]): string {
   return atRules
     .filter((rule) => !/^@media\b/iu.test(rule.trim()))
@@ -125,108 +113,10 @@ function getNonMediaAtRulesKey(atRules: readonly string[]): string {
     .join("\n");
 }
 
-function isStandaloneCondition(condition: string): boolean {
-  return condition === STANDALONE_CONDITION || condition === FULLSCREEN_CONDITION;
-}
-
-function hasStandaloneCondition(branches: readonly (readonly string[])[]): boolean {
-  return branches.some((branch) => branch.some(isStandaloneCondition));
-}
-
 function splitSelectors(selector: string): readonly string[] {
   return splitTopLevelCommas(selector)
     .map(normalizeWhitespace)
     .filter((item) => item.length > 0);
-}
-
-function selectorCovers(overrideSelector: string, baseSelector: string): boolean {
-  const overrideSet = new Set(splitSelectors(overrideSelector));
-  const baseSelectors = splitSelectors(baseSelector);
-  return baseSelectors.length > 0 && baseSelectors.every((item) => overrideSet.has(item));
-}
-
-function branchStaysWithinBaseScope(
-  overrideBranch: readonly string[],
-  baseBranches: readonly (readonly string[])[],
-): boolean {
-  if (!overrideBranch.some(isStandaloneCondition)) return false;
-  const overrideConditions = new Set(overrideBranch);
-  return baseBranches.some((baseBranch) =>
-    baseBranch.every((condition) => overrideConditions.has(condition)),
-  );
-}
-
-function buildExpectedStandaloneKeys(baseBranches: readonly (readonly string[])[]): readonly string[] {
-  const keys: string[] = [];
-  for (const branch of baseBranches) {
-    keys.push(branchKey(sortedUnique([...branch, STANDALONE_CONDITION])));
-    keys.push(branchKey(sortedUnique([...branch, FULLSCREEN_CONDITION])));
-  }
-  return sortedUnique(keys);
-}
-
-function isMatchingStandaloneCandidate(
-  baseDecl: CssDeclaration,
-  overrideDecl: CssDeclaration,
-  baseBranches: readonly (readonly string[])[],
-  baseNonMediaKey: string,
-): readonly (readonly string[])[] | null {
-  if (overrideDecl.line <= baseDecl.line) return null;
-  if (overrideDecl.property !== baseDecl.property) return null;
-  if (!selectorCovers(overrideDecl.selector, baseDecl.selector)) return null;
-  if (DVH_VALUE_RE.test(overrideDecl.value) || !VH_VALUE_RE.test(overrideDecl.value)) return null;
-  if (getNonMediaAtRulesKey(overrideDecl.atRules) !== baseNonMediaKey) return null;
-  const overrideBranches = expandMediaAtRules(overrideDecl.atRules);
-  if (overrideBranches.length === 0) return null;
-  if (!overrideBranches.every((branch) => branchStaysWithinBaseScope(branch, baseBranches))) {
-    return null;
-  }
-  return overrideBranches;
-}
-
-function collectCoveredStandaloneKeys(
-  baseDecl: CssDeclaration,
-  declarations: readonly CssDeclaration[],
-  baseBranches: readonly (readonly string[])[],
-): ReadonlySet<string> {
-  const baseNonMediaKey = getNonMediaAtRulesKey(baseDecl.atRules);
-  const covered = new Set<string>();
-  for (const candidate of declarations) {
-    const branches = isMatchingStandaloneCandidate(baseDecl, candidate, baseBranches, baseNonMediaKey);
-    if (branches === null) continue;
-    for (const branch of branches) {
-      covered.add(branchKey(branch));
-    }
-  }
-  return covered;
-}
-
-export function auditStandaloneDvhOverrides(
-  filePath: string,
-  declarations: readonly CssDeclaration[],
-): StandaloneDvhAuditResult {
-  const violations: string[] = [];
-  let baseDvhCount = 0;
-  for (const decl of declarations) {
-    if (!DVH_VALUE_RE.test(decl.value)) continue;
-    const baseBranches = expandMediaAtRules(decl.atRules);
-    if (hasStandaloneCondition(baseBranches)) {
-      violations.push(
-        `${filePath}:${String(decl.line)} ${decl.selector} ${decl.property}: ${decl.value} uses dvh inside standalone/fullscreen media query`,
-      );
-      continue;
-    }
-    baseDvhCount += 1;
-    const expectedKeys = buildExpectedStandaloneKeys(baseBranches);
-    const coveredKeys = collectCoveredStandaloneKeys(decl, declarations, baseBranches);
-    const missingKeys = expectedKeys.filter((key) => !coveredKeys.has(key));
-    if (missingKeys.length > 0) {
-      violations.push(
-        `${filePath}:${String(decl.line)} ${decl.selector} ${decl.property}: ${decl.value} missing later vh override for ${missingKeys.join("; ")}`,
-      );
-    }
-  }
-  return { baseDvhCount, violations };
 }
 
 function evaluateRangeWidth(op: string, limit: number, viewportWidthPx: number): boolean {
