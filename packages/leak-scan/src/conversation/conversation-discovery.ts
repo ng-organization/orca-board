@@ -42,6 +42,7 @@ export interface DiscoveredFileWithStat {
 const FORMAT_CLAUDE = 1;
 const FORMAT_AGY = 2;
 const CLAUDE_CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
+const AGY_SWAP_HOME_ENV = "AGY_SWAP_HOME";
 const EXCLUDE_LIST_FILENAME = "owner-quote-exclude.txt";
 
 function encodeConversationFormat(format: OwnerQuoteConversationFormat): number {
@@ -276,45 +277,94 @@ export function discoverConversationFiles(
   }));
 }
 
-/**
- * Resolves the default conversation root directories for Claude Code and agy,
- * always including both `<HOME>/.claude` and `CLAUDE_CONFIG_DIR` (when set and
- * canonically distinct), plus `<XDG_DATA_HOME>/agy-swap/sessions/<slot>/antigravity-cli`.
- */
-export function resolveDefaultOwnerQuoteRoots(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): readonly string[] {
-  const homeDir = resolveEffectiveHomeDir(env);
-  const seenCanonical = new Set<string>();
-  const roots: string[] = [];
-  const pushUniqueRoot = (candidate: string): void => {
-    const trimmed = candidate.trim();
-    if (trimmed.length === 0) return;
-    const resolved = resolve(trimmed);
-    const canonical = canonicalizeWithExistingAncestor(resolved);
-    if (seenCanonical.has(canonical)) return;
-    seenCanonical.add(canonical);
-    roots.push(resolved);
-  };
-
-  pushUniqueRoot(join(homeDir, ".claude"));
-  const envClaudeRoot = readNonEmptyEnv(env, CLAUDE_CONFIG_DIR_ENV);
-  if (envClaudeRoot !== undefined) {
-    pushUniqueRoot(envClaudeRoot);
+function expandHomePrefix(rawPath: string, homeDir: string): string {
+  if (rawPath === "~") {
+    return homeDir;
   }
-  pushUniqueRoot(join(homeDir, ".gemini", "antigravity-cli"));
+  if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) {
+    return join(homeDir, rawPath.slice(2));
+  }
+  return rawPath;
+}
 
-  const agySwapSessionsDir = join(resolveXdgDataHome({ env, homeDir }), "agy-swap", "sessions");
-  for (const slotEntry of readDirEntriesQuietly(agySwapSessionsDir)) {
+function createUniqueCanonicalDirList(): {
+  readonly dirs: readonly string[];
+  readonly push: (candidate: string) => void;
+} {
+  const seenCanonical = new Set<string>();
+  const dirs: string[] = [];
+  return {
+    dirs,
+    push: (candidate: string): void => {
+      const trimmed = candidate.trim();
+      if (trimmed.length === 0) return;
+      const resolved = resolve(trimmed);
+      const canonical = canonicalizeWithExistingAncestor(resolved);
+      if (seenCanonical.has(canonical)) return;
+      seenCanonical.add(canonical);
+      dirs.push(resolved);
+    },
+  };
+}
+
+function resolveAgySwapDataDirs(
+  env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
+  platform: NodeJS.Platform,
+): readonly string[] {
+  const unique = createUniqueCanonicalDirList();
+  const envAgySwapHome = readNonEmptyEnv(env, AGY_SWAP_HOME_ENV);
+  if (envAgySwapHome !== undefined) {
+    unique.push(expandHomePrefix(envAgySwapHome, homeDir));
+  }
+  if (platform === "darwin") {
+    unique.push(join(homeDir, "Library", "Application Support", "agy-swap"));
+  }
+  unique.push(join(resolveXdgDataHome({ env, homeDir }), "agy-swap"));
+  return unique.dirs;
+}
+
+function collectAgySwapSlotRoots(
+  agySwapDir: string,
+  pushUniqueRoot: (candidate: string) => void,
+): void {
+  const sessionsDir = join(agySwapDir, "sessions");
+  for (const slotEntry of readDirEntriesQuietly(sessionsDir)) {
     if (!slotEntry.isDirectory() && !slotEntry.isSymbolicLink()) {
       continue;
     }
-    const candidate = join(agySwapSessionsDir, slotEntry.name, "antigravity-cli");
+    const candidate = join(sessionsDir, slotEntry.name, "antigravity-cli");
     if (isDirectoryQuietly(candidate)) {
       pushUniqueRoot(candidate);
     }
   }
-  return roots;
+}
+
+/**
+ * Resolves the default conversation root directories for Claude Code and agy,
+ * always including `<HOME>/.claude`, `CLAUDE_CONFIG_DIR` (when set and
+ * canonically distinct), `<HOME>/.gemini/antigravity-cli`, and every distinct
+ * `agy-swap` `<dir>/sessions/<slot>/antigravity-cli` across `AGY_SWAP_HOME`,
+ * macOS `Library/Application Support/agy-swap`, and `<XDG_DATA_HOME>/agy-swap`.
+ */
+export function resolveDefaultOwnerQuoteRoots(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform,
+): readonly string[] {
+  const homeDir = resolveEffectiveHomeDir(env);
+  const uniqueRoots = createUniqueCanonicalDirList();
+
+  uniqueRoots.push(join(homeDir, ".claude"));
+  const envClaudeRoot = readNonEmptyEnv(env, CLAUDE_CONFIG_DIR_ENV);
+  if (envClaudeRoot !== undefined) {
+    uniqueRoots.push(envClaudeRoot);
+  }
+  uniqueRoots.push(join(homeDir, ".gemini", "antigravity-cli"));
+
+  for (const agySwapDir of resolveAgySwapDataDirs(env, homeDir, platform)) {
+    collectAgySwapSlotRoots(agySwapDir, uniqueRoots.push);
+  }
+  return uniqueRoots.dirs;
 }
 
 /**
