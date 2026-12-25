@@ -27,12 +27,19 @@ const ownedGroupPids = new Set<number>();
 /** 小测试里起的、不在本测试进程直接手里的进程：收尾时按进程号停。 */
 const ownedPids = new Set<number>();
 
+function errorCode(err: unknown): unknown {
+  return err instanceof Error && "code" in err ? err.code : undefined;
+}
+
+// macOS 上，一组里只剩退了还没被收走的进程时，对这一组发信号报 EPERM：当它还在，收走以后才算没了。
 function isTargetAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && err.code === "ESRCH") return false;
+    const code = errorCode(err);
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
     throw err;
   }
 }
@@ -41,7 +48,8 @@ function forceKillGroup(pgid: number): void {
   try {
     process.kill(-pgid, "SIGKILL");
   } catch (err: unknown) {
-    if (!(err instanceof Error && "code" in err && err.code === "ESRCH")) throw err;
+    const code = errorCode(err);
+    if (code !== "ESRCH" && code !== "EPERM") throw err;
   }
 }
 
