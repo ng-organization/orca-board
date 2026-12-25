@@ -125,6 +125,15 @@ export function makeApprovalBoxCardId(
   return makeObservedQuestionId("obs", agentId, digest);
 }
 
+export function makeScreenApprovalStopToken(
+  agent: Pick<AgentSummary, "statusSince" | "activity">,
+  terminal: HerdrTerminal | null,
+): string {
+  const statusMs = typeof terminal?.status_ms === "number" ? String(terminal.status_ms) : "";
+  const statusMsg = terminal?.status?.msg ?? agent.activity ?? "";
+  return `${agent.statusSince}\0${statusMs}\0${statusMsg}`;
+}
+
 function scrubScreenOrNull(rawContent: string, homeDir: string | undefined): string | null {
   if (rawContent.trim().length === 0) return null;
   const scrubbed = scrubHomePaths(rawContent, homeDir);

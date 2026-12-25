@@ -56,6 +56,10 @@ const NEXT_TRANSCRIPT_ITEM_RE = /^\s*[\u25cf\u23fa\u276f>\u273b\u2736\u273d\u272
 const TOOL_RESULT_ROW_RE = /^\s*\u23bf/u;
 const WAITING_RESULT_ROW_RE = /^\s*\u23bf\s+Waiting(?:\u2026|\.{3})?\s*$/iu;
 const RUNNING_COMMAND_ROW_RE = /^\s*\u23bf\s+\$(?:\s|$)/u;
+const DENIED_COMMAND_HEADER_RE = /^\s*Did not run [1-9]\d* calls?\s*$/u;
+const DENIED_COMMAND_FOOTER_RE =
+  /^\s*\u23bf\s+Interrupted\s+\u00b7\s+What should Claude do instead\?\s*$/u;
+const COMMAND_ELAPSED_SUFFIX_RE = /\s\(\d+(?:ms|[smhd])(?:\s+\d+(?:ms|[smhd]))*\)\s*$/u;
 const WINDOWS_DRIVE_RE = /^[A-Za-z]:[\\/]/u;
 
 function parseTerminalStatus(terminal: ApprovalTerminal): TerminalStatus | null {
@@ -172,12 +176,44 @@ function callMatchesTarget(
   );
 }
 
+function isDeniedCommandCandidateRow(row: string): boolean {
+  return RUNNING_COMMAND_ROW_RE.test(row) && !COMMAND_ELAPSED_SUFFIX_RE.test(row);
+}
+
+function isExplicitlyDeniedCommandRow(
+  transcriptLines: readonly string[],
+  at: number,
+): boolean {
+  if (!isDeniedCommandCandidateRow(transcriptLines[at] ?? "")) return false;
+  let top = at;
+  while (top > 0 && isDeniedCommandCandidateRow(transcriptLines[top - 1] ?? "")) {
+    top -= 1;
+  }
+  let bottom = at;
+  while (
+    bottom + 1 < transcriptLines.length &&
+    isDeniedCommandCandidateRow(transcriptLines[bottom + 1] ?? "")
+  ) {
+    bottom += 1;
+  }
+  const headerRow = top > 0 ? (transcriptLines[top - 1] ?? "") : "";
+  const footerRow = transcriptLines[bottom + 1] ?? "";
+  return DENIED_COMMAND_HEADER_RE.test(headerRow) && DENIED_COMMAND_FOOTER_RE.test(footerRow);
+}
+
+function hasUnfinishedCommandRow(transcriptLines: readonly string[]): boolean {
+  return transcriptLines.some(
+    (row, idx) =>
+      RUNNING_COMMAND_ROW_RE.test(row) && !isExplicitlyDeniedCommandRow(transcriptLines, idx),
+  );
+}
+
 function hasPendingFileHazard(
   transcriptLines: readonly string[],
   targetPath: string,
   terminal: ApprovalTerminal,
 ): boolean {
-  if (transcriptLines.some((row) => RUNNING_COMMAND_ROW_RE.test(row))) return true;
+  if (hasUnfinishedCommandRow(transcriptLines)) return true;
   let pendingSamePath = 0;
   for (let idx = 0; idx < transcriptLines.length; idx += 1) {
     const call = readTranscriptFileCall(transcriptLines, idx);

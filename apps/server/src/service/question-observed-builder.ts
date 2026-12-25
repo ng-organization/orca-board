@@ -25,6 +25,7 @@ import { NO_OBSERVED_SCREEN, readObservedScreen } from "./questions/observed-scr
 import { makeRecordCardId, type RecordedCalls } from "./questions/question-occurrence.ts";
 import {
   isClaudeScreenOnlyApprovalTool,
+  makeScreenApprovalStopToken,
   readClaudeScreenApprovalCard,
   shouldUseClaudeScreenApproval,
   type ScreenApprovalCardSource,
@@ -54,6 +55,8 @@ export interface CollectedObservedQuestions {
   readonly screenCards?: ReadonlyMap<QuestionId, ScreenAskCardSource>;
   /** Hand-started Claude Bash / Edit / Write approval cards recognized from the terminal screen. */
   readonly screenApprovalCards?: ReadonlyMap<QuestionId, ScreenApprovalCardSource>;
+  /** Reachable Claude screen-approval agents whose screen read returned `unreadable`, keyed by agentId to stop token. */
+  readonly unreadableScreenApprovals?: ReadonlyMap<AgentId, string>;
   /** What each conversation says about its calls; an AI whose conversation could not be read is missing. */
   readonly records?: ReadonlyMap<AgentId, RecordedCalls>;
 }
@@ -122,6 +125,7 @@ interface BuildObservedContext {
   readonly extractionUnavailableIds: Set<QuestionId>;
   readonly screenCards: Map<QuestionId, ScreenAskCardSource>;
   readonly screenApprovalCards: Map<QuestionId, ScreenApprovalCardSource>;
+  readonly unreadableScreenApprovals: Map<AgentId, string>;
   readonly records: Map<AgentId, RecordedCalls>;
 }
 
@@ -176,6 +180,10 @@ async function buildClaudeScreenApprovalQuestion(
   });
   if (!outcome.answerable) {
     logger?.warn("observed_approval_box_unrecognized", { agentId: agent.id, reason: outcome.reason });
+    if (canPressKeys && outcome.reason === "unreadable") {
+      const terminal = boardService.getAgentRuntime(agent.id)?.terminal ?? null;
+      ctx.unreadableScreenApprovals.set(agent.id, makeScreenApprovalStopToken(agent, terminal));
+    }
     const id = makeObservedQuestionId("obs", agent.id);
     ctx.readOnlyIds.set(id, "observed_terminal_only");
     const base = buildPendingQuestionShell(agent, projectName, questionNumber, id, false, outcome.fallbackScreen);
@@ -238,9 +246,11 @@ export async function collectObservedQuestions(
   const extractionUnavailableIds = new Set<QuestionId>();
   const screenCards = new Map<QuestionId, ScreenAskCardSource>();
   const screenApprovalCards = new Map<QuestionId, ScreenApprovalCardSource>();
+  const unreadableScreenApprovals = new Map<AgentId, string>();
   const records = new Map<AgentId, RecordedCalls>();
   const ctx: BuildObservedContext = {
-    collect: params, readOnlyIds, answerableById, extractionUnavailableIds, screenCards, screenApprovalCards, records,
+    collect: params, readOnlyIds, answerableById, extractionUnavailableIds,
+    screenCards, screenApprovalCards, unreadableScreenApprovals, records,
   };
   let nextSeq = params.startingQuestionNumber;
 
@@ -266,5 +276,8 @@ export async function collectObservedQuestions(
     nextSeq += 1;
   }
 
-  return { items, readOnlyIds, answerableById, extractionUnavailableIds, screenCards, screenApprovalCards, records };
+  return {
+    items, readOnlyIds, answerableById, extractionUnavailableIds,
+    screenCards, screenApprovalCards, unreadableScreenApprovals, records,
+  };
 }
