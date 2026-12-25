@@ -21,6 +21,9 @@ import {
 
 export const WORK_GROUP_DOC_PREFIX_ROSTER = "owg-" as const;
 export const WORK_GROUP_DOC_PREFIX_INBOX = "oin-" as const;
+export const WORK_GROUP_DOC_PREFIX_TICKET_TABLES = "owp-" as const;
+export const WORK_GROUP_DOC_PREFIX_CONFIG_SNAPSHOT = "owc-" as const;
+export const WORK_GROUP_CONFIG_SNAPSHOT_HASH_LENGTH = 28;
 export const WORK_GROUP_INBOX_READ_RETENTION = 50;
 export const WORK_GROUP_ISSUE_QUEUE_MAX = 100;
 export const WORK_GROUP_COMPLETED_ISSUES_MAX = 200;
@@ -34,7 +37,7 @@ const MAX_GROUP_ID_DOC_LENGTH =
 
 export const WorkGroupDocGroupIdSchema = OrcaWorkGroupLabelSchema.max(
   MAX_GROUP_ID_DOC_LENGTH,
-  `work group id must be at most ${String(MAX_GROUP_ID_DOC_LENGTH)} chars so owg-/oin- doc names stay <= ${String(HERDR_DOC_NAME_MAX_LENGTH)} chars`,
+  `work group id must be at most ${String(MAX_GROUP_ID_DOC_LENGTH)} chars so owg-/oin-/owp- doc names stay <= ${String(HERDR_DOC_NAME_MAX_LENGTH)} chars`,
 );
 export type WorkGroupDocGroupId = z.infer<typeof WorkGroupDocGroupIdSchema>;
 
@@ -46,6 +49,18 @@ export function workGroupRosterDocName(groupId: string): HerdrDocName {
 export function workGroupInboxDocName(groupId: string): HerdrDocName {
   const validGroupId = WorkGroupDocGroupIdSchema.parse(groupId);
   return HerdrDocNameSchema.parse(`${WORK_GROUP_DOC_PREFIX_INBOX}${validGroupId}`);
+}
+
+export function workGroupTicketTablesDocName(groupId: string): HerdrDocName {
+  const validGroupId = WorkGroupDocGroupIdSchema.parse(groupId);
+  return HerdrDocNameSchema.parse(`${WORK_GROUP_DOC_PREFIX_TICKET_TABLES}${validGroupId}`);
+}
+
+export function workGroupConfigSnapshotDocName(configVersion: string): HerdrDocName {
+  const validVersion = Sha256HexSchema.parse(configVersion);
+  return HerdrDocNameSchema.parse(
+    `${WORK_GROUP_DOC_PREFIX_CONFIG_SNAPSHOT}${validVersion.slice(0, WORK_GROUP_CONFIG_SNAPSHOT_HASH_LENGTH)}`,
+  );
 }
 
 export const WorkGroupTerminalRefSchema = SlotHolderRefSchema;
@@ -139,6 +154,14 @@ export const WorkGroupPinnedTablesSchema = z.strictObject({
   workflow: z.array(WorkflowNodeSchema),
 });
 export type WorkGroupPinnedTables = z.infer<typeof WorkGroupPinnedTablesSchema>;
+
+const TICKET_KEY_PATTERN = /^[1-9]\d*$/u;
+
+/** 组的按单锁配置记账文档（`owp-<组号>`）：单号 → 配置版本号。 */
+export const WorkGroupTicketTablesDocSchema = z.strictObject({
+  tickets: z.record(z.string().regex(TICKET_KEY_PATTERN), Sha256HexSchema),
+});
+export type WorkGroupTicketTablesDoc = z.infer<typeof WorkGroupTicketTablesDocSchema>;
 
 export const WorkGroupPendingQueueAdvanceSchema = z.strictObject({
   from: WorkGroupTerminalRefSchema,

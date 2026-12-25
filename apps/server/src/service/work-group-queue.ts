@@ -6,7 +6,6 @@ import {
   type SetWorkGroupQueueInput,
   type SetWorkGroupQueueOutput,
   type WorkGroupPendingQueueAdvance,
-  type WorkGroupPinnedTables,
   type WorkGroupQueueAdvanced,
   type WorkGroupRosterDoc,
 } from "@orca-board/contract";
@@ -24,19 +23,12 @@ import {
   type ResolvedTerminalRef,
 } from "./work-group-terminal-address.ts";
 
-export interface IssueConfigSnapshot {
-  readonly configVersion: string;
-  readonly pinnedTables?: WorkGroupPinnedTables;
-}
-
 export interface SetWorkGroupQueueContext {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
   readonly boardService: Pick<BoardService, "listMachineStates">;
   readonly store: StoragePort;
   readonly nowIso: string;
-  readonly configVersion?: string;
-  readonly pinnedTables?: WorkGroupPinnedTables;
 }
 
 const SUMMARY_ISSUE_PATTERN = /(?<![\w/])#([1-9]\d*)(?!\d)/gu;
@@ -233,71 +225,6 @@ export function omitPendingQueueAdvance(roster: WorkGroupRosterDoc): WorkGroupRo
   return copy;
 }
 
-function memberHasIssueTicket(
-  roster: WorkGroupRosterDoc,
-  member: WorkGroupRosterDoc["members"][number],
-  issueNumber: number,
-  terminals: readonly HerdrTerminal[],
-  machineCtx: MachineLookupContext,
-): boolean {
-  if (member.closed?.issueNumber === issueNumber) return true;
-  const terminal = terminals.find(
-    (t) => sameTerminalRef(t.address, member.address, machineCtx) || sameTerminalRef(t.address, member.terminalId, machineCtx),
-  );
-  if (terminal?.labels["orca.ticket"] === String(issueNumber)) return true;
-  if (member.agentId !== undefined) {
-    const byAgent =
-      roster.pendingCleanupDirs.some((entry) => entry.agentId === member.agentId && entry.issueNumber === issueNumber) ||
-      roster.isolatedSessions.some((entry) => entry.agentId === member.agentId && entry.issueNumber === issueNumber);
-    if (byAgent) return true;
-  }
-  return member.stagedDir !== undefined &&
-    roster.pendingCleanupDirs.some(
-      (entry) => entry.agentId === undefined && entry.dirPath === member.stagedDir && entry.issueNumber === issueNumber,
-    );
-}
-
-/** 一张单只要起过任何一个角色（成员记录、终端标签或登记给它的目录/会话），就算已经开工。 */
-function hasIssueStarted(
-  roster: WorkGroupRosterDoc,
-  issueNumber: number,
-  terminals: readonly HerdrTerminal[],
-  machineCtx: MachineLookupContext,
-): boolean {
-  const memberRecords = [...roster.worktrees, ...roster.scratchDirs, ...roster.pendingCleanupDirs, ...roster.isolatedSessions];
-  return (
-    memberRecords.some((record) => record.issueNumber === issueNumber) ||
-    roster.members.some((member) => memberHasIssueTicket(roster, member, issueNumber, terminals, machineCtx))
-  );
-}
-
-/**
- * 统一的换单配置锁定判法：
- * - 不能是同一张单；
- * - 这张单还没起过任何一个角色（已经开工的单不许半路换配置）；
- * - 若是改队列（`requireCurrentCompleted: true`），必须等手上的那张已经做完（重排队列不许换）。
- */
-export function resolveNextIssueConfigPatch(params: {
-  readonly roster: WorkGroupRosterDoc;
-  readonly nextIssue: number | null;
-  readonly requireCurrentCompleted: boolean;
-  readonly nextIssueConfig?: IssueConfigSnapshot;
-  readonly terminals: readonly HerdrTerminal[];
-  readonly machineCtx: MachineLookupContext;
-}): Partial<Pick<WorkGroupRosterDoc, "configVersion" | "pinnedTables">> {
-  const { roster, nextIssue, requireCurrentCompleted, nextIssueConfig, terminals, machineCtx } = params;
-  if (nextIssue === null || nextIssueConfig === undefined) return {};
-  if (nextIssue === roster.issueNumber) return {};
-  if (requireCurrentCompleted && !roster.completedIssues.includes(roster.issueNumber)) return {};
-  if (hasIssueStarted(roster, nextIssue, terminals, machineCtx)) return {};
-  return {
-    configVersion: nextIssueConfig.configVersion,
-    ...(roster.pinnedTables !== undefined && nextIssueConfig.pinnedTables !== undefined
-      ? { pinnedTables: nextIssueConfig.pinnedTables }
-      : {}),
-  };
-}
-
 export async function wakeLeadForReport(params: {
   readonly herdrClient: HerdrClientPort;
   readonly herdrDispatch: HerdrDispatchPort;
@@ -351,22 +278,6 @@ export async function setWorkGroupQueueInDocs(
     machines: listed.machines,
     nowIso: ctx.nowIso,
   });
-  const refreshedConfigPatch = (current: WorkGroupRosterDoc): Partial<Pick<WorkGroupRosterDoc, "configVersion" | "pinnedTables">> =>
-    resolveNextIssueConfigPatch({
-      roster: current,
-      nextIssue: headIssue,
-      requireCurrentCompleted: true,
-      ...(ctx.configVersion !== undefined
-        ? {
-            nextIssueConfig: {
-              configVersion: ctx.configVersion,
-              ...(ctx.pinnedTables !== undefined ? { pinnedTables: ctx.pinnedTables } : {}),
-            },
-          }
-        : {}),
-      terminals: listed.terminals,
-      machineCtx,
-    });
   const updated = await casUpdateDoc<WorkGroupRosterDoc, WorkGroupRosterDoc | null>({
     herdrClient: ctx.herdrClient,
     herdrDispatch: ctx.herdrDispatch,
@@ -376,7 +287,6 @@ export async function setWorkGroupQueueInDocs(
       if (current === null) return { nextDoc: null, shouldWrite: false, result: null };
       const nextDoc: WorkGroupRosterDoc = {
         ...current,
-        ...refreshedConfigPatch(current),
         issueNumber: headIssue,
         issueQueue: [...input.issues],
       };

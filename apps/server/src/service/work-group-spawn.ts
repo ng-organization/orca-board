@@ -12,10 +12,15 @@ import { ensureRemoteQuoteSnapshotSynced, type SpawnWorkGroupDeps } from "./work
 import { launchAndCommitRole } from "./work-group-spawn-launch.ts";
 import { withGroupSpawnLock } from "./work-group-spawn-lock.ts";
 import { buildMachineLookupFromViews } from "./work-group-terminal-address.ts";
+import { readTicketTables, recordTicketTables } from "./work-group-ticket-tables.ts";
 import { evaluateSpawnCandidates, type SpawnCandidatesContext, type SpawnCandidatesResult } from "./work-groups/spawn-candidates.ts";
 
+export interface SpawnWorkGroupRoleDeps extends SpawnWorkGroupDeps {
+  readonly configVersion?: string;
+}
+
 export function spawnWorkGroupRole(
-  deps: SpawnWorkGroupDeps,
+  deps: SpawnWorkGroupRoleDeps,
   input: SpawnWorkGroupInput,
 ): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
   return withGroupSpawnLock(input.groupId, async () => {
@@ -39,7 +44,7 @@ function findSpawnRole(roleId: string, roles: readonly RoleEntry[]): { readonly 
 }
 
 async function spawnWorkGroupRoleLocked(
-  deps: SpawnWorkGroupDeps,
+  deps: SpawnWorkGroupRoleDeps,
   input: SpawnWorkGroupInput,
 ): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
   if (deps.authService === undefined) {
@@ -52,14 +57,19 @@ async function spawnWorkGroupRoleLocked(
     atEntryStep("Listing terminals", () => deps.herdrClient.listTerminals(true)),
   ]);
   const roster = rosterDoc.value;
-  const pinned = roster?.pinnedTables;
-  const roles = pinned?.roles ?? deps.roles;
+  const currentTables = { roles: deps.roles, aiPrograms: deps.aiPrograms, workflow: deps.workflow };
+  const targetTicket = roster !== null ? (input.ticket ?? roster.issueNumber) : undefined;
+  const effectiveTables = roster !== null && targetTicket !== undefined
+    ? await atEntryStep("Reading the ticket's config tables", () =>
+        readTicketTables(deps.herdrClient, roster, targetTicket, currentTables, deps.logger))
+    : currentTables;
+  const roles = effectiveTables.roles;
   const denied = checkSpawnWorkGroupAccess(deps.callerIdentity, input.groupId, roles);
   if (denied !== null) return denied;
-  if (roster === null) {
+  if (roster === null || targetTicket === undefined) {
     return { ok: false, code: "INVALID_INPUT", field: "groupId", message: `Work group "${input.groupId}" does not exist.` };
   }
-  const nodeRes = resolveSpawnWorkflowNode(pinned?.workflow ?? deps.workflow, input);
+  const nodeRes = resolveSpawnWorkflowNode(effectiveTables.workflow, input);
   if (!nodeRes.ok) return nodeRes;
   const roleRes = findSpawnRole(input.role, roles);
   if (!roleRes.ok) return roleRes;
@@ -69,7 +79,7 @@ async function spawnWorkGroupRoleLocked(
 
   const evaluated = await evaluateSpawnCandidates({
     deps, input, role: roleRes.role, roster: mergeLiveGroupMembers(roster, listed.terminals, machineCtx), listed, roles,
-    aiPrograms: pinned?.aiPrograms ?? deps.aiPrograms, workflowNode: nodeRes.node, machineCtx, snapshotCapturedAtMs,
+    aiPrograms: effectiveTables.aiPrograms, workflowNode: nodeRes.node, machineCtx, snapshotCapturedAtMs,
     prepareTarget: (target) => ensureRemoteQuoteSnapshotSynced({ quoteSync: deps.quoteSync, target }),
   });
   if (!evaluated.ok) {
@@ -77,7 +87,18 @@ async function spawnWorkGroupRoleLocked(
     return evaluated.error;
   }
   try {
-    return await launchSelected({ deps, input, roster, machineCtx }, evaluated);
+    const launched = await launchSelected({ deps, input, roster, machineCtx }, evaluated);
+    if (launched.ok && deps.configVersion !== undefined) {
+      await recordTicketTables({
+        herdrClient: deps.herdrClient,
+        herdrDispatch: deps.herdrDispatch,
+        roster,
+        ticket: targetTicket,
+        configVersion: deps.configVersion,
+        tables: currentTables,
+      });
+    }
+    return launched;
   } finally {
     evaluated.ready.pick.reservation?.release();
   }
