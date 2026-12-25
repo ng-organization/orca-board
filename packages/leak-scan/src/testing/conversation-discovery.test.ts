@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   checkTextAgainstOwnerQuoteCache,
   resolveDefaultOwnerQuoteRoots,
@@ -145,4 +145,19 @@ it("prunes cached rows from inactive CLAUDE_CONFIG_DIR once exclude list changes
 
   expect(checkTextAgainstOwnerQuoteCache({ roots: rootsHomeOnly, cacheDir, excludeFile, text: quoteB }).matched).toBe(false);
   expect(checkTextAgainstOwnerQuoteCache({ roots: rootsHomeOnly, cacheDir, excludeFile, text: quoteHome }).matched).toBe(true);
+});
+
+it.each([
+  { platform: "darwin", found: true },
+  { platform: "linux", found: false },
+])("找对话目录改严：不写平台时照本机平台算（$platform）", ({ platform, found }) => {
+  const work = makeTempDir("oq-platform-unit-");
+  const slot = join(work, "home", "Library", "Application Support", "agy-swap", "sessions", "1", "antigravity-cli");
+  mkdirSync(slot, { recursive: true });
+  vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
+  try {
+    expect(resolveDefaultOwnerQuoteRoots({ HOME: join(work, "home"), XDG_DATA_HOME: join(work, "xdg-data") }).includes(slot)).toBe(found);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
