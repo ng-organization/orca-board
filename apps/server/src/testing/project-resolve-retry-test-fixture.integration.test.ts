@@ -71,7 +71,7 @@ afterEach(() => {
   }
 });
 
-it("标准 1、3：让假 git 卡住后马上收尾，删临时目录那一刻假 git 一个不剩", async () => {
+it("标准 1：让假 git 卡住后马上收尾，删临时目录那一刻假 git 一个不剩", async () => {
   const { preload, targetRootFile } = writeSlowStopPreload();
   const prevNodeOptions = process.env["NODE_OPTIONS"];
   process.env["NODE_OPTIONS"] = `${prevNodeOptions ?? ""} --require=${preload}`.trim();

@@ -43,7 +43,7 @@ afterEach(() => {
   }
 });
 
-it("标准 4、6、7：在写 calls.jsonl 那一下停顿后立即 dispose()，先记调用再写进程号时仍记录 1 次", async () => {
+it("标准 3：在写 calls.jsonl 那一下停顿后立即 dispose()，先记调用再写进程号时仍记录 1 次", async () => {
   using gh = writeFakeGh({ sleepMs: 60_000, stdout: "[]" });
   const preload = writeCallsPausePreload(join(gh.root, "calls.jsonl"), gh.pidFile);
   const prevNodeOptions = process.env["NODE_OPTIONS"] ?? "";
