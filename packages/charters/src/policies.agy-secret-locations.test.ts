@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { parseJson, type ToolPolicy } from "@orca-board/contract";
 import { SECRET_LOCATIONS } from "@orca-board/host-runtime";
@@ -431,6 +431,76 @@ describe("标准 4：启动前按文件名找出真有的写绝对路径，覆�
       expect(judgeRenderedAgy(rendered, world.cwd, "read_file", `${world.roleDir}/role-credential.json`)).toBe("deny");
       expect(judgeRenderedAgy(rendered, world.cwd, "write_file", `${world.cwd}/src/ok.test.ts`)).toBe("allow");
       expect(judgeRenderedAgy(rendered, world.cwd, "write_file", `${world.home}/project/escape.txt`)).not.toBe("allow");
+    });
+  });
+});
+
+/** 起角色直接失败回 null；起得来就回没被禁止项盖住的那几个。 */
+function leakedUnlessRefused(world: TempWorld, paths: readonly string[]): readonly string[] | null {
+  let rendered: ReturnType<TempWorld["renderAgy"]>;
+  try {
+    rendered = world.renderAgy("worker");
+  } catch (err: unknown) {
+    if (err instanceof Error) return null;
+    throw err;
+  }
+  return paths.filter((path) => judgeRenderedAgy(rendered, world.cwd, "read_file", path) !== "deny");
+}
+
+const BUILD_OUTPUT_ENV_FILES: readonly string[] = [
+  "dist/.env", "build/.env.production", "out/.env", "vendor/.env", "target/.env", "coverage/.env",
+  ".next/standalone/.env", "a/b/c/d/e/f/g/h/i/j/k/l/m/n/.env",
+];
+
+describe("打回：工作目录里的密钥要么挡住、要么起角色失败，不许悄悄放过（#1458）", () => {
+  it("构建产物、依赖副本目录和很深的子目录里的 .env 也挡住", () => {
+    withTempWorld((world) => {
+      const files = BUILD_OUTPUT_ENV_FILES.map((rel) => join(world.cwd, rel));
+      world.touch(...files);
+      expect(leakedUnlessRefused(world, files)).toEqual([]);
+    });
+  });
+
+  it("子目录多到扫不完时，不许带着漏掉的 .env 照常起角色", () => {
+    withTempWorld((world) => {
+      for (let i = 0; i < 4200; i += 1) mkdirSync(join(world.cwd, "pkg", `d${String(i).padStart(4, "0")}`), { recursive: true });
+      const last = join(world.cwd, "pkg/d4199/.env");
+      world.touch(last);
+      expect(leakedUnlessRefused(world, [last]) ?? []).toEqual([]);
+    });
+  });
+
+  it.skipIf(process.getuid?.() === 0)("工作目录整个读不动时起角色失败", () => {
+    withTempWorld((world) => {
+      world.touch(`${world.cwd}/.env`);
+      chmodSync(world.cwd, 0o000);
+      try {
+        expect(() => world.renderAgy("worker")).toThrow();
+      } finally {
+        chmodSync(world.cwd, 0o700);
+      }
+    });
+  });
+
+  it("agy-swap 各槽位的登录令牌挡住：Linux、Mac 两处默认目录和 AGY_SWAP_HOME", () => {
+    withTempWorld((world) => {
+      const token = "sessions/2/antigravity-cli/antigravity-oauth-token";
+      const before = process.env["AGY_SWAP_HOME"];
+      delete process.env["AGY_SWAP_HOME"];
+      try {
+        const defaults = [
+          join(world.home, ".local/share/agy-swap", token),
+          join(world.home, "Library/Application Support/agy-swap", token),
+        ];
+        const moved = join(world.outside, "swap-home", token);
+        world.touch(...defaults, moved);
+        expect(leakedUnlessRefused(world, defaults)).toEqual([]);
+        process.env["AGY_SWAP_HOME"] = join(world.outside, "swap-home");
+        expect(leakedUnlessRefused(world, [moved])).toEqual([]);
+      } finally {
+        if (before === undefined) delete process.env["AGY_SWAP_HOME"];
+        else process.env["AGY_SWAP_HOME"] = before;
+      }
     });
   });
 });
