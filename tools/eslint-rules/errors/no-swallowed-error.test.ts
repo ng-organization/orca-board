@@ -40,14 +40,14 @@ ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
     "try { work(); } catch { return { ok: false, code: Codes.NOT_INSTALLED }; }",
     'try { work(); } catch { return { kind: "unreachable" } as const; }',
     'type Failure = { readonly ok: false; readonly reason: string }; try { work(); } catch (err: unknown) { return { ok: false, reason: "not_installed" } satisfies Failure; }',
-    'run().catch(() => ({ ok: false, reason: "timeout" }));',
-    'const code = "E_CONN"; run().catch((err: unknown) => ({ ok: false, code }));',
-    "run().catch(() => ({ kind: Kinds.UNREACHABLE } as const));",
-    "run().catch(() => { return { ok: false, code: Codes.NOT_INSTALLED }; });",
-    'const reason = "offline"; run().catch((err: unknown) => { return { ok: false, reason }; });',
-    'run().then((v) => v, () => ({ kind: "unreachable" }));',
-    "type RejectedOut = { readonly reason: string }; run().then((v) => v, (err: unknown) => ({ reason: Reasons.REJECTED } satisfies RejectedOut));",
-    'const fallbackCode = "E_TIMEOUT"; run().then((v) => v, () => { return { code: fallbackCode }; });',
+    'const res = run().catch(() => ({ ok: false, reason: "timeout" }));',
+    'const code = "E_CONN"; const res = run().catch((err: unknown) => ({ ok: false, code }));',
+    "function load() { return run().catch(() => ({ kind: Kinds.UNREACHABLE } as const)); }",
+    "consume(run().catch(() => { return { ok: false, code: Codes.NOT_INSTALLED }; }));",
+    'async function load() { const reason = "offline"; const res = await run().catch((err: unknown) => { return { ok: false, reason }; }); return res; }',
+    'const res = run().then((v) => v, () => ({ kind: "unreachable" }));',
+    "type RejectedOut = { readonly reason: string }; function load() { return run().then((v) => v, (err: unknown) => ({ reason: Reasons.REJECTED } satisfies RejectedOut)); }",
+    'async function load() { const fallbackCode = "E_TIMEOUT"; return (await run().then((v) => v, () => { return { code: fallbackCode }; })).code; }',
     'try { work(); } catch { if (isOffline()) { return { kind: "offline" }; } else { return { kind: "unreachable" }; } }',
     'try { work(); } catch (err: unknown) { if (isOffline()) { return { ok: false, reason: "offline" }; } return { ok: false, reason: "failed" }; }',
     'try { work(); } catch { console.warn("offline"); return { ok: false, reason: "unreachable" }; }',
@@ -269,7 +269,7 @@ const LEAVING_CATCHES: readonly (readonly [body: string, swallowers: number])[] 
 const AROUND_CATCHES: readonly ((body: string) => string)[] = [
   (body) => body,
   (body) => `try { work(); } catch { ${body} return { kind: "unreachable" }; }`,
-  (body) => `run().catch(() => { ${body} return { kind: "unreachable" }; });`,
+  (body) => `const outcome = run().catch(() => { ${body} return { kind: "unreachable" }; });`,
 ];
 
 ruleTester.run("no-swallowed-error：里层 catch 用跳转丢错，套在外层处理块里也拦", noSwallowedErrorRule, {
@@ -279,5 +279,36 @@ ruleTester.run("no-swallowed-error：里层 catch 用跳转丢错，套在外层
       code: around(body),
       errors: Array.from({ length: swallowers }, () => ({ messageId: "discardedError" as const })),
     })),
+  ),
+});
+
+// 不管怎么丢都该成立：丢掉回调返回值时，写了原因代号和没写原因代号结论一样，都要按丢错拦下。
+const DISCARDED_CALL_SHAPES: readonly ((call: string) => string)[] = [
+  (call) => `${call};`,
+  (call) => `void ${call};`,
+  (call) => `async function runStep() { await ${call}; }`,
+  (call) => `${call}.finally(cleanup);`,
+  (call) => `void ${call}.finally(cleanup);`,
+  (call) => `async function runStep() { await ${call}.finally(cleanup); }`,
+];
+
+const REJECTED_CALL_SHAPES: readonly ((cb: string) => string)[] = [
+  (cb) => `run().catch(${cb})`,
+  (cb) => `run().then((v) => v, ${cb})`,
+];
+
+const REASONED_AND_UNREASONED_CALLBACKS = [
+  '() => ({ kind: "unreachable" })',
+  '() => { return { ok: false, reason: "timeout" }; }',
+  "() => ({ ok: false })",
+  "() => { return { ok: false }; }",
+];
+
+ruleTester.run("no-swallowed-error：丢掉回调返回值时写了原因也照旧拦", noSwallowedErrorRule, {
+  valid: [],
+  invalid: DISCARDED_CALL_SHAPES.flatMap((discard) =>
+    REJECTED_CALL_SHAPES.flatMap((buildCall) =>
+      REASONED_AND_UNREASONED_CALLBACKS.map((cb) => discardedErrorCase(discard(buildCall(cb)))),
+    ),
   ),
 });
