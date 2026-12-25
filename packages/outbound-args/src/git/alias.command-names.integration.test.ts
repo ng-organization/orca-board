@@ -534,18 +534,18 @@ it("全局参数加 push --help 时，要跑的参数不丢全局参数", async 
   });
 });
 
-it("别名名字带正则符号时，敲 .* 不匹配到别的别名", async () => {
+it("敲的名字带正则符号、或只是别的名字的一截时，不匹配到别的配置", async () => {
   const fx = await setupCommandNameFixture(tempRootDir);
-  await runRealGitRequired(fx, fx.localRepo, ["config", "--local", "alias.ab", `!echo ${MARK}`]);
+  await runRealGitRequired(fx, fx.localRepo, ["config", "--local", "alias.ab", HARMLESS]);
+  await runRealGitRequired(fx, fx.localRepo, ["config", "--local", "other.alias.a", HARMLESS]);
   const lookup = createRealGitAliasLookup(fx.realGitPath, fx.localRepo, fx.baseEnv);
-  const decision = await resolveGitCommand([".*"], {
-    env: fx.baseEnv,
-    lookupConfigAlias: lookup,
-  });
-  expect(decision).toMatchObject({ kind: "deny" });
-  const shimRun = await runThroughShim(fx, [".*"]);
-  expect(shimRun.stdout).not.toContain(MARK);
-  expect(shimRun.code).not.toBe(0);
+  for (const name of [".*", "a"]) {
+    const decision = await resolveGitCommand([name], { env: fx.baseEnv, lookupConfigAlias: lookup });
+    expect.soft(decision, name).toEqual({ kind: "deny", code: "unrecognized_subcommand", detail: name });
+    const shimRun = await runThroughShim(fx, [name]);
+    expect.soft(shimRun.stdout, name).toBe("");
+    expect.soft(shimRun.code, name).toBe(1);
+  }
 });
 
 it("别名展开成 --version 这类没有子命令的参数时，外层全局参数不丢", async () => {
