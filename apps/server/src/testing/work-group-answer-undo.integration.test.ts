@@ -22,11 +22,11 @@ const ListAsksSchema = z.looseObject({
 
 function makeAsk(id: string, from: string, fromLead: boolean, since: string, extra: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
   return {
-    id, seq: Number(id.split("#")[1] ?? "1"), time: since, from, role: from === "t9" ? "dispatcher" : fromLead ? "lead" : "worker",
+    id, seq: Number(id.split("#")[1] ?? "1"), time: since, from, role: from === "m1:t9" ? "dispatcher" : fromLead ? "lead" : "worker",
     kind: "decide", summary: "Need decision", links: [], read: false,
     ask: {
       question: "Need decision?", options: ["A", "B"], recommendation: "A", reason: "Safer",
-      optionEffects: [null, null], version: 1, since, fromLead, issueNumber: from === "t9" ? null : 123456, projectId: PROJECT_ID,
+      optionEffects: [null, null], version: 1, since, fromLead, issueNumber: from === "m1:t9" ? null : 123456, projectId: PROJECT_ID,
     },
     ...extra,
   };

@@ -26,7 +26,7 @@ import { createWorkGroupAnswerService, type WorkGroupAnswerService } from "./wor
 import { buildInboxAsk, placeReport } from "./work-group-ask-entry.ts";
 import { describeAsk, isAwaitingAnswer } from "./work-group-asks.ts";
 
-const GROUP_A = WorkGroupDocGroupIdSchema.parse("wg-1537-undo");
+const GROUP_A = WorkGroupDocGroupIdSchema.parse("wg-1537-undo01");
 const PROJECT_ID = ProjectIdSchema.parse("repo:abcdef0123456789");
 const INBOX_A = workGroupInboxDocName(GROUP_A);
 const START_ISO = "2026-12-25T10:00:00.000Z";
