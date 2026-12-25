@@ -1,15 +1,16 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { lstat, readlink, realpath, rm } from "node:fs/promises";
-import { connect } from "node:net";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HC_SESSION_ENV, XDG_RUNTIME_DIR_ENV, XDG_STATE_HOME_ENV } from "@orca-board/host-runtime";
 import { build as viteBuild } from "vite";
 import { assertSafeOwnedRuntimeDir, cleanSafeOwnedRuntimeDir, ensureSafeOwnedRuntimeDir, stopHerdrCoreSession } from "./real-verify-hc.ts";
 import {
-  formatListedInstanceLine, isVerifyEntryAlive, listVerifyInstances, readInstanceRecord,
-  removeInstanceRecord, stopRecordedInstanceProcesses, sweepStaleInstances, writeInstanceRecord, type InstanceRecord,
+  TERMINATE_GRACE_MS, findDirectChildPid, formatListedInstanceLine, instanceRecordPath, isPortListening,
+  isVerifyEntryAlive, listVerifyInstances, readInstanceRecord, readInstanceRecordStatus,
+  readProcessStartTime, removeInstanceRecord, stopRecordedInstanceProcesses, sweepStaleInstances,
+  writeInstanceRecord, type InstanceRecord,
 } from "./real-verify-instances.ts";
 import { buildBoardUnlessFresh } from "./real-verify-board-build.ts";
 import { VERIFY_CACHE_SUBDIR, planRealVerifyRun, type RealVerifyPlan } from "./real-verify-plan.ts";
@@ -18,9 +19,10 @@ const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const BOARD_ROOT = resolve(REPO_ROOT, "apps", "board");
 const CLI_BIN_PATH = resolve(REPO_ROOT, "apps", "cli", "src", "bin.ts");
 const FORWARD_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
-const SIGNAL_ESCALATE_MS = 3_000;
 const PORT_RELEASE_TIMEOUT_MS = 3_000;
 const PORT_POLL_MS = 50;
+const SERVER_DISCOVERY_POLL_MS = 100;
+const SERVER_DISCOVERY_MAX_POLLS = 150;
 
 const isErrorCode = (err: unknown, code: string): boolean => err instanceof Error && "code" in err && err.code === code;
 type CleanTargetCheck = { readonly ok: true; readonly exists: boolean } | { readonly ok: false; readonly reason: string };
@@ -78,18 +80,31 @@ function isForegroundServe(orcaArgs: readonly string[]): boolean {
   return !orcaArgs.some((arg) => arg === "-h" || arg === "--help") && orcaArgs[0] === "serve";
 }
 
-function buildInstanceRecord(plan: RealVerifyPlan, cliPid: number | null, startedAt: string): InstanceRecord {
+interface TrackedPids {
+  readonly pidStartTime: string | null;
+  readonly cliPid: number | null;
+  readonly cliStartTime: string | null;
+  readonly serverPid: number | null;
+  readonly serverStartTime: string | null;
+}
+
+function buildInstanceRecord(plan: RealVerifyPlan, startedAt: string, pids: TrackedPids): InstanceRecord {
   return {
     instanceName: plan.instanceName,
     hcSession: plan.hcSession,
     pid: process.pid,
-    cliPid,
+    cliPid: pids.cliPid,
     cwd: process.cwd(),
     ownedRuntimeDir: plan.ownedRuntimeDir,
     xdgStateHome: plan.verifyEnv[XDG_STATE_HOME_ENV] ?? null,
     xdgRuntimeDir: plan.verifyEnv[XDG_RUNTIME_DIR_ENV] ?? null,
     startedAt,
     updatedAt: new Date().toISOString(),
+    port: plan.port,
+    pidStartTime: pids.pidStartTime,
+    cliStartTime: pids.cliStartTime,
+    serverPid: pids.serverPid,
+    serverStartTime: pids.serverStartTime,
   };
 }
 
@@ -109,7 +124,7 @@ function spawnOrcaCli(
         receivedSignal = sig;
         child.kill(sig === "SIGHUP" ? "SIGTERM" : sig);
         if (escalateSignal === null) {
-          escalateSignal = AbortSignal.timeout(SIGNAL_ESCALATE_MS);
+          escalateSignal = AbortSignal.timeout(TERMINATE_GRACE_MS);
           escalateSignal.addEventListener("abort", onEscalate, { once: true });
         }
       };
@@ -149,21 +164,6 @@ function writeIgnoredHcSessionNotice(plan: RealVerifyPlan): void {
   }
 }
 
-function isPortListening(port: number): Promise<boolean> {
-  return new Promise<boolean>((resolvePromise) => {
-    const socket = connect({ host: "127.0.0.1", port });
-    const finish = (open: boolean): void => {
-      socket.removeAllListeners();
-      socket.destroy();
-      resolvePromise(open);
-    };
-    socket.setTimeout(300);
-    socket.once("connect", () => { finish(true); });
-    socket.once("timeout", () => { finish(false); });
-    socket.once("error", () => { finish(false); });
-  });
-}
-
 const PORT_SLEEP_GATE = new Int32Array(new SharedArrayBuffer(4));
 
 async function waitForPortReleased(port: number, timeoutMs: number): Promise<boolean> {
@@ -175,22 +175,31 @@ async function waitForPortReleased(port: number, timeoutMs: number): Promise<boo
   return true;
 }
 
-async function stopInstanceForegroundProcesses(plan: RealVerifyPlan): Promise<boolean> {
-  const record = await readInstanceRecord(plan.instanceDir);
-  if (record === null || record.instanceName !== plan.instanceName) return true;
+type ForegroundStopOutcome =
+  | { readonly ok: true; readonly portToCheck: number | null }
+  | { readonly ok: false };
+
+async function stopInstanceForegroundProcesses(plan: RealVerifyPlan): Promise<ForegroundStopOutcome> {
+  const status = await readInstanceRecordStatus(plan.instanceDir);
+  if (status.kind === "missing") return { ok: true, portToCheck: null };
+  if (status.kind === "corrupt") {
+    const recPath = instanceRecordPath(plan.instanceDir);
+    process.stderr.write(
+      `[verify:real] unreadable instance record "${recPath}" for instance ${plan.instanceName} (${status.reason}); keeping instance directory "${plan.instanceDir}". Verify no processes for this instance are running, stop them if needed, delete "${recPath}", and retry --clean\n`,
+    );
+    return { ok: false };
+  }
+  const { record } = status;
+  if (record.instanceName !== plan.instanceName) return { ok: true, portToCheck: null };
   const termResult = await stopRecordedInstanceProcesses(record);
   if (!termResult.ok) {
     const summary = termResult.failures
       .map((f) => `${f.role} pid=${String(f.pid)} (${f.reason}: ${f.detail})`)
       .join("; ");
     process.stderr.write(`[verify:real] failed to stop recorded process(es) for instance ${plan.instanceName}: ${summary}; keeping instance directory "${plan.instanceDir}" so you can retry --clean\n`);
-    return false;
+    return { ok: false };
   }
-  if (termResult.signaledPids.length > 0 && !(await waitForPortReleased(plan.port, PORT_RELEASE_TIMEOUT_MS))) {
-    process.stderr.write(`[verify:real] port ${String(plan.port)} for instance ${plan.instanceName} is still listening after stopping recorded process(es) [${termResult.signaledPids.join(", ")}]; keeping instance directory "${plan.instanceDir}" so you can retry --clean\n`);
-    return false;
-  }
-  return true;
+  return { ok: true, portToCheck: record.port ?? null };
 }
 
 async function runClean(plan: RealVerifyPlan): Promise<number> {
@@ -202,9 +211,14 @@ async function runClean(plan: RealVerifyPlan): Promise<number> {
   }
   process.stderr.write(`[verify:real] clean instance=${plan.instanceName} dir=${plan.instanceDir} service=${plan.serviceName} session=${plan.hcSession}\n`);
   writeIgnoredHcSessionNotice(plan);
-  if (!(await stopInstanceForegroundProcesses(plan))) return 1;
+  const stopOutcome = await stopInstanceForegroundProcesses(plan);
+  if (!stopOutcome.ok) return 1;
   const uninstallCode = await spawnOrcaCli(["service", "uninstall"], plan.verifyEnv);
   if (uninstallCode !== 0) return uninstallCode;
+  if (stopOutcome.portToCheck !== null && !(await waitForPortReleased(stopOutcome.portToCheck, PORT_RELEASE_TIMEOUT_MS))) {
+    process.stderr.write(`[verify:real] port ${String(stopOutcome.portToCheck)} for instance ${plan.instanceName} is still listening; keeping instance directory "${plan.instanceDir}" so you can retry --clean\n`);
+    return 1;
+  }
   const stopResult = await stopHerdrCoreSession(plan);
   if (stopResult.kind === "skipped") {
     process.stderr.write(`[verify:real] hc binary "${stopResult.hcBin}" not found; skipping herdr-core stop for session ${plan.hcSession}\n`);
@@ -231,21 +245,61 @@ async function runList(plan: RealVerifyPlan): Promise<number> {
   return 0;
 }
 
+function startServerPidDiscovery(cliPid: number, onFound: (serverPid: number) => void): () => void {
+  let stopped = false;
+  let activeSignal: AbortSignal | null = null;
+  let attempts = 0;
+  const schedule = (): void => {
+    if (stopped) return;
+    const signal = AbortSignal.timeout(SERVER_DISCOVERY_POLL_MS);
+    activeSignal = signal;
+    signal.addEventListener("abort", onTick, { once: true });
+  };
+  const onTick = (): void => {
+    activeSignal = null;
+    if (stopped) return;
+    attempts += 1;
+    const serverPid = findDirectChildPid(cliPid);
+    if (serverPid !== null) {
+      stopped = true;
+      onFound(serverPid);
+      return;
+    }
+    if (attempts < SERVER_DISCOVERY_MAX_POLLS) schedule();
+  };
+  schedule();
+  return (): void => {
+    stopped = true;
+    activeSignal?.removeEventListener("abort", onTick);
+    activeSignal = null;
+  };
+}
+
 async function runTrackedServe(plan: RealVerifyPlan): Promise<number> {
   const existing = await readInstanceRecord(plan.instanceDir);
-  const ownsSession = existing === null || existing.pid === process.pid || !isVerifyEntryAlive(existing.pid);
+  const ownsSession = existing === null || existing.pid === process.pid || !isVerifyEntryAlive(existing.pid, { startTime: existing.pidStartTime ?? null, instanceName: existing.instanceName });
   if (!ownsSession) return spawnOrcaCli(plan.orcaArgs, plan.verifyEnv);
   const startedAt = new Date().toISOString();
-  await writeInstanceRecord(plan.instanceDir, buildInstanceRecord(plan, null, startedAt));
+  const pidStartTime = readProcessStartTime(process.pid);
+  const queueWrite = (prev: Promise<void>, pids: TrackedPids): Promise<void> =>
+    prev.then(() => writeInstanceRecord(plan.instanceDir, buildInstanceRecord(plan, startedAt, pids))).catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`[verify:real] failed to update instance record: ${msg}\n`);
+    });
+  await writeInstanceRecord(plan.instanceDir, buildInstanceRecord(plan, startedAt, { pidStartTime, cliPid: null, cliStartTime: null, serverPid: null, serverStartTime: null }));
   let pendingWrite: Promise<void> = Promise.resolve();
+  let stopDiscovery: () => void = () => undefined;
   try {
     return await spawnOrcaCli(plan.orcaArgs, plan.verifyEnv, (cliPid) => {
-      pendingWrite = writeInstanceRecord(plan.instanceDir, buildInstanceRecord(plan, cliPid, startedAt)).catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`[verify:real] failed to update instance record: ${msg}\n`);
+      const cliStartTime = readProcessStartTime(cliPid);
+      pendingWrite = queueWrite(pendingWrite, { pidStartTime, cliPid, cliStartTime, serverPid: null, serverStartTime: null });
+      stopDiscovery = startServerPidDiscovery(cliPid, (serverPid) => {
+        const serverStartTime = readProcessStartTime(serverPid);
+        pendingWrite = queueWrite(pendingWrite, { pidStartTime, cliPid, cliStartTime, serverPid, serverStartTime });
       });
     });
   } finally {
+    stopDiscovery();
     await pendingWrite;
     const stopResult = await stopHerdrCoreSession(plan);
     if (stopResult.kind === "skipped") {

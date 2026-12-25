@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join, sep } from "node:path";
+import { connect } from "node:net";
+import { dirname, join, resolve, sep } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import {
   HC_SESSION_ENV, HC_SOCKET_ENV, HC_TERMINAL_SOCKET_ENV, REAL_VERIFY_HC_STATE_SUBDIR,
@@ -12,9 +13,29 @@ import { z } from "zod";
 import { cleanSafeOwnedRuntimeDir, stopHerdrCoreSession, type HcStopResult } from "./real-verify-hc.ts";
 
 const INSTANCE_RECORD_FILE = "instance.json";
-const TERMINATE_GRACE_MS = 3_000;
+const DEFAULTS_TOML_PATH = resolve(import.meta.dirname, "..", "..", "..", "packages", "host-runtime", "src", "config", "defaults.toml");
+const DEFAULT_SHUTDOWN_GRACE_MS = 5_000;
+const SHUTDOWN_GRACE_BUFFER_MS = 1_000;
 const TERMINATE_POLL_MS = 50;
+const KILL_WAIT_MS = 1_000;
 const SLEEP_GATE = new Int32Array(new SharedArrayBuffer(4));
+
+const isErrorCode = (err: unknown, code: string): boolean => err instanceof Error && "code" in err && err.code === code;
+
+function readDefaultShutdownGraceMs(): number {
+  try {
+    const content = readFileSync(DEFAULTS_TOML_PATH, "utf8");
+    const match = /^\s*shutdown_grace_ms\s*=\s*(\d+)\s*$/mu.exec(content);
+    const parsed = match?.[1] !== undefined ? Number(match[1]) : Number.NaN;
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  } catch (err: unknown) {
+    if (!isErrorCode(err, "ENOENT")) throw err;
+  }
+  return DEFAULT_SHUTDOWN_GRACE_MS;
+}
+
+/** Exceeds host-runtime's `shutdown_grace_ms` (packages/host-runtime/src/config/defaults.toml) so normal shutdown is not prematurely SIGKILLed. */
+export const TERMINATE_GRACE_MS = readDefaultShutdownGraceMs() + SHUTDOWN_GRACE_BUFFER_MS;
 
 const InstanceRecordSchema = z.object({
   instanceName: z.string().min(1),
@@ -27,12 +48,27 @@ const InstanceRecordSchema = z.object({
   xdgRuntimeDir: z.string().min(1).nullable(),
   startedAt: z.string().min(1),
   updatedAt: z.string().min(1),
+  port: z.number().int().positive().nullable().optional(),
+  pidStartTime: z.string().min(1).nullable().optional(),
+  cliStartTime: z.string().min(1).nullable().optional(),
+  serverPid: z.number().int().positive().nullable().optional(),
+  serverStartTime: z.string().min(1).nullable().optional(),
 });
 
 export type InstanceRecord = z.infer<typeof InstanceRecordSchema>;
 
-type VerifyProcessRole = "entry" | "cli";
+export type InstanceRecordStatus =
+  | { readonly kind: "ok"; readonly record: InstanceRecord }
+  | { readonly kind: "missing" }
+  | { readonly kind: "corrupt"; readonly reason: string };
+
+type VerifyProcessRole = "entry" | "cli" | "server";
 type VerifyProcessMatch = "match" | "mismatch" | "unknown";
+
+export interface ProcessExpectation {
+  readonly startTime?: string | null;
+  readonly instanceName?: string;
+}
 
 interface TerminateFailure {
   readonly pid: number;
@@ -49,7 +85,7 @@ export interface InstanceDeps {
   readonly nowMs?: () => number;
   readonly checkPidAlive?: (pid: number) => boolean;
   readonly checkProcessMatches?: (pid: number, role: VerifyProcessRole) => boolean;
-  readonly inspectProcess?: (pid: number, role: VerifyProcessRole) => VerifyProcessMatch;
+  readonly inspectProcess?: (pid: number, role: VerifyProcessRole, expected?: ProcessExpectation) => VerifyProcessMatch;
   readonly pathExists?: (targetPath: string) => boolean;
   readonly signalPid?: (pid: number, signal: NodeJS.Signals) => boolean;
   readonly stopSession?: (plan: { readonly hcSession: string; readonly verifyEnv: Readonly<Record<string, string | undefined>> }) => Promise<HcStopResult>;
@@ -72,11 +108,14 @@ export interface ListedVerifyInstance {
   readonly hasRecord: boolean;
 }
 
-const isErrorCode = (err: unknown, code: string): boolean => err instanceof Error && "code" in err && err.code === code;
 const defaultWaitMs = (ms: number): Promise<void> => {
   Atomics.wait(SLEEP_GATE, 0, 0, Math.max(0, ms));
   return Promise.resolve();
 };
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
 
 function defaultSignalPid(pid: number, signal: NodeJS.Signals): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -88,6 +127,43 @@ function defaultSignalPid(pid: number, signal: NodeJS.Signals): boolean {
     if (isErrorCode(err, "EPERM")) return true;
     throw err;
   }
+}
+
+export function isPortListening(port: number): Promise<boolean> {
+  return new Promise<boolean>((resolvePromise) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    const finish = (open: boolean): void => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolvePromise(open);
+    };
+    socket.setTimeout(300);
+    socket.once("connect", () => { finish(true); });
+    socket.once("timeout", () => { finish(false); });
+    socket.once("error", () => { finish(false); });
+  });
+}
+
+export function readProcessStartTime(pid: number): string | null {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  const ps = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
+  if (ps.error !== undefined || ps.status !== 0) return null;
+  const normalized = ps.stdout.trim().replace(/\s+/gu, " ");
+  return normalized.length > 0 ? normalized : null;
+}
+
+export function findDirectChildPid(parentPid: number): number | null {
+  if (!Number.isInteger(parentPid) || parentPid <= 0) return null;
+  const ps = spawnSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8", timeout: 2_000 });
+  if (ps.error !== undefined || ps.status !== 0) return null;
+  for (const line of ps.stdout.split("\n")) {
+    const match = /^\s*(\d+)\s+(\d+)\s*$/u.exec(line);
+    if (match?.[1] === undefined || match[2] === undefined) continue;
+    const pid = Number(match[1]);
+    const ppid = Number(match[2]);
+    if (ppid === parentPid && pid !== parentPid && pid > 0) return pid;
+  }
+  return null;
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -103,27 +179,47 @@ function isProcessAlive(pid: number): boolean {
   return ps.error !== undefined || ps.status !== 0 || !ps.stdout.trim().startsWith("Z");
 }
 
-function inspectVerifyProcess(pid: number, role: VerifyProcessRole): VerifyProcessMatch {
+function commandMatchesInstanceName(command: string, instanceName: string): boolean {
+  const pattern = new RegExp(`(?:^|\\s)--instance(?:=|\\s+)${escapeRegExp(instanceName)}(?:\\s|$)`, "u");
+  if (pattern.test(command)) return true;
+  return instanceName === "default" && !/(?:^|\s)--instance(?:=|\s+)/u.test(command);
+}
+
+function matchesRoleCommand(command: string, role: VerifyProcessRole, expected?: ProcessExpectation): boolean | "unknown" {
+  if (role === "entry") {
+    if (!command.includes("real-verify")) return false;
+    return expected?.instanceName === undefined || commandMatchesInstanceName(command, expected.instanceName);
+  }
+  if (role === "cli") {
+    return command.replaceAll("\\", "/").includes("apps/cli/src/bin.ts");
+  }
+  return expected?.startTime !== undefined && expected.startTime !== null ? true : "unknown";
+}
+
+function inspectVerifyProcess(pid: number, role: VerifyProcessRole, expected?: ProcessExpectation): VerifyProcessMatch {
   if (!Number.isInteger(pid) || pid <= 0) return "mismatch";
   const ps = spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
   if (ps.error !== undefined || ps.status !== 0) return "unknown";
   const command = ps.stdout.trim();
   if (command.length === 0) return "unknown";
-  const matched = role === "entry" ? command.includes("real-verify") : command.replaceAll("\\", "/").includes("apps/cli/src/bin.ts");
-  return matched ? "match" : "mismatch";
+  const cmdMatch = matchesRoleCommand(command, role, expected);
+  if (cmdMatch === "unknown") return "unknown";
+  if (!cmdMatch) return "mismatch";
+  if (expected?.startTime !== undefined && expected.startTime !== null) {
+    const actualStart = readProcessStartTime(pid);
+    if (actualStart === null) return "unknown";
+    if (actualStart !== expected.startTime) return "mismatch";
+  }
+  return "match";
 }
 
-function isExpectedVerifyProcess(pid: number, role: VerifyProcessRole): boolean {
-  return inspectVerifyProcess(pid, role) === "match";
-}
-
-export function isVerifyEntryAlive(pid: number): boolean {
-  return isProcessAlive(pid) && isExpectedVerifyProcess(pid, "entry");
+export function isVerifyEntryAlive(pid: number, expected?: ProcessExpectation): boolean {
+  return isProcessAlive(pid) && inspectVerifyProcess(pid, "entry", expected) === "match";
 }
 
 const resolveProcessInspector = (
   deps?: Pick<InstanceDeps, "checkPidAlive" | "checkProcessMatches" | "inspectProcess">,
-): ((pid: number, role: VerifyProcessRole) => VerifyProcessMatch) => {
+): ((pid: number, role: VerifyProcessRole, expected?: ProcessExpectation) => VerifyProcessMatch) => {
   if (deps?.inspectProcess !== undefined) return deps.inspectProcess;
   if (deps?.checkProcessMatches !== undefined) {
     const matcher = deps.checkProcessMatches;
@@ -151,20 +247,25 @@ export async function writeInstanceRecord(instanceDir: string, record: InstanceR
   }
 }
 
-export async function readInstanceRecord(instanceDir: string): Promise<InstanceRecord | null> {
+export async function readInstanceRecordStatus(instanceDir: string): Promise<InstanceRecordStatus> {
   let raw: string;
   try {
     raw = await readFile(instanceRecordPath(instanceDir), "utf8");
   } catch (err: unknown) {
-    if (isErrorCode(err, "ENOENT") || isErrorCode(err, "ENOTDIR")) return null;
+    if (isErrorCode(err, "ENOENT") || isErrorCode(err, "ENOTDIR")) return { kind: "missing" };
     throw err;
   }
   try {
-    return parseJson(raw, InstanceRecordSchema);
+    return { kind: "ok", record: parseJson(raw, InstanceRecordSchema) };
   } catch (err: unknown) {
-    if (err instanceof SyntaxError || err instanceof z.ZodError || err instanceof Error) return null;
+    if (err instanceof Error) return { kind: "corrupt", reason: err.message };
     throw err;
   }
+}
+
+export async function readInstanceRecord(instanceDir: string): Promise<InstanceRecord | null> {
+  const status = await readInstanceRecordStatus(instanceDir);
+  return status.kind === "ok" ? status.record : null;
 }
 
 export async function removeInstanceRecord(instanceDir: string): Promise<void> {
@@ -212,8 +313,13 @@ async function resolveSafeDirInsideRoot(verifyRoot: string, realRoot: string, na
   return dirname(resolved) === realRoot && resolved.startsWith(`${realRoot}${sep}`) ? candidate : null;
 }
 
-type ProcessTarget = readonly [number, VerifyProcessRole];
-type TerminateDeps = Required<Pick<InstanceDeps, "checkPidAlive" | "inspectProcess" | "signalPid" | "waitMs">>;
+interface ProcessTarget {
+  readonly pid: number;
+  readonly role: VerifyProcessRole;
+  readonly expected: ProcessExpectation;
+}
+
+type TerminateDeps = Required<Pick<InstanceDeps, "nowMs" | "checkPidAlive" | "inspectProcess" | "signalPid" | "waitMs">>;
 
 function unverifiedFailure(pid: number, role: VerifyProcessRole): TerminateFailure {
   return { pid, role, reason: "unverified-identity", detail: "could not verify process identity while pid is still alive" };
@@ -225,12 +331,11 @@ function classifyTargets(
 ): { readonly alive: ProcessTarget[]; readonly failures: TerminateFailure[] } {
   const alive: ProcessTarget[] = [];
   const failures: TerminateFailure[] = [];
-  for (const pair of candidates) {
-    const [pid, role] = pair;
-    if (!deps.checkPidAlive(pid)) continue;
-    const identity = deps.inspectProcess(pid, role);
-    if (identity === "match") alive.push(pair);
-    else if (identity === "unknown" && deps.checkPidAlive(pid)) failures.push(unverifiedFailure(pid, role));
+  for (const target of candidates) {
+    if (!deps.checkPidAlive(target.pid)) continue;
+    const identity = deps.inspectProcess(target.pid, target.role, target.expected);
+    if (identity === "match") alive.push(target);
+    else if (identity === "unknown" && deps.checkPidAlive(target.pid)) failures.push(unverifiedFailure(target.pid, target.role));
   }
   return { alive, failures };
 }
@@ -238,11 +343,11 @@ function classifyTargets(
 async function pollTargetsUntilGone(
   targets: readonly ProcessTarget[],
   timeoutMs: number,
-  deps: Pick<TerminateDeps, "checkPidAlive" | "inspectProcess" | "waitMs">,
+  deps: Pick<TerminateDeps, "nowMs" | "checkPidAlive" | "inspectProcess" | "waitMs">,
 ): Promise<{ readonly remaining: ProcessTarget[]; readonly failures: TerminateFailure[] }> {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = deps.nowMs() + timeoutMs;
   let state = classifyTargets(targets, deps);
-  while (state.alive.length > 0 && Date.now() < deadline) {
+  while (state.alive.length > 0 && deps.nowMs() < deadline) {
     await deps.waitMs(TERMINATE_POLL_MS);
     const next = classifyTargets(state.alive, deps);
     state = { alive: next.alive, failures: [...state.failures, ...next.failures] };
@@ -250,37 +355,49 @@ async function pollTargetsUntilGone(
   return { remaining: state.alive, failures: state.failures };
 }
 
+function buildProcessTargets(record: InstanceRecord): ProcessTarget[] {
+  const raw: ReadonlyArray<{ readonly pid: number | null | undefined; readonly role: VerifyProcessRole; readonly expected: ProcessExpectation }> = [
+    { pid: record.pid, role: "entry", expected: { startTime: record.pidStartTime ?? null, instanceName: record.instanceName } },
+    { pid: record.cliPid, role: "cli", expected: { startTime: record.cliStartTime ?? null } },
+    { pid: record.serverPid, role: "server", expected: { startTime: record.serverStartTime ?? null } },
+  ];
+  const targets: ProcessTarget[] = [];
+  for (const item of raw) {
+    if (item.pid !== null && item.pid !== undefined && item.pid > 0 && item.pid !== process.pid) {
+      targets.push({ pid: item.pid, role: item.role, expected: item.expected });
+    }
+  }
+  return targets;
+}
+
 async function terminateProcessTree(record: InstanceRecord, deps: TerminateDeps): Promise<TerminateResult> {
-  const rawCandidates: ReadonlyArray<readonly [number | null, VerifyProcessRole]> = [[record.pid, "entry"], [record.cliPid, "cli"]];
-  const candidates = rawCandidates.filter((pair): pair is ProcessTarget => {
-    const [pid] = pair;
-    return pid !== null && pid > 0 && pid !== process.pid;
-  });
+  const candidates = buildProcessTargets(record);
   const initial = classifyTargets(candidates, deps);
   if (initial.alive.length === 0) {
     return initial.failures.length > 0 ? { ok: false, failures: initial.failures } : { ok: true, signaledPids: [] };
   }
-  const signaledPids = initial.alive.map(([pid]) => pid);
-  for (const [pid] of initial.alive) deps.signalPid(pid, "SIGTERM");
+  const signaledPids = initial.alive.map((t) => t.pid);
+  for (const target of initial.alive) deps.signalPid(target.pid, "SIGTERM");
   const afterTerm = await pollTargetsUntilGone(initial.alive, TERMINATE_GRACE_MS, deps);
   const allFailures: TerminateFailure[] = [...initial.failures, ...afterTerm.failures];
   if (afterTerm.remaining.length === 0) {
     return allFailures.length > 0 ? { ok: false, failures: allFailures } : { ok: true, signaledPids };
   }
-  for (const [pid] of afterTerm.remaining) deps.signalPid(pid, "SIGKILL");
-  const afterKill = await pollTargetsUntilGone(afterTerm.remaining, 1_000, deps);
+  for (const target of afterTerm.remaining) deps.signalPid(target.pid, "SIGKILL");
+  const afterKill = await pollTargetsUntilGone(afterTerm.remaining, KILL_WAIT_MS, deps);
   allFailures.push(...afterKill.failures);
-  for (const [pid, role] of afterKill.remaining) {
-    allFailures.push({ pid, role, reason: "timeout", detail: "process remained alive after SIGTERM and SIGKILL" });
+  for (const target of afterKill.remaining) {
+    allFailures.push({ pid: target.pid, role: target.role, reason: "timeout", detail: "process remained alive after SIGTERM and SIGKILL" });
   }
   return allFailures.length > 0 ? { ok: false, failures: allFailures } : { ok: true, signaledPids };
 }
 
 export function stopRecordedInstanceProcesses(
   record: InstanceRecord,
-  deps?: Pick<InstanceDeps, "checkPidAlive" | "checkProcessMatches" | "inspectProcess" | "signalPid" | "waitMs">,
+  deps?: Pick<InstanceDeps, "nowMs" | "checkPidAlive" | "checkProcessMatches" | "inspectProcess" | "signalPid" | "waitMs">,
 ): Promise<TerminateResult> {
   return terminateProcessTree(record, {
+    nowMs: deps?.nowMs ?? Date.now,
     checkPidAlive: deps?.checkPidAlive ?? isProcessAlive,
     inspectProcess: resolveProcessInspector(deps),
     signalPid: deps?.signalPid ?? defaultSignalPid,
@@ -303,8 +420,9 @@ interface SweepSingleContext {
   readonly verifyRoot: string;
   readonly realRoot: string;
   readonly baseEnv: Readonly<Record<string, string | undefined>>;
+  readonly nowMs: () => number;
   readonly checkPidAlive: (pid: number) => boolean;
-  readonly inspectProcess: (pid: number, role: VerifyProcessRole) => VerifyProcessMatch;
+  readonly inspectProcess: (pid: number, role: VerifyProcessRole, expected?: ProcessExpectation) => VerifyProcessMatch;
   readonly pathExists: (targetPath: string) => boolean;
   readonly signalPid: (pid: number, signal: NodeJS.Signals) => boolean;
   readonly stopSession: NonNullable<InstanceDeps["stopSession"]>;
@@ -317,7 +435,15 @@ async function sweepSingleEntry(name: string, ctx: SweepSingleContext): Promise<
   const instanceDir = await resolveSafeDirInsideRoot(ctx.verifyRoot, ctx.realRoot, name);
   if (instanceDir === null) return "skipped";
   const record = await readInstanceRecord(instanceDir);
-  if (record === null || (ctx.checkPidAlive(record.pid) && ctx.inspectProcess(record.pid, "entry") === "match" && ctx.pathExists(record.cwd))) return "skipped";
+  if (record === null) return "skipped";
+  if (ctx.checkPidAlive(record.pid)) {
+    const entryIdentity = ctx.inspectProcess(record.pid, "entry", { startTime: record.pidStartTime ?? null, instanceName: record.instanceName });
+    if (entryIdentity === "unknown") {
+      ctx.writeStderr(`[verify:real] stale sweep could not verify entry pid=${String(record.pid)} for ${name}; leaving instance untouched\n`);
+      return "failed";
+    }
+    if (entryIdentity === "match" && ctx.pathExists(record.cwd)) return "skipped";
+  }
 
   const term = await terminateProcessTree(record, ctx);
   if (!term.ok) {
@@ -350,6 +476,7 @@ export async function sweepStaleInstances(
   if (realRoot === null) return { removedInstances: [], skippedInstances: [], failedInstances: [] };
   const ctx: SweepSingleContext = {
     verifyRoot, realRoot, baseEnv: options.env,
+    nowMs: options.deps?.nowMs ?? Date.now,
     checkPidAlive: options.deps?.checkPidAlive ?? isProcessAlive,
     inspectProcess: resolveProcessInspector(options.deps),
     pathExists: options.deps?.pathExists ?? existsSync,
@@ -390,7 +517,8 @@ export async function listVerifyInstances(
     if (record !== null) {
       const updatedMs = Date.parse(record.updatedAt);
       const lastActiveMs = Number.isFinite(updatedMs) ? Math.max(updatedMs, dirStat.mtimeMs) : dirStat.mtimeMs;
-      results.push({ instanceName: record.instanceName, hcSession: record.hcSession, alive: checkPidAlive(record.pid) && inspectProcess(record.pid, "entry") === "match", idleMs: Math.max(0, nowMs - lastActiveMs), hasRecord: true });
+      const expected: ProcessExpectation = { startTime: record.pidStartTime ?? null, instanceName: record.instanceName };
+      results.push({ instanceName: record.instanceName, hcSession: record.hcSession, alive: checkPidAlive(record.pid) && inspectProcess(record.pid, "entry", expected) === "match", idleMs: Math.max(0, nowMs - lastActiveMs), hasRecord: true });
     } else {
       results.push({ instanceName: name, hcSession: deriveRealVerifyHcSession(instanceDir), alive: false, idleMs: Math.max(0, nowMs - dirStat.mtimeMs), hasRecord: false });
     }
