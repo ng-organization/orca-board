@@ -56,6 +56,8 @@ const NEXT_TRANSCRIPT_ITEM_RE = /^\s*[\u25cf\u23fa\u276f>\u273b\u2736\u273d\u272
 const TOOL_RESULT_ROW_RE = /^\s*\u23bf/u;
 const WAITING_RESULT_ROW_RE = /^\s*\u23bf\s+Waiting(?:\u2026|\.{3})?\s*$/iu;
 const RUNNING_COMMAND_ROW_RE = /^\s*\u23bf\s+\$(?:\s|$)/u;
+const DENIED_COMMAND_CONTINUATION_RE = /^ {5,}\S/u;
+const BACKGROUND_HINT_ROW_RE = /^\s*\(ctrl\+b\b/iu;
 const DENIED_COMMAND_HEADER_RE = /^\s*Did not run [1-9]\d* calls?\s*$/u;
 const DENIED_COMMAND_FOOTER_RE =
   /^\s*\u23bf\s+Interrupted\s+\u00b7\s+What should Claude do instead\?\s*$/u;
@@ -176,35 +178,60 @@ function callMatchesTarget(
   );
 }
 
-function isDeniedCommandCandidateRow(row: string): boolean {
+function isDeniedCommandStartRow(row: string): boolean {
   return RUNNING_COMMAND_ROW_RE.test(row) && !COMMAND_ELAPSED_SUFFIX_RE.test(row);
 }
 
-function isExplicitlyDeniedCommandRow(
+function isDeniedCommandContinuationRow(row: string): boolean {
+  return (
+    DENIED_COMMAND_CONTINUATION_RE.test(row) &&
+    !NEXT_TRANSCRIPT_ITEM_RE.test(row) &&
+    !TOOL_RESULT_ROW_RE.test(row) &&
+    !BACKGROUND_HINT_ROW_RE.test(row) &&
+    !COMMAND_ELAPSED_SUFFIX_RE.test(row)
+  );
+}
+
+function readDeniedBlockCommandRows(
   transcriptLines: readonly string[],
-  at: number,
-): boolean {
-  if (!isDeniedCommandCandidateRow(transcriptLines[at] ?? "")) return false;
-  let top = at;
-  while (top > 0 && isDeniedCommandCandidateRow(transcriptLines[top - 1] ?? "")) {
-    top -= 1;
+  headerAt: number,
+): { readonly cmdRows: readonly number[]; readonly footerAt: number } | null {
+  if (!DENIED_COMMAND_HEADER_RE.test(transcriptLines[headerAt] ?? "")) return null;
+  const cmdRows: number[] = [];
+  let cursor = headerAt + 1;
+  while (cursor < transcriptLines.length && isDeniedCommandStartRow(transcriptLines[cursor] ?? "")) {
+    cmdRows.push(cursor);
+    cursor += 1;
+    while (
+      cursor < transcriptLines.length &&
+      isDeniedCommandContinuationRow(transcriptLines[cursor] ?? "")
+    ) {
+      cursor += 1;
+    }
   }
-  let bottom = at;
-  while (
-    bottom + 1 < transcriptLines.length &&
-    isDeniedCommandCandidateRow(transcriptLines[bottom + 1] ?? "")
-  ) {
-    bottom += 1;
+  if (cmdRows.length === 0 || !DENIED_COMMAND_FOOTER_RE.test(transcriptLines[cursor] ?? "")) {
+    return null;
   }
-  const headerRow = top > 0 ? (transcriptLines[top - 1] ?? "") : "";
-  const footerRow = transcriptLines[bottom + 1] ?? "";
-  return DENIED_COMMAND_HEADER_RE.test(headerRow) && DENIED_COMMAND_FOOTER_RE.test(footerRow);
+  return { cmdRows, footerAt: cursor };
+}
+
+function collectExplicitlyDeniedCommandRows(
+  transcriptLines: readonly string[],
+): ReadonlySet<number> {
+  const denied = new Set<number>();
+  for (let idx = 0; idx < transcriptLines.length; idx += 1) {
+    const block = readDeniedBlockCommandRows(transcriptLines, idx);
+    if (block === null) continue;
+    for (const rowIdx of block.cmdRows) denied.add(rowIdx);
+    idx = block.footerAt;
+  }
+  return denied;
 }
 
 function hasUnfinishedCommandRow(transcriptLines: readonly string[]): boolean {
+  const deniedRows = collectExplicitlyDeniedCommandRows(transcriptLines);
   return transcriptLines.some(
-    (row, idx) =>
-      RUNNING_COMMAND_ROW_RE.test(row) && !isExplicitlyDeniedCommandRow(transcriptLines, idx),
+    (row, idx) => RUNNING_COMMAND_ROW_RE.test(row) && !deniedRows.has(idx),
   );
 }
 
