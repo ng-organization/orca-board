@@ -274,3 +274,60 @@ it("第 5 条（改动）：Bash 框说明段单独带自己主目录（没有 ~
     reason: "home-path",
   });
 });
+
+it.each([
+  { label: "C:\\Users\\dev2", command: "dir C:\\Users\\dev2\\app" },
+  { label: "C:\\Users\\dev-old", command: "dir C:\\Users\\dev-old\\app" },
+  { label: "C:\\Users\\dev.bak", command: "dir C:\\Users\\dev.bak\\app" },
+])("第 5 条：Windows 他人主目录只是名字开头相同（$label）时不许替换，判只读 home-path", ({ command }) => {
+  const winHome = "C:\\Users\\dev";
+  const winCwd = `${winHome}\\demo-repo`;
+  const safeScreen = withBashRows([` dir ${winHome}\\app`]);
+  expect(readApprovalBox(safeScreen, bashApprovalTerminal(`dir ${winHome}\\app`, winHome, winCwd)).ok).toBe(true);
+
+  const otherScreen = withBashRows([` ${command}`]);
+  expect(readApprovalBox(otherScreen, bashApprovalTerminal(command, winHome, winCwd))).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});
+
+it("第 5 条：改文件框副标题很短又折行、里面带经 .. 绕回自己目录的他人主目录时判只读 home-path", () => {
+  const base = claudeScreen("approval-edit-single");
+  const replaceOnce = (source: string, from: string, to: string): string => {
+    if (!source.includes(from)) {
+      throw new Error(`approval-edit-single 画面缺少片段：${from}`);
+    }
+    return source.replace(from, () => to);
+  };
+  const makeEdit = (callArg: string, subtitleRows: readonly string[], targetPath: string): {
+    readonly screen: string;
+    readonly terminal: ApprovalTerminal;
+  } => ({
+    screen: replaceOnce(
+      replaceOnce(base, "● Update(inventory.txt)", `● Update(${callArg})`),
+      "\n Edit file\n inventory.txt\n",
+      `\n Edit file\n${subtitleRows.map((row) => ` ${row}`).join("\n")}\n`,
+    ),
+    terminal: {
+      state: "blocked",
+      kind: "permission",
+      message: `approve Update: ${targetPath}`,
+      cwd: REPO_CWD,
+      homeDir: DEV_HOME,
+    },
+  });
+
+  const clean = makeEdit("/var/tmp/work/inventory.txt", ["/var/tmp/wo", "rk/inventory.txt"], "/var/tmp/work/inventory.txt");
+  expect(readApprovalBox(clean.screen, clean.terminal).ok).toBe(true);
+
+  const bad = makeEdit(
+    "/home/other/../dev/demo-repo/inventory.txt",
+    ["/ho", "me/other/../dev/demo-repo/inventory.txt"],
+    `${REPO_CWD}/inventory.txt`,
+  );
+  expect(readApprovalBox(bad.screen, bad.terminal)).toEqual({
+    ok: false,
+    reason: "home-path",
+  });
+});

@@ -246,3 +246,120 @@ it("认同一个框（改动）：只换显示不换比对，shown 相同但原�
   expect(withOwnHome.original).not.toBe(differentOriginal.original);
   expect(isSameApprovalBox(withOwnHome, differentOriginal)).toBe(false);
 });
+
+it("认同一个框：原文相同但工具不同，不是同一个框", () => {
+  const card = expectClickable(claudeScreen("approval-edit-single"), terminalWith(`approve Update: ${CWD}/inventory.txt`));
+  const otherTool: ApprovalBox = { ...card, tool: "Write" };
+  expect(otherTool.original).toBe(card.original);
+  expect(otherTool.tool).not.toBe(card.tool);
+  expect(isSameApprovalBox(card, otherTool)).toBe(false);
+});
+
+it.each([
+  { label: "正好 8000 字可点", length: 8000, expected: { ok: true, length: 8000 } },
+  { label: "8001 字判只读 too-long", length: 8001, expected: { ok: false, reason: "too-long" } },
+])("卡面长度边界（$label）", ({ length, expected }) => {
+  const base = claudeScreen("approval-edit-single");
+  const terminal = terminalWith(`approve Update: ${CWD}/inventory.txt`);
+  const baseBox = expectClickable(base, terminal);
+  const sampleRow = ` 10 +r = "${"x".repeat(65)}"`;
+  const rowCount = Math.floor((length - baseBox.shown.length - 10) / (sampleRow.length + 1));
+  const chunkRows = repeatIndexes(rowCount).map(() => sampleRow);
+  const remaining = length - baseBox.shown.length - chunkRows.length * (sampleRow.length + 1);
+  const padded = replaceOnce(
+    base,
+    " 2 +count: 7",
+    ` 2 +count: 7\n${chunkRows.join("\n")}\n ${"x".repeat(remaining - 2)}`,
+  );
+  const reading = readApprovalBox(padded, terminal);
+  expect(reading.ok ? { ok: true, length: reading.box.shown.length } : reading).toEqual(expected);
+});
+
+it("路径解析（Windows 工作目录相对路径）", () => {
+  const terminal = terminalWith("approve Update: C:\\work\\demo-repo\\inventory.txt", {
+    cwd: "C:\\work\\demo-repo",
+    homeDir: "C:\\Users\\dev",
+  });
+  expect(readApprovalBox(claudeScreen("approval-edit-single"), terminal).ok).toBe(true);
+});
+
+it.each([
+  {
+    label: "POSIX 调用行以 ~/ 开头指向同一文件判 pending",
+    cwd: CWD,
+    homeDir: HOME,
+    boxPath: "inventory.txt",
+    targetPath: `${CWD}/inventory.txt`,
+    extraCall: "● Update(~/demo-repo/inventory.txt)",
+  },
+  {
+    label: "Windows 调用行以 ~\\ 开头指向同一文件判 pending",
+    cwd: "C:\\Users\\dev\\demo-repo",
+    homeDir: "C:\\Users\\dev",
+    boxPath: "inventory.txt",
+    targetPath: "C:\\Users\\dev\\demo-repo\\inventory.txt",
+    extraCall: "● Update(~\\demo-repo\\inventory.txt)",
+  },
+  {
+    label: "调用行恰好为 ~ 指向同一主目录判 pending",
+    cwd: HOME,
+    homeDir: HOME,
+    boxPath: ".",
+    targetPath: HOME,
+    extraCall: "● Update(~)",
+  },
+])("路径解析（$label）", ({ cwd, homeDir, boxPath, targetPath, extraCall }) => {
+  const base = claudeScreen("approval-edit-single");
+  const single =
+    boxPath === "inventory.txt"
+      ? base
+      : replaceOnce(
+          replaceOnce(base, "● Update(inventory.txt)", `● Update(${boxPath})`),
+          "\n Edit file\n inventory.txt\n",
+          `\n Edit file\n ${boxPath}\n`,
+        );
+  const terminal = terminalWith(`approve Update: ${targetPath}`, { cwd, homeDir });
+  expect(readApprovalBox(single, terminal).ok).toBe(true);
+  expect(readApprovalBox(`${extraCall}\n\n${single}`, terminal)).toEqual({
+    ok: false,
+    reason: "pending",
+  });
+});
+
+it.each([
+  {
+    label: "6 段紧凑拼接匹配判 pending",
+    wrappedCall: "● Update(a/\n  b/\n  c/\n  d/\n  e/\n  inventory.txt)",
+    boxPath: "a/b/c/d/e/inventory.txt",
+    expected: { ok: false, reason: "pending" },
+  },
+  {
+    label: "6 段空格拼接匹配判 pending",
+    wrappedCall: "● Update(a\n  b\n  c\n  d\n  e\n  f.txt)",
+    boxPath: "a b c d e f.txt",
+    expected: { ok: false, reason: "pending" },
+  },
+  {
+    label: "6 段混合拼接不再枚举匹配，照常可点",
+    wrappedCall: "● Update(a/\n  b\n  c/\n  d/\n  e/\n  f.txt)",
+    boxPath: "a/b c/d/e/f.txt",
+    expected: { ok: true },
+  },
+  {
+    label: "5 段混合拼接仍枚举匹配判 pending",
+    wrappedCall: "● Update(a/\n  b\n  c/\n  d/\n  f.txt)",
+    boxPath: "a/b c/d/f.txt",
+    expected: { ok: false, reason: "pending" },
+  },
+])("转录调用折行超过 5 行的拼接边界（$label）", ({ wrappedCall, boxPath, expected }) => {
+  const base = claudeScreen("approval-edit-single");
+  const single = replaceOnce(
+    replaceOnce(base, "● Update(inventory.txt)", wrappedCall),
+    "\n Edit file\n inventory.txt\n",
+    `\n Edit file\n ${boxPath}\n`,
+  );
+  const terminal = terminalWith(`approve Update: ${CWD}/${boxPath}`);
+  expect(readApprovalBox(single, terminal).ok).toBe(true);
+  const reading = readApprovalBox(`${wrappedCall}\n\n${single}`, terminal);
+  expect(reading.ok ? { ok: true } : reading).toEqual(expected);
+});
