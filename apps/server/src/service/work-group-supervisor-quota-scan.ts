@@ -17,7 +17,6 @@ import type { AccountSelectionRuntime } from "./work-group-account-runtime.ts";
 import { createLeadLauncher } from "./work-group-lead-launch.ts";
 import type { LeadRelaunchWiring } from "./work-group-lead-relaunch-launch.ts";
 import { mergeLiveGroupMembers } from "./work-group-roster-ops.ts";
-import { readTicketTables } from "./work-group-ticket-tables.ts";
 import { detectLeadQuotaExhaustion } from "./work-group-supervisor-detectors.ts";
 import { findLeadTerminal } from "./work-group-supervisor-quota.ts";
 import {
@@ -57,16 +56,13 @@ export async function readQuotaOutputOutcome(
   }
 }
 
-/** Role and program come from one set of tables: resolved per ticket via `readTicketTables`. */
-async function resolveLeadRoleAndProgram(
-  roster: WorkGroupRosterDoc, lead: HerdrTerminal, deps: QuotaScanDeps,
-): Promise<{ readonly leadRole: RoleEntry; readonly aiProgram: AiProgramEntry } | null> {
-  const tables = await readTicketTables(
-    deps.herdrClient,
-    roster,
-    roster.issueNumber,
-    { roles: deps.roles, aiPrograms: deps.aiPrograms, workflow: [] },
-  );
+type RoleTables = Pick<QuotaScanDeps, "roles" | "aiPrograms">;
+
+/** Role and program come from one set of tables: those pinned when the group started, or else the current ones. */
+function resolveLeadRoleAndProgram(
+  roster: WorkGroupRosterDoc, lead: HerdrTerminal, current: RoleTables,
+): { readonly leadRole: RoleEntry; readonly aiProgram: AiProgramEntry } | null {
+  const tables: RoleTables = roster.pinnedTables ?? current;
   const labelRole = lead.labels["orca.role"];
   const leadRole =
     (labelRole !== undefined ? tables.roles.find((r) => r.id === labelRole) : undefined) ??
@@ -185,7 +181,7 @@ export async function checkAndRelaunchQuotaLead(params: {
     ...(quotaOutput !== undefined ? { quotaOutput } : {}),
   });
   if (!verdict.exhausted) return NO_QUOTA_ACTION;
-  const resolved = await resolveLeadRoleAndProgram(roster, lead, deps);
+  const resolved = resolveLeadRoleAndProgram(roster, lead, deps);
   if (resolved === null) {
     return { handledQuota: true, relaunched: false, notice: buildMissingRoleNotice(roster, lead, verdict.source, nowIso) };
   }

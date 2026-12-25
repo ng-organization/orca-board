@@ -39,12 +39,12 @@ function parseTicketLabel(raw: string | undefined): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
-/** 收集老组已有记录的所有单号：手上那张、花名册里的记录，以及起角色之前的同组终端标签。 */
+/** 收集老组已有记录的所有单号：手上那张、做完的单、花名册里的记录，以及起角色之前的同组终端标签。 */
 function collectLegacyGroupIssueNumbers(
   roster: WorkGroupRosterDoc,
   terminals?: readonly HerdrTerminal[],
 ): number[] {
-  const seen = new Set<number>([roster.issueNumber]);
+  const seen = new Set<number>([roster.issueNumber, ...roster.completedIssues]);
   const records = [
     ...roster.worktrees,
     ...roster.scratchDirs,
