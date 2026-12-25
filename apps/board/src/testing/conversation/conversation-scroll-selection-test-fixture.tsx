@@ -29,6 +29,8 @@ export interface ConversationScrollView {
   /** 用户主动发送：forceScrollBottomNonce 递增，内容先长高 GROWTH_PX。 */
   readonly forceScrollBottom: () => void;
   readonly userScrollTo: (top: number) => void;
+  /** 可视区高度变了（键盘收起、输入框变矮）：只把超出新底边的 scrollTop 压回去；scroll 事件要等下一次 settle 才补发。 */
+  readonly resizeViewport: (px: number) => void;
   readonly bottomTop: () => number;
 }
 
@@ -111,8 +113,8 @@ function createSeededStore(replyText: string) {
 
 /** 按真浏览器的规矩接管滚动区几何：scrollTop 夹在可滚范围内，值真变了才记一次待发的 scroll 事件。 */
 function installScrollModel(el: HTMLElement) {
-  const m = { scrollHeight: SCROLL_HEIGHT_PX, top: 0, pending: false };
-  const maxTop = (): number => Math.max(0, m.scrollHeight - CLIENT_HEIGHT_PX);
+  const m = { scrollHeight: SCROLL_HEIGHT_PX, clientHeight: CLIENT_HEIGHT_PX, top: 0, pending: false };
+  const maxTop = (): number => Math.max(0, m.scrollHeight - m.clientHeight);
   const setTop = (value: number): void => {
     const next = Math.min(Math.max(0, value), maxTop());
     if (next !== m.top) {
@@ -121,7 +123,7 @@ function installScrollModel(el: HTMLElement) {
     }
   };
   Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => m.scrollHeight });
-  Object.defineProperty(el, "clientHeight", { configurable: true, get: () => CLIENT_HEIGHT_PX });
+  Object.defineProperty(el, "clientHeight", { configurable: true, get: () => m.clientHeight });
   Object.defineProperty(el, "scrollTop", { configurable: true, get: () => m.top, set: setTop });
   Object.defineProperty(el, "scrollTo", {
     configurable: true,
@@ -136,7 +138,8 @@ function installScrollModel(el: HTMLElement) {
       fireEvent.scroll(el);
     }
   };
-  return { grow: (px: number) => { m.scrollHeight += px; }, flushScroll, bottomTop: maxTop };
+  const resize = (px: number): void => { m.clientHeight = px; setTop(m.top); };
+  return { grow: (px: number) => { m.scrollHeight += px; }, resize, flushScroll, bottomTop: maxTop };
 }
 
 /**
@@ -191,7 +194,7 @@ export function mountConversation(options: {
   };
   const forceScrollBottom = (): void => { live.nonce += 1; commit(GROWTH_PX); };
   const userScrollTo = (top: number): void => { scroller.scrollTop = top; settle(); };
-  return { scroller, settle, run, forceScrollBottom, userScrollTo, bottomTop: model.bottomTop };
+  return { scroller, settle, run, forceScrollBottom, userScrollTo, resizeViewport: model.resize, bottomTop: model.bottomTop };
 }
 
 export function selectionChanged(change: () => void): void {
