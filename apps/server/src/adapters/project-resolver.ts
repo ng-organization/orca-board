@@ -259,7 +259,10 @@ class ProjectResolverImpl implements ProjectResolverPort {
     const promise = probeProjectOnce({
       ctx: this.probeCtx, machineCode: input.machineCode, hcMachineName: input.hcMachineName,
       cwd: input.cwd, previousReason: this.unresolvedLookups.get(key)?.reason ?? null,
-      signal: this.disposeController.signal,
+      // Only background revalidations (nobody waits on them) are interrupted with SIGTERM on dispose;
+      // foreground lookups let their running git finish and simply stop before starting the next command (#1388).
+      ...(isBackground ? { signal: this.disposeController.signal } : {}),
+      shouldStop: () => this.disposed,
     })
       .then((outcome) => this.applyOutcome(input, key, outcome, isBackground))
       .finally(() => { this.inflight.delete(key); });
