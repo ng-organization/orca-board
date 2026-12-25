@@ -1,25 +1,15 @@
 import { AST_NODE_TYPES, type TSESLint, type TSESTree } from "@typescript-eslint/utils";
 import {
   SWALLOW_CALLBACK_NAMES,
-  getEnclosingRejectedCall,
   getRejectedCallbackArg,
   hasMeaningfulErrorParamUsage,
   isConsoleCallStatement,
+  isDirectRejectedHandler,
   isEmptyOrSwallowExpr,
   isFunctionPrototypeRef,
   isNoopStatement,
-  isReasonedReturnExpr,
-  statementAlwaysTerminates,
 } from "./no-swallowed-error-checks.ts";
-import {
-  type Frame,
-  type HandlerFrame,
-  createHandlerFrame,
-  createJumpTrackingHooks,
-  isRejectedCallResultDiscarded,
-  mergeExitFlagsToParent,
-  topHandler,
-} from "./no-swallowed-error-frames.ts";
+import { isReasonedCatch } from "./no-swallowed-error-reasoned.ts";
 import { createOrcaRule } from "../core/rule-creator.ts";
 
 type MessageId =
@@ -31,16 +21,24 @@ type MessageId =
   | "emptyCatchCallback"
   | "swallowCallbackArg";
 
-function isReasonedHandlerExit(
-  frame: HandlerFrame,
-  body: TSESTree.BlockStatement,
-): boolean {
-  return (
-    frame.allowReasonedExit &&
-    !frame.hasUnreasonedReturn &&
-    !frame.hasEscapeJump &&
-    statementAlwaysTerminates(body)
-  );
+interface HandlerFrame {
+  readonly kind: "handler";
+  readonly node: TSESTree.CatchClause | TSESTree.ArrowFunctionExpression | TSESTree.FunctionExpression;
+  readonly isCallback: boolean;
+  readonly hasParam: boolean;
+  hasThrow: boolean;
+  hasSwallowReturn: boolean;
+}
+
+interface BarrierFrame {
+  readonly kind: "barrier";
+}
+
+type Frame = HandlerFrame | BarrierFrame;
+
+function topHandler(stack: readonly Frame[]): HandlerFrame | null {
+  const top = stack[stack.length - 1];
+  return top !== undefined && top.kind === "handler" ? top : null;
 }
 
 function evaluateHandlerBlock(
@@ -64,28 +62,10 @@ function evaluateHandlerBlock(
     return "swallowReturn";
   }
   const usesParam = frame.hasParam && hasMeaningfulErrorParamUsage(sourceCode, frame.node);
-  if (!frame.hasThrow && !usesParam && !isReasonedHandlerExit(frame, body)) {
+  if (!frame.hasThrow && !usesParam) {
     return "discardedError";
   }
   return null;
-}
-
-function evaluateConciseArrowRejectedCallback(
-  context: Readonly<TSESLint.RuleContext<MessageId, []>>,
-  callNode: TSESTree.CallExpression,
-  arg: TSESTree.ArrowFunctionExpression,
-  bodyExpr: TSESTree.Expression,
-): void {
-  if (isEmptyOrSwallowExpr(bodyExpr)) {
-    context.report({ node: arg, messageId: "swallowReturn" });
-    return;
-  }
-  if (!isRejectedCallResultDiscarded(callNode) && isReasonedReturnExpr(bodyExpr)) {
-    return;
-  }
-  if (arg.params.length === 0 || !hasMeaningfulErrorParamUsage(context.sourceCode, arg)) {
-    context.report({ node: arg, messageId: "discardedError" });
-  }
 }
 
 function evaluateRejectedCall(
@@ -119,7 +99,13 @@ function evaluateRejectedCall(
     arg.type === AST_NODE_TYPES.ArrowFunctionExpression &&
     arg.body.type !== AST_NODE_TYPES.BlockStatement
   ) {
-    evaluateConciseArrowRejectedCallback(context, node, arg, arg.body);
+    if (isEmptyOrSwallowExpr(arg.body)) {
+      context.report({ node: arg, messageId: "swallowReturn" });
+      return;
+    }
+    if (arg.params.length === 0 || !hasMeaningfulErrorParamUsage(context.sourceCode, arg)) {
+      context.report({ node: arg, messageId: "discardedError" });
+    }
   }
 }
 
@@ -132,10 +118,15 @@ function createFunctionFrameHooks(
 } {
   return {
     enter(node) {
-      const rejectedCall = getEnclosingRejectedCall(node);
-      if (rejectedCall !== null && node.body.type === AST_NODE_TYPES.BlockStatement) {
-        const allowReasonedExit = !isRejectedCallResultDiscarded(rejectedCall);
-        stack.push(createHandlerFrame(node, true, node.params.length > 0, allowReasonedExit));
+      if (isDirectRejectedHandler(node) && node.body.type === AST_NODE_TYPES.BlockStatement) {
+        stack.push({
+          kind: "handler",
+          node,
+          isCallback: true,
+          hasParam: node.params.length > 0,
+          hasThrow: false,
+          hasSwallowReturn: false,
+        });
       } else {
         stack.push({ kind: "barrier" });
       }
@@ -168,19 +159,19 @@ export const noSwallowedErrorRule = createOrcaRule<[], MessageId>({
     schema: [],
     messages: {
       emptyCatch:
-        "禁止空的 catch 块（只写注释也算吞错）。请返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值，如 { kind: \"unreachable\" } 或 { ok: false, reason: \"not_installed\" }）、捕获 err: unknown 后重抛，或仅对明确识别的预期错误做分支处理并重抛其余错误（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止空的 catch 块（只写注释也算吞错）。在 try/catch 里，请改用：(1) 每条出路都返回写明原因代号的对象（键用 reason / kind / code，值写成非空字符串、变量或 A.B，切勿把报错原文放进返回值），如 return { kind: \"unreachable\" };、return { ok: false, reason: \"not_installed\" };、return { ok: false, reason };、return { ok: false, code: Codes.NOT_INSTALLED };；(2) 重抛：catch (err: unknown) { throw err; }；(3) 只认预期错误并重抛其余错误：if (isEnoent(err)) { return null; } throw err;；(4) 仅限顶层入口才能往 stderr 写 String(err) 并设非零退出码：catch (err: unknown) { process.stderr.write(String(err)); process.exitCode = 1; }（见 docs/adr/0012-code-standards-layout-docs.md）。",
       noopCatch:
-        "禁止只含 void / 空语句 / break / continue 的 catch 处理（属于吞掉错误）。请返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值，如 { kind: \"unreachable\" }），或捕获 err: unknown 后重抛（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止只含 void / 空语句 / break / continue 的 catch 处理（属于吞掉错误）。在 try/catch 里，请改用：(1) 每条出路都返回写明原因代号的对象（键用 reason / kind / code，值写成非空字符串、变量或 A.B，切勿把报错原文放进返回值），如 return { kind: \"unreachable\" };、return { ok: false, reason: \"not_installed\" };、return { ok: false, reason };、return { ok: false, code: Codes.NOT_INSTALLED };；(2) 重抛：catch (err: unknown) { throw err; }；(3) 只认预期错误并重抛其余错误：if (isEnoent(err)) { return null; } throw err;；(4) 仅限顶层入口才能往 stderr 写 String(err) 并设非零退出码：catch (err: unknown) { process.stderr.write(String(err)); process.exitCode = 1; }。在 .catch() / onRejected 回调里，只写原因代号不算，必须用上 err：(1) 结果有人接时先把 err 归成原因代号再返回（切勿把报错原文放进返回值）：(err: unknown) => ({ ok: false, reason: toReason(err) })（toReason 是你自己的归类函数，后台现成的是 apps/server/src/adapters/failure-code.ts 的 failureCode）；(2) 结果没人接时记录日志：(err: unknown) => { logger.warn(\"save_failed\", { error: err }); }；(3) 重抛：(err: unknown) => { throw new Error(\"load_failed\", { cause: err }); }；(4) 仅限顶层入口才能往 stderr 写 String(err) 并设非零退出码：(err: unknown) => { process.stderr.write(String(err)); process.exitCode = 1; }；(5) 只想返回固定的原因代号时，改写成 try { return await run(); } catch { return { ok: false, reason: \"timeout\" }; }（见 docs/adr/0012-code-standards-layout-docs.md）。",
       swallowReturn:
-        "禁止在错误处理中吞掉错误并返回空值或默认字面量（如 undefined / null / false / 0 / \"\" / [] / {}）。请改用 throw err 重抛、返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值，如 { ok: false, reason } 或 { kind: \"unreachable\" }），或仅在检查特定预期错误后对其余错误执行 throw err（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止在错误处理中吞掉错误并返回空值或默认字面量（如 undefined / null / false / 0 / \"\" / [] / {}）。在 try/catch 里，请改用：(1) 每条出路都返回写明原因代号的对象（键用 reason / kind / code，值写成非空字符串、变量或 A.B，切勿把报错原文放进返回值），如 return { kind: \"unreachable\" };、return { ok: false, reason: \"not_installed\" };、return { ok: false, reason };、return { ok: false, code: Codes.NOT_INSTALLED };；(2) 重抛：catch (err: unknown) { throw err; }；(3) 只认预期错误并重抛其余错误：if (isEnoent(err)) { return null; } throw err;；(4) 仅限顶层入口才能往 stderr 写 String(err) 并设非零退出码：catch (err: unknown) { process.stderr.write(String(err)); process.exitCode = 1; }。在 .catch() / onRejected 回调里，只写原因代号不算，必须用上 err：(1) 结果有人接时先把 err 归成原因代号再返回（切勿把报错原文放进返回值）：(err: unknown) => ({ ok: false, reason: toReason(err) })（toReason 是你自己的归类函数，后台现成的是 apps/server/src/adapters/failure-code.ts 的 failureCode）；(2) 结果没人接时记录日志：(err: unknown) => { logger.warn(\"save_failed\", { error: err }); }；(3) 重抛：(err: unknown) => { throw new Error(\"load_failed\", { cause: err }); }；(4) 仅限顶层入口才能往 stderr 写 String(err) 并设非零退出码：(err: unknown) => { process.stderr.write(String(err)); process.exitCode = 1; }；(5) 只想返回固定的原因代号时，改写成 try { return await run(); } catch { return { ok: false, reason: \"timeout\" }; }（见 docs/adr/0012-code-standards-layout-docs.md）。",
       discardedError:
-        "禁止丢弃捕获的错误且未在每条路径上重抛或返回写明原因的结果对象。请绑定 catch (err: unknown) 并重抛、把错误信息传递给返回结果/错误上报逻辑，或在每条出路返回含 reason / kind / code（值写成非空字符串、变量或 A.B 取值）的结果对象（如 { kind: \"unreachable\" }、{ ok: false, reason: \"not_installed\" }）（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止丢弃捕获的错误且不重抛（无参数 catch 或未使用错误参数，且未按规定在 try/catch 每条出路返回原因代号）。在 try/catch 里，请改用：(1) 每条出路都返回写明原因代号的对象（键用 reason / kind / code，值写成非空字符串、变量或 A.B，切勿把报错原文放进返回值），如 return { kind: \"unreachable\" };、return { ok: false, reason: \"not_installed\" };、return { ok: false, reason };、return { ok: false, code: Codes.NOT_INSTALLED };；(2) 重抛：catch (err: unknown) { throw err; }；(3) 只认预期错误并重抛其余错误：if (isEnoent(err)) { return null; } throw err;；(4) 仅限顶层入口才能往 stderr 写 String(err) 并设非零退出码：catch (err: unknown) { process.stderr.write(String(err)); process.exitCode = 1; }。在 .catch() / onRejected 回调里，只写原因代号不算，必须用上 err：(1) 结果有人接时先把 err 归成原因代号再返回（切勿把报错原文放进返回值）：(err: unknown) => ({ ok: false, reason: toReason(err) })（toReason 是你自己的归类函数，后台现成的是 apps/server/src/adapters/failure-code.ts 的 failureCode）；(2) 结果没人接时记录日志：(err: unknown) => { logger.warn(\"save_failed\", { error: err }); }；(3) 重抛：(err: unknown) => { throw new Error(\"load_failed\", { cause: err }); }；(4) 仅限顶层入口才能往 stderr 写 String(err) 并设非零退出码：(err: unknown) => { process.stderr.write(String(err)); process.exitCode = 1; }；(5) 只想返回固定的原因代号时，改写成 try { return await run(); } catch { return { ok: false, reason: \"timeout\" }; }（见 docs/adr/0012-code-standards-layout-docs.md）。",
       consoleOnlyCatch:
-        "禁止在 catch 中只调用 console.* 打日志就继续执行（属于吞掉错误）。请同时重抛错误、返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值），或在顶层入口用 catch (err: unknown) 接住、把 err 写入 stderr 并设置非零 process.exitCode（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止在 catch 中只调用 console.* 打日志就继续执行（属于吞掉错误）。在 try/catch 里，请改用：(1) 每条出路都返回写明原因代号的对象（键用 reason / kind / code，值写成非空字符串、变量或 A.B，切勿把报错原文放进返回值），如 return { kind: \"unreachable\" };、return { ok: false, reason: \"not_installed\" };、return { ok: false, reason };、return { ok: false, code: Codes.NOT_INSTALLED };；(2) 重抛：catch (err: unknown) { throw err; }；(3) 只认预期错误并重抛其余错误：if (isEnoent(err)) { return null; } throw err;；(4) 仅限顶层入口才能往 stderr 写 String(err) 并设非零退出码：catch (err: unknown) { process.stderr.write(String(err)); process.exitCode = 1; }。在 .catch() / onRejected 回调里，只写原因代号不算，必须用上 err：(1) 结果有人接时先把 err 归成原因代号再返回（切勿把报错原文放进返回值）：(err: unknown) => ({ ok: false, reason: toReason(err) })（toReason 是你自己的归类函数，后台现成的是 apps/server/src/adapters/failure-code.ts 的 failureCode）；(2) 结果没人接时记录日志：(err: unknown) => { logger.warn(\"save_failed\", { error: err }); }；(3) 重抛：(err: unknown) => { throw new Error(\"load_failed\", { cause: err }); }；(4) 仅限顶层入口才能往 stderr 写 String(err) 并设非零退出码：(err: unknown) => { process.stderr.write(String(err)); process.exitCode = 1; }；(5) 只想返回固定的原因代号时，改写成 try { return await run(); } catch { return { ok: false, reason: \"timeout\" }; }（见 docs/adr/0012-code-standards-layout-docs.md）。",
       emptyCatchCallback:
-        "禁止空的 .catch() / onRejected 回调（只写注释也算吞错）。请在回调中重抛错误、返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值，如 () => ({ ok: false, reason: \"timeout\" })），或在顶层入口用 (err: unknown) => ... 接住、把 err 写入 stderr 并设置非零退出码（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止空的 .catch() / onRejected 回调（只写注释也算吞错）。在 .catch() / onRejected 回调里，只写原因代号不算，必须用上 err：(1) 结果有人接时先把 err 归成原因代号再返回（切勿把报错原文放进返回值）：(err: unknown) => ({ ok: false, reason: toReason(err) })（toReason 是你自己的归类函数，后台现成的是 apps/server/src/adapters/failure-code.ts 的 failureCode）；(2) 结果没人接时记录日志：(err: unknown) => { logger.warn(\"save_failed\", { error: err }); }；(3) 重抛：(err: unknown) => { throw new Error(\"load_failed\", { cause: err }); }；(4) 仅限顶层入口才能往 stderr 写 String(err) 并设非零退出码：(err: unknown) => { process.stderr.write(String(err)); process.exitCode = 1; }；(5) 只想返回固定的原因代号时，改写成 try { return await run(); } catch { return { ok: false, reason: \"timeout\" }; }（见 docs/adr/0012-code-standards-layout-docs.md）。",
       swallowCallbackArg:
-        "禁止把 {{name}} 作为错误处理回调（会吞掉异常并转为普通值）。请传入显式处理错误的回调，重抛或返回写明原因的结果对象（含 reason / kind / code，值写成非空字符串、变量或 A.B 取值）（见 docs/adr/0012-code-standards-layout-docs.md）。",
+        "禁止把 {{name}} 作为错误处理回调（会吞掉异常并转为普通值）。在 .catch() / onRejected 回调里，只写原因代号不算，必须用上 err：(1) 结果有人接时先把 err 归成原因代号再返回（切勿把报错原文放进返回值）：(err: unknown) => ({ ok: false, reason: toReason(err) })（toReason 是你自己的归类函数，后台现成的是 apps/server/src/adapters/failure-code.ts 的 failureCode）；(2) 结果没人接时记录日志：(err: unknown) => { logger.warn(\"save_failed\", { error: err }); }；(3) 重抛：(err: unknown) => { throw new Error(\"load_failed\", { cause: err }); }；(4) 仅限顶层入口才能往 stderr 写 String(err) 并设非零退出码：(err: unknown) => { process.stderr.write(String(err)); process.exitCode = 1; }；(5) 只想返回固定的原因代号时，改写成 try { return await run(); } catch { return { ok: false, reason: \"timeout\" }; }（见 docs/adr/0012-code-standards-layout-docs.md）。",
     },
   },
   create(context) {
@@ -188,19 +179,21 @@ export const noSwallowedErrorRule = createOrcaRule<[], MessageId>({
     const fnHooks = createFunctionFrameHooks(context, stack);
 
     return {
-      ...createJumpTrackingHooks(stack),
       CatchClause(node) {
-        stack.push(createHandlerFrame(node, false, node.param !== null));
+        stack.push({
+          kind: "handler",
+          node,
+          isCallback: false,
+          hasParam: node.param !== null,
+          hasThrow: false,
+          hasSwallowReturn: false,
+        });
       },
       "CatchClause:exit"(node) {
         const frame = stack.pop();
         if (frame !== undefined && frame.kind === "handler") {
-          const parent = topHandler(stack);
-          if (parent !== null) {
-            mergeExitFlagsToParent(parent, frame);
-          }
           const messageId = evaluateHandlerBlock(context.sourceCode, frame, node.body);
-          if (messageId !== null) {
+          if (messageId !== null && !(messageId === "discardedError" && isReasonedCatch(context.sourceCode, node))) {
             context.report({ node, messageId });
           }
         }
@@ -223,14 +216,8 @@ export const noSwallowedErrorRule = createOrcaRule<[], MessageId>({
       },
       ReturnStatement(node) {
         const current = topHandler(stack);
-        if (current === null) {
-          return;
-        }
-        if (isEmptyOrSwallowExpr(node.argument)) {
+        if (current !== null && isEmptyOrSwallowExpr(node.argument)) {
           current.hasSwallowReturn = true;
-        }
-        if (!isReasonedReturnExpr(node.argument)) {
-          current.hasUnreasonedReturn = true;
         }
       },
       CallExpression(node) {
