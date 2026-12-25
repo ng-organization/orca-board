@@ -18,15 +18,15 @@ it("全局不变式：混合终端组合下，第一步绝不换号重起、不�
     toml: FAST_TOML,
     terminals: [
       // 产品登记组长停在额度框
-      agyAt("t-prod-quota", { status_ms: STALLED_AT, labels: { group: "wg-inv", "orca.role": "lead", "orca.name": "prod-lead" } }),
+      agyAt("t-prod-quota", { status_ms: STALLED_AT, labels: { group: "wg-1169-inv001", "orca.role": "lead", "orca.name": "prod-lead" } }),
       // 产品登记组员停在信任框
-      claudeAt("t-prod-trust", { parent: "t-prod-quota", created_ms: NOW - 30_000, status_ms: STALLED_AT, labels: { group: "wg-inv", "orca.role": "worker" } }),
+      claudeAt("t-prod-trust", { parent: "t-prod-quota", created_ms: NOW - 30_000, status_ms: STALLED_AT, labels: { group: "wg-1169-inv001", "orca.role": "worker" } }),
       // 产品登记组员停在确认框
       claudeAt("t-prod-approval", {
         parent: "t-prod-quota",
         status: herdrStatus("blocked", "claude-code", { kind: "permission", msg: "Allow Bash(pnpm test)?" }),
         status_ms: STALLED_AT,
-        labels: { group: "wg-inv", "orca.role": "worker" },
+        labels: { group: "wg-1169-inv001", "orca.role": "worker" },
       }),
       // 脚本起的普通终端卡住
       scriptedAt("t-script-stalled", { status_ms: STALLED_AT, labels: { "orca.name": "script-worker" } }),
@@ -47,7 +47,7 @@ it("全局不变式：混合终端组合下，第一步绝不换号重起、不�
       "t-owner-trust": CLAUDE_TRUST,
     },
     prepareScene: (scene) => {
-      writeProductRoster(scene, "wg-inv", "t-prod-quota", [
+      writeProductRoster(scene, "wg-1169-inv001", "t-prod-quota", [
         { terminalId: "m1:t-prod-trust", address: "t-prod-trust", role: "worker" },
         { terminalId: "m1:t-prod-approval", address: "t-prod-approval", role: "worker" },
       ]);
@@ -75,12 +75,12 @@ it("产品起的：停在额度框或信任框第一步不换号重起、不自�
     toml: FAST_TOML,
     terminals: [
       liaisonAt("t-liaison", { status: herdrStatus("working", "claude-code"), statusMs: NOW - MIN }),
-      agyAt("t-lead", { parent: "t-liaison", status_ms: STALLED_AT, labels: { group: "wg-step1", "orca.role": "lead", "orca.name": "lead-a" } }),
-      claudeAt("t-worker", { parent: "t-lead", created_ms: NOW - 30_000, status_ms: STALLED_AT, labels: { group: "wg-step1", "orca.role": "worker", "orca.name": "wk-a" } }),
+      agyAt("t-lead", { parent: "t-liaison", status_ms: STALLED_AT, labels: { group: "wg-1169-step01", "orca.role": "lead", "orca.name": "lead-a" } }),
+      claudeAt("t-worker", { parent: "t-lead", created_ms: NOW - 30_000, status_ms: STALLED_AT, labels: { group: "wg-1169-step01", "orca.role": "worker", "orca.name": "wk-a" } }),
     ],
     screens: { "t-lead": AGY_QUOTA_BOX, "t-worker": CLAUDE_TRUST },
     prepareScene: (scene) => {
-      writeProductRoster(scene, "wg-step1", "t-lead", [
+      writeProductRoster(scene, "wg-1169-step01", "t-lead", [
         { terminalId: "m1:t-worker", address: "t-worker", role: "worker" },
       ]);
     },
@@ -98,7 +98,7 @@ it("帮手归属：上级是产品起的→没动静带证据叫醒上级且只�
   const rig = await bootPatrolRig({
     toml: FAST_TOML,
     terminals: [
-      claudeAt("t-lead", { status_ms: NOW - MIN, labels: { group: "wg-helper", "orca.role": "lead", "orca.name": "lead-h" } }),
+      claudeAt("t-lead", { status_ms: NOW - MIN, labels: { group: "wg-1169-hlpr01", "orca.role": "lead", "orca.name": "lead-h" } }),
       claudeAt("t-h-silent", { parent: "t-lead", status_ms: STALLED_AT, labels: { "orca.name": "helper-silent" } }),
       claudeAt("t-h-approval", {
         parent: "t-lead",
@@ -113,7 +113,7 @@ it("帮手归属：上级是产品起的→没动静带证据叫醒上级且只�
       "t-h-approval": claudeBashApproval("rm -rf dist"),
     },
     prepareScene: (scene) => {
-      writeProductRoster(scene, "wg-helper", "t-lead");
+      writeProductRoster(scene, "wg-1169-hlpr01", "t-lead");
     },
   });
 
@@ -199,7 +199,7 @@ it("上级全没了（三行）：产品登记的叫对接（找不到对接才�
     toml: FAST_TOML,
     terminals: [
       // 原上级已退出但记录还在（产品登记）
-      claudeAt("t-dead-prod-parent", { state: "finished", exit_code: 0, reason: "exited", finished_ms: NOW - 10 * MIN, labels: { group: "wg-orphan", "orca.role": "lead" } }),
+      claudeAt("t-dead-prod-parent", { state: "finished", exit_code: 0, reason: "exited", finished_ms: NOW - 10 * MIN, labels: { group: "wg-1169-orph01", "orca.role": "lead" } }),
       claudeAt("t-orphan-prod", { parent: "t-dead-prod-parent", status_ms: STALLED_AT, labels: { "orca.name": "orphan-prod" } }),
       // 原上级已退出但记录还在（带脚本记号）
       scriptedAt("t-dead-script-parent", { state: "finished", exit_code: 0, reason: "exited", finished_ms: NOW - 10 * MIN, labels: { "orca.name": "dead-script" } }),
@@ -209,7 +209,7 @@ it("上级全没了（三行）：产品登记的叫对接（找不到对接才�
     ],
     screens: { "t-orphan-prod": AGY_WORKING, "t-orphan-script": AGY_WORKING, "t-orphan-unknown": AGY_WORKING },
     prepareScene: (scene) => {
-      writeProductRoster(scene, "wg-orphan", "t-dead-prod-parent");
+      writeProductRoster(scene, "wg-1169-orph01", "t-dead-prod-parent");
     },
   });
 
