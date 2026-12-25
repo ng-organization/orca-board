@@ -13,7 +13,20 @@ import {
   resolveGitCommandSync,
   type CompactGhReadRuleTuple,
 } from "../index.ts";
-import { parseRealGhFlags } from "./help-tables-test-fixture.ts";
+import { collectGitSubcommandHelps, parseRealGhFlags } from "./help-tables-test-fixture.ts";
+
+type GitHelpCollector = (opts: {
+  readonly gitBin: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}) => Promise<{
+  readonly listed: readonly string[];
+  readonly ran: readonly { readonly cmd: string; readonly helpText: string }[];
+  readonly skipped: readonly { readonly cmd: string; readonly reason: string }[];
+}>;
+
+function requireGitHelpCollector(fn: unknown): asserts fn is GitHelpCollector {
+  if (typeof fn !== "function") throw new TypeError("help-tables-test-fixture.ts 尚未导出 collectGitSubcommandHelps");
+}
 
 const PROBE_BYTES = 4096;
 const SHIM_HINTS: Readonly<Record<"git" | "gh", readonly string[]>> = {
@@ -97,23 +110,6 @@ async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, fn: 
   return results;
 }
 
-async function listAllLocalGitSubcommands(gitBin: string): Promise<readonly string[]> {
-  const cmds = new Set<string>();
-  const [helpA, listCmds] = await Promise.all([
-    runHelpAsync(gitBin, ["help", "-a"]),
-    runHelpAsync(gitBin, ["--list-cmds=main,others,builtins"]),
-  ]);
-  for (const line of helpA.split("\n")) {
-    const m = /^\s{2,4}([a-z0-9][a-z0-9-]*)\s+/u.exec(line);
-    if (m?.[1] !== undefined) cmds.add(m[1]);
-  }
-  for (const line of listCmds.split("\n")) {
-    const tok = line.trim();
-    if (/^[a-z0-9][a-z0-9-]*$/u.test(tok)) cmds.add(tok);
-  }
-  return [...cmds].sort();
-}
-
 interface DiscoveredExecOption { readonly cmd: string; readonly longFlag?: string; readonly shortChar?: string; }
 
 const EXEC_LONG_NAME_RE = /^--(?:upload-pack|receive-pack|exec|extcmd|open-files-in-pager|pager|tool|ext-diff|textconv)$/u;
@@ -179,13 +175,23 @@ function buildDeniedArgvsForOption(opt: DiscoveredExecOption): readonly (readonl
 
 it("机械对照本机 git help -a 与全部子命令 -h：所有取命令/程序/pager/pack/exec 的选项（含 =、短参连写、缩写）一律拒", async () => {
   const gitBin = await resolveRealBin("git");
-  const allCmds = await listAllLocalGitSubcommands(gitBin);
-  expect(allCmds.length).toBeGreaterThan(50);
+  const collector: unknown = collectGitSubcommandHelps;
+  requireGitHelpCollector(collector);
+  const { listed, ran, skipped } = await collector({ gitBin, env: process.env });
+  expect(listed.length).toBeGreaterThan(50);
+  expect(ran.length).toBeGreaterThan(50);
 
-  const perCmd = await mapWithConcurrency(allCmds, 16, async (cmd) =>
-    extractExecOptionsFromGitHelp(cmd, await runHelpAsync(gitBin, [cmd, "-h"])),
-  );
-  const discovered = perCmd.flat();
+  const ranCmds = ran.map((entry) => entry.cmd);
+  const skippedCmds = skipped.map((entry) => entry.cmd);
+  expect(ranCmds.filter((cmd) => skippedCmds.includes(cmd))).toEqual([]);
+  expect(ranCmds.length + skippedCmds.length).toBe(listed.length);
+  expect([...ranCmds, ...skippedCmds].sort()).toEqual([...listed].sort());
+
+  for (const subcmd of new Set([...skippedCmds, "gui--askpass", "gui--askyesno", "gui", "citool", "gitk"])) {
+    expect(resolveGitCommandSync([subcmd]), `必须拒绝：git ${subcmd}`).toMatchObject({ kind: "deny" });
+  }
+
+  const discovered = ran.flatMap(({ cmd, helpText }) => extractExecOptionsFromGitHelp(cmd, helpText));
 
   expect(discovered.some((d) => d.cmd === "grep" && d.shortChar === "O")).toBe(true);
   expect(discovered.some((d) => d.cmd === "fetch" && d.longFlag === "--upload-pack")).toBe(true);
