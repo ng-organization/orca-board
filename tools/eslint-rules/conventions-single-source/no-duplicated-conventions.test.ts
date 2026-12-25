@@ -15,6 +15,7 @@ runOrcaRuleTest({
       { inMessage: "resolveXdgStateHome", inValid: "resolveXdgStateHome(" },
     ],
     duplicatedFileName: [
+      { inMessage: "从 @orca-board/host-runtime 导入", inValid: 'from "@orca-board/host-runtime"' },
       { inMessage: "resolveRuntimePaths", inValid: "resolveRuntimePaths(" },
       { inMessage: "resolvePrivateGitleaksConfigFile", inValid: "resolvePrivateGitleaksConfigFile(" },
     ],

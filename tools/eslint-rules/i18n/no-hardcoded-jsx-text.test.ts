@@ -39,7 +39,7 @@ writeFileSync(
       lib: ["ES2022"],
       types: [],
     },
-    include: ["jsx-env.d.ts", "packages/i18n/src/types.ts", "apps/board/src/*.tsx"],
+    include: ["jsx-env.d.ts", "packages/i18n/src/types.ts", "packages/i18n/zh-CN/*.ts", "packages/i18n/en/*.ts", "apps/board/src/*.tsx"],
   }),
   "utf8",
 );
@@ -54,12 +54,12 @@ const FILE = join(fixtureDir, "apps/board/src/sample.tsx");
 runOrcaRuleTest({
   ruleName: "no-hardcoded-jsx-text",
   rule: noHardcodedJsxTextRule,
-  origin: "没查到来历",
+  origin: "#47：建中英文两套词典时加的规则",
   ruleTesterConfig: {
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ["apps/board/src/*.tsx"],
+          allowDefaultProject: ["apps/board/src/*.tsx", "packages/i18n/zh-CN/*.ts", "packages/i18n/en/*.ts"],
           defaultProject: tsconfigPath,
         },
         tsconfigRootDir: fixtureDir,
@@ -68,9 +68,13 @@ runOrcaRuleTest({
   },
   taught: {
     hardcodedJsxText: [
+      { inMessage: "packages/i18n/zh-CN/", inValid: "packages/i18n/zh-CN/" },
+      { inMessage: "packages/i18n/en/", inValid: "packages/i18n/en/" },
       { inMessage: "LocalizedText 渲染", inValid: "<button>{p.s}</button>" },
     ],
     hardcodedJsxAttribute: [
+      { inMessage: "packages/i18n/zh-CN/", inValid: "packages/i18n/zh-CN/" },
+      { inMessage: "packages/i18n/en/", inValid: "packages/i18n/en/" },
       { inMessage: "传入 @orca-board/i18n 返回的 LocalizedText", inValid: "placeholder={p.s}" },
     ],
     unlocalizedJsxText: [
@@ -116,6 +120,14 @@ runOrcaRuleTest({
     {
       filename: FILE,
       code: `${HEADER}export function View(t: () => LocalizedText) { return <div><button>{t()}</button><input placeholder={t()} /></div>; }`,
+    },
+    {
+      filename: join(fixtureDir, "packages/i18n/zh-CN/common.ts"),
+      code: 'export const common = { ok: "确定" };',
+    },
+    {
+      filename: join(fixtureDir, "packages/i18n/en/common.ts"),
+      code: 'export const common = { ok: "OK" };',
     },
   ],
   invalid: [

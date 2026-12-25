@@ -4,7 +4,7 @@ import { noChineseInSourceRule } from "./no-chinese-in-source.ts";
 runOrcaRuleTest({
   ruleName: "no-chinese-in-source",
   rule: noChineseInSourceRule,
-  origin: "没查到来历",
+  origin: "#47：建中英文两套词典时加的规则",
   taught: {
     noChineseInSource: [
       { inMessage: "packages/i18n/zh-CN/", inValid: "packages/i18n/zh-CN/" },

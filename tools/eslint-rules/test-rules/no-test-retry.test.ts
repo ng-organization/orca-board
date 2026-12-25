@@ -4,7 +4,7 @@ import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 runOrcaRuleTest({
   ruleName: "no-test-retry",
   rule: noTestRetryRule,
-  origin: "没查到来历",
+  origin: "#46：建这批规则的单（#59 又加强过）",
   taught: {
     noTestRetry: [
       { inMessage: "retry 必须为 0", inValid: "{ retry: 0 }" },

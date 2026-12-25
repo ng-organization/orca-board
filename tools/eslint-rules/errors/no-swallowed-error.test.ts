@@ -60,7 +60,7 @@ const BOTH_TAUGHT: readonly TaughtPattern[] = [...TRY_CATCH_TAUGHT, ...CALLBACK_
 runOrcaRuleTest({
   ruleName: "no-swallowed-error",
   rule: noSwallowedErrorRule,
-  origin: "没查到来历",
+  origin: "#46、#1835：只写注释的空 catch 能过 no-empty；后来报错教的写法自己过不了，逼出假分支",
   taught: {
     emptyCatch: TRY_CATCH_TAUGHT,
     noopCatch: BOTH_TAUGHT,
