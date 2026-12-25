@@ -6,7 +6,7 @@ import { DISPATCH, GROUP_A, ISSUE_A, LEAD, OWNER, PROJECT as ASKS_PROJECT, runAs
 import { buildWorkOverview } from "./work-overview-build.ts";
 import { createWorkOverviewSources } from "./work-overview-sources.ts";
 import {
-  HOUR_MS, INBOX_GAP, MINUTE_MS, OTHER_PROJECT, OverviewWorld, PROJECT, REVIEW_LABEL, ago, down, labeled,
+  HOUR_MS, INBOX_GAP, MINUTE_MS, OTHER_PROJECT, OTHER_REMOTE, OverviewWorld, PROJECT, REVIEW_LABEL, ago, down, labeled, oldIssue,
   type Loaded,
 } from "./work-overview-sources-test-fixture.ts";
 import type { WorkOverviewInput } from "./work-overview-types.ts";
@@ -376,4 +376,22 @@ it("接真的上报和答复服务：未到点（只 acceptAnswer）仍在；del
   expect((await rig.answer(LEAD, { entryId: "t1#9", text: "当时已在终端答过", received: true })).ok).toBe(true);
   expect((await loadWaiting()).beforeUpdate).toEqual([]);
   expect(ASKS_PROJECT).toBe(PROJECT);
+});
+
+// 单子报做完以后还挂着的「没记答复」，它的单早就关了、不在任何列表里；调度点名的单，项目里也可能没有别的来源提到。
+it("只有收件箱提到的单也去问单名：做完很久没记答复的，和别处没提到的项目里的", async () => {
+  const world = worldWithGroup();
+  world.setGroups([{ groupId: GROUP, issueNumber: 102, completedIssues: [101], lead: "m1:t_lead" }]);
+  world.github.setIssues([oldIssue(101, { title: "很久以前做完的单" }), { number: 102, title: "还在做的单" }]);
+  world.github.setIssues([{ number: 12, title: "别的项目的单" }], OTHER_REMOTE);
+  putInbox(world, GROUP, [inboxEntry("t_lead#1", {}, { issueNumber: 101, since: ago(2 * HOUR_MS) })]);
+  putInbox(world, DISPATCH, [
+    inboxEntry("t_dispatch#1", { from: "m1:t_dispatch", role: "dispatcher" }, { fromLead: false, projectId: OTHER_PROJECT, issueNumber: 12, since: ago(HOUR_MS) }),
+  ]);
+
+  const waiting = buildFrom(await world.load());
+  expect(waiting.items?.map((item) => [item.issue?.number, item.issue?.title])).toEqual([
+    [12, "别的项目的单"],
+    [101, "很久以前做完的单"],
+  ]);
 });
