@@ -12,7 +12,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -25,16 +24,8 @@ import { z } from "zod";
 export const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const RUN_TIMEOUT_MS = 17_000;
 let runCounter = 0;
-const COPY_GIT_CONFIG = "\n[core]\n\tcompression = 0\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n";
-const ISOLATED_GIT_ENV_KEYS: ReadonlySet<string> = new Set([
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-  "GIT_DIR",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_PREFIX",
-  "GIT_WORK_TREE",
-]);
+const COPY_GIT_CONFIG =
+  "\n[core]\n\tcompression = 0\n\thooksPath = /dev/null\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n";
 const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "--max-warnings", "-c", "--config", "-f", "--format", "-o", "--output-file", "--ext", "--ignore-pattern", "--rule",
   "--parser", "--parser-options", "--plugin", "--cache-location", "--cache-strategy", "--global", "--concurrency",
@@ -86,7 +77,7 @@ export interface RepoCopy {
 
 function buildIsolatedGitEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !ISOLATED_GIT_ENV_KEYS.has(key)),
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
   );
 }
 
@@ -103,22 +94,6 @@ function listRepoFiles(): string[] {
   return res.stdout.split("\0").filter((file) => file.length > 0);
 }
 
-function resolveRealRepoObjectsDir(): string {
-  const res = spawnSync("git", ["--no-optional-locks", "rev-parse", "--path-format=absolute", "--git-path", "objects"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    env: buildIsolatedGitEnv(),
-  });
-  if (res.status !== 0) {
-    throw new Error(`git rev-parse objects 失败：${res.stderr}`);
-  }
-  const raw = res.stdout.replace(/\r?\n$/u, "");
-  if (raw.length === 0) {
-    throw new Error("git rev-parse objects 返回空路径");
-  }
-  return resolve(REPO_ROOT, raw);
-}
-
 function isRegularFile(path: string): boolean {
   try {
     return lstatSync(path).isFile();
@@ -126,30 +101,6 @@ function isRegularFile(path: string): boolean {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
     throw error;
   }
-}
-
-function isExistingDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR")) {
-      return false;
-    }
-    throw error;
-  }
-}
-
-function formatAlternatesLine(objectsDir: string): string {
-  if (!/^[#"]|[\r\n]/u.test(objectsDir)) {
-    return `${objectsDir}\n`;
-  }
-  const escaped = objectsDir
-    .replaceAll("\\", "\\\\")
-    .replaceAll('"', '\\"')
-    .replaceAll("\n", "\\n")
-    .replaceAll("\r", "\\r")
-    .replaceAll("\t", "\\t");
-  return `"${escaped}"\n`;
 }
 
 function copyRepoFiles(root: string, files: readonly string[]): void {
@@ -165,7 +116,7 @@ function copyRepoFiles(root: string, files: readonly string[]): void {
   }
 }
 
-function initCopyGitRepo(root: string, realObjectsDir: string): void {
+function initCopyGitRepo(root: string): void {
   const init = spawnSync("git", ["init", "-q", "-b", "main"], {
     cwd: root,
     encoding: "utf8",
@@ -177,14 +128,10 @@ function initCopyGitRepo(root: string, realObjectsDir: string): void {
   mkdirSync(join(root, ".git", "info"), { recursive: true });
   writeFileSync(join(root, ".git", "info", "exclude"), "/node_modules\n", "utf8");
   appendFileSync(join(root, ".git", "config"), COPY_GIT_CONFIG, "utf8");
-  if (isExistingDirectory(realObjectsDir)) {
-    mkdirSync(join(root, ".git", "objects", "info"), { recursive: true });
-    writeFileSync(join(root, ".git", "objects", "info", "alternates"), formatAlternatesLine(realObjectsDir), "utf8");
-  }
 }
 
 export function syncCopyIndex(root: string): void {
-  const res = spawnSync("git", ["add", "-A"], {
+  const res = spawnSync("git", ["add", "-A", "-N"], {
     cwd: root,
     encoding: "utf8",
     env: buildIsolatedGitEnv(),
@@ -197,12 +144,11 @@ export function syncCopyIndex(root: string): void {
 export function createRepoCopy(): RepoCopy {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-lint-batches-repo-")));
   const probeDir = realpathSync(mkdtempSync(join(tmpdir(), "orca-lint-batches-probe-")));
-  const realObjectsDir = resolveRealRepoObjectsDir();
   const files = listRepoFiles().filter((file) => isRegularFile(join(REPO_ROOT, file)));
   copyRepoFiles(root, files);
   symlinkSync(join(REPO_ROOT, "node_modules"), join(root, "node_modules"), "dir");
   writeFileSync(join(probeDir, "probe.mjs"), PROBE_SOURCE, "utf8");
-  initCopyGitRepo(root, realObjectsDir);
+  initCopyGitRepo(root);
   syncCopyIndex(root);
   return { root, files, probeDir };
 }
