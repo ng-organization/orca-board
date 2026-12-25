@@ -13,8 +13,7 @@ export const zhCnQuestions = {
   "questions.approval_scope_session": "仅本次会话",
   "questions.approval_scope_local": "本机设置",
   "questions.approval_deny_button": "拒绝",
-  "questions.approval_manual_notice":
-    "这个 AI 不是用 orca run 起的，请回终端答",
+  "questions.approval_manual_notice": "请在终端批准或拒绝",
   "questions.decision_approved": "已批准：",
   "questions.decision_denied": "已拒绝：",
   "questions.submitting": "提交中…",
@@ -29,14 +28,10 @@ export const zhCnQuestions = {
   "questions.ask_next_button": "下一题",
   "questions.ask_submit_button": "提交",
   "questions.observed_options_readonly_label": "识别到的选项（只读）",
-  "questions.login_agent_notice":
-    "这个 AI 正在等登录，请回到电脑 {machine} 的终端完成登录。看板不会代输密码，也不转发登录链接。",
-  "questions.login_agent_notice_unknown_machine":
-    "这个 AI 正在等登录，请回到对应电脑的终端完成登录。看板不会代输密码，也不转发登录链接。",
-  "questions.login_machine_notice":
-    "电脑 {machine} 需要重新登录，请直接去对应电脑完成登录。看板不会代输密码，也不转发登录链接。",
-  "questions.login_machine_notice_unknown_machine":
-    "对应电脑需要重新登录，请直接去对应电脑完成登录。看板不会代输密码，也不转发登录链接。",
+  "questions.login_agent_notice": "请在 {machine} 的终端登录",
+  "questions.login_agent_notice_unknown_machine": "请在对应电脑的终端登录",
+  "questions.login_machine_notice": "请在 {machine} 的终端登录",
+  "questions.login_machine_notice_unknown_machine": "请在对应电脑的终端登录",
   "questions.feedback_already_answered": "这个问题已在别处回答，已为你刷新列表。",
   "questions.feedback_withdrawn":
     "这个问题已被撤回或已在终端处理，已为你刷新列表。",
@@ -52,8 +47,7 @@ export const zhCnQuestions = {
     "终端画面上已找不到这个问题，可能已在终端处理，未发送任何按键。",
   "questions.mismatch_question":
     "终端画面上的问题与当前卡片不一致，未发送任何按键。",
-  "questions.mismatch_command":
-    "终端画面上的待批准命令与当前卡片不一致，未发送任何按键。",
+  "questions.mismatch_command": "未发送，请在终端批准或拒绝",
   "questions.mismatch_option_missing":
     "终端画面上找不到所选选项，画面与当前卡片对不上，未发送任何按键。",
   "questions.mismatch_option_order":

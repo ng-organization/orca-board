@@ -7,8 +7,6 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.retrying_locate": "Retrying conversation read…",
   "conversation.retrying_machine_busy": "Target machine is busy, retrying…",
   "conversation.empty_title": "No conversation yet",
-  "conversation.empty_body":
-    "This AI just started and has not spoken yet. Messages will appear here live.",
   "conversation.empty_not_found_title": "Could not find conversation record",
   "conversation.possibly_outdated_notice": "May not be up to date: {reason}",
   "conversation.unknown_reason_registration_in_other_dir": "This AI uses another config directory that has no session registration",
@@ -84,8 +82,6 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.session_item_label": "Conversation #{order}",
   "conversation.session_current_badge": "Current",
   "conversation.back_to_previous_sessions": "Back to previous conversations",
-  "conversation.previous_session_history_banner": "{time} · History",
-  "conversation.viewing_previous_banner": "History · Read-only",
   "conversation.back_to_current_session": "Back to current conversation",
   "conversation.fallback_unreadable":
     "Conversation format could not be parsed; showing terminal screen.",
@@ -172,9 +168,9 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
     one: "{count} unreadable segment; view in terminal",
     other: "{count} unreadable segments; view in terminal",
   },
-  "conversation.composer_placeholder": "Message {name}…",
-  "conversation.composer_placeholder_slash": "Message {name}, or type / for skills…",
-  "conversation.composer_after_deny_placeholder": "Tell it what to do instead…",
+  "conversation.composer_placeholder": "Message…",
+  "conversation.composer_placeholder_slash": "Message, or type / for skills…",
+  "conversation.composer_after_deny_placeholder": "Tell this AI what to do instead…",
   "conversation.composer_aria": "Message to send to {name}",
   "conversation.composer_paste_aria": "Paste from clipboard",
   "conversation.composer_attach_aria": "Add attachment",
@@ -208,22 +204,9 @@ export const enConversation = defineTranslation<typeof zhCnConversation>()({
   "conversation.file_picker_empty": "No matching files",
   "conversation.file_picker_not_in_git_repo":
     "Current directory is not inside a git repository",
-  "conversation.lock_waiting_approval":
-    "AI is waiting for your approval, so input is locked to avoid accidental confirmation. Handle it above or directly in the terminal.",
-  "conversation.lock_waiting_answer":
-    "AI is waiting for your answer, so input is locked. Answer it above or directly in the terminal.",
-  "conversation.lock_unreported":
-    "This AI's status is unknown, so input is locked to avoid accidental confirmation. Send in the terminal or restart the AI to restore status reporting.",
-  "conversation.lock_error":
-    "This AI has errored or exited and cannot receive messages.",
-  "conversation.lock_unreachable":
-    "The machine running this AI is unreachable right now.",
-  "conversation.lock_previous_session":
-    "Viewing a previous conversation (read-only). Switch back to the current conversation to send messages.",
+  "conversation.lock_unreported": "Status unknown. Send in terminal.",
   "conversation.stop_button": "Stop",
-  "conversation.stop_confirm_title": "Stop {name}?",
-  "conversation.stop_confirm_body":
-    "This sends an interrupt key without killing the process.",
+  "conversation.stop_confirm_title": "Confirm stop?",
   "conversation.stop_confirm_action": "Confirm stop",
   "conversation.stop_cancel_action": "Cancel",
   "conversation.stop_stopping": "Stopping…",

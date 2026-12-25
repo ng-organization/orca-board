@@ -62,8 +62,8 @@ export function DockSecondaryTerminalButton(props: {
     <button
       type="button" data-testid={props.testId} onClick={props.onOpenTerminal}
       className={mergeClassNames(
-        "inline-flex min-h-9 cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-xl border border-solid border-border-subtle bg-bg-raised px-3 py-1.5 font-sans text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:border-border-strong hover:bg-bg-raised-hover",
-        props.fullWidth === false ? "min-h-10 shrink-0 py-2" : "w-full",
+        "inline-flex min-h-11 cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-xl border border-solid border-border-subtle bg-bg-raised px-3 py-1.5 font-sans text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:border-border-strong hover:bg-bg-raised-hover lg:min-h-9",
+        props.fullWidth === false ? "shrink-0 py-2 lg:min-h-10" : "w-full",
       )}
     >
       <TerminalGlyph />
@@ -270,7 +270,7 @@ function ApprovalActionStack(props: {
       <button
         type="button" data-testid={`question-deny-${question.id}`} disabled={isSubmitting}
         onClick={() => { onSubmit({ kind: "approval", decision: "deny" }); }}
-        className="inline-flex min-h-9 w-full cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-bg-subtle px-3 py-1.5 text-center font-sans text-caption leading-tight font-medium text-text-muted transition-colors hover:bg-bg-raised hover:text-text-secondary disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex min-h-11 w-full cursor-pointer appearance-none items-center justify-center rounded-xl border-0 bg-bg-subtle px-3 py-1.5 text-center font-sans text-caption leading-tight font-medium text-text-muted transition-colors hover:bg-bg-raised hover:text-text-secondary disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9"
       >
         {t(locale, "questions.approval_deny_button")}
       </button>

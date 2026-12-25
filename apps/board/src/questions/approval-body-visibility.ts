@@ -8,10 +8,10 @@ import { readWindowViewportState, subscribeWindowViewport } from "../shared/shel
 import { KEYBOARD_OPEN_CLASS } from "../shared/shell/visual-viewport.ts";
 
 export const ALLOW_ONCE_BUTTON_CLASS =
-  "inline-flex min-h-10 w-full cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-xl border-0 bg-text-primary px-3 py-2 text-center font-sans text-caption leading-tight font-semibold text-text-on-accent transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex min-h-11 w-full cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-xl border-0 bg-text-primary px-3 py-2 text-center font-sans text-caption leading-tight font-semibold text-text-on-accent transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-10";
 
 export const ALLOW_SUGGESTION_BUTTON_CLASS =
-  "inline-flex min-h-10 w-full cursor-pointer appearance-none items-center justify-center rounded-xl border border-solid border-border-subtle bg-bg-raised px-3 py-2 text-center font-sans text-caption leading-body font-medium wrap-anywhere text-text-secondary transition-colors hover:border-border-strong hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex min-h-11 w-full cursor-pointer appearance-none items-center justify-center rounded-xl border border-solid border-border-subtle bg-bg-raised px-3 py-2 text-center font-sans text-caption leading-body font-medium wrap-anywhere text-text-secondary transition-colors hover:border-border-strong hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-10";
 
 type ApprovalClippedNoticeKey =
   | "approval_clipped.rotate_portrait"

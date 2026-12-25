@@ -58,7 +58,7 @@ function HeaderBackButton(props: { readonly label: LocalizedText; readonly onCli
       aria-label={props.label}
       title={props.label}
       onClick={props.onClick}
-      className="inline-flex size-(--size-icon-btn) shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary"
+      className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary lg:size-(--size-icon-btn)"
     >
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="size-5 shrink-0">
         <polyline points="15 18 9 12 15 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -245,7 +245,10 @@ export function ConversationHeaderBar(props: ConversationHeaderBarProps): ReactE
       <div className="flex min-w-0 flex-1 items-center gap-1 lg:gap-2">
         {chrome.leftControl}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="m-0 min-w-0 truncate text-project leading-tight font-semibold text-text-primary">
+          <h2
+            title={t(locale, "board.agent_name", { name: displayName })}
+            className="m-0 min-w-0 truncate text-project leading-tight font-semibold text-text-primary"
+          >
             {t(locale, "board.agent_name", { name: displayName })}
           </h2>
           {chrome.subtitle}

@@ -13,8 +13,7 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.approval_scope_session": "This session only",
   "questions.approval_scope_local": "Local settings",
   "questions.approval_deny_button": "Deny",
-  "questions.approval_manual_notice":
-    "This AI was not started with orca run. Answer in its terminal.",
+  "questions.approval_manual_notice": "Approve or deny in terminal",
   "questions.decision_approved": "Approved: ",
   "questions.decision_denied": "Denied: ",
   "questions.submitting": "Submitting…",
@@ -29,14 +28,10 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
   "questions.ask_next_button": "Next",
   "questions.ask_submit_button": "Submit",
   "questions.observed_options_readonly_label": "Detected options (read-only)",
-  "questions.login_agent_notice":
-    "This AI is waiting for login. Complete login directly on machine {machine}. The board never enters passwords or forwards login links.",
-  "questions.login_agent_notice_unknown_machine":
-    "This AI is waiting for login. Complete login directly in the terminal on that machine. The board never enters passwords or forwards login links.",
-  "questions.login_machine_notice":
-    "Machine {machine} requires re-login. Complete login directly on that machine. The board never enters passwords or forwards login links.",
-  "questions.login_machine_notice_unknown_machine":
-    "A machine requires re-login. Complete login directly on that machine. The board never enters passwords or forwards login links.",
+  "questions.login_agent_notice": "Complete login in terminal on {machine}",
+  "questions.login_agent_notice_unknown_machine": "Complete login in terminal on target machine",
+  "questions.login_machine_notice": "Complete login in terminal on {machine}",
+  "questions.login_machine_notice_unknown_machine": "Complete login in terminal on target machine",
   "questions.feedback_already_answered":
     "This question was already answered elsewhere. The list has been refreshed.",
   "questions.feedback_withdrawn":
@@ -53,8 +48,7 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
     "This prompt is no longer on the terminal screen and may already be handled. No keys were sent.",
   "questions.mismatch_question":
     "The question on the terminal screen does not match this card. No keys were sent.",
-  "questions.mismatch_command":
-    "The command on the terminal screen does not match this approval card. No keys were sent.",
+  "questions.mismatch_command": "Not sent. Approve or deny in terminal",
   "questions.mismatch_option_missing":
     "One or more options are missing from the terminal screen. No keys were sent.",
   "questions.mismatch_option_order":

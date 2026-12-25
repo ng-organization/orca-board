@@ -6,7 +6,6 @@ import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/ap
 import { DetailedOrFallbackError } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { useOfflineNoticeShowsTailscaleHint } from "../../shared/shell/tailscale-hint-context.ts";
 import type { ConversationViewMode } from "./conversation-store.ts";
-import { formatSessionStartedAt } from "./SessionSelector.tsx";
 import { formatUnknownReason } from "./unknown-reason-labels.ts";
 
 function isSoftRetryingConversationError(code: BoardApiErrorCode | null): boolean {
@@ -27,33 +26,6 @@ export interface ConversationStatusBannersProps {
   readonly outdatedReason: ConversationUnknownReason | null;
   readonly errorCode: BoardApiErrorCode | null;
   readonly errorDetail: InternalErrorDetail | null;
-}
-
-function PreviousSessionBanner(props: {
-  readonly locale: Locale;
-  readonly viewedSession: ConversationSessionSummary | null;
-}): ReactElement {
-  const startedAtText =
-    props.viewedSession !== null
-      ? formatSessionStartedAt(props.locale, props.viewedSession.startedAt)
-      : null;
-  const previousLabel =
-    startedAtText !== null
-      ? t(props.locale, "conversation.previous_session_history_banner", { time: startedAtText })
-      : t(props.locale, "conversation.viewing_previous_banner");
-  return (
-    <div
-      role="status"
-      data-testid="previous-session-banner"
-      className="flex shrink-0 items-center justify-center gap-1.5 border-b border-solid border-border-subtle bg-bg-subtle px-3 py-1.5 text-caption leading-tight text-text-muted"
-    >
-      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="size-3.5 shrink-0">
-        <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.9" />
-        <polyline points="12 7 12 12 15.5 14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-      <span>{previousLabel}</span>
-    </div>
-  );
 }
 
 function UpdatingCachedBanner(props: { readonly locale: Locale }): ReactElement {
@@ -83,20 +55,8 @@ export function ConversationStatusBanners(
     !(props.errorCode === "CONVERSATION_LOCATE_TEMPORARILY_UNAVAILABLE" && props.mode === "loading");
   return (
     <>
-      {props.viewingPrevious ? (
-        <PreviousSessionBanner locale={props.locale} viewedSession={props.viewedSession} />
-      ) : null}
       {props.refreshingCached && !props.viewingPrevious ? (
         <UpdatingCachedBanner locale={props.locale} />
-      ) : null}
-      {props.agentExited ? (
-        <div
-          role="status"
-          data-testid="agent-exited-notice"
-          className="shrink-0 border-b border-solid border-border-subtle bg-status-waiting-bg px-3 py-2 text-caption text-status-waiting-fg"
-        >
-          {t(props.locale, "conversation.agent_exited_notice")}
-        </div>
       ) : null}
       {props.outdatedReason !== null ? (
         <div

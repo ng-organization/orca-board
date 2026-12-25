@@ -123,7 +123,7 @@ function ComposerTextareaField(props: ComposerTextareaFieldProps): ReactElement 
   };
   const placeholderText = props.postDenyPrompt
     ? t(locale, "conversation.composer_after_deny_placeholder")
-    : t(locale, props.supportsSlash ? "conversation.composer_placeholder_slash" : "conversation.composer_placeholder", { name: agentName });
+    : t(locale, props.supportsSlash ? "conversation.composer_placeholder_slash" : "conversation.composer_placeholder");
 
   return (
     <div className="relative flex w-full min-w-0">
@@ -178,7 +178,7 @@ function ComposerRightActionButton(props: {
       <button
         type="button" data-testid="stop-agent-button" aria-label={stopLabel} title={stopLabel}
         disabled={stop.submitting || isLocked} onClick={stop.openConfirm}
-        className="inline-flex size-(--size-icon-btn) shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-text-primary p-0 text-text-on-accent transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-text-primary p-0 text-text-on-accent transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 lg:size-(--size-icon-btn)"
       >
         <span className="sr-only">{stopLabel}</span>
         <ActionButtonGlyph kind="stop" />
@@ -191,7 +191,7 @@ function ComposerRightActionButton(props: {
     <button
       type="submit" data-testid="composer-send-button" aria-label={sendLabel} title={sendLabel}
       className={mergeClassNames(
-        "inline-flex size-(--size-icon-btn) shrink-0 items-center justify-center rounded-full border-0 p-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
+        "inline-flex size-11 shrink-0 items-center justify-center rounded-full border-0 p-0 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent lg:size-(--size-icon-btn)",
         sending
           ? "cursor-progress bg-accent-bg text-accent"
           : canSubmit
@@ -248,7 +248,7 @@ export function ComposerInputBar(props: ComposerInputBarProps): ReactElement {
   const handleSubmit = (): void => { paste.clearPasteError(); props.onSubmitMessage(); };
 
   return (
-    <div className="relative z-20 w-full min-w-0">
+    <div data-testid="composer-input-bar" className="relative z-20 w-full min-w-0">
       <SlashCommandPicker locale={locale} picker={pickers.slashPicker} />
       <FileMentionPicker locale={locale} picker={pickers.filePicker} projectName={props.projectName} />
       <input
