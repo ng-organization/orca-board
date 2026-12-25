@@ -34,6 +34,16 @@ describe("密钥名单整份交给沙箱设置", () => {
     expect(exceptedSecrets).toEqual({ denyRead: ["/**/.env*"], allowRead: ["/**/.env.example", "/**/.env.sample", "/**/.env.template"] });
   });
 
+  it("credentialFiles 里按文件名认的，一条都不盖住三个样例（#1859）", async () => {
+    const { credentialFiles } = await places();
+    const byName = credentialFiles.filter((entry) => entry.startsWith("/**/"));
+    const covering = [".env.example", ".env.sample", ".env.template"].flatMap((sample) =>
+      byName.filter((entry) => new RegExp(`^${entry.slice("/**/".length).replaceAll(".", "\\.").replaceAll("*", ".*")}$`, "iu").test(sample)),
+    );
+    expect(byName).not.toEqual([]);
+    expect(covering).toEqual([]);
+  });
+
   it.each([
     ["Mac 的 agy-swap 账号令牌目录", "~/Library/Application Support/agy-swap/credentials"],
     ["Linux 的 agy-swap 账号令牌目录", "~/.local/share/agy-swap/credentials"],
