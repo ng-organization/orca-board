@@ -43,16 +43,23 @@ async function askPath(
   }
 }
 
+function resolveLaunchMachineCode(place: LaunchPlace): MachineCode | null {
+  if (place.machine === LOCAL_MACHINE_CODE) return place.machineCode ?? LOCAL_MACHINE_CODE;
+  return place.machineCode !== undefined && place.machineCode !== LOCAL_MACHINE_CODE ? place.machineCode : null;
+}
+
 async function resolveRepoProject(
   resolver: Pick<ProjectResolverPort, "resolveProject">,
   place: LaunchPlace,
   repoPath: string,
 ): Promise<{ readonly ok: true; readonly kind: string; readonly id: string } | { readonly ok: false; readonly reason: "resolve_failed" }> {
+  const machineCode = resolveLaunchMachineCode(place);
+  if (machineCode === null) return { ok: false, reason: "resolve_failed" };
   try {
     const resolved = await awaitProjectResolution(
       resolver,
       {
-        machineCode: place.machineCode ?? LOCAL_MACHINE_CODE,
+        machineCode,
         hcMachineName: place.machine === LOCAL_MACHINE_CODE ? null : place.machine,
         cwd: repoPath,
         machineConnected: true,

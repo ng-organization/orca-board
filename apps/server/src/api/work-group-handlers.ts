@@ -90,7 +90,12 @@ function throwWorkGroupServiceError(err: WorkGroupServiceError): never {
   throw new ORPCError("BACKEND_UNAVAILABLE", {
     status: 503,
     message: err.message ?? "BACKEND_UNAVAILABLE",
-    data: { params: {}, retryable: true, aiHint: "retry_with_backoff" },
+    data: {
+      params: {},
+      retryable: true,
+      aiHint: "retry_with_backoff",
+      ...(err.explained === true ? { explained: true } : {}),
+    },
   });
 }
 

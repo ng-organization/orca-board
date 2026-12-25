@@ -77,7 +77,7 @@ export function resolveSpawnBackendUrl(
   if (isLocal) {
     const localUrl = deps.getApiBaseUrl();
     if (localUrl.length === 0) {
-      return { ok: false, code: "BACKEND_UNAVAILABLE", message: "Master local API URL is unavailable" };
+      return { ok: false, code: "BACKEND_UNAVAILABLE", message: "Master local API URL is unavailable", explained: true };
     }
     return { ok: true, url: localUrl };
   }
@@ -146,13 +146,18 @@ type RollbackDeps = Pick<SpawnWorkGroupDeps, "herdrClient" | "herdrDispatch" | "
 async function runRollbackStep(
   deps: Pick<RollbackDeps, "logger">,
   leftovers: string[],
-  step: { readonly event: string; readonly what: string; readonly run: () => Promise<void> | void },
+  step: {
+    readonly event: string;
+    readonly what: string;
+    readonly fields?: Readonly<Record<string, unknown>>;
+    readonly run: () => Promise<void> | void;
+  },
 ): Promise<{ readonly ok: boolean }> {
   try {
     await step.run();
     return { ok: true };
   } catch (err: unknown) {
-    deps.logger.warn(step.event, { reason: failureReason(err) });
+    deps.logger.warn(step.event, { ...step.fields, reason: failureReason(err) });
     leftovers.push(step.what);
     return { ok: false };
   }
@@ -165,6 +170,7 @@ interface RollbackParams {
   readonly rosterBefore: WorkGroupRosterDoc;
   readonly worktree?: SpawnWorkGroupWorktreeInput;
   readonly recordLeftover?: RecordLeftoverDir;
+  readonly hideAbsoluteWorktreePath?: boolean;
   readonly state: SpawnRollbackState;
   readonly slotSpecs: readonly SlotReservationSpec[];
   readonly pendingHolder: string;
@@ -190,20 +196,26 @@ async function deleteUnusedNewBranch(params: RollbackParams, wt: SpawnWorkGroupW
  * Removes the worktree and branch this spawn created; tells whether the worktree is gone.
  * With the terminal still running they stay: the program may be writing there.
  */
+function formatLeftoverWorktree(worktreePath: string, hideAbsolutePath: boolean): string {
+  const shown = shownPath(worktreePath);
+  return hideAbsolutePath && shown.startsWith("/") ? "worktree" : `worktree ${shown}`;
+}
+
 async function removeCreatedWorktree(params: RollbackParams, terminalStopped: boolean, leftovers: string[]): Promise<boolean> {
   const { deps, worktree: wt } = params;
   if (!params.state.worktreeCreated || wt === undefined) return true;
   const { baseRef } = wt;
+  const worktreeWhat = formatLeftoverWorktree(wt.worktreePath, params.hideAbsoluteWorktreePath === true);
   // Without a base ref the branch came from the remote and can simply be checked out again.
   const newBranch = baseRef !== undefined ? [`branch ${wt.branch}`] : [];
   if (!terminalStopped) {
-    leftovers.push(`worktree ${shownPath(wt.worktreePath)}`, ...newBranch);
+    leftovers.push(worktreeWhat, ...newBranch);
     return false;
   }
   // Created moments ago by this very spawn, so whatever the stopped program left in it goes too.
   const removed = await runRollbackStep(deps, leftovers, {
     event: "work_group_spawn_rollback_worktree_failed",
-    what: `worktree ${shownPath(wt.worktreePath)}`,
+    what: worktreeWhat,
     run: async () => {
       await cleanupWorkGroupWorktree(
         { client: deps.herdrClient, dispatch: deps.herdrDispatch },
@@ -258,7 +270,8 @@ async function removeSpawnedRoleDir(params: RollbackParams, leftovers: string[])
   if (staged === null) return true;
   const removed = await runRollbackStep(params.deps, leftovers, {
     event: "work_group_spawn_rollback_dir_failed",
-    what: `role directory ${staged.dirPath}`,
+    what: "role directory",
+    fields: { dirPath: staged.dirPath },
     run: () => removeStagedRoleDir(
       params.deps.herdrClient, target.hcMachineName, target.isLocal, staged.dirPath, staged.outputDirPath !== undefined,
     ),

@@ -14,7 +14,7 @@ const REACTION_TIMEOUT_MS = 10_000;
 const POLL_INTERVAL_MS = 500;
 const MAX_CURSOR_MOVES = 3;
 /** How long the screen of a program that never reports its status has to stay the same before it counts as past. */
-const UNREPORTING_SETTLE_MS = 1_500;
+const UNREPORTING_SETTLE_MS = 5_000;
 
 export interface StartupDialogParams {
   readonly herdrClient: HerdrClientPort;

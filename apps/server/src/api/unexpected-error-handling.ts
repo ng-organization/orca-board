@@ -22,6 +22,7 @@ const ContractErrorDataShapeSchema = z.strictObject({
   params: ErrorParamsSchema,
   retryable: z.boolean(),
   aiHint: AllAiHintCodeSchema,
+  explained: z.boolean().optional(),
 });
 
 const TRACKED_INTERNAL_ERRORS = new WeakSet<object>();

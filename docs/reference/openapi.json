@@ -1,8 +1,8 @@
 {
   "info": {
     "title": "orca-board API",
-    "version": "v1-9d251f86e7ef04e9",
-    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-9d251f86e7ef04e9. Do not edit manually; run pnpm run generate:openapi."
+    "version": "v1-2ad7d7045dce074f",
+    "description": "Generated from packages/contract. Every request must send x-orca-contract-version: v1-2ad7d7045dce074f. Do not edit manually; run pnpm run generate:openapi."
   },
   "components": {
     "securitySchemes": {
@@ -11566,6 +11566,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -12127,6 +12130,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -12697,6 +12703,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -13617,6 +13626,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -14486,6 +14498,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -15253,6 +15268,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -15973,6 +15991,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -16720,6 +16741,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -17467,6 +17491,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -17981,6 +18008,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -18438,6 +18468,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -19133,6 +19166,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -19852,6 +19888,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -20562,6 +20601,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -21293,6 +21335,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -21902,6 +21947,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -22580,6 +22628,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -23210,6 +23261,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -23889,6 +23943,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -24530,6 +24587,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -25125,6 +25185,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -25615,6 +25678,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -26175,6 +26241,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -26742,6 +26811,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -27766,6 +27838,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -28223,6 +28298,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -28690,6 +28768,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -29145,6 +29226,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -29740,6 +29824,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -30197,6 +30284,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -30665,6 +30755,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -31592,6 +31685,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -32547,6 +32643,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -33640,6 +33739,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -34831,6 +34933,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -35753,6 +35858,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -36220,6 +36328,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -36680,6 +36791,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -37154,6 +37268,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -37627,6 +37744,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -38160,6 +38280,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -38844,6 +38967,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -39344,6 +39470,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -39837,6 +39966,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -40309,6 +40441,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -40800,6 +40935,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -41310,6 +41448,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -41782,6 +41923,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -42254,6 +42398,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -42728,6 +42875,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -43200,6 +43350,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -43662,6 +43815,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -44134,6 +44290,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -44626,6 +44785,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -45139,6 +45301,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -45679,6 +45844,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -46360,6 +46528,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -46827,6 +46998,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -47410,6 +47584,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -47866,6 +48043,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -48407,6 +48587,9 @@
                             },
                             "aiHint": {
                               "const": "retry_with_backoff"
+                            },
+                            "explained": {
+                              "type": "boolean"
                             }
                           },
                           "required": [

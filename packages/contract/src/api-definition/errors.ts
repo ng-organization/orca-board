@@ -233,7 +233,12 @@ export const ContractVersionMismatchErrorDataSchema = z.strictObject({ params: z
 export const InvalidInputErrorDataSchema = z.strictObject({ params: z.strictObject({ field: z.string().min(1).optional() }), retryable: z.literal(false), aiHint: z.literal("fix_input") });
 export const AgentNotFoundErrorDataSchema = z.strictObject({ params: z.strictObject({ agentId: AgentIdSchema }), retryable: z.literal(false), aiHint: z.literal("verify_agent_id") });
 export const InvalidOneTimeCodeErrorDataSchema = z.strictObject({ params: EmptyErrorParamsSchema, retryable: z.literal(false), aiHint: z.literal("refresh_one_time_code") });
-export const BackendUnavailableErrorDataSchema = z.strictObject({ params: z.strictObject({ retryAfterMs: z.number().int().min(1).optional() }), retryable: z.literal(true), aiHint: z.literal("retry_with_backoff") });
+export const BackendUnavailableErrorDataSchema = z.strictObject({
+  params: z.strictObject({ retryAfterMs: z.number().int().min(1).optional() }),
+  retryable: z.literal(true),
+  aiHint: z.literal("retry_with_backoff"),
+  explained: z.boolean().optional(),
+});
 export const RECENT_ERROR_ID_ALPHABET = PAIRING_SHORT_CODE_ALPHABET;
 export const RECENT_ERROR_ID_LENGTH = 6;
 export const RECENT_ERROR_ID_PATTERN = /^E-[0-9A-HJKMNP-TV-Z]{6}$/u;
