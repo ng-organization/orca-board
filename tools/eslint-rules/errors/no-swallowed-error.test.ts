@@ -242,3 +242,28 @@ ruleTester.run("no-swallowed-error：没写原因的出路怎么包都拦", noSw
     'function run() { try { work(); } catch { switch (mode) { default: bail: if (other()) break; return { kind: "unreachable" }; } } }',
   ].map(discardedErrorCase),
 });
+
+// 不管外面套什么都该成立：单独写会被拦的里层 catch，整段放进外层处理块里还得照样拦、一层不少。
+const LEAVING_CATCHES: readonly (readonly [body: string, swallowers: number])[] = [
+  ['for (const step of steps) { try { step(); } catch { if (other()) continue; return { kind: "step" }; } }', 1],
+  ['while (next()) { try { step(); } catch { if (other()) break; return { kind: "step" }; } }', 1],
+  ['switch (mode) { case "a": try { step(); } catch { if (other()) break; return { kind: "step" }; } }', 1],
+  // 最里层的 break 把两层 catch 一起跳过去了
+  ['for (const step of steps) { try { step(); } catch { try { undo(); } catch { if (other()) break; return { kind: "undo" }; } return { kind: "step" }; } }', 2],
+];
+
+const AROUND_CATCHES: readonly ((body: string) => string)[] = [
+  (body) => body,
+  (body) => `try { work(); } catch { ${body} return { kind: "unreachable" }; }`,
+  (body) => `run().catch(() => { ${body} return { kind: "unreachable" }; });`,
+];
+
+ruleTester.run("no-swallowed-error：里层 catch 用跳转丢错，套在外层处理块里也拦", noSwallowedErrorRule, {
+  valid: [],
+  invalid: AROUND_CATCHES.flatMap((around) =>
+    LEAVING_CATCHES.map(([body, swallowers]) => ({
+      code: around(body),
+      errors: Array.from({ length: swallowers }, () => ({ messageId: "discardedError" as const })),
+    })),
+  ),
+});
