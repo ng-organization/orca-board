@@ -47,10 +47,26 @@ function cleanGitEnv(base: NodeJS.ProcessEnv): Record<string, string> {
   return env;
 }
 
+/** 转成只含 ASCII 的 Python 字符串字面量（非 ASCII 用 \u / \U 转义），避免老版本 Python 读超长多字节行时切坏字。 */
+function pyAsciiString(text: string): string {
+  const escaped = Array.from(text, (ch) => {
+    const code = ch.codePointAt(0) ?? 0;
+    if (ch === "\\" || ch === '"') return `\\${ch}`;
+    if (ch === "\n") return "\\n";
+    if (ch === "\r") return "\\r";
+    if (ch === "\t") return "\\t";
+    if (code >= 0x20 && code <= 0x7e) return ch;
+    return code <= 0xffff
+      ? `\\u${code.toString(16).padStart(4, "0")}`
+      : `\\U${code.toString(16).padStart(8, "0")}`;
+  }).join("");
+  return `"${escaped}"`;
+}
+
 function buildStubCtl(ctlLogPath: string, bodyLines: readonly string[]): string {
   return [
     "import json, sys",
-    `LOG = ${JSON.stringify(ctlLogPath)}`,
+    `LOG = ${pyAsciiString(ctlLogPath)}`,
     "args = sys.argv[1:]",
     "with open(LOG, 'a', encoding='utf-8') as f:",
     "    f.write(json.dumps(args) + '\\n')",
@@ -203,7 +219,7 @@ it.each([
   { code: "BLOCKED", exit: 4, stderr: "", state: "blocked", kind: undefined, needs: /BLOCKED\.md/u },
   { code: "GEMINI_CTL_FAILED", exit: 3, stderr: "", state: "error", kind: undefined, needs: /Inspect gemini_ctl\.py output/u },
 ])("中途失败（$code，退出码 $exit）→ 状态 $state、原因和话都读得回来，不重试，上报一次卡住且换行照旧", ({ code, exit, stderr, state, kind, needs }) => {
-  const sb = makeSandbox({ ctlBody: [`sys.stderr.buffer.write(${JSON.stringify(stderr + TRICKY)}.encode("utf-8"))`, `sys.exit(${String(exit)})`] });
+  const sb = makeSandbox({ ctlBody: [`sys.stderr.buffer.write(${pyAsciiString(stderr + TRICKY)}.encode("utf-8"))`, `sys.exit(${String(exit)})`] });
   const res = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", sb.taskFile]);
   expect(res.status).toBe(exit);
   const statuses = readHerdrStatuses(res.stdout);
@@ -223,7 +239,7 @@ it.each([
 it("话太长：截到 2048 字节以内、不切坏字、末尾加「…」，状态照样读得回来", () => {
   // 前面垫四个字母，让 2048 字节附近正好落在表情中间：按字节硬切、按半个表情切都会露馅。
   const long = `aaaa${"锁🔒".repeat(400)}`;
-  const sb = makeSandbox({ ctlBody: [`sys.stderr.buffer.write(${JSON.stringify(long)}.encode("utf-8"))`, "sys.exit(3)"] });
+  const sb = makeSandbox({ ctlBody: [`sys.stderr.buffer.write(${pyAsciiString(long)}.encode("utf-8"))`, "sys.exit(3)"] });
   const res = sb.run(["--role-dir", sb.roleDir, "--cwd", sb.projectDir, "--task-file", sb.taskFile]);
   const statuses = readHerdrStatuses(res.stdout);
   expect(statuses).toEqual([WORKING, { state: "error", app: "gemini_app", msg: msgMatching(/aaaa(?:锁🔒)+锁?…$/u) }]);
