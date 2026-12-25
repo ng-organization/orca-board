@@ -9,7 +9,7 @@
     "node": "26.13.1"
   },
   "scripts": {
-    "prepare": "if git rev-parse --git-dir >/dev/null 2>&1; then git config core.hooksPath .githooks; fi",
+    "prepare": "if git rev-parse --git-dir >/dev/null 2>&1 && [ \"$(git config --get core.hooksPath)\" != \".githooks\" ]; then git config core.hooksPath .githooks; fi",
     "check:push": "node tools/run-with-ci-env.ts node tools/quality/push/check-push.ts",
     "typecheck": "node tools/run-with-ci-env.ts tsc --noEmit && node tools/run-with-ci-env.ts tsc -p apps/board/tsconfig.json --noEmit",
     "lint": "node tools/run-with-ci-env.ts node tools/quality/lint/run-lint.ts",
