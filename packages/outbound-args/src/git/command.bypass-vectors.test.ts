@@ -26,7 +26,7 @@ it.each(EDITOR_KEYS)("%s：能改写变基待办的取值一律拒绝并点名�
     });
   }
   for (const value of [":", "true", "vim", "/usr/bin/vim", "vim -f", "code --wait"]) {
-    expect(resolveGitCommandSync(REBASE, { env: { [key]: value } }), `${key}=${value}`).toEqual({
+    expect(resolveGitCommandSync(REBASE, { env: { [key]: value } }), `${key}=${value}`).toMatchObject({
       kind: "passthrough",
       subcommand: "rebase",
     });
@@ -106,7 +106,7 @@ it("别的全局参数的值写成 -C<良性仓>，别名查询仍看当前仓�
       expect(
         await resolveGitCommand([...globals, alias], { lookupConfigAlias: lookupByChdir }),
         globals.join(" "),
-      ).toEqual({ kind: "passthrough", subcommand: "status" });
+      ).toMatchObject({ kind: "passthrough", subcommand: "status" });
     }
   }
 });

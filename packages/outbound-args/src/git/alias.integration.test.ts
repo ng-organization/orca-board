@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
+  parseGitAliasLookupOutput,
   resolveGitCommand,
   sanitizeGitEnv,
   type GitAliasLookupFn,
@@ -38,7 +39,7 @@ function createCleanGitAliasLookup(
   const cleanEnv = sanitizeGitEnv(env, "guard");
   return async ({ lookupArgs }) => {
     const res = await runGit(cwd, lookupArgs, cleanEnv);
-    if (res.code === 0) return { kind: "found", value: res.stdout.replace(/\r?\n$/u, "") };
+    if (res.code === 0) return { kind: "found", value: parseGitAliasLookupOutput(res.stdout) ?? "" };
     if (res.code === 1) return { kind: "not_found" };
     return { kind: "error", message: `exit ${String(res.code)}` };
   };

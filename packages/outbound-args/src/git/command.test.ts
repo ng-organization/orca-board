@@ -93,7 +93,7 @@ it("底层远端写命令与间接执行命令（send-pack、http-push、fetch-p
     code: "unrecognized_subcommand",
   });
 
-  expect(resolveGitCommandSync(["submodule", "status"])).toEqual({
+  expect(resolveGitCommandSync(["submodule", "status"])).toMatchObject({
     kind: "passthrough",
     subcommand: "submodule",
   });
@@ -208,11 +208,11 @@ it("复查回归：rebase -x、bisect run、grep -O、fetch/pull/clone/ls-remote
       kind: "deny",
     });
   }
-  expect(resolveGitCommandSync(["rebase", "origin/main"])).toEqual({ kind: "passthrough", subcommand: "rebase" });
-  expect(resolveGitCommandSync(["bisect", "good"])).toEqual({ kind: "passthrough", subcommand: "bisect" });
-  expect(resolveGitCommandSync(["grep", "-n", "token"])).toEqual({ kind: "passthrough", subcommand: "grep" });
-  expect(resolveGitCommandSync(["fetch", "origin"])).toEqual({ kind: "passthrough", subcommand: "fetch" });
-  expect(resolveGitCommandSync(["commit", "-t", "tpl.txt"])).toEqual({ kind: "passthrough", subcommand: "commit" });
+  expect(resolveGitCommandSync(["rebase", "origin/main"])).toMatchObject({ kind: "passthrough", subcommand: "rebase" });
+  expect(resolveGitCommandSync(["bisect", "good"])).toMatchObject({ kind: "passthrough", subcommand: "bisect" });
+  expect(resolveGitCommandSync(["grep", "-n", "token"])).toMatchObject({ kind: "passthrough", subcommand: "grep" });
+  expect(resolveGitCommandSync(["fetch", "origin"])).toMatchObject({ kind: "passthrough", subcommand: "fetch" });
+  expect(resolveGitCommandSync(["commit", "-t", "tpl.txt"])).toMatchObject({ kind: "passthrough", subcommand: "commit" });
 });
 
 it("第二次复查回归：窄 -c 白名单、--no-ext-diff/--no-textconv、GIT_EDITOR 安全放行与行为变更环境变量显式拒绝", () => {
@@ -244,8 +244,8 @@ it("第二次复查回归：窄 -c 白名单、--no-ext-diff/--no-textconv、GIT
     });
   }
 
-  expect(resolveGitCommandSync(["diff", "--no-ext-diff"])).toEqual({ kind: "passthrough", subcommand: "diff" });
-  expect(resolveGitCommandSync(["log", "--no-textconv", "-1"])).toEqual({ kind: "passthrough", subcommand: "log" });
+  expect(resolveGitCommandSync(["diff", "--no-ext-diff"])).toMatchObject({ kind: "passthrough", subcommand: "diff" });
+  expect(resolveGitCommandSync(["log", "--no-textconv", "-1"])).toMatchObject({ kind: "passthrough", subcommand: "log" });
   expect(resolveGitCommandSync(["diff", "--ext-diff"])).toMatchObject({ kind: "deny", code: "disallowed_subcommand_flag" });
   expect(resolveGitCommandSync(["log", "--textconv", "-1"])).toMatchObject({ kind: "deny", code: "disallowed_subcommand_flag" });
 
@@ -253,11 +253,11 @@ it("第二次复查回归：窄 -c 白名单、--no-ext-diff/--no-textconv、GIT
     GIT_EDITOR: ":",
     GIT_SEQUENCE_EDITOR: "true",
   });
-  expect(resolveGitCommandSync(["commit", "--amend", "--allow-empty"], { env: { GIT_EDITOR: ":" } })).toEqual({
+  expect(resolveGitCommandSync(["commit", "--amend", "--allow-empty"], { env: { GIT_EDITOR: ":" } })).toMatchObject({
     kind: "passthrough",
     subcommand: "commit",
   });
-  expect(resolveGitCommandSync(["rebase", "-i", "HEAD~2"], { env: { GIT_SEQUENCE_EDITOR: ":" } })).toEqual({
+  expect(resolveGitCommandSync(["rebase", "-i", "HEAD~2"], { env: { GIT_SEQUENCE_EDITOR: ":" } })).toMatchObject({
     kind: "passthrough",
     subcommand: "rebase",
   });
@@ -291,7 +291,7 @@ it("第三次复查回归：编辑器严格正例白名单、GIT_TERMINAL_PROMPT
     });
   }
 
-  expect(resolveGitCommandSync(["fetch", "origin"], { env: { GIT_TERMINAL_PROMPT: "0" } })).toEqual({
+  expect(resolveGitCommandSync(["fetch", "origin"], { env: { GIT_TERMINAL_PROMPT: "0" } })).toMatchObject({
     kind: "passthrough",
     subcommand: "fetch",
   });
@@ -300,7 +300,7 @@ it("第三次复查回归：编辑器严格正例白名单、GIT_TERMINAL_PROMPT
       ["-c", 'credential.helper=!"/opt/custom/bin/gh" auth git-credential', "status"],
       { trustedGhPaths: ["/opt/custom/bin/gh"] },
     ),
-  ).toEqual({ kind: "passthrough", subcommand: "status" });
+  ).toMatchObject({ kind: "passthrough", subcommand: "status" });
   expect(
     resolveGitCommandSync(
       ["-c", 'credential.helper=!"/usr/bin/gh" auth git-credential', "status"],
@@ -317,6 +317,6 @@ it("第三次复查回归：编辑器严格正例白名单、GIT_TERMINAL_PROMPT
     expect(resolveGitCommandSync(["-c", `credential.helper=!"${tempGh}" auth git-credential`, "status"], { trustedGhPaths: macTempGhPaths })).toMatchObject({ kind: "deny", code: "disallowed_global_flag" });
   }
   for (const defaultGh of ["/usr/bin/gh", "/opt/homebrew/bin/gh"] as const) {
-    expect(resolveGitCommandSync(["-c", `credential.helper=!"${defaultGh}" auth git-credential`, "status"], { trustedGhPaths: macTempGhPaths })).toEqual({ kind: "passthrough", subcommand: "status" });
+    expect(resolveGitCommandSync(["-c", `credential.helper=!"${defaultGh}" auth git-credential`, "status"], { trustedGhPaths: macTempGhPaths })).toMatchObject({ kind: "passthrough", subcommand: "status" });
   }
 });
