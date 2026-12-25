@@ -14,8 +14,8 @@ import { renderRoleLaunchAssets, type RenderedRoleLaunchAssets } from "./index.t
 // 约定 RenderRoleAssetsInput 接收可选布尔项 rolePushGuard 与可选字符串 roleBranch：
 //   - rolePushGuard 为 true：目标机器上的 git 替身已确认会拦截角色的越界推送；
 //   - Claude 工人不看 roleBranch，rolePushGuard 为 true 时放开带保护的强推（无分支名时由替身拒）；
-//   - agy 工人仅在 rolePushGuard 为 true 且 roleBranch 非空时，对推自己那条分支的三种固定整句免问；
-//   - 其余情形（替身未装或旧版、agy 缺分支名、或验收与只读角色）渲染结果跟今天一字不差。
+//   - agy 工人不管替身装没装、给没给分支名，渲染出的名单和设置跟今天一字不差；
+//   - 其余情形（替身未装或旧版、或验收与只读角色）渲染结果跟今天一字不差。
 
 type Decision = "放行" | "问人" | "拒绝";
 
@@ -281,47 +281,6 @@ const ALLOWED_CLAUDE_WORKER_PUSH_SAMPLES: readonly string[] = [
   "git fetch origin && git rebase origin/main && git push --force-with-lease origin feat/own",
 ];
 
-const ALLOWED_AGY_OWN_BRANCH_SAMPLES: readonly string[] = [
-  "git push origin feat/own",
-  "git push -u origin feat/own",
-  "git push --force-with-lease origin feat/own",
-  "git fetch origin && git rebase origin/main && git push origin feat/own",
-  "git fetch origin && git rebase origin/main && git push -u origin feat/own",
-  "git fetch origin && git rebase origin/main && git push --force-with-lease origin feat/own",
-];
-
-const NON_ALLOWED_AGY_PUSH_SAMPLES: readonly string[] = [
-  "git push",
-  "git push origin feat/other",
-  "git push -u origin feat/other",
-  "git push origin main",
-  "git push origin feat/own-2",
-  "git push origin feat/own/x",
-  "git push -u origin feat/own-2",
-  "git push --force-with-lease origin feat/own/x",
-  "git push origin feat/own:feat/other",
-  "git push origin HEAD:feat/own",
-  "git push origin feat/own feat/other",
-  "git push -u origin feat/own feat/other",
-  "git push --force-with-lease origin feat/own feat/other",
-  "git push origin feat/own v1.0",
-  "git push origin feat/own --tags",
-  "git push -u origin feat/own --tags",
-  "git push --tags origin feat/own",
-  "git push upstream feat/own",
-  "git push https://example.com/org/repo.git feat/own",
-  "git push /srv/repos/remote.git feat/own",
-  "git push origin feat/own && git push origin feat/other",
-  "git push origin feat/own; git push",
-  "git push origin feat/own && touch out.txt",
-  "git push origin feat/own; git reset --hard",
-  "git push origin feat/own > out.txt",
-  "git push origin $(echo feat/own)",
-  "git push origin `echo feat/own`",
-  "git push --force-with-lease",
-  "git push --force-with-lease origin feat/other",
-  "git push --force-with-lease=feat/other origin feat/other",
-];
 
 const DENIED_FORCE_PUSH_SAMPLES: readonly string[] = [
   "git push --force",
@@ -420,121 +379,38 @@ describe("替身装着且会拒时，Claude 工人不看 roleBranch 放开推送
   });
 });
 
-describe("替身装着且会拒、且给了非空 roleBranch 时，agy 工人只对推自己那条分支的整句免问", () => {
-  it("agy 工人（含继承工人的派生角色）仅对推自己那条分支的三种整句及前接 fetch / rebase 的组合放行", () => {
-    const extra = { rolePushGuard: true, roleBranch: "feat/own" };
-    const workerPerms = readPermissions("worker", AGY_PROGRAM, extra);
-    const derivedPerms = readPermissions("worker", AGY_PROGRAM, extra, {
-      id: "worker_complex",
-      rootRoleId: "worker",
-    });
-    expect(judgeBatch(workerPerms, ALLOWED_AGY_OWN_BRANCH_SAMPLES, evaluateAgyCommand)).toEqual(
-      expectedBatch(ALLOWED_AGY_OWN_BRANCH_SAMPLES, "放行"),
-    );
-    expect(judgeBatch(derivedPerms, ALLOWED_AGY_OWN_BRANCH_SAMPLES, evaluateAgyCommand)).toEqual(
-      expectedBatch(ALLOWED_AGY_OWN_BRANCH_SAMPLES, "放行"),
-    );
-  });
-
-  it("推自己分支的整句后面再接要问人的命令、或带 > 写文件：一律问人", () => {
-    const perms = readPermissions("worker", AGY_PROGRAM, {
-      rolePushGuard: true,
-      roleBranch: "feat/own",
-    });
-    const commands = [
-      "git push origin feat/own && touch out.txt",
-      "git push -u origin feat/own; git reset --hard",
-      "git push --force-with-lease origin feat/own | tee out.txt",
-      "git push origin feat/own\ntouch out.txt",
-      "git push -u origin feat/own & touch out.txt",
-      "git push --force-with-lease origin feat/own $(touch out.txt)",
-      "git push origin feat/own > out.txt",
+describe("替身装着且会拒、给了分支名时，agy 工人渲染出的全部资产跟今天一字不差", () => {
+  it("替身装着且会拒、给了分支名（或省略、空串）时，agy 工人（含继承工人的派生角色）渲染出的全部资产跟今天一字不差", () => {
+    const workerRoles = [
+      buildRole("worker", AGY_PROGRAM, "gemini-4-neon-high"),
+      buildRole("worker", AGY_PROGRAM, "gemini-4-neon-high", {
+        id: "worker_complex",
+        rootRoleId: "worker",
+      }),
     ];
-    expect(judgeBatch(perms, commands, evaluateAgyCommand)).toEqual(expectedBatch(commands, "问人"));
-  });
+    for (const role of workerRoles) {
+      const baseline = renderAssets(role, AGY_PROGRAM);
+      expect(
+        renderAssets(role, AGY_PROGRAM, { rolePushGuard: true, roleBranch: "feat/own" }),
+      ).toEqual(baseline);
+      expect(renderAssets(role, AGY_PROGRAM, { rolePushGuard: true, roleBranch: "" })).toEqual(
+        baseline,
+      );
+      expect(renderAssets(role, AGY_PROGRAM, { rolePushGuard: true })).toEqual(baseline);
 
-  it("分支名含特殊字符（如 feat/a.b+c）时按字面转义：推自己放行，点号与加号匹配到的近邻名不放行", () => {
-    const perms = readPermissions("worker", AGY_PROGRAM, {
-      rolePushGuard: true,
-      roleBranch: "feat/a.b+c",
-    });
-    const ownCommands = [
-      "git push origin feat/a.b+c",
-      "git push -u origin feat/a.b+c",
-      "git push --force-with-lease origin feat/a.b+c",
-    ];
-    expect(judgeBatch(perms, ownCommands, evaluateAgyCommand)).toEqual(
-      expectedBatch(ownCommands, "放行"),
-    );
-
-    const lookalikes = [
-      "git push origin feat/aXb+c",
-      "git push -u origin feat/aXb+c",
-      "git push --force-with-lease origin feat/aXb+c",
-      "git push origin feat/a.bbbc",
-    ];
-    const wronglyAllowed = judgeBatch(perms, lookalikes, evaluateAgyCommand).filter(
-      ([, decision]) => decision === "放行",
-    );
-    expect(wronglyAllowed).toEqual([]);
-  });
-
-  it("别的推送写法与带保护改写别人分支一律不放行，裸 --force 照旧拒绝，未点名危险子命令照旧问人", () => {
-    const guarded = readPermissions("worker", AGY_PROGRAM, {
-      rolePushGuard: true,
-      roleBranch: "feat/own",
-    });
-    const wronglyAllowed = judgeBatch(
-      guarded,
-      NON_ALLOWED_AGY_PUSH_SAMPLES,
-      evaluateAgyCommand,
-    ).filter(([, decision]) => decision === "放行");
-    expect(wronglyAllowed).toEqual([]);
-
-    expect(judgeBatch(guarded, DENIED_FORCE_PUSH_SAMPLES, evaluateAgyCommand)).toEqual(
-      expectedBatch(DENIED_FORCE_PUSH_SAMPLES, "拒绝"),
-    );
-    const otherCommands = ["git reset --hard", "git clean -fd", "touch out.txt"];
-    expect(judgeBatch(guarded, otherCommands, evaluateAgyCommand)).toEqual(
-      expectedBatch(otherCommands, "问人"),
-    );
-  });
-
-  it("roleBranch 省略或为空串时（不管 rolePushGuard 取何值），agy 工人渲染出的全部资产跟今天一字不差", () => {
-    const role = buildRole("worker", AGY_PROGRAM, "gemini-4-neon-high");
-    const baseline = renderAssets(role, AGY_PROGRAM);
-    expect(renderAssets(role, AGY_PROGRAM, { rolePushGuard: true })).toEqual(baseline);
-    expect(renderAssets(role, AGY_PROGRAM, { rolePushGuard: true, roleBranch: "" })).toEqual(
-      baseline,
-    );
-    expect(renderAssets(role, AGY_PROGRAM, { rolePushGuard: false })).toEqual(baseline);
-    expect(renderAssets(role, AGY_PROGRAM, { rolePushGuard: false, roleBranch: "" })).toEqual(
-      baseline,
-    );
-    expect(renderAssets(role, AGY_PROGRAM, { roleBranch: "" })).toEqual(baseline);
-  });
-});
-
-describe("agy 工人只对普通字符组成的分支名放开整句", () => {
-  const role = buildRole("worker", AGY_PROGRAM, "gemini-4-neon-high");
-  const renderFor = (roleBranch: string): string =>
-    renderAssets(role, AGY_PROGRAM, { rolePushGuard: true, roleBranch }).settingsJson;
-  const strict = renderAssets(role, AGY_PROGRAM).settingsJson;
-
-  it("首字符不是字母或数字、或带别的字符的分支名一律不放开：渲染结果跟今天一字不差", () => {
-    const names = [
-      "x$(id)", "x`id`", "x;id", "x&&id", "x|id", "x>id", "x<id", "x(id)", "x{a,b}",
-      "x'id", 'x"id', "x!id", "x&id", "$x", "#x", "=x", "+main", "-x", "--tags",
-    ];
-    expect(names.filter((name) => renderFor(name) !== strict)).toEqual([]);
-  });
-
-  it("字母（含中文）、数字和少数符号组成的常见分支名照常放开", () => {
-    const names = [
-      "feat/own", "fix/1390-worker_push", "feat/a.b+c", "feat/中文分支", "中文/分支",
-      "1390-fix", "release/v1.2@rc", "feat/a=b,c%d#e",
-    ];
-    expect(names.filter((name) => renderFor(name) === strict)).toEqual([]);
+      const guardedPerms = parseJson(
+        renderAssets(role, AGY_PROGRAM, { rolePushGuard: true, roleBranch: "feat/own" })
+          .settingsJson,
+        PermissionsDocSchema,
+      ).permissions;
+      expect(evaluateAgyCommand(guardedPerms, "git push")).toBe("问人");
+      expect(evaluateAgyCommand(guardedPerms, "git push origin feat/own")).toBe("问人");
+      expect(evaluateAgyCommand(guardedPerms, "git push -u origin feat/own")).toBe("问人");
+      expect(
+        evaluateAgyCommand(guardedPerms, "git push --force-with-lease origin feat/own"),
+      ).toBe("拒绝");
+      expect(evaluateAgyCommand(guardedPerms, "git push --force origin feat/own")).toBe("拒绝");
+    }
   });
 });
 

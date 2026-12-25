@@ -455,7 +455,7 @@ it("服务发出的探测命令实跑本仓库真替身时判会拒并放开名�
     sqlite.close();
   });
 
-  // 1. PATH 首项为本仓库真 git 替身：实跑探测判为「会拒」，Claude 与 agy 工人都拿到放开后的名单。
+  // 1. PATH 首项为本仓库真 git 替身：实跑探测判为「会拒」，Claude 工人拿到放开后的名单，agy 工人名单和设置跟没装替身时一字不差。
   const withShimClaude = await service.dispatchWorkGroups(OWNER, {
     projectId: PROJECT_ID,
     role: RoleIdSchema.parse("solo_worker"),
@@ -470,21 +470,30 @@ it("服务发出的探测命令实跑本仓库真替身时判会拒并放开名�
   });
   expect([withShimClaude.ok, withShimAgy.ok]).toEqual([true, true]);
 
-  for (const roleId of ["solo_worker", "solo_agy_worker"] as const) {
-    const run = wiring
-      .roleRuns()
-      .filter((r) => r.params.labels?.["orca.role"] === roleId)
-      .at(-1);
-    if (run === undefined) throw new Error(`缺少 ${roleId} 终端记录`);
-    expect(run.params.env?.["ORCA_ROLE_BRANCH"]).toBe(PROBE_BRANCH);
-    const staged = readStagedSettings(wiring, run);
-    expect(staged.content).toBe(
-      renderExpected(roleId, run, staged.settingsFilePath, true, PROBE_BRANCH),
-    );
-    expect(staged.content).not.toBe(
-      renderExpected(roleId, run, staged.settingsFilePath, false),
-    );
-  }
+  const shimClaudeRun = wiring
+    .roleRuns()
+    .filter((r) => r.params.labels?.["orca.role"] === "solo_worker")
+    .at(-1);
+  if (shimClaudeRun === undefined) throw new Error("缺少 solo_worker 终端记录");
+  expect(shimClaudeRun.params.env?.["ORCA_ROLE_BRANCH"]).toBe(PROBE_BRANCH);
+  const shimClaudeStaged = readStagedSettings(wiring, shimClaudeRun);
+  expect(shimClaudeStaged.content).toBe(
+    renderExpected("solo_worker", shimClaudeRun, shimClaudeStaged.settingsFilePath, true, PROBE_BRANCH),
+  );
+  expect(shimClaudeStaged.content).not.toBe(
+    renderExpected("solo_worker", shimClaudeRun, shimClaudeStaged.settingsFilePath, false),
+  );
+
+  const shimAgyRun = wiring
+    .roleRuns()
+    .filter((r) => r.params.labels?.["orca.role"] === "solo_agy_worker")
+    .at(-1);
+  if (shimAgyRun === undefined) throw new Error("缺少 solo_agy_worker 终端记录");
+  expect(shimAgyRun.params.env?.["ORCA_ROLE_BRANCH"]).toBe(PROBE_BRANCH);
+  const shimAgyStaged = readStagedSettings(wiring, shimAgyRun);
+  expect(shimAgyStaged.content).toBe(
+    renderExpected("solo_agy_worker", shimAgyRun, shimAgyStaged.settingsFilePath, false),
+  );
   expect(await box.readRemoteRefs()).toBe(refsBefore);
 
   // 2. PATH 切换成只有原生真 git（未装替身）：实跑探测判为「不会拒」，名单收回成今天的严格配置。

@@ -934,8 +934,8 @@ it("工作目录签出的是 main、master 或远端记着的主干（refs/remot
   }
 });
 
-// 永远成立：每次起工人都当场探测目标机器上的 git 替身，实测会拦才投放带对应 roleBranch 的放开名单，绝不靠缓存放行或压住。
-it("目标机器上的替身装着且会拒角色越界推送时，各入口起出来的 Claude 与带分支的 agy 工人都投放带对应 roleBranch 的放开名单", async () => {
+// 永远成立：每次起工人都当场探测目标机器上的 git 替身，实测会拦才给 Claude 工人投放放开名单，agy 工人名单跟没装替身时一字不差，绝不靠缓存放行或压住。
+it("目标机器上的替身装着且会拒角色越界推送时，各入口起出来的 Claude 工人投放放开名单，带分支的 agy 工人名单和设置跟没装替身时一字不差", async () => {
   const ctx = await createTestWorld("role_push");
   ctx.worldOf(LOCAL_MACHINE_CODE).dirs.set("/srv/trees/open-dir", {
     kind: "branch",
@@ -965,17 +965,18 @@ it("目标机器上的替身装着且会拒角色越界推送时，各入口起�
   });
 
   expect([remoteAgy.ok, remoteClaude.ok, dispatchedClaude.ok]).toEqual([true, true, true]);
-  const expectedByRole: readonly (readonly [string, string])[] = [
-    ["lead_agy_worker", "feat/open-dir"],
-    ["worker", "feat/agy-open"],
+  for (const [roleId, branch] of [
     ["worker_claude", "feat/claude-open"],
     ["solo_worker", "feat/open-dir"],
-  ];
-  for (const [roleId, branch] of expectedByRole) {
+  ] as const) {
     const run = lastRoleRun(ctx.wiring, roleId);
     const actual = stagedSettingsOf(ctx.wiring, run);
     expect(actual).toBe(expectedSettings(roleId, run, true, branch));
     expect(actual).not.toBe(expectedSettings(roleId, run, false));
+  }
+  for (const roleId of ["lead_agy_worker", "worker"] as const) {
+    const run = lastRoleRun(ctx.wiring, roleId);
+    expect(stagedSettingsOf(ctx.wiring, run)).toBe(expectedSettings(roleId, run, false));
   }
 });
 
@@ -999,13 +1000,17 @@ it("同一个 service 内探测结果不缓存（新版变未装）：先起工�
     event: "Before shim removal agy",
   });
   expect([firstClaude.ok, firstAgy.ok]).toEqual([true, true]);
-  for (const roleId of ["solo_worker", "solo_agy_worker"] as const) {
-    const run = lastRoleRun(ctx.wiring, roleId);
-    expect(stagedSettingsOf(ctx.wiring, run)).toBe(
-      expectedSettings(roleId, run, true, "feat/cache-drop"),
-    );
-    expect(stagedSettingsOf(ctx.wiring, run)).not.toBe(expectedSettings(roleId, run, false));
-  }
+  const firstClaudeRun = lastRoleRun(ctx.wiring, "solo_worker");
+  expect(stagedSettingsOf(ctx.wiring, firstClaudeRun)).toBe(
+    expectedSettings("solo_worker", firstClaudeRun, true, "feat/cache-drop"),
+  );
+  expect(stagedSettingsOf(ctx.wiring, firstClaudeRun)).not.toBe(
+    expectedSettings("solo_worker", firstClaudeRun, false),
+  );
+  const firstAgyRun = lastRoleRun(ctx.wiring, "solo_agy_worker");
+  expect(stagedSettingsOf(ctx.wiring, firstAgyRun)).toBe(
+    expectedSettings("solo_agy_worker", firstAgyRun, false),
+  );
 
   ctx.worldOf(LOCAL_MACHINE_CODE).shimMode = "missing";
 
@@ -1069,13 +1074,17 @@ it("同一个 service 内探测结果不缓存（未装变新版）：先没装�
     event: "After shim install agy",
   });
   expect([secondClaude.ok, secondAgy.ok]).toEqual([true, true]);
-  for (const roleId of ["solo_worker", "solo_agy_worker"] as const) {
-    const run = lastRoleRun(ctx.wiring, roleId);
-    expect(stagedSettingsOf(ctx.wiring, run)).toBe(
-      expectedSettings(roleId, run, true, "feat/cache-gain"),
-    );
-    expect(stagedSettingsOf(ctx.wiring, run)).not.toBe(expectedSettings(roleId, run, false));
-  }
+  const secondClaudeRun = lastRoleRun(ctx.wiring, "solo_worker");
+  expect(stagedSettingsOf(ctx.wiring, secondClaudeRun)).toBe(
+    expectedSettings("solo_worker", secondClaudeRun, true, "feat/cache-gain"),
+  );
+  expect(stagedSettingsOf(ctx.wiring, secondClaudeRun)).not.toBe(
+    expectedSettings("solo_worker", secondClaudeRun, false),
+  );
+  const secondAgyRun = lastRoleRun(ctx.wiring, "solo_agy_worker");
+  expect(stagedSettingsOf(ctx.wiring, secondAgyRun)).toBe(
+    expectedSettings("solo_agy_worker", secondAgyRun, false),
+  );
 });
 
 async function dispatchBothWorkersUnderFault(
