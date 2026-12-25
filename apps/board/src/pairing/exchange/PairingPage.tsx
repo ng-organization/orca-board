@@ -4,6 +4,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import { useEffect, useId, useState, type ReactElement, type SyntheticEvent } from "react";
 import type { BoardApiErrorCode } from "../../shared/api/api-client.ts";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
+import { subscribeForegroundResume } from "../../shared/shell/foreground-resume.ts";
 import { isPinchZoomed, type ViewportWindowLike } from "../../shared/shell/visual-viewport.ts";
 import {
   HomeScreenGuideCard,
@@ -57,9 +58,11 @@ function useKeyboardCloseScrollReset(): void {
       }
     };
     const vv = win.visualViewport ?? null;
+    const unsubscribeForeground = subscribeForegroundResume(win, document, maybeResetScroll);
     win.addEventListener("focusout", maybeResetScroll);
     vv?.addEventListener("resize", maybeResetScroll);
     return () => {
+      unsubscribeForeground();
       win.removeEventListener("focusout", maybeResetScroll);
       vv?.removeEventListener("resize", maybeResetScroll);
     };

@@ -152,8 +152,8 @@
 - **Base UI 小版本里也有标 Breaking change 的条目**（多是预览部件转正、改名），升级先看更新记录。
 - **看板 JS 首次下载多约 57 KB（gzip）**。
 - **打包会去掉依赖的许可证注释**（实测），看板包里现在连 React 的声明都没有。这是已有的缺口，借约束 8 一起补。
-- **iPhone 主屏幕打开的坑，任何组件库都兜不住**，照 #613 留下的做法：
-  - **高度**：独立窗口下 `100dvh` 冷启动少算状态栏（WebKit Bug 254868），锁视口的页面在独立窗口里用 `100vh`。
+- **iPhone 主屏幕打开的坑，任何组件库都兜不住**，照 #613、#707、#1842 留下的做法：
+  - **高度**：独立窗口下透明状态栏冷启动时 `100dvh` 少算状态栏（WebKit Bug 254868），不透明状态栏（`black`，#707）下 `100vh` 又多算一个状态栏；锁视口的外壳和弹层在独立窗口里跟初始包含块（`html`、`body`、`#orca-board-root` 的 `100%`）或 `fixed inset-0` 走，不用 `100vh` 或裸 `100dvh`。
   - **安全区**：顶、底各只让一次，靠 `--space-safe-top`、`--space-safe-bottom` 两个根变量（测试能覆盖）。
   - **软键盘**：跟 `visualViewport` 调高度，不用 `transform`，不然 `position: fixed` 的抽屉和菜单会错位；双指放大时退让；收起后复位滚动。抽屉里有输入框用 `Drawer.VirtualKeyboardProvider`。
   - **滚动穿透**：Base UI 在 iOS 上锁滚动只设 `overflow: hidden`，它源码注释承认地址栏收起时锁不住。锁视口的页面由看板自己锁 `html, body`（Base UI 看到页面已锁会让开），弹层里能滚的区域加 `overscroll-behavior: contain`。
