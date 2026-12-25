@@ -254,25 +254,20 @@ it.each(SPLIT_SCROLL_UP_CASES)(
   },
 );
 
-it("选区暂停期间容器长高把 scrollTop 压低超 64px（未上翻且离底超 64px），取消选区仍跟到底且收起「有新消息」", () => {
+it("标准3 选区暂停期间可视区长高把 scrollTop 压低超 64px、之后又来新内容（人没翻过），取消选区仍跟到底且收起「有新消息」", () => {
   mockPointer("coarse");
   const view = mount("working");
   selectInReply("coarse", BOLD_PICK);
   view.run("append");
+  // 可视区 400 → 600：浏览器只把位置压到新底边（200 → 48），scroll 事件等下一段内容渲染后才发。
+  view.resizeViewport(600);
+  expect(view.scroller.scrollTop).toBe(view.bottomTop());
   view.run("append");
   view.run("append");
-  expect(queryPill()).not.toBeNull();
-  Object.defineProperty(view.scroller, "clientHeight", { configurable: true, get: () => 500 });
-  let followed = false;
-  Object.defineProperty(view.scroller, "scrollTop", {
-    configurable: true,
-    get: () => (followed ? 244 : 100),
-    set: (value: number) => {
-      if (value >= 244) followed = true;
-    },
-  });
+  expect(view.bottomTop() - view.scroller.scrollTop).toBeGreaterThan(64);
   selectionChanged(clearSelection);
-  expect(followed).toBe(true);
+  view.settle();
+  expect(view.scroller.scrollTop).toBe(view.bottomTop());
   expect(queryPill()).toBeNull();
 });
 
