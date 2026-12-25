@@ -1,7 +1,18 @@
 #!/usr/bin/env bash
 # 推送前扫这次要推出去的每个提交。仓库是公开的，推送就是公开，这是最后一道。
 set -euo pipefail
-node "$(dirname "$0")/../tools/guard-shared.ts" scan-git --pre-push --config .gitleaks.toml --private -- "$@"
+HOOKS_DIR="$(dirname "$0")"
+PUSH_STDIN="$(cat)"
+if [[ -n "$PUSH_STDIN" ]]; then
+  printf '%s\n' "$PUSH_STDIN" | node "$HOOKS_DIR/../tools/guard-shared.ts" scan-git --pre-push --config .gitleaks.toml --private -- "$@"
+else
+  node "$HOOKS_DIR/../tools/guard-shared.ts" scan-git --pre-push --config .gitleaks.toml --private -- "$@" </dev/null
+fi
 
-# 防泄露过了，顺带盘点本机脚本：满 7 天才真查，只提示。它怎么坏都不影响推送；30 秒封顶做在程序里。
-node "$(dirname "$0")/../tools/quality/audit-scripts.ts" --weekly </dev/null >&2 || true
+# 防泄露过了，自动跑推之前那条检查命令（check-push），再顺带盘点本机脚本（满 7 天才真查，只提示）。
+# 通过 Node 调起子进程，避免脚本盘点超时 SIGKILL 时 bash 多打一行 Killed 和本机完整路径。
+if [[ -n "$PUSH_STDIN" ]]; then
+  printf '%s\n' "$PUSH_STDIN" | node "$HOOKS_DIR/../tools/quality/push/pre-push-hook.ts" --hooks-dir "$HOOKS_DIR"
+else
+  node "$HOOKS_DIR/../tools/quality/push/pre-push-hook.ts" --hooks-dir "$HOOKS_DIR" </dev/null
+fi

@@ -11,6 +11,7 @@
         "tools/quality/audit-scripts.ts",
         "tools/quality/legacy-tests/baseline-legacy-tests.ts",
         "tools/quality/lint/run-lint.ts",
+        "tools/quality/push/pre-push-hook.ts",
         "tools/release/release-*.ts",
         "tools/testing/ios-sim-check/ios-sim-check.ts"
       ],
