@@ -281,6 +281,14 @@ describe("手机工单详情页点击顶部等待提醒", () => {
     expect(within(screen.getByTestId("issue-detail-view")).getByText(TARGET_ISSUE.body)).toBeTruthy();
   });
 
+  it("标准 5（电脑 1280×800，鼠标）：工单详情滚动区只在电脑宽度留出底部安全区", async () => {
+    const desktop = await startIssueBoard("desktop");
+    const detail = await openIssueDetail(desktop);
+    const scroller = within(detail).getByText(TARGET_ISSUE.body).closest(".overflow-y-auto");
+    expect(scroller?.classList.contains("lg:pb-(--space-safe-bottom)"), "电脑宽度留出底部安全区").toBe(true);
+    expect(scroller?.classList.contains("pb-(--space-safe-bottom)"), "手机宽度不重复留").toBe(false);
+  });
+
   it("标准 6（手机 390×844，手指）：工单详情页列表没开着时，右滑不被拉出列表手势劫持", async () => {
     const board = await startIssueBoard("iphone_standalone");
     const detail = await openIssueDetail(board);
