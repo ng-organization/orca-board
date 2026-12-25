@@ -8,14 +8,13 @@ import {
 import type { ConversationStoreSnapshot } from "../session/conversation-store.ts";
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
 import {
-  seenPosition,
+  advanceBaseline,
   useSelectionScrollPause,
   type SeenPosition,
   type SelectionScrollPause,
 } from "./use-conversation-scroll-selection.ts";
 import { useLandAtLatestOnAlert } from "./use-land-at-latest-on-alert.ts";
 import {
-  hasScrolledAwayFrom,
   NEAR_BOTTOM_THRESHOLD_PX,
   scrollElementToBottom,
   stillFollowsBottom,
@@ -110,9 +109,10 @@ function useAppendAndForceScroll(params: {
     if (appended) lastAppendVersionRef.current = liveAppendVersion;
     if (contentUpdated) lastContentVersionRef.current = liveContentVersion;
     if (!appended && !contentUpdated) return;
+    const wasNearBottom = nearBottomRef.current;
     if (stillFollowsBottom(el, nearBottomRef, lastSeenRef) && initialScrolledRef.current) {
       selectionPause.followOrPause(el);
-    } else if (appended) {
+    } else if (appended || (contentUpdated && wasNearBottom)) {
       onUnseenChange(true);
     }
   }, [
@@ -182,14 +182,15 @@ function useScrollActionHandlers(params: {
   const handleScroll = useCallback((): void => {
     const el = scrollRef.current;
     if (el === null) return;
-    lastSeenRef.current = seenPosition(el);
+    const nextSeen = advanceBaseline(lastSeenRef.current, el);
+    lastSeenRef.current = nextSeen;
     setIsScrolled(el.scrollTop > 0);
     const effectiveHeight =
       nearBottomRef.current && el.clientHeight < lastClientHeightRef.current
         ? lastClientHeightRef.current
         : el.clientHeight;
     const isNearBottom = el.scrollHeight - el.scrollTop - effectiveHeight <= NEAR_BOTTOM_THRESHOLD_PX;
-    const { isNear, shouldClearUnseen } = selectionPause.reconcileScroll(el, isNearBottom, NEAR_BOTTOM_THRESHOLD_PX);
+    const { isNear, shouldClearUnseen } = selectionPause.reconcileScroll(el, isNearBottom, nextSeen, NEAR_BOTTOM_THRESHOLD_PX);
     nearBottomRef.current = isNear;
     if (shouldClearUnseen) setHasUnseenNew(false);
     if (el.scrollTop <= AUTO_LOAD_OLDER_THRESHOLD_PX && hasMoreOlder && !loadingOlder) {
@@ -217,7 +218,7 @@ export function useConversationScroll(params: {
   const nearBottomRef = useRef<boolean>(true);
   const initialScrolledRef = useRef<boolean>(false);
   const lastClientHeightRef = useRef<number>(0);
-  const lastSeenRef = useRef<SeenPosition>({ scrollTop: 0, clientHeight: 0, scrollHeight: 0 });
+  const lastSeenRef = useRef<SeenPosition>({ baselineTop: 0, scrollTop: 0, scrollHeight: 0 });
   const prevIsWorkingRef = useRef<boolean>(isWorking);
   const [hasUnseenNew, setHasUnseenNew] = useState<boolean>(false);
   const [isScrolled, setIsScrolled] = useState<boolean>(false);
@@ -226,23 +227,16 @@ export function useConversationScroll(params: {
     scrollElementToBottom(el, nearBottomRef, lastClientHeightRef, lastSeenRef, setIsScrolled);
   }, []);
   const checkStillFollowsBottom = useCallback(
-    (el: HTMLDivElement, pausedFrom: SeenPosition): boolean => {
-      if (hasScrolledAwayFrom(el, pausedFrom)) {
-        nearBottomRef.current = false;
-        return false;
-      }
-      return stillFollowsBottom(el, nearBottomRef, lastSeenRef);
-    },
+    (el: HTMLDivElement): boolean => stillFollowsBottom(el, nearBottomRef, lastSeenRef),
     [],
   );
 
   const selectionPause = useSelectionScrollPause({
-    scrollRef, initialScrolledRef, canFollowBottom: checkStillFollowsBottom, onFollowBottom: followBottom, onUnseenChange: setHasUnseenNew,
+    scrollRef, initialScrolledRef, lastSeenRef, canFollowBottom: checkStillFollowsBottom, onFollowBottom: followBottom, onUnseenChange: setHasUnseenNew,
   });
 
   useStickyBottomOnResize({
-    scrollRef, nearBottomRef, initialScrolledRef, lastClientHeightRef, lastSeenRef,
-    onShrinkClamp: selectionPause.clampPausedTop, onScrolledChange: setIsScrolled,
+    scrollRef, nearBottomRef, initialScrolledRef, lastClientHeightRef, lastSeenRef, onScrolledChange: setIsScrolled,
   });
   useLayoutEffect(() => {
     const el = scrollRef.current;
