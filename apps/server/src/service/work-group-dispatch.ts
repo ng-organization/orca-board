@@ -154,7 +154,9 @@ export async function dispatchWorkGroupsOp(
       env: {
         ...staged.providerEnv, PATH: `${staged.dirPath}:${staged.devicePath}`,
         ORCA_API_URL: backendUrl, ORCA_TOKEN_FILE: staged.credentialFilePath,
-        ORCA_DISPATCH_ID: dispatchId, ORCA_ROLE: role.id, ORCA_MACHINE: LOCAL_MACHINE_CODE,
+        ORCA_DISPATCH_ID: dispatchId, ORCA_ROLE: role.id,
+        ...(role.toolPolicy === "worker" ? { ORCA_ROLE_BRANCH: staged.roleBranch ?? "" } : {}),
+        ORCA_MACHINE: LOCAL_MACHINE_CODE,
       },
     }));
     state.terminalAddress = terminal.address;

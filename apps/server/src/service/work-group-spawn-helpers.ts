@@ -195,6 +195,7 @@ export function buildSpawnTerminalEnv(
     ORCA_TOKEN_FILE: staged.credentialFilePath,
     ORCA_WORK_GROUP_ID: input.groupId,
     ORCA_ROLE: role.id,
+    ...(role.toolPolicy === "worker" ? { ORCA_ROLE_BRANCH: staged.roleBranch ?? "" } : {}),
     ORCA_MACHINE: target.isLocal ? LOCAL_MACHINE_CODE : target.hcMachineName,
   };
 }
