@@ -107,13 +107,13 @@ async function reapOrphanNow(state: SweepState, repo: OnlineRepo, target: Listed
   if (slow !== null) return slow;
   const dirty = await refuseByContent(git, repo, target.path);
   if (dirty !== null) return dirty;
+  const registryDeps = { client: state.deps.herdrClient, logger: state.deps.logger, registryPath: state.deps.desktopRegistryPath };
+  const [resolved] = await resolveDesktopRegistryWorktrees(registryDeps, [{ machine: repo.machine, worktreePath: target.path }]);
   const last = await relistTarget(git, repo, target);
   if (!last.ok) return last.refusal;
   const inUse = await refuseByUse(state, git, repo, target, last.listed);
   if (inUse !== null) return inUse;
   // 不带 --force：最后一刻冒出来的改动或锁，由 git 自己拒绝。
-  const registryDeps = { client: state.deps.herdrClient, logger: state.deps.logger, registryPath: state.deps.desktopRegistryPath };
-  const [resolved] = await resolveDesktopRegistryWorktrees(registryDeps, [{ machine: repo.machine, worktreePath: target.path }]);
   const err = await runCheckedGit(git, repo.machine, "git worktree remove", ["git", "-C", repo.repoPath, "worktree", "remove", "--", target.path]);
   if (err !== null) return skipped("worktree_remove_failed", err);
   await pruneDesktopRegistry(registryDeps, [resolved ?? { machine: repo.machine, worktreePath: target.path }]);
