@@ -50,31 +50,55 @@ function parseMemberTicket(raw: string | undefined): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
-function resolveMemberIssueNumber(
+function findCleanupIssueNumber(
   member: WorkGroupRosterDoc["members"][number],
-  live: HerdrTerminal | undefined,
+  roster: WorkGroupRosterDoc,
+): number | null {
+  if (member.agentId !== undefined) {
+    const byAgent =
+      roster.pendingCleanupDirs.find((entry) => entry.agentId === member.agentId)?.issueNumber ??
+      roster.isolatedSessions.find((entry) => entry.agentId === member.agentId)?.issueNumber;
+    if (byAgent !== undefined) return byAgent;
+  }
+  if (member.stagedDir === undefined) return null;
+  const byDir = roster.pendingCleanupDirs.find(
+    (entry) => entry.agentId === undefined && entry.dirPath === member.stagedDir,
+  );
+  return byDir?.issueNumber ?? null;
+}
+
+function resolveExitedMemberClosedIssue(
+  member: WorkGroupRosterDoc["members"][number],
+  terminal: HerdrTerminal | undefined,
   roster: WorkGroupRosterDoc,
 ): number | null {
   if (member.closed !== undefined) return member.closed.issueNumber;
-  const fromLabel = parseMemberTicket(live?.labels["orca.ticket"]);
-  if (fromLabel !== null) return fromLabel;
-  if (member.agentId === undefined) return null;
-  const cleanup = roster.pendingCleanupDirs.find((entry) => entry.agentId === member.agentId);
-  return cleanup?.issueNumber ?? null;
+  const memberIssue = parseMemberTicket(terminal?.labels["orca.ticket"]) ?? findCleanupIssueNumber(member, roster);
+  return memberIssue !== null && roster.completedIssues.includes(memberIssue) ? memberIssue : null;
+}
+
+function isExcludedClosedIssueMember(
+  member: WorkGroupRosterDoc["members"][number],
+  terminal: HerdrTerminal | undefined,
+  roster: WorkGroupRosterDoc,
+  targetIssue: number,
+): boolean {
+  if (terminal?.state === "live") return false;
+  const closedIssue = resolveExitedMemberClosedIssue(member, terminal, roster);
+  return closedIssue !== null && closedIssue !== targetIssue;
 }
 
 function collectGroupPeers({ mergedRoster, terminals, roles, machineCtx, issueNumber }: GroupPeerParams): GroupPeer[] {
   const targetIssue = issueNumber ?? mergedRoster.issueNumber;
   const peers: GroupPeer[] = [];
   for (const member of mergedRoster.members) {
-    const live = terminals.find(
+    const terminal = terminals.find(
       (t) => sameTerminalRef(t.address, member.address, machineCtx) || sameTerminalRef(t.address, member.terminalId, machineCtx),
     );
-    const memberIssue = resolveMemberIssueNumber(member, live, mergedRoster);
-    if (memberIssue !== null && memberIssue !== targetIssue) continue;
+    if (isExcludedClosedIssueMember(member, terminal, mergedRoster, targetIssue)) continue;
     const defaults = roles.find((r) => r.id === member.role);
-    const aiProgram = member.aiProgram ?? live?.labels["orca.provider"] ?? defaults?.aiProgram;
-    const model = member.model ?? live?.labels["orca.model"] ?? defaults?.model;
+    const aiProgram = member.aiProgram ?? member.closed?.aiProgram ?? terminal?.labels["orca.provider"] ?? defaults?.aiProgram;
+    const model = member.model ?? member.closed?.model ?? terminal?.labels["orca.model"] ?? defaults?.model;
     if (aiProgram !== undefined && model !== undefined) {
       peers.push({ roleId: member.role, rootRoleId: member.rootRoleId ?? rootRoleIdOf(member.role, roles), aiProgram, model });
     }
