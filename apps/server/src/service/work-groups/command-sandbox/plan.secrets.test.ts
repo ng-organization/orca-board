@@ -33,4 +33,12 @@ describe("密钥名单整份交给沙箱设置", () => {
     expect(credentialFiles).toEqual(expect.arrayContaining(["/**/.env", "/**/.claude.json", "/**/.claude.json.*", "/**/.credentials.json", "/**/role-credential.json"]));
     expect(exceptedSecrets).toEqual({ denyRead: ["/**/.env*"], allowRead: ["/**/.env.example", "/**/.env.sample", "/**/.env.template"] });
   });
+
+  it.each([
+    ["Mac 的 agy-swap 账号令牌目录", "~/Library/Application Support/agy-swap/credentials"],
+    ["Linux 的 agy-swap 账号令牌目录", "~/.local/share/agy-swap/credentials"],
+  ])("%s 明写进 credentialFiles（#1859）", async (label, entry) => {
+    const { credentialFiles } = await places();
+    expect(credentialFiles, `${label}不在 credentialFiles 里`).toContain(entry);
+  });
 });

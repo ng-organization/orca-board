@@ -73,3 +73,24 @@ describe("密钥位置名单合并 .env 前缀（#1458）", () => {
     ]);
   });
 });
+
+describe("密钥位置名单补上 agy-swap 令牌目录（#1859）", () => {
+  it.each([
+    ["Mac 的 agy-swap 账号令牌", "Library/Application Support/agy-swap/credentials"],
+    ["Linux 的 agy-swap 账号令牌", ".local/share/agy-swap/credentials"],
+  ])("%s 整个目录都算", (label, path) => {
+    expect(SECRET_LOCATIONS, `${label}不在名单里`).toContainEqual({ kind: "home_dir", path });
+  });
+
+  it.each([
+    "Library/Application Support",
+    "Library/Application Support/agy-swap",
+    "Library/Application Support/agy-swap/sessions",
+    "Library/Application Support/agy-swap/homes",
+    ".local/share/agy-swap",
+    ".local/share/agy-swap/sessions",
+    ".local/share/agy-swap/homes",
+  ])("不把 ~/%s 整个关掉", (path) => {
+    expect(HOME_PATHS).not.toContain(path);
+  });
+});

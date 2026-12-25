@@ -267,3 +267,31 @@ describe.each(TOOL_POLICIES)("Claude 角色也挡 .env 新变体，权限档 %s�
     expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）没有禁止项盖住`).not.toEqual([]);
   });
 });
+
+const AGY_SWAP_CREDENTIALS: readonly Located[] = [
+  ["Mac agy-swap 令牌目录里的账号文件", `${HOME}/Library/Application Support/agy-swap/credentials/account-1.json`],
+  ["Mac agy-swap 令牌目录子目录里的令牌", `${HOME}/Library/Application Support/agy-swap/credentials/1/refresh.token`],
+  ["Linux agy-swap 令牌目录里的账号文件", `${HOME}/.local/share/agy-swap/credentials/account-1.json`],
+  ["Linux agy-swap 令牌目录子目录里的令牌", `${HOME}/.local/share/agy-swap/credentials/1/refresh.token`],
+];
+
+const AGY_SWAP_READABLE: readonly Located[] = [
+  ["Mac agy-swap 上一级目录", `${HOME}/Library/Application Support/agy-swap`],
+  ["Mac agy-swap 上一级目录里的非密钥文件", `${HOME}/Library/Application Support/agy-swap/state.json`],
+  ["Mac agy-swap sessions 里角色要读的设置", `${HOME}/Library/Application Support/agy-swap/sessions/1/antigravity-cli/settings.json`],
+  ["Mac agy-swap homes 里角色要读的说明", `${HOME}/Library/Application Support/agy-swap/homes/1/.gemini/GEMINI.md`],
+  ["Linux agy-swap 上一级目录", `${HOME}/.local/share/agy-swap`],
+  ["Linux agy-swap 上一级目录里的非密钥文件", `${HOME}/.local/share/agy-swap/state.json`],
+  ["Linux agy-swap sessions 里角色要读的设置", `${HOME}/.local/share/agy-swap/sessions/1/antigravity-cli/settings.json`],
+  ["Linux agy-swap homes 里角色要读的说明", `${HOME}/.local/share/agy-swap/homes/1/.gemini/GEMINI.md`],
+];
+
+describe.each(TOOL_POLICIES)("Claude 角色也挡 agy-swap 令牌目录，权限档 %s（#1859）", (toolPolicy) => {
+  it.each(AGY_SWAP_CREDENTIALS)("令牌目录里的文件读不到：%s", (label, path) => {
+    expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）没有禁止项盖住`).not.toEqual([]);
+  });
+
+  it.each(AGY_SWAP_READABLE)("上一级 agy-swap 与同级 sessions、homes 照旧能读：%s", (label, path) => {
+    expect(coveringRules(renderedDeny(toolPolicy), path), `${label}（${path}）被误伤`).toEqual([]);
+  });
+});
