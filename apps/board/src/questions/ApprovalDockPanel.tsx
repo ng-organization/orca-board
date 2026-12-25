@@ -25,6 +25,7 @@ import {
   resolveApprovalManualNoticeText,
   resolveObservedReadOnlyReason,
 } from "./approval-readonly-reason.ts";
+import type { DockCardSwapGuardHandlers } from "./dock-card-swap-guard.ts";
 
 export interface ApprovalDockPanelProps {
   readonly locale: Locale;
@@ -35,6 +36,7 @@ export interface ApprovalDockPanelProps {
   readonly onRemoveQuote: (index: number) => void;
   readonly onSubmitAnswer: (questionId: QuestionId, answer: SubmitQuestionAnswerPayload) => void;
   readonly onOpenTerminal: () => void;
+  readonly swapGuard?: DockCardSwapGuardHandlers | undefined;
 }
 
 const CODE_PRE_CLASS =
@@ -114,6 +116,7 @@ export function DockPanelShell(props: {
   readonly onRemoveQuote: (index: number) => void;
   readonly dockRef?: RefObject<HTMLDivElement | null> | undefined;
   readonly gapClassName?: "gap-1.5" | "gap-2" | "gap-3";
+  readonly swapGuard?: DockCardSwapGuardHandlers | undefined;
   readonly children: SafeJsxChildren;
 }): ReactElement {
   const {
@@ -127,6 +130,7 @@ export function DockPanelShell(props: {
     onRemoveQuote,
     dockRef,
     gapClassName,
+    swapGuard,
     children,
   } = props;
   return (
@@ -142,6 +146,9 @@ export function DockPanelShell(props: {
           data-answerable={answerable ? "true" : "false"}
           role="region"
           aria-label={ariaLabel}
+          onPointerDownCapture={swapGuard?.onPointerDownCapture}
+          onKeyDownCapture={swapGuard?.onKeyDownCapture}
+          onClickCapture={swapGuard?.onClickCapture}
         >
           {children}
         </section>
@@ -344,7 +351,7 @@ export function ApprovalDockPanel(props: ApprovalDockPanelProps): ReactElement {
       locale={locale} dockTestId="approval-dock" panelTestId={`approval-dock-${question.id}`}
       answerable={question.answerableOnBoard} ariaLabel={t(locale, "questions.approval_region_aria")}
       isSubmitting={isSubmitting} quotes={props.quotes} onRemoveQuote={props.onRemoveQuote}
-      dockRef={dockRef} gapClassName={question.answerableOnBoard ? "gap-3" : "gap-1.5"}
+      dockRef={dockRef} gapClassName={question.answerableOnBoard ? "gap-3" : "gap-1.5"} swapGuard={props.swapGuard}
     >
       <ApprovalPromptHeader locale={locale} detail={detail} readOnlyReason={readOnlyReason} compact={!question.answerableOnBoard} />
       <ApprovalCommandBlocks locale={locale} question={question} detail={detail} />

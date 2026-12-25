@@ -8,6 +8,7 @@ import {
   AskDraftStore, EMPTY_ASK_DRAFT, askDraftKey, buildAskUserSubmitPayload, countUnansweredAskItems,
   isAskDraftAnswered, toggleAskOptionInDraft, updateAskFreeTextInDraft, type AskItemDraft,
 } from "./ask-user-draft.ts";
+import type { DockCardSwapGuardHandlers } from "./dock-card-swap-guard.ts";
 
 export interface AskUserDockPanelProps {
   readonly locale: Locale;
@@ -20,6 +21,7 @@ export interface AskUserDockPanelProps {
   readonly onOpenTerminal: () => void;
   /** Where half-filled cards are kept; without it the draft lives and dies with this panel. */
   readonly draftStore?: AskDraftStore | undefined;
+  readonly swapGuard?: DockCardSwapGuardHandlers | undefined;
 }
 
 function ensureOptionRowVisible(container: HTMLElement | null, target: HTMLElement): void {
@@ -276,6 +278,7 @@ export function AskUserDockPanel(props: AskUserDockPanelProps): ReactElement | n
       locale={locale} dockTestId="ask-user-dock" panelTestId={`ask-user-dock-${question.id}`}
       answerable={question.answerableOnBoard} ariaLabel={t(locale, "questions.ask_region_aria")}
       isSubmitting={isSubmitting} quotes={props.quotes} onRemoveQuote={props.onRemoveQuote} gapClassName="gap-2"
+      swapGuard={props.swapGuard}
     >
       {question.answerableOnBoard ? (
         <>

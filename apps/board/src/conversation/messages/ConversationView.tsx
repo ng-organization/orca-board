@@ -12,6 +12,7 @@ import { formatAgentDisplayName, formatFallbackReasonLabel } from "../../agents/
 import { ApprovalDockPanel } from "../../questions/ApprovalDockPanel.tsx";
 import { AskUserDockPanel } from "../../questions/AskUserDockPanel.tsx";
 import { ConversationQuestions } from "../../questions/ConversationQuestions.tsx";
+import { useDockCardSwapGuard } from "../../questions/dock-card-swap-guard.ts";
 import { selectEarliestPendingDockQuestion, selectEarliestPendingLoginQuestion, type ApprovalDecisionRecord } from "../../questions/question-store.ts";
 import type { QuestionsController } from "../../questions/use-questions.ts";
 import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
@@ -198,12 +199,14 @@ function ConversationComposerDock(props: {
   const loginQuestion = selectEarliestPendingLoginQuestion(snapshot.questions, viewProps.agentId, machineCode);
   const activeQuestion = canRenderInteractiveQuestionDock(viewingPrevious, props.isTerminalScreen, viewProps.agent, loginQuestion !== null)
     ? selectEarliestPendingDockQuestion(snapshot.questions, viewProps.agentId) : null;
+  const swapGuard = useDockCardSwapGuard(viewProps.agentId, activeQuestion);
 
   if (activeQuestion?.kind === "approval" && activeQuestion.approval !== undefined) {
     return (
       <ApprovalDockPanel
         key={activeQuestion.id} locale={viewProps.locale} question={activeQuestion} detail={activeQuestion.approval}
         isSubmitting={snapshot.submittingIds.has(activeQuestion.id)} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote}
+        swapGuard={swapGuard}
         onSubmitAnswer={(questionId, answer) => { submitAnswer(questionId, answer, { sessionId: conv.snapshot.sessionId, afterBlockId: conv.snapshot.blocks.at(-1)?.id ?? null }); }}
         onOpenTerminal={props.onOpenTerminal}
       />
@@ -214,7 +217,7 @@ function ConversationComposerDock(props: {
       <AskUserDockPanel
         key={activeQuestion.id} locale={viewProps.locale} question={activeQuestion} detail={activeQuestion.askUser}
         isSubmitting={snapshot.submittingIds.has(activeQuestion.id)} quotes={quotes.quotes} onRemoveQuote={quotes.onRemoveQuote}
-        draftStore={unsent.ask}
+        draftStore={unsent.ask} swapGuard={swapGuard}
         onSubmitAnswer={(questionId, answer) => { submitAnswer(questionId, answer); }} onOpenTerminal={props.onOpenTerminal}
       />
     );
