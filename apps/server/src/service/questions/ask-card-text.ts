@@ -1,6 +1,13 @@
 // Puts the wrapped lines of an AskUserQuestion card back together. The screen indents a wrapped label and the
 // description under it alike, so where a label ends is only known from the text the AI reports about the card.
 
+export interface AskLineEntry {
+  /** The line as the screen shows it (with leading box bar or indentation kept for width checks). */
+  readonly raw: string;
+  /** The trimmed text of the line; empty string marks a blank line inside the card. */
+  readonly text: string;
+}
+
 export interface AskOptionRows {
   /** The option's first line exactly as the screen shows it, number and cursor included. */
   readonly line: string;
@@ -8,16 +15,24 @@ export interface AskOptionRows {
   readonly label: string;
   /** The lines under it: the rest of a wrapped label, then the description. */
   readonly below: readonly string[];
+  /** The raw lines under it (indentation preserved) for right-margin wrap checks. */
+  readonly belowRaw?: readonly string[];
 }
 
 export interface AskCardRows {
   readonly question: readonly string[];
+  /** The raw question lines (indentation and box bar preserved) for right-margin wrap checks. */
+  readonly questionRaw?: readonly string[];
   readonly options: readonly AskOptionRows[];
 }
 
 export interface AskCardTexts {
   readonly question: string;
-  readonly options: readonly { readonly label: string; readonly descriptionLines: readonly string[] }[];
+  readonly options: readonly {
+    readonly label: string;
+    readonly descriptionLines: readonly string[];
+    readonly descriptionRawLines?: readonly string[];
+  }[];
 }
 
 const STATUS_PREFIX_RE = /^answer:\s*/u;
@@ -38,6 +53,52 @@ export function mayBeWrapped(line: string, next: string | undefined, columns: nu
   if (next === undefined) return false;
   const nextWord = next.trim().split(/\s+/u)[0] ?? "";
   return displayWidth(line.trimEnd()) + 1 + displayWidth(nextWord) > columns - RIGHT_MARGIN;
+}
+
+function collapseBlankLines(lines: readonly AskLineEntry[]): AskLineEntry[] {
+  const collapsed: AskLineEntry[] = [];
+  for (const entry of lines) {
+    if (entry.text.length === 0) {
+      if (collapsed.length > 0 && collapsed.at(-1)?.text !== "") {
+        collapsed.push({ raw: entry.raw, text: "" });
+      }
+      continue;
+    }
+    collapsed.push(entry);
+  }
+  while (collapsed.at(-1)?.text === "") collapsed.pop();
+  return collapsed;
+}
+
+/**
+ * Joins screen lines preserving unambiguous hard newlines while collapsing runs of blank lines to at most one.
+ * Adjacent non-blank lines that may have soft-wrapped at the right margin are joined into one paragraph.
+ */
+export function joinCardLines(lines: readonly AskLineEntry[], columns: number): string {
+  const collapsed = collapseBlankLines(lines);
+  let out = "";
+  for (let i = 0; i < collapsed.length; i += 1) {
+    const curr = collapsed[i];
+    if (curr === undefined) continue;
+    if (curr.text.length === 0) {
+      out += "\n\n";
+      continue;
+    }
+    const prev = collapsed[i - 1];
+    if (prev !== undefined && prev.text.length > 0) {
+      out += mayBeWrapped(prev.raw, curr.text, columns) ? " " : "\n";
+    }
+    out += curr.text;
+  }
+  return out;
+}
+
+/** Builds line entries pairing trimmed display strings with their original raw lines. */
+export function toAskLineEntries(texts: readonly string[], rawLines?: readonly string[]): readonly AskLineEntry[] {
+  return texts.map((text, index) => ({
+    raw: rawLines?.[index] ?? text,
+    text,
+  }));
 }
 
 /** Every way to cut the options into label and description so that the labels spell `rest`, the closing bracket included. */
@@ -72,7 +133,7 @@ export function statusNamesQuestion(question: readonly string[], statusText: str
 }
 
 /** The card's texts when the reported text spells exactly this screen in exactly one way, otherwise null. */
-export function splitByStatusText(rows: AskCardRows, statusText: string | null): AskCardTexts | null {
+export function splitByStatusText(rows: AskCardRows, statusText: string | null, columns?: number): AskCardTexts | null {
   if (statusText === null) return null;
   const reported = statusText.replace(STATUS_PREFIX_RE, "");
   const inked = compact(reported);
@@ -87,7 +148,16 @@ export function splitByStatusText(rows: AskCardRows, statusText: string | null):
     const length = compact(option.label + option.below.slice(0, taken).join("")).length;
     const label = sliceByInk(reported, at, length);
     at += length + 1;
-    return { label, descriptionLines: option.below.slice(taken) };
+    const descriptionRawLines = option.belowRaw?.slice(taken);
+    return {
+      label,
+      descriptionLines: option.below.slice(taken),
+      ...(descriptionRawLines !== undefined ? { descriptionRawLines } : {}),
+    };
   });
-  return { question: sliceByInk(reported, 0, opening.length - 1), options };
+  const question =
+    columns !== undefined
+      ? joinCardLines(toAskLineEntries(rows.question, rows.questionRaw), columns)
+      : sliceByInk(reported, 0, opening.length - 1);
+  return { question, options };
 }

@@ -149,7 +149,7 @@ it("navigates two-step ask_user dock, preserves drafts on Previous, advances to 
   await user.click(within(firstDock).getByTestId("question-submit-ask-q:ask_t1_two"));
 
   const secondDock = await screen.findByTestId("ask-user-dock-q:ask_t1_single");
-  expect(within(secondDock).getByText("第 1 题 / 共 1 题")).toBeTruthy();
+  expect(within(secondDock).queryByText("第 1 题 / 共 1 题")).toBeNull();
   advancePastDockCardSwapGuard();
   await user.click(within(secondDock).getByText("只清过期索引"));
   await user.type(within(secondDock).getByTestId("ask-freetext-q:ask_t1_single-0"), "只保留三天");
@@ -180,7 +180,7 @@ it("renders read-only options, terminal notice, and opens read-only terminal scr
 
   await openProjectAndAgent(user, "m1:t2");
   const manualDock = await screen.findByTestId("ask-user-dock-q:obs_t2_ask");
-  expect(within(manualDock).getByText("Question 1 of 1")).toBeTruthy();
+  expect(within(manualDock).queryByText("Question 1 of 1")).toBeNull();
   expect(within(manualDock).getByText("Recommended")).toBeTruthy();
   expect(within(manualDock).getByTestId("question-fallback-screen").textContent).toContain("Select check to skip");
   expect(within(manualDock).getByTestId("question-observed-notice-q:obs_t2_ask").textContent).toContain("not started with orca run");

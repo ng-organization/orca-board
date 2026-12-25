@@ -5,7 +5,17 @@ import {
   type ParsedActivePrompt,
   type ParsedScreenOption,
 } from "../question-observed-screen-parse.ts";
-import { mayBeWrapped, splitByStatusText, statusNamesQuestion, type AskCardRows, type AskCardTexts, type AskOptionRows } from "./ask-card-text.ts";
+import {
+  joinCardLines,
+  mayBeWrapped,
+  splitByStatusText,
+  statusNamesQuestion,
+  toAskLineEntries,
+  type AskCardRows,
+  type AskCardTexts,
+  type AskLineEntry,
+  type AskOptionRows,
+} from "./ask-card-text.ts";
 
 // Reads the AskUserQuestion card Claude Code is showing right now (#1406). The board lists the card from this and
 // checks the same reading again before it presses a key. Anything that is not clearly a complete card reads as null:
@@ -39,6 +49,7 @@ interface CardHeader {
 interface CardFrame {
   readonly header: CardHeader;
   readonly questionLines: readonly string[];
+  readonly questionRawLines: readonly string[];
   /** Several question lines without Claude's `│`: some of them may be other text. */
   readonly questionUnsure: boolean;
   /** Columns of the terminal: the rule above the card spans all of them. */
@@ -53,11 +64,20 @@ function readHeader(line: string): CardHeader | null {
 }
 
 /** Claude marks every line of a wrapped or multi-line question with `│`, so a mix means other text got in. */
-function readQuestionLines(lines: readonly string[]): readonly string[] | null {
+function readQuestionLines(lines: readonly string[]): readonly AskLineEntry[] | null {
   const filled = lines.filter((line) => line.trim().length > 0);
   const barred = filled.filter((line) => /^\s*│/u.test(line));
   if (filled.length === 0 || (barred.length > 0 && barred.length !== filled.length)) return null;
-  return filled.map((line) => line.replace(/^\s*│/u, "").trim()).filter((line) => line.length > 0);
+  const entries = filled.map((raw) => ({ raw, text: raw.replace(/^\s*│/u, "").trim() }));
+  const firstNonEmpty = entries.findIndex((entry) => entry.text.length > 0);
+  const lastNonEmpty = entries.findLastIndex((entry) => entry.text.length > 0);
+  if (firstNonEmpty < 0 || lastNonEmpty < 0) return null;
+  const collapsed: AskLineEntry[] = [];
+  for (const entry of entries.slice(firstNonEmpty, lastNonEmpty + 1)) {
+    if (entry.text.length === 0 && collapsed.at(-1)?.text === "") continue;
+    collapsed.push(entry);
+  }
+  return collapsed;
 }
 
 function readFrame(prompt: ParsedActivePrompt, firstRow: number): CardFrame | null {
@@ -69,10 +89,13 @@ function readFrame(prompt: ParsedActivePrompt, firstRow: number): CardFrame | nu
   if (!PICK_FOOTER_RE.test(footer) || !CANCEL_FOOTER_RE.test(footer)) return null;
   const header = readHeader(prompt.lines[ruleAt + 1] ?? "");
   const questionRows = prompt.lines.slice(ruleAt + 3, firstRow);
-  const questionLines = readQuestionLines(questionRows);
-  if (header === null || questionLines === null || questionLines.length === 0) return null;
-  const questionUnsure = questionLines.length > 1 && !questionRows.some((line) => /^\s*│/u.test(line));
-  return { header, questionLines, questionUnsure, columns: (prompt.lines[ruleAt] ?? "").trim().length };
+  const questionEntries = readQuestionLines(questionRows);
+  if (header === null || questionEntries === null || questionEntries.length === 0) return null;
+  const questionLines = questionEntries.map((entry) => entry.text);
+  const questionRawLines = questionEntries.map((entry) => entry.raw);
+  const nonEmptyCount = questionLines.filter((line) => line.length > 0).length;
+  const questionUnsure = nonEmptyCount > 1 && !questionRows.some((line) => /^\s*│/u.test(line));
+  return { header, questionLines, questionRawLines, questionUnsure, columns: (prompt.lines[ruleAt] ?? "").trim().length };
 }
 
 /** How many leading rows are the AI's own options; the rest must be exactly the rows Claude adds itself. */
@@ -106,7 +129,12 @@ function readOptionRows(prompt: ParsedActivePrompt, count: number): readonly Ask
     if (end < 0) return null;
     const below = prompt.lines.slice(option.lineIndex + 1, end);
     if (below.some((line) => line.trim().length === 0 || line.search(/\S/u) <= column)) return null;
-    rows.push({ line: prompt.lines[option.lineIndex] ?? "", label: option.cleanLabel, below: below.map((line) => line.trim()) });
+    rows.push({
+      line: prompt.lines[option.lineIndex] ?? "",
+      label: option.cleanLabel,
+      below: below.map((line) => line.trim()),
+      belowRaw: below,
+    });
   }
   return rows;
 }
@@ -119,8 +147,12 @@ function takeStandingText(rows: AskCardRows, columns: number): AskCardTexts | nu
   const unsure = rows.options.some((option) => mayBeWrapped(option.line, option.below[0], columns) || option.label.endsWith("✔"));
   if (unsure) return null;
   return {
-    question: rows.question.join("\n"),
-    options: rows.options.map((option) => ({ label: option.label, descriptionLines: option.below })),
+    question: joinCardLines(toAskLineEntries(rows.question, rows.questionRaw), columns),
+    options: rows.options.map((option) => ({
+      label: option.label,
+      descriptionLines: option.below,
+      ...(option.belowRaw !== undefined ? { descriptionRawLines: option.belowRaw } : {}),
+    })),
   };
 }
 
@@ -130,18 +162,34 @@ function readFinalPage(prompt: ParsedActivePrompt, frame: CardFrame): AskCardOnS
   if (frame.header.kind !== "steps" || !tabs.every((tab) => tab.endsWith("✔"))) return null;
   if (labels.length !== FINAL_PAGE_LABELS.length || FINAL_PAGE_LABELS.some((label, at) => labels[at] !== label)) return null;
   if (readOptionRows(prompt, labels.length) === null) return null;
-  return toCard(prompt, { question: frame.questionLines.join("\n"), options: labels.map((label) => ({ label, descriptionLines: [] })) }, false);
+  return toCard(
+    prompt,
+    {
+      question: joinCardLines(toAskLineEntries(frame.questionLines, frame.questionRawLines), frame.columns),
+      options: labels.map((label) => ({ label, descriptionLines: [] })),
+    },
+    false,
+    frame.columns,
+  );
 }
 
-function toCard(prompt: ParsedActivePrompt, texts: AskCardTexts, multiSelect: boolean, header?: string): AskCardOnScreen | null {
+function toCard(
+  prompt: ParsedActivePrompt,
+  texts: AskCardTexts,
+  multiSelect: boolean,
+  columns: number,
+  header?: string,
+): AskCardOnScreen | null {
   const item = AskUserQuestionItemSchema.safeParse({
     question: texts.question,
     ...(header !== undefined ? { header } : {}),
     multiSelect,
     allowFreeText: false,
-    options: texts.options.map(({ label, descriptionLines }) => ({
+    options: texts.options.map(({ label, descriptionLines, descriptionRawLines }) => ({
       label,
-      ...(descriptionLines.length > 0 ? { description: descriptionLines.join(" ") } : {}),
+      ...(descriptionLines.length > 0
+        ? { description: joinCardLines(toAskLineEntries(descriptionLines, descriptionRawLines), columns) }
+        : {}),
     })),
   });
   if (!item.success || new Set(texts.options.map((option) => option.label)).size !== texts.options.length) return null;
@@ -160,12 +208,18 @@ export function readAskCardFromScreen(rawScreen: string, statusText: string | nu
   if (count === null) return readFinalPage(prompt, frame);
   const options = readOptionRows(prompt, count);
   if (options === null) return null;
-  const rows: AskCardRows = { question: frame.questionLines, options };
-  const confirmed = splitByStatusText(rows, statusText);
+  const rows: AskCardRows = { question: frame.questionLines, questionRaw: frame.questionRawLines, options };
+  const confirmed = splitByStatusText(rows, statusText, frame.columns);
   const mayStandAlone = (frame.header.kind === "steps" && !frame.questionUnsure) || statusNamesQuestion(rows.question, statusText);
   const texts = confirmed ?? (mayStandAlone ? takeStandingText(rows, frame.columns) : null);
   if (texts === null) return null;
-  return toCard(prompt, texts, prompt.options[0]?.checked !== null, frame.header.kind === "single" ? frame.header.title : undefined);
+  return toCard(
+    prompt,
+    texts,
+    prompt.options[0]?.checked !== null,
+    frame.columns,
+    frame.header.kind === "single" ? frame.header.title : undefined,
+  );
 }
 
 /** True when the board would have to show the card with a home path blanked out, so its text would differ from the screen. */
