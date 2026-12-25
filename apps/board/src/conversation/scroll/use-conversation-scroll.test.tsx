@@ -687,3 +687,22 @@ it("内容变矮且 scroll 事件先于 DOM 观察到达时，不把压低的 sc
   expect(scroller.scrollTop).toBe(700);
   expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
 });
+
+it("空对话页收到排队更新，不冒「有新消息」", () => {
+  const store = createConversationStore();
+  store.applyInitialPage(
+    GetConversationOutputSchema.parse({
+      agentId: "m1:t1", serverTime: "2026-12-16T08:00:05.000Z", conversationSeq: 1, hasPreviousSessions: false,
+      mode: "empty", sessionId: null, isCurrentSession: true, blocks: [], olderCursor: null, hasMoreOlder: false,
+    }),
+  );
+  const { sync } = mountScrollHarness(store);
+  store.applyEvent(
+    ConversationEventSchema.parse({
+      seq: 2, serverTime: "2026-12-16T08:00:10.000Z", agentId: "m1:t1", sessionId: "sess-scroll",
+      kind: "conversation_queue_updated", queuedMessages: [],
+    }),
+  );
+  sync();
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
+});
