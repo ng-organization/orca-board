@@ -1,10 +1,23 @@
 import { constants as fsConstants } from "node:fs";
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { resolveGitCommandSync } from "../index.ts";
 import { collectGitSubcommandHelps } from "./help-tables-test-fixture.ts";
+
+type GitSubcommandSkipReason = "wish" | "missing" | "unreadable";
 
 interface CollectGitSubcommandHelpsOptions {
   readonly gitBin: string;
@@ -16,9 +29,15 @@ interface GitSubcommandHelpEntry {
   readonly helpText: string;
 }
 
+interface SkippedGitSubcommand {
+  readonly cmd: string;
+  readonly reason: GitSubcommandSkipReason;
+}
+
 interface CollectedGitSubcommandHelps {
+  readonly listed: readonly string[];
   readonly ran: readonly GitSubcommandHelpEntry[];
-  readonly skipped: readonly string[];
+  readonly skipped: readonly SkippedGitSubcommand[];
 }
 
 type CollectGitSubcommandHelpsFn = (
@@ -32,21 +51,29 @@ function assertCollectGitSubcommandHelps(fn: unknown): asserts fn is CollectGitS
 }
 
 interface FakeGitWishFixture {
-  readonly fakeBinDir: string;
+  readonly fakePathDir1: string;
+  readonly fakePathDir2: string;
   readonly fakeGitPath: string;
   readonly fakeWishPath: string;
+  readonly fakeWish86Path: string;
   readonly wishLogPath: string;
   readonly helpLogPath: string;
+  readonly envMismatchLogPath: string;
   readonly childEnv: Readonly<Record<string, string | undefined>>;
 }
 
 let tempDir = "";
+let unreadableFilesToRestore: string[] = [];
 
 beforeEach(async () => {
   tempDir = await mkdtemp(join(tmpdir(), "orca-outbound-wish-int-"));
+  unreadableFilesToRestore = [];
 });
 
 afterEach(async () => {
+  for (const filePath of unreadableFilesToRestore) {
+    await chmod(filePath, 0o700);
+  }
   if (tempDir.length > 0) {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -57,27 +84,79 @@ async function writeExecutable(filePath: string, lines: readonly string[]): Prom
   await chmod(filePath, 0o755);
 }
 
-function buildFakeGitScript(execDir: string, helpLogPath: string): readonly string[] {
+const MAIN_LIST_CMDS = [
+  "abs-tk",
+  "citool",
+  "comment-no-wish",
+  "echo-wish",
+  "grep",
+  "gui",
+  "gui--askpass",
+  "gui--askyesno",
+  "gui-check",
+  "only-main",
+  "shadow-cli",
+  "shadow-wish",
+  "squelch-needed",
+  "status",
+  "stderr-only",
+  "tclsh-cli",
+  "tk-panel",
+  "unreadable-ext",
+  "ver-tk",
+].join(" ");
+
+const OTHERS_LIST_CMDS = [
+  "only-others",
+  "order-cli",
+  "order-path",
+  "path-wish",
+  "shadow-cli",
+  "shadow-wish",
+].join(" ");
+
+function buildFakeGitScript(params: {
+  readonly expectedPath: string;
+  readonly envMismatchLogPath: string;
+  readonly execPathMode: { readonly kind: "ok"; readonly execDir: string } | { readonly kind: "fail" } | { readonly kind: "empty" };
+  readonly helpLogPath: string;
+}): readonly string[] {
+  const execDirValue = params.execPathMode.kind === "ok" ? params.execPathMode.execDir : "";
+  const execPathAction =
+    params.execPathMode.kind === "fail"
+      ? ['      printf "fatal: cannot resolve exec-path\\n" >&2', "      exit 128"]
+      : params.execPathMode.kind === "empty"
+        ? ['      printf "   \\n"', "      exit 0"]
+        : ['      printf "%s\\n" "$EXEC_DIR"', "      exit 0"];
+
   return [
     "#!/bin/sh",
-    `EXEC_DIR='${execDir}'`,
-    `HELP_LOG='${helpLogPath}'`,
+    `EXPECTED_PATH='${params.expectedPath}'`,
+    `ENV_ERR_LOG='${params.envMismatchLogPath}'`,
+    `EXEC_DIR='${execDirValue}'`,
+    `HELP_LOG='${params.helpLogPath}'`,
+    'if [ "${PATH:-}" != "$EXPECTED_PATH" ]; then',
+    '  printf "unexpected PATH=%s args=%s\\n" "${PATH:-}" "$*" >> "$ENV_ERR_LOG"',
+    "  exit 97",
+    "fi",
     'while [ "$#" -gt 0 ]; do',
     '  case "$1" in',
     "    --no-pager|-P|--no-optional-locks|--no-advice)",
     "      shift",
     "      ;;",
     "    --exec-path)",
-    '      printf "%s\\n" "$EXEC_DIR"',
-    "      exit 0",
+    ...execPathAction,
     "      ;;",
     "    --list-cmds=*)",
     '      spec=",${1#--list-cmds=},"',
     '      case "$spec" in',
-    "        *,builtins,*) printf '%s\\n' grep status ;;",
+    "        *,builtins,*) printf '%s\\n' grep only-builtin status ;;",
     "      esac",
     '      case "$spec" in',
-    "        *,main,*) printf '%s\\n' grep gui--askpass gui--askyesno gui-check status tk-panel wish-notes ;;",
+    `        *,main,*) printf '%s\\n' ${MAIN_LIST_CMDS} ;;`,
+    "      esac",
+    '      case "$spec" in',
+    `        *,others,*) printf '%s\\n' ${OTHERS_LIST_CMDS} ;;`,
     "      esac",
     "      exit 0",
     "      ;;",
@@ -87,15 +166,18 @@ function buildFakeGitScript(execDir: string, helpLogPath: string): readonly stri
     '          "See git help <command> to read about a specific subcommand" \\',
     '          "" \\',
     '          "Main Porcelain Commands" \\',
-    '          "  grep              Print lines matching a pattern" \\',
-    '          "  status            Show the working tree status" \\',
+    '          "   grep              Print lines matching a pattern" \\',
+    '          "   status            Show the working tree status" \\',
     '          "" \\',
-    '          "External Commands" \\',
-    '          "  gui--askpass      Ask for password via Tcl/Tk" \\',
-    '          "  gui--askyesno     Ask yes or no via Tcl/Tk" \\',
-    '          "  gui-check         Plain shell command with gui in name" \\',
-    '          "  tk-panel          Custom Tcl/Tk panel" \\',
-    '          "  wish-notes        Plain shell command mentioning wish in comment"',
+    '          "External commands" \\',
+    '          "   ghost-ext" \\',
+    '          "   gui--askpass" \\',
+    '          "   only-helpa" \\',
+    '          "   wish-notes" \\',
+    '          "" \\',
+    '          "Command aliases" \\',
+    '          "   alias-co          checkout" \\',
+    '          "   alias-bang        !wish"',
     "        exit 0",
     "      fi",
     "      exit 1",
@@ -116,9 +198,6 @@ function buildFakeGitScript(execDir: string, helpLogPath: string): readonly stri
     'cmd="$1"',
     "shift",
     'printf "%s %s\\n" "$cmd" "$*" >> "$HELP_LOG"',
-    'if [ -x "$EXEC_DIR/git-$cmd" ]; then',
-    '  exec "$EXEC_DIR/git-$cmd" "$@"',
-    "fi",
     'case "$cmd" in',
     "  status)",
     "    printf '%s\\n' 'usage: git status [<options>]' '    -q, --quiet           be quiet'",
@@ -128,30 +207,234 @@ function buildFakeGitScript(execDir: string, helpLogPath: string): readonly stri
     "    printf '%s\\n' 'usage: git grep [<options>] [-O <pager>] <pattern>' '    -O, --open-files-in-pager <pager>   open matching files in pager'",
     "    exit 129",
     "    ;;",
-    "  *)",
-    '    printf "git: %s is not a git command.\\n" "$cmd" >&2',
-    "    exit 1",
+    "  only-builtin)",
+    "    printf '%s\\n' 'usage: git only-builtin [--ok]' '    --ok                  builtin ok'",
+    "    exit 129",
     "    ;;",
     "esac",
+    'if [ -n "$EXEC_DIR" ] && [ -f "$EXEC_DIR/git-$cmd" ] && [ -x "$EXEC_DIR/git-$cmd" ]; then',
+    '  exec "$EXEC_DIR/git-$cmd" "$@"',
+    "fi",
+    'old_ifs="$IFS"',
+    "IFS=':'",
+    "for pdir in $PATH; do",
+    '  if [ -n "$pdir" ] && [ -f "$pdir/git-$cmd" ] && [ -x "$pdir/git-$cmd" ]; then',
+    '    IFS="$old_ifs"',
+    '    exec "$pdir/git-$cmd" "$@"',
+    "  fi",
+    "done",
+    'IFS="$old_ifs"',
+    'printf "git: %s is not a git command.\\n" "$cmd" >&2',
+    "exit 1",
   ];
 }
 
+async function writeFakeWishScripts(params: {
+  readonly execDir: string;
+  readonly fakePathDir1: string;
+  readonly fakePathDir2: string;
+  readonly fakeWishPath: string;
+  readonly fakeWish86Path: string;
+}): Promise<void> {
+  const officialGitGuiLines = [
+    "#!/bin/sh",
+    "# Fake git-gui reproducing official multi-line sh/Tcl polyglot header",
+    "# Tcl ignores the next line -*- tcl -*- \\",
+    'if test "z$*" = zversion \\',
+    '   || test "z$*" = z--version; \\',
+    "then \\",
+    "  printf '%s\\n' 'git-gui version 0.21.0'; \\",
+    "  exit 0; \\",
+    "fi; \\",
+    "argv0=$0; \\",
+    '  exec \'wish\' "$argv0" -- "$@"',
+  ];
+
+  await Promise.all([
+    writeExecutable(join(params.execDir, "git-gui--askpass"), [
+      "#!/bin/sh",
+      "# Tcl ignores the next line -*- tcl -*- \\",
+      'exec \'wish\' "$0" -- "$@"',
+    ]),
+    writeExecutable(join(params.execDir, "git-gui--askyesno"), [
+      "#!/bin/sh",
+      "# Tcl ignores the next line -*- tcl -*- \\",
+      'exec wish "$0" -- "$@"',
+    ]),
+    writeExecutable(join(params.execDir, "git-gui"), officialGitGuiLines),
+    writeExecutable(join(params.execDir, "git-abs-tk"), [
+      "#!/bin/sh",
+      "# Tcl ignores the next line -*- tcl -*- \\",
+      `exec '${params.fakeWishPath}' "$0" -- "$@"`,
+    ]),
+    writeExecutable(join(params.execDir, "git-ver-tk"), [
+      "#!/bin/sh",
+      "# Tcl ignores the next line -*- tcl -*- \\",
+      `exec "${params.fakeWish86Path}" "$0" -- "$@"`,
+    ]),
+    writeExecutable(join(params.execDir, "git-tk-panel"), [
+      "#!/bin/sh",
+      "# Restart under versioned wish -*- tcl -*- \\",
+      'exec wish8.6 "$0" "$@"',
+    ]),
+    writeExecutable(join(params.fakePathDir1, "git-path-wish"), [
+      "#!/bin/sh",
+      "# Script only in PATH, not in --exec-path \\",
+      'exec wish "$0" -- "$@"',
+    ]),
+    writeExecutable(join(params.execDir, "git-shadow-wish"), [
+      "#!/bin/sh",
+      "# --exec-path copy launches wish and shadows PATH CLI copy \\",
+      'exec \'wish\' "$0" -- "$@"',
+    ]),
+    writeExecutable(join(params.fakePathDir1, "git-shadow-wish"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git shadow-wish [--from-path]'",
+      "exit 0",
+    ]),
+    writeExecutable(join(params.fakePathDir1, "git-order-path"), [
+      "#!/bin/sh",
+      "# Earlier PATH dir launches wish and shadows second PATH dir \\",
+      'exec wish "$0" -- "$@"',
+    ]),
+    writeExecutable(join(params.fakePathDir2, "git-order-path"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git order-path [--from-second-path]'",
+      "exit 0",
+    ]),
+  ]);
+
+  await symlink("git-gui", join(params.execDir, "git-citool"));
+}
+
+async function writeFakeNonWishScripts(params: {
+  readonly execDir: string;
+  readonly fakePathDir1: string;
+  readonly fakePathDir2: string;
+}): Promise<void> {
+  const unreadablePath = join(params.execDir, "git-unreadable-ext");
+  const binaryGrepPath = join(params.execDir, "git-grep");
+
+  await Promise.all([
+    writeExecutable(join(params.fakePathDir1, "tclsh"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git tclsh-cli [--check]' '    --check               check mode'",
+      "exit 0",
+    ]),
+    writeExecutable(join(params.execDir, "git-gui-check"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git gui-check [-q]' '    -q, --quiet           quiet'",
+      "exit 0",
+    ]),
+    writeExecutable(join(params.execDir, "git-wish-notes"), [
+      "#!/bin/sh",
+      "# Plain shell subcommand; mentions wish in a comment without launching wish.",
+      "printf '%s\\n' 'usage: git wish-notes [-v]' '    -v, --verbose         verbose'",
+      "exit 0",
+    ]),
+    writeExecutable(join(params.execDir, "git-comment-no-wish"), [
+      "#!/bin/sh",
+      "# does not exec wish",
+      "printf '%s\\n' 'usage: git comment-no-wish [-q]' '    -q, --quiet           quiet'",
+      "exit 0",
+    ]),
+    writeExecutable(join(params.execDir, "git-echo-wish"), [
+      "#!/bin/sh",
+      'echo "exec wish"',
+      "printf '%s\\n' 'usage: git echo-wish [-v]' '    -v, --verbose         verbose'",
+      "exit 0",
+    ]),
+    writeExecutable(join(params.execDir, "git-tclsh-cli"), [
+      "#!/bin/sh",
+      "# Command-line Tcl script using tclsh -*- tcl -*- \\",
+      'exec \'tclsh\' "$0" -- "$@"',
+    ]),
+    writeExecutable(join(params.execDir, "git-only-helpa"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git only-helpa [--ok]' '    --ok                  helpa only'",
+      "exit 0",
+    ]),
+    writeExecutable(join(params.execDir, "git-only-main"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git only-main [--ok]' '    --ok                  main only'",
+      "exit 0",
+    ]),
+    writeExecutable(join(params.fakePathDir1, "git-only-others"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git only-others [--ok]' '    --ok                  others only'",
+      "exit 0",
+    ]),
+    writeExecutable(join(params.execDir, "git-shadow-cli"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git shadow-cli [--from-exec-path]' '    --from-exec-path      exec-path wins'",
+      "exit 0",
+    ]),
+    writeExecutable(join(params.fakePathDir1, "git-shadow-cli"), [
+      "#!/bin/sh",
+      "# Shadowed PATH copy that would run wish if PATH beat --exec-path \\",
+      'exec wish "$0" -- "$@"',
+    ]),
+    writeExecutable(join(params.fakePathDir1, "git-order-cli"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git order-cli [--from-first-path]' '    --from-first-path     first PATH dir wins'",
+      "exit 0",
+    ]),
+    writeExecutable(join(params.fakePathDir2, "git-order-cli"), [
+      "#!/bin/sh",
+      "# Shadowed second PATH copy that would run wish \\",
+      'exec wish "$0" -- "$@"',
+    ]),
+    writeExecutable(join(params.execDir, "git-stderr-only"), [
+      "#!/bin/sh",
+      "printf '%s\\n' 'usage: git stderr-only [--exec <cmd>]' '    --exec <cmd>          stderr help only' >&2",
+      "exit 129",
+    ]),
+    writeExecutable(join(params.execDir, "git-squelch-needed"), [
+      "#!/bin/sh",
+      'if [ "${FILTER_BRANCH_SQUELCH_WARNING:-}" != "1" ]; then',
+      "  printf '%s\\n' 'WARNING: squelch env missing' >&2",
+      "  exit 1",
+      "fi",
+      "printf '%s\\n' 'usage: git squelch-needed [--setup <cmd>]' '    --setup <cmd>         squelched help'",
+      "exit 0",
+    ]),
+    writeFile(
+      binaryGrepPath,
+      Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01, 0x03, 0x00, 0xff, 0xfe, 0x00, 0x02]),
+    ),
+    writeFile(unreadablePath, "#!/bin/sh\nprintf 'should not read or run\\n'\n", "utf8"),
+  ]);
+
+  await chmod(binaryGrepPath, 0o755);
+  await chmod(unreadablePath, 0o111);
+  unreadableFilesToRestore.push(unreadablePath);
+}
+
 async function setupFakeGitWishFixture(rootDir: string): Promise<FakeGitWishFixture> {
-  const fakeBinDir = join(rootDir, "fake-bin");
+  const fakePathDir1 = join(rootDir, "fake-bin-1");
+  const fakePathDir2 = join(rootDir, "fake-bin-2");
   const execDir = join(rootDir, "git-core");
   const fakeHome = join(rootDir, "home");
   await Promise.all([
-    mkdir(fakeBinDir, { recursive: true }),
+    mkdir(fakePathDir1, { recursive: true }),
+    mkdir(fakePathDir2, { recursive: true }),
     mkdir(execDir, { recursive: true }),
     mkdir(fakeHome, { recursive: true }),
   ]);
 
   const wishLogPath = join(rootDir, "wish-invocations.log");
   const helpLogPath = join(rootDir, "help-invocations.log");
-  await Promise.all([writeFile(wishLogPath, "", "utf8"), writeFile(helpLogPath, "", "utf8")]);
+  const envMismatchLogPath = join(rootDir, "env-mismatch.log");
+  await Promise.all([
+    writeFile(wishLogPath, "", "utf8"),
+    writeFile(helpLogPath, "", "utf8"),
+    writeFile(envMismatchLogPath, "", "utf8"),
+  ]);
 
-  const fakeWishPath = join(fakeBinDir, "wish");
-  const fakeGitPath = join(fakeBinDir, "git");
+  const expectedPath = [fakePathDir1, fakePathDir2, "/bin"].join(delimiter);
+  const fakeWishPath = join(fakePathDir1, "wish");
+  const fakeWish86Path = join(fakePathDir1, "wish8.6");
+  const fakeGitPath = join(fakePathDir1, "git");
 
   await Promise.all([
     writeExecutable(fakeWishPath, [
@@ -159,40 +442,39 @@ async function setupFakeGitWishFixture(rootDir: string): Promise<FakeGitWishFixt
       `printf 'wish:%s\\n' "$*" >> '${wishLogPath}'`,
       "exit 0",
     ]),
-    writeExecutable(fakeGitPath, buildFakeGitScript(execDir, helpLogPath)),
-    writeExecutable(join(execDir, "git-gui--askpass"), [
+    writeExecutable(fakeWish86Path, [
       "#!/bin/sh",
-      "# Tcl ignores the next line -*- tcl -*- \\",
-      'exec \'wish\' "$0" -- "$@"',
-    ]),
-    writeExecutable(join(execDir, "git-gui--askyesno"), [
-      "#!/bin/sh",
-      "# Tcl ignores the next line -*- tcl -*- \\",
-      'exec wish "$0" -- "$@"',
-    ]),
-    writeExecutable(join(execDir, "git-tk-panel"), [
-      "#!/bin/sh",
-      "# Restart with Tcl/Tk wish interpreter \\",
-      'exec wish "$0" "$@"',
-    ]),
-    writeExecutable(join(execDir, "git-gui-check"), [
-      "#!/bin/sh",
-      "printf '%s\\n' 'usage: git gui-check [-q]' '    -q, --quiet           quiet'",
+      `printf 'wish8.6:%s\\n' "$*" >> '${wishLogPath}'`,
       "exit 0",
     ]),
-    writeExecutable(join(execDir, "git-wish-notes"), [
-      "#!/bin/sh",
-      "# Plain shell subcommand; mentions wish in a comment without launching wish.",
-      "printf '%s\\n' 'usage: git wish-notes [-v]' '    -v, --verbose         verbose'",
-      "exit 0",
-    ]),
+    writeExecutable(
+      fakeGitPath,
+      buildFakeGitScript({
+        expectedPath,
+        envMismatchLogPath,
+        execPathMode: { kind: "ok", execDir },
+        helpLogPath,
+      }),
+    ),
+    writeFakeWishScripts({ execDir, fakePathDir1, fakePathDir2, fakeWishPath, fakeWish86Path }),
+    writeFakeNonWishScripts({ execDir, fakePathDir1, fakePathDir2 }),
   ]);
 
   const childEnv: Readonly<Record<string, string | undefined>> = {
     HOME: fakeHome,
-    PATH: [fakeBinDir, "/bin"].join(delimiter),
+    PATH: expectedPath,
   };
-  return { fakeBinDir, fakeGitPath, fakeWishPath, wishLogPath, helpLogPath, childEnv };
+  return {
+    fakePathDir1,
+    fakePathDir2,
+    fakeGitPath,
+    fakeWishPath,
+    fakeWish86Path,
+    wishLogPath,
+    helpLogPath,
+    envMismatchLogPath,
+    childEnv,
+  };
 }
 
 async function listExecutablesInPath(binaryName: string, pathEnv: string): Promise<readonly string[]> {
@@ -218,40 +500,78 @@ async function readNonEmptyLines(filePath: string): Promise<readonly string[]> {
     .filter((line) => line.length > 0);
 }
 
-it("按脚本内容剔除开头 exec wish 的 Tcl 子命令：假 wish 零触发、其余子命令全跑 -h、被剔项与已知图形子命令均被替身拒绝", async () => {
+it("假 git 全场景核验：透传环境、多行/软链/绝对路径/带版本/PATH 次序识别 wish、缺失与不可读闭锁、忽略别名段、四路汇总与 stderr/squelch 保留", async () => {
   const fx = await setupFakeGitWishFixture(tempDir);
   const pathValue = fx.childEnv["PATH"] ?? "";
-  expect(pathValue.split(delimiter)).toEqual([fx.fakeBinDir, "/bin"]);
+  expect(pathValue.split(delimiter)).toEqual([fx.fakePathDir1, fx.fakePathDir2, "/bin"]);
   expect(await listExecutablesInPath("wish", pathValue)).toEqual([fx.fakeWishPath]);
+  expect(await listExecutablesInPath("wish8.6", pathValue)).toEqual([fx.fakeWish86Path]);
 
   const candidate: unknown = collectGitSubcommandHelps;
   assertCollectGitSubcommandHelps(candidate);
   const collected = await candidate({ gitBin: fx.fakeGitPath, env: fx.childEnv });
 
+  expect(await readNonEmptyLines(fx.envMismatchLogPath)).toEqual([]);
   expect(await readNonEmptyLines(fx.wishLogPath)).toEqual([]);
 
-  expect(collected.skipped).toHaveLength(3);
-  expect([...collected.skipped].sort()).toEqual(["gui--askpass", "gui--askyesno", "tk-panel"]);
+  const expectedSkipped: readonly SkippedGitSubcommand[] = [
+    { cmd: "abs-tk", reason: "wish" },
+    { cmd: "citool", reason: "wish" },
+    { cmd: "ghost-ext", reason: "missing" },
+    { cmd: "gui", reason: "wish" },
+    { cmd: "gui--askpass", reason: "wish" },
+    { cmd: "gui--askyesno", reason: "wish" },
+    { cmd: "order-path", reason: "wish" },
+    { cmd: "path-wish", reason: "wish" },
+    { cmd: "shadow-wish", reason: "wish" },
+    { cmd: "tk-panel", reason: "wish" },
+    { cmd: "unreadable-ext", reason: "unreadable" },
+    { cmd: "ver-tk", reason: "wish" },
+  ];
+  expect([...collected.skipped].sort((a, b) => a.cmd.localeCompare(b.cmd))).toEqual(expectedSkipped);
 
-  expect(collected.ran).toHaveLength(4);
-  expect(collected.ran.map((entry) => entry.cmd).sort()).toEqual([
+  const expectedRanCmds = [
+    "comment-no-wish",
+    "echo-wish",
     "grep",
     "gui-check",
+    "only-builtin",
+    "only-helpa",
+    "only-main",
+    "only-others",
+    "order-cli",
+    "shadow-cli",
+    "squelch-needed",
     "status",
+    "stderr-only",
+    "tclsh-cli",
     "wish-notes",
-  ]);
+  ];
+  const ranCmds = collected.ran.map((entry) => entry.cmd);
+  const skippedCmds = collected.skipped.map((entry) => entry.cmd);
+  expect([...ranCmds].sort()).toEqual(expectedRanCmds);
+
+  expect(collected.listed).not.toContain("alias-co");
+  expect(collected.listed).not.toContain("alias-bang");
+  expect(ranCmds.filter((cmd) => skippedCmds.includes(cmd))).toEqual([]);
+  expect(ranCmds.length + skippedCmds.length).toBe(collected.listed.length);
+  expect([...ranCmds, ...skippedCmds].sort()).toEqual([...collected.listed].sort());
+
+  const helpByCmd = new Map(collected.ran.map((entry) => [entry.cmd, entry.helpText]));
   for (const entry of collected.ran) {
     expect(entry.helpText).toContain(`usage: git ${entry.cmd}`);
   }
-  expect([...(await readNonEmptyLines(fx.helpLogPath))].sort()).toEqual([
-    "grep -h",
-    "gui-check -h",
-    "status -h",
-    "wish-notes -h",
-  ]);
+  expect(helpByCmd.get("shadow-cli")).toContain("--from-exec-path");
+  expect(helpByCmd.get("order-cli")).toContain("--from-first-path");
+  expect(helpByCmd.get("stderr-only")).toContain("--exec <cmd>");
+  expect(helpByCmd.get("squelch-needed")).toContain("--setup <cmd>");
+
+  expect([...(await readNonEmptyLines(fx.helpLogPath))].sort()).toEqual(
+    expectedRanCmds.map((cmd) => `${cmd} -h`),
+  );
 
   const deniedSubcommands = new Set([
-    ...collected.skipped,
+    ...skippedCmds,
     "gui--askpass",
     "gui--askyesno",
     "gui",
@@ -262,5 +582,41 @@ it("按脚本内容剔除开头 exec wish 的 Tcl 子命令：假 wish 零触发
     expect(resolveGitCommandSync([subcommand]), `必须拒绝：git ${subcommand}`).toMatchObject({
       kind: "deny",
     });
+  }
+});
+
+it("git --exec-path 失败或输出为空时直接抛错，且一个子命令 -h 都不跑", async () => {
+  for (const mode of [{ kind: "fail" }, { kind: "empty" }] satisfies ReadonlyArray<{
+    readonly kind: "fail" | "empty";
+  }>) {
+    const caseDir = join(tempDir, `exec-path-${mode.kind}`);
+    const binDir = join(caseDir, "bin");
+    const homeDir = join(caseDir, "home");
+    await Promise.all([mkdir(binDir, { recursive: true }), mkdir(homeDir, { recursive: true })]);
+
+    const envMismatchLogPath = join(caseDir, "env-mismatch.log");
+    const helpLogPath = join(caseDir, "help-invocations.log");
+    await Promise.all([writeFile(envMismatchLogPath, "", "utf8"), writeFile(helpLogPath, "", "utf8")]);
+
+    const expectedPath = [binDir, "/bin"].join(delimiter);
+    const fakeGitPath = join(binDir, "git");
+    await writeExecutable(
+      fakeGitPath,
+      buildFakeGitScript({
+        expectedPath,
+        envMismatchLogPath,
+        execPathMode: mode,
+        helpLogPath,
+      }),
+    );
+
+    const candidate: unknown = collectGitSubcommandHelps;
+    assertCollectGitSubcommandHelps(candidate);
+    await expect(
+      candidate({ gitBin: fakeGitPath, env: { HOME: homeDir, PATH: expectedPath } }),
+    ).rejects.toThrow();
+
+    expect(await readNonEmptyLines(envMismatchLogPath)).toEqual([]);
+    expect(await readNonEmptyLines(helpLogPath)).toEqual([]);
   }
 });
