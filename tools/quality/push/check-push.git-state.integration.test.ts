@@ -106,3 +106,10 @@ it("拿不到 origin/main（缺远端引用或无共同祖先）时：明确报�
   expect(resOrphan.exitCode).not.toBe(0);
   expect(resOrphan.output).toMatch(/origin\/main|分叉|基准|merge-base/iu);
 });
+
+it("分叉后提交过、工作目录里又改回原样（没暂存）的文件，照样要过 lint", async () => {
+  const isolated = await prepareIsolatedRun(suite);
+  await writeFile(join(isolated.repoDir, "apps/board/src/BoardView.tsx"), 'export function BoardView(): string { return "base"; }\n', "utf8");
+  const result = await runCheckPush(isolated);
+  expect(collectLintedTargets(result.invocations, isolated.repoDir)).toContain("apps/board/src/BoardView.tsx");
+});

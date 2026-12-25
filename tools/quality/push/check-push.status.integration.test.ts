@@ -1,6 +1,6 @@
 // #1836 预写测试（状态判定与埋错防护）：
 // 先验永远成立的状态性质（任意步骤红绿组合与失败形态下，八步全跑、零 pnpm、退出码与失败步骤集合一一对应），再验单步、多步与命令参数对齐。
-import { chmod, readFile, rm } from "node:fs/promises";
+import { chmod, readFile, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -271,4 +271,18 @@ it("单子第 4 条（防吞失败）：子进程被信号杀掉或可执行文�
   expect([...detectReportedFailedSteps(result.output)].sort()).toEqual(
     ["deps", "glossary", "typecheck-root", "unused"].sort(),
   );
+});
+
+it("单子第 2 条：按真工具的输出格式（eslint 给绝对路径、jscpd 省掉头一层目录）报错时，末尾汇总也写清是哪个文件", async () => {
+  const isolated = await prepareIsolatedRun(suite);
+  const repoReal = await realpath(isolated.repoDir);
+  const result = await runCheckPush(isolated, {
+    plan: {
+      lint: { kind: "exit", code: 1, message: `${repoReal}/packages/sample/src/changed.ts\n  1:14  error  Unexpected any  no-explicit-any` },
+      dup: { kind: "exit", code: 1, message: " - board/src/BoardView.tsx [1:1 - 403:2] (403 lines, 9616 tokens)" },
+    },
+  });
+  const summary = result.output.slice(result.output.lastIndexOf("汇总"));
+  expect(summary).toContain("packages/sample/src/changed.ts");
+  expect(summary).toContain("board/src/BoardView.tsx");
 });
