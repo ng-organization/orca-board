@@ -1,9 +1,16 @@
 import { noTestRetryRule } from "./no-test-retry.ts";
-import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
+import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 
-const ruleTester = createRuleTester();
-
-ruleTester.run("no-test-retry", noTestRetryRule, {
+runOrcaRuleTest({
+  ruleName: "no-test-retry",
+  rule: noTestRetryRule,
+  origin: "没查到来历",
+  taught: {
+    noTestRetry: [
+      { inMessage: "retry 必须为 0", inValid: "{ retry: 0 }" },
+      { inMessage: "或不配置", inValid: 'it("works", () => { expect(1).toBe(1); });' },
+    ],
+  },
   valid: [
     'it("works", () => { expect(1).toBe(1); });',
     'it("explicit zero", { retry: 0 }, () => { expect(1).toBe(1); });',

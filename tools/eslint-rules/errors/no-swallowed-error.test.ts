@@ -1,5 +1,9 @@
 import { noSwallowedErrorRule } from "./no-swallowed-error.ts";
-import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
+import {
+  createRuleTester,
+  runOrcaRuleTest,
+  type TaughtPattern,
+} from "../../testing/fixtures/rule-tester.ts";
 
 function swallowReturnCase(code: string): {
   readonly code: string;
@@ -15,9 +19,57 @@ function discardedErrorCase(code: string): {
   return { code, errors: [{ messageId: "discardedError" }] };
 }
 
-const ruleTester = createRuleTester();
+const TRY_CATCH_TAUGHT: readonly TaughtPattern[] = [
+  { inMessage: 'return { kind: "unreachable" };', inValid: 'return { kind: "unreachable" };' },
+  { inMessage: 'return { ok: false, reason: "not_installed" };', inValid: 'return { ok: false, reason: "not_installed" };' },
+  { inMessage: "return { ok: false, reason };", inValid: "return { ok: false, reason };" },
+  { inMessage: "return { ok: false, code: Codes.NOT_INSTALLED };", inValid: "return { ok: false, code: Codes.NOT_INSTALLED };" },
+  { inMessage: "catch (err: unknown) { throw err; }", inValid: "catch (err: unknown) { throw err; }" },
+  { inMessage: "if (isEnoent(err)) { return null; } throw err;", inValid: "if (isEnoent(err)) { return null; } throw err;" },
+  {
+    inMessage: "catch (err: unknown) { process.stderr.write(String(err)); process.exitCode = 1; }",
+    inValid: "catch (err: unknown) { process.stderr.write(String(err)); process.exitCode = 1; }",
+  },
+];
 
-ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
+const CALLBACK_TAUGHT: readonly TaughtPattern[] = [
+  {
+    inMessage: "(err: unknown) => ({ ok: false, reason: toReason(err) })",
+    inValid: "(err: unknown) => ({ ok: false, reason: toReason(err) })",
+  },
+  {
+    inMessage: '(err: unknown) => { logger.warn("save_failed", { error: err }); }',
+    inValid: '(err: unknown) => { logger.warn("save_failed", { error: err }); }',
+  },
+  {
+    inMessage: '(err: unknown) => { throw new Error("load_failed", { cause: err }); }',
+    inValid: '(err: unknown) => { throw new Error("load_failed", { cause: err }); }',
+  },
+  {
+    inMessage: "(err: unknown) => { process.stderr.write(String(err)); process.exitCode = 1; }",
+    inValid: "(err: unknown) => { process.stderr.write(String(err)); process.exitCode = 1; }",
+  },
+  {
+    inMessage: 'try { return await run(); } catch { return { ok: false, reason: "timeout" }; }',
+    inValid: 'try { return await run(); } catch { return { ok: false, reason: "timeout" }; }',
+  },
+];
+
+const BOTH_TAUGHT: readonly TaughtPattern[] = [...TRY_CATCH_TAUGHT, ...CALLBACK_TAUGHT];
+
+runOrcaRuleTest({
+  ruleName: "no-swallowed-error",
+  rule: noSwallowedErrorRule,
+  origin: "没查到来历",
+  taught: {
+    emptyCatch: TRY_CATCH_TAUGHT,
+    noopCatch: BOTH_TAUGHT,
+    swallowReturn: BOTH_TAUGHT,
+    discardedError: BOTH_TAUGHT,
+    consoleOnlyCatch: BOTH_TAUGHT,
+    emptyCatchCallback: CALLBACK_TAUGHT,
+    swallowCallbackArg: CALLBACK_TAUGHT,
+  },
   valid: [
     "try { work(); } catch (err: unknown) { throw err; }",
     'try { work(); } catch (err: unknown) { throw new Error("failed", { cause: err }); }',
@@ -225,6 +277,8 @@ ruleTester.run("no-swallowed-error", noSwallowedErrorRule, {
     ].map(discardedErrorCase),
   ],
 });
+
+const ruleTester = createRuleTester();
 
 // 不管怎么包都该成立：外层 catch 不读错误时，只要有一条出路没写原因代号，就要拦。
 const UNREASONED_EXITS = ["return value;", "return { ok: true };", "continue;", "break;"];

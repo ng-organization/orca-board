@@ -133,7 +133,7 @@ export const noUnboundedTestCompileRule = createOrcaRule<[], MessageId>({
     schema: [],
     messages: {
       noUnboundedEslint:
-        "测试或辅助代码中禁止直接启动带整仓 TypeScript projectService 的 new ESLint(...)（冷启动全仓类型服务在 CI 上会导致超时）。请改用 tools/testing/eslint-runner.ts 的 createSyntaxOnlyRepoEslint()（关闭类型服务）或 lintMinimalTypedSamples()（最小临时 tsconfig + projectService: false），或显式设置 overrideConfigFile: true（见 Issue #59）。",
+        "测试或辅助代码中禁止直接启动带整仓 TypeScript projectService 的 new ESLint(...)（冷启动全仓类型服务在 CI 上会导致超时）。请改用 tools/testing/fixtures/eslint-runner.ts 的 createSyntaxOnlyRepoEslint()（关闭类型服务）或 lintMinimalTypedSamples()（最小临时 tsconfig + projectService: false），或显式设置 overrideConfigFile: true（见 Issue #59）。",
       noFullProjectCreateProgram:
         "测试或辅助代码中禁止把 tsconfig 解析出的整仓 fileNames 传给 ts.createProgram(...)（全仓编译在 CI 上会导致超时）。请只传入最小虚拟样例文件路径数组，并仅对样例文件调用 ts.getPreEmitDiagnostics(program, sourceFile)（见 Issue #59）。",
     },

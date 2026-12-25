@@ -1,13 +1,21 @@
 import { noCoverageIgnoreCommentRule } from "./no-coverage-ignore-comment.ts";
-import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
+import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 
-const ruleTester = createRuleTester();
-
-ruleTester.run("no-coverage-ignore-comment", noCoverageIgnoreCommentRule, {
+runOrcaRuleTest({
+  ruleName: "no-coverage-ignore-comment",
+  rule: noCoverageIgnoreCommentRule,
+  origin: "没查到来历",
+  taught: {
+    noCoverageIgnore: [
+      { inMessage: "为对应分支补写测试", inValid: "if (cond) { work(); }" },
+      { inMessage: "删除确实不可达的死代码", inValid: "export const x = 1;" },
+    ],
+  },
   valid: [
     "// 普通业务说明注释\nexport const x = 1;",
     "/* v8 引擎在 Node 26 上运行正常 */\nexport const y = 2;",
     'const text = "v8 ignore next";',
+    "if (cond) { work(); }",
   ],
   invalid: [
     {

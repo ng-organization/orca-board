@@ -1,8 +1,15 @@
+import { relative, resolve } from "node:path";
 import { createOrcaRule } from "../core/rule-creator.ts";
 
 type MessageId = "noChineseInSource";
 
 const HAN_CHAR_PATTERN = /\p{Script=Han}/u;
+const ZH_CN_DICT_PREFIX = "packages/i18n/zh-CN/";
+
+function isZhCnDictionaryFile(filename: string, cwd: string): boolean {
+  const normalizedRel = relative(cwd, resolve(cwd, filename)).replaceAll("\\", "/");
+  return normalizedRel.startsWith(ZH_CN_DICT_PREFIX);
+}
 
 export const noChineseInSourceRule = createOrcaRule<[], MessageId>({
   name: "no-chinese-in-source",
@@ -20,6 +27,9 @@ export const noChineseInSourceRule = createOrcaRule<[], MessageId>({
     },
   },
   create(context) {
+    if (isZhCnDictionaryFile(context.filename, context.cwd)) {
+      return {};
+    }
     return {
       Literal(node) {
         if (typeof node.value === "string" && HAN_CHAR_PATTERN.test(node.value)) {

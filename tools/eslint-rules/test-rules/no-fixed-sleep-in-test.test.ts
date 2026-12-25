@@ -1,9 +1,16 @@
 import { noFixedSleepInTestRule } from "./no-fixed-sleep-in-test.ts";
-import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
+import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 
-const ruleTester = createRuleTester();
-
-ruleTester.run("no-fixed-sleep-in-test", noFixedSleepInTestRule, {
+runOrcaRuleTest({
+  ruleName: "no-fixed-sleep-in-test",
+  rule: noFixedSleepInTestRule,
+  origin: "没查到来历",
+  taught: {
+    noFixedSleep: [
+      { inMessage: "等待具体事件或 Promise 条件就绪", inValid: "await waitForEvent(emitter, 'ready');" },
+      { inMessage: "vi.useFakeTimers() 配合 vi.advanceTimersByTime()", inValid: "vi.useFakeTimers(); vi.advanceTimersByTime(100);" },
+    ],
+  },
   valid: [
     "vi.useFakeTimers(); vi.advanceTimersByTime(100);",
     "await Promise.resolve();",

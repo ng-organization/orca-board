@@ -1,9 +1,17 @@
-import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
+import { runOrcaRuleTest } from "../../testing/fixtures/rule-tester.ts";
 import { noChineseInSourceRule } from "./no-chinese-in-source.ts";
 
-const ruleTester = createRuleTester();
-
-ruleTester.run("no-chinese-in-source", noChineseInSourceRule, {
+runOrcaRuleTest({
+  ruleName: "no-chinese-in-source",
+  rule: noChineseInSourceRule,
+  origin: "没查到来历",
+  taught: {
+    noChineseInSource: [
+      { inMessage: "packages/i18n/zh-CN/", inValid: "packages/i18n/zh-CN/" },
+      { inMessage: "packages/i18n/en/", inValid: "packages/i18n/en/" },
+      { inMessage: "@orca-board/i18n", inValid: "@orca-board/i18n" },
+    ],
+  },
   valid: [
     'export const method = "POST";',
     "export const template = `status: ${code}`;",
@@ -11,6 +19,18 @@ ruleTester.run("no-chinese-in-source", noChineseInSourceRule, {
     "/* 块注释里的中文说明允许保留 */",
     {
       code: "export function View() { return <button>{label}</button>; }",
+      languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+    },
+    {
+      filename: "packages/i18n/zh-CN/common.ts",
+      code: 'export const common = { ok: "确定" };',
+    },
+    {
+      filename: "packages/i18n/en/common.ts",
+      code: 'export const common = { ok: "OK" };',
+    },
+    {
+      code: 'import { translate } from "@orca-board/i18n"; export function View() { return <button>{translate("common.ok")}</button>; }',
       languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
     },
   ],

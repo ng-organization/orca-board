@@ -17,6 +17,12 @@ const FORBIDDEN_PACKAGE_PREFIXES: readonly string[] = [
   "dependency-cruiser",
 ];
 
+const NON_UNIT_TEST_FILE_PATTERN = /\.(?:integration|e2e)\.test\.tsx?$/u;
+
+function isNonUnitTestFile(filename: string): boolean {
+  return NON_UNIT_TEST_FILE_PATTERN.test(filename.replaceAll("\\", "/"));
+}
+
 function isForbiddenHeavyModule(specifier: string): boolean {
   if (FORBIDDEN_EXACT_MODULES.has(specifier)) {
     return true;
@@ -48,6 +54,10 @@ export const noHeavyOpsInUnitTestRule = createOrcaRule<[], MessageId>({
     },
   },
   create(context) {
+    if (isNonUnitTestFile(context.filename)) {
+      return {};
+    }
+
     const checkSpecifier = (node: TSESTree.Node, specifier: string | null): void => {
       if (specifier !== null && isForbiddenHeavyModule(specifier)) {
         context.report({
