@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { parseJson } from "@orca-board/contract";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { runRealGit, writeExecutableScript } from "../testing/fixtures/guard-runner.ts";
+import { runRealGit, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 import {
   ALL_STEPS,
   buildIsolatedEnv,
@@ -177,7 +177,7 @@ async function runStopSignalScenario(isolated: IsolatedPushRepo, stopSignal: "SI
     await writeFile(join(isolated.probeDir, "pnpm-calls.jsonl"), "", "utf8");
     await mkdir(join(isolated.runRoot, "home"), { recursive: true });
 
-    const child = spawn(process.execPath, ["tools/quality/check-push.ts"], {
+    const child = spawn(process.execPath, ["tools/quality/push/check-push.ts"], {
       cwd: isolated.repoDir,
       env: buildIsolatedEnv(isolated),
       stdio: ["ignore", "pipe", "pipe"],
@@ -210,7 +210,7 @@ async function runStopSignalScenario(isolated: IsolatedPushRepo, stopSignal: "SI
   }
 }
 
-it("单子第 5 条：借用别处依赖的 git worktree 工作目录里直接跑 node tools/quality/check-push.ts，外部依赖一个字不变", async () => {
+it("单子第 5 条：借用别处依赖的 git worktree 工作目录里直接跑 node tools/quality/push/check-push.ts，外部依赖一个字不变", async () => {
   const isolated = await prepareIsolatedRun(suite, { ownNodeModulesCopy: true });
   const donorNm = join(isolated.runRoot, "local-nm");
   const worktreeDir = join(isolated.runRoot, "borrowed-worktree");
@@ -225,7 +225,7 @@ it("单子第 5 条：借用别处依赖的 git worktree 工作目录里直接�
   const afterSnap = await snapshotTree(donorNm);
   const linkStat = await lstat(join(worktreeDir, "node_modules"));
 
-  expect(result.entryExists, "缺少 tools/quality/check-push.ts").toBe(true);
+  expect(result.entryExists, "缺少 tools/quality/push/check-push.ts").toBe(true);
   expect(result.pnpmCalls).toEqual([]);
   expect(result.exitCode, result.output).toBe(0);
   expect([...new Set(result.invocations.map((i) => i.step))].sort()).toEqual([...ALL_STEPS].sort());
@@ -251,9 +251,9 @@ it("套在外层排队入口里跑时：子步骤继承环境变量、不起第�
   );
 
   const green = await runCheckPush(isolated, {
-    wrapperCommand: [process.execPath, wrapperPath, process.execPath, "tools/quality/check-push.ts"],
+    wrapperCommand: [process.execPath, wrapperPath, process.execPath, "tools/quality/push/check-push.ts"],
   });
-  expect(green.entryExists, "缺少 tools/quality/check-push.ts").toBe(true);
+  expect(green.entryExists, "缺少 tools/quality/push/check-push.ts").toBe(true);
   expect(green.exitCode, green.output).toBe(0);
   expect(green.invocations.every((i) => i.outerQueueToken === "outer-slot-7")).toBe(true);
 
@@ -264,7 +264,7 @@ it("套在外层排队入口里跑时：子步骤继承环境变量、不起第�
   const directRed = await runCheckPush(isolated, { plan: failurePlan });
   const queuedRed = await runCheckPush(isolated, {
     plan: failurePlan,
-    wrapperCommand: [process.execPath, wrapperPath, process.execPath, "tools/quality/check-push.ts"],
+    wrapperCommand: [process.execPath, wrapperPath, process.execPath, "tools/quality/push/check-push.ts"],
   });
   expect(queuedRed.exitCode).not.toBe(0);
   expect(queuedRed.exitCode).toBe(directRed.exitCode);
@@ -278,7 +278,7 @@ it.each(["SIGTERM", "SIGINT"] as const)(
   async (sig) => {
     const isolated = await prepareIsolatedRun(suite);
     const outcome = await runStopSignalScenario(isolated, sig);
-    expect(outcome.entryExists, "缺少 tools/quality/check-push.ts").toBe(true);
+    expect(outcome.entryExists, "缺少 tools/quality/push/check-push.ts").toBe(true);
     expect(outcome.registeredRoles).toEqual([
       "typecheck-root:child",
       "typecheck-root:grandchild",
