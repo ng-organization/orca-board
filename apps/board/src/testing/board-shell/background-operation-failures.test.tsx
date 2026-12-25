@@ -543,13 +543,12 @@ describe("foreground-version-update: version_check, shell_cache_clear, draft_fla
   });
 
   it("logs draft_flag_sync without secrets when post-effect draft flag sync throws", async () => {
-    let calls = 0;
+    let shouldThrow = false;
     renderHook(() =>
       useForegroundVersionUpdate({
         disabled: false,
         hasUnsentDraft: () => {
-          calls += 1;
-          if (calls >= 3) throw secretError("draft_flag_boom");
+          if (shouldThrow) throw secretError("draft_flag_boom");
           return false;
         },
         fetchHealth: () =>
@@ -560,6 +559,7 @@ describe("foreground-version-update: version_check, shell_cache_clear, draft_fla
     await flushMicrotasks();
     act(() => {
       notifyUnsentDraftChange();
+      shouldThrow = true;
     });
     await waitFor(() => {
       expectLoggedOpWithoutSecrets(spies, "draft_flag_sync");

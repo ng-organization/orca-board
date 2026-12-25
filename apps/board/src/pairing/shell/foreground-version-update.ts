@@ -6,7 +6,7 @@ import {
 } from "../../alerts/service-worker-bridge.ts";
 import { subscribeUnsentDraftChanges } from "../../conversation/delivery/unsent-drafts.ts";
 import { subscribeForegroundReturn } from "../../shared/api/foreground-wake.ts";
-import { reportBackgroundFailure } from "../../shared/report-background-failure.ts";
+import { reportBackgroundFailure } from "../../shared/errors/report-background-failure.ts";
 import {
   tryGetBrowserStorage,
   tryReadStorageItem,

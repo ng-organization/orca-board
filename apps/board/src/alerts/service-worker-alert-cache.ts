@@ -8,7 +8,7 @@ import {
   type AlertNavigationTarget,
 } from "@orca-board/contract";
 import { z } from "zod";
-import { reportBackgroundFailure } from "../shared/report-background-failure.ts";
+import { reportBackgroundFailure } from "../shared/errors/report-background-failure.ts";
 
 export const BOARD_SERVICE_WORKER_VERSION = `sw-${CONTRACT_VERSION}`;
 export const LEGACY_SERVICE_WORKER_VERSION = "legacy";
