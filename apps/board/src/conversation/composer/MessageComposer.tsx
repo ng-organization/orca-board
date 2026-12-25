@@ -22,7 +22,7 @@ import {
   type StopAgentController,
 } from "./ComposerStopConfirmDialog.tsx";
 import { extractClipboardImageFiles } from "./image-attachments.ts";
-import { useComposerController, type ComposerController, type ComposerDraft } from "./use-composer.ts";
+import { useComposerController, type ComposerController, type ComposerDraft, type UseComposerControllerParams } from "./use-composer.ts";
 
 export interface MessageComposerProps {
   readonly locale: Locale;
@@ -36,6 +36,7 @@ export interface MessageComposerProps {
   readonly sessionSwitchBus?: EventTarget;
   readonly draft?: ComposerDraft | undefined;
   readonly conversationBlocks?: readonly ConversationBlock[] | undefined;
+  readonly onSendStart?: UseComposerControllerParams["onSendStart"];
   readonly quotes: readonly ComposerQuote[];
   readonly onRemoveQuote: (index: number) => void;
   readonly onQuotesSent: (sentQuotes: readonly ComposerQuote[]) => void;
@@ -134,7 +135,7 @@ export function MessageComposer(props: MessageComposerProps): ReactElement {
   const agentName = agent !== null ? formatAgentDisplayName(locale, agent) : "";
   const ctrl = useComposerController({
     apiBundle: props.apiBundle, agent,
-    isLocked: isInputBlocked, postDenyUnlock: postDenyPrompt, quotes: props.quotes, conversationBlocks: props.conversationBlocks, draft: props.draft,
+    isLocked: isInputBlocked, postDenyUnlock: postDenyPrompt, quotes: props.quotes, conversationBlocks: props.conversationBlocks, draft: props.draft, onSendStart: props.onSendStart,
     onQuotesSent: props.onQuotesSent, onMessageSent: props.onMessageSent,
     onTransientSendFailure: props.onTransientSendFailure,
     onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,

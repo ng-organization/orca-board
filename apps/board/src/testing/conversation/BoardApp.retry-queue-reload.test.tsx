@@ -1224,3 +1224,34 @@ it.each(["名单比取回晚到", "取回比名单晚到"])("整页重开时那�
   await settleSwAndTimers(10_000);
   expect(server.deliveredTexts(), "名单没到之前不能先发，名单里没有它就不发").toEqual([]);
 });
+
+it.each(["后一句已经回包", "后一句的结果没回来就重开"])("两句一字不差：后一句越过排队的前一句先进了对话、%s——重开后前一句不被它抵掉，照样送达", async (when) => {
+  const user = setupTouchUser();
+  const server = createRetryReloadServer();
+  const answer = server.fetch;
+  const loseReply = when === "后一句的结果没回来就重开";
+  let firstId: string | null = null;
+  let holdFirst = true;
+  Object.assign(server, {
+    fetch: async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (req.method !== "POST" || !req.url.endsWith("/messages")) return answer(req);
+      const { messageId } = parseJson(await req.clone().text(), SendRequestSchema);
+      firstId ??= messageId;
+      if (messageId === firstId) return holdFirst ? terminalNotReadyResponse(DUTY_AGENT.id) : answer(req);
+      const res = await answer(req);
+      return loseReply ? Promise.withResolvers<Response>().promise : res;
+    },
+  });
+  const scene = await openDutyConversation(server);
+
+  const repeated = "就照这个来";
+  await sendInDuty(user, repeated, 1);
+  await sendInDuty(user, repeated, loseReply ? 1 : 2);
+  await waitFor(() => { expect(server.deliveredTexts()).toEqual([repeated]); });
+  await reopenDutyConversation(scene);
+
+  holdFirst = false;
+  await settleSwAndTimers(20_000);
+  expect(server.deliveredTexts()).toEqual([repeated, repeated]);
+});

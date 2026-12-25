@@ -7,6 +7,7 @@ import type { ConversationStore, ConversationStoreSnapshot } from "./conversatio
 import { startConversationEventStream, type ConversationStreamAdapter, type ConversationSyncReason } from "./conversation-stream.ts";
 import type { PendingRetryMessageInput } from "../delivery/outbound-send-retry.ts";
 import type { OutboundSendStore } from "../delivery/outbound-send-store.ts";
+import type { MessageContent } from "./conversation-store-state.ts";
 
 export interface UseConversationParams {
   readonly agentId: AgentId;
@@ -37,6 +38,7 @@ export interface UseConversationResult {
   readonly selectSession: (sessionId: ConversationSessionId | null) => void;
   readonly loadOlder: (callbacks?: LoadOlderCallbacks) => void;
   readonly recordSentMessage: (output: SendAgentMessageOutput, sentText: string) => void;
+  readonly beginSend: (content: MessageContent) => ReturnType<OutboundSendStore["beginSend"]>;
   readonly enqueueRetryingMessage: (input: PendingRetryMessageInput) => void;
   readonly cancelRetryingMessage: (messageId: OutboundMessageId) => void;
 }
@@ -308,5 +310,9 @@ export function useConversation(params: UseConversationParams): UseConversationR
     (output: SendAgentMessageOutput, sentText: string): void => { outbound.recordSent(agentId, output, sentText); },
     [agentId, outbound],
   );
-  return { snapshot, ...sessionState, loadOlder, recordSentMessage, enqueueRetryingMessage, cancelRetryingMessage };
+  const beginSend = useCallback(
+    (content: MessageContent) => outbound.beginSend(agentId, content, store.listUnlanded()),
+    [agentId, outbound, store],
+  );
+  return { snapshot, ...sessionState, loadOlder, beginSend, recordSentMessage, enqueueRetryingMessage, cancelRetryingMessage };
 }

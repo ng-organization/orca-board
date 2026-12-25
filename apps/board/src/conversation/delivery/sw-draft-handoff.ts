@@ -30,6 +30,7 @@ const HandoffPendingSendSchema = z.object({
   imageIds: z.array(ImageAttachmentIdSchema),
   sentAtMs: z.number().nonnegative().optional(),
   baselineOwnerBlockIds: z.array(z.string()).optional(),
+  sameContentAhead: z.number().int().nonnegative().optional(),
 });
 
 export type HandoffPendingSend = z.infer<typeof HandoffPendingSendSchema>;
@@ -72,6 +73,7 @@ const HandoffOutboundEntrySchema = z.object({
   startedAtMs: z.number().nonnegative(),
   sentAtMs: z.number().nonnegative().optional(),
   baselineOwnerBlockIds: z.array(z.string()).optional(),
+  sameContentAhead: z.number().int().nonnegative().optional(),
 });
 
 export type HandoffOutboundEntry = z.infer<typeof HandoffOutboundEntrySchema>;

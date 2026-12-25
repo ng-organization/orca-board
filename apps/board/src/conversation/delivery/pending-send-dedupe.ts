@@ -50,6 +50,7 @@ export function resolveOutboundSendTicket(
   existing: HandoffPendingSend | null,
   draft: OutboundDraftPayload,
   baselineOwnerBlockIds?: readonly string[],
+  sameContentAhead = 0,
 ): HandoffPendingSend {
   const matched = existing !== null && doesDraftMatchPendingSend(existing, draft);
   const messageId = matched ? existing.messageId : generateOutboundMessageId();
@@ -58,6 +59,7 @@ export function resolveOutboundSendTicket(
     matched && existing.baselineOwnerBlockIds !== undefined
       ? existing.baselineOwnerBlockIds
       : baselineOwnerBlockIds;
+  const ahead = Math.max(sameContentAhead, matched ? (existing.sameContentAhead ?? 0) : 0);
   return {
     messageId,
     text: draft.text,
@@ -67,5 +69,6 @@ export function resolveOutboundSendTicket(
     ...(nextBaseline !== undefined && nextBaseline.length > 0
       ? { baselineOwnerBlockIds: [...nextBaseline] }
       : {}),
+    ...(ahead > 0 ? { sameContentAhead: ahead } : {}),
   };
 }

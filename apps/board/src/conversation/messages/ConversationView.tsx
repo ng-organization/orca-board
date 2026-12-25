@@ -226,7 +226,7 @@ function ConversationComposerDock(props: {
   return (
     <MessageComposer
       locale={viewProps.locale} apiBundle={viewProps.apiBundle} draft={composerDraft}
-      conversationBlocks={conv.snapshot.blocks}
+      conversationBlocks={conv.snapshot.blocks} onSendStart={conv.beginSend}
       agent={viewProps.agent} projectName={viewProps.projectName} viewingPreviousSession={viewingPrevious}
       isDisconnected={viewProps.isDisconnected === true} loginQuestion={loginQuestion}
       postDenyPrompt={!viewingPrevious && snapshot.postDenyByAgent[viewProps.agentId] !== undefined}

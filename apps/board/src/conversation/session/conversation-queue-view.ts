@@ -1,5 +1,5 @@
 import { stripEdgeImagePlaceholders, stripTrailingPathLines, type ConversationBlock, type MessageDeliveryState, type MessageDeliveryTracking, type MessageDeliveryUnverifiedReason, type OutboundMessageId, type QueuedConversationMessage } from "@orca-board/contract";
-import { normalizeCompareText, reconcileTrackedWithBlocks, type ConversationStoreSnapshot, type RetryingFailureCode, type RetryingOutboundMessage, type TrackedOutboundMessage } from "./conversation-store-state.ts";
+import { normalizeCompareText, reconcileTrackedWithBlocks, type ConversationStoreSnapshot, type RetryingFailureCode, type RetryingOutboundMessage, type TrackedOutboundMessage, type UnlandedMessage } from "./conversation-store-state.ts";
 
 const MAX_DEQUEUED_TRACKED = 32;
 
@@ -189,6 +189,21 @@ export function reconcileQueuedAndTrackedWithBlocks(params: {
     dequeuedTracked: recDequeued.tracked,
     deliveryByBlockId: recDequeued.deliveryByBlockId,
   };
+}
+
+/** Everything this view knows was sent but does not show in the conversation yet. */
+export function listUnlandedMessages(
+  snapshot: Pick<ConversationStoreSnapshot, "trackedMessages" | "queuedMessages">,
+  dequeuedTracked: readonly TrackedOutboundMessage[],
+): readonly UnlandedMessage[] {
+  const tracked = [...snapshot.trackedMessages, ...dequeuedTracked];
+  const trackedQueueIds = new Set(tracked.map((item) => item.matchedQueueId));
+  return [
+    ...tracked,
+    ...snapshot.queuedMessages
+      .filter((queued) => !trackedQueueIds.has(queued.id))
+      .map((queued) => ({ messageId: queued.outboundMessageId, text: queued.text, imageCount: 0 })),
+  ];
 }
 
 function collectSettledOutboundIds(blocks: readonly ConversationBlock[]): ReadonlySet<string> {

@@ -224,6 +224,7 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
       sentAtMs: pendingSend.sentAtMs,
       allowContentFallback: true,
       baselineOwnerBlockIds: pendingSend.baselineOwnerBlockIds,
+      sameContentAhead: pendingSend.sameContentAhead ?? 0,
       blocks,
       queuedMessages,
     });
