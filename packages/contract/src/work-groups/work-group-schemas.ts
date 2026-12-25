@@ -216,12 +216,17 @@ export const StartWorkGroupInputSchema = z.strictObject({
 });
 export type StartWorkGroupInput = z.infer<typeof StartWorkGroupInputSchema>;
 
+/** What a launch trusted by confirming the trust dialog on its own: just that directory, or the whole repository of a git worktree. */
+export const TrustConfirmedSchema = z.enum(["directory", "repository"]);
+export type TrustConfirmed = z.infer<typeof TrustConfirmedSchema>;
+
 export const StartWorkGroupOutputSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
   configVersion: Sha256HexSchema,
   workGroup: WorkGroupRosterDocSchema,
   baseTerminalId: WorkGroupTerminalRefSchema.optional(),
   leadLaunched: z.boolean().optional(),
+  trustConfirmed: TrustConfirmedSchema.optional(),
 });
 export type StartWorkGroupOutput = z.infer<typeof StartWorkGroupOutputSchema>;
 
