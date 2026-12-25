@@ -296,7 +296,7 @@
 ### 6. `[limits]` 可调阈值总表（对齐 #1028 验收口径）
 
 - 沿用 #1028（PR #1038）做法：`OrchestrationLimitsSchema` 保留 `.default()` 与 `DEFAULT_ORCHESTRATION_LIMITS`；`loadOrchestrationConfig()` 核对仓库默认表 `orchestration-tables.toml` 的 `[limits]` 写全所有已知键（缺项报默认表精确 `source:line`）；一致性单测断言默认表解析结果与 `DEFAULT_ORCHESTRATION_LIMITS` 逐字段相等。
-- 在 `packages/contract/src/config/workflow.ts`（守住 `packages/contract/src/config/` 12 非测试 + 12 测试共 24 文件总数上限；1009-1 与 1066-1b 新增配置单测写进既有测试文件或 `packages/contract/src/testing/` / `packages/host-runtime/src/config/`）、常量与默认表三处分阶段追加 11 个实际使用的阈值键：
+- 在 `packages/contract/src/config/workflow.ts`（守住 `packages/contract/src/config/` 12 非测试 + 12 测试共 24 文件总数上限［该上限后来已去掉，见 decisions 第 182 条；此处保留作当时背景］；1009-1 与 1066-1b 新增配置单测写进既有测试文件或 `packages/contract/src/testing/` / `packages/host-runtime/src/config/`）、常量与默认表三处分阶段追加 11 个实际使用的阈值键：
   - **账号挑号 5 键（1008-2）**：
     - `account_quota_cap_pct`：整数 `1..100`，默认 `100`；
     - `five_hour_quota_cap_pct`：整数 `1..100`，默认 `90`；
@@ -378,8 +378,8 @@
 
 ## 后果与增量拆单规划
 
-- **仓内文件上限、前置门禁与邻单先后**：
-  - `packages/contract/src/config/` 含 #1028 后已达 24 文件总数上限（12 非测试 + 12 测试），本篇不在该目录新建任何文件：配置契约改既有 `roles.ts`、`ai-programs.ts`、`account-bindings.ts`、`workflow.ts`，新增配置单测写进既有测试文件或 `packages/contract/src/testing/` / `packages/host-runtime/src/config/`；挑号与挑设备纯函数分放 `packages/contract/src/work-groups/account-selection.ts` 与 `machine-selection.ts`。
+- **仓内文件上限、前置门禁与邻单先后**（目录文件数上限后来已去掉，见 decisions 第 182 条；以下计数背景保留作历史）：
+  - `packages/contract/src/config/` 含 #1028 后已达 24 文件总数上限（12 非测试 + 12 测试；该上限后来已去掉，见 decisions 第 182 条），本篇不在该目录新建任何文件：配置契约改既有 `roles.ts`、`ai-programs.ts`、`account-bindings.ts`、`workflow.ts`，新增配置单测写进既有测试文件或 `packages/contract/src/testing/` / `packages/host-runtime/src/config/`；挑号与挑设备纯函数分放 `packages/contract/src/work-groups/account-selection.ts` 与 `machine-selection.ts`。
 - **合入门禁与先后顺序**：
     - **小单 0（#1044，ADR 0032 定稿，PR #1055）**：已回填正式决定第 112、115、117–120 条并照对接拍板完成与决定第 117–120 条对齐；经另一家模型盲审通过且 CI 全绿后即可合入主干；后续落地 1008-2 时同步更新 #1008 验收文字；
     - **与邻单现状及先后**：#1017、#1028（PR #1038）、#1029、#1130 已合入，#1096 提速改动与 ADR 0031 已合入生效（决定第 116 条临时限流已撤，#1096 开着等满 50 次合并检查再核）；#1045（1008-1，PR #1079 在合并队列中）与 #1099（1066-1a，PR #1137 CI 全绿待判单）之后，依次推进 **1008-2 → 1008-3 → 1009-1 → 1009-2 → 1066-1b → 1066-2 → #1138（写代码队列、项目级编排设置、配置修改命令与正式运行收口 `ORCA_ROLE_*` 环境变量另立 ADR）**；#1013 子单 3 排在 1008-2 之后并替换删除 #1029 的 `selectAlternateLeadAccount`。

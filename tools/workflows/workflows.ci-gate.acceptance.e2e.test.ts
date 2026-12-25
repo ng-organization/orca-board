@@ -1,4 +1,4 @@
-// #1107 补充守卫测试（与 #617 的验收测试分文件放，避免单文件超行数上限）：
+// #1107 补充守卫测试（与 #617 的验收测试分文件放）：
 // check 对 pr-guard 输出 is_bug 的显式校验，运行被取消时测试 job 不再起、check 照跑判红，以及任务名和超时上限不变。
 // 只读真仓库的 .github/workflows/ci.yml。
 import { describe, expect, it } from "vitest";

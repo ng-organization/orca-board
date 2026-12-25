@@ -126,16 +126,21 @@ it("第 3、4 条：读源码清单里的存量文件放过，清单只收 apps/
   expect(await pathsReporting(RULE, READS_SOURCE, listed.slice(0, 3))).toEqual([]);
 });
 
-it("去掉行数上限（永远成立）：不管文件或函数多长，只要不复杂、不嵌套过深，业务源码、夹具与测试文件均零报错", async () => {
-  for (const fileLines of [120, 300, 301, 500, 501, 601, 850]) {
+it.each([120, 300, 301, 500, 501, 601, 850])(
+  "去掉行数上限（永远成立，文件 %i 行）：不管文件多长，只要不复杂、不嵌套过深，业务源码、夹具与测试文件均零报错",
+  async (fileLines) => {
     expect(await collectViolations(buildFlatModule(fileLines), [...PROD_PATHS, ...FIXTURE_PATHS])).toEqual([]);
     expect(await collectViolations(buildFlatTestModule(fileLines), TEST_PATHS)).toEqual([]);
-  }
-  for (const fnLines of [20, 60, 61, 120, 320]) {
+  },
+);
+
+it.each([20, 60, 61, 120, 320])(
+  "去掉行数上限（永远成立，函数 %i 行）：不管函数多长，只要不复杂、不嵌套过深，业务源码、夹具与测试文件均零报错",
+  async (fnLines) => {
     expect(await collectViolations(buildFlatFunctionModule(fnLines, false), [...PROD_PATHS, ...FIXTURE_PATHS])).toEqual([]);
     expect(await collectViolations(buildFlatFunctionModule(fnLines, true), TEST_PATHS)).toEqual([]);
-  }
-});
+  },
+);
 
 it("去掉行数上限（具体例子）：601 行测试文件与夹具、301 行业务文件与夹具、61 行函数均放过", async () => {
   expect(await collectViolations(buildFlatTestModule(601), TEST_PATHS)).toEqual([]);

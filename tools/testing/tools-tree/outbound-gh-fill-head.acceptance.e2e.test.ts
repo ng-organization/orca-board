@@ -1,7 +1,6 @@
 // #368 验收预写：gh 替身 `gh pr create --fill* --head <分支>` 按 --head 那个分支的提交说明检查（标准 2），
 // 以及设了 CLAUDE_CONFIG_DIR 时 gh 替身照样认得 <HOME>/.claude 里的原话（标准 1 的替身部分）。
-// 这个文件跨 gh 替身、git 和原话库三处，放在 tools/testing/：tools/guard/owner-quote/ 已满 24 个文件，
-// tools/guard/outbound-github/ 留一个空位给实现用。
+// 这个文件跨 gh 替身、git 和原话库三处，按跨主题验收测试放在 tools/testing/。
 //
 // 做法照 tools/guard/outbound-github/outbound-github.owner-quote.acceptance.e2e.test.ts：起替身启动脚本（tools/check-outbound-github.ts），
 // 真 gh 换成假脚本，假脚本把收到的参数逐个记进文件、退出 0。只测外面看得到的：退出码、stderr、假的真 gh 收到的调用。
