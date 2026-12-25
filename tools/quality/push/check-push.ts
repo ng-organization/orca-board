@@ -1,5 +1,7 @@
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
+import { stripVTControlCharacters } from "node:util";
 import { filterLintableChangedFiles, inspectPushGitScope } from "./check-push-git.ts";
 import { createProcessGroupSupervisor, type ProcessGroupSupervisor } from "./check-push-process-group.ts";
 import {
@@ -8,11 +10,17 @@ import {
   spawnNodeStep,
   type StepOutcome,
 } from "./check-push-runner.ts";
-import { runCliIfMain } from "../check-shared.ts";
+import { isEnoentError, runCliIfMain } from "../check-shared.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const FILE_LOCATION_RE =
-  /(?:^|[\s"'([\]])((?:apps|packages|tools|docs|\.github)\/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+(?::\d+(?::\d+)?)?|(?:package\.json|tsconfig(?:\.[A-Za-z0-9_-]+)?\.json|eslint\.config\.ts|GLOSSARY\.md|\.dependency-cruiser\.mjs)(?::\d+(?::\d+)?)?)/gu;
+const RELATIVE_FILE_WITH_DIR_PART =
+  "(?:\\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\\.[A-Za-z][A-Za-z0-9]{0,9}(?::\\d+(?::\\d+)?|\\(\\d+,\\d+\\))?";
+const ROOT_REPO_FILE_PART =
+  "(?:\\./)?(?:package\\.json|tsconfig(?:\\.[A-Za-z0-9_-]+)?\\.json|eslint\\.config\\.[A-Za-z0-9]+|vitest\\.config\\.[A-Za-z0-9]+|GLOSSARY\\.md|AGENTS\\.md|README\\.md|\\.dependency-cruiser\\.[A-Za-z0-9]+)(?::\\d+(?::\\d+)?|\\(\\d+,\\d+\\))?";
+const FILE_LOCATION_RE = new RegExp(
+  `(?<=^|[\\s"'([\\]→,;])(${RELATIVE_FILE_WITH_DIR_PART}|${ROOT_REPO_FILE_PART})`,
+  "gu",
+);
 
 interface CheckStepDefinition {
   readonly label: string;
@@ -26,6 +34,7 @@ interface CheckStepDefinition {
 interface CompletedStepRecord {
   readonly definition: CheckStepDefinition;
   readonly outcome: StepOutcome;
+  readonly locations: readonly string[];
 }
 
 const CHECK_STEP_DEFINITIONS: readonly CheckStepDefinition[] = [
@@ -106,20 +115,62 @@ function formatSeconds(durationSec: number): string {
   return `${durationSec.toFixed(2)}s`;
 }
 
-function extractFileLocations(output: string): readonly string[] {
+function resolveRepoPrefixes(repoRoot: string): readonly string[] {
+  const dirs = new Set<string>([resolve(repoRoot)]);
+  try {
+    dirs.add(realpathSync(repoRoot));
+  } catch (err: unknown) {
+    if (!isEnoentError(err)) {
+      throw err;
+    }
+  }
+  const prefixes: string[] = [];
+  for (const dir of dirs) {
+    const clean = dir.replace(/[\\/]+$/u, "");
+    if (clean.length > 0) {
+      prefixes.push(`file://${clean}/`, `${clean}/`, `${clean}\\`);
+    }
+  }
+  return prefixes.sort((a, b) => b.length - a.length);
+}
+
+function stripRepoPrefixes(output: string, prefixes: readonly string[]): string {
+  let normalized = output;
+  for (const prefix of prefixes) {
+    normalized = normalized.replaceAll(prefix, "");
+  }
+  return normalized;
+}
+
+function isIgnoredLocation(loc: string): boolean {
+  const pathOnly = loc.replace(/(?::\d+(?::\d+)?|\(\d+,\d+\))$/u, "");
+  const segments = pathOnly.split("/");
+  if (segments.some((seg) => seg.length === 0 || seg === "." || seg === "..")) {
+    return true;
+  }
+  return segments.includes("node_modules") || segments.includes(".git");
+}
+
+function extractFileLocations(output: string, repoPrefixes: readonly string[]): readonly string[] {
+  const normalized = stripRepoPrefixes(stripVTControlCharacters(output), repoPrefixes);
   const found: string[] = [];
   const seen = new Set<string>();
-  for (const match of output.matchAll(FILE_LOCATION_RE)) {
-    const loc = match[1];
-    if (loc !== undefined && !seen.has(loc)) {
-      seen.add(loc);
-      found.push(loc);
-    }
+  for (const match of normalized.matchAll(FILE_LOCATION_RE)) {
+    const raw = match[1];
+    if (raw === undefined) continue;
+    const loc = raw.startsWith("./") ? raw.slice(2) : raw;
+    if (isIgnoredLocation(loc) || seen.has(loc)) continue;
+    seen.add(loc);
+    found.push(loc);
     if (found.length >= 8) {
       break;
     }
   }
   return found;
+}
+
+function formatLocationSummary(locations: readonly string[]): string {
+  return locations.length > 0 ? locations.join("  ") : "未从子进程输出中提取到具体文件路径，请查看上方输出";
 }
 
 function indentMultiline(text: string): string {
@@ -130,7 +181,7 @@ function indentMultiline(text: string): string {
 }
 
 function reportStepOutcome(record: CompletedStepRecord): void {
-  const { definition, outcome } = record;
+  const { definition, outcome, locations } = record;
   const elapsed = formatSeconds(outcome.durationSec);
   if (outcome.ok) {
     const note = outcome.skipped
@@ -144,10 +195,7 @@ function reportStepOutcome(record: CompletedStepRecord): void {
   if (outcome.output.length > 0) {
     process.stderr.write(`${indentMultiline(outcome.output)}\n`);
   }
-  const locations = extractFileLocations(outcome.output);
-  const locationSummary =
-    locations.length > 0 ? locations.join("  ") : "未从子进程输出中提取到具体文件路径，请查看上方输出";
-  process.stderr.write(`  涉及位置 -> ${locationSummary}\n`);
+  process.stderr.write(`  涉及位置 -> ${formatLocationSummary(locations)}\n`);
   process.stderr.write(`  怎么修 -> ${definition.howToFix}\n`);
 }
 
@@ -176,6 +224,7 @@ async function runAllSteps(
   changedExistingFiles: readonly string[],
   supervisor: ProcessGroupSupervisor,
 ): Promise<readonly CompletedStepRecord[]> {
+  const repoPrefixes = resolveRepoPrefixes(repoRoot);
   return Promise.all(
     CHECK_STEP_DEFINITIONS.map(async (definition): Promise<CompletedStepRecord> => {
       const outcome = await spawnNodeStep({
@@ -183,7 +232,8 @@ async function runAllSteps(
         supervisor,
         resolveInvocation: () => definition.resolveInvocation(repoRoot, changedExistingFiles),
       });
-      return { definition, outcome };
+      const locations = outcome.ok ? [] : extractFileLocations(outcome.output, repoPrefixes);
+      return { definition, outcome, locations };
     }),
   );
 }
@@ -205,7 +255,9 @@ function printFinalSummary(records: readonly CompletedStepRecord[], totalElapsed
     if (!item.outcome.ok) {
       const stepTime = formatSeconds(item.outcome.durationSec);
       process.stderr.write(
-        `- ${item.definition.label}（${item.outcome.detail}，耗时 ${stepTime}）— ${item.definition.howToFix}\n`,
+        `- ${item.definition.label}（${item.outcome.detail}，耗时 ${stepTime}）\n` +
+          `  涉及位置 -> ${formatLocationSummary(item.locations)}\n` +
+          `  怎么修 -> ${item.definition.howToFix}\n`,
       );
     }
   }

@@ -1,13 +1,16 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { constants } from "node:fs";
 import { access, readFile, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
+import type { Readable } from "node:stream";
 import { parseJson } from "@orca-board/contract";
 import { z } from "zod";
 import { buildCiCheckEnv } from "../../ci-guards/ci-env/ci-env.ts";
 import type { ProcessGroupSupervisor } from "./check-push-process-group.ts";
 import { formatUnknownError } from "../check-shared.ts";
+
+const STREAM_DRAIN_AFTER_EXIT_MS = 50;
 
 const PackageBinSchema = z.object({
   bin: z.union([z.string(), z.record(z.string(), z.string())]),
@@ -98,7 +101,7 @@ export async function spawnNodeStep(params: {
   });
 }
 
-function classifyCloseOutcome(
+function classifyExitOutcome(
   code: number | null,
   signal: NodeJS.Signals | null,
   output: string,
@@ -141,6 +144,50 @@ function buildLaunchErrorOutcome(err: unknown, output: string, durationSec: numb
   };
 }
 
+type ManagedChildProcess = ChildProcessByStdio<null, Readable, Readable>;
+
+function createCloseWaiter(child: ManagedChildProcess): () => Promise<void> {
+  let closed = false;
+  const waiters: Array<() => void> = [];
+  child.once("close", () => {
+    closed = true;
+    for (const notify of waiters.splice(0)) {
+      notify();
+    }
+  });
+  return () => {
+    if (closed) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolveWait) => {
+      const timer = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        resolveWait();
+      }, STREAM_DRAIN_AFTER_EXIT_MS);
+      waiters.push(() => {
+        clearTimeout(timer);
+        resolveWait();
+      });
+    });
+  };
+}
+
+async function settleChildGroupAndStreams(
+  supervisor: ProcessGroupSupervisor,
+  pgid: number | undefined,
+  waitAfterExit: () => Promise<void>,
+): Promise<void> {
+  if (pgid !== undefined) {
+    try {
+      await supervisor.settleFinishedPgid(pgid);
+    } catch (err: unknown) {
+      process.stderr.write(`[check-push] 清理子进程组异常：${formatUnknownError(err)}\n`);
+    }
+  }
+  await waitAfterExit();
+}
+
 function runManagedChild(params: {
   readonly repoRoot: string;
   readonly entry: string;
@@ -151,7 +198,7 @@ function runManagedChild(params: {
   return new Promise<StepOutcome>((resolvePromise) => {
     const child = spawn(process.execPath, [params.entry, ...params.args], {
       cwd: params.repoRoot,
-      env: buildCiCheckEnv(process.env),
+      env: { ...buildCiCheckEnv(process.env), JITI_FS_CACHE: "false" },
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
     });
@@ -168,27 +215,35 @@ function runManagedChild(params: {
       chunks.push(chunk);
     });
 
+    const waitStreamsClosed = createCloseWaiter(child);
     let settled = false;
-    const finish = (buildOutcome: (output: string, durationSec: number) => StepOutcome): void => {
+    const finish = (
+      waitAfterCleanup: () => Promise<void>,
+      buildOutcome: (output: string, durationSec: number) => StepOutcome,
+    ): void => {
       if (settled) return;
       settled = true;
-      const output = Buffer.concat(chunks).toString("utf8").trim();
-      const durationSec = (performance.now() - params.startedAt) / 1000;
       const finalize = (): void => {
+        const output = Buffer.concat(chunks).toString("utf8").trim();
+        const durationSec = (performance.now() - params.startedAt) / 1000;
         resolvePromise(buildOutcome(output, durationSec));
       };
-      if (pgid === undefined) {
-        finalize();
-        return;
-      }
-      params.supervisor.settleFinishedPgid(pgid).then(finalize, finalize);
+      settleChildGroupAndStreams(params.supervisor, pgid, waitAfterCleanup).then(
+        finalize,
+        (err: unknown) => {
+          process.stderr.write(`[check-push] 收尾子进程异常：${formatUnknownError(err)}\n`);
+          finalize();
+        },
+      );
     };
 
     child.on("error", (err) => {
-      finish((output, durationSec) => buildLaunchErrorOutcome(err, output, durationSec));
+      child.stdout.destroy();
+      child.stderr.destroy();
+      finish(() => Promise.resolve(), (output, durationSec) => buildLaunchErrorOutcome(err, output, durationSec));
     });
-    child.on("close", (code, signal) => {
-      finish((output, durationSec) => classifyCloseOutcome(code, signal, output, durationSec));
+    child.on("exit", (code, signal) => {
+      finish(waitStreamsClosed, (output, durationSec) => classifyExitOutcome(code, signal, output, durationSec));
     });
   });
 }
