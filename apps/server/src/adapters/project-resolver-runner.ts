@@ -1,7 +1,6 @@
-import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { Readable } from "node:stream";
 import {
   LOCAL_MACHINE_CODE,
   OTHER_PROJECT_SUMMARY,
@@ -73,7 +72,7 @@ function collectLocalGitText(chunks: readonly Buffer[]): string {
 }
 
 function attachLocalGitOutput(
-  child: ChildProcessByStdio<null, Readable, Readable>,
+  child: ChildProcess,
   state: LocalGitOutputState,
   onOverflow: () => void,
 ): void {
@@ -93,8 +92,8 @@ function attachLocalGitOutput(
       state.stderrBytes = nextBytes;
     }
   };
-  child.stdout.on("data", (chunk: Buffer) => { push("stdout", chunk); });
-  child.stderr.on("data", (chunk: Buffer) => { push("stderr", chunk); });
+  child.stdout?.on("data", (chunk: Buffer) => { push("stdout", chunk); });
+  child.stderr?.on("data", (chunk: Buffer) => { push("stderr", chunk); });
 }
 
 interface LocalGitCloseContext {
@@ -124,7 +123,7 @@ function resolveLocalGitCloseOutcome(ctx: LocalGitCloseContext): GitCommandOutco
   return { ok: true, stdout: collectLocalGitText(ctx.state.stdoutChunks).trim() };
 }
 
-function spawnLocalGitChild(cwd: string, args: readonly string[]): ChildProcessByStdio<null, Readable, Readable> {
+function spawnLocalGitChild(cwd: string, args: readonly string[]): ChildProcess {
   return spawn("git", ["-C", cwd, ...args], {
     // Own process group so SIGTERM/SIGKILL also stops wrapper scripts and helper subprocesses.
     detached: process.platform !== "win32",
@@ -135,7 +134,7 @@ function spawnLocalGitChild(cwd: string, args: readonly string[]): ChildProcessB
 }
 
 function runLocalGitProcess(
-  child: ChildProcessByStdio<null, Readable, Readable>,
+  child: ChildProcess,
   args: readonly string[],
   signal: AbortSignal | undefined,
   startedMs: number,
@@ -150,8 +149,8 @@ function runLocalGitProcess(
     let timedOut = false;
     let terminating = false;
     let sigkillTimer: NodeJS.Timeout | null = null;
-    const clearSigkill = (): void => {
-      if (sigkillTimer !== null) {
+    const clearSigkillIfGroupGone = (): void => {
+      if (sigkillTimer !== null && !processGroupHasMembers(child.pid)) {
         clearTimeout(sigkillTimer);
         sigkillTimer = null;
       }
@@ -164,7 +163,7 @@ function runLocalGitProcess(
       if (!exited || processGroupHasMembers(child.pid)) {
         sigkillTimer = setTimeout(() => {
           sigkillTimer = null;
-          if (!finished && (!exited || processGroupHasMembers(child.pid))) {
+          if (!exited || processGroupHasMembers(child.pid)) {
             sendProcessGroupSignal(child.pid, "SIGKILL", exited);
           }
         }, LOCAL_GIT_SIGKILL_GRACE_MS);
@@ -175,7 +174,7 @@ function runLocalGitProcess(
       if (finished) return;
       finished = true;
       clearTimeout(timeoutTimer);
-      clearSigkill();
+      clearSigkillIfGroupGone();
       signal?.removeEventListener("abort", onAbort);
       resolvePromise(outcome);
     };
@@ -194,7 +193,7 @@ function runLocalGitProcess(
     attachLocalGitOutput(child, state, terminate);
     child.once("exit", () => {
       exited = true;
-      if (!processGroupHasMembers(child.pid)) clearSigkill();
+      clearSigkillIfGroupGone();
     });
     child.once("error", (err: Error) => {
       if (child.pid === undefined) {
@@ -220,7 +219,7 @@ export function defaultRunLocalGit(
     return Promise.resolve(abortedCommandOutcome("local", 0));
   }
   const startedMs = Date.now();
-  let child: ChildProcessByStdio<null, Readable, Readable>;
+  let child: ChildProcess;
   try {
     child = spawnLocalGitChild(cwd, args);
   } catch (err: unknown) {
