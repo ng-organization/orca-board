@@ -1,0 +1,159 @@
+export interface PlainTextSegment {
+  readonly kind: "text" | "url";
+  readonly value: string;
+}
+
+const HTTP_SCHEME_PREFIX = /^https?:\/\//iu;
+const HTTP_SCHEME_START_RE = /https?:\/\//giu;
+const HIDDEN_OR_CONTROL_CHAR_RE = /[\p{Cc}\p{Cf}]/u;
+const HARD_STOP_CHAR_RE =
+  /[\s<>"'`\p{Pi}\p{Pf}\u00b7\u2013-\u2015\u2026\u3000-\u303f\uff00-\uffef\u3040-\u30ff\uac00-\ud7af]/u;
+const HAN_CHAR_RE = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/u;
+const TRAILING_ASCII_PUNCT_RE = /[.,;:!?*_~]/u;
+const UNICODE_PUNCT_RE = /\p{P}/u;
+
+function countChar(text: string, ch: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === ch) count += 1;
+  }
+  return count;
+}
+
+function isUnmatchedClosingBracket(text: string, ch: string): boolean {
+  if (ch === ")") return countChar(text, ")") > countChar(text, "(");
+  if (ch === "]") return countChar(text, "]") > countChar(text, "[");
+  if (ch === "}") return countChar(text, "}") > countChar(text, "{");
+  return false;
+}
+
+function isTrailingUrlPunctuation(text: string, ch: string): boolean {
+  if (TRAILING_ASCII_PUNCT_RE.test(ch)) return true;
+  if (isUnmatchedClosingBracket(text, ch)) return true;
+  const code = ch.codePointAt(0) ?? 0;
+  return code > 0x7f && UNICODE_PUNCT_RE.test(ch);
+}
+
+function trimTrailingUrlPunctuation(raw: string): string {
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw[end - 1];
+    if (ch === undefined || !isTrailingUrlPunctuation(raw.slice(0, end), ch)) break;
+    end -= 1;
+  }
+  return raw.slice(0, end);
+}
+
+function isSafePlainTextHttpUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (
+    trimmed.length === 0 ||
+    HIDDEN_OR_CONTROL_CHAR_RE.test(trimmed) ||
+    !HTTP_SCHEME_PREFIX.test(trimmed) ||
+    /^https?:\/\/[/?#\\]/iu.test(trimmed)
+  ) {
+    return false;
+  }
+  const authority = /^https?:\/\/([^/?#\\]*)/iu.exec(trimmed)?.[1] ?? "";
+  if (authority.includes("@")) return false;
+  const parsed = URL.parse(trimmed);
+  if (parsed === null || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return false;
+  return parsed.hostname.length > 0 && !/^\.+$/u.test(parsed.hostname);
+}
+
+function pushTextSegment(segments: PlainTextSegment[], value: string): void {
+  if (value.length === 0) return;
+  const last = segments.at(-1);
+  if (last?.kind === "text") {
+    segments[segments.length - 1] = { kind: "text", value: `${last.value}${value}` };
+  } else {
+    segments.push({ kind: "text", value });
+  }
+}
+
+interface UrlScanState {
+  seenRootSlash: boolean;
+  hasPathSegment: boolean;
+  inQueryOrHash: boolean;
+  inAllowedHan: boolean;
+  prevChar: string;
+}
+
+function advanceUrlScanState(state: UrlScanState, ch: string): boolean {
+  if (HARD_STOP_CHAR_RE.test(ch)) return false;
+  if (HAN_CHAR_RE.test(ch)) {
+    const canStartHan = (state.prevChar === "/" && state.hasPathSegment) || state.prevChar === "=";
+    if (!state.inAllowedHan && !canStartHan) return false;
+    state.inAllowedHan = true;
+  } else {
+    state.inAllowedHan = false;
+    updateNonHanScanState(state, ch);
+  }
+  state.prevChar = ch;
+  return true;
+}
+
+function updateNonHanScanState(state: UrlScanState, ch: string): void {
+  if (ch === "?" || ch === "#") {
+    state.inQueryOrHash = true;
+    return;
+  }
+  if (state.inQueryOrHash) return;
+  if (ch === "/") {
+    state.seenRootSlash = true;
+  } else if (state.seenRootSlash) {
+    state.hasPathSegment = true;
+  }
+}
+
+/**
+ * Scans forward from after `http(s)://` to find the end of a bare URL.
+ * Stops at whitespace, CJK/fullwidth punctuation, and quotes. Allows Han characters
+ * only immediately after a non-root `/` (one with a preceding path segment) or `=`,
+ * continuing across consecutive Han characters.
+ */
+function scanPlainTextUrlEnd(text: string, schemeEnd: number): number {
+  const state: UrlScanState = {
+    seenRootSlash: false,
+    hasPathSegment: false,
+    inQueryOrHash: false,
+    inAllowedHan: false,
+    prevChar: "",
+  };
+  let i = schemeEnd;
+  while (i < text.length) {
+    const ch = String.fromCodePoint(text.codePointAt(i) ?? 0);
+    if (!advanceUrlScanState(state, ch)) break;
+    i += ch.length;
+  }
+  return i;
+}
+
+/** Splits plain text into literal text and validated http/https URL segments without parsing Markdown. */
+export function splitPlainTextHttpUrls(
+  text: string,
+  wrapOffsets?: readonly number[],
+): readonly PlainTextSegment[] {
+  const wrapSet = wrapOffsets !== undefined && wrapOffsets.length > 0 ? new Set(wrapOffsets) : null;
+  const segments: PlainTextSegment[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(HTTP_SCHEME_START_RE)) {
+    const start = match.index;
+    if (start < cursor) continue;
+    const prevChar = start > 0 ? text.charAt(start - 1) : "";
+    if (/[A-Za-z0-9]/u.test(prevChar)) continue;
+    const schemeEnd = start + match[0].length;
+    const rawEnd = scanPlainTextUrlEnd(text, schemeEnd);
+    if (rawEnd <= schemeEnd) continue;
+    const rawMatch = text.slice(start, rawEnd);
+    const candidate = trimTrailingUrlPunctuation(rawMatch);
+    const end = start + candidate.length;
+    if (wrapSet?.has(rawEnd) === true) continue;
+    if (!isSafePlainTextHttpUrl(candidate)) continue;
+    pushTextSegment(segments, text.slice(cursor, start));
+    segments.push({ kind: "url", value: candidate });
+    cursor = end;
+  }
+  pushTextSegment(segments, text.slice(cursor));
+  return segments;
+}
