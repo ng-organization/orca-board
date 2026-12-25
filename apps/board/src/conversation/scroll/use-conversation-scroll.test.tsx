@@ -706,3 +706,40 @@ it("空对话页收到排队更新，不冒「有新消息」", () => {
   sync();
   expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
 });
+
+it("停跟期间键盘收起后划回贴底阈值内，基线重置并继续跟到底", () => {
+  const { store, scroller, setClientHeight, setScrollHeight, sync } = mountAtBottom();
+  setClientHeight(300);
+  scroller.scrollTop = 300;
+  fireEvent.scroll(scroller);
+
+  scroller.scrollTop = 100;
+  fireEvent.scroll(scroller);
+
+  setClientHeight(400);
+  scroller.scrollTop = 180;
+  fireEvent.scroll(scroller);
+
+  setScrollHeight(750);
+  appendRunningTool(store, 2, "t-after-return");
+  sync();
+  expect(scroller.scrollTop).toBe(750);
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
+});
+
+it("可视区未变时静默上翻后内容悄悄长高，仍保留上翻水位且累计超 64px 不拽回", async () => {
+  const view = mountExpandedToolAtBottom();
+  const startTop = view.bottomTop();
+  const marker = document.createElement("span");
+  view.scroller.appendChild(marker);
+  await Promise.resolve();
+  view.scroller.scrollTop = startTop - 40;
+  view.setHeight(120);
+  marker.setAttribute("data-grow", "1");
+  await Promise.resolve();
+  const targetTop = startTop - 80;
+  view.scroller.scrollTop = targetTop;
+  view.pushReplyWithoutScroll(2, 120);
+  expect(view.scroller.scrollTop).toBe(targetTop);
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).not.toBeNull();
+});

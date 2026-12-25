@@ -9,6 +9,7 @@ import type { ConversationStoreSnapshot } from "../session/conversation-store.ts
 import type { LoadOlderCallbacks } from "../session/use-conversation.ts";
 import {
   advanceBaseline,
+  seenPosition,
   useSelectionScrollPause,
   type SeenPosition,
   type SelectionScrollPause,
@@ -112,7 +113,7 @@ function useAppendAndForceScroll(params: {
     const wasNearBottom = nearBottomRef.current;
     if (stillFollowsBottom(el, nearBottomRef, lastSeenRef) && initialScrolledRef.current) {
       selectionPause.followOrPause(el);
-    } else if (appended || (contentUpdated && wasNearBottom)) {
+    } else if (appended || (contentUpdated && wasNearBottom && initialScrolledRef.current)) {
       onUnseenChange(true);
     }
   }, [
@@ -190,8 +191,12 @@ function useScrollActionHandlers(params: {
         ? lastClientHeightRef.current
         : el.clientHeight;
     const isNearBottom = el.scrollHeight - el.scrollTop - effectiveHeight <= NEAR_BOTTOM_THRESHOLD_PX;
+    const wasNearBottom = nearBottomRef.current;
     const { isNear, shouldClearUnseen } = selectionPause.reconcileScroll(el, isNearBottom, nextSeen, NEAR_BOTTOM_THRESHOLD_PX);
     nearBottomRef.current = isNear;
+    if (!wasNearBottom && isNear) {
+      lastSeenRef.current = seenPosition(el);
+    }
     if (shouldClearUnseen) setHasUnseenNew(false);
     if (el.scrollTop <= AUTO_LOAD_OLDER_THRESHOLD_PX && hasMoreOlder && !loadingOlder) {
       triggerLoadOlder();
