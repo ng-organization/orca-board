@@ -219,3 +219,30 @@ it("抓埋错（把一直是旧的高度当真）与真键盘保留：无焦点�
   });
   expect([readKeyboardFlag(), keyBarHasSafeBottom()]).toEqual(["true", false]);
 });
+
+it("回到前台时还没有页面订阅键盘状态，之后进终端页：旧高度一直不变、没焦点，不当键盘开着", () => {
+  vi.useFakeTimers();
+  const { vv, setVisibility } = installTerminalGlobals();
+  vv.height = SHRUNK_TERMINAL_PX;
+  act(() => {
+    setVisibility("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    setVisibility("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(3_500);
+  });
+  render(<TerminalViewportProbe />);
+  act(() => { vi.advanceTimersByTime(3_500); });
+  expect([readKeyboardFlag(), keyBarHasSafeBottom()]).toEqual(["false", true]);
+});
+
+it("回到前台时焦点还在输入代理、之后才离开，系统一直给旧数：不当键盘开着，按键栏保留底部安全区", () => {
+  const scene = mountTerminalScene();
+  act(() => {
+    scene.wake("visibilitychange");
+    vi.advanceTimersByTime(3_500);
+    scene.proxy.blur();
+    vi.advanceTimersByTime(3_500);
+  });
+  expect([readKeyboardFlag(), keyBarHasSafeBottom()]).toEqual(["false", true]);
+});

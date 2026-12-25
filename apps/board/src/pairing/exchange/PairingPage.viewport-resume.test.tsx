@@ -164,7 +164,7 @@ it.each(["visibilitychange", "pageshow"] as const)(
 );
 
 it.each(PAIRING_RESUMES)(
-  "延迟恢复（%s）：回来后无 resize，高度在前两帧仍为 520、隔 550ms 才变为 844，配对页最后把 scrollY 归零",
+  "延迟恢复（%s）：回来后无 resize，高度在前两帧仍为 520、隔 550ms 才变为 844、系统这时又把页面顶上去，配对页最后仍把 scrollY 归零",
   (kind) => {
     const scene = bootPairingScrollScene();
     act(() => {
@@ -172,6 +172,7 @@ it.each(PAIRING_RESUMES)(
       vi.advanceTimersByTime(48);
       vi.advanceTimersByTime(550);
       scene.vv.height = PAIRING_FULL_PX;
+      scene.setScrollY(KEYBOARD_PUSH_Y);
       vi.advanceTimersByTime(3_000);
     });
     expect(window.scrollY).toBe(0);
@@ -198,4 +199,16 @@ it("键盘真开着且焦点仍在输入框、或正在双指放大时回到前�
     vi.advanceTimersByTime(3_500);
   });
   expect([window.scrollY, scene.scrollCalls]).toEqual([KEYBOARD_PUSH_Y, []]);
+});
+
+it("回到前台时焦点还在短码框、之后才离开，系统一直给旧数：被键盘顶上去的滚动偏移仍归零", () => {
+  const scene = bootPairingScrollScene();
+  act(() => {
+    scene.shortCodeBox.focus();
+    scene.resume("visibilitychange");
+    vi.advanceTimersByTime(3_500);
+    scene.shortCodeBox.blur();
+    vi.advanceTimersByTime(3_500);
+  });
+  expect(window.scrollY).toBe(0);
 });
