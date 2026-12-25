@@ -31,6 +31,6 @@ describe("密钥名单整份交给沙箱设置", () => {
     });
     expect(missing).toEqual([]);
     expect(credentialFiles).toEqual(expect.arrayContaining(["/**/.env", "/**/.claude.json", "/**/.claude.json.*", "/**/.credentials.json", "/**/role-credential.json"]));
-    expect(exceptedSecrets).toEqual({ denyRead: ["/**/.env.*"], allowRead: ["/**/.env.example", "/**/.env.sample", "/**/.env.template"] });
+    expect(exceptedSecrets).toEqual({ denyRead: ["/**/.env*"], allowRead: ["/**/.env.example", "/**/.env.sample", "/**/.env.template"] });
   });
 });

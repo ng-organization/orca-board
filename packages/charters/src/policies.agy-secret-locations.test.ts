@@ -25,6 +25,14 @@ type Located = readonly [label: string, path: string];
 const TOOL_POLICIES: readonly ToolPolicy[] = ["read_only", "verifier", "worker"];
 const ENV_EXAMPLES: readonly string[] = [".env.example", ".env.sample", ".env.template"];
 
+const UNSUPPORTED_AGY_RULES: readonly string[] = [
+  "read_file(~/.ssh)", "write_file(~/repo)", "read_file(/h/.ssh/**)", "read_file(/h/.env.*)",
+  "read_file(/**/.env)", "read_file(//**/.env)", "read_file(/h/.env?)", "read_file(/h/.env[a-z])",
+  "read_file(/h/{.ssh,.aws})", "read_file(regex:/h/\\.env.*)", "read_file(.env)", "write_file(src)",
+  "read_file(/h/../etc/passwd)", "read_file(/h//secret)", "Read(/h/.ssh)", "Grep(/h/.ssh)",
+  "Glob(/h/.ssh)", "edit_file(*)", "find_by_name(*)", "grep_search(*)",
+];
+
 describe("验收用的 agy 匹配函数自己先对（#1458）", () => {
   it.each<readonly [AgySettings, AgyFileAction, string, AgyVerdict]>([
     [makeAgySettings({ deny: ["read_file(/h/.ssh)"] }), "read_file", "/h/.ssh/id_ed25519", "deny"],
@@ -41,31 +49,23 @@ describe("验收用的 agy 匹配函数自己先对（#1458）", () => {
     expect(judgeAgySettings(settings, ["/w/repo"], action, target)).toBe(expected);
   });
 
-  it.each([
-    "read_file(~/.ssh)",
-    "write_file(~/repo)",
-    "read_file(/h/.ssh/**)",
-    "read_file(/h/.env.*)",
-    "read_file(/**/.env)",
-    "read_file(//**/.env)",
-    "read_file(/h/.env?)",
-    "read_file(/h/.env[a-z])",
-    "read_file(/h/{.ssh,.aws})",
-    "read_file(regex:/h/\\.env.*)",
-    "read_file(.env)",
-    "write_file(src)",
-    "read_file(/h/../etc/passwd)",
-    "read_file(/h//secret)",
-    "Read(/h/.ssh)",
-    "Grep(/h/.ssh)",
-    "Glob(/h/.ssh)",
-    "edit_file(*)",
-    "find_by_name(*)",
-    "grep_search(*)",
-  ])("拿不准或 agy 不认的写法 %s 直接报错，不当成盖住了", (badRule) => {
+  it.each(UNSUPPORTED_AGY_RULES)("拿不准或 agy 不认的写法 %s 直接报错，不当成盖住了", (badRule) => {
     expect(() =>
       judgeAgySettings(makeAgySettings({ deny: [badRule] }), ["/w/repo"], "read_file", "/h/.ssh/id_rsa"),
     ).toThrow("Unsupported rule");
+  });
+
+  it("磁盘上真有带方括号的名字时按字面路径认，同目录写字符区间通配照旧报错", () => {
+    withTempWorld((world) => {
+      const literalBracketFile = `${world.cwd}/.env[1]`;
+      world.touch(literalBracketFile);
+      const settings = makeAgySettings({ deny: [`read_file(${literalBracketFile})`] });
+      expect(judgeAgySettings(settings, [world.cwd], "read_file", literalBracketFile)).toBe("deny");
+      expect(judgeAgySettings(settings, [world.cwd], "read_file", `${world.cwd}/.env1`)).toBe("allow");
+      expect(() =>
+        judgeAgySettings(makeAgySettings({ deny: [`read_file(${world.cwd}/.env[0-9])`] }), [world.cwd], "read_file", literalBracketFile),
+      ).toThrow("Unsupported rule");
+    });
   });
 
   it("标准 6 自检：去一处禁止、漏一种角色、或把验收写放回 write_file(*)，判定结果都会当场翻转", () => {
@@ -151,25 +151,39 @@ function isExpectedSecretEnvName(fileName: string): boolean {
   return lower.startsWith(".env") && !ENV_EXAMPLES.includes(lower);
 }
 
+/** Mac 默认文件系统不分大小写只保首次创建名，同小写名拆批落盘才能真测到大写与混写文件名。 */
+function partitionCaseDisjointBatches(names: readonly string[]): readonly (readonly string[])[] {
+  const batches: string[][] = [];
+  for (const name of names) {
+    const lower = name.toLowerCase();
+    const target = batches.find((batch) => !batch.some((item) => item.toLowerCase() === lower));
+    if (target !== undefined) target.push(name);
+    else batches.push([name]);
+  }
+  return batches;
+}
+
 describe("性质二：任何文件名对 .env 前缀的划分，Claude 与 agy 两家三种角色一致（#1458）", () => {
   it.each(TOOL_POLICIES)("权限档 %s：整批样本在根目录与子目录上两家判定都等于「.env 开头且非三样例」", (toolPolicy) => {
-    withTempWorld((world) => {
-      const dirs = [world.cwd, join(world.cwd, "apps/web")];
-      const allFiles = dirs.flatMap((dir) => ENV_BATCH_CANDIDATES.map((name) => ({ name, path: join(dir, name) })));
-      world.touch(...allFiles.map((entry) => entry.path));
-      const agyRendered = world.renderAgy(toolPolicy);
-      const claudeDeny = world.renderClaudeDeny(toolPolicy);
+    const mismatches = partitionCaseDisjointBatches(ENV_BATCH_CANDIDATES).flatMap((batch) =>
+      withTempWorld((world) => {
+        const dirs = [world.cwd, join(world.cwd, "apps/web")];
+        const batchFiles = dirs.flatMap((dir) => batch.map((name) => ({ name, path: join(dir, name) })));
+        world.touch(...batchFiles.map((entry) => entry.path));
+        const agyRendered = world.renderAgy(toolPolicy);
+        const claudeDeny = world.renderClaudeDeny(toolPolicy);
 
-      const mismatches = allFiles.flatMap(({ name, path }) => {
-        const expected = isExpectedSecretEnvName(name);
-        const claudeBlocked = claudeDenyMatches(claudeDeny, world.home, path);
-        const agyBlocked = agyCoveringDenyRules(agyRendered, path).length > 0;
-        return claudeBlocked === expected && agyBlocked === expected
-          ? []
-          : [`${name} (${path}): expected=${String(expected)} claude=${String(claudeBlocked)} agy=${String(agyBlocked)}`];
-      });
-      expect(mismatches).toEqual([]);
-    });
+        return batchFiles.flatMap(({ name, path }) => {
+          const expected = isExpectedSecretEnvName(name);
+          const claudeBlocked = claudeDenyMatches(claudeDeny, world.home, path);
+          const agyBlocked = agyCoveringDenyRules(agyRendered, path).length > 0;
+          return claudeBlocked === expected && agyBlocked === expected
+            ? []
+            : [`${name} (${path}): expected=${String(expected)} claude=${String(claudeBlocked)} agy=${String(agyBlocked)}`];
+        });
+      }),
+    );
+    expect(mismatches).toEqual([]);
   });
 });
 

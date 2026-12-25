@@ -1,5 +1,8 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, posix } from "node:path";
 import { parseJson, type AiProgramEntry, type RoleEntry, type ToolPolicy } from "@orca-board/contract";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { renderRoleLaunchAssets } from "./index.ts";
 
@@ -31,6 +34,46 @@ const PROGRAM: AiProgramEntry = {
 };
 
 const ROLES: readonly ToolPolicy[] = ["read_only", "verifier", "worker"];
+type EnvKey = "HOME" | "XDG_CONFIG_HOME" | "XDG_DATA_HOME" | "CLAUDE_CONFIG_DIR" | "ORCA_HOME";
+const ENV_KEYS: readonly EnvKey[] = ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR", "ORCA_HOME"];
+
+let tempRoot = "";
+let workCwd = "/workspace/repo";
+let roleDir = "/private/role";
+let outsideDir = "/outside";
+const savedEnv = new Map<EnvKey, string | undefined>();
+
+function setEnvKey(key: EnvKey, val: string | undefined): void {
+  if (val !== undefined) {
+    process.env[key] = val;
+    return;
+  }
+  if (key === "HOME") delete process.env["HOME"];
+  else if (key === "XDG_CONFIG_HOME") delete process.env["XDG_CONFIG_HOME"];
+  else if (key === "XDG_DATA_HOME") delete process.env["XDG_DATA_HOME"];
+  else if (key === "CLAUDE_CONFIG_DIR") delete process.env["CLAUDE_CONFIG_DIR"];
+  else delete process.env["ORCA_HOME"];
+}
+
+beforeAll(() => {
+  tempRoot = realpathSync(mkdtempSync(join(tmpdir(), "orca-1463-")));
+  const home = join(tempRoot, "home");
+  workCwd = join(home, "workspace/repo");
+  roleDir = join(tempRoot, "role");
+  outsideDir = join(tempRoot, "outside");
+  for (const dir of [home, workCwd, roleDir, outsideDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const key of ENV_KEYS) savedEnv.set(key, process.env[key]);
+  setEnvKey("HOME", home);
+  setEnvKey("XDG_CONFIG_HOME", join(home, ".config"));
+  setEnvKey("XDG_DATA_HOME", join(home, ".local/share"));
+  setEnvKey("CLAUDE_CONFIG_DIR", undefined);
+  setEnvKey("ORCA_HOME", undefined);
+});
+
+afterAll(() => {
+  for (const [key, val] of savedEnv) setEnvKey(key, val);
+  if (tempRoot !== "") rmSync(tempRoot, { recursive: true, force: true });
+});
 
 /** `extra` 走展开传进去：`agyHooks` 从类型里去掉以后，这份测试照样编得过。 */
 function renderSettings(toolPolicy: ToolPolicy, extra: Readonly<Record<string, unknown>> = {}): z.infer<typeof SettingsSchema> {
@@ -50,9 +93,9 @@ function renderSettings(toolPolicy: ToolPolicy, extra: Readonly<Record<string, u
   const input = {
     role,
     program: PROGRAM,
-    roleDirPath: "/private/role",
-    settingsFilePath: "/private/role/settings.json",
-    cwd: "/workspace/repo",
+    roleDirPath: roleDir,
+    settingsFilePath: `${roleDir}/settings.json`,
+    cwd: workCwd,
     ...extra,
   };
   return parseJson(renderRoleLaunchAssets(input).settingsJson, SettingsSchema);
@@ -127,13 +170,30 @@ function judgeCommand(settings: z.infer<typeof SettingsSchema>, raw: string): Ve
   return !line.wholeLineOnly && line.segments.every((words) => covers(allowRules, words)) ? "放行" : "问人";
 }
 
-/** 改文件只看整类规则；没写规则是「问人」，工作目录里由 agy 自己的默认处理。 */
-function judgeWrite(settings: z.infer<typeof SettingsSchema>): Verdict {
-  const { allow, deny } = settings.permissions;
-  const coversAll = (rules: readonly string[]): boolean =>
-    rules.map(splitRule).some((rule) => rule.action === "write_file" && rule.target === "*");
-  if (coversAll(deny)) return "拒绝";
-  return coversAll(allow) ? "放行" : "问人";
+function matchesWritePath(target: string, raw: string, filePath: string): boolean {
+  if (target === "*") return true;
+  if (!target.startsWith("/") || target.startsWith("//") || target.startsWith("regex:") || /[*?[\]{}!]/u.test(target)) {
+    throw new Error(`认不得的规则：${raw}`);
+  }
+  const base = target.length > 1 && target.endsWith("/") ? target.slice(0, -1) : target;
+  if (base !== "/" && base.slice(1).split("/").some((part) => part === "" || part === "." || part === "..")) {
+    throw new Error(`认不得的规则：${raw}`);
+  }
+  const normalized = posix.resolve(filePath);
+  return base === "/" || normalized === base || normalized.startsWith(`${base}/`);
+}
+
+/** 改文件按目标路径对规则：拒绝（含 read_file 禁止）压过问人，问人压过放行；没写规则是「问人」。 */
+function judgeWrite(settings: z.infer<typeof SettingsSchema>, filePath: string): Verdict {
+  const { allow, ask, deny } = settings.permissions;
+  const compile = (rules: readonly string[], includeRead: boolean): readonly ((p: string) => boolean)[] =>
+    rules.map((raw) => ({ raw, ...splitRule(raw) }))
+      .filter(({ action }) => action === "write_file" || (includeRead && action === "read_file"))
+      .map(({ raw, target }) => (p: string) => matchesWritePath(target, raw, p));
+  const [allowRules, askRules, denyRules] = [compile(allow, false), compile(ask, false), compile(deny, true)];
+  if (denyRules.some((fn) => fn(filePath))) return "拒绝";
+  if (askRules.some((fn) => fn(filePath))) return "问人";
+  return allowRules.some((fn) => fn(filePath)) ? "放行" : "问人";
 }
 
 /** 判断函数报的错写进结果里，让用例红在断言上，一眼看到是哪条规则。 */
@@ -220,7 +280,9 @@ describe("#1463 只读角色", () => {
   });
 
   it("改文件直接拒绝", () => {
-    expect(outcome(() => judgeWrite(renderSettings("read_only")))).toBe("拒绝");
+    const settings = renderSettings("read_only");
+    const targets = [`${workCwd}/src/a.ts`, `${outsideDir}/out.txt`];
+    expect(targets.map((path) => [path, outcome(() => judgeWrite(settings, path))])).toEqual(all(targets, "拒绝"));
   });
 });
 
@@ -231,7 +293,11 @@ describe("#1463 验收角色", () => {
       "pnpm run test", "pnpm run test:unit packages/charters", "pnpm test && orca status",
     ];
     expect(judgeAll("verifier", commands)).toEqual(all(commands, "放行"));
-    expect(outcome(() => judgeWrite(renderSettings("verifier")))).toBe("放行");
+    const settings = renderSettings("verifier");
+    const insideTargets = [`${workCwd}/a.test.ts`, `${workCwd}/packages/charters/src/a.test.ts`];
+    const outsideTargets = [`${outsideDir}/out.txt`, `${workCwd}-other/a.test.ts`, `${roleDir}/role-settings.json`];
+    expect(insideTargets.map((path) => [path, outcome(() => judgeWrite(settings, path))])).toEqual(all(insideTargets, "放行"));
+    expect(outsideTargets.map((path) => [path, outcome(() => judgeWrite(settings, path))])).toEqual(all(outsideTargets, "问人"));
   });
 
   it("别的命令，和藏在跑测试后面的命令，都问人", () => {
@@ -316,5 +382,15 @@ describe("判断函数自己", () => {
     expect(judgeCommand(withAllow("command(git push)"), "git push --force")).toBe("放行");
     expect(judgeCommand(withAllow("command(git push)"), "git pushx")).toBe("问人");
     expect(judgeCommand(withAllow("command(regex:pnpm test.*)"), "pnpm test $(touch a)")).toBe("放行");
+  });
+
+  it("写文件按目录边界比；不认通配、~ 和相对路径", () => {
+    const scoped = withAllow("write_file(/workspace/repo)");
+    expect(judgeWrite(scoped, "/workspace/repo/src/a.ts")).toBe("放行");
+    expect(judgeWrite(scoped, "/workspace/repo-other/a.ts")).toBe("问人");
+    expect(judgeWrite(scoped, "/outside/a.ts")).toBe("问人");
+    for (const bad of ["write_file(~/repo)", "write_file(/workspace/repo/*)", "write_file(src/a.ts)", "write_file(/workspace/../etc)"]) {
+      expect(() => judgeWrite(withAllow(bad), "/workspace/repo/a.ts")).toThrow("认不得的规则");
+    }
   });
 });

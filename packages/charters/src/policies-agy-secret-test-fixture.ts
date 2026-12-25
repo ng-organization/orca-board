@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { parseJson, type AiProgramEntry, type RoleEntry, type ToolPolicy } from "@orca-board/contract";
@@ -45,18 +45,33 @@ function splitAgyRule(rule: string): { readonly action: string; readonly target:
   return { action, target };
 }
 
+function isLiteralPathOnDisk(targetPath: string): boolean {
+  if (/[*?]/u.test(targetPath)) return false;
+  try {
+    lstatSync(targetPath);
+    return true;
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err) return false;
+    throw err;
+  }
+}
+
+function hasInvalidPathSegments(trimmed: string): boolean {
+  return trimmed !== "/" && trimmed.slice(1).split("/").some((seg) => seg === "" || seg === "." || seg === "..");
+}
+
 function parseAgyFileTarget(target: string, rule: string): (filePath: string) => boolean {
   if (target === "*") return () => true;
-  if (target.startsWith("~") || target.startsWith("regex:") || /[*?[\]{}!]/u.test(target)) {
+  if (target.startsWith("~") || target.startsWith("regex:")) {
     throw unsupportedRule(rule, "agy file rules do not support ~, wildcards, or regex:");
   }
   if (!target.startsWith("/") || target.startsWith("//")) {
     throw unsupportedRule(rule, "agy file rules require a single-slash absolute path");
   }
   const trimmed = target.length > 1 && target.endsWith("/") ? target.slice(0, -1) : target;
-  const segments = trimmed.slice(1).split("/");
-  if (trimmed !== "/" && segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
-    throw unsupportedRule(rule, "path contains empty, ., or .. segments");
+  if (hasInvalidPathSegments(trimmed)) throw unsupportedRule(rule, "path contains empty, ., or .. segments");
+  if (/[*?[\]{}!]/u.test(trimmed) && !isLiteralPathOnDisk(trimmed)) {
+    throw unsupportedRule(rule, "agy file rules do not support ~, wildcards, or regex:");
   }
   return (filePath: string): boolean => {
     const resolved = posix.resolve(filePath);

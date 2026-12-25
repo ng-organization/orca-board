@@ -3,6 +3,7 @@ import {
   type AiProgramEntry,
   type RoleEntry,
 } from "@orca-board/contract";
+import { SECRET_LOCATIONS } from "@orca-board/host-runtime";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { CLAUDE_SECRET_READ_DENY } from "./claude-read-deny.ts";
@@ -15,6 +16,7 @@ import {
   renderRoleLaunchAssets,
   validateCharterText,
 } from "./index.ts";
+import { withTempWorld } from "./policies-agy-secret-test-fixture.ts";
 
 const SettingsDocSchema = z.record(z.string(), z.unknown());
 
@@ -167,30 +169,41 @@ describe("packages/charters agy rendering", () => {
   });
 });
 
+function expectedEmptyWorldAgySecretDeny(home: string, roleDir: string): readonly string[] {
+  const targets = [
+    ...SECRET_LOCATIONS.flatMap((loc) => (loc.kind === "file_name" ? [] : [`${home}/${loc.path}`])),
+    `${roleDir}/hook-credential.json`,
+    `${roleDir}/role-credential.json`,
+  ];
+  return [...new Set(targets)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((path) => `read_file(${path})`);
+}
+
 describe("renderRoleLaunchAssets verifier tool permissions", () => {
   it("allows verifier to write acceptance tests in unattended agy and claude modes while denying git push", () => {
     const agyProgram = makeProgram("agy", "builtin:agy", "cli");
-    const agyVerifier = renderRoleLaunchAssets({
-      role: makeRole("verifier", agyProgram, "Gemini 4 Carbon (High)", {
-        layer: 1,
-        toolPolicy: "verifier",
-      }),
-      program: agyProgram,
-      roleDirPath: "/private/zzzz-orca-role-3",
-      settingsFilePath: "/private/zzzz-orca-role-3/settings.json",
-      cwd: "/workspace/repo",
+    withTempWorld((world) => {
+      const agyVerifier = renderRoleLaunchAssets({
+        role: makeRole("verifier", agyProgram, "Gemini 4 Carbon (High)", {
+          layer: 1,
+          toolPolicy: "verifier",
+        }),
+        program: agyProgram,
+        roleDirPath: world.roleDir,
+        settingsFilePath: `${world.roleDir}/settings.json`,
+        cwd: world.cwd,
+      });
+      const agySettings = parseJson(agyVerifier.settingsJson, SettingsDocSchema);
+      expect(agySettings["permissions"]).toEqual({
+        allow: [
+          `write_file(${world.cwd})`,
+          "command(orca)",
+          "command(regex:pnpm test[\\w:.-]*)",
+          "command(regex:pnpm run test[\\w:.-]*)",
+        ],
+        deny: ["command(regex:git push.*)", ...expectedEmptyWorldAgySecretDeny(world.home, world.roleDir)],
+      });
+      expect(agySettings["toolPermission"]).toBe("request-review");
     });
-    const agySettings = parseJson(agyVerifier.settingsJson, SettingsDocSchema);
-    expect(agySettings["permissions"]).toEqual({
-      allow: [
-        "write_file(*)",
-        "command(orca)",
-        "command(regex:pnpm test[\\w:.-]*)",
-        "command(regex:pnpm run test[\\w:.-]*)",
-      ],
-      deny: ["command(regex:git push.*)"],
-    });
-    expect(agySettings["toolPermission"]).toBe("request-review");
 
     const claudeProgram = makeProgram("claude_code", "builtin:claude_code", "cli");
     const claudeVerifier = renderRoleLaunchAssets({
