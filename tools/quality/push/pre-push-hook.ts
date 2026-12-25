@@ -67,14 +67,23 @@ async function forgetGitRepoEnv(cwd: string): Promise<void> {
 }
 
 /** 推到一半按 Ctrl-C：检查单独成组、收不到终端的信号，这里接住了转过去，收完再照原信号退出。 */
-function watchForCancel(): AbortSignal {
+function watchForCancel(): { readonly abort: AbortSignal; readonly exitBySameSignal: () => void } {
   const controller = new AbortController();
+  let received: NodeJS.Signals | undefined;
   for (const signal of CANCEL_SIGNALS) {
     process.on(signal, () => {
-      controller.abort(signal);
+      received = signal;
+      controller.abort();
     });
   }
-  return controller.signal;
+  return {
+    abort: controller.signal,
+    exitBySameSignal: () => {
+      if (received === undefined) return;
+      process.removeAllListeners(received);
+      process.kill(process.pid, received);
+    },
+  };
 }
 
 function extractCommitShasToCheck(stdinText: string): readonly string[] {
@@ -277,10 +286,9 @@ async function runCli(): Promise<void> {
   await forgetGitRepoEnv(repoRoot);
 
   const cancel = watchForCancel();
-  const passed = await checkCommits(repoRoot, checkPushEntry, commitShas, cancel);
-  if (cancel.aborted) {
-    for (const signal of CANCEL_SIGNALS) process.removeAllListeners(signal);
-    process.kill(process.pid, cancel.reason as NodeJS.Signals);
+  const passed = await checkCommits(repoRoot, checkPushEntry, commitShas, cancel.abort);
+  if (cancel.abort.aborted) {
+    cancel.exitBySameSignal();
     return;
   }
   if (!passed) {

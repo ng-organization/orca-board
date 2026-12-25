@@ -213,7 +213,7 @@ const DEPENDENCY_CONFIG =
  * 样例仓库本身是干净的：八步检查全过。照本仓库的样子分工作区，packages/app 有自己的依赖目录，
  * 里面一个外部依赖、一个指向同仓库另一个包的链接。
  */
-export const SAMPLE_BASE_FILES: Readonly<Record<string, string>> = {
+const SAMPLE_BASE_FILES: Readonly<Record<string, string>> = {
   ".gitignore": "node_modules/\n",
   "package.json": '{"name":"hook-accept","private":true,"type":"module"}\n',
   "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n  - "packages/*"\n',

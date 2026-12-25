@@ -29,18 +29,27 @@ async function listPackageDirs(checkoutDir: string): Promise<readonly string[]> 
     .sort((a, b) => a.split("/").length - b.split("/").length);
 }
 
+type PackageNameRead =
+  | { readonly kind: "named"; readonly name: string }
+  | { readonly kind: "unnamed" }
+  | { readonly kind: "unparsable" };
+
+/** 测试样例里故意写坏的 package.json 归到 unparsable：它不是本仓库的包。 */
+function readPackageName(raw: string): PackageNameRead {
+  try {
+    const { name } = parseJson(raw, PackageNameSchema);
+    return name === undefined ? { kind: "unnamed" } : { kind: "named", name };
+  } catch {
+    return { kind: "unparsable" };
+  }
+}
+
 async function mapLocalPackages(checkoutDir: string, packageDirs: readonly string[]): Promise<ReadonlyMap<string, string>> {
   const byName = new Map<string, string>();
   for (const dir of packageDirs) {
-    const raw = await readFile(join(checkoutDir, dir, "package.json"), "utf8");
-    let name: string | undefined;
-    try {
-      name = parseJson(raw, PackageNameSchema).name;
-    } catch {
-      continue; // 测试样例里故意写坏的 package.json 不是本仓库的包。
-    }
-    if (name !== undefined && !byName.has(name)) {
-      byName.set(name, join(checkoutDir, dir));
+    const read = readPackageName(await readFile(join(checkoutDir, dir, "package.json"), "utf8"));
+    if (read.kind === "named" && !byName.has(read.name)) {
+      byName.set(read.name, join(checkoutDir, dir));
     }
   }
   return byName;
