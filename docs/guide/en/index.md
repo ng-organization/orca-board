@@ -74,9 +74,9 @@ quota_command = ["cswap", "list", "--json"]
 
 Roles launched by `orca-board` with Claude Code enforce the following read restrictions:
 
-- **Shared secret location list**: Claude Code roles and the command sandbox derive their read blocks from the same list of common secret and credential locations (covering `~/.ssh`, cloud and git hosting credentials, browser profiles, system keychains, and more), blocking read access to those files and directories.
-- **`.env` prefix files and exceptions**: Any file whose name starts with `.env` in any directory is unreadable, leaving only `.env.example`, `.env.sample`, and `.env.template` readable; files sharing that prefix—such as `.environment` or a committed `.envrc`—are also unreadable.
-- **`agy-swap` account token directory**: The list includes the default directory where `agy-swap` stores account tokens (`~/Library/Application Support/agy-swap/credentials` on macOS and `~/.local/share/agy-swap/credentials` on Linux); custom locations relocated via `AGY_SWAP_HOME` fall outside the default path list and are not recognized.
+- **Shared secret location list**: Claude Code roles and the command sandbox derive their read blocks from the same list of common secret and credential locations (covering `~/.ssh`, cloud and git hosting credentials, browser profiles, keychain files, and more). The list applies to Claude's file-reading and search tools, and to commands run inside the sandbox of a reviewer role that has the command sandbox turned on (currently macOS only); other ways of reading are not guaranteed to be blocked.
+- **`.env` prefix files and exceptions**: Any file whose name starts with `.env` in any directory is on the list, except `.env.example`, `.env.sample`, and `.env.template`; as a result, files sharing that prefix—such as `.environment` or a committed `.envrc`—can no longer be read by the file-reading tools either. The same applies to files inside a directory whose name starts with `.env`.
+- **`agy-swap` account token directory**: The list includes the default directory where `agy-swap` stores account tokens (`~/Library/Application Support/agy-swap/credentials` on macOS and `~/.local/share/agy-swap/credentials` on Linux); custom locations relocated via `AGY_SWAP_HOME` (or, on Linux, `XDG_DATA_HOME`) fall outside the default path list and are not recognized.
 
 ## Upgrading and Rolling Back
 

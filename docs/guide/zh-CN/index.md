@@ -74,9 +74,9 @@ quota_command = ["cswap", "list", "--json"]
 
 由 `orca-board` 用 Claude Code 起的角色遵循以下密钥读取限制：
 
-- **共用常见密钥位置名单**：Claude Code 起的角色与命令沙箱共用同一份常见密钥与登录凭证位置名单（涵盖 `~/.ssh`、云与代码托管凭证、浏览器资料、钥匙串等），名单内的文件与目录一律不可读取。
-- **`.env` 前缀文件与例外**：任意目录下文件名以 `.env` 开头的文件一律不可读取，仅保留 `.env.example`、`.env.sample` 与 `.env.template` 可读；因此同前缀的 `.environment` 以及放进版本库的 `.envrc` 同样不可读取。
-- **`agy-swap` 账号令牌目录**：名单包含 `agy-swap` 默认存放账号令牌的目录（macOS 为 `~/Library/Application Support/agy-swap/credentials`，Linux 为 `~/.local/share/agy-swap/credentials`）；若用 `AGY_SWAP_HOME` 换过存放位置，不在默认路径名单内，无法识别。
+- **共用常见密钥位置名单**：Claude Code 起的角色与命令沙箱共用同一份常见密钥与登录凭证位置名单（涵盖 `~/.ssh`、云与代码托管凭证、浏览器资料、钥匙串文件等）。名单挡的是 Claude 读文件、搜索的工具，以及开了命令沙箱的审查角色（目前只在 macOS）沙箱里的命令；别的读法不保证挡住。
+- **`.env` 前缀文件与例外**：任意目录下文件名以 `.env` 开头的文件都算在名单里，只有 `.env.example`、`.env.sample` 与 `.env.template` 不算；因此同前缀的 `.environment` 以及放进版本库的 `.envrc`，读文件的工具也读不到了。名字以 `.env` 开头的目录，里面的文件同样如此。
+- **`agy-swap` 账号令牌目录**：名单包含 `agy-swap` 默认存放账号令牌的目录（macOS 为 `~/Library/Application Support/agy-swap/credentials`，Linux 为 `~/.local/share/agy-swap/credentials`）；若用 `AGY_SWAP_HOME`（Linux 上还有 `XDG_DATA_HOME`）换过存放位置，不在默认路径名单内，无法识别。
 
 ## 升级与退回上一版
 
