@@ -64,11 +64,11 @@ class SourceLoader {
       }
       : rosters;
     const machines = buildMachineLookupFromViews({ boardService: this.deps.boardService, store: this.deps.store, machines: [], nowIso: now.toISOString() });
-    const [waitingAgents, openReports, github] = await Promise.all([
+    const [waitingAgents, openReports] = await Promise.all([
       this.readWaitingAgents(board, rosters, machines),
       this.readOpenReports(board, machines),
-      this.readGithub(board, { ...journal, groupQueues }, now),
     ]);
+    const github = await this.readGithub(board, { ...journal, groupQueues, openReports }, now);
     return {
       now: now.toISOString(), waitingAgents, openReports, ...github, ...journal, groupQueues, projects: this.readProjects(board),
     };
@@ -215,26 +215,37 @@ class SourceLoader {
   }
 
   private async readGithub(
-    board: Board, named: JournalSources & Pick<WorkOverviewInput, "groupQueues">, now: Date,
+    board: Board, named: JournalSources & Pick<WorkOverviewInput, "groupQueues" | "openReports">, now: Date,
   ): Promise<Pick<WorkOverviewInput, "issueInfo" | "reviewIssues">> {
     const mentions = collectMentions(named);
+    const titleOnly = collectReportMentions(named.openReports);
     const merges = named.mergedEntries.ok ? named.mergedEntries.value.entries : [];
-    const projectIds = new Set([...(board.ok ? board.value.map(({ id }) => id) : []), ...mentions.map(({ projectId }) => projectId)]);
-    const results = await Promise.all([...projectIds].map(async (projectId) => ({
-      projectId,
-      result: await this.readProjectIssues(projectId, {
-        nowMs: now.getTime(),
-        mentioned: mentions.filter((mention) => mention.projectId === projectId).map(({ number }) => number),
-        // Oldest first, so that the latest merge of an issue is the one that stays.
-        mergedAtMs: new Map(merges.flatMap(({ projectId: mergedIn, issue, occurredAt }) =>
-          mergedIn === projectId && issue !== null && occurredAt !== null ? [[issue, Date.parse(occurredAt)] as const] : [])
-          .toSorted(([, left], [, right]) => left - right)),
-      }),
-    })));
+    const workProjectIds = new Set([...(board.ok ? board.value.map(({ id }) => id) : []), ...mentions.map(({ projectId }) => projectId)]);
+    const projectIds = new Set([...workProjectIds, ...titleOnly.map(({ projectId }) => projectId)]);
+    const results = await Promise.all([...projectIds].map(async (projectId) => {
+      const isWorkProject = workProjectIds.has(projectId);
+      return {
+        isWorkProject,
+        projectId,
+        result: await this.readProjectIssues(projectId, {
+          nowMs: now.getTime(),
+          mentioned: mentions.filter((mention) => mention.projectId === projectId).map(({ number }) => number),
+          titleOnly: titleOnly.filter((mention) => mention.projectId === projectId).map(({ number }) => number),
+          includeReviews: isWorkProject,
+          // Oldest first, so that the latest merge of an issue is the one that stays.
+          mergedAtMs: new Map(merges.flatMap(({ projectId: mergedIn, issue, occurredAt }) =>
+            mergedIn === projectId && issue !== null && occurredAt !== null ? [[issue, Date.parse(occurredAt)] as const] : [])
+            .toSorted(([, left], [, right]) => left - right)),
+        }),
+      };
+    }));
     const gapsFor = (pick: (result: ProjectIssuesResult) => ProjectIssuesResult["infoFailures"]): OverviewGap[] => gapsOf(
       // Without the board nobody knows which projects are missing here.
       { gaps: board.ok ? [] : board.gaps },
-      { gaps: results.flatMap(({ projectId, result }) => pick(result).map((githubReason) => ({ source: "github" as const, projectId, githubReason }))) },
+      {
+        gaps: results.flatMap(({ isWorkProject, projectId, result }) =>
+          isWorkProject ? pick(result).map((githubReason) => ({ source: "github" as const, projectId, githubReason })) : []),
+      },
     );
     return {
       issueInfo: { ok: true, value: results.flatMap(({ result }) => result.infos), gaps: gapsFor((result) => result.infoFailures) },
@@ -288,6 +299,12 @@ function collectMentions({ openIssues, groupQueues, mergedEntries }: JournalSour
       [...(currentIssue === null ? [] : [currentIssue]), ...queuedIssues].map((number) => ({ projectId, number }))),
     ...(mergedEntries.ok ? mergedEntries.value.entries : []).flatMap(({ projectId, issue }) => issue === null ? [] : [{ projectId, number: issue }]),
   ];
+}
+
+function collectReportMentions(openReports: WorkOverviewInput["openReports"]): readonly { readonly projectId: ProjectId; readonly number: number }[] {
+  if (!openReports.ok) return [];
+  return openReports.value.flatMap(({ projectId, issueNumber }) =>
+    projectId !== null && issueNumber !== null ? [{ projectId, number: issueNumber }] : []);
 }
 
 function isObservedReadOnlyApprovalReasonCard(question: PendingQuestion | undefined): boolean {

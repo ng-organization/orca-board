@@ -74,6 +74,10 @@ export interface ProjectRequest {
   readonly remote: string | null;
   /** Issues that other sources name, the most important ones first. */
   readonly mentioned: readonly number[];
+  /** Issues named only for their titles (e.g. from the inbox): looked up after `mentioned` with whatever allowance is left, without affecting `infoFailures`. */
+  readonly titleOnly?: readonly number[];
+  /** Set to `false` when the project is only named for titles, so review timelines are not read. */
+  readonly includeReviews?: boolean;
   /** When each issue was last merged, as far as the journal knows. */
   readonly mergedAtMs: ReadonlyMap<number, number>;
   readonly nowMs: number;
@@ -135,24 +139,29 @@ export class ProjectIssues {
   }
 
   async load(request: ProjectRequest): Promise<ProjectIssuesResult> {
-    const { remote, nowMs } = request;
+    const { remote, nowMs, titleOnly = [], includeReviews = true } = request;
     const lists = await this.readLists(remote, nowMs);
     const round = this.currentRound(nowMs);
     // When even the lists failed, asking for single issues would only fail as well.
     const reachable = lists.openFailure === null && lists.closedFailure === null ? remote : null;
-    const viewFailure = await this.viewMissing(reachable, request.mentioned, lists, round);
+    const viewFailure = await this.viewBatches(reachable, (known) => this.inspectFamilies(request.mentioned, known).missing, lists, round);
+    const { missing, incomplete } = this.inspectFamilies(request.mentioned, this.knownIssues(lists, round));
+    // Title-only issues use whatever allowance `mentioned` left, without walking their families or affecting `infoFailures`.
+    if (viewFailure === null && titleOnly.length > 0) {
+      const unique = [...new Set(titleOnly)];
+      await this.viewBatches(reachable, (known) => unique.filter((number) => !known.has(number)), lists, round);
+    }
     const known = this.knownIssues(lists, round);
-    const { missing, incomplete } = this.inspectFamilies(request.mentioned, known);
     const listFailures = [lists.openFailure, lists.closedFailure].filter(isPresent);
     const missingFailures = missing.map((number) => round.absent.get(number) ?? viewFailure ?? listFailures[0] ?? "failed");
     const isCut = [...lists.issues.values()].filter((issue) => !issue.closed).length >= ISSUES_LIST_MAX_ITEMS;
     const cutFailures: readonly Reason[] = isCut ? ["failed"] : [];
-    const reviews = await this.readReviews(reachable, lists, round);
+    const reviews = includeReviews ? await this.readReviews(reachable, lists, round) : { items: [], failures: [] };
     return {
       infos: this.toInfos(known, request),
       infoFailures: [...listFailures, ...cutFailures, ...missingFailures, ...(incomplete ? ["failed" as const] : [])],
       reviews: reviews.items,
-      reviewFailures: [...(reachable === null ? listFailures : reviews.failures), ...cutFailures],
+      reviewFailures: includeReviews ? [...(reachable === null ? listFailures : reviews.failures), ...cutFailures] : [],
     };
   }
 
@@ -230,11 +239,11 @@ export class ProjectIssues {
   }
 
   /** Returns why it stopped early, if it did. */
-  private async viewMissing(remote: string | null, mentioned: readonly number[], lists: Lists, round: Round): Promise<Reason | null> {
+  private async viewBatches(remote: string | null, pickMissing: (known: IssueMap) => readonly number[], lists: Lists, round: Round): Promise<Reason | null> {
     if (remote === null) return null;
     for (;;) {
-      const { missing } = this.inspectFamilies(mentioned, this.knownIssues(lists, round));
-      const batch = missing.filter((number) => !round.absent.has(number)).slice(0, Math.min(PARALLEL_REQUESTS, round.viewsLeft));
+      const batch = pickMissing(this.knownIssues(lists, round)).filter((number) => !round.absent.has(number))
+        .slice(0, Math.min(PARALLEL_REQUESTS, round.viewsLeft));
       if (batch.length === 0) return null;
       round.viewsLeft -= batch.length;
       const failures = await Promise.all(batch.map((number) => this.viewIssue(remote, number, round)));
