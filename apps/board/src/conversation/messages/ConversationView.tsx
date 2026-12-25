@@ -19,7 +19,7 @@ import type { BoardApiClientBundle } from "../../shared/api/api-client.ts";
 import { useForegroundNetworkErrorQuiet } from "../../shared/api/foreground-wake.ts";
 import type { TerminalScreenStreamAdapter } from "../../terminals/screen/terminal-screen-stream.ts";
 import { TerminalScreenView } from "../../terminals/screen/TerminalScreenView.tsx";
-import type { ComposerQuote, QuoteDraftsController } from "../composer/composer-quote-format.ts";
+import { formatQuotedMessage, type ComposerQuote, type QuoteDraftsController } from "../composer/composer-quote-format.ts";
 import { MessageComposer } from "../composer/MessageComposer.tsx";
 import { useComposerDraft } from "../composer/use-composer.ts";
 import { ConversationHeaderBar } from "../header/ConversationHeaderBar.tsx";
@@ -266,7 +266,9 @@ export function ConversationView(props: ConversationViewProps): ReactElement {
     if (conv.viewingSessionId !== null || conv.snapshot.mode !== "conversation" || conv.snapshot.refreshingCached) return undefined;
     const { composer } = props.quotesController.unsent;
     const reconcile = (): void => {
-      const matched = composer.reconcileRestoredPendingSend(agentId, conv.snapshot.blocks, conv.snapshot.queuedMessages);
+      const matched = composer.reconcileRestoredPendingSend(
+        agentId, conv.snapshot.blocks, conv.snapshot.queuedMessages, formatQuotedMessage,
+      );
       if (matched !== null && matched.quotes.length > 0) onQuotesSent(matched.quotes);
     };
     reconcile();

@@ -1,7 +1,6 @@
 import type { ConversationBlock, QueuedConversationMessage } from "@orca-board/contract";
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { ObservableState } from "../../shared/store/observable-store.ts";
-import { formatQuotedMessage } from "../composer/composer-quote-format.ts";
 import type { ComposerImageItem } from "../composer/image-attachments.ts";
 import { isMessageInConversation } from "../session/conversation-store-state.ts";
 import type { HandoffComposerEntry, HandoffPendingSend, HandoffReadyImage } from "./sw-draft-handoff.ts";
@@ -211,6 +210,7 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
     key: string,
     blocks: readonly ConversationBlock[],
     queuedMessages: readonly QueuedConversationMessage[],
+    formatText: (quotes: HandoffPendingSend["quotes"], text: string) => string,
   ): HandoffPendingSend | null {
     if (!this.restoredPendingSendKeys.has(key)) return null;
     if (this.touchedTextKeys.has(key) || this.touchedImageKeys.has(key)) return null;
@@ -219,7 +219,7 @@ export class ComposerDraftStore extends ObservableState<ReadonlyMap<string, Comp
     const { pendingSend } = prev;
     const alreadyDelivered = isMessageInConversation({
       messageId: pendingSend.messageId,
-      text: formatQuotedMessage(pendingSend.quotes, pendingSend.text),
+      text: formatText(pendingSend.quotes, pendingSend.text),
       imageCount: pendingSend.imageIds.length,
       sentAtMs: pendingSend.sentAtMs,
       allowContentFallback: true,
