@@ -26,7 +26,6 @@ import {
   inspectApprovalDock,
   makeHookWaitingAi,
   makeScreenBashAi,
-  pinchZoomPage,
   pressCardTarget,
   readViewportEventCount,
   resizeWindowHeight,
@@ -36,6 +35,7 @@ import {
   setSoftKeyboard,
   setUpperSqueezeBanner,
   withApprovalBoardPage,
+  zoomPage,
   type ApprovalDockInspection,
   type HookApprovalPayloadOptions,
   type OpenApprovalSession,
@@ -1283,9 +1283,9 @@ it.each([
   },
 ] as const)("双指放大不改变给不给点和提示：$label", async ({ preset, expected }) => {
   await withHookApprovalPage(preset, STANDARD_SIX_LINE_HOOK, async ({ questionId, session }) => {
-    const { page, card } = session;
+    const { page } = session;
     expect(await readAllowAndNotice(page, questionId), "放大以前").toEqual(expected);
-    const zoom = await pinchZoomPage(page, card.getByTestId(`question-deny-${questionId}`), 3);
+    const zoom = await zoomPage(page, 3, preset.touch);
     expect(zoom.scale, "前提：页面确实放大了").toBeGreaterThan(2.5);
     expect(zoom.visibleHeight, "前提：看得见的只剩一小块").toBeLessThan(zoom.layoutHeight / 2);
     expect(await readAllowAndNotice(page, questionId), "放大以后").toEqual(expected);
