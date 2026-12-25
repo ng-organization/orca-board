@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
+  addNestedProbe,
   addProbes,
   createWorkspace,
   disposeWorkspace,
@@ -19,6 +20,8 @@ const WAIT_MS = 5_000;
 const CTRL_PREFIX = "orca-1570-ctrl-";
 
 let activeWork: Workspace | undefined;
+/** 嵌套用例里的里层工作区。 */
+let activeInner: Workspace | undefined;
 let activeCtrl: string | undefined;
 const ownedGroupPids = new Set<number>();
 /** 小测试里起的、不在本测试进程直接手里的进程：收尾时按进程号停。 */
@@ -136,6 +139,11 @@ afterEach(async () => {
   if (work !== undefined && existsSync(work.root)) {
     await rm(work.root, { recursive: true, force: true });
   }
+  const inner = activeInner;
+  activeInner = undefined;
+  if (inner !== undefined && existsSync(inner.root)) {
+    await rm(inner.root, { recursive: true, force: true });
+  }
 });
 
 it("收尾时主进程已退出但子进程还在写工作区，返回时整组进程已空、目录已删、无关进程仍存活", async () => {
@@ -241,6 +249,40 @@ it("真起一套（pnpm test）：那套退了、里面起的子进程还在写�
   expect(existsSync(work.root), "收尾返回时工作区目录应已删干净").toBe(false);
 });
 
+it("嵌套：里层那套起的子进程还在往外层工作区写，收外层时也要停掉再删目录", async () => {
+  const inner = await createWorkspace();
+  activeInner = inner;
+  const work = await createWorkspace();
+  activeWork = work;
+  await addNestedProbe(work, "outer", inner, "inner");
+  // 里层继承外层的环境，它的临时目录和缓存目录都落在外层工作区里，所以晚退进程往外层写。
+  const targetDir = join(work.root, "late-writer");
+  const pidFile = join(work.signals, "late-writer.pid");
+  await writeFile(
+    join(inner.root, "tools", "probe-1067-inner-1.test.ts"),
+    leavingProbeSource(lingeringWriterSource(targetDir), pidFile, join(targetDir, "tick")),
+    "utf8",
+  );
+
+  const suite = startSuite(work, "outer", work.localEnv);
+  ownedGroupPids.add(suite.pid);
+  expect(await suite.exited, suite.output()).toBe(0);
+  const writerPid = readPidFile(pidFile);
+  if (writerPid === undefined) throw new Error("里层小测试没记下子进程号");
+  ownedPids.add(writerPid);
+  expect(isTargetAlive(writerPid), "收尾前里层的晚退子进程应仍在运行").toBe(true);
+
+  // 跟现有嵌套用例同一个次序：先收外层，里层的账这时还没人收。
+  const outcome = await disposeWorkspace(work).then(
+    () => "收尾成功",
+    (err: unknown) => String(err),
+  );
+
+  expect(isTargetAlive(writerPid), `收外层返回时里层的晚退子进程应已退出（收尾结果：${outcome}）`).toBe(false);
+  expect(outcome).toBe("收尾成功");
+  expect(existsSync(work.root), "收尾返回时外层工作区目录应已删干净").toBe(false);
+});
+
 /**
  * 起一个子进程（自成一组）以后先不收它：这期间那一组里只剩一个退了还没收走的进程。
  * 停够 holdMs 才放手；放手前记下那一刻工作区目录还在不在。
@@ -292,4 +334,40 @@ it("组里只剩一个退了还没被收走的进程时：收尾不报错，等�
   expect(releasedBeforeReturn, "组里还有进程时收尾不该返回").toBe(true);
   expect(readFileSync(releasedFile, "utf8"), "组里还有进程时不该删目录").toBe("目录还在");
   expect(existsSync(work.root), "收尾返回时工作区目录应已删干净").toBe(false);
+});
+
+it("组停不空、输出管道也一直没关时：到点报出是哪一组、目录留着，不一直等下去", async () => {
+  const work = await createWorkspace();
+  activeWork = work;
+  const ctrlDir = await mkdtemp(join(tmpdir(), CTRL_PREFIX));
+  activeCtrl = ctrlDir;
+  const pidFile = join(ctrlDir, "zombie.pid");
+
+  const holder = spawn(process.execPath, ["-e", zombieHolderSource(pidFile, join(ctrlDir, "released"), work.root, 12_000)], {
+    detached: true,
+    stdio: "ignore",
+  });
+  trackDetachedProcess(holder);
+  await expect
+    .poll(() => processState(readPidFile(pidFile)).startsWith("Z"), { timeout: WAIT_MS, interval: 20 })
+    .toBe(true);
+  const zombiePid = readPidFile(pidFile);
+  if (zombiePid === undefined) throw new Error("没记下子进程号");
+  // exited 一直不落定：对应输出管道一直没关。
+  const neverClosed = new Promise<number | null>(() => {});
+  work.suites.push({ name: "stuck", pid: zombiePid, exited: neverClosed, exitCode: () => 0, output: () => "" });
+
+  let outcome = "收尾还没返回";
+  void disposeWorkspace(work).then(
+    () => {
+      outcome = "收尾成功";
+    },
+    (err: unknown) => {
+      outcome = String(err);
+    },
+  );
+
+  // 要赶在默认 10 秒的收尾钩子时限之前报出来。
+  await expect.poll(() => outcome, { timeout: 7_000, interval: 50 }).toContain(String(zombiePid));
+  expect(existsSync(work.root), "停不空时工作区目录应留着").toBe(true);
 });
