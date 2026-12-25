@@ -312,3 +312,13 @@ ruleTester.run("no-swallowed-error：丢掉回调返回值时写了原因也照�
     ),
   ),
 });
+
+ruleTester.run("no-swallowed-error：带标签跳转、穿过 switch 的 continue、for 头和逗号里丢掉返回值", noSwallowedErrorRule, {
+  valid: [],
+  invalid: [
+    'outer: for (const a of b) { try { work(); } catch { for (const c of a) { continue outer; } return { kind: "x" }; } }',
+    'for (const a of b) { try { work(); } catch { switch (a) { case 1: continue; } return { kind: "x" }; } }',
+    'for (run().catch(() => ({ kind: "x" })); ready; ) { step(); }',
+    'run().catch(() => ({ kind: "x" })), other();',
+  ].map(discardedErrorCase),
+});
