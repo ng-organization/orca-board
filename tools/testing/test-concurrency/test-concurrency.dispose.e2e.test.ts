@@ -1,7 +1,5 @@
-// #1570 验收测试（e2e 项目）：并发夹具收尾 disposeWorkspace 要先等整组进程空了再删目录。
-// 只看外部行为（进程号、进程组、目录是否存在），不改现有底座，也不跑 `pnpm test` 套娃。
-// 现在的底座只对 exitCode() === undefined 的套杀进程组、只等主进程退出就直接删目录；
-// 主进程已经退出、子进程还在往工作区里写时，收尾返回后子进程和进程组都还活着，本条在断言上必红。
+// 并发夹具收尾 disposeWorkspace（#1570）：先停掉自己起的进程、等它们都退了，再删工作目录。
+// 只看外部行为（进程号、进程组、目录是否存在），不看夹具内部怎么实现。
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
