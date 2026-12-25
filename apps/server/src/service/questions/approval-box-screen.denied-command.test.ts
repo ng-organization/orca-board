@@ -39,10 +39,30 @@ const RECORDED_WRITE_AFTER_DENY_WRAP_GT = claudeScreen("approval-write-after-den
 const RECORDED_WRITE_AFTER_DENY_QUOTE_GT = claudeScreen("approval-write-after-deny-quote");
 const RECORDED_EDIT_NOTE = claudeScreen("approval-edit-note");
 const RECORDED_DENIED_BLOCK = extractLinesContaining(RECORDED_WRITE_AFTER_DENIED, "$ touch made-two.txt", 1, 1);
-const RECORDED_DENIED_LONG_BLOCK = extractLinesContaining(RECORDED_WRITE_AFTER_DENY_LONG, "$ touch made-long-file-number-01.txt", 1, 2);
-const RECORDED_DENIED_MULTI_BLOCK = extractLinesContaining(RECORDED_WRITE_AFTER_DENY_MULTI, "$ touch made-a.txt", 1, 2);
-const RECORDED_DENIED_WRAP_GT_BLOCK = extractLinesContaining(RECORDED_WRITE_AFTER_DENY_WRAP_GT, "$ echo aaaaaaaaaaaaaaaaaaaa", 1, 2);
-const RECORDED_DENIED_QUOTE_GT_BLOCK = extractLinesContaining(RECORDED_WRITE_AFTER_DENY_QUOTE_GT, "$ cat > made-notes.md <<'EOF'", 1, 2);
+const RECORDED_DENIED_LONG_BLOCK = extractLinesContaining(
+  RECORDED_WRITE_AFTER_DENY_LONG,
+  "$ touch made-long-file-number-01.txt",
+  1,
+  2,
+);
+const RECORDED_DENIED_MULTI_BLOCK = extractLinesContaining(
+  RECORDED_WRITE_AFTER_DENY_MULTI,
+  "$ touch made-a.txt",
+  1,
+  2,
+);
+const RECORDED_DENIED_WRAP_GT_BLOCK = extractLinesContaining(
+  RECORDED_WRITE_AFTER_DENY_WRAP_GT,
+  "$ echo aaaaaaaaaaaaaaaaaaaa",
+  1,
+  2,
+);
+const RECORDED_DENIED_QUOTE_GT_BLOCK = extractLinesContaining(
+  RECORDED_WRITE_AFTER_DENY_QUOTE_GT,
+  "$ cat > made-notes.md <<'EOF'",
+  1,
+  2,
+);
 const RECORDED_RUNNING_BLOCK = extractLinesContaining(claudeScreen("running-command"), "$ sleep 40 (25s)", 1, 1);
 const CLEAN_WRITE_NOTE = replacePiece(RECORDED_WRITE_AFTER_DENIED, `${RECORDED_DENIED_BLOCK}\n\n\n`, "");
 
@@ -57,18 +77,38 @@ function snippet(name: string, block: string, explicitlyDenied: boolean): Comman
 }
 
 const SAMPLE_DENIED_NBSP = snippet("实录已拒绝块（含 U+00A0）", RECORDED_DENIED_BLOCK, true);
-const SAMPLE_DENIED_SPACE = snippet("已拒绝块（⎿ 后全为普通空格）", RECORDED_DENIED_BLOCK.replaceAll("\u00a0", " "), true);
+const SAMPLE_DENIED_SPACE = snippet(
+  "已拒绝块（⎿ 后全为普通空格）",
+  RECORDED_DENIED_BLOCK.replaceAll("\u00a0", " "),
+  true,
+);
 const SAMPLE_DENIED_TWO = snippet(
   "已拒绝多条调用（Did not run 2 calls + 普通空格）",
-  ["  Did not run 2 calls", "  ⎿  $ rm -rf ./stale-cache", "  ⎿  Interrupted · What should Claude do instead?"].join("\n"),
+  [
+    "  Did not run 2 calls",
+    "  ⎿  $ rm -rf ./stale-cache",
+    "  ⎿  Interrupted · What should Claude do instead?",
+  ].join("\n"),
   true,
 );
 const SAMPLE_DENIED_LONG = snippet("实录已拒绝折行长命令块", RECORDED_DENIED_LONG_BLOCK, true);
 const SAMPLE_DENIED_MULTI = snippet("实录已拒绝多行命令块", RECORDED_DENIED_MULTI_BLOCK, true);
-const SAMPLE_DENIED_WRAP_GT = snippet("实录已拒绝重定向前折行长命令块（第二行 > 开头）", RECORDED_DENIED_WRAP_GT_BLOCK, true);
-const SAMPLE_DENIED_QUOTE_GT = snippet("实录已拒绝多行引用命令块（第二行 > 开头）", RECORDED_DENIED_QUOTE_GT_BLOCK, true);
+const SAMPLE_DENIED_WRAP_GT = snippet(
+  "实录已拒绝重定向前折行长命令块（第二行 > 开头）",
+  RECORDED_DENIED_WRAP_GT_BLOCK,
+  true,
+);
+const SAMPLE_DENIED_QUOTE_GT = snippet(
+  "实录已拒绝多行引用命令块（第二行 > 开头）",
+  RECORDED_DENIED_QUOTE_GT_BLOCK,
+  true,
+);
 const SAMPLE_RUNNING_REAL = snippet("实录运行中块（带用时与 ctrl+b）", RECORDED_RUNNING_BLOCK, false);
-const SAMPLE_RUNNING_NBSP = snippet("运行中块（⎿ 后带 U+00A0）", RECORDED_RUNNING_BLOCK.replace("  ⎿  $", "  ⎿ \u00a0$"), false);
+const SAMPLE_RUNNING_NBSP = snippet(
+  "运行中块（⎿ 后带 U+00A0）",
+  RECORDED_RUNNING_BLOCK.replace("  ⎿  $", "  ⎿ \u00a0$"),
+  false,
+);
 const SAMPLE_RUNNING_MULTI = snippet(
   "运行中多行命令（带用时与 ctrl+b）",
   [
@@ -89,7 +129,11 @@ const SAMPLE_RUNNING_QUOTE_GT = snippet(
   ].join("\n"),
   false,
 );
-const SAMPLE_JUST_STARTED = snippet("刚起跑尚无用时也无拒绝字样（Running 头）", ["  Running sleep 40", "  ⎿  $ sleep 40"].join("\n"), false);
+const SAMPLE_JUST_STARTED = snippet(
+  "刚起跑尚无用时也无拒绝字样（Running 头）",
+  ["  Running sleep 40", "  ⎿  $ sleep 40"].join("\n"),
+  false,
+);
 
 const COMMAND_SNIPPET_SAMPLES: readonly CommandSnippetSample[] = [
   SAMPLE_DENIED_NBSP,
@@ -104,7 +148,11 @@ const COMMAND_SNIPPET_SAMPLES: readonly CommandSnippetSample[] = [
   SAMPLE_RUNNING_MULTI,
   SAMPLE_RUNNING_QUOTE_GT,
   SAMPLE_JUST_STARTED,
-  snippet("刚起跑尚无用时（Bash 调用头 + U+00A0）", ["● Bash(sleep 10)", "  ⎿ \u00a0$ sleep 10"].join("\n"), false),
+  snippet(
+    "刚起跑尚无用时（Bash 调用头 + U+00A0）",
+    ["● Bash(sleep 10)", "  ⎿ \u00a0$ sleep 10"].join("\n"),
+    false,
+  ),
   snippet(
     "刚起跑多行引用命令（第二行 > 开头、无用时也无拒绝字样）",
     [
@@ -116,10 +164,17 @@ const COMMAND_SNIPPET_SAMPLES: readonly CommandSnippetSample[] = [
   ),
   snippet(
     "分不清：缺少上一行 Did not run",
-    ["  ⎿ \u00a0$ touch made-two.txt", "  ⎿ \u00a0Interrupted · What should Claude do instead?"].join("\n"),
+    [
+      "  ⎿ \u00a0$ touch made-two.txt",
+      "  ⎿ \u00a0Interrupted · What should Claude do instead?",
+    ].join("\n"),
     false,
   ),
-  snippet("分不清：缺少下一行 Interrupted", ["  Did not run 1 call", "  ⎿ \u00a0$ touch made-two.txt"].join("\n"), false),
+  snippet(
+    "分不清：缺少下一行 Interrupted",
+    ["  Did not run 1 call", "  ⎿ \u00a0$ touch made-two.txt"].join("\n"),
+    false,
+  ),
   snippet(
     "分不清：上下有拒绝字样但命令行带用时 (3s)",
     [

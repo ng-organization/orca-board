@@ -58,11 +58,18 @@ class QuestionServiceImpl implements QuestionService {
     this.hookIdleGraceMs = options.hookIdleGraceMs ?? DEFAULT_HOOK_IDLE_GRACE_MS;
     this.resolvedRetentionMs = options.resolvedRetentionMs ?? DEFAULT_RESOLVED_RETENTION_MS;
     this.screenRereads = new ScreenApprovalRereadScheduler({
-      boardService: options.boardService, logger: options.logger,
+      boardService: options.boardService,
+      logger: options.logger,
       isAgentHookActive: (agentId) => this.activeHookAgents().has(agentId),
       rereadAgent: (agentId) => this.readObserved(this.now().toISOString(), agentId),
       peekAnswerableId: (observed) => this.observedTracker.peekAnswerableId(observed),
-      onCardChanged: (questionId) => { this.options.boardService.notifyQuestionsChanged?.("registered", questionId, this.countPendingInMemory()); },
+      onCardChanged: (questionId) => {
+        this.options.boardService.notifyQuestionsChanged?.(
+          "registered",
+          questionId,
+          this.countPendingInMemory(),
+        );
+      },
     });
     this.unsubscribeLifecycle = options.boardService.onAgentLifecycleChange((ev) => {
       this.screenRereads.handleLifecycleEvent(ev);
@@ -247,7 +254,9 @@ class QuestionServiceImpl implements QuestionService {
     const turn = this.observedTracker.startReading();
     const observed = await this.readObserved(nowIso);
     const items = this.observedTracker.applyCollected(observed, turn);
-    if (this.observedTracker.isAppliedTurn(turn)) this.screenRereads.syncFromCollected(observed, items);
+    if (this.observedTracker.isAppliedTurn(turn)) {
+      this.screenRereads.syncFromCollected(observed, items);
+    }
     return items;
   }
 

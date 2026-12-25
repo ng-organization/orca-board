@@ -1,4 +1,9 @@
-import type { AgentId, PendingQuestion, QuestionId, SubmitQuestionAnswerPayload } from "@orca-board/contract";
+import type {
+  AgentId,
+  PendingQuestion,
+  QuestionId,
+  SubmitQuestionAnswerPayload,
+} from "@orca-board/contract";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { ServerLogger } from "../adapters/logger.ts";
 import type { BoardService } from "./board-service.ts";
@@ -174,8 +179,14 @@ export class ObservedQuestionTracker {
     return { question: card?.question ?? item, card };
   }
 
-  startReading(): number { this.lastTurn += 1; return this.lastTurn; }
-  isAppliedTurn(turn: number): boolean { return this.appliedTurn === turn; }
+  startReading(): number {
+    this.lastTurn += 1;
+    return this.lastTurn;
+  }
+
+  isAppliedTurn(turn: number): boolean {
+    return this.appliedTurn === turn;
+  }
 
   applyCollected(observed: CollectedObservedQuestions, turn: number = this.startReading()): readonly PendingQuestion[] {
     const resolved = observed.items.flatMap((item) => this.resolveItem(item, observed) ?? []);
