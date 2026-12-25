@@ -278,3 +278,27 @@ it("never escalates to SIGKILL on a pid reused after SIGTERM", async () => {
   });
   expect(signaled).toEqual(["8101:SIGTERM"]);
 });
+
+it("#1776 2 stale sweep leaves the cli of an instance alone when its entry identity is unknown", async () => {
+  const verifyRoot = await makeTempDir("orca-rv-unknown-");
+  const dir = join(verifyRoot, "unknown");
+  await writeInstanceRecord(dir, sampleRecord(dir, { instanceName: "unknown", pid: 8201, cliPid: 8202 }));
+  const signaled: string[] = [];
+  const live = new Set([8201, 8202]);
+  const res = await sweepStaleInstances(verifyRoot, {
+    env: {},
+    deps: {
+      checkPidAlive: (pid) => live.has(pid),
+      inspectProcess: (pid) => (pid === 8201 ? "unknown" : "match"),
+      pathExists: () => true,
+      signalPid: (pid, signal) => { signaled.push(`${String(pid)}:${signal}`); live.delete(pid); return true; },
+      stopSession: () => Promise.resolve({ kind: "stopped" }),
+      cleanRuntimeDir: () => Promise.resolve({ ok: true }),
+      waitMs: () => Promise.resolve(),
+      writeStderr: () => undefined,
+    },
+  });
+  expect(signaled).toEqual([]);
+  expect(res.removedInstances).toEqual([]);
+  expect(existsSync(dir)).toBe(true);
+});
