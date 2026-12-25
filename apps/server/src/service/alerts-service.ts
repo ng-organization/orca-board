@@ -1,19 +1,19 @@
 import {
   ALLOWED_PUSH_ENDPOINT_HOSTS, isAllowedPushEndpointUrl,
   type BoardLocale, type ContractInputs, type ContractOutputs, type DeviceId, type DevicePushStatus,
-  type GetPushConfigOutput, type ReportPresenceInput, type ReportPresenceOutput, type RotateVapidOutput,
-  type SendTestPushInput, type SendTestPushOutput, type SubscribePushInput,
+  type GetPushConfigOutput, type PushClientKind, type ReportPresenceInput, type ReportPresenceOutput,
+  type RotateVapidOutput, type SendTestPushInput, type SendTestPushOutput, type SubscribePushInput,
   type SubscribePushOutput, type UnsubscribePushOutput,
 } from "@orca-board/contract";
 import type { Locale } from "@orca-board/i18n";
 import type { ServerLogger } from "../adapters/logger.ts";
 import { createPushPrivacyFilter, type PushPrivacyFilterOptions } from "../adapters/push-privacy-filter.ts";
+import type { StoredPushSubscription } from "../adapters/sqlite-push-subscriptions.ts";
 import type { StoragePort } from "../adapters/sqlite-store.ts";
 import { VapidEnvConfiguredError, createVapidKeyStore, type VapidKeyStore, type VapidKeys } from "../adapters/vapid-key-store.ts";
 import { createDefaultWebPushFetch } from "../adapters/web-push-http.ts";
 import {
-  createWebPushSender, type PushDeliveryAlert, type PushFetchFn,
-  type PushReceiptStore, type WebPushSender,
+  createWebPushSender, type PushDeliveryAlert, type PushFetchFn, type WebPushSender,
 } from "../adapters/web-push-sender.ts";
 import type { AlertTriggeredDraft } from "./alert-payload-builder.ts";
 import { createAlertPresenceTracker, type AlertPresenceTracker, type AlertPresenceTrackerOptions } from "./alert-presence-tracker.ts";
@@ -67,13 +67,29 @@ export interface AlertsService {
   close(): void;
 }
 
+function isSameActiveSubscription(
+  previous: StoredPushSubscription | null,
+  input: SubscribePushInput,
+  clientKind: PushClientKind,
+  vapidPublicKey: string,
+): boolean {
+  return (
+    previous !== null &&
+    previous.subscribed &&
+    previous.endpoint === input.endpoint &&
+    previous.keys?.p256dh === input.keys.p256dh &&
+    previous.keys.auth === input.keys.auth &&
+    previous.clientKind === clientKind &&
+    previous.vapidPublicKey === vapidPublicKey
+  );
+}
+
 class AlertsServiceImpl implements AlertsService {
   private readonly options: AlertsServiceOptions;
   private readonly now: () => Date;
   private readonly locale: Locale;
   private readonly vapidKeyStore: VapidKeyStore;
   private readonly basePushFetch: PushFetchFn;
-  private readonly receiptStore: PushReceiptStore;
   private readonly shutdownController = new AbortController();
   private readonly presenceTracker: AlertPresenceTracker;
   private readonly questionLookup: AlertQuestionLookup;
@@ -95,7 +111,6 @@ class AlertsServiceImpl implements AlertsService {
     });
     this.currentVapid = this.vapidKeyStore.load();
     this.basePushFetch = options.alerts?.pushFetch ?? createDefaultWebPushFetch();
-    this.receiptStore = createGuardedPushReceiptStore(options.store, () => this.isClosed());
     const privacyFilter = createPushPrivacyFilter({
       ...(options.env !== undefined ? { env: options.env } : {}),
       ...(options.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
@@ -113,7 +128,7 @@ class AlertsServiceImpl implements AlertsService {
       baseFilterPrivateText: buildFilterPrivateText(privacyFilter, this.locale),
       logger: options.logger,
       nowMs: () => this.now().getTime(),
-      getSender: () => this.sender,
+      deliver: (job, cancelSignal) => this.buildSender(this.currentVapid, cancelSignal).deliver(job),
       selectEligibleTargets: () => selectEligibleMobileSubscriptions(options.store, this.currentVapid.publicKey),
       enrichDraft: (draft) => enrichDraftWithQuestionIds(draft, (agentId) => this.questionLookup.findQuestionId(agentId)),
     });
@@ -134,18 +149,19 @@ class AlertsServiceImpl implements AlertsService {
     this.unsubscribeRevoke = options.authService.onDeviceRevoked((deviceId) => { this.presenceTracker.clearDevice(deviceId); });
   }
 
-  private buildSender(vapid: VapidKeys): WebPushSender {
-    const cancelSignal = AbortSignal.any([
-      this.shutdownController.signal,
-      this.pushQueue.getGenerationSignal(),
-    ]);
+  private buildSender(vapid: VapidKeys, itemCancelSignal?: AbortSignal): WebPushSender {
+    const signals = [this.shutdownController.signal, this.pushQueue.getGenerationSignal()];
+    if (itemCancelSignal !== undefined) signals.push(itemCancelSignal);
+    const cancelSignal = AbortSignal.any(signals);
     return createWebPushSender({
       fetch: createAbortablePushFetch(this.basePushFetch, cancelSignal),
       vapid,
       now: () => this.now().getTime(),
       sleep: createAbortableSleep(cancelSignal),
-      store: this.receiptStore,
-      onDeliveryAlert: (alert) => { this.handleDeliveryAlert(alert); },
+      store: createGuardedPushReceiptStore(this.options.store, () => this.isClosed() || cancelSignal.aborted),
+      onDeliveryAlert: (alert) => {
+        if (!cancelSignal.aborted) this.handleDeliveryAlert(alert);
+      },
     });
   }
 
@@ -189,10 +205,15 @@ class AlertsServiceImpl implements AlertsService {
     if (!isAllowedPushEndpointUrl(input.endpoint)) throw new AlertsServiceError("INVALID_INPUT", { field: "endpoint" });
     const device = this.options.store.getDevice(deviceId);
     if (device === null || device.revokedAt !== null) throw new AlertsServiceError("DEVICE_NOT_FOUND", { deviceId });
+    const previous = this.options.store.getPushSubscription(deviceId);
+    const clientKind: PushClientKind = input.clientKind ?? "mobile";
     const nowIso = this.now().toISOString();
     this.options.store.upsertPushSubscription({
-      deviceId, endpoint: input.endpoint, keys: input.keys, vapidPublicKey: this.currentVapid.publicKey, clientKind: input.clientKind ?? "mobile", nowIso,
+      deviceId, endpoint: input.endpoint, keys: input.keys, vapidPublicKey: this.currentVapid.publicKey, clientKind, nowIso,
     });
+    if (!isSameActiveSubscription(previous, input, clientKind, this.currentVapid.publicKey)) {
+      this.pushQueue.onSubscriptionChanged(deviceId);
+    }
     return { deviceId, subscribedAt: nowIso, vapidPublicKey: this.currentVapid.publicKey };
   }
 
