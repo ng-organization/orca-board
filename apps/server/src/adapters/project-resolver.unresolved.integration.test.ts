@@ -124,6 +124,15 @@ it("没查到｜本机起不了 git：照旧归「正在识别项目…」，原
   expect(t.reason()).toBe("local_git_error_ENOENT");
 });
 
+it("出错分类｜origin 解出来的路径 git 收不了（%00）：照旧归「正在识别项目…」并读得到原因，识别不整个失败", async () => {
+  const dir = join(root, "widgets");
+  execFileSync("git", ["init", "-q", dir], { stdio: "pipe" });
+  execFileSync("git", ["-C", dir, "remote", "add", "origin", "file:///tmp/a%00b"], { stdio: "pipe" });
+  const t = setup(dir);
+  await expect(t.resolve()).resolves.toEqual(RESOLVING_PROJECT_SUMMARY);
+  expect(t.reason()).toBe("local_git_error_ERR_INVALID_ARG_VALUE");
+});
+
 it("照旧｜本机真的不是仓库：归「其他」，不重试", async () => {
   const t = setup(root);
   expect(await t.resolve()).toEqual(OTHER_PROJECT_SUMMARY);
