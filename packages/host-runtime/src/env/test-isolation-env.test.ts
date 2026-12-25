@@ -107,6 +107,21 @@ describe("applyIsolatedTestEnvToProcess", () => {
     expect(target["CLAUDE_CONFIG_DIR"]).toBe(ownDir);
     expect(patched["CLAUDE_CONFIG_DIR"]).toBe(ownDir);
   });
+
+  it("deletes an outside AGY_SWAP_HOME but keeps one the test sets afterwards", () => {
+    const target: Record<string, string | undefined> = { PATH: "/bin", AGY_SWAP_HOME: "/outside/agy-swap" };
+    const applied = applyIsolatedTestEnvToProcess("/tmp/orca-iso-agy", target);
+    expect(Object.hasOwn(target, "AGY_SWAP_HOME")).toBe(false);
+
+    const ownDir = join(applied.dirs.tmpDir, "own-agy-swap");
+    target["AGY_SWAP_HOME"] = ownDir;
+    const patched = patchSubprocessIsolationEnv(target, {
+      markerValue: applied.markerValue,
+      fallbackRuntimeDir: applied.dirs.xdgRuntimeDir,
+      dbusSessionBusAddress: applied.dirs.dbusSessionBusAddress,
+    });
+    expect(patched["AGY_SWAP_HOME"]).toBe(ownDir);
+  });
 });
 
 describe("patchSubprocessIsolationEnv", () => {
