@@ -1,3 +1,4 @@
+import type { Identity } from "@orca-board/contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { OWNER } from "../testing/work-group-memory-service-test-fixture.ts";
 import {
@@ -178,5 +179,22 @@ describe("同一个组里两张单并着干：开关和同家审查的标都按�
     expect((await harness.service.setWorkGroupQueue(OWNER, { groupId, issues: [102, 101] })).ok).toBe(true);
     const review = await harness.spawnHttp(groupId, { ...REVIEW, ticket: 101 });
     expect(review.status, review.text).toBe(400);
+  });
+
+  // 谁能起人跟谁能解散、改队列一样，看起组那版；用哪个模型才按单算。
+  it("带组的负责人角色后来从配置里删掉：他照样能给下一张单起人，起的人用新配置；工人还是不能起人", async () => {
+    const leadSmall = '[roles.lead_small]\nextends = "lead"\n';
+    const harness = await startVendorSwitchHarness({ toml: `${buildSwitchToml({ workerModel: "gemini-helium-high" })}\n${leadSmall}` });
+    const groupId = await harness.startGroup(101, [101, 102]);
+    await harness.setLiveToml(buildSwitchToml({ workerModel: "gemini-helium-low" }));
+
+    const { projectId } = harness.roster(groupId);
+    const caller = (role: string): Identity =>
+      ({ kind: "role", role, machineCode: "m1", projectId, workGroupId: `m1:${groupId}`, issueNumber: 101 });
+    const refused = await harness.service.spawnWorkGroup(caller("worker"), { groupId, role: "worker", ticket: 102 });
+    expect(refused).toMatchObject({ ok: false, code: "FORBIDDEN" });
+    const started = await harness.service.spawnWorkGroup(caller("lead_small"), { groupId, role: "worker", ticket: 102 });
+    expect(started.ok, JSON.stringify(started)).toBe(true);
+    expect(harness.latestMember(groupId, "worker")?.model).toBe("gemini-helium-low");
   });
 });
