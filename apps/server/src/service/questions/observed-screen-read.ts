@@ -14,7 +14,7 @@ import { findOfferableCard, makeScreenCardId, type ScreenAskCardSource } from ".
  * Real herdr-core responds in ~1-5 ms; waiting the full 10s RPC timeout stalls the board.
  * The underlying read still runs to the default 10s RPC timeout so slow reads finish and notify.
  */
-export const OBSERVED_SCREEN_READ_TIMEOUT_MS = 500;
+const OBSERVED_SCREEN_READ_TIMEOUT_MS = 500;
 const LATE_SCREEN_READ_TTL_MS = 5_000;
 
 interface InFlightSlowRead {
