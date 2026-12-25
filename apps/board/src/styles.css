@@ -17,11 +17,9 @@
   }
 }
 
-/* #613/#1345 viewport lock for locked shells (outside @layer so cascade checkers match directly) */
+/* #613 viewport lock for detail-open shell (outside @layer so cascade checkers match directly) */
 html:has(.board-shell--detail-open),
-body:has(.board-shell--detail-open),
-html:has(.board-phone-bar),
-body:has(.board-phone-bar) {
+body:has(.board-shell--detail-open) {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
@@ -54,9 +52,12 @@ body:has(.board-phone-bar) {
   min-height: 0; display: flex; flex-direction: column; overflow: hidden;
 }
 
-/* #1842: 独立窗口里 100vh（不透明状态栏多算一截）与 100dvh（透明状态栏冷启动少算一截）都会偏，统一跟初始包含块 100% 走 */
+/* #1842: 独立窗口里不透明状态栏下 100vh 多算状态栏、透明状态栏下 100% 与 100dvh 又少算状态栏；根元素取 min(100vh, calc(100% + var(--space-safe-top)))，里面各层跟 100% 走 */
 @media (display-mode: standalone), (display-mode: fullscreen) {
-  html,
+  :root:root {
+    height: min(100vh, calc(100% + var(--space-safe-top)));
+    max-height: min(100vh, calc(100% + var(--space-safe-top)));
+  }
   body,
   #orca-board-root {
     height: 100%;
