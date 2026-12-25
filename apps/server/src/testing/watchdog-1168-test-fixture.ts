@@ -36,6 +36,7 @@ import { API_PREFIX, CONTRACT_VERSION, CONTRACT_VERSION_HEADER, contract, parseJ
 import { z } from "zod";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
 import type { HerdrClientPort, HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
+import { bootWithBoardClock } from "../board-browser-test-fixture.ts";
 import type { ApiResult } from "../device-pairing-test-fixture.ts";
 import { startServer, type RunningServer, type SessionLocatorPort, type StartServerOptions } from "../index.ts";
 import { MIN, NOW, REPO_PROJECT_ID, SceneCore, terminal } from "../service/board-activity-1124-test-fixture.ts";
@@ -153,10 +154,13 @@ export async function bootWatchdog(opts: WatchdogBootOptions): Promise<WatchdogR
   }
   const scene = new WatchdogScene(opts.terminals, opts.screens ?? {});
   const extra = opts.prepare !== undefined ? await opts.prepare(scene, configOptions) : {};
-  const server = await startServer({
-    sessionLocator: NO_SESSIONS, ...extra, configOptions, boardDistDir: opts.boardDistDir ?? "", now: () => new Date(scene.core.clock.nowMs),
-    herdrClient: scene.client, herdrDispatch: scene.dispatch, projectResolver: WIDGETS,
-  });
+  const server = await bootWithBoardClock(
+    (now) => startServer({
+      sessionLocator: NO_SESSIONS, ...extra, configOptions, boardDistDir: opts.boardDistDir ?? "", now,
+      herdrClient: scene.client, herdrDispatch: scene.dispatch, projectResolver: WIDGETS,
+    }),
+    () => new Date(scene.core.clock.nowMs),
+  );
   let stopped = false;
   const stop = async (): Promise<void> => {
     if (stopped) return;
