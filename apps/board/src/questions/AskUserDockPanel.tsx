@@ -1,6 +1,6 @@
 import type { AskUserOption, AskUserQuestionDetail, AskUserQuestionItem, PendingQuestion, QuestionId, SubmitQuestionAnswerPayload } from "@orca-board/contract";
 import { t, type Locale } from "@orca-board/i18n";
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactElement, type RefObject } from "react";
 import type { ComposerQuote } from "../conversation/composer/composer-quote-format.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { splitPlainTextHttpUrls } from "../shared/shell/SafeMarkdown.tsx";
@@ -122,21 +122,40 @@ function AskPlainTextWithLinks({ locale, text }: { readonly locale: Locale; read
   );
 }
 
+function AskOptionLabelRow({ locale, option }: { readonly locale: Locale; readonly option: AskUserOption }): ReactElement {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <span className="min-w-0 wrap-anywhere">{t(locale, "questions.raw_text", { text: option.label })}</span>
+      {option.recommended === true ? (
+        <span className="inline-flex shrink-0 items-center rounded-full bg-bg-raised px-2 py-0.5 text-caption leading-tight font-medium text-text-primary">
+          {t(locale, "questions.ask_recommended_badge")}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function AskOptionDescription(props: {
+  readonly locale: Locale;
+  readonly description: string;
+  readonly onClick?: ((event: ReactMouseEvent<HTMLSpanElement>) => void) | undefined;
+}): ReactElement {
+  return (
+    <span
+      className="text-caption leading-tight whitespace-pre-line wrap-anywhere text-text-muted"
+      onClick={props.onClick}
+    >
+      <AskPlainTextWithLinks locale={props.locale} text={props.description} />
+    </span>
+  );
+}
+
 function AskOptionBody({ locale, option }: { readonly locale: Locale; readonly option: AskUserOption }): ReactElement {
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="min-w-0 wrap-anywhere">{t(locale, "questions.raw_text", { text: option.label })}</span>
-        {option.recommended === true ? (
-          <span className="inline-flex shrink-0 items-center rounded-full bg-bg-raised px-2 py-0.5 text-caption leading-tight font-medium text-text-primary">
-            {t(locale, "questions.ask_recommended_badge")}
-          </span>
-        ) : null}
-      </span>
+      <AskOptionLabelRow locale={locale} option={option} />
       {option.description !== undefined && option.description.length > 0 ? (
-        <span className="text-caption leading-tight whitespace-pre-line wrap-anywhere text-text-muted">
-          <AskPlainTextWithLinks locale={locale} text={option.description} />
-        </span>
+        <AskOptionDescription locale={locale} description={option.description} />
       ) : null}
     </span>
   );
@@ -165,15 +184,34 @@ function AskRegularOptionRow(props: {
   readonly option: AskUserOption; readonly multiSelect: boolean; readonly selected: boolean; readonly disabled: boolean; readonly onToggle: () => void;
 }): ReactElement {
   const { locale, questionId, stepIndex, optIndex, option, multiSelect, selected, disabled } = props;
+  const inputId = `ask-option-input-${questionId}-${String(stepIndex)}-${String(optIndex)}`;
+  const description = option.description;
   return (
-    <label
+    <div
       data-testid={`ask-option-${questionId}-${String(stepIndex)}-${String(optIndex)}`} data-selected={selected ? "true" : "false"}
       className={mergeClassNames("flex w-full min-w-0 items-start gap-2 rounded-xl border-0 px-3 py-1.5 text-agent leading-body", disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer", selected ? "bg-bg-selected text-text-primary" : "bg-transparent text-text-secondary hover:bg-bg-subtle")}
     >
-      <input type={multiSelect ? "checkbox" : "radio"} name={`ask-option-group-${questionId}-${String(stepIndex)}`} className="sr-only" checked={selected} disabled={disabled} onChange={props.onToggle} />
-      <OptionControlIndicator multiSelect={multiSelect} checked={selected} />
-      <AskOptionBody locale={locale} option={option} />
-    </label>
+      <label htmlFor={inputId} className={mergeClassNames("inline-flex shrink-0", disabled ? "cursor-not-allowed" : "cursor-pointer")}>
+        <input id={inputId} type={multiSelect ? "checkbox" : "radio"} name={`ask-option-group-${questionId}-${String(stepIndex)}`} className="sr-only" checked={selected} disabled={disabled} onChange={props.onToggle} />
+        <OptionControlIndicator multiSelect={multiSelect} checked={selected} />
+      </label>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <label htmlFor={inputId} className={mergeClassNames("flex min-w-0 flex-1 flex-wrap items-center gap-1.5", disabled ? "cursor-not-allowed" : "cursor-pointer")}>
+          <AskOptionLabelRow locale={locale} option={option} />
+        </label>
+        {description !== undefined && description.length > 0 ? (
+          <AskOptionDescription
+            locale={locale}
+            description={description}
+            onClick={(event) => {
+              if (disabled) return;
+              if (event.target instanceof Element && event.target.closest("a") !== null) return;
+              props.onToggle();
+            }}
+          />
+        ) : null}
+      </span>
+    </div>
   );
 }
 

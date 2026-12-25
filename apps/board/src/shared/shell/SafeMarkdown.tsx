@@ -47,7 +47,8 @@ function isSafeHttpHref(rawHref: string): boolean {
   if (
     trimmed.length === 0 ||
     hasAsciiControlChar(trimmed) ||
-    !HTTP_SCHEME_PREFIX.test(trimmed)
+    !HTTP_SCHEME_PREFIX.test(trimmed) ||
+    /^https?:\/\/[/?#\\]/iu.test(trimmed)
   ) {
     return false;
   }
