@@ -112,14 +112,6 @@ it("#1127 标准2：大块 lead 与小块 lead_small 各用各角色的模型、
 });
 
 for (const machine of REMOTE_MACHINES) {
-  it(`#1127 标准4：POST /work-groups 直起负责人传远端设备 ${machine} → 400 INVALID_INPUT 并说明只能在主控机 m1 跑，不建底座、不起终端`, async () => {
-    const h = await createLaunchHarness();
-    const { server } = await bootLaunch(h);
-    const res = await startDirect(server, { machine, name: "lead-remote" });
-    expectRemoteRefused(res, `start on ${machine}`);
-    expect(h.launch.spawn.runs, "拒绝时不能调 terminal.run（底座与负责人都不起）").toEqual([]);
-  });
-
   it(`#1127 标准4：POST /work-groups/dispatch 起调度传远端设备 ${machine} → 400 INVALID_INPUT 并说明只能在主控机 m1 跑，不起终端`, async () => {
     const h = await createLaunchHarness();
     const { server } = await bootLaunch(h);

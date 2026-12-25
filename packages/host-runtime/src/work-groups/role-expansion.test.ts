@@ -227,7 +227,7 @@ describe("#1160 accounts of fallbacks", () => {
     expect((await issuesOf('[roles.reviewer.fallbacks.carbon_gemini_app]\naccount_alias = ["a", "b"]'))[0]).toMatchObject({ source: LOCAL, line: 2 });
     expect((await at("worker", "x", 'ai_program = "ghost"'))?.message).toContain("unknown aiProgram");
     expect((await at("worker", "x", 'ai_program = "gemini_app"'))?.message).toContain("does not match");
-    expect((await at("lead", "x", 'machine = "build-box"'))?.message).toContain("must run on");
+    expect((await at("dispatcher", "x", 'machine = "build-box"'))?.message).toContain("must run on");
   });
 
   it("counts accounts named only by fallbacks in the liaison guards", async () => {

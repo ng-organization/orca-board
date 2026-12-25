@@ -175,7 +175,7 @@ describe("orchestration merge overrides, hints, and path errors", () => {
     expect(badFormat.issues[0]?.hint).not.toMatch(/can_spawn_children/iu);
 
     const pinned = await expectConfigError({
-      localOverrideToml: '[roles.lead]\nmachine = "build-box"\n',
+      localOverrideToml: '[roles.dispatcher]\nmachine = "build-box"\n',
       localOverridePath: "override.toml",
     });
     expect(pinned.issues[0]?.hint).toMatch(/m1/iu);
