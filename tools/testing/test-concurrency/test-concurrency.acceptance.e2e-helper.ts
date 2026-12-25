@@ -12,8 +12,9 @@
  * 每一套都经仓库真实入口 `pnpm test` 起（cwd 是仓库根），只跑这一套的小测试、只跑 unit 工程。
  * 按文件数要名额的验收（test-concurrency.file-count.acceptance.e2e.test.ts）另用到：点名文件和加参数（StartOptions）、
  * 别的工程的小测试（addProbes 的 project）、名额账（readLeaseSlots）、测试里再起一层子 vitest（addNestedProbe）。
- * 子进程单独成进程组（`pnpm` 另开的 `vitest` 进程组号由配置加载时记进 signals/groups），收尾时先放行全部小测试、
- * 等主进程退出，再把记下的全部进程组停掉并等空（macOS 上 EPERM 视为组未空继续等），最后删目录；删目录只删 mkdtemp 返回、前缀核对过的路径。
+ * 子进程单独成进程组（`pnpm` 另开的 `vitest` 进程组号由配置加载时记进 signals/groups，记在导入仓库配置之前），
+ * 收尾时先放行全部小测试、等主进程退出，再把记下的全部进程组（连同 addNestedProbe 带出的里层工作区记下的）停掉并等空
+ * （macOS 上 EPERM 视为组未空继续等）。有组停不空就直接报错、目录留着；都空了才删目录，只删 mkdtemp 返回、前缀核对过的路径。
  */
 import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
@@ -61,6 +62,8 @@ export interface Workspace {
   readonly overrideFile: string;
   readonly scrub: (text: string) => string;
   readonly suites: Suite[];
+  /** addNestedProbe 从这里带出去的里层工作区：收这一层时要一并停掉它们记下的进程组。 */
+  readonly inners: Workspace[];
 }
 
 export interface Suite {
@@ -107,7 +110,6 @@ function childConfigSource(root: string, runsDir: string, groupsDir: string): st
   return `import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import repoConfig from ${JSON.stringify(join(REPO_ROOT, "vitest.config.ts"))};
 const repoRoot = ${JSON.stringify(REPO_ROOT)};
 const root = ${JSON.stringify(root)};
 const runsDir = ${JSON.stringify(runsDir)};
@@ -117,6 +119,8 @@ if (/^[0-9]+$/u.test(pgid)) {
   mkdirSync(groupsDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(groupsDir, pgid), "", "utf8");
 }
+// 记完组号才导入：仓库配置顶层抛错时，这一组也在账上。
+const { default: repoConfig } = await import(${JSON.stringify(join(REPO_ROOT, "vitest.config.ts"))});
 const base = typeof repoConfig === "function" ? await repoConfig({ command: "serve", mode: "test" }) : repoConfig;
 const anchor = (entry) => (typeof entry === "string" && !isAbsolute(entry) ? resolve(repoRoot, entry) : entry);
 const anchorTest = (test) => {
@@ -189,7 +193,7 @@ export async function createWorkspace(): Promise<Workspace> {
     text.replaceAll(root, "<work>").replaceAll(rawRoot, "<work>").replaceAll(REPO_ROOT, "<repo>");
   return {
     root, signals, localEnv, ciEnv: { ...localEnv, ...REAL_CI_VARS, RUNNER_TEMP: join(root, "tmp") },
-    overrideFile: join(resolveRuntimePaths({ env: localEnv }).configDir, CONFIG_FILE_NAME), scrub, suites: [],
+    overrideFile: join(resolveRuntimePaths({ env: localEnv }).configDir, CONFIG_FILE_NAME), scrub, suites: [], inners: [],
   };
 }
 
@@ -219,6 +223,7 @@ function suiteArgs(ws: Workspace, name: string, options: StartOptions): string[]
  * 里层原样继承小测试自己的环境变量，只把 ORCA_HOME 换成 inner 的（里层的上限和名额账都在 inner 里）。
  */
 export async function addNestedProbe(ws: Workspace, suite: string, inner: Workspace, innerSuite: string): Promise<void> {
+  ws.inners.push(inner);
   await writeFile(join(ws.root, "tools", `${PROBE_PREFIX}${suite}-1.test.ts`), `import { spawnSync } from "node:child_process";
 import { expect, it } from "vitest";
 it(${JSON.stringify(`${PROBE_PREFIX}${suite}-nested`)}, () => {
@@ -400,6 +405,11 @@ function readRecordedGroups(ws: Workspace): number[] {
   return pgids;
 }
 
+/** 这个工作区和它带出的各层里层工作区记下的进程组号。 */
+function readNestedRecordedGroups(ws: Workspace): number[] {
+  return [...readRecordedGroups(ws), ...ws.inners.flatMap(readNestedRecordedGroups)];
+}
+
 function collectGroupTargets(ws: Workspace): GroupTarget[] {
   const byPgid = new Map<number, GroupTarget>();
   for (const suite of ws.suites) {
@@ -408,7 +418,7 @@ function collectGroupTargets(ws: Workspace): GroupTarget[] {
       label: `process group ${String(suite.pid)} (suite ${suite.name})`,
     });
   }
-  for (const pgid of readRecordedGroups(ws)) {
+  for (const pgid of readNestedRecordedGroups(ws)) {
     if (!byPgid.has(pgid)) {
       byPgid.set(pgid, { pgid, label: `process group ${String(pgid)} (recorded)` });
     }
@@ -466,7 +476,6 @@ export async function disposeWorkspace(ws: Workspace): Promise<void> {
   for (const result of waitResults) {
     if (result.status === "rejected") errors.push(result.reason);
   }
-  await Promise.allSettled(ws.suites.map(async (suite) => suite.exited));
   if (errors.length === 1) throw errors[0];
   if (errors.length > 1) {
     throw new AggregateError(
@@ -474,6 +483,8 @@ export async function disposeWorkspace(ws: Workspace): Promise<void> {
       `failed to dispose ${String(errors.length)} process group(s); workspace kept at ${ws.root}`,
     );
   }
+  // 放在抛错之后：组停不空时输出管道可能一直不关，先等它就报不出是哪一组。
+  await Promise.allSettled(ws.suites.map(async (suite) => suite.exited));
   if (isAbsolute(ws.root) && basename(ws.root).startsWith(WORK_PREFIX)) {
     await rm(ws.root, { recursive: true, force: true });
   }
