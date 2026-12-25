@@ -69,9 +69,11 @@ function ConversationEmptyState(props: {
       <h3 className="m-0 text-project leading-tight font-semibold text-text-primary">
         {t(locale, unknownReason !== null ? "conversation.empty_not_found_title" : "conversation.empty_title")}
       </h3>
-      <p className="m-0 text-caption leading-body text-text-muted">
-        {unknownReason !== null ? formatUnknownReason(locale, unknownReason) : t(locale, "conversation.empty_body")}
-      </p>
+      {unknownReason !== null ? (
+        <p className="m-0 text-caption leading-body text-text-muted">
+          {formatUnknownReason(locale, unknownReason)}
+        </p>
+      ) : null}
     </div>
   );
 }

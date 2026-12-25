@@ -32,7 +32,7 @@ export interface ContextUsageControlProps {
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)";
 
 const CLOSE_BTN_CLASS =
-  "inline-flex size-(--size-icon-btn) shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent p-0 text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary";
+  "inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent p-0 text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary lg:size-(--size-icon-btn)";
 
 function readDesktopViewport(): boolean {
   if (typeof window === "undefined") return false;
@@ -143,7 +143,7 @@ function ContextRingGlyph(props: {
 
 function triggerClassName(open: boolean): string {
   return mergeClassNames(
-    "relative inline-flex size-(--size-icon-btn) shrink-0 cursor-pointer items-center justify-center rounded-md border p-0 select-none hover:border-border-strong hover:bg-bg-raised-hover",
+    "relative inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border p-0 select-none hover:border-border-strong hover:bg-bg-raised-hover lg:size-(--size-icon-btn)",
     open ? "border-border-strong bg-bg-raised" : "border-transparent bg-transparent",
   );
 }

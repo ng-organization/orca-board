@@ -2,7 +2,7 @@ import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 
 const TOOL_ICON_BUTTON_CLASS =
-  "inline-flex size-(--size-icon-btn) shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-text-secondary transition-colors hover:bg-bg-raised-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-45";
+  "inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-text-secondary transition-colors hover:bg-bg-raised-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-45 lg:size-(--size-icon-btn)";
 
 function PasteClipboardGlyph(): ReactElement {
   return (

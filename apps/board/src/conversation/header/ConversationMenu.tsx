@@ -150,7 +150,7 @@ export function ConversationMenu(props: ConversationMenuProps): ReactElement {
         data-testid="conversation-menu-trigger"
         aria-label={moreAria}
         title={moreAria}
-        className="inline-flex size-(--size-icon-btn) shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary"
+        className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary lg:size-(--size-icon-btn)"
       >
         <MoreDotsIcon />
       </MenuPrimitive.Trigger>

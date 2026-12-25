@@ -19,7 +19,7 @@ export function MobileDrawerTrigger(props: MobileDrawerTriggerProps): ReactEleme
       aria-label={t(props.locale, "board.mobile_drawer_open_aria")}
       onClick={drawer.onOpenDrawer}
       className={mergeClassNames(
-        "relative inline-flex size-(--size-icon-btn) shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary",
+        "relative inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary lg:size-(--size-icon-btn)",
         props.className,
       )}
     >

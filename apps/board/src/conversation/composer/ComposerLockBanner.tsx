@@ -20,7 +20,7 @@ export type ComposerLockKind =
 
 export interface ComposerLockInfo {
   readonly kind: ComposerLockKind;
-  readonly reason: LocalizedText;
+  readonly reason: LocalizedText | null;
   readonly detail: LocalizedText | null;
   readonly showTerminalShortcut: boolean;
   readonly showCurrentSessionShortcut: boolean;
@@ -106,8 +106,8 @@ function buildWaitingOrUnreportedLockInfo(
     const detail = agent.activity !== null && agent.activity.length > 0
       ? t(locale, "conversation.raw_text", { text: agent.activity }) : null;
     const reason = agent.waitingKind === "approval"
-      ? t(locale, "conversation.lock_waiting_approval")
-      : t(locale, "conversation.lock_waiting_answer");
+      ? t(locale, "board.status_waiting_approval")
+      : t(locale, "board.status_waiting_answer");
     return { kind: "waiting", reason, detail, showTerminalShortcut: true, showCurrentSessionShortcut: false };
   }
   if (agent.status === "unreported") {
@@ -128,19 +128,21 @@ export function getComposerLockInfo(
 ): ComposerLockInfo | null {
   if (viewingPreviousSession) {
     return {
-      kind: "previous_session", reason: t(locale, "conversation.lock_previous_session"),
+      kind: "previous_session", reason: null,
       detail: null, showTerminalShortcut: false, showCurrentSessionShortcut: true,
     };
   }
   if (agent === null || agent.status === "error") {
+    const isQuotaExhausted = agent?.anomaly?.kind === "quota_exhausted" || agent?.activity === "quota_exhausted";
     return {
-      kind: "error", reason: t(locale, "conversation.lock_error"),
+      kind: "error",
+      reason: isQuotaExhausted ? t(locale, "board.anomaly_quota_exhausted") : t(locale, "conversation.agent_exited_notice"),
       detail: null, showTerminalShortcut: false, showCurrentSessionShortcut: false,
     };
   }
   if (!isAgentMachineReachable(agent)) {
     return {
-      kind: "unreachable", reason: t(locale, "conversation.lock_unreachable"),
+      kind: "unreachable", reason: t(locale, "board.machine_unreachable"),
       detail: null, showTerminalShortcut: false, showCurrentSessionShortcut: false,
     };
   }
@@ -201,21 +203,25 @@ export function ComposerLockBanner(props: {
       )}
       data-testid="composer-lock-banner" role="status"
     >
-      <div className="flex w-full min-w-0 flex-1 items-start gap-2">
-        <LockLeadingMark kind={lockInfo.kind} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <p className={mergeClassNames("m-0 text-caption leading-body wrap-anywhere", isMuted ? "text-text-muted" : "text-text-secondary")}>
-            {lockInfo.reason}
-          </p>
-          {lockInfo.detail !== null ? (
-            <p className="m-0 font-mono text-caption leading-tight wrap-anywhere text-text-muted">{lockInfo.detail}</p>
-          ) : null}
+      {lockInfo.reason !== null || lockInfo.detail !== null ? (
+        <div className="flex w-full min-w-0 flex-1 items-start gap-2">
+          <LockLeadingMark kind={lockInfo.kind} />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            {lockInfo.reason !== null ? (
+              <p className={mergeClassNames("m-0 text-caption leading-body wrap-anywhere", isMuted ? "text-text-muted" : "text-text-secondary")}>
+                {lockInfo.reason}
+              </p>
+            ) : null}
+            {lockInfo.detail !== null ? (
+              <p className="m-0 font-mono text-caption leading-tight wrap-anywhere text-text-muted">{lockInfo.detail}</p>
+            ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
       {lockInfo.showCurrentSessionShortcut ? (
         <button
           type="button" data-testid="back-to-current-session-button" onClick={props.onBackToCurrentSession}
-          className="inline-flex min-h-9 w-full cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-xl border-0 bg-text-primary px-3 py-1.5 font-sans text-caption leading-tight font-semibold whitespace-nowrap text-text-on-accent transition-opacity hover:opacity-90"
+          className="inline-flex min-h-11 w-full cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-xl border-0 bg-text-primary px-3 py-1.5 font-sans text-caption leading-tight font-semibold whitespace-nowrap text-text-on-accent transition-opacity hover:opacity-90 lg:min-h-9"
         >
           {t(locale, "conversation.back_to_current_session")}
         </button>
@@ -223,7 +229,7 @@ export function ComposerLockBanner(props: {
       {lockInfo.showTerminalShortcut ? (
         <button
           type="button" onClick={props.onOpenTerminalFallback}
-          className="inline-flex min-h-9 w-full cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-xl border border-solid border-border-subtle bg-bg-raised px-3 py-1.5 font-sans text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:border-border-strong hover:bg-bg-raised-hover"
+          className="inline-flex min-h-11 w-full cursor-pointer appearance-none items-center justify-center gap-1.5 rounded-xl border border-solid border-border-subtle bg-bg-raised px-3 py-1.5 font-sans text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:border-border-strong hover:bg-bg-raised-hover lg:min-h-9"
         >
           <LockTerminalGlyph />
           <span>{t(locale, "conversation.view_terminal_screen")}</span>

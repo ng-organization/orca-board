@@ -225,13 +225,12 @@ export function ComposerStopFeedback(props: {
 
 function StopDialogBody(props: {
   readonly locale: Locale;
-  readonly agentName: string;
   readonly submitting: boolean;
   readonly cancelButtonRef: RefObject<HTMLButtonElement | null>;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }): ReactElement {
-  const { locale, agentName, submitting, cancelButtonRef, onConfirm, onCancel } = props;
+  const { locale, submitting, cancelButtonRef, onConfirm, onCancel } = props;
   useLayoutEffect(() => {
     cancelButtonRef.current?.focus();
   }, [cancelButtonRef]);
@@ -240,22 +239,19 @@ function StopDialogBody(props: {
     <div className="flex flex-col gap-3 p-4">
       <div className="flex flex-col gap-1">
         <AlertDialogPrimitive.Title data-slot="alert-dialog-title" className="m-0 text-agent leading-body font-semibold wrap-anywhere text-text-primary">
-          {t(locale, "conversation.stop_confirm_title", { name: agentName })}
+          {t(locale, "conversation.stop_confirm_title")}
         </AlertDialogPrimitive.Title>
-        <AlertDialogPrimitive.Description data-slot="alert-dialog-description" className="m-0 text-caption leading-body wrap-anywhere text-text-secondary">
-          {t(locale, "conversation.stop_confirm_body")}
-        </AlertDialogPrimitive.Description>
       </div>
       <div className="flex items-center gap-2">
         <button
           type="button" data-testid="stop-confirm-button" disabled={submitting} onClick={onConfirm}
-          className="inline-flex flex-1 cursor-pointer items-center justify-center rounded-lg border-0 bg-danger-solid px-3 py-2 text-caption leading-tight font-semibold whitespace-nowrap text-text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded-lg border-0 bg-danger-solid px-3 py-2 text-caption leading-tight font-semibold whitespace-nowrap text-text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0"
         >
           {submitting ? t(locale, "conversation.stop_stopping") : t(locale, "conversation.stop_confirm_action")}
         </button>
         <button
           ref={cancelButtonRef} type="button" data-testid="stop-cancel-button" disabled={submitting} onClick={onCancel}
-          className="inline-flex flex-1 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-bg-subtle px-3 py-2 text-caption leading-tight font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-bg-subtle px-3 py-2 text-caption leading-tight font-medium whitespace-nowrap text-text-primary hover:border-border-strong hover:bg-bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0"
         >
           {t(locale, "conversation.stop_cancel_action")}
         </button>
@@ -269,7 +265,7 @@ export function ComposerStopConfirmDialog(props: {
   readonly agentName: string;
   readonly stop: StopAgentController;
 }): ReactElement {
-  const { locale, agentName, stop } = props;
+  const { locale, stop } = props;
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const lastHandledFocusSeqRef = useRef<number>(stop.returnFocusSeq);
@@ -299,7 +295,7 @@ export function ComposerStopConfirmDialog(props: {
             }}
             className="w-full max-w-full min-w-0 rounded-t-xl border-t border-border-subtle bg-bg-raised pb-(--space-safe-bottom) text-text-primary shadow-card outline-none lg:max-w-md lg:rounded-xl lg:border lg:pb-0"
           >
-            <StopDialogBody locale={locale} agentName={agentName} submitting={stop.submitting} cancelButtonRef={cancelButtonRef} onConfirm={stop.confirmStop} onCancel={stop.cancelConfirm} />
+            <StopDialogBody locale={locale} submitting={stop.submitting} cancelButtonRef={cancelButtonRef} onConfirm={stop.confirmStop} onCancel={stop.cancelConfirm} />
           </AlertDialogPrimitive.Popup>
         </AlertDialogPrimitive.Viewport>
       </AlertDialogPrimitive.Portal>
