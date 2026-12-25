@@ -77,7 +77,8 @@ it("listAsks 两个组加调度一次取全并按等得久的排；一份读不�
   const h = await createHarness();
   const { server } = await boot(h);
   const { groupId: groupA } = await startGroup(server);
-  const { groupId: groupB } = await startGroup(server, { issueNumber: 123457 });
+  await h.core.addTerminal("m1:t2", { "orca.role": "lead" });
+  const { groupId: groupB } = await startGroup(server, "m1:t2");
   h.core.writeDocDirect(workGroupInboxDocName(groupA), {
     groupId: groupA,
     entries: [
