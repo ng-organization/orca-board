@@ -1,7 +1,8 @@
 import { useLayoutEffect, type RefObject } from "react";
 import {
-  clampedBaselineTop,
+  applyClamp,
   hasActiveSelectionInContainer,
+  observeBaselineHeight,
   seenPosition,
   type SeenPosition,
 } from "./use-conversation-scroll-selection.ts";
@@ -9,12 +10,12 @@ import {
 export const NEAR_BOTTOM_THRESHOLD_PX = 64;
 
 /**
- * Whether the position moved up past the threshold (discounting only what a taller container could clamp)
+ * Whether the position moved up past the threshold (discounting only what a taller container actually clamped)
  * and is now past the threshold from the bottom.
  */
-export function hasScrolledAwayFrom(el: HTMLDivElement, seen: SeenPosition): boolean {
-  const baselineTop = clampedBaselineTop(seen, el.clientHeight);
-  const movedUp = baselineTop - el.scrollTop > NEAR_BOTTOM_THRESHOLD_PX;
+function hasScrolledAwayFrom(el: HTMLDivElement, seen: SeenPosition): boolean {
+  const clamped = applyClamp(seen, el.clientHeight);
+  const movedUp = clamped.baselineTop - el.scrollTop > NEAR_BOTTOM_THRESHOLD_PX;
   // Shorter content also lowers scrollTop; with nothing new rendered since, the page is still at the bottom.
   return movedUp && el.scrollHeight - el.scrollTop - el.clientHeight > NEAR_BOTTOM_THRESHOLD_PX;
 }
@@ -50,35 +51,21 @@ export function scrollElementToBottom(
 }
 
 /**
- * Any DOM change that shrinks scrollHeight (collapsing a disclosure, removing a duplicate pending bubble, shortening text, etc.)
- * lets the browser clamp scrollTop before any scroll event arrives. Clamp the stored baseline to the new bottom when still near it,
- * so a following append cannot look like a manual scroll up — without erasing an upward scroll that happened in the same frame.
+ * Keeps the single baseline's `scrollHeight` (and clamped top on shrink) in sync with any DOM change
+ * that alters content height without firing a content version update or scroll event.
  */
-function observeShrinkScrollBaseline(
+function observeScrollBaselineHeight(
   el: HTMLDivElement,
   initialScrolledRef: RefObject<boolean>,
   nearBottomRef: RefObject<boolean>,
   lastSeenRef: RefObject<SeenPosition>,
-  onShrinkClamp: (maxScrollTop: number, clientHeight: number, scrollHeight: number) => void,
 ): () => void {
   if (typeof MutationObserver === "undefined") return () => undefined;
   const observer = new MutationObserver(() => {
     if (!initialScrolledRef.current || !nearBottomRef.current) {
       return;
     }
-    // Read heights before scrollTop so the browser flushes layout and returns the clamped position.
-    const scrollHeight = el.scrollHeight;
-    const clientHeight = el.clientHeight;
-    if (clientHeight <= 0 || scrollHeight >= lastSeenRef.current.scrollHeight) {
-      return;
-    }
-    const scrollTop = el.scrollTop;
-    if (scrollHeight - scrollTop - clientHeight <= NEAR_BOTTOM_THRESHOLD_PX) {
-      const maxScrollTop = Math.max(0, scrollHeight - clientHeight);
-      const clampedPrevTop = Math.min(lastSeenRef.current.scrollTop, maxScrollTop);
-      lastSeenRef.current = { scrollTop: clampedPrevTop, clientHeight, scrollHeight };
-      onShrinkClamp(maxScrollTop, clientHeight, scrollHeight);
-    }
+    lastSeenRef.current = observeBaselineHeight(lastSeenRef.current, el, NEAR_BOTTOM_THRESHOLD_PX);
   });
   observer.observe(el, {
     subtree: true,
@@ -97,20 +84,19 @@ export function useStickyBottomOnResize(params: {
   readonly initialScrolledRef: RefObject<boolean>;
   readonly lastClientHeightRef: RefObject<number>;
   readonly lastSeenRef: RefObject<SeenPosition>;
-  readonly onShrinkClamp: (maxScrollTop: number, clientHeight: number, scrollHeight: number) => void;
   readonly onScrolledChange: (scrolled: boolean) => void;
 }): void {
   const {
-    scrollRef, nearBottomRef, initialScrolledRef, lastClientHeightRef, lastSeenRef, onShrinkClamp, onScrolledChange,
+    scrollRef, nearBottomRef, initialScrolledRef, lastClientHeightRef, lastSeenRef, onScrolledChange,
   } = params;
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el === null) return;
-    const disconnectShrinkObserver = observeShrinkScrollBaseline(
-      el, initialScrolledRef, nearBottomRef, lastSeenRef, onShrinkClamp,
+    const disconnectHeightObserver = observeScrollBaselineHeight(
+      el, initialScrolledRef, nearBottomRef, lastSeenRef,
     );
     if (typeof ResizeObserver === "undefined") {
-      return disconnectShrinkObserver;
+      return disconnectHeightObserver;
     }
     let prevWidth = el.clientWidth;
     let prevHeight = el.clientHeight;
@@ -120,6 +106,10 @@ export function useStickyBottomOnResize(params: {
       const nextHeight = el.clientHeight;
       if (nextHeight > 0 && (nextHeight !== prevHeight || nextWidth !== prevWidth)) {
         lastClientHeightRef.current = nextHeight;
+        // Record viewport clamping even while text is selected, so a later shrink does not look like scrolling up.
+        if (initialScrolledRef.current && nearBottomRef.current) {
+          lastSeenRef.current = applyClamp(lastSeenRef.current, nextHeight);
+        }
         // #817: avoid pulling text out from under an active selection when docked controls resize the scroller.
         if (!hasActiveSelectionInContainer(el) && initialScrolledRef.current && stillFollowsBottom(el, nearBottomRef, lastSeenRef)) {
           scrollElementToBottom(el, nearBottomRef, lastClientHeightRef, lastSeenRef, onScrolledChange);
@@ -130,8 +120,8 @@ export function useStickyBottomOnResize(params: {
     });
     observer.observe(el);
     return () => {
-      disconnectShrinkObserver();
+      disconnectHeightObserver();
       observer.disconnect();
     };
-  }, [initialScrolledRef, lastClientHeightRef, lastSeenRef, nearBottomRef, onScrolledChange, onShrinkClamp, scrollRef]);
+  }, [initialScrolledRef, lastClientHeightRef, lastSeenRef, nearBottomRef, onScrolledChange, scrollRef]);
 }

@@ -673,3 +673,17 @@ it.each(SHRINKING_DOM_CHANGES)(
     expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
   },
 );
+
+it("内容变矮且 scroll 事件先于 DOM 观察到达时，不把压低的 scrollTop 误判为上翻", () => {
+  const { store, scroller, setScrollHeight, sync } = mountAtBottom();
+  // H: 600 -> 480, C: 400 -> maxTop 从 200 降到 80；scroll 事件先于 MutationObserver 到达。
+  setScrollHeight(480);
+  scroller.scrollTop = 80;
+  fireEvent.scroll(scroller);
+
+  setScrollHeight(700);
+  appendRunningTool(store, 2, "t-after-shrink-scroll");
+  sync();
+  expect(scroller.scrollTop).toBe(700);
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
+});
