@@ -229,3 +229,27 @@ it.each(UNREPORTED_RELEASE_CASES)(
     expect(queryPill()).not.toBeNull();
   },
 );
+
+// 标准2：往上挪是累计的。前一段已经报过 scroll、最后一段还没报时取消选中，同样不得拽回。
+const SPLIT_SCROLL_UP_CASES = POINTERS.flatMap((pointer) => [
+  { pointer, reportedPx: 40, unreportedPx: 40 },
+  { pointer, reportedPx: 60, unreportedPx: 5 },
+]);
+
+it.each(SPLIT_SCROLL_UP_CASES)(
+  "标准2 选区暂停时往上挪 $reportedPx px 已报 scroll、再挪 $unreportedPx px 未报，取消选区不拽回底部且保留「有新消息」（$pointer）",
+  ({ pointer, reportedPx, unreportedPx }) => {
+    mockPointer(pointer);
+    const view = mount("working");
+    selectInReply(pointer, BOLD_PICK);
+    view.run("append");
+    view.run("append");
+    view.userScrollTo(AT_BOTTOM_SCROLL_TOP_PX - reportedPx);
+    const targetTop = AT_BOTTOM_SCROLL_TOP_PX - reportedPx - unreportedPx;
+    view.scroller.scrollTop = targetTop;
+    selectionChanged(clearSelection);
+    view.settle();
+    expect(view.scroller.scrollTop).toBe(targetTop);
+    expect(queryPill()).not.toBeNull();
+  },
+);
