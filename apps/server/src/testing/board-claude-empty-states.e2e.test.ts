@@ -155,8 +155,8 @@ afterAll(async () => {
 it("终端 A（会话登记存在但对话文件尚未生成）：显示刚启动还没说过话的空状态提示", async () => {
   const textA = await openAndReadAgentEmptyState(requireSuite(), AGENT_FRESH);
   cachedFreshText = textA;
-  expect(textA).toContain("还没有对话内容");
-  expect(textA).toContain("刚启动还没说过话");
+  expect(textA).toContain("暂无对话内容");
+  expect(textA).not.toContain("刚启动还没说过话");
 });
 
 it("终端 B（活着的 Claude 进程在跑但找不到会话登记）：与刚启动未发话明显区分且照实提示找不到对话", async () => {

@@ -261,7 +261,7 @@ it("#644 U7 验收 3（底部叫停确认 AlertDialog）：点停止键从底部
       expect(dBox.left >= 0 && dBox.right <= MOBILE.width + 1, "叫停确认弹层无横向溢出").toBe(true);
 
       const normalized = (await dialog.innerText()).replace(/\s+/gu, " ").trim();
-      expect(normalized, "确认文案吻合设计稿").toMatch(new RegExp(`确认叫停\\s*${AGENT_NAME}\\s*？\\s*这会发送停止按键，不会杀掉进程。`, "u"));
+      expect(normalized, "确认文案吻合设计稿").toMatch(new RegExp(`确认叫停？`, "u"));
       const confirmBtn = dialog.getByRole("button", { name: "确认叫停", exact: true });
       const cancelBtn = dialog.getByRole("button", { name: "取消", exact: true });
       await expect.poll(() => confirmBtn.count(), { timeout: 2_000 }).toBe(1);

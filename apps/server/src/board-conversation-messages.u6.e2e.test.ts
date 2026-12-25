@@ -92,7 +92,7 @@ async function readEmptyStateLayout(page: Page): Promise<z.infer<typeof EmptyLay
     if (view === null) throw new Error("missing conversation-view");
     const [header, ta, scroll] = [view.querySelector("header"), view.querySelector('[data-testid="composer-textarea"]'), view.querySelector('[data-testid="conversation-scroll"]') ?? view];
     const target = view.querySelector('[data-testid="conversation-empty"]')
-      ?? [...view.querySelectorAll("h2, h3, h4, p, div")].find((el) => el.closest("header") === null && (el.textContent ?? "").includes("还没有对话内容")) ?? null;
+      ?? [...view.querySelectorAll("h2, h3, h4, p, div")].find((el) => el.closest("header") === null && (el.textContent ?? "").includes("暂无对话内容")) ?? null;
     if (target === null) throw new Error("missing empty state element");
     const [er, br, tr] = [target.getBoundingClientRect(), scroll.getBoundingClientRect(), ta !== null ? ta.getBoundingClientRect() : null];
     return {
@@ -214,7 +214,7 @@ it.each([
     expect.soft(desktopIssues, `${label} 电脑布局不回归`).toEqual([]);
     await openU6Conversation(page, "m1:t5");
     const empty = await readEmptyStateLayout(page);
-    expect.soft(empty.text, `${label} 空状态含轻提示文字`).toMatch(/还没有对话内容/u);
+    expect.soft(empty.text, `${label} 空状态含轻提示文字`).toMatch(/暂无对话内容/u);
     expect.soft(Math.abs(empty.emptyCenterX - empty.bodyCenterX), `${label} 空状态水平居中`).toBeLessThanOrEqual(12);
     expect.soft(empty.emptyTop, `${label} 空状态在正文区内`).toBeGreaterThan(empty.bodyTop + 20);
     expect.soft(empty.composerVisible, `${label} 空状态下方输入框可用`).toBe(true);

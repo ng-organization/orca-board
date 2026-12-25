@@ -125,7 +125,7 @@ it.each(DEVICES)("[$name] 找不到会话登记：写明查不到和原因；登
   await expectReadable(page, empty);
   const text = await empty.innerText();
   expect(text).toContain("找不到这段对话的记录");
-  expect(text).not.toMatch(/还没有对话内容|还没说过话|[a-z]+_[a-z_]+|\.json/u);
+  expect(text).not.toMatch(/暂无对话内容|还没有对话内容|还没说过话|[a-z]+_[a-z_]+|\.json/u);
 
   await press(device, page.getByTestId("conversation-view").locator("header").getByRole("button", { name: /用量/u }).first());
   const sheet = page.getByRole("dialog").filter({ hasText: "模型与用量" }).first();

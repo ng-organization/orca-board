@@ -150,7 +150,7 @@ async function verifyMobileAskUserAndReadOnlyInConversations(
   const obsDock = page.getByTestId("approval-dock-q:obs_m1_t2");
   await obsDock.waitFor({ state: "visible" });
   expect(await obsDock.getByTestId("question-fallback-screen").textContent()).toBe("MANUAL_AGY_PROMPT\nAllow?");
-  expect(await obsDock.getByText("这个 AI 不是用 orca run 起的，请回终端答").count()).toBe(1);
+  expect(await obsDock.getByText("请在终端批准或拒绝").count()).toBe(1);
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
 
   await pickSeg5AgentInMobileDrawer(page, "m1:t3");

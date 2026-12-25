@@ -154,6 +154,6 @@ it("renders distinct empty copy when emptyReason is session_not_found vs default
   view.unmount();
   renderMessageList(store.getSnapshot(), []);
   const freshText = screen.getByTestId("conversation-empty").textContent;
-  expect(freshText).toContain("还没有对话内容");
-  expect(freshText).toContain("刚启动还没说过话");
+  expect(freshText).toContain("暂无对话内容");
+  expect(freshText).not.toContain("刚启动还没说过话");
 });

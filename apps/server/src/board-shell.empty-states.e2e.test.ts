@@ -97,7 +97,7 @@ const FRAMELESS = { textAlign: "center", backgroundColor: "rgba(0, 0, 0, 0)", bo
 const BEFORE: Readonly<Record<string, Readonly<Record<string, Look>>>> = {
   "conversation-empty": {
     "(整块)": { color: "--color-text-primary", fontSize: "13px", fontWeight: "400", lineHeight: "18.2px", padding: "24px 16px 24px 16px" },
-    还没有对话内容: { color: "--color-text-primary", fontSize: "17px", fontWeight: "600", lineHeight: "20.4px", padding: "0px 0px 0px 0px", margin: "0px 0px 0px 0px" },
+    暂无对话内容: { color: "--color-text-primary", fontSize: "17px", fontWeight: "600", lineHeight: "20.4px", padding: "0px 0px 0px 0px", margin: "0px 0px 0px 0px" },
     "这个 AI 刚启动还没说过话，开始对话后会实时显示在这里。": { color: "--color-text-muted", fontSize: "13px", fontWeight: "400", lineHeight: "20.8px", padding: "0px 0px 0px 0px", margin: "0px 0px 0px 0px" },
   },
 };

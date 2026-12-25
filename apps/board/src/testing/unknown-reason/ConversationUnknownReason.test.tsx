@@ -14,7 +14,7 @@ import { INTERNAL_TEXT_RE, NOT_FOUND_REASONS, OUTDATED_REASONS, inBothLocales } 
 const AGENT = { id: "m1:t1", name: "worker-a" };
 const REPLY = "已经查完三处日志，下一步改重试的写法。";
 const TITLE = { "zh-CN": "找不到这段对话的记录", en: "Could not find conversation record" } as const;
-const NEVER_SPOKE_RE = /还没有对话内容|还没说过话|No conversation yet|has not spoken yet/u;
+const NEVER_SPOKE_RE = /暂无对话内容|还没有对话内容|还没说过话|No conversation yet|has not spoken yet/u;
 const OUTDATED_RE = { "zh-CN": /可能不是最新/u, en: /latest|up to date|up-to-date|outdated|out of date/iu } as const;
 
 beforeAll(async () => { await warmUpConversationView(); });
@@ -78,7 +78,7 @@ it("[页面] 不同的原因写的是不同的话", async () => {
 it("[照旧][页面] 真没说过话的还是「还没有对话内容」", async () => {
   await openWith(emptyPage({ emptyReason: "no_messages" }), "zh-CN");
   const text = await emptyStateText();
-  expect(text).toContain("还没有对话内容");
+  expect(text).toContain("暂无对话内容");
   expect(text).not.toContain(TITLE["zh-CN"]);
 });
 

@@ -238,7 +238,7 @@ it("isolates pending stop state per agent when the same composer instance switch
   expect(screen.getByTestId<HTMLButtonElement>("stop-agent-button").disabled).toBe(false);
 
   await user.click(screen.getByTestId("stop-agent-button"));
-  expect((await screen.findByRole("alertdialog")).textContent).toContain("确认叫停 other-ai？");
+  expect((await screen.findByRole("alertdialog")).textContent).toContain("确认叫停？");
   await user.click(screen.getByTestId("stop-confirm-button"));
   await waitFor(() => { expect(screen.getByTestId("stop-outcome").textContent).toContain("已发送叫停按键"); });
   expect(interruptCalls.map((c) => c.agentId)).toEqual(["m1:t1", "m1:t2"]);

@@ -148,7 +148,7 @@ it("renders bottom approval dock replacing composer, prevents approve-all, rende
   expect(storage.getItem("orca-board.questions")).toBeNull();
 
   await openSidebarAgent(user, "repo:2222222222222222", "m1:t2");
-  expect((await screen.findByTestId("question-observed-notice-q:obs_m1_t2")).textContent).toContain("不是用 orca run 起的，请回终端答");
+  expect((await screen.findByTestId("question-observed-notice-q:obs_m1_t2")).textContent).toContain("请在终端批准或拒绝");
   expect(screen.getByTestId("question-fallback-screen").textContent).toBe("Prompt: Allow?");
   expect(screen.queryByTestId("question-allow-once-q:obs_m1_t2")).toBeNull();
   expect(screen.getByTestId("approval-view-terminal-button").textContent).toContain("看终端画面");
@@ -157,7 +157,7 @@ it("renders bottom approval dock replacing composer, prevents approve-all, rende
   await verifyRemoteMachineLoginLock(user);
 
   await user.click(within(screen.getByTestId("sidebar-project-list")).getByTestId("agent-open-m1:t2"));
-  expect(screen.getByText(/not started with orca run/iu)).toBeTruthy();
+  expect(screen.getByText(/Approve or deny in terminal/iu)).toBeTruthy();
   expect(screen.getByTestId("approval-view-terminal-button").textContent).toContain("Terminal screen");
 });
 
@@ -310,7 +310,7 @@ it("submits queued approvals one by one with suggestion or denial, restores comp
 
   const textarea = await screen.findByTestId("composer-textarea");
   expect(textarea.hasAttribute("disabled")).toBe(false);
-  expect(textarea.getAttribute("placeholder")).toBe("告诉它该怎么做…");
+  expect(textarea.getAttribute("placeholder")).toBe("告诉这个 AI 该怎么做…");
   expect(screen.getByTestId("approval-decision-q:approval111111").textContent).toContain("已批准：");
   expect(screen.getByTestId("approval-decision-q:approval999999").textContent).toContain("已拒绝：");
   expect(storage.getItem("orca-board.owner-token")).toBe("tok-board-device");
