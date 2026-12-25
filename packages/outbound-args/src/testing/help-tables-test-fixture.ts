@@ -463,24 +463,46 @@ async function classifyExternalGitSubcommand(
   return { kind: "skip", reason: "missing" };
 }
 
-async function runPool<T, R>(
+// 等全部结束才返回；有失败就抛时间上最先发生的那个原错误对象。
+// 不用 Promise.all 直接等：它一遇失败就抛，其余子进程还在跑，调用方收尾删目录时会撞上它们的写入。
+async function awaitAllThenThrowFirst<const P extends readonly Promise<unknown>[]>(
+  pending: P,
+): Promise<{ -readonly [K in keyof P]: Awaited<P[K]> }> {
+  const failures: unknown[] = [];
+  for (const one of pending) {
+    void one.catch((error: unknown) => {
+      failures.push(error);
+    });
+  }
+  await Promise.allSettled(pending);
+  if (failures.length > 0) throw failures[0];
+  return Promise.all(pending);
+}
+
+export async function runPool<T, R>(
   items: readonly T[],
   concurrency: number,
   task: (item: T) => Promise<R>,
 ): Promise<readonly R[]> {
   const out = new Array<R>(items.length);
   let cursor = 0;
+  let failed = false;
   const runWorker = async (): Promise<void> => {
-    while (cursor < items.length) {
+    while (!failed && cursor < items.length) {
       const index = cursor;
       cursor += 1;
       const entry = items[index];
       if (entry === undefined) break;
-      out[index] = await task(entry);
+      try {
+        out[index] = await task(entry);
+      } catch (error: unknown) {
+        failed = true;
+        throw error;
+      }
     }
   };
   const workerCount = Math.min(concurrency, items.length);
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  await awaitAllThenThrowFirst(Array.from({ length: workerCount }, () => runWorker()));
   return out;
 }
 
@@ -522,7 +544,7 @@ export async function collectGitSubcommandHelps(
 ): Promise<CollectedGitSubcommandHelps> {
   const childEnv = buildIsolatedGitChildEnv(options.env);
   const execDir = await resolveGitExecDir(options.gitBin, childEnv);
-  const [helpAllText, builtinsText, mainOthersText] = await Promise.all([
+  const [helpAllText, builtinsText, mainOthersText] = await awaitAllThenThrowFirst([
     runRequiredGitStdout(options.gitBin, ["--no-pager", "help", "-a"], childEnv),
     runRequiredGitStdout(options.gitBin, ["--list-cmds=builtins"], childEnv),
     runRequiredGitStdout(options.gitBin, ["--list-cmds=main,others,builtins"], childEnv),
