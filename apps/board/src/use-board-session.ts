@@ -2,6 +2,7 @@ import type { AgentId, AgentSummary, DeviceName, TerminalId } from "@orca-board/
 import type { Locale } from "@orca-board/i18n";
 import { QueryClient, useMutation } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
+import { clearLastBoardSelection } from "./agents/sidebar/board-reload-state.ts";
 import { createBoardStore, type BoardStore } from "./agents/state/board-store.ts";
 import { createOrpcEventStreamAdapter, type EventStreamAdapter } from "./agents/state/event-stream.ts";
 import type { QuoteDraftsController } from "./conversation/composer/composer-quote-format.ts";
@@ -141,6 +142,7 @@ export function initBoardSession(
 function wipeSessionOnUnauthorized(session: BoardSessionSetup, clearQuotes: () => void): void {
   session.tokenHolder.set(null);
   session.credentialStore.clear();
+  clearLastBoardSelection();
   session.boardStore.clearAll();
   session.questionStore.clearAll();
   session.conversationCache.clear();
@@ -262,7 +264,6 @@ export function useSessionAuthHandlers(params: UseSessionAuthHandlersParams): Se
   const handleVersionMismatch = (): void => {
     params.setVersionMismatch(true);
     params.setErrorState("CONTRACT_VERSION_MISMATCH", null);
-    params.onReload();
   };
   return { bindCancelTakeover, handleUnauthorized, handleVersionMismatch };
 }

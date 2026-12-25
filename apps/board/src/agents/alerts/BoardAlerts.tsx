@@ -15,6 +15,8 @@ import { formatBoardApiError } from "../state/labels.ts";
 export interface BoardAlertsProps {
   readonly locale: Locale;
   readonly versionMismatch: boolean;
+  readonly versionMismatchStatus?: "reloading" | "held_by_draft" | "reload_blocked" | undefined;
+  readonly onReloadForVersionMismatch?: (() => void) | undefined;
   readonly isOffline: boolean;
   readonly isHostUnreachable?: boolean | undefined;
   readonly activeError: BoardApiErrorCode | null;
@@ -226,6 +228,19 @@ export function BoardAlerts(props: BoardAlertsProps): ReactElement | null {
   const offlineNoticeShowsHint = doesOfflineNoticeShowTailscaleHint(props);
   const suppressFromContext = useOfflineNoticeShowsTailscaleHint();
   if (props.versionMismatch) {
+    if (props.versionMismatchStatus === "held_by_draft" || props.versionMismatchStatus === "reload_blocked") {
+      const copyKey = props.versionMismatchStatus === "held_by_draft"
+        ? "board.version_mismatch_hold_banner"
+        : "board.version_mismatch_blocked_banner";
+      return (
+        <div className={UPDATE_SLIM_BANNER_CLASS} role="alert" data-testid="version-mismatch-banner">
+          <span className="min-w-0 flex-1 wrap-anywhere">{t(props.locale, copyKey)}</span>
+          <button type="button" onClick={props.onReloadForVersionMismatch} className={UPDATE_RELOAD_BUTTON_CLASS}>
+            {t(props.locale, "board.update_available_action")}
+          </button>
+        </div>
+      );
+    }
     return (
       <div className={WARNING_SLIM_BANNER_CLASS} role="alert">
         <span className="min-w-0 wrap-anywhere">{t(props.locale, "board.version_mismatch_banner")}</span>

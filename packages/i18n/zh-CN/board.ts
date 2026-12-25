@@ -66,6 +66,10 @@ export const zhCnBoard = {
   "board.error_backend_unreachable": "连不上后台，请稍后重试。",
   "board.error_backend_unreachable_host": "{message}{hint}。",
   "board.version_mismatch_banner": "后台已更新，正在刷新看板以同步版本。",
+  "board.version_mismatch_hold_banner":
+    "后台已更新，当前页面已无法发送内容。请先复制未发出的内容，再刷新看板。",
+  "board.version_mismatch_blocked_banner":
+    "后台接口版本仍不一致，已暂停自动刷新。请稍后再点「刷新看板」。",
   "board.update_available_banner": "后台有新版本",
   "board.update_available_action": "刷新看板",
   "board.loading_agents": "正在获取 AI 列表…",
