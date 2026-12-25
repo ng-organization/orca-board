@@ -122,6 +122,15 @@ async function pickSeg5AgentInMobileDrawer(page: Page, agentId: string): Promise
   await drawer.getByTestId(`agent-open-${agentId}`).click();
 }
 
+function readAgentMachineDisplayName(server: RunningServer, agentId: string): string {
+  const snapshot = server.boardService.listAgents({ kind: "owner" });
+  for (const project of snapshot.projects) {
+    const found = project.agents.find((agent) => agent.id === agentId);
+    if (found !== undefined) return found.machineLabel ?? found.machineCode;
+  }
+  throw new Error(`agent not found in boardService: ${agentId}`);
+}
+
 async function verifyMobileAskUserAndReadOnlyInConversations(
   page: Page, server: RunningServer, hookToken: string, askId: string,
 ): Promise<void> {
@@ -158,7 +167,8 @@ async function verifyMobileAskUserAndReadOnlyInConversations(
   await loginBanner.waitFor({ state: "visible" });
   expect(await page.locator('[data-testid^="question-card-"]').count()).toBe(0);
   expect(await page.getByTestId("composer-textarea").count()).toBe(0);
-  expect(await loginBanner.textContent()).toContain("请在 local-host 的终端登录");
+  const localMachine = readAgentMachineDisplayName(server, "m1:t3");
+  expect(await loginBanner.textContent()).toContain(`请在 ${localMachine} 的终端登录`);
   expect(await loginBanner.getByRole("button", { name: "看终端画面" }).isVisible()).toBe(true);
   expect(await loginBanner.getByTestId("question-fallback-screen").count()).toBe(0);
   expect(await readHtmlOverflow(page)).toBeLessThanOrEqual(1);
