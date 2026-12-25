@@ -185,8 +185,8 @@ function findSilentTimeout(observation: WatchdogObservation, limits: WatchdogLim
     (state === undefined || state === "working" || state === "done" || state === "idle");
   const silenceCounts =
     state === "working" ||
-    ((parked !== null || findBackgroundTasks(observation.terminal).length > 0) &&
-      (state === "done" || state === "idle"));
+    (parked !== null && state === "done") ||
+    (findBackgroundTasks(observation.terminal).length > 0 && (state === "done" || state === "idle"));
   if ((!lost && !silenceCounts) || observation.activityUnread) return null;
   const silent = silentMs(observation, limits.nowMs);
   if (silent < limits.stallMinutes * MS_PER_MINUTE) return null;
