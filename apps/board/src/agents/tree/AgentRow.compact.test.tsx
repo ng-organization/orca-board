@@ -80,6 +80,7 @@ const PHONE_CASES = [
   ["停住的写标记和在干什么", { lastActivityAt: minutesAgo(45), anomaly: { kind: "stalled", since: minutesAgo(45) } }, ["工人", "停住 45 分钟", "正在核对第 2 份"], ["等手下", "45 分钟前"]],
   ["静默很久、后台没标停住的，页面自己不标", { lastActivityAt: minutesAgo(45) }, ["工人", "正在核对第 2 份", "45 分钟前"], ["停住"]],
   ["还没报过状态", { status: "unreported", activity: null }, ["工人", "启动时错过上报", "3 分钟前"], ["正在核对"]],
+  ["同家审查的标写在第二行、角色后面，不挤名字", { sameVendorReview: true }, ["工人", "同家审查", "正在核对第 2 份", "3 分钟前"], []],
   ["机器连不上", { ...REMOTE, machineReachable: false }, ["工人", "build-box-01", "对应电脑连不上", "3 分钟前"], ["等手下"]],
 ] as const;
 
