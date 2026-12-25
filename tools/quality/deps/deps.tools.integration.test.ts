@@ -2,8 +2,10 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { runJscpd } from "jscpd";
 import { afterEach, beforeAll, expect, it } from "vitest";
+import { z } from "zod";
 import {
   REPO_ROOT,
   createSyntaxOnlyRepoEslint,
@@ -67,12 +69,23 @@ afterEach(async () => {
 });
 
 it("vitest.config.ts 锁死 retry: 0 与 allowOnly: false，且非零 retry 会被 ESLint 拦下", async () => {
-  const configText = await readFile(join(REPO_ROOT, "vitest.config.ts"), "utf8");
-  expect(configText).toMatch(/\bretry:\s*0\b/u);
-  expect(configText).toMatch(/\ballowOnly:\s*false\b/u);
-  expect(configText).toMatch(/\bprovider:\s*"v8"/u);
+  const loaded: unknown = await import(pathToFileURL(join(REPO_ROOT, "vitest.config.ts")).href);
+  const config = z.object({
+    test: z.object({
+      retry: z.number(),
+      allowOnly: z.boolean(),
+      coverage: z.object({ provider: z.string() }),
+    }),
+  }).parse(Reflect.get(loaded ?? {}, "default"));
+  expect(config.test.retry).toBe(0);
+  expect(config.test.allowOnly).toBe(false);
+  expect(config.test.coverage.provider).toBe("v8");
 
-  const badConfig = configText.replace(/\bretry:\s*0\b/u, "retry: 2");
+  const badConfig = [
+    "import { defineConfig } from \"vitest/config\";",
+    "export default defineConfig({ test: { retry: 2, allowOnly: false } });",
+    "",
+  ].join("\n");
   const rules = await lintRepoSnippetSyntaxOnly(
     syntaxEslint,
     badConfig,

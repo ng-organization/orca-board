@@ -6,8 +6,9 @@
 // 只读源码文本、取一份导出的常量比对，不起进程（引用了起子进程的 e2e 辅助模块，按仓库规矩放在 integration）。
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { REFUSED_BEFORE_ACTING } from "../shared/owner-copy-guard.e2e-helper.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -49,10 +50,24 @@ function constMs(source: string, name: string): number {
   return toMs(match[1]);
 }
 
-function e2eProjectTestTimeout(config: string): number {
-  const match = /name:\s*"e2e"[\s\S]*?testTimeout:\s*([\d_]+)/u.exec(config);
-  if (match?.[1] === undefined) throw new Error("e2e project testTimeout not found in vitest.config.ts");
-  return toMs(match[1]);
+const VitestGuardConfigSchema = z.object({
+  test: z.object({
+    retry: z.number(),
+    hookTimeout: z.number().optional(),
+    projects: z.array(z.object({
+      test: z.object({
+        name: z.string(),
+        testTimeout: z.number(),
+        hookTimeout: z.number().optional(),
+        retry: z.number().optional(),
+      }),
+    })),
+  }),
+});
+
+async function loadVitestGuardConfig(): Promise<z.infer<typeof VitestGuardConfigSchema>> {
+  const loaded: unknown = await import(pathToFileURL(VITEST_CONFIG).href);
+  return VitestGuardConfigSchema.parse(Reflect.get(loaded ?? {}, "default"));
 }
 
 /** Every timeout written out in a test file: `testTimeout: n` / `timeout: n` / `hookTimeout: n`, or a trailing `}, n)` argument. */
@@ -76,20 +91,29 @@ function read(path: string): Promise<string> {
 
 describe("#1089 修偶发超时不放宽时限、不开自动重跑", () => {
   it("#1089 单个子进程 9 秒、后台启动 12 秒、e2e 用例 20 秒都没调大，e2e 文件里没另写更长的时限", async () => {
-    const [sandboxHelper, guardHelper, config, e2e] = await Promise.all([read(SANDBOX_HELPER), read(GUARD_HELPER), read(VITEST_CONFIG), read(E2E_FILE)]);
+    const [sandboxHelper, guardHelper, config, e2e] = await Promise.all([read(SANDBOX_HELPER), read(GUARD_HELPER), loadVitestGuardConfig(), read(E2E_FILE)]);
     expect(constMs(sandboxHelper, "RUN_TIMEOUT_MS")).toBeLessThanOrEqual(MAX_RUN_TIMEOUT_MS);
     expect(constMs(guardHelper, "START_TIMEOUT_MS")).toBeLessThanOrEqual(MAX_START_TIMEOUT_MS);
-    expect(e2eProjectTestTimeout(config)).toBeLessThanOrEqual(MAX_E2E_TEST_TIMEOUT_MS);
-    expect([...config.matchAll(/hookTimeout\s*:\s*([\d_]+)/gu)].map((m) => toMs(m[1] ?? "")).filter((ms) => ms > MAX_E2E_TEST_TIMEOUT_MS)).toEqual([]);
+    const e2eProject = config.test.projects.find((project) => project.test.name === "e2e");
+    if (e2eProject === undefined) throw new Error("e2e project not found in vitest.config.ts");
+    expect(e2eProject.test.testTimeout).toBeLessThanOrEqual(MAX_E2E_TEST_TIMEOUT_MS);
+    const hookTimeouts = [
+      config.test.hookTimeout,
+      ...config.test.projects.map((project) => project.test.hookTimeout),
+    ].filter((ms) => ms !== undefined);
+    expect(hookTimeouts.filter((ms) => ms > MAX_E2E_TEST_TIMEOUT_MS)).toEqual([]);
     expect(explicitTimeouts(e2e).filter((ms) => ms > MAX_E2E_TEST_TIMEOUT_MS)).toEqual([]);
   });
 
   it("#1089 e2e 文件不写 retry，全仓 vitest 配置的 retry 仍全是 0", async () => {
-    const [config, e2e] = await Promise.all([read(VITEST_CONFIG), read(E2E_FILE)]);
+    const [config, e2e] = await Promise.all([loadVitestGuardConfig(), read(E2E_FILE)]);
     expect(e2e).not.toMatch(/\bretry\b/iu);
-    const retries = [...config.matchAll(/\bretry\s*:\s*(\d+)/gu)].map((m) => m[1]);
+    const retries = [
+      config.test.retry,
+      ...config.test.projects.map((project) => project.test.retry).filter((n) => n !== undefined),
+    ];
     expect(retries.length).toBeGreaterThan(0);
-    expect(retries.filter((n) => n !== "0")).toEqual([]);
+    expect(retries.filter((n) => n !== 0)).toEqual([]);
   });
 });
 

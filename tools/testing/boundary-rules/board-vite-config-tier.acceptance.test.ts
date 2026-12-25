@@ -3,7 +3,9 @@
 // 且未通过自定义超时参数或修改 vitest.config.ts 分档限时来绕过。
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const BOUNDARY_RULES_DIR = import.meta.dirname;
@@ -241,12 +243,16 @@ function listBoardViteConfigTestFiles(): string[] {
   );
 }
 
-function parseProjectTimeout(vitestConfigCode: string, projectName: string): number | null {
-  const match = new RegExp(`name\\s*:\\s*["']${projectName}["'][\\s\\S]*?testTimeout\\s*:\\s*([0-9_]+)`, "u").exec(
-    vitestConfigCode,
-  );
-  return match?.[1] === undefined ? null : Number(match[1].replaceAll("_", ""));
-}
+const VitestProjectsSchema = z.object({
+  test: z.object({
+    projects: z.array(z.object({
+      test: z.object({
+        name: z.string(),
+        testTimeout: z.number(),
+      }),
+    })),
+  }),
+});
 
 function collectBoardViteConfigCoverage(testFiles: readonly string[]) {
   const disabledFiles: string[] = [];
@@ -312,7 +318,7 @@ describe("board-vite-config acceptance coverage and timeout guard (#670)", () =>
     expect(missingChecks, "board-vite-config 原有验收校验覆盖不可删弱").toEqual([]);
   });
 
-  it("does not override per-test timeouts or relax vitest.config.ts tier limits", () => {
+  it("does not override per-test timeouts or relax vitest.config.ts tier limits", async () => {
     const testFiles = listBoardViteConfigTestFiles();
     expect(testFiles.length).toBeGreaterThan(0);
 
@@ -321,11 +327,11 @@ describe("board-vite-config acceptance coverage and timeout guard (#670)", () =>
     );
     expect(overrides, "禁止在测试内自定义超时绕过 vitest.config.ts 分档限时").toEqual([]);
 
-    const vitestConfig = stripComments(readFileSync(join(REPO_ROOT, "vitest.config.ts"), "utf8"));
-    expect({
-      unit: parseProjectTimeout(vitestConfig, "unit"),
-      integration: parseProjectTimeout(vitestConfig, "integration"),
-      e2e: parseProjectTimeout(vitestConfig, "e2e"),
-    }).toEqual({ unit: 3_000, integration: 5_000, e2e: 20_000 });
+    const loaded: unknown = await import(pathToFileURL(join(REPO_ROOT, "vitest.config.ts")).href);
+    const config = VitestProjectsSchema.parse(Reflect.get(loaded ?? {}, "default"));
+    const timeouts = Object.fromEntries(
+      config.test.projects.map((project) => [project.test.name, project.test.testTimeout]),
+    );
+    expect(timeouts).toEqual({ unit: 3_000, integration: 5_000, e2e: 20_000 });
   });
 });
