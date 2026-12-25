@@ -13,12 +13,13 @@ import { VapidEnvConfiguredError, createVapidKeyStore, type VapidKeyStore, type 
 import { createDefaultWebPushFetch } from "../adapters/web-push-http.ts";
 import {
   createWebPushSender, type PushDeliveryAlert, type PushFetchFn,
-  type PushReceiptStore, type WebPushSendResult, type WebPushSender,
+  type PushReceiptStore, type WebPushSender,
 } from "../adapters/web-push-sender.ts";
-import { buildAlertPushPayload, type AlertTriggeredDraft, type PrivateTextField } from "./alert-payload-builder.ts";
+import type { AlertTriggeredDraft } from "./alert-payload-builder.ts";
 import { createAlertPresenceTracker, type AlertPresenceTracker, type AlertPresenceTrackerOptions } from "./alert-presence-tracker.ts";
 import { createAlertQuestionLookup, type AlertQuestionLookup } from "./alert-question-lookup.ts";
 import { createAlertRuleEngine, type AlertRuleEngine, type AlertRuleEngineOptions } from "./alert-rule-engine.ts";
+import { createAlertsPushQueue, type AlertsPushQueue } from "./alerts-push-queue.ts";
 import {
   AlertsServiceError, OWNER_HOST_PRESENCE_DEVICE_ID, buildFilterPrivateText,
   buildNeutralTestPushPayload, computeDevicePushStatus, createAbortablePushFetch,
@@ -66,41 +67,17 @@ export interface AlertsService {
   close(): void;
 }
 
-function recordDeliveredWebPush(
-  results: readonly PromiseSettledResult<WebPushSendResult>[],
-  draft: AlertTriggeredDraft,
-  logger: ServerLogger,
-): void {
-  let deliveredCount = 0;
-  for (const outcome of results) {
-    if (outcome.status === "rejected") {
-      const reason = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
-      logger.warn("alerts_web_push_delivery_error", { reason });
-    } else if (outcome.value.status === "ok") {
-      deliveredCount += 1;
-    }
-  }
-  if (deliveredCount === 0) return;
-  logger.operation("alerts_web_push_sent", {
-    severity: draft.severity,
-    merged: draft.merged,
-    agentId: draft.merged ? null : (draft.items[0]?.agentId ?? null),
-    deviceCount: deliveredCount,
-  });
-}
-
 class AlertsServiceImpl implements AlertsService {
   private readonly options: AlertsServiceOptions;
   private readonly now: () => Date;
   private readonly locale: Locale;
   private readonly vapidKeyStore: VapidKeyStore;
-  private readonly pushFetch: PushFetchFn;
-  private readonly sleepFn: (ms: number) => Promise<void>;
+  private readonly basePushFetch: PushFetchFn;
   private readonly receiptStore: PushReceiptStore;
   private readonly shutdownController = new AbortController();
-  private readonly filterPrivateText: (text: string, field: PrivateTextField) => Promise<string>;
   private readonly presenceTracker: AlertPresenceTracker;
   private readonly questionLookup: AlertQuestionLookup;
+  private readonly pushQueue: AlertsPushQueue;
   private readonly ruleEngine: AlertRuleEngine;
   private readonly unsubscribeBoard: () => void;
   private readonly unsubscribeRevoke: () => void;
@@ -117,11 +94,7 @@ class AlertsServiceImpl implements AlertsService {
       ...(options.env !== undefined ? { env: options.env } : {}),
     });
     this.currentVapid = this.vapidKeyStore.load();
-    this.pushFetch = createAbortablePushFetch(
-      options.alerts?.pushFetch ?? createDefaultWebPushFetch(),
-      this.shutdownController.signal,
-    );
-    this.sleepFn = createAbortableSleep(this.shutdownController.signal);
+    this.basePushFetch = options.alerts?.pushFetch ?? createDefaultWebPushFetch();
     this.receiptStore = createGuardedPushReceiptStore(options.store, () => this.isClosed());
     const privacyFilter = createPushPrivacyFilter({
       ...(options.env !== undefined ? { env: options.env } : {}),
@@ -129,25 +102,27 @@ class AlertsServiceImpl implements AlertsService {
       ...(options.alerts?.privacy ?? {}),
       logger: options.logger,
     });
-    this.filterPrivateText = buildFilterPrivateText(privacyFilter, this.locale);
     this.presenceTracker = createAlertPresenceTracker(options.alerts?.presence);
-    this.sender = this.buildSender(this.currentVapid);
     this.questionLookup = createAlertQuestionLookup({
       questionService: options.questionService, logger: options.logger,
       getAgent: (agentId) => options.boardService.getAgentRuntime(agentId)?.summary ?? null,
       isPushWanted: () => selectEligibleMobileSubscriptions(options.store, this.currentVapid.publicKey).length > 0,
     });
+    this.pushQueue = createAlertsPushQueue({
+      locale: this.locale,
+      baseFilterPrivateText: buildFilterPrivateText(privacyFilter, this.locale),
+      logger: options.logger,
+      nowMs: () => this.now().getTime(),
+      getSender: () => this.sender,
+      selectEligibleTargets: () => selectEligibleMobileSubscriptions(options.store, this.currentVapid.publicKey),
+      enrichDraft: (draft) => enrichDraftWithQuestionIds(draft, (agentId) => this.questionLookup.findQuestionId(agentId)),
+    });
+    this.sender = this.buildSender(this.currentVapid);
     this.ruleEngine = createAlertRuleEngine({
       presenceTracker: { getSuppressionState: () => this.presenceTracker.getSuppressionState(this.now().getTime()) },
       onMergeWindowEntered: (agent) => { this.questionLookup.begin(agent); },
       emitSseAlert: (draft) => { this.emitSseAlert(draft); },
-      sendWebPush: (draft) => {
-        this.deliverAlertPush(draft).catch((err: unknown) => {
-          const reason = err instanceof Error ? err.message : String(err);
-          if (this.isClosed()) this.options.logger.debug("alerts_web_push_dispatch_aborted", { reason });
-          else this.options.logger.warn("alerts_web_push_dispatch_failed", { reason });
-        });
-      },
+      sendWebPush: (draft) => { this.pushQueue.enqueue(draft); },
       ...(options.alerts?.rules ?? {}),
     });
     this.unsubscribeBoard = options.boardService.onAgentLifecycleChange(
@@ -160,9 +135,17 @@ class AlertsServiceImpl implements AlertsService {
   }
 
   private buildSender(vapid: VapidKeys): WebPushSender {
+    const cancelSignal = AbortSignal.any([
+      this.shutdownController.signal,
+      this.pushQueue.getGenerationSignal(),
+    ]);
     return createWebPushSender({
-      fetch: this.pushFetch, vapid, now: () => this.now().getTime(), sleep: this.sleepFn,
-      store: this.receiptStore, onDeliveryAlert: (alert) => { this.handleDeliveryAlert(alert); },
+      fetch: createAbortablePushFetch(this.basePushFetch, cancelSignal),
+      vapid,
+      now: () => this.now().getTime(),
+      sleep: createAbortableSleep(cancelSignal),
+      store: this.receiptStore,
+      onDeliveryAlert: (alert) => { this.handleDeliveryAlert(alert); },
     });
   }
 
@@ -195,23 +178,6 @@ class AlertsServiceImpl implements AlertsService {
 
   private isClosed(): boolean {
     return this.closed;
-  }
-
-  private async deliverAlertPush(draft: AlertTriggeredDraft): Promise<void> {
-    if (this.isClosed()) return;
-    if (selectEligibleMobileSubscriptions(this.options.store, this.currentVapid.publicKey).length === 0) return;
-    const enriched = enrichDraftWithQuestionIds(draft, (agentId) => this.questionLookup.findQuestionId(agentId));
-    const payload = await buildAlertPushPayload(enriched, { locale: this.locale, filterPrivateText: this.filterPrivateText });
-    if (this.isClosed()) return;
-    const targets = selectEligibleMobileSubscriptions(this.options.store, this.currentVapid.publicKey);
-    if (targets.length === 0) return;
-    const activeSender = this.sender;
-    const serialized = JSON.stringify(payload);
-    const urgency = enriched.severity === "new_reply" ? "normal" : "high";
-    const results = await Promise.allSettled(
-      targets.map((t) => activeSender.deliver({ deviceId: t.deviceId, endpoint: t.endpoint, keys: t.keys, payload: serialized, urgency })),
-    );
-    if (!this.isClosed()) recordDeliveredWebPush(results, enriched, this.options.logger);
   }
 
   getPushConfig(): GetPushConfigOutput {
@@ -258,8 +224,9 @@ class AlertsServiceImpl implements AlertsService {
       throw err;
     }
     this.currentVapid = this.vapidKeyStore.load();
-    this.sender = this.buildSender(this.currentVapid);
     const invalidatedSubscriptions = this.options.store.clearAllPushSubscriptions();
+    this.pushQueue.onVapidRotated();
+    this.sender = this.buildSender(this.currentVapid);
     const rotatedAt = this.now().toISOString();
     this.options.eventBus.publishAlertEvent({ kind: "vapid_rotated", vapidPublicKey: this.currentVapid.publicKey });
     this.options.logger.operation("alerts_vapid_rotated", { invalidatedSubscriptions });
@@ -302,6 +269,7 @@ class AlertsServiceImpl implements AlertsService {
     this.unsubscribeRevoke();
     this.ruleEngine.close();
     this.questionLookup.close();
+    this.pushQueue.close();
     this.shutdownController.abort();
   }
 }
