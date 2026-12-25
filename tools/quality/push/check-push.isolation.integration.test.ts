@@ -1,16 +1,18 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { lstat, mkdir, readdir, readlink, symlink, writeFile } from "node:fs/promises";
+import { createReadStream, existsSync } from "node:fs";
+import { lstat, mkdir, readFile, readdir, readlink, realpath, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseJson } from "@orca-board/contract";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
-import { runRealGit, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
+import { runRealGit, spawnCommand, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 import {
   ALL_STEPS,
+  REPO_ROOT,
   buildIsolatedEnv,
   copyRealCheckPushModules,
   createPushFixtureSuite,
@@ -20,6 +22,7 @@ import {
   runCheckPush,
   type IsolatedPushRepo,
   type PushFixtureSuite,
+  type StepId,
 } from "./check-push-test-fixture.ts";
 
 interface TreeEntrySnapshot {
@@ -103,7 +106,7 @@ function forceKillPids(pids: readonly number[]): void {
   }
 }
 
-async function startHoldRegistryServer(): Promise<{
+async function startHoldRegistryServer(holdCount: number): Promise<{
   readonly server: Server;
   readonly port: number;
   readonly registered: HoldRegistration[];
@@ -123,8 +126,8 @@ async function startHoldRegistryServer(): Promise<{
       for (const line of lines.filter((l) => l.length > 0)) {
         registered.push(parseJson(line, HoldRegistrationSchema));
       }
-      const childrenReady = registered.filter((r) => r.role === "child").length >= 2;
-      const grandchildrenReady = registered.filter((r) => r.role === "grandchild").length >= 2;
+      const childrenReady = registered.filter((r) => r.role === "child").length >= holdCount;
+      const grandchildrenReady = registered.filter((r) => r.role === "grandchild").length >= holdCount;
       if (childrenReady && grandchildrenReady) onReady?.();
     });
   });
@@ -136,7 +139,7 @@ async function startHoldRegistryServer(): Promise<{
   return { server, port, registered, readyPromise };
 }
 
-async function writeHoldCustomModule(runRoot: string, port: number): Promise<string> {
+async function writeHoldCustomModule(runRoot: string, port: number, stubbornStep: string | null): Promise<string> {
   const grandchildPath = join(runRoot, "grandchild-hold.mjs");
   const holdModulePath = join(runRoot, "custom-hold.mjs");
   await writeFile(
@@ -150,6 +153,7 @@ async function writeHoldCustomModule(runRoot: string, port: number): Promise<str
       'import { spawn } from "node:child_process";',
       'import { createConnection } from "node:net";',
       "export async function runCustomStep(step) {",
+      `  if (step === ${JSON.stringify(stubbornStep)}) process.on("SIGTERM", () => {});`,
       `  spawn(process.execPath, [${JSON.stringify(grandchildPath)}, step, ${JSON.stringify(String(port))}], { stdio: "ignore" });`,
       `  const s = createConnection({ host: "127.0.0.1", port: ${String(port)} }, () => {`,
       '    s.write(JSON.stringify({ role: "child", step, pid: process.pid }) + "\\n");',
@@ -163,15 +167,18 @@ async function writeHoldCustomModule(runRoot: string, port: number): Promise<str
   return pathToFileURL(holdModulePath).href;
 }
 
-async function runStopSignalScenario(isolated: IsolatedPushRepo, stopSignal: "SIGTERM" | "SIGINT") {
+interface HoldOptions {
+  readonly holdSteps?: readonly StepId[];
+  readonly stubbornStep?: StepId;
+}
+
+async function runStopSignalScenario(isolated: IsolatedPushRepo, stopSignal: "SIGTERM" | "SIGINT", options: HoldOptions = {}) {
+  const holdSteps = options.holdSteps ?? (["unused", "typecheck-root"] as const);
   const entryExists = await copyRealCheckPushModules(isolated.repoDir);
-  const { server, port, registered, readyPromise } = await startHoldRegistryServer();
+  const { server, port, registered, readyPromise } = await startHoldRegistryServer(holdSteps.length);
   try {
-    const href = await writeHoldCustomModule(isolated.runRoot, port);
-    const holdPlan = {
-      unused: { kind: "custom-module", href },
-      "typecheck-root": { kind: "custom-module", href },
-    } as const;
+    const href = await writeHoldCustomModule(isolated.runRoot, port, options.stubbornStep ?? null);
+    const holdPlan = Object.fromEntries(holdSteps.map((step) => [step, { kind: "custom-module", href }]));
     await writeFile(join(isolated.probeDir, "plan.json"), `${JSON.stringify(holdPlan)}\n`, "utf8");
     await writeFile(join(isolated.probeDir, "invocations.jsonl"), "", "utf8");
     await writeFile(join(isolated.probeDir, "pnpm-calls.jsonl"), "", "utf8");
@@ -181,6 +188,10 @@ async function runStopSignalScenario(isolated: IsolatedPushRepo, stopSignal: "SI
       cwd: isolated.repoDir,
       env: buildIsolatedEnv(isolated),
       stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderrText = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrText += chunk.toString("utf8");
     });
     const closePromise = new Promise<{ exitCode: number | null; exitSignal: NodeJS.Signals | null }>((res, rej) => {
       child.on("error", rej);
@@ -197,6 +208,7 @@ async function runStopSignalScenario(isolated: IsolatedPushRepo, stopSignal: "SI
       entryExists,
       exitCode,
       exitSignal,
+      stderrText,
       registeredRoles: registered.map((r) => `${r.step}:${r.role}`).sort(),
       survivingPids: registered.map((r) => r.pid).filter((pid) => isPidAlive(pid)),
     };
@@ -289,3 +301,106 @@ it.each(["SIGTERM", "SIGINT"] as const)(
     expect(outcome.survivingPids).toEqual([]);
   },
 );
+
+it("叫停时有一步不理会 SIGTERM：仍要强制收掉它，清理过程不半途报错，退出码表示被叫停", async () => {
+  const isolated = await prepareIsolatedRun(suite);
+  const outcome = await runStopSignalScenario(isolated, "SIGTERM", { holdSteps: ALL_STEPS, stubbornStep: "lint" });
+  expect(outcome.registeredRoles).toHaveLength(ALL_STEPS.length * 2);
+  expect(outcome.survivingPids).toEqual([]);
+  expect(outcome.stderrText).not.toMatch(/清理子进程组异常|EPERM/u);
+  expect(outcome.exitCode === 143 || outcome.exitSignal === "SIGTERM", `exit=${String(outcome.exitCode)}`).toBe(true);
+});
+
+it("单子第 5 条：步骤里的工具像 knip 那样用默认设置的 jiti 读 TS 配置时，借来的依赖也一个字不变", async () => {
+  const isolated = await prepareIsolatedRun(suite, { ownNodeModulesCopy: true });
+  const donorNm = join(isolated.runRoot, "local-nm");
+  const knipRequire = createRequire(await realpath(join(REPO_ROOT, "node_modules/knip/package.json")));
+  const jitiHref = pathToFileURL(knipRequire.resolve("jiti")).href;
+  await writeFile(join(isolated.repoDir, "tool-config.ts"), "const value: number = 1;\nexport default value;\n", "utf8");
+  const stepModule = join(isolated.runRoot, "load-config.mjs");
+  await writeFile(
+    stepModule,
+    [
+      `import { createJiti } from ${JSON.stringify(jitiHref)};`,
+      'import { join } from "node:path";',
+      "export async function runCustomStep() {",
+      '  await createJiti(join(process.cwd(), "knip.js")).import(join(process.cwd(), "tool-config.ts"));',
+      "  process.exit(0);",
+      "}",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
+  const beforeSnap = await snapshotTree(donorNm);
+  const result = await runCheckPush(isolated, {
+    plan: { unused: { kind: "custom-module", href: pathToFileURL(stepModule).href } },
+  });
+  const afterSnap = await snapshotTree(donorNm);
+
+  expect(result.exitCode, result.output).toBe(0);
+  expect(afterSnap).toEqual(beforeSnap);
+});
+
+it("叫停时前面一组已经退出、还没被回收：排在后面的组照样收到信号并收掉", async () => {
+  const isolated = await prepareIsolatedRun(suite);
+  const pidFile = join(isolated.runRoot, "live.pid");
+  const harness = join(isolated.runRoot, "stop-after-exit.mjs");
+  const moduleHref = pathToFileURL(join(REPO_ROOT, "tools/quality/push/check-push-process-group.ts")).href;
+  await writeFile(
+    harness,
+    [
+      'import { spawn } from "node:child_process";',
+      'import { writeFileSync } from "node:fs";',
+      `import { createProcessGroupSupervisor } from ${JSON.stringify(moduleHref)};`,
+      "const supervisor = createProcessGroupSupervisor();",
+      'const gone = spawn(process.execPath, ["-e", ""], { detached: true, stdio: "ignore" });',
+      "const until = Date.now() + 1000;",
+      "while (Date.now() < until) {} // 不让事件循环回收 gone",
+      'const live = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });',
+      "supervisor.trackPgid(gone.pid);",
+      "supervisor.trackPgid(live.pid);",
+      `writeFileSync(${JSON.stringify(pidFile)}, String(live.pid));`,
+      'process.emit("SIGTERM", "SIGTERM");',
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await mkdir(join(isolated.runRoot, "home"), { recursive: true });
+  const result = await spawnCommand({ bin: process.execPath, args: [harness], cwd: isolated.repoDir, env: buildIsolatedEnv(isolated) });
+  const livePid = Number(await readFile(pidFile, "utf8"));
+  const survived = isPidAlive(livePid);
+  if (survived) forceKillPids([livePid]);
+  expect(survived, result.stderr).toBe(false);
+  expect(result.stderr).not.toMatch(/EPERM/u);
+});
+
+it("某一步退出后留下占着输出管道的孙进程：命令不陪它等，当场收掉它", async () => {
+  const isolated = await prepareIsolatedRun(suite);
+  const marker = join(isolated.runRoot, "grandchild-finished");
+  const pidFile = join(isolated.runRoot, "grandchild.pid");
+  const stepModule = join(isolated.runRoot, "leave-grandchild.mjs");
+  const grandchild = `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x"), 2500)`;
+  await writeFile(
+    stepModule,
+    [
+      'import { spawn } from "node:child_process";',
+      'import { writeFileSync } from "node:fs";',
+      "export async function runCustomStep() {",
+      `  const child = spawn(process.execPath, ["-e", ${JSON.stringify(grandchild)}], { stdio: "inherit" });`,
+      `  writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+      "  process.exit(0);",
+      "}",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
+  const result = await runCheckPush(isolated, {
+    plan: { unused: { kind: "custom-module", href: pathToFileURL(stepModule).href } },
+  });
+
+  expect(result.exitCode, result.output).toBe(0);
+  expect(existsSync(marker), "命令一直等到孙进程自己跑完才退出").toBe(false);
+  expect(isPidAlive(Number(await readFile(pidFile, "utf8")))).toBe(false);
+});
