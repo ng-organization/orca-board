@@ -321,26 +321,42 @@ describe("手机工单详情页点击顶部等待提醒", () => {
   });
 
   it("标准 9（手机 390×844，手指）：读屏焦点进列表，关掉后回到那条提醒上", async () => {
-    const board = await startIssueBoard("iphone_standalone");
-    await openIssueDetail(board);
-    markThreeWaiting(board);
-
-    const { drawer, trigger } = await openDrawerByAlert(board);
-    await waitFor(() => {
-      expect(drawer.contains(document.activeElement), "打开后读屏焦点进入对话列表").toBe(true);
+    // happy-dom 不读取 focus({ preventScroll })，Base UI 的 FloatingFocusManager 点遮罩关闭时会跳过归还焦点；
+    // 沿用 BoardListDrawer.test.tsx 的做法，仅在本条测试里补上 preventScroll 选项读取，结束后还原。
+    const origFocus: unknown = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "focus")?.value;
+    const focusSpy = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function focusWithOptions(
+      this: HTMLElement,
+      options?: FocusOptions,
+    ): void {
+      const preventScroll = options?.preventScroll === true;
+      if (typeof origFocus === "function") {
+        Reflect.apply(origFocus, this, [preventScroll ? { preventScroll: true } : undefined]);
+      }
     });
+    try {
+      const board = await startIssueBoard("iphone_standalone");
+      await openIssueDetail(board);
+      markThreeWaiting(board);
 
-    dispatchEscape();
-    await expectDrawerClosedWithDetailKept();
-    await waitFor(() => {
-      expect(document.activeElement, "按返回关闭后焦点回到等待提醒上").toBe(trigger);
-    });
+      const { drawer, trigger } = await openDrawerByAlert(board);
+      await waitFor(() => {
+        expect(drawer.contains(document.activeElement), "打开后读屏焦点进入对话列表").toBe(true);
+      });
 
-    await openDrawerByAlert(board);
-    await clickBackdrop();
-    await expectDrawerClosedWithDetailKept();
-    await waitFor(() => {
-      expect(document.activeElement, "点遮罩关闭后焦点回到等待提醒上").toBe(trigger);
-    });
+      dispatchEscape();
+      await expectDrawerClosedWithDetailKept();
+      await waitFor(() => {
+        expect(document.activeElement, "按返回关闭后焦点回到等待提醒上").toBe(trigger);
+      });
+
+      await openDrawerByAlert(board);
+      await clickBackdrop();
+      await expectDrawerClosedWithDetailKept();
+      await waitFor(() => {
+        expect(document.activeElement, "点遮罩关闭后焦点回到等待提醒上").toBe(trigger);
+      });
+    } finally {
+      focusSpy.mockRestore();
+    }
   });
 });
