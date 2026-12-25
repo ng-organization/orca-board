@@ -54,7 +54,6 @@ export function workGroupTicketTablesDocName(groupId: string): HerdrDocName {
   return HerdrDocNameSchema.parse(`${WORK_GROUP_DOC_PREFIX_TICKET_TABLES}${validGroupId}`);
 }
 
-
 export const WorkGroupTerminalRefSchema = SlotHolderRefSchema;
 export type WorkGroupTerminalRef = z.infer<typeof WorkGroupTerminalRefSchema>;
 
