@@ -79,8 +79,8 @@ it("#1153 问题 1（误报停住，后台一直在跑）：起服务后 agy 负
 it("#1153 问题 1 反面保护：终端状态 18 小时没变、对话记录 40 分钟前最后更新的 agy 工人，与定位不到对话记录的 agy 工人，照常标停住", LONG, async () => {
   const quiet = (address: string) => agyTerminal(address, { name: `wk-quiet-${address}`, created_ms: NOW - 19 * HOUR, status_ms: NOW - 18 * HOUR });
   const scene = await boot({ terminals: [quiet("t2"), quiet("t3")], transcripts: { t2: NOW - 40 * MIN }, bootAtMs: NOW - MIN, settleAtMs: NOW });
-  for (let round = 0; round < 3; round += 1) await nudgeScene(scene);
-  await vi.waitFor(() => {
+  await vi.waitFor(async () => {
+    await nudgeScene(scene);
     for (const address of ["t2", "t3"]) {
       const agent = agentOf(scene.server.boardService, address);
       const facts = {
