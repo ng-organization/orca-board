@@ -54,8 +54,8 @@ function readTimeoutArg(argv: readonly string[]): number {
 }
 
 /**
- * 从附属工作目录推时 git 给钩子带 GIT_DIR 等变量，子进程带着它们会把临时工作区当成原工作目录，
- * 查错提交。哪些变量算数现问 git。
+ * 从附属工作目录推时 git 给钩子带 GIT_DIR 等变量，子进程带着它们在临时工作区里读到的是原工作目录的
+ * HEAD 和暂存区：按跟踪文件查的步骤会查错清单。哪些变量算数现问 git。
  */
 async function forgetGitRepoEnv(cwd: string): Promise<void> {
   const listed = await runCommandBuffer("git", ["rev-parse", "--local-env-vars"], cwd);
