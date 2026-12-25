@@ -7,6 +7,7 @@ import { AskUserDockPanel } from "../../questions/AskUserDockPanel.tsx";
 import { splitPlainTextHttpUrls } from "../../questions/plain-text-http-urls.ts";
 import { SafeMarkdown } from "./SafeMarkdown.tsx";
 
+const HTTP = ["http", "://"].join("");
 const HTTPS = ["https", "://"].join("");
 const HOST_A = ["a", "example", "invalid"].join(".");
 const HOST_B = ["b", "example", "invalid"].join(".");
@@ -20,7 +21,11 @@ const URL_SPEC = `${HTTPS}${HOST_A}/spec(v2)`;
 const URL_ANGLE = `${HTTPS}${HOST_A}/angle`;
 const URL_INLINE = `${HTTPS}${HOST_A}/inline`;
 const URL_BLOCK = `${HTTPS}${HOST_A}/block`;
+const URL_HANDBOOK = `${HTTPS}${HOST_A}/handbook`;
 const URL_WIKI_CJK = `${HTTPS}${HOST_WIKI}/wiki/中文`;
+const URL_SEARCH_CJK = `${HTTPS}${HOST_A}/search?q=中文`;
+const URL_LOCALHOST_ROOT = `${HTTP}localhost:3000/`;
+const URL_WIKI_C = `${HTTPS}${HOST_WIKI}/wiki/C`;
 
 afterEach(() => {
   cleanup();
@@ -208,5 +213,67 @@ describe("工单 #1928：网址后面直接跟中文标点不吞进链接", () =
     const blockRoot = renderSafeMarkdown(`\`\`\`text\n${URL_BLOCK}。后文\n\`\`\``);
     expect(readAnchorHrefs(blockRoot)).toEqual([]);
     expect(blockRoot.querySelector("pre code")?.textContent).toContain(`${URL_BLOCK}。后文`);
+  });
+
+  // 定法：网址后直接跟汉字时，仅紧跟在「前面已有一段路径」的 / 或 = 后面算网址的一部分；
+  // 其余（含根路径 / 后）均在汉字前停；中文标点照旧停。
+  it.each([
+    {
+      id: "①",
+      name: "路径段后紧跟汉字（无斜杠）",
+      input: `${URL_HANDBOOK}阅读说明`,
+      expectedUrl: URL_HANDBOOK,
+    },
+    {
+      id: "②",
+      name: "非根斜杠后紧跟汉字",
+      input: URL_WIKI_CJK,
+      expectedUrl: URL_WIKI_CJK,
+    },
+    {
+      id: "③",
+      name: "等号后紧跟汉字",
+      input: URL_SEARCH_CJK,
+      expectedUrl: URL_SEARCH_CJK,
+    },
+    {
+      id: "④",
+      name: "根斜杠后紧跟汉字",
+      input: `打开 ${URL_LOCALHOST_ROOT}看效果`,
+      expectedUrl: URL_LOCALHOST_ROOT,
+    },
+    {
+      id: "⑤",
+      name: "非根斜杠汉字后接中文标点",
+      input: `${URL_WIKI_CJK}，再看`,
+      expectedUrl: URL_WIKI_CJK,
+    },
+    {
+      id: "⑥",
+      // 已知限度：/wiki/C语言 会断在「语」前
+      name: "已知限度：非根斜杠后英文接汉字会断在汉字前",
+      input: `${URL_WIKI_C}语言`,
+      expectedUrl: URL_WIKI_C,
+    },
+  ])("网址后直接跟汉字定法 $id（$name）：对话页与答题卡一致", ({ input, expectedUrl }) => {
+    const mdRoot = renderSafeMarkdown(input);
+    const mdHrefs = readAnchorHrefs(mdRoot);
+    const mdTexts = readAnchorTexts(mdRoot);
+    expect(mdTexts).toEqual([expectedUrl]);
+    expect(mdHrefs).toEqual([expectedUrl]);
+    expect(mdRoot.textContent).toBe(input);
+
+    const askSegments = splitPlainTextHttpUrls(input)
+      .filter((segment) => segment.kind === "url")
+      .map((segment) => segment.value);
+    expect(askSegments).toEqual([expectedUrl]);
+
+    const askRoot = renderAskCardQuestion(input);
+    const askHrefs = readAnchorHrefs(askRoot);
+    const askTexts = readAnchorTexts(askRoot);
+    expect(askTexts).toEqual([expectedUrl]);
+    expect(askHrefs).toEqual([expectedUrl]);
+    expect(askRoot.textContent).toContain(input);
+    expect(mdHrefs).toEqual(askHrefs);
   });
 });
