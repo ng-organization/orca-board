@@ -74,7 +74,10 @@ function isPortListening(port: number): Promise<boolean> {
 }
 
 afterEach(async () => {
-  for (const pid of spawnedPids.splice(0).reverse()) killPidQuietly(pid);
+  const pids = spawnedPids.splice(0).reverse();
+  for (const pid of pids) killPidQuietly(pid);
+  // 入口被强停时可能正在写记录，等它真退了再删目录，不然偶尔 ENOTEMPTY。
+  await vi.waitFor(() => { expect(pids.filter(isPidAlive)).toEqual([]); }, WAIT_OPTS);
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
