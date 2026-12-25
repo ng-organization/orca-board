@@ -89,9 +89,9 @@ export const MergeWorkGroupInputSchema = z.strictObject({
   waitMinutes: z.number().int().min(1).max(1440).optional(),
   headCommit: z.string().min(1).max(128).optional(),
   wait: z.boolean().default(true),
-  moveForward: z.boolean().optional(),
-  jump: z.boolean().optional(),
-  confirmJump: z.boolean().optional(),
+  moveForward: z.boolean().optional().describe("Move ahead of queued PRs without cancelling running checks (waits for running PRs to finish)."),
+  jump: z.boolean().optional().describe("Jump to the front of the merge queue; interrupts and causes running checks to rerun (requires confirmJump: true)."),
+  confirmJump: z.boolean().optional().describe("Confirm jumping to the front of the merge queue even though running checks will rerun."),
 });
 export type MergeWorkGroupInput = z.infer<typeof MergeWorkGroupInputSchema>;
 

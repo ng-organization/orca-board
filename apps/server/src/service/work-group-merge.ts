@@ -24,6 +24,7 @@ import { readDocOrNull } from "./work-group-doc-cas.ts";
 import {
   buildMergeSlotKey,
   buildMergeTaskId,
+  deliverMergeMoveNotice,
   deliverMergeTerminalReport,
   readMergesDoc,
   removePrTaskFromMergesDoc,
@@ -68,6 +69,8 @@ function pickMoveMeta(execRes: ExecutePullRequestMergeResult): MergeMoveMetadata
     movedForwardFailed: execRes.movedForwardFailed,
     noMergeQueue: execRes.noMergeQueue,
     alreadyRunning: execRes.alreadyRunning,
+    jumped: execRes.jumped,
+    moveNote: execRes.moveNote,
   };
 }
 
@@ -255,10 +258,31 @@ function canReuseWaitingTask(
   return expectedHeadCommit === undefined || sameHeadCommit(existing.headCommit, expectedHeadCommit);
 }
 
+async function maybeDeliverMoveNotice(
+  deps: MergeWorkGroupDeps,
+  ctx: ResolvedMergeContext,
+  headCommit: string,
+  meta: MergeMoveMetadata,
+  wantsReorder: boolean,
+): Promise<void> {
+  if (!wantsReorder || meta.moveNote === undefined) return;
+  const shouldPost = meta.movedForward === true || meta.movedForwardFailed === true || meta.jumped === true || meta.moveNote.length > 0;
+  if (!shouldPost) return;
+  await deliverMergeMoveNotice(deps.watcherDeps, {
+    groupId: ctx.roster.groupId,
+    prNumber: ctx.inspected.prNumber,
+    prUrl: ctx.inspected.url,
+    headCommit,
+    summary: meta.moveNote,
+    failed: meta.movedForwardFailed === true,
+  });
+}
+
 async function enqueueOrReuseMergeTask(
   deps: MergeWorkGroupDeps,
   input: MergeWorkGroupInput,
   ctx: ResolvedMergeContext,
+  onMoveMeta?: (meta: MergeMoveMetadata) => void,
 ): Promise<WorkGroupResult<WorkGroupMergeTaskRecord | MergeWorkGroupOutput>> {
   const mergesDoc = await readMergesDoc(deps.herdrClient);
   const existingWaiting = mergesDoc.tasks.find(
@@ -285,16 +309,22 @@ async function enqueueOrReuseMergeTask(
   });
   // A refused or failed send leaves the earlier task watched.
   if (!execRes.ok) return mapExecuteError(execRes);
-  if (existingWaiting !== undefined) deps.watcher.cancelTask(existingWaiting.id);
   const headCommit = execRes.headRefOid ?? ctx.inspected.headRefOid;
   const meta = pickMoveMeta(execRes);
+  onMoveMeta?.(meta);
   if (execRes.outcome === "merged") {
+    if (existingWaiting !== undefined) deps.watcher.cancelTask(existingWaiting.id);
     return { ok: true, output: await deliverImmediateMerge(deps, ctx, headCommit, meta) };
   }
+  await maybeDeliverMoveNotice(deps, ctx, headCommit, meta, wantsReorder);
+  if (existingWaiting !== undefined && wantsReorder && canReuseWaitingTask(existingWaiting, headCommit, input.headCommit)) {
+    deps.watcher.trackAndPoll(existingWaiting);
+    return { ok: true, output: existingWaiting };
+  }
+  if (existingWaiting !== undefined) deps.watcher.cancelTask(existingWaiting.id);
   const queued = execRes.outcome === "queued" || execRes.outcome === "already_queued";
   const task = await persistWaitingMergeTask(deps, input, ctx, headCommit, queued);
-  if (!wantsReorder) return { ok: true, output: task };
-  return { ok: true, output: applyMoveMetadata(taskRecordToMergeOutput(task, true), meta) };
+  return { ok: true, output: task };
 }
 
 function isMergeTaskRecord(value: WorkGroupMergeTaskRecord | MergeWorkGroupOutput): value is WorkGroupMergeTaskRecord {
@@ -309,9 +339,10 @@ export async function runMergeWorkGroupOp(
   const ctxRes = await resolveAndValidateMergeContext(deps, input);
   if (!ctxRes.ok) return ctxRes;
   const key = buildMergeSlotKey(input.groupId, input.pr);
+  let moveMeta: MergeMoveMetadata | undefined;
   let pending = deps.inFlightEnqueues.get(key);
   if (pending === undefined) {
-    pending = enqueueOrReuseMergeTask(deps, input, ctxRes.ctx).finally(() => {
+    pending = enqueueOrReuseMergeTask(deps, input, ctxRes.ctx, (meta) => { moveMeta = meta; }).finally(() => {
       deps.inFlightEnqueues.delete(key);
     });
     deps.inFlightEnqueues.set(key, pending);
@@ -321,8 +352,10 @@ export async function runMergeWorkGroupOp(
   if (!isMergeTaskRecord(outcome.output)) return { ok: true, output: outcome.output };
   const task = outcome.output;
   if (!input.wait) {
-    return { ok: true, output: taskRecordToMergeOutput(task, true) };
+    const base = taskRecordToMergeOutput(task, true);
+    return { ok: true, output: moveMeta === undefined ? base : applyMoveMetadata(base, moveMeta) };
   }
   const settled = await deps.watcher.waitForTask(task.id, signal);
-  return { ok: true, output: taskRecordToMergeOutput(settled ?? task, true) };
+  const base = taskRecordToMergeOutput(settled ?? task, true);
+  return { ok: true, output: moveMeta === undefined ? base : applyMoveMetadata(base, moveMeta) };
 }

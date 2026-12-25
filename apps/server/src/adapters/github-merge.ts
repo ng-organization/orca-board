@@ -1,3 +1,5 @@
+import { parseJson } from "@orca-board/contract";
+import { z } from "zod";
 import { runGhRawProcess, type GhRawProcessResult } from "./github-cli-process.ts";
 import { parseGithubRemote, resolveGithubCliTimeoutMs, type GithubRepoTarget } from "./github-cli-rules.ts";
 import {
@@ -29,8 +31,16 @@ import { buildCompareArgv, mergeCommitRefusal, parseCompareHasMergeCommit } from
 export { evaluateMergePollState };
 
 const DEFAULT_MOVE_FORWARD_DELAY_MS = 3_000;
-const DEFAULT_RATE_LIMIT_BACKOFF_MS = 10_000;
-const MAX_RATE_LIMIT_RETRIES = 2;
+
+const EnqueuePositionResponseSchema = z.object({
+  data: z.object({
+    enqueuePullRequest: z.object({
+      mergeQueueEntry: z.object({
+        position: z.number().int().positive().nullish(),
+      }).nullish(),
+    }).nullish(),
+  }).nullish(),
+});
 
 type SleepFn = (ms: number) => Promise<void>;
 export interface GithubMergeAdapterOptions {
@@ -50,7 +60,7 @@ interface AdapterCtx {
   readonly timeoutMs: number;
   readonly sleep: SleepFn;
   readonly moveForwardDelayMs: number;
-  readonly rateLimitBackoffMs: number;
+  readonly rateLimitBackoffMs?: number;
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -165,7 +175,7 @@ function precheckMerge(
   if (inspected.isInMergeQueue && allowAlreadyQueued !== true) {
     return { ok: true, outcome: "already_queued", headRefOid: inspected.headRefOid, usedMergeQueue: true, message: `pull request #${String(inspected.prNumber)} is already in merge queue` };
   }
-  if (inspected.autoMergeRequest !== null) {
+  if (inspected.autoMergeRequest !== null && allowAlreadyQueued !== true) {
     return { ok: true, outcome: "auto_merge_enabled", headRefOid: inspected.headRefOid, autoMerge: true, usedMergeQueue: inspected.requiresMergeQueue, message: `pull request #${String(inspected.prNumber)} already has auto-merge enabled` };
   }
   return null;
@@ -201,17 +211,34 @@ function isGhSuccess(raw: GhRawProcessResult): boolean {
 
 async function enqueueWithRateLimitRetry(
   ctx: AdapterCtx,
+  params: GithubMergeParams,
   pullRequestId: string,
   jump?: boolean,
+  expectedHeadOid?: string,
 ): Promise<GhRawProcessResult> {
-  const argv = buildEnqueuePullRequestArgv(pullRequestId, jump);
+  const argv = buildEnqueuePullRequestArgv(pullRequestId, jump, expectedHeadOid);
+  const maxRetries = Math.max(0, normalizeRetryAttempts(params.retryAttempts) - 1);
   let raw = await runGh(ctx, argv);
-  for (let retry = 0; retry < MAX_RATE_LIMIT_RETRIES; retry += 1) {
+  for (let retry = 0; retry < maxRetries; retry += 1) {
     if (isGhSuccess(raw) || !isRateLimitError(`${raw.stderr}\n${raw.stdout}`)) return raw;
-    await ctx.sleep(ctx.rateLimitBackoffMs);
+    const backoffMs = ctx.rateLimitBackoffMs ?? computeRetryBackoffMs(retry + 1, params.retryBackoffSeconds);
+    await ctx.sleep(backoffMs);
     raw = await runGh(ctx, argv);
   }
   return raw;
+}
+
+function parseEnqueuePosition(stdout: string): number | null {
+  const trimmed = stdout.trim();
+  if (trimmed.length === 0) return null;
+  try {
+    const raw = parseJson(trimmed, z.unknown());
+    const parsed = EnqueuePositionResponseSchema.safeParse(raw);
+    return parsed.success ? (parsed.data.data?.enqueuePullRequest?.mergeQueueEntry?.position ?? null) : null;
+  } catch (err: unknown) {
+    if (err instanceof SyntaxError || err instanceof z.ZodError) return null;
+    throw err;
+  }
 }
 
 function formatQueueJumpConfirmation(running: readonly MergeQueueMember[]): string {
@@ -222,36 +249,51 @@ function formatQueueJumpConfirmation(running: readonly MergeQueueMember[]): stri
   return `Jumping to the front requires confirmation (confirmJump: true); it will interrupt and rerun checks for PR ${labels}.`;
 }
 
+function findQueuePosition(snapshot: PullRequestMergeStateSnapshot, prNumber: number): number | null {
+  const entry = (snapshot.mergeQueueEntries ?? []).find((item) => item.prNumber === prNumber);
+  return entry?.position ?? (snapshot.prNumber === prNumber ? snapshot.mergeQueueEntry?.position ?? null : null);
+}
+
 async function executeJumpMerge(
   ctx: AdapterCtx,
+  params: GithubMergeParams,
   inspected: PullRequestMergeStateSnapshot,
-  confirmJump?: boolean,
 ): Promise<ExecutePullRequestMergeResult> {
+  if (!inspected.requiresMergeQueue) {
+    const merged = await sendStandardMerge(ctx, params, inspected);
+    return merged.ok ? { ...merged, noMergeQueue: true, message: `${merged.message} (no merge queue)` } : merged;
+  }
   const running = (inspected.mergeQueueEntries ?? []).filter((entry) => isQueueEntryRunning(entry.state));
-  if (confirmJump !== true) {
+  if (params.confirmJump !== true) {
     return { ok: false, outcome: "failed", headRefOid: inspected.headRefOid, message: formatQueueJumpConfirmation(running) };
   }
+  const refused = await refuseMergeCommits(ctx, params, inspected, inspected.queueMergeMethod === "REBASE");
+  if (refused !== null) return refused;
   if (inspected.pullRequestId === undefined) {
     return { ok: false, outcome: "failed", headRefOid: inspected.headRefOid, message: "missing pull request GraphQL id for jump" };
   }
-  const raw = await enqueueWithRateLimitRetry(ctx, inspected.pullRequestId, true);
+  const raw = await enqueueWithRateLimitRetry(ctx, params, inspected.pullRequestId, true, inspected.headRefOid);
   if (!isGhSuccess(raw)) {
     const classified = classifyRaw(raw);
     return { ok: false, outcome: classified.kind, headRefOid: inspected.headRefOid, message: classified.message };
   }
+  let position = parseEnqueuePosition(raw.stdout);
+  if (position === null) {
+    const after = await inspectState(ctx, params);
+    if (after.ok) position = findQueuePosition(after, inspected.prNumber);
+  }
+  const posLabel = position === null ? "?" : String(position);
+  const moveNote = `jumped PR #${String(inspected.prNumber)} to front of the queue (position ${posLabel})`;
   return {
     ok: true,
     outcome: "queued",
     headRefOid: inspected.headRefOid,
     usedMergeQueue: true,
-    queuePosition: 1,
-    message: `jumped pull request #${String(inspected.prNumber)} to position 1`,
+    jumped: true,
+    queuePosition: position,
+    moveNote,
+    message: moveNote,
   };
-}
-
-function findQueuePosition(snapshot: PullRequestMergeStateSnapshot, prNumber: number): number | null {
-  const entry = (snapshot.mergeQueueEntries ?? []).find((item) => item.prNumber === prNumber);
-  return entry?.position ?? (snapshot.prNumber === prNumber ? snapshot.mergeQueueEntry?.position ?? null : null);
 }
 
 function candidatesAhead(snapshot: PullRequestMergeStateSnapshot, prNumber: number): MergeQueueMember[] {
@@ -261,37 +303,102 @@ function candidatesAhead(snapshot: PullRequestMergeStateSnapshot, prNumber: numb
   return entries.slice(0, targetIdx).filter((item) => !isQueueEntryRunning(item.state));
 }
 
+type MoveStepOutcome =
+  | { readonly kind: "moved" }
+  | { readonly kind: "skipped_running" | "skipped_gone" | "skipped_failed" }
+  | { readonly kind: "aborted"; readonly reason: "left_queue" | "head_changed" | "inspect_failed" }
+  | { readonly kind: "failed_recovered" | "outside_queue" };
+
+async function recoverCandidateToQueue(
+  ctx: AdapterCtx,
+  params: GithubMergeParams,
+  pullRequestId: string,
+): Promise<"failed_recovered" | "outside_queue"> {
+  const requeued = await enqueueWithRateLimitRetry(ctx, params, pullRequestId);
+  if (isGhSuccess(requeued)) return "failed_recovered";
+  const fallback = await enqueueWithRateLimitRetry(ctx, params, pullRequestId);
+  return isGhSuccess(fallback) ? "failed_recovered" : "outside_queue";
+}
+
 async function moveOneCandidateToTail(
   ctx: AdapterCtx,
   params: GithubMergeParams,
+  initialHeadOid: string,
   prNumber: number,
-): Promise<"moved" | "skipped" | "failed_recovered" | "failed"> {
+): Promise<MoveStepOutcome> {
   const latest = await inspectState(ctx, params);
-  if (!latest.ok) return "skipped";
+  if (!latest.ok) return { kind: "aborted", reason: "inspect_failed" };
+  if (!latest.isInMergeQueue) return { kind: "aborted", reason: "left_queue" };
+  if (latest.headRefOid.trim().toLowerCase() !== initialHeadOid.trim().toLowerCase()) {
+    return { kind: "aborted", reason: "head_changed" };
+  }
   const current = (latest.mergeQueueEntries ?? []).find((item) => item.prNumber === prNumber);
-  if (current === undefined || isQueueEntryRunning(current.state)) return "skipped";
+  if (current === undefined) return { kind: "skipped_gone" };
+  if (isQueueEntryRunning(current.state)) return { kind: "skipped_running" };
   const dequeued = await runGh(ctx, buildDequeuePullRequestArgv(current.prId));
-  if (!isGhSuccess(dequeued)) return "skipped";
-  const requeued = await enqueueWithRateLimitRetry(ctx, current.prId);
-  if (isGhSuccess(requeued)) return "moved";
-  // Fallback re-enqueue so a PR is never left outside the queue silently.
-  const fallback = await enqueueWithRateLimitRetry(ctx, current.prId);
-  return isGhSuccess(fallback) ? "failed_recovered" : "failed";
+  if (!isGhSuccess(dequeued)) {
+    const checkAfter = await inspectState(ctx, params);
+    const stillInQueue = checkAfter.ok && (checkAfter.mergeQueueEntries ?? []).some((item) => item.prNumber === prNumber);
+    if (stillInQueue) return { kind: "skipped_failed" };
+    return { kind: await recoverCandidateToQueue(ctx, params, current.prId) };
+  }
+  const requeued = await enqueueWithRateLimitRetry(ctx, params, current.prId);
+  if (isGhSuccess(requeued)) return { kind: "moved" };
+  return { kind: await recoverCandidateToQueue(ctx, params, current.prId) };
+}
+
+function formatPrList(nums: readonly number[]): string {
+  return nums.map((n) => `#${String(n)}`).join(", ");
 }
 
 function buildMoveForwardMessage(params: {
   readonly prNumber: number;
   readonly position: number | null;
   readonly movedPrs: readonly number[];
-  readonly failedPrs: readonly number[];
+  readonly recoveredPrs: readonly number[];
+  readonly outsideQueuePrs: readonly number[];
+  readonly skippedFailedPrs: readonly number[];
+  readonly abortedReason: "left_queue" | "head_changed" | "inspect_failed" | null;
 }): string {
   const pos = params.position === null ? "?" : String(params.position);
-  if (params.failedPrs.length > 0) {
-    const failed = params.failedPrs.map((n) => `#${String(n)}`).join(", ");
-    return `pull request #${String(params.prNumber)} could not finish moving forward (re-enqueue failed for ${failed}; fallback sent to tail), now at position ${pos}`;
+  const issues: string[] = [];
+  if (params.outsideQueuePrs.length > 0) {
+    issues.push(`${formatPrList(params.outsideQueuePrs)} left outside the queue (re-enqueue failed)`);
   }
-  const moved = params.movedPrs.length > 0 ? params.movedPrs.map((n) => `#${String(n)}`).join(", ") : "none";
+  if (params.recoveredPrs.length > 0) {
+    issues.push(`re-enqueue failed for ${formatPrList(params.recoveredPrs)}; recovered back in queue`);
+  }
+  if (params.skippedFailedPrs.length > 0) {
+    issues.push(`could not dequeue ${formatPrList(params.skippedFailedPrs)}`);
+  }
+  if (params.abortedReason === "left_queue") issues.push("target PR left the queue mid-move");
+  else if (params.abortedReason === "head_changed") issues.push("target PR head commit changed mid-move");
+  else if (params.abortedReason === "inspect_failed") issues.push("could not verify queue state mid-move");
+  if (issues.length > 0) {
+    return `pull request #${String(params.prNumber)} could not finish moving forward (${issues.join("; ")}), now at position ${pos}`;
+  }
+  const moved = params.movedPrs.length > 0 ? formatPrList(params.movedPrs) : "none";
   return `pull request #${String(params.prNumber)} moved forward to position ${pos} (moved ${moved})`;
+}
+
+interface MoveLoopState {
+  readonly movedPrs: number[];
+  readonly recoveredPrs: number[];
+  readonly outsideQueuePrs: number[];
+  readonly skippedFailedPrs: number[];
+  abortedReason: "left_queue" | "head_changed" | "inspect_failed" | null;
+}
+
+function recordMoveStep(state: MoveLoopState, prNumber: number, step: MoveStepOutcome): "stop" | "sleep" | "continue" {
+  switch (step.kind) {
+    case "moved": state.movedPrs.push(prNumber); return "sleep";
+    case "failed_recovered": state.recoveredPrs.push(prNumber); return "sleep";
+    case "outside_queue": state.outsideQueuePrs.push(prNumber); return "stop";
+    case "skipped_failed": state.skippedFailedPrs.push(prNumber); return "continue";
+    case "aborted": state.abortedReason = step.reason; return "stop";
+    case "skipped_gone":
+    case "skipped_running": return "continue";
+  }
 }
 
 async function runMoveForwardLoop(
@@ -301,29 +408,31 @@ async function runMoveForwardLoop(
   wasAlreadyQueued: boolean,
 ): Promise<ExecutePullRequestMergeResult> {
   const candidates = candidatesAhead(initial, initial.prNumber);
-  const movedPrs: number[] = [];
-  const failedPrs: number[] = [];
+  const state: MoveLoopState = { movedPrs: [], recoveredPrs: [], outsideQueuePrs: [], skippedFailedPrs: [], abortedReason: null };
   for (let idx = 0; idx < candidates.length; idx += 1) {
     const candidate = candidates[idx];
     if (candidate === undefined) continue;
-    const step = await moveOneCandidateToTail(ctx, params, candidate.prNumber);
-    if (step === "moved") movedPrs.push(candidate.prNumber);
-    else if (step === "failed_recovered" || step === "failed") failedPrs.push(candidate.prNumber);
-    if (step !== "skipped" && idx < candidates.length - 1) await ctx.sleep(ctx.moveForwardDelayMs);
+    const step = await moveOneCandidateToTail(ctx, params, initial.headRefOid, candidate.prNumber);
+    const action = recordMoveStep(state, candidate.prNumber, step);
+    if (action === "stop") break;
+    if (action === "sleep" && idx < candidates.length - 1) await ctx.sleep(ctx.moveForwardDelayMs);
   }
   const after = await inspectState(ctx, params);
   const position = after.ok ? findQueuePosition(after, initial.prNumber) : findQueuePosition(initial, initial.prNumber);
-  const failed = failedPrs.length > 0;
+  const reenqueueFailed = state.recoveredPrs.length > 0 || state.outsideQueuePrs.length > 0;
+  const movedForward = !reenqueueFailed && state.abortedReason === null && state.skippedFailedPrs.length === 0;
+  const message = buildMoveForwardMessage({ prNumber: initial.prNumber, position, ...state });
   return {
     ok: true,
     outcome: wasAlreadyQueued ? "already_queued" : "queued",
     headRefOid: initial.headRefOid,
     usedMergeQueue: true,
-    movedForward: !failed,
+    movedForward,
     queuePosition: position,
-    movedPrs,
-    ...(failed ? { movedForwardFailed: true } : {}),
-    message: buildMoveForwardMessage({ prNumber: initial.prNumber, position, movedPrs, failedPrs }),
+    movedPrs: state.movedPrs,
+    ...(reenqueueFailed ? { movedForwardFailed: true } : {}),
+    moveNote: message,
+    message,
   };
 }
 
@@ -357,6 +466,25 @@ async function sendStandardMerge(
   return { ok: false, outcome: classified.kind, headRefOid: inspected.headRefOid, message: classified.message };
 }
 
+async function ensureQueuedForMoveForward(
+  ctx: AdapterCtx,
+  params: GithubMergeParams,
+  inspected: PullRequestMergeStateSnapshot,
+): Promise<ExecutePullRequestMergeResult | null> {
+  if (inspected.autoMergeRequest !== null) {
+    const refused = await refuseMergeCommits(ctx, params, inspected, inspected.queueMergeMethod === "REBASE");
+    if (refused !== null) return refused;
+    const message = `pull request #${String(inspected.prNumber)} already has auto-merge enabled and is not in the merge queue yet; cannot move forward`;
+    return {
+      ok: true, outcome: "auto_merge_enabled", headRefOid: inspected.headRefOid,
+      autoMerge: true, usedMergeQueue: true, movedForward: false, moveNote: message, message,
+    };
+  }
+  const enqueued = await sendStandardMerge(ctx, params, inspected);
+  if (!enqueued.ok) return enqueued;
+  return enqueued.outcome === "queued" ? null : { ...enqueued, movedForward: false };
+}
+
 async function executeMoveForwardMerge(
   ctx: AdapterCtx,
   params: GithubMergeParams,
@@ -370,25 +498,18 @@ async function executeMoveForwardMerge(
   if (inspected.isInMergeQueue && entry !== null && isQueueEntryRunning(entry.state)) {
     const pos = entry.position === null ? "?" : String(entry.position);
     return {
-      ok: true,
-      outcome: "already_queued",
-      headRefOid: inspected.headRefOid,
-      usedMergeQueue: true,
-      alreadyRunning: true,
-      movedForward: false,
-      queuePosition: entry.position,
-      movedPrs: [],
+      ok: true, outcome: "already_queued", headRefOid: inspected.headRefOid, usedMergeQueue: true,
+      alreadyRunning: true, movedForward: false, queuePosition: entry.position, movedPrs: [],
       message: `pull request #${String(inspected.prNumber)} is already running checks at position ${pos}; not moved`,
     };
   }
   const wasAlreadyQueued = inspected.isInMergeQueue;
   if (!wasAlreadyQueued) {
-    const enqueued = await sendStandardMerge(ctx, params, inspected);
-    if (!enqueued.ok) return enqueued;
+    const stopped = await ensureQueuedForMoveForward(ctx, params, inspected);
+    if (stopped !== null) return stopped;
   }
   const refreshed = await inspectState(ctx, params);
-  const current = refreshed.ok ? refreshed : inspected;
-  return runMoveForwardLoop(ctx, params, current, wasAlreadyQueued);
+  return runMoveForwardLoop(ctx, params, refreshed.ok ? refreshed : inspected, wasAlreadyQueued);
 }
 
 async function executeMerge(ctx: AdapterCtx, params: GithubMergeParams): Promise<ExecutePullRequestMergeResult> {
@@ -402,7 +523,7 @@ async function executeMerge(ctx: AdapterCtx, params: GithubMergeParams): Promise
     const armed = inspected.requiresMergeQueue ? inspected.queueMergeMethod : inspected.autoMergeRequest?.mergeMethod;
     return (await refuseMergeCommits(ctx, params, inspected, armed === "REBASE")) ?? early;
   }
-  if (params.jump === true) return executeJumpMerge(ctx, inspected, params.confirmJump);
+  if (params.jump === true) return executeJumpMerge(ctx, params, inspected);
   if (params.moveForward === true) return executeMoveForwardMerge(ctx, params, inspected);
   return sendStandardMerge(ctx, params, inspected);
 }
@@ -413,7 +534,7 @@ export function createGithubMergeAdapter(options: GithubMergeAdapterOptions = {}
     timeoutMs: resolveGithubCliTimeoutMs(options.timeoutMs),
     sleep: options.sleep ?? defaultSleep,
     moveForwardDelayMs: options.moveForwardDelayMs ?? DEFAULT_MOVE_FORWARD_DELAY_MS,
-    rateLimitBackoffMs: options.rateLimitBackoffMs ?? DEFAULT_RATE_LIMIT_BACKOFF_MS,
+    ...(options.rateLimitBackoffMs === undefined ? {} : { rateLimitBackoffMs: options.rateLimitBackoffMs }),
   };
   return {
     inspectPullRequestMergeState: (params) => inspectState(ctx, params),

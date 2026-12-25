@@ -69,28 +69,32 @@ export interface MergeMoveMetadata {
   readonly movedForwardFailed?: boolean | undefined;
   readonly noMergeQueue?: boolean | undefined;
   readonly alreadyRunning?: boolean | undefined;
+  readonly jumped?: boolean | undefined;
+  readonly moveNote?: string | undefined;
 }
 
-export function applyMoveMetadata(base: MergeWorkGroupOutput, meta: MergeMoveMetadata): MergeWorkGroupOutput {
-  const hasMeta =
-    meta.movedForward !== undefined ||
-    meta.queuePosition !== undefined ||
-    meta.movedPrs !== undefined ||
-    meta.movedForwardFailed !== undefined ||
-    meta.noMergeQueue !== undefined ||
-    meta.alreadyRunning !== undefined;
-  if (!hasMeta) return base;
+function buildMoveNotes(meta: MergeMoveMetadata): string[] {
+  if (meta.moveNote !== undefined && meta.moveNote.length > 0) return [meta.moveNote];
   const notes: string[] = [];
   if (meta.noMergeQueue === true) notes.push("no merge queue; merged directly");
-  if (meta.alreadyRunning === true) {
+  if (meta.jumped === true) {
+    notes.push(`jumped to front of the queue (position ${String(meta.queuePosition ?? "?")})`);
+  } else if (meta.alreadyRunning === true) {
     notes.push(`already running checks at position ${String(meta.queuePosition ?? "?")}; not moved`);
   } else if (meta.movedForwardFailed === true) {
-    notes.push("could not finish moving forward (fallback sent PR back to queue tail)");
+    notes.push("could not finish moving forward");
   } else if (meta.movedForward === true) {
     const moved = (meta.movedPrs ?? []).map((n) => `#${String(n)}`).join(", ");
     const movedText = moved.length > 0 ? ` (moved ${moved})` : "";
     notes.push(`moved forward to position ${String(meta.queuePosition ?? "?")}${movedText}`);
   }
+  return notes;
+}
+
+export function applyMoveMetadata(base: MergeWorkGroupOutput, meta: MergeMoveMetadata): MergeWorkGroupOutput {
+  const hasMeta = Object.values(meta).some((value) => value !== undefined);
+  if (!hasMeta) return base;
+  const notes = buildMoveNotes(meta);
   const summary = notes.length > 0 ? `${notes.join("; ")}. ${base.summary}`.slice(0, MAX_SUMMARY_LENGTH) : base.summary;
   return {
     ...base,
