@@ -31,7 +31,10 @@ function kill(pid: number): void {
 }
 
 afterEach(async () => {
-  for (const pid of ownPids.splice(0).reverse()) kill(pid);
+  const pids = ownPids.splice(0).reverse();
+  for (const pid of pids) kill(pid);
+  // 入口被强停时可能正在写记录，等它真退了再删目录，不然偶尔 ENOTEMPTY。
+  await vi.waitFor(() => { expect(pids.filter(running)).toEqual([]); }, READY);
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
@@ -172,14 +175,19 @@ it("#1776 3 实例记录读不懂、前台 serve 还在跑时，--clean 不静�
   expect(await dishonestParts(await clean(sb, "broken-record"), fg)).toEqual([]);
 });
 
-it("#1776 3 ps 读不出命令行时，--clean 不停认不清的进程、非 0 退出并留下目录", async () => {
-  const sb = await sandbox();
-  const fg = await serve(sb, "no-ps");
+/** 让 `ps` 一律读不出东西的环境。 */
+async function brokenPs(sb: Sandbox): Promise<Readonly<Record<string, string>>> {
   const bin = join(sb.root, "broken-ps");
   await mkdir(bin);
   await writeFile(join(bin, "ps"), "#!/bin/sh\nexit 1\n", "utf8");
   await chmod(join(bin, "ps"), 0o755);
-  const run = await clean(sb, "no-ps", { PATH: `${bin}${delimiter}${sb.env["PATH"] ?? ""}` });
+  return { PATH: `${bin}${delimiter}${sb.env["PATH"] ?? ""}` };
+}
+
+it("#1776 3 ps 读不出命令行时，--clean 不停认不清的进程、非 0 退出并留下目录", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "no-ps");
+  const run = await clean(sb, "no-ps", await brokenPs(sb));
   expect(await liveness(fg), `${run.stdout}\n${run.stderr}`).toEqual(ALL_ALIVE);
   expect(await dishonestParts(run, fg)).toEqual([]);
 });
@@ -270,4 +278,79 @@ it("#1776 3 入口已经退出、后端还占着端口时，--clean 不当成没
   kill(fg.cli);
   await vi.waitFor(() => { expect(running(fg.entry)).toBe(false); }, READY);
   expect(await dishonestParts(await clean(sb, "orphan"), fg)).toEqual([]);
+});
+
+/** 同名再起一次前台 serve，等它自己退出；它的后端听上端口就退，听不上也退。 */
+async function serveAgain(sb: Sandbox, name: string): Promise<void> {
+  const script = join(sb.root, "again-server.mjs");
+  await writeFile(script, `import { createServer } from "node:http";
+createServer().listen(Number(process.env.ORCA_PORT), "127.0.0.1", () => process.exit(0));
+`, "utf8");
+  await runEntry(sb, ["--instance", name, "serve"], { ORCA_SERVER_ENTRY: script });
+}
+
+it.each([
+  { name: "entry-killed", ignoreTerm: false, victim: "entry" as const },
+  { name: "cli-killed", ignoreTerm: true, victim: "cli" as const },
+])("#1776 1、3 入口没了、后端还在（$name），同名再起过一次以后，--clean 照样收得掉原来的后端", async ({ name, ignoreTerm, victim }) => {
+  const sb = await sandbox();
+  const fg = await serve(sb, name, { ignoreTerm });
+  await serverRecorded(fg);
+  kill(fg[victim]);
+  await vi.waitFor(() => { expect(running(fg.entry)).toBe(false); }, READY);
+  await serveAgain(sb, name);
+  const run = await clean(sb, name);
+  expect(await dishonestParts(run, fg)).toEqual([]);
+  expect(await liveness(fg), `${run.stdout}\n${run.stderr}`).toEqual(ALL_GONE);
+});
+
+it("#1776 3 旧格式记录、入口没了而后端还在，同名再起过一次以后，--clean 不假报成功", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "old-orphan");
+  await serverRecorded(fg);
+  kill(fg.entry);
+  await writeFile(fg.recordFile, oldFormatRecord(sb, "old-orphan", fg.entry, fg.cli), "utf8");
+  await serveAgain(sb, "old-orphan");
+  expect(await dishonestParts(await clean(sb, "old-orphan"), fg)).toEqual([]);
+});
+
+it("#1776 2 旧格式记录的实例还活着时，同名再起不盖掉它的记录", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "old-live");
+  await serverRecorded(fg);
+  const record = oldFormatRecord(sb, "old-live", fg.entry, fg.cli);
+  await writeFile(fg.recordFile, record, "utf8");
+  await serveAgain(sb, "old-live");
+  expect(await readFile(fg.recordFile, "utf8")).toBe(record);
+  expect(await liveness(fg)).toEqual(ALL_ALIVE);
+});
+
+it("#1776 3 记录里没有后端进程号、端口还占着时，起兄弟实例的清扫不删它的目录", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "swept", { ignoreTerm: true });
+  await serverRecorded(fg);
+  const record = await readFile(fg.recordFile, "utf8");
+  for (const pid of [fg.entry, fg.cli]) kill(pid);
+  await writeFile(fg.recordFile, record.replace(/"serverPid": \d+/u, '"serverPid": null'), "utf8");
+  await serve(sb, "neighbour");
+  expect({ server: running(fg.server), record: await exists(fg.recordFile) }).toEqual({ server: true, record: true });
+});
+
+it("#1776 1 记录里还没写上后端进程号、后端不理 SIGTERM 时，--clean 一次就收掉三层进程", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "not-yet", { ignoreTerm: true });
+  await serverRecorded(fg);
+  const record = await readFile(fg.recordFile, "utf8");
+  await writeFile(fg.recordFile, record.replace(/"serverPid": \d+/u, '"serverPid": null'), "utf8");
+  const run = await clean(sb, "not-yet");
+  expect(run.code, `${run.stdout}\n${run.stderr}`).toBe(0);
+  expect(await liveness(fg)).toEqual(ALL_GONE);
+});
+
+it("#1776 3 后端进程号一直没记上、CLI 先没了而后端还占着端口时，--clean 不当成没有记录而报成功", async () => {
+  const sb = await sandbox();
+  const fg = await serve(sb, "never-found", { ignoreTerm: true, env: await brokenPs(sb) });
+  kill(fg.cli);
+  await vi.waitFor(() => { expect(running(fg.entry)).toBe(false); }, READY);
+  expect(await dishonestParts(await clean(sb, "never-found"), fg)).toEqual([]);
 });
