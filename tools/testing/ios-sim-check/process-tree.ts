@@ -122,7 +122,7 @@ export function collectDescendantPidsPostOrder(
   return ordered;
 }
 
-function defaultReadPsTable(): PsReadResult {
+export function defaultReadPsTable(): PsReadResult {
   const res = spawnSync("ps", ["-axo", "pid=,ppid=,stat=,lstart="], {
     encoding: "utf8",
     timeout: 3_000,

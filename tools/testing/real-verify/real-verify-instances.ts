@@ -3,18 +3,17 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { parseJson } from "@orca-board/contract";
 import {
-  HC_SESSION_ENV, HC_SOCKET_ENV, HC_TERMINAL_SOCKET_ENV, REAL_VERIFY_HC_STATE_SUBDIR,
+  DEFAULTS_TOML_PATH, HC_SESSION_ENV, HC_SOCKET_ENV, HC_TERMINAL_SOCKET_ENV, REAL_VERIFY_HC_STATE_SUBDIR,
   XDG_RUNTIME_DIR_ENV, XDG_STATE_HOME_ENV, deriveRealVerifyHcSession, deriveRealVerifyRuntimeDir,
 } from "@orca-board/host-runtime";
 import { z } from "zod";
+import { defaultReadPsTable, isZombieStat } from "../ios-sim-check/process-tree.ts";
 import { cleanSafeOwnedRuntimeDir, stopHerdrCoreSession, type HcStopResult } from "./real-verify-hc.ts";
 
 const INSTANCE_RECORD_FILE = "instance.json";
-const DEFAULTS_TOML_PATH = resolve(import.meta.dirname, "..", "..", "..", "packages", "host-runtime", "src", "config", "defaults.toml");
-const DEFAULT_SHUTDOWN_GRACE_MS = 5_000;
 const SHUTDOWN_GRACE_BUFFER_MS = 1_000;
 const TERMINATE_POLL_MS = 50;
 const KILL_WAIT_MS = 1_000;
@@ -23,15 +22,13 @@ const SLEEP_GATE = new Int32Array(new SharedArrayBuffer(4));
 const isErrorCode = (err: unknown, code: string): boolean => err instanceof Error && "code" in err && err.code === code;
 
 function readDefaultShutdownGraceMs(): number {
-  try {
-    const content = readFileSync(DEFAULTS_TOML_PATH, "utf8");
-    const match = /^\s*shutdown_grace_ms\s*=\s*(\d+)\s*$/mu.exec(content);
-    const parsed = match?.[1] !== undefined ? Number(match[1]) : Number.NaN;
-    if (Number.isInteger(parsed) && parsed > 0) return parsed;
-  } catch (err: unknown) {
-    if (!isErrorCode(err, "ENOENT")) throw err;
+  const content = readFileSync(DEFAULTS_TOML_PATH, "utf8");
+  const match = /^\s*shutdown_grace_ms\s*=\s*(\d+)\s*$/mu.exec(content);
+  const parsed = match?.[1] !== undefined ? Number(match[1]) : Number.NaN;
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`Invalid or missing shutdown_grace_ms in ${DEFAULTS_TOML_PATH}`);
   }
-  return DEFAULT_SHUTDOWN_GRACE_MS;
+  return parsed;
 }
 
 /** Exceeds host-runtime's `shutdown_grace_ms` (packages/host-runtime/src/config/defaults.toml) so normal shutdown is not prematurely SIGKILLed. */
@@ -146,24 +143,22 @@ export function isPortListening(port: number): Promise<boolean> {
 
 export function readProcessStartTime(pid: number): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
-  const ps = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
-  if (ps.error !== undefined || ps.status !== 0) return null;
-  const normalized = ps.stdout.trim().replace(/\s+/gu, " ");
+  const table = defaultReadPsTable();
+  if (!table.ok) return null;
+  const entry = table.entries.find((item) => item.pid === pid);
+  if (entry === undefined) return null;
+  const normalized = entry.lstart.trim().replace(/\s+/gu, " ");
   return normalized.length > 0 ? normalized : null;
 }
 
 export function findDirectChildPid(parentPid: number): number | null {
   if (!Number.isInteger(parentPid) || parentPid <= 0) return null;
-  const ps = spawnSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8", timeout: 2_000 });
-  if (ps.error !== undefined || ps.status !== 0) return null;
-  for (const line of ps.stdout.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s*$/u.exec(line);
-    if (match?.[1] === undefined || match[2] === undefined) continue;
-    const pid = Number(match[1]);
-    const ppid = Number(match[2]);
-    if (ppid === parentPid && pid !== parentPid && pid > 0) return pid;
-  }
-  return null;
+  const table = defaultReadPsTable();
+  if (!table.ok) return null;
+  const entry = table.entries.find(
+    (item) => item.ppid === parentPid && item.pid !== parentPid && item.pid > 0 && !isZombieStat(item.stat),
+  );
+  return entry?.pid ?? null;
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -205,16 +200,36 @@ function inspectVerifyProcess(pid: number, role: VerifyProcessRole, expected?: P
   const cmdMatch = matchesRoleCommand(command, role, expected);
   if (cmdMatch === "unknown") return "unknown";
   if (!cmdMatch) return "mismatch";
-  if (expected?.startTime !== undefined && expected.startTime !== null) {
-    const actualStart = readProcessStartTime(pid);
-    if (actualStart === null) return "unknown";
-    if (actualStart !== expected.startTime) return "mismatch";
-  }
-  return "match";
+  if (expected?.startTime === undefined || expected.startTime === null) return "unknown";
+  const actualStart = readProcessStartTime(pid);
+  if (actualStart === null) return "unknown";
+  return actualStart === expected.startTime ? "match" : "mismatch";
+}
+
+export type VerifyProcessState = "match" | "mismatch" | "dead" | "unknown";
+
+export function checkVerifyProcessState(
+  pid: number,
+  role: VerifyProcessRole,
+  expected?: ProcessExpectation,
+): VerifyProcessState {
+  if (!isProcessAlive(pid)) return "dead";
+  return inspectVerifyProcess(pid, role, expected);
 }
 
 export function isVerifyEntryAlive(pid: number, expected?: ProcessExpectation): boolean {
-  return isProcessAlive(pid) && inspectVerifyProcess(pid, "entry", expected) === "match";
+  return checkVerifyProcessState(pid, "entry", expected) === "match";
+}
+
+export function withDiscoveredServerPid(record: InstanceRecord): InstanceRecord {
+  if (record.serverPid !== null && record.serverPid !== undefined) return record;
+  if (record.cliPid === null) return record;
+  if (checkVerifyProcessState(record.cliPid, "cli", { startTime: record.cliStartTime ?? null }) !== "match") {
+    return record;
+  }
+  const serverPid = findDirectChildPid(record.cliPid);
+  if (serverPid === null) return record;
+  return { ...record, serverPid, serverStartTime: readProcessStartTime(serverPid) };
 }
 
 const resolveProcessInspector = (
