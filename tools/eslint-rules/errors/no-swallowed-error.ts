@@ -1,10 +1,10 @@
 import { AST_NODE_TYPES, type TSESLint, type TSESTree } from "@typescript-eslint/utils";
 import {
   SWALLOW_CALLBACK_NAMES,
+  getEnclosingRejectedCall,
   getRejectedCallbackArg,
   hasMeaningfulErrorParamUsage,
   isConsoleCallStatement,
-  isDirectRejectedHandler,
   isEmptyOrSwallowExpr,
   isFunctionPrototypeRef,
   isNoopStatement,
@@ -16,6 +16,7 @@ import {
   type HandlerFrame,
   createHandlerFrame,
   createJumpTrackingHooks,
+  isRejectedCallResultDiscarded,
   mergeExitFlagsToParent,
   topHandler,
 } from "./no-swallowed-error-frames.ts";
@@ -35,6 +36,7 @@ function isReasonedHandlerExit(
   body: TSESTree.BlockStatement,
 ): boolean {
   return (
+    frame.allowReasonedExit &&
     !frame.hasUnreasonedReturn &&
     !frame.hasEscapeJump &&
     statementAlwaysTerminates(body)
@@ -68,6 +70,24 @@ function evaluateHandlerBlock(
   return null;
 }
 
+function evaluateConciseArrowRejectedCallback(
+  context: Readonly<TSESLint.RuleContext<MessageId, []>>,
+  callNode: TSESTree.CallExpression,
+  arg: TSESTree.ArrowFunctionExpression,
+  bodyExpr: TSESTree.Expression,
+): void {
+  if (isEmptyOrSwallowExpr(bodyExpr)) {
+    context.report({ node: arg, messageId: "swallowReturn" });
+    return;
+  }
+  if (!isRejectedCallResultDiscarded(callNode) && isReasonedReturnExpr(bodyExpr)) {
+    return;
+  }
+  if (arg.params.length === 0 || !hasMeaningfulErrorParamUsage(context.sourceCode, arg)) {
+    context.report({ node: arg, messageId: "discardedError" });
+  }
+}
+
 function evaluateRejectedCall(
   context: Readonly<TSESLint.RuleContext<MessageId, []>>,
   node: TSESTree.CallExpression,
@@ -99,16 +119,7 @@ function evaluateRejectedCall(
     arg.type === AST_NODE_TYPES.ArrowFunctionExpression &&
     arg.body.type !== AST_NODE_TYPES.BlockStatement
   ) {
-    if (isEmptyOrSwallowExpr(arg.body)) {
-      context.report({ node: arg, messageId: "swallowReturn" });
-      return;
-    }
-    if (isReasonedReturnExpr(arg.body)) {
-      return;
-    }
-    if (arg.params.length === 0 || !hasMeaningfulErrorParamUsage(context.sourceCode, arg)) {
-      context.report({ node: arg, messageId: "discardedError" });
-    }
+    evaluateConciseArrowRejectedCallback(context, node, arg, arg.body);
   }
 }
 
@@ -121,8 +132,10 @@ function createFunctionFrameHooks(
 } {
   return {
     enter(node) {
-      if (isDirectRejectedHandler(node) && node.body.type === AST_NODE_TYPES.BlockStatement) {
-        stack.push(createHandlerFrame(node, true, node.params.length > 0, null));
+      const rejectedCall = getEnclosingRejectedCall(node);
+      if (rejectedCall !== null && node.body.type === AST_NODE_TYPES.BlockStatement) {
+        const allowReasonedExit = !isRejectedCallResultDiscarded(rejectedCall);
+        stack.push(createHandlerFrame(node, true, node.params.length > 0, allowReasonedExit));
       } else {
         stack.push({ kind: "barrier" });
       }
@@ -177,7 +190,7 @@ export const noSwallowedErrorRule = createOrcaRule<[], MessageId>({
     return {
       ...createJumpTrackingHooks(stack),
       CatchClause(node) {
-        stack.push(createHandlerFrame(node, false, node.param !== null, topHandler(stack)));
+        stack.push(createHandlerFrame(node, false, node.param !== null));
       },
       "CatchClause:exit"(node) {
         const frame = stack.pop();

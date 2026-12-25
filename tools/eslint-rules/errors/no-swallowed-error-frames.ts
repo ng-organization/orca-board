@@ -1,4 +1,4 @@
-import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
+import { AST_NODE_TYPES, type TSESLint, type TSESTree } from "@typescript-eslint/utils";
 
 export interface HandlerFrame {
   readonly kind: "handler";
@@ -8,12 +8,11 @@ export interface HandlerFrame {
     | TSESTree.FunctionExpression;
   readonly isCallback: boolean;
   readonly hasParam: boolean;
+  readonly allowReasonedExit: boolean;
   hasThrow: boolean;
   hasSwallowReturn: boolean;
   hasUnreasonedReturn: boolean;
   hasEscapeJump: boolean;
-  loopDepth: number;
-  switchDepth: number;
 }
 
 interface BarrierFrame {
@@ -26,19 +25,18 @@ export function createHandlerFrame(
   node: HandlerFrame["node"],
   isCallback: boolean,
   hasParam: boolean,
-  parent: HandlerFrame | null,
+  allowReasonedExit = true,
 ): HandlerFrame {
   return {
     kind: "handler",
     node,
     isCallback,
     hasParam,
+    allowReasonedExit,
     hasThrow: false,
     hasSwallowReturn: false,
     hasUnreasonedReturn: false,
     hasEscapeJump: false,
-    loopDepth: parent?.loopDepth ?? 0,
-    switchDepth: parent?.switchDepth ?? 0,
   };
 }
 
@@ -54,61 +52,141 @@ export function mergeExitFlagsToParent(parent: HandlerFrame, child: HandlerFrame
   if (child.hasUnreasonedReturn) {
     parent.hasUnreasonedReturn = true;
   }
-  if (child.hasEscapeJump) {
-    parent.hasEscapeJump = true;
+}
+
+function unwrapFinallyCall(
+  current: TSESTree.Expression,
+  parent: TSESTree.Node,
+): TSESTree.CallExpression | null {
+  if (
+    parent.type === AST_NODE_TYPES.MemberExpression &&
+    parent.object === current &&
+    !parent.computed &&
+    parent.property.type === AST_NODE_TYPES.Identifier &&
+    parent.property.name === "finally" &&
+    parent.parent.type === AST_NODE_TYPES.CallExpression &&
+    parent.parent.callee === parent
+  ) {
+    return parent.parent;
+  }
+  return null;
+}
+
+function unwrapTransparentExprParent(
+  current: TSESTree.Expression,
+  parent: TSESTree.Node,
+): TSESTree.Expression | null {
+  if (
+    parent.type === AST_NODE_TYPES.AwaitExpression ||
+    parent.type === AST_NODE_TYPES.ChainExpression ||
+    parent.type === AST_NODE_TYPES.TSAsExpression ||
+    parent.type === AST_NODE_TYPES.TSSatisfiesExpression ||
+    parent.type === AST_NODE_TYPES.TSNonNullExpression
+  ) {
+    return parent;
+  }
+  if (
+    parent.type === AST_NODE_TYPES.SequenceExpression &&
+    parent.expressions[parent.expressions.length - 1] === current
+  ) {
+    return parent;
+  }
+  return null;
+}
+
+function isDiscardedInParent(current: TSESTree.Expression, parent: TSESTree.Node): boolean {
+  if (parent.type === AST_NODE_TYPES.ExpressionStatement) return true;
+  if (parent.type === AST_NODE_TYPES.UnaryExpression && parent.operator === "void") return true;
+  if (parent.type === AST_NODE_TYPES.ForStatement) {
+    return parent.init === current || parent.update === current;
+  }
+  return (
+    parent.type === AST_NODE_TYPES.SequenceExpression &&
+    parent.expressions[parent.expressions.length - 1] !== current
+  );
+}
+
+export function isRejectedCallResultDiscarded(expr: TSESTree.Expression): boolean {
+  const { parent } = expr;
+  if (isDiscardedInParent(expr, parent)) return true;
+  const nextExpr =
+    unwrapFinallyCall(expr, parent) ?? unwrapTransparentExprParent(expr, parent);
+  return nextExpr !== null && isRejectedCallResultDiscarded(nextExpr);
+}
+
+function isLoopStatement(node: TSESTree.Node): boolean {
+  return (
+    node.type === AST_NODE_TYPES.ForStatement ||
+    node.type === AST_NODE_TYPES.ForInStatement ||
+    node.type === AST_NODE_TYPES.ForOfStatement ||
+    node.type === AST_NODE_TYPES.WhileStatement ||
+    node.type === AST_NODE_TYPES.DoWhileStatement
+  );
+}
+
+function isFunctionBoundary(node: TSESTree.Node): boolean {
+  return (
+    node.type === AST_NODE_TYPES.FunctionDeclaration ||
+    node.type === AST_NODE_TYPES.FunctionExpression ||
+    node.type === AST_NODE_TYPES.ArrowFunctionExpression
+  );
+}
+
+function findUnlabeledJumpTarget(
+  node: TSESTree.BreakStatement | TSESTree.ContinueStatement,
+): TSESTree.Node | null {
+  const allowSwitch = node.type === AST_NODE_TYPES.BreakStatement;
+  let current: TSESTree.Node = node.parent;
+  while (current.type !== AST_NODE_TYPES.Program && !isFunctionBoundary(current)) {
+    if (isLoopStatement(current)) {
+      return current;
+    }
+    if (allowSwitch && current.type === AST_NODE_TYPES.SwitchStatement) {
+      return current;
+    }
+    current = current.parent;
+  }
+  return null;
+}
+
+function isNodeContainedIn(container: TSESTree.Node, target: TSESTree.Node): boolean {
+  let current: TSESTree.Node = target;
+  while (current.type !== AST_NODE_TYPES.Program) {
+    current = current.parent;
+    if (current === container) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function recordEscapeJump(
+  stack: readonly Frame[],
+  node: TSESTree.BreakStatement | TSESTree.ContinueStatement,
+): void {
+  const target = node.label === null ? findUnlabeledJumpTarget(node) : null;
+  for (let idx = stack.length - 1; idx >= 0; idx -= 1) {
+    const frame = stack[idx];
+    if (frame === undefined || frame.kind === "barrier") {
+      break;
+    }
+    if (target !== null && isNodeContainedIn(frame.node, target)) {
+      break;
+    }
+    frame.hasEscapeJump = true;
+    if (frame.isCallback) {
+      break;
+    }
   }
 }
 
 export function createJumpTrackingHooks(stack: readonly Frame[]): TSESLint.RuleListener {
-  const enterLoop = (): void => {
-    const current = topHandler(stack);
-    if (current !== null) {
-      current.loopDepth += 1;
-    }
-  };
-  const exitLoop = (): void => {
-    const current = topHandler(stack);
-    if (current !== null) {
-      current.loopDepth -= 1;
-    }
-  };
   return {
-    ForStatement: enterLoop,
-    "ForStatement:exit": exitLoop,
-    ForInStatement: enterLoop,
-    "ForInStatement:exit": exitLoop,
-    ForOfStatement: enterLoop,
-    "ForOfStatement:exit": exitLoop,
-    WhileStatement: enterLoop,
-    "WhileStatement:exit": exitLoop,
-    DoWhileStatement: enterLoop,
-    "DoWhileStatement:exit": exitLoop,
-    SwitchStatement() {
-      const current = topHandler(stack);
-      if (current !== null) {
-        current.switchDepth += 1;
-      }
-    },
-    "SwitchStatement:exit"() {
-      const current = topHandler(stack);
-      if (current !== null) {
-        current.switchDepth -= 1;
-      }
-    },
     ContinueStatement(node) {
-      const current = topHandler(stack);
-      if (current !== null && (current.loopDepth === 0 || node.label !== null)) {
-        current.hasEscapeJump = true;
-      }
+      recordEscapeJump(stack, node);
     },
     BreakStatement(node) {
-      const current = topHandler(stack);
-      if (
-        current !== null &&
-        ((current.loopDepth === 0 && current.switchDepth === 0) || node.label !== null)
-      ) {
-        current.hasEscapeJump = true;
-      }
+      recordEscapeJump(stack, node);
     },
   };
 }

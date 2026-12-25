@@ -311,9 +311,9 @@ if (isExecutedAsEntrypoint()) {
     () => {
       process.exitCode = 0;
     },
-    () => {
+    (err: unknown) => {
+      process.stderr.write(`orca_permission_hook_error:${err instanceof Error ? err.name : typeof err}\n`);
       process.exitCode = 0;
-      return { ok: false, reason: "hook_entrypoint_failed" };
     },
   );
 }
