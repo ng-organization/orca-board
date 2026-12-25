@@ -1,0 +1,201 @@
+// 往前排的账：同一仓库一次只挪一趟、记不上账就不移出、送不回两组都知道、后台重启接着送回、旧账文档照样读得进。
+import { readFileSync, writeFileSync } from "node:fs";
+import { WorkGroupMergesDocSchema, parseJson } from "@orca-board/contract";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import {
+  adapterFor,
+  createQueueFakeGithub,
+  runMergeCleanups,
+  type QueueFakeGithub,
+  type QueueScript,
+} from "./work-group-merge-fake-github-test-fixture.ts";
+import { MERGES_DOC, NEW_LEAD, bootMerge, entriesOfKind, expectRefused, mergeOutput, mergeRequest, mergeTasks } from "./work-group-merge-test-fixture.ts";
+import { MERGE_PR, MERGE_REMOTE } from "../adapters/github-merge-fake-gh-test-fixture.ts";
+import { LEAD, SETTLE, createHarness, runCleanups, startGroup, type Harness } from "./work-groups-805-test-fixture.ts";
+
+afterEach(async () => {
+  await runMergeCleanups();
+  await runCleanups();
+});
+
+const QUEUE: QueueScript["entries"] = [
+  { prNumber: 10, state: "AWAITING_CHECKS" },
+  { prNumber: 12, state: "QUEUED" },
+  { prNumber: 13, state: "QUEUED" },
+];
+
+const BookSchema = z.looseObject({
+  moves: z.array(z.looseObject({ entries: z.array(z.looseObject({ prNumber: z.number(), state: z.string() })) })).optional(),
+});
+
+function book(h: Harness): z.infer<typeof BookSchema>["moves"] {
+  return BookSchema.parse(h.core.readDoc(MERGES_DOC).value ?? {}).moves;
+}
+
+const numbers = (github: QueueFakeGithub): number[] => github.entries().map((entry) => entry.prNumber);
+
+async function boot(script: QueueScript, options: Parameters<typeof adapterFor>[1] = {}): Promise<{
+  readonly h: Harness;
+  readonly github: QueueFakeGithub;
+  readonly server: Awaited<ReturnType<typeof bootMerge>>;
+  readonly groupId: string;
+}> {
+  const h = await createHarness();
+  const github = createQueueFakeGithub(script);
+  const server = await bootMerge(h, { adapter: adapterFor(github, options) });
+  const { groupId } = await startGroup(server);
+  return { h, github, server, groupId };
+}
+
+/** 挪动停在「移出了 12、送回了、歇着」那一步，直到 release。 */
+function gate(): { readonly sleep: () => Promise<void>; readonly release: () => void } {
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  return { sleep: () => held, release: () => { release(); } };
+}
+
+async function morePolls(github: QueueFakeGithub, reads: number): Promise<void> {
+  const before = github.graphqlCallCount();
+  await vi.waitFor(() => { expect(github.graphqlCallCount()).toBeGreaterThanOrEqual(before + reads); }, SETTLE);
+}
+
+describe("同一个仓库一次只挪一趟", () => {
+  it("挪动中：别的 PR 再往前排、正在挪的目标和已移出的再送，都回「正在挪」，账上每张只记一次", async () => {
+    const pause = gate();
+    const { h, github, server, groupId } = await boot({ entries: QUEUE, rateLimitRemaining: 1 }, { sleep: pause.sleep });
+    const moving = mergeRequest(server, groupId, { wait: false, moveForward: true });
+    await vi.waitFor(() => { expect(github.enqueueCalls()).toHaveLength(1); }, SETTLE);
+    expect(numbers(github)).toEqual([10, 13, MERGE_PR]);
+    const before = github.enqueueCalls().length + github.dequeueCalls().length;
+    for (const request of [{ pr: 13, moveForward: true }, { pr: 12 }, { pr: MERGE_PR }]) {
+      const res = await mergeRequest(server, groupId, { wait: false, ...request });
+      expectRefused(res, JSON.stringify(request));
+      expect(res.text).toContain("nothing was done");
+    }
+    expect(github.enqueueCalls().length + github.dequeueCalls().length).toBe(before);
+    expect(book(h)?.flatMap((move) => move.entries.map((entry) => entry.prNumber))).toEqual([12]);
+    pause.release();
+    mergeOutput(await moving, "move");
+    expect(book(h)).toEqual([]);
+    mergeOutput(await mergeRequest(server, groupId, { wait: false, pr: 13, moveForward: true }), "after the move");
+  });
+});
+
+describe("账写不进去就不移出", () => {
+  it("记不上「移出了」：一张都不动，说明停了", async () => {
+    const { h, github, server, groupId } = await boot({ entries: QUEUE });
+    const write = h.core.dispatch.setDoc?.bind(h.core.dispatch);
+    if (write === undefined) throw new Error("the fake core has no setDoc");
+    vi.spyOn(h.core.dispatch, "setDoc").mockImplementation(async (params) => {
+      if (params.name === MERGES_DOC && JSON.stringify(params.value).includes('"removed"')) throw new Error("disk full");
+      return write(params);
+    });
+    const out = mergeOutput(await mergeRequest(server, groupId, { wait: false, moveForward: true }), "move");
+    expect(github.dequeueCalls()).toEqual([]);
+    expect(out["movedForward"]).not.toBe(true);
+    expect(out["summary"]).toContain("could not record the move");
+  });
+});
+
+describe("送不回去，两边都知道", () => {
+  it("那张自己的组照常收到离队并写明原因，挪的这组收 stuck", async () => {
+    const { h, github, server, groupId } = await boot({ entries: QUEUE, failReenqueueFor: { "12": 1000 } });
+    await h.core.addTerminal(NEW_LEAD);
+    const owner = await startGroup(server, NEW_LEAD);
+    mergeOutput(await mergeRequest(server, owner.groupId, { pr: 12, wait: false }), "PR 12 is watched by another group");
+    await morePolls(github, 2);
+    const out = mergeOutput(await mergeRequest(server, groupId, { wait: false, moveForward: true }), "move");
+    expect(out["summary"]).toContain("#12 left outside the queue");
+    const mine = entriesOfKind(h, groupId, "stuck").map((entry) => String(entry["summary"]));
+    expect(mine.join("\n")).toContain(`to move PR #${String(MERGE_PR)} forward and not sent back; send it again`);
+    await vi.waitFor(() => {
+      const theirs = entriesOfKind(h, owner.groupId, "stuck").map((entry) => String(entry["summary"]));
+      expect(theirs).toHaveLength(1);
+      expect(theirs[0]).toContain("PR #12");
+      expect(theirs[0]).toContain(`to move PR #${String(MERGE_PR)} forward and not sent back; send it again`);
+    }, SETTLE);
+    expect(book(h)).toEqual([]);
+  });
+});
+
+describe("后台中途重启", () => {
+  function interrupted(h: Harness, groupId: string, headCommit?: string): void {
+    h.core.writeDocDirect(MERGES_DOC, {
+      tasks: [],
+      moveRevision: 3,
+      moves: [{
+        id: "acme/widgets#42:2026-12-25T00:00:00.000Z", groupId, remote: MERGE_REMOTE, repoSlug: "acme/widgets",
+        targetPr: MERGE_PR, startedAt: "2026-12-25T00:00:00.000Z",
+        entries: [{ prNumber: 12, prId: "PR_12", state: "removed", ...(headCommit === undefined ? {} : { headCommit }) }],
+      }],
+    });
+  }
+
+  it("账上移出了、队里没有：送回队尾，账销掉", async () => {
+    const h = await createHarness();
+    const github = createQueueFakeGithub({ entries: [{ prNumber: 10, state: "AWAITING_CHECKS" }] });
+    const first = await bootMerge(h, { adapter: adapterFor(github) });
+    const { groupId } = await startGroup(first);
+    await first.stop();
+    interrupted(h, groupId);
+    await bootMerge(h, { adapter: adapterFor(github) });
+    await vi.waitFor(() => { expect(numbers(github)).toEqual([10, 12]); expect(book(h)).toEqual([]); }, SETTLE);
+    expect(github.dequeueCalls()).toEqual([]);
+    expect(entriesOfKind(h, groupId, "stuck")).toEqual([]);
+  });
+
+  it("移出以后它换了提交：不替它送，收 stuck", async () => {
+    const h = await createHarness();
+    const github = createQueueFakeGithub({ entries: [] });
+    const first = await bootMerge(h, { adapter: adapterFor(github) });
+    const { groupId } = await startGroup(first);
+    await first.stop();
+    interrupted(h, groupId, "f".repeat(40));
+    await bootMerge(h, { adapter: adapterFor(github) });
+    await vi.waitFor(() => { expect(entriesOfKind(h, groupId, "stuck")).toHaveLength(1); expect(book(h)).toEqual([]); }, SETTLE);
+    expect(github.enqueueCalls()).toEqual([]);
+  });
+
+  it("GitHub 读不到：账留着，读得到了再送回", async () => {
+    const h = await createHarness();
+    const github = createQueueFakeGithub({ entries: [] });
+    const flaky = `${github.command}-down`;
+    writeFileSync(flaky, [
+      `#!${process.execPath}`,
+      `const fs = require("node:fs");`,
+      `if (!fs.existsSync(${JSON.stringify(`${flaky}.up`)})) { fs.appendFileSync(${JSON.stringify(`${flaky}.down`)}, "x"); process.stderr.write("HTTP 502: Bad Gateway\\n"); process.exit(1); }`,
+      `const run = require("node:child_process").spawnSync(${JSON.stringify(github.command)}, process.argv.slice(2), { encoding: "utf8" });`,
+      `process.stdout.write(run.stdout); process.stderr.write(run.stderr); process.exitCode = run.status;`,
+    ].join("\n"), { encoding: "utf8", mode: 0o755 });
+    const first = await bootMerge(h, { adapter: adapterFor(github) });
+    const { groupId } = await startGroup(first);
+    await first.stop();
+    interrupted(h, groupId);
+    await bootMerge(h, { adapter: adapterFor({ ...github, command: flaky }) });
+    // 两次读不到以上，说明已经隔了一轮又试过。
+    await vi.waitFor(() => { expect(readFileSync(`${flaky}.down`, "utf8").length).toBeGreaterThan(2); }, SETTLE);
+    expect(book(h)).toHaveLength(1);
+    writeFileSync(`${flaky}.up`, "");
+    await vi.waitFor(() => { expect(numbers(github)).toEqual([12]); expect(book(h)).toEqual([]); }, SETTLE);
+  });
+});
+
+describe("旧的账文档", () => {
+  it("没有 moves、moveRevision 照样读得进，在等合入的不丢", async () => {
+    const h = await createHarness();
+    const github = createQueueFakeGithub({ entries: QUEUE });
+    const first = await bootMerge(h, { adapter: adapterFor(github) });
+    const { groupId } = await startGroup(first);
+    mergeOutput(await mergeRequest(first, groupId, { wait: false }), "waiting");
+    await first.stop();
+    const old = WorkGroupMergesDocSchema.parse(parseJson(JSON.stringify({ tasks: mergeTasks(h, groupId) }), z.unknown()));
+    h.core.writeDocDirect(MERGES_DOC, old);
+    expect(old).not.toHaveProperty("moves");
+    await bootMerge(h, { adapter: adapterFor(github) });
+    await morePolls(github, 2);
+    github.mutateEntries((list) => list.filter((entry) => entry.prNumber !== MERGE_PR));
+    await vi.waitFor(() => { expect(mergeTasks(h, groupId).map((task) => task["status"])).toEqual(["ejected"]); }, SETTLE);
+    expect(h.core.sendsTo(LEAD).length).toBeGreaterThan(0);
+  });
+});

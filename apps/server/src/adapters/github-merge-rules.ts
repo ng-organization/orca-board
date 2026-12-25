@@ -33,7 +33,23 @@ export interface MergeQueueMember {
   readonly prNumber: number;
   readonly position: number | null;
   readonly state: string;
+  readonly headRefOid?: string;
 }
+/** Where a move writes down what it takes out of the queue. */
+export interface MergeMoveLog {
+  /** The target is in the queue; nothing has been taken out yet. */
+  queued(): Promise<void>;
+  /** Before a pull request is taken out. One that could not be written down stays where it is. */
+  removing(member: MergeQueueMember): Promise<{ readonly kind: "recorded" | "not_recorded" }>;
+  /** It is in the queue again, or no longer needs to be. */
+  returned(prNumber: number): Promise<void>;
+}
+export interface LostPullRequest {
+  readonly prNumber: number;
+  /** `false`: the queue could not be read, so it is not known to be outside. */
+  readonly checked: boolean;
+}
+export type SendBackOutcome = "returned" | "gone" | "lost" | "unreadable";
 interface AutoMergeRequest {
   readonly enabledAt: string;
   readonly mergeMethod: string | null;
@@ -95,6 +111,9 @@ export interface ExecutePullRequestMergeResult {
   readonly alreadyRunning?: boolean;
   readonly jumped?: boolean;
   readonly moveNote?: string;
+  /** Taken out of the queue by this move and not sent back. */
+  readonly lostPrs?: readonly LostPullRequest[];
+  readonly sentBack?: SendBackOutcome;
   readonly message: string;
 }
 export interface GithubMergeParams {
@@ -108,6 +127,9 @@ export interface GithubMergeParams {
   readonly moveForward?: boolean;
   readonly jump?: boolean;
   readonly confirmJump?: boolean;
+  readonly moveLog?: MergeMoveLog;
+  /** Only puts back a pull request an earlier move took out; nothing else is done. */
+  readonly sendBack?: { readonly prId: string; readonly headCommit?: string };
 }
 
 const PR_MERGE_STATE_QUERY = [
@@ -120,7 +142,7 @@ const PR_MERGE_STATE_QUERY = [
   "      baseRef { name }",
   "      isMergeQueueEnabled isInMergeQueue mergeQueueEntry { state position }",
   "      autoMergeRequest { enabledAt mergeMethod }",
-  "      mergeQueue { id url configuration { mergeMethod } entries(first: 100) { nodes { position state pullRequest { id number } } } }",
+  "      mergeQueue { id url configuration { mergeMethod } entries(first: 100) { nodes { position state pullRequest { id number headRefOid } } } }",
   "      statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes {",
   "        __typename ... on CheckRun { name status conclusion detailsUrl startedAt checkSuite { workflowRun { event workflow { name } } } isRequired(pullRequestNumber: $number) }",
   "        ... on StatusContext { context state targetUrl isRequired(pullRequestNumber: $number) }",
@@ -133,7 +155,7 @@ const PR_MERGE_STATE_QUERY = [
 const MergeQueueEntryNodeSchema = z.object({
   position: z.number().int().nullish(),
   state: z.string(),
-  pullRequest: z.object({ id: z.string().min(1), number: z.number().int().positive() }).nullish(),
+  pullRequest: z.object({ id: z.string().min(1), number: z.number().int().positive(), headRefOid: z.string().nullish() }).nullish(),
 });
 const MergeQueueSchema = z
   .object({
@@ -227,7 +249,8 @@ function readMergeQueueEntries(queue: z.infer<typeof MergeQueueSchema>): MergeQu
   const members: MergeQueueMember[] = [];
   for (const node of nodes) {
     if (node.pullRequest === null || node.pullRequest === undefined) continue;
-    members.push({ prId: node.pullRequest.id, prNumber: node.pullRequest.number, position: node.position ?? null, state: node.state });
+    const { id, number, headRefOid } = node.pullRequest;
+    members.push({ prId: id, prNumber: number, position: node.position ?? null, state: node.state, ...(typeof headRefOid === "string" && headRefOid.length > 0 ? { headRefOid } : {}) });
   }
   return members;
 }
@@ -350,16 +373,15 @@ export function buildEnqueuePullRequestArgv(
   jump?: boolean,
   expectedHeadOid?: string,
 ): readonly string[] {
-  if (jump === true) {
-    if (expectedHeadOid !== undefined && expectedHeadOid.length > 0) {
-      const query = "mutation($pullRequestId: ID!, $jump: Boolean!, $expectedHeadOid: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $pullRequestId, jump: $jump, expectedHeadOid: $expectedHeadOid }) { mergeQueueEntry { position state } } }";
-      return ["api", "graphql", "-f", `query=${query}`, "-f", `pullRequestId=${pullRequestId}`, "-F", "jump=true", "-f", `expectedHeadOid=${expectedHeadOid}`];
-    }
-    const query = "mutation($pullRequestId: ID!, $jump: Boolean!) { enqueuePullRequest(input: { pullRequestId: $pullRequestId, jump: $jump }) { mergeQueueEntry { position state } } }";
-    return ["api", "graphql", "-f", `query=${query}`, "-f", `pullRequestId=${pullRequestId}`, "-F", "jump=true"];
-  }
-  const query = "mutation($pullRequestId: ID!) { enqueuePullRequest(input: { pullRequestId: $pullRequestId }) { mergeQueueEntry { position state } } }";
-  return ["api", "graphql", "-f", `query=${query}`, "-f", `pullRequestId=${pullRequestId}`];
+  const head = expectedHeadOid !== undefined && expectedHeadOid.length > 0 ? expectedHeadOid : null;
+  const declared = ["$pullRequestId: ID!", ...(jump === true ? ["$jump: Boolean!"] : []), ...(head === null ? [] : ["$expectedHeadOid: GitObjectID!"])];
+  const input = ["pullRequestId: $pullRequestId", ...(jump === true ? ["jump: $jump"] : []), ...(head === null ? [] : ["expectedHeadOid: $expectedHeadOid"])];
+  const query = `mutation(${declared.join(", ")}) { enqueuePullRequest(input: { ${input.join(", ")} }) { mergeQueueEntry { position state } } }`;
+  return [
+    "api", "graphql", "-f", `query=${query}`, "-f", `pullRequestId=${pullRequestId}`,
+    ...(jump === true ? ["-F", "jump=true"] : []),
+    ...(head === null ? [] : ["-f", `expectedHeadOid=${head}`]),
+  ];
 }
 
 export function evaluateMergePollState(inspected: InspectPullRequestMergeStateResult): MergePollStateResult {

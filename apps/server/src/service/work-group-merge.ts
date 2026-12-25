@@ -14,6 +14,7 @@ import { parseGithubRemote } from "../adapters/github-cli-rules.ts";
 import type { GithubMergeAdapter } from "../adapters/github-merge.ts";
 import type {
   ExecutePullRequestMergeResult,
+  LostPullRequest,
   PullRequestMergeStateSnapshot,
 } from "../adapters/github-merge-rules.ts";
 import type { HerdrDispatchPort } from "../adapters/herdr-dispatch.ts";
@@ -24,16 +25,17 @@ import { readDocOrNull } from "./work-group-doc-cas.ts";
 import {
   buildMergeSlotKey,
   buildMergeTaskId,
-  deliverMergeMoveNotice,
   deliverMergeTerminalReport,
   readMergesDoc,
   removePrTaskFromMergesDoc,
   sameHeadCommit,
+  setMergeTaskNoteInDoc,
   upsertWaitingTaskInDoc,
   type WorkGroupMergeWatcherDeps,
 } from "./work-group-merge-doc.ts";
 import { applyMoveMetadata, taskRecordToMergeOutput, type MergeMoveMetadata } from "./work-group-merge-summary.ts";
 import type { WorkGroupMergeWatcher } from "./work-group-merge-watcher.ts";
+import type { OpenMove } from "./work-group-merge-move.ts";
 import { checkMergeMethodAllowed, type MergeMethodOverrideOrigin } from "./work-group-node-checks.ts";
 
 export interface MergeWorkGroupDeps {
@@ -69,8 +71,8 @@ function pickMoveMeta(execRes: ExecutePullRequestMergeResult): MergeMoveMetadata
     movedForwardFailed: execRes.movedForwardFailed,
     noMergeQueue: execRes.noMergeQueue,
     alreadyRunning: execRes.alreadyRunning,
-    jumped: execRes.jumped,
     moveNote: execRes.moveNote,
+    lostPrs: execRes.lostPrs,
   };
 }
 
@@ -215,11 +217,13 @@ async function deliverImmediateMerge(
     roundKey: buildMergeTaskId(ctx.roster.groupId, ctx.inspected.prNumber),
     groupId: ctx.roster.groupId, prNumber: ctx.inspected.prNumber, repoSlug: ctx.repoSlug,
     prUrl: ctx.inspected.url, headCommit, method: ctx.selectedMethod, status: "merged", failedChecks: [],
+    moveNote: meta.moveNote,
   });
   return applyMoveMetadata(buildDirectTerminalOutput(ctx, headCommit, "merged", [], delivery), meta);
 }
 
-async function persistWaitingMergeTask(
+/** Writes down that this merge is waited on, without starting to watch it. */
+async function recordWaitingMergeTask(
   deps: MergeWorkGroupDeps,
   input: MergeWorkGroupInput,
   ctx: ResolvedMergeContext,
@@ -244,9 +248,7 @@ async function persistWaitingMergeTask(
     failedChecks: [],
     seenInQueue,
   };
-  const persisted = await upsertWaitingTaskInDoc(deps.watcherDeps, task);
-  deps.watcher.trackAndPoll(persisted.task);
-  return persisted.task;
+  return (await upsertWaitingTaskInDoc(deps.watcherDeps, task)).task;
 }
 
 function canReuseWaitingTask(
@@ -258,23 +260,35 @@ function canReuseWaitingTask(
   return expectedHeadCommit === undefined || sameHeadCommit(existing.headCommit, expectedHeadCommit);
 }
 
-async function maybeDeliverMoveNotice(
+/** The task to wait on after a send: the one already watched when it is for the same commit, else a new one. */
+async function watchSentTask(
   deps: MergeWorkGroupDeps,
+  input: MergeWorkGroupInput,
   ctx: ResolvedMergeContext,
+  existing: WorkGroupMergeTaskRecord | undefined,
   headCommit: string,
-  meta: MergeMoveMetadata,
-  wantsReorder: boolean,
-): Promise<void> {
-  if (!wantsReorder || meta.moveNote === undefined) return;
-  const shouldPost = meta.movedForward === true || meta.movedForwardFailed === true || meta.jumped === true || meta.moveNote.length > 0;
-  if (!shouldPost) return;
-  await deliverMergeMoveNotice(deps.watcherDeps, {
-    groupId: ctx.roster.groupId,
-    prNumber: ctx.inspected.prNumber,
-    prUrl: ctx.inspected.url,
-    headCommit,
-    summary: meta.moveNote,
-    failed: meta.movedForwardFailed === true,
+  seenInQueue: boolean,
+): Promise<WorkGroupMergeTaskRecord> {
+  const reorder = input.moveForward === true || input.jump === true;
+  if (existing !== undefined && reorder && canReuseWaitingTask(existing, headCommit, input.headCommit)) {
+    deps.watcher.trackAndPoll(existing);
+    return existing;
+  }
+  if (existing !== undefined) deps.watcher.cancelTask(existing.id);
+  const task = await recordWaitingMergeTask(deps, input, ctx, headCommit, seenInQueue);
+  deps.watcher.trackAndPoll(task);
+  return task;
+}
+
+/**
+ * A move writes its target down as waited on before it takes anything out, so a restart in mid-move does
+ * not lose it. Watching starts after the move; the target is not judged while it lasts.
+ */
+function openMove(deps: MergeWorkGroupDeps, input: MergeWorkGroupInput, ctx: ResolvedMergeContext): OpenMove | undefined {
+  if (input.moveForward !== true) return undefined;
+  const target = { groupId: ctx.roster.groupId, remote: ctx.remote, repoSlug: ctx.repoSlug, prNumber: ctx.inspected.prNumber };
+  return deps.watcher.moves.open(target, async () => {
+    await recordWaitingMergeTask(deps, input, ctx, ctx.inspected.headRefOid, true);
   });
 }
 
@@ -296,35 +310,38 @@ async function enqueueOrReuseMergeTask(
     deps.watcher.trackAndPoll(existingWaiting);
     return { ok: true, output: existingWaiting };
   }
-  const execRes = await deps.githubMergeAdapter.executePullRequestMerge({
-    remote: ctx.remote,
-    pr: input.pr,
-    retryAttempts: deps.mergeConfig.githubRetryAttempts,
-    retryBackoffSeconds: deps.mergeConfig.githubRetryBackoffSeconds,
-    expectedHeadCommit: input.headCommit ?? ctx.inspected.headRefOid,
-    ...(ctx.strategyMethod !== undefined ? { mergeMethod: ctx.strategyMethod } : {}),
-    ...(input.moveForward === true ? { moveForward: true } : {}),
-    ...(input.jump === true ? { jump: true } : {}),
-    ...(input.confirmJump === true ? { confirmJump: true } : {}),
-  });
-  // A refused or failed send leaves the earlier task watched.
-  if (!execRes.ok) return mapExecuteError(execRes);
-  const headCommit = execRes.headRefOid ?? ctx.inspected.headRefOid;
-  const meta = pickMoveMeta(execRes);
-  onMoveMeta?.(meta);
-  if (execRes.outcome === "merged") {
-    if (existingWaiting !== undefined) deps.watcher.cancelTask(existingWaiting.id);
-    return { ok: true, output: await deliverImmediateMerge(deps, ctx, headCommit, meta) };
+  const move = openMove(deps, input, ctx);
+  let lost: readonly LostPullRequest[] = [];
+  try {
+    const execRes = await deps.githubMergeAdapter.executePullRequestMerge({
+      remote: ctx.remote,
+      pr: input.pr,
+      retryAttempts: deps.mergeConfig.githubRetryAttempts,
+      retryBackoffSeconds: deps.mergeConfig.githubRetryBackoffSeconds,
+      expectedHeadCommit: input.headCommit ?? ctx.inspected.headRefOid,
+      ...(ctx.strategyMethod !== undefined ? { mergeMethod: ctx.strategyMethod } : {}),
+      ...(input.moveForward === true ? { moveForward: true } : {}),
+      ...(input.jump === true ? { jump: true } : {}),
+      ...(input.confirmJump === true ? { confirmJump: true } : {}),
+      ...(move !== undefined ? { moveLog: move.log } : {}),
+    });
+    // A refused or failed send leaves the earlier task watched.
+    if (!execRes.ok) return mapExecuteError(execRes);
+    lost = execRes.lostPrs ?? [];
+    const headCommit = execRes.headRefOid ?? ctx.inspected.headRefOid;
+    const meta = pickMoveMeta(execRes);
+    onMoveMeta?.(meta);
+    if (execRes.outcome === "merged") {
+      if (existingWaiting !== undefined) deps.watcher.cancelTask(existingWaiting.id);
+      return { ok: true, output: await deliverImmediateMerge(deps, ctx, headCommit, meta) };
+    }
+    const queued = execRes.outcome === "queued" || execRes.outcome === "already_queued";
+    const task = await watchSentTask(deps, input, ctx, existingWaiting, headCommit, queued);
+    if (meta.moveNote === undefined && task.moveNote === undefined) return { ok: true, output: task };
+    return { ok: true, output: await setMergeTaskNoteInDoc(deps.watcherDeps, task, meta.moveNote) };
+  } finally {
+    await move?.finish(lost);
   }
-  await maybeDeliverMoveNotice(deps, ctx, headCommit, meta, wantsReorder);
-  if (existingWaiting !== undefined && wantsReorder && canReuseWaitingTask(existingWaiting, headCommit, input.headCommit)) {
-    deps.watcher.trackAndPoll(existingWaiting);
-    return { ok: true, output: existingWaiting };
-  }
-  if (existingWaiting !== undefined) deps.watcher.cancelTask(existingWaiting.id);
-  const queued = execRes.outcome === "queued" || execRes.outcome === "already_queued";
-  const task = await persistWaitingMergeTask(deps, input, ctx, headCommit, queued);
-  return { ok: true, output: task };
 }
 
 function isMergeTaskRecord(value: WorkGroupMergeTaskRecord | MergeWorkGroupOutput): value is WorkGroupMergeTaskRecord {
@@ -338,12 +355,21 @@ export async function runMergeWorkGroupOp(
 ): Promise<WorkGroupResult<MergeWorkGroupOutput>> {
   const ctxRes = await resolveAndValidateMergeContext(deps, input);
   if (!ctxRes.ok) return ctxRes;
+  const reorder = input.moveForward === true || input.jump === true;
+  const admitted = await deps.watcher.moves.admit(ctxRes.ctx.repoSlug, input.pr, reorder);
+  if (!admitted.ok) return invalidInput("pr", admitted.message);
   const key = buildMergeSlotKey(input.groupId, input.pr);
   let moveMeta: MergeMoveMetadata | undefined;
   let pending = deps.inFlightEnqueues.get(key);
+  // Joining a send already under way would drop the reorder without a word.
+  if (pending !== undefined && reorder) {
+    admitted.release();
+    return invalidInput("pr", `PR #${String(input.pr)} is being sent right now; nothing was done for this request, send it again in a moment`);
+  }
   if (pending === undefined) {
     pending = enqueueOrReuseMergeTask(deps, input, ctxRes.ctx, (meta) => { moveMeta = meta; }).finally(() => {
       deps.inFlightEnqueues.delete(key);
+      admitted.release();
     });
     deps.inFlightEnqueues.set(key, pending);
   }
@@ -351,7 +377,8 @@ export async function runMergeWorkGroupOp(
   if (!outcome.ok) return outcome;
   if (!isMergeTaskRecord(outcome.output)) return { ok: true, output: outcome.output };
   const task = outcome.output;
-  if (!input.wait) {
+  // Something left outside the queue is not to be kept until the merge: it is answered at once.
+  if (!input.wait || moveMeta?.lostPrs !== undefined) {
     const base = taskRecordToMergeOutput(task, true);
     return { ok: true, output: moveMeta === undefined ? base : applyMoveMetadata(base, moveMeta) };
   }

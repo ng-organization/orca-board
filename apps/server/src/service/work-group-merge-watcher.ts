@@ -3,6 +3,7 @@ import {
   workGroupRosterDocName,
   type WorkGroupDocGroupId,
   type WorkGroupMergeTaskRecord,
+  type WorkGroupMergesDoc,
 } from "@orca-board/contract";
 import { evaluateMergePollState } from "../adapters/github-merge.ts";
 import type { ActiveMergeTaskSummary } from "./board-activity-state.ts";
@@ -19,6 +20,7 @@ import {
   type WorkGroupMergeWatcherDeps,
 } from "./work-group-merge-doc.ts";
 
+import { isTakenOut, MergeMoveBook } from "./work-group-merge-move.ts";
 import { leftQueueReasons, observeMergeTask } from "./work-group-merge-stuck.ts";
 import type { InspectPullRequestMergeStateResult } from "../adapters/github-merge-rules.ts";
 
@@ -32,9 +34,11 @@ export class WorkGroupMergeWatcher {
   private readonly terminalCache = new Map<string, WorkGroupMergeTaskRecord>();
   private readonly activeWaitingTasks = new Map<string, ActiveMergeTaskSummary>();
   private closed = false;
+  readonly moves: MergeMoveBook;
 
   constructor(deps: WorkGroupMergeWatcherDeps) {
     this.deps = deps;
+    this.moves = new MergeMoveBook(deps);
   }
 
   private isClosed(): boolean {
@@ -159,6 +163,7 @@ export class WorkGroupMergeWatcher {
       failedChecks: claimed.failedChecks,
       reasons: claimed.reasons,
       conflictStatusUnavailable: claimed.conflictStatusUnavailable,
+      moveNote: claimed.moveNote,
       ...(claimed.inboxSeq !== undefined ? { existingInboxSeq: claimed.inboxSeq } : {}),
     });
     const persisted = await backfillMergeTaskDeliveryInDoc(this.deps, claimed.id, delivery.seq, reportedAt);
@@ -204,7 +209,7 @@ export class WorkGroupMergeWatcher {
         if (task !== undefined) this.terminalCache.set(task.id, task);
         this.resolveTaskWaiters(taskId, task ?? null);
       } else {
-        shouldReschedule = await this.evaluateAndAdvanceTask(task);
+        shouldReschedule = await this.evaluateAndAdvanceTask(task, doc.moveRevision);
       }
     } catch (err: unknown) {
       this.deps.logger.warn("work_group_merge_poll_failed", {
@@ -220,14 +225,27 @@ export class WorkGroupMergeWatcher {
     }
   }
 
-  private async evaluateAndAdvanceTask(task: WorkGroupMergeTaskRecord): Promise<boolean> {
+  /**
+   * Whether this round's look at the queue may show what a move of ours is doing rather than what happened
+   * to the pull request. The book was read before the look and is read again after it.
+   */
+  private movedByUs(task: WorkGroupMergeTaskRecord, inspected: InspectPullRequestMergeStateResult, before: number | undefined, after: WorkGroupMergesDoc): boolean {
+    // The target of a move is not judged until the move has written what it did.
+    const unqueued = inspected.ok && !inspected.isInMergeQueue;
+    if (this.moves.isTarget(task)) return inspected.ok && (inspected.state !== "OPEN" || unqueued);
+    return unqueued && inspected.state === "OPEN" && (isTakenOut(after, task) || after.moveRevision !== before);
+  }
+
+  private async evaluateAndAdvanceTask(task: WorkGroupMergeTaskRecord, moveRevision: number | undefined): Promise<boolean> {
     const inspected = await this.deps.githubMergeAdapter.inspectPullRequestMergeState({
       remote: task.remote,
       pr: task.prNumber,
       retryAttempts: this.deps.mergeConfig.githubRetryAttempts,
       retryBackoffSeconds: this.deps.mergeConfig.githubRetryBackoffSeconds,
     });
+    const book = await readMergesDoc(this.deps.herdrClient);
     if (this.isClosed()) return false;
+    if (this.movedByUs(task, inspected, moveRevision, book)) return this.keepUnlessTimedOut(task);
     const poll = evaluateMergePollState(inspected);
     if (poll.verdict === "merged") {
       await this.finalizeTask(task, { status: "merged", prUrl: poll.url, headCommit: poll.headRefOid, failedChecks: [] });
@@ -265,23 +283,30 @@ export class WorkGroupMergeWatcher {
     const observation = observeMergeTask(previous, inspected, this.deps.mergeConfig.githubRetryAttempts);
     await recordMergeObservation(this.deps, observation, inspected);
     const { task } = observation;
-    if (this.deps.now().getTime() >= Date.parse(task.deadlineAt)) {
-      await this.finalizeTask(task, {
-        status: "timed_out",
-        prUrl: inspected.ok ? inspected.url : task.prUrl,
-        headCommit: inspected.ok ? inspected.headRefOid : task.headCommit,
-        failedChecks: inspected.ok ? inspected.failedChecks : task.failedChecks,
-        reasons: task.reasons ?? [],
-      });
-      return false;
-    }
+    if (!(await this.keepUnlessTimedOut(task, inspected))) return false;
     // Callers waiting on the merge get the answer now; polling goes on.
     if (observation.stuck) this.resolveTaskWaiters(task.id, task);
     return true;
   }
 
+  private async keepUnlessTimedOut(task: WorkGroupMergeTaskRecord, inspected?: InspectPullRequestMergeStateResult): Promise<boolean> {
+    if (this.deps.now().getTime() < Date.parse(task.deadlineAt)) return true;
+    await this.finalizeTask(task, {
+      status: "timed_out",
+      prUrl: inspected?.ok === true ? inspected.url : task.prUrl,
+      headCommit: inspected?.ok === true ? inspected.headRefOid : task.headCommit,
+      failedChecks: inspected?.ok === true ? inspected.failedChecks : task.failedChecks,
+      reasons: task.reasons ?? [],
+    });
+    return false;
+  }
+
   async recoverFromDoc(): Promise<void> {
     if (this.isClosed() || this.deps.herdrClient.getDoc === undefined) return;
+    // Not awaited: waiting out a rate limit must not hold up whoever handles the snapshot.
+    this.moves.resume().catch((err: unknown) => {
+      this.deps.logger.warn("work_group_merge_move_resume_failed", { error: err instanceof Error ? err.message : String(err) });
+    });
     try {
       const doc = await readMergesDoc(this.deps.herdrClient);
       for (const task of doc.tasks) {
@@ -322,6 +347,7 @@ export class WorkGroupMergeWatcher {
 
   close(): void {
     this.closed = true;
+    this.moves.close();
     for (const handle of this.timers.values()) clearTimeout(handle);
     this.timers.clear();
     if (this.activeWaitingTasks.size > 0) { this.activeWaitingTasks.clear(); this.emitActiveMerges(); }

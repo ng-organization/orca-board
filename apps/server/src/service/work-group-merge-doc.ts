@@ -68,6 +68,7 @@ export interface DeliverMergeReportParams {
   readonly method: WorkGroupMergeMethod; readonly status: TerminalMergeStatus;
   readonly failedChecks: readonly MergeFailedCheck[]; readonly existingInboxSeq?: number;
   readonly reasons?: readonly MergeReason[] | undefined; readonly conflictStatusUnavailable?: boolean | undefined;
+  readonly moveNote?: string | undefined;
 }
 
 async function wakeCurrentLeadTerminal(
@@ -90,7 +91,6 @@ interface MergeNotice {
   readonly entryId: string; readonly groupId: WorkGroupDocGroupId; readonly prNumber: number;
   readonly label: TerminalMergeStatus | "stuck"; readonly summary: string; readonly links: string[];
   readonly existingInboxSeq?: number | undefined;
-  readonly wakeLead?: boolean | undefined;
 }
 
 /** Writes one inbox entry and wakes the lead; the same entry id does neither twice. */
@@ -123,35 +123,22 @@ async function postMergeNotice(
     if (notice.label === "merged" && deps.onMergedIssue !== undefined) {
       await deps.onMergedIssue(notice.groupId);
     }
-    if (notice.wakeLead !== false) {
-      await wakeCurrentLeadTerminal(deps, notice.groupId, notice.prNumber, notice.label, summary);
-    }
+    await wakeCurrentLeadTerminal(deps, notice.groupId, notice.prNumber, notice.label, summary);
   }
   return inboxRes;
 }
 
-export async function deliverMergeMoveNotice(
+/** A pull request a move took out of the queue and did not send back. */
+export async function deliverMoveStuck(
   deps: WorkGroupMergeWatcherDeps,
-  params: {
-    readonly groupId: WorkGroupDocGroupId;
-    readonly prNumber: number;
-    readonly prUrl: string;
-    readonly headCommit: string;
-    readonly summary: string;
-    readonly failed: boolean;
-  },
-): Promise<{ readonly seq: number; readonly summary: string }> {
-  const digest = createHash("sha256").update(params.summary).digest("hex").slice(0, 8);
-  const { seq } = await postMergeNotice(deps, {
-    entryId: `${buildMergeSlotKey(params.groupId, params.prNumber)}:move:${params.headCommit.slice(0, 12)}:${digest}`,
-    groupId: params.groupId,
-    prNumber: params.prNumber,
-    label: params.failed ? "stuck" : "merged",
-    summary: params.summary,
-    links: buildMergeInboxLinks(params.prUrl, []),
-    wakeLead: params.failed,
+  params: { readonly entryId: string; readonly groupId: WorkGroupDocGroupId; readonly prNumber: number; readonly prUrl: string; readonly summary: string },
+): Promise<void> {
+  const roster = await readDocOrNull(deps.herdrClient, workGroupRosterDocName(params.groupId), (raw) => WorkGroupRosterDocSchema.parse(raw));
+  if (roster.value === null) return;
+  await postMergeNotice(deps, {
+    entryId: params.entryId, groupId: params.groupId, prNumber: params.prNumber, label: "stuck",
+    summary: params.summary, links: buildMergeInboxLinks(params.prUrl, []),
   });
-  return { seq, summary: params.summary };
 }
 
 export async function deliverMergeTerminalReport(
@@ -217,11 +204,11 @@ export function upsertWaitingTaskInDoc(
       const existingWaiting = tasks.find(
         (item) => item.groupId === task.groupId && item.prNumber === task.prNumber && item.status === "waiting" && sameHeadCommit(item.headCommit, task.headCommit),
       );
-      if (existingWaiting !== undefined) return { nextDoc: { tasks }, shouldWrite: false, result: { task: existingWaiting, reused: true } };
+      if (existingWaiting !== undefined) return { nextDoc: current, shouldWrite: false, result: { task: existingWaiting, reused: true } };
       const samePr = (item: WorkGroupMergeTaskRecord): boolean => item.groupId === task.groupId && item.prNumber === task.prNumber;
       const alerts = tasks.find(samePr)?.alerts;
       const next: WorkGroupMergeTaskRecord = alerts === undefined ? task : { ...task, alerts };
-      return { nextDoc: { tasks: [...tasks.filter((item) => !samePr(item)), next] }, shouldWrite: true, result: { task: next, reused: false } };
+      return { nextDoc: { ...current, tasks: [...tasks.filter((item) => !samePr(item)), next] }, shouldWrite: true, result: { task: next, reused: false } };
     },
   });
 }
@@ -245,9 +232,11 @@ function saveWaitingTaskInDoc(
     herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
     docName: WORK_GROUPS_MERGES_DOC_NAME, parseDoc: (raw) => WorkGroupMergesDocSchema.parse(raw),
     mutate: (current) => {
-      const waiting = current?.tasks.some((item) => item.id === task.id && item.status === "waiting") === true;
-      if (current === null || !waiting) return { nextDoc: current, shouldWrite: false, result: undefined };
-      return { nextDoc: { tasks: current.tasks.map((item) => (item.id === task.id ? task : item)) }, shouldWrite: true, result: undefined };
+      const stored = current?.tasks.find((item) => item.id === task.id && item.status === "waiting");
+      if (current === null || stored === undefined) return { nextDoc: current, shouldWrite: false, result: undefined };
+      // The note of a move is not the poll's to change; it may have been written since this round read the task.
+      const next = stored.moveNote === undefined ? task : { ...task, moveNote: stored.moveNote };
+      return { nextDoc: { ...current, tasks: current.tasks.map((item) => (item.id === task.id ? next : item)) }, shouldWrite: true, result: undefined };
     },
   });
 }
@@ -272,7 +261,30 @@ export function claimMergeTaskTerminalInDoc(
         reasons: [...(update.reasons ?? [])],
         ...(update.status === "merged" ? { conflictStatusUnavailable: false } : {}),
       };
-      return { nextDoc: { tasks: current.tasks.map((item, i) => (i === idx ? claimed : item)) }, shouldWrite: true, result: { kind: "claimed", task: claimed } };
+      return { nextDoc: { ...current, tasks: current.tasks.map((item, i) => (i === idx ? claimed : item)) }, shouldWrite: true, result: { kind: "claimed", task: claimed } };
+    },
+  });
+}
+
+/** Writes, or takes away, what a move did to this pull request. */
+export function setMergeTaskNoteInDoc(
+  deps: Pick<WorkGroupMergeWatcherDeps, "herdrClient" | "herdrDispatch">,
+  task: WorkGroupMergeTaskRecord,
+  moveNote: string | undefined,
+): Promise<WorkGroupMergeTaskRecord> {
+  const withNote = (item: WorkGroupMergeTaskRecord): WorkGroupMergeTaskRecord => {
+    const next = { ...item };
+    delete next.moveNote;
+    return moveNote === undefined || moveNote.length === 0 ? next : { ...next, moveNote: moveNote.slice(0, 2000) };
+  };
+  return casUpdateDoc<WorkGroupMergesDoc, WorkGroupMergeTaskRecord>({
+    herdrClient: deps.herdrClient, herdrDispatch: deps.herdrDispatch,
+    docName: WORK_GROUPS_MERGES_DOC_NAME, parseDoc: (raw) => WorkGroupMergesDocSchema.parse(raw),
+    mutate: (current) => {
+      const stored = current?.tasks.find((item) => item.id === task.id);
+      if (current === null || stored === undefined) return { nextDoc: current, shouldWrite: false, result: withNote(task) };
+      const next = withNote(stored);
+      return { nextDoc: { ...current, tasks: current.tasks.map((item) => (item.id === task.id ? next : item)) }, shouldWrite: true, result: next };
     },
   });
 }
@@ -293,7 +305,7 @@ export async function backfillMergeTaskDeliveryInDoc(
       const existing = current.tasks[idx];
       if (existing === undefined) return { nextDoc: current, shouldWrite: false, result: null };
       const updated: WorkGroupMergeTaskRecord = { ...existing, inboxSeq, reportedAt };
-      return { nextDoc: { tasks: current.tasks.map((item, i) => (i === idx ? updated : item)) }, shouldWrite: true, result: updated };
+      return { nextDoc: { ...current, tasks: current.tasks.map((item, i) => (i === idx ? updated : item)) }, shouldWrite: true, result: updated };
     },
   });
 }
@@ -311,7 +323,7 @@ export async function removePrTaskFromMergesDoc(
       if (current === null) return { nextDoc: null, shouldWrite: false, result: undefined };
       const nextTasks = current.tasks.filter((item) => !(item.groupId === groupId && item.prNumber === prNumber));
       if (nextTasks.length === current.tasks.length) return { nextDoc: current, shouldWrite: false, result: undefined };
-      return { nextDoc: { tasks: nextTasks }, shouldWrite: true, result: undefined };
+      return { nextDoc: { ...current, tasks: nextTasks }, shouldWrite: true, result: undefined };
     },
   });
 }
@@ -328,7 +340,7 @@ export async function removeGroupTasksFromMergesDoc(
       if (current === null) return { nextDoc: null, shouldWrite: false, result: undefined };
       const nextTasks = current.tasks.filter((item) => item.groupId !== groupId);
       if (nextTasks.length === current.tasks.length) return { nextDoc: current, shouldWrite: false, result: undefined };
-      return { nextDoc: { tasks: nextTasks }, shouldWrite: true, result: undefined };
+      return { nextDoc: { ...current, tasks: nextTasks }, shouldWrite: true, result: undefined };
     },
   });
 }

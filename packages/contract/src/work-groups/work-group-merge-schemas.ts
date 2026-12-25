@@ -73,13 +73,37 @@ export const WorkGroupMergeTaskRecordSchema = z.strictObject({
   absentRounds: z.number().int().min(0).optional(),
   conflictStatusUnavailable: z.boolean().optional(),
   reportedAt: IsoTimestampSchema.optional(),
+  /** What moving in the queue did to this pull request; written with every later report about it. */
+  moveNote: z.string().min(1).max(2000).optional(),
 });
 export type WorkGroupMergeTaskRecord = z.infer<
   typeof WorkGroupMergeTaskRecordSchema
 >;
 
+/** One pull request a move took out of the merge queue: taken out, sent back, or not sent back. */
+const MergeMoveEntrySchema = z.strictObject({
+  prNumber: z.number().int().positive(),
+  prId: z.string().min(1).max(200),
+  headCommit: z.string().min(1).max(128).optional(),
+  state: z.enum(["removed", "returned", "lost"]),
+});
+
+/** A move that is under way: who it is for and what it has taken out of the queue. */
+const MergeMoveSchema = z.strictObject({
+  id: z.string().min(1).max(300),
+  groupId: WorkGroupDocGroupIdSchema,
+  remote: z.string().min(1).max(512),
+  repoSlug: z.string().min(1).max(200),
+  targetPr: z.number().int().positive(),
+  startedAt: IsoTimestampSchema,
+  entries: z.array(MergeMoveEntrySchema),
+});
+
 export const WorkGroupMergesDocSchema = z.strictObject({
   tasks: z.array(WorkGroupMergeTaskRecordSchema),
+  moves: z.array(MergeMoveSchema).optional(),
+  /** Goes up with every change to `moves`, so a reader can tell that one happened while it looked at the queue. */
+  moveRevision: z.number().int().min(0).optional(),
 });
 export type WorkGroupMergesDoc = z.infer<typeof WorkGroupMergesDocSchema>;
 
