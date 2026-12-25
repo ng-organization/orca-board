@@ -4,6 +4,7 @@ import {
   AgentSummarySchema,
   ConversationEventSchema,
   GetConversationOutputSchema,
+  OutboundMessageIdSchema,
 } from "@orca-board/contract";
 import { zhCnMessages } from "@orca-board/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -437,6 +438,10 @@ function mountExpandedToolAtBottom() {
     scroller: harness.scroller,
     sync: harness.sync,
     bottomTop,
+    setHeight: (delta: number) => {
+      metrics.scrollHeight += delta;
+      metrics.top = Math.min(metrics.top, bottomTop());
+    },
     collapseWithoutScroll: async (shrinkPx: number) => {
       tapTouchElement(screen.getByTestId("tool-toggle-t-collapsible"));
       expect(screen.queryByTestId("tool-call-body-t-collapsible")).toBeNull();
@@ -553,4 +558,64 @@ it("收起工具输出的同时位置已离新底边超 64px（未报 scroll）�
   view.pushReplyWithoutScroll(2, 120);
   expect(view.scroller.scrollTop).toBe(targetTop);
   expect(screen.queryByRole("button", { name: PILL_LABEL })).not.toBeNull();
+});
+
+// 标准1：变矮不一定来自点“收起”。送达回执撤掉重复的待发气泡时，既不算内容版本变化，也没有 aria-expanded。
+it("标准1 停在底部时送达回执撤掉待发气泡让页面变矮，紧接着来超 64px 新内容仍跟到底且不出「有新消息」", async () => {
+  const view = mountExpandedToolAtBottom();
+  const messageId = "msg:receiptgone01";
+  const pendingText = "很长的一条已发消息 long pending bubble。".repeat(8);
+  view.store.recordOutboundMessage({
+    messageId: OutboundMessageIdSchema.parse(messageId),
+    text: pendingText,
+    imageCount: 0,
+    sentAt: "2026-12-16T08:00:07.000Z",
+    deliveryState: "queued",
+  });
+  view.setHeight(200);
+  view.sync();
+  view.store.applyEvent(
+    ConversationEventSchema.parse({
+      kind: "conversation_blocks_appended",
+      seq: 2,
+      serverTime: "2026-12-16T08:00:08.000Z",
+      agentId: "m1:t1",
+      sessionId: "sess-scroll",
+      blocks: [
+        {
+          id: "b-owner",
+          sessionId: "sess-scroll",
+          timestamp: "2026-12-16T08:00:08.000Z",
+          kind: "owner_message",
+          text: "终端里记下来的文字跟发出去的不一样",
+          imageCount: 0,
+          truncated: false,
+          outputId: null,
+        },
+      ],
+    }),
+  );
+  view.sync();
+  view.scroller.scrollTop = view.bottomTop();
+  fireEvent.scroll(view.scroller);
+  expect(screen.queryByText(pendingText)).not.toBeNull();
+
+  view.store.applyEvent(
+    ConversationEventSchema.parse({
+      kind: "conversation_delivery_updated",
+      seq: 3,
+      serverTime: "2026-12-16T08:00:09.000Z",
+      agentId: "m1:t1",
+      messageId,
+      deliveryState: "read",
+      matchedBlockId: "b-owner",
+    }),
+  );
+  view.sync();
+  expect(screen.queryByText(pendingText)).toBeNull();
+  view.setHeight(-200);
+  await Promise.resolve();
+  view.pushReplyWithoutScroll(4, 120);
+  expect(view.scroller.scrollTop).toBe(view.bottomTop());
+  expect(screen.queryByRole("button", { name: PILL_LABEL })).toBeNull();
 });
