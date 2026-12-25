@@ -61,7 +61,7 @@ async function spawnWorkGroupRoleLocked(
   const targetTicket = roster !== null ? (input.ticket ?? roster.issueNumber) : undefined;
   const effectiveTables = roster !== null && targetTicket !== undefined
     ? await atEntryStep("Reading the ticket's config tables", () =>
-        readTicketTables(deps.herdrClient, roster, targetTicket, currentTables, deps.logger))
+        readTicketTables(deps.herdrClient, roster, targetTicket, currentTables, listed.terminals))
     : currentTables;
   const roles = effectiveTables.roles;
   const denied = checkSpawnWorkGroupAccess(deps.callerIdentity, input.groupId, roles);
@@ -86,19 +86,23 @@ async function spawnWorkGroupRoleLocked(
     if (evaluated.failure !== null) await recordSelectionFailure(deps, input.groupId, input.role, evaluated.failure);
     return evaluated.error;
   }
-  try {
-    const launched = await launchSelected({ deps, input, roster, machineCtx }, evaluated);
-    if (launched.ok && deps.configVersion !== undefined) {
-      await recordTicketTables({
+  const configVersion = deps.configVersion;
+  const recordTicketConfig = configVersion !== undefined
+    ? () => recordTicketTables({
         herdrClient: deps.herdrClient,
         herdrDispatch: deps.herdrDispatch,
         roster,
         ticket: targetTicket,
-        configVersion: deps.configVersion,
+        configVersion,
         tables: currentTables,
-      });
-    }
-    return launched;
+        legacyTerminals: listed.terminals,
+      })
+    : undefined;
+  try {
+    return await launchSelected(
+      { deps, input, roster, machineCtx, ...(recordTicketConfig !== undefined ? { recordTicketConfig } : {}) },
+      evaluated,
+    );
   } finally {
     evaluated.ready.pick.reservation?.release();
   }
@@ -106,7 +110,10 @@ async function spawnWorkGroupRoleLocked(
 
 /** From here on things are taken for real: slots, files and the terminal. */
 async function launchSelected(
-  ctx: Pick<SpawnCandidatesContext, "deps" | "input" | "machineCtx"> & { readonly roster: WorkGroupRosterDoc },
+  ctx: Pick<SpawnCandidatesContext, "deps" | "input" | "machineCtx"> & {
+    readonly roster: WorkGroupRosterDoc;
+    readonly recordTicketConfig?: () => Promise<void>;
+  },
   { ready, fallbackSelection }: Extract<SpawnCandidatesResult, { readonly ok: true }>,
 ): Promise<WorkGroupResult<SpawnWorkGroupOutput>> {
   const { validated, identity, preChecks, backendUrl, pick } = ready;

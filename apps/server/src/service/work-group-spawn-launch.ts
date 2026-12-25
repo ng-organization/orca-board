@@ -40,6 +40,8 @@ export interface LaunchParams {
   readonly reservation: AccountReservation | null;
   /** Which candidate of the role was started and which were passed over; kept on the roster member. */
   readonly fallbackSelection: FallbackSelection;
+  /** Runs as the last step inside the rollback-guarded try block to record the ticket's config snapshot. */
+  readonly recordTicketConfig?: () => Promise<void>;
 }
 
 function recordLeftover({ deps, input, roster, validated }: LaunchParams) {
@@ -188,6 +190,10 @@ export async function launchAndCommitRole(params: LaunchParams): Promise<WorkGro
       ...params, staged, commandSandbox, preparedToken, pendingHolder, hasSlots: slotSpecs.length > 0,
       terminalAddress: terminal.address, terminalState: terminal.state, rollbackState,
     });
+    if (params.recordTicketConfig !== undefined) {
+      rollbackState.step = "recording the ticket's config";
+      await params.recordTicketConfig();
+    }
     return { ok: true, output };
   } catch (err: unknown) {
     const leftovers = await rollback();
