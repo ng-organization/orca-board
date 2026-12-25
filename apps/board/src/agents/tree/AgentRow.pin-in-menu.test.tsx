@@ -26,6 +26,7 @@ const SPECS = [
 afterEach(() => {
   cleanup();
   globalThis.localStorage.clear();
+  globalThis.sessionStorage.clear();
 });
 
 type Press = (el: HTMLElement) => Promise<void> | void;
@@ -62,6 +63,7 @@ describe.each([["手机 390px 手指，行上没有图钉按钮", 390, tapWithFi
     await press(await screen.findByTestId("plain-terminal-menu-trigger"));
     await waitFor(() => { expect(screen.getByTestId("plain-terminal-menu-pin").textContent).toBe("置顶"); });
     cleanup();
+    globalThis.sessionStorage.clear();
 
     await openList(width, press);
     await press(screen.getByTestId("conversation-menu-trigger"));

@@ -1,7 +1,6 @@
 import type { BrowserContext, Locator, Page } from "playwright-core";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { expandCollapsedProjects } from "./board-browser-test-fixture.ts";
 import { dispatchVisibility } from "./board-quota-measure-test-fixture.ts";
 import { U19_DESKTOP, U19_MOBILE, withU19Board } from "./board-u19-test-fixture.ts";
 
@@ -12,7 +11,6 @@ import { U19_DESKTOP, U19_MOBILE, withU19Board } from "./board-u19-test-fixture.
 // 末尾顺带测 AC4 的「再升到 b3 仍自动刷新」：手动刷新过一次后，真刷新函数不能被残留的标记拦住。
 // 真机核对项（这里测不了）：iOS 真挂起冻结后切回、主屏幕独立窗口里切到别的 App 再切回来；交对接配合交办人看一次。
 
-const CONVERSATION_AGENT_ID = "m1:t1";
 const STALE_SHELL_CACHE = "orca-board-shell:e2e-stale:/sw.js";
 const OTHER_CACHE = "e2e-unrelated-cache";
 const MARKER = "__orca844SamePage";
@@ -47,15 +45,11 @@ async function routeHealth(context: BrowserContext, health: HealthRoute): Promis
   });
 }
 
-/** 重新载入页面（让挂载时的基线来自拦下的 /health），再打开 AI 的对话。 */
+/** 重新载入页面（让挂载时的基线来自拦下的 /health）；#1735 刷新后自动回到原对话。 */
 async function reloadAndOpenConversation(page: Page, health: HealthRoute): Promise<void> {
   const callsBefore = health.calls;
   await page.reload();
-  const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
-  await list.waitFor({ state: "visible", timeout: 8_000 });
-  await expandCollapsedProjects(list);
-  await list.getByTestId(`agent-open-${CONVERSATION_AGENT_ID}`).first().click();
-  await page.getByTestId("composer-textarea").waitFor({ state: "visible" });
+  await page.getByTestId("composer-textarea").waitFor({ state: "visible", timeout: 8_000 });
   await expect.poll(() => health.calls).toBeGreaterThan(callsBefore);
 }
 
@@ -125,17 +119,9 @@ async function draftThenPressReload(
   return callsAtPress;
 }
 
-async function openRestoredConversation(page: Page, press: (target: Locator) => Promise<void>): Promise<Locator> {
-  const list = page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first();
-  await list.waitFor({ state: "visible", timeout: 8_000 });
-  const toggles = list.locator('[data-testid^="project-row-"] [aria-expanded="false"]').filter({ visible: true });
-  for (let round = 0; round < 32; round += 1) {
-    if ((await toggles.count()) === 0) break;
-    await press(toggles.first());
-  }
-  await press(list.getByTestId(`agent-open-${CONVERSATION_AGENT_ID}`).first());
+async function openRestoredConversation(page: Page): Promise<Locator> {
   const textarea = page.getByTestId("composer-textarea");
-  await textarea.waitFor({ state: "visible" });
+  await textarea.waitFor({ state: "visible", timeout: 8_000 });
   return textarea;
 }
 
@@ -146,10 +132,9 @@ async function upgradeToB3WithoutDraft(
   callsAtPress: number,
   opts: { readonly draft: string; readonly copy: BannerCopy; readonly press: (button: Locator) => Promise<void> },
 ): Promise<boolean> {
-  await page.locator('[data-testid="project-list"], [data-testid="sidebar-project-list"]').filter({ visible: true }).first().waitFor({ state: "visible" });
-  // 新页面挂载时问过一次 /health（基线 b2）之后再打开原对话并切后台。
+  // 新页面挂载时问过一次 /health（基线 b2）且 #1735 自动回到原对话。
   await expect.poll(() => health.calls).toBeGreaterThan(callsAtPress);
-  const textarea = await openRestoredConversation(page, opts.press);
+  const textarea = await openRestoredConversation(page);
   await expect.poll(() => textarea.inputValue(), { message: "draft restored verbatim after manual reload" }).toBe(opts.draft);
 
   await page.evaluate(`window[${JSON.stringify(MARKER)}] = true`);

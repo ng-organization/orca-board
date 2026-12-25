@@ -67,6 +67,7 @@ interface AutoOpenFirstPinnedParams {
   readonly hasSnapshot: boolean;
   readonly projects: readonly ProjectGroup[];
   readonly hasSelection: boolean;
+  readonly waitForAlertPickup?: boolean;
   readonly onSelectAgent: (agent: AgentSummary) => void;
   readonly onSelectTerminal: (terminal: PlainTerminalSummary) => void;
 }
@@ -96,7 +97,7 @@ export function useAutoOpenFirstPinned(
       consumedRef.current = false;
       return;
     }
-    if (!params.hasSnapshot || consumedRef.current) {
+    if (!params.hasSnapshot || params.waitForAlertPickup === true || consumedRef.current) {
       return;
     }
     consumedRef.current = true;
@@ -117,6 +118,7 @@ export function useAutoOpenFirstPinned(
     params.hasSnapshot,
     params.isAuthenticated,
     params.projects,
+    params.waitForAlertPickup,
   ]);
 
   const markManualNavigation = useCallback((): void => {

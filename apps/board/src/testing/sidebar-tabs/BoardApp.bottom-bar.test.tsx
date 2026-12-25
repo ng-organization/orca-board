@@ -38,6 +38,7 @@ const BODIES: Readonly<Record<string, unknown>> = {
 afterEach(() => {
   cleanup();
   for (const key of ["orca-board.expanded-projects", "orca-board.locale"]) globalThis.localStorage.removeItem(key);
+  globalThis.sessionStorage.clear();
   setViewportWidth(1024);
 });
 
@@ -184,6 +185,7 @@ it.each(PHONE_PAGES)("标准 3 手机：从 %s 页能到工单、CI、额度、�
     await goTo(user, destination);
     expect(litTexts(pageBar()), `从 ${page} 到 ${destination}`).toEqual(LIT_ON_PHONE[destination]);
     cleanup();
+    globalThis.sessionStorage.clear();
   }
 });
 

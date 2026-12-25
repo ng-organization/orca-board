@@ -238,14 +238,20 @@ async function verifyBoardInteractions(page: Page, baseUrl: string, code: string
   await page.setViewportSize({ width: 800, height: 800 });
   await page.reload();
   timer.mark("page_reload");
-  await expandProjectsInScope(page, "project-list");
-  await expect.poll(() => page.getByTestId("project-list").locator('[data-terminal-id="m1:t2"]').getAttribute("aria-label")).toContain("Waiting · Approval");
+  await page.getByTestId("conversation-view").waitFor({ state: "visible" });
+  await expect.poll(() => page.getByTestId("conversation-view").textContent()).toContain("claude-reply");
+  await page.getByTestId("mobile-drawer-trigger").click();
+  const drawerList = page.getByTestId("mobile-drawer-content").getByTestId("project-list");
+  await drawerList.waitFor({ state: "visible" });
+  const collapsed = drawerList.locator('[data-testid^="project-row-"] [aria-expanded="false"]');
+  while ((await collapsed.count()) > 0) await collapsed.first().click();
+  await expect.poll(() => drawerList.locator('[data-terminal-id="m1:t2"]').getAttribute("aria-label")).toContain("Waiting · Approval");
   timer.mark("reload_screen");
 
   const eventsPid = Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);
   process.kill(eventsPid, "SIGUSR1");
-  await page.getByText("Live streaming update").waitFor({ state: "visible" });
-  await expect.poll(() => page.getByTestId("project-list").locator('[data-terminal-id="m1:t2"]').getAttribute("aria-label")).toContain("Processing");
+  await drawerList.getByText("Live streaming update").waitFor({ state: "visible" });
+  await expect.poll(() => drawerList.locator('[data-terminal-id="m1:t2"]').getAttribute("aria-label")).toContain("Processing");
   timer.mark("live_sse_update");
 }
 
