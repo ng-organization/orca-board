@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -9,9 +9,11 @@ import {
   spawnCommand,
   writeExecutableScript,
 } from "../../testing/fixtures/guard-runner.ts";
+import { resolveScriptAuditPaths } from "../script-audit/script-audit-config.ts";
+import { writePrivateFile, type ScriptAuditRecord } from "../script-audit/script-audit-record.ts";
 
 export const REPO_ROOT = resolve(import.meta.dirname, "../../..");
-const REAL_PRE_PUSH_HOOK = join(REPO_ROOT, ".githooks/pre-push");
+const HOOKS_DIR = join(REPO_ROOT, ".githooks");
 export const PUSH_CHECK_ENTRY_REL = "tools/quality/push/check-push.ts";
 export const AUDIT_ENTRY_REL = "tools/quality/audit-scripts.ts";
 
@@ -26,6 +28,7 @@ export interface HookAcceptanceFixture {
   readonly tempDir: string;
   readonly repoDir: string;
   readonly toolBinDir: string;
+  readonly auditConfigFile: string;
   readonly git: (args: readonly string[], cwd?: string, envOverride?: Readonly<Record<string, string | undefined>>) => Promise<string>;
   readonly remoteRefSha: (ref: string) => Promise<string | null>;
   readonly commitFiles: (files: Readonly<Record<string, string>>, message: string) => Promise<string>;
@@ -43,47 +46,23 @@ function assertRemoteInsideTempDir(remoteUrl: string, tempDir: string): void {
   }
 }
 
-async function copyIfExists(src: string, dest: string): Promise<void> {
-  await mkdir(dirname(dest), { recursive: true });
-  await cp(src, dest, {
-    recursive: true,
-    filter: (item) => !item.endsWith(".test.ts") && !item.endsWith("-test-fixture.ts"),
-  });
-}
-
-async function copyRepoConfigAndTools(repoDir: string): Promise<void> {
-  const hooksDir = join(repoDir, ".githooks");
-  await mkdir(hooksDir, { recursive: true });
-  await writeExecutableScript(join(hooksDir, "pre-push"), await readFile(REAL_PRE_PUSH_HOOK, "utf8"));
-  await cp(join(REPO_ROOT, ".gitleaks.toml"), join(repoDir, ".gitleaks.toml"));
-  for (const rel of [
-    "tools/guard-shared.ts",
-    "tools/guard",
-    "tools/ci-guards",
-    "tools/run-with-ci-env.ts",
-    "tools/quality/check-shared.ts",
-    "tools/quality/audit-scripts.ts",
-    "tools/quality/stopgap-github.ts",
-    "tools/quality/script-audit",
-    "tools/quality/lint",
-    "tools/quality/push",
-  ]) {
-    await copyIfExists(join(REPO_ROOT, rel), join(repoDir, rel));
+async function writeFreshAuditMarker(
+  env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
+  tempDir: string,
+): Promise<void> {
+  const { recordFile } = resolveScriptAuditPaths({ env, homeDir });
+  if (!resolve(recordFile).startsWith(`${resolve(tempDir)}/`)) {
+    throw new Error(`盘点记录路径不在临时目录内：${recordFile}`);
   }
+  const record: ScriptAuditRecord = { version: 1, lastAudit: { at: new Date().toISOString(), scripts: {} }, noticeAt: null };
+  await writePrivateFile(recordFile, JSON.stringify(record));
 }
 
-async function writeFreshAuditMarker(env: Readonly<Record<string, string | undefined>>, tempDir: string): Promise<void> {
-  const stateHome = env["XDG_STATE_HOME"] ?? join(tempDir, "xdg-state");
-  const recordDir = join(stateHome, "orca-board");
-  if (!resolve(recordDir).startsWith(`${resolve(tempDir)}/`)) {
-    throw new Error(`盘点记录路径不在临时目录内：${recordDir}`);
-  }
-  await mkdir(recordDir, { recursive: true, mode: 0o700 });
-  const record = { version: 1, lastAudit: { at: new Date().toISOString(), scripts: {} }, noticeAt: null };
-  await writeFile(join(recordDir, "script-audit-state.json"), `${JSON.stringify(record)}\n`, { mode: 0o600 });
-}
-
-export async function createHookAcceptanceFixture(): Promise<HookAcceptanceFixture> {
+export async function createHookAcceptanceFixture(
+  options: { readonly scriptsJustAudited?: boolean } = {},
+): Promise<HookAcceptanceFixture> {
+  const scriptsJustAudited = options.scriptsJustAudited ?? true;
   const tempDir = await mkdtemp(join(tmpdir(), "orca-pre-push-accept-"));
   const homeDir = join(tempDir, "home");
   await mkdir(homeDir, { recursive: true });
@@ -111,14 +90,23 @@ export async function createHookAcceptanceFixture(): Promise<HookAcceptanceFixtu
     ORCA_BOARD_PRIVATE_GITLEAKS: privateConfigPath,
     NO_COLOR: "1",
   };
+  const { configFile: auditConfigFile } = resolveScriptAuditPaths({ env: baseEnv, homeDir });
+  if (!resolve(auditConfigFile).startsWith(`${resolve(tempDir)}/`)) {
+    throw new Error(`盘点配置路径不在临时目录内：${auditConfigFile}`);
+  }
   const remoteRepo = join(tempDir, "origin.git");
   const repoDir = join(tempDir, "repo");
   await runRealGit(realGitPath, tempDir, ["init", "-q", "--bare", "-b", "main", remoteRepo], baseEnv);
   await runRealGit(realGitPath, tempDir, ["init", "-q", "-b", "main", repoDir], baseEnv);
   await runRealGit(realGitPath, repoDir, ["remote", "add", "origin", remoteRepo], baseEnv);
-  await copyRepoConfigAndTools(repoDir);
-  await writeFreshAuditMarker(baseEnv, tempDir);
-  await runRealGit(realGitPath, repoDir, ["config", "core.hooksPath", join(repoDir, ".githooks")], baseEnv);
+  // 钩子直接指到仓库自己的 .githooks（与 tools/guard/scan/hooks-test-fixture.ts 一致），
+  // 这样 $(dirname "$0")/../tools/... 能直接解析到仓库真实的脚本与 workspace 依赖，
+  // 而不是往临时仓库里拷一份残缺的 tools/。
+  await cp(join(REPO_ROOT, ".gitleaks.toml"), join(repoDir, ".gitleaks.toml"));
+  if (scriptsJustAudited) {
+    await writeFreshAuditMarker(baseEnv, homeDir, tempDir);
+  }
+  await runRealGit(realGitPath, repoDir, ["config", "core.hooksPath", HOOKS_DIR], baseEnv);
 
   const git: HookAcceptanceFixture["git"] = (args, cwd = repoDir, envOverride) =>
     runRealGit(realGitPath, cwd, args, { ...baseEnv, ...envOverride });
@@ -173,6 +161,7 @@ export async function createHookAcceptanceFixture(): Promise<HookAcceptanceFixtu
     tempDir,
     repoDir,
     toolBinDir,
+    auditConfigFile,
     git,
     remoteRefSha,
     commitFiles,

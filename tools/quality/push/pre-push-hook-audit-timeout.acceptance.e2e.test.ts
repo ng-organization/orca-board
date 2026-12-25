@@ -16,7 +16,7 @@ import {
 let fx: HookAcceptanceFixture;
 
 beforeEach(async () => {
-  fx = await createHookAcceptanceFixture();
+  fx = await createHookAcceptanceFixture({ scriptsJustAudited: false });
   await fx.commitFiles({ "base.txt": "clean\n" }, "base");
   await fx.git(["push", "--no-verify", "-q", "-u", "origin", "main"]);
 });
@@ -35,16 +35,15 @@ function isPidAlive(pid: number): boolean {
 }
 
 it("#1655 盘点超时：推送照常成功，屏幕无 Killed、无本机完整路径，有盘点说明，超时进程停干净", async () => {
-  const configFile = join(fx.tempDir, "xdg-config/orca-board/script-audit.toml");
-  await mkdir(dirname(configFile), { recursive: true });
-  await promisify(execFile)("mkfifo", [configFile]);
+  await mkdir(dirname(fx.auditConfigFile), { recursive: true });
+  await promisify(execFile)("mkfifo", [fx.auditConfigFile]);
   const pidFile = join(fx.tempDir, "audit-pid.txt");
   const launcher = join(fx.tempDir, "audit-timeout-launch.mjs");
   await writeFile(
     launcher,
     [
       'import { writeFileSync } from "node:fs";',
-      `import { runAuditCommand } from ${JSON.stringify(join(fx.repoDir, AUDIT_ENTRY_REL))};`,
+      `import { runAuditCommand } from ${JSON.stringify(join(REPO_ROOT, AUDIT_ENTRY_REL))};`,
       `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid), "utf8");`,
       'await runAuditCommand(["--weekly"], 200);',
     ].join("\n"),
