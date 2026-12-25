@@ -19,14 +19,24 @@ type ResolveInput = Parameters<ProjectResolverPort["resolveProject"]>[0];
 type ResolvedListener = Parameters<NonNullable<ProjectResolverPort["onProjectResolved"]>>[0];
 type ActiveChecker = Parameters<NonNullable<ProjectResolverPort["setRetryActiveChecker"]>>[0];
 
+type LookupState =
+  | "open"
+  | "cancelled"
+  | { readonly kind: "done"; readonly answer: ProjectSummary }
+  | { readonly kind: "error"; readonly error: unknown };
+
 /** One folder being looked up. */
 interface Lookup {
   readonly key: string;
   readonly input: ResolveInput;
   readonly settled: PromiseWithResolvers<undefined>;
-  state: "open" | "done" | { readonly error: unknown };
+  state: LookupState;
   /** The board has already put a terminal somewhere without this answer, so it must be told. */
   boardWentAhead: boolean;
+  /** Someone outside the board needs this folder's answer even if no board terminal sits in it. */
+  demanded: boolean;
+  /** Callers currently awaiting `settled.promise`; while positive, an error goes to them instead of the log. */
+  activeWaiters: number;
 }
 
 interface MachineLine {
@@ -34,8 +44,32 @@ interface MachineLine {
   readonly waiting: Lookup[];
 }
 
-/** The resolver plus what shutting down needs: lookups already running start further commands of their own. */
-export type BoardProjectResolverPort = ProjectResolverPort & { settled(): Promise<void> };
+type TimedOutcome<T> =
+  | { readonly kind: "resolved"; readonly value: T }
+  | { readonly kind: "rejected"; readonly error: unknown }
+  | { readonly kind: "timed_out" };
+
+async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<TimedOutcome<T>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<TimedOutcome<T>>((resolve) => {
+    timer = setTimeout(() => { resolve({ kind: "timed_out" }); }, Math.max(0, timeoutMs));
+  });
+  const guarded = promise.then<TimedOutcome<T>, TimedOutcome<T>>(
+    (value) => ({ kind: "resolved", value }),
+    (error: unknown) => ({ kind: "rejected", error }),
+  );
+  try {
+    return await Promise.race([guarded, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** The resolver plus bounded waiting for non-board callers and clean shutdown draining. */
+export type BoardProjectResolverPort = ProjectResolverPort & {
+  awaitProject(input: ResolveInput, timeoutMs: number): Promise<ProjectSummary>;
+  settled(): Promise<void>;
+};
 
 export interface BoardProjectResolverOptions {
   readonly stateDir: string;
@@ -80,29 +114,89 @@ class BoardProjectResolver implements BoardProjectResolverPort {
     });
   }
 
+  private isDisposed(): boolean {
+    return this.disposed;
+  }
+
   async resolveProject(input: ResolveInput): Promise<ProjectSummary> {
     const key = machineFolderKey(input);
-    if (this.disposed) return this.placeOf(key);
+    if (this.isDisposed()) return this.placeOf(key);
     if (input.machineCode !== LOCAL_MACHINE_CODE && !input.machineConnected) {
       const project = await this.inner.resolveProject(input);
       this.placed.set(key, project);
       return project;
     }
-    const lookup = this.lookups.get(key) ?? this.startLookup(key, input);
-    // Whatever needs no command is answered within this turn of the event loop.
-    await Promise.race([lookup.settled.promise, endOfTurn()]);
-    if (typeof lookup.state === "object") throw lookup.state.error;
+    const lookup = this.lookups.get(key) ?? this.startLookup(key, input, false);
+    lookup.activeWaiters += 1;
+    try {
+      // Whatever needs no command is answered within this turn of the event loop.
+      await Promise.race([lookup.settled.promise, endOfTurn()]);
+    } finally {
+      lookup.activeWaiters -= 1;
+    }
+    if (typeof lookup.state === "object" && lookup.state.kind === "error") throw lookup.state.error;
     if (lookup.state === "open") lookup.boardWentAhead = true;
     return this.placeOf(key);
+  }
+
+  async awaitProject(input: ResolveInput, timeoutMs: number): Promise<ProjectSummary> {
+    const key = machineFolderKey(input);
+    if (this.isDisposed()) return RESOLVING_PROJECT_SUMMARY;
+    if (input.machineCode !== LOCAL_MACHINE_CODE && !input.machineConnected) {
+      return this.awaitOfflineProject(key, input, timeoutMs);
+    }
+    const existing = this.lookups.get(key);
+    const lookup = existing !== undefined ? this.demandLookup(existing) : this.startLookup(key, input, true);
+    lookup.activeWaiters += 1;
+    let outcome: TimedOutcome<undefined>;
+    try {
+      outcome = await raceWithTimeout(lookup.settled.promise, timeoutMs);
+    } finally {
+      lookup.activeWaiters -= 1;
+    }
+    if (outcome.kind === "timed_out" || this.isDisposed()) return RESOLVING_PROJECT_SUMMARY;
+    if (typeof lookup.state === "object" && lookup.state.kind === "error") throw lookup.state.error;
+    return typeof lookup.state === "object" ? lookup.state.answer : RESOLVING_PROJECT_SUMMARY;
+  }
+
+  private async awaitOfflineProject(key: string, input: ResolveInput, timeoutMs: number): Promise<ProjectSummary> {
+    const outcome = await raceWithTimeout(this.inner.resolveProject(input), timeoutMs);
+    if (outcome.kind === "rejected") throw outcome.error;
+    if (outcome.kind === "timed_out" || this.isDisposed()) return RESOLVING_PROJECT_SUMMARY;
+    this.placed.set(key, outcome.value);
+    return outcome.value;
   }
 
   private placeOf(key: string): ProjectSummary {
     return this.placed.get(key) ?? RESOLVING_PROJECT_SUMMARY;
   }
 
-  private startLookup(key: string, input: ResolveInput): Lookup {
+  private enqueue(line: MachineLine, lookup: Lookup): void {
+    if (!lookup.demanded) {
+      line.waiting.push(lookup);
+      return;
+    }
+    const firstPassive = line.waiting.findIndex((item) => !item.demanded);
+    if (firstPassive < 0) line.waiting.push(lookup);
+    else line.waiting.splice(firstPassive, 0, lookup);
+  }
+
+  private demandLookup(lookup: Lookup): Lookup {
+    if (lookup.demanded) return lookup;
+    lookup.demanded = true;
+    const line = this.lines.get(lookup.input.machineCode);
+    const idx = line?.waiting.indexOf(lookup) ?? -1;
+    if (line !== undefined && idx >= 0) {
+      line.waiting.splice(idx, 1);
+      this.enqueue(line, lookup);
+    }
+    return lookup;
+  }
+
+  private startLookup(key: string, input: ResolveInput, demanded: boolean): Lookup {
     const lookup: Lookup = {
-      key, input, settled: Promise.withResolvers<undefined>(), state: "open", boardWentAhead: false,
+      key, input, settled: Promise.withResolvers<undefined>(), state: "open",
+      boardWentAhead: false, demanded, activeWaiters: 0,
     };
     this.lookups.set(key, lookup);
     if (this.repoFolders.has(key)) {
@@ -111,7 +205,7 @@ class BoardProjectResolver implements BoardProjectResolverPort {
     }
     const line = this.lines.get(input.machineCode) ?? { running: 0, waiting: [] };
     this.lines.set(input.machineCode, line);
-    line.waiting.push(lookup);
+    this.enqueue(line, lookup);
     this.advance(line);
     return lookup;
   }
@@ -123,8 +217,8 @@ class BoardProjectResolver implements BoardProjectResolverPort {
       const limit = machineCode === LOCAL_MACHINE_CODE ? LOCAL_LOOKUP_CONCURRENCY : REMOTE_LOOKUP_CONCURRENCY;
       if (line.running >= limit) return;
       line.waiting.shift();
-      if (this.isFolderActive?.(machineCode, cwd) === false) {
-        this.finish(next, "done");
+      if (!next.demanded && this.isFolderActive?.(machineCode, cwd) === false) {
+        this.finish(next, "cancelled");
         continue;
       }
       line.running += 1;
@@ -135,11 +229,12 @@ class BoardProjectResolver implements BoardProjectResolverPort {
     }
   }
 
-  /** A failure goes to the board while it still waits, and to the log after that. */
+  /** A failure goes to a waiting caller while one listens, and to the log once the board or caller moved on. */
   private launch(lookup: Lookup, whenOver: () => void = () => undefined): void {
     const run = this.runLookup(lookup).then(whenOver, (error: unknown) => {
-      this.finish(lookup, { error });
-      if (lookup.boardWentAhead) {
+      const hadWaiter = lookup.activeWaiters > 0;
+      this.finish(lookup, { kind: "error", error });
+      if (lookup.boardWentAhead || !hadWaiter) {
         this.logger.warn("board_project_lookup_failed", {
           machineCode: lookup.input.machineCode, reason: error instanceof Error ? error.name : "lookup_error",
         });
@@ -154,12 +249,12 @@ class BoardProjectResolver implements BoardProjectResolverPort {
     const before = this.placeOf(key);
     const answer = await this.inner.resolveProject(input);
     if (!this.disposed) this.learn(input, answer);
-    this.finish(lookup, "done");
+    this.finish(lookup, { kind: "done", answer });
     const project = this.placeOf(key);
     if (lookup.boardWentAhead && !projectSummaryEquals(before, project)) this.notify({ ...input, project });
   }
 
-  private finish(lookup: Lookup, state: Lookup["state"]): void {
+  private finish(lookup: Lookup, state: LookupState): void {
     lookup.state = state;
     this.lookups.delete(lookup.key);
     lookup.settled.resolve(undefined);
@@ -224,10 +319,28 @@ class BoardProjectResolver implements BoardProjectResolverPort {
     this.disposed = true;
     this.listeners.clear();
     for (const { waiting } of this.lines.values()) {
-      for (const lookup of waiting.splice(0)) this.finish(lookup, "done");
+      for (const lookup of waiting.splice(0)) this.finish(lookup, "cancelled");
     }
     this.inner.dispose?.();
   }
+}
+
+function hasAwaitProject(
+  resolver: Pick<ProjectResolverPort, "resolveProject">,
+): resolver is Pick<BoardProjectResolverPort, "resolveProject" | "awaitProject"> {
+  return "awaitProject" in resolver && typeof resolver.awaitProject === "function";
+}
+
+/** Waits up to `timeoutMs` for a definitive project answer, whether `resolver` is board-wrapped or plain. */
+export async function awaitProjectResolution(
+  resolver: Pick<ProjectResolverPort, "resolveProject">,
+  input: ResolveInput,
+  timeoutMs: number,
+): Promise<ProjectSummary> {
+  if (hasAwaitProject(resolver)) return resolver.awaitProject(input, timeoutMs);
+  const outcome = await raceWithTimeout(resolver.resolveProject(input), timeoutMs);
+  if (outcome.kind === "rejected") throw outcome.error;
+  return outcome.kind === "timed_out" ? RESOLVING_PROJECT_SUMMARY : outcome.value;
 }
 
 export function createBoardProjectResolver(

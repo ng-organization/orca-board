@@ -1,11 +1,13 @@
 import { LOCAL_MACHINE_CODE, type MachineCode } from "@orca-board/contract";
 import type { HerdrClientPort } from "../adapters/herdr-types.ts";
 import type { ProjectResolverPort } from "../adapters/project-resolver.ts";
+import { awaitProjectResolution } from "./board-project-resolver.ts";
 import type { StartupStop } from "./work-group-launch-failure.ts";
 import { buildExecParams } from "./work-group-worktree-helpers.ts";
 
 /** Short, so that a slow machine cannot use up the time the program has to get past its dialog. */
 const PATH_TIMEOUT_SECONDS = 10;
+const PROJECT_TIMEOUT_MS = PATH_TIMEOUT_SECONDS * 1_000;
 const MAIN_REPO_SCRIPT =
   'common=$(LC_ALL=C git -C "$1" rev-parse --path-format=absolute --git-common-dir) && repo=${common%/.git} && cd -- "${repo:-/}" && pwd -P';
 
@@ -47,12 +49,16 @@ async function resolveRepoProject(
   repoPath: string,
 ): Promise<{ readonly ok: true; readonly kind: string; readonly id: string } | { readonly ok: false; readonly reason: "resolve_failed" }> {
   try {
-    const resolved = await resolver.resolveProject({
-      machineCode: place.machineCode ?? LOCAL_MACHINE_CODE,
-      hcMachineName: place.machine === LOCAL_MACHINE_CODE ? null : place.machine,
-      cwd: repoPath,
-      machineConnected: true,
-    });
+    const resolved = await awaitProjectResolution(
+      resolver,
+      {
+        machineCode: place.machineCode ?? LOCAL_MACHINE_CODE,
+        hcMachineName: place.machine === LOCAL_MACHINE_CODE ? null : place.machine,
+        cwd: repoPath,
+        machineConnected: true,
+      },
+      PROJECT_TIMEOUT_MS,
+    );
     return { ok: true, kind: resolved.kind, id: resolved.id };
   } catch {
     return { ok: false, reason: "resolve_failed" };
