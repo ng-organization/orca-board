@@ -21,7 +21,6 @@ interface InFlightSlowRead {
   readonly stopToken: string;
   readonly promise: Promise<ReadTerminalScreenResult>;
   timedOut: boolean;
-  cancelSoftTimer: (() => void) | null;
 }
 
 interface ReadySlowRead {
@@ -52,6 +51,7 @@ export class ObservedSlowScreenReads {
   private readonly timeoutMs: number;
   private readonly inFlight = new Map<string, InFlightSlowRead>();
   private readonly ready = new Map<string, ReadySlowRead>();
+  private readonly owed = new Map<string, string>();
   private closed = false;
 
   constructor(options: { readonly nowMs?: () => number; readonly timeoutMs?: number } = {}) {
@@ -59,20 +59,29 @@ export class ObservedSlowScreenReads {
     this.timeoutMs = options.timeoutMs ?? OBSERVED_SCREEN_READ_TIMEOUT_MS;
   }
 
+  dropReady(agentId: AgentId): void {
+    const prefix = `${agentId}\0`;
+    for (const key of [...this.ready.keys()]) {
+      if (key.startsWith(prefix)) this.ready.delete(key);
+    }
+    for (const key of [...this.owed.keys()]) {
+      if (key.startsWith(prefix)) this.owed.delete(key);
+    }
+  }
+
   forgetAgent(agentId: AgentId): void {
     const prefix = `${agentId}\0`;
     for (const key of [...this.inFlight.keys()]) {
       if (key.startsWith(prefix)) this.inFlight.delete(key);
     }
-    for (const key of [...this.ready.keys()]) {
-      if (key.startsWith(prefix)) this.ready.delete(key);
-    }
+    this.dropReady(agentId);
   }
 
   close(): void {
     this.closed = true;
     this.inFlight.clear();
     this.ready.clear();
+    this.owed.clear();
   }
 
   read(params: {
@@ -91,15 +100,9 @@ export class ObservedSlowScreenReads {
     if (existing !== undefined && existing.stopToken === params.ctx.stopToken && existing.timedOut) {
       return Promise.resolve(null);
     }
-    // Cancel the superseded read's soft-deadline timer so it does not linger past newer reads;
-    // the older caller still observes its own underlying RPC result when it settles.
-    if (existing !== undefined) {
-      existing.cancelSoftTimer?.();
-      existing.cancelSoftTimer = null;
-    }
 
-    const promise = params.boardService.readTerminalScreen(params.terminalId, params.lines);
-    const entry: InFlightSlowRead = { stopToken: params.ctx.stopToken, promise, timedOut: false, cancelSoftTimer: null };
+    const promise = params.boardService.readTerminalScreen(params.terminalId, params.lines, { background: true });
+    const entry: InFlightSlowRead = { stopToken: params.ctx.stopToken, promise, timedOut: false };
     this.inFlight.set(key, entry);
     promise.then(
       (result) => {
@@ -134,7 +137,9 @@ export class ObservedSlowScreenReads {
   ): void {
     if (this.inFlight.get(key) !== entry) return;
     this.inFlight.delete(key);
-    if (this.closed || !entry.timedOut || !result.ok) return;
+    if (this.closed || this.owed.get(key) !== entry.stopToken) return;
+    this.owed.delete(key);
+    if (!result.ok) return;
     if (!ctx.isCurrentStop()) return;
     this.ready.set(key, { stopToken: entry.stopToken, result, arrivedAtMs: this.nowMs() });
     ctx.onLateReady(ctx.agentId);
@@ -146,21 +151,16 @@ export class ObservedSlowScreenReads {
       const timer = setTimeout(() => {
         if (done) return;
         done = true;
-        entry.cancelSoftTimer = null;
-        if (this.inFlight.get(key) === entry) entry.timedOut = true;
+        entry.timedOut = true;
+        if (this.inFlight.has(key)) this.owed.set(key, entry.stopToken);
         resolve(null);
       }, this.timeoutMs);
       timer.unref();
-      entry.cancelSoftTimer = () => {
-        clearTimeout(timer);
-        entry.cancelSoftTimer = null;
-      };
       entry.promise.then(
         (result) => {
           if (!done) {
             done = true;
             clearTimeout(timer);
-            entry.cancelSoftTimer = null;
             resolve(result);
           }
         },
@@ -168,7 +168,6 @@ export class ObservedSlowScreenReads {
           if (!done) {
             done = true;
             clearTimeout(timer);
-            entry.cancelSoftTimer = null;
             reject(err instanceof Error ? err : new Error(String(err)));
           }
         },

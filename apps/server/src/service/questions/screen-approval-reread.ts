@@ -17,7 +17,7 @@ export interface ScreenApprovalRereadDeps {
   readonly isAgentHookActive: (agentId: AgentId) => boolean;
   readonly rereadAgent: (agentId: AgentId) => Promise<CollectedObservedQuestions>;
   readonly peekAnswerableId: (observed: CollectedObservedQuestions) => QuestionId | null;
-  readonly onCardChanged: (questionId: QuestionId) => void;
+  readonly onCardChanged: (questionId: QuestionId, agentId: AgentId) => void;
 }
 
 interface StopRereadState {
@@ -108,7 +108,7 @@ export class ScreenApprovalRereadScheduler {
       }
       if (wasUnreadable) {
         const nextCard = resolvedItems.find((q) => q.agentId === agentId);
-        if (nextCard !== undefined) this.deps.onCardChanged(nextCard.id);
+        if (nextCard !== undefined) this.deps.onCardChanged(nextCard.id, agentId);
       }
     }
   }
@@ -209,13 +209,13 @@ export class ScreenApprovalRereadScheduler {
     const answerableId = this.deps.peekAnswerableId(observed);
     if (answerableId !== null) {
       state.unreadableSeen = false;
-      this.deps.onCardChanged(answerableId);
+      this.deps.onCardChanged(answerableId, state.agentId);
       return;
     }
     if (observed.unreadableScreenApprovals?.get(state.agentId) !== state.stopToken) {
       state.unreadableSeen = false;
       const nextCard = observed.items.find((q) => q.agentId === state.agentId);
-      if (nextCard !== undefined) this.deps.onCardChanged(nextCard.id);
+      if (nextCard !== undefined) this.deps.onCardChanged(nextCard.id, state.agentId);
       return;
     }
     if (state.unreadableSeen) {
