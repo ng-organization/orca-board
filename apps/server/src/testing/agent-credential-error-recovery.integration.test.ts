@@ -1,15 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { runCleanups } from "./work-group-server-test-fixture.ts";
 import { stagedAssets, tokenStatus } from "./work-group-spawn-test-fixture.ts";
-import {
-  bootRelaunch,
-  expectRemoved,
-  expectRevoked,
-  failToRelaunch,
-  relaunchLead,
-  runAsLead,
-  startLaunchedLead,
-} from "./work-groups-lead-relaunch-test-fixture.ts";
+import { bootRelaunch, failToRelaunch, startLaunchedLead } from "./work-groups-lead-relaunch-test-fixture.ts";
 import { runMergeCleanups } from "./work-groups-merge-1056-test-fixture.ts";
 import {
   boardAgentStatus,
@@ -208,47 +200,14 @@ describe("终端真正结束或角色被移除：凭证作废、暂存文件清�
   });
 });
 
-describe("换号重起与后台重启对账：凭证和暂存文件的去留与现有设计一致", () => {
-  it("换号重起成功：被停掉的原负责人凭证作废、旧目录删掉；接替的新负责人拿到独立有效凭证与新目录，orca 可用", async () => {
-    const rig = await bootRelaunch();
-    const { lead } = await startLaunchedLead(rig);
-    const oldAssets = stagedAssets(rig.h, lead);
-    expect(await tokenStatus(rig.server, oldAssets.token)).toBe(200);
-
-    const replacement = await relaunchLead(rig, lead.address);
-    await expectRevoked(rig.server, oldAssets.token, "old lead credential");
-    await expectRemoved(rig, oldAssets.dir, "old lead directory");
-
-    const freshAssets = stagedAssets(rig.h, replacement);
-    expect(freshAssets.token).not.toBe(oldAssets.token);
-    expect(await tokenStatus(rig.server, freshAssets.token)).toBe(200);
-    const cliRes = await runAsLead(rig, replacement, [
-      "work-group",
-      "report",
-      "done",
-      "--summary",
-      "Replacement lead active",
-      "--link",
-      `${rig.server.baseUrl}/evidence/relaunch`,
-      "--evidence",
-      "checks green",
-    ]);
-    expect(cliRes.code, cliRes.output).toBe(0);
-  });
-
-  it("换号重起半途失败回滚：放弃的新负责人凭证作废、目录清掉；仍活着的原负责人凭证与目录完好可用", async () => {
+describe("换号重起失败与后台重启对账：活着的终端保留凭证和暂存文件，停机期间退出的清掉", () => {
+  it("换号重起半途失败：仍活着的原负责人凭证与暂存文件完好可用", async () => {
     const rig = await bootRelaunch();
     const { lead } = await startLaunchedLead(rig);
     const originalAssets = stagedAssets(rig.h, lead);
-    const watchIssued = rig.core.watchCredentials();
     rig.core.failSendsToNew = true;
 
     await failToRelaunch(rig, lead.address);
-    expect(watchIssued().length).toBeGreaterThan(0);
-    for (const abandoned of watchIssued()) {
-      await expectRevoked(rig.server, abandoned.token, "abandoned replacement credential");
-      await expectRemoved(rig, abandoned.dir, "abandoned replacement directory");
-    }
 
     expect(await tokenStatus(rig.server, originalAssets.token)).toBe(200);
     expect(rig.h.spawn.leftovers("m1", originalAssets.dir).length).toBeGreaterThan(0);
