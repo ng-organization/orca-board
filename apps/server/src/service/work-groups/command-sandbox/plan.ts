@@ -18,12 +18,19 @@ type FileName = Extract<(typeof SECRET_LOCATIONS)[number], { kind: "file_name" }
 const anywhere = (name: string): string => `/**/${name}`;
 const pattern = ({ name, match }: FileName): string => anywhere(match === "prefix" ? `${name}*` : name);
 
-/** 写进 `credentials.files`：使用者自己放开过也压不过。带例外的写不进这里，它没法留例外。 */
+const isOwnNameExcepted = ({ name, except }: FileName): boolean =>
+  except.some((item) => item.toLowerCase() === name.toLowerCase());
+
+/**
+ * 写进 `credentials.files`：使用者自己放开过也压不过。
+ * 带例外的前缀通配写不进这里（它没法留例外），只要本名不在例外里，精确的本名照写进来。
+ */
 const CREDENTIAL_FILES: readonly string[] = SECRET_LOCATIONS.flatMap((location) => {
   if (location.kind !== "file_name") return [`~/${location.path}`];
-  return location.except.length === 0 ? [pattern(location)] : [];
+  if (location.except.length === 0) return [pattern(location)];
+  return location.match === "prefix" && !isOwnNameExcepted(location) ? [anywhere(location.name)] : [];
 });
-/** 带例外的：走 `filesystem.denyRead`，例外的几个名字再放开。 */
+/** 带例外的通配：走 `filesystem.denyRead`，例外的几个名字再放开。 */
 const EXCEPTED = SECRET_LOCATIONS.flatMap((location) => (location.kind === "file_name" && location.except.length > 0 ? [location] : []));
 const EXCEPTED_SECRETS = {
   denyRead: EXCEPTED.map((location) => pattern(location)),
