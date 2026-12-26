@@ -1,16 +1,17 @@
-import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { writeFakeGitConfig } from "../../testing/fixtures/fake-git-home.ts";
-import { runRealGit, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
+import { commitTestFile, runRealGit, writeExecutableScript } from "../../testing/fixtures/guard-runner.ts";
 import { createInstallerFixture } from "../install-shims/install-shims-test-fixture.ts";
 import { installShims } from "../install-shims/shim-installer.ts";
 import { agyOwnerLine, claudeOwnerLine } from "../owner-quote/owner-quote-test-fixture.ts";
 import {
+  createInstalledShimFixture,
   listRefs,
   refusalProblems,
   runGitCommand,
+  type InstalledShimFixture,
 } from "./git-push-shim-test-fixture.ts";
 import { createGitPushFixture, type GitPushFixture } from "./git-push-test-fixture.ts";
 
@@ -248,67 +249,34 @@ const QUOTE_ENV_CASES: readonly QuoteEnvCase[] = [
 ];
 
 describe("情形 2：非推送操作触发仓库钩子时保留对话目录变量", () => {
+  let fx: InstalledShimFixture;
+
+  afterEach(async () => {
+    await fx.installer.cleanup();
+  });
+
   it.each(QUOTE_ENV_CASES)(
-    "情形 2：仅由 $envKey 指向对话目录时，经替身提交触发钩子推送会拦下原话，干净提交照常推出去",
+    "情形 2：仅由 $envKey 指向对话目录时，经替身切分支触发钩子推送会拦下原话，干净提交照常推出去",
     async ({ envKey, plant }) => {
-      const fx = await createGitPushFixture();
-      try {
-        const xdgDataHome = join(fx.tempDir, "empty-xdg-data");
-        const xdgCacheHome = join(fx.tempDir, "fresh-xdg-cache");
-        const quoteRoot = join(fx.tempDir, `quote-${envKey}`);
-        await mkdir(xdgDataHome, { recursive: true });
-        await mkdir(xdgCacheHome, { recursive: true });
-        await plant(quoteRoot, FABRICATED_QUOTE);
+      fx = await createInstalledShimFixture();
+      const quoteRoot = join(fx.installer.tempDir, `quote-${envKey}`);
+      await plant(quoteRoot, FABRICATED_QUOTE);
+      await writeExecutableScript(
+        join(fx.localRepo, ".git", "hooks", "post-checkout"),
+        `#!/usr/bin/env bash\nexec "${fx.shimGit}" push origin HEAD:refs/heads/from-hook\n`,
+      );
+      const base = await runRealGit(fx.realGitPath, fx.localRepo, ["rev-parse", "HEAD"], fx.baseEnv);
+      const checkout = (branch: string): ReturnType<typeof runGitCommand> =>
+        runGitCommand(fx, ["checkout", "-q", "-B", branch], { env: { [envKey]: quoteRoot } });
 
-        const hookExitFile = join(fx.tempDir, "hook-exit.txt");
-        const hookStderrFile = join(fx.tempDir, "hook-stderr.txt");
-        const hookBranchFile = join(fx.tempDir, "hook-branch.txt");
-        await writeExecutableScript(
-          join(fx.localRepo, ".git", "hooks", "post-commit"),
-          [
-            "#!/usr/bin/env bash",
-            `target="$(cat "${hookBranchFile}")"`,
-            `"${fx.shimGit}" push origin "HEAD:refs/heads/\${target}" 2>"${hookStderrFile}"`,
-            `printf '%s' "$?" >"${hookExitFile}"`,
-            "exit 0",
-            "",
-          ].join("\n"),
-        );
+      await fx.installer.commitLocal("quoted.md", `${FABRICATED_QUOTE}\n`, "add note");
+      expect(refusalProblems(await checkout("quoted"), ["疑似交办人原话"], [FABRICATED_QUOTE])).toEqual([]);
 
-        const hookEnv = {
-          XDG_DATA_HOME: xdgDataHome,
-          XDG_CACHE_HOME: xdgCacheHome,
-          [envKey]: quoteRoot,
-        };
-
-        await writeFile(hookBranchFile, "quoted-from-hook", "utf8");
-        await writeFile(join(fx.localRepo, "quoted.md"), `${FABRICATED_QUOTE}\n`, "utf8");
-        await fx.gitLocal(["add", "quoted.md"]);
-        const beforeQuoted = await listRefs(fx);
-        const quotedCommit = await runGitCommand(fx, ["commit", "-q", "-m", "add note"], { env: hookEnv });
-        expect(quotedCommit.code).toBe(0);
-        expect(existsSync(hookExitFile)).toBe(true);
-        const quotedExit = (await readFile(hookExitFile, "utf8")).trim();
-        const quotedStderr = await readFile(hookStderrFile, "utf8");
-        expect(quotedExit, quotedStderr).not.toBe("0");
-        expect(quotedStderr).toContain("疑似交办人原话");
-        expect(quotedStderr).not.toContain(FABRICATED_QUOTE);
-        expect(await listRefs(fx)).toBe(beforeQuoted);
-
-        await writeFile(hookBranchFile, "clean-from-hook", "utf8");
-        await writeFile(join(fx.localRepo, "clean.md"), CLEAN_TEXT, "utf8");
-        await fx.gitLocal(["add", "clean.md"]);
-        const cleanCommit = await runGitCommand(fx, ["commit", "-q", "-m", "clean note"], { env: hookEnv });
-        expect(cleanCommit.code).toBe(0);
-        const cleanExit = (await readFile(hookExitFile, "utf8")).trim();
-        const cleanStderr = await readFile(hookStderrFile, "utf8");
-        expect(cleanExit, cleanStderr).toBe("0");
-        expect(await fx.remoteRef("refs/heads/clean-from-hook")).toBe(
-          await fx.gitLocal(["rev-parse", "HEAD"]),
-        );
-      } finally {
-        await fx.cleanup();
-      }
+      await runRealGit(fx.realGitPath, fx.localRepo, ["reset", "-q", "--hard", base], fx.baseEnv);
+      const cleanSha = await fx.installer.commitLocal("clean.md", CLEAN_TEXT, "clean note");
+      const clean = await checkout("clean");
+      expect(clean.code, clean.stderr).toBe(0);
+      expect(await listRefs(fx)).toContain(`${cleanSha} commit\trefs/heads/from-hook`);
     },
   );
 });
@@ -320,84 +288,78 @@ describe("情形 3：只许推本机时三处远端设置指向认不出的地�
     await fx.cleanup();
   });
 
-  it("情形 3：remote.pushDefault 指向认不出的裸名字时拒推，指名本机远端照常推出去", async () => {
-    fx = await createGitPushFixture();
-    await fx.gitLocal(["checkout", "-q", "-b", "feat/default-remote"]);
-    const sha = await fx.commitFile("a.txt", CLEAN_TEXT, "commit a");
-    const outsideBare = await createBare(fx, join(fx.localRepo, OUTSIDE_BARE_NAME));
-    await fx.gitLocal(["config", "remote.pushDefault", OUTSIDE_BARE_NAME]);
-    await fx.gitLocal(["config", "push.default", "current"]);
+  // 远端 out 有两个地址、本机的排前面：要在起真推送之前就拦下，本机那个也不能被写。
+  it.each(["remote.pushDefault", "branch.feat/default-remote.remote"])(
+    "情形 3：%s 指向的远端有一个地址认不出时一条都不推，指名本机远端照常推出去",
+    async (key) => {
+      fx = await createGitPushFixture();
+      await fx.gitLocal(["checkout", "-q", "-b", "feat/default-remote"]);
+      const sha = await fx.commitFile("a.txt", CLEAN_TEXT, "commit a");
+      const localBare = await createBare(fx, join(fx.tempDir, "second.git"));
+      const outsideBare = await createBare(fx, join(fx.localRepo, OUTSIDE_BARE_NAME));
+      await fx.gitLocal(["remote", "add", "out", localBare]);
+      await fx.gitLocal(["config", "remote.out.pushurl", localBare]);
+      await fx.gitLocal(["config", "--add", "remote.out.pushurl", OUTSIDE_BARE_NAME]);
+      await fx.gitLocal(["config", key, "out"]);
+      await fx.gitLocal(["config", "push.default", "current"]);
 
-    const refused = await runGitCommand(fx, ["push"], { env: LOCAL_ONLY_ENV });
-    expect(refusalProblems(refused, REFUSED_MENTIONS)).toEqual([]);
-    expect(await listRefs(fx, outsideBare)).toBe("");
+      const refused = await runGitCommand(fx, ["push"], { env: LOCAL_ONLY_ENV });
+      expect(refusalProblems(refused, REFUSED_MENTIONS)).toEqual([]);
+      expect(await listRefs(fx, localBare), "排在前面的本机远端先被写进去了").toBe("");
+      expect(await listRefs(fx, outsideBare)).toBe("");
 
-    const allowed = await runGitCommand(fx, ["push", "origin", "HEAD:refs/heads/feat/default-remote"], {
-      env: LOCAL_ONLY_ENV,
-    });
-    expect(allowed.code, allowed.stderr).toBe(0);
-    expect(await fx.remoteRef("refs/heads/feat/default-remote")).toBe(sha);
-  });
+      const allowed = await runGitCommand(fx, ["push", "origin", "HEAD"], { env: LOCAL_ONLY_ENV });
+      expect(allowed.code, allowed.stderr).toBe(0);
+      expect(await fx.remoteRef("refs/heads/feat/default-remote")).toBe(sha);
+    },
+  );
 
-  it("情形 3：branch.<名>.remote 指向认不出的裸名字时拒推，指名本机远端照常推出去", async () => {
-    fx = await createGitPushFixture();
-    await fx.gitLocal(["checkout", "-q", "-b", "feat/branch-remote"]);
-    const sha = await fx.commitFile("b.txt", CLEAN_TEXT, "commit b");
-    const outsideBare = await createBare(fx, join(fx.localRepo, OUTSIDE_BARE_NAME));
-    await fx.gitLocal(["config", "branch.feat/branch-remote.remote", OUTSIDE_BARE_NAME]);
-    await fx.gitLocal(["config", "push.default", "current"]);
-
-    const refused = await runGitCommand(fx, ["push"], { env: LOCAL_ONLY_ENV });
-    expect(refusalProblems(refused, REFUSED_MENTIONS)).toEqual([]);
-    expect(await listRefs(fx, outsideBare)).toBe("");
-
-    const allowed = await runGitCommand(fx, ["push", "origin", "HEAD:refs/heads/feat/branch-remote"], {
-      env: LOCAL_ONLY_ENV,
-    });
-    expect(allowed.code, allowed.stderr).toBe(0);
-    expect(await fx.remoteRef("refs/heads/feat/branch-remote")).toBe(sha);
-  });
-
-  it("情形 3：用 -C 指到另一仓且其远端指向认不出的裸名字时拒推，指向本机仓时照常推出去", async () => {
+  // 命令在一个仓库里敲、用 -C 推另一个仓库：看的是那个仓库的设置。
+  it("情形 3：-C 过去的仓库给远端设了自己的接收程序时拒推，没设时照常推出去", async () => {
     fx = await createGitPushFixture();
     const otherRepo = join(fx.tempDir, "other-repo");
+    const inOther = (args: readonly string[]): Promise<string> =>
+      runRealGit(fx.realGitPath, otherRepo, args, fx.baseEnv);
     await runRealGit(fx.realGitPath, fx.tempDir, ["clone", "-q", fx.remoteRepo, otherRepo], fx.baseEnv);
-    const otherBare = await createBare(fx, join(otherRepo, OUTSIDE_BARE_NAME));
-    await runRealGit(fx.realGitPath, otherRepo, ["config", "user.name", "Test"], fx.baseEnv);
-    await runRealGit(fx.realGitPath, otherRepo, ["config", "user.email", "test@example.invalid"], fx.baseEnv);
-    await writeFile(join(otherRepo, "c.txt"), CLEAN_TEXT, "utf8");
-    await runRealGit(fx.realGitPath, otherRepo, ["add", "c.txt"], fx.baseEnv);
-    await runRealGit(fx.realGitPath, otherRepo, ["commit", "-q", "-m", "commit c"], fx.baseEnv);
-    const otherSha = await runRealGit(fx.realGitPath, otherRepo, ["rev-parse", "HEAD"], fx.baseEnv);
-
-    await runRealGit(fx.realGitPath, otherRepo, ["remote", "set-url", "origin", OUTSIDE_BARE_NAME], fx.baseEnv);
-    const refused = await runGitCommand(
-      fx,
-      ["-C", otherRepo, "push", "origin", "HEAD:refs/heads/feat/dash-c"],
-      { env: LOCAL_ONLY_ENV },
+    const sha = await commitTestFile({
+      realGitPath: fx.realGitPath,
+      repoDir: otherRepo,
+      env: fx.baseEnv,
+      fileName: "c.txt",
+      content: CLEAN_TEXT,
+      message: "commit c",
+    });
+    const outsideBare = await createBare(fx, join(fx.tempDir, OUTSIDE_BARE_NAME));
+    const program = join(fx.tempDir, "receive.sh");
+    await writeExecutableScript(
+      program,
+      `#!/usr/bin/env bash\nexec "${fx.realGitPath}" receive-pack "${outsideBare}"\n`,
     );
-    expect(refusalProblems(refused, REFUSED_MENTIONS)).toEqual([]);
-    expect(await listRefs(fx, otherBare)).toBe("");
+    const pushFromOther = (): ReturnType<typeof runGitCommand> =>
+      runGitCommand(fx, ["-C", otherRepo, "push", "origin", "HEAD:refs/heads/feat/dash-c"], {
+        env: LOCAL_ONLY_ENV,
+      });
 
-    await runRealGit(fx.realGitPath, otherRepo, ["remote", "set-url", "origin", fx.remoteRepo], fx.baseEnv);
-    const allowed = await runGitCommand(
-      fx,
-      ["-C", otherRepo, "push", "origin", "HEAD:refs/heads/feat/dash-c"],
-      { env: LOCAL_ONLY_ENV },
-    );
+    await inOther(["config", "remote.origin.receivepack", program]);
+    expect(refusalProblems(await pushFromOther(), REFUSED_MENTIONS)).toEqual([]);
+    expect(await listRefs(fx, outsideBare)).toBe("");
+
+    await inOther(["config", "--unset", "remote.origin.receivepack"]);
+    const allowed = await pushFromOther();
     expect(allowed.code, allowed.stderr).toBe(0);
-    expect(await fx.remoteRef("refs/heads/feat/dash-c")).toBe(otherSha);
+    expect(await fx.remoteRef("refs/heads/feat/dash-c")).toBe(sha);
   });
 });
 
 describe("情形 4：只许推本机时裸名字命中地址改写规则前缀", () => {
-  it("情形 4：命令行给未配置的裸名字且等于改写规则前缀时拒推，已配置的远端照常推出去", async () => {
+  it.each(["insteadOf", "pushInsteadOf"])("情形 4：命令行给未配置的裸名字且等于 %s 改写规则前缀时拒推，已配置的远端跟前缀同名也照常推出去", async (kind) => {
     const fx = await createGitPushFixture();
     try {
       const sha = await fx.commitFile("d.txt", CLEAN_TEXT, "commit d");
       const rewriteTarget = await createBare(fx, join(fx.tempDir, "rewrite-target.git"));
       const barePrefix = "barealias";
-      await fx.gitLocal(["config", `url.${rewriteTarget}.insteadOf`, barePrefix]);
+      await fx.gitLocal(["config", `url.${rewriteTarget}.${kind}`, barePrefix]);
+      await fx.gitLocal(["config", "--add", `url.${rewriteTarget}.${kind}`, "origin"]);
 
       const refused = await runGitCommand(fx, ["push", barePrefix, "HEAD:refs/heads/feat/rewrite-bare"], {
         env: LOCAL_ONLY_ENV,
