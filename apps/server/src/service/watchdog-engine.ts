@@ -4,7 +4,7 @@ import type { ProcessTreeCpuProbe, ProcessTreeCpuReading } from "../adapters/pro
 import { isKnownExternalWait } from "./agent-waiting-on.ts";
 import { classifyTerminalExit } from "./status-calculator.ts";
 import { findBackgroundTasks, findWaitCommand, hasActiveBackgroundRecords } from "./watchdog-wait-commands.ts";
-import { readParkedWait, type ParkedWait } from "./watchdog-parked.ts";
+import { readParkedShellCount, readParkedWait, type ParkedWait } from "./watchdog-parked.ts";
 import { matchTerminalPrompt, type WatchdogPromptKind, type WatchdogPromptMatch } from "./watchdog-prompt-rules.ts";
 import { isSuppressedSessionEndReason, type WatchdogSessionEndReason } from "./watchdog-session-end.ts";
 
@@ -338,17 +338,51 @@ async function readScreens(
   return readings;
 }
 
-/** Pids of finished or remote terminals may belong to unrelated local processes, so they are never looked up. */
-function whyCpuNotMeasurable(snapshot: WatchdogTerminalSnapshot): string | null {
+const UNREAD_SCREEN: WatchdogScreenReading = { lines: [], error: "screen was not read" };
+const EMPTY_CPU: ProcessTreeCpuReading = { active: false, processes: [], summary: "" };
+
+function whyCpuNotNeeded(
+  snapshot: WatchdogTerminalSnapshot,
+  screen: WatchdogScreenReading,
+  limits: WatchdogLimits,
+): string | null {
   if (snapshot.terminal.state === "finished") return "not measured: the terminal has finished";
-  return snapshot.onThisMachine ? null : "not measured: the terminal runs on another machine";
+  if (!snapshot.onThisMachine) return "not measured: the terminal runs on another machine";
+  const prelim: WatchdogObservation = { ...snapshot, screen, cpu: EMPTY_CPU };
+  if (findDirectStuck(prelim) !== null) return "not measured: direct stuck state";
+  if (isLiveUnexpectedExit(prelim)) return "not measured: unexpected exit";
+  const state = snapshot.terminal.status?.state;
+  const hasParkedText = snapshot.aiProgram === "claude" && readParkedShellCount(screen.lines) !== null;
+  const mayBeLost = hasParkedText && (state === undefined || state === "working" || state === "done" || state === "idle");
+  const hasRecords = hasActiveBackgroundRecords(snapshot.terminal.records);
+  const releasedPersistent = hasRecords && snapshot.waitingForBackground === false;
+  const backgroundWaiting =
+    snapshot.waitingForBackground ?? findBackgroundTasks(snapshot.terminal).length > 0;
+  const silenceCounts =
+    state === "working" ||
+    (hasParkedText && state === "done" && !releasedPersistent) ||
+    (backgroundWaiting && (state === "done" || state === "idle"));
+  if (!mayBeLost && !silenceCounts) return "not measured: terminal is not counting silence";
+  if (snapshot.activityUnread) return "not measured: conversation activity not read";
+  if (silentMs(snapshot, limits.nowMs) < limits.stallMinutes * MS_PER_MINUTE) {
+    return "not measured: not silent past stall threshold";
+  }
+  if (!mayBeLost && isKnownExternalWait(snapshot.waitingOn)) {
+    return "not measured: waiting on external work";
+  }
+  return null;
 }
 
 async function readCpu(
   snapshots: readonly WatchdogTerminalSnapshot[],
+  screens: readonly WatchdogScreenReading[],
+  limits: WatchdogLimits,
   probe: ProcessTreeCpuProbe,
 ): Promise<ReadonlyMap<string, ProcessTreeCpuReading>> {
-  const measurable = snapshots.filter((snapshot) => whyCpuNotMeasurable(snapshot) === null);
+  const measurable = snapshots.filter((snapshot, idx) =>
+    whyCpuNotNeeded(snapshot, screens[idx] ?? UNREAD_SCREEN, limits) === null,
+  );
+  if (measurable.length === 0) return new Map();
   const readings = await probe.sample(
     measurable.map(({ terminal }) => ({ rootPid: terminal.pid ?? null, foregroundPid: terminal.foreground?.pid ?? null })),
   );
@@ -364,12 +398,16 @@ export async function inspectTerminals(params: WatchdogLimits & {
   readonly probes: WatchdogProbes;
 }): Promise<readonly WatchdogJudgement[]> {
   const { snapshots, probes, ...limits } = params;
-  const [screens, cpuByAddress] = await Promise.all([readScreens(snapshots, probes), readCpu(snapshots, probes.cpu)]);
-  return snapshots.map((snapshot, idx) => judgeTerminal({
-    ...snapshot,
-    screen: screens[idx] ?? { lines: [], error: "screen was not read" },
-    cpu: cpuByAddress.get(snapshot.terminal.address) ?? {
-      active: false, processes: [], summary: whyCpuNotMeasurable(snapshot) ?? "not measured: the probe gave no reading",
-    },
-  }, limits));
+  const screens = await readScreens(snapshots, probes);
+  const cpuByAddress = await readCpu(snapshots, screens, limits, probes.cpu);
+  return snapshots.map((snapshot, idx) => {
+    const screen = screens[idx] ?? UNREAD_SCREEN;
+    return judgeTerminal({
+      ...snapshot,
+      screen,
+      cpu: cpuByAddress.get(snapshot.terminal.address) ?? {
+        active: false, processes: [], summary: whyCpuNotNeeded(snapshot, screen, limits) ?? "not measured: the probe gave no reading",
+      },
+    }, limits);
+  });
 }
