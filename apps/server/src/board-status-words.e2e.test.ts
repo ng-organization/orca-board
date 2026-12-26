@@ -68,8 +68,8 @@ function hcStatus(state: HcState): Pick<FakeHerdrTerminalSpec, "turn" | "reporte
   return { turn: 1, reported: true, status: { state, app } };
 }
 
-function hcRecord(cwd: string, ai: Ai, index: number): FakeHerdrTerminalSpec {
-  const created = Date.parse("2026-12-10T08:00:00.000Z") + index * 1_000;
+function hcRecord(cwd: string, ai: Ai, index: number, baseCreatedMs: number): FakeHerdrTerminalSpec {
+  const created = baseCreatedMs + index * 1_000;
   const pid = 7_000 + index;
   return {
     ...hcStatus(ai.hc), address: `t${String(index + 1)}`, name: ai.name, labels: {}, parent: null, state: "live",
@@ -88,9 +88,10 @@ beforeAll(async () => {
   const projectDir = join(rootDir, PROJECT);
   mkdirSync(projectDir, { recursive: true });
   execFileSync("git", ["init", "-q", projectDir], { stdio: "ignore" });
+  const baseCreatedMs = Date.now() - 60_000;
   fakeHerdr = await startFakeHerdrServer({
     coreInfo: { id: "words-458-core", name: "words-458-host" },
-    terminals: AIS.map((ai, index) => hcRecord(projectDir, ai, index)),
+    terminals: AIS.map((ai, index) => hcRecord(projectDir, ai, index, baseCreatedMs)),
   });
   sharedDist = await resolvePrebuiltBoardDist();
   const env = {
