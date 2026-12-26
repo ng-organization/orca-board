@@ -189,13 +189,10 @@ class AgentOutbox implements RetryMessageSink {
   }
 
   clearReplacedFailed(currentInstanceKey: string | undefined): void {
+    if (currentInstanceKey === undefined) return;
     for (const [messageId, record] of [...this.records.entries()]) {
       if (record.message.status !== "failed") continue;
-      const keyMismatch =
-        currentInstanceKey !== undefined &&
-        record.instanceKey !== undefined &&
-        record.instanceKey !== currentInstanceKey;
-      if (keyMismatch || record.message.failureCode === "AGENT_NOT_FOUND") {
+      if (record.instanceKey !== undefined && record.instanceKey !== currentInstanceKey) {
         this.removeRetryingOutboundMessage(messageId);
       }
     }
