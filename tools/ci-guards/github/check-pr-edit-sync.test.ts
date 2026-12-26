@@ -241,4 +241,52 @@ describe("syncPrEditToCi", () => {
     expect(github.comments[0]?.target).toBe(PR);
     expect(github.comments[0]?.body).toContain("gh run rerun 3007");
   });
+
+  it("最新一遍 ci.yml 已 completed 但任务清单缺 static 时，不等待直接按安全默认重跑", async () => {
+    const ciRun = makeRun({ id: 3008, workflow: "ci.yml", status: "completed", conclusion: "success" });
+    const github = new FakeGitHub(ciRun);
+    const { client: baseClient } = makePrEditClient({
+      github,
+      currentBody: "Closes #12",
+      issues: { 10: ["ready-for-agent"], 12: ["bug"] },
+    });
+    const client: GitHubApiClientOptions = {
+      ...baseClient,
+      fetchImpl: (url, init) => {
+        const path = new URL(url).pathname.replace(/^\/repos\/[^/]+\/[^/]+/u, "");
+        if (/^\/actions\/runs\/\d+\/jobs$/u.test(path)) {
+          const jobs = [
+            { id: 1, name: "pr-guard", status: "completed", conclusion: "success", steps: [] },
+            { id: 2, name: "bug-regression", status: "completed", conclusion: "skipped", steps: [] },
+          ];
+          return Promise.resolve(
+            new Response(JSON.stringify({ total_count: jobs.length, jobs }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        return baseClient.fetchImpl?.(url, init) ?? github.fetchImpl(url, init);
+      },
+    };
+    const sleepCalls: number[] = [];
+    const outcome = await syncPrEditToCi({
+      client,
+      prNumber: PR,
+      editedAt: EDITED_AT,
+      hasBodyChange: true,
+      waitOptions: {
+        now: github.now,
+        sleep: async (ms) => {
+          sleepCalls.push(ms);
+          await github.sleep(ms);
+        },
+      },
+    });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.shouldRerun).toBe(true);
+    expect(outcome.triggeredRunIds).toEqual([3008]);
+    expect(sleepCalls).toEqual([]);
+  });
 });
