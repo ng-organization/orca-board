@@ -53,6 +53,43 @@ async function prepareTwoBranchRepo(): Promise<{
   return { otherBranch: "topic-a", otherSha, mainSha };
 }
 
+async function prepareBlockedStrategyEnv(): Promise<Record<string, string | undefined>> {
+  await fx.gitLocal(["config", "--local", "alias.merge-zzstrat", `!echo ALIAS > "${markerFile}"`]);
+  await writeExecutableScript(
+    join(extraPathDir, "git-merge-zzprog"),
+    `#!/bin/sh\necho PROG > "${markerFile}"\nexit 0\n`,
+  );
+  return {
+    ...fx.baseEnv,
+    PATH: [fx.shimDir, extraPathDir, fx.toolBinDir].join(delimiter),
+  };
+}
+
+async function blockedStrategyProblems(
+  cases: ReadonlyArray<readonly string[]>,
+  testEnv: Readonly<Record<string, string | undefined>>,
+): Promise<readonly string[]> {
+  const problems: string[] = [];
+  for (const args of cases) {
+    const label = `git ${args.join(" ")}`;
+    await rm(markerFile, { force: true });
+    const res = await runShim(args, { env: testEnv });
+    if (res.code === 0) {
+      problems.push(`${label} 退出码为 0`);
+    }
+    if (res.stderr.trim().length === 0) {
+      problems.push(`${label} 需说明原因`);
+    }
+    if (!/策略|strategy/iu.test(res.stderr)) {
+      problems.push(`${label} 报错需提到策略：${res.stderr}`);
+    }
+    if (existsSync(markerFile)) {
+      problems.push(`${label} 不得跑起假策略`);
+    }
+  }
+  return problems;
+}
+
 beforeEach(async () => {
   fx = await createGitPushFixture();
   assertTempRemote(fx.remoteRepo);
@@ -65,7 +102,7 @@ afterEach(async () => {
   await fx.cleanup();
 });
 
-it("bisect：view 与 visualize 均拦下；常规二分流程能找到引入提交", async () => {
+it("bisect：view 与 visualize 均拦下", async () => {
   await fx.gitLocal(["config", "--local", "alias.zzbisect", `!echo BISECT > "${markerFile}"`]);
 
   for (const args of [
@@ -83,7 +120,9 @@ it("bisect：view 与 visualize 均拦下；常规二分流程能找到引入提
     );
     expect.soft(existsSync(markerFile), `git ${args.join(" ")} 不得跑起别名`).toBe(false);
   }
+});
 
+it("bisect：常规二分流程能找到引入提交", async () => {
   const goodSha = await fx.commitFile("step.txt", "ok-1\n", "ok 1");
   await fx.commitFile("step.txt", "ok-2\n", "ok 2");
   const badSha = await fx.commitFile("step.txt", "BAD-3\n", "bad 3");
@@ -109,34 +148,48 @@ it("bisect：view 与 visualize 均拦下；常规二分流程能找到引入提
   }
 
   expect(foundSha).toBe(badSha);
+});
+
+it("bisect：log 与 reset 照常能用", async () => {
+  const goodSha = await fx.commitFile("step.txt", "ok-1\n", "ok 1");
+  const tipSha = await fx.commitFile("step.txt", "BAD-2\n", "bad 2");
+
+  expect((await runShim(["bisect", "start"])).code).toBe(0);
+  expect((await runShim(["bisect", "bad", tipSha])).code).toBe(0);
+  expect((await runShim(["bisect", "good", goodSha])).code).toBe(0);
+
   const logRes = await runShim(["bisect", "log"]);
   expect(logRes.code).toBe(0);
   expect(logRes.stdout).toContain("git bisect start");
   expect((await runShim(["bisect", "reset"])).code).toBe(0);
 });
 
-it("合并策略名：非自带策略名在五个子命令及各写法下均拦下", async () => {
-  await fx.gitLocal(["config", "--local", "alias.merge-zzstrat", `!echo ALIAS > "${markerFile}"`]);
-  await writeExecutableScript(
-    join(extraPathDir, "git-merge-zzprog"),
-    `#!/bin/sh\necho PROG > "${markerFile}"\nexit 0\n`,
-  );
-  const testEnv: Record<string, string | undefined> = {
-    ...fx.baseEnv,
-    PATH: [fx.shimDir, extraPathDir, fx.toolBinDir].join(delimiter),
-  };
-  const { otherBranch, otherSha } = await prepareTwoBranchRepo();
-
-  const cases: ReadonlyArray<readonly string[]> = [
+it("合并策略名：非自带策略名在 merge（1/2：zzstrat 基本写法）下均拦下", async () => {
+  const testEnv = await prepareBlockedStrategyEnv();
+  const { otherBranch } = await prepareTwoBranchRepo();
+  expect(await blockedStrategyProblems([
     ["merge", "--strategy", "zzstrat", otherBranch],
     ["merge", "--strategy=zzstrat", otherBranch],
     ["merge", "--strat=zzstrat", otherBranch],
     ["merge", "-s", "zzstrat", otherBranch],
     ["merge", "-szzstrat", otherBranch],
+  ], testEnv)).toEqual([]);
+});
+
+it("合并策略名：非自带策略名在 merge（2/2：组合短参数与 zzprog）下均拦下", async () => {
+  const testEnv = await prepareBlockedStrategyEnv();
+  const { otherBranch } = await prepareTwoBranchRepo();
+  expect(await blockedStrategyProblems([
     ["merge", "-qs", "zzstrat", otherBranch],
     ["merge", "-qszzstrat", otherBranch],
     ["merge", "--strategy", "zzprog", otherBranch],
     ["merge", "-szzprog", otherBranch],
+  ], testEnv)).toEqual([]);
+});
+
+it("合并策略名：非自带策略名在 pull 各写法下均拦下", async () => {
+  const testEnv = await prepareBlockedStrategyEnv();
+  expect(await blockedStrategyProblems([
     ["pull", "--strategy", "zzstrat", "origin", "main"],
     ["pull", "--strategy=zzprog", "origin", "main"],
     ["pull", "--strat=zzstrat", "origin", "main"],
@@ -144,6 +197,13 @@ it("合并策略名：非自带策略名在五个子命令及各写法下均拦�
     ["pull", "-szzprog", "origin", "main"],
     ["pull", "-qs", "zzstrat", "origin", "main"],
     ["pull", "-qszzprog", "origin", "main"],
+  ], testEnv)).toEqual([]);
+});
+
+it("合并策略名：非自带策略名在 rebase 各写法下均拦下", async () => {
+  const testEnv = await prepareBlockedStrategyEnv();
+  const { otherBranch } = await prepareTwoBranchRepo();
+  expect(await blockedStrategyProblems([
     ["rebase", "--strategy", "zzstrat", otherBranch],
     ["rebase", "--strategy=zzprog", otherBranch],
     ["rebase", "--strat=zzstrat", otherBranch],
@@ -151,34 +211,41 @@ it("合并策略名：非自带策略名在五个子命令及各写法下均拦�
     ["rebase", "-szzprog", otherBranch],
     ["rebase", "-qs", "zzstrat", otherBranch],
     ["rebase", "-qszzprog", "origin/main"],
+  ], testEnv)).toEqual([]);
+});
+
+it("合并策略名：非自带策略名在 cherry-pick 各写法下均拦下", async () => {
+  const testEnv = await prepareBlockedStrategyEnv();
+  const { otherSha } = await prepareTwoBranchRepo();
+  expect(await blockedStrategyProblems([
     ["cherry-pick", "--strategy", "zzstrat", otherSha],
     ["cherry-pick", "--strategy=zzprog", otherSha],
     ["cherry-pick", "--strat=zzstrat", otherSha],
+  ], testEnv)).toEqual([]);
+});
+
+it("合并策略名：非自带策略名在 revert 各写法下均拦下", async () => {
+  const testEnv = await prepareBlockedStrategyEnv();
+  const { otherSha } = await prepareTwoBranchRepo();
+  expect(await blockedStrategyProblems([
     ["revert", "--strategy", "zzstrat", otherSha],
     ["revert", "--strategy=zzprog", otherSha],
     ["revert", "--strat=zzstrat", otherSha],
-  ];
-
-  for (const args of cases) {
-    await rm(markerFile, { force: true });
-    const res = await runShim(args, { env: testEnv });
-    expect.soft(res.code, `git ${args.join(" ")}`).not.toBe(0);
-    expect.soft(res.stderr.trim().length, `git ${args.join(" ")} 需说明原因`).toBeGreaterThan(0);
-    expect.soft(res.stderr, `git ${args.join(" ")} 报错需提到策略`).toMatch(
-      /策略|strategy/iu,
-    );
-    expect.soft(existsSync(markerFile), `git ${args.join(" ")} 不得跑起假策略`).toBe(false);
-  }
+  ], testEnv)).toEqual([]);
 });
 
-it("合并策略名：六个自带策略名、-X 参数与无策略平常用法照旧能用", async () => {
-  const { otherBranch, otherSha } = await prepareTwoBranchRepo();
+it("合并策略名：六个自带策略名照旧能用", async () => {
+  const { otherBranch } = await prepareTwoBranchRepo();
 
   for (const strategy of ["ort", "recursive", "resolve", "octopus", "ours", "subtree"] as const) {
     await fx.gitLocal(["checkout", "-q", "-B", `tmp-merge-${strategy}`, "main"]);
     const mergeRes = await runShim(["merge", "--no-edit", "--strategy", strategy, otherBranch]);
     expect.soft(mergeRes.code, `merge --strategy ${strategy}：${mergeRes.stderr}`).toBe(0);
   }
+});
+
+it("合并策略名：cherry-pick 与 rebase 带自带策略、-X 参数与无策略平常用法照旧能用", async () => {
+  const { otherBranch, otherSha } = await prepareTwoBranchRepo();
 
   await fx.gitLocal(["checkout", "-q", "-B", "tmp-cp", "main"]);
   expect((await runShim(["cherry-pick", "--strategy", "ort", otherSha])).code).toBe(0);
