@@ -19,6 +19,9 @@ it.each([
   ["grep", "-e", "x", "--", "a.txt"],
   ["commit", "-m", "x", "--", "a.txt"],
   ["log", "--decorate", "--", "a.txt"],
+  ["log", "--oneline", "--", "-x"],
+  ["grep", "-n", "--", "-x"],
+  ["grep", "note", "--", "-x"],
 ])("判定层放行：git %s %s %s %s", (...args) => {
   expect(resolveGitCommandSync(args)).toMatchObject({ kind: "passthrough" });
 });
