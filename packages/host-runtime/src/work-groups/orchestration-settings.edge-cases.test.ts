@@ -38,6 +38,23 @@ describe("原文件里的错", () => {
     expect(snapshotFiles(dirs)).toEqual(before);
   });
 
+  it("带点的项目名在分批报错时也能找回原文件里的行号", async () => {
+    const dirs = makeSettingsDirs([
+      "[limits]",
+      'stall_minutes = "x"',
+      "",
+      '[projects."a.b"]',
+      'generated_files = [{ path = "../bad", command = "gen" }]',
+      "",
+    ].join("\n"));
+    const before = snapshotFiles(dirs);
+    expect(await edit(dirs, [SET_STALL])).toMatchObject({
+      code: "OVERRIDE_FILE_INVALID",
+      issues: [{ path: "projects.a.b.generated_files.0.path", line: 5 }],
+    });
+    expect(snapshotFiles(dirs)).toEqual(before);
+  });
+
   it.each([
     { name: "默认表", text: '[roles.dispatcher]\nmodel = "claude-opus-4-8"\n\n[model_tiers]\nstrong = ["gemini-4-carbon-"]\n', env: {}, path: "roles.verifier.model" },
     { name: "环境变量", text: '[roles.lead]\nmin_model_tier = "medium"\n', env: { ORCA_ROLE_LEAD_MODEL: "made-up-model-9" }, path: "roles.lead.model" },

@@ -44,7 +44,8 @@ function named(version: number, rest: string): string {
 it("标准 6：目录里一份都没有，或目录不存在，都返回旧清单封住时的号", () => {
   const empty = makeDir([]);
 
-  expect(readLatest(join(empty, "missing"))).toBe(readLatest(empty));
+  expect(readLatest(empty)).toBe(19);
+  expect(readLatest(join(empty, "missing"))).toBe(19);
 });
 
 it("标准 6：看文件名取最大号，不加载内容", () => {
@@ -58,7 +59,8 @@ it("标准 6：测试、夹具、子文件夹和别的文件不算数", () => {
   const ignored = [
     "a.part.test.ts", "b.test.part.ts", "c-test-fixture.part.ts", "d.integration-helper.part.ts", "e.e2e-helper.part.ts", "notes.md", "f.ts",
   ].map((rest) => named(sealed + 50, rest));
+  const malformed = ["99-short.part.ts", "bad-9999.part.ts"];
   const nested = ["testing", "nested"].map((folder) => `${folder}/${named(sealed + 60, "g.part.ts")}`);
 
-  expect(readLatest(makeDir([named(sealed + 1, "real.part.ts"), ...ignored, ...nested]))).toBe(sealed + 1);
+  expect(readLatest(makeDir([named(sealed + 1, "real.part.ts"), ...ignored, ...malformed, ...nested]))).toBe(sealed + 1);
 });

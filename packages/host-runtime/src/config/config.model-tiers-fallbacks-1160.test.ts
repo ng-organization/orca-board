@@ -298,4 +298,13 @@ describe("#1160 本机覆盖按 <fid> 合并备选", () => {
     const chain = chainOf(await load(toml(["[roles.fb_layer.fallbacks.alt_a]", "order = 5"]), defaults), "fb_layer");
     expect(fids(chain)).toEqual([null, "alt_b", "alt_c", "alt_a"]);
   });
+
+  it("备选里出现未知字段时，提示列出允许覆盖的字段名单", async () => {
+    const text = toml(roleBlock("fb_hint"), fbBlock("fb_hint", "alt", { order: "1", bogus_field: "true" }));
+    const issues = await loadIssues(text);
+    const hit = issues.find((issue) => issue.path === "roles.fb_hint.fallbacks.alt.bogus_field");
+    expect(hit?.line).toBe(lineOf(text, "[roles.fb_hint.fallbacks.alt]", "bogus_field"));
+    expect(hit?.hint).toContain("A fallback may only set");
+    expect(hit?.hint).toContain("account_selection_strategy");
+  });
 });

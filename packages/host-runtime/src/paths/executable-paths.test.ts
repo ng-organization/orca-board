@@ -1,9 +1,9 @@
 // 常见安装目录逐个认得：PATH 里没有时，nvm、fnm、Volta、pnpm、Linuxbrew、Nix 里的程序也找得到。
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { resolveExecutablePath, resolveWellKnownBinDirs } from "./executable-paths.ts";
+import { resolveExecutablePath, resolveHcExecutablePath, resolveWellKnownBinDirs } from "./executable-paths.ts";
 
 const PROGRAM = "orca-probe-program";
 let homeDir = "";
@@ -73,4 +73,33 @@ it("隔离运行时名单只含主目录里的，不去翻这台机器的公共�
   const dirs = resolveWellKnownBinDirs({ env: { ORCA_ISOLATED_RUN: "1", USER: "someone" }, homeDir });
   expect(dirs).toContain(join(homeDir, ".volta", "bin"));
   expect(dirs.filter((dir) => !dir.startsWith(`${homeDir}/`))).toEqual([]);
+});
+
+it("fnm_multishells 目录会规范化为真实路径，但可执行文件自身的符号链接不解引用", () => {
+  const realDir = join(homeDir, "real-node-bin");
+  mkdirSync(realDir, { recursive: true });
+  const targetBin = join(realDir, `${PROGRAM}-target`);
+  writeFileSync(targetBin, "#!/bin/sh\n");
+  chmodSync(targetBin, 0o755);
+  const linkedBin = join(realDir, PROGRAM);
+  symlinkSync(targetBin, linkedBin);
+
+  const multishellRoot = join(homeDir, "fnm_multishells", "12345_session");
+  mkdirSync(dirname(multishellRoot), { recursive: true });
+  symlinkSync(realDir, multishellRoot);
+
+  const found = resolveExecutablePath(PROGRAM, { pathText: multishellRoot, env: {}, homeDir });
+  expect(found).toBe(join(realpathSync(realDir), PROGRAM));
+});
+
+it("resolveHcExecutablePath 对自定义的 herdr.bin 严格校验，不回退到 PATH 上的 hc", () => {
+  const binDir = join(homeDir, "bin");
+  mkdirSync(binDir, { recursive: true });
+  const pathHc = join(binDir, "hc");
+  writeFileSync(pathHc, "#!/bin/sh\n");
+  chmodSync(pathHc, 0o755);
+
+  const missingCustom = join(homeDir, "custom", "hc");
+  expect(resolveHcExecutablePath({ configuredPath: missingCustom, pathText: binDir, env: {}, homeDir })).toBeNull();
+  expect(resolveHcExecutablePath({ configuredPath: "hc", pathText: binDir, env: {}, homeDir })).toBe(pathHc);
 });
