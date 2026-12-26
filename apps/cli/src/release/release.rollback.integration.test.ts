@@ -4,6 +4,7 @@
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { readdir, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { parseJson } from "@orca-board/contract";
 import { computeSnapshotDigest } from "@orca-board/host-runtime";
 import { afterEach, expect, it } from "vitest";
@@ -128,6 +129,28 @@ it("AC2: 自动退回时新服务停不下来（停服命令被拒）就报错�
   expect({ ok: run.exitCode === OK, started: w.board.newStarted, rows: countRows(w.sb.dbFile).devices, state: existsSync(stateFile(w.sb)) }).toEqual({ ok: false, started: true, rows: ROWS.devices + 1, state: true });
 });
 
+it("AC2: 线上库开了 WAL 且旁边确有 -wal/-shm 时，自动退回恢复库会清掉它们，恢复后读到的是备份里的内容", async () => {
+  const w = await world({ badBuild: true });
+  const initWal = new DatabaseSync(w.sb.dbFile);
+  initWal.exec("PRAGMA journal_mode = WAL;");
+  initWal.close();
+  const reader = new DatabaseSync(w.sb.dbFile, { readOnly: true });
+  let walReady = false;
+  let run: CliRun;
+  try {
+    w.board.onNewStart = () => {
+      reader.prepare("SELECT COUNT(*) AS n FROM devices").get();
+      addDeviceRow(w.sb.dbFile);
+      walReady = existsSync(`${w.sb.dbFile}-wal`) && existsSync(`${w.sb.dbFile}-shm`);
+    };
+    run = await upgrade(w);
+  } finally {
+    reader.close();
+  }
+  expect({ ok: run.exitCode === OK, walReady, current: currentId(w.sb), noWal: noWal(w.sb.dbFile), rows: countRows(w.sb.dbFile) })
+    .toEqual({ ok: false, walReady: true, current: OLD, noWal: true, rows: ROWS });
+});
+
 // ---------- AC3：手动 orca upgrade --rollback ----------
 it.each([
   { lang: "en", warn: /lost|discard/iu, pair: /pair|device/iu },
@@ -153,4 +176,14 @@ it("AC3: orca upgrade --rollback --yes 先停服并等进程退出，把现库 0
     .toEqual({ stopped: true, aliveAtRestore: false, pre: 1, current: OLD, rows: ROWS, noWal: true, running: OLD, up: true });
   expect({ mode: (await stat(pre[0] ?? "")).mode & 0o777, rows: countRows(pre[0] ?? ""), warned: outOf(run).includes("pre-rollback") }).toEqual({ mode: 0o600, rows: { ...ROWS, devices: ROWS.devices + 1 }, warned: true });
   expect(parseJson(await readText(w.sb.receiptFile), ReceiptSchema)).toMatchObject({ version: OLD, releaseSeq: DEFAULT_RECEIPT.releaseSeq, buildId: BUILD_ID });
+});
+
+it("AC3: 手动 orca upgrade --rollback --yes 时服务停不下来（停服命令被拒）就报错中止：库文件字节不变、current 没切、不写 pre-rollback 备份", async () => {
+  const w = await upgraded();
+  addDeviceRow(w.sb.dbFile);
+  const dbBefore = readFileSync(w.sb.dbFile);
+  w.board.failStop = true;
+  const run = await runUp(w, ["upgrade", "--rollback", "--yes"]);
+  expect({ ok: run.exitCode === OK, current: currentId(w.sb), dbDiff: Buffer.compare(readFileSync(w.sb.dbFile), dbBefore), pre: preRollbackBackups(w.sb).length })
+    .toEqual({ ok: false, current: NEW, dbDiff: 0, pre: 0 });
 });

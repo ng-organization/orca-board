@@ -116,8 +116,8 @@ function runDirect(sb: Sandbox, bin: string, args: readonly string[], timeoutMs:
 const MetaSchema = z.looseObject({ version: z.string(), releaseSeq: z.number().nullable().optional(), buildId: z.string().optional() });
 interface Running { readonly id: string; readonly buildId: string; readonly version: string; readonly seq: number | null }
 interface LogEntry { readonly cmd: string; readonly current: string; readonly ino: number; readonly newAlive: boolean }
-/** badBuild：新版 /health 报的 buildId 不符；staleIndex：新版仍发旧首页；failStopAfterNew：新版拉起后停服命令被拒。 */
-interface Faults { readonly badBuild?: boolean; readonly staleIndex?: boolean; readonly failStopAfterNew?: boolean }
+/** badBuild：新版 /health 报的 buildId 不符；staleIndex：新版仍发旧首页；failStopAfterNew：新版拉起后停服命令被拒；failStop：停服命令被拒（也可在 upgraded() 后直接置 w.board.failStop = true）。 */
+interface Faults { readonly badBuild?: boolean; readonly staleIndex?: boolean; readonly failStopAfterNew?: boolean; readonly failStop?: boolean }
 const STOP_DENIED: CommandExecResult = { exitCode: 1, stdout: "", stderr: "Failed to stop unit: Access denied", timedOut: false, spawnErrorCode: null };
 
 /**
@@ -129,9 +129,10 @@ class Board {
   readonly log: LogEntry[] = []; readonly hits: string[] = [];
   newStarted = false; logAtNewStart = 0; hitsAtNewStart = 0; inoAtNewStart = 0; startState: string | null = null;
   stopBackups: readonly string[] | null = null; startBackups: readonly string[] = [];
+  failStop: boolean;
   onNewStart = (): void => undefined;
   private server: Server | null = null; private readonly sb: Sandbox; private readonly host: FakeHost; private readonly faults: Faults;
-  constructor(sb: Sandbox, host: FakeHost, faults: Faults) { [this.sb, this.host, this.faults] = [sb, host, faults]; }
+  constructor(sb: Sandbox, host: FakeHost, faults: Faults) { [this.sb, this.host, this.faults, this.failStop] = [sb, host, faults, faults.failStop === true]; }
   onStart(): void {
     const id = currentId(this.sb);
     const meta = parseJson(readFileSync(join(this.sb.installRoot, "versions", id, "release-metadata.json"), "utf8"), MetaSchema);
@@ -147,7 +148,7 @@ class Board {
   async exec(bin: string, args: readonly string[], timeoutMs: number, opts?: Parameters<ServicePlatformAdapter["runCommand"]>[3]): Promise<CommandExecResult> {
     const cmd = `${basename(bin)} ${args.join(" ")}`;
     if (isStopCmd(cmd)) this.stopBackups ??= upgradeBackups(this.sb);
-    if (this.faults.failStopAfterNew === true && this.newStarted && isStopCmd(cmd)) return STOP_DENIED;
+    if ((this.failStop || (this.faults.failStopAfterNew === true && this.newStarted)) && isStopCmd(cmd)) return STOP_DENIED;
     if (isAbsolute(bin) && bin.startsWith(`${this.sb.root}/`)) return runDirect(this.sb, bin, args, timeoutMs);
     const entry = { cmd, current: currentId(this.sb), ino: existsSync(this.sb.dbFile) ? statSync(this.sb.dbFile).ino : 0 };
     const result = await this.host.adapter.runCommand(bin, args, timeoutMs, opts);
