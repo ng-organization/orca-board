@@ -142,6 +142,17 @@ describe("解散收登记的工作目录：没有自己 PR 的分支也按内容
     expect(await removeDisbandedWorktree(deps, { ...TREE, force: false })).toMatchObject({ status });
     expect(steps).toEqual([]);
   });
+
+  it.each([
+    { when: "里面还有活着的终端 → 不收，说明原因", occupied: true, status: "check_failed_preserved", detail: "a terminal is still running inside", removes: 0 },
+    { when: "里面没有活着的终端 → 收掉", occupied: false, status: "removed", detail: "", removes: 1 },
+  ])("没有 PR、内容全在主干，$when", async ({ occupied, status, detail, removes }) => {
+    const { steps, deps } = fakeMachine({ ...NO_PR, cherry: fakeHcExecResult({ stdout: `- ${SHA}\n` }) });
+    const outcome = await removeDisbandedWorktree(deps, { ...TREE, force: false, occupied: () => Promise.resolve(occupied) });
+    expect(outcome.status).toBe(status);
+    expect(outcome.detail ?? "").toContain(detail);
+    expect(steps).toHaveLength(removes);
+  });
 });
 
 describe("解散收验收临时目录", () => {

@@ -2,9 +2,10 @@
 // - 终端：真后台 + 假 herdr-core，用一条命令直接起组（自动起底座 orca-base 和负责人），经 HTTP 解散，看还剩哪些终端；
 // - 分支：真 git 仓库（本地 bare 远端），直接叫工作组服务解散。
 import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { call, okJson } from "./work-groups-805-test-fixture.ts";
-import { disbandInMemory, openMemoryScene, treeOf } from "./work-groups-reap-current-branch-test-fixture.ts";
+import { disbandInMemory, gitIn, mergeLocally, openMemoryScene, treeOf } from "./work-groups-reap-current-branch-test-fixture.ts";
 import {
   baseRuns, bootLaunch, createLaunchHarness, directOk, launchedNamed, runLaunchCleanups, startDirect, type LaunchHarness,
 } from "./work-groups-start-dispatch-1127-test-fixture.ts";
@@ -81,5 +82,21 @@ describe("标准：真 git 仓库里，已合入的分支删掉，没合入的�
     expect(scene.rh.world.branchExists(open), "没合入的分支带 force 也不许删").toBe(true);
     expect(treeOf(scene, open).directory, "force 照旧强删目录").toBe(false);
     expect(answer, "写明哪条分支没删").toContain(open);
+  });
+
+  it("没有自己 PR 的分支：提交都变基进了主干的收掉；多一个推过、内容不在主干里的合并提交，目录和分支都留着，返回值点名 (#1957)", async () => {
+    const [landed, extra] = ["test/101-pre", "review/101-1"];
+    const { core, rh: { world } } = await openMemoryScene([{ branch: landed, kind: "rebased" }, { branch: extra, kind: "rebased" }]);
+    const scene = { core, rh: { world: { ...world, prs: [] } } };
+    const merge = mergeLocally(scene, extra);
+    execFileSync("git", ["fetch", "-q", world.worktreePath(extra), `HEAD:refs/heads/${extra}`], { cwd: join(world.root, "remote.git"), env: isolatedGitEnv() });
+    gitIn(scene, extra, "fetch", "-q", "origin");
+    expect(gitIn(scene, extra, "rev-parse", `origin/${extra}`), "前提：合并提交推过").toBe(merge);
+
+    const { answer } = await disbandInMemory(scene, { force: false, branches: [landed, extra] });
+
+    expect({ directory: treeOf(scene, landed).directory, local: world.branchExists(landed) }, "内容全在主干里").toEqual({ directory: false, local: false });
+    expect({ tree: treeOf(scene, extra), local: world.branchExists(extra) }, "合并提交里的内容主干没有").toEqual({ tree: { directory: true, head: merge }, local: true });
+    expect(answer, "写明哪条分支没删").toContain(extra);
   });
 });
