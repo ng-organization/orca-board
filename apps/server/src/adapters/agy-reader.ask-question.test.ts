@@ -288,7 +288,7 @@ it("守门：questions 文字不是合法 JSON 时原样留着、不猜、认不
 
 it("守门：合法 JSON 但非数组、双层转义或字段不合规时不出可认题卡", () => {
   const { ctx } = makeCtx();
-  const invalidPayloads = [
+  const nonArrayPayloads = [
     "{\"question\":\"单个对象\",\"options\":[\"甲\",\"乙\"]}",
     "\"只是一段文字\"",
     "123",
@@ -297,18 +297,161 @@ it("守门：合法 JSON 但非数组、双层转义或字段不合规时不出�
     JSON.stringify(
       JSON.stringify([{ question: "双层转义的题目？", options: ["甲", "乙"] }]),
     ),
+  ];
+  for (const raw of nonArrayPayloads) {
+    const block = parseFirstToolCallBlock(
+      makeToolCallLine("ask_question", { questions: raw }),
+      ctx,
+    );
+    expect(readRawQuestionsField(block), raw).toBe(raw);
+    expect(extractObservedQuestionFromBlocks([block]), raw).toBeNull();
+  }
+  const invalidItemArrayPayloads = [
     "[]",
     "[{\"options\":[\"甲\",\"乙\"]}]",
     "[{\"question\":\"\",\"options\":[\"甲\",\"乙\"]}]",
     "[{\"question\":\"选项类型不对\",\"options\":[123]}]",
   ];
-  for (const raw of invalidPayloads) {
+  for (const raw of invalidItemArrayPayloads) {
     const block = parseFirstToolCallBlock(
       makeToolCallLine("ask_question", { questions: raw }),
       ctx,
     );
     expect(extractObservedQuestionFromBlocks([block]), raw).toBeNull();
   }
+});
+
+it("兼容：tc.arguments 写法中的 questions 文字照样解开并认出", () => {
+  const { ctx } = makeCtx();
+  const payload = [
+    {
+      question: "走 arguments 字段时能认出吗？",
+      is_multi_select: false,
+      options: ["可以", "不行"],
+    },
+  ];
+  const line = JSON.stringify({
+    step_index: 4,
+    type: "PLANNER_RESPONSE",
+    source: "MODEL",
+    status: "DONE",
+    created_at: "2026-12-20T09:00:00.000Z",
+    tool_calls: [
+      {
+        id: "agy_tc_ask_arguments",
+        name: "ask_question",
+        arguments: { questions: JSON.stringify(payload) },
+      },
+    ],
+  });
+  const block = parseFirstToolCallBlock(line, ctx);
+  expect(extractObservedQuestionFromBlocks([block])).toEqual({
+    kind: "ask_user",
+    askUser: {
+      items: [
+        {
+          question: "走 arguments 字段时能认出吗？",
+          multiSelect: false,
+          allowFreeText: true,
+          options: [{ label: "可以" }, { label: "不行" }],
+        },
+      ],
+    },
+  });
+});
+
+it("截断引用：同一 PLANNER_RESPONSE 内 tool_calls[1] 取全时按 toolCallIndex 认出对应题目", async () => {
+  const dir = makeTempDir("orca-agy-ask-full-idx1-");
+  const fullPath = join(dir, "transcript_full.jsonl");
+  const payload = [
+    {
+      question: "第二个工具调用里的题，要选哪个？",
+      is_multi_select: true,
+      options: ["选项甲", "选项乙"],
+    },
+  ];
+  const makeMultiCallLine = (secondArgs: Readonly<Record<string, unknown>>, extra?: Readonly<Record<string, unknown>>): string =>
+    JSON.stringify({
+      step_index: 7,
+      type: "PLANNER_RESPONSE",
+      source: "MODEL",
+      status: "DONE",
+      created_at: "2026-12-20T09:01:00.000Z",
+      tool_calls: [
+        { id: "agy_tc_other_0", name: "custom_note", args: { text: "先记录" } },
+        { id: "agy_tc_ask_1", name: "ask_question", args: secondArgs },
+      ],
+      ...extra,
+    });
+  writeFileSync(fullPath, `${makeMultiCallLine({ questions: JSON.stringify(payload) })}\n`, "utf8");
+  const agy = createAgyConversationReader();
+  const { ctx, refs } = makeCtx({ fullFilePath: fullPath });
+  const effects = agy.parseLine(
+    makeMultiCallLine(
+      { questions: "[{\"question\":\"第二个工具" },
+      { truncated_fields: ["tool_calls"] },
+    ),
+    ctx,
+  );
+  const toolBlocks = effects.flatMap((effect) =>
+    effect.kind === "append" && effect.block.kind === "tool_call" ? [effect.block] : [],
+  );
+  const secondBlock = toolBlocks[1];
+  if (secondBlock === undefined) throw new Error("expected second tool_call block");
+  expect(secondBlock.inputTruncated).toBe(true);
+  const secondRef = refs[1];
+  expect(secondRef).toMatchObject({
+    kind: "agy_full_line",
+    stepIndex: 7,
+    field: "tool_input",
+    toolCallIndex: 1,
+  });
+  const resolved = await agy.resolveFullOutput?.(
+    secondRef ?? { kind: "inline", sessionId: SESSION_ID, content: "" },
+    createLocalFileSliceReader(),
+    "/home/dev",
+  );
+  expect(resolved).not.toBeNull();
+  expect(extractObservedQuestionFromBlocks([secondBlock], () => resolved ?? null)).toEqual({
+    kind: "ask_user",
+    askUser: {
+      items: [
+        {
+          question: "第二个工具调用里的题，要选哪个？",
+          multiSelect: true,
+          allowFreeText: true,
+          options: [{ label: "选项甲" }, { label: "选项乙" }],
+        },
+      ],
+    },
+  });
+});
+
+it("守门：questions JSON 串内含 __proto__ 和 constructor 键时不污染原型链且题目选项正常提取", () => {
+  const { ctx } = makeCtx();
+  const rawQuestions =
+    "[{\"question\":\"含特殊键的题目？\",\"options\":[\"甲\",\"乙\"],\"__proto__\":{\"pollutedAskProto\":true},\"constructor\":{\"prototype\":{\"pollutedAskCtor\":true}}}]";
+  const block = parseFirstToolCallBlock(
+    makeToolCallLine("ask_question", { questions: rawQuestions }),
+    ctx,
+  );
+  expect(Object.hasOwn(Object.prototype, "pollutedAskProto")).toBe(false);
+  expect(Object.hasOwn(Object.prototype, "pollutedAskCtor")).toBe(false);
+  expect(extractObservedQuestionFromBlocks([block])).toEqual({
+    kind: "ask_user",
+    askUser: {
+      items: [
+        {
+          question: "含特殊键的题目？",
+          multiSelect: false,
+          allowFreeText: true,
+          options: [{ label: "甲" }, { label: "乙" }],
+        },
+      ],
+    },
+  });
+  expect(Object.hasOwn(Object.prototype, "pollutedAskProto")).toBe(false);
+  expect(Object.hasOwn(Object.prototype, "pollutedAskCtor")).toBe(false);
 });
 
 it("守门：其他工具名带的 questions 文字原样保留，不解开", () => {

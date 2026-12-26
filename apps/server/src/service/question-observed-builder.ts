@@ -133,6 +133,7 @@ function canAnswerObservedExtraction(
 ): boolean {
   if (extracted === null || !isObservedAgentReachableForKeys(agent, boardService)) return false;
   if (extracted.kind === "ask_user") {
+    if (agent.provider === "agy") return false;
     return extracted.askUser.items.length === 1 && (extracted.askUser.items[0]?.options.length ?? 0) > 0;
   }
   return hasVerifiableApprovalTarget(extracted.approval);

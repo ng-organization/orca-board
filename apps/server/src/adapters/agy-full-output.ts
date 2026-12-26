@@ -107,7 +107,9 @@ export function serializeAgyToolArgs(
   toolName: string,
   args: Readonly<Record<string, unknown>>,
 ): string {
-  if (toolName !== "ask_question") return JSON.stringify(args);
+  if (toolName !== "ask_question" || !Object.hasOwn(args, "questions")) {
+    return JSON.stringify(args);
+  }
   const rawQuestions = args["questions"];
   if (typeof rawQuestions !== "string") return JSON.stringify(args);
   try {
