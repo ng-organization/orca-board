@@ -4,7 +4,7 @@ import { formatGithubErrorLabel } from "../gh/ci/ci-labels.ts";
 import { MS_PER_MINUTE, formatStatusDuration } from "../shared/store/duration.ts";
 
 export type WorkOverview = ContractOutputs["workGroups"]["overview"];
-export type BlockKey = Exclude<keyof WorkOverview, "generatedAt">;
+export type BlockKey = Exclude<keyof WorkOverview, "generatedAt" | "githubRefreshSeconds">;
 export type OverviewItem<Key extends BlockKey> = Extract<WorkOverview[Key], { status: "ok" }>["items"][number];
 export type IssueRef = OverviewItem<"queued">["issue"];
 export type Progress = NonNullable<OverviewItem<"inProgress">["progress"]>;

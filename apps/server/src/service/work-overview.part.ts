@@ -20,6 +20,13 @@ export const part = defineServicePart({
       store, boardService, herdrClient, projectResolver, questionService, githubCli, logger, now,
       githubRefreshSeconds: config.workOverview.github_refresh_seconds, mergedHours: config.workOverview.merged_hours,
     });
-    return { service: { getOverview: async () => buildWorkOverview(await sources.load()) } };
+    return {
+      service: {
+        getOverview: async () => buildWorkOverview({
+          ...(await sources.load()),
+          githubRefreshSeconds: config.workOverview.github_refresh_seconds,
+        }),
+      },
+    };
   },
 });

@@ -1,7 +1,7 @@
 import { t, type Locale } from "@orca-board/i18n";
 import type { ReactElement } from "react";
 import { mergeClassNames } from "../../shared/shell/class-names.ts";
-import { useMobileDrawerController } from "./MobileDrawerContext.tsx";
+import { useMobileDrawerController, useOverviewWaitingCount } from "./MobileDrawerContext.tsx";
 
 export interface MobileDrawerTriggerProps {
   readonly locale: Locale;
@@ -10,6 +10,7 @@ export interface MobileDrawerTriggerProps {
 
 export function MobileDrawerTrigger(props: MobileDrawerTriggerProps): ReactElement | null {
   const drawer = useMobileDrawerController();
+  const overviewWaitingCount = useOverviewWaitingCount();
   if (drawer === null) return null;
 
   return (
@@ -19,7 +20,7 @@ export function MobileDrawerTrigger(props: MobileDrawerTriggerProps): ReactEleme
       aria-label={t(props.locale, "board.mobile_drawer_open_aria")}
       onClick={drawer.onOpenDrawer}
       className={mergeClassNames(
-        "relative inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary lg:size-(--size-icon-btn)",
+        "relative inline-flex h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md border border-transparent bg-transparent px-1 text-text-secondary hover:border-border-strong hover:bg-bg-raised-hover hover:text-text-primary lg:h-(--size-icon-btn) lg:min-w-(--size-icon-btn)",
         props.className,
       )}
     >
@@ -31,7 +32,19 @@ export function MobileDrawerTrigger(props: MobileDrawerTriggerProps): ReactEleme
           strokeLinecap="round"
         />
       </svg>
-      {drawer.hasOtherWaitingAgent ? (
+      {overviewWaitingCount !== null ? (
+        <span
+          data-testid="mobile-drawer-waiting-count"
+          className={mergeClassNames(
+            "inline-flex items-center rounded-full px-1 py-0.5 text-caption leading-none font-medium whitespace-nowrap tabular-nums",
+            drawer.isDisconnected
+              ? "bg-bg-subtle text-text-muted"
+              : "bg-status-waiting-bg text-status-waiting-fg",
+          )}
+        >
+          {overviewWaitingCount}
+        </span>
+      ) : drawer.hasOtherWaitingAgent ? (
         <span
           data-testid="mobile-drawer-waiting-dot"
           aria-hidden="true"

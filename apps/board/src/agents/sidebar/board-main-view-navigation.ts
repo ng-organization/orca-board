@@ -23,6 +23,7 @@ export function createBoardNavHandlers(
   };
   return {
     onOpenConversations: () => { resetTransientOverlays(); input.onCloseMainPage(); input.onClearSelection(); },
+    onOpenOverview: () => { openPage("overview"); },
     onOpenIssues: () => { openPage("issues"); },
     onOpenCi: () => { openPage("ci"); },
     onOpenQuota: () => { openPage("quota"); },

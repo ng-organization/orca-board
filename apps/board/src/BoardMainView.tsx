@@ -6,9 +6,9 @@ import { BoardEmptyState } from "./agents/shell/BoardEmptyState.tsx";
 import { BoardListDrawer } from "./agents/shell/BoardListDrawer.tsx";
 import { BoardStateCard, DesktopSidebarChrome, NarrowListChrome, type SidebarChromeNavHandlers } from "./agents/sidebar/BoardSidebarChrome.tsx";
 import { DesktopEmptySelection } from "./agents/shell/DesktopEmptySelection.tsx";
-import { AlertMobileDrawerContext, MobileDrawerContext, hasWaitingAgentOtherThan, type MobileDrawerController } from "./agents/shell/MobileDrawerContext.tsx";
+import { AlertMobileDrawerContext, MobileDrawerContext, OverviewWaitingCountContext, hasWaitingAgentOtherThan, type MobileDrawerController } from "./agents/shell/MobileDrawerContext.tsx";
 import { PhoneBottomBar } from "./agents/bottom-nav/PhoneBottomBar.tsx";
-import { isMainStageSubpage, renderMainStageSubpage, toBottomNavEntry, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
+import { isMainStageSubpage, renderMainStageSubpage, toBottomNavEntry, type MainStageOverviewModel, type MainStagePage } from "./agents/sidebar/MainStageSubpage.tsx";
 import { toggleIdInSet, useMainSubpagesState, usePendingSidebarRowFocus, useSidebarProjectExpandState, type MainSubpagesController, type WorkspaceSelection } from "./agents/sidebar/use-sidebar-workspace.ts";
 import { useSwipeOpenDrawer } from "./agents/sidebar/use-swipe-open-drawer.ts";
 import type { BoardStoreSnapshot } from "./agents/state/board-store.ts";
@@ -29,6 +29,7 @@ import { RecentErrorsNavigationContext } from "./shared/errors/recent-errors-con
 import { discardHeldTerminalComposition } from "./terminals/input/TerminalInputProxy.tsx";
 import { PlainTerminalDetailView, TerminalInputPausedContext } from "./terminals/screen/TerminalScreenView.tsx";
 import type { TerminalScreenStreamAdapter } from "./terminals/screen/terminal-screen-stream.ts";
+import { useWorkOverview } from "./work-groups/use-work-overview.ts";
 
 export type BoardSelection = WorkspaceSelection;
 
@@ -171,12 +172,12 @@ function hasPhoneBottomBar(props: BoardMainViewProps, isFullScreenView: boolean)
   return isFullScreenView || props.activeMainPage !== null || (props.devicesView ?? null) !== null;
 }
 
-function renderStageBody(props: BoardMainViewProps, subpages: MainSubpagesController, issueDetailNode: ReactElement | null): ReactElement {
+function renderStageBody(props: BoardMainViewProps, subpages: MainSubpagesController, issueDetailNode: ReactElement | null, overview: MainStageOverviewModel): ReactElement {
   if (props.devicesView !== undefined && props.devicesView !== null) return props.devicesView;
   const subpageNode = renderMainStageSubpage({
     activeMainPage: props.activeMainPage, locale: props.locale, projects: props.snapshot.projects,
     apiBundle: props.apiBundle, referenceNowMs: props.referenceNowMs, serverTimeOffsetMs: props.snapshot.serverTimeOffsetMs,
-    recentErrors: props.recentErrors, subpages, issueDetailNode,
+    overview, recentErrors: props.recentErrors, subpages, issueDetailNode,
     alertsNode: props.alertsNode, onVersionMismatch: props.onVersionMismatch,
   });
   if (subpageNode !== null) return subpageNode;
@@ -287,6 +288,14 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
     () => ({ hasOtherWaitingAgent: hasOtherWaiting, isDisconnected: props.isDisconnected, onOpenDrawer: openDrawer }),
     [hasOtherWaiting, openDrawer, props.isDisconnected],
   );
+  const handleOpenOverviewIssue = useCallback((target: { readonly projectId: ProjectId; readonly number: number }): void => {
+    closeDrawer(); subpages.onSelectProjectId(null); subpages.setSelectedIssue(target); props.onOpenMainPage("issues");
+  }, [closeDrawer, props, subpages]);
+  const overview = useWorkOverview({
+    enabled: props.isAuthenticated, locale: props.locale, apiBundle: props.apiBundle, snapshot: props.snapshot,
+    onOpenAgent: handleOpenIssueAgent, onOpenIssue: handleOpenOverviewIssue,
+    onUnauthorized: props.onUnauthorized, onVersionMismatch: props.onVersionMismatch,
+  });
   const issueDetailNode = activeIssue !== null ? (
     <IssueDetailView
       locale={props.locale} apiBundle={props.apiBundle} target={activeIssue} projects={props.snapshot.projects} alertsNode={props.alertsNode}
@@ -297,6 +306,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
   const { headerRecentErrors, ...openHandlers } = navHandlers;
   const bottomNav = { ...openHandlers, locale: props.locale, activeEntry: toBottomNavEntry(props.activeMainPage, props.isWideViewport), onToggleLocale: props.onToggleLocale };
   return (
+    <OverviewWaitingCountContext value={overview.waitingCountText}>
     <RecentErrorsNavigationContext value={recentErrorsContextValue}>
       <MobileDrawerContext value={canOpenDrawer ? drawerController : null}>
         <AlertMobileDrawerContext value={canOpenIssueDetailAlertDrawer ? openDrawerFromAlert : null}>
@@ -304,7 +314,7 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
             {fullScreenView ?? (
               <div className="board-workspace" data-testid="board-workspace">
                 {props.isWideViewport ? <DesktopSidebar main={props} sidebarRef={sidebarRef} navHandlers={navHandlers} listProps={listProps} /> : null}
-                <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode)}</div>
+                <div ref={stageRef} className="board-detail-stage">{renderStageBody(props, subpages, issueDetailNode, overview.stageModel)}</div>
               </div>
             )}
             {hasPhoneBottomBar(props, fullScreenView !== null) ? <PhoneBottomBar {...bottomNav} /> : null}
@@ -326,5 +336,6 @@ export function BoardMainView(props: BoardMainViewProps): ReactElement {
         </AlertMobileDrawerContext>
       </MobileDrawerContext>
     </RecentErrorsNavigationContext>
+    </OverviewWaitingCountContext>
   );
 }

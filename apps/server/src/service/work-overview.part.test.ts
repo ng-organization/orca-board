@@ -62,6 +62,7 @@ it("[work_overview] 的 github_refresh_seconds 和 merged_hours 确实接进取�
 
   const { service } = await part.create(z.custom<ServicePartDeps>().parse(ctx));
   const first = await service.getOverview();
+  expect(first.githubRefreshSeconds).toBe(300);
   expect(first.justMerged).toMatchObject({ status: "ok", items: [{ issue: { number: 11 } }] });
   expect(first.inProgress).toMatchObject({ status: "ok" });
   expect(github.count("list")).toBe(2);

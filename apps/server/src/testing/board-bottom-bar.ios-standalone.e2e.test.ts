@@ -12,7 +12,7 @@ import { TOUR, goOnTour, openFromList, openSubpageViaDrawer, type TourMark } fro
 // - 再跑主屏幕打开、不透明状态栏（402×812，100vh=874）的单个例子：对话列表页单独一条，其余六个有底栏的子页各单独守一条。
 // - 另守真 iPhone 的 Safari 两种工具条高度：显示添加到主屏幕的引导页，整个文档不比可见高度高且推不动。
 
-const BAR_BUTTON_IDS = ["conversations-open-button", "issues-open-button", "more-open-button"] as const;
+const BAR_BUTTON_IDS = ["conversations-open-button", "overview-open-button", "issues-open-button", "more-open-button"] as const;
 const MAX_NON_SAFE_PADDING_PX = 16;
 
 const ENVIRONMENT_CASES: readonly { readonly name: string; readonly env: IosViewportSpec }[] = [
@@ -59,7 +59,7 @@ function expectBarAlignedWithScreen(bar: IosMeasuredBar, env: IosViewportSpec, w
     bar.buttonGap,
     `${where}：底部安全区没有让两次（离底 ${bar.buttonGap.toFixed(1)}，安全区 ${String(env.safeBottomPx)}）`,
   ).toBeLessThanOrEqual(env.safeBottomPx + MAX_NON_SAFE_PADDING_PX);
-  expect.soft(bar.buttons.map((b) => b.id), `${where}：三个按钮齐全且顺序一致`).toEqual([...BAR_BUTTON_IDS]);
+  expect.soft(bar.buttons.map((b) => b.id), `${where}：四个按钮齐全且顺序一致`).toEqual([...BAR_BUTTON_IDS]);
   for (const button of bar.buttons) {
     const labelName = `${where}「${button.text}」`;
     expect.soft([button.lines, button.clipped], `${labelName}：字一行且未截掉`).toEqual([1, false]);
