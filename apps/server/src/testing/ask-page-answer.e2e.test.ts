@@ -14,6 +14,7 @@ import {
   readElementOverflow,
   readHorizontalOverflow,
   readInputFontSizePx,
+  readPlaceholderOverflow,
   readTouchTargetMinPx,
   withAskPageBoard,
 } from "./ask-page-answer-test-fixture.ts";
@@ -379,6 +380,8 @@ describe("#1844 英文与 320px 小屏适配", () => {
           const textOverflow = await readElementOverflow(btn);
           expect(textOverflow.scrollWidth, `按钮 ${String(i)} 英文不被截断`).toBeLessThanOrEqual(textOverflow.clientWidth + 1);
         }
+        const placeholder = await readPlaceholderOverflow(page);
+        expect(placeholder.scrollWidth, "「其他」输入框的英文提示不被截断").toBeLessThanOrEqual(placeholder.clientWidth);
       }, { locale: "en" });
     });
   });
@@ -406,22 +409,27 @@ describe("#1844 等着发送的那一行看得清要送什么、卡片看得清�
   it.each([
     { name: "320px 手机", device: SMALL_PHONE_DEVICE },
     { name: "1280px 电脑", device: DESKTOP_DEVICE },
-  ])("$name：英文答案在 10 秒倒计时那行不被截断", async ({ device }) => {
+  ])("$name：英文答案在等着发送和已送达那两行都不被截断", async ({ device }) => {
     const answer = "Wait for the quiet window tonight";
     const item = makeAskItem("t1#1", {
       question: "Which deployment window should we take for the database migration tonight?",
       options: [answer, "Migrate right away"],
       recommendation: answer,
     });
-    await withAskPageBoard([item], async ({ withPage, press }) => {
+    await withAskPageBoard([item], async ({ backend, withPage, press }) => {
       await withPage(device, async (page) => {
         await openAskPageFromOverview(page, device, press, viewAllName(1));
         await press(page.getByRole("button", { name: new RegExp(answer, "u") }).filter({ visible: true }).first(), device);
-        const text = page.getByTestId("ask-card-pending").getByText(answer);
-        await text.waitFor({ state: "visible", ...WAIT });
-        const overflow = await readElementOverflow(text);
-        expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
-      }, { locale: "en" });
+        await page.getByTestId("ask-card-pending").waitFor({ state: "visible", ...WAIT });
+        for (const row of ["ask-card-pending", "ask-card-delivered"]) {
+          const text = page.getByTestId(row).getByText(answer);
+          await text.waitFor({ state: "visible", ...WAIT });
+          const overflow = await readElementOverflow(text);
+          expect(overflow.scrollWidth, row).toBeLessThanOrEqual(overflow.clientWidth);
+          backend.advance(UNDO_SECONDS * 1_000 + 500);
+          await page.clock.fastForward(UNDO_SECONDS * 1_000 + 500);
+        }
+      }, { locale: "en", installClock: true });
     });
   });
 

@@ -342,6 +342,23 @@ describe("#1537 延迟发送与撤回（假时钟）", () => {
     expect(rigFail.entry("e2")?.unsent).toBeUndefined();
   });
 
+  it("没送出时把原因带出来：对应电脑连不上、都关了、送不出去、读不到终端各是各的", async () => {
+    const offline = await createRig([askEntry("e1", "m9:t5", false)]);
+    expect(await offline.service.answer(OWNER, { entryId: "e1", text: SECRET, undoable: true })).toMatchObject({ ok: false, reason: "machine_offline" });
+    expect(await offline.service.checkAnswer(OWNER, { groupId: GROUP_A, entryId: "e1" })).toMatchObject({ ok: false, reason: "machine_offline" });
+
+    const closed = await createRig([askEntry("e1", WORKER, false)]);
+    for (const terminal of [WORKER, LEAD, LIAISON]) await closed.core.finish(terminal);
+    expect(await closed.service.answer(OWNER, { entryId: "e1", text: SECRET, undoable: true })).toMatchObject({ ok: false, reason: "nobody_left" });
+
+    const unsendable = await createRig([askEntry("e1", WORKER, false)], { send: () => Promise.reject(new Error("terminal is gone")) });
+    expect(await unsendable.service.answer(OWNER, { entryId: "e1", text: SECRET })).toMatchObject({ ok: false, reason: "send_failed" });
+
+    const unreadable = await createRig([askEntry("e1", WORKER, false)]);
+    vi.spyOn(unreadable.core.client, "listTerminals").mockRejectedValue(new Error("terminals unreadable"));
+    expect(await unreadable.service.answer(OWNER, { entryId: "e1", text: SECRET, undoable: true })).toMatchObject({ ok: false, reason: "read_failed" });
+  });
+
   it("抄送对接失败：照样算送到，copiedToLiaison 为 false", async () => {
     const rig = await createRig([askEntry("e1", WORKER, false)], {
       send: (params) => (toAddress(params.terminal) === toAddress(LIAISON) ? Promise.reject(new Error("liaison offline")) : Promise.resolve({ turn: 1 })),

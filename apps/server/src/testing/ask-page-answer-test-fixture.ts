@@ -530,6 +530,20 @@ export async function readHorizontalOverflow(page: Page): Promise<{ readonly scr
   return HorizontalOverflowSchema.parse(raw);
 }
 
+export async function readPlaceholderOverflow(page: Page): Promise<{ readonly scrollWidth: number; readonly clientWidth: number }> {
+  const raw: unknown = await page.evaluate(`(() => {
+    const input = [...document.querySelectorAll('[data-testid="ask-card"] input')].find((el) => el.offsetParent !== null);
+    const style = getComputedStyle(input);
+    const canvas = document.createElement("canvas").getContext("2d");
+    canvas.font = style.font;
+    return {
+      scrollWidth: canvas.measureText(input.placeholder).width,
+      clientWidth: input.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight),
+    };
+  })()`);
+  return HorizontalOverflowSchema.parse(raw);
+}
+
 export async function readElementOverflow(locator: Locator): Promise<{ readonly scrollWidth: number; readonly clientWidth: number }> {
   const raw: unknown = await locator.evaluate((el: { readonly scrollWidth: number; readonly clientWidth: number }) => ({
     scrollWidth: el.scrollWidth,
