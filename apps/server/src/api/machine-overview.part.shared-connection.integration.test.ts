@@ -3,6 +3,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clearTimeout as clearRealTimeout, setTimeout as setRealTimeout } from "node:timers";
 import { parseJson } from "@orca-board/contract";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -35,6 +36,26 @@ function isAlive(pid: number): boolean {
   }
 }
 
+// 启动时读文档的那条常驻连接，后台不等它起好就开始接请求：机器忙时它在探测进行中才起来。这里把它扣到
+// 探测到达才放行（最多扣 1 秒）。「探测那条关没关」的判断不能受它影响。
+function holdDocReads(client: ReturnType<typeof createHerdrClient>): () => Promise<void> {
+  const getDoc = client.getDoc?.bind(client);
+  if (getDoc === undefined) throw new Error("herdr client has no getDoc");
+  const held = Promise.withResolvers<undefined>();
+  const reads: Promise<unknown>[] = [];
+  const fallback = setRealTimeout(() => { held.resolve(undefined); }, 1_000);
+  cleanups.push(() => { clearRealTimeout(fallback); held.resolve(undefined); });
+  client.getDoc = (params) => {
+    const read = held.promise.then(() => getDoc(params));
+    reads.push(read);
+    return read;
+  };
+  return async () => {
+    held.resolve(undefined);
+    await Promise.allSettled(reads);
+  };
+}
+
 async function boot(probe: "answers" | "hangs") {
   const dir = mkdtempSync(join(tmpdir(), "orca-probe-conn-"));
   cleanups.push(() => { rmSync(dir, { recursive: true, force: true }); });
@@ -42,6 +63,7 @@ async function boot(probe: "answers" | "hangs") {
   const never = new Promise<never>(() => undefined);
   let longCommands = 0;
   let probes = 0;
+  let startLateConnection = (): Promise<void> => Promise.resolve();
   let longCommand: Promise<unknown> | undefined;
   let longCommandError: unknown;
   const connWaiters = new Set<() => void>();
@@ -60,6 +82,7 @@ async function boot(probe: "answers" | "hangs") {
           return never;
         }
         if (!argv.some((arg) => arg.includes("loadavg"))) return fakeHcExecWireResult();
+        await startLateConnection();
         probes += 1;
         if (probe === "hangs") return never;
         const result = await runLoadProbe(argv, IDLE_HOST);
@@ -68,9 +91,13 @@ async function boot(probe: "answers" | "hangs") {
     },
   });
   cleanups.push(() => core.close());
+  const clientLogger = createNoopLogger();
+  let heartbeatTimeouts = 0;
+  clientLogger.warn = (event) => { if (event === "herdr_events_heartbeat_timeout") heartbeatTimeouts += 1; };
   const client = createHerdrClient({
-    bin: core.hcBin, reconnectInitialMs: 20, reconnectMaxMs: 100, heartbeatTimeoutMs: 10_000, logger: createNoopLogger(),
+    bin: core.hcBin, reconnectInitialMs: 20, reconnectMaxMs: 100, heartbeatTimeoutMs: 10_000, logger: clientLogger,
   });
+  startLateConnection = holdDocReads(client);
   const server = await startServer({
     configOptions: { env: { ORCA_HOME: join(dir, "home"), ORCA_PORT: "0", ORCA_TAILSCALE_BIN: "/nonexistent" }, homeDir: join(dir, "home") },
     boardDistDir: "", logger: createNoopLogger(), herdrClient: client,
@@ -115,7 +142,12 @@ async function boot(probe: "answers" | "hangs") {
     await vi.waitFor(() => { expect(longCommands).toBe(1); });
   };
   const longCommandFailed = (): boolean => longCommand !== undefined && longCommandError !== undefined;
+  // 客户端要是因为心跳超时重连过，等新的订阅连上，免得没起完的进程被漏看。
+  const reconnectsSettled = (): boolean => (
+    core.getCalls().filter((call) => call.method === "events.subscribe").length >= 1 + heartbeatTimeouts
+  );
   return {
+    reconnectsSettled,
     alive,
     connectionCount,
     waitForProbeClosed,
@@ -145,9 +177,12 @@ it("探测一直不回：接口放弃以后，那条连接过了时限也会关�
   const before = rig.alive();
   const beforeConnections = rig.connectionCount();
 
+  // 机器忙时从订阅到发请求本来就要好几秒：用假时钟补上 4 秒。跟被测无关的定时器不能因此多起一条连接。
+  await vi.advanceTimersByTimeAsync(4_000);
   const status = rig.remoteStatus();
   await vi.waitFor(() => { expect(rig.probeCount()).toBe(1); });
   await vi.advanceTimersByTimeAsync(7_000);
   expect(await status).toBe("probe_timeout");
+  await vi.waitFor(() => { expect(rig.reconnectsSettled()).toBe(true); });
   await rig.waitForProbeClosed(before, beforeConnections);
 });
