@@ -132,7 +132,7 @@ function MultipleAgentsFullSummaryCopy(props: {
       </span>
       {hasBoth ? (
         <>
-          <span>{t(locale, "board.page_alert_summary_more", { count: summary.errorCount })}</span>
+          <span className="text-text-secondary">{t(locale, "board.page_alert_summary_more", { count: summary.errorCount })}</span>
           <span
             data-summary-status="error"
             className={mergeClassNames("whitespace-nowrap font-medium", statusTextToneClass("error"))}
