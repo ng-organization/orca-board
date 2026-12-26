@@ -40,7 +40,7 @@ exclude = ["~/某目录/子目录"]
 
 脚本前 20 行里写着 `STOPGAP(#工单号)`、单子没关、上次每周检查以后又没改过的，不列。
 
-产品自己装的 `git`、`gh` 防泄露替身（`tools/install-shims.ts` 或 `orca setup`、`orca upgrade` 装的）会对照账号替身安装目录（`${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/`）里的安装记录（`install-record.json`）和快照的 SHA-256、版本核对；对得上的不列，不用加记号。没有安装记录（例如旧版装的、或用 `--install-dir` 装到别处的）、记录读不了或格式不对、位置不对、启动文件或快照被改过，一律照列并写明「替身被改过」，重装一次即可更新记录。只抄了文件头的普通脚本照旧按没有记号列。
+产品自己装的 `git`、`gh` 防泄露替身（`tools/install-shims.ts` 或 `orca setup`、`orca upgrade` 装的）会对照账号替身安装目录（`${XDG_DATA_HOME:-$HOME/.local/share}/orca-board-shims/`）里的安装记录（`install-record.json`）和快照的 SHA-256、版本核对；对得上的不列，不用加记号。没有安装记录（例如旧版装的、或用 `--install-dir` 装到别处的）、记录读不了或格式不对、位置不对、启动文件或快照被改过，一律照列并写明「替身被改过」；按默认位置重装一次就有新记录。只抄了文件头的普通脚本照旧按没有记号列。
 
 其余都列，并写明原因：没有记号、新增、改过（多了或少了几行）、替身被改过，或者单子已关闭、不存在、是 PR、没核到。
 
