@@ -91,9 +91,9 @@ node tools/install-shims.ts \
 
 ### macOS 安装说明与 Homebrew 目录放行条件
 
-1. 先按前置准备装好固定版本 `gitleaks` 并准备好 `gitleaks-private.toml`，确认 `~/.local/bin` 在 `PATH` 中排在 `/opt/homebrew/bin`、`/usr/local/bin`、`/usr/bin` 前面。
-2. 在仓库根目录直接运行 `node tools/install-shims.ts`，无需手工指定 `--real-git` 或 `--real-gh`；安装脚本会自动发现系统真 `git` 与 Homebrew 安装的真 `gh`（如 Apple Silicon 上的 `/opt/homebrew/bin/gh`）。
-3. **Homebrew 目录何时放行**：Apple Silicon 上 `/opt/homebrew/bin` 默认属主为当前账号、属组 `admin`、权限 `0775`。安装脚本会通过本机 `/usr/bin/dscl` 检查 `admin` 组的全部成员（含主组、直接成员、UUID 与嵌套组）：
+1. 先按前置准备装好固定版本 `gitleaks` 并准备好 `gitleaks-private.toml`，确认 `~/.local/bin` 在 `PATH` 中排在 `/opt/homebrew/bin`、`/usr/local/bin`、`/usr/bin` 前面。 <!-- STOPGAP(#1705) -->
+2. 在仓库根目录直接运行 `node tools/install-shims.ts`，无需手工指定 `--real-git` 或 `--real-gh`；安装脚本会自动发现系统真 `git` 与 Homebrew 安装的真 `gh`（如 Apple Silicon 上的 `/opt/homebrew/bin/gh`）。 <!-- STOPGAP(#1705) -->
+3. **Homebrew 目录何时放行**：Apple Silicon 上 `/opt/homebrew/bin` 默认属主为当前账号、属组 `admin`、权限 `0775`。安装脚本会通过本机 `/usr/bin/dscl` 检查 `admin` 组的全部成员（含主组、直接成员、UUID 与嵌套组）： <!-- STOPGAP(#1705) -->
    - 本机仅使用本地目录（实际生效的 `SearchPath` 及当前 `SearchPolicy` 对应路径仅为 `/Local/Default`）且 `admin` 组里只有 `root` 和当前账号时，自动放行；
    - 若组里还有其他账号（例如多管理员共用一台 Mac）、包含系统动态计算组，或目录服务查不清组成员，会拒绝自动发现并点出具体目录与组名（不放松检查；此时需按报错用 `chmod g-w` 收紧目录组写权限，或改用 `--real-gh <绝对路径>` 显式指定可信路径）。
 
