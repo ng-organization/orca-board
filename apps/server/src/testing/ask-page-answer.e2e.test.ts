@@ -113,7 +113,12 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
         expect(await deliveredRow.innerText()).toContain("日志级别先开哪档？");
         expect(await deliveredRow.innerText()).toContain("已送达");
 
-        await openAskPageFromOverview(page, IPHONE_DEVICE, press, viewAllName(0));
+        await press(page.getByRole("button", { name: /返回总览|Back to overview/u }).filter({ visible: true }).first(), IPHONE_DEVICE);
+        await page.clock.fastForward(60_000);
+        const viewAllZero = page.getByRole("button", { name: viewAllName(0) }).filter({ visible: true }).first();
+        await viewAllZero.waitFor({ state: "visible", ...WAIT });
+        await press(viewAllZero, IPHONE_DEVICE);
+        await page.getByRole("heading", { name: /等你定|Waiting on you/u }).filter({ visible: true }).first().waitFor({ state: "visible", ...WAIT });
         expect(await page.getByTestId("ask-card-delivered").count(), "离开这页再回来应已收走").toBe(0);
       }, { installClock: true });
     });
@@ -185,6 +190,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
           entryId: "t1#1", text: "标为已完成", undoable: true,
         });
 
+        await page.clock.fastForward(400);
         const secondCard = page.getByTestId("ask-card").filter({ visible: true }).first();
         await press(secondCard.getByRole("button", { name: "反馈异常" }), IPHONE_DEVICE);
         const reportInput = secondCard.getByPlaceholder("输入异常情况…");
@@ -195,7 +201,7 @@ describe("#1844 等你定页（iPhone 390×844 触屏 .tap()）", () => {
         expect(backend.requests.filter((r) => r.path === "/work-groups/answer").at(-1)?.body).toMatchObject({
           entryId: "t1#2", text: "异常：端口被占用", undoable: true,
         });
-      });
+      }, { installClock: true });
     });
   });
 

@@ -210,6 +210,7 @@ describe("#1844 AskPage 单元测试", () => {
       />,
     );
 
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
     fireEvent.click(screen.getByRole("button", { name: /乙一/u }));
     await act(async () => { await Promise.resolve(); });
     expect(onAnswer).toHaveBeenCalledTimes(1);

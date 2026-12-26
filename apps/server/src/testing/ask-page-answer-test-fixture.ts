@@ -306,11 +306,16 @@ class FakeAskBackend {
     }));
     const emptyBlock = { status: "ok" as const, items: [], gaps: [], unrecordedCount: 0 };
     const waiting = this.overviewWaitingMode === "unavailable"
-      ? { status: "unavailable" as const, reason: "github_failed" as const }
+      ? {
+          status: "unavailable" as const,
+          gaps: [{ source: "github" as const, projectId: null, githubReason: "failed" as const }],
+        }
       : {
           status: "ok" as const,
           items: waitingItems,
-          gaps: this.overviewWaitingMode === "gaps" ? [{ source: "inboxes" as const, reason: "unreadable" as const }] : [],
+          gaps: this.overviewWaitingMode === "gaps"
+            ? [{ source: "inbox" as const, projectId: null, githubReason: null }]
+            : [],
           unrecordedCount: 0,
           beforeUpdate: [],
         };
@@ -507,7 +512,7 @@ export async function withAskPageBoard(
 const HorizontalOverflowSchema = z.object({ scrollWidth: z.number(), clientWidth: z.number() });
 
 export async function openAskPageFromOverview(page: Page, device: AskDevice, press: (t: Locator, d: AskDevice) => Promise<void>, viewAllName: RegExp): Promise<void> {
-  const overviewBtn = page.getByRole("button", { name: /进度总览|总览|Work overview/u }).filter({ visible: true }).first();
+  const overviewBtn = page.getByRole("button", { name: /^(?:总览|进度总览|返回总览|Work|Work overview|Back to overview)$/u }).filter({ visible: true }).first();
   await overviewBtn.waitFor({ state: "visible", timeout: 5_000 });
   await press(overviewBtn, device);
   const viewAll = page.getByRole("button", { name: viewAllName }).filter({ visible: true }).first();
