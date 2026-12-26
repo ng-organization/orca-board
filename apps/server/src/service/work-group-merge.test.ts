@@ -299,3 +299,39 @@ it("does not reuse a stale waiting task when PR headCommit has changed", async (
   expect(mergesDoc.tasks).toHaveLength(1);
   expect(mergesDoc.tasks[0]?.headCommit).toBe(newHead);
 });
+
+it("retries recording the waiting task once after a transient write failure and reports persistent failure clearly", async () => {
+  let failLeft = 1;
+  const { core, service, groupId } = await setupService({
+    mergePollIntervalMs: 5,
+    inspect: () => Promise.resolve(snapshot({ isInMergeQueue: false })),
+    execute: () => Promise.resolve({ ok: true, outcome: "queued", headRefOid: HEAD_SHA, usedMergeQueue: true, message: "queued" }),
+  });
+  const original = core.dispatch.setDoc?.bind(core.dispatch);
+  if (original === undefined) throw new Error("fake core has no setDoc");
+  let attempts = 0;
+  core.dispatch.setDoc = async (params) => {
+    if (params.name === WORK_GROUPS_MERGES_DOC_NAME) {
+      attempts += 1;
+      if (failLeft > 0) {
+        failLeft -= 1;
+        throw new Error("disk full");
+      }
+    }
+    return original(params);
+  };
+  const recovered = await service.mergeWorkGroup(OWNER, { groupId, pr: 42, wait: false });
+  expect(recovered.ok && recovered.output.status).toBe("waiting");
+  expect(attempts).toBe(2);
+
+  attempts = 0;
+  failLeft = 100;
+  const failed = await service.mergeWorkGroup(OWNER, { groupId, pr: 43, wait: false });
+  expect(failed.ok).toBe(false);
+  expect(attempts).toBeGreaterThanOrEqual(2);
+  if (!failed.ok) {
+    expect(failed.code).toBe("BACKEND_UNAVAILABLE");
+    expect(failed.message).toContain("already in the merge queue");
+    expect(failed.message).toContain("not being watched");
+  }
+});

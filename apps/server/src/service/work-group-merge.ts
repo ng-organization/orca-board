@@ -219,7 +219,19 @@ async function deliverImmediateMerge(
   return applyMoveMetadata(buildDirectTerminalOutput(ctx, headCommit, "merged", [], delivery), meta);
 }
 
-/** Writes down that this merge is waited on, without starting to watch it. */
+const DEFAULT_RECORD_RETRY_DELAY_MS = 250;
+const MAX_RECORD_RETRY_DELAY_MS = 2_000;
+
+function waitMs(delayMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, delayMs);
+  });
+}
+
+/**
+ * Writes down that this merge is waited on, without starting to watch it. Retries transient ledger
+ * failures so a merge that already reached the queue is not left unwatched on a single hiccup.
+ */
 async function recordWaitingMergeTask(
   deps: MergeWorkGroupDeps,
   input: MergeWorkGroupInput,
@@ -245,10 +257,35 @@ async function recordWaitingMergeTask(
     failedChecks: [],
     seenInQueue,
   };
-  const recorded = await recordSentMerge(deps.watcherDeps, task);
-  // A wait for an earlier commit of this pull request is over.
-  for (const id of recorded.dropped) deps.watcher.cancelTask(id);
-  return recorded.task;
+  const maxAttempts = Math.max(2, deps.mergeConfig.githubRetryAttempts);
+  const baseDelayMs = Math.min(deps.watcherDeps.mergePollIntervalMs ?? DEFAULT_RECORD_RETRY_DELAY_MS, DEFAULT_RECORD_RETRY_DELAY_MS);
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const recorded = await recordSentMerge(deps.watcherDeps, task);
+      // A wait for an earlier commit of this pull request is over.
+      for (const id of recorded.dropped) deps.watcher.cancelTask(id);
+      return recorded.task;
+    } catch (err: unknown) {
+      lastError = err;
+      deps.watcherDeps.logger.warn("work_group_merge_record_waiting_failed", {
+        taskId: task.id,
+        groupId: input.groupId,
+        prNumber: ctx.inspected.prNumber,
+        attempt,
+        maxAttempts,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      if (attempt < maxAttempts) {
+        await waitMs(Math.min(baseDelayMs * 2 ** (attempt - 1), MAX_RECORD_RETRY_DELAY_MS));
+      }
+    }
+  }
+  const detail = lastError instanceof Error ? lastError.message : String(lastError);
+  const where = seenInQueue ? "is already in the merge queue" : "was already sent";
+  throw new Error(
+    `PR #${String(ctx.inspected.prNumber)} (${ctx.repoSlug}) ${where}, but it is not being watched right now because recording the waiting task failed after ${String(maxAttempts)} attempts: ${detail}`,
+  );
 }
 
 function canReuseWaitingTask(
