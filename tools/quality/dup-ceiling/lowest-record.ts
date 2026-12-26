@@ -118,7 +118,11 @@ function runGit(args: readonly string[], call: GitCall): Promise<GitOutcome> {
     const timer = setTimeout(() => {
       timedOut = true;
       const killRes = killGitGroup(child);
-      if (!killRes.ok) cleanupError = killRes.reason;
+      if (!killRes.ok) {
+        cleanupError = killRes.scope === "child"
+          ? `无法收掉子进程（${killRes.reason}）`
+          : `无法收掉进程组（${killRes.reason}）`;
+      }
       child.stdout.destroy();
       child.stderr.destroy();
       settle(null);
