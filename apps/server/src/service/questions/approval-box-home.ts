@@ -1,4 +1,4 @@
-import { hasUnscrubbedHomePath } from "@orca-board/contract";
+import { buildDashedOwnHomePattern, hasUnscrubbedHomePath } from "@orca-board/contract";
 import { scrubHomePaths } from "../../adapters/path-scrubber.ts";
 import type { ParsedApprovalFrame } from "./approval-box-frame.ts";
 import { lineTerminalColumns } from "./approval-box-panel.ts";
@@ -74,6 +74,8 @@ function ownHomeEntryPattern(ownHome: string): string {
 
 function holdsOwnHome(text: string, ownHome: string): boolean {
   if (text.toLowerCase().includes(ownHome.toLowerCase())) return true;
+  const dashedPattern = buildDashedOwnHomePattern(ownHome);
+  if (dashedPattern !== null && dashedPattern.test(text)) return true;
   const relPattern = new RegExp(
     `${ownHomeEntryPattern(ownHome)}(?=[\\\\/${TOKEN_STOP}]|$)`,
     "iu",
@@ -132,6 +134,12 @@ function findHomeSpans(text: string, ownHome: string | null): readonly TextSpan[
   if (ownHome !== null) {
     const ownSpanRe = new RegExp(`${ownHomeEntryPattern(ownHome)}${PATH_TAIL}`, "iu");
     spans.push(...collectRegexSpans(text, ownSpanRe));
+    const dashedPattern = buildDashedOwnHomePattern(ownHome);
+    if (dashedPattern !== null) {
+      for (const match of text.matchAll(dashedPattern)) {
+        spans.push({ start: match.index, end: match.index + match[0].length });
+      }
+    }
   }
   return spans;
 }

@@ -1,8 +1,12 @@
 import { basename } from "node:path";
 import {
   ExecutableNameSchema,
+  FILE_URI_HOME_PATH_SOURCE,
+  POSIX_HOME_PATH_SOURCE,
   SanitizedFilePathSchema,
   SanitizedTerminalTitleSchema,
+  WINDOWS_HOME_PATH_SOURCE,
+  buildDashedOwnHomePattern,
   hasUnscrubbedHomePath,
   type ExecutableName,
   type SanitizedFilePath,
@@ -11,12 +15,9 @@ import {
 
 const ANSI_CSI_GLOBAL = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;?]*[ -/]*[@-~]`, "gu");
 const CONTROL_AND_FORMAT_GLOBAL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-const FILE_URI_HOME_GLOBAL =
-  /file:\/\/[^/\s"'`<>)}\],;:]*\/+(?:(?:home|Users)\/+[^/\s"'`<>)}\],;:]+|root(?=\/|[\s"'`<>)}\],;:]|$)|[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`<>)}\],;:]+)/giu;
-const POSIX_HOME_GLOBAL =
-  /(^|[^A-Za-z0-9_.~/-])\/+(?:(?:home|Users)\/+[^/\s"'`<>)}\],;:]+|root(?=\/|[\s"'`<>)}\],;:]|$))/gu;
-const WINDOWS_HOME_GLOBAL =
-  /(^|[^A-Za-z0-9_.~\\/-])[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`<>)}\],;:]+/giu;
+const FILE_URI_HOME_GLOBAL = new RegExp(FILE_URI_HOME_PATH_SOURCE, "giu");
+const POSIX_HOME_GLOBAL = new RegExp(POSIX_HOME_PATH_SOURCE, "gu");
+const WINDOWS_HOME_GLOBAL = new RegExp(WINDOWS_HOME_PATH_SOURCE, "giu");
 
 function escapeRegexLiteral(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -31,10 +32,15 @@ function scrubExplicitHomeDir(text: string, homeDir: string | undefined): string
     return text;
   }
   const pattern = new RegExp(
-    `${escapeRegexLiteral(normalized)}(?=[\\\\/\\s"'\\x60<>)}\\]\\x2c;:]|$)`,
+    `(?<![A-Za-z0-9_.~\\\\/-])${escapeRegexLiteral(normalized)}(?=[\\\\/\\s"'\\x60<>)}\\]\\x2c;:]|$)`,
     "gu",
   );
-  return text.replace(pattern, "~");
+  let out = text.replace(pattern, "~");
+  const dashedPattern = buildDashedOwnHomePattern(normalized);
+  if (dashedPattern !== null) {
+    out = out.replace(dashedPattern, "~");
+  }
+  return out;
 }
 
 /**

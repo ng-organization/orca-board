@@ -1,13 +1,21 @@
 import { z } from "zod";
 import type { AgentId } from "./identifiers.ts";
 import {
+  FILE_URI_HOME_PATH_SOURCE,
+  POSIX_HOME_PATH_SOURCE,
   SAFE_OPAQUE_ID_PATTERN,
+  WINDOWS_HOME_PATH_SOURCE,
+  buildDashedOwnHomePattern,
   hasControlOrFormatChars,
   hasUnscrubbedHomePath,
   isSafeOpaqueIdentifier,
 } from "./opaque-id-and-home-path.ts";
 
 export {
+  FILE_URI_HOME_PATH_SOURCE,
+  POSIX_HOME_PATH_SOURCE,
+  WINDOWS_HOME_PATH_SOURCE,
+  buildDashedOwnHomePattern,
   hasControlOrFormatChars,
   hasUnscrubbedHomePath,
   isSafeOpaqueIdentifier,
