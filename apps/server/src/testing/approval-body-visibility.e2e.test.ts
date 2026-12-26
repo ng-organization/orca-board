@@ -1524,7 +1524,7 @@ it("文件路径长到折成两行、框内高度只够露出路径和标签：�
   );
 });
 
-const VISIBLE_FIELD_BODY_LINES_JS = String.raw`(() => {
+const FIELDS_BOX_CLIP_JS = String.raw`
   const box = document.querySelector('[data-testid^="approval-dock-"] [data-fields-box="true"]');
   if (!box) throw new Error("missing fields box");
   const visual = window.visualViewport ? window.visualViewport.height : window.innerHeight;
@@ -1538,6 +1538,10 @@ const VISIBLE_FIELD_BODY_LINES_JS = String.raw`(() => {
     clipTop = Math.max(clipTop, r.top);
     clipBottom = Math.min(clipBottom, r.bottom);
   }
+`;
+
+const VISIBLE_FIELD_BODY_LINES_JS = String.raw`(() => {
+  ${FIELDS_BOX_CLIP_JS}
   return [...box.querySelectorAll(":scope > [data-field-key]")]
     .filter((el) => el.getAttribute("data-field-key") !== "file_path")
     .map((el) => el.querySelector('[data-field-value="true"]'))
@@ -1546,6 +1550,12 @@ const VISIBLE_FIELD_BODY_LINES_JS = String.raw`(() => {
       const visible = Math.max(0, Math.min(r.bottom, clipBottom) - Math.max(r.top, clipTop));
       return sum + visible / Number.parseFloat(getComputedStyle(el).lineHeight);
     }, 0);
+})()`;
+
+const LAST_FIELD_FULLY_VISIBLE_JS = String.raw`(() => {
+  ${FIELDS_BOX_CLIP_JS}
+  const last = [...box.querySelectorAll(":scope > [data-field-key]")].at(-1).getBoundingClientRect();
+  return last.height > 0 && last.top >= clipTop - 1 && last.bottom <= clipBottom + 1;
 })()`;
 
 it.each([
@@ -1635,6 +1645,81 @@ it("一项都认不出的参数（手机竖屏 390×844）：退回显示原文�
       expect(await session.card.getByTestId("question-command-text").textContent(), "原文一字不少").toBe(inputPreview);
       expect(block?.totalBodyLines ?? 0, "长原文折成多行").toBeGreaterThan(4);
       expect(block?.scrollWidth ?? Infinity, "不用左右拖").toBeLessThanOrEqual((block?.clientWidth ?? 0) + 1);
+    },
+  );
+});
+
+it.each([
+  { label: "整个文件写成空的", toolName: "Write", params: { content: "" } },
+  { label: "一行删成空的", toolName: "Edit", params: { old_string: "assertReleaseApproved(input);", new_string: "" } },
+])("$label：正文不足 4 行又有空的一段，给点允许时那一段的段名也要露全", async ({ toolName, params }) => {
+  const filePath = "/workspace/release/deploy.ts";
+  await withHookApprovalPage(
+    PHONE_PORTRAIT,
+    {
+      toolName,
+      summary: filePath,
+      command: null,
+      inputPreview: JSON.stringify({ file_path: filePath, ...params }),
+      suggestionLabel: null,
+    },
+    async ({ questionId, session }) => {
+      const samples: { readonly height: number; readonly allowed: boolean; readonly lastFieldVisible: boolean }[] = [];
+      for (const height of [520, 440, 380, 340, 300]) {
+        await setSoftKeyboard(session.page, height);
+        const { enabledAllowCount } = await inspectApprovalDock(session.page, questionId);
+        const lastFieldVisible = (await session.page.evaluate(LAST_FIELD_FULLY_VISIBLE_JS)) === true;
+        samples.push({ height, allowed: enabledAllowCount > 0, lastFieldVisible });
+      }
+      expect(samples[0], "前提：最高的那一档露全、给点").toEqual({ height: 520, allowed: true, lastFieldVisible: true });
+      expect(samples.filter((s) => s.allowed && !s.lastFieldVisible), "给点允许、却看不到那一段是空的").toEqual([]);
+    },
+  );
+});
+
+it("电脑上文件路径长到框拉到最高也露不满 4 行正文：提示回终端批，不叫人白拉窗口", async () => {
+  await withHookApprovalPage(
+    DESKTOP_NORMAL,
+    {
+      toolName: "Write",
+      summary: "写入发布构建产物清单",
+      command: null,
+      inputPreview: JSON.stringify({
+        file_path: PORTRAIT_BLOCKED_LONG_PATH.repeat(3),
+        content: SIXTY_LINE_WRITE_CONTENT,
+      }),
+      suggestionLabel: null,
+    },
+    async ({ questionId, session }) => {
+      const { enabledAllowCount, clippedNoticeText } = await inspectApprovalDock(session.page, questionId);
+      expect({ enabledAllowCount, clippedNoticeText }).toEqual({
+        enabledAllowCount: 0,
+        clippedNoticeText: COPY_TABLE.terminal_only.zh,
+      });
+    },
+  );
+});
+
+it("命令和按项分开排的参数两个框（电脑 1280×600）：各保 4 行正文，照常给点", async () => {
+  await withHookApprovalPage(
+    DESKTOP_NORMAL,
+    {
+      toolName: "Edit",
+      summary: "改发布脚本",
+      command: SIXTY_LINE_WRITE_CONTENT,
+      inputPreview: JSON.stringify({
+        file_path: "/workspace/release/deploy.ts",
+        old_string: "const line_1 = 0;",
+        new_string: SIXTY_LINE_WRITE_CONTENT,
+      }),
+      suggestionLabel: null,
+    },
+    async ({ questionId, session }) => {
+      await resizeWindowHeight(session.page, DESKTOP_NORMAL.width, 600);
+      const { enabledAllowCount, blocks } = await inspectApprovalDock(session.page, questionId);
+      expect(enabledAllowCount).toBe(1);
+      expect(blocks).toHaveLength(2);
+      expect(Math.min(...blocks.map((block) => block.visibleLines))).toBeGreaterThanOrEqual(3.95);
     },
   );
 });
