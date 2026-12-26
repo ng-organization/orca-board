@@ -4,8 +4,9 @@ import { parseJson } from "@orca-board/contract";
 import { runJscpd } from "jscpd";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { measureTestDup } from "../check-dup.ts";
 import {
-  createRecordHub, git, linkOrigin, recordOid, recordOnHub, type RecordHub,
+  createRecordHub, git, linkOrigin, plantRecord, recordOid, recordOnHub, recordText, type RecordHub,
 } from "./dup-ceiling-git-test-fixture.ts";
 import {
   buildMirrorRepo, runCheckDup, runShellLine, sampleRows, writeRepoFiles,
@@ -16,6 +17,8 @@ const PUSH_TO_MAIN = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main" 
 const FIRST_TEST = "apps/sample/src/widget.test.ts";
 const SECOND_TEST = "packages/sample/src/helper.test.ts";
 const LOOSE_FILE_THRESHOLD = 5;
+const STRICT_FILE_THRESHOLD = 0.1;
+const RECORDED_LOWEST = 0.5;
 
 const ReportSchema = z.object({ statistics: z.object({ total: z.object({ percentage: z.number() }) }) });
 const RecordSchema = z.object({ percentage: z.number() });
@@ -24,6 +27,12 @@ let box: RecordHub;
 let repo: string;
 const workDirs: string[] = [];
 
+async function writeTestThreshold(threshold: number): Promise<void> {
+  const configPath = join(repo, "tools/quality/jscpd-tests.json");
+  const config = parseJson(await readFile(configPath, "utf8"), z.record(z.string(), z.unknown()));
+  await writeFile(configPath, JSON.stringify({ ...config, threshold }), "utf8");
+}
+
 beforeEach(async () => {
   box = await createRecordHub();
   const mirror = await buildMirrorRepo();
@@ -31,9 +40,7 @@ beforeEach(async () => {
   repo = mirror.repo;
   await git(repo, ["init", "-q", "-b", "main"]);
   await linkOrigin(repo, box.hub);
-  const configPath = join(repo, "tools/quality/jscpd-tests.json");
-  const config = parseJson(await readFile(configPath, "utf8"), z.record(z.string(), z.unknown()));
-  await writeFile(configPath, JSON.stringify({ ...config, threshold: LOOSE_FILE_THRESHOLD }), "utf8");
+  await writeTestThreshold(LOOSE_FILE_THRESHOLD);
   await writeRepoFiles(repo, {
     "apps/sample/src/widget.ts": sampleRows("widgetRows", 20, 3),
     "packages/sample/src/helper.ts": sampleRows("helperRows", 20, 5),
@@ -98,4 +105,22 @@ it("扫到 0 个测试文件时拒绝写记录：非 0 退出、说明原因，�
   expect(refused.status, refused.output).not.toBe(0);
   expect(refused.output).toContain("一个测试文件都没扫到");
   expect(await recordOid(box.hub)).toBe("");
+});
+
+it("实测超过 jscpd-tests.json 阈值导致 measureTestDup 退出码非 0 时，只要不更低仍退出 0 且不推送", async () => {
+  await writeTestThreshold(STRICT_FILE_THRESHOLD);
+  const direct = measureTestDup(repo);
+  expect(direct.status).not.toBe(0);
+  expect(direct.measurement).toBeDefined();
+  expect(direct.measurement?.percentage).toBeGreaterThan(STRICT_FILE_THRESHOLD);
+  expect(direct.measurement?.percentage).toBeGreaterThan(RECORDED_LOWEST);
+
+  await plantRecord(box.hub, recordText(RECORDED_LOWEST));
+  const beforeOid = await recordOid(box.hub);
+  const result = runShellLine(RECORD_LINE, repo, PUSH_TO_MAIN);
+  expect(result.status, result.output).toBe(0);
+  expect(result.output).toContain(`这次实测 ${String(direct.measurement?.percentage)}%`);
+  expect(result.output).toContain(`不比记录里的 ${String(RECORDED_LOWEST)}% 低，记录不动。`);
+  expect(await recordOid(box.hub)).toBe(beforeOid);
+  expect(parseJson(await recordOnHub(box.hub), RecordSchema)).toEqual({ percentage: RECORDED_LOWEST });
 });
