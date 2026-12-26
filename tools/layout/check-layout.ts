@@ -45,7 +45,6 @@ export interface LayoutViolation {
 export interface LayoutCheckSource {
   readonly listTrackedFiles: () => Promise<readonly string[]>;
   readonly readTrackedFileText: (filePath: string) => Promise<string | null>;
-  /** HEAD 跟 origin/main 分叉点上那份文件的内容，那时没有这个文件给 null；不传就不跟基准比。 */
   readonly readBaselineFileText?: (filePath: string) => Promise<string | null>;
 }
 

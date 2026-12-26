@@ -14,11 +14,6 @@ import { noTodoCommentRule } from "./comments/no-todo-comment.ts";
 import { noUnboundedTestCompileRule } from "./test-rules/no-unbounded-test-compile.ts";
 import { noUnjustifiedTestModifierRule } from "./test-rules/no-unjustified-test-modifier.ts";
 
-/**
- * 与 typescript-eslint 的 CompatiblePlugin 保持一致：
- * ESLint 10 defineConfig 的通用 Plugin.rules 类型与 @typescript-eslint/utils 的
- * TSESLint.RuleModule 存在逆变差异，因此对外暴露结构兼容的插件元数据接口。
- */
 export interface LocalEslintPlugin {
   readonly meta: {
     readonly name: string;

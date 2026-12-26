@@ -3,21 +3,17 @@ import { extractStaticString, getStaticMemberName } from "../core/ast-nodes.ts";
 import { ANY_KEY } from "./value-origin-syntax.ts";
 import type { OriginTracer, ValueOrigin } from "./value-origins.ts";
 
-/** temp：系统临时目录里；repo：仓库里（含相对当前目录的路径）；unknown：看不出来。 */
 type PathRoot = "repo" | "temp" | "unknown";
 
 interface PathShape {
   readonly root: PathRoot;
-  /** 能确定的结尾文字；isOpen 表示它前面还有看不出来的部分。 */
   readonly tail: string;
   readonly isOpen: boolean;
-  /** 相对路径：单独用时算仓库里的，接在别的路径后面时跟着前面那段走。 */
   readonly isRelative: boolean;
 }
 
 export interface ModuleExport {
   readonly module: string;
-  /** 从模块到这个值经过的名字，如 ["promises", "readFile"]；default 和命名空间导入不占位。 */
   readonly path: readonly string[];
 }
 
@@ -56,7 +52,6 @@ function appendSegment(left: PathShape, right: PathShape, isResolve: boolean): P
   return appendText(appendText(left, literalShape("/")), right);
 }
 
-/** 结尾是源码扩展名（yes）、不是（no），还是看不出来（unclear）。 */
 function sourceEnding(shape: PathShape): "no" | "unclear" | "yes" {
   if (SOURCE_FILE_RE.test(shape.tail)) return "yes";
   return shape.isOpen && [".ts", ".tsx"].some((ext) => ext.endsWith(shape.tail)) ? "unclear" : "no";
@@ -64,7 +59,6 @@ function sourceEnding(shape: PathShape): "no" | "unclear" | "yes" {
 
 const COMPACT_TAILS = { no: ".other", unclear: "", yes: ".ts" } as const;
 
-/** 可能的路径太多时只留判断要用的两样：在哪个根下、结尾是不是源码。不丢掉任何一种结论。 */
 function compact(shapes: readonly PathShape[]): readonly PathShape[] {
   if (shapes.length <= MAX_SHAPES) return shapes;
   const kinds = new Map<string, PathShape>();
@@ -75,7 +69,6 @@ function compact(shapes: readonly PathShape[]): readonly PathShape[] {
   return [...kinds.values()];
 }
 
-/** 挑选条件写明了结尾：看不出来的部分按它算；写死的文字对不上非源码结尾，说明这一种不会被挑中。 */
 function withEnding(shape: PathShape, ending: string | undefined): readonly PathShape[] {
   if (ending === undefined) return [shape];
   if (SOURCE_FILE_RE.test(ending)) return [sourceEnding(shape) === "unclear" ? { ...shape, tail: ending } : shape];
@@ -83,7 +76,6 @@ function withEnding(shape: PathShape, ending: string | undefined): readonly Path
   return shape.tail.endsWith(ending) ? [shape] : [];
 }
 
-/** 每一段各有几种可能时，把组合都列出来。 */
 function combine(
   parts: readonly (readonly PathShape[])[], append: (left: PathShape, right: PathShape) => PathShape,
 ): readonly PathShape[] {
@@ -109,7 +101,6 @@ function importedModule(origin: ValueOrigin): ModuleExport | null {
   return { module, path: name === "default" ? keys : [name, ...keys] };
 }
 
-/** `require("node:fs")`、`await import("node:fs")`、`process.getBuiltinModule("node:fs")`、`vi.importActual("node:fs")`。 */
 function loadedModule(origin: ValueOrigin): ModuleExport | null {
   const { node, keys } = origin;
   const path = keys[0] === "default" ? keys.slice(1) : keys;
@@ -139,7 +130,6 @@ export class PathReader {
     this.trace = trace;
   }
 
-  /** 这个路径是不是（或拿不准是不是）仓库里的 .ts、.tsx。 */
   mayPointToRepoSource(node: TSESTree.Node): boolean {
     return this.shapesOf(node).some((shape) => {
       if (shape.root === "temp") return false;
@@ -149,7 +139,6 @@ export class PathReader {
   }
 
   private shapesOf(node: TSESTree.Node): readonly PathShape[] {
-    // `path = path + "x"` 这类自己套自己的写法：绕回来就当看不出来。
     if (this.active.has(node)) return [UNKNOWN_PATH];
     this.active.add(node);
     const shapes = this.trace(node).flatMap((origin) =>
@@ -187,7 +176,6 @@ export class PathReader {
     if (target === undefined) return [UNKNOWN_PATH];
     const targets = this.shapesOf(target).map((shape) => ({ ...shape, tail: shape.tail.replace(/[?#].*$/u, "") }));
     if (base === undefined) return targets;
-    // 基准是文件时先去掉文件名；只关心它在哪个根下，结尾由前一个参数定。
     const bases = this.shapesOf(base).map((shape) => ({ ...shape, tail: "", isOpen: true }));
     return combine([bases, targets], (left, right) => appendSegment(left, right, true));
   }
@@ -220,16 +208,11 @@ export class PathReader {
     return combine(parts, (left, right) => appendSegment(left, right, isResolve));
   }
 
-  /** 列目录拿到的名字：要接在目录后面用；withFileTypes 的 parentPath 就是那个目录。 */
   private entryShapes(dir: TSESTree.Node, keys: readonly string[]): readonly PathShape[] {
     if (keys.includes("parentPath") || keys.includes("path")) return this.shapesOf(dir);
     return [{ root: "unknown", tail: "", isOpen: true, isRelative: true }];
   }
 
-  /**
-   * 不认识的函数：对着一个路径调方法（replace 之类）算还在原来的根下、结尾不明；
-   * 参数里有临时目录就算临时的，有 .ts 结尾的就当它指向那个文件，有仓库目录的就当结果在那个目录下。
-   */
   private unknownCallShapes(node: TSESTree.CallExpression, keys: readonly string[]): readonly PathShape[] {
     if (keys.some((key) => key !== ANY_KEY)) return [UNKNOWN_PATH];
     if (node.callee.type === AST_NODE_TYPES.MemberExpression) {
@@ -263,7 +246,6 @@ function globalShapes(name: string, keys: readonly string[]): readonly PathShape
   return [isTempEnv ? TEMP_DIR : UNKNOWN_PATH];
 }
 
-/** 被调用的函数叫什么：模块里的写成 `path.join`，全局的写成 `process.cwd`；认不出给 null。 */
 function calleeName(origin: ValueOrigin): string | null {
   const exported = toModuleExport(origin);
   if (exported !== null) return [exported.module, ...exported.path].join(".");

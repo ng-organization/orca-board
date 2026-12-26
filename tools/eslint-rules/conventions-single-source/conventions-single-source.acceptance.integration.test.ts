@@ -1,8 +1,3 @@
-// #194 验收预写：第 1 条「约定只在一处定」检查。
-// 不绑规则名：同一路径下「违规写法」比「对照写法」多报出来的规则，就当作这条检查；
-// 照仓库现有 lint 规则测试的做法，用仓库真实的 eslint.config.ts、不带类型信息跑。
-// 用例表和认定办法在 conventions-single-source.acceptance-test-fixture.ts；
-// 第 2 条（全仓扫描）在 conventions-single-source.repo-scan.acceptance.e2e.test.ts。
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as contractExports from "@orca-board/contract";

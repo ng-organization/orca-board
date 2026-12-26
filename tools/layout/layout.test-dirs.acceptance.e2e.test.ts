@@ -1,8 +1,3 @@
-// #195 验收预写：第 4 条（12-08 组长改：只剩 testing/ 和 hub/sim/，acceptance/ 不再当测试目录）。
-// 依赖检查：在小的临时 git 仓库里（根配置 + tools/ + 真的 packages/host-runtime + 其余工作区包的空壳）跑 check:deps（不经 pnpm）。
-// 覆盖率：用本仓库的 vitest.config.ts、以一个只放几份源文件的临时目录为根跑覆盖率，看报告里有没有这些文件。
-// 发版打包：造一个小的发版用仓库（根上的 package.json、pnpm-workspace.yaml、pnpm-lock.yaml，各工作区包真的 package.json，
-// 真的 packages/host-runtime，其余包只放打包要求的入口空壳），用发版打包入口 prepareStagedReleaseApp 打包，看打出来的目录里有没有它们。
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -149,9 +144,6 @@ it.each(TEST_DIR_CASES)("第 4 条：覆盖率不算 $dir 里的文件（同包�
 const BOARD_INDEX_HTML =
   '<!doctype html>\n<html>\n  <body>\n    <script type="module" src="/src/index.ts"></script>\n  </body>\n</html>\n';
 
-// 发版打包还要现场打防泄露替身（app/shims/）：读根上的 .node-version，从 tools/ 里的替身入口打包，
-// 第三方依赖和 @orca-board/* 工作区包经根上的 node_modules 解析，所以把它链到本仓库已装好的 node_modules
-// （打包拷工作区目录时本就跳过 node_modules，不会进打出来的目录）。被测的两个文件最后写，不会被拷进来的源码盖掉。
 async function makeReleaseRepo(repo: string, extraFiles: Readonly<Record<string, string>>): Promise<void> {
   const dirs = await workspaceDirs();
   const rootFiles = ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", ".node-version"];

@@ -1,7 +1,6 @@
 import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
 import { extractStaticString, getObjectPropertyName, getStaticMemberName } from "../core/ast-nodes.ts";
 
-/** 成员名、数组下标，或 ANY_KEY（循环变量、动态下标：任意一个元素）。 */
 export type OriginKey = string;
 export const ANY_KEY = "*";
 
@@ -40,7 +39,6 @@ export function unwrap(node: TSESTree.Node): TSESTree.Node {
   return node;
 }
 
-/** 解构写法的下一层：每个子模式，和从外层走进去要经过的成员名（剩余参数不多走一层）。 */
 function childPatterns(pattern: TSESTree.Node): readonly (readonly [TSESTree.Node, readonly OriginKey[]])[] {
   if (pattern.type === AST_NODE_TYPES.AssignmentPattern) return [[pattern.left, []]];
   if (pattern.type === AST_NODE_TYPES.RestElement) return [[pattern.argument, []]];
@@ -58,7 +56,6 @@ function childPatterns(pattern: TSESTree.Node): readonly (readonly [TSESTree.Nod
   );
 }
 
-/** 解构写法里，从整个值走到某个名字要经过的成员名；走不到时给 null。 */
 export function patternKeys(pattern: TSESTree.Node, target: TSESTree.Node): readonly OriginKey[] | null {
   if (pattern === target) return [];
   for (const [child, keys] of childPatterns(pattern)) {
@@ -68,7 +65,6 @@ export function patternKeys(pattern: TSESTree.Node, target: TSESTree.Node): read
   return null;
 }
 
-/** 解构里给的默认值（`{ file = "x.ts" }`、`(file = "x.ts")`）。 */
 export function patternDefault(target: TSESTree.Node): TSESTree.Node | null {
   const parent = target.parent;
   return parent?.type === AST_NODE_TYPES.AssignmentPattern && parent.left === target ? parent.right : null;
@@ -125,19 +121,16 @@ function childStatements(node: TSESTree.Node): readonly TSESTree.Node[] {
   return [];
 }
 
-/** 结尾是源码扩展名，或只写了半截、前面接上别的就可能是（`"ts"`、`".test.ts"`）。 */
 function mayEndLikeSource(text: string): boolean {
   return /\.tsx?$/iu.test(text) || [".ts", ".tsx"].some((ext) => ext.endsWith(text.toLowerCase()));
 }
 
 interface EndingCheck {
-  /** 被检查的是参数本身（空），还是它的哪个成员（`entry.name` 是 ["name"]）。 */
   readonly keys: readonly OriginKey[];
   readonly ending: string;
   readonly isNegated: boolean;
 }
 
-/** `file.endsWith(".md")`、`entry.name.endsWith(".md")`；不是这种写法给 null。 */
 function toEndingCheck(node: TSESTree.Node, param: string): EndingCheck | null {
   if (node.type !== AST_NODE_TYPES.CallExpression || node.arguments.length !== 1) return null;
   const { callee, arguments: [literal] } = node;
@@ -153,7 +146,6 @@ function toEndingCheck(node: TSESTree.Node, param: string): EndingCheck | null {
   return ending !== null && isParam && !keys.includes(ANY_KEY) ? { keys, ending, isNegated: false } : null;
 }
 
-/** 条件里每个 endsWith 检查，不管是不是必须成立；用来看有没有提到源码扩展名。 */
 function allEndingChecks(node: TSESTree.Node, param: string): readonly EndingCheck[] {
   if (node.type === AST_NODE_TYPES.LogicalExpression) {
     return [...allEndingChecks(node.left, param), ...allEndingChecks(node.right, param)];
@@ -165,18 +157,12 @@ function allEndingChecks(node: TSESTree.Node, param: string): readonly EndingChe
   return check === null ? [] : [check];
 }
 
-/** 必须全都成立的条件：`a && b` 拆开，别的原样留着（`||`、取反里的不算必须成立）。 */
 function requiredConditions(node: TSESTree.Node): readonly TSESTree.Node[] {
   return node.type === AST_NODE_TYPES.LogicalExpression && node.operator === "&&"
     ? [...requiredConditions(node.left), ...requiredConditions(node.right)]
     : [node];
 }
 
-/**
- * `.filter`、`.find` 的回调写明了挑出来的元素（或它的 keys 成员）以什么结尾；看不出来给 null。
- * 非源码扩展名要必须成立、回调里又没提到源码扩展名才算；源码扩展名只要正面提到就算（可能挑中源码）。
- * 只认直接写在调用里、整个就是一个条件的回调。
- */
 export function pickedEnding(callback: TSESTree.Node | undefined, keys: readonly OriginKey[]): string | null {
   if (callback === undefined || !isFunctionNode(callback)) return null;
   const [param] = callback.params;

@@ -1,10 +1,3 @@
-// #194 验收预写：第 2 条「约定只在一处定」检查在本仓库上零报错，且除放行范围外每个源码文件都受它管。
-// 哪些规则算这条检查，和第 1 条（conventions-single-source.acceptance.integration.test.ts）同一张用例表、同一种认定，
-// 见 conventions-single-source.acceptance-test-fixture.ts。
-// 零报错扫的文件 = 单子第 2 条放行范围（tools/guard 登记、测试和夹具）以外的 apps / packages / tools 源码，
-// 再并上仓库 eslint 配置里这条检查开着的其他任何文件。ESLint 只在配置开着某条规则的文件上跑它，
-// 所以这条检查能报出东西的文件全在扫描范围里，不比整仓 lintFiles 少扫。
-// 第 2 条两项判断的口径和 ee5a63c 原测试一样，只是从 integration 档挪到 e2e 档、零报错不再放在 beforeAll 里跑。
 import { readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { ESLint } from "eslint";
@@ -78,8 +71,6 @@ async function checkIsOnFor(eslint: ESLint, absPath: string): Promise<boolean> {
   return [...checkRuleIds].some((ruleId) => isRuleOn(rules[ruleId]));
 }
 
-// 第 2 条两项都按工作区分条跑：apps、packages 下每一项一条，tools 整个一条；各条合起来正好是 apps / packages / tools 全部，
-// 每条都过就是整体过。分条只是让每条各自在 e2e 时限内跑完，不改查什么、怎么判。
 const SCAN_AREAS: readonly string[] = REPO_DIRS.flatMap((dir) =>
   dir === "tools"
     ? [dir]

@@ -1,5 +1,3 @@
-// 验收预写：用仓库真实 eslint.config.ts 查小片段：读源码规则管哪些文件、存量清单放行谁，以及去掉文件与函数行数上限（#1832）。
-// 读源码的存量清单：docs/reference/legacy-tests/source-text-read-files.json（JSON 数组，约定见 tools/quality/legacy-tests/legacy-tests.layout-check.test.ts 开头）。
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseJson } from "@orca-board/contract";

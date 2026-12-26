@@ -1,6 +1,3 @@
-// #210 验收预写：第 5 条。eslint 里写死的 contract 路径跟着搬：parse-json.ts（全仓唯一准许直接 JSON.parse 的入口）
-// 搬到哪，放行就跟到哪——在它现在的位置上直接 JSON.parse 不被拦，同一文件夹里别的文件照样被拦。
-// 用仓库真实的 eslint.config.ts、不带类型信息跑；不绑规则名：比两处报出的规则，别的文件比 parse-json.ts 多报的就是这条检查。
 import { readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { ESLint } from "eslint";

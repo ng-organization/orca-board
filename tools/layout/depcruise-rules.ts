@@ -1,10 +1,6 @@
 import type { IForbiddenRuleType } from "dependency-cruiser";
 import { OPENED_LAYOUT_BLOCKS } from "./opened-blocks.ts";
 
-/**
- * 整个仓库通用的测试专用目录正则（testing/）：
- * 无论所属块是否打开，正式代码一律禁止引用这些目录下的任何文件。
- */
 export const TEST_DIR_PATH_PATTERN = "(?:^|/)testing/";
 
 const TEST_FILE_EXEMPT_PATTERN =
@@ -14,18 +10,11 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-/**
- * 照决定第 70 条（docs/adr/0029-claude-statusline-session-quota.md）：
- * packages/host-runtime 仅允许以下两个状态栏桥接文件使用 node:child_process。
- */
 export const HOST_RUNTIME_SUBPROCESS_ALLOWLIST = [
   "packages/host-runtime/src/claude-statusline/bridge.ts",
   "packages/host-runtime/src/claude-statusline/bridge-quota-dump.ts",
 ] as const;
 
-/**
- * ADR 0012「程序内部」：packages/host-runtime 不准连数据库和联网。
- */
 export const HOST_RUNTIME_CAPABILITY_RULE: IForbiddenRuleType = {
   name: "host-runtime-no-subprocess-network-db",
   severity: "error",
@@ -64,7 +53,6 @@ export const HOST_RUNTIME_CAPABILITY_RULES: readonly IForbiddenRuleType[] = [
   HOST_RUNTIME_SUBPROCESS_RULE,
 ];
 
-/** 流水账只记已经发生的事；要判断现状得读现有的文档。 */
 export const WORK_JOURNAL_RULE: IForbiddenRuleType = {
   name: "work-journal-is-history-only",
   severity: "error",

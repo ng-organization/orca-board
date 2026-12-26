@@ -1,8 +1,3 @@
-// 验收预写：orca/no-source-text-read-in-test 的正反例（目标第 3、4 条）。
-// 约定：规则在 tools/eslint-rules/index.ts 登记为 "no-source-text-read-in-test"，报错编号 "noSourceTextReadInTest"，每处读取报一次；
-// 只靠语法树判断，不依赖类型信息。规则只管「读的是不是仓库里的 .ts/.tsx」，哪些目录要查、存量清单放行谁由 eslint.config.ts 定
-// （见同目录 test-rules.source-text-and-length.integration.test.ts）。
-// 从插件里按名字现取：规则还没登记时换成什么都不报的空规则，反例逐条变红。
 import type { TSESLint } from "@typescript-eslint/utils";
 import { createRuleTester } from "../../testing/fixtures/rule-tester.ts";
 import { createOrcaRule } from "../core/rule-creator.ts";

@@ -1,7 +1,3 @@
-// #1144 验收预写：「约定只在一处定」验收夹具 createCheckOnlyEslint 不再交给 ESLint 自己去磁盘找 eslint.config.ts、
-// 再用 jiti 在整次运行共用、开跑时为空的 TMPDIR 下冷转译整串 TS 配置（CI 上 moved-packages 首条用例撞 5s 超时的根因），
-// 改为和 tools/testing/fixtures/eslint-runner.ts 一样复用进程里已加载的仓库配置（overrideConfigFile: true + baseConfig）。
-// 同时零放松：只跑这条检查的 eslint 对每条违规照样报、对定它的包里照样不报，报出的每一条和整仓语法级 eslint 逐条一致。
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,7 +19,6 @@ import {
 const REPO_ESLINT_CONFIG = join(REPO_ROOT, "eslint.config.ts");
 const OUTSIDE_PATH = "apps/server/src/conventions-sample.ts";
 const OWNERS: readonly OwnerPackage[] = ["host-runtime", "contract", "leak-scan"];
-// createCheckOnlyEslint 按规则集缓存实例；多带一个仓库里不存在的规则名，拿到一份从没检查过的新实例，实际跑哪些规则不变。
 const FRESH_INSTANCE_MARKER = "orca/fresh-instance-marker-1144";
 
 const reference = createSyntaxOnlyRepoEslint();

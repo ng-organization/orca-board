@@ -1,8 +1,3 @@
-// #194 验收预写的共用夹具：第 1 条的 24 种违规用例，和「哪些规则算这条检查」的认定办法。
-// 第 1 条（conventions-single-source.acceptance.integration.test.ts）和第 2 条
-// （conventions-single-source.repo-scan.acceptance.e2e.test.ts）共用这一张表、这一种认定，两边认出的是同一组规则。
-// 不绑规则名：同一路径下「违规写法」比「对照写法」多报出来的规则，就当作这条检查；
-// 照仓库现有 lint 规则测试的做法，用仓库真实的 eslint.config.ts、不带类型信息跑。
 import { join } from "node:path";
 import type { ESLint, Linter } from "eslint";
 import { REPO_ROOT, createSyntaxOnlyRepoEslint, warmRepoEslint } from "../../testing/fixtures/eslint-runner.ts";
@@ -96,10 +91,6 @@ export interface CaseOutcomes {
   readonly checkRuleIds: ReadonlySet<string>;
 }
 
-/**
- * 各测试文件都在 beforeAll 里调它；末尾顺带把只跑这条检查的 eslint 热好，
- * 首次配置归一化的耗时就不会落进第一条用例。
- */
 export async function collectCaseOutcomes(): Promise<CaseOutcomes> {
   const eslint = createSyntaxOnlyRepoEslint();
   const outcomes = new Map<string, CaseOutcome>();

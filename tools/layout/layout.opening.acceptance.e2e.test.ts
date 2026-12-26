@@ -1,5 +1,3 @@
-// #195 验收预写：第 1、5 条（按块打开）。本文件三条都在临时小工作区里用仓库真实规则跑：
-// 前两条跑进程内检查（不反复拷贝 tools/），第三条起子进程跑真实的 check:layout。
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -37,8 +35,6 @@ async function pickUnopenedBlock(repo: string, candidates: readonly string[]): P
 const MOD = "export const VALUE = 1;\n";
 const UNOPENED_CANDIDATES = ["packages/outbound-args", "packages/leak-scan", "packages/contract", "apps/cli", "apps/board", "apps/server"];
 
-// 第 1 条的「主干（本仓库现状）上 check:layout 和 check:deps 零报错」删掉了（重复）：整仓零报错现在由
-// CI 的 static 任务盯着，每个 PR 和合并队列都跑这两条命令本身（.github/workflows/ci.yml）。
 
 it("第 1 条：host-runtime 已打开——components/ 放进 host-runtime 变红；同样放进没打开的 apps/server 不查、照样绿", async () => {
   const small = await createSmallLayoutRepo({ prefix: WORK_PREFIX, includeHostRuntime: true });
@@ -67,10 +63,6 @@ it("第 5 条：照 host-runtime 那行在已打开块清单里加一行，新�
   expect(after.output).toContain(`${block}/src/sample-utils`);
 });
 
-// 验收打回（#248 标准 2「反例探针改用小样本目录的：用的仍是仓库真实的规则配置」）：
-// 上面第 5 条把清单当参数交给进程内的 checkLayout，不再经过真实 check:layout 自己读 tools/layout/opened-blocks.ts 那一步。
-// 复现：把 tools/layout/block-layout-check.ts 的默认清单换成写死的一份（真实检查不再读清单文件），
-// 主干上的第 5 条变红，本 PR 的第 5 条照样绿。这一条在小样本目录里直接跑 package.json 里真实的 check:layout 那一行。
 interface RealRun {
   readonly code: number;
   readonly output: string;
