@@ -8,12 +8,13 @@ import { TerminalKeyBar } from "../input/TerminalKeyBar.tsx";
 import { useTerminalKeyboardOpen } from "../input/use-terminal-keyboard-open.ts";
 import { PlainTerminalMenu } from "./PlainTerminalMenu.tsx";
 
-export const TerminalInputPausedContext = createContext<boolean>(false);
 import {
   createOrpcTerminalScreenStreamAdapter,
   type TerminalScreenStreamAdapter,
 } from "./terminal-screen-stream.ts";
 import { useLiveTerminalStream } from "./use-live-terminal-stream.ts";
+
+export const TerminalInputPausedContext = createContext<boolean>(false);
 
 export interface TerminalScreenViewProps {
   readonly locale: Locale;
