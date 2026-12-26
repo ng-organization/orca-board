@@ -598,11 +598,11 @@ const LONG_BADGES = [
   { name: "查不到", status: 500, body: { error: "INTERNAL_ERROR" } },
 ] as const;
 
-/** 角标盖掉了自己图标面积的几成、压没压到自己的字、压到了旁边哪几个按钮的图标或字。 */
+/** 角标盖掉了自己图标面积的几成、压没压到自己的字、压到了旁边哪几个按钮的图标或字、伸没伸出这条底栏。 */
 async function measureBadge(page: Page, spot: keyof typeof BARS) {
   await page.locator(`${BARS[spot]} [data-testid="overview-waiting-badge"]`).filter({ visible: true }).waitFor({ state: "visible" });
   await settleMotion(page);
-  return z.object({ iconCovered: z.number(), coversLabel: z.boolean(), neighbours: z.array(z.string()) }).parse(await page.evaluate(`((selector) => {
+  return z.object({ iconCovered: z.number(), coversLabel: z.boolean(), neighbours: z.array(z.string()), outsideBar: z.boolean() }).parse(await page.evaluate(`((selector) => {
     const nav = [...document.querySelectorAll(selector)].find((el) => el.checkVisibility());
     const badge = nav.querySelector('[data-testid="overview-waiting-badge"]');
     const button = badge.closest("button");
@@ -615,20 +615,42 @@ async function measureBadge(page: Page, spot: keyof typeof BARS) {
       neighbours: [...nav.querySelectorAll("button")].filter((other) => other !== button)
         .filter((other) => area(other.querySelector("svg").getBoundingClientRect()) > 1 || area(other.querySelector("span").getBoundingClientRect()) > 1)
         .map((other) => other.dataset.testid),
+      outsideBar: b.left < nav.getBoundingClientRect().left - 0.5 || b.right > nav.getBoundingClientRect().right + 0.5,
     };
   })(${JSON.stringify(BARS[spot])})`));
 }
 
-/** 这一条底栏在 320 和 390 宽上角标的毛病，一处一句；没有就是空的。 */
+/** 对话页三条杠上的件数：离图标几 px（横竖取大的），盖没盖住图标。 */
+async function triggerCountProblems(page: Page, what: string): Promise<readonly string[]> {
+  await page.getByTestId("mobile-drawer-waiting-count").filter({ visible: true }).waitFor({ state: "visible" });
+  await settleMotion(page);
+  const { gap, covered } = z.object({ gap: z.number(), covered: z.boolean() }).parse(await page.evaluate(`(() => {
+    const trigger = [...document.querySelectorAll('[data-testid="mobile-drawer-trigger"]')].find((el) => el.checkVisibility());
+    const icon = trigger.querySelector("svg").getBoundingClientRect();
+    const count = trigger.querySelector('[data-testid="mobile-drawer-waiting-count"]').getBoundingClientRect();
+    const dx = Math.max(count.left - icon.right, icon.left - count.right);
+    const dy = Math.max(count.top - icon.bottom, icon.top - count.bottom);
+    return { gap: Math.max(dx, dy), covered: dx < -0.5 && dy < -0.5 };
+  })()`));
+  return [
+    ...(gap > 4 ? [`${what} 三条杠：件数离图标 ${gap.toFixed(1)}px，没贴着`] : []),
+    ...(covered ? [`${what} 三条杠：件数盖住了图标`] : []),
+  ];
+}
+
+/** 这一条底栏在 320、375、390 宽上角标的毛病，一处一句；没有就是空的。 */
 async function badgeProblems(page: Page, spot: keyof typeof BARS, what: string): Promise<readonly string[]> {
   const problems: string[] = [];
-  for (const width of [320, 390]) {
+  for (const width of PHONE_WIDTHS) {
     await page.setViewportSize({ width, height: PHONE.height });
-    const { iconCovered, coversLabel, neighbours } = await measureBadge(page, spot);
+    const { iconCovered, coversLabel, neighbours, outsideBar } = await measureBadge(page, spot);
     const where = `${what} ${String(width)} ${spot}`;
     if (iconCovered > 0.25) problems.push(`${where}：角标盖掉了图标的 ${String(Math.round(iconCovered * 100))}%`);
     if (coversLabel) problems.push(`${where}：角标压到字`);
     if (neighbours.length > 0) problems.push(`${where}：角标压到旁边的 ${neighbours.join("、")}`);
+    if (outsideBar) problems.push(`${where}：角标伸出底栏`);
+    // 角标把别的按钮挤窄时，字会挤出自己的按钮、跟旁边的字叠在一起：四个按钮整排再量一遍。
+    expectFourButtonsFit(await measureFourButtonBar(page, spot), where);
   }
   await page.setViewportSize(PHONE);
   return problems;
@@ -641,12 +663,13 @@ async function phoneBadgeProblems(page: Page, what: string): Promise<readonly st
   const collapsed = page.locator('[data-testid="project-list"] [data-testid^="project-row-"] [aria-expanded="false"]');
   if ((await collapsed.count()) > 0) await collapsed.first().tap();
   await page.getByText("worker-asker", { exact: true }).filter({ visible: true }).first().tap();
+  const onTrigger = await triggerCountProblems(page, what);
   await page.getByTestId("mobile-drawer-trigger").tap();
   await drawerBar(page).waitFor({ state: "visible" });
-  return [...onPage, ...await badgeProblems(page, "drawer", what)];
+  return [...onPage, ...onTrigger, ...await badgeProblems(page, "drawer", what)];
 }
 
-it("打回：手机 320 和 390，件数角标写得最长时也不盖住图标和字、不压旁边的按钮，列表页和抽屉都一样", async () => {
+it("打回：手机 320、375、390，件数角标写得最长时也不盖住图标和字、不压旁边的按钮、不把哪个按钮的字挤出去，列表页和抽屉都一样；三条杠上的件数贴着图标", async () => {
   const { openPage } = getWorld();
   const problems: string[] = [];
   // 一次量完：中英文各开一页，每种长写法换一次应答。
