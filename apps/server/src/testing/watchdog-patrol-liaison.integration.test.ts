@@ -2,7 +2,7 @@
 // 开机无工作组也巡检、父链跳过 bash 底座、去重与恢复后重叫、重启不漏推、SessionEnd 区分退出原因。
 import { afterEach, expect, it } from "vitest";
 import {
-  MIN, NOW, agyAt, baseShellAt, bootPatrolRig, claudeAt, hasForbiddenStepOneAction,
+  MIN, NOW, PROJECT_ID, agyAt, baseShellAt, bootPatrolRig, claudeAt, hasForbiddenStepOneAction,
   herdrStatus, liaisonAt, postSessionEnd, pushTexts, readPatrolStatus, stopWatchdogScenes, waitNextPatrolRound, waitUntil, writeProductRoster,
 } from "./watchdog-patrol-test-fixture.ts";
 import { AGY_WORKING, claudeBashApproval } from "./watchdog-screens-1168-test-fixture.ts";
@@ -134,7 +134,7 @@ it("父链只认 AI、跳过只跑 bash 的底座：负责人停在确认框上�
   const rig = await bootPatrolRig({
     toml: FAST_TOML,
     terminals: [
-      liaisonAt("t-liaison", { status: herdrStatus("working", "claude-code"), statusMs: NOW - MIN }),
+      liaisonAt("t-liaison", { project: PROJECT_ID, status: herdrStatus("working", "claude-code"), statusMs: NOW - MIN }),
       baseShellAt("t-base"),
       claudeAt("t-lead", {
         parent: "t-base",
