@@ -1,4 +1,5 @@
 import { WorkGroupRosterDocSchema, workGroupRosterDocName } from "@orca-board/contract";
+import { loadOrchestrationConfig } from "@orca-board/host-runtime";
 import { afterEach, expect, it } from "vitest";
 import { fakeHcExecResult } from "../adapters/herdr-exec-test-fixture.ts";
 import type { HerdrTerminal } from "../adapters/herdr-types.ts";
@@ -59,6 +60,7 @@ it.each([
 });
 
 it("状态提醒那一条没送到手机：不算报过，巡检照样推", async () => {
+  const waitMinutes = (await loadOrchestrationConfig({ localOverrideToml: FAST_TOML })).limits.parentWaitMinutes;
   const rig = await bootPatrolRig({
     toml: FAST_TOML,
     terminals: [claudeAt("t-solo", { labels: { "orca.name": "solo-lost" } })],
@@ -73,7 +75,16 @@ it("状态提醒那一条没送到手机：不算报过，巡检照样推", asyn
   await waitUntil(() => { expect(rig.inbox.requests).toHaveLength(1); }, "等待状态提醒那一条发出、被推送服务拒绝");
   rig.inbox.script(201);
   patrolMayRead.resolve(undefined);
+  await waitNextPatrolRound(rig.server);
+  await waitNextPatrolRound(rig.server);
+  expect(rig.inbox.requests).toHaveLength(1);
+  rig.advanceMinutes(waitMinutes - 0.5);
+  await waitNextPatrolRound(rig.server);
+  expect(rig.inbox.requests).toHaveLength(1);
+  rig.advanceMinutes(0.5);
   await waitUntil(() => { expect(rig.inbox.requests).toHaveLength(2); }, "等待巡检补推");
+  await waitNextPatrolRound(rig.server);
+  expect(rig.inbox.requests).toHaveLength(2);
 });
 
 it("巡检中途新登记的成员，终端还活着：角色临时目录不许删", async () => {
