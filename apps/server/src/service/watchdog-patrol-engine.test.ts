@@ -482,3 +482,40 @@ it("第 134 条：产品帮手停在信任框、额度框上，先叫上级，�
   expect(await pushedAfter(5)).toEqual(["helper-trust", "helper-quota"]);
   expect(await pushedAfter(6)).toHaveLength(2);
 });
+
+it("没动静报过以后，同一次状态里又停在额度框：具体原因照样再报", async () => {
+  const terminal = claudeTerminal("t-solo", { argv: ["agy"], status: { state: "working", app: "agy" }, labels: { "orca.name": "solo-then-quota" } });
+  const state = createWatchdogPatrolState();
+  const pushes: WatchdogPushNotice[] = [];
+  await runWholeMachinePatrol(makeDeps({ nowMs: NOW, state, pushes }).deps, [terminal], []);
+  await runWholeMachinePatrol(makeDeps({ nowMs: NOW + MIN, state, pushes, screens: { "t-solo": AGY_QUOTA_BOX } }).deps, [terminal], []);
+  expect(pushes.map((push) => push.reasonKind)).toEqual(["silent_timeout", "quota_prompt"]);
+});
+
+it("停下等自己的后台：没动静报过以后有过新输出、又没动静满一小时，再报一次；没有新输出不再报", async () => {
+  const terminal = claudeTerminal("t-parked", {
+    status: { state: "done", app: "claude-code" }, status_ms: NOW - 61 * MIN, labels: { "orca.name": "parked" },
+    records: { bg1: { state: "working", app: "claude-code", title: "pnpm test" } },
+  });
+  const state = createWatchdogPatrolState();
+  const pushes: WatchdogPushNotice[] = [];
+  const patrolAt = (nowMs: number, activeMs: number): Promise<number> =>
+    runWholeMachinePatrol(makeDeps({ nowMs, state, pushes, agents: [{ address: "t-parked", lastActivityAt: iso(activeMs) }] }).deps, [terminal], []);
+  await patrolAt(NOW, NOW - 61 * MIN);
+  await patrolAt(NOW + MIN, NOW - 61 * MIN);
+  expect(pushes).toHaveLength(1);
+  await patrolAt(NOW + 70 * MIN, NOW + 5 * MIN);
+  expect(pushes).toHaveLength(2);
+});
+
+it("在干活时报过额度，随后状态才变成出错、带上新的时刻：算同一次，不再推", async () => {
+  const labels = { "orca.name": "quota-late-error" };
+  const screens = { "t-solo": AGY_QUOTA_BOX };
+  const state = createWatchdogPatrolState();
+  const pushes: WatchdogPushNotice[] = [];
+  const working = claudeTerminal("t-solo", { argv: ["agy"], status: { state: "working", app: "agy" }, status_ms: NOW - MIN, labels });
+  const failed = { ...working, status: { state: "error", app: "agy", msg: "quota exhausted" }, status_ms: NOW + MIN } as const;
+  await runWholeMachinePatrol(makeDeps({ nowMs: NOW, state, pushes, screens }).deps, [working], []);
+  await runWholeMachinePatrol(makeDeps({ nowMs: NOW + 2 * MIN, state, pushes, screens }).deps, [failed], []);
+  expect(pushes.map((push) => push.reasonKind)).toEqual(["quota_prompt"]);
+});

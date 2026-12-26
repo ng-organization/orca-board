@@ -307,3 +307,43 @@ it("skips read inbox entries and does not replay them after supervisor restart",
     restarted.close();
   }
 });
+
+it("额度用完自动换了负责人：新负责人是另一个终端，一起来就停在确认框上照样叫醒对接", async () => {
+  const base = new FakeWorkGroupCore("/tmp/fake-supervisor-relaunched");
+  const clock = createFakeClock();
+  const core = new SupervisorCore(base, clock);
+  await base.addTerminal("t1", { "orca.role": "lead", "orca.name": "lead-old", "orca.account": "acct-alpha" });
+  await base.addTerminal("t9", { "orca.role": "liaison" });
+  base.writeDocDirect("owg-index", { groups: [GROUP_A] });
+  base.writeDocDirect(workGroupRosterDocName(GROUP_A), makeRoster(GROUP_A, PROJECT_A, "m1:t1"));
+  const devices = new SpawnCore(base);
+  const herdrClient = { ...core.client, execOnMachine: (params: RemoteExecParams) => devices.client.execOnMachine(params) };
+  const told: string[] = [];
+  const herdrDispatch: HerdrDispatchPort = {
+    ...core.dispatch,
+    writeFile: (params) => devices.dispatch.writeFile?.(params) ?? Promise.reject(new Error("fake devices have no file.write")),
+    sendToTerminal: (params) => { told.push(`${params.terminal} ${params.text}`); return core.dispatch.sendToTerminal(params); },
+  };
+  const board = createMemoryBoard(herdrClient, NOOP_LOGGER);
+  onTestFinished(() => board.close());
+  const supervisor = new WorkGroupSupervisor({
+    herdrClient, herdrDispatch, boardService: STUB_BOARD, store: STUB_STORE,
+    authService: board.authService, getApiBaseUrl: () => "local-api",
+    cleanupTracker: new WorkGroupCleanupTracker({ herdrClient, authService: board.authService, logger: NOOP_LOGGER }),
+    roles: ROLES, aiPrograms: AI_PROGRAMS, accountBindings: BINDINGS, enablePeriodicPatrol: false,
+    getLocalCoreId: () => "hub-core-id", logger: NOOP_LOGGER, now: clock.now,
+  });
+  onTestFinished(() => { supervisor.close(); });
+  supervisor.setOwnerPush(() => Promise.resolve(true));
+  core.setScreen("t1", "Wait until quota resets (in 2h).");
+  await core.setStatus("t1", "blocked");
+  await supervisor.patrol({ includeMainAhead: false });
+  const newAddr = core.runs[0]?.address ?? "";
+  expect(told.join("\n")).toContain("quota_relaunched");
+
+  clock.advanceMinutes(1);
+  core.setScreen(newAddr, "");
+  await core.setStatus(newAddr, "blocked");
+  await supervisor.patrol({ includeMainAhead: false });
+  expect(told.filter((line) => line.startsWith("t9 [orca:watchdog]") && line.includes(newAddr))).toHaveLength(1);
+});
