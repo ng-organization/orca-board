@@ -1,6 +1,3 @@
-// #751 验收测试用：按「合并队列（merge_group）事件」读、求值、试跑 .github/workflows/*.yml。
-// 只认 GitHub 公开的事件字段和工作流语法，不依赖工人尚未写出的内部文件名或函数名。
-// steps.<id>.outputs.* 一律当空值：merge_group 下要用的基准 SHA 须直接取自 github.event.merge_group.*。
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,7 +42,6 @@ const WorkflowSchema = z.object({
   jobs: z.record(z.string(), JobSchema),
 });
 
-/** #617 的验收测试在这两个结构上加 needs、strategy、timeout-minutes 等字段复用。 */
 export { StepSchema as WorkflowStepSchema, JobSchema as WorkflowJobSchema };
 export type WorkflowStep = z.infer<typeof StepSchema>;
 export type WorkflowJob = z.infer<typeof JobSchema>;
@@ -72,7 +68,6 @@ export function loadAllWorkflows(): readonly LoadedWorkflow[] {
     .map((name) => loadWorkflow(`${WORKFLOW_DIR}/${name}`));
 }
 
-/** 按 GitHub 回报的检查名（job.name，没有就用 job id）找 job。 */
 export function findJobsByCheckName(wf: LoadedWorkflow, checkName: string): readonly WorkflowJob[] {
   return Object.entries(wf.workflow.jobs)
     .filter(([jobId, job]) => (job.name ?? jobId) === checkName)
@@ -118,12 +113,10 @@ function evaluate(expr: string, env: Env): unknown {
   return evaluateExpression(expr, mergeGroupContext(env));
 }
 
-/** 把文本里的 ${{ ... }} 按 merge_group 事件换成值（GitHub 运行前做的同一件事）。 */
 export function interpolateUnderMergeGroup(text: string, env: Env = {}): string {
   return text.replace(/\$\{\{([\s\S]*?)\}\}/gu, (slot: string) => toText(evaluate(slot.slice(3, -2), env)));
 }
 
-/** if / continue-on-error 这类条件在 merge_group 事件下是否为真；未写时取 fallback。 */
 export function conditionUnderMergeGroup(cond: string | boolean | number | undefined, fallback: boolean): boolean {
   if (cond === undefined) return fallback;
   if (typeof cond !== "string") return isTruthy(cond);
@@ -156,11 +149,9 @@ const STUB_SCRIPT = [
 export interface StepRunResult {
   readonly exitCode: number | null;
   readonly stderr: string;
-  /** 每次调用 pnpm / node / npx 记一条：[命令名, ...参数]。 */
   readonly calls: readonly (readonly string[])[];
 }
 
-/** 在 bash 里按 merge_group 事件真跑一步的 run 脚本；pnpm / node / npx 换成只记参数的替身。 */
 export function runStepUnderMergeGroup(wf: LoadedWorkflow, job: WorkflowJob, step: WorkflowStep): StepRunResult {
   const work = mkdtempSync(join(tmpdir(), "orca-acceptance-751-"));
   try {

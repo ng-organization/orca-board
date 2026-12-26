@@ -1,5 +1,3 @@
-// #1606 打回的测试：照 GitHub 的办法把 sync-pr-edit-ci.yml 的条件和环境变量算出来，真跑那一步的命令，
-// 看它最后有没有向 GitHub 请求重跑。接口全在子进程里换成假的，不连外网。
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -54,7 +52,6 @@ const CI_JOBS = [
   { id: 2, run_id: CI_RUN.id, name: "bug-regression", status: "completed", conclusion: "skipped", steps: [] },
 ];
 
-/** 子进程一启动就换掉 fetch：读的照表回，写的只记到标准错误里。返回它要用的 NODE_OPTIONS。 */
 function fakeGitHubImport(bodyNow: string): string {
   const issue = (number: number, label: string): unknown => ({
     number,
@@ -91,7 +88,6 @@ function loadWorkflow(file: string): z.infer<typeof WorkflowSchema> {
   return WorkflowSchema.parse(parseYaml(readFileSync(join(REPO_ROOT, ".github/workflows", file), "utf8")));
 }
 
-/** 收到一次编辑事件以后，工作流请求重跑了哪几遍。 */
 async function rerunsAfterEdit(bodyNow: string, changes: unknown): Promise<readonly string[]> {
   const workflow = loadWorkflow("sync-pr-edit-ci.yml");
   const context = {

@@ -1,14 +1,3 @@
-// #751 验收预写：验收标准 1、2。标准 3（单下写清考虑过的做法）是工单文字，不在这里测。
-// 只读真仓库的 .github/workflows/*.yml，按 GitHub 合并队列 merge_group 事件求值 if / ${{ }}，
-// 并在 bash 里真跑相关步骤（pnpm / node / npx 换成只记参数的替身）；不联网、不碰 GitHub 远端设置。
-// 约定（内部文件名、函数名随工人定）：
-//   - 三项必过检查按 GitHub 回报的检查名认：check（ci.yml）、gitleaks（secrets.yml）、
-//     guard（某个触发含 merge_group 的工作流；pr-policy-guard.yml 受仓库 Actions Policy 限制只能留 pull_request_target）。
-//   - merge_group 下 check:decisions / check:glossary 收到的 --base 须正好是 github.event.merge_group.base_sha；
-//     取值写在该步或上层的 env / run 里，不经别的步骤 outputs 中转（测试把 steps.*.outputs.* 当空值）。
-//   - merge_group 下的 guard job 只能检出主干：checkout 的 ref 解析后是 main 或 refs/heads/main
-//     （例如 github.event.merge_group.base_ref）。不写 ref 会检出合并队列临时提交；
-//     merge_group.base_sha 对排在后面的组是前一组的临时提交。两者都含 PR 代码。
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -49,8 +38,6 @@ const REQUIRED_CI_SCRIPTS = [
   "check:workflows",
   "check:style-tokens",
 ] as const;
-// #1107：这两个 job 的步骤本来就只在 pull_request 下执行，merge_group 的 PR 策略由 merge-group-guard.yml 在主干信任根上执行。
-// #1256：warm-cache 只在合进主干时存缓存，不跑任何检查和测试。
 const NOT_IN_QUEUE_JOBS: ReadonlySet<string> = new Set(["pr-guard", "bug-regression", "warm-cache"]);
 const READONLY_LEVELS: ReadonlySet<string> = new Set(["read", "none"]);
 const PINNED_USES_RE = /^[^/\s@]+\/[^\s@]+@[0-9a-f]{40}$/u;
@@ -67,7 +54,6 @@ const TEST_PROJECTS = ["unit", "integration", "e2e"] as const;
 const STATIC_STEPS = new Set(loadCi().jobs["static"]?.steps.flatMap((step) => step.run ?? []));
 const STATIC_RUNS = stepsRunWhenGreen(loadCi(), "static", "merge-group");
 
-/** static 的步骤条件要看前面步骤的结果，单看判不出来，只认全绿走一遍时真跑到的；别的步骤照条件判。 */
 function stepRunsUnderMergeGroup(step: WorkflowStep): boolean {
   if (step.run !== undefined && STATIC_STEPS.has(step.run)) return STATIC_RUNS.has(step.run);
   return conditionUnderMergeGroup(step.if, true);
@@ -162,8 +148,6 @@ function reachableJobsFromCheck(wf: LoadedWorkflow): { problems: string[]; jobs:
     const job = wf.workflow.jobs[id];
     if (job === undefined) problems.push(`${wf.path} 的 needs 引用了不存在的 job ${id}`);
     else if (!conditionUnderMergeGroup(job.if, true)) {
-      // #1107：只有 PR 专属 job（pr-guard / bug-regression）和只存缓存的 warm-cache 可在 merge_group 下被 job 级 if 跳过，且它不得带任何必过脚本；
-      // 必过检查是否仍被别的 job 照跑，由调用方的逐脚本覆盖核对兜底，check 对这几个 job 的事件感知核对在 #1107 验收测试里守死。
       if (!NOT_IN_QUEUE_JOBS.has(id) || job.steps.some((s) => REQUIRED_CI_SCRIPTS.some((script) => invokesScript(s.run, script)))) {
         problems.push(`job ${id} 在 merge_group 下被 if 跳过（跳过的必过检查会被当成通过）`);
       }
@@ -180,7 +164,6 @@ function testProjectCoverageProblems(jobs: readonly WorkflowJob[]): string[] {
   return TEST_PROJECTS.filter((p) => !runs.some((s) => new RegExp(`--project(?:=|\\s+)${p}(?=$|[\\s;&|)"'])`, "u").test(s.run ?? ""))).map((p) => `pnpm run test 未覆盖 project ${p}`);
 }
 
-/** 在 merge_group 下真跑 ci.yml check 及其上游 job 里调用该脚本的步骤，收集它收到的 --base。 */
 function basesUnderMergeGroup(script: string): { failures: string[]; bases: (string | null)[] } {
   const ci = loadWorkflow(CI);
   const { problems, jobs } = reachableJobsFromCheck(ci);

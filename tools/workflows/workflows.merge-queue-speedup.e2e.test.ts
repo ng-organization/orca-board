@@ -1,5 +1,3 @@
-// #1107 验收预写测试：覆盖 ADR、ci.yml 消除空转任务与解除串行阻塞、
-// check 门禁事件感知 fail-closed、PR 并发去重，以及检查与测试一条不少、策略合规。
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -57,7 +55,6 @@ function makeScope(
   return { scenario, needs, matrix: {}, strategy: {}, steps: {}, env: {}, status: statusFromResults(results) };
 }
 
-/** 真跑 check 步骤，并允许注入 pr-guard.outputs（模拟 is_bug=true / false）。 */
 function runGateWithOutputs(
   scenario: ScenarioName,
   results: Readonly<Record<string, NeedResult>>,

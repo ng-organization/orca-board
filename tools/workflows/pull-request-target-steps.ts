@@ -186,9 +186,6 @@ function checkStepRunCommands(params: {
   }
 }
 
-/**
- * 对 pull_request_target 工作流 job 的全部步骤执行严格白名单校验（uses、with、run、shell）。
- */
 export function checkPullRequestTargetSteps(
   filePath: string,
   jobId: string,
