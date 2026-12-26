@@ -22,7 +22,7 @@ const CONTAINER_VARIANT_CLASS: Readonly<Record<NonNullable<DetailedErrorAlertPro
 };
 
 const ACTION_BUTTON_CLASS =
-  "inline-flex min-h-8 shrink-0 cursor-pointer appearance-none items-center gap-1.5 rounded-md border border-danger-border bg-bg-surface px-2 py-1 font-sans text-caption leading-tight font-medium whitespace-nowrap text-danger-fg transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
+  "inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer appearance-none items-center gap-1.5 rounded-md border border-danger-border bg-bg-surface px-2 py-1 font-sans text-caption leading-tight font-medium whitespace-nowrap text-danger-fg transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent lg:min-h-8 lg:min-w-0";
 
 function ErrorCircleIcon(): ReactElement {
   return (

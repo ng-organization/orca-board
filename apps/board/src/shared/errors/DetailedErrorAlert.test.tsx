@@ -34,13 +34,13 @@ it("renders step label, retryability, error ID, collapsible brief reason, and er
   const alert = screen.getByTestId("detailed-alert");
   expect(alert.getAttribute("role")).toBe("alert");
   expect(alert.textContent).toContain("读取对话失败");
-  expect(alert.textContent).toContain("暂不建议直接重试");
+  expect(alert.textContent).toContain("不建议重试");
   expect(alert.textContent).toContain("E-7K9M2Q");
   expect(alert.textContent).not.toContain("内部发生未预期错误。");
   expect(alert.textContent).not.toContain("ps snapshot unavailable");
   expect(notifyRecentError).toHaveBeenCalledWith("E-7K9M2Q");
 
-  const toggle = screen.getByRole("button", { name: "查看简短原因" });
+  const toggle = screen.getByRole("button", { name: "查看原因" });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(toggle.getAttribute("aria-controls")).toBeNull();
   expect(toggle.getAttribute("aria-haspopup")).toBeNull();
@@ -79,7 +79,7 @@ it("renders English copy without Chinese characters and supports retryable flag"
   expect(alert.textContent).toContain("Error ID E-9P3R5T");
   expect(screen.getByRole("button", { name: "View recent errors" })).toBeTruthy();
   expect(HAN_RE.test(alert.textContent)).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Show brief reason" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show reason" }));
   expect(alert.textContent).toContain("dispatch timeout");
   expect(HAN_RE.test(alert.textContent)).toBe(false);
 });

@@ -81,14 +81,19 @@ function QuotaStageSubpage(props: {
   const isDisabled = state.status === "loading" || isRefreshing || cooldownSeconds > 0;
   const subtitle = state.status === "ready" ? formatQuotaHeaderSummary(locale, state.data) : null;
   const refreshLabel = formatQuotaRefreshButtonLabel(locale, isRefreshing, cooldownSeconds);
+  const refreshAccessibleLabel = cooldownSeconds > 0 && !isRefreshing
+    ? t(locale, "quota.refresh_cooldown_aria", { seconds: cooldownSeconds })
+    : undefined;
 
   const refreshButton = (
     <button
       type="button"
       data-testid="quota-refresh-button"
       disabled={isDisabled}
+      aria-label={refreshAccessibleLabel}
+      title={refreshAccessibleLabel}
       onClick={refresh}
-      className="inline-flex min-h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-bg-subtle px-3 text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55"
+      className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-bg-subtle px-3 text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55 lg:min-h-9 lg:min-w-0"
     >
       <RefreshIcon spinning={isRefreshing} />
       <span>{refreshLabel}</span>

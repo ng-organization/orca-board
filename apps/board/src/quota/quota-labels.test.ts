@@ -122,10 +122,8 @@ it("formats stale banner fallback when no timestamp is available", () => {
     lastKnownAt: null,
     dataUpdatedAt: null,
   });
-  expect(formatQuotaStaleBanner("zh-CN", group)).toBe("Claude Code 刷新失败（请求受限），暂时保留旧数据");
-  expect(formatQuotaStaleBanner("en", group)).toBe(
-    "Claude Code refresh failed (Rate limited); showing cached data",
-  );
+  expect(formatQuotaStaleBanner("zh-CN", group)).toBe("请求受限");
+  expect(formatQuotaStaleBanner("en", group)).toBe("Rate limited");
 });
 
 it("formats account labels, exhaustion, extra pools, header summary, and refresh button", () => {
@@ -167,8 +165,8 @@ it("formats account labels, exhaustion, extra pools, header summary, and refresh
   expect(formatQuotaHeaderSummary("en", data)).toBe(`2 accounts · Updated ${clock}`);
 
   expect(formatQuotaRefreshButtonLabel("zh-CN", true, 30)).toBe("刷新中…");
-  expect(formatQuotaRefreshButtonLabel("zh-CN", false, 45)).toBe("刷新（45 秒）");
-  expect(formatQuotaRefreshButtonLabel("en", false, 45)).toBe("Refresh (45s)");
+  expect(formatQuotaRefreshButtonLabel("zh-CN", false, 45)).toBe("45 秒");
+  expect(formatQuotaRefreshButtonLabel("en", false, 45)).toBe("45s");
   expect(formatQuotaRefreshButtonLabel("en", false, 0)).toBe("Refresh");
 });
 

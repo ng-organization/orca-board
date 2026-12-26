@@ -91,13 +91,13 @@ function UnavailableAccountBody(props: {
 
   return (
     <div className="flex flex-col gap-1 rounded-lg bg-bg-subtle px-3 py-2 lg:col-span-2">
-      <p className="m-0 text-caption leading-tight font-medium text-text-secondary">
+      <p
+        className="m-0 text-caption leading-tight font-medium text-text-secondary"
+        title={formatQuotaUnavailableReason(locale, reason)}
+      >
         {t(locale, "quota.account_unavailable_with_reason", {
           reason: formatQuotaUnavailableShortReason(locale, reason),
         })}
-      </p>
-      <p className="m-0 text-caption leading-body text-text-muted">
-        {formatQuotaUnavailableReason(locale, reason)}
       </p>
       {lastKnownClock !== null ? (
         <p className="m-0 text-caption leading-tight text-text-muted tabular-nums">

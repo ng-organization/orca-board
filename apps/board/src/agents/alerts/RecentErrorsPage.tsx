@@ -1,6 +1,6 @@
 import type { RecentErrorEntry, RecentErrorId } from "@orca-board/contract";
 import { formatDate, t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import type { ReactElement } from "react";
+import { useId, useState, type ReactElement } from "react";
 import type { BoardApiErrorCode, InternalErrorDetail } from "../../shared/api/api-client.ts";
 import { DetailedErrorAlert } from "../../shared/errors/DetailedErrorAlert.tsx";
 import { formatErrorStepLabel } from "../../shared/errors/error-steps.ts";
@@ -66,7 +66,7 @@ function RecentErrorsRetryButton(props: {
       type="button"
       disabled={props.disabled}
       onClick={props.onRetry}
-      className="inline-flex min-h-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border-strong bg-bg-raised px-3 py-1 text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+      className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border-strong bg-bg-raised px-3 py-1 text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-8 lg:min-w-0"
     >
       {t(props.locale, "errors.recent.retry")}
     </button>
@@ -114,6 +114,8 @@ function RecentErrorCard(props: {
   readonly highlighted: boolean;
 }): ReactElement {
   const { locale, entry, highlighted } = props;
+  const [expanded, setExpanded] = useState(false);
+  const panelId = useId();
   const stepLabel: LocalizedText = formatErrorStepLabel(locale, entry.step);
   const countLabel: LocalizedText = t(locale, "errors.recent.count", { count: entry.count });
   const retryLabel: LocalizedText = t(
@@ -153,14 +155,35 @@ function RecentErrorCard(props: {
         {/* 带原因码的说明里写了怎么办，再写能不能重试会打架。 */}
         {entry.reason === undefined ? <span className="min-w-0 wrap-anywhere">{retryLabel}</span> : null}
       </div>
-      <p
-        className={mergeClassNames(
-          "m-0 w-full max-w-full min-w-0 rounded-md bg-bg-page px-3 py-1.5 text-caption leading-body wrap-anywhere text-text-secondary",
-          entry.reason === undefined && "font-mono",
-        )}
-      >
-        {entry.reason === undefined ? t(locale, "errors.recent.raw_value", { value: entry.summary }) : formatReason(locale, entry.reason)}
-      </p>
+      {entry.reason === undefined ? (
+        <div className="flex w-full max-w-full min-w-0 flex-col items-start gap-1.5">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            {...(expanded ? { "aria-controls": panelId } : {})}
+            onClick={() => { setExpanded((prev) => !prev); }}
+            className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer appearance-none items-center gap-1.5 rounded-md border border-border-subtle bg-bg-page px-2 py-1 font-sans text-caption leading-tight font-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent lg:min-h-8 lg:min-w-0"
+          >
+            <span
+              aria-hidden="true"
+              className={mergeClassNames("disclosure-chevron", expanded && "disclosure-chevron--open")}
+            />
+            <span>{t(locale, expanded ? "errors.detail.hide_reason" : "errors.detail.show_reason")}</span>
+          </button>
+          {expanded ? (
+            <p
+              id={panelId}
+              className="m-0 w-full max-w-full min-w-0 rounded-md bg-bg-page px-3 py-1.5 font-mono text-caption leading-body wrap-anywhere text-text-secondary"
+            >
+              {t(locale, "errors.recent.raw_value", { value: entry.summary })}
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <p className="m-0 w-full max-w-full min-w-0 rounded-md bg-bg-page px-3 py-1.5 text-caption leading-body wrap-anywhere text-text-secondary">
+          {formatReason(locale, entry.reason)}
+        </p>
+      )}
     </li>
   );
 }
@@ -177,7 +200,7 @@ export function RecentErrorsRefreshButton(props: {
       data-testid="recent-errors-refresh-button"
       disabled={props.disabled}
       onClick={props.onRefresh}
-      className="inline-flex min-h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-bg-subtle px-3 text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55"
+      className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-bg-subtle px-3 text-caption leading-tight font-medium whitespace-nowrap text-text-primary transition-colors hover:bg-bg-raised-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-55 lg:min-h-9 lg:min-w-0"
     >
       <svg
         aria-hidden="true"
