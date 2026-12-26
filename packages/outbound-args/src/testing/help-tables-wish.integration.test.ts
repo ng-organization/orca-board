@@ -17,7 +17,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolveGitCommandSync } from "../index.ts";
 import { collectGitSubcommandHelps } from "./help-tables-test-fixture.ts";
 
-type GitSubcommandSkipReason = "wish" | "missing" | "unreadable";
+type GitSubcommandSkipReason = "wish" | "missing" | "unreadable" | "external";
 
 interface CollectGitSubcommandHelpsOptions {
   readonly gitBin: string;
@@ -538,8 +538,10 @@ it("假 git 全场景核验：透传环境、多行/软链/绝对路径/带版�
     { cmd: "gui", reason: "wish" },
     { cmd: "gui--askpass", reason: "wish" },
     { cmd: "gui--askyesno", reason: "wish" },
-    { cmd: "order-path", reason: "wish" },
-    { cmd: "path-wish", reason: "wish" },
+    { cmd: "only-others", reason: "external" },
+    { cmd: "order-cli", reason: "external" },
+    { cmd: "order-path", reason: "external" },
+    { cmd: "path-wish", reason: "external" },
     { cmd: "shadow-wish", reason: "wish" },
     { cmd: "shebang-wish", reason: "wish" },
     { cmd: "tk-panel", reason: "wish" },
@@ -556,8 +558,6 @@ it("假 git 全场景核验：透传环境、多行/软链/绝对路径/带版�
     "only-builtin",
     "only-helpa",
     "only-main",
-    "only-others",
-    "order-cli",
     "shadow-cli",
     "squelch-needed",
     "status",
@@ -580,7 +580,6 @@ it("假 git 全场景核验：透传环境、多行/软链/绝对路径/带版�
     expect(entry.helpText).toContain(`usage: git ${entry.cmd}`);
   }
   expect(helpByCmd.get("shadow-cli")).toContain("--from-exec-path");
-  expect(helpByCmd.get("order-cli")).toContain("--from-first-path");
   expect(helpByCmd.get("stderr-only")).toContain("--exec <cmd>");
   expect(helpByCmd.get("squelch-needed")).toContain("--setup <cmd>");
 

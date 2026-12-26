@@ -27,7 +27,7 @@ const LEADING_SHELL_KEYWORDS = new Set([
 ]);
 const ENV_VALUE_FLAGS = new Set(["-u", "-C", "-P", "--unset", "--chdir"]);
 
-type GitSubcommandSkipReason = "wish" | "missing" | "unreadable";
+type GitSubcommandSkipReason = "wish" | "missing" | "unreadable" | "external";
 
 interface CollectGitSubcommandHelpsOptions {
   readonly gitBin: string;
@@ -449,16 +449,21 @@ async function readScriptOpeningBytes(
 
 async function classifyExternalGitSubcommand(
   cmd: string,
-  searchDirs: readonly string[],
+  execDir: string,
+  pathDirs: readonly string[],
 ): Promise<{ readonly kind: "run" } | { readonly kind: "skip"; readonly reason: GitSubcommandSkipReason }> {
   const dashedName = `git-${cmd}`;
-  for (const dir of searchDirs) {
-    const candidate = join(dir, dashedName);
-    if (!(await isExecutableFile(candidate))) continue;
-    const head = await readScriptOpeningBytes(candidate);
+  const execCandidate = join(execDir, dashedName);
+  if (await isExecutableFile(execCandidate)) {
+    const head = await readScriptOpeningBytes(execCandidate);
     if (!head.ok) return { kind: "skip", reason: head.reason };
     if (scriptBufferLaunchesWish(head.bytes)) return { kind: "skip", reason: "wish" };
     return { kind: "run" };
+  }
+  for (const dir of pathDirs) {
+    if (await isExecutableFile(join(dir, dashedName))) {
+      return { kind: "skip", reason: "external" };
+    }
   }
   return { kind: "skip", reason: "missing" };
 }
@@ -560,7 +565,6 @@ export async function collectGitSubcommandHelps(
   ].sort();
 
   const pathDirs = (options.env["PATH"] ?? "").split(delimiter).filter((dir) => dir.length > 0);
-  const searchDirs = [execDir, ...pathDirs];
 
   const runnableCmds: string[] = [];
   const skipped: SkippedGitSubcommand[] = [];
@@ -569,7 +573,7 @@ export async function collectGitSubcommandHelps(
       runnableCmds.push(cmd);
       continue;
     }
-    const verdict = await classifyExternalGitSubcommand(cmd, searchDirs);
+    const verdict = await classifyExternalGitSubcommand(cmd, execDir, pathDirs);
     if (verdict.kind === "run") {
       runnableCmds.push(cmd);
     } else {
