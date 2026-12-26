@@ -154,8 +154,8 @@ export async function bootWatchdog(opts: WatchdogBootOptions): Promise<WatchdogR
   const scene = new WatchdogScene(opts.terminals, opts.screens ?? {});
   const extra = opts.prepare !== undefined ? await opts.prepare(scene, configOptions) : {};
   const server = await startServer({
-    ...extra, configOptions, boardDistDir: opts.boardDistDir ?? "", now: () => new Date(scene.core.clock.nowMs),
-    herdrClient: scene.client, herdrDispatch: scene.dispatch, projectResolver: WIDGETS, sessionLocator: NO_SESSIONS,
+    sessionLocator: NO_SESSIONS, ...extra, configOptions, boardDistDir: opts.boardDistDir ?? "", now: () => new Date(scene.core.clock.nowMs),
+    herdrClient: scene.client, herdrDispatch: scene.dispatch, projectResolver: WIDGETS,
   });
   let stopped = false;
   const stop = async (): Promise<void> => {
