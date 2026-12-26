@@ -1,6 +1,3 @@
-// #218 验收预写：第 6、7、8、11 条（起进程跑 node tools/docs/check-decisions.ts [--base <提交>]）。
-// 每个用例一个临时 git 仓库：抄一份本仓库的 tools/（不含测试）和根 package.json，node_modules 链回本仓库，在仓库根目录跑命令。
-// git 只设临时仓库自己的 user.name/email；GIT_CONFIG_GLOBAL 指到空文件、去掉继承来的 GIT_* 变量，不读不改全局配置；ORCA_HOME 指到临时目录。
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { copyFile, cp, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
@@ -112,7 +109,6 @@ async function writeDecisions(sandbox: Sandbox, text: string): Promise<void> {
   await writeFile(join(sandbox.repo, DECISIONS), text);
 }
 
-// text 为 null：这次提交里没有 docs/decisions.md。
 async function commit(sandbox: Sandbox, text: string | null, message: string): Promise<string> {
   if (text === null) await writeFile(join(sandbox.repo, "README.md"), "fixture\n");
   else await writeDecisions(sandbox, text);
@@ -129,14 +125,12 @@ function violationLines(output: string): string[] {
   return output.split("\n").filter((line) => VIOLATION_LINE.test(line));
 }
 
-// 有违规：退出码非 0，并且有一行写了 fragment、带非空改法；对就返回 "ok"。
 function reported(result: RunResult, fragment: string): string {
   if (result.code === 0) return `退出码是 0，应非 0；输出：\n${result.output}`;
   const hit = violationLines(result.output).some((line) => line.includes(fragment) && FIX.test(line));
   return hit ? "ok" : `应有一行写「${fragment}」并带改法；实际输出：\n${result.output}`;
 }
 
-// ---- 夹具：在真文件上删条、改字、加条 ----
 
 const LAST = Math.max(...REAL.split("\n").flatMap((line) => {
   const match = ENTRY_RE.exec(line);
@@ -148,7 +142,6 @@ function tagged(n: number, tag: string, body = "验收夹具里新加的一条�
   return `${String(n)}. 2026-12-09［${tag}］：${body}`;
 }
 
-// change 为 null：删掉这一条。
 function editEntry(text: string, n: number, change: ((line: string) => string) | null): string {
   const lines = text.split("\n");
   const index = lines.findIndex((line) => line.startsWith(`${String(n)}. `));
@@ -173,7 +166,6 @@ function keepBelow(text: string, limit: number): string {
 
 const EDITED_3 = editEntry(REAL, 3, changeOneChar);
 
-// ---- 第 6 条：现有文件 ----
 
 it("第 6 条：主干现在的文件，--base HEAD 自己跟自己比，退出码 0", async () => {
   const sandbox = await makeRepo();
@@ -190,7 +182,6 @@ it("第 6 条：以去掉第 66 条（及以后各条）的版本为基准、现
   expect(result.code, result.output).toBe(0);
 });
 
-// ---- 第 7 条：报错格式与退出码 ----
 
 it("第 7 条：每个违规一行，写明第几条或第几行、哪条规则，带非空改法；有违规退出码非 0", async () => {
   const stray = "这一行夹在条目中间，不是条目。";
@@ -235,7 +226,6 @@ it("第 7 条：删条的报错里有被删的编号和「恢复」", async () =
   expect(line).toContain("恢复");
 });
 
-// ---- 第 8 条：比较基准 ----
 
 it("第 8 条：--base <提交> 拿那个提交上的文件跟工作区比", async () => {
   const sandbox = await makeRepo();
@@ -312,7 +302,6 @@ it("第 8 条：基准上没有这个文件时规则 4 不报", async () => {
   expect(reported(await check(sandbox, "--base", withFile), "第 3 条（规则 4）")).toBe("ok");
 });
 
-// ---- 第 11 条：新文件的位置和名字 ----
 
 it("第 11 条：新文件都在 tools/docs/，名字小写连字符、不带禁用词，测试紧挨被测文件", async () => {
   const listed = await readdir(join(REPO_ROOT, "tools"), { recursive: true });

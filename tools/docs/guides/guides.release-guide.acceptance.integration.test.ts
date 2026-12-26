@@ -1,11 +1,3 @@
-// #965 验收预写（第 4 条）：正式签名公钥「流程和文档齐了、等维护者本人跑那一条命令」。
-// - 仓库里不得提交任何私钥（逐个扫 git 跟踪文件里的 PEM 私钥块）。正式公钥 apps/cli/src/release/release-signing.pub.pem
-//   由维护者本人在场跑 pnpm run release:keygen 生成后提交，本单不放开发用或假的公钥（这一点靠审 diff，不写成测试，免得维护者提交真公钥后误红）。
-// - 配对的双语发版指南 docs/guide/zh-CN/release.md 与 docs/guide/en/release.md：各自不超过 150 行、中英标题层级逐个对齐，
-//   讲清首次生成正式公钥（维护者本机非 AI 终端执行，私钥绝不进仓库、权限 0600）、私钥离线保管与密钥库备份、
-//   私钥丢失或泄露时的轮换（pnpm run release:keygen -- --force、提交新公钥、发布公告、已装机器重装），
-//   以及打标签发版、pnpm run release:sign -- --tag 盖章上传 install.sh.sig 与 release-manifest.sig.json、用新公钥验签 install.sh。
-// 只读仓库文件与 git 跟踪清单，不起别的进程，不碰任何真实私钥。
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";

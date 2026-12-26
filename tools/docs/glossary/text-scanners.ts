@@ -7,9 +7,6 @@ import {
   type ParsedGlossary,
 } from "./types.ts";
 
-/**
- * 扫描 Markdown 文档（跳过 `GLOSSARY.md` 的 `_别说_：` 行，以及 `docs/decisions.md` 旧条目行与 `docs/adr/*.md` 未改动历史行）。
- */
 export function scanMarkdownContent(
   file: string,
   rawContent: string,
@@ -44,9 +41,6 @@ export function scanMarkdownContent(
   return violations;
 }
 
-/**
- * 扫描 GitHub Issue Form（`.yml` / `.yaml`）工单模板：剥离注释与 YAML 键名，检查给提单人看的文字。
- */
 export function scanYamlTemplateContent(
   file: string,
   rawContent: string,

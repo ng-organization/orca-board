@@ -1,8 +1,3 @@
-// #218 验收预写：第 9 条（CI 接线）。读真仓库的 .github/workflows/ci.yml 和 package.json，不认具体写法、只认效果：
-// 按 pull_request、merge_group、push 到 refs/heads/main、push 到别的分支四种事件，算出各步的 if 和 env（只认 GitHub 表达式里的
-// 比较、与或非、括号、字面量、上下文取值和 startsWith/endsWith/contains/success/always/failure/cancelled），
-// 把跑 check:decisions 的那一步的 run 交给 bash 执行，pnpm 换成只记参数的替身，看 --base 传了什么。
-// push 时一次都不跑：合进主干那一遍测的是合并队列里刚全绿的同一个提交（#1344）；别的分支推送本来就不触发 ci.yml。
 import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -40,7 +35,6 @@ afterEach(async () => {
   }
 });
 
-// ---- GitHub 表达式：只做本检查用得到的那一小块 ----
 
 interface Token {
   readonly kind: "num" | "str" | "op" | "id";
@@ -214,9 +208,7 @@ function evaluateEnv(raw: RawEnv, context: Context): Record<string, string> {
   );
 }
 
-// ---- 四种事件下跑那一步 ----
 
-/** 步骤跑不跑照整个任务全绿走一遍认：static 的步骤条件要看前面步骤的结果，单看这一步判不出来。 */
 function scenarioOf(scenario: Scenario): ScenarioName {
   if (scenario.event === "merge_group") return "merge-group";
   if (scenario.event === "push") return "push-main";
@@ -228,7 +220,6 @@ interface Scenario {
   readonly event: "pull_request" | "merge_group" | "push";
   readonly ref: string;
   readonly mode: string;
-  /** 每跑一次记下传给 --base 的值；空数组就是一次都不跑。 */
   readonly expectedBases: readonly string[];
 }
 

@@ -3,15 +3,6 @@ import { formatUnknownError, RepoRelativePathSchema } from "../../quality/check-
 import { parseDecisionsDocument, type ParsedEntry } from "../decisions/decisions-parser.ts";
 import { getGlossaryMatcher, type GlossaryCheckSource, type ParsedGlossary } from "./types.ts";
 
-/**
- * 历史记录「别说」排除规则（#727）：
- * - `docs/decisions.md` 与 `docs/adr/*.md` 仍保留在扫描目标中并计入 `checkedFileCount`；
- * - 比较基准默认取 `git merge-base HEAD origin/main`，也可经 `--base <git 提交>` 显式指定（如 CI `push` 到 `main`）：
- *   1) `docs/decisions.md`：仅当基准中存在相同编号且 `rawNumber` 与 `contentWithoutAnnotation` 完全一致的旧条目行
- *      （含开头追加改写标注）才跳过「别说」检查（同号最多跳过一次）；篡改旧条目正文、前置伪造同号行、新条目与说明行照常检查。
- *   2) `docs/adr/*.md`：基准中已存在且未修改的历史行跳过「别说」检查；新增 ADR 文件与对旧 ADR 新增/修改的行照常检查。
- * - 省略 `--base` 时，若不在 git 仓库、缺少 `origin/main` 或基准无该文件，则退回不跳过任何行以保证安全。
- */
 
 const DECISIONS_HISTORY_PATH = "docs/decisions.md";
 const ADR_HISTORY_PREFIX = "docs/adr/";
@@ -48,7 +39,6 @@ function indexFirstEntryByNumber(entries: readonly ParsedEntry[]): ReadonlyMap<n
   return byNumber;
 }
 
-/** 计算 `docs/decisions.md` 中应跳过「别说」检查的旧条目行号（1-based）。 */
 export function computeDecisionsHistoricalSkipLines(
   baseContent: string,
   headContent: string,
@@ -123,7 +113,6 @@ function appendMiddleLcsMatches(
   }
 }
 
-/** 基于行级公共前后缀与 LCS 计算 `docs/adr/*.md` 中未改动的历史行号（1-based）。 */
 export function computeAdrHistoricalSkipLines(
   baseContent: string,
   headContent: string,
@@ -235,7 +224,6 @@ function decodeUtf8(
   }
 }
 
-/** 校验并解析显式传入的 `--base <commit>`，非法或无法解析时直接抛错拒绝回退到 `merge-base`。 */
 export async function resolveExplicitGlossaryBase(cwd: string, rawBase: string): Promise<string> {
   const candidate = rawBase.trim();
   if (candidate.length === 0) {
@@ -293,7 +281,6 @@ async function loadBaseBlobIndex(cwd: string, baseCommit?: string): Promise<Read
   return treeBuf === null ? null : parseLsTreeBlobs(treeBuf.toString("utf8"));
 }
 
-/** 创建基于显式 `baseCommit` 或默认 `git merge-base HEAD origin/main` 的历史基准文本读取器。 */
 export function createGitBaseFileReader(
   cwd: string,
   baseCommit?: string,

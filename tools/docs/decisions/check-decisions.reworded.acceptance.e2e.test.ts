@@ -1,6 +1,3 @@
-// 验收预写：第 60、61、64 条改成转述；「旧条目不能改」的检查加一个只认这三条、只认一份新正文的例外。
-// 起点的旧条目运行时从 git 历史里读（BEFORE 是改字之前主干上的提交），新字从 docs/decisions.md 读、按整行摘要核；
-// 两边的正文都不写进本文件。断言只比「第几条、哪条规则」和摘要，失败输出里不带正文。
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -17,7 +14,6 @@ const DECISIONS = "docs/decisions.md";
 const BEFORE = "b16ccc9ff";
 const TARGETS = [60, 61, 64] as const;
 type Target = (typeof TARGETS)[number];
-// 新正文整行（不含换行）的 sha256。
 const NEW_DIGEST: Readonly<Record<Target, string>> = {
   60: "f22dc213cce8b0a4d4bc95c02982c4e24da1d820901a10ef542b4082f358e035",
   61: "af00bfeb9b94a52aceb988e171b74a0cd3954dd4dcbd4d8afd89b8f20a0601cc",
@@ -69,7 +65,6 @@ function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-// 现在文件里第 n 条的整行；以后新条目给它追加的改写标注先换回改字时的样子。
 function currentLine(n: Target): string {
   const real = readFileSync(join(REPO_ROOT, DECISIONS), "utf8");
   return `${headOf(lineOf(before, n))}${bodyOf(lineOf(real, n))}`;
@@ -91,7 +86,6 @@ function found(base: string, head: string): string[] {
   return checkDecisions({ base, head }).map((v) => `${String(v.entry)}:${String(v.rule)}`);
 }
 
-// 在整行的第 at 个字处删 remove 个字、插入 insert。
 function splice(line: string, at: number, remove: number, insert: string): string {
   const chars = Array.from(line);
   chars.splice(at, remove, ...Array.from(insert));
@@ -102,7 +96,6 @@ function otherChar(line: string, at: number): string {
   return Array.from(line)[at] === "甲" ? "乙" : "甲";
 }
 
-// 差一个字的几种改法：正文开头、中间、结尾各改一字，中间少一字，末尾多一字。
 function oneCharOff(line: string): string[] {
   const length = Array.from(line).length;
   const first = length - Array.from(bodyOf(line)).length;
@@ -186,7 +179,6 @@ it("要求 3「例外一直留着」：改成新字以后，新条目照常能�
   expect(found(base, `${withLine(base, 61, annotated).trimEnd()}\n${added}\n`)).toEqual([]);
 });
 
-// 跑一次检查命令；只带回退出码和报了哪几条，不带正文。
 function check(repo: string): { readonly ok: boolean; readonly where: readonly string[] } {
   const result = spawnSync(process.execPath, [SCRIPT, "--base", "HEAD"], { cwd: repo, env, encoding: "utf8" });
   const where = [...`${result.stdout}${result.stderr}`.matchAll(/第 (\d+) 条（规则 (\d)）/gu)].map(

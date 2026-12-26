@@ -159,9 +159,6 @@ function extractTextSliceRange(
   return null;
 }
 
-/**
- * 通过 TypeScript AST 扫描产品与看板源码中的运行时文字。
- */
 export function scanCodeContent(
   file: string,
   content: string,
@@ -242,9 +239,6 @@ function maskHtmlTagKeepingHumanAttributes(tagText: string): string {
   return out + maskedBase.slice(cursor);
 }
 
-/**
- * 扫描看板 `.html` 页面：检查可见正文、人类可读属性以及内联 `<script>`。
- */
 export function scanHtmlContent(
   file: string,
   rawContent: string,

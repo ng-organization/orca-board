@@ -194,9 +194,6 @@ function checkTargetHeadings(
   }
 }
 
-/**
- * 校验单页 ADR 内容：第 1 行必须为非空 `# 标题`，且包含非空的 `## 考虑过的做法` 一节。
- */
 export function validateAdrContent(
   filePath: string,
   content: string,
