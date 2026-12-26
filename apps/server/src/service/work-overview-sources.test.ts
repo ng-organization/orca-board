@@ -271,3 +271,12 @@ it("等你的 AI：画面没读到的只读批准卡，那句话是 AI 问的原
   const { waitingAgents } = await world.load();
   expect(itemsOf(waitingAgents).map((item) => item["question"])).toEqual(["可以跑发布前检查吗？"]);
 });
+
+it("等你的 AI：画面没读到的选择题，后台给的是只读批准卡，那句话还是 AI 问的原话", async () => {
+  const world = new OverviewWorld();
+  world.agents = [{ id: "m1:t_unread_choice", waitingKind: "answer" }];
+  world.approvals = { "m1:t_unread_choice": { summary: "screen-unavailable", toolName: "question", inputPreview: "answer: 可以继续吗？ (先停下 · 继续)" } };
+
+  const { waitingAgents } = await world.load();
+  expect(itemsOf(waitingAgents).map((item) => item["question"])).toEqual(["answer: 可以继续吗？ (先停下 · 继续)"]);
+});
