@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { decodeBytesToScanLines } from "../shared/binary-text.ts";
 import { hasExecutableCommand } from "./private-config-probe.ts";
-import { spawnGitleaksProcess } from "./gitleaks-runner.ts";
+import { spawnGitleaksProcess, type GitleaksSpawnParams } from "./gitleaks-runner.ts";
 import { buildScanPayload } from "./payload.ts";
 import {
   formatPathToken,
@@ -23,6 +23,11 @@ import {
   type MaterializedFile,
 } from "./virtual-scan-batches.ts";
 
+export interface GitleaksRuleTiming {
+  readonly mode: "default" | "private";
+  readonly durationMs: number;
+}
+
 export interface ScanContentItem {
   readonly locationPrefix: string;
   readonly safeLocationPrefix?: string;
@@ -30,6 +35,21 @@ export interface ScanContentItem {
   readonly text?: string;
   readonly bytes?: Uint8Array;
   readonly lines?: readonly ScanSourceLine[];
+}
+
+async function runTimedGitleaks(
+  spawnParams: GitleaksSpawnParams,
+  onRuleTiming?: (timing: GitleaksRuleTiming) => void,
+): Promise<GitleaksScanOutcome> {
+  const startMs = performance.now();
+  try {
+    return await spawnGitleaksProcess(spawnParams);
+  } finally {
+    onRuleTiming?.({
+      mode: spawnParams.mode,
+      durationMs: performance.now() - startMs,
+    });
+  }
 }
 
 async function scanSingleBatch(params: {
@@ -40,6 +60,7 @@ async function scanSingleBatch(params: {
   readonly defaultConfigPath?: string;
   readonly privateConfigPath?: string;
   readonly timeoutMs?: number;
+  readonly onRuleTiming?: (timing: GitleaksRuleTiming) => void;
   readonly findings: LeakFinding[];
 }): Promise<LeakScanResult | null> {
   await mkdir(params.batchDir, { recursive: true, mode: 0o700 });
@@ -69,19 +90,25 @@ async function scanSingleBatch(params: {
   const tasks: Array<
     Promise<{ readonly category: LeakCategory; readonly outcome: GitleaksScanOutcome }>
   > = [
-    spawnGitleaksProcess({
-      ...common,
-      mode: "default",
-      ...(params.defaultConfigPath !== undefined ? { configPath: params.defaultConfigPath } : {}),
-    }).then((outcome) => ({ category: "secret" as const, outcome })),
+    runTimedGitleaks(
+      {
+        ...common,
+        mode: "default",
+        ...(params.defaultConfigPath !== undefined ? { configPath: params.defaultConfigPath } : {}),
+      },
+      params.onRuleTiming,
+    ).then((outcome) => ({ category: "secret" as const, outcome })),
   ];
   if (params.privateConfigPath !== undefined) {
     tasks.push(
-      spawnGitleaksProcess({
-        ...common,
-        mode: "private",
-        configPath: params.privateConfigPath,
-      }).then((outcome) => ({ category: "private_word" as const, outcome })),
+      runTimedGitleaks(
+        {
+          ...common,
+          mode: "private",
+          configPath: params.privateConfigPath,
+        },
+        params.onRuleTiming,
+      ).then((outcome) => ({ category: "private_word" as const, outcome })),
     );
   }
   return collectBatchResults(await Promise.all(tasks), fileMap, params.findings);
@@ -93,18 +120,22 @@ async function probeEmptyScanDir(params: {
   readonly gitleaksBin: string;
   readonly defaultConfigPath?: string;
   readonly timeoutMs?: number;
+  readonly onRuleTiming?: (timing: GitleaksRuleTiming) => void;
 }): Promise<LeakScanResult> {
   const probeDir = join(params.scanRoot, "empty");
   await mkdir(probeDir, { recursive: true, mode: 0o700 });
-  const probe = await spawnGitleaksProcess({
-    subcommand: "dir",
-    targetDir: probeDir,
-    mode: "default",
-    env: params.env,
-    gitleaksBin: params.gitleaksBin,
-    ...(params.defaultConfigPath !== undefined ? { configPath: params.defaultConfigPath } : {}),
-    ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
-  });
+  const probe = await runTimedGitleaks(
+    {
+      subcommand: "dir",
+      targetDir: probeDir,
+      mode: "default",
+      env: params.env,
+      gitleaksBin: params.gitleaksBin,
+      ...(params.defaultConfigPath !== undefined ? { configPath: params.defaultConfigPath } : {}),
+      ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+    },
+    params.onRuleTiming,
+  );
   if (probe.kind === "missing_binary") return { kind: "missing_binary" };
   if (probe.kind === "error") return { kind: "error", category: "secret", message: probe.message };
   return { kind: "clean" };
@@ -117,6 +148,7 @@ export async function scanVirtualFiles(params: {
   readonly defaultConfigPath?: string;
   readonly privateConfigPath?: string;
   readonly timeoutMs?: number;
+  readonly onRuleTiming?: (timing: GitleaksRuleTiming) => void;
 }): Promise<LeakScanResult> {
   if (!(await hasExecutableCommand(params.gitleaksBin, params.env))) {
     return { kind: "missing_binary" };
@@ -129,6 +161,7 @@ export async function scanVirtualFiles(params: {
     ...(params.defaultConfigPath !== undefined ? { defaultConfigPath: params.defaultConfigPath } : {}),
     ...(params.privateConfigPath !== undefined ? { privateConfigPath: params.privateConfigPath } : {}),
     ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+    ...(params.onRuleTiming !== undefined ? { onRuleTiming: params.onRuleTiming } : {}),
   };
 
   try {
@@ -193,6 +226,7 @@ export function scanContentItems(params: {
   readonly defaultConfigPath?: string;
   readonly privateConfigPath?: string;
   readonly timeoutMs?: number;
+  readonly onRuleTiming?: (timing: GitleaksRuleTiming) => void;
 }): Promise<LeakScanResult> {
   return scanVirtualFiles({
     files: params.items.map(contentItemToVirtualFile),
@@ -201,6 +235,7 @@ export function scanContentItems(params: {
     ...(params.defaultConfigPath !== undefined ? { defaultConfigPath: params.defaultConfigPath } : {}),
     ...(params.privateConfigPath !== undefined ? { privateConfigPath: params.privateConfigPath } : {}),
     ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+    ...(params.onRuleTiming !== undefined ? { onRuleTiming: params.onRuleTiming } : {}),
   });
 }
 
@@ -211,6 +246,7 @@ export function scanLines(params: {
   readonly defaultConfigPath?: string;
   readonly privateConfigPath?: string;
   readonly timeoutMs?: number;
+  readonly onRuleTiming?: (timing: GitleaksRuleTiming) => void;
 }): Promise<LeakScanResult> {
   return scanVirtualFiles({
     files: params.lines.length > 0 ? [{ locationPrefix: "text", lines: params.lines }] : [],
@@ -219,5 +255,6 @@ export function scanLines(params: {
     ...(params.defaultConfigPath !== undefined ? { defaultConfigPath: params.defaultConfigPath } : {}),
     ...(params.privateConfigPath !== undefined ? { privateConfigPath: params.privateConfigPath } : {}),
     ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+    ...(params.onRuleTiming !== undefined ? { onRuleTiming: params.onRuleTiming } : {}),
   });
 }
