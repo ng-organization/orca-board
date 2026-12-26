@@ -12,6 +12,7 @@ import {
   CLIPPED_NOTICE_TEST_ID,
   DESKTOP_NORMAL,
   DESKTOP_SHORT,
+  FIELDS_BOX_CLIP_JS,
   LANDSCAPE_KEYBOARD_VISIBLE_PX,
   PHONE_LANDSCAPE,
   PHONE_PORTRAIT,
@@ -19,6 +20,7 @@ import {
   PORTRAIT_KEYBOARD_VISIBLE_PX,
   SE_PORTRAIT_KEYBOARD_VISIBLE_PX,
   TABLET_LANDSCAPE,
+  VISIBLE_FIELD_BODY_LINES_JS,
   applyViewportPreset,
   buildExpectedSessionPermissionRule,
   buildHookApprovalPayload,
@@ -1523,34 +1525,6 @@ it("文件路径长到折成两行、框内高度只够露出路径和标签：�
     },
   );
 });
-
-const FIELDS_BOX_CLIP_JS = String.raw`
-  const box = document.querySelector('[data-testid^="approval-dock-"] [data-fields-box="true"]');
-  if (!box) throw new Error("missing fields box");
-  const visual = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-  const boxRect = box.getBoundingClientRect();
-  const boxSt = getComputedStyle(box);
-  let clipTop = Math.max(0, boxRect.top + Number.parseFloat(boxSt.borderTopWidth) + Number.parseFloat(boxSt.paddingTop));
-  let clipBottom = Math.min(visual, boxRect.bottom - Number.parseFloat(boxSt.borderBottomWidth) - Number.parseFloat(boxSt.paddingBottom));
-  for (let cur = box.parentElement; cur && cur !== document.body; cur = cur.parentElement) {
-    if (getComputedStyle(cur).overflowY === "visible") continue;
-    const r = cur.getBoundingClientRect();
-    clipTop = Math.max(clipTop, r.top);
-    clipBottom = Math.min(clipBottom, r.bottom);
-  }
-`;
-
-const VISIBLE_FIELD_BODY_LINES_JS = String.raw`(() => {
-  ${FIELDS_BOX_CLIP_JS}
-  return [...box.querySelectorAll(":scope > [data-field-key]")]
-    .filter((el) => el.getAttribute("data-field-key") !== "file_path")
-    .map((el) => el.querySelector('[data-field-value="true"]'))
-    .reduce((sum, el) => {
-      const r = el.getBoundingClientRect();
-      const visible = Math.max(0, Math.min(r.bottom, clipBottom) - Math.max(r.top, clipTop));
-      return sum + visible / Number.parseFloat(getComputedStyle(el).lineHeight);
-    }, 0);
-})()`;
 
 const LAST_FIELD_FULLY_VISIBLE_JS = String.raw`(() => {
   ${FIELDS_BOX_CLIP_JS}

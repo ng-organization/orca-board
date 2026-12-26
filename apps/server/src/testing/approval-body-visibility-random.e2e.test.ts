@@ -11,6 +11,7 @@ import {
   PHONE_LANDSCAPE,
   PHONE_PORTRAIT,
   PHONE_SE_PORTRAIT,
+  VISIBLE_FIELD_BODY_LINES_JS,
   applyViewportPreset,
   buildHookApprovalPayload,
   makeHookWaitingAi,
@@ -88,10 +89,53 @@ function buildRandomInput(rng: () => number, kind: string): {
   if (kind === "only_newlines") {
     return { toolName: "Write", input: { file_path: shortPath, content: newlines } };
   }
+  if (kind === "trailing_nl_one_old") {
+    return {
+      toolName: "Edit",
+      input: { file_path: shortPath, old_string: `${shortLine}\n`, new_string: multiLines },
+    };
+  }
+  if (kind === "trailing_nl_two_old") {
+    return {
+      toolName: "Edit",
+      input: { file_path: shortPath, old_string: `${shortLine}\n\n`, new_string: multiLines },
+    };
+  }
+  if (kind === "trailing_nl_one_new") {
+    return {
+      toolName: "Edit",
+      input: { file_path: shortPath, old_string: shortLine, new_string: `${multiLines}\n` },
+    };
+  }
+  if (kind === "trailing_nl_two_new") {
+    return {
+      toolName: "Edit",
+      input: { file_path: shortPath, old_string: shortLine, new_string: `${multiLines}\n\n` },
+    };
+  }
+  if (kind === "trailing_nl_three_old") {
+    return {
+      toolName: "Edit",
+      input: {
+        file_path: shortPath,
+        old_string: "openGate();\nrunChecks();\ncloseGate();\n",
+        new_string: multiLines,
+      },
+    };
+  }
   const mixed: Record<string, unknown> = {
     file_path: rng() < 0.5 ? longPath : shortPath,
-    old_string: pickItem(rng, ["", shortLine, newlines]),
-    new_string: pickItem(rng, ["", shortLine, multiLines, newlines]),
+    old_string: pickItem(rng, ["", shortLine, `${shortLine}\n`, `${shortLine}\n\n`, newlines]),
+    new_string: pickItem(rng, [
+      "",
+      shortLine,
+      `${shortLine}\n`,
+      `${shortLine}\n\n`,
+      multiLines,
+      `${multiLines}\n`,
+      `${multiLines}\n\n`,
+      newlines,
+    ]),
   };
   if (rng() < 0.7) {
     mixed[longKey] = pickItem(rng, ["", shortLine, "\n\n"]);
@@ -108,6 +152,11 @@ function generateCases(seed: number): readonly RandomCase[] {
     "many_fields",
     "long_key",
     "only_newlines",
+    "trailing_nl_one_old",
+    "trailing_nl_two_old",
+    "trailing_nl_one_new",
+    "trailing_nl_two_new",
+    "trailing_nl_three_old",
     "mixed",
     "mixed",
   ] as const;
@@ -163,6 +212,19 @@ const INDEPENDENT_CHECK_JS = String.raw`((questionId) => {
     return { allowEnabled: true, requiredBottomInView: true, reason: "non-fields-box" };
   }
 
+  const bodyFields = [...box.querySelectorAll(':scope > [data-field-key]')].filter(
+    (el) => el.getAttribute("data-field-key") !== "file_path",
+  );
+  if (bodyFields.length === 0) {
+    return { allowEnabled: true, requiredBottomInView: true, reason: "file-path-only" };
+  }
+
+  const missingValue = bodyFields.some((field) => !field.querySelector('[data-field-value="true"]'));
+  if (missingValue) {
+    return { allowEnabled: true, requiredBottomInView: false, reason: "missing-value-el" };
+  }
+
+  const visibleBodyLines = ${VISIBLE_FIELD_BODY_LINES_JS};
   const viewBottom = window.visualViewport ? window.visualViewport.offsetTop + window.visualViewport.height : window.innerHeight;
   const viewTop = window.visualViewport ? window.visualViewport.offsetTop : 0;
   const boxRect = box.getBoundingClientRect();
@@ -184,92 +246,16 @@ const INDEPENDENT_CHECK_JS = String.raw`((questionId) => {
     }
   }
 
-  const bodyFields = [...box.querySelectorAll(':scope > [data-field-key]')].filter(
-    (el) => el.getAttribute("data-field-key") !== "file_path",
-  );
-  if (bodyFields.length === 0) {
-    return { allowEnabled: true, requiredBottomInView: true, reason: "file-path-only" };
-  }
-
-  const scrollTop = box.scrollTop;
-  let lineCount = 0;
-  let targetBottom = null;
-  let uncountable = false;
-
-  const expandBottom = (top, bottom, lh) => {
-    const glyphH = Math.max(0, bottom - top);
-    return bottom + Math.max(0, (lh - glyphH) / 2);
-  };
-
-  for (const field of bodyFields) {
-    const valueEl = field.querySelector('[data-field-value="true"]');
-    if (!valueEl) {
-      return { allowEnabled: true, requiredBottomInView: false, reason: "missing-value-el" };
-    }
-    if (uncountable) continue;
-    const fullText = valueEl.textContent || "";
-    if (fullText.length === 0) continue;
-    const valueLh = Number.parseFloat(getComputedStyle(valueEl).lineHeight) || 20.8;
-    const hasNewline = fullText.includes("\n");
-    const spans = [...valueEl.children].filter((child) => child.tagName === "SPAN");
-    const targets = spans.length > 0 ? spans : [valueEl];
-    for (const part of targets) {
-      const partText = part.textContent || "";
-      if (partText.length === 0) {
-        if (!hasNewline) continue;
-        lineCount += 1;
-        if (lineCount >= 4) {
-          const r = part.getBoundingClientRect();
-          if (r.height > 0) {
-            targetBottom = expandBottom(r.top, r.bottom, valueLh) + scrollTop;
-          } else {
-            uncountable = true;
-          }
-          break;
-        }
-        continue;
-      }
-      const range = document.createRange();
-      range.selectNodeContents(part);
-      const rects = [...range.getClientRects()].filter((rect) => rect.height > 0);
-      if (rects.length === 0) {
-        uncountable = true;
-        break;
-      }
-      let lineTop = Infinity;
-      let lineBottom = -Infinity;
-      for (const rect of rects) {
-        if (lineBottom === -Infinity || rect.top >= lineBottom - 1) {
-          lineCount += 1;
-          lineTop = rect.top;
-          lineBottom = rect.bottom;
-          if (lineCount >= 4) {
-            targetBottom = expandBottom(lineTop, lineBottom, valueLh) + scrollTop;
-            break;
-          }
-        } else {
-          lineTop = Math.min(lineTop, rect.top);
-          lineBottom = Math.max(lineBottom, rect.bottom);
-        }
-      }
-      if (targetBottom !== null) break;
-    }
-    if (targetBottom !== null) break;
-  }
-
-  if (targetBottom === null || uncountable) {
-    targetBottom = bodyFields[bodyFields.length - 1].getBoundingClientRect().bottom + scrollTop;
-  }
-
-  const requiredEnd = targetBottom - scrollTop;
   const topOk = clipTop <= contentTop + 1;
-  const bottomOk = clipBottom >= requiredEnd - 1;
+  const lastRect = bodyFields[bodyFields.length - 1].getBoundingClientRect();
+  const lastBottomOk = lastRect.height > 0 && lastRect.bottom <= clipBottom + 1;
+  const ok = topOk && (visibleBodyLines >= 3.95 || lastBottomOk);
   return {
     allowEnabled: true,
-    requiredBottomInView: topOk && bottomOk,
-    reason: topOk && bottomOk
+    requiredBottomInView: ok,
+    reason: ok
       ? "ok"
-      : "clipTop=" + clipTop.toFixed(1) + ",contentTop=" + contentTop.toFixed(1) + ",clipBottom=" + clipBottom.toFixed(1) + ",requiredEnd=" + requiredEnd.toFixed(1) + ",lines=" + String(lineCount),
+      : "clipTop=" + clipTop.toFixed(1) + ",contentTop=" + contentTop.toFixed(1) + ",clipBottom=" + clipBottom.toFixed(1) + ",lastBottom=" + lastRect.bottom.toFixed(1) + ",visibleBodyLines=" + visibleBodyLines.toFixed(2),
   };
 })`;
 

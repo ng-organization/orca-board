@@ -291,3 +291,320 @@ it.each([
     restore();
   }
 });
+
+const FIELD_LINE_HEIGHT_PX = 20;
+const FIELD_BOX_TOP_PX = 40;
+
+interface FieldLineSpanLayout {
+  readonly span: Element;
+  readonly top: number;
+  readonly height: number;
+}
+
+function layoutFieldSpans(box: Element): {
+  readonly bySpan: Map<Element, FieldLineSpanLayout>;
+  readonly fieldBottomByKey: Map<string, number>;
+} {
+  const bySpan = new Map<Element, FieldLineSpanLayout>();
+  const fieldBottomByKey = new Map<string, number>();
+  let cursorTop = FIELD_BOX_TOP_PX;
+
+  const fields = [...box.querySelectorAll(":scope > [data-field-key]")].filter(
+    (el) => el.getAttribute("data-field-key") !== "file_path",
+  );
+  for (const field of fields) {
+    const valueEl = field.querySelector('[data-field-value="true"]');
+    if (valueEl === null) continue;
+    const spans = [...valueEl.children].filter((child) => child.tagName === "SPAN");
+    const lastIdx = spans.length - 1;
+    let fieldBottom = cursorTop;
+    for (const [idx, span] of spans.entries()) {
+      const isTrailingEmpty = idx === lastIdx && span.textContent.length === 0;
+      const height = isTrailingEmpty ? 0 : FIELD_LINE_HEIGHT_PX;
+      bySpan.set(span, { span, top: cursorTop, height });
+      cursorTop += height;
+      fieldBottom = cursorTop;
+    }
+    const key = field.getAttribute("data-field-key");
+    if (key !== null) fieldBottomByKey.set(key, fieldBottom);
+  }
+  return { bySpan, fieldBottomByKey };
+}
+
+function stubFieldsLineGeometry(boxHeight: number): () => void {
+  const protoGetRectDesc = Object.getOwnPropertyDescriptor(Element.prototype, "getBoundingClientRect");
+  const scrollHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+  const clientHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+  const getComputedStyleOrig = globalThis.getComputedStyle;
+  const createRangeDesc = Object.getOwnPropertyDescriptor(Document.prototype, "createRange");
+  const origRO = globalThis.ResizeObserver;
+  FakeResizeObserver.instances = [];
+  vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+
+  const cachedByBox = new WeakMap<Element, ReturnType<typeof layoutFieldSpans>>();
+  const getLayout = (el: Element): ReturnType<typeof layoutFieldSpans> | null => {
+    const box = el.closest('[data-fields-box="true"]');
+    if (box === null) return null;
+    const existing = cachedByBox.get(box);
+    if (existing !== undefined) return existing;
+    const built = layoutFieldSpans(box);
+    cachedByBox.set(box, built);
+    return built;
+  };
+
+  vi.stubGlobal("getComputedStyle", (el: Element) => {
+    const base = getComputedStyleOrig.call(globalThis, el);
+    return new Proxy(base, {
+      get(target, prop) {
+        if (prop === "lineHeight") return `${String(FIELD_LINE_HEIGHT_PX)}px`;
+        if (prop === "paddingTop" || prop === "paddingBottom") return "0px";
+        if (prop === "borderTopWidth" || prop === "borderBottomWidth") return "0px";
+        if (prop === "overflowY") {
+          return el.getAttribute("data-fields-box") === "true" ? "auto" : "visible";
+        }
+        const value: unknown = Reflect.get(target, prop, target);
+        return value;
+      },
+    });
+  });
+
+  Object.defineProperty(Element.prototype, "getBoundingClientRect", {
+    configurable: true,
+    value(this: Element): DOMRect {
+      const testId = this.getAttribute("data-testid");
+      if (testId === "approval-dock") return rect(0, 0, 400, 300);
+      if (testId === `approval-dock-${QUESTION_ID}`) return rect(0, 0, 400, 260);
+      if (testId === "question-command-text") return rect(FIELD_BOX_TOP_PX, 0, 360, boxHeight);
+
+      const layout = getLayout(this);
+      if (layout !== null) {
+        const spanLayout = layout.bySpan.get(this);
+        if (spanLayout !== undefined) {
+          return rect(spanLayout.top, 0, spanLayout.height > 0 ? 360 : 0, spanLayout.height);
+        }
+        const key = this.getAttribute("data-field-key");
+        if (key !== null) {
+          const bottom = layout.fieldBottomByKey.get(key) ?? FIELD_BOX_TOP_PX;
+          return rect(FIELD_BOX_TOP_PX, 0, 360, Math.max(0, bottom - FIELD_BOX_TOP_PX));
+        }
+      }
+      return rect(0, 0, 360, 20);
+    },
+  });
+
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+    configurable: true,
+    get(this: HTMLElement): number {
+      return this.getAttribute("data-testid") === "question-command-text" ? 200 : 0;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get(this: HTMLElement): number {
+      return this.getAttribute("data-testid") === "question-command-text" ? boxHeight : 0;
+    },
+  });
+
+  Object.defineProperty(Document.prototype, "createRange", {
+    configurable: true,
+    value(this: Document) {
+      let selected: Node | null = null;
+      return {
+        selectNodeContents(node: Node) {
+          selected = node;
+        },
+        setStart(node: Node) {
+          selected = node;
+        },
+        collapse() {
+          return;
+        },
+        getClientRects() {
+          if (selected instanceof Element) {
+            const layout = getLayout(selected);
+            const spanLayout = layout?.bySpan.get(selected);
+            if (spanLayout !== undefined && spanLayout.height > 0) {
+              return [rect(spanLayout.top, 0, 120, spanLayout.height)];
+            }
+          }
+          return [];
+        },
+      };
+    },
+  });
+
+  return () => {
+    if (protoGetRectDesc !== undefined) {
+      Object.defineProperty(Element.prototype, "getBoundingClientRect", protoGetRectDesc);
+    }
+    if (scrollHeightDesc !== undefined) {
+      Object.defineProperty(HTMLElement.prototype, "scrollHeight", scrollHeightDesc);
+    }
+    if (clientHeightDesc !== undefined) {
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", clientHeightDesc);
+    }
+    if (createRangeDesc !== undefined) {
+      Object.defineProperty(Document.prototype, "createRange", createRangeDesc);
+    }
+    vi.stubGlobal("getComputedStyle", getComputedStyleOrig);
+    vi.stubGlobal("ResizeObserver", origRO);
+  };
+}
+
+function renderFieldsCard(fields: Record<string, string>, boxHeight: number): {
+  readonly allowVisible: boolean;
+  readonly noticeVisible: boolean;
+} {
+  const restore = stubFieldsLineGeometry(boxHeight);
+  try {
+    const question = makeQuestion({
+      command: null,
+      inputPreview: JSON.stringify({ file_path: "/workspace/release/deploy.ts", ...fields }),
+    });
+    if (question.approval === undefined) throw new Error("missing approval");
+    render(
+      <ApprovalDockPanel
+        locale="zh-CN"
+        question={question}
+        detail={question.approval}
+        isSubmitting={false}
+        quotes={[]}
+        onRemoveQuote={() => undefined}
+        onSubmitAnswer={() => undefined}
+        onOpenTerminal={() => undefined}
+      />,
+    );
+    return {
+      allowVisible: screen.queryByTestId(`question-allow-once-${QUESTION_ID}`) !== null,
+      noticeVisible: screen.queryByTestId("approval-clipped-notice") !== null,
+    };
+  } finally {
+    restore();
+  }
+}
+
+it.each([
+  {
+    label: "a 加一个换行算 1 行（真露 3.5 行不给点）",
+    fields: { old_string: "a\n", new_string: "b\nc\nd\ne\nf" },
+    boxHeight: 70,
+    expectedAllow: false,
+  },
+  {
+    label: "a 加两个换行算 2 行（真露 3.5 行不给点）",
+    fields: { old_string: "a\n\n", new_string: "b\nc\nd\ne" },
+    boxHeight: 70,
+    expectedAllow: false,
+  },
+  {
+    label: "整串只有一个换行算 1 行（真露 3.5 行不给点）",
+    fields: { old_string: "\n", new_string: "b\nc\nd\ne" },
+    boxHeight: 70,
+    expectedAllow: false,
+  },
+  {
+    label: "没有换行时露满 4 行照旧给点",
+    fields: { old_string: "a", new_string: "b\nc\nd\ne" },
+    boxHeight: 80,
+    expectedAllow: true,
+  },
+  {
+    label: "没有换行时只露 3.5 行照旧不给点",
+    fields: { old_string: "a", new_string: "b\nc\nd\ne" },
+    boxHeight: 70,
+    expectedAllow: false,
+  },
+  {
+    label: "两项以上各有末尾换行时各算各的末尾（真露 4 行照常给点）",
+    fields: { old_string: "a\n", new_string: "b\n", extra: "c\nd\ne\nf" },
+    boxHeight: 80,
+    expectedAllow: true,
+  },
+  {
+    label: "旧内容三行末尾带换行、新内容很长（真露 7 行照常给点）",
+    fields: { old_string: "a\nb\nc\n", new_string: "d\ne\nf\ng\nh" },
+    boxHeight: 140,
+    expectedAllow: true,
+  },
+  {
+    label: "中间的空行照算（a、空行、b、c 正好 4 行给点）",
+    fields: { old_string: "a\n\nb", new_string: "c\nd\ne" },
+    boxHeight: 80,
+    expectedAllow: true,
+  },
+])("分项值行数判法：$label", ({ fields, boxHeight, expectedAllow }) => {
+  const result = renderFieldsCard(fields, boxHeight);
+  expect(result).toEqual({
+    allowVisible: expectedAllow,
+    noticeVisible: !expectedAllow,
+  });
+});
+
+it("重新量之前先放开之前藏起来的允许按钮再量：按钮一放出来框变矮就不给点", () => {
+  const layout = { laidOut: false, boxHeight: 30 };
+  const restore = stubLayoutGeometry(layout);
+  const protoGetRectDesc = Object.getOwnPropertyDescriptor(Element.prototype, "getBoundingClientRect");
+  const state: {
+    btn: HTMLButtonElement | null;
+    measuredWhileHidden: boolean;
+    watchHidden: boolean;
+  } = { btn: null, measuredWhileHidden: false, watchHidden: false };
+  Object.defineProperty(Element.prototype, "getBoundingClientRect", {
+    configurable: true,
+    value(this: Element): DOMRect {
+      if (!layout.laidOut) return rect(0, 0, 0, 0);
+      const testId = this.getAttribute("data-testid");
+      if (testId === "approval-dock") return rect(0, 0, 400, 300);
+      if (testId === `approval-dock-${QUESTION_ID}`) return rect(0, 0, 400, 260);
+      if (testId === "question-command-text") {
+        const currentBtn = state.btn;
+        const isBtnHidden =
+          currentBtn !== null && (currentBtn.hasAttribute("hidden") || currentBtn.style.display === "none");
+        if (state.watchHidden && isBtnHidden) {
+          state.measuredWhileHidden = true;
+          return rect(40, 0, 360, 160);
+        }
+        return rect(40, 0, 360, layout.boxHeight);
+      }
+      return rect(0, 0, 360, 20);
+    },
+  });
+  try {
+    const question = makeQuestion();
+    if (question.approval === undefined) throw new Error("missing approval");
+    render(
+      <ApprovalDockPanel
+        locale="zh-CN"
+        question={question}
+        detail={question.approval}
+        isSubmitting={false}
+        quotes={[]}
+        onRemoveQuote={() => undefined}
+        onSubmitAnswer={() => undefined}
+        onOpenTerminal={() => undefined}
+      />,
+    );
+    const allowBtn = screen.getByTestId(`question-allow-once-${QUESTION_ID}`);
+    if (!(allowBtn instanceof HTMLButtonElement)) throw new Error("missing allow button");
+    state.btn = allowBtn;
+
+    layout.laidOut = true;
+    layout.boxHeight = 30;
+    for (const observer of FakeResizeObserver.instances) observer.trigger();
+    expect(allowBtn.hidden, "前提：第一次测量已把允许按钮藏起来").toBe(true);
+    expect(screen.queryByTestId("approval-clipped-notice"), "前提：尚未重画，提示节点还不在").toBeNull();
+
+    state.watchHidden = true;
+    for (const observer of FakeResizeObserver.instances) observer.trigger();
+    expect(state.measuredWhileHidden, "重新量时必须先把藏起来的按钮放出来").toBe(false);
+    expect({ hidden: allowBtn.hidden, display: allowBtn.style.display }).toEqual({
+      hidden: true,
+      display: "none",
+    });
+  } finally {
+    if (protoGetRectDesc !== undefined) {
+      Object.defineProperty(Element.prototype, "getBoundingClientRect", protoGetRectDesc);
+    }
+    restore();
+  }
+});
