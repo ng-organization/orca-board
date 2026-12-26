@@ -89,13 +89,20 @@ interface DeliveredRecord {
 const PENDING_DEADLINE_BUFFER_MS = 250;
 const PENDING_STORAGE_KEY = "orca_board_ask_pending_v1";
 
-const PersistedPendingRecordSchema = z.object({
+const PersistedPendingRecordSchema = z.strictObject({
   groupId: z.string().min(1),
   entryId: z.string().min(1),
   sendAtMs: z.number(),
 });
 
 const PersistedPendingMapSchema = z.record(z.string(), PersistedPendingRecordSchema);
+
+function removePersistedStorageKey(): void {
+  const storageRes = tryGetBrowserStorage("local");
+  if (storageRes.ok) {
+    tryRemoveStorageItem(storageRes.value, PENDING_STORAGE_KEY);
+  }
+}
 
 function parsePersistedPendingMap(
   raw: string,
@@ -112,7 +119,10 @@ function readPersistedPending(): Map<string, PersistedPendingRecord> {
   const raw = readBrowserStorageItem("local", PENDING_STORAGE_KEY);
   if (raw === null) return map;
   const outcome = parsePersistedPendingMap(raw);
-  if (!outcome.ok) return map;
+  if (!outcome.ok) {
+    removePersistedStorageKey();
+    return map;
+  }
   for (const [key, record] of Object.entries(outcome.value)) {
     map.set(key, record);
   }
@@ -121,10 +131,7 @@ function readPersistedPending(): Map<string, PersistedPendingRecord> {
 
 function writePersistedPending(records: ReadonlyMap<string, PersistedPendingRecord>): void {
   if (records.size === 0) {
-    const storageRes = tryGetBrowserStorage("local");
-    if (storageRes.ok) {
-      tryRemoveStorageItem(storageRes.value, PENDING_STORAGE_KEY);
-    }
+    removePersistedStorageKey();
     return;
   }
   const payload: Record<string, PersistedPendingRecord> = {};
@@ -431,10 +438,45 @@ function handleAuthOrVersionError(
   return false;
 }
 
+function syncPendingFromServer(
+  key: string,
+  current: AskItemView,
+  localPending: Map<string, LocalPendingRecord>,
+  persistedPending: Map<string, PersistedPendingRecord>,
+): boolean {
+  if (current.pending === undefined) {
+    localPending.delete(key);
+    return persistedPending.delete(key);
+  }
+  localPending.set(key, {
+    item: current,
+    text: current.pending.text,
+    sendAt: current.pending.sendAt,
+  });
+  const nextSendAtMs = Date.parse(current.pending.sendAt);
+  if (!Number.isFinite(nextSendAtMs)) return false;
+  const prev = persistedPending.get(key);
+  if (
+    prev !== undefined
+    && prev.groupId === current.groupId
+    && prev.entryId === current.entryId
+    && prev.sendAtMs === nextSendAtMs
+  ) {
+    return false;
+  }
+  persistedPending.set(key, {
+    groupId: current.groupId,
+    entryId: current.entryId,
+    sendAtMs: nextSendAtMs,
+  });
+  return true;
+}
+
 function reconcilePersistedPendingAfterRefresh(
   mappedByKey: ReadonlyMap<string, AskItemView>,
   mappedLength: number,
   serverNowMs: number,
+  localPending: Map<string, LocalPendingRecord>,
   persistedPending: Map<string, PersistedPendingRecord>,
   deliveredByKey: Map<string, DeliveredRecord>,
   lastIndexByKey: ReadonlyMap<string, number>,
@@ -443,8 +485,7 @@ function reconcilePersistedPendingAfterRefresh(
   for (const [key, persisted] of [...persistedPending.entries()]) {
     const current = mappedByKey.get(key);
     if (current !== undefined) {
-      if (current.pending === undefined) {
-        persistedPending.delete(key);
+      if (syncPendingFromServer(key, current, localPending, persistedPending)) {
         changed = true;
       }
       continue;
@@ -474,23 +515,7 @@ function reconcileSingleLocalPending(
   lastIndexByKey: ReadonlyMap<string, number>,
 ): boolean {
   if (current !== undefined) {
-    if (current.pending === undefined) {
-      localPending.delete(key);
-      return persistedPending.delete(key);
-    }
-    localPending.set(key, {
-      item: current,
-      text: current.pending.text,
-      sendAt: current.pending.sendAt,
-    });
-    const nextSendAtMs = Date.parse(current.pending.sendAt);
-    if (!Number.isFinite(nextSendAtMs)) return false;
-    persistedPending.set(key, {
-      groupId: current.groupId,
-      entryId: current.entryId,
-      sendAtMs: nextSendAtMs,
-    });
-    return true;
+    return syncPendingFromServer(key, current, localPending, persistedPending);
   }
   const sendAtMs = Date.parse(tracked.sendAt);
   const isDeliveredHere = Number.isFinite(serverNowMs) && Number.isFinite(sendAtMs) && serverNowMs >= sendAtMs;
@@ -498,7 +523,7 @@ function reconcileSingleLocalPending(
   const removed = persistedPending.delete(key);
   if (isDeliveredHere) {
     deliveredByKey.set(key, {
-      item: toDeliveredItem(tracked.item, tracked.text),
+      item: toDeliveredItem(tracked.item, null),
       index: lastIndexByKey.get(key) ?? mappedLength,
     });
   }
@@ -534,6 +559,7 @@ function reconcileLocalPendingAfterRefresh(
     mappedByKey,
     mappedItems.length,
     serverNowMs,
+    localPending,
     persistedPending,
     deliveredByKey,
     lastIndexByKey,
@@ -564,6 +590,11 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
   const localUnsentRef = useRef<Map<string, LocalUnsentRecord>>(new Map());
   const deliveredByKeyRef = useRef<Map<string, DeliveredRecord>>(new Map());
   const lastIndexByKeyRef = useRef<Map<string, number>>(new Map());
+  const itemsRef = useRef<readonly AskItemView[]>(state.items);
+
+  useEffect(() => {
+    itemsRef.current = state.items;
+  }, [state.items]);
   const prevInboxTriggerRef = useRef<number | undefined>(inboxSyncTrigger);
   const prevConnectionStateRef = useRef<BoardConnectionState | undefined>(connectionState);
   const callbacksRef = useRef({
@@ -612,6 +643,7 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
         lastIndexByKeyRef.current,
       );
       recordPositions(mergedItems);
+      itemsRef.current = mergedItems;
       setState((prev) => ({
         ...prev,
         loadStatus: "ready",
@@ -809,13 +841,18 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
           localPendingRef.current.delete(key);
           removePersistedPendingKeys(persistedPendingRef, [key]);
           if (result.status === "answered" || wasLocalPending) {
-            setState((prev) => {
-              const marked = markItemDelivered(prev.items, input.groupId, input.entryId, input.text);
-              if (marked.deliveredItem !== null) {
-                deliveredByKeyRef.current.set(key, { item: marked.deliveredItem, index: marked.index });
-              }
-              return { ...prev, items: marked.items };
-            });
+            const deliveredText = result.status === "already_answered"
+              ? (result.entry.answer?.text ?? null)
+              : input.text;
+            const markedNow = markItemDelivered(itemsRef.current, input.groupId, input.entryId, deliveredText);
+            if (markedNow.deliveredItem !== null) {
+              deliveredByKeyRef.current.set(key, { item: markedNow.deliveredItem, index: markedNow.index });
+            }
+            itemsRef.current = markedNow.items;
+            setState((prev) => ({
+              ...prev,
+              items: markItemDelivered(prev.items, input.groupId, input.entryId, deliveredText).items,
+            }));
           } else {
             setState((prev) => ({
               ...prev,
@@ -861,14 +898,16 @@ export function useAskPage(params: UseAskPageParams): AskPageController {
         localPendingRef.current.delete(key);
         removePersistedPendingKeys(persistedPendingRef, [key]);
         if (result.status === "already_answered" && wasLocalPending) {
-          setState((prev) => {
-            const text = result.entry.answer?.text ?? result.entry.pending?.text ?? "";
-            const marked = markItemDelivered(prev.items, input.groupId, input.entryId, text);
-            if (marked.deliveredItem !== null) {
-              deliveredByKeyRef.current.set(key, { item: marked.deliveredItem, index: marked.index });
-            }
-            return { ...prev, items: marked.items };
-          });
+          const text = result.entry.answer?.text ?? null;
+          const markedNow = markItemDelivered(itemsRef.current, input.groupId, input.entryId, text);
+          if (markedNow.deliveredItem !== null) {
+            deliveredByKeyRef.current.set(key, { item: markedNow.deliveredItem, index: markedNow.index });
+          }
+          itemsRef.current = markedNow.items;
+          setState((prev) => ({
+            ...prev,
+            items: markItemDelivered(prev.items, input.groupId, input.entryId, text).items,
+          }));
         } else {
           setState((prev) => ({
             ...prev,
