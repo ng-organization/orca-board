@@ -114,7 +114,8 @@ describe("#1854 负责人在开发设备上运行，整组同机", () => {
     // 当场拒绝：明确 4xx、写明哪台设备断开了及怎么办，绝不说在排队
     expect(res.status, `expected 4xx refusal while ${REMOTE} is unreachable, got HTTP ${String(res.status)}: ${res.text}`).toBeGreaterThanOrEqual(400);
     expect(res.status, `expected 4xx refusal while ${REMOTE} is unreachable, got HTTP ${String(res.status)}: ${res.text}`).toBeLessThan(500);
-    expect(res.text).toContain(REMOTE);
+    // 对外返回里的设备名会被 lossless-scrub 按规则换成登记的代号（box2 → m2）
+    expect(res.text).toContain("m2");
     expect(res.text).toMatch(/断开|unreachable|disconnected/iu);
     expect(res.text).toMatch(/重连|reconnect/iu);
     expect(res.text).not.toMatch(/排队|queue|queued/iu);
@@ -126,21 +127,23 @@ describe("#1854 负责人在开发设备上运行，整组同机", () => {
 
     // 随后让设备重新连上并推进后台，也不会自己起出任何终端
     await h.core.setRemoteState("connected");
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    await call(server, "GET", "/work-groups");
+    await vi.waitFor(async () => {
+      const machines = await h.core.client.listMachines();
+      expect(machines.find((m) => m.name === REMOTE)?.state).toBe("connected");
+      const groupsAfterReconnect = okJson(await call(server, "GET", "/work-groups"), "workGroups.list after reconnect");
+      expect(groupsAfterReconnect, "reconnecting must not create a work group from a refused start").toEqual(groupsBefore);
+    }, SETTLE);
     expect(h.launch.spawn.started(), "reconnecting must not auto-spawn any terminal from a refused start").toEqual([]);
-    const groupsAfterReconnect = okJson(await call(server, "GET", "/work-groups"), "workGroups.list after reconnect");
-    expect(groupsAfterReconnect, "reconnecting must not create a work group from a refused start").toEqual(groupsBefore);
   });
 
   it("永远成立：起组、加人、换号重起、返工接回全流程里，组内成员始终都在 box2", async () => {
     const github = createFakeGithub({ beforeMerge: [PR.queuePending], afterMerge: [PR.autoMergePending] });
-    const remoteBindings = ALTERNATE_ACCOUNTS.map((alias, idx) => [
+    const remoteBindings = [LEAD_ACCOUNT, ...ALTERNATE_ACCOUNTS].map((alias, idx) => [
       "[[account_bindings]]",
       `machine_id = "${REMOTE_ID}"`,
       `account_alias = "${alias}"`,
       'adapter = "agy_swap"',
-      `account_ref = "${String(idx + 2)}"`,
+      `account_ref = "${String(idx + 1)}"`,
     ].join("\n"));
 
     const rig = await bootRelaunch({
@@ -187,7 +190,8 @@ describe("#1854 负责人在开发设备上运行，整组同机", () => {
     await checkSameMachine();
 
     // 3) 换号重起（新负责人仍落在 box2）
-    const nextLead = await relaunchLead(rig, lead!.address);
+    if (lead === undefined) throw new Error("expected lead-inv to be launched on box2");
+    const nextLead = await relaunchLead(rig, lead.address);
     expect(nextLead.params.on, "relaunched lead must stay on box2").toBe(REMOTE);
     await checkSameMachine();
 
