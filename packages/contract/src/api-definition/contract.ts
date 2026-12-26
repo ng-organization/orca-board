@@ -119,10 +119,6 @@ import {
 } from "./recent-errors.ts";
 import { computeContractVersion } from "./version.ts";
 
-/**
- * The hand-written half of the contract; new procedures go into `<feature>/<name>.part.ts` instead.
- * `pairing.exchange` is the sole unauthenticated API procedure (ADR 0014).
- */
 export const baseContract = {
   agents: {
     list: listAgentsProcedure,
@@ -261,7 +257,6 @@ const assembled = assembleContract(
   contractPartModules,
 );
 
-/** Sole unified contract router shared by backend, board, CLI, and OpenAPI spec (#917). */
 export const contract = assembled.contract;
 export const contractParts = assembled.parts;
 export const CONTRACT_COMMON_SCHEMAS = assembled.commonSchemas;

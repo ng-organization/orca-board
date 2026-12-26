@@ -104,13 +104,6 @@ function buildProjectGroup(
   };
 }
 
-/**
- * Shared display ordering for backend snapshots and board realtime updates:
- * waiting agents come first (oldest waiting first) and projects with waiting
- * agents sort ahead of others; non-waiting projects and rows keep stable
- * name/id order so frequent working/new_reply/idle transitions never cause
- * cards or rows to jump around.
- */
 export function groupAndSortProjectAgents(
   projectsById: ReadonlyMap<string, ProjectSummary>,
   agents: Iterable<AgentSummary>,
@@ -139,11 +132,6 @@ export function groupAndSortProjectAgents(
   return groups;
 }
 
-/**
- * Segment 3 display ordering supporting projects with agents, plain terminals,
- * or both (ADR 0015). Projects with waiting agents sort first; non-waiting
- * projects and plain terminals keep stable name/id order.
- */
 export function groupAndSortProjectItems(
   projectsById: ReadonlyMap<string, ProjectSummary>,
   agents: Iterable<AgentSummary>,

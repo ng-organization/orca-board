@@ -12,12 +12,6 @@ const HttpBackendUrlSchema = z
     "backendUrl must use http:// or https://",
   );
 
-/**
- * Credential file written by `stageRoleAssets` / `stageHookAssets` into
- * `ORCA_TOKEN_FILE` (`role-credential.json` / `hook-credential.json`).
- * Shared between server writers and CLI readers so both sides enforce the exact
- * same schema and carry `backendUrl` for CLI calls.
- */
 export const StagedCredentialFileSchema = z.strictObject({
   token: BearerTokenSchema,
   backendUrl: HttpBackendUrlSchema,
@@ -32,10 +26,6 @@ const IdentityRestrictedCredentialFileSchema = z.strictObject({
   backendUrl: HttpBackendUrlSchema.optional(),
 });
 
-/**
- * Restricted credential file accepted by the CLI inside a herdr-core terminal
- * (`ORCA_TOKEN_FILE`). Strictly rejects bare owner `{ token }` files.
- */
 export const RestrictedCredentialFileSchema = z.union([
   StagedCredentialFileSchema,
   IdentityRestrictedCredentialFileSchema,

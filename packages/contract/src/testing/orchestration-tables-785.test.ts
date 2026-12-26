@@ -4,11 +4,6 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import * as contract from "../index.ts";
 
-// #785 验收测试（编排三张表 · 契约部分）。
-// 小单写明了导出名与 camelCase 字段名，但没定：角色表整体是数组还是按标识的记录、
-// modelVendorRules 怎么写、inferProjectMergeMethod 返回什么形状。所以这里先找出
-// 契约接受的那种写法，再在同一种写法上测验收标准写明的行为；新导出一律按名字现取，
-// 预写时代码里还没有这些导出。
 
 const OLD_ROLE_IDS = [
   "planner",

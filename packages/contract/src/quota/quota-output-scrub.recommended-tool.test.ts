@@ -1,5 +1,3 @@
-// 验收测试：#1019（#1014 子单 1）AC3 防泄露部分——scrubEmailFromQuotaOutput 对分组上的 recommendedTool
-// 照常放行干净内容，并拦截、清理 toolName / installCommand 里混入的邮箱或未脱敏家目录路径。只看函数输出。
 import { describe, expect, it } from "vitest";
 import {
   ListQuotaOutputSchema,
@@ -33,7 +31,6 @@ function toolAt(result: ReturnType<typeof scrubEmailFromQuotaOutput>, idx: numbe
   return group === undefined ? undefined : Reflect.get(group, "recommendedTool");
 }
 
-/** 清理后的 recommendedTool：要么整体为 null，要么仍是对象且两个字段都不带泄露片段。 */
 function expectCleanedTool(tool: unknown, leak: string): void {
   expect(tool, "recommendedTool must stay on the group (object or null)").not.toBeUndefined();
   expect(JSON.stringify(tool)).not.toContain(leak);

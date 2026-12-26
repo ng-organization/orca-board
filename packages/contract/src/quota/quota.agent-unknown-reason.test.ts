@@ -1,5 +1,3 @@
-// 验收：单个 AI 的账号额度分「查到了」「这种 AI 不报」「没查到」三种，没查到必须带固定的原因词；额度页按账号列的仍只收原来 10 个词。
-// 新状态、新词一律当成普通 JSON 交给 schema 解析。
 import { expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -26,7 +24,6 @@ const MATCHED = { ...NOT_MATCHED, status: "matched", accountId: "1", slotNumber:
 const agentOk = (extra: object): boolean => GetAgentQuotaOutputSchema.safeParse({ ...NOT_MATCHED, ...extra }).success;
 const unavailable = (reason: string | null): object => ({ status: "unavailable", unavailableReason: reason });
 
-/** 额度页按账号列的那几处，每处都带上这个原因，哪几处收。 */
 function listingPlacesAccepting(reason: string): readonly string[] {
   const window = { status: "unavailable", reason };
   const account = {

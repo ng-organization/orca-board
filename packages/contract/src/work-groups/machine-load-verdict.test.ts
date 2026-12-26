@@ -1,26 +1,3 @@
-// #1257 验收测试（标准 2、3、11：判断一台电脑忙、空闲还是查不到，派活挑电脑用同一套）。
-// 被测代码工人动手前还不存在：新增 packages/contract/src/work-groups/machine-load-verdict.ts（纯函数，不碰 node:*）。
-// 测试即约定，照此实现，测试一字不改应全绿：
-//   type MachineLoadLimits = Pick<MachineAdmissionLimits, "machineMaxLoadPerCore" | "machineMinAvailableMemPct">
-//     （标准 11 做完，MachineAdmissionLimits 也只剩这两项）
-//   type MachineLoadReason = MachineSkipReason 里的这八个：
-//     machine_load_high、machine_memory_pressure、machine_unreachable、machine_probe_timeout、machine_probe_failed，
-//     和这次加进 MACHINE_SKIP_REASONS 第一类的三个缺项码 machine_load_missing、machine_cores_missing、machine_memory_missing
-//   interface MachineLoadVerdict { state: "busy" | "idle" | "unknown"; reasons: readonly MachineLoadReason[] }
-//   judgeMachineLoad(snapshot: MachineLoadSnapshot, limits: MachineLoadLimits): MachineLoadVerdict
-//   interface MachineOverviewEntry {            // 后台服务的一行，看板组件也收它
-//     machineCode: MachineCode; machineLabel: string | null; isLocal: boolean;
-//     load: MachineLoadSnapshot; verdict: MachineLoadVerdict;
-//   }
-// - busy 的 reasons 只列超线的项（先处理器后内存）；缺了哪一项由界面看 load 里的 null，不混进来。
-// - unknown 的 reasons：没探到只有一个原因；探到了但缺项，缺几项列几个。idle 的 reasons 是空数组。
-// - 内存压力读不出（unknown）不算缺项：小单只点了负载、核数、可用内存三项，派活那边也照样放行。
-// - rankCandidateMachines 跟本文件用同一套判法（标准 11）：idle 放行，busy 和 unknown 都进 deferred，原因码一样，不进 rejected。
-//   建议 machine-selection.ts 直接调 judgeMachineLoad，不留第二份；没有快照的照旧按 machine_unreachable，免查负载的照旧不看负载、内存和缺项。
-// - 标准 11 同时去掉重活上限：machine_heavy_limit、resolveEffectiveMaxHeavyTasks、machineCoresPerHeavyTask、overrideMaxHeavyTasks、
-//   effectiveHeavyWorkload；heavyTaskLoads 留着，只用来排先后。这几条的测试在 work-groups.machine-selection-1099.test.ts。
-// - 界线只从参数来，这里不写默认值。
-// - packages/contract/src/index.ts 直接导出 machine-load-verdict.ts，machine-selection.ts 不再转手（只读接口小单的标准 8）。
 import { describe, expect, it } from "vitest";
 import * as contractRoot from "../index.ts";
 import * as verdictModule from "./machine-load-verdict.ts";
@@ -32,7 +9,6 @@ type MachineLoadSnapshot = verdictModule.MachineLoadSnapshot;
 
 const LIMITS = { machineMaxLoadPerCore: 1.5, machineMinAvailableMemPct: 15 } as const;
 
-/** 32 核、每核 0.5、可用内存 57% 的空闲电脑；改每核负载时 1 分钟负载跟着算，字段自洽。 */
 function okSnapshot(overrides: Partial<MachineLoadSnapshot> = {}): MachineLoadSnapshot {
   const loadPerCore = overrides.loadPerCore === undefined ? 0.5 : overrides.loadPerCore;
   return {
@@ -109,7 +85,6 @@ describe("[标准 3] 查不到各有原因，不当成空闲", () => {
   });
 });
 
-/** 派活那边对同一份数据怎么处置、给出哪些原因。 */
 function dispatchOutcome(load: MachineLoadSnapshot) {
   const ranked = rankCandidateMachines({
     candidates: [{ machineCode: load.machineCode, registered: true, configOrder: 0 }],

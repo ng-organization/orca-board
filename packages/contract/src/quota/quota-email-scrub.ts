@@ -92,10 +92,6 @@ function findEmailSpanAt(
   return [localStart, domainEnd];
 }
 
-/**
- * Detects whether a string contains any substring shaped like an email address
- * in guaranteed linear O(n) time without regex backtracking.
- */
 export function containsEmailLikeText(value: string): boolean {
   if (typeof value !== "string") {
     return false;
@@ -118,16 +114,10 @@ export function containsEmailLikeText(value: string): boolean {
   return false;
 }
 
-/**
- * Detects whether a string contains email-like text or an unscrubbed home directory path.
- */
 export function containsQuotaLeakText(value: string): boolean {
   return containsEmailLikeText(value) || hasUnscrubbedHomePath(value);
 }
 
-/**
- * Replaces every email-like substring in `value` with `replacement` in linear time.
- */
 export function replaceEmailLikeSubstrings(
   value: string,
   replacement: string,

@@ -1,34 +1,3 @@
-// #1099 验收测试（标准 1：选设备依据契约与防泄露边界；标准 2：rankCandidateMachines 全分支与埋错）。
-// #1257 标准 11 改过判法（ADR 0033「改口」第 2、3 条）：不设重活上限；探测失败、缺项都是「查不到，先等」。下面的约定按改后的写。
-// 被测代码工人动手前还不存在：新增 packages/contract/src/work-groups/machine-selection.ts，并从 packages/contract/src/index.ts 导出。
-// 测试经 "../index.ts" 命名空间按名字取导出，没有功能代码时 typecheck / lint 照过、vitest 必红。
-// 测试即约定，小单没写死的地方这样定（照此实现，测试一字不改应全绿）：
-// - 从 @orca-board/contract 导出（zod schema）：
-//     MachineMemoryPressureSchema   z.enum(["normal", "warn", "critical", "unknown"])
-//     MachineLoadStatusSchema       z.enum(["ok", "unreachable", "probe_timeout", "probe_failed"])
-//     MachineLoadSnapshotSchema     { machineCode: MachineCode; status; loadAvg1m: number | null; cpuCores: number | null;
-//                                     loadPerCore: number | null; availableMemoryPct: number | null; memoryPressure; sampledAtMs: number }
-//     MachineSkipReasonSchema       z.enum：第一类 machine_unreachable、machine_busy、machine_load_high、machine_memory_pressure、
-//                                   machine_probe_timeout、machine_probe_failed、machine_load_missing、machine_cores_missing、machine_memory_missing，
-//                                   加第二类其余 5 个；没有 machine_heavy_limit
-//     MachineSelectionRecordSchema  z.strictObject({ selectedMachineCode: MachineCode | null; queued: boolean; queueEntryId?: string;
-//                                     totalCandidates: number; skippedByReason: Record<string, number>;
-//                                     skippedSample: 最多 8 条，每条 strictObject { machineCode; reason; allReasons? } })
-// - rankCandidateMachines(input) 同步、无副作用。input：
-//     candidates: readonly { machineCode: MachineCode; registered: boolean; configOrder: number }[]
-//     snapshots: ReadonlyMap<MachineCode, MachineLoadSnapshot>   （缺键 = 没有快照，按 machine_unreachable）
-//     heavyTaskLoads: ReadonlyMap<MachineCode, number>          （各设备 effectiveHeavyTaskLoad，缺键按 0；只用来排先后，不跟上限比）
-//     exemptFromLoadAdmission: boolean
-//     limits: MachineAdmissionLimits = { machineMaxLoadPerCore: number; machineMinAvailableMemPct: number }
-//   返回 { admitted, deferred, rejected, shouldQueue, record }：
-//     admitted   可准入设备，最该选的在前，每项至少 { machineCode, memoryCriticalWarning?: boolean }
-//     deferred   第一类暂缓可排队，每项 { machineCode, reason, allReasons? }（reason 为主原因，allReasons 列全部命中原因）
-//     rejected   第二类本设备永久不可起，每项 { machineCode, reason, allReasons? }
-//     shouldQueue  admitted.length === 0 && deferred.length > 0
-//     record     能过 MachineSelectionRecordSchema 的选设备依据
-// - 断言只看 admitted 的先后、deferred / rejected 里有哪些设备与原因码，不看内部打分字段。
-// - 标准 1「packages/contract/src/config/ 零新增/修改」不写成常驻测试（钉死该目录内容会卡住以后合法改它的单），
-//   审查时用 git diff 核对；本文件只常驻检查 machine-selection.ts 落在 packages/contract/src/work-groups/。
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -60,7 +29,6 @@ function recordSchema(): z.ZodType {
   return schema;
 }
 
-/** 状态 ok 的空闲快照；loadAvg1m 按 loadPerCore × cpuCores 反推，保持字段自洽。 */
 function okSnapshot(machineCode: string, overrides: Json = {}): Json {
   const cpuCores = typeof overrides["cpuCores"] === "number" ? overrides["cpuCores"] : 32;
   const loadPerCore = overrides["loadPerCore"] === undefined ? 0.2 : overrides["loadPerCore"];
@@ -81,7 +49,6 @@ function failedSnapshot(machineCode: string, status: string): Json {
 interface MachineSpec {
   readonly code: string;
   readonly registered?: boolean;
-  /** 不写 = 空闲 ok 快照；null = 没有快照。 */
   readonly snapshot?: Json | null;
   readonly heavyLoad?: number;
   readonly configOrder?: number;

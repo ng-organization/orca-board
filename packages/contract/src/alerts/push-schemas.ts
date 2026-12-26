@@ -1,16 +1,8 @@
 import { z } from "zod";
 import { IsoTimestampSchema } from "../shared/identifiers.ts";
 
-/**
- * Neutral default VAPID `sub` claim verified against Apple Web Push (201, #83).
- * Never use personal emails or `.ts.net` hostnames here (ADR 0016).
- */
 export const DEFAULT_VAPID_SUBJECT = "https://github.com/ng-technology-llc/orca-board";
 
-/**
- * Canonical allowlist patterns for standard browser push services (ADR 0016).
- * Enforced on both subscription registration and outbound delivery to block SSRF.
- */
 export const ALLOWED_PUSH_ENDPOINT_HOSTS = [
   "web.push.apple.com",
   "*.push.apple.com",
@@ -50,11 +42,6 @@ function isAllowedPushHostname(hostname: string): boolean {
   );
 }
 
-/**
- * Validates that a browser push subscription endpoint is strictly an `https://`
- * URL with canonical origin (no userinfo, no explicit non-443 or redundant port)
- * targeting one of the standard browser push service domains.
- */
 export function isAllowedPushEndpointUrl(rawUrl: string): boolean {
   if (rawUrl.length === 0 || rawUrl.length > MAX_PUSH_ENDPOINT_LENGTH) return false;
   if (rawUrl.trim() !== rawUrl || /[\s\p{Cc}\p{Cf}]/u.test(rawUrl)) return false;

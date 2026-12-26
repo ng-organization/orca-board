@@ -7,7 +7,6 @@ import {
 import { defineProcedure } from "./procedure.ts";
 import { IsoTimestampSchema } from "../shared/identifiers.ts";
 
-/** 页面照原因码从词典取字；没有原因码的记录显示 `summary`。 */
 export const RecentErrorReasonSchema = z.strictObject({
   code: z.enum([
     "role_cli_unreachable",
@@ -16,7 +15,6 @@ export const RecentErrorReasonSchema = z.strictObject({
     "role_cli_write_failed",
     "role_cli_disk_full",
   ]),
-  /** 可以只给前几个；总数看 `count`。 */
   names: z.array(z.string().min(1)).min(1),
   count: z.number().int().min(1),
 });

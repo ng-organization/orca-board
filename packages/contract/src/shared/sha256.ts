@@ -85,9 +85,6 @@ function compressBlock(
   state[7] = ((state[7] ?? 0) + h) >>> 0;
 }
 
-/**
- * Pure TypeScript SHA-256 hex digest (browser-safe, zero Node dependencies).
- */
 export function sha256Hex(text: string): string {
   const padded = padSha256Input(new TextEncoder().encode(text));
   const view = new DataView(padded.buffer);

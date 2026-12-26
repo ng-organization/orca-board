@@ -57,7 +57,6 @@ export function workGroupTicketTablesDocName(groupId: string): HerdrDocName {
 export const WorkGroupTerminalRefSchema = SlotHolderRefSchema;
 export type WorkGroupTerminalRef = z.infer<typeof WorkGroupTerminalRefSchema>;
 
-/** Why a launch candidate of a role was passed over (ADR 0032 section 4.2). */
 export const RoleCandidateSkipReasonSchema = z.enum([
   "when_not_matched", "same_vendor_conflict", "same_model_conflict", "below_min_model_tier",
   "no_account_available", "command_not_installed", "model_not_available",
@@ -72,18 +71,15 @@ function fallbackSelectionSchema<Reason extends z.ZodType<string>>(reason: Reaso
   });
 }
 
-/** The candidate a role was started with (`null` = main config) and the ones tried before it: ids and reason codes only. */
 export const FallbackSelectionSchema = fallbackSelectionSchema(RoleCandidateSkipReasonSchema);
 export type FallbackSelection = z.infer<typeof FallbackSelectionSchema>;
 
-/** 关掉的人留的底，够以后把他接回来；首条提示、凭证、环境变量不进来。 */
 export const WorkGroupClosedMemberRecordSchema = z.strictObject({
   closedAt: IsoTimestampSchema, issueNumber: IssueNumberSchema, cwd: z.string().min(1).max(1024), launchArgs: z.array(z.string().max(200)).max(64),
   aiProgram: AiProgramIdSchema.nullable(), model: FixedModelIdSchema.nullable(), effort: ReasoningEffortSchema.nullable(), sessionId: ConversationSessionIdSchema.nullable(),
 });
 export type WorkGroupClosedMemberRecord = z.infer<typeof WorkGroupClosedMemberRecordSchema>;
 
-/** `modelTier`, `rootRoleId` and `fallbackSelection` are absent in older rosters; unknown skip reasons still load. */
 export const WorkGroupMemberRecordSchema = z.strictObject({
   terminalId: WorkGroupTerminalRefSchema,
   address: WorkGroupTerminalRefSchema,
@@ -148,7 +144,6 @@ export type WorkGroupPinnedTables = z.infer<typeof WorkGroupPinnedTablesSchema>;
 
 const TICKET_KEY_PATTERN = /^[1-9]\d*$/u;
 
-/** 组的按单锁配置记账文档（`owp-<组号>`）：`tickets` 按单号记版本号；`tables` 按版本号存非起组版本的配置快照。 */
 export const WorkGroupTicketTablesDocSchema = z.strictObject({
   tickets: z.record(z.string().regex(TICKET_KEY_PATTERN), Sha256HexSchema),
   tables: z.record(Sha256HexSchema, WorkGroupPinnedTablesSchema).default({}),
@@ -232,7 +227,6 @@ export type WorkGroupInboxEntry = z.infer<typeof WorkGroupInboxEntrySchema>;
 export const WorkGroupInboxDocSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema,
   entries: z.array(WorkGroupInboxEntrySchema),
-  /** 按报的那个终端记「清到第几号」，每个只留最大的一号；没有的当没清过。 */
   clearedSeqs: z.record(z.string(), z.number().int().min(1)).optional(),
 });
 export type WorkGroupInboxDoc = z.infer<typeof WorkGroupInboxDocSchema>;
@@ -254,7 +248,6 @@ export const StartWorkGroupInputSchema = z.strictObject({
 });
 export type StartWorkGroupInput = z.infer<typeof StartWorkGroupInputSchema>;
 
-/** What a launch trusted by confirming the trust dialog on its own: just that directory, or the whole repository of a git worktree. */
 export const TrustConfirmedSchema = z.enum(["directory", "repository"]);
 export type TrustConfirmed = z.infer<typeof TrustConfirmedSchema>;
 
@@ -324,7 +317,6 @@ export const ReportWorkGroupOutputSchema = z.strictObject({
   seq: z.number().int().min(1),
   deliveredReportSeq: z.number().int().nonnegative(),
   deduplicated: z.boolean(),
-  /** The inbox entry of this report. Missing when it was reported before and the entry is gone by now. */
   entryId: InboxEntryIdSchema.optional(),
   queueAdvanced: WorkGroupQueueAdvancedSchema.optional(),
 });
@@ -345,7 +337,6 @@ export const WaitWorkGroupOutputSchema = z.strictObject({
 });
 export type WaitWorkGroupOutput = z.infer<typeof WaitWorkGroupOutputSchema>;
 
-/** `*_preserved` means the directory was kept, and names the check it did not pass. */
 export const WORK_GROUP_WORKTREE_CLEANUP_STATUSES = [
   "removed", "dirty_preserved", "already_absent", "branch_changed_preserved", "detached_preserved",
   "unmerged_preserved", "unpushed_preserved", "check_failed_preserved",
@@ -383,7 +374,6 @@ export const DisbandWorkGroupOutputSchema = z.strictObject({
   releasedHolders: z.array(SlotHolderRefSchema),
   worktrees: z.array(WorkGroupDisbandWorktreeItemSchema),
   scratchDirs: z.array(WorkGroupDisbandScratchDirItemSchema).optional(),
-  /** 没删的本地分支和原因。 */
   keptBranches: z.array(z.strictObject({ machineCode: MachineCodeSchema, branch: z.string().min(1).max(200), detail: z.string().min(1).max(WORK_GROUP_CLEANUP_DETAIL_MAX) })).optional(),
 });
 export type DisbandWorkGroupOutput = z.infer<typeof DisbandWorkGroupOutputSchema>;

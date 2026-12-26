@@ -31,10 +31,6 @@ function checkRoleProjectMachine(
   }
 }
 
-/**
- * Liaison is the permanent per-project role; it does not belong to a work group
- * and exists before any issue is created (ADR 0009).
- */
 export const LiaisonRoleIdentitySchema = z
   .strictObject({
     kind: z.literal("role"),
@@ -48,11 +44,6 @@ export const LiaisonRoleIdentitySchema = z
   .superRefine(checkRoleProjectMachine);
 export type LiaisonRoleIdentity = z.infer<typeof LiaisonRoleIdentitySchema>;
 
-/**
- * Work-group roles (e.g. lead, worker, reviewer, verifier) are bound to a project,
- * workGroupId, and issueNumber. For cross-machine remote_repo projects, a work
- * group created on one machine may spawn roles on another machine.
- */
 export const WorkGroupRoleIdentitySchema = z
   .strictObject({
     kind: z.literal("role"),

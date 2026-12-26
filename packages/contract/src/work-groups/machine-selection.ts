@@ -9,10 +9,8 @@ import {
 } from "./machine-load-verdict.ts";
 
 export const MACHINE_SKIP_REASONS = [
-  // Deferrable (queueable) machine reasons
   ...MACHINE_LOAD_REASONS,
   "machine_busy",
-  // Permanent per-machine reasons
   "machine_unregistered",
   "machine_preflight_failed",
   "machine_command_missing",
@@ -31,10 +29,6 @@ export const MachineSelectionSkipSampleSchema = z.strictObject({
 });
 export type MachineSelectionSkipSample = z.infer<typeof MachineSelectionSkipSampleSchema>;
 
-/**
- * AI-CLI-safe machine selection record.
- * Never holds load numbers, memory figures, real machine names, hosts, IPs, or paths.
- */
 export const MachineSelectionRecordSchema = z.strictObject({
   selectedMachineCode: MachineCodeSchema.nullable(),
   queued: z.boolean(),
@@ -56,7 +50,6 @@ export interface MachineCandidate {
 export interface RankCandidateMachinesInput {
   readonly candidates: readonly MachineCandidate[];
   readonly snapshots: ReadonlyMap<MachineCode, MachineLoadSnapshot>;
-  /** Only orders admitted machines; never compared against a cap. */
   readonly heavyTaskLoads: ReadonlyMap<MachineCode, number>;
   readonly exemptFromLoadAdmission: boolean;
   readonly limits: MachineAdmissionLimits;
@@ -161,7 +154,6 @@ function classifyCandidate(candidate: MachineCandidate, input: RankCandidateMach
   if (snapshot === undefined) {
     return { bucket: "deferred", entry: makeSkippedEntry(machineCode, "machine_unreachable") };
   }
-  // The exemption skips load figures only; a machine that could not be probed still has to wait.
   if (!input.exemptFromLoadAdmission || snapshot.status !== "ok") {
     const { reasons } = judgeMachineLoad(snapshot, input.limits);
     const [firstReason] = reasons;
@@ -182,9 +174,6 @@ function classifyCandidate(candidate: MachineCandidate, input: RankCandidateMach
   };
 }
 
-/**
- * Pure admission filter and deterministic idle-first ranking for candidate machines.
- */
 export function rankCandidateMachines(input: RankCandidateMachinesInput): RankCandidateMachinesResult {
   const admittedEntries: SortableAdmittedEntry[] = [];
   const deferred: SkippedMachineCandidate[] = [];

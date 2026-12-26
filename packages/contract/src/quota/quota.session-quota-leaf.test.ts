@@ -1,6 +1,3 @@
-// 验收测试：#974（#972 对话额度 1/4）第 2 条——白名单解析与防泄露门禁（含埋错验证）。
-// 只看导出接口的外部行为：新导出一律经包入口命名空间按名字取，工人动手前类型检查照样过、运行时明确红在「导出未实现」。
-// 造数里的邮箱、家目录、组织名都是假隐私串；状态栏 JSON 照 Claude Code statusLine 的 stdin 结构造。
 import { describe, expect, it } from "vitest";
 import * as contractNamespace from "../index.ts";
 
@@ -29,7 +26,6 @@ const RECORD_KEYS = ["fiveHour", "receivedAt", "schemaVersion", "sessionId", "se
 
 type RateWindow = Readonly<Record<string, unknown>>;
 
-/** 一份完整的 statusLine stdin：除额度外全是不该落盘的东西（工作目录、对话文件路径、模型、费用、账号邮箱、本机家目录）。 */
 function statusLinePayload(rateLimits: Readonly<Record<string, unknown>> | undefined): Record<string, unknown> {
   return {
     hook_event_name: "Status",
@@ -57,7 +53,6 @@ function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
 }
 
-/** 窗口统一成 { status, usedPct, resetsAtMs }，ISO 写法带不带毫秒都认；同时带出窗口自身的全部键。 */
 function windowView(value: unknown): Record<string, unknown> {
   const resetsAt = field(value, "resetsAt");
   return {

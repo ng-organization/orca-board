@@ -1,6 +1,3 @@
-// #1045 验收测试（标准 5：无百分比挑号记录契约严格校验）。
-// 合法记录不在测试里手写，直接取 rankAccountCandidates 返回的 record（约定见 work-groups.account-ranking-1045.test.ts 文件头），
-// 再往上加未声明键，AccountSelectionRecordSchema 必须拒收。
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { agyBinding, measured, quotaAccount, rank, readContractExport } from "../testing/account-ranking-test-fixture.ts";

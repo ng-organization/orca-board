@@ -1,4 +1,3 @@
-// 包装函数自己兜底：换号工具会丢掉命令的第一个词，这个词又不是它会起的程序时抛错，调用处漏查也丢不掉。
 import { describe, expect, it } from "vitest";
 import { wrapCommandWithAccountBinding, type AccountBindingEntry } from "../index.ts";
 

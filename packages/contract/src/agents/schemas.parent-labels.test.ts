@@ -5,10 +5,6 @@ import {
   deriveRemoteProjectId,
 } from "../index.ts";
 
-/*
- * #351 第 5 条（契约那一半）：AgentSummary、PlainTerminalSummary 各有三个必有字段
- * parentTerminalId、roleLabel、groupLabel（可以为 null），少了任何一个都校验不过。
- */
 const TS = "2026-12-06T12:00:00Z";
 const PROJECT_ID = deriveRemoteProjectId("https://github.com/example-org/demo.git") ?? "";
 const NEW_FIELDS = ["parentTerminalId", "roleLabel", "groupLabel"] as const;

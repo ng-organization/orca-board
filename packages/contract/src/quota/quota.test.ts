@@ -229,8 +229,6 @@ it("scrubs emails inside extraPools and never includes raw email addresses in sc
   expect(ListQuotaOutputSchema.safeParse(res.output).success).toBe(true);
 });
 
-// 验收打回（#769 标准 4「任意字符串字段」）：provider / status 这类枚举型字符串字段在运行时同样要兜底；
-// 预写验收测试已要求白名单字段 planLabel 里混入的邮箱被清除并报告，这里补上同类的 provider 与各层 status。
 const LEAKED_EMAIL = "leak.sample@example.test";
 
 function outputWithLeak(

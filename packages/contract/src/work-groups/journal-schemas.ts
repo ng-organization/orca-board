@@ -8,14 +8,12 @@ import { WorkGroupDocGroupIdSchema } from "./work-group-schemas.ts";
 
 export const JOURNAL_NOTE_MAX_LENGTH = 500;
 
-/** `commit` of an entry that explicitly has no commit to point at, such as a review of a design draft. */
 export const JOURNAL_NO_COMMIT = "none";
 
 export const JOURNAL_VERDICT_KINDS = ["review_passed", "review_rejected", "judge_passed", "judge_rejected"] as const;
 const JournalVerdictKindSchema = z.enum(JOURNAL_VERDICT_KINDS);
 export type JournalVerdictKind = z.infer<typeof JournalVerdictKindSchema>;
 
-/** Stored for good: a kind may be added, but never renamed or removed. */
 export const JOURNAL_ENTRY_KINDS = [
   "group_started",
   "role_started",
@@ -38,7 +36,6 @@ export const JOURNAL_ENTRY_KINDS = [
 const JournalEntryKindSchema = z.enum(JOURNAL_ENTRY_KINDS);
 export type JournalEntryKind = z.infer<typeof JournalEntryKindSchema>;
 
-/** The only kinds accepted from the command; every other kind is written by the backend. */
 export const JOURNAL_NOTE_KINDS = ["rework_reason", "mistake", ...JOURNAL_VERDICT_KINDS] as const;
 const JournalNoteKindSchema = z.enum(JOURNAL_NOTE_KINDS);
 
@@ -48,7 +45,6 @@ const JournalStepSchema = z.enum(JOURNAL_STEPS);
 /** @public `overview.part.ts` (#1347) imports it. */
 export const JournalPrecisionSchema = z.enum(["exact", "no_later_than", "unknown"]);
 
-/** `live`: recorded as it happened. `backfill`: recovered later. `ai`: sent with the command. */
 const JournalSourceSchema = z.enum(["live", "backfill", "ai"]);
 
 export function isJournalVerdictKind(kind: string): kind is JournalVerdictKind {
@@ -59,15 +55,7 @@ export function journalVerdictStep(kind: JournalVerdictKind): "review" | "judge"
   return kind === "review_passed" || kind === "review_rejected" ? "review" : "judge";
 }
 
-// ---------------------------------------------------------------------------------------------
-// Entry ids. `kind` plus `id` is unique and never changes once stored, so live recording, backfill
-// and the command must all build ids with the functions below.
-// ---------------------------------------------------------------------------------------------
 
-/**
- * A terminal as it appears in an id. `createdMs` is `created_ms` from herdr-core, because it is not
- * known whether terminal ids are reused; `null` when it can no longer be found.
- */
 export interface JournalTerminalRef {
   readonly terminalId: string;
   readonly createdMs: number | null;
@@ -92,11 +80,6 @@ export const reportedJournalId = (report: JournalReportRef): string => `${report
 export const reportLabelOnlyJournalId = (report: JournalReportRef): string => reportedJournalId(report);
 export const handedOverJournalId = (report: JournalReportRef): string => `${reportedJournalId(report)}/handed_over`;
 
-/**
- * Same group, terminal, commit and verdict give the same id whoever records it. Without a terminal or
- * without a commit there is nothing to match on, so `fallbackId` decides: the id of the report that
- * carried the verdict, or the request id when it came from the command.
- */
 export function verdictJournalId(verdict: {
   readonly kind: JournalVerdictKind;
   readonly groupId: string;
@@ -118,7 +101,6 @@ export const mergeTimedOutJournalId = (mergeTaskId: string): string => `${mergeT
 export const mergedJournalId = (repo: string, prNumber: number): string => `${repo.toLowerCase()}#${String(prNumber)}`;
 export const prClosedJournalId = (repo: string, prNumber: number): string => mergedJournalId(repo, prNumber);
 
-/** `causeId` is the id of the report that moved the queue, or a request id when it was moved by hand. */
 export const issueSwitchedJournalId = (causeId: string): string => causeId;
 export const reworkReasonJournalId = (requestId: string): string => requestId;
 export const mistakeJournalId = (requestId: string): string => requestId;
@@ -129,7 +111,6 @@ const TERMINAL_KEY = `${TERMINAL}(?:@[0-9]+)?`;
 const REPORT = `${GROUP}/${TERMINAL}#[1-9][0-9]*`;
 const REQUEST = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const MERGE_TASK = `merge:${GROUP}#[1-9][0-9]*:[0-9a-f]+`;
-/** A GitHub owner has no dot, which keeps `<host name>/<terminal>` out. */
 const REPO = "[a-z0-9][a-z0-9_-]*/[a-z0-9._-]+";
 const PULL_REQUEST = `${REPO}#[1-9][0-9]*`;
 
@@ -165,18 +146,13 @@ export function isValidJournalId(kind: JournalEntryKind, id: string): boolean {
   return new RegExp(`^(?:${JOURNAL_ID_PATTERNS[kind]})$`, "u").test(id);
 }
 
-/** Reads back the terminal of a `role_started` id, so that later ids of that terminal match it. */
 export function parseRoleStartedJournalId(id: string): JournalTerminalRef | null {
   if (!isValidJournalId("role_started", id)) return null;
   const [terminalId = "", createdMs] = id.split("@");
   return { terminalId, createdMs: createdMs === undefined ? null : Number(createdMs) };
 }
 
-// ---------------------------------------------------------------------------------------------
-// Entry
-// ---------------------------------------------------------------------------------------------
 
-/** One string pattern instead of a union, so that the generated command reads it as plain text. */
 const JournalCommitSchema = z
   .string()
   .regex(/^(?:[0-9a-f]{40}|none)$/u, "commit must be 40 lowercase hex characters (git rev-parse HEAD), or none");
@@ -191,7 +167,6 @@ const JournalNoteTextSchema = z
 export const JournalEntrySchema = z.strictObject({
   kind: JournalEntryKindSchema,
   id: z.string().min(1).max(400),
-  /** `null` when it cannot be found out any more. */
   occurredAt: IsoTimestampSchema.nullable(),
   precision: JournalPrecisionSchema,
   recordedAt: IsoTimestampSchema,
@@ -199,26 +174,19 @@ export const JournalEntrySchema = z.strictObject({
   projectId: ProjectIdSchema,
   repo: JournalRepoSchema.nullable(),
   groupId: WorkGroupDocGroupIdSchema,
-  /** `null` for `group_disbanded`, which is about the whole group. */
   issue: IssueNumberSchema.nullable(),
   role: RoleIdSchema.nullable(),
-  /** Whether `terminalId` led the group at that moment; `null` when the entry is not about a terminal. */
   isLead: z.boolean().nullable(),
   step: JournalStepSchema.nullable(),
   terminalId: TerminalIdSchema.nullable(),
   agent: AiProgramIdSchema.nullable(),
   model: FixedModelIdSchema.nullable(),
-  /** Set for `reported` and `report_label_only` only. */
   reportKind: ReportKindSchema.nullable(),
   prNumber: z.number().int().positive().nullable(),
-  /** `none` states that there is no commit; `null` means this kind of entry never has one. */
   commit: JournalCommitSchema.nullable(),
   note: JournalNoteTextSchema.nullable(),
 });
 
-// ---------------------------------------------------------------------------------------------
-// Progress of one issue
-// ---------------------------------------------------------------------------------------------
 
 export const JOURNAL_STAGES = [
   "breakdown",
@@ -240,28 +208,20 @@ const JournalProgressStepSchema = z.strictObject({
   stage: JournalStageSchema,
   since: IsoTimestampSchema.nullable(),
   precision: JournalPrecisionSchema,
-  /** Set for write_tests, coding, reviewing and judging only, like `endedAt`. */
   terminalId: TerminalIdSchema.nullable(),
-  /** When that role ended without handing over or giving a verdict. */
   endedAt: IsoTimestampSchema.nullable(),
 });
 
 export const JournalProgressSchema = z.strictObject({
   done: z.boolean(),
   startedAt: IsoTimestampSchema.nullable(),
-  /** The first merge; later ones are listed in `fixesAfterMerge`. */
   mergedAt: IsoTimestampSchema.nullable(),
   rejections: z.strictObject({ review: z.number().int().nonnegative(), judge: z.number().int().nonnegative() }),
-  /** A review or judge role ended without a verdict, so `rejections` may be too low. */
   atLeast: z.boolean(),
   fixesAfterMerge: z.array(z.strictObject({ prNumber: z.number().int().positive(), mergedAt: IsoTimestampSchema })),
-  /** Empty once done. Several entries when several reviews or judges are still open. */
   steps: z.array(JournalProgressStepSchema),
 });
 
-// ---------------------------------------------------------------------------------------------
-// Procedure inputs and outputs
-// ---------------------------------------------------------------------------------------------
 
 export const NoteJournalInputSchema = z
   .strictObject({
@@ -292,13 +252,11 @@ export const NoteJournalInputSchema = z
 
 export const NoteJournalOutputSchema = z.strictObject({
   entry: JournalEntrySchema,
-  /** True when it had been recorded before; `entry` is then the stored one. */
   duplicate: z.boolean(),
 });
 
 const KindsFilterSchema = z.array(JournalEntryKindSchema).min(1);
 
-/** Accepts what `ProjectIdSchema` accepts, but as one string instead of a union, so that the generated command reads it as plain text. */
 const ProjectIdFilterSchema = z
   .string()
   .refine((value) => ProjectIdSchema.safeParse(value).success, "projectId must look like repo:<hex> or local:m<N>:<hex>");
@@ -323,7 +281,6 @@ export const ListOpenJournalInputSchema = z.strictObject({
   groupId: WorkGroupDocGroupIdSchema.optional(),
 });
 
-/** Entries still waiting to be written, over the whole journal whatever the filter. */
 const UnrecordedCountSchema = z.number().int().nonnegative();
 
 export const ListJournalByTimeOutputSchema = z.strictObject({
@@ -332,7 +289,6 @@ export const ListJournalByTimeOutputSchema = z.strictObject({
 });
 
 export const ListJournalByIssueOutputSchema = ListJournalByTimeOutputSchema.extend({
-  /** Computed from every entry of the issue, whatever `kinds` asks for. */
   progress: JournalProgressSchema,
 });
 
@@ -340,7 +296,6 @@ export const OpenJournalIssueSchema = z.strictObject({
   projectId: ProjectIdSchema,
   repo: JournalRepoSchema.nullable(),
   issue: IssueNumberSchema,
-  /** The group asked about; without one, the group that worked on the issue last and is still there, else the last that did. */
   groupId: WorkGroupDocGroupIdSchema,
   progress: JournalProgressSchema,
 });

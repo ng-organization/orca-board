@@ -1,5 +1,3 @@
-// 验收测试：#782 标准 4（契约这一侧）——往上报的 Schema 本身就拒收空白字段和没有合法证据链接的 done，
-// 后台接口校验、OpenAPI 文档与轻量 orca 的规则同出这一处（规则细节见 apps/server/src/testing/work-groups-782-report.test.ts 文件头）。
 import { describe, expect, it } from "vitest";
 import { ReportPayloadSchema } from "./workflow.ts";
 

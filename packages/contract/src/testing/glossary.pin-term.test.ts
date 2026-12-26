@@ -3,8 +3,6 @@ import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import { GLOSSARY_TERMS } from "../index.ts";
 
-// #563 验收第 6 条（按 #727 决定第 93 条更新）：「置顶」收进 GLOSSARY.md（别说：钉住），contract 里的正式词清单（GLOSSARY_TERMS）补齐。
-// 只看外面看得到的：词汇表的正文、contract 导出的正式词清单。
 
 const GLOSSARY_PATH = resolve(import.meta.dirname, "../../../../GLOSSARY.md");
 const FORMAL_TERM_LINE = /^\*\*([^*\r\n]+)\*\*：/u;
@@ -13,7 +11,6 @@ async function glossaryLines(): Promise<readonly string[]> {
   return (await readFile(GLOSSARY_PATH, "utf8")).split(/\r?\n/u);
 }
 
-/** The lines of the entry for `term`, from its `**term**：` line up to the next formal term or heading. */
 function entryOf(lines: readonly string[], term: string): readonly string[] | null {
   const start = lines.findIndex((line) => FORMAL_TERM_LINE.exec(line)?.[1] === term);
   if (start < 0) return null;

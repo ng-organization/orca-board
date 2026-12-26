@@ -79,11 +79,6 @@ function describeErrorMap(errorMap: unknown): Record<string, unknown> {
   return result;
 }
 
-/**
- * Computes a deterministic contract version fingerprint (`v1-<16 hex chars>`)
- * from routes, access/cli policies, input/output schemas, and error maps.
- * Pure TypeScript so browser and Node clients compute the exact same value.
- */
 export function computeContractVersion(router: AnyContractRouter): string {
   const descriptors = listContractProcedures(router).map((entry) => {
     const def = entry.procedure["~orpc"];

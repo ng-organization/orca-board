@@ -10,7 +10,6 @@ import {
 
 const MachineOverviewEntrySchema = z.strictObject({
   machineCode: MachineCodeSchema,
-  /** A real name, which is why this endpoint is never exposed to the AI CLI. */
   machineLabel: z.string().nullable(),
   isLocal: z.boolean(),
   load: MachineLoadSnapshotSchema,
@@ -30,7 +29,6 @@ const machineOverviewProcedure = defineProcedure({
     "Owner-only endpoint listing the local machine first and then every registered one by machine code, connected or not, each with its load snapshot and a busy, idle or unknown verdict with reasons. Machines are probed only when this is called; a figure that could not be read is null.",
   tags: ["workGroups"],
   access: { auth: "bearer", allowedIdentities: ["owner"] },
-  // The root help of `orca` also lists owner commands to AIs, so neither switch may be on.
   cli: { exposeToAiCli: false, exposeToOwnerCli: false },
 }).output(MachineOverviewSchema);
 

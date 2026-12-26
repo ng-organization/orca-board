@@ -148,10 +148,6 @@ export interface RankAccountCandidatesResult {
   readonly record: AccountSelectionRecord;
 }
 
-/**
- * Builds the canonical account identity key `${quotaSourceOrAdapter}\0${accountAlias}`
- * shared by load tracking, reservation tracking, and candidate ranking.
- */
 export function buildAccountIdentityKey(
   quotaSourceOrAdapter: string,
   accountAlias: string,

@@ -8,7 +8,6 @@ const BURN_SCORE_SCALE = 1_000_000;
 
 type PoolWindow = TargetPoolSnapshot["sevenDay"];
 
-/** 0 = 7-day measured window, 1 = 5-hour-only measured window, 2 = no measured window (unlimited). */
 export type WindowScaleRank = 0 | 1 | 2;
 
 export interface BurnRateMetrics {
@@ -25,11 +24,6 @@ function scoreWindow(window: PoolWindow, unstartedHours: number, nowMs: number):
   return Math.round((remainingPct / effectiveHours) * BURN_SCORE_SCALE);
 }
 
-/**
- * Quantised integer "remaining quota per hour until reset" score (larger is burned first).
- * A window that already reset arrives here with `usedPct = 0` and no `resetsAtMs`, so it is
- * scored as a fresh period; the same bottleneck window supplies both remaining and reset time.
- */
 export function computeBurnRate(pool: TargetPoolSnapshot, nowMs: number): BurnRateMetrics {
   if (pool.sevenDay.kind === "measured") {
     return { windowScaleRank: 0, burnRateScore: scoreWindow(pool.sevenDay, SEVEN_DAY_HOURS, nowMs) };

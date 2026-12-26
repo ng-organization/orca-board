@@ -1,13 +1,3 @@
-// 验收测试：#855（#746 M1c-2）标准 1——派角色与设备核对契约：workGroups.spawn、workGroups.checkDevice 注册进主契约
-// 与 docs/reference/openapi.json，元数据照约定；worktree 登记带路径、解散可 force 并回 worktree 清理摘要；
-// packages/contract/src/work-groups/ 零 node:* 依赖。
-// 新接口的 Schema 一律经主契约路由的运行时属性读取：功能未写时测试跑不过，但能过类型检查与 lint，补齐后无需改动。
-//
-// 约定的请求体（与 #805 接口同一套驼峰风格；路径参数并入输入）：
-// - spawn：{ groupId, role, machine?, name?, ticket?, prompt?, worktree?: { originUrl, repoPath, worktreePath, branch, baseRef? },
-//   slotScopes? }，严格校验，不收任何绕过开关；返回里有 degradedToSameVendor 与可选 warning。
-// - checkDevice：{ machine }；返回 { ok, machine, checks: [{ id, status, message, fix? }], message? }。
-// - disband：{ groupId, force? }（缺省 false）；返回多一项 worktrees: [{ machineCode, worktreePath, status }]。
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -55,7 +45,6 @@ function procedureSchema(keyPath: string, which: "inputSchema" | "outputSchema")
   return schema;
 }
 
-/** 输出 Schema 顶层字段名（经 JSON Schema 读，不绑 z.object / strictObject 的具体写法）。 */
 function topLevelKeys(schema: z.ZodType): readonly string[] {
   const properties = readPath(z.toJSONSchema(schema, { io: "output", unrepresentable: "any" }), ["properties"]);
   return isRecord(properties) ? Object.keys(properties).sort() : [];

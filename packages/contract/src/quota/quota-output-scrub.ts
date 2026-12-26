@@ -178,11 +178,6 @@ function scrubProviderGroup(
   };
 }
 
-/**
- * Recursively inspects every string field in a `ListQuotaOutput` payload,
- * clearing any email-like text or unscrubbed home path and returning a report
- * containing only counts, boolean flag, and field paths (never raw leak text).
- */
 export function scrubEmailFromQuotaOutput(
   output: ListQuotaOutput,
 ): QuotaEmailScrubResult {
@@ -255,7 +250,6 @@ function scrubNullableAgentQuotaSource(
   return scrubSchemaField(source, AgentQuotaSourceSchema, null, fieldPath, tracker);
 }
 
-/** Status and reason are scrubbed together: whatever gets cleared, "unavailable" still says why and the others never carry a reason. */
 function scrubAgentQuotaOutcome(
   output: GetAgentQuotaOutput,
   tracker: EmailScrubTracker,
@@ -267,11 +261,6 @@ function scrubAgentQuotaOutcome(
   return { status, unavailableReason: status === "unavailable" ? (reason ?? "no_data") : null };
 }
 
-/**
- * Inspects every string field and unexpected property in a `GetAgentQuotaOutput`
- * payload, clearing any email-like text or unscrubbed home directory path and
- * returning counts and field paths (never raw leak text).
- */
 export function scrubEmailFromAgentQuotaOutput(
   output: GetAgentQuotaOutput,
 ): AgentQuotaEmailScrubResult {

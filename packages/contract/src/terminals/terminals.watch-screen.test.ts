@@ -1,8 +1,3 @@
-// 验收测试：#327 验收标准第 1 条——接口约定里有 terminals.watchScreen（GET /terminals/{terminalId}/screen/stream），
-// 只给交办人、AI 的命令工具里没有，输出是 SSE 事件流，含 init { cols, rows }、output { data }、resize { cols, rows }、
-// end { reason } 四种事件，出错有 TERMINAL_NOT_FOUND、MACHINE_UNREACHABLE。
-// 不管这个过程放在哪个分组里：把包里导出的所有接口分组都翻一遍，按键名找。
-// `pnpm run check:openapi` 过不过，判单时另跑命令核。
 import { getEventIteratorSchemaDetails, isContractProcedure, type AnyContractProcedure, type AnyContractRouter, type AnySchema } from "@orpc/contract";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -64,7 +59,6 @@ function namesEvent(propertySchema: unknown, name: string): boolean {
   return propertySchema["const"] === name || (Array.isArray(values) && values.length === 1 && values[0] === name);
 }
 
-/** Object schemas inside the event schema that are tagged with this event name in some field. */
 function eventVariants(eventJsonSchema: unknown, name: string): Record<string, unknown>[] {
   return objectSchemas(eventJsonSchema).filter((schema) => {
     const properties = schema["properties"];

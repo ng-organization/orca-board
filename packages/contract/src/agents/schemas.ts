@@ -52,18 +52,7 @@ const AgentBaseFields = {
   statusSince: IsoTimestampSchema,
   activity: z.string().min(1).max(500).nullable(),
   turnSeq: z.number().int().nonnegative(),
-  /**
-   * Optional monotonic conversation sequence number (ADR 0015) carried on
-   * snapshots/summaries so the board detects new conversation updates without
-   * streaming full conversation blocks over the shared board SSE channel.
-   */
   conversationSeq: EventSeqSchema.optional(),
-  /**
-   * Optional remote machine reachability indicator (ADR 0014):
-   * omitted or `true` means reachable; `false` means the remote machine is
-   * currently unreachable and this agent shows its last known status.
-   * Local host (`m1`) cannot be marked unreachable.
-   */
   machineReachable: z.boolean().optional(),
   lastActivityAt: IsoTimestampSchema.optional(),
   waitingOn: AgentWaitingOnSchema.nullable().optional(),

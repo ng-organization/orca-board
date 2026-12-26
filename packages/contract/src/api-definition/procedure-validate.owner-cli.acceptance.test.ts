@@ -1,7 +1,3 @@
-// #258 C②（契约元数据校验这一层）：
-// 只许交办人调的接口设 exposeToAiCli: true，照旧报错；
-// exposeToOwnerCli: true 但接口允许角色调，也报错；
-// 只许交办人调 + exposeToOwnerCli: true 这一种组合放行。
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { defineProcedure, type ProcedureAccess } from "./procedure.ts";

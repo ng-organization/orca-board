@@ -29,12 +29,6 @@ export type TerminalScreenIncompleteReason = z.infer<
   typeof TerminalScreenIncompleteReasonSchema
 >;
 
-/**
- * Contract visibility rule for non-AI plain terminals in `agents.list` and
- * shared board snapshots (ADR 0015): plain terminals are owner-only because
- * titles/names may reveal host activity and `terminals.readScreen` is owner-only.
- * Non-owner callers (`role`, `standalone_agent`) must never receive `terminals`.
- */
 export const LIST_AGENTS_VISIBILITY_POLICY = {
   plainTerminalsOwnerOnly: true,
   nonOwnerPlainTerminalsBehavior: "omit_or_empty",
@@ -82,13 +76,6 @@ function checkPlainTerminalConsistency(
   }
 }
 
-/**
- * Summary of a live non-AI terminal managed by herdr-core (ADR 0015).
- * Listed under its project below agents for owner callers only, collapsed by
- * default, read-only, and removed immediately when it exits. `command` carries
- * only the executable basename (no paths or arguments) and `title` has home
- * directory prefixes scrubbed.
- */
 export const PlainTerminalSummarySchema = z
   .strictObject({
     id: TerminalIdSchema,

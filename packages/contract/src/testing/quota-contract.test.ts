@@ -1,5 +1,3 @@
-// 验收测试：#769（#738 额度页 3/5）标准 1、2、3、4、6——共享额度契约、阈值与认号纯函数、出口邮箱兜底、双语原因词条。
-// 新符号用命名空间读取并在运行时判型：功能未写时测试跑不过但能过类型检查与 lint，补齐导出后无需改动。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -167,7 +165,6 @@ function agyAccount(withThirdPartyPool: boolean): UnknownRecord {
   });
 }
 
-// 不绑返回值形状：只看选出来的结果里带的是哪一组窗口的用量。
 function pickedWindows(account: UnknownRecord, modelName: string): { readonly main: string; readonly thirdParty: string } {
   const text = serialize(requireFunction("selectAccountQuotaWindowsForModel")(account, modelName));
   const coverage = (markers: readonly string[]): string => {

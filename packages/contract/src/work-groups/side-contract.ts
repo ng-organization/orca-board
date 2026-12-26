@@ -14,7 +14,6 @@ export const SideIdSchema = z
   .max(64);
 export type SideId = z.infer<typeof SideIdSchema>;
 
-// 控制字符检查必须在 trim 之前：否则首尾的 \n、\t 会被先削掉而漏检。长度上限留在输入侧，OpenAPI 才带得出 minLength/maxLength。
 function safeText(maxLength: number): z.ZodPipe<z.ZodString, z.ZodString> {
   return z
     .string()

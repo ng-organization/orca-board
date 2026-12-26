@@ -17,11 +17,6 @@ export interface ContractMetadataViolation {
   readonly message: string;
 }
 
-/**
- * Exhaustive allowlist of procedures permitted to use `auth: "one_time_code"`
- * without a bearer token (ADR 0014). Adding any other unauthenticated endpoint
- * is rejected by `validateContractMetadata`.
- */
 const REGISTERED_ONE_TIME_CODE_PROCEDURES: ReadonlySet<string> = new Set([
   "pairing.exchange",
 ]);

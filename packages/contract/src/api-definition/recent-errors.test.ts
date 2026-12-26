@@ -103,7 +103,6 @@ it("#1648 一条记录可以带原因码、AI 名字和总数；不带的老记�
     "role_cli_write_failed",
     "role_cli_disk_full",
   ];
-  // names 可以只给前几个，count 是总数。
   const names = ["前端工人", "lead-t1", "审查", "w4", "w5", "w6"];
   for (const code of codes) {
     const withReason = { ...entry, reason: { code, names, count: 30 } };

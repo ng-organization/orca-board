@@ -1,6 +1,3 @@
-// 验收测试：#974（#972 对话额度 1/4）第 1 条——零 zod / @orpc 依赖的子路径导出 @orca-board/contract/session-quota-leaf。
-// 在独立 Node 子进程里挂解析钩子记下每一个被加载的模块，再动态导入子路径；先拿包总入口做对照，证明钩子确实能看见 zod。
-// 子进程里把叶子导出的每个纯函数都正常调一遍，只回传结果，判断在本进程里做。造数都是假会话 id、假时间。
 import { execFile } from "node:child_process";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -21,7 +18,6 @@ const RECORD = { schemaVersion: 1, sessionId: SESSION_ID, receivedAt: NOW_ISO, f
 const PID_INDEX = { schemaVersion: 1, pid: 42_310, sessionId: SESSION_ID, updatedAt: NOW_ISO, procStartTicks: null };
 const RESET_SEC = Date.parse(RESETS_AT) / 1000;
 
-/** [调用标签, 导出名, 参数]：子进程按这张表逐个调用，记下返回值或抛错。 */
 const CALL_PLAN: readonly (readonly [string, string, readonly unknown[]])[] = [
   ["parse", "parseSessionQuotaFromStatusLinePayload", [{ session_id: SESSION_ID, cwd: "/tmp/x", rate_limits: { five_hour: { used_percentage: 23.5, resets_at: RESET_SEC } } }, NOW_ISO]],
   ["idOk", "isValidSessionQuotaId", [SESSION_ID]],
@@ -84,7 +80,6 @@ async function importInChild(specifier: string, plan: readonly unknown[]): Promi
   return parseJson(stdout, ChildReportSchema);
 }
 
-/** 校验函数怎么表达「通过」都认：返回记录对象 / true / { ok: true }；抛错、null、false、{ ok: false } 算拒绝。 */
 function accepted(settled: Settled | undefined): boolean {
   if (settled === undefined || settled.threw) return false;
   const { value } = settled;

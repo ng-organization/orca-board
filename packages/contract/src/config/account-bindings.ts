@@ -129,9 +129,6 @@ export const AccountBindingTableSchema = z
   });
 export type AccountBindingTable = z.infer<typeof AccountBindingTableSchema>;
 
-/**
- * Returns whether `machineId` refers to the local master machine (`"m1"` or `localCoreId`).
- */
 export function isLocalMachineBindingKey(
   machineId: string,
   localCoreId: string | null | undefined,
@@ -145,10 +142,6 @@ export function isLocalMachineBindingKey(
   );
 }
 
-/**
- * Returns whether a binding's `machineId` matches `targetMachineCoreId`, treating
- * `"m1"` and `localCoreId` as equivalent keys when targeting the local master machine.
- */
 export function bindingMatchesTargetMachine(
   bindingMachineId: string,
   targetMachineCoreId: string,
@@ -160,10 +153,6 @@ export function bindingMatchesTargetMachine(
   return bindingMachineId === targetMachineCoreId;
 }
 
-/**
- * Unified lookup for an account binding on `targetMachineCoreId`, treating `"m1"`
- * and `localCoreId` as equivalent machine keys on the local master host.
- */
 export function resolveAccountBindingForMachine(
   bindings: readonly AccountBindingEntry[],
   targetMachineCoreId: string,
@@ -186,10 +175,6 @@ export function resolveAccountBindingForMachine(
   );
 }
 
-/**
- * Maps an account binding swap adapter to its quota provider domain.
- * Only `cswap` and `agy_swap` participate in numeric account ID alignment.
- */
 export function resolveQuotaProviderForBindingAdapter(
   adapter: AccountSwapAdapter,
 ): QuotaProvider | null {
@@ -198,9 +183,6 @@ export function resolveQuotaProviderForBindingAdapter(
   return null;
 }
 
-/**
- * Checks whether an account binding adapter is compatible with an AI program.
- */
 export function isAccountBindingCompatibleWithProgram(
   binding: Pick<AccountBindingEntry, "adapter">,
   program: Pick<AiProgramEntry, "mode" | "adapter">,
@@ -225,10 +207,6 @@ export interface ResolveAccountBindingInput {
   readonly machineDisplayName?: string | undefined;
 }
 
-/**
- * Resolves the account binding matching the stable `(machineId, accountAlias)` pair.
- * `machineDisplayName` is intentionally ignored so machine renames never break bindings.
- */
 export function resolveAccountBinding(
   input: ResolveAccountBindingInput,
 ): AccountBindingEntry | null {
@@ -266,11 +244,6 @@ function defaultAccountArgv(
   };
 }
 
-/**
- * Wraps an AI command invocation as pure argv using the matched account swap adapter,
- * or falls back to the raw `[innerCommand, ...innerArgs]` with `usedDefaultAccount: true`.
- * Throws rather than let a swap tool drop an `innerCommand` it does not start itself.
- */
 export function wrapCommandWithAccountBinding(
   input: WrapCommandWithAccountBindingInput,
 ): WrappedAccountCommand {
@@ -319,12 +292,10 @@ export function wrapCommandWithAccountBinding(
   };
 }
 
-/** These two tools take only the arguments after "--" and start their own program. */
 const SWAP_TOOL_PROGRAMS = { cswap: "claude", agy_swap: "agy" } as const;
 
 export interface AccountCommandProblem { readonly key: "command" | "model_check_command"; readonly message: string; readonly hint: string }
 
-/** Why the swap tool of `binding` would silently drop the first word of a command, or `null` when nothing is lost. */
 function describeDroppedWord(binding: AccountBindingEntry, first: string, setting: string): Omit<AccountCommandProblem, "key"> | null {
   const { adapter, accountAlias: alias } = binding;
   if (adapter !== "cswap" && adapter !== "agy_swap") return null;
@@ -337,17 +308,11 @@ function describeDroppedWord(binding: AccountBindingEntry, first: string, settin
   };
 }
 
-/**
- * The AI program commands whose first word a swap tool of the role's accounts would drop, borrowable accounts
- * included. The one judgement for loading the config, checking models, starting roles and relaunching; the caller
- * picks which bindings count.
- */
 export function findAccountCommandProblems(
   program: Pick<AiProgramEntry, "id" | "mode" | "adapter" | "command" | "modelCheckCommand">,
   role: Pick<RoleEntry, "accountAlias" | "allowBorrowExpiring">, bindings: readonly AccountBindingEntry[],
 ): readonly AccountCommandProblem[] {
   const own = normalizeRoleAccountAliases(role.accountAlias);
-  // A role without an account of its own never picks one, so it never borrows either.
   const borrows = own.length > 0 && role.allowBorrowExpiring === true;
   const inReach = bindings.filter((entry) => (own.includes(entry.accountAlias) || (borrows && entry.lendable === true)) && isAccountBindingCompatibleWithProgram(entry, program));
   return ([["model_check_command", program.modelCheckCommand], ["command", program.command]] as const).flatMap(([key, command]) => {

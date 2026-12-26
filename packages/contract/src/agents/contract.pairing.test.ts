@@ -1,6 +1,3 @@
-// #575 验收预写，第 5 条（接口约定和 OpenAPI 那一半）：`segment2Contract` 的配对接口并进主接口 `contract`，
-// 旧的 `auth.createOneTimeCode`、`auth.exchangeCode` 删掉；后台挂出的所有接口里，免凭证的只剩 `pairing.exchange`；
-// 仓库里提交的 OpenAPI 文档（docs/reference/openapi.json）也一样。文档跟接口约定是否一致由 `pnpm run check:openapi` 管（第 8 条）。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";

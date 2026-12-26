@@ -1,6 +1,3 @@
-// Shared scenario builder for the #1045 rankAccountCandidates acceptance tests.
-// The input/output contract these tests pin down is documented in
-// work-groups.account-ranking-1045.test.ts (header comment).
 import { z } from "zod";
 import * as contractNamespace from "../index.ts";
 

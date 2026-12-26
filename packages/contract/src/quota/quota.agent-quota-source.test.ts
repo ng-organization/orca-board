@@ -1,6 +1,3 @@
-// 验收测试：#974（#972 对话额度 1/4）第 3 条——账号额度接口新增来源 source 与过期时刻 staleAt，契约与接口清洗一致。
-// 只看导出接口的外部行为：GetAgentQuotaOutputSchema 收不收、scrubEmailFromAgentQuotaOutput 清完留下什么、openapi.json 里有没有新字段。
-// 清洗函数经包入口命名空间按名字调用，带新字段的入参在工人动手前也能过类型检查。造数里的邮箱、家目录都是假隐私串。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -127,7 +124,6 @@ function objectAt(value: unknown, ...keys: readonly string[]): Record<string, un
   return JsonObjectSchema.parse(current ?? {});
 }
 
-/** 取 GET /quota/agents/{agentId} 的 200 响应结构；若改成 $ref 引用组件，顺着引用找。 */
 function agentQuotaResponseSchema(): Record<string, unknown> {
   const doc = parseJson(readFileSync(OPENAPI_FILE, "utf8"), JsonObjectSchema);
   const schema = objectAt(doc, "paths", AGENT_QUOTA_PATH, "get", "responses", "200", "content", "application/json", "schema");

@@ -1,16 +1,3 @@
-// #1045 验收测试（标准 4：纯函数 rankAccountCandidates 排序与埋错）。测试即约定，小单没写死的地方这样定：
-// - 从 @orca-board/contract 导出 rankAccountCandidates(input)，同步、无副作用。input 字段：
-//   strategy（"quota_and_load" | "ordered_first_available"）、accountAliases（角色账号池，按配置顺序）、
-//   aiProgram（AiProgramEntry，额度来源按 adapter 推）、model（定目标池：agy 跑 gemini-* 看主列，claude-*/gpt-* 看
-//   extraPools 里 poolKey = "third_party" 的池）、targetMachineId、localCoreId、bindings（统一账号表，m1 ≡ localCoreId；
-//   额度按「主控机上该短名绑定的 accountRef ↔ QuotaAccount.accountId」对号）、quota（QuotaProviderGroup；
-//   status = "unavailable" 即整个 AI 程序额度不可用）、nowMs、loads（键是统一账号身份键 `${额度来源}\0${短名}`，
-//   值 { effectiveGlobalLoad, effectiveTargetMachineLoad }，缺键按 0）、allowBorrowExpiring、excludeAccountAliases、
-//   limits { accountQuotaCapPct, burnBeforeResetHours, borrowMinRemainingPct, quotaMaxStaleSeconds }。
-// - 返回 { ranked, skipped, record }：ranked 是可挑候选（含额度未知号与借用号），最该选的在前，每项至少
-//   { accountAlias, borrowedExpiring }；skipped 是不可挑的池内号，每项 { accountAlias, reason, allReasons }，
-//   reason 是按固定优先级定的主原因，allReasons 含全部命中原因；record 是能过 AccountSelectionRecordSchema 的挑号依据。
-// - 额度未知的号不进 skipped，只排在同负载的已知号后面；断言一律看 ranked 的先后，不看内部打分字段。
 import { describe, expect, it } from "vitest";
 import {
   REMOTE_MACHINE_ID,

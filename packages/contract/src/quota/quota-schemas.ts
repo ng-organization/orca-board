@@ -23,10 +23,6 @@ export type QuotaProvider = z.infer<typeof QuotaProviderSchema>;
 export const QuotaUnavailableReasonSchema = z.enum(QUOTA_UNAVAILABLE_REASONS);
 export type QuotaUnavailableReason = z.infer<typeof QuotaUnavailableReasonSchema>;
 
-/**
- * Explicit mapping from QuotaUnavailableReason to bilingual dictionary keys
- * (`errors.quota.<reason>`), allowing `check:i18n` to verify usage statically.
- */
 export const QUOTA_UNAVAILABLE_REASON_I18N_KEYS = {
   not_configured: "errors.quota.not_configured",
   command_not_found: "errors.quota.command_not_found",
@@ -181,7 +177,6 @@ export const ListQuotaOutputSchema = z.strictObject({
 });
 export type ListQuotaOutput = z.infer<typeof ListQuotaOutputSchema>;
 
-/** `not_reported`: this kind of agent has no account quota at all. `unavailable`: it does, but the board could not find it out. */
 export const AGENT_QUOTA_STATUSES = [
   "matched",
   "not_reported",

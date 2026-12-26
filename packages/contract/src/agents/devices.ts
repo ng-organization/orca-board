@@ -12,18 +12,8 @@ import { OwnerIdentitySchema } from "../shared/identity.ts";
 import { DevicePushStatusSchema } from "../alerts/push-schemas.ts";
 import type { ProcedureRateLimit } from "../api-definition/procedure.ts";
 
-/**
- * Default validity window for an active pairing session (ADR 0014).
- * Only one pairing session is active at a time; creating a new one replaces
- * any previous pending pairing session.
- */
 export const PAIRING_TTL_SECONDS = 180;
 
-/**
- * Global rate limit for unauthenticated pairing exchange (ADR 0014):
- * 1 request per second globally, without invalidating the active pairing code
- * on wrong guesses so other programs on the tailnet cannot lock out pairing.
- */
 export const PAIRING_EXCHANGE_RATE_LIMIT = {
   scope: "global",
   maxRequests: 1,
@@ -31,11 +21,6 @@ export const PAIRING_EXCHANGE_RATE_LIMIT = {
   invalidateOnFailure: false,
 } as const satisfies ProcedureRateLimit;
 
-/**
- * Exhaustive list of static board shell asset categories that may be served
- * without a bearer credential (ADR 0014). Includes Vite-built static JS/CSS
- * and font bundles referenced by `index.html`; none may contain business data.
- */
 export const PUBLIC_BOARD_SHELL_ASSETS = [
   "index_html",
   "manifest",
@@ -49,19 +34,8 @@ export const PUBLIC_BOARD_SHELL_ASSETS = [
 export const PublicBoardShellAssetSchema = z.enum(PUBLIC_BOARD_SHELL_ASSETS);
 export type PublicBoardShellAsset = z.infer<typeof PublicBoardShellAssetSchema>;
 
-/**
- * Exhaustive list of API procedures that do not require a bearer credential
- * (ADR 0014): `pairing.exchange` is the sole unauthenticated API endpoint
- * (shared by `orca pair`, `orca open`, and the board).
- */
 export const UNAUTHENTICATED_API_PROCEDURES = ["pairing.exchange"] as const;
 
-/**
- * Contract-level declaration of the complete unauthenticated surface (ADR 0014):
- * only the static board shell (without business data) and code-exchange
- * procedures may be called without a bearer token. Loopback source addresses
- * and proxy identity headers never bypass bearer authentication.
- */
 export const UNAUTHENTICATED_SURFACE_POLICY = {
   boardShellAssets: PUBLIC_BOARD_SHELL_ASSETS,
   exchangeProcedures: UNAUTHENTICATED_API_PROCEDURES,

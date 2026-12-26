@@ -44,12 +44,6 @@ function createOpaqueRefSchema(kind: string): z.ZodString {
     );
 }
 
-/**
- * Sanitized file path for normalized diff views (ADR 0015):
- * rejects control/bidi characters, leading/trailing whitespace, and unscrubbed
- * OS home directory prefixes (`/home/<name>/`, `/Users/<name>/`, `/root/`,
- * `<drive>:\Users\<name>\`).
- */
 export const SanitizedFilePathSchema = z
   .string()
   .min(1)
@@ -68,10 +62,6 @@ export const SanitizedFilePathSchema = z
   );
 export type SanitizedFilePath = z.infer<typeof SanitizedFilePathSchema>;
 
-/**
- * Sanitized executable basename only (no directory separators, spaces, flags,
- * arguments, or control characters) for plain terminal summaries.
- */
 export const ExecutableNameSchema = z
   .string()
   .min(1)
@@ -86,10 +76,6 @@ export const ExecutableNameSchema = z
   );
 export type ExecutableName = z.infer<typeof ExecutableNameSchema>;
 
-/**
- * Sanitized terminal title without control/bidi characters or unscrubbed home
- * directory paths.
- */
 export const SanitizedTerminalTitleSchema = z
   .string()
   .min(1)
@@ -110,27 +96,12 @@ export type SanitizedTerminalTitle = z.infer<
   typeof SanitizedTerminalTitleSchema
 >;
 
-/**
- * Opaque conversation session identifier recorded per terminal in chronological order
- * (e.g. provider session UUID, never a raw filesystem path).
- */
 export const ConversationSessionIdSchema = createOpaqueRefSchema("sessionId");
 export type ConversationSessionId = z.infer<typeof ConversationSessionIdSchema>;
 
-/**
- * Stable opaque identifier for a normalized conversation block within a session.
- */
 export const ConversationBlockIdSchema = createOpaqueRefSchema("blockId");
 export type ConversationBlockId = z.infer<typeof ConversationBlockIdSchema>;
 
-/**
- * Versioned, server-signed or server-state-bound opaque pagination cursor
- * (`cur1.<opaque>.<hex_mac>`). Never encodes host filesystem paths and rejects
- * unsigned plain Base64 strings. Must be verified against `(agentId, sessionId)`
- * for `conversations.get` and `(agentId, sessionId, outputId)` for
- * `conversations.getOutput`; any tampering or cross-target reuse yields
- * `400 INVALID_CURSOR`.
- */
 export const ConversationCursorSchema = z
   .string()
   .min(30)
@@ -141,17 +112,9 @@ export const ConversationCursorSchema = z
   );
 export type ConversationCursor = z.infer<typeof ConversationCursorSchema>;
 
-/**
- * Opaque reference to a truncated large tool output, diff, or message block
- * fetched on demand without exposing host file paths or line offsets.
- */
 export const OutputRefIdSchema = createOpaqueRefSchema("outputId");
 export type OutputRefId = z.infer<typeof OutputRefIdSchema>;
 
-/**
- * Opaque identifier for an uploaded image staged on the target machine
- * (e.g. `img:0194b8c2a1f04e7b`), never a filesystem path.
- */
 export const ImageAttachmentIdSchema = z
   .string()
   .min(12)
@@ -162,10 +125,6 @@ export const ImageAttachmentIdSchema = z
   );
 export type ImageAttachmentId = z.infer<typeof ImageAttachmentIdSchema>;
 
-/**
- * Opaque identifier for a message dispatched to an agent terminal, used to
- * correlate delivery transitions (`queued` / `delivered` -> `read`).
- */
 export const OutboundMessageIdSchema = z
   .string()
   .min(12)

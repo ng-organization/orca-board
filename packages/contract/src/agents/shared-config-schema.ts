@@ -54,7 +54,6 @@ export const TailscaleSectionSchema = z.strictObject({
 });
 
 export const WorkOverviewSectionSchema = z.strictObject({
-  // Answers from GitHub are cached for 30 seconds; asking sooner would pair new issues with old label times.
   github_refresh_seconds: z.number().int().min(60).max(3600),
   merged_hours: z.number().int().min(1).max(168),
 });
@@ -83,7 +82,6 @@ export const AgentsSectionSchema = z.strictObject({
 
 const PositiveIntegerSchema = z.number().int().positive();
 
-/** `[artifacts]`: every key is required, and there are no defaults outside defaults.toml. */
 const ArtifactsFieldsSchema = z.strictObject({
   max_image_bytes: PositiveIntegerSchema,
   max_html_bytes: PositiveIntegerSchema,
@@ -91,13 +89,11 @@ const ArtifactsFieldsSchema = z.strictObject({
   max_images: PositiveIntegerSchema,
   max_request_bytes: PositiveIntegerSchema,
   max_total_bytes: PositiveIntegerSchema,
-  // A hundred years: far past it, "now minus retention" is no longer a date.
   retention_days: PositiveIntegerSchema.max(36_500),
 });
 
 export const PartialArtifactsSectionSchema = ArtifactsFieldsSchema.partial();
 
-/** The whole section, with the limits checked against each other. */
 export const ArtifactsSectionSchema = ArtifactsFieldsSchema.superRefine((section, ctx) => {
   for (const single of ["max_image_bytes", "max_html_bytes"] as const) {
     if (section.max_request_bytes <= section[single]) {
@@ -187,11 +183,6 @@ export const ProjectsSectionSchema = RawProjectsSectionSchema.superRefine(
 );
 export type ProjectsSectionConfig = z.infer<typeof ProjectsSectionSchema>;
 
-/**
- * Extracts `[projects.remote_aliases]` string maps from ordered config layers
- * (later layers override earlier entries by normalized source URL) and
- * validates/resolves them through `mergeAndResolveRemoteAliases`.
- */
 export function resolveLayeredProjectsAliases(
   layers: readonly {
     readonly source: string;

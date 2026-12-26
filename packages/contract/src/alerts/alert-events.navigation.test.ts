@@ -23,7 +23,6 @@ it.each([
   expect(parseAlertNavigationUrl(url, ORIGIN)).toBeNull();
 });
 
-// 参数名在这里写死：手机上已经收到的提醒带着旧链接，改名就点不开了。
 it.each([
   { url: "/?agent=m1%3Aclaude-7f3a&focus=waiting&question=q%3Aaskperm0001", target: { agentId: "m1:claude-7f3a", focus: "waiting", questionId: "q:askperm0001" } },
   { url: "/?agent=m1:claude-7f3a&focus=waiting", target: { agentId: "m1:claude-7f3a", focus: "waiting", questionId: null } },

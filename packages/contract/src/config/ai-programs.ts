@@ -181,7 +181,6 @@ function matchesVendorPrefix(modelLower: string, prefixLower: string): boolean {
   return next === undefined || !/[a-z]/u.test(next);
 }
 
-/** Longest matching prefix wins (case-insensitive); shared by vendor and capability-tier resolution. */
 function matchLongestPrefix<T>(modelId: string, rules: readonly (readonly [string, T])[]): T | null {
   const normalized = modelId.trim().toLowerCase();
   let best: { readonly length: number; readonly value: T } | null = null;
@@ -193,11 +192,6 @@ function matchLongestPrefix<T>(modelId: string, rules: readonly (readonly [strin
   return best?.value ?? null;
 }
 
-/**
- * Resolves the model vendor from `modelId` using the program's prefix rules
- * (longest prefix wins; single-letter prefixes require a non-letter boundary
- * so `"o"` matches `"o3"` but not `"opus"`).
- */
 export function resolveModelVendor(
   modelId: string,
   program: Pick<AiProgramEntry, "modelVendorRules">,
@@ -205,7 +199,6 @@ export function resolveModelVendor(
   return matchLongestPrefix(modelId, Object.entries(program.modelVendorRules));
 }
 
-/** Model capability tiers, weakest first (ADR 0032 section 4.1). */
 export const MODEL_TIERS = ["light", "medium", "strong"] as const;
 export const ModelTierSchema = z.enum(MODEL_TIERS);
 export type ModelTier = z.infer<typeof ModelTierSchema>;
@@ -237,7 +230,6 @@ export const ModelTiersSchema = z
   });
 export type ModelTiers = z.infer<typeof ModelTiersSchema>;
 
-/** Capability tier of a fixed model id, or `null` when no `[model_tiers]` prefix matches it. */
 export function resolveModelTier(model: string, modelTiers: ModelTiers): ModelTier | null {
   return matchLongestPrefix(
     model,
@@ -249,10 +241,6 @@ export function isModelTierAtLeast(tier: ModelTier, minimum: ModelTier): boolean
   return MODEL_TIERS.indexOf(tier) >= MODEL_TIERS.indexOf(minimum);
 }
 
-/**
- * Maps an AI program strictly by its `adapter` to its quota provider domain.
- * Custom adapters and `builtin:gemini_app` have no quota provider (`null`).
- */
 export function resolveQuotaProviderForAiProgram(
   program: Pick<AiProgramEntry, "adapter">,
 ): QuotaProvider | null {

@@ -4,17 +4,6 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import * as contract from "../index.ts";
 
-// #859 预写测试（M4 · 账号短名按机器 id 绑定与薄适配 · 契约部分）。测试即约定，工单没写死的地方这样定：
-// - 从 @orca-board/contract 公开入口导出：AccountSwapAdapterSchema、AccountBindingEntrySchema、
-//   AccountBindingTableSchema、resolveAccountBinding、wrapCommandWithAccountBinding；定义放在
-//   packages/contract/src/config/ 下（文件名不限）。预写时这些导出还不存在，所以一律按名字现取。
-// - 绑定条目字段用 camelCase：machineId、accountAlias、adapter、accountRef?、command?、extraArgs?；
-//   command 是单个可执行名（字符串），extraArgs 是字符串数组。
-// - resolveAccountBinding({ bindings, machineId, accountAlias?, machineDisplayName? })
-//   返回命中的那条绑定，没命中返回 null 或 undefined；machineDisplayName 只是机器显示名，解析时必须忽略。
-// - wrapCommandWithAccountBinding({ bindings, machineId, accountAlias?, machineDisplayName?, innerCommand,
-//   innerArgs, swapToolAvailable? }) 返回 { argv: string[], usedDefaultAccount: boolean }。
-// - bindings 一律传 AccountBindingTableSchema 解析后的结果。
 
 const EXPECTED_EXPORTS = [
   "AccountSwapAdapterSchema",
