@@ -402,7 +402,12 @@ export class BoardConversationActivityProbe {
     }
     let lastRecordIso: string | null = null;
     let skippedRecordMs: number[] = [];
-    let latest = { inode: stat.inode, sizeBytes: stat.sizeBytes, tailBytes: Buffer.alloc(0), tailOffsetBytes: 0 };
+    let latest: {
+      readonly inode: string;
+      readonly sizeBytes: number;
+      readonly tailBytes: Buffer;
+      readonly tailOffsetBytes: number;
+    } = { inode: stat.inode, sizeBytes: stat.sizeBytes, tailBytes: Buffer.alloc(0), tailOffsetBytes: 0 };
     for (const tailBytes of [TAIL_PROBE_BYTES, LONG_TAIL_PROBE_BYTES]) {
       const tail = await this.localFileReader.readTail(filePath, tailBytes);
       if (!tail.exists) {

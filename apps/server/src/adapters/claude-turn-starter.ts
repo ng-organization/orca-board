@@ -22,7 +22,7 @@ export interface ClaudeTurnStarterObservation {
   readonly lastNonHumanByteOffset?: number | null;
 }
 
-export interface StarterMark {
+interface StarterMark {
   readonly byteOffset: number;
   readonly timestampMs: number | null;
 }
