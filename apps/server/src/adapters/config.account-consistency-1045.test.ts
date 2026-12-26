@@ -1,9 +1,3 @@
-// #1045 验收测试（标准 2：config.toml 的 [accounts.<machineId>.<provider>] 与 orchestration.toml 的 [[account_bindings]] 过渡期一致性）。
-// 测试即约定，小单没写死的地方这样定：
-// - 校验在 loadServerConfig 里做；它经 readFileText 读同目录的 config.toml 与 orchestration.toml（现有 [models] 角色校验已这样读）。
-// - 编号对齐只看 adapter 推出的额度来源：cswap ↔ [accounts.*.claude_code]、agy_swap ↔ [accounts.*.agy]。
-// - 报错抛带 issues 的错误（ConfigValidationError 或 OrchestrationConfigError 均可），某条 issue 的 source 是两份文件之一、
-//   line 指向冲突的那一行：config.toml 里冲突短名那一行，或 orchestration.toml 里冲突绑定那一块。
 import { basename } from "node:path";
 import { expect, it } from "vitest";
 import { z } from "zod";

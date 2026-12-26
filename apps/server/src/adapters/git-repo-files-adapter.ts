@@ -104,8 +104,6 @@ function resolveLocalGitClose(
     return { ok: false, code: "AGENT_FILES_UNAVAILABLE", reason: "git_timed_out" };
   }
   if (state.truncated && params.step === "ls_files") {
-    // We intentionally sent SIGTERM after stdout reached LOCAL_GIT_MAX_STDOUT_BYTES,
-    // so a non-zero exit code or signal is expected; parse the buffered complete NUL entries.
     return { ok: true, stdout: Buffer.concat(state.stdoutChunks), truncated: true };
   }
   if (code !== 0) {

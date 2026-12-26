@@ -75,14 +75,12 @@ describe("createGhTerminationController: SIGKILL escalation and drain", () => {
       { pid: 4242, signal: "SIGKILL", leaderExited: false },
     ]);
 
-    // Leader closes while a grandchild is still finishing kernel exit / reaping.
     h.controller.handleClose(null);
     expect(h.settles).toEqual([]);
 
     vi.advanceTimersByTime(20);
     expect(h.settles).toEqual([]);
 
-    // OS finishes reaping the grandchild -> settles on next drain poll.
     h.setGroupAlive(false);
     vi.advanceTimersByTime(10);
     expect(h.settles).toEqual([{ exitCode: null }]);
@@ -100,7 +98,6 @@ describe("createGhTerminationController: SIGKILL escalation and drain", () => {
     h.controller.handleClose(0);
     expect(h.settles).toEqual([]);
 
-    // Must wait out the SIGKILL grace period and signal with leaderExited=true (-pid only).
     vi.advanceTimersByTime(300);
     expect(h.signals).toEqual([
       { pid: 4242, signal: "SIGTERM", leaderExited: false },
@@ -131,12 +128,10 @@ describe("createGhTerminationController: early drain, deadline, and normal exit"
     h.controller.handleClose(0);
     expect(h.settles).toEqual([]);
 
-    // Grandchild finishes exiting cleanly 20ms later.
     h.setGroupAlive(false);
     vi.advanceTimersByTime(10);
     expect(h.settles).toEqual([{ exitCode: 0 }]);
 
-    // Advancing past the grace period must not send SIGKILL.
     vi.advanceTimersByTime(1_000);
     expect(h.signals).toEqual([{ pid: 4242, signal: "SIGTERM", leaderExited: false }]);
   });

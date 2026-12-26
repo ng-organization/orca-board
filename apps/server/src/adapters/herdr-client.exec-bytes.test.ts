@@ -1,6 +1,3 @@
-// #180-1 acceptance, criterion 2: the compiler stops a caller from treating exec output as text.
-// These are type-level assertions: vitest runs them as no-ops, `pnpm run typecheck` is what passes or fails them.
-// The trailing runtime expect only satisfies vitest/expect-expect, which does not count expectTypeOf here.
 import { expect, expectTypeOf, it } from "vitest";
 import type { HerdrClientPort } from "./herdr-types.ts";
 

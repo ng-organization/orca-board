@@ -134,7 +134,6 @@ it("标准 3：清洗不改动传进来的那一份", () => {
   expect(input).toEqual(build());
 });
 
-/** 机器名碰巧跟编号字段里的字一样。 */
 const COLLIDING_CONTEXT: SanitizerContext = {
   ...CONTEXT,
   remoteMachines: ["m12", "worker", "queue-7", "claude-opus-5-6"].map((name) => ({

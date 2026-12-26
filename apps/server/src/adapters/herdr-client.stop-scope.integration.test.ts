@@ -161,7 +161,6 @@ it("waits for an already-disconnecting framed channel child to exit before close
     const closing = client.close().then(() => {
       closeResolved = true;
     });
-    // Wait until the relay's SIGTERM hold loop advances multiple poll cycles after close().
     await expect
       .poll(() => readNonEmptyLineCount(holdTickFile))
       .toBeGreaterThanOrEqual(ticksBeforeClose + MIN_HOLD_TICKS_AFTER_CLOSE);

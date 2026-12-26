@@ -40,7 +40,6 @@ function buildInputError(message: string, params: Readonly<Record<string, unknow
   });
 }
 
-/** 同一段文字从一个出口过一遍，拿回 AI 看得到的每一处。 */
 const EXITS: readonly { readonly exit: string; readonly pass: (text: string) => readonly unknown[] }[] = [
   {
     exit: "返回",

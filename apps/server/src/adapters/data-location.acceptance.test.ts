@@ -1,12 +1,9 @@
-// #188 验收预写：后台一侧。下面三张期望表与 apps/cli/src/data-location.acceptance.test.ts
-// 里的逐字相同；两个程序不能互相引用，所以同一张表在两边各断言一次，两边都必须等于这里写的正确结果。
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ConfigValidationError, loadServerConfig } from "./config.ts";
 
-// ---- 期望表开始（两边逐字相同） ----
 const HOME_A = "/orca-acceptance/home";
 const XDG_ABS = "/orca-acceptance/xdg-config";
 const ISO_A_PORT = 19887;
@@ -116,7 +113,6 @@ const CONFIG_CASES: readonly ConfigCase[] = [
   { name: "criterion 2 shared models format: unknown role rejected", configToml: '[[models]]\nrole = "not-a-role"\nprovider = "agy"\nmodel = "m"\n', outcome: "config-error", checkConnect: true },
   { name: "criterion 2 shared [server] format: non-loopback host rejected", configToml: '[server]\nhost = "0.0.0.0"\n', outcome: "config-error", checkConnect: true },
 ];
-// ---- 期望表结束 ----
 
 const tempDirs: string[] = [];
 

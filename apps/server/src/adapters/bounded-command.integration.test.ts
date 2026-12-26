@@ -1,10 +1,3 @@
-// #1035 验收测试 第 5 条：外部命令的等待真有上限——到点就返回「暂时查不到」，不等被杀的子进程慢慢退出，事后也不留孤儿进程。
-// 找对话文件用的外部命令（ps、lsof 等）统一经「有上限的外部命令执行器」跑。本测试约定它的对外入口是：
-//   apps/server/src/adapters/bounded-command.ts 导出 runBoundedCommand({ argv, timeoutMs })，返回 Promise；
-//   正常跑完时结果里带子进程的 stdout（字符串、Buffer，或 { stdout } 对象均可）；
-//   超时时要么 reject，要么 resolve 为 ok: false 的结果（与同目录 runQuotaCommand 的约定一致）。
-// 入口经动态导入取得，执行器还没写时本测试照样能通过类型检查，跑起来则失败。
-// 「到点不退」的子进程是真进程：注册空的 SIGTERM 处理（忽略 SIGTERM）后把自己的 pid 写进文件，再睡 5 秒。
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

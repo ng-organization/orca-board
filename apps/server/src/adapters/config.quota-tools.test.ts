@@ -1,6 +1,3 @@
-// 验收测试：#1019（#1014 子单 1）AC1 / AC2 / AC5 的配置部分——仓库默认的 [quota_tools.<provider>] 额度工具目录、
-// 经 loadServerConfig() 载入后能在 ServerConfig.quotaTools 上读到、本地 config.toml 深合并覆盖。
-// 只看外面看得到的：defaults.toml 原文、loadServerConfig() 的返回值；载入后的字段名兼容 snake_case 与 camelCase。
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { containsQuotaLeakText } from "@orca-board/contract";
@@ -45,7 +42,6 @@ function loadedQuotaTools(configToml: string | null): Bag {
   return bag(Reflect.get(config, "quotaTools"));
 }
 
-/** 把一个程序的工具配置统一成 snake_case 键（缺的键不出现）。 */
 function toolOf(tools: Bag, provider: string): Record<string, unknown> {
   const entry = bag(tools[provider]);
   const pairs = TOOL_FIELDS.map((field) => [field.toml, entry[field.toml] ?? entry[field.camel]] as const);

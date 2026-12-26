@@ -37,7 +37,6 @@ export interface HerdrClientOptions {
   readonly logger: ServerLogger;
   readonly openConnection?: (opts: HerdrConnectionOptions) => HerdrConnection;
   readonly processScope?: HerdrProcessScope;
-  /** Optional doc name patterns for `events.subscribe`; omit for terminal stream (herdr-core 0.1.23 narrows the stream when `docs` is passed). */
   readonly docs?: readonly string[];
 }
 

@@ -241,7 +241,6 @@ describe("runGhRawProcess post-SIGKILL drain and stdout overflow escalation", ()
   });
 });
 
-/** 预加载进每个假 gh：改名前先报到，等齐 count 个进程才放行，保证几个进程的临时文件同时在场。 */
 function writeRenameBarrier(count: number): { readonly preload: string } {
   const dir = makeTempDir("orca-gh-barrier-");
   const preload = join(dir, "barrier.cjs");

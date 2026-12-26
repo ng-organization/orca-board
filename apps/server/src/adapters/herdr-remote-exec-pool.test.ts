@@ -1,5 +1,3 @@
-// #1356 读对话的远程命令走自己的一条长连接：它再慢、再出错，同一台机器上认项目的 git 命令都不受影响。
-// 真的 HerdrRemoteExecPool，假连接照真连接的规矩：同一条连接上一次只办一条。
 import { expect, it, vi } from "vitest";
 import { fakeHcExecWireResult } from "./herdr-exec-test-fixture.ts";
 import { HerdrRemoteExecPool } from "./herdr-remote-exec-pool.ts";

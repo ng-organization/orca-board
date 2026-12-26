@@ -41,10 +41,6 @@ export interface FakeHcHelloWireResult {
   readonly methods: readonly string[];
 }
 
-/**
- * Builds a `hello` JSON-RPC wire result matching real herdr-core (0.1.23, protocol generation 1),
- * satisfying both `HerdrHelloResultSchema` (`core`) and `FramedHelloResultSchema` (`framed`).
- */
 export function fakeHcHelloWireResult(
   options: FakeHcHelloOptions = {},
 ): FakeHcHelloWireResult {
@@ -148,11 +144,6 @@ process.stdin.on("data", (chunk) => {
 });
 `;
 
-/**
- * Generates a standalone Node script implementing a static read-only `hc connect` server
- * that speaks real herdr-core's `hello` handshake (plain and framed) and returns `-32601`
- * immediately for unsupported RPC methods instead of letting callers time out.
- */
 export function buildStaticFakeHcConnectSource(
   spec: StaticFakeHcConnectSpec,
 ): string {

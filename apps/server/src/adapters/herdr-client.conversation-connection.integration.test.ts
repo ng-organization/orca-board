@@ -1,5 +1,3 @@
-// #1356 读对话那条连接怎么收尾：断线重连后旧的关掉、下一次读开新的；关后台时命令正在路上也不被拖住，进程不留。
-// 真的 HerdrClient、真的子进程，假 herdr-core 由 startFakeHerdrServer 起。
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,7 +61,6 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** 发一条一直不回的读，返回它的结局和它那条连接的进程号。 */
 async function hangingRead(): Promise<{ readonly outcome: Promise<string>; readonly pid: number }> {
   const before = new Set(pids());
   const outcome = client.execOnMachine(READ).then(() => "读完了", (err: unknown) => `失败：${String(err)}`);

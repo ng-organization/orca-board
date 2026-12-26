@@ -289,11 +289,9 @@ it("opens and closes an isolated dedicated connection for dedicated execOnMachin
     openConnection: openSpy,
   });
 
-  // 1. Open shared connection (idx 0)
   await client.execOnMachine({ machineName: "remote1", machineCode: "m2", argv: ["pwd"], timeoutSeconds: 5 });
   expect(closeSpies[0]).not.toHaveBeenCalled();
 
-  // 2. Failing dedicated call (idx 1) closes only its own connection, not shared conn 0
   await expect(
     client.execOnMachine({
       machineName: "remote1",
@@ -307,7 +305,6 @@ it("opens and closes an isolated dedicated connection for dedicated execOnMachin
   expect(closeSpies[1]).toHaveBeenCalledTimes(1);
   expect(closeSpies[0]).not.toHaveBeenCalled();
 
-  // 3. Successful dedicated call (idx 2) opens and closes its own connection, still keeping shared conn 0 open
   const okProbe = await client.execOnMachine({
     machineName: "remote1",
     machineCode: "m2",
@@ -320,7 +317,6 @@ it("opens and closes an isolated dedicated connection for dedicated execOnMachin
   expect(closeSpies[2]).toHaveBeenCalledTimes(1);
   expect(closeSpies[0]).not.toHaveBeenCalled();
 
-  // 4. Shared connection 0 is still reused for subsequent non-dedicated exec
   await client.execOnMachine({ machineName: "remote1", machineCode: "m2", argv: ["pwd"], timeoutSeconds: 5 });
   expect(openSpy).toHaveBeenCalledTimes(3);
 

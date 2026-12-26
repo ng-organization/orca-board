@@ -1,4 +1,3 @@
-// #1170 读屏不占看板状态那条连接：一条连接一次只跑一个命令，读屏不回时别的调用要照常。
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +16,6 @@ afterEach(async () => {
 
 const ReadParamsSchema = z.object({ terminal: z.string() });
 
-/** `terminal.read` 读名叫 stuck 的终端时永远不回；`connections` = 一共起过几条连接（每条是一个 hc 进程）。 */
 async function startClient(): Promise<{ readonly client: HerdrClientPort; readonly connections: () => number }> {
   const dir = mkdtempSync(join(tmpdir(), "orca-screen-conn-"));
   cleanups.push(() => { rmSync(dir, { recursive: true, force: true }); });

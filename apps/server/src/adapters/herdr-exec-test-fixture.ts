@@ -1,9 +1,7 @@
 import type { HerdrExecResult } from "./herdr-types.ts";
 
 export interface FakeHcExecOutput {
-  /** What the program wrote to stdout, as plain text or raw bytes. */
   readonly stdout?: string | Buffer;
-  /** What the program wrote to stderr, as plain text or raw bytes. */
   readonly stderr?: string | Buffer;
   readonly code?: number | null;
   readonly truncated?: boolean;
@@ -26,10 +24,6 @@ function toBytes(value: string | Buffer | undefined): Buffer {
   return Buffer.isBuffer(value) ? Buffer.from(value) : Buffer.from(value, "utf8");
 }
 
-/**
- * Builds a `HerdrClientPort["execOnMachine"]` result in the port's decoded shape (`stdout` and `stderr` are `Buffer`s).
- * Fake `execOnMachine` implementations in tests must build their results here instead of spelling out exec result objects.
- */
 export function fakeHcExecResult(output: FakeHcExecOutput = {}): HerdrExecResult {
   return {
     code: output.code === undefined ? 0 : output.code,
@@ -42,10 +36,6 @@ export function fakeHcExecResult(output: FakeHcExecOutput = {}): HerdrExecResult
   };
 }
 
-/**
- * Builds a `machine.exec` JSON-RPC wire payload in the shape real herdr-core emits (`stdout` and `stderr` are base64).
- * Use this only for fake in-process `HerdrConnection`s or fake hc servers testing `HerdrClient` wire decoding.
- */
 export function fakeHcExecWireResult(output: FakeHcExecOutput = {}): FakeHcExecWireResult {
   return {
     code: output.code === undefined ? 0 : output.code,
