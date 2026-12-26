@@ -192,6 +192,8 @@ export async function makeGhRepo(
 ): Promise<void> {
   mkdirSync(repoDir, { recursive: true });
   await git(tool, repoDir, ["init", "-q", "-b", "main"]);
+  await git(tool, repoDir, ["config", "maintenance.auto", "false"]);
+  await git(tool, repoDir, ["config", "gc.auto", "0"]);
   const base = await commitFiles(tool, repoDir, { "README.md": "初始干净内容\n" }, "init");
   const withQ = await commitPublicFileOn(tool, repoDir, base);
   for (const remote of spec.remotes) {
