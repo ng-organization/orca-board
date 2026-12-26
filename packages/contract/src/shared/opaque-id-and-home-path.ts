@@ -2,13 +2,14 @@ export const SAFE_OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
 const CONTROL_OR_FORMAT_CHAR_PATTERN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const HOME_STOP_CHARS = "\\s\"'`<>)}\\]\\x2c;:";
-const DOT_START_GUARD = "(?<!\\.)(?<!\\.[\\\\/]+)";
+export const DOT_START_GUARD =
+  "(?=\\.)(?<!\\.)(?<!(?<![A-Za-z0-9_.])\\.{1,2}[\\\\/]+)";
 const REL_DOTS_POSIX = `${DOT_START_GUARD}(?:\\.\\/+)*\\.\\.\\/+(?:\\.{1,2}\\/+)*`;
 const REL_DOTS_WIN = `${DOT_START_GUARD}(?:\\.\\\\+)*\\.\\.\\\\+(?:\\.{1,2}\\\\+)*`;
 const POSIX_ACCOUNT =
-  `(?!(?:\\.\\.?)(?:\\/|[${HOME_STOP_CHARS}]|$))[^/${HOME_STOP_CHARS}]+`;
+  `(?!(?:\\.\\.?|~)(?:\\/|[${HOME_STOP_CHARS}]|$))[^/${HOME_STOP_CHARS}]+`;
 const WIN_ACCOUNT =
-  `(?!(?:\\.\\.?)(?:[\\\\/]|[${HOME_STOP_CHARS}]|$))[^\\\\/${HOME_STOP_CHARS}]+`;
+  `(?!(?:\\.\\.?|~)(?:[\\\\/]|[${HOME_STOP_CHARS}]|$))[^\\\\/${HOME_STOP_CHARS}]+`;
 const POSIX_HOME_ABS_TARGET =
   `(?:(?:home|Users)\\/+(?:\\.\\/+)*${POSIX_ACCOUNT}|root(?=\\/|[${HOME_STOP_CHARS}]|$))`;
 const POSIX_HOME_REL_TARGET =
@@ -45,7 +46,7 @@ export function buildDashedOwnHomePattern(homeDir: string | undefined): RegExp |
   }
   const dashed = normalized.replace(/[\\/]+/gu, "-");
   return new RegExp(
-    `(?<![A-Za-z0-9_.-])${escapeRegexLiteral(dashed)}(?=[-/\\\\\\s"'\\x60)\\],;:}<>|&]|$)`,
+    `(?<![A-Za-z0-9_.-])${escapeRegexLiteral(dashed)}(?![A-Za-z0-9_])`,
     "giu",
   );
 }
