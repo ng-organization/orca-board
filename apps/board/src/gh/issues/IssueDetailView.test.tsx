@@ -249,3 +249,95 @@ it("delegates 401 UNAUTHORIZED and 426 CONTRACT_VERSION_MISMATCH from issues.get
     expect(onVersionMismatch).toHaveBeenCalledTimes(1);
   });
 });
+
+it("ignores stale 401 and 426 responses that settle after switching target or unmounting", async () => {
+  let resolveFirst: ((res: Response) => void) | undefined;
+  let resolveSecond: ((res: Response) => void) | undefined;
+  const onUnauthorized = vi.fn();
+  const onVersionMismatch = vi.fn();
+
+  const apiBundle = createBoardApiClient({
+    baseUrl: "http://127.0.0.1:47130",
+    getToken: () => "tok-owner",
+    fetch: (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const path = decodeURIComponent(new URL(req.url).pathname);
+      if (path.endsWith("/111")) {
+        return new Promise<Response>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return new Promise<Response>((resolve) => {
+        resolveSecond = resolve;
+      });
+    },
+  });
+
+  const sharedProps = {
+    locale: "en" as const,
+    apiBundle,
+    projects: [],
+    onClose: vi.fn(),
+    onOpenAgent: vi.fn(),
+    onUnauthorized,
+    onVersionMismatch,
+  };
+
+  const { rerender, unmount } = render(
+    <IssueDetailView {...sharedProps} target={{ projectId: ALPHA_ID, number: 111 }} />,
+  );
+  await waitFor(() => {
+    expect(resolveFirst).toBeDefined();
+  });
+  rerender(
+    <IssueDetailView {...sharedProps} target={{ projectId: ALPHA_ID, number: 101 }} />,
+  );
+  await waitFor(() => {
+    expect(resolveSecond).toBeDefined();
+  });
+
+  if (resolveFirst === undefined) {
+    throw new Error("Expected first fetch resolver to be assigned");
+  }
+  resolveFirst(
+    jsonResponse(
+      {
+        defined: true,
+        status: 401,
+        code: "UNAUTHORIZED",
+        message: "UNAUTHORIZED",
+        data: { params: {}, retryable: false, aiHint: "check_credentials" },
+      },
+      401,
+    ),
+  );
+  await new Promise<void>((resolve) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => { resolve(); };
+    ch.port2.postMessage(null);
+  });
+  expect(onUnauthorized).toHaveBeenCalledTimes(0);
+
+  unmount();
+  if (resolveSecond === undefined) {
+    throw new Error("Expected second fetch resolver to be assigned");
+  }
+  resolveSecond(
+    jsonResponse(
+      {
+        defined: true,
+        status: 426,
+        code: "CONTRACT_VERSION_MISMATCH",
+        message: "CONTRACT_VERSION_MISMATCH",
+        data: { params: {}, retryable: false, aiHint: "check_credentials" },
+      },
+      426,
+    ),
+  );
+  await new Promise<void>((resolve) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => { resolve(); };
+    ch.port2.postMessage(null);
+  });
+  expect(onVersionMismatch).toHaveBeenCalledTimes(0);
+});

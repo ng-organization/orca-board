@@ -61,11 +61,6 @@ interface IssuesExpandedProjectsController {
   readonly toggleProject: (projectId: ProjectId) => void;
 }
 
-/**
- * Manages per-device expanded project IDs on the Issues "All projects" view,
- * defaulting to collapsed, persisting user toggles in `localStorage`, and
- * auto-expanding the project containing an actively selected issue.
- */
 export function useIssuesExpandedProjects(
   options: UseIssuesExpandedProjectsOptions,
 ): IssuesExpandedProjectsController {

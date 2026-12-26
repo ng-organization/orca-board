@@ -119,7 +119,6 @@ function SidebarCiBody(props: {
   );
 }
 
-/** Main-stage CI view showing GitHub Actions runs per project and aggregated self-hosted runners. */
 export function SidebarCiPage(props: SidebarCiPageProps): ReactElement {
   const { state, refresh } = useCiList({
     apiBundle: props.apiBundle,

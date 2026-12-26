@@ -251,7 +251,6 @@ function IssuesPageContent(props: {
   );
 }
 
-/** Main-stage Issues view showing GitHub issues grouped into five fixed progress buckets. */
 export function SidebarIssuesPage(props: SidebarIssuesPageProps): ReactElement {
   const showProjectSections = props.selectedProjectId === null;
   const selectedIssue = props.selectedIssue ?? null;

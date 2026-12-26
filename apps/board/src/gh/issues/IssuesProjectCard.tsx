@@ -12,7 +12,6 @@ import {
 } from "./issues-labels.ts";
 import type { IssuesProjectEntryState, IssuesProjectOption } from "./use-issues-list.ts";
 
-/** Returns the five fixed issue groups strictly ordered by `ISSUE_GROUP_KEYS`. */
 export function orderIssueGroups(groups: readonly IssueGroup[]): readonly IssueGroup[] {
   return ISSUE_GROUP_KEYS.map(
     (key) => groups.find((group) => group.key === key) ?? { key, issues: [] },
@@ -176,7 +175,6 @@ export interface IssuesProjectCardProps {
   readonly renderReadyBody: (groups: readonly IssueGroup[], truncated: boolean) => ReactElement;
 }
 
-/** Collapsible project card in the Issues "All projects" view with inline group-count summary. */
 export function IssuesProjectCard(props: IssuesProjectCardProps): ReactElement {
   const { locale, project, entry, isExpanded, onToggle, onRetry, renderReadyBody } = props;
   const headingId = useId();

@@ -25,7 +25,6 @@ body:has(.board-shell--detail-open) {
   overscroll-behavior: none;
 }
 
-/* Register the 7 shell classes for Tailwind v4 linting; real rules stay unlayered below to preserve #603/#613/#690 cascade */
 @utility board-shell { min-width: 0; }
 @utility board-main { min-width: 0; }
 @utility board-workspace { min-width: 0; }
@@ -85,7 +84,6 @@ body:has(.board-shell--detail-open) {
 .board-detail-stage { width: 100%; min-width: 0; max-width: 100%; min-height: 0; overflow-x: clip; display: flex; flex-direction: column; }
 .board-narrow-home-body { flex: 1; display: flex; flex-direction: column; min-width: 0; max-width: 100%; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding-bottom: calc(var(--spacing) * 2); }
 
-/* 手机底栏（#1345）：整屏锁高，内容在底栏上面滚；底栏贴着屏幕左右和底边，底部安全区只由它让一次 */
 .board-shell:has(.board-phone-bar) { min-height: 0; height: 100dvh; max-height: 100dvh; padding-bottom: 0; overflow: hidden; }
 .board-phone-bar { flex-shrink: 0; margin-inline: calc(var(--spacing) * -3); padding-bottom: var(--space-safe-bottom); }
 .board-phone-bar:empty { padding-bottom: 0; }
@@ -99,7 +97,6 @@ body:has(.board-shell--detail-open) {
 @utility composer-capsule { display: flex; flex-direction: column; align-items: stretch; width: 100%; min-width: 0; }
 .board-shell--keyboard-open .message-composer { padding-bottom: calc(var(--spacing) * 2); }
 
-/* Disconnected state: mute all status colors until real-time stream recovers */
 .board-shell--offline .status-dot,
 .board-shell--offline .status-badge,
 .board-shell--offline .agent-unreported-hint,
@@ -133,7 +130,6 @@ body:has(.board-shell--detail-open) {
 @utility detail-header-left { display: flex; align-items: center; gap: calc(var(--spacing) * 1.5); flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; }
 @utility detail-title { margin: 0; font-size: var(--text-agent); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
-/* Conversation scroll container & top-edge scroll fade (#400) */
 @utility conversation-scroll-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .conversation-scroll-wrap::before {
   content: "";
@@ -159,7 +155,6 @@ body:has(.board-shell--detail-open) {
   gap: calc(var(--spacing) * 3);
 }
 
-/* Shared project filter */
 @utility sidebar-project-filter { display: flex; flex-direction: column; gap: var(--spacing); min-width: 0; }
 @utility sidebar-project-filter-select {
   width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box;
@@ -172,7 +167,6 @@ body:has(.board-shell--detail-open) {
 }
 .sidebar-project-filter-select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -1px; }
 
-/* Tree guides, icons, tags, badges & status dots */
 @utility tree-guide { position: relative; width: var(--size-sidebar-tree-guide-width); flex-shrink: 0; }
 @utility tree-guide--blank { background: transparent; }
 @utility tree-guide--pipe { background: transparent; }
@@ -255,7 +249,6 @@ li:focus-within > .agent-row-container .row-hover-actions,
 .disclosure-chevron { display: inline-block; width: 7px; height: 7px; border-right: 1.75px solid currentColor; border-bottom: 1.75px solid currentColor; transform: rotate(-45deg); transition: transform 120ms ease; flex-shrink: 0; }
 .disclosure-chevron--open { transform: rotate(45deg); }
 
-/* Auto-hiding thin scrollbars for fine-pointer desktop devices (#1122); touch devices keep OS defaults */
 @media (hover: hover) and (pointer: fine) {
   *::-webkit-scrollbar {
     width: var(--size-scrollbar-thickness);
@@ -298,12 +291,10 @@ li:focus-within > .agent-row-container .row-hover-actions,
   .board-workspace { display: flex; flex-direction: column; width: 100%; min-width: 0; max-width: 100%; }
   .board-sidebar { display: none; }
   .board-detail-stage { flex: 1; }
-  /* 窄屏上这些页底下都有底栏，安全区由底栏让（#1345） */
   .main-subpage-scroll { padding-bottom: calc(var(--spacing) * 2); }
   .sidebar-project-filter-select { min-height: 44px; }
 }
 
-/* Mobile (< 768px): keep last so #603 and #613 rules win cascade */
 @media (max-width: 767px) {
   :root:root input:not([type="button" i]):not([type="checkbox" i]):not([type="color" i]):not([type="file" i]):not([type="hidden" i]):not([type="image" i]):not([type="radio" i]):not([type="range" i]):not([type="reset" i]):not([type="submit" i]),
   :root:root textarea,

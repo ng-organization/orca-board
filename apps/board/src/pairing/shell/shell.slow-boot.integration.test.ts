@@ -11,16 +11,6 @@ import { mountBoardApp } from "../../mount.tsx";
 import { createBoardApiClient } from "../../shared/api/api-client.ts";
 import { createBrowserCredentialStore } from "./auth.ts";
 
-// 验收 #954：慢网下主脚本还在下载时，启动保护显示「正在加载」而不是「看板未完成加载」，也不放会打断下载的「重新载入」。
-// 照发布方式用 vite 打包 apps/board，在 happy-dom 里照页面顺序跑产物里的兜底脚本：兜底脚本在 <head> 最前面先跑，
-// 随后才解析出主脚本标签 <script type="module" src="/assets/index-…">。主脚本标签用 HTML 插入，happy-dom 不会去加载它，
-// 也就一直不发 load / error，等于还在下载；module 脚本没执行完前 DOMContentLoaded 和 window load 都不会来，这里也不发。
-// 只看外面看得到的东西：页面文字、按钮、缓存和导航，不假设兜底脚本的内部函数名和词条 key 名。
-//
-// 真机核对项（这里测不了，交真机或 iOS 模拟器看）：
-// - iPhone 主屏幕独立窗口里慢网提示的样子：铺满不留空、不压状态栏、刘海和底部横条只让一次（iphone-pitfalls #2、#3）；
-// - 状态栏保持不透明黑色的实际观感（#8，这里只核对 meta 没改）；
-// - 标准 5：真实浏览器限速 100 kbps、500 ms 延迟下，超过 10 秒仍在下载时看到慢网提示，下完后提示自动消失、看板正常出来，并记下耗时。
 
 const BOARD_DIR = resolve(import.meta.dirname, "../../..");
 const OWNER_TOKEN_KEY = "orca-board.owner-token";
@@ -50,7 +40,6 @@ beforeAll(async () => {
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
   const dir = mkdtempSync(join(tmpdir(), "orca-board-954-dist-"));
   await build({ root: BOARD_DIR, logLevel: "silent", build: { outDir: dir, emptyOutDir: true } });
-  // 解析产物 index.html 时 happy-dom 会为两个 <link rel="stylesheet"> 各打一行 NotSupportedError，不影响测试
   const doc = new DOMParser().parseFromString(readBuilt(dir, "index.html"), "text/html");
   const scripts = [...doc.querySelectorAll<HTMLScriptElement>("script[src]")];
   const main = scripts.find((s) => (s.getAttribute("src") ?? "").startsWith("/assets/index-"));
@@ -64,9 +53,7 @@ function board(): BuiltBoard {
   return built;
 }
 
-// —— 页面替身：导航、缓存、监听清理、挂载 ——
 
-/** 每次刷新（reload / replace / assign / href）时缓存里还剩哪些名字。 */
 const navigationSnapshots: Array<readonly string[]> = [];
 let cacheNames: Set<string> = new Set();
 const teardown: Array<() => void> = [];
@@ -84,7 +71,6 @@ function fakeNavigationAndCaches(): void {
   teardown.push(() => { for (const name of ["assign", "reload", "replace"]) Reflect.deleteProperty(loc, name); });
 }
 
-/** 兜底脚本每条测试都重跑一遍；记下它加的监听和 MutationObserver，测完拆掉，免得串到下一条。 */
 function recordPageListeners(): void {
   const added = vi.spyOn(EventTarget.prototype, "addEventListener");
   const observed = vi.spyOn(MutationObserver.prototype, "observe");
@@ -110,14 +96,11 @@ afterEach(() => {
 });
 
 interface SlowPage {
-  /** 主脚本标签和 window 上已经发出的 load / error / 运行时错误（下载中应当一个都没有）。 */
   readonly settledEvents: readonly string[];
   readonly mainScript: HTMLScriptElement;
-  /** 主脚本下载完：浏览器依次发主脚本 load → DOMContentLoaded → window load。 */
   finishDownload(): void;
 }
 
-/** 打开构建出的页面，主脚本一直在下载（不发 load / error、页面不 load、没有运行时错误）。 */
 function openSlowPage(locale: Locale): SlowPage {
   const b = board();
   vi.useFakeTimers();
@@ -145,7 +128,6 @@ function openSlowPage(locale: Locale): SlowPage {
 const mountedBoards: Array<{ unmount(): void }> = [];
 afterEach(() => { for (const m of mountedBoards.splice(0)) act(() => { m.unmount(); }); });
 
-/** 主脚本下载完、执行：照 index.ts 的做法把看板挂进 #orca-board-root。 */
 async function mountBoardIntoRoot(): Promise<void> {
   const host = document.getElementById("orca-board-root");
   if (host === null) throw new Error("#orca-board-root missing");
@@ -161,7 +143,6 @@ async function mountBoardIntoRoot(): Promise<void> {
   });
 }
 
-// —— 只看看板根节点之外、看得见的东西 ——
 
 function isShown(el: Element): boolean {
   const hiddenHere = (n: Element): boolean => n.hasAttribute("hidden") || n.getAttribute("aria-hidden") === "true"
@@ -172,7 +153,6 @@ function isShown(el: Element): boolean {
 
 const outsideBoard = (el: Element): boolean => el.closest("#orca-board-root") === null;
 
-/** 看板根节点之外、看得见的文字元素（直接带非空文字的元素）。 */
 function shownTextElements(): readonly Element[] {
   return [...document.body.querySelectorAll("*")].filter((el) => outsideBoard(el) && isShown(el)
     && [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== ""));
@@ -204,7 +184,6 @@ async function seeSlowNotice(locale: Locale, ms: number): Promise<SlowPage> {
   return page;
 }
 
-// —— 标准 1 ——
 
 it.each([
   { locale: "zh", ms: 15_000 }, { locale: "zh", ms: 40_000 },
@@ -217,7 +196,6 @@ it.each([
   expect(text, "不误报未完成加载").not.toMatch(FAILED.en);
   expect(shownControlsNamed(ANY_RELOAD).map((el) => el.outerHTML), "看得见的「重新载入」/「Reload」").toEqual([]);
 
-  // 提示上就算放了别的控件，手指点一遍也不能刷新页面、不能清掉壳缓存
   const tapper = fingerTapper();
   for (const control of shownControls()) await tapper.pointer({ keys: "[TouchA]", target: control });
   await vi.advanceTimersByTimeAsync(5_000);
@@ -225,7 +203,6 @@ it.each([
   expect([...cacheNames], "orca-board-shell:* 缓存原样保留").toEqual([...SHELL_CACHE_NAMES]);
 });
 
-// —— 标准 2 ——
 
 it.each(["zh", "en"] as const)("标准 2：慢网提示出现后主脚本下载完、挂进 #orca-board-root，慢网提示立刻撤掉；之后主脚本 load、页面 load、过了兜底上限也不再冒出任何提示（%s）", async (locale) => {
   const page = await seeSlowNotice(locale, 15_000);
@@ -245,7 +222,6 @@ it.each(["zh", "en"] as const)("标准 2：慢网提示出现后主脚本下载�
   expect(shownControlsNamed(ANY_RELOAD).map((el) => el.outerHTML)).toEqual([]);
 });
 
-// —— 标准 3 ——
 
 interface FailurePath {
   readonly label: string;
@@ -282,7 +258,6 @@ it.each(FAILURE_PATHS.flatMap((path) => (["zh", "en"] as const).map((locale) => 
   },
 );
 
-// —— 标准 4 ——
 
 function cssPx(value: string, emPx = 16): number {
   const m = /^(-?\d*\.?\d+)(px|rem|em)?$/u.exec(value.trim());
@@ -294,7 +269,6 @@ function smallText(): readonly string[] {
   return shownTextElements().filter((el) => !(cssPx(getComputedStyle(el).fontSize) >= 14)).map((el) => `${el.tagName}「${el.textContent.trim()}」${getComputedStyle(el).fontSize}`);
 }
 
-/** 没有排版引擎：按声明估算手指能点到的高度，取 min-height / height 与「行高 + 上下 padding + 上下边框」里较大的。 */
 function tapHeightPx(el: Element): number {
   const style = getComputedStyle(el);
   const fontSize = cssPx(style.fontSize);
@@ -317,7 +291,6 @@ function cssRules(css: string): readonly CssRule[] {
   }));
 }
 
-/** 从每个看得见的文字元素往上到 <html>，数最多有几层规则用到了 env(safe-area-inset-<边>)（伪元素规则不算）。 */
 function safeAreaLayers(css: string, edge: string): number {
   const consuming = cssRules(css).filter((r) => !r.selector.includes("::") && r.decls.some(([prop, value]) => !prop.startsWith("--") && value.includes(`safe-area-inset-${edge}`)));
   const layersOf = (start: Element): number => {

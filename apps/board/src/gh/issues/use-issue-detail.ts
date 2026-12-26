@@ -83,10 +83,6 @@ export interface IssueDetailController {
   readonly retry: () => void;
 }
 
-/**
- * Fetches a single GitHub issue detail (`issues.get`) for `target`, cancelling
- * stale requests on target switches and supporting explicit retry on failure.
- */
 export function useIssueDetail(params: UseIssueDetailParams): IssueDetailController {
   const { apiBundle, target, onUnauthorized, onVersionMismatch } = params;
   const targetKey = buildIssueTargetKey(target);

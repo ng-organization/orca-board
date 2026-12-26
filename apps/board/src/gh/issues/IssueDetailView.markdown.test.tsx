@@ -1,7 +1,4 @@
 // @vitest-environment happy-dom
-// 验收测试：#488（看对话：AI 回复里的 Markdown 排版）标准 10：工单详情的 Markdown 显示不变坏。
-// 对话区改成和工单详情共用一套 Markdown 后，工单详情正文和留言照样排版、链接照样安全。
-// 「现有工单详情的测试不改弱、全过」靠判单时核对 IssueDetailView.test.tsx、SidebarIssuesPage.test.tsx 的哈希并跑一遍。
 import { ProjectIdSchema } from "@orca-board/contract";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";

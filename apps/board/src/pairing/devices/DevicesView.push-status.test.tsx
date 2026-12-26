@@ -1,11 +1,4 @@
 // @vitest-environment happy-dom
-// 设备列表上的推送状态、30 天没收到推送的提示与「发一条测试提醒」（ADR 0016「推送断了要能发现」）；
-// 提醒相关的文案中英词典一一对应、不出现禁用词。
-// 对外约定（data-testid，文字走 @orca-board/i18n）：每台设备行（现有 `device-row-<id>`）里
-// - 推送状态：`device-push-status-<id>`，按 device.push 显示「已开启提醒」「未开启提醒」「需重新开启提醒」之一；
-//   staleReminderSuggested 为真时行里另有温和提示「建议发一条测试提醒确认」；
-// - 已订阅的设备有按钮 `device-test-push-<id>`（中文「发一条测试提醒」），点了调 alerts.sendTestPush({ deviceId })，
-//   行里依次显示「发送中…」和「已发出」或含「失败」的反馈；没订阅的设备没有这个按钮。
 import { enMessages, zhCnMessages, type Locale } from "@orca-board/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
@@ -65,7 +58,6 @@ function textsOf(value: unknown): readonly string[] {
   return [];
 }
 
-/** 中文词典里写着这句话的词条：先找一字不差的，没有再找包含它的。 */
 function zhKeyFor(phrase: string): string | null {
   const entries = Object.entries(ZH);
   const exact = entries.find(([, value]) => textsOf(value).includes(phrase));
@@ -73,7 +65,6 @@ function zhKeyFor(phrase: string): string | null {
   return (exact ?? partial)?.[0] ?? null;
 }
 
-/** 同一词条的英文里最长的一段固定文字（去掉 {占位}），用来在英文界面里认出这句。 */
 function enStaticChunk(phrase: string): string {
   const key = zhKeyFor(phrase);
   const en = key === null ? [] : textsOf(EN[key]);

@@ -230,7 +230,6 @@ export interface IssueDetailViewProps {
   readonly onUnauthorized: () => void; readonly onVersionMismatch: () => void;
 }
 
-/** GitHub issue detail view rendering Markdown body/comments, linked PRs, and active work groups. */
 export function IssueDetailView(props: IssueDetailViewProps): ReactElement {
   useEscapeToClose(props.onClose);
   const { entry, retry } = useIssueDetail({

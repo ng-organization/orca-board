@@ -37,7 +37,6 @@ export function getQuotaProviderDotClass(provider: QuotaProvider): string {
   }
 }
 
-/** One phrase per reason, for the quota page and for one agent; a reason without a phrase does not type-check. */
 const QUOTA_UNAVAILABLE_REASON_SHORT_I18N_KEYS = {
   not_configured: "quota.reason_short_not_configured",
   command_not_found: "quota.reason_short_command_not_found",
@@ -189,7 +188,6 @@ function formatRemaining(locale: Locale, remainingMs: number): LocalizedText {
   return t(locale, "quota.window_remaining_minutes", { minutes });
 }
 
-/** 重置时刻和还剩多久，按「·」分成两段，窄屏只在两段之间折行；没有可用的时刻或时钟时只有第一段。 */
 export function formatQuotaResetParts(
   locale: Locale,
   window: QuotaMeasuredWindow,
@@ -254,7 +252,6 @@ export function formatQuotaCompactWindowValue(
   }
 }
 
-/** 给了「现在」时，过了重置点的窗口不算用满：它的百分比是上一轮的。 */
 export function isAccountExhausted(account: QuotaAccount, referenceNowMs = Number.NaN): boolean {
   return [account.fiveHour, account.sevenDay].some(
     (window) =>

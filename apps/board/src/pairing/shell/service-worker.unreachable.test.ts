@@ -1,13 +1,8 @@
 import { expect, it } from "vitest";
 import { createBoardServiceWorkerController, type ServiceWorkerHost } from "./service-worker.ts";
 
-// 验收 #958 标准 1 场景 C：Service Worker 手里没有完整的旧壳、导航请求 fetch("/") 直接抛网络错误（TypeError，
-// 比如手机上的 Tailscale 断了）时，给的错误页要说清「连不上电脑，先看手机上的 Tailscale 是否已连接」（中英双语），
-// 带 <a href="/"> 重新载入入口、无内联脚本、不泄露主机名、带 width=device-width 视口；上游回 HTTP 403/503 时说明电脑连得上，
-// 错误页不能误指 Tailscale 断开。只看 handleFetch 给出的导航响应，不看内部函数名和词条 key 名。
 
 const ORIGIN = ["http:", "", "board.local"].join("/");
-/** 不该出现在任何页面上的 Tailscale 主机名（仓库日志里也要打码）。 */
 const HIDDEN_HOST = ["m3", "tailnet-958", "ts", "net"].join(".");
 const NAV_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
@@ -19,7 +14,6 @@ const UNREACHABLE_EN: readonly RegExp[] = [
   /\b(?:computer|machine|Mac|PC)\b/iu, /\b(?:iPhone|phone)\b/iu, /\bTailscale\b/u,
 ];
 
-/** 只记响应、不做别的的内存缓存桶；按 URL 存取。 */
 class MemoryCache implements Cache {
   private readonly byUrl = new Map<string, Response>();
   private static urlOf(request: RequestInfo | URL): string {
@@ -50,9 +44,7 @@ class MemoryCacheStorage implements CacheStorage {
   match(): Promise<Response | undefined> { return Promise.resolve(undefined); }
 }
 
-/** 到电脑这一路：整条请求直接失败（TypeError），或电脑连得上但后台回 403 / 503（JSON，SW 得自己出错误页）。 */
 type Upstream = "network-error" | 403 | 503;
-/** SW 手里的旧壳：一个都没有，或只剩缺入口 JS 的残缺首页（升级竞态留下的）。 */
 type CachedShell = "nothing-cached" | "broken-shell";
 
 async function navigateWhile(upstream: Upstream, cached: CachedShell): Promise<{ readonly status: number; readonly type: string; readonly html: string }> {

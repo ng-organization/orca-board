@@ -77,7 +77,6 @@ function CiRunnerRow(props: {
   );
 }
 
-/** Renders the aggregated self-hosted runners summary block below all CI project blocks. */
 export function CiRunnersSection(props: {
   readonly locale: Locale;
   readonly runners: AggregatedCiRunners;

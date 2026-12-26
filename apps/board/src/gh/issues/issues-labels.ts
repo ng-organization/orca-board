@@ -26,10 +26,6 @@ import type { IssuesFetchFailure } from "./use-issues-list.ts";
 
 export const ISSUES_ACTION_BUTTON_CLASS = GH_ACTION_BUTTON_CLASS;
 
-/**
- * Explicit mapping from AccountSelectionSkipReason to bilingual dictionary keys,
- * following QUOTA_UNAVAILABLE_REASON_I18N_KEYS so `check:i18n` statically verifies usage.
- */
 export const ACCOUNT_SELECTION_SKIP_REASON_I18N_KEYS = {
   no_target_binding: "quota.skip_reason_no_target_binding",
   adapter_incompatible: "quota.skip_reason_adapter_incompatible",
@@ -152,7 +148,6 @@ export function formatWorkGroupAgentStatus(
   return formatNonWaitingAgentStatusLabel(locale, status);
 }
 
-/** Formats a known skip reason code via dictionary or degrades unknown future codes cleanly. */
 export function formatAccountSkipReason(locale: Locale, reasonCode: string): LocalizedText {
   const knownKey = SKIP_REASON_KEY_MAP.get(reasonCode);
   if (knownKey !== undefined) return t(locale, knownKey);

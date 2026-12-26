@@ -1,13 +1,4 @@
 // @vitest-environment happy-dom
-// #1155 验收测试（标准 2 组件部分）：工单详情页工作组区展示成员挑号依据与组级最近挑号失败摘要。
-// 真实内容：中文团队角色（审查）、语义账号短名、多种跳过原因（额度用完、5 小时快满、池子被限流、借用快清零）、
-// 未来新增的未知原因码 future_custom_reason，以及 recentSelectionFailures。
-// - 成员行默认就露出选中的短名，借用快清零的成员行带借用提示，别的成员行不带；
-// - 挑号依据默认收起；鼠标点一下展开、能看到按原因的跳过说明与跳过样本，再点一下收起；
-// - 手指轻触（触摸指针，不靠悬停）同样能展开 / 收起；
-// - 已知原因码显示词典文案（中英两份词典各有一条），不裸露内部枚举；未知原因码有兜底、不崩；
-// - 工作组区展示最近挑号失败摘要：角色（词典里的团队角色名）、时间、原因或跳过明细。
-// 真浏览器里 390×844 手指轻触与横向溢出见 apps/server/src/testing/board-issue-account-selection-1155.e2e.test.ts。
 import { GetIssueOutputSchema, ProjectGroupSchema, ProjectIdSchema, type ProjectGroup } from "@orca-board/contract";
 import { enMessages, zhCnMessages, type Locale } from "@orca-board/i18n";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -86,13 +77,10 @@ function makeProjects(): ProjectGroup[] {
   })];
 }
 
-// ───────── 按实现对齐：只改这一节 ─────────
-/** 词典里某个原因码的文案键：照 QUOTA_UNAVAILABLE_REASON_I18N_KEYS 的显式映射写法，键名里带原因码。 */
 function reasonLabelKeys(messages: Readonly<Record<string, unknown>>, code: string): string[] {
   return Object.keys(messages).filter((key) => key.includes(code));
 }
 
-/** 成员行里展开 / 收起挑号依据的控件：带 aria-expanded 的按钮、<summary>，或文字是「挑号依据」的按钮。 */
 function selectionToggleIn(row: HTMLElement): HTMLElement {
   const byAria = row.querySelector<HTMLElement>("[aria-expanded]");
   if (byAria !== null) return byAria;
@@ -103,7 +91,6 @@ function selectionToggleIn(row: HTMLElement): HTMLElement {
   throw new Error(`member row has no account-selection toggle; row text: ${row.textContent.slice(0, 300)}`);
 }
 
-/** 收起时内容不显示的几种写法：不渲染、hidden / aria-hidden / inert、display:none、Tailwind hidden、未展开的 <details>。 */
 function isShown(el: Element | null): boolean {
   if (el === null || !el.isConnected) return false;
   for (let cur: Element | null = el; cur !== null; cur = cur.parentElement) {
@@ -115,7 +102,6 @@ function isShown(el: Element | null): boolean {
   }
   return true;
 }
-// ─────────────────────────────────────────
 
 function messageFragments(value: unknown): string[] {
   const texts = typeof value === "string" ? [value] : typeof value === "object" && value !== null ? Object.values(value).filter((v): v is string => typeof v === "string") : [];
@@ -158,7 +144,6 @@ async function workGroupsSection(locale: Locale): Promise<HTMLElement> {
   return section;
 }
 
-/** 成员行：露出选中短名的那一行（短名所在元素最近的 li）。 */
 async function memberRowShowing(section: HTMLElement, alias: string): Promise<HTMLElement> {
   return waitFor(() => {
     const walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
@@ -172,7 +157,6 @@ async function memberRowShowing(section: HTMLElement, alias: string): Promise<HT
   });
 }
 
-/** 成员行加上它的挑号依据面板（面板若经 aria-controls 放在行外，也一并算进来）。 */
 function memberScopes(row: HTMLElement): HTMLElement[] {
   const controls = selectionToggleIn(row).getAttribute("aria-controls");
   const panel = controls !== null && controls !== "" ? document.getElementById(controls) : null;
