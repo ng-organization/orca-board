@@ -16,9 +16,9 @@ import { askItemKey, type AskAnswerInput, type AskEntryRef, type AskItemView } f
 
 type ListAsksOutput = ContractOutputs["workGroups"]["listAsks"];
 type AnswerWorkGroupInput = ContractInputs["workGroups"]["answer"];
-export type AnswerWorkGroupOutput = ContractOutputs["workGroups"]["answer"];
+type AnswerWorkGroupOutput = ContractOutputs["workGroups"]["answer"];
 type UndoAnswerInput = ContractInputs["workGroups"]["undoAnswer"];
-export type UndoAnswerOutput = ContractOutputs["workGroups"]["undoAnswer"];
+type UndoAnswerOutput = ContractOutputs["workGroups"]["undoAnswer"];
 type CheckAnswerInput = ContractInputs["workGroups"]["checkAnswer"];
 type CheckAnswerOutput = ContractOutputs["workGroups"]["checkAnswer"];
 
