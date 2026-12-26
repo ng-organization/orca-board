@@ -236,6 +236,7 @@ const SAMPLE_BASE_FILES: Readonly<Record<string, string>> = {
   "tools/layout/check-layout.ts":
     'import { execFileSync } from "node:child_process";\nif (execFileSync("git", ["ls-files"], { encoding: "utf8" }).includes("misplaced.ts")) {\n  console.error("packages/sample/src/misplaced.ts 放错了地方");\n  process.exitCode = 1;\n}\n',
   "tools/docs/glossary/check-glossary.ts": "process.exitCode = 0;\n",
+  "tools/quality/check-comments.ts": "process.exitCode = 0;\n",
   "tools/quality/knip.json":
     '{"workspaces":{".":{"entry":["tools/**/*.ts"],"project":["tools/**/*.ts"]},"apps/*":{"entry":["src/**/*.tsx"],"project":["src/**/*.tsx"]},"packages/*":{"entry":["src/**/*.ts"],"project":["src/**/*.ts"]}}}\n',
   ".dependency-cruiser.mjs": "export default { forbidden: [] };\n",
@@ -270,7 +271,7 @@ export async function createSampleHookFixture(): Promise<HookAcceptanceFixture> 
 
 /** 放行必须是因为八步都查过了，不是因为检查跑不起来；干净的工作目录也不许报有改动。 */
 export function expectAllStepsPassed(output: string): void {
-  expect(output).toContain("全部 8 步检查通过");
+  expect(output).toContain("全部 9 步检查通过");
 }
 
 export function isPidAlive(pid: number): boolean {

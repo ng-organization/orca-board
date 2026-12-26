@@ -10,7 +10,7 @@ import { commitTestFile, createIsolatedToolBin, runRealGit, spawnCommand, writeE
 
 export const REPO_ROOT: string = resolve(import.meta.dirname, "../../..");
 export const REAL_CHECK_PUSH_ENTRY: string = join(REPO_ROOT, "tools/quality/push/check-push.ts");
-export const ALL_STEPS = ["lint", "unused", "dup", "layout", "glossary", "deps", "typecheck-root", "typecheck-board"] as const;
+export const ALL_STEPS = ["lint", "unused", "dup", "layout", "glossary", "deps", "comments", "typecheck-root", "typecheck-board"] as const;
 export type StepId = (typeof ALL_STEPS)[number];
 
 export type StepBehavior =
@@ -152,6 +152,7 @@ async function seedTemplateGitHistory(gitBin: string, root: string, href: string
     "tools/quality/check-dup.ts": buildLauncher(href, "dup"),
     "tools/layout/check-layout.ts": buildLauncher(href, "layout"),
     "tools/docs/glossary/check-glossary.ts": buildLauncher(href, "glossary"),
+    "tools/quality/check-comments.ts": buildLauncher(href, "comments"),
   });
   for (const rel of ["tools/run-with-ci-env.ts", "tools/ci-guards/ci-env/ci-env.ts", "tools/quality/check-shared.ts"]) {
     await mkdir(dirname(join(repoDir, rel)), { recursive: true });
@@ -257,6 +258,7 @@ const MATCHERS: readonly [StepId, RegExp][] = [
   ["layout", /目录|布局|check:layout|check-layout|\blayout\b/iu],
   ["glossary", /词汇|check:glossary|check-glossary|\bglossary\b/iu],
   ["deps", /边界|模块依赖|check:deps|\bdeps\b|\bdepcruise\b/iu],
+  ["comments", /注释|check:comments|check-comments|\bcomments\b/iu],
 ];
 
 function matchClauseSteps(clause: string): readonly StepId[] {
