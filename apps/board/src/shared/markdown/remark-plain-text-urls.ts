@@ -2,6 +2,7 @@ import {
   advanceUrlScanState,
   createUrlScanState,
   isSafePlainTextHttpUrl,
+  splitPlainTextUrls,
   trimTrailingUrlPunctuation,
 } from "./plain-text-http-urls.ts";
 
@@ -87,6 +88,16 @@ const REJECTED_URL_TOKEN = "plainTextRejectedUrl";
 const HTTP_URL_TOKEN = "plainTextHttpUrl";
 const SCAN_TOKEN = "plainTextUrlScan";
 
+const SKIP_FALLBACK_TYPES: ReadonlySet<string> = new Set([
+  "link",
+  "linkReference",
+  "code",
+  "inlineCode",
+  "html",
+  "yaml",
+  "definition",
+]);
+
 const CODE_UPPER_H = 72;
 const CODE_LOWER_H = 104;
 const CODE_UPPER_W = 87;
@@ -131,7 +142,6 @@ function hasUnbalancedLabel(events: readonly MicromarkEvent[]): boolean {
 
 interface CandidateScanResult {
   kind: "http" | "www";
-  rawLength: number;
   trimmedLength: number;
   accepted: boolean;
 }
@@ -140,7 +150,6 @@ function evaluateCandidate(raw: string, result: CandidateScanResult): boolean {
   if (HTTP_SCHEME_PREFIX_RE.test(raw)) {
     const trimmed = trimTrailingUrlPunctuation(raw);
     result.kind = "http";
-    result.rawLength = raw.length;
     result.trimmedLength = trimmed.length;
     result.accepted = isSafePlainTextHttpUrl(trimmed);
     return true;
@@ -148,7 +157,6 @@ function evaluateCandidate(raw: string, result: CandidateScanResult): boolean {
   if (WWW_PREFIX_RE.test(raw) && raw.length > 4) {
     const trimmed = trimTrailingUrlPunctuation(raw);
     result.kind = "www";
-    result.rawLength = raw.length;
     result.trimmedLength = trimmed.length;
     result.accepted = trimmed.length > 4 && isSafePlainTextHttpUrl(`http://${trimmed}`);
     return true;
@@ -242,7 +250,6 @@ function consumeExactUtf16Length(
 const tokenizePlainTextUrl: MicromarkTokenizer = function tokenizePlainTextUrl(effects, ok, nok) {
   const result: CandidateScanResult = {
     kind: "http",
-    rawLength: 0,
     trimmedLength: 0,
     accepted: false,
   };
@@ -250,7 +257,7 @@ const tokenizePlainTextUrl: MicromarkTokenizer = function tokenizePlainTextUrl(e
   const afterCheck: MicromarkState = (code) => {
     if (!result.accepted) {
       effects.enter(REJECTED_URL_TOKEN);
-      return consumeExactUtf16Length(effects, result.rawLength, (nextCode) => {
+      return consumeExactUtf16Length(effects, result.trimmedLength, (nextCode) => {
         effects.exit(REJECTED_URL_TOKEN);
         return ok(nextCode);
       })(code);
@@ -329,15 +336,71 @@ function createPlainTextUrlFromMarkdownExtension(): FromMarkdownExtension {
   };
 }
 
-function unwrapRejectedUrlNodes(node: MdastNode): void {
+function stripGfmAutolinkTransform(extension: unknown): void {
+  if (Array.isArray(extension)) {
+    for (const item of extension) stripGfmAutolinkTransform(item);
+    return;
+  }
+  if (typeof extension !== "object" || extension === null) return;
+  const transforms: unknown = Reflect.get(extension, "transforms");
+  if (!Array.isArray(transforms)) return;
+  const filtered = transforms.filter(
+    (fn: unknown) => typeof fn !== "function" || fn.name !== "transformGfmAutolinkLiterals",
+  );
+  if (filtered.length !== transforms.length) {
+    Reflect.set(extension, "transforms", filtered);
+  }
+}
+
+function textToFallbackNodes(text: string): MdastNode[] | null {
+  const segments = splitPlainTextUrls(text, { allowWww: true });
+  if (!segments.some((segment) => segment.kind !== "text")) return null;
+  return segments.map((segment): MdastNode => {
+    if (segment.kind === "http") {
+      return {
+        type: "link",
+        title: null,
+        url: segment.value,
+        data: { hProperties: { href: segment.value } },
+        children: [{ type: "text", value: segment.value }],
+      };
+    }
+    if (segment.kind === "www") {
+      return {
+        type: "link",
+        title: null,
+        url: `http://${segment.value}`,
+        children: [{ type: "text", value: segment.value }],
+      };
+    }
+    return { type: "text", value: segment.value };
+  });
+}
+
+function transformPlainTextUrlNodes(node: MdastNode): void {
   if (node.children === undefined) return;
+  const next: MdastNode[] = [];
+  let changed = false;
   for (const child of node.children) {
     if (child.type === REJECTED_URL_TOKEN) {
       child.type = "text";
+      next.push(child);
+    } else if (child.type === "text" && typeof child.value === "string") {
+      const replaced = textToFallbackNodes(child.value);
+      if (replaced !== null) {
+        next.push(...replaced);
+        changed = true;
+      } else {
+        next.push(child);
+      }
     } else {
-      unwrapRejectedUrlNodes(child);
+      if (!SKIP_FALLBACK_TYPES.has(child.type ?? "")) {
+        transformPlainTextUrlNodes(child);
+      }
+      next.push(child);
     }
   }
+  if (changed) node.children = next;
 }
 
 function pushDataExtension(data: object, key: string, extension: unknown): void {
@@ -350,15 +413,16 @@ function pushDataExtension(data: object, key: string, extension: unknown): void 
 }
 
 /**
- * Remark plugin that parses bare http/https and www URLs directly during micromark
- * tokenization using the shared CJK-aware boundary rules, disabling GFM's built-in
- * protocolAutolink and wwwAutolink constructs. Rejected URL spans are emitted under
- * a custom node type so GFM's post-parse autolink regex skips them before being
- * restored as plain text.
+ * Remark plugin that parses bare http/https and www URLs using one shared
+ * CJK-aware boundary rule across both micromark tokenization and mdast text
+ * fallback (for unmatched `[` labels). Disables GFM's built-in protocolAutolink,
+ * wwwAutolink, and post-parse transformGfmAutolinkLiterals.
  */
 export function remarkPlainTextUrls(this: ProcessorLike): (tree: MdastNode) => void {
   const data = this.data();
+  const fromMarkdownExtensions: unknown = Reflect.get(data, "fromMarkdownExtensions");
+  stripGfmAutolinkTransform(fromMarkdownExtensions);
   pushDataExtension(data, "micromarkExtensions", createPlainTextUrlMicromarkExtension());
   pushDataExtension(data, "fromMarkdownExtensions", createPlainTextUrlFromMarkdownExtension());
-  return unwrapRejectedUrlNodes;
+  return transformPlainTextUrlNodes;
 }
