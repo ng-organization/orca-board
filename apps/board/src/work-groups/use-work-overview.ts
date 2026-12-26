@@ -142,7 +142,7 @@ function useOverviewFetcher(params: {
     runFetchRef.current(false);
   }, []);
 
-  const timers = useOverviewTimers(flushRefresh, () => { runFetchRef.current(false); });
+  const timers = useOverviewTimers(flushRefresh, () => { runFetchRef.current(true); });
 
   const settleAfterFetch = useCallback((): void => {
     inFlightRef.current = false;
@@ -157,6 +157,8 @@ function useOverviewFetcher(params: {
   const applyOverviewFailure = useCallback((signal: AbortSignal, seq: number, code: ReturnType<typeof classifyApiError>): void => {
     if (signal.aborted || requestSeqRef.current !== seq) return;
     if (code === "UNAUTHORIZED" || code === "CONTRACT_VERSION_MISMATCH") {
+      timers.clearCoalesce();
+      timers.clearPoll();
       inFlightRef.current = false;
       pendingRefreshRef.current = false;
       if (code === "UNAUTHORIZED") callbacksRef.current.onUnauthorized();
@@ -165,7 +167,7 @@ function useOverviewFetcher(params: {
     }
     setState(nextStateAfterFailure);
     settleAfterFetch();
-  }, [settleAfterFetch]);
+  }, [settleAfterFetch, timers]);
 
   const runFetch = useCallback((abortInFlight: boolean): void => {
     if (!enabledRef.current) return;
@@ -182,6 +184,7 @@ function useOverviewFetcher(params: {
     pendingRefreshRef.current = false;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
+    timers.schedulePoll(refreshDelayMsRef.current);
     apiBundle.client.workGroups
       .overview(undefined, { signal: controller.signal })
       .then((rawData) => {
@@ -209,6 +212,10 @@ function useOverviewFetcher(params: {
     timers.scheduleCoalesced();
   }, [timers]);
 
+  const forceRefresh = useCallback((): void => {
+    runFetchRef.current(true);
+  }, []);
+
   const retry = useCallback((): void => {
     setState((prev) => (prev.status === "loading" ? prev : { ...prev, isRefreshing: true }));
     runFetchRef.current(true);
@@ -231,12 +238,12 @@ function useOverviewFetcher(params: {
     return cancelPending;
   }, [enabled, runFetch, timers]);
 
-  return { state, retry, scheduleRefresh };
+  return { state, retry, scheduleRefresh, forceRefresh };
 }
 
 export function useWorkOverview(params: UseWorkOverviewParams): WorkOverviewController {
   const { enabled, locale, apiBundle, snapshot, onOpenAgent, onOpenIssue, onUnauthorized, onVersionMismatch } = params;
-  const { state, retry, scheduleRefresh } = useOverviewFetcher({ enabled, apiBundle, onUnauthorized, onVersionMismatch });
+  const { state, retry, scheduleRefresh, forceRefresh } = useOverviewFetcher({ enabled, apiBundle, onUnauthorized, onVersionMismatch });
 
   const waitingSignature = useMemo(() => buildWaitingSignature(snapshot.projects), [snapshot.projects]);
   const prevInboxRef = useRef(snapshot.inboxSyncTrigger);
@@ -257,11 +264,11 @@ export function useWorkOverview(params: UseWorkOverviewParams): WorkOverviewCont
     prevQuestionsRef.current = snapshot.questionsSyncTrigger;
     prevWaitingRef.current = waitingSignature;
     prevConnRef.current = snapshot.connectionState;
-    if (enabled && (inboxChanged || questionsChanged || waitingChanged || reconnected)) {
-      scheduleRefresh();
-    }
+    if (!enabled) return;
+    if (reconnected) forceRefresh();
+    else if (inboxChanged || questionsChanged || waitingChanged) scheduleRefresh();
   }, [
-    enabled, scheduleRefresh, snapshot.connectionState, snapshot.hasSnapshot,
+    enabled, forceRefresh, scheduleRefresh, snapshot.connectionState, snapshot.hasSnapshot,
     snapshot.inboxSyncTrigger, snapshot.questionsSyncTrigger, waitingSignature,
   ]);
 
@@ -272,10 +279,10 @@ export function useWorkOverview(params: UseWorkOverviewParams): WorkOverviewCont
         wasHiddenRef.current = true;
       } else if (wasHiddenRef.current) {
         wasHiddenRef.current = false;
-        scheduleRefresh();
+        forceRefresh();
       }
     });
-  }, [enabled, scheduleRefresh]);
+  }, [enabled, forceRefresh]);
 
   const waitingBadge = useMemo<OverviewWaitingBadge | null>(() => {
     if (!enabled || state.status === "loading") return null;
