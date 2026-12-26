@@ -252,3 +252,7 @@ runCliIfMain(import.meta.url, "GitHub Actions 工作流检查", () =>
     process.exitCode = 1;
   }),
 );
+
+// 试验：故意埋一处类型错、一处 lint 错，不合入
+const experimentWrongType: number = "text";
+void (experimentWrongType as any);
