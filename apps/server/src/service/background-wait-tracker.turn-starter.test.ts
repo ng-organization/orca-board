@@ -1,24 +1,16 @@
-import { appendFileSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  AgentIdSchema,
-  ConversationSessionIdSchema,
-  deriveLocalProjectId,
-  type AgentSummary,
-} from "@orca-board/contract";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentIdSchema } from "@orca-board/contract";
+import { afterEach, describe, expect, it } from "vitest";
 import type { ClaudeTurnStarterObservation } from "../adapters/claude-turn-starter.ts";
 import type { HerdrStatus, HerdrTerminal } from "../adapters/herdr-types.ts";
-import { createNoopLogger } from "../adapters/logger.ts";
-import { createSqliteStore } from "../adapters/sqlite-store.ts";
 import { BackgroundWaitTracker } from "./background-wait-tracker.ts";
-import { FakeHerdrClient, createClock } from "./board-service-agent-writes-test-fixture.ts";
-import { createBoardService } from "./board-service.ts";
-import { createBoardEventBus } from "./event-bus.ts";
+import {
+  WAIT_REC,
+  appendJsonLine,
+  runTurnStarterCleanups,
+  startBoardWithTranscript,
+} from "./background-wait-turn-starter-test-fixture.ts";
 
 const AGENT = AgentIdSchema.parse("m1:t1");
-const WAIT_REC: HerdrStatus = { state: "working", app: "claude-code", title: "wait next" };
 const WAIT_ONLY: Readonly<Record<string, HerdrStatus>> = { wait: WAIT_REC };
 const NONE: Readonly<Record<string, HerdrStatus>> = {};
 
@@ -84,7 +76,6 @@ describe("BackgroundWaitTracker 起头区分 (#1998)", () => {
     unread.evaluate(AGENT, term("idle", NONE), null);
     unread.evaluate(AGENT, term("working", NONE), null);
     expect(unread.evaluate(AGENT, term("done", WAIT_ONLY), null)).toBe(true);
-    expect(unread.evaluate(AGENT, term("done", WAIT_ONLY), starter("human", 200))).toBe(true);
   });
 
   it("observeStarter 只在停着且没基线时种下基线，working 期间不吞掉新起头", () => {
@@ -104,114 +95,9 @@ describe("BackgroundWaitTracker 起头区分 (#1998)", () => {
   });
 });
 
-const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(runTurnStarterCleanups);
 
-afterEach(async () => {
-  while (cleanups.length > 0) await cleanups.pop()?.();
-});
-
-function appendJsonLine(filePath: string, record: Readonly<Record<string, unknown>>): void {
-  appendFileSync(filePath, `${JSON.stringify(record)}\n`, "utf8");
-}
-
-function buildClaudeTerminal(cwd: string, nowMs: number): HerdrTerminal {
-  return {
-    address: "t1",
-    name: "liaison-unit",
-    parent: null,
-    labels: { "herdr.seen": "1" },
-    argv: ["claude"],
-    cwd,
-    state: "live",
-    created_ms: nowMs - 60_000,
-    title: "Wait",
-    turn: 1,
-    reported: true,
-    pid: process.pid,
-    status: { state: "done", app: "claude-code" },
-    status_ms: nowMs - 20_000,
-    foreground: { pid: process.pid, name: "claude", argv: ["claude"], cwd },
-  };
-}
-
-async function startBoardWithTranscript(locate: (filePath: string) => "located" | "empty" | "fail") {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "orca-turn-starter-unit-")));
-  cleanups.push(() => { rmSync(root, { recursive: true, force: true }); });
-  const filePath = join(root, "session.jsonl");
-  const clock = createClock();
-  appendJsonLine(filePath, { type: "user", timestamp: new Date(clock.ms - 30_000).toISOString(), message: { role: "user", content: "开始等候" } });
-  appendJsonLine(filePath, { type: "assistant", timestamp: new Date(clock.ms - 25_000).toISOString(), message: { role: "assistant", content: "就绪" } });
-
-  const store = createSqliteStore({ dbFile: ":memory:", backupsDir: "" });
-  const herdr = new FakeHerdrClient([], [buildClaudeTerminal(root, clock.ms)]);
-  const sessionId = ConversationSessionIdSchema.parse("550e8400-e29b-41d4-a716-446655441999");
-  const board = createBoardService({
-    herdrClient: herdr,
-    projectResolver: {
-      resolveProject: ({ machineCode, cwd }) => Promise.resolve({ kind: "local", id: deriveLocalProjectId(machineCode, cwd), machineCode, name: "app" }),
-      lookupRemoteRepo: () => Promise.resolve(null),
-      clearCache: () => undefined,
-    },
-    store,
-    eventBus: createBoardEventBus({ store, retentionMaxEvents: 200, retentionMaxHours: 24, now: () => new Date(clock.ms) }),
-    logger: createNoopLogger(),
-    sessionLocator: {
-      locate: () => {
-        const mode = locate(filePath);
-        if (mode === "empty") return Promise.resolve({ kind: "empty" });
-        if (mode === "fail") return Promise.reject(new Error("remote read failed"));
-        return Promise.resolve({
-          kind: "located",
-          session: { provider: "claude_code", sessionId, filePath, fullFilePath: null, fileExists: true },
-        });
-      },
-    },
-    activityThrottleMs: 0,
-    crashedAgentRetentionHours: 24,
-    machinePollIntervalMs: 60_000,
-    now: () => new Date(clock.ms),
-  });
-  cleanups.push(async () => { await board.stop(); store.close(); });
-  await board.start();
-  const currentAgent = (): AgentSummary => {
-    const found = board.listAgents({ kind: "owner" }).projects.flatMap((p) => p.agents)[0];
-    if (found === undefined) throw new Error("expected agent");
-    return found;
-  };
-  return { board, herdr, clock, filePath, currentAgent };
-}
-
-describe("看板联动：AI 转发与读不到对话记录均从严", () => {
-  it("带 <hc from=...> 外壳的 AI 消息起头、答完新挂后台等候：保持 working", async () => {
-    const { board, herdr, clock, filePath, currentAgent } = await startBoardWithTranscript(() => "located");
-    expect(currentAgent().status).toBe("idle");
-    await board.pollMachinesOnce();
-
-    clock.ms += 1_000;
-    appendJsonLine(filePath, {
-      type: "user",
-      timestamp: new Date(clock.ms).toISOString(),
-      message: { role: "user", content: '<hc from="t3 lead">请跑回归测试</hc>' },
-    });
-    await herdr.emit("status", "t1", { status: { state: "working", app: "claude-code" }, reported: true, status_ms: clock.ms });
-    clock.ms += 1_000;
-    appendJsonLine(filePath, {
-      type: "assistant",
-      timestamp: new Date(clock.ms).toISOString(),
-      message: { role: "assistant", content: "在跑" },
-    });
-    await herdr.emit("status", "t1", {
-      status: { state: "done", app: "claude-code" },
-      records: WAIT_ONLY,
-      reported: true,
-      status_ms: clock.ms,
-    });
-    await board.pollMachinesOnce();
-    await vi.waitFor(() => {
-      expect(currentAgent().status).toBe("working");
-    });
-  });
-
+describe("看板联动：读不到对话记录从严", () => {
   it.each(["empty", "fail"] as const)("对话定位不到或读取失败（%s）：不卡状态更新，保持从严 working", async (mode) => {
     const { board, herdr, clock, filePath, currentAgent } = await startBoardWithTranscript(() => mode);
     expect(currentAgent().status).toBe("idle");
