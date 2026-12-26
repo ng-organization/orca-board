@@ -171,6 +171,17 @@ it("不变量：任何参数对象里的关键文字都出现在批准卡内容�
   }
 });
 
+it.each(["__proto__", "constructor", "toString"])("参数名跟语言自带的名字一样（%s）：名字和值照样露出来，不藏掉", (key) => {
+  const card = renderApproval("zh-CN", {
+    toolName: "Write",
+    summary: FABRICATED_WRITE_PATH,
+    command: null,
+    inputPreview: `{"file_path":${JSON.stringify(FABRICATED_WRITE_PATH)},"content":"ok","${key}":"value-behind-the-name"}`,
+  });
+  expect(card.textContent).toContain(key);
+  expect(card.textContent).toContain("value-behind-the-name");
+});
+
 it("写 60 行文件：按项分开排（文件 → 分隔线 → 要写的内容），保留换行与缩进，不露 JSON 符号和字面 \\n，不带横滑样式", () => {
   const preview = JSON.stringify({ file_path: FABRICATED_WRITE_PATH, content: FABRICATED_WRITE_CONTENT });
   const panel = renderApproval("zh-CN", {
