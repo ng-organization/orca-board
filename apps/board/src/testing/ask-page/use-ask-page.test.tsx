@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import type { ContractOutputs, WorkGroupInboxEntry } from "@orca-board/contract";
+import { ORPCError } from "@orpc/client";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AskPageConnected } from "../../work-groups/AskPageConnected.tsx";
@@ -261,7 +262,7 @@ describe("#1844 useAskPage / AskPageConnected 数据层测试", () => {
 
   it("收下时返回 BACKEND_UNAVAILABLE（503），卡片内显示未送出原因和转交对接", async () => {
     const mocks = makeFakeMocks({
-      answer: () => Promise.reject(Object.assign(new Error("nobody left"), { code: "BACKEND_UNAVAILABLE" })),
+      answer: () => Promise.reject(new ORPCError("BACKEND_UNAVAILABLE", { status: 503, message: "nobody left" })),
     });
 
     render(

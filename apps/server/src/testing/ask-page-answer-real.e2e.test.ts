@@ -1,6 +1,7 @@
 import { workGroupInboxDocName } from "@orca-board/contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  bootWithBoardClock,
   bootWithDistCleanup,
   mintBoardPairingCode,
   resolvePrebuiltBoardDist,
@@ -49,10 +50,12 @@ function makeAskEntry(id: string, question: string, options: readonly string[], 
 async function bootRealAskServer() {
   const h = await createHarness();
   const dist = await resolvePrebuiltBoardDist();
-  const server = await bootWithDistCleanup(dist, async (boardDistDir) => {
-    const booted = await boot(h, "[limits]\nanswer_undo_seconds = 1\n", h.core, { boardDistDir });
-    return booted.server;
-  });
+  const server = await bootWithDistCleanup(dist, (boardDistDir) =>
+    bootWithBoardClock(async (now) => {
+      const booted = await boot(h, "[limits]\nanswer_undo_seconds = 1\n", h.core, { boardDistDir, now });
+      return booted.server;
+    }),
+  );
   const { groupId } = await startGroup(server);
   return { h, server, groupId };
 }
