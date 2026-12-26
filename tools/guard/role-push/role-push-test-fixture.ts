@@ -7,8 +7,9 @@
 // 样板仓库只建一次，每种写法各拷一份来推。样板里两边历史是岔开的（feat/new 除外）：
 //   远端有 main、feat/own、feat/other、feat/stale 和标签 v1；
 //   本地有 main、feat/own、feat/other（都跟远端岔开）、feat/new（远端还没有），签出的是 feat/own。
-import { cp, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
+import { writeFakeGitConfig } from "../../testing/fixtures/fake-git-home.ts";
 import { commitTestFile, runRealGit, spawnCommand } from "../../testing/fixtures/guard-runner.ts";
 import { createGitPushFixture, type GitPushFixture } from "../git-push/git-push-test-fixture.ts";
 
@@ -87,7 +88,7 @@ export async function createRolePushLab(): Promise<RolePushLab> {
     const dir = await mkdtemp(join(fx.tempDir, "case-"));
     const [homeDir, localRepo, remoteRepo] = [join(dir, "home"), join(dir, "local"), join(dir, "remote.git")];
     await mkdir(homeDir);
-    await writeFile(join(homeDir, ".gitconfig"), QUIET_GLOBAL_CONFIG, "utf8");
+    await writeFakeGitConfig(homeDir, QUIET_GLOBAL_CONFIG);
     await cp(fx.localRepo, localRepo, { recursive: true });
     await cp(fx.remoteRepo, remoteRepo, { recursive: true });
     const env = { ...fx.baseEnv, ...FIXED_DATES, GIT_CONFIG_GLOBAL: undefined, HOME: homeDir };
@@ -199,7 +200,7 @@ export const SETTINGS_FORMS: readonly PushForm[] = [
   form("远端设置里写了强推，推的是自己的分支", "push", "pushed", (box) =>
     box.git("config", "remote.origin.push", FORCE_OWN)),
   form("强推写在主目录的设置里", "push", "pushed", (box) =>
-    writeFile(join(box.homeDir, ".gitconfig"), `${QUIET_GLOBAL_CONFIG}[remote "origin"]\n\tpush = ${FORCE_OWN}\n`, "utf8")),
+    writeFakeGitConfig(box.homeDir, `${QUIET_GLOBAL_CONFIG}[remote "origin"]\n\tpush = ${FORCE_OWN}\n`)),
   {
     ...form("强推写在全局选项指过去的仓库里", "-C local push", "pushed", (box) =>
       box.git("config", "remote.origin.push", FORCE_OWN)),

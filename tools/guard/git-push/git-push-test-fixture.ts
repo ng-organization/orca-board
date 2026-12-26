@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, join, resolve } from "node:path";
+import { writeFakeGitConfig } from "../../testing/fixtures/fake-git-home.ts";
 import {
   buildFakePrivateConfigToml,
   commitTestFile,
@@ -38,6 +39,7 @@ export async function createGitPushFixture(): Promise<GitPushFixture> {
   const tempDir = await createGuardTempDir("orca-push-guard-e2e-");
   const fakeHomeDir = join(tempDir, "fake-home");
   await mkdir(fakeHomeDir);
+  await writeFakeGitConfig(fakeHomeDir);
   const fakePrivateConfigPath = join(tempDir, "fake-gitleaks-private.toml");
   const shimDir = join(tempDir, "shim-bin");
   await mkdir(shimDir);

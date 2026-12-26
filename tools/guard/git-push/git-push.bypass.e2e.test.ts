@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { writeFakeGitConfig } from "../../testing/fixtures/fake-git-home.ts";
 import { buildFakeGitHubToken, runRealGit } from "../../testing/fixtures/guard-runner.ts";
 import { listRefs, refusalProblems, runGitCommand } from "./git-push-shim-test-fixture.ts";
 import { createGitPushFixture, type GitPushFixture } from "./git-push-test-fixture.ts";
@@ -34,7 +35,7 @@ const setConfig = (key: string, value: string): Promise<string> =>
 
 it("仓库配置和全局配置里指向 push 的别名照样扫描，干净提交经别名照常推", async () => {
   await setConfig("alias.rp", "push");
-  await writeFile(join(fx.tempDir, "fake-home", ".gitconfig"), "[alias]\n  gp = push origin main\n");
+  await writeFakeGitConfig(join(fx.tempDir, "fake-home"), "[alias]\n  gp = push origin main\n");
 
   const repoAlias = await runGitCommand(fx, ["rp", "origin", "main"]);
   expect(refusalProblems(repoAlias, ["github-pat"], [fakeToken])).toEqual([]);
