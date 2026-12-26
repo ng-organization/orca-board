@@ -107,3 +107,33 @@ it("伪元素扩热区合并计算：16x16 图标配合 ::after 负 inset 撑到
   ]);
   expect(report.tinyHitTarget).toEqual([]);
 });
+
+it("伪元素扩热区不因非对称定位与高度双重叠加而误判达标", () => {
+  const expanded = computeExpandedHitBox(
+    { width: 16, height: 16 },
+    [
+      {
+        content: '""',
+        position: "absolute",
+        top: -19,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        width: 16,
+        height: 35,
+      },
+    ],
+  );
+  expect(expanded.height).toBeLessThan(44);
+  expect(expanded.height).toBeCloseTo(35, 1);
+});
+
+it("小热区例外按条消耗：同页出现第二个匹配同一正则的小热区必须报为新增", () => {
+  const result = partitionTinyHitTargets("ci", [
+    "Filter by project (268x34)",
+    "Refresh (74x30)",
+    "Refresh (40x30)",
+  ]);
+  expect(result.unexpected).toEqual(["Refresh (40x30)"]);
+  expect(result.resolved).toEqual([]);
+});

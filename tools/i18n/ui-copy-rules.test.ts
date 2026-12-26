@@ -283,3 +283,75 @@ it("删掉现有例外表条目会让真实词条变红（锁定关键例外存�
   checkForbiddenProgramNames(zhProg, enProg, progViolations, { exceptions: progWithoutEmptyBody });
   expect(progViolations.map((v) => v.message).join("\n")).toContain("board.empty_body");
 });
+
+it("小位置限字数接入 checkPairedUiCopyEntries：覆盖 placeholder、同槽短码标签与已登记按钮", () => {
+  const violations = runPairCheck([
+    {
+      key: "conversation.composer_placeholder",
+      zh: "这是一条超过十六个字的输入框提示文字测试内容",
+      en: "This composer placeholder is far longer than thirty six characters",
+    },
+    {
+      key: "board.devices_add_short_code_label",
+      zh: "超过八个字的短码标签文字",
+      en: "This short code label is far too long for narrow slot",
+    },
+    {
+      key: "board.issues_open_on_github",
+      zh: "在外部网页中立即打开这张工单页面",
+      en: "Open this issue directly on GitHub right now",
+    },
+  ]);
+  const msg = violations.map((v) => v.message).join("\n");
+  expect(msg).toContain("conversation.composer_placeholder");
+  expect(msg).toContain("board.devices_add_short_code_label");
+  expect(msg).toContain("board.issues_open_on_github");
+});
+
+it("字数例外 intentional 同样锁住当前长度：再加长必须报红", () => {
+  const violations = runPairCheck([
+    {
+      key: "board.issues_group_recently_closed",
+      zh: "最近 7 天关掉并且已经完成归档整理的全部历史工单列表",
+      en: "Recently closed in the last 7 days and archived for historical review",
+    },
+  ]);
+  const msg = violations.map((v) => v.message).join("\n");
+  expect(msg).toContain("board.issues_group_recently_closed");
+});
+
+it("程序名禁入界面：拦下 orca open、禁词移除后残留例外报红、无效例外双语只报一次", () => {
+  const violations = runPairCheck([
+    {
+      key: "board.leak_open",
+      zh: "请运行 orca open 打开看板",
+      en: "Run orca open to launch the board",
+    },
+    {
+      key: "board.empty_body",
+      zh: "在终端里启动后，会自动按项目出现在这里。",
+      en: "Start an agent in your terminal and it appears here by project.",
+    },
+  ]);
+  const msg = violations.map((v) => v.message).join("\n");
+  expect(msg).toContain("board.leak_open");
+  expect(msg).toContain("board.empty_body");
+
+  const zhMap = new Map([
+    ["board.empty_allowed_demo", makeSingleEntry("zh.ts", 1, "board.empty_allowed_demo", "普通说明")],
+  ]);
+  const enMap = new Map([
+    ["board.empty_allowed_demo", makeSingleEntry("en.ts", 1, "board.empty_allowed_demo", "Plain text")],
+  ]);
+  const emptyAllowedViolations: I18nViolation[] = [];
+  checkForbiddenProgramNames(zhMap, enMap, emptyAllowedViolations, {
+    exceptions: {
+      "board.empty_allowed_demo": {
+        reasonKind: "intentional",
+        reason: "测试空放行列表只报一次",
+        allowedCommands: [],
+      },
+    },
+  });
+  expect(emptyAllowedViolations).toHaveLength(1);
+});
