@@ -12,9 +12,9 @@ import {
   orderAskOptions,
   resolveAskSenderLabel,
   type AskItemView,
+  type AskPickResult,
   type OrderedOption,
 } from "./ask-page-view.ts";
-import type { AskPickResult } from "./AskPage.tsx";
 import { AskPageOther } from "./AskPageOther.tsx";
 
 export interface AskPageCardProps {

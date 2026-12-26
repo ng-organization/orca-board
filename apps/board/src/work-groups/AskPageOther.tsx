@@ -1,7 +1,7 @@
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
 import { useEffect, useRef, useState, type ReactElement, type SyntheticEvent } from "react";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
-import type { AskPickResult } from "./AskPage.tsx";
+import type { AskPickResult } from "./ask-page-view.ts";
 
 export interface AskPageOtherProps {
   readonly locale: Locale;

@@ -52,6 +52,10 @@ export interface AskEntryRef {
   readonly entryId: string;
 }
 
+export type AskPickResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: "blocked" | "failed" };
+
 export interface AskPageProps {
   readonly locale: Locale;
   readonly serverNow: string;
