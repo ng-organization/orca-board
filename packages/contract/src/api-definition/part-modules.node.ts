@@ -31,6 +31,7 @@ function loadPartModule(srcDir: string, file: string): ContractPartModule {
   }
 }
 
+// https://nodejs.org/api/esm.html#interoperability-with-commonjs
 export function loadContractPartModules(srcDir: string): readonly ContractPartModule[] {
   const absoluteDir = resolve(srcDir);
   return findPartFiles(absoluteDir).map((file) => loadPartModule(absoluteDir, file));
