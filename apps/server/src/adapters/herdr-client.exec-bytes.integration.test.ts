@@ -3,6 +3,7 @@ import { startFakeHerdrServer } from "../testing/fake-herdr-server.ts";
 import { createHerdrClient } from "./herdr-client.ts";
 import { createNoopLogger } from "./logger.ts";
 
+// https://datatracker.ietf.org/doc/html/rfc3629
 const STDOUT_BYTES = Buffer.from([0x68, 0x69, 0x00, 0xff, 0xfe, 0x0a, 0xc3, 0x28, 0x80]);
 const STDERR_BYTES = Buffer.from([0x65, 0x00, 0xff, 0xfe, 0x7f]);
 

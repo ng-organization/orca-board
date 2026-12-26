@@ -69,24 +69,28 @@ export function writeFakeGh(behavior: FakeGhBehavior): FakeGh {
   };
 }
 
+// https://cli.github.com/manual/gh_help_exit-codes
 export const GH_NOT_LOGGED_IN: FakeGhBehavior = {
   exitCode: 4,
   stderr:
     "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n",
 };
 
+// https://cli.github.com/manual/gh_api
 export const GH_API_NOT_FOUND: FakeGhBehavior = {
   exitCode: 1,
   stdout: `{"message":"Not Found","documentation_url":"https://docs.github.com/rest/repos/repos#get-a-repository","status":"404"}`,
   stderr: "gh: Not Found (HTTP 404)\n",
 };
 
+// https://cli.github.com/manual/gh_api
 export const GH_API_FORBIDDEN: FakeGhBehavior = {
   exitCode: 1,
   stdout: `{"message":"Resource not accessible by integration","documentation_url":"https://docs.github.com/rest","status":"403"}`,
   stderr: "gh: Resource not accessible by integration (HTTP 403)\n",
 };
 
+// https://cli.github.com/manual/gh_issue_list
 export const GH_REPO_NOT_RESOLVED: FakeGhBehavior = {
   exitCode: 1,
   stderr: "GraphQL: Could not resolve to a Repository with the name 'acme/widgets'. (repository)\n",

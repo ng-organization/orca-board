@@ -16,6 +16,7 @@ function stripTrailingCr(buf: Buffer): Buffer {
     : buf;
 }
 
+// https://jsonlines.org/
 export function splitCompleteLinesFromBuffer(
   buf: Buffer,
   baseOffset: number,

@@ -74,6 +74,7 @@ function classifyRelativePath(path: string, maxPathLength: number): DecodedLsFil
   return { kind: "keep", path };
 }
 
+// https://git-scm.com/docs/git-ls-files
 function decodeLsFilesRecord(rawSlice: Uint8Array, maxPathLength: number): DecodedLsFilesRecord {
   if (rawSlice.length === 0) return { kind: "skip" };
   const decoded = decodeUtf8Strict(rawSlice);
