@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, join, sep } from "node:path";
 import { findRealGitBinary } from "../../check-git-push.ts";
 import { isExecutableFile } from "../../guard-shared.ts";
 import { writeExecutableScript } from "./executable-script.ts";
@@ -9,6 +9,64 @@ export { writeExecutableScript };
 
 const DEFAULT_POSIX_TOOLS = ["bash", "env", "dirname", "readlink", "cat"] as const;
 const FALLBACK_SYSTEM_PATH = "/usr/bin:/bin";
+const SIGTERM_GRACE_MS = 1_000;
+
+interface TrackedChild {
+  readonly pid: number;
+  readonly cwd: string;
+  readonly home: string | undefined;
+  readonly exited: Promise<void>;
+  isExited: boolean;
+}
+
+const activeChildren = new Set<TrackedChild>();
+
+function belongsToDir(targetDir: string, candidate: string | undefined): boolean {
+  if (candidate === undefined || candidate.length === 0) return false;
+  const prefix = targetDir.endsWith(sep) ? targetDir : `${targetDir}${sep}`;
+  return candidate === targetDir || candidate.startsWith(prefix);
+}
+
+function signalProcess(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(pid, signal);
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === "ESRCH") {
+      return;
+    }
+    throw err;
+  }
+}
+
+async function waitForExit(entry: TrackedChild, timeoutMs: number): Promise<void> {
+  if (entry.isExited) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolveTimer) => {
+    timer = setTimeout(resolveTimer, timeoutMs);
+  });
+  try {
+    await Promise.race([entry.exited, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+async function stopTrackedChild(entry: TrackedChild): Promise<void> {
+  if (entry.isExited) return;
+  signalProcess(entry.pid, "SIGTERM");
+  await waitForExit(entry, SIGTERM_GRACE_MS);
+  if (entry.isExited) return;
+  signalProcess(entry.pid, "SIGKILL");
+  await waitForExit(entry, SIGTERM_GRACE_MS);
+}
+
+/** 停掉 cwd 或 HOME 落在 `dir` 里、且仍未退出的子进程：先发 SIGTERM，超时未退再发 SIGKILL。 */
+export async function stopGuardProcesses(dir: string): Promise<void> {
+  const targets = [...activeChildren].filter(
+    (entry) => belongsToDir(dir, entry.cwd) || belongsToDir(dir, entry.home),
+  );
+  await Promise.all(targets.map(stopTrackedChild));
+}
 
 export async function runRealGit(
   realGitPath: string,
@@ -122,12 +180,39 @@ export function spawnCommand(params: {
       env: params.env,
       stdio: [params.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
     });
+    let resolveExited: (() => void) | undefined;
+    const tracked: TrackedChild | undefined =
+      child.pid !== undefined
+        ? {
+            pid: child.pid,
+            cwd: params.cwd,
+            home: params.env["HOME"],
+            exited: new Promise<void>((done) => {
+              resolveExited = done;
+            }),
+            isExited: false,
+          }
+        : undefined;
+    if (tracked !== undefined) {
+      activeChildren.add(tracked);
+    }
+    const markExited = (): void => {
+      if (tracked !== undefined && !tracked.isExited) {
+        tracked.isExited = true;
+        activeChildren.delete(tracked);
+        resolveExited?.();
+      }
+    };
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     child.stdout?.on("data", (c: Buffer) => stdoutChunks.push(c));
     child.stderr?.on("data", (c: Buffer) => stderrChunks.push(c));
-    child.on("error", rejectPromise);
+    child.on("error", (err) => {
+      markExited();
+      rejectPromise(err);
+    });
     child.on("close", (code) => {
+      markExited();
       resolvePromise({
         code,
         stdout: Buffer.concat(stdoutChunks).toString("utf8"),

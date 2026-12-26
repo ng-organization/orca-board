@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commitTestFile, runRealGit, writeExecutableScript } from "../fixtures/guard-runner.ts";
+import { commitTestFile, runRealGit, stopGuardProcesses, writeExecutableScript } from "../fixtures/guard-runner.ts";
 import { removeReadOnlyTree } from "../fixtures/writable-tree-cleanup.ts";
 
 type GitEnv = Readonly<Record<string, string | undefined>>;
@@ -63,6 +63,7 @@ export async function removeGuardTempDir(dir: string): Promise<void> {
   if (prefix === undefined) {
     return;
   }
+  await stopGuardProcesses(dir);
   await removeReadOnlyTree(dir, prefix);
   registeredDirs.delete(dir);
 }

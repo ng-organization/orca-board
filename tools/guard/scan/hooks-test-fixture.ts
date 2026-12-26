@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { resolveScriptAuditPaths } from "../../quality/script-audit/script-audit-config.ts";
 import { writePrivateFile, type ScriptAuditRecord } from "../../quality/script-audit/script-audit-record.ts";
+import { writeFakeGitConfig } from "../../testing/fixtures/fake-git-home.ts";
 import {
   buildFakePrivateConfigToml,
   commitTestFile,
@@ -106,6 +107,7 @@ async function createFixtureWithoutAuditRecord(): Promise<HooksTestFixture> {
   const tempDir = await createGuardTempDir("orca-hooks-scan-");
   const homeDir = join(tempDir, "fake-home");
   await mkdir(homeDir);
+  await writeFakeGitConfig(homeDir);
   const privateConfigPath = join(tempDir, "fake-private.toml");
   await writeFile(privateConfigPath, buildFakePrivateConfigToml(), "utf8");
   const { binDir: toolBinDir, realGitPath } = await createIsolatedToolBin({
