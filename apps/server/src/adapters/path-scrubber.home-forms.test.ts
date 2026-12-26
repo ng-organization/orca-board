@@ -110,3 +110,36 @@ describe("主目录遮盖：反斜杠和大小写", () => {
     expect(scrubHomePaths(text, MAC_HOME)).not.toContain(ACCOUNT);
   });
 });
+
+describe("主目录遮盖：主目录以外的字一个不少", () => {
+  const FRONTS = [
+    "PATH=/usr/bin:", "scp a.txt host:", "docker run -v data:", "error:", "a:", "1:", "错误：", "a=", "-I", "$D", "",
+  ];
+  const BACKS = ["", "/a.txt", ":ro", "/x.ts:3:5", " b:c", ")"];
+
+  it.each(OWN_HOMES)("自己的主目录 %s：只换主目录那一段", (homeDir) => {
+    const wrong = FRONTS.flatMap((front) =>
+      BACKS.map((back) => ({
+        shown: scrubHomePaths(`${front}${homeDir}${back}`, homeDir),
+        expected: `${front}~${back}`,
+      })),
+    ).filter(({ shown, expected }) => shown !== expected);
+    expect(wrong).toEqual([]);
+  });
+
+  it.each(["src/Root/index.tsx", "./Root/index.tsx", "../Root/index.tsx"])(
+    "主目录是 /root 时普通目录名原样显示：%s",
+    (text) => {
+      expect(scrubHomePaths(text, "/root")).toBe(text);
+    },
+  );
+});
+
+describe("主目录遮盖：长串斜杠不变慢", () => {
+  it.each(["/", "\\"])("十万个 %s", (mark) => {
+    const text = `cat ${mark.repeat(100_000)}x`;
+    const startedAt = performance.now();
+    expect(scrubHomePaths(text, LINUX_HOME)).toBe(text);
+    expect(performance.now() - startedAt).toBeLessThan(1000);
+  });
+});
