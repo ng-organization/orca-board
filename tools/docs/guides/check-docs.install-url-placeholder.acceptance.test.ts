@@ -1,9 +1,3 @@
-// #965 验收预写（第 2、3 条）：安装指南与 README 不再有占位下载地址，check:docs 加一道检查，文档里出现占位下载地址就失败。
-// 第 3 条走 checkDocs 的内存文档源：README 两份与 docs/guide/ 下任一指南（含代码块里的安装命令和正文）出现
-// <release-install.sh-url>、<...url...> 一类尖括号占位地址，或 https://example.com/.../install.sh 一类示例地址时，
-// checkDocs 返回 ok: false，violations 点出对应文件与行号；全部用正式地址时通过。<64-char-sha256-hex>、<version> 这类
-// 非地址的参数占位不算占位下载地址，不能误拦。
-// 第 2 条只读仓库里的真实文档：四份文档都换成正式地址，各自不超过 150 行（install.docs.integration.test.ts 的既有约束照旧）。
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
