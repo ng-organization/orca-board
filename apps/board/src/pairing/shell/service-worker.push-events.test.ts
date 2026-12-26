@@ -121,7 +121,7 @@ it.each(["iphone_standalone", "ipad_standalone"] as const)(
       kind: "waiting", merged: true, agentId: null, questionId: null,
       unreadCounts: { total: 2, waiting: 2, error: 0, newReply: 0 },
     });
-    expect(shownNavigateUrl(sw2.alerts[3]), "几个 AI 合成一条的提醒照旧开首页").toBe(`${BOARD_ORIGIN}/`);
+    expect(shownNavigateUrl(sw2.alerts[3]), "几个 AI 合成一条的提醒照旧开首页，带总览标记好和手动刷新分开").toBe(`${BOARD_ORIGIN}/?alert_overview=1`);
 
     await sw2.deliverPush({
       ...makePushPayload(AI_ALERT_CASES[0]),

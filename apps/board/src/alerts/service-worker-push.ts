@@ -8,7 +8,7 @@ import { createSwDraftHandoffVault, handleSwDraftMessage } from "../conversation
 import { syncBoardUnreadBadge, type BadgeHostLike } from "./push-badge.ts";
 import {
   BOARD_SERVICE_WORKER_VERSION, SwClientControlMessageSchema, buildNavigateOption,
-  buildSwVersionReplyMessage, createAlertClickId, createSwStateWriteQueue, readSwAlertFlags,
+  buildOverviewAlertNavigateUrl, buildSwVersionReplyMessage, createAlertClickId, createSwStateWriteQueue, readSwAlertFlags,
   writePendingAlertClick, writeSwStandaloneFlag, writeSwUnsentDraftFlag,
   type SwClientControlMessage, type SwStateWriteQueue,
 } from "./service-worker-alert-cache.ts";
@@ -106,8 +106,9 @@ async function handlePushEvent(
   }
   const { payload } = parsed;
   const safeUrl = sanitizeAlertUrl(payload.url, host.origin);
+  const navigateUrl = payload.merged === true && safeUrl === "/" ? buildOverviewAlertNavigateUrl() : safeUrl;
   const displayTask = host.showNotification(payload.title, {
-    body: payload.body, tag: payload.tag, renotify: true, ...buildNavigateOption(safeUrl, host.origin, flags),
+    body: payload.body, tag: payload.tag, renotify: true, ...buildNavigateOption(navigateUrl, host.origin, flags),
     data: { url: safeUrl, agentId: payload.agentId ?? null, kind: payload.kind ?? null, questionId: payload.questionId ?? null },
   });
   if (payload.unreadCounts !== undefined) {
