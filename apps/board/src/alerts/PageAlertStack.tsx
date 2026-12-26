@@ -1,7 +1,8 @@
 import type { AgentId, DeviceId, PushDeliveryAlertEvent } from "@orca-board/contract";
 import { t, type Locale, type LocalizedText } from "@orca-board/i18n";
-import type { MouseEvent, ReactElement } from "react";
+import { useSyncExternalStore, type MouseEvent, type ReactElement } from "react";
 import { useAlertMobileDrawerOpener, useMobileDrawerController } from "../agents/shell/MobileDrawerContext.tsx";
+import { readIsWideViewport, subscribeWideViewport } from "../agents/sidebar/board-viewport.ts";
 import { formatAgentDisplayName } from "../agents/state/labels.ts";
 import { mergeClassNames } from "../shared/shell/class-names.ts";
 import { StatusDotIcon } from "../terminals/tree/TerminalTreeParts.tsx";
@@ -24,10 +25,10 @@ const ALERT_ROW_BASE_CLASS =
   "flex w-full max-w-full min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-caption leading-body";
 
 const PRIMARY_ACTION_BTN_CLASS =
-  "min-h-11 shrink-0 cursor-pointer rounded-md border border-border-strong bg-bg-surface px-3 py-1.5 text-caption leading-tight font-semibold whitespace-nowrap text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
+  "min-h-11 shrink-0 cursor-pointer rounded-md border border-border-strong bg-bg-surface px-3 py-1.5 text-caption leading-tight font-semibold whitespace-nowrap text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent lg:min-h-9";
 
 const DISMISS_ACTION_BTN_CLASS =
-  "min-h-11 shrink-0 cursor-pointer rounded-md border border-border-subtle bg-transparent px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
+  "min-h-11 shrink-0 cursor-pointer rounded-md border border-border-subtle bg-transparent px-3 py-1.5 text-caption leading-tight font-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent lg:min-h-9";
 
 function formatSummaryStatusWord(
   locale: Locale,
@@ -63,12 +64,17 @@ function formatSummaryFullText(
   return t(locale, "board.agent_name", { name: raw });
 }
 
-function SummaryStatusDots(props: { readonly summary: PageAlertSummaryModel }): ReactElement {
-  const { summary } = props;
+function SummaryStatusDots(props: {
+  readonly summary: PageAlertSummaryModel;
+}): ReactElement {
   const showWaiting =
-    summary.kind === "single" ? summary.item.status === "waiting" : summary.waitingCount > 0;
+    props.summary.kind === "single"
+      ? props.summary.item.status === "waiting"
+      : props.summary.waitingCount > 0;
   const showError =
-    summary.kind === "single" ? summary.item.status === "error" : summary.errorCount > 0;
+    props.summary.kind === "single"
+      ? props.summary.item.status === "error"
+      : props.summary.errorCount > 0;
   return (
     <span className="inline-flex shrink-0 items-center gap-0.5" aria-hidden="true">
       {showWaiting ? (
@@ -104,6 +110,38 @@ function SingleAgentSummaryCopy(props: {
         {statusWord}
       </span>
     </>
+  );
+}
+
+function MultipleAgentsFullSummaryCopy(props: {
+  readonly locale: Locale;
+  readonly summary: Extract<PageAlertSummaryModel, { readonly kind: "multiple" }>;
+}): ReactElement {
+  const { locale, summary } = props;
+  const leadStatus: PageAlertAttentionStatus = summary.waitingCount > 0 ? "waiting" : "error";
+  const leadCount = leadStatus === "waiting" ? summary.waitingCount : summary.errorCount;
+  const hasBoth = summary.waitingCount > 0 && summary.errorCount > 0;
+  return (
+    <span className="min-w-0 truncate font-medium whitespace-nowrap text-text-primary">
+      <span>{t(locale, "board.page_alert_summary_lead", { count: leadCount })}</span>
+      <span
+        data-summary-status={leadStatus}
+        className={mergeClassNames("whitespace-nowrap font-medium", statusTextToneClass(leadStatus))}
+      >
+        {formatSummaryStatusWord(locale, leadStatus)}
+      </span>
+      {hasBoth ? (
+        <>
+          <span>{t(locale, "board.page_alert_summary_more", { count: summary.errorCount })}</span>
+          <span
+            data-summary-status="error"
+            className={mergeClassNames("whitespace-nowrap font-medium", statusTextToneClass("error"))}
+          >
+            {formatSummaryStatusWord(locale, "error")}
+          </span>
+        </>
+      ) : null}
+    </span>
   );
 }
 
@@ -166,6 +204,7 @@ function PageAlertSummaryRow(props: {
   readonly onDismissSummary: () => void;
 }): ReactElement {
   const { locale, summary } = props;
+  const isWideViewport = useSyncExternalStore(subscribeWideViewport, readIsWideViewport, () => false);
   const openDrawerFromAlert = useAlertMobileDrawerOpener();
   const mobileDrawer = useMobileDrawerController();
   const fullSummaryText = formatSummaryFullText(locale, summary);
@@ -181,7 +220,7 @@ function PageAlertSummaryRow(props: {
     mobileDrawer?.onOpenDrawer();
   };
   return (
-    <div className="flex w-full min-w-0 px-1.5 py-2 lg:px-4">
+    <div className="flex w-full min-w-0 px-1.5 py-2 lg:px-4 lg:py-0.5">
       <div
         role="status"
         aria-atomic="true"
@@ -194,26 +233,35 @@ function PageAlertSummaryRow(props: {
           aria-label={fullSummaryText}
           title={fullSummaryText}
           onClick={handleOpen}
-          className="-my-2 flex min-h-11 min-w-11 flex-1 cursor-pointer items-center gap-1.5 rounded-l-md border-0 bg-transparent py-1 pr-1.5 pl-2 text-left font-sans text-caption leading-tight text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          className="group -my-2 flex min-h-11 min-w-11 flex-1 cursor-pointer items-center border-0 bg-transparent p-0 text-left font-sans text-caption leading-tight text-text-primary focus-visible:outline-none lg:my-0 lg:min-h-0 lg:min-w-0"
         >
-          {summary.kind === "single" ? (
-            <>
-              <SummaryStatusDots summary={summary} />
-              <SingleAgentSummaryCopy locale={locale} summary={summary} />
-            </>
-          ) : (
-            <MultipleAgentsSummaryCopy summary={summary} />
-          )}
-          <SummaryChevronIcon />
+          <span className="flex h-6.5 w-full min-w-0 items-center gap-1.5 rounded-l-md py-1 pr-1.5 pl-2 transition-colors group-hover:bg-bg-hover group-active:bg-bg-hover group-focus-visible:outline-2 group-focus-visible:-outline-offset-2 group-focus-visible:outline-accent">
+            {summary.kind === "single" ? (
+              <>
+                <SummaryStatusDots summary={summary} />
+                <SingleAgentSummaryCopy locale={locale} summary={summary} />
+              </>
+            ) : isWideViewport ? (
+              <>
+                <SummaryStatusDots summary={summary} />
+                <MultipleAgentsFullSummaryCopy locale={locale} summary={summary} />
+              </>
+            ) : (
+              <MultipleAgentsSummaryCopy summary={summary} />
+            )}
+            <SummaryChevronIcon />
+          </span>
         </button>
         <button
           type="button"
           data-testid="page-alert-summary-dismiss"
           aria-label={t(locale, "board.page_alert_dismiss_aria")}
           onClick={props.onDismissSummary}
-          className="-my-2 mr-0.5 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          className="group -my-2 mr-0.5 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-text-muted focus-visible:outline-none lg:my-0 lg:size-6"
         >
-          <SummaryDismissIcon />
+          <span className="inline-flex size-6 items-center justify-center rounded-sm transition-colors group-hover:bg-bg-hover group-hover:text-text-primary group-active:bg-bg-hover group-focus-visible:outline-2 group-focus-visible:-outline-offset-2 group-focus-visible:outline-accent">
+            <SummaryDismissIcon />
+          </span>
         </button>
       </div>
     </div>
