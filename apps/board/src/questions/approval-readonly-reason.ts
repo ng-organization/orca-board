@@ -70,6 +70,8 @@ export function resolveApprovalExplanation(
   readOnlyReason: ObservedApprovalReadOnlyReason | null,
 ): LocalizedText {
   if (readOnlyReason !== null) {
+    // A card whose screen was not read carries what the AI said here; it stays where it would be read.
+    if (detail.inputPreview !== null) return t(locale, "questions.raw_text", { text: detail.inputPreview });
     return detail.toolName.trim().toLowerCase() === "permission"
       ? t(locale, READONLY_REASON_MESSAGE_KEYS[readOnlyReason])
       : t(locale, "questions.approval_default_prompt", { toolName: detail.toolName });
@@ -86,7 +88,7 @@ export function resolveApprovalManualNoticeText(
   readOnlyReason: ObservedApprovalReadOnlyReason | null,
 ): LocalizedText | null | undefined {
   if (readOnlyReason === null) return undefined;
-  return detail.toolName.trim().toLowerCase() === "permission"
+  return detail.toolName.trim().toLowerCase() === "permission" && detail.inputPreview === null
     ? null
     : t(locale, READONLY_REASON_MESSAGE_KEYS[readOnlyReason]);
 }

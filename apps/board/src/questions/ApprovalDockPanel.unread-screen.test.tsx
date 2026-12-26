@@ -1,0 +1,31 @@
+// @vitest-environment happy-dom
+// #1588 画面没读到的卡：AI 问的话还在正文位置，只出现一次，底下照旧请人回终端答。
+import { PendingQuestionSchema } from "@orca-board/contract";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import { ApprovalDockPanel } from "./ApprovalDockPanel.tsx";
+
+const SAID = "answer: 可以继续吗？ (先停下 · 继续)";
+
+afterEach(cleanup);
+
+it.each(["question", "permission"])("%s 卡没读到画面：正文还是 AI 问的话", (toolName) => {
+  const question = PendingQuestionSchema.parse({
+    id: "q:obs_unread_01", questionNumber: 3, source: "observed", answerableOnBoard: false,
+    kind: "approval", agentId: "m1:t2", agentName: "手动助手", provider: "claude_code",
+    machineCode: "m1", machineLabel: null, projectId: "repo:1111111111111111", projectName: "orca-board",
+    isWorkerRole: false, askedAt: "2026-12-10T10:01:00.000Z",
+    approval: { toolName, summary: "screen-unavailable", command: null, inputPreview: SAID, suggestions: [] },
+  });
+  if (question.approval === undefined) throw new Error("missing approval detail");
+  render(
+    <ApprovalDockPanel
+      locale="zh-CN" question={question} detail={question.approval} isSubmitting={false} quotes={[]}
+      onRemoveQuote={() => undefined} onSubmitAnswer={() => undefined} onOpenTerminal={() => undefined}
+    />,
+  );
+  const panel = screen.getByTestId("approval-dock-q:obs_unread_01");
+  const paragraphs = Array.from(panel.querySelectorAll("p"), (el) => el.textContent.trim()).filter((s) => s.length > 0);
+  expect(paragraphs).toEqual([SAID, "这个 AI 不是用 orca run 起的，请回终端答"]);
+  expect(panel.querySelector("pre")).toBeNull();
+});
