@@ -33,7 +33,7 @@ function buildWaitingSignature(projects: readonly ProjectGroup[]): string {
   const waiting: string[] = [];
   for (const group of projects) {
     for (const agent of group.agents) {
-      if (agent.status === "waiting") waiting.push(`${agent.id}:${agent.waitingKind ?? ""}`);
+      if (agent.status === "waiting") waiting.push(`${agent.id}:${agent.waitingKind}`);
     }
   }
   waiting.sort();
@@ -85,18 +85,34 @@ function useOverviewFetcher(params: {
     }
   }, []);
 
-  const runFetchRef = useRef<(isManual: boolean) => void>(() => undefined);
+  const runFetchRef = useRef<() => void>(() => undefined);
 
   const schedulePoll = useCallback((nextState: OverviewState): void => {
     clearPoll();
     if (!enabledRef.current) return;
     pollTimerRef.current = globalThis.setTimeout(() => {
       pollTimerRef.current = null;
-      runFetchRef.current(false);
+      runFetchRef.current();
     }, resolveRefreshDelayMs(nextState));
   }, [clearPoll]);
 
-  const runFetch = useCallback((isManual: boolean): void => {
+  const applyOverviewFailure = useCallback((signal: AbortSignal, seq: number, code: ReturnType<typeof classifyApiError>): void => {
+    if (signal.aborted || requestSeqRef.current !== seq) return;
+    if (code === "UNAUTHORIZED") {
+      callbacksRef.current.onUnauthorized();
+      return;
+    }
+    if (code === "CONTRACT_VERSION_MISMATCH") {
+      callbacksRef.current.onVersionMismatch();
+      return;
+    }
+    const next: OverviewState = { status: "error", isRefreshing: false };
+    stateRef.current = next;
+    setState(next);
+    schedulePoll(next);
+  }, [schedulePoll]);
+
+  const runFetch = useCallback((): void => {
     if (!enabledRef.current) return;
     clearDebounce();
     clearPoll();
@@ -105,9 +121,6 @@ function useOverviewFetcher(params: {
     abortRef.current = controller;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
-    if (isManual) {
-      setState((prev) => (prev.status === "loading" ? prev : { ...prev, isRefreshing: true }));
-    }
     apiBundle.client.workGroups
       .overview(undefined, { signal: controller.signal })
       .then((data) => {
@@ -118,22 +131,9 @@ function useOverviewFetcher(params: {
         schedulePoll(next);
       })
       .catch((err: unknown) => {
-        if (controller.signal.aborted || requestSeqRef.current !== seq) return;
-        const code = classifyApiError(err);
-        if (code === "UNAUTHORIZED") {
-          callbacksRef.current.onUnauthorized();
-          return;
-        }
-        if (code === "CONTRACT_VERSION_MISMATCH") {
-          callbacksRef.current.onVersionMismatch();
-          return;
-        }
-        const next: OverviewState = { status: "error", isRefreshing: false };
-        stateRef.current = next;
-        setState(next);
-        schedulePoll(next);
+        applyOverviewFailure(controller.signal, seq, classifyApiError(err));
       });
-  }, [apiBundle, clearDebounce, clearPoll, schedulePoll]);
+  }, [apiBundle, applyOverviewFailure, clearDebounce, clearPoll, schedulePoll]);
 
   useEffect(() => {
     runFetchRef.current = runFetch;
@@ -144,12 +144,13 @@ function useOverviewFetcher(params: {
     clearDebounce();
     debounceTimerRef.current = globalThis.setTimeout(() => {
       debounceTimerRef.current = null;
-      runFetchRef.current(false);
+      runFetchRef.current();
     }, REFRESH_DEBOUNCE_MS);
   }, [clearDebounce]);
 
   const retry = useCallback((): void => {
-    runFetchRef.current(true);
+    setState((prev) => (prev.status === "loading" ? prev : { ...prev, isRefreshing: true }));
+    runFetchRef.current();
   }, []);
 
   useEffect(() => {
@@ -160,7 +161,7 @@ function useOverviewFetcher(params: {
       abortRef.current = null;
       return;
     }
-    runFetch(false);
+    runFetch();
     return () => {
       clearDebounce();
       clearPoll();
