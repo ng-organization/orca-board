@@ -207,23 +207,6 @@ interface DoublePressAcrossSwapParams {
   readonly freshButton: Locator;
 }
 
-interface BrowserRafGlobal {
-  readonly requestAnimationFrame: (callback: () => void) => number;
-}
-
-interface BrowserObserver {
-  readonly observe: (target: unknown, options: Readonly<Record<string, boolean>>) => void;
-  readonly disconnect: () => void;
-}
-
-interface BrowserDockDomGlobal {
-  readonly document: {
-    readonly body: unknown;
-    readonly querySelector: (selector: string) => { readonly textContent: string | null } | null;
-  };
-  readonly MutationObserver: new (callback: () => void) => BrowserObserver;
-}
-
 export async function waitForFreshCardPainted(
   page: Page,
   freshCardMarker: Locator,
@@ -232,17 +215,10 @@ export async function waitForFreshCardPainted(
 ): Promise<number> {
   await freshCardMarker.waitFor({ state: "visible" });
   await assertPointHitsTarget(point, freshButton);
-  return page.evaluate(
-    () =>
-      new Promise<number>((resolve) => {
-        const win = globalThis as unknown as BrowserRafGlobal;
-        win.requestAnimationFrame(() => {
-          win.requestAnimationFrame(() => {
-            resolve(performance.now());
-          });
-        });
-      }),
+  const raw: unknown = await page.evaluate(
+    "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(performance.now()))))",
   );
+  return z.number().parse(raw);
 }
 
 export function formatSwapTiming(outcome: Pick<DoublePressAcrossSwapOutcome, "freshCardPaintedAtMs" | "secondPressedAtMs">): string {
@@ -256,99 +232,25 @@ export async function armPrePaintStallOnMarker(
   markerText: string,
   stallMs: number,
 ): Promise<void> {
-  await page.evaluate(
-    ({ testId, text, durationMs }: { readonly testId: string; readonly text: string; readonly durationMs: number }) => {
-      const win = globalThis as unknown as BrowserDockDomGlobal;
-      const hasMarker = (): boolean => {
-        const dock = win.document.querySelector(`[data-testid="${testId}"]`);
-        return dock !== null && (dock.textContent ?? "").includes(text);
-      };
-      if (hasMarker()) {
-        return;
+  await page.evaluate(`(() => {
+    const testId = ${JSON.stringify(dockTestId)};
+    const text = ${JSON.stringify(markerText)};
+    const durationMs = ${String(stallMs)};
+    const hasMarker = () => {
+      const dock = document.querySelector('[data-testid="' + testId + '"]');
+      return dock !== null && (dock.textContent ?? "").includes(text);
+    };
+    if (hasMarker()) return;
+    const observer = new MutationObserver(() => {
+      if (!hasMarker()) return;
+      observer.disconnect();
+      const startMs = performance.now();
+      while (performance.now() - startMs < durationMs) {
+        void 0;
       }
-      const observer = new win.MutationObserver(() => {
-        if (!hasMarker()) {
-          return;
-        }
-        observer.disconnect();
-        const startMs = performance.now();
-        while (performance.now() - startMs < durationMs) {
-          void 0;
-        }
-      });
-      observer.observe(win.document.body, { childList: true, subtree: true, characterData: true });
-    },
-    { testId: dockTestId, text: markerText, durationMs: stallMs },
-  );
-}
-
-const QuestionsListFilterSchema = z.looseObject({
-  questions: z.array(z.looseObject({ id: z.string() })),
-});
-
-export async function isolateFirstCardThenDelaySecond(params: {
-  readonly page: Page;
-  readonly board: ObservedBoard;
-  readonly refreshAgentId: string;
-  readonly firstQuestionId: string;
-  readonly secondQuestionId: string;
-}): Promise<{ readonly releaseSecond: () => void }> {
-  const { page, board, refreshAgentId, firstQuestionId, secondQuestionId } = params;
-  const gate = Promise.withResolvers<void>();
-  let firstAnswerSeen = false;
-  let released = false;
-  const onRequest = (request: Request): void => {
-    if (isAnswerHttpRequest(request)) {
-      firstAnswerSeen = true;
-      page.off("request", onRequest);
-    }
-  };
-  page.on("request", onRequest);
-
-  await page.route(
-    (url) => url.pathname === `${API_PREFIX}/questions`,
-    async (route) => {
-      if (route.request().method() !== "GET") {
-        await route.continue();
-        return;
-      }
-      const response = await route.fetch();
-      const parsed = parseJson(await response.text(), QuestionsListFilterSchema);
-      if (!firstAnswerSeen) {
-        const onlyFirst = parsed.questions.filter((q) => q.id === firstQuestionId);
-        await route.fulfill({
-          response,
-          body: JSON.stringify({ ...parsed, questions: onlyFirst, totalCount: onlyFirst.length }),
-        });
-        return;
-      }
-      if (!released) {
-        await gate.promise;
-        released = true;
-      }
-      const onlySecond = parsed.questions.filter((q) => q.id === secondQuestionId);
-      await route.fulfill({
-        response,
-        body: JSON.stringify({ ...parsed, questions: onlySecond, totalCount: onlySecond.length }),
-      });
-    },
-  );
-
-  const listRefreshed = page.waitForResponse(
-    (res) => res.request().method() === "GET" && new URL(res.url()).pathname === `${API_PREFIX}/questions`,
-  );
-  await registerQueuedHookCard(board, refreshAgentId, {
-    source: "hook",
-    kind: "approval",
-    approval: { toolName: "Bash", summary: "refresh", command: "true", inputPreview: null, suggestions: [] },
-  });
-  await listRefreshed;
-  await settleFrames(page);
-  return {
-    releaseSecond: () => {
-      gate.resolve();
-    },
-  };
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  })()`);
 }
 
 export interface DetachedGapSwapOutcome extends DoublePressAcrossSwapOutcome {
