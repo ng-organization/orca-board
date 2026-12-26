@@ -1,4 +1,4 @@
-import { buildDashedOwnHomePattern, hasUnscrubbedHomePath } from "@orca-board/contract";
+import { DOT_START_GUARD, buildDashedOwnHomePattern, hasUnscrubbedHomePath } from "@orca-board/contract";
 import { scrubHomePaths } from "../../adapters/path-scrubber.ts";
 import type { ParsedApprovalFrame } from "./approval-box-frame.ts";
 import { lineTerminalColumns } from "./approval-box-panel.ts";
@@ -25,16 +25,15 @@ const PATH_TAIL = `[^${TOKEN_STOP}]*`;
 const POSIX_USER = `(?:home|users)\\/+[^/${TOKEN_STOP}]+`;
 const WIN_USER = `users[\\\\/]+[^\\\\/${TOKEN_STOP}]+`;
 const ROOT_DIR = `root(?=[\\\\/${TOKEN_STOP}]|$)`;
-const DOT_START_GUARD = "(?<!\\.)(?<!\\.[\\\\/]+)";
 const POSIX_DOTS = `${DOT_START_GUARD}(?:\\.{1,2}\\/+)+`;
 const WIN_DOTS = `${DOT_START_GUARD}(?:\\.{1,2}[\\\\/]+)+`;
 
 const POSIX_HOME_RE = new RegExp(
-  `(?:${POSIX_DOTS}|${START_GUARD}\\/+)(?:${POSIX_USER}|${ROOT_DIR})${PATH_TAIL}`,
+  `(?:${POSIX_DOTS}|${START_GUARD}(?<![\\\\/])\\/+)(?:${POSIX_USER}|${ROOT_DIR})${PATH_TAIL}`,
   "iu",
 );
 const WIN_HOME_RE = new RegExp(
-  `(?:${WIN_DOTS}|${START_GUARD}(?:[A-Za-z]:[\\\\/]+|\\\\+))${WIN_USER}${PATH_TAIL}`,
+  `(?:${WIN_DOTS}|${START_GUARD}(?:[A-Za-z]:[\\\\/]+|(?<![\\\\/])\\\\+))${WIN_USER}${PATH_TAIL}`,
   "iu",
 );
 const URI_HOME_RE = new RegExp(

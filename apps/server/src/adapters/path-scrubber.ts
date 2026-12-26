@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import {
+  DOT_START_GUARD,
   ExecutableNameSchema,
   FILE_URI_HOME_PATH_SOURCE,
   POSIX_HOME_PATH_SOURCE,
@@ -31,15 +32,20 @@ function scrubExplicitHomeDir(text: string, homeDir: string | undefined): string
   if (normalized.length <= 1) {
     return text;
   }
+  const hasDrivePrefix = /^[A-Za-z]:/u.test(normalized);
   const strippedRoot = normalized.replace(/^(?:[A-Za-z]:)?[\\/]+/u, "");
   const segments = strippedRoot.split(/[\\/]+/u).filter((part) => part.length > 0);
   if (segments.length === 0) {
     return text;
   }
+  const rootPrefix = hasDrivePrefix
+    ? "(?:(?<![A-Za-z0-9])[A-Za-z]:)?(?<![\\\\/])[\\\\/]+"
+    : "(?<![\\\\/])[\\\\/]+";
   const body = segments.map(escapeRegexLiteral).join("[\\\\/]+(?:\\.[\\\\/]+)*");
+  const flags = segments.length === 1 ? "gu" : "giu";
   const pattern = new RegExp(
-    `(?:(?<!\\.)(?<!\\.[\\\\/]+)(?:\\.{1,2}[\\\\/]+)+|(?:[A-Za-z]:)?[\\\\/]+)${body}(?=[\\\\/\\s"'\\x60<>)}\\]\\x2c;:)]|$)`,
-    "giu",
+    `(?:${DOT_START_GUARD}(?:\\.{1,2}[\\\\/]+)+|${rootPrefix})${body}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`,
+    flags,
   );
   let out = text.replace(pattern, "~");
   const dashedPattern = buildDashedOwnHomePattern(normalized);
