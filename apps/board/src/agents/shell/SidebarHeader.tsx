@@ -52,7 +52,10 @@ function RecentErrorsEntryButton(props: {
       aria-pressed={active}
       title={ariaLabel}
       onClick={onOpen}
-      className="group -m-1.5 inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer appearance-none items-center justify-center border-0 bg-transparent p-0 focus-visible:outline-none lg:m-0 lg:min-h-0 lg:min-w-0"
+      className={mergeClassNames(
+        "group inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer appearance-none items-center border-0 bg-transparent p-0 focus-visible:outline-none lg:m-0 lg:min-h-0 lg:min-w-0 lg:justify-center",
+        hasErrors ? "-my-1.5 justify-end" : "-m-1.5 justify-center",
+      )}
     >
       <span
         className={mergeClassNames(
