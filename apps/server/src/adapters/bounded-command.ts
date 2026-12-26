@@ -214,6 +214,7 @@ export function runBoundedCommand(
   try {
     const child = spawn(executable, args, {
       shell: false,
+      // https://nodejs.org/api/child_process.html#optionsdetached
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
     });

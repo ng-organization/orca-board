@@ -1,6 +1,7 @@
 import { HerdrRpcError } from "./herdr-rpc-protocol.ts";
 import type { HerdrExecResult } from "./herdr-types.ts";
 
+// https://nodejs.org/api/errors.html#common-system-errors
 const KNOWN_FAILURE_CODES: ReadonlySet<string> = new Set([
   "blocked", "config", "conflict", "finished", "holder_lost", "internal", "invalid_params", "invalid_request", "invalid_template", "io", "live",
   "machine_offline", "machine_timeout", "machine_unknown", "name_taken", "needs_login", "needs_target", "needs_update", "not_found", "not_started",
