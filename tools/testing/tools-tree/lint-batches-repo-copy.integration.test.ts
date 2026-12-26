@@ -56,6 +56,8 @@ function snapshotGitDir(): string[] {
 beforeAll(() => {
   hostRepo = realpathSync(mkdtempSync(join(tmpdir(), "orca-lint-batches-host-")));
   git(hostRepo, ["init", "-q", "-b", "main"]);
+  git(hostRepo, ["config", "maintenance.auto", "false"]);
+  git(hostRepo, ["config", "gc.auto", "0"]);
   put("package.json", `${JSON.stringify({ type: "module" })}\n`);
   put(".gitignore", "node_modules\n");
   put("packed.ts", "export const packed = 1;\n");

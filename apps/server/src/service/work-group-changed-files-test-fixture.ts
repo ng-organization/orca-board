@@ -77,6 +77,8 @@ export class ChangedFilesLab {
     this.trunk = trunk;
     mkdirSync(this.origin);
     this.git(this.origin, "init", "-q", "-b", trunk);
+    this.git(this.origin, "config", "maintenance.auto", "false");
+    this.git(this.origin, "config", "gc.auto", "0");
     this.landOnTrunk(files);
   }
 
@@ -131,6 +133,8 @@ export class ChangedFilesLab {
     const dir = join(this.root, `on-${machineCode}`);
     const repoPath = join(dir, "repo");
     this.git(this.root, "clone", "-q", this.origin, repoPath);
+    this.git(repoPath, "config", "maintenance.auto", "false");
+    this.git(repoPath, "config", "gc.auto", "0");
     this.machines.push({ machineCode, name, dir, repoPath });
     return repoPath;
   }
