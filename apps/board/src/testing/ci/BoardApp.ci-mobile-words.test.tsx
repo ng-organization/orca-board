@@ -197,7 +197,7 @@ function hasAriaHiddenLeafWithText(el: HTMLElement, expectedText: string): boole
   );
 }
 
-function assertOfflineRunner(page: HTMLElement, runnerName: string, locale: "zh-CN" | "en"): void {
+function assertOfflineRunner(page: HTMLElement, runnerName: string, locale: "zh-CN" | "en"): string {
   const row = findRunnerRow(page, runnerName);
   const visible = visibleTextWithoutSrOnly(row);
   const aria = row.getAttribute("aria-label") ?? "";
@@ -206,6 +206,7 @@ function assertOfflineRunner(page: HTMLElement, runnerName: string, locale: "zh-
   expect(visible).not.toMatch(/闲|空闲|忙|运行中|\b(?:Idle|Busy|In progress)\b|·/iu);
   expect(aria).toContain(offlineLabel);
   expect(aria).not.toMatch(/闲|空闲|忙|运行中|\b(?:Idle|Busy|In progress)\b/iu);
+  return visible;
 }
 
 function resolveOnlineActivity(locale: "zh-CN" | "en", busy: boolean): string {
@@ -220,7 +221,7 @@ function assertOnlineRunner(
   runnerName: string,
   locale: "zh-CN" | "en",
   busy: boolean,
-): void {
+): string {
   const row = findRunnerRow(page, runnerName);
   const visible = visibleTextWithoutSrOnly(row);
   const aria = row.getAttribute("aria-label") ?? "";
@@ -230,6 +231,7 @@ function assertOnlineRunner(
   expect(visible).toContain(expectedActivity);
   expect(visible).not.toMatch(/(?<![\u4e00-\u9fff])[忙闲](?![\u4e00-\u9fff])|\bBusy\b/iu);
   expect(aria).toContain(expectedActivity);
+  return visible;
 }
 
 describe("expected red before #2024 implementation", () => {
@@ -376,10 +378,12 @@ describe("expected red before #2024 implementation", () => {
       await waitForRun(page, URLS.running);
 
       for (const runnerName of offlineRunners) {
-        assertOfflineRunner(page, runnerName, locale);
+        const visible = assertOfflineRunner(page, runnerName, locale);
+        expect(visible).toContain(locale === "zh-CN" ? "离线" : "Offline");
       }
       for (const runner of onlineRunners) {
-        assertOnlineRunner(page, runner.name, locale, runner.busy);
+        const visible = assertOnlineRunner(page, runner.name, locale, runner.busy);
+        expect(visible).toContain(locale === "zh-CN" ? "在线" : "Online");
       }
       cleanup();
     }
