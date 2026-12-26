@@ -260,11 +260,76 @@ async function readWorkspacePackages(cwd: string, sha: string): Promise<readonly
     .filter((item) => item !== null);
 }
 
+const GIT_OBJECT_ID_RE = /\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b/giu;
+
+/** 在 git 报错里找对象号并对照文件树补上路径（优先匹配本次请求的路径），保留 git 原话。 */
+export function formatGitObjectError(params: {
+  readonly sha: string;
+  readonly errorMessage: string;
+  readonly blobMap: ReadonlyMap<string, string>;
+  readonly candidatePaths?: readonly string[];
+}): string {
+  const oids = new Set((params.errorMessage.match(GIT_OBJECT_ID_RE) ?? []).map((oid) => oid.toLowerCase()));
+  if (oids.size === 0) return params.errorMessage;
+  const matched = new Set<string>();
+  if (params.candidatePaths !== undefined) {
+    for (const path of params.candidatePaths) {
+      const oid = params.blobMap.get(path)?.toLowerCase();
+      if (oid !== undefined && oids.has(oid)) matched.add(path);
+    }
+  }
+  if (matched.size === 0) {
+    for (const [path, oid] of params.blobMap) {
+      if (oids.has(oid.toLowerCase())) matched.add(path);
+    }
+  }
+  if (matched.size === 0) return params.errorMessage;
+  const named = [...matched].sort(compareCodeUnitOrder).join("、");
+  return `无法从 ${params.sha} 读取 ${named}（${params.errorMessage}）`;
+}
+
+type TreeBlobLookup =
+  | { readonly ok: true; readonly blobMap: ReadonlyMap<string, string> }
+  | { readonly ok: false; readonly reason: "ls_tree_failed" };
+
+async function tryReadTreeBlobMap(cwd: string, sha: string): Promise<TreeBlobLookup> {
+  try {
+    return { ok: true, blobMap: await readTreeBlobMap(cwd, sha) };
+  } catch {
+    return { ok: false, reason: "ls_tree_failed" };
+  }
+}
+
+/** 出错时拿报错里的对象号去文件树里查出路径，补进报错并保留 git 原话和 cause。 */
+export async function enrichGitObjectError(params: {
+  readonly cwd: string;
+  readonly sha: string;
+  readonly err: unknown;
+  readonly candidatePaths?: readonly string[];
+}): Promise<Error> {
+  const errorMessage = params.err instanceof Error ? params.err.message : String(params.err);
+  const fallback = params.err instanceof Error ? params.err : new Error(errorMessage, { cause: params.err });
+  if ((errorMessage.match(GIT_OBJECT_ID_RE) ?? []).length === 0) return fallback;
+  const lookup = await tryReadTreeBlobMap(params.cwd, params.sha);
+  if (!lookup.ok) return fallback;
+  const formatted = formatGitObjectError({
+    sha: params.sha,
+    errorMessage,
+    blobMap: lookup.blobMap,
+    ...(params.candidatePaths === undefined ? {} : { candidatePaths: params.candidatePaths }),
+  });
+  return formatted === errorMessage ? fallback : new Error(formatted, { cause: params.err });
+}
+
 /** 用 git 检出指定提交里的文件：字节、可执行位、符号链接都和该提交一样。 */
 export async function checkoutCommitFiles(worktreeDir: string, sha: string, paths: readonly string[]): Promise<void> {
   if (paths.length === 0) return;
   const validated = paths.map((path) => RepoRelativePathSchema.parse(path));
-  await runCommandBuffer("git", ["checkout", sha, "--", ...validated], worktreeDir);
+  try {
+    await runCommandBuffer("git", ["checkout", sha, "--", ...validated], worktreeDir);
+  } catch (err: unknown) {
+    throw await enrichGitObjectError({ cwd: worktreeDir, sha, err, candidatePaths: validated });
+  }
 }
 
 async function findExistingModulePath(

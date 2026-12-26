@@ -22,6 +22,7 @@ import { findKeptOldFixtures, isTestOnlyChange } from "./replay-files.ts";
 import { REPLAY_REPORT_ENV, REPLAY_REPORTER_PATH } from "./replay-reporter.ts";
 import {
   checkoutCommitFiles,
+  enrichGitObjectError,
   findChangedFixtureFiles,
   buildReplayContext,
   readHeadTree,
@@ -200,11 +201,15 @@ async function executeOldWorktreeVitest(params: {
   readonly state: { reusedSkeleton: boolean };
 }): Promise<BugRegressionRunResult> {
   const ciEnv = buildCiCheckEnv(process.env);
-  await runCommandBuffer(
-    "git",
-    ["worktree", "add", "--detach", params.worktreeDir, params.mergeBaseSha],
-    params.cwd,
-  );
+  try {
+    await runCommandBuffer(
+      "git",
+      ["worktree", "add", "--detach", params.worktreeDir, params.mergeBaseSha],
+      params.cwd,
+    );
+  } catch (err: unknown) {
+    throw await enrichGitObjectError({ cwd: params.cwd, sha: params.mergeBaseSha, err });
+  }
   params.state.reusedSkeleton = await prepareOldWorktreeDependencies(
     params.cwd,
     params.worktreeDir,
