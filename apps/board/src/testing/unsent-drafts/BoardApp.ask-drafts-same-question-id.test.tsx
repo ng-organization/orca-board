@@ -118,7 +118,7 @@ describe.each(VIEWPORTS)("$name $width×$height", (view) => {
     const board = await startFilled(filling);
     act(() => { board.popCards(makeApprovalCard(APPROVAL_QID, EARLIER)); });
     const allowOnce = await screen.findByTestId(`question-allow-once-${APPROVAL_QID}`);
-    advancePastDockCardSwapGuard();
+    await advancePastDockCardSwapGuard();
     board.press(allowOnce);
     expect(await readAskCard(filling.first.id)).toEqual(filling.filled);
   });

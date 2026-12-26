@@ -67,10 +67,10 @@ const DETOURS: readonly Detour[] = [
     go: async (board) => {
       act(() => { board.popCards(makeApprovalCard(APPROVAL_QID, EARLIER)); });
       const allowOnce = await screen.findByTestId(`question-allow-once-${APPROVAL_QID}`);
-      advancePastDockCardSwapGuard();
+      await advancePastDockCardSwapGuard();
       board.press(allowOnce);
       await screen.findByTestId(`ask-user-dock-${QID}`);
-      advancePastDockCardSwapGuard();
+      await advancePastDockCardSwapGuard();
     },
   },
   {
@@ -118,7 +118,7 @@ describe.each(VIEWPORTS)("$name $width×$height", (view) => {
 
     act(() => { board.dropCard(OTHER_QID); });
     expect(await readAskCard(QID)).toEqual(HALF_DONE);
-    advancePastDockCardSwapGuard();
+    await advancePastDockCardSwapGuard();
     await expectFirstStepKept(board);
   });
 

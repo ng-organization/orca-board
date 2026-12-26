@@ -88,7 +88,7 @@ describe.each(VIEWPORTS)("$name $width×$height", (viewport) => {
     board.popCards(makeApprovalCard(QID_APPROVAL, "2026-12-20T10:04:00.000Z"), makeAskCard(QID_ASK, false, "2026-12-20T10:05:00.000Z"));
     await pressApproval(user, board, "allow-once");
     await screen.findByTestId(`ask-user-dock-${QID_ASK}`);
-    advancePastDockCardSwapGuard();
+    await advancePastDockCardSwapGuard();
     await answerAsk(user, board);
     board.resumeAgent(CODER_ID);
 
@@ -104,10 +104,10 @@ describe.each(VIEWPORTS)("$name $width×$height", (viewport) => {
     await screen.findByTestId(`ask-user-dock-${QID_ASK}`);
     board.popCards(makeApprovalCard(QID_APPROVAL, "2026-12-20T10:04:00.000Z"));
     await screen.findByTestId(`approval-dock-${QID_APPROVAL}`);
-    advancePastDockCardSwapGuard();
+    await advancePastDockCardSwapGuard();
     await pressApproval(user, board, "deny");
     await screen.findByTestId(`ask-user-dock-${QID_ASK}`);
-    advancePastDockCardSwapGuard();
+    await advancePastDockCardSwapGuard();
     await answerAsk(user, board);
     board.resumeAgent(CODER_ID);
 
@@ -126,7 +126,7 @@ describe.each(VIEWPORTS)("$name $width×$height", (viewport) => {
     await waitFor(() => { expect(screen.queryByTestId("ask-user-dock")).toBeNull(); });
     board.popCards(makeApprovalCard(QID_APPROVAL, "2026-12-20T10:06:00.000Z"));
     await screen.findByTestId(`approval-dock-${QID_APPROVAL}`);
-    advancePastDockCardSwapGuard();
+    await advancePastDockCardSwapGuard();
     await pressApproval(user, board, "allow-once");
     board.resumeAgent(CODER_ID);
 

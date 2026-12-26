@@ -146,7 +146,7 @@ it("clears post-deny placeholder when queued approval remains or a new approval 
   await screen.findByTestId("approval-dock-q:hook_t1_02");
   state.questions = [];
   state.nextAnswerError = { status: 409, code: "QUESTION_ALREADY_RESOLVED", data: { status: "answered" } };
-  advancePastDockCardSwapGuard();
+  await advancePastDockCardSwapGuard();
   await user.click(screen.getByTestId("question-allow-once-q:hook_t1_02"));
   expect(await screen.findByTestId("composer-lock-banner")).toBeTruthy();
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
@@ -154,7 +154,7 @@ it("clears post-deny placeholder when queued approval remains or a new approval 
   state.questions = [q3];
   pushQuestionsChanged(reconnectStream, "q:hook_t1_03");
   const denyThird = await screen.findByTestId("question-deny-q:hook_t1_03");
-  advancePastDockCardSwapGuard();
+  await advancePastDockCardSwapGuard();
   await user.click(denyThird);
   expect((await screen.findByTestId("composer-textarea")).getAttribute("placeholder")).toBe("告诉这个 AI 该怎么做…");
 
@@ -163,7 +163,7 @@ it("clears post-deny placeholder when queued approval remains or a new approval 
   await screen.findByTestId("approval-dock-q:hook_t1_01");
   state.questions = [];
   state.nextAnswerError = { status: 404, code: "QUESTION_NOT_FOUND", data: {} };
-  advancePastDockCardSwapGuard();
+  await advancePastDockCardSwapGuard();
   await user.click(screen.getByTestId("question-allow-once-q:hook_t1_01"));
   expect(await screen.findByTestId("composer-lock-banner")).toBeTruthy();
   expect(screen.queryByTestId("composer-textarea")).toBeNull();
@@ -273,7 +273,7 @@ it("allows approving a swapped-in card after the guard window even if Date.now j
 
     // Simulate system wall-clock jumping forward 1 hour while the monotonic clock does not jump.
     dateNowSpy.mockImplementation(() => baseDateNow + 3_600_000);
-    advancePastDockCardSwapGuard();
+    await advancePastDockCardSwapGuard();
     await user.click(screen.getByTestId("question-allow-once-q:hook_t1_02"));
     expect(state.answerCalls.some((call) => call.questionId === "q:hook_t1_02")).toBe(true);
   } finally {

@@ -7,6 +7,7 @@ import {
   type Segment5BoardEvent,
   type SubscribeEventsInput,
 } from "@orca-board/contract";
+import { act } from "@testing-library/react";
 import { vi, type MockInstance } from "vitest";
 import { z } from "zod";
 import type { EventStreamAdapter } from "../../agents/state/event-stream.ts";
@@ -280,12 +281,24 @@ function isEventTimeStampMocked(): boolean {
   return vi.isMockFunction(readEventTimeStampGetter());
 }
 
+async function flushTwoAnimationFrames(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      });
+    });
+  });
+}
+
 /**
- * Advances `performance.now()` and `Event.prototype.timeStamp` together past the 500ms dock card-swap
- * pointer guard window without real-time sleeping.
- * Call after the swapped-in dock card has rendered in the DOM and before clicking on that card.
+ * Waits for two animation frames so the swapped-in dock card has painted, then advances
+ * `performance.now()` and `Event.prototype.timeStamp` together past the 500ms guard window.
  */
-export function advancePastDockCardSwapGuard(): void {
+export async function advancePastDockCardSwapGuard(): Promise<void> {
+  await flushTwoAnimationFrames();
   if (performanceNowSpy === null || !vi.isMockFunction(Reflect.get(performance, "now"))) {
     monotonicOffsetMs = 0;
     performanceNowSpy = vi.spyOn(performance, "now").mockImplementation(() => rawPerformanceNow() + monotonicOffsetMs);
