@@ -7,6 +7,7 @@ import type { BoardStore, BoardStoreSnapshot } from "../agents/state/board-store
 import type { PairingDeviceEnvironment } from "../pairing/exchange/device-environment.ts";
 import type { LocationHistoryLike } from "../pairing/shell/auth.ts";
 import type { BoardApiClientBundle } from "../shared/api/api-client.ts";
+import { reportBackgroundFailure } from "../shared/errors/report-background-failure.ts";
 import { discardHeldTerminalComposition } from "../terminals/input/TerminalInputProxy.tsx";
 import { PageAlertStack } from "./PageAlertStack.tsx";
 import {
@@ -132,10 +133,9 @@ function dispatchAlertOpenedReport(
     .then((swVersion) =>
       apiBundle.client.alerts.reportOpened({ agentId, route, swVersion }),
     )
-    .catch((err: unknown) => ({
-      ok: false as const,
-      reason: err instanceof Error ? err.message : String(err),
-    }));
+    .catch((err: unknown) => {
+      reportBackgroundFailure("alert_opened_report", err);
+    });
 }
 
 export function useBoardRuntimeAlerts(
