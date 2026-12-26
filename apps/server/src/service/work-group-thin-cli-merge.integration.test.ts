@@ -101,7 +101,9 @@ function runThinWithPreload(
   writeFileSync(scriptTmp, buildThinOrcaCliScript(), { mode: 0o700 });
   renameSync(scriptTmp, script);
   const preload = join(dir, "preload.cjs");
-  writeFileSync(preload, preloadSource, { mode: 0o600 });
+  const preloadTmp = `${preload}.${String(process.pid)}.tmp`;
+  writeFileSync(preloadTmp, preloadSource, { mode: 0o600 });
+  renameSync(preloadTmp, preload);
   const tokenFile = join(dir, "token.json");
   writeFileSync(tokenFile, JSON.stringify({ token: "tok", backendUrl: apiUrl }), { mode: 0o600 });
   const env = { PATH: "/usr/bin:/bin", HOME: dir, ORCA_TOKEN_FILE: tokenFile, ORCA_API_URL: apiUrl, ORCA_WORK_GROUP_ID: OTHER_GROUP };
