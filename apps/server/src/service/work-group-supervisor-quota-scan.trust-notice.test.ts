@@ -5,13 +5,14 @@ import {
   WorkGroupRosterDocSchema,
   type RoleEntry,
 } from "@orca-board/contract";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createNoopLogger } from "../adapters/logger.ts";
 import { CLAUDE, LIAISON, NOW, bound, liveTerminal } from "../testing/work-group-account-test-fixture.ts";
 import { createMemoryBoard } from "../testing/work-group-memory-board-test-fixture.ts";
 import { trustDialog } from "../testing/claude-startup-dialogs-test-fixture.ts";
 import { runCleanups } from "../testing/work-groups-805-test-fixture.ts";
 import { createTrustHarness } from "../testing/work-groups-first-trust-test-fixture.ts";
+import { runTimed } from "../testing/work-groups-spawn-delivery-test-fixture.ts";
 import { WorkGroupCleanupTracker } from "./work-group-cleanup.ts";
 import { createLeadLauncher } from "./work-group-lead-launch.ts";
 import { checkAndRelaunchQuotaLead } from "./work-group-supervisor-quota-scan.ts";
@@ -19,6 +20,7 @@ import { QuotaRelaunchThrottle } from "./work-group-supervisor-relaunch.ts";
 import { buildMachineLookupFromViews } from "./work-group-terminal-address.ts";
 
 afterEach(async () => {
+  vi.useRealTimers();
   await runCleanups();
 });
 
@@ -50,7 +52,7 @@ async function runDirectoryTrustScan(showDialog: boolean) {
   const board = createMemoryBoard(h.spawn.client, logger);
   try {
     const herdr = { herdrClient: h.spawn.client, herdrDispatch: h.spawn.dispatch };
-    const outcome = await checkAndRelaunchQuotaLead({
+    const outcome = await runTimed(h, () => checkAndRelaunchQuotaLead({
       deps: {
         ...herdr,
         leadLauncher: createLeadLauncher({ ...herdr, logger }),
@@ -80,7 +82,7 @@ async function runDirectoryTrustScan(showDialog: boolean) {
         machines: [],
         nowIso,
       }),
-    });
+    }));
     return { outcome, consents: h.dialogs.consents };
   } finally {
     await board.close();
