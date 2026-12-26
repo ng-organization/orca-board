@@ -188,16 +188,50 @@ export interface GitCommandTextResult {
   readonly stderr: string;
 }
 
+const STDIN_CHUNK_BYTES = 64 * 1024;
+
 function attachChildStdin(
   stdinStream: NodeJS.WritableStream,
   stdin: Buffer | string | undefined,
-): void {
-  stdinStream.on("error", () => undefined);
-  if (stdin === undefined) {
+  isStopped: () => boolean,
+): () => void {
+  const payload =
+    stdin === undefined ? undefined : typeof stdin === "string" ? Buffer.from(stdin, "utf8") : stdin;
+  let offset = 0;
+  let pump: (() => void) | null = null;
+
+  const cleanup = (): void => {
+    if (pump !== null) {
+      stdinStream.removeListener("drain", pump);
+      pump = null;
+    }
+  };
+
+  stdinStream.on("error", cleanup);
+  if (payload === undefined || payload.length === 0) {
     stdinStream.end();
-    return;
+    return cleanup;
   }
-  stdinStream.end(stdin);
+
+  pump = (): void => {
+    while (offset < payload.length) {
+      if (isStopped()) {
+        cleanup();
+        return;
+      }
+      const chunk = payload.subarray(offset, offset + STDIN_CHUNK_BYTES);
+      offset += chunk.length;
+      if (!stdinStream.write(chunk)) {
+        if (pump !== null) stdinStream.once("drain", pump);
+        return;
+      }
+    }
+    cleanup();
+    if (!isStopped()) stdinStream.end();
+  };
+
+  pump();
+  return cleanup;
 }
 
 export function captureReadOnlyGitBuffer(
@@ -214,9 +248,12 @@ export function captureReadOnlyGitBuffer(
 
   return new Promise((resolvePromise) => {
     let settled = false;
+    let cleanupStdin = (): void => undefined;
+    const isStopped = (): boolean => settled;
     const finish = (res: GitCommandBufferResult): void => {
       if (!settled) {
         settled = true;
+        cleanupStdin();
         resolvePromise(res);
       }
     };
@@ -226,11 +263,11 @@ export function captureReadOnlyGitBuffer(
       env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
     });
-    attachChildStdin(child.stdin, options?.stdin);
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
+      child.stdin.destroy();
       finish({
         exitCode: 124,
         stdout: Buffer.alloc(0),
@@ -242,16 +279,25 @@ export function captureReadOnlyGitBuffer(
     child.stderr.on("data", (c: Buffer) => stderrChunks.push(c));
     child.on("error", (err: unknown) => {
       clearTimeout(timer);
+      child.stdin.destroy();
       finish({ exitCode: 1, stdout: Buffer.alloc(0), stderr: formatUnknownError(err) });
     });
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       clearTimeout(timer);
+      const rawStderr = Buffer.concat(stderrChunks).toString("utf8");
+      const stderr =
+        code === null && signal !== null
+          ? rawStderr.trim().length > 0
+            ? `${rawStderr.trim()} (killed by signal ${signal})`
+            : `killed by signal ${signal}`
+          : rawStderr;
       finish({
         exitCode: code ?? 1,
         stdout: Buffer.concat(stdoutChunks),
-        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        stderr,
       });
     });
+    cleanupStdin = attachChildStdin(child.stdin, options?.stdin, isStopped);
   });
 }
 
@@ -260,7 +306,7 @@ export async function captureReadOnlyGitText(
   args: readonly string[],
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
-  options?: { readonly timeoutMs?: number },
+  options?: { readonly timeoutMs?: number; readonly stdin?: Buffer | string },
 ): Promise<GitCommandTextResult> {
   const res = await captureReadOnlyGitBuffer(gitBin, args, cwd, env, options);
   return {

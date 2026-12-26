@@ -11,6 +11,11 @@ import {
   type ScanVirtualFile,
 } from "../shared/types.ts";
 
+const FULL_HEX_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
+const OCTAL_MODE_RE = /^[0-7]{6}$/u;
+const DIFF_STATUS_RE = /^(?:[AMDT]|[RC]\d{0,3})$/u;
+const DECIMAL_SIZE_RE = /^\d+$/u;
+
 export interface GitRangeLimits {
   readonly maxCommits?: number;
   readonly maxFileBytes?: number;
@@ -160,7 +165,149 @@ async function readBlobSize(ctx: GitRangeCtx, blobSha: string): Promise<number |
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
-function checkBlobLimits(
+function parseStrictStatusCode(raw: string): "A" | "M" | "R" | "C" | "D" | "T" | null {
+  if (!DIFF_STATUS_RE.test(raw)) return null;
+  const ch = raw[0];
+  if (ch === "A" || ch === "M" || ch === "R" || ch === "C" || ch === "D" || ch === "T") {
+    return ch;
+  }
+  return null;
+}
+
+function parseStrictDiffHeader(
+  header: string,
+): { readonly oldMode: string; readonly newMode: string; readonly newSha: string; readonly status: RawDiffEntry["status"] } | null {
+  if (!header.startsWith(":")) return null;
+  const parts = header.slice(1).split(" ");
+  if (parts.length !== 5) return null;
+  const [oldMode, newMode, oldSha, newSha, rawStatus] = parts;
+  if (
+    oldMode === undefined ||
+    newMode === undefined ||
+    oldSha === undefined ||
+    newSha === undefined ||
+    rawStatus === undefined
+  ) {
+    return null;
+  }
+  if (
+    !OCTAL_MODE_RE.test(oldMode) ||
+    !OCTAL_MODE_RE.test(newMode) ||
+    !FULL_HEX_SHA_RE.test(oldSha) ||
+    !FULL_HEX_SHA_RE.test(newSha)
+  ) {
+    return null;
+  }
+  const status = parseStrictStatusCode(rawStatus);
+  if (status === null) return null;
+  return { oldMode, newMode, newSha, status };
+}
+
+function readBatchDiffEntry(
+  tokens: readonly string[],
+  startIndex: number,
+  header: { readonly oldMode: string; readonly newMode: string; readonly newSha: string; readonly status: RawDiffEntry["status"] },
+): { readonly ok: true; readonly entry: RawDiffEntry; readonly nextIndex: number } | GitRangeExtractFailure {
+  const firstPath = tokens[startIndex + 1];
+  if (firstPath === undefined || firstPath.length === 0) {
+    return {
+      ok: false,
+      code: "git_error",
+      message: "git diff-tree --stdin returned malformed path entry",
+    };
+  }
+  if (header.status === "R" || header.status === "C") {
+    const secondPath = tokens[startIndex + 2];
+    if (secondPath === undefined || secondPath.length === 0) {
+      return {
+        ok: false,
+        code: "git_error",
+        message: "git diff-tree --stdin returned malformed rename/copy entry",
+      };
+    }
+    return {
+      ok: true,
+      entry: {
+        status: header.status,
+        oldMode: header.oldMode,
+        newMode: header.newMode,
+        newSha: header.newSha,
+        oldPath: firstPath,
+        path: secondPath,
+      },
+      nextIndex: startIndex + 3,
+    };
+  }
+  return {
+    ok: true,
+    entry: {
+      status: header.status,
+      oldMode: header.oldMode,
+      newMode: header.newMode,
+      newSha: header.newSha,
+      path: firstPath,
+    },
+    nextIndex: startIndex + 2,
+  };
+}
+
+function appendDedupedCommitEntry(
+  byCommit: Map<string, Map<string, RawDiffEntry>>,
+  commitSha: string,
+  entry: RawDiffEntry,
+): void {
+  const deduped = byCommit.get(commitSha);
+  if (deduped === undefined) return;
+  const key = `${entry.status}\0${entry.oldPath ?? ""}\0${entry.path}\0${entry.newSha}`;
+  if (!deduped.has(key)) deduped.set(key, entry);
+}
+
+export function parseBatchDiffTreeZ(
+  output: string,
+  expectedShas: ReadonlySet<string>,
+):
+  | { readonly ok: true; readonly byCommit: Map<string, Map<string, RawDiffEntry>> }
+  | GitRangeExtractFailure {
+  const byCommit = new Map<string, Map<string, RawDiffEntry>>();
+  if (output.length === 0) return { ok: true, byCommit };
+  if (!output.endsWith("\0")) {
+    return { ok: false, code: "git_error", message: "git diff-tree --stdin output was truncated" };
+  }
+  const tokens = output.slice(0, -1).split("\0");
+  let currentSha: string | null = null;
+  for (let i = 0; i < tokens.length; ) {
+    const token = tokens[i] ?? "";
+    if (FULL_HEX_SHA_RE.test(token) && expectedShas.has(token)) {
+      currentSha = token;
+      if (!byCommit.has(currentSha)) byCommit.set(currentSha, new Map());
+      i += 1;
+      continue;
+    }
+    if (currentSha === null) {
+      return { ok: false, code: "git_error", message: "git diff-tree --stdin output missing commit id header" };
+    }
+    const header = parseStrictDiffHeader(token);
+    if (header === null) {
+      return { ok: false, code: "git_error", message: "git diff-tree --stdin returned malformed diff header" };
+    }
+    const parsed = readBatchDiffEntry(tokens, i, header);
+    if (!parsed.ok) return parsed;
+    appendDedupedCommitEntry(byCommit, currentSha, parsed.entry);
+    i = parsed.nextIndex;
+  }
+  return { ok: true, byCommit };
+}
+
+export function isReadableBlobEntry(entry: RawDiffEntry): boolean {
+  return (
+    entry.status !== "D" &&
+    entry.newMode !== "160000" &&
+    !isZeroSha(entry.newSha) &&
+    entry.newSha.length >= 40
+  );
+}
+
+export function checkBlobLimits(
   blobSha: string,
   sizeBytes: number,
   limits: GitRangeLimits,
@@ -202,7 +349,7 @@ function pushOldRenamePathVirtualFile(
   });
 }
 
-function pushBlobVirtualFiles(
+export function pushBlobVirtualFiles(
   scopePrefix: string,
   fileIndex: number,
   entry: RawDiffEntry,
@@ -220,7 +367,7 @@ function pushBlobVirtualFiles(
   pushOldRenamePathVirtualFile(scopePrefix, fileIndex, entry, virtualFiles);
 }
 
-function buildMetadataOnlyChangedFile(
+export function buildMetadataOnlyChangedFile(
   scopePrefix: string,
   fileIndex: number,
   entry: RawDiffEntry,
@@ -269,6 +416,67 @@ async function readCachedBlob(
   return { ok: true, bytes: blobRes.stdout };
 }
 
+export async function readBlobSizesBatch(
+  ctx: GitRangeCtx,
+  blobShas: readonly string[],
+): Promise<
+  | { readonly ok: true; readonly sizes: Map<string, number> }
+  | GitRangeExtractFailure
+> {
+  const sizes = new Map<string, number>();
+  if (blobShas.length === 0) return { ok: true, sizes };
+  const res = await captureReadOnlyGitBuffer(
+    ctx.gitBin,
+    ["cat-file", "--batch-check"],
+    ctx.cwd,
+    ctx.env,
+    { stdin: `${blobShas.join("\n")}\n` },
+  );
+  if (res.exitCode !== 0) {
+    return {
+      ok: false,
+      code: "git_error",
+      message: formatGitFailure("git cat-file --batch-check", res.exitCode, res.stderr),
+    };
+  }
+  if (res.stdout.length === 0 || res.stdout[res.stdout.length - 1] !== 0x0a) {
+    return {
+      ok: false,
+      code: "git_error",
+      message: "git cat-file --batch-check output was empty or truncated",
+    };
+  }
+  const lines = res.stdout.subarray(0, -1).toString("latin1").split("\n");
+  if (lines.length !== blobShas.length) {
+    return {
+      ok: false,
+      code: "git_error",
+      message: `git cat-file --batch-check line count mismatch (${String(lines.length)} != ${String(blobShas.length)})`,
+    };
+  }
+  for (const [idx, expectedSha] of blobShas.entries()) {
+    const line = lines[idx] ?? "";
+    const parts = line.split(" ");
+    const [foundSha, foundType, sizeText] = parts;
+    const parsedSize =
+      sizeText !== undefined && DECIMAL_SIZE_RE.test(sizeText) ? Number(sizeText) : Number.NaN;
+    if (
+      parts.length !== 3 ||
+      foundSha !== expectedSha ||
+      foundType !== "blob" ||
+      !Number.isSafeInteger(parsedSize)
+    ) {
+      return {
+        ok: false,
+        code: "git_error",
+        message: `git cat-file --batch-check did not return blob ${expectedSha.slice(0, 8)}`,
+      };
+    }
+    sizes.set(expectedSha, parsedSize);
+  }
+  return { ok: true, sizes };
+}
+
 export async function extractSingleChangedEntry(params: {
   readonly ctx: GitRangeCtx;
   readonly scopePrefix: string;
@@ -283,12 +491,7 @@ export async function extractSingleChangedEntry(params: {
   | GitRangeExtractFailure
 > {
   const { ctx, scopePrefix, fileIndex, entry, limits, totalBytesRef, virtualFiles } = params;
-  const isReadableBlob =
-    entry.status !== "D" &&
-    entry.newMode !== "160000" &&
-    !isZeroSha(entry.newSha) &&
-    entry.newSha.length >= 40;
-  if (!isReadableBlob) {
+  if (!isReadableBlobEntry(entry)) {
     return { ok: true, file: buildMetadataOnlyChangedFile(scopePrefix, fileIndex, entry, virtualFiles) };
   }
 
