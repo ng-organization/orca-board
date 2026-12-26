@@ -19,6 +19,7 @@ const BoxSchema = z.object({ left: z.number(), top: z.number(), right: z.number(
 const SelectionGeometrySchema = z.object({ selectedText: z.string(), lineCount: z.number(), bounding: BoxSchema, lastLine: BoxSchema });
 const QuoteStripMetricsSchema = z.object({
   stripBox: BoxSchema, itemHeight: z.number(), textHeight: z.number(), text: z.string(), textareaTop: z.number(), hasRemoveButton: z.boolean(),
+  removeButtonBox: BoxSchema.nullable(),
 });
 const BubbleQuoteMetricsSchema = z.object({
   bubbleText: z.string(), hasRawGtPrefix: z.boolean(), quoteText: z.string(),
@@ -117,6 +118,7 @@ async function readQuoteStripMetrics(page: Page): Promise<z.infer<typeof QuoteSt
       text: (item.innerText || item.textContent || "").replace(/\\s+/g, " ").trim(),
       textareaTop: ta.getBoundingClientRect().top,
       hasRemoveButton: closeBtn !== undefined,
+      removeButtonBox: closeBtn === undefined ? null : box(closeBtn),
     };
   })()`));
 }
@@ -229,6 +231,8 @@ it("#655 U19 验收 4（引用选区定位与单行引用小条 补画 5-1 与�
     expect(strip.itemHeight, `单行引用小条高度 ${strip.itemHeight.toFixed(1)}px <= 44px`).toBeLessThanOrEqual(44);
     expect(strip.textHeight, `单行引用文本高度 ${strip.textHeight.toFixed(1)}px 不折行`).toBeLessThanOrEqual(28);
     expect(strip.hasRemoveButton, "引用小条带关闭按钮").toBe(true);
+    expect(strip.removeButtonBox?.width ?? 0, "手机上移除引用的点按区至少 44 宽").toBeGreaterThanOrEqual(43.5);
+    expect(strip.removeButtonBox?.height ?? 0, "手机上移除引用的点按区至少 44 高").toBeGreaterThanOrEqual(43.5);
 
     await assertU19MobileSafeViewport(page, "390×844 挂起单行引用小条");
     await page.getByRole("button", { name: /移除引用|关闭|Remove quote/iu }).first().click();
