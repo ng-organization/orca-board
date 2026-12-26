@@ -278,11 +278,17 @@ type FieldsRequiredOffsetResult =
   | { readonly kind: "unmeasurable" }
   | { readonly kind: "measured"; readonly requiredOffsetPx: number };
 
+function expandToLineBoxBottom(top: number, bottom: number, lineHeight: number): number {
+  const glyphHeight = Math.max(0, bottom - top);
+  return bottom + Math.max(0, (lineHeight - glyphHeight) / 2);
+}
+
 function countNodeVisualLinesUntil(
   doc: Document,
   node: Node,
   startCount: number,
   targetLines: number,
+  lineHeight: number,
 ): { readonly counted: number; readonly targetBottom: number | null; readonly sawRect: boolean } {
   if (typeof doc.createRange !== "function") {
     return { counted: startCount, targetBottom: null, sawRect: false };
@@ -291,6 +297,7 @@ function countNodeVisualLinesUntil(
   range.selectNodeContents(node);
   const rects = range.getClientRects();
   let counted = startCount;
+  let curLineTop = Number.POSITIVE_INFINITY;
   let curLineBottom = Number.NEGATIVE_INFINITY;
   let sawRect = false;
 
@@ -299,26 +306,32 @@ function countNodeVisualLinesUntil(
     sawRect = true;
     if (curLineBottom === Number.NEGATIVE_INFINITY || rect.top >= curLineBottom - 1) {
       counted += 1;
+      curLineTop = rect.top;
       curLineBottom = rect.bottom;
       if (counted >= targetLines) {
-        return { counted, targetBottom: curLineBottom, sawRect: true };
+        return {
+          counted,
+          targetBottom: expandToLineBoxBottom(curLineTop, curLineBottom, lineHeight),
+          sawRect: true,
+        };
       }
-    } else if (rect.bottom > curLineBottom) {
-      curLineBottom = rect.bottom;
+    } else {
+      curLineTop = Math.min(curLineTop, rect.top);
+      curLineBottom = Math.max(curLineBottom, rect.bottom);
     }
   }
   return { counted, targetBottom: null, sawRect };
 }
 
-function readEmptyLineBottom(doc: Document, span: Element): number | null {
+function readEmptyLineBottom(doc: Document, span: Element, lineHeight: number): number | null {
   const spanRect = span.getBoundingClientRect();
-  if (spanRect.height > 0) return spanRect.bottom;
+  if (spanRect.height > 0) return expandToLineBoxBottom(spanRect.top, spanRect.bottom, lineHeight);
   if (typeof doc.createRange !== "function") return null;
   const range = doc.createRange();
   range.setStart(span, 0);
   range.collapse(true);
   for (const rect of range.getClientRects()) {
-    if (rect.height > 0) return rect.bottom;
+    if (rect.height > 0) return expandToLineBoxBottom(rect.top, rect.bottom, lineHeight);
   }
   return null;
 }
@@ -338,9 +351,10 @@ function measureValueLinesUntil(
     return { counted: startCount, targetBottom: null, uncountable: false };
   }
 
+  const lineHeight = readLineHeightPx(valueEl);
   const lineSpans = [...valueEl.children].filter((child) => child.tagName === "SPAN");
   if (lineSpans.length === 0) {
-    const res = countNodeVisualLinesUntil(doc, valueEl, startCount, targetLines);
+    const res = countNodeVisualLinesUntil(doc, valueEl, startCount, targetLines, lineHeight);
     return {
       counted: res.counted,
       targetBottom: res.targetBottom,
@@ -358,13 +372,13 @@ function measureValueLinesUntil(
       if (counted >= targetLines) {
         return {
           counted,
-          targetBottom: readEmptyLineBottom(doc, span),
+          targetBottom: readEmptyLineBottom(doc, span, lineHeight),
           uncountable: false,
         };
       }
       continue;
     }
-    const res = countNodeVisualLinesUntil(doc, span, counted, targetLines);
+    const res = countNodeVisualLinesUntil(doc, span, counted, targetLines, lineHeight);
     if (!res.sawRect) {
       return { counted, targetBottom: null, uncountable: true };
     }
@@ -1053,7 +1067,28 @@ export function useApprovalClippedNoticeKey(params: ApprovalVisibilityHookParams
       }
     };
 
-    const syncVisibility = (): void => {
+    const applyAllowButtonsClippedGuard = (blocked: boolean): void => {
+      const buttons = dockEl.querySelectorAll<HTMLButtonElement>(
+        '[data-testid^="question-allow-once-"], [data-testid^="question-allow-suggestion-"]',
+      );
+      for (const btn of buttons) {
+        if (blocked) {
+          btn.hidden = true;
+          btn.setAttribute("aria-hidden", "true");
+          btn.style.display = "none";
+          btn.style.pointerEvents = "none";
+          btn.setAttribute("data-clipped-hidden", "true");
+        } else if (btn.getAttribute("data-clipped-hidden") === "true") {
+          btn.hidden = false;
+          btn.removeAttribute("aria-hidden");
+          btn.style.display = "";
+          btn.style.pointerEvents = "";
+          btn.removeAttribute("data-clipped-hidden");
+        }
+      }
+    };
+
+    const syncVisibility = (synchronous: boolean): void => {
       if (disposed || measuring || dockRef.current === null) return;
       measuring = true;
       let next: ApprovalClippedNoticeKey | null;
@@ -1063,17 +1098,24 @@ export function useApprovalClippedNoticeKey(params: ApprovalVisibilityHookParams
         observers?.flush();
         measuring = false;
       }
+      if (synchronous) {
+        applyAllowButtonsClippedGuard(next !== null);
+      }
       if (clippedRef.current !== next) {
         clippedRef.current = next;
         setClippedNoticeKey(next);
       }
     };
 
-    syncVisibility();
-    observers = bindDockLayoutObservers(dockEl, questionId, syncVisibility);
-    const unsubViewport = subscribeWindowViewport(syncVisibility);
-    const unsubPointer = subscribeCoarsePointer(syncVisibility);
-    const unsubFonts = bindFontLoadingListener(dockEl.ownerDocument, syncVisibility);
+    const syncFromExternalEvent = (): void => {
+      syncVisibility(true);
+    };
+
+    syncVisibility(false);
+    observers = bindDockLayoutObservers(dockEl, questionId, syncFromExternalEvent);
+    const unsubViewport = subscribeWindowViewport(syncFromExternalEvent);
+    const unsubPointer = subscribeCoarsePointer(syncFromExternalEvent);
+    const unsubFonts = bindFontLoadingListener(dockEl.ownerDocument, syncFromExternalEvent);
 
     return () => {
       disposed = true;
