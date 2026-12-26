@@ -204,6 +204,8 @@
   --size-owner-bubble-max-desktop: 72%;
   --size-empty-max-width: 320px;
   --size-code-pre-max-height: 280px;
+  --size-approval-explanation-max-height: calc(5 * 1em * var(--leading-body));
+  --size-approval-explanation-compact-max-height: calc(5 * 1em * var(--leading-compact));
   --size-diff-max-height: 320px;
   --size-diff-gutter-width: 32px;
   --size-quote-btn-min: 44px;

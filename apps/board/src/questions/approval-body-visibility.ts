@@ -277,8 +277,11 @@ function measureCardBodyBlocks(
     return { hasBodyBoxes: false, meetsThreshold: true, canFitAtMaxBoxHeight: true };
   }
   if (firstBox.tagName !== "PRE") {
-    const screenOutcome = measureScreenBoxElement(firstBox, cardEl, boundaryEl, initialTop, initialBottom);
-    return { hasBodyBoxes: true, ...screenOutcome };
+    const outcome =
+      firstBox.getAttribute("data-fields-box") === "true"
+        ? measurePreElement(firstBox, cardEl, boundaryEl, initialTop, initialBottom)
+        : measureScreenBoxElement(firstBox, cardEl, boundaryEl, initialTop, initialBottom);
+    return { hasBodyBoxes: true, ...outcome };
   }
   const outcomes = boxes
     .filter((el) => el.tagName === "PRE")

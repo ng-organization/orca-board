@@ -72,6 +72,17 @@
 | 电脑窗口拉得太矮 | `看不全原文，请把窗口拉高，或回终端批` | `The full request is not visible. Make the window taller, or approve in its terminal.` |
 | 上面都不是（如平常竖屏但说明特别长） | `看不全原文，请回终端批` | `The full request is not visible. Approve in its terminal.` |
 
+## 批准卡参数分项标签
+
+非终端画面来源的批准卡按项分开排时（`packages/i18n/*/approval_fields.part.ts`）：
+
+| 参数键 | 中文 | 英文 |
+| --- | --- | --- |
+| `file_path` | `文件` | `File` |
+| `content` | `要写的内容` | `Content` |
+| `old_string` | `旧内容` | `Old content` |
+| `new_string` | `新内容` | `New content` |
+
 ## 一手资料依据
 
 - [Ant Design 文案规范](https://ant.design/docs/spec/copywriting-cn)
