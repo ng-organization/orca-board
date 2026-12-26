@@ -46,6 +46,7 @@ const MIN_REMAINING_CHARS = 3;
 /** 后台时钟比 NOW 晚 20 秒：行与页头上的停住时长稳定落在整分钟上。 */
 const CLOCK_LEAD_MS = 20_000;
 
+const NORMAL_CWD = "/work/repo/normal-worker";
 const working = (msg: string): HerdrStatus => ({ state: "working", app: "claude-code", msg });
 
 function buildTerminals(): readonly HerdrTerminal[] {
@@ -87,6 +88,7 @@ function buildTerminals(): readonly HerdrTerminal[] {
     }),
     terminal("t6", {
       name: "normal-worker-gamma",
+      cwd: NORMAL_CWD,
       labels: { role: "worker" },
       status: working("Editing layout"),
       status_ms: NOW - 2 * MIN,
@@ -169,10 +171,14 @@ async function bootMobileHeaderScene(distDir: string): Promise<MobileHeaderScene
       });
       scene.core.clock.nowMs = NOW + CLOCK_LEAD_MS;
       const sessionLocator: SessionLocatorPort = {
-        locate: () => Promise.resolve({
-          kind: "located",
-          session: { provider: "claude_code", sessionId: ConversationSessionIdSchema.parse("sess-1611"), filePath: sessionFile, fullFilePath: null, fileExists: true },
-        }),
+        locate: (target) => Promise.resolve(
+          target.cwd === NORMAL_CWD
+            ? {
+              kind: "located",
+              session: { provider: "claude_code", sessionId: ConversationSessionIdSchema.parse("sess-1611"), filePath: sessionFile, fullFilePath: null, fileExists: true },
+            }
+            : { kind: "empty" },
+        ),
       };
       return Promise.resolve({ sessionLocator });
     },
