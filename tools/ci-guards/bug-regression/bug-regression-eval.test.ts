@@ -536,3 +536,25 @@ it("#1947 stripTopLevelHooks 去掉顶层登记的 Vitest 钩子且保留注释�
   expect(stripped).not.toContain("vitest.afterEach(() =>");
   expect(stripped).not.toContain("(afterAll(() =>");
 });
+
+it("#1977 没报告时仅识别剥离颜色码后的完整 Vitest 未找到行，不拼凑跨流文本或误认近似行", () => {
+  const phrase = ["No test", "files found"].join(" ");
+  const exactLine = `${phrase}, exiting with code 1`;
+  const run = (stdout: string, stderr = "") =>
+    evaluateOldCodeTestRun({
+      testedFiles: ["docs/stray.test.ts"],
+      exitCode: 1,
+      stdout,
+      stderr,
+      report: null,
+      context: CONTEXT,
+    });
+
+  expect(run(`\r\n\u001b[31m${exactLine}\r\n\u001b[39m`).failureKind).toBe("not_executed");
+  expect(run(`prefix ${exactLine}`).failureKind).toBe("missing_report");
+  expect(run(`${exactLine} suffix`).failureKind).toBe("missing_report");
+  expect(run(phrase).failureKind).toBe("missing_report");
+  expect(run(`${phrase}, exiting with code 0`).failureKind).toBe("missing_report");
+  expect(run(exactLine.toLowerCase()).failureKind).toBe("missing_report");
+  expect(run(phrase, ", exiting with code 1").failureKind).toBe("missing_report");
+});
