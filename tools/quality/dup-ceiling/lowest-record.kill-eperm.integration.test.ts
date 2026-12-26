@@ -1,94 +1,60 @@
-// 模拟 lowest-record 收 git 进程组报 EPERM / EACCES 时的行为：
-// - 不崩溃、不变成放行（ok: false, kind: "timeout"）；
-// - 退回去单收子进程，单收仍失败或非 ESRCH/EPERM 错时写明，不悄悄吞掉。
-import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+// 到时限收 git 进程组、系统不让收时：不崩溃，照样报超时；退回去单收子进程，还收不掉就写明。读和写两条路都一样。
+import { afterEach, expect, it, vi } from "vitest";
+import { createFinishedChild, createRefusedChild } from "../../testing/fixtures/refused-kill-test-fixture.ts";
 
-const mocks = vi.hoisted(() => ({
-  spawn: vi.fn(),
+const mocks = vi.hoisted(() => ({ spawn: vi.fn() }));
+
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  spawn: mocks.spawn,
 }));
 
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
-  return {
-    ...actual,
-    spawn: mocks.spawn,
-  };
-});
-
-import { readLowestRecord } from "./lowest-record.ts";
-
-const FAKE_PID = 42_003;
-
-function errno(code: string, message: string): NodeJS.ErrnoException {
-  return Object.assign(new Error(message), { code });
-}
-
-function createFakeChild(killImpl: (signal?: NodeJS.Signals) => boolean) {
-  const killSpy = vi.fn(killImpl);
-  const child = Object.assign(new EventEmitter(), {
-    pid: FAKE_PID,
-    stdin: new PassThrough(),
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
-    kill: killSpy,
-  });
-  return { child, killSpy };
-}
-
-function spyProcessGroupKill(errorToThrow: NodeJS.ErrnoException) {
-  const realKill = process.kill.bind(process);
-  return vi.spyOn(process, "kill").mockImplementation((pid: number, signal?: string | number) => {
-    if (pid === -FAKE_PID) {
-      throw errorToThrow;
-    }
-    return realKill(pid, signal);
-  });
-}
-
-beforeEach(() => {
-  mocks.spawn.mockReset();
-});
+import { readLowestRecord, writeLowestRecord } from "./lowest-record.ts";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-it("超时收进程组报 EPERM、单收子进程成功：退回单收且照样报 timeout", async () => {
-  const { child, killSpy } = createFakeChild(() => true);
+it("收进程组报 EPERM、单收子进程成功：退回单收且照样报 timeout", async () => {
+  const { child, killedAlone, killSpy, groupTarget } = createRefusedChild({ group: "EPERM", child: "dies" });
   mocks.spawn.mockReturnValue(child);
-  const killGroupSpy = spyProcessGroupKill(errno("EPERM", "operation not permitted"));
 
   const reading = await readLowestRecord({ cwd: ".", timeoutMs: 25 });
 
-  expect(killGroupSpy).toHaveBeenCalledWith(-FAKE_PID, "SIGKILL");
-  expect(killSpy).toHaveBeenCalledWith("SIGKILL");
+  expect(killSpy).toHaveBeenCalledWith(groupTarget, "SIGKILL");
+  expect(killedAlone).toHaveBeenCalled();
   expect(reading).toMatchObject({ ok: false, kind: "timeout" });
 });
 
-it("超时收进程组报 EPERM 且单收子进程也报 EPERM：写明 EPERM，不悄悄吞掉", async () => {
-  const { child, killSpy } = createFakeChild(() => {
-    throw errno("EPERM", "operation not permitted");
-  });
-  mocks.spawn.mockReturnValue(child);
-  spyProcessGroupKill(errno("EPERM", "operation not permitted"));
+it("读的时候进程组和子进程都报 EPERM：仍报 timeout，并写明 EPERM", async () => {
+  mocks.spawn.mockReturnValue(createRefusedChild({ group: "EPERM", child: "refused" }).child);
 
   const reading = await readLowestRecord({ cwd: ".", timeoutMs: 25 });
 
-  expect(killSpy).toHaveBeenCalledWith("SIGKILL");
   expect(reading).toMatchObject({ ok: false, kind: "timeout" });
   expect(reading).toHaveProperty("reason", expect.stringMatching(/无法收掉.*EPERM/u));
 });
 
-it("超时收进程组报 EACCES：不崩溃，退回单收并写明 EACCES", async () => {
-  const { child, killSpy } = createFakeChild(() => true);
+it("收进程组报 EACCES：不崩溃，退回单收并写明 EACCES", async () => {
+  const { child, killedAlone } = createRefusedChild({ group: "EACCES", child: "dies" });
   mocks.spawn.mockReturnValue(child);
-  spyProcessGroupKill(errno("EACCES", "permission denied"));
 
   const reading = await readLowestRecord({ cwd: ".", timeoutMs: 25 });
 
-  expect(killSpy).toHaveBeenCalledWith("SIGKILL");
+  expect(killedAlone).toHaveBeenCalled();
   expect(reading).toMatchObject({ ok: false, kind: "timeout" });
   expect(reading).toHaveProperty("reason", expect.stringContaining("EACCES"));
+});
+
+it("写的时候进程组和子进程都报 EPERM：抛出的错仍说超过时限，并写明 EPERM", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const stuck = createRefusedChild({ group: "EPERM", child: "refused" }).child;
+  mocks.spawn.mockImplementationOnce(createFinishedChild).mockReturnValue(stuck);
+
+  const failure = expect(writeLowestRecord({ cwd: ".", percentage: 1 })).rejects.toThrow(/超过时限.*EPERM/su);
+  await vi.waitFor(() => { expect(mocks.spawn).toHaveBeenCalledTimes(2); });
+  await vi.advanceTimersByTimeAsync(60_000);
+
+  await failure;
 });
