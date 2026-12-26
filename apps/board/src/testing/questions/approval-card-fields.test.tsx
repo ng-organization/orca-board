@@ -322,3 +322,212 @@ it("点下去的判法不变：允许这一次与拒绝各自提交原来的 pay
     { id: "q:hook_submit_01", answer: { kind: "approval", decision: "deny" } },
   ]);
 });
+
+const KNOWN_APPROVAL_KEYS = ["file_path", "old_string", "new_string", "content"] as const;
+const KNOWN_APPROVAL_KEY_SET: ReadonlySet<string> = new Set(KNOWN_APPROVAL_KEYS);
+const PROTO_APPROVAL_KEYS = [
+  "__proto__",
+  "constructor",
+  "prototype",
+  "toString",
+  "valueOf",
+  "hasOwnProperty",
+] as const;
+const SPECIAL_APPROVAL_KEYS = [
+  "",
+  "a:b",
+  'k"q',
+  "x\\y",
+  "line\nbreak",
+  "tab\there",
+  "dot.key",
+  "space key",
+  "中文键",
+] as const;
+const PROPERTY_KEY_POOL: readonly string[] = [
+  ...PROTO_APPROVAL_KEYS,
+  ...SPECIAL_APPROVAL_KEYS,
+  ...KNOWN_APPROVAL_KEYS,
+];
+
+function createSeededRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function escapeCodeUnit(code: number): string {
+  return `\\u${code.toString(16).padStart(4, "0")}`;
+}
+
+function encodeJsonKeyWithMode(key: string, mode: number, rng: () => number): string {
+  if (mode === 0 || key.length === 0) return JSON.stringify(key);
+  if (mode === 1) {
+    let out = "";
+    for (let i = 0; i < key.length; i += 1) {
+      out += escapeCodeUnit(key.charCodeAt(i));
+    }
+    return `"${out}"`;
+  }
+  const pickIdx = Math.floor(rng() * key.length);
+  let out = "";
+  for (let i = 0; i < key.length; i += 1) {
+    out +=
+      i === pickIdx
+        ? escapeCodeUnit(key.charCodeAt(i))
+        : JSON.stringify(key.charAt(i)).slice(1, -1);
+  }
+  return `"${out}"`;
+}
+
+function pickRandomValue(rng: () => number, tag: string): unknown {
+  const kind = Math.floor(rng() * 6);
+  if (kind === 0) return `val_${tag}`;
+  if (kind === 1) return Math.floor(rng() * 1000);
+  if (kind === 2) return rng() > 0.5;
+  if (kind === 3) return null;
+  if (kind === 4) return [`arr_${tag}`, 1];
+  return { nested: `obj_${tag}` };
+}
+
+function shuffleWithRng<T>(items: readonly T[], rng: () => number): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = copy[i];
+    const swap = copy[j];
+    if (tmp !== undefined && swap !== undefined) {
+      copy[i] = swap;
+      copy[j] = tmp;
+    }
+  }
+  return copy;
+}
+
+function buildUniqueCaseKeys(
+  trial: number,
+  includeKnown: boolean,
+  rng: () => number,
+): readonly string[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  const addKey = (key: string): void => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    keys.push(key);
+  };
+  if (includeKnown) {
+    const known = KNOWN_APPROVAL_KEYS[Math.floor(rng() * KNOWN_APPROVAL_KEYS.length)];
+    if (known !== undefined) addKey(known);
+  }
+  const extraCount = 1 + Math.floor(rng() * 5);
+  for (let i = 0; i < extraCount; i += 1) {
+    const candidate =
+      rng() < 0.7
+        ? PROPERTY_KEY_POOL[Math.floor(rng() * PROPERTY_KEY_POOL.length)]
+        : `param_${String(trial)}_${String(i)}_${String(Math.floor(rng() * 999))}`;
+    if (candidate !== undefined) addKey(candidate);
+  }
+  return shuffleWithRng(keys, rng);
+}
+
+function buildObjectRawJson(
+  orderedKeys: readonly string[],
+  trial: number,
+  rng: () => number,
+): string {
+  const pairs = orderedKeys.map((key, idx) => {
+    const rawKey = encodeJsonKeyWithMode(key, Math.floor(rng() * 3), rng);
+    const value = pickRandomValue(rng, `${String(trial)}_${String(idx)}`);
+    return `${rawKey}:${JSON.stringify(value)}`;
+  });
+  return `{${pairs.join(",")}}`;
+}
+
+function buildDuplicateRawJson(trial: number, rng: () => number): string {
+  const dupTarget = PROPERTY_KEY_POOL[trial % PROPERTY_KEY_POOL.length] ?? `dup_${String(trial)}`;
+  const entries: string[] = [
+    `${encodeJsonKeyWithMode(dupTarget, Math.floor(rng() * 3), rng)}:${JSON.stringify(`first_${String(trial)}`)}`,
+    `${encodeJsonKeyWithMode(dupTarget, Math.floor(rng() * 3), rng)}:${JSON.stringify(`second_${String(trial)}`)}`,
+  ];
+  if (dupTarget !== "file_path") {
+    entries.push(`"file_path":${JSON.stringify(FABRICATED_WRITE_PATH)}`);
+  }
+  const extraCount = Math.floor(rng() * 3);
+  for (let i = 0; i < extraCount; i += 1) {
+    const k = `extra_${String(trial)}_${String(i)}`;
+    entries.push(`${encodeJsonKeyWithMode(k, Math.floor(rng() * 3), rng)}:"keep"`);
+  }
+  return `{${shuffleWithRng(entries, rng).join(",")}}`;
+}
+
+function expectRawFallback(id: string, raw: string, label: string): void {
+  const panel = renderApproval("zh-CN", {
+    id,
+    toolName: "Write",
+    summary: "非法或重复结构回退",
+    command: null,
+    inputPreview: raw,
+  });
+  const box = within(panel).getByTestId("question-command-text");
+  expect(box.tagName, `${label} raw=${raw}`).toBe("PRE");
+  expect(box.getAttribute("data-fields-box"), `${label} raw=${raw}`).toBeNull();
+  expect(box.textContent, `${label} raw=${raw}`).toBe(raw);
+}
+
+it("随机性质：随便什么参数名（含 __proto__、constructor、toString、空名 \"\"、Unicode 转义 \\u005f\\u005fproto\\u005f\\u005f、重复键等），卡上露的项数和名字跟原文一样；解析不了或有重复键的，退回显示完整原文，不许少一项还能点", () => {
+  const rng = createSeededRng(0x20160001);
+
+  for (let trial = 0; trial < 48; trial += 1) {
+    const orderedKeys = buildUniqueCaseKeys(trial, true, rng);
+    const raw = buildObjectRawJson(orderedKeys, trial, rng);
+    const panel = renderApproval("zh-CN", {
+      id: `q:prop_unique_known_${String(trial)}`,
+      toolName: "Write",
+      summary: "随机参数核对",
+      command: null,
+      inputPreview: raw,
+    });
+    const box = within(panel).getByTestId("question-command-text");
+    expect(box.getAttribute("data-fields-box"), `trial=${String(trial)} raw=${raw}`).toBe("true");
+    const renderedKeys = [...box.querySelectorAll("[data-field-key]")].map((el) =>
+      el.getAttribute("data-field-key"),
+    );
+    expect(renderedKeys.length, `trial=${String(trial)} raw=${raw}`).toBe(orderedKeys.length);
+    expect(new Set(renderedKeys), `trial=${String(trial)} raw=${raw}`).toEqual(
+      new Set(orderedKeys),
+    );
+  }
+
+  for (let trial = 0; trial < 12; trial += 1) {
+    const orderedKeys = buildUniqueCaseKeys(trial, false, rng).filter(
+      (k) => !KNOWN_APPROVAL_KEY_SET.has(k),
+    );
+    const raw = buildObjectRawJson(orderedKeys, trial + 100, rng);
+    expectRawFallback(`q:prop_unique_unknown_${String(trial)}`, raw, `unknown trial=${String(trial)}`);
+  }
+
+  for (let trial = 0; trial < 40; trial += 1) {
+    const raw = buildDuplicateRawJson(trial, rng);
+    expectRawFallback(`q:prop_dup_${String(trial)}`, raw, `dup trial=${String(trial)}`);
+  }
+
+  const fixedFallbackCases: readonly string[] = [
+    `{"file_path":"a","__proto__":"first","\\u005f\\u005fproto\\u005f\\u005f":"second"}`,
+    `{"file_path":"a","":"first","":"second"}`,
+    `{"file_path":"a","\\u0066ile_path":"second"}`,
+    `{"file_path":"a",}`,
+    `{"file_path":"a"`,
+    `["file_path"]`,
+    `"file_path"`,
+    `42`,
+    `null`,
+  ];
+  for (const [idx, raw] of fixedFallbackCases.entries()) {
+    expectRawFallback(`q:prop_fixed_${String(idx)}`, raw, `fixed idx=${String(idx)}`);
+  }
+});
