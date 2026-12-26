@@ -274,6 +274,9 @@ function DelayedBoardLeaveHarness(props: {
   const [convAdapter] = useState(() => createQuietConversationAdapter());
   const [questionsController] = useState(() => createStubQuestionsController());
   const [quotesController] = useState(() => createStubQuotesController());
+  const [queryClient] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+  );
 
   const snapshot: BoardStoreSnapshot = {
     projects,
@@ -325,35 +328,37 @@ function DelayedBoardLeaveHarness(props: {
   ) : null;
 
   return (
-    <BoardMainView
-      locale="zh-CN"
-      apiBundle={apiBundle}
-      conversationStreamAdapter={convAdapter}
-      terminalScreenStreamAdapter={terminalAdapter}
-      questionsController={questionsController}
-      quotesController={quotesController}
-      isAuthenticated={true}
-      pairingView={<div>pairing</div>}
-      activeMainPage={null}
-      onOpenMainPage={vi.fn()}
-      onCloseMainPage={vi.fn()}
-      onToggleLocale={vi.fn()}
-      isDisconnected={false}
-      versionMismatch={false}
-      isWideViewport={true}
-      alertsNode={alertsNode}
-      snapshot={snapshot}
-      referenceNowMs={NOW_MS}
-      selection={selection}
-      onSelectAgent={startDelayedAgentSwitch}
-      onMarkReadAgent={vi.fn()}
-      onSelectTerminal={(nextTerm) => {
-        setSelection({ kind: "terminal", terminalId: nextTerm.id });
-      }}
-      onClearSelection={vi.fn()}
-      onUnauthorized={vi.fn()}
-      onVersionMismatch={vi.fn()}
-    />
+    <QueryClientProvider client={queryClient}>
+      <BoardMainView
+        locale="zh-CN"
+        apiBundle={apiBundle}
+        conversationStreamAdapter={convAdapter}
+        terminalScreenStreamAdapter={terminalAdapter}
+        questionsController={questionsController}
+        quotesController={quotesController}
+        isAuthenticated={true}
+        pairingView={<div>pairing</div>}
+        activeMainPage={null}
+        onOpenMainPage={vi.fn()}
+        onCloseMainPage={vi.fn()}
+        onToggleLocale={vi.fn()}
+        isDisconnected={false}
+        versionMismatch={false}
+        isWideViewport={true}
+        alertsNode={alertsNode}
+        snapshot={snapshot}
+        referenceNowMs={NOW_MS}
+        selection={selection}
+        onSelectAgent={startDelayedAgentSwitch}
+        onMarkReadAgent={vi.fn()}
+        onSelectTerminal={(nextTerm) => {
+          setSelection({ kind: "terminal", terminalId: nextTerm.id });
+        }}
+        onClearSelection={vi.fn()}
+        onUnauthorized={vi.fn()}
+        onVersionMismatch={vi.fn()}
+      />
+    </QueryClientProvider>
   );
 }
 
