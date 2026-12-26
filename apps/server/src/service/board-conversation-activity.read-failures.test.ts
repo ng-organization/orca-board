@@ -106,11 +106,12 @@ it("看板刚起来，本机文件头两轮读的时候出错：先不显示时�
 });
 
 it("看板起来以后远端连着三轮读超时，判成读不到：照旧用数据库里的时间", async () => {
+  const storedAtMs = NOW - 60 * MIN;
   const scene = await startRecordScene({
-    conversations: { [REMOTE.address]: { filePath: newFile(timed(RECORD_MS), RECORD_MS), storedAtMs: NOW - 30 * MIN } },
+    conversations: { [REMOTE.address]: { filePath: newFile(timed(RECORD_MS), RECORD_MS), storedAtMs } },
     beforeStart: (core) => { core.respond = () => fakeHcExecResult({ timedOut: true, code: null }); },
   });
   expect(shown(scene, REMOTE.id)).toEqual({ lastActivityAt: undefined, anomaly: null });
   await runFor(scene, 2 * ONE_ROUND_MS);
-  expect(shown(scene, REMOTE.id)).toEqual(stalledSince(NOW - 30 * MIN));
+  expect(shown(scene, REMOTE.id)).toEqual(stalledSince(storedAtMs));
 });
