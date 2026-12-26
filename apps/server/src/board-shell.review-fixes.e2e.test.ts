@@ -107,8 +107,7 @@ async function runExitWithoutRemountProbe(page: Page, core: FakeHerdrCore, addre
   })()`));
 
   core.exit(address, 0);
-  await page.getByTestId("conversation-view").getByTestId("agent-exited-notice").waitFor({ state: "visible", timeout: 8_000 });
-  await page.getByTestId("composer-lock-banner").waitFor({ state: "visible", timeout: 5_000 });
+  await page.getByTestId("composer-lock-banner").getByText("这个 AI 已退出", { exact: true }).waitFor({ state: "visible", timeout: 8_000 });
   const lockBannerVisible = await page.getByTestId("composer-lock-banner").isVisible();
   const textareaCount = await textarea.count();
   const identity = z.object({ sameConversationView: z.boolean(), sameMessageComposer: z.boolean() }).parse(

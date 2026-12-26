@@ -48,7 +48,7 @@ export const enQuestions = defineTranslation<typeof zhCnQuestions>()({
     "This prompt is no longer on the terminal screen and may already be handled. No keys were sent.",
   "questions.mismatch_question":
     "The question on the terminal screen does not match this card. No keys were sent.",
-  "questions.mismatch_command": "Not sent. Approve or deny in terminal",
+  "questions.mismatch_command": "Not sent. Approve or deny in terminal.",
   "questions.mismatch_option_missing":
     "One or more options are missing from the terminal screen. No keys were sent.",
   "questions.mismatch_option_order":
