@@ -66,7 +66,7 @@ function isPerm(err: unknown): boolean {
   return errorCode(err) === "EPERM";
 }
 
-function isGroupAlive(pid: number): boolean {
+export function isGroupAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 1) return false;
   try {
     process.kill(-pid, 0);
