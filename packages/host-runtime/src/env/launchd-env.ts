@@ -7,6 +7,7 @@ function unescapeXml(value: string): string {
     .replaceAll("&amp;", "&");
 }
 
+// https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html
 export function parseLaunchdPlistEnvironment(
   plistText: string,
 ): Readonly<Record<string, string>> {

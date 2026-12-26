@@ -65,6 +65,7 @@ function isOwnedRealVerifyRuntimeDirPath(dirPath: string): boolean {
   );
 }
 
+// https://specifications.freedesktop.org/basedir-spec/latest/
 export function resolveRealVerifyRuntimeDir(
   orcaHome: string,
   env: Readonly<Record<string, string | undefined>> = {},
@@ -77,6 +78,7 @@ export function resolveRealVerifyRuntimeDir(
   return { dir: deriveRealVerifyRuntimeDir(orcaHome, uid), owned: true };
 }
 
+// https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html
 export function buildRealVerifyEnv(
   orcaHome: string,
   env: Readonly<Record<string, string | undefined>> = {},
