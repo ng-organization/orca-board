@@ -285,6 +285,7 @@ async function executeOldWorktreeVitest(params: {
       ...params,
       tree,
       checkMissingOldFixtureExport: true,
+      keptOldFixtures,
     }),
   });
   if (oldFixtureEvaluation.ok) {
