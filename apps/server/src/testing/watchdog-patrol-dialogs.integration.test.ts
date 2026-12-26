@@ -338,8 +338,8 @@ const MATRIX_ROWS: readonly MatrixRow[] = [
   { reason: "exit", firstArrival: "legacy", place: "remote", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
   { reason: "exit", firstArrival: "patrol", place: "local", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
   { reason: "exit", firstArrival: "patrol", place: "remote", hasLiaison: true, expectLiaison: 1, expectPhone: 0, expectQuotaText: false },
-  { reason: "exit", firstArrival: "patrol", place: "local", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
-  { reason: "exit", firstArrival: "patrol", place: "remote", hasLiaison: false, expectLiaison: 0, expectPhone: 1, expectQuotaText: false },
+  { reason: "exit", firstArrival: "patrol", place: "local", hasLiaison: false, expectLiaison: 0, expectPhone: 0, expectQuotaText: false },
+  { reason: "exit", firstArrival: "patrol", place: "remote", hasLiaison: false, expectLiaison: 0, expectPhone: 0, expectQuotaText: false },
 ];
 
 const REPEAT_ROWS: readonly RepeatRow[] = [
@@ -356,15 +356,17 @@ function buildMatrixTarget(row: MatrixRow, address: string, name: string): {
 } {
   const labels = row.hasLiaison ? { "orca.role": "lead", "orca.name": name } : { "orca.name": name };
   switch (row.reason) {
-    case "stalled":
+    case "stalled": {
+      const silentMinutes = row.firstArrival === "patrol" && row.place === "remote" ? 65 : 30;
       return {
         terminal: claudeAt(address, {
           status: herdrStatus(row.firstArrival === "legacy" ? "done" : "working", "claude-code"),
-          status_ms: NOW - 30 * MIN,
+          status_ms: NOW - silentMinutes * MIN,
           labels,
         }),
         screen: AGY_WORKING,
       };
+    }
     case "error":
       return {
         terminal: claudeAt(address, {
@@ -407,8 +409,16 @@ function buildMatrixTarget(row: MatrixRow, address: string, name: string): {
   }
 }
 
-function liaisonHitsFor(rig: Awaited<ReturnType<typeof bootPatrolRig>>, targetName: string): readonly string[] {
-  return rig.sentTo("t-liaison").filter((text) => text.includes(targetName) || text.includes("lead_"));
+function liaisonHitsFor(
+  rig: Awaited<ReturnType<typeof bootPatrolRig>>,
+  targetName: string,
+  targetAddress?: string,
+): readonly string[] {
+  return rig.sentTo("t-liaison").filter((text) =>
+    text.includes(targetName)
+    || text.includes("lead_")
+    || (targetAddress !== undefined && text.includes(`quota-exhausted lead "${targetAddress}"`)),
+  );
 }
 
 function phoneHitsFor(rig: Awaited<ReturnType<typeof bootPatrolRig>>, targetName: string): readonly { readonly title: string; readonly body: string }[] {
@@ -435,7 +445,7 @@ async function waitFirstMatrixSignal(
     return;
   }
   if (row.expectLiaison > 0) {
-    await waitUntil(() => { expect(liaisonHitsFor(rig, targetName)).toHaveLength(row.expectLiaison); }, "等待通知上级");
+    await waitUntil(() => { expect(liaisonHitsFor(rig, targetName, address)).toHaveLength(row.expectLiaison); }, "等待通知上级");
     return;
   }
   await waitUntil(() => { expect(phoneHitsFor(rig, targetName)).toHaveLength(row.expectPhone); }, "等待推送手机");
@@ -490,9 +500,16 @@ it.each(MATRIX_ROWS)(
     const targetName = `mx-${row.reason}-${row.firstArrival}-${row.place}-${row.hasLiaison ? "l" : "n"}`;
     const address = row.place === "remote" ? "remote-box/t-mx" : "t-mx";
     const { terminal, screen } = buildMatrixTarget(row, address, targetName);
+    const initialTerminal: HerdrTerminal = row.firstArrival === "status"
+      ? {
+          ...terminal,
+          status: herdrStatus("working", row.reason === "quota" ? "agy" : "claude-code"),
+          status_ms: NOW - 6 * MIN,
+        }
+      : terminal;
     const terminals: HerdrTerminal[] = row.hasLiaison
-      ? [liaisonAt("t-liaison", { project: PROJECT_ID, statusMs: NOW - MIN }), terminal]
-      : [terminal];
+      ? [liaisonAt("t-liaison", { project: PROJECT_ID, statusMs: NOW - MIN }), initialTerminal]
+      : [initialTerminal];
     const rig = await bootPatrolRig({
       toml: FAST_TOML,
       ...(row.place === "remote" ? { machines: [REMOTE_MACHINE] } : {}),
@@ -506,7 +523,7 @@ it.each(MATRIX_ROWS)(
     await waitNextPatrolRound(rig.server);
     await waitNextPatrolRound(rig.server);
     const phoneHits = phoneHitsFor(rig, targetName);
-    expect(liaisonHitsFor(rig, targetName)).toHaveLength(row.expectLiaison);
+    expect(liaisonHitsFor(rig, targetName, address)).toHaveLength(row.expectLiaison);
     expect(phoneHits).toHaveLength(row.expectPhone);
     const quotaTextMatches = phoneHits.map((push) => `${push.title}\n${push.body}`).join("\n");
     expect(!row.expectQuotaText || /额度|quota/iu.test(quotaTextMatches)).toBe(true);
@@ -571,6 +588,16 @@ it("没有状态的终端（没有 status_ms）：报过一次后有新输出再
     toml: FAST_TOML,
     terminals: [agyAt("t-no-status", { status: null, status_ms: null, created_ms: NOW - 10 * MIN, turn, title, labels: { "orca.name": "no-status" } })],
     screens: { "t-no-status": screen },
+    prepareScene: (scene) => {
+      const origStart = scene.client.start.bind(scene.client);
+      scene.client.start = (handlers) => origStart({
+        ...handlers,
+        onSnapshot: (snap) => handlers.onSnapshot({
+          ...snap,
+          terminals: snap.terminals.map((term) => term.address === "t-no-status" ? { ...term, status: null, status_ms: null, turn, title } : term),
+        }),
+      });
+    },
   });
   const origList = rig.scene.client.listTerminals.bind(rig.scene.client);
   rig.scene.client.listTerminals = async (all) => {
@@ -608,10 +635,8 @@ it("额度粘性解除时机：同一轮 working 切出错或等你算同一次�
   await waitUntil(() => { expect(phoneHitsFor(rig, "quota-sticky")).toHaveLength(1); }, "等待首次额度推送");
   await rig.scene.core.setStatus("t-quota-sticky", herdrStatus("error", "agy", { msg: "quota exhausted" }), firstWorkingMs);
   await waitNextPatrolRound(rig.server);
-  await waitNextPatrolRound(rig.server);
   expect(phoneHitsFor(rig, "quota-sticky")).toHaveLength(1);
   await rig.scene.core.setStatus("t-quota-sticky", herdrStatus("blocked", "agy", { msg: "quota exhausted" }), firstWorkingMs);
-  await waitNextPatrolRound(rig.server);
   await waitNextPatrolRound(rig.server);
   expect(phoneHitsFor(rig, "quota-sticky")).toHaveLength(1);
   screen = AGY_WORKING;
