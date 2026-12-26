@@ -99,6 +99,7 @@ function normalizeHostAndPort(
   if (!HOSTNAME_PATTERN.test(host)) {
     return null;
   }
+  // https://docs.github.com/en/authentication/troubleshooting-ssh/using-ssh-over-the-https-port
   if (host === "ssh.github.com" && (port === "443" || port === "")) {
     return "github.com";
   }

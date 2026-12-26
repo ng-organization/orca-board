@@ -20,6 +20,7 @@ const DEVICE_NAME_PATTERN =
   /^[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}](?:[^\r\n\t\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*[^\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}])?$/u;
 const PAIRING_SHORT_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{8}$/u;
 
+// https://www.crockford.com/base32.html
 export const PAIRING_SHORT_CODE_ALPHABET =
   "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const PAIRING_SHORT_CODE_LENGTH = 8;
@@ -224,6 +225,7 @@ export const PairingShortCodeSchema = z
   );
 export type PairingShortCode = z.infer<typeof PairingShortCodeSchema>;
 
+// https://www.crockford.com/base32.html
 export function normalizePairingShortCode(
   raw: string,
 ): PairingShortCode | null {

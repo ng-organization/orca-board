@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { IsoTimestampSchema } from "../shared/identifiers.ts";
 
+// https://datatracker.ietf.org/doc/html/rfc8292
 export const DEFAULT_VAPID_SUBJECT = "https://github.com/ng-technology-llc/orca-board";
 
+// https://datatracker.ietf.org/doc/html/rfc8030
 export const ALLOWED_PUSH_ENDPOINT_HOSTS = [
   "web.push.apple.com",
   "*.push.apple.com",
